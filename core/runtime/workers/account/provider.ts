@@ -264,6 +264,43 @@ const selectWorkerProposals = (
   }];
 });
 
+const batchNeedsCrossJOpeningSelection = (
+  batch: AccountAuthorityEntityBatchOutbound,
+  txs: ReturnType<typeof outboundAdmissions>,
+): boolean =>
+  txs.some(row => row.txs.some(tx => tx.type === 'cross_pull_lock')) ||
+  batch.proposals.some(request => request.account.mempool.some(tx => tx.type === 'cross_pull_lock'));
+
+const verifyOutboundAdmissionEffects = (
+  batch: AccountAuthorityEntityBatchOutbound,
+  effects: readonly TsAccountWorkerEffect[],
+): void => {
+  const preparedAdmissions = effects.map((effect, order) => {
+    const request = batch.admissions[order];
+    if (request === undefined || effect.phase !== 'outbound-enqueue'
+      || effect.order !== order || effect.accountId !== normalize(request.account.proofHeader.toEntity)) {
+      throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_ADMISSION_ORDER:${order}`);
+    }
+    return effect.result;
+  });
+  if (preparedAdmissions.length !== batch.admissions.length
+    || preparedAdmissions.some(result => !result.ok)) {
+    throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_ADMISSION_REJECTED:${safeStringify(preparedAdmissions)}`);
+  }
+};
+
+const selectPlainWorkerProposals = (
+  env: RuntimeReplica,
+  batch: AccountAuthorityEntityBatchOutbound,
+) => batch.proposals.map(request => {
+  const accountId = normalize(request.account.proofHeader.toEntity);
+  const counterpartyBoardAuthority = certifiedBoardFor(env, batch.entityState, accountId);
+  return {
+    accountId,
+    ...(counterpartyBoardAuthority ? { counterpartyBoardAuthority } : {}),
+  };
+});
+
 /**
  * Compensation the Entity owes upstream when a proposed Account frame could not
  * carry an HTLC lock forward. Each row becomes one continuation admission.
@@ -621,6 +658,78 @@ export class TsAccountWorkerAuthority {
     };
   }
 
+  async #prepareOutboundProposals(
+    batch: AccountAuthorityEntityBatchOutbound,
+    coordinator: TsAccountWorkerCoordinator,
+    frameId: string,
+    localBoardAuthority: TsAccountWorkerCertifiedBoard | undefined,
+    txs: ReturnType<typeof outboundAdmissions>,
+  ) {
+    const crossJSelection = batchNeedsCrossJOpeningSelection(batch, txs);
+    // Without any `cross_pull_lock` in the batch or proposal mempools,
+    // `selectCrossJOpeningAccountProposalTxs` is guaranteed to return undefined,
+    // so outbound enqueue and proposal run in one canonical worker pass.
+    let admitted: TsAccountWorkerBatchResult | undefined;
+    let proposalRequests: ReturnType<typeof selectWorkerProposals>;
+    let result: TsAccountWorkerBatchResult;
+    if (crossJSelection) {
+      admitted = txs.length > 0 || batch.envelopeUpdates.length > 0
+        ? await coordinator.prepareAccountFrames({
+            frameId,
+            ...outboundFrameClock(batch),
+            ...(localBoardAuthority ? { localBoardAuthority } : {}),
+            envelopeUpdates: batch.envelopeUpdates,
+            txs,
+            proposals: [],
+          })
+        : undefined;
+      if (admitted) this.#recordPhase('proposal', admitted);
+      verifyOutboundAdmissionEffects(batch, admitted?.effects ?? []);
+      materializeOutboundAccounts(batch, admitted?.postAccounts ?? []);
+      proposalRequests = selectWorkerProposals(this.#env, batch,
+        batch.proposals.map(request => normalize(request.account.proofHeader.toEntity)));
+      result = await coordinator.prepareAccountFrames({
+        frameId,
+        ...outboundFrameClock(batch),
+        ...(localBoardAuthority ? { localBoardAuthority } : {}),
+        envelopeUpdates: [],
+        txs: [],
+        proposals: proposalRequests,
+      });
+    } else {
+      proposalRequests = selectPlainWorkerProposals(this.#env, batch);
+      result = await coordinator.prepareAccountFrames({
+        frameId,
+        ...outboundFrameClock(batch),
+        ...(localBoardAuthority ? { localBoardAuthority } : {}),
+        envelopeUpdates: batch.envelopeUpdates,
+        txs,
+        proposals: proposalRequests,
+      });
+      verifyOutboundAdmissionEffects(
+        batch,
+        result.effects.filter(effect => effect.phase === 'outbound-enqueue'),
+      );
+    }
+    this.#recordPhase('proposal', result);
+    materializeOutboundAccounts(batch, result.postAccounts ?? []);
+    const proposalOrderOffset = crossJSelection ? 0 : txs.length;
+    const proposalEffects = crossJSelection
+      ? result.effects
+      : result.effects.filter(effect => effect.phase === 'outbound-proposal');
+    const preparedProposals = proposalEffects.map(effect => {
+      const request = proposalRequests[effect.order - proposalOrderOffset];
+      const accountId = request?.accountId;
+      if (request === undefined || accountId === undefined
+        || effect.phase !== 'outbound-proposal' || effect.accountId !== accountId) {
+        throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_PROPOSAL_ORDER:${effect.order}:${accountId ?? 'missing'}`);
+      }
+      return { accountId, result: effect.result,
+        ...(request.selectedMempoolTxs === undefined ? {} : { selectedMempoolTxs: request.selectedMempoolTxs }) };
+    });
+    return { admitted, result, preparedProposals };
+  }
+
   async #executeOutbound(batch: AccountAuthorityEntityBatchOutbound) {
     const ownerEntityId = normalize(batch.ownerEntityId);
     const ownerReplicaKey = entityReplicaKey(ownerEntityId, batch.ownerSignerId);
@@ -632,55 +741,9 @@ export class TsAccountWorkerAuthority {
     const localBoardAuthority = certifiedBoardFor(this.#env, batch.entityState, ownerEntityId);
     const txs = outboundAdmissions(this.#env, batch);
     const baseRoot = coordinator.accountsRoot;
-    // Admission owns lifecycle deduplication and J-claim classification. Run it
-    // once in the resident Account before Entity selects a reciprocal cohort;
-    // concatenating queued rows here would invent a second admission policy.
-    const admitted = txs.length > 0 || batch.envelopeUpdates.length > 0
-      ? await coordinator.prepareAccountFrames({
-          frameId,
-          ...outboundFrameClock(batch),
-          ...(localBoardAuthority ? { localBoardAuthority } : {}),
-          envelopeUpdates: batch.envelopeUpdates,
-          txs,
-          proposals: [],
-        })
-      : undefined;
-    if (admitted) this.#recordPhase('proposal', admitted);
-    const preparedAdmissions = (admitted?.effects ?? []).map((effect, order) => {
-      const request = batch.admissions[order];
-      if (request === undefined || effect.phase !== 'outbound-enqueue'
-        || effect.order !== order || effect.accountId !== normalize(request.account.proofHeader.toEntity)) {
-        throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_ADMISSION_ORDER:${order}`);
-      }
-      return effect.result;
-    });
-    if (preparedAdmissions.length !== batch.admissions.length
-      || preparedAdmissions.some(result => !result.ok)) {
-      throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_ADMISSION_REJECTED:${safeStringify(preparedAdmissions)}`);
-    }
-    materializeOutboundAccounts(batch, admitted?.postAccounts ?? []);
-    const proposalRequests = selectWorkerProposals(this.#env, batch,
-      batch.proposals.map(request => normalize(request.account.proofHeader.toEntity)));
-    const result = await coordinator.prepareAccountFrames({
-      frameId,
-      ...outboundFrameClock(batch),
-      ...(localBoardAuthority ? { localBoardAuthority } : {}),
-      envelopeUpdates: [],
-      txs: [],
-      proposals: proposalRequests,
-    });
-    this.#recordPhase('proposal', result);
-    materializeOutboundAccounts(batch, result.postAccounts ?? []);
-    const preparedProposals = result.effects.map(effect => {
-      const request = proposalRequests[effect.order];
-      const accountId = request?.accountId;
-      if (request === undefined || accountId === undefined
-        || effect.phase !== 'outbound-proposal' || effect.accountId !== accountId) {
-        throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_PROPOSAL_ORDER:${effect.order}:${accountId ?? 'missing'}`);
-      }
-      return { accountId, result: effect.result,
-        ...(request.selectedMempoolTxs === undefined ? {} : { selectedMempoolTxs: request.selectedMempoolTxs }) };
-    });
+    const { admitted, result, preparedProposals } = await this.#prepareOutboundProposals(
+      batch, coordinator, frameId, localBoardAuthority, txs,
+    );
     const {
       generated,
       continuationProposalIds,

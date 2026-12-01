@@ -19,6 +19,51 @@ import {
   withBoardAuthority,
 } from '../authority/board-handover';
 import { txFingerprint } from '../../../protocol/state/tx-multiset';
+import { RecencyMemo } from '../../../support/collections/recency-memo';
+
+type MempoolIndex = Readonly<{
+  length: number;
+  fingerprints: Set<string>;
+  hasBoardHandover: boolean;
+}>;
+
+// Bounded identity memo for immutable EntityReplica.mempool snapshots.
+// Ownership of the Set transfers on append (old key deleted before mutating),
+// so repeated calls on the same snapshot stay pure while steady Hub ingress
+// drops from O(N^2) txFingerprint/Set rebuilds to O(1) per admitted tx.
+const mempoolIndexMemo = new RecencyMemo<readonly EntityTx[], MempoolIndex>(1_024);
+
+const buildMempoolIndex = (mempool: readonly EntityTx[]): MempoolIndex => {
+  const fingerprints = new Set<string>();
+  let hasBoardHandover = false;
+  for (const tx of mempool) {
+    if (tx.type === 'accountInput') fingerprints.add(txFingerprint(tx));
+    else if (tx.type === 'boardHandover') hasBoardHandover = true;
+  }
+  return { length: mempool.length, fingerprints, hasBoardHandover };
+};
+
+const readMempoolIndex = (mempool: readonly EntityTx[]): MempoolIndex => {
+  if (mempool.length === 0) {
+    return { length: 0, fingerprints: new Set<string>(), hasBoardHandover: false };
+  }
+  const cached = mempoolIndexMemo.get(mempool);
+  if (cached && cached.length === mempool.length) return cached;
+  const built = buildMempoolIndex(mempool);
+  mempoolIndexMemo.set(mempool, built);
+  return built;
+};
+
+const takeMempoolIndex = (mempool: readonly EntityTx[]): { fingerprints: Set<string>; hasBoardHandover: boolean } => {
+  if (mempool.length === 0) return { fingerprints: new Set<string>(), hasBoardHandover: false };
+  const cached = mempoolIndexMemo.get(mempool);
+  if (cached && cached.length === mempool.length) {
+    mempoolIndexMemo.delete(mempool);
+    return { fingerprints: cached.fingerprints, hasBoardHandover: cached.hasBoardHandover };
+  }
+  const built = buildMempoolIndex(mempool);
+  return { fingerprints: built.fingerprints, hasBoardHandover: built.hasBoardHandover };
+};
 
 export type EntityTransactionAdmission = {
   localCanPropose: boolean;
@@ -38,13 +83,26 @@ export const appendEntityMempoolTransactions = (
   mempool: readonly EntityTx[],
   admitted: readonly EntityTx[],
 ): EntityTx[] => {
-  if (!admitted.some(tx => tx.type === 'accountInput')) return [...mempool, ...admitted];
-  const seen = new Set(
-    mempool.filter(tx => tx.type === 'accountInput').map(txFingerprint),
-  );
+  if (admitted.length === 0) return [...mempool];
+  if (!admitted.some(tx => tx.type === 'accountInput')) {
+    const appended = [...mempool, ...admitted];
+    const cached = mempoolIndexMemo.get(mempool);
+    if (cached && cached.length === mempool.length) {
+      mempoolIndexMemo.delete(mempool);
+      mempoolIndexMemo.set(appended, {
+        length: appended.length,
+        fingerprints: cached.fingerprints,
+        hasBoardHandover: cached.hasBoardHandover || admitted.some(tx => tx.type === 'boardHandover'),
+      });
+    }
+    return appended;
+  }
+  const { fingerprints: seen, hasBoardHandover: inheritedHandover } = takeMempoolIndex(mempool);
+  let hasBoardHandover = inheritedHandover;
   const appended = [...mempool];
   for (const tx of admitted) {
     if (tx.type !== 'accountInput') {
+      if (tx.type === 'boardHandover') hasBoardHandover = true;
       appended.push(tx);
       continue;
     }
@@ -53,6 +111,7 @@ export const appendEntityMempoolTransactions = (
     seen.add(fingerprint);
     appended.push(tx);
   }
+  mempoolIndexMemo.set(appended, { length: appended.length, fingerprints: seen, hasBoardHandover });
   return appended;
 };
 
@@ -64,7 +123,7 @@ const addAdmittedTransactions = (
   trustedLocalCrossJurisdiction: boolean,
 ): EntityTx[] => {
   const { env, workingReplica } = context;
-  const deduped = appendEntityMempoolTransactions([], admitted);
+  const deduped = admitted.length <= 1 ? admitted : appendEntityMempoolTransactions([], admitted);
   if (deduped.length === 0) return [];
   if (!localCanPropose && workingReplica.lastConsensusProgressAt === undefined) {
     workingReplica.lastConsensusProgressAt = env.state.timestamp;
@@ -142,10 +201,16 @@ export const admitEntityTransactions = async (
   accountWorkOnly = false,
 ): Promise<EntityTransactionAdmission> => {
   const { env, entityInput, workingReplica } = context;
-  const pendingConfig = getPendingBoardHandoverConfig(
-    workingReplica.state,
-    [...workingReplica.mempool, ...(entityInput.entityTxs ?? [])],
-  );
+  const supplied = entityInput.entityTxs ?? [];
+  const hasPendingBoardHandover =
+    (workingReplica.mempool.length > 0 && readMempoolIndex(workingReplica.mempool).hasBoardHandover) ||
+    supplied.some(tx => tx.type === 'boardHandover');
+  const pendingConfig = hasPendingBoardHandover
+    ? getPendingBoardHandoverConfig(
+        workingReplica.state,
+        [...workingReplica.mempool, ...supplied],
+      )
+    : null;
   const authorityReplica = pendingConfig
     ? { ...workingReplica, state: withBoardAuthority(workingReplica.state, pendingConfig) }
     : workingReplica;
@@ -162,7 +227,6 @@ export const admitEntityTransactions = async (
     assertLocalJRebroadcastAllowed(workingReplica);
   }
 
-  const supplied = entityInput.entityTxs ?? [];
   const admitted = accountWorkOnly
     ? []
     : appendDefaultProposerCrossJMaterializations(
