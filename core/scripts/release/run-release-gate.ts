@@ -98,6 +98,7 @@ const RUNTIME_CORE_TESTS = [
   'core/__tests__/storage/recovery/persistence-inspect.test.ts',
   'core/__tests__/security/watchtower/watchtower-rpc-last-resort.test.ts',
   'core/__tests__/security/watchtower/watchtower-restart-resilience.test.ts',
+  'core/__tests__/security/watchtower/watchtower-tron-submission.test.ts',
   'core/__tests__/security/policy/terminal-resource-bounds.test.ts',
   'native/__tests__/desktop-security.test.ts',
   'native/__tests__/extension-security.test.ts',
@@ -154,9 +155,10 @@ const ciPreE2eSteps: GateStep[] = [
   { name: 'bootstrap soundcheck', command: 'bun run prod:bootstrap:soundcheck', timeoutMs: 1_200_000 },
 ];
 
-// React is the launch wallet. Each group uses the existing production stand,
-// its real contracts and an isolated state directory retained as CI evidence.
-const walletE2eSteps: GateStep[] = (
+// React (/ui/) and Svelte (/app) are equally important launch wallets (owner 2026-11-09).
+// Each group uses the existing production stand, its real contracts and an isolated
+// state directory retained as CI evidence.
+const reactWalletE2eSteps: GateStep[] = (
   [
     [
       'React payment and admission E2E',
@@ -210,6 +212,36 @@ const walletE2eSteps: GateStep[] = (
     },
   ]);
 
+const svelteWalletE2eSteps: GateStep[] = (
+  [
+    [
+      'Svelte payment, swap notification and onboarding E2E',
+      'e2e-svelte-pay.spec.ts,e2e-svelte-swap-notification.spec.ts,e2e-svelte-tutorial.spec.ts',
+      'pay-swap',
+    ],
+    [
+      'Svelte cross-swap and lending E2E',
+      'e2e-svelte-cross-tutorial.spec.ts,lending/e2e-svelte-principal.spec.ts',
+      'cross-lending',
+    ],
+    [
+      'Svelte dispute and tower recovery E2E',
+      'e2e-svelte-dispute-finality.spec.ts,e2e-svelte-tower-restore.spec.ts',
+      'dispute-recovery',
+    ],
+  ] as const
+).map<GateStep>(([name, tests, directory]) => ({
+  name,
+  command:
+    `XLN_LOCAL_PROD_SMOKE_DIR=.logs/gates/svelte-${directory} ` +
+    `XLN_LOCAL_PROD_SMOKE_WALLET_UI=svelte ` +
+    `XLN_LOCAL_PROD_SMOKE_WALLET_TESTS=${tests} ` +
+    `bun run stand:run --reason svelte-${directory} --timeout-ms 240000 -- bun run prod:smoke:local`,
+  timeoutMs: 300_000,
+}));
+
+const walletE2eSteps: GateStep[] = [...reactWalletE2eSteps, ...svelteWalletE2eSteps];
+
 const ciSteps: GateStep[] = [...ciPreE2eSteps, ...walletE2eSteps];
 
 const releaseSteps: GateStep[] = [
@@ -238,7 +270,7 @@ const releaseSteps: GateStep[] = [
   { name: 'hub 10k storage benchmark', command: 'bun run bench:radapter:hub10k', timeoutMs: 1_200_000 },
   { name: 'frozen core final', command: 'bun run frozen-core:check', timeoutMs: 30_000 },
   { name: 'Foundation release Hanko', command: 'bun run foundation-release:verify', timeoutMs: 30_000 },
-  // Frozen Svelte and deferred product journeys remain outside launch evidence.
+  // Owning browser E2E for both launch wallets: React (/ui/) and Svelte (/app).
   ...walletE2eSteps,
 ];
 

@@ -1,7 +1,10 @@
 name: build-and-test
 
 on:
-  # Owner policy: local verification before direct main pushes; no automatic CI.
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -317,9 +320,9 @@ jobs:
   e2e-tests:
     name: E2E Tests
     runs-on: ubuntu-latest
-    # The gate:ci step watchdogs add up to 74 minutes; the job cap
-    # must stay above them so a slow step fails with its own named watchdog.
-    timeout-minutes: 90
+    # The gate:ci step watchdogs (React + Svelte wallet groups) require headroom
+    # so any slow step fails with its own named watchdog.
+    timeout-minutes: 115
     needs: [build-xln, frontend-build, contracts-test]
     steps:
       - name: Checkout
@@ -413,6 +416,9 @@ jobs:
             .logs/gates/react-*/wallet-results.json
             .logs/gates/react-*/wallet-artifact.json
             .logs/gates/react-*/wallet-artifacts/
+            .logs/gates/svelte-*/wallet-browser.log
+            .logs/gates/svelte-*/wallet-results.json
+            .logs/gates/svelte-*/wallet-artifacts/
             .logs/e2e-parallel/
             test-results/
             playwright-report/

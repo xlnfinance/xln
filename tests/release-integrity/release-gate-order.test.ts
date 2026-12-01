@@ -43,7 +43,7 @@ describe('release gate ordering', () => {
   });
 
   for (const profile of ['ci', 'release']) {
-    test(`${profile} runs React payment, credit, swap, cross-swap, dispute, protection, recovery and lending after cheaper release checks`, () => {
+    test(`${profile} runs React and Svelte owning wallet E2E after cheaper release checks`, () => {
       const result = Bun.spawnSync({
         cmd: ['bun', 'core/scripts/release/run-release-gate.ts', `--profile=${profile}`, '--plan'],
         cwd: process.cwd(),
@@ -68,7 +68,12 @@ describe('release gate ordering', () => {
         'e2e-tower-restore.spec.ts,e2e-sovereignty.spec.ts',
         'e2e-lending.spec.ts,lending/e2e-bank-policy.spec.ts,lending/e2e-demand.spec.ts,lending/e2e-principal.spec.ts,lending/e2e-unfunded.spec.ts',
         'e2e-demo-sync.spec.ts,e2e-tutorial-company.spec.ts',
+        'e2e-svelte-pay.spec.ts,e2e-svelte-swap-notification.spec.ts,e2e-svelte-tutorial.spec.ts',
+        'e2e-svelte-cross-tutorial.spec.ts,lending/e2e-svelte-principal.spec.ts',
+        'e2e-svelte-dispute-finality.spec.ts,e2e-svelte-tower-restore.spec.ts',
       ]);
+      const svelteCommands = browserCommands.filter(command => command.includes('XLN_LOCAL_PROD_SMOKE_WALLET_UI=svelte'));
+      expect(svelteCommands).toHaveLength(3);
       for (const command of browserCommands) {
         expect(command).toContain('bun run stand:run');
         expect(command).toContain('bun run prod:smoke:local');
@@ -79,6 +84,14 @@ describe('release gate ordering', () => {
       expect(stdout).not.toMatch(/bun run test:e2e:(?:fast|core|full)/);
     });
   }
+
+  test('build-and-test workflow runs automatically on pushes and PRs to main', () => {
+    const workflow = readFileSync('.github/workflows/build-and-test.yml', 'utf8');
+    expect(workflow).toContain('push:\n    branches: [main]');
+    expect(workflow).toContain('pull_request:\n    branches: [main]');
+    expect(workflow).toContain('workflow_dispatch:');
+    expect(workflow).toContain('.logs/gates/svelte-*/wallet-results.json');
+  });
 
   test('release runtime core includes the exact recursive cross-j family', () => {
     const result = Bun.spawnSync({

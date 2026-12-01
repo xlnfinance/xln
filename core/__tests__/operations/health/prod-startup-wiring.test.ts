@@ -725,7 +725,7 @@ describe('production startup wiring', () => {
     expect(standaloneServer).toContain(
       "const predeployedJurisdictionKey = String(process.env['XLN_PREDEPLOYED_JURISDICTION_KEY'] || '').trim();",
     );
-    expect(standaloneServer).toContain('trustedJurisdictionRpcBindings: resolveTrustedServerRestoreRpcBindings(),');
+    expect(standaloneServer).toContain('trustedJurisdictionRpcBindings: resolveTrustedServerRestoreRpcBindings(configured),');
     expect(readFileSync(join(repoRoot, 'core/api/server/catalog/restore-rpc-bindings.ts'), 'utf8')).toContain(
       'const jurisdictionRef = getJurisdictionIdentityRef(selected);',
     );
