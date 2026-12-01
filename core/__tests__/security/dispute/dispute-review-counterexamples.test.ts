@@ -140,7 +140,7 @@ test('review 3: dirty Pull drafts require a signer and wait behind an immutable 
   expect(result.newState.accounts.get(peer)!.disputePrepare).toEqual(account.disputePrepare);
 });
 
-test('review 4: TRON appointments are refused by builder and tower admission', async () => {
+test('review 4: native TRON appointments are built and admitted for TronSigner submission', async () => {
   const { buildDelayedLastResortAppointments } = await import('../../../watchtower/last-resort-appointment');
   const { deriveRuntimeSignerPrivateKey } = await import('../../../storage/recovery/bundle/seed-identity');
   const { buildTowerAppointmentOwnerMessage } = await import('../../../storage/recovery/bundle/crypto');
@@ -162,8 +162,10 @@ test('review 4: TRON appointments are refused by builder and tower admission', a
   const evm = await buildDelayedLastResortAppointments(context, [watched]);
   expect(evm.failures).toEqual([]);
   expect(evm.uploads).toHaveLength(1);
-  const appointment = evm.uploads[0]!.appointment;
-  appointment.lastResortPayload!.watch!.chainId = 728126428;
+  const tron = await buildDelayedLastResortAppointments(context, [{ ...watched, chainId: 728126428 }]);
+  expect(tron.failures).toEqual([]);
+  expect(tron.uploads).toHaveLength(1);
+  const appointment = tron.uploads[0]!.appointment;
   appointment.ownerProof.signature = await ownerWallet.signMessage(buildTowerAppointmentOwnerMessage(
     runtimeId, 'delayed_last_resort', appointment.lookupKey, appointment.slot, appointment.bundle,
     appointment.ownerProof.signedAt, appointment.lastResortPayload,
@@ -174,14 +176,11 @@ test('review 4: TRON appointments are refused by builder and tower admission', a
     const response = await handleTowerAppointment(new Request('http://tower/api/tower/appointment', {
       method: 'PUT', body: safeStringify(appointment),
     }), store);
-    expect(await response.json()).toMatchObject({ ok: false, error: 'WATCHTOWER_TRON_SUBMISSION_UNSUPPORTED: Native TRON watchtower submission is unavailable.' });
+    expect(await response.json()).toMatchObject({ ok: true });
   } finally {
     await store.close();
     await rm(path, { recursive: true, force: true });
   }
-  const tron = await buildDelayedLastResortAppointments(context, [{ ...watched, chainId: 728126428 }]);
-  expect(tron.uploads).toHaveLength(0);
-  expect(tron.failures[0]?.error).toContain('WATCHTOWER_TRON_SUBMISSION_UNSUPPORTED');
 });
 
 test.each(['exact', 'nonce', 'role', 'body', 'hash'] as const)(

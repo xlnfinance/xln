@@ -1,4 +1,4 @@
-import { assertWatchtowerSubmissionSupported } from './submission-support';
+import { assertWatchtowerSubmissionSupported, createWatchtowerSigner } from './submission-support';
 import { JsonRpcProvider, Wallet, ethers } from 'ethers';
 import { Depository__factory } from '../../jurisdictions/typechain-types/index.ts';
 import {
@@ -329,6 +329,9 @@ type WatchtowerSweepOptions = {
   lookupKey?: string;
   towerPrivateKey?: string;
   allowedRpcUrls?: string[];
+  tronFullHost?: string;
+  tronSolidityHost?: string;
+  tronApiKey?: string;
   now?: () => number;
   txWaitTimeoutMs?: number;
   rpcTimeoutMs?: number;
@@ -336,49 +339,52 @@ type WatchtowerSweepOptions = {
     getBlockNumber: () => Promise<number>;
     getBlock?: (blockTag: string | number) => Promise<{ timestamp: number | bigint } | null>;
     getLogs?: (filter: Record<string, unknown>) => Promise<WatchtowerLog[]>;
+    send?: (method: string, params: unknown[]) => Promise<unknown>;
   } | JsonRpcProvider;
   contractFactory?: (
     target: TowerLastResortWatchV1 | TowerCounterDisputeRemedy,
     towerWallet: Wallet,
     provider: WatchtowerSweepProvider | JsonRpcProvider,
-  ) => {
-    _accounts: (acctKey: string) => Promise<{
-      nonce: bigint;
-      disputeHash: string;
-      disputeTimeout: bigint;
-      disputeStartTimestamp: bigint;
-      leftResponseSeconds: bigint;
-      rightResponseSeconds: bigint;
-      disputeInitialProofbodyHash: string;
-      disputeInitialProposerIsLeft: boolean;
-      disputeCounterNonce: bigint;
-      disputeCounterProofbodyHash: string;
-      disputeCounterProposerIsLeft: boolean;
-      starterInitialArgumentsCommitment: string;
-      starterCounterArgumentsCommitment: string;
-      starterCounterProofCommitment: string;
-      disputeStartedByLeft: boolean;
-    }>;
-    watchtowerCounterDispute: (
-      entityId: string,
-      finalization: {
-        counterentity: string;
-        initialNonce: number;
-        finalNonce: number;
-        proposerIsLeft: boolean;
-        initialProofbodyHash: string;
-        finalProofbody: ReturnType<typeof towerProofBodyForAbi>;
-        starterArguments: string;
-        otherArguments: string;
-        sig: string;
-        startedByLeft: boolean;
-        cooperative: false;
-      },
-      lastResortWindowSeconds: number,
-      appointmentSequence: number,
-      ownerAuthorizationHanko: string,
-    ) => Promise<{ hash?: string; wait?: () => Promise<{ blockNumber?: number } | null> }>;
-  };
+  ) => Promise<WatchtowerDepositoryContract> | WatchtowerDepositoryContract;
+};
+
+type WatchtowerDepositoryContract = {
+  _accounts: (acctKey: string) => Promise<{
+    nonce: bigint;
+    disputeHash: string;
+    disputeTimeout: bigint;
+    disputeStartTimestamp: bigint;
+    leftResponseSeconds: bigint;
+    rightResponseSeconds: bigint;
+    disputeInitialProofbodyHash: string;
+    disputeInitialProposerIsLeft: boolean;
+    disputeCounterNonce: bigint;
+    disputeCounterProofbodyHash: string;
+    disputeCounterProposerIsLeft: boolean;
+    starterInitialArgumentsCommitment: string;
+    starterCounterArgumentsCommitment: string;
+    starterCounterProofCommitment: string;
+    disputeStartedByLeft: boolean;
+  }>;
+  watchtowerCounterDispute: (
+    entityId: string,
+    finalization: {
+      counterentity: string;
+      initialNonce: number;
+      finalNonce: number;
+      proposerIsLeft: boolean;
+      initialProofbodyHash: string;
+      finalProofbody: ReturnType<typeof towerProofBodyForAbi>;
+      starterArguments: string;
+      otherArguments: string;
+      sig: string;
+      startedByLeft: boolean;
+      cooperative: false;
+    },
+    lastResortWindowSeconds: number,
+    appointmentSequence: number,
+    ownerAuthorizationHanko: string,
+  ) => Promise<{ hash?: string; wait?: () => Promise<{ blockNumber?: number } | null> }>;
 };
 
 const DEFAULT_ALLOWED_RPC_URLS = [
@@ -448,6 +454,7 @@ const readProviderBlockTimestamp = async (
   provider: WatchtowerSweepProvider | JsonRpcProvider,
   blockNumber: number,
   timeoutMs: number,
+  label = 'WATCHTOWER_BLOCK_TIMESTAMP',
 ): Promise<bigint> => {
   // Prefer raw eth_getBlockByNumber so reused JsonRpcProvider clients cannot
   // serve a cached getBlock('latest') after anvil time jumps / mines.
@@ -456,14 +463,14 @@ const readProviderBlockTimestamp = async (
     const raw = await withWatchtowerRpcTimeout(sender.send('eth_getBlockByNumber', [
       `0x${BigInt(blockNumber).toString(16)}`,
       false,
-    ]), 'WATCHTOWER_BLOCK_TIMESTAMP', timeoutMs) as { timestamp?: string } | null;
+    ]), label, timeoutMs) as { timestamp?: string } | null;
     const hex = raw?.timestamp;
     if (typeof hex === 'string' && hex.startsWith('0x')) {
       return BigInt(hex);
     }
   }
   if (typeof provider.getBlock === 'function') {
-    const block = await withWatchtowerRpcTimeout(provider.getBlock(blockNumber), 'WATCHTOWER_BLOCK_TIMESTAMP', timeoutMs);
+    const block = await withWatchtowerRpcTimeout(provider.getBlock(blockNumber), label, timeoutMs);
     const rawTimestamp = block?.timestamp;
     if (typeof rawTimestamp === 'bigint' && rawTimestamp >= 0n) return rawTimestamp;
     if (typeof rawTimestamp === 'number' && Number.isFinite(rawTimestamp) && rawTimestamp >= 0) {
@@ -566,32 +573,31 @@ const encodeDisputeHash = (
 );
 
 const findFirstBlockAtOrAfterTimestamp = async (
-  provider: Pick<WatchtowerSweepProvider, 'getBlock'>,
+  provider: WatchtowerSweepProvider | JsonRpcProvider,
   latestBlock: number,
   timestamp: bigint,
   timeoutMs: number,
 ): Promise<number> => {
-  if (typeof provider.getBlock !== 'function') {
-    throw new Error('WATCHTOWER_PROVIDER_GET_BLOCK_UNAVAILABLE');
-  }
+  // Use raw eth_getBlockByNumber via readProviderBlockTimestamp so native TRON
+  // nodes (which emit stateRoot="0x") never trip ethers full-block formatting.
   let low = 0;
   let high = latestBlock;
   while (low < high) {
     const middle = low + Math.floor((high - low) / 2);
-    const block = await withWatchtowerRpcTimeout(
-      provider.getBlock(middle),
-      `WATCHTOWER_BLOCK_SEARCH:${middle}`,
+    const blockTimestamp = await readProviderBlockTimestamp(
+      provider,
+      middle,
       timeoutMs,
+      `WATCHTOWER_BLOCK_SEARCH:${middle}`,
     );
-    if (!block) throw new Error(`WATCHTOWER_BLOCK_NOT_FOUND:${middle}`);
-    if (BigInt(block.timestamp) < timestamp) low = middle + 1;
+    if (blockTimestamp < timestamp) low = middle + 1;
     else high = middle;
   }
   return low;
 };
 
 const findActiveDisputeContext = async (
-  provider: Pick<WatchtowerSweepProvider, 'getBlock' | 'getLogs'>,
+  provider: WatchtowerSweepProvider | JsonRpcProvider,
   watch: TowerLastResortWatchV1,
   account: OnchainDisputeAccount,
   currentBlock: bigint,
@@ -876,7 +882,7 @@ const processLastResortAppointment = async (
     ? watch.rpcUrl
     : assertWatchtowerRpcUrlAllowed(watch.rpcUrl, context.allowedRpcUrls);
   const provider = context.providerFactory(rpcUrl, watch.chainId);
-  const depository = context.contractFactory(watch, context.towerWallet, provider);
+  const depository = await context.contractFactory(watch, context.towerWallet, provider);
   const acctKey = computeAccountKey(watch.watchedEntityId, watch.counterentity);
   const { rpcTimeoutMs } = context;
   const account = await withWatchtowerRpcTimeout(depository._accounts(acctKey), 'WATCHTOWER_ACCOUNT_READ', rpcTimeoutMs);
@@ -1014,14 +1020,20 @@ export const runWatchtowerSweep = async (
   const customProviderFactory = options?.providerFactory;
   const providerFactory: SweepProviderFactory = customProviderFactory
     || ((rpcUrl: string, chainId: number) => createXlnJsonRpcProvider(rpcUrl, chainId));
-  const defaultContractFactory: SweepContractFactory = (target, wallet, provider) => {
+  const defaultContractFactory: SweepContractFactory = async (target, wallet, provider) => {
     if (!(provider instanceof JsonRpcProvider)) {
       throw new Error('WATCHTOWER_JSON_RPC_PROVIDER_REQUIRED');
     }
-    return Depository__factory.connect(
-      target.depositoryAddress,
-      wallet.connect(provider),
-    );
+    const signer = await createWatchtowerSigner({
+      chainId: target.chainId,
+      rpcUrl: target.rpcUrl,
+      provider,
+      towerWallet: wallet,
+      ...(options?.tronFullHost ? { tronFullHost: options.tronFullHost } : {}),
+      ...(options?.tronSolidityHost ? { tronSolidityHost: options.tronSolidityHost } : {}),
+      ...(options?.tronApiKey ? { tronApiKey: options.tronApiKey } : {}),
+    });
+    return Depository__factory.connect(target.depositoryAddress, signer);
   };
   const contractFactory = options?.contractFactory ?? defaultContractFactory;
   const context: WatchtowerSweepContext = {
