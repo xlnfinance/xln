@@ -178,12 +178,19 @@ const incrementOutcome = (stage: MutablePaymentLedgerStage, key: string, count =
   stage.outcomes.set(key, (stage.outcomes.get(key) ?? 0) + count);
 };
 
+const AUDITED_LEDGER_HOPS = new Set<AccountDeliveryHop>([
+  'committed-output',
+  'direct-admitted',
+  'account-apply-done',
+]);
+
 const recordPaymentLedger = (
   hop: AccountDeliveryHop,
   inputs: readonly AccountInput[],
   fields: Readonly<Record<string, unknown>>,
 ): void => {
   if (!ledgerEnabled()) return;
+  if (!traceEnabled() && !AUDITED_LEDGER_HOPS.has(hop)) return;
   const stage = mutableLedgerStage(hop);
   stage.lastAtUnixMs = Date.now();
   const outcome = typeof fields['outcome'] === 'string' ? fields['outcome'] : null;
