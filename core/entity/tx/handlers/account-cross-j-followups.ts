@@ -1,6 +1,7 @@
 import { haltRuntimeFailure, rejectFailure } from "../../../protocol/errors/failure-taxonomy";
 
 import { normalizeEntityRef } from '../account-key';
+import { crossJurisdictionPullRole } from '../j-events-htlc/cross-jurisdiction-helpers';
 import type { AccountTx, RuntimeOverlayRecord } from '../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { EntityInput, EntityOutput, EntityState } from '../../types';
@@ -240,33 +241,6 @@ const committedPullMatchesRoute = (
   );
 };
 
-const getCommittedPullRole = (
-  route: CrossJurisdictionSwapRoute,
-  currentEntityId: string,
-  counterpartyEntityId: string,
-  pullId: string,
-): Readonly<{ leg: 'source' | 'target'; sourceHubCommitted: boolean }> | null => {
-  const sourceHubId = normalizeEntityRef(route.source.counterpartyEntityId);
-  const sourceUserId = normalizeEntityRef(route.source.entityId);
-  const targetHubId = normalizeEntityRef(route.target.entityId);
-  const targetUserId = normalizeEntityRef(route.target.counterpartyEntityId);
-  const sourcePull = route.sourcePull?.pullId === pullId;
-  const targetPull = route.targetPull?.pullId === pullId;
-  const sourceHubCommitted =
-    sourcePull && currentEntityId === sourceHubId && counterpartyEntityId === sourceUserId;
-  if (sourceHubCommitted) return { leg: 'source', sourceHubCommitted: true };
-  if (sourcePull && currentEntityId === sourceUserId && counterpartyEntityId === sourceHubId) {
-    return { leg: 'source', sourceHubCommitted: false };
-  }
-  if (targetPull && currentEntityId === targetHubId && counterpartyEntityId === targetUserId) {
-    return { leg: 'target', sourceHubCommitted: false };
-  }
-  if (targetPull && currentEntityId === targetUserId && counterpartyEntityId === targetHubId) {
-    return { leg: 'target', sourceHubCommitted: false };
-  }
-  return null;
-};
-
 const admitCommittedSourcePullToBook = (
   env: EntityRuntimeContext,
   state: EntityState,
@@ -322,84 +296,50 @@ const queueBookAdmissionOnCommittedPull = (
   swapOffersCreated: SwapOfferEvent[],
   storageChanges: RuntimeOverlayRecord[],
 ): boolean => {
-  const carriedRoute = accountTx.data.crossJurisdictionRoute;
-  if (accountTx.data.crossJurisdiction && !carriedRoute) {
-    throw haltRuntimeFailure("CROSS_J_COMMITTED_PULL_ROUTE_MISSING", `CROSS_J_COMMITTED_PULL_ROUTE_MISSING:${accountTx.data.pullId}`);
+  const { crossJurisdiction: binding, crossJurisdictionRoute: carriedRoute, pullId } = accountTx.data;
+  if (!carriedRoute) {
+    if (!binding) return false;
+    throw haltRuntimeFailure('CROSS_J_COMMITTED_PULL_ROUTE_MISSING', `CROSS_J_COMMITTED_PULL_ROUTE_MISSING:${pullId}`);
   }
-  if (carriedRoute) {
-    const route = cloneCrossJurisdictionRoute(carriedRoute);
-    newState.crossJurisdictionSwaps = ensureEntityCollectionCandidate(
-      newState.crossJurisdictionSwaps,
-      cloneCrossJurisdictionRoute,
-    );
-    const existing = newState.crossJurisdictionSwaps.get(route.orderId);
-    if (existing?.routeHash && route.routeHash && existing.routeHash.toLowerCase() !== route.routeHash.toLowerCase()) {
-      throw haltRuntimeFailure("CROSS_J_COMMITTED_PULL_ROUTE_CONFLICT", `CROSS_J_COMMITTED_PULL_ROUTE_CONFLICT:${route.orderId}`);
-    }
-    newState.crossJurisdictionSwaps.set(route.orderId, { ...existing, ...route });
+  const carried = cloneCrossJurisdictionRoute(carriedRoute);
+  const routes = ensureEntityCollectionCandidate(
+    newState.crossJurisdictionSwaps,
+    cloneCrossJurisdictionRoute,
+  );
+  newState.crossJurisdictionSwaps = routes;
+  const existing = routes.get(carried.orderId);
+  if (existing?.routeHash && carried.routeHash && existing.routeHash.toLowerCase() !== carried.routeHash.toLowerCase()) {
+    throw haltRuntimeFailure('CROSS_J_COMMITTED_PULL_ROUTE_CONFLICT', `CROSS_J_COMMITTED_PULL_ROUTE_CONFLICT:${carried.orderId}`);
   }
-  const currentEntityId = normalizeEntityRef(newState.entityId);
-  const counterpartyEntityId = normalizeEntityRef(counterpartyId);
-  let handled = false;
-
-  for (const route of newState.crossJurisdictionSwaps?.values?.() ?? []) {
-    const role = getCommittedPullRole(
-      route,
-      currentEntityId,
-      counterpartyEntityId,
-      accountTx.data.pullId,
-    );
-    if (!role) continue;
-    if (!committedPullMatchesRoute(accountTx, route, role.leg)) {
-      throw haltRuntimeFailure("CROSS_J_COMMITTED_PULL_ROUTE_MISMATCH", `CROSS_J_COMMITTED_PULL_ROUTE_MISMATCH: route=${route.orderId} leg=${role.leg} pull=${accountTx.data.pullId}`);
-    }
-    const userLeg =
-      currentEntityId === normalizeEntityRef(route.source.entityId) ||
-      currentEntityId === normalizeEntityRef(route.target.counterpartyEntityId);
-    if (userLeg) {
-      const authorization = newState.crossJurisdictionAuthorizations?.get(route.orderId);
-      if (
-        !authorization ||
-        normalizeEntityRef(authorization.routeHash || '') !== normalizeEntityRef(route.routeHash || '')
-      ) {
-        throw haltRuntimeFailure("CROSS_J_COMMITTED_PULL_AUTH_MISSING", `CROSS_J_COMMITTED_PULL_AUTH_MISSING:${route.orderId}:${currentEntityId}`);
-      }
-      // This mutates only the staged Entity candidate. Runtime publishes both
-      // user sibling candidates together, so neither one-shot authorization is
-      // consumed unless both Account frames have committed successfully.
-      newState.crossJurisdictionAuthorizations!.delete(route.orderId);
-    }
-    const writable = claimWritableCrossJRoute(newState, route.orderId);
-    const admissionRoute = cloneCrossJurisdictionRoute(writable);
-    transitionCrossJurisdictionRouteStatus(
-      admissionRoute,
-      'resting',
-      committedAt,
-    );
-    Object.assign(writable, admissionRoute);
-    newState.crossJurisdictionSwaps?.set(writable.orderId, writable);
-
-    // Opening is admitted only from the source Hub's committed Account frame.
-    // That frame can reach this point only after Runtime atomic admission accepted the
-    // exact source+target proposal pair at the User Runtime and the exact two
-    // resulting ACKs at the Hub Runtime. Re-encoding that fact as a receipt is
-    // redundant and was the source of the old extra protocol round trip.
-    if (!role.sourceHubCommitted) {
-      handled = true;
-      continue;
-    }
-    admitCommittedSourcePullToBook(
-      env,
-      newState,
-      admissionRoute,
-      outputs,
-      swapOffersCreated,
-      storageChanges,
-    );
-    handled = true;
+  const route = existing ? cloneCrossJurisdictionRoute({ ...existing, ...carried }) : carried;
+  const role = crossJurisdictionPullRole(route, pullId, newState.entityId, counterpartyId);
+  if (!role) {
+    routes.set(route.orderId, route);
+    return false;
   }
+  if (!committedPullMatchesRoute(accountTx, route, role.leg)) {
+    throw haltRuntimeFailure('CROSS_J_COMMITTED_PULL_ROUTE_MISMATCH',
+      `CROSS_J_COMMITTED_PULL_ROUTE_MISMATCH: route=${route.orderId} leg=${role.leg} pull=${pullId}`);
+  }
+  if (!role.localIsHub) {
+    const authorizations = newState.crossJurisdictionAuthorizations;
+    const authorization = authorizations?.get(route.orderId);
+    if (!authorizations || !authorization ||
+        normalizeEntityRef(authorization.routeHash || '') !== normalizeEntityRef(route.routeHash || '')) {
+      throw haltRuntimeFailure('CROSS_J_COMMITTED_PULL_AUTH_MISSING',
+        `CROSS_J_COMMITTED_PULL_AUTH_MISSING:${route.orderId}:${normalizeEntityRef(newState.entityId)}`);
+    }
+    // Runtime publishes both user candidates together, consuming both authorizations atomically.
+    authorizations.delete(route.orderId);
+  }
+  transitionCrossJurisdictionRouteStatus(route, 'resting', committedAt);
+  routes.set(route.orderId, route);
 
-  return handled;
+  // The source Hub's committed frame already proves that both proposals and both ACKs were admitted.
+  if (role.leg === 'source' && role.localIsHub) {
+    admitCommittedSourcePullToBook(env, newState, route, outputs, swapOffersCreated, storageChanges);
+  }
+  return true;
 };
 
 const requireCrossPullCloseFillRatio = (fillRatio: number): number => {
@@ -451,83 +391,29 @@ const applyCrossPullCloseFollowup = (
   outputs: EntityInput[],
   storageChanges: RuntimeOverlayRecord[],
 ): boolean => {
-  const fillRatio = requireCrossPullCloseFillRatio(accountTx.data.proof.fillRatio);
-  const decoded = decodeHashLadderBinary(accountTx.data.binary);
+  const { proof, pullId, binary } = accountTx.data;
+  const fillRatio = requireCrossPullCloseFillRatio(proof.fillRatio);
+  const decoded = decodeHashLadderBinary(binary);
   if (decoded.fillRatio !== fillRatio) {
     throw haltRuntimeFailure("CROSS_J_CLOSE_BINARY_RATIO_MISMATCH", `CROSS_J_CLOSE_BINARY_RATIO_MISMATCH: pull=${accountTx.data.pullId} binary=${decoded.fillRatio} proof=${fillRatio}`);
   }
-  const currentEntityId = normalizeEntityRef(newState.entityId);
-  const counterpartyEntityId = normalizeEntityRef(counterpartyId);
-
-  let matched = false;
-  for (const route of newState.crossJurisdictionSwaps?.values() ?? []) {
-    const sourceUserId = normalizeEntityRef(route.source.entityId);
-    const sourceHubId = normalizeEntityRef(route.source.counterpartyEntityId);
-    const targetHubId = normalizeEntityRef(route.target.entityId);
-    const targetUserId = normalizeEntityRef(route.target.counterpartyEntityId);
-    const isSourceHubClose =
-      route.sourcePull?.pullId === accountTx.data.pullId &&
-      route.targetPull?.pullId !== undefined &&
-      currentEntityId === sourceHubId &&
-      counterpartyEntityId === sourceUserId;
-    const isSourceUserClose =
-      route.sourcePull?.pullId === accountTx.data.pullId &&
-      currentEntityId === sourceUserId &&
-      counterpartyEntityId === sourceHubId;
-
-    if (isSourceHubClose || isSourceUserClose) {
-      matched = true;
-      if (assertTerminalPullReplay(route, fillRatio, accountTx.data.binary, accountTx.data.proof)) {
-        if (isSourceHubClose) {
-          removeOrRouteCrossJurisdictionBookOrder(
-            env,
-            newState,
-            route,
-            outputs,
-            'settled',
-            storageChanges,
-          );
-        }
-        continue;
-      }
-      assertCrossPullCloseAllowed(route, fillRatio, 'source', isSourceHubClose, accountTx.data.proof);
-      const { writable, terminal } = applyCrossPullCloseProgress(newState, route.orderId, accountTx.data.proof, fillRatio);
-
-      if (isSourceHubClose) {
-        removeOrRouteCrossJurisdictionBookOrder(env, newState, writable, outputs, terminal, storageChanges);
-      }
-      crossJFollowupLog.debug('pull.close.source_hub_committed', {
-        route: shortOrder(writable.orderId, 12),
-        ratio: fillRatio,
-      });
-      continue;
-    }
-
-    const isTargetUserClose =
-      route.targetPull?.pullId === accountTx.data.pullId &&
-      currentEntityId === targetUserId &&
-      counterpartyEntityId === targetHubId;
-    const isTargetHubClose =
-      route.targetPull?.pullId === accountTx.data.pullId &&
-      currentEntityId === targetHubId &&
-      counterpartyEntityId === targetUserId;
-    if (isTargetUserClose || isTargetHubClose) {
-      matched = true;
-      if (assertTerminalPullReplay(route, fillRatio, accountTx.data.binary, accountTx.data.proof)) continue;
-      // Account consensus already proved that the target Hub authored this
-      // cross_pull_close. currentEntityId only identifies which side is
-      // projecting the committed bilateral frame; it never changes authorship.
-      assertCrossPullCloseAllowed(route, fillRatio, 'target', isTargetHubClose, accountTx.data.proof);
-      const { writable } = applyCrossPullCloseProgress(newState, route.orderId, accountTx.data.proof, fillRatio);
-      crossJFollowupLog.debug('pull.close.settled', {
-        route: shortOrder(writable.orderId, 12),
-        ratio: fillRatio,
-      });
-    }
+  const route = newState.crossJurisdictionSwaps?.get(proof.orderId);
+  const role = route && crossJurisdictionPullRole(route, pullId, newState.entityId, counterpartyId);
+  if (!route || !role || (role.leg === 'source' && role.localIsHub && !route.targetPull?.pullId)) {
+    throw haltRuntimeFailure('CROSS_J_PULL_CLOSE_ROUTE_MISSING', `CROSS_J_PULL_CLOSE_ROUTE_MISSING: pull=${pullId} order=${proof.orderId}`);
   }
-  if (!matched) {
-    throw haltRuntimeFailure("CROSS_J_PULL_CLOSE_ROUTE_MISSING", `CROSS_J_PULL_CLOSE_ROUTE_MISSING: pull=${accountTx.data.pullId} order=${accountTx.data.proof.orderId}`);
+  const sourceHub = role.leg === 'source' && role.localIsHub;
+  if (assertTerminalPullReplay(route, fillRatio, binary, proof)) {
+    if (sourceHub) removeOrRouteCrossJurisdictionBookOrder(env, newState, route, outputs, 'settled', storageChanges);
+    return true;
   }
+  assertCrossPullCloseAllowed(route, fillRatio, role.leg, role.localIsHub, proof);
+  const { writable, terminal } = applyCrossPullCloseProgress(newState, route.orderId, proof, fillRatio);
+  if (sourceHub) removeOrRouteCrossJurisdictionBookOrder(env, newState, writable, outputs, terminal, storageChanges);
+  crossJFollowupLog.debug(role.leg === 'source' ? 'pull.close.source_hub_committed' : 'pull.close.settled', {
+    route: shortOrder(writable.orderId, 12),
+    ratio: fillRatio,
+  });
   return true;
 };
 

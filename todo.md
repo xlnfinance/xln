@@ -67,7 +67,7 @@ Testnet evidence never authorizes real-funds activation.
 
 The candidate is publishable only after all of the following are green on the same bytes
 and the independent contract/runtime audit reports no blocker (owner 2026-11-14: a green
-full Studio verify lands a change; the three-AI quorum is no longer required):
+full verify lands a change; the three-AI quorum is no longer required):
 
 - `bun run check`
 - `bun run gate:release`

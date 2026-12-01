@@ -42,6 +42,8 @@
     "tron-nile": {
       "name": "TRON Nile",
       "chainId": 3448148188,
+      "mode": "tron",
+      "tronFullHost": "https://nile.trongrid.io",
       "rpc": "https://nile.trongrid.io/jsonrpc",
       "blockTimeMs": 3000,
       "entityProviderDeploymentBlock": 69421628,
@@ -102,6 +104,7 @@
     "ethereum-sepolia": {
       "name": "Ethereum Sepolia",
       "chainId": 11155111,
+      "mode": "rpc",
       "rpc": "https://ethereum-sepolia-rpc.publicnode.com",
       "blockTimeMs": 12000,
       "entityProviderDeploymentBlock": 11893359,

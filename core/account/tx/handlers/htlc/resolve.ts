@@ -54,7 +54,6 @@ function getHtlcErrorResolveError(
   currentJHeight: number,
   currentTimestamp: number,
 ): string | undefined {
-  const callerIsBeneficiary = byLeft !== lock.senderIsLeft;
   const callerIsPayer = byLeft === lock.senderIsLeft;
   const expired = isHtlcDeadlineExpired(lock, {
     timestamp: currentTimestamp,
@@ -62,7 +61,7 @@ function getHtlcErrorResolveError(
   });
   // Before expiry only the beneficiary may cancel. Letting the payer submit an
   // arbitrary error would make the conditional payment revocable on demand.
-  if (!callerIsBeneficiary && !(callerIsPayer && expired)) {
+  if (callerIsPayer && !expired) {
     return 'Only beneficiary can release an active HTLC; payer can cancel only after expiry';
   }
   if (data.reason === 'timeout' && !expired) return 'Lock not expired yet';

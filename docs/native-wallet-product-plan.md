@@ -50,7 +50,7 @@ iOS and Android should not pretend they can run an unrestricted wallet daemon fo
    - Runs from the same UI/runtime artifact.
    - Keeps process alive when window closes.
    - Handles `xln://` links and local desktop notifications.
-   - Good first test target on Mac Studio without Apple mobile signing.
+   - Good first local desktop test target without Apple mobile signing.
 
 3. **Browser extension companion**
    - Opens `xln://` payment links into local wallet.

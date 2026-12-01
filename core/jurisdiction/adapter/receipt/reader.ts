@@ -438,16 +438,25 @@ export const readAuthenticatedReceiptRange = async (
   const logs = logsByBlock
     .flat()
     .sort((left, right) => left.blockNumber - right.blockNumber || left.index - right.index);
-  if (commitment === 'tron-complete-receipts') {
-    await crossCheckTronLogs(send, fromBlock, toBlock, addresses, logs);
-  }
-  const fenceBlocks = await readCanonicalBlocks(
-    send, rangeHeights, concurrentChunks, matchesWatchedBloom, withStateRoot, sendBatch,
-  );
-  assertContiguousBlocks(fenceBlocks, profile.expectedParent);
-  assertRangeFenceUnchanged(rangeBlocks, fenceBlocks);
   const tipBlock = rangeBlocks.at(-1);
   if (!tipBlock) throw new Error('J_RECEIPT_RANGE_EMPTY');
+  if (commitment === 'tron-complete-receipts') {
+    await crossCheckTronLogs(send, fromBlock, toBlock, addresses, logs);
+    const fenceBlocks = await readCanonicalBlocks(
+      send, rangeHeights, concurrentChunks, matchesWatchedBloom, withStateRoot, sendBatch,
+    );
+    assertContiguousBlocks(fenceBlocks, profile.expectedParent);
+    assertRangeFenceUnchanged(rangeBlocks, fenceBlocks);
+  } else {
+    // Pass 1 already verified ethereumHeaderHash(header) === hash and continuous
+    // parentHash links from anchorHeight through toBlock. Re-reading only the
+    // tip header authenticates the entire ancestor chain against post-receipt
+    // reorgs without doubling header RPC traffic on catch-up and reload.
+    const fenceTip = await readCanonicalBlocks(
+      send, [toBlock], 1, matchesWatchedBloom, true, sendBatch,
+    );
+    assertRangeFenceUnchanged([tipBlock], fenceTip);
+  }
   return {
     anchor: canonicalHeader(rangeBlocks[0]!),
     headers: blocks.map(canonicalHeader),

@@ -14,6 +14,30 @@ import * as crossJurisdictionBoundary from '../../../extensions/cross-j/boundary
 import type { EntityState } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 
+/** A pull belongs to one bilateral Account. Its role is fixed by the published route. */
+export const crossJurisdictionPullRole = (
+  route: CrossJurisdictionSwapRoute,
+  pullId: string,
+  entityId: string,
+  counterpartyId: string,
+): { leg: 'source' | 'target'; localIsHub: boolean } | undefined => {
+  const local = normalizeEntityRef(entityId);
+  const peer = normalizeEntityRef(counterpartyId);
+  if (route.sourcePull?.pullId === pullId) {
+    const hub = normalizeEntityRef(route.source.counterpartyEntityId);
+    const user = normalizeEntityRef(route.source.entityId);
+    if (local === hub && peer === user) return { leg: 'source', localIsHub: true };
+    if (local === user && peer === hub) return { leg: 'source', localIsHub: false };
+  }
+  if (route.targetPull?.pullId === pullId) {
+    const hub = normalizeEntityRef(route.target.entityId);
+    const user = normalizeEntityRef(route.target.counterpartyEntityId);
+    if (local === hub && peer === user) return { leg: 'target', localIsHub: true };
+    if (local === user && peer === hub) return { leg: 'target', localIsHub: false };
+  }
+  return undefined;
+};
+
 export const findCrossJurisdictionOfferRoute = (
   state: EntityState,
   orderId: string,

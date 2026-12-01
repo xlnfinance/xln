@@ -102,6 +102,8 @@ import {
   handleKnownProfileRequest,
 } from './network/gossip-profiles';
 import { attachLiveJAdapter, getLiveJAdapter } from '../../runtime/j-submit/live-jadapters';
+import { assertReplicaMatchesRequest, normalizeJurisdictionTokenRegistry } from '../../runtime/j-submit/jurisdiction-import';
+import { getJReplicaByJurisdictionRef, getJurisdictionIdentityRef } from '../../jurisdiction/machine/jurisdiction-runtime';
 import { maybeHandleDebugDumpsRequest } from './health/debug-dumps';
 import { handleLendingStateRequest } from './entities/lending';
 import { handleWatchtowerProxy } from './rpc/watchtower-proxy';
@@ -241,10 +243,12 @@ const FAUCET_SEED = process.env['FAUCET_SEED'] ?? `${SERVER_RUNTIME_SEED}:faucet
 const FAUCET_WALLET_ETH_TARGET = ethers.parseEther('100');
 const FAUCET_TOKEN_TARGET_UNITS = 1_000_000n;
 const SKIP_SERVER_BOOTSTRAP = /^(1|true)$/i.test(process.env['XLN_SKIP_SERVER_BOOTSTRAP'] ?? '');
-const resolveTrustedServerRestoreRpcBindings = (): Array<{
+type ConfiguredJurisdiction = ReturnType<typeof configuredNativeServerJurisdiction>;
+const resolveTrustedServerRestoreRpcBindings = (configured: ConfiguredJurisdiction | null): Array<{
   jurisdictionRef: string;
   rpcUrl: string;
 }> => {
+  if (configured) return [{ jurisdictionRef: getJurisdictionIdentityRef(configured), rpcUrl: configured.rpcUrl }];
   if (process.env['USE_ANVIL'] !== 'true' || process.env['XLN_USE_PREDEPLOYED_ADDRESSES'] !== 'true') return [];
   const rpcUrl = resolveRequiredAnvilRpc();
   const preferredKey = String(process.env['XLN_PREDEPLOYED_JURISDICTION_KEY'] || '').trim();
@@ -1148,6 +1152,7 @@ const registerServerJurisdiction = async (
   ) {
     throw new Error('BROWSERVM_STATE_ROOT_UNAVAILABLE: startup local jReplica cannot time-travel safely');
   }
+  const tokenRegistry = await withStartupStepTimeout('getTokenRegistry', adapter.getTokenRegistry());
   env.state.jReplicas.set(registration.name, {
     name: registration.name,
     blockNumber: 0n,
@@ -1161,6 +1166,7 @@ const registerServerJurisdiction = async (
     watcherConfirmationDepth: requireWatcherConfirmationDepth(adapter),
     ...(adapter.mode === 'tron' ? { watcherReceiptCommitment: 'tron-rpc-attested' as const } : {}),
     contracts: adapter.addresses,
+    tokenRegistry: normalizeJurisdictionTokenRegistry(tokenRegistry),
     rpcs: registration.rpcs,
     chainId: adapter.chainId,
   });
@@ -1271,19 +1277,28 @@ const assertPredeployedStackCode = async (
   }
 };
 
-const initializeJurisdictionAdapter = async (env: RuntimeReplica): Promise<void> => {
+const initializeJurisdictionAdapter = async (env: RuntimeReplica, configured: ConfiguredJurisdiction | null): Promise<void> => {
   const useAnvil = process.env['USE_ANVIL'] === 'true';
   const useLocalSimulation = process.env['XLN_LOCAL_SIMULATION'] === 'true';
   if (useAnvil && useLocalSimulation) throw new Error('JADAPTER_MODE_CONFLICT:USE_ANVIL_and_XLN_LOCAL_SIMULATION');
-  if (!useAnvil && !useLocalSimulation) {
-    const configured = configuredNativeServerJurisdiction(await loadJurisdictionsAsync(),
-      String(process.env['XLN_PREDEPLOYED_JURISDICTION_KEY'] || '').trim());
-    globalJAdapter = await withStartupStepTimeout('createJAdapter(tron)', createJAdapter(configured.adapterConfig));
-    await withStartupStepTimeout('tron.getTokenRegistry', globalJAdapter.getTokenRegistry());
-    await registerServerJurisdiction(env, { name: configured.name, adapter: globalJAdapter,
-      rpcs: [configured.rpcUrl], requireStateRoot: false, blockTimeMs: configured.blockTimeMs });
-    if (!env.activeJurisdiction) env.activeJurisdiction = configured.name;
-    serverLog.info('tron.connected', { chainId: globalJAdapter.chainId, name: configured.name });
+  if (configured) {
+    const existing = env.state.jReplicas.get(configured.name) ??
+      getJReplicaByJurisdictionRef(env, getJurisdictionIdentityRef(configured));
+    const name = existing?.name ?? configured.name;
+    if (existing) {
+      assertReplicaMatchesRequest(existing, configured);
+      const restored = getLiveJAdapter(env, name);
+      if (!restored || restored.mode !== configured.mode) {
+        throw new Error(`SERVER_JURISDICTION_ADAPTER_MISMATCH:${name}`);
+      }
+      globalJAdapter = restored;
+    } else {
+      globalJAdapter = await withStartupStepTimeout('createJAdapter', createJAdapter(configured.adapterConfig));
+      await registerServerJurisdiction(env, { name, adapter: globalJAdapter,
+        rpcs: [configured.rpcUrl], requireStateRoot: false, blockTimeMs: configured.blockTimeMs });
+    }
+    if (!env.activeJurisdiction) env.activeJurisdiction = name;
+    serverLog.info('jurisdiction.connected', { chainId: globalJAdapter.chainId, mode: globalJAdapter.mode, name });
     return;
   }
   const anvilRpc = useAnvil ? resolveRequiredAnvilRpc() : '';
@@ -1496,13 +1511,17 @@ export async function startXlnServer(opts: Partial<XlnServerOptions> = {}): Prom
 
   try {
     serverBootPhase = 'runtime';
+    const configured = process.env['USE_ANVIL'] === 'true' || process.env['XLN_LOCAL_SIMULATION'] === 'true'
+      ? null
+      : configuredNativeServerJurisdiction(await loadJurisdictionsAsync(),
+          String(process.env['XLN_PREDEPLOYED_JURISDICTION_KEY'] || '').trim());
     serverLog.info('runtime.init.start');
     const brainVaultOwnerPrewarmed = String(process.env['XLN_BRAINVAULT_OWNER_PATH'] || '').trim()
       ? await brainVaultOwnerController.prewarm(SERVER_RUNTIME_SEED)
       : null;
     if (brainVaultOwnerPrewarmed) serverLog.info('brainvault_owner.prewarmed');
     env = await main(SERVER_RUNTIME_SEED, {
-      trustedJurisdictionRpcBindings: resolveTrustedServerRestoreRpcBindings(),
+      trustedJurisdictionRpcBindings: resolveTrustedServerRestoreRpcBindings(configured),
       localSigners: [
         ...STARTUP_SIGNERS,
         ...(LOCAL_RUNTIME_OWNER ? [{ label: LOCAL_RUNTIME_OWNER.label }] : []),
@@ -1539,7 +1558,7 @@ export async function startXlnServer(opts: Partial<XlnServerOptions> = {}): Prom
     });
     serverLog.info('runtime.loop.started');
 
-    await initializeJurisdictionAdapter(env);
+    await initializeJurisdictionAdapter(env, configured);
 
     if (LOCAL_RUNTIME_OWNER) {
       throw new Error(

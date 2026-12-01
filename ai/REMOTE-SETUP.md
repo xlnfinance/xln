@@ -2,7 +2,7 @@
 
 ## Setup Tailscale (encrypted VPN)
 
-### On Mac Studio (server):
+### On the host machine (server):
 
 ```bash
 # Install Tailscale
@@ -45,7 +45,7 @@ cat > ~/vr-continuous << 'EOF'
 export PATH="/opt/homebrew/bin:$PATH"
 export LANG=en_US.UTF-8
 
-# CHANGE THIS to your Mac Studio Tailscale IP
+# CHANGE THIS to your server Tailscale IP
 SERVER_IP="100.64.1.5"
 
 LANG_ARG="${1:-auto}"
@@ -85,7 +85,7 @@ chmod +x ~/vr-continuous
 
 ### Setup Hammerspoon:
 
-Same config as Mac Studio, but use `~/vr-continuous` instead of `~/xln/ai/vr-continuous`
+Same config as the server, but use `~/vr-continuous` instead of `~/xln/ai/vr-continuous`
 
 ---
 
@@ -117,7 +117,7 @@ Same config as Mac Studio, but use `~/vr-continuous` instead of `~/xln/ai/vr-con
 ### Option 2: SSH Tunnel
 
 ```bash
-# On Mac Studio
+# On the server
 brew install openssh-server
 
 # On iPhone (using Blink Shell or Termius)

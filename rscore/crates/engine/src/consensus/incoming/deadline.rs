@@ -236,32 +236,33 @@ pub fn incoming_deadline_violation(
                     }
                     HtlcResolveOutcome::Error { reason } => {
                         let proposer_is_payer = proposer == lock.sender;
+                        let requires_expiry =
+                            proposer_is_payer || reason.as_deref() == Some("timeout");
                         let locally_expired = deadline_expired(
                             clock.entity_timestamp,
                             clock.finalized_j_height,
                             &lock,
                         );
-                        if proposer_is_payer && !locally_expired {
+                        if requires_expiry && !locally_expired {
+                            let reason = if proposer_is_payer {
+                                "HTLC_PAYER_CANCEL_BEFORE_LOCAL_EXPIRY"
+                            } else {
+                                "HTLC_TIMEOUT_BEFORE_LOCAL_EXPIRY"
+                            };
                             return Some(reject(format!(
-                                "HTLC_PAYER_CANCEL_BEFORE_LOCAL_EXPIRY: lock={} localTimestamp={} localJHeight={}",
+                                "{reason}: lock={} localTimestamp={} localJHeight={}",
                                 tx.lock_id, clock.entity_timestamp, clock.finalized_j_height,
                             )));
                         }
-                        let frame_expired =
-                            deadline_expired(frame.timestamp, frame.j_height, &lock);
-                        if (proposer_is_payer || reason.as_deref() == Some("timeout"))
-                            && !frame_expired
+                        if requires_expiry
+                            && !deadline_expired(frame.timestamp, frame.j_height, &lock)
                         {
                             return Some(reject(format!(
                                 "HTLC_TIMEOUT_FRAME_CLOCK_NOT_EXPIRED: lock={} frameTimestamp={} frameJHeight={}",
                                 tx.lock_id, frame.timestamp, frame.j_height,
                             )));
                         }
-                        let beneficiary_release =
-                            !proposer_is_payer && reason.as_deref() != Some("timeout");
-                        if locally_expired || beneficiary_release {
-                            locks.remove(&tx.lock_id);
-                        }
+                        locks.remove(&tx.lock_id);
                     }
                 }
             }

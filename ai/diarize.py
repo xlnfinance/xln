@@ -1,4 +1,4 @@
-#!/Users/zigota/xln/ai/.venv/bin/python
+#!/usr/bin/env python3
 """Speaker Diarization for Whisper Transcripts
 Uses pyannote.audio with MPS (Metal GPU) acceleration
 Requires: HF_TOKEN env var with Hugging Face token

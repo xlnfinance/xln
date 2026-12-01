@@ -7,7 +7,7 @@ Paste this to the next agent (Claude / Codex / GPT) as-is.
 You continue the XLN cross-jurisdiction swap simplification. Layer 1 (fill progress out
 of consensus/committed state/cohort) is MERGED into `main` (merge `24de5964c`, branch
 `crossj-layer1-progress`, base `adde297ae`). Work in a NEW worktree off current `main`
-(`git worktree add /Users/zigota/xln-crossj-rs -b crossj-rscore main`). Never edit `main`
+(`git worktree add ../xln-crossj-rs -b crossj-rscore main`). Never edit `main`
 directly. One stable commit per step. Answer in Russian, tersely. Owner rules: delete
 more than you add; TS canon first, then Rust parity; cancel is decided by the book
 owner/hub, the user only requests; ask the owner which LLM models to use for quorums
@@ -44,11 +44,11 @@ owner/hub, the user only requests; ask the owner which LLM models to use for quo
 bun run check:runtime-types && bun test core/__tests__/cross-j && bun test core/__tests__/rscore
 bun core/scripts/checks/consensus/check-canonical-fill-scan.ts && bun run check:nested-hash-coverage && bun run check:unused-surface
 cd rscore && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo fmt --all -- --check
-CARGO_TARGET_DIR=/Users/zigota/xln/rscore/target bun tools/checks/run-rscore-tests.ts
+CARGO_TARGET_DIR=$PWD/rscore/target bun tools/checks/run-rscore-tests.ts
 XLN_RSCORE_REQUIRE_BINARY=1 bun core/scripts/checks/rscore/check-rscore-parity.ts
 XLN_RUNTIME_SEED=$(openssl rand -hex 32) bun core/scripts/e2e/runners/run-with-test-cleanup.ts --reason=mm-mesh -- bun core/scenarios/run.ts mm-mesh
 ```
-Use `CARGO_TARGET_DIR=/Users/zigota/xln/rscore/target` for cargo (dependency cache); the
+Use `CARGO_TARGET_DIR=$PWD/rscore/target` for cargo (dependency cache); the
 parity gate builds its own release binary inside the worktree. Never run stand scenarios in
 parallel with other heavy runs (mm-mesh false-fails on contention).
 

@@ -17,6 +17,11 @@ tests.
 - Depository production write path is `processBatch()`, guarded by Hanko
   verification, chain/depository domain binding, strict entity nonce increment,
   batch bounds, and `nonReentrant`.
+- `Depository.registerTargetHashLadderReveal()` is `nonReentrant`, restricted to
+  `registration.targetRole`, and requires the beneficiary's current Hanko over
+  the chain/depository-bound `XLN_TARGET_HASH_LADDER_REVEAL` digest.
+- `DeltaTransformer.bindDepository()` is one-shot and callable only by the
+  immutable `deploymentAuthority` while `depository == address(0)`.
 - Watchtower delegated counter-dispute is narrower than `processBatch()`: it
   requires an active dispute, rejects cooperative and unsigned final proofs,
   binds the appointed tower address into the entity authorization hash, and only

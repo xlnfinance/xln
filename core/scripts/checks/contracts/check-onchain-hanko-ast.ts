@@ -383,7 +383,7 @@ export const checkOnchainHankoAst = (): void => {
       .map((fn) => `${contractName}.${String(fn.name)}`));
   assertExact(currentInterfaceVerifyConsumers, [
     'Account.processC2R', 'Account._settleDiffs', 'Account.registerWatchtowerCounterDispute',
-    'Depository.processBatch',
+    'Depository.processBatch', 'Depository.registerTargetHashLadderReveal',
   ], 'verifyCurrentHankoSignature consumers');
 
   const finalProofConsumers = (['Account', 'Depository', 'EntityProvider'] as const).flatMap((contractName) =>

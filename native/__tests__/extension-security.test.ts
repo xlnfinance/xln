@@ -21,7 +21,7 @@ describe('Chrome extension wallet policy', () => {
 		const payload = sanitizeNotificationPayload({
 			title: ' '.repeat(10),
 			body: `pay\n${'x'.repeat(300)}`,
-			url: 'file:///Users/zigota/.ssh/id_rsa',
+			url: 'file:///Users/alice/.ssh/id_rsa',
 		});
 
 		expect(payload.title).toBe('xln payment');

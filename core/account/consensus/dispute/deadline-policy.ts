@@ -52,12 +52,6 @@ const rejectedDeadline = (reason: string): IncomingDeadlineViolation => ({
 const frameClockExpired = (lock: Pick<HtlcLock, 'timelock' | 'revealBeforeHeight'>, frame: AccountFrame): boolean =>
   isHtlcDeadlineExpired(lock, { timestamp: frame.timestamp, jHeight: frame.jHeight });
 
-// Deadline admission is speculative: a rejected frame must leave the live
-// Account byte-identical. A Map clone alone still aliases HtlcLock values.
-const cloneLocks = (account: AccountState): Map<string, HtlcLock> => new Map(
-  Array.from(account.locks, ([lockId, lock]) => [lockId, { ...lock }]),
-);
-
 const validHtlcSecret = (lock: HtlcLock, secret: string | undefined): boolean => {
   if (!secret) return false;
   try {
@@ -69,7 +63,7 @@ const validHtlcSecret = (lock: HtlcLock, secret: string | undefined): boolean =>
 
 type AccountFrameTx = AccountFrame['accountTxs'][number];
 type DeadlineScan = {
-  locks: Map<string, HtlcLock>;
+  locks: Map<string, Readonly<HtlcLock>>;
   policies: Map<number, RebalanceFeePolicySnapshot>;
   proposerIsLeft: boolean;
   frame: AccountFrame;
@@ -169,24 +163,24 @@ const inspectHtlcDeadline = (
   }
 
   const proposerIsPayer = scan.proposerIsLeft === lock.senderIsLeft;
+  const requiresExpiry = proposerIsPayer || tx.data.reason === 'timeout';
   const locallyExpired = isHtlcDeadlineExpired(lock, {
     timestamp: scan.context.entityTimestamp,
     jHeight: scan.context.finalizedJHeight,
   });
-  if (proposerIsPayer && !locallyExpired) {
+  if (requiresExpiry && !locallyExpired) {
+    const reason = proposerIsPayer ? 'HTLC_PAYER_CANCEL_BEFORE_LOCAL_EXPIRY' : 'HTLC_TIMEOUT_BEFORE_LOCAL_EXPIRY';
     return rejectedDeadline(
-      `HTLC_PAYER_CANCEL_BEFORE_LOCAL_EXPIRY: lock=${tx.data.lockId} localTimestamp=${scan.context.entityTimestamp} localJHeight=${scan.context.finalizedJHeight}`,
+      `${reason}: lock=${tx.data.lockId} localTimestamp=${scan.context.entityTimestamp} localJHeight=${scan.context.finalizedJHeight}`,
     );
   }
-  const expiredInSignedFrame = frameClockExpired(lock, scan.frame);
-  if ((proposerIsPayer || tx.data.reason === 'timeout') && !expiredInSignedFrame) {
+  if (requiresExpiry && !frameClockExpired(lock, scan.frame)) {
     return rejectedDeadline(
       `HTLC_TIMEOUT_FRAME_CLOCK_NOT_EXPIRED: lock=${tx.data.lockId} `
       + `frameTimestamp=${scan.frame.timestamp} frameJHeight=${scan.frame.jHeight}`,
     );
   }
-  const beneficiaryRelease = !proposerIsPayer && tx.data.reason !== 'timeout';
-  if (locallyExpired || beneficiaryRelease) scan.locks.delete(tx.data.lockId);
+  scan.locks.delete(tx.data.lockId);
   return undefined;
 };
 
@@ -217,7 +211,7 @@ export function getIncomingAccountDeadlineViolation(
     }
   }
   const scan: DeadlineScan = {
-    locks: cloneLocks(account),
+    locks: new Map(account.locks),
     policies: new Map(),
     proposerIsLeft,
     frame,

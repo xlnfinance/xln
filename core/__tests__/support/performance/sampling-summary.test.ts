@@ -8,11 +8,11 @@ import {
 describe('exclusive sampling summary', () => {
   test('every sample lands in exactly one bucket and percents sum to 100', () => {
     const summary = summarizeExclusiveSampling({
-      sources: [{ sourceID: 1, url: '/Users/zigota/xln/core/runtime/frame.ts' }],
+      sources: [{ sourceID: 1, url: '/workspace/xln/core/runtime/frame.ts' }],
       traces: [
         { frames: [{ name: 'samplingProfilerStackTraces' }, { name: 'applyFrame', sourceID: 1, line: 40 }] },
         { frames: [{ name: 'applyFrame', sourceID: 1, line: 40 }] },
-        { frames: [{ name: 'canonicalize', sourceURL: '/Users/zigota/xln/core/protocol/serialization/binary-codec.ts', line: 56 }] },
+        { frames: [{ name: 'canonicalize', sourceURL: '/workspace/xln/core/protocol/serialization/binary-codec.ts', line: 56 }] },
         { frames: [] },
       ],
     }, 10);

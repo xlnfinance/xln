@@ -27,7 +27,7 @@ describe('desktop shell security policy', () => {
 		expect(isAllowedExternalUrl('https://xln.finance/docs')).toBe(true);
 		expect(isAllowedExternalUrl('http://localhost:5173/app')).toBe(true);
 		expect(isAllowedExternalUrl('mailto:ops@xln.finance')).toBe(true);
-		expect(isAllowedExternalUrl('file:///Users/zigota/.ssh/id_rsa')).toBe(false);
+		expect(isAllowedExternalUrl('file:///Users/alice/.ssh/id_rsa')).toBe(false);
 		expect(isAllowedExternalUrl('javascript:alert(1)')).toBe(false);
 		expect(isAllowedExternalUrl('xln://pay?amount=1')).toBe(false);
 	});

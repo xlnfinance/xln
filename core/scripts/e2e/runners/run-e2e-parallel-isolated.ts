@@ -441,8 +441,8 @@ const parseArgs = (): CliArgs => {
   const maxMmConcurrencyRaw = Number(getFlag('max-mm-concurrency') || '1');
   // Cold resets each start three worker-backed hubs against the fixed 10 s
   // ORDERBOOK_INIT_DRAIN_TIMEOUT_MS (hub-node.ts). Default 1 is the conservative
-  // CI/unknown-host setting; test:e2e:full uses 4 on the Studio, where no drain
-  // timeout has been observed at x4 (docs/mac-studio.md).
+  // CI/unknown-host setting; test:e2e:full uses 4 on high-core hosts where no
+  // drain timeout has been observed at x4.
   const maxResetConcurrencyRaw = Number(getFlag('max-reset-concurrency') || '1');
   const workersPerShardRaw = Number(getFlag('workers-per-shard') || '1');
   const startAtRaw = Number(getFlag('start-at') || '0');

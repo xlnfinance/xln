@@ -159,7 +159,7 @@ After copying to clipboard:
 Сначала проверь что iPhone видит твой Mac:
 
 ```bash
-# На Mac Studio
+# На сервере
 tailscale ip -4
 # Запомни IP: 100.64.x.x
 

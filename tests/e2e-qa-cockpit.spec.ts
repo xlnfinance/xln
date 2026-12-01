@@ -780,7 +780,7 @@ const QA_HISTORY = [
     browserWarningCount: QA_FIXTURE_BROWSER_HEALTH.warningCount,
     networkFailureCount: QA_FIXTURE_BROWSER_HEALTH.networkFailureCount,
     httpErrorCount: QA_FIXTURE_BROWSER_HEALTH.httpErrorCount,
-    logsDir: '/Users/zigota/xln/.logs/qa/fixture',
+    logsDir: '/workspace/xln/.logs/qa/fixture',
   },
   {
     runId: QA_FAST_RUN_ID,
@@ -812,7 +812,7 @@ const QA_HISTORY = [
     browserWarningCount: 0,
     networkFailureCount: 0,
     httpErrorCount: 0,
-    logsDir: '/Users/zigota/xln/.logs/qa/fixture',
+    logsDir: '/workspace/xln/.logs/qa/fixture',
   },
 ];
 
@@ -1213,7 +1213,7 @@ const QA_ADMIN_HEALTH = {
       {
         name: 'runtimeDb',
         kind: 'db',
-        path: '/Users/zigota/xln/db/runtime',
+        path: '/workspace/xln/db/runtime',
         currentBytes: 87_000_000,
         deltaBytes1h: 1_500_000,
         bytesPerHour: 1_500_000,
@@ -1226,7 +1226,7 @@ const QA_ADMIN_HEALTH = {
       {
         name: 'runtimeArtifacts',
         kind: 'log',
-        path: '/Users/zigota/xln/.logs',
+        path: '/workspace/xln/.logs',
         currentBytes: 23_000_000,
         deltaBytes1h: 3_000_000,
         bytesPerHour: 3_000_000,
@@ -1260,7 +1260,7 @@ const QA_ADMIN_HEALTH = {
         exitedAt: null,
         restartCount: 0,
         apiPort: 8092,
-        dbPath: '/Users/zigota/xln/db/dev/h1',
+        dbPath: '/workspace/xln/db/dev/h1',
         lastErrorLine: null,
         recentStdout: [],
         recentStderr: [],
@@ -1277,7 +1277,7 @@ const QA_ADMIN_HEALTH = {
         exitedAt: null,
         restartCount: 0,
         apiPort: 8093,
-        dbPath: '/Users/zigota/xln/db/dev/h2',
+        dbPath: '/workspace/xln/db/dev/h2',
         lastErrorLine: null,
         recentStdout: [],
         recentStderr: [],
@@ -1294,7 +1294,7 @@ const QA_ADMIN_HEALTH = {
       pid: 4301,
       apiPort: 8092,
       apiUrl: 'http://127.0.0.1:8092',
-      dbPath: '/Users/zigota/xln/db/dev/h1',
+      dbPath: '/workspace/xln/db/dev/h1',
       startedAt: Date.UTC(2026, 5, 24, 0, 0, 0),
       exitedAt: null,
       exitCode: null,
@@ -1647,7 +1647,7 @@ test.describe('QA cockpit scenario player', () => {
     await expect(page.getByTestId('qa-story-video').first()).toHaveAttribute('src', /^blob:/);
     await expect(page.getByTestId('qa-storage-watchers')).toContainText('Who stores what');
     await expect(page.getByTestId('qa-storage-watchers')).toContainText('runtimeDb');
-    await expect(page.getByTestId('qa-storage-watchers')).toContainText('/Users/zigota/xln/db/dev/h1');
+    await expect(page.getByTestId('qa-storage-watchers')).toContainText('/workspace/xln/db/dev/h1');
     await expect(page.getByTestId('qa-storage-watchers')).toContainText('market-maker');
     await expect(page.getByTestId('qa-credit-line-evidence')).toContainText('1000000');
     await expect(page.getByTestId('qa-failure-inbox')).toContainText('browser');

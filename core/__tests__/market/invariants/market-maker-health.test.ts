@@ -1191,9 +1191,24 @@ test('bootstrap cross quotes enqueue exactly once again after the submitted UTC 
   env.scenarioMode = true;
   const [sourceContext, targetContext] = contexts;
   const [sourceHub, targetHub] = visibleHubs;
+  const usdcToken = {
+    tokenId: 1,
+    tokenType: 1,
+    address: addr('a1'),
+    externalTokenId: 0n,
+    symbol: 'USDC',
+    name: 'USD Coin',
+    decimals: 6,
+  };
   for (const [index, context] of contexts.entries()) {
     context.signerId = registerTestSigner(env, 'mm-bootstrap-midnight', String(index + 1));
     env.infrastructure.verifiedProfileRoutes!.get(context.entityId)!.runtimeSignerId = context.signerId;
+    env.state.jReplicas.set(context.jurisdictionName, {
+      name: context.jurisdictionName,
+      chainId: context.chainId,
+      contracts: { depository: context.depositoryAddress },
+      tokenRegistry: [usdcToken],
+    } as never);
   }
   addReplica(env, sourceContext!.entityId, sourceContext!.signerId,
     new Map([[sourceHub!.entityId, makeAccount(sourceContext!.entityId, sourceHub!.entityId)]]));

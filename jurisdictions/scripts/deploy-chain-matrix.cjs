@@ -623,6 +623,12 @@ const tokenConfig = (chain, registeredTokens) => {
 const jurisdictionEntry = result => ({
   name: result.chain.name,
   chainId: result.chain.chainId,
+  // Use the profile's published native hosts, not private deployment overrides.
+  ...(result.chain.kind === 'tron' ? {
+    mode: 'tron',
+    tronFullHost: result.chain.defaultFullHost,
+    ...(result.chain.defaultSolidityHost ? { tronSolidityHost: result.chain.defaultSolidityHost } : {}),
+  } : { mode: 'rpc' }),
   rpc: result.preflight.url,
   blockTimeMs: result.chain.kind === 'tron' ? 3000 : 12000,
   entityProviderDeploymentBlock: result.entityProviderDeploymentBlock,

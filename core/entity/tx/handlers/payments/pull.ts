@@ -8,6 +8,8 @@ import {
   withCrossJurisdictionCloseProofProgress,
   cooperativeCrossJurisdictionSourceSpend,
 } from '../../../../extensions/cross-j/index';
+import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
+import { crossJurisdictionPullRole } from '../../j-events-htlc/cross-jurisdiction-helpers';
 import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { verifyHashLadderBinary } from '../../../../protocol/htlc/hash-ladder';
 import { prepareEntityTxState } from '../../../state-clone';
@@ -15,7 +17,7 @@ import { addMessage } from '../../../frame-events';
 import type { EntityInput, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
-import { findAccountKey, normalizeEntityRef } from '../../account-key';
+import { findAccountKey } from '../../account-key';
 import { getEntityCollectionValueForWrite } from '../../../state/persistent-collection-map';
 import type { ApplyEntityTxOptions } from '../../apply';
 import type { AccountTxTarget } from '../account';
@@ -44,20 +46,6 @@ const resolveCounterparty = (result: PullResult, counterpartyEntityId: string): 
   return accountId;
 };
 
-const findCrossSourceRoute = (state: EntityState, pullId: string, counterpartyEntityId: string) =>
-  [...(state.crossJurisdictionSwaps?.values?.() ?? [])].find(route =>
-    route.sourcePull?.pullId === pullId &&
-    normalizeEntityRef(route.source.counterpartyEntityId) === normalizeEntityRef(state.entityId) &&
-    normalizeEntityRef(route.source.entityId) === normalizeEntityRef(counterpartyEntityId),
-  );
-
-const findCrossTargetHubRoute = (state: EntityState, pullId: string, counterpartyEntityId: string) =>
-  [...(state.crossJurisdictionSwaps?.values?.() ?? [])].find(route =>
-    route.targetPull?.pullId === pullId &&
-    normalizeEntityRef(route.target.entityId) === normalizeEntityRef(state.entityId) &&
-    normalizeEntityRef(route.target.counterpartyEntityId) === normalizeEntityRef(counterpartyEntityId),
-  );
-
 const closeProofsMatch = (
   left: CrossPullCloseTx['data']['proof'] | undefined,
   right: CrossPullCloseTx['data']['proof'] | undefined,
@@ -75,7 +63,7 @@ const closeProofsMatch = (
 };
 
 const proofRouteError = (
-  route: NonNullable<ReturnType<typeof findCrossSourceRoute>> | NonNullable<ReturnType<typeof findCrossTargetHubRoute>>,
+  route: CrossJurisdictionSwapRoute,
   proof: CrossPullCloseTx['data']['proof'],
   binary: string,
   leg: 'source' | 'target',
@@ -139,11 +127,12 @@ export const handleCrossPullCloseEntityTx = (env: EntityRuntimeContext, state: E
   const { counterpartyEntityId, pullId, binary, proof, route: commandRoute } = tx.data;
   const accountId = resolveCounterparty(result, counterpartyEntityId);
   if (!accountId) throw haltRuntimeFailure("CROSS_J_PULL_CLOSE_ACCOUNT_MISSING", `CROSS_J_PULL_CLOSE_ACCOUNT_MISSING:${counterpartyEntityId}`);
-  const sourceRoute = findCrossSourceRoute(result.newState, pullId, counterpartyEntityId);
-  const targetRoute = findCrossTargetHubRoute(result.newState, pullId, counterpartyEntityId);
-  const found = sourceRoute ?? targetRoute;
-  if (!found) throw haltRuntimeFailure("CROSS_J_PULL_CLOSE_ROUTE_MISSING", `CROSS_J_PULL_CLOSE_ROUTE_MISSING:${pullId}`);
-  const leg = sourceRoute ? 'source' : 'target';
+  const found = result.newState.crossJurisdictionSwaps?.get(proof.orderId);
+  const role = found && crossJurisdictionPullRole(found, pullId, result.newState.entityId, counterpartyEntityId);
+  if (!found || !role?.localIsHub) {
+    throw haltRuntimeFailure('CROSS_J_PULL_CLOSE_ROUTE_MISSING', `CROSS_J_PULL_CLOSE_ROUTE_MISSING:${pullId}`);
+  }
+  const { leg } = role;
   if (isCrossJurisdictionTerminalStatus(found.status)) {
     return fail(result, `❌ Cross-j ${leg} pull close ${pullId.slice(0, 8)} blocked: route ${found.status}`);
   }

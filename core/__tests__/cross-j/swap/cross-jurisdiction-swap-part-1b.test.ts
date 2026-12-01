@@ -308,11 +308,21 @@ describe('cross-jurisdiction hashledger swap', () => {
     installJurisdictions(env, eth, base);
     installJurisdictions(hubEnv, eth, base);
     env.activeJurisdiction = eth.name;
+    const usdcToken = {
+      tokenId: 1,
+      tokenType: 1,
+      address: addr('a1'),
+      externalTokenId: 0n,
+      symbol: 'USDC',
+      name: 'USD Coin',
+      decimals: 6,
+    };
     env.state.jReplicas.set(eth.name, {
       name: eth.name,
       chainId: eth.chainId,
       rpcs: [eth.address],
       contracts: { depository: eth.depositoryAddress, entityProvider: eth.entityProviderAddress },
+      tokenRegistry: [usdcToken],
       blockTimeMs: eth.blockTimeMs,
     } as any);
     env.state.jReplicas.set(base.name, {
@@ -320,6 +330,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       chainId: base.chainId,
       rpcs: [base.address],
       contracts: { depository: base.depositoryAddress, entityProvider: base.entityProviderAddress },
+      tokenRegistry: [usdcToken],
       blockTimeMs: 200,
     } as any);
 

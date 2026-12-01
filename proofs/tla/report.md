@@ -17,7 +17,7 @@
 
 ```bash
 export PATH="/opt/homebrew/opt/openjdk/bin:$PATH"
-cd /Users/zigota/xln/proofs/tla
+cd proofs/tla
 # safety (TLC's deadlock check is off: finite terminal states are benign)
 java -jar tla2tools.jar -deadlock -config BC-continue-CrashFALSE.cfg BilateralAccount
 java -jar tla2tools.jar -deadlock -config BC-reject-CrashFALSE.cfg  BilateralAccount

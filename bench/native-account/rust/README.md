@@ -19,7 +19,7 @@ and signing are deliberately outside timed regions.
 ## Run
 
 ```bash
-cd /Users/zigota/xln/bench/native-account/rust
+cd bench/native-account/rust
 cargo run --release -- --n 10000 --iters 5 --warmups 1
 ```
 

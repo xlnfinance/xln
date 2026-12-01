@@ -1,6 +1,6 @@
 # Core scenarios without a browser
 
-Run `bun run test:scenarios:core` on Studio. It owns the stand lock and runs 19
+Run `bun run test:scenarios:core`. It owns the stand lock and runs 19
 scenarios against isolated RPC chains and databases, including three independent
 Lending deadline cases. The profile excludes the visual grid, load stands and
 the parked company product; the existing full release catalog remains intact.

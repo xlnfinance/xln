@@ -77,7 +77,7 @@ const printSites = (name: string): void => {
   if (sites.length === 0) return;
   console.log(`\n== ${name} call sites (1/16 sample) ==`);
   for (const site of sites.slice(0, 8)) {
-    console.log(`  n=${site.samples}  ${site.site.replaceAll('/Users/zigota/xln/', '')}`);
+    console.log(`  n=${site.samples}  ${site.site.replaceAll(`${process.cwd()}/`, '')}`);
   }
 };
 

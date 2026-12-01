@@ -189,7 +189,7 @@ status when nothing has changed.
   clause enters an Account only after the counterparty explicitly accepts it, and the wallet
   warns that custom code can block exit from that Account.
 - Dispute-proof replay is closed by the dispute epoch in the Account nonce.
-- A change lands after a green full Studio verify; the three-AI quorum is no longer required.
+- A change lands after a green full verify; the three-AI quorum is no longer required.
 - A redeployed testnet must not make the owner reset wallets by hand: valueless chains reset
   their own state and keep the keys; real-funds chains never auto-reset.
 - Rust is the speed engine and must match TS.

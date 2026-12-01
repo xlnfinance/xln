@@ -55,9 +55,9 @@ const findJurisdictionReplica = (
   return null;
 };
 
-const assertReplicaMatchesRequest = (
+export const assertReplicaMatchesRequest = (
   replica: JReplica,
-  request: JurisdictionImportRequest,
+  request: Pick<JurisdictionImportRequest, 'name' | 'chainId' | 'entityProviderDeploymentBlock' | 'contracts'>,
 ): void => {
   if (Number(replica.chainId) !== request.chainId) {
     throw new Error(`IMPORT_J_EXISTING_CHAIN_CONFLICT:${request.name}`);
@@ -70,17 +70,9 @@ const assertReplicaMatchesRequest = (
   }
   const requestedContracts = request.contracts;
   if (!requestedContracts) return;
-  const depository = replica.contracts?.depository;
-  const entityProvider = replica.contracts?.entityProvider;
-  const account = replica.contracts?.account;
-  const deltaTransformer = replica.contracts?.deltaTransformer;
-  const existingContracts = normalizeJurisdictionImportContracts({
-    ...(depository ? { depository } : {}),
-    ...(entityProvider ? { entityProvider } : {}),
-    ...(account ? { account } : {}),
-    ...(deltaTransformer ? { deltaTransformer } : {}),
-  }, true)!;
-  if (safeStringify(existingContracts) !== safeStringify(requestedContracts)) {
+  const existingContracts = normalizeJurisdictionImportContracts(replica.contracts, true);
+  const expectedContracts = normalizeJurisdictionImportContracts(requestedContracts, true);
+  if (safeStringify(existingContracts) !== safeStringify(expectedContracts)) {
     throw new Error(`IMPORT_J_EXISTING_CONTRACTS_CONFLICT:${request.name}`);
   }
 };
@@ -187,9 +179,16 @@ const validateImportResult = (
       throw new Error(`IMPORT_J_RESULT_${label}_INVALID:${String(value)}`);
     }
   }
+  raw.tokenRegistry = normalizeJurisdictionTokenRegistry(raw.tokenRegistry);
+  return { ...structuredClone(raw), contracts };
+};
+
+export const normalizeJurisdictionTokenRegistry = (
+  tokens: JurisdictionImportResult['tokenRegistry'],
+): JurisdictionImportResult['tokenRegistry'] => {
   const tokenIds = new Set<number>();
   const tokenReferences = new Set<string>();
-  for (const [index, token] of raw.tokenRegistry.entries()) {
+  const normalized = tokens.map((token, index) => {
     const prefix = `IMPORT_J_RESULT_TOKEN_${index}`;
     if (!Number.isSafeInteger(token.tokenId) || token.tokenId < 1 || tokenIds.has(token.tokenId)) {
       throw new Error(`${prefix}_ID_INVALID:${String(token.tokenId)}`);
@@ -208,10 +207,9 @@ const validateImportResult = (
     const reference = `${token.tokenType}:${address}:${token.externalTokenId}`;
     if (tokenReferences.has(reference)) throw new Error(`${prefix}_REFERENCE_DUPLICATE:${reference}`);
     tokenReferences.add(reference);
-    token.address = address;
-  }
-  raw.tokenRegistry.sort((left, right) => left.tokenId - right.tokenId);
-  return { ...structuredClone(raw), contracts };
+    return { ...token, address };
+  });
+  return normalized.sort((left, right) => left.tokenId - right.tokenId);
 };
 
 const assertReplicaMatchesResult = (

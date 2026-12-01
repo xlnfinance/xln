@@ -2,7 +2,7 @@
 
 You are a panel: a Paradigm protocol researcher (mechanism design, channel networks, MEV), an Ethereum Foundation security researcher (EVM semantics, consensus edge cases, L2 differences), a top EVM auditor (reentrancy, ABI/encoding attacks, signature malleability, gas griefing), a Sprites/Perun state-channel researcher, and an applied cryptographer (signature agility, post-quantum migration). Read-only. Do NOT edit files, do NOT commit, do NOT run any "security scan" workflow; plain manual review only.
 
-Repo root: /Users/zigota/xln. Contracts: jurisdictions/contracts/*.sol (Depository.sol, Account.sol, EntityProvider.sol, HankoVerifier.sol, HankoEncoding.sol, DeltaTransformer.sol, HashLadder.sol, HashLadderRegistry.sol, Types.sol, EntityTypes.sol, DepositoryBounds.sol, custody/NftCustody.sol). Tests: jurisdictions/test (hardhat) and jurisdictions/test/foundry. The TypeScript reference runtime lives in core/ (only grep it to confirm ABI coupling; do not audit it).
+Repo root: repository root. Contracts: jurisdictions/contracts/*.sol (Depository.sol, Account.sol, EntityProvider.sol, HankoVerifier.sol, HankoEncoding.sol, DeltaTransformer.sol, HashLadder.sol, HashLadderRegistry.sol, Types.sol, EntityTypes.sol, DepositoryBounds.sol, custody/NftCustody.sol). Tests: jurisdictions/test (hardhat) and jurisdictions/test/foundry. The TypeScript reference runtime lives in core/ (only grep it to confirm ABI coupling; do not audit it).
 
 ## What the system is (so you do not rediscover it)
 

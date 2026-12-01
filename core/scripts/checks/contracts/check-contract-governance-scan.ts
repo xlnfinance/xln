@@ -110,11 +110,13 @@ assertFunctionAllowlist(depository, depositoryPath, [
   'onERC1155Received',
   'processBatch',
   'registerExternalToken',
+  'registerTargetHashLadderReveal',
   'watchtowerCounterDispute',
 ]);
 
 assertFunctionAllowlist(deltaTransformer, deltaTransformerPath, [
   'applyBatch',
+  'bindDepository',
   'containsPull',
   'decodeArgumentsStrict',
   'decodeTransformerArgumentListStrict',
@@ -169,7 +171,25 @@ assertIncludes(depository, 'msg.sender != admin', depositoryPath);
 assertIncludes(depository, 'block.chainid != LOCAL_DEV_CHAIN_ID', depositoryPath);
 assertIncludes(depository, 'block.chainid != SECONDARY_LOCAL_DEV_CHAIN_ID', depositoryPath);
 assertFunctionHeaderIncludes(depository, depositoryPath, 'processBatch', 'external nonReentrant');
+assertFunctionHeaderIncludes(depository, depositoryPath, 'registerTargetHashLadderReveal', 'external nonReentrant');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'watchtowerCounterDispute', 'external nonReentrant');
+const targetReveal = getFunctionBody(depository, 'registerTargetHashLadderReveal', depositoryPath);
+assertIncludes(targetReveal, 'if (!registration.targetRole) revert E1();', `${depositoryPath}:registerTargetHashLadderReveal`);
+assertIncludes(
+  targetReveal,
+  'keccak256("XLN_TARGET_HASH_LADDER_REVEAL"), block.chainid, address(this), beneficiary, registration',
+  `${depositoryPath}:registerTargetHashLadderReveal`,
+);
+assertIncludes(
+  targetReveal,
+  'EntityProvider(entityProvider).verifyCurrentHankoSignature(hankoData, digest);',
+  `${depositoryPath}:registerTargetHashLadderReveal`,
+);
+assertIncludes(
+  targetReveal,
+  'if (!valid || beneficiary == bytes32(0) || signerEntity != beneficiary) revert E4();',
+  `${depositoryPath}:registerTargetHashLadderReveal`,
+);
 assertFunctionHeaderIncludes(depository, depositoryPath, 'mintToReserve', 'external onlyLocalDevAdmin');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'adminRegisterExternalToken', 'external onlyLocalDevAdmin nonReentrant');
 const tokenRegistration = getFunctionBody(depository, 'registerExternalToken', depositoryPath);
@@ -187,6 +207,12 @@ assertIncludes(
   erc1155Receiver,
   'from != entityTreasury(entityNumber)',
   `${depositoryPath}:onERC1155Received`,
+);
+const bindDepository = getFunctionBody(deltaTransformer, 'bindDepository', deltaTransformerPath);
+assertIncludes(
+  bindDepository,
+  'if (msg.sender != deploymentAuthority || depository != address(0) || canonicalDepository == address(0))',
+  `${deltaTransformerPath}:bindDepository`,
 );
 assertIncludes(depository, 'Account.computeBatchHankoHash(DOMAIN_SEPARATOR, encodedBatch, nonce)', depositoryPath);
 assertIncludes(depository, 'if (nonce != entityNonces[entityId] + 1) revert E2();', depositoryPath);

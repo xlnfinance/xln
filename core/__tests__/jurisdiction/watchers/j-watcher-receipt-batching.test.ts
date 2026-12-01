@@ -38,10 +38,10 @@ describe('authenticated J watcher RPC batching', () => {
           return calls.map(call => {
             const block = blockFor(Number(BigInt(String(call.params[0]))));
             // Normalization is local to each observation. Matching parent/hash
-            // bytes never permit a malformed bloom in the second observation.
+            // bytes never permit a malformed bloom in the fence tip observation.
             block.hash = `  0x${block.hash.slice(2).toUpperCase()}  `;
             block.parentHash = `0x${block.parentHash.slice(2).toUpperCase()}`;
-            if (malformed && pass === 2 && block.number === '0x2') block.logsBloom = '0xgg';
+            if (malformed && pass === 2 && block.number === '0x3') block.logsBloom = '0xgg';
             return block;
           });
         },
@@ -59,24 +59,23 @@ describe('authenticated J watcher RPC batching', () => {
     },
   );
 
-  test('rejects an interior change across waves even when both endpoints and parent links agree', async () => {
+  test('rejects an interior substitution in the single authenticated header pass even when endpoints and parent links agree', async () => {
     const rangeSize = BLOCKCHAIN.J_WATCHER_MAX_BLOCKS_PER_POLL;
     const interior = Math.floor(rangeSize / 2);
     let requested = 0;
     const sendBatch = async (calls: readonly RpcBatchCall[]): Promise<unknown[]> => {
-      const fence = requested >= rangeSize + 1;
       requested += calls.length;
       return calls.map(call => {
         const height = Number(BigInt(String(call.params[0])));
         const block = blockFor(height);
         // An untrusted RPC can serve a real sibling of an interior block and
-        // relink its child while claiming unchanged endpoints. The child's
-        // claimed hash no longer covers its header, so parent continuity
-        // can never carry the swap to the fence comparison.
-        if (fence && height === interior) {
+        // relink its child while claiming unchanged endpoints. Pass 1 hashes
+        // every header locally, so the relinked child fails before any receipt
+        // or fence read without needing a second full-range header pass.
+        if (height === interior) {
           return sealedHeader({ number: height, parentHash: block.parentHash, stateRoot: `0x${'55'.repeat(32)}`, extraData: '0x01' });
         }
-        if (fence && height === interior + 1) {
+        if (height === interior + 1) {
           block.parentHash = sealedHeader({
             number: interior, parentHash: hashFor(interior - 1), stateRoot: `0x${'55'.repeat(32)}`, extraData: '0x01',
           }).hash;
@@ -96,7 +95,7 @@ describe('authenticated J watcher RPC batching', () => {
         sendBatch,
       ),
     ).rejects.toThrow(`J_RECEIPT_HEADER_HASH_MISMATCH:${interior + 1}:`);
-    expect(requested).toBe(2 * (rangeSize + 1));
+    expect(requested).toBe(rangeSize + 1);
   });
 
   test.each([2, 4, 8] as const)(
@@ -239,7 +238,11 @@ describe('authenticated J watcher RPC batching', () => {
       sendBatch,
     );
     const passHeights = Array.from({ length: rangeSize + 1 }, (_, index) => index + 1);
-    expect(heights).toEqual([...passHeights, ...passHeights]);
+    expect(heights).toEqual(
+      commitment === 'ethereum-trie'
+        ? [...passHeights, rangeSize + 1]
+        : [...passHeights, ...passHeights],
+    );
     expect(result.headers.map(header => header.jHeight)).toEqual(passHeights.slice(1));
     expect(result.logs).toEqual([]);
     expect(peak).toBe(expectedPeak);
@@ -250,7 +253,7 @@ describe('authenticated J watcher RPC batching', () => {
   });
 
   test.each([BLOCKCHAIN.J_WATCHER_MAX_BLOCKS_PER_POLL, BLOCKCHAIN.J_WATCHER_TRON_MAX_BLOCKS_PER_POLL, 256, 2048])(
-    'reads %i headers in bounded RPC batches with the complete reorg fence',
+    'reads %i headers in bounded RPC batches with a single-pass header chain and tip reorg fence',
     async rangeSize => {
       let scalarCalls = 0;
       const batches: RpcBatchCall[][] = [];
@@ -275,14 +278,14 @@ describe('authenticated J watcher RPC batching', () => {
       expect(result.headers).toHaveLength(rangeSize);
       expect(result.logs).toEqual([]);
       expect(scalarCalls).toBe(0);
-      expect(batches.length).toBe(2 * Math.ceil((rangeSize + 1) / 128));
-      // The production window includes its preceding anchor in both passes.
-      // A trailing one-header request adds two network round trips per window.
+      const passBatches = Math.ceil((rangeSize + 1) / 128);
+      expect(batches.length).toBe(passBatches + 1);
+      // Pass 1 fills full 128-header batches; the post-receipt fence re-checks only the tip block.
       if (rangeSize === BLOCKCHAIN.J_WATCHER_MAX_BLOCKS_PER_POLL) {
-        expect(batches.map(batch => batch.length)).toEqual(Array<number>(2 * ((rangeSize + 1) / 128)).fill(128));
+        expect(batches.map(batch => batch.length)).toEqual([...Array<number>(passBatches).fill(128), 1]);
       }
       expect(batches.every(batch => batch.length <= 128)).toBe(true);
-      expect(batches.reduce((total, batch) => total + batch.length, 0)).toBe(2 * (rangeSize + 1));
+      expect(batches.reduce((total, batch) => total + batch.length, 0)).toBe(rangeSize + 2);
       expect(batches.every(batch => batch.every(call => call.method === 'eth_getBlockByNumber'))).toBe(true);
     },
   );

@@ -7,7 +7,7 @@ const ROOT = import.meta.dir + '/../..';
 const MANIFEST = ROOT + '/rscore/Cargo.toml';
 // Test binaries are internally small but collectively allocation-heavy. Using
 // every host CPU here competes with the sibling source gates and makes the
-// mandatory 30-second check slower and flaky on an otherwise idle Mac Studio.
+// mandatory 30-second check slower and flaky on high-core hosts.
 const concurrency = Math.max(1, Math.min(8, availableParallelism()));
 const threadsPerBinary = Math.max(1, Math.min(4, availableParallelism()));
 const active = new Set<ReturnType<typeof Bun.spawn>>();

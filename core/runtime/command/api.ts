@@ -1,4 +1,6 @@
 import { assertCrossJurisdictionSwapTargetReadyInEnv } from '../swap-cmd/swap-target-readiness';
+import { getJReplicaByJurisdictionRef } from '../../jurisdiction/machine/jurisdiction-runtime';
+import { getTokenInfo } from '../../account/utils';
 import { withCanonicalCrossJurisdictionRouteHash } from '../../extensions/cross-j';
 import { normalizeRuntimeId } from '../../protocol/identity/runtime-id';
 import type { createRuntimeLoopApi } from '../loop/loop.ts';
@@ -35,6 +37,19 @@ const prepareCrossJurisdictionIntent = (
   const routing = dependencies.getRuntimeOutputRoutingDeps();
   assertCrossJLocalOwnerCohort(env, canonicalRoute, 'user', routing);
   assertCrossJurisdictionSwapTargetReadyInEnv(env, canonicalRoute);
+  // The current cross-chain matcher sizes lots by tokenId alone. Both stacks
+  // belong to this wallet, so check their committed units before authorizing.
+  for (const leg of [canonicalRoute.source, canonicalRoute.target]) {
+    const registry = getJReplicaByJurisdictionRef(env, leg.jurisdiction)?.tokenRegistry;
+    const token = registry?.find(entry => entry.tokenId === leg.tokenId);
+    if (!token) throw new Error(`CROSS_J_TOKEN_METADATA_UNAVAILABLE:${leg.jurisdiction}:${leg.tokenId}`);
+    const bookDecimals = getTokenInfo(leg.tokenId).decimals;
+    if (token.decimals !== bookDecimals) {
+      throw new Error(
+        `CROSS_J_TOKEN_UNITS_UNSUPPORTED:${leg.jurisdiction}:${leg.tokenId}:registry=${token.decimals}:book=${bookDecimals}`,
+      );
+    }
+  }
   const sourceRuntimeId = normalizeRuntimeId(env.runtimeId);
   if (!sourceRuntimeId) throw new Error('CROSS_J_INTENT_SOURCE_RUNTIME_INVALID');
   const topology = requireCrossJRuntimeTopology(
