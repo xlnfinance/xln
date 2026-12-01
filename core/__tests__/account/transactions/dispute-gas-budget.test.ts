@@ -8,7 +8,8 @@ import { expect, test } from 'bun:test';
 import { makeAccount, entity, jref, makeJurisdiction, putTestAccountDelta } from '../../helpers/cross-j';
 import { applyAccountDisputeFinality } from '../../../account/settlement/j-finality';
 import { createDefaultDelta } from '../../../account/state/delta';
-import { buildCanonicalProofBatches } from '../../../protocol/dispute/proof-builder';
+import { buildAccountProofBody, buildCanonicalProofBatches, summarizeCanonicalProofFootprint } from '../../../protocol/dispute/proof-builder';
+import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
 import { accountDisputeGasCharge, disputeGasCharge, disputeGasAdmissionError } from '../../../account/validation/dispute-gas-budget';
 
@@ -261,4 +262,64 @@ test('settlement footprint survives clear and older dispute finality', async () 
   applyAccountDisputeFinality(account, 1, [1]);
   expect(account.state.deltas.has(10)).toBe(true);
   expect(accountDisputeGasCharge(account.state)).toBe(5_000_000);
+});
+
+test('summarizeCanonicalProofFootprint matches buildCanonicalProofBatches across atom splits and uint256 allowance splits', () => {
+  const account = makeAccount(LEFT, RIGHT);
+  putTestAccountDelta(account, createDefaultDelta(2));
+  // 30 locks exceed one 9 KB payment atom (29 max) and force a 2-clause split.
+  const lockEntries = Array.from({ length: 30 }, (_, i) => {
+    const id = `0x${(i + 1).toString(16).padStart(64, '0')}`;
+    return [
+      id,
+      {
+        lockId: id,
+        hashlock: id,
+        timelock: 60_000n,
+        amount: 1n,
+        tokenId: 1,
+        senderIsLeft: true,
+        createdHeight: 1,
+        createdTimestamp: 1,
+      },
+    ] as const;
+  });
+  // Two swaps whose combined allowance on token 1 exceeds uint256 max force an allowance split.
+  const huge = (1n << 255n) + 1n;
+  const swapEntries = Array.from({ length: 2 }, (_, i) => {
+    const offerId = `huge-${i}`;
+    return [
+      offerId,
+      {
+        offerId,
+        giveTokenId: 1,
+        giveAmount: huge,
+        wantTokenId: 2,
+        wantAmount: 10n,
+        makerIsLeft: true,
+        createdHeight: 1,
+        quantizedGive: huge,
+        quantizedWant: 10n,
+      },
+    ] as const;
+  });
+  account.state.locks = PersistentAccountStateMap.fromEntries('locks', lockEntries);
+  account.state.swapOffers = PersistentAccountStateMap.fromEntries('swapOffers', swapEntries);
+  const batches = buildCanonicalProofBatches(account);
+  const footprint = summarizeCanonicalProofFootprint(account.state);
+  expect(batches.map(b => [b.payments.length, b.swaps.length])).toEqual([
+    [29, 0],
+    [1, 0],
+    [0, 1],
+    [0, 1],
+  ]);
+  expect(footprint).toEqual({
+    sameJSwaps: 2,
+    savings: 0,
+    batches: batches.length,
+    hasOpaqueSubcontract: false,
+  });
+  // Full ProofBody encoding must succeed under both contract and storage atom limits.
+  const proof = buildAccountProofBody(account, '0x1111111111111111111111111111111111111111');
+  expect(proof.proofBodyStruct.transformers).toHaveLength(4);
 });

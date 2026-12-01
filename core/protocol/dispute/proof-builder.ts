@@ -268,54 +268,254 @@ const buildProofTermLoans = (account: Pick<AccountReplica, 'state'>, deltaIndex:
     }];
   });
 
-const proofBatchFits = (batch: RuntimeBatch): boolean => {
-  const atomBytes = storageAtomBytes(encodeAbi(DELTA_BATCH_SCHEMA, runtimeToBatchStruct(batch)));
-  const allowances = buildTransformerAllowances(batch);
-  return (
-    allowances.every(value => value.leftAllowance <= UINT256_MAX && value.rightAllowance <= UINT256_MAX) &&
-    atomBytes < MAX_ACCOUNT_DISPUTE_PROOF_ATOM_BYTES
-  );
+const EMPTY_BATCH_HEX_LENGTH = 2 + 9 * 64;
+const BATCH_ITEM_ABI_WORDS = { payment: 5, swap: 5, pull: 8, loan: 10 } as const;
+
+const computeMaxItemsPerBatchAtom = (itemWords: number): number => {
+  const perItemHex = itemWords * 64;
+  let count = 0;
+  while (storageAtomBytes('0x'.padEnd(EMPTY_BATCH_HEX_LENGTH + (count + 1) * perItemHex, '0')) < MAX_ACCOUNT_DISPUTE_PROOF_ATOM_BYTES) {
+    count += 1;
+  }
+  return count;
 };
 
-const chunkProofItems = <T>(items: T[], makeBatch: (chunk: T[]) => RuntimeBatch): RuntimeBatch[] => {
+const MAX_ITEMS_PER_BATCH_ATOM = {
+  payment: computeMaxItemsPerBatchAtom(BATCH_ITEM_ABI_WORDS.payment),
+  swap: computeMaxItemsPerBatchAtom(BATCH_ITEM_ABI_WORDS.swap),
+  pull: computeMaxItemsPerBatchAtom(BATCH_ITEM_ABI_WORDS.pull),
+  loan: computeMaxItemsPerBatchAtom(BATCH_ITEM_ABI_WORDS.loan),
+} as const;
+
+type AllowanceBounds = Map<number, { leftAllowance: bigint; rightAllowance: bigint }>;
+
+const allowanceFits = (bounds: AllowanceBounds, deltaIndex: number, signedDiff: bigint): boolean => {
+  if (signedDiff === 0n) return true;
+  const entry = bounds.get(deltaIndex);
+  if (signedDiff > 0n) return (entry?.leftAllowance ?? 0n) + signedDiff <= UINT256_MAX;
+  return (entry?.rightAllowance ?? 0n) + -signedDiff <= UINT256_MAX;
+};
+
+const chunkProofItems = <T>(
+  items: T[],
+  maxItems: number,
+  makeBatch: (chunk: T[]) => RuntimeBatch,
+  itemFits: (bounds: AllowanceBounds, item: T) => boolean,
+  addItem: (bounds: AllowanceBounds, item: T) => void,
+): RuntimeBatch[] => {
   if (items.length === 0) return [];
-  const whole = makeBatch(items);
-  // ABI atom size and each side's uint256 allowance grow monotonically;
-  // opposite directions never net. If the whole ordered batch fits, every
-  // prefix fits too. Avoid encoding every growing prefix on each AccountTx.
-  if (proofBatchFits(whole)) return [whole];
   const batches: RuntimeBatch[] = [];
   let chunk: T[] = [];
+  const bounds: AllowanceBounds = new Map();
   for (const item of items) {
-    const candidate = [...chunk, item];
-    if (proofBatchFits(makeBatch(candidate))) {
-      chunk = candidate;
+    if (chunk.length < maxItems && itemFits(bounds, item)) {
+      chunk.push(item);
+      addItem(bounds, item);
       continue;
     }
-    if (chunk.length > 0) batches.push(makeBatch(chunk));
-    chunk = [item];
-    const single = makeBatch(chunk);
-    if (!proofBatchFits(single)) {
+    if (chunk.length > 0) {
+      batches.push(makeBatch(chunk));
+      chunk = [];
+      bounds.clear();
+    }
+    if (maxItems < 1 || !itemFits(bounds, item)) {
       throw new AccountDisputeProofBudgetError(
-        storageAtomBytes(encodeAbi(DELTA_BATCH_SCHEMA, runtimeToBatchStruct(single))),
+        storageAtomBytes(encodeAbi(DELTA_BATCH_SCHEMA, runtimeToBatchStruct(makeBatch([item])))),
         batches.length,
       );
     }
+    chunk.push(item);
+    addItem(bounds, item);
   }
   if (chunk.length > 0) batches.push(makeBatch(chunk));
   return batches;
 };
+
+const chunkProofPayments = (items: RuntimePayment[]): RuntimeBatch[] =>
+  chunkProofItems(
+    items,
+    MAX_ITEMS_PER_BATCH_ATOM.payment,
+    payments => ({ payments, swaps: [], pulls: [], loans: [] }),
+    (bounds, p) => allowanceFits(bounds, p.deltaIndex, p.amount),
+    (bounds, p) => addDeltaAllowance(bounds, p.deltaIndex, p.amount),
+  );
+
+const chunkProofSwaps = (items: RuntimeSwap[]): RuntimeBatch[] =>
+  chunkProofItems(
+    items,
+    MAX_ITEMS_PER_BATCH_ATOM.swap,
+    swaps => ({ payments: [], swaps, pulls: [], loans: [] }),
+    (bounds, s) => {
+      const c = deriveSwapOffdeltaChanges(s.ownerIsLeft, s.addAmount, s.subAmount);
+      return allowanceFits(bounds, s.addDeltaIndex, c.give) && allowanceFits(bounds, s.subDeltaIndex, c.want);
+    },
+    (bounds, s) => {
+      const c = deriveSwapOffdeltaChanges(s.ownerIsLeft, s.addAmount, s.subAmount);
+      addDeltaAllowance(bounds, s.addDeltaIndex, c.give);
+      addDeltaAllowance(bounds, s.subDeltaIndex, c.want);
+    },
+  );
+
+const chunkProofPulls = (items: RuntimePull[]): RuntimeBatch[] =>
+  chunkProofItems(
+    items,
+    MAX_ITEMS_PER_BATCH_ATOM.pull,
+    pulls => ({ payments: [], swaps: [], pulls, loans: [] }),
+    (bounds, p) => allowanceFits(bounds, p.deltaIndex, p.amount),
+    (bounds, p) => addDeltaAllowance(bounds, p.deltaIndex, p.amount),
+  );
+
+const chunkProofTermLoans = (items: RuntimeTermLoan[]): RuntimeBatch[] =>
+  chunkProofItems(
+    items,
+    MAX_ITEMS_PER_BATCH_ATOM.loan,
+    loans => ({ payments: [], swaps: [], pulls: [], loans }),
+    (bounds, s) => {
+      const max = lendingMaximumAmount(s);
+      return allowanceFits(bounds, s.deltaIndex, s.creditorIsLeft ? max : -max);
+    },
+    (bounds, s) => {
+      const max = lendingMaximumAmount(s);
+      addDeltaAllowance(bounds, s.deltaIndex, s.creditorIsLeft ? max : -max);
+    },
+  );
 
 /** One ephemeral ordered plan owns both signed clauses and positional arguments. */
 export const buildCanonicalProofBatches = (
   account: Pick<AccountReplica, 'state'>,
   deltaIndex: ReadonlyMap<number, number> = buildProofDeltaIndex(account).byTokenId,
 ): RuntimeBatch[] => [
-  ...chunkProofItems(buildProofPayments(account, deltaIndex), payments => ({ payments, swaps: [], pulls: [], loans: [] })),
-  ...chunkProofItems(buildProofSwaps(account, deltaIndex), swaps => ({ payments: [], swaps, pulls: [], loans: [] })),
-  ...chunkProofItems(buildProofPulls(account, deltaIndex), pulls => ({ payments: [], swaps: [], pulls, loans: [] })),
-  ...chunkProofItems(buildProofTermLoans(account, deltaIndex), savings => ({ payments: [], swaps: [], pulls: [], loans: savings })),
+  ...chunkProofPayments(buildProofPayments(account, deltaIndex)),
+  ...chunkProofSwaps(buildProofSwaps(account, deltaIndex)),
+  ...chunkProofPulls(buildProofPulls(account, deltaIndex)),
+  ...chunkProofTermLoans(buildProofTermLoans(account, deltaIndex)),
 ];
+
+const countCategoryBatches = (
+  count: number,
+  maxItems: number,
+  sumLeft: bigint,
+  sumRight: bigint,
+  countExact: () => number,
+): number => {
+  if (count === 0) return 0;
+  if (maxItems >= 1 && sumLeft <= UINT256_MAX && sumRight <= UINT256_MAX) {
+    return Math.ceil(count / maxItems);
+  }
+  return countExact();
+};
+
+export type CanonicalProofFootprint = Readonly<{
+  sameJSwaps: number;
+  savings: number;
+  batches: number;
+  hasOpaqueSubcontract: boolean;
+}>;
+
+/** Exact canonical batch count and condition counts in one pass, without sorting or ABI encoding when total allowances stay within uint256. */
+export const summarizeCanonicalProofFootprint = (state: AccountState): CanonicalProofFootprint => {
+  const subcontracts = state.subcontracts;
+  if (subcontracts && subcontracts.size > 0) {
+    for (const claim of subcontracts.values()) {
+      if (!('kind' in claim)) {
+        return { sameJSwaps: 0, savings: 0, batches: 0, hasOpaqueSubcontract: true };
+      }
+    }
+  }
+  for (const [tokenId, delta] of state.deltas) {
+    assertProofDeltaDomains(tokenId, delta.ondelta ?? 0n, delta.offdelta);
+  }
+  let deltaIndex: ReadonlyMap<number, number> | undefined;
+  const getDeltaIndex = (): ReadonlyMap<number, number> => (deltaIndex ??= buildProofDeltaIndex({ state }).byTokenId);
+
+  let loanCount = 0;
+  let loanLeft = 0n;
+  let loanRight = 0n;
+  if (subcontracts && subcontracts.size > 0) {
+    for (const [id, claim] of subcontracts) {
+      if (!('kind' in claim)) continue;
+      assertLendingCovenant(claim);
+      if (!state.deltas.has(claim.tokenId)) throw new Error(`SAVINGS_PROOF_TOKEN_MISSING:${id}`);
+      const max = lendingMaximumAmount(claim);
+      if (claim.creditorIsLeft) loanLeft += max;
+      else loanRight += max;
+      loanCount += 1;
+    }
+  }
+
+  let payLeft = 0n;
+  let payRight = 0n;
+  for (const [lockId, lock] of state.locks) {
+    exclusiveUnixMsBigIntToUnixS(lock.timelock, `HTLC_LOCK_INVALID_TIMELOCK:${lockId}`);
+    if (!state.deltas.has(lock.tokenId)) throw new Error(`PROOF_BODY_LOCK_TOKEN_MISSING:${lockId}:${lock.tokenId}`);
+    const signed = deriveTransferOffdeltaChange(lock.senderIsLeft, lock.amount);
+    if (signed > 0n) payLeft += signed;
+    else if (signed < 0n) payRight += -signed;
+  }
+  let batches = countCategoryBatches(
+    state.locks.size,
+    MAX_ITEMS_PER_BATCH_ATOM.payment,
+    payLeft,
+    payRight,
+    () => chunkProofPayments(buildProofPayments({ state }, getDeltaIndex())).length,
+  );
+
+  let swapCount = 0;
+  let swapLeft = 0n;
+  let swapRight = 0n;
+  for (const [offerId, offer] of state.swapOffers) {
+    if (offer.crossJurisdiction) continue;
+    if (!state.deltas.has(offer.giveTokenId) || !state.deltas.has(offer.wantTokenId)) {
+      throw new Error(`PROOF_BODY_SWAP_TOKEN_MISSING:${offerId}:give=${offer.giveTokenId}:want=${offer.wantTokenId}`);
+    }
+    if (offer.giveAmount < 0n || offer.wantAmount < 0n) {
+      throw new Error(`SWAP_SETTLEMENT_AMOUNT_NEGATIVE:${offer.giveAmount}:${offer.wantAmount}`);
+    }
+    swapCount += 1;
+    if (offer.makerIsLeft) {
+      swapRight += offer.giveAmount;
+      swapLeft += offer.wantAmount;
+    } else {
+      swapLeft += offer.giveAmount;
+      swapRight += offer.wantAmount;
+    }
+  }
+  batches += countCategoryBatches(
+    swapCount,
+    MAX_ITEMS_PER_BATCH_ATOM.swap,
+    swapLeft,
+    swapRight,
+    () => chunkProofSwaps(buildProofSwaps({ state }, getDeltaIndex())).length,
+  );
+
+  let pullLeft = 0n;
+  let pullRight = 0n;
+  const pulls = state.pulls;
+  if (pulls && pulls.size > 0) {
+    for (const [pullId, pull] of pulls) {
+      if (!state.deltas.has(pull.tokenId)) throw new Error(`PROOF_BODY_PULL_TOKEN_MISSING:${pullId}:${pull.tokenId}`);
+      if (pull.amount > 0n) pullLeft += pull.amount;
+      else if (pull.amount < 0n) pullRight += -pull.amount;
+    }
+    batches += countCategoryBatches(
+      pulls.size,
+      MAX_ITEMS_PER_BATCH_ATOM.pull,
+      pullLeft,
+      pullRight,
+      () => chunkProofPulls(buildProofPulls({ state }, getDeltaIndex())).length,
+    );
+  }
+
+  batches += countCategoryBatches(
+    loanCount,
+    MAX_ITEMS_PER_BATCH_ATOM.loan,
+    loanLeft,
+    loanRight,
+    () => chunkProofTermLoans(buildProofTermLoans({ state }, getDeltaIndex())).length,
+  );
+
+  return { sameJSwaps: swapCount, savings: loanCount, batches, hasOpaqueSubcontract: false };
+};
 
 const buildProofTransformers = (
   account: AccountReplica,

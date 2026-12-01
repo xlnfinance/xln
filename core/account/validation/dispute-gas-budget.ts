@@ -1,4 +1,4 @@
-import { buildCanonicalProofBatches } from '../../protocol/dispute/proof-builder';
+import { summarizeCanonicalProofFootprint } from '../../protocol/dispute/proof-builder';
 import { BLOCKCHAIN } from '../../config/constants';
 import type { AccountState, AccountTx } from '../../types/account';
 
@@ -19,19 +19,14 @@ export const accountDisputeGasCharge = (
   additionalTokens = 0,
   additionalConditions = 0,
 ): number => {
-  let savings = 0;
-  for (const subcontract of state.subcontracts?.values() ?? []) {
-    // Only the typed stock program is bounded. A user-supplied address or an
-    // opaque encoded program remains unbounded, even with a savings-like id.
-    if (!('kind' in subcontract)) return Number.MAX_SAFE_INTEGER;
-    savings++;
-  }
-  let swaps = 0;
-  for (const offer of state.swapOffers.values()) if (!offer.crossJurisdiction) swaps++;
+  const footprint = summarizeCanonicalProofFootprint(state);
+  // Only the typed stock program is bounded. A user-supplied address or an
+  // opaque encoded program remains unbounded, even with a savings-like id.
+  if (footprint.hasOpaqueSubcontract) return Number.MAX_SAFE_INTEGER;
   return disputeGasCharge(
     state.deltas.size + additionalTokens,
-    state.locks.size + swaps + (state.pulls?.size ?? 0) + savings * 2 + additionalConditions,
-    buildCanonicalProofBatches({ state }).length + additionalConditions,
+    state.locks.size + footprint.sameJSwaps + (state.pulls?.size ?? 0) + footprint.savings * 2 + additionalConditions,
+    footprint.batches + additionalConditions,
   );
 };
 
