@@ -27,8 +27,8 @@ Testnet evidence never authorizes real-funds activation.
 4. Public/owned testnet on current bytecode with a real clock: three disputes (own collateral;
    counterparty owes beyond collateral → exact payout plus debt row; stale dispute against
    an offline wallet → watchtower counters) and secured/unsecured exits.
-5. Valid 1,000-user live TPS run under the AGENTS.md rules (latest W4 run on `b1c2e1288`:
-   20,000/20,000 payments, zero pending ACKs, `account-apply-done` 25,154 ms, drain 26,028 ms
+5. Valid 1,000-user live TPS run under the AGENTS.md rules (latest run on `64689e03f`:
+   20,000/20,000 payments, zero pending ACKs, `account-apply-done` 25,455 ms, drain 25,649 ms
    against the unchanged 25,000 ms limit; proof-batch footprint reduced 53.5× on 1,000-tx frame).
 6. Uninterrupted one-hour soak and `bun run gate:mainnet` on the final clean SHA.
 7. Real mainnet operations documented and drilled: chain/RPC, operator keys, tower gas
@@ -47,7 +47,6 @@ Testnet evidence never authorizes real-funds activation.
 - Honest CI green on `main`, 10 consecutive runs (`push: [main]` CI enabled in `aaa0e1d64`).
 - Expand `TS = Solidity` entitlement differential harness beyond the HTLC timestamp and
   swap-dispute tests added in `a20d8e5ab`.
-- Account-level recovery coverage UI with tower receipt/failure visibility.
 - Explicit token support boundary: prove multi-token E2E or label the wallet single-token.
 - Two market makers and three independent hub operators; our H1–H3/MM are the
   engineering stand, not independent failure domains. Prove H2 failure while an
@@ -57,8 +56,8 @@ Testnet evidence never authorizes real-funds activation.
 - Owner: 10 conversations with OTC/MM/payout firms → at least 2 written intents.
 - Custom transformer clause on one Account with explicit counterparty acceptance, TS and Rust
   in parity, no Solidity change; then the hub mirror rule and route-wide install.
-- One capacity bar and a Pro toggle (on by default) in both wallets.
-- Mission wording in `docs/intro.md`, `readme.md` and the glossary: 51% of world value.
+- Mission wording in `docs/intro.md`, `readme.md` and the glossary: 51% of world value
+  (landing page `/` updated; docs/readme sync remaining).
 
 ## Release evidence contract
 
