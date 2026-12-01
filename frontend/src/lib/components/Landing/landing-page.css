@@ -15,7 +15,7 @@
 .agent-landing *, .agent-landing *::before, .agent-landing *::after { box-sizing: border-box; }
 .agent-landing ::selection { color: var(--landing-bg); background: var(--landing-accent); }
 .agent-landing a { color: inherit; text-decoration: none; }
-.agent-landing button { font: inherit; cursor: pointer; }
+.agent-landing button { font: inherit; color: inherit; cursor: pointer; }
 .agent-landing :is(a, button, summary):focus-visible { outline: 2px solid var(--landing-accent); outline-offset: 5px; }
 .agent-landing :is(h1, h2, h3, p) { margin: 0; }
 .agent-landing h1, .agent-landing h2 { font-weight: 500; letter-spacing: -0.055em; line-height: 1.08; text-wrap: balance; }
@@ -33,7 +33,7 @@
 .agent-landing .landing-button { min-height: 49px; display: inline-flex; align-items: center; justify-content: center; gap: 22px; padding: 12px 20px; border: 1px solid var(--landing-border); border-radius: 7px; font-size: 13px; font-weight: 600; transition: background 150ms; }
 .agent-landing .landing-button.primary { color: var(--landing-bg); background: var(--landing-accent); border-color: var(--landing-accent); }
 .agent-landing .landing-button.primary:hover { background: #d1f3b7; }
-.agent-landing .landing-button.secondary { background: transparent; }
+.agent-landing .landing-button.secondary { background: transparent; color: var(--landing-text); }
 .agent-landing .landing-button.secondary:hover { background: var(--landing-surface); }
 .agent-landing .hero-note { font-size: 11px; margin-top: 18px; }
 .agent-landing .payment-preview { border: 1px solid var(--landing-border); border-radius: 14px; background: var(--landing-surface); box-shadow: 0 30px 70px #0003; overflow: hidden; }

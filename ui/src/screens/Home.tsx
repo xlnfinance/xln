@@ -19,6 +19,7 @@ import { useWallet } from '../runtime/views';
 import { USER_ACTIVITY_TYPES, useMovements } from '../runtime/financial/movements';
 import { ActivityHead, ActivityRow } from '../components/history/ActivityRow';
 import { TermChangeNotice } from '../components/TermChangeNotice';
+import { ShellSwitcher } from '../components/ShellSwitcher';
 
 export function Home() {
   const entityId = useApp(s => s.activeEntityId);
@@ -50,6 +51,9 @@ export function Home() {
           <EntitySwitcher name={wallet.name} status={null} />
         </div>
         <div className="page-actions">
+          <span className="home-shell-switch-compact">
+            <ShellSwitcher current="react" compact />
+          </span>
           <div className="pro-toggle" role="group" aria-label="Wallet mode" data-testid="pro-mode-toggle">
             <button
               type="button"

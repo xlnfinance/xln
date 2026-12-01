@@ -240,3 +240,13 @@
 	border-color: var(--accent);
 	color: var(--ink);
 }
+
+.home-shell-switch-compact {
+	display: none;
+}
+
+@media (max-width: 1099px) {
+	.home-shell-switch-compact {
+		display: inline-flex;
+	}
+}
