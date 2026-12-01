@@ -1267,7 +1267,7 @@ const run = async (): Promise<void> => {
         if (port !== firstPort) return response({ ok: false, error: 'Not found' }, 404);
         const authError = requireDaemonControlAuth(request, env);
         if (authError) return authError;
-        const json = JSON.stringify(snapshotHltPaymentOperationLedger());
+        const json = serializeTaggedJson(snapshotHltPaymentOperationLedger());
         if (!json.endsWith('}')) {
           throw new Error(`HLT_PAYMENT_LEDGER_SERVER_JSON_INVALID:len=${json.length}:tail=${json.slice(-40)}`);
         }
