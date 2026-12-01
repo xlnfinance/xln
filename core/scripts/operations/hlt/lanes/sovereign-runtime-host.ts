@@ -1267,7 +1267,19 @@ const run = async (): Promise<void> => {
         if (port !== firstPort) return response({ ok: false, error: 'Not found' }, 404);
         const authError = requireDaemonControlAuth(request, env);
         if (authError) return authError;
-        return response(snapshotHltPaymentOperationLedger());
+        const json = JSON.stringify(snapshotHltPaymentOperationLedger());
+        if (!json.endsWith('}')) {
+          throw new Error(`HLT_PAYMENT_LEDGER_SERVER_JSON_INVALID:len=${json.length}:tail=${json.slice(-40)}`);
+        }
+        const compressed = Bun.gzipSync(new TextEncoder().encode(json));
+        return new Response(compressed, {
+          status: 200,
+          headers: {
+            ...JSON_HEADERS,
+            'content-encoding': 'gzip',
+            'content-length': String(compressed.byteLength),
+          },
+        });
       }
       if (pathname === '/api/hlt/financial-readiness' && request.method === 'POST') {
         if (port !== firstPort) return response({ ok: false, error: 'Not found' }, 404);

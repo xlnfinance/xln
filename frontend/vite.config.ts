@@ -338,6 +338,9 @@ export default defineConfig({
 	},
 	resolve: {
 		alias: {
+			// Browser LevelDB needs EventEmitter; resolve the declared wallet dependency,
+			// including when the importing core source lives above frontend/node_modules.
+			events: fileURLToPath(new URL('./node_modules/events/events.js', import.meta.url)),
       '@xln/core': fileURLToPath(new URL('../core', import.meta.url)),
       '@xln/brainvault': fileURLToPath(new URL('../brainvault/src', import.meta.url)),
 			// Runtime files are imported from multiple depths during SSR bundling.

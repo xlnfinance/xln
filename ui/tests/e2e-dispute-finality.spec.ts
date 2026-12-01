@@ -195,13 +195,14 @@ for (const shortfall of [false, true])
         expect(
           payout.filter(event => event.transactionHash === receipt.hash).map(event => event.args.newBalance),
         ).toEqual(shortfall ? [AMOUNT, paid] : [AMOUNT]);
+        const expectedFinalNonce = ((BigInt(active.initialNonce) >> 40n) + 1n) << 40n;
         expect(finalChain).toEqual({
           ...startedChain,
           reserve: paid.toString(),
           peerReserve: shortfall ? '0' : startedChain.peerReserve,
           collateral: '0',
           ondelta: '0',
-          nonce: String(active.initialNonce + 1),
+          nonce: expectedFinalNonce.toString(),
           disputeHash: ZeroHash,
           timeout: 0,
         });
@@ -224,7 +225,7 @@ for (const shortfall of [false, true])
           expect(decodeUint512(stored.amount)).toBe(50_000_000n);
           expect(decodeUint768(await contract.debtOutstanding(hubId, 1))).toBe(50_000_000n);
         }
-        expect(finished.jNonce).toBe(active.initialNonce + 1);
+        expect(finished.jNonce).toBe(Number(expectedFinalNonce));
         const accepted = await readDisputeJournal(page, rejected.height, hubId);
         // The wake executes its approved collective actions in the same signed Entity
         // frame. Its committed batch and actual receipt prove that internal execution.

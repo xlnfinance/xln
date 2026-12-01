@@ -27,6 +27,7 @@ async function account(page: Page) {
 
 async function derive(page: Page, name: string) {
   await page.goto(APP);
+  await page.getByRole('button', { name: 'Create or restore a personal wallet', exact: true }).click();
   await page.locator('#name').fill(name);
   await page.getByLabel('Secret passphrase', { exact: true }).fill(SECRET);
   await page.getByRole('button', { name: 'Derive wallet', exact: true }).click();

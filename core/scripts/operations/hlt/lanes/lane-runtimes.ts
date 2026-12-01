@@ -646,10 +646,17 @@ export const readLaneHostPaymentOperationLedgers = async (
     });
     const raw = await response.text();
     if (!response.ok) throw new Error(`HLT_PAYMENT_LEDGER_READ_FAILED:${host.id}:${response.status}`);
-    return [host.id, decodePaymentLedgerSnapshot(
-      raw.trim() ? deserializeTaggedJson(raw) : {},
-      host.id,
-    )] as const;
+    let parsed: unknown;
+    try {
+      parsed = raw.trim() ? JSON.parse(raw) : {};
+    } catch (error) {
+      const contentLength = response.headers.get('content-length') ?? 'missing';
+      throw new Error(
+        `HLT_PAYMENT_LEDGER_PARSE_FAILED:${host.id}:len=${raw.length}:contentLength=${contentLength}:` +
+        `tail=${JSON.stringify(raw.slice(-80))}:${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    return [host.id, decodePaymentLedgerSnapshot(parsed, host.id)] as const;
   }));
   return Object.fromEntries(rows);
 };

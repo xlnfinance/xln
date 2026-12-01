@@ -34,6 +34,7 @@ test('Svelte dispute returns collateral to reserve and permanently removes dispu
   try {
     await page.clock.install();
     await page.goto('/app');
+    await page.getByRole('button', { name: 'Create or restore a personal wallet', exact: true }).click();
     await page.locator('#name').fill(`dispute-${crypto.randomUUID()}`);
     await page.getByLabel('Secret passphrase', { exact: true }).fill('Disposable local dispute E2E 2026!');
     // Exercise finalization with an explicitly persistent local authority lease.
@@ -90,7 +91,8 @@ test('Svelte dispute returns collateral to reserve and permanently removes dispu
     }, WAIT).toEqual([null, 'disputed', before.reserve, '0']);
     const finished = await state(page);
     const finalChain = await chainMoney(contract, finished.entityId, finished.hubId);
-    expect(finalChain).toEqual({ ...fundedChain, reserve: before.reserve, collateral: '0', ondelta: '0', nonce: String(started.dispute.initialNonce + 1), disputeHash: ZeroHash, timeout: 0 });
+    const expectedFinalNonce = ((BigInt(started.dispute.initialNonce) >> 40n) + 1n) << 40n;
+    expect(finalChain).toEqual({ ...fundedChain, reserve: before.reserve, collateral: '0', ondelta: '0', nonce: expectedFinalNonce.toString(), disputeHash: ZeroHash, timeout: 0 });
     const finalizations = await contract.queryFilter(contract.filters.DisputeFinalized(finished.entityId, finished.hubId), initialBlock);
     expect(finalizations).toHaveLength(1);
     const finalReceipt = await finalizations[0]!.getTransactionReceipt();
