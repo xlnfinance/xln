@@ -13,21 +13,23 @@ against the code; "reproduced" means a test demonstrates it.
 | A hub restarted from a checkpoint halted on its first swap offer: the canonical J replica snapshot dropped `tokenRegistry`, which same-J matching reads (regression from `3cd8c5380`). | `4280df1eb`: the snapshot and its schema keep the registry. | `core/__tests__/jurisdiction/history/jreplica-token-registry-snapshot.test.ts` |
 
 
-## Confirmed by reading, needs an owner decision
+## Decided and verified (2026-12-02)
 
-- **A swap taker can fill 100% in a dispute without the capacity TS requires.** TS rejects a fill
-  beyond the counterparty's `outCapacity` (`core/account/tx/handlers/swap/resolve/settlement.ts`);
-  `DeltaTransformer.applySwap` applies both legs from the counterparty's fill ratio with no view of
-  collateral or credit. A maker's secured give side can become an unsecured claim on the hub.
-  Fixing it at admission restricts hub order books.
-- **Beneficiary HTLC timeout: proposer and receiver disagree.** Preflight admits
-  `htlc_resolve {error, reason: 'timeout'}` on the frame clock
-  (`core/account/consensus/dispute/deadline-policy.ts`); receiver replay uses its own clock
-  (`core/account/tx/handlers/htlc/resolve.ts`) and a rejected replay opens a dispute between honest
-  peers. Either make preflight a typed reject or let a beneficiary release regardless of the reason.
-- **HTLC expiry by J height exists only in TS.** `core/account/htlc-deadline.ts` expires on height or
-  timestamp; `DeltaTransformer` checks the timestamp only. On a chain faster than its configured
-  block time a payer can cancel upstream while downstream is still enforceable.
+- **Beneficiary HTLC timeout**: fixed in `f6717b93c` (`core/account/consensus/dispute/deadline-policy.ts`,
+  `core/account/tx/handlers/htlc/resolve.ts`, `rscore/crates/engine/src/consensus/incoming/deadline.rs`);
+  preflight now rejects `reason: 'timeout'` before local/frame expiry instead of opening a dispute.
+- **HTLC expiry by J height**: aligned TS (`core/account/htlc-deadline.ts`, `deadline-policy.ts`,
+  `core/entity/scheduler/derived-deadlines.ts`) and Rust (`deadline.rs`, `htlc/transition.rs`,
+  `resident_consensus.rs`) to enforce `timelock` (`revealedUntilTimestamp`) only, matching
+  `DeltaTransformer.applyPayment` with zero Solidity edits. Verified by
+  `jurisdictions/test/dispute/DeltaTransformerParity.test.ts` and `fixpay-safety.test.ts`.
+- **Swap fill in a dispute without cooperative `outCapacity`**: owner decision (2026-12-02) keeps
+  `DeltaTransformer.applySwap` unchanged (no `frozen-core` churn). Verified by
+  `jurisdictions/test/dispute/DeltaTransformerParity.test.ts`: a 100% taker fill transfers the
+  maker's give-side collateral and records exact unpaid want-side shortfall as FIFO debt matching
+  `deriveDisputeTokenFinalization`.
+- **`registerServerJurisdiction` token registry**: fixed in `f6717b93c` (`core/api/server/index.ts`,
+  `core/runtime/j-submit/jurisdiction-import.ts`).
 - **Early savings exit pays more through a dispute than cooperatively** (principal plus pro-rata
   interest against principal only). Documented as intended in `lending-covenant.ts`.
 

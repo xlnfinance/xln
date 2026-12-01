@@ -2854,21 +2854,13 @@ fn set_lock_deadlines(
 fn htlc_deadlines(
     deadlines: &LockDeadlines,
     now: u64,
-    j_clock: Option<(u64, u64, u64)>,
+    _j_clock: Option<(u64, u64, u64)>,
 ) -> HtlcDeadlineView {
     let mut earliest = None::<u64>;
     let mut due = Vec::new();
     for (account_id, locks) in deadlines {
-        for (lock_id, timelock, reveal_height) in locks {
-            let trigger = j_clock.map_or(*timelock, |(timestamp, finalized, block_ms)| {
-                let height_at = if finalized > *reveal_height {
-                    timestamp
-                } else {
-                    timestamp
-                        .saturating_add((reveal_height - finalized + 1).saturating_mul(block_ms))
-                };
-                (*timelock).min(height_at)
-            });
+        for (lock_id, timelock, _reveal_height) in locks {
+            let trigger = *timelock;
             earliest = Some(earliest.map_or(trigger, |current| current.min(trigger)));
             if trigger <= now {
                 due.push((*account_id, lock_id.clone(), trigger));

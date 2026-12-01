@@ -64,15 +64,14 @@ const actionableSecretAckAccount = (state: EntityState, entry: SecretAckPendingP
   return account && canProcessAccountTxForDisputeStatus(account.status) && !account.activeDispute ? account : undefined;
 };
 
-const htlcTimeoutAt = (state: EntityState, lock: HtlcLock): number | null => {
+const htlcTimeoutAt = (_state: EntityState, lock: HtlcLock): number | null => {
   const timelock = lock.timelock;
   if (timelock === undefined || timelock === null) return null;
   const value = Number(timelock);
   if (!Number.isSafeInteger(value) || value <= 0) return null;
-  if (state.lastFinalizedJHeight > lock.revealBeforeHeight) return Math.min(value, state.timestamp);
-  const blockTimeMs = state.config?.jurisdiction?.blockTimeMs;
-  return blockTimeMs === undefined ? value : Math.min(value,
-    state.timestamp + (lock.revealBeforeHeight - state.lastFinalizedJHeight + 1) * blockTimeMs);
+  // HTLC expiry follows `timelock` only (matching `DeltaTransformer.applyPayment`).
+  // Waking earlier on fast-chain J-height would queue a timeout that Account rejects.
+  return value;
 };
 
 /**

@@ -60,14 +60,18 @@ test('fixpay-5 async on 3-second TRON lasts at least 24h in blocks', () => {
   expect(calculateHopRevealHeight(0, 0, 3, 3000) - calculateHopRevealHeight(0, 1, 3, 3000)).toBe(10);
 });
 
-test('fixpay-5 scheduler wakes immediately once finalized height has expired a lock', () => {
+test('fixpay-5 fast-chain height above revealBeforeHeight does not expire lock before timelock', () => {
   const state = makeState(self, entity('55'), j, peer);
   state.timestamp = 50_000;
   state.lastFinalizedJHeight = 101;
   const account = makeAccount(self, peer, j);
   account.state.locks = PersistentAccountStateMap.fromEntries('locks', [[hashlock, lock]]);
   openWritableEntityAccounts(state).set(peer, account);
-  expect(collectDerivedDeadlines(state, state.timestamp).some(d => d.type === 'htlc_timeout')).toBe(true);
+  // DeltaTransformer.applyPayment checks revealedUntilTimestamp only; waking on
+  // J-height before timelock would let an upstream payer cancel while downstream
+  // remains enforceable on-chain.
+  expect(collectDerivedDeadlines(state, state.timestamp).some(d => d.type === 'htlc_timeout')).toBe(false);
+  expect(collectDerivedDeadlines(state, Number(lock.timelock)).some(d => d.type === 'htlc_timeout')).toBe(true);
 });
 
 test('fixpay-6 ten-year HTLC horizon is a typed rejection without holding capacity', async () => {

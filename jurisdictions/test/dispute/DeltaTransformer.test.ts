@@ -3,11 +3,20 @@ import { expect } from "chai";
 import hre from "hardhat";
 import type { DeltaTransformer } from "../../typechain-types/index.js";
 import { buildAccountProofBody } from "../../../core/protocol/dispute/proof-builder.ts";
+import { deriveDisputeTokenFinalization } from "../../../core/protocol/dispute/finalization.ts";
 import { createEmptyAccountJClaimAccumulator } from "../../../core/account/j-claims/j-claim-accumulator";
+import { isHtlcDeadlineExpired } from "../../../core/account/htlc-deadline.ts";
+import { isHtlcSecretEnforcementWindowClosed } from "../../../core/account/consensus/dispute/deadline-policy.ts";
+import { handleHtlcResolve } from "../../../core/account/tx/handlers/htlc/resolve.ts";
+import { applySwapResolveFinancials } from "../../../core/account/tx/handlers/swap/resolve/settlement.ts";
+import { beginAccountStateDraft } from "../../../core/account/state/account-state-draft.ts";
+import { createDefaultDelta } from "../../../core/account/state/delta.ts";
+import { PersistentAccountStateMap } from "../../../core/account/state/persistent-state-map.ts";
+import { hashHtlcSecret } from "../../../core/protocol/htlc/utils.ts";
 import { buildPositionalSwapFillRatioBuckets } from "../../../core/protocol/transform/transformer-ordering";
 import { asOfferId } from "../../../core/swapbook/swap-keys.ts";
 import { deriveSwapOffdeltaChanges } from "../../../core/swapbook/swap-execution.ts";
-import type { AccountReplica, SwapOffer } from "../../../core/types/account.ts";
+import type { AccountReplica, HtlcLock, SwapOffer } from "../../../core/types/account.ts";
 
 const { ethers, networkHelpers } = await hre.network.getOrCreate("hardhat");
 const { loadFixture, time } = networkHelpers;
@@ -762,6 +771,208 @@ describe("DeltaTransformer", function () {
     );
 
     expect([...result]).to.deep.equal(expected);
+  });
+
+  it("matches TS timestamp-only HTLC expiry even when fast-chain jHeight exceeds revealBeforeHeight", async function () {
+    const { transformer } = await loadFixture(deployFixture);
+    const nowSec = await time.latest();
+    const deadlineSec = nowSec + 120;
+    const deadlineMs = BigInt(deadlineSec) * 1000n;
+    const paymentSecret = secret("fast-chain-htlc-secret");
+    const hashlock = hashHtlcSecret(paymentSecret);
+    const amount = 500n;
+    const lock: HtlcLock = {
+      lockId: hashlock,
+      hashlock,
+      timelock: deadlineMs,
+      revealBeforeHeight: 50,
+      amount,
+      tokenId: 1,
+      senderIsLeft: true,
+      createdHeight: 1,
+      createdTimestamp: nowSec * 1000,
+    };
+
+    // Fast chain: jHeight=200 > revealBeforeHeight=50 while timestamp is 60s before timelock.
+    const fastClock = { timestamp: (deadlineSec - 60) * 1000, jHeight: 200 };
+    expect(isHtlcDeadlineExpired(lock, fastClock)).to.equal(false);
+    expect(isHtlcSecretEnforcementWindowClosed(lock, {
+      entityTimestamp: fastClock.timestamp,
+      finalizedJHeight: fastClock.jHeight,
+      owningEntityIsHub: false,
+      verifyHanko: async () => ({ valid: true, entityId: LEFT_ENTITY }),
+    })).to.equal(false);
+
+    const makeReplica = (): AccountReplica => ({
+      ...makeProofAccountReplica([]),
+      state: {
+        ...makeProofAccountReplica([]).state,
+        deltas: PersistentAccountStateMap.fromEntries("deltas", [
+          [1, { ...createDefaultDelta(1), collateral: 1_000n, leftHold: amount }],
+        ]),
+        locks: PersistentAccountStateMap.fromEntries("locks", [[hashlock, lock]]),
+        swapOffers: PersistentAccountStateMap.empty("swapOffers"),
+        requestedRebalance: PersistentAccountStateMap.empty("requestedRebalance"),
+        requestedRebalanceFeeState: PersistentAccountStateMap.empty("requestedRebalanceFeeState"),
+      },
+      pendingWithdrawals: PersistentAccountStateMap.empty("pendingWithdrawals"),
+      shadow: {
+        rebalance: {
+          policy: PersistentAccountStateMap.empty("rebalanceShadowPolicy"),
+          submittedAtByToken: PersistentAccountStateMap.empty("rebalanceShadowSubmitted"),
+        },
+      },
+    });
+
+    const prematureCancel = await handleHtlcResolve(
+      beginAccountStateDraft(makeReplica()).draft.state,
+      { type: "htlc_resolve", data: { lockId: hashlock, outcome: "error", reason: "timeout" } },
+      true,
+      fastClock.jHeight,
+      fastClock.timestamp,
+    );
+    expect(prematureCancel.ok).to.equal(false);
+
+    const revealDraft = beginAccountStateDraft(makeReplica()).draft.state;
+    const tsReveal = await handleHtlcResolve(
+      revealDraft,
+      { type: "htlc_resolve", data: { lockId: hashlock, outcome: "secret", secret: paymentSecret } },
+      false,
+      fastClock.jHeight,
+      fastClock.timestamp,
+    );
+    expect(tsReveal.ok).to.equal(true);
+    const tsOffdelta = revealDraft.deltas.get(1)!.offdelta;
+
+    const batch = await transformer.encodeBatch({
+      payment: [{ deltaIndex: 0, amount: encodeSignedAmount(-amount), revealedUntilTimestamp: deadlineSec, hash: hashlock }],
+      swap: [],
+      pull: [],
+      loans: [],
+    });
+    const solBefore = await applyCanonical(
+      transformer,
+      [0n],
+      batch,
+      "0x",
+      encodeTransformerArguments([], [paymentSecret]),
+      deadlineSec - 60,
+      deadlineSec - 60,
+      [1],
+    );
+    expect(solBefore[0]).to.equal(tsOffdelta);
+    expect(solBefore[0]).to.equal(-amount);
+
+    const expiredClock = { timestamp: (deadlineSec + 1) * 1000, jHeight: 201 };
+    expect(isHtlcDeadlineExpired(lock, expiredClock)).to.equal(true);
+    const lateTs = await handleHtlcResolve(
+      beginAccountStateDraft(makeReplica()).draft.state,
+      { type: "htlc_resolve", data: { lockId: hashlock, outcome: "secret", secret: paymentSecret } },
+      false,
+      expiredClock.jHeight,
+      expiredClock.timestamp,
+    );
+    expect(lateTs.ok).to.equal(false);
+    const solAfter = await applyCanonical(
+      transformer,
+      [0n],
+      batch,
+      "0x",
+      encodeTransformerArguments([], [paymentSecret]),
+      deadlineSec + 1,
+      deadlineSec + 1,
+      [1],
+    );
+    expect(solAfter[0]).to.equal(0n);
+  });
+
+  it("matches Depository entitlement mirror when dispute swap fill exceeds cooperative outCapacity", async function () {
+    const { transformer } = await loadFixture(deployFixture);
+    const giveAmount = 1_000n;
+    const wantAmount = 2_000n;
+    const base = makeProofAccountReplica([]);
+    const replica: AccountReplica = {
+      ...base,
+      state: {
+        ...base.state,
+        deltas: PersistentAccountStateMap.fromEntries("deltas", [
+          [1, { ...createDefaultDelta(1), collateral: giveAmount, ondelta: giveAmount, leftHold: giveAmount }],
+          [2, { ...createDefaultDelta(2), collateral: 0n, ondelta: 0n }],
+        ]),
+        locks: PersistentAccountStateMap.empty("locks"),
+        swapOffers: PersistentAccountStateMap.empty("swapOffers"),
+        requestedRebalance: PersistentAccountStateMap.empty("requestedRebalance"),
+        requestedRebalanceFeeState: PersistentAccountStateMap.empty("requestedRebalanceFeeState"),
+      },
+      pendingWithdrawals: PersistentAccountStateMap.empty("pendingWithdrawals"),
+      shadow: {
+        rebalance: {
+          policy: PersistentAccountStateMap.empty("rebalanceShadowPolicy"),
+          submittedAtByToken: PersistentAccountStateMap.empty("rebalanceShadowSubmitted"),
+        },
+      },
+    };
+
+    // Cooperative TS refuses filling when counterparty has zero outCapacity in token 2.
+    const cooperative = applySwapResolveFinancials(
+      beginAccountStateDraft(replica).draft.state,
+      {
+        offer: makeSwapOffer("offer-credit-invariant", true, 1, giveAmount, 2, wantAmount),
+        filledGive: giveAmount,
+        filledWant: wantAmount,
+        canonicalQuantizedGive: giveAmount,
+        feeAmount: 0n,
+        effectiveFeeTokenId: 2,
+        isFullFill: true,
+        isZeroFill: false,
+      } as never,
+      [],
+    );
+    expect("rejection" in cooperative).to.equal(true);
+
+    // On-chain dispute: DeltaTransformer.applySwap fills 100% without outCapacity view;
+    // maker's secured token-1 collateral transfers to taker and token-2 shortfall becomes FIFO debt.
+    const batch = await transformer.encodeBatch({
+      payment: [],
+      swap: [{ ownerIsLeft: true, addDeltaIndex: 0, addAmount: giveAmount, subDeltaIndex: 1, subAmount: wantAmount }],
+      pull: [],
+      loans: [],
+    });
+    const postDispute = await applyCanonical(
+      transformer,
+      [giveAmount, 0n],
+      batch,
+      "0x",
+      encodeTransformerArguments([65535]),
+      undefined,
+      undefined,
+      [1, 2],
+    );
+    expect([...postDispute]).to.deep.equal([0n, wantAmount]);
+
+    const giveSettlement = deriveDisputeTokenFinalization({
+      tokenId: 1,
+      leftReserve: 0n,
+      rightReserve: 0n,
+      collateral: giveAmount,
+      ondelta: giveAmount,
+      offdelta: postDispute[0]! - giveAmount,
+    });
+    expect(giveSettlement.after.reserves.left).to.equal(0n);
+    expect(giveSettlement.after.reserves.right).to.equal(giveAmount);
+    expect(giveSettlement.newDebt.rightToLeft).to.equal(0n);
+
+    const wantSettlement = deriveDisputeTokenFinalization({
+      tokenId: 2,
+      leftReserve: 0n,
+      rightReserve: 0n,
+      collateral: 0n,
+      ondelta: 0n,
+      offdelta: postDispute[1]!,
+    });
+    expect(wantSettlement.after.reserves.left).to.equal(0n);
+    expect(wantSettlement.shortfall.rightToLeft).to.equal(wantAmount);
+    expect(wantSettlement.newDebt.rightToLeft).to.equal(wantAmount);
   });
 
 });

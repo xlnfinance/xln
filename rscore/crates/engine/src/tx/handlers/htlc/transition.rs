@@ -290,8 +290,8 @@ fn error_rejection(
 }
 
 fn deadline_expired(lock: &HtlcLock, context: &AccountExecutionContext) -> bool {
-    context.enforcement_j_height > lock.reveal_before_height()
-        || BigInt::from(context.enforcement_timestamp) >= lock.timelock().clone()
+    // Parity with TS `isHtlcDeadlineExpired` and Solidity `DeltaTransformer.applyPayment`.
+    BigInt::from(context.enforcement_timestamp) >= lock.timelock().clone()
 }
 
 pub(crate) fn hash_secret(secret: &str) -> Result<HtlcHashlock, String> {

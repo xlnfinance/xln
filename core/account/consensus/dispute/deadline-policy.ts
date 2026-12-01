@@ -35,12 +35,12 @@ export function isHtlcSecretEnforcementWindowClosed(
   lock: Pick<HtlcLock, 'timelock' | 'revealBeforeHeight'>,
   securityContext: AccountInputSecurityContext,
 ): boolean {
-  const timestampTooLate = isHtlcTimelockExpired(
+  // Match `DeltaTransformer.applyPayment`: on-chain reveal enforcement depends
+  // strictly on the unix timestamp deadline, not J-block height.
+  return isHtlcTimelockExpired(
     securityContext.entityTimestamp + HTLC_ENFORCEMENT_RESERVE_MS,
     lock.timelock,
   );
-  const finalizedHeightTooLate = securityContext.finalizedJHeight > lock.revealBeforeHeight;
-  return timestampTooLate || finalizedHeightTooLate;
 }
 
 const rejectedDeadline = (reason: string): IncomingDeadlineViolation => ({

@@ -373,7 +373,6 @@ const attachSigningReplica = (env: ReturnType<typeof createEmptyEnv>, entityId: 
       name: '__audit_test__',
       chainId: jurisdiction.chainId,
       rpcs: [],
-      contracts: { depository: jurisdiction.depositoryAddress, entityProvider: jurisdiction.entityProviderAddress },
       contracts: {
         depository: jurisdiction.depositoryAddress,
         entityProvider: jurisdiction.entityProviderAddress,
@@ -560,7 +559,7 @@ describe('audit fail-fast regressions', () => {
     expect(getAccountFrameStructuralError(regressedFrame, 100_000)).toBe('');
   });
 
-  test('HTLC secret enforcement reserve closes on either entity time or finalized J-height', () => {
+  test('HTLC secret enforcement reserve closes on entity time only (matching DeltaTransformer.applyPayment)', () => {
     const lock = { timelock: 100_000n, revealBeforeHeight: 20 };
     expect(
       isHtlcSecretEnforcementWindowClosed(lock, {
@@ -574,12 +573,14 @@ describe('audit fail-fast regressions', () => {
         finalizedJHeight: 20,
       }),
     ).toBe(true);
+    // On a fast chain, finalized J-height passing revealBeforeHeight before
+    // timelock must not expire the lock: Solidity enforces revealedUntilTimestamp only.
     expect(
       isHtlcSecretEnforcementWindowClosed(lock, {
         entityTimestamp: 1,
         finalizedJHeight: 21,
       }),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   test('late invalid HTLC preimage never becomes dispute evidence', () => {

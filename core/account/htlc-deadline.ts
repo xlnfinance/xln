@@ -20,12 +20,16 @@ export const isHtlcTimelockExpired = (entityTimestamp: number, timelock: bigint)
 
 /**
  * One canonical predicate for both speculative admission and Account mutation.
- * The time boundary is exclusive while the J-height boundary is inclusive:
- * a secret is still valid at revealBeforeHeight and invalid above it.
+ *
+ * Parity with `DeltaTransformer.applyPayment` (Solidity): on-chain HTLC
+ * settlement checks `revealedUntilTimestamp` only and has no J-height expiry.
+ * Counterexample prevented: on a chain producing blocks faster than its
+ * configured `blockTimeMs`, expiring by `jHeight > revealBeforeHeight` let an
+ * upstream payer cancel cooperatively before `timelock` while the downstream
+ * lock remained enforceable on-chain. `revealBeforeHeight` stays on the lock
+ * as routing/admission metadata, never an independent expiry trigger.
  */
 export const isHtlcDeadlineExpired = (
   deadline: HtlcDeadline,
   clock: HtlcEnforcementClock,
-): boolean =>
-  clock.jHeight > deadline.revealBeforeHeight
-  || isHtlcTimelockExpired(clock.timestamp, deadline.timelock);
+): boolean => isHtlcTimelockExpired(clock.timestamp, deadline.timelock);

@@ -863,7 +863,7 @@ describe('audit fail-fast regressions', () => {
     expect(finalizedDelta?.offdelta).toBe(0n);
     expect(finalizedDelta?.leftAllowance).toBe(0n);
     expect(finalizedDelta?.rightAllowance).toBe(0n);
-    expect(finalized.newState.accounts.get(counterpartyId)?.state.jNonce).toBe(8);
+    expect(finalized.newState.accounts.get(counterpartyId)?.state.jNonce).toBe(2 ** 40);
     const finalizedAccount = finalized.newState.accounts.get(counterpartyId);
     if (!finalizedAccount) throw new Error('FINALIZED_ACCOUNT_MISSING');
     expect(computeAccountStateRoot(finalizedAccount.state)).toBe(computeAccountStateRootCold(finalizedAccount.state));
@@ -942,7 +942,9 @@ describe('audit fail-fast regressions', () => {
     }];
 
     const finalized = await applyDisputeFinalizedFixture(fixture, evidence);
-    expect(finalized.newState.accounts.get(fixture.counterpartyId)!.state.jNonce).toBe(7);
+    // Finalization advances jNonce to the next dispute epoch base (ACCOUNT_NONCE_EPOCH_BITS = 40)
+    // so pre-dispute proofs with higher nonces cannot replay against the emptied account.
+    expect(finalized.newState.accounts.get(fixture.counterpartyId)!.state.jNonce).toBe(2 ** 40);
   });
 
   test('DisputeFinalized accepts a winning body that is not our committed state', async () => {
@@ -977,8 +979,8 @@ describe('audit fail-fast regressions', () => {
 
     const finalized = await applyDisputeFinalizedFixture(fixture, evidence);
     const account = finalized.newState.accounts.get(fixture.counterpartyId)!;
-    // Unselected finality of nonce 7 consumes it on-chain: next nonce is 8.
-    expect(account.state.jNonce).toBe(8);
+    // Finalization moves jNonce to the next dispute epoch base (2^40).
+    expect(account.state.jNonce).toBe(2 ** 40);
     expect(account.activeDispute).toBeUndefined();
   });
 

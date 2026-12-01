@@ -2,10 +2,18 @@ import type { JReplica } from '../../types/jurisdiction-runtime';
 import { getKnownTokenIds, getTokenInfo } from '../../account/utils';
 
 /** These EVM unit fixtures use the built-in registry; native cases supply theirs. */
-export const catalogTokenRegistry = getKnownTokenIds().map(tokenId => ({
-  tokenId,
-  decimals: getTokenInfo(tokenId).decimals,
-}));
+export const catalogTokenRegistry = getKnownTokenIds().map(tokenId => {
+  const info = getTokenInfo(tokenId);
+  return {
+    tokenId,
+    tokenType: 1,
+    address: `0x${tokenId.toString(16).padStart(40, '0')}`,
+    externalTokenId: 0n,
+    symbol: info.symbol,
+    name: info.name,
+    decimals: info.decimals,
+  };
+});
 
 type CanonicalJReplicaFixtureField =
   'blockNumber' | 'stateRoot' | 'mempool' | 'blockDelayMs' | 'lastBlockTimestamp' | 'position';
