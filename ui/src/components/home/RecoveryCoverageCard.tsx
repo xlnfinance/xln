@@ -8,10 +8,16 @@ import { readRecovery, readTowerCoverage, recoveryLookupKey, type TowerCoverage 
 import { timeAgo } from '../../runtime/format';
 
 /**
- * Account-level recovery coverage card: surfaces live Watchtower receipt height
- * and explicit tower errors directly on Home so protection is never silent.
+ * Security & Watchtower enforcement card: surfaces live Watchtower receipt
+ * height, dispute posture, and explicit tower errors directly on Home.
  */
-export function RecoveryCoverageCard({ accountCount }: { accountCount: number }) {
+export function RecoveryCoverageCard({
+  accountCount,
+  disputedCount = 0,
+}: {
+  accountCount: number;
+  disputedCount?: number;
+}) {
   const navigate = useNavigate();
   const activeVaultId = useApp(s => s.activeVaultId);
   const sessionSeeds = useApp(s => s.sessionSeeds);
@@ -57,7 +63,8 @@ export function RecoveryCoverageCard({ accountCount }: { accountCount: number })
   const protecting = coverage.filter(row => row.protecting && !row.error);
   const failed = coverage.filter(row => Boolean(row.error));
   const latest = protecting.sort((a, b) => b.height - a.height)[0];
-  const stateTone = protecting.length > 0 ? 'protected' : failed.length > 0 ? 'danger' : 'warn';
+  const stateTone =
+    failed.length > 0 || disputedCount > 0 ? 'danger' : protecting.length > 0 ? 'protected' : 'warn';
 
   return (
     <section
@@ -67,12 +74,15 @@ export function RecoveryCoverageCard({ accountCount }: { accountCount: number })
     >
       <div className="recovery-coverage-head">
         <span className={`recovery-pill ${stateTone}`}>
+          <span className="status-pulse" aria-hidden />
           <Icon name="shield" size={13} />
-          {protecting.length > 0
-            ? `Protected · ${protecting.length} ${protecting.length === 1 ? 'tower' : 'towers'}`
-            : failed.length > 0
-              ? 'Tower error'
-              : 'Local backup only'}
+          {failed.length > 0
+            ? 'Tower error'
+            : disputedCount > 0
+              ? `${disputedCount} active dispute`
+              : protecting.length > 0
+                ? `Watchtower · ${protecting.length} live`
+                : 'Local backup only'}
         </span>
         <button
           type="button"
@@ -80,20 +90,30 @@ export function RecoveryCoverageCard({ accountCount }: { accountCount: number })
           onClick={() => navigate('/sovereignty')}
           data-testid="home-recovery-manage"
         >
-          Manage
+          Security →
         </button>
       </div>
       <div className="side-box recovery-coverage-body">
-        {latest ? (
-          <p className="note">
-            Latest signed receipt at frame <strong className="num">#{latest.height.toLocaleString('en-US')}</strong>
-            {latest.storedAt ? ` · ${timeAgo(latest.storedAt)}` : ''} · covering {accountCount}{' '}
-            {accountCount === 1 ? 'account' : 'accounts'}.
-          </p>
+        <div className="security-grid">
+          <div>
+            <span className="sec-k">Tower receipt</span>
+            <strong className="sec-v num">
+              {latest ? `#${latest.height.toLocaleString('en-US')}` : '—'}
+            </strong>
+          </div>
+          <div>
+            <span className="sec-k">Enforceable</span>
+            <strong className="sec-v num">
+              {accountCount} {accountCount === 1 ? 'account' : 'accounts'}
+            </strong>
+          </div>
+        </div>
+        {latest?.storedAt ? (
+          <p className="note security-foot">Synced {timeAgo(latest.storedAt)} · offline dispute counter active</p>
         ) : (
-          <p className="note">
+          <p className="note security-foot">
             {towers.length === 0
-              ? 'Add a watchtower so signed proofs stay backed up and countered while this device is offline.'
+              ? 'No watchtower set. Add one in Security for offline dispute defense.'
               : 'Waiting for first confirmed tower receipt.'}
           </p>
         )}

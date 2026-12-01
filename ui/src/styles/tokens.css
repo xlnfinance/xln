@@ -24,89 +24,104 @@
 	--accent-fill: var(--accent);
 }
 
-/* Default material: cool neutral surfaces, slate ink, one indigo accent. */
+/* Default material: XLN deep obsidian carbon, bone-white ink, luminous XLN sage accent. */
 :root,
 :root[data-theme='dark'] {
 	color-scheme: dark;
-	--bg: #0b0e14;
-	--surface: #12161e;
-	--surface-2: #181d27;
-	--surface-3: #212835;
-	--line: rgba(226, 232, 244, 0.075);
-	--line-2: rgba(226, 232, 244, 0.14);
-	--ink: #e6e9f0;
-	--ink-2: #959eae;
-	--ink-3: #687284;
-	--display: #ffffff;
-	--accent: #7a73ff;
-	--accent-2: #a6a1ff;
-	--accent-dim: rgba(122, 115, 255, 0.16);
-	--credit: #7a73ff;
+	--bg: #080b09;
+	--surface: #0f1411;
+	--surface-2: #151c17;
+	--surface-3: #1d2620;
+	--line: rgba(206, 232, 212, 0.085);
+	--line-2: rgba(206, 232, 212, 0.16);
+	--ink: #edf2eb;
+	--ink-2: #93a397;
+	--ink-3: #5b6c60;
+	--display: #f6faf4;
+	--accent: #b8e892;
+	--accent-2: #d6f5bc;
+	--accent-dim: rgba(184, 232, 146, 0.16);
+	--accent-fill: #b8e892;
+	--credit: #b8e892;
 	/* Position palette: what is yours is green, darker the deeper it sits with a
-	   counterparty; exposure is violet; obligations amber; room is a ghost. */
-	--onchain: #bbf7d0;
-	--reserve: #4ade80;
-	--coll: #16a34a;
-	--coll-dim: rgba(21, 163, 90, 0.18);
+	   counterparty; exposure is violet; obligations amber; HTLC holds cyan; room is a ghost. */
+	--onchain: #d9f99d;
+	--reserve: #6ee7b7;
+	--coll: #22c55e;
+	--coll-dim: rgba(34, 197, 94, 0.18);
 	--risk: #a78bfa;
 	--risk-dim: rgba(167, 139, 250, 0.22);
-	--room: rgba(226, 232, 244, 0.14);
-	--slate: #6e788a;
-	--debt: #e8b04b;
-	--debt-dim: rgba(232, 176, 75, 0.14);
-	--hold: #c4b5fd;
-	--hold-dim: rgba(196, 181, 253, 0.28);
-	--dispute: #f26d6d;
-	--dispute-dim: rgba(242, 109, 109, 0.14);
-	--btn-ink: #ffffff;
-	--scrim: rgba(4, 6, 10, 0.66);
-	--shadow-card: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, 0.3);
-	--shadow-lift: 0 0 0 1px var(--line-2), 0 8px 24px rgba(0, 0, 0, 0.35);
-	--shadow-sheet: 0 -18px 60px rgba(0, 0, 0, 0.55);
+	--room: rgba(206, 232, 212, 0.14);
+	--slate: #6f8074;
+	--debt: #f59e0b;
+	--debt-dim: rgba(245, 158, 11, 0.16);
+	--hold: #38bdf8;
+	--hold-dim: rgba(56, 189, 248, 0.26);
+	--dispute: #fb7185;
+	--dispute-dim: rgba(251, 113, 133, 0.16);
+	--btn-ink: #08110a;
+	--scrim: rgba(4, 7, 5, 0.72);
+	--shadow-card: 0 0 0 1px var(--line), 0 2px 6px rgba(0, 0, 0, 0.36);
+	--shadow-lift: 0 0 0 1px var(--line-2), 0 14px 36px rgba(0, 0, 0, 0.45);
+	--shadow-sheet: 0 -18px 60px rgba(0, 0, 0, 0.62);
 	--fade: var(--bg);
 }
 
 :root[data-theme='light'] {
 	color-scheme: light;
-	--bg: #ffffff;
+	--bg: #f6f9f6;
 	--surface: #ffffff;
-	--surface-2: #f6f8fa;
-	--surface-3: #ebeef1;
-	--line: #ebeef1;
-	--line-2: #d8dee4;
-	--ink: #1a1f36;
-	--ink-2: #687385;
-	--ink-3: #8792a2;
-	--display: #1a1f36;
-	--accent: #635bff;
-	--accent-2: #5047e5;
-	--accent-dim: rgba(99, 91, 255, 0.1);
-	--credit: #635bff;
+	--surface-2: #eff4f0;
+	--surface-3: #e3ebe5;
+	--line: rgba(19, 32, 23, 0.08);
+	--line-2: rgba(19, 32, 23, 0.16);
+	--ink: #111b14;
+	--ink-2: #526458;
+	--ink-3: #7a8d80;
+	--display: #0b140e;
+	--accent: #16803c;
+	--accent-2: #126931;
+	--accent-dim: rgba(22, 128, 60, 0.12);
+	--accent-fill: #15803d;
+	--credit: #16803c;
 	--onchain: #86efac;
-	--reserve: #22c55e;
+	--reserve: #10b981;
 	--coll: #15803d;
 	--coll-dim: rgba(21, 128, 61, 0.12);
 	--risk: #7c3aed;
 	--risk-dim: rgba(124, 58, 237, 0.14);
-	--room: rgba(26, 31, 54, 0.1);
-	--slate: #8b94a5;
+	--room: rgba(19, 32, 23, 0.1);
+	--slate: #75867a;
 	--debt: #c98a16;
 	--debt-dim: rgba(201, 138, 22, 0.12);
-	--hold: #8e5cf5;
-	--hold-dim: rgba(142, 92, 245, 0.26);
-	--dispute: #df1b41;
-	--dispute-dim: rgba(223, 27, 65, 0.08);
+	--hold: #0284c7;
+	--hold-dim: rgba(2, 132, 199, 0.22);
+	--dispute: #e11d48;
+	--dispute-dim: rgba(225, 29, 72, 0.09);
 	--btn-ink: #ffffff;
-	--scrim: rgba(26, 31, 54, 0.4);
-	--shadow-card: 0 0 0 1px rgba(26, 31, 54, 0.06), 0 2px 5px rgba(60, 66, 87, 0.08), 0 1px 1px rgba(0, 0, 0, 0.04);
-	--shadow-lift: 0 0 0 1px rgba(26, 31, 54, 0.06), 0 12px 32px rgba(50, 50, 93, 0.12), 0 4px 10px rgba(0, 0, 0, 0.05);
-	--shadow-sheet: 0 -18px 60px rgba(26, 31, 54, 0.18);
+	--scrim: rgba(12, 20, 15, 0.42);
+	--shadow-card: 0 0 0 1px rgba(19, 32, 23, 0.07), 0 2px 6px rgba(19, 32, 23, 0.06);
+	--shadow-lift: 0 0 0 1px rgba(19, 32, 23, 0.08), 0 14px 34px rgba(19, 32, 23, 0.1);
+	--shadow-sheet: 0 -18px 60px rgba(19, 32, 23, 0.18);
 	--fade: var(--bg);
 }
 
-/* Dark indigo text is bright for links and tabs; white ink on a button needs the deeper fill (4.7:1). */
-:root[data-theme='dark'][data-accent='indigo']:not([data-material='terminal']) {
+/* Optional indigo accent preset (restores Stripe-indigo palette when explicitly selected). */
+:root[data-accent='indigo']:not([data-material='terminal']) {
+	--accent: #7a73ff;
+	--accent-2: #a6a1ff;
+	--accent-dim: rgba(122, 115, 255, 0.16);
 	--accent-fill: #635bff;
+	--credit: #7a73ff;
+	--btn-ink: #ffffff;
+}
+:root[data-accent='indigo'][data-theme='light']:not([data-material='terminal']) {
+	--accent: #635bff;
+	--accent-2: #5047e5;
+	--accent-dim: rgba(99, 91, 255, 0.1);
+	--accent-fill: #635bff;
+	--credit: #635bff;
+	--btn-ink: #ffffff;
 }
 
 /* ---------- design presets: material ---------- */

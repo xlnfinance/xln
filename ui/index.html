@@ -8,8 +8,8 @@
 		<link rel="manifest" href="/manifest.webmanifest" />
 		<link rel="icon" href="/favicon-small.svg" type="image/svg+xml" />
 		<link rel="apple-touch-icon" href="/icon.svg" />
-		<meta name="theme-color" content="#0b0e14" media="(prefers-color-scheme: dark)" />
-		<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+		<meta name="theme-color" content="#080b09" media="(prefers-color-scheme: dark)" />
+		<meta name="theme-color" content="#f6f9f6" media="(prefers-color-scheme: light)" />
 		<meta name="apple-mobile-web-app-capable" content="yes" />
 		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 		<meta name="apple-mobile-web-app-title" content="xln" />
@@ -30,7 +30,7 @@
 					var d = JSON.parse(localStorage.getItem('xln-ui-design') || '{}');
 					var root = document.documentElement.dataset;
 					root.material = d.material || 'obsidian';
-					root.accent = d.accent || 'indigo';
+					root.accent = d.accent || 'sage';
 					root.numbers = d.numbers || 'sans';
 					root.risk = d.risk || 'violet';
 				} catch (_) {}

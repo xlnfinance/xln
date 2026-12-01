@@ -1,5 +1,4 @@
-import { Bar } from '../Bars';
-import { usdOf } from '../../runtime/financial/prices';
+import { DeltaBar } from '../Bars';
 import type { AccountTokenView } from '../../runtime/views';
 
 /** Balance backing and payment limits are different quantities; both use canonical deriveDelta fields. */
@@ -19,12 +18,7 @@ export function AccountBalance({
   const d = token.derived;
   return (
     <div className="account-funding">
-      <Bar
-        segments={[
-          { usd: usdOf(token.tokenId, d.outCollateral), kind: 'coll' },
-          { usd: usdOf(token.tokenId, d.outPeerCredit), kind: 'risk' },
-        ]}
-      />
+      <DeltaBar derived={d} tokenId={token.tokenId} />
       <div className="account-backing">
         <span>
           <i className="sw c-coll" />
@@ -50,7 +44,13 @@ export function AccountBalance({
           </span>
         )}
       </div>
-      {disputed ? <p className="note">{closed ? 'Account permanently closed after dispute. Connect another account to resume payments.' : 'Account frozen by dispute. Payments are unavailable.'}</p> : null}
+      {disputed ? (
+        <p className="note st-dispute">
+          {closed
+            ? 'Account permanently closed after dispute. Connect another account to resume payments.'
+            : 'Account frozen by dispute. Payments are unavailable.'}
+        </p>
+      ) : null}
       <div className="account-limits">
         <span>
           Can send now
@@ -67,11 +67,10 @@ export function AccountBalance({
       </div>
       {(d.outTotalHold > 0n || d.inTotalHold > 0n) && (
         <p className="note">
-          In progress: {money(d.outTotalHold)} {symbol} outgoing · {money(d.inTotalHold)} {symbol} incoming. Limits
-          above exclude these amounts.
+          HTLC in flight: {money(d.outTotalHold)} {symbol} out · {money(d.inTotalHold)} {symbol} in
         </p>
       )}
-      <span className="account-link">View account and adjust limits →</span>
+      <span className="account-link">Inspect RCPAN limits &amp; dispute controls →</span>
     </div>
   );
 }

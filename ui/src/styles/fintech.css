@@ -1,27 +1,284 @@
-/* Fintech flagship layer: elevated depth, unified capacity, Pro toggle, shell switcher, recovery card. */
+/* XLN Flagship Design System: obsidian precision, luminous RCPAN scale, security visibility, zero clutter. */
 
-:root[data-theme='dark'] .app {
+:root[data-theme='dark'] .app,
+:root[data-theme='dark'] .gate {
 	background:
-		radial-gradient(900px 420px at 50% -120px, color-mix(in srgb, var(--accent) 14%, transparent), transparent 72%),
+		radial-gradient(960px 440px at 50% -140px, color-mix(in srgb, var(--accent) 13%, transparent), transparent 72%),
+		radial-gradient(520px 320px at 88% 8%, color-mix(in srgb, var(--coll) 6%, transparent), transparent 70%),
 		var(--bg);
 }
 
-:root[data-theme='light'] .app {
+:root[data-theme='light'] .app,
+:root[data-theme='light'] .gate {
 	background:
-		radial-gradient(900px 420px at 50% -140px, color-mix(in srgb, var(--accent) 7%, transparent), transparent 70%),
+		radial-gradient(920px 400px at 50% -140px, color-mix(in srgb, var(--accent) 7%, transparent), transparent 70%),
 		var(--bg);
 }
 
+/* Keep catchup / jurisdiction banners cleanly in document flow so they never occlude cards. */
+.jurisdiction-banner {
+	position: relative;
+	z-index: 2;
+	margin-bottom: 14px;
+	border-radius: 14px;
+	backdrop-filter: blur(8px);
+}
+
+/* Hero balance card */
 .panel.wallet-overview {
 	border: 1px solid var(--line-2);
-	border-radius: 18px;
-	background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 94%, var(--accent) 6%), var(--surface));
-	box-shadow: var(--shadow-lift);
+	border-radius: 20px;
+	background:
+		linear-gradient(180deg, color-mix(in srgb, var(--surface) 92%, var(--accent) 8%), var(--surface) 60%);
+	box-shadow:
+		inset 0 1px 0 rgba(255, 255, 255, 0.05),
+		var(--shadow-lift);
 	overflow: hidden;
 }
 
+.panel.wallet-overview .panel-card {
+	padding: 26px 26px 22px;
+}
+
+.panel.wallet-overview .panel-amount .display {
+	letter-spacing: -0.045em;
+	font-weight: 600;
+}
+
+.panel.wallet-overview .panel-foot {
+	background: color-mix(in srgb, var(--surface-2) 68%, transparent);
+	border-top: 1px solid var(--line);
+}
+
+.frame-live-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+}
+
+.frame-live-dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--coll);
+	box-shadow: 0 0 10px color-mix(in srgb, var(--coll) 80%, transparent);
+}
+
+/* Tactile action dock */
+.wallet-actions {
+	margin-top: 18px;
+}
+
+.wallet-actions > .btn {
+	border-radius: 12px;
+	font-weight: 600;
+	transition: transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+
+.wallet-actions > .btn:not(.primary) {
+	background: color-mix(in srgb, var(--surface-2) 86%, transparent);
+	border: 1px solid var(--line-2);
+}
+
+.wallet-actions > .btn:not(.primary):hover:not(:disabled) {
+	border-color: color-mix(in srgb, var(--accent) 45%, var(--line-2));
+	background: var(--surface-3);
+	transform: translateY(-1px);
+}
+
 .wallet-actions > .btn.primary {
-	box-shadow: 0 6px 20px color-mix(in srgb, var(--accent) 32%, transparent);
+	box-shadow:
+		0 8px 24px color-mix(in srgb, var(--accent) 28%, transparent),
+		inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.wallet-actions > .btn.primary:hover:not(:disabled) {
+	transform: translateY(-1px);
+	box-shadow:
+		0 10px 28px color-mix(in srgb, var(--accent) 38%, transparent),
+		inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+/* Luminous XLN RCPAN Bilateral Scale */
+.unified-capacity.rcpan-panel {
+	margin: 18px 0 6px;
+	padding: 14px 16px;
+	border: 1px solid var(--line-2);
+	border-radius: 14px;
+	background: color-mix(in srgb, var(--surface-2) 82%, var(--bg));
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+}
+
+.unified-capacity-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-wrap: wrap;
+	font-size: 12px;
+	color: var(--ink-2);
+	margin-bottom: 10px;
+}
+
+.unified-capacity-metric {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.unified-capacity-metric strong {
+	color: var(--display);
+	font-weight: 600;
+}
+
+.unified-capacity-metric.right .sw {
+	margin-right: 0;
+	margin-left: 4px;
+}
+
+.rcpan-tag {
+	font-family: var(--font-mono);
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--accent);
+	padding: 2px 8px;
+	border-radius: 999px;
+	border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line-2));
+	background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.rcpan-scale {
+	position: relative;
+	display: flex;
+	align-items: center;
+	width: 100%;
+	height: 12px;
+	border-radius: 999px;
+	background: var(--surface-3);
+	padding: 2px;
+	gap: 0;
+	overflow: visible;
+}
+
+.rcpan-half {
+	display: flex;
+	height: 100%;
+	min-width: 0;
+	gap: 2px;
+	overflow: hidden;
+}
+
+.rcpan-half.out {
+	border-radius: 999px 0 0 999px;
+	justify-content: flex-end;
+}
+
+.rcpan-half.in {
+	border-radius: 0 999px 999px 0;
+	justify-content: flex-start;
+}
+
+.rc-seg {
+	height: 100%;
+	border-radius: 3px;
+	transition: width var(--dur-slow) var(--ease);
+}
+
+.rc-coll {
+	background: linear-gradient(90deg, color-mix(in srgb, var(--coll) 85%, var(--accent)), var(--coll));
+	box-shadow: 0 0 12px color-mix(in srgb, var(--coll) 55%, transparent);
+}
+
+.rc-risk {
+	background: var(--risk);
+	box-shadow: 0 0 10px color-mix(in srgb, var(--risk) 50%, transparent);
+}
+
+.rc-debt {
+	background: var(--debt);
+	box-shadow: 0 0 10px color-mix(in srgb, var(--debt) 50%, transparent);
+}
+
+.rc-room {
+	background: color-mix(in srgb, var(--ink-2) 26%, transparent);
+}
+
+.rc-empty {
+	background: var(--line-2);
+	border-radius: 999px;
+}
+
+/* Illuminated Δ Balance Notch */
+.rcpan-notch {
+	flex: 0 0 3px;
+	height: 18px;
+	margin: 0 3px;
+	border-radius: 999px;
+	background: var(--display);
+	box-shadow:
+		0 0 10px color-mix(in srgb, var(--accent) 80%, #ffffff),
+		0 0 3px #ffffff;
+}
+
+/* Luminous DeltaBar notch on per-account RCPAN rows too */
+.dbar .notch {
+	width: 2.5px;
+	background: var(--display);
+	box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 75%, #ffffff);
+}
+
+/* Security Posture Ribbon beneath the RCPAN scale */
+.rcpan-security-strip {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-top: 11px;
+}
+
+.sec-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 11px;
+	color: var(--ink-2);
+	padding: 3px 9px;
+	border-radius: 999px;
+	border: 1px solid var(--line);
+	background: color-mix(in srgb, var(--surface) 80%, transparent);
+}
+
+.sec-chip b {
+	color: var(--ink);
+	font-weight: 600;
+}
+
+.sec-chip.secured {
+	border-color: color-mix(in srgb, var(--coll) 35%, var(--line));
+}
+
+.sec-chip.risk {
+	border-color: color-mix(in srgb, var(--risk) 40%, var(--line));
+	color: var(--ink);
+}
+
+.sec-chip.debt {
+	border-color: color-mix(in srgb, var(--debt) 42%, var(--line));
+	color: var(--ink);
+}
+
+.sec-chip.hold {
+	border-color: color-mix(in srgb, var(--hold) 45%, var(--line));
+	color: var(--hold);
+}
+
+.sec-chip.dispute {
+	border-color: color-mix(in srgb, var(--dispute) 60%, var(--line));
+	background: var(--dispute-dim);
+	color: var(--dispute);
+	font-weight: 600;
 }
 
 /* Segmented Simple | Pro toggle */
@@ -42,7 +299,7 @@
 	font-size: 11px;
 	font-weight: 600;
 	letter-spacing: 0.02em;
-	padding: 5px 11px;
+	padding: 5px 12px;
 	border-radius: 999px;
 	cursor: pointer;
 	transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
@@ -53,74 +310,23 @@
 	color: var(--btn-ink);
 }
 
-/* Unified Capacity Bar */
-.unified-capacity {
-	margin: 14px 0 6px;
-	padding: 12px 14px;
-	border: 1px solid var(--line);
-	border-radius: 12px;
-	background: color-mix(in srgb, var(--surface-2) 72%, transparent);
+/* Security & Watchtower Enforcement Card */
+.recovery-coverage-card .side-box {
+	border: 1px solid var(--line-2);
+	border-radius: 14px;
+	background: linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 65%, var(--surface)), var(--surface));
 }
 
-.unified-capacity-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	flex-wrap: wrap;
-	font-size: 12px;
-	color: var(--ink-2);
-	margin-bottom: 8px;
+.recovery-coverage-card.tone-protected .side-box {
+	border-color: color-mix(in srgb, var(--coll) 38%, var(--line-2));
+	box-shadow: inset 0 1px 0 color-mix(in srgb, var(--coll) 20%, transparent);
 }
 
-.unified-capacity-metric {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
+.recovery-coverage-card.tone-danger .side-box {
+	border-color: color-mix(in srgb, var(--dispute) 55%, var(--line-2));
+	background: linear-gradient(180deg, color-mix(in srgb, var(--dispute) 10%, var(--surface)), var(--surface));
 }
 
-.unified-capacity-metric strong {
-	color: var(--ink);
-	font-weight: 600;
-}
-
-.unified-capacity-metric.right .sw {
-	margin-right: 0;
-	margin-left: 4px;
-}
-
-.unified-capacity-track {
-	display: flex;
-	width: 100%;
-	height: 8px;
-	border-radius: 999px;
-	overflow: hidden;
-	background: var(--surface-3);
-	gap: 2px;
-}
-
-.uc-seg {
-	height: 100%;
-	transition: width var(--dur-slow) var(--ease);
-}
-
-.uc-secured {
-	background: var(--coll);
-}
-
-.uc-credit {
-	background: var(--accent);
-}
-
-.uc-receive {
-	background: color-mix(in srgb, var(--ink-2) 32%, transparent);
-}
-
-.uc-empty {
-	background: var(--line-2);
-}
-
-/* Account-level Watchtower & Recovery Coverage Card */
 .recovery-coverage-head {
 	display: flex;
 	align-items: center;
@@ -140,6 +346,14 @@
 	letter-spacing: 0.01em;
 }
 
+.status-pulse {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: currentColor;
+	box-shadow: 0 0 8px currentColor;
+}
+
 .recovery-pill.protected {
 	color: var(--reserve);
 	background: var(--coll-dim);
@@ -155,11 +369,69 @@
 	background: var(--dispute-dim);
 }
 
+.security-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px;
+	margin-bottom: 10px;
+}
+
+.security-grid > div {
+	padding: 8px 10px;
+	border-radius: 10px;
+	background: color-mix(in srgb, var(--surface-2) 75%, transparent);
+	border: 1px solid var(--line);
+}
+
+.sec-k {
+	display: block;
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+	color: var(--ink-3);
+}
+
+.sec-v {
+	display: block;
+	margin-top: 3px;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--display);
+}
+
+.security-foot {
+	margin: 0;
+	font-size: 11.5px;
+}
+
 .recovery-errors {
 	margin: 8px 0 0;
 	padding-left: 16px;
 	font-size: 11px;
 	color: var(--dispute);
+}
+
+/* Aside polish */
+.side-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-bottom: 8px;
+}
+
+.side-head .side-title {
+	margin: 0;
+}
+
+.side-count {
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--ink-2);
+	padding: 1px 7px;
+	border-radius: 999px;
+	background: var(--surface-2);
+	border: 1px solid var(--line);
 }
 
 /* Competitive Wallet Shell Switcher */
@@ -206,7 +478,7 @@
 
 .shell-pill.active {
 	background: var(--surface-3);
-	color: var(--ink);
+	color: var(--accent);
 }
 
 .shell-pill:hover:not(.active) {
@@ -218,27 +490,38 @@
 	display: flex;
 	flex-wrap: wrap;
 	gap: 8px;
-	margin: 10px 0 18px;
+	margin: 12px 0 18px;
 }
 
 .pro-flow-chip {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	padding: 7px 12px;
+	padding: 7px 13px;
 	border-radius: 999px;
 	border: 1px solid var(--line-2);
-	background: var(--surface);
+	background: color-mix(in srgb, var(--surface) 88%, var(--surface-2));
 	color: var(--ink-2);
 	font-size: 12px;
 	font-weight: 500;
 	cursor: pointer;
-	transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+	transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
 }
 
 .pro-flow-chip:hover {
-	border-color: var(--accent);
-	color: var(--ink);
+	border-color: color-mix(in srgb, var(--accent) 55%, var(--line-2));
+	color: var(--display);
+	transform: translateY(-1px);
+}
+
+/* Gate onboarding polish */
+.gate-shell-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding-top: 12px;
+	border-top: 1px solid var(--line);
 }
 
 .home-shell-switch-compact {

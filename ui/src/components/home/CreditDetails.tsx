@@ -17,7 +17,7 @@ export function CreditDetails({ wallet, tokenId }: { wallet: WalletView; tokenId
       unused: 'inPeerCredit',
       limit: 'peerCreditLimit',
       kind: 'risk',
-      note: 'Their debt to you',
+      note: 'Used (at risk)',
     },
     {
       label: 'Extended to you',
@@ -25,14 +25,14 @@ export function CreditDetails({ wallet, tokenId }: { wallet: WalletView; tokenId
       unused: 'outOwnCredit',
       limit: 'ownCreditLimit',
       kind: 'debt',
-      note: 'Your debt to them',
+      note: 'Used (owed)',
     },
   ] as const;
   return (
     <section className="wallet-credit" aria-label="Credit limits" data-testid="home-credit-limits">
       <div className="field-head">
-        <h3 className="caps">Credit limits</h3>
-        <span className="credit-tag">Not a balance</span>
+        <h3 className="caps">Bilateral Credit Lines</h3>
+        <span className="credit-tag">Signed limits · not balance</span>
       </div>
       {lines.map(line => {
         const sum = (key: typeof line.used | typeof line.unused | typeof line.limit) =>
@@ -63,13 +63,12 @@ export function CreditDetails({ wallet, tokenId }: { wallet: WalletView; tokenId
                 {line.note} <b className="num">{money(line.used)}</b>
               </span>
               <span>
-                Unused <b className="num">{money(line.unused)}</b>
+                Available <b className="num">{money(line.unused)}</b>
               </span>
             </div>
           </div>
         );
       })}
-      <p className="note">Solid: debt already used. Outline: unused limit. Credit does not guarantee repayment.</p>
     </section>
   );
 }

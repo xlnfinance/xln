@@ -21,24 +21,24 @@ export function BalanceDetails({ wallet, token }: { wallet: WalletView; token: T
       kind: 'coll' as const,
       key: 'secured' as const,
       id: 'home-secured',
-      label: 'Backed by collateral',
-      description: 'Covered by funds locked on-chain.',
+      label: 'Collateral-backed',
+      description: 'Locked on-chain',
     },
     {
       visible: places.accounts,
       kind: 'risk' as const,
       key: 'risk' as const,
       id: 'home-risk',
-      label: 'Without collateral',
-      description: 'Repayment depends on the other party.',
+      label: 'Unsecured',
+      description: 'Counterparty credit',
     },
     {
       visible: places.onchain,
       kind: 'onchain' as const,
       key: 'onchain' as const,
       id: 'home-onchain',
-      label: 'Blockchain wallet',
-      description: 'Held directly at your blockchain address.',
+      label: 'On-chain wallet',
+      description: 'Direct L1 balance',
     },
     {
       visible: places.reserve,
@@ -46,12 +46,15 @@ export function BalanceDetails({ wallet, token }: { wallet: WalletView; token: T
       key: 'reserve' as const,
       id: 'home-reserve',
       label: 'Contract reserve',
-      description: 'Your funds in the XLN contract, not allocated to a payment account.',
+      description: 'Unallocated depository',
     },
   ].filter(part => part.visible);
   return (
     <section className="wallet-breakdown" aria-label="Balance breakdown" data-testid="home-balance-breakdown">
-      <h3 className="caps">How your money is held</h3>
+      <div className="field-head">
+        <h3 className="caps">Collateral &amp; Custody</h3>
+        <span className="credit-tag">Enforceable split</span>
+      </div>
       <Bar segments={parts.map(part => ({ usd: amount(part.key), kind: part.kind }))} height={8} />
       <div className="balance-parts">
         {parts.map(part => (
@@ -71,16 +74,17 @@ export function BalanceDetails({ wallet, token }: { wallet: WalletView; token: T
         <p className="note">
           <i className="sw c-debt" />
           You owe{' '}
-          {token && meta
-            ? `${formatAmount(-token.owed, meta.decimals, meta.decimals)} ${meta.symbol}`
-            : formatUsd(owed)}
-          . Deducted from your total balance.
+          <strong className="num">
+            {token && meta
+              ? `${formatAmount(-token.owed, meta.decimals, meta.decimals)} ${meta.symbol}`
+              : formatUsd(owed)}
+          </strong>
+          {' · deducted from net balance'}
         </p>
       )}
       {places.reserve && amount('pending') > 0 && (
-        <p className="note st-pending">{money('pending')} depositing · not yet in your balance</p>
+        <p className="note st-pending">{money('pending')} depositing</p>
       )}
-      <p className="note wallet-breakdown-note">Fixed reference prices, not live market value.</p>
     </section>
   );
 }

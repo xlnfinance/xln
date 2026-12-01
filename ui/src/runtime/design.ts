@@ -5,7 +5,7 @@
  * them before first paint so nothing flashes.
  */
 export type Material = 'obsidian' | 'bank' | 'terminal';
-export type Accent = 'indigo' | 'mono' | 'brass' | 'custom';
+export type Accent = 'sage' | 'indigo' | 'mono' | 'brass' | 'custom';
 export type NumberFont = 'sans' | 'serif' | 'tight';
 export type RiskColor = 'violet' | 'red' | 'orange';
 
@@ -20,15 +20,16 @@ export type DesignPrefs = {
 
 export const DESIGN_KEY = 'xln-ui-design';
 
-export const DEFAULT_DESIGN: DesignPrefs = { material: 'obsidian', accent: 'indigo', accentHex: '#c9a962', numbers: 'sans', risk: 'violet' };
+export const DEFAULT_DESIGN: DesignPrefs = { material: 'obsidian', accent: 'sage', accentHex: '#b8e892', numbers: 'sans', risk: 'violet' };
 
 export const MATERIALS: Array<{ id: Material; title: string; hint: string }> = [
-	{ id: 'obsidian', title: 'Studio', hint: 'Cool neutral surfaces, slate ink, hairlines. Dark theme is deep navy.' },
+	{ id: 'obsidian', title: 'XLN Obsidian', hint: 'Deep carbon obsidian, crisp sage-mint accent, razor hairlines.' },
 	{ id: 'bank', title: 'Private bank', hint: 'Warm off-white first, ink on paper. Dark theme is charcoal.' },
 	{ id: 'terminal', title: 'Terminal', hint: 'Graphite, phosphor green, numbers in mono everywhere.' },
 ];
 
 export const ACCENTS: Array<{ id: Accent; title: string; hint: string; swatch: string }> = [
+	{ id: 'sage', title: 'XLN Sage', hint: 'Signature luminous sage-mint. Built for deep obsidian.', swatch: '#b8e892' },
 	{ id: 'indigo', title: 'Indigo', hint: 'Buttons, links and the active tab in one calm indigo.', swatch: '#635bff' },
 	{ id: 'mono', title: 'Monochrome', hint: 'Ink on ink. The only colors left are the money.', swatch: '#ecedef' },
 	{ id: 'brass', title: 'Brass', hint: 'Warm metal. Expensive, close to the edge.', swatch: '#c9a962' },

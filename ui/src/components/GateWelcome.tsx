@@ -1,4 +1,5 @@
 import { Icon } from './Icons';
+import { ShellSwitcher } from './ShellSwitcher';
 import { useApp, type VaultMeta } from '../runtime/store';
 
 type Props = {
@@ -80,6 +81,10 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork }: Props) {
           Connect a remote runtime
         </button>
       </details>
+      <div className="gate-shell-foot">
+        <span className="note">Shared browser runtime</span>
+        <ShellSwitcher current="react" compact />
+      </div>
     </div>
   );
 }

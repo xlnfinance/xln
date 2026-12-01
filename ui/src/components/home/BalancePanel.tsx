@@ -69,8 +69,8 @@ export function BalancePanel({
       <div className="panel-card">
         <div className="panel-token">
           {token ? <TokenIcon tokenId={token.tokenId} size="sm" /> : null}
-          {meta?.symbol ?? 'Balance'}
-          <span className="faint">· {all ? 'Balance' : 'Selected balances'}</span>
+          {meta ? meta.symbol : all ? 'Total balance' : 'Selected balances'}
+          {meta ? <span className="faint">· {all ? 'Net balance' : 'Selected'}</span> : null}
         </div>
         {wallet.frame && !wallet.error ? (
           <div className="panel-amount">
@@ -146,7 +146,8 @@ export function BalancePanel({
           Payment address <CopyId value={wallet.entityId} label="Entity ID" head={6} tail={4} />
         </span>
         <i className="dot" />
-        <span>
+        <span className="frame-live-pill">
+          <i className="frame-live-dot" aria-hidden />
           Confirmed frame <strong className="num">#{wallet.frameHeight.toLocaleString('en-US')}</strong>
         </span>
       </div>
