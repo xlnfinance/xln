@@ -175,6 +175,31 @@ describe('Entity proposal Runtime isolation', () => {
     queueHostileFrame();
     await expect(processRuntime(env, [])).rejects.toThrow('REMOTE_INPUT_REJECTED');
     await expectValidatorUntouched();
+
+    // Even when a post-commit effect barrier throws on the committed frame,
+    // fail-fast still surfaces REMOTE_INPUT_REJECTED instead of masking it;
+    // production drop policy lets the post-commit error propagate.
+    let barrierCalls = 0;
+    env.infrastructure!.recoveryBackupBarrier = async () => {
+      barrierCalls += 1;
+      throw new Error('POST_COMMIT_BARRIER_BOOM');
+    };
+    const prevPendingJOutbox = env.infrastructure!.pendingCommittedJOutbox;
+    env.infrastructure!.pendingCommittedJOutbox = [{ chainId: 1, jTxs: [{ type: 'noop' }] } as any];
+    try {
+      delete process.env['XLN_REJECT_FAIL_FAST'];
+      queueHostileFrame();
+      await expect(processRuntime(env, [])).rejects.toThrow('REMOTE_INPUT_REJECTED');
+      expect(barrierCalls).toBe(1);
+
+      process.env['XLN_REJECT_FAIL_FAST'] = '0';
+      queueHostileFrame();
+      await expect(processRuntime(env, [])).rejects.toThrow('POST_COMMIT_BARRIER_BOOM');
+      expect(barrierCalls).toBe(2);
+    } finally {
+      delete env.infrastructure!.recoveryBackupBarrier;
+      env.infrastructure!.pendingCommittedJOutbox = prevPendingJOutbox;
+    }
   }, 30_000);
 
   test('remote raw board handover cannot enter mempool or stall honest frames', async () => {

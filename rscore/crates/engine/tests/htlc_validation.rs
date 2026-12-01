@@ -253,9 +253,11 @@ fn secret_validation_is_deadline_first_and_j_height_is_resolve_inclusive() {
         rejected_message(&locked, Side::Right, &malformed, 2_000, 10).1,
         "Lock expired: timestamp=2000/2000 jHeight=10/20"
     );
+    // Expiry is timestamp-only matching DeltaTransformer.applyPayment: a higher
+    // J height before timelock does not expire the lock, so secret validation runs.
     assert_eq!(
         rejected_message(&locked, Side::Right, &malformed, 1_999, 21).1,
-        "Lock expired: timestamp=1999/2000 jHeight=21/20"
+        "Invalid secret: HTLC secret must be 32-byte hex (got 7 chars)"
     );
 
     let wrong_secret = "0x0202020202020202020202020202020202020202020202020202020202020202";

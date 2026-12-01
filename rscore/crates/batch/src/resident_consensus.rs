@@ -3152,14 +3152,14 @@ mod lock_deadline_tests {
     }
 
     #[test]
-    fn fixpay_5_finalized_height_wakes_before_wallclock_timelock() {
+    fn htlc_expiry_ignores_finalized_height_until_timelock() {
         let deadlines = LockDeadlines::from([(
             AccountId::from_bytes([0xaa; 32]),
             vec![("lock".into(), 86_400_000, 100)],
         )]);
         let (earliest, due) = htlc_deadlines(&deadlines, 1000, Some((1000, 101, 3000)));
-        assert_eq!(earliest, Some(1000));
-        assert_eq!(due.len(), 1);
+        assert_eq!(earliest, Some(86_400_000));
+        assert!(due.is_empty());
     }
 
     #[test]

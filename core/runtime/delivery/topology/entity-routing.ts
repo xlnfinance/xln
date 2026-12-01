@@ -17,7 +17,7 @@ import { cloneCrossJurisdictionRoute } from '../../../extensions/cross-j';
 import { validatePreparedCrossJurisdictionRoute } from '../../../extensions/cross-j/prepared-route';
 import { assertRuntimeEntityInputsEnvelopeSource } from '../../admit/entity-input-envelope-auth.ts';
 import { traceAccountDeliveryHop } from '../../../support/performance/account-delivery-trace';
-import { assertInboundCrossJRuntimeTopology } from './cross-j-topology.ts';
+import { assertCrossJLocalOwnerCohort, assertInboundCrossJRuntimeTopology } from './cross-j-topology.ts';
 
 type RuntimeLifecycleState = NonNullable<RuntimeReplica['infrastructure']>;
 
@@ -1390,14 +1390,32 @@ const assertInboundCrossJCommandsUseCanonicalTopology = (
   deps: RuntimeEntityRoutingDeps,
 ): void => {
   for (const tx of getEffectiveEntityInputTxs(input)) {
-    if (tx.type !== 'prepareCrossJurisdictionSwap') continue;
+    if (
+      tx.type !== 'prepareCrossJurisdictionSwap' &&
+      tx.type !== 'registerCrossJurisdictionSwap' &&
+      tx.type !== 'admitCrossJurisdictionBookOrder'
+    ) {
+      continue;
+    }
     const route = extractCrossJurisdictionRouteFromTx(tx);
     if (!route) throw new Error('CROSS_J_RUNTIME_TOPOLOGY_INVALID:route-missing');
-    assertInboundCrossJRuntimeTopology(env, route, authenticatedRuntimeId, {
-      hasLocalSignerForEntitySigner: deps.hasLocalSignerForEntitySigner,
-      resolveRuntimeId: (entityId, signerId) =>
-        resolveRuntimeIdForCrossJurisdictionEntity(env, entityId, signerId, deps),
-    });
+    if (tx.type === 'prepareCrossJurisdictionSwap') {
+      assertInboundCrossJRuntimeTopology(env, route, authenticatedRuntimeId, {
+        hasLocalSignerForEntitySigner: deps.hasLocalSignerForEntitySigner,
+        resolveRuntimeId: (entityId, signerId) =>
+          resolveRuntimeIdForCrossJurisdictionEntity(env, entityId, signerId, deps),
+      });
+      continue;
+    }
+    // Hub sibling registration and book admission only cross between the local
+    // hub owner's sibling Entities; accepting one from a remote Runtime lets an
+    // external peer plant a half-cohort that halts assertCrossJLocalCohorts.
+    if (normalizeRuntimeId(authenticatedRuntimeId) !== normalizeRuntimeId(env.runtimeId)) {
+      throw new Error(
+        `CROSS_J_RUNTIME_TOPOLOGY_INVALID:${route.orderId}:REMOTE_HUB_SIBLING_TX_FORBIDDEN:${tx.type}`,
+      );
+    }
+    assertCrossJLocalOwnerCohort(env, route, 'hub', deps);
   }
 };
 

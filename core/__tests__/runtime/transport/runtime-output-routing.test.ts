@@ -1780,4 +1780,82 @@ describe('runtime output routing', () => {
 
     expect(enqueued).toEqual([{ ...input, from: sourceRuntimeId }]);
   });
+
+  test('rejects remote P2P registerCrossJurisdictionSwap and admitCrossJurisdictionBookOrder before frame admission', () => {
+    const localRuntimeId = runtimeId('11');
+    const remoteRuntimeId = runtimeId('22');
+    const sourceHub = entityId('31');
+    const targetHub = entityId('32');
+    const sourceHubSigner = runtimeId('41');
+    const targetHubSigner = runtimeId('42');
+    const env = {
+      runtimeId: localRuntimeId,
+      state: {
+        height: 4,
+        eReplicas: new Map([[`${targetHub}:${targetHubSigner}`, { entityId: targetHub, signerId: targetHubSigner }]]),
+      },
+      infrastructure: {
+        entityRuntimeHints: new Map(),
+        verifiedProfileRoutes: new Map([[
+          sourceHub.toLowerCase(),
+          { runtimeId: remoteRuntimeId, runtimeSignerId: sourceHubSigner },
+        ]]),
+      },
+      warn: () => {},
+      info: () => {},
+    } as unknown as RuntimeReplica;
+    const route = {
+      orderId: 'remote-hub-sibling-dos',
+      source: {
+        jurisdiction: 'stack:1:0x1111111111111111111111111111111111111111',
+        entityId: entityId('51'),
+        counterpartyEntityId: sourceHub,
+        tokenId: 1,
+        amount: 100n,
+      },
+      target: {
+        jurisdiction: 'stack:2:0x2222222222222222222222222222222222222222',
+        entityId: targetHub,
+        counterpartyEntityId: entityId('52'),
+        tokenId: 1,
+        amount: 100n,
+      },
+      sourceSignerId: runtimeId('53'),
+      sourceHubSignerId: sourceHubSigner,
+      targetHubSignerId: targetHubSigner,
+      targetSignerId: runtimeId('54'),
+      status: 'intent',
+    };
+    const deps = {
+      ensureRuntimeInfrastructure: (targetEnv: RuntimeReplica) => targetEnv.infrastructure!,
+      enqueueRuntimeInputs: () => {
+        throw new Error('must not enqueue remote hub-sibling tx');
+      },
+      hasLocalSignerForEntity: (_env: RuntimeReplica, id: string) => id.toLowerCase() === targetHub.toLowerCase(),
+      hasLocalSignerForEntitySigner: (_env: RuntimeReplica, id: string, signer: string) =>
+        id.toLowerCase() === targetHub.toLowerCase() && signer.toLowerCase() === targetHubSigner.toLowerCase(),
+      resolveSoleLocalSignerForEntity: () => targetHubSigner,
+      getP2P: () => null,
+    };
+
+    for (const nestedType of ['registerCrossJurisdictionSwap', 'admitCrossJurisdictionBookOrder'] as const) {
+      const input: RoutedEntityInput = {
+        runtimeId: localRuntimeId,
+        entityId: targetHub,
+        signerId: targetHubSigner,
+        entityTxs: [{
+          type: 'runtimeOutput',
+          data: {
+            protocol: 'cross-j',
+            sourceEntityId: sourceHub,
+            sourceSignerId: sourceHubSigner,
+            targetEntityId: targetHub,
+            entityTxs: [{ type: nestedType, data: { route } }],
+          },
+        } as any],
+      };
+      expect(() => routeInboundP2PEntityInput(env, remoteRuntimeId, input, deps))
+        .toThrow(`REMOTE_HUB_SIBLING_TX_FORBIDDEN:${nestedType}`);
+    }
+  });
 });

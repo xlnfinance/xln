@@ -531,12 +531,19 @@ const applyAndCommitRuntimeFrame = async (
   }
 
   candidate.state.runtimeFramePhase = 'effects.post-commit';
-  await runCommittedRuntimeEffects(
-    commit.env,
-    buildRuntimePostCommitInput(applied, planned, frameAdvanced, started),
-    profile,
-    { reconcileRuntimeInfraEffects: deps.recovery.reconcileCommittedRuntimeInfraEffects },
-  );
+  try {
+    await runCommittedRuntimeEffects(
+      commit.env,
+      buildRuntimePostCommitInput(applied, planned, frameAdvanced, started),
+      profile,
+      { reconcileRuntimeInfraEffects: deps.recovery.reconcileCommittedRuntimeInfraEffects },
+    );
+  } catch (postCommitError) {
+    // The frame is already durable in WAL; a post-commit dispatch throw must
+    // never mask that frame's sender-caused reject policy in fail-fast mode.
+    applyRejectedIngressPolicy(applied.rejectedIngress);
+    throw postCommitError;
+  }
   return {
     env: commit.env,
     staleWriterStopped: false,

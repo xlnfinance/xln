@@ -853,13 +853,19 @@ mod tests {
     fn lock_route_with_amount(amount: BigInt) -> CanonicalValue {
         let full_hash = format!("0x{}", "bb".repeat(32));
         let partial_root = format!("0x{}", "cc".repeat(32));
+        // Positive signedAmount pays LEFT (0x11); negative pays RIGHT (0x22).
+        let (source_payer, source_beneficiary) = if amount >= BigInt::from(0) {
+            (entity(0x22), entity(0x11))
+        } else {
+            (entity(0x11), entity(0x22))
+        };
         let source = object(vec![
             (
                 "jurisdiction",
                 text(format!("stack:31337:0x{}", "88".repeat(20))),
             ),
-            ("entityId", text(entity(0x11).as_hex())),
-            ("counterpartyEntityId", text(entity(0x22).as_hex())),
+            ("entityId", text(source_payer.as_hex())),
+            ("counterpartyEntityId", text(source_beneficiary.as_hex())),
             ("tokenId", number(1).expect("number")),
             ("amount", CanonicalValue::BigInt(abs(&amount))),
         ]);
@@ -887,7 +893,7 @@ mod tests {
             ("deadline", number(353).expect("deadline")),
             ("tokenId", number(2).expect("number")),
             ("amount", CanonicalValue::BigInt(20.into())),
-            ("signedAmount", CanonicalValue::BigInt(20.into())),
+            ("signedAmount", CanonicalValue::BigInt((-20).into())),
             ("fullHash", text(full_hash.clone())),
             ("partialRoot", text(partial_root.clone())),
         ]);
@@ -1556,6 +1562,75 @@ mod tests {
             AccountVerdict::Rejected(AccountRejection::Validation(
                 ValidationRejection::AccountTx { message }
             )) if message == "Cross-j close proof mismatch: source amount 1 != chain-proportional 0"
+        ));
+    }
+
+    #[test]
+    fn cross_pull_lock_rejects_flipped_payer_sign_or_mismatched_leg_terms() {
+        let context = AccountExecutionContext::new(1_000, 1_000, 10, 7, 10);
+        let mutate_source_pull = |field_name: &str, replacement: CanonicalValue, tx_amount: Option<BigInt>, tx_token: Option<u64>| {
+            let AccountTx::CrossPullLock { mut data } = lock_tx() else {
+                unreachable!()
+            };
+            let CanonicalValue::Object(ref mut entries) = data else {
+                unreachable!()
+            };
+            if let Some(amount) = tx_amount {
+                entries.iter_mut().find(|(key, _)| key == "amount").unwrap().1 =
+                    CanonicalValue::BigInt(amount);
+            }
+            if let Some(token) = tx_token {
+                entries.iter_mut().find(|(key, _)| key == "tokenId").unwrap().1 =
+                    number(token).expect("token");
+            }
+            let CanonicalValue::Object(ref mut route) = entries
+                .iter_mut()
+                .find(|(key, _)| key == "crossJurisdictionRoute")
+                .unwrap()
+                .1
+            else {
+                unreachable!()
+            };
+            let CanonicalValue::Object(ref mut pull) = route
+                .iter_mut()
+                .find(|(key, _)| key == "sourcePull")
+                .unwrap()
+                .1
+            else {
+                unreachable!()
+            };
+            pull.iter_mut().find(|(key, _)| key == field_name).unwrap().1 = replacement;
+            AccountTx::CrossPullLock { data }
+        };
+
+        let flipped = mutate_source_pull("signedAmount", CanonicalValue::BigInt((-10).into()), Some((-10).into()), None);
+        let flipped_result = SequentialAccountEngine::apply_with_context(&replica(), Side::Left, &flipped, &context)
+            .expect("flipped sign");
+        assert!(matches!(
+            flipped_result.verdict(),
+            AccountVerdict::Rejected(AccountRejection::Validation(
+                ValidationRejection::AccountTx { message }
+            )) if message == "Cross-j pull signedAmount does not match route"
+        ));
+
+        let inflated = mutate_source_pull("amount", CanonicalValue::BigInt(20.into()), None, None);
+        let inflated_result = SequentialAccountEngine::apply_with_context(&replica(), Side::Left, &inflated, &context)
+            .expect("inflated amount");
+        assert!(matches!(
+            inflated_result.verdict(),
+            AccountVerdict::Rejected(AccountRejection::Validation(
+                ValidationRejection::AccountTx { message }
+            )) if message == "Cross-j pull amount does not match route"
+        ));
+
+        let wrong_token = mutate_source_pull("tokenId", number(2).expect("token"), None, Some(2));
+        let token_result = SequentialAccountEngine::apply_with_context(&replica(), Side::Left, &wrong_token, &context)
+            .expect("wrong token");
+        assert!(matches!(
+            token_result.verdict(),
+            AccountVerdict::Rejected(AccountRejection::Validation(
+                ValidationRejection::AccountTx { message }
+            )) if message == "Cross-j pull tokenId does not match route"
         ));
     }
 }

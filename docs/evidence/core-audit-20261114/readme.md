@@ -32,20 +32,24 @@ against the code; "reproduced" means a test demonstrates it.
   `core/runtime/j-submit/jurisdiction-import.ts`).
 - **Early savings exit pays more through a dispute than cooperatively** (principal plus pro-rata
   interest against principal only). Documented as intended in `lending-covenant.ts`.
+- **Remote `registerCrossJurisdictionSwap` / `admitCrossJurisdictionBookOrder` DoS**: confirmed and
+  fixed in `core/runtime/delivery/topology/entity-routing.ts` (`assertInboundCrossJCommandsUseCanonicalTopology`
+  now rejects remote hub-sibling cross-J txs before frame admission). Regression in
+  `core/__tests__/runtime/transport/runtime-output-routing.test.ts`.
+- **`cross_pull_lock` Account-layer route binding**: confirmed and fixed in TS
+  (`core/extensions/cross-j/pull-binding.ts`) and Rust (`rscore/crates/engine/src/cross_j_route.rs`);
+  both legs now enforce exact `tokenId`, `amount`, and payer-direction `signedAmount` against the
+  canonical route. Regressions in `core/__tests__/cross-j/swap/cross-jurisdiction-security.test.ts`
+  and `rscore/crates/engine/src/tx/handlers/cross_j.rs`.
+- **Post-commit dispatch skipping frame reject policy**: confirmed and fixed in
+  `core/runtime/frame/process.ts` (post-commit throw now runs `applyRejectedIngressPolicy` for the
+  committed frame before rethrowing). Regression in
+  `core/__tests__/entity/consensus/leadership/entity-proposal-runtime-isolation.test.ts`.
 
 ## Leads not yet verified
 
-- **Remote `registerCrossJurisdictionSwap` may trip `CROSS_J_LOCAL_SIBLING_MISSING`**, a plain throw
-  in `assertCrossJLocalCohorts` after the tx loop. Ingress only checks
-  `prepareCrossJurisdictionSwap`. Not traced through `assertRuntimeOutputSemanticAuthority`.
-- **`cross_pull_lock` does not bind payer or amount to the route at the Account layer**
-  (`core/account/tx/handlers/settlement/pull.ts`); the binding lives in Runtime ingress only.
 - **Settlement Hanko nonce is validated against replica-private cursors**
   (`core/account/tx/handlers/settlement/transition.ts`).
-- **`registerServerJurisdiction` builds a J replica without a token registry**
-  (`core/api/server/index.ts`); any orderbook Entity on that server would halt on a swap offer.
-- **A throw in post-commit dispatch skips that frame's reject policy**
-  (`core/runtime/frame/lifecycle/post-commit.ts`).
 - **The token registry is frozen at import time**: tokens listed afterwards are zero-fill cancelled.
 - **Swap dispute rounding** floors both legs at 1/65535 and charges no taker fee.
 

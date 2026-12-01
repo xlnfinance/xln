@@ -257,9 +257,9 @@ pub fn canonical_dispute_config(
     Ok((left, right))
 }
 
-/// Same route-derived IDs and ladder on both legs prevent a hub from collecting
-/// the source while making the target unspendable. Ladder seed derives from the
-/// route hash, so including the ladder in that hash would create a cycle.
+/// Same route-derived IDs, ladder, token, amount and payer direction on both
+/// legs prevent a malicious counterparty from flipping the payer sign or
+/// inflating a pull while matching `routeHash` (ladder derives from routeHash).
 pub fn validate_pull_binding(route: &CanonicalValue) -> Result<(), String> {
     let source = field(route, "sourcePull").ok_or("Cross-j opening pulls missing")?;
     let target = field(route, "targetPull").ok_or("Cross-j opening pulls missing")?;
@@ -278,6 +278,31 @@ pub fn validate_pull_binding(route: &CanonicalValue) -> Result<(), String> {
         );
         if text(pull, "pullId") != Some(expected.as_str()) {
             return Err("Cross-j pull ID does not match route".into());
+        }
+        let route_leg = field(route, leg).ok_or("Cross-j opening pulls missing")?;
+        let expected_token = required_u32(route_leg, "tokenId")
+            .map_err(|_| "Cross-j pull tokenId does not match route".to_string())?;
+        if unsigned(pull, "tokenId") != Some(u64::from(expected_token)) {
+            return Err("Cross-j pull tokenId does not match route".into());
+        }
+        let expected_amount = required_bigint(route_leg, "amount")
+            .map_err(|_| "Cross-j pull amount does not match route".to_string())?;
+        if bigint(pull, "amount").as_ref() != Some(&expected_amount) {
+            return Err("Cross-j pull amount does not match route".into());
+        }
+        let beneficiary = text(route_leg, "counterpartyEntityId")
+            .map(normalized)
+            .ok_or("Cross-j pull signedAmount does not match route")?;
+        let payer = text(route_leg, "entityId")
+            .map(normalized)
+            .ok_or("Cross-j pull signedAmount does not match route")?;
+        let expected_signed = if beneficiary < payer {
+            expected_amount
+        } else {
+            -expected_amount
+        };
+        if bigint(pull, "signedAmount").as_ref() != Some(&expected_signed) {
+            return Err("Cross-j pull signedAmount does not match route".into());
         }
     }
     if text(source, "fullHash") != text(target, "fullHash")

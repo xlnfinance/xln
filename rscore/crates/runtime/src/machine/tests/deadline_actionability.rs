@@ -239,12 +239,19 @@ fn assert_ack_reserve(proposed: Option<bool>) {
     }
     state.entity.paybook =
         PaybookState::from_entries(Vec::<PaybookEntry>::new(), 0.into()).unwrap();
+    // Expiry is timestamp-only matching DeltaTransformer.applyPayment: a higher
+    // finalized J height at 50_000 must not wake refund before timelock 100_000.
+    assert!(
+        super::derived_wake_jobs(state, live, 50_000)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
-        super::derived_wake_jobs(state, live, 50_000).unwrap(),
+        super::derived_wake_jobs(state, live, 100_000).unwrap(),
         vec![xln_rscore_entity_kernel::ScheduledWakeJob {
             kind: xln_rscore_entity_kernel::ScheduledWakeJobKind::Hook,
             id: format!("htlc-timeout:{hashlock}"),
-            due_at: 50_000,
+            due_at: 100_000,
         }]
     );
 }

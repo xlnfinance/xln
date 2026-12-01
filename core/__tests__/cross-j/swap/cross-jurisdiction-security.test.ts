@@ -3,6 +3,7 @@ import { readEntityFrameEventMessages } from '../../../entity/frame-events';
 import { ethers } from 'ethers';
 
 import { applyEntityTx } from '../../../entity/tx/apply';
+import { getPullLockAdmissionError } from '../../../account/tx/handlers/settlement/pull';
 import {
   buildCrossJurisdictionPullBinding,
   buildPreparedCrossJurisdictionRoute,
@@ -22,6 +23,7 @@ import {
   makeState,
   partialBinary,
   getTestAccountForWrite,
+  putTestAccountDelta,
   putTestAccountPull,
   putTestAccountSwapOffer,
   secret,
@@ -317,5 +319,63 @@ describe('cross-jurisdiction security invariants', () => {
     expect(result.newState.crossJurisdictionSwaps?.has(route.orderId) ?? false).toBe(false);
     expect(result.outputs).toEqual([]);
     expect(readEntityFrameEventMessages(result.newState).at(-1)).toContain('proposer lane');
+  });
+
+  test('cross_pull_lock binds payer direction, amount, and tokenId to route at Account layer', () => {
+    const eth = makeJurisdiction('Ethereum', 1, '11', '12');
+    const tron = makeJurisdiction('Tron', 2, '21', '22');
+    const prepared = buildRoute('cross-pull-account-binding', 'cross-pull-account-binding', eth, tron);
+    const resting: CrossJurisdictionSwapRoute = { ...prepared, status: 'resting' };
+    const account = makeAccount(resting.source.entityId, resting.source.counterpartyEntityId, eth);
+    putTestAccountDelta(account, {
+      tokenId: 1,
+      collateral: 5_000_000_000_000_000_000n,
+      ondelta: 5_000_000_000_000_000_000n,
+      offdelta: 0n,
+      leftCreditLimit: 0n,
+      rightCreditLimit: 0n,
+      leftHold: 0n,
+      rightHold: 0n,
+      leftAllowance: 0n,
+      rightAllowance: 0n,
+    });
+    const binding = buildCrossJurisdictionPullBinding(resting, 'source');
+    const sourcePull = resting.sourcePull!;
+    const makePullTx = (route: CrossJurisdictionSwapRoute, tokenId = route.sourcePull!.tokenId, amount = route.sourcePull!.signedAmount) => ({
+      type: 'cross_pull_lock' as const,
+      data: {
+        pullId: route.sourcePull!.pullId,
+        tokenId,
+        amount,
+        deadline: route.sourcePull!.deadline,
+        fullHash: route.sourcePull!.fullHash,
+        partialRoot: route.sourcePull!.partialRoot,
+        crossJurisdiction: binding,
+        crossJurisdictionRoute: route,
+      },
+    });
+
+    expect(getPullLockAdmissionError(account.state, makePullTx(resting))).toBeNull();
+
+    const flippedSignRoute: CrossJurisdictionSwapRoute = {
+      ...resting,
+      sourcePull: { ...sourcePull, signedAmount: -sourcePull.signedAmount },
+    };
+    expect(getPullLockAdmissionError(account.state, makePullTx(flippedSignRoute)))
+      .toBe('Cross-j pull signedAmount does not match route');
+
+    const inflatedAmountRoute: CrossJurisdictionSwapRoute = {
+      ...resting,
+      sourcePull: { ...sourcePull, amount: sourcePull.amount + 1n },
+    };
+    expect(getPullLockAdmissionError(account.state, makePullTx(inflatedAmountRoute)))
+      .toBe('Cross-j pull amount does not match route');
+
+    const wrongTokenRoute: CrossJurisdictionSwapRoute = {
+      ...resting,
+      sourcePull: { ...sourcePull, tokenId: 2 },
+    };
+    expect(getPullLockAdmissionError(account.state, makePullTx(wrongTokenRoute, 2)))
+      .toBe('Cross-j pull tokenId does not match route');
   });
 });
