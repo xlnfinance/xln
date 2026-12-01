@@ -12,6 +12,10 @@ import { useApp } from './store';
 import { restoreFreshRuntime, type RuntimeRecoveryCandidate } from './restore';
 import { prepareWalletSignerKeys } from './wallet-signers';
 import {
+  reconcileRetiredTestnetBeforeConnect,
+  resetRetiredTestnetOnSchemaMismatch,
+} from './retired-testnet-reset';
+import {
   listUnresolvedRemoteRuntimeCommandIntents,
   markRemoteRuntimeCommandIntentAccepted,
   resolveRemoteRuntimeCommandId,
@@ -145,6 +149,10 @@ export async function connectEmbedded(
   if (recovery && currentEnv) throw new Error('Close this wallet and reload before restoring on a clean device.');
   disconnectAdapter();
 
+  const preflight = recovery
+    ? { ephemeralTestnet: false, resetPerformed: false }
+    : await reconcileRetiredTestnetBeforeConnect();
+
   let env: RuntimeReplica | null = null;
   const adapter = new xln.EmbeddedRuntimeAdapter({
     getEnv: () => env,
@@ -218,7 +226,15 @@ export async function connectEmbedded(
   };
   releaseOwnership = adoptActiveTabLock(relinquish) ?? (await initializeActiveTabLock(relinquish));
   try {
-    await adapter.connect({ mode: 'embedded', seed });
+    try {
+      await adapter.connect({ mode: 'embedded', seed });
+    } catch (connectError) {
+      if (!recovery && await resetRetiredTestnetOnSchemaMismatch(connectError, preflight.ephemeralTestnet)) {
+        await adapter.connect({ mode: 'embedded', seed });
+      } else {
+        throw connectError;
+      }
+    }
   } catch (error) {
     try {
       await lockEmbeddedRuntime();

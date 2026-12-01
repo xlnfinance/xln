@@ -181,6 +181,8 @@
     "deploy:frontend": "./scripts/deployment/deploy-platform.sh --frontend",
     "deploy:full": "./scripts/deployment/deploy-platform.sh --frontend",
     "deploy:fresh": "./scripts/deployment/deploy-platform.sh --fresh",
+    "deploy:mainnet": "./scripts/deployment/deploy-platform.sh --remote root@xln.finance --push --frontend --mainnet --code-only",
+    "deploy:mainnet:frontend": "./scripts/deployment/deploy-platform.sh --remote root@xln.finance --push --frontend-only --mainnet",
     "deploy:prod": "./scripts/deployment/deploy-platform.sh --remote root@xln.finance --push --frontend --fresh --production --reset-mesh",
     "deploy:prod:frontend": "./scripts/deployment/deploy-platform.sh --remote root@xln.finance --push --frontend-only --production",
     "deploy:prod:runtime": "./scripts/deployment/deploy-platform.sh --runtime-only --remote root@xln.finance --push --production --reset-mesh",

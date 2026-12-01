@@ -93,6 +93,23 @@ describe('release gate ordering', () => {
     expect(workflow).toContain('.logs/gates/svelte-*/wallet-results.json');
   });
 
+  test('deploy-platform refuses destructive reset flags in --mainnet mode', () => {
+    for (const flag of ['--reset-mesh', '--fresh']) {
+      const result = Bun.spawnSync({
+        cmd: ['./scripts/deployment/deploy-platform.sh', '--mainnet', flag],
+        cwd: process.cwd(),
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString()).toContain('DEPLOY_MAINNET_RESET_FORBIDDEN');
+    }
+    const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> };
+    expect(pkg.scripts['deploy:mainnet']).toContain('--mainnet --code-only');
+    expect(pkg.scripts['deploy:mainnet']).not.toContain('--reset-mesh');
+    expect(pkg.scripts['deploy:mainnet']).not.toContain('--fresh');
+  });
+
   test('release runtime core includes the exact recursive cross-j family', () => {
     const result = Bun.spawnSync({
       cmd: ['bun', 'core/scripts/release/run-release-gate.ts', '--profile=release', '--plan'],

@@ -11,6 +11,8 @@
 # Canonical commands
 #   bun run deploy                    Build locally; restart PM2 when available.
 #   bun run deploy:fresh              Delete local db/log state, then rebuild.
+#   bun run deploy:mainnet            Non-destructive mainnet rollout (refuses any reset).
+#   bun run deploy:mainnet:frontend   Mainnet frontend rollout without restarting Runtime.
 #   bun run deploy:prod               Full remote public-testnet reset/rollout.
 #   bun run deploy:prod:frontend      Upload frontend without restarting Runtime.
 #   bun run deploy:prod:runtime       Runtime-only public-testnet reset/rollout.
@@ -80,6 +82,7 @@ Options:
   --runtime-only        Skip frontend build; production requires an artifact.
   --rpc-proxy-only      Validate/reload only production RPC proxy settings.
   --production          Enable production state paths and health gates.
+  --mainnet             Real-funds rollout: forces --production --code-only and refuses --reset-mesh / --fresh.
   --code-only           Preserve production mesh state.
   --reset-mesh          Explicitly reset production mesh state.
   -h, --help            Print this help without changing state.
@@ -93,6 +96,7 @@ BUILD_FRONTEND=1
 FRONTEND_ONLY=0
 RPC_PROXY_ONLY=0
 PRODUCTION=0
+MAINNET="${XLN_MAINNET:-0}"
 RESET_PRODUCTION_MESH=0
 PREBUILT_FRONTEND_ARCHIVE=""
 pause_production_explorer_backend() {
@@ -160,6 +164,11 @@ while [ $# -gt 0 ]; do
       PRODUCTION=1
       shift
       ;;
+    --mainnet)
+      MAINNET=1
+      PRODUCTION=1
+      shift
+      ;;
     --reset-mesh)
       RESET_PRODUCTION_MESH=1
       shift
@@ -175,6 +184,15 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+
+if [ "$MAINNET" = "1" ]; then
+  if [ "$RESET_PRODUCTION_MESH" = "1" ] || [ "$FRESH" = "1" ]; then
+    echo "DEPLOY_MAINNET_RESET_FORBIDDEN: real-funds deployments must never pass --reset-mesh or --fresh" >&2
+    exit 1
+  fi
+  PRODUCTION=1
+  RESET_PRODUCTION_MESH=0
+fi
 
 if [ "$RPC_PROXY_ONLY" = "1" ]; then
   if [ "$PRODUCTION" != "1" ] || [ "$FRESH" = "1" ] || [ "$RESET_PRODUCTION_MESH" = "1" ] || [ "$FRONTEND_ONLY" = "1" ] || [ "$BUILD_FRONTEND" = "1" ]; then
