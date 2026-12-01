@@ -2,8 +2,10 @@ import { useNavigate } from 'react-router-dom';
 import { CopyId } from '../CopyId';
 import { Icon, type IconName } from '../Icons';
 import { AccountRow } from './Balances';
+import { RecoveryCoverageCard } from './RecoveryCoverageCard';
 import { formatAmount, formatUsd } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
+import { useApp } from '../../runtime/store';
 import type { TokenTotals, WalletView } from '../../runtime/views';
 
 /** The quiet right column: what the selected asset can do now, who it runs through, where the rest lives. */
@@ -17,6 +19,7 @@ export function HomeAside({
   onConnect: () => void;
 }) {
   const navigate = useNavigate();
+  const proMode = useApp(s => s.proMode);
   const meta = token ? getTokenMeta(token.tokenId) : null;
   const money = (amount: bigint): string =>
     meta ? `${formatAmount(amount, meta.decimals, meta.decimals)} ${meta.symbol}` : '—';
@@ -34,6 +37,7 @@ export function HomeAside({
 
   return (
     <aside className="dash-aside" aria-label="Wallet details">
+      {proMode ? <RecoveryCoverageCard accountCount={wallet.accounts.length} /> : null}
       <section className="side-card">
         <h3 className="side-title">Payment capacity</h3>
         <div className="side-box">

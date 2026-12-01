@@ -12,6 +12,7 @@ import { Guide } from './guide/Guide';
 import { useExternalWalletSync } from '../runtime/financial/external';
 import { useWallet } from '../runtime/views';
 import { Logo } from './Logo';
+import { ShellSwitcher } from './ShellSwitcher';
 import { NetworkRpc } from './Networks';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { observeFundingBatches } from '../runtime/financial/funding-submission';
@@ -109,6 +110,7 @@ export function Shell({ children }: { children: ReactNode }) {
         ))}
         <div className="rail-spacer" />
         <div className="rail-foot">
+          <ShellSwitcher current="react" />
           <span className="net-badge">{wallet.jurisdiction || 'Testnet'}</span>
           <span>Frame #{wallet.frameHeight.toLocaleString('en-US')}</span>
         </div>

@@ -44,9 +44,11 @@
       <a href="/#integrate" class="topbar-link">Build</a>
       <a href="/docs" class="topbar-link">Docs</a>
       <a href="https://github.com/xlnfinance/xln" class="topbar-link optional-link" target="_blank" rel="noopener noreferrer">GitHub</a>
-      <a href="/app" class="topbar-link">Test wallet ↗</a>
+      <a href="/ui/" class="topbar-link" data-testid="topbar-wallet-react">Flagship UI ↗</a>
+      <a href="/app" class="topbar-link" data-testid="topbar-wallet-svelte">Svelte Shell ↗</a>
     {:else}
-    <a href="/app" class="topbar-link" class:active={currentPath === '/app'}>App</a>
+    <a href="/ui/" class="topbar-link" data-testid="topbar-wallet-react">Flagship UI</a>
+    <a href="/app" class="topbar-link" class:active={currentPath === '/app'} data-testid="topbar-wallet-svelte">App (Svelte)</a>
     <a href="/market-cap" class="topbar-link" class:active={currentPath === '/market-cap'}>Market Cap</a>
     <a href="/install" class="topbar-link" class:active={currentPath === '/install'}>Install</a>
     <a href="/docs" class="topbar-link" class:active={currentPath === '/docs'}>Docs</a>

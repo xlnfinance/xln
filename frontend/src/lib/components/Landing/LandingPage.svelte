@@ -1,7 +1,8 @@
 <script lang="ts">
   import './landing-page.css';
+  import { WALLET_RUNTIME_BRIDGE, WALLET_SHELLS, type WalletShellId } from '#lib/wallet-shells/registry.ts';
 
-  export let onUnlock: () => void;
+  export let onUnlock: (shell?: WalletShellId) => void;
 
   const integrationSource = 'https://github.com/xlnfinance/xln/blob/main/docs/agent-payments.md';
   const example = `import { Mppx } from 'mppx/client';
@@ -19,67 +20,83 @@ const response = await client.fetch(invoiceUrl);`;
   <div class="landing-shell">
     <section class="agent-hero" aria-labelledby="agent-title">
       <div class="hero-copy">
-        <p class="eyebrow"><span class="status-dot"></span> The payment substrate for AI agents</p>
-        <h1 id="agent-title">Intelligence moves fast.<br /><span>Money should follow.</span></h1>
+        <p class="eyebrow"><span class="status-dot"></span> Cross-Local Network · EVM &amp; Native TRON</p>
+        <h1 id="agent-title">Move 51% of world value.<br /><span>Instant. Signed. Enforceable.</span></h1>
         <p class="hero-description">
-        Pay for an API. Trade an asset. Settle with another agent.
-        XLN connects them through bilateral accounts with signed state,
-        without a blockchain transaction for every payment.
+        Bilateral accounts with cryptographically signed state for instant payments,
+        same-chain and cross-chain swaps, and lending — without an on-chain transaction
+        for every move.
         </p>
         <div class="landing-actions">
-          <button type="button" class="landing-button primary" on:click={onUnlock}>Try the test wallet <span aria-hidden="true">↗</span></button>
+          <button type="button" class="landing-button primary" data-testid="landing-open-react" on:click={() => onUnlock('react')}>
+            Open Flagship Wallet (React) <span aria-hidden="true">↗</span>
+          </button>
+          <button type="button" class="landing-button secondary" data-testid="landing-open-svelte" on:click={() => onUnlock('svelte')}>
+            Classic Shell (Svelte) <span aria-hidden="true">↗</span>
+          </button>
           <a class="landing-button secondary" href="#integrate">Build with XLN <span aria-hidden="true">↓</span></a>
         </div>
-        <p class="hero-note">Open source · Ethereum first · Experimental agent integrations</p>
+        <p class="hero-note">Open source · Shared canonical Runtime &amp; Watcher · Competing wallet UX shells</p>
       </div>
-      <div class="payment-preview" aria-label="Illustrative agent payment flow">
+      <div class="payment-preview" aria-label="Shared runtime and competing wallet shells">
         <div class="preview-header">
-          <span>AGENT ↔ SERVICE</span><span class="example-label">Illustrative flow</span>
+          <span>SHARED RUNTIME BRIDGE v{WALLET_RUNTIME_BRIDGE.version}</span>
+          <span class="example-label">{WALLET_RUNTIME_BRIDGE.runtimeBundlePath}</span>
         </div>
         <div class="preview-route">
-          <span class="endpoint-icon" aria-hidden="true">⌘</span><span class="route-line"></span><span class="xln-node">xln</span><span class="route-line"></span><span class="endpoint-icon" aria-hidden="true">↗</span>
+          <span class="endpoint-icon" aria-hidden="true">⚡</span>
+          <span class="route-line"></span>
+          <span class="xln-node">xln</span>
+          <span class="route-line"></span>
+          <span class="endpoint-icon" aria-hidden="true">🛡</span>
         </div>
         <ol class="payment-steps">
-          <li>
-            <span class="step-number">01</span>
-            <div>
-              <strong>Request a resource</strong><p>The service returns its price.</p>
-            </div>
-            <span class="protocol-code">402</span>
-          </li>
-          <li>
-            <span class="step-number">02</span>
-            <div>
-              <strong>Authorize the payment</strong><p>Check the recipient, asset and debit limit.</p>
-            </div>
-            <span class="protocol-code">SIGN</span>
-          </li>
+          {#each WALLET_SHELLS as shell, index}
+            <li class="shell-choice-row">
+              <span class="step-number">0{index + 1}</span>
+              <div>
+                <strong>{shell.name} ({shell.framework})</strong>
+                <p>{shell.summary}</p>
+              </div>
+              <button
+                type="button"
+                class="protocol-code receipt-code shell-launch-btn"
+                on:click={() => onUnlock(shell.id)}
+              >
+                {shell.path} ↗
+              </button>
+            </li>
+          {/each}
           <li>
             <span class="step-number">03</span>
             <div>
-              <strong>Verify. Deliver.</strong><p>The service checks its own payment record.</p>
+              <strong>One Runtime · One Watcher · One Storage</strong>
+              <p>Switch shells anytime without migrating keys, balances, or Watchtower coverage.</p>
             </div>
-            <span class="protocol-code receipt-code">200</span>
+            <span class="protocol-code">LIVE</span>
           </li>
         </ol>
         <div class="preview-footer">
-          <span class="status-dot"></span> One order. One saved payment intent.
+          <span class="status-dot"></span> Pay · Same-J Swap · Cross-Swap · Lending · Watchtower Exit
         </div>
       </div>
     </section>
     <section class="account-section" aria-labelledby="account-title">
       <div class="section-heading">
-        <p class="eyebrow">A relationship, beyond a transaction</p><h2 id="account-title">One account. More ways to move value.</h2>
+        <p class="eyebrow">Four launch financial flows</p><h2 id="account-title">One bilateral account. Full financial stack.</h2>
       </div>
-      <div class="capability-grid">
+      <div class="capability-grid capability-grid-4">
         <article>
-          <span class="capability-number">01 / PAY</span><h3>Pay as work happens.</h3><p>Exchange signed updates with counterparties. Buy data, tools and services through repeatable payment flows.</p><span class="capability-detail">Bilateral payments</span>
+          <span class="capability-number">01 / PAY</span><h3>Instant routed payments.</h3><p>Sub-second HTLC payments across hubs with deterministic signed state and exact receipt finality.</p><span class="capability-detail">Bilateral &amp; hub-routed</span>
         </article>
         <article>
-          <span class="capability-number">02 / SWAP</span><h3>Trade what you have.</h3><p>Exchange assets through the same Account model. A payment and a swap still need explicit execution terms.</p><span class="capability-detail">Account-based swaps</span>
+          <span class="capability-number">02 / SWAP</span><h3>Same-chain &amp; cross-chain swaps.</h3><p>Trade assets inside one jurisdiction or atomically across EVM and native TRON via hash-ladder pulls.</p><span class="capability-detail">EVM ↔ TRON</span>
         </article>
         <article>
-          <span class="capability-number">03 / RESOLVE</span><h3>Keep a path to exit.</h3><p>Use signed state in an on-chain dispute. Collateral secures recovery; unsecured credit remains counterparty risk.</p><span class="capability-detail">Enforceable signed state</span>
+          <span class="capability-number">03 / LEND</span><h3>Signed lending &amp; savings.</h3><p>Open credit lines, term loans, and hub savings covenants with exact balances, deadlines, and dispute enforcement.</p><span class="capability-detail">Exact covenants</span>
+        </article>
+        <article>
+          <span class="capability-number">04 / EXIT</span><h3>Watchtower-backed finality.</h3><p>Signed states settle cooperatively or enforce on-chain via Depository &amp; Watchtower counter-disputes.</p><span class="capability-detail">Collateral-secured exit</span>
         </article>
       </div>
     </section>
@@ -135,9 +152,11 @@ const response = await client.fetch(invoiceUrl);`;
       </div>
     </section>
     <section class="closing-section">
-      <p class="eyebrow">Build the economy between agents</p><h2>Let software move value.</h2>
+      <p class="eyebrow">Competing UIs · One Sovereign Runtime</p><h2>Choose your shell. Keep your money.</h2>
       <div class="landing-actions">
-        <button type="button" class="landing-button primary" on:click={onUnlock}>Open the test wallet <span aria-hidden="true">↗</span></button><a class="landing-button secondary" href={integrationSource} target="_blank" rel="noopener noreferrer">Explore the integration <span aria-hidden="true">↗</span></a>
+        <button type="button" class="landing-button primary" on:click={() => onUnlock('react')}>Open Flagship Wallet (React) <span aria-hidden="true">↗</span></button>
+        <button type="button" class="landing-button secondary" on:click={() => onUnlock('svelte')}>Open Classic Shell (Svelte) <span aria-hidden="true">↗</span></button>
+        <a class="landing-button secondary" href={integrationSource} target="_blank" rel="noopener noreferrer">Explore the integration <span aria-hidden="true">↗</span></a>
       </div>
     </section>
     <footer class="landing-footer">

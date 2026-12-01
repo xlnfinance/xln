@@ -46,6 +46,7 @@ const VAULTS_KEY = 'xln-ui-vaults';
 const ACTIVE_VAULT_KEY = 'xln-ui-active-vault';
 const THEME_KEY = 'xln-ui-theme';
 const DENSITY_KEY = 'xln-ui-density';
+const PRO_MODE_KEY = 'xln-ui-pro-mode';
 const TOUR_KEY = 'xln-ui-tour';
 const GUIDE_VISIBLE_KEY = 'xln-ui-guide-visible';
 const GUIDE_DOCK_KEY = 'xln-ui-guide-dock';
@@ -161,6 +162,10 @@ type AppState = {
   density: Density;
   setDensity: (density: Density) => void;
 
+  /** Pro toggle (on by default): shows full breakdown, credit, watchtower coverage and pro flows. */
+  proMode: boolean;
+  setProMode: (enabled: boolean) => void;
+
   /** Material, accent, number font, risk color: the brand axes anyone can set. */
   design: DesignPrefs;
   setDesign: (patch: Partial<DesignPrefs>) => void;
@@ -247,6 +252,12 @@ export const useApp = create<AppState>((set, get) => ({
     localStorage.setItem(THEME_KEY, theme);
     document.documentElement.dataset['theme'] = theme;
     set({ theme });
+  },
+
+  proMode: localStorage.getItem(PRO_MODE_KEY) !== 'false',
+  setProMode: enabled => {
+    localStorage.setItem(PRO_MODE_KEY, String(enabled));
+    set({ proMode: enabled });
   },
 
   design: (() => {

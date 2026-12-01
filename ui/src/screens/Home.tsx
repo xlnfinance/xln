@@ -22,6 +22,8 @@ import { TermChangeNotice } from '../components/TermChangeNotice';
 
 export function Home() {
   const entityId = useApp(s => s.activeEntityId);
+  const proMode = useApp(s => s.proMode);
+  const setProMode = useApp(s => s.setProMode);
   const wallet = useWallet(entityId);
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(() => new Set());
@@ -48,6 +50,26 @@ export function Home() {
           <EntitySwitcher name={wallet.name} status={null} />
         </div>
         <div className="page-actions">
+          <div className="pro-toggle" role="group" aria-label="Wallet mode" data-testid="pro-mode-toggle">
+            <button
+              type="button"
+              className={!proMode ? 'active' : ''}
+              aria-pressed={!proMode}
+              data-testid="mode-simple"
+              onClick={() => setProMode(false)}
+            >
+              Simple
+            </button>
+            <button
+              type="button"
+              className={proMode ? 'active' : ''}
+              aria-pressed={proMode}
+              data-testid="mode-pro"
+              onClick={() => setProMode(true)}
+            >
+              Pro
+            </button>
+          </div>
           <button
             type="button"
             className="icon-btn"
@@ -71,9 +93,25 @@ export function Home() {
       <div className="dash">
         <div className="dash-main">
           <BalancePanel wallet={wallet} token={balanceToken} onAddMoney={() => setAddingMoney(true)} />
+          {proMode ? (
+            <div className="pro-flow-strip" aria-label="Pro flows" data-testid="home-pro-flows">
+              <button type="button" className="pro-flow-chip" onClick={() => navigate('/lend')}>
+                <Icon name="bank" size={14} /> Lending &amp; Savings
+              </button>
+              <button type="button" className="pro-flow-chip" onClick={() => navigate('/swap')}>
+                <Icon name="swap" size={14} /> Cross-Chain Swap
+              </button>
+              <button type="button" className="pro-flow-chip" onClick={() => navigate('/sovereignty')}>
+                <Icon name="shield" size={14} /> Watchtower &amp; Disputes
+              </button>
+              <button type="button" className="pro-flow-chip" onClick={() => navigate('/desk')}>
+                <Icon name="activity" size={14} /> Trading Desk
+              </button>
+            </div>
+          ) : null}
           <PendingBatch wallet={wallet} compact />
-          <BalanceDetails wallet={wallet} token={balanceToken} />
-          <CreditDetails wallet={wallet} tokenId={balanceToken?.tokenId} />
+          {proMode ? <BalanceDetails wallet={wallet} token={balanceToken} /> : null}
+          {proMode ? <CreditDetails wallet={wallet} tokenId={balanceToken?.tokenId} /> : null}
           <div className="wallet-sections">
             <section aria-label="Assets">
               <div className="sect">

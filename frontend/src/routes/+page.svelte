@@ -1,21 +1,21 @@
 <script lang="ts">
   import LandingPage from '../lib/components/Landing/LandingPage.svelte';
-  import { goto } from '$app/navigation';
   import { browser } from '$app/env';
+  import { resolveWalletShellUrl, savePreferredWalletShell, type WalletShellId } from '#lib/wallet-shells/registry.ts';
 
-  const description = 'Payments for AI agents. Bilateral accounts for payments, swaps, and enforceable signed state. Explore the experimental XLN MPP integration.';
+  const description = 'Move 51% of world value on bilateral accounts with signed state — instant payments, same-chain and cross-chain swaps, and lending on EVM and TRON.';
 
-  function handleUnlock() {
-    // Open the existing test wallet without an invitation code.
+  function handleUnlock(shellId: WalletShellId = 'react') {
     if (browser) {
       localStorage.setItem('open', 'true');
-      goto('/app');
+      savePreferredWalletShell(shellId);
+      window.location.assign(resolveWalletShellUrl(shellId, window.location.origin));
     }
   }
 </script>
 
 <svelte:head>
-  <title>XLN — Payments for AI agents</title>
+  <title>XLN — Move 51% of world value</title>
   <meta name="description" content={description} />
 
   <!-- Open Graph / Facebook -->

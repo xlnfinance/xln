@@ -8,6 +8,7 @@ import { getTokenMeta } from '../../runtime/token-meta';
 import { walletLendingBalance } from '../../runtime/financial/lending-balance';
 import { usdOf } from '../../runtime/financial/prices';
 import type { TokenTotals, WalletView } from '../../runtime/views';
+import { UnifiedCapacityBar } from './UnifiedCapacityBar';
 
 /** The exact committed amount; digits past the cent are dimmed, never rounded away. */
 function HeroAmount({ text }: { text: string }) {
@@ -89,11 +90,14 @@ export function BalancePanel({
           </p>
         )}
         {wallet.frame && places.accounts && (
-          <p className="note mobile-only" data-testid="home-send-capacity">
-            {!commandReady
-              ? 'Wallet connection stopped. Reopen the wallet to continue.'
-              : `Payment capacity: ${token ? money(token.sendCapacity) : formatUsd(wallet.usd.sendCapacity)} · includes available credit`}
-          </p>
+          <>
+            <UnifiedCapacityBar wallet={wallet} token={token} />
+            <p className="note mobile-only" data-testid="home-send-capacity">
+              {!commandReady
+                ? 'Wallet connection stopped. Reopen the wallet to continue.'
+                : `Payment capacity: ${token ? money(token.sendCapacity) : formatUsd(wallet.usd.sendCapacity)} · includes available credit`}
+            </p>
+          </>
         )}
         {held > 0n && (
           <button type="button" className="wallet-pending" onClick={() => navigate('/activity')}>

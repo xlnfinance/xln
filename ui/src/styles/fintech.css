@@ -1,0 +1,242 @@
+/* Fintech flagship layer: elevated depth, unified capacity, Pro toggle, shell switcher, recovery card. */
+
+:root[data-theme='dark'] .app {
+	background:
+		radial-gradient(900px 420px at 50% -120px, color-mix(in srgb, var(--accent) 14%, transparent), transparent 72%),
+		var(--bg);
+}
+
+:root[data-theme='light'] .app {
+	background:
+		radial-gradient(900px 420px at 50% -140px, color-mix(in srgb, var(--accent) 7%, transparent), transparent 70%),
+		var(--bg);
+}
+
+.panel.wallet-overview {
+	border: 1px solid var(--line-2);
+	border-radius: 18px;
+	background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 94%, var(--accent) 6%), var(--surface));
+	box-shadow: var(--shadow-lift);
+	overflow: hidden;
+}
+
+.wallet-actions > .btn.primary {
+	box-shadow: 0 6px 20px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+/* Segmented Simple | Pro toggle */
+.pro-toggle {
+	display: inline-flex;
+	align-items: center;
+	padding: 3px;
+	border: 1px solid var(--line-2);
+	border-radius: 999px;
+	background: var(--surface-2);
+	gap: 2px;
+}
+
+.pro-toggle button {
+	border: 0;
+	background: transparent;
+	color: var(--ink-2);
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	padding: 5px 11px;
+	border-radius: 999px;
+	cursor: pointer;
+	transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.pro-toggle button.active {
+	background: var(--accent-fill);
+	color: var(--btn-ink);
+}
+
+/* Unified Capacity Bar */
+.unified-capacity {
+	margin: 14px 0 6px;
+	padding: 12px 14px;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	background: color-mix(in srgb, var(--surface-2) 72%, transparent);
+}
+
+.unified-capacity-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+	font-size: 12px;
+	color: var(--ink-2);
+	margin-bottom: 8px;
+}
+
+.unified-capacity-metric {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+}
+
+.unified-capacity-metric strong {
+	color: var(--ink);
+	font-weight: 600;
+}
+
+.unified-capacity-metric.right .sw {
+	margin-right: 0;
+	margin-left: 4px;
+}
+
+.unified-capacity-track {
+	display: flex;
+	width: 100%;
+	height: 8px;
+	border-radius: 999px;
+	overflow: hidden;
+	background: var(--surface-3);
+	gap: 2px;
+}
+
+.uc-seg {
+	height: 100%;
+	transition: width var(--dur-slow) var(--ease);
+}
+
+.uc-secured {
+	background: var(--coll);
+}
+
+.uc-credit {
+	background: var(--accent);
+}
+
+.uc-receive {
+	background: color-mix(in srgb, var(--ink-2) 32%, transparent);
+}
+
+.uc-empty {
+	background: var(--line-2);
+}
+
+/* Account-level Watchtower & Recovery Coverage Card */
+.recovery-coverage-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+
+.recovery-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 10px;
+	border-radius: 999px;
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.01em;
+}
+
+.recovery-pill.protected {
+	color: var(--reserve);
+	background: var(--coll-dim);
+}
+
+.recovery-pill.warn {
+	color: var(--debt);
+	background: var(--debt-dim);
+}
+
+.recovery-pill.danger {
+	color: var(--dispute);
+	background: var(--dispute-dim);
+}
+
+.recovery-errors {
+	margin: 8px 0 0;
+	padding-left: 16px;
+	font-size: 11px;
+	color: var(--dispute);
+}
+
+/* Competitive Wallet Shell Switcher */
+.shell-switcher {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 8px 0 4px;
+}
+
+.shell-switcher.compact {
+	flex-direction: row;
+	align-items: center;
+	padding: 0;
+}
+
+.shell-switcher-meta {
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+	color: var(--ink-3);
+}
+
+.shell-switcher-pills {
+	display: inline-flex;
+	padding: 2px;
+	border-radius: 999px;
+	border: 1px solid var(--line-2);
+	background: var(--surface-2);
+	gap: 2px;
+}
+
+.shell-pill {
+	border: 0;
+	background: transparent;
+	color: var(--ink-2);
+	font-size: 11px;
+	font-weight: 600;
+	padding: 4px 9px;
+	border-radius: 999px;
+	cursor: pointer;
+}
+
+.shell-pill.active {
+	background: var(--surface-3);
+	color: var(--ink);
+}
+
+.shell-pill:hover:not(.active) {
+	color: var(--ink);
+}
+
+/* Pro quick-access strip on Home */
+.pro-flow-strip {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: 10px 0 18px;
+}
+
+.pro-flow-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 7px 12px;
+	border-radius: 999px;
+	border: 1px solid var(--line-2);
+	background: var(--surface);
+	color: var(--ink-2);
+	font-size: 12px;
+	font-weight: 500;
+	cursor: pointer;
+	transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.pro-flow-chip:hover {
+	border-color: var(--accent);
+	color: var(--ink);
+}

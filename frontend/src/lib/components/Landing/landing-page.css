@@ -90,7 +90,11 @@
 .agent-landing .footer-wordmark span { display: inline-block; margin-left: 20px; color: var(--landing-muted); font-size: 11px; font-weight: 400; letter-spacing: normal; }
 .agent-landing .landing-footer nav { display: flex; flex-wrap: wrap; gap: 24px; font-size: 12px; color: var(--landing-muted); }
 .agent-landing .landing-footer nav a:hover { color: var(--landing-accent); }
+.agent-landing .capability-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px; }
+.agent-landing .shell-launch-btn { background: transparent; cursor: pointer; white-space: nowrap; transition: background 150ms, color 150ms; }
+.agent-landing .shell-launch-btn:hover { background: var(--landing-accent); color: var(--landing-bg); }
 @media (max-width: 1050px) {
+  .agent-landing .capability-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .agent-landing .landing-shell { padding: 0 32px; }
   .agent-landing .agent-hero { gap: 35px; }
   .agent-landing h1 { font-size: 46px; }
