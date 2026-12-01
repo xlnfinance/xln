@@ -1461,7 +1461,7 @@ describe('audit fail-fast regressions', () => {
         pullId: 'timestamp-parity-target-pull', deadline: 293,
         tokenId: 2,
         amount: 100n,
-        signedAmount: 100n,
+        signedAmount: -100n,
         fullHash: `0x${'a1'.repeat(32)}`,
         partialRoot: `0x${'b2'.repeat(32)}`,
       },
