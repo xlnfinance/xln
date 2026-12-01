@@ -15,38 +15,38 @@ Testnet evidence never authorizes real-funds activation.
 
 1. Done on `e838188fd`: full browser E2E 157/157 and `gate:release` 40/40 on one SHA
    ([evidence](docs/evidence/release-candidate-e838188f-20261027/result.json)). Keep it green
-   on every later candidate.
+   on every later candidate (Svelte `/app` owning E2E groups are now wired into `gate:release`
+   and `push: [main]` CI in `aaa0e1d64`, and both React + Svelte dispute finality E2E pass
+   locally on `475245c29`).
 2. Same-J Swap, Cross-swap and Lending: browserless financial scenarios plus owning E2E in
    both wallets on one immutable candidate. Public `xln.finance` proves only import, faucet,
    reserve, pay, credit and reload (6/6 on `e4abb8c14`).
-3. Native TRON: genuine TVM/native RPC/event/finality evidence for all four flows. The
-   validating-node trust decision for receipt authentication is open in
-   [docs/tron-native-test-plan.md](docs/tron-native-test-plan.md).
-4. Public Sepolia on current bytecode with a real clock: three disputes (own collateral;
+3. Native TRON: genuine TVM/native RPC/event/finality evidence for all four flows (`tron-rpc-attested`
+   authority policy and native TRON Watchtower submission `R2` are implemented in `44ee70061`;
+   full 4-flow TVM financial scenarios remain).
+4. Public/owned testnet on current bytecode with a real clock: three disputes (own collateral;
    counterparty owes beyond collateral → exact payout plus debt row; stale dispute against
    an offline wallet → watchtower counters) and secured/unsecured exits.
-5. Wallet import latency (32.1 s) and reload (20.1 s): remove the duplicate authenticated
-   header pass in `core/jurisdiction/adapter/receipt/reader.ts`.
-6. Valid 1,000-user live TPS run under the AGENTS.md rules (last run: 20,000 payments,
-   zero pending ACKs, drain 26,183 ms against the unchanged 25,000 ms limit).
-7. Uninterrupted one-hour soak and `bun run gate:mainnet` on the final clean SHA.
-8. Real mainnet operations documented and drilled: chain/RPC, operator keys, tower gas
-   policy, backup/restore and last-resort dispute drills, monitoring thresholds, rollback.
-9. Solidity 2^200 money domain: coherent arithmetic and transformer ABI decision pending
-   owner confirmation in [docs/money-domain.md](docs/money-domain.md). Do not claim all
-   contract monetary ceilings are gone.
-10. Classify every runtime exception as `drop`, `defer`, `debug-assert` or `fatal` (open P1
-    from the former status queue; no closure evidence yet).
-11. Release review packets for authorized reviewers include the documented consensus/Hanko
-    and contract-governance manual-review questions (the scans run in `security:audit-pack`).
-12. Rust financial parity and the history-reader counterexamples (carried from the former
+5. Valid 1,000-user live TPS run under the AGENTS.md rules (latest W4 run on `b1c2e1288`:
+   20,000/20,000 payments, zero pending ACKs, `account-apply-done` 25,154 ms, drain 26,028 ms
+   against the unchanged 25,000 ms limit; proof-batch footprint reduced 53.5× on 1,000-tx frame).
+6. Uninterrupted one-hour soak and `bun run gate:mainnet` on the final clean SHA.
+7. Real mainnet operations documented and drilled: chain/RPC, operator keys, tower gas
+   policy, backup/restore and last-resort dispute drills, monitoring thresholds, rollback
+   (fail-closed non-destructive `bun run deploy:mainnet` added in `daf591940`).
+8. Classify every runtime exception as `drop`, `defer`, `debug-assert` or `fatal` (open P1
+   from the former status queue; no closure evidence yet).
+9. Release review packets for authorized reviewers include the documented consensus/Hanko
+   and contract-governance manual-review questions (the scans run in `security:audit-pack`).
+10. Rust financial parity and the history-reader counterexamples (carried from the former
     handoff; Rust is the second engine for high-TPS hubs, not a launch blocker for TS).
-13. R2C guard with runtime parity (delegated 2026-10-14; mark done only with a cited SHA/test).
+11. R2C guard with runtime parity (delegated 2026-10-14; mark done only with a cited SHA/test).
 
 ## Product and network work that gates public launch
 
-- Honest CI green on `main`, 10 consecutive runs.
-- TS = Solidity entitlement differential harness.
+- Honest CI green on `main`, 10 consecutive runs (`push: [main]` CI enabled in `aaa0e1d64`).
+- Expand `TS = Solidity` entitlement differential harness beyond the HTLC timestamp and
+  swap-dispute tests added in `a20d8e5ab`.
 - Account-level recovery coverage UI with tower receipt/failure visibility.
 - Explicit token support boundary: prove multi-token E2E or label the wallet single-token.
 - Two market makers and three independent hub operators; our H1–H3/MM are the
@@ -54,10 +54,7 @@ Testnet evidence never authorizes real-funds activation.
   independently funded H1–H3 route stays executable ([launch design](docs/launch-design.md)).
 - MML v0 formula in `docs/intro.md`: unaffiliated obligations only; a hub-routed payment
   counts once, on the commercial edge.
-- Decide the open audit findings in [docs/evidence/core-audit-20261114](docs/evidence/core-audit-20261114/readme.md):
-  swap fill in a dispute, beneficiary HTLC timeout, HTLC expiry by height, and the unverified leads.
 - Owner: 10 conversations with OTC/MM/payout firms → at least 2 written intents.
-- React wallet: the keys-preserving reset of retired testnet state that the Svelte wallet has.
 - Custom transformer clause on one Account with explicit counterparty acceptance, TS and Rust
   in parity, no Solidity change; then the hub mirror rule and route-wide install.
 - One capacity bar and a Pro toggle (on by default) in both wallets.
