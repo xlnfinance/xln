@@ -9,13 +9,16 @@ transitions, one canonical production path, no silent fallback.
 
 ## RELEASE SCOPE (owner decision 2026-10-18; prevails over every older plan in `docs/`)
 
-- Engine: TypeScript is canonical. The Rust freeze is lifted (2026-10-14): `rscore/` may be
-  edited and committed; tag `rscore-freeze-f1464e84e` is history, not a lock. Rust gates return
-  to `check` only after `bun run rscore:check` is green on that commit. Never stash Rust work.
-- Wallets (owner 2026-11-09): Svelte `frontend/` at `/app` and React `ui/` at `/ui/`
-  are equally important, actively maintained wallets. Neither is frozen. Required financial
-  flows must have functional parity and owning tests in both, using the canonical runtime.
-  Never redirect one wallet to the other or delete either wallet as obsolete.
+- Engine (owner 2026-12-02): TypeScript is canonical and the sole launch engine. Rust
+  (`rscore/`) is secondary (post-launch H1 accelerator, not a launch blocker for TS). The Rust
+  freeze remains lifted (`rscore/` may be edited and committed; never stash Rust work); Rust
+  gates return to `check` only after `bun run rscore:check` is green on that commit.
+- Wallets (owner 2026-12-02): Shared canonical Runtime, jurisdiction watcher and storage power
+  a competitive multi-shell frontend architecture (`Wallet Runtime Bridge` + shell switcher):
+  redesigned React `ui/` at `/ui/` is the flagship wallet shell, while Svelte `frontend/` at
+  `/app` remains an actively maintained competing shell on the exact same runtime so UX can be
+  compared directly. Required financial flows stay wired to the canonical runtime; never delete
+  either wallet as obsolete.
 - Required launch flows: Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON, as
   fast browserless financial scenarios plus all owning browser E2E. Two EVM simulators do not
   establish TVM support. Testnet evidence is not real-funds activation authority.
