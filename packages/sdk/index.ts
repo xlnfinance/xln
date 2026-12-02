@@ -124,3 +124,10 @@ export const createXlnClient = (config: XlnClientConfig) => {
     },
   };
 };
+
+export {
+  buildHttp402Challenge,
+  withXlnHttp402,
+  type Http402Challenge,
+  type Http402GateConfig,
+} from './http402';

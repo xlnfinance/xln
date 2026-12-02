@@ -95,6 +95,7 @@
     <nav class="nav-links">
       <a href="/ui/" class="btn primary">Open Flagship Wallet</a>
       <a href="/app" class="btn">Observer (/app)</a>
+      <a href="/roadmap" class="btn">Roadmap</a>
       <a href="#desktop" class="btn">Desktop App</a>
     </nav>
   </header>

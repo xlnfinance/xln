@@ -1,6 +1,54 @@
 # XLN Roadmap
 
-**[← Index](readme.md)** | **[TODO](../todo.md)** | **[Mainnet Bar](mainnet.md)**
+**[← Index](readme.md)** | **[Release Blockers (`todo.md`)](../todo.md)** | **[Live Status](https://xln.finance/status)** | **[Mainnet Bar](mainnet.md)** | **[Bug Bounty](security-bounty.md)**
+
+## Live Progress Scorecard (2026-12-02)
+
+| Layer | Focus | Completed | Progress |
+|---|---|---:|---|
+| **Layer 1 · Cryptographic Trust & Safety** | RJEA determinism, FinTS, 43/43 release gate, TVM 7/7, `EntityProvider` P0 hardening, Foundry fuzzing, Sepolia real-clock drill | **6 / 10** | `██████░░░░ 60%` |
+| **Layer 2 · MML & Revenue Engine** | `USDT-TRC20 ↔ USDC/WETH-ERC20` clearing, `@xln/sdk`, HTTP 402 AI-agent payments, Hub-in-a-Box, MM bot SDK | **5 / 8** | `██████░░░░ 63%` |
+| **Layer 3 · Civilization Scale** | Desktop App (macOS/Win/Linux), Mobile (Android/iOS), B/C/D Corporate Stack (Delaware/Ireland superiority), Delta Transformers | **3 / 8** | `████░░░░░░ 38%` |
+| **Total Roadmap** | **All 3 Layers** | **14 / 26** | `█████░░░░░ 54%` |
+
+---
+
+### Layer 1 · Cryptographic Trust & Safety (`6/10 · 60%`)
+
+- [x] **Deterministic RJEA Engine (TS canonical)** — W1 vs W4 `check:determinism` 20/20 PASS, `tokenRegistry` WAL determinism, `localeCompare` eliminated (`69c518d15`)
+- [x] **43/43 Release Gate (`gate:release`)** — clean single-SHA pass across React `/ui/` and Svelte `/app` (`eac56ef79`)
+- [x] **Genuine Native TRON (TVM) Proof** — 7/7 phases verified on pinned `java-tron 4.8.2.1`
+- [x] **100k-Account Scale (`bench:radapter:hub100k:hot10k`)** — 7.2s pass, 386 MiB RSS, 1.2 ms cold lookup, 7–12 ms durable write
+- [x] **Production Server Upgrade & Telemetry** — `xln.finance` upgraded to 4 dedicated vCPU / 8 GB RAM / 150 GB NVMe + live `/status` (`2267a34cb`)
+- [x] **Repo Hygiene & Anti-Bloat Gate** — 23 dead files (-8,796 LOC) removed, `check:repo-bloat` >2 MiB gate active (`4c7a0323d`)
+- [ ] **Full 160/160 Isolated E2E (`test:e2e:full`) + 1h Soak (`gate:mainnet`)** — 31/31 heavy MM shards green; finishing full 160/160 & 60-min soak
+- [ ] **`EntityProvider.sol` P0 Governance Hardening** — checkpointed `CONTROL` voting (anti-flash-loan), supermajority cancel, exclude treasury self-voting
+- [ ] **10M-Step Foundry Invariant Fuzzing** — `Depository.sol` + `Account.sol` + `HankoVerifier.sol` + `EntityProvider.sol` conservation proofs
+- [ ] **Public Sepolia 3-Dispute Real-Clock Drill & Attack-the-Hub Bounty** — live on-chain dispute proofs + multi-provider Watchtower
+
+### Layer 2 · MML & Revenue Engine (`5/8 · 63%`)
+
+- [x] **4 Core Financial Flows (EVM + TVM)** — Pay, Same-J Swap, Cross-Swap (`USDT-TRC20 ↔ USDC/WETH-ERC20`), and Lending wired to one canonical Runtime
+- [x] **Multi-Shell Flagship Wallet (`/ui/` + `/app`)** — Obsidian+Sage React `/ui/` with Protocol X-Ray (`RCPAN · Δ`) + Svelte `/app` Network Observer + web security notice
+- [x] **Universal `@xln/sdk` Foundation** — zero-dependency client + canonical `#pay/` and `xln://` invoice builders (`packages/sdk/`)
+- [x] **Public Attack-the-Hub Bounty Specification** — clear scope, tiers, and repro format (`docs/security-bounty.md`)
+- [x] **AI-Agent `HTTP 402` Micropayment Middleware** — 5-line Fetch/Bun/MCP `withXlnHttp402` middleware (`packages/sdk/http402.ts`, unit-tested)
+- [ ] **Hub-in-a-Box (`docker compose up`)** — 5-minute turnkey independent hub + watchtower operator deployment kit
+- [ ] **External Market Maker Bot SDK** — reference WebSocket/REST arbitrage & liquidity quoting kit
+- [ ] **Mainnet v1 Live Launch & First Commercial MML** — Ethereum + TRON open launch, live unaffiliated-edge MML counter
+
+### Layer 3 · Civilization Scale (`3/8 · 38%`)
+
+- [x] **Native Desktop App (`native/desktop/`, Electron)** — macOS/Windows/Linux sandboxed shell with `/ui/` + `/app` + `/status`, OS Keychain (`safeStorage`), `xln://`, and live upstream proxy (`2267a34cb`)
+- [x] **Recursive `HankoVerifier.sol` Corporate DAG** — zero-transfer-agent multi-tier entity signing (Holding → Subsidiary → SPV)
+- [x] **B/C/D Corporate-Law Parity Audit** — complete engineering & Delaware DGCL / Irish Companies Act 2014 gap specification
+- [ ] **Signed Native Desktop Installers** — notarized macOS `.dmg` (arm64+x64), Windows `.exe`, Linux `.AppImage`/`.deb`
+- [ ] **Native Mobile Apps (Android APK + iOS)** — Capacitor builds tested on physical hardware (FiiO M33 Android + iPhone)
+- [ ] **B/C/D Corporate Stack v1.1** — `declareDividend` T+0 record-date payouts, ≥75% Special Resolutions, charter amendments & anti-dilution
+- [ ] **Rust H1 High-TPS Accelerator (`rscore/`)** — >5,000 live committed ops/s per hub node with WAL/fsync
+- [ ] **Delta Transformers v1.1** — programmable escrow, recurring subscriptions, B2B factoring, and decentralized hub insurance pools
+
+---
 
 This file is the strategic roadmap.
 

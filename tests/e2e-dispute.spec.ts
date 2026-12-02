@@ -76,6 +76,7 @@ async function ensureHubAccountOpen(
   expect(typeof hubId === 'string' && hubId.length > 0, `${disputeMode} dispute hub must be available`).toBe(true);
 
   if (!hubId) throw new Error('DISPUTE_HUB_UNAVAILABLE');
+  const hubIsLeft = hubId.toLowerCase() < identity.entityId.toLowerCase();
   await connectRuntimeToHub(
     page,
     identity,
@@ -83,8 +84,8 @@ async function ensureHubAccountOpen(
     disputeMode === 'manual'
       ? {
           disputeConfig: {
-            leftResponseSeconds: E2E_DISPUTE_RESPONSE_SECONDS,
-            rightResponseSeconds: E2E_DISPUTE_RESPONSE_SECONDS,
+            leftResponseSeconds: hubIsLeft ? 3600 : E2E_DISPUTE_RESPONSE_SECONDS,
+            rightResponseSeconds: hubIsLeft ? E2E_DISPUTE_RESPONSE_SECONDS : 3600,
           },
         }
       : {},
@@ -259,16 +260,29 @@ async function mineOneBlock(page: Page): Promise<void> {
 }
 
 /** Advance the deterministic E2E chain to the contract's unix-second deadline. */
-async function waitForUnixSeconds(page: Page, targetTimestamp: number): Promise<void> {
+async function waitForUnixSeconds(page: Page, targetTimestamp: number, syncBrowserClock = false): Promise<void> {
   const current = await readCurrentChainTimestamp(page);
-  if (current >= targetTimestamp) return;
-  // Account response policies are seconds on L1. Mining N blocks would quietly
-  // reintroduce the retired block-delay model and make the test chain-specific.
-  await postRpc(page, 'evm_setNextBlockTimestamp', [targetTimestamp]);
-  await mineOneBlock(page);
-  const advanced = await readCurrentChainTimestamp(page);
-  if (advanced < targetTimestamp) {
-    throw new Error(`failed to advance chain time: target=${targetTimestamp} actual=${advanced}`);
+  if (current < targetTimestamp) {
+    // Account response policies are seconds on L1. Mining N blocks would quietly
+    // reintroduce the retired block-delay model and make the test chain-specific.
+    await postRpc(page, 'evm_setNextBlockTimestamp', [targetTimestamp]);
+    await mineOneBlock(page);
+    const advanced = await readCurrentChainTimestamp(page);
+    if (advanced < targetTimestamp) {
+      throw new Error(`failed to advance chain time: target=${targetTimestamp} actual=${advanced}`);
+    }
+  }
+  if (syncBrowserClock) {
+    const hostMs = await page.evaluate(() => Math.round(performance.timeOrigin + performance.now()));
+    const deltaMs = (targetTimestamp + 1) * 1000 - hostMs;
+    if (deltaMs > 0) {
+      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+      try {
+        await page.clock.fastForward(deltaMs);
+      } finally {
+        await page.clock.resume();
+      }
+    }
   }
 }
 
@@ -615,6 +629,7 @@ test.describe('E2E Dispute Flow', () => {
       }
     });
 
+    await page.clock.install();
     await timedStep('dispute.goto_app', () =>
       gotoSharedApp(page, { appBaseUrl: APP_BASE_URL, initTimeoutMs: INIT_TIMEOUT, settleMs: 500 }),
     );
@@ -746,7 +761,7 @@ test.describe('E2E Dispute Flow', () => {
     );
 
     const finalizeBatchBefore = await readJBatchSnapshot(page, accountRef.entityId, accountRef.signerId);
-    await timedStep('dispute.wait_timeout_seconds', () => waitForUnixSeconds(page, disputedState.disputeTimeout));
+    await timedStep('dispute.wait_timeout_seconds', () => waitForUnixSeconds(page, disputedState.disputeTimeout, true));
     await timedStep('dispute.wait_auto_finalize_history_confirmed', async () => {
       await expect
         .poll(
@@ -838,6 +853,7 @@ test.describe('E2E Dispute Flow', () => {
 
     // Reload hard-assert: WAL restore keeps finalized dispute + batch history.
     await timedStep('dispute.reload_page', async () => {
+      await page.clock.setSystemTime(Date.now());
       await page.reload({ waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: 'Continue', exact: true }).click();
       await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
