@@ -537,6 +537,8 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
               readCrossState(page, source, hubId),
               readCrossState(page, target, targetHub.entityId),
             ]);
+            const sourceWeth = sourceState.deltas[String(WETH)];
+            const targetUsdc = targetState.deltas[String(USDC)];
             return {
               sourcePulls: sourceState.pulls,
               targetPulls: targetState.pulls,
@@ -544,12 +546,14 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
               targetPending: targetState.hasPendingFrame,
               sourceMempool: sourceState.mempoolTxs,
               targetMempool: targetState.mempoolTxs,
+              sourceHoldsZero: (sourceWeth?.leftHold ?? '0') === '0' && (sourceWeth?.rightHold ?? '0') === '0',
+              targetHoldsZero: (targetUsdc?.leftHold ?? '0') === '0' && (targetUsdc?.rightHold ?? '0') === '0',
             };
           },
           {
             timeout: 75_000,
             intervals: [250, 500, 1000],
-            message: 'real MM Clear + Close must release both pull legs and every Account queue',
+            message: 'real MM Clear + Close must release both pull legs, settlement holds, and every Account queue',
           },
         )
         .toEqual({
@@ -559,6 +563,8 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
           targetPending: false,
           sourceMempool: [],
           targetMempool: [],
+          sourceHoldsZero: true,
+          targetHoldsZero: true,
         });
       const [partialSourceAfter, partialTargetAfter] = await Promise.all([
         readCrossState(page, source, hubId),
