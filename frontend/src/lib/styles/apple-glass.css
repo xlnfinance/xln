@@ -7,30 +7,32 @@
    COLOR PALETTE - Apple-inspired with fintech gold accent
    ============================================================================ */
 :root {
-  /* Glass backgrounds */
-  --glass-bg: rgba(17, 25, 40, 0.75);
-  --glass-bg-hover: rgba(17, 25, 40, 0.85);
-  --glass-border: rgba(255, 255, 255, 0.125);
-  --glass-highlight: rgba(255, 255, 255, 0.05);
+  /* Obsidian + Sage Glass backgrounds (visual parity with React /ui/ shell) */
+  --glass-bg: rgba(15, 19, 25, 0.82);
+  --glass-bg-hover: rgba(20, 26, 35, 0.9);
+  --glass-border: rgba(110, 231, 183, 0.14);
+  --glass-highlight: rgba(110, 231, 183, 0.06);
 
   /* Accent colors */
   --accent-gold: #d4af37;
-  --accent-gold-glow: rgba(212, 175, 55, 0.3);
-  --accent-blue: #0a84ff;
-  --accent-green: #30d158;
-  --accent-red: #ff453a;
-  --accent-orange: #ff9f0a;
+  --accent-gold-glow: rgba(212, 175, 55, 0.28);
+  --accent-sage: #6ee7b7;
+  --accent-sage-glow: rgba(110, 231, 183, 0.22);
+  --accent-blue: #38bdf8;
+  --accent-green: #6ee7b7;
+  --accent-red: #fb7185;
+  --accent-orange: #fbbf24;
 
   /* Text hierarchy */
-  --text-primary: rgba(255, 255, 255, 0.95);
-  --text-secondary: rgba(255, 255, 255, 0.65);
-  --text-tertiary: rgba(255, 255, 255, 0.45);
-  --text-accent: var(--accent-gold);
+  --text-primary: rgba(244, 247, 250, 0.96);
+  --text-secondary: rgba(186, 198, 212, 0.78);
+  --text-tertiary: rgba(142, 156, 173, 0.56);
+  --text-accent: var(--accent-sage);
 
   /* Backgrounds */
-  --bg-primary: #000000;
-  --bg-secondary: #0a0a0a;
-  --bg-elevated: rgba(28, 28, 30, 0.8);
+  --bg-primary: #0a0c10;
+  --bg-secondary: #0f1319;
+  --bg-elevated: rgba(22, 28, 37, 0.86);
 
   /* Typography scale (1.250 - Major Third) */
   --font-size-xs: 0.64rem;    /* 10.24px */

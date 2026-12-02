@@ -1,6 +1,7 @@
 import { formatAmount, formatUsd } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { usdOf } from '../../runtime/financial/prices';
+import { useApp } from '../../runtime/store';
 import type { TokenTotals, WalletView } from '../../runtime/views';
 
 type RcpanTotals = Readonly<{
@@ -71,6 +72,8 @@ export function UnifiedCapacityBar({
   wallet: WalletView;
   token: TokenTotals | undefined;
 }) {
+  const proMode = useApp(s => s.proMode);
+  const toast = useApp(s => s.toast);
   const meta = token ? getTokenMeta(token.tokenId) : null;
   const rcpan = summarizeRcpan(wallet, token?.tokenId);
   const sendUsd = token ? usdOf(token.tokenId, token.sendCapacity) : wallet.usd.sendCapacity;
@@ -90,6 +93,26 @@ export function UnifiedCapacityBar({
   const riskUsd = token ? usdOf(token.tokenId, token.risk) : wallet.usd.risk;
   const owedUsd = token ? usdOf(token.tokenId, -token.owed) : wallet.usd.owed;
 
+  const copyProofSummary = () => {
+    const summary = {
+      entityId: wallet.entityId,
+      jurisdiction: wallet.jurisdiction,
+      frameHeight: wallet.frameHeight,
+      securedUsd: Number(wallet.usd.secured.toFixed(2)),
+      riskUsd: Number(wallet.usd.risk.toFixed(2)),
+      owedUsd: Number(wallet.usd.owed.toFixed(2)),
+      accounts: wallet.accounts.map(account => ({
+        counterpartyId: account.counterpartyId,
+        frameHeight: account.frameHeight,
+        disputed: account.disputed,
+      })),
+    };
+    void navigator.clipboard?.writeText(JSON.stringify(summary, null, 2)).then(
+      () => toast('Verifiable state summary copied'),
+      () => toast('Could not copy proof summary'),
+    );
+  };
+
   return (
     <div className="unified-capacity rcpan-panel" data-testid="unified-capacity-bar">
       <div className="unified-capacity-head">
@@ -97,9 +120,19 @@ export function UnifiedCapacityBar({
           <i className="sw c-coll" />
           Can send <strong className="num">{sendLabel}</strong>
         </span>
-        <span className="rcpan-tag" title="Bilateral RCPAN state-channel capacity scale">
-          RCPAN · Δ
-        </span>
+        {proMode ? (
+          <span
+            className="rcpan-tag"
+            title="Protocol X-Ray: bilateral RCPAN state-channel capacity scale (−L_left ≤ Δ ≤ C + L_right)"
+            data-testid="rcpan-xray-tag"
+          >
+            X-Ray · RCPAN · Δ
+          </span>
+        ) : (
+          <span className="rcpan-tag simple" title="Instant send and receive balance capacity">
+            Payment capacity
+          </span>
+        )}
         <span className="unified-capacity-metric right">
           Can receive <strong className="num">{receiveLabel}</strong>
           <i className="sw c-room" />
@@ -162,7 +195,7 @@ export function UnifiedCapacityBar({
         {rcpan.holdUsd > 0 ? (
           <span className="sec-chip hold">
             <i className="sw c-hold" />
-            HTLC in flight <b className="num">{formatUsd(rcpan.holdUsd)}</b>
+            {proMode ? 'HTLC in flight' : 'In flight'} <b className="num">{formatUsd(rcpan.holdUsd)}</b>
           </span>
         ) : null}
         {rcpan.disputedCount > 0 ? (
@@ -170,6 +203,21 @@ export function UnifiedCapacityBar({
             <i className="sw c-dispute" />
             {rcpan.disputedCount} disputed
           </span>
+        ) : null}
+        {proMode ? (
+          <>
+            <span className="sec-chip xray" data-testid="rcpan-xray-frame">
+              Frame <b className="num">#{wallet.frameHeight}</b> · {wallet.accounts.length} signed
+            </span>
+            <button
+              type="button"
+              className="sec-chip xray-btn"
+              onClick={copyProofSummary}
+              data-testid="rcpan-copy-proof"
+            >
+              Copy proof
+            </button>
+          </>
         ) : null}
       </div>
     </div>

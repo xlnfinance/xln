@@ -22,22 +22,24 @@ it is an implementation layer, not a fourth financial institution.
 
 ## Mission
 
-**MML: by 2050, make the accounts supporting 51% of world GDP provable and
+**MML: by 2050, make the accounts supporting 51% of world value provable and
 capable of dispute on underlying programmable J-machines.**
 
-The goal is coverage of existing economic activity by enforceable account proofs.
+The goal is coverage of existing economic value by enforceable account proofs.
 The financial scope includes reserves recorded in programmable J-machines and
 the signed account claims resting on them. Track reserve backing and account
 claims separately: their sum double-counts the same backing, and a stock of
-provable balances is not itself annual GDP coverage.
+provable balances is not itself annual flow coverage.
 Activity need not be individually submitted to J to be covered. Payment turnover,
 assets deposited and technical TPS are separate measurements; dividing payment
-volume by GDP does not establish GDP coverage. The attribution method for GDP
-coverage remains to be specified with the owner. Count the same economic activity
-once and distinguish demonstrated coverage from adoption targets.
+volume by world value does not establish coverage. The attribution method for
+world value coverage remains to be specified with the owner. Count only
+obligations between unaffiliated Entities: a hub-routed payment counts once, on
+the commercial edge; hub hops, market makers, affiliated transfers and test
+entities never count. Distinguish demonstrated coverage from adoption targets.
 
 Owner clarification, 2026-10-11: broad adoption of disputable bilateral
-relationships is the mechanism; 51% of GDP remains the economic outcome.
+relationships is the mechanism; 51% of world value remains the economic outcome.
 Raw account counts cannot measure it: creating many empty accounts adds no
 economic coverage. A covered relationship must retain usable signed evidence
 and an executable dispute path, with secured value and unsecured risk explicit.

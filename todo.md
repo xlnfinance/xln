@@ -2,75 +2,61 @@
 
 This is the only live TODO/NEXT file. It is a fail-closed release queue, not a product
 backlog; long-term work belongs in `docs/roadmap.md`. Scope and authority come from
-[AGENTS.md](AGENTS.md) RELEASE SCOPE (2026-10-18); the current execution handoff is
+[AGENTS.md](AGENTS.md) RELEASE SCOPE (2026-10-18, 2026-12-02); the current execution handoff is
 [docs/night-work-plan.md](docs/night-work-plan.md). Delete an item when it is done.
 
-## Release scope
+## Mainnet v1 scope
 
-Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON, with functional parity
-and owning tests in both wallets: React `ui/` and Svelte `frontend/`. Open participation with users' own funds; no protocol monetary cap.
-Testnet evidence never authorizes real-funds activation.
+Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON (multi-token: USDC/USDT/WETH
+and WTRX/USDC/USDT), with functional parity and owning E2E in both wallets: flagship React `ui/`
+at `/ui/` and Svelte `frontend/` at `/app` sharing one canonical Runtime. TypeScript is the sole
+launch engine. Open participation with users' own funds; no protocol monetary cap. Testnet
+evidence never authorizes real-funds activation.
 
-## Blockers, in order
+## Mainnet v1 blockers, in order
 
-1. Done on `e838188fd`: full browser E2E 157/157 and `gate:release` 40/40 on one SHA
-   ([evidence](docs/evidence/release-candidate-e838188f-20261027/result.json)). Keep it green
-   on every later candidate (Svelte `/app` owning E2E groups are now wired into `gate:release`
-   and `push: [main]` CI in `aaa0e1d64`, and both React + Svelte dispute finality E2E pass
-   locally on `475245c29`).
-2. Same-J Swap, Cross-swap and Lending: browserless financial scenarios plus owning E2E in
-   both wallets on one immutable candidate. Public `xln.finance` proves only import, faucet,
-   reserve, pay, credit and reload (6/6 on `e4abb8c14`).
-3. Native TRON: genuine TVM/native RPC/event/finality evidence for all four flows (`tron-rpc-attested`
-   authority policy and native TRON Watchtower submission `R2` are implemented in `44ee70061`;
-   full 4-flow TVM financial scenarios remain).
-4. Public/owned testnet on current bytecode with a real clock: three disputes (own collateral;
-   counterparty owes beyond collateral → exact payout plus debt row; stale dispute against
-   an offline wallet → watchtower counters) and secured/unsecured exits.
-5. Valid 1,000-user live TPS run under the AGENTS.md rules (latest run on `64689e03f`:
-   20,000/20,000 payments, zero pending ACKs, `account-apply-done` 25,455 ms, drain 25,649 ms
-   against the unchanged 25,000 ms limit; proof-batch footprint reduced 53.5× on 1,000-tx frame).
-6. Uninterrupted one-hour soak and `bun run gate:mainnet` on the final clean SHA.
-7. Real mainnet operations documented and drilled: chain/RPC, operator keys, tower gas
-   policy, backup/restore and last-resort dispute drills, monitoring thresholds, rollback
-   (fail-closed non-destructive `bun run deploy:mainnet` added in `daf591940`).
-8. Classify every runtime exception as `drop`, `defer`, `debug-assert` or `fatal` (open P1
-   from the former status queue; no closure evidence yet).
-9. Release review packets for authorized reviewers include the documented consensus/Hanko
-   and contract-governance manual-review questions (the scans run in `security:audit-pack`).
-10. Rust financial parity and the history-reader counterexamples (carried from the former
-    handoff; Rust is the second engine for high-TPS hubs, not a launch blocker for TS).
-11. R2C guard with runtime parity (delegated 2026-10-14; mark done only with a cited SHA/test).
+1. Clean single-SHA certification of `bun run gate:release` (all 43 steps from step 1, including
+   owning React `/ui/` and Svelte `/app` E2E) and `bun run test:e2e:full` on the final candidate.
+2. Uninterrupted one-hour soak, `radapter` 100k scale, and full `bun run gate:mainnet` (including
+   native TRON 4-flow + restore — 7/7 phases verified on local `java-tron 4.8.2.1`) on the final
+   clean SHA, with durable evidence under `docs/evidence/`.
+3. Public Sepolia testnet on current bytecode with a real clock: three disputes (own collateral;
+   counterparty owes beyond collateral -> exact payout plus debt row; stale dispute against an
+   offline wallet -> watchtower counters) and secured/unsecured exits.
+4. Production server upgrade (`xln.finance` -> 8 vCPU / 32 GB NVMe), deploy final green SHA, and
+   pass post-deploy `bun run prod:health:capped-testnet`.
+5. Real mainnet operations runbook drilled: chain/RPC, operator keys, watchtower gas policy,
+   backup/restore and last-resort dispute drills, monitoring thresholds, rollback
+   (`bun run deploy:mainnet` fail-closed non-destructive guard active since `daf591940`).
+6. Runtime exception taxonomy closure: classify every runtime exception as `drop`, `defer`,
+   `debug-assert` or `fatal` with cited evidence.
+7. Honest GitHub CI green on `main` for 10 consecutive runs (`push: [main]` enabled in `aaa0e1d64`).
+8. Expand `TS = Solidity` entitlement differential harness beyond HTLC timestamp and swap-dispute
+   vectors (`a20d8e5ab`) and include consensus/Hanko + contract-governance manual-review packets
+   for authorized reviewers.
 
-## Product and network work that gates public launch
+## Post-launch v1.1 (not Mainnet v1 blockers)
 
-- Honest CI green on `main`, 10 consecutive runs (`push: [main]` CI enabled in `aaa0e1d64`).
-- Expand `TS = Solidity` entitlement differential harness beyond the HTLC timestamp and
-  swap-dispute tests added in `a20d8e5ab`.
-- Explicit token support boundary: prove multi-token E2E or label the wallet single-token.
-- Two market makers and three independent hub operators; our H1–H3/MM are the
-  engineering stand, not independent failure domains. Prove H2 failure while an
-  independently funded H1–H3 route stays executable ([launch design](docs/launch-design.md)).
-- MML v0 formula in `docs/intro.md`: unaffiliated obligations only; a hub-routed payment
-  counts once, on the commercial edge.
-- Owner: 10 conversations with OTC/MM/payout firms → at least 2 written intents.
-- Custom transformer clause on one Account with explicit counterparty acceptance, TS and Rust
-  in parity, no Solidity change; then the hub mirror rule and route-wide install.
-- Mission wording in `docs/intro.md`, `readme.md` and the glossary: 51% of world value
-  (landing page `/` updated; docs/readme sync remaining).
+- Rust (`rscore/`) H1 financial parity and history-reader counterexamples (post-launch high-TPS
+  accelerator; TS is the sole v1 launch engine).
+- Valid 1,000-user live TPS certification run on dedicated hardware under AGENTS.md rules
+  (latest local run on `64689e03f`: 20,000/20,000 payments, 0 pending ACKs, 25.46s vs 25.00s).
+- R2C guard runtime parity (mark done only with cited SHA/test).
+- Independent multi-operator topology: two external market makers and three independent hub
+  operators proving H2 failure while H1-H3 stays executable ([launch design](docs/launch-design.md)).
+- Custom transformer clause on one Account with explicit counterparty acceptance (TS + Rust
+  parity, no Solidity change), then hub mirror rule and route-wide install.
+- Owner commercial adoption: 10 conversations with OTC/MM/payout firms -> >=2 written intents.
 
 ## Release evidence contract
 
-The candidate is publishable only after all of the following are green on the same bytes
-and the independent contract/runtime audit reports no blocker (owner 2026-11-14: a green
-full verify lands a change; the three-AI quorum is no longer required):
+A candidate is publishable only after all of the following are green on the same immutable SHA
+with no open P0/P1 blocker:
 
 - `bun run check`
-- `bun run gate:release`
-- `bun run gate:mainnet` (includes the one-hour soak)
+- `bun run gate:release` (all 43 steps from step 1)
+- `bun run gate:mainnet` (includes 1h uninterrupted soak + native TRON)
 - post-deploy `bun run prod:health`
-- fully green unit tests, deterministic scenarios and browser E2E on the same immutable
-  candidate bytes
+- green unit tests, deterministic scenarios and React + Svelte browser E2E on the same bytes
 
-Any new blocker is added here immediately and removes release authority until fixed and
-re-gated.
+Any new blocker is added here immediately and removes release authority until fixed and re-gated.

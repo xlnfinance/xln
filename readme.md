@@ -8,9 +8,9 @@ their account obligations signed and disputable on programmable J-machines.
 The Reserve-Credit Provable Account Network (RCPAN) combines chosen credit,
 collateral and programmable conditions in one account model.
 
-**MML: by 2050, make the accounts supporting 51% of world GDP provable.**
+**MML: by 2050, make the accounts supporting 51% of world value provable.**
 Ordinary payments and swaps update accounts locally; the underlying jurisdiction
-enforces registration, collateral, settlement and disputes. GDP coverage,
+enforces registration, collateral, settlement and disputes. World value coverage,
 economic turnover and technical throughput are separate measurements.
 
 ## Start here
