@@ -1,6 +1,11 @@
 import { validateDisputeReferences, emptyDisputeReferences, mergeDisputeReferences, referencesThrough, type DisputeReferenceState } from '../../events/dispute/reference-state';
+import type { JTokenInfo } from '../../types';
 import type { RuntimeReplica, RuntimeTx } from '../../../../runtime/types';
 import { enqueueRuntimeInput } from '../../../../runtime/mempool/input-queue';
+import {
+  mergeJurisdictionTokenRegistry,
+  normalizeJurisdictionTokenRegistry,
+} from '../../../machine/jurisdiction-runtime/token-registry';
 import {
   getEntityCertifiedJAnchor,
   getValidatorJContiguousThroughHeight,
@@ -108,9 +113,45 @@ export const applyWatcherJurisdictionCursor = (
     validateDisputeReferences(data.disputeReferences, data.blockNumber);
     replica.disputeReferences = mergeDisputeReferences(replica.disputeReferences ?? emptyDisputeReferences(), data.disputeReferences);
   }
+  if (data.registeredTokens) {
+    replica.tokenRegistry = mergeJurisdictionTokenRegistry(replica.tokenRegistry ?? [], data.registeredTokens);
+  }
   replica.blockNumber = current > BigInt(data.blockNumber)
     ? current
     : BigInt(data.blockNumber);
+};
+
+/** Build a local-authority WAL tx authenticating one TokenRegistered log against Depository metadata. */
+export const buildRegisteredTokenCursorTx = (
+  args: Record<string, unknown>,
+  depositoryAddress: string,
+  chainId: number,
+  registry: readonly JTokenInfo[],
+): Extract<RuntimeTx, { type: 'advanceJWatcherCursor' }> => {
+  const tokenId = Number(args['tokenId']);
+  const tokenType = Number(args['tokenType']);
+  const address = String(args['contractAddress'] ?? '').trim().toLowerCase();
+  const rawExternalId = args['externalTokenId'];
+  const externalTokenId = typeof rawExternalId === 'bigint' ? rawExternalId : BigInt(String(rawExternalId ?? ''));
+  const normalized = normalizeJurisdictionTokenRegistry([...registry]);
+  const matched = normalized.find(token => token.tokenId === tokenId);
+  if (
+    !matched ||
+    matched.tokenType !== tokenType ||
+    matched.address.toLowerCase() !== address ||
+    matched.externalTokenId !== externalTokenId
+  ) {
+    throw new Error(`J_TOKEN_REGISTERED_METADATA_MISMATCH:tokenId=${tokenId}:address=${address}`);
+  }
+  return markLocalJAuthorityRuntimeTx({
+    type: 'advanceJWatcherCursor',
+    data: {
+      depositoryAddress: depositoryAddress.toLowerCase(),
+      chainId,
+      blockNumber: 0,
+      registeredTokens: [matched],
+    },
+  });
 };
 
 export const rememberPendingWatcherJBlock = (

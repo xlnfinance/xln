@@ -316,6 +316,7 @@ export type RuntimeTx =
       type: 'advanceJWatcherCursor';
       data: {
         disputeReferences?: import('../jurisdiction/adapter/events/dispute/reference-state').DisputeReferenceState;
+        registeredTokens?: import('../jurisdiction/adapter/types').JTokenInfo[];
         depositoryAddress: string;
         chainId: number;
         blockNumber: number;

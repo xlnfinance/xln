@@ -130,7 +130,7 @@ export async function runRebalanceScenario(env: RuntimeReplica): Promise<Runtime
   env.activeJurisdiction = jReplicaName;
 
   // Attach the same trusted local policy used by Runtime jurisdiction import.
-  bindScenarioJReplica(env, jReplica, jadapter);
+  await bindScenarioJReplica(env, jReplica, jadapter);
   jadapter.startWatching(env);
   console.log('✅ JAdapter attached + watching');
 

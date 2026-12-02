@@ -59,7 +59,7 @@ export async function htlcLazy(env: RuntimeReplica): Promise<void> {
       // Self-boot: no JAdapter attached yet
       jadapter = await ensureJAdapter(env);
       const jReplicaName = 'HTLC LAZY';
-      bindScenarioJReplica(
+      await bindScenarioJReplica(
         env,
         createJReplica(env, jReplicaName, jadapter.addresses.depository),
         jadapter,

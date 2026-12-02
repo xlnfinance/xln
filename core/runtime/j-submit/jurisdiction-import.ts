@@ -2,6 +2,7 @@ import { normalizeJurisdictionImportRequest, normalizeJurisdictionImportAddress,
 import { ethers } from 'ethers';
 
 import { createJAdapterWithRetry } from '../../jurisdiction/adapter/kernel/retry';
+import { normalizeJurisdictionTokenRegistry } from '../../jurisdiction/machine/jurisdiction-runtime/token-registry';
 import { errorMessage } from '../../support/boundary-guards';
 import { createStructuredLogger } from '../../support/logger';
 import type { JAdapter, JAdapterConfig } from '../../jurisdiction/adapter/types';
@@ -181,35 +182,6 @@ const validateImportResult = (
   }
   raw.tokenRegistry = normalizeJurisdictionTokenRegistry(raw.tokenRegistry);
   return { ...structuredClone(raw), contracts };
-};
-
-export const normalizeJurisdictionTokenRegistry = (
-  tokens: JurisdictionImportResult['tokenRegistry'],
-): JurisdictionImportResult['tokenRegistry'] => {
-  const tokenIds = new Set<number>();
-  const tokenReferences = new Set<string>();
-  const normalized = tokens.map((token, index) => {
-    const prefix = `IMPORT_J_RESULT_TOKEN_${index}`;
-    if (!Number.isSafeInteger(token.tokenId) || token.tokenId < 1 || tokenIds.has(token.tokenId)) {
-      throw new Error(`${prefix}_ID_INVALID:${String(token.tokenId)}`);
-    }
-    if (![0, 1, 2].includes(token.tokenType)) throw new Error(`${prefix}_TYPE_INVALID:${String(token.tokenType)}`);
-    if (!Number.isSafeInteger(token.decimals) || token.decimals < 0 || token.decimals > 255) {
-      throw new Error(`${prefix}_DECIMALS_INVALID:${String(token.decimals)}`);
-    }
-    const address = normalizeJurisdictionImportAddress(token.address, `${prefix}_ADDRESS`);
-    if (typeof token.symbol !== 'string' || typeof token.name !== 'string' || token.externalTokenId < 0n) {
-      throw new Error(`${prefix}_METADATA_INVALID`);
-    }
-    tokenIds.add(token.tokenId);
-    // Depository._packTokenReference identifies a listed asset by type, contract and external id.
-    // CONTROL and DIVIDEND legitimately share their EP address; only the exact triple is a duplicate.
-    const reference = `${token.tokenType}:${address}:${token.externalTokenId}`;
-    if (tokenReferences.has(reference)) throw new Error(`${prefix}_REFERENCE_DUPLICATE:${reference}`);
-    tokenReferences.add(reference);
-    return { ...token, address };
-  });
-  return normalized.sort((left, right) => left.tokenId - right.tokenId);
 };
 
 const assertReplicaMatchesResult = (

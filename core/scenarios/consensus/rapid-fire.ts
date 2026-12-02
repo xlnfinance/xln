@@ -79,7 +79,7 @@ export async function rapidFire(env: RuntimeReplica): Promise<void> {
     jadapter.addresses.depository,
     jadapter.addresses.entityProvider,
   );
-  bindScenarioJReplica(
+  await bindScenarioJReplica(
     env,
     createJReplica(env, 'RapidFire', jadapter.addresses.depository, { x: 0, y: 600, z: 0 }),
     jadapter,

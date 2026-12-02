@@ -20,6 +20,7 @@ import {
   getLiveJAdapter,
   getLiveJAdapterEntries,
 } from '../../runtime/j-submit/live-jadapters';
+import { normalizeJurisdictionTokenRegistry } from '../../jurisdiction/machine/jurisdiction-runtime/token-registry';
 
 export type { JAdapterMode };
 import { createTestEntityImportRuntimeTx } from '../../qa/entity-creation-fixture';
@@ -402,7 +403,7 @@ export async function bootScenario(config: ScenarioConfig): Promise<ScenarioBoot
 
   // 4. Create jReplica
   const position = config.position ?? { x: 0, y: 600, z: 0 };
-  bindScenarioJReplica(
+  await bindScenarioJReplica(
     env,
     createJReplica(env, jReplicaName, jadapter.addresses.depository, position),
     jadapter,
@@ -645,8 +646,12 @@ export function createJReplica(
   return jReplica;
 }
 
-/** Install the exact trusted adapter policy used by scenario J-authority checks. */
-export function bindScenarioJReplica(env: RuntimeReplica, replica: JReplica, adapter: JAdapter): JReplica {
+/** Install the exact trusted adapter policy and normalized token registry used by Runtime jurisdiction import. */
+export async function bindScenarioJReplica(
+  env: RuntimeReplica,
+  replica: JReplica,
+  adapter: JAdapter,
+): Promise<JReplica> {
   const chainId = Number(adapter.chainId);
   const confirmationDepth = adapter.getFinalityDepth?.();
   if (!Number.isSafeInteger(chainId) || chainId <= 0) {
@@ -655,6 +660,9 @@ export function bindScenarioJReplica(env: RuntimeReplica, replica: JReplica, ada
   if (!Number.isSafeInteger(confirmationDepth) || Number(confirmationDepth) < 0) {
     throw new Error(`SCENARIO_J_CONFIRMATION_DEPTH_INVALID:${String(confirmationDepth)}`);
   }
+  const tokenRegistry = normalizeJurisdictionTokenRegistry(
+    replica.tokenRegistry ?? (await adapter.getTokenRegistry()),
+  );
   Object.assign(replica, {
     chainId,
     watcherConfirmationDepth: Number(confirmationDepth),
@@ -662,6 +670,7 @@ export function bindScenarioJReplica(env: RuntimeReplica, replica: JReplica, ada
     entityProviderAddress: adapter.addresses.entityProvider,
     entityProviderDeploymentBlock: adapter.entityProviderDeploymentBlock,
     contracts: { ...adapter.addresses },
+    tokenRegistry,
   });
   attachLiveJAdapter(env, replica.name, adapter);
   return replica;

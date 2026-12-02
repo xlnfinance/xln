@@ -263,7 +263,7 @@ export async function multiSig(env: RuntimeReplica): Promise<void> {
     console.log('🏛️  Setting up JAdapter...');
     const jMode = getJAdapterMode();
     const jadapter = await ensureJAdapter(env, jMode);
-    bindScenarioJReplica(
+    await bindScenarioJReplica(
       env,
       createJReplica(env, 'MultiSig', jadapter.addresses.depository, { x: 0, y: 600, z: 0 }),
       jadapter,

@@ -80,7 +80,7 @@ export const formCompanyActors = async (env: RuntimeReplica): Promise<CompanySce
   ensureSignerKeysFromSeed(env, ['1', '2', '3', '4', '5', '6'], 'Company IPO');
   const jadapter = await ensureJAdapter(env, getJAdapterMode());
   const jurisdictionName = 'Company IPO';
-  bindScenarioJReplica(
+  await bindScenarioJReplica(
     env,
     createJReplica(env, jurisdictionName, jadapter.addresses.depository),
     jadapter,

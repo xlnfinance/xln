@@ -48,7 +48,7 @@ export async function htlc4hop(env: RuntimeReplica): Promise<void> {
   } catch (error) {
     if (!isScenarioJAdapterMissingError(error)) throw error;
     jadapter = await ensureJAdapter(env);
-    bindScenarioJReplica(
+    await bindScenarioJReplica(
       env,
       createJReplica(env, '4-Hop Demo', jadapter.addresses.depository),
       jadapter,

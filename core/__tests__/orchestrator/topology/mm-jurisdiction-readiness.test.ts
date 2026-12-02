@@ -14,8 +14,8 @@ test('market maker readiness returns the requested jurisdiction adapter, not the
   const primary = await ensureJAdapter(undefined, 'browservm', { chainId: 31_337 });
   const secondary = await ensureJAdapter(undefined, 'browservm', { chainId: 31_338 });
   try {
-    bindScenarioJReplica(env, createJReplica(env, 'primary', primary.addresses.depository), primary);
-    bindScenarioJReplica(env, createJReplica(env, 'secondary', secondary.addresses.depository), secondary);
+    await bindScenarioJReplica(env, createJReplica(env, 'primary', primary.addresses.depository), primary);
+    await bindScenarioJReplica(env, createJReplica(env, 'secondary', secondary.addresses.depository), secondary);
     env.activeJurisdiction = 'primary';
     expect(await waitForJurisdictionAdapter(env, config(secondary), 1)).toBe(secondary);
   } finally { await secondary.close(); await primary.close(); }
@@ -29,8 +29,8 @@ test('market maker readiness fails closed on duplicate live replicas for one sta
   const duplicate = await createBrowserVMAdapter({ mode: 'browservm', chainId: live.chainId },
     live.provider, live.signer, vm);
   try {
-    bindScenarioJReplica(env, createJReplica(env, 'secondary', live.addresses.depository), live);
-    bindScenarioJReplica(env, createJReplica(env, 'duplicate', live.addresses.depository), duplicate);
+    await bindScenarioJReplica(env, createJReplica(env, 'secondary', live.addresses.depository), live);
+    await bindScenarioJReplica(env, createJReplica(env, 'duplicate', live.addresses.depository), duplicate);
     await expect(waitForJurisdictionAdapter(env, config(live), 1))
       .rejects.toThrow('JURISDICTION_ADAPTER_AMBIGUOUS');
   } finally { await duplicate.close(); await live.close(); }

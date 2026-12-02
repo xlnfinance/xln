@@ -207,6 +207,25 @@ const validateGovernanceSubmitResult = (value: unknown, code: string): void => {
   if (data['txHash'] !== undefined) requireString(data['txHash'], `${code}_TX_HASH`);
 };
 
+const validateTokenRegistry = (value: unknown, code: string): void => {
+  const tokenRegistry = requireArray(value, `${code}_TOKEN_REGISTRY`);
+  for (const [index, raw] of tokenRegistry.entries()) {
+    const token = requireBoundaryRecord(raw, `${code}_TOKEN_${index}`);
+    requireExactBoundaryKeys(token, [
+      'symbol', 'name', 'address', 'decimals', 'tokenId', 'tokenType', 'externalTokenId',
+    ], [], `${code}_TOKEN_${index}_FIELDS`);
+    requireString(token['symbol'], `${code}_TOKEN_${index}_SYMBOL`);
+    requireString(token['name'], `${code}_TOKEN_${index}_NAME`);
+    requireAddress(token['address'], `${code}_TOKEN_${index}_ADDRESS`);
+    const decimals = requireBoundaryInteger(token['decimals'], `${code}_TOKEN_${index}_DECIMALS`);
+    if (decimals > 255) throw new Error(`${code}_TOKEN_${index}_DECIMALS:${decimals}`);
+    requireBoundaryInteger(token['tokenId'], `${code}_TOKEN_${index}_ID`, 1);
+    const tokenType = requireBoundaryInteger(token['tokenType'], `${code}_TOKEN_${index}_TYPE`);
+    if (tokenType > 2) throw new Error(`${code}_TOKEN_${index}_TYPE:${tokenType}`);
+    requireBigInt(token['externalTokenId'], `${code}_TOKEN_${index}_EXTERNAL_ID`, 0n);
+  }
+};
+
 const validateCompleteImport = (value: unknown, code: string): void => {
   const data = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(data, [
@@ -226,22 +245,7 @@ const validateCompleteImport = (value: unknown, code: string): void => {
     throw new Error(`${code}_RECEIPT_COMMITMENT`);
   }
   requireBoundaryInteger(data['entityProviderDeploymentBlock'], `${code}_DEPLOYMENT_BLOCK`, 1);
-  const tokenRegistry = requireArray(data['tokenRegistry'], `${code}_TOKEN_REGISTRY`);
-  for (const [index, raw] of tokenRegistry.entries()) {
-    const token = requireBoundaryRecord(raw, `${code}_TOKEN_${index}`);
-    requireExactBoundaryKeys(token, [
-      'symbol', 'name', 'address', 'decimals', 'tokenId', 'tokenType', 'externalTokenId',
-    ], [], `${code}_TOKEN_${index}_FIELDS`);
-    requireString(token['symbol'], `${code}_TOKEN_${index}_SYMBOL`);
-    requireString(token['name'], `${code}_TOKEN_${index}_NAME`);
-    requireAddress(token['address'], `${code}_TOKEN_${index}_ADDRESS`);
-    const decimals = requireBoundaryInteger(token['decimals'], `${code}_TOKEN_${index}_DECIMALS`);
-    if (decimals > 255) throw new Error(`${code}_TOKEN_${index}_DECIMALS:${decimals}`);
-    requireBoundaryInteger(token['tokenId'], `${code}_TOKEN_${index}_ID`, 1);
-    const tokenType = requireBoundaryInteger(token['tokenType'], `${code}_TOKEN_${index}_TYPE`);
-    if (tokenType > 2) throw new Error(`${code}_TOKEN_${index}_TYPE:${tokenType}`);
-    requireBigInt(token['externalTokenId'], `${code}_TOKEN_${index}_EXTERNAL_ID`, 0n);
-  }
+  validateTokenRegistry(data['tokenRegistry'], code);
   if (data['blockTimeMs'] !== undefined) requireBoundaryInteger(data['blockTimeMs'], `${code}_BLOCK_TIME`, 1);
   const contracts = requireBoundaryRecord(data['contracts'], `${code}_CONTRACTS`);
   requireExactBoundaryKeys(
@@ -295,10 +299,11 @@ const validateRuntimeTxData = (type: string, value: unknown, code: string): void
   else if (type === 'observeJRange') validateJObservationData(value, code);
   else if (type === 'advanceJWatcherCursor') {
     const data = requireBoundaryRecord(value, code);
-    requireExactBoundaryKeys(data, ['depositoryAddress', 'chainId', 'blockNumber'], ['disputeReferences'], `${code}_FIELDS`);
+    requireExactBoundaryKeys(data, ['depositoryAddress', 'chainId', 'blockNumber'], ['disputeReferences', 'registeredTokens'], `${code}_FIELDS`);
     requireAddress(data['depositoryAddress'], `${code}_DEPOSITORY`);
     requireBoundaryInteger(data['blockNumber'], `${code}_BLOCK_NUMBER`);
     if (data['disputeReferences'] !== undefined) validateDisputeReferences(data['disputeReferences'], Number(data['blockNumber']));
+    if (data['registeredTokens'] !== undefined) validateTokenRegistry(data['registeredTokens'], code);
     requireBoundaryInteger(data['chainId'], `${code}_CHAIN_ID`, 1);
   } else if (type === 'rewindJHistory') {
     const data = requireBoundaryRecord(value, code);

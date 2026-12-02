@@ -126,7 +126,7 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
     } catch (error) {
       if (!isScenarioJAdapterMissingError(error)) throw error;
       jadapter = await ensureJAdapter(env);
-      bindScenarioJReplica(
+      await bindScenarioJReplica(
         env,
         createJReplica(env, DEMO_JURISDICTION_NAME, jadapter.addresses.depository),
         jadapter,

@@ -32,6 +32,7 @@ export {
 } from './observe/watcher-replica';
 
 export {
+  buildRegisteredTokenCursorTx,
   getWatcherStartBlock,
   isWatcherJHistoryRangeDurable,
   rememberPendingWatcherJBlock,

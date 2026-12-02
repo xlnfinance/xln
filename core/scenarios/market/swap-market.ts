@@ -156,7 +156,7 @@ export async function swapMarket(env: RuntimeReplica): Promise<void> {
   const jMode = getJAdapterMode();
   const jadapter = await ensureJAdapter(env, jMode);
   const J_MACHINE_POSITION = { x: 0, y: 600, z: 0 };
-  bindScenarioJReplica(
+  await bindScenarioJReplica(
     env,
     createJReplica(env, 'Market', jadapter.addresses.depository, J_MACHINE_POSITION),
     jadapter,
@@ -863,7 +863,7 @@ export async function swapMarketStress(env: RuntimeReplica): Promise<void> {
   const jMode = getJAdapterMode();
   const jadapter = await ensureJAdapter(env, jMode);
   const J_MACHINE_POSITION = { x: 0, y: 600, z: 0 };
-  bindScenarioJReplica(
+  await bindScenarioJReplica(
     env,
     createJReplica(env, 'StressTest', jadapter.addresses.depository, J_MACHINE_POSITION),
     jadapter,

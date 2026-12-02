@@ -88,6 +88,7 @@ export async function createRpcAdapter(
     },
     readCurrentBlockNumber: chainIo.readCurrentBlockNumber,
     readSafeBlockNumber: chainIo.readSafeBlockNumber,
+    readTokenRegistry: () => reads.getTokenRegistry(),
     readBlockHeaders: chainIo.readBlockHeaders,
     sendAuthenticatedBatch: chainIo.sendAuthenticatedBatch,
     resolveFinalityDepth: chainIo.resolveFinalityDepth,

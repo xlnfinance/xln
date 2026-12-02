@@ -102,7 +102,8 @@ import {
   handleKnownProfileRequest,
 } from './network/gossip-profiles';
 import { attachLiveJAdapter, getLiveJAdapter } from '../../runtime/j-submit/live-jadapters';
-import { assertReplicaMatchesRequest, normalizeJurisdictionTokenRegistry } from '../../runtime/j-submit/jurisdiction-import';
+import { assertReplicaMatchesRequest } from '../../runtime/j-submit/jurisdiction-import';
+import { normalizeJurisdictionTokenRegistry } from '../../jurisdiction/machine/jurisdiction-runtime/token-registry';
 import { getJReplicaByJurisdictionRef, getJurisdictionIdentityRef } from '../../jurisdiction/machine/jurisdiction-runtime';
 import { maybeHandleDebugDumpsRequest } from './health/debug-dumps';
 import { handleLendingStateRequest } from './entities/lending';

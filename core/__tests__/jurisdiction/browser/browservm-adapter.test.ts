@@ -83,7 +83,7 @@ describe('BrowserVM JAdapter boundary', () => {
       env.scenarioMode = true;
       env.state.timestamp = 1_173_000;
       registerSignerKey(env, signer.address.toLowerCase(), ethers.getBytes(signer.privateKey));
-      bindScenarioJReplica(env, createJReplica(env, 'Target', adapter.addresses.depository), adapter);
+      await bindScenarioJReplica(env, createJReplica(env, 'Target', adapter.addresses.depository), adapter);
       const nonce = await adapter.depository.entityNonces(entityId);
       await pinScenarioJurisdictionUnix(env, adapter, 1173);
       const beforeReveal = await adapter.snapshot();
@@ -117,7 +117,7 @@ describe('BrowserVM JAdapter boundary', () => {
       restoreDurableRuntimeSnapshot(recovered, committed);
       recovered.scenarioMode = true;
       registerSignerKey(recovered, signer.address.toLowerCase(), ethers.getBytes(signer.privateKey));
-      bindScenarioJReplica(recovered, recovered.state.jReplicas.get('Target')!, adapter);
+      await bindScenarioJReplica(recovered, recovered.state.jReplicas.get('Target')!, adapter);
       expect(recovered.infrastructure!.pendingCommittedJOutbox).toHaveLength(1);
       const dueAt = getNextGovernanceSubmitTimestamp(recovered);
       expect(dueAt).not.toBeNull();
@@ -525,7 +525,7 @@ describe('BrowserVM JAdapter boundary', () => {
       const env = createEmptyEnv('browservm-adapter-boundary');
       env.scenarioMode = true;
       env.state.timestamp = 1;
-      const jReplica = bindScenarioJReplica(
+      const jReplica = await bindScenarioJReplica(
         env,
         createJReplica(env, 'BrowserVM Adapter', adapter.addresses.depository),
         adapter,

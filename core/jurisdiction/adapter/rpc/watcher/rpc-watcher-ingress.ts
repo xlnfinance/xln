@@ -99,6 +99,10 @@ const buildObservedRuntimeInputs = (
     );
     if (builtInput) observedInputs.push(builtInput);
   }
+  for (const [blockNumber, authorityTxs] of authorityTxsByBlock) {
+    if (byBlock.has(blockNumber) || authorityTxs.length === 0) continue;
+    observedInputs.push({ timestamp: blockNumber, runtimeTxs: [...authorityTxs], entityInputs: [] });
+  }
   const eventCounts: Record<string, number> = {};
   for (const event of events) {
     eventCounts[event.name] = (eventCounts[event.name] ?? 0) + 1;
@@ -216,6 +220,7 @@ export const applyAuthenticatedWatcherRange = async (
       if (from === undefined || from < 1) throw new Error('J_DISPUTE_EVENT_START_BLOCK_MISSING');
       return request.services.provider.getLogs(disputeReferenceFilter(event, depositoryAddress, from, to));
     },
+    ...(request.services.readTokenRegistry ? { readTokenRegistry: request.services.readTokenRegistry } : {}),
     depositoryAddress,
     entityProviderAddress,
     tokenByAddress,
@@ -276,7 +281,7 @@ const ingestAuthenticatedRange = (
   decoded: Awaited<ReturnType<typeof decodeAuthenticatedWatcherEvents>>,
   authenticatedIngress: ReturnType<typeof prepareAuthenticatedWatcherIngress>,
 ): boolean => {
-  const observedInputs = decoded.events.length > 0
+  const observedInputs = decoded.events.length > 0 || decoded.authorityTxsByBlock.size > 0
     ? buildObservedRuntimeInputs(request, decoded.events, decoded.authorityTxsByBlock)
     : [];
   if (request.isCancelled()) return false;

@@ -71,7 +71,7 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
       // No jadapter attached — self-boot (browser path or direct CLI)
       jadapter = await ensureJAdapter(env);
       const jReplicaName = DEMO_JURISDICTION_NAME;
-      bindScenarioJReplica(
+      await bindScenarioJReplica(
         env,
         createJReplica(env, jReplicaName, jadapter.addresses.depository),
         jadapter,

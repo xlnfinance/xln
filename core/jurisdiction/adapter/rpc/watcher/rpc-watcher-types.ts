@@ -11,7 +11,7 @@ import type {
   PendingWatcherJHistoryRange,
 } from '../../watcher';
 import type { WatchedErc20Token } from '../../rpc-watcher-inputs';
-import type { JAdapterMode } from '../../types';
+import type { JAdapterMode, JTokenInfo } from '../../types';
 
 type RpcWatcherScanProgress = {
   scannedThroughHeight: number;
@@ -41,6 +41,7 @@ export type RpcWatcherServices = {
   assertStackBindingVerified(): void;
   readCurrentBlockNumber(): Promise<number>;
   readSafeBlockNumber(): Promise<number>;
+  readTokenRegistry?: () => Promise<JTokenInfo[]>;
   readBlockHeaders(heights: number[]): Promise<Array<{ jHeight: number; jBlockHash: string }>>;
   sendAuthenticatedBatch(
     calls: readonly { method: string; params: unknown[] }[],

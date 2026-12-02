@@ -154,7 +154,7 @@ export async function runSettleScenario(existingEnv?: RuntimeReplica): Promise<R
     } catch (error) {
       if (!isScenarioJAdapterMissingError(error)) throw error;
       jadapter = await ensureJAdapter(env);
-      bindScenarioJReplica(env, createJReplica(env, JURISDICTION, jadapter.addresses.depository), jadapter);
+      await bindScenarioJReplica(env, createJReplica(env, JURISDICTION, jadapter.addresses.depository), jadapter);
       jadapter.startWatching(env);
     }
 

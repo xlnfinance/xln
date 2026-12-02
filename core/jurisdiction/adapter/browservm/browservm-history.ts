@@ -2,6 +2,7 @@ import { resolveDisputeLogReferences, disputeReferenceFilter } from '../events/d
 import type { Depository, EntityProvider } from '../../../../jurisdictions/typechain-types/index';
 import type { RuntimeReplica, RuntimeTx } from '../../../runtime/types';
 import {
+  buildRegisteredTokenCursorTx,
   enqueueJHistoryRange,
   findWatcherJurisdictionReplica,
   getMinimumScannedSignerJHeight,
@@ -35,7 +36,7 @@ type BrowserVmWatcherProgress = {
   replicaScannedThrough: Record<string, number>;
 };
 
-const decodeHistoricalLog = (options: BrowserVmHistoryOptions, log: AuthenticatedRpcLog): JEvent | null => {
+const decodeHistoricalLog = (options: BrowserVmHistoryOptions, log: AuthenticatedRpcLog): JEvent => {
   const address = log.address.toLowerCase();
   const carrier =
     address === options.depositoryAddress.toLowerCase()
@@ -44,7 +45,7 @@ const decodeHistoricalLog = (options: BrowserVmHistoryOptions, log: Authenticate
         ? options.entityProvider
         : null;
   if (!carrier) throw new Error(`BROWSERVM_HISTORICAL_LOG_ADDRESS_UNEXPECTED:${address}`);
-  const event = decodeJEventLog(
+  return decodeJEventLog(
     log,
     carrier.interface,
     {
@@ -56,7 +57,6 @@ const decodeHistoricalLog = (options: BrowserVmHistoryOptions, log: Authenticate
     `BROWSERVM_HISTORICAL_LOG_DECODE_FAILED:block=${log.blockNumber}` +
       `:tx=${log.transactionHash}:index=${log.logIndex}`,
   );
-  return CANONICAL_J_EVENTS.some(name => name === event.name) ? event : null;
 };
 
 const buildHistoryHeaders = (
@@ -88,13 +88,24 @@ const collectHistoricalEvents = async (
   }
   for (const log of logs) {
     const decoded = decodeHistoricalLog(options, log);
-    const event = decoded && await resolveDisputeLogReferences(decoded, async event =>
-      options.browserVM.getLogs(disputeReferenceFilter(event, options.depositoryAddress)));
-    if (!event) continue;
-    const block = Number(event.blockNumber);
+    const block = Number(decoded.blockNumber);
     if (!Number.isSafeInteger(block) || block < fromBlock || block > targetBlock) {
-      throw new Error(`BROWSERVM_HISTORICAL_LOG_HEIGHT_INVALID:${String(event.blockNumber)}`);
+      throw new Error(`BROWSERVM_HISTORICAL_LOG_HEIGHT_INVALID:${String(decoded.blockNumber)}`);
     }
+    if (
+      log.address.toLowerCase() === options.depositoryAddress.toLowerCase() &&
+      decoded.name === 'TokenRegistered'
+    ) {
+      const registry = await options.browserVM.getTokenRegistry();
+      authorityTxsByBlock.set(block, [
+        ...(authorityTxsByBlock.get(block) ?? []),
+        buildRegisteredTokenCursorTx(decoded.args, options.depositoryAddress, options.chainId, registry),
+      ]);
+      continue;
+    }
+    if (!CANONICAL_J_EVENTS.some(name => name === decoded.name)) continue;
+    const event = await resolveDisputeLogReferences(decoded, async item =>
+      options.browserVM.getLogs(disputeReferenceFilter(item, options.depositoryAddress)));
     const events = byBlock.get(block) ?? [];
     events.push(event);
     byBlock.set(block, events);
@@ -148,6 +159,10 @@ const buildObservedInputs = (
       authorityTxsByBlock.get(blockNumber) ?? [],
     );
     if (input) inputs.push(input);
+  }
+  for (const [blockNumber, authorityTxs] of [...authorityTxsByBlock.entries()].sort(([left], [right]) => left - right)) {
+    if (byBlock.has(blockNumber) || authorityTxs.length === 0) continue;
+    inputs.push({ timestamp: blockNumber, runtimeTxs: [...authorityTxs], entityInputs: [] });
   }
   return inputs;
 };

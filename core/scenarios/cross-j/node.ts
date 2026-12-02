@@ -299,7 +299,7 @@ const bindDeployedStack = async (
     deltaTransformer: stack.deltaTransformer,
   };
   env.state.jReplicas.set(stack.name, replica);
-  bindScenarioJReplica(env, replica, adapter);
+  await bindScenarioJReplica(env, replica, adapter);
   adapter.startWatching(env);
 };
 

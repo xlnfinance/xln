@@ -108,7 +108,7 @@ const createPeer = async (
       entityProviderDeploymentBlock: hub.adapter.entityProviderDeploymentBlock,
     },
   });
-  const replica = bindScenarioJReplica(
+  const replica = await bindScenarioJReplica(
     env,
     createJReplica(env, jurisdiction.name, adapter.addresses.depository),
     adapter,

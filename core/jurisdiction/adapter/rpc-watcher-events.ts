@@ -25,7 +25,8 @@ import {
   normalizeEvmAddress,
   type WatchedErc20Token,
 } from './rpc-watcher-inputs';
-import type { JEvent } from './types';
+import type { JEvent, JTokenInfo } from './types';
+import { buildRegisteredTokenCursorTx } from './watcher';
 
 type WatcherLogKind = 'depository' | 'entityProvider' | 'erc20';
 
@@ -43,6 +44,7 @@ type WatcherEventDecodeInput = {
   confirmationDepth: number;
   disputeReferences?: DisputeReferenceState;
   readDisputeReferenceLogs?: ReadDisputeReferenceLogs;
+  readTokenRegistry?: () => Promise<JTokenInfo[]>;
 };
 
 export type WatcherEventDecodeResult = {
@@ -161,11 +163,11 @@ const decodeExternalWalletEvents = (
   );
 };
 
-const decodeCanonicalContractEvent = (
+const decodeDepositoryOrEpEvent = (
   log: PreparedAuthenticatedWatcherLog,
   carrierInterface: ethers.Interface,
-): JEvent | null => {
-  const event = decodeJEventLog(
+): JEvent =>
+  decodeJEventLog(
     log,
     carrierInterface,
     {
@@ -176,14 +178,12 @@ const decodeCanonicalContractEvent = (
     },
     'J_WATCHER_CANONICAL_EVENT_DECODE_FAILED',
   );
-  if (!CANONICAL_J_EVENTS.some(name => name === event.name)) return null;
-  return event;
-};
 
 const decodeWatcherLog = async (
   input: WatcherEventDecodeInput,
   log: PreparedAuthenticatedWatcherLog,
   result: WatcherEventDecodeResult,
+  readRegistryOnce: () => Promise<JTokenInfo[]>,
 ): Promise<void> => {
   const kind = classifyWatcherLog(log, input);
   if (kind === 'erc20') {
@@ -211,11 +211,23 @@ const decodeWatcherLog = async (
     return;
   }
 
-  const event = decodeCanonicalContractEvent(
+  const event = decodeDepositoryOrEpEvent(
     log,
     kind === 'depository' ? depositoryInterface : entityProviderInterface,
   );
-  if (!event) return;
+  if (kind === 'depository' && event.name === 'TokenRegistered' && input.readTokenRegistry) {
+    const chainId = Number(input.watcherReplica.chainId);
+    if (!Number.isSafeInteger(chainId) || chainId <= 0) {
+      throw new Error(`J_WATCHER_CHAIN_ID_MISSING:token-registered:${String(input.watcherReplica.chainId)}`);
+    }
+    appendAuthorityTx(
+      result.authorityTxsByBlock,
+      log.blockNumber,
+      buildRegisteredTokenCursorTx(event.args, input.depositoryAddress, chainId, await readRegistryOnce()),
+    );
+    return;
+  }
+  if (!CANONICAL_J_EVENTS.some(name => name === event.name)) return;
   if (
     kind === 'entityProvider' &&
     (event.name === 'EntityRegistered' || event.name === 'FoundationBootstrapped')
@@ -265,9 +277,15 @@ export const decodeAuthenticatedWatcherEvents = async (
     events: [],
     authorityTxsByBlock: new Map(),
   };
+  let registryPromise: Promise<JTokenInfo[]> | null = null;
+  const readRegistryOnce = (): Promise<JTokenInfo[]> => {
+    if (!input.readTokenRegistry) throw new Error('J_WATCHER_TOKEN_REGISTRY_READER_MISSING');
+    registryPromise ??= input.readTokenRegistry();
+    return registryPromise;
+  };
   for (const log of input.logs) {
     try {
-      await decodeWatcherLog(input, log, result);
+      await decodeWatcherLog(input, log, result, readRegistryOnce);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(

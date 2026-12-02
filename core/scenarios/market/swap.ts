@@ -292,7 +292,7 @@ export async function swap(env: RuntimeReplica): Promise<void> {
     } catch (error) {
       if (!isScenarioJAdapterMissingError(error)) throw error;
       jadapter = await ensureJAdapter(env);
-      bindScenarioJReplica(
+      await bindScenarioJReplica(
         env,
         createJReplica(env, DEMO_JURISDICTION_NAME, jadapter.addresses.depository, J_MACHINE_POSITION),
         jadapter,
