@@ -19,7 +19,7 @@ type Props = {
   disabled?: boolean;
 };
 
-/** A new receive intent always starts with full collateral, regardless of the previous risk choice. */
+/** A new receive intent resets to the default working credit choice, regardless of the previous risk choice. */
 export function ReceiveCapacity(props: Props) {
   return (
     <ReceiveCapacityIntent

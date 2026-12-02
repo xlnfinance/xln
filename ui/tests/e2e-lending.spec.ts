@@ -78,6 +78,11 @@ test(
     await expect(spectrum).toBeVisible();
     await expect(spectrum).toContainText('USDC');
     await expect(spectrum).toContainText('Testnet');
+    // Default opens on credit (0% collateral), the working option today; switching to
+    // 100% collateral still proves no collateral request is submitted and offers one-tap return.
+    await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('100');
+    await expect(spectrum.getByRole('checkbox')).toBeChecked();
+    await spectrum.getByRole('button', { name: '100% collateral', exact: true }).click();
     await expect(spectrum).toContainText('This preparation submits no collateral request.');
     await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('0');
     // Withdrawal may be queued without capacity; this scenario prepares capacity
