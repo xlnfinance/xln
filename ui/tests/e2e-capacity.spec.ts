@@ -121,6 +121,9 @@ test(
     await page.getByTestId('receive-amount').fill(formatUnits(BigInt(initial.capacity) + 25_000_000n, 6));
     const spectrum = page.getByTestId('receive-spectrum');
     await expect(spectrum).toBeVisible();
+    await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('100');
+    await expect(spectrum.getByRole('button', { name: '0% collateral', exact: true })).toHaveClass(/active/);
+    await spectrum.getByRole('button', { name: '100% collateral', exact: true }).click();
     await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('0');
     await expect(spectrum.getByRole('button', { name: '100% collateral', exact: true })).toHaveClass(/active/);
     await expect(spectrum.getByRole('button', { name: 'Accept it as credit instead', exact: true })).toBeEnabled();
@@ -143,11 +146,9 @@ test(
     const totalBuffer = (requiredLimit + 9n) / 10n;
     const amount = formatUnits(BigInt(before.capacity) + 25_000_000n, 6);
     await page.getByTestId('receive-amount').fill(amount);
-    await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('0');
-    await expect(spectrum.getByRole('button', { name: '100% collateral', exact: true })).toHaveClass(/active/);
-    await expect(spectrum.getByRole('button', { name: 'Accept it as credit instead', exact: true })).toBeEnabled();
+    await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('100');
+    await expect(spectrum.getByRole('button', { name: '0% collateral', exact: true })).toHaveClass(/active/);
     expect(await readCredit(page, hubId)).toEqual(before);
-    await spectrum.getByRole('button', { name: '0% collateral', exact: true }).click();
     const buffer = spectrum.getByRole('checkbox', { name: /Add 10% buffer to the entire credit limit/ });
     await expect(buffer).toBeChecked();
     const bufferedAmounts = await spectrum.locator('.spectrum-amounts').innerText();

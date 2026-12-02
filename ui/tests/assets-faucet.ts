@@ -148,8 +148,8 @@ export async function exerciseAssetFaucets(
     await expect(spectrum).toHaveCount(0);
   } else {
     await expect(spectrum).toBeVisible();
-    await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('0');
-    await expect(spectrum.getByRole('button', { name: '100% collateral', exact: true })).toHaveClass(/active/);
+    await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('100');
+    await expect(spectrum.getByRole('button', { name: '0% collateral', exact: true })).toHaveClass(/active/);
     await expect(page.getByTestId('faucet-offchain')).toBeDisabled();
   }
   expect((await readAssets(page, symbol)).credit).toBe(initial.credit);
@@ -201,9 +201,6 @@ export async function exerciseAssetFaucets(
     .toBe((BigInt(beforeReserve.reserve) + amount).toString());
   if (!preGranted) {
     await expect(page.getByTestId('faucet-offchain')).toBeDisabled();
-    await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('0');
-    expect((await readAssets(page, symbol)).credit).toBe('0');
-    await spectrum.getByRole('button', { name: '0% collateral', exact: true }).click();
     await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('100');
     await expect(spectrum.getByRole('checkbox')).toBeChecked();
     expect((await readAssets(page, symbol)).credit).toBe('0');

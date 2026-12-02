@@ -91,7 +91,7 @@ test(
     const spectrum = page.getByTestId('receive-spectrum');
     const submit = page.getByTestId('swap-submit');
     await expect(spectrum).toBeVisible();
-    await spectrum.getByRole('button', { name: 'Accept it as credit instead', exact: true }).click();
+    await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('100');
     await expect(page.getByTestId('receive-spectrum-confirm')).toHaveText('Extend credit limit');
     await page.getByTestId('receive-spectrum-confirm').click();
     await expect(spectrum).toHaveCount(0, { timeout: 15_000 });

@@ -8,7 +8,7 @@ export async function submitLoanRequest(page: Page, termLabel: string, rate: str
   await page.getByTestId('lend-amount').fill('1');
   await page.getByTestId('lend-rate').fill(rate);
   const receive = page.getByTestId('receive-spectrum');
-  await receive.getByRole('button', { name: 'Accept it as credit instead', exact: true }).click();
+  await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('100');
   await receive.getByRole('checkbox').uncheck();
   await page.getByTestId('receive-spectrum-confirm').click();
   await expect(page.getByTestId('lend-submit')).toBeEnabled();

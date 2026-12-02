@@ -39,7 +39,7 @@ test(
     await expect(page.getByTestId('lending-no-facility')).toBeVisible();
     await page.getByTestId('lend-amount').fill('2');
     const receive = page.getByTestId('receive-spectrum');
-    await receive.getByRole('button', { name: 'Accept it as credit instead', exact: true }).click();
+    await expect(page.getByTestId('receive-spectrum-slider')).toHaveValue('100');
     await receive.getByRole('checkbox').uncheck();
     await page.getByTestId('receive-spectrum-confirm').click();
     await expect(page.getByTestId('lend-submit')).toBeEnabled();
