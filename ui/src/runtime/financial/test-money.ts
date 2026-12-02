@@ -1,13 +1,16 @@
+import type { AccountReplica } from '@xln/core/types/account';
 import type { WalletView } from '../views';
 import { requireAdapter } from '../adapter';
 import { peekXLN } from '../xln-loader';
 import { requestFaucet } from '../financial/external';
-import { readAccountState } from '../financial/swap';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
 import { waitFor } from '../tx';
 import { formatAmount, parseAmount } from '../format';
 import { CreditLimitFullError } from './credit-limit';
 import { getTokenMeta, knownTokenIds } from '../token-meta';
+
+const hasOpeningOrPendingFrame = (doc: AccountReplica): boolean =>
+  doc.currentHeight === 0 || Boolean(doc.pendingFrame) || doc.mempool.length > 0;
 
 export async function receiveTestMoney(wallet: WalletView, onStage: (stage: string) => void): Promise<void> {
   const hub = wallet.accounts.find(account => account.isHub && !account.disputed);
@@ -27,24 +30,38 @@ export async function receiveTestMoney(wallet: WalletView, onStage: (stage: stri
     creditBufferBps: 0 as const,
     allowOpenAccount: false,
   };
-  const read = async () => {
+  const accountPath = `entity/${encodeURIComponent(entityId.toLowerCase())}/account/${encodeURIComponent(hub.counterpartyId.toLowerCase())}`;
+  const readReplica = async (): Promise<AccountReplica> => {
     if (!requireAdapter().commandReady)
       throw new Error('Wallet connection stopped. Reopen the wallet before continuing.');
-    const account = await readAccountState(entityId, hub.counterpartyId);
-    if (!account) throw new Error('Hub account is not ready');
-    return account;
+    const doc = await requireAdapter().read<AccountReplica>(accountPath);
+    if (!doc) throw new Error('Hub account is not ready');
+    if (doc.status !== 'active' || doc.activeDispute) {
+      throw new Error(`ACCOUNT_FROZEN:${hub.counterpartyId}`);
+    }
+    return doc;
   };
+  const read = async () => (await readReplica()).state;
   const balance = (account: Awaited<ReturnType<typeof read>>) => {
     const delta = account.deltas.get(1);
     return delta
       ? accountNetBalance(xln.deriveDelta(delta, entityId.toLowerCase() === account.leftEntity.toLowerCase()))
       : 0n;
   };
-  const account = await read();
-  const before = balance(account);
-  // The faucet is a plain payment: it never changes a credit limit. When the
-  // limit the user extends cannot hold it, say so and leave the raise to them.
-  const plan = xln.planReceiveCapacity({ ...input, account });
+  let doc = await readReplica();
+  // The faucet is a plain payment: it never changes a credit limit. If the
+  // initial hub-open credit frame is still committing, wait for it before
+  // reporting an insufficient limit; never raise the limit automatically.
+  let plan = xln.planReceiveCapacity({ ...input, account: doc.state });
+  if (plan.status !== 'ready' && hasOpeningOrPendingFrame(doc)) {
+    const deadline = Date.now() + 8_000;
+    while (plan.status !== 'ready' && hasOpeningOrPendingFrame(doc) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      doc = await readReplica();
+      plan = xln.planReceiveCapacity({ ...input, account: doc.state });
+    }
+  }
+  const before = balance(doc.state);
   if (plan.status !== 'ready') {
     const money = (value: bigint) => `${formatAmount(value, token.decimals, 2)} ${token.symbol}`;
     throw new CreditLimitFullError(hub.counterpartyId,
