@@ -301,11 +301,13 @@ export interface DepositoryDebtHarnessInterface extends Interface {
       | "harnessAddWideDebt"
       | "harnessForgiveCurrent"
       | "inActiveDebts"
+      | "isGovShareToken"
       | "mintToReserve"
       | "onERC1155Received"
       | "processBatch"
       | "registerExternalToken"
       | "registerTargetHashLadderReveal"
+      | "reserveBalanceAt"
       | "secretReveals"
       | "watchtowerCounterDispute"
   ): FunctionFragment;
@@ -428,6 +430,10 @@ export interface DepositoryDebtHarnessInterface extends Interface {
     values: [BytesLike]
   ): string;
   encodeFunctionData(
+    functionFragment: "isGovShareToken",
+    values: [BigNumberish]
+  ): string;
+  encodeFunctionData(
     functionFragment: "mintToReserve",
     values: [BytesLike, BigNumberish, BigNumberish]
   ): string;
@@ -446,6 +452,10 @@ export interface DepositoryDebtHarnessInterface extends Interface {
   encodeFunctionData(
     functionFragment: "registerTargetHashLadderReveal",
     values: [BytesLike, HashLadderRegistrationStruct, BytesLike]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "reserveBalanceAt",
+    values: [BytesLike, BigNumberish, BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "secretReveals",
@@ -538,6 +548,10 @@ export interface DepositoryDebtHarnessInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "isGovShareToken",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "mintToReserve",
     data: BytesLike
   ): Result;
@@ -555,6 +569,10 @@ export interface DepositoryDebtHarnessInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "registerTargetHashLadderReveal",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "reserveBalanceAt",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -1224,6 +1242,12 @@ export interface DepositoryDebtHarness extends BaseContract {
 
   inActiveDebts: TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
 
+  isGovShareToken: TypedContractMethod<
+    [tokenId: BigNumberish],
+    [boolean],
+    "view"
+  >;
+
   mintToReserve: TypedContractMethod<
     [entity: BytesLike, tokenId: BigNumberish, amount: BigNumberish],
     [void],
@@ -1266,6 +1290,12 @@ export interface DepositoryDebtHarness extends BaseContract {
     ],
     [void],
     "nonpayable"
+  >;
+
+  reserveBalanceAt: TypedContractMethod<
+    [entity: BytesLike, tokenId: BigNumberish, timestamp: BigNumberish],
+    [bigint],
+    "view"
   >;
 
   secretReveals: TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
@@ -1490,6 +1520,9 @@ export interface DepositoryDebtHarness extends BaseContract {
     nameOrSignature: "inActiveDebts"
   ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
   getFunction(
+    nameOrSignature: "isGovShareToken"
+  ): TypedContractMethod<[tokenId: BigNumberish], [boolean], "view">;
+  getFunction(
     nameOrSignature: "mintToReserve"
   ): TypedContractMethod<
     [entity: BytesLike, tokenId: BigNumberish, amount: BigNumberish],
@@ -1537,6 +1570,13 @@ export interface DepositoryDebtHarness extends BaseContract {
     ],
     [void],
     "nonpayable"
+  >;
+  getFunction(
+    nameOrSignature: "reserveBalanceAt"
+  ): TypedContractMethod<
+    [entity: BytesLike, tokenId: BigNumberish, timestamp: BigNumberish],
+    [bigint],
+    "view"
   >;
   getFunction(
     nameOrSignature: "secretReveals"

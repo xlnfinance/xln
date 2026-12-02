@@ -416,9 +416,10 @@ describe('EntityProvider deploy-once redesign', function () {
         return new ethers.SigningKey(deriveHardhatPrivateKey(6)).sign(ethers.getBytes(digest)).serialized;
       };
 
-      // No shares yet: the lane rejects the supporter.
+      // No circulating shares yet (100% still in entity treasury): DGCL s.160(c) / Irish CA s.109
+      // rejects voting before any external dividend shares enter circulation.
       await expect(provider.proposeBoard(entityId, nextHash, DIVIDEND, [await dividendSupport(1n)]))
-        .to.be.revertedWithCustomError(provider, 'ShareSupporterHasNoShares');
+        .to.be.revertedWithCustomError(provider, 'NoCirculatingShares');
 
       // Same-block acquisition carries no weight: the majority transfer and the
       // holder's vote are mined together, and the vote reads (block.timestamp - 1).

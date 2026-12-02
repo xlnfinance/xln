@@ -6,5 +6,6 @@ interface IEntityShareDepository {
   function registerExternalToken(uint8 tokenType, address contractAddress, uint256 externalTokenId)
     external returns (uint256 tokenId);
   function _reserves(bytes32 entityId, uint256 tokenId) external view returns (uint256);
+  function reserveBalanceAt(bytes32 entityId, uint256 tokenId, uint48 timestamp) external view returns (uint256);
   function _status() external view returns (uint256);
 }

@@ -28,6 +28,7 @@ export interface IEntityShareDepositoryInterface extends Interface {
       | "_status"
       | "entityProvider"
       | "registerExternalToken"
+      | "reserveBalanceAt"
   ): FunctionFragment;
 
   encodeFunctionData(
@@ -43,6 +44,10 @@ export interface IEntityShareDepositoryInterface extends Interface {
     functionFragment: "registerExternalToken",
     values: [BigNumberish, AddressLike, BigNumberish]
   ): string;
+  encodeFunctionData(
+    functionFragment: "reserveBalanceAt",
+    values: [BytesLike, BigNumberish, BigNumberish]
+  ): string;
 
   decodeFunctionResult(functionFragment: "_reserves", data: BytesLike): Result;
   decodeFunctionResult(functionFragment: "_status", data: BytesLike): Result;
@@ -52,6 +57,10 @@ export interface IEntityShareDepositoryInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "registerExternalToken",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "reserveBalanceAt",
     data: BytesLike
   ): Result;
 }
@@ -119,6 +128,12 @@ export interface IEntityShareDepository extends BaseContract {
     "nonpayable"
   >;
 
+  reserveBalanceAt: TypedContractMethod<
+    [entityId: BytesLike, tokenId: BigNumberish, timestamp: BigNumberish],
+    [bigint],
+    "view"
+  >;
+
   getFunction<T extends ContractMethod = ContractMethod>(
     key: string | FunctionFragment
   ): T;
@@ -146,6 +161,13 @@ export interface IEntityShareDepository extends BaseContract {
     ],
     [bigint],
     "nonpayable"
+  >;
+  getFunction(
+    nameOrSignature: "reserveBalanceAt"
+  ): TypedContractMethod<
+    [entityId: BytesLike, tokenId: BigNumberish, timestamp: BigNumberish],
+    [bigint],
+    "view"
   >;
 
   filters: {};

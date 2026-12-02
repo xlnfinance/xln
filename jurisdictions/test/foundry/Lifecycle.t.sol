@@ -637,7 +637,7 @@ contract LifecycleTest is XlnFixture {
     Batch memory finalization = _timeoutFinalize(1 - left, nonce, hash, proof.watchSeed, 0, true);
     finalization.disputeFinalizations[0].finalProofbody = proof;
     assertTrue(_submit(left, finalization), "starter finalizes exact proof after timeout");
-    _assertWideAccount(5, 0, 0, 0);
+    _assertWideAccount(1 << ACCOUNT_NONCE_EPOCH_BITS, 0, 0, 0);
     assertEq(_disputeHashOf(entity[0], entity[1]), bytes32(0), "closed dispute state");
     assertEq(dep.entityNonces(entity[left]), 7, "deposit, four R2C, dispute start and finalize");
     assertEq(dep.entityNonces(entity[1 - left]), 6, "counterparty outer nonce preserved");

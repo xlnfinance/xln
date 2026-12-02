@@ -333,9 +333,7 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
       invalidWitnessAttempts++;
     }
 
-    Batch memory b = XlnHanko.emptyBatch();
-    b.hashLadderRegistrations = new HashLadderRegistration[](1);
-    b.hashLadderRegistrations[0] = HashLadderRegistration({
+    HashLadderRegistration memory reg = HashLadderRegistration({
       counterpartyEntity: entityOf[cp],
       targetRole: targetRole,
       fullHash: fullHash,
@@ -346,7 +344,24 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
     (bool found, uint256 idx) = _findSlot(from, cp, ladder, targetRole);
     if (!targetRole && !disputeLive && !found) closedDisputeSourceAttempts++;
 
-    if (_submit(from, b)) {
+    bool ok;
+    if (targetRole) {
+      bytes32 digest = keccak256(abi.encode(
+        keccak256("XLN_TARGET_HASH_LADDER_REVEAL"), block.chainid, address(dep), entityOf[from], reg
+      ));
+      try dep.registerTargetHashLadderReveal(entityOf[from], reg, _hanko(from, digest)) {
+        ok = true;
+      } catch {
+        ok = false;
+      }
+    } else {
+      Batch memory b = XlnHanko.emptyBatch();
+      b.hashLadderRegistrations = new HashLadderRegistration[](1);
+      b.hashLadderRegistrations[0] = reg;
+      ok = _submit(from, b);
+    }
+
+    if (ok) {
       if (corruptWitness) {
         invalidWitnessAccepted++;
         return;

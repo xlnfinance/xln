@@ -28,6 +28,8 @@ export type { HashLadderRegistry } from "./HashLadderRegistry";
 export type { IEntityProvider } from "./IEntityProvider";
 export * as factories from "./factories";
 export { Account__factory } from "./factories/Account__factory";
+export type { ICustodyERC20 } from "./custody/NftCustody.sol/ICustodyERC20";
+export { ICustodyERC20__factory } from "./factories/custody/NftCustody.sol/ICustodyERC20__factory";
 export type { INftCustodyERC1155 } from "./custody/NftCustody.sol/INftCustodyERC1155";
 export { INftCustodyERC1155__factory } from "./factories/custody/NftCustody.sol/INftCustodyERC1155__factory";
 export type { INftCustodyERC721 } from "./custody/NftCustody.sol/INftCustodyERC721";
@@ -42,8 +44,6 @@ export type { ISecretRevealRegistry } from "./DeltaTransformer.sol/ISecretReveal
 export { ISecretRevealRegistry__factory } from "./factories/DeltaTransformer.sol/ISecretRevealRegistry__factory";
 export type { Depository } from "./Depository.sol/Depository";
 export { Depository__factory } from "./factories/Depository.sol/Depository__factory";
-export type { IERC20 } from "./Depository.sol/IERC20";
-export { IERC20__factory } from "./factories/Depository.sol/IERC20__factory";
 export type { ReentrancyGuardLite } from "./Depository.sol/ReentrancyGuardLite";
 export { ReentrancyGuardLite__factory } from "./factories/Depository.sol/ReentrancyGuardLite__factory";
 export { DepositoryBounds__factory } from "./factories/DepositoryBounds__factory";

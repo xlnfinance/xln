@@ -1,6 +1,6 @@
 import { JsonRpcProvider } from 'ethers';
 import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
-import { IERC20__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/IERC20__factory';
+import { ICustodyERC20__factory } from '../../jurisdictions/typechain-types/factories/custody/NftCustody.sol/ICustodyERC20__factory';
 import { computeAccountKey } from '../../core/jurisdiction/adapter/events/contract-codec';
 import { decodeInt512 } from '../../core/protocol/crypto/abi-money';
 import { LOCAL_TEST_STACK_BASES } from '../../core/scripts/e2e/harness/local-test-port-lease';
@@ -24,7 +24,7 @@ type Depository = ReturnType<typeof Depository__factory.connect>;
 export async function externalUsdc(contract: Depository, owner: string, provider: JsonRpcProvider): Promise<bigint> {
   const token = await contract._tokens(1);
   if (token.tokenType !== 0n) throw new Error('DISPUTE_USDC_MUST_BE_ERC20');
-  return IERC20__factory.connect(token.contractAddress, provider).balanceOf(owner);
+  return ICustodyERC20__factory.connect(token.contractAddress, provider).balanceOf(owner);
 }
 
 export async function chainMoney(contract: Depository, owner: string, hub: string) {

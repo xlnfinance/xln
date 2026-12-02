@@ -1,0 +1,544 @@
+// SPDX-License-Identifier: UNLICENSED
+pragma solidity ^0.8.24;
+
+import {XlnFixture} from "../helpers/XlnFixture.sol";
+import {XlnHanko} from "../helpers/XlnHanko.sol";
+import "../../../contracts/EntityProvider.sol";
+import "../../../contracts/Depository.sol";
+import "../../../contracts/EntityTypes.sol";
+import "../../../contracts/Types.sol";
+
+/// @title EntityGovernanceAdversarialTest
+/// @notice Monumental adversarial & TradFi+ corporate-law test suite for XLN EntityProvider + Depository.
+/// @dev Proves all 5 P0 governance security invariants + Entity #1 Foundation constitutional apex:
+///      P0-1: Checkpointed CONTROL voting (anti-flash-loan via Depository.reserveBalanceAt(t-1))
+///            + same-tier >50% CONTROL cancel locked to the proposal's immutable snapshot timestamp.
+///      P0-2: Statutory treasury exclusion (DGCL §160(c) / Irish CA 2014 s.109) — both
+///            `entityTreasury(N)` and the issuer's own Depository reserve are excluded from
+///            voting (`TreasuryCannotVote`) and from the circulating denominator (`NoCirculatingShares`).
+///      P0-3: Anti-dilution gate — once external Class A CONTROL circulates, unilateral Board
+///            CONTROL release/transfer reverts (`ControlAuthorityRequired`); only a checkpointed
+///            >50% CONTROL majority may authorize further treasury issuance via
+///            `releaseControlSharesByControl`.
+///      P0-4: Permissionless `syncControlReserveToken` unbricks direct ERC1155 transfers.
+///      P0-5: Entity #1 Foundation apex (`DEFAULT_FOUNDATION_DELAY = 10 days`), registrant
+///            `registerNumberedEntityWithDelay` (`0` or `>= 10d`), and monotonic CONTROL ratchet
+///            `extendFoundationDelay` (`10d -> 30d -> 0`, never shortenable).
+contract EntityGovernanceAdversarialTest is XlnFixture {
+  uint256 internal constant BOARD_PK = uint256(keccak256("xln.gov.board"));
+  uint256 internal constant NEW_BOARD_PK = uint256(keccak256("xln.gov.newboard"));
+  uint256 internal constant ALT_BOARD_PK = uint256(keccak256("xln.gov.altboard"));
+
+  address internal boardSigner;
+  address internal newBoardSigner;
+  address internal altBoardSigner;
+
+  bytes internal newBoardEncoded;
+  bytes32 internal newBoardHash;
+  bytes internal altBoardEncoded;
+  bytes32 internal altBoardHash;
+
+  function setUp() public {
+    vm.warp(1_700_000_000);
+    _deployXln();
+
+    boardSigner = vm.addr(BOARD_PK);
+    newBoardSigner = vm.addr(NEW_BOARD_PK);
+    altBoardSigner = vm.addr(ALT_BOARD_PK);
+
+    newBoardEncoded = _singleBoard(newBoardSigner);
+    newBoardHash = ep.commitBoard(newBoardEncoded);
+
+    altBoardEncoded = _singleBoard(altBoardSigner);
+    altBoardHash = ep.commitBoard(altBoardEncoded);
+  }
+
+  // ═══════════════════════════ HELPERS ═══════════════════════════
+
+  function _singleBoard(address member) internal pure returns (bytes memory) {
+    bytes32[] memory members = new bytes32[](1);
+    members[0] = bytes32(uint256(uint160(member)));
+    uint16[] memory powers = new uint16[](1);
+    powers[0] = 1;
+    return abi.encode(Board({
+      votingThreshold: 1,
+      entityIds: members,
+      votingPowers: powers,
+      boardChangeDelay: 0,
+      controlChangeDelay: 0,
+      dividendChangeDelay: 0
+    }));
+  }
+
+  function _signHanko(bytes32 entityId, uint256 signerPk, bytes32 digest) internal view returns (bytes memory) {
+    (uint8 v, bytes32 r, bytes32 s) = vm.sign(signerPk, digest);
+    return XlnHanko.encodeSingleSignerHanko(entityId, v, r, s);
+  }
+
+  function _signRaw(uint256 signerPk, bytes32 digest) internal pure returns (bytes memory) {
+    (uint8 v, bytes32 r, bytes32 s) = vm.sign(signerPk, digest);
+    return abi.encodePacked(r, s, v);
+  }
+
+  function _registerDefaultEntity() internal returns (uint256 entityNum, bytes32 entityId) {
+    entityNum = ep.registerNumberedEntity(_singleBoard(boardSigner));
+    entityId = bytes32(entityNum);
+  }
+
+  function _releaseControlToDepository(
+    uint256 entityNum,
+    uint256 controlAmount,
+    uint256 dividendAmount
+  ) internal returns (uint256 internalControlTokenId) {
+    bytes32 entityId = bytes32(entityNum);
+    uint256 nonce = ep.entityActionNonces(entityId) + 1;
+    bytes32 h = ep.computeReleaseControlSharesHankoHash(
+      entityNum, address(dep), controlAmount, dividendAmount, "seed", nonce
+    );
+    ep.releaseControlShares(
+      entityNum, address(dep), controlAmount, dividendAmount, "seed", _signHanko(entityId, BOARD_PK, h)
+    );
+    internalControlTokenId = ep.syncControlReserveToken(entityId, address(dep));
+  }
+
+  function _r2rFromNumberedEntity(
+    bytes32 fromEntityId,
+    uint256 fromPk,
+    bytes32 toEntityId,
+    uint256 internalTokenId,
+    uint256 amount
+  ) internal {
+    Batch memory b = XlnHanko.emptyBatch();
+    b.reserveToReserve = new ReserveToReserve[](1);
+    b.reserveToReserve[0] = ReserveToReserve({
+      receivingEntity: toEntityId,
+      tokenId: internalTokenId,
+      amount: amount
+    });
+    bytes memory encoded = abi.encode(b);
+    uint256 nonce = dep.entityNonces(fromEntityId) + 1;
+    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce);
+    dep.processBatch(encoded, _signHanko(fromEntityId, fromPk, h), nonce);
+  }
+
+  function _sortedSingle(bytes memory hanko) internal pure returns (bytes[] memory arr) {
+    arr = new bytes[](1);
+    arr[0] = hanko;
+  }
+
+  // ═══════════════════════════ P0-1: ANTI-FLASH-LOAN & SAME-TIER CANCEL ═══════════════════════════
+
+  /// @notice Attack 1 (Flash-Loan CONTROL Capture): acquiring 100% of CONTROL shares in
+  ///         the same block/timestamp and immediately voting MUST fail because
+  ///         `proposeBoard` snapshots `Depository.reserveBalanceAt(..., block.timestamp - 1)`.
+  function test_flashLoanControlSingleBlockAttackReverts() public {
+    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
+    vm.warp(vm.getBlockTimestamp() + 10);
+    uint256 total = ep.TOTAL_CONTROL_SUPPLY();
+    uint256 internalTokenId = _releaseControlToDepository(entityNum, total, 0);
+
+    // Same block as release: transfer 100% CONTROL to attacker (actor 0) and vote immediately.
+    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[0], internalTokenId, total);
+
+    // Checkpoints prove reserve at (now - 1) is strictly 0 while reserve at (now) is 100%.
+    assertEq(dep.reserveBalanceAt(entity[0], internalTokenId, uint48(vm.getBlockTimestamp() - 1)), 0);
+    assertEq(dep.reserveBalanceAt(entity[0], internalTokenId, uint48(vm.getBlockTimestamp())), total);
+
+    uint256 nextNonce = ep.boardActionNonces(entityId) + 1;
+    bytes32 digest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.CONTROL, nextNonce);
+    bytes[] memory auths = _sortedSingle(_hanko(0, digest));
+
+    // At t-1, 100% of CONTROL was still in entityTreasury -> circulating == 0 -> NoCirculatingShares.
+    vm.expectRevert(EntityProvider.NoCirculatingShares.selector);
+    ep.proposeBoard(entityId, newBoardHash, ProposerType.CONTROL, auths);
+
+    // Even when shares were ALREADY circulating (held by actor 0 at t-1), a same-block
+    // flash-transfer from actor 0 to actor 1 gives actor 1 strictly 0 weight at t-1.
+    vm.warp(vm.getBlockTimestamp() + 10);
+    _r2rFromNumberedEntity(entity[0], pk[0], entity[1], internalTokenId, total);
+
+    // Actor 1 tries to vote in the exact same block it received the shares from actor 0.
+    bytes[] memory actor1Auth = _sortedSingle(_hanko(1, digest));
+    vm.expectRevert(EntityProvider.ShareSupporterHasNoShares.selector);
+    ep.proposeBoard(entityId, newBoardHash, ProposerType.CONTROL, actor1Auth);
+  }
+
+  /// @notice Control case: once 1 second elapses after CONTROL transfer, the historical
+  ///         checkpoint is visible and >50% CONTROL proposes and activates after 1 day.
+  function test_priorBlockControlHolderProposesAndActivates() public {
+    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
+    uint256 total = ep.TOTAL_CONTROL_SUPPLY();
+    uint256 internalTokenId = _releaseControlToDepository(entityNum, total, 0);
+    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[0], internalTokenId, total);
+
+    vm.warp(vm.getBlockTimestamp() + 1);
+    uint256 nextNonce = ep.boardActionNonces(entityId) + 1;
+    bytes32 digest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.CONTROL, nextNonce);
+    ep.proposeBoard(entityId, newBoardHash, ProposerType.CONTROL, _sortedSingle(_hanko(0, digest)));
+
+    assertEq(ep.proposalSnapshotTs(entityId), uint48(vm.getBlockTimestamp() - 1));
+
+    // Before 1 day delay expires -> cannot activate.
+    vm.warp(vm.getBlockTimestamp() + 1 days - 1);
+    vm.expectRevert("Delay period not met");
+    ep.activateBoard(entityId);
+
+    // At exact 1 day delay -> permissionless activation succeeds.
+    vm.warp(vm.getBlockTimestamp() + 1);
+    ep.activateBoard(entityId);
+    (, bytes32 cur, bytes32 prop, ) = ep.getEntityInfo(entityId);
+    assertEq(cur, newBoardHash);
+    assertEq(prop, bytes32(0));
+    assertEq(ep.boardEpochs(entityId), 1);
+    assertEq(ep.proposalSnapshotTs(entityId), 0);
+  }
+
+  /// @notice Attack 2 + Recovery (Same-Tier CONTROL Cancel locked to proposalSnapshotTs):
+  ///         1. BOARD cannot cancel a CONTROL proposal (`CancellationPriority`).
+  ///         2. A post-proposal share recipient (borrowed/bought AFTER proposal snapshot)
+  ///            cannot cancel (`ShareSupporterHasNoShares`) because cancel reads `proposalSnapshotTs`.
+  ///         3. The >50% CONTROL majority at `proposalSnapshotTs` cleanly cancels (`proposedBoardHash == 0`)
+  ///            without restarting timers, preventing uncancellable CONTROL lock-in.
+  function test_sameTierControlMajorityCancelsPendingControlProposal() public {
+    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
+    uint256 total = ep.TOTAL_CONTROL_SUPPLY();
+    uint256 internalTokenId = _releaseControlToDepository(entityNum, total, 0);
+    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[0], internalTokenId, total);
+
+    vm.warp(block.timestamp + 10);
+    uint256 proposalNonce = ep.boardActionNonces(entityId) + 1;
+    bytes32 propDigest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.CONTROL, proposalNonce);
+    ep.proposeBoard(entityId, newBoardHash, ProposerType.CONTROL, _sortedSingle(_hanko(0, propDigest)));
+    uint48 lockedSnapshot = ep.proposalSnapshotTs(entityId);
+    assertEq(lockedSnapshot, uint48(block.timestamp - 1));
+
+    // 1. BOARD cannot cancel a CONTROL proposal.
+    bytes32 boardCancelDigest = ep.computeBoardProposalCancelHash(
+      entityId, newBoardHash, ProposerType.CONTROL, ProposerType.BOARD, proposalNonce
+    );
+    vm.expectRevert(EntityProvider.CancellationPriority.selector);
+    ep.cancelBoardProposal(
+      entityId, ProposerType.BOARD, _sortedSingle(_signHanko(entityId, BOARD_PK, boardCancelDigest))
+    );
+
+    // 2. Actor 0 transfers 100% CONTROL to Actor 1 AFTER proposal creation and warps +100s.
+    //    Because cancel uses `proposalSnapshotTs`, Actor 1 still had 0 shares at `lockedSnapshot`
+    //    and cannot grief-cancel with post-proposal shares!
+    vm.warp(block.timestamp + 5);
+    _r2rFromNumberedEntity(entity[0], pk[0], entity[1], internalTokenId, total);
+    vm.warp(block.timestamp + 100);
+
+    bytes32 ctrlCancelDigest = ep.computeBoardProposalCancelHash(
+      entityId, newBoardHash, ProposerType.CONTROL, ProposerType.CONTROL, proposalNonce
+    );
+    vm.expectRevert(EntityProvider.ShareSupporterHasNoShares.selector);
+    ep.cancelBoardProposal(entityId, ProposerType.CONTROL, _sortedSingle(_hanko(1, ctrlCancelDigest)));
+
+    // 3. Actor 0 (the shareholder of record at `lockedSnapshot`) cancels cleanly!
+    ep.cancelBoardProposal(entityId, ProposerType.CONTROL, _sortedSingle(_hanko(0, ctrlCancelDigest)));
+    (, , bytes32 propAfter, ) = ep.getEntityInfo(entityId);
+    assertEq(propAfter, bytes32(0));
+    assertEq(ep.proposalSnapshotTs(entityId), 0);
+  }
+
+  // ═══════════════════════════ P0-2: STATUTORY TREASURY EXCLUSION (DGCL §160(c) / IRISH CA s.109) ═══════════════════════════
+
+  /// @notice Attack 3 (Self-Voting Treasury / Own Depository Reserve):
+  ///         1. Issuer's own Depository reserve (`targetEntityId`) trying to vote CONTROL -> `TreasuryCannotVote`.
+  ///         2. Issuer's own `entityTreasury(N)` trying to vote DIVIDEND -> `TreasuryCannotVote`.
+  function test_treasuryAndOwnReserveCannotVoteControlOrDividend() public {
+    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
+    uint256 totalCtrl = ep.TOTAL_CONTROL_SUPPLY();
+    uint256 totalDiv = ep.TOTAL_DIVIDEND_SUPPLY();
+    (, uint256 divTokenId) = ep.getTokenIds(entityNum);
+
+    // Release 80% CONTROL into Depository (stays in entityId's OWN reserve) and send 20% to actor 0.
+    uint256 internalCtrlId = _releaseControlToDepository(entityNum, (totalCtrl * 80) / 100, 0);
+    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[0], internalCtrlId, (totalCtrl * 20) / 100);
+
+    // Also distribute 20% DIVIDEND to actor 0 (80% stays in entityTreasury(entityNum)).
+    {
+      uint256 tNonce = ep.entityActionNonces(entityId) + 1;
+      bytes32 tHash = ep.computeEntityTransferHankoHash(entityNum, signer[0], divTokenId, (totalDiv * 20) / 100, tNonce);
+      ep.entityTransferTokens(entityNum, signer[0], divTokenId, (totalDiv * 20) / 100, _signHanko(entityId, BOARD_PK, tHash));
+    }
+
+    vm.warp(block.timestamp + 10);
+
+    // 1. Issuer tries to vote its own 60% CONTROL reserve -> TreasuryCannotVote!
+    uint256 pNonce = ep.boardActionNonces(entityId) + 1;
+    bytes32 ctrlDigest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.CONTROL, pNonce);
+    vm.expectRevert(EntityProvider.TreasuryCannotVote.selector);
+    ep.proposeBoard(entityId, newBoardHash, ProposerType.CONTROL, _sortedSingle(_signHanko(entityId, BOARD_PK, ctrlDigest)));
+
+    // 2. Issuer tries to vote its own 80% DIVIDEND treasury via numbered-entity Hanko -> TreasuryCannotVote!
+    bytes32 divDigest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.DIVIDEND, pNonce);
+    vm.expectRevert(EntityProvider.TreasuryCannotVote.selector);
+    ep.proposeBoard(entityId, newBoardHash, ProposerType.DIVIDEND, _sortedSingle(_signHanko(entityId, BOARD_PK, divDigest)));
+  }
+
+  /// @notice Statutory Circulating Denominator (DGCL §160(c) / Irish CA s.109):
+  ///         With 60% in entityTreasury + 10% in issuer's own Depository reserve + 30% external
+  ///         (actor 0 holds 16%, actor 1 holds 14%):
+  ///         - Effective circulating = 30%.
+  ///         - Actor 1 (14% / 30% = 46.7% <= 50%) MUST REVERT (`InsufficientShareSupport`).
+  ///         - Actor 0 (16% / 30% = 53.3% > 50%) MUST SUCCEED even though 16% < 50% of total supply!
+  function test_dgcl160cCirculatingDenominatorPartialRelease() public {
+    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
+    uint256 total = ep.TOTAL_CONTROL_SUPPLY();
+    uint256 internalTokenId = _releaseControlToDepository(entityNum, (total * 40) / 100, 0);
+    // Keep 10% in entityId's own Depository reserve; distribute 16% to actor 0 and 14% to actor 1.
+    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[0], internalTokenId, (total * 16) / 100);
+    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[1], internalTokenId, (total * 14) / 100);
+
+    vm.warp(block.timestamp + 10);
+    uint256 pNonce = ep.boardActionNonces(entityId) + 1;
+    bytes32 digest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.CONTROL, pNonce);
+
+    // 14% <= 15% (half of 30% circulating) -> REVERT!
+    vm.expectRevert(EntityProvider.InsufficientShareSupport.selector);
+    ep.proposeBoard(entityId, newBoardHash, ProposerType.CONTROL, _sortedSingle(_hanko(1, digest)));
+
+    // 16% > 15% (half of 30% circulating) -> PASS!
+    ep.proposeBoard(entityId, newBoardHash, ProposerType.CONTROL, _sortedSingle(_hanko(0, digest)));
+    (, , bytes32 prop, ) = ep.getEntityInfo(entityId);
+    assertEq(prop, newBoardHash);
+  }
+
+  /// @notice Zero Circulating Supply: when 100% of CONTROL sits in treasury + issuer's own
+  ///         Depository reserve (0 external shares), voting MUST revert `NoCirculatingShares`.
+  function test_zeroCirculatingControlReverts() public {
+    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
+    uint256 total = ep.TOTAL_CONTROL_SUPPLY();
+    // Release 50% into Depository (held in issuer's OWN reserve), 50% remains in entityTreasury.
+    _releaseControlToDepository(entityNum, total / 2, 0);
+
+    vm.warp(block.timestamp + 10);
+    uint256 pNonce = ep.boardActionNonces(entityId) + 1;
+    bytes32 digest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.CONTROL, pNonce);
+    vm.expectRevert(EntityProvider.NoCirculatingShares.selector);
+    ep.proposeBoard(entityId, newBoardHash, ProposerType.CONTROL, _sortedSingle(_hanko(0, digest)));
+  }
+
+  // ═══════════════════════════ P0-3: ANTI-DILUTION GATE ═══════════════════════════
+
+  /// @notice Attack 4 (Silent Board Voting Dilution):
+  ///         Once even 1 Class A CONTROL share circulates externally:
+  ///         1. Unilateral Board `releaseControlShares(..., controlAmount > 0, ...)` REVERTS `ControlAuthorityRequired`.
+  ///         2. Unilateral Board `entityTransferTokens(..., controlTokenId, ...)` REVERTS `ControlAuthorityRequired`.
+  ///         3. Unilateral Board releasing ONLY `DIVIDEND` (`controlAmount == 0`) STILL WORKS.
+  ///         4. Checkpointed >50% CONTROL majority calling `releaseControlSharesByControl` SUCCEEDS.
+  function test_antiDilutionBlocksRogueBoardButAllowsControlMajorityRelease() public {
+    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
+    (uint256 ctrlTokenId, ) = ep.getTokenIds(entityNum);
+    uint256 total = ep.TOTAL_CONTROL_SUPPLY();
+
+    // Initial seed issuance: 20% CONTROL released to Depository and transferred to investor (actor 0).
+    uint256 internalTokenId = _releaseControlToDepository(entityNum, (total * 20) / 100, 0);
+    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[0], internalTokenId, (total * 20) / 100);
+    vm.warp(block.timestamp + 10);
+
+    // 1. Rogue Board attempts to release another 50% CONTROL to dilute actor 0 -> REVERTS!
+    uint256 aNonce = ep.entityActionNonces(entityId) + 1;
+    bytes32 relHash = ep.computeReleaseControlSharesHankoHash(
+      entityNum, address(dep), (total * 50) / 100, 0, "dilute", aNonce
+    );
+    vm.expectRevert(EntityProvider.ControlAuthorityRequired.selector);
+    ep.releaseControlShares(
+      entityNum, address(dep), (total * 50) / 100, 0, "dilute", _signHanko(entityId, BOARD_PK, relHash)
+    );
+
+    // 2. Rogue Board attempts to transfer treasury CONTROL via entityTransferTokens -> REVERTS!
+    bytes32 xferHash = ep.computeEntityTransferHankoHash(entityNum, signer[2], ctrlTokenId, 1, aNonce);
+    vm.expectRevert(EntityProvider.ControlAuthorityRequired.selector);
+    ep.entityTransferTokens(entityNum, signer[2], ctrlTokenId, 1, _signHanko(entityId, BOARD_PK, xferHash));
+
+    // 3. Board CAN still release DIVIDEND shares (non-voting economic class) without CONTROL vote.
+    bytes32 divRelHash = ep.computeReleaseControlSharesHankoHash(
+      entityNum, address(dep), 0, 1_000, "div-pool", aNonce
+    );
+    ep.releaseControlShares(
+      entityNum, address(dep), 0, 1_000, "div-pool", _signHanko(entityId, BOARD_PK, divRelHash)
+    );
+
+    // 4. Legitimate Series B authorized by >50% external CONTROL majority (actor 0) -> SUCCEEDS!
+    uint256 bNonce = ep.entityActionNonces(entityId) + 1;
+    uint256 extraControl = (total * 10) / 100;
+    bytes32 ctrlReleaseDigest = keccak256(abi.encode(
+      ep.CONTROL_RELEASE_SHARES_DOMAIN(),
+      block.chainid,
+      address(ep),
+      entityNum,
+      ep.boardEpochs(entityId),
+      address(dep),
+      extraControl,
+      uint256(0),
+      keccak256(bytes("Series B")),
+      bNonce
+    ));
+    ep.releaseControlSharesByControl(
+      entityNum, address(dep), extraControl, 0, "Series B", _sortedSingle(_hanko(0, ctrlReleaseDigest))
+    );
+    assertEq(dep._reserves(entityId, internalTokenId), extraControl);
+  }
+
+  // ═══════════════════════════ P0-4: PERMISSIONLESS SYNC ═══════════════════════════
+
+  /// @notice Permissionless `syncControlReserveToken`: if an entity moves CONTROL out via
+  ///         `entityTransferTokens` (without calling `releaseControlShares`), ANYONE can sync
+  ///         the internal Depository tokenId so E2R deposits checkpoint and unlock CONTROL voting.
+  function test_permissionlessSyncControlReserveTokenUnbricksDirectTransfer() public {
+    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
+    (uint256 ctrlTokenId, ) = ep.getTokenIds(entityNum);
+    uint256 total = ep.TOTAL_CONTROL_SUPPLY();
+
+    // Move 100% CONTROL directly from treasury to signer[0] via entityTransferTokens (before any releaseControlShares).
+    uint256 aNonce = ep.entityActionNonces(entityId) + 1;
+    bytes32 xferHash = ep.computeEntityTransferHankoHash(entityNum, signer[0], ctrlTokenId, total, aNonce);
+    ep.entityTransferTokens(entityNum, signer[0], ctrlTokenId, total, _signHanko(entityId, BOARD_PK, xferHash));
+
+    // Before sync, CONTROL voting fails with ShareDepositoryRequired because token isn't linked yet.
+    {
+      bytes32 preDigest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.CONTROL, 1);
+      vm.expectRevert(EntityProvider.ShareDepositoryRequired.selector);
+      ep.proposeBoard(entityId, newBoardHash, ProposerType.CONTROL, _sortedSingle(_hanko(0, preDigest)));
+    }
+
+    // Unrelated permissionless caller (actor 3) syncs the token id on Depository!
+    vm.prank(signer[3]);
+    uint256 internalTokenId = ep.syncControlReserveToken(entityId, address(dep));
+    assertGt(internalTokenId, 0);
+    assertTrue(dep.isGovShareToken(internalTokenId));
+
+    // Signer[0] deposits ERC1155 CONTROL into Depository via standard E2R batch.
+    vm.prank(signer[0]);
+    ep.setApprovalForAll(address(dep), true);
+    Batch memory depositBatch = XlnHanko.emptyBatch();
+    depositBatch.externalTokenToReserve = new ExternalTokenToReserve[](1);
+    depositBatch.externalTokenToReserve[0] = ExternalTokenToReserve({
+      entity: entity[0],
+      contractAddress: address(ep),
+      externalTokenId: ctrlTokenId,
+      tokenType: 2,
+      internalTokenId: internalTokenId,
+      amount: total
+    });
+    bytes memory encoded = abi.encode(depositBatch);
+    uint256 dNonce = dep.entityNonces(entity[0]) + 1;
+    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, dNonce);
+    vm.prank(signer[0]);
+    dep.processBatch(encoded, _hanko(0, bh), dNonce);
+
+    // 1 second later, checkpointed CONTROL vote succeeds!
+    vm.warp(block.timestamp + 1);
+    uint256 pNonce = ep.boardActionNonces(entityId) + 1;
+    bytes32 digest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.CONTROL, pNonce);
+    ep.proposeBoard(entityId, newBoardHash, ProposerType.CONTROL, _sortedSingle(_hanko(0, digest)));
+    (, , bytes32 prop, ) = ep.getEntityInfo(entityId);
+    assertEq(prop, newBoardHash);
+  }
+
+  // ═══════════════════════════ P0-5: ENTITY #1 FOUNDATION APEX & SOVEREIGN RATCHET ═══════════════════════════
+
+  /// @notice Entity #1 Foundation Constitutional Apex:
+  ///         - Default entities carry `foundationDelay == 10 days` (`DEFAULT_FOUNDATION_DELAY`).
+  ///         - Non-Foundation actor cannot invoke `ProposerType.FOUNDATION`.
+  ///         - Entity #1 Foundation rescues a bricked entity after 10 days cleanly.
+  function test_foundationApexRescueLaneEnforcesTenDayDelay() public {
+    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
+    assertEq(entityNum, 2); // Entity #1 is Foundation
+    bytes32 foundationId = bytes32(uint256(1));
+
+    uint256 pNonce = ep.boardActionNonces(entityId) + 1;
+    bytes32 digest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.FOUNDATION, pNonce);
+
+    // Non-Foundation signer cannot use FOUNDATION lane.
+    vm.expectRevert(EntityProvider.InvalidAuthorityAuthorization.selector);
+    ep.proposeBoard(entityId, newBoardHash, ProposerType.FOUNDATION, _sortedSingle(_hanko(0, digest)));
+
+    // Entity #1 Foundation signs rescue proposal -> succeeds with 10-day delay.
+    ep.proposeBoard(
+      entityId, newBoardHash, ProposerType.FOUNDATION, _sortedSingle(_signHanko(foundationId, FOUNDATION_PK, digest))
+    );
+
+    vm.warp(vm.getBlockTimestamp() + 10 days - 1);
+    vm.expectRevert("Delay period not met");
+    ep.activateBoard(entityId);
+
+    vm.warp(vm.getBlockTimestamp() + 1);
+    ep.activateBoard(entityId);
+    (, bytes32 cur, , ) = ep.getEntityInfo(entityId);
+    assertEq(cur, newBoardHash);
+  }
+
+  /// @notice Custom Foundation Delay at Birth + Monotonic CONTROL Ratchet (`10d -> 30d -> 0`):
+  ///         - Below 10 days at birth (`9 days`) REVERTS `InvalidFoundationDelay`.
+  ///         - `0` at birth creates a permanently sovereign entity (`FoundationAuthorityDisabled`).
+  ///         - `extendFoundationDelay` only moves monotonically upward (`10d -> 30d -> 0`);
+  ///           shortening (`30d -> 20d`) or modifying after `0` REVERTS `InvalidFoundationDelay`.
+  function test_customFoundationDelayAtBirthAndMonotonicSovereignRatchet() public {
+    // 1. Birth floor check: < 10 days rejected, 0 and >= 10 days accepted.
+    vm.expectRevert(EntityProvider.InvalidFoundationDelay.selector);
+    ep.registerNumberedEntityWithDelay(_singleBoard(boardSigner), uint32(9 days));
+
+    uint256 sovereignNum = ep.registerNumberedEntityWithDelay(_singleBoard(boardSigner), 0);
+    bytes32 sovereignId = bytes32(sovereignNum);
+    bytes32 foundationId = bytes32(uint256(1));
+
+    // Sovereign entity rejects FOUNDATION rescue proposals.
+    bytes32 sovDigest = ep.computeBoardProposalHash(sovereignId, newBoardHash, ProposerType.FOUNDATION, 1);
+    vm.expectRevert(EntityProvider.FoundationAuthorityDisabled.selector);
+    ep.proposeBoard(
+      sovereignId, newBoardHash, ProposerType.FOUNDATION, _sortedSingle(_signHanko(foundationId, FOUNDATION_PK, sovDigest))
+    );
+
+    // 2. Default entity starts at 10 days; distribute 100% CONTROL to actor 0.
+    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
+    uint256 total = ep.TOTAL_CONTROL_SUPPLY();
+    uint256 internalTokenId = _releaseControlToDepository(entityNum, total, 0);
+    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[0], internalTokenId, total);
+    vm.warp(block.timestamp + 10);
+
+    // Shortening or equal (10 days -> 10 days) reverts!
+    uint256 n1 = ep.boardActionNonces(entityId) + 1;
+    bytes32 dSame = keccak256(abi.encode(
+      ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(10 days), n1
+    ));
+    vm.expectRevert(EntityProvider.InvalidFoundationDelay.selector);
+    ep.extendFoundationDelay(entityId, uint32(10 days), _sortedSingle(_hanko(0, dSame)));
+
+    // Extending 10 days -> 30 days succeeds!
+    bytes32 d30 = keccak256(abi.encode(
+      ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(30 days), n1
+    ));
+    ep.extendFoundationDelay(entityId, uint32(30 days), _sortedSingle(_hanko(0, d30)));
+
+    // Shortening 30 days -> 20 days reverts!
+    uint256 n2 = ep.boardActionNonces(entityId) + 1;
+    bytes32 d20 = keccak256(abi.encode(
+      ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(20 days), n2
+    ));
+    vm.expectRevert(EntityProvider.InvalidFoundationDelay.selector);
+    ep.extendFoundationDelay(entityId, uint32(20 days), _sortedSingle(_hanko(0, d20)));
+
+    // Ratcheting 30 days -> 0 (permanent sovereignty) succeeds!
+    bytes32 d0 = keccak256(abi.encode(
+      ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(0), n2
+    ));
+    ep.extendFoundationDelay(entityId, 0, _sortedSingle(_hanko(0, d0)));
+
+    // Once 0, Foundation lane is permanently disabled and delay can never be re-enabled.
+    uint256 n3 = ep.boardActionNonces(entityId) + 1;
+    bytes32 dReenable = keccak256(abi.encode(
+      ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(40 days), n3
+    ));
+    vm.expectRevert(EntityProvider.InvalidFoundationDelay.selector);
+    ep.extendFoundationDelay(entityId, uint32(40 days), _sortedSingle(_hanko(0, dReenable)));
+
+    bytes32 fDigest = ep.computeBoardProposalHash(entityId, altBoardHash, ProposerType.FOUNDATION, n3);
+    vm.expectRevert(EntityProvider.FoundationAuthorityDisabled.selector);
+    ep.proposeBoard(
+      entityId, altBoardHash, ProposerType.FOUNDATION, _sortedSingle(_signHanko(foundationId, FOUNDATION_PK, fDigest))
+    );
+  }
+}

@@ -19,9 +19,9 @@ import type {
   TypedEventLog,
   TypedListener,
   TypedContractMethod,
-} from "../common";
+} from "../../common";
 
-export interface IERC20Interface extends Interface {
+export interface ICustodyERC20Interface extends Interface {
   getFunction(
     nameOrSignature: "balanceOf" | "transfer" | "transferFrom"
   ): FunctionFragment;
@@ -47,11 +47,11 @@ export interface IERC20Interface extends Interface {
   ): Result;
 }
 
-export interface IERC20 extends BaseContract {
-  connect(runner?: ContractRunner | null): IERC20;
+export interface ICustodyERC20 extends BaseContract {
+  connect(runner?: ContractRunner | null): ICustodyERC20;
   waitForDeployment(): Promise<this>;
 
-  interface: IERC20Interface;
+  interface: ICustodyERC20Interface;
 
   queryFilter<TCEvent extends TypedContractEvent>(
     event: TCEvent,

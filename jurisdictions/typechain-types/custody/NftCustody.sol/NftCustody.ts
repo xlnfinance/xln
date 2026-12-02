@@ -3,7 +3,10 @@
 /* eslint-disable */
 import type {
   BaseContract,
+  BigNumberish,
+  BytesLike,
   FunctionFragment,
+  Result,
   Interface,
   ContractRunner,
   ContractMethod,
@@ -14,9 +17,22 @@ import type {
   TypedDeferredTopicFilter,
   TypedEventLog,
   TypedListener,
+  TypedContractMethod,
 } from "../../common";
 
-export interface NftCustodyInterface extends Interface {}
+export interface NftCustodyInterface extends Interface {
+  getFunction(nameOrSignature: "govReserveBalanceAt"): FunctionFragment;
+
+  encodeFunctionData(
+    functionFragment: "govReserveBalanceAt",
+    values: [BytesLike, BigNumberish, BigNumberish]
+  ): string;
+
+  decodeFunctionResult(
+    functionFragment: "govReserveBalanceAt",
+    data: BytesLike
+  ): Result;
+}
 
 export interface NftCustody extends BaseContract {
   connect(runner?: ContractRunner | null): NftCustody;
@@ -61,9 +77,23 @@ export interface NftCustody extends BaseContract {
     event?: TCEvent
   ): Promise<this>;
 
+  govReserveBalanceAt: TypedContractMethod<
+    [entity: BytesLike, tokenId: BigNumberish, timestamp: BigNumberish],
+    [bigint],
+    "view"
+  >;
+
   getFunction<T extends ContractMethod = ContractMethod>(
     key: string | FunctionFragment
   ): T;
+
+  getFunction(
+    nameOrSignature: "govReserveBalanceAt"
+  ): TypedContractMethod<
+    [entity: BytesLike, tokenId: BigNumberish, timestamp: BigNumberish],
+    [bigint],
+    "view"
+  >;
 
   filters: {};
 }

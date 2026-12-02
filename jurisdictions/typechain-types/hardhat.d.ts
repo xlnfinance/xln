@@ -18,6 +18,10 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.Account__factory>;
     getContractFactory(
+      name: "ICustodyERC20",
+      signerOrOptions?: ethers.Signer | FactoryOptions
+    ): Promise<Contracts.ICustodyERC20__factory>;
+    getContractFactory(
       name: "INftCustodyERC1155",
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.INftCustodyERC1155__factory>;
@@ -45,10 +49,6 @@ declare module "hardhat/types/runtime" {
       name: "Depository",
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.Depository__factory>;
-    getContractFactory(
-      name: "IERC20",
-      signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.IERC20__factory>;
     getContractFactory(
       name: "ReentrancyGuardLite",
       signerOrOptions?: ethers.Signer | FactoryOptions
@@ -172,6 +172,11 @@ declare module "hardhat/types/runtime" {
       signer?: ethers.Signer
     ): Promise<Contracts.Account>;
     getContractAt(
+      name: "ICustodyERC20",
+      address: string | ethers.Addressable,
+      signer?: ethers.Signer
+    ): Promise<Contracts.ICustodyERC20>;
+    getContractAt(
       name: "INftCustodyERC1155",
       address: string | ethers.Addressable,
       signer?: ethers.Signer
@@ -206,11 +211,6 @@ declare module "hardhat/types/runtime" {
       address: string | ethers.Addressable,
       signer?: ethers.Signer
     ): Promise<Contracts.Depository>;
-    getContractAt(
-      name: "IERC20",
-      address: string | ethers.Addressable,
-      signer?: ethers.Signer
-    ): Promise<Contracts.IERC20>;
     getContractAt(
       name: "ReentrancyGuardLite",
       address: string | ethers.Addressable,
@@ -362,6 +362,10 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.Account>;
     deployContract(
+      name: "ICustodyERC20",
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.ICustodyERC20>;
+    deployContract(
       name: "INftCustodyERC1155",
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.INftCustodyERC1155>;
@@ -389,10 +393,6 @@ declare module "hardhat/types/runtime" {
       name: "Depository",
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.Depository>;
-    deployContract(
-      name: "IERC20",
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.IERC20>;
     deployContract(
       name: "ReentrancyGuardLite",
       signerOrOptions?: ethers.Signer | DeployContractOptions
@@ -516,6 +516,11 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.Account>;
     deployContract(
+      name: "ICustodyERC20",
+      args: any[],
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.ICustodyERC20>;
+    deployContract(
       name: "INftCustodyERC1155",
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
@@ -550,11 +555,6 @@ declare module "hardhat/types/runtime" {
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.Depository>;
-    deployContract(
-      name: "IERC20",
-      args: any[],
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.IERC20>;
     deployContract(
       name: "ReentrancyGuardLite",
       args: any[],

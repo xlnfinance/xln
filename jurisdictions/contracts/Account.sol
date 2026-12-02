@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import "./Types.sol";
+import "./custody/GovReserveCheckpoints.sol";
 import "./DeltaTransformer.sol";
 import "./IEntityProvider.sol";
 import "./HankoEncoding.sol";
@@ -110,17 +111,32 @@ library Account {
   {
     if (tokenType > 2) return (0, false);
     if (tokenType == 1) return (1, true);
-    bool entityProviderShare = tokenType == 2 && token == entityProvider;
-    bytes4 selector = entityProviderShare
-      ? bytes4(keccak256("balanceOf(address,uint256)"))
-      : tokenType == 0
-        ? bytes4(keccak256("totalSupply()"))
-        : bytes4(keccak256("totalSupply(uint256)"));
-    bytes memory callData = entityProviderShare
-      ? abi.encodeWithSelector(selector, entityTreasury(uint256(uint160(externalTokenId))), externalTokenId)
-      : tokenType == 0
-        ? abi.encodeWithSelector(selector)
-        : abi.encodeWithSelector(selector, externalTokenId);
+    if (tokenType == 2 && token == entityProvider) {
+      // EntityProvider Class A CONTROL (bit 255 == 0) and Class B DIVIDEND (bit 255 == 1)
+      // shares have immutable fixed supply of 100_000_000_000 for every registered entity
+      // (`1 <= entityNum < nextNumber`), even after 100% of shares leave `entityTreasury(N)`.
+      uint256 entityNum = externalTokenId & ~(uint256(1) << 255);
+      if (entityNum == 0) return (0, false);
+      bytes memory nextNumCall = abi.encodeWithSelector(bytes4(keccak256("nextNumber()")));
+      bool nextOk;
+      uint256 nextRetSize;
+      uint256 nextNum;
+      uint256 nextGasLimit = TOKEN_SUPPLY_GAS_LIMIT;
+      assembly ("memory-safe") {
+        let data := add(nextNumCall, 0x20)
+        nextOk := staticcall(nextGasLimit, token, data, mload(nextNumCall), data, 0x20)
+        nextRetSize := returndatasize()
+        nextNum := mload(data)
+      }
+      if (!nextOk || nextRetSize != 32 || entityNum >= nextNum) return (0, false);
+      return (100_000_000_000, true);
+    }
+    bytes4 selector = tokenType == 0
+      ? bytes4(keccak256("totalSupply()"))
+      : bytes4(keccak256("totalSupply(uint256)"));
+    bytes memory callData = tokenType == 0
+      ? abi.encodeWithSelector(selector)
+      : abi.encodeWithSelector(selector, externalTokenId);
     bool success;
     uint256 returnSize;
     uint256 gasLimit = TOKEN_SUPPLY_GAS_LIMIT;
@@ -279,8 +295,10 @@ library Account {
       }
     }
     uint256 current = reserves[entity][tokenId];
-    reserves[entity][tokenId] = current + amount;
-    emit ReserveUpdated(entity, tokenId, current + amount);
+    uint256 next = current + amount;
+    reserves[entity][tokenId] = next;
+    GovReserveCheckpoints.record(entity, tokenId, next);
+    emit ReserveUpdated(entity, tokenId, next);
   }
 
   function decreaseReserve(
@@ -298,11 +316,23 @@ library Account {
     uint256 tokenId,
     uint256 amount
   ) private {
+    _decreaseReserveCore(reserves, entity, tokenId, amount, true);
+  }
+
+  function _decreaseReserveCore(
+    mapping(bytes32 => mapping(uint256 => uint256)) storage reserves,
+    bytes32 entity,
+    uint256 tokenId,
+    uint256 amount,
+    bool recordCheckpoint
+  ) private {
     if (amount == 0) return;
     uint256 current = reserves[entity][tokenId];
     if (current >= amount) {
-      reserves[entity][tokenId] = current - amount;
-      emit ReserveUpdated(entity, tokenId, current - amount);
+      uint256 next = current - amount;
+      reserves[entity][tokenId] = next;
+      if (recordCheckpoint) GovReserveCheckpoints.record(entity, tokenId, next);
+      emit ReserveUpdated(entity, tokenId, next);
       return;
     }
     // Implicit flash: only the batch initiator may overdraw, and only inside
@@ -317,6 +347,7 @@ library Account {
     if (WideMath.isZero(owed)) scratch.tokens.push(tokenId);
     scratch.deficit[tokenId] = WideMath.add(owed, Uint512(0, shortfall));
     reserves[entity][tokenId] = 0;
+    if (recordCheckpoint) GovReserveCheckpoints.record(entity, tokenId, 0);
     emit ReserveUpdated(entity, tokenId, 0);
   }
 
@@ -1237,7 +1268,7 @@ library Account {
       bytes memory acct_key = _accountKey(receivingEntity, counterentity);
       AccountCollateral storage col = _collaterals[acct_key][tokenId];
 
-      _decreaseReserve(_reserves, entity, tokenId, amount);
+      _decreaseReserveCore(_reserves, entity, tokenId, amount, false);
       // Reuse the exact values just stored for this pair's event, avoiding
       // rereads while preserving the intermediate custody/allocation snapshot.
       uint256 collateral = _increaseCollateral(col, amount);
@@ -1261,6 +1292,9 @@ library Account {
       settled[0].right = rightEntity;
       settled[0].nonce = nonce;
       emit AccountSettled(settled);
+    }
+    if (params.pairs.length > 0) {
+      GovReserveCheckpoints.record(entity, tokenId, _reserves[entity][tokenId]);
     }
 
     return true;

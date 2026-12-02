@@ -106,11 +106,13 @@ assertFunctionAllowlist(depository, depositoryPath, [
   'enforceDebts',
   'getHashLadderReveal',
   'getTokensLength',
+  'isGovShareToken',
   'mintToReserve',
   'onERC1155Received',
   'processBatch',
   'registerExternalToken',
   'registerTargetHashLadderReveal',
+  'reserveBalanceAt',
   'watchtowerCounterDispute',
 ]);
 
@@ -147,13 +149,17 @@ assertFunctionAllowlist(entityProvider, entityProviderPath, [
   'computeCancelEntityProviderActionHankoHash',
   'encodeReleaseControlSharesHankoPayload',
   'computeReleaseControlSharesHankoHash',
+  'extendFoundationDelay',
   'foundationRegisterEntity',
   'getEntityInfo',
   'getTokenIds',
   'proposeBoard',
   'registerNumberedEntitiesBatch',
   'registerNumberedEntity',
+  'registerNumberedEntityWithDelay',
   'releaseControlShares',
+  'releaseControlSharesByControl',
+  'syncControlReserveToken',
   'verifyHankoSignature',
   'verifyCurrentHankoSignature',
 ]);
@@ -261,10 +267,12 @@ for (const name of [
   );
 }
 for (const [name, requiredText] of [
-  ['proposeBoard', '_requireBoardAuthority(entityId, proposerType, proposalHash, authorizations);'],
-  ['cancelBoardProposal', '_requireBoardAuthority(entityId, proposerType, cancelHash, authorizations);'],
+  ['proposeBoard', '_requireBoardAuthority(entityId, proposerType, proposalHash, authorizations, snapshotTs);'],
+  ['cancelBoardProposal', '_requireBoardAuthority(entityId, proposerType, cancelHash, authorizations, snapshotTs);'],
   ['entityTransferTokens', '(bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, transferHash);'],
   ['releaseControlShares', '(bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, releaseHash);'],
+  ['releaseControlSharesByControl', '_requireReserveControlMajority(entityId, digest, controlHankos, uint48(block.timestamp - 1));'],
+  ['extendFoundationDelay', '_requireReserveControlMajority(entityId, digest, controlHankos, uint48(block.timestamp - 1));'],
   ['cancelEntityProviderAction', '(bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, cancelHash);'],
 ] as const) {
   assertIncludes(entityProvider, requiredText, `${entityProviderPath}:${name}`);

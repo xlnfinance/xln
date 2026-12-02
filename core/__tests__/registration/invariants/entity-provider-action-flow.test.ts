@@ -601,13 +601,19 @@ describe('EntityProvider action flow', () => {
       actionHash: hash2,
       actionKind: 1,
     }, 12);
-    expect(fixture.state.entityProviderActionState?.confirmedNonce).toBe(2n);
+    applyEntityProviderActionExecuted(fixture.state, {
+      entityId: fixture.state.entityId,
+      actionNonce: 3n,
+      actionHash: `0x${'33'.repeat(32)}`,
+      actionKind: 2,
+    }, 13);
+    expect(fixture.state.entityProviderActionState?.confirmedNonce).toBe(3n);
     expect(() => applyEntityProviderActionExecuted(fixture.state, {
       entityId: fixture.state.entityId,
-      actionNonce: 4n,
-      actionHash: `0x${'44'.repeat(32)}`,
+      actionNonce: 5n,
+      actionHash: `0x${'55'.repeat(32)}`,
       actionKind: 0,
-    }, 14)).toThrow('ENTITY_PROVIDER_ACTION_EVENT_NONCE_MISMATCH');
+    }, 15)).toThrow('ENTITY_PROVIDER_ACTION_EVENT_NONCE_MISMATCH');
   });
 
   test('materializes only a quorum-witnessed action as a durable post-commit attempt', async () => {

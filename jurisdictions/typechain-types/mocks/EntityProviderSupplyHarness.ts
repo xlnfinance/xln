@@ -41,6 +41,9 @@ export interface EntityProviderSupplyHarnessInterface extends Interface {
       | "BOARD_GRACE_PERIOD"
       | "BOARD_PROPOSAL_CANCEL_DOMAIN"
       | "BOARD_PROPOSAL_DOMAIN"
+      | "CONTROL_RELEASE_SHARES_DOMAIN"
+      | "DEFAULT_FOUNDATION_DELAY"
+      | "EXTEND_FOUNDATION_DELAY_DOMAIN"
       | "FOUNDATION_ACTION_DOMAIN"
       | "FOUNDATION_ADD_SHARE_DEPOSITORY"
       | "FOUNDATION_ENTITY"
@@ -77,6 +80,7 @@ export interface EntityProviderSupplyHarnessInterface extends Interface {
       | "entities"
       | "entityActionNonces"
       | "entityTransferTokens"
+      | "extendFoundationDelay"
       | "foundationAddShareDepository"
       | "foundationDeployer"
       | "foundationRegisterEntity"
@@ -87,10 +91,13 @@ export interface EntityProviderSupplyHarnessInterface extends Interface {
       | "harnessMint"
       | "isApprovedForAll"
       | "nextNumber"
+      | "proposalSnapshotTs"
       | "proposeBoard"
       | "registerNumberedEntitiesBatch"
       | "registerNumberedEntity"
+      | "registerNumberedEntityWithDelay"
       | "releaseControlShares"
+      | "releaseControlSharesByControl"
       | "safeBatchTransferFrom"
       | "safeTransferFrom"
       | "setApprovalForAll"
@@ -98,6 +105,7 @@ export interface EntityProviderSupplyHarnessInterface extends Interface {
       | "shareDepositories"
       | "shareDepository"
       | "supportsInterface"
+      | "syncControlReserveToken"
       | "uri"
       | "verifyCurrentHankoSignature"
       | "verifyHankoSignature"
@@ -110,6 +118,7 @@ export interface EntityProviderSupplyHarnessInterface extends Interface {
       | "BoardActivated"
       | "BoardCommitted"
       | "BoardProposed"
+      | "ControlReserveTokenSynced"
       | "ControlSharesReleased"
       | "EntityProviderActionCancelled"
       | "EntityProviderActionExecuted"
@@ -117,6 +126,7 @@ export interface EntityProviderSupplyHarnessInterface extends Interface {
       | "ExternalTokenListed"
       | "FoundationActionExecuted"
       | "FoundationBootstrapped"
+      | "FoundationDelayExtended"
       | "GovernanceEnabled"
       | "ProposalCancelled"
       | "ShareDepositoryBound"
@@ -135,6 +145,18 @@ export interface EntityProviderSupplyHarnessInterface extends Interface {
   ): string;
   encodeFunctionData(
     functionFragment: "BOARD_PROPOSAL_DOMAIN",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "CONTROL_RELEASE_SHARES_DOMAIN",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "DEFAULT_FOUNDATION_DELAY",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "EXTEND_FOUNDATION_DELAY_DOMAIN",
     values?: undefined
   ): string;
   encodeFunctionData(
@@ -305,6 +327,10 @@ export interface EntityProviderSupplyHarnessInterface extends Interface {
     values: [BigNumberish, AddressLike, BigNumberish, BigNumberish, BytesLike]
   ): string;
   encodeFunctionData(
+    functionFragment: "extendFoundationDelay",
+    values: [BytesLike, BigNumberish, BytesLike[]]
+  ): string;
+  encodeFunctionData(
     functionFragment: "foundationAddShareDepository",
     values: [AddressLike, BytesLike, BigNumberish]
   ): string;
@@ -352,6 +378,10 @@ export interface EntityProviderSupplyHarnessInterface extends Interface {
     values?: undefined
   ): string;
   encodeFunctionData(
+    functionFragment: "proposalSnapshotTs",
+    values: [BytesLike]
+  ): string;
+  encodeFunctionData(
     functionFragment: "proposeBoard",
     values: [BytesLike, BytesLike, BigNumberish, BytesLike[]]
   ): string;
@@ -364,6 +394,10 @@ export interface EntityProviderSupplyHarnessInterface extends Interface {
     values: [BytesLike]
   ): string;
   encodeFunctionData(
+    functionFragment: "registerNumberedEntityWithDelay",
+    values: [BytesLike, BigNumberish]
+  ): string;
+  encodeFunctionData(
     functionFragment: "releaseControlShares",
     values: [
       BigNumberish,
@@ -372,6 +406,17 @@ export interface EntityProviderSupplyHarnessInterface extends Interface {
       BigNumberish,
       string,
       BytesLike
+    ]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "releaseControlSharesByControl",
+    values: [
+      BigNumberish,
+      AddressLike,
+      BigNumberish,
+      BigNumberish,
+      string,
+      BytesLike[]
     ]
   ): string;
   encodeFunctionData(
@@ -408,6 +453,10 @@ export interface EntityProviderSupplyHarnessInterface extends Interface {
     functionFragment: "supportsInterface",
     values: [BytesLike]
   ): string;
+  encodeFunctionData(
+    functionFragment: "syncControlReserveToken",
+    values: [BytesLike, AddressLike]
+  ): string;
   encodeFunctionData(functionFragment: "uri", values: [BigNumberish]): string;
   encodeFunctionData(
     functionFragment: "verifyCurrentHankoSignature",
@@ -432,6 +481,18 @@ export interface EntityProviderSupplyHarnessInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "BOARD_PROPOSAL_DOMAIN",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "CONTROL_RELEASE_SHARES_DOMAIN",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "DEFAULT_FOUNDATION_DELAY",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "EXTEND_FOUNDATION_DELAY_DOMAIN",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -573,6 +634,10 @@ export interface EntityProviderSupplyHarnessInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "extendFoundationDelay",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "foundationAddShareDepository",
     data: BytesLike
   ): Result;
@@ -610,6 +675,10 @@ export interface EntityProviderSupplyHarnessInterface extends Interface {
   ): Result;
   decodeFunctionResult(functionFragment: "nextNumber", data: BytesLike): Result;
   decodeFunctionResult(
+    functionFragment: "proposalSnapshotTs",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "proposeBoard",
     data: BytesLike
   ): Result;
@@ -622,7 +691,15 @@ export interface EntityProviderSupplyHarnessInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "registerNumberedEntityWithDelay",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "releaseControlShares",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "releaseControlSharesByControl",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -651,6 +728,10 @@ export interface EntityProviderSupplyHarnessInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "supportsInterface",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "syncControlReserveToken",
     data: BytesLike
   ): Result;
   decodeFunctionResult(functionFragment: "uri", data: BytesLike): Result;
@@ -751,6 +832,28 @@ export namespace BoardProposedEvent {
     authority: bigint;
     proposalNonce: bigint;
     activateAt: bigint;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace ControlReserveTokenSyncedEvent {
+  export type InputTuple = [
+    entityId: BytesLike,
+    depository: AddressLike,
+    internalTokenId: BigNumberish
+  ];
+  export type OutputTuple = [
+    entityId: string,
+    depository: string,
+    internalTokenId: bigint
+  ];
+  export interface OutputObject {
+    entityId: string;
+    depository: string;
+    internalTokenId: bigint;
   }
   export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
   export type Filter = TypedDeferredTopicFilter<Event>;
@@ -929,6 +1032,28 @@ export namespace FoundationBootstrappedEvent {
     boardHash: string;
     controlTokenId: bigint;
     dividendTokenId: bigint;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace FoundationDelayExtendedEvent {
+  export type InputTuple = [
+    entityId: BytesLike,
+    previousDelay: BigNumberish,
+    newDelay: BigNumberish
+  ];
+  export type OutputTuple = [
+    entityId: string,
+    previousDelay: bigint,
+    newDelay: bigint
+  ];
+  export interface OutputObject {
+    entityId: string;
+    previousDelay: bigint;
+    newDelay: bigint;
   }
   export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
   export type Filter = TypedDeferredTopicFilter<Event>;
@@ -1115,6 +1240,12 @@ export interface EntityProviderSupplyHarness extends BaseContract {
   BOARD_PROPOSAL_CANCEL_DOMAIN: TypedContractMethod<[], [string], "view">;
 
   BOARD_PROPOSAL_DOMAIN: TypedContractMethod<[], [string], "view">;
+
+  CONTROL_RELEASE_SHARES_DOMAIN: TypedContractMethod<[], [string], "view">;
+
+  DEFAULT_FOUNDATION_DELAY: TypedContractMethod<[], [bigint], "view">;
+
+  EXTEND_FOUNDATION_DELAY_DOMAIN: TypedContractMethod<[], [string], "view">;
 
   FOUNDATION_ACTION_DOMAIN: TypedContractMethod<[], [string], "view">;
 
@@ -1381,6 +1512,16 @@ export interface EntityProviderSupplyHarness extends BaseContract {
     "nonpayable"
   >;
 
+  extendFoundationDelay: TypedContractMethod<
+    [
+      entityId: BytesLike,
+      newFoundationDelay: BigNumberish,
+      controlHankos: BytesLike[]
+    ],
+    [void],
+    "nonpayable"
+  >;
+
   foundationAddShareDepository: TypedContractMethod<
     [depository: AddressLike, hankoData: BytesLike, actionNonce: BigNumberish],
     [void],
@@ -1452,6 +1593,8 @@ export interface EntityProviderSupplyHarness extends BaseContract {
 
   nextNumber: TypedContractMethod<[], [bigint], "view">;
 
+  proposalSnapshotTs: TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
+
   proposeBoard: TypedContractMethod<
     [
       entityId: BytesLike,
@@ -1475,6 +1618,12 @@ export interface EntityProviderSupplyHarness extends BaseContract {
     "nonpayable"
   >;
 
+  registerNumberedEntityWithDelay: TypedContractMethod<
+    [encodedBoard: BytesLike, foundationDelay: BigNumberish],
+    [bigint],
+    "nonpayable"
+  >;
+
   releaseControlShares: TypedContractMethod<
     [
       entityNumber: BigNumberish,
@@ -1483,6 +1632,19 @@ export interface EntityProviderSupplyHarness extends BaseContract {
       dividendAmount: BigNumberish,
       purpose: string,
       hankoData: BytesLike
+    ],
+    [void],
+    "nonpayable"
+  >;
+
+  releaseControlSharesByControl: TypedContractMethod<
+    [
+      entityNumber: BigNumberish,
+      recipient: AddressLike,
+      controlAmount: BigNumberish,
+      dividendAmount: BigNumberish,
+      purpose: string,
+      controlHankos: BytesLike[]
     ],
     [void],
     "nonpayable"
@@ -1538,6 +1700,12 @@ export interface EntityProviderSupplyHarness extends BaseContract {
     "view"
   >;
 
+  syncControlReserveToken: TypedContractMethod<
+    [entityId: BytesLike, depository: AddressLike],
+    [bigint],
+    "nonpayable"
+  >;
+
   uri: TypedContractMethod<[arg0: BigNumberish], [string], "view">;
 
   verifyCurrentHankoSignature: TypedContractMethod<
@@ -1570,6 +1738,15 @@ export interface EntityProviderSupplyHarness extends BaseContract {
   ): TypedContractMethod<[], [string], "view">;
   getFunction(
     nameOrSignature: "BOARD_PROPOSAL_DOMAIN"
+  ): TypedContractMethod<[], [string], "view">;
+  getFunction(
+    nameOrSignature: "CONTROL_RELEASE_SHARES_DOMAIN"
+  ): TypedContractMethod<[], [string], "view">;
+  getFunction(
+    nameOrSignature: "DEFAULT_FOUNDATION_DELAY"
+  ): TypedContractMethod<[], [bigint], "view">;
+  getFunction(
+    nameOrSignature: "EXTEND_FOUNDATION_DELAY_DOMAIN"
   ): TypedContractMethod<[], [string], "view">;
   getFunction(
     nameOrSignature: "FOUNDATION_ACTION_DOMAIN"
@@ -1861,6 +2038,17 @@ export interface EntityProviderSupplyHarness extends BaseContract {
     "nonpayable"
   >;
   getFunction(
+    nameOrSignature: "extendFoundationDelay"
+  ): TypedContractMethod<
+    [
+      entityId: BytesLike,
+      newFoundationDelay: BigNumberish,
+      controlHankos: BytesLike[]
+    ],
+    [void],
+    "nonpayable"
+  >;
+  getFunction(
     nameOrSignature: "foundationAddShareDepository"
   ): TypedContractMethod<
     [depository: AddressLike, hankoData: BytesLike, actionNonce: BigNumberish],
@@ -1942,6 +2130,9 @@ export interface EntityProviderSupplyHarness extends BaseContract {
     nameOrSignature: "nextNumber"
   ): TypedContractMethod<[], [bigint], "view">;
   getFunction(
+    nameOrSignature: "proposalSnapshotTs"
+  ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
+  getFunction(
     nameOrSignature: "proposeBoard"
   ): TypedContractMethod<
     [
@@ -1964,6 +2155,13 @@ export interface EntityProviderSupplyHarness extends BaseContract {
     nameOrSignature: "registerNumberedEntity"
   ): TypedContractMethod<[encodedBoard: BytesLike], [bigint], "nonpayable">;
   getFunction(
+    nameOrSignature: "registerNumberedEntityWithDelay"
+  ): TypedContractMethod<
+    [encodedBoard: BytesLike, foundationDelay: BigNumberish],
+    [bigint],
+    "nonpayable"
+  >;
+  getFunction(
     nameOrSignature: "releaseControlShares"
   ): TypedContractMethod<
     [
@@ -1973,6 +2171,20 @@ export interface EntityProviderSupplyHarness extends BaseContract {
       dividendAmount: BigNumberish,
       purpose: string,
       hankoData: BytesLike
+    ],
+    [void],
+    "nonpayable"
+  >;
+  getFunction(
+    nameOrSignature: "releaseControlSharesByControl"
+  ): TypedContractMethod<
+    [
+      entityNumber: BigNumberish,
+      recipient: AddressLike,
+      controlAmount: BigNumberish,
+      dividendAmount: BigNumberish,
+      purpose: string,
+      controlHankos: BytesLike[]
     ],
     [void],
     "nonpayable"
@@ -2031,6 +2243,13 @@ export interface EntityProviderSupplyHarness extends BaseContract {
     nameOrSignature: "supportsInterface"
   ): TypedContractMethod<[interfaceId: BytesLike], [boolean], "view">;
   getFunction(
+    nameOrSignature: "syncControlReserveToken"
+  ): TypedContractMethod<
+    [entityId: BytesLike, depository: AddressLike],
+    [bigint],
+    "nonpayable"
+  >;
+  getFunction(
     nameOrSignature: "uri"
   ): TypedContractMethod<[arg0: BigNumberish], [string], "view">;
   getFunction(
@@ -2080,6 +2299,13 @@ export interface EntityProviderSupplyHarness extends BaseContract {
     BoardProposedEvent.OutputObject
   >;
   getEvent(
+    key: "ControlReserveTokenSynced"
+  ): TypedContractEvent<
+    ControlReserveTokenSyncedEvent.InputTuple,
+    ControlReserveTokenSyncedEvent.OutputTuple,
+    ControlReserveTokenSyncedEvent.OutputObject
+  >;
+  getEvent(
     key: "ControlSharesReleased"
   ): TypedContractEvent<
     ControlSharesReleasedEvent.InputTuple,
@@ -2127,6 +2353,13 @@ export interface EntityProviderSupplyHarness extends BaseContract {
     FoundationBootstrappedEvent.InputTuple,
     FoundationBootstrappedEvent.OutputTuple,
     FoundationBootstrappedEvent.OutputObject
+  >;
+  getEvent(
+    key: "FoundationDelayExtended"
+  ): TypedContractEvent<
+    FoundationDelayExtendedEvent.InputTuple,
+    FoundationDelayExtendedEvent.OutputTuple,
+    FoundationDelayExtendedEvent.OutputObject
   >;
   getEvent(
     key: "GovernanceEnabled"
@@ -2216,6 +2449,17 @@ export interface EntityProviderSupplyHarness extends BaseContract {
       BoardProposedEvent.OutputObject
     >;
 
+    "ControlReserveTokenSynced(bytes32,address,uint256)": TypedContractEvent<
+      ControlReserveTokenSyncedEvent.InputTuple,
+      ControlReserveTokenSyncedEvent.OutputTuple,
+      ControlReserveTokenSyncedEvent.OutputObject
+    >;
+    ControlReserveTokenSynced: TypedContractEvent<
+      ControlReserveTokenSyncedEvent.InputTuple,
+      ControlReserveTokenSyncedEvent.OutputTuple,
+      ControlReserveTokenSyncedEvent.OutputObject
+    >;
+
     "ControlSharesReleased(bytes32,address,uint256,uint256,string)": TypedContractEvent<
       ControlSharesReleasedEvent.InputTuple,
       ControlSharesReleasedEvent.OutputTuple,
@@ -2291,6 +2535,17 @@ export interface EntityProviderSupplyHarness extends BaseContract {
       FoundationBootstrappedEvent.InputTuple,
       FoundationBootstrappedEvent.OutputTuple,
       FoundationBootstrappedEvent.OutputObject
+    >;
+
+    "FoundationDelayExtended(bytes32,uint32,uint32)": TypedContractEvent<
+      FoundationDelayExtendedEvent.InputTuple,
+      FoundationDelayExtendedEvent.OutputTuple,
+      FoundationDelayExtendedEvent.OutputObject
+    >;
+    FoundationDelayExtended: TypedContractEvent<
+      FoundationDelayExtendedEvent.InputTuple,
+      FoundationDelayExtendedEvent.OutputTuple,
+      FoundationDelayExtendedEvent.OutputObject
     >;
 
     "GovernanceEnabled(bytes32,uint256,uint256)": TypedContractEvent<

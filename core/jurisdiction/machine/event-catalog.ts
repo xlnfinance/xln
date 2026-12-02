@@ -29,9 +29,9 @@ export const ENTITY_PROVIDER_J_EVENTS = {
     'EntityProviderActionExecuted', 'EntityProviderActionCancelled',
   ],
   telemetry: [
-    'ApprovalForAll', 'BoardCommitted', 'BoardProposed', 'ControlSharesReleased',
+    'ApprovalForAll', 'BoardCommitted', 'BoardProposed', 'ControlReserveTokenSynced', 'ControlSharesReleased',
     'ExternalTokenListed',
-    'FoundationActionExecuted', 'GovernanceEnabled',
+    'FoundationActionExecuted', 'FoundationDelayExtended', 'GovernanceEnabled',
     'ProposalCancelled', 'ShareDepositoryBound', 'TransferBatch',
     'TransferSingle', 'URI',
   ],

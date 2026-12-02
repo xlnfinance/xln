@@ -8,6 +8,7 @@ import "./Account.sol";
 import "./HankoEncoding.sol";
 import "./HashLadderRegistry.sol";
 import "./DepositoryBounds.sol";
+import "./custody/GovReserveCheckpoints.sol";
 import "./custody/NftCustody.sol";
 
 abstract contract ReentrancyGuardLite {
@@ -24,11 +25,6 @@ abstract contract ReentrancyGuardLite {
   }
 }
 
-interface IERC20 {
-  function transfer(address to, uint256 value) external returns (bool);
-  function transferFrom(address from, address to, uint256 value) external returns (bool);
-  function balanceOf(address account) external view returns (uint256);
-}
 // IERC1155 already defined in @openzeppelin/contracts (imported via EntityProvider.sol)
 
 contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
@@ -70,18 +66,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   // Sprites-like evidence scoped by authenticated writer, Account peer,
   // ladder and signed role. No hashed duplicate of this pair is stored.
   mapping (bytes32 => mapping (bytes32 => mapping (bytes32 => mapping (bool => uint256)))) private hashLadderReveals;
-
-  // Canonical HTLC payment-secret reveal store (`hashlock -> first-seen block.timestamp`).
-  //
-  // ARCHITECTURAL INVARIANT (Published Facts Belong to Depository):
-  // Payment-secret timestamps live right beside `hashLadderReveals` inside Depository,
-  // never inside a stateless rule/transformer contract. That guarantees two properties:
-  //   1. Published facts survive any future transformer or rules evolution.
-  //   2. `processBatch` performs ZERO external CALLs to transformer code while
-  //      `_status == 2` and implicit flash deficits are open.
-  // Once written (`secretReveals[hashlock] != 0`), a timestamp is sticky forever so
-  // exact crash-recovery retries remain idempotent without shifting `revealedAt`.
-  mapping (bytes32 => uint256) public secretReveals;
 
   mapping (bytes32 => mapping (uint => Debt[])) public _debts;
   // the current debt index to pay
@@ -307,26 +291,24 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     }));
     tokenId = _tokens.length - 1;
     tokenToId[packedToken] = tokenId;
+    // Class A CONTROL shares minted by our bound EntityProvider have high bit 0.
+    // Mark them for historical checkpointing so flash-loaned CONTROL reserves carry
+    // zero voting power while USDC/USDT/WETH incur zero extra SSTORE writes.
+    if (tokenType == TypeERC1155 && contractAddress == entityProvider && (externalTokenId >> 255) == 0) {
+      GovReserveCheckpoints.markGovShareToken(tokenId);
+    }
     emit TokenRegistered(tokenId, tokenType, contractAddress, externalTokenId);
   }
 
-  function _safeERC20Call(address token, bytes memory data) private {
-    (bool success, bytes memory returndata) = token.call(data);
-    if (!success) revert E3();
-    // Old Tether deployments, including Nile USDT, may execute the transfer
-    // and still return ABI `false`. The boolean therefore cannot be the
-    // financial authority. Both callers verify exact token balance deltas
-    // immediately after this call; that rejects no-op, short and fee-taking
-    // transfers while supporting no-return and false-return ERC20s.
-    if (returndata.length != 0 && returndata.length != 32) revert E3();
+  /// @notice Historical settled reserve balance of a Class A CONTROL governance share
+  ///         at `timestamp` (unix seconds). Returns 0 for non-governance tokens.
+  function reserveBalanceAt(bytes32 entity, uint256 tokenId, uint48 timestamp) external view returns (uint256) {
+    return NftCustody.govReserveBalanceAt(entity, tokenId, timestamp);
   }
 
-  function _safeERC20TransferFrom(address token, address from, address to, uint256 amount) private {
-    _safeERC20Call(token, abi.encodeWithSelector(IERC20.transferFrom.selector, from, to, amount));
-  }
-
-  function _safeERC20Transfer(address token, address to, uint256 amount) private {
-    _safeERC20Call(token, abi.encodeWithSelector(IERC20.transfer.selector, to, amount));
+  /// @notice True when `tokenId` is a checkpointed Class A CONTROL share token.
+  function isGovShareToken(uint256 tokenId) external view returns (bool) {
+    return GovReserveCheckpoints.isGovShareToken(tokenId);
   }
 
 
@@ -347,6 +329,14 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   ///         so a storage proof can tell a recreated debt from a retired one.
   ///         Appended last so every earlier storage slot keeps its position.
   uint256 public debtSeq;
+
+  /// @notice Canonical HTLC payment-secret reveal store (`hashlock -> first-seen block.timestamp`).
+  /// @dev Appended after `debtSeq` (slot 14) so every earlier storage slot (0..13)
+  ///      used by `eth_getProof` state anchors (`DEPOSITORY_SLOTS`) stays intact.
+  ///      Once written (`!= 0`), a timestamp is sticky forever so crash-recovery
+  ///      retries preserve `revealedAt` and `processBatch` makes zero external
+  ///      CALLs to transformer code during `_status == 2`.
+  mapping (bytes32 => uint256) public secretReveals;
 
   /// @notice Domain separator used when hashing Hanko payloads for verification.
   bytes32 public constant DOMAIN_SEPARATOR = keccak256("XLN_DEPOSITORY_HANKO_V1");
@@ -709,11 +699,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     }
 
     if (params.tokenType == TypeERC20) {
-      uint256 balanceBefore = IERC20(params.contractAddress).balanceOf(address(this));
-      _safeERC20TransferFrom(params.contractAddress, msg.sender, address(this), params.amount);
-      uint256 balanceAfter = IERC20(params.contractAddress).balanceOf(address(this));
-      params.amount = balanceAfter - balanceBefore;
-      if (params.amount == 0) revert E3();
+      params.amount = NftCustody.depositERC20(params.contractAddress, params.amount);
     } else if (params.tokenType == TypeERC721) {
       NftCustody.depositERC721(params.contractAddress, params.externalTokenId);
       params.amount = 1;
@@ -738,17 +724,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     _decreaseReserve(entity, params.tokenId, params.amount);
 
     if (meta.tokenType == TypeERC20) {
-      uint256 senderBalanceBefore = IERC20(meta.contractAddress).balanceOf(address(this));
-      uint256 recipientBalanceBefore = IERC20(meta.contractAddress).balanceOf(recipient);
-      _safeERC20Transfer(meta.contractAddress, recipient, params.amount);
-      uint256 senderBalanceAfter = IERC20(meta.contractAddress).balanceOf(address(this));
-      uint256 recipientBalanceAfter = IERC20(meta.contractAddress).balanceOf(recipient);
-      if (
-        senderBalanceBefore < params.amount ||
-        senderBalanceAfter != senderBalanceBefore - params.amount ||
-        recipientBalanceAfter < recipientBalanceBefore ||
-        recipientBalanceAfter - recipientBalanceBefore != params.amount
-      ) revert E11();
+      NftCustody.withdrawERC20(meta.contractAddress, params.amount, recipient);
     } else if (meta.tokenType == TypeERC721) {
       NftCustody.withdrawERC721(meta.contractAddress, meta.externalTokenId, recipient);
     } else if (meta.tokenType == TypeERC1155) {

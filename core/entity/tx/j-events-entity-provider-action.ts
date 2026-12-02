@@ -42,7 +42,7 @@ const parseActionNonce = (value: string | bigint): bigint => {
 
 const executableIdentity = (
   pending: EntityProviderActionIntent,
-): { actionHash: string; actionKind: 0 | 1 } => {
+): { actionHash: string; actionKind: 0 | 1 | 2 } => {
   if (pending.payload.kind === 'cancelPendingAction') {
     return {
       actionHash: pending.payload.cancel.cancelledActionHash.toLowerCase(),
@@ -64,7 +64,7 @@ export const applyEntityProviderActionExecuted = (
   if (eventEntityId !== state.entityId.toLowerCase()) {
     throw new Error(`ENTITY_PROVIDER_ACTION_EVENT_ENTITY_MISMATCH:${eventEntityId}:${state.entityId}`);
   }
-  if (data.actionKind !== 0 && data.actionKind !== 1) {
+  if (data.actionKind !== 0 && data.actionKind !== 1 && data.actionKind !== 2) {
     throw new Error(`ENTITY_PROVIDER_ACTION_EVENT_KIND_INVALID:${String(data.actionKind)}`);
   }
   const actionHash = bytes32(data.actionHash, 'ENTITY_PROVIDER_ACTION_EVENT_HASH_INVALID');
@@ -111,7 +111,7 @@ export const applyEntityProviderActionCancelled = (
   if (eventEntityId !== state.entityId.toLowerCase()) {
     throw new Error(`ENTITY_PROVIDER_CANCEL_EVENT_ENTITY_MISMATCH:${eventEntityId}:${state.entityId}`);
   }
-  if (data.cancelledActionKind !== 0 && data.cancelledActionKind !== 1) {
+  if (data.cancelledActionKind !== 0 && data.cancelledActionKind !== 1 && data.cancelledActionKind !== 2) {
     throw new Error(`ENTITY_PROVIDER_CANCEL_EVENT_KIND_INVALID:${String(data.cancelledActionKind)}`);
   }
   const actionNonce = parseActionNonce(data.actionNonce);

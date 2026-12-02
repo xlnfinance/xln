@@ -29,7 +29,7 @@ export type EntityProviderActionPayload =
       kind: 'cancelPendingAction';
       cancel: {
         cancelledActionHash: string;
-        cancelledActionKind: 0 | 1;
+        cancelledActionKind: 0 | 1 | 2;
       };
     }>;
 
@@ -126,13 +126,13 @@ export type EntityProviderActionExecutedData = {
   entityId: string;
   actionNonce: string | bigint;
   actionHash: string;
-  actionKind: 0 | 1;
+  actionKind: 0 | 1 | 2;
 };
 
 export type EntityProviderActionCancelledData = {
   entityId: string;
   actionNonce: string | bigint;
   cancelledActionHash: string;
-  cancelledActionKind: 0 | 1;
+  cancelledActionKind: 0 | 1 | 2;
   cancelHash: string;
 };

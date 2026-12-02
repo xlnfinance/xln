@@ -2,18 +2,18 @@
 
 **[← Index](readme.md)** | **[Release Blockers (`todo.md`)](../todo.md)** | **[Live Status](https://xln.finance/status)** | **[Mainnet Bar](mainnet.md)** | **[Bug Bounty](security-bounty.md)**
 
-## Live Progress Scorecard (2026-12-02)
+## Live Progress Scorecard (2026-12-03)
 
 | Layer | Focus | Completed | Progress |
 |---|---|---:|---|
-| **Layer 1 · Cryptographic Trust & Safety** | RJEA determinism, FinTS, 43/43 release gate, TVM 7/7, `EntityProvider` P0 hardening, Foundry fuzzing, Sepolia real-clock drill | **6 / 10** | `██████░░░░ 60%` |
+| **Layer 1 · Cryptographic Trust & Safety** | RJEA determinism, FinTS, 43/43 release gate, TVM 7/7, `EntityProvider` P0 hardening, Foundry fuzzing, Sepolia real-clock drill | **7 / 10** | `███████░░░ 70%` |
 | **Layer 2 · MML & Revenue Engine** | `USDT-TRC20 ↔ USDC/WETH-ERC20` clearing, `@xln/sdk`, HTTP 402 AI-agent payments, Hub-in-a-Box, MM bot SDK | **7 / 8** | `█████████░ 88%` |
 | **Layer 3 · Civilization Scale** | Desktop App (macOS/Win/Linux), Mobile (Android/iOS), B/C/D Corporate Stack (Delaware/Ireland superiority), Delta Transformers | **3 / 8** | `████░░░░░░ 38%` |
-| **Total Roadmap** | **All 3 Layers** | **16 / 26** | `██████░░░░ 62%` |
+| **Total Roadmap** | **All 3 Layers** | **17 / 26** | `███████░░░ 65%` |
 
 ---
 
-### Layer 1 · Cryptographic Trust & Safety (`6/10 · 60%`)
+### Layer 1 · Cryptographic Trust & Safety (`7/10 · 70%`)
 
 - [x] **Deterministic RJEA Engine (TS canonical)** — W1 vs W4 `check:determinism` 20/20 PASS, `tokenRegistry` WAL determinism, `localeCompare` eliminated (`69c518d15`)
 - [x] **43/43 Release Gate (`gate:release`)** — clean single-SHA pass across React `/ui/` and Svelte `/app` (`eac56ef79`)
@@ -22,7 +22,7 @@
 - [x] **Production Server Upgrade & Telemetry** — `xln.finance` upgraded to 4 dedicated vCPU / 8 GB RAM / 150 GB NVMe + live `/status` (`2267a34cb`)
 - [x] **Repo Hygiene & Anti-Bloat Gate** — 23 dead files (-8,796 LOC) removed, `check:repo-bloat` >2 MiB gate active (`4c7a0323d`)
 - [ ] **Full 160/160 Isolated E2E (`test:e2e:full`) + 1h Soak (`gate:mainnet`)** — 31/31 heavy MM shards green; finishing full 160/160 & 60-min soak
-- [ ] **`EntityProvider.sol` P0 Governance Hardening** — checkpointed `CONTROL` voting (anti-flash-loan), supermajority cancel, exclude treasury self-voting
+- [x] **`EntityProvider.sol` P0 Governance Hardening** — EIP-7201 checkpointed `CONTROL` voting (anti-flash-loan via `Depository.reserveBalanceAt`), single-snapshot same-tier cancel, DGCL §160(c)/Irish CA s.109 treasury + own-reserve exclusion, anti-dilution `releaseControlSharesByControl`, permissionless `syncControlReserveToken`, Entity #1 Foundation apex + monotonic `extendFoundationDelay` (`10/10` adversarial Foundry exploits)
 - [ ] **10M-Step Foundry Invariant Fuzzing** — `Depository.sol` + `Account.sol` + `HankoVerifier.sol` + `EntityProvider.sol` conservation proofs
 - [ ] **Public Sepolia 3-Dispute Real-Clock Drill & Attack-the-Hub Bounty** — live on-chain dispute proofs + multi-provider Watchtower
 

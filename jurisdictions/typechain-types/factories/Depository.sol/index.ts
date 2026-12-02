@@ -2,5 +2,4 @@
 /* tslint:disable */
 /* eslint-disable */
 export { Depository__factory } from "./Depository__factory";
-export { IERC20__factory } from "./IERC20__factory";
 export { ReentrancyGuardLite__factory } from "./ReentrancyGuardLite__factory";
