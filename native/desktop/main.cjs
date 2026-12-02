@@ -1,7 +1,10 @@
-const { app, BrowserWindow, Menu, Notification, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, Menu, Notification, ipcMain, safeStorage, shell } = require('electron');
 const fs = require('node:fs');
 const http = require('node:http');
+const https = require('node:https');
+const net = require('node:net');
 const path = require('node:path');
+const tls = require('node:tls');
 const {
 	isAllowedExternalUrl,
 	sanitizeNotificationPayload,
@@ -10,10 +13,15 @@ const {
 
 const ROOT = path.resolve(__dirname, '../..');
 const WEB_DIR = path.resolve(process.env.XLN_DESKTOP_WEB_DIR || path.join(ROOT, 'frontend/build'));
+const UI_DIR = path.resolve(process.env.XLN_DESKTOP_UI_DIR || path.join(ROOT, 'ui/dist'));
 const APP_NAME = 'xln finance';
+const DEFAULT_UPSTREAM = (process.env.XLN_DESKTOP_STACK_ORIGIN || 'https://xln.finance').replace(/\/+$/, '');
+const MAX_KEYCHAIN_BYTES = 16 * 1024;
 
+let activeUpstream = DEFAULT_UPSTREAM;
 let mainWindow = null;
 let staticServer = null;
+let serverBaseUrl = '';
 let isQuitting = false;
 let pendingDeepLink = null;
 let smokeTimer = null;
@@ -53,47 +61,146 @@ const mimeTypes = new Map([
 	['.mjs', 'text/javascript; charset=utf-8'],
 	['.css', 'text/css; charset=utf-8'],
 	['.json', 'application/json; charset=utf-8'],
+	['.webmanifest', 'application/manifest+json; charset=utf-8'],
 	['.png', 'image/png'],
 	['.jpg', 'image/jpeg'],
 	['.jpeg', 'image/jpeg'],
 	['.svg', 'image/svg+xml; charset=utf-8'],
 	['.ico', 'image/x-icon'],
 	['.wasm', 'application/wasm'],
+	['.woff2', 'font/woff2'],
 	['.mp3', 'audio/mpeg'],
 	['.txt', 'text/plain; charset=utf-8'],
 	['.md', 'text/markdown; charset=utf-8'],
 ]);
 
-function resolveAsset(requestUrl) {
-	let pathname = '/';
-	try {
-		pathname = new URL(requestUrl, 'http://127.0.0.1').pathname;
-		pathname = decodeURIComponent(pathname);
-	} catch {
-		pathname = '/';
-	}
+function hasFlagshipUi() {
+	return fs.existsSync(path.join(UI_DIR, 'index.html'));
+}
 
-	if (pathname === '/') pathname = '/app';
-	let filePath = path.resolve(WEB_DIR, `.${pathname}`);
-	if (!filePath.startsWith(`${WEB_DIR}${path.sep}`) && filePath !== WEB_DIR) return null;
+function isProxyPath(pathname) {
+	return (
+		pathname === '/api' ||
+		pathname.startsWith('/api/') ||
+		pathname === '/rpc' ||
+		pathname.startsWith('/rpc/') ||
+		pathname === '/rpc2' ||
+		pathname.startsWith('/rpc2/') ||
+		pathname === '/relay' ||
+		pathname.startsWith('/relay/')
+	);
+}
 
+function resolveInDir(baseDir, subPath, spaIndexFile) {
+	let filePath = path.resolve(baseDir, `.${subPath}`);
+	if (!filePath.startsWith(`${baseDir}${path.sep}`) && filePath !== baseDir) return null;
 	if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
 		filePath = path.join(filePath, 'index.html');
 	}
-	if (!fs.existsSync(filePath)) {
-		filePath = path.join(WEB_DIR, 'index.html');
+	if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) return filePath;
+	const htmlPath = `${filePath}.html`;
+	if (fs.existsSync(htmlPath) && fs.statSync(htmlPath).isFile()) return htmlPath;
+	return spaIndexFile && fs.existsSync(spaIndexFile) ? spaIndexFile : null;
+}
+
+function resolveAsset(requestUrl) {
+	let pathname = '/';
+	try {
+		pathname = decodeURIComponent(new URL(requestUrl, 'http://127.0.0.1').pathname);
+	} catch {
+		pathname = '/';
 	}
-	return filePath;
+	if (pathname === '/ui' || pathname.startsWith('/ui/')) {
+		if (hasFlagshipUi()) {
+			const sub = pathname === '/ui' ? '/' : pathname.slice(3);
+			return resolveInDir(UI_DIR, sub, path.join(UI_DIR, 'index.html'));
+		}
+	}
+	if (pathname === '/') pathname = hasFlagshipUi() ? '/ui/' : '/app';
+	if (pathname === '/ui/' && hasFlagshipUi()) {
+		return path.join(UI_DIR, 'index.html');
+	}
+	return resolveInDir(WEB_DIR, pathname, path.join(WEB_DIR, 'index.html'));
+}
+
+function proxyHttpRequest(req, res) {
+	const upstream = new URL(req.url || '/', activeUpstream);
+	const transport = upstream.protocol === 'https:' ? https : http;
+	const headers = { ...req.headers, host: upstream.host, origin: upstream.origin };
+	delete headers['accept-encoding'];
+	const proxyReq = transport.request(
+		{
+			hostname: upstream.hostname,
+			port: upstream.port || (upstream.protocol === 'https:' ? 443 : 80),
+			path: `${upstream.pathname}${upstream.search}`,
+			method: req.method,
+			headers,
+			timeout: 30_000,
+		},
+		(proxyRes) => {
+			res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
+			proxyRes.pipe(res);
+		},
+	);
+	proxyReq.on('error', (err) => {
+		if (!res.headersSent) {
+			res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+			res.end(JSON.stringify({ ok: false, error: 'DESKTOP_UPSTREAM_UNREACHABLE', upstream: activeUpstream, detail: err.message }));
+		}
+	});
+	req.pipe(proxyReq);
+}
+
+function proxyWebSocketUpgrade(req, clientSocket, head) {
+	const upstream = new URL(req.url || '/', activeUpstream);
+	const isTls = upstream.protocol === 'https:';
+	const port = Number(upstream.port || (isTls ? 443 : 80));
+	const connectOptions = isTls
+		? { host: upstream.hostname, port, servername: upstream.hostname }
+		: { host: upstream.hostname, port };
+	const upstreamSocket = isTls ? tls.connect(connectOptions) : net.connect(connectOptions);
+
+	upstreamSocket.on('connect', () => {
+		const rawHeaders = [];
+		for (let i = 0; i < req.rawHeaders.length; i += 2) {
+			const name = req.rawHeaders[i];
+			const value = req.rawHeaders[i + 1];
+			const lower = name.toLowerCase();
+			if (lower === 'host') rawHeaders.push(`Host: ${upstream.host}`);
+			else if (lower === 'origin') rawHeaders.push(`Origin: ${upstream.origin}`);
+			else rawHeaders.push(`${name}: ${value}`);
+		}
+		upstreamSocket.write(`${req.method} ${upstream.pathname}${upstream.search} HTTP/1.1\r\n${rawHeaders.join('\r\n')}\r\n\r\n`);
+		if (head && head.length > 0) upstreamSocket.write(head);
+		upstreamSocket.pipe(clientSocket);
+		clientSocket.pipe(upstreamSocket);
+	});
+	const closeBoth = () => {
+		try { clientSocket.destroy(); } catch {}
+		try { upstreamSocket.destroy(); } catch {}
+	};
+	upstreamSocket.on('error', closeBoth);
+	clientSocket.on('error', closeBoth);
 }
 
 function startStaticServer() {
 	return new Promise((resolve, reject) => {
-		if (!fs.existsSync(path.join(WEB_DIR, 'index.html'))) {
-			reject(new Error(`Missing ${path.join(WEB_DIR, 'index.html')}. Run native build first.`));
+		if (!fs.existsSync(path.join(WEB_DIR, 'index.html')) && !hasFlagshipUi()) {
+			reject(new Error(`Missing web build in ${WEB_DIR} and ${UI_DIR}. Build frontend or ui first.`));
 			return;
 		}
 
 		staticServer = http.createServer((req, res) => {
+			let pathname = '/';
+			try {
+				pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname;
+			} catch {
+				pathname = '/';
+			}
+			if (isProxyPath(pathname)) {
+				proxyHttpRequest(req, res);
+				return;
+			}
 			const filePath = resolveAsset(req.url || '/');
 			if (!filePath) {
 				res.writeHead(403);
@@ -114,6 +221,10 @@ function startStaticServer() {
 			});
 		});
 
+		staticServer.on('upgrade', (req, socket, head) => {
+			proxyWebSocketUpgrade(req, socket, head);
+		});
+
 		staticServer.once('error', reject);
 		staticServer.listen(0, '127.0.0.1', () => {
 			const address = staticServer.address();
@@ -121,7 +232,8 @@ function startStaticServer() {
 				reject(new Error('Could not bind XLN desktop server'));
 				return;
 			}
-			resolve(`http://127.0.0.1:${address.port}`);
+			serverBaseUrl = `http://127.0.0.1:${address.port}`;
+			resolve(serverBaseUrl);
 		});
 	});
 }
@@ -131,6 +243,18 @@ function showMainWindow() {
 	if (mainWindow.isMinimized()) mainWindow.restore();
 	mainWindow.show();
 	mainWindow.focus();
+}
+
+function navigateTo(routePath) {
+	if (!mainWindow || !serverBaseUrl) return;
+	mainWindow.loadURL(`${serverBaseUrl}${routePath}`);
+	showMainWindow();
+}
+
+function setUpstreamOrigin(nextOrigin) {
+	activeUpstream = nextOrigin.replace(/\/+$/, '');
+	createMenu();
+	if (mainWindow) mainWindow.webContents.reload();
 }
 
 function sendDeepLink(url) {
@@ -157,9 +281,46 @@ function createMenu() {
 		{
 			label: APP_NAME,
 			submenu: [
-				{ label: 'Show xln', click: showMainWindow },
+				{ label: 'Show xln finance', click: showMainWindow },
+				{ type: 'separator' },
+				{ role: 'hide' },
+				{ role: 'hideOthers' },
+				{ role: 'unhide' },
 				{ type: 'separator' },
 				{ role: 'quit' },
+			],
+		},
+		{
+			label: 'Wallet',
+			submenu: [
+				{
+					label: 'Flagship Wallet (React /ui/)',
+					accelerator: 'CmdOrCtrl+1',
+					click: () => navigateTo('/ui/'),
+				},
+				{
+					label: 'Network Observer (Svelte /app)',
+					accelerator: 'CmdOrCtrl+2',
+					click: () => navigateTo('/app'),
+				},
+				{
+					label: 'Live Network Status (/status)',
+					accelerator: 'CmdOrCtrl+3',
+					click: () => navigateTo('/status'),
+				},
+				{ type: 'separator' },
+				{
+					label: 'Network: xln.finance (Public Testnet)',
+					type: 'radio',
+					checked: activeUpstream === 'https://xln.finance',
+					click: () => setUpstreamOrigin('https://xln.finance'),
+				},
+				{
+					label: 'Network: Local Stack (127.0.0.1:8080)',
+					type: 'radio',
+					checked: activeUpstream === 'http://127.0.0.1:8080',
+					click: () => setUpstreamOrigin('http://127.0.0.1:8080'),
+				},
 			],
 		},
 		{
@@ -178,11 +339,14 @@ function createMenu() {
 			label: 'View',
 			submenu: [
 				{ role: 'reload' },
+				{ role: 'forceReload' },
 				{ role: 'toggleDevTools' },
 				{ type: 'separator' },
 				{ role: 'resetZoom' },
 				{ role: 'zoomIn' },
 				{ role: 'zoomOut' },
+				{ type: 'separator' },
+				{ role: 'togglefullscreen' },
 			],
 		},
 	]));
@@ -190,12 +354,14 @@ function createMenu() {
 
 function createWindow(baseUrl) {
 	mainWindow = new BrowserWindow({
-		width: 1280,
+		width: 1380,
 		height: 900,
-		minWidth: 900,
-		minHeight: 650,
+		minWidth: 960,
+		minHeight: 660,
 		title: APP_NAME,
-		backgroundColor: '#09090b',
+		backgroundColor: '#0a0c10',
+		titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+		...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 14 } } : {}),
 		show: false,
 		webPreferences: {
 			preload: path.join(__dirname, 'preload.cjs'),
@@ -246,7 +412,8 @@ function createWindow(baseUrl) {
 		mainWindow.hide();
 	});
 
-	mainWindow.loadURL(`${baseUrl}/app`);
+	const entryPath = hasFlagshipUi() ? '/ui/' : '/app';
+	mainWindow.loadURL(`${baseUrl}${entryPath}`);
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -255,6 +422,7 @@ if (!gotLock) {
 } else {
 	app.on('second-instance', (_event, argv) => {
 		sendDeepLink(argv.find(arg => arg.startsWith('xln://')) || null);
+		showMainWindow();
 	});
 
 	app.on('open-url', (event, url) => {
@@ -302,8 +470,37 @@ ipcMain.handle('xln-desktop-notify-payment-wake', (_event, payload = {}) => {
 	return { ok: true };
 });
 
-ipcMain.handle('xln-desktop-version', () => ({
-	electron: process.versions.electron,
-	chrome: process.versions.chrome,
-	node: process.versions.node,
+ipcMain.handle('xln-desktop-version', () => app.getVersion());
+
+ipcMain.handle('xln-desktop-stack-info', () => ({
+	platform: process.platform,
+	arch: process.arch,
+	upstream: activeUpstream,
+	flagshipUi: hasFlagshipUi(),
+	keychainAvailable: safeStorage.isEncryptionAvailable(),
 }));
+
+ipcMain.handle('xln-desktop-keychain-status', () => ({
+	available: safeStorage.isEncryptionAvailable(),
+	platform: process.platform,
+}));
+
+ipcMain.handle('xln-desktop-keychain-encrypt', (_event, plaintext) => {
+	if (!safeStorage.isEncryptionAvailable()) {
+		throw new Error('OS_KEYCHAIN_UNAVAILABLE');
+	}
+	if (typeof plaintext !== 'string' || Buffer.byteLength(plaintext, 'utf8') > MAX_KEYCHAIN_BYTES) {
+		throw new Error('OS_KEYCHAIN_PAYLOAD_INVALID');
+	}
+	return safeStorage.encryptString(plaintext).toString('base64');
+});
+
+ipcMain.handle('xln-desktop-keychain-decrypt', (_event, ciphertextBase64) => {
+	if (!safeStorage.isEncryptionAvailable()) {
+		throw new Error('OS_KEYCHAIN_UNAVAILABLE');
+	}
+	if (typeof ciphertextBase64 !== 'string' || ciphertextBase64.length > MAX_KEYCHAIN_BYTES * 2) {
+		throw new Error('OS_KEYCHAIN_CIPHERTEXT_INVALID');
+	}
+	return safeStorage.decryptString(Buffer.from(ciphertextBase64, 'base64'));
+});

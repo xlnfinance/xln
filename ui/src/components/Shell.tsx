@@ -6,6 +6,7 @@ import { Icon, type IconName } from './Icons';
 import { Toasts } from './Toasts';
 import { Palette } from './Palette';
 import { JurisdictionBanner } from './JurisdictionBanner';
+import { WebSecurityBanner } from './WebSecurityBanner';
 import { getJurisdictionBadgeInfo } from '@xln/frontend/lib/utils/identity/jurisdictionBadge';
 import { Tour } from './Tour';
 import { Guide } from './guide/Guide';
@@ -117,6 +118,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </nav>
 
       <main className="main" id="wallet-content" tabIndex={-1}>
+        <WebSecurityBanner />
         <JurisdictionBanner wallet={wallet} />
         {/* Asset refresh must not remount the guide and replay its chapter navigation. */}
         <Tour />

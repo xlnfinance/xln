@@ -561,6 +561,13 @@ function packageDesktopApp(): NativeArtifact[] {
 		recursive: true,
 		filter: source => !source.includes(`${path.sep}.DS_Store`),
 	});
+	const uiDistDir = path.join(ROOT, 'ui/dist');
+	if (existsSync(path.join(uiDistDir, 'index.html'))) {
+		cpSync(uiDistDir, path.join(resourcesApp, 'ui/dist'), {
+			recursive: true,
+			filter: source => !source.includes(`${path.sep}.DS_Store`),
+		});
+	}
 	updateDesktopInfoPlist(appPath);
 	pruneGeneratedNoise(appPath);
 	const identity = String(process.env.XLN_MACOS_CODESIGN_IDENTITY);

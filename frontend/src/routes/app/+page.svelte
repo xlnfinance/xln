@@ -13,6 +13,28 @@
     browser && (page.url.searchParams.get('embed') === '1' || page.url.searchParams.has('e'))
   );
 
+  const WEB_BANNER_DISMISS_KEY = 'xln-web-security-banner-dismissed';
+  let webBannerDismissed = $state(
+    !browser ||
+      'xlnDesktop' in window ||
+      (() => {
+        try {
+          return localStorage.getItem(WEB_BANNER_DISMISS_KEY) === '1';
+        } catch {
+          return false;
+        }
+      })()
+  );
+
+  function dismissWebBanner(): void {
+    webBannerDismissed = true;
+    try {
+      localStorage.setItem(WEB_BANNER_DISMISS_KEY, '1');
+    } catch {
+      // Ignore private-mode storage restrictions.
+    }
+  }
+
   function openFlagshipReact(event: MouseEvent): void {
     event.preventDefault();
     savePreferredWalletShell('react');
@@ -21,6 +43,15 @@
 </script>
 
 {#if !embedMode}
+  {#if !webBannerDismissed}
+    <aside class="svelte-web-sec-banner" aria-label="Web wallet security notice" data-testid="web-security-banner">
+      <span>
+        <strong>Web preview:</strong> browser crypto is less secure than a native app. For real funds, use
+        <a href="/status#desktop">xln Desktop (macOS / Windows / Linux)</a>.
+      </span>
+      <button type="button" class="svelte-web-sec-close" onclick={dismissWebBanner} aria-label="Dismiss web security notice">✕</button>
+    </aside>
+  {/if}
   <nav class="svelte-shell-bar" aria-label="Wallet shell switcher" data-testid="svelte-shell-bar" data-bridge-version={WALLET_RUNTIME_BRIDGE.version}>
     <a class="svelte-shell-home" href="/">xln</a>
     <span class="svelte-shell-meta">Shared Runtime · Classic Shell (Svelte)</span>
@@ -40,6 +71,31 @@
 />
 
 <style>
+  .svelte-web-sec-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 14px;
+    background: rgba(251, 191, 36, 0.1);
+    border-bottom: 1px solid rgba(251, 191, 36, 0.25);
+    color: #fde68a;
+    font-size: 12px;
+  }
+  .svelte-web-sec-banner a {
+    color: #6ee7b7;
+    font-weight: 600;
+    text-decoration: underline;
+  }
+  .svelte-web-sec-close {
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 6px;
+    color: #f8fafc;
+    cursor: pointer;
+    padding: 1px 7px;
+    font-size: 11px;
+  }
   .svelte-shell-bar {
     display: flex;
     align-items: center;

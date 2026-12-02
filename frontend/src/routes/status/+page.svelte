@@ -1,0 +1,231 @@
+<script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
+
+  type HealthResponse = {
+    systemOk?: boolean;
+    timestamp?: number;
+    bootstrapReserves?: {
+      ok?: boolean;
+      entityCount?: number;
+      requiredTokenCount?: number;
+      entities?: Array<{
+        entityId: string;
+        role: string;
+        ready: boolean;
+        tokens: Array<{ symbol: string; current: string; decimals: number; ready: boolean }>;
+      }>;
+    };
+    process?: {
+      cpuCount?: number;
+      uptimeSec?: number;
+      rssBytes?: number;
+      memory?: { freeBytes: number; freePct: number; totalBytes: number };
+      children?: Array<{ name: string; role: string; online: boolean; pid: number | null; restartCount: number }>;
+    };
+    storage?: {
+      ok?: boolean;
+      disk?: { freeBytes: number; totalBytes: number; usedBytes: number };
+    };
+    source?: {
+      gitHead?: string;
+      gitBranch?: string;
+      dirty?: boolean;
+      height?: number;
+    };
+    relay?: { clientCount?: number };
+    marketMaker?: { ok?: boolean; phase?: string };
+  };
+
+  type TowerHealth = { ok?: boolean; status?: string; monitoredAccounts?: number; sweeps?: number };
+
+  let health = $state<HealthResponse | null>(null);
+  let tower = $state<TowerHealth | null>(null);
+  let lastUpdated = $state<string>('—');
+  let loadError = $state<string>('');
+  let timer: ReturnType<typeof setInterval> | null = null;
+
+  const fmtGiB = (bytes?: number): string =>
+    typeof bytes === 'number' && Number.isFinite(bytes) ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : '—';
+
+  const fmtUptime = (sec?: number): string => {
+    if (typeof sec !== 'number' || !Number.isFinite(sec)) return '—';
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    return h > 0 ? `${h}h ${m}m` : `${m}m ${Math.floor(sec % 60)}s`;
+  };
+
+  async function refresh(): Promise<void> {
+    try {
+      const [hRes, tRes] = await Promise.all([
+        fetch('/api/health', { cache: 'no-store' }),
+        fetch('/api/tower/healthz', { cache: 'no-store' }).catch(() => null),
+      ]);
+      if (!hRes.ok) throw new Error(`HTTP ${hRes.status}`);
+      health = (await hRes.json()) as HealthResponse;
+      tower = tRes && tRes.ok ? ((await tRes.json()) as TowerHealth) : null;
+      loadError = '';
+      lastUpdated = new Date().toLocaleTimeString();
+    } catch (err) {
+      loadError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  onMount(() => {
+    void refresh();
+    timer = setInterval(() => void refresh(), 5000);
+  });
+
+  onDestroy(() => {
+    if (timer) clearInterval(timer);
+  });
+</script>
+
+<svelte:head>
+  <title>xln finance · Live Network Status</title>
+</svelte:head>
+
+<div class="status-shell">
+  <header class="status-top">
+    <div class="brand">
+      <a href="/" class="logo">xln</a>
+      <span class="pill" class:ok={health?.systemOk} class:err={!health?.systemOk && Boolean(health)}>
+        {health?.systemOk ? 'Operational' : health ? 'Degraded' : 'Connecting…'}
+      </span>
+    </div>
+    <nav class="nav-links">
+      <a href="/ui/" class="btn primary">Open Flagship Wallet</a>
+      <a href="/app" class="btn">Observer (/app)</a>
+      <a href="#desktop" class="btn">Desktop App</a>
+    </nav>
+  </header>
+
+  <main class="status-main">
+    <section class="hero">
+      <h1>Live Network Telemetry &amp; Proof Surface</h1>
+      <p class="sub">
+        Real-time operational heartbeat for XLN instant credit-collateral clearing across EVM &amp; TRON.
+        Refreshes every 5s · Last check: <strong>{lastUpdated}</strong>
+      </p>
+      {#if loadError}
+        <p class="alert">Telemetry fetch issue: {loadError}</p>
+      {/if}
+    </section>
+
+    <section class="grid">
+      <article class="card">
+        <span class="k">Committed Runtime Frame</span>
+        <strong class="v">#{health?.source?.height ?? '—'}</strong>
+        <span class="meta">
+          SHA <code>{health?.source?.gitHead?.slice(0, 9) ?? '—'}</code> ·
+          {health?.source?.dirty === false ? 'clean tree' : 'local build'}
+        </span>
+      </article>
+
+      <article class="card">
+        <span class="k">Host Capacity &amp; Uptime</span>
+        <strong class="v">{health?.process?.cpuCount ?? '—'} vCPU · {fmtUptime(health?.process?.uptimeSec)}</strong>
+        <span class="meta">
+          RAM free {fmtGiB(health?.process?.memory?.freeBytes)} / {fmtGiB(health?.process?.memory?.totalBytes)} ·
+          Disk free {fmtGiB(health?.storage?.disk?.freeBytes)}
+        </span>
+      </article>
+
+      <article class="card">
+        <span class="k">Watchtower Defense</span>
+        <strong class="v">{tower?.ok ? 'Online · Active' : 'Checking…'}</strong>
+        <span class="meta">
+          Offline dispute counter-defense · MML counts unaffiliated commercial edges only
+        </span>
+      </article>
+
+      <article class="card">
+        <span class="k">Hub Mesh &amp; Orderbooks</span>
+        <strong class="v">
+          {health?.bootstrapReserves?.entityCount ?? '—'} Hub Entities · {health?.relay?.clientCount ?? '—'} Relay Peers
+        </strong>
+        <span class="meta">
+          Bootstrap reserves: {health?.bootstrapReserves?.ok ? '100% funded' : 'syncing'} ·
+          Tokens: {health?.bootstrapReserves?.requiredTokenCount ?? '—'}
+        </span>
+      </article>
+    </section>
+
+    {#if health?.process?.children?.length}
+      <section class="panel">
+        <h2>Live Mesh Nodes</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Node</th><th>Role</th><th>Status</th><th>Restarts</th></tr>
+            </thead>
+            <tbody>
+              {#each health.process.children as node}
+                <tr>
+                  <td><strong>{node.name}</strong></td>
+                  <td>{node.role}</td>
+                  <td><span class="dot" class:on={node.online}></span>{node.online ? 'Online' : 'Offline'}</td>
+                  <td>{node.restartCount}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    {/if}
+
+    <section class="panel desktop-panel" id="desktop">
+      <h2>xln Finance Desktop App (macOS · Windows · Linux)</h2>
+      <p>
+        Web wallets are convenient for testing and small balances, but browser extensions and remote origins
+        enlarge your attack surface. For serious funds and treasury management, run the native sandboxed
+        <strong>xln Finance Desktop</strong> Electron app with isolated local runtime storage, OS Keychain
+        (`safeStorage`), `xln://` deep links, and instant switching between `xln.finance` and local nodes.
+      </p>
+      <div class="code-box">
+        <code>bun run native:desktop</code>
+      </div>
+      <p class="sub">
+        Shortcuts inside Desktop: <code>Cmd/Ctrl+1</code> Flagship Wallet · <code>Cmd/Ctrl+2</code> Network Observer · <code>Cmd/Ctrl+3</code> Live Status.
+      </p>
+    </section>
+  </main>
+</div>
+
+<style>
+  :global(body) {
+    margin: 0;
+    background: #0a0c10;
+    color: #eef2f6;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  }
+  .status-shell { min-height: 100vh; padding: 24px clamp(16px, 4vw, 48px) 64px; max-width: 1120px; margin: 0 auto; }
+  .status-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 20px; border-bottom: 1px solid #1d232d; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo { font-size: 22px; font-weight: 700; letter-spacing: -0.04em; color: #f8fafc; text-decoration: none; }
+  .pill { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: #1e242f; color: #94a3b8; }
+  .pill.ok { background: rgba(110, 231, 183, 0.14); color: #6ee7b7; border: 1px solid rgba(110, 231, 183, 0.35); }
+  .pill.err { background: rgba(248, 113, 113, 0.14); color: #fca5a5; }
+  .nav-links { display: flex; flex-wrap: wrap; gap: 8px; }
+  .btn { padding: 8px 14px; border-radius: 10px; border: 1px solid #262f3d; background: #12161f; color: #e2e8f0; text-decoration: none; font-size: 13px; font-weight: 600; }
+  .btn.primary { background: #6ee7b7; color: #062118; border-color: #6ee7b7; }
+  .hero { margin: 28px 0 24px; }
+  .hero h1 { margin: 0 0 8px; font-size: clamp(24px, 3vw, 34px); letter-spacing: -0.03em; }
+  .sub { margin: 0; color: #94a3b8; font-size: 14px; line-height: 1.5; }
+  .alert { margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: rgba(248, 113, 113, 0.12); color: #fca5a5; font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 24px; }
+  .card, .panel { background: #11151d; border: 1px solid #1f2733; border-radius: 14px; padding: 18px; }
+  .card { display: flex; flex-direction: column; gap: 6px; }
+  .k { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: #8c99ad; }
+  .v { font-size: 20px; font-weight: 700; color: #f8fafc; letter-spacing: -0.02em; }
+  .meta { font-size: 12px; color: #94a3b8; }
+  .panel { margin-bottom: 20px; }
+  .panel h2 { margin: 0 0 12px; font-size: 17px; color: #f1f5f9; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #1c222d; }
+  th { color: #8c99ad; font-weight: 600; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #f87171; margin-right: 8px; }
+  .dot.on { background: #6ee7b7; }
+  .code-box { margin: 12px 0; padding: 12px 14px; border-radius: 10px; background: #090b0f; border: 1px solid #222b38; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; color: #6ee7b7; }
+  code { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.92em; color: #a7f3d0; }
+</style>
