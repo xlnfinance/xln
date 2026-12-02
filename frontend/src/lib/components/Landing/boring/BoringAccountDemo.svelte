@@ -68,6 +68,7 @@
 			max={TOTAL_CAPACITY}
 			step="5"
 			bind:value={transferred}
+			style="--xln-slider-progress: {markerPct}%"
 			oninput={() => { courtMode = false; frameNum += 1; }}
 			aria-label="Simulated bilateral payment amount in USD"
 		/>
@@ -199,6 +200,11 @@
 	}
 
 	.demo-slider-wrap input[type='range'] {
+		--xln-slider-accent: #ff5f23;
+		--xln-slider-track: #d6cfc7;
+		--xln-slider-fill: #ff5f23;
+		--xln-slider-track-height: 4px;
+		--xln-slider-thumb-size: 15px;
 		width: 100%;
 		accent-color: #ff5f23;
 		cursor: pointer;

@@ -9,9 +9,9 @@
 	--bl-ink-muted: #524d4a;
 	--bl-orange: #ff5f23;
 	--bl-orange-dark: #e54e15;
-	--bl-serif: 'Instrument Serif', Georgia, 'Times New Roman', serif;
-	--bl-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
-	--bl-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+	--bl-serif: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, 'Times New Roman', serif;
+	--bl-sans: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Inter, system-ui, sans-serif;
+	--bl-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
 	background: var(--bl-cream);
 	color: var(--bl-ink);
@@ -733,8 +733,11 @@
 	.bl-footer-cols {
 		grid-template-columns: 1fr;
 	}
+	.bl-hero-stage {
+		padding-bottom: 84px;
+	}
 	.bl-hero-giant-mark {
-		font-size: 96px;
-		bottom: -14px;
+		font-size: 88px;
+		bottom: 0;
 	}
 }

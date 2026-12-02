@@ -44,11 +44,11 @@
 				stroke="#181616"
 				stroke-width="2"
 			/>
-			<text x="195" y="348" font-family="JetBrains Mono, monospace" font-size="13" font-weight="700" fill="#181616">
+			<text x="270" y="344" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#181616">
 				03 · JURISDICTION
 			</text>
-			<text x="180" y="368" font-family="Inter, sans-serif" font-size="12" fill="#181616">
-				EVM &amp; TRON Depository · Court
+			<text x="270" y="363" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Helvetica Neue, sans-serif" font-size="11.5" fill="#181616">
+				EVM &amp; TRON · Dispute Court
 			</text>
 			<!-- Leader line -->
 			<line x1="470" y1="348" x2="505" y2="348" stroke="#181616" stroke-width="1.2" />
@@ -91,11 +91,11 @@
 				stroke="#181616"
 				stroke-width="2"
 			/>
-			<text x="205" y="222" font-family="JetBrains Mono, monospace" font-size="13" font-weight="700" fill="#181616">
+			<text x="270" y="219" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#181616">
 				02 · ENTITY
 			</text>
-			<text x="168" y="242" font-family="Inter, sans-serif" font-size="12" fill="#181616">
-				Hanko Multisig · CONTROL/DIV Shares
+			<text x="270" y="238" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Helvetica Neue, sans-serif" font-size="11.5" fill="#181616">
+				Hanko Multisig · Class A &amp; B
 			</text>
 			<!-- Leader line -->
 			<line x1="470" y1="222" x2="505" y2="222" stroke="#181616" stroke-width="1.2" />
@@ -137,11 +137,11 @@
 				stroke="#181616"
 				stroke-width="2"
 			/>
-			<text x="200" y="99" font-family="JetBrains Mono, monospace" font-size="13" font-weight="700" fill="#181616">
+			<text x="270" y="96" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#181616">
 				01 · ACCOUNT
 			</text>
-			<text x="172" y="119" font-family="Inter, sans-serif" font-size="12" fill="#181616">
-				Bilateral Signed Balance · Pay/Swap
+			<text x="270" y="115" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Helvetica Neue, sans-serif" font-size="11.5" fill="#181616">
+				Signed Balance · Pay &amp; Swap
 			</text>
 			<!-- Leader line -->
 			<line x1="470" y1="98" x2="505" y2="98" stroke="#181616" stroke-width="1.2" />
