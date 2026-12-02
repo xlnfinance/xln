@@ -196,8 +196,8 @@ const main = async (): Promise<void> => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ lookupKey: encrypted.lookupKey }),
-    }), 'restore') as { bundle?: { lookupKey?: string } };
-    if (restore.bundle?.lookupKey !== encrypted.lookupKey) {
+    }), 'restore') as { bundles?: Array<{ lookupKey?: string }> };
+    if (restore.bundles?.[0]?.lookupKey !== encrypted.lookupKey) {
       throw new Error('WATCHTOWER_SMOKE_RESTORE_LOOKUP_MISMATCH');
     }
 
