@@ -39,6 +39,7 @@
   import {
     describeRemoteRuntimeImportError,
   } from '#lib/utils/onboarding/remoteRuntimeImport.ts';
+  import { REMOTE_LINK_KEYS } from '#lib/utils/runtime/remoteRuntimeLink.ts';
   import {
     importRemoteRuntimeEntries,
     persistActiveRemoteRuntimeImport,
@@ -450,6 +451,27 @@
   }
 
   onMount(() => {
+    const currentUrl = new URL(window.location.href);
+    const params = currentUrl.searchParams;
+    const isObserverOrEmbed =
+      params.get('observer') === '1' ||
+      params.get('locktest') === '1' ||
+      params.get('embed') === '1' ||
+      params.has('e');
+    const hashRaw = currentUrl.hash.slice(1);
+    const hashParams = new URLSearchParams(hashRaw.toLowerCase().startsWith('pay/') ? '' : hashRaw);
+    const hasRemoteOrImportLink = [...REMOTE_LINK_KEYS, 'runtime-import-src', 'runtime-import'].some(
+      key => params.has(key) || hashParams.has(key),
+    );
+    if (!isObserverOrEmbed && hasRemoteOrImportLink) {
+      // Remote runtime links and runtime-import manifests target the canonical React /ui/ workspace
+      // unless explicitly opened in Svelte observer/embed mode; plain /app remains on Svelte.
+      const walletUrl = new URL(window.location.href);
+      walletUrl.pathname = '/ui/';
+      window.location.replace(walletUrl.href);
+      return;
+    }
+
     let disposed = false;
 
     const handlePageHide = (event: PageTransitionEvent) => {
