@@ -12,18 +12,93 @@ import {
 	activateTakeover,
 	isNumbered,
 	proposeTakeover,
+	readCorporatePassport,
 	readTakeoverStatus,
 	releaseShares,
 	releaseState,
 	shareTokens,
 	takeoverTargets,
+	type CorporatePassport,
 	type EntityShareTokenProjection,
 	type TakeoverStatus,
 } from '../runtime/financial/ownership';
-import { takeoverActivationReady } from '../runtime/financial/ownership-activation';
+import {
+	formatBps,
+	formatDelaySeconds,
+	takeoverActivationReady,
+} from '../runtime/financial/ownership-activation';
 
 const SHARE_DECIMALS = asTokenDecimals(0);
+const ZERO_HASH_RE = /^0x0+$/;
 const formatUnix = (seconds: bigint): string => seconds > 0n ? new Date(Number(seconds) * 1000).toLocaleString() : '—';
+
+function graceSlotLabel(hash: string, validUntil: bigint, nowUnix: bigint): string {
+	if (ZERO_HASH_RE.test(hash)) return 'empty';
+	const state = validUntil > nowUnix ? `active until ${formatUnix(validUntil)}` : 'expired';
+	return `${shortId(hash, 8, 4)} · ${state}`;
+}
+
+function CorporatePassportCard({ passport }: { passport: CorporatePassport }) {
+	const ctrl = passport.controlCapTable;
+	const div = passport.dividendCapTable;
+	return (
+		<div className="card" data-testid="corporate-passport" style={{ marginTop: 14 }}>
+			<div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+				<h3 className="caps" style={{ margin: 0 }}>Corporate Passport · #{passport.entityNumber.toString()}</h3>
+				<span className="chip hub">
+					{passport.isFoundation ? 'Entity #1 · Foundation Apex' : `Epoch ${passport.boardEpoch.toString()}`}
+				</span>
+			</div>
+
+			<div className="kv" style={{ marginTop: 10 }}>
+				<span className="k">CONTROL Cap Table (DGCL §160(c))</span>
+				<span className="v num">{formatBps(ctrl.circulatingBps)} circulating</span>
+			</div>
+			<div
+				aria-label="CONTROL cap table distribution"
+				style={{ display: 'flex', height: 8, borderRadius: 4, overflow: 'hidden', background: 'rgba(255,255,255,0.08)', margin: '6px 0 8px' }}
+			>
+				<div style={{ width: `${ctrl.circulatingBps / 100}%`, background: 'var(--accent, #5eead4)' }} title="External circulating (voting)" />
+				<div style={{ width: `${ctrl.ownReserveBps / 100}%`, background: 'var(--warn, #f59e0b)' }} title="Issuer own Depository reserve (non-voting)" />
+				<div style={{ width: `${ctrl.treasuryBps / 100}%`, background: 'rgba(255,255,255,0.22)' }} title="Entity treasury (non-voting)" />
+			</div>
+			<div className="kv">
+				<span className="k">External circulating (voting)</span>
+				<span className="v num">{formatMoney(ctrl.externalCirculating, SHARE_DECIMALS, 0)} ({formatBps(ctrl.circulatingBps)})</span>
+			</div>
+			<div className="kv">
+				<span className="k">Issuer own reserve (non-voting)</span>
+				<span className="v num">{formatMoney(ctrl.ownReserve, SHARE_DECIMALS, 0)} ({formatBps(ctrl.ownReserveBps)})</span>
+			</div>
+			<div className="kv">
+				<span className="k">Entity treasury (non-voting)</span>
+				<span className="v num">{formatMoney(ctrl.inTreasury, SHARE_DECIMALS, 0)} ({formatBps(ctrl.treasuryBps)})</span>
+			</div>
+			<div className="kv">
+				<span className="k">Anti-dilution gate</span>
+				<span className="v" style={{ fontWeight: 400 }}>
+					{ctrl.antiDilutionLocked ? 'Locked · >50% CONTROL required for new issuance' : 'Open · pre-circulation initial issuance'}
+				</span>
+			</div>
+			<div className="kv">
+				<span className="k">DIVIDEND circulating</span>
+				<span className="v num">{formatMoney(div.externalCirculating, SHARE_DECIMALS, 0)} ({formatBps(div.circulatingBps)})</span>
+			</div>
+			<div className="kv">
+				<span className="k">Charter delays</span>
+				<span className="v num">
+					CTRL {formatDelaySeconds(passport.controlDelay)} · DIV {formatDelaySeconds(passport.dividendDelay)} · FDN {formatDelaySeconds(passport.foundationDelay)}
+				</span>
+			</div>
+			<div className="kv">
+				<span className="k">Historical grace slots</span>
+				<span className="v mono" style={{ fontWeight: 400 }}>
+					1: {graceSlotLabel(passport.previousBoardHash, passport.previousBoardValidUntil, passport.currentUnix)} · 2: {graceSlotLabel(passport.previousBoardHash2, passport.previousBoardValidUntil2, passport.currentUnix)}
+				</span>
+			</div>
+		</div>
+	);
+}
 
 /**
  * Who owns this entity: its CONTROL and DIVIDEND share tokens on the
@@ -43,6 +118,7 @@ export function Ownership() {
 	// A numbered Entity cannot authorize commands until its registration is certified locally.
 	const boardReady = Number(core?.height ?? 0) > 0;
 	const [shares, setShares] = useState<readonly EntityShareTokenProjection[]>([]);
+	const [passport, setPassport] = useState<CorporatePassport | null>(null);
 	const [sharesError, setSharesError] = useState('');
 	const [busy, setBusy] = useState<string | null>(null);
 	const [targetId, setTargetId] = useState('');
@@ -56,10 +132,17 @@ export function Ownership() {
 	const votingWeight = validators.reduce((sum, validator) => sum + (core?.config?.shares[validator] ?? 0n), 0n);
 
 	const refreshShares = useCallback(async () => {
-		if (!numbered || !wallet.entityId || !wallet.signerId) return;
+		if (!numbered || !wallet.entityId || !wallet.signerId) {
+			setPassport(null);
+			return;
+		}
 		try {
-			const tokens = await shareTokens(wallet.entityId, wallet.signerId, core?.reserves ?? new Map());
+			const [tokens, nextPassport] = await Promise.all([
+				shareTokens(wallet.entityId, wallet.signerId, core?.reserves ?? new Map()),
+				readCorporatePassport(wallet.entityId, wallet.signerId),
+			]);
       setShares(tokens);
+      setPassport(nextPassport);
       useTourObservations.setState({ shareTokens: { runtimeId: getAdapter()?.runtimeId ?? '', entityId: wallet.entityId, ids: tokens.flatMap(token => token.internalTokenId === null ? [] : [token.internalTokenId]) } });
 			setSharesError('');
 		} catch (error) {
@@ -180,6 +263,7 @@ export function Ownership() {
 							</p>
 						</div>
 					) : null}
+					{numbered && passport ? <CorporatePassportCard passport={passport} /> : null}
 				</div>
 				<div className="aside">
 					<div className="card" data-testid="takeover">
@@ -221,6 +305,14 @@ export function Ownership() {
 												{formatUnix(status.activateAt)} · chain now {formatUnix(status.currentUnix)}
 											</span>
 										</div>
+										{status.externalCirculating !== undefined ? (
+											<div className="kv">
+												<span className="k">Your voting share</span>
+												<span className="v num">
+													{formatBps(status.votingShareBps ?? 0)} of {formatMoney(status.externalCirculating, SHARE_DECIMALS, 0)} circulating
+												</span>
+											</div>
+										) : null}
 									</>
 								) : null}
 								<div style={{ display: 'grid', gap: 8, marginTop: 10 }}>

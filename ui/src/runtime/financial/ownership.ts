@@ -5,6 +5,7 @@ import { sendRuntimeInput } from '../commands';
  * validates. Same builders as the SvelteKit ownership workspace.
  */
 import type { RuntimeAdapterViewFrame, RuntimeInput } from '@xln/core/api/public/runtime-module';
+import { entityTreasuryAddress } from '@xln/core/entity/factory';
 import {
 	ENTITY_SHARE_SUPPLY,
 	buildControlBoardActivationInputs,
@@ -17,8 +18,13 @@ import {
 import { getEmbeddedEnv } from '../adapter';
 import { getXLN, peekXLN } from '../xln-loader';
 import { hostedJAdapter } from './move';
-import type { TakeoverStatus } from './ownership-activation';
-export type { TakeoverStatus } from './ownership-activation';
+import {
+	computeCapTable,
+	computeCirculatingMajority,
+	type CorporatePassport,
+	type TakeoverStatus,
+} from './ownership-activation';
+export type { CapTableBreakdown, CorporatePassport, TakeoverStatus } from './ownership-activation';
 
 export type { EntityShareTokenProjection };
 
@@ -104,23 +110,87 @@ const takeoverBoard = (mode: ControlTakeoverBoard['mode'], signerId: string): Co
 	shares: { [normalize(signerId)]: 1n },
 });
 
-export async function readTakeoverStatus(entityId: string, signerId: string, targetEntityId: string): Promise<TakeoverStatus & { controlMajority: boolean }> {
-	const { replica } = requireTarget(targetEntityId, signerId);
+/** Read full on-chain Corporate Passport + DGCL §160(c) Cap Table for a numbered entity. */
+export async function readCorporatePassport(entityId: string, signerId: string): Promise<CorporatePassport> {
+	const xln = await getXLN();
+	const canonicalId = xln.toEntityId(entityId);
+	const entityNumber = BigInt(canonicalId);
+	const treasury = entityTreasuryAddress(entityNumber);
 	const jadapter = await hostedJAdapter(entityId, signerId);
-	const entity = await jadapter.entityProvider.entities(replica.state.entityId);
-	const latestBlock = await jadapter.provider.getBlock('latest');
-	if (!latestBlock) throw new Error('CONTROL_TAKEOVER_LATEST_BLOCK_MISSING');
-	const registry = await jadapter.getTokenRegistry();
-	const control = registry.find(token => token.tokenType === 2 &&
-		normalize(token.address) === normalize(jadapter.addresses.entityProvider) && token.externalTokenId === BigInt(targetEntityId));
-	const support = control ? await jadapter.getReserves(entityId, control.tokenId) : 0n;
+	const [entity, boardEpoch, proposalSnapshotTs, tokenIds, latestBlock, registry] = await Promise.all([
+		jadapter.entityProvider.entities(canonicalId),
+		jadapter.entityProvider.boardEpochs(canonicalId),
+		jadapter.entityProvider.proposalSnapshotTs(canonicalId),
+		jadapter.entityProvider.getTokenIds(entityNumber),
+		jadapter.provider.getBlock('latest'),
+		jadapter.getTokenRegistry(),
+	]);
+	if (!latestBlock) throw new Error('CORPORATE_PASSPORT_LATEST_BLOCK_MISSING');
+	const [ctrlTokenId, divTokenId] = tokenIds;
+	const [ctrlInTreasury, divInTreasury] = await Promise.all([
+		jadapter.entityProvider.balanceOf(treasury, ctrlTokenId),
+		jadapter.entityProvider.balanceOf(treasury, divTokenId),
+	]);
+	const providerAddr = normalize(jadapter.addresses.entityProvider);
+	const ctrlToken = registry.find(
+		token => token.tokenType === 2 && normalize(token.address) === providerAddr && token.externalTokenId === BigInt(ctrlTokenId),
+	);
+	const ownCtrlReserve = ctrlToken ? await jadapter.getReserves(canonicalId, ctrlToken.tokenId) : 0n;
 	return {
-		controlMajority: support > ENTITY_SHARE_SUPPLY / 2n,
-		targetEntityId: normalize(replica.state.entityId),
+		entityNumber,
+		isFoundation: entityNumber === 1n,
+		boardEpoch: BigInt(boardEpoch),
 		currentBoardHash: normalize(entity.currentBoardHash),
 		proposedBoardHash: normalize(entity.proposedBoardHash),
+		proposalSnapshotTs: BigInt(proposalSnapshotTs),
+		activateAt: BigInt(entity.activateAt),
+		previousBoardHash: normalize(entity.previousBoardHash),
+		previousBoardValidUntil: BigInt(entity.previousBoardValidUntil),
+		previousBoardHash2: normalize(entity.previousBoardHash2),
+		previousBoardValidUntil2: BigInt(entity.previousBoardValidUntil2),
+		controlDelay: BigInt(entity.articles.controlDelay),
+		dividendDelay: BigInt(entity.articles.dividendDelay),
+		foundationDelay: BigInt(entity.articles.foundationDelay),
+		currentUnix: BigInt(latestBlock.timestamp),
+		controlCapTable: computeCapTable(ENTITY_SHARE_SUPPLY, BigInt(ctrlInTreasury), ownCtrlReserve),
+		dividendCapTable: computeCapTable(ENTITY_SHARE_SUPPLY, BigInt(divInTreasury), 0n),
+	};
+}
+
+export async function readTakeoverStatus(entityId: string, signerId: string, targetEntityId: string): Promise<TakeoverStatus & { controlMajority: boolean }> {
+	const { replica } = requireTarget(targetEntityId, signerId);
+	const targetId = replica.state.entityId;
+	const targetNum = BigInt(targetId);
+	const treasury = entityTreasuryAddress(targetNum);
+	const jadapter = await hostedJAdapter(entityId, signerId);
+	const [entity, proposalSnapshotTs, tokenIds, latestBlock, registry] = await Promise.all([
+		jadapter.entityProvider.entities(targetId),
+		jadapter.entityProvider.proposalSnapshotTs(targetId),
+		jadapter.entityProvider.getTokenIds(targetNum),
+		jadapter.provider.getBlock('latest'),
+		jadapter.getTokenRegistry(),
+	]);
+	if (!latestBlock) throw new Error('CONTROL_TAKEOVER_LATEST_BLOCK_MISSING');
+	const [ctrlTokenId] = tokenIds;
+	const ctrlInTreasury = BigInt(await jadapter.entityProvider.balanceOf(treasury, ctrlTokenId));
+	const control = registry.find(token => token.tokenType === 2 &&
+		normalize(token.address) === normalize(jadapter.addresses.entityProvider) && token.externalTokenId === BigInt(targetId));
+	const [support, ownReserve] = control
+		? await Promise.all([jadapter.getReserves(entityId, control.tokenId), jadapter.getReserves(targetId, control.tokenId)])
+		: [0n, 0n];
+	const capTable = computeCapTable(ENTITY_SHARE_SUPPLY, ctrlInTreasury, ownReserve);
+	const majority = computeCirculatingMajority(support, capTable.externalCirculating);
+	return {
+		controlMajority: majority.hasMajority,
+		targetEntityId: normalize(targetId),
+		currentBoardHash: normalize(entity.currentBoardHash),
+		proposedBoardHash: normalize(entity.proposedBoardHash),
+		proposalSnapshotTs: BigInt(proposalSnapshotTs),
 		currentUnix: BigInt(latestBlock.timestamp),
 		activateAt: BigInt(entity.activateAt),
+		externalCirculating: capTable.externalCirculating,
+		supportBalance: support,
+		votingShareBps: majority.votingShareBps,
 	};
 }
 

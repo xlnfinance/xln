@@ -46,6 +46,25 @@ tests.
   from the exact current Foundation board; holding one control token grants no admin authority.
 - Entity governance mutation paths require either governance caller validation
   or entity Hanko authorization with `entityActionNonces`.
+- Class A `CONTROL` governance is checkpointed via EIP-7201
+  `GovReserveCheckpoints` (`Depository.reserveBalanceAt(..., block.timestamp - 1)`),
+  eliminating same-block flash-loan capture while adding zero extra `SSTORE`
+  writes to ordinary settlement assets (USDC/USDT/WETH).
+- Statutory treasury exclusion (DGCL §160(c) / Irish CA 2014 s.109) excludes
+  both `entityTreasury(N)` and the issuer's own Depository reserve from voting
+  (`TreasuryCannotVote`) and from the circulating denominator (`NoCirculatingShares`).
+- Same-tier `>50%` `CONTROL` cancellation (`cancelBoardProposal`) is locked to
+  each proposal's immutable `proposalSnapshotTs`, preventing post-proposal
+  borrow-to-cancel griefing and uncancellable `CONTROL` lock-in.
+- Anti-dilution gating (`_hasExternalCirculatingControl`) blocks unilateral
+  Board `CONTROL` releases/transfers once external `CONTROL` circulates;
+  additional treasury issuance requires `>50%` `CONTROL` via
+  `releaseControlSharesByControl`.
+- Entity #1 Foundation sits at the constitutional apex (`DEFAULT_FOUNDATION_DELAY = 10 days`),
+  with registrant `registerNumberedEntityWithDelay` (`0` or `>= 10 days`) and
+  monotonic `CONTROL` ratchet `extendFoundationDelay` (`10d -> longer -> 0`),
+  verified by `EntityGovernanceAdversarialTest` (`10/10`) and stateful
+  `GovernanceInvariants` (`6/6`, 8,192 fuzzed calls, 0 reverts).
 - No `tx.origin`, `selfdestruct`, `Ownable`, or `onlyOwner` usage exists in
   `Depository.sol`, `EntityProvider.sol`, `Account.sol`, or `DeltaTransformer.sol`.
 

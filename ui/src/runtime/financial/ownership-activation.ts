@@ -4,10 +4,104 @@ export type TakeoverStatus = {
 	proposedBoardHash: string;
 	currentUnix: bigint;
 	activateAt: bigint;
+	proposalSnapshotTs?: bigint;
+	externalCirculating?: bigint;
+	supportBalance?: bigint;
+	votingShareBps?: number;
+};
+
+export type CapTableBreakdown = {
+	totalSupply: bigint;
+	inTreasury: bigint;
+	ownReserve: bigint;
+	externalCirculating: bigint;
+	antiDilutionLocked: boolean;
+	treasuryBps: number;
+	ownReserveBps: number;
+	circulatingBps: number;
+};
+
+export type CorporatePassport = {
+	entityNumber: bigint;
+	isFoundation: boolean;
+	boardEpoch: bigint;
+	currentBoardHash: string;
+	proposedBoardHash: string;
+	proposalSnapshotTs: bigint;
+	activateAt: bigint;
+	previousBoardHash: string;
+	previousBoardValidUntil: bigint;
+	previousBoardHash2: string;
+	previousBoardValidUntil2: bigint;
+	controlDelay: bigint;
+	dividendDelay: bigint;
+	foundationDelay: bigint;
+	currentUnix: bigint;
+	controlCapTable: CapTableBreakdown;
+	dividendCapTable: CapTableBreakdown;
 };
 
 /** EntityProvider.activateBoard compares its deadline with block.timestamp, in seconds. */
 export function takeoverActivationReady(status: TakeoverStatus | null): boolean {
 	return status !== null && /^0x(?!0{64}$)[0-9a-f]{64}$/.test(status.proposedBoardHash)
 		&& status.activateAt > 0n && status.currentUnix >= status.activateAt;
+}
+
+const toBps = (part: bigint, total: bigint): number =>
+	total <= 0n ? 0 : Number((part * 10_000n) / total);
+
+/**
+ * Mirrors EntityProvider.sol statutory treasury exclusion (DGCL §160(c) / Irish CA s.109):
+ * both `entityTreasury(N)` and the issuer's own Depository reserve are non-voting and
+ * excluded from the circulating denominator.
+ */
+export function computeCapTable(
+	totalSupply: bigint,
+	inTreasury: bigint,
+	ownReserve: bigint,
+): CapTableBreakdown {
+	const excluded = inTreasury + ownReserve;
+	const externalCirculating = totalSupply > excluded ? totalSupply - excluded : 0n;
+	return {
+		totalSupply,
+		inTreasury,
+		ownReserve,
+		externalCirculating,
+		antiDilutionLocked: externalCirculating > 0n,
+		treasuryBps: toBps(inTreasury, totalSupply),
+		ownReserveBps: toBps(ownReserve, totalSupply),
+		circulatingBps: toBps(externalCirculating, totalSupply),
+	};
+}
+
+/** Exact strict-majority check against external circulating CONTROL supply (`> circulating / 2`). */
+export function computeCirculatingMajority(
+	support: bigint,
+	externalCirculating: bigint,
+): { hasMajority: boolean; votingShareBps: number } {
+	if (externalCirculating <= 0n || support <= 0n) {
+		return { hasMajority: false, votingShareBps: 0 };
+	}
+	const capped = support > externalCirculating ? externalCirculating : support;
+	return {
+		hasMajority: support > externalCirculating / 2n,
+		votingShareBps: toBps(capped, externalCirculating),
+	};
+}
+
+export function formatBps(bps: number): string {
+	const whole = Math.floor(bps / 100);
+	const frac = String(bps % 100).padStart(2, '0');
+	return `${whole}.${frac}%`;
+}
+
+export function formatDelaySeconds(seconds: bigint): string {
+	if (seconds <= 0n) return '0s · Sovereign (disabled)';
+	const days = seconds / 86_400n;
+	const remHours = (seconds % 86_400n) / 3_600n;
+	if (days > 0n && remHours > 0n) return `${days.toString()}d ${remHours.toString()}h`;
+	if (days > 0n) return `${days.toString()}d`;
+	const mins = (seconds % 3_600n) / 60n;
+	if (remHours > 0n) return `${remHours.toString()}h ${mins.toString()}m`;
+	return `${seconds.toString()}s`;
 }
