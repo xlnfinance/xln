@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-02T22:07:58.178Z",
-  "gitHead": "cc7317c12",
+  "generatedAt": "2026-12-02T22:33:05.374Z",
+  "gitHead": "06b72c4fc",
   "gitDirty": true,
   "status": "PASS",
   "passed": 7,
@@ -37,49 +37,49 @@
       "id": "eip170-margins",
       "label": "EIP-170 Bytecode Margins (>=500B)",
       "ok": true,
-      "ms": 2995,
+      "ms": 204,
       "summary": "Account=22834B(+1742) Depository=23862B(+714) DepositoryBounds=5958B(+18618) EntityProvider=23630B(+946) NftCustody=4187B(+20389) DeltaTransformer=8275B(+16301)"
     },
     {
       "id": "foundry-adversarial-invariants",
       "label": "Foundry Adversarial & Stateful Invariants",
       "ok": true,
-      "ms": 5216,
+      "ms": 4971,
       "summary": "22 suites · 176 passed · 0 failed · 0 skipped"
     },
     {
       "id": "hardhat-governance",
       "label": "Hardhat Governance & Hanko Domains",
       "ok": true,
-      "ms": 2343,
+      "ms": 2191,
       "summary": "81 passing"
     },
     {
       "id": "storage-slot-anchors",
       "label": "eth_getProof Storage-Slot Anchors",
       "ok": true,
-      "ms": 524,
+      "ms": 606,
       "summary": "PASS (15 assertions)"
     },
     {
       "id": "sdk-and-ownership",
       "label": "@xln/sdk & Ownership UI Parity",
       "ok": true,
-      "ms": 68,
+      "ms": 69,
       "summary": "12 tests passed"
     },
     {
       "id": "repo-full-check",
       "label": "Full bun run check (FinTS/Governance/Types)",
       "ok": true,
-      "ms": 17604,
+      "ms": 16435,
       "summary": "45/45 gates GREEN"
     },
     {
       "id": "live-prod-sla",
       "label": "Live Production SLA & Security Headers",
       "ok": true,
-      "ms": 3241,
+      "ms": 3367,
       "summary": "8/8 passed"
     }
   ]

@@ -1,5 +1,4 @@
 import { safeStringify } from '../../protocol/serialization';
-import solc from 'solc';
 import { readFileSync } from 'node:fs';
 import { Interface, keccak256 } from 'ethers';
 import { requireBoundaryRecord } from '../../protocol/boundary-validation';
@@ -8,11 +7,34 @@ import { readClauseSchemas } from './simulation';
 import type { CompiledClause } from './types';
 import { validateClauseAst } from './constraints';
 
-const WIDE_MATH = readFileSync(new URL('../../../jurisdictions/contracts/math/WideMath.sol', import.meta.url), 'utf8');
+type SolcCompiler = {
+  version: () => string;
+  compile: (input: string, callbacks: { import: (path: string) => { contents: string } | { error: string } }) => string;
+};
+
+let cachedWideMath: string | null = null;
+let cachedSolc: SolcCompiler | null = null;
+
+const loadCompilerDeps = async (): Promise<{ solc: SolcCompiler; wideMath: string }> => {
+  if (!cachedSolc) {
+    const mod = await import('solc');
+    cachedSolc = mod.default;
+  }
+  if (cachedWideMath === null) {
+    cachedWideMath = readFileSync(new URL('../../../jurisdictions/contracts/math/WideMath.sol', import.meta.url), 'utf8');
+  }
+  return { solc: cachedSolc, wideMath: cachedWideMath };
+};
+
 const CUSTOM_COMPILER_VERSION = '0.8.37+commit.f401782d.Emscripten.clang';
 const CUSTOM_MAX_CODE_BYTES = 12_288;
 
-const compileSource = (source: string, emitBytecode: boolean): Record<string, unknown> => {
+const compileSource = (
+  solc: SolcCompiler,
+  wideMath: string,
+  source: string,
+  emitBytecode: boolean,
+): Record<string, unknown> => {
   if (new TextEncoder().encode(source).length > 65_536) throw new Error('CLAUSE_SOURCE_TOO_LARGE');
   if (solc.version() !== CUSTOM_COMPILER_VERSION) throw new Error('CLAUSE_COMPILER_VERSION_MISMATCH');
   const settings = {
@@ -23,7 +45,7 @@ const compileSource = (source: string, emitBytecode: boolean): Record<string, un
   };
   const output: unknown = JSON.parse(solc.compile(safeStringify({ language: 'Solidity',
     sources: { 'Clause.sol': { content: source } }, settings,
-  }), { import: path => path === 'WideMath.sol' ? { contents: WIDE_MATH } : { error: `IMPORT_NOT_ALLOWED:${path}` } }));
+  }), { import: path => path === 'WideMath.sol' ? { contents: wideMath } : { error: `IMPORT_NOT_ALLOWED:${path}` } }));
   return requireBoundaryRecord(output, 'CLAUSE_COMPILER_OUTPUT');
 };
 
@@ -64,11 +86,12 @@ const readArtifact = (output: Record<string, unknown>, name: string) => {
 
 /** Pure artifact production plus isolated EVM introspection; no RJEA mutation. */
 export async function compileCustomContract(source: string, contractName: string): Promise<CompiledClause> {
+  const { solc, wideMath } = await loadCompilerDeps();
   // Validate source restrictions before invoking bytecode generation.
-  const syntax = compileSource(source, false);
+  const syntax = compileSource(solc, wideMath, source, false);
   rejectCompilerErrors(syntax);
   validateClauseAst(syntax);
-  const output = compileSource(source, true);
+  const output = compileSource(solc, wideMath, source, true);
   rejectCompilerErrors(output);
   const code = readArtifact(output, contractName);
   const schemas = await readClauseSchemas(code.runtimeBytecode);

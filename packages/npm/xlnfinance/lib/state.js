@@ -137,8 +137,12 @@ const validateTestnetConfig = (config) => {
 const absolutizeRpcUrls = (config, origin) => {
   delete config.ephemeralTestnet;
   for (const jurisdiction of Object.values(config.jurisdictions)) {
-    if (!jurisdiction || typeof jurisdiction !== 'object' || typeof jurisdiction.rpc !== 'string') continue;
-    jurisdiction.rpc = new URL(jurisdiction.rpc, origin).toString();
+    if (!jurisdiction || typeof jurisdiction !== 'object') continue;
+    for (const field of ['rpc', 'tronFullHost', 'tronSolidityHost', 'tronEventServer']) {
+      if (typeof jurisdiction[field] === 'string' && jurisdiction[field].trim()) {
+        jurisdiction[field] = new URL(jurisdiction[field], origin).toString();
+      }
+    }
   }
   return config;
 };

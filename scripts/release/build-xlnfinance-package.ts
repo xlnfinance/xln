@@ -102,6 +102,7 @@ const buildPackage = (): void => {
     '--external=@node-rs/argon2',
     '--external=msgpackr-extract',
     '--external=secp256k1',
+    '--external=solc',
     `--outfile=${join(DIST_DIR, 'server.js')}`,
   ]);
   run('bun', [
