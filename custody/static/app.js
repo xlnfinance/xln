@@ -194,7 +194,7 @@ const createInvoiceId = () => {
 const buildWalletPayHref = (sourceState, tokenId, amount, invoiceId) => {
   const url = new URL('/app', CANONICAL_WALLET_ORIGIN);
   const params = new URLSearchParams();
-  const depositDescription = `Custody invoice:${invoiceId} | uid:${sourceState.session.userId}`;
+  const depositDescription = `Custody invoice:${invoiceId}`;
   params.set('token', String(tokenId));
   params.set('amount', String(amount).trim());
   params.set('u', sourceState.session.userId);
@@ -208,7 +208,7 @@ const buildWalletPayHref = (sourceState, tokenId, amount, invoiceId) => {
 
 const buildInvoiceUri = (sourceState, tokenId, amount, invoiceId) => {
   const params = new URLSearchParams();
-  const depositDescription = `Custody invoice:${invoiceId} | uid:${sourceState.session.userId}`;
+  const depositDescription = `Custody invoice:${invoiceId}`;
   params.set('token', String(tokenId));
   params.set('amount', String(amount).trim());
   params.set('u', sourceState.session.userId);

@@ -82,7 +82,7 @@ describe('server jurisdiction writer', () => {
       deltaTransformer: '0x0000000000000000000000000000000000000006',
     }, 'http://127.0.0.1:8545', 31337, undefined, 2);
 
-    expect(selected).toEqual({ key: 'renamedPrimary', name: 'Base Local' });
+    expect(selected).toEqual({ key: 'renamedPrimary', name: 'Base Local', blockTimeMs: 1000 });
     const written = JSON.parse(readFileSync(path, 'utf8')) as {
       jurisdictions: Record<string, {
         name?: string;

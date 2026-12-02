@@ -1406,7 +1406,7 @@ const initializeJurisdictionAdapter = async (env: RuntimeReplica, configured: Co
       adapter: globalJAdapter,
       rpcs: [anvilRpc],
       requireStateRoot: false,
-      blockTimeMs: 300,
+      blockTimeMs: updatedRuntimeJurisdiction?.blockTimeMs ?? 1_000,
     });
     if (!env.activeJurisdiction) env.activeJurisdiction = jurisdictionName;
   } else if (useLocalSimulation) {

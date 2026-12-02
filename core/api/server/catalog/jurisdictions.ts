@@ -22,6 +22,7 @@ const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
 export type UpdatedRuntimeJurisdiction = {
   key: string;
   name: string;
+  blockTimeMs: number;
 };
 
 export const updateJurisdictionsJson = async (
@@ -90,13 +91,17 @@ export const updateJurisdictionsJson = async (
     const targetKey = existingRequestedKey || requestedTargetKey || selectWritableJurisdictionKey(jurisdictions, undefined, [rpcUrl, publicRpc]);
     const previous = jurisdictions[targetKey] ?? {};
     const displayName = normalizeJurisdictionDisplayName(previous['name']) || targetKey;
+    const blockTimeMs = Number(previous['blockTimeMs'] ?? 1_000);
+    if (!Number.isSafeInteger(blockTimeMs) || blockTimeMs <= 0) {
+      throw new Error(`JURISDICTION_BLOCK_TIME_INVALID:${targetKey}:${String(previous['blockTimeMs'])}`);
+    }
     jurisdictions[targetKey] = {
       ...previous,
       name: displayName,
       primary: previous['primary'] ?? true,
       status: previous['status'] ?? 'active',
       chainId: chainIdOverride ?? 31337,
-      blockTimeMs: previous['blockTimeMs'] ?? 1_000,
+      blockTimeMs,
       explorer: previous['explorer'] ?? '',
       currency: previous['currency'] ?? 'ETH',
       entityProviderDeploymentBlock,
@@ -118,7 +123,7 @@ export const updateJurisdictionsJson = async (
     const payload = safeStringify(data, 2);
     await writeFile(canonicalPath, payload);
     serverLog.info('jurisdictions.updated', { path: canonicalPath });
-    return { key: targetKey, name: displayName };
+    return { key: targetKey, name: displayName, blockTimeMs };
   } catch (err) {
     serverLog.error('jurisdictions.update_failed', { error: (err as Error).message });
     throw err;

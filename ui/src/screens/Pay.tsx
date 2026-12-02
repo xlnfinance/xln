@@ -10,6 +10,7 @@ import { ScanSheet } from '../components/ScanSheet';
 import { TokenPicker } from '../components/TokenPicker';
 import { PaymentTopUp } from '../components/PaymentTopUp';
 import { loadStackJurisdictions } from '../runtime/hosted';
+import { resolveApiBase } from '../runtime/http';
 import { nativeInvoiceJurisdictionKeys } from '../native/payment-request';
 import { jurisdictionRef } from '../runtime/financial/swap';
 import { paymentMode } from '../runtime/financial/payment-funding';
@@ -21,8 +22,6 @@ import { amountInputText, formatAmount, formatMoney, formatLimit, parseAmount, s
 import { getTokenMeta } from '../runtime/token-meta';
 import { usdOf } from '../runtime/financial/prices';
 import { displayEntityName, useWallet, type AccountView } from '../runtime/views';
-
-declare const __XLN_STACK_ORIGIN__: string;
 
 /** Re-ask a retryable route quote (profiles still syncing) with doubling delays up to the cap:
  * each attempt re-syncs gossip profiles from the relay, so an unknown target must not poll it at 1 Hz. */
@@ -73,7 +72,7 @@ export function Pay() {
 	const invoiceIdentity = jurisdictionRef(wallet.frame);
 	const invoiceJurisdictions = useCallback(async (): Promise<string[]> => [
 		wallet.jurisdiction, invoiceIdentity,
-		...nativeInvoiceJurisdictionKeys(invoiceIdentity, await loadStackJurisdictions(__XLN_STACK_ORIGIN__)),
+		...nativeInvoiceJurisdictionKeys(invoiceIdentity, await loadStackJurisdictions(resolveApiBase())),
 	], [wallet.jurisdiction, invoiceIdentity]);
 	const clearInvoice = useCallback(() => {
 		++invoiceSeq.current;
