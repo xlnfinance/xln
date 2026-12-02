@@ -51,7 +51,7 @@ evidence never authorizes real-funds activation.
 ## Release evidence contract
 
 A candidate is publishable only after all of the following are green on the same immutable SHA
-with no open P0/P1 blocker:
+and the independent contract/runtime audit reports no blocker:
 
 - `bun run check`
 - `bun run gate:release` (all 43 steps from step 1)
