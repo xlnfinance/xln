@@ -3,3 +3,4 @@
 /* eslint-disable */
 export type { DeltaTransformer } from "./DeltaTransformer";
 export type { IHashLadderRevealRegistry } from "./IHashLadderRevealRegistry";
+export type { ISecretRevealRegistry } from "./ISecretRevealRegistry";

@@ -6,8 +6,16 @@ import "../DeltaTransformer.sol";
 /// @notice Test stand-in for the Depository reveal registry. Forwards
 /// applyBatch so msg.sender inside the transformer is a registry-backed
 /// contract, and lets tests set arbitrary Account-scoped records.
-contract MockRevealRegistry is IHashLadderRevealRegistry {
+contract MockRevealRegistry is IHashLadderRevealRegistry, ISecretRevealRegistry {
   mapping(bytes32 => mapping(bytes32 => mapping(bytes32 => mapping(bool => uint256)))) public packed;
+  mapping(bytes32 => uint256) public secretReveals;
+
+  function revealSecret(bytes32 secret) external {
+    bytes32 hashlock = keccak256(abi.encode(secret));
+    if (secretReveals[hashlock] == 0) {
+      secretReveals[hashlock] = block.timestamp;
+    }
+  }
 
   function getHashLadderReveal(
     bytes32 ownerEntity,

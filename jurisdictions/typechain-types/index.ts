@@ -38,6 +38,8 @@ export type { DeltaTransformer } from "./DeltaTransformer.sol/DeltaTransformer";
 export { DeltaTransformer__factory } from "./factories/DeltaTransformer.sol/DeltaTransformer__factory";
 export type { IHashLadderRevealRegistry } from "./DeltaTransformer.sol/IHashLadderRevealRegistry";
 export { IHashLadderRevealRegistry__factory } from "./factories/DeltaTransformer.sol/IHashLadderRevealRegistry__factory";
+export type { ISecretRevealRegistry } from "./DeltaTransformer.sol/ISecretRevealRegistry";
+export { ISecretRevealRegistry__factory } from "./factories/DeltaTransformer.sol/ISecretRevealRegistry__factory";
 export type { Depository } from "./Depository.sol/Depository";
 export { Depository__factory } from "./factories/Depository.sol/Depository__factory";
 export type { IERC20 } from "./Depository.sol/IERC20";

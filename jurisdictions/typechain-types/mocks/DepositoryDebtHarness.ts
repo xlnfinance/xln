@@ -306,6 +306,7 @@ export interface DepositoryDebtHarnessInterface extends Interface {
       | "processBatch"
       | "registerExternalToken"
       | "registerTargetHashLadderReveal"
+      | "secretReveals"
       | "watchtowerCounterDispute"
   ): FunctionFragment;
 
@@ -447,6 +448,10 @@ export interface DepositoryDebtHarnessInterface extends Interface {
     values: [BytesLike, HashLadderRegistrationStruct, BytesLike]
   ): string;
   encodeFunctionData(
+    functionFragment: "secretReveals",
+    values: [BytesLike]
+  ): string;
+  encodeFunctionData(
     functionFragment: "watchtowerCounterDispute",
     values: [
       BytesLike,
@@ -550,6 +555,10 @@ export interface DepositoryDebtHarnessInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "registerTargetHashLadderReveal",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "secretReveals",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -1259,6 +1268,8 @@ export interface DepositoryDebtHarness extends BaseContract {
     "nonpayable"
   >;
 
+  secretReveals: TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
+
   watchtowerCounterDispute: TypedContractMethod<
     [
       entityId: BytesLike,
@@ -1527,6 +1538,9 @@ export interface DepositoryDebtHarness extends BaseContract {
     [void],
     "nonpayable"
   >;
+  getFunction(
+    nameOrSignature: "secretReveals"
+  ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
   getFunction(
     nameOrSignature: "watchtowerCounterDispute"
   ): TypedContractMethod<

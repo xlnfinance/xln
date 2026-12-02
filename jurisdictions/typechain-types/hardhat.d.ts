@@ -38,6 +38,10 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.IHashLadderRevealRegistry__factory>;
     getContractFactory(
+      name: "ISecretRevealRegistry",
+      signerOrOptions?: ethers.Signer | FactoryOptions
+    ): Promise<Contracts.ISecretRevealRegistry__factory>;
+    getContractFactory(
       name: "Depository",
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.Depository__factory>;
@@ -193,6 +197,11 @@ declare module "hardhat/types/runtime" {
       signer?: ethers.Signer
     ): Promise<Contracts.IHashLadderRevealRegistry>;
     getContractAt(
+      name: "ISecretRevealRegistry",
+      address: string | ethers.Addressable,
+      signer?: ethers.Signer
+    ): Promise<Contracts.ISecretRevealRegistry>;
+    getContractAt(
       name: "Depository",
       address: string | ethers.Addressable,
       signer?: ethers.Signer
@@ -373,6 +382,10 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.IHashLadderRevealRegistry>;
     deployContract(
+      name: "ISecretRevealRegistry",
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.ISecretRevealRegistry>;
+    deployContract(
       name: "Depository",
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.Depository>;
@@ -527,6 +540,11 @@ declare module "hardhat/types/runtime" {
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.IHashLadderRevealRegistry>;
+    deployContract(
+      name: "ISecretRevealRegistry",
+      args: any[],
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.ISecretRevealRegistry>;
     deployContract(
       name: "Depository",
       args: any[],

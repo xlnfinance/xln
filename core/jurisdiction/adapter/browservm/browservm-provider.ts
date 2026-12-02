@@ -348,7 +348,6 @@ export class BrowserVMProvider {
     await this.deployHashLadderRegistry();
     await this.deployNftCustody();
     await this.deployDepository();
-    await this.bindTransformerDepository();
     await this.bindShareDepository();
     await this.deployDefaultTokens();
 
@@ -454,24 +453,6 @@ export class BrowserVMProvider {
     const code = await this.vm.stateManager.getCode(this.depositoryAddress!);
     if (code.length === 0) {
       throw new Error('Depository deployment failed - no code at address');
-    }
-  }
-
-  /** Complete the one-time bidirectional stack binding before any share release. */
-  private async bindTransformerDepository(): Promise<void> {
-    const transformer = this.deltaTransformerAddress;
-    const depository = this.depositoryAddress;
-    const artifact = this.deltaTransformerArtifact;
-    if (!transformer || !depository || !artifact) throw new Error('TRANSFORMER_BINDING_CONTRACTS_REQUIRED');
-    const callData = new ethers.Interface(artifact.abi)
-      .encodeFunctionData('bindDepository', [depository.toString()]);
-    const { result } = await this.runTxWithNonce(this.deployerAddress, currentNonce =>
-      createLegacyTx({
-        to: transformer, gasLimit: 1_000_000n, gasPrice: 10n,
-        data: callData as `0x${string}`, nonce: currentNonce,
-      }, { common: this.common }).sign(this.deployerPrivKey));
-    if (result.execResult.exceptionError) {
-      throw new Error(`Transformer Depository binding failed: ${result.execResult.exceptionError}`);
     }
   }
 

@@ -116,12 +116,10 @@ assertFunctionAllowlist(depository, depositoryPath, [
 
 assertFunctionAllowlist(deltaTransformer, deltaTransformerPath, [
   'applyBatch',
-  'bindDepository',
   'containsPull',
   'decodeArgumentsStrict',
   'decodeTransformerArgumentListStrict',
   'encodeBatch',
-  'revealSecret',
 ]);
 
 assertFunctionAllowlist(entityProvider, entityProviderPath, [
@@ -208,12 +206,10 @@ assertIncludes(
   'from != entityTreasury(entityNumber)',
   `${depositoryPath}:onERC1155Received`,
 );
-const bindDepository = getFunctionBody(deltaTransformer, 'bindDepository', deltaTransformerPath);
-assertIncludes(
-  bindDepository,
-  'if (msg.sender != deploymentAuthority || depository != address(0) || canonicalDepository == address(0))',
-  `${deltaTransformerPath}:bindDepository`,
-);
+// DeltaTransformer must stay 100% stateless: all published facts live in Depository.
+assertNotIncludes(deltaTransformer, 'mapping(', deltaTransformerPath);
+assertNotIncludes(deltaTransformer, 'revealSecret(', deltaTransformerPath);
+assertIncludes(depository, 'mapping (bytes32 => uint256) public secretReveals;', depositoryPath);
 assertIncludes(depository, 'Account.computeBatchHankoHash(DOMAIN_SEPARATOR, encodedBatch, nonce)', depositoryPath);
 assertIncludes(depository, 'if (nonce != entityNonces[entityId] + 1) revert E2();', depositoryPath);
 assertIncludes(depository, 'entityNonces[entityId] = nonce;', depositoryPath);

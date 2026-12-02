@@ -39,6 +39,8 @@ export interface MockRevealRegistryInterface extends Interface {
       | "applyBatchViaRegistry"
       | "getHashLadderReveal"
       | "packed"
+      | "revealSecret"
+      | "secretReveals"
       | "setReveal"
   ): FunctionFragment;
 
@@ -70,6 +72,14 @@ export interface MockRevealRegistryInterface extends Interface {
     values: [BytesLike, BytesLike, BytesLike, boolean]
   ): string;
   encodeFunctionData(
+    functionFragment: "revealSecret",
+    values: [BytesLike]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "secretReveals",
+    values: [BytesLike]
+  ): string;
+  encodeFunctionData(
     functionFragment: "setReveal",
     values: [
       BytesLike,
@@ -90,6 +100,14 @@ export interface MockRevealRegistryInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(functionFragment: "packed", data: BytesLike): Result;
+  decodeFunctionResult(
+    functionFragment: "revealSecret",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "secretReveals",
+    data: BytesLike
+  ): Result;
   decodeFunctionResult(functionFragment: "setReveal", data: BytesLike): Result;
 }
 
@@ -174,6 +192,10 @@ export interface MockRevealRegistry extends BaseContract {
     "view"
   >;
 
+  revealSecret: TypedContractMethod<[secret: BytesLike], [void], "nonpayable">;
+
+  secretReveals: TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
+
   setReveal: TypedContractMethod<
     [
       ownerEntity: BytesLike,
@@ -232,6 +254,12 @@ export interface MockRevealRegistry extends BaseContract {
     [bigint],
     "view"
   >;
+  getFunction(
+    nameOrSignature: "revealSecret"
+  ): TypedContractMethod<[secret: BytesLike], [void], "nonpayable">;
+  getFunction(
+    nameOrSignature: "secretReveals"
+  ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
   getFunction(
     nameOrSignature: "setReveal"
   ): TypedContractMethod<

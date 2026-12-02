@@ -20,49 +20,33 @@ interface IHashLadderRevealRegistry {
     returns (uint16 fillRatio, uint256 revealedAt);
 }
 
-/* 
-Subcontracts - Programmable Delta Transformers
+/// @notice The Depository's canonical payment-secret reveal registry.
+/// @dev Read via STATICCALL against `msg.sender` (the settling Depository),
+///      keeping DeltaTransformer 100% stateless with zero mutable storage slots.
+interface ISecretRevealRegistry {
+  function secretReveals(bytes32 hashlock) external view returns (uint256);
+}
+
+/*
+Subcontracts - Stateless Programmable Delta Transformers
   function applyBatch(Int768[] memory deltas, uint[] memory tokenIds,
                       bytes calldata encodedBatch, bytes calldata leftArguments,
                       bytes calldata rightArguments, uint leftArgumentsTimestamp,
                       uint rightArgumentsTimestamp)
-    → Int768[] memory newDeltas
+    -> Int768[] memory newDeltas
 
-  What you can do:
-  - HTLCs (conditional payments based on secret reveal)
-  - Atomic swaps (exchange token A for token B, all-or-nothing)
-  - Any programmable state transition within bilateral account
-
-  First in history: Lightning only has HTLCs hardcoded. You're generalizing it - arbitrary logic can transform delta arrays. The applySwap() function (line
-   105) shows fillRatio execution (0-100% fill of limit order).
-
-  This is DeFi within bilateral accounts. Genuinely new.
-  */
+  ARCHITECTURAL INVARIANT:
+  DeltaTransformer holds ZERO tokens and ZERO mutable storage slots.
+  All published on-chain evidence (secretReveals + hashLadderReveals) lives
+  in Depository and is queried strictly read-only via STATICCALL.
+*/
 contract DeltaTransformer {
-  error UnauthorizedRevealCaller();
-  address private immutable deploymentAuthority = msg.sender;
-  address public depository;
-
-  /// Deployment authority binds once; a peer cannot install a fake registry.
-  function bindDepository(address canonicalDepository) external {
-    if (msg.sender != deploymentAuthority || depository != address(0) || canonicalDepository == address(0)) {
-      revert UnauthorizedRevealCaller();
-    }
-    depository = canonicalDepository;
-  }
-
   error InvalidDeltaIndex();
   error ContextLengthMismatch();
   error PullRevealWindowActive(uint256 disputeTimeout);
   error PullRevealRegistryUnavailable(address caller);
   error InvalidPullAmount();
   error InvalidLendingCovenant();
-  event SecretRevealed(bytes32 indexed hashlock, bytes32 secret);
-  // Sole payment-secret evidence store. `hashToTimestamp[hash] != 0` means
-  // revealed; `revealedAt` is the first-seen block.timestamp (sticky).
-  // Former hashToBlock / hashRevealed / cleanSecret were a closed dead set —
-  // dispute resolution only reads this mapping.
-  mapping(bytes32 => uint) public hashToTimestamp;
 
   struct Batch {
     Payment[] payment;
@@ -331,11 +315,18 @@ contract DeltaTransformer {
     // Signed clause data has one representation even when its condition is
     // inactive; otherwise (negative, zero) would become evidence-dependent.
     Int768 memory amount = WideMath.expand(payment.amount);
-    // Apply amount when the hash was revealed on chain or supplied in dispute
-    // calldata before the side-specific argument timestamp. Argument timestamps
-    // matter because the starter's evidence is frozen at disputeStart while the
+    // Apply amount when the hash was revealed on chain in the settling
+    // Depository's `secretReveals` registry or supplied in dispute calldata
+    // before the side-specific argument timestamp. Argument timestamps matter
+    // because the starter's evidence is frozen at disputeStart while the
     // finalizer's evidence is fresh at finalize time.
-    uint revealedAt = hashToTimestamp[payment.hash];
+    uint256 revealedAt = 0;
+    (bool secretOk, bytes memory secretData) = msg.sender.staticcall(
+      abi.encodeWithSelector(ISecretRevealRegistry.secretReveals.selector, payment.hash)
+    );
+    if (secretOk && secretData.length == 32) {
+      revealedAt = abi.decode(secretData, (uint256));
+    }
     bool revealed = false;
     if (revealedAt != 0 && revealedAt <= payment.revealedUntilTimestamp) {
       revealed = true;
@@ -431,25 +422,5 @@ contract DeltaTransformer {
     deltas[pull.deltaIndex] = pull.amount.negative
       ? WideMath.subUint(deltas[pull.deltaIndex], applied)
       : WideMath.addUint(deltas[pull.deltaIndex], applied);
-  }
-
-
-
-
-
-  /// @notice Every registry write must also emit the watched Depository reveal.
-  /// @dev Bob must not reveal directly, claim B-C, then refund A-B while B is blind.
-  function revealSecret(bytes32 secret) public {
-    if (msg.sender != depository) revert UnauthorizedRevealCaller();
-    bytes32 hash = keccak256(abi.encode(secret));
-    // Exact retries are expected after response loss or crash recovery. A
-    // revert here would abort the whole Depository batch before its dispute
-    // finalizations execute. Returning preserves the first-seen evidence and
-    // makes delivery idempotent; a different preimage has a different hash.
-    // Never clear hashToTimestamp: that would allow a re-reveal with a fresh
-    // timestamp and rewrite revealedAt for still-live disputes.
-    if (hashToTimestamp[hash] != 0) return;
-    hashToTimestamp[hash] = block.timestamp;
-    emit SecretRevealed(hash, secret);
   }
 }

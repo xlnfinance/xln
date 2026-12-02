@@ -20,8 +20,10 @@ tests.
 - `Depository.registerTargetHashLadderReveal()` is `nonReentrant`, restricted to
   `registration.targetRole`, and requires the beneficiary's current Hanko over
   the chain/depository-bound `XLN_TARGET_HASH_LADDER_REVEAL` digest.
-- `DeltaTransformer.bindDepository()` is one-shot and callable only by the
-  immutable `deploymentAuthority` while `depository == address(0)`.
+- `DeltaTransformer` is 100% stateless with zero mutable storage slots and no
+  `bindDepository()` or `revealSecret()` entrypoint; all payment-secret
+  evidence (`secretReveals`) lives inside `Depository` alongside
+  `hashLadderReveals` and is read strictly via `STATICCALL`.
 - Watchtower delegated counter-dispute is narrower than `processBatch()`: it
   requires an active dispute, rejects cooperative and unsigned final proofs,
   binds the appointed tower address into the entity authorization hash, and only

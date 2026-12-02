@@ -15,10 +15,9 @@ const { ethers, networkHelpers } = await hre.network.getOrCreate("hardhat");
 const { loadFixture } = networkHelpers;
 
 /**
- * processBatch performs exactly one CALL whose target is taken from the batch
- * itself: `DeltaTransformer(reveal.transformer).revealSecret(...)`. It runs
- * while the reentrancy flag is set and flash-minted reserves are live, so the
- * target must be the immutable canonical transformer and nothing else.
+ * processBatch validates that every reveal targets the immutable canonical
+ * transformer and records the first-seen timestamp directly in Depository
+ * storage (`secretReveals`), with ZERO external CALL inside `_status == 2`.
  */
 describe("canonical transformer secret reveal", function () {
   async function deployFixture() {
@@ -46,13 +45,13 @@ describe("canonical transformer secret reveal", function () {
     return depository.connect(signer).processBatch(encodedBatch, hanko, nonce);
   }
 
-  it("records a reveal through the canonical transformer", async function () {
+  it("records a reveal in Depository storage through the canonical transformer", async function () {
     const fixture = await loadFixture(deployFixture);
     const secret = ethers.keccak256(ethers.toUtf8Bytes("canonical-secret"));
     const canonical = await fixture.deltaTransformer.getAddress();
     await expect(submitReveal(fixture, canonical, secret)).to.not.revert(ethers);
     const hash = ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["bytes32"], [secret]));
-    expect(await fixture.deltaTransformer.hashToTimestamp(hash)).to.not.equal(0n);
+    expect(await fixture.depository.secretReveals(hash)).to.not.equal(0n);
   });
 
   it("rejects a reveal routed to a foreign transformer with the same ABI", async function () {
@@ -61,8 +60,7 @@ describe("canonical transformer secret reveal", function () {
     const foreign = await fixture.foreignTransformer.getAddress();
     await expect(submitReveal(fixture, foreign, secret)).to.be.revertedWithCustomError(fixture.depository, "E2");
     const hash = ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["bytes32"], [secret]));
-    expect(await fixture.foreignTransformer.hashToTimestamp(hash)).to.equal(0n);
-    expect(await fixture.deltaTransformer.hashToTimestamp(hash)).to.equal(0n);
+    expect(await fixture.depository.secretReveals(hash)).to.equal(0n);
   });
 
   it("rejects a zero transformer address", async function () {

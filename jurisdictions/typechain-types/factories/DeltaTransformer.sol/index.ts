@@ -3,3 +3,4 @@
 /* eslint-disable */
 export { DeltaTransformer__factory } from "./DeltaTransformer__factory";
 export { IHashLadderRevealRegistry__factory } from "./IHashLadderRevealRegistry__factory";
+export { ISecretRevealRegistry__factory } from "./ISecretRevealRegistry__factory";

@@ -71,6 +71,18 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   // ladder and signed role. No hashed duplicate of this pair is stored.
   mapping (bytes32 => mapping (bytes32 => mapping (bytes32 => mapping (bool => uint256)))) private hashLadderReveals;
 
+  // Canonical HTLC payment-secret reveal store (`hashlock -> first-seen block.timestamp`).
+  //
+  // ARCHITECTURAL INVARIANT (Published Facts Belong to Depository):
+  // Payment-secret timestamps live right beside `hashLadderReveals` inside Depository,
+  // never inside a stateless rule/transformer contract. That guarantees two properties:
+  //   1. Published facts survive any future transformer or rules evolution.
+  //   2. `processBatch` performs ZERO external CALLs to transformer code while
+  //      `_status == 2` and implicit flash deficits are open.
+  // Once written (`secretReveals[hashlock] != 0`), a timestamp is sticky forever so
+  // exact crash-recovery retries remain idempotent without shifting `revealedAt`.
+  mapping (bytes32 => uint256) public secretReveals;
+
   mapping (bytes32 => mapping (uint => Debt[])) public _debts;
   // the current debt index to pay
   mapping (bytes32 => mapping (uint => uint)) public _debtIndex;
@@ -551,15 +563,19 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     }
 
     // HTLC secret reveals (must run before dispute finalizations).
-    // Only the immutable canonical transformer may be called here. This is the
-    // sole CALL inside processBatch whose target came from the batch itself;
-    // it executes while _status == 2 and implicit-flash deficits are open, so an
-    // arbitrary target would be untrusted code running in the settlement window.
+    // Only the immutable canonical transformer address is accepted in signed
+    // reveal items, and the first-seen timestamp is recorded directly in
+    // Depository storage — zero external CALL during `_status == 2`.
+    // Exact retries after crash recovery preserve the original timestamp so a
+    // re-reveal can never move `revealedAt` forward or abort the batch.
     for (uint i = 0; i < batch.revealSecrets.length; i++) {
       SecretReveal memory reveal = batch.revealSecrets[i];
       if (reveal.transformer != deltaTransformer) revert E2();
-      DeltaTransformer(deltaTransformer).revealSecret(reveal.secret);
-      emit SecretRevealed(keccak256(abi.encode(reveal.secret)), entityId, reveal.secret);
+      bytes32 hashlock = keccak256(abi.encode(reveal.secret));
+      if (secretReveals[hashlock] == 0) {
+        secretReveals[hashlock] = block.timestamp;
+      }
+      emit SecretRevealed(hashlock, entityId, reveal.secret);
     }
 
     // Reveals are Sprites-like public evidence authenticated by this batch's

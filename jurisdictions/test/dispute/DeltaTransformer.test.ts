@@ -179,7 +179,6 @@ describe("DeltaTransformer", function () {
     const factory = await ethers.getContractFactory("DeltaTransformer");
     const transformer = await factory.deploy();
     await transformer.waitForDeployment();
-    await (await transformer.bindDepository((await ethers.getSigners())[0].address)).wait();
     const registryFactory = await ethers.getContractFactory("MockRevealRegistry");
     const registry = await registryFactory.deploy();
     await registry.waitForDeployment();
@@ -579,7 +578,7 @@ describe("DeltaTransformer", function () {
   });
 
   it("uses timestamp deadlines for payment secrets from arguments and on-chain reveals", async function () {
-    const { transformer } = await loadFixture(deployFixture);
+    const { transformer, registry } = await loadFixture(deployFixture);
 
     const secretValue = ethers.encodeBytes32String("payment-secret");
     const hash = ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["bytes32"], [secretValue]));
@@ -619,35 +618,43 @@ describe("DeltaTransformer", function () {
     );
     expect(afterDeadline[0]).to.equal(0n);
 
-    await transformer.revealSecret(secretValue);
-    const revealedAt = await transformer.hashToTimestamp(hash);
+    await registry.revealSecret(secretValue);
+    const revealedAt = await registry.secretReveals(hash);
     expect(revealedAt > 0n).to.equal(true);
     expect(revealedAt <= BigInt(deadline)).to.equal(true);
 
-    const onChainReveal = await applyCanonical(
-      transformer,
-      [0],
+    const onChainReveal = (await registry.applyBatchViaRegistry.staticCall(
+      await transformer.getAddress(),
+      [encodeInt768(0n)],
+      [1],
       encodedBatch,
       "0x",
       "0x",
       deadline + 1,
       deadline + 1,
-    );
+      LEFT_ENTITY,
+      RIGHT_ENTITY,
+      Math.max(1, deadline - 3),
+      Math.max(1, deadline - 3) + 2,
+      1,
+      1,
+    )).map(decodeInt768);
     expect(onChainReveal[0]).to.equal(7n);
   });
 
-  it("stores the first secret reveal timestamp and treats exact retries as no-ops", async function () {
-    const { transformer } = await loadFixture(deployFixture);
+  it("stores the first secret reveal timestamp in the reveal registry and treats exact retries as no-ops", async function () {
+    const { registry } = await loadFixture(deployFixture);
 
     const secret = ethers.encodeBytes32String("secret");
     const hash = ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["bytes32"], [secret]));
 
-    await transformer.revealSecret(secret);
-    const firstRevealAt = await transformer.hashToTimestamp(hash);
+    await registry.revealSecret(secret);
+    const firstRevealAt = await registry.secretReveals(hash);
 
     expect(firstRevealAt > 0n).to.equal(true);
-    await expect(transformer.revealSecret(secret)).not.to.revert(ethers);
-    expect(await transformer.hashToTimestamp(hash)).to.equal(firstRevealAt);
+    await time.increase(15);
+    await expect(registry.revealSecret(secret)).not.to.revert(ethers);
+    expect(await registry.secretReveals(hash)).to.equal(firstRevealAt);
   });
 
   it("applies mixed-side positional fill ratio arrays exactly in batch order", async function () {

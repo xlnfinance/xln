@@ -8,8 +8,6 @@ import type {
   FunctionFragment,
   Result,
   Interface,
-  EventFragment,
-  AddressLike,
   ContractRunner,
   ContractMethod,
   Listener,
@@ -18,7 +16,6 @@ import type {
   TypedContractEvent,
   TypedDeferredTopicFilter,
   TypedEventLog,
-  TypedLogDescription,
   TypedListener,
   TypedContractMethod,
 } from "../common";
@@ -183,17 +180,11 @@ export interface DeltaTransformerInterface extends Interface {
   getFunction(
     nameOrSignature:
       | "applyBatch"
-      | "bindDepository"
       | "containsPull"
       | "decodeArgumentsStrict"
       | "decodeTransformerArgumentListStrict"
-      | "depository"
       | "encodeBatch"
-      | "hashToTimestamp"
-      | "revealSecret"
   ): FunctionFragment;
-
-  getEvent(nameOrSignatureOrTopic: "SecretRevealed"): EventFragment;
 
   encodeFunctionData(
     functionFragment: "applyBatch",
@@ -214,10 +205,6 @@ export interface DeltaTransformerInterface extends Interface {
     ]
   ): string;
   encodeFunctionData(
-    functionFragment: "bindDepository",
-    values: [AddressLike]
-  ): string;
-  encodeFunctionData(
     functionFragment: "containsPull",
     values: [BytesLike]
   ): string;
@@ -228,29 +215,13 @@ export interface DeltaTransformerInterface extends Interface {
   encodeFunctionData(
     functionFragment: "decodeTransformerArgumentListStrict",
     values: [BytesLike]
-  ): string;
-  encodeFunctionData(
-    functionFragment: "depository",
-    values?: undefined
   ): string;
   encodeFunctionData(
     functionFragment: "encodeBatch",
     values: [DeltaTransformer.BatchStruct]
   ): string;
-  encodeFunctionData(
-    functionFragment: "hashToTimestamp",
-    values: [BytesLike]
-  ): string;
-  encodeFunctionData(
-    functionFragment: "revealSecret",
-    values: [BytesLike]
-  ): string;
 
   decodeFunctionResult(functionFragment: "applyBatch", data: BytesLike): Result;
-  decodeFunctionResult(
-    functionFragment: "bindDepository",
-    data: BytesLike
-  ): Result;
   decodeFunctionResult(
     functionFragment: "containsPull",
     data: BytesLike
@@ -263,32 +234,10 @@ export interface DeltaTransformerInterface extends Interface {
     functionFragment: "decodeTransformerArgumentListStrict",
     data: BytesLike
   ): Result;
-  decodeFunctionResult(functionFragment: "depository", data: BytesLike): Result;
   decodeFunctionResult(
     functionFragment: "encodeBatch",
     data: BytesLike
   ): Result;
-  decodeFunctionResult(
-    functionFragment: "hashToTimestamp",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "revealSecret",
-    data: BytesLike
-  ): Result;
-}
-
-export namespace SecretRevealedEvent {
-  export type InputTuple = [hashlock: BytesLike, secret: BytesLike];
-  export type OutputTuple = [hashlock: string, secret: string];
-  export interface OutputObject {
-    hashlock: string;
-    secret: string;
-  }
-  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
-  export type Filter = TypedDeferredTopicFilter<Event>;
-  export type Log = TypedEventLog<Event>;
-  export type LogDescription = TypedLogDescription<Event>;
 }
 
 export interface DeltaTransformer extends BaseContract {
@@ -354,12 +303,6 @@ export interface DeltaTransformer extends BaseContract {
     "view"
   >;
 
-  bindDepository: TypedContractMethod<
-    [canonicalDepository: AddressLike],
-    [void],
-    "nonpayable"
-  >;
-
   containsPull: TypedContractMethod<
     [encodedBatch: BytesLike],
     [boolean],
@@ -378,17 +321,11 @@ export interface DeltaTransformer extends BaseContract {
     "view"
   >;
 
-  depository: TypedContractMethod<[], [string], "view">;
-
   encodeBatch: TypedContractMethod<
     [b: DeltaTransformer.BatchStruct],
     [string],
     "view"
   >;
-
-  hashToTimestamp: TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
-
-  revealSecret: TypedContractMethod<[secret: BytesLike], [void], "nonpayable">;
 
   getFunction<T extends ContractMethod = ContractMethod>(
     key: string | FunctionFragment
@@ -416,13 +353,6 @@ export interface DeltaTransformer extends BaseContract {
     "view"
   >;
   getFunction(
-    nameOrSignature: "bindDepository"
-  ): TypedContractMethod<
-    [canonicalDepository: AddressLike],
-    [void],
-    "nonpayable"
-  >;
-  getFunction(
     nameOrSignature: "containsPull"
   ): TypedContractMethod<[encodedBatch: BytesLike], [boolean], "view">;
   getFunction(
@@ -436,36 +366,8 @@ export interface DeltaTransformer extends BaseContract {
     nameOrSignature: "decodeTransformerArgumentListStrict"
   ): TypedContractMethod<[encoded: BytesLike], [string[]], "view">;
   getFunction(
-    nameOrSignature: "depository"
-  ): TypedContractMethod<[], [string], "view">;
-  getFunction(
     nameOrSignature: "encodeBatch"
   ): TypedContractMethod<[b: DeltaTransformer.BatchStruct], [string], "view">;
-  getFunction(
-    nameOrSignature: "hashToTimestamp"
-  ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
-  getFunction(
-    nameOrSignature: "revealSecret"
-  ): TypedContractMethod<[secret: BytesLike], [void], "nonpayable">;
 
-  getEvent(
-    key: "SecretRevealed"
-  ): TypedContractEvent<
-    SecretRevealedEvent.InputTuple,
-    SecretRevealedEvent.OutputTuple,
-    SecretRevealedEvent.OutputObject
-  >;
-
-  filters: {
-    "SecretRevealed(bytes32,bytes32)": TypedContractEvent<
-      SecretRevealedEvent.InputTuple,
-      SecretRevealedEvent.OutputTuple,
-      SecretRevealedEvent.OutputObject
-    >;
-    SecretRevealed: TypedContractEvent<
-      SecretRevealedEvent.InputTuple,
-      SecretRevealedEvent.OutputTuple,
-      SecretRevealedEvent.OutputObject
-    >;
-  };
+  filters: {};
 }

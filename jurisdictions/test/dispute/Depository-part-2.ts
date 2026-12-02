@@ -818,7 +818,7 @@ describe('Depository', () => {
     await depository.connect(left.signer).processBatch(final.encodedBatch, final.hankoData, final.nonce);
 
     // No payment-secret storage was touched: the registry path is disjoint.
-    expect(await transformer.hashToTimestamp(hashNode(pullProof.reveals[3]))).to.equal(0n);
+    expect(await depository.secretReveals(hashNode(pullProof.reveals[3]))).to.equal(0n);
     expect(await depository._reserves(left.entityId, tokenB)).to.equal(1_000n - BigInt(fillRatio));
     expect(await depository._reserves(right.entityId, tokenB)).to.equal(BigInt(fillRatio));
   });
