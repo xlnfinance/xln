@@ -750,10 +750,11 @@ export async function gotoApp(
   const origin = new URL(options.appBaseUrl ?? APP_BASE_URL).origin;
   const timeout = options.initTimeoutMs ?? DEFAULT_INIT_TIMEOUT;
   const current = new URL(page.url());
-  // The gateway owns /app -> /ui/. Keep an open React route and its Runtime
-  // intact; credentials and recovery choices belong to each explicit test flow.
+  // Competitive multi-shell architecture (2026-12-02): React flagship wallet lives
+  // directly at /ui/ while Svelte stays accessible at /app. Keep an open React route
+  // and its Runtime intact; credentials and recovery choices belong to each explicit flow.
   if (current.origin !== origin || !current.pathname.startsWith('/ui/')) {
-    await page.goto(`${origin}/app`, { waitUntil: 'domcontentloaded', timeout });
+    await page.goto(`${origin}/ui/`, { waitUntil: 'domcontentloaded', timeout });
   }
   await expect(page).toHaveURL(new RegExp(`^${escapeRegex(origin)}/ui/`), { timeout });
   await expect(
