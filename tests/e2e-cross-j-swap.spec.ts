@@ -450,7 +450,9 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       expect(bestBidSize, '25 WETH must exceed the best bid and leave a partial remainder').toBeLessThan(
         crossJurisdictionBookQtyLots(WETH, tokenAmount(WETH, 25n)),
       );
-      await faucetOffchain(page, primaryHubApiBaseUrl, source.entityId, hubId, WETH, '25');
+      // Fund 26 WETH so the 25 WETH partial order keeps >=25 WETH outbound capacity
+      // even after H1 auto-collateralizes and deducts its 1 bps + base collateral fee.
+      await faucetOffchain(page, primaryHubApiBaseUrl, source.entityId, hubId, WETH, '26');
       await waitForOutCapAtLeast(page, source.entityId, hubId, WETH, tokenAmount(WETH, 25n));
       const [partialSourceBefore, partialTargetBefore] = await Promise.all([
         readCrossState(page, source, hubId),
