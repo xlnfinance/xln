@@ -40,7 +40,12 @@ export function isNumbered(entityId: string): boolean {
 	}
 }
 
-export type ReleaseState = { pendingNonce: bigint | null; confirmedNonce: bigint; generation: number };
+export type ReleaseState = {
+	pendingNonce: bigint | null;
+	anyPending: boolean;
+	confirmedNonce: bigint;
+	generation: number;
+};
 
 export function releaseState(frame: RuntimeAdapterViewFrame | null): ReleaseState {
 	const state = frame?.activeEntity?.core?.entityProviderActionState;
@@ -48,6 +53,7 @@ export function releaseState(frame: RuntimeAdapterViewFrame | null): ReleaseStat
 	const pendingRelease = pending && pending.payload.kind === 'releaseControlShares' ? pending : null;
 	return {
 		pendingNonce: pendingRelease ? BigInt(pendingRelease.actionNonce) : null,
+		anyPending: Boolean(pending),
 		confirmedNonce: state?.confirmedNonce ?? 0n,
 		generation: Number(state?.generation ?? 0),
 	};
@@ -117,10 +123,10 @@ export async function readCorporatePassport(entityId: string, signerId: string):
 	const entityNumber = BigInt(canonicalId);
 	const treasury = entityTreasuryAddress(entityNumber);
 	const jadapter = await hostedJAdapter(entityId, signerId);
-	const [entity, boardEpoch, proposalSnapshotTs, tokenIds, latestBlock, registry] = await Promise.all([
+	const [entity, boardEpoch, pendingProposalNonce, tokenIds, latestBlock, registry] = await Promise.all([
 		jadapter.entityProvider.entities(canonicalId),
 		jadapter.entityProvider.boardEpochs(canonicalId),
-		jadapter.entityProvider.proposalSnapshotTs(canonicalId),
+		jadapter.entityProvider.pendingProposalNonce(canonicalId),
 		jadapter.entityProvider.getTokenIds(entityNumber),
 		jadapter.provider.getBlock('latest'),
 		jadapter.getTokenRegistry(),
@@ -142,7 +148,7 @@ export async function readCorporatePassport(entityId: string, signerId: string):
 		boardEpoch: BigInt(boardEpoch),
 		currentBoardHash: normalize(entity.currentBoardHash),
 		proposedBoardHash: normalize(entity.proposedBoardHash),
-		proposalSnapshotTs: BigInt(proposalSnapshotTs),
+		pendingProposalNonce: BigInt(pendingProposalNonce),
 		activateAt: BigInt(entity.activateAt),
 		previousBoardHash: normalize(entity.previousBoardHash),
 		previousBoardValidUntil: BigInt(entity.previousBoardValidUntil),
@@ -163,9 +169,9 @@ export async function readTakeoverStatus(entityId: string, signerId: string, tar
 	const targetNum = BigInt(targetId);
 	const treasury = entityTreasuryAddress(targetNum);
 	const jadapter = await hostedJAdapter(entityId, signerId);
-	const [entity, proposalSnapshotTs, tokenIds, latestBlock, registry] = await Promise.all([
+	const [entity, pendingProposalNonce, tokenIds, latestBlock, registry] = await Promise.all([
 		jadapter.entityProvider.entities(targetId),
-		jadapter.entityProvider.proposalSnapshotTs(targetId),
+		jadapter.entityProvider.pendingProposalNonce(targetId),
 		jadapter.entityProvider.getTokenIds(targetNum),
 		jadapter.provider.getBlock('latest'),
 		jadapter.getTokenRegistry(),
@@ -175,8 +181,13 @@ export async function readTakeoverStatus(entityId: string, signerId: string, tar
 	const ctrlInTreasury = BigInt(await jadapter.entityProvider.balanceOf(treasury, ctrlTokenId));
 	const control = registry.find(token => token.tokenType === 2 &&
 		normalize(token.address) === normalize(jadapter.addresses.entityProvider) && token.externalTokenId === BigInt(targetId));
+	// Mirror on-chain anti-flash-loan voting snapshot (`block.timestamp - 1`).
+	const snapshotTs = Math.max(0, Number(latestBlock.timestamp) - 1);
 	const [support, ownReserve] = control
-		? await Promise.all([jadapter.getReserves(entityId, control.tokenId), jadapter.getReserves(targetId, control.tokenId)])
+		? await Promise.all([
+			jadapter.depository.reserveBalanceAt(entityId, control.tokenId, snapshotTs).then(BigInt),
+			jadapter.depository.reserveBalanceAt(targetId, control.tokenId, snapshotTs).then(BigInt),
+		])
 		: [0n, 0n];
 	const capTable = computeCapTable(ENTITY_SHARE_SUPPLY, ctrlInTreasury, ownReserve);
 	const majority = computeCirculatingMajority(support, capTable.externalCirculating);
@@ -185,7 +196,8 @@ export async function readTakeoverStatus(entityId: string, signerId: string, tar
 		targetEntityId: normalize(targetId),
 		currentBoardHash: normalize(entity.currentBoardHash),
 		proposedBoardHash: normalize(entity.proposedBoardHash),
-		proposalSnapshotTs: BigInt(proposalSnapshotTs),
+		pendingProposalNonce: BigInt(pendingProposalNonce),
+		previousBoardValidUntil2: BigInt(entity.previousBoardValidUntil2),
 		currentUnix: BigInt(latestBlock.timestamp),
 		activateAt: BigInt(entity.activateAt),
 		externalCirculating: capTable.externalCirculating,
@@ -198,13 +210,18 @@ export async function proposeTakeover(entityId: string, signerId: string, target
 	const xln = await getXLN();
 	const { env, replica } = requireTarget(targetEntityId, signerId);
 	const board = takeoverBoard(replica.state.config.mode, signerId);
-	const boardHash = normalize(
-		xln.hashBoard(
-			xln.encodeBoard({ ...board, ...(replica.state.config.jurisdiction ? { jurisdiction: structuredClone(replica.state.config.jurisdiction) } : {}) }, env),
-		),
+	const encodedBoard = xln.encodeBoard(
+		{ ...board, ...(replica.state.config.jurisdiction ? { jurisdiction: structuredClone(replica.state.config.jurisdiction) } : {}) },
+		env,
 	);
+	const boardHash = normalize(xln.hashBoard(encodedBoard));
 	const jadapter = await hostedJAdapter(entityId, signerId);
-	const actionNonce = BigInt(await jadapter.entityProvider.boardActionNonces(replica.state.entityId)) + 1n;
+	// proposeBoard accepts only committed (on-chain validated) board preimages.
+	if (!(await jadapter.entityProvider.committedBoards(boardHash))) {
+		const commitReceipt = await (await jadapter.entityProvider.commitBoard(encodedBoard)).wait();
+		if (commitReceipt?.status !== 1) throw new Error(`BOARD_COMMIT_FAILED:${boardHash}`);
+	}
+	const actionNonce = BigInt(await jadapter.entityProvider.controlActionNonces(replica.state.entityId)) + 1n;
 	const input = buildControlBoardProposalInput({
 		shareholderEntityId: xln.toEntityId(entityId),
 		signerId: normalize(signerId),

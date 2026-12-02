@@ -368,7 +368,7 @@
     on:click={placeSwapOffer}
     disabled={placingSwapOffer || maxFee === null || minNetReceive === null || Boolean(swapActionDisabledReason)}
   >
-    {placingSwapOffer ? swapSubmitLabel : (swapActionDisabledReason || swapSubmitLabel)}
+    {swapSubmitLabel}
   </button>
   {#if swapActionDisabledReason || submitError}
     <p class="swap-ticket-error" data-testid="swap-ticket-error">{submitError || swapActionDisabledReason}</p>

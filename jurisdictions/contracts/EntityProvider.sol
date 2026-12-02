@@ -95,13 +95,24 @@ contract EntityProvider is ERC1155 {
   mapping(uint256 => mapping(address => Checkpoints.Trace208)) private _dividendCheckpoints;
   // Appended strictly after slot 12 so `ENTITY_PROVIDER_SLOTS` (3,4,5,7,11) and
   // `ENTITY_FIELD_OFFSETS` (0..9) stay byte-for-byte intact for eth_getProof anchors.
-  // Records the exact historical voting record date (`block.timestamp - 1`) of
-  // each entity's pending board proposal.
-  mapping(bytes32 => uint48) public proposalSnapshotTs;
+  // Exact nonce of the currently pending board proposal (across either boardActionNonces
+  // or controlActionNonces) so cancellation always binds to and emits the exact nonce.
+  mapping(bytes32 => uint256) public pendingProposalNonce;
   // Historical Class A CONTROL balance held in `entityTreasury(entityNumber)`.
   // Subtracted alongside the entity's own settled Depository reserve to derive
   // exact circulating CONTROL supply at `snapshotTs` (DGCL §160(c) / Irish CA s.109).
   mapping(uint256 => Checkpoints.Trace208) private _controlTreasuryCheckpoints;
+  // Isolated Class A CONTROL shareholder nonce lane (`proposeBoard(CONTROL)`,
+  // `extendFoundationDelay`, `releaseControlSharesByControl`). A hostile Board
+  // can never front-run or invalidate collected shareholder signatures by bumping
+  // `entityActionNonces` or `boardActionNonces`.
+  mapping(bytes32 => uint256) public controlActionNonces;
+  // Historical Class A CONTROL ERC-1155 balance held by each approved Share Depository.
+  // Bounds `(ownReserve + voterSupport) <= heldAtSnapshot` at `snapshotTs` (CRIT-1),
+  // eliminating post-snapshot withdrawal DoS and live-vs-historical custody skew.
+  mapping(uint256 => mapping(address => Checkpoints.Trace208)) private _depositoryControlCheckpoints;
+  // O(1) membership index for `_shareDepositories` (used inside `_update` hook).
+  mapping(address => bool) private _isApprovedDepository;
 
   // Fixed token supplies for all entities (immutable and fair)
   uint256 public constant TOTAL_CONTROL_SUPPLY = 100_000_000_000;
@@ -116,6 +127,8 @@ contract EntityProvider is ERC1155 {
   bytes32 public constant FOUNDATION_ACTION_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_FOUNDATION_ACTION_V1");
   bytes32 public constant EXTEND_FOUNDATION_DELAY_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_EXTEND_FOUNDATION_DELAY_V1");
   bytes32 public constant CONTROL_RELEASE_SHARES_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_CONTROL_RELEASE_SHARES_V1");
+  bytes32 public constant CONTROL_SHARE_RELEASE_DIRECT_TAG = keccak256("CONTROL_SHARE_RELEASE_DIRECT");
+  bytes32 public constant DIVIDEND_SHARE_RELEASE_DIRECT_TAG = keccak256("DIVIDEND_SHARE_RELEASE_DIRECT");
   bytes32 public constant FOUNDATION_REGISTER_ENTITY = keccak256("REGISTER_ENTITY");
   bytes32 public constant FOUNDATION_REGISTER_TOKEN = keccak256("REGISTER_EXTERNAL_TOKEN");
   bytes32 public constant FOUNDATION_ADD_SHARE_DEPOSITORY = keccak256("ADD_SHARE_DEPOSITORY");
@@ -254,16 +267,14 @@ contract EntityProvider is ERC1155 {
       revert ShareDepositoryBindingInvalid();
     }
     if (_shareDepositories.length >= MAX_SHARE_DEPOSITORIES) revert ShareDepositoryLimit();
-    if (_isShareDepository(depository)) revert ShareDepositoryAlreadyBound();
+    if (_isApprovedDepository[depository]) revert ShareDepositoryAlreadyBound();
+    _isApprovedDepository[depository] = true;
     _shareDepositories.push(depository);
     emit ShareDepositoryBound(depository);
   }
 
   function _isShareDepository(address depository) private view returns (bool) {
-    for (uint256 i = 0; i < _shareDepositories.length; i++) {
-      if (_shareDepositories[i] == depository) return true;
-    }
-    return false;
+    return _isApprovedDepository[depository];
   }
 
   /// @notice Primary (first-bound) share Depository; zero before binding.
@@ -299,6 +310,16 @@ contract EntityProvider is ERC1155 {
       revert ShareDepositoryBindingInvalid();
     }
     tokenId = IEntityShareDepository(depository).registerExternalToken(tokenType, contractAddress, externalTokenId);
+    if (
+      tokenType == 2 &&
+      contractAddress == address(this) &&
+      (externalTokenId >> 255) == 0 &&
+      _isApprovedDepository[depository]
+    ) {
+      bytes32 entityId = bytes32(externalTokenId);
+      controlReserveTokenIds[entityId][depository] = tokenId;
+      emit ControlReserveTokenSynced(entityId, depository, tokenId);
+    }
     emit ExternalTokenListed(depository, tokenType, contractAddress, externalTokenId, tokenId);
   }
 
@@ -345,7 +366,7 @@ contract EntityProvider is ERC1155 {
       for (uint256 j = 0; j < i; j++) {
         if (board.entityIds[j] == id) revert InvalidBoard();
       }
-      if (i == 0 && first < nextNumber) continue; // numbered entity at slot 0 cannot sign
+      if (i == 0 && first <= nextNumber) continue; // numbered entity (or about-to-be-assigned id) at slot 0 cannot sign
       total += board.votingPowers[i];
     }
     if (total < board.votingThreshold) revert InvalidBoard();
@@ -434,7 +455,7 @@ contract EntityProvider is ERC1155 {
     uint32 oldDelay = entity.articles.foundationDelay;
     if (oldDelay == 0) revert InvalidFoundationDelay();
     if (newFoundationDelay != 0 && newFoundationDelay <= oldDelay) revert InvalidFoundationDelay();
-    uint256 actionNonce = boardActionNonces[entityId] + 1;
+    uint256 actionNonce = controlActionNonces[entityId] + 1;
     bytes32 digest = keccak256(abi.encode(
       EXTEND_FOUNDATION_DELAY_DOMAIN,
       block.chainid,
@@ -445,8 +466,23 @@ contract EntityProvider is ERC1155 {
       actionNonce
     ));
     _requireReserveControlMajority(entityId, digest, controlHankos, uint48(block.timestamp - 1));
-    boardActionNonces[entityId] = actionNonce;
+    controlActionNonces[entityId] = actionNonce;
     entity.articles.foundationDelay = newFoundationDelay;
+    // Permanently renouncing Foundation rescue (`newFoundationDelay == 0`) immediately
+    // cancels any pending Foundation board proposal so it can neither activate later
+    // nor linger as a zombie proposal.
+    if (
+      newFoundationDelay == 0 &&
+      entity.proposedBoardHash != bytes32(0) &&
+      entity.proposerType == ProposerType.FOUNDATION
+    ) {
+      bytes32 cancelledHash = entity.proposedBoardHash;
+      uint256 cancelledNonce = pendingProposalNonce[entityId];
+      entity.proposedBoardHash = bytes32(0);
+      entity.activateAt = 0;
+      pendingProposalNonce[entityId] = 0;
+      emit ProposalCancelled(entityId, cancelledHash, ProposerType.FOUNDATION, ProposerType.CONTROL, cancelledNonce);
+    }
     emit FoundationDelayExtended(entityId, oldDelay, newFoundationDelay);
   }
 
@@ -464,6 +500,10 @@ contract EntityProvider is ERC1155 {
     (uint256 controlTokenId, ) = getTokenIds(entityNumber);
     internalTokenId = IEntityShareDepository(depository).registerExternalToken(2, address(this), controlTokenId);
     controlReserveTokenIds[entityId][depository] = internalTokenId;
+    uint256 depBal = balanceOf(depository, controlTokenId);
+    if (depBal > 0 && _depositoryControlCheckpoints[controlTokenId][depository].length() == 0) {
+      _depositoryControlCheckpoints[controlTokenId][depository].push(uint48(block.timestamp), uint208(depBal));
+    }
     emit ControlReserveTokenSynced(entityId, depository, internalTokenId);
   }
 
@@ -575,18 +615,23 @@ contract EntityProvider is ERC1155 {
       if (!_hasHigherPriority(proposerType, entity.proposerType)) revert BoardProposalPriority();
     }
 
-    uint256 actionNonce = boardActionNonces[entityId] + 1;
+    bool isControlLane = proposerType == ProposerType.CONTROL;
+    uint256 actionNonce = (isControlLane ? controlActionNonces[entityId] : boardActionNonces[entityId]) + 1;
     uint48 snapshotTs = uint48(block.timestamp - 1);
     bytes32 proposalHash = computeBoardProposalHash(entityId, newBoardHash, proposerType, actionNonce);
     _requireBoardAuthority(entityId, proposerType, proposalHash, authorizations, snapshotTs);
 
     uint256 activateAt = block.timestamp + _authorityDelay(articles, proposerType);
 
-    boardActionNonces[entityId] = actionNonce;
+    if (isControlLane) {
+      controlActionNonces[entityId] = actionNonce;
+    } else {
+      boardActionNonces[entityId] = actionNonce;
+    }
     entity.proposedBoardHash = newBoardHash;
     entity.activateAt = activateAt;
     entity.proposerType = proposerType;
-    proposalSnapshotTs[entityId] = snapshotTs;
+    pendingProposalNonce[entityId] = actionNonce;
 
     emit BoardProposed(entityId, newBoardHash, proposerType, actionNonce, activateAt);
   }
@@ -599,6 +644,9 @@ contract EntityProvider is ERC1155 {
     Entity storage entity = entities[entityId];
     require(entity.currentBoardHash != bytes32(0), "Entity doesn't exist");
     require(entity.proposedBoardHash != bytes32(0), "No proposed board");
+    // Re-verify the proposing lane is still enabled (e.g. Foundation authority
+    // may have been permanently renounced via `extendFoundationDelay(0)`).
+    _requireAuthorityEnabled(entity.articles, entity.proposerType);
     require(block.timestamp >= entity.activateAt, "Delay period not met");
     // Two historical boards can verify dispute evidence. Activation only waits
     // while BOTH retired slots are still inside their seven-day windows, so a
@@ -616,7 +664,7 @@ contract EntityProvider is ERC1155 {
     boardEpochs[entityId] += 1;
     entity.proposedBoardHash = bytes32(0);
     entity.activateAt = 0;
-    proposalSnapshotTs[entityId] = 0;
+    pendingProposalNonce[entityId] = 0;
 
     emit BoardActivated(entityId, previousBoardHash, proposedBoardHash, previousBoardValidUntil, boardEpochs[entityId]);
   }
@@ -625,10 +673,10 @@ contract EntityProvider is ERC1155 {
    * @notice Cancel a pending board proposal.
    * @dev Allowed for any strictly higher authority lane (CONTROL > BOARD >
    *      DIVIDEND > FOUNDATION) OR for a checkpointed >50% Class A CONTROL
-   *      majority cancelling a pending CONTROL proposal. Because cancellation
-   *      terminates the proposal (`proposedBoardHash = 0`) instead of restarting
-   *      the delay timer, it prevents uncancellable CONTROL lock-in without
-   *      reintroducing mutual-replacement livelock.
+   *      majority cancelling a pending CONTROL proposal. Evaluated at fresh
+   *      `block.timestamp - 1` (CRIT-2 anti-deadlock): still flash-loan-proof
+   *      while ensuring current legitimate majority can always cancel a proposal
+   *      submitted under a temporary or borrowed past snapshot.
    * @param entityId The entity ID
    * @param proposerType Who is cancelling (BOARD, CONTROL, DIVIDEND)
    * @param authorizations Authority-specific signatures or one Hanko
@@ -646,7 +694,7 @@ contract EntityProvider is ERC1155 {
     bool sameTierControlCancel = proposerType == ProposerType.CONTROL && proposedBy == ProposerType.CONTROL;
     if (!sameTierControlCancel && !_hasHigherPriority(proposerType, proposedBy)) revert CancellationPriority();
     _requireAuthorityEnabled(articles, proposerType);
-    uint256 actionNonce = boardActionNonces[entityId];
+    uint256 actionNonce = pendingProposalNonce[entityId];
     bytes32 cancelHash = computeBoardProposalCancelHash(
       entityId,
       entity.proposedBoardHash,
@@ -654,14 +702,13 @@ contract EntityProvider is ERC1155 {
       proposerType,
       actionNonce
     );
-    uint48 snapshotTs = proposalSnapshotTs[entityId];
-    if (snapshotTs == 0) snapshotTs = uint48(block.timestamp - 1);
+    uint48 snapshotTs = uint48(block.timestamp - 1);
     _requireBoardAuthority(entityId, proposerType, cancelHash, authorizations, snapshotTs);
 
     bytes32 proposedBoardHash = entity.proposedBoardHash;
     entity.proposedBoardHash = bytes32(0);
     entity.activateAt = 0;
-    proposalSnapshotTs[entityId] = 0;
+    pendingProposalNonce[entityId] = 0;
 
     emit ProposalCancelled(entityId, proposedBoardHash, proposedBy, proposerType, actionNonce);
   }
@@ -933,11 +980,16 @@ contract EntityProvider is ERC1155 {
         )
       );
       if (!ownOk || ownData.length != 32) continue;
-      uint256 held = balanceOf(depository, controlTokenId);
+      // CRIT-1: Enforce joint historical custody ceiling (`ownDep + depositorySupport <= heldAtSnapshot`).
+      // Using checkpointed ERC-1155 Depository custody at `snapshotTs` prevents both post-snapshot
+      // withdrawal DoS and double-counting own-reserve + voter-support beyond held shares.
+      uint256 heldAtSnapshot = _depositoryControlCheckpoints[controlTokenId][depository].upperLookupRecent(snapshotTs);
       uint256 ownDep = abi.decode(ownData, (uint256));
-      ownReserveAtSnapshot += ownDep < held ? ownDep : held;
-      // A Depository can never report more weight than the shares it holds.
-      totalSupport += depositorySupport < held ? depositorySupport : held;
+      if (ownDep > heldAtSnapshot) ownDep = heldAtSnapshot;
+      uint256 remainingHeld = heldAtSnapshot - ownDep;
+      if (depositorySupport > remainingHeld) depositorySupport = remainingHeld;
+      ownReserveAtSnapshot += ownDep;
+      totalSupport += depositorySupport;
     }
     if (!anyRegistered) revert ShareDepositoryRequired();
     uint256 treasuryAtSnapshot = _controlTreasuryCheckpoints[controlTokenId].upperLookupRecent(snapshotTs);
@@ -1107,12 +1159,6 @@ contract EntityProvider is ERC1155 {
     bytes calldata hankoData
   ) external {
     bytes32 entityId = bytes32(entityNumber);
-    // Anti-dilution guard: once external Class A CONTROL shares circulate, a
-    // Board cannot unilaterally move its own treasury CONTROL shares out of
-    // custody to dilute existing voting shareholders.
-    if (tokenId == entityNumber && _hasExternalCirculatingControl(entityNumber)) {
-      revert ControlAuthorityRequired();
-    }
     uint256 actionNonce = entityActionNonces[entityId] + 1;
 
     bytes32 transferHash = computeEntityTransferHankoHash(
@@ -1125,6 +1171,12 @@ contract EntityProvider is ERC1155 {
     
     (bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, transferHash);
     require(valid && recoveredEntityId == entityId, "Invalid entity signature");
+    // Anti-dilution guard: once external Class A CONTROL shares circulate, a
+    // Board cannot unilaterally move its own treasury CONTROL shares out of
+    // custody to dilute existing voting shareholders.
+    if (tokenId == entityNumber && _hasExternalCirculatingControl(entityNumber)) {
+      revert ControlAuthorityRequired();
+    }
     entityActionNonces[entityId] = actionNonce;
     
     // Execute transfer
@@ -1249,6 +1301,38 @@ contract EntityProvider is ERC1155 {
     );
   }
 
+  function _executeShareRelease(
+    uint256 entityNumber,
+    bytes32 entityId,
+    address recipient,
+    bytes32 beneficiaryEntity,
+    bool directCredit,
+    uint256 controlAmount,
+    uint256 dividendAmount,
+    string calldata purpose
+  ) private {
+    address entityAddress = entityTreasury(entityNumber);
+    (uint256 controlTokenId, uint256 dividendTokenId) = getTokenIds(entityNumber);
+    if (controlAmount > 0) {
+      require(balanceOf(entityAddress, controlTokenId) >= controlAmount, "Insufficient control tokens");
+      controlReserveTokenIds[entityId][recipient] = IEntityShareDepository(recipient)
+        .registerExternalToken(2, address(this), controlTokenId);
+      bytes memory cbData = directCredit
+        ? abi.encode(CONTROL_SHARE_RELEASE_DIRECT_TAG, beneficiaryEntity, purpose)
+        : abi.encode("CONTROL_SHARE_RELEASE", purpose);
+      _safeTransferFrom(entityAddress, recipient, controlTokenId, controlAmount, cbData);
+    }
+    if (dividendAmount > 0) {
+      require(balanceOf(entityAddress, dividendTokenId) >= dividendAmount, "Insufficient dividend tokens");
+      IEntityShareDepository(recipient).registerExternalToken(2, address(this), dividendTokenId);
+      bytes memory cbData = directCredit
+        ? abi.encode(DIVIDEND_SHARE_RELEASE_DIRECT_TAG, beneficiaryEntity, purpose)
+        : abi.encode("DIVIDEND_SHARE_RELEASE", purpose);
+      _safeTransferFrom(entityAddress, recipient, dividendTokenId, dividendAmount, cbData);
+    }
+    emit ControlSharesReleased(entityId, recipient, controlAmount, dividendAmount, purpose);
+  }
+
   /**
    * @notice Release entity control and/or dividend shares to an explicit custodian.
    * @dev This operation targets an IEntityShareDepository. Each released class
@@ -1275,12 +1359,6 @@ contract EntityProvider is ERC1155 {
     
     bytes32 entityId = bytes32(entityNumber);
     require(entities[entityId].currentBoardHash != bytes32(0), "Entity doesn't exist");
-    // Anti-dilution guard: once external Class A CONTROL shares circulate,
-    // issuing additional CONTROL shares from treasury requires explicit CONTROL
-    // majority consent via `releaseControlSharesByControl`.
-    if (controlAmount > 0 && _hasExternalCirculatingControl(entityNumber)) {
-      revert ControlAuthorityRequired();
-    }
     uint256 actionNonce = entityActionNonces[entityId] + 1;
     
     bytes32 releaseHash = computeReleaseControlSharesHankoHash(
@@ -1294,29 +1372,15 @@ contract EntityProvider is ERC1155 {
     
     (bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, releaseHash);
     require(valid && recoveredEntityId == entityId, "Invalid entity signature");
+    // Anti-dilution guard: once external Class A CONTROL shares circulate,
+    // issuing additional CONTROL shares from treasury requires explicit CONTROL
+    // majority consent via `releaseControlSharesByControl`.
+    if (controlAmount > 0 && _hasExternalCirculatingControl(entityNumber)) {
+      revert ControlAuthorityRequired();
+    }
     entityActionNonces[entityId] = actionNonce;
     
-    address entityAddress = entityTreasury(entityNumber);
-    (uint256 controlTokenId, uint256 dividendTokenId) = getTokenIds(entityNumber);
-    
-    // Transfer control tokens if requested
-    if (controlAmount > 0) {
-      require(balanceOf(entityAddress, controlTokenId) >= controlAmount, "Insufficient control tokens");
-      controlReserveTokenIds[entityId][recipient] = IEntityShareDepository(recipient)
-        .registerExternalToken(2, address(this), controlTokenId);
-      _safeTransferFrom(entityAddress, recipient, controlTokenId, controlAmount,
-        abi.encode("CONTROL_SHARE_RELEASE", purpose));
-    }
-    
-    // Transfer dividend tokens if requested  
-    if (dividendAmount > 0) {
-      require(balanceOf(entityAddress, dividendTokenId) >= dividendAmount, "Insufficient dividend tokens");
-      IEntityShareDepository(recipient).registerExternalToken(2, address(this), dividendTokenId);
-      _safeTransferFrom(entityAddress, recipient, dividendTokenId, dividendAmount,
-        abi.encode("DIVIDEND_SHARE_RELEASE", purpose));
-    }
-    
-    emit ControlSharesReleased(entityId, recipient, controlAmount, dividendAmount, purpose);
+    _executeShareRelease(entityNumber, entityId, recipient, bytes32(0), false, controlAmount, dividendAmount, purpose);
     emit EntityProviderActionExecuted(
       entityId,
       actionNonce,
@@ -1328,13 +1392,16 @@ contract EntityProvider is ERC1155 {
   /**
    * @notice Release additional treasury CONTROL (and/or DIVIDEND) shares once
    *         external CONTROL shares are already circulating, authorized by a
-   *         checkpointed >50% Class A CONTROL majority.
-   * @dev Prevents silent Board voting dilution (TradFi shareholder pre-emption
-   *      & authorized-issuance control enforced cryptographically on chain).
+   *         checkpointed >50% Class A CONTROL majority and credited DIRECTLY
+   *         to `beneficiaryEntity`'s Depository reserve (CRIT-3 Option 1A).
+   * @dev Uses isolated `controlActionNonces` so a hostile Board cannot front-run
+   *      the shareholder issuance, and bypasses the Board's own reserve so newly
+   *      authorized shares can never be diverted by Board `processBatch` spend.
    */
   function releaseControlSharesByControl(
     uint256 entityNumber,
     address recipient,
+    bytes32 beneficiaryEntity,
     uint256 controlAmount,
     uint256 dividendAmount,
     string calldata purpose,
@@ -1344,7 +1411,8 @@ contract EntityProvider is ERC1155 {
     require(controlAmount > 0 || dividendAmount > 0, "Must release some tokens");
     bytes32 entityId = bytes32(entityNumber);
     if (entities[entityId].currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
-    uint256 actionNonce = entityActionNonces[entityId] + 1;
+    if (beneficiaryEntity == bytes32(0) || beneficiaryEntity == entityId) revert InvalidAuthorityAuthorization();
+    uint256 actionNonce = controlActionNonces[entityId] + 1;
     bytes32 digest = keccak256(abi.encode(
       CONTROL_RELEASE_SHARES_DOMAIN,
       block.chainid,
@@ -1352,30 +1420,25 @@ contract EntityProvider is ERC1155 {
       entityNumber,
       boardEpochs[entityId],
       recipient,
+      beneficiaryEntity,
       controlAmount,
       dividendAmount,
       keccak256(bytes(purpose)),
       actionNonce
     ));
     _requireReserveControlMajority(entityId, digest, controlHankos, uint48(block.timestamp - 1));
-    entityActionNonces[entityId] = actionNonce;
+    controlActionNonces[entityId] = actionNonce;
 
-    address entityAddress = entityTreasury(entityNumber);
-    (uint256 controlTokenId, uint256 dividendTokenId) = getTokenIds(entityNumber);
-    if (controlAmount > 0) {
-      require(balanceOf(entityAddress, controlTokenId) >= controlAmount, "Insufficient control tokens");
-      controlReserveTokenIds[entityId][recipient] = IEntityShareDepository(recipient)
-        .registerExternalToken(2, address(this), controlTokenId);
-      _safeTransferFrom(entityAddress, recipient, controlTokenId, controlAmount,
-        abi.encode("CONTROL_SHARE_RELEASE", purpose));
-    }
-    if (dividendAmount > 0) {
-      require(balanceOf(entityAddress, dividendTokenId) >= dividendAmount, "Insufficient dividend tokens");
-      IEntityShareDepository(recipient).registerExternalToken(2, address(this), dividendTokenId);
-      _safeTransferFrom(entityAddress, recipient, dividendTokenId, dividendAmount,
-        abi.encode("DIVIDEND_SHARE_RELEASE", purpose));
-    }
-    emit ControlSharesReleased(entityId, recipient, controlAmount, dividendAmount, purpose);
+    _executeShareRelease(
+      entityNumber,
+      entityId,
+      recipient,
+      beneficiaryEntity,
+      true,
+      controlAmount,
+      dividendAmount,
+      purpose
+    );
     emit EntityProviderActionExecuted(
       entityId,
       actionNonce,
@@ -1426,10 +1489,10 @@ contract EntityProvider is ERC1155 {
   }
 
   /// @dev Checkpoint dividend balances (high-bit token ids) on every transfer AND
-  ///      checkpoint Class A CONTROL balances of `entityTreasury(id)` whenever
-  ///      shares enter or leave the issuer's own treasury. Both lanes can then
-  ///      compute exact historical circulating supply at `snapshotTs` with zero
-  ///      flash-loan exposure and zero extra gas on secondary CONTROL transfers.
+  ///      checkpoint Class A CONTROL balances of `entityTreasury(id)` and approved
+  ///      Share Depositories whenever shares enter or leave custody. Both lanes
+  ///      derive exact historical circulating supply and custody ceilings at `snapshotTs`
+  ///      with zero flash-loan exposure and zero extra gas on secondary transfers.
   function _update(
     address from,
     address to,
@@ -1445,11 +1508,27 @@ contract EntityProvider is ERC1155 {
         if (from == treasury || to == treasury) {
           _controlTreasuryCheckpoints[id].push(key, uint208(balanceOf(treasury, id)));
         }
+        if (from != address(0) && _isApprovedDepository[from]) {
+          _depositoryControlCheckpoints[id][from].push(key, uint208(balanceOf(from, id)));
+        }
+        if (to != address(0) && _isApprovedDepository[to]) {
+          _depositoryControlCheckpoints[id][to].push(key, uint208(balanceOf(to, id)));
+        }
         continue;
       }
       if (from != address(0)) _dividendCheckpoints[id][from].push(key, uint208(balanceOf(from, id)));
       if (to != address(0)) _dividendCheckpoints[id][to].push(key, uint208(balanceOf(to, id)));
     }
+  }
+
+  /// @notice Historical Class A CONTROL ERC-1155 custody balance of an approved
+  ///         Depository at unix second `timestamp` (checkpointed).
+  function depositoryControlBalanceAt(
+    uint256 controlTokenId,
+    address depository,
+    uint48 timestamp
+  ) external view returns (uint256) {
+    return _depositoryControlCheckpoints[controlTokenId][depository].upperLookupRecent(timestamp);
   }
 
   /// @notice Dividend balance of `account` as of unix second `timestamp` (checkpointed).

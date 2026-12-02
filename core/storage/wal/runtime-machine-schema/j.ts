@@ -112,7 +112,11 @@ const validateEntityProviderPayload = (value: unknown, code: string): void => {
     const cancel = requireBoundaryRecord(payload['cancel'], `${code}_CANCEL`);
     requireExactBoundaryKeys(cancel, ['cancelledActionHash', 'cancelledActionKind'], [], `${code}_CANCEL_FIELDS`);
     requireString(cancel['cancelledActionHash'], `${code}_CANCEL_HASH`);
-    if (cancel['cancelledActionKind'] !== 0 && cancel['cancelledActionKind'] !== 1) throw new Error(`${code}_CANCEL_KIND`);
+    if (
+      cancel['cancelledActionKind'] !== 0 &&
+      cancel['cancelledActionKind'] !== 1 &&
+      cancel['cancelledActionKind'] !== 2
+    ) throw new Error(`${code}_CANCEL_KIND`);
   } else throw new Error(`${code}_KIND`);
 };
 

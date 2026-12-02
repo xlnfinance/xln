@@ -276,13 +276,12 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     bytes32 packedToken = _packTokenReference(tokenType, contractAddress, externalTokenId);
     tokenId = tokenToId[packedToken];
     if (tokenId != 0) return tokenId;
-    (, bool validSupply) = Account.readFixedTokenSupply(
+    if (!NftCustody.isValidExternalToken(
       tokenType,
       contractAddress,
       externalTokenId,
       entityProvider
-    );
-    if (!validSupply) revert E11();
+    )) revert E11();
 
     _tokens.push(TokenMetadata({
       contractAddress: contractAddress,
@@ -364,12 +363,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     if (encodedBatch.length > MAX_ENCODED_BATCH_BYTES) revert E10();
     Batch memory batch = abi.decode(encodedBatch, (Batch));
     DepositoryBounds.assertBatch(batch);
-    Account.validateDisputeProofs(
-      batch.disputeStarts,
-      batch.counterDisputes,
-      batch.disputeFinalizations
-    );
-    bytes32 batchHash = Account.computeBatchHankoHash(DOMAIN_SEPARATOR, encodedBatch, nonce);
+    bytes32 batchHash = DepositoryBounds.computeBatchHankoHash(DOMAIN_SEPARATOR, encodedBatch, nonce);
     (bytes32 entityId, bool hankoValid) =
       EntityProvider(entityProvider).verifyCurrentHankoSignature(
         hankoData,
@@ -698,14 +692,12 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       params.tokenType = meta.tokenType;
     }
 
-    if (params.tokenType == TypeERC20) {
-      params.amount = NftCustody.depositERC20(params.contractAddress, params.amount);
-    } else if (params.tokenType == TypeERC721) {
-      NftCustody.depositERC721(params.contractAddress, params.externalTokenId);
-      params.amount = 1;
-    } else if (params.tokenType == TypeERC1155) {
-      NftCustody.depositERC1155(params.contractAddress, params.externalTokenId, params.amount);
-    }
+    params.amount = NftCustody.depositToken(
+      params.tokenType,
+      params.contractAddress,
+      params.externalTokenId,
+      params.amount
+    );
 
     _increaseReserve(targetEntity, params.internalTokenId, params.amount);
   }
@@ -723,13 +715,13 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     if (meta.tokenType == TypeERC721 && params.amount != 1) revert E1();
     _decreaseReserve(entity, params.tokenId, params.amount);
 
-    if (meta.tokenType == TypeERC20) {
-      NftCustody.withdrawERC20(meta.contractAddress, params.amount, recipient);
-    } else if (meta.tokenType == TypeERC721) {
-      NftCustody.withdrawERC721(meta.contractAddress, meta.externalTokenId, recipient);
-    } else if (meta.tokenType == TypeERC1155) {
-      NftCustody.withdrawERC1155(meta.contractAddress, meta.externalTokenId, params.amount, recipient);
-    }
+    NftCustody.withdrawToken(
+      meta.tokenType,
+      meta.contractAddress,
+      meta.externalTokenId,
+      params.amount,
+      recipient
+    );
     return true;
   }
   // ReserveToReserve struct is in Types.sol
@@ -1050,21 +1042,41 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     }
   }
 
+  bytes32 private constant CONTROL_SHARE_RELEASE_DIRECT_TAG = keccak256("CONTROL_SHARE_RELEASE_DIRECT");
+  bytes32 private constant DIVIDEND_SHARE_RELEASE_DIRECT_TAG = keccak256("DIVIDEND_SHARE_RELEASE_DIRECT");
+
   /// @dev Single ERC1155 custody is required for registered external assets.
-  /// Batch receipt stays unsupported so one callback can never imply that an
-  /// arbitrary token set was registered or credited.
+  ///      Batch receipt stays unsupported so one callback can never imply that an
+  ///      arbitrary token set was registered or credited.
+  ///      SECURITY INVARIANT (MED-1 zero-stranding): empty `data` is ONLY valid
+  ///      during Depository's own `NftCustody.depositToken` (`_status == _ENTERED`).
+  ///      Direct unsolicited `safeTransferFrom(..., "")` reverts loudly so tokens
+  ///      cannot be stranded permanently outside reserve accounting.
   function onERC1155Received(address, address from, uint256 id, uint256 amount, bytes calldata data)
     external returns (bytes4)
   {
-    if (data.length != 0) {
-      // Entity number rides in the low 160 bits of both share ids; the sender
-      // must be that entity's namespaced treasury and the credit goes to its id.
-      uint256 entityNumber = uint256(uint160(id));
-      if (msg.sender != entityProvider || from != entityTreasury(entityNumber)) revert E11();
-      uint256 tokenId = tokenToId[_packTokenReference(TypeERC1155, entityProvider, id)];
-      if (tokenId == 0) revert E11();
-      _increaseReserve(bytes32(entityNumber), tokenId, amount);
+    if (data.length == 0) {
+      if (_status != _ENTERED) revert E11();
+      return 0xf23a6e61;
     }
+    // Entity number rides in the low 160 bits of both share ids; the sender
+    // must be that entity's namespaced treasury.
+    uint256 entityNumber = uint256(uint160(id));
+    if (msg.sender != entityProvider || from != entityTreasury(entityNumber)) revert E11();
+    uint256 tokenId = tokenToId[_packTokenReference(TypeERC1155, entityProvider, id)];
+    if (tokenId == 0) revert E11();
+    bytes32 creditEntity = bytes32(entityNumber);
+    if (data.length >= 64) {
+      bytes32 tag;
+      assembly ("memory-safe") {
+        tag := calldataload(data.offset)
+      }
+      if (tag == CONTROL_SHARE_RELEASE_DIRECT_TAG || tag == DIVIDEND_SHARE_RELEASE_DIRECT_TAG) {
+        (, creditEntity, ) = abi.decode(data, (bytes32, bytes32, string));
+        if (creditEntity == bytes32(0)) revert E7();
+      }
+    }
+    _increaseReserve(creditEntity, tokenId, amount);
     return 0xf23a6e61;
   }
 }

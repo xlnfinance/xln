@@ -153,7 +153,7 @@ const assertIntentPayload = (intent: EntityProviderActionIntent): void => {
       throw new Error(`ENTITY_PROVIDER_ACTION_CANCELLED_HASH_INVALID:${cancelledHash || 'missing'}`);
     }
     const cancelledKind = intent.payload.cancel?.cancelledActionKind;
-    if (cancelledKind !== 0 && cancelledKind !== 1) {
+    if (cancelledKind !== 0 && cancelledKind !== 1 && cancelledKind !== 2) {
       throw new Error(`ENTITY_PROVIDER_ACTION_CANCELLED_KIND_INVALID:${String(cancelledKind)}`);
     }
     return;

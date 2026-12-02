@@ -124,6 +124,7 @@ export function Ownership() {
 	const [targetId, setTargetId] = useState('');
 	const [takeoverStatus, setStatus] = useState<TakeoverStatus | null>(null);
 	const previousStatus = useRef<TakeoverStatus | null>(null);
+	const sharesRequestId = useRef(0);
 	const status = takeoverStatus?.targetEntityId === targetId ? takeoverStatus : null;
 	const activationReady = takeoverActivationReady(status);
 	const targets = takeoverTargets(wallet.entityId, wallet.signerId, wallet.names);
@@ -132,8 +133,10 @@ export function Ownership() {
 	const votingWeight = validators.reduce((sum, validator) => sum + (core?.config?.shares[validator] ?? 0n), 0n);
 
 	const refreshShares = useCallback(async () => {
+		const reqId = ++sharesRequestId.current;
 		if (!numbered || !wallet.entityId || !wallet.signerId) {
 			setPassport(null);
+			setShares([]);
 			return;
 		}
 		try {
@@ -141,11 +144,13 @@ export function Ownership() {
 				shareTokens(wallet.entityId, wallet.signerId, core?.reserves ?? new Map()),
 				readCorporatePassport(wallet.entityId, wallet.signerId),
 			]);
+			if (reqId !== sharesRequestId.current) return;
       setShares(tokens);
       setPassport(nextPassport);
       useTourObservations.setState({ shareTokens: { runtimeId: getAdapter()?.runtimeId ?? '', entityId: wallet.entityId, ids: tokens.flatMap(token => token.internalTokenId === null ? [] : [token.internalTokenId]) } });
 			setSharesError('');
 		} catch (error) {
+			if (reqId !== sharesRequestId.current) return;
 			setSharesError(error instanceof Error ? error.message : String(error));
 		}
 	}, [numbered, wallet.entityId, wallet.signerId, core?.reserves]);
@@ -252,11 +257,29 @@ export function Ownership() {
 								type="button"
 								className="btn"
 								style={{ marginTop: 10 }}
-								disabled={busy !== null || !commandReady || release.pendingNonce !== null || !depository || !boardReady}
+								disabled={
+									busy !== null ||
+									!commandReady ||
+									release.anyPending ||
+									!depository ||
+									!boardReady ||
+									Boolean(passport?.controlCapTable.antiDilutionLocked) ||
+									Boolean(passport && passport.controlCapTable.inTreasury === 0n && passport.dividendCapTable.inTreasury === 0n)
+								}
 								onClick={() => void run('release', 'Share issuance submitted to the board', () => releaseShares(wallet.entityId, wallet.signerId, depository))}
 								data-testid="release-shares"
 							>
-								{!boardReady ? 'Syncing registered board…' : busy === 'release' ? 'Submitting…' : 'Release treasury shares to the Depository'}
+								{!boardReady
+									? 'Syncing registered board…'
+									: busy === 'release'
+										? 'Submitting…'
+										: passport?.controlCapTable.antiDilutionLocked
+											? 'Anti-dilution locked · CONTROL majority required'
+											: passport && passport.controlCapTable.inTreasury === 0n && passport.dividendCapTable.inTreasury === 0n
+												? 'Treasury empty'
+												: release.anyPending
+													? 'Governance action pending…'
+													: 'Release treasury shares to the Depository'}
 							</button>
 							<p className="note" style={{ marginTop: 8 }}>
 								Mints the full CONTROL and DIVIDEND supply into this entity's Depository reserve. From there they move like any other token.

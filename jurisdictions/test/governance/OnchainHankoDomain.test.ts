@@ -724,10 +724,11 @@ describe('canonical on-chain Hanko domains', function () {
     const providerDomain = { chainId, entityProviderAddress: await entityProvider.getAddress(), boardEpoch: 0n };
     const numberedEntityId = entityId(entityNumber);
     const depositoryAddress = await depository.getAddress();
+    const [, dividendTokenId] = await entityProvider.getTokenIds(entityNumber);
     const transferAuthorization = {
       entityNumber,
       to: recipient.address,
-      tokenId: entityNumber,
+      tokenId: dividendTokenId,
       amount: 1n,
       actionNonce: 1n,
     };

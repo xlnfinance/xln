@@ -9,24 +9,31 @@ export type XlnClientConfig = Readonly<{
 
 export type XlnInvoiceParams = Readonly<{
   recipientEntityId: string;
-  tokenSymbol: string;
+  /** Canonical positive integer Depository tokenId (e.g. `1` for USDC). */
+  tokenId: number;
   amount: string;
-  memo?: string;
-  hubEntityId?: string;
+  /** Optional invoice note/description (canonical `desc` parameter, max 200 chars). */
+  description?: string;
+  /** Optional jurisdiction identifier (`jId`). */
+  jurisdictionId?: string;
+  /** Optional custody attribution recipient (`u`). */
+  recipientUserId?: string;
   baseUrl?: string;
 }>;
 
 export type XlnParsedInvoice = Readonly<{
   recipientEntityId: string;
-  tokenSymbol: string;
+  tokenId: number;
   amount: string;
-  memo?: string;
-  hubEntityId?: string;
+  description?: string;
+  jurisdictionId?: string;
+  recipientUserId?: string;
 }>;
 
 const ENTITY_ID_RE = /^0x[0-9a-f]{64}$/i;
 const DECIMAL_AMOUNT_RE = /^(?:0|[1-9]\d*)(?:\.\d{1,18})?$/;
-const TOKEN_SYMBOL_RE = /^[A-Z0-9]{2,12}$/;
+const TOKEN_ID_RE = /^[1-9]\d*$/;
+const USER_ID_RE = /^[A-Za-z0-9_-]{1,96}$/;
 
 const normalizeOrigin = (raw: string): string => {
   const parsed = new URL(raw);
@@ -36,63 +43,111 @@ const normalizeOrigin = (raw: string): string => {
   return parsed.origin;
 };
 
-/** Build a canonical XLN payment invoice link (`#pay/...`) usable in Web `/ui/`, Desktop `xln://`, QR codes, and bots. */
-export const createInvoiceLink = (params: XlnInvoiceParams): string => {
+const sanitizeText = (value: string, maxLen: number): string =>
+  value.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+
+const buildCanonicalInvoiceUri = (params: XlnInvoiceParams): string => {
   const recipient = params.recipientEntityId.trim().toLowerCase();
   if (!ENTITY_ID_RE.test(recipient)) {
     throw new Error(`XLN_SDK_RECIPIENT_ENTITY_INVALID:${params.recipientEntityId}`);
   }
-  const symbol = params.tokenSymbol.trim().toUpperCase();
-  if (!TOKEN_SYMBOL_RE.test(symbol)) {
-    throw new Error(`XLN_SDK_TOKEN_SYMBOL_INVALID:${params.tokenSymbol}`);
+  if (!Number.isSafeInteger(params.tokenId) || params.tokenId <= 0) {
+    throw new Error(`XLN_SDK_TOKEN_ID_INVALID:${String(params.tokenId)}`);
   }
   const amount = params.amount.trim();
-  if (!DECIMAL_AMOUNT_RE.test(amount) || Number(amount) <= 0) {
+  if (!DECIMAL_AMOUNT_RE.test(amount) || Number(amount) <= 0 || amount.length > 64) {
     throw new Error(`XLN_SDK_AMOUNT_INVALID:${params.amount}`);
   }
-  const query = new URLSearchParams({ token: symbol, amount });
-  if (params.hubEntityId) {
-    const hub = params.hubEntityId.trim().toLowerCase();
-    if (!ENTITY_ID_RE.test(hub)) {
-      throw new Error(`XLN_SDK_HUB_ENTITY_INVALID:${params.hubEntityId}`);
+  const query = new URLSearchParams({ token: String(params.tokenId), amount });
+  if (params.description && params.description.trim().length > 0) {
+    query.set('desc', sanitizeText(params.description, 200));
+  }
+  if (params.recipientUserId && params.recipientUserId.trim().length > 0) {
+    const uid = params.recipientUserId.trim();
+    if (!USER_ID_RE.test(uid)) throw new Error(`XLN_SDK_RECIPIENT_USER_INVALID:${uid}`);
+    if (/(^|[ |])uid:/.test(query.get('desc') ?? '')) {
+      throw new Error('XLN_SDK_DESCRIPTION_CONTAINS_UID');
     }
-    query.set('hub', hub);
+    query.set('u', uid);
   }
-  if (params.memo && params.memo.trim().length > 0) {
-    query.set('memo', params.memo.trim().slice(0, 140));
+  if (params.jurisdictionId && params.jurisdictionId.trim().length > 0) {
+    const jId = sanitizeText(params.jurisdictionId, 64);
+    query.set('jId', jId);
   }
-  const origin = normalizeOrigin(params.baseUrl ?? 'https://xln.finance');
-  return `${origin}/ui/#pay/${recipient}?${query.toString()}`;
+  return `${recipient}?${query.toString()}`;
 };
 
-/** Strictly parse and validate a canonical XLN payment invoice link (`#pay/<entityId>?token=...&amount=...`). */
+/**
+ * Build a canonical XLN payment invoice link (`#pay/<encodedUri>`) 100% compatible
+ * with both Web `/ui/` & `/app` (`xlnInvoice.ts`), Desktop `xln://`, QR codes, and bots.
+ */
+export const createInvoiceLink = (params: XlnInvoiceParams): string => {
+  const canonicalUri = buildCanonicalInvoiceUri(params);
+  const origin = normalizeOrigin(params.baseUrl ?? 'https://xln.finance');
+  return `${origin}/ui/#pay/${encodeURIComponent(canonicalUri)}`;
+};
+
+/**
+ * Strictly parse and validate a canonical XLN payment invoice link — accepts both
+ * web `#pay/<uri>` links and native desktop `xln://pay/<entityId>?token=...&amount=...` links.
+ */
 export const parseInvoiceLink = (invoiceUrl: string): XlnParsedInvoice => {
-  const parsed = new URL(invoiceUrl);
-  const fragment = parsed.hash.startsWith('#') ? parsed.hash.slice(1) : parsed.hash;
-  if (!fragment.toLowerCase().startsWith('pay/')) {
-    throw new Error('XLN_SDK_INVOICE_FRAGMENT_INVALID');
+  const raw = invoiceUrl.trim();
+  let pathPart = '';
+  let queryPart = '';
+
+  if (raw.toLowerCase().startsWith('xln://')) {
+    const parsed = new URL(raw);
+    const host = parsed.hostname.toLowerCase();
+    if (host !== 'pay' && host !== 'invoice') {
+      throw new Error('XLN_SDK_INVOICE_SCHEME_INVALID');
+    }
+    pathPart = parsed.pathname.replace(/^\/+/, '');
+    queryPart = parsed.search.startsWith('?') ? parsed.search.slice(1) : parsed.search;
+  } else {
+    const parsed = new URL(raw);
+    const fragment = parsed.hash.startsWith('#') ? parsed.hash.slice(1) : parsed.hash;
+    if (!fragment.toLowerCase().startsWith('pay/')) {
+      throw new Error('XLN_SDK_INVOICE_FRAGMENT_INVALID');
+    }
+    let payload: string;
+    try {
+      payload = decodeURIComponent(fragment.slice(4));
+    } catch {
+      throw new Error('XLN_SDK_INVOICE_ENCODING_INVALID');
+    }
+    const splitIdx = payload.indexOf('?');
+    pathPart = splitIdx === -1 ? payload : payload.slice(0, splitIdx);
+    queryPart = splitIdx === -1 ? '' : payload.slice(splitIdx + 1);
   }
-  const [pathPart, queryPart = ''] = fragment.slice(4).split('?');
-  const recipient = (pathPart ?? '').trim().toLowerCase();
+
+  const query = new URLSearchParams(queryPart);
+  const recipient = (pathPart || query.get('target') || '').trim().toLowerCase();
   if (!ENTITY_ID_RE.test(recipient)) {
     throw new Error(`XLN_SDK_RECIPIENT_ENTITY_INVALID:${recipient}`);
   }
-  const query = new URLSearchParams(queryPart);
-  const symbol = (query.get('token') ?? '').trim().toUpperCase();
+  const tokenRaw = (query.get('token') ?? '').trim();
+  const tokenId = Number(tokenRaw);
+  if (!TOKEN_ID_RE.test(tokenRaw) || !Number.isSafeInteger(tokenId)) {
+    throw new Error(`XLN_SDK_TOKEN_ID_INVALID:${tokenRaw}`);
+  }
   const amount = (query.get('amount') ?? '').trim();
-  if (!TOKEN_SYMBOL_RE.test(symbol)) throw new Error(`XLN_SDK_TOKEN_SYMBOL_INVALID:${symbol}`);
-  if (!DECIMAL_AMOUNT_RE.test(amount) || Number(amount) <= 0) {
+  if (!DECIMAL_AMOUNT_RE.test(amount) || Number(amount) <= 0 || amount.length > 64) {
     throw new Error(`XLN_SDK_AMOUNT_INVALID:${amount}`);
   }
-  const hub = query.get('hub')?.trim().toLowerCase();
-  if (hub && !ENTITY_ID_RE.test(hub)) throw new Error(`XLN_SDK_HUB_ENTITY_INVALID:${hub}`);
-  const memo = query.get('memo')?.trim();
+  const description = query.get('desc')?.trim();
+  const jurisdictionId = query.get('jId')?.trim();
+  const recipientUserId = query.get('u')?.trim();
+  if (recipientUserId && !USER_ID_RE.test(recipientUserId)) {
+    throw new Error(`XLN_SDK_RECIPIENT_USER_INVALID:${recipientUserId}`);
+  }
   return {
     recipientEntityId: recipient,
-    tokenSymbol: symbol,
+    tokenId,
     amount,
-    ...(hub ? { hubEntityId: hub } : {}),
-    ...(memo ? { memo } : {}),
+    ...(description ? { description } : {}),
+    ...(jurisdictionId ? { jurisdictionId } : {}),
+    ...(recipientUserId ? { recipientUserId } : {}),
   };
 };
 
@@ -117,11 +172,8 @@ export const createXlnClient = (config: XlnClientConfig) => {
       createInvoiceLink({ ...params, baseUrl }),
     parseInvoiceLink,
     /** Build a canonical Desktop deep-link (`xln://pay/...`) for native macOS/Windows/Linux wallets. */
-    createDesktopPayLink: (params: Omit<XlnInvoiceParams, 'baseUrl'>): string => {
-      const webLink = createInvoiceLink({ ...params, baseUrl });
-      const fragment = new URL(webLink).hash.slice(1);
-      return `xln://${fragment}`;
-    },
+    createDesktopPayLink: (params: Omit<XlnInvoiceParams, 'baseUrl'>): string =>
+      `xln://pay/${buildCanonicalInvoiceUri(params)}`,
   };
 };
 

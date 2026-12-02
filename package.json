@@ -10,6 +10,7 @@
     "test:agent-payments:live": "bun cli/scripts/agent-payments/proof.ts",
     "advisor": "bun tools/advisor.ts",
     "xln1000": "bun tools/xln1000/cli.ts",
+    "qa:prod-smoke": "bun scripts/qa/prod-smoke.ts",
     "test:cli": "bun tools/checks/check-environment.ts && bun test ./cli/__tests__",
     "test:cli:orchestration": "bun core/scripts/e2e/runners/run-with-test-cleanup.ts --reason=cli-orchestration -- bun cli/scripts/orchestration-smoke.ts",
     "test:cli:orchestration:bun": "XLN_CLI_ORCH=1 bun test ./cli/__tests__/orchestration.integration.test.ts",

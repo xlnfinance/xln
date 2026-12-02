@@ -2,9 +2,10 @@ import { createInvoiceLink, parseInvoiceLink } from './index';
 
 export type Http402GateConfig = Readonly<{
   recipientEntityId: string;
-  tokenSymbol: string;
+  /** Canonical positive integer Depository tokenId (e.g. `1` for USDC). */
+  tokenId: number;
   pricePerCall: string;
-  hubEntityId?: string;
+  jurisdictionId?: string;
   baseUrl?: string;
   realm?: string;
   /**
@@ -23,7 +24,7 @@ export type Http402Challenge = Readonly<{
     error: 'PAYMENT_REQUIRED';
     protocol: 'xln-http-402-v1';
     recipientEntityId: string;
-    tokenSymbol: string;
+    tokenId: number;
     amount: string;
     invoiceUrl: string;
     desktopUrl: string;
@@ -33,30 +34,34 @@ export type Http402Challenge = Readonly<{
 const RECEIPT_HEADER = 'x-xln-receipt';
 const RECEIPT_ID_RE = /^[a-zA-Z0-9:._-]{8,160}$/;
 
+/** Strip quotes, backslashes, and CR/LF control bytes to prevent HTTP header injection. */
+const sanitizeHeaderParam = (raw: string): string =>
+  raw.replace(/[\r\n\x00-\x1f"\\]+/g, '').trim() || 'xln-api';
+
 /** Build a deterministic HTTP 402 Payment Required challenge for AI agents and API clients. */
 export const buildHttp402Challenge = (
   config: Omit<Http402GateConfig, 'verifyReceipt'>,
-  memo?: string,
+  description?: string,
 ): Http402Challenge => {
   const invoiceUrl = createInvoiceLink({
     recipientEntityId: config.recipientEntityId,
-    tokenSymbol: config.tokenSymbol,
+    tokenId: config.tokenId,
     amount: config.pricePerCall,
-    ...(config.hubEntityId ? { hubEntityId: config.hubEntityId } : {}),
-    ...(memo ? { memo } : {}),
+    ...(config.jurisdictionId ? { jurisdictionId: config.jurisdictionId } : {}),
+    ...(description ? { description } : {}),
     ...(config.baseUrl ? { baseUrl: config.baseUrl } : {}),
   });
   const parsed = parseInvoiceLink(invoiceUrl);
-  const fragment = new URL(invoiceUrl).hash.slice(1);
-  const desktopUrl = `xln://${fragment}`;
-  const realm = (config.realm ?? 'xln-api').replace(/"/g, '');
+  const rawPayload = decodeURIComponent(new URL(invoiceUrl).hash.slice('#pay/'.length));
+  const desktopUrl = `xln://pay/${rawPayload}`;
+  const realm = sanitizeHeaderParam(config.realm ?? 'xln-api');
   return {
     status: 402,
     invoiceUrl,
     desktopUrl,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'WWW-Authenticate': `XLN realm="${realm}", token="${parsed.tokenSymbol}", amount="${parsed.amount}", invoice="${invoiceUrl}"`,
+      'WWW-Authenticate': `XLN realm="${realm}", token="${parsed.tokenId}", amount="${parsed.amount}", invoice="${invoiceUrl}"`,
       'X-XLN-Invoice': invoiceUrl,
       'X-XLN-Desktop-Pay': desktopUrl,
     },
@@ -64,7 +69,7 @@ export const buildHttp402Challenge = (
       error: 'PAYMENT_REQUIRED',
       protocol: 'xln-http-402-v1',
       recipientEntityId: parsed.recipientEntityId,
-      tokenSymbol: parsed.tokenSymbol,
+      tokenId: parsed.tokenId,
       amount: parsed.amount,
       invoiceUrl,
       desktopUrl,

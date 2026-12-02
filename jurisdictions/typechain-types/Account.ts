@@ -118,172 +118,8 @@ export type Int768StructOutput = [high: bigint, middle: bigint, low: bigint] & {
   low: bigint;
 };
 
-export type AllowanceStruct = {
-  deltaIndex: BigNumberish;
-  rightAllowance: BigNumberish;
-  leftAllowance: BigNumberish;
-};
-
-export type AllowanceStructOutput = [
-  deltaIndex: bigint,
-  rightAllowance: bigint,
-  leftAllowance: bigint
-] & { deltaIndex: bigint; rightAllowance: bigint; leftAllowance: bigint };
-
-export type TransformerClauseStruct = {
-  transformerAddress: AddressLike;
-  encodedBatch: BytesLike;
-  allowances: AllowanceStruct[];
-};
-
-export type TransformerClauseStructOutput = [
-  transformerAddress: string,
-  encodedBatch: string,
-  allowances: AllowanceStructOutput[]
-] & {
-  transformerAddress: string;
-  encodedBatch: string;
-  allowances: AllowanceStructOutput[];
-};
-
-export type ProofBodyStruct = {
-  watchSeed: BytesLike;
-  leftResponseSeconds: BigNumberish;
-  rightResponseSeconds: BigNumberish;
-  offdeltas: Int512Struct[];
-  tokenIds: BigNumberish[];
-  transformers: TransformerClauseStruct[];
-};
-
-export type ProofBodyStructOutput = [
-  watchSeed: string,
-  leftResponseSeconds: bigint,
-  rightResponseSeconds: bigint,
-  offdeltas: Int512StructOutput[],
-  tokenIds: bigint[],
-  transformers: TransformerClauseStructOutput[]
-] & {
-  watchSeed: string;
-  leftResponseSeconds: bigint;
-  rightResponseSeconds: bigint;
-  offdeltas: Int512StructOutput[];
-  tokenIds: bigint[];
-  transformers: TransformerClauseStructOutput[];
-};
-
-export type InitialDisputeProofStruct = {
-  counterentity: BytesLike;
-  nonce: BigNumberish;
-  proposerIsLeft: boolean;
-  proofbodyHash: BytesLike;
-  initialProofbody: ProofBodyStruct;
-  watchSeed: BytesLike;
-  sig: BytesLike;
-  starterInitialArguments: BytesLike;
-  starterCounterArguments: BytesLike;
-  starterCounterProofCommitment: BytesLike;
-};
-
-export type InitialDisputeProofStructOutput = [
-  counterentity: string,
-  nonce: bigint,
-  proposerIsLeft: boolean,
-  proofbodyHash: string,
-  initialProofbody: ProofBodyStructOutput,
-  watchSeed: string,
-  sig: string,
-  starterInitialArguments: string,
-  starterCounterArguments: string,
-  starterCounterProofCommitment: string
-] & {
-  counterentity: string;
-  nonce: bigint;
-  proposerIsLeft: boolean;
-  proofbodyHash: string;
-  initialProofbody: ProofBodyStructOutput;
-  watchSeed: string;
-  sig: string;
-  starterInitialArguments: string;
-  starterCounterArguments: string;
-  starterCounterProofCommitment: string;
-};
-
-export type CounterDisputeProofStruct = {
-  counterentity: BytesLike;
-  initialNonce: BigNumberish;
-  initialProofbodyHash: BytesLike;
-  counterNonce: BigNumberish;
-  proposerIsLeft: boolean;
-  counterProofbody: ProofBodyStruct;
-  sig: BytesLike;
-};
-
-export type CounterDisputeProofStructOutput = [
-  counterentity: string,
-  initialNonce: bigint,
-  initialProofbodyHash: string,
-  counterNonce: bigint,
-  proposerIsLeft: boolean,
-  counterProofbody: ProofBodyStructOutput,
-  sig: string
-] & {
-  counterentity: string;
-  initialNonce: bigint;
-  initialProofbodyHash: string;
-  counterNonce: bigint;
-  proposerIsLeft: boolean;
-  counterProofbody: ProofBodyStructOutput;
-  sig: string;
-};
-
-export type FinalDisputeProofStruct = {
-  counterentity: BytesLike;
-  initialNonce: BigNumberish;
-  finalNonce: BigNumberish;
-  proposerIsLeft: boolean;
-  initialProofbodyHash: BytesLike;
-  finalProofbody: ProofBodyStruct;
-  starterArguments: BytesLike;
-  otherArguments: BytesLike;
-  sig: BytesLike;
-  startedByLeft: boolean;
-  cooperative: boolean;
-};
-
-export type FinalDisputeProofStructOutput = [
-  counterentity: string,
-  initialNonce: bigint,
-  finalNonce: bigint,
-  proposerIsLeft: boolean,
-  initialProofbodyHash: string,
-  finalProofbody: ProofBodyStructOutput,
-  starterArguments: string,
-  otherArguments: string,
-  sig: string,
-  startedByLeft: boolean,
-  cooperative: boolean
-] & {
-  counterentity: string;
-  initialNonce: bigint;
-  finalNonce: bigint;
-  proposerIsLeft: boolean;
-  initialProofbodyHash: string;
-  finalProofbody: ProofBodyStructOutput;
-  starterArguments: string;
-  otherArguments: string;
-  sig: string;
-  startedByLeft: boolean;
-  cooperative: boolean;
-};
-
 export interface AccountInterface extends Interface {
-  getFunction(
-    nameOrSignature:
-      | "computeBatchHankoHash"
-      | "encodeDisputeHash"
-      | "readFixedTokenSupply"
-      | "validateDisputeProofs"
-  ): FunctionFragment;
+  getFunction(nameOrSignature: "encodeDisputeHash"): FunctionFragment;
 
   getEvent(
     nameOrSignatureOrTopic:
@@ -297,10 +133,6 @@ export interface AccountInterface extends Interface {
       | "TransformerDeltaClamped"
   ): EventFragment;
 
-  encodeFunctionData(
-    functionFragment: "computeBatchHankoHash",
-    values: [BytesLike, BytesLike, BigNumberish]
-  ): string;
   encodeFunctionData(
     functionFragment: "encodeDisputeHash",
     values: [
@@ -317,33 +149,9 @@ export interface AccountInterface extends Interface {
       BytesLike
     ]
   ): string;
-  encodeFunctionData(
-    functionFragment: "readFixedTokenSupply",
-    values: [BigNumberish, AddressLike, BigNumberish, AddressLike]
-  ): string;
-  encodeFunctionData(
-    functionFragment: "validateDisputeProofs",
-    values: [
-      InitialDisputeProofStruct[],
-      CounterDisputeProofStruct[],
-      FinalDisputeProofStruct[]
-    ]
-  ): string;
 
   decodeFunctionResult(
-    functionFragment: "computeBatchHankoHash",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
     functionFragment: "encodeDisputeHash",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "readFixedTokenSupply",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "validateDisputeProofs",
     data: BytesLike
   ): Result;
 }
@@ -638,12 +446,6 @@ export interface Account extends BaseContract {
     event?: TCEvent
   ): Promise<this>;
 
-  computeBatchHankoHash: TypedContractMethod<
-    [domainSep: BytesLike, encodedBatch: BytesLike, nonce: BigNumberish],
-    [string],
-    "view"
-  >;
-
   encodeDisputeHash: TypedContractMethod<
     [
       nonce: BigNumberish,
@@ -662,38 +464,10 @@ export interface Account extends BaseContract {
     "view"
   >;
 
-  readFixedTokenSupply: TypedContractMethod<
-    [
-      tokenType: BigNumberish,
-      token: AddressLike,
-      externalTokenId: BigNumberish,
-      entityProvider: AddressLike
-    ],
-    [[bigint, boolean] & { supply: bigint; valid: boolean }],
-    "view"
-  >;
-
-  validateDisputeProofs: TypedContractMethod<
-    [
-      disputeStarts: InitialDisputeProofStruct[],
-      counterDisputes: CounterDisputeProofStruct[],
-      disputeFinalizations: FinalDisputeProofStruct[]
-    ],
-    [void],
-    "view"
-  >;
-
   getFunction<T extends ContractMethod = ContractMethod>(
     key: string | FunctionFragment
   ): T;
 
-  getFunction(
-    nameOrSignature: "computeBatchHankoHash"
-  ): TypedContractMethod<
-    [domainSep: BytesLike, encodedBatch: BytesLike, nonce: BigNumberish],
-    [string],
-    "view"
-  >;
   getFunction(
     nameOrSignature: "encodeDisputeHash"
   ): TypedContractMethod<
@@ -711,29 +485,6 @@ export interface Account extends BaseContract {
       starterCounterProofCommitment: BytesLike
     ],
     [string],
-    "view"
-  >;
-  getFunction(
-    nameOrSignature: "readFixedTokenSupply"
-  ): TypedContractMethod<
-    [
-      tokenType: BigNumberish,
-      token: AddressLike,
-      externalTokenId: BigNumberish,
-      entityProvider: AddressLike
-    ],
-    [[bigint, boolean] & { supply: bigint; valid: boolean }],
-    "view"
-  >;
-  getFunction(
-    nameOrSignature: "validateDisputeProofs"
-  ): TypedContractMethod<
-    [
-      disputeStarts: InitialDisputeProofStruct[],
-      counterDisputes: CounterDisputeProofStruct[],
-      disputeFinalizations: FinalDisputeProofStruct[]
-    ],
-    [void],
     "view"
   >;
 

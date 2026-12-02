@@ -42,7 +42,9 @@ export interface EntityProviderInterface extends Interface {
       | "BOARD_PROPOSAL_CANCEL_DOMAIN"
       | "BOARD_PROPOSAL_DOMAIN"
       | "CONTROL_RELEASE_SHARES_DOMAIN"
+      | "CONTROL_SHARE_RELEASE_DIRECT_TAG"
       | "DEFAULT_FOUNDATION_DELAY"
+      | "DIVIDEND_SHARE_RELEASE_DIRECT_TAG"
       | "EXTEND_FOUNDATION_DELAY_DOMAIN"
       | "FOUNDATION_ACTION_DOMAIN"
       | "FOUNDATION_ADD_SHARE_DEPOSITORY"
@@ -71,6 +73,8 @@ export interface EntityProviderInterface extends Interface {
       | "computeFoundationActionHash"
       | "computeReleaseControlSharesHankoHash"
       | "computeWatchtowerMinSequenceHankoHash"
+      | "controlActionNonces"
+      | "depositoryControlBalanceAt"
       | "dividendBalanceAt"
       | "encodeBoardProposalCancelHankoPayload"
       | "encodeBoardProposalHankoPayload"
@@ -89,7 +93,7 @@ export interface EntityProviderInterface extends Interface {
       | "getTokenIds"
       | "isApprovedForAll"
       | "nextNumber"
-      | "proposalSnapshotTs"
+      | "pendingProposalNonce"
       | "proposeBoard"
       | "registerNumberedEntitiesBatch"
       | "registerNumberedEntity"
@@ -150,7 +154,15 @@ export interface EntityProviderInterface extends Interface {
     values?: undefined
   ): string;
   encodeFunctionData(
+    functionFragment: "CONTROL_SHARE_RELEASE_DIRECT_TAG",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
     functionFragment: "DEFAULT_FOUNDATION_DELAY",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "DIVIDEND_SHARE_RELEASE_DIRECT_TAG",
     values?: undefined
   ): string;
   encodeFunctionData(
@@ -279,6 +291,14 @@ export interface EntityProviderInterface extends Interface {
     values: [BigNumberish, BigNumberish, BigNumberish]
   ): string;
   encodeFunctionData(
+    functionFragment: "controlActionNonces",
+    values: [BytesLike]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "depositoryControlBalanceAt",
+    values: [BigNumberish, AddressLike, BigNumberish]
+  ): string;
+  encodeFunctionData(
     functionFragment: "dividendBalanceAt",
     values: [AddressLike, BigNumberish, BigNumberish]
   ): string;
@@ -368,7 +388,7 @@ export interface EntityProviderInterface extends Interface {
     values?: undefined
   ): string;
   encodeFunctionData(
-    functionFragment: "proposalSnapshotTs",
+    functionFragment: "pendingProposalNonce",
     values: [BytesLike]
   ): string;
   encodeFunctionData(
@@ -403,6 +423,7 @@ export interface EntityProviderInterface extends Interface {
     values: [
       BigNumberish,
       AddressLike,
+      BytesLike,
       BigNumberish,
       BigNumberish,
       string,
@@ -478,7 +499,15 @@ export interface EntityProviderInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "CONTROL_SHARE_RELEASE_DIRECT_TAG",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "DEFAULT_FOUNDATION_DELAY",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "DIVIDEND_SHARE_RELEASE_DIRECT_TAG",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -591,6 +620,14 @@ export interface EntityProviderInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "controlActionNonces",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "depositoryControlBalanceAt",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "dividendBalanceAt",
     data: BytesLike
   ): Result;
@@ -657,7 +694,7 @@ export interface EntityProviderInterface extends Interface {
   ): Result;
   decodeFunctionResult(functionFragment: "nextNumber", data: BytesLike): Result;
   decodeFunctionResult(
-    functionFragment: "proposalSnapshotTs",
+    functionFragment: "pendingProposalNonce",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -1225,7 +1262,11 @@ export interface EntityProvider extends BaseContract {
 
   CONTROL_RELEASE_SHARES_DOMAIN: TypedContractMethod<[], [string], "view">;
 
+  CONTROL_SHARE_RELEASE_DIRECT_TAG: TypedContractMethod<[], [string], "view">;
+
   DEFAULT_FOUNDATION_DELAY: TypedContractMethod<[], [bigint], "view">;
+
+  DIVIDEND_SHARE_RELEASE_DIRECT_TAG: TypedContractMethod<[], [string], "view">;
 
   EXTEND_FOUNDATION_DELAY_DOMAIN: TypedContractMethod<[], [string], "view">;
 
@@ -1382,6 +1423,18 @@ export interface EntityProvider extends BaseContract {
       actionNonce: BigNumberish
     ],
     [string],
+    "view"
+  >;
+
+  controlActionNonces: TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
+
+  depositoryControlBalanceAt: TypedContractMethod<
+    [
+      controlTokenId: BigNumberish,
+      depository: AddressLike,
+      timestamp: BigNumberish
+    ],
+    [bigint],
     "view"
   >;
 
@@ -1563,7 +1616,11 @@ export interface EntityProvider extends BaseContract {
 
   nextNumber: TypedContractMethod<[], [bigint], "view">;
 
-  proposalSnapshotTs: TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
+  pendingProposalNonce: TypedContractMethod<
+    [arg0: BytesLike],
+    [bigint],
+    "view"
+  >;
 
   proposeBoard: TypedContractMethod<
     [
@@ -1611,6 +1668,7 @@ export interface EntityProvider extends BaseContract {
     [
       entityNumber: BigNumberish,
       recipient: AddressLike,
+      beneficiaryEntity: BytesLike,
       controlAmount: BigNumberish,
       dividendAmount: BigNumberish,
       purpose: string,
@@ -1713,8 +1771,14 @@ export interface EntityProvider extends BaseContract {
     nameOrSignature: "CONTROL_RELEASE_SHARES_DOMAIN"
   ): TypedContractMethod<[], [string], "view">;
   getFunction(
+    nameOrSignature: "CONTROL_SHARE_RELEASE_DIRECT_TAG"
+  ): TypedContractMethod<[], [string], "view">;
+  getFunction(
     nameOrSignature: "DEFAULT_FOUNDATION_DELAY"
   ): TypedContractMethod<[], [bigint], "view">;
+  getFunction(
+    nameOrSignature: "DIVIDEND_SHARE_RELEASE_DIRECT_TAG"
+  ): TypedContractMethod<[], [string], "view">;
   getFunction(
     nameOrSignature: "EXTEND_FOUNDATION_DELAY_DOMAIN"
   ): TypedContractMethod<[], [string], "view">;
@@ -1887,6 +1951,20 @@ export interface EntityProvider extends BaseContract {
       actionNonce: BigNumberish
     ],
     [string],
+    "view"
+  >;
+  getFunction(
+    nameOrSignature: "controlActionNonces"
+  ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
+  getFunction(
+    nameOrSignature: "depositoryControlBalanceAt"
+  ): TypedContractMethod<
+    [
+      controlTokenId: BigNumberish,
+      depository: AddressLike,
+      timestamp: BigNumberish
+    ],
+    [bigint],
     "view"
   >;
   getFunction(
@@ -2086,7 +2164,7 @@ export interface EntityProvider extends BaseContract {
     nameOrSignature: "nextNumber"
   ): TypedContractMethod<[], [bigint], "view">;
   getFunction(
-    nameOrSignature: "proposalSnapshotTs"
+    nameOrSignature: "pendingProposalNonce"
   ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
   getFunction(
     nameOrSignature: "proposeBoard"
@@ -2137,6 +2215,7 @@ export interface EntityProvider extends BaseContract {
     [
       entityNumber: BigNumberish,
       recipient: AddressLike,
+      beneficiaryEntity: BytesLike,
       controlAmount: BigNumberish,
       dividendAmount: BigNumberish,
       purpose: string,

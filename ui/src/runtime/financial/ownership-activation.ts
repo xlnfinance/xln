@@ -4,7 +4,8 @@ export type TakeoverStatus = {
 	proposedBoardHash: string;
 	currentUnix: bigint;
 	activateAt: bigint;
-	proposalSnapshotTs?: bigint;
+	pendingProposalNonce?: bigint;
+	previousBoardValidUntil2?: bigint;
 	externalCirculating?: bigint;
 	supportBalance?: bigint;
 	votingShareBps?: number;
@@ -27,7 +28,7 @@ export type CorporatePassport = {
 	boardEpoch: bigint;
 	currentBoardHash: string;
 	proposedBoardHash: string;
-	proposalSnapshotTs: bigint;
+	pendingProposalNonce: bigint;
 	activateAt: bigint;
 	previousBoardHash: string;
 	previousBoardValidUntil: bigint;
@@ -41,10 +42,16 @@ export type CorporatePassport = {
 	dividendCapTable: CapTableBreakdown;
 };
 
-/** EntityProvider.activateBoard compares its deadline with block.timestamp, in seconds. */
+/**
+ * EntityProvider.activateBoard compares both `activateAt` and the second retired
+ * board's 7-day grace window (`previousBoardValidUntil2`) against block.timestamp.
+ */
 export function takeoverActivationReady(status: TakeoverStatus | null): boolean {
-	return status !== null && /^0x(?!0{64}$)[0-9a-f]{64}$/.test(status.proposedBoardHash)
-		&& status.activateAt > 0n && status.currentUnix >= status.activateAt;
+	if (status === null) return false;
+	if (!/^0x(?!0{64}$)[0-9a-f]{64}$/.test(status.proposedBoardHash)) return false;
+	if (status.activateAt <= 0n || status.currentUnix < status.activateAt) return false;
+	if (status.previousBoardValidUntil2 && status.currentUnix < status.previousBoardValidUntil2) return false;
+	return true;
 }
 
 const toBps = (part: bigint, total: bigint): number =>

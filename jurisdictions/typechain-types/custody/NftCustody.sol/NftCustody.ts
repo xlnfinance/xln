@@ -8,6 +8,7 @@ import type {
   FunctionFragment,
   Result,
   Interface,
+  AddressLike,
   ContractRunner,
   ContractMethod,
   Listener,
@@ -21,15 +22,25 @@ import type {
 } from "../../common";
 
 export interface NftCustodyInterface extends Interface {
-  getFunction(nameOrSignature: "govReserveBalanceAt"): FunctionFragment;
+  getFunction(
+    nameOrSignature: "govReserveBalanceAt" | "isValidExternalToken"
+  ): FunctionFragment;
 
   encodeFunctionData(
     functionFragment: "govReserveBalanceAt",
     values: [BytesLike, BigNumberish, BigNumberish]
   ): string;
+  encodeFunctionData(
+    functionFragment: "isValidExternalToken",
+    values: [BigNumberish, AddressLike, BigNumberish, AddressLike]
+  ): string;
 
   decodeFunctionResult(
     functionFragment: "govReserveBalanceAt",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "isValidExternalToken",
     data: BytesLike
   ): Result;
 }
@@ -83,6 +94,17 @@ export interface NftCustody extends BaseContract {
     "view"
   >;
 
+  isValidExternalToken: TypedContractMethod<
+    [
+      tokenType: BigNumberish,
+      token: AddressLike,
+      externalTokenId: BigNumberish,
+      entityProvider: AddressLike
+    ],
+    [boolean],
+    "view"
+  >;
+
   getFunction<T extends ContractMethod = ContractMethod>(
     key: string | FunctionFragment
   ): T;
@@ -92,6 +114,18 @@ export interface NftCustody extends BaseContract {
   ): TypedContractMethod<
     [entity: BytesLike, tokenId: BigNumberish, timestamp: BigNumberish],
     [bigint],
+    "view"
+  >;
+  getFunction(
+    nameOrSignature: "isValidExternalToken"
+  ): TypedContractMethod<
+    [
+      tokenType: BigNumberish,
+      token: AddressLike,
+      externalTokenId: BigNumberish,
+      entityProvider: AddressLike
+    ],
+    [boolean],
     "view"
   >;
 

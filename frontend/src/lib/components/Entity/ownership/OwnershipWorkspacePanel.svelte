@@ -170,7 +170,7 @@ const proposeTakeover = async (targetEntityId: string): Promise<void> => {
       const commitReceipt = await (await jadapter.entityProvider.commitBoard(encodedBoard)).wait();
       if (commitReceipt?.status !== 1) throw new Error(`BOARD_COMMIT_FAILED:${boardHash}`);
     }
-    const actionNonce = BigInt(await jadapter.entityProvider.boardActionNonces(target.state.entityId)) + 1n;
+    const actionNonce = BigInt(await jadapter.entityProvider.controlActionNonces(target.state.entityId)) + 1n;
     await submitEntityInputs([buildControlBoardProposalInput({
       shareholderEntityId: toEntityId(entityId),
       signerId: proposerSignerId,

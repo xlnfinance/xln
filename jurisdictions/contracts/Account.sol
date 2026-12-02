@@ -88,7 +88,6 @@ library Account {
 
   uint256 private constant MAX_SETTLEMENT_DIFFS = 32;
   uint256 private constant MAX_SETTLEMENT_FORGIVENESS_IDS = 32;
-  uint256 private constant TOKEN_SUPPLY_GAS_LIMIT = 30_000;
   // Runtime heights/nonces are exact JavaScript safe integers. Keep the top
   // representable value reserved for the one unilateral finalization successor
   // so every live Account state remains closable without emitting an unsafe J
@@ -99,69 +98,6 @@ library Account {
 
   function _requireStoredAccountNonce(uint256 nonce) private pure {
     if (nonce > JS_SAFE_NONCE_MAX) revert E10();
-  }
-
-  function _readFixedTokenSupply(
-    uint8 tokenType,
-    address token,
-    uint256 externalTokenId,
-    address entityProvider
-  )
-    private view returns (uint256 supply, bool valid)
-  {
-    if (tokenType > 2) return (0, false);
-    if (tokenType == 1) return (1, true);
-    if (tokenType == 2 && token == entityProvider) {
-      // EntityProvider Class A CONTROL (bit 255 == 0) and Class B DIVIDEND (bit 255 == 1)
-      // shares have immutable fixed supply of 100_000_000_000 for every registered entity
-      // (`1 <= entityNum < nextNumber`), even after 100% of shares leave `entityTreasury(N)`.
-      uint256 entityNum = externalTokenId & ~(uint256(1) << 255);
-      if (entityNum == 0) return (0, false);
-      bytes memory nextNumCall = abi.encodeWithSelector(bytes4(keccak256("nextNumber()")));
-      bool nextOk;
-      uint256 nextRetSize;
-      uint256 nextNum;
-      uint256 nextGasLimit = TOKEN_SUPPLY_GAS_LIMIT;
-      assembly ("memory-safe") {
-        let data := add(nextNumCall, 0x20)
-        nextOk := staticcall(nextGasLimit, token, data, mload(nextNumCall), data, 0x20)
-        nextRetSize := returndatasize()
-        nextNum := mload(data)
-      }
-      if (!nextOk || nextRetSize != 32 || entityNum >= nextNum) return (0, false);
-      return (100_000_000_000, true);
-    }
-    bytes4 selector = tokenType == 0
-      ? bytes4(keccak256("totalSupply()"))
-      : bytes4(keccak256("totalSupply(uint256)"));
-    bytes memory callData = tokenType == 0
-      ? abi.encodeWithSelector(selector)
-      : abi.encodeWithSelector(selector, externalTokenId);
-    bool success;
-    uint256 returnSize;
-    uint256 gasLimit = TOKEN_SUPPLY_GAS_LIMIT;
-    // A token can be upgraded after registration. Never let its getter consume
-    // the finalization gas reserve or make Solidity allocate arbitrary return
-    // data: both let the token hold an unrelated bilateral dispute hostage.
-    assembly ("memory-safe") {
-      let data := add(callData, 0x20)
-      success := staticcall(gasLimit, token, data, mload(callData), data, 0x20)
-      returnSize := returndatasize()
-      supply := mload(data)
-    }
-    if (!success || returnSize != 32) return (0, false);
-    valid = supply > 0;
-  }
-
-  function readFixedTokenSupply(
-    uint8 tokenType,
-    address token,
-    uint256 externalTokenId,
-    address entityProvider
-  )
-    external view returns (uint256 supply, bool valid)
-  {
-    return _readFixedTokenSupply(tokenType, token, externalTokenId, entityProvider);
   }
 
   function addDebt(
@@ -391,14 +327,6 @@ library Account {
     if (current < amount) revert E3();
     col.collateral = current - amount;
   }
-  uint256 private constant MAX_DISPUTE_PROOF_BODY_BYTES = 176 * 1024;
-  uint256 private constant MAX_DISPUTE_STARTER_ARGUMENT_BYTES = 64 * 1024;
-  uint256 private constant MAX_DISPUTE_PROOF_TOKENS = 128;
-  uint256 private constant MAX_DISPUTE_TRANSFORMERS = 32;
-  // A bilateral pair may intentionally choose zero or a very long response
-  // policy. The sole technical guard rejects only an obviously accidental
-  // lock longer than one year; there is deliberately no minimum.
-  uint256 private constant MAX_DISPUTE_SECONDS = 365 days;
   // The account's left/right entity ids ride every transformer call: the stock
   // DeltaTransformer resolves cross-j pull ratios from the Depository reveal
   // registry keyed by the pull beneficiary, and a transformer must never derive
@@ -550,53 +478,6 @@ library Account {
       params.starterInitialArguments.length + params.starterCounterArguments.length
         > MAX_DISPUTE_STARTER_ARGUMENT_BYTES
     ) revert E10();
-  }
-
-  function validateDisputeProofs(
-    InitialDisputeProof[] memory disputeStarts,
-    CounterDisputeProof[] memory counterDisputes,
-    FinalDisputeProof[] memory disputeFinalizations
-  ) external pure {
-    for (uint256 i = 0; i < disputeStarts.length; i++) {
-      _requireLiveAccountNonce(disputeStarts[i].nonce);
-      _validateInitialDisputeProof(disputeStarts[i]);
-    }
-    for (uint256 i = 0; i < counterDisputes.length; i++) {
-      _requireLiveAccountNonce(counterDisputes[i].initialNonce);
-      _requireLiveAccountNonce(counterDisputes[i].counterNonce);
-      _validateProofBody(counterDisputes[i].counterProofbody);
-    }
-    for (uint256 i = 0; i < disputeFinalizations.length; i++) {
-      _requireLiveAccountNonce(disputeFinalizations[i].initialNonce);
-      _requireLiveAccountNonce(disputeFinalizations[i].finalNonce);
-      _validateProofBody(disputeFinalizations[i].finalProofbody);
-      if (
-        disputeFinalizations[i].starterArguments.length > MAX_DISPUTE_STARTER_ARGUMENT_BYTES ||
-        disputeFinalizations[i].otherArguments.length > MAX_DISPUTE_STARTER_ARGUMENT_BYTES
-      ) revert E10();
-    }
-  }
-
-  function _encodeBatchHankoPayload(
-    bytes32 domainSep,
-    bytes memory encodedBatch,
-    uint256 nonce
-  ) private view returns (bytes memory) {
-    return HankoEncoding.encodeBatch(
-      domainSep,
-      block.chainid,
-      address(this),
-      encodedBatch,
-      nonce
-    );
-  }
-
-  function computeBatchHankoHash(
-    bytes32 domainSep,
-    bytes memory encodedBatch,
-    uint256 nonce
-  ) external view returns (bytes32) {
-    return keccak256(_encodeBatchHankoPayload(domainSep, encodedBatch, nonce));
   }
 
   // Account is a linked library, so production entry points execute by
@@ -1601,7 +1482,7 @@ library Account {
     // NONCE CHECK: signedNonce > storedNonce (strictly greater)
     if (s.nonce <= _accounts[acct_key].nonce) revert E2();
 
-    require(s.sig.length > 0, "Signature required for settlement");
+    if (s.sig.length == 0) revert E4();
     // A signed empty settlement would advance the account nonce without any
     // token snapshot for the watcher to finalize. Reject that invisible state
     // transition instead of manufacturing a dummy token event.
@@ -1770,7 +1651,7 @@ library Account {
     // Hanko binds this bit into the bilateral proof. Both must identify the
     // same proposer or equal-nonce LEFT priority could be forged.
 
-    require(params.sig.length > 0, "Signature required for dispute");
+    if (params.sig.length == 0) revert E4();
 
     bytes32 hash = _disputeProofHankoHash(
       acct_key,

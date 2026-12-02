@@ -54,7 +54,8 @@
 .test-money-intro { display: flex; flex-direction: column; gap: 2px; }
 .test-money-label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-2); }
 .test-money-intro .note { font-size: 11px; }
-.test-money > .btn { min-height: 40px; padding: 8px 12px; background: var(--surface-2); color: var(--ink); font-size: 12px; }
+.test-money > .btn:not(.primary) { min-height: 40px; padding: 8px 12px; background: var(--surface-2); color: var(--ink); font-size: 12px; }
+.test-money > .btn.primary { min-height: 40px; padding: 8px 14px; font-size: 12px; font-weight: 600; color: var(--btn-ink); }
 .test-money > .disclosure { border: 0; padding: 0; font-size: 11px; }
 .test-money > .disclosure > summary { min-height: 40px; align-content: center; }
 .test-money .disclosure[open] { flex-basis: 100%; }

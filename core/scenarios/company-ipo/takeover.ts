@@ -119,7 +119,7 @@ export const proposeInvestorBoard = async (
     const commitReceipt = await commit.wait();
     if (commitReceipt?.status !== 1) throw new Error(`COMPANY_BOARD_COMMIT_FAILED:${boardHash}`);
   }
-  const actionNonce = await actors.jadapter.entityProvider.boardActionNonces(actors.boardCompany.id) + 1n;
+  const actionNonce = await actors.jadapter.entityProvider.controlActionNonces(actors.boardCompany.id) + 1n;
   await executeCompanyAction(env, actors.investor, [{
     type: 'entityProviderProposeControlBoard',
     data: {

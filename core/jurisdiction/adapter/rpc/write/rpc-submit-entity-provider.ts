@@ -232,7 +232,7 @@ export const submitControlBoardProposal = async (
       : context.signer;
     const contract = context.entityProvider.connect(signer);
     return await context.runSerialized(async () => {
-      const chainNonce = await context.entityProvider.boardActionNonces(jTx.data.targetEntityId);
+      const chainNonce = await context.entityProvider.controlActionNonces(jTx.data.targetEntityId);
       if (chainNonce >= jTx.data.actionNonce) {
         const entity = await context.entityProvider.entities(jTx.data.targetEntityId);
         const proposed = String(entity.proposedBoardHash).toLowerCase();

@@ -423,15 +423,25 @@ export type BatchStructOutput = [
 };
 
 export interface DepositoryBoundsInterface extends Interface {
-  getFunction(nameOrSignature: "assertBatch"): FunctionFragment;
+  getFunction(
+    nameOrSignature: "assertBatch" | "computeBatchHankoHash"
+  ): FunctionFragment;
 
   encodeFunctionData(
     functionFragment: "assertBatch",
     values: [BatchStruct]
   ): string;
+  encodeFunctionData(
+    functionFragment: "computeBatchHankoHash",
+    values: [BytesLike, BytesLike, BigNumberish]
+  ): string;
 
   decodeFunctionResult(
     functionFragment: "assertBatch",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "computeBatchHankoHash",
     data: BytesLike
   ): Result;
 }
@@ -481,6 +491,12 @@ export interface DepositoryBounds extends BaseContract {
 
   assertBatch: TypedContractMethod<[batch: BatchStruct], [void], "view">;
 
+  computeBatchHankoHash: TypedContractMethod<
+    [domainSep: BytesLike, encodedBatch: BytesLike, nonce: BigNumberish],
+    [string],
+    "view"
+  >;
+
   getFunction<T extends ContractMethod = ContractMethod>(
     key: string | FunctionFragment
   ): T;
@@ -488,6 +504,13 @@ export interface DepositoryBounds extends BaseContract {
   getFunction(
     nameOrSignature: "assertBatch"
   ): TypedContractMethod<[batch: BatchStruct], [void], "view">;
+  getFunction(
+    nameOrSignature: "computeBatchHankoHash"
+  ): TypedContractMethod<
+    [domainSep: BytesLike, encodedBatch: BytesLike, nonce: BigNumberish],
+    [string],
+    "view"
+  >;
 
   filters: {};
 }

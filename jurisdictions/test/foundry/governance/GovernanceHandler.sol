@@ -166,6 +166,8 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
     uint48 snap = uint48(vm.getBlockTimestamp() - 1);
     (bool hasMaj, uint256 majIdx) = _findMajorityActorAt(snap);
     if (!hasMaj) return;
+    uint256 cNonce = ep.controlActionNonces(entityId) + 1;
+    bytes32 beneficiary = actorEntity[(majIdx + 1) % ACTORS];
     bytes32 digest = keccak256(abi.encode(
       ep.CONTROL_RELEASE_SHARES_DOMAIN(),
       block.chainid,
@@ -173,13 +175,14 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
       entityNum,
       ep.boardEpochs(entityId),
       address(dep),
+      beneficiary,
       amount,
       uint256(0),
       keccak256(bytes("fuzz-ctrl")),
-      aNonce
+      cNonce
     ));
     try ep.releaseControlSharesByControl(
-      entityNum, address(dep), amount, 0, "fuzz-ctrl", _single(_signHanko(actorEntity[majIdx], pk[majIdx], digest))
+      entityNum, address(dep), beneficiary, amount, 0, "fuzz-ctrl", _single(_signHanko(actorEntity[majIdx], pk[majIdx], digest))
     ) {
       totalControlReleasesAccepted++;
     } catch {}
@@ -226,7 +229,7 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
     bytes32 nextHash = candidateBoards[boardSeed % 3];
     (, bytes32 cur, , ) = ep.getEntityInfo(entityId);
     if (nextHash == cur) nextHash = candidateBoards[((boardSeed % 3) + 1) % 3];
-    uint256 nextNonce = ep.boardActionNonces(entityId) + 1;
+    uint256 nextNonce = ep.controlActionNonces(entityId) + 1;
     bytes32 digest = ep.computeBoardProposalHash(entityId, nextHash, ProposerType.CONTROL, nextNonce);
 
     try ep.proposeBoard(
@@ -246,7 +249,7 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
     bytes32 nextHash = candidateBoards[boardSeed % 3];
     (, bytes32 cur, , ) = ep.getEntityInfo(entityId);
     if (nextHash == cur) nextHash = candidateBoards[((boardSeed % 3) + 1) % 3];
-    uint256 nextNonce = ep.boardActionNonces(entityId) + 1;
+    uint256 nextNonce = ep.controlActionNonces(entityId) + 1;
     bytes32 digest = ep.computeBoardProposalHash(entityId, nextHash, ProposerType.CONTROL, nextNonce);
 
     try ep.proposeBoard(
@@ -269,7 +272,7 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
       if (!hasMaj) return;
       bytes32 nextHash = candidateBoards[boardSeed % 3];
       if (nextHash == cur) nextHash = candidateBoards[((boardSeed % 3) + 1) % 3];
-      uint256 nextNonce = ep.boardActionNonces(entityId) + 1;
+      uint256 nextNonce = ep.controlActionNonces(entityId) + 1;
       bytes32 digest = ep.computeBoardProposalHash(entityId, nextHash, ProposerType.CONTROL, nextNonce);
       try ep.proposeBoard(
         entityId, nextHash, ProposerType.CONTROL, _single(_signHanko(actorEntity[majIdx], pk[majIdx], digest))
@@ -277,11 +280,10 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
         totalProposalsAccepted++;
       } catch {}
     } else if (mode == 1 && prop != bytes32(0)) {
-      uint48 snap = ep.proposalSnapshotTs(entityId);
-      if (snap == 0) snap = uint48(vm.getBlockTimestamp() - 1);
+      uint48 snap = uint48(vm.getBlockTimestamp() - 1);
       (bool hasMaj, uint256 majIdx) = _findMajorityActorAt(snap);
       if (!hasMaj) return;
-      uint256 actionNonce = ep.boardActionNonces(entityId);
+      uint256 actionNonce = ep.pendingProposalNonce(entityId);
       bytes32 cancelHash = ep.computeBoardProposalCancelHash(
         entityId, prop, ProposerType.CONTROL, ProposerType.CONTROL, actionNonce
       );
@@ -313,7 +315,7 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
     uint32 candidateDelay = rawDelay % 4 == 0
       ? 0
       : uint32(bound(uint256(rawDelay), 1 days, 90 days));
-    uint256 nextNonce = ep.boardActionNonces(entityId) + 1;
+    uint256 nextNonce = ep.controlActionNonces(entityId) + 1;
     bytes32 digest = keccak256(abi.encode(
       ep.EXTEND_FOUNDATION_DELAY_DOMAIN(),
       block.chainid,

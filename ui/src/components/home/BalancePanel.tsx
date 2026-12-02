@@ -38,6 +38,8 @@ export function BalancePanel({
 }) {
   const navigate = useNavigate();
   const commandReady = useApp(s => s.commandReady);
+  const commandReadyReason = useApp(s => s.commandReadyReason);
+  const adapterStatus = useApp(s => s.adapterStatus);
   const places = useApp(s => s.places);
   const lending = walletLendingBalance(wallet);
   const lendingUsd = [...lending].reduce((sum, [id, amount]) => sum + usdOf(id, amount), 0);
@@ -94,7 +96,9 @@ export function BalancePanel({
             <UnifiedCapacityBar wallet={wallet} token={token} />
             <p className="note mobile-only" data-testid="home-send-capacity">
               {!commandReady
-                ? 'Wallet connection stopped. Reopen the wallet to continue.'
+                ? adapterStatus === 'disconnected' || commandReadyReason === 'adapter-disconnected'
+                  ? 'Wallet connection stopped. Reopen the wallet to continue.'
+                  : 'Syncing network state…'
                 : `Payment capacity: ${token ? money(token.sendCapacity) : formatUsd(wallet.usd.sendCapacity)} · includes available credit`}
             </p>
           </>
