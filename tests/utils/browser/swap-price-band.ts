@@ -16,9 +16,13 @@ export async function verifyPriceBandRejection(page: Page, info: TestInfo, side:
   await expect
     .poll(async () => {
       const account = await readAccount(page, hubId);
-      return { pending: account.pending, mempool: account.mempool };
-    })
-    .toEqual({ pending: false, mempool: 0 });
+      return {
+        pending: account.pending,
+        mempool: account.mempool,
+        settled: side !== 'bid' || account.wethCapacity === account.wethCredit,
+      };
+    }, { timeout: 20_000 })
+    .toEqual({ pending: false, mempool: 0, settled: true });
   const before = await readAccount(page, hubId);
   expect(before.offers).toBe(0);
   expect((await readOrders(page, hubId)).items).toHaveLength(0);
