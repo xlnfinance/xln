@@ -294,16 +294,32 @@ function parseProfile(): GateProfile {
   return 'quick';
 }
 
-function printPlan(profile: GateProfile, steps: GateStep[]): void {
+function parseFromStep(totalSteps: number): number {
+  const raw = process.argv.slice(2).find(arg => arg.startsWith('--from='))?.slice('--from='.length);
+  if (!raw) return 1;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > totalSteps) {
+    throw new Error(`RELEASE_GATE_FROM_STEP_INVALID:${raw}:range=1..${totalSteps}`);
+  }
+  return parsed;
+}
+
+function printPlan(profile: GateProfile, steps: GateStep[], fromStep: number): void {
   console.log('');
   console.log('='.repeat(76));
-  console.log(`XLN release gate: ${profile}`);
+  console.log(
+    fromStep > 1
+      ? `XLN release gate: ${profile} [DEBUG_PARTIAL_NOT_RELEASE from=${fromStep}/${steps.length}]`
+      : `XLN release gate: ${profile}`,
+  );
   console.log('='.repeat(76));
   if (profile !== 'quick') {
     console.log(`Disk guard: minFreeBytes=${getMinDiskFreeBytes()}`);
   }
   steps.forEach((step, index) => {
-    console.log(`${index + 1}. ${step.name}`);
+    const stepNo = index + 1;
+    if (stepNo < fromStep) return;
+    console.log(`${stepNo}. ${step.name}`);
     console.log(`   ${step.command}`);
     console.log(`   timeoutMs=${step.timeoutMs}`);
   });
@@ -311,10 +327,14 @@ function printPlan(profile: GateProfile, steps: GateStep[]): void {
   console.log('');
 }
 
-function printSummary(profile: GateProfile, results: StepResult[]): void {
+function printSummary(profile: GateProfile, results: StepResult[], fromStep: number): void {
   console.log('');
   console.log('='.repeat(76));
-  console.log(`XLN release gate summary: ${profile}`);
+  console.log(
+    fromStep > 1
+      ? `XLN release gate summary: ${profile} [DEBUG_PARTIAL_NOT_RELEASE from=${fromStep}]`
+      : `XLN release gate summary: ${profile}`,
+  );
   console.log('='.repeat(76));
   for (const result of results) {
     const seconds = (result.durationMs / 1000).toFixed(1);
@@ -326,21 +346,26 @@ function printSummary(profile: GateProfile, results: StepResult[]): void {
 
 async function main(): Promise<void> {
   const profile = parseProfile();
-  const steps = profileSteps[profile];
+  const allSteps = profileSteps[profile];
+  const fromStep = parseFromStep(allSteps.length);
+  if (fromStep > 1 && process.env['CI'] === 'true') {
+    throw new Error('RELEASE_GATE_PARTIAL_FORBIDDEN_IN_CI');
+  }
+  const steps = allSteps.slice(fromStep - 1);
   if (process.argv.includes('--plan')) {
-    printPlan(profile, steps);
+    printPlan(profile, allSteps, fromStep);
     return;
   }
   cleanupTestArtifactsBeforeRun({ reason: `release-gate:${profile}` });
   process.env[TEST_ARTIFACT_CLEANUP_DONE_ENV] = '1';
   if (profile !== 'quick') assertMinDiskFree();
-  printPlan(profile, steps);
+  printPlan(profile, allSteps, fromStep);
 
   const { results, firstRed } = await runGateSteps(steps, {
     label: step => step.name,
     env: withoutTestArtifactCleanupDoneEnv,
   });
-  printSummary(profile, results);
+  printSummary(profile, results, fromStep);
   if (firstRed) {
     console.error(`Release gate failed at step: ${firstRed.name}`);
     process.exit(firstRed.code ?? 1);

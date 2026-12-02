@@ -42,7 +42,7 @@ export function HomeAside({
             />
           ))}
           <button type="button" className="btn quiet sm" onClick={onConnect} data-testid="home-open-account">
-            Connect account
+            Connect another account
           </button>
         </div>
       </section>
