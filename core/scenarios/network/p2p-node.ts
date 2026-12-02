@@ -66,6 +66,7 @@ type P2PScenarioEnv = RuntimeReplica;
 const resolveJurisdiction = (): {
   jurisdiction: JurisdictionConfig;
   rpcUrl: string;
+  blockTimeMs: number;
   entityProviderDeploymentBlock: number;
   contracts: { depository: string; entityProvider: string; account: string; deltaTransformer: string };
 } => {
@@ -103,6 +104,7 @@ const resolveJurisdiction = (): {
   return {
     jurisdiction,
     rpcUrl,
+    blockTimeMs: entry.blockTimeMs,
     contracts: completeContracts,
     entityProviderDeploymentBlock,
   };
@@ -626,6 +628,7 @@ const run = async () => {
             chainId: jurisdiction.chainId ?? 0,
             ticker: 'XLN',
             rpcs: [rpcUrl],
+            blockTimeMs: resolved.blockTimeMs,
             entityProviderDeploymentBlock,
             contracts: importJContracts,
           },
@@ -648,6 +651,7 @@ const run = async () => {
             chainId: 31337,
             ticker: 'XLN',
             rpcs: [],
+            blockTimeMs: 300,
           },
         },
       ],

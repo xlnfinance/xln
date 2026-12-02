@@ -317,6 +317,7 @@ const attachExistingStack = async (
         chainId: stack.chainId,
         ticker: 'XLN',
         rpcs: [stack.rpcUrl],
+        blockTimeMs: 1_000,
         entityProviderDeploymentBlock: stack.entityProviderDeploymentBlock,
         contracts: {
           depository: stack.depository,
