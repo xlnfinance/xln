@@ -172,9 +172,10 @@ test(
     await expect(page.getByTestId('account-cover')).toHaveCount(0);
 
     await page.getByTestId('nav-home').locator('visible=true').first().click();
+    // Poll secured first so we never observe the unhydrated 0/0 Home render frame.
+    await expect.poll(() => homeUsd(page, 'home-secured'), { timeout: 15_000 }).toBeGreaterThan(99);
     await expect.poll(() => homeUsd(page, 'home-risk'), { timeout: 15_000 }).toBe(0);
     const secured = await homeUsd(page, 'home-secured');
-    expect(secured).toBeGreaterThan(99);
     expect(Math.abs(secured - usd(covered.signed))).toBeLessThan(0.006);
 
     await page.reload();
