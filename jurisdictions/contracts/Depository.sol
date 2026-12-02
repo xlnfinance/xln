@@ -273,6 +273,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     returns (uint256 tokenId)
   {
     if (contractAddress.code.length == 0) revert E11();
+    if (tokenType == TypeERC20 && externalTokenId != 0) revert E11();
     bytes32 packedToken = _packTokenReference(tokenType, contractAddress, externalTokenId);
     tokenId = tokenToId[packedToken];
     if (tokenId != 0) return tokenId;
@@ -791,14 +792,17 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     // counterparty. It must never scan or partially process an unbounded tail.
     if (WideMath.isZero(amount)) return (false, false);
     if (current.creditor != creditor) return (true, false);
-    delete current.amount;
+    delete queue[idx];
     _reduceDebtOutstanding(debtor, tokenId, amount);
     _afterDebtCleared(debtor);
     inActiveDebts[creditor]--;
     emit DebtForgiven(debtor, creditor, tokenId, amount, idx);
     if (idx + 1 == len) {
       _debtIndex[debtor][tokenId] = 0;
-      delete _debts[debtor][tokenId];
+      // All prior entries [0..idx] are already zeroed; reset queue length in O(1).
+      assembly ("memory-safe") {
+        sstore(queue.slot, 0)
+      }
     } else {
       _debtIndex[debtor][tokenId] = idx + 1;
     }

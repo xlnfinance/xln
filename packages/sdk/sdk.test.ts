@@ -73,17 +73,37 @@ describe('@xln/sdk', () => {
     expect(parseXlnInvoice(desktop).tokenId).toBe(2);
   });
 
-  test('buildHttp402Challenge strips CR/LF and quotes from realm to prevent header injection', () => {
+  test('buildHttp402Challenge strips CR/LF, quotes, and non-ASCII from realm safely', () => {
     const challenge = buildHttp402Challenge({
       recipientEntityId: ALICE,
       tokenId: 1,
       pricePerCall: '0.01',
-      realm: 'evil"\r\nX-Injected: pwned',
+      realm: '\u041e\u043f\u043b\u0430\u0442\u0430"\r\nX-Injected: pwned',
     });
     const authHeader = challenge.headers['WWW-Authenticate'] ?? '';
     expect(authHeader).not.toContain('\r');
     expect(authHeader).not.toContain('\n');
-    expect(authHeader).toContain('XLN realm="evilX-Injected: pwned"');
+    expect(authHeader).toContain('XLN realm="X-Injected: pwned"');
+    // Must construct a valid Fetch Response without throwing TypeError!
+    expect(new Response('ok', { status: 402, headers: challenge.headers }).status).toBe(402);
+  });
+
+  test('rejects dual-recipient xln://pay/<A>?target=<B>, duplicate params, and overlong jId identically to wallet', () => {
+    const BOB = `0x${'22'.repeat(32)}`;
+    const dual = `xln://pay/${ALICE}?target=${BOB}&token=1&amount=10`;
+    expect(() => parseInvoiceLink(dual)).toThrow('XLN_SDK_INVOICE_DUPLICATE_FIELD:target');
+    expect(() => parseXlnInvoice(dual)).toThrow('Invoice contains duplicate payment fields');
+    expect(() => parseInvoiceLink(`xln://pay/${ALICE}?token=1&token=2&amount=10`)).toThrow(
+      'XLN_SDK_INVOICE_DUPLICATE_FIELD:token',
+    );
+    expect(() =>
+      createInvoiceLink({ recipientEntityId: ALICE, tokenId: 1, amount: '10', jurisdictionId: 'x'.repeat(65) }),
+    ).toThrow('XLN_SDK_JURISDICTION_ID_INVALID');
+    // Third-party API domain still emits canonical wallet origin parseable by xlnInvoice.ts.
+    const apiClient = createXlnClient({ apiBaseUrl: 'https://api.merchant.example' });
+    const merchantLink = apiClient.createInvoiceLink({ recipientEntityId: ALICE, tokenId: 1, amount: '5' });
+    expect(merchantLink.startsWith('https://xln.finance/ui/#pay/')).toBe(true);
+    expect(parseXlnInvoice(merchantLink).targetEntityId).toBe(ALICE);
   });
 
   test('withXlnHttp402 returns 402 challenge without receipt and passes verified receipt', async () => {

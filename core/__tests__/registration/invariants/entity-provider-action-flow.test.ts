@@ -1177,11 +1177,12 @@ describe('EntityProvider action flow', () => {
       attachLiveJAdapter(env, 'BrowserVMAction', adapter);
       const state = baseState(entityId, config, env.state.timestamp);
       installCertifiedBoardAuthority(env, state);
+      const dividendTokenId = BigInt(entityNumber) | (1n << 255n);
       const result = handleEntityProviderTransfer(
         state,
         {
           type: 'entityProviderTransfer',
-          data: { to: address('b1'), tokenId: BigInt(entityNumber), amount: 5n },
+          data: { to: address('b1'), tokenId: dividendTokenId, amount: 5n },
         },
         env,
       );

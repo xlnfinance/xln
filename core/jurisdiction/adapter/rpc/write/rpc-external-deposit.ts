@@ -23,6 +23,20 @@ export const createRpcExternalDeposit = (
     const signerAddress = await wallet.getAddress();
     const tokenType = options?.tokenType ?? 0;
     if (tokenType !== 0) throw new Error('RPC adapter externalTokenToReserve currently supports ERC20 only');
+    const externalTokenId = options?.externalTokenId ?? 0n;
+    const internalTokenId = options?.internalTokenId ?? 0;
+    if (internalTokenId > 0) {
+      const registered = await context.stack.depository._tokens(internalTokenId);
+      if (
+        String(registered.contractAddress).toLowerCase() !== tokenAddress.toLowerCase() ||
+        Number(registered.tokenType) !== tokenType ||
+        BigInt(registered.externalTokenId) !== externalTokenId
+      ) {
+        throw new Error(
+          `EXTERNAL_DEPOSIT_TOKEN_MISMATCH:internalTokenId=${internalTokenId}:expected=${tokenAddress}:registered=${String(registered.contractAddress)}`,
+        );
+      }
+    }
     const erc20 = new ethers.Contract(tokenAddress, [
       'function balanceOf(address owner) view returns (uint256)',
       'function approve(address spender, uint256 amount) returns (bool)',
@@ -70,7 +84,10 @@ export const createRpcExternalDeposit = (
       throw new Error(`externalTokenToReserve failed on-chain for ${normalized.slice(-8)}`);
     }
     if (!receipt.events.some(
-      event => event.name === 'ReserveUpdated' && String(event.args['entity'] || '').toLowerCase() === normalized,
+      event =>
+        event.name === 'ReserveUpdated' &&
+        String(event.args['entity'] || '').toLowerCase() === normalized &&
+        (internalTokenId <= 0 || Number(event.args['tokenId']) === internalTokenId),
     )) {
       throw new Error(
         `externalTokenToReserve missing ReserveUpdated for ${normalized.slice(-8)} ` +

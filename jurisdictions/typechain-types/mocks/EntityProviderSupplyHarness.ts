@@ -124,6 +124,7 @@ export interface EntityProviderSupplyHarnessInterface extends Interface {
       | "BoardProposed"
       | "ControlReserveTokenSynced"
       | "ControlSharesReleased"
+      | "ControlSharesReleasedByControl"
       | "EntityProviderActionCancelled"
       | "EntityProviderActionExecuted"
       | "EntityRegistered"
@@ -916,6 +917,43 @@ export namespace ControlSharesReleasedEvent {
   export interface OutputObject {
     entityId: string;
     depository: string;
+    controlAmount: bigint;
+    dividendAmount: bigint;
+    purpose: string;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace ControlSharesReleasedByControlEvent {
+  export type InputTuple = [
+    entityId: BytesLike,
+    depository: AddressLike,
+    beneficiaryEntity: BytesLike,
+    controlActionNonce: BigNumberish,
+    actionHash: BytesLike,
+    controlAmount: BigNumberish,
+    dividendAmount: BigNumberish,
+    purpose: string
+  ];
+  export type OutputTuple = [
+    entityId: string,
+    depository: string,
+    beneficiaryEntity: string,
+    controlActionNonce: bigint,
+    actionHash: string,
+    controlAmount: bigint,
+    dividendAmount: bigint,
+    purpose: string
+  ];
+  export interface OutputObject {
+    entityId: string;
+    depository: string;
+    beneficiaryEntity: string;
+    controlActionNonce: bigint;
+    actionHash: string;
     controlAmount: bigint;
     dividendAmount: bigint;
     purpose: string;
@@ -2392,6 +2430,13 @@ export interface EntityProviderSupplyHarness extends BaseContract {
     ControlSharesReleasedEvent.OutputObject
   >;
   getEvent(
+    key: "ControlSharesReleasedByControl"
+  ): TypedContractEvent<
+    ControlSharesReleasedByControlEvent.InputTuple,
+    ControlSharesReleasedByControlEvent.OutputTuple,
+    ControlSharesReleasedByControlEvent.OutputObject
+  >;
+  getEvent(
     key: "EntityProviderActionCancelled"
   ): TypedContractEvent<
     EntityProviderActionCancelledEvent.InputTuple,
@@ -2548,6 +2593,17 @@ export interface EntityProviderSupplyHarness extends BaseContract {
       ControlSharesReleasedEvent.InputTuple,
       ControlSharesReleasedEvent.OutputTuple,
       ControlSharesReleasedEvent.OutputObject
+    >;
+
+    "ControlSharesReleasedByControl(bytes32,address,bytes32,uint256,bytes32,uint256,uint256,string)": TypedContractEvent<
+      ControlSharesReleasedByControlEvent.InputTuple,
+      ControlSharesReleasedByControlEvent.OutputTuple,
+      ControlSharesReleasedByControlEvent.OutputObject
+    >;
+    ControlSharesReleasedByControl: TypedContractEvent<
+      ControlSharesReleasedByControlEvent.InputTuple,
+      ControlSharesReleasedByControlEvent.OutputTuple,
+      ControlSharesReleasedByControlEvent.OutputObject
     >;
 
     "EntityProviderActionCancelled(bytes32,uint256,bytes32,uint8,bytes32)": TypedContractEvent<

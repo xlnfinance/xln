@@ -121,7 +121,9 @@ contract EntityProvider is ERC1155 {
   uint32 public constant DEFAULT_FOUNDATION_DELAY = 10 days;
   uint256 public constant MAX_SHARE_SUPPORTERS = 256;
   uint256 public constant MAX_SHARE_DEPOSITORIES = 8;
-  uint256 public constant MAX_BOARD_MEMBERS = 256;
+  // HankoVerifier caps total (placeholders + signatures + claims) at 256; reserve 1 slot
+  // for the root claim so a max-size board remains provable on chain.
+  uint256 public constant MAX_BOARD_MEMBERS = 255;
   bytes32 public constant BOARD_PROPOSAL_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_BOARD_PROPOSAL_V1");
   bytes32 public constant BOARD_PROPOSAL_CANCEL_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_BOARD_PROPOSAL_CANCEL_V1");
   bytes32 public constant FOUNDATION_ACTION_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_FOUNDATION_ACTION_V1");
@@ -197,6 +199,16 @@ contract EntityProvider is ERC1155 {
   );
   event FoundationDelayExtended(bytes32 indexed entityId, uint32 previousDelay, uint32 newDelay);
   event ControlReserveTokenSynced(bytes32 indexed entityId, address indexed depository, uint256 internalTokenId);
+  event ControlSharesReleasedByControl(
+    bytes32 indexed entityId,
+    address indexed depository,
+    bytes32 indexed beneficiaryEntity,
+    uint256 controlActionNonce,
+    bytes32 actionHash,
+    uint256 controlAmount,
+    uint256 dividendAmount,
+    string purpose
+  );
 
   constructor(address foundationRecipient) ERC1155("https://xln.com/entity/{id}.json") {
     require(foundationRecipient != address(0), "Invalid foundation recipient");
@@ -316,9 +328,7 @@ contract EntityProvider is ERC1155 {
       (externalTokenId >> 255) == 0 &&
       _isApprovedDepository[depository]
     ) {
-      bytes32 entityId = bytes32(externalTokenId);
-      controlReserveTokenIds[entityId][depository] = tokenId;
-      emit ControlReserveTokenSynced(entityId, depository, tokenId);
+      _recordControlReserveToken(bytes32(externalTokenId), externalTokenId, depository, tokenId);
     }
     emit ExternalTokenListed(depository, tokenType, contractAddress, externalTokenId, tokenId);
   }
@@ -491,6 +501,20 @@ contract EntityProvider is ERC1155 {
    *         token on an approved Share Depository so CONTROL voting can never
    *         be bricked by direct ERC1155 transfers or a newly added Depository.
    */
+  function _recordControlReserveToken(
+    bytes32 entityId,
+    uint256 controlTokenId,
+    address depository,
+    uint256 internalTokenId
+  ) private {
+    controlReserveTokenIds[entityId][depository] = internalTokenId;
+    uint256 depBal = balanceOf(depository, controlTokenId);
+    if (depBal > 0 && _depositoryControlCheckpoints[controlTokenId][depository].length() == 0) {
+      _depositoryControlCheckpoints[controlTokenId][depository].push(uint48(block.timestamp), uint208(depBal));
+    }
+    emit ControlReserveTokenSynced(entityId, depository, internalTokenId);
+  }
+
   function syncControlReserveToken(bytes32 entityId, address depository) external returns (uint256 internalTokenId) {
     if (depository == address(0) || !_isShareDepository(depository)) revert ShareDepositoryRequired();
     uint256 entityNumber = uint256(entityId);
@@ -499,12 +523,7 @@ contract EntityProvider is ERC1155 {
     }
     (uint256 controlTokenId, ) = getTokenIds(entityNumber);
     internalTokenId = IEntityShareDepository(depository).registerExternalToken(2, address(this), controlTokenId);
-    controlReserveTokenIds[entityId][depository] = internalTokenId;
-    uint256 depBal = balanceOf(depository, controlTokenId);
-    if (depBal > 0 && _depositoryControlCheckpoints[controlTokenId][depository].length() == 0) {
-      _depositoryControlCheckpoints[controlTokenId][depository].push(uint48(block.timestamp), uint208(depBal));
-    }
-    emit ControlReserveTokenSynced(entityId, depository, internalTokenId);
+    _recordControlReserveToken(entityId, controlTokenId, depository, internalTokenId);
   }
 
   /**
@@ -956,21 +975,11 @@ contract EntityProvider is ERC1155 {
       (bool statusOk, bytes memory statusData) =
         depository.staticcall(abi.encodeWithSelector(IEntityShareDepository._status.selector));
       if (!statusOk || statusData.length != 32 || abi.decode(statusData, (uint256)) == 2) continue;
-      uint256 depositorySupport = 0;
-      bool readOk = true;
-      for (uint256 i = 0; i < shareholders.length; i++) {
-        (bool ok, bytes memory data) = depository.staticcall(
-          abi.encodeWithSelector(
-            IEntityShareDepository.reserveBalanceAt.selector,
-            shareholders[i],
-            internalTokenId,
-            snapshotTs
-          )
-        );
-        if (!ok || data.length != 32) { readOk = false; break; }
-        depositorySupport += abi.decode(data, (uint256));
-      }
-      if (!readOk) continue;
+      // CRIT-1 + Overflow-Safe Custody Cap: compute historical custody ceiling
+      // `heldAtSnapshot` and `ownDep` FIRST, then saturate per-voter additions against
+      // `remainingHeld` so one buggy Depository can never overflow and DoS other Depositories.
+      uint256 heldAtSnapshot = _depositoryControlCheckpoints[controlTokenId][depository].upperLookupRecent(snapshotTs);
+      if (heldAtSnapshot == 0) continue;
       (bool ownOk, bytes memory ownData) = depository.staticcall(
         abi.encodeWithSelector(
           IEntityShareDepository.reserveBalanceAt.selector,
@@ -980,14 +989,26 @@ contract EntityProvider is ERC1155 {
         )
       );
       if (!ownOk || ownData.length != 32) continue;
-      // CRIT-1: Enforce joint historical custody ceiling (`ownDep + depositorySupport <= heldAtSnapshot`).
-      // Using checkpointed ERC-1155 Depository custody at `snapshotTs` prevents both post-snapshot
-      // withdrawal DoS and double-counting own-reserve + voter-support beyond held shares.
-      uint256 heldAtSnapshot = _depositoryControlCheckpoints[controlTokenId][depository].upperLookupRecent(snapshotTs);
       uint256 ownDep = abi.decode(ownData, (uint256));
       if (ownDep > heldAtSnapshot) ownDep = heldAtSnapshot;
       uint256 remainingHeld = heldAtSnapshot - ownDep;
-      if (depositorySupport > remainingHeld) depositorySupport = remainingHeld;
+      uint256 depositorySupport = 0;
+      bool readOk = true;
+      for (uint256 i = 0; i < shareholders.length && depositorySupport < remainingHeld; i++) {
+        (bool ok, bytes memory data) = depository.staticcall(
+          abi.encodeWithSelector(
+            IEntityShareDepository.reserveBalanceAt.selector,
+            shareholders[i],
+            internalTokenId,
+            snapshotTs
+          )
+        );
+        if (!ok || data.length != 32) { readOk = false; break; }
+        uint256 bal = abi.decode(data, (uint256));
+        uint256 room = remainingHeld - depositorySupport;
+        depositorySupport += bal < room ? bal : room;
+      }
+      if (!readOk) continue;
       ownReserveAtSnapshot += ownDep;
       totalSupport += depositorySupport;
     }
@@ -1178,15 +1199,15 @@ contract EntityProvider is ERC1155 {
       revert ControlAuthorityRequired();
     }
     entityActionNonces[entityId] = actionNonce;
-    
-    // Execute transfer
-    _safeTransferFrom(entityTreasury(entityNumber), to, tokenId, amount, "");
+    // Emit strictly BEFORE the ERC-1155 callback so a nested authorized action
+    // (nonce N+1) can never appear in logs ahead of nonce N.
     emit EntityProviderActionExecuted(
       entityId,
       actionNonce,
       transferHash,
       EntityProviderActionKind.ENTITY_TRANSFER
     );
+    _safeTransferFrom(entityTreasury(entityNumber), to, tokenId, amount, "");
   }
 
   // === CONTROL SHARES RELEASE TO DEPOSITORY ===
@@ -1379,14 +1400,14 @@ contract EntityProvider is ERC1155 {
       revert ControlAuthorityRequired();
     }
     entityActionNonces[entityId] = actionNonce;
-    
-    _executeShareRelease(entityNumber, entityId, recipient, bytes32(0), false, controlAmount, dividendAmount, purpose);
+    // Emit strictly BEFORE ERC-1155 callbacks so action nonce log ordering stays monotonic.
     emit EntityProviderActionExecuted(
       entityId,
       actionNonce,
       releaseHash,
       EntityProviderActionKind.RELEASE_CONTROL_SHARES
     );
+    _executeShareRelease(entityNumber, entityId, recipient, bytes32(0), false, controlAmount, dividendAmount, purpose);
   }
 
   /**
@@ -1395,8 +1416,8 @@ contract EntityProvider is ERC1155 {
    *         checkpointed >50% Class A CONTROL majority and credited DIRECTLY
    *         to `beneficiaryEntity`'s Depository reserve (CRIT-3 Option 1A).
    * @dev Uses isolated `controlActionNonces` so a hostile Board cannot front-run
-   *      the shareholder issuance, and bypasses the Board's own reserve so newly
-   *      authorized shares can never be diverted by Board `processBatch` spend.
+   *      the shareholder issuance, and emits dedicated `ControlSharesReleasedByControl`
+   *      (never `EntityProviderActionExecuted`, which belongs exclusively to `entityActionNonces`).
    */
   function releaseControlSharesByControl(
     uint256 entityNumber,
@@ -1428,6 +1449,16 @@ contract EntityProvider is ERC1155 {
     ));
     _requireReserveControlMajority(entityId, digest, controlHankos, uint48(block.timestamp - 1));
     controlActionNonces[entityId] = actionNonce;
+    emit ControlSharesReleasedByControl(
+      entityId,
+      recipient,
+      beneficiaryEntity,
+      actionNonce,
+      digest,
+      controlAmount,
+      dividendAmount,
+      purpose
+    );
 
     _executeShareRelease(
       entityNumber,
@@ -1438,12 +1469,6 @@ contract EntityProvider is ERC1155 {
       controlAmount,
       dividendAmount,
       purpose
-    );
-    emit EntityProviderActionExecuted(
-      entityId,
-      actionNonce,
-      digest,
-      EntityProviderActionKind.RELEASE_CONTROL_SHARES
     );
   }
 

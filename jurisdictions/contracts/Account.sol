@@ -196,7 +196,12 @@ library Account {
 
     if (cursor >= length) {
       debtIndex[entity][tokenId] = 0;
-      delete debts[entity][tokenId];
+      // Every slot in [0..length-1] was already zeroed via `delete queue[cursor]` when
+      // cleared/forgiven. Reset array length in strict O(1) instead of solc's O(N) `delete queue`
+      // cleanup loop, preventing a gas bomb on the final debt settlement after long FIFO history.
+      assembly ("memory-safe") {
+        sstore(queue.slot, 0)
+      }
     } else {
       debtIndex[entity][tokenId] = cursor;
     }

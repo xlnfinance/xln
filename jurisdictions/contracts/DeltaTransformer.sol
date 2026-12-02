@@ -312,6 +312,8 @@ contract DeltaTransformer {
     uint leftArgumentsTimestamp,
     uint rightArgumentsTimestamp
   ) private view {
+    // Validate structural clause index unconditionally before evidence-dependent early return.
+    if (payment.deltaIndex >= deltas.length) revert InvalidDeltaIndex();
     // Signed clause data has one representation even when its condition is
     // inactive; otherwise (negative, zero) would become evidence-dependent.
     Int768 memory amount = WideMath.expand(payment.amount);
@@ -340,7 +342,6 @@ contract DeltaTransformer {
       }
     }
     if (!revealed) return;
-    if (payment.deltaIndex >= deltas.length) revert InvalidDeltaIndex();
 
     deltas[payment.deltaIndex] = WideMath.add(deltas[payment.deltaIndex], amount);
   }

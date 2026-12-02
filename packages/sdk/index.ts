@@ -35,12 +35,22 @@ const DECIMAL_AMOUNT_RE = /^(?:0|[1-9]\d*)(?:\.\d{1,18})?$/;
 const TOKEN_ID_RE = /^[1-9]\d*$/;
 const USER_ID_RE = /^[A-Za-z0-9_-]{1,96}$/;
 
+const CANONICAL_WALLET_ORIGIN = 'https://xln.finance';
+
 const normalizeOrigin = (raw: string): string => {
   const parsed = new URL(raw);
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(`XLN_SDK_ORIGIN_PROTOCOL_INVALID:${parsed.protocol}`);
   }
   return parsed.origin;
+};
+
+const resolveWalletOrigin = (raw?: string): string => {
+  if (!raw) return CANONICAL_WALLET_ORIGIN;
+  const parsed = new URL(normalizeOrigin(raw));
+  if (parsed.origin === CANONICAL_WALLET_ORIGIN) return parsed.origin;
+  if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') return parsed.origin;
+  return CANONICAL_WALLET_ORIGIN;
 };
 
 const sanitizeText = (value: string, maxLen: number): string =>
@@ -71,7 +81,10 @@ const buildCanonicalInvoiceUri = (params: XlnInvoiceParams): string => {
     query.set('u', uid);
   }
   if (params.jurisdictionId && params.jurisdictionId.trim().length > 0) {
-    const jId = sanitizeText(params.jurisdictionId, 64);
+    const jId = params.jurisdictionId.trim();
+    if (jId.length > 64 || /[\r\n\t]/.test(jId)) {
+      throw new Error(`XLN_SDK_JURISDICTION_ID_INVALID:${jId}`);
+    }
     query.set('jId', jId);
   }
   return `${recipient}?${query.toString()}`;
@@ -83,7 +96,7 @@ const buildCanonicalInvoiceUri = (params: XlnInvoiceParams): string => {
  */
 export const createInvoiceLink = (params: XlnInvoiceParams): string => {
   const canonicalUri = buildCanonicalInvoiceUri(params);
-  const origin = normalizeOrigin(params.baseUrl ?? 'https://xln.finance');
+  const origin = resolveWalletOrigin(params.baseUrl);
   return `${origin}/ui/#pay/${encodeURIComponent(canonicalUri)}`;
 };
 
@@ -102,7 +115,7 @@ export const parseInvoiceLink = (invoiceUrl: string): XlnParsedInvoice => {
     if (host !== 'pay' && host !== 'invoice') {
       throw new Error('XLN_SDK_INVOICE_SCHEME_INVALID');
     }
-    pathPart = parsed.pathname.replace(/^\/+/, '');
+    pathPart = parsed.pathname.replace(/^\/+/, '').trim();
     queryPart = parsed.search.startsWith('?') ? parsed.search.slice(1) : parsed.search;
   } else {
     const parsed = new URL(raw);
@@ -117,11 +130,20 @@ export const parseInvoiceLink = (invoiceUrl: string): XlnParsedInvoice => {
       throw new Error('XLN_SDK_INVOICE_ENCODING_INVALID');
     }
     const splitIdx = payload.indexOf('?');
-    pathPart = splitIdx === -1 ? payload : payload.slice(0, splitIdx);
+    pathPart = (splitIdx === -1 ? payload : payload.slice(0, splitIdx)).trim();
     queryPart = splitIdx === -1 ? '' : payload.slice(splitIdx + 1);
   }
 
   const query = new URLSearchParams(queryPart);
+  for (const key of ['target', 'token', 'amount', 'desc', 'u', 'jId']) {
+    if (query.getAll(key).length > 1) {
+      throw new Error(`XLN_SDK_INVOICE_DUPLICATE_FIELD:${key}`);
+    }
+  }
+  // Reject dual-recipient links (`xln://pay/<A>?target=<B>`) identically to xlnInvoice.ts.
+  if (pathPart && query.has('target')) {
+    throw new Error('XLN_SDK_INVOICE_DUPLICATE_FIELD:target');
+  }
   const recipient = (pathPart || query.get('target') || '').trim().toLowerCase();
   if (!ENTITY_ID_RE.test(recipient)) {
     throw new Error(`XLN_SDK_RECIPIENT_ENTITY_INVALID:${recipient}`);
@@ -137,9 +159,15 @@ export const parseInvoiceLink = (invoiceUrl: string): XlnParsedInvoice => {
   }
   const description = query.get('desc')?.trim();
   const jurisdictionId = query.get('jId')?.trim();
+  if (jurisdictionId && jurisdictionId.length > 64) {
+    throw new Error(`XLN_SDK_JURISDICTION_ID_INVALID:${jurisdictionId}`);
+  }
   const recipientUserId = query.get('u')?.trim();
   if (recipientUserId && !USER_ID_RE.test(recipientUserId)) {
     throw new Error(`XLN_SDK_RECIPIENT_USER_INVALID:${recipientUserId}`);
+  }
+  if (recipientUserId && description && /(^|[ |])uid:/.test(description)) {
+    throw new Error('XLN_SDK_DESCRIPTION_CONTAINS_UID');
   }
   return {
     recipientEntityId: recipient,

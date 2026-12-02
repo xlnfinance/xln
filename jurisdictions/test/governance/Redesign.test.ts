@@ -87,10 +87,10 @@ describe('EntityProvider deploy-once redesign', function () {
       await expect(provider.commitBoard(encodeBoard(1, [ethers.keccak256('0x01'), a], [1, 1])))
         .to.be.revertedWithCustomError(provider, 'InvalidBoard');
 
-      const tooMany = Array.from({ length: 257 }, (_, i) => syntheticMember(`member-${i}`));
+      const tooMany = Array.from({ length: 256 }, (_, i) => syntheticMember(`member-${i}`));
       await expect(provider.commitBoard(encodeBoard(1, tooMany, tooMany.map(() => 1))))
         .to.be.revertedWithCustomError(provider, 'InvalidBoard');
-      const maxMembers = tooMany.slice(0, 256);
+      const maxMembers = tooMany.slice(0, 255);
       await expect(provider.commitBoard(encodeBoard(1, maxMembers, maxMembers.map(() => 1))))
         .to.emit(provider, 'BoardCommitted');
 

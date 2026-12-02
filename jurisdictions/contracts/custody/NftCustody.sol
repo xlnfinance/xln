@@ -105,6 +105,7 @@ library NftCustody {
     }
     if (tokenType == 1) {
       INftCustodyERC721 nft = INftCustodyERC721(token);
+      if (msg.sender == address(this) || nft.ownerOf(externalTokenId) != msg.sender) revert E11();
       nft.transferFrom(msg.sender, address(this), externalTokenId);
       if (nft.ownerOf(externalTokenId) != address(this)) revert E11();
       return 1;
@@ -143,6 +144,7 @@ library NftCustody {
       return;
     }
     if (tokenType == 1) {
+      if (recipient == address(this)) revert E11();
       INftCustodyERC721 nft = INftCustodyERC721(token);
       if (nft.ownerOf(externalTokenId) != address(this)) revert E11();
       nft.transferFrom(address(this), recipient, externalTokenId);

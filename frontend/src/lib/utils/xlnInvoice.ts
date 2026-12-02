@@ -196,7 +196,10 @@ export function parseXlnInvoice(rawValue: string): ParsedXlnInvoice {
     if (host !== 'pay' && host !== 'invoice') throw new Error('Unsupported invoice format');
     const pathname = url.pathname.replace(/^\/+/, '').trim();
     const params = new URLSearchParams(url.search);
-    if (pathname && !params.has('target')) params.set('target', pathname);
+    // Reject ambiguous dual-recipient links (`xln://pay/<A>?target=<B>`) loudly so
+    // an integrator and wallet can never disagree on the beneficiary.
+    if (pathname && params.has('target')) throw new Error('Invoice contains duplicate payment fields');
+    if (pathname) params.set('target', pathname);
     return parseInvoiceParams(params, 'app-url', raw);
   }
 

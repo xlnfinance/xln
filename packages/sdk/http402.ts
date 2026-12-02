@@ -34,9 +34,9 @@ export type Http402Challenge = Readonly<{
 const RECEIPT_HEADER = 'x-xln-receipt';
 const RECEIPT_ID_RE = /^[a-zA-Z0-9:._-]{8,160}$/;
 
-/** Strip quotes, backslashes, and CR/LF control bytes to prevent HTTP header injection. */
+/** Keep only Fetch-safe printable ASCII (excluding quotes/backslashes) to prevent header injection and TypeErrors. */
 const sanitizeHeaderParam = (raw: string): string =>
-  raw.replace(/[\r\n\x00-\x1f"\\]+/g, '').trim() || 'xln-api';
+  raw.replace(/[^\x20-\x21\x23-\x5b\x5d-\x7e]+/g, '').trim().slice(0, 64) || 'xln-api';
 
 /** Build a deterministic HTTP 402 Payment Required challenge for AI agents and API clients. */
 export const buildHttp402Challenge = (

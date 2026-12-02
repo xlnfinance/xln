@@ -324,7 +324,7 @@ contract DebtLifecycleHandler is CommonBase, StdCheats, StdUtils {
     uint256 amount = g.queue[g.cursor].amount;
     if (amount == 0) return false;
     if (g.queue[g.cursor].creditor != creditor) return false;
-    g.queue[g.cursor].amount = 0;
+    delete g.queue[g.cursor];
     if (g.cursor + 1 == len) {
       g.cursor = 0;
       delete g.queue;
