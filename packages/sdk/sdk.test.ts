@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { createInvoiceLink, createXlnClient, parseInvoiceLink, withXlnHttp402 } from './index';
+import {
+  PRICE_TICK_SCALE,
+  computeTwoSidedQuote,
+  createInvoiceLink,
+  createXlnClient,
+  parseInvoiceLink,
+  withXlnHttp402,
+} from './index';
 
 const ALICE = `0x${'11'.repeat(32)}`;
 const HUB = `0x${'22'.repeat(32)}`;
@@ -77,5 +84,35 @@ describe('@xln/sdk', () => {
     );
     expect(paid.status).toBe(200);
     expect(await paid.json()).toEqual({ ok: true, answer: 42 });
+  });
+
+  test('computeTwoSidedQuote maintains strict BigInt spread, inventory skew, and position pause', () => {
+    const neutral = computeTwoSidedQuote({
+      midPriceTicks: PRICE_TICK_SCALE,
+      halfSpreadBps: 10n,
+      maxSkewBps: 20n,
+      inventoryMinor: 0n,
+      maxInventoryMinor: 100_000_000n,
+      quoteSizeMinor: 5_000_000n,
+    });
+    expect(neutral.bidPriceTicks).toBe(99_900_000n);
+    expect(neutral.askPriceTicks).toBe(100_100_000n);
+    expect(neutral.bidSizeMinor).toBe(5_000_000n);
+    expect(neutral.askSizeMinor).toBe(5_000_000n);
+    expect(neutral.skewBps).toBe(0n);
+
+    const longCap = computeTwoSidedQuote({
+      midPriceTicks: PRICE_TICK_SCALE,
+      halfSpreadBps: 10n,
+      maxSkewBps: 20n,
+      inventoryMinor: 100_000_000n,
+      maxInventoryMinor: 100_000_000n,
+      quoteSizeMinor: 5_000_000n,
+    });
+    expect(longCap.skewBps).toBe(20n);
+    expect(longCap.bidSizeMinor).toBe(0n);
+    expect(longCap.askSizeMinor).toBe(5_000_000n);
+    expect(longCap.askPriceTicks).toBeLessThan(neutral.askPriceTicks);
+    expect(longCap.askPriceTicks).toBeGreaterThan(longCap.bidPriceTicks);
   });
 });

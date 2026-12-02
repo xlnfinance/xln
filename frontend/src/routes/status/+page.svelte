@@ -37,12 +37,24 @@
   };
 
   type TowerHealth = { ok?: boolean; status?: string; monitoredAccounts?: number; sweeps?: number };
+  type PublicHub = {
+    name?: string;
+    entityId?: string;
+    runtimeId?: string;
+    online?: boolean;
+    wsUrl?: string;
+    metadata?: { jurisdiction?: { name?: string; chainId?: number } };
+  };
 
   let health = $state<HealthResponse | null>(null);
   let tower = $state<TowerHealth | null>(null);
+  let hubs = $state<PublicHub[]>([]);
   let lastUpdated = $state<string>('—');
   let loadError = $state<string>('');
   let timer: ReturnType<typeof setInterval> | null = null;
+
+  const shortHex = (value?: string): string =>
+    value && value.length > 14 ? `${value.slice(0, 8)}…${value.slice(-6)}` : value ?? '—';
 
   const fmtGiB = (bytes?: number): string =>
     typeof bytes === 'number' && Number.isFinite(bytes) ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : '—';
@@ -56,13 +68,18 @@
 
   async function refresh(): Promise<void> {
     try {
-      const [hRes, tRes] = await Promise.all([
+      const [hRes, tRes, hubsRes] = await Promise.all([
         fetch('/api/health', { cache: 'no-store' }),
         fetch('/api/tower/healthz', { cache: 'no-store' }).catch(() => null),
+        fetch('/api/hubs', { cache: 'no-store' }).catch(() => null),
       ]);
       if (!hRes.ok) throw new Error(`HTTP ${hRes.status}`);
       health = (await hRes.json()) as HealthResponse;
       tower = tRes && tRes.ok ? ((await tRes.json()) as TowerHealth) : null;
+      if (hubsRes && hubsRes.ok) {
+        const body = (await hubsRes.json()) as { hubs?: PublicHub[] };
+        hubs = Array.isArray(body.hubs) ? body.hubs : [];
+      }
       loadError = '';
       lastUpdated = new Date().toLocaleTimeString();
     } catch (err) {
@@ -150,6 +167,30 @@
         </span>
       </article>
     </section>
+
+    {#if hubs.length}
+      <section class="panel">
+        <h2>Live Hub Mesh ({hubs.length} Entities · EVM &amp; TRON)</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Hub</th><th>Jurisdiction</th><th>Entity ID</th><th>Status</th><th>Endpoint</th></tr>
+            </thead>
+            <tbody>
+              {#each hubs as hub}
+                <tr>
+                  <td><strong>{hub.name ?? 'Hub'}</strong></td>
+                  <td>{hub.metadata?.jurisdiction?.name ?? '—'} (chain {hub.metadata?.jurisdiction?.chainId ?? '—'})</td>
+                  <td><code>{shortHex(hub.entityId)}</code></td>
+                  <td><span class="dot" class:on={hub.online !== false}></span>{hub.online !== false ? 'Online' : 'Offline'}</td>
+                  <td><code>{hub.wsUrl ?? 'relay'}</code></td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    {/if}
 
     {#if health?.process?.children?.length}
       <section class="panel">

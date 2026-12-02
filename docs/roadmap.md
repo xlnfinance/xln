@@ -7,9 +7,9 @@
 | Layer | Focus | Completed | Progress |
 |---|---|---:|---|
 | **Layer 1 · Cryptographic Trust & Safety** | RJEA determinism, FinTS, 43/43 release gate, TVM 7/7, `EntityProvider` P0 hardening, Foundry fuzzing, Sepolia real-clock drill | **6 / 10** | `██████░░░░ 60%` |
-| **Layer 2 · MML & Revenue Engine** | `USDT-TRC20 ↔ USDC/WETH-ERC20` clearing, `@xln/sdk`, HTTP 402 AI-agent payments, Hub-in-a-Box, MM bot SDK | **5 / 8** | `██████░░░░ 63%` |
+| **Layer 2 · MML & Revenue Engine** | `USDT-TRC20 ↔ USDC/WETH-ERC20` clearing, `@xln/sdk`, HTTP 402 AI-agent payments, Hub-in-a-Box, MM bot SDK | **7 / 8** | `█████████░ 88%` |
 | **Layer 3 · Civilization Scale** | Desktop App (macOS/Win/Linux), Mobile (Android/iOS), B/C/D Corporate Stack (Delaware/Ireland superiority), Delta Transformers | **3 / 8** | `████░░░░░░ 38%` |
-| **Total Roadmap** | **All 3 Layers** | **14 / 26** | `█████░░░░░ 54%` |
+| **Total Roadmap** | **All 3 Layers** | **16 / 26** | `██████░░░░ 62%` |
 
 ---
 
@@ -26,15 +26,15 @@
 - [ ] **10M-Step Foundry Invariant Fuzzing** — `Depository.sol` + `Account.sol` + `HankoVerifier.sol` + `EntityProvider.sol` conservation proofs
 - [ ] **Public Sepolia 3-Dispute Real-Clock Drill & Attack-the-Hub Bounty** — live on-chain dispute proofs + multi-provider Watchtower
 
-### Layer 2 · MML & Revenue Engine (`5/8 · 63%`)
+### Layer 2 · MML & Revenue Engine (`7/8 · 88%`)
 
 - [x] **4 Core Financial Flows (EVM + TVM)** — Pay, Same-J Swap, Cross-Swap (`USDT-TRC20 ↔ USDC/WETH-ERC20`), and Lending wired to one canonical Runtime
 - [x] **Multi-Shell Flagship Wallet (`/ui/` + `/app`)** — Obsidian+Sage React `/ui/` with Protocol X-Ray (`RCPAN · Δ`) + Svelte `/app` Network Observer + web security notice
 - [x] **Universal `@xln/sdk` Foundation** — zero-dependency client + canonical `#pay/` and `xln://` invoice builders (`packages/sdk/`)
 - [x] **Public Attack-the-Hub Bounty Specification** — clear scope, tiers, and repro format (`docs/security-bounty.md`)
 - [x] **AI-Agent `HTTP 402` Micropayment Middleware** — 5-line Fetch/Bun/MCP `withXlnHttp402` middleware (`packages/sdk/http402.ts`, unit-tested)
-- [ ] **Hub-in-a-Box (`docker compose up`)** — 5-minute turnkey independent hub + watchtower operator deployment kit
-- [ ] **External Market Maker Bot SDK** — reference WebSocket/REST arbitrage & liquidity quoting kit
+- [x] **Hub-in-a-Box (`docker compose up`)** — 5-minute turnkey independent hub + watchtower operator deployment kit (`deploy/hub-in-a-box/`)
+- [x] **External Market Maker Bot SDK** — exact BigInt inventory-skew quoting engine (`packages/sdk/mm-bot.ts`, unit-tested)
 - [ ] **Mainnet v1 Live Launch & First Commercial MML** — Ethereum + TRON open launch, live unaffiliated-edge MML counter
 
 ### Layer 3 · Civilization Scale (`3/8 · 38%`)
