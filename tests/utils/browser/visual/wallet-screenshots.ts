@@ -11,6 +11,9 @@ async function openWallet(page: Page, base: string, hubIds: string[]): Promise<v
   await page.getByRole('button', { name: 'Open a test wallet', exact: true }).click();
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('account-row').first()).toBeVisible(READY);
+  await expect(
+    page.getByTestId('unified-capacity-bar').locator('.unified-capacity-metric.right strong'),
+  ).not.toHaveText('$0.00', READY);
   const response = page.waitForResponse(
     row => new URL(row.url()).pathname === '/api/faucet/offchain' && row.request().method() === 'POST',
   );
