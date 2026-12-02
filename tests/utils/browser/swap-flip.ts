@@ -28,12 +28,20 @@ export async function verifySwapFlip(page: Page, info: TestInfo, side: 'ask' | '
           mempool: account.mempool,
           usdc: account.usdc,
           weth: account.weth,
+          collateralSettled: account.wethCapacity === account.wethCredit,
           holdsZero: account.holds.every(hold => hold.incoming === '0' && hold.outgoing === '0'),
         };
       },
-      { timeout: 20_000 },
+      { timeout: 25_000 },
     )
-    .toEqual({ pending: false, mempool: 0, usdc: '100000000', weth: expectedWeth, holdsZero: true });
+    .toEqual({
+      pending: false,
+      mempool: 0,
+      usdc: '100000000',
+      weth: expectedWeth,
+      collateralSettled: true,
+      holdsZero: true,
+    });
   const before = await readAccount(page, hubId);
   const ordersBefore = await readOrders(page, hubId);
   expect(before.offers).toBe(0);
