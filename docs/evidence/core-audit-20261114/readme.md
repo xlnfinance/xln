@@ -32,30 +32,39 @@ against the code; "reproduced" means a test demonstrates it.
   `core/runtime/j-submit/jurisdiction-import.ts`).
 - **Early savings exit pays more through a dispute than cooperatively** (principal plus pro-rata
   interest against principal only). Documented as intended in `lending-covenant.ts`.
-- **Remote `registerCrossJurisdictionSwap` / `admitCrossJurisdictionBookOrder` DoS**: confirmed and
-  fixed in `core/runtime/delivery/topology/entity-routing.ts` (`assertInboundCrossJCommandsUseCanonicalTopology`
-  now rejects remote hub-sibling cross-J txs before frame admission). Regression in
+- **Remote intra-runtime cross-J `runtimeOutput` DoS / spoof (`registerCrossJurisdictionSwap`,
+  `admitCrossJurisdictionBookOrder`, and all other 10 intra-runtime cross-J EntityTxs)**:
+  confirmed and fixed in `core/runtime/delivery/topology/entity-routing.ts` (`d8aea32a9` plus
+  follow-up covering every non-`prepareCrossJurisdictionSwap` `isCrossJurisdictionIntraRuntimeTx`
+  including `crossJurisdictionForceSiblingDispute`, `removeCrossJurisdictionBookOrder`,
+  `crossJurisdictionFillNotice`, `crossPullClose`). Regressions in
   `core/__tests__/runtime/transport/runtime-output-routing.test.ts`.
 - **`cross_pull_lock` Account-layer route binding**: confirmed and fixed in TS
   (`core/extensions/cross-j/pull-binding.ts`) and Rust (`rscore/crates/engine/src/cross_j_route.rs`);
-  both legs now enforce exact `tokenId`, `amount`, and payer-direction `signedAmount` against the
-  canonical route. Regressions in `core/__tests__/cross-j/swap/cross-jurisdiction-security.test.ts`
-  and `rscore/crates/engine/src/tx/handlers/cross_j.rs`.
+  both legs enforce strict non-throwing `tokenId`, positive `amount`, distinct endpoints, and
+  payer-direction `signedAmount` against the canonical route. Regressions in
+  `core/__tests__/cross-j/swap/cross-jurisdiction-security.test.ts` and
+  `rscore/crates/engine/src/tx/handlers/cross_j.rs`.
 - **Post-commit dispatch skipping frame reject policy**: confirmed and fixed in
-  `core/runtime/frame/process.ts` (post-commit throw now runs `applyRejectedIngressPolicy` for the
-  committed frame before rethrowing). Regression in
+  `core/runtime/frame/process.ts` (`d8aea32a9`; post-commit throw runs `applyRejectedIngressPolicy`
+  for the committed frame before rethrowing). Regression in
   `core/__tests__/entity/consensus/leadership/entity-proposal-runtime-isolation.test.ts`.
+- **Settlement Hanko nonce validation against local cursors**
+  (`core/account/tx/handlers/settlement/transition.ts`): verified safe. Stale incoming settlement
+  Hankos (`suppliedNonce < requiredNonce`, `basis: 'account'`) are caught by
+  `isRefreshableStaleIncomingSettlementHanko` (`core/account/consensus/index.ts`) and rejected with
+  typed `ACCOUNT_INPUT_FRAME_STALE_SETTLEMENT_HANKO` for refresh without halting; once the first
+  Hanko commits into `workspace.nonceAtSign`, both peers validate strictly against
+  `workspace.nonceAtSign` (`basis: 'workspace'`), and `hanko.ts` rejects `MAX_SAFE_INTEGER`
+  exhaustion before storage.
 
 ## Leads not yet verified
 
-- **Settlement Hanko nonce is validated against replica-private cursors**
-  (`core/account/tx/handlers/settlement/transition.ts`).
 - **The token registry is frozen at import time**: tokens listed afterwards are zero-fill cancelled.
 - **Swap dispute rounding** floors both legs at 1/65535 and charges no taker fee.
 
 ## Consistency, still open
 
-- `core/scripts/release/run-release-gate.ts` runs React wallet E2E only and calls Svelte frozen.
 - `tools/xln1000/axes/canonical.ts` and `journeys.ts` label Svelte and Rust frozen, count only
   React specs, and point at a moved scenario (`core/scenarios/payments/lock-ahb.ts`). Manifests are
   owner-only.

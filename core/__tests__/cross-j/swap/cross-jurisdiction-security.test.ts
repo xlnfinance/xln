@@ -8,6 +8,7 @@ import {
   buildCrossJurisdictionPullBinding,
   buildPreparedCrossJurisdictionRoute,
 } from '../../../extensions/cross-j/index';
+import { crossJurisdictionPullBindingError } from '../../../extensions/cross-j/pull-binding';
 import { validatePreparedCrossJurisdictionRoute } from '../../../extensions/cross-j/prepared-route';
 import { TIMING } from '../../../config/constants';
 import { validateCrossJurisdictionLocalBinding } from '../../../entity/tx/j-events-htlc/cross-jurisdiction-helpers';
@@ -377,5 +378,35 @@ describe('cross-jurisdiction security invariants', () => {
     };
     expect(getPullLockAdmissionError(account.state, makePullTx(wrongTokenRoute, 2)))
       .toBe('Cross-j pull tokenId does not match route');
+
+    const nullTokenRoute = {
+      ...resting,
+      source: { ...resting.source, tokenId: 0 },
+      sourcePull: { ...sourcePull, tokenId: null },
+    } as unknown as CrossJurisdictionSwapRoute;
+    expect(crossJurisdictionPullBindingError(nullTokenRoute))
+      .toBe('Cross-j pull tokenId does not match route');
+
+    const malformedAmountRoute = {
+      ...resting,
+      sourcePull: { ...sourcePull, amount: 'not-a-bigint' },
+    } as unknown as CrossJurisdictionSwapRoute;
+    expect(crossJurisdictionPullBindingError(malformedAmountRoute))
+      .toBe('Cross-j pull amount does not match route');
+
+    const zeroAmountRoute: CrossJurisdictionSwapRoute = {
+      ...resting,
+      source: { ...resting.source, amount: 0n },
+      sourcePull: { ...sourcePull, amount: 0n, signedAmount: 0n },
+    };
+    expect(crossJurisdictionPullBindingError(zeroAmountRoute))
+      .toBe('Cross-j pull amount does not match route');
+
+    const selfLegRoute: CrossJurisdictionSwapRoute = {
+      ...resting,
+      source: { ...resting.source, counterpartyEntityId: resting.source.entityId },
+    };
+    expect(crossJurisdictionPullBindingError(selfLegRoute))
+      .toBe('Cross-j pull signedAmount does not match route');
   });
 });

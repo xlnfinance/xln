@@ -6,7 +6,10 @@ import type { JInput } from '../../../jurisdiction/machine/input';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { Profile } from '../../../entity/profile';
 import type { RuntimeOutputRoutingDeps } from './output-routing';
-import { extractCrossJurisdictionRouteFromTx } from '../../../extensions/cross-j/boundary';
+import {
+  extractCrossJurisdictionRouteFromTx,
+  isCrossJurisdictionIntraRuntimeTx,
+} from '../../../extensions/cross-j/boundary';
 import { getEffectiveEntityInputTxs } from '../../../entity/consensus/output/envelope';
 import { normalizeRuntimeId } from '../../../protocol/identity/runtime-id';
 import { advanceEntityCommandNonce, assertSignedEntityCommand } from '../../../entity/command';
@@ -1389,17 +1392,13 @@ const assertInboundCrossJCommandsUseCanonicalTopology = (
   input: RoutedEntityInput,
   deps: RuntimeEntityRoutingDeps,
 ): void => {
+  const isRemotePeer =
+    normalizeRuntimeId(authenticatedRuntimeId) !== normalizeRuntimeId(env.runtimeId);
   for (const tx of getEffectiveEntityInputTxs(input)) {
-    if (
-      tx.type !== 'prepareCrossJurisdictionSwap' &&
-      tx.type !== 'registerCrossJurisdictionSwap' &&
-      tx.type !== 'admitCrossJurisdictionBookOrder'
-    ) {
-      continue;
-    }
-    const route = extractCrossJurisdictionRouteFromTx(tx);
-    if (!route) throw new Error('CROSS_J_RUNTIME_TOPOLOGY_INVALID:route-missing');
+    if (!isCrossJurisdictionIntraRuntimeTx(tx)) continue;
     if (tx.type === 'prepareCrossJurisdictionSwap') {
+      const route = extractCrossJurisdictionRouteFromTx(tx);
+      if (!route) throw new Error('CROSS_J_RUNTIME_TOPOLOGY_INVALID:route-missing');
       assertInboundCrossJRuntimeTopology(env, route, authenticatedRuntimeId, {
         hasLocalSignerForEntitySigner: deps.hasLocalSignerForEntitySigner,
         resolveRuntimeId: (entityId, signerId) =>
@@ -1407,15 +1406,24 @@ const assertInboundCrossJCommandsUseCanonicalTopology = (
       });
       continue;
     }
-    // Hub sibling registration and book admission only cross between the local
-    // hub owner's sibling Entities; accepting one from a remote Runtime lets an
-    // external peer plant a half-cohort that halts assertCrossJLocalCohorts.
-    if (normalizeRuntimeId(authenticatedRuntimeId) !== normalizeRuntimeId(env.runtimeId)) {
-      throw new Error(
-        `CROSS_J_RUNTIME_TOPOLOGY_INVALID:${route.orderId}:REMOTE_HUB_SIBLING_TX_FORBIDDEN:${tx.type}`,
-      );
+    const isHubSiblingSetup =
+      tx.type === 'registerCrossJurisdictionSwap' || tx.type === 'admitCrossJurisdictionBookOrder';
+    const route = extractCrossJurisdictionRouteFromTx(tx);
+    if (isHubSiblingSetup && !route) {
+      throw new Error('CROSS_J_RUNTIME_TOPOLOGY_INVALID:route-missing');
     }
-    assertCrossJLocalOwnerCohort(env, route, 'hub', deps);
+    // Only `prepareCrossJurisdictionSwap` crosses between user and hub Runtimes.
+    // Every other cross-J EntityTx is strictly intra-runtime (sibling-to-sibling
+    // or local scheduler); accepting any of them from a remote peer lets an
+    // external Runtime plant half-cohorts, cancel book orders, or force disputes.
+    if (isRemotePeer) {
+      const orderId = route?.orderId ?? String((tx.data as { orderId?: unknown } | undefined)?.orderId ?? 'unknown');
+      const reason = isHubSiblingSetup ? 'REMOTE_HUB_SIBLING_TX_FORBIDDEN' : 'REMOTE_INTRA_RUNTIME_TX_FORBIDDEN';
+      throw new Error(`CROSS_J_RUNTIME_TOPOLOGY_INVALID:${orderId}:${reason}:${tx.type}`);
+    }
+    if (isHubSiblingSetup && route) {
+      assertCrossJLocalOwnerCohort(env, route, 'hub', deps);
+    }
   }
 };
 

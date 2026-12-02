@@ -287,15 +287,20 @@ pub fn validate_pull_binding(route: &CanonicalValue) -> Result<(), String> {
         }
         let expected_amount = required_bigint(route_leg, "amount")
             .map_err(|_| "Cross-j pull amount does not match route".to_string())?;
-        if bigint(pull, "amount").as_ref() != Some(&expected_amount) {
+        if expected_amount <= 0.into() || bigint(pull, "amount").as_ref() != Some(&expected_amount) {
             return Err("Cross-j pull amount does not match route".into());
         }
         let beneficiary = text(route_leg, "counterpartyEntityId")
             .map(normalized)
+            .filter(|value| !value.is_empty())
             .ok_or("Cross-j pull signedAmount does not match route")?;
         let payer = text(route_leg, "entityId")
             .map(normalized)
+            .filter(|value| !value.is_empty())
             .ok_or("Cross-j pull signedAmount does not match route")?;
+        if beneficiary == payer {
+            return Err("Cross-j pull signedAmount does not match route".into());
+        }
         let expected_signed = if beneficiary < payer {
             expected_amount
         } else {

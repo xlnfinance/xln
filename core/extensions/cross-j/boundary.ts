@@ -31,7 +31,7 @@ const CROSS_J_INTRA_RUNTIME_ENTITY_TX_TYPES = new Set<string>([
   'crossJurisdictionBookOrderRemoved',
 ]);
 
-const isCrossJurisdictionIntraRuntimeTx = (tx: EntityTx | { type?: unknown } | null | undefined): boolean =>
+export const isCrossJurisdictionIntraRuntimeTx = (tx: EntityTx | { type?: unknown } | null | undefined): boolean =>
   CROSS_J_INTRA_RUNTIME_ENTITY_TX_TYPES.has(String(tx?.type || ''));
 
 export const entityInputHasCrossJurisdictionIntraRuntimeTx = (

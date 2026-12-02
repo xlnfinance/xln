@@ -84,6 +84,7 @@ export const appendEntityMempoolTransactions = (
   admitted: readonly EntityTx[],
 ): EntityTx[] => {
   if (admitted.length === 0) return [...mempool];
+  if (mempool.length === 0 && admitted.length === 1) return [...admitted];
   if (!admitted.some(tx => tx.type === 'accountInput')) {
     const appended = [...mempool, ...admitted];
     const cached = mempoolIndexMemo.get(mempool);
@@ -123,7 +124,7 @@ const addAdmittedTransactions = (
   trustedLocalCrossJurisdiction: boolean,
 ): EntityTx[] => {
   const { env, workingReplica } = context;
-  const deduped = admitted.length <= 1 ? admitted : appendEntityMempoolTransactions([], admitted);
+  const deduped = appendEntityMempoolTransactions([], admitted);
   if (deduped.length === 0) return [];
   if (!localCanPropose && workingReplica.lastConsensusProgressAt === undefined) {
     workingReplica.lastConsensusProgressAt = env.state.timestamp;

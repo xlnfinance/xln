@@ -1857,5 +1857,32 @@ describe('runtime output routing', () => {
       expect(() => routeInboundP2PEntityInput(env, remoteRuntimeId, input, deps))
         .toThrow(`REMOTE_HUB_SIBLING_TX_FORBIDDEN:${nestedType}`);
     }
+
+    for (const nestedType of [
+      'crossJurisdictionForceSiblingDispute',
+      'removeCrossJurisdictionBookOrder',
+      'crossJurisdictionFillNotice',
+      'crossPullClose',
+      'materializeCrossJurisdictionSwap',
+      'requestCrossJurisdictionClear',
+    ] as const) {
+      const input: RoutedEntityInput = {
+        runtimeId: localRuntimeId,
+        entityId: targetHub,
+        signerId: targetHubSigner,
+        entityTxs: [{
+          type: 'runtimeOutput',
+          data: {
+            protocol: 'cross-j',
+            sourceEntityId: sourceHub,
+            sourceSignerId: sourceHubSigner,
+            targetEntityId: targetHub,
+            entityTxs: [{ type: nestedType, data: { orderId: route.orderId } }],
+          },
+        } as any],
+      };
+      expect(() => routeInboundP2PEntityInput(env, remoteRuntimeId, input, deps))
+        .toThrow(`REMOTE_INTRA_RUNTIME_TX_FORBIDDEN:${nestedType}`);
+    }
   });
 });
