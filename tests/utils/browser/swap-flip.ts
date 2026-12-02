@@ -1,8 +1,10 @@
 import { expect, type Page, type TestInfo } from '../../global-setup.mts';
 import { parseUnits } from 'ethers';
+import { rebalanceFeeFor } from '../../../core/account/tx/handlers/rebalance/request-collateral';
 import { safeStringify } from '../../../core/protocol/serialization';
-import { readAccount, readOrders } from '../../../ui/tests/swap-evidence';
+import { readAccount, readOrders, type DebugWindow } from '../../../ui/tests/swap-evidence';
 import { fundFromHubUi } from '../../../ui/tests/fund-from-hub';
+import { readCollateralPolicy } from './swap-account-evidence';
 
 /** Flipping an explicit book quote swaps amounts and units; it must never admit an order or grant credit. */
 export async function verifySwapFlip(page: Page, info: TestInfo, side: 'ask' | 'bid'): Promise<void> {
@@ -12,12 +14,26 @@ export async function verifySwapFlip(page: Page, info: TestInfo, side: 'ask' | '
   await page.getByTestId('account-row').first().click();
   const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
   if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('FLIP_ACCOUNT_MISSING');
+  const entityId = await page.evaluate(() => (window as DebugWindow).__xln?.store.getState().activeEntityId ?? '');
+  if (!entityId) throw new Error('FLIP_ENTITY_MISSING');
+  const wethPolicy = await readCollateralPolicy(page, entityId, hubId, 2);
+  const grossWeth = 1_000_000_000_000_000_000n;
+  const expectedWeth = (grossWeth - (wethPolicy ? rebalanceFeeFor(wethPolicy, grossWeth) : 0n)).toString();
   await expect
-    .poll(async () => {
-      const account = await readAccount(page, hubId);
-      return { pending: account.pending, mempool: account.mempool, usdc: account.usdc, weth: account.weth };
-    })
-    .toEqual({ pending: false, mempool: 0, usdc: '100000000', weth: '1000000000000000000' });
+    .poll(
+      async () => {
+        const account = await readAccount(page, hubId);
+        return {
+          pending: account.pending,
+          mempool: account.mempool,
+          usdc: account.usdc,
+          weth: account.weth,
+          holdsZero: account.holds.every(hold => hold.incoming === '0' && hold.outgoing === '0'),
+        };
+      },
+      { timeout: 20_000 },
+    )
+    .toEqual({ pending: false, mempool: 0, usdc: '100000000', weth: expectedWeth, holdsZero: true });
   const before = await readAccount(page, hubId);
   const ordersBefore = await readOrders(page, hubId);
   expect(before.offers).toBe(0);
