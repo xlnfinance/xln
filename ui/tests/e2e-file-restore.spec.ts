@@ -42,11 +42,13 @@ const test = base.extend<{ fundedBackup: FundedBackup }>({
       const contents = await readFile(path, 'utf8');
       expect(contents).not.toContain(wallet.phrase);
       const exported = JSON.parse(contents);
-      expect(typeof exported.bundle.ciphertext).toBe('string');
-      expect(exported.bundle.runtimeId).toBe(wallet.runtimeId);
-      expect(Number.isSafeInteger(exported.bundle.height)).toBe(true);
+      expect(Array.isArray(exported.bundles)).toBe(true);
+      expect(exported.bundles).toHaveLength(1);
+      expect(typeof exported.bundles[0].ciphertext).toBe('string');
+      expect(exported.bundles[0].runtimeId).toBe(wallet.runtimeId);
+      expect(Number.isSafeInteger(exported.bundles[0].height)).toBe(true);
       // Compare the export's exact committed barrier, not an earlier UI frame.
-      const before = await readWalletCheckpoint(page, exported.bundle.height);
+      const before = await readWalletCheckpoint(page, exported.bundles[0].height);
       await source.close();
       const restored = await target.newPage();
       await restored.clock.install();
@@ -103,7 +105,7 @@ test(
   async ({ fundedBackup }) => {
     const { restored, wallet, path, contents } = fundedBackup;
     const damaged = JSON.parse(contents);
-    damaged.bundle.ciphertext = (damaged.bundle.ciphertext[0] === 'A' ? 'B' : 'A') + damaged.bundle.ciphertext.slice(1);
+    damaged.bundles[0].ciphertext = (damaged.bundles[0].ciphertext[0] === 'A' ? 'B' : 'A') + damaged.bundles[0].ciphertext.slice(1);
     await chooseFile(restored, wallet);
     await restored
       .getByTestId('restore-file')

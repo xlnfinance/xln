@@ -60,7 +60,7 @@ export function Sovereignty() {
 			if (!env || !seed) throw new Error('Unlock this wallet on this device to save a backup.');
 			const bundle = await encryptTip(await getXLN(), env, seed);
 			if (!bundle) throw new Error('There is no committed wallet state to back up yet.');
-			const url = URL.createObjectURL(new Blob([JSON.stringify({ bundle })], { type: 'application/json' }));
+			const url = URL.createObjectURL(new Blob([JSON.stringify({ bundles: [bundle] })], { type: 'application/json' }));
 			const anchor = document.createElement('a');
 			anchor.href = url;
 			anchor.download = `xln-recovery-${wallet.entityId.slice(2, 10)}.json`;
