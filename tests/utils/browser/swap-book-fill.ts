@@ -114,11 +114,12 @@ export async function executeBookFill(
             pending: account.pending,
             mempool: account.mempool,
             offers: account.offers,
+            holdsZero: account.holds.every(hold => hold.incoming === '0' && hold.outgoing === '0'),
           };
         },
-        { timeout: 15_000 },
+        { timeout: 20_000 },
       )
-      .toEqual({ received: true, pending: false, mempool: 0, offers: 0 });
+      .toEqual({ received: true, pending: false, mempool: 0, offers: 0, holdsZero: true });
     const closedMs = Date.now() - started;
     const after = await readAccount(page, hubId);
     const orders = await readOrders(page, hubId);
