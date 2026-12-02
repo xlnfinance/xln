@@ -752,16 +752,17 @@ export const listPlaywrightSpecFiles = (includeAllSpecs: boolean): string[] => {
     // Keep the default bar focused on fast isolated product checks.
     'tests/e2e/payments/e2e-multiroute-load.spec.ts',
   ]);
-  const res = spawnSync('rg', ['--files', 'tests'], {
-    cwd: process.cwd(),
-    stdio: ['ignore', 'pipe', 'ignore'],
-    encoding: 'utf8',
-  });
-  const text = String(res.stdout || '');
-  return text
-    .split('\n')
-    .map(line => line.trim())
-    .filter(line => line.endsWith('.spec.ts'))
+  const specFiles: string[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name === 'test-results' || entry.name.startsWith('.')) continue;
+      const fullPath = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) walk(fullPath);
+      else if (entry.isFile() && fullPath.endsWith('.spec.ts')) specFiles.push(fullPath);
+    }
+  };
+  walk('tests');
+  return specFiles
     .filter(line => includeAllSpecs || !excludedDefaultSpecs.has(line))
     .sort();
 };
