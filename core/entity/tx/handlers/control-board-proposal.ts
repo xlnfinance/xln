@@ -18,6 +18,7 @@ import {
 import { requireUsableContractAddress } from '../../../jurisdiction/machine/contract-address';
 import { toEntityId } from '../../../protocol/identity';
 import { toBoardHash } from '../../../protocol/hashes';
+import { compareStableText } from '../../../protocol/serialization';
 import { prepareEntityTxState } from '../../state-clone';
 import { addMessage } from '../../frame-events';
 import { getEntityLeaderState } from '../../consensus/leader';
@@ -70,7 +71,7 @@ const verifyControlSupporterVotes = async (
     supporterVotes.push({ entityId, hankoSignature: vote.hankoSignature });
   }
   supporterVotes.push({ entityId: shareholderEntityId });
-  return supporterVotes.sort((left, right) => left.entityId.localeCompare(right.entityId));
+  return supporterVotes.sort((left, right) => compareStableText(left.entityId, right.entityId));
 };
 
 export const handleEntityProviderProposeControlBoard = async (

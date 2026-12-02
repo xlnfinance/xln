@@ -1,4 +1,5 @@
 import { parseWorkerPhaseResult, type WorkerRequestResult } from '../coordinator-client';
+import { compareStableText } from '../../../../protocol/serialization';
 import { getPerfMs } from '../../../../support/time';
 import { TsAccountCanonicalRoot, tsAccountWorkerForShard } from '../sharding';
 import type {
@@ -167,7 +168,7 @@ export const aggregateWorkerPhaseResults = (
     ...(options.includePostAccounts
       ? {
           postAccounts: [...postAccounts]
-            .sort(([left], [right]) => left.localeCompare(right))
+            .sort(([left], [right]) => compareStableText(left, right))
             .map(([accountId, value]) => ({ accountId, ...value })),
         }
       : {}),

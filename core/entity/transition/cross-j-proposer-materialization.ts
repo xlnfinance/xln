@@ -1,4 +1,5 @@
 import { haltRuntimeFailure } from "../../protocol/errors/failure-taxonomy";
+import { compareStableText } from '../../protocol/serialization';
 
 import {
   buildCrossJurisdictionCloseProof,
@@ -105,7 +106,7 @@ const crossJOpeningLegs = (txs: readonly AccountTx[]): CrossJOpeningLeg[] => {
     if (!orderId) throw haltRuntimeFailure("CROSS_J_OPENING_ORDER_ID_REQUIRED", 'CROSS_J_OPENING_ORDER_ID_REQUIRED');
     byOrderId.set(orderId, { orderId, route: tx.data.crossJurisdictionRoute });
   }
-  return [...byOrderId.values()].sort((left, right) => left.orderId.localeCompare(right.orderId));
+  return [...byOrderId.values()].sort((left, right) => compareStableText(left.orderId, right.orderId));
 };
 
 type CrossJSiblingAccount = Readonly<{
@@ -247,7 +248,7 @@ export const selectCrossJOpeningAccountProposalTxs = (
   }
 
   for (const [, { sibling, orderIds }] of [...localGroups.entries()].sort(([left], [right]) =>
-    left.localeCompare(right),
+    compareStableText(left, right),
   )) {
     const replica = [...env.state.eReplicas.values()].find(
       candidate =>
@@ -277,7 +278,7 @@ export const selectCrossJOpeningAccountProposalTxs = (
 
     const commonOrderIds = [...orderIds]
       .filter(orderId => reciprocalOrderIds.has(orderId))
-      .sort((left, right) => left.localeCompare(right));
+      .sort((left, right) => compareStableText(left, right));
     if (commonOrderIds.length === 0) continue;
 
     if (siblingPendingOpening.length > 0) {
@@ -325,7 +326,7 @@ export const appendDefaultProposerCrossJMaterializations = (
   const pending = pendingOrderIds(replica, txs);
   const additions: EntityTx[] = [];
   const routes = [...(replica.state.crossJurisdictionSwaps?.values() ?? [])]
-    .sort((left, right) => left.orderId.localeCompare(right.orderId));
+    .sort((left, right) => compareStableText(left.orderId, right.orderId));
   for (const route of routes) {
     if (
       route.status !== 'intent' ||

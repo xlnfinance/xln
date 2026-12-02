@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto';
 
 // React specs use their owning Playwright package and the same isolated J stand.
 const REACT_UI = process.argv.includes('--react-ui');
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import {
   cpSync,
   createWriteStream,

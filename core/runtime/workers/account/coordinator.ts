@@ -1,4 +1,5 @@
 import { projectPortableAccountDoc } from '../../../storage/read/projections';
+import { compareStableText } from '../../../protocol/serialization';
 import { buildCanonicalJReplicaSnapshot } from '../../../storage/wal/snapshot';
 import {
   createBalancedTsAccountShardAssignment,
@@ -148,7 +149,7 @@ export class TsAccountWorkerCoordinator {
     const accountBuckets = Array.from({ length: workerCount }, () =>
       [] as Array<readonly [string, Record<string, unknown>]>);
     for (const [accountIdInput, account] of [...options.accounts].sort(([left], [right]) =>
-      left.localeCompare(right))) {
+      compareStableText(left, right))) {
       const accountId = normalizeTsWorkerAccountId(accountIdInput);
       const workerIndex = tsAccountWorkerForShard(tsAccountLogicalShard(accountId), logicalShardToWorker);
       const bucket = accountBuckets[workerIndex];

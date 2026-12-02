@@ -4,7 +4,7 @@ import {
   describeEntityInputCommitShape,
 } from './entity-context-collection';
 import type { RoutedEntityInput, RuntimeReplica } from '../types.ts';
-import { safeStringify } from '../../protocol/serialization';
+import { compareStableText, safeStringify } from '../../protocol/serialization';
 import { getPerfMs } from '../../support/time.ts';
 import { createStructuredLogger, shortId } from '../../support/logger.ts';
 import {
@@ -251,7 +251,8 @@ export const collectReadyLocalAccountWorkTargets = (
     targets.set(`${entityId}\0${signerId}`, { entityId, signerId });
   }
   return [...targets.values()].sort((left, right) =>
-    `${left.entityId}\0${left.signerId}`.localeCompare(
+    compareStableText(
+      `${left.entityId}\0${left.signerId}`,
       `${right.entityId}\0${right.signerId}`,
     ));
 };

@@ -26,7 +26,10 @@ const normHex = (value: unknown): string => {
 
 const normDecimal = (value: unknown): string => {
   if (typeof value === 'bigint') return value.toString();
-  if (typeof value === 'number') return Number.isFinite(value) ? Math.floor(value).toString() : '';
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error(`J_EVENT_NON_FINITE_DECIMAL:${value}`);
+    return Math.floor(value).toString();
+  }
   return String(value || '').trim();
 };
 

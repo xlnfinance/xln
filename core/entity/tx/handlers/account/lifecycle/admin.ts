@@ -1,4 +1,5 @@
 import { asTokenId } from '../../../../../protocol/units';
+import { compareStableText } from '../../../../../protocol/serialization';
 import type { AccountTx } from '../../../../../types/account';
 import type { EntityInput, EntityState } from '../../../../types';
 import type { EntityRuntimeContext } from '../../../../runtime-context';
@@ -150,7 +151,7 @@ const buildHubPolicyTargets = (
   config: HubRebalanceConfig,
 ): AccountTxTarget[] =>
   Array.from(state.accounts.entries())
-    .sort(([left], [right]) => left.localeCompare(right))
+    .sort(([left], [right]) => compareStableText(left, right))
     .flatMap(([accountId, account]) =>
       Array.from(account.state.deltas.keys())
         .sort((left, right) => left - right)

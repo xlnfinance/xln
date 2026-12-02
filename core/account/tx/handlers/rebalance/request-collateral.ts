@@ -37,7 +37,7 @@ const validateCollateralRequest = (
 ): string | undefined => {
   if (data.amount <= 0n) return 'request_collateral: amount must be > 0';
   if (data.feeAmount < 0n) return 'request_collateral: feeAmount must be >= 0';
-  if (!Number.isFinite(data.policyVersion) || data.policyVersion < 1) {
+  if (!Number.isSafeInteger(data.policyVersion) || data.policyVersion < 1) {
     return `request_collateral: invalid policyVersion ${data.policyVersion}`;
   }
   if (!account.state.deltas.has(data.tokenId)) {

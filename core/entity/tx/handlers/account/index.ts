@@ -61,10 +61,15 @@ const ACCOUNT_INPUT_SLOW_MS = Math.max(
 );
 const accountInputProfileEnabled = (): boolean =>
   ACCOUNT_INPUT_PROFILE ||
-  process.env?.['XLN_ACCOUNT_INPUT_PROFILE'] === '1' ||
-  process.env?.['XLN_RUNTIME_PROCESS_PROFILE'] === '1';
+  (typeof process !== 'undefined' && (
+    process.env?.['XLN_ACCOUNT_INPUT_PROFILE'] === '1' ||
+    process.env?.['XLN_RUNTIME_PROCESS_PROFILE'] === '1'
+  ));
 const accountInputSlowMs = (): number => {
-  const configured = Number(process.env?.['XLN_ACCOUNT_INPUT_SLOW_MS'] ?? ACCOUNT_INPUT_SLOW_MS);
+  const configured = Number(
+    (typeof process !== 'undefined' ? process.env?.['XLN_ACCOUNT_INPUT_SLOW_MS'] : undefined)
+      ?? ACCOUNT_INPUT_SLOW_MS,
+  );
   return Number.isFinite(configured) && configured >= 0
     ? configured
     : ACCOUNT_INPUT_SLOW_MS;
