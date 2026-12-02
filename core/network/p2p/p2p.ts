@@ -133,6 +133,7 @@ export type P2PGossipSet = 'default' | 'hubs';
 
 export type P2PConfig = {
   relayUrls?: string[];
+  advertisedRelayUrls?: string[];
   wsUrl?: string | null;
   seedRuntimeIds?: string[];
   runtimeId?: string;
@@ -159,6 +160,7 @@ type RuntimeP2POptions = {
   runtimeId: string;
   signerId?: string;
   relayUrls?: string[];
+  advertisedRelayUrls?: string[];
   wsUrl?: string | null;
   seedRuntimeIds?: string[];
   advertiseEntityIds?: string[];
@@ -376,6 +378,7 @@ export class RuntimeP2P {
   private runtimeId: string;
   private signerId: string;
   private relayUrls: string[];
+  private advertisedRelayUrls: string[];
   private wsUrl: string | null;
   private seedRuntimeIds: string[];
   private advertiseEntityIds: string[] | null;
@@ -442,6 +445,11 @@ export class RuntimeP2P {
     this.runtimeId = normalizeRuntimeId(options.runtimeId);
     this.signerId = options.signerId || '1';
     this.relayUrls = uniqueTransportValues(options.relayUrls || [DEFAULT_RELAY_URL]);
+    this.advertisedRelayUrls = uniqueTransportValues(
+      options.advertisedRelayUrls && options.advertisedRelayUrls.length > 0
+        ? options.advertisedRelayUrls
+        : this.relayUrls,
+    );
     this.wsUrl = normalizeOptionalWsUrl(options.wsUrl);
     this.seedRuntimeIds = uniqueTransportValues(options.seedRuntimeIds || []);
     this.advertiseEntityIds = options.advertiseEntityIds || null;
@@ -476,6 +484,9 @@ export class RuntimeP2P {
         this.wsUrl = nextUrl;
         this.announceLocalProfiles();
       }
+    }
+    if (config.advertisedRelayUrls && config.advertisedRelayUrls.length > 0) {
+      this.advertisedRelayUrls = uniqueTransportValues(config.advertisedRelayUrls);
     }
     if (config.advertiseEntityIds) {
       this.advertiseEntityIds = config.advertiseEntityIds;
@@ -1709,7 +1720,7 @@ export class RuntimeP2P {
       const profile = buildLocalEntityProfile(this.env, replica.state, monotonicTimestamp);
       profile.runtimeId = this.runtimeId;
       profile.wsUrl = profile.metadata.isHub === true ? this.wsUrl : null;
-      profile.relays = this.relayUrls;
+      profile.relays = this.advertisedRelayUrls;
       const profileHash = computeProfileHash(profile);
       const certification = replica.hankoWitness?.get(profileHash);
       if (!certification || certification.type !== 'profile') {

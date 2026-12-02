@@ -19,13 +19,20 @@
       cpuCount?: number;
       uptimeSec?: number;
       rssBytes?: number;
+      childCount?: number;
       memory?: { freeBytes: number; freePct: number; totalBytes: number };
       children?: Array<{ name: string; role: string; online: boolean; pid: number | null; restartCount: number }>;
+    };
+    disk?: {
+      ok?: boolean;
+      freeGiB?: number;
+      usedPct?: number;
     };
     storage?: {
       ok?: boolean;
       disk?: { freeBytes: number; totalBytes: number; usedBytes: number };
     };
+    hubs?: Array<{ name: string; online: boolean; selfRelayPresence?: boolean }>;
     source?: {
       gitHead?: string;
       gitBranch?: string;
@@ -33,7 +40,7 @@
       height?: number;
     };
     relay?: { clientCount?: number };
-    marketMaker?: { ok?: boolean; phase?: string };
+    marketMaker?: { ok?: boolean; phase?: string; startupPhase?: string };
   };
 
   type TowerHealth = { ok?: boolean; status?: string; monitoredAccounts?: number; sweeps?: number };
@@ -48,16 +55,39 @@
 
   let health = $state<HealthResponse | null>(null);
   let tower = $state<TowerHealth | null>(null);
+  let towerChecked = $state<boolean>(false);
   let hubs = $state<PublicHub[]>([]);
   let lastUpdated = $state<string>('—');
   let loadError = $state<string>('');
   let timer: ReturnType<typeof setInterval> | null = null;
+  let inFlight = false;
 
   const shortHex = (value?: string): string =>
     value && value.length > 14 ? `${value.slice(0, 8)}…${value.slice(-6)}` : value ?? '—';
 
   const fmtGiB = (bytes?: number): string =>
     typeof bytes === 'number' && Number.isFinite(bytes) ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : '—';
+
+  const fmtMiB = (bytes?: number): string =>
+    typeof bytes === 'number' && Number.isFinite(bytes) ? `${Math.round(bytes / 1024 ** 2)} MB` : '—';
+
+  const fmtDisk = (h: HealthResponse | null): string => {
+    if (typeof h?.disk?.freeGiB === 'number' && Number.isFinite(h.disk.freeGiB)) {
+      const pct = typeof h.disk.usedPct === 'number' ? ` (${h.disk.usedPct.toFixed(0)}% used)` : '';
+      return `${h.disk.freeGiB.toFixed(1)} GiB free${pct}`;
+    }
+    return fmtGiB(h?.storage?.disk?.freeBytes);
+  };
+
+  const fmtMemory = (h: HealthResponse | null): string => {
+    if (h?.process?.memory) {
+      return `RAM free ${fmtGiB(h.process.memory.freeBytes)} / ${fmtGiB(h.process.memory.totalBytes)}`;
+    }
+    if (typeof h?.process?.rssBytes === 'number') {
+      return `Node RSS ${fmtMiB(h.process.rssBytes)}`;
+    }
+    return 'RAM —';
+  };
 
   const fmtUptime = (sec?: number): string => {
     if (typeof sec !== 'number' || !Number.isFinite(sec)) return '—';
@@ -67,6 +97,8 @@
   };
 
   async function refresh(): Promise<void> {
+    if (inFlight) return;
+    inFlight = true;
     try {
       const [hRes, tRes, hubsRes] = await Promise.all([
         fetch('/api/health', { cache: 'no-store' }),
@@ -76,6 +108,7 @@
       if (!hRes.ok) throw new Error(`HTTP ${hRes.status}`);
       health = (await hRes.json()) as HealthResponse;
       tower = tRes && tRes.ok ? ((await tRes.json()) as TowerHealth) : null;
+      towerChecked = true;
       if (hubsRes && hubsRes.ok) {
         const body = (await hubsRes.json()) as { hubs?: PublicHub[] };
         hubs = Array.isArray(body.hubs) ? body.hubs : [];
@@ -84,6 +117,8 @@
       lastUpdated = new Date().toLocaleTimeString();
     } catch (err) {
       loadError = err instanceof Error ? err.message : String(err);
+    } finally {
+      inFlight = false;
     }
   }
 
@@ -143,14 +178,13 @@
         <span class="k">Host Capacity &amp; Uptime</span>
         <strong class="v">{health?.process?.cpuCount ?? '—'} vCPU · {fmtUptime(health?.process?.uptimeSec)}</strong>
         <span class="meta">
-          RAM free {fmtGiB(health?.process?.memory?.freeBytes)} / {fmtGiB(health?.process?.memory?.totalBytes)} ·
-          Disk free {fmtGiB(health?.storage?.disk?.freeBytes)}
+          {fmtMemory(health)} · Disk {fmtDisk(health)}
         </span>
       </article>
 
       <article class="card">
         <span class="k">Watchtower Defense</span>
-        <strong class="v">{tower?.ok ? 'Online · Active' : 'Checking…'}</strong>
+        <strong class="v">{tower?.ok ? 'Online · Active' : towerChecked ? 'Unavailable' : 'Checking…'}</strong>
         <span class="meta">
           Offline dispute counter-defense · MML counts unaffiliated commercial edges only
         </span>

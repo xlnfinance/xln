@@ -213,6 +213,7 @@ const buildRuntimeP2POptions = (
   }
   if (config.signerId !== undefined) options.signerId = config.signerId;
   if (config.relayUrls !== undefined) options.relayUrls = config.relayUrls;
+  if (config.advertisedRelayUrls !== undefined) options.advertisedRelayUrls = config.advertisedRelayUrls;
   const wsUrl = (config as P2PConfig & { wsUrl?: string | null }).wsUrl;
   if (wsUrl !== undefined) options.wsUrl = wsUrl;
   if (config.seedRuntimeIds !== undefined) options.seedRuntimeIds = config.seedRuntimeIds;

@@ -1411,6 +1411,11 @@ const installHubShutdownHandlers = (
   });
 };
 
+const resolveAdvertisedRelayUrls = (localRelayUrl: string): string[] => {
+  const publicRelayUrl = String(process.env['PUBLIC_RELAY_URL'] || '').trim();
+  return [publicRelayUrl || localRelayUrl];
+};
+
 const run = async (): Promise<void> => {
   if (resolvedArgs.dbPath) {
     process.env['XLN_DB_PATH'] = resolvedArgs.dbPath;
@@ -1430,13 +1435,8 @@ const run = async (): Promise<void> => {
   });
   setRuntimeDeliveryReady(env, false);
   nodeLog.info('signer_keys.ready', { name: resolvedArgs.name, count: localSignerLabels.length });
-  if (
-    restoredRuntimeRouteRelocated(env.gossip.getProfiles(), {
-      runtimeId: String(env.runtimeId || ''),
-      wsUrl: directWsUrl,
-      relayUrls: [resolvedArgs.relayUrl],
-    })
-  ) {
+  const advertisedRelayUrls = resolveAdvertisedRelayUrls(resolvedArgs.relayUrl);
+  if (restoredRuntimeRouteRelocated(env.gossip.getProfiles(), { runtimeId: String(env.runtimeId || ''), wsUrl: directWsUrl, relayUrls: advertisedRelayUrls })) {
     await clearGossip(env, { runtimeId: String(env.runtimeId || '') });
     nodeLog.info('gossip.relocated_route_cache_cleared', { wsUrl: directWsUrl });
   }
@@ -1465,6 +1465,7 @@ const run = async (): Promise<void> => {
   const p2pConnectStartedAt = startTiming('p2p_connect');
   live.p2p = startP2P(env, {
     relayUrls: [resolvedArgs.relayUrl],
+    advertisedRelayUrls,
     wsUrl: directWsUrl,
     advertiseEntityIds: [...new Set([...env.state.eReplicas.values()].map(replica => replica.entityId))],
     gossipPollMs: BOOTSTRAP_POLL_MS * 5,

@@ -21,6 +21,7 @@ import { discoverFileRestore, discoverTowerRestore } from '../runtime/restore';
 import { defaultTowerUrl, normalizeTowerUrl, saveRecovery } from '../runtime/recovery';
 import { useApp } from '../runtime/store';
 import { bootHostedVault, detectStack, type Stack } from '../runtime/hosted';
+import { preloadXLN } from '../runtime/xln-loader';
 import { settleStackDiscovery } from '../runtime/stack-discovery';
 import {
   FACTOR_PRESETS,
@@ -49,19 +50,37 @@ export function Gate() {
   const [stack, setStack] = useState<Stack | null | undefined>(undefined);
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const [discoveryAttempt, setDiscoveryAttempt] = useState(0);
+  const discoveryPromiseRef = useRef<Promise<{ stack: Stack | null; error: string | null }> | null>(null);
   useEffect(() => {
     let alive = true;
     setStack(undefined);
     setDiscoveryError(null);
-    void settleStackDiscovery(detectStack()).then(result => {
+    const pending = settleStackDiscovery(detectStack());
+    discoveryPromiseRef.current = pending;
+    void pending.then(result => {
       if (!alive) return;
       setStack(result.stack);
       setDiscoveryError(result.error);
+      if (result.stack) preloadXLN();
     });
     return () => {
       alive = false;
     };
   }, [discoveryAttempt]);
+
+  const switchMode = (next: GateMode): void => {
+    setError(null);
+    setMode(next);
+  };
+
+  const resolveCurrentStack = async (): Promise<Stack | null> => {
+    if (stack !== undefined) return stack;
+    if (!discoveryPromiseRef.current) return null;
+    setBusyStep('Connecting to xln network');
+    const result = await discoveryPromiseRef.current;
+    if (result.error) throw new Error(result.error);
+    return result.stack;
+  };
   const [busyStep, setBusyStep] = useState<string | null>(null);
   const [progress, setProgress] = useState<BrainvaultProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -77,7 +96,7 @@ export function Gate() {
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
   const [towerUrl, setTowerUrl] = useState(defaultTowerUrl);
   const [backupEnabled, setBackupEnabled] = useState(() => Boolean(defaultTowerUrl()));
-  const [wsUrl, setWsUrl] = useState('wss://xln.finance/rpc');
+  const [wsUrl, setWsUrl] = useState('wss://xln.finance/ws');
   const [authKey, setAuthKey] = useState('');
   const [importSource, setImportSource] = useState('');
   const [remoteEntities, setRemoteEntities] = useState<RuntimeAdapterEntitySummary[] | null>(null);
@@ -158,8 +177,9 @@ export function Gate() {
 
   const learn = (): void => {
     void run(async () => {
-      if (!stack) throw new Error(NO_STACK);
-      assertDemoNetwork(stack.jurisdictions.map(chain => chain.chainId));
+      const activeStack = await resolveCurrentStack();
+      if (!activeStack) throw new Error(NO_STACK);
+      assertDemoNetwork(activeStack.jurisdictions.map(chain => chain.chainId));
       setBusyStep('Creating your test wallet');
       const seed = HDNodeWallet.createRandom().mnemonic?.phrase;
       if (!seed) throw new Error('MNEMONIC_GENERATION_FAILED');
@@ -171,7 +191,7 @@ export function Gate() {
         vaultName: 'Test wallet',
         kind: 'test',
         selfLabel: 'Test wallet',
-        stack,
+        stack: activeStack,
         onStep: setBusyStep,
       });
       useApp.getState().setTour({ active: false, index: 0 });
@@ -213,11 +233,12 @@ export function Gate() {
         selfLabel: name,
         onStep: (step: string) => setBusyStep(step),
       };
-      if (!stack) throw new Error(NO_STACK);
+      const activeStack = await resolveCurrentStack();
+      if (!activeStack) throw new Error(NO_STACK);
       const recovery = await recoveryFor(result.mnemonic);
       await savePasswordVault(vaultId, result.mnemonic, passphrase);
       setPassphrase('');
-      await bootHostedVault(result.mnemonic, { ...vaultOptions, stack, ...(recovery ? { recovery } : {}) });
+      await bootHostedVault(result.mnemonic, { ...vaultOptions, stack: activeStack, ...(recovery ? { recovery } : {}) });
       rememberTower(vaultId);
       toast(recovery ? 'Verified backup restored.' : 'Wallet opened.');
       setBusyStep(null);
@@ -236,7 +257,8 @@ export function Gate() {
         selfLabel: 'Main',
         onStep: (step: string) => setBusyStep(step),
       };
-      if (!stack) throw new Error(NO_STACK);
+      const activeStack = await resolveCurrentStack();
+      if (!activeStack) throw new Error(NO_STACK);
       const recovery = await recoveryFor(seed);
       setPhrase('');
       setPasswordEntry({
@@ -323,13 +345,14 @@ export function Gate() {
         setBusyStep('Opening your test wallet');
         const secrets = await unprotectVaultSecrets(vault.id, vault.deviceProtection);
         if (!secrets) throw new Error('Test wallet key unavailable. Restore with its recovery phrase.');
+        const activeStack = await resolveCurrentStack();
         await bootHostedVault(secrets.seed, {
           runtimeId: vault.id,
           vaultId: vault.id,
           vaultName: vault.name,
           kind: 'test',
           selfLabel: vault.name,
-          stack: stack ?? null,
+          stack: activeStack,
           onStep: setBusyStep,
         });
       });
@@ -411,9 +434,22 @@ export function Gate() {
                 </button>
               </>
             ) : (
-              <div className="gate-progress gate-progress-indeterminate">
-                <span />
-              </div>
+              <>
+                <div className="gate-progress gate-progress-indeterminate">
+                  <span />
+                </div>
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  style={{ marginTop: 12 }}
+                  onClick={() => {
+                    setBusyStep(null);
+                    setError('Cancelled. You can retry or switch wallets.');
+                  }}
+                >
+                  Cancel
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -457,7 +493,7 @@ export function Gate() {
         ) : null}
 
         {mode === 'landing' && (
-          <GateWelcome onMode={setMode} onUnlock={unlockVault} onLearn={learn} testNetwork={testNetwork} />
+          <GateWelcome onMode={switchMode} onUnlock={unlockVault} onLearn={learn} testNetwork={testNetwork} />
         )}
 
         {mode === 'create' && (
@@ -527,7 +563,7 @@ export function Gate() {
                 />
                 <span className="faint" style={{ fontSize: 12 }}>
                   {work
-                    ? `${work.tier} · ${work.shardCount.toLocaleString('en-US')} shards · factor ${work.factor}`
+                    ? `${work.tier} · ${work.shardCount.toLocaleString('en-US')} ${work.shardCount === 1 ? 'shard' : 'shards'} · factor ${work.factor}`
                     : 'At least 6 shards'}
                 </span>
               </div>

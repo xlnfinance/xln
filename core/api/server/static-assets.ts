@@ -8,6 +8,9 @@ const MIME_TYPES: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8', '.wasm': 'application/wasm',
 };
 
+const isContentHashedAsset = (relative: string): boolean =>
+  relative.startsWith('assets/') || relative.startsWith('_app/immutable/');
+
 const serveFile = async (root: string, relative: string, head: boolean): Promise<Response | null> => {
   const directory = resolve(root);
   const path = resolve(directory, relative);
@@ -16,7 +19,9 @@ const serveFile = async (root: string, relative: string, head: boolean): Promise
   if (!(await file.exists())) return null;
   return new Response(head ? null : file, { headers: {
     'content-type': MIME_TYPES[extname(path)] ?? 'application/octet-stream',
-    'cache-control': 'no-store, must-revalidate',
+    'cache-control': isContentHashedAsset(relative)
+      ? 'public, max-age=31536000, immutable'
+      : 'no-store, must-revalidate',
   } });
 };
 
