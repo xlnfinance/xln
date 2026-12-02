@@ -11,8 +11,11 @@ import {console} from "forge-std/Test.sol";
 contract DisputeCounterGasTest is DisputeGasFixture {
     bool private watchtower;
 
-    // Skip 2 so adopting the signed branch differs from initial-nonce + 1.
-    uint256 private constant COUNTER_NONCE = 3;
+    // Advance into epoch 1 so finalizing the counter proof lands in epoch 2,
+    // distinguishing it from finalizing the epoch-0 initial proof (epoch 1).
+    uint256 private constant COUNTER_NONCE = (uint256(1) << ACCOUNT_NONCE_EPOCH_BITS) + 1;
+    uint256 private constant EXPECTED_FINAL_NONCE =
+        ((COUNTER_NONCE >> ACCOUNT_NONCE_EPOCH_BITS) + 1) << ACCOUNT_NONCE_EPOCH_BITS;
 
     function _account() private view returns (AccountInfo memory result) {
         (bool ok, bytes memory encoded) = address(dep)
@@ -22,11 +25,8 @@ contract DisputeCounterGasTest is DisputeGasFixture {
     }
 
     function _counterExercise(uint256 tokens, uint256 payments, uint256 swaps, uint256 pulls) private {
-        (ProofBody memory initial,) = _body(1, 0, 0, 0, false);
         (ProofBody memory newer, bytes memory args) = _body(tokens, payments, swaps, pulls, true);
-        bytes32 initialHash = keccak256(abi.encode(initial));
         bytes32 newerHash = keccak256(abi.encode(newer));
-        assertNotEq(initialHash, newerHash, "counter replaces the economic state");
         bytes memory starter = args;
         if (maximalStarter) {
             starter = new bytes(64 * 1024);
@@ -37,44 +37,50 @@ contract DisputeCounterGasTest is DisputeGasFixture {
                 starter[i] = args[i];
             }
         }
-        bool initialProposerIsLeft = entity[1] < entity[0];
-        bool counterProposerIsLeft = !initialProposerIsLeft;
-        bytes memory key = XlnHanko.accountKey(entity[0], entity[1]);
-        Batch memory start = XlnHanko.emptyBatch();
-        start.disputeStarts = new InitialDisputeProof[](1);
-        start.disputeStarts[0] = InitialDisputeProof(
-            entity[1],
-            1,
-            initialProposerIsLeft,
-            initialHash,
-            initial,
-            initial.watchSeed,
-            _hanko(
+        bool counterProposerIsLeft = !(entity[1] < entity[0]);
+        bytes32 initialHash;
+        {
+            (ProofBody memory initial,) = _body(1, 0, 0, 0, false);
+            initialHash = keccak256(abi.encode(initial));
+            assertNotEq(initialHash, newerHash, "counter replaces the economic state");
+            Batch memory start = XlnHanko.emptyBatch();
+            start.disputeStarts = new InitialDisputeProof[](1);
+            start.disputeStarts[0] = InitialDisputeProof(
+                entity[1],
                 1,
-                XlnHanko.disputeProofHash(address(dep), key, 1, initialProposerIsLeft, initialHash, initial.watchSeed)
-            ),
-            "",
-            starter,
-            keccak256(abi.encode(COUNTER_NONCE, counterProposerIsLeft, newerHash))
-        );
-        console.log("start total conservative gas", _submitBudget(0, start));
+                !counterProposerIsLeft,
+                initialHash,
+                initial,
+                initial.watchSeed,
+                _hanko(
+                    1,
+                    XlnHanko.disputeProofHash(
+                        address(dep),
+                        XlnHanko.accountKey(entity[0], entity[1]),
+                        1,
+                        !counterProposerIsLeft,
+                        initialHash,
+                        initial.watchSeed
+                    )
+                ),
+                "",
+                starter,
+                keccak256(abi.encode(COUNTER_NONCE, counterProposerIsLeft, newerHash))
+            );
+            console.log("start total conservative gas", _submitBudget(0, start));
+        }
 
         // Actor 0 starts with actor 1's old signature. Actor 1 counters with actor
         // 0's newer signature; the fresh outer batch certifies actor 1's authority.
-        Batch memory counter = XlnHanko.emptyBatch();
-        counter.counterDisputes = new CounterDisputeProof[](1);
-        counter.counterDisputes[0] = CounterDisputeProof(
-            entity[0],
-            1,
-            initialHash,
-            COUNTER_NONCE,
-            counterProposerIsLeft,
-            newer,
-            _hanko(
-                0,
-                XlnHanko.disputeProofHash(
-                    address(dep), key, COUNTER_NONCE, counterProposerIsLeft, newerHash, newer.watchSeed
-                )
+        bytes memory counterSig = _hanko(
+            0,
+            XlnHanko.disputeProofHash(
+                address(dep),
+                XlnHanko.accountKey(entity[0], entity[1]),
+                COUNTER_NONCE,
+                counterProposerIsLeft,
+                newerHash,
+                newer.watchSeed
             )
         );
         // Publish Pull witnesses before the last-resort tower window.
@@ -93,7 +99,7 @@ contract DisputeCounterGasTest is DisputeGasFixture {
             vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS - 10);
             FinalDisputeProof memory params = FinalDisputeProof(entity[0], 1, COUNTER_NONCE,
                 counterProposerIsLeft, initialHash, newer, starter, args,
-                counter.counterDisputes[0].sig, entity[0] < entity[1], false);
+                counterSig, entity[0] < entity[1], false);
             bytes32 ownerHash = dep.computeWatchtowerCounterDisputeHash(address(this), entity[1], entity[0],
                 COUNTER_NONCE, newerHash, 10, 1);
             bytes memory data = abi.encodeCall(dep.watchtowerCounterDispute,
@@ -103,19 +109,34 @@ contract DisputeCounterGasTest is DisputeGasFixture {
             uint256 overhead = 21_000 + data.length * 16;
             uint256 before = gasleft();
             (bool ok,) = address(dep).call{gas: BUDGET - overhead}(data);
-            uint256 used = before - gasleft() + 21_000 + data.length * 16;
+            uint256 used = before - gasleft() + overhead;
             uint256 floor = 21_000 + data.length * 40;
             assertTrue(ok, "watchtower counter must execute within 5M");
             assertLt(used > floor ? used : floor, BUDGET);
             console.log("watchtower counter total conservative gas", used > floor ? used : floor);
         } else {
+            Batch memory counter = XlnHanko.emptyBatch();
+            counter.counterDisputes = new CounterDisputeProof[](1);
+            counter.counterDisputes[0] = CounterDisputeProof(
+                entity[0], 1, initialHash, COUNTER_NONCE, counterProposerIsLeft, newer, counterSig
+            );
             console.log("counter total conservative gas", _submitBudget(1, counter));
         }
         AccountInfo memory selected = _account();
         assertEq(selected.disputeCounterNonce, COUNTER_NONCE);
         assertEq(selected.disputeCounterProofbodyHash, newerHash);
 
-        vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS);
+        _finalizeCounter(initialHash, counterProposerIsLeft, newer, starter, args);
+    }
+
+    function _finalizeCounter(
+        bytes32 initialHash,
+        bool counterProposerIsLeft,
+        ProofBody memory newer,
+        bytes memory starter,
+        bytes memory args
+    ) private {
+        vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS + 1);
         Batch memory finish = XlnHanko.emptyBatch();
         finish.disputeFinalizations = new FinalDisputeProof[](1);
         finish.disputeFinalizations[0] = FinalDisputeProof(
@@ -133,7 +154,7 @@ contract DisputeCounterGasTest is DisputeGasFixture {
         );
         console.log("finalize total conservative gas", _submitBudget(1, finish));
         AccountInfo memory closed = _account();
-        assertEq(closed.nonce, COUNTER_NONCE, "finalized the newer proof, not the initial one");
+        assertEq(closed.nonce, EXPECTED_FINAL_NONCE, "finalized the newer proof, not the initial one");
         assertEq(closed.disputeHash, bytes32(0));
         assertEq(closed.disputeCounterNonce, 0);
     }

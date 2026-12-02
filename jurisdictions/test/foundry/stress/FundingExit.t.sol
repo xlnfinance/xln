@@ -73,9 +73,10 @@ contract FundingExitTest is DisputeGasFixture {
     assertEq(dep._reserves(entity[1-actor], 1), 60, "peer's signed payment");
     (collateral,) = dep._collaterals(key, 1);
     assertEq(collateral, 0, "complete exit clears custody");
-    // Reopen with a fresh agreed proof. Zero collateral itself never removes
-    // asset admission or requires a separate on-chain settlement handshake.
-    proof = _signedExit(actor, 4, 0);
+    // Reopen in the next dispute epoch with a fresh agreed proof. Zero
+    // collateral itself never removes asset admission or requires a separate
+    // on-chain settlement handshake.
+    proof = _signedExit(actor, (uint256(1) << ACCOUNT_NONCE_EPOCH_BITS) + 1, 0);
     _submitBudget(actor, _topUp(actor, 10));
     (collateral,) = dep._collaterals(key, 1);
     assertEq(collateral, 10, "unilateral funding after signed reopen");

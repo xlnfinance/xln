@@ -17,6 +17,11 @@ bytecode_hash = "none"
 cbor_metadata = false
 gas_limit = 300000000
 block_gas_limit = 300000000
+# Foundry 1.9+ defaults isolate=true, charging tx-level intrinsic/EIP-7623
+# calldata gas on every internal .call(). DisputeGasAdmissionTest explicitly
+# accounts for worst-case nonzero calldata overhead, EIP-7623 floor, and
+# vm.cool() account warmth, so isolate=false avoids double-charging calldata.
+isolate = false
 # node_modules is hoisted to the monorepo root; solc needs it whitelisted.
 allow_paths = ["../node_modules"]
 remappings = [
