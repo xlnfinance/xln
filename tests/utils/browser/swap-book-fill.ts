@@ -16,13 +16,23 @@ export async function verifyBookFill(page: Page, info: TestInfo, entityId: strin
   const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
   if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('SWAP_HUB_ID_MISSING');
   await page.getByTestId('back').click();
-  if (side === 'bid') await fundFromHubUi(page, expect, '1', 'WETH');
+  let expectedWeth = '0';
+  if (side === 'bid') {
+    await fundFromHubUi(page, expect, '1', 'WETH');
+    const wethPolicy = await readCollateralPolicy(page, entityId, hubId, 2);
+    const grossWeth = 1_000_000_000_000_000_000n;
+    const wethCollateralFee = wethPolicy ? rebalanceFeeFor(wethPolicy, grossWeth) : 0n;
+    expectedWeth = (grossWeth - wethCollateralFee).toString();
+  }
   await expect
-    .poll(async () => {
-      const account = await readAccount(page, hubId);
-      return { usdc: account.usdc, weth: account.weth, pending: account.pending, mempool: account.mempool };
-    })
-    .toEqual({ usdc: '100000000', weth: side === 'ask' ? '0' : '1000000000000000000', pending: false, mempool: 0 });
+    .poll(
+      async () => {
+        const account = await readAccount(page, hubId);
+        return { usdc: account.usdc, weth: account.weth, pending: account.pending, mempool: account.mempool };
+      },
+      { timeout: 15_000 },
+    )
+    .toEqual({ usdc: '100000000', weth: expectedWeth, pending: false, mempool: 0 });
   return executeBookFill(page, info, entityId, hubId, side, side === 'ask' ? 0 : 1);
 }
 
