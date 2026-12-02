@@ -65,6 +65,7 @@ test('mainnet preflight runs the native TRON four flows on one never-used TVM le
   expect(phases).toEqual(['--deploy-graph', '--economic', '--runtime-import', '--cross-network', '--cross-swap', '--same-j', '--same-j-restore']);
   for (const command of native.slice(2)) expect(command).toContain('bun run stand:run --reason preflight-native-');
   expect(native.filter(command => command.startsWith('XLN_TS_ACCOUNT_WORKERS=0 '))).toHaveLength(2);
+  expect(native.filter(command => command.includes('XLN_TRON_SAME_J_CASE=preflight '))).toHaveLength(2);
 });
 
 test('canonical mainnet package gate always includes soak and scale evidence', () => {

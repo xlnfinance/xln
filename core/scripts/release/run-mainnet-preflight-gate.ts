@@ -89,9 +89,13 @@ const NATIVE_TRON_PHASES = ['deploy-graph', 'economic', 'runtime-import', 'cross
 const NATIVE_TRON_FOUR_FLOWS = [
   'export XLN_TRON_STAND_PATH="$PWD/db/native-tron-preflight-$(date -u +%Y%m%dT%H%M%SZ)"',
   'test ! -e "$XLN_TRON_STAND_PATH"',
-  // Same-J replay evidence requires inline Account execution (scripts/tron/flows/same-j-steps.ts).
-  ...NATIVE_TRON_PHASES.map(phase => `${phase.startsWith('same-j') ? 'XLN_TS_ACCOUNT_WORKERS=0 ' : ''}`
-    + `bun run stand:run --reason preflight-native-${phase} --timeout-ms 600000 -- bun scripts/tron/native-stand.ts --${phase}`),
+  // Same-J replay evidence requires inline Account execution (scripts/tron/flows/same-j-steps.ts)
+  // and an explicit case name (scripts/tron/native-stand.ts).
+  ...NATIVE_TRON_PHASES.map(
+    phase =>
+      `${phase.startsWith('same-j') ? 'XLN_TS_ACCOUNT_WORKERS=0 XLN_TRON_SAME_J_CASE=preflight ' : ''}` +
+      `bun run stand:run --reason preflight-native-${phase} --timeout-ms 600000 -- bun scripts/tron/native-stand.ts --${phase}`,
+  ),
 ].join(' && ');
 
 export const buildMainnetPreflightSteps = (
