@@ -184,8 +184,19 @@ standard[i]   = m/44'/60'/0'/0/i
 ledgerLive[i] = m/44'/60'/i'/0/0
 ```
 
-Both the 24-word primary mnemonic and 12-word secondary mnemonic use these path
-families independently.
+The canonical 24-word (256-bit) mnemonic uses these path families. The 12-word
+(128-bit) secondary wallet is retired to preserve a full 128-bit post-quantum
+Grover security margin.
+
+Post-quantum keygen seeds derive directly from the frozen 32-byte `root` via
+`BLAKE3(root || domain)`:
+
+```text
+mlKemSeed  = BLAKE3(root || "pq/ml-kem/seed/v1.0",  dkLen=64)
+mlDsaSeed  = BLAKE3(root || "pq/ml-dsa/seed/v1.0",  dkLen=32)
+fnDsaSeed  = BLAKE3(root || "pq/fn-dsa/seed/v1.0",  dkLen=48)
+slhDsaSeed = BLAKE3(root || "pq/slh-dsa/seed/v1.0", dkLen=96)
+```
 
 ## 8. Failure behavior
 

@@ -52,6 +52,19 @@ export const BRAINVAULT_V1 = Object.freeze({
   MAX_FACTOR: 9,
 } as const);
 
+/**
+ * Frozen domain-separation tags for deriving post-quantum keygen seeds directly
+ * from the 256-bit BrainVault V1 root (128-bit Grover margin). Strictly disjoint
+ * from `bip39/*` and `site-password:*`, leaving V1 root and 24-word wallets
+ * bit-identical forever.
+ */
+export const BRAINVAULT_PQ_DOMAINS = Object.freeze({
+  ML_KEM: 'pq/ml-kem/seed/v1.0',
+  ML_DSA: 'pq/ml-dsa/seed/v1.0',
+  FN_DSA: 'pq/fn-dsa/seed/v1.0',
+  SLH_DSA: 'pq/slh-dsa/seed/v1.0',
+} as const);
+
 /** Largest shard count representable by the frozen U32BE salt field. */
 export const BRAINVAULT_MAX_SHARD_COUNT = 0xffff_ffff;
 

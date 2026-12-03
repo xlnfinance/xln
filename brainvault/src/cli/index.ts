@@ -617,10 +617,9 @@ Recovery rule:
 - Engine and worker count do not affect the wallet.
 
 Wallet import:
-- Import either displayed mnemonic as an existing BIP-39 wallet.
+- Import the displayed 24-word (256-bit) mnemonic as an existing BIP-39 wallet.
 - Leave the optional BIP-39 passphrase empty. Never enter your BrainVault password into that field.
-- The 24-word PRIMARY and 12-word SECONDARY are separate wallets. Verify the
-  corresponding first receiving address before sending funds.
+- Verify the first receiving address matches the public address shown above before sending funds.
 - Optional: you can load unpacked Rabby from https://github.com/RabbyHub/Rabby
   (note: unpacked extension has no auto-updates).`);
 }
@@ -1388,31 +1387,20 @@ async function derive(name: string, passphrase: string, work: WorkSpec, workers 
 
 async function deriveSensitiveMaterial(rootKey: Uint8Array, count: number, includePrivateKeys: boolean) {
   let entropy24: Uint8Array | undefined;
-  let entropy12: Uint8Array | undefined;
   try {
     entropy24 = await deriveKey(rootKey, 'bip39/entropy/v1.0', 32);
-    entropy12 = await deriveKey(rootKey, 'bip39/entropy-128/v1.0', 16);
     const mnemonic24 = await entropyToMnemonic(entropy24);
-    const mnemonic12 = await entropyToMnemonic(entropy12);
     const matrix24 = await deriveEthereumAddressMatrix(mnemonic24, '', count);
-    const matrix12 = await deriveEthereumAddressMatrix(mnemonic12, '', count);
     return {
       mnemonic24,
-      mnemonic12,
       standardAddrs24: matrix24.standard,
       ledgerLiveAddrs24: matrix24.ledgerLive,
-      standardAddrs12: matrix12.standard,
-      ledgerLiveAddrs12: matrix12.ledgerLive,
       privateKey24: includePrivateKeys
         ? await deriveEthereumPrivateKeyAtPath(mnemonic24, "m/44'/60'/0'/0/0", '')
-        : undefined,
-      privateKey12: includePrivateKeys
-        ? await deriveEthereumPrivateKeyAtPath(mnemonic12, "m/44'/60'/0'/0/0", '')
         : undefined,
     };
   } finally {
     entropy24?.fill(0);
-    entropy12?.fill(0);
   }
 }
 
@@ -1434,7 +1422,6 @@ function wrapSensitiveLine(text: string, width: number): string[] {
 
 function sensitivePages(
   primary: readonly string[],
-  secondary: readonly string[],
 ): Readonly<{ header: readonly string[]; pages: readonly SensitivePage[] }> {
   const columns = terminalColumns();
   const header = [
@@ -1443,43 +1430,37 @@ function sensitivePages(
     'This view clears on Enter or Ctrl+C; recordings, terminal logs, and photographs cannot be erased.',
   ];
   const headerRows = header.flatMap(line => wrapSensitiveLine(line, columns)).length;
-  const longestPrompt = 'Press Enter for the SECONDARY wallet (continued): ';
+  const longestPrompt = 'Press Enter for the wallet (continued): ';
   const reservedRows = headerRows + 3 + wrapSensitiveLine(longestPrompt, columns).length;
   const capacity = terminalRows() - reservedRows;
   if (capacity < 3) throw new Error('BRAINVAULT_SENSITIVE_TERMINAL_TOO_SHORT');
 
   const pages: SensitivePage[] = [];
-  for (const block of [
-    { name: 'PRIMARY', lines: primary },
-    { name: 'SECONDARY', lines: secondary },
-  ]) {
-    const content = block.lines.flatMap(line => wrapSensitiveLine(line, columns));
-    let offset = 0;
-    let first = true;
-    while (offset < content.length) {
-      const heading = wrapSensitiveLine(
-        first
-          ? `${block.name} WALLET · ${block.name === 'PRIMARY' ? '24 words · matches the public first receiving address' : '12 words · separate wallet and addresses'}:`
-          : `${block.name} WALLET (continued):`,
-        columns,
-      );
-      const count = Math.max(1, capacity - heading.length);
-      pages.push({
-        destination: `the ${block.name} wallet${first ? '' : ' (continued)'}`,
-        lines: [...heading, ...content.slice(offset, offset + count)],
-      });
-      offset += count;
-      first = false;
-    }
+  const content = primary.flatMap(line => wrapSensitiveLine(line, columns));
+  let offset = 0;
+  let first = true;
+  while (offset < content.length) {
+    const heading = wrapSensitiveLine(
+      first
+        ? 'WALLET · 24 words (256-bit) · matches the public first receiving address:'
+        : 'WALLET (continued):',
+      columns,
+    );
+    const count = Math.max(1, capacity - heading.length);
+    pages.push({
+      destination: 'the wallet (continued)',
+      lines: [...heading, ...content.slice(offset, offset + count)],
+    });
+    offset += count;
+    first = false;
   }
   return { header, pages };
 }
 
 async function showSensitiveMaterial(
   primary: readonly string[],
-  secondary: readonly string[],
 ): Promise<void> {
-  const { header, pages } = sensitivePages(primary, secondary);
+  const { header, pages } = sensitivePages(primary);
   openSensitiveScreen();
   const dismissRl = createPrivateReadline(stdout);
   try {
@@ -1957,20 +1938,12 @@ async function interactive() {
     }
 
     const sensitive = await deriveSensitiveMaterial(result.rootKey, addressCount, showPrivateKey);
-    await showSensitiveMaterial(
-      [
-        sensitive.mnemonic24,
-        ...sensitive.standardAddrs24.map((address, index) => `Address ${index + 1}: ${address}`),
-        ...sensitive.ledgerLiveAddrs24.map((address, index) => `Ledger Live ${index + 1}: ${address}`),
-        ...(sensitive.privateKey24 === undefined ? [] : [`Private Key 1: ${sensitive.privateKey24}`]),
-      ],
-      [
-        sensitive.mnemonic12,
-        ...sensitive.standardAddrs12.map((address, index) => `Address ${index + 1}: ${address}`),
-        ...sensitive.ledgerLiveAddrs12.map((address, index) => `Ledger Live ${index + 1}: ${address}`),
-        ...(sensitive.privateKey12 === undefined ? [] : [`Private Key 1: ${sensitive.privateKey12}`]),
-      ],
-    );
+    await showSensitiveMaterial([
+      sensitive.mnemonic24,
+      ...sensitive.standardAddrs24.map((address, index) => `Address ${index + 1}: ${address}`),
+      ...sensitive.ledgerLiveAddrs24.map((address, index) => `Ledger Live ${index + 1}: ${address}`),
+      ...(sensitive.privateKey24 === undefined ? [] : [`Private Key 1: ${sensitive.privateKey24}`]),
+    ]);
     console.log('Sensitive view erased. The privacy-sensitive public address remains above.');
   } catch (err) {
     progress.stop();

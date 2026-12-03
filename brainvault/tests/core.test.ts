@@ -19,7 +19,7 @@ import {
 import { join } from 'node:path';
 import {
   createShardSalt, deriveShard, deriveShardWithParams, combineShards, combineShardsWithParams, deriveKey,
-  entropyToMnemonic, deriveEthereumAddress, deriveEthereumAddressMatrix,
+  derivePqSeeds, entropyToMnemonic, deriveEthereumAddress, deriveEthereumAddressMatrix,
   deriveEthereumPrivateKeyAtPath, bytesToHex,
   deriveSitePassword, factorForShardCount, getShardCount, hexToBytes, validateInputs, rootDomain,
 } from '../src/core/index.ts';
@@ -275,6 +275,7 @@ test('wallet boundaries fail loudly on malformed bytes', async () => {
   expect(() => hexToBytes('abc')).toThrow('BRAINVAULT_HEX_INVALID');
   expect(() => hexToBytes('0xff')).toThrow('BRAINVAULT_HEX_INVALID');
   expect(() => entropyToMnemonic(new Uint8Array(15))).toThrow('BRAINVAULT_ENTROPY_LENGTH_INVALID:15');
+  expect(() => entropyToMnemonic(new Uint8Array(16))).toThrow('BRAINVAULT_ENTROPY_LENGTH_INVALID:16');
   expect(() => entropyToMnemonic(new Uint8Array(33))).toThrow('BRAINVAULT_ENTROPY_LENGTH_INVALID:33');
   await expect(deriveSitePassword('00'.repeat(32), 'example.com', 3)).rejects.toThrow('BRAINVAULT_SITE_PASSWORD_LENGTH_INVALID:3');
   expect(await deriveSitePassword('00'.repeat(32), 'example.com', 20)).toBe('Hu?C%-1gRM37898J+%mS');
@@ -511,20 +512,15 @@ test('full derivation produces correct wallet (1 shard)', async () => {
 test('frozen primary and secondary wallet projections require an empty BIP-39 passphrase', async () => {
   const root = hexToBytes(VECTORS[0]!.expect.masterKey);
   let entropy24: Uint8Array | undefined;
-  let entropy12: Uint8Array | undefined;
   let deviceKey: Uint8Array | undefined;
   try {
     entropy24 = await deriveKey(root, 'bip39/entropy/v1.0', 32);
-    entropy12 = await deriveKey(root, 'bip39/entropy-128/v1.0', 16);
     deviceKey = await deriveKey(root, 'bip39/passphrase/v1.0', 32);
     expect(bytesToHex(entropy24)).toBe('8c85565c5b802462d9192ed6f214c9c87bee6f815d80e5d550cfc585a38fb2db');
-    expect(bytesToHex(entropy12)).toBe('ae9bf95d7efd2d6fc90b6bd946987cb0');
     expect(bytesToHex(deviceKey)).toBe('11df7157aca9601b068f4d1db9250c8cf57280e67cb2d0613272d237957bdf79');
 
     const mnemonic24 = await entropyToMnemonic(entropy24);
-    const mnemonic12 = await entropyToMnemonic(entropy12);
     expect(mnemonic24).toBe(VECTORS[0]!.expect.mnemonic24);
-    expect(mnemonic12).toBe('purse thank firm worth spot retire category hope sun crumble busy genre');
     expect(await deriveEthereumAddressMatrix(mnemonic24, '', 2)).toEqual({
       standard: [
         '0x93bAb14eD871462D414a7c0357BF1a76DE741397',
@@ -535,20 +531,8 @@ test('frozen primary and secondary wallet projections require an empty BIP-39 pa
         '0xd2eF9B8B9D4bc50402699568934090213191755E',
       ],
     });
-    expect(await deriveEthereumAddressMatrix(mnemonic12, '', 2)).toEqual({
-      standard: [
-        '0xA46b8748D14619c77DC1f12eBD6bE4c4cE4cfF5a',
-        '0xa4D112B638ABe3c4bA85b804C4631FB1FB0e0f90',
-      ],
-      ledgerLive: [
-        '0xA46b8748D14619c77DC1f12eBD6bE4c4cE4cfF5a',
-        '0x27fB8485414AC7188a0182F3C82d36955C437E90',
-      ],
-    });
     expect(await deriveEthereumPrivateKeyAtPath(mnemonic24, "m/44'/60'/0'/0/0", ''))
       .toBe('0x341c055336e121ee7b59c44a17a14ab54c7fbe91af3b863fcf034436dfd0e1bc');
-    expect(await deriveEthereumPrivateKeyAtPath(mnemonic12, "m/44'/60'/0'/0/0", ''))
-      .toBe('0x0629efa17a38592ea767eb43c679da13f7d28248ed518c7b3f400e5a09871264');
     await expect(deriveEthereumAddress(mnemonic24, 'BrainVault password'))
       .rejects.toThrow('BRAINVAULT_BIP39_PASSPHRASE_FORBIDDEN');
     await expect(deriveEthereumAddressMatrix(mnemonic24, 'BrainVault password', 1))
@@ -559,10 +543,36 @@ test('frozen primary and secondary wallet projections require an empty BIP-39 pa
       'BrainVault password',
     )).rejects.toThrow('BRAINVAULT_BIP39_PASSPHRASE_FORBIDDEN');
     expect(await deriveEthereumAddress(mnemonic24, '')).toBe(VECTORS[0]!.expect.ethAddr);
+
+    // Post-quantum seed branch derives deterministically from the frozen 256-bit V1 root.
+    const pqA = await derivePqSeeds(root);
+    const pqB = await derivePqSeeds(root);
+    try {
+      expect(pqA.mlKemSeed.length).toBe(64);
+      expect(pqA.mlDsaSeed.length).toBe(32);
+      expect(pqA.fnDsaSeed.length).toBe(48);
+      expect(pqA.slhDsaSeed.length).toBe(96);
+      expect(bytesToHex(pqA.mlKemSeed)).toBe(bytesToHex(pqB.mlKemSeed));
+      expect(bytesToHex(pqA.mlDsaSeed)).toBe(bytesToHex(pqB.mlDsaSeed));
+      expect(bytesToHex(pqA.fnDsaSeed)).toBe(bytesToHex(pqB.fnDsaSeed));
+      expect(bytesToHex(pqA.slhDsaSeed)).toBe(bytesToHex(pqB.slhDsaSeed));
+      // Strictly domain-separated from BIP-39 24-word entropy and from each other.
+      expect(bytesToHex(pqA.mlDsaSeed)).not.toBe(bytesToHex(entropy24));
+      expect(bytesToHex(pqA.mlKemSeed.subarray(0, 32))).not.toBe(bytesToHex(pqA.mlDsaSeed));
+      expect(bytesToHex(pqA.fnDsaSeed.subarray(0, 32))).not.toBe(bytesToHex(pqA.mlDsaSeed));
+      expect(bytesToHex(pqA.slhDsaSeed.subarray(0, 32))).not.toBe(bytesToHex(pqA.mlDsaSeed));
+      await expect(derivePqSeeds(new Uint8Array(16))).rejects.toThrow('BRAINVAULT_ROOT_LENGTH_INVALID:16');
+    } finally {
+      pqA.wipe();
+      pqB.wipe();
+    }
+    expect(pqA.mlKemSeed.every(byte => byte === 0)).toBe(true);
+    expect(pqA.mlDsaSeed.every(byte => byte === 0)).toBe(true);
+    expect(pqA.fnDsaSeed.every(byte => byte === 0)).toBe(true);
+    expect(pqA.slhDsaSeed.every(byte => byte === 0)).toBe(true);
   } finally {
     root.fill(0);
     entropy24?.fill(0);
-    entropy12?.fill(0);
     deviceKey?.fill(0);
   }
 });
@@ -649,8 +659,6 @@ function runCliTty(extraArgs: readonly string[], confirmation = '') {
     'expect "Re-enter password to show recovery words (hidden; typing works), or press Enter to exit: "',
     `send "${confirmation}\\r"`,
     ...(confirmation !== 'secret123456' ? [] : [
-      'expect "Press Enter for the SECONDARY wallet: "',
-      'send "\\r"',
       'expect "Press Enter to clear and exit: "',
       'send "\\r"',
     ]),
@@ -1268,7 +1276,7 @@ test('exact password confirmation reveals sensitive output without a reveal comm
   expect(output).toContain('Sensitive view erased.');
 });
 
-test('24-row sensitive output pages before the secondary wallet can displace the primary', () => {
+test('24-row sensitive output shows only the canonical 24-word wallet with no 12-word secondary', () => {
   const script = [
     'set timeout 10',
     'set stty_init "rows 24 cols 80"',
@@ -1277,7 +1285,6 @@ test('24-row sensitive output pages before the secondary wallet can displace the
     'expect "Password (hidden; typing works): "', 'send "secret123456\\r"',
     'expect "Re-enter password to show recovery words (hidden; typing works), or press Enter to exit: "',
     'send "secret123456\\r"',
-    'expect "Press Enter for the SECONDARY wallet: "', 'send "\\r"',
     'expect "Press Enter to clear and exit: "', 'send "\\r"',
     'expect eof',
     'catch wait result',
@@ -1288,9 +1295,8 @@ test('24-row sensitive output pages before the secondary wallet can displace the
   });
   const output = result.stdout.toString();
   expect(result.exitCode).toBe(0);
-  expect(output.indexOf('PRIMARY WALLET')).toBeLessThan(output.indexOf('Press Enter for the SECONDARY wallet'));
-  expect(output.indexOf('Press Enter for the SECONDARY wallet')).toBeLessThan(output.indexOf('SECONDARY WALLET'));
-  expect(output).toContain('\x1b[2J\x1b[H');
+  expect(output).toContain('WALLET · 24 words (256-bit)');
+  expect(output).not.toContain('SECONDARY WALLET');
 });
 
 test('input typed during derivation is neither echoed nor accepted as confirmation', () => {
@@ -1321,7 +1327,7 @@ test('Ctrl+C inside sensitive view erases it and exits the entire CLI', () => {
     'send "secret123456\\r"',
     'expect "Re-enter password to show recovery words (hidden; typing works), or press Enter to exit: "',
     'send "secret123456\\r"',
-    'expect "Press Enter for the SECONDARY wallet: "',
+    'expect "Press Enter to clear and exit: "',
     'send "\\003"',
     'expect eof',
     'catch wait result',
@@ -1349,7 +1355,7 @@ test('SIGTERM and SIGHUP erase the sensitive screen before exiting', () => {
       'expect "Password (hidden; typing works): "', 'send "secret123456\\r"',
       'expect "Re-enter password to show recovery words (hidden; typing works), or press Enter to exit: "',
       'send "secret123456\\r"',
-      'expect "Press Enter for the SECONDARY wallet: "',
+      'expect "Press Enter to clear and exit: "',
       `exec kill -${signal} [exp_pid]`,
       'expect eof',
       'catch wait result',

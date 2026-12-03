@@ -20,12 +20,13 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { HDNodeWallet } from 'ethers';
 import { BIP39_ENGLISH } from './bip39-english.ts';
 import { hexToBytes } from './primitives/encoding.ts';
-import { BRAINVAULT_V1 } from './primitives/spec.ts';
+import { BRAINVAULT_PQ_DOMAINS, BRAINVAULT_V1 } from './primitives/spec.ts';
 
 export { bytesToHex, hexToBytes } from './primitives/encoding.ts';
 export { deriveShard, deriveShardWithParams } from './primitives/kdf.ts';
 export type { BrainvaultKdfParams } from './primitives/kdf.ts';
 export {
+  BRAINVAULT_PQ_DOMAINS,
   BRAINVAULT_V1,
   BRAINVAULT_V1_SPEC_ID,
   createShardSalt,
@@ -120,10 +121,55 @@ export async function deriveKey(
 }
 
 /**
- * Convert entropy to BIP39 mnemonic
+ * Domain-separated post-quantum keygen seeds derived from the frozen 32-byte V1 root.
+ * Call `wipe()` as soon as keypairs are materialized to zero secret bytes in RAM.
+ */
+export interface BrainVaultPqSeeds {
+  /** 64 bytes (`d || z`) for FIPS 203 ML-KEM-768 / ML-KEM-1024. */
+  readonly mlKemSeed: Uint8Array;
+  /** 32 bytes (`xi`) for FIPS 204 ML-DSA-44 / ML-DSA-65 / ML-DSA-87. */
+  readonly mlDsaSeed: Uint8Array;
+  /** 48 bytes for Falcon / FN-DSA-512 (EIP-8052 & TRON PQ1). */
+  readonly fnDsaSeed: Uint8Array;
+  /** 96 bytes (`SK.seed || SK.prf || PK.seed`) for FIPS 205 SLH-DSA. */
+  readonly slhDsaSeed: Uint8Array;
+  wipe(): void;
+}
+
+/**
+ * Derive post-quantum keygen seeds directly from the 256-bit BrainVault V1 root.
+ * Preserves V1 recovery: the same (name + passphrase + shards) reproduces both
+ * today's 24-word BIP-39 wallet and future PQ identities without a second secret.
+ */
+export async function derivePqSeeds(rootKey: Uint8Array): Promise<BrainVaultPqSeeds> {
+  if (!(rootKey instanceof Uint8Array) || rootKey.length !== 32) {
+    throw new Error(`BRAINVAULT_ROOT_LENGTH_INVALID:${rootKey?.length ?? 'not-bytes'}`);
+  }
+  const mlKemSeed = await deriveKey(rootKey, BRAINVAULT_PQ_DOMAINS.ML_KEM, 64);
+  const mlDsaSeed = await deriveKey(rootKey, BRAINVAULT_PQ_DOMAINS.ML_DSA, 32);
+  const fnDsaSeed = await deriveKey(rootKey, BRAINVAULT_PQ_DOMAINS.FN_DSA, 48);
+  const slhDsaSeed = await deriveKey(rootKey, BRAINVAULT_PQ_DOMAINS.SLH_DSA, 96);
+  return {
+    mlKemSeed,
+    mlDsaSeed,
+    fnDsaSeed,
+    slhDsaSeed,
+    wipe() {
+      mlKemSeed.fill(0);
+      mlDsaSeed.fill(0);
+      fnDsaSeed.fill(0);
+      slhDsaSeed.fill(0);
+    },
+  };
+}
+
+/**
+ * Convert 256-bit entropy to the canonical 24-word BIP-39 mnemonic.
+ * BrainVault enforces 256-bit (24-word) mnemonics only to retain a full
+ * 128-bit post-quantum Grover security margin.
  */
 export async function entropyToMnemonic(entropy: Uint8Array): Promise<string> {
-  if (![16, 20, 24, 28, 32].includes(entropy.length)) {
+  if (entropy.length !== 32) {
     throw new Error(`BRAINVAULT_ENTROPY_LENGTH_INVALID:${entropy.length}`);
   }
 

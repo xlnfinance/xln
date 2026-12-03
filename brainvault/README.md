@@ -4,9 +4,10 @@
 > You wait once per recovery. An attacker pays for every guess.<br>
 > No physical seed required. No account. No server to trust.
 
-BrainVault deterministically recreates two wallets from an exact Username,
-Password, Shard count, and Multiplier. It runs locally and intentionally writes
-no seed, receipt, account, or cloud record.
+BrainVault deterministically recreates one canonical 24-word (256-bit) wallet
+and domain-separated post-quantum seeds from an exact Username, Password, Shard
+count, and Multiplier. It runs locally and intentionally writes no seed,
+receipt, account, or cloud record.
 
 This is a different recovery trade, not magic. A random mnemonic has excellent
 entropy but becomes a physical bearer secret that can be lost, copied, or found.
@@ -47,7 +48,7 @@ Before funding, close BrainVault, start a fresh process, enter everything again,
 and compare the **complete first receiving address**. Same-process confirmation
 only authorizes disclosure; it is not a recovery test.
 
-## Auditor entrance: five files, 603 lines
+## Auditor entrance: five files, 661 lines
 
 Do not read the repository alphabetically. Read the ownership chain:
 
@@ -59,20 +60,20 @@ src/core/primitives/kdf.ts      one explicit Argon2id shard
         ↓
 src/core/canonical.ts           indexed validation + ordered BLAKE3 fold
         ↓
-src/core/index.ts               mnemonics, keys, addresses
+src/core/index.ts               24-word mnemonic, PQ seeds, keys, addresses
 ```
 
-The executable root in `spec.ts + kdf.ts + canonical.ts` is **294 physical
+The executable root in `spec.ts + kdf.ts + canonical.ts` is **307 physical
 lines**. Adding strict encoding and all wallet projection code makes the complete
-portable wallet meaning **603 physical lines**. Neither number includes tests,
+portable wallet meaning **661 physical lines**. Neither number includes tests,
 blank-line discounts, or generated code.
 
 | What you want to trust | Additional review | Physical lines | Useful skills |
 | --- | --- | ---: | --- |
-| Same 32-byte root | `src/core/primitives/spec.ts`, `kdf.ts`, `src/core/canonical.ts` | 294 | TypeScript, UTF-8/NFKD, Argon2id, BLAKE3 |
-| Same wallets and addresses | add `encoding.ts`, `src/core/index.ts` | 603 total | BIP-39, BIP-32, Ethereum derivation |
-| Terminal never reveals by accident | `src/cli/` | 2,296 | Bun, TTY/readline, Unix signals |
-| Scheduling cannot change the root | `src/native/` except `source/` and `prebuilds/` | 1,010 | workers, subprocesses, fail-closed validation |
+| Same 32-byte root | `src/core/primitives/spec.ts`, `kdf.ts`, `src/core/canonical.ts` | 307 | TypeScript, UTF-8/NFKD, Argon2id, BLAKE3 |
+| Same wallet, PQ seeds and addresses | add `encoding.ts`, `src/core/index.ts` | 661 total | BIP-39 (24w), BIP-32, PQ seed domains |
+| Terminal never reveals by accident | `src/cli/` | 2,269 | Bun, TTY/readline, Unix signals |
+| Scheduling cannot change the root | `src/native/` except `source/` and `prebuilds/` | 982 | workers, subprocesses, fail-closed validation |
 | npm and binary integrity | `src/packaging/` | 137 | tar, SHA-256, Mach-O reproducibility |
 | M3 Ultra Metal work | `src/native/source/metal/` host + kernel | 1,358 | Objective-C, Metal, GPU memory model |
 | Apple C/NEON work | first-party C bridge | 192 | C11, process I/O, memory wiping |
@@ -159,16 +160,19 @@ Programmatic use from this directory:
 import { createShardSalt, deriveShard, combineShards } from './src/core/index.ts';
 ```
 
-## Wallet import
+## Wallet import & post-quantum key derivation
 
-BrainVault produces two **separate wallets**:
+BrainVault produces **one canonical 24-word (256-bit) wallet** (preserving a
+full 128-bit post-quantum Grover security margin; the 12-word / 128-bit
+secondary wallet has been retired).
 
-- PRIMARY: 24-word BIP-39 mnemonic, standard Ethereum path.
-- SECONDARY: 12-word BIP-39 mnemonic, Ledger Live path.
-
-Import either as an existing BIP-39 wallet and leave the optional **BIP-39
-passphrase empty**. Never type the BrainVault Password into that wallet field.
-Verify the corresponding complete first receiving address before funding.
+- Import the 24-word BIP-39 mnemonic as an existing wallet and leave the
+  optional **BIP-39 passphrase empty**. Never type the BrainVault Password into
+  that wallet field.
+- Verify the complete first receiving address before funding.
+- For post-quantum identities (`ML-KEM`, `ML-DSA`, `FN-DSA`, `SLH-DSA`), use
+  `derivePqSeeds(root)` from the same frozen 256-bit V1 root without requiring
+  a second passphrase.
 
 ## Apple Silicon acceleration
 
