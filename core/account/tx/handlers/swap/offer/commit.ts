@@ -13,6 +13,33 @@ import {
   type SwapNetAuthorization,
 } from '../../../../swap/swap-net-authorization';
 
+const sameJCapacityError = (
+  account: AccountDraftReplica,
+  giveDelta: ReturnType<typeof createDeltaDraft>,
+  wantDelta: ReturnType<typeof createDeltaDraft>,
+  makerIsLeft: boolean,
+  wantTokenId: number,
+  effectiveGiveAmount: bigint,
+  effectiveWantAmount: bigint,
+): string | null => {
+  const availableOut = deriveDelta(giveDelta, makerIsLeft).outCapacity;
+  if (effectiveGiveAmount > availableOut) {
+    return `Insufficient capacity: need ${effectiveGiveAmount}, available ${availableOut}`;
+  }
+  let reservedSameJWant = 0n;
+  for (const existing of account.state.swapOffers.values()) {
+    if (!existing.crossJurisdiction && existing.makerIsLeft === makerIsLeft && existing.wantTokenId === wantTokenId) {
+      reservedSameJWant += existing.wantAmount;
+    }
+  }
+  const wantInCapacity = deriveDelta(wantDelta, makerIsLeft).inCapacity;
+  const availableIn = wantInCapacity > reservedSameJWant ? wantInCapacity - reservedSameJWant : 0n;
+  if (effectiveWantAmount > availableIn) {
+    return `Insufficient receive capacity for wantToken ${wantTokenId}: need ${effectiveWantAmount}, available ${availableIn}`;
+  }
+  return null;
+};
+
 export const commitSwapOffer = (
   account: AccountDraftReplica,
   tx: SwapOfferTx,
@@ -39,16 +66,15 @@ export const commitSwapOffer = (
     );
   }
   const delta = createDeltaDraft(account.state, giveTokenId);
+  const wantDelta = !crossJurisdiction ? createDeltaDraft(account.state, wantTokenId) : null;
   // A cross-j source pull already owns the economic lock. Adding a second hold
-  // here would double-reserve the same funds; same-j offers lock capacity now.
-  if (!crossJurisdiction) {
-    const available = deriveDelta(delta, admission.makerIsLeft).outCapacity;
-    if (effectiveGiveAmount > available) {
-      return accountTxValidationRejected(
-        `Insufficient capacity: need ${effectiveGiveAmount}, available ${available}`,
-        [],
-      );
-    }
+  // here would double-reserve the same funds; same-j offers must fit both the
+  // maker's outgoing giveToken capacity and incoming wantToken receive room.
+  if (!crossJurisdiction && wantDelta) {
+    const capErr = sameJCapacityError(
+      account, delta, wantDelta, admission.makerIsLeft, wantTokenId, effectiveGiveAmount, effectiveWantAmount,
+    );
+    if (capErr) return accountTxValidationRejected(capErr, []);
   }
   const publicRoute = crossJurisdiction ? cloneCrossJurisdictionRoute(crossJurisdiction) : undefined;
   const offer: SwapOffer = {
@@ -78,8 +104,8 @@ export const commitSwapOffer = (
   commitDeltaDraft(account.state, delta);
   // Both token indexes must exist in the signed same-j dispute proof, even
   // before the first fill creates a receiving balance.
-  if (!crossJurisdiction && !account.state.deltas.has(wantTokenId)) {
-    commitDeltaDraft(account.state, createDeltaDraft(account.state, wantTokenId));
+  if (wantDelta && !account.state.deltas.has(wantTokenId)) {
+    commitDeltaDraft(account.state, wantDelta);
   }
   account.state.swapOffers.put(offerId, offer);
   const events = [

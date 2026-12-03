@@ -17,8 +17,14 @@ import { MAX_PENDING_NETWORK_OUTPUTS } from '../../runtime/delivery/pending';
 import { createEmptyEnv } from '../../runtime/composition';
 import type { EntityState } from '../../entity/types';
 import { PersistentAccountStateMap } from '../../account/state/persistent-state-map';
+import { beginAccountStateDraft } from '../../account/state/account-state-draft';
 import { createDefaultDelta } from '../../account/state/delta';
+import { handleSwapOffer } from '../../account/tx/handlers/swap/offer';
+import { handleRequestCollateral } from '../../account/tx/handlers/rebalance/request-collateral';
+import { decryptPayload, deriveEncryptionKeyPair, encryptPayload } from '../../protocol/crypto/p2p-crypto';
 import { serializeTaggedJson } from '../../protocol/serialization';
+import { getStaticSwapTokenDimensions, SWAP_LOT_SCALE } from '../../swapbook/types';
+import { makeAccount } from '../helpers/cross-j';
 
 describe('Mainnet audit epoch-4 security regressions (Lending, Relay, Watchtower)', () => {
   test('lendingOffer with unenabled token, bad id, or non-positive amount throws typed rejectFailure (never halt_runtime)', () => {
@@ -235,5 +241,152 @@ describe('Mainnet audit epoch-4 security regressions (Lending, Relay, Watchtower
   test('WAL outbox structural ceiling keeps headroom above admission backpressure cap', () => {
     expect(MAX_RUNTIME_OUTPUT_ROWS).toBeGreaterThan(MAX_PENDING_NETWORK_OUTPUTS);
     expect(prepareRuntimeOutputRows(1, []).commitment.count).toBe(0);
+  });
+
+  test('same-J swap_offer enforces BOTH giveToken outCapacity and wantToken inCapacity (cumulative)', async () => {
+    const amount = 2n * SWAP_LOT_SCALE;
+    const baseAccount = makeAccount(`0x${'11'.repeat(32)}`, `0x${'22'.repeat(32)}`);
+    // Token 1 has plenty of outCapacity, token 2 has ZERO inCapacity -> must reject!
+    const zeroWantDraft = beginAccountStateDraft(baseAccount).draft;
+    const rejectedZero = await handleSwapOffer(
+      zeroWantDraft,
+      {
+        type: 'swap_offer',
+        data: {
+          offerId: 'dual-cap-zero-in',
+          giveTokenId: 1,
+          ...getStaticSwapTokenDimensions(1, 2),
+          giveAmount: amount,
+          wantTokenId: 2,
+          wantAmount: amount,
+          maxFee: 0n,
+          minNetReceive: amount,
+        },
+      },
+      true,
+      1,
+    );
+    expect(rejectedZero.ok).toBe(false);
+    if (rejectedZero.ok) throw new Error('expected rejection when wantToken inCapacity is 0');
+    expect(rejectedZero.rejection.message).toContain('Insufficient receive capacity for wantToken 2');
+
+    // Grant wantToken inCapacity for exactly ONE offer: first passes, second cumulative offer rejects!
+    const fundedDraft = beginAccountStateDraft(baseAccount).draft;
+    const wantDelta = createDefaultDelta(2);
+    wantDelta.rightCreditLimit = amount;
+    fundedDraft.state.deltas.put(2, wantDelta);
+    const accepted = await handleSwapOffer(
+      fundedDraft,
+      {
+        type: 'swap_offer',
+        data: {
+          offerId: 'dual-cap-ok',
+          giveTokenId: 1,
+          ...getStaticSwapTokenDimensions(1, 2),
+          giveAmount: amount,
+          wantTokenId: 2,
+          wantAmount: amount,
+          maxFee: 0n,
+          minNetReceive: amount,
+        },
+      },
+      true,
+      1,
+    );
+    expect(accepted.ok).toBe(true);
+
+    const rejectedSecond = await handleSwapOffer(
+      fundedDraft,
+      {
+        type: 'swap_offer',
+        data: {
+          offerId: 'dual-cap-second-overflow',
+          giveTokenId: 1,
+          ...getStaticSwapTokenDimensions(1, 2),
+          giveAmount: amount,
+          wantTokenId: 2,
+          wantAmount: amount,
+          maxFee: 0n,
+          minNetReceive: amount,
+        },
+      },
+      true,
+      1,
+    );
+    expect(rejectedSecond.ok).toBe(false);
+    if (rejectedSecond.ok) throw new Error('expected rejection when cumulative open offers exceed wantToken inCapacity');
+    expect(rejectedSecond.rejection.message).toContain('Insufficient receive capacity for wantToken 2');
+  });
+
+  test('request_collateral rejects feeTokenId that does not match the tariff token', () => {
+    const baseAccount = makeAccount(`0x${'11'.repeat(32)}`, `0x${'22'.repeat(32)}`);
+    const draft = beginAccountStateDraft(baseAccount).draft;
+    const token2 = createDefaultDelta(2);
+    token2.rightCreditLimit = 1_000_000n;
+    draft.state.deltas.put(2, token2);
+    draft.state.rebalanceFeePolicies.put(1, {
+      right: {
+        active: { policyVersion: 1, baseFee: 10n, feeBps: 0, effectiveAt: 0 },
+      },
+    });
+    const res = handleRequestCollateral(
+      draft,
+      {
+        type: 'request_collateral',
+        data: { tokenId: 1, amount: 1_000n, feeTokenId: 2, feeAmount: 10n, policyVersion: 1 },
+      },
+      true,
+      100,
+    );
+    expect(res.ok).toBe(false);
+    if (res.ok) throw new Error('expected tariff token mismatch rejection');
+    expect(res.rejection.message).toContain('feeTokenId 2 must match tariff token 1');
+  });
+
+  test('watchtower getLatest returns receipt matching the selected highest snapshot, not a later lower-height slot', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xln-tower-latest-receipt-'));
+    const store = createWatchtowerStore({ dbPath: dir, towerId: 'test-tower', maxBundlesPerLookupKey: 8 });
+    try {
+      const runtimeId = `0x${'aa'.repeat(20)}`;
+      const lookupKey = `0x${'bb'.repeat(32)}`;
+      const mkBackup = (slot: number, height: number, signedAt: number, hashByte: string) => ({
+        type: 'tower_appointment' as const,
+        version: 1 as const,
+        lookupKey,
+        runtimeId,
+        slot,
+        towerMode: 'blind_backup' as const,
+        bundle: {
+          version: 1 as const,
+          lookupKey,
+          runtimeId,
+          height,
+          createdAt: signedAt,
+          kind: 'snapshot' as const,
+          bundleHash: `0x${hashByte.repeat(32)}`,
+          ciphertext: `0x${'cc'.repeat(48)}`,
+          iv: `0x${'22'.repeat(12)}`,
+        },
+        ownerProof: { signer: runtimeId, signedAt, signature: `0x${'00'.repeat(65)}` },
+      });
+      await store.upsertAppointment(mkBackup(0, 100, 1000, '11'));
+      await store.upsertAppointment(mkBackup(1, 90, 2000, '22'));
+      const latest = await store.getLatest(lookupKey);
+      expect(latest).not.toBeNull();
+      expect(latest?.bundle.height).toBe(100);
+      expect(latest?.receipt.height).toBe(100);
+      expect(latest?.receipt.bundleHash).toBe(`0x${'11'.repeat(32)}`);
+    } finally {
+      await store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('p2p-crypto sealed-box round-trips with HKDF-SHA256 key derivation and rejects wrong recipient key', () => {
+    const alice = deriveEncryptionKeyPair('alice-seed-hkdf');
+    const bob = deriveEncryptionKeyPair('bob-seed-hkdf');
+    const sealed = encryptPayload({ amount: 12345678901234567890n, tag: 'hkdf' }, bob.publicKey);
+    expect(decryptPayload(sealed, bob.privateKey)).toEqual({ amount: 12345678901234567890n, tag: 'hkdf' });
+    expect(() => decryptPayload(sealed, alice.privateKey)).toThrow();
   });
 });

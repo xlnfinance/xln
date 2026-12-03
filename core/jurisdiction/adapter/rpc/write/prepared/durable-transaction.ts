@@ -44,11 +44,16 @@ export const prepareDurableTransaction = async (
   let prepared: JPreparedTransaction;
   try {
     const transactionNonce = await deps.sequencer.allocateFor(deps.signer);
-    const populated = deps.nativeTron ? deps.request : await deps.signer.populateTransaction({
-      ...deps.request,
-      nonce: transactionNonce,
-      ...await deps.buildOverrides(),
-    });
+    const overrides = await deps.buildOverrides();
+    // Native TRON skips EVM nonce/EIP-1559 population but must preserve the
+    // preflight gasLimit (with Energy headroom) when signing durable batches.
+    const populated = deps.nativeTron
+      ? { ...deps.request, ...(overrides.gasLimit !== undefined ? { gasLimit: overrides.gasLimit } : {}) }
+      : await deps.signer.populateTransaction({
+          ...deps.request,
+          nonce: transactionNonce,
+          ...overrides,
+        });
     const rawTransaction = (await deps.signer.signTransaction(populated)).toLowerCase();
     const transactionHash = validatePreparedTransaction(rawTransaction, {
       ...deps.request, nativeTron: deps.nativeTron, from: await deps.signer.getAddress(), nonce: transactionNonce,

@@ -147,14 +147,7 @@ const assertReplayEntityContexts = (
   height: number,
   result: RuntimeInputApplyResult,
 ): void => {
-  // Frames written before contexts were keyed by certified height carry one
-  // bare `replicaId` key per replica; compare them under the current key shape.
-  const expectedContexts = new Map(
-    [...(frame.entityContexts ?? new Map())].map(([key, context]) => [
-      key.split(':').length === 2 ? `${key}:${context.height}` : key,
-      context,
-    ]),
-  );
+  const expectedContexts = frame.entityContexts ?? new Map<string, EntityInfraContext>();
   const expectedEntityContexts = timePerfPhase('recovery.verify.entityContexts.expected', () =>
     keccakBytesHash(encodeCanonicalConsensusBytes(expectedContexts)));
   const actualEntityContexts = timePerfPhase('recovery.verify.entityContexts.actual', () =>

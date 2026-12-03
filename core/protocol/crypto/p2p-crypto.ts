@@ -10,8 +10,24 @@
 import { x25519PublicKey, x25519RandomSecretKey, x25519SharedSecret } from './fast/fast-x25519';
 export { x25519SharedSecret } from './fast/fast-x25519';
 import { aead } from './fast/fast-aead';
+import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { packTransportValue, unpackTransportValue } from '../serialization/binary-codec';
+
+const SEALED_BOX_INFO = new TextEncoder().encode('xln-p2p-sealed-box-v2');
+
+// Bind the AES-256-GCM key to both ECDH endpoints through HKDF-SHA256 instead
+// of feeding raw X25519 coordinates directly into AEAD.
+function deriveSealedBoxKey(
+  sharedSecret: Uint8Array,
+  ephemeralPub: Uint8Array,
+  recipientPubKey: Uint8Array,
+): Uint8Array {
+  const salt = new Uint8Array(64);
+  salt.set(ephemeralPub, 0);
+  salt.set(recipientPubKey, 32);
+  return hkdf(sha256, sharedSecret, salt, SEALED_BOX_INFO, 32);
+}
 
 export type P2PKeyPair = {
   publicKey: Uint8Array;  // 32 bytes
@@ -68,11 +84,9 @@ function encryptMessage(
   const ephemeralPriv = x25519RandomSecretKey();
   const ephemeralPub = x25519PublicKey(ephemeralPriv);
 
-  // ECDH: derive shared secret
+  // ECDH + HKDF-SHA256 bound to (ephemeralPub, recipientPubKey)
   const sharedSecret = x25519SharedSecret(ephemeralPriv, recipientPubKey);
-
-  // Use shared secret as AES-256-GCM key (first 32 bytes)
-  const key = sharedSecret.slice(0, 32);
+  const key = deriveSealedBoxKey(sharedSecret, ephemeralPub, recipientPubKey);
 
   // Random nonce (12 bytes for AES-256-GCM)
   const nonce = crypto.getRandomValues(new Uint8Array(12));
@@ -105,11 +119,9 @@ function decryptMessage(
   const nonce = packed.slice(32, 44);
   const ciphertext = packed.slice(44);
 
-  // ECDH: derive shared secret
+  // ECDH + HKDF-SHA256 bound to (ephemeralPub, recipientPubKey)
   const sharedSecret = x25519SharedSecret(privateKey, ephemeralPub);
-
-  // Use shared secret as key
-  const key = sharedSecret.slice(0, 32);
+  const key = deriveSealedBoxKey(sharedSecret, ephemeralPub, x25519PublicKey(privateKey));
 
   // Decrypt
   const plaintext = aead(key, nonce).decrypt(ciphertext);

@@ -147,28 +147,32 @@ export const atomicCrossJPairIndexesThatDidNotCommit = (
   );
 };
 
-const groupAtomicPairsFirst = (
+const keepAtomicPairsAdjacent = (
   env: RuntimeReplica,
   selection: CrossJSelection,
 ): CrossJSelection => {
   if (selection.pairs.length === 0) return selection;
-  const orderedPairs = [...selection.pairs].sort(
-    (left, right) =>
-      Math.min(left.sourceInputIndex, left.targetInputIndex) -
-      Math.min(right.sourceInputIndex, right.targetInputIndex),
-  );
-  const pairedIndexes = new Set(orderedPairs.flatMap(pair => [pair.sourceInputIndex, pair.targetInputIndex]));
-  if (pairedIndexes.size !== orderedPairs.length * 2) {
-    throw new Error('RUNTIME_CROSS_J_ACCOUNT_PAIR_INPUT_OVERLAP');
+  const firstLegToPair = new Map<number, readonly [number, number]>();
+  const secondLegs = new Set<number>();
+  for (const pair of selection.pairs) {
+    const first = Math.min(pair.sourceInputIndex, pair.targetInputIndex);
+    const second = Math.max(pair.sourceInputIndex, pair.targetInputIndex);
+    if (firstLegToPair.has(first) || secondLegs.has(first) || firstLegToPair.has(second) || secondLegs.has(second)) {
+      throw new Error('RUNTIME_CROSS_J_ACCOUNT_PAIR_INPUT_OVERLAP');
+    }
+    firstLegToPair.set(first, [first, second]);
+    secondLegs.add(second);
   }
-  const groupedInputs = [
-    ...orderedPairs.flatMap(pair =>
-      [pair.sourceInputIndex, pair.targetInputIndex]
-        .sort((left, right) => left - right)
-        .map(inputIndex => selection.inputs[inputIndex]!),
-    ),
-    ...selection.inputs.filter((_input, inputIndex) => !pairedIndexes.has(inputIndex)),
-  ];
+  // Keep every non-paired input in its original position and place each atomic
+  // pair at its earliest leg so adjacent pairs never reorder earlier inputs.
+  const groupedIndexes: number[] = [];
+  for (let index = 0; index < selection.inputs.length; index += 1) {
+    if (secondLegs.has(index)) continue;
+    const pair = firstLegToPair.get(index);
+    if (pair) groupedIndexes.push(pair[0], pair[1]);
+    else groupedIndexes.push(index);
+  }
+  const groupedInputs = groupedIndexes.map(inputIndex => selection.inputs[inputIndex]!);
   const grouped = selectMatchedCrossJAccountInputPairs(env, groupedInputs);
   if (grouped.rejectedLegs.length > 0 || grouped.pairs.length !== selection.pairs.length) {
     throw new Error('RUNTIME_CROSS_J_ACCOUNT_PAIR_GROUPING_DIVERGED');
@@ -258,7 +262,7 @@ export const admitAtomicCrossJAccountInputs = (
   const structurallyRetained = initial.rejectedLegs.length > 0
     ? selectMatchedCrossJAccountInputPairs(env, initial.inputs)
     : initial;
-  const selection = groupAtomicPairsFirst(env, structurallyRetained);
+  const selection = keepAtomicPairsAdjacent(env, structurallyRetained);
   if (selection.rejectedLegs.length > 0) {
     throw new Error('RUNTIME_CROSS_J_ACCOUNT_PAIR_SELECTION_UNSTABLE');
   }

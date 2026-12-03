@@ -295,8 +295,23 @@ export const getLatest = async (
   const best = candidates[0];
   if (!best) return null;
   const bundles = best.tail ? [best.snapshot.bundle, best.tail.bundle] : [best.snapshot.bundle];
+  const selected = best.tail ?? best.snapshot;
+  const matchingReceipt =
+    existing.receipts.find(
+      receipt =>
+        receipt.towerMode === 'blind_backup' &&
+        receipt.slot === selected.slot &&
+        receipt.bundleHash === selected.bundle.bundleHash,
+    ) ??
+    existing.receipts.find(
+      receipt =>
+        receipt.towerMode === 'blind_backup' &&
+        receipt.slot === best.snapshot.slot &&
+        receipt.bundleHash === best.snapshot.bundle.bundleHash,
+    ) ??
+    existing.receipts[0]!;
   return {
-    receipt: existing.receipts[0]!,
+    receipt: matchingReceipt,
     bundle: bundles[bundles.length - 1]!,
     bundles,
   };

@@ -911,6 +911,44 @@ const counterSubmissionIsMoot = (
   return counter.proposerIsLeft === selectedIsLeft || !counter.proposerIsLeft;
 };
 
+const hasPendingSubmission = async (
+  context: WatchtowerSweepContext,
+  provider: WatchtowerSweepProvider | JsonRpcProvider,
+  appointment: LastResortTowerAppointment,
+): Promise<boolean> => {
+  const receipts = await context.store.listActionReceipts(appointment.lookupKey);
+  // Only an unconfirmed submission (no mined blockNumber) can still be sitting
+  // in the mempool. A prior mined tx (e.g., before-T registration) must never
+  // block the later at/after-T finalization call for the same appointment.
+  const previous = receipts.find(
+    entry =>
+      entry.status === 'submitted' &&
+      !entry.blockNumber &&
+      entry.appointmentSequence === appointment.lastResortPayload.appointmentSequence &&
+      entry.triggerHint === appointment.lastResortPayload.triggerHint &&
+      typeof entry.txHash === 'string' &&
+      entry.txHash.startsWith('0x'),
+  );
+  const txHash = previous?.txHash;
+  if (!txHash) return false;
+  const sender = provider as WatchtowerRpcSender;
+  if (typeof sender.send === 'function') {
+    const receipt = await withWatchtowerRpcTimeout(
+      sender.send('eth_getTransactionReceipt', [txHash]),
+      'WATCHTOWER_TX_RECEIPT_READ',
+      context.rpcTimeoutMs,
+    ) as { blockNumber?: string } | null;
+    if (receipt?.blockNumber) return false;
+    const pending = await withWatchtowerRpcTimeout(
+      sender.send('eth_getTransactionByHash', [txHash]),
+      'WATCHTOWER_TX_PENDING_READ',
+      context.rpcTimeoutMs,
+    );
+    return pending !== null && pending !== undefined;
+  }
+  return false;
+};
+
 const processLastResortAppointment = async (
   context: WatchtowerSweepContext,
   appointment: LastResortTowerAppointment,
@@ -979,6 +1017,10 @@ const processLastResortAppointment = async (
     proposerIsLeft: remedy.latestProof.proposerIsLeft,
     bodyHash: computeProofBodyHash(remedy.latestProof.finalProofbody),
   }, currentTimestamp >= disputeTimeout)) {
+    await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
+    return 'skipped';
+  }
+  if (await hasPendingSubmission(context, provider, appointment)) {
     await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
     return 'skipped';
   }

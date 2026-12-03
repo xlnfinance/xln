@@ -8,6 +8,7 @@ import { buildRuntimeCheckpointHeadPlan } from '../replica/entity-head';
 import { buildReplayVerifiableRuntimePostStateView } from '../wal/snapshot';
 import { computeRuntimePostStateComponentDigests } from '../hashes';
 import {
+  computeStorageFrameHash,
   computeStoragePostStateHash,
   type RuntimeFrame,
 } from '..';
@@ -29,6 +30,24 @@ export type RuntimeChainVerification = PersistedFrameVerification & {
   checkpointHeight: number;
   selectedSnapshotHeight: number;
   restoredHeight: number;
+};
+
+/**
+ * Bind each frame record replay/verify reads to its own hash and to its parent.
+ */
+export const assertFrameRecordLinked = (frame: RuntimeFrame, parentHash: string | null): string => {
+  const actualHash = computeStorageFrameHash(frame);
+  if (frame.frameHash !== actualHash) {
+    throw new Error(
+      `STORAGE_RESTORE_FRAME_HASH_MISMATCH:height=${frame.height}:expected=${actualHash}:actual=${frame.frameHash ?? 'none'}`,
+    );
+  }
+  if (parentHash !== null && frame.prevFrameHash !== parentHash) {
+    throw new Error(
+      `STORAGE_RESTORE_FRAME_CHAIN_BROKEN:height=${frame.height}:expectedPrev=${parentHash}:actualPrev=${frame.prevFrameHash ?? 'none'}`,
+    );
+  }
+  return actualHash;
 };
 
 export const verifyPersistedFrameState = (
@@ -127,11 +146,13 @@ export const createRuntimeChainVerifier = (
         `REPLAY_INVARIANT_FAILED: failed to restore checkpoint at height ${selectedSnapshotHeight}`,
       );
     }
+    let parentHash: string | null = null;
     for (let height = selectedSnapshotHeight; height <= latestHeight; height += 1) {
       const frame = await reads.readPersistedStorageFrameRecord(restored.env, height);
       if (!frame) {
         throw new Error(`REPLAY_INVARIANT_FAILED: missing persisted frame at height ${height}`);
       }
+      parentHash = assertFrameRecordLinked(frame, parentHash);
       if (height > selectedSnapshotHeight) {
         const payloads = await reads.readPersistedStorageFramePayloads(restored.env, frame);
         await deps.replayRecoveryFrameJournals(

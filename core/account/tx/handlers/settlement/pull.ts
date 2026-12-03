@@ -229,7 +229,7 @@ export const getPullLockAdmissionError = (account: AccountState, accountTx: Pull
   const loserCapacity = deriveDelta(delta, amount < 0n).outCapacity;
   if (absAmount > loserCapacity) return `Insufficient pull capacity: need ${absAmount}, available ${loserCapacity}`;
   return disputeGasAdmissionError(
-    accountDisputeGasCharge(account),
+    undefined,
     accountDisputeGasCharge(account, account.deltas.has(tokenId) ? 0 : 1, 1),
     accountTx,
   ) ?? null;

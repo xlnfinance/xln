@@ -31,3 +31,40 @@ test('without a TRON J-adapter, Base58 is rejected rather than reinterpreted', (
 	expect(check(normalizeMoveRecipient(tron, undefined))).toBe('That is not a valid wallet address');
 	expect(normalizeMoveRecipient(hex.toUpperCase().replace('0X', '0x'), undefined)).toBe(hex);
 });
+
+test('reserve->account funding is rejected until the counterparty signs the account', () => {
+	const r2cIntent: MoveIntent = {
+		from: 'reserve',
+		to: 'account',
+		tokenId: 1,
+		amount: 5n,
+		sourceAccountId: '',
+		targetEntityId: self,
+		targetHubId: `0x${'22'.repeat(32)}`,
+		reserveRecipientId: '',
+		externalRecipient: '',
+		tokenAddress: '',
+	};
+	expect(validateMove({
+		intent: r2cIntent,
+		mode: 'now',
+		self,
+		selfSigner: hex,
+		available: 10n,
+		awaiting: false,
+		sentBatch: false,
+		allowance: null,
+		targetAccountSigned: false,
+	})).toBe('Wait for the counterparty to sign this account before funding it');
+	expect(validateMove({
+		intent: r2cIntent,
+		mode: 'now',
+		self,
+		selfSigner: hex,
+		available: 10n,
+		awaiting: false,
+		sentBatch: false,
+		allowance: null,
+		targetAccountSigned: true,
+	})).toBeNull();
+});

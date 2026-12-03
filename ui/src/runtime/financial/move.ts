@@ -153,6 +153,8 @@ export function validateMove(input: {
 	awaiting: boolean;
 	sentBatch: boolean;
 	allowance: bigint | null;
+	/** Local target account must have a counterparty-signed frame before R2C funding. */
+	targetAccountSigned?: boolean;
 }): string | null {
 	const { intent, mode } = input;
 	if (!isMoveRouteSupported(intent.from, intent.to)) return 'This route is not available';
@@ -164,6 +166,9 @@ export function validateMove(input: {
 	const self = normalizeId(input.self);
 	if (intent.from === 'account' && !intent.sourceAccountId) return 'Choose the account the money leaves';
 	if (intent.to === 'account' && (!intent.targetEntityId || !intent.targetHubId)) return 'Choose who receives and through whom';
+	if (intent.to === 'account' && normalizeId(intent.targetEntityId) === self && input.targetAccountSigned === false) {
+		return 'Wait for the counterparty to sign this account before funding it';
+	}
 	if (moveNeedsReserveRecipient(intent.from, intent.to) && !intent.reserveRecipientId) return 'Choose whose reserve receives';
 	if (moveNeedsExternalRecipient(intent.from, intent.to)) {
 		if (!intent.externalRecipient) return 'Enter the receiving wallet address';

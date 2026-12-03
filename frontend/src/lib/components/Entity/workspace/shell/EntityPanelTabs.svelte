@@ -1897,8 +1897,17 @@ async function queueReserveToCollateralDraft(tokenId: number, amount: bigint, co
   if (!counterpartyEntityId) throw new Error("Select account first");
   if (!activeIsLive) throw new Error("Add to batch requires LIVE mode");
   const accounts = replica?.state?.accounts;
-  if (receivingEntityId === String(entityId).trim().toLowerCase() && (!accounts || !findLocalAccountByCounterparty(entityId, accounts, counterpartyEntityId))) {
-    throw new Error("No account found for selected counterparty");
+  if (receivingEntityId === String(entityId).trim().toLowerCase()) {
+    const localAccount = accounts ? findLocalAccountByCounterparty(entityId, accounts, counterpartyEntityId) : null;
+    if (!localAccount) {
+      throw new Error("No account found for selected counterparty");
+    }
+    if (localAccount.activeDispute) {
+      throw new Error("Cannot fund an account while a dispute is active");
+    }
+    if (Number(localAccount.currentHeight ?? localAccount.currentFrame?.height ?? 0) < 1) {
+      throw new Error("Wait for the counterparty to sign this account before funding it");
+    }
   }
   await submitEntityInputs([
     buildEntityInput(entityId, signerId, [
@@ -2162,9 +2171,20 @@ async function reserveToCollateral(tokenId: number, amountOverride?: bigint, cou
     return;
   }
   const accounts = replica?.state?.accounts;
-  if (receivingEntityId === String(entityId).trim().toLowerCase() && (!accounts || !findLocalAccountByCounterparty(entityId, accounts, counterpartyEntityId))) {
-    toasts.error("No account found for selected counterparty");
-    return;
+  if (receivingEntityId === String(entityId).trim().toLowerCase()) {
+    const localAccount = accounts ? findLocalAccountByCounterparty(entityId, accounts, counterpartyEntityId) : null;
+    if (!localAccount) {
+      toasts.error("No account found for selected counterparty");
+      return;
+    }
+    if (localAccount.activeDispute) {
+      toasts.error("Cannot fund an account while a dispute is active");
+      return;
+    }
+    if (Number(localAccount.currentHeight ?? localAccount.currentFrame?.height ?? 0) < 1) {
+      toasts.error("Wait for the counterparty to sign this account before funding it");
+      return;
+    }
   }
   const info = getTokenInfo(tokenId);
   try {

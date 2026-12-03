@@ -141,6 +141,10 @@ export function Move() {
 	const available = availableAt(from, wallet, tokenId, sourceAccountId, external);
 	const supported = isMoveRouteSupported(from, to);
 	const direct = isExternalTransferMoveRoute(from, to);
+	const targetAccount = recipientId === wallet.entityId
+		? accounts.find(account => account.counterpartyId === intent.targetHubId) ?? null
+		: null;
+	const targetAccountSigned = recipientId !== wallet.entityId || Boolean(targetAccount && targetAccount.frameHeight >= 1);
 	const check = (mode: MoveMode): string | null =>
 		validateMove({
 			intent,
@@ -151,6 +155,7 @@ export function Move() {
 			awaiting: awaitingCounterparty(wallet.frame),
 			sentBatch: hasSentBatch(wallet.frame),
 			allowance: externalRow?.allowance ?? null,
+			targetAccountSigned,
 		});
 	const draftIssue = check('draft');
 	const nowIssue = fundingRequest.error || (!fundingOwnerMatches ? 'Switch back to the entity that owns this payment.' : null)

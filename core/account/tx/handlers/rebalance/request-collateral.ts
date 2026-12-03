@@ -43,6 +43,12 @@ const validateCollateralRequest = (
   if (!account.state.deltas.has(data.tokenId)) {
     return `request_collateral: no delta for token ${data.tokenId}`;
   }
+  // Hub rebalance policies are denominated in the requested collateral asset.
+  // Accepting a different feeTokenId would price the tariff in token A while
+  // debiting raw base units of a cheaper or differently scaled token B.
+  if (data.feeTokenId !== undefined && data.feeTokenId !== data.tokenId) {
+    return `request_collateral: feeTokenId ${data.feeTokenId} must match tariff token ${data.tokenId}`;
+  }
   const snapshot = account.state.rebalanceFeePolicies?.get(data.tokenId)?.[requesterIsLeft ? 'right' : 'left'];
   if (!snapshot) return `request_collateral: hub has no committed fee policy for token ${data.tokenId}`;
   const policy = effectiveRebalanceTerms(snapshot, timestamp);

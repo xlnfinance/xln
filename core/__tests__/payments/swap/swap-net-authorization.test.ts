@@ -259,6 +259,9 @@ describe('swap net authorization', () => {
   test('validates and commits authorization into canonical Account offer state', async () => {
     const amount = 2n * SWAP_LOT_SCALE;
     const account = beginAccountStateDraft(makeAccount(`0x${'11'.repeat(32)}`, `0x${'22'.repeat(32)}`)).draft;
+    const wantDelta = createDefaultDelta(2);
+    wantDelta.rightCreditLimit = amount;
+    account.state.deltas.put(2, wantDelta);
     const accepted = await handleSwapOffer(
       account,
       {
