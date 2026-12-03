@@ -129,6 +129,7 @@ assertFunctionAllowlist(entityProvider, entityProviderPath, [
   'bindShareDepository',
   'cancelBoardProposal',
   'commitBoard',
+  'depositoryControlBalanceAt',
   'dividendBalanceAt',
   'foundationAddShareDepository',
   'foundationRegisterExternalToken',
@@ -216,7 +217,7 @@ assertIncludes(
 assertNotIncludes(deltaTransformer, 'mapping(', deltaTransformerPath);
 assertNotIncludes(deltaTransformer, 'revealSecret(', deltaTransformerPath);
 assertIncludes(depository, 'mapping (bytes32 => uint256) public secretReveals;', depositoryPath);
-assertIncludes(depository, 'Account.computeBatchHankoHash(DOMAIN_SEPARATOR, encodedBatch, nonce)', depositoryPath);
+assertIncludes(depository, 'DepositoryBounds.computeBatchHankoHash(DOMAIN_SEPARATOR, encodedBatch, nonce)', depositoryPath);
 assertIncludes(depository, 'if (nonce != entityNonces[entityId] + 1) revert E2();', depositoryPath);
 assertIncludes(depository, 'entityNonces[entityId] = nonce;', depositoryPath);
 const watchtowerRegistration = getFunctionBody(account, 'registerWatchtowerCounterDispute', accountPath);

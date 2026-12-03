@@ -112,6 +112,7 @@ const rpcAdapterPaths = [
 ];
 const rpcAdapterPath = rpcAdapterPaths.join(', ');
 const depositoryPath = 'jurisdictions/contracts/Depository.sol';
+const depositoryBoundsPath = 'jurisdictions/contracts/DepositoryBounds.sol';
 const accountContractPath = 'jurisdictions/contracts/Account.sol';
 const auditDocPath = 'docs/security/consensus-hanko-scan.md';
 
@@ -132,6 +133,7 @@ const onchainHankoDomain = readText(onchainHankoDomainPath);
 const jBatch = readText(jBatchPath);
 const rpcAdapter = rpcAdapterPaths.map(readText).join('\n');
 const depository = readText(depositoryPath);
+const depositoryBounds = readText(depositoryBoundsPath);
 const accountContract = readText(accountContractPath);
 const auditDoc = readText(auditDocPath);
 
@@ -363,9 +365,9 @@ assertIncludes(jBatch, 'hashDepositoryBatchHankoPayload({ chainId, depositoryAdd
 assertDirectCallCount(jBatchPath, 'hashDepositoryBatchHankoPayload', 1);
 assertIncludes(hankoBatch, 'const batchHash = computeBatchHankoHash(chainId, depositoryAddress, encodedBatch, nextNonce);', hankoBatchPath);
 assertIncludes(depository, 'bytes32 public constant DOMAIN_SEPARATOR = keccak256("XLN_DEPOSITORY_HANKO_V1");', depositoryPath);
-assertIncludes(depository, 'Account.computeBatchHankoHash(DOMAIN_SEPARATOR, encodedBatch, nonce)', depositoryPath);
+assertIncludes(depository, 'DepositoryBounds.computeBatchHankoHash(DOMAIN_SEPARATOR, encodedBatch, nonce)', depositoryPath);
 assertIncludes(depository, 'if (nonce != entityNonces[entityId] + 1) revert E2();', depositoryPath);
-assertIncludes(accountContract, 'return HankoEncoding.encodeBatch(', accountContractPath);
+assertIncludes(depositoryBounds, 'return keccak256(HankoEncoding.encodeBatch(', depositoryBoundsPath);
 assertIncludes(accountContract, 'return HankoEncoding.encodeCooperativeUpdate(', accountContractPath);
 assertIncludes(accountContract, 'return HankoEncoding.encodeDisputeProof(', accountContractPath);
 assertIncludes(accountContract, 'block.chainid,\n      address(this),', accountContractPath);

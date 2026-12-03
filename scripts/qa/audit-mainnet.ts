@@ -165,7 +165,19 @@ if (!skipFullCheck) {
   });
 }
 
-// Pillar 7: Live Production SLA & Header Security (`--live`)
+// Pillar 7: Security Audit Pack (8 AST/Governance/Hanko/Canonical scans)
+{
+  const res = await runCmd(['bun', 'run', 'security:audit-pack']);
+  results.push({
+    id: 'security-audit-pack',
+    label: 'Security Audit Pack (AST/Hanko/Gov)',
+    ok: res.ok,
+    ms: res.ms,
+    summary: res.ok ? '8/8 scans passed' : (res.stderr.trim().slice(-200) || res.stdout.trim().slice(-200)),
+  });
+}
+
+// Pillar 8: Live Production SLA & Header Security (`--live`)
 if (runLive) {
   const res = await runCmd(['bun', 'run', 'qa:prod-smoke']);
   const m = res.stdout.match(/summary:\s*([^\n]+)/);

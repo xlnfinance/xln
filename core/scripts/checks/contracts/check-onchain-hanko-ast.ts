@@ -29,7 +29,7 @@ type BuildMap = Record<SourceName, BuildInfo>;
 
 const CONTRACT_ROOT = 'jurisdictions/contracts';
 const EIP_170_MAX_DEPLOYED_BYTES = 24_576;
-const SOURCE_NAMES = ['Account', 'Depository', 'EntityProvider', 'HankoVerifier', 'HankoCodec', 'HankoEncoding'] as const;
+const SOURCE_NAMES = ['Account', 'Depository', 'DepositoryBounds', 'EntityProvider', 'HankoVerifier', 'HankoCodec', 'HankoEncoding'] as const;
 
 const fail = (message: string): never => {
   throw new Error(`ONCHAIN_HANKO_AST_VIOLATION: ${message}`);
@@ -238,7 +238,6 @@ export const checkOnchainHankoAst = (): void => {
   }
 
   const localEncoders: Record<string, string> = {
-    _encodeBatchHankoPayload: 'encodeBatch',
     _encodeCooperativeUpdateHankoPayload: 'encodeCooperativeUpdate',
     _encodeDisputeProofHankoPayload: 'encodeDisputeProof',
   };
@@ -264,6 +263,7 @@ export const checkOnchainHankoAst = (): void => {
   );
 
   for (const [contractName, functionName, encodingName] of [
+    ['DepositoryBounds', 'computeBatchHankoHash', 'encodeBatch'],
     ['Depository', 'computeWatchtowerCounterDisputeHash', 'encodeWatchtowerCounterDispute'],
     ['EntityProvider', 'encodeBoardProposalHankoPayload', 'encodeBoardProposal'],
     ['EntityProvider', 'encodeBoardProposalCancelHankoPayload', 'encodeBoardProposalCancel'],
@@ -276,11 +276,11 @@ export const checkOnchainHankoAst = (): void => {
     assertExact(hankoEncodingCalls(fn), [encodingName], `${contractName}.${functionName} encoding calls`);
   }
 
-  const productionInventory = (['Account', 'Depository', 'EntityProvider'] as const).flatMap((contractName) =>
+  const productionInventory = (['Account', 'Depository', 'DepositoryBounds', 'EntityProvider'] as const).flatMap((contractName) =>
     functions(contracts[contractName]!).flatMap((fn) => hankoEncodingCalls(fn).map((call) =>
       `${contractName}.${String(fn.name)}:${call}`)));
   assertExact(productionInventory, [
-    'Account._encodeBatchHankoPayload:encodeBatch',
+    'DepositoryBounds.computeBatchHankoHash:encodeBatch',
     'Account._encodeCooperativeUpdateHankoPayload:encodeCooperativeUpdate',
     'Account._encodeDisputeProofHankoPayload:encodeDisputeProof',
     'Account.registerWatchtowerCounterDispute:encodeWatchtowerCounterDispute',
@@ -295,6 +295,7 @@ export const checkOnchainHankoAst = (): void => {
 
   for (const [contractName, functionNames] of [
     ['Account', Object.keys(localEncoders)],
+    ['DepositoryBounds', ['computeBatchHankoHash']],
     ['Depository', ['processBatch', 'computeWatchtowerCounterDisputeHash', 'watchtowerCounterDispute']],
     ['EntityProvider', ['entityTransferTokens', 'releaseControlShares', 'cancelEntityProviderAction']],
   ] as const) {

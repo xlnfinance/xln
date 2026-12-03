@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-02T22:33:05.374Z",
-  "gitHead": "06b72c4fc",
+  "generatedAt": "2026-12-03T06:33:07.971Z",
+  "gitHead": "6de7f11af",
   "gitDirty": true,
   "status": "PASS",
-  "passed": 7,
-  "total": 7,
+  "passed": 8,
+  "total": 8,
   "contractSizes": {
     "Account": {
       "runtimeBytes": 22834,
@@ -37,49 +37,56 @@
       "id": "eip170-margins",
       "label": "EIP-170 Bytecode Margins (>=500B)",
       "ok": true,
-      "ms": 204,
+      "ms": 214,
       "summary": "Account=22834B(+1742) Depository=23862B(+714) DepositoryBounds=5958B(+18618) EntityProvider=23630B(+946) NftCustody=4187B(+20389) DeltaTransformer=8275B(+16301)"
     },
     {
       "id": "foundry-adversarial-invariants",
       "label": "Foundry Adversarial & Stateful Invariants",
       "ok": true,
-      "ms": 4971,
+      "ms": 5136,
       "summary": "22 suites · 176 passed · 0 failed · 0 skipped"
     },
     {
       "id": "hardhat-governance",
       "label": "Hardhat Governance & Hanko Domains",
       "ok": true,
-      "ms": 2191,
+      "ms": 2133,
       "summary": "81 passing"
     },
     {
       "id": "storage-slot-anchors",
       "label": "eth_getProof Storage-Slot Anchors",
       "ok": true,
-      "ms": 606,
+      "ms": 535,
       "summary": "PASS (15 assertions)"
     },
     {
       "id": "sdk-and-ownership",
       "label": "@xln/sdk & Ownership UI Parity",
       "ok": true,
-      "ms": 69,
+      "ms": 63,
       "summary": "12 tests passed"
     },
     {
       "id": "repo-full-check",
       "label": "Full bun run check (FinTS/Governance/Types)",
       "ok": true,
-      "ms": 16435,
+      "ms": 17558,
       "summary": "45/45 gates GREEN"
+    },
+    {
+      "id": "security-audit-pack",
+      "label": "Security Audit Pack (AST/Hanko/Gov)",
+      "ok": true,
+      "ms": 484,
+      "summary": "8/8 scans passed"
     },
     {
       "id": "live-prod-sla",
       "label": "Live Production SLA & Security Headers",
       "ok": true,
-      "ms": 3367,
+      "ms": 3370,
       "summary": "8/8 passed"
     }
   ]
