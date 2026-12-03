@@ -9,6 +9,7 @@
     "xln": "bun cli/xln.ts",
     "test:agent-payments:live": "bun cli/scripts/agent-payments/proof.ts",
     "advisor": "bun tools/advisor.ts",
+    "kaizen": "bun tools/advisor/kaizen.ts",
     "xln1000": "bun tools/xln1000/cli.ts",
     "qa:prod-smoke": "bun scripts/qa/prod-smoke.ts",
     "audit:mainnet": "bun scripts/qa/audit-mainnet.ts",
