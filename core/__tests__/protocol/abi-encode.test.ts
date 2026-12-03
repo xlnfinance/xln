@@ -53,7 +53,7 @@ const randBatch = () => ({
     hash: randHex(32),
   })),
   swap: Array.from({ length: randInt(3) }, () => ({
-    ownerIsLeft: rand() < 0.5,
+    flags: randInt(4),
     addDeltaIndex: BigInt(randInt(10)),
     addAmount: randUint(128),
     subDeltaIndex: BigInt(randInt(10)),

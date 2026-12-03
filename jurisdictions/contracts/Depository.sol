@@ -870,7 +870,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     // possible; a saturated account accepts no further dispute.
     uint256 settledNonce = adoptsSignedBranch ? params.finalNonce : account.nonce;
     uint256 nextEpoch = ((settledNonce >> ACCOUNT_NONCE_EPOCH_BITS) + 1) << ACCOUNT_NONCE_EPOCH_BITS;
-    account.nonce = nextEpoch < JS_SAFE_NONCE_MAX ? nextEpoch : JS_SAFE_NONCE_MAX;
+    account.nonce = uint64(nextEpoch < JS_SAFE_NONCE_MAX ? nextEpoch : JS_SAFE_NONCE_MAX);
 
     _emitDisputeFinalized(entityId, params, eventInitialNonce, finalProofbodyHash, bodyEmitted);
   }
@@ -932,8 +932,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     uint32 leftResponseSeconds,
     uint32 rightResponseSeconds
   ) private {
-    if (proofbody.tokenIds.length != proofbody.offdeltas.length) revert E8();
-
     bytes32 leftAddr = entity1 < entity2 ? entity1 : entity2;
     bytes32 rightAddr = entity1 < entity2 ? entity2 : entity1;
     bytes memory acct_key = _accountKey(leftAddr, rightAddr);

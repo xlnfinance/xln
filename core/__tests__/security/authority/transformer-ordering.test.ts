@@ -72,7 +72,7 @@ function makeProofAccountMachine(swaps: Array<[string, SwapOffer]>): AccountRepl
 }
 
 function applyDeltaTransformerStyleSwaps(
-  swaps: Array<{ ownerIsLeft: boolean; addDeltaIndex: number; addAmount: bigint; subDeltaIndex: number; subAmount: bigint }>,
+  swaps: Array<{ flags: number; addDeltaIndex: number; addAmount: bigint; subDeltaIndex: number; subAmount: bigint }>,
   leftFillRatios: number[],
   rightFillRatios: number[],
 ): bigint[] {
@@ -81,7 +81,7 @@ function applyDeltaTransformerStyleSwaps(
   let rightIndex = 0;
 
   for (const swap of swaps) {
-    const fillRatio = swap.ownerIsLeft ? rightFillRatios[rightIndex++] ?? 0 : leftFillRatios[leftIndex++] ?? 0;
+    const fillRatio = (swap.flags & 1) !== 0 ? rightFillRatios[rightIndex++] ?? 0 : leftFillRatios[leftIndex++] ?? 0;
     const ratio = BigInt(fillRatio);
     deltas[swap.addDeltaIndex] += (swap.addAmount * ratio) / MAX_FILL_RATIO;
     deltas[swap.subDeltaIndex] -= (swap.subAmount * ratio) / MAX_FILL_RATIO;
@@ -152,7 +152,7 @@ describe('transformer ordering', () => {
     );
 
     expect(swaps.map((swap) => swap.addAmount)).toEqual([100n, 200n, 300n, 400n]);
-    expect(swaps.map((swap) => swap.ownerIsLeft)).toEqual([true, true, false, false]);
+    expect(swaps.map((swap) => (swap.flags & 1) !== 0)).toEqual([true, true, false, false]);
     expect(leftFillRatios).toEqual([16384, 8192]);
     expect(rightFillRatios).toEqual([65535, 32768]);
 

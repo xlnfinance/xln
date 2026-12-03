@@ -241,7 +241,7 @@ contract DepositoryInvariants is XlnFixture {
       for (uint256 j = i + 1; j < ACTORS; j++) {
         bytes memory key = XlnHanko.accountKey(entity[i], entity[j]);
         // AccountInfo timing is signed seconds, followed by proof commitments.
-        (, bytes32 disputeHash, uint256 timeout, uint256 startTs, , , bytes32 initialPbHash, , , , , , , , ) =
+        (, uint256 timeout, uint256 startTs, , , bytes32 disputeHash, bytes32 initialPbHash, , , , , , , , ) =
           dep._accounts(key);
         if (disputeHash == bytes32(0)) {
           assertEq(timeout, 0, "stale timeout on a cleared dispute");
@@ -264,7 +264,7 @@ contract DepositoryInvariants is XlnFixture {
     for (uint256 i = 0; i < ACTORS; i++) {
       for (uint256 j = i + 1; j < ACTORS; j++) {
         bytes memory key = XlnHanko.accountKey(entity[i], entity[j]);
-        (uint256 nonce, bytes32 disputeHash, , , , , , , , , , , , , ) = dep._accounts(key);
+        (uint256 nonce, , , , , bytes32 disputeHash, , , , , , , , , ) = dep._accounts(key);
         if (disputeHash != bytes32(0)) assertGt(nonce, 0, "dispute with a zero account nonce");
       }
     }

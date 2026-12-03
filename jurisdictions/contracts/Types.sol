@@ -44,11 +44,12 @@ uint256 constant MAX_DISPUTE_SECONDS = 365 days;
 // There is no monetary policy ceiling below these representations.
 
 interface IDepositoryDelegateErrorAbi {
-  // E5 is emitted only inside the linked Account library. Keeping the same
-  // selector in Depository's inherited ABI lets operators and tests decode a
-  // bubbled NoActiveDispute failure without a duplicate unreachable branch.
+  // E5/E6/E8/E9 are emitted inside the linked Account library. Keeping the same
+  // selectors in Depository's inherited ABI lets operators and tests decode
+  // bubbled delegate failures without duplicate unreachable branches.
   error E5(); // NoActiveDispute / VirginAccount
   error E6(); // DisputeInProgress
+  error E8(); // LengthMismatch / UnsortedTokenIds
   error E9(); // HashMismatch
   error TransformerGasBudgetUnavailable();
   error TransformerExecutionFailed();
@@ -57,21 +58,14 @@ interface IDepositoryDelegateErrorAbi {
 // ========== ACCOUNT STATE ==========
 
 struct AccountInfo {
-  uint nonce;              // Unified monotonic nonce: signed nonce must be strictly greater than stored nonce
+  // Slot 0 (256 bits exact): packed so processR2C checks active dispute and
+  // reads nonce in one single SLOAD, and dispute start/close touch one slot.
+  uint64 nonce;                  // Unified monotonic nonce (<= JS_SAFE_NONCE_MAX < 2^53)
+  uint64 disputeTimeout;         // Absolute unix end of dispute period T (seconds)
+  uint64 disputeStartTimestamp;  // Unix start of this exact dispute (seconds)
+  uint32 leftResponseSeconds;    // Bilaterally signed left response window (seconds)
+  uint32 rightResponseSeconds;   // Bilaterally signed right response window (seconds)
   bytes32 disputeHash;
-  // Absolute unix end of dispute period T (seconds). Challenge + pull clocks
-  // both use jurisdiction seconds from disputeStartTimestamp — not blocks.
-  // Different chains have different blockTimes; seconds compare without config
-  // conversion. Runtime mirrors these values in ms for scheduling only.
-  uint256 disputeTimeout;
-  // Unix start of this exact dispute. A reveal before this timestamp belongs
-  // to an older/no dispute and must never satisfy the newly opened one.
-  uint256 disputeStartTimestamp;
-  // Bilaterally signed response windows frozen from the initial ProofBody.
-  // Protocol unit is always jurisdiction unix seconds. Their sum is the sole
-  // finalization barrier; a newer counter-proof cannot retune an active clock.
-  uint32 leftResponseSeconds;
-  uint32 rightResponseSeconds;
   bytes32 disputeInitialProofbodyHash;
   bool disputeInitialProposerIsLeft;
   // Highest mutually signed counter-proof registered before T. Keeping only

@@ -87,7 +87,7 @@ contract WideTransformerTest is Test {
     DeltaTransformer.Batch memory batch;
     batch.payment = new DeltaTransformer.Payment[](0);
     batch.swap = new DeltaTransformer.Swap[](1);
-    batch.swap[0] = DeltaTransformer.Swap(true, 0, MAX, 1, MAX);
+    batch.swap[0] = DeltaTransformer.Swap(1, 0, MAX, 1, MAX);
     batch.pull = new DeltaTransformer.Pull[](0);
     DeltaTransformer.Arguments memory counterparty;
     counterparty.fillRatios = new uint16[](1);

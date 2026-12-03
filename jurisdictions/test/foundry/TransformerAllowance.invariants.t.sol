@@ -186,7 +186,7 @@ contract TransformerAllowanceInvariants is XlnFixture {
   }
 
   function _disputeHashOf(uint256 a, uint256 b) internal view returns (bytes32 h) {
-    (, h, , , , , , , , , , , , , ) = dep._accounts(XlnHanko.accountKey(entity[a], entity[b]));
+    (, , , , , h, , , , , , , , , ) = dep._accounts(XlnHanko.accountKey(entity[a], entity[b]));
   }
 
   // ═══════════════ C4-hardening wave 2 (audit A4): fault-mode disputes ═══════════════
@@ -273,7 +273,7 @@ contract TransformerAllowanceInvariants is XlnFixture {
     assertTrue(_disputeHashOf(left, right) != bytes32(0), "fault finalize must leave the dispute live");
 
     // 2) Starter after timeout: still reverts (fault modes are permanent).
-    (, , uint256 timeout, , , , , , , , , , , , ) = dep._accounts(key);
+    (, uint256 timeout, , , , , , , , , , , , , ) = dep._accounts(key);
     vm.warp(timeout + 1);
     uint256 leftNonce = dep.entityNonces(entity[left]) + 1;
     bytes32 leftBatchH =

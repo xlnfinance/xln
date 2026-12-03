@@ -79,7 +79,9 @@ contract DeltaTransformer {
   }
 
   struct Swap {
-    bool ownerIsLeft;
+    // Bit 0 (1): ownerIsLeft; Bit 1 (2): fok (Fill-or-Kill). Packed into one
+    // word so 1,000 swaps keep their exact 160 KiB ABI ProofBody footprint.
+    uint8 flags;
 
     uint addDeltaIndex;
     uint addAmount;
@@ -214,7 +216,7 @@ contract DeltaTransformer {
       // account dispute.
       // Left-owned swap -> use right arguments; Right-owned swap -> use left arguments.
       uint16 fillRatio = 0;
-      if (swap.ownerIsLeft) {
+      if ((swap.flags & 1) != 0) {
         if (rightSwaps < right.fillRatios.length) fillRatio = right.fillRatios[rightSwaps];
         rightSwaps++;
       } else {
@@ -357,11 +359,15 @@ contract DeltaTransformer {
 
   function applySwap(Int768[] memory deltas, Swap memory swap, uint16 fillRatio) private pure {
     if (swap.addDeltaIndex >= deltas.length || swap.subDeltaIndex >= deltas.length) revert InvalidDeltaIndex();
+    // Fill-or-Kill (bit 1) permits only zero or 100% (uint16.max) fill. Treat
+    // any partial fillRatio as 0% instead of reverting so adversarial calldata
+    // cannot block finalization of unrelated claims in the same account.
+    if ((swap.flags & 2) != 0 && fillRatio != type(uint16).max) return;
     uint256 give = WideMath.fill(swap.addAmount, fillRatio);
     uint256 want = WideMath.fill(swap.subAmount, fillRatio);
     // Delta is LEFT's allocation. A left maker gives the give token (negative)
     // and receives the want token (positive); a right maker is the inverse.
-    if (swap.ownerIsLeft) {
+    if ((swap.flags & 1) != 0) {
       deltas[swap.addDeltaIndex] = WideMath.subUint(deltas[swap.addDeltaIndex], give);
       deltas[swap.subDeltaIndex] = WideMath.addUint(deltas[swap.subDeltaIndex], want);
     } else {

@@ -655,10 +655,17 @@ library Account {
       bytes32 expectedStarterArgumentsCommitment;
       bool hasSelectedCounterProof = account.disputeCounterNonce != 0;
       if (hasSelectedCounterProof) {
-        // A registered response wins state selection before T. At T either
-        // party may execute it, but neither may race the obsolete initial body
-        // or substitute another newer body at the mining boundary.
-        if (block.timestamp < account.disputeTimeout) revert E2();
+        // A registered response wins state selection before T. At T the
+        // non-starter (or its watchtower) gets one exclusive response window
+        // to finalize with live otherArguments; only after that grace period
+        // may the starter finalize with empty otherArguments so funds never lock.
+        uint256 minFinalizeTime = account.disputeTimeout;
+        if (!senderIsCounterparty) {
+          minFinalizeTime += account.disputeStartedByLeft
+            ? uint256(account.rightResponseSeconds)
+            : uint256(account.leftResponseSeconds);
+        }
+        if (block.timestamp < minFinalizeTime) revert E2();
         if (params.finalNonce != account.disputeCounterNonce) revert E2();
         if (params.proposerIsLeft != account.disputeCounterProposerIsLeft) {
           revert IDepositoryDelegateErrorAbi.E9();
@@ -926,7 +933,8 @@ library Account {
     bytes[] memory decodedRight = _decodeTransformerArgumentList(rightArguments, argumentDecoder);
     for (uint256 i = 0; i < proofbody.transformers.length; i++) {
       TransformerClause memory tc = proofbody.transformers[i];
-      if (!_validTransformerAllowances(tc.allowances, deltas.length)) {
+      (bool validAllowances, uint256 allowedMask) = _allowanceBitmask(tc.allowances, deltas.length);
+      if (!validAllowances) {
         revert IDepositoryDelegateErrorAbi.TransformerExecutionFailed();
       }
 
@@ -947,7 +955,7 @@ library Account {
       );
 
       for (uint256 j = 0; j < deltas.length; j++) {
-        if (!WideMath.equal(newDeltas[j], deltas[j]) && !_hasTransformerAllowance(tc.allowances, j)) {
+        if ((allowedMask & (uint256(1) << j)) == 0 && !WideMath.equal(newDeltas[j], deltas[j])) {
           revert IDepositoryDelegateErrorAbi.TransformerExecutionFailed();
         }
       }
@@ -1011,7 +1019,6 @@ library Account {
     deltas = new Int768[](tokenCount);
     for (uint256 i = 0; i < tokenCount; i++) {
       uint256 tokenId = proofbody.tokenIds[i];
-      if (i > 0 && proofbody.tokenIds[i - 1] >= tokenId) revert E8();
       deltas[i] = WideMath.add(
         WideMath.expand(collaterals[acctKey][tokenId].ondelta),
         WideMath.expand(proofbody.offdeltas[i])
@@ -1054,26 +1061,19 @@ library Account {
     return abi.decode(result, (bytes[]));
   }
 
-  function _hasTransformerAllowance(Allowance[] memory allowances, uint256 deltaIndex)
-    private pure returns (bool)
+  /// Validate uniqueness/bounds and build a single uint256 bitmask (MAX_DISPUTE_PROOF_TOKENS = 128 < 256).
+  function _allowanceBitmask(Allowance[] memory allowances, uint256 deltaCount)
+    private pure returns (bool valid, uint256 mask)
   {
+    if (allowances.length > deltaCount) return (false, 0);
     for (uint256 i = 0; i < allowances.length; i++) {
-      if (allowances[i].deltaIndex == deltaIndex) return true;
+      uint256 idx = allowances[i].deltaIndex;
+      if (idx >= deltaCount) return (false, 0);
+      uint256 bit = uint256(1) << idx;
+      if ((mask & bit) != 0) return (false, 0);
+      mask |= bit;
     }
-    return false;
-  }
-
-  function _validTransformerAllowances(Allowance[] memory allowances, uint256 deltaCount)
-    private pure returns (bool)
-  {
-    if (allowances.length > deltaCount) return false;
-    for (uint256 i = 0; i < allowances.length; i++) {
-      if (allowances[i].deltaIndex >= deltaCount) return false;
-      for (uint256 j = 0; j < i; j++) {
-        if (allowances[j].deltaIndex == allowances[i].deltaIndex) return false;
-      }
-    }
-    return true;
+    return (true, mask);
   }
 
   /// Each signed clause authorizes at most one uint256 swing per token. The
@@ -1152,6 +1152,13 @@ library Account {
       uint amount = params.pairs[i].amount;
 
       bytes memory acct_key = _accountKey(receivingEntity, counterentity);
+      AccountInfo storage info = _accounts[acct_key];
+      // Block R2C while a dispute is active so new collateral cannot land in a
+      // token absent from the frozen ProofBody and become stranded after close.
+      // Packed with `nonce` in slot 0 so this guard adds zero extra SLOADs.
+      uint256 nonce = info.nonce;
+      if (info.disputeTimeout != 0) revert IDepositoryDelegateErrorAbi.E6();
+      if (nonce > JS_SAFE_NONCE_MAX) revert E10();
       AccountCollateral storage col = _collaterals[acct_key][tokenId];
 
       _decreaseReserveCore(_reserves, entity, tokenId, amount, false);
@@ -1172,8 +1179,6 @@ library Account {
       tokens[0].rightReserve = _reserves[rightEntity][tokenId];
       tokens[0].collateral = collateral;
       tokens[0].ondelta = ondelta;
-      uint256 nonce = _accounts[acct_key].nonce;
-      if (nonce > JS_SAFE_NONCE_MAX) revert E10();
       settled[0].left = leftEntity;
       settled[0].right = rightEntity;
       settled[0].nonce = nonce;
@@ -1243,7 +1248,7 @@ library Account {
     }
 
     // SET nonce (not increment)
-    _accounts[acct_key].nonce = c2r.nonce;
+    _accounts[acct_key].nonce = uint64(c2r.nonce);
 
     // Emit unionified AccountSettled
     TokenSettlement[] memory tokens = new TokenSettlement[](1);
@@ -1564,7 +1569,7 @@ library Account {
     }
 
     // SET nonce = signedNonce (not +1)
-    _accounts[acct_key].nonce = s.nonce;
+    _accounts[acct_key].nonce = uint64(s.nonce);
 
     // Forgiveness IDs are unique at admission; only overlap with diffs needs deduplication.
     // Pure forgiveness still emits AccountSettled because it invalidates old proofs.
@@ -1732,8 +1737,9 @@ library Account {
       bytes32(0),
       false
     );
-    _accounts[acct_key].disputeTimeout = timeout;
-    _accounts[acct_key].disputeStartTimestamp = startTimestamp;
+    if (timeout > type(uint64).max) revert E10();
+    _accounts[acct_key].disputeTimeout = uint64(timeout);
+    _accounts[acct_key].disputeStartTimestamp = uint64(startTimestamp);
     _accounts[acct_key].leftResponseSeconds = leftResponseSeconds;
     _accounts[acct_key].rightResponseSeconds = rightResponseSeconds;
     _accounts[acct_key].disputeInitialProofbodyHash = params.proofbodyHash;
@@ -1747,7 +1753,7 @@ library Account {
     _accounts[acct_key].disputeStartedByLeft = startedByLeft;
 
     // SET nonce = signedNonce (any settlement signed at ≤ this nonce is now dead)
-    _accounts[acct_key].nonce = params.nonce;
+    _accounts[acct_key].nonce = uint64(params.nonce);
 
     _emitDisputeStarted(entityId, params, timeout, startTimestamp);
   }

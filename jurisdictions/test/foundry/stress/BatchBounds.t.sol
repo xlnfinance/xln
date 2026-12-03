@@ -276,7 +276,7 @@ contract BatchBoundsTest is XlnFixture {
         hash: keccak256(abi.encode(args.secrets[i]))
       });
       conditions.swap[i] = DeltaTransformer.Swap({
-        ownerIsLeft: true,
+        flags: 1,
         addDeltaIndex: i + 32,
         addAmount: 1,
         subDeltaIndex: i + 64,

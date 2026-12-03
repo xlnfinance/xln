@@ -1336,9 +1336,9 @@ export class BrowserVMProvider {
 
     const decoded = this.depositoryInterface.decodeFunctionResult('_accounts', result.execResult.returnValue);
     return {
-      nonce: BigInt(decoded[0]),
-      disputeHash: decoded[1],
-      disputeTimeout: BigInt(decoded[2]),
+      nonce: BigInt(decoded['nonce']),
+      disputeHash: String(decoded['disputeHash']),
+      disputeTimeout: BigInt(decoded['disputeTimeout']),
     };
   }
 

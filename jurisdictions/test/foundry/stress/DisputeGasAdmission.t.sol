@@ -86,7 +86,7 @@ abstract contract DisputeGasFixture is XlnFixture {
             b.payment[i] = DeltaTransformer.Payment(i % tokens, SignedAmount(false, 1), block.timestamp + DISPUTE_WINDOW_SECONDS + 100, keccak256(abi.encode(a.secrets[i])));
           } else if (kind == 1) {
             a.fillRatios[i] = 65535;
-            b.swap[i] = DeltaTransformer.Swap(true, i % tokens, 1, (i + 1) % tokens, 1);
+            b.swap[i] = DeltaTransformer.Swap(1, i % tokens, 1, (i + 1) % tokens, 1);
           } else if (kind == 2) {
             (bytes32 fullHash, bytes32 root,) = _ladder(offset + i);
             b.pull[i] = DeltaTransformer.Pull(i % tokens, SignedAmount(false, 10000), 0, block.timestamp + DISPUTE_WINDOW_SECONDS, fullHash, root, false);

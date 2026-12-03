@@ -1072,11 +1072,11 @@ export interface DepositoryDebtHarness extends BaseContract {
     [
       [
         bigint,
+        bigint,
+        bigint,
+        bigint,
+        bigint,
         string,
-        bigint,
-        bigint,
-        bigint,
-        bigint,
         string,
         boolean,
         bigint,
@@ -1088,11 +1088,11 @@ export interface DepositoryDebtHarness extends BaseContract {
         boolean
       ] & {
         nonce: bigint;
-        disputeHash: string;
         disputeTimeout: bigint;
         disputeStartTimestamp: bigint;
         leftResponseSeconds: bigint;
         rightResponseSeconds: bigint;
+        disputeHash: string;
         disputeInitialProofbodyHash: string;
         disputeInitialProposerIsLeft: boolean;
         disputeCounterNonce: bigint;
@@ -1329,11 +1329,11 @@ export interface DepositoryDebtHarness extends BaseContract {
     [
       [
         bigint,
+        bigint,
+        bigint,
+        bigint,
+        bigint,
         string,
-        bigint,
-        bigint,
-        bigint,
-        bigint,
         string,
         boolean,
         bigint,
@@ -1345,11 +1345,11 @@ export interface DepositoryDebtHarness extends BaseContract {
         boolean
       ] & {
         nonce: bigint;
-        disputeHash: string;
         disputeTimeout: bigint;
         disputeStartTimestamp: bigint;
         leftResponseSeconds: bigint;
         rightResponseSeconds: bigint;
+        disputeHash: string;
         disputeInitialProofbodyHash: string;
         disputeInitialProposerIsLeft: boolean;
         disputeCounterNonce: bigint;

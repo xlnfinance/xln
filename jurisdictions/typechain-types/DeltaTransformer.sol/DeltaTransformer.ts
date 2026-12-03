@@ -70,7 +70,7 @@ export declare namespace DeltaTransformer {
   };
 
   export type SwapStruct = {
-    ownerIsLeft: boolean;
+    flags: BigNumberish;
     addDeltaIndex: BigNumberish;
     addAmount: BigNumberish;
     subDeltaIndex: BigNumberish;
@@ -78,13 +78,13 @@ export declare namespace DeltaTransformer {
   };
 
   export type SwapStructOutput = [
-    ownerIsLeft: boolean,
+    flags: bigint,
     addDeltaIndex: bigint,
     addAmount: bigint,
     subDeltaIndex: bigint,
     subAmount: bigint
   ] & {
-    ownerIsLeft: boolean;
+    flags: bigint;
     addDeltaIndex: bigint;
     addAmount: bigint;
     subDeltaIndex: bigint;

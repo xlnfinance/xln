@@ -84,7 +84,8 @@ export interface RuntimePayment {
  * Maps to DeltaTransformer.SwapStruct
  */
 export interface RuntimeSwap {
-  ownerIsLeft: boolean; // Who placed this order
+  /** Bit 0 (1): ownerIsLeft; Bit 1 (2): fok (Fill-or-Kill). */
+  flags: number;
   addDeltaIndex: number; // Token to add (give token)
   addAmount: bigint; // Amount to add
   subDeltaIndex: number; // Token to subtract (want token)
@@ -183,7 +184,7 @@ export const BATCH_ABI = {
       name: 'swap',
       type: 'tuple[]',
       components: [
-        { name: 'ownerIsLeft', type: 'bool' },
+        { name: 'flags', type: 'uint8' },
         { name: 'addDeltaIndex', type: 'uint256' },
         { name: 'addAmount', type: 'uint256' },
         { name: 'subDeltaIndex', type: 'uint256' },

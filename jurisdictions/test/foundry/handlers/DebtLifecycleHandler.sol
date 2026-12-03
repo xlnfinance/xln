@@ -210,7 +210,7 @@ contract DebtLifecycleHandler is CommonBase, StdCheats, StdUtils {
   }
 
   function _disputeHash(bytes32 e1, bytes32 e2) internal view returns (bytes32 h) {
-    (, h, , , , , , , , , , , , , ) = dep._accounts(XlnHanko.accountKey(e1, e2));
+    (, , , , , h, , , , , , , , , ) = dep._accounts(XlnHanko.accountKey(e1, e2));
   }
 
   function _totalInternal(uint256 tokenId) internal view returns (uint256 total) {
@@ -923,7 +923,7 @@ contract DebtLifecycleHandler is CommonBase, StdCheats, StdUtils {
     for (uint256 pi = 0; pi < PAIRS; pi++) {
       DisputeGhost memory g = disputes[pi];
       if (!g.active) continue;
-      (, , , , uint32 lrs, uint32 rrs, , , , , , , , , ) =
+      (, , , uint32 lrs, uint32 rrs, , , , , , , , , , ) =
         dep._accounts(XlnHanko.accountKey(entityOf[g.starter], entityOf[g.counter]));
       if (lrs != LEFT_RESPONSE_SECONDS || rrs != RIGHT_RESPONSE_SECONDS) violations++;
     }

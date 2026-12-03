@@ -128,7 +128,7 @@ export function buildDisputeArgumentsFromState(
   const argumentsByClause = buildCanonicalProofBatches(account)
     .filter(batch => batch.payments.length > 0 || batch.swaps.length > 0)
     .map(batch => {
-      const leftCount = batch.swaps.filter(swap => !swap.ownerIsLeft).length;
+      const leftCount = batch.swaps.filter(swap => (swap.flags & 1) === 0).length;
       const rightCount = batch.swaps.length - leftCount;
       const leftRatios =
         batch.payments.length > 0 ? leftFillRatios : leftFillRatios.slice(leftSwapIndex, leftSwapIndex + leftCount);

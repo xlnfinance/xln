@@ -25,7 +25,7 @@ contract LifecycleTest is XlnFixture {
   }
 
   function _disputeHashOf(bytes32 a, bytes32 b) internal view returns (bytes32 h) {
-    (, h, , , , , , , , , , , , , ) = dep._accounts(XlnHanko.accountKey(a, b));
+    (, , , , , h, , , , , , , , , ) = dep._accounts(XlnHanko.accountKey(a, b));
   }
 
   function _proofBody(bytes32 seed, uint256 tokenId, int256 offdelta)
@@ -632,7 +632,7 @@ contract LifecycleTest is XlnFixture {
     (uint256 nonce, bytes32 hash) = _startExactWideDispute(proof);
     _assertWideAccount(4, type(uint256).max, 3, type(uint256).max - 3);
     uint256 left = _leftActor();
-    (, , uint256 timeout, , , , , , , , , , , , ) = dep._accounts(XlnHanko.accountKey(entity[0], entity[1]));
+    (, uint256 timeout, , , , , , , , , , , , , ) = dep._accounts(XlnHanko.accountKey(entity[0], entity[1]));
     vm.warp(timeout + 1);
     Batch memory finalization = _timeoutFinalize(1 - left, nonce, hash, proof.watchSeed, 0, true);
     finalization.disputeFinalizations[0].finalProofbody = proof;
@@ -843,5 +843,27 @@ contract LifecycleTest is XlnFixture {
     (bytes32 left,) = entity[0] < entity[1] ? (entity[0], entity[1]) : (entity[1], entity[0]);
     _assertDebt(left, 500);
     assertEq(dep.activeDebts(left), 1, "active debt count wrong");
+  }
+
+  /// @notice R2C is blocked while a dispute is active so collateral cannot land
+  ///         in a token omitted from the frozen ProofBody and become stranded.
+  function test_r2cBlockedDuringActiveDispute() public {
+    dep.mintToReserve(entity[0], T, 2_000);
+    _startDispute(0, 1, int256(0));
+
+    Batch memory r2c = XlnHanko.emptyBatch();
+    r2c.reserveToCollateral = new ReserveToCollateral[](1);
+    EntityAmount[] memory pairs = new EntityAmount[](1);
+    pairs[0] = EntityAmount({entity: entity[1], amount: 500});
+    r2c.reserveToCollateral[0] = ReserveToCollateral({
+      tokenId: T,
+      receivingEntity: entity[0],
+      pairs: pairs
+    });
+    bytes memory encoded = abi.encode(r2c);
+    uint256 bn = dep.entityNonces(entity[0]) + 1;
+    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, bn);
+    vm.expectRevert(IDepositoryDelegateErrorAbi.E6.selector);
+    dep.processBatch(encoded, _hanko(0, bh), bn);
   }
 }

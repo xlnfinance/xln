@@ -27,7 +27,7 @@ export const HASHABLE_RUNTIME_PAYMENT_FIELDS = [
 ] as const satisfies readonly (keyof RuntimePayment)[];
 
 export const HASHABLE_RUNTIME_SWAP_FIELDS = [
-  'ownerIsLeft',
+  'flags',
   'addDeltaIndex',
   'addAmount',
   'subDeltaIndex',

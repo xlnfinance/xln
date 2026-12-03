@@ -68,7 +68,7 @@ contract DebtChunkingTest is XlnFixture {
       starterCounterProofCommitment: bytes32(0)
     });
     assertTrue(_submit(0, start), "dispute start failed");
-    (, , uint256 disputeTimeout, , , , , , , , , , , , ) =
+    (, uint256 disputeTimeout, , , , , , , , , , , , , ) =
       dep._accounts(XlnHanko.accountKey(entity[0], entity[1]));
     // disputeTimeout is absolute unix end; warp past it (seconds clock).
     vm.warp(disputeTimeout + 1);

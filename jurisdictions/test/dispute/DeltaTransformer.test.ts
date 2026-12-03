@@ -266,7 +266,7 @@ describe("DeltaTransformer", function () {
       payment: [],
       swap: [
         {
-          ownerIsLeft: true,
+          flags: 1,
           addDeltaIndex: 0,
           addAmount: 1_000,
           subDeltaIndex: 1,
@@ -284,6 +284,31 @@ describe("DeltaTransformer", function () {
     expect(result[1]).to.equal(999);
   });
 
+  it("enforces Fill-or-Kill swaps strictly (partial fillRatio becomes 0, only 65535 fills)", async function () {
+    const { transformer } = await loadFixture(deployFixture);
+    const encodedBatch = await transformer.encodeBatch({
+      payment: [],
+      swap: [
+        {
+          flags: 3, // ownerIsLeft | fok
+          addDeltaIndex: 0,
+          addAmount: 1_000,
+          subDeltaIndex: 1,
+          subAmount: 2_000,
+        },
+      ],
+      loans: [],
+      pull: [],
+    });
+    const partial = await applyCanonical(transformer, [0, 0], encodedBatch, "0x", encodeTransformerArguments([32767]));
+    expect(partial[0]).to.equal(0);
+    expect(partial[1]).to.equal(0);
+
+    const full = await applyCanonical(transformer, [0, 0], encodedBatch, "0x", encodeTransformerArguments([65535]));
+    expect(full[0]).to.equal(-1_000);
+    expect(full[1]).to.equal(2_000);
+  });
+
   it("treats malformed adversarial argument blobs as empty evidence", async function () {
     const { transformer } = await loadFixture(deployFixture);
 
@@ -291,7 +316,7 @@ describe("DeltaTransformer", function () {
       payment: [],
       swap: [
         {
-          ownerIsLeft: true,
+          flags: 1,
           addDeltaIndex: 0,
           addAmount: 1_000,
           subDeltaIndex: 1,
@@ -340,7 +365,7 @@ describe("DeltaTransformer", function () {
       payment: [],
       swap: [
         {
-          ownerIsLeft: true,
+          flags: 1,
           addDeltaIndex: 1,
           addAmount: 1,
           subDeltaIndex: 0,
@@ -665,28 +690,28 @@ describe("DeltaTransformer", function () {
       payment: [],
       swap: [
         {
-          ownerIsLeft: true,
+          flags: 1,
           addDeltaIndex: 0,
           addAmount: 1000,
           subDeltaIndex: 1,
           subAmount: 2000,
         },
         {
-          ownerIsLeft: true,
+          flags: 1,
           addDeltaIndex: 0,
           addAmount: 2000,
           subDeltaIndex: 1,
           subAmount: 5000,
         },
         {
-          ownerIsLeft: false,
+          flags: 0,
           addDeltaIndex: 1,
           addAmount: 3000,
           subDeltaIndex: 0,
           subAmount: 7000,
         },
         {
-          ownerIsLeft: false,
+          flags: 0,
           addDeltaIndex: 1,
           addAmount: 4000,
           subDeltaIndex: 0,
@@ -709,11 +734,12 @@ describe("DeltaTransformer", function () {
     let leftIndex = 0;
     let rightIndex = 0;
     for (const swap of batch.swap) {
-      const fillRatio = swap.ownerIsLeft ? rightFillRatios[rightIndex++] : leftFillRatios[leftIndex++];
+      const ownerIsLeft = (swap.flags & 1) !== 0;
+      const fillRatio = ownerIsLeft ? rightFillRatios[rightIndex++] : leftFillRatios[leftIndex++];
       const ratio = BigInt(fillRatio);
       const addAmount = (BigInt(swap.addAmount) * ratio) / MAX_FILL_RATIO;
       const subAmount = (BigInt(swap.subAmount) * ratio) / MAX_FILL_RATIO;
-      const change = deriveSwapOffdeltaChanges(swap.ownerIsLeft, addAmount, subAmount);
+      const change = deriveSwapOffdeltaChanges(ownerIsLeft, addAmount, subAmount);
       if (swap.addDeltaIndex === 0) expected0 += change.give;
       if (swap.addDeltaIndex === 1) expected1 += change.give;
       if (swap.subDeltaIndex === 0) expected0 += change.want;
@@ -942,7 +968,7 @@ describe("DeltaTransformer", function () {
     // maker's secured token-1 collateral transfers to taker and token-2 shortfall becomes FIFO debt.
     const batch = await transformer.encodeBatch({
       payment: [],
-      swap: [{ ownerIsLeft: true, addDeltaIndex: 0, addAmount: giveAmount, subDeltaIndex: 1, subAmount: wantAmount }],
+      swap: [{ flags: 1, addDeltaIndex: 0, addAmount: giveAmount, subDeltaIndex: 1, subAmount: wantAmount }],
       pull: [],
       loans: [],
     });
@@ -1091,7 +1117,7 @@ describe("DeltaTransformer", function () {
         hash: payHash,
       }],
       swap: [{
-        ownerIsLeft: true,
+        flags: 1,
         addDeltaIndex: 0,
         addAmount: swapGive,
         subDeltaIndex: 1,

@@ -2086,7 +2086,7 @@ describe('Depository', () => {
       payment: [],
       swap: [
         {
-          ownerIsLeft: false,
+          flags: 0,
           addDeltaIndex: 0,
           addAmount: 100n,
           subDeltaIndex: 1,
@@ -2609,7 +2609,7 @@ describe('Depository', () => {
     const tokenB = await registerFixedSupplyErc20(depository, 10_000n);
     const encodedBatch = await deltaTransformer.encodeBatch({ payment: [], loans: [], pull: [], swap:
       Array.from({ length: 1_000 }, () => ({
-        ownerIsLeft: false, addDeltaIndex: 0, addAmount: 1n, subDeltaIndex: 1, subAmount: 1n,
+        flags: 0, addDeltaIndex: 0, addAmount: 1n, subDeltaIndex: 1, subAmount: 1n,
       })),
     });
     const dispute = await buildTimedOutTransformerFinalization(depository, [tokenA, tokenB], [-100n, -100n], [{
@@ -2738,7 +2738,7 @@ describe('Depository', () => {
     const encodedBatch = await transformer.encodeBatch({
       payment: [],
       swap: Array.from({ length: 1_000 }, () => ({
-        ownerIsLeft: true,
+        flags: 1,
         addDeltaIndex: 0,
         addAmount: 1n,
         subDeltaIndex: 1,

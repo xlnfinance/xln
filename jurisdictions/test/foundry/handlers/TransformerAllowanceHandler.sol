@@ -161,7 +161,7 @@ contract TransformerAllowanceHandler is CommonBase, StdCheats, StdUtils {
   }
 
   function _disputeHash(bytes32 e1, bytes32 e2) internal view returns (bytes32 h) {
-    (, h, , , , , , , , , , , , , ) = dep._accounts(XlnHanko.accountKey(e1, e2));
+    (, , , , , h, , , , , , , , , ) = dep._accounts(XlnHanko.accountKey(e1, e2));
   }
 
   function _proofBody(DisputeGhost memory g) internal view returns (ProofBody memory pb) {

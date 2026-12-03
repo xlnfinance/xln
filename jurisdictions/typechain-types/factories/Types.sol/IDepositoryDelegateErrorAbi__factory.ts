@@ -21,6 +21,11 @@ const _abi = [
   },
   {
     inputs: [],
+    name: "E8",
+    type: "error",
+  },
+  {
+    inputs: [],
     name: "E9",
     type: "error",
   },

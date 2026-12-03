@@ -839,9 +839,9 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     await minePastTimeout(dispute.depository, dispute.acctKey);
     await expect(finalizeDispute(dispute, dispute.right))
       .to.be.revertedWithCustomError(dispute.depository, 'E2');
-    // Registration already authenticated the selected branch. If the
-    // non-starter disappears, the starter must still be able to execute that
-    // exact stored identity at T without possessing another inner signature.
+    // Registration already authenticated the selected branch. Right at T the
+    // non-starter keeps an exclusive grace window to submit live otherArguments;
+    // the starter cannot race at T, but can finalize once that grace window ends.
     const starterSelectedFinalization = {
       ...counterFinalization,
       counterentity: dispute.left.entityId,
@@ -854,6 +854,16 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
       dispute.right.privateKey,
       retryBatch,
     );
+    await expect(
+      dispute.depository.connect(dispute.right.signer).processBatch(
+        starterRetrySigned.encodedBatch,
+        starterRetrySigned.hankoData,
+        starterRetrySigned.nonce,
+      ),
+    ).to.be.revertedWithCustomError(dispute.depository, 'E2');
+
+    const accountAfterT = await dispute.depository._accounts(dispute.acctKey);
+    await time.increaseTo(accountAfterT.disputeTimeout + accountAfterT.leftResponseSeconds + 1n);
     await dispute.depository.connect(dispute.right.signer).processBatch(
       starterRetrySigned.encodedBatch,
       starterRetrySigned.hankoData,

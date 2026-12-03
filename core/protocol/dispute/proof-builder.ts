@@ -126,7 +126,7 @@ function buildTransformerAllowances(batch: RuntimeBatch): RuntimeAllowance[] {
     addDeltaAllowance(allowances, payment.deltaIndex, payment.amount);
   }
   for (const swap of batch.swaps) {
-    const change = deriveSwapOffdeltaChanges(swap.ownerIsLeft, swap.addAmount, swap.subAmount);
+    const change = deriveSwapOffdeltaChanges((swap.flags & 1) !== 0, swap.addAmount, swap.subAmount);
     addDeltaAllowance(allowances, swap.addDeltaIndex, change.give);
     addDeltaAllowance(allowances, swap.subDeltaIndex, change.want);
   }
@@ -199,7 +199,7 @@ const buildProofSwaps = (account: Pick<AccountReplica, 'state'>, deltaIndex: Rea
     if (offer.crossJurisdiction) return [];
     return [
       {
-        ownerIsLeft: offer.makerIsLeft,
+        flags: (offer.makerIsLeft ? 1 : 0) | (offer.timeInForce === 2 ? 2 : 0),
         addDeltaIndex: requireProofDeltaIndex(
           deltaIndex,
           offer.giveTokenId,
@@ -346,11 +346,11 @@ const chunkProofSwaps = (items: RuntimeSwap[]): RuntimeBatch[] =>
     MAX_ITEMS_PER_BATCH_ATOM.swap,
     swaps => ({ payments: [], swaps, pulls: [], loans: [] }),
     (bounds, s) => {
-      const c = deriveSwapOffdeltaChanges(s.ownerIsLeft, s.addAmount, s.subAmount);
+      const c = deriveSwapOffdeltaChanges((s.flags & 1) !== 0, s.addAmount, s.subAmount);
       return allowanceFits(bounds, s.addDeltaIndex, c.give) && allowanceFits(bounds, s.subDeltaIndex, c.want);
     },
     (bounds, s) => {
-      const c = deriveSwapOffdeltaChanges(s.ownerIsLeft, s.addAmount, s.subAmount);
+      const c = deriveSwapOffdeltaChanges((s.flags & 1) !== 0, s.addAmount, s.subAmount);
       addDeltaAllowance(bounds, s.addDeltaIndex, c.give);
       addDeltaAllowance(bounds, s.subDeltaIndex, c.want);
     },
@@ -604,7 +604,7 @@ function runtimeToBatchStruct(batch: RuntimeBatch): DeltaTransformer.BatchStruct
       hash: p.hash,
     })),
     swap: batch.swaps.map(s => ({
-      ownerIsLeft: s.ownerIsLeft,
+      flags: s.flags,
       addDeltaIndex: BigInt(s.addDeltaIndex),
       addAmount: s.addAmount,
       subDeltaIndex: BigInt(s.subDeltaIndex),
