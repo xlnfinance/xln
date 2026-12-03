@@ -556,14 +556,16 @@ describe('Depository', () => {
     ).to.be.revertedWithCustomError(depository, 'E11');
     expect(await depository.getTokensLength()).to.equal(registryLengthBefore);
   });
-  it('accepts ERC1155 custody without allocating an unregistered token ID', async function () {
+  it('rejects unsolicited raw ERC1155 custody transfers outside processBatch', async function () {
     const { depository, erc1155 } = await loadFixture(deployFixture);
     const registryLengthBefore = await depository.getTokensLength();
     await erc1155.setApprovalForAll(await depository.getAddress(), true);
-    await expect(erc1155.safeTransferFrom(user0.address, await depository.getAddress(), 0, 1, '0x')).to.not.revert(ethers);
+    await expect(
+      erc1155.safeTransferFrom(user0.address, await depository.getAddress(), 0, 1, '0x'),
+    ).to.be.revertedWithCustomError(depository, 'E11');
     expect(await depository.getTokensLength()).to.equal(registryLengthBefore);
-    expect(await erc1155.balanceOf(await depository.getAddress(), 0)).to.equal(1n);
-    expect(await erc1155.balanceOf(user0.address, 0)).to.equal(99n);
+    expect(await erc1155.balanceOf(await depository.getAddress(), 0)).to.equal(0n);
+    expect(await erc1155.balanceOf(user0.address, 0)).to.equal(100n);
   });
   it('processBatch deposits and withdraws external ERC20 reserves through the production path', async function () {
     const { depository, erc20 } = await loadFixture(deployFixture);
@@ -1243,7 +1245,7 @@ describe('Depository', () => {
     const unsigned = await signDepositoryBatch(depository, left.entityId, left.privateKey, unsignedBatch);
     await expect(
       depository.connect(left.signer).processBatch(unsigned.encodedBatch, unsigned.hankoData, unsigned.nonce),
-    ).to.be.revertedWith('Signature required for settlement');
+    ).to.be.revertedWithCustomError(depository, 'E4');
     expect((await depository._accounts(acctKey)).nonce).to.equal(0n);
     expect(await depository.entityNonces(left.entityId)).to.equal(0n);
     const settlementHash = await cooperativeUpdateHash(depository, acctKey, settlementNonce, []);

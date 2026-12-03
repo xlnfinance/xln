@@ -17,6 +17,7 @@ import {
   converge,
   findReplica,
   processWithOffline,
+  readScenarioJurisdictionUnix,
   syncChain,
 } from '../harness/helpers';
 import { executeCompanyAction } from './governance';
@@ -119,6 +120,12 @@ export const proposeInvestorBoard = async (
     const commitReceipt = await commit.wait();
     if (commitReceipt?.status !== 1) throw new Error(`COMPANY_BOARD_COMMIT_FAILED:${boardHash}`);
   }
+  // CONTROL governance reads historical T-1 checkpoints (block.timestamp - 1)
+  // to block same-second flash-loan takeovers; step the chain clock past the
+  // settlement block timestamp so eth_call and execution both see settled shares.
+  const settledUnix = await readScenarioJurisdictionUnix(actors.jadapter);
+  await advanceScenarioPastDisputeTimeout(env, actors.jadapter, settledUnix + 2);
+  await syncChain(env, 12);
   const actionNonce = await actors.jadapter.entityProvider.controlActionNonces(actors.boardCompany.id) + 1n;
   await executeCompanyAction(env, actors.investor, [{
     type: 'entityProviderProposeControlBoard',
