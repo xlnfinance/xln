@@ -115,16 +115,22 @@ contract DeltaTransformer {
     return abi.encode(b);
   }
 
-  /// @notice Return whether this exact signed canonical batch needs the
-  /// bilateral reveal window.
-  /// @dev Only Pull reads evidence that may arrive after disputeStart. Payment
-  /// secrets and swap arguments are already supplied by the finalizer, so
-  /// delaying a pull-free counter-proof adds no safety and only harms liveness.
+  /// @notice Return the maximum Pull reveal deadline in this batch, or 0 if no Pulls exist.
+  /// @dev Only Pull reads evidence that may arrive after disputeStart. Returning
+  /// the maximum deadline (clamped >= 1 when any Pull exists) lets Account enforce
+  /// both the pull-free fast path (`== 0`) and the post-Pull non-starter grace
+  /// window (`max(T, D + 1) + nonStarterGrace`) in one single STATICCALL.
   /// Decoding is deliberately strict: malformed signed executable state must
   /// fail the dispute, never be reclassified as pull-free.
-  function containsPull(bytes calldata encodedBatch) external pure returns (bool) {
+  function maxPullDeadline(bytes calldata encodedBatch) external pure returns (uint256 maxDeadline) {
     Batch memory decodedBatch = abi.decode(encodedBatch, (Batch));
-    return decodedBatch.pull.length != 0;
+    if (decodedBatch.pull.length == 0) return 0;
+    maxDeadline = 1;
+    for (uint256 i = 0; i < decodedBatch.pull.length; i++) {
+      if (decodedBatch.pull[i].deadline > maxDeadline) {
+        maxDeadline = decodedBatch.pull[i].deadline;
+      }
+    }
   }
 
   /// @notice Strict decoder used through a gas-capped STATICCALL by Account.

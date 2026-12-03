@@ -60,6 +60,9 @@ interface IDepositoryDelegateErrorAbi {
 struct AccountInfo {
   // Slot 0 (256 bits exact): packed so processR2C checks active dispute and
   // reads nonce in one single SLOAD, and dispute start/close touch one slot.
+  // Invariant: every write to `nonce` is gated by `_requireLiveAccountNonce`
+  // or clamped to `JS_SAFE_NONCE_MAX`, so stored `nonce <= JS_SAFE_NONCE_MAX`
+  // always holds without redundant per-call re-checks.
   uint64 nonce;                  // Unified monotonic nonce (<= JS_SAFE_NONCE_MAX < 2^53)
   uint64 disputeTimeout;         // Absolute unix end of dispute period T (seconds)
   uint64 disputeStartTimestamp;  // Unix start of this exact dispute (seconds)

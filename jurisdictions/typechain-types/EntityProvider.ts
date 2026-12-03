@@ -42,9 +42,7 @@ export interface EntityProviderInterface extends Interface {
       | "BOARD_PROPOSAL_CANCEL_DOMAIN"
       | "BOARD_PROPOSAL_DOMAIN"
       | "CONTROL_RELEASE_SHARES_DOMAIN"
-      | "CONTROL_SHARE_RELEASE_DIRECT_TAG"
       | "DEFAULT_FOUNDATION_DELAY"
-      | "DIVIDEND_SHARE_RELEASE_DIRECT_TAG"
       | "EXTEND_FOUNDATION_DELAY_DOMAIN"
       | "FOUNDATION_ACTION_DOMAIN"
       | "FOUNDATION_ADD_SHARE_DEPOSITORY"
@@ -155,15 +153,7 @@ export interface EntityProviderInterface extends Interface {
     values?: undefined
   ): string;
   encodeFunctionData(
-    functionFragment: "CONTROL_SHARE_RELEASE_DIRECT_TAG",
-    values?: undefined
-  ): string;
-  encodeFunctionData(
     functionFragment: "DEFAULT_FOUNDATION_DELAY",
-    values?: undefined
-  ): string;
-  encodeFunctionData(
-    functionFragment: "DIVIDEND_SHARE_RELEASE_DIRECT_TAG",
     values?: undefined
   ): string;
   encodeFunctionData(
@@ -500,15 +490,7 @@ export interface EntityProviderInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
-    functionFragment: "CONTROL_SHARE_RELEASE_DIRECT_TAG",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
     functionFragment: "DEFAULT_FOUNDATION_DELAY",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "DIVIDEND_SHARE_RELEASE_DIRECT_TAG",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -1300,11 +1282,7 @@ export interface EntityProvider extends BaseContract {
 
   CONTROL_RELEASE_SHARES_DOMAIN: TypedContractMethod<[], [string], "view">;
 
-  CONTROL_SHARE_RELEASE_DIRECT_TAG: TypedContractMethod<[], [string], "view">;
-
   DEFAULT_FOUNDATION_DELAY: TypedContractMethod<[], [bigint], "view">;
-
-  DIVIDEND_SHARE_RELEASE_DIRECT_TAG: TypedContractMethod<[], [string], "view">;
 
   EXTEND_FOUNDATION_DELAY_DOMAIN: TypedContractMethod<[], [string], "view">;
 
@@ -1809,14 +1787,8 @@ export interface EntityProvider extends BaseContract {
     nameOrSignature: "CONTROL_RELEASE_SHARES_DOMAIN"
   ): TypedContractMethod<[], [string], "view">;
   getFunction(
-    nameOrSignature: "CONTROL_SHARE_RELEASE_DIRECT_TAG"
-  ): TypedContractMethod<[], [string], "view">;
-  getFunction(
     nameOrSignature: "DEFAULT_FOUNDATION_DELAY"
   ): TypedContractMethod<[], [bigint], "view">;
-  getFunction(
-    nameOrSignature: "DIVIDEND_SHARE_RELEASE_DIRECT_TAG"
-  ): TypedContractMethod<[], [string], "view">;
   getFunction(
     nameOrSignature: "EXTEND_FOUNDATION_DELAY_DOMAIN"
   ): TypedContractMethod<[], [string], "view">;

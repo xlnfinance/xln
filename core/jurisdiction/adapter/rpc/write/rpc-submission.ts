@@ -107,9 +107,12 @@ export const classifyFinalizationChainTimeGate = (
   // A competing finalizer may already have consumed the dispute. Let the
   // existing exact receipt/evidence reconciliation classify that E5 race.
   if (account.disputeHash.toLowerCase() === ethers.ZeroHash) return null;
+  // `notBefore` is the earliest executable second: T for timeout-only proofs,
+  // max(T, pullDeadline + 1) when Pulls are present, plus nonStarterGrace when
+  // the starter closes a registered counter-proof. It must never precede T.
   const mismatch =
     account.nonce !== BigInt(finalization.initialNonce)
-    || account.disputeTimeout !== BigInt(notBefore)
+    || BigInt(notBefore) < account.disputeTimeout
     || account.disputeInitialProofbodyHash.toLowerCase()
       !== finalization.initialProofbodyHash.toLowerCase()
     || account.disputeStartedByLeft !== finalization.startedByLeft;

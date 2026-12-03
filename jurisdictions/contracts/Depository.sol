@@ -1044,16 +1044,13 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     }
   }
 
-  bytes32 private constant CONTROL_SHARE_RELEASE_DIRECT_TAG = keccak256("CONTROL_SHARE_RELEASE_DIRECT");
-  bytes32 private constant DIVIDEND_SHARE_RELEASE_DIRECT_TAG = keccak256("DIVIDEND_SHARE_RELEASE_DIRECT");
-
   /// @dev Single ERC1155 custody is required for registered external assets.
   ///      Batch receipt stays unsupported so one callback can never imply that an
   ///      arbitrary token set was registered or credited.
   ///      SECURITY INVARIANT (MED-1 zero-stranding): empty `data` is ONLY valid
   ///      during Depository's own `NftCustody.depositToken` (`_status == _ENTERED`).
-  ///      Direct unsolicited `safeTransferFrom(..., "")` reverts loudly so tokens
-  ///      cannot be stranded permanently outside reserve accounting.
+  ///      Non-empty `data` is exclusively EntityProvider's 32-byte `abi.encode(creditEntity)`
+  ///      for treasury share releases; direct unsolicited transfers revert loudly.
   function onERC1155Received(address, address from, uint256 id, uint256 amount, bytes calldata data)
     external returns (bytes4)
   {
@@ -1067,17 +1064,8 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     if (msg.sender != entityProvider || from != entityTreasury(entityNumber)) revert E11();
     uint256 tokenId = tokenToId[_packTokenReference(TypeERC1155, entityProvider, id)];
     if (tokenId == 0) revert E11();
-    bytes32 creditEntity = bytes32(entityNumber);
-    if (data.length >= 64) {
-      bytes32 tag;
-      assembly ("memory-safe") {
-        tag := calldataload(data.offset)
-      }
-      if (tag == CONTROL_SHARE_RELEASE_DIRECT_TAG || tag == DIVIDEND_SHARE_RELEASE_DIRECT_TAG) {
-        (, creditEntity, ) = abi.decode(data, (bytes32, bytes32, string));
-        if (creditEntity == bytes32(0)) revert E7();
-      }
-    }
+    bytes32 creditEntity = abi.decode(data, (bytes32));
+    if (creditEntity == bytes32(0)) revert E7();
     _increaseReserve(creditEntity, tokenId, amount);
     return 0xf23a6e61;
   }

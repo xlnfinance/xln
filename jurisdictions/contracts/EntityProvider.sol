@@ -129,8 +129,6 @@ contract EntityProvider is ERC1155 {
   bytes32 public constant FOUNDATION_ACTION_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_FOUNDATION_ACTION_V1");
   bytes32 public constant EXTEND_FOUNDATION_DELAY_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_EXTEND_FOUNDATION_DELAY_V1");
   bytes32 public constant CONTROL_RELEASE_SHARES_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_CONTROL_RELEASE_SHARES_V1");
-  bytes32 public constant CONTROL_SHARE_RELEASE_DIRECT_TAG = keccak256("CONTROL_SHARE_RELEASE_DIRECT");
-  bytes32 public constant DIVIDEND_SHARE_RELEASE_DIRECT_TAG = keccak256("DIVIDEND_SHARE_RELEASE_DIRECT");
   bytes32 public constant FOUNDATION_REGISTER_ENTITY = keccak256("REGISTER_ENTITY");
   bytes32 public constant FOUNDATION_REGISTER_TOKEN = keccak256("REGISTER_EXTERNAL_TOKEN");
   bytes32 public constant FOUNDATION_ADD_SHARE_DEPOSITORY = keccak256("ADD_SHARE_DEPOSITORY");
@@ -283,10 +281,6 @@ contract EntityProvider is ERC1155 {
     _isApprovedDepository[depository] = true;
     _shareDepositories.push(depository);
     emit ShareDepositoryBound(depository);
-  }
-
-  function _isShareDepository(address depository) private view returns (bool) {
-    return _isApprovedDepository[depository];
   }
 
   /// @notice Primary (first-bound) share Depository; zero before binding.
@@ -516,7 +510,7 @@ contract EntityProvider is ERC1155 {
   }
 
   function syncControlReserveToken(bytes32 entityId, address depository) external returns (uint256 internalTokenId) {
-    if (depository == address(0) || !_isShareDepository(depository)) revert ShareDepositoryRequired();
+    if (depository == address(0) || !_isApprovedDepository[depository]) revert ShareDepositoryRequired();
     uint256 entityNumber = uint256(entityId);
     if (entityNumber == 0 || entityNumber >= nextNumber || entities[entityId].currentBoardHash == bytes32(0)) {
       revert EntityDoesNotExist();
@@ -1334,21 +1328,18 @@ contract EntityProvider is ERC1155 {
   ) private {
     address entityAddress = entityTreasury(entityNumber);
     (uint256 controlTokenId, uint256 dividendTokenId) = getTokenIds(entityNumber);
+    // Pass only the 32-byte credited entity in ERC1155 callback data; `purpose`
+    // is emitted below in ControlSharesReleased and never read by Depository.
+    bytes memory cbData = abi.encode(directCredit ? beneficiaryEntity : entityId);
     if (controlAmount > 0) {
       require(balanceOf(entityAddress, controlTokenId) >= controlAmount, "Insufficient control tokens");
       controlReserveTokenIds[entityId][recipient] = IEntityShareDepository(recipient)
         .registerExternalToken(2, address(this), controlTokenId);
-      bytes memory cbData = directCredit
-        ? abi.encode(CONTROL_SHARE_RELEASE_DIRECT_TAG, beneficiaryEntity, purpose)
-        : abi.encode("CONTROL_SHARE_RELEASE", purpose);
       _safeTransferFrom(entityAddress, recipient, controlTokenId, controlAmount, cbData);
     }
     if (dividendAmount > 0) {
       require(balanceOf(entityAddress, dividendTokenId) >= dividendAmount, "Insufficient dividend tokens");
       IEntityShareDepository(recipient).registerExternalToken(2, address(this), dividendTokenId);
-      bytes memory cbData = directCredit
-        ? abi.encode(DIVIDEND_SHARE_RELEASE_DIRECT_TAG, beneficiaryEntity, purpose)
-        : abi.encode("DIVIDEND_SHARE_RELEASE", purpose);
       _safeTransferFrom(entityAddress, recipient, dividendTokenId, dividendAmount, cbData);
     }
     emit ControlSharesReleased(entityId, recipient, controlAmount, dividendAmount, purpose);
@@ -1375,7 +1366,7 @@ contract EntityProvider is ERC1155 {
     string calldata purpose,
     bytes calldata hankoData
   ) external {
-    if (recipient == address(0) || !_isShareDepository(recipient)) revert ShareDepositoryRequired();
+    if (recipient == address(0) || !_isApprovedDepository[recipient]) revert ShareDepositoryRequired();
     require(controlAmount > 0 || dividendAmount > 0, "Must release some tokens");
     
     bytes32 entityId = bytes32(entityNumber);
@@ -1428,7 +1419,7 @@ contract EntityProvider is ERC1155 {
     string calldata purpose,
     bytes[] calldata controlHankos
   ) external {
-    if (recipient == address(0) || !_isShareDepository(recipient)) revert ShareDepositoryRequired();
+    if (recipient == address(0) || !_isApprovedDepository[recipient]) revert ShareDepositoryRequired();
     require(controlAmount > 0 || dividendAmount > 0, "Must release some tokens");
     bytes32 entityId = bytes32(entityNumber);
     if (entities[entityId].currentBoardHash == bytes32(0)) revert EntityDoesNotExist();

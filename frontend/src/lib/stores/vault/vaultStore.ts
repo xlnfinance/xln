@@ -449,17 +449,18 @@ export async function tryRestoreRuntimeEnvFromTower(
 
   const best = discovery.candidates[0]!;
   if (discovery.candidates.length > 1) {
-    const conflictingSameHeight = discovery.candidates.some(
+    // Fail closed on same-height conflicting checkpoints instead of silently
+    // choosing one branch and overwriting local WAL (matches bundle/restore.ts).
+    const conflictingSameHeight = discovery.candidates.find(
       candidate =>
         candidate !== best &&
         candidate.runtimeHeight === best.runtimeHeight &&
         candidate.checkpointHash !== best.checkpointHash,
     );
     if (conflictingSameHeight) {
-      errorLog.log(
-        `Tower restore conflict detected for ${runtimeId.slice(0, 12)}; choosing highest valid bundle from ${best.sourceLabel}`,
-        'Runtime Recovery',
-        { runtimeId, sourceLabel: best.sourceLabel, candidateCount: discovery.candidates.length },
+      throw new Error(
+        `RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT:height=${best.runtimeHeight}:` +
+          `first=${best.checkpointHash}:second=${conflictingSameHeight.checkpointHash}`,
       );
     }
   }

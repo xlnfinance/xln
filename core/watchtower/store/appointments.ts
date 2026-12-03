@@ -283,7 +283,9 @@ export const getLatest = async (
     .map(snapshot => {
       const tail = journalTails.find(
         entry =>
-          entry.bundle.baseRuntimeHeight === snapshot.bundle.height && entry.bundle.height >= snapshot.bundle.height,
+          entry.slot === snapshot.slot &&
+          entry.bundle.baseRuntimeHeight === snapshot.bundle.height &&
+          entry.bundle.height >= snapshot.bundle.height,
       );
       return { snapshot, tail, height: tail?.bundle.height ?? snapshot.bundle.height };
     })
@@ -309,7 +311,8 @@ export const getLatest = async (
         receipt.slot === best.snapshot.slot &&
         receipt.bundleHash === best.snapshot.bundle.bundleHash,
     ) ??
-    existing.receipts[0]!;
+    existing.receipts.find(receipt => receipt.towerMode === 'blind_backup');
+  if (!matchingReceipt) return null;
   return {
     receipt: matchingReceipt,
     bundle: bundles[bundles.length - 1]!,

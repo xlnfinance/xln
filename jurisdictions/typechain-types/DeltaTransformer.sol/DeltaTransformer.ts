@@ -180,10 +180,10 @@ export interface DeltaTransformerInterface extends Interface {
   getFunction(
     nameOrSignature:
       | "applyBatch"
-      | "containsPull"
       | "decodeArgumentsStrict"
       | "decodeTransformerArgumentListStrict"
       | "encodeBatch"
+      | "maxPullDeadline"
   ): FunctionFragment;
 
   encodeFunctionData(
@@ -205,10 +205,6 @@ export interface DeltaTransformerInterface extends Interface {
     ]
   ): string;
   encodeFunctionData(
-    functionFragment: "containsPull",
-    values: [BytesLike]
-  ): string;
-  encodeFunctionData(
     functionFragment: "decodeArgumentsStrict",
     values: [BytesLike]
   ): string;
@@ -220,12 +216,12 @@ export interface DeltaTransformerInterface extends Interface {
     functionFragment: "encodeBatch",
     values: [DeltaTransformer.BatchStruct]
   ): string;
+  encodeFunctionData(
+    functionFragment: "maxPullDeadline",
+    values: [BytesLike]
+  ): string;
 
   decodeFunctionResult(functionFragment: "applyBatch", data: BytesLike): Result;
-  decodeFunctionResult(
-    functionFragment: "containsPull",
-    data: BytesLike
-  ): Result;
   decodeFunctionResult(
     functionFragment: "decodeArgumentsStrict",
     data: BytesLike
@@ -236,6 +232,10 @@ export interface DeltaTransformerInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "encodeBatch",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "maxPullDeadline",
     data: BytesLike
   ): Result;
 }
@@ -303,12 +303,6 @@ export interface DeltaTransformer extends BaseContract {
     "view"
   >;
 
-  containsPull: TypedContractMethod<
-    [encodedBatch: BytesLike],
-    [boolean],
-    "view"
-  >;
-
   decodeArgumentsStrict: TypedContractMethod<
     [encoded: BytesLike],
     [DeltaTransformer.ArgumentsStructOutput],
@@ -324,6 +318,12 @@ export interface DeltaTransformer extends BaseContract {
   encodeBatch: TypedContractMethod<
     [b: DeltaTransformer.BatchStruct],
     [string],
+    "view"
+  >;
+
+  maxPullDeadline: TypedContractMethod<
+    [encodedBatch: BytesLike],
+    [bigint],
     "view"
   >;
 
@@ -353,9 +353,6 @@ export interface DeltaTransformer extends BaseContract {
     "view"
   >;
   getFunction(
-    nameOrSignature: "containsPull"
-  ): TypedContractMethod<[encodedBatch: BytesLike], [boolean], "view">;
-  getFunction(
     nameOrSignature: "decodeArgumentsStrict"
   ): TypedContractMethod<
     [encoded: BytesLike],
@@ -368,6 +365,9 @@ export interface DeltaTransformer extends BaseContract {
   getFunction(
     nameOrSignature: "encodeBatch"
   ): TypedContractMethod<[b: DeltaTransformer.BatchStruct], [string], "view">;
+  getFunction(
+    nameOrSignature: "maxPullDeadline"
+  ): TypedContractMethod<[encodedBatch: BytesLike], [bigint], "view">;
 
   filters: {};
 }

@@ -118,7 +118,7 @@ assertFunctionAllowlist(depository, depositoryPath, [
 
 assertFunctionAllowlist(deltaTransformer, deltaTransformerPath, [
   'applyBatch',
-  'containsPull',
+  'maxPullDeadline',
   'decodeArgumentsStrict',
   'decodeTransformerArgumentListStrict',
   'encodeBatch',

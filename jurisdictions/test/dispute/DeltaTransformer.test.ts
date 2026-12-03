@@ -154,7 +154,7 @@ function unwrapWrappedDisputeArguments(wrapped: string): string {
 
 function applyExpectedSwapBatch(
   initialDeltas: bigint[],
-  swaps: Array<{ ownerIsLeft: boolean; addDeltaIndex: number; addAmount: bigint; subDeltaIndex: number; subAmount: bigint }>,
+  swaps: Array<{ ownerIsLeft?: boolean; flags?: number; addDeltaIndex: number; addAmount: bigint; subDeltaIndex: number; subAmount: bigint }>,
   leftFillRatios: number[],
   rightFillRatios: number[],
 ): bigint[] {
@@ -162,10 +162,11 @@ function applyExpectedSwapBatch(
   let leftIndex = 0;
   let rightIndex = 0;
   for (const swap of swaps) {
-    const fillRatio = swap.ownerIsLeft ? rightFillRatios[rightIndex++] : leftFillRatios[leftIndex++];
+    const ownerIsLeft = swap.flags !== undefined ? (swap.flags & 1) !== 0 : Boolean(swap.ownerIsLeft);
+    const fillRatio = ownerIsLeft ? rightFillRatios[rightIndex++] : leftFillRatios[leftIndex++];
     const ratio = BigInt(fillRatio || 0);
     const change = deriveSwapOffdeltaChanges(
-      swap.ownerIsLeft,
+      ownerIsLeft,
       (swap.addAmount * ratio) / MAX_FILL_RATIO,
       (swap.subAmount * ratio) / MAX_FILL_RATIO,
     );

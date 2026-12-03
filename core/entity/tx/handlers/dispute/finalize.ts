@@ -90,7 +90,19 @@ const resolveFinalizeSubmitNotBefore = (
     requireAccountDeltaTransformerAddress(env.state, account.state),
   );
   const hasPulls = pullDeadline !== undefined;
-  const submitAt = hasPulls ? Math.max(timeoutSec, pullDeadline) + 1 : timeoutSec;
+  const callerIsLeft = account.state.leftEntity === state.entityId;
+  const callerIsStarter = callerIsLeft === activeDispute.startedByLeft;
+  const hasSelectedCounterProof = activeDispute.selectedCounterNonce !== undefined;
+  const baseSubmitAt = hasPulls ? Math.max(timeoutSec, pullDeadline + 1) : timeoutSec;
+  // Mirror Account.sol: after a counter-proof is registered, the non-starter
+  // owns an exclusive response window from max(T, pullDeadline + 1) to submit
+  // live otherArguments before the starter may finalize with empty peer args.
+  const nonStarterGrace = hasSelectedCounterProof && callerIsStarter
+    ? (activeDispute.startedByLeft
+        ? Number(selection.finalProofbody.rightResponseSeconds || 0)
+        : Number(selection.finalProofbody.leftResponseSeconds || 0))
+    : 0;
+  const submitAt = baseSubmitAt + nonStarterGrace;
   if (hasPulls && nowSec < submitAt) {
     if (state.crontabState) scheduleHook(state.crontabState, {
       id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
@@ -108,11 +120,17 @@ const resolveFinalizeSubmitNotBefore = (
     addMessage(state, '⏳ Pull counter-proof must be locked on-chain before finalization');
     return undefined;
   }
-  const callerIsLeft = account.state.leftEntity === state.entityId;
-  const callerIsStarter = callerIsLeft === activeDispute.startedByLeft;
-  const hasSelectedCounterProof = activeDispute.selectedCounterNonce !== undefined;
-  if (timeoutSec > 0 && nowSec >= timeoutSec) {
+  if (timeoutSec > 0 && nowSec >= submitAt) {
     return hasPulls || callerIsStarter || hasSelectedCounterProof ? toUnixS(submitAt) : null;
+  }
+  if (hasSelectedCounterProof && callerIsStarter && nowSec >= timeoutSec && nowSec < submitAt) {
+    if (state.crontabState) scheduleHook(state.crontabState, {
+      id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
+      triggerAt: unixSToUnixMs(toUnixS(submitAt)),
+      type: 'dispute_deadline', data: { accountId: counterpartyId },
+    });
+    addMessage(state, `⏳ Starter waits for non-starter counter-proof grace until ${submitAt}`);
+    return undefined;
   }
   // Once Solidity has selected a registered counter-proof, neither side may
   // execute it before T—even when its ProofBody has no Pulls. The immediate

@@ -1062,16 +1062,22 @@ const processLastResortAppointment = async (
     remedy.appointmentSequence,
     remedy.ownerAuthorizationHanko,
   ), 'WATCHTOWER_COUNTER_DISPUTE_SEND', context.txSendTimeoutMs);
+  const txHash = String(tx.hash || '');
+  // Persist the broadcast txHash BEFORE waiting for inclusion so a crash or
+  // RPC stall during wait() cannot trigger a duplicate paid submission on restart.
+  await appendAppointmentReceipt(context, appointment, createdAt, 'submitted', undefined, txHash, 0);
   const receipt = await waitForReceiptWithTimeout(tx, context.txWaitTimeoutMs);
-  await appendAppointmentReceipt(
-    context,
-    appointment,
-    createdAt,
-    'submitted',
-    undefined,
-    String(tx.hash || ''),
-    Number(receipt?.blockNumber || 0),
-  );
+  if (receipt?.blockNumber) {
+    await appendAppointmentReceipt(
+      context,
+      appointment,
+      createdAt,
+      'submitted',
+      undefined,
+      txHash,
+      Number(receipt.blockNumber),
+    );
+  }
   return 'submitted';
 };
 

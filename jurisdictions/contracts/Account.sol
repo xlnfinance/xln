@@ -96,10 +96,6 @@ library Account {
     if (nonce >= JS_SAFE_NONCE_MAX) revert E10();
   }
 
-  function _requireStoredAccountNonce(uint256 nonce) private pure {
-    if (nonce > JS_SAFE_NONCE_MAX) revert E10();
-  }
-
   function addDebt(
     mapping(bytes32 => mapping(uint256 => Debt[])) storage debts,
     mapping(bytes32 => mapping(uint256 => uint256)) storage debtIndex,
@@ -340,7 +336,7 @@ library Account {
     bytes4(keccak256("applyBatch((int256,uint256,uint256)[],uint256[],bytes,bytes,bytes,uint256,uint256,bytes32,bytes32,uint256,uint256,uint32,uint32)"));
   bytes4 private constant DECODE_TRANSFORMER_ARGUMENT_LIST_SELECTOR =
     bytes4(keccak256("decodeTransformerArgumentListStrict(bytes)"));
-  bytes4 private constant CONTAINS_PULL_SELECTOR = bytes4(keccak256("containsPull(bytes)"));
+  bytes4 private constant MAX_PULL_DEADLINE_SELECTOR = bytes4(keccak256("maxPullDeadline(bytes)"));
   // Keep room for strict return validation and cold full-width settlement rows.
   // A fixed 2M starved otherwise executable small proofs under a 5M transaction.
   uint256 private constant TRANSFORMER_POST_CALL_GAS_RESERVE = 100_000;
@@ -609,7 +605,6 @@ library Account {
     ) revert E10();
     bytes memory acct_key = _accountKey(entityId, params.counterentity);
     AccountInfo storage account = _accounts[acct_key];
-    _requireStoredAccountNonce(account.nonce);
     uint256 starterArgumentsTimestamp = block.timestamp;
     eventInitialNonce = params.initialNonce;
 
@@ -655,11 +650,16 @@ library Account {
       bytes32 expectedStarterArgumentsCommitment;
       bool hasSelectedCounterProof = account.disputeCounterNonce != 0;
       if (hasSelectedCounterProof) {
-        // A registered response wins state selection before T. At T the
-        // non-starter (or its watchtower) gets one exclusive response window
-        // to finalize with live otherArguments; only after that grace period
-        // may the starter finalize with empty otherArguments so funds never lock.
+        // A registered response wins state selection before T. Starting from the
+        // earliest executable second (max(T, maxPullDeadline + 1)), the non-starter
+        // (or its watchtower) gets one exclusive response window to finalize with
+        // live otherArguments; only after that grace period may the starter close
+        // with empty otherArguments so a long Pull deadline never eats the grace.
+        uint256 pullDeadline = _proofBodyMaxPullDeadline(params.finalProofbody, canonicalDeltaTransformer);
         uint256 minFinalizeTime = account.disputeTimeout;
+        if (pullDeadline > 0 && pullDeadline + 1 > minFinalizeTime) {
+          minFinalizeTime = pullDeadline + 1;
+        }
         if (!senderIsCounterparty) {
           minFinalizeTime += account.disputeStartedByLeft
             ? uint256(account.rightResponseSeconds)
@@ -713,7 +713,7 @@ library Account {
         // containing Pulls must have been locked by processCounterDisputes
         // before T; accepting it for the first time at T would recreate the
         // exact miner-ordering race this lock exists to remove.
-        if (_proofBodyContainsPull(params.finalProofbody, canonicalDeltaTransformer)) revert E2();
+        if (_proofBodyMaxPullDeadline(params.finalProofbody, canonicalDeltaTransformer) != 0) revert E2();
         expectedStarterArgumentsCommitment = _counterStarterArgumentsCommitment(
           account,
           params.finalNonce,
@@ -733,7 +733,7 @@ library Account {
           block.timestamp < account.disputeTimeout &&
           (
             !senderIsCounterparty ||
-            _proofBodyContainsPull(params.finalProofbody, canonicalDeltaTransformer)
+            _proofBodyMaxPullDeadline(params.finalProofbody, canonicalDeltaTransformer) != 0
           )
         ) revert E2();
         expectedStarterArgumentsCommitment = account.starterInitialArgumentsCommitment;
@@ -792,23 +792,23 @@ library Account {
   /// malformed canonical batch cannot masquerade as pull-free: the strict
   /// decoder failure is converted into the same fatal transformer error used
   /// during execution, leaving the active dispute untouched.
-  function _proofBodyContainsPull(ProofBody memory proofbody, address canonicalDeltaTransformer)
+  function _proofBodyMaxPullDeadline(ProofBody memory proofbody, address canonicalDeltaTransformer)
     private
     view
-    returns (bool)
+    returns (uint256 maxDeadline)
   {
     for (uint256 i = 0; i < proofbody.transformers.length; i++) {
       TransformerClause memory clause = proofbody.transformers[i];
       if (clause.transformerAddress != canonicalDeltaTransformer) continue;
       (bool ok, bytes memory result) = canonicalDeltaTransformer.staticcall(
-        abi.encodeWithSelector(CONTAINS_PULL_SELECTOR, clause.encodedBatch)
+        abi.encodeWithSelector(MAX_PULL_DEADLINE_SELECTOR, clause.encodedBatch)
       );
       if (!ok || result.length != 32) {
         revert IDepositoryDelegateErrorAbi.TransformerExecutionFailed();
       }
-      if (abi.decode(result, (bool))) return true;
+      uint256 clauseDeadline = abi.decode(result, (uint256));
+      if (clauseDeadline > maxDeadline) maxDeadline = clauseDeadline;
     }
-    return false;
   }
 
   /// @notice Execute one user-signed transformer clause.
@@ -1061,11 +1061,13 @@ library Account {
     return abi.decode(result, (bytes[]));
   }
 
-  /// Validate uniqueness/bounds and build a single uint256 bitmask (MAX_DISPUTE_PROOF_TOKENS = 128 < 256).
+  /// Validate uniqueness/bounds via one uint256 bitmask.
+  /// Invariant: `_validateProofBody` enforces `deltaCount <= MAX_DISPUTE_PROOF_TOKENS` (128 < 256),
+  /// so `1 << idx` never shifts out and the bitmask already enforces `allowances.length <= deltaCount`
+  /// by the pigeonhole principle without an extra length check.
   function _allowanceBitmask(Allowance[] memory allowances, uint256 deltaCount)
     private pure returns (bool valid, uint256 mask)
   {
-    if (allowances.length > deltaCount) return (false, 0);
     for (uint256 i = 0; i < allowances.length; i++) {
       uint256 idx = allowances[i].deltaIndex;
       if (idx >= deltaCount) return (false, 0);
@@ -1158,7 +1160,9 @@ library Account {
       // Packed with `nonce` in slot 0 so this guard adds zero extra SLOADs.
       uint256 nonce = info.nonce;
       if (info.disputeTimeout != 0) revert IDepositoryDelegateErrorAbi.E6();
-      if (nonce > JS_SAFE_NONCE_MAX) revert E10();
+      // Reject terminal nonce: no subsequent C2R, settlement, or dispute can
+      // advance past JS_SAFE_NONCE_MAX, so new collateral would have no exit.
+      if (nonce >= JS_SAFE_NONCE_MAX) revert E10();
       AccountCollateral storage col = _collaterals[acct_key][tokenId];
 
       _decreaseReserveCore(_reserves, entity, tokenId, amount, false);
@@ -1207,7 +1211,6 @@ library Account {
 
     if (_accounts[acct_key].disputeHash != bytes32(0)) revert IDepositoryDelegateErrorAbi.E6();
 
-    _requireStoredAccountNonce(_accounts[acct_key].nonce);
     _requireLiveAccountNonce(c2r.nonce);
     // NONCE CHECK: signedNonce > storedNonce (strictly greater)
     if (c2r.nonce <= _accounts[acct_key].nonce) revert E2();
@@ -1313,7 +1316,6 @@ library Account {
   ) external returns (bool) {
     bytes memory acctKey = _accountKey(entityId, params.counterentity);
     AccountInfo storage account = _accounts[acctKey];
-    _requireStoredAccountNonce(account.nonce);
     if (account.disputeHash == bytes32(0)) revert IDepositoryDelegateErrorAbi.E5();
     if (params.cooperative || params.sig.length == 0) revert E2();
     if (
@@ -1487,7 +1489,6 @@ library Account {
       }
     }
 
-    _requireStoredAccountNonce(_accounts[acct_key].nonce);
     _requireLiveAccountNonce(s.nonce);
     // NONCE CHECK: signedNonce > storedNonce (strictly greater)
     if (s.nonce <= _accounts[acct_key].nonce) revert E2();
@@ -1651,7 +1652,6 @@ library Account {
     // We keep the account-key semantics uniform and prefer not to add another
     // branch unless self-dispute becomes a real operational problem.
 
-    _requireStoredAccountNonce(_accounts[acct_key].nonce);
     // NONCE CHECK: signedNonce > storedNonce (strictly greater)
     if (params.nonce <= _accounts[acct_key].nonce) revert E2();
 
