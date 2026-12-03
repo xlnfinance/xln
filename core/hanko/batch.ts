@@ -6,6 +6,7 @@ import { computeBatchHankoHash, encodeJBatch, type JBatch } from '../jurisdictio
 import { encodeSignedHanko } from './codec';
 import { resolveHankoBoardDelays } from './claims';
 import { compactHankoForChain } from './short';
+import type { HankoBoardDelays, HankoHex } from '../types/hanko';
 
 /**
  * Chain-bound single-signer Hanko. A signer proving its own lazy entity gets
@@ -31,6 +32,68 @@ export function buildSingleSignerHanko(
     memberSignatures: [],
   });
   return compactHankoForChain(envelope, hash);
+}
+
+/**
+ * Chain-bound M-of-N board Hanko assembled from a set of local validator keys.
+ * Fails closed when available signer weight is below `threshold`, matching
+ * `HankoVerifier.sol` and `Account.sol` quorum semantics.
+ */
+export function buildBoardQuorumHanko(input: Readonly<{
+  entityId: string;
+  hash: string;
+  validators: readonly string[];
+  shares: Readonly<Record<string, bigint>>;
+  threshold: bigint;
+  boardDelays?: Partial<HankoBoardDelays>;
+  privateKeysByAddress: ReadonlyMap<string, string | Uint8Array>;
+}>): string {
+  const board = input.validators.map(raw => {
+    const address = raw.trim().toLowerCase();
+    const share = input.shares[raw] ?? input.shares[address] ?? 1n;
+    return { address, share };
+  });
+  const signing = board.filter(v => input.privateKeysByAddress.has(v.address))
+    .sort((a, b) => a.address.localeCompare(b.address));
+  const missing = board.filter(v => !input.privateKeysByAddress.has(v.address))
+    .sort((a, b) => a.address.localeCompare(b.address));
+  const signedWeight = signing.reduce((sum, v) => sum + v.share, 0n);
+  if (signedWeight < input.threshold) {
+    throw new Error(
+      `WATCHTOWER_QUORUM_SIGNERS_INSUFFICIENT:entity=${input.entityId}:weight=${signedWeight}:threshold=${input.threshold}`,
+    );
+  }
+  const placeholders = missing.map(
+    v => ethers.zeroPadValue(v.address, 32).toLowerCase() as HankoHex,
+  );
+  const privateKeys = signing.map(v => {
+    const key = input.privateKeysByAddress.get(v.address);
+    if (!key) throw new Error(`WATCHTOWER_SIGNER_KEY_MISSING:${v.address}`);
+    return typeof key === 'string' ? ethers.getBytes(key) : key;
+  });
+  const signerIndexByAddress = new Map(signing.map((v, i) => [v.address, i]));
+  const placeholderIndexByAddress = new Map(missing.map((v, i) => [v.address, i]));
+  const entityIndexes = board.map(v => {
+    const signerIdx = signerIndexByAddress.get(v.address);
+    if (signerIdx !== undefined) return BigInt(placeholders.length + signerIdx);
+    const placeholderIdx = placeholderIndexByAddress.get(v.address);
+    if (placeholderIdx === undefined) throw new Error(`WATCHTOWER_BOARD_INDEX_MISSING:${v.address}`);
+    return BigInt(placeholderIdx);
+  });
+  const envelope = encodeSignedHanko({
+    digest: input.hash,
+    privateKeys,
+    placeholders,
+    claims: [{
+      entityId: toEntityId(input.entityId),
+      entityIndexes,
+      weights: board.map(v => v.share),
+      threshold: input.threshold,
+      ...resolveHankoBoardDelays(input.boardDelays),
+    }],
+    memberSignatures: [],
+  });
+  return compactHankoForChain(envelope, input.hash);
 }
 
 export function prepareSignedBatch(

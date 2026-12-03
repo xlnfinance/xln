@@ -68,6 +68,24 @@ const selectRecoveryCandidate = (bundles: RuntimeRecoveryBundleV1[], targetHeigh
   if (candidate.height !== requiredHeight) {
     throw rejectFailure('RECOVERY_BUNDLE_TARGET_HEIGHT_UNAVAILABLE', `RECOVERY_BUNDLE_TARGET_HEIGHT_UNAVAILABLE:${requiredHeight}`);
   }
+  const tipHashOf = (entry: RecoveryCandidate): string => {
+    if (entry.tail && entry.height > entry.snapshot.runtimeHeight) {
+      const tipFrame = (entry.tail.frames || []).find(frame => frame.height === entry.height)
+        ?? (entry.tail.frames || []).at(-1);
+      return String(tipFrame?.postStateHash || tipFrame?.canonicalStateHash || entry.tail.checkpointHash || '').toLowerCase();
+    }
+    return String(entry.snapshot.checkpointHash || '').toLowerCase();
+  };
+  const chosenTipHash = tipHashOf(candidate);
+  const conflicting = candidates.find(
+    other => other.height === candidate.height && tipHashOf(other) !== chosenTipHash,
+  );
+  if (conflicting) {
+    throw rejectFailure(
+      'RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT',
+      `RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT:height=${candidate.height}:left=${chosenTipHash}:right=${tipHashOf(conflicting)}`,
+    );
+  }
   return candidate;
 };
 

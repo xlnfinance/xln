@@ -98,7 +98,7 @@ const authorizeCrossJurisdictionIntent = (
     throw haltRuntimeFailure("CROSS_J_USER_AUTH_INTENT_INVALID", `CROSS_J_USER_AUTH_INTENT_INVALID:${route.orderId}`);
   }
   if (isCrossJurisdictionRouteExpired(route, deterministicEntityTimestamp(state, env))) {
-    throw haltRuntimeFailure("CROSS_J_USER_AUTH_EXPIRED", `CROSS_J_USER_AUTH_EXPIRED:${route.orderId}`);
+    throw rejectFailure("CROSS_J_USER_AUTH_EXPIRED", `CROSS_J_USER_AUTH_EXPIRED:${route.orderId}`);
   }
   if (role === 'source') committedCrossJSourceResponseWindowMs(state, route);
   // Sibling-dispute fanout needs every participant's signer. Admitting a route

@@ -547,7 +547,7 @@ export const createRpcSubmitTx = (
     );
   }
   if (jTx.type === 'hashLadderReveal') {
-    if (context.watchOnly) return { success: false, error: 'TARGET_REVEAL_WATCH_ONLY' };
+    if (context.watchOnly && !options.signerPrivateKey) return { success: false, error: 'TARGET_REVEAL_WATCH_ONLY' };
     try {
       const expected = hashTargetReveal(context.config.chainId, await context.stack.getDepositoryAddress(),
         jTx.entityId, jTx.data.registration);

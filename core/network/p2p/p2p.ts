@@ -92,15 +92,17 @@ export const reportRelayClientError = (
   error: Error,
   closeSession: () => void = () => undefined,
 ): void => {
-  // One sender delivering a corrupted/undecryptable envelope over the shared
-  // relay must never tear down the receiver's shared relay connection for all
-  // honest counterparties.
-  const isRelayedPeerEnvelopeFault = error.message.startsWith('P2P_INBOUND_ENTITY_INPUT_REJECTED:');
+  // One sender delivering a corrupted/undecryptable envelope OR one offline
+  // counterparty returning P2P_REMOTE_REJECTED over the shared relay must never
+  // tear down the receiver's/sender's shared relay connection for all honest peers.
+  const isRelayedPeerFault =
+    error.message.startsWith('P2P_INBOUND_ENTITY_INPUT_REJECTED:') ||
+    error.message.startsWith('P2P_REMOTE_REJECTED:');
   applyTransportPeerFailurePolicy(
     env,
-    isRelayedPeerEnvelopeFault ? 'WS_RELAY_PEER_ENVELOPE_REJECTED' : 'WS_RELAY_FATAL',
+    isRelayedPeerFault ? 'WS_RELAY_PEER_ENVELOPE_REJECTED' : 'WS_RELAY_FATAL',
     { relay, error: error.message },
-    isRelayedPeerEnvelopeFault ? () => undefined : closeSession,
+    isRelayedPeerFault ? () => undefined : closeSession,
   );
 };
 

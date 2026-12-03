@@ -17,7 +17,11 @@ import { decodeBuffer, encodeBuffer } from '../codec/codec';
 import { keyRuntimeOutputRow } from '../keys';
 import type { RuntimeDbLike } from '../types';
 
-export const MAX_RUNTIME_OUTPUT_ROWS = 10_000;
+// Admission applies backpressure at MAX_PENDING_NETWORK_OUTPUTS (10,000), while
+// an already-accepted frame at 9,999 pending outputs may emit multiple new outputs
+// organically. Keep structural WAL headroom above the backpressure threshold so
+// a single admitted frame never crashes WAL commit mid-frame.
+export const MAX_RUNTIME_OUTPUT_ROWS = 20_000;
 const OUTBOX_DIGEST_DOMAIN = Buffer.from('xln.runtime.outbox.v1', 'utf8');
 
 export type RuntimeOutputCommitment = Readonly<{

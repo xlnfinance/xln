@@ -4,7 +4,7 @@ import type { AccountReplica } from '../types/account';
 import { buildAccountProofBodyFromJurisdictions } from '../account/consensus/helpers';
 import { buildDisputeArgumentsForCurrentState } from '../entity/dispute-arguments';
 import type { EntityState } from '../entity/types';
-import { buildSingleSignerHanko } from '../hanko/batch';
+import { buildBoardQuorumHanko, buildSingleSignerHanko } from '../hanko/batch';
 import {
   buildTowerAppointmentOwnerMessage,
   computeWatchtowerCounterDisputeAuthorizationHash,
@@ -79,6 +79,10 @@ export type LastResortEntityContext = {
    * dispute without waiting for a new proof nonce.
    */
   watchtowerMinSequence?: number;
+  /** Optional extra local derivation indices owned by this wallet for M-of-N board signing. */
+  additionalSignerDerivationIndices?: readonly number[];
+  /** Optional pre-collected M-of-N Hanko authorizing this counter-dispute appointment. */
+  ownerAuthorizationHanko?: string;
 };
 
 type FrozenProofClaim = {
@@ -189,6 +193,36 @@ const buildLastResortPayload = async (
     claim,
     finalProofbody,
   );
+  const resolveOwnerAuthorizationHanko = (): string => {
+    if (entity.ownerAuthorizationHanko && entity.ownerAuthorizationHanko.trim().startsWith('0x')) {
+      return entity.ownerAuthorizationHanko.trim();
+    }
+    const config = entity.entityState.config;
+    const validators = config?.validators ?? [];
+    const threshold = config?.threshold ?? 1n;
+    const isMultiSignerBoard = validators.length > 1 || threshold > 1n;
+    if (!isMultiSignerBoard) {
+      return buildSingleSignerHanko(
+        entity.entityId,
+        ownerAuthorizationHash,
+        deriveRuntimeSignerPrivateKey(context.seed, entity.signerDerivationIndex),
+      );
+    }
+    const indices = [...new Set([entity.signerDerivationIndex, ...(entity.additionalSignerDerivationIndices ?? [])])];
+    const privateKeysByAddress = new Map<string, string>();
+    for (const index of indices) {
+      const pk = deriveRuntimeSignerPrivateKey(context.seed, index);
+      privateKeysByAddress.set(new Wallet(pk).address.toLowerCase(), pk);
+    }
+    return buildBoardQuorumHanko({
+      entityId: entity.entityId,
+      hash: ownerAuthorizationHash,
+      validators,
+      shares: config.shares ?? {},
+      threshold,
+      privateKeysByAddress,
+    });
+  };
   const remedy: TowerCounterDisputeRemedy = {
     version: 1,
     type: 'counter_dispute_remedy',
@@ -199,11 +233,7 @@ const buildLastResortPayload = async (
     towerAddress: context.towerSignerAddress,
     lastResortWindowSeconds,
     appointmentSequence,
-    ownerAuthorizationHanko: buildSingleSignerHanko(
-      entity.entityId,
-      ownerAuthorizationHash,
-      deriveRuntimeSignerPrivateKey(context.seed, entity.signerDerivationIndex),
-    ),
+    ownerAuthorizationHanko: resolveOwnerAuthorizationHanko(),
     latestProof: {
       counterentity: claim.counterpartyId,
       finalNonce: claim.proofNonce,

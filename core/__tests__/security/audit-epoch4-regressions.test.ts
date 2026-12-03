@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Wallet, verifyMessage } from 'ethers';
+import { Wallet, ethers, verifyMessage } from 'ethers';
 
 import { handleLendingOfferEntityTx } from '../../entity/tx/handlers/payments/lending';
 import { FailureDispositionError } from '../../protocol/errors/failure-taxonomy';
@@ -10,6 +10,10 @@ import { reportRelayClientError } from '../../network/p2p/p2p';
 import { assertWatchtowerDepositoryAllowed } from '../../watchtower/action';
 import { createWatchtowerStore } from '../../watchtower/store';
 import { buildWatchtowerReceiptMessage } from '../../watchtower/store/appointments';
+import { buildBoardQuorumHanko } from '../../hanko/batch';
+import { hashHankoBoardClaim, resolveHankoBoardDelays, verifyCanonicalHanko } from '../../hanko/claims';
+import { MAX_RUNTIME_OUTPUT_ROWS, prepareRuntimeOutputRows } from '../../storage/wal/outbox-payload';
+import { MAX_PENDING_NETWORK_OUTPUTS } from '../../runtime/delivery/pending';
 import { createEmptyEnv } from '../../runtime/composition';
 import type { EntityState } from '../../entity/types';
 import { PersistentAccountStateMap } from '../../account/state/persistent-state-map';
@@ -71,6 +75,14 @@ describe('Mainnet audit epoch-4 security regressions (Lending, Relay, Watchtower
         env,
         'wss://xln.finance/relay',
         new Error('P2P_INBOUND_ENTITY_INPUT_REJECTED:bad-ciphertext'),
+        () => { closedCount += 1; },
+      );
+      expect(closedCount).toBe(0);
+
+      reportRelayClientError(
+        env,
+        'wss://xln.finance/relay',
+        new Error('P2P_REMOTE_REJECTED:id=msg-1:to=0xpeer:reason=TARGET_OFFLINE'),
         () => { closedCount += 1; },
       );
       expect(closedCount).toBe(0);
@@ -173,5 +185,55 @@ describe('Mainnet audit epoch-4 security regressions (Lending, Relay, Watchtower
       await store.close();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test('buildBoardQuorumHanko builds valid 2-of-3 Hanko and fails closed when local keys are below threshold', () => {
+    const w1 = Wallet.createRandom();
+    const w2 = Wallet.createRandom();
+    const w3 = Wallet.createRandom();
+    const hash = `0x${'88'.repeat(32)}`;
+    const a1 = w1.address.toLowerCase();
+    const a2 = w2.address.toLowerCase();
+    const a3 = w3.address.toLowerCase();
+    const validators = [a1, a2, a3];
+    const shares = { [a1]: 1n, [a2]: 1n, [a3]: 1n };
+    const entityId = hashHankoBoardClaim({
+      entityId: `0x${'00'.repeat(32)}`,
+      members: validators.map(v => ({ entityId: ethers.zeroPadValue(v, 32).toLowerCase() as `0x${string}`, weight: 1n })),
+      threshold: 2n,
+      delays: resolveHankoBoardDelays(),
+    });
+
+    // 1-of-3 local signer MUST fail closed (never issue invalid 1-of-1 Hanko for a 2-of-3 board).
+    expect(() =>
+      buildBoardQuorumHanko({
+        entityId,
+        hash,
+        validators,
+        shares,
+        threshold: 2n,
+        privateKeysByAddress: new Map([[a1, w1.privateKey]]),
+      }),
+    ).toThrow('WATCHTOWER_QUORUM_SIGNERS_INSUFFICIENT');
+
+    // 2-of-3 local signers assemble a valid Hanko verified by canonical verifier.
+    const hanko = buildBoardQuorumHanko({
+      entityId,
+      hash,
+      validators,
+      shares,
+      threshold: 2n,
+      privateKeysByAddress: new Map([
+        [a1, w1.privateKey],
+        [a3, w3.privateKey],
+      ]),
+    });
+    const verified = verifyCanonicalHanko({ hanko: hanko as `0x${string}`, digest: hash, expectedTargetEntityId: entityId });
+    expect(verified.targetEntityId.toLowerCase()).toBe(entityId);
+  });
+
+  test('WAL outbox structural ceiling keeps headroom above admission backpressure cap', () => {
+    expect(MAX_RUNTIME_OUTPUT_ROWS).toBeGreaterThan(MAX_PENDING_NETWORK_OUTPUTS);
+    expect(prepareRuntimeOutputRows(1, []).commitment.count).toBe(0);
   });
 });

@@ -34,9 +34,16 @@ function watchedEntities(env: RuntimeReplica, seed: string): LastResortEntityCon
     if (!chainId || !Number.isSafeInteger(chainId) || !depositoryAddress || !isAddress(depositoryAddress) || !rpc) {
       throw new Error(`PROTECTION_JURISDICTION_INVALID:${name}`);
     }
+    const validatorAddresses = new Set(
+      (replica.state.config.validators ?? []).map(address => String(address).toLowerCase()),
+    );
+    const additionalSignerDerivationIndices = signers
+      .filter(value => validatorAddresses.has(value.address))
+      .map(value => value.derivationIndex ?? value.index);
     return {
       entityId: String(replica.entityId).toLowerCase(),
       signerDerivationIndex: signer.derivationIndex ?? signer.index,
+      ...(additionalSignerDerivationIndices.length > 1 ? { additionalSignerDerivationIndices } : {}),
       chainId,
       depositoryAddress,
       rpcUrl: new URL(rpc, window.location.origin).toString(),
