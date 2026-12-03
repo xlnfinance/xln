@@ -183,8 +183,9 @@ const runSeat = async (
 ): Promise<{ seat: SeatSpec; ok: boolean; costUsd: number; outPath: string; error?: string }> => {
   if (seat.provider === 'codex') {
     const res = await runCmd(
-      'codex', ['exec', '--sandbox', 'read-only', '--model', seat.model, '-o', outPath, prompt],
-      { timeoutMs: 240_000 },
+      'codex',
+      ['exec', '--sandbox', 'read-only', '--model', seat.model, '-c', 'model_reasoning_effort="high"', '-o', outPath, prompt],
+      { timeoutMs: 420_000 },
     );
     return { seat, ok: res.code === 0 && existsSync(outPath), costUsd: 0, outPath, ...(res.code !== 0 ? { error: res.stderr.slice(0, 300) } : {}) };
   }
@@ -197,16 +198,19 @@ const runSeat = async (
   recordBudget({ id, ts: now, provider: 'claude', model: seat.model, reservedUsd: budgetUsd, actualUsd: null, status: 'reserved', sha, surface });
   const res = await runCmd(
     'claude',
-    ['-p', '--model', seat.model, '--permission-mode', 'plan', '--allowedTools', 'Read,Glob,Grep', '--max-budget-usd', String(budgetUsd), '--output-format', 'json', prompt],
-    { timeoutMs: 240_000 },
+    ['-p', '--model', seat.model, '--permission-mode', 'plan', '--allowedTools', 'Read,Glob,Grep', '--max-turns', '16', '--max-budget-usd', String(budgetUsd), '--output-format', 'json', prompt],
+    { timeoutMs: 300_000 },
   );
-  if (res.code !== 0) {
-    recordBudget({ id, ts: now, provider: 'claude', model: seat.model, reservedUsd: budgetUsd, actualUsd: null, status: 'failed', sha, surface });
-    return { seat, ok: false, costUsd: budgetUsd, outPath, error: res.stderr.slice(0, 300) || `exit_${res.code}` };
-  }
-  const parsed = JSON.parse(res.stdout) as { result?: string; total_cost_usd?: number };
+  let parsed: { result?: string; total_cost_usd?: number; subtype?: string } = {};
+  try { parsed = JSON.parse(res.stdout) as typeof parsed; } catch { /* non-JSON crash */ }
   const actualUsd = typeof parsed.total_cost_usd === 'number' ? parsed.total_cost_usd : budgetUsd;
-  writeFileSync(outPath, `${parsed.result ?? ''}\n`, 'utf8');
+  if (typeof parsed.result === 'string' && parsed.result.trim().length > 0) {
+    writeFileSync(outPath, `${parsed.result}\n`, 'utf8');
+  }
+  if (res.code !== 0 || !existsSync(outPath)) {
+    recordBudget({ id, ts: now, provider: 'claude', model: seat.model, reservedUsd: budgetUsd, actualUsd, status: 'settled', sha, surface });
+    return { seat, ok: false, costUsd: actualUsd, outPath, error: parsed.subtype ?? (res.stderr.slice(0, 300) || `exit_${res.code}`) };
+  }
   recordBudget({ id, ts: now, provider: 'claude', model: seat.model, reservedUsd: budgetUsd, actualUsd, status: 'settled', sha, surface });
   return { seat, ok: true, costUsd: actualUsd, outPath };
 };

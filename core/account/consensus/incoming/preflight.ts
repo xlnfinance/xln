@@ -4,9 +4,9 @@
  */
 
 import type { AccountFrame, AccountInput, AccountReplica } from '../../../types/account';
-import { createStructuredLogger, shortId } from '../../../support/logger';
+import { createStructuredLogger, shortHash, shortId } from '../../../support/logger';
 import { HEAVY_LOGS } from '../../../support/debug-flags';
-import { getAccountFrameStructuralError } from '../frame/hash';
+import { assertAccountFrameHash, getAccountFrameStructuralError } from '../frame/hash';
 import {
   accountTxAdmissionError,
   accountTxAdmissionInputCode,
@@ -308,6 +308,24 @@ export const preflightIncomingAccountFrame = async (
 
   const hankoError = await verifyIncomingFrameHanko(input, receivedFrame, events, securityContext);
   if (hankoError) return { kind: 'return', result: hankoError };
+
+  // Bind the frame body to its signed stateHash BEFORE deadline or collision
+  // decisions so a mismatched body can never enter dispute evidence.
+  try {
+    timePerfPhase('account.receive.frameHash', () =>
+      assertAccountFrameHash(receivedFrame, 'ACCOUNT_INPUT_FRAME_HASH_INVALID'),
+    );
+  } catch {
+    preflightLog.warn('frame.hash_mismatch', { claimed: shortHash(receivedFrame.stateHash) });
+    return {
+      kind: 'return',
+      result: rejectAccountInput(
+        'ACCOUNT_INPUT_FRAME_HASH_INVALID',
+        'Frame hash verification failed - claimed stateHash is not the merkle of this body',
+        events,
+      ),
+    };
+  }
 
   const deadlineError = validateIncomingFrameDeadline(
     account,

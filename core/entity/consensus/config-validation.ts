@@ -30,9 +30,9 @@ const validateValidators = (
   const validators: string[] = [];
   for (let index = 0; index < values.length; index += 1) {
     const validator = values[index];
-    if (typeof validator !== 'string' || validator.trim().length === 0) {
+    if (typeof validator !== 'string' || validator.trim().length === 0 || validator !== validator.trim()) {
       throw new FinancialDataCorruptionError(
-        `${context}[${index}] must be a non-empty string`,
+        `${context}[${index}] must be a trimmed non-empty string`,
       );
     }
     const signer = validator.trim().toLowerCase();

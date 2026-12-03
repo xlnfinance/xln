@@ -114,13 +114,25 @@ export const discardRejectedEntityInput = (
     return null;
   }
   const sourceRuntimeId = error.sourceRuntimeId;
-  const rejected = input.entityInputs.filter(candidate =>
-    sameRejectedOrigin(candidate, error, sourceRuntimeId));
+  // When admission recorded the exact failing inputIndex, evict ONLY that
+  // single element so healthy sibling inputs from the same origin survive.
+  const indexedCandidate =
+    error.inputIndex !== undefined && error.inputIndex >= 0
+      ? input.entityInputs[error.inputIndex]
+      : undefined;
+  const exactIndex =
+    indexedCandidate && sameRejectedOrigin(indexedCandidate, error, sourceRuntimeId)
+      ? error.inputIndex
+      : undefined;
+  const rejected = exactIndex !== undefined && indexedCandidate
+    ? [indexedCandidate]
+    : input.entityInputs.filter(candidate => sameRejectedOrigin(candidate, error, sourceRuntimeId));
   if (rejected.length === 0) return null;
   const remaining: RuntimeInput = {
     runtimeTxs: input.runtimeTxs,
-    entityInputs: input.entityInputs.filter(candidate =>
-      !sameRejectedOrigin(candidate, error, sourceRuntimeId)),
+    entityInputs: exactIndex !== undefined
+      ? input.entityInputs.filter((_, idx) => idx !== exactIndex)
+      : input.entityInputs.filter(candidate => !sameRejectedOrigin(candidate, error, sourceRuntimeId)),
     ...(input.jInputs !== undefined ? { jInputs: input.jInputs } : {}),
     ...(input.timestamp !== undefined ? { timestamp: input.timestamp } : {}),
     ...(input.queuedAt !== undefined ? { queuedAt: input.queuedAt } : {}),

@@ -86,6 +86,7 @@ export class RuntimeEntityInputApplyError extends Error {
   readonly failureKind: EntityInputApplyFailureKind;
   readonly disposition: FailureDisposition;
   readonly rejectionCode: string;
+  readonly inputIndex: number | undefined;
 
   constructor(
     input: RoutedEntityInput,
@@ -93,6 +94,7 @@ export class RuntimeEntityInputApplyError extends Error {
     cause: unknown,
     failureKind: EntityInputApplyFailureKind =
       classifyEntityInputApplyFailure(cause),
+    inputIndex?: number,
   ) {
     const message = cause instanceof Error ? cause.message : String(cause);
     super(
@@ -125,6 +127,7 @@ export class RuntimeEntityInputApplyError extends Error {
     this.rejectionCode = cause instanceof MalformedEntityFrameInputError
       ? cause.rejection
       : failureKind;
+    this.inputIndex = inputIndex;
   }
 
   get isRemoteIngress(): boolean {

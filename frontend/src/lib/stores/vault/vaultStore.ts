@@ -450,23 +450,25 @@ export async function tryRestoreRuntimeEnvFromTower(
   const best = discovery.candidates[0]!;
   if (discovery.candidates.length > 1) {
     // Fail closed on same-height conflicting tips (including divergent journal
-    // tails sharing one base snapshot), matching core bundle/restore.ts.
+    // tails sharing one base snapshot), matching core bundle/restore.ts: use
+    // tipFrame.postStateHash for height > 0 and checkpointHash only at genesis.
     const tipHashOf = (candidate: typeof best): string => {
       const tipFrame = (candidate.tipBundle.frames ?? []).find(
         frame => frame.height === candidate.runtimeHeight,
       );
-      return String(tipFrame?.postStateHash || candidate.checkpointHash || '').toLowerCase();
+      if (tipFrame?.postStateHash) return String(tipFrame.postStateHash).toLowerCase();
+      return candidate.runtimeHeight === 0 ? String(candidate.checkpointHash || '').toLowerCase() : '';
     };
     const bestTipHash = tipHashOf(best);
     const conflictingSameHeight = discovery.candidates.find(candidate => {
       if (candidate === best || candidate.runtimeHeight !== best.runtimeHeight) return false;
       const candidateTipHash = tipHashOf(candidate);
-      return bestTipHash.length > 0 && candidateTipHash.length > 0 && candidateTipHash !== bestTipHash;
+      return bestTipHash.length === 0 || candidateTipHash.length === 0 || candidateTipHash !== bestTipHash;
     });
     if (conflictingSameHeight) {
       throw new Error(
         `RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT:height=${best.runtimeHeight}:` +
-          `first=${bestTipHash}:second=${tipHashOf(conflictingSameHeight)}`,
+          `first=${bestTipHash || 'missing'}:second=${tipHashOf(conflictingSameHeight) || 'missing'}`,
       );
     }
   }

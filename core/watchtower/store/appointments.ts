@@ -298,6 +298,8 @@ export const getLatest = async (
   if (!best) return null;
   const bundles = best.tail ? [best.snapshot.bundle, best.tail.bundle] : [best.snapshot.bundle];
   const selected = best.tail ?? best.snapshot;
+  // Only return a receipt cryptographically bound to the exact bundleHash of
+  // either the selected tip or its base snapshot (never a stale slot receipt).
   const matchingReceipt =
     existing.receipts.find(
       receipt =>
@@ -310,12 +312,6 @@ export const getLatest = async (
         receipt.towerMode === 'blind_backup' &&
         receipt.slot === best.snapshot.slot &&
         receipt.bundleHash === best.snapshot.bundle.bundleHash,
-    ) ??
-    // Never borrow a receipt from an unrelated backup slot.
-    existing.receipts.find(
-      receipt =>
-        receipt.towerMode === 'blind_backup' &&
-        (receipt.slot === selected.slot || receipt.slot === best.snapshot.slot),
     );
   if (!matchingReceipt) return null;
   return {

@@ -3,6 +3,7 @@ import { haltRuntimeFailure } from "../../../../../../protocol/errors/failure-ta
 import {
   applyCommand,
   commitBookOverlay,
+  forkBookState,
   getSwapExactQuoteLotMultipleAtPriceForDimensions,
   OrderbookCapacityError,
 } from '../../../../../../swapbook';
@@ -220,25 +221,39 @@ export const processCrossOrderbookOffer = (
     );
   }
   const working = commitBookOverlay(result.state);
-  pass.workingBookCache.set(offer.marketOffer.pairId, working);
   if (trades.length === 0) {
     if (!pass.speculativeTradePairs.has(offer.marketOffer.pairId)) {
       commitRestingCrossOffer(pass, offer, { ...result, state: working });
+      // Fork before storing in workingBookCache so a later speculative trade on
+      // this pair cannot mutate the published bookCache/bookUpdates overlay.
+      pass.workingBookCache.set(offer.marketOffer.pairId, forkBookState(working));
     } else {
-      // A prior trade in this pass diverged workingBookCache from committed
-      // bookCache. Re-apply this non-crossing GTC offer onto committed bookCache
-      // (already-traded makers are suspended) so the resting order is not lost.
+      // A prior trade diverged workingBookCache from bookCache. Commit onto
+      // bookCache BEFORE publishing into workingBookCache so a capacity/reject
+      // failure never leaves a cancelled order matchable in workingBookCache.
       const committedBook = pass.bookCache.get(offer.marketOffer.pairId) ?? offer.committedBook;
       const committedResult = applySpeculativeCrossCommand(pass, offer, committedBook);
-      if (committedResult) {
-        commitRestingCrossOffer(pass, offer, {
-          ...committedResult,
-          state: commitBookOverlay(committedResult.state),
-        });
+      if (!committedResult) return;
+      const committedRejects = rejectEventsForOrder(committedResult.events, offer.namespacedOrderId);
+      if (committedRejects.length > 0) {
+        if (committedRejects.every(event => isExpectedLifecycleReject(event.reason))) {
+          queueRejectedCrossOfferCancellation(pass, offer);
+          return;
+        }
+        return pass.rejectInvalidCrossOffer(
+          offer.accountId,
+          rawOffer.offerId,
+          `cross-committed-reject:${committedRejects.map(event => event.reason).join(',')}`,
+        );
       }
+      commitRestingCrossOffer(pass, offer, {
+        ...committedResult,
+        state: commitBookOverlay(committedResult.state),
+      });
+      pass.workingBookCache.set(offer.marketOffer.pairId, working);
     }
-  }
-  if (trades.length > 0) {
+  } else {
+    pass.workingBookCache.set(offer.marketOffer.pairId, working);
     pass.speculativeTradePairs.add(offer.marketOffer.pairId);
   }
   aggregateCrossTrades(

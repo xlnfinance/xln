@@ -37,8 +37,8 @@ import {
   isLocallySentHtlcFailure,
 } from '../tx/apply-result';
 import { prepareAccountJClaimTx } from '../j-claims/j-claim-transition';
-import { createStructuredLogger, shortHash, shortId } from '../../support/logger';
-import { assertAccountFrameHash, accountTxFrameDigest } from './frame/hash';
+import { createStructuredLogger, shortId } from '../../support/logger';
+import { accountTxFrameDigest } from './frame/hash';
 import {
   assertNoUnilateralSettlementMutation,
   buildAccountProofBodyFromJurisdictions,
@@ -151,26 +151,6 @@ const isRefreshableStaleIncomingSettlementHanko = (
   );
   return matchingHankos.length === 1;
 };
-
-async function verifySenderFrameHash(
-  receivedFrame: AccountFrame,
-  events: string[],
-): Promise<HandleAccountInputResult | undefined> {
-  if (HEAVY_LOGS) accountLog.debug('frame.hash.verify_start', { height: receivedFrame.height });
-  try {
-    assertAccountFrameHash(receivedFrame, 'ACCOUNT_INPUT_FRAME_HASH_INVALID');
-  } catch {
-    accountLog.warn('frame.hash_mismatch', {
-      claimed: shortHash(receivedFrame.stateHash),
-    });
-    return rejectAccountInput(
-      'ACCOUNT_INPUT_FRAME_HASH_INVALID',
-      'Frame hash verification failed - claimed stateHash is not the merkle of this body',
-      events,
-    );
-  }
-  return undefined;
-}
 
 type IncomingFrameReplay = Omit<
   IncomingFrameValidation,
@@ -349,14 +329,7 @@ async function validateIncomingFrameOnDraft(
   accountJClaimNodeStore: AccountJClaimNodeStore,
   securityContext: AccountInputSecurityContext,
 ): Promise<IncomingFrameValidationResult> {
-  const frameHashMismatch = await timePerfPhase(
-    'account.receive.frameHash',
-    () => verifySenderFrameHash(receivedFrame, events),
-  );
-  if (frameHashMismatch) {
-    return { kind: 'return', result: frameHashMismatch };
-  }
-
+  // Frame body hash was already verified against the signed stateHash in preflight.
   const transition = timePerfPhase(
     'account.receive.beginOverlay',
     () => beginAccountTransition(account),
@@ -1145,7 +1118,11 @@ const applyAccountConsensusInput = async (
   }
   const { normalizedInputHeight } = heightNormalization;
   if (normalizedInputHeight === undefined) {
-    throw new Error('ACCOUNT_INPUT_HEIGHT_NORMALIZATION_INVARIANT');
+    return rejectAccountInput(
+      'ACCOUNT_INPUT_HEIGHT_INVALID',
+      'Missing account input height',
+      [],
+    );
   }
   const events: string[] = [];
   const shapeRejection = rejectMalformedAccountHanko(input, events);

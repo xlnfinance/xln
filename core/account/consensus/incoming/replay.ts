@@ -44,7 +44,7 @@ export const normalizeAccountInputHeight = (
     : Number(referenceHeight);
   if (
     normalizedInputHeight !== undefined
-    && !Number.isFinite(normalizedInputHeight)
+    && (!Number.isSafeInteger(normalizedInputHeight) || normalizedInputHeight < 0)
   ) {
     return { ok: false, message: `Invalid account input height: ${String(referenceHeight)}` };
   }

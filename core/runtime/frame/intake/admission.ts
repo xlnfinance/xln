@@ -91,6 +91,7 @@ const validateEntityInputs = (
           false,
           error,
           'malformed-ingress',
+          index,
         );
       }
       throw error;

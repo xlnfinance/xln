@@ -36,7 +36,7 @@ const selectRecoveryCandidate = (bundles: RuntimeRecoveryBundleV1[], targetHeigh
     .flatMap(snapshot => {
       if (targetHeight !== undefined && snapshot.runtimeHeight > targetHeight) return [];
       const snapshotHash = String(snapshot.checkpointHash || '').toLowerCase();
-      const tail = bundles
+      const tails = bundles
         .filter(
           bundle =>
             bundle.kind === 'journal_tail' &&
@@ -45,15 +45,18 @@ const selectRecoveryCandidate = (bundles: RuntimeRecoveryBundleV1[], targetHeigh
             bundle.runtimeHeight > snapshot.runtimeHeight,
         )
         .filter(bundle => targetHeight === undefined || bundle.runtimeHeight >= targetHeight)
-        .sort((left, right) => right.runtimeHeight - left.runtimeHeight)[0];
-      if (targetHeight !== undefined && snapshot.runtimeHeight < targetHeight && !tail) return [];
-      return [
-        {
+        .sort((left, right) => right.runtimeHeight - left.runtimeHeight);
+      if (tails.length > 0) {
+        // Keep every matching tail (not only [0]) so two divergent same-height
+        // tails sharing one base snapshot still trigger conflict detection.
+        return tails.map(tail => ({
           snapshot,
-          ...(tail ? { tail } : {}),
-          height: targetHeight ?? tail?.runtimeHeight ?? snapshot.runtimeHeight,
-        },
-      ];
+          tail,
+          height: targetHeight ?? tail.runtimeHeight,
+        }));
+      }
+      if (targetHeight !== undefined && snapshot.runtimeHeight < targetHeight) return [];
+      return [{ snapshot, height: targetHeight ?? snapshot.runtimeHeight }];
     })
     .sort((left, right) =>
       right.height !== left.height

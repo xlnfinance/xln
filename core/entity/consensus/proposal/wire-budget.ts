@@ -45,6 +45,29 @@ const proposalWireTemplate = (
   ...(jPrefixCertificate ? { jPrefixCertificate } : {}),
 });
 
+const nextWireFitCandidate = (
+  candidate: number,
+  requiredPrefixCount: number,
+  bytes: number,
+  txBytes: number,
+  maxBytes: number,
+): number => {
+  const minCandidate = Math.max(1, requiredPrefixCount);
+  const ratio = Math.min(maxBytes / bytes, MAX_ENTITY_FRAME_TX_BYTES / txBytes);
+  const next = Math.min(candidate - 1, Math.floor(candidate * 0.9 * ratio));
+  if (next >= minCandidate) return next;
+  // Never declare the required prefix unfittable based on the 0.9 heuristic
+  // before measuring the exact requiredPrefixCount itself.
+  if (candidate > minCandidate) return minCandidate;
+  throw new Error(
+    requiredPrefixCount > 0
+      ? `ENTITY_REQUIRED_TX_PREFIX_UNFITTABLE:${requiredPrefixCount}:${bytes}:${txBytes}`
+      : txBytes > MAX_ENTITY_FRAME_TX_BYTES
+      ? `ENTITY_FRAME_HEAD_TX_BYTE_LIMIT_EXCEEDED:${txBytes}:${MAX_ENTITY_FRAME_TX_BYTES}`
+      : `ENTITY_FRAME_HEAD_WIRE_LIMIT_EXCEEDED:${bytes}:${maxBytes}`,
+  );
+};
+
 const fitTxPrefixToMeasuredBytes = (
   allTxs: EntityTx[],
   measure: (count: number) => number,
@@ -63,19 +86,7 @@ const fitTxPrefixToMeasuredBytes = (
     if (bytes <= maxBytes && txBytes <= MAX_ENTITY_FRAME_TX_BYTES) {
       return allTxs.slice(0, candidate);
     }
-    const ratio = Math.min(maxBytes / bytes, MAX_ENTITY_FRAME_TX_BYTES / txBytes);
-    const scaled = Math.floor(candidate * 0.9 * ratio);
-    const next = Math.min(candidate - 1, scaled);
-    if (next < Math.max(1, requiredPrefixCount)) {
-      throw new Error(
-        requiredPrefixCount > 0
-          ? `ENTITY_REQUIRED_TX_PREFIX_UNFITTABLE:${requiredPrefixCount}:${bytes}:${txBytes}`
-          : txBytes > MAX_ENTITY_FRAME_TX_BYTES
-          ? `ENTITY_FRAME_HEAD_TX_BYTE_LIMIT_EXCEEDED:${txBytes}:${MAX_ENTITY_FRAME_TX_BYTES}`
-          : `ENTITY_FRAME_HEAD_WIRE_LIMIT_EXCEEDED:${bytes}:${maxBytes}`,
-      );
-    }
-    candidate = next;
+    candidate = nextWireFitCandidate(candidate, requiredPrefixCount, bytes, txBytes, maxBytes);
   }
   throw new Error('ENTITY_FRAME_WIRE_BUDGET_FIT_EXHAUSTED');
 };
@@ -203,18 +214,7 @@ const fitLiveEntityProposal = async (
         }
         return { txs: slice, entityContext, replayed: false };
       }
-      const ratio = Math.min(maxBytes / bytes, MAX_ENTITY_FRAME_TX_BYTES / txBytes);
-      const next = Math.min(candidate - 1, Math.floor(candidate * 0.9 * ratio));
-      if (next < Math.max(1, requiredPrefixCount)) {
-        throw new Error(
-          requiredPrefixCount > 0
-            ? `ENTITY_REQUIRED_TX_PREFIX_UNFITTABLE:${requiredPrefixCount}:${bytes}:${txBytes}`
-            : txBytes > MAX_ENTITY_FRAME_TX_BYTES
-            ? `ENTITY_FRAME_HEAD_TX_BYTE_LIMIT_EXCEEDED:${txBytes}:${MAX_ENTITY_FRAME_TX_BYTES}`
-            : `ENTITY_FRAME_HEAD_WIRE_LIMIT_EXCEEDED:${bytes}:${maxBytes}`,
-        );
-      }
-      candidate = next;
+      candidate = nextWireFitCandidate(candidate, requiredPrefixCount, bytes, txBytes, maxBytes);
     }
     throw new Error('ENTITY_FRAME_WIRE_BUDGET_FIT_EXHAUSTED');
   });

@@ -177,10 +177,10 @@ export class TronSigner extends ethers.AbstractSigner<ethers.JsonRpcProvider> {
     }));
     try {
       return await pending;
-    } catch (error) {
-      // Clear a rejected promise so a transient RPC glitch never bricks future sends.
+    } finally {
+      // Coalesce only concurrent in-flight reads; release afterwards so TRON
+      // governance fee changes and transient RPC errors never stick.
       if (this.#energyFee === pending) this.#energyFee = undefined;
-      throw error;
     }
   }
 
