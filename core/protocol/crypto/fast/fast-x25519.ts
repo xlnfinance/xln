@@ -80,30 +80,14 @@ try {
   nodeCrypto = null;
 }
 
-const hexOf = (bytes: Uint8Array): string => {
-  let hex = '';
-  for (const byte of bytes) hex += byte.toString(16).padStart(2, '0');
-  return hex;
-};
-
-// Entity/session private keys are few and reused for every layer; the KeyObject
-// import is memoized on the raw key. Ephemeral keys (one per encryption) miss.
-const privateKeyObjects = new Map<string, KeyObject>();
-const PRIVATE_KEY_OBJECT_MEMO_MAX = 256;
-
-const privateKeyObject = (crypto: NodeCrypto, privateKey: Uint8Array): KeyObject => {
-  const key = hexOf(privateKey);
-  const memoized = privateKeyObjects.get(key);
-  if (memoized) return memoized;
-  const created = crypto.createPrivateKey({
+// Never cache private scalars in a global Map: ephemeral session/sealed-box
+// scalars must not linger in heap memory after the operation completes.
+const privateKeyObject = (crypto: NodeCrypto, privateKey: Uint8Array): KeyObject =>
+  crypto.createPrivateKey({
     key: Buffer.from(withPrefix(PKCS8_PREFIX, privateKey)),
     format: 'der',
     type: 'pkcs8',
   });
-  if (privateKeyObjects.size >= PRIVATE_KEY_OBJECT_MEMO_MAX) privateKeyObjects.clear();
-  privateKeyObjects.set(key, created);
-  return created;
-};
 
 const assertKeyLength = (bytes: Uint8Array, label: string): void => {
   if (!(bytes instanceof Uint8Array) || bytes.length !== 32) throw new Error(`X25519_${label}_INVALID`);

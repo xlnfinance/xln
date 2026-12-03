@@ -95,7 +95,9 @@ export const validateExternalEntityInputTargets = (
   runtimeTxs: readonly RuntimeTx[],
 ): void => {
   const imports = importedReplicaKeys(runtimeTxs);
-  for (const input of inputs) {
+  for (let index = 0; index < inputs.length; index += 1) {
+    const input = inputs[index];
+    if (!input) continue;
     try {
       assertExternalEntityInputAllowed(input);
       const entityId = input.entityId.trim().toLowerCase();
@@ -119,6 +121,7 @@ export const validateExternalEntityInputTargets = (
         false,
         error,
         'unroutable-ingress',
+        index,
       );
     }
   }

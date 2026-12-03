@@ -937,15 +937,28 @@ export class RuntimeWsClient {
   ): Promise<void> {
     if (this.closed || generation !== this.lifecycleGeneration) return;
     const msg = this.decodeMessage(raw);
-    if (!msg || this.handleHandshakeMessage(msg)) return;
+    if (!msg) return;
     if (!this.helloAcknowledged) {
+      if (this.handleHandshakeMessage(msg)) return;
       this.options.onError?.(new Error(`WS_PREAUTH_FRAME_REJECTED:${msg.type}`));
       this.ws?.close();
       return;
     }
+    // Authenticate every post-handshake direct frame BEFORE routing errors or
+    // application frames so an unauthenticated error cannot abort recovery RPCs.
     if (!this.verifyInboundDirectFrame(msg)) return;
+    if (this.handleHandshakeMessage(msg)) return;
     if (typeof msg.from === 'string' && typeof msg.fromEncryptionPubKey === 'string') {
-      this.options.onPeerEncryptionKey?.(msg.from, msg.fromEncryptionPubKey);
+      try {
+        this.options.onPeerEncryptionKey?.(msg.from, msg.fromEncryptionPubKey);
+      } catch (error) {
+        // Isolate a single peer's mismatched encryption hint to that envelope;
+        // never escalate peer-controlled key drift into WS_RELAY_FATAL.
+        this.options.onError?.(
+          new Error(`P2P_INBOUND_ENTITY_INPUT_REJECTED:${error instanceof Error ? error.message : String(error)}`),
+        );
+        return;
+      }
     }
     if (await this.handleEntityInputsMessage(msg)) return;
     if (await this.handleApplicationMessage(msg)) return;

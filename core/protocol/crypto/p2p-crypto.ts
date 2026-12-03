@@ -12,6 +12,7 @@ export { x25519SharedSecret } from './fast/fast-x25519';
 import { aead } from './fast/fast-aead';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, concatBytes, hexToBytes } from '@noble/hashes/utils.js';
 import { packTransportValue, unpackTransportValue } from '../serialization/binary-codec';
 
 const SEALED_BOX_INFO = new TextEncoder().encode('xln-p2p-sealed-box-v2');
@@ -39,40 +40,18 @@ export type P2PKeyPair = {
  * The seed is hashed to get a valid 32-byte X25519 private key.
  */
 export function deriveEncryptionKeyPair(seed: Uint8Array | string): P2PKeyPair {
-  // Normalize seed to bytes
-  const seedBytes = typeof seed === 'string'
-    ? new TextEncoder().encode(seed)
-    : seed;
-
-  // Hash seed to get 32-byte private key (ensures valid X25519 scalar)
-  // Using domain separation to avoid key reuse with other derivations
+  const seedBytes = typeof seed === 'string' ? new TextEncoder().encode(seed) : seed;
   const domain = new TextEncoder().encode('xln-p2p-encryption-v1');
-  const combined = new Uint8Array(domain.length + seedBytes.length);
-  combined.set(domain, 0);
-  combined.set(seedBytes, domain.length);
-
-  const hashResult = sha256(combined);
-  // SHA256 always returns 32-byte Uint8Array - create mutable copy for clamping
-  const privateKey = new Uint8Array(hashResult);
-
-  // Clamp private key for X25519 (standard practice)
-  // SHA256 guarantees 32 bytes, so indices 0 and 31 are always valid
-  const byte0 = privateKey[0];
-  const byte31 = privateKey[31];
-  if (byte0 === undefined || byte31 === undefined) {
-    throw new Error('P2P_DERIVE_ERROR: SHA256 returned invalid length');
-  }
-  privateKey[0] = byte0 & 248;
-  privateKey[31] = (byte31 & 127) | 64;
-
-  // Derive public key
-  const publicKey = x25519PublicKey(privateKey);
-
-  return { publicKey, privateKey };
+  const privateKey = new Uint8Array(sha256(concatBytes(domain, seedBytes)));
+  privateKey[0] = (privateKey[0] ?? 0) & 248;
+  privateKey[31] = ((privateKey[31] ?? 0) & 127) | 64;
+  return { publicKey: x25519PublicKey(privateKey), privateKey };
 }
 
 /**
- * Encrypt message for recipient (ephemeral ECDH + AES-256-GCM)
+ * Encrypt message for recipient (ephemeral sender ECDH + AES-256-GCM).
+ * Per-message ephemeral sender keys ensure unique ciphertexts; receiver forward
+ * secrecy requires ephemeral session keys (direct runtime transport).
  *
  * Wire format: ephemeralPub (32) + nonce (12) + ciphertext (data.length + 16)
  */
@@ -80,7 +59,6 @@ function encryptMessage(
   plaintext: Uint8Array,
   recipientPubKey: Uint8Array
 ): Uint8Array {
-  // Generate ephemeral keypair (forward secrecy)
   const ephemeralPriv = x25519RandomSecretKey();
   const ephemeralPub = x25519PublicKey(ephemeralPriv);
 
@@ -114,10 +92,10 @@ function decryptMessage(
     throw new Error('P2P_DECRYPT_ERROR: Message too short');
   }
 
-  // Unpack
-  const ephemeralPub = packed.slice(0, 32);
-  const nonce = packed.slice(32, 44);
-  const ciphertext = packed.slice(44);
+  // Zero-copy views via subarray
+  const ephemeralPub = packed.subarray(0, 32);
+  const nonce = packed.subarray(32, 44);
+  const ciphertext = packed.subarray(44);
 
   // ECDH + HKDF-SHA256 bound to (ephemeralPub, recipientPubKey)
   const sharedSecret = x25519SharedSecret(privateKey, ephemeralPub);
@@ -170,24 +148,14 @@ export function decryptSessionPayload(ciphertext: Uint8Array, key: Uint8Array, s
   return unpackTransportValue(aead(key, sessionNonce(seq)).decrypt(ciphertext));
 }
 
-/**
- * Convert public key to hex string (for profile sharing)
- */
 export function pubKeyToHex(pubKey: Uint8Array): string {
-  return '0x' + Array.from(pubKey).map(b => b.toString(16).padStart(2, '0')).join('');
+  return `0x${bytesToHex(pubKey)}`;
 }
 
-/**
- * Convert hex string to public key bytes
- */
 export function hexToPubKey(hex: string): Uint8Array {
   const clean = hex.startsWith('0x') ? hex.slice(2) : hex;
   if (!/^[0-9a-fA-F]{64}$/.test(clean)) {
     throw new Error(`P2P_INVALID_PUBKEY: Expected 64 hex chars, got ${clean.length}`);
   }
-  const bytes = new Uint8Array(32);
-  for (let i = 0; i < 32; i++) {
-    bytes[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
-  }
-  return bytes;
+  return hexToBytes(clean);
 }

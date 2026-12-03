@@ -334,7 +334,6 @@ type StoredGossipProfiles = {
   droppedInvalidSignature: number;
   droppedRuntimeBinding: number;
   droppedAuthorityUnavailable: number;
-  profiles: Profile[];
 };
 
 const storeAnnouncedProfiles = async (
@@ -349,7 +348,6 @@ const storeAnnouncedProfiles = async (
     droppedInvalidSignature: 0,
     droppedRuntimeBinding: 0,
     droppedAuthorityUnavailable: 0,
-    profiles: [],
   };
   const verifyProfile = config.verifyProfile ?? verifyProfileSignature;
   for (const value of profiles) {
@@ -390,9 +388,10 @@ const storeAnnouncedProfiles = async (
       }
       if (storeVerifiedGossipProfile(config.store, normalized)) {
         result.stored += 1;
-        result.profiles.push(normalized);
+        // Propagate into the host Runtime/DB only when the relay catalog
+        // actually admitted the profile (never bypass the relay catalog cap).
+        config.onGossipStore?.(normalized);
       }
-      config.onGossipStore?.(normalized);
     } catch (error) {
       const authorityUnavailable = error instanceof ProfileAuthorityUnavailableError;
       if (authorityUnavailable) result.droppedAuthorityUnavailable += 1;

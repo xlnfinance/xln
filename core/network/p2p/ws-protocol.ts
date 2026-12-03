@@ -170,7 +170,6 @@ const validateRuntimeWsEnvelope = (value: unknown): RuntimeWsEnvelope => {
   switch (type as RuntimeWsMessageType) {
     case 'hello':
       requiredFields(message, ['from', 'fromEncryptionPubKey', 'timestamp'], ['auth', 'audience', 'sessionPubKey']);
-      validateWsAuth(message['auth']);
       break;
     case 'hello_challenge':
       requiredFields(message, ['challenge', 'audience'], []);

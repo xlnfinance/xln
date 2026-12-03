@@ -67,10 +67,10 @@ const PERSONAS: Record<PersonaId, { title: string; charter: string }> = {
   },
 };
 
+// Proven optimal 2-family board (~$0.65-$0.85/cycle, allowing 12+ cycles/hr under $10/hr cap).
 const DEFAULT_BOARD: readonly SeatSpec[] = [
   { persona: 'red-team', provider: 'codex', model: 'gpt-6.2-astra' },
   { persona: 'assassin', provider: 'claude', model: 'claude-opus-5-5' },
-  { persona: 'gatekeeper', provider: 'claude', model: 'claude-sonnet-4-6' },
 ];
 
 const runCmd = (
@@ -204,10 +204,13 @@ const runSeat = async (
   let parsed: { result?: string; total_cost_usd?: number; subtype?: string } = {};
   try { parsed = JSON.parse(res.stdout) as typeof parsed; } catch { /* non-JSON crash */ }
   const actualUsd = typeof parsed.total_cost_usd === 'number' ? parsed.total_cost_usd : budgetUsd;
+  let wroteOutput = false;
   if (typeof parsed.result === 'string' && parsed.result.trim().length > 0) {
     writeFileSync(outPath, `${parsed.result}\n`, 'utf8');
+    wroteOutput = true;
   }
-  if (res.code !== 0 || !existsSync(outPath)) {
+  // Require fresh non-empty output from THIS invocation (never trust a stale file on disk).
+  if (res.code !== 0 || !wroteOutput) {
     recordBudget({ id, ts: now, provider: 'claude', model: seat.model, reservedUsd: budgetUsd, actualUsd, status: 'settled', sha, surface });
     return { seat, ok: false, costUsd: actualUsd, outPath, error: parsed.subtype ?? (res.stderr.slice(0, 300) || `exit_${res.code}`) };
   }

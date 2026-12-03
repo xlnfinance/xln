@@ -34,10 +34,12 @@ test('offline target and ingress rejection are loud transport failures', () => {
     'P2P_INBOUND_ENTITY_INPUT_REJECTED:INBOUND_ENTITY_RUNTIME_QUIESCING: ' +
       'entity=0x11 signer=0x22 txTypes=accountInput',
   ));
+  // Per-peer inbound envelope rejections stay loud errors but never tear down
+  // the shared relay session for other honest peers.
   expect(errors).toEqual([
     'WS_RELAY_FATAL',
     'WS_RELAY_FATAL',
-    'WS_RELAY_FATAL',
+    'WS_RELAY_PEER_ENVELOPE_REJECTED',
   ]);
   expect(warnings).toEqual([]);
 
@@ -45,7 +47,7 @@ test('offline target and ingress rejection are loud transport failures', () => {
   expect(errors).toEqual([
     'WS_RELAY_FATAL',
     'WS_RELAY_FATAL',
-    'WS_RELAY_FATAL',
+    'WS_RELAY_PEER_ENVELOPE_REJECTED',
     'WS_RELAY_FATAL',
   ]);
   expect(warnings).toEqual([]);
