@@ -3,10 +3,16 @@ import { parseXlnInvoice } from '../../frontend/src/lib/utils/xlnInvoice';
 import {
   PRICE_TICK_SCALE,
   buildHttp402Challenge,
+  buildOtcReconciliationReceipt,
   computeTwoSidedQuote,
   createInvoiceLink,
+  createOtcFirmQuote,
+  createOtcQuoteRequest,
   createXlnClient,
+  formatOtcReconciliationCsv,
   parseInvoiceLink,
+  signOtcAccept,
+  verifyOtcAccept,
   withXlnHttp402,
 } from './index';
 
@@ -167,5 +173,126 @@ describe('@xln/sdk', () => {
     expect(longCap.askSizeMinor).toBe(5_000_000n);
     expect(longCap.askPriceTicks).toBeLessThan(neutral.askPriceTicks);
     expect(longCap.askPriceTicks).toBeGreaterThan(longCap.bidPriceTicks);
+  });
+
+  test('OTC commercial flow signs/verifies firm quotes, rejects tampering/expiry, and enforces unaffiliated MML accounting', async () => {
+    const MAKER = `0x${'22'.repeat(32)}`;
+    const req = createOtcQuoteRequest({
+      requestId: 'req-otc-0001',
+      makerEntityId: MAKER,
+      takerEntityId: ALICE,
+      sourceJurisdictionId: 'tron-mainnet',
+      targetJurisdictionId: 'ethereum-mainnet',
+      sellTokenId: 2,
+      buyTokenId: 1,
+      sellAmountMinor: 50_000_000_000n, // 50,000 USDT (6 dec)
+      maxSlippageBps: 15n,
+      ttlMs: 30_000,
+      nowMs: 1_735_000_000_000,
+    });
+    expect(req.expiresAtMs).toBe(1_735_000_030_000);
+    expect(() =>
+      createOtcQuoteRequest({ ...req, makerEntityId: ALICE, takerEntityId: ALICE, ttlMs: 30_000, nowMs: req.createdAtMs }),
+    ).toThrow('XLN_SDK_OTC_SELF_DEAL_FORBIDDEN');
+
+    const quote = await createOtcFirmQuote({
+      quoteId: 'q-otc-0001',
+      requestId: req.requestId,
+      makerEntityId: MAKER,
+      takerEntityId: ALICE,
+      sourceJurisdictionId: req.sourceJurisdictionId,
+      targetJurisdictionId: req.targetJurisdictionId,
+      sellTokenId: 2,
+      buyTokenId: 1,
+      sellAmountMinor: 50_000_000_000n,
+      buyAmountMinor: 49_975_000_000n,
+      feeBps: 5n,
+      issuedAtMs: 1_735_000_001_000,
+      expiresAtMs: 1_735_000_031_000,
+    });
+    expect(quote.impliedRateTicks).toBe(99_950_000n);
+    expect(quote.quoteDigest).toMatch(/^0x[0-9a-f]{64}$/);
+
+    const sign = (msg: string) => `sig:${ALICE}:${msg.length}`;
+    const verify = (msg: string, sig: string, signer: string) => sig === `sig:${signer}:${msg.length}`;
+
+    await expect(
+      signOtcAccept({
+        quote,
+        clientOrderId: 'ord-expired-1',
+        minReceiveMinor: 49_970_000_000n,
+        acceptedAtMs: quote.expiresAtMs + 1,
+        sign,
+      }),
+    ).rejects.toThrow('XLN_SDK_OTC_QUOTE_EXPIRED');
+
+    await expect(
+      signOtcAccept({
+        quote,
+        clientOrderId: 'ord-slip-1',
+        minReceiveMinor: quote.buyAmountMinor + 1n,
+        acceptedAtMs: quote.issuedAtMs + 500,
+        sign,
+      }),
+    ).rejects.toThrow('XLN_SDK_OTC_MIN_RECEIVE_EXCEEDS_QUOTE');
+
+    const accept = await signOtcAccept({
+      quote,
+      clientOrderId: 'ord-otc-0001',
+      minReceiveMinor: 49_975_000_000n,
+      acceptedAtMs: quote.issuedAtMs + 500,
+      sign,
+    });
+    await verifyOtcAccept({ quote, accept, verify });
+    await expect(
+      verifyOtcAccept({ quote, accept: { ...accept, signature: 'sig:forged' }, verify }),
+    ).rejects.toThrow('XLN_SDK_OTC_ACCEPT_SIGNATURE_INVALID');
+
+    const unaffiliatedSettled = buildOtcReconciliationReceipt({
+      accept,
+      quote,
+      sourceLeg: { jurisdictionId: 'tron-mainnet', tokenId: 2, amountMinor: 50_000_000_000n, status: 'settled', proofNonce: 7 },
+      targetLeg: { jurisdictionId: 'ethereum-mainnet', tokenId: 1, amountMinor: 49_975_000_000n, status: 'settled', proofNonce: 12 },
+      bilateralNetBeforeMinor: 10_000_000_000n,
+      notionalUsdCents: 5_000_000n,
+      counterpartiesAffiliated: false,
+      settledAtMs: quote.issuedAtMs + 900,
+    });
+    expect(unaffiliatedSettled.status).toBe('settled');
+    expect(unaffiliatedSettled.bilateralNetAfterMinor).toBe(60_000_000_000n);
+    expect(unaffiliatedSettled.mmlEligibleObligationUsdCents).toBe(5_000_000n);
+
+    // Affiliated fills and single-leg pending fills must NEVER count toward MML.
+    const affiliated = buildOtcReconciliationReceipt({
+      accept,
+      quote,
+      sourceLeg: { jurisdictionId: 'tron-mainnet', tokenId: 2, amountMinor: 50_000_000_000n, status: 'settled' },
+      targetLeg: { jurisdictionId: 'ethereum-mainnet', tokenId: 1, amountMinor: 49_975_000_000n, status: 'settled' },
+      bilateralNetBeforeMinor: 0n,
+      notionalUsdCents: 5_000_000n,
+      counterpartiesAffiliated: true,
+      settledAtMs: quote.issuedAtMs + 900,
+    });
+    expect(affiliated.mmlEligibleObligationUsdCents).toBe(0n);
+
+    const oneLegPending = buildOtcReconciliationReceipt({
+      accept,
+      quote,
+      sourceLeg: { jurisdictionId: 'tron-mainnet', tokenId: 2, amountMinor: 50_000_000_000n, status: 'settled' },
+      targetLeg: { jurisdictionId: 'ethereum-mainnet', tokenId: 1, amountMinor: 49_975_000_000n, status: 'pending' },
+      bilateralNetBeforeMinor: 0n,
+      notionalUsdCents: 5_000_000n,
+      counterpartiesAffiliated: false,
+      settledAtMs: quote.issuedAtMs + 900,
+    });
+    expect(oneLegPending.status).toBe('pending');
+    expect(oneLegPending.mmlEligibleObligationUsdCents).toBe(0n);
+
+    const csv = formatOtcReconciliationCsv([unaffiliatedSettled, affiliated]);
+    const lines = csv.split('\n');
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain('mml_eligible_usd_cents');
+    expect(lines[1]).toContain(',false,5000000,');
+    expect(lines[2]).toContain(',true,0,');
   });
 });

@@ -171,7 +171,7 @@ const responseJson = async (response: Response): Promise<Record<string, unknown>
 };
 
 const pairPackedRuntime = async (state: string): Promise<RemoteRuntimeAdapter> => {
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + 25_000;
   let lastError: unknown = null;
   while (Date.now() < deadline) {
     let adapter: RemoteRuntimeAdapter | null = null;

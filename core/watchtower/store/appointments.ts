@@ -58,8 +58,8 @@ export const assertEncryptedLastResortPayload = (payload: TowerLastResortPayload
   }
 };
 
-const buildReceiptMessage = (receipt: TowerReceiptV1): string =>
-  `xln:watchtower:receipt:v1|${receipt.towerId}|${receipt.lookupKey}|${receipt.runtimeId}|${receipt.height}|${receipt.bundleHash}|${Math.max(0, Math.floor(Number(receipt.sequence || 0)))}|${Math.max(0, Math.floor(Number(receipt.slot || 0)))}|${String(receipt.towerMode || 'blind_backup')}|${Math.max(0, Math.floor(Number(receipt.storedBytes || 0)))}|${Math.max(0, Math.floor(Number(receipt.maxStoredBytes || 0)))}|${Math.max(0, Math.floor(Number(receipt.expiresAt || 0)))}`;
+export const buildWatchtowerReceiptMessage = (receipt: TowerReceiptV1): string =>
+  `xln:watchtower:receipt:v1|${receipt.towerId}|${receipt.lookupKey}|${receipt.runtimeId}|${receipt.height}|${receipt.bundleHash}|${Math.max(0, Math.floor(Number(receipt.sequence || 0)))}|${Math.max(0, Math.floor(Number(receipt.slot || 0)))}|${String(receipt.towerMode || 'blind_backup')}|${Math.max(0, Math.floor(Number(receipt.storedBytes || 0)))}|${Math.max(0, Math.floor(Number(receipt.maxStoredBytes || 0)))}|${Math.max(0, Math.floor(Number(receipt.expiresAt || 0)))}|${receipt.appointmentSequence === null || receipt.appointmentSequence === undefined ? '' : Math.max(0, Math.floor(Number(receipt.appointmentSequence)))}`;
 
 const sortStoredBundles = (bundles: StoredLookupDoc['bundles']): StoredLookupDoc['bundles'] =>
   bundles.sort((left, right) => {
@@ -207,7 +207,7 @@ const prepareAppointment = async (
   };
   const receipt = {
     ...unsignedReceipt,
-    towerSignature: await context.signer.signMessage(buildReceiptMessage(unsignedReceipt)),
+    towerSignature: await context.signer.signMessage(buildWatchtowerReceiptMessage(unsignedReceipt)),
   };
   // A newer short-TTL tail must not erase the snapshot's longer signed promise.
   // Missing/null expiry was signed as zero and grants no retention lifetime.

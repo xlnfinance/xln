@@ -72,6 +72,13 @@ export type LastResortEntityContext = {
   depositoryAddress: string;
   rpcUrl: string;
   entityState: EntityState;
+  /**
+   * Optional on-chain `watchtowerMinSequence[entity]` floor observed after a prior
+   * revocation. When greater than `claim.proofNonce`, the appointment uses this
+   * sequence so a revoked owner can appoint a replacement tower for an active
+   * dispute without waiting for a new proof nonce.
+   */
+  watchtowerMinSequence?: number;
 };
 
 type FrozenProofClaim = {
@@ -159,6 +166,11 @@ const buildLastResortPayload = async (
   lastResortWindowSeconds: number,
   finalProofbody: TowerProofBody,
 ): Promise<TowerLastResortPayloadV1> => {
+  const minSequence =
+    entity.watchtowerMinSequence !== undefined && Number.isSafeInteger(entity.watchtowerMinSequence)
+      ? Math.max(0, entity.watchtowerMinSequence)
+      : 0;
+  const appointmentSequence = Math.max(claim.proofNonce, minSequence);
   const ownerAuthorizationHash = computeWatchtowerCounterDisputeAuthorizationHash(
     entity.chainId,
     entity.depositoryAddress,
@@ -168,7 +180,7 @@ const buildLastResortPayload = async (
     claim.proofNonce,
     claim.proofBodyHash,
     lastResortWindowSeconds,
-    claim.proofNonce,
+    appointmentSequence,
   );
   const { leftArguments, rightArguments } = buildWatchedSideArguments(
     entity,
@@ -186,7 +198,7 @@ const buildLastResortPayload = async (
     watchedEntityId: entity.entityId,
     towerAddress: context.towerSignerAddress,
     lastResortWindowSeconds,
-    appointmentSequence: claim.proofNonce,
+    appointmentSequence,
     ownerAuthorizationHanko: buildSingleSignerHanko(
       entity.entityId,
       ownerAuthorizationHash,
@@ -220,7 +232,7 @@ const buildLastResortPayload = async (
       claim.watchSeed,
     ),
     actionKind: 'counter_dispute_only',
-    appointmentSequence: claim.proofNonce,
+    appointmentSequence,
     proofNonce: claim.proofNonce,
     proofBodyHash: claim.proofBodyHash,
     responseMode: 'last_resort',

@@ -2,13 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Wallet } from 'ethers';
+import { Wallet, verifyMessage } from 'ethers';
 
 import { handleLendingOfferEntityTx } from '../../entity/tx/handlers/payments/lending';
 import { FailureDispositionError } from '../../protocol/errors/failure-taxonomy';
 import { reportRelayClientError } from '../../network/p2p/p2p';
 import { assertWatchtowerDepositoryAllowed } from '../../watchtower/action';
 import { createWatchtowerStore } from '../../watchtower/store';
+import { buildWatchtowerReceiptMessage } from '../../watchtower/store/appointments';
 import { createEmptyEnv } from '../../runtime/composition';
 import type { EntityState } from '../../entity/types';
 import { PersistentAccountStateMap } from '../../account/state/persistent-state-map';
@@ -151,11 +152,23 @@ describe('Mainnet audit epoch-4 security regressions (Lending, Relay, Watchtower
         };
       };
 
-      await store.upsertAppointment(await makeAppointment(10, 10, 1000));
+      const receipt = await store.upsertAppointment(await makeAppointment(10, 14, 1000));
+      // Tower receipt signature must cryptographically bind appointmentSequence (post-revocation floor > proofNonce).
+      expect(receipt.appointmentSequence).toBe(14);
+      expect(receipt.towerSignature).toBeTruthy();
+      expect(
+        verifyMessage(buildWatchtowerReceiptMessage(receipt), receipt.towerSignature ?? '').toLowerCase(),
+      ).toBe(store.signerAddress);
+      expect(
+        verifyMessage(
+          buildWatchtowerReceiptMessage({ ...receipt, appointmentSequence: 10 }),
+          receipt.towerSignature ?? '',
+        ).toLowerCase(),
+      ).not.toBe(store.signerAddress);
       // Action-only lookup key must NOT be returned as a blind_backup restore snapshot.
       expect(await store.getLatest(lookupKey)).toBeNull();
       // Restored older replica signing proofNonce=9 at a newer timestamp must NEVER overwrite proofNonce=10.
-      await expect(store.upsertAppointment(await makeAppointment(9, 11, 2000))).rejects.toThrow('TOWER_APPOINTMENT_PROOF_STALE');
+      await expect(store.upsertAppointment(await makeAppointment(9, 15, 2000))).rejects.toThrow('TOWER_APPOINTMENT_PROOF_STALE');
     } finally {
       await store.close();
       rmSync(dir, { recursive: true, force: true });

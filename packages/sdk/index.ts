@@ -218,3 +218,23 @@ export {
   type MmQuotePolicy,
   type MmTwoSidedQuote,
 } from './mm-bot';
+
+export {
+  buildOtcAcceptMessage,
+  buildOtcReconciliationReceipt,
+  createOtcFirmQuote,
+  createOtcQuoteRequest,
+  formatOtcReconciliationCsv,
+  signOtcAccept,
+  verifyOtcAccept,
+  type OtcFirmQuote,
+  type OtcFirmQuoteInput,
+  type OtcLegStatus,
+  type OtcMessageSigner,
+  type OtcMessageVerifier,
+  type OtcQuoteRequest,
+  type OtcQuoteRequestInput,
+  type OtcReconciliationInput,
+  type OtcReconciliationReceipt,
+  type OtcSignedAccept,
+} from './otc';
