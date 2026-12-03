@@ -944,8 +944,13 @@ export class RuntimeWsClient {
       this.ws?.close();
       return;
     }
-    // Authenticate every post-handshake direct frame BEFORE routing errors or
-    // application frames so an unauthenticated error cannot abort recovery RPCs.
+    // Duplicate hello_ack after handshake is idempotent and must not hit
+    // post-handshake session-MAC or replay-timestamp checks; every other frame
+    // (including post-handshake error frames) must authenticate first.
+    if (msg.type === 'hello_ack') {
+      this.handleHandshakeMessage(msg);
+      return;
+    }
     if (!this.verifyInboundDirectFrame(msg)) return;
     if (this.handleHandshakeMessage(msg)) return;
     if (typeof msg.from === 'string' && typeof msg.fromEncryptionPubKey === 'string') {

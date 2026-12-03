@@ -7,7 +7,7 @@
  * Uses only local authenticated CLIs (`codex`, `claude`) and stores ephemeral
  * budget/coverage telemetry under `/tmp` so working trees stay clean.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 
@@ -105,17 +105,27 @@ const readBudgetEntries = (): BudgetEntry[] => {
     .map(line => JSON.parse(line) as BudgetEntry);
 };
 
-/** Rolling 60m paid spend: settled runs use actualUsd; unresolved holds retain reservedUsd. */
+/**
+ * Rolling 60m paid spend: fold every reservation to its latest status first.
+ * Unresolved holds NEVER expire on a new hour; only settled spend ages out
+ * after the 60-minute rolling window (AGENTS.md Quorum reservation invariant).
+ */
 const rollingPaidSpendUsd = (now: number): number => {
   const cutoff = now - ROLLING_WINDOW_MS;
   const latestById = new Map<string, BudgetEntry>();
   for (const entry of readBudgetEntries()) {
-    if (entry.ts >= cutoff) latestById.set(entry.id, entry);
+    latestById.set(entry.id, entry);
   }
   let total = 0;
   for (const entry of latestById.values()) {
     if (entry.provider !== 'claude') continue;
-    total += entry.status === 'settled' && entry.actualUsd !== null ? entry.actualUsd : entry.reservedUsd;
+    if (entry.status !== 'settled') {
+      total += entry.reservedUsd;
+      continue;
+    }
+    if (entry.ts >= cutoff) {
+      total += entry.actualUsd !== null ? entry.actualUsd : entry.reservedUsd;
+    }
   }
   return Number(total.toFixed(4));
 };
@@ -182,12 +192,16 @@ const runSeat = async (
   seat: SeatSpec, prompt: string, outPath: string, budgetUsd: number, sha: string, surface: string,
 ): Promise<{ seat: SeatSpec; ok: boolean; costUsd: number; outPath: string; error?: string }> => {
   if (seat.provider === 'codex') {
+    // Clear any stale output file before spawning so a silent empty run can
+    // never inherit an older report on the same SHA/surface.
+    if (existsSync(outPath)) unlinkSync(outPath);
     const res = await runCmd(
       'codex',
       ['exec', '--sandbox', 'read-only', '--model', seat.model, '-c', 'model_reasoning_effort="high"', '-o', outPath, prompt],
       { timeoutMs: 420_000 },
     );
-    return { seat, ok: res.code === 0 && existsSync(outPath), costUsd: 0, outPath, ...(res.code !== 0 ? { error: res.stderr.slice(0, 300) } : {}) };
+    const hasOutput = existsSync(outPath) && readFileSync(outPath, 'utf8').trim().length > 0;
+    return { seat, ok: res.code === 0 && hasOutput, costUsd: 0, outPath, ...(res.code !== 0 || !hasOutput ? { error: res.stderr.slice(0, 300) || 'empty_output' } : {}) };
   }
   const now = Date.now();
   const used = rollingPaidSpendUsd(now);

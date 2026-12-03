@@ -1,29 +1,17 @@
 import { asTokenId } from '../../protocol/units';
 import { wholeUsdToTokenAmount } from '../../jurisdiction/machine/config/usd-reference-rate';
 import type { RuntimeReplica } from '../../runtime/types';
-import type { EntityInput, EntityReplica } from '../../entity/types';
-import type { Delta } from '../../types/account';
+import type { EntityReplica } from '../../entity/types';
 import type { FrameLogEntry } from '../../types/logging';
 import type { JAdapter, JTokenInfo } from '../../jurisdiction/adapter/types';
 import { deriveDelta, isLeftEntity } from '../../account/utils';
 import { createEmptyBatch, batchAddReserveToReserve } from '../../jurisdiction/machine/batch';
 import { formatRuntime } from '../../qa/runtime-ascii';
-import { advanceScenarioTime } from '../harness/helpers';
+import { advanceScenarioTime, assertBilateralSync, getProcess } from '../harness/helpers';
 import { submitSignedScenarioBatch } from '../harness/j-batch-submit';
 import { DEFAULT_TOKENS } from '../../jurisdiction/machine/config/default-tokens';
 
-type ProcessFn = (env: RuntimeReplica, inputs?: EntityInput[], delay?: number, single?: boolean) => Promise<RuntimeReplica>;
-
-// Lazy-loaded runtime function avoids the scenario -> runtime -> scenario import cycle.
-let cachedProcess: ProcessFn | null = null;
-
-export const getProcess = async (): Promise<ProcessFn> => {
-  if (!cachedProcess) {
-    const runtime = await import('../../runtime');
-    cachedProcess = runtime.processRuntime;
-  }
-  return cachedProcess;
-};
+export { assertBilateralSync, getProcess };
 
 export const USDC_TOKEN_ID = asTokenId(1);
 export const DECIMALS = BigInt(DEFAULT_TOKENS[USDC_TOKEN_ID - 1]!.decimals);
@@ -233,65 +221,4 @@ export function getOffdelta(env: RuntimeReplica, entityA: string, entityB: strin
 
   const delta = account.state.deltas.get(tokenId);
   return delta?.offdelta ?? 0n;
-}
-
-export function assertBilateralSync(env: RuntimeReplica, entityA: string, entityB: string, tokenId: number, label: string): void {
-  const [, replicaA] = findReplica(env, entityA);
-  const [, replicaB] = findReplica(env, entityB);
-
-  console.log(`\n[BILATERAL-SYNC ${label}] Checking ${entityA.slice(-4)}←→${entityB.slice(-4)} for token ${tokenId}...`);
-
-  const accountFromA = replicaA.state.accounts.get(entityB);
-  const accountFromB = replicaB.state.accounts.get(entityA);
-  if (!accountFromA) {
-    console.error(`❌ Entity ${entityA.slice(-4)} has NO account with counterparty ${entityB.slice(-4)}`);
-    throw new Error(`BILATERAL-SYNC FAIL at "${label}": Entity ${entityA.slice(-4)} missing account`);
-  }
-  if (!accountFromB) {
-    console.error(`❌ Entity ${entityB.slice(-4)} has NO account with counterparty ${entityA.slice(-4)}`);
-    throw new Error(`BILATERAL-SYNC FAIL at "${label}": Entity ${entityB.slice(-4)} missing account`);
-  }
-
-  const deltaFromA = accountFromA.state.deltas?.get(tokenId);
-  const deltaFromB = accountFromB.state.deltas?.get(tokenId);
-  if (!deltaFromA) {
-    console.error(`❌ Entity ${entityA.slice(-4)} account has NO delta for token ${tokenId}`);
-    throw new Error(`BILATERAL-SYNC FAIL at "${label}": Entity ${entityA.slice(-4)} missing delta for token ${tokenId}`);
-  }
-  if (!deltaFromB) {
-    console.error(`❌ Entity ${entityB.slice(-4)} account has NO delta for token ${tokenId}`);
-    throw new Error(`BILATERAL-SYNC FAIL at "${label}": Entity ${entityB.slice(-4)} missing delta for token ${tokenId}`);
-  }
-
-  const fieldsToCheck: Array<keyof Delta> = [
-    'collateral',
-    'ondelta',
-    'offdelta',
-    'leftCreditLimit',
-    'rightCreditLimit',
-    'leftAllowance',
-    'rightAllowance',
-  ];
-
-  const errors: string[] = [];
-  for (const field of fieldsToCheck) {
-    const valueAB = deltaFromA[field];
-    const valueBA = deltaFromB[field];
-    if (valueAB !== valueBA) {
-      const msg = `  ${field}: ${entityA.slice(-4)} has ${valueAB}, ${entityB.slice(-4)} has ${valueBA}`;
-      console.error(`❌ ${msg}`);
-      errors.push(msg);
-    }
-  }
-
-  if (errors.length > 0) {
-    console.error(`\n❌ BILATERAL-SYNC FAILED at "${label}":`);
-    console.error(`   Account: ${entityA.slice(-4)}←→${entityB.slice(-4)}, token ${tokenId}`);
-    console.error(`   Mismatched fields:\n${errors.join('\n')}`);
-    console.error(`\n   Full deltaFromA (${entityA.slice(-4)} view):`, deltaFromA);
-    console.error(`   Full deltaFromB (${entityB.slice(-4)} view):`, deltaFromB);
-    throw new Error(`BILATERAL-SYNC VIOLATION: ${errors.length} field(s) differ between ${entityA.slice(-4)} and ${entityB.slice(-4)}`);
-  }
-
-  console.log(`✅ [${label}] Bilateral sync OK: ${entityA.slice(-4)}←→${entityB.slice(-4)} token ${tokenId} - all ${fieldsToCheck.length} fields match`);
 }

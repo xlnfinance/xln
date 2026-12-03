@@ -15,6 +15,8 @@ const SCAN_ROOTS = [
   'core/account',
   'core/entity',
   'core/lendbook',
+  'core/paybook',
+  'core/swapbook',
   'core/jurisdiction/machine',
   'core/runtime/frame',
 ];

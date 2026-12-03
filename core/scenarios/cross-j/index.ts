@@ -36,36 +36,38 @@ const waitForLineOrError = (
 ): Promise<string> =>
   new Promise((resolve, reject) => {
     const started = Date.now();
+    let settled = false;
+    const finish = (fn: () => void): void => {
+      if (settled) return;
+      settled = true;
+      clearInterval(timer);
+      fn();
+    };
     const check = () => {
       const text = procInfo.stdoutBuffer.join('');
       for (const err of errors) {
         if (err.test(text)) {
-          clearInterval(timer);
-          reject(new Error(`CROSS_J_${procInfo.role.toUpperCase()}_ERROR: ${text.slice(-2_000)}`));
+          finish(() => reject(new Error(`CROSS_J_${procInfo.role.toUpperCase()}_ERROR: ${text.slice(-2_000)}`)));
           return;
         }
       }
       const match = text.match(success);
       if (match) {
-        clearInterval(timer);
-        resolve(match[0]!);
+        finish(() => resolve(match[0]!));
         return;
       }
       if (Date.now() - started > timeoutMs) {
-        clearInterval(timer);
-        reject(new Error(
+        finish(() => reject(new Error(
           `CROSS_J_${procInfo.role.toUpperCase()}_TIMEOUT waiting ${success}: ${text.slice(-2_000)}`,
-        ));
+        )));
       }
     };
     const timer = setInterval(check, 100);
-    procInfo.proc.once('exit', code => {
-      clearInterval(timer);
-      if (code !== 0 && code !== null) {
-        reject(new Error(
-          `CROSS_J_${procInfo.role.toUpperCase()}_EXIT:${code}: ${procInfo.stdoutBuffer.join('').slice(-2_000)}`,
-        ));
-      }
+    procInfo.proc.once('close', code => {
+      check();
+      finish(() => reject(new Error(
+        `CROSS_J_${procInfo.role.toUpperCase()}_EXIT:${String(code ?? 'null')}: ${procInfo.stdoutBuffer.join('').slice(-2_000)}`,
+      )));
     });
     check();
   });

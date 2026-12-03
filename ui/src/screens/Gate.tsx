@@ -479,7 +479,7 @@ export function Gate() {
 
         {discoveryError ? (
           <div className="gate-error" role="alert">
-            <p>{discoveryError}</p>
+            <p style={{ margin: '0 0 8px' }}>{discoveryError}</p>
             <button type="button" className="btn" onClick={() => setDiscoveryAttempt(attempt => attempt + 1)}>
               Retry
             </button>
