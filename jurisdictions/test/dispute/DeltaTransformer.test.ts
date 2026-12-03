@@ -4,6 +4,7 @@ import hre from "hardhat";
 import type { DeltaTransformer } from "../../typechain-types/index.js";
 import { buildAccountProofBody } from "../../../core/protocol/dispute/proof-builder.ts";
 import { deriveDisputeTokenFinalization } from "../../../core/protocol/dispute/finalization.ts";
+import { lendingExitAmount, settleLendingPayment } from "../../../core/protocol/dispute/lending-covenant.ts";
 import { createEmptyAccountJClaimAccumulator } from "../../../core/account/j-claims/j-claim-accumulator";
 import { isHtlcDeadlineExpired } from "../../../core/account/htlc-deadline.ts";
 import { isHtlcSecretEnforcementWindowClosed } from "../../../core/account/consensus/dispute/deadline-policy.ts";
@@ -980,6 +981,177 @@ describe("DeltaTransformer", function () {
     expect(wantSettlement.after.reserves.left).to.equal(0n);
     expect(wantSettlement.shortfall.rightToLeft).to.equal(wantAmount);
     expect(wantSettlement.newDebt.rightToLeft).to.equal(wantAmount);
+  });
+
+  it("matches TS lendingExitAmount across mid-term accrual, fractional remainder, late cap, and both sides", async function () {
+    const { transformer, registry } = await loadFixture(deployFixture);
+    const nowSec = await time.latest();
+    const openedSec = nowSec - 1_000;
+    const termSec = 10_000;
+    const lateSec = 2_000;
+    const baseClock = {
+      principal: 1_000_003n,
+      interestBps: 735,
+      openedAt: openedSec * 1000,
+      accruedAt: openedSec * 1000,
+      accruedInterest: 0n,
+      interestRemainder: 0n,
+      termMs: termSec * 1000,
+      lateMs: lateSec * 1000,
+    };
+    // Partial repayment in TS produces a non-zero fractional interestRemainder that must carry over identically in Solidity.
+    const partial = settleLendingPayment(baseClock, 50_000n, (openedSec + 3_333) * 1000);
+    expect(partial.clock.interestRemainder > 0n).to.equal(true);
+    const clock = partial.clock;
+
+    const checkpointsSec = [
+      openedSec + 3_333,          // exact accruedAt boundary (elapsed = 0)
+      openedSec + 7_777,          // mid-term accrual with remainder carry
+      openedSec + termSec + 900,  // inside lateMs window
+      openedSec + termSec + lateSec + 5_000, // beyond end: capped at openedAt + termMs + lateMs
+    ];
+
+    for (const creditorIsLeft of [true, false]) {
+      const batch = await transformer.encodeBatch({
+        payment: [],
+        swap: [],
+        pull: [],
+        loans: [{
+          deltaIndex: 0,
+          creditorIsLeft,
+          principal: clock.principal,
+          interestBps: clock.interestBps,
+          openedAt: clock.openedAt,
+          accruedAt: clock.accruedAt,
+          accruedInterest: clock.accruedInterest,
+          interestRemainder: clock.interestRemainder,
+          termMs: clock.termMs,
+          lateMs: clock.lateMs,
+        }],
+      });
+      for (const disputeStartSec of checkpointsSec) {
+        const tsExpectedAmount = lendingExitAmount(clock, disputeStartSec * 1000);
+        const expectedDelta = creditorIsLeft ? tsExpectedAmount : -tsExpectedAmount;
+        const solDeltas = await applyViaRegistry(registry, transformer, [0n], batch, "0x", "0x", [1], {
+          startTs: disputeStartSec,
+          timeoutTs: disputeStartSec + 60,
+        });
+        expect(solDeltas[0]).to.equal(expectedDelta);
+      }
+    }
+  });
+
+  it("matches TS entitlement mirror across mixed HTLC + Swap + partial Pull + TermLoan in one 3-token batch", async function () {
+    const { transformer, registry } = await loadFixture(deployFixture);
+    const nowSec = await time.latest();
+    const startSec = Math.max(10_000, nowSec - 500);
+    const timeoutSec = nowSec; // pull window elapsed
+
+    // 1) Timely HTLC payment (left -> right, token 1)
+    const paySecret = secret("mixed-batch-htlc-secret");
+    const payHash = hashHtlcSecret(paySecret);
+    const payAmount = 700n;
+    // 2) Partial swap (token 1 -> token 2)
+    const swapGive = 1_000n;
+    const swapWant = 3_000n;
+    const swapRatio = 0x5555; // ~33.33%
+    const swapExpected = applyExpectedSwapBatch(
+      [0n, 0n],
+      [{ ownerIsLeft: true, addDeltaIndex: 0, addAmount: swapGive, subDeltaIndex: 1, subAmount: swapWant }],
+      [],
+      [swapRatio],
+    );
+    // 3) Partial cross-j pull on token 3 with non-trivial dust truncation
+    const pullRatio = 0x4001;
+    const pullAmount = 100_007n;
+    const pullProof = buildPullProof("mixed-batch-pull", pullRatio);
+    const ladderHash = ethers.keccak256(
+      ethers.solidityPacked(["bytes32", "bytes32"], [pullProof.fullHash, pullProof.partialRoot]),
+    );
+    await registry.setReveal(LEFT_ENTITY, RIGHT_ENTITY, ladderHash, false, pullRatio, startSec + 5);
+    const expectedPullDelta = (pullAmount * BigInt(pullRatio)) / MAX_FILL_RATIO;
+    // 4) TermLoan on token 3 (right is creditor)
+    const loanClock = {
+      principal: 50_000n,
+      interestBps: 500,
+      openedAt: (startSec - 4_000) * 1000,
+      accruedAt: (startSec - 4_000) * 1000,
+      accruedInterest: 0n,
+      interestRemainder: 0n,
+      termMs: 8_000_000,
+      lateMs: 1_000_000,
+    };
+    const expectedLoanOwed = lendingExitAmount(loanClock, startSec * 1000);
+
+    const encodedBatch = await transformer.encodeBatch({
+      payment: [{
+        deltaIndex: 0,
+        amount: encodeSignedAmount(-payAmount),
+        revealedUntilTimestamp: nowSec + 60,
+        hash: payHash,
+      }],
+      swap: [{
+        ownerIsLeft: true,
+        addDeltaIndex: 0,
+        addAmount: swapGive,
+        subDeltaIndex: 1,
+        subAmount: swapWant,
+      }],
+      pull: [{
+        deltaIndex: 2,
+        amount: encodeSignedAmount(pullAmount),
+        claimedRatio: 0,
+        deadline: nowSec - 1,
+        fullHash: pullProof.fullHash,
+        partialRoot: pullProof.partialRoot,
+        targetRole: false,
+      }],
+      loans: [{
+        deltaIndex: 2,
+        creditorIsLeft: false,
+        principal: loanClock.principal,
+        interestBps: loanClock.interestBps,
+        openedAt: loanClock.openedAt,
+        accruedAt: loanClock.accruedAt,
+        accruedInterest: loanClock.accruedInterest,
+        interestRemainder: loanClock.interestRemainder,
+        termMs: loanClock.termMs,
+        lateMs: loanClock.lateMs,
+      }],
+    });
+
+    const solDeltas = await applyViaRegistry(
+      registry,
+      transformer,
+      [1_500n, 0n, 10_000n],
+      encodedBatch,
+      "0x",
+      encodeTransformerArguments([swapRatio], [paySecret]),
+      [1, 2, 3],
+      { startTs: startSec, timeoutTs: timeoutSec },
+    );
+
+    expect(solDeltas[0]).to.equal(1_500n - payAmount + swapExpected[0]!);
+    expect(solDeltas[1]).to.equal(swapExpected[1]!);
+    expect(solDeltas[2]).to.equal(10_000n + expectedPullDelta - expectedLoanOwed);
+
+    // Mirror finalization conservation across all 3 tokens, including credit beyond collateral & existing debt lock.
+    const t3 = deriveDisputeTokenFinalization({
+      tokenId: 3,
+      leftReserve: 12_000n,
+      rightReserve: 5_000n,
+      collateral: 8_000n,
+      ondelta: 0n,
+      offdelta: solDeltas[2]!,
+      existingDebtOutstanding: { left: 10_000n, right: 0n },
+    });
+    expect(t3.conservation.conserved).to.equal(true);
+    // Left had 12_000 reserve with 10_000 already locked to older FIFO debt => only 2_000 spendable.
+    if (solDeltas[2]! < 0n) {
+      expect(t3.collateralAllocation.right).to.equal(8_000n);
+      expect(t3.reservePaid.leftToRight).to.equal(2_000n);
+      expect(t3.newDebt.leftToRight).to.equal(-solDeltas[2]! - 2_000n);
+    }
   });
 
 });

@@ -26,6 +26,9 @@
 | Core / Lending / Cross-J / TRON / Watchtower / Native Unit Suite | `gate:release` step 4 (76 files) | **PASS (710/710, 4,555 assertions in 101.1s)** |
 | Native TRON 4-Flow + Restore | `compile-tron.cjs` + 7-phase `scripts/tron/native-stand.ts` on local `java-tron 4.8.2.1` | **PASS (7/7 phases: `deploy-graph`, `economic`, `runtime-import`, `cross-network`, `cross-swap`, `same-j`, `same-j-restore` `NATIVE_SAME_J_VERIFIED`)** |
 | React Browser E2E (All 4 Flows) | `prod:smoke:local` with `e2e-payment`, `e2e-lending-availability`, `e2e-swap` + `e2e-lending`, `e2e-cross-swap` | **PASS (`6/6` + `3/3`, `0 skipped`, `local-prod-smoke green`)** |
+| Svelte `/app` Browser E2E | `prod:smoke:local` with `e2e-production-wallet.spec.ts` | **PASS (`6/6`, `0 skipped`, `local-prod-smoke green`)** |
+| System Parallel Scenarios | `bun run test:system:parallel` (`processbatch`, `rebalance`, `settle-rebalance`, `lock-ahb`) | **PASS (4/4 in 5.5s)** |
+| `TS == Solidity` Differential Harness | `hardhat test test/dispute/DeltaTransformer.test.ts` (HTLC + Swap + Cross-J Pull + TermLoan fractional remainder + FIFO debt) | **PASS (13/13 in 57ms)** |
 | Live Production Health | `prod:health:capped-testnet` on `https://xln.finance` | **PASS (`3/3 hubs`, `1/1 watchtower`, `0 open incidents`, `0 degraded`, `offers-ready`)** |
 
 ## Fixes Landed During This Mainnet Pass
