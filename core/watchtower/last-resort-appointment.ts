@@ -200,7 +200,7 @@ const buildLastResortPayload = async (
     const config = entity.entityState.config;
     const validators = config?.validators ?? [];
     const threshold = config?.threshold ?? 1n;
-    const isMultiSignerBoard = validators.length > 1 || threshold > 1n;
+    const isMultiSignerBoard = validators.length > 1;
     if (!isMultiSignerBoard) {
       return buildSingleSignerHanko(
         entity.entityId,

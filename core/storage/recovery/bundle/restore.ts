@@ -68,22 +68,25 @@ const selectRecoveryCandidate = (bundles: RuntimeRecoveryBundleV1[], targetHeigh
   if (candidate.height !== requiredHeight) {
     throw rejectFailure('RECOVERY_BUNDLE_TARGET_HEIGHT_UNAVAILABLE', `RECOVERY_BUNDLE_TARGET_HEIGHT_UNAVAILABLE:${requiredHeight}`);
   }
-  const tipHashOf = (entry: RecoveryCandidate): string => {
-    if (entry.tail && entry.height > entry.snapshot.runtimeHeight) {
-      const tipFrame = (entry.tail.frames || []).find(frame => frame.height === entry.height)
-        ?? (entry.tail.frames || []).at(-1);
-      return String(tipFrame?.postStateHash || tipFrame?.canonicalStateHash || entry.tail.checkpointHash || '').toLowerCase();
-    }
-    return String(entry.snapshot.checkpointHash || '').toLowerCase();
+  const tipPostStateHashOf = (entry: RecoveryCandidate): string => {
+    const frames = entry.tail && entry.height > entry.snapshot.runtimeHeight
+      ? (entry.tail.frames ?? [])
+      : (entry.snapshot.frames ?? []);
+    const tipFrame = frames.find(frame => frame.height === entry.height);
+    if (tipFrame?.postStateHash) return String(tipFrame.postStateHash).toLowerCase();
+    // Height-0 genesis snapshot has no journal frames; use checkpointHash only at height 0.
+    return entry.height === 0 ? String(entry.snapshot.checkpointHash || '').toLowerCase() : '';
   };
-  const chosenTipHash = tipHashOf(candidate);
-  const conflicting = candidates.find(
-    other => other.height === candidate.height && tipHashOf(other) !== chosenTipHash,
-  );
+  const chosenTipHash = tipPostStateHashOf(candidate);
+  const conflicting = candidates.find(other => {
+    if (other.height !== candidate.height) return false;
+    const otherHash = tipPostStateHashOf(other);
+    return chosenTipHash.length > 0 && otherHash.length > 0 && otherHash !== chosenTipHash;
+  });
   if (conflicting) {
     throw rejectFailure(
       'RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT',
-      `RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT:height=${candidate.height}:left=${chosenTipHash}:right=${tipHashOf(conflicting)}`,
+      `RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT:height=${candidate.height}:left=${chosenTipHash}:right=${tipPostStateHashOf(conflicting)}`,
     );
   }
   return candidate;

@@ -50,7 +50,10 @@ export function buildBoardQuorumHanko(input: Readonly<{
 }>): string {
   const board = input.validators.map(raw => {
     const address = raw.trim().toLowerCase();
-    const share = input.shares[raw] ?? input.shares[address] ?? 1n;
+    const share = input.shares[raw] ?? input.shares[address];
+    if (typeof share !== 'bigint' || share <= 0n) {
+      throw new Error(`WATCHTOWER_BOARD_SHARE_MISSING:${raw}`);
+    }
     return { address, share };
   });
   const signing = board.filter(v => input.privateKeysByAddress.has(v.address))
