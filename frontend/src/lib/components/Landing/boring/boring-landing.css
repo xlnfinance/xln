@@ -1,14 +1,16 @@
-/* XLN Editorial Landing — inspired by boring.co's crisp zero-radius print architecture */
+/* XLN Editorial Landing — Swiss institutional clearing architecture (zero-radius ledger print) */
 .bl-root {
-	--bl-cream: #f6efea;
+	--bl-cream: #f5f6f3;
 	--bl-white: #ffffff;
-	--bl-stone: #eae7e1;
-	--bl-mauve: #c2aab0;
-	--bl-sand: #d5b891;
-	--bl-ink: #181616;
-	--bl-ink-muted: #524d4a;
-	--bl-orange: #ff5f23;
-	--bl-orange-dark: #e54e15;
+	--bl-stone: #eaede9;
+	--bl-mauve: #e4ebf2;
+	--bl-sand: #e6f0eb;
+	--bl-ink: #0f1720;
+	--bl-ink-muted: #4b5563;
+	--bl-accent: #0c5c3e;
+	--bl-accent-dark: #084730;
+	--bl-navy: #1c3557;
+	--bl-crimson: #8c1d2c;
 	--bl-serif: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, 'Times New Roman', serif;
 	--bl-sans: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Inter, system-ui, sans-serif;
 	--bl-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -43,8 +45,8 @@
 
 /* Announcement strip */
 .bl-announce {
-	background: var(--bl-orange);
-	color: var(--bl-ink);
+	background: var(--bl-ink);
+	color: var(--bl-cream);
 	font-family: var(--bl-mono);
 	font-size: 12px;
 	letter-spacing: 0.05em;
@@ -91,7 +93,7 @@
 }
 
 .bl-nav a:hover {
-	color: var(--bl-orange);
+	color: var(--bl-accent);
 }
 
 .bl-wordmark {
@@ -106,7 +108,7 @@
 
 .bl-wordmark.header-mark {
 	font-size: 32px;
-	color: var(--bl-orange);
+	color: var(--bl-ink);
 }
 
 .bl-wordmark.inline-mark {
@@ -152,13 +154,13 @@
 }
 
 .bl-btn.primary {
-	background: var(--bl-orange);
-	color: var(--bl-ink);
+	background: var(--bl-accent);
+	color: var(--bl-white);
 	border-color: var(--bl-ink);
 }
 
 .bl-btn.primary:hover {
-	background: var(--bl-orange-dark);
+	background: var(--bl-accent-dark);
 	color: var(--bl-white);
 }
 
@@ -194,7 +196,7 @@
 .bl-dot {
 	width: 8px;
 	height: 8px;
-	background: var(--bl-orange);
+	background: var(--bl-accent);
 	display: inline-block;
 	flex-shrink: 0;
 }
@@ -340,8 +342,8 @@
 .bl-spec-num {
 	font-family: var(--bl-mono);
 	font-size: 12px;
-	font-weight: 600;
-	color: var(--bl-orange);
+	font-weight: 700;
+	color: var(--bl-accent);
 }
 
 .bl-spec-title {
@@ -451,8 +453,8 @@
 	font-size: 11px;
 	text-transform: uppercase;
 	letter-spacing: 0.06em;
-	color: var(--bl-orange);
-	font-weight: 600;
+	color: var(--bl-accent);
+	font-weight: 700;
 }
 
 .bl-story-quote {
@@ -516,7 +518,7 @@
 }
 
 .bl-flow-link:hover {
-	color: var(--bl-orange);
+	color: var(--bl-accent);
 }
 
 /* Guarantees — Mauve & Sand twin spread */
@@ -644,10 +646,10 @@
 	margin-top: 18px;
 }
 
-/* Full-bleed vermilion orange footer */
+/* Full-bleed deep obsidian institutional footer */
 .bl-footer {
-	background: var(--bl-orange);
-	color: var(--bl-ink);
+	background: var(--bl-ink);
+	color: var(--bl-cream);
 	padding: clamp(48px, 6vw, 84px) 0 36px;
 }
 
@@ -657,12 +659,12 @@
 	align-items: flex-end;
 	gap: 20px;
 	padding-bottom: 28px;
-	border-bottom: 1px solid var(--bl-ink);
+	border-bottom: 1px solid rgba(245, 246, 243, 0.22);
 }
 
 .bl-footer-mark {
 	font-size: clamp(48px, 6vw, 80px);
-	color: var(--bl-ink);
+	color: #86efac;
 }
 
 .bl-footer-cols {
@@ -670,7 +672,7 @@
 	grid-template-columns: repeat(4, minmax(0, 1fr));
 	gap: 28px;
 	padding: 36px 0;
-	border-bottom: 1px solid var(--bl-ink);
+	border-bottom: 1px solid rgba(245, 246, 243, 0.22);
 }
 
 .bl-footer-cols h5 {

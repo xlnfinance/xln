@@ -22,23 +22,23 @@
 		{
 			key: 'account',
 			num: '01',
-			title: 'Bilateral Account',
-			desc: 'A shared balance sheet between two parties. Payments, orderbook swaps, and credit lines settle with two signatures — zero gas, zero mempool.',
-			tag: '~50ms',
+			title: 'Bilateral Account Structure',
+			desc: 'Every edge between a client and a clearing bank (or between two hubs) is one bilateral balance sheet: locked on-chain collateral in the center, optional bilateral credit limits on each side, and a signed net delta cursor.',
+			tag: '~50ms · $0 Gas',
 		},
 		{
 			key: 'entity',
 			num: '02',
-			title: 'Programmable Entity',
-			desc: 'Your wallet or on-chain company. Built-in M-of-N Hanko multisig, Class A CONTROL voting shares, and Class B DIVIDEND shares with no contract deploy fee.',
-			tag: 'BFT + Shares',
+			title: 'Banking Hub-and-Spoke Network',
+			desc: 'Wallets, OTC desks, and merchants connect as sovereign spokes to competing clearing hubs (H1, H2, H3) and market makers. Payments route hop-by-hop with zero global broadcast and Hanko M-of-N authority.',
+			tag: 'Hub & Spoke',
 		},
 		{
 			key: 'jurisdiction',
 			num: '03',
-			title: 'Jurisdiction Court (J-Machine)',
-			desc: 'Minimal immutable Depository contracts on EVM and native TRON. Completely silent during normal life — enforces signed proofs and FIFO debt if anyone ghosts.',
-			tag: 'EVM & TRON',
+			title: 'Jurisdiction Court (EVM & TRON)',
+			desc: 'Minimal immutable Depository vaults on EVM and native TRON. Completely silent during normal clearing — enforces latest signed proofs, Watchtower counter-disputes, and FIFO debt only on exit or dispute.',
+			tag: 'Dispute Court',
 		},
 	];
 
@@ -209,11 +209,12 @@
 		<div class="bl-wrap">
 			<div class="bl-arch-grid">
 				<div>
-					<p class="bl-eyebrow"><span class="bl-dot"></span>THE PLUMBING, EXPLAINED WITHOUT JARGON</p>
-					<h2 class="bl-h2">Three boring layers. Each does one job.</h2>
+					<p class="bl-eyebrow"><span class="bl-dot"></span>BANKING HUB-AND-SPOKE + BILATERAL ACCOUNTS</p>
+					<h2 class="bl-h2">Correspondent banking math, cryptographically enforced.</h2>
 					<p class="bl-lead">
-						Most crypto stacks jam payments, governance, and settlement into one crowded global chain.
-						XLN separates them cleanly — click any layer to inspect how it protects you.
+						Instead of broadcasting every coffee or OTC fill to a global blockchain, XLN routes payments
+						through bilateral accounts between sovereign spokes and clearing hubs — with an on-chain court
+						that wakes only on exit or dispute.
 					</p>
 					<div class="bl-cta-row">
 						<a href="/ui/" class="bl-btn primary">Launch Flagship Wallet -&gt;</a>
