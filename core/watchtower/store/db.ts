@@ -192,7 +192,8 @@ export const writeLookup = async (context: WatchtowerStoreContext, doc: StoredLo
       `storedBytes=${nextTotalStoredBytes}:max=${context.maxTotalStoredBytes}`,
     );
   }
-  await context.db.put(storageKey, serialized);
+  // Flush durably to disk before issuing any signed watchtower receipt.
+  await context.db.put(storageKey, serialized, { sync: true });
   usage.bytesByKey.set(storageKey, storedBytes);
   usage.totalStoredBytes = nextTotalStoredBytes;
   invalidateWatchtowerStats(context);

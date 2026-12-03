@@ -31,12 +31,14 @@ const processingTrigger = (state: EntityState): EntityInput[] => {
 const requireIntentId = (value: string, prefix: 'lend' | 'borrow' | 'loan'): void => {
   const id = normalized(value);
   if (!INTENT_ID_RE.test(id) || !id.startsWith(`${prefix}-`)) {
-    throw new Error(`LENDING_INTENT_ID_INVALID:${value}`);
+    throw rejectFailure('LENDING_INTENT_ID_INVALID', `LENDING_INTENT_ID_INVALID:${value}`);
   }
 };
 
 const requirePositiveAmount = (amount: bigint, context: string): void => {
-  if (amount <= 0n) throw new Error(`${context}_AMOUNT_MUST_BE_POSITIVE`);
+  if (amount <= 0n) {
+    throw rejectFailure('LENDING_AMOUNT_INVALID', `${context}_AMOUNT_MUST_BE_POSITIVE`);
+  }
 };
 
 const requireHubAccount = (state: EntityState, hubEntityId: string) => {
@@ -75,7 +77,7 @@ export const handleLendingOfferEntityTx = (
   const termId = normalizeLendingTerm(entityTx.data.termId);
   const interestBps = normalizeInterestBps(entityTx.data.interestBps);
   if (!account.state.deltas.has(entityTx.data.tokenId)) {
-    throw new Error(`LENDING_TOKEN_NOT_ENABLED:${entityTx.data.tokenId}`);
+    throw rejectFailure('LENDING_TOKEN_NOT_ENABLED', `LENDING_TOKEN_NOT_ENABLED:${entityTx.data.tokenId}`);
   }
   return queueAccountTx(entityState, hubEntityId, {
     type: 'lending_fund',

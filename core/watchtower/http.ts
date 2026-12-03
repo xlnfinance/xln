@@ -19,7 +19,7 @@ import {
 import type { WatchtowerStore } from './store';
 import { normalizeLookupKey, WatchtowerGlobalQuotaError } from './store/db';
 import { assertEncryptedLastResortPayload } from './store/appointments';
-import type { WatchtowerSweepResult } from './action';
+import { assertWatchtowerDepositoryAllowed, type WatchtowerSweepResult } from './action';
 import { PushRegistrationQuotaError, type PushStore } from './push/store';
 import {
   PUSH_REGISTRATION_MAX_CLOCK_SKEW_MS,
@@ -220,6 +220,7 @@ const verifyLastResortWatch = (watch: unknown, assertActionRpcUrl: TowerActionRp
   if (!ethers.isAddress(String(candidate['depositoryAddress'] || ''))) {
     throw new Error('TOWER_LAST_RESORT_PAYLOAD_WATCH_DEPOSITORY_INVALID');
   }
+  assertWatchtowerDepositoryAllowed(Number(candidate['chainId']), String(candidate['depositoryAddress']));
   normalizeBytes32(candidate['watchedEntityId'], 'LAST_RESORT_PAYLOAD_WATCH_ENTITY');
   normalizeBytes32(candidate['counterentity'], 'LAST_RESORT_PAYLOAD_WATCH_COUNTERENTITY');
 };

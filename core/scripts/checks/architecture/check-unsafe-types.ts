@@ -13,8 +13,8 @@ const DOUBLE_ASSERTION_DEBT: Readonly<Record<string, number>> = {};
 // makes their removal permanent.
 const TS_SUPPRESSION_DEBT: Readonly<Record<string, number>> = {};
 const NON_NULL_ASSERTION_FILES = 173;
-const NON_NULL_ASSERTION_COUNT = 601;
-const NON_NULL_ASSERTION_SHA256 = 'f88a1b35d6f81f369d31ad06fb516f5dfd80e1b301f8b1022c03b873ec7cebda';
+const NON_NULL_ASSERTION_COUNT = 600;
+const NON_NULL_ASSERTION_SHA256 = '8b63b66ad983ac6bc7bf9db15d0be3b004a4bf059885e1dab47f338f1c8b3545';
 
 type UnsafeTypeCounts = {
   explicitAnyLines: number[];

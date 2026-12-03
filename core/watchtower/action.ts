@@ -31,6 +31,7 @@ type WatchtowerSweepProvider = {
 };
 
 const WATCHTOWER_RPC_READ_TIMEOUT_MS = 10_000;
+const WATCHTOWER_TX_SEND_TIMEOUT_MS = 35_000;
 
 /**
  * The sweep is serial: one RPC that never answers stalled it for every other
@@ -329,6 +330,7 @@ type WatchtowerSweepOptions = {
   lookupKey?: string;
   towerPrivateKey?: string;
   allowedRpcUrls?: string[];
+  allowedDepositories?: Readonly<Record<number, string>>;
   tronFullHost?: string;
   tronSolidityHost?: string;
   tronApiKey?: string;
@@ -427,6 +429,39 @@ export const assertWatchtowerRpcUrlAllowed = (rpcUrl: string, allowedRpcUrls?: s
   const allowed = resolveAllowedRpcUrls(allowedRpcUrls);
   if (!allowed.has(normalized)) {
     throw new Error(`WATCHTOWER_RPC_URL_NOT_ALLOWED:${normalized}`);
+  }
+  return normalized;
+};
+
+const parseAllowedDepositoriesEnv = (): Readonly<Record<number, string>> => {
+  const raw = String(process.env['XLN_WATCHTOWER_ALLOWED_DEPOSITORIES'] || '').trim();
+  if (!raw) return {};
+  const map: Record<number, string> = {};
+  for (const entry of raw.split(',').map(v => v.trim()).filter(Boolean)) {
+    const sep = entry.indexOf(':');
+    if (sep <= 0) throw new Error(`WATCHTOWER_ALLOWED_DEPOSITORIES_INVALID:${entry}`);
+    const chainId = Number(entry.slice(0, sep).trim());
+    const addr = entry.slice(sep + 1).trim().toLowerCase();
+    if (!Number.isSafeInteger(chainId) || chainId < 1 || !ethers.isAddress(addr)) {
+      throw new Error(`WATCHTOWER_ALLOWED_DEPOSITORIES_INVALID:${entry}`);
+    }
+    map[chainId] = addr;
+  }
+  return map;
+};
+
+export const assertWatchtowerDepositoryAllowed = (
+  chainId: number,
+  depositoryAddress: string,
+  allowedDepositories?: Readonly<Record<number, string>>,
+): string => {
+  const normalized = normalizeAddress(depositoryAddress, 'DEPOSITORY');
+  const configured = allowedDepositories ?? parseAllowedDepositoriesEnv();
+  const entries = Object.entries(configured);
+  if (entries.length === 0) return normalized;
+  const expected = configured[chainId]?.toLowerCase();
+  if (!expected || expected !== normalized) {
+    throw new Error(`WATCHTOWER_DEPOSITORY_NOT_ALLOWED:${chainId}:${normalized}`);
   }
   return normalized;
 };
@@ -821,8 +856,10 @@ type WatchtowerSweepContext = {
   towerWallet: Wallet;
   txWaitTimeoutMs: number;
   rpcTimeoutMs: number;
+  txSendTimeoutMs: number;
   customProviderFactory: boolean;
   allowedRpcUrls?: string[];
+  allowedDepositories?: Readonly<Record<number, string>>;
   providerFactory: SweepProviderFactory;
   contractFactory: SweepContractFactory;
 };
@@ -859,7 +896,10 @@ const counterSubmissionIsMoot = (
   atOrAfterDeadline: boolean,
 ): boolean => {
   const selectedNonce = BigInt(account.disputeCounterNonce || 0n);
-  if (selectedNonce === 0n) return false;
+  // Once T has passed with no registered counter-dispute, the contract clears
+  // the signature path and requires the original proof, so a newer counter can
+  // never execute. Mark it moot instead of retrying forever.
+  if (selectedNonce === 0n) return atOrAfterDeadline;
   const selectedIsLeft = Boolean(account.disputeCounterProposerIsLeft);
   if (atOrAfterDeadline) {
     return counter.nonce !== selectedNonce
@@ -881,6 +921,7 @@ const processLastResortAppointment = async (
   const rpcUrl = context.customProviderFactory
     ? watch.rpcUrl
     : assertWatchtowerRpcUrlAllowed(watch.rpcUrl, context.allowedRpcUrls);
+  assertWatchtowerDepositoryAllowed(watch.chainId, watch.depositoryAddress, context.allowedDepositories);
   const provider = context.providerFactory(rpcUrl, watch.chainId);
   const depository = await context.contractFactory(watch, context.towerWallet, provider);
   const acctKey = computeAccountKey(watch.watchedEntityId, watch.counterentity);
@@ -978,7 +1019,7 @@ const processLastResortAppointment = async (
     remedy.lastResortWindowSeconds,
     remedy.appointmentSequence,
     remedy.ownerAuthorizationHanko,
-  ), 'WATCHTOWER_COUNTER_DISPUTE_SEND', rpcTimeoutMs);
+  ), 'WATCHTOWER_COUNTER_DISPUTE_SEND', context.txSendTimeoutMs);
   const receipt = await waitForReceiptWithTimeout(tx, context.txWaitTimeoutMs);
   await appendAppointmentReceipt(
     context,
@@ -1010,6 +1051,9 @@ export const runWatchtowerSweep = async (
   const now = options?.now || (() => Date.now());
   const txWaitTimeoutMs = Math.max(1, Math.floor(Number(options?.txWaitTimeoutMs ?? 15_000)));
   const rpcTimeoutMs = Math.max(1, Math.floor(Number(options?.rpcTimeoutMs ?? WATCHTOWER_RPC_READ_TIMEOUT_MS)));
+  const txSendTimeoutMs = options?.rpcTimeoutMs !== undefined
+    ? rpcTimeoutMs
+    : WATCHTOWER_TX_SEND_TIMEOUT_MS;
   const lastResortAppointments = (await store.listLatestLastResortAppointments())
     .filter((appointment) => appointment.towerMode === 'delayed_last_resort')
     .filter((appointment) => !options?.lookupKey || appointment.lookupKey === options.lookupKey);
@@ -1041,8 +1085,10 @@ export const runWatchtowerSweep = async (
     towerWallet,
     txWaitTimeoutMs,
     rpcTimeoutMs,
+    txSendTimeoutMs,
     customProviderFactory: Boolean(customProviderFactory),
     ...(options?.allowedRpcUrls ? { allowedRpcUrls: options.allowedRpcUrls } : {}),
+    ...(options?.allowedDepositories ? { allowedDepositories: options.allowedDepositories } : {}),
     providerFactory,
     contractFactory,
   };

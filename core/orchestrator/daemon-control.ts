@@ -321,16 +321,26 @@ const sleep = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms));
 };
 
-const fetchWithTimeout = async (
+const fetchAndReadControlResponse = async (
   url: string,
   init: RequestInit,
   timeoutMs: number,
   label: string,
-): Promise<Response> => {
+  onTransportError?: (error: unknown) => never,
+): Promise<unknown> => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(`${label} timed out after ${timeoutMs}ms`), timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    let response: Response;
+    try {
+      response = await fetch(url, { ...init, signal: controller.signal });
+    } catch (error) {
+      if (onTransportError) onTransportError(error);
+      throw error;
+    }
+    // Keep AbortController active until the full response body is read so a
+    // stalled peer that flushes headers cannot hang profile verification forever.
+    return await readControlResponse(response);
   } finally {
     clearTimeout(timer);
   }
@@ -384,7 +394,7 @@ export class DaemonControlClient {
   }
 
   private async get(path: string): Promise<unknown> {
-    const response = await fetchWithTimeout(
+    return await fetchAndReadControlResponse(
       `${this.baseUrl}${path}`,
       {
         method: 'GET',
@@ -393,11 +403,10 @@ export class DaemonControlClient {
       this.timeoutMs,
       `GET ${path}`,
     );
-    return await readControlResponse(response);
   }
 
   private async post(path: string, body: unknown): Promise<unknown> {
-    const response = await fetchWithTimeout(
+    return await fetchAndReadControlResponse(
       `${this.baseUrl}${path}`,
       {
         method: 'POST',
@@ -407,11 +416,10 @@ export class DaemonControlClient {
       this.timeoutMs,
       `POST ${path}`,
     );
-    return await readControlResponse(response);
   }
 
   async verifyProfile(profile: Profile): Promise<ProfileVerifyResult> {
-    const response = await fetchWithTimeout(
+    const rawValue = await fetchAndReadControlResponse(
       `${this.baseUrl}/api/control/gossip/verify-profile`,
       {
         method: 'POST',
@@ -420,16 +428,17 @@ export class DaemonControlClient {
       },
       this.timeoutMs,
       'POST /api/control/gossip/verify-profile',
-    ).catch(error => {
-      // Only a connection that was refused or dropped before any response is an
-      // authority outage (a hub restart drops in-flight requests with ECONNRESET).
-      // HTTP auth, registry/schema corruption and route-hash failures below remain errors.
-      if (error instanceof Error && 'code' in error && (error.code === 'ECONNREFUSED' || error.code === 'ECONNRESET')) {
-        throw new ProfileAuthorityUnavailableError(this.baseUrl, error.code, error);
-      }
-      throw error;
-    });
-    const value = requireBoundaryRecord(await readControlResponse(response), 'CONTROL_PROFILE_VERIFICATION_INVALID');
+      error => {
+        // Only a connection that was refused or dropped before any response is an
+        // authority outage (a hub restart drops in-flight requests with ECONNRESET).
+        // HTTP auth, registry/schema corruption and route-hash failures below remain errors.
+        if (error instanceof Error && 'code' in error && (error.code === 'ECONNREFUSED' || error.code === 'ECONNRESET')) {
+          throw new ProfileAuthorityUnavailableError(this.baseUrl, error.code, error);
+        }
+        throw error;
+      },
+    );
+    const value = requireBoundaryRecord(rawValue, 'CONTROL_PROFILE_VERIFICATION_INVALID');
     requireExactBoundaryKeys(
       value,
       ['valid'],

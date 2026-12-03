@@ -612,6 +612,8 @@ export class RuntimeWsClient {
         this.ws?.close();
         return true;
       }
+      // Ignore duplicate hello_ack before mutating session keys or replay timestamp.
+      if (this.helloAcknowledged) return true;
       const directPeerRuntimeId = this.helloAudience?.startsWith('xln-runtime:')
         ? normalizeRuntimeId(this.helloAudience.slice('xln-runtime:'.length))
         : '';
@@ -635,7 +637,7 @@ export class RuntimeWsClient {
         this.directPeerEncryptionPubKey = peerKey;
         this.lastInboundAuthTimestamp = msg.auth!.timestamp;
         const serverSessionPubKey = typeof msg.sessionPubKey === 'string' ? msg.sessionPubKey.toLowerCase() : '';
-        if (this.sessionEphemeral && !this.helloAcknowledged) {
+        if (this.sessionEphemeral) {
           // The server's ephemeral key arrives inside its runtime-signed
           // hello_ack (verified above); a server that ignores the offer stays
           // on per-frame signatures.
@@ -649,7 +651,6 @@ export class RuntimeWsClient {
           this.sessionEphemeral = null;
         }
       }
-      if (this.helloAcknowledged) return true;
       this.helloAcknowledged = true;
       this.everAuthenticated = true;
       this.connecting = false;
@@ -676,13 +677,19 @@ export class RuntimeWsClient {
   }
 
   private verifyInboundDirectFrame(msg: RuntimeWsMessage): boolean {
-    const directPeerRuntimeId = this.helloAudience?.startsWith('xln-runtime:')
-      ? normalizeRuntimeId(this.helloAudience.slice('xln-runtime:'.length))
+    const configuredAudience = this.options.helloAudience;
+    const directPeerRuntimeId = configuredAudience.startsWith('xln-runtime:')
+      ? normalizeRuntimeId(configuredAudience.slice('xln-runtime:'.length))
       : '';
     // Relay transport errors carry no peer auth. A direct peer error is signed
     // like every other post-handshake frame; accepting an unsigned direct
     // rejection would let a socket attacker halt a Runtime.
     if (!directPeerRuntimeId) return true;
+    if (!this.helloAcknowledged || !this.helloAudience || !this.helloNonce || !this.directPeerEncryptionPubKey) {
+      this.options.onError?.(new Error(`WS_DIRECT_SERVER_AUTH_INVALID:preauth_frame:${msg.type}`));
+      this.ws?.close();
+      return false;
+    }
     const peerKey = typeof msg.fromEncryptionPubKey === 'string' ? msg.fromEncryptionPubKey.toLowerCase() : '';
     const verifiedError = normalizeRuntimeId(msg.from || '') !== directPeerRuntimeId
       || peerKey !== this.directPeerEncryptionPubKey
@@ -931,6 +938,11 @@ export class RuntimeWsClient {
     if (this.closed || generation !== this.lifecycleGeneration) return;
     const msg = this.decodeMessage(raw);
     if (!msg || this.handleHandshakeMessage(msg)) return;
+    if (!this.helloAcknowledged) {
+      this.options.onError?.(new Error(`WS_PREAUTH_FRAME_REJECTED:${msg.type}`));
+      this.ws?.close();
+      return;
+    }
     if (!this.verifyInboundDirectFrame(msg)) return;
     if (typeof msg.from === 'string' && typeof msg.fromEncryptionPubKey === 'string') {
       this.options.onPeerEncryptionKey?.(msg.from, msg.fromEncryptionPubKey);

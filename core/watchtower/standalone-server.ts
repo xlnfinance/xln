@@ -339,6 +339,18 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
   // sweeps sent the same counter-dispute twice from one wallet nonce lane.
   const sweepLock = createSerialLock();
   const scheduler = startLastResortSweep(store, options, sweepLock);
+  // In backup-only mode last-resort sweep is disabled, so run an independent
+  // TTL pruner on the same interval to prevent expired records from exhausting quota.
+  const backupPruneTimer = options.enableLastResortAgent === true
+    ? null
+    : setInterval(() => {
+        void sweepLock(() => store.pruneExpired()).catch((error: unknown) => {
+          watchtowerLog.warn('prune.failed', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      }, Math.max(1_000, Math.floor(Number(options.sweepIntervalMs ?? 30_000))));
+  backupPruneTimer?.unref?.();
   const pushEnabled = options.enablePushWake === true;
   const pushStore = pushEnabled
     ? createPushStore({ ...(options.pushDbPath ? { dbPath: options.pushDbPath } : {}) })
@@ -382,6 +394,7 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
     store,
     pushStore,
     close: async () => {
+      if (backupPruneTimer) clearInterval(backupPruneTimer);
       scheduler.close();
       pushScheduler.close();
       server.stop(true);

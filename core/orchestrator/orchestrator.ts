@@ -243,9 +243,9 @@ const routerConfig: RelayRouterConfig = {
   send: (ws, data) => ws.send(data),
   consumeHelloChallenge: (ws, challenge) => relayHelloChallenges.consume(ws, challenge),
   verifyProfile: profile => {
-    const h1 = hubChildren[0];
-    if (!h1) throw new Error('RELAY_PROFILE_AUTHORITY_H1_MISSING');
-    return verifyManagedHubProfile(h1, args.host, profile);
+    const authorityHub = hubChildren.find(child => child.proc !== null && child.lastHealth?.ok === true) ?? hubChildren[0];
+    if (!authorityHub) throw new Error('RELAY_PROFILE_AUTHORITY_H1_MISSING');
+    return verifyManagedHubProfile(authorityHub, args.host, profile);
   },
 };
 

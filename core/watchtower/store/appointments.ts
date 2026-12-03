@@ -132,6 +132,19 @@ const prepareAppointment = async (
     throw new Error('TOWER_APPOINTMENT_STALE');
   }
   if (
+    towerMode === 'delayed_last_resort'
+    && latestSameSlot?.lastResortPayload
+    && appointment.lastResortPayload
+  ) {
+    const existingProofNonce = Math.max(0, Math.floor(Number(latestSameSlot.lastResortPayload.proofNonce || 0)));
+    const incomingProofNonce = Math.max(0, Math.floor(Number(appointment.lastResortPayload.proofNonce || 0)));
+    const existingSeq = Math.max(0, Math.floor(Number(latestSameSlot.lastResortPayload.appointmentSequence || 0)));
+    const incomingSeq = Math.max(0, Math.floor(Number(appointment.lastResortPayload.appointmentSequence || 0)));
+    if (incomingProofNonce < existingProofNonce || incomingSeq < existingSeq) {
+      throw new Error('TOWER_APPOINTMENT_PROOF_STALE');
+    }
+  }
+  if (
     latestSameSlot
     && latestSameSlot.ownerSignedAt === ownerSignedAt
     && (
@@ -280,11 +293,8 @@ export const getLatest = async (
         : right.snapshot.bundle.height - left.snapshot.bundle.height,
     );
   const best = candidates[0];
-  const bundles = best
-    ? best.tail
-      ? [best.snapshot.bundle, best.tail.bundle]
-      : [best.snapshot.bundle]
-    : [existing.bundles[0]!.bundle];
+  if (!best) return null;
+  const bundles = best.tail ? [best.snapshot.bundle, best.tail.bundle] : [best.snapshot.bundle];
   return {
     receipt: existing.receipts[0]!,
     bundle: bundles[bundles.length - 1]!,
