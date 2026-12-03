@@ -1,17 +1,15 @@
-/* XLN Flagship Design System: obsidian precision, luminous RCPAN scale, security visibility, zero clutter. */
+/* XLN Institutional Fintech Design System: archival paper, obsidian ink, forest emerald, institutional navy. 0% orange. */
 
-:root[data-theme='dark'] .app,
-:root[data-theme='dark'] .gate {
+:root[data-theme='light'] .app {
 	background:
-		radial-gradient(960px 440px at 50% -140px, color-mix(in srgb, var(--accent) 13%, transparent), transparent 72%),
-		radial-gradient(520px 320px at 88% 8%, color-mix(in srgb, var(--coll) 6%, transparent), transparent 70%),
+		radial-gradient(960px 360px at 50% -160px, color-mix(in srgb, var(--accent) 4.5%, transparent), transparent 72%),
 		var(--bg);
 }
 
-:root[data-theme='light'] .app,
-:root[data-theme='light'] .gate {
+:root[data-theme='dark'] .app {
 	background:
-		radial-gradient(920px 400px at 50% -140px, color-mix(in srgb, var(--accent) 7%, transparent), transparent 70%),
+		radial-gradient(960px 380px at 50% -150px, color-mix(in srgb, var(--accent) 8%, transparent), transparent 72%),
+		radial-gradient(540px 300px at 88% 4%, color-mix(in srgb, var(--secondary) 7%, transparent), transparent 70%),
 		var(--bg);
 }
 
@@ -20,93 +18,178 @@
 	position: relative;
 	z-index: 2;
 	margin-bottom: 14px;
-	border-radius: 14px;
-	backdrop-filter: blur(8px);
+	border-radius: var(--radius-l);
 }
 
-/* Hero balance card */
+/* Institutional balance sheet hero card */
 .panel.wallet-overview {
 	border: 1px solid var(--line-2);
-	border-radius: 20px;
-	background:
-		linear-gradient(180deg, color-mix(in srgb, var(--surface) 92%, var(--accent) 8%), var(--surface) 60%);
-	box-shadow:
-		inset 0 1px 0 rgba(255, 255, 255, 0.05),
-		var(--shadow-lift);
+	border-radius: 16px;
+	background: var(--surface);
+	padding: 0;
+	box-shadow: var(--shadow-lift);
 	overflow: hidden;
 }
 
 .panel.wallet-overview .panel-card {
-	padding: 26px 26px 22px;
+	background: var(--surface);
+	border-radius: 0;
+	box-shadow: none;
+	padding: 24px 26px 20px;
+}
+
+.panel-head-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+
+.panel-head-row .wallet-asset-select {
+	min-height: 32px;
+	padding: 4px 28px 4px 10px;
+	border: 1px solid var(--line-2);
+	border-radius: var(--radius-s);
+	background-color: var(--surface-2);
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--ink);
+	max-width: 220px;
 }
 
 .panel.wallet-overview .panel-amount .display {
-	letter-spacing: -0.045em;
-	font-weight: 600;
+	letter-spacing: -0.04em;
+	font-weight: 650;
 }
 
 .panel.wallet-overview .panel-foot {
-	background: color-mix(in srgb, var(--surface-2) 68%, transparent);
+	background: var(--surface-2);
 	border-top: 1px solid var(--line);
+	padding: 11px 26px;
+	font-size: 12.5px;
+}
+
+/* 5-cell institutional balance sheet summary strip inside BalancePanel */
+.balance-sheet-strip {
+	display: grid;
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+	margin-top: 16px;
+	border: 1px solid var(--line);
+	border-radius: var(--radius-m);
+	background: var(--surface-2);
+	overflow: hidden;
+}
+
+.bs-cell {
+	padding: 10px 12px;
+	min-width: 0;
+}
+
+.bs-cell + .bs-cell {
+	border-left: 1px solid var(--line);
+}
+
+.bs-k {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 10.5px;
+	font-weight: 600;
+	letter-spacing: 0.03em;
+	text-transform: uppercase;
+	color: var(--ink-3);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.bs-v {
+	display: block;
+	margin-top: 4px;
+	font-size: 14px;
+	font-weight: 650;
+	color: var(--display);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .frame-live-pill {
 	display: inline-flex;
 	align-items: center;
-	gap: 7px;
+	gap: 6px;
 }
 
 .frame-live-dot {
-	width: 7px;
-	height: 7px;
+	width: 6px;
+	height: 6px;
 	border-radius: 50%;
 	background: var(--coll);
-	box-shadow: 0 0 10px color-mix(in srgb, var(--coll) 80%, transparent);
 }
 
-/* Tactile action dock */
+.foot-watchtower-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--accent);
+	padding: 2px 8px;
+	border-radius: var(--radius-pill);
+	background: var(--accent-dim);
+}
+
+.foot-watchtower-pill.warn {
+	color: var(--secondary);
+	background: var(--secondary-dim);
+}
+
+.foot-watchtower-pill.danger {
+	color: var(--dispute);
+	background: var(--dispute-dim);
+}
+
+/* Tactile institutional action bar */
 .wallet-actions {
 	margin-top: 18px;
 }
 
 .wallet-actions > .btn {
-	border-radius: 12px;
+	border-radius: var(--radius-m);
 	font-weight: 600;
-	transition: transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+	transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
 }
 
 .wallet-actions > .btn:not(.primary) {
-	background: color-mix(in srgb, var(--surface-2) 86%, transparent);
+	background: var(--surface-2);
 	border: 1px solid var(--line-2);
 }
 
 .wallet-actions > .btn:not(.primary):hover:not(:disabled) {
 	border-color: color-mix(in srgb, var(--accent) 45%, var(--line-2));
 	background: var(--surface-3);
-	transform: translateY(-1px);
 }
 
 .wallet-actions > .btn.primary {
-	box-shadow:
-		0 8px 24px color-mix(in srgb, var(--accent) 28%, transparent),
-		inset 0 1px 0 rgba(255, 255, 255, 0.25);
+	background: var(--accent-fill);
+	color: var(--btn-ink);
+	border: 1px solid transparent;
+	box-shadow: 0 1px 2px rgba(15, 23, 32, 0.16);
 }
 
 .wallet-actions > .btn.primary:hover:not(:disabled) {
-	transform: translateY(-1px);
-	box-shadow:
-		0 10px 28px color-mix(in srgb, var(--accent) 38%, transparent),
-		inset 0 1px 0 rgba(255, 255, 255, 0.35);
+	background: var(--accent-2);
 }
 
-/* Luminous XLN RCPAN Bilateral Scale */
+/* Institutional RCPAN Bilateral Scale */
 .unified-capacity.rcpan-panel {
-	margin: 18px 0 6px;
-	padding: 14px 16px;
-	border: 1px solid var(--line-2);
-	border-radius: 14px;
-	background: color-mix(in srgb, var(--surface-2) 82%, var(--bg));
-	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+	margin: 16px 0 4px;
+	padding: 13px 15px;
+	border: 1px solid var(--line);
+	border-radius: var(--radius-m);
+	background: var(--surface-2);
 }
 
 .unified-capacity-head {
@@ -117,7 +200,7 @@
 	flex-wrap: wrap;
 	font-size: 12px;
 	color: var(--ink-2);
-	margin-bottom: 10px;
+	margin-bottom: 9px;
 }
 
 .unified-capacity-metric {
@@ -128,7 +211,7 @@
 
 .unified-capacity-metric strong {
 	color: var(--display);
-	font-weight: 600;
+	font-weight: 650;
 }
 
 .unified-capacity-metric.right .sw {
@@ -140,13 +223,19 @@
 	font-family: var(--font-mono);
 	font-size: 10px;
 	font-weight: 600;
-	letter-spacing: 0.08em;
+	letter-spacing: 0.06em;
 	text-transform: uppercase;
 	color: var(--accent);
 	padding: 2px 8px;
-	border-radius: 999px;
-	border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line-2));
-	background: color-mix(in srgb, var(--accent) 10%, transparent);
+	border-radius: var(--radius-pill);
+	border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+	background: var(--accent-dim);
+}
+
+.rcpan-tag.simple {
+	color: var(--ink-2);
+	border-color: var(--line);
+	background: transparent;
 }
 
 .rcpan-scale {
@@ -154,11 +243,10 @@
 	display: flex;
 	align-items: center;
 	width: 100%;
-	height: 12px;
-	border-radius: 999px;
+	height: 10px;
+	border-radius: var(--radius-pill);
 	background: var(--surface-3);
 	padding: 2px;
-	gap: 0;
 	overflow: visible;
 }
 
@@ -182,60 +270,30 @@
 
 .rc-seg {
 	height: 100%;
-	border-radius: 3px;
+	border-radius: 2px;
 	transition: width var(--dur-slow) var(--ease);
 }
 
-.rc-coll {
-	background: linear-gradient(90deg, color-mix(in srgb, var(--coll) 85%, var(--accent)), var(--coll));
-	box-shadow: 0 0 12px color-mix(in srgb, var(--coll) 55%, transparent);
-}
+.rc-coll { background: var(--coll); }
+.rc-risk { background: var(--risk); }
+.rc-debt { background: var(--debt); }
+.rc-room { background: color-mix(in srgb, var(--ink-2) 24%, transparent); }
+.rc-empty { background: var(--line-2); border-radius: var(--radius-pill); }
 
-.rc-risk {
-	background: var(--risk);
-	box-shadow: 0 0 10px color-mix(in srgb, var(--risk) 50%, transparent);
-}
-
-.rc-debt {
-	background: var(--debt);
-	box-shadow: 0 0 10px color-mix(in srgb, var(--debt) 50%, transparent);
-}
-
-.rc-room {
-	background: color-mix(in srgb, var(--ink-2) 26%, transparent);
-}
-
-.rc-empty {
-	background: var(--line-2);
-	border-radius: 999px;
-}
-
-/* Illuminated Δ Balance Notch */
 .rcpan-notch {
-	flex: 0 0 3px;
-	height: 18px;
+	flex: 0 0 2px;
+	height: 16px;
 	margin: 0 3px;
-	border-radius: 999px;
+	border-radius: 2px;
 	background: var(--display);
-	box-shadow:
-		0 0 10px color-mix(in srgb, var(--accent) 80%, #ffffff),
-		0 0 3px #ffffff;
 }
 
-/* Luminous DeltaBar notch on per-account RCPAN rows too */
-.dbar .notch {
-	width: 2.5px;
-	background: var(--display);
-	box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 75%, #ffffff);
-}
-
-/* Security Posture Ribbon beneath the RCPAN scale */
 .rcpan-security-strip {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 8px;
-	margin-top: 11px;
+	gap: 7px;
+	margin-top: 10px;
 }
 
 .sec-chip {
@@ -245,49 +303,39 @@
 	font-size: 11px;
 	color: var(--ink-2);
 	padding: 3px 9px;
-	border-radius: 999px;
+	border-radius: var(--radius-pill);
 	border: 1px solid var(--line);
-	background: color-mix(in srgb, var(--surface) 80%, transparent);
+	background: var(--surface);
 }
 
-.sec-chip b {
-	color: var(--ink);
-	font-weight: 600;
-}
-
-.sec-chip.secured {
-	border-color: color-mix(in srgb, var(--coll) 35%, var(--line));
-}
-
-.sec-chip.risk {
-	border-color: color-mix(in srgb, var(--risk) 40%, var(--line));
-	color: var(--ink);
-}
-
-.sec-chip.debt {
-	border-color: color-mix(in srgb, var(--debt) 42%, var(--line));
-	color: var(--ink);
-}
-
-.sec-chip.hold {
-	border-color: color-mix(in srgb, var(--hold) 45%, var(--line));
-	color: var(--hold);
-}
-
+.sec-chip b { color: var(--ink); font-weight: 600; }
+.sec-chip.secured { border-color: color-mix(in srgb, var(--coll) 34%, var(--line)); }
+.sec-chip.risk { border-color: color-mix(in srgb, var(--risk) 38%, var(--line)); color: var(--ink); }
+.sec-chip.debt { border-color: color-mix(in srgb, var(--debt) 38%, var(--line)); color: var(--ink); }
+.sec-chip.hold { border-color: color-mix(in srgb, var(--hold) 40%, var(--line)); color: var(--hold); }
 .sec-chip.dispute {
-	border-color: color-mix(in srgb, var(--dispute) 60%, var(--line));
+	border-color: color-mix(in srgb, var(--dispute) 55%, var(--line));
 	background: var(--dispute-dim);
 	color: var(--dispute);
 	font-weight: 600;
 }
 
+.sec-chip.xray { margin-left: auto; background: var(--surface); }
+.sec-chip.xray-btn {
+	cursor: pointer;
+	color: var(--accent);
+	background: var(--accent-dim);
+	border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.sec-chip.xray-btn:hover { border-color: var(--accent); }
+
 /* Segmented Simple | Pro toggle */
 .pro-toggle {
 	display: inline-flex;
 	align-items: center;
-	padding: 3px;
+	padding: 2px;
 	border: 1px solid var(--line-2);
-	border-radius: 999px;
+	border-radius: var(--radius-pill);
 	background: var(--surface-2);
 	gap: 2px;
 }
@@ -298,9 +346,8 @@
 	color: var(--ink-2);
 	font-size: 11px;
 	font-weight: 600;
-	letter-spacing: 0.02em;
-	padding: 5px 12px;
-	border-radius: 999px;
+	padding: 5px 11px;
+	border-radius: var(--radius-pill);
 	cursor: pointer;
 	transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
@@ -310,21 +357,20 @@
 	color: var(--btn-ink);
 }
 
-/* Security & Watchtower Enforcement Card */
+/* Watchtower & Protection Card */
 .recovery-coverage-card .side-box {
 	border: 1px solid var(--line-2);
-	border-radius: 14px;
-	background: linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 65%, var(--surface)), var(--surface));
+	border-radius: 12px;
+	padding: 12px 14px;
+	background: var(--surface);
 }
 
 .recovery-coverage-card.tone-protected .side-box {
-	border-color: color-mix(in srgb, var(--coll) 38%, var(--line-2));
-	box-shadow: inset 0 1px 0 color-mix(in srgb, var(--coll) 20%, transparent);
+	border-color: color-mix(in srgb, var(--coll) 36%, var(--line-2));
 }
 
 .recovery-coverage-card.tone-danger .side-box {
-	border-color: color-mix(in srgb, var(--dispute) 55%, var(--line-2));
-	background: linear-gradient(180deg, color-mix(in srgb, var(--dispute) 10%, var(--surface)), var(--surface));
+	border-color: color-mix(in srgb, var(--dispute) 50%, var(--line-2));
 }
 
 .recovery-coverage-head {
@@ -340,10 +386,9 @@
 	align-items: center;
 	gap: 6px;
 	padding: 4px 10px;
-	border-radius: 999px;
+	border-radius: var(--radius-pill);
 	font-size: 11px;
 	font-weight: 600;
-	letter-spacing: 0.01em;
 }
 
 .status-pulse {
@@ -351,35 +396,23 @@
 	height: 6px;
 	border-radius: 50%;
 	background: currentColor;
-	box-shadow: 0 0 8px currentColor;
 }
 
-.recovery-pill.protected {
-	color: var(--reserve);
-	background: var(--coll-dim);
-}
-
-.recovery-pill.warn {
-	color: var(--debt);
-	background: var(--debt-dim);
-}
-
-.recovery-pill.danger {
-	color: var(--dispute);
-	background: var(--dispute-dim);
-}
+.recovery-pill.protected { color: var(--coll); background: var(--coll-dim); }
+.recovery-pill.warn { color: var(--secondary); background: var(--secondary-dim); }
+.recovery-pill.danger { color: var(--dispute); background: var(--dispute-dim); }
 
 .security-grid {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 10px;
+	gap: 8px;
 	margin-bottom: 10px;
 }
 
 .security-grid > div {
 	padding: 8px 10px;
-	border-radius: 10px;
-	background: color-mix(in srgb, var(--surface-2) 75%, transparent);
+	border-radius: 8px;
+	background: var(--surface-2);
 	border: 1px solid var(--line);
 }
 
@@ -387,7 +420,7 @@
 	display: block;
 	font-size: 10px;
 	font-weight: 600;
-	letter-spacing: 0.05em;
+	letter-spacing: 0.04em;
 	text-transform: uppercase;
 	color: var(--ink-3);
 }
@@ -396,85 +429,125 @@
 	display: block;
 	margin-top: 3px;
 	font-size: 13px;
-	font-weight: 600;
+	font-weight: 650;
 	color: var(--display);
 }
 
-.security-foot {
-	margin: 0;
-	font-size: 11.5px;
+.security-foot { margin: 0; font-size: 11.5px; }
+.recovery-errors { margin: 8px 0 0; padding-left: 16px; font-size: 11px; color: var(--dispute); }
+
+/* 3-place Liquidity Rail Diagram (Move screen) */
+.liquidity-rail {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+	align-items: center;
+	gap: 8px;
+	padding: 12px 14px;
+	border: 1px solid var(--line-2);
+	border-radius: 12px;
+	background: var(--surface);
 }
 
-.recovery-errors {
-	margin: 8px 0 0;
-	padding-left: 16px;
-	font-size: 11px;
-	color: var(--dispute);
+.rail-node {
+	padding: 8px 10px;
+	border-radius: 8px;
+	border: 1px solid var(--line);
+	background: var(--surface-2);
+	min-width: 0;
 }
 
-/* Protocol X-Ray chips */
-.rcpan-tag.simple {
-	color: var(--ink-2);
-	border-color: var(--line);
-	background: transparent;
+.rail-node.is-from {
+	border-color: var(--secondary);
+	background: var(--secondary-dim);
 }
 
-.sec-chip.xray {
-	margin-left: auto;
-	color: var(--ink-2);
-	background: color-mix(in srgb, var(--surface-2) 70%, transparent);
-	border-color: var(--line);
+.rail-node.is-to {
+	border-color: var(--accent);
+	background: var(--accent-dim);
 }
 
-.sec-chip.xray-btn {
-	cursor: pointer;
-	color: var(--reserve);
-	background: var(--coll-dim);
-	border-color: color-mix(in srgb, var(--reserve) 32%, transparent);
-	transition: background 140ms ease, border-color 140ms ease;
-}
-
-.sec-chip.xray-btn:hover {
-	background: color-mix(in srgb, var(--reserve) 20%, transparent);
-	border-color: color-mix(in srgb, var(--reserve) 55%, transparent);
-}
-
-/* Aside polish */
-.side-head {
+.rail-node-k {
 	display: flex;
 	align-items: center;
+	gap: 5px;
+	font-size: 10.5px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: var(--ink-2);
+}
+
+.rail-node-v {
+	display: block;
+	margin-top: 3px;
+	font-size: 13.5px;
+	font-weight: 650;
+	color: var(--display);
+	font-variant-numeric: tabular-nums;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.rail-arrow {
+	color: var(--ink-3);
+	font-size: 13px;
+	font-weight: 600;
+}
+
+/* Account bilateral anatomy 4-metric strip & Sovereignty quorum bar */
+.anatomy-grid {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 8px;
+	margin-bottom: 14px;
+}
+
+.anatomy-cell {
+	padding: 10px 12px;
+	border-radius: 10px;
+	border: 1px solid var(--line);
+	background: var(--surface);
+}
+
+/* When .anatomy-cell also carries .kv for E2E contracts, stack label over value without horizontal borders. */
+.anatomy-cell.kv {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
 	justify-content: space-between;
-	margin-bottom: 8px;
+	gap: 4px;
+	border-top: 1px solid var(--line);
 }
 
-.side-head .side-title {
-	margin: 0;
+.anatomy-cell.kv .k {
+	color: var(--ink-3);
 }
 
+.anatomy-cell.kv .v {
+	text-align: left;
+	color: var(--display);
+}
+
+.anatomy-cell .sec-v {
+	font-size: 15px;
+}
+
+/* Aside & Shell Switcher */
+.side-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.side-head .side-title { margin: 0; }
 .side-count {
 	font-size: 11px;
 	font-weight: 600;
 	color: var(--ink-2);
 	padding: 1px 7px;
-	border-radius: 999px;
+	border-radius: var(--radius-pill);
 	background: var(--surface-2);
 	border: 1px solid var(--line);
 }
 
-/* Competitive Wallet Shell Switcher */
-.shell-switcher {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	padding: 8px 0 4px;
-}
-
-.shell-switcher.compact {
-	flex-direction: row;
-	align-items: center;
-	padding: 0;
-}
-
+.shell-switcher { display: flex; flex-direction: column; gap: 6px; padding: 8px 0 4px; }
+.shell-switcher.compact { flex-direction: row; align-items: center; padding: 0; }
 .shell-switcher-meta {
 	font-size: 10px;
 	font-weight: 600;
@@ -482,16 +555,14 @@
 	text-transform: uppercase;
 	color: var(--ink-3);
 }
-
 .shell-switcher-pills {
 	display: inline-flex;
 	padding: 2px;
-	border-radius: 999px;
+	border-radius: var(--radius-pill);
 	border: 1px solid var(--line-2);
 	background: var(--surface-2);
 	gap: 2px;
 }
-
 .shell-pill {
 	border: 0;
 	background: transparent;
@@ -499,49 +570,29 @@
 	font-size: 11px;
 	font-weight: 600;
 	padding: 4px 9px;
-	border-radius: 999px;
+	border-radius: var(--radius-pill);
 	cursor: pointer;
 }
+.shell-pill.active { background: var(--surface); color: var(--accent); box-shadow: var(--shadow-card); }
+.shell-pill:hover:not(.active) { color: var(--ink); }
 
-.shell-pill.active {
-	background: var(--surface-3);
-	color: var(--accent);
-}
-
-.shell-pill:hover:not(.active) {
-	color: var(--ink);
-}
-
-/* Pro quick-access strip on Home */
-.pro-flow-strip {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
-	margin: 12px 0 18px;
-}
-
+.pro-flow-strip { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 18px; }
 .pro-flow-chip {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	padding: 7px 13px;
-	border-radius: 999px;
+	padding: 6px 12px;
+	border-radius: var(--radius-pill);
 	border: 1px solid var(--line-2);
-	background: color-mix(in srgb, var(--surface) 88%, var(--surface-2));
+	background: var(--surface);
 	color: var(--ink-2);
 	font-size: 12px;
 	font-weight: 500;
 	cursor: pointer;
-	transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+	transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
+.pro-flow-chip:hover { border-color: var(--accent); color: var(--display); }
 
-.pro-flow-chip:hover {
-	border-color: color-mix(in srgb, var(--accent) 55%, var(--line-2));
-	color: var(--display);
-	transform: translateY(-1px);
-}
-
-/* Gate onboarding polish */
 .gate-shell-foot {
 	display: flex;
 	align-items: center;
@@ -551,12 +602,19 @@
 	border-top: 1px solid var(--line);
 }
 
-.home-shell-switch-compact {
-	display: none;
-}
+.home-shell-switch-compact { display: none; }
 
 @media (max-width: 1099px) {
-	.home-shell-switch-compact {
-		display: inline-flex;
-	}
+	.home-shell-switch-compact { display: inline-flex; }
+}
+
+@media (max-width: 760px) {
+	.balance-sheet-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	.bs-cell:nth-child(odd) { border-left: 0; }
+	.bs-cell:nth-child(n + 3) { border-top: 1px solid var(--line); }
+	.anatomy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	.liquidity-rail { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+	.rail-arrow { display: none; }
+	.panel.wallet-overview .panel-card { padding: 18px 16px 16px; }
+	.panel.wallet-overview .panel-foot { padding: 10px 16px; }
 }

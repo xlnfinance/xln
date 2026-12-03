@@ -462,7 +462,7 @@ export function Gate() {
       <div className="gate-sheet">
         <GateMark />
         <h1 className="gate-title">xln</h1>
-        <p className="gate-sub muted">Payments and swaps, under your control.</p>
+        <p className="gate-sub muted">Institutional payments, swaps and lending — under your keys.</p>
         <p
           className={`gate-stack state ${stack ? 'st-settled' : stack === undefined ? 'st-pending' : 'st-dispute'}`}
           data-testid="gate-stack"

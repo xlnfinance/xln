@@ -29,27 +29,28 @@ export function TokenSection({ token, disputed = false, closed = false }: { toke
 				? <p role="status">{closed ? 'Account permanently closed after dispute. The settlement returned funds to your reserve.' : 'Account frozen by dispute. Sending and receiving are unavailable.'}</p>
 				: <DeltaCaption derived={d} format={value => formatLimit(value, meta.decimals)} />}
 			<div className="lane-legend"><Legend /></div>
-			<div style={{ marginTop: 14 }}>
-				<div className="kv">
-					<span className="k">Their credit line to you</span>
-					<span className="v num">{money(d.ownCreditLimit)}</span>
+			{/* Preserve .kv/.v and exact line labels for E2E bilateral account assertions (e2e-collateral, e2e-production-wallet). */}
+			<div className="anatomy-grid" style={{ marginTop: 14, marginBottom: 4 }}>
+				<div className="anatomy-cell kv">
+					<span className="k sec-k">Collateral</span>
+					<span className={`v sec-v num${d.collateral > 0n ? ' st-settled' : ''}`}>{money(d.collateral)}</span>
 				</div>
-				<div className="kv">
-					<span className="k">Your credit line to them</span>
-					<span className="v num">{money(d.peerCreditLimit)}</span>
+				<div className="anatomy-cell kv">
+					<span className="k sec-k">Their credit line to you</span>
+					<span className="v sec-v num">{money(d.ownCreditLimit)}</span>
 				</div>
-				<div className="kv">
-					<span className="k">Collateral</span>
-					<span className={`v num${d.collateral > 0n ? ' st-settled' : ''}`}>{money(d.collateral)}</span>
+				<div className="anatomy-cell kv">
+					<span className="k sec-k">Your credit line to them</span>
+					<span className="v sec-v num">{money(d.peerCreditLimit)}</span>
 				</div>
-				{(d.outTotalHold ?? 0n) > 0n || (d.inTotalHold ?? 0n) > 0n ? (
-					<div className="kv">
-						<span className="k">In flight</span>
-						<span className="v num st-inflight">
-							{money(d.outTotalHold ?? 0n)} out · {money(d.inTotalHold ?? 0n)} in
-						</span>
-					</div>
-				) : null}
+				<div className="anatomy-cell kv">
+					<span className="k sec-k">In flight</span>
+					<span className={`v sec-v num${(d.outTotalHold ?? 0n) > 0n || (d.inTotalHold ?? 0n) > 0n ? ' st-inflight' : ''}`}>
+						{(d.outTotalHold ?? 0n) > 0n || (d.inTotalHold ?? 0n) > 0n
+							? `${money(d.outTotalHold ?? 0n)} out · ${money(d.inTotalHold ?? 0n)} in`
+							: '0'}
+					</span>
+				</div>
 			</div>
 			<button type="button" className="btn quiet" style={{ marginTop: 10 }} onClick={() => setDetails(value => !value)}>
 				Ledger detail <Icon name={details ? 'chevronDown' : 'chevronRight'} size={13} />

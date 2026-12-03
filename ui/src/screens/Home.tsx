@@ -89,14 +89,29 @@ export function Home() {
           {wallet.entityId}
         </span>
       </header>
-      <select className="wallet-asset-select" aria-label="Balance asset" data-testid="home-balance-asset"
-        value={balanceToken?.tokenId ?? 0} onChange={event => setSelectedToken(Number(event.target.value))}>
-        <option value={0}>All assets · USD estimate</option>
-        {balanceTokens.map(token => <option key={token.tokenId} value={token.tokenId}>{getTokenMeta(token.tokenId).symbol}</option>)}
-      </select>
       <div className="dash">
         <div className="dash-main">
-          <BalancePanel wallet={wallet} token={balanceToken} onAddMoney={() => setAddingMoney(true)} />
+          <BalancePanel
+            wallet={wallet}
+            token={balanceToken}
+            onAddMoney={() => setAddingMoney(true)}
+            assetSelector={
+              <select
+                className="wallet-asset-select"
+                aria-label="Balance asset"
+                data-testid="home-balance-asset"
+                value={balanceToken?.tokenId ?? 0}
+                onChange={event => setSelectedToken(Number(event.target.value))}
+              >
+                <option value={0}>All assets · USD estimate</option>
+                {balanceTokens.map(token => (
+                  <option key={token.tokenId} value={token.tokenId}>
+                    {getTokenMeta(token.tokenId).symbol}
+                  </option>
+                ))}
+              </select>
+            }
+          />
           {proMode ? (
             <div className="pro-flow-strip" aria-label="Pro flows" data-testid="home-pro-flows">
               <button type="button" className="pro-flow-chip" onClick={() => navigate('/lend')}>

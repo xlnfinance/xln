@@ -128,10 +128,32 @@ export function Sovereignty() {
 							</span>
 						</div>
 						<p className="note" style={{ marginTop: 10 }}>
-								Green shows on-chain funds, reserve and collateral backing your account claims. Enforcing an account claim requires signed evidence and gas;
+								Emerald shows on-chain funds, reserve and collateral backing your account claims. Enforcing an account claim requires signed evidence and gas;
 								outdated-state disputes must be answered before their deadlines. Keep your wallet online or verify current tower protection.
 								Violet shows unsecured promises: repayment depends on the counterparty. These amounts are not a guarantee of recovery.
 						</p>
+						<div className="anatomy-grid" style={{ marginTop: 14, marginBottom: 4 }} aria-label="Protection quorum overview">
+							<div className="anatomy-cell">
+								<span className="sec-k">Towers configured</span>
+								<strong className="sec-v num">{readRecovery(activeVaultId).towers.length}</strong>
+							</div>
+							<div className="anatomy-cell">
+								<span className="sec-k">Co-signed</span>
+								<strong className={`sec-v num ${cosigned === safety.length ? 'st-settled' : 'st-pending'}`}>
+									{cosigned} / {safety.length}
+								</strong>
+							</div>
+							<div className="anatomy-cell">
+								<span className="sec-k">Dispute ready</span>
+								<strong className={`sec-v num ${alone === safety.length ? 'st-settled' : 'st-pending'}`}>
+									{alone} / {safety.length}
+								</strong>
+							</div>
+							<div className="anatomy-cell">
+								<span className="sec-k">Signed frame</span>
+								<strong className="sec-v num">#{wallet.frameHeight.toLocaleString('en-US')}</strong>
+							</div>
+						</div>
 					</div>
 
 					<div className="card" data-testid="sovereignty-keys">

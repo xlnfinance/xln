@@ -42,7 +42,7 @@ export function Receive() {
 
 	useEffect(() => {
 		let cancelled = false;
-		QRCode.toDataURL(walletHref, { errorCorrectionLevel: 'M', margin: 1, width: 480, color: { dark: '#111111', light: '#f6f4ef' } })
+		QRCode.toDataURL(walletHref, { errorCorrectionLevel: 'M', margin: 1, width: 480, color: { dark: '#0f1720', light: '#f6f7f4' } })
 			.then(dataUrl => {
 				if (!cancelled) setQr(dataUrl);
 			})

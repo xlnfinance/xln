@@ -2,11 +2,12 @@ import type { DerivedDelta } from '@xln/core/api/public/runtime-module';
 import { usdOf } from '../runtime/financial/prices';
 
 /**
- * Position palette. Yours: onchain (brightest green), reserve, coll (green,
- * darker the deeper it sits with a counterparty). Exposure: risk (violet) is
- * what a counterparty owes you with nothing on-chain behind it. Obligation:
- * debt (amber) is what you owe. Room: an unused credit line, a ghost. `this`
- * is the amount being typed; `credit` is kept for the accent-colored bar.
+ * Position palette (0% orange). Yours: onchain (spruce), reserve, coll (forest
+ * emerald, darker the deeper it sits with a counterparty). Exposure: risk
+ * (slate-violet) is what a counterparty owes you with nothing on-chain behind
+ * it. Obligation: debt (institutional navy) is what you owe. Room: an unused
+ * credit line, a ghost. `this` is the amount being typed; `credit` is kept for
+ * the accent-colored bar.
  */
 export type SegmentKind = 'onchain' | 'reserve' | 'coll' | 'risk' | 'debt' | 'room' | 'pend' | 'credit' | 'slate' | 'this';
 
@@ -40,8 +41,8 @@ export function Bar({ segments, height = 6 }: { segments: BarSegment[]; height?:
  *   [room: their line to you][collateral][risk: they owe you unsecured] ‖ [debt: you owe][collateral][room: your line to them]
  *
  * Left half is what we can send, right half what we can receive, the notch is Δ.
- * Money next to the notch is the position; green is backed on-chain, violet is
- * trust, amber is what you owe, and the ghost at each edge is the unused credit
+ * Money next to the notch is the position; emerald is backed on-chain, violet is
+ * trust, navy is what you owe, and the ghost at each edge is the unused credit
  * line. The bar reads as the RCPAN number line: −L_left ≤ Δ ≤ C + L_right. A hold
  * (HTLC in flight) is striped over the inner end of the half it reduces.
  */

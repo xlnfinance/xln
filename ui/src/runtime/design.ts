@@ -7,12 +7,12 @@
 export type Material = 'obsidian' | 'bank' | 'terminal';
 export type Accent = 'sage' | 'indigo' | 'mono' | 'brass' | 'custom';
 export type NumberFont = 'sans' | 'serif' | 'tight';
-export type RiskColor = 'violet' | 'red' | 'orange';
+export type RiskColor = 'violet' | 'red' | 'navy';
 
 export type DesignPrefs = {
 	material: Material;
 	accent: Accent;
-	/** Hex like #6e7cff, used when accent = custom. */
+	/** Hex like #0c5c3e, used when accent = custom. */
 	accentHex: string;
 	numbers: NumberFont;
 	risk: RiskColor;
@@ -20,19 +20,19 @@ export type DesignPrefs = {
 
 export const DESIGN_KEY = 'xln-ui-design';
 
-export const DEFAULT_DESIGN: DesignPrefs = { material: 'obsidian', accent: 'sage', accentHex: '#b8e892', numbers: 'sans', risk: 'violet' };
+export const DEFAULT_DESIGN: DesignPrefs = { material: 'obsidian', accent: 'sage', accentHex: '#0c5c3e', numbers: 'sans', risk: 'violet' };
 
 export const MATERIALS: Array<{ id: Material; title: string; hint: string }> = [
-	{ id: 'obsidian', title: 'XLN Obsidian', hint: 'Deep carbon obsidian, crisp sage-mint accent, razor hairlines.' },
-	{ id: 'bank', title: 'Private bank', hint: 'Warm off-white first, ink on paper. Dark theme is charcoal.' },
+	{ id: 'obsidian', title: 'Institutional', hint: 'Archival paper and crisp obsidian ink with forest emerald primary.' },
+	{ id: 'bank', title: 'Private bank', hint: 'Warm linen paper and charcoal ledger contrast.' },
 	{ id: 'terminal', title: 'Terminal', hint: 'Graphite, phosphor green, numbers in mono everywhere.' },
 ];
 
 export const ACCENTS: Array<{ id: Accent; title: string; hint: string; swatch: string }> = [
-	{ id: 'sage', title: 'XLN Sage', hint: 'Signature luminous sage-mint. Built for deep obsidian.', swatch: '#b8e892' },
+	{ id: 'sage', title: 'Forest Emerald', hint: 'Signature institutional emerald with high-contrast slate pairing.', swatch: '#0c5c3e' },
 	{ id: 'indigo', title: 'Indigo', hint: 'Buttons, links and the active tab in one calm indigo.', swatch: '#635bff' },
-	{ id: 'mono', title: 'Monochrome', hint: 'Ink on ink. The only colors left are the money.', swatch: '#ecedef' },
-	{ id: 'brass', title: 'Brass', hint: 'Warm metal. Expensive, close to the edge.', swatch: '#c9a962' },
+	{ id: 'mono', title: 'Monochrome', hint: 'Ink on ink. The only colors left are the money.', swatch: '#0f1720' },
+	{ id: 'brass', title: 'Brass', hint: 'Muted reserve gold. Restrained metal accent.', swatch: '#c9a962' },
 	{ id: 'custom', title: 'Custom', hint: 'Any hex you like.', swatch: '' },
 ];
 
@@ -43,9 +43,9 @@ export const NUMBER_FONTS: Array<{ id: NumberFont; title: string; hint: string; 
 ];
 
 export const RISK_COLORS: Array<{ id: RiskColor; title: string; hint: string; swatch: string }> = [
-	{ id: 'violet', title: 'Violet', hint: 'Risk is trust, not alarm. Red stays for disputes.', swatch: '#a78bfa' },
-	{ id: 'red', title: 'Red', hint: 'Hurts on sight. Same color as a dispute.', swatch: '#f26d6d' },
-	{ id: 'orange', title: 'Orange', hint: 'Warm spectrum: obligations amber, exposure orange.', swatch: '#fb923c' },
+	{ id: 'violet', title: 'Violet', hint: 'Risk is counterparty trust, not alarm. Crimson stays for disputes.', swatch: '#5b4bb7' },
+	{ id: 'red', title: 'Red', hint: 'Immediate salience. Same family as a dispute.', swatch: '#f26d6d' },
+	{ id: 'navy', title: 'Navy', hint: 'Institutional navy: cool ledger coding for unsecured exposure.', swatch: '#1c3557' },
 ];
 
 const isHex = (value: string): boolean => /^#[0-9a-f]{6}$/i.test(value);

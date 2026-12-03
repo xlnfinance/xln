@@ -623,11 +623,11 @@ export function Swap() {
           <div className="field">
             <div className="field-head">
               <span>{mode === 'cross' ? 'Minimum to receive' : 'You receive'}</span>
-              <span>
+              <span className="num">
                 {mode === 'cross' && targetEntity
-                  ? `into your ${targetEntity.jurisdiction?.name || 'other'} account`
+                  ? `${targetEntity.jurisdiction?.name || 'other'} · room ${formatLimit(receiveCapacity, wantMeta.decimals)}`
                   : hub
-                    ? `from ${hub.label}`
+                    ? `${hub.label} · room ${formatLimit(receiveCapacity, wantMeta.decimals)}`
                     : ''}
               </span>
             </div>

@@ -29,7 +29,8 @@ export function BalanceDetails({ wallet, token }: { wallet: WalletView; token: T
       kind: 'risk' as const,
       key: 'risk' as const,
       id: 'home-risk',
-      label: 'Unsecured',
+      /* Preserve exact label contract asserted by E2E (e2e-repeat-faucet.spec.ts). */
+      label: 'At risk',
       description: 'Counterparty credit',
     },
     {

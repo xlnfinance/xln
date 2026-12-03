@@ -929,7 +929,7 @@ button.crumb:hover {
 
 
 
-/* ---------- gate: one sheet on a soft aurora ---------- */
+/* ---------- gate: institutional archival backdrop ---------- */
 
 .gate {
 	position: relative;
@@ -937,20 +937,16 @@ button.crumb:hover {
 	min-height: 100vh;
 	padding: 56px 20px;
 	background:
-		radial-gradient(60% 50% at 8% 0%, color-mix(in srgb, #a78bfa 38%, transparent), transparent 70%),
-		radial-gradient(50% 45% at 55% 0%, color-mix(in srgb, #fbbf8a 40%, transparent), transparent 70%),
-		radial-gradient(45% 45% at 100% 10%, color-mix(in srgb, #86efac 42%, transparent), transparent 70%),
-		radial-gradient(60% 60% at 100% 100%, color-mix(in srgb, #6ee7b7 28%, transparent), transparent 70%),
-		radial-gradient(60% 60% at 0% 100%, color-mix(in srgb, #c4b5fd 26%, transparent), transparent 70%), var(--bg);
+		radial-gradient(65% 48% at 12% 0%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 72%),
+		radial-gradient(55% 45% at 88% 4%, color-mix(in srgb, var(--secondary) 6%, transparent), transparent 72%),
+		var(--bg);
 }
 
-:root[data-theme='dark'] .gate,
-:root:not([data-theme='light']) .gate {
+:root[data-theme='dark'] .gate {
 	background:
-		radial-gradient(60% 50% at 8% 0%, rgba(122, 115, 255, 0.28), transparent 70%),
-		radial-gradient(50% 45% at 60% 0%, rgba(251, 146, 60, 0.12), transparent 70%),
-		radial-gradient(45% 45% at 100% 10%, rgba(74, 222, 128, 0.14), transparent 70%),
-		radial-gradient(60% 60% at 0% 100%, rgba(167, 139, 250, 0.12), transparent 70%), var(--bg);
+		radial-gradient(65% 48% at 12% 0%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 72%),
+		radial-gradient(55% 45% at 88% 4%, color-mix(in srgb, var(--secondary) 11%, transparent), transparent 72%),
+		var(--bg);
 }
 
 .gate-sheet {
@@ -1327,7 +1323,7 @@ details[open] > summary::before {
 	gap: 16px;
 }
 
-/* A standing warning at the top of a screen: amber, one line of action. */
+/* A standing warning at the top of a screen: institutional navy, one line of action. */
 .notice {
 	display: flex;
 	align-items: flex-start;
@@ -1387,7 +1383,7 @@ details[open] > summary::before {
 	margin: 0;
 }
 
-/* S7 fallback: option tiles never leave a lone orphan on a wide row. */
+/* S7 grid: option tiles never leave a lone orphan on a wide row. */
 .mode-grid {
 	grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
 }
@@ -1439,9 +1435,9 @@ details[open] > summary::before {
 }
 
 @media (max-width: 760px) {
-	/* Mobile Home: five actions in one row, icon over label. */
+	/* Mobile Home: six actions in a balanced 3x2 institutional dock. */
 	.panel-card .actions.pills {
-		grid-template-columns: repeat(5, minmax(0, 1fr));
+		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: 6px;
 	}
 

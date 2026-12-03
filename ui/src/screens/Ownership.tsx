@@ -58,9 +58,9 @@ function CorporatePassportCard({ passport }: { passport: CorporatePassport }) {
 				aria-label="CONTROL cap table distribution"
 				style={{ display: 'flex', height: 8, borderRadius: 4, overflow: 'hidden', background: 'rgba(255,255,255,0.08)', margin: '6px 0 8px' }}
 			>
-				<div style={{ width: `${ctrl.circulatingBps / 100}%`, background: 'var(--accent, #5eead4)' }} title="External circulating (voting)" />
-				<div style={{ width: `${ctrl.ownReserveBps / 100}%`, background: 'var(--warn, #f59e0b)' }} title="Issuer own Depository reserve (non-voting)" />
-				<div style={{ width: `${ctrl.treasuryBps / 100}%`, background: 'rgba(255,255,255,0.22)' }} title="Entity treasury (non-voting)" />
+				<div style={{ width: `${ctrl.circulatingBps / 100}%`, background: 'var(--accent)' }} title="External circulating (voting)" />
+				<div style={{ width: `${ctrl.ownReserveBps / 100}%`, background: 'var(--secondary, #1c3557)' }} title="Issuer own Depository reserve (non-voting)" />
+				<div style={{ width: `${ctrl.treasuryBps / 100}%`, background: 'var(--line-2)' }} title="Entity treasury (non-voting)" />
 			</div>
 			<div className="kv">
 				<span className="k">External circulating (voting)</span>

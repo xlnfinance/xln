@@ -10,11 +10,11 @@
 	--radius-pill: 999px;
 
 	--dur-fast: 140ms;
-	--dur-slow: 320ms;
+	--dur-slow: 280ms;
 	--ease: cubic-bezier(0.32, 0.72, 0, 1);
 
 	--rail-w: 72px;
-	--side-w: 232px;
+	--side-w: 236px;
 	--tabbar-h: 82px;
 
 	/* Visceral value: pixels per dollar. Every bar in the app is drawn from this one number. */
@@ -24,98 +24,94 @@
 	--accent-fill: var(--accent);
 }
 
-/* Default material: XLN deep obsidian carbon, bone-white ink, luminous XLN sage accent. */
+/* Institutional default (light-first archival paper): #f6f7f4 paper, #0f1720 obsidian ink, #0c5c3e forest emerald, #1c3557 navy. 0% orange. */
 :root,
-:root[data-theme='dark'] {
-	color-scheme: dark;
-	--bg: #080b09;
-	--surface: #0f1411;
-	--surface-2: #151c17;
-	--surface-3: #1d2620;
-	--line: rgba(206, 232, 212, 0.085);
-	--line-2: rgba(206, 232, 212, 0.16);
-	--ink: #edf2eb;
-	--ink-2: #93a397;
-	--ink-3: #5b6c60;
-	--display: #f6faf4;
-	--accent: #b8e892;
-	--accent-2: #d6f5bc;
-	--accent-dim: rgba(184, 232, 146, 0.16);
-	--accent-fill: #b8e892;
-	--credit: #b8e892;
-	/* Position palette: what is yours is green, darker the deeper it sits with a
-	   counterparty; exposure is violet; obligations amber; HTLC holds cyan; room is a ghost. */
-	--onchain: #d9f99d;
-	--reserve: #6ee7b7;
-	--coll: #22c55e;
-	--coll-dim: rgba(34, 197, 94, 0.18);
-	--risk: #a78bfa;
-	--risk-dim: rgba(167, 139, 250, 0.22);
-	--room: rgba(206, 232, 212, 0.14);
-	--slate: #6f8074;
-	--debt: #f59e0b;
-	--debt-dim: rgba(245, 158, 11, 0.16);
-	--hold: #38bdf8;
-	--hold-dim: rgba(56, 189, 248, 0.26);
-	--dispute: #fb7185;
-	--dispute-dim: rgba(251, 113, 133, 0.16);
-	--btn-ink: #08110a;
-	--scrim: rgba(4, 7, 5, 0.72);
-	--shadow-card: 0 0 0 1px var(--line), 0 2px 6px rgba(0, 0, 0, 0.36);
-	--shadow-lift: 0 0 0 1px var(--line-2), 0 14px 36px rgba(0, 0, 0, 0.45);
-	--shadow-sheet: 0 -18px 60px rgba(0, 0, 0, 0.62);
-	--fade: var(--bg);
-}
-
 :root[data-theme='light'] {
 	color-scheme: light;
-	--bg: #f6f9f6;
+	--bg: #f6f7f4;
 	--surface: #ffffff;
-	--surface-2: #eff4f0;
-	--surface-3: #e3ebe5;
-	--line: rgba(19, 32, 23, 0.08);
-	--line-2: rgba(19, 32, 23, 0.16);
-	--ink: #111b14;
-	--ink-2: #526458;
-	--ink-3: #7a8d80;
-	--display: #0b140e;
-	--accent: #16803c;
-	--accent-2: #126931;
-	--accent-dim: rgba(22, 128, 60, 0.12);
-	--accent-fill: #15803d;
-	--credit: #16803c;
-	--onchain: #86efac;
-	--reserve: #10b981;
-	--coll: #15803d;
-	--coll-dim: rgba(21, 128, 61, 0.12);
-	--risk: #7c3aed;
-	--risk-dim: rgba(124, 58, 237, 0.14);
-	--room: rgba(19, 32, 23, 0.1);
-	--slate: #75867a;
-	--debt: #c98a16;
-	--debt-dim: rgba(201, 138, 22, 0.12);
-	--hold: #0284c7;
-	--hold-dim: rgba(2, 132, 199, 0.22);
-	--dispute: #e11d48;
-	--dispute-dim: rgba(225, 29, 72, 0.09);
+	--surface-2: #edf0ec;
+	--surface-3: #e1e6e0;
+	--line: rgba(15, 23, 32, 0.085);
+	--line-2: rgba(15, 23, 32, 0.16);
+	--ink: #0f1720;
+	--ink-2: #475569;
+	--ink-3: #64748b;
+	--display: #090f16;
+	--accent: #0c5c3e;
+	--accent-2: #084730;
+	--accent-dim: rgba(12, 92, 62, 0.1);
+	--accent-fill: #0c5c3e;
+	--secondary: #1c3557;
+	--secondary-dim: rgba(28, 53, 87, 0.1);
+	--credit: #0c5c3e;
+	/* Position palette (0% orange): owned liquidity in emerald/spruce, exposure in slate-violet, obligations in institutional navy, holds in petrol-teal, disputes in archival crimson. */
+	--onchain: #2e8b67;
+	--reserve: #157350;
+	--coll: #0c5c3e;
+	--coll-dim: rgba(12, 92, 62, 0.11);
+	--risk: #5b4bb7;
+	--risk-dim: rgba(91, 75, 183, 0.12);
+	--room: rgba(15, 23, 32, 0.11);
+	--slate: #64748b;
+	--debt: #1c3557;
+	--debt-dim: rgba(28, 53, 87, 0.1);
+	--hold: #0e6b8a;
+	--hold-dim: rgba(14, 107, 138, 0.18);
+	--dispute: #b4233b;
+	--dispute-dim: rgba(180, 35, 59, 0.09);
 	--btn-ink: #ffffff;
-	--scrim: rgba(12, 20, 15, 0.42);
-	--shadow-card: 0 0 0 1px rgba(19, 32, 23, 0.07), 0 2px 6px rgba(19, 32, 23, 0.06);
-	--shadow-lift: 0 0 0 1px rgba(19, 32, 23, 0.08), 0 14px 34px rgba(19, 32, 23, 0.1);
-	--shadow-sheet: 0 -18px 60px rgba(19, 32, 23, 0.18);
+	--scrim: rgba(15, 23, 32, 0.44);
+	--shadow-card: 0 0 0 1px var(--line), 0 1px 3px rgba(15, 23, 32, 0.05);
+	--shadow-lift: 0 0 0 1px var(--line-2), 0 10px 28px rgba(15, 23, 32, 0.09);
+	--shadow-sheet: 0 -16px 48px rgba(15, 23, 32, 0.16);
 	--fade: var(--bg);
 }
 
-/* Optional indigo accent preset (restores Stripe-indigo palette when explicitly selected). */
-:root[data-accent='indigo']:not([data-material='terminal']) {
-	--accent: #7a73ff;
-	--accent-2: #a6a1ff;
-	--accent-dim: rgba(122, 115, 255, 0.16);
-	--accent-fill: #635bff;
-	--credit: #7a73ff;
+/* Institutional dark mode: obsidian slate, lifted emerald primary, institutional steel-navy secondary. 0% orange. */
+:root[data-theme='dark'] {
+	color-scheme: dark;
+	--bg: #0a0e12;
+	--surface: #11171d;
+	--surface-2: #172028;
+	--surface-3: #202c36;
+	--line: rgba(214, 226, 236, 0.09);
+	--line-2: rgba(214, 226, 236, 0.17);
+	--ink: #eaf0f4;
+	--ink-2: #94a3b2;
+	--ink-3: #647484;
+	--display: #f7fafc;
+	--accent: #2ba876;
+	--accent-2: #4cc494;
+	--accent-dim: rgba(43, 168, 118, 0.15);
+	--accent-fill: #0f6e4b;
+	--secondary: #6890c4;
+	--secondary-dim: rgba(104, 144, 196, 0.16);
+	--credit: #2ba876;
+	--onchain: #6ee7b7;
+	--reserve: #34b87d;
+	--coll: #1e8f61;
+	--coll-dim: rgba(30, 143, 97, 0.18);
+	--risk: #9b8cf2;
+	--risk-dim: rgba(155, 140, 242, 0.2);
+	--room: rgba(214, 226, 236, 0.14);
+	--slate: #708294;
+	--debt: #6890c4;
+	--debt-dim: rgba(104, 144, 196, 0.16);
+	--hold: #38a9d6;
+	--hold-dim: rgba(56, 169, 214, 0.22);
+	--dispute: #e55b70;
+	--dispute-dim: rgba(229, 91, 112, 0.16);
 	--btn-ink: #ffffff;
+	--scrim: rgba(4, 7, 10, 0.72);
+	--shadow-card: 0 0 0 1px var(--line), 0 2px 6px rgba(0, 0, 0, 0.32);
+	--shadow-lift: 0 0 0 1px var(--line-2), 0 14px 36px rgba(0, 0, 0, 0.44);
+	--shadow-sheet: 0 -18px 60px rgba(0, 0, 0, 0.6);
+	--fade: var(--bg);
 }
-:root[data-accent='indigo'][data-theme='light']:not([data-material='terminal']) {
+
+/* Optional indigo accent preset. */
+:root[data-accent='indigo']:not([data-material='terminal']) {
 	--accent: #635bff;
 	--accent-2: #5047e5;
 	--accent-dim: rgba(99, 91, 255, 0.1);
@@ -123,56 +119,46 @@
 	--credit: #635bff;
 	--btn-ink: #ffffff;
 }
+:root[data-accent='indigo'][data-theme='dark']:not([data-material='terminal']) {
+	--accent: #7a73ff;
+	--accent-2: #a6a1ff;
+	--accent-dim: rgba(122, 115, 255, 0.16);
+	--accent-fill: #635bff;
+	--credit: #7a73ff;
+	--btn-ink: #ffffff;
+}
 
 /* ---------- design presets: material ---------- */
 
 :root[data-material='bank'],
-:root[data-material='bank'][data-theme='dark'] {
-	--bg: #141413;
-	--surface: #1b1b19;
-	--surface-2: #232320;
-	--surface-3: #2c2c28;
-	--line: rgba(240, 236, 228, 0.09);
-	--line-2: rgba(240, 236, 228, 0.16);
-	--ink: #f0ece4;
-	--ink-2: #a39d92;
-	--ink-3: #6d6860;
-	--display: #fbf8f2;
+:root[data-material='bank'][data-theme='light'] {
+	--bg: #f6f4ef;
+	--surface: #fffefb;
+	--surface-2: #eeebe4;
+	--surface-3: #e3dfd6;
+	--line: rgba(24, 28, 32, 0.09);
+	--line-2: rgba(24, 28, 32, 0.18);
+	--ink: #161a1d;
+	--ink-2: #5a6066;
+	--ink-3: #7f868c;
+	--display: #0d1013;
 	--fade: var(--bg);
 }
-:root[data-material='bank'][data-theme='light'] {
-	--bg: #f6f1e8;
-	--surface: #fffdf8;
-	--surface-2: #efe9dd;
-	--surface-3: #e6dfd0;
-	--line: rgba(40, 32, 20, 0.1);
-	--line-2: rgba(40, 32, 20, 0.2);
-	--ink: #1d1912;
-	--ink-2: #6b6357;
-	--ink-3: #948b7d;
-	--display: #14100a;
+:root[data-material='bank'][data-theme='dark'] {
+	--bg: #121415;
+	--surface: #191c1e;
+	--surface-2: #212528;
+	--surface-3: #2a2f33;
+	--line: rgba(236, 238, 240, 0.09);
+	--line-2: rgba(236, 238, 240, 0.16);
+	--ink: #edf0f2;
+	--ink-2: #9ba2a8;
+	--ink-3: #6c7379;
+	--display: #fafbfc;
 	--fade: var(--bg);
 }
 
 :root[data-material='terminal'],
-:root[data-material='terminal'][data-theme='dark'] {
-	--bg: #0b0d0c;
-	--surface: #111413;
-	--surface-2: #171b19;
-	--surface-3: #1f2522;
-	--line: rgba(200, 255, 220, 0.08);
-	--line-2: rgba(200, 255, 220, 0.16);
-	--ink: #d9e6dd;
-	--ink-2: #7f9486;
-	--ink-3: #4f6157;
-	--display: #eafff0;
-	--accent: #3ddc84;
-	--accent-2: #7cf0ad;
-	--accent-dim: rgba(61, 220, 132, 0.16);
-	--credit: #3ddc84;
-	--btn-ink: #06110b;
-	--fade: var(--bg);
-}
 :root[data-material='terminal'][data-theme='light'] {
 	--bg: #eef2ef;
 	--surface: #f8faf8;
@@ -187,7 +173,27 @@
 	--accent: #148a4a;
 	--accent-2: #0f6e3b;
 	--accent-dim: rgba(20, 138, 74, 0.14);
+	--accent-fill: #148a4a;
 	--credit: #148a4a;
+	--btn-ink: #ffffff;
+	--fade: var(--bg);
+}
+:root[data-material='terminal'][data-theme='dark'] {
+	--bg: #0b0d0c;
+	--surface: #111413;
+	--surface-2: #171b19;
+	--surface-3: #1f2522;
+	--line: rgba(200, 255, 220, 0.08);
+	--line-2: rgba(200, 255, 220, 0.16);
+	--ink: #d9e6dd;
+	--ink-2: #7f9486;
+	--ink-3: #4f6157;
+	--display: #eafff0;
+	--accent: #3ddc84;
+	--accent-2: #7cf0ad;
+	--accent-dim: rgba(61, 220, 132, 0.16);
+	--accent-fill: #15803d;
+	--credit: #3ddc84;
 	--btn-ink: #ffffff;
 	--fade: var(--bg);
 }
@@ -203,39 +209,42 @@
 	--accent: var(--ink);
 	--accent-2: var(--ink-2);
 	--accent-dim: rgba(128, 128, 128, 0.16);
+	--accent-fill: var(--ink);
 	--credit: var(--ink-2);
 	--btn-ink: var(--bg);
 }
 :root[data-accent='brass']:not([data-material='terminal']) {
-	--accent: #c9a962;
-	--accent-2: #e2c98a;
-	--accent-dim: rgba(201, 169, 98, 0.16);
-	--credit: #c9a962;
-	--btn-ink: #1a1508;
-}
-:root[data-accent='brass'][data-theme='light']:not([data-material='terminal']) {
 	--accent: #9a7a2e;
 	--accent-2: #7d6222;
 	--accent-dim: rgba(154, 122, 46, 0.14);
+	--accent-fill: #9a7a2e;
 	--credit: #9a7a2e;
 	--btn-ink: #ffffff;
+}
+:root[data-accent='brass'][data-theme='dark']:not([data-material='terminal']) {
+	--accent: #c9a962;
+	--accent-2: #e2c98a;
+	--accent-dim: rgba(201, 169, 98, 0.16);
+	--accent-fill: #c9a962;
+	--credit: #c9a962;
+	--btn-ink: #1a1508;
 }
 
 /* ---------- design presets: risk ---------- */
 
 :root[data-risk='red'] {
+	--risk: #d9484f;
+	--risk-dim: rgba(217, 72, 79, 0.16);
+}
+:root[data-risk='red'][data-theme='dark'] {
 	--risk: #f26d6d;
 	--risk-dim: rgba(242, 109, 109, 0.22);
 }
-:root[data-risk='red'][data-theme='light'] {
-	--risk: #d9484f;
-	--risk-dim: rgba(217, 72, 79, 0.2);
+:root[data-risk='navy'] {
+	--risk: #1c3557;
+	--risk-dim: rgba(28, 53, 87, 0.14);
 }
-:root[data-risk='orange'] {
-	--risk: #fb923c;
-	--risk-dim: rgba(251, 146, 60, 0.22);
-}
-:root[data-risk='orange'][data-theme='light'] {
-	--risk: #ea6c0a;
-	--risk-dim: rgba(234, 108, 10, 0.2);
+:root[data-risk='navy'][data-theme='dark'] {
+	--risk: #6890c4;
+	--risk-dim: rgba(104, 144, 196, 0.2);
 }

@@ -107,7 +107,7 @@ function readGuideDock(): XlnMascotDockPlacement {
 function readInitialTheme(): ThemeName {
   const stored = localStorage.getItem(THEME_KEY);
   if (stored === 'light' || stored === 'dark') return stored;
-  return document.documentElement.dataset['theme'] === 'light' ? 'light' : 'dark';
+  return document.documentElement.dataset['theme'] === 'dark' ? 'dark' : 'light';
 }
 
 export function clampUsdPerPx(value: number): number {
