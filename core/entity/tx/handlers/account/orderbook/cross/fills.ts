@@ -33,10 +33,9 @@ const planCrossFills = (pass: CrossOrderbookPass): CrossJurisdictionFillInstruct
   // Conservation is over every executed amount, including fills the Hub
   // absorbs below one uint16 step (Rust nets the same set).
   const netByAsset = new Map<string, bigint>();
-  const orderIds = [...pass.aggregatedFills.keys()].sort(compareCanonicalText);
-  for (const orderId of orderIds) {
-    const fill = pass.aggregatedFills.get(orderId);
-    if (!fill) continue;
+  // Preserve positional trade-execution insertion order rather than sorting by
+  // orderId (RJEA positional-output invariant).
+  for (const [orderId, fill] of pass.aggregatedFills) {
     const meta =
       pass.crossLiveOfferMeta.get(orderId) ??
       buildCrossMarketOfferFromBookOrder(pass.hubState, orderId);

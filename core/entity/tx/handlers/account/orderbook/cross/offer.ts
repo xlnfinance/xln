@@ -54,10 +54,11 @@ const crossExecutionQtyMultiple = (
 const applySpeculativeCrossCommand = (
   pass: CrossOrderbookPass,
   offer: PreparedCrossOffer,
+  bookOverride?: ReturnType<typeof getWorkingCrossBook>,
 ): ReturnType<typeof applyCommand> | null => {
   try {
     return applyCommand(
-      getWorkingCrossBook(pass, offer.marketOffer.pairId, offer.committedBook),
+      bookOverride ?? getWorkingCrossBook(pass, offer.marketOffer.pairId, offer.committedBook),
       {
         kind: 0,
         ownerId: offer.marketOffer.makerId,
@@ -128,7 +129,6 @@ const commitRestingCrossOffer = (
   // Sealing here would publish a detached Book and bypass the candidate map's
   // dirty-key proof, while later same-tick offers still need this exact overlay.
   pass.bookCache.set(offer.marketOffer.pairId, result.state);
-  pass.workingBookCache.set(offer.marketOffer.pairId, result.state);
   pass.bookUpdates.push({ pairId: offer.marketOffer.pairId, book: result.state });
 };
 
@@ -221,11 +221,22 @@ export const processCrossOrderbookOffer = (
   }
   const working = commitBookOverlay(result.state);
   pass.workingBookCache.set(offer.marketOffer.pairId, working);
-  if (
-    trades.length === 0 &&
-    !pass.speculativeTradePairs.has(offer.marketOffer.pairId)
-  ) {
-    commitRestingCrossOffer(pass, offer, { ...result, state: working });
+  if (trades.length === 0) {
+    if (!pass.speculativeTradePairs.has(offer.marketOffer.pairId)) {
+      commitRestingCrossOffer(pass, offer, { ...result, state: working });
+    } else {
+      // A prior trade in this pass diverged workingBookCache from committed
+      // bookCache. Re-apply this non-crossing GTC offer onto committed bookCache
+      // (already-traded makers are suspended) so the resting order is not lost.
+      const committedBook = pass.bookCache.get(offer.marketOffer.pairId) ?? offer.committedBook;
+      const committedResult = applySpeculativeCrossCommand(pass, offer, committedBook);
+      if (committedResult) {
+        commitRestingCrossOffer(pass, offer, {
+          ...committedResult,
+          state: commitBookOverlay(committedResult.state),
+        });
+      }
+    }
   }
   if (trades.length > 0) {
     pass.speculativeTradePairs.add(offer.marketOffer.pairId);

@@ -650,17 +650,18 @@ library Account {
       bytes32 expectedStarterArgumentsCommitment;
       bool hasSelectedCounterProof = account.disputeCounterNonce != 0;
       if (hasSelectedCounterProof) {
-        // A registered response wins state selection before T. Starting from the
-        // earliest executable second (max(T, maxPullDeadline + 1)), the non-starter
-        // (or its watchtower) gets one exclusive response window to finalize with
-        // live otherArguments; only after that grace period may the starter close
-        // with empty otherArguments so a long Pull deadline never eats the grace.
-        uint256 pullDeadline = _proofBodyMaxPullDeadline(params.finalProofbody, canonicalDeltaTransformer);
+        // A registered response wins state selection before T. Starting from
+        // the earliest executable second (T, or max(T, D) + 1 when Pulls exist
+        // because applyPull requires strict block.timestamp > max(T, D)), the
+        // non-starter gets one exclusive response window to finalize with live
+        // otherArguments before the starter may close with empty peer args.
         uint256 minFinalizeTime = account.disputeTimeout;
-        if (pullDeadline > 0 && pullDeadline + 1 > minFinalizeTime) {
-          minFinalizeTime = pullDeadline + 1;
-        }
         if (!senderIsCounterparty) {
+          uint256 pullDeadline = _proofBodyMaxPullDeadline(params.finalProofbody, canonicalDeltaTransformer);
+          if (pullDeadline > 0) {
+            uint256 pullBase = pullDeadline > minFinalizeTime ? pullDeadline : minFinalizeTime;
+            minFinalizeTime = pullBase + 1;
+          }
           minFinalizeTime += account.disputeStartedByLeft
             ? uint256(account.rightResponseSeconds)
             : uint256(account.leftResponseSeconds);
@@ -728,7 +729,8 @@ library Account {
         if (finalProofbodyHash != account.disputeInitialProofbodyHash) revert IDepositoryDelegateErrorAbi.E9();
         // The starter has no fresh response from the non-starter and must wait.
         // The non-starter may immediately accept the exact state the starter
-        // chose. Pull still forces both callers to wait for reveal publication.
+        // chose. Pull still forces both callers to wait for reveal publication
+        // (applyPull enforces strict block.timestamp > max(T, D)).
         if (
           block.timestamp < account.disputeTimeout &&
           (
@@ -1160,9 +1162,10 @@ library Account {
       // Packed with `nonce` in slot 0 so this guard adds zero extra SLOADs.
       uint256 nonce = info.nonce;
       if (info.disputeTimeout != 0) revert IDepositoryDelegateErrorAbi.E6();
-      // Reject terminal nonce: no subsequent C2R, settlement, or dispute can
-      // advance past JS_SAFE_NONCE_MAX, so new collateral would have no exit.
-      if (nonce >= JS_SAFE_NONCE_MAX) revert E10();
+      // Reject nonce >= JS_SAFE_NONCE_MAX - 1: every exit (C2R, settlement, or
+      // startDispute) requires a strictly greater live nonce < JS_SAFE_NONCE_MAX,
+      // so collateral added at JS_SAFE_NONCE_MAX - 1 would have no valid exit.
+      if (nonce >= JS_SAFE_NONCE_MAX - 1) revert E10();
       AccountCollateral storage col = _collaterals[acct_key][tokenId];
 
       _decreaseReserveCore(_reserves, entity, tokenId, amount, false);

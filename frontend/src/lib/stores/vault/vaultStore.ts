@@ -449,18 +449,24 @@ export async function tryRestoreRuntimeEnvFromTower(
 
   const best = discovery.candidates[0]!;
   if (discovery.candidates.length > 1) {
-    // Fail closed on same-height conflicting checkpoints instead of silently
-    // choosing one branch and overwriting local WAL (matches bundle/restore.ts).
-    const conflictingSameHeight = discovery.candidates.find(
-      candidate =>
-        candidate !== best &&
-        candidate.runtimeHeight === best.runtimeHeight &&
-        candidate.checkpointHash !== best.checkpointHash,
-    );
+    // Fail closed on same-height conflicting tips (including divergent journal
+    // tails sharing one base snapshot), matching core bundle/restore.ts.
+    const tipHashOf = (candidate: typeof best): string => {
+      const tipFrame = (candidate.tipBundle.frames ?? []).find(
+        frame => frame.height === candidate.runtimeHeight,
+      );
+      return String(tipFrame?.postStateHash || candidate.checkpointHash || '').toLowerCase();
+    };
+    const bestTipHash = tipHashOf(best);
+    const conflictingSameHeight = discovery.candidates.find(candidate => {
+      if (candidate === best || candidate.runtimeHeight !== best.runtimeHeight) return false;
+      const candidateTipHash = tipHashOf(candidate);
+      return bestTipHash.length > 0 && candidateTipHash.length > 0 && candidateTipHash !== bestTipHash;
+    });
     if (conflictingSameHeight) {
       throw new Error(
         `RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT:height=${best.runtimeHeight}:` +
-          `first=${best.checkpointHash}:second=${conflictingSameHeight.checkpointHash}`,
+          `first=${bestTipHash}:second=${tipHashOf(conflictingSameHeight)}`,
       );
     }
   }

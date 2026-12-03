@@ -93,9 +93,9 @@ const resolveFinalizeSubmitNotBefore = (
   const callerIsLeft = account.state.leftEntity === state.entityId;
   const callerIsStarter = callerIsLeft === activeDispute.startedByLeft;
   const hasSelectedCounterProof = activeDispute.selectedCounterNonce !== undefined;
-  const baseSubmitAt = hasPulls ? Math.max(timeoutSec, pullDeadline + 1) : timeoutSec;
+  const baseSubmitAt = hasPulls ? Math.max(timeoutSec, pullDeadline) + 1 : timeoutSec;
   // Mirror Account.sol: after a counter-proof is registered, the non-starter
-  // owns an exclusive response window from max(T, pullDeadline + 1) to submit
+  // owns an exclusive response window from max(T, pullDeadline) + 1 to submit
   // live otherArguments before the starter may finalize with empty peer args.
   const nonStarterGrace = hasSelectedCounterProof && callerIsStarter
     ? (activeDispute.startedByLeft

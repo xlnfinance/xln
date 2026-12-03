@@ -24,6 +24,7 @@ import {
 } from '../rpc-utils';
 import type { JAdapterConfig } from '../types';
 import { resolveRpcFinalityDepth } from './rpc-finality';
+import { assertTronRpcHeaderBinding, parseNativeTronHeader } from '../operations/tron-authority';
 
 export type RpcChainIo = {
   buildFeeOverrides(): Promise<FeeOverrides>;
@@ -194,28 +195,12 @@ const readTronSolidifiedBlockNumber = async (config: JAdapterConfig, provider: e
     body: '{}',
     label: 'TRON_SOLIDIFIED_HEAD',
   });
-  if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
-    throw new Error('TRON_SOLIDIFIED_HEAD_PAYLOAD_INVALID');
-  }
-  const header = (rawPayload as Record<string, unknown>)['block_header'];
-  if (!header || typeof header !== 'object' || Array.isArray(header)) {
-    throw new Error('TRON_SOLIDIFIED_HEAD_PAYLOAD_INVALID');
-  }
-  const rawData = (header as Record<string, unknown>)['raw_data'];
-  if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) {
-    throw new Error('TRON_SOLIDIFIED_HEAD_PAYLOAD_INVALID');
-  }
-  const height = parseBlockNumber((rawData as Record<string, unknown>)['number']);
-  const nativeBlockId = (rawPayload as Record<string, unknown>)['blockID'];
-  if (typeof nativeBlockId !== 'string' || !/^[0-9a-fA-F]{64}$/.test(nativeBlockId)) {
-    throw new Error('TRON_SOLIDIFIED_HEAD_BLOCK_ID_INVALID');
-  }
-  const rpcBlock: unknown = await provider.send('eth_getBlockByNumber', [ethers.toQuantity(height), false]);
-  if (!rpcBlock || typeof rpcBlock !== 'object' || !('hash' in rpcBlock) ||
-    rpcBlock.hash !== `0x${nativeBlockId.toLowerCase()}`) {
-    throw new Error(`TRON_SOLIDIFIED_HEAD_BLOCK_HASH_MISMATCH:${height}`);
-  }
-  return height;
+  // Reuse the canonical native-header parser + RPC binding so height, blockID
+  // prefix, hash, and timestamp are all checked through one single boundary.
+  const header = parseNativeTronHeader(rawPayload);
+  const rpcBlock: unknown = await provider.send('eth_getBlockByNumber', [ethers.toQuantity(header.blockNumber), false]);
+  assertTronRpcHeaderBinding(header, rpcBlock);
+  return header.blockNumber;
 };
 
 const sendTronRpcCall = async (

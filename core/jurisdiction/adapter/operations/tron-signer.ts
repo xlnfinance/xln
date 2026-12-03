@@ -170,12 +170,18 @@ export class TronSigner extends ethers.AbstractSigner<ethers.JsonRpcProvider> {
   }
 
   async #readEnergyFee(): Promise<number> {
-    this.#energyFee ??= this.#tronWeb.trx.getChainParameters().then((parameters) => {
+    const pending = (this.#energyFee ??= this.#tronWeb.trx.getChainParameters().then((parameters) => {
       const fee = Number(parameters.find((parameter) => parameter.key === 'getEnergyFee')?.value);
       if (!Number.isSafeInteger(fee) || fee <= 0) throw new Error(`TRON_ENERGY_FEE_INVALID:${String(fee)}`);
       return fee;
-    });
-    return this.#energyFee;
+    }));
+    try {
+      return await pending;
+    } catch (error) {
+      // Clear a rejected promise so a transient RPC glitch never bricks future sends.
+      if (this.#energyFee === pending) this.#energyFee = undefined;
+      throw error;
+    }
   }
 
   async #readBroadcastTransaction(hash: string): Promise<ethers.TransactionResponse> {
@@ -190,7 +196,14 @@ export class TronSigner extends ethers.AbstractSigner<ethers.JsonRpcProvider> {
           throw transactionError('TRON_INCLUDED_TRANSACTION_INVALID', receipt);
         }
         const response = await this.provider.getTransaction(hash);
-        if (response && response.isMined() && response.blockNumber === receipt.blockNumber) return response;
+        if (
+          response &&
+          response.isMined() &&
+          response.hash.toLowerCase() === hash.toLowerCase() &&
+          response.blockNumber === receipt.blockNumber
+        ) {
+          return response;
+        }
       }
       await wait(DEFAULT_TRON_BROADCAST_POLL_MS);
     }

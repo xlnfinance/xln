@@ -311,7 +311,12 @@ export const getLatest = async (
         receipt.slot === best.snapshot.slot &&
         receipt.bundleHash === best.snapshot.bundle.bundleHash,
     ) ??
-    existing.receipts.find(receipt => receipt.towerMode === 'blind_backup');
+    // Never borrow a receipt from an unrelated backup slot.
+    existing.receipts.find(
+      receipt =>
+        receipt.towerMode === 'blind_backup' &&
+        (receipt.slot === selected.slot || receipt.slot === best.snapshot.slot),
+    );
   if (!matchingReceipt) return null;
   return {
     receipt: matchingReceipt,

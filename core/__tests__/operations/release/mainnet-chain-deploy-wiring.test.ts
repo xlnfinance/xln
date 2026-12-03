@@ -353,8 +353,9 @@ describe('mainnet chain deployment wiring', () => {
     expect(rpc).toContain(
       "config.mode === 'tron' ? readTronSolidifiedBlockNumber(config, provider) : readCurrentBlockNumber()",
     );
-    expect(rpc).toContain("provider.send('eth_getBlockByNumber', [ethers.toQuantity(height), false])");
-    expect(rpc).toContain('TRON_SOLIDIFIED_HEAD_BLOCK_HASH_MISMATCH');
+    expect(rpc).toContain("provider.send('eth_getBlockByNumber', [ethers.toQuantity(header.blockNumber), false])");
+    expect(rpc).toContain('parseNativeTronHeader(rawPayload)');
+    expect(rpc).toContain('assertTronRpcHeaderBinding(header, rpcBlock)');
     expect(rpc).not.toContain('TRON_FINALITY_DEPTH');
   });
 

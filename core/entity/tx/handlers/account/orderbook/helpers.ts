@@ -28,7 +28,6 @@ import {
   isWorkingOrderbookOffer,
   MAX_SWAP_FILL_RATIO,
   type CrossJurisdictionWorkingOrderbookOffer,
-  type ExactFillRatio,
   type NormalizedOrderbookOffer,
   type SameJurisdictionWorkingOrderbookOffer,
   type WorkingOrderbookOffer,
@@ -104,16 +103,6 @@ type SameFillResolvePlan = {
   cancelRemainder: boolean;
   offerSource: 'current-taker-offer' | 'committed-batch-state' | 'canonical-book-state';
   resolveEnqueueData: SwapResolveEnqueueData;
-  trace: {
-    executionBaseWei: bigint;
-    executionQuoteWei: bigint;
-    offerGiveTokenId: number;
-    offerWantTokenId: number;
-    offerGiveAmount: bigint;
-    offerQuantizedGive: bigint;
-    fillRatio: number;
-    exactFillRatio: ExactFillRatio;
-  };
 };
 
 type SameFillResolveInput = {
@@ -690,18 +679,5 @@ export const buildSameFillResolvePlan = (input: SameFillResolveInput): SameFillR
     cancelRemainder: !orderStillInBook,
     offerSource,
     resolveEnqueueData,
-    trace: {
-      executionBaseWei,
-      executionQuoteWei,
-      offerGiveTokenId: offerForExecution.giveTokenId,
-      offerWantTokenId: offerForExecution.wantTokenId,
-      offerGiveAmount: offerForExecution.giveAmount,
-      offerQuantizedGive: offerForExecution.quantizedGive ?? offerForExecution.giveAmount,
-      fillRatio: resolveData.fillRatio,
-      exactFillRatio: {
-        numerator: resolveData.fillNumerator,
-        denominator: resolveData.fillDenominator,
-      },
-    },
   };
 };

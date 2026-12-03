@@ -917,34 +917,32 @@ const hasPendingSubmission = async (
   appointment: LastResortTowerAppointment,
 ): Promise<boolean> => {
   const receipts = await context.store.listActionReceipts(appointment.lookupKey);
-  // Only an unconfirmed submission (no mined blockNumber) can still be sitting
-  // in the mempool. A prior mined tx (e.g., before-T registration) must never
-  // block the later at/after-T finalization call for the same appointment.
-  const previous = receipts.find(
-    entry =>
-      entry.status === 'submitted' &&
-      !entry.blockNumber &&
-      entry.appointmentSequence === appointment.lastResortPayload.appointmentSequence &&
-      entry.triggerHint === appointment.lastResortPayload.triggerHint &&
-      typeof entry.txHash === 'string' &&
-      entry.txHash.startsWith('0x'),
-  );
-  const txHash = previous?.txHash;
-  if (!txHash) return false;
   const sender = provider as WatchtowerRpcSender;
-  if (typeof sender.send === 'function') {
+  if (typeof sender.send !== 'function') return false;
+  // Check every matching unconfirmed submission (not only the first): an older
+  // dropped tx must not hide a newer retry still sitting in the mempool, while
+  // a prior mined tx (e.g. pre-T registration) never blocks post-T finalization.
+  for (const entry of receipts) {
+    if (
+      entry.status !== 'submitted' ||
+      entry.blockNumber ||
+      entry.appointmentSequence !== appointment.lastResortPayload.appointmentSequence ||
+      entry.triggerHint !== appointment.lastResortPayload.triggerHint ||
+      typeof entry.txHash !== 'string' ||
+      !entry.txHash.startsWith('0x')
+    ) continue;
     const receipt = await withWatchtowerRpcTimeout(
-      sender.send('eth_getTransactionReceipt', [txHash]),
+      sender.send('eth_getTransactionReceipt', [entry.txHash]),
       'WATCHTOWER_TX_RECEIPT_READ',
       context.rpcTimeoutMs,
     ) as { blockNumber?: string } | null;
-    if (receipt?.blockNumber) return false;
+    if (receipt?.blockNumber) continue;
     const pending = await withWatchtowerRpcTimeout(
-      sender.send('eth_getTransactionByHash', [txHash]),
+      sender.send('eth_getTransactionByHash', [entry.txHash]),
       'WATCHTOWER_TX_PENDING_READ',
       context.rpcTimeoutMs,
     );
-    return pending !== null && pending !== undefined;
+    if (pending !== null && pending !== undefined) return true;
   }
   return false;
 };
