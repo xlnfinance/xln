@@ -60,10 +60,15 @@ export function BalancePanel({
     : 0n;
   const money = (amount: bigint): string =>
     meta ? `${formatAmount(amount, meta.decimals, meta.decimals)} ${meta.symbol}` : '0';
-  const compactMoney = (amount: bigint | undefined, usdValue: number): string =>
-    meta && amount !== undefined
-      ? `${formatAmount(amount, meta.decimals, Math.min(2, meta.decimals))} ${meta.symbol}`
-      : formatUsd(usdValue);
+  const compactMoney = (amount: bigint | undefined, usdValue: number): string => {
+    if (!meta || amount === undefined) return formatUsd(usdValue);
+    // High-decimal assets (e.g. WETH) need 4 fractional digits so small
+    // balances never truncate to "0"; reveal up to 6 digits if still tiny.
+    const maxFrac = meta.decimals > 6 ? 4 : Math.min(2, meta.decimals);
+    const text = formatAmount(amount, meta.decimals, maxFrac);
+    const exact = amount !== 0n && text === '0' ? formatAmount(amount, meta.decimals, Math.min(6, meta.decimals)) : text;
+    return `${exact} ${meta.symbol}`;
+  };
   const held = wallet.accounts.reduce(
     (sum, account) =>
       sum +
@@ -124,7 +129,7 @@ export function BalancePanel({
             </div>
             <div className="bs-cell">
               <span className="bs-k">
-                <i className="sw c-room" /> Credit room
+                <i className="sw c-room" /> Receive room
               </span>
               <strong className="bs-v num">{compactMoney(token?.receiveCapacity, wallet.usd.receiveCapacity)}</strong>
             </div>
@@ -223,7 +228,7 @@ export function BalancePanel({
           {disputedCount > 0
             ? `${disputedCount} disputed`
             : towerCount > 0
-              ? `Watchtower · ${towerCount} active`
+              ? `${towerCount} ${towerCount === 1 ? 'tower' : 'towers'} configured`
               : 'Local backup only'}
         </button>
       </div>

@@ -283,23 +283,6 @@ export function Move() {
 						</div>
 					) : null}
 					{fundingRequest.error ? <p className="note" role="alert">{fundingRequest.error}</p> : null}
-					{/* 3-place institutional liquidity rail: visual map of External <-> Reserve <-> Bilateral Account. */}
-					<div className="liquidity-rail" aria-label="Liquidity rail overview">
-						{MOVE_ENDPOINTS.map((place, index) => (
-							<div key={`rail-${place}`} style={{ display: 'contents' }}>
-								{index > 0 ? <span className="rail-arrow" aria-hidden>↔</span> : null}
-								<div className={`rail-node${from === place ? ' is-from' : ''}${to === place ? ' is-to' : ''}`}>
-									<span className="rail-node-k">
-										<i className={`sw c-${PLACE_LABEL[place].kind}`} />
-										{PLACE_LABEL[place].title}
-									</span>
-									<strong className="rail-node-v num">
-										{formatMoney(placeAmount(place), meta.decimals)} {meta.symbol}
-									</strong>
-								</div>
-							</div>
-						))}
-					</div>
 					<div>
 						<div className="caps" style={{ marginBottom: 8 }}>
 							From

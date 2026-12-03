@@ -31,7 +31,8 @@ export function Home() {
   const [showZero, setShowZero] = useState(false);
   const [opening, setOpening] = useState(false);
   const [addingMoney, setAddingMoney] = useState(false);
-  const [selectedToken, setSelectedToken] = useState(0);
+  // Default to USDC (token 1) to match the wallet's primary settlement asset and E2E contracts.
+  const [selectedToken, setSelectedToken] = useState(1);
   const accountIds = useMemo(() => wallet.accounts.map(account => account.counterpartyId), [wallet.accounts]);
   const recent = useMovements(entityId, USER_ACTIVITY_TYPES, 80, accountIds);
   const movements = recent.movements.filter(row => row.kind !== 'account').slice(0, 6);

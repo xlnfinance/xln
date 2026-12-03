@@ -150,7 +150,7 @@ export function Sovereignty() {
 								</strong>
 							</div>
 							<div className="anatomy-cell">
-								<span className="sec-k">Signed frame</span>
+								<span className="sec-k">Runtime height</span>
 								<strong className="sec-v num">#{wallet.frameHeight.toLocaleString('en-US')}</strong>
 							</div>
 						</div>

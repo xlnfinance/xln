@@ -436,65 +436,6 @@
 .security-foot { margin: 0; font-size: 11.5px; }
 .recovery-errors { margin: 8px 0 0; padding-left: 16px; font-size: 11px; color: var(--dispute); }
 
-/* 3-place Liquidity Rail Diagram (Move screen) */
-.liquidity-rail {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
-	align-items: center;
-	gap: 8px;
-	padding: 12px 14px;
-	border: 1px solid var(--line-2);
-	border-radius: 12px;
-	background: var(--surface);
-}
-
-.rail-node {
-	padding: 8px 10px;
-	border-radius: 8px;
-	border: 1px solid var(--line);
-	background: var(--surface-2);
-	min-width: 0;
-}
-
-.rail-node.is-from {
-	border-color: var(--secondary);
-	background: var(--secondary-dim);
-}
-
-.rail-node.is-to {
-	border-color: var(--accent);
-	background: var(--accent-dim);
-}
-
-.rail-node-k {
-	display: flex;
-	align-items: center;
-	gap: 5px;
-	font-size: 10.5px;
-	font-weight: 600;
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
-	color: var(--ink-2);
-}
-
-.rail-node-v {
-	display: block;
-	margin-top: 3px;
-	font-size: 13.5px;
-	font-weight: 650;
-	color: var(--display);
-	font-variant-numeric: tabular-nums;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.rail-arrow {
-	color: var(--ink-3);
-	font-size: 13px;
-	font-weight: 600;
-}
-
 /* Account bilateral anatomy 4-metric strip & Sovereignty quorum bar */
 .anatomy-grid {
 	display: grid;
@@ -524,9 +465,9 @@
 	color: var(--ink-3);
 }
 
+/* Keep .v semantic colors (.settled, .inflight) intact inside .anatomy-cell.kv. */
 .anatomy-cell.kv .v {
 	text-align: left;
-	color: var(--display);
 }
 
 .anatomy-cell .sec-v {
@@ -613,8 +554,6 @@
 	.bs-cell:nth-child(odd) { border-left: 0; }
 	.bs-cell:nth-child(n + 3) { border-top: 1px solid var(--line); }
 	.anatomy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-	.liquidity-rail { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-	.rail-arrow { display: none; }
 	.panel.wallet-overview .panel-card { padding: 18px 16px 16px; }
 	.panel.wallet-overview .panel-foot { padding: 10px 16px; }
 }
