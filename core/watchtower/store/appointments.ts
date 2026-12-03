@@ -8,9 +8,12 @@ import type {
 } from '../../storage/recovery/bundle/types';
 import { normalizeTowerModeV1 } from '../../storage/recovery/bundle/types';
 import {
+  buildWatchtowerReceiptMessage,
   computeEncryptedRuntimeRecoveryEnvelopeHash,
   computeTowerLastResortPayloadDigest,
 } from '../../storage/recovery/bundle/crypto';
+
+export { buildWatchtowerReceiptMessage };
 import { deserializeTaggedJson } from '../../protocol/serialization';
 import { requireBoundaryRecord } from '../../protocol/boundary-validation';
 import {
@@ -57,9 +60,6 @@ export const assertEncryptedLastResortPayload = (payload: TowerLastResortPayload
     throw new Error('TOWER_LAST_RESORT_PAYLOAD_REMEDY_NOT_ENCRYPTED');
   }
 };
-
-export const buildWatchtowerReceiptMessage = (receipt: TowerReceiptV1): string =>
-  `xln:watchtower:receipt:v1|${receipt.towerId}|${receipt.lookupKey}|${receipt.runtimeId}|${receipt.height}|${receipt.bundleHash}|${Math.max(0, Math.floor(Number(receipt.sequence || 0)))}|${Math.max(0, Math.floor(Number(receipt.slot || 0)))}|${String(receipt.towerMode || 'blind_backup')}|${Math.max(0, Math.floor(Number(receipt.storedBytes || 0)))}|${Math.max(0, Math.floor(Number(receipt.maxStoredBytes || 0)))}|${Math.max(0, Math.floor(Number(receipt.expiresAt || 0)))}|${receipt.appointmentSequence === null || receipt.appointmentSequence === undefined ? '' : Math.max(0, Math.floor(Number(receipt.appointmentSequence)))}`;
 
 const sortStoredBundles = (bundles: StoredLookupDoc['bundles']): StoredLookupDoc['bundles'] =>
   bundles.sort((left, right) => {

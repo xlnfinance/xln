@@ -23,6 +23,8 @@ export const relayAudienceFromWebUrl = (webUrl: string): string => {
 export const resolveConfiguredRelayAudience = (input: {
   requestUrl: string;
   origin: string | null;
+  /** Only populated by the caller after verifying a trusted loopback TLS proxy socket. */
+  forwardedProto?: string | null;
   configuredAudiences: ReadonlySet<string>;
 }): string | null => {
   // A browser's Origin retains the public TLS scheme after a loopback proxy
@@ -37,5 +39,12 @@ export const resolveConfiguredRelayAudience = (input: {
       : null;
   }
   const directAudience = canonicalizeRuntimeWsAudience(input.requestUrl);
+  // Non-browser clients (CLI daemons, OTC bots, sovereign runtimes) send no
+  // Origin header. When a verified loopback reverse proxy terminates TLS and
+  // sets X-Forwarded-Proto: https, match the exact configured wss:// audience.
+  if (input.forwardedProto?.toLowerCase() === 'https' && directAudience.startsWith('ws://')) {
+    const tlsAudience = `wss://${directAudience.slice('ws://'.length)}`;
+    if (input.configuredAudiences.has(tlsAudience)) return tlsAudience;
+  }
   return input.configuredAudiences.has(directAudience) ? directAudience : null;
 };

@@ -1,6 +1,7 @@
-import { isAddress } from 'ethers';
+import { id as keccakText, isAddress, verifyMessage } from 'ethers';
 import type { RuntimeReplica, TowerReceiptV1, XLNModule } from '@xln/core/api/public/runtime-module';
 import { withRuntimeCommittedRead } from '@xln/core/runtime/frame/lifecycle/writer-lock';
+import { buildWatchtowerReceiptMessage } from '@xln/core/storage/recovery/bundle/crypto';
 import type {
   LastResortEntityContext,
   LastResortTowerAppointmentUpload,
@@ -44,10 +45,38 @@ function watchedEntities(env: RuntimeReplica, seed: string): LastResortEntityCon
   });
 }
 
-/** Accept only a receipt for the exact submitted account proof. HTTP success alone is insufficient. */
+const WATCHTOWER_MIN_SEQUENCE_SELECTOR = keccakText('watchtowerMinSequence(bytes32)').slice(0, 10);
+
+async function readOnchainWatchtowerMinSequence(
+  rpcUrl: string,
+  entityProviderAddress: string | undefined,
+  entityId: string,
+): Promise<number | undefined> {
+  if (!entityProviderAddress || !isAddress(entityProviderAddress)) return undefined;
+  if (!/^0x[0-9a-f]{64}$/i.test(entityId)) return undefined;
+  const response = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'eth_call',
+      params: [{ to: entityProviderAddress, data: `${WATCHTOWER_MIN_SEQUENCE_SELECTOR}${entityId.slice(2)}` }, 'latest'],
+    }),
+  });
+  if (!response.ok) return undefined;
+  const body = (await response.json()) as { result?: unknown };
+  if (typeof body.result !== 'string' || !/^0x[0-9a-f]+$/i.test(body.result)) return undefined;
+  const value = BigInt(body.result);
+  if (value <= 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) return undefined;
+  return Number(value);
+}
+
+/** Accept only a cryptographically signed receipt for the exact submitted account proof. */
 export function acceptProtectionReceipt(
   value: unknown,
   appointment: LastResortTowerAppointmentUpload['appointment'],
+  expectedTowerSignerAddress?: string,
 ): TowerReceiptV1 {
   if (!value || typeof value !== 'object') throw new Error('TOWER_RECEIPT_MISSING');
   const receipt = value as TowerReceiptV1;
@@ -66,6 +95,19 @@ export function acceptProtectionReceipt(
   ) {
     throw new Error('TOWER_PROTECTION_RECEIPT_MISMATCH_OR_EXPIRED');
   }
+  if (expectedTowerSignerAddress) {
+    let recovered = '';
+    try {
+      recovered = typeof receipt.towerSignature === 'string'
+        ? verifyMessage(buildWatchtowerReceiptMessage(receipt), receipt.towerSignature).toLowerCase()
+        : '';
+    } catch {
+      recovered = '';
+    }
+    if (!recovered || recovered !== expectedTowerSignerAddress.toLowerCase()) {
+      throw new Error('TOWER_PROTECTION_RECEIPT_SIGNATURE_INVALID');
+    }
+  }
   return receipt;
 }
 
@@ -78,6 +120,20 @@ export async function appointProtection(
 ): Promise<ProtectionResult> {
   const encryptedBundle = await encryptTip(xln, env, seed);
   if (!encryptedBundle) throw new Error('No committed state to protect yet.');
+  const baseEntities = watchedEntities(env, seed);
+  const entitiesWithMinSequence = await Promise.all(
+    baseEntities.map(async entity => {
+      const jurisdiction = [...env.state.jReplicas.values()].find(
+        value => value.name === entity.entityState.config.jurisdiction?.name,
+      );
+      const minSeq = await readOnchainWatchtowerMinSequence(
+        entity.rpcUrl,
+        jurisdiction?.contracts?.entityProvider,
+        entity.entityId,
+      ).catch(() => undefined);
+      return minSeq !== undefined ? { ...entity, watchtowerMinSequence: minSeq } : entity;
+    }),
+  );
   const result: ProtectionResult = { receipts: [], errors: [] };
   for (const url of towers) {
     try {
@@ -93,7 +149,7 @@ export async function appointProtection(
             towerSignerAddress: health.signerAddress,
             encryptedBundle,
           },
-          watchedEntities(env, seed),
+          entitiesWithMinSequence,
         ),
       );
       // An account that cannot be appointed is reported; the others still upload.
@@ -111,7 +167,7 @@ export async function appointProtection(
         });
         const payload = (await response.json()) as { ok?: boolean; receipt?: unknown; error?: string };
         if (!response.ok || payload.ok !== true) throw new Error(payload.error || `HTTP_${response.status}`);
-        const receipt = acceptProtectionReceipt(payload.receipt, appointment);
+        const receipt = acceptProtectionReceipt(payload.receipt, appointment, health.signerAddress);
         const scope = appointment.lastResortPayload!;
         result.receipts.push({
           url,

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { resolveRequestClientIp } from '../../api/server/network/relay-direct';
+import { isLoopbackPeerAddress, resolveRequestClientIp } from '../../api/server/network/relay-direct';
 import { canonicalizeRuntimeWsAudience } from '../../network/p2p/ws-protocol';
 import type { RelayStore } from '../../network/relay/store';
 import { resolveConfiguredRelayAudience } from '../mesh/relay-audience';
@@ -46,10 +46,14 @@ export const resolveOrchestratorRelayUpgradeData = (
   configuredAudiences: ReadonlySet<string>,
 ): OrchestratorWebSocket['data'] | null => {
   const type = resolveOrchestratorSocketType(url.searchParams.get('protocol'));
+  const forwardedProto = isLoopbackPeerAddress(peerAddress)
+    ? (request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase() ?? null)
+    : null;
   const audience = type === 'relay'
     ? resolveConfiguredRelayAudience({
       requestUrl: request.url,
       origin: request.headers.get('origin'),
+      forwardedProto,
       configuredAudiences,
     })
     : canonicalizeRuntimeWsAudience(request.url);

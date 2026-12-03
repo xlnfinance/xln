@@ -13,6 +13,7 @@ import type {
   TowerLastResortPayloadV1,
   TowerEncryptedPayloadV1,
   TowerModeV1,
+  TowerReceiptV1,
 } from './types';
 import { normalizeAccountWatchSeed } from '../../../protocol/identity/account-watch-seed';
 import { hashWatchtowerCounterDisputeHankoPayload } from '../../../hanko/onchain-domain';
@@ -179,6 +180,13 @@ export const buildTowerAppointmentOwnerMessage = (
   lastResortPayload?: TowerLastResortPayloadV1 | null,
 ): string =>
   `${TOWER_APPOINTMENT_DOMAIN}|${String(runtimeId).toLowerCase()}|${towerMode}|${lookupKey}|${Math.max(0, Math.floor(Number(slot || 0)))}|${computeEncryptedRuntimeRecoveryEnvelopeHash(bundle)}|${Math.max(0, Math.floor(Number(signedAt || 0)))}|${computeTowerLastResortPayloadDigest(lastResortPayload)}`;
+
+/**
+ * Canonical tower-signed receipt preimage shared by both watchtower store
+ * signing and wallet receipt verification (single source of truth).
+ */
+export const buildWatchtowerReceiptMessage = (receipt: TowerReceiptV1): string =>
+  `xln:watchtower:receipt:v1|${receipt.towerId}|${receipt.lookupKey}|${receipt.runtimeId}|${receipt.height}|${receipt.bundleHash}|${Math.max(0, Math.floor(Number(receipt.sequence || 0)))}|${Math.max(0, Math.floor(Number(receipt.slot || 0)))}|${String(receipt.towerMode || 'blind_backup')}|${Math.max(0, Math.floor(Number(receipt.storedBytes || 0)))}|${Math.max(0, Math.floor(Number(receipt.maxStoredBytes || 0)))}|${Math.max(0, Math.floor(Number(receipt.expiresAt || 0)))}|${receipt.appointmentSequence === null || receipt.appointmentSequence === undefined ? '' : Math.max(0, Math.floor(Number(receipt.appointmentSequence)))}`;
 
 export const computeWatchtowerCounterDisputeAuthorizationHash = (
   chainId: number,
