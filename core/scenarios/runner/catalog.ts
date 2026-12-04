@@ -112,12 +112,6 @@ export const SCENARIOS: ScenarioMetadata[] = [
     run: async (env) => (await import('../consensus/multi-sig')).multiSig(env),
   },
   {
-    id: 'company-ipo', name: 'Company IPO Lifecycle',
-    description: 'Company formation, share custody, trading, payment, and buyback', tags: ['company', 'governance', 'orderbook'],
-    browserSafe: false, browserUnsafeReason: 'Requires the durable persistence proof after execution.', provePersistence: true,
-    run: async (env) => (await import('../company-ipo')).companyIpo(env),
-  },
-  {
     id: 'rapid-fire', name: 'Rapid-Fire Stress Test',
     description: 'Bidirectional high-load payments and rollback handling', tags: ['stress', 'bilateral'],
     browserSafe: true, requiresStress: true,

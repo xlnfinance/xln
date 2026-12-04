@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
-  import { ArrowUp, ExternalLink, RotateCw, X } from 'lucide-svelte';
+  import { ArrowUp, RotateCw, X } from 'lucide-svelte';
   import './xln-mascot-chat.css';
   import {
     loadXlnAssistantCatalog,
@@ -181,7 +181,6 @@
   {#if error}
     <div class="assistant-error" role="status">
       <span>{error}</span>
-      <a href="/ai">Open AI setup <ExternalLink size={12} /></a>
     </div>
   {/if}
 

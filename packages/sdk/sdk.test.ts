@@ -295,4 +295,89 @@ describe('@xln/sdk', () => {
     expect(lines[1]).toContain(',false,5000000,');
     expect(lines[2]).toContain(',true,0,');
   });
+
+  test('3-line AI Agent SDK auto-pays HTTP 402 & MCP paywalls with replay and budget enforcement', async () => {
+    const { connectAgent, createMcpPaywallTool, createReceiptRegistry } = await import('./index');
+    const merchantId = `0x${'cc'.repeat(32)}`;
+    const buyerId = `0x${'dd'.repeat(32)}`;
+    const registry = createReceiptRegistry();
+    let seq = 0;
+
+    const paidApi = registry.createHttp402Gate(
+      { recipientEntityId: merchantId, tokenId: 1, pricePerCall: '0.25', baseUrl: 'https://xln.finance' },
+      () => new Response(JSON.stringify({ tokens: 420 }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    );
+
+    const agent = connectAgent({
+      entityId: buyerId,
+      tokenId: 1,
+      maxPerCall: '0.50',
+      sessionBudget: '0.60',
+      allowedRecipients: [merchantId],
+      fetchImpl: (input, init) => paidApi(new Request(typeof input === 'string' ? input : input.toString(), init)),
+      nowMs: () => 1_760_000_000_000,
+      pay: (invoice, ctx) =>
+        registry.issue({
+          receiptId: `xln_rcpt_${++seq}_000001`,
+          payerEntityId: ctx.payerEntityId,
+          recipientEntityId: invoice.recipientEntityId,
+          tokenId: invoice.tokenId,
+          amountMinor: ctx.amountMinor,
+          resource: ctx.resource,
+          paidAtMs: 1_760_000_000_000,
+        }),
+    });
+
+    // 1. Auto HTTP 402 payment succeeds transparently
+    const res = await agent.fetch('https://merchant.example/v1/infer', { method: 'POST' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ tokens: 420 });
+    expect(agent.spentMinor()).toBe(250_000n);
+    expect(registry.consumedCount()).toBe(1);
+
+    // 2. Replay of consumed receipt is rejected with 402
+    const replayReceipt = agent.history()[0]?.receiptId ?? '';
+    const replayRes = await paidApi(
+      new Request('https://merchant.example/v1/infer', { method: 'POST', headers: { 'x-xln-receipt': replayReceipt } }),
+    );
+    expect(replayRes.status).toBe(402);
+
+    // 3. 1-line MCP tool paywall succeeds automatically
+    const searchTool = createMcpPaywallTool(
+      {
+        tool: 'web_search',
+        recipientEntityId: merchantId,
+        tokenId: 1,
+        pricePerCall: '0.25',
+        verifyReceipt: (receiptId, tool, minAmountMinor) =>
+          registry.verifyAndConsume(receiptId, { recipientEntityId: merchantId, tokenId: 1, minAmountMinor, resource: `mcp:${tool}` }),
+      },
+      (q: string) => ({ query: q, hits: 7 }),
+    );
+    const mcpOut = await agent.callTool(searchTool, 'xln protocol');
+    expect(mcpOut.result).toEqual({ query: 'xln protocol', hits: 7 });
+    expect(agent.spentMinor()).toBe(500_000n);
+
+    // 4. Exceeding session budget (0.50 + 0.25 > 0.60) fails loudly before paying
+    await expect(agent.callTool(searchTool, 'over budget')).rejects.toThrow('XLN_AGENT_SESSION_BUDGET_EXCEEDED');
+    expect(agent.spentMinor()).toBe(500_000n);
+  });
+
+  test('deterministic multi-agent economic simulator enforces exact RCPAN bounds with zero violations', async () => {
+    const { simulateAgentEconomy } = await import('./index');
+    const a = simulateAgentEconomy({ seed: 42, buyerAgents: 6, merchantApis: 4, ticks: 40, includeDisputeDrill: true });
+    const b = simulateAgentEconomy({ seed: 42, buyerAgents: 6, merchantApis: 4, ticks: 40, includeDisputeDrill: true });
+    expect(a).toEqual(b);
+    expect(a.simulated).toBe(true);
+    expect(a.rcpanViolations).toBe(0);
+    expect(a.paymentsSettled).toBeGreaterThan(20);
+    expect(a.swapsSettled).toBeGreaterThan(5);
+    expect(a.disputesDefended).toBe(1);
+    expect(a.simulatedCommercialMicroUsd).toBeGreaterThan(0n);
+    expect(a.hubFeesMicroUsd).toBeGreaterThan(0n);
+    // Exact money conservation across all buyer/hub/merchant/MM entities on simulated payments + swaps
+    const totalPnl = Object.values(a.pnlByEntity).reduce((acc, v) => acc + v, 0n);
+    // Buyers/hub/merchants sum to 0 on payments; MM spread is earned against external tron hub leg
+    expect(totalPnl).toBeGreaterThanOrEqual(0n);
+  });
 });

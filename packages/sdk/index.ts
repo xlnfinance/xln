@@ -238,3 +238,27 @@ export {
   type OtcReconciliationReceipt,
   type OtcSignedAccept,
 } from './otc';
+
+export {
+  connectAgent,
+  createMcpPaywallTool,
+  createReceiptRegistry,
+  formatDecimalMicro,
+  parseDecimalMicro,
+  type AgentClientConfig,
+  type AgentPaymentExecutor,
+  type AgentReceiptRecord,
+  type McpPaywallTool,
+  type McpToolChallenge,
+  type McpToolOutcome,
+} from './agent';
+
+export {
+  simulateAgentEconomy,
+  type AgentEconomySimulationConfig,
+  type AgentEconomySimulationReport,
+  type SimAccountState,
+  type SimFrameEvent,
+  type SimJurisdiction,
+  type SimRole,
+} from './simulate';

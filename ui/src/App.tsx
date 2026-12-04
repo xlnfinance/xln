@@ -17,7 +17,8 @@ const Move = lazy(() => import('./screens/Move').then(m => ({ default: m.Move })
 const ActivityScreen = lazy(() => import('./screens/Activity').then(m => ({ default: m.ActivityScreen })));
 const SettingsScreen = lazy(() => import('./screens/Settings').then(m => ({ default: m.SettingsScreen })));
 const Manage = lazy(() => import('./screens/Manage').then(m => ({ default: m.Manage })));
-const CustomContracts = lazy(() => import('./screens/ClauseLab').then(m => ({ default: m.CustomContracts })));
+const ClauseLab = lazy(() => import('./screens/ClauseLab').then(m => ({ default: m.ClauseLab })));
+const Universe = lazy(() => import('./screens/Universe').then(m => ({ default: m.Universe })));
 const Assets = lazy(() => import('./screens/Assets').then(m => ({ default: m.Assets })));
 const Lending = lazy(() => import('./screens/Lending').then(m => ({ default: m.Lending })));
 const Ownership = lazy(() => import('./screens/Ownership').then(m => ({ default: m.Ownership })));
@@ -59,6 +60,7 @@ export default function App() {
 }
 
 function WalletApp() {
+  const { pathname } = useLocation();
   const status = useApp(s => s.adapterStatus);
   const booting = useApp(s => s.booting);
   const activeEntityId = useApp(s => s.activeEntityId);
@@ -71,6 +73,14 @@ function WalletApp() {
     if (!connected) return;
     return startPaymentTerminal();
   }, [connected]);
+
+  if (!connected && pathname === '/universe') {
+    return (
+      <Suspense>
+        <Universe standalone />
+      </Suspense>
+    );
+  }
 
   if (!connected) {
     return (
@@ -87,6 +97,7 @@ function WalletApp() {
         <Routes>
           <Route path="/" element={<HomeOrDesk />} />
           <Route path="/manage/clauses" element={<ClauseLab />} />
+          <Route path="/universe" element={<Universe />} />
           <Route path="/accounts/:counterpartyId" element={<AccountDetail />} />
           <Route path="/pay" element={<Pay />} />
           <Route path="/swap" element={<Swap />} />
