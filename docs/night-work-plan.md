@@ -1,12 +1,11 @@
 # Night Work Plan (Single Handoff)
 
-- **Current SHA:** `v0.1.33-rc.2` (commit pending push on `main`; previous `c788debf0`)
-- **Last Green Command:** `bun run audit:mainnet --live` (**8/8 PASS**, `45/45` `bun run check`) & `bun scripts/release/build-xlnfinance-package.ts --skip-build --pack --smoke` (**PASS**, SHA-256 `3bda24f6f7ac2b617a76bbcf39d8ba901b903045c63507219cc4a534fd459450`)
-- **First Red Command / Blocker:** Sepolia public deployer `0x3626d65B9418EA7f36F4403Cd489Cfc2AAe31Df2` balance `0 ETH` (faucets CAPTCHA-gated; needs ~`0.3` Sepolia ETH from owner)
-- **Artifact Path:** `docs/evidence/release-v0.1.33-rc.2.md`, `docs/evidence/mainnet-preflight-20ad7102f.md`, `docs/evidence/audit-receipt-latest.json`
-- **Next Single Command:** After funding `0x3626d65B9418EA7f36F4403Cd489Cfc2AAe31Df2` with ~`0.3` Sepolia ETH, run Sepolia deploy + 3-dispute drill (`docs/mainnet-acceptance-gate.md`), then run single-SHA 1h soak + Foundation Hanko 2-of-3 `release:snapshot` on Mac Studio.
+- **Current SHA:** `0e20b6cf7` (`main`, pushed to `origin/main`; docs/evidence commit pending on top)
+- **Last Green Command:** `bun run gate:release` (**43/43 PASS**, incl. `check` 45/45, deterministic money 62/62, `security:audit-pack`, Foundry/Hardhat suites, replay oracle, RPC/cross-J/MM-mesh scenarios, all owning React `/ui/` + Svelte `/app` E2E) & `DisputeGasAdmissionTest` (**43/43 PASS**, max phase `4,631,781 < 5,000,000` gas)
+- **First Red Command / Blocker:** None on `0e20b6cf7`. Heavy stages 5–10 of `gate:mainnet` (`test:e2e:full` 160/160, native TRON 7-phase, 100k radapter bench, 1h soak) must run ONLY on `xln.finance` prod or Mac Studio (owner 2026-12-05: laptop runs only `check`, unit/smoke tests and basic E2E).
+- **Artifact Path:** `docs/evidence/xlnc-20261010/dispute-budget-contracts.json`, `docs/evidence/release-v0.1.33-rc.2.md`
+- **Next Single Command (on Mac Studio / prod ONLY):** `bun core/scripts/release/run-mainnet-preflight-gate.ts --include-soak --include-scale --out .logs/mainnet-preflight-$(git rev-parse --short HEAD).json`
 - **Remaining Final Gates:**
-  1. Public Sepolia deploy + 3 live dispute scenarios (contested + uncontested + watchtower counter-dispute)
-  2. Single-SHA 43-step release acceptance + uninterrupted 1h soak on Mac Studio
-  3. Foundation Hanko 2-of-3 signed `release:snapshot` + final `v0.1.33` tag
-  4. Commercial MML pipeline: >=2 unaffiliated OTC / MM written intents on `@xln/sdk` OTC flow
+  1. Heavy stages 5–10 of `gate:mainnet` (`test:e2e:full` 160/160, 7-phase native TRON, watchtower smoke, `prod:health:capped-testnet`, `bench:radapter:hub100k:hot10k`, 1h uninterrupted soak) on Mac Studio / prod
+  2. Self-hosted controlled EVM (up to 3 EVM chains) + native TRON deploy on `xln.finance` with 3 live real-clock dispute drills
+  3. Foundation Hanko 2-of-3 signed `release:snapshot` + live unaffiliated MML edges (`M > 0`)

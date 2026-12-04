@@ -1,5 +1,5 @@
 {
-  "sourceSha": "9079d5b4a02e126889cf184cf6b0e9cafbd8149f",
+  "sourceSha": "0e20b6cf73e4be238260a1049ded64fc6ab6821b",
   "command": "forge test --match-contract \"TransformerFaultModes|DisputeGasAdmissionTest|BatchBoundsTest\" --fuzz-runs 128 -vv",
   "standLockHeld": true,
   "passed": 43,
@@ -12,120 +12,120 @@
     {
       "name": "testFuzz_budget5m_combinedStockFrontier",
       "transactionGas": {
-        "start": 3514280,
-        "reveal": 229875,
-        "finalize": 3740840
+        "start": 3286440,
+        "reveal": 262753,
+        "finalize": 3429800
       }
     },
     {
       "name": "test_budget5m_coldDebts22",
       "transactionGas": {
-        "start": 543321,
-        "finalize": 3087202
+        "start": 476107,
+        "finalize": 3587002
       }
     },
     {
       "name": "test_budget5m_fullWidthSavings18MaxStarter",
       "transactionGas": {
-        "start": 3418280,
-        "finalize": 3552680
+        "start": 3419560,
+        "finalize": 3553960
       }
     },
     {
       "name": "test_budget5m_irrelevantSecrets",
       "transactionGas": {
-        "start": 2997160,
-        "finalize": 4453117
+        "start": 2998440,
+        "finalize": 4631781
       }
     },
     {
       "name": "test_budget5m_maxStarterMmFrontier",
       "transactionGas": {
-        "start": 3423400,
-        "reveal": 851958,
-        "finalize": 3925229
+        "start": 3447720,
+        "reveal": 829393,
+        "finalize": 3974177
       }
     },
     {
       "name": "test_budget5m_maxStarterTenDebts",
       "transactionGas": {
-        "start": 2807720,
-        "finalize": 3482802
+        "start": 2809000,
+        "finalize": 3689462
       }
     },
     {
       "name": "test_budget5m_mixed32",
       "transactionGas": {
-        "start": 694062,
-        "finalize": 1181849
+        "start": 680195,
+        "finalize": 1258200
       }
     },
     {
       "name": "test_budget5m_mixedWithRevealedPulls",
       "transactionGas": {
-        "start": 709674,
-        "reveal": 696346,
-        "finalize": 1387255
+        "start": 714643,
+        "reveal": 678186,
+        "finalize": 1469603
       }
     },
     {
       "name": "test_budget5m_mmFrontier",
       "transactionGas": {
-        "start": 947367,
-        "reveal": 851958,
-        "finalize": 2263413
+        "start": 1002579,
+        "reveal": 829393,
+        "finalize": 2344609
       }
     },
     {
       "name": "test_budget5m_partialPulls18",
       "transactionGas": {
-        "start": 947367,
-        "reveal": 1002252,
-        "finalize": 2263413
+        "start": 1002591,
+        "reveal": 979645,
+        "finalize": 2344609
       }
     },
     {
       "name": "test_budget5m_payments32",
       "transactionGas": {
-        "start": 694050,
-        "finalize": 1214143
+        "start": 680207,
+        "finalize": 1312492
       }
     },
     {
       "name": "test_budget5m_revealedPulls18",
       "transactionGas": {
-        "start": 616772,
-        "reveal": 851958,
-        "finalize": 1008774
+        "start": 606849,
+        "reveal": 829393,
+        "finalize": 1066821
       }
     },
     {
       "name": "test_budget5m_savings80MaxStarter",
       "transactionGas": {
-        "start": 3912360,
-        "finalize": 3930280
+        "start": 3913640,
+        "finalize": 3931560
       }
     },
     {
       "name": "test_budget5m_savingsMixedMaxStarter",
       "transactionGas": {
-        "start": 3364520,
-        "reveal": 463028,
-        "finalize": 3402920
+        "start": 3376040,
+        "reveal": 451534,
+        "finalize": 3414440
       }
     },
     {
       "name": "test_budget5m_swaps32",
       "transactionGas": {
-        "start": 694062,
-        "finalize": 1069591
+        "start": 680219,
+        "finalize": 1123932
       }
     },
     {
       "name": "test_budget5m_wideColdDebts22",
       "transactionGas": {
-        "start": 543321,
-        "finalize": 3962802
+        "start": 476107,
+        "finalize": 4462602
       }
     }
   ]
