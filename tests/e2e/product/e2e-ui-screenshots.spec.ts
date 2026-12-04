@@ -95,7 +95,7 @@ async function captureOnboardingScreens(
   prefix: string,
 ): Promise<void> {
   const platform = platformFromPrefix(prefix);
-  await page.goto(`${APP_BASE_URL}/app`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${APP_BASE_URL}/ui/`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('[data-testid="gate-stack"][data-state="online"]')).toBeVisible({ timeout: 30_000 });
   const openTestWallet = page.getByRole('button', { name: 'Open a test wallet', exact: true });
   await expect(openTestWallet).toBeVisible({ timeout: 30_000 });

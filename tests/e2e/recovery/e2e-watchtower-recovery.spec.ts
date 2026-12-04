@@ -539,7 +539,7 @@ test.describe('watchtower runtime recovery', () => {
         mark('post-restore-payment-committed');
         await closeRuntimePage(page);
         const reopenedSenderPage = await context.newPage();
-        await reopenedSenderPage.goto(`${APP_BASE_URL}/app`, { waitUntil: 'domcontentloaded' });
+        await reopenedSenderPage.goto(`${APP_BASE_URL}/ui/`, { waitUntil: 'domcontentloaded' });
         await reopenedSenderPage.getByRole('button', { name: 'Continue', exact: true }).click();
         await expect(reopenedSenderPage.getByRole('heading', { name: 'Unlock wallet', exact: true })).toBeVisible();
         await reopenedSenderPage.getByLabel('Password', { exact: true }).fill(passphrase);

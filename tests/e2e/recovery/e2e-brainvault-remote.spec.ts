@@ -84,7 +84,7 @@ test(
       ws: capability.wsUrl,
       token: capability.token,
     });
-    const remoteUrl = `${APP_BASE_URL}/app#${hash.toString()}`;
+    const remoteUrl = `${APP_BASE_URL}/ui/#${hash.toString()}`;
     await page.goto(remoteUrl, { waitUntil: 'domcontentloaded' });
     await expect(page.getByLabel('Runtime endpoint', { exact: true })).toBeVisible({ timeout: 30_000 });
     await timedStep('node_vault.connect', () =>
