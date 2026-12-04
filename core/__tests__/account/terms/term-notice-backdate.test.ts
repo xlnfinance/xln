@@ -242,3 +242,68 @@ test.each([true, false])('receiver clock prevents early activation on either pol
     tokenId: 1, amount: 10_000n, feeAmount: 31n, policyVersion: 3,
   } }, 40_001, !policyIsLeft)).ok).toBe(true);
 });
+
+test('rejects backdated/regressed lending frames and expired borrower consent at receiver clock', async () => {
+  const left = entity('11');
+  const right = entity('22');
+  const account = makeAccount(left, right);
+  const now = 1_000_000;
+  const fundTx: AccountTx = {
+    type: 'lending_fund',
+    data: {
+      positionId: 'lend-backdate-1',
+      lenderEntityId: left,
+      hubEntityId: right,
+      tokenId: 1,
+      amount: 100n,
+      termId: '1h',
+      interestBps: 500,
+    },
+  };
+  const backdatedFrame = {
+    ...account.currentFrame,
+    height: 1,
+    timestamp: now - ACCOUNT_NETWORK_ALLOWANCE_MS - 1,
+    accountTxs: [fundTx],
+  };
+  expect(
+    getIncomingAccountDeadlineViolation(account.state, backdatedFrame, true, receiverClock(now))?.reason,
+  ).toContain('ACCOUNT_CLOCK_BACKDATED_FOR_TERMS');
+
+  const regressedFrame = {
+    ...account.currentFrame,
+    height: 2,
+    timestamp: now - 100,
+    accountTxs: [fundTx],
+  };
+  expect(
+    getIncomingAccountDeadlineViolation(account.state, regressedFrame, true, receiverClock(now), now)?.reason,
+  ).toContain('ACCOUNT_CLOCK_REGRESSED_FOR_TERMS');
+
+  const disburseTx: AccountTx = {
+    type: 'lending_disburse',
+    data: {
+      loanId: 'loan-expired-1',
+      requestId: 'borrow-expired-1',
+      hubEntityId: right,
+      borrowerEntityId: left,
+      tokenId: 1,
+      amount: 100n,
+      termId: '1d',
+      interestBps: 200,
+      maxInterestBps: 300,
+      lateMs: 1000,
+      maxLateMs: 2000,
+      expiresAt: now - 1,
+    },
+  };
+  const expiredAtReceiverFrame = {
+    ...account.currentFrame,
+    height: 2,
+    timestamp: now - 5_000,
+    accountTxs: [disburseTx],
+  };
+  expect(
+    getIncomingAccountDeadlineViolation(account.state, expiredAtReceiverFrame, false, receiverClock(now), now - 6_000)?.reason,
+  ).toContain('LENDING_BORROW_AUTHORIZATION_EXPIRED_AT_RECEIVER');
+});

@@ -82,7 +82,16 @@ const batchOutputsByTarget = (
     const runtimeId = output.runtimeId;
     if (!runtimeId) throw new Error('ROUTE_RUNTIME_OUTPUT_RUNTIME_ID_MISSING');
     const frame = requireOutputRuntimeFrame(output);
-    const laneKey = `${runtimeId}:${output.entityId}:${output.signerId || ''}:${frame.height}:${frame.timestamp}`;
+    const runtimeOutputTx = output.entityTxs?.length === 1 && output.entityTxs[0]?.type === 'runtimeOutput'
+      ? output.entityTxs[0]
+      : null;
+    // Two local Entities may emit distinct runtimeOutput commands to the same Hub
+    // in one Runtime frame. Scope the batching key by authority tuple so distinct
+    // sources never collide into mergeRuntimeOutputEnvelopes and halt delivery.
+    const authorityScope = runtimeOutputTx
+      ? `:ro:${runtimeOutputTx.data.protocol}:${runtimeOutputTx.data.sourceEntityId}:${runtimeOutputTx.data.sourceSignerId}:${runtimeOutputTx.data.targetEntityId}`
+      : '';
+    const laneKey = `${runtimeId}:${output.entityId}:${output.signerId || ''}:${frame.height}:${frame.timestamp}${authorityScope}`;
     // Only tx-only outputs of one lane merge into a single input; every
     // consensus payload keeps its own input.
     const key = output.entityTxs?.length && !output.proposedFrame && !output.hashPrecommits
@@ -134,25 +143,36 @@ const requireOutputRuntimeFrame = (
 const outputEnvelopeGroupKey = (output: DeliverableEntityInput): string =>
   normalizeRuntimeId(output.runtimeId);
 
+const runtimeOutputOwnerKey = (output: DeliverableEntityInput): string => {
+  const tx = output.entityTxs?.length === 1 && output.entityTxs[0]?.type === 'runtimeOutput'
+    ? output.entityTxs[0]
+    : null;
+  return tx ? `ro:${tx.data.sourceEntityId}:${tx.data.sourceSignerId}` : 'ordinary';
+};
+
 const batchOrdinaryOutputsBySourceFrame = (
   outputs: DeliverableEntityInput[],
   graph: PreparedOutputGraph,
 ): OutputBatch[] => {
   // One transport signature may authenticate many independent Entity lanes;
-  // packetize exact same-frame inputs together. Cross-j cohorts were removed before this function and
-  // retain their exact two-leg atomic envelopes.
-  const byFrame = new Map<string, BatchedOutput[]>();
+  // packetize adjacent same-frame inputs that share envelope source authority.
+  // Cross-j cohorts were removed before this function and retain their exact
+  // two-leg atomic envelopes.
+  const runs: Array<{ key: string; batches: BatchedOutput[] }> = [];
   for (const batch of batchOutputsByTarget(outputs, graph)) {
     const frame = requireOutputRuntimeFrame(batch.output);
-    const key = `${frame.height}:${frame.timestamp}`;
-    const group = byFrame.get(key) ?? [];
-    group.push(batch);
-    byFrame.set(key, group);
+    const key = `${frame.height}:${frame.timestamp}:${runtimeOutputOwnerKey(batch.output)}`;
+    const previous = runs.at(-1);
+    if (previous && previous.key === key) {
+      previous.batches.push(batch);
+    } else {
+      runs.push({ key, batches: [batch] });
+    }
   }
-  return [...byFrame.values()].flatMap(group => {
+  return runs.flatMap(({ batches }) => {
     const chunks: OutputBatch[] = [];
-    for (let offset = 0; offset < group.length; offset += MAX_P2P_ENTITY_INPUTS) {
-      const chunk = group.slice(offset, offset + MAX_P2P_ENTITY_INPUTS);
+    for (let offset = 0; offset < batches.length; offset += MAX_P2P_ENTITY_INPUTS) {
+      const chunk = batches.slice(offset, offset + MAX_P2P_ENTITY_INPUTS);
       chunks.push({ outputs: chunk.map(batch => batch.output), sources: chunk.flatMap(batch => batch.sources) });
     }
     return chunks;

@@ -715,17 +715,30 @@ export class RuntimeP2P {
 
   private rememberVerifiedProfileRoute(profile: Profile, runtimeSignerId: string): void {
     const key = profile.entityId.toLowerCase();
+    const runtimeId = normalizeRuntimeId(profile.runtimeId);
+    const localRuntimeId = normalizeRuntimeId(String(this.env.runtimeId || ''));
+    // A remote entity signing its own profile with our runtimeId cannot claim
+    // local hosting: otherwise remote output planning rebinds to localRuntimeId
+    // and halts the victim Runtime on ROUTE_STALE_SELF_HINT.
+    const isHostedLocally = [...this.env.state.eReplicas.values()]
+      .some(replica => replica.entityId.toLowerCase() === key);
+    if (localRuntimeId && runtimeId === localRuntimeId && !isHostedLocally) {
+      this.env.warn?.('network', 'P2P_PROFILE_SELF_RUNTIME_SPOOF_DROPPED', {
+        entityId: profile.entityId,
+        runtimeId,
+      });
+      return;
+    }
     const existing = this.verifiedProfileRoutes.get(key);
     if (existing && existing.lastUpdated >= profile.lastUpdated) return;
     this.verifiedProfileRoutes.set(key, {
-      runtimeId: normalizeRuntimeId(profile.runtimeId),
+      runtimeId,
       runtimeSignerId,
       runtimeEncPubKey: profile.runtimeEncPubKey,
       lastUpdated: profile.lastUpdated,
     });
     if (!this.env.infrastructure) this.env.infrastructure = {};
     this.env.infrastructure.verifiedProfileRoutes = this.verifiedProfileRoutes;
-    const runtimeId = normalizeRuntimeId(profile.runtimeId);
     for (const listener of this.readinessListeners) listener(runtimeId, this.canDeliver(runtimeId));
   }
 

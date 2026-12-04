@@ -121,9 +121,21 @@ const bindVerifiedTargetRuntime = (
     };
   }
   const resolved = deps.resolveRuntimeIdForEntity(env, output.entityId);
-  const verified = normalizeRuntimeId(
+  const localRuntimeId = normalizeRuntimeId(String(env.runtimeId || ''));
+  const rawVerified = normalizeRuntimeId(
     deps.getP2P(env)?.getVerifiedRuntimeRoute?.(output.entityId)?.runtimeId ?? '',
   );
+  // Defense in depth: a peer-gossiped profile claiming our own runtimeId must
+  // never overwrite a remote output destination and trigger ROUTE_STALE_SELF_HINT.
+  let verified = rawVerified;
+  if (localRuntimeId && rawVerified === localRuntimeId) {
+    env.warn?.('network', 'ROUTE_SELF_PROFILE_IGNORED', {
+      entityId: output.entityId,
+      persistedRuntimeId: persisted || null,
+      spoofedRuntimeId: rawVerified,
+    });
+    verified = '';
+  }
   let routed = output;
 
   // A transport-authenticated profile supersedes durable destinations and

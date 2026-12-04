@@ -2,9 +2,13 @@ import { describe, expect, test } from 'bun:test';
 
 import { accountProposalSettledBySender } from '../../../runtime/delivery/identity';
 import { pruneSettledOutputs } from '../../../runtime/delivery/pending';
+import { dispatchEntityOutputs } from '../../../runtime/delivery/dispatch';
+import { planEntityOutputs } from '../../../runtime/delivery/plan';
+import { deliveryAccepted } from '../../../protocol/payments/delivery-result';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
-import { entity, makeAccount } from '../../helpers/cross-j';
+import { createEmptyEnv } from '../../../runtime';
+import { entity, makeAccount, registerTestSigner } from '../../helpers/cross-j';
 import type { AccountFrame, AccountReplica } from '../../../types/account';
 import type { RuntimeReplica, RoutedEntityInput } from '../../../runtime/types';
 
@@ -108,5 +112,95 @@ describe('account proposal outbox settlement', () => {
     } as unknown as RuntimeReplica, [output])).toThrow(
       'ACCOUNT_PROPOSAL_OUTBOX_SOURCE_ACCOUNT_MISSING',
     );
+  });
+
+  test('keeps distinct local-entity runtimeOutput authorities separate when batching to the same Hub', () => {
+    const hubId = entity('99');
+    const sourceA = entity('a1');
+    const sourceB = entity('b2');
+    const env = createEmptyEnv('rt-batch-authorities');
+    const rtLocal = registerTestSigner(env, '1');
+    env.runtimeId = rtLocal;
+    env.state.height = 7;
+    env.state.timestamp = 1234;
+    const rtHub = `0x${'22'.repeat(20)}`;
+    const hubSigner = `0x${'33'.repeat(20)}`;
+    const delivered: Array<{ targetRuntimeId: string; count: number }> = [];
+    env.infrastructure = {
+      p2p: {
+        enqueueEntityInputsDelivery: (targetRuntimeId: string, envelope: { entityInputs: unknown[] }) => {
+          delivered.push({ targetRuntimeId, count: envelope.entityInputs.length });
+          return {
+            ...deliveryAccepted('P2P_ENTITY_INPUT_HANDED_TO_TRANSPORT'),
+            transport: 'direct_ws',
+          };
+        },
+      } as never,
+    };
+    const makePlanned = (sourceEntityId: string, signerByte: string) => ({
+      targetRuntimeId: rtHub,
+      output: {
+        entityId: hubId,
+        signerId: hubSigner,
+        runtimeId: rtHub,
+        sourceRuntimeFrame: { height: 7, timestamp: 1234 },
+        entityTxs: [{
+          type: 'runtimeOutput' as const,
+          data: {
+            protocol: 'cross-j' as const,
+            sourceEntityId,
+            sourceSignerId: `0x${signerByte.repeat(20)}`,
+            targetEntityId: hubId,
+            entityTxs: [{ type: 'j_broadcast' as const, data: {} }],
+          },
+        }],
+      },
+    });
+
+    expect(() =>
+      dispatchEntityOutputs(env, [makePlanned(sourceA, 'a1'), makePlanned(sourceB, 'b2')] as never, {
+        getP2P: replica => replica.infrastructure?.p2p as never,
+        ensureRuntimeInfrastructure: replica => replica.infrastructure ?? {},
+        hasLocalSignerForEntity: () => false,
+        hasLocalSignerForEntitySigner: () => false,
+        resolveRuntimeIdForEntity: () => rtHub,
+        resolveRuntimeIdForCrossJurisdictionEntity: () => rtHub,
+      } as never),
+    ).not.toThrow();
+    expect(delivered.reduce((sum, item) => sum + item.count, 0)).toBe(2);
+    expect(env.pendingNetworkOutputs).toEqual([]);
+  });
+
+  test('ignores a remote peer profile spoofing our own runtimeId instead of halting on ROUTE_STALE_SELF_HINT', () => {
+    const remoteEntity = entity('cc');
+    const rtVictim = `0x${'44'.repeat(20)}`;
+    const rtRealPeer = `0x${'55'.repeat(20)}`;
+    const remoteSigner = `0x${'66'.repeat(20)}`;
+    const env = {
+      runtimeId: rtVictim,
+      state: { height: 3, timestamp: 500, eReplicas: new Map() },
+      warn: () => {},
+    } as unknown as RuntimeReplica;
+    const planned = planEntityOutputs(
+      env,
+      [{
+        entityId: remoteEntity,
+        signerId: remoteSigner,
+        runtimeId: rtRealPeer,
+        sourceRuntimeFrame: { height: 3, timestamp: 500 },
+        entityTxs: [{ type: 'j_broadcast', data: {} }],
+      }],
+      {
+        getP2P: () => ({
+          getVerifiedRuntimeRoute: () => ({ runtimeId: rtVictim, lastUpdated: 999 }),
+        }) as never,
+        hasLocalSignerForEntity: () => false,
+        hasLocalSignerForEntitySigner: () => false,
+        resolveRuntimeIdForEntity: () => rtRealPeer,
+        resolveRuntimeIdForCrossJurisdictionEntity: () => rtRealPeer,
+      } as never,
+    );
+    expect(planned.remoteOutputs).toHaveLength(1);
+    expect(planned.remoteOutputs[0]?.targetRuntimeId).toBe(rtRealPeer);
   });
 });

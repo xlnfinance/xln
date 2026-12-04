@@ -1,8 +1,9 @@
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
-import type { AccountFrame, AccountState, HtlcLock } from '../../../types/account';
+import type { AccountFrame, AccountState, AccountTx, HtlcLock } from '../../../types/account';
 import type { HankoString } from '../../../types/hanko';
 import { isHtlcDeadlineExpired, isHtlcTimelockExpired } from '../../htlc-deadline';
 import { HTLC_ENFORCEMENT_RESERVE_MS } from '../../../config/constants';
+import { ACCOUNT_NETWORK_ALLOWANCE_MS } from '../constants';
 import { announcedRebalancePolicy, DEFAULT_TERM_NOTICE_SECONDS, validTermNoticeSeconds } from '../../config/term-notice';
 import type { RebalanceFeePolicySnapshot } from '../../../types/finance/rebalance';
 
@@ -192,11 +193,52 @@ const inspectHtlcDeadline = (
  * Cross-j pulls have no sealed wall-clock reveal deadline: settlement is
  * dispute-relative seconds on L1. Payment HTLC timelocks still enforce here.
  */
+const isClockPricedAccountTx = (tx: AccountTx): boolean =>
+  tx.type === 'request_collateral'
+  || tx.type === 'lending_rate'
+  || tx.type === 'lending_fund'
+  || tx.type === 'lending_borrow_request'
+  || tx.type === 'lending_disburse'
+  || tx.type === 'lending_repay'
+  || tx.type === 'lending_close_request'
+  || tx.type === 'lending_close_payout';
+
+const inspectClockPricedTx = (
+  tx: AccountTx,
+  frame: AccountFrame,
+  context: AccountInputSecurityContext,
+  previousFrameTimestamp: number | undefined,
+): IncomingDeadlineViolation | undefined => {
+  if (!isClockPricedAccountTx(tx)) return undefined;
+  // Backdated peer timestamps cannot set lending openedAt/accruedAt in the past
+  // (instant-maturity coupon drain or zero-interest repay) or select superseded
+  // collateral fee policies. Certified duplicates bypass this new-frame guard.
+  if (frame.timestamp + ACCOUNT_NETWORK_ALLOWANCE_MS < context.entityTimestamp) {
+    return rejectedDeadline(
+      `ACCOUNT_CLOCK_BACKDATED_FOR_TERMS: type=${tx.type} frame=${frame.timestamp} receiver=${context.entityTimestamp}`,
+    );
+  }
+  if (previousFrameTimestamp !== undefined && frame.timestamp < previousFrameTimestamp) {
+    return rejectedDeadline(
+      `ACCOUNT_CLOCK_REGRESSED_FOR_TERMS: type=${tx.type} frame=${frame.timestamp} previous=${previousFrameTimestamp}`,
+    );
+  }
+  // Borrower consent expiry must be enforced against receiver-local Entity time
+  // before the first bilateral countersign, not only the bank's signed clock.
+  if (tx.type === 'lending_disburse' && context.entityTimestamp >= tx.data.expiresAt) {
+    return rejectedDeadline(
+      `LENDING_BORROW_AUTHORIZATION_EXPIRED_AT_RECEIVER: receiver=${context.entityTimestamp} expiresAt=${tx.data.expiresAt}`,
+    );
+  }
+  return undefined;
+};
+
 export function getIncomingAccountDeadlineViolation(
   account: AccountState,
   frame: AccountFrame,
   proposerIsLeft: boolean,
   context: AccountInputSecurityContext,
+  previousFrameTimestamp?: number,
 ): IncomingDeadlineViolation | undefined {
   // A signed future clock must not activate either side's pending terms, even
   // on an unrelated frame: v3 could otherwise erase v1 as an "improvement" on
@@ -218,6 +260,8 @@ export function getIncomingAccountDeadlineViolation(
     context,
   };
   for (const tx of frame.accountTxs) {
+    const clockViolation = inspectClockPricedTx(tx, frame, context, previousFrameTimestamp);
+    if (clockViolation) return clockViolation;
     const policyViolation = inspectPolicyNotice(scan, account, tx);
     if (policyViolation) return policyViolation;
     const htlcViolation = inspectHtlcDeadline(scan, tx);

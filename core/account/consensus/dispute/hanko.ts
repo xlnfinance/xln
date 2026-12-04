@@ -162,12 +162,26 @@ export const storeCounterpartyDisputeHanko = (
   account.counterpartyDisputeProofBodyHash = disputeHanko.proofBodyHash;
 };
 
+export type LocalIssuedDisputeProof = Readonly<{
+  proofBodyHash?: string | undefined;
+  nonce?: number | undefined;
+  proposerIsLeft?: boolean | undefined;
+}>;
+
+const beatsDisputeProof = (
+  incoming: Readonly<{ nonce: number; proposerIsLeft: boolean }>,
+  existing: Readonly<{ nonce: number; proposerIsLeft?: boolean | undefined }>,
+): boolean =>
+  incoming.nonce > existing.nonce
+  || (incoming.nonce === existing.nonce && incoming.proposerIsLeft && existing.proposerIsLeft === false);
+
 export const getDisputeHankoRequirementError = (
   expectedProofBodyHash: string | undefined,
   previousCounterpartyProofBodyHash: string | undefined,
   previousCounterpartyProofNonce: number | undefined,
   jNonce: number,
   disputeHanko: ValidatedCounterpartyDisputeHanko | undefined,
+  localIssuedProof?: LocalIssuedDisputeProof,
 ): string | undefined => {
   if (!expectedProofBodyHash) {
     return disputeHanko ? 'DISPUTE_HANKO_UNEXPECTED_WITHOUT_LOCAL_PROOF' : undefined;
@@ -193,6 +207,25 @@ export const getDisputeHankoRequirementError = (
   }
   if (disputeHanko && disputeHanko.proofBodyHash.toLowerCase() !== expectedProofBodyHash.toLowerCase()) {
     return `DISPUTE_HANKO_PROOFBODY_MISMATCH: expected=${expectedProofBodyHash} received=${disputeHanko.proofBodyHash}`;
+  }
+  // Security invariant (Account.sol:1392-1398): if we already signed a live
+  // dispute proof for a different body, the peer holds that signature and can
+  // start a dispute on-chain with it. Reject any new body unless the peer's
+  // incoming dispute proof strictly supersedes our live local proof on-chain
+  // (higher nonce, or equal nonce with LEFT beating RIGHT).
+  const localNonce = localIssuedProof?.nonce;
+  const localConflicts =
+    localIssuedProof?.proofBodyHash !== undefined
+    && localNonce !== undefined
+    && localNonce > jNonce
+    && expectedProofBodyHash.toLowerCase() !== localIssuedProof.proofBodyHash.toLowerCase();
+  if (localConflicts) {
+    if (!disputeHanko) {
+      return `DISPUTE_HANKO_REQUIRED_TO_SUPERSEDE_LOCAL_PROOF: localNonce=${localNonce}`;
+    }
+    if (!beatsDisputeProof(disputeHanko, { nonce: localNonce, proposerIsLeft: localIssuedProof.proposerIsLeft })) {
+      return `DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF: received=(${disputeHanko.nonce},${String(disputeHanko.proposerIsLeft)}) local=(${localNonce},${String(localIssuedProof.proposerIsLeft)})`;
+    }
   }
   const proofChanged = expectedProofBodyHash.toLowerCase()
     !== previousCounterpartyProofBodyHash?.toLowerCase();

@@ -315,6 +315,11 @@ const getIncomingFrameDisputeHankoError = (
   account.counterpartyDisputeProofNonce,
   Number(account.state.jNonce ?? 0),
   validated,
+  {
+    proofBodyHash: account.currentDisputeProofBodyHash,
+    nonce: account.currentDisputeProofNonce,
+    proposerIsLeft: account.currentDisputeProofProposerIsLeft,
+  },
 );
 
 async function validateIncomingFrameOnDraft(

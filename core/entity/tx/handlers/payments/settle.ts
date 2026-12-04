@@ -225,7 +225,9 @@ export async function handleSettlePropose(
   settleLog.debug('propose.start', { entity: shortId(entityState.entityId), counterparty: shortId(counterpartyEntityId) });
 
   const account = newState.accounts.get(counterpartyEntityId);
-  if (!account) throw new Error(`No account with ${counterpartyEntityId.slice(-4)}`);
+  if (!account) {
+    throw rejectFailure('SETTLEMENT_ACCOUNT_MISSING', `No account with ${counterpartyEntityId.slice(-4)}`);
+  }
   if (account.state.settlementWorkspace) {
     const revision = account.state.settlementWorkspace.revision;
     addMessage(newState, `⏭️ Settlement propose skipped: workspace already exists (v${revision})`);
@@ -306,13 +308,17 @@ export async function handleSettleUpdate(
   settleLog.debug('update.start', { entity: shortId(entityState.entityId), counterparty: shortId(counterpartyEntityId) });
 
   const account = newState.accounts.get(counterpartyEntityId);
-  if (!account) throw new Error(`No account with ${counterpartyEntityId.slice(-4)}`);
-  if (!account.state.settlementWorkspace) throw new Error(`No settlement workspace to update. Use settle_propose first.`);
+  if (!account) {
+    throw rejectFailure('SETTLEMENT_ACCOUNT_MISSING', `No account with ${counterpartyEntityId.slice(-4)}`);
+  }
+  if (!account.state.settlementWorkspace) {
+    throw rejectFailure('SETTLEMENT_WORKSPACE_MISSING', `No settlement workspace to update. Use settle_propose first.`);
+  }
   assertNoPendingSettlementTransition(account);
 
   // Guard 2: Cannot update after signing
   if (account.state.settlementWorkspace.leftHanko || account.state.settlementWorkspace.rightHanko) {
-    throw new Error(`Cannot update after signing. Use settle_reject to start over.`);
+    throw rejectFailure('SETTLEMENT_WORKSPACE_ALREADY_SIGNED', `Cannot update after signing. Use settle_reject to start over.`);
   }
 
   const isLeft = isLeftEntity(entityState.entityId, counterpartyEntityId);
@@ -366,7 +372,9 @@ export async function handleSettleApprove(
   settleLog.debug('approve.start', { entity: shortId(entityState.entityId), counterparty: shortId(counterpartyEntityId) });
 
   const account = newState.accounts.get(counterpartyEntityId);
-  if (!account) throw new Error(`No account with ${counterpartyEntityId.slice(-4)}`);
+  if (!account) {
+    throw rejectFailure('SETTLEMENT_ACCOUNT_MISSING', `No account with ${counterpartyEntityId.slice(-4)}`);
+  }
   if (!account.state.settlementWorkspace) throw new Error(`No settlement workspace to approve.`);
   assertNoPendingSettlementTransition(account);
   if (account.state.settlementWorkspace.status === 'submitted') {
@@ -745,7 +753,9 @@ export async function handleSettleReject(
   settleLog.debug('reject.start', { entity: shortId(entityState.entityId), counterparty: shortId(counterpartyEntityId) });
 
   const account = newState.accounts.get(counterpartyEntityId);
-  if (!account) throw new Error(`No account with ${counterpartyEntityId.slice(-4)}`);
+  if (!account) {
+    throw rejectFailure('SETTLEMENT_ACCOUNT_MISSING', `No account with ${counterpartyEntityId.slice(-4)}`);
+  }
 
   if (!account.state.settlementWorkspace) {
     settleLog.debug('reject.no_workspace', { counterparty: shortId(counterpartyEntityId) });

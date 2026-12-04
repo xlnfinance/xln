@@ -164,4 +164,34 @@ describe('counterparty dispute Hanko monotonicity', () => {
     ).rejects.toMatchObject({ code: 'ACCOUNT_INPUT_DISPUTE_HANKO_INVALID' });
     expect(account.counterpartyDisputeProofNonce).toBeUndefined();
   });
+
+  test('rejects a conflicting body whose dispute Hanko does not beat our live locally-issued proof (Account.sol:1392-1398)', () => {
+    const localIssuedLeft = { proofBodyHash: body, nonce: 7, proposerIsLeft: true };
+    const localIssuedRight = { proofBodyHash: body, nonce: 7, proposerIsLeft: false };
+
+    // Lower nonce or equal nonce with same/losing side would revert on-chain with E2().
+    expect(
+      getDisputeHankoRequirementError(otherBody, body, 5, 4, { ...disputeHanko(6, otherBody), proposerIsLeft: true }, localIssuedLeft),
+    ).toContain('DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF');
+    expect(
+      getDisputeHankoRequirementError(otherBody, body, 5, 4, { ...disputeHanko(7, otherBody), proposerIsLeft: true }, localIssuedLeft),
+    ).toContain('DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF');
+    expect(
+      getDisputeHankoRequirementError(otherBody, body, 5, 4, { ...disputeHanko(7, otherBody), proposerIsLeft: false }, localIssuedRight),
+    ).toContain('DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF');
+    expect(
+      getDisputeHankoRequirementError(otherBody, body, 5, 4, undefined, localIssuedLeft),
+    ).toContain('DISPUTE_HANKO_REQUIRED_TO_SUPERSEDE_LOCAL_PROOF');
+
+    // Higher nonce, equal nonce with LEFT beating RIGHT, or exact same body are accepted.
+    expect(
+      getDisputeHankoRequirementError(otherBody, body, 5, 4, { ...disputeHanko(8, otherBody), proposerIsLeft: false }, localIssuedLeft),
+    ).toBeUndefined();
+    expect(
+      getDisputeHankoRequirementError(otherBody, body, 5, 4, { ...disputeHanko(7, otherBody), proposerIsLeft: true }, localIssuedRight),
+    ).toBeUndefined();
+    expect(
+      getDisputeHankoRequirementError(body, body, 5, 4, { ...disputeHanko(7, body), proposerIsLeft: true }, localIssuedLeft),
+    ).toBeUndefined();
+  });
 });

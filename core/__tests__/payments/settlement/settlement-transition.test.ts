@@ -42,6 +42,7 @@ import {
   handleSettleApprove,
   handleSettleExecute,
   handleSettlePropose,
+  handleSettleUpdate,
   processCommittedSettlementTransitionFollowup,
 } from '../../../entity/tx/handlers/payments/settle';
 import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
@@ -2606,5 +2607,67 @@ describe('atomic settlement Account transition', () => {
     expect(entityHankoSource.slice(nonExecutor, nonExecutor + 80)).toContain("'freshMovement'");
     expect(entityHankoSource.slice(postLeft, postLeft + 80)).toContain("'historicalEvidence'");
     expect(entityHankoSource.slice(postRight, postRight + 80)).toContain("'historicalEvidence'");
+  });
+
+  test('stale settle_propose/settle_update reject with FailureDispositionError and continuations skip waiting peers', async () => {
+    const state = makeState(LEFT, 100);
+    const missingPeer = entity('99');
+    const ops: SettlementOp[] = [{ type: 'c2r', tokenId: TOKENS.USDC, amount: 1n }];
+    await expect(
+      handleSettlePropose(
+        state,
+        { type: 'settle_propose', data: { counterpartyEntityId: missingPeer, ops } },
+        createEmptyEnv('settle-propose-missing') as never,
+      ),
+    ).rejects.toBeInstanceOf(FailureDispositionError);
+
+    const peerA = entity('22');
+    const peerB = entity('33');
+    const acctA = makeAccount(LEFT, peerA);
+    const acctB = makeAccount(LEFT, peerB);
+    const baseA = {
+      revision: 1,
+      ops,
+      lastModifiedByLeft: true,
+      executorIsLeft: true,
+      status: 'proposed' as const,
+      leftHanko: `0x${'11'.repeat(65)}`,
+    };
+    const hashA = createSettlementWorkspaceHash(acctA.state, baseA);
+    acctA.state.settlementWorkspace = { ...baseA, workspaceHash: hashA };
+    const baseB = {
+      revision: 1,
+      ops,
+      lastModifiedByLeft: true,
+      executorIsLeft: true,
+      status: 'ready_to_submit' as const,
+      leftHanko: `0x${'22'.repeat(65)}`,
+      rightHanko: `0x${'33'.repeat(65)}`,
+    };
+    const hashB = createSettlementWorkspaceHash(acctB.state, baseB);
+    acctB.state.settlementWorkspace = { ...baseB, workspaceHash: hashB };
+    const withPeers = makeState(LEFT, 100);
+    const accounts = openWritableEntityAccounts(withPeers);
+    accounts.set(peerA, acctA);
+    accounts.set(peerB, acctB);
+    withPeers.settlementContinuations = new Map([
+      [peerA, { workspaceHash: hashA, actions: [], broadcast: false }],
+      [peerB, { workspaceHash: hashB, actions: [], broadcast: false }],
+    ]);
+
+    await expect(
+      handleSettleUpdate(
+        withPeers,
+        { type: 'settle_update', data: { counterpartyEntityId: peerA, ops } },
+        createEmptyEnv('settle-update-signed') as never,
+      ),
+    ).rejects.toBeInstanceOf(FailureDispositionError);
+
+    // Peer A is waiting for right signature, so selector must not HOL-block ready Peer B.
+    const selected = selectSettlementContinuation(withPeers);
+    expect(selected.kind).toBe('execute');
+    if (selected.kind === 'execute') {
+      expect(selected.counterpartyId).toBe(peerB);
+    }
   });
 });

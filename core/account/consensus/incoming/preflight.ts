@@ -241,6 +241,7 @@ const validateIncomingFrameDeadline = (
     receivedFrame,
     proposerIsLeft,
     securityContext,
+    account.currentFrame?.timestamp,
   );
   if (!violation) return undefined;
   if (violation.disposition === 'reject') {

@@ -58,57 +58,65 @@ export const selectSettlementContinuation = (
 ): SettlementContinuationDisposition => {
   const entries = [...(state.settlementContinuations?.entries() ?? [])]
     .sort(([left], [right]) => compareStableText(left, right));
-  const entry = entries[0];
-  if (!entry) return { kind: 'none' };
-  const [counterpartyId, continuation] = entry;
-  const account = state.accounts.get(counterpartyId);
-  if (!account) {
-    throw new Error(`SETTLEMENT_CONTINUATION_ACCOUNT_MISSING:${counterpartyId}`);
-  }
-  // Stage 2 queues locally authorized transitions; stage 3 admits/proposes
-  // them. Until then the Account leaf still has its pre-admission state.
-  // A missing workspace here must not discard the signed withdrawal intent.
-  if (hasQueuedTransition?.(counterpartyId) || hasPendingSettlementTransition(account)) {
-    return { kind: 'wait', counterpartyId };
-  }
-  const workspace = account.state.settlementWorkspace;
-  if (!workspace) {
-    return { kind: 'discard', counterpartyId, reason: 'workspace_missing' };
-  }
-  const workspaceHash = assertCanonicalSettlementWorkspace(account.state, workspace);
-  if (workspaceHash !== continuation.workspaceHash) {
-    return { kind: 'discard', counterpartyId, reason: 'workspace_changed' };
-  }
-  if (workspace.status === 'submitted') {
-    return { kind: 'discard', counterpartyId, reason: 'already_submitted' };
-  }
-  if (workspace.status !== 'ready_to_submit') {
-    return { kind: 'wait', counterpartyId };
-  }
-  if (workspace.executorIsLeft !== getAccountPerspective(account.state, state.entityId).iAmLeft) {
-    throw new Error(`SETTLEMENT_CONTINUATION_EXECUTOR_MISMATCH:${counterpartyId}`);
-  }
-  if (
+  if (entries.length === 0) return { kind: 'none' };
+  const jBatchBusy = Boolean(
     state.jBatchState?.sentBatch ||
-    (state.jBatchState && !isBatchEmpty(state.jBatchState.batch))
-  ) {
-    return { kind: 'wait', counterpartyId };
-  }
-  return {
-    kind: 'execute',
-    counterpartyId,
-    txs: [
-      {
-        type: 'settle_execute',
-        data: {
-          counterpartyEntityId: counterpartyId,
-          ...(continuation.actions.length > 0 ? { disableC2RShortcut: true } : {}),
+    (state.jBatchState && !isBatchEmpty(state.jBatchState.batch)),
+  );
+  let firstWaiting: string | undefined;
+  // Scan in deterministic counterparty order so one offline peer waiting for a
+  // bilateral signature never head-of-line blocks independent ready withdrawals.
+  for (const [counterpartyId, continuation] of entries) {
+    const account = state.accounts.get(counterpartyId);
+    if (!account) {
+      throw new Error(`SETTLEMENT_CONTINUATION_ACCOUNT_MISSING:${counterpartyId}`);
+    }
+    // Stage 2 queues locally authorized transitions; stage 3 admits/proposes
+    // them. Until then the Account leaf still has its pre-admission state.
+    // A missing workspace here must not discard the signed withdrawal intent.
+    if (hasQueuedTransition?.(counterpartyId) || hasPendingSettlementTransition(account)) {
+      firstWaiting ??= counterpartyId;
+      continue;
+    }
+    const workspace = account.state.settlementWorkspace;
+    if (!workspace) {
+      return { kind: 'discard', counterpartyId, reason: 'workspace_missing' };
+    }
+    const workspaceHash = assertCanonicalSettlementWorkspace(account.state, workspace);
+    if (workspaceHash !== continuation.workspaceHash) {
+      return { kind: 'discard', counterpartyId, reason: 'workspace_changed' };
+    }
+    if (workspace.status === 'submitted') {
+      return { kind: 'discard', counterpartyId, reason: 'already_submitted' };
+    }
+    if (workspace.status !== 'ready_to_submit') {
+      firstWaiting ??= counterpartyId;
+      continue;
+    }
+    if (workspace.executorIsLeft !== getAccountPerspective(account.state, state.entityId).iAmLeft) {
+      throw new Error(`SETTLEMENT_CONTINUATION_EXECUTOR_MISMATCH:${counterpartyId}`);
+    }
+    if (jBatchBusy) {
+      firstWaiting ??= counterpartyId;
+      continue;
+    }
+    return {
+      kind: 'execute',
+      counterpartyId,
+      txs: [
+        {
+          type: 'settle_execute',
+          data: {
+            counterpartyEntityId: counterpartyId,
+            ...(continuation.actions.length > 0 ? { disableC2RShortcut: true } : {}),
+          },
         },
-      },
-      ...continuation.actions.map(continuationActionToTx),
-      ...(continuation.broadcast ? [{ type: 'j_broadcast' as const, data: {} }] : []),
-    ],
-  };
+        ...continuation.actions.map(continuationActionToTx),
+        ...(continuation.broadcast ? [{ type: 'j_broadcast' as const, data: {} }] : []),
+      ],
+    };
+  }
+  return firstWaiting ? { kind: 'wait', counterpartyId: firstWaiting } : { kind: 'none' };
 };
 
 export const hasActionableSettlementContinuation = (state: EntityState): boolean => {
