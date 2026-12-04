@@ -139,8 +139,8 @@ export function createMotionPacket(style: MotionStyle, label: string | null, lab
   group.add(halo);
   if (label) {
     const sprite = createMotionLabel(label, style.color, labelHeight);
-    // Below the packet: entity labels sit above their spheres, so the amount never covers a name.
-    sprite.position.set(0, -(style.radius + labelHeight * 0.85), 0);
+    // Above the packet arc: account bar captions sit below the bar, so flight pills never collide with them.
+    sprite.position.set(0, style.radius + labelHeight * 0.95, 0);
     group.add(sprite);
   }
   const tail = new THREE.Line(

@@ -246,22 +246,23 @@ export function formatGraphEntityShortName(input: {
 }): string {
   const shortId = input.runtimeShortId || '';
   if (shortId && AHB_NAMES.has(shortId)) {
-    return `${AHB_NAMES.get(shortId)!} (${input.entityId})`;
+    return `${AHB_NAMES.get(shortId)!} (${compactEntityId(input.entityId)})`;
   }
+  const tag = compactEntityId(input.entityId);
   const signerId = String(input.signerId || '');
   if (signerId) {
     for (const ticker of SP500_TICKERS) {
-      if (signerId.includes(ticker)) return `${ticker} (${input.entityId})`;
+      if (signerId.includes(ticker)) return `${ticker} (${tag})`;
     }
     const normalized = signerId.toLowerCase();
     for (const [key, name] of FED_NAMES) {
-      if (normalized.includes(key)) return `${name} (${input.entityId})`;
+      if (normalized.includes(key)) return `${name} (${tag})`;
     }
     const hash = input.entityId.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
     const defaultBank = BANK_NAMES.length > 0 ? BANK_NAMES[hash % BANK_NAMES.length] : 'Bank';
-    return `${defaultBank || 'Bank'} (${input.entityId})`;
+    return `${defaultBank || 'Bank'} (${tag})`;
   }
-  return input.entityId;
+  return tag;
 }
 
 export function findGraphReplicaByEntityId(
@@ -484,4 +485,12 @@ export function parseGraphScenarioSteps(text: string): GraphScenarioStep[] {
     }
   }
   return parsed;
+}
+
+function compactEntityId(entityId: string): string {
+  const raw = String(entityId || '').trim();
+  if (/^0x0{40,}[0-9a-f]{1,8}$/i.test(raw)) {
+    return `#${Number.parseInt(raw.slice(-8), 16)}`;
+  }
+  return raw.length > 14 ? `${raw.slice(0, 6)}…${raw.slice(-4)}` : raw;
 }

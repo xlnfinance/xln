@@ -5,12 +5,12 @@ export type GraphRenderer = THREE.WebGLRenderer | WebGPURenderer;
 
 export function getGraphThemeColors(_theme: string) {
   return {
-    background: 0x222222,
-    entity: 0x007acc,
-    connection: 0x444444,
-    entityColor: '#007acc',
-    entityEmissive: '#003366',
-    connectionColor: '#444444',
+    background: 0x05080f,
+    entity: 0x38bdf8,
+    connection: 0x334155,
+    entityColor: '#38bdf8',
+    entityEmissive: '#0c2744',
+    connectionColor: '#334155',
   };
 }
 

@@ -51,3 +51,11 @@ export function presentationCapacityScale(tokens: readonly StageToken[], unit: n
     return [token.tokenId, (FULL_BAR_LENGTH * unit) / (wholeUnits * 10 ** token.decimals)];
   }));
 }
+
+/** Interactive graph bar scale: matches presentation legibility, using a 1M default scale for unlisted tokens. */
+export function interactiveCapacityScale(tokens: readonly StageToken[], unit: number): Map<number, number> {
+  return new Map(tokens.map((token) => {
+    const wholeUnits = FULL_BAR_WHOLE_UNITS[token.symbol.toUpperCase()] ?? 1_000_000;
+    return [token.tokenId, (FULL_BAR_LENGTH * unit) / (wholeUnits * 10 ** token.decimals)];
+  }));
+}

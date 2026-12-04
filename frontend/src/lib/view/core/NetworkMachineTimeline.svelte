@@ -11,6 +11,7 @@
   import type { NetworkMachineTimelineMode } from '#lib/network3d/networkMachine.ts';
   import { captionForStep } from '#lib/network3d/timeline/networkCaption.ts';
   import { xlnFunctions } from '#lib/stores/xlnStore.ts';
+  import { runtimes } from '#lib/stores/runtimeStore.ts';
   import FrameSubtitle from '#lib/components/TimeMachine/FrameSubtitle.svelte';
   import PresentationNarration from './PresentationNarration.svelte';
   import DepositoryLedger from './DepositoryLedger.svelte';
@@ -154,10 +155,23 @@
     void selectStep(0).then(() => togglePlayback());
   }
 
-  // A presentation opens on its first step: an empty stage reads as a broken demo.
-  let presentationOpened = false;
-  $: if ($networkMachinePresentation && !presentationOpened && steps.length > 0 && selectedIndex < 0 && !playing) {
-    presentationOpened = true;
+  const compactRuntimeId = (id: string): string => (id.length > 16 ? `${id.slice(0, 8)}…${id.slice(-5)}` : id);
+  const formatEventTime = (ts: number): string => {
+    if (!Number.isFinite(ts) || ts <= 0) return '';
+    return ts < 1_000_000_000_000 ? `t+${ts}ms` : new Date(ts).toISOString();
+  };
+
+  // A recorded demo/presentation opens on its first step so the stage never looks blank.
+  let autoOpenedMachine: unknown = null;
+  $: if (
+    $networkMachineRuntime.machine &&
+    $networkMachineRuntime.machine !== autoOpenedMachine &&
+    steps.length > 0 &&
+    selectedIndex < 0 &&
+    !playing &&
+    ($networkMachinePresentation !== null || $runtimes.size === 0)
+  ) {
+    autoOpenedMachine = $networkMachineRuntime.machine;
     void selectStep(0);
   }
 
@@ -234,11 +248,11 @@
 
   {#if selected}
     <div class="event" data-testid="network-machine-selected-event" style={`--runtime-color:${selected.activeRuntimeColor}`}>
-      <span class="dot"></span><strong>{selected.activeRuntimeId}</strong><span>h{selected.event.height}</span><time>{new Date(selected.event.timestamp).toISOString()}</time>
+      <span class="dot"></span><strong title={selected.activeRuntimeId}>{compactRuntimeId(selected.activeRuntimeId)}</strong><span>h{selected.event.height}</span>{#if formatEventTime(selected.event.timestamp)}<time>{formatEventTime(selected.event.timestamp)}</time>{/if}
     </div>
   {/if}
 
-  {#if caption}
+  {#if caption && caption.source !== 'cue'}
     <div class="cue" data-testid="network-machine-cue" data-caption-source={caption.source}>
       <strong>
         {caption.title}

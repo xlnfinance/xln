@@ -6,6 +6,7 @@
   import { DISPLAY, TIME_MACHINE } from '@xln/core/config/constants';
   import FrameSubtitle from '../../components/TimeMachine/FrameSubtitle.svelte';
   import NetworkMachineTimeline from './NetworkMachineTimeline.svelte';
+  import { networkMachineRuntime } from '#lib/stores/network/networkMachineRuntimeStore.ts';
   import { runtimeGraphScope } from '#lib/stores/network/runtimeGraphControlStore.ts';
   import { runtimeControllerHandle } from '#lib/stores/runtimeControllerStore.ts';
   import { activeRuntimeId, runtimeOperations, runtimes } from '#lib/stores/runtimeStore.ts';
@@ -641,7 +642,7 @@
   controls below — `dockMode` (not the global app mode) decides, because the embedded
   workspace renders the dock while the app mode is still 'user'.
 -->
-{#if dockMode && $runtimeGraphScope === 'merged'}
+{#if dockMode && (($networkMachineRuntime.machine?.steps.length ?? 0) > 0 || ($runtimeGraphScope === 'merged' && $history.length === 0))}
   <NetworkMachineTimeline />
 {:else}
 <div class="time-machine">

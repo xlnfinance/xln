@@ -24,13 +24,14 @@ export function buildRuntimeGraphProjections(input: RuntimeGraphProjectionInputs
   const activeId = String(input.activeRuntimeId || input.controllerRuntimeId || '')
     .trim()
     .toLowerCase();
-  const networkStep = input.scope === 'merged' ? input.networkState.selectedStep : null;
+  const networkStep = input.networkState.selectedStep;
 
   // Historical: the selected step's frames are the whole truth. Iterating them (rather than
   // the connected-runtime map) is also what lets a recorded scenario render — it is a
   // network with no live runtime behind it.
   if (networkStep) {
     for (const [runtimeId, frame] of input.networkState.frames) {
+      if (input.scope !== 'merged' && runtimeId !== input.scope) continue;
       const runtime = input.runtimeMap.get(runtimeId);
       projections.push(projectRuntimeGraphFrame(frame, {
         runtimeId,

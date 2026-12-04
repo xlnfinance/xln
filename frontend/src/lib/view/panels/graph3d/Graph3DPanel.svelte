@@ -18,8 +18,10 @@ import { runtimeGraphCanonicity, runtimeGraphControlOperations, runtimeGraphScop
 import { beginGraphGesture, emptyGraphGestureState, endGraphGesture, type GraphGestureOutcome } from "#lib/network3d/graphSelectionGesture.ts";
 import { ImmersiveWalletSurface } from "#lib/network3d/ImmersiveWalletSurface.ts";
 import { registerDebugSurface } from "#lib/utils/runtime/debugSurface.ts";
-import { networkMachineRuntime } from "#lib/stores/network/networkMachineRuntimeStore.ts";
+import { networkMachineRuntime, networkMachineRuntimeOperations } from "#lib/stores/network/networkMachineRuntimeStore.ts";
 import { networkMachineDemo } from "#lib/stores/network/networkMachineDemoStore.ts";
+import { fetchDemoNetworkTrail } from "#lib/network3d/timeline/networkTimelineSource.ts";
+import { DEMO_STORY, demoChapterHref } from "#lib/network3d/timeline/demoStory.ts";
 import { activeNetworkMachineCue } from "#lib/network3d/networkMachine.ts";
 import { deriveNetworkStepMotion, type NetworkMotionFlow, type NetworkStepMotion } from "#lib/network3d/timeline/networkStepMotion.ts";
 import { canonicalAccountId, resolveNetworkCueFocus, type NetworkCueFocus } from "#lib/network3d/timeline/networkCueFocus.ts";
@@ -69,9 +71,9 @@ import { advanceCameraTween, currentCameraShot, frameGraphPoints, presentationVi
 import { setGraphObjectDimmed } from "./graph3d-focus";
 import { buildRuntimeGraphProjections } from "./graph3d-runtime-projections";
 import { collectGraphTokenIds, getGraphEntitySizeForToken } from "./graph3d-actions";
-import { presentationCapacityScale as presentationCapacityScaleFor, stageBarRadiusScale, stageLabelScale, stagePacketScale, stageUnit } from "./graph3d-stage";
+import { interactiveCapacityScale, presentationCapacityScale as presentationCapacityScaleFor, stageBarRadiusScale, stageLabelScale, stagePacketScale, stageUnit } from "./graph3d-stage";
 import type { AccountAnnotationContext } from "#lib/network3d/timeline/accountAnnotation.ts";
-import { formatStageAmount, formatStageChange, reservesByEntity } from "#lib/network3d/timeline/presentationStage.ts";
+import { formatStageAmount, formatStageChange, rcpanAccountsFromReplicas, reservesByEntity, type RcpanAccountView } from "#lib/network3d/timeline/presentationStage.ts";
 export let runtimeFrameEnv: Writable<RuntimeReplica | null>;
 export let runtimeFrameHistory: Writable<EnvSnapshot[]>;
 export let runtimeFrameTimeIndex: Writable<number>;
@@ -238,6 +240,9 @@ let isDragging: boolean = false;
 let hasMoved: boolean = false; // Track if actual movement occurred during drag
 let justDragged: boolean = false; // Flag to prevent click after drag
 let selectedGraphEntityId = "";
+let selectedConnectionPair: [string, string] | null = null;
+let showAllRcpanInspector = false;
+let activeDemoTrail = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("trail")?.trim() || "" : "";
 let graphGestureState = emptyGraphGestureState();
 let immersiveWalletSurface: ImmersiveWalletSurface | null = null;
 function loadBirdViewSettings(): BirdViewSettings {
@@ -274,7 +279,9 @@ function saveEntityPositionOverride(entity: GraphEntityData) {
 }
 async function selectGraphRuntimeScope(nextScope: string): Promise<void> {
   const normalized = runtimeGraphControlOperations.setScope(nextScope);
-  if (normalized !== "merged") await runtimeOperations.selectRuntime(normalized);
+  if (normalized !== "merged" && $runtimes.has(normalized)) {
+    await runtimeOperations.selectRuntime(normalized);
+  }
   if (scene) {
     clearNetwork();
     updateNetworkData();
@@ -308,8 +315,8 @@ let gridSize: number = 2000;
 let gridDivisions: number = 3;
 // True OLED black stage for sharp contrast on MacBook Pro XDR/OLED and projectors.
 const PRESENTATION_BACKGROUND = 0x000000;
-let gridOpacity: number = presentMode ? 0.14 : 0.4;
-let gridColor: string = presentMode ? "#1e324a" : "#ffffff"; // Quiet hairline grid in presentation mode
+let gridOpacity: number = presentMode ? 0.14 : 0.22;
+let gridColor: string = "#1e324a"; // Quiet hairline grid on OLED dark stage
 let autoRotate: boolean = false;
 let autoRotateSpeed: number = 0.5; // RPM
 let showFpsOverlay: boolean = false; // Controlled by settings
@@ -630,6 +637,7 @@ async function initThreeJS() {
   } catch (error) {
     debug.warn("OrbitControls not available:", error);
   }
+  if (!container) return;
   scene = new THREE.Scene();
   graphWorld = new THREE.Group();
   graphWorld.name = "xln-graph-world";
@@ -648,7 +656,7 @@ async function initThreeJS() {
   camera.position.set(0.41, 572.94, 38.32); // AHB top-down view
   const quality = graphRenderQualityFor(presentMode);
   const createdRenderer = await createGraphRenderer(rendererMode, { antialias: quality.antialias });
-  if (!createdRenderer) {
+  if (!createdRenderer || !container) {
     console.warn("[Graph3D] Renderer unavailable - skipping 3D init");
     return;
   }
@@ -982,22 +990,22 @@ function applyStageScale(): void {
   lastLabelUpdateTimeIndex = Number.NaN;
   jMachines.forEach((group) => group.scale.setScalar(unit));
 }
-/** Presentation bar scale: one dollar scale across every part, sized to the stage unit. */
+/** Bar scale: presentation uses strict currency table; interactive uses a 1M default scale for unlisted tokens. */
 function updatePresentationCapacityScale(): void {
-  if (!presentMode) {
-    presentationCapacityScale = null;
-    return;
-  }
   const tokenIds = new Set<number>();
   for (const replica of getTimeAwareReplicas().values()) {
     for (const account of replica.state?.accounts?.values() ?? []) {
       for (const tokenId of account?.state?.deltas?.keys() ?? []) tokenIds.add(Number(tokenId));
     }
   }
-  presentationCapacityScale = presentationCapacityScaleFor(
-    [...tokenIds].map((tokenId) => ({ tokenId, symbol: getTokenSymbol(tokenId), decimals: getTokenDecimals(tokenId) })),
-    stageScale,
-  );
+  if (tokenIds.size === 0) {
+    presentationCapacityScale = null;
+    return;
+  }
+  const tokens = [...tokenIds].map((tokenId) => ({ tokenId, symbol: getTokenSymbol(tokenId), decimals: getTokenDecimals(tokenId) }));
+  presentationCapacityScale = presentMode
+    ? presentationCapacityScaleFor(tokens, stageScale)
+    : interactiveCapacityScale(tokens, stageScale);
 }
 /** Presentation: what each account holds, in words, above its bars. */
 function presentationAnnotation(): AccountAnnotationContext | null {
@@ -1110,6 +1118,7 @@ function updateNetworkData() {
     createEntityNode(profile, index, entityData.length, forceLayoutPositions, isHub, currentReplicas);
   });
   if (presentMode) applyStageScale();
+  else stageScale = stageUnit(entities.map((entity) => entity.position));
   placeFloatingJMachines();
   const graphSignature = [...mergedRuntimeGraph.sources.map((source) => source.runtimeId), ...mergedRuntimeGraph.nodes.map((node) => node.entityId), ...mergedRuntimeGraph.accounts.map((account) => account.accountId)].join("|");
   if (graphSignature && graphSignature !== autoFittedGraphSignature) {
@@ -1484,7 +1493,7 @@ function createConnectionLine(fromEntity: GraphEntityData, toEntity: GraphEntity
       theme: settings.theme,
       barsMode,
       portfolioScale: settings.portfolioScale || 5000,
-      barRadiusScale: presentMode ? stageBarRadiusScale(stageScale) : 1,
+      barRadiusScale: presentMode ? stageBarRadiusScale(stageScale) : Math.max(3.0, stageBarRadiusScale(stageScale) * 0.62),
       capacityScale: presentationCapacityScale,
       annotation: presentationAnnotation(),
       getEntitySize: getEntitySizeForToken,
@@ -1503,7 +1512,7 @@ function createAccountBarsForConnection(fromEntity: GraphEntityData, toEntity: G
     theme: settings.theme,
     barsMode,
     portfolioScale: settings.portfolioScale || 5000,
-    barRadiusScale: presentMode ? stageBarRadiusScale(stageScale) : 1,
+    barRadiusScale: presentMode ? stageBarRadiusScale(stageScale) : Math.max(3.0, stageBarRadiusScale(stageScale) * 0.62),
     capacityScale: presentationCapacityScale,
     annotation: presentationAnnotation(),
     getEntitySize: getEntitySizeForToken,
@@ -2043,6 +2052,23 @@ function onMouseUp(_event: MouseEvent) {
     controls.enabled = true;
   }
 }
+function connectionFromObject(target: THREE.Object3D): GraphConnectionData | null {
+  let cursor: THREE.Object3D | null = target;
+  while (cursor) {
+    const match = connections.find((c) => c.line === cursor || c.progressBars === cursor);
+    if (match) return match;
+    cursor = cursor.parent;
+  }
+  return null;
+}
+function connectionPickTargets(): THREE.Object3D[] {
+  const targets: THREE.Object3D[] = [];
+  for (const c of connections) {
+    targets.push(c.line);
+    if (c.progressBars) targets.push(c.progressBars);
+  }
+  return targets;
+}
 function onMouseMove(event: MouseEvent) {
   const rect = renderer.domElement.getBoundingClientRect();
   mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
@@ -2059,8 +2085,7 @@ function onMouseMove(event: MouseEvent) {
   }
   const entityMeshes = entities.map((e) => e.mesh);
   const entityIntersects = raycaster.intersectObjects(entityMeshes);
-  const connectionLines = connections.map((c) => c.line);
-  const lineIntersects = raycaster.intersectObjects(connectionLines);
+  const lineIntersects = raycaster.intersectObjects(connectionPickTargets(), true);
   if (entityIntersects.length > 0) {
     const intersectedObject = entityIntersects[0]?.object;
     if (!intersectedObject) {
@@ -2087,18 +2112,19 @@ function onMouseMove(event: MouseEvent) {
         throw new Error("FINTECH-SAFETY: Entity material missing emissive property");
       }
       material.emissive.setHex(0x444400);
+    } else if (tooltip.visible) {
+      tooltip = { ...tooltip, x: event.clientX, y: event.clientY };
     }
   } else if (lineIntersects.length > 0) {
-    const intersectedLine = lineIntersects[0]?.object;
-    if (!intersectedLine) {
-      throw new Error("FINTECH-SAFETY: No intersected line found");
-    }
-    const connection = connections.find((c) => c.line === intersectedLine);
-    if (!connection) {
-      throw new Error("FINTECH-SAFETY: Connection not found for intersected line");
-    }
-    if (hoveredObject !== intersectedLine) {
-      hoveredObject = intersectedLine;
+    const intersectedObj = lineIntersects[0]?.object;
+    if (!intersectedObj) return;
+    const connection = connectionFromObject(intersectedObj);
+    if (!connection) return;
+    if (hoveredObject !== connection.line) {
+      if (hoveredObject) {
+        try { resetHoveredObjectHighlight(hoveredObject); } catch { /* ignore */ }
+      }
+      hoveredObject = connection.line;
       const dualInfo = getDualConnectionAccountInfo(connection.from, connection.to);
       dualTooltip = {
         visible: true,
@@ -2110,12 +2136,10 @@ function onMouseMove(event: MouseEvent) {
         rightEntity: dualInfo.rightEntity,
       };
       tooltip.visible = false;
-      const lineMesh = intersectedLine as THREE.Line;
-      const lineMaterial = lineMesh.material as THREE.LineDashedMaterial;
-      if (!lineMaterial?.color) {
-        throw new Error("FINTECH-SAFETY: Connection material missing color property");
-      }
-      lineMaterial.color.setHex(0xffff00);
+      const lineMaterial = connection.line.material as THREE.LineDashedMaterial;
+      if (lineMaterial?.color) lineMaterial.color.setHex(0x38e0b8);
+    } else if (dualTooltip.visible) {
+      dualTooltip = { ...dualTooltip, x: event.clientX, y: event.clientY };
     }
   } else {
     if (hoveredObject) {
@@ -2181,11 +2205,25 @@ function onMouseClick(event: MouseEvent) {
     if (!entity || !entity.id) {
       return;
     }
+    selectedConnectionPair = null;
+    showAllRcpanInspector = false;
     selectGraphEntity(entity);
-  } else {
-    selectedGraphEntityId = "";
-    updateGraphSelectionVisual();
+    return;
   }
+  const connectionHits = raycaster.intersectObjects(connectionPickTargets(), true);
+  if (connectionHits.length > 0 && connectionHits[0]?.object) {
+    const conn = connectionFromObject(connectionHits[0].object);
+    if (conn) {
+      selectedGraphEntityId = "";
+      updateGraphSelectionVisual();
+      selectedConnectionPair = [conn.from, conn.to];
+      showAllRcpanInspector = false;
+      return;
+    }
+  }
+  selectedGraphEntityId = "";
+  selectedConnectionPair = null;
+  updateGraphSelectionVisual();
 }
 function updateGraphSelectionVisual(): void {
   for (const entity of entities) {
@@ -2430,8 +2468,9 @@ function getEntitySizeForToken(entityId: string, tokenId: number): number {
     tokenDecimals: getTokenDecimals(tokenId),
     sizeMultiplier: entitySizeMultiplier,
   });
-  // Reserves still scale the sphere; a credit-only bank just never shrinks to a dot.
-  return presentMode ? Math.max(PRESENTATION_MIN_ENTITY_SIZE * stageScale, size) : size;
+  // Reserves still scale the sphere; credit-only banks stay readable in both interactive and presentation stages.
+  const minSize = presentMode ? PRESENTATION_MIN_ENTITY_SIZE * stageScale : 1.5 * stageScale;
+  return Math.max(minSize, size);
 }
 function checkEntityHasReserves(entityId: string): boolean {
   return graphEntityHasReserves(getTimeAwareReplicas(), entityId);
@@ -2488,6 +2527,73 @@ function onWindowResize() {
 function toggleBarsMode() {
   barsMode = barsMode === "close" ? "spread" : "close";
   saveBirdViewSettings();
+  if (scene) {
+    connections.forEach(detachConnectionVisuals);
+    connections = [];
+    createConnections();
+  }
+}
+function inspectorEntityLabel(entityId: string): string {
+  const projected = String(mergedRuntimeGraph.nodes.find((n) => n.entityId === entityId)?.selected.label || "").trim();
+  return projected && projected.toLowerCase() !== entityId.toLowerCase() ? projected : getEntityShortName(entityId);
+}
+const inspectorTokenOf = (tokenId: number) => ({ symbol: getTokenSymbol(tokenId), decimals: getTokenDecimals(tokenId) });
+$: deriveDeltaFn = XLN?.deriveDelta ?? null;
+$: allRcpanAccounts = (!presentMode && deriveDeltaFn)
+  ? rcpanAccountsFromReplicas(graphReplicaProjection, (delta, isLeft) => deriveDeltaFn(delta, isLeft), inspectorEntityLabel)
+  : [] as RcpanAccountView[];
+$: inspectorRcpanAccounts = (!presentMode && deriveDeltaFn && (selectedConnectionPair || selectedGraphEntityId || showAllRcpanInspector))
+  ? rcpanAccountsFromReplicas(
+      graphReplicaProjection,
+      (delta, isLeft) => deriveDeltaFn(delta, isLeft),
+      inspectorEntityLabel,
+      showAllRcpanInspector
+        ? undefined
+        : { pair: selectedConnectionPair, entityId: selectedGraphEntityId || null },
+    )
+  : [] as RcpanAccountView[];
+$: inspectorOpen = !presentMode && Boolean(selectedConnectionPair || selectedGraphEntityId || showAllRcpanInspector);
+$: inspectorTitle = showAllRcpanInspector
+  ? `All RCPAN Accounts (${allRcpanAccounts.length})`
+  : selectedConnectionPair
+    ? `${inspectorEntityLabel(selectedConnectionPair[0])} ↔ ${inspectorEntityLabel(selectedConnectionPair[1])}`
+    : selectedGraphEntityId
+      ? inspectorEntityLabel(selectedGraphEntityId)
+      : "";
+$: inspectorReserves = selectedGraphEntityId ? getEntityBalanceInfo(selectedGraphEntityId) : "";
+$: canOpenSelectedWallet = Boolean(selectedGraphEntityId && entities.some((e) => e.id === selectedGraphEntityId) && $runtimes.size > 0);
+function handleOpenSelectedWallet(): void {
+  const entity = entities.find((e) => e.id === selectedGraphEntityId);
+  if (entity) requestGraphEntityWallet(entity);
+}
+function handleCloseInspector(): void {
+  selectedGraphEntityId = "";
+  selectedConnectionPair = null;
+  showAllRcpanInspector = false;
+  updateGraphSelectionVisual();
+}
+function handleToggleAllRcpan(): void {
+  showAllRcpanInspector = !showAllRcpanInspector;
+  if (showAllRcpanInspector) {
+    selectedConnectionPair = null;
+  }
+}
+function handleFitCamera(): void {
+  fitCameraToEntities(connectedRuntimeGraphEntityIds(mergedRuntimeGraph));
+}
+async function handleLoadDemoTrail(slug: string): Promise<void> {
+  activeDemoTrail = slug;
+  if (!slug) {
+    networkMachineRuntimeOperations.dispose();
+    return;
+  }
+  const trail = await fetchDemoNetworkTrail(slug);
+  await networkMachineRuntimeOperations.loadTrail(trail);
+  await networkMachineRuntimeOperations.selectStep(0);
+}
+function handleOpenPresentMode(): void {
+  const slug = activeDemoTrail || new URLSearchParams(window.location.search).get("trail")?.trim() || DEMO_STORY[0]?.trail || "ahb";
+  window.location.assign(demoChapterHref(slug));
 }
 function handleVrPaymentClick(): void {
   if (entities.length < 2) return;
@@ -2513,5 +2619,20 @@ function handleVrAutoRotateClick(): void {
   timelineRuntimeColor={$networkMachineRuntime.selectedStep?.activeRuntimeColor ?? ''} timelineHeight={$networkMachineRuntime.selectedStep?.event.height ?? 0} timelineTimestamp={$networkMachineRuntime.selectedStep?.event.timestamp ?? 0}
   onRuntimeScopeChange={(scope) => { void selectGraphRuntimeScope(scope).catch(reportGraphInitError); }}
   onCanonicityChange={selectGraphCanonicity}
+  inspectorOpen={inspectorOpen}
+  inspectorTitle={inspectorTitle}
+  inspectorReserves={inspectorReserves}
+  inspectorAccounts={inspectorRcpanAccounts}
+  totalRcpanCount={allRcpanAccounts.length}
+  inspectorTokenOf={inspectorTokenOf}
+  {canOpenSelectedWallet}
+  {activeDemoTrail}
+  demoTrailOptions={DEMO_STORY.map((item, idx) => ({ value: item.trail, label: `${idx + 1}. ${item.title}` }))}
+  onOpenSelectedWallet={handleOpenSelectedWallet}
+  onCloseInspector={handleCloseInspector}
+  onToggleAllRcpan={handleToggleAllRcpan}
+  onFitCamera={handleFitCamera}
+  onLoadDemoTrail={(slug) => { void handleLoadDemoTrail(slug).catch(reportGraphInitError); }}
+  onOpenPresentMode={handleOpenPresentMode}
   {toggleBarsMode} {handleVrPaymentClick} {handleVrAutoRotateClick} {exitVR}
 />

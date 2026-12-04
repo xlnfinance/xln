@@ -37,6 +37,9 @@
   $: why = caption ? (caption.why || caption.mechanic) : '';
   $: sourceLabel = caption?.source === 'cue' ? 'Narrated step' : caption?.source === 'frame' ? 'Runtime frame' : 'Observed on the network';
   $: atEnd = stepCount > 0 && stepIndex === stepCount - 1;
+  $: currentTrailSlug = chapter ? DEMO_STORY[chapter.index]?.trail ?? '' : '';
+  $: interactiveHref = currentTrailSlug ? `/embed?trail=${encodeURIComponent(currentTrailSlug)}` : '/embed';
+
   $: metrics = (caption?.keyMetrics ?? []).slice(0, 3).map(splitMetric);
 
   /** "Label: value" reads as a big number with a caption; anything else is the number. */
@@ -67,7 +70,8 @@
   <header>
     <a class="brand" href="/demo" data-sveltekit-reload title="All demos">xln</a>
     <span class="demo">{demoTitle}</span>
-    {#if chapter}<span class="part" data-testid="presentation-part">Part {chapter.index + 1} of {chapter.count}</span>{/if}
+    <a class="mode-link" href={interactiveHref} data-sveltekit-reload title="Open interactive Graph3D workbench">Interactive ↗</a>
+    {#if chapter}<span class="part" data-testid="presentation-part">Part {chapter.index + 1}/{chapter.count}</span>{/if}
   </header>
 
   {#if chapter}
@@ -126,7 +130,7 @@
           </section>
         {/if}
         {#if tokenOf && rcpanAccounts.length > 0}
-          <RcpanAccountPanel accounts={rcpanAccounts} {tokenOf} />
+          <RcpanAccountPanel accounts={rcpanAccounts} {tokenOf} compactTabs={true} />
         {/if}
       </div>
     {/key}
@@ -229,6 +233,22 @@
   .chapter-pill.active {
     border-color: var(--accent);
     background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: #ffffff;
+  }
+
+  .mode-link {
+    padding: 3px 8px;
+    border-radius: 5px;
+    border: 1px solid rgba(56, 224, 184, 0.32);
+    background: rgba(56, 224, 184, 0.08);
+    color: #6ee7b7;
+    font: 600 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .mode-link:hover {
+    background: rgba(56, 224, 184, 0.18);
     color: #ffffff;
   }
 

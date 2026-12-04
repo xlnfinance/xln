@@ -8,8 +8,19 @@
 
   export let accounts: readonly RcpanAccountView[] = [];
   export let tokenOf: TokenLookup;
+  /** Compact tab mode keeps multi-account stages (e.g. FX swaps) from crowding narrative cards. */
+  export let compactTabs = false;
 
   let expanded = true;
+  let selectedKey = '';
+
+  $: useTabs = compactTabs && accounts.length > 2;
+  $: if (useTabs && !accounts.some((a) => a.key === selectedKey)) {
+    selectedKey = accounts[0]?.key ?? '';
+  }
+  $: visibleAccounts = useTabs && selectedKey !== '__all__'
+    ? accounts.filter((a) => a.key === selectedKey)
+    : accounts;
 
   const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
   const fmt = (amount: bigint, tokenId: number): string => {
@@ -37,8 +48,35 @@
     </button>
 
     {#if expanded}
+      {#if useTabs}
+        <div class="acc-tabs" role="tablist" aria-label="Accounts">
+          {#each accounts as acc (acc.key)}
+            {@const token = tokenOf(acc.tokenId)}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={selectedKey === acc.key}
+              class="acc-tab"
+              class:active={selectedKey === acc.key}
+              on:click={() => { selectedKey = acc.key; }}
+            >
+              {acc.leftLabel[0]}↔{acc.rightLabel[0]} {token.symbol}
+            </button>
+          {/each}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={selectedKey === '__all__'}
+            class="acc-tab"
+            class:active={selectedKey === '__all__'}
+            on:click={() => { selectedKey = '__all__'; }}
+          >
+            All
+          </button>
+        </div>
+      {/if}
       <div class="rcpan-list">
-        {#each accounts as acc (acc.key)}
+        {#each visibleAccounts as acc (acc.key)}
           {@const token = tokenOf(acc.tokenId)}
           {@const total = acc.totalCapacity}
           {@const needle = deltaRatio(acc)}
@@ -265,5 +303,28 @@
   }
   dd.c-debt {
     color: #c4b5fd;
+  }
+  .acc-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .acc-tab {
+    padding: 3px 7px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.03);
+    color: #8da2bb;
+    font: 600 10.5px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+    cursor: pointer;
+  }
+  .acc-tab:hover {
+    color: #ffffff;
+    border-color: rgba(255, 255, 255, 0.25);
+  }
+  .acc-tab.active {
+    border-color: rgba(56, 224, 184, 0.55);
+    background: rgba(56, 224, 184, 0.14);
+    color: #ffffff;
   }
 </style>

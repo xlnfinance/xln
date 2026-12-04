@@ -169,9 +169,14 @@ const projectGraphAccountView = (account: unknown): RuntimeGraphAccountView => {
   const leftEntity = id(committed['leftEntity']);
   const rightEntity = id(committed['rightEntity']);
   const deltas = committed['deltas'];
-  if (!leftEntity || !rightEntity || !(deltas instanceof Map)) {
+  const isDeltaCollection = deltas instanceof Map
+    || (Boolean(deltas) && typeof deltas === 'object' && typeof (deltas as { entries?: unknown }).entries === 'function');
+  if (!leftEntity || !rightEntity || !isDeltaCollection) {
     throw new Error('RUNTIME_GRAPH_ACCOUNT_STATE_INVALID');
   }
+  const deltaEntries = deltas instanceof Map
+    ? deltas
+    : new Map(Array.from((deltas as ReadonlyMap<number, unknown>).entries()));
   const activeDispute = envelope['activeDispute'] === undefined
     ? undefined
     : record(envelope['activeDispute'], 'RUNTIME_GRAPH_ACCOUNT_DISPUTE_INVALID');
@@ -182,7 +187,7 @@ const projectGraphAccountView = (account: unknown): RuntimeGraphAccountView => {
     ? undefined
     : record(envelope['pendingFrame'], 'RUNTIME_GRAPH_ACCOUNT_FRAME_INVALID');
   return {
-    state: { leftEntity, rightEntity, deltas: new Map(deltas) },
+    state: { leftEntity, rightEntity, deltas: new Map(deltaEntries) },
     ...('status' in envelope ? { status: envelope['status'] } : {}),
     mempool: Array.isArray(envelope['mempool']) ? envelope['mempool'] : [],
     ...(currentFrame ? { currentFrame: { ...currentFrame, height: integer(currentFrame['height']) } } : {}),

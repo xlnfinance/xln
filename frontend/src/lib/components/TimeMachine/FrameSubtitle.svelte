@@ -105,32 +105,29 @@
     color: rgba(255, 100, 100, 0.9);
   }
 
-  /* Compact pill - liquid glass style */
+  /* Compact pill - dark OLED glass so text underneath never bleeds through */
   .subtitle-pill {
     display: flex;
     align-items: center;
     gap: 12px;
     padding: 8px 16px;
-    background: rgba(255, 255, 255, 0.06);
-    backdrop-filter: blur(40px) saturate(180%);
-    -webkit-backdrop-filter: blur(40px) saturate(180%);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(5, 9, 16, 0.94);
+    backdrop-filter: blur(24px) saturate(160%);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    border: 1px solid rgba(148, 196, 255, 0.22);
     border-radius: 20px;
     cursor: pointer;
     pointer-events: auto;
-    transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
     box-shadow:
-      0 4px 24px rgba(0, 0, 0, 0.15),
+      0 6px 28px rgba(0, 0, 0, 0.6),
       inset 0 1px 0 rgba(255, 255, 255, 0.08);
   }
 
   .subtitle-pill:hover {
-    background: rgba(255, 255, 255, 0.1);
-    border-color: rgba(255, 255, 255, 0.2);
+    background: rgba(9, 16, 28, 0.97);
+    border-color: rgba(56, 224, 184, 0.45);
     transform: translateY(-1px);
-    box-shadow:
-      0 6px 32px rgba(0, 0, 0, 0.2),
-      inset 0 1px 0 rgba(255, 255, 255, 0.12);
   }
 
   .pill-title {
@@ -148,20 +145,20 @@
     text-align: center;
   }
 
-  /* Expanded card - liquid glass */
+  /* Expanded card - crisp opaque dark OLED glass so underlying panels stay cleanly separated */
   .subtitle-card {
-    background: rgba(255, 255, 255, 0.04);
-    backdrop-filter: blur(40px) saturate(180%);
-    -webkit-backdrop-filter: blur(40px) saturate(180%);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 16px;
-    padding: 16px;
-    max-width: 700px;
+    background: rgba(5, 9, 16, 0.96);
+    backdrop-filter: blur(24px) saturate(160%);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    border: 1px solid rgba(148, 196, 255, 0.22);
+    border-radius: 14px;
+    padding: 14px 16px;
+    max-width: 680px;
     width: calc(100vw - 48px);
     pointer-events: auto;
-    animation: expandIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    animation: expandIn 0.18s cubic-bezier(0.16, 1, 0.3, 1);
     box-shadow:
-      0 8px 40px rgba(0, 0, 0, 0.2),
+      0 14px 44px rgba(0, 0, 0, 0.72),
       inset 0 1px 0 rgba(255, 255, 255, 0.06);
   }
 

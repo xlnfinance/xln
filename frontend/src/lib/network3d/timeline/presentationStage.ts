@@ -256,3 +256,71 @@ export const formatStageAmount = (amount: bigint, decimals: number): string => {
 /** A signed change for a flash chip: "+200K", "−50". */
 export const formatStageChange = (change: bigint, decimals: number): string =>
   `${change > 0n ? '+' : ''}${formatStageAmount(change, decimals)}`;
+
+export type ReplicaAccountSource = Readonly<{
+  state?: {
+    accounts?: Map<string, {
+      state: { deltas: Map<number, Delta> };
+      currentFrame?: { height?: number };
+      activeDispute?: unknown;
+    }> | null;
+  } | null;
+}>;
+
+/** Live RCPAN breakdown directly from Graph3D's materialized replicas (works for trails and live BrowserVM). */
+export const rcpanAccountsFromReplicas = (
+  replicas: ReadonlyMap<string, ReplicaAccountSource>,
+  derive: (delta: Delta, isLeft: boolean) => DeltaView,
+  labelFor: (entityId: string) => string,
+  filter?: { pair?: readonly [string, string] | null; entityId?: string | null },
+): RcpanAccountView[] => {
+  const seen = new Set<string>();
+  const rows: RcpanAccountView[] = [];
+  const pairSet = filter?.pair ? new Set(filter.pair.map((id) => id.toLowerCase())) : null;
+  const focusEntity = filter?.entityId ? filter.entityId.toLowerCase() : null;
+
+  for (const [key, replica] of replicas.entries()) {
+    const entityId = key.split(':')[0] ?? '';
+    const accounts = replica.state?.accounts;
+    if (!entityId || !accounts) continue;
+    for (const [counterpartyId, account] of accounts.entries()) {
+      const leftId = entityId < counterpartyId ? entityId : counterpartyId;
+      const rightId = entityId < counterpartyId ? counterpartyId : entityId;
+      const canonical = `${leftId.toLowerCase()}:${rightId.toLowerCase()}`;
+      if (seen.has(canonical)) continue;
+      if (pairSet && (!pairSet.has(leftId.toLowerCase()) || !pairSet.has(rightId.toLowerCase()))) continue;
+      if (focusEntity && leftId.toLowerCase() !== focusEntity && rightId.toLowerCase() !== focusEntity) continue;
+      seen.add(canonical);
+      const leftLabel = labelFor(leftId);
+      const rightLabel = labelFor(rightId);
+      for (const [tokenId, delta] of Array.from(account.state.deltas.entries()).sort(([a], [b]) => a - b)) {
+        const view = derive(delta, true);
+        if (view.totalCapacity === 0n && delta.collateral === 0n && delta.ondelta === 0n && delta.offdelta === 0n) continue;
+        rows.push({
+          key: `${canonical}:${tokenId}`,
+          leftLabel,
+          rightLabel,
+          tokenId,
+          height: Number(account.currentFrame?.height ?? 0),
+          activeDispute: Boolean(account.activeDispute),
+          collateral: BigInt(delta.collateral),
+          ondelta: BigInt(delta.ondelta),
+          offdelta: BigInt(delta.offdelta),
+          delta: BigInt(delta.ondelta) + BigInt(delta.offdelta),
+          leftCreditLimit: BigInt(delta.leftCreditLimit),
+          rightCreditLimit: BigInt(delta.rightCreditLimit),
+          outCollateral: view.outCollateral,
+          inCollateral: view.inCollateral,
+          outPeerCredit: view.outPeerCredit,
+          inOwnCredit: view.inOwnCredit,
+          outOwnCredit: view.outOwnCredit,
+          inPeerCredit: view.inPeerCredit,
+          outCapacity: view.outCapacity,
+          inCapacity: view.inCapacity,
+          totalCapacity: view.totalCapacity,
+        });
+      }
+    }
+  }
+  return rows.sort((a, b) => a.leftLabel.localeCompare(b.leftLabel) || a.rightLabel.localeCompare(b.rightLabel) || a.tokenId - b.tokenId);
+};

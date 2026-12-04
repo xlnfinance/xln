@@ -21,6 +21,7 @@
   import { computeAddress, hexlify } from 'ethers';
   import { activeRuntimeEntry as activeRuntimeStore } from '#lib/stores/runtimeStore.ts';
   import { activeRuntime as activeVaultRuntime } from '#lib/stores/vault/vaultStore.ts';
+  import { networkMachineRuntimeOperations } from '#lib/stores/network/networkMachineRuntimeStore.ts';
 
   // Receive isolated env as props (passed from View.svelte) - REQUIRED
   export let runtimeFrameEnv: Writable<RuntimeReplica | null>;
@@ -146,11 +147,15 @@
     return true;
   }
 
-  function publishCurrentEnv(frames: EnvSnapshot[] = $runtimeFrameHistory ?? []): void {
+  function publishCurrentEnv(
+    frames: EnvSnapshot[] = $runtimeFrameHistory ?? [],
+    targetEnv: RuntimeReplica | null = $runtimeFrameEnv,
+  ): void {
+    networkMachineRuntimeOperations.dispose();
     runtimeFrameIsLive.set(true);
     runtimeFrameTimeIndex.set(-1);
     runtimeFrameHistory.set(frames);
-    runtimeFrameEnv.set($runtimeFrameEnv);
+    runtimeFrameEnv.set(targetEnv);
   }
 
   function clearDemoRuntimeState(message: string): boolean {
@@ -174,21 +179,22 @@
     return xln.recordRuntimeScenario(env, run);
   }
 
-  const DEMO_RUNTIME_SEED = '';
+  const DEMO_RUNTIME_SEED = 'xln-embed-sandbox';
 
   function resolveRuntimeSeed(): string | null {
-    const vaultRuntime = get(activeVaultRuntime);
-    if (vaultRuntime?.seed !== undefined && vaultRuntime?.seed !== null) {
-      return vaultRuntime.seed;
+    const vaultSeed = get(activeVaultRuntime)?.seed;
+    if (typeof vaultSeed === 'string' && vaultSeed.trim().length > 0) {
+      return vaultSeed;
     }
 
-    const runtimeMeta = get(activeRuntimeStore);
-    if (runtimeMeta?.seed !== undefined && runtimeMeta?.seed !== null) {
-      return runtimeMeta.seed;
+    const runtimeSeed = get(activeRuntimeStore)?.seed;
+    if (typeof runtimeSeed === 'string' && runtimeSeed.trim().length > 0) {
+      return runtimeSeed;
     }
 
-    if ($runtimeFrameEnv?.runtimeSeed !== undefined && $runtimeFrameEnv?.runtimeSeed !== null) {
-      return $runtimeFrameEnv.runtimeSeed;
+    const envSeed = $runtimeFrameEnv?.runtimeSeed;
+    if (typeof envSeed === 'string' && envSeed.trim().length > 0) {
+      return envSeed;
     }
 
     return null;
@@ -206,8 +212,9 @@
     if ($runtimeFrameEnv?.infrastructure) {
       throw new Error(`${label}: detached scenario unexpectedly owns live infrastructure`);
     }
-    const env = $runtimeFrameEnv ?? XLN.createEmptyEnv(seed ?? null);
-    if (!$runtimeFrameEnv) runtimeFrameEnv.set(env);
+    // Always allocate a fresh mutable sandbox env — $runtimeFrameEnv may be a frozen
+    // detached RuntimeView proxy that forbids in-place mutation.
+    const env = XLN.createEmptyEnv(seed);
 
     // Dev Lab executes against a detached projection only. It must never use
     // the live Runtime's WAL, adapters, P2P handles, or persistence controls.
@@ -217,7 +224,7 @@
       ...env.runtimeConfig,
       storage: { ...env.runtimeConfig?.storage, enabled: false },
     };
-    if (seed !== null && seed !== undefined && env.runtimeSeed !== seed) {
+    if (env.runtimeSeed !== seed) {
       env.runtimeSeed = seed;
     }
 
@@ -450,7 +457,7 @@
       const recording = await recordScenarioRun(XLN, env, target => XLN.scenarios['ahb']!(target));
       const frames = recording.frames;
 
-      publishCurrentEnv(frames);
+      publishCurrentEnv(frames, recording.env);
 
       lastAction = `AHB: ${frames.length} frames loaded. Use TimeMachine to navigate.`;
 
@@ -481,7 +488,7 @@
       env.state.eReplicas.clear();
       const recording = await recordScenarioRun(XLN, env, target => XLN.scenarios['swap']!(target));
       const frames = recording.frames;
-      publishCurrentEnv(frames);
+      publishCurrentEnv(frames, recording.env);
       lastAction = `Swap: ${frames.length} frames loaded.`;
     } catch (err: unknown) {
       lastAction = `❌ ${errorMessage(err)}`;
@@ -505,7 +512,7 @@
       if (!runSwapMarketScenario) throw new Error('Swap Market scenario is unavailable');
       const recording = await recordScenarioRun(XLN, env, runSwapMarketScenario);
       const frames = recording.frames;
-      publishCurrentEnv(frames);
+      publishCurrentEnv(frames, recording.env);
 
       lastAction = `Swap Market: ${frames.length} frames`;
     } catch (err: unknown) {
@@ -528,7 +535,7 @@
       if (!runRapidFireScenario) throw new Error('Rapid Fire scenario is unavailable');
       const recording = await recordScenarioRun(XLN, env, runRapidFireScenario);
       const frames = recording.frames;
-      publishCurrentEnv(frames);
+      publishCurrentEnv(frames, recording.env);
 
       lastAction = `Rapid Fire: ${frames.length} frames`;
     } catch (err: unknown) {
@@ -547,6 +554,7 @@
 
       const seed = resolveRuntimeSeed() ?? DEMO_RUNTIME_SEED;
       const freshEnv = XLN.createEmptyEnv(seed);
+      networkMachineRuntimeOperations.dispose();
       runtimeFrameEnv.set(freshEnv);
 
       // Reset UI state
@@ -583,7 +591,7 @@
       // Run the grid scenario
       const recording = await recordScenarioRun(XLN, env, target => XLN.scenarios['grid']!(target));
       const frames = recording.frames;
-      publishCurrentEnv(frames);
+      publishCurrentEnv(frames, recording.env);
       lastAction = 'Grid Scalability scenario loaded';
     } catch (err: unknown) {
       if (err && typeof err === 'object' && 'message' in err) {
@@ -619,7 +627,7 @@
       // Run the settle scenario
       const recording = await recordScenarioRun(XLN, env, target => XLN.scenarios['settle']!(target));
       const frames = recording.frames;
-      publishCurrentEnv(frames);
+      publishCurrentEnv(frames, recording.env);
       lastAction = 'Settlement Workspace scenario loaded';
     } catch (err: unknown) {
       if (err && typeof err === 'object' && 'message' in err) {

@@ -1,7 +1,9 @@
 <script lang="ts">
   import Graph3DFpsOverlay from './Graph3DFpsOverlay.svelte';
   import VRControlsHUD from './VRControlsHUD.svelte';
+  import RcpanAccountPanel from '../core/RcpanAccountPanel.svelte';
   import type { RuntimeGraphCanonicity } from '#lib/network3d/runtimeGraphProjection.ts';
+  import type { RcpanAccountView, TokenLookup } from '#lib/network3d/timeline/presentationStage.ts';
 
   export let container: HTMLDivElement;
   export let showFpsOverlay = false;
@@ -32,17 +34,47 @@
   export let runtimeNodeLabels: string[] = [];
   /** Presentation hides operator chrome; projection errors still surface. */
   export let presentMode = false;
+  export let inspectorOpen = false;
+  export let inspectorTitle = '';
+  export let inspectorReserves = '';
+  export let inspectorAccounts: readonly RcpanAccountView[] = [];
+  export let totalRcpanCount = 0;
+  export let inspectorTokenOf: TokenLookup | null = null;
+  export let canOpenSelectedWallet = false;
+  export let activeDemoTrail = '';
+  export let demoTrailOptions: Array<{ value: string; label: string }> = [];
   export let onRuntimeScopeChange: (scope: string) => void = () => {};
   export let onCanonicityChange: (policy: RuntimeGraphCanonicity) => void = () => {};
+  export let onOpenSelectedWallet: () => void = () => {};
+  export let onCloseInspector: () => void = () => {};
+  export let onToggleAllRcpan: () => void = () => {};
+  export let onFitCamera: () => void = () => {};
+  export let onLoadDemoTrail: (slug: string) => void = () => {};
+  export let onOpenPresentMode: () => void = () => {};
   export let toggleBarsMode: () => void = () => {};
   export let handleVrPaymentClick: () => void = () => {};
   export let handleVrAutoRotateClick: () => void = () => {};
   export let exitVR: () => void = () => {};
+
+  const compactId = (value: string): string => (value.length > 16 ? `${value.slice(0, 8)}…${value.slice(-5)}` : value);
+  const formatTimelineTime = (ts: number): string => {
+    if (!Number.isFinite(ts) || ts <= 0) return '';
+    return ts < 1_000_000_000_000 ? `t+${ts}ms` : new Date(ts).toISOString();
+  };
+  const clampLeft = (x: number, width: number): number => {
+    if (typeof window === 'undefined') return x;
+    return Math.max(12, Math.min(x + 14, window.innerWidth - width - 16));
+  };
+  const clampTop = (y: number, height: number): number => {
+    if (typeof window === 'undefined') return y;
+    return Math.max(12, Math.min(y + 14, window.innerHeight - height - 16));
+  };
 </script>
 
 <div class="graph3d-wrapper" class:present-mode={presentMode}>
   <div bind:this={container} class="graph3d-panel"></div>
 
+  <div class="top-left-hud">
   <div class="runtime-projection-controls" data-testid="graph-runtime-projection-controls">
     <label>
       <span>View</span>
@@ -70,6 +102,35 @@
         <option value="hub">Hub view</option>
       </select>
     </label>
+    <label>
+      <span>Demo</span>
+      <select
+        value={activeDemoTrail}
+        aria-label="Load recorded protocol demo"
+        on:change={(event) => onLoadDemoTrail(event.currentTarget.value)}
+      >
+        <option value="">Live / Architect</option>
+        {#each demoTrailOptions as demo}
+          <option value={demo.value}>{demo.label}</option>
+        {/each}
+      </select>
+    </label>
+    <div class="graph-quick-actions">
+      <button type="button" class="qbtn" on:click={toggleBarsMode} title="Toggle bilateral account bar layout">
+        Bars: {barsMode === 'close' ? 'Centered Δ' : 'Spread'}
+      </button>
+      <button
+        type="button"
+        class="qbtn"
+        class:active={inspectorOpen}
+        on:click={onToggleAllRcpan}
+        title="Inspect all RCPAN account fields"
+      >
+        RCPAN{totalRcpanCount > 0 ? ` (${totalRcpanCount})` : ''}
+      </button>
+      <button type="button" class="qbtn" on:click={onFitCamera} title="Fit camera to graph">Fit</button>
+      <button type="button" class="qbtn accent" on:click={onOpenPresentMode} title="Open fullscreen OLED presentation">Present ↗</button>
+    </div>
     <span class="projection-status" title="Different runtime states are expected network desynchronization">
       {sourceCount} source{sourceCount === 1 ? '' : 's'} · {desyncCount} desync
     </span>
@@ -90,19 +151,45 @@
           style={`--runtime-color:${timelineRuntimeColor}`}
         >
           <span class="runtime-dot"></span>
-          <strong>{timelineRuntimeId}</strong>
+          <strong title={timelineRuntimeId}>{compactId(timelineRuntimeId)}</strong>
           <span>h{timelineHeight}</span>
-          <time datetime={new Date(timelineTimestamp).toISOString()}>{new Date(timelineTimestamp).toISOString()}</time>
+          {#if formatTimelineTime(timelineTimestamp)}<time>{formatTimelineTime(timelineTimestamp)}</time>{/if}
         </div>
       {/if}
     </div>
+  {/if}
+  </div>
+
+  {#if inspectorOpen && !presentMode}
+    <aside class="rcpan-inspector" data-testid="graph-rcpan-inspector">
+      <header class="inspector-head">
+        <strong>{inspectorTitle}</strong>
+        <div class="inspector-actions">
+          {#if canOpenSelectedWallet}
+            <button type="button" class="qbtn accent" on:click={onOpenSelectedWallet}>Wallet ↗</button>
+          {/if}
+          <button type="button" class="close-inspector" on:click={onCloseInspector} aria-label="Close inspector">×</button>
+        </div>
+      </header>
+      {#if inspectorReserves}
+        <div class="inspector-reserves">
+          <span>On-chain reserves</span>
+          <pre>{inspectorReserves}</pre>
+        </div>
+      {/if}
+      {#if inspectorTokenOf && inspectorAccounts.length > 0}
+        <RcpanAccountPanel accounts={inspectorAccounts} tokenOf={inspectorTokenOf} compactTabs={false} />
+      {:else if !inspectorReserves}
+        <p class="inspector-empty">Click any 3D account cylinder or bank sphere to inspect live RCPAN fields.</p>
+      {/if}
+    </aside>
   {/if}
 
   {#if tooltip.visible}
     <div
       class="graph-tooltip"
       data-testid="graph-entity-tooltip"
-      style={`left:${tooltip.x}px; top:${tooltip.y}px`}
+      style={`left:${clampLeft(tooltip.x, 300)}px; top:${clampTop(tooltip.y, 120)}px`}
     >{tooltip.content}</div>
   {/if}
 
@@ -110,7 +197,7 @@
     <div
       class="graph-tooltip dual"
       data-testid="graph-account-tooltip"
-      style={`left:${dualTooltip.x}px; top:${dualTooltip.y}px`}
+      style={`left:${clampLeft(dualTooltip.x, 460)}px; top:${clampTop(dualTooltip.y, 160)}px`}
     >
       <div class="dual-side">
         <strong>{dualTooltip.leftEntity}</strong>
@@ -167,21 +254,148 @@
     left: 0;
   }
 
-  .runtime-projection-controls {
+  .top-left-hud {
     position: absolute;
-    top: 12px;
-    left: 12px;
-    z-index: 12;
+    top: 10px;
+    left: 10px;
+    right: 52px;
+    z-index: 13;
     display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    pointer-events: none;
+  }
+
+  .runtime-projection-controls {
+    pointer-events: auto;
+    display: flex;
+    flex-wrap: wrap;
     align-items: end;
     gap: 8px;
-    padding: 8px;
-    border: 1px solid rgba(105, 210, 255, 0.22);
-    border-radius: 8px;
-    background: rgba(5, 10, 16, 0.88);
+    width: fit-content;
+    max-width: 100%;
+    padding: 7px 9px;
+    border: 1px solid rgba(148, 196, 255, 0.16);
+    border-radius: 9px;
+    background: rgba(4, 8, 15, 0.9);
     color: #c9d7e5;
     font: 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
-    backdrop-filter: blur(10px);
+    backdrop-filter: blur(12px);
+  }
+
+  .graph-quick-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+
+  .qbtn {
+    height: 25px;
+    padding: 0 8px;
+    border: 1px solid rgba(148, 196, 255, 0.18);
+    border-radius: 5px;
+    background: rgba(15, 23, 38, 0.9);
+    color: #dbe7f4;
+    font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .qbtn:hover {
+    border-color: rgba(148, 196, 255, 0.42);
+    color: #ffffff;
+  }
+
+  .qbtn.active,
+  .qbtn.accent {
+    border-color: rgba(56, 224, 184, 0.48);
+    background: rgba(56, 224, 184, 0.14);
+    color: #6ee7b7;
+  }
+
+  .rcpan-inspector {
+    position: absolute;
+    top: 64px;
+    right: 12px;
+    bottom: 12px;
+    width: min(360px, calc(100% - 24px));
+    z-index: 22;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid rgba(148, 196, 255, 0.18);
+    border-radius: 10px;
+    background: rgba(4, 8, 15, 0.94);
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(14px);
+    overflow-y: auto;
+    color: #e8eef6;
+  }
+
+  .inspector-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    font: 700 13px/1.2 Inter, 'Helvetica Neue', Arial, sans-serif;
+  }
+
+  .inspector-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .close-inspector {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.04);
+    color: #9fb3c8;
+    font-size: 15px;
+    cursor: pointer;
+  }
+
+  .close-inspector:hover {
+    color: #ffffff;
+    border-color: rgba(255, 255, 255, 0.3);
+  }
+
+  .inspector-reserves {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.025);
+    font: 600 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  .inspector-reserves span {
+    color: #7e95ad;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 10px;
+  }
+
+  .inspector-reserves pre {
+    margin: 0;
+    color: #dbe7f4;
+    font: inherit;
+    white-space: pre-wrap;
+  }
+
+  .inspector-empty {
+    margin: 4px 0;
+    color: #8ba0b8;
+    font: 12px/1.5 Inter, 'Helvetica Neue', Arial, sans-serif;
   }
 
   .runtime-projection-controls label {
@@ -212,13 +426,10 @@
   }
 
   .runtime-status-stack {
-    position: absolute;
-    top: 82px;
-    left: 12px;
-    z-index: 13;
+    pointer-events: auto;
     display: grid;
-    gap: 8px;
-    max-width: min(560px, calc(100% - 24px));
+    gap: 6px;
+    max-width: min(560px, 100%);
   }
 
   .projection-error {
@@ -238,24 +449,23 @@
   .graph-tooltip {
     position: fixed;
     z-index: 40;
-    max-width: 340px;
+    max-width: 300px;
     padding: 8px 10px;
     border: 1px solid rgba(105, 210, 255, 0.28);
     border-radius: 7px;
-    background: rgba(5, 10, 16, 0.94);
-    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+    background: rgba(4, 8, 15, 0.96);
+    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55);
     color: #d7e7f3;
     font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
     white-space: pre;
     pointer-events: none;
-    transform: translate(14px, 14px);
     backdrop-filter: blur(10px);
   }
 
   .graph-tooltip.dual {
     display: flex;
     gap: 14px;
-    max-width: 520px;
+    max-width: min(460px, calc(100vw - 24px));
     white-space: normal;
   }
 
@@ -294,9 +504,12 @@
   .runtime-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--runtime-color); box-shadow: 0 0 12px var(--runtime-color); }
 
   @media (max-width: 640px) {
-    .runtime-projection-controls {
+    .top-left-hud {
       right: 10px;
       left: 10px;
+    }
+
+    .runtime-projection-controls {
       align-items: stretch;
       flex-wrap: wrap;
     }
@@ -311,9 +524,6 @@
     }
 
     .runtime-status-stack {
-      top: 126px;
-      right: 10px;
-      left: 10px;
       max-width: none;
     }
 

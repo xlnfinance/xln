@@ -18,6 +18,7 @@
    */
 
   import { onMount } from 'svelte';
+  import { get } from 'svelte/store';
   import { page } from '$app/state';
   import View from '#lib/view/View.svelte';
   import { settingsOperations } from '#lib/stores/settingsStore.ts';
@@ -25,6 +26,7 @@
   import { networkMachineDemo, networkMachinePresentation } from '#lib/stores/network/networkMachineDemoStore.ts';
   import { decodeNetworkTrailFromHash, fetchDemoNetworkTrail } from '#lib/network3d/timeline/networkTimelineSource.ts';
   import { getXLN } from '#lib/stores/bootstrap/xlnRuntimeLoader.ts';
+  import { setXlnEnvironment, xlnEnvironment } from '#lib/stores/bootstrap/embeddedRuntimeStore.ts';
   import { demoChapterHref, demoChapterPosition } from '#lib/network3d/timeline/demoStory.ts';
 
   let embedMode = true;
@@ -42,15 +44,36 @@
 
   onMount(() => {
     settingsOperations.initialize();
+    const fail = (error: unknown): void => {
+      scenarioError = error instanceof Error ? error.message : String(error || 'demo failed');
+    };
     const encodedTrail = trailFromHash(page.url.hash);
+
+    // Interactive embed workspace (non-presentation): always boot a detached BrowserVM
+    // sandbox env so Architect scenarios and manual topology controls are ready immediately.
+    if (!presentMode) {
+      settingsOperations.setShowTimeMachine(true);
+      void getXLN()
+        .then((xln) => {
+          if (get(xlnEnvironment)) return;
+          const sandbox = xln.createEmptyEnv('xln-embed-sandbox');
+          sandbox.scenarioMode = true;
+          sandbox.scenarioJAdapterMode = 'browservm';
+          sandbox.runtimeSeed = sandbox.runtimeSeed || 'xln-embed-sandbox';
+          sandbox.runtimeConfig = {
+            ...sandbox.runtimeConfig,
+            storage: { ...sandbox.runtimeConfig?.storage, enabled: false },
+          };
+          setXlnEnvironment(sandbox);
+        })
+        .catch(fail);
+    }
+
     if (!scenario && !trailName && !encodedTrail) return;
 
     // The Time Machine is the narration in a demo, so it must be visible.
     settingsOperations.setShowTimeMachine(true);
     networkMachineDemo.set({ autoplay, speed });
-    const fail = (error: unknown): void => {
-      scenarioError = error instanceof Error ? error.message : String(error || 'demo failed');
-    };
 
     // A story chapter is named by the story and offers the next chapter at its last step.
     const position = presentMode && trailName ? demoChapterPosition(trailName) : null;
