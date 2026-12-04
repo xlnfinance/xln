@@ -59,7 +59,6 @@ export default function App() {
 }
 
 function WalletApp() {
-  const { pathname } = useLocation();
   const status = useApp(s => s.adapterStatus);
   const booting = useApp(s => s.booting);
   const activeEntityId = useApp(s => s.activeEntityId);

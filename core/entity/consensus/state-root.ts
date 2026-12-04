@@ -62,6 +62,7 @@ export const ENTITY_STATE_ROOT_FIELDS = [
   'externalWallet',
   'deferredAccountProposals',
   'settlementContinuations',
+  'pendingSelfContinuations',
   'lastFinalizedJHeight',
   'jHistoryFinality',
   'certifiedBoardState',

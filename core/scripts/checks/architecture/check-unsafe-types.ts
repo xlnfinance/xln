@@ -14,7 +14,7 @@ const DOUBLE_ASSERTION_DEBT: Readonly<Record<string, number>> = {};
 const TS_SUPPRESSION_DEBT: Readonly<Record<string, number>> = {};
 const NON_NULL_ASSERTION_FILES = 171;
 const NON_NULL_ASSERTION_COUNT = 597;
-const NON_NULL_ASSERTION_SHA256 = 'e337c65a6e72a26d75635af55db8e0e09bf4f3cbfa8d32539474c95756dc0824';
+const NON_NULL_ASSERTION_SHA256 = '089c4dd40789d3d45b385e9a07a4465fa9636e9f4292e5ddee08c63abbf40309';
 
 type UnsafeTypeCounts = {
   explicitAnyLines: number[];

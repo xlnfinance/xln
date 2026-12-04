@@ -44,6 +44,9 @@ const EXTERNAL_RUNTIME_CONSUMERS: Readonly<Record<string, readonly ExternalRunti
   'core/config/constants.ts': [{
     consumer: 'frontend/src/lib/view/core/TimeMachine.svelte',
     specifier: '@xln/core/config/constants',
+  }, {
+    consumer: 'frontend/src/routes/qa/+page.svelte',
+    specifier: '@xln/core/config/constants',
   }],
   'core/node/network/relay/market/wire.ts': [{
     consumer: 'frontend/src/lib/components/Trading/OrderbookPanel.svelte',
@@ -64,10 +67,6 @@ const EXTERNAL_RUNTIME_CONSUMERS: Readonly<Record<string, readonly ExternalRunti
   'core/qa/severity.ts': [{
     consumer: 'frontend/src/routes/health/+page.svelte',
     specifier: '@xln/core/qa/severity',
-  }],
-  'core/qa/hlt/hlt-dashboard-preview.ts': [{
-    consumer: 'frontend/src/routes/qa/hlt/+page.svelte',
-    specifier: '@xln/core/qa/hlt/hlt-dashboard-preview',
   }],
   'core/qa/types.ts': [{
     consumer: 'frontend/src/lib/qa/types.ts',

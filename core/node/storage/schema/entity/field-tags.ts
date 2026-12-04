@@ -39,6 +39,7 @@ export const STORAGE_ENTITY_FIELD_TAG = Object.freeze({
   orderbookReferrals: 36,
   orderbookPairDimensions: 37,
   lending: 38,
+  pendingSelfContinuations: 39,
 } as const satisfies Record<keyof StorageEntityCoreDoc, number>);
 
 export type StorageEntityField = keyof typeof STORAGE_ENTITY_FIELD_TAG;

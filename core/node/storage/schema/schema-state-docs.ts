@@ -50,6 +50,7 @@ const ENTITY_OPTIONAL = [
   'externalWallet',
   'deferredAccountProposals',
   'settlementContinuations',
+  'pendingSelfContinuations',
   'jHistoryFinality',
   'certifiedBoardState',
   'crontabState',

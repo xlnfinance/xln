@@ -98,6 +98,7 @@ export type StorageEntityCoreDoc = {
   externalWallet?: EntityState['externalWallet'];
   deferredAccountProposals?: Map<string, string>;
   settlementContinuations?: EntityState['settlementContinuations'];
+  pendingSelfContinuations?: EntityState['pendingSelfContinuations'];
   lastFinalizedJHeight: number;
   jHistoryFinality?: EntityState['jHistoryFinality'];
   certifiedBoardState?: EntityState['certifiedBoardState'];

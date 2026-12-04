@@ -7,7 +7,8 @@ import { deriveEntityEncryptionPublicKey, provisionEntityEncryptionKey } from '.
 import { buildSignedEntityCommand } from '../../../../entity/command';
 import { signedEntityCommandTx } from '../../../../entity/command/command-codec';
 import { applyEntityInput } from '../../../../entity/consensus';
-import { buildEntityLeaderVoteBody, hashEntityLeaderVoteBody } from '../../../../entity/consensus/leader';
+import { buildEntityLeaderCertificate, buildEntityLeaderVoteBody, hashEntityLeaderVoteBody } from '../../../../entity/consensus/leader';
+import { verifyEntityLeaderCertificate } from '../../../../entity/consensus/leader/certificates';
 import { encodeBoard, hashBoard } from '../../../../entity/factory';
 import { createEmptyEnv } from '../../../../runtime';
 import type { ConsensusConfig, EntityLeaderTimeoutVote, EntityReplica, EntityState, EntityFrame } from '../../../../entity/types';
@@ -158,5 +159,73 @@ describe('partial prepared failover', () => {
     expect(failover.workingReplica.lockedFrame).toBeUndefined();
     expect(failover.workingReplica.proposal?.leader).toMatchObject({ proposerSignerId: '2', view: 1 });
     expect(failover.workingReplica.proposal?.hash).not.toBe(partialFrame.hash);
+  });
+
+  test('B2: leader certificate carrying a prepared quorum forbids proposing a conflicting frame without relayCertificate', async () => {
+    const env = createEmptyEnv('entity-b2-prepared-qc-safety');
+    env.scenarioMode = true;
+    env.quietRuntimeLogs = true;
+    env.state.timestamp = 20_000;
+    const proposerId = deriveSignerAddressSync(env.runtimeSeed!, '1').toLowerCase();
+    const board: ConsensusConfig = {
+      mode: 'proposer-based',
+      threshold: 3n,
+      validators: [proposerId, '2', '3', '4'],
+      shares: { [proposerId]: 1n, '2': 1n, '3': 1n, '4': 1n },
+      jurisdiction,
+    };
+    const entityId = hashBoard(encodeBoard(board, env)).toLowerCase();
+    const entityEncryptionPrivateKey = hexlify(deriveSignerKeySync(env.runtimeSeed!, 'entity-encryption'));
+    const entityEncryptionPublicKey = deriveEntityEncryptionPublicKey(entityEncryptionPrivateKey, entityId);
+    provisionEntityEncryptionKey(env, entityId, entityEncryptionPrivateKey);
+    const base = makeBaseState(board, entityId, entityEncryptionPublicKey);
+    const frame0Cmd = chatCommand(env, base, proposerId, 'prepared frame F0');
+
+    // View 0: proposer + validator2 + validator3 all sign F0 (full 3-of-4 prepared quorum).
+    const proposer: EntityReplica = {
+      entityId, signerId: proposerId, state: createEntityFrameCandidateState(base),
+      mempool: [], isProposer: true, lastConsensusProgressAt: 0,
+    };
+    const proposed = await applyEntityInput(env, proposer, { entityId, signerId: proposerId, entityTxs: [frame0Cmd] });
+    const propFor2 = proposed.outputs.find(o => o.signerId === '2' && o.proposedFrame);
+    const propFor3 = proposed.outputs.find(o => o.signerId === '3' && o.proposedFrame);
+    if (!propFor2?.proposedFrame || !propFor3?.proposedFrame) throw new Error('TEST_F0_PROPOSAL_MISSING');
+
+    const v2 = await applyEntityInput(env, {
+      entityId, signerId: '2', state: createEntityFrameCandidateState(base),
+      mempool: [], isProposer: false, lastConsensusProgressAt: 0,
+    }, propFor2);
+    const v3 = await applyEntityInput(env, {
+      entityId, signerId: '3', state: createEntityFrameCandidateState(base),
+      mempool: [], isProposer: false, lastConsensusProgressAt: 0,
+    }, propFor3);
+    const sig3 = v3.workingReplica.lockedFrame?.collectedSigs?.get('3');
+    if (!v2.workingReplica.lockedFrame || !sig3) throw new Error('TEST_F0_PREPARED_LOCK_MISSING');
+    const preparedF0 = structuredClone(v2.workingReplica.lockedFrame);
+    preparedF0.collectedSigs!.set('3', [...sig3]);
+    expect(preparedF0.collectedSigs!.size).toBe(3);
+
+    // View change 0 -> 1: certificate carries F0's prepared quorum in vote2.
+    const vote2 = signedTimeoutVote(env, base, '2', preparedF0);
+    const vote3 = signedTimeoutVote(env, base, '3');
+    const vote4 = signedTimeoutVote(env, base, '4');
+    const certificate = buildEntityLeaderCertificate(vote2, new Map([['2', vote2], ['3', vote3], ['4', vote4]]));
+
+    // Adversarial counterexample: Byzantine leader '2' attaches `certificate` to a conflicting
+    // frame hash F1 != F0 (omitting `relayCertificate`). Honest validator '4' (which never saw F0)
+    // MUST reject F1 rather than forking height 1.
+    const conflictingF1: EntityFrame = {
+      ...structuredClone(preparedF0),
+      hash: `0x${'ff'.repeat(32)}`,
+      leader: { proposerSignerId: '2', view: 1, certificate },
+    };
+    expect(verifyEntityLeaderCertificate(env, base, conflictingF1)).toBe(false);
+
+    // Relayed F0 with the exact matching hash remains valid.
+    const relayedF0: EntityFrame = {
+      ...structuredClone(preparedF0),
+      leader: { proposerSignerId: '2', view: 1, certificate },
+    };
+    expect(verifyEntityLeaderCertificate(env, base, relayedF0)).toBe(true);
   });
 });

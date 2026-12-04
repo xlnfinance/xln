@@ -242,7 +242,7 @@ export const checkOnchainHankoAst = (): void => {
     _encodeDisputeProofHankoPayload: 'encodeDisputeProof',
   };
   for (const [name, encodingCall] of Object.entries(localEncoders)) {
-    const fn = namedFunction(contracts.Account, name);
+    const fn = namedFunction(contracts.Court, name);
     if (fn.visibility !== 'private' || fn.stateMutability !== 'view') fail(`Account.${name} must remain private view`);
     if (!hasChainId(fn) || !hasAddressThis(fn)) fail(`Account.${name} must derive block.chainid + address(this)`);
     assertExact(hankoEncodingCalls(fn), [encodingCall], `Account.${name} encoding calls`);
@@ -252,7 +252,7 @@ export const checkOnchainHankoAst = (): void => {
   // storage/mutation boundary where it locks the counter-proof. It still uses
   // the one canonical HankoEncoding formula and derives the delegatecall
   // chain/address domain locally; this is not a second financial formula.
-  const towerRegistration = namedFunction(contracts.Account, 'registerWatchtowerCounterDispute');
+  const towerRegistration = namedFunction(contracts.Court, 'registerWatchtowerCounterDispute');
   if (!hasChainId(towerRegistration) || !hasAddressThis(towerRegistration)) {
     fail('Account.registerWatchtowerCounterDispute must derive local domain');
   }
@@ -391,7 +391,7 @@ export const checkOnchainHankoAst = (): void => {
     functions(contracts[contractName]!).filter((fn) => calledNames(fn).includes('verifyFinalDisputeProofHanko'))
       .map((fn) => `${contractName}.${String(fn.name)}`));
   assertExact(finalProofConsumers, [], 'protocol-dead FinalDisputeProof callers');
-  if (functions(contracts.Account).some((fn) => fn.name === 'verifyFinalDisputeProofHanko')) {
+  if (functions(contracts.Court).some((fn) => fn.name === 'verifyFinalDisputeProofHanko')) {
     fail('protocol-dead Account.verifyFinalDisputeProofHanko surface was reintroduced');
   }
   const typesSources = builds.HankoEncoding.output.sources;

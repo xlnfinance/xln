@@ -38,11 +38,11 @@ describe('Entity infra context in-process validate-once', () => {
       'utf8',
     );
     const walWrite = readFileSync(
-      join(import.meta.dir, '../../../storage/wal/entity-context-payload.ts'),
+      join(import.meta.dir, '../../../node/storage/wal/entity-context-payload.ts'),
       'utf8',
     );
     const walCommit = readFileSync(
-      join(import.meta.dir, '../../../storage/commit/commit.ts'),
+      join(import.meta.dir, '../../../node/storage/commit/commit.ts'),
       'utf8',
     );
     expect(application).toContain('if (!inProcessInfraValidated)');

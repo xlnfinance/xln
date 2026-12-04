@@ -180,9 +180,30 @@ export const verifyEntityLeaderCertificate = (
     validSigners.push(signerId);
   }
   try {
-    return calculateQuorumPower(state.config, validSigners) >= state.config.threshold;
+    if (calculateQuorumPower(state.config, validSigners) < state.config.threshold) return false;
   } catch (error) {
     entityLog.warn('leader.certificate_power_rejected', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+  // BFT view-change safety (B2): when a leader certificate carries a prepared
+  // quorum from an earlier view, the new leader may only propose/relay that
+  // exact prepared frame hash — never a conflicting fresh frame that omits
+  // `relayCertificate`. Adversarial counterexample: V1 commits F0 with {V1, V2},
+  // then Byzantine V2 collects {V2(with F0), V3(empty)} and proposes F1 != F0
+  // with `certificate` and no `relayCertificate`; honest V3 must reject F1.
+  try {
+    const requiredPrepared = selectPreparedFrameFromCertificate(env, state, certificate);
+    if (requiredPrepared) {
+      if (requiredPrepared.hash !== frame.hash) return false;
+      if (certificate.preparedFrameHash && certificate.preparedFrameHash !== requiredPrepared.hash) return false;
+    } else if (certificate.preparedFrameHash) {
+      return false;
+    }
+    return true;
+  } catch (error) {
+    entityLog.warn('leader.certificate_prepared_frame_rejected', {
       error: error instanceof Error ? error.message : String(error),
     });
     return false;

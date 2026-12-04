@@ -52,6 +52,7 @@ export const projectEntityScalarDoc = (state: EntityState): StorageEntityScalarD
   timestamp: state.timestamp,
   nonces: state.nonces,
   ...withDefinedProperty('entityCommandNonces', state.entityCommandNonces),
+  ...withDefinedProperty('pendingSelfContinuations', state.pendingSelfContinuations),
   proposals: state.proposals,
   config: state.config,
   entityEncryptionPublicKey: state.entityEncryptionPublicKey,

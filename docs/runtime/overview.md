@@ -39,8 +39,8 @@ that drives them. Read the cascade before the services around it.
     LEFT-wins rollback.
 17. `core/account/consensus/incoming/ack-commit.ts` — bilateral commit.
 18. `core/runtime/frame/lifecycle/storage-failure.ts` — pre/post-WAL failure rules.
-19. `core/storage/commit/commit.ts` — the only durable Runtime commit point.
-20. `core/storage/recovery/journal/replay.ts` — rebuild from durable truth.
+19. `core/node/storage/commit/commit.ts` — the only durable Runtime commit point.
+20. `core/node/storage/recovery/journal/replay.ts` — rebuild from durable truth.
 
 ### 4. External settlement
 
@@ -59,14 +59,14 @@ that drives them. Read the cascade before the services around it.
 | `core/account/` | bilateral consensus and every money mutation | Entity/Runtime orchestration |
 | `core/jurisdiction/machine/` | deterministic J protocol facts | RPC/provider behavior |
 | `core/jurisdiction/adapter/` | chain reads, authenticated receipts, submissions | consensus authority |
-| `core/storage/` | current state, WAL, history views, replay | protocol decisions |
-| `core/network/p2p/` | Runtime-to-Runtime delivery | financial state |
-| `core/network/relay/` | discovery and market relay services | Runtime consensus |
-| `core/api/public/` | public typed Runtime surface | service lifecycle |
-| `core/api/server/` | HTTP/WebSocket delivery | process orchestration |
-| `core/orchestrator/` | process startup and service composition | reducer logic |
-| `core/api/runtime-adapter/` | frontend projections and commands | direct state mutation |
-| `core/watchtower/` | encrypted appointments and chain action | spend-capable user keys |
+| `core/node/storage/` | current state, WAL, history views, replay | protocol decisions |
+| `core/node/network/p2p/` | Runtime-to-Runtime delivery | financial state |
+| `core/node/network/relay/` | discovery and market relay services | Runtime consensus |
+| `core/node/api/public/` | public typed Runtime surface | service lifecycle |
+| `core/node/api/server/` | HTTP/WebSocket delivery | process orchestration |
+| `core/node/orchestrator/` | process startup and service composition | reducer logic |
+| `core/node/api/runtime-adapter/` | frontend projections and commands | direct state mutation |
+| `core/node/watchtower/` | encrypted appointments and chain action | spend-capable user keys |
 | `core/qa/` | diagnostics and human-readable state dumps | protocol behavior |
 
 ## The three commit boundaries

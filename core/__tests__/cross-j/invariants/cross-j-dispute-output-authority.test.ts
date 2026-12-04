@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { assertRuntimeOutputAuthorization } from '../../../entity/auth/authorization';
+import { assertRuntimeOutputAuthorization, hashSelfContinuationTx } from '../../../entity/auth/authorization';
 import { MalformedEntityFrameInputError } from '../../../entity/tx/processing/invariant-errors';
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
@@ -75,4 +75,29 @@ test('a sibling output that fails its route binding rejects that tx; a self cont
   expect(selfError).toBeInstanceOf(Error);
   expect(selfError).not.toBeInstanceOf(FailureDispositionError);
   expect((selfError as Error).message).toContain('RUNTIME_OUTPUT_NON_SIBLING_FORBIDDEN');
+});
+
+test('B3: self-continuations require prior certified EntityState commitment and resist forgery/replay', () => {
+  const state = makeState(users[1], signers[1], sourceJ);
+  const broadcastTx: EntityTx = { type: 'j_broadcast', data: {} };
+  const abortTx: EntityTx = {
+    type: 'j_abort_sent_batch',
+    data: { batchHash: `0x${'aa'.repeat(32)}`, reason: 'forged-minority-abort' },
+  } as unknown as EntityTx;
+
+  // Adversarial counterexample: board signer without a committed continuation cannot inject j_broadcast or j_abort_sent_batch.
+  expect(() => assertRuntimeOutputAuthorization(users[1], signers[1], users[1], [broadcastTx], state))
+    .toThrow('RUNTIME_OUTPUT_SELF_CONTINUATION_UNCOMMITTED:j_broadcast');
+  expect(() => assertRuntimeOutputAuthorization(users[1], signers[1], users[1], [abortTx], state))
+    .toThrow('RUNTIME_OUTPUT_SELF_CONTINUATION_UNCOMMITTED:j_abort_sent_batch');
+
+  // Committing one slot authorizes exactly one delivery of those exact bytes, not two and not mutated bytes.
+  const committedHash = hashSelfContinuationTx(broadcastTx);
+  state.pendingSelfContinuations = new Map([[committedHash, 1]]);
+  expect(() => assertRuntimeOutputAuthorization(users[1], signers[1], users[1], [broadcastTx], state))
+    .not.toThrow();
+  expect(() => assertRuntimeOutputAuthorization(users[1], signers[1], users[1], [broadcastTx, broadcastTx], state))
+    .toThrow('RUNTIME_OUTPUT_SELF_CONTINUATION_UNCOMMITTED:j_broadcast');
+  expect(() => assertRuntimeOutputAuthorization(users[1], signers[1], users[1], [abortTx], state))
+    .toThrow('RUNTIME_OUTPUT_SELF_CONTINUATION_UNCOMMITTED:j_abort_sent_batch');
 });

@@ -260,6 +260,13 @@ export interface EntityState {
   // workspace to collect both Hankos. The workspace hash prevents a same-height
   // collision from executing work authorized for a different settlement.
   settlementContinuations?: Map<string, PendingSettlementContinuation>;
+  /**
+   * Exact multiset of self-continuation tx hashes committed by prior certified
+   * Entity frames and not yet consumed (keccak256(XLN_SELF_CONTINUATION_V1, tx) -> count).
+   * Prevents a minority validator or forged runtimeOutput from fabricating or
+   * replaying self-continuations (prepareDispute, j_abort_sent_batch, settle_execute, etc.).
+   */
+  pendingSelfContinuations?: Map<string, number>;
   // 🔭 J-machine tracking (JBlock consensus)
   lastFinalizedJHeight: number;           // Last finalized J-block height
   // Finalized J-event bodies are durable J-consensus records, never live Entity

@@ -221,6 +221,7 @@ export const hydrateEntityStateFromStorage = (options: {
     timestamp: core.timestamp,
     nonces: core.nonces,
     ...withDefinedProperty('entityCommandNonces', core.entityCommandNonces),
+    ...withDefinedProperty('pendingSelfContinuations', core.pendingSelfContinuations),
     proposals: core.proposals,
     config: core.config,
     entityEncryptionPublicKey: core.entityEncryptionPublicKey,

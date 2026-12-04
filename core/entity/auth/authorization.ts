@@ -105,6 +105,33 @@ const selfRuntimeContinuationTxTypes = new Set<EntityTx['type']>([
   'settle_propose',
 ]);
 
+const ENTITY_SELF_CONTINUATION_DOMAIN = 'XLN_SELF_CONTINUATION_V1';
+
+/** Canonical commitment for one self-continuation tx emitted by a certified Entity frame. */
+export const hashSelfContinuationTx = (tx: EntityTx): string =>
+  keccakBytesHash(encodeCanonicalConsensusBytes({
+    domain: ENTITY_SELF_CONTINUATION_DOMAIN,
+    version: 1,
+    tx,
+  }));
+
+/** True when an Entity output is a self-addressed control continuation bound by Entity state root. */
+export const isSelfRuntimeContinuationOutput = (
+  sourceEntityId: string,
+  targetEntityId: string,
+  txs: readonly EntityTx[] | undefined,
+): boolean => {
+  const source = normalizeEntityRef(sourceEntityId);
+  const target = normalizeEntityRef(targetEntityId);
+  return Boolean(
+    source &&
+    source === target &&
+    txs &&
+    txs.length > 0 &&
+    txs.every(tx => selfRuntimeContinuationTxTypes.has(tx.type)),
+  );
+};
+
 export const isEntityProtocolTx = (tx: EntityTx): boolean => protocolTxTypes.has(tx.type);
 
 /** Security allowlist: new EntityTx variants are collective until explicitly reviewed. */
@@ -521,6 +548,19 @@ const assertRuntimeOutputSemanticAuthority = (
   }
 };
 
+/**
+ * Authorize exact self-continuations committed by a prior certified Entity frame.
+ *
+ * Signer/authority: `sourceSigner` must belong to the current board AND every
+ * nested tx hash must exist with sufficient multiplicity in `currentState.pendingSelfContinuations`,
+ * which is authenticated by the Entity state root.
+ *
+ * Adversarial counterexample: in a 2-of-3 board `{A, B, C}`, minority validator `C`
+ * cannot fabricate an unsigned `runtimeOutput` carrying `prepareDispute`,
+ * `j_abort_sent_batch`, or `settle_execute`, nor replay an already-consumed
+ * continuation from an earlier height — `pendingSelfContinuations` has 0 remaining
+ * slots for that exact tx hash, so authorization fails loudly.
+ */
 const assertSelfRuntimeContinuations = (
   source: string,
   sourceSigner: string,
@@ -531,34 +571,44 @@ const assertSelfRuntimeContinuations = (
   if (source !== target || !txs.every(tx => selfRuntimeContinuationTxTypes.has(tx.type))) {
     return false;
   }
-    const board = resolveCanonicalEntityBoardShares(currentState.config);
-    if (!board.bySigner.has(sourceSigner)) {
-      throw new RuntimeOutputAuthorityError(
-        `RUNTIME_OUTPUT_SOURCE_SIGNER_MISMATCH:${source}:${sourceSigner}:current-board`,
-      );
+  const board = resolveCanonicalEntityBoardShares(currentState.config);
+  if (!board.bySigner.has(sourceSigner)) {
+    throw new RuntimeOutputAuthorityError(
+      `RUNTIME_OUTPUT_SOURCE_SIGNER_MISMATCH:${source}:${sourceSigner}:current-board`,
+    );
+  }
+  const required = new Map<string, { count: number; type: EntityTx['type'] }>();
+  for (const tx of txs) {
+    if (protocolTxTypes.has(tx.type)) {
+      throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_NESTED_PROTOCOL_TX_FORBIDDEN:${tx.type}`);
     }
-    for (const tx of txs) {
-      if (protocolTxTypes.has(tx.type)) {
-        throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_NESTED_PROTOCOL_TX_FORBIDDEN:${tx.type}`);
-      }
-      if (tx.type !== 'requestCrossJurisdictionClear') continue;
+    if (tx.type === 'requestCrossJurisdictionClear') {
       const route = currentState.crossJurisdictionSwaps?.get(tx.data.orderId);
       const expectedSourceSigner = route && crossJurisdictionRouteSigner(route, source);
-      if (
-        !route ||
-        !isCrossJurisdictionRouteParticipant(route, source)
-      ) {
+      if (!route || !isCrossJurisdictionRouteParticipant(route, source)) {
         throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_NON_SIBLING_FORBIDDEN:${tx.type}:${source}:${target}`);
       }
       if (!expectedSourceSigner || expectedSourceSigner !== sourceSigner) {
         throw new RuntimeOutputAuthorityError(
-          `RUNTIME_OUTPUT_SOURCE_SIGNER_MISMATCH:${source}:${sourceSigner}:` +
-            `${expectedSourceSigner || 'missing'}`,
+          `RUNTIME_OUTPUT_SOURCE_SIGNER_MISMATCH:${source}:${sourceSigner}:${expectedSourceSigner || 'missing'}`,
         );
       }
       assertRuntimeOutputSemanticAuthority(source, target, tx, currentState);
     }
-    return true;
+    const txHash = hashSelfContinuationTx(tx);
+    const entry = required.get(txHash);
+    required.set(txHash, { count: (entry?.count ?? 0) + 1, type: tx.type });
+  }
+  const committed = currentState.pendingSelfContinuations;
+  for (const [txHash, need] of required) {
+    const available = committed?.get(txHash) ?? 0;
+    if (available < need.count) {
+      throw new RuntimeOutputAuthorityError(
+        `RUNTIME_OUTPUT_SELF_CONTINUATION_UNCOMMITTED:${need.type}:${txHash}:${available}<${need.count}`,
+      );
+    }
+  }
+  return true;
 };
 
 const runtimeOutputRouteId = (tx: EntityTx): string | undefined => {

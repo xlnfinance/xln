@@ -205,6 +205,9 @@ const mutators = {
   settlementContinuations: state => {
     state.settlementContinuations = new Map([['settlement', { marker: 'continuation' } as never]]);
   },
+  pendingSelfContinuations: state => {
+    state.pendingSelfContinuations = new Map([[`0x${'ab'.repeat(32)}`, 1]]);
+  },
   crossJurisdictionBookAdmissions: state => {
     state.crossJurisdictionBookAdmissions = new Map([['admission', { marker: 'cross-admission' } as never]]);
   },

@@ -52,6 +52,8 @@ import type {
 import { getPerfMs } from '../../../support/time';
 import {
   assertRuntimeOutputAuthorization,
+  hashSelfContinuationTx,
+  isSelfRuntimeContinuationOutput,
   isCollectiveEntityActionTx,
   isIndividualEntityCommandTx,
 } from '../../auth/authorization';
@@ -139,6 +141,32 @@ const recordFrameBookChange = (storageChanges: RuntimeOverlayRecord[], entityId:
   storageChanges.push({ family: 'book', entityId, pairId });
 };
 
+const consumePendingSelfContinuations = (state: EntityState, txs: readonly EntityTx[]): void => {
+  const pending = state.pendingSelfContinuations;
+  if (!pending) return;
+  for (const tx of txs) {
+    const hash = hashSelfContinuationTx(tx);
+    const remaining = (pending.get(hash) ?? 0) - 1;
+    if (remaining > 0) pending.set(hash, remaining);
+    else pending.delete(hash);
+  }
+  if (pending.size === 0) delete state.pendingSelfContinuations;
+};
+
+const recordEmittedSelfContinuations = (state: EntityState, outputs: readonly EntityOutput[]): void => {
+  for (const output of outputs) {
+    if (!isSelfRuntimeContinuationOutput(state.entityId, output.entityId, output.entityTxs)) continue;
+    const txs = output.entityTxs;
+    if (!txs) continue;
+    const pending = state.pendingSelfContinuations ?? new Map<string, number>();
+    for (const tx of txs) {
+      const hash = hashSelfContinuationTx(tx);
+      pending.set(hash, (pending.get(hash) ?? 0) + 1);
+    }
+    state.pendingSelfContinuations = pending;
+  }
+};
+
 const applyRuntimeOutput = async (
   context: ApplyEntityTxsInOrderContext,
   currentEntityState: EntityState,
@@ -152,6 +180,9 @@ const applyRuntimeOutput = async (
     tx.data.entityTxs,
     currentEntityState,
   );
+  if (isSelfRuntimeContinuationOutput(tx.data.sourceEntityId, tx.data.targetEntityId, tx.data.entityTxs)) {
+    consumePendingSelfContinuations(currentEntityState, tx.data.entityTxs);
+  }
   return applyEntityTxsInOrder({
     ...context,
     entityTxs: tx.data.entityTxs,
@@ -1262,8 +1293,10 @@ const buildEntityFrameResult = (
   currentEntityState: EntityState,
   context: ApplyEntityTxsInOrderContext,
   accountsToProposeFramesCount = 0,
-): EntityFrameResult => ({
-  newState: currentEntityState,
+): EntityFrameResult => {
+  recordEmittedSelfContinuations(currentEntityState, context.allOutputs);
+  return {
+    newState: currentEntityState,
   outputs: context.allOutputs,
   jOutputs: context.allJOutputs,
   candidateEffects: context.candidateEffects,
@@ -1280,7 +1313,8 @@ const buildEntityFrameResult = (
         },
       }
     : {}),
-});
+  };
+};
 
 type PostEntityTxPhases = {
   currentEntityState: EntityState;

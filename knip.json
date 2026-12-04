@@ -27,6 +27,7 @@
     "core/node/orchestrator/orchestrator.ts",
     "core/__tests__/fixtures/**/*.ts",
     "core/node/api/server/cli.ts",
+    "core/qa/hlt/hlt-dashboard-preview.ts",
     "core/qa/tools/code-fingerprint-cli.ts",
     "core/qa/tools/runtime-state-diff-cli.ts",
     "jurisdictions/hardhat.config.ts",
