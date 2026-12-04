@@ -46,6 +46,7 @@ const HLT_FIXTURE = {
       paymentsTps: 149.3,
       swapsTps: 0,
       status: 'green',
+      engine: 'ts',
     },
   ],
   snapshotError: null,
