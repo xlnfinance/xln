@@ -1,5 +1,5 @@
 {
-  "sourceSha": "0e20b6cf73e4be238260a1049ded64fc6ab6821b",
+  "sourceSha": "492665a6ebe41a3592da24465f3cb9790059e9ea",
   "command": "forge test --match-contract \"TransformerFaultModes|DisputeGasAdmissionTest|BatchBoundsTest\" --fuzz-runs 128 -vv",
   "standLockHeld": true,
   "passed": 43,
@@ -87,16 +87,16 @@
     {
       "name": "test_budget5m_payments32",
       "transactionGas": {
-        "start": 680207,
-        "finalize": 1312492
+        "start": 680281,
+        "finalize": 1312778
       }
     },
     {
       "name": "test_budget5m_revealedPulls18",
       "transactionGas": {
-        "start": 606849,
-        "reveal": 829393,
-        "finalize": 1066821
+        "start": 606923,
+        "reveal": 829423,
+        "finalize": 1066995
       }
     },
     {
@@ -110,22 +110,22 @@
       "name": "test_budget5m_savingsMixedMaxStarter",
       "transactionGas": {
         "start": 3376040,
-        "reveal": 451534,
+        "reveal": 451564,
         "finalize": 3414440
       }
     },
     {
       "name": "test_budget5m_swaps32",
       "transactionGas": {
-        "start": 680219,
-        "finalize": 1123932
+        "start": 680293,
+        "finalize": 1123962
       }
     },
     {
       "name": "test_budget5m_wideColdDebts22",
       "transactionGas": {
-        "start": 476107,
-        "finalize": 4462602
+        "start": 476181,
+        "finalize": 4462632
       }
     }
   ]
