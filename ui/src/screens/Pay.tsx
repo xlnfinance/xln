@@ -18,7 +18,7 @@ import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
 import { useApp } from '../runtime/store';
 import { peekXLN } from '../runtime/xln-loader';
 import { DELIVERY_OPTIONS, eligibleRoutes, quotePaymentRoutes, routeModeError, submitPayment, type PaymentRouteQuote } from '../runtime/financial/payments';
-import { amountInputText, formatAmount, formatMoney, formatLimit, parseAmount, shortId } from '../runtime/format';
+import { amountInputText, formatAmount, formatExactMoney, formatMoney, formatLimit, parseAmount, shortId } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { usdOf } from '../runtime/financial/prices';
 import { displayEntityName, useWallet, type AccountView } from '../runtime/views';
@@ -513,7 +513,7 @@ export function Pay() {
 						onClick={() => void send()}
 					>
 						<Icon name="pay" size={15} />
-						{sending ? 'Sending…' : chosen && parsedAmount ? `Pay ${formatAmount(chosen.senderAmount, meta.decimals, meta.decimals)} ${meta.symbol}` : 'Pay'}
+						{sending ? 'Sending…' : chosen && parsedAmount ? `Pay ${formatExactMoney(chosen.senderAmount, meta.decimals)} ${meta.symbol}` : 'Pay'}
 					</button>
 				</div>
 

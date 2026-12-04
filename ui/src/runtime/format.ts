@@ -23,6 +23,15 @@ export function formatAmount(amount: bigint, decimals: TokenDecimals, maxFractio
 	return fractionText ? `${sign}${wholeText}.${fractionText}` : `${sign}${wholeText}`;
 }
 
+/** Exact committed money: never rounds away sub-cent units, and keeps at least 2 decimals when decimals >= 2. */
+export function formatExactMoney(amount: bigint, decimals: TokenDecimals): string {
+	const text = formatAmount(amount, decimals, decimals);
+	if (decimals < 2) return text;
+	const dot = text.indexOf('.');
+	if (dot < 0) return `${text}.00`;
+	return text.length - dot - 1 < 2 ? `${text}0` : text;
+}
+
 /** Rounds a raw amount to `fraction` decimals, half away from zero; never truncates. */
 function roundToFraction(abs: bigint, decimals: TokenDecimals, fraction: number): { whole: bigint; digits: string } {
 	const keep = Math.min(decimals, fraction);

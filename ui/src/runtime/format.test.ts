@@ -1,6 +1,6 @@
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { expect, test } from 'bun:test';
-import { formatLimit, formatMoney, parseAmount } from './format';
+import { formatExactMoney, formatLimit, formatMoney, parseAmount } from './format';
 
 test('amount input never reinterprets a comma', () => {
   expect(parseAmount('1.5', asTokenDecimals(6))).toBe(1_500_000n);
@@ -23,4 +23,11 @@ test('money below one whole token keeps its significant places', () => {
   expect(formatMoney(12_345_678n, asTokenDecimals(6))).toBe('12.35');
   expect(formatMoney(0n, asTokenDecimals(6))).toBe('0.00');
   expect(formatMoney(-5_000_000_000_000_000n, asTokenDecimals(18))).toBe('−0.005');
+});
+
+test('exact money preserves every sub-cent digit and keeps two cents for whole amounts', () => {
+  expect(formatExactMoney(25_000_000n, asTokenDecimals(6))).toBe('25.00');
+  expect(formatExactMoney(1_500_000n, asTokenDecimals(6))).toBe('1.50');
+  expect(formatExactMoney(1_004_999n, asTokenDecimals(6))).toBe('1.004999');
+  expect(formatExactMoney(0n, asTokenDecimals(6))).toBe('0.00');
 });
