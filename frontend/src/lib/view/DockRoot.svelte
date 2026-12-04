@@ -682,8 +682,8 @@
   /* Presentation stage: narration column on the left, the graph fills the rest. The column
      itself is PresentationNarration (fixed), sized by this variable. */
   .view-wrapper.present-mode {
-    --xln-present-narration-width: clamp(380px, 30vw, 540px);
-    background: #05080f;
+    --xln-present-narration-width: clamp(380px, 31vw, 520px);
+    background: #000000;
   }
 
   .view-wrapper.present-mode .view-container,
@@ -709,6 +709,13 @@
   @media (max-width: 900px) {
     .view-wrapper.present-mode {
       --xln-present-narration-width: 0px;
+    }
+
+    .view-wrapper.present-mode .view-container,
+    .view-wrapper.present-mode .view-container.with-timemachine {
+      flex: 0 0 52dvh;
+      height: 52dvh;
+      max-height: 52dvh;
     }
   }
 

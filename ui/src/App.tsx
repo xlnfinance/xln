@@ -18,7 +18,6 @@ const ActivityScreen = lazy(() => import('./screens/Activity').then(m => ({ defa
 const SettingsScreen = lazy(() => import('./screens/Settings').then(m => ({ default: m.SettingsScreen })));
 const Manage = lazy(() => import('./screens/Manage').then(m => ({ default: m.Manage })));
 const ClauseLab = lazy(() => import('./screens/ClauseLab').then(m => ({ default: m.ClauseLab })));
-const Universe = lazy(() => import('./screens/Universe').then(m => ({ default: m.Universe })));
 const Assets = lazy(() => import('./screens/Assets').then(m => ({ default: m.Assets })));
 const Lending = lazy(() => import('./screens/Lending').then(m => ({ default: m.Lending })));
 const Ownership = lazy(() => import('./screens/Ownership').then(m => ({ default: m.Ownership })));
@@ -74,14 +73,6 @@ function WalletApp() {
     return startPaymentTerminal();
   }, [connected]);
 
-  if (!connected && pathname === '/universe') {
-    return (
-      <Suspense>
-        <Universe standalone />
-      </Suspense>
-    );
-  }
-
   if (!connected) {
     return (
       <>
@@ -97,7 +88,6 @@ function WalletApp() {
         <Routes>
           <Route path="/" element={<HomeOrDesk />} />
           <Route path="/manage/clauses" element={<ClauseLab />} />
-          <Route path="/universe" element={<Universe />} />
           <Route path="/accounts/:counterpartyId" element={<AccountDetail />} />
           <Route path="/pay" element={<Pay />} />
           <Route path="/swap" element={<Swap />} />

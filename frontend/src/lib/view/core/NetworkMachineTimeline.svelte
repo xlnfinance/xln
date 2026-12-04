@@ -14,7 +14,7 @@
   import FrameSubtitle from '#lib/components/TimeMachine/FrameSubtitle.svelte';
   import PresentationNarration from './PresentationNarration.svelte';
   import DepositoryLedger from './DepositoryLedger.svelte';
-  import { depositoryLedger, presentationLegendKeys, type LegendKey } from '#lib/network3d/timeline/presentationStage.ts';
+  import { depositoryLedger, presentationLegendKeys, presentationRcpanAccounts, type LegendKey } from '#lib/network3d/timeline/presentationStage.ts';
 
   let playing = false;
   let playbackInterval: number | null = null;
@@ -58,6 +58,9 @@
   $: legendKeys = $networkMachinePresentation && selected && $xlnFunctions.isReady
     ? presentationLegendKeys($networkMachineRuntime.frames, (delta, isLeft) => $xlnFunctions.deriveDelta(delta, isLeft))
     : new Set<LegendKey>();
+  $: rcpanAccounts = $networkMachinePresentation && selected && $xlnFunctions.isReady
+    ? presentationRcpanAccounts($networkMachineRuntime.frames, (delta, isLeft) => $xlnFunctions.deriveDelta(delta, isLeft))
+    : [];
   const tokenOf = (tokenId: number) => {
     const info = $xlnFunctions.getTokenInfo(tokenId);
     return { symbol: info.symbol, decimals: info.decimals };
@@ -121,6 +124,17 @@
     networkMachineOperations.setTimelineMode(mode);
     networkMachineRuntimeOperations.goLive();
     networkMachineRuntimeOperations.recompile();
+  }
+
+  function cycleSpeed(): void {
+    const speeds = [0.5, 1, 2];
+    const next = speeds[(speeds.indexOf(speed) + 1) % speeds.length] ?? 1;
+    speed = next;
+    networkMachineDemo.set({ ...get(networkMachineDemo), speed });
+    if (playing) {
+      stopPlayback();
+      togglePlayback();
+    }
   }
 
   function updateSpeed(event: Event): void {
@@ -251,8 +265,15 @@
     stepIndex={selectedIndex}
     stepCount={steps.length}
     {playing}
+    {speed}
     {legendKeys}
+    {rcpanAccounts}
+    tokenOf={$xlnFunctions.isReady ? tokenOf : null}
     seek={(index) => { stopPlayback(); void selectStep(index); }}
+    onPrev={() => stepBy(-1)}
+    onNext={() => stepBy(1)}
+    onTogglePlay={togglePlayback}
+    onCycleSpeed={cycleSpeed}
   />
   {#if ledger && $xlnFunctions.isReady}<DepositoryLedger {ledger} {tokenOf} stepIndex={selectedIndex} />{/if}
 {:else}

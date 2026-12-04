@@ -119,7 +119,90 @@ export const reservesByEntity = (frames: ReadonlyMap<string, RuntimeAdapterGraph
 
 export type LegendKey = 'collateral' | 'creditInUse' | 'creditRoom' | 'netPosition' | 'dispute';
 
-type DeltaView = { collateral: bigint; inOwnCredit: bigint; outPeerCredit: bigint; ownCreditLimit: bigint; peerCreditLimit: bigint; totalCapacity: bigint };
+type DeltaView = {
+  collateral: bigint;
+  inCollateral: bigint;
+  outCollateral: bigint;
+  inOwnCredit: bigint;
+  outPeerCredit: bigint;
+  outOwnCredit: bigint;
+  inPeerCredit: bigint;
+  ownCreditLimit: bigint;
+  peerCreditLimit: bigint;
+  inCapacity: bigint;
+  outCapacity: bigint;
+  totalCapacity: bigint;
+};
+
+export type RcpanAccountView = Readonly<{
+  key: string;
+  leftLabel: string;
+  rightLabel: string;
+  tokenId: number;
+  height: number;
+  activeDispute: boolean;
+  collateral: bigint;
+  ondelta: bigint;
+  offdelta: bigint;
+  delta: bigint;
+  leftCreditLimit: bigint;
+  rightCreditLimit: bigint;
+  outCollateral: bigint;
+  inCollateral: bigint;
+  outPeerCredit: bigint;
+  inOwnCredit: bigint;
+  outOwnCredit: bigint;
+  inPeerCredit: bigint;
+  outCapacity: bigint;
+  inCapacity: bigint;
+  totalCapacity: bigint;
+}>;
+
+/** Live bilateral RCPAN breakdown for every active account on stage (canonical deriveDelta). */
+export const presentationRcpanAccounts = (
+  frames: ReadonlyMap<string, RuntimeAdapterGraphFrame>,
+  derive: (delta: Delta, isLeft: boolean) => DeltaView,
+): RcpanAccountView[] => {
+  const order = new Map(orderedEntities(frames).map((entity, index) => [entity.summary.entityId, index]));
+  const labels = new Map(entitiesOf(frames).map((entity) => [entity.summary.entityId, entity.summary.label]));
+  const rows: Array<RcpanAccountView & { rank: number }> = [];
+  for (const [key, account] of accountsOf(frames)) {
+    const leftLabel = labels.get(account.leftEntity) ?? account.leftEntity.slice(0, 8);
+    const rightLabel = labels.get(account.rightEntity) ?? account.rightEntity.slice(0, 8);
+    const rank = Math.min(order.get(account.leftEntity) ?? 0, order.get(account.rightEntity) ?? 0);
+    for (const [tokenId, delta] of Array.from(account.deltas as Map<number, Delta>).sort(([a], [b]) => a - b)) {
+      const view = derive(delta, true);
+      if (view.totalCapacity === 0n && delta.collateral === 0n && delta.ondelta === 0n && delta.offdelta === 0n) continue;
+      rows.push({
+        key: `${key}:${tokenId}`,
+        leftLabel,
+        rightLabel,
+        tokenId,
+        height: Number(account.currentHeight ?? 0),
+        activeDispute: Boolean(account.activeDispute),
+        collateral: BigInt(delta.collateral),
+        ondelta: BigInt(delta.ondelta),
+        offdelta: BigInt(delta.offdelta),
+        delta: BigInt(delta.ondelta) + BigInt(delta.offdelta),
+        leftCreditLimit: BigInt(delta.leftCreditLimit),
+        rightCreditLimit: BigInt(delta.rightCreditLimit),
+        outCollateral: view.outCollateral,
+        inCollateral: view.inCollateral,
+        outPeerCredit: view.outPeerCredit,
+        inOwnCredit: view.inOwnCredit,
+        outOwnCredit: view.outOwnCredit,
+        inPeerCredit: view.inPeerCredit,
+        outCapacity: view.outCapacity,
+        inCapacity: view.inCapacity,
+        totalCapacity: view.totalCapacity,
+        rank,
+      });
+    }
+  }
+  return rows
+    .sort((left, right) => left.rank - right.rank || left.leftLabel.localeCompare(right.leftLabel) || left.tokenId - right.tokenId)
+    .map(({ rank: _rank, ...row }) => row);
+};
 
 /** The legend entries the stage is drawing right now; an absent element has no key. */
 export const presentationLegendKeys = (

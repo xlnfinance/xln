@@ -30,7 +30,6 @@ export function Manage() {
 		{ to: '/lend', icon: 'bank', title: 'Lending', hint: 'Lend to a hub pool or borrow', testId: 'manage-lend' },
 		{ to: '/ownership', icon: 'accounts', title: 'Ownership', hint: 'Board, shares, takeovers', testId: 'manage-ownership' },
 		{ to: '/manage/clauses', icon: 'bolt', title: 'Clause lab', hint: 'Experimental delta clauses · experts only', testId: 'manage-clauses' },
-		{ to: '/universe', icon: 'eye', title: 'XLN Universe', hint: 'Interactive 3D network, RCPAN & dispute showcase', testId: 'manage-universe' },
 	];
 
 	return (

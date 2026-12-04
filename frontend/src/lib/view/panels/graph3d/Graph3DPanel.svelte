@@ -306,10 +306,10 @@ let presentationCapacityScale: Map<number, number> | null = null;
 let forceLayoutEnabled: boolean = true;
 let gridSize: number = 2000;
 let gridDivisions: number = 3;
-// A projector washes out mid-grey: presentation uses a deep navy stage and a quiet grid.
-const PRESENTATION_BACKGROUND = 0x060a13;
-let gridOpacity: number = presentMode ? 0.28 : 0.4;
-let gridColor: string = presentMode ? "#2f4c70" : "#ffffff"; // White for better contrast with 3x3 grid
+// True OLED black stage for sharp contrast on MacBook Pro XDR/OLED and projectors.
+const PRESENTATION_BACKGROUND = 0x000000;
+let gridOpacity: number = presentMode ? 0.14 : 0.4;
+let gridColor: string = presentMode ? "#1e324a" : "#ffffff"; // Quiet hairline grid in presentation mode
 let autoRotate: boolean = false;
 let autoRotateSpeed: number = 0.5; // RPM
 let showFpsOverlay: boolean = false; // Controlled by settings

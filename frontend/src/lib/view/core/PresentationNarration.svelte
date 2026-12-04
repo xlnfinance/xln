@@ -9,8 +9,10 @@
    */
   import type { NetworkCaption } from '#lib/network3d/timeline/networkCaption.ts';
   import type { NetworkMachinePresentation } from '#lib/stores/network/networkMachineDemoStore.ts';
-  import type { LegendKey } from '#lib/network3d/timeline/presentationStage.ts';
+  import type { LegendKey, RcpanAccountView, TokenLookup } from '#lib/network3d/timeline/presentationStage.ts';
+  import { DEMO_STORY, demoChapterHref } from '#lib/network3d/timeline/demoStory.ts';
   import { BAR_COLORS, DELTA_MARKER_COLOR, DISPUTE_SLEEVE_COLOR } from '#lib/network3d/AccountBarRenderer.ts';
+  import RcpanAccountPanel from './RcpanAccountPanel.svelte';
 
   export let caption: NetworkCaption | null;
   export let demoTitle: string;
@@ -18,9 +20,16 @@
   export let stepIndex: number;
   export let stepCount: number;
   export let playing = false;
+  export let speed = 1;
   /** Bar legend entries the stage is drawing at this step. */
   export let legendKeys: ReadonlySet<LegendKey> = new Set();
+  export let rcpanAccounts: readonly RcpanAccountView[] = [];
+  export let tokenOf: TokenLookup | null = null;
   export let seek: (index: number) => void = () => {};
+  export let onPrev: () => void = () => {};
+  export let onNext: () => void = () => {};
+  export let onTogglePlay: () => void = () => {};
+  export let onCycleSpeed: () => void = () => {};
 
   $: what = caption ? (caption.what || caption.subtitle) : '';
   // An authored cue may state its own subtitle and `what`; show the short one as the lead.
@@ -61,11 +70,26 @@
     {#if chapter}<span class="part" data-testid="presentation-part">Part {chapter.index + 1} of {chapter.count}</span>{/if}
   </header>
 
+  {#if chapter}
+    <nav class="chapters-nav" aria-label="Story chapters">
+      {#each DEMO_STORY as item, idx}
+        <a
+          class="chapter-pill"
+          class:active={idx === chapter.index}
+          href={demoChapterHref(item.trail)}
+          data-sveltekit-reload
+          title={`${idx + 1}. ${item.title}`}
+        >{idx + 1}</a>
+      {/each}
+    </nav>
+  {/if}
+
   <div class="step-line">
     <span class="step" data-testid="presentation-step">{stepIndex >= 0 ? `Step ${stepIndex + 1} of ${stepCount}` : `${stepCount} steps`}</span>
     {#if caption}<span class="source">{sourceLabel}</span>{/if}
   </div>
 
+  <div class="scroll-body">
   {#if caption}
     {#key `${stepIndex}:${caption.title}`}
       <div class="body">
@@ -101,6 +125,9 @@
             <p>{caption.tradfiParallel}</p>
           </section>
         {/if}
+        {#if tokenOf && rcpanAccounts.length > 0}
+          <RcpanAccountPanel accounts={rcpanAccounts} {tokenOf} />
+        {/if}
       </div>
     {/key}
   {:else}
@@ -121,6 +148,7 @@
       <span class="up-next-title">Back to all demos</span>
     </a>
   {/if}
+  </div>
 
   <footer>
     {#if legend.length > 0}
@@ -141,6 +169,14 @@
       style={`--progress:${stepCount > 1 && stepIndex >= 0 ? (stepIndex / (stepCount - 1)) * 100 : 0}%`}
       on:input={(event) => seek(Number(event.currentTarget.value))}
     />
+    <div class="transport">
+      <button type="button" class="tbtn" on:click={onPrev} disabled={stepIndex <= 0} aria-label="Previous step">‹ Prev</button>
+      <button type="button" class="tbtn primary" on:click={onTogglePlay} disabled={stepCount === 0} aria-label={playing ? 'Pause' : 'Play'}>
+        {playing ? '❚❚ Pause' : '▶ Play'}
+      </button>
+      <button type="button" class="tbtn" on:click={onNext} disabled={stepCount === 0} aria-label="Next step">Next ›</button>
+      <button type="button" class="tbtn speed" on:click={onCycleSpeed} aria-label="Playback speed">{speed}×</button>
+    </div>
     <div class="keys"><kbd>←</kbd><kbd>→</kbd> step <span class="sep">·</span> <kbd>Space</kbd> {playing ? 'pause' : 'play'}</div>
   </footer>
 </aside>
@@ -156,16 +192,85 @@
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 18px;
-    padding: 34px 34px 22px;
-    overflow-y: auto;
+    gap: 14px;
+    padding: 26px 28px 18px;
+    overflow: hidden;
     z-index: 25;
-    background:
-      radial-gradient(120% 60% at 0% 0%, rgba(56, 224, 184, 0.09), transparent 60%),
-      linear-gradient(180deg, #0a1120 0%, #070c16 100%);
-    border-right: 1px solid rgba(148, 196, 255, 0.12);
+    background: linear-gradient(180deg, #06090f 0%, #030509 100%);
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
     color: #e8eef6;
     font-family: Inter, 'Helvetica Neue', Arial, sans-serif;
+  }
+
+  .chapters-nav {
+    display: flex;
+    gap: 5px;
+  }
+
+  .chapter-pill {
+    flex: 1;
+    display: grid;
+    place-items: center;
+    height: 26px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.03);
+    color: #8ca0b8;
+    font: 700 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    text-decoration: none;
+    transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  }
+
+  .chapter-pill:hover {
+    border-color: rgba(255, 255, 255, 0.28);
+    color: #ffffff;
+  }
+
+  .chapter-pill.active {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: #ffffff;
+  }
+
+  .transport {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .tbtn {
+    flex: 1;
+    height: 36px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.04);
+    color: #dbe6f3;
+    font: 600 13px/1 Inter, 'Helvetica Neue', Arial, sans-serif;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  .tbtn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(255, 255, 255, 0.25);
+  }
+
+  .tbtn:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+
+  .tbtn.primary {
+    border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: #ffffff;
+  }
+
+  .tbtn.speed {
+    flex: 0 0 auto;
+    min-width: 48px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
 
   header {
@@ -450,12 +555,24 @@
     line-height: 1.4;
   }
 
-  footer {
-    margin-top: auto;
+  .scroll-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding-top: 12px;
+    gap: 12px;
+    padding-right: 4px;
+  }
+
+  footer {
+    flex: 0 0 auto;
+    margin-top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   .progress {
@@ -515,13 +632,28 @@
     .narration {
       top: auto;
       right: 0;
-      bottom: 48px;
+      bottom: 0;
       width: auto;
-      max-height: 46vh;
-      padding: 18px 16px 14px;
-      gap: 12px;
+      height: 48dvh;
+      max-height: 48dvh;
+      padding: 14px 16px 14px;
+      gap: 10px;
       border-right: 0;
-      border-top: 1px solid rgba(148, 196, 255, 0.14);
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .legend {
+      font-size: 12px;
+      gap: 6px 12px;
+    }
+
+    .swatch {
+      width: 18px;
+      height: 8px;
+    }
+
+    .keys {
+      display: none;
     }
   }
 

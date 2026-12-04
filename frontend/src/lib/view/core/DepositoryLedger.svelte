@@ -59,11 +59,28 @@
     max-width: min(520px, 34vw);
     padding: 14px 18px 12px;
     border-radius: 12px;
-    border: 1px solid rgba(148, 196, 255, 0.16);
-    background: rgba(8, 14, 26, 0.86);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(5, 7, 11, 0.88);
+    backdrop-filter: blur(12px);
     color: #e8eef6;
     font-family: Inter, 'Helvetica Neue', Arial, sans-serif;
     pointer-events: none;
+  }
+
+  @media (max-width: 900px) {
+    .ledger {
+      top: 10px;
+      left: 10px;
+      right: auto;
+      min-width: 0;
+      max-width: min(320px, calc(100vw - 20px));
+      padding: 8px 12px;
+    }
+    h2 { font-size: 12px; margin-bottom: 3px; }
+    h2 span { font-size: 10px; }
+    h3 { font-size: 10px; margin: 5px 0 1px; }
+    li { font-size: 12px; gap: 8px; padding: 1px 0; }
+    .change { font-size: 11px; min-width: 48px; padding: 0 5px; }
   }
 
   h2 {
