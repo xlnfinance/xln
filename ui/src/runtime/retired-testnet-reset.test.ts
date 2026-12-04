@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import {
   reconcileRetiredTestnetBeforeConnect,
   reconcileRetiredTestnetPayload,
-  resetRetiredTestnetOnSchemaMismatch,
 } from './retired-testnet-reset';
 
 const makeMemoryStorage = (initial: Record<string, string> = {}) => {
@@ -57,22 +56,5 @@ describe('React wallet retired-testnet reset parity', () => {
     ).rejects.toThrow('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY');
     expect(cleared).toBe(0);
     expect(storage.getItem('xln-deploy-version')).toBe('mainnet-v1');
-  });
-
-  test('auto-resets storage schema mismatch only on valueless testnets, never on real-funds chains', async () => {
-    const schemaError = new Error(
-      'STORAGE_SCHEMA_MISMATCH:stored=12:current=13:db=runtime-storage',
-    );
-    let cleared = 0;
-    const clear = async () => { cleared += 1; };
-
-    expect(await resetRetiredTestnetOnSchemaMismatch(schemaError, false, clear)).toBe(false);
-    expect(cleared).toBe(0);
-
-    expect(await resetRetiredTestnetOnSchemaMismatch(new Error('NETWORK_TIMEOUT'), true, clear)).toBe(false);
-    expect(cleared).toBe(0);
-
-    expect(await resetRetiredTestnetOnSchemaMismatch(schemaError, true, clear)).toBe(true);
-    expect(cleared).toBe(1);
   });
 });

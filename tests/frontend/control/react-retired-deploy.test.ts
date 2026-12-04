@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { reconcileRetiredDeployVersion } from '../../../ui/src/runtime/deploy-version';
+import { reconcileRetiredTestnetPayload as reconcileRetiredDeployVersion } from '../../../ui/src/runtime/retired-testnet-reset';
 
 const replaceGlobal = (key: string, value: unknown): (() => void) => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, key);

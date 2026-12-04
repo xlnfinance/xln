@@ -1,6 +1,5 @@
 import { clearRetiredTestnetState } from '../../../frontend/src/lib/utils/control/resetBrowserData';
 import { isDisposableLocalTestnet, resolveDeployVersionAction } from '../../../frontend/src/lib/utils/deployVersionPolicy';
-import { parseStorageSchemaMismatch } from '../../../frontend/src/lib/utils/recovery/storageSchemaRecovery';
 
 const DEPLOY_VERSION_KEY = 'xln-deploy-version';
 
@@ -75,7 +74,7 @@ const applyDeployVersionState = async (
     return { ephemeralTestnet: true, resetPerformed: true, version: current.version };
   }
   throw new Error(
-    `DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY: deploy version changed from ${storedVersion} to ${current.version}. `
+    `DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY: Deploy version changed from ${storedVersion} to ${current.version}. `
     + 'Review recovery coverage before resetting local data.',
   );
 };
@@ -105,19 +104,4 @@ export async function reconcileRetiredTestnetBeforeConnect(
   const storage = deps.storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
   const current = await (deps.fetchDeployVersion ?? defaultFetchDeployVersion)();
   return applyDeployVersionState(current, storage, deps.clearRetiredState ?? clearRetiredTestnetState);
-}
-
-/**
- * When embedded storage boot fails with a schema mismatch on a valueless testnet,
- * drop only the retired Runtime stores while preserving vault keys and passwords.
- * Real-funds chains stay fail-closed and rethrow the original error.
- */
-export async function resetRetiredTestnetOnSchemaMismatch(
-  error: unknown,
-  ephemeralTestnet: boolean,
-  clearRetiredState: () => Promise<void> = clearRetiredTestnetState,
-): Promise<boolean> {
-  if (!ephemeralTestnet || !parseStorageSchemaMismatch(error)) return false;
-  await clearRetiredState();
-  return true;
 }
