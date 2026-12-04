@@ -313,7 +313,6 @@
 
   // Result state
   let mnemonic24 = '';
-  let mnemonic12 = '';
   let devicePassphrase = '';
   let ethereumAddress = '';
   let entityId = ''; // bytes32 entity ID derived from address
@@ -512,7 +511,6 @@
         const runtime = await vaultOperations.createRuntime(label, mnemonic24, {
           loginType: createLoginType,
           requiresOnboarding: createLoginType !== 'demo',
-          mnemonic12: mnemonic12.trim().split(/\s+/).join(' ') || undefined,
           devicePassphrase: devicePassphrase || undefined,
           recoveryCandidate: options.recoveryCandidate,
           skipRecoveryRestore: !options.recoveryCandidate,
@@ -733,7 +731,6 @@
   function clearDerivedWalletMaterial(): void {
     derivationRun = null;
     mnemonic24 = '';
-    mnemonic12 = '';
     devicePassphrase = '';
     ethereumAddress = '';
     entityId = '';
@@ -894,8 +891,6 @@
         }
         mnemonic24 = cleanMnemonic;
         mnemonicInput = '';
-        // Imported mnemonic is canonical as entered; no extra derived phrase.
-        mnemonic12 = '';
 
         ethereumAddress = await deriveEthereumAddress(mnemonic24);
         if (!acceptRecoveryRehearsal('mnemonic', ethereumAddress)) return;
@@ -1217,7 +1212,6 @@
 
     let masterKey: Uint8Array | null = null;
     let entropy: Uint8Array | null = null;
-    let entropy12: Uint8Array | null = null;
     let deviceKey: Uint8Array | null = null;
     try {
       masterKey = await combineShards(orderedResults, run.factor);
@@ -1227,10 +1221,6 @@
       entropy = await deriveKey(masterKey, 'bip39/entropy/v1.0', 32);
       if (!isCurrentRun()) return;
       const nextMnemonic24 = await entropyToMnemonic(entropy);
-      if (!isCurrentRun()) return;
-      entropy12 = await deriveKey(masterKey, 'bip39/entropy-128/v1.0', 16);
-      if (!isCurrentRun()) return;
-      const nextMnemonic12 = await entropyToMnemonic(entropy12);
       if (!isCurrentRun()) return;
 
       deviceKey = await deriveKey(masterKey, 'bip39/passphrase/v1.0', 32);
@@ -1251,7 +1241,6 @@
       // while a WebCrypto promise is pending; partial global writes here would
       // otherwise resurrect the cancelled wallet or erase the new one.
       mnemonic24 = nextMnemonic24;
-      mnemonic12 = nextMnemonic12;
       devicePassphrase = nextDevicePassphrase;
       ethereumAddress = nextEthereumAddress;
       entityId = nextEntityId;
@@ -1264,7 +1253,6 @@
     } finally {
       masterKey?.fill(0);
       entropy?.fill(0);
-      entropy12?.fill(0);
       deviceKey?.fill(0);
       for (const shard of orderedResults) shard.fill(0);
       wipeRunShards();
