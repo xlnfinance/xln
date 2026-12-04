@@ -118,6 +118,13 @@ const requireAddress = (value: string, label: string): string => {
   return value;
 };
 
+const requireBytes32 = (value: string, label: string): string => {
+  if (!/^0x[0-9a-fA-F]{64}$/.test(value) || value === ethers.ZeroHash) {
+    throw new Error(`INVALID_HANKO_${label}:${value || 'missing'}`);
+  }
+  return value;
+};
+
 const requireBoardAuthority = (value: number | bigint, label: string): bigint => {
   const authority = requireUint(value, label);
   if (authority > 3n) throw new Error(`INVALID_HANKO_${label}:${authority.toString()}`);
@@ -244,7 +251,7 @@ export const encodeDepositoryBatchHankoPayload = (
   const [chainId, depositoryAddress] = requireDepositoryDomain(domain);
   return ethers.solidityPacked(
     ['bytes32', 'uint256', 'address', 'bytes32', 'bytes', 'uint256'],
-    [DEPOSITORY_BATCH_HANKO_DOMAIN, chainId, depositoryAddress, entityId, encodedBatch, requireUint(nonce, 'NONCE')],
+    [DEPOSITORY_BATCH_HANKO_DOMAIN, chainId, depositoryAddress, requireBytes32(entityId, 'ENTITY_ID'), encodedBatch, requireUint(nonce, 'NONCE')],
   );
 };
 

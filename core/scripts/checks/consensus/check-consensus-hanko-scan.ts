@@ -369,7 +369,7 @@ assertIncludes(onchainHankoDomain, "ethers.toUtf8Bytes('XLN_DEPOSITORY_HANKO_V1'
 assertIncludes(onchainHankoDomain, '[DEPOSITORY_BATCH_HANKO_DOMAIN, chainId, depositoryAddress, requireBytes32(entityId,', onchainHankoDomainPath);
 assertIncludes(jBatch, 'hashDepositoryBatchHankoPayload({ chainId, depositoryAddress }, entityId, encodedBatch, nonce)', jBatchPath);
 assertDirectCallCount(jBatchPath, 'hashDepositoryBatchHankoPayload', 1);
-assertIncludes(hankoBatch, 'const batchHash = computeBatchHankoHash(chainId, depositoryAddress, entityId, encodedBatch, nextNonce);', hankoBatchPath);
+assertIncludes(hankoBatch, 'const batchHash = computeBatchHankoHash(chainId, depositoryAddress, paddedEntityId, encodedBatch, nextNonce);', hankoBatchPath);
 assertIncludes(depository, 'bytes32 public constant DOMAIN_SEPARATOR = keccak256("XLN_DEPOSITORY_HANKO_V1");', depositoryPath);
 assertIncludes(depository, 'DepositoryBounds.computeBatchHankoHash(DOMAIN_SEPARATOR, entityId, encodedBatch, nonce)', depositoryPath);
 assertIncludes(depository, 'if (nonce != entityNonces[entityId] + 1) revert E2();', depositoryPath);
