@@ -158,9 +158,15 @@ assertIncludes(accountFrame, 'if (!Number.isSafeInteger(frame.jHeight) || frame.
 assertIncludes(accountFrame, 'jHeight: frame.jHeight,', accountFramePath);
 
 assertOrder(accountConsensus, accountConsensusPath, [
-  'async function validateIncomingFrameOnDraft',
+  'export const preflightIncomingAccountFrame',
+  'await verifyIncomingFrameHanko(input, receivedFrame, events, securityContext)',
   "'account.receive.frameHash'",
-  '() => verifySenderFrameHash(receivedFrame, events)',
+  "assertAccountFrameHash(receivedFrame, 'ACCOUNT_INPUT_FRAME_HASH_INVALID')",
+  'validateIncomingFrameDeadline(',
+  'resolveSameHeightIncomingFrame(',
+]);
+assertOrder(accountConsensus, accountConsensusPath, [
+  'async function validateIncomingFrameOnDraft',
   'const transition = timePerfPhase(',
   '() => beginAccountTransition(account)',
   'const clonedMachine = accountTransitionView(transition);',

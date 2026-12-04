@@ -20,9 +20,11 @@ evidence never authorizes real-funds activation.
 2. Uninterrupted one-hour soak, `radapter` 100k scale, and full `bun run gate:mainnet` (including
    native TRON 4-flow + restore — 7/7 phases verified on local `java-tron 4.8.2.1`) on the final
    clean SHA, with durable evidence under `docs/evidence/`.
-3. Public Sepolia testnet on current bytecode with a real clock: three disputes (own collateral;
-   counterparty owes beyond collateral -> exact payout plus debt row; stale dispute against an
-   offline wallet -> watchtower counters) and secured/unsecured exits.
+3. Self-hosted controlled EVM (up to 3 EVM chains) and native TRON testnets on our production
+   server (owner-controlled funds; no external public testnet faucets needed) on current bytecode
+   with a real clock: three disputes (own collateral; counterparty owes beyond collateral -> exact
+   payout plus debt row; stale dispute against an offline wallet -> watchtower counters) and
+   secured/unsecured exits.
 4. Production server upgrade (`xln.finance` -> 8 vCPU / 32 GB NVMe), deploy final green SHA, and
    pass post-deploy `bun run prod:health:capped-testnet`.
 5. Real mainnet operations runbook drilled: chain/RPC, operator keys, watchtower gas policy,
