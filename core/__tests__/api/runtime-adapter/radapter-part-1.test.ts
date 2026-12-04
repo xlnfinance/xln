@@ -1,6 +1,6 @@
 import { toEntityId } from '../../../protocol/identity';
 import { safeStringify } from '../../../protocol/serialization';
-import type { RuntimeAdapterCrossOrder } from '../../../api/runtime-adapter/read/cross-order';
+import type { RuntimeAdapterCrossOrder } from '../../../node/api/runtime-adapter/read/cross-order';
 import { acquireRuntimeFrameWriter } from '../../../runtime/frame/lifecycle/writer-lock';
 import { createEmptyEnv, saveEnvToDB, closeRuntimeDb, closeInfraDb } from '../../../runtime';
 import { XLN_PROTOCOL_VERSION } from '../../../protocol/version';
@@ -20,7 +20,7 @@ import {
   resolveRuntimeAdapterAuthSeed,
   verifyRuntimeAdapterAuthCredential,
   verifyRuntimeAdapterAuthKey,
-} from '../../../api/runtime-adapter/security/auth';
+} from '../../../node/api/runtime-adapter/security/auth';
 
 import {
   decodeRuntimeAdapterBrowserMessage,
@@ -29,51 +29,51 @@ import {
   encodeRuntimeAdapterMessageForBrowser,
   runtimeAdapterMaxMessageBytes,
   runtimeAdapterMessageByteLength,
-} from '../../../api/runtime-adapter/codec';
+} from '../../../node/api/runtime-adapter/codec';
 
-import { EmbeddedRuntimeAdapter } from '../../../api/runtime-adapter/embedded';
+import { EmbeddedRuntimeAdapter } from '../../../node/api/runtime-adapter/embedded';
 
-import { RemoteRuntimeAdapter } from '../../../api/runtime-adapter/remote';
+import { RemoteRuntimeAdapter } from '../../../node/api/runtime-adapter/remote';
 
-import { verifyRuntimeAdapterServerIdentity } from '../../../api/runtime-adapter/security/server-identity';
+import { verifyRuntimeAdapterServerIdentity } from '../../../node/api/runtime-adapter/security/server-identity';
 
-import { buildRuntimeAdapterOwnerBindingDigest } from '../../../api/runtime-adapter/security/owner-binding';
+import { buildRuntimeAdapterOwnerBindingDigest } from '../../../node/api/runtime-adapter/security/owner-binding';
 
-import { signRuntimeAdapterServerIdentity } from '../../../api/runtime-adapter/security/server-identity-signer';
+import { signRuntimeAdapterServerIdentity } from '../../../node/api/runtime-adapter/security/server-identity-signer';
 
-import { resolveRuntimeAdapterRead } from '../../../api/runtime-adapter/resolve';
+import { resolveRuntimeAdapterRead } from '../../../node/api/runtime-adapter/resolve';
 import {
   assertRuntimeAdapterGraphFrameWireBudget,
   type RuntimeAdapterGraphFrame,
-} from '../../../api/runtime-adapter/read/graph-frame';
-import type { RuntimeAdapterResolveContext } from '../../../api/runtime-adapter/read/context';
+} from '../../../node/api/runtime-adapter/read/graph-frame';
+import type { RuntimeAdapterResolveContext } from '../../../node/api/runtime-adapter/read/context';
 
-import { decryptRuntimeRecoveryBundle, deriveRuntimeRecoveryLookupKey } from '../../../storage/recovery/bundle/crypto';
+import { decryptRuntimeRecoveryBundle, deriveRuntimeRecoveryLookupKey } from '../../../node/storage/recovery/bundle/crypto';
 
-import { broadcastRuntimeAdapterTick, handleRuntimeAdapterMessage } from '../../../api/runtime-adapter/server';
+import { broadcastRuntimeAdapterTick, handleRuntimeAdapterMessage } from '../../../node/api/runtime-adapter/server';
 
 import {
   applyRuntimeAdapterCommandMarker,
   MAX_ACTIVE_RUNTIME_ADAPTER_COMMAND_LANES,
 } from '../../../runtime/command/frontier';
 
-import { decodeBuffer, encodeBuffer } from '../../../storage/codec/codec';
+import { decodeBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
 
-import { KEY_HEAD, STORAGE_SCHEMA_VERSION, hexBytes, keyLiveAccount, keyLiveEntity, keySnapshotAccountPrefix, keySnapshotBookPrefix, keySnapshotEntity, keySnapshotManifest, textBytes } from '../../../storage/keys';
+import { KEY_HEAD, STORAGE_SCHEMA_VERSION, hexBytes, keyLiveAccount, keyLiveEntity, keySnapshotAccountPrefix, keySnapshotBookPrefix, keySnapshotEntity, keySnapshotManifest, textBytes } from '../../../node/storage/keys';
 
 import {
   projectAccountDoc,
   projectEntityCoreDoc,
   projectEntityReplicaCoreView,
-} from '../../../storage/read/projections';
+} from '../../../node/storage/read/projections';
 
 import {
   loadEntityAccountDocFromStorage,
   loadEntityStateFromStorage,
   loadEntityViewPageFromStorage,
-} from '../../../storage/read/read';
+} from '../../../node/storage/read/read';
 
-import type { RuntimeDbLike, RuntimeFrame, StorageHead, StorageSnapshotManifest } from '../../../storage/types';
+import type { RuntimeDbLike, RuntimeFrame, StorageHead, StorageSnapshotManifest } from '../../../node/storage/types';
 
 import type {
   AccountTx,
@@ -84,11 +84,11 @@ import type {
   RuntimeInput,
 } from '../../../runtime/types';
 
-import type { BookState } from '../../../swapbook';
+import type { BookState } from '../../../books/swap';
 
-import { DEFAULT_SPREAD_DISTRIBUTION, type OrderbookExtState } from '../../../swapbook/types';
+import { DEFAULT_SPREAD_DISTRIBUTION, type OrderbookExtState } from '../../../books/swap/types';
 
-import { createGossipLayer } from '../../../network/p2p/gossip';
+import { createGossipLayer } from '../../../node/network/p2p/gossip';
 import type { Profile } from '../../../entity/profile';
 
 import { deriveSignerAddressSync, deriveSignerKeySync } from '../../../account/crypto';
@@ -2951,7 +2951,7 @@ for (const row of [
   { path: 'entity/0x1/accounts', code: 'E_BAD_PATH' },
 ]) {
   test(`read selector input error ${row.path} ${safeStringify(row.query)} retains ${row.code}`, async () => {
-    const { toRuntimeAdapterErrorPayload } = await import('../../../api/runtime-adapter/errors');
+    const { toRuntimeAdapterErrorPayload } = await import('../../../node/api/runtime-adapter/errors');
     const env = makeEnv();
     const failure = await resolveRuntimeAdapterRead({ env }, row.path, row.query).then(
       () => null,

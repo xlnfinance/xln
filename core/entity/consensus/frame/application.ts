@@ -21,13 +21,13 @@ import {
   getJReplicaByJurisdictionRef,
   getJurisdictionIdentityRef,
 } from '../../../jurisdiction/machine/jurisdiction-runtime';
-import { replaceOrderbookPair, type OrderbookExtState } from '../../../swapbook';
+import { replaceOrderbookPair, type OrderbookExtState } from '../../../books/swap';
 import {
   applyCommittedSwapCancelsToOrderbook,
   crossJurisdictionBookOwnerRef,
   normalizeEntityRef,
-} from '../../../swapbook/cross-j/orderbook';
-import { normalizeSwapOfferForOrderbook, swapKey, type WorkingOrderbookOffer } from '../../../swapbook/swap-execution';
+} from '../../../books/swap/cross-j/orderbook';
+import { normalizeSwapOfferForOrderbook, swapKey, type WorkingOrderbookOffer } from '../../../books/swap/swap-execution';
 import { mergeStorageOverlayRecords } from '../../../protocol/state/overlay';
 import { compareStableText, safeStringify } from '../../../protocol/serialization';
 import { getNextSettlementNonce } from '../../../protocol/settlement/operations';
@@ -77,7 +77,7 @@ import {
   type SwapOfferEvent,
 } from '../../tx/handlers/account';
 import { buildSettlementHankoDraft } from '../../tx/handlers/payments/settle';
-import { failOriginatedPayment, terminatePayment } from '../../../paybook/lifecycle';
+import { failOriginatedPayment, terminatePayment } from '../../../books/pay/lifecycle';
 import { MalformedEntityFrameInputError } from '../../tx/processing/invariant-errors';
 import { normalizeEntityProposalBoard } from '../../tx/processing/proposals';
 import { accountHasProposableMempool } from '../account/mempool-eligibility';
@@ -94,8 +94,8 @@ import type { ApplyEntityTxsInOrderContext } from './application-types';
 import { validateEntityInfraContext } from './infra-context-validation';
 import { filterEntityFrameBroadcastContinuations } from '../j-prefix/broadcast-continuation';
 import { applyEntityTxReturnedEffects, applyLocalAccountEffects } from './tx-effects';
-import { demandSavingsRenewals } from '../../../lendbook/renewals';
-import { collectLendingWithdrawals } from '../../../lendbook/withdrawals';
+import { demandSavingsRenewals } from '../../../books/lend/renewals';
+import { collectLendingWithdrawals } from '../../../books/lend/withdrawals';
 import { selectSettlementContinuation } from '../account/settlement-continuation';
 import { buildChangedEntityProfileHashToSign, computeEntityProfileHash } from '../../profile/profile-descriptor';
 

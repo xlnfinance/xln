@@ -7,7 +7,7 @@ import {
   buildDurableRuntimeMachineSnapshot,
   hydratePersistedEntityReplicaSnapshot,
   restoreDurableRuntimeSnapshot,
-} from '../../../storage/wal/snapshot';
+} from '../../../node/storage/wal/snapshot';
 import { makeJSubmitDurabilityFixture } from '../../fixtures/jurisdiction/j-submit-durability-fixture';
 
 describe('runtime snapshot codec', () => {
@@ -188,7 +188,7 @@ describe('runtime snapshot codec', () => {
 });
 
 test('storage deadline rejects malformed explicit configuration before starting a write', async () => {
-  const { withStorageWriteDeadline } = await import('../../../storage/commit/commit-deadline');
+  const { withStorageWriteDeadline } = await import('../../../node/storage/commit/commit-deadline');
   const previous = process.env['XLN_STORAGE_WRITE_TIMEOUT_MS'];
   let writes = 0;
   try {

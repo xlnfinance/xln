@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ensureJurisdictionReplica } from '../../../orchestrator/market-maker/node/mm-node-core';
+import { ensureJurisdictionReplica } from '../../../node/orchestrator/market-maker/node/mm-node-core';
 import { createEmptyEnv } from '../../../runtime';
 import { getLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
 import { ensureJAdapter } from '../../../scenarios/harness/boot';

@@ -19,7 +19,7 @@ import { join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import { scheduler } from 'node:timers/promises';
 import { cleanupTestArtifactsBeforeRun, TEST_ARTIFACT_CLEANUP_DONE_ENV } from '../harness/test-artifact-cleanup';
-import { sanitizeChildProcessEnv } from '../../../api/server/child-process-env';
+import { sanitizeChildProcessEnv } from '../../../node/api/server/child-process-env';
 import { assertBroadRunHasNoUnresolvedReruns } from '../harness/selective-rerun/ledger';
 
 type PipedChildProcess = ChildProcessByStdio<null, Readable, Readable>;

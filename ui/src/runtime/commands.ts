@@ -1,5 +1,5 @@
-import type { RuntimeInput } from '@xln/core/api/public/runtime-module';
-import type { RuntimeAdapterSendResult } from '@xln/core/api/runtime-adapter/types';
+import type { RuntimeInput } from '@xln/core/node/api/public/runtime-module';
+import type { RuntimeAdapterSendResult } from '@xln/core/node/api/runtime-adapter/types';
 import {
   submitRuntimeCommand,
   type RuntimeCommandExecutionOptions,

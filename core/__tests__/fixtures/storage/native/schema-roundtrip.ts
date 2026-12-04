@@ -4,11 +4,11 @@ import { computeEntityAccountValueHash } from '../../../../entity/consensus/stat
 import { PersistentEntityAccountMap } from '../../../../entity/state/persistent-account-map';
 import { PersistentEntityCollectionMap } from '../../../../entity/state/persistent-collection-map';
 import type { EntityState, PaybookEntry } from '../../../../entity/types';
-import { decodeBuffer, encodeBuffer } from '../../../../storage/codec/codec';
-import { STORAGE_SCHEMA_VERSION, keyLiveEntity } from '../../../../storage/keys';
-import { validateStorageHeadValue } from '../../../../storage/schema/authoritative-schema';
-import { decodeEntityGraphManifest, prepareEntityStorageLayout } from '../../../../storage/schema/entity/layout';
-import type { StorageHead } from '../../../../storage/types';
+import { decodeBuffer, encodeBuffer } from '../../../../node/storage/codec/codec';
+import { STORAGE_SCHEMA_VERSION, keyLiveEntity } from '../../../../node/storage/keys';
+import { validateStorageHeadValue } from '../../../../node/storage/schema/authoritative-schema';
+import { decodeEntityGraphManifest, prepareEntityStorageLayout } from '../../../../node/storage/schema/entity/layout';
+import type { StorageHead } from '../../../../node/storage/types';
 
 const [mode, entityId = '0x' + '31'.repeat(32), signerId = '0x' + '51'.repeat(20)] = process.argv.slice(2);
 const head: StorageHead = {

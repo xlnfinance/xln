@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import { createEmptyEnv } from '../../../runtime';
-import { buildCanonicalEnvSnapshot } from '../../../storage/wal/snapshot';
+import { buildCanonicalEnvSnapshot } from '../../../node/storage/wal/snapshot';
 import {
   openRuntimeTraceScopeForTesting,
   recordRuntimeTraceForTesting,

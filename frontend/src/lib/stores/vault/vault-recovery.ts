@@ -8,7 +8,7 @@ import type {
   TowerModeV1,
   TowerReceiptV1,
   XLNModule,
-} from '@xln/core/api/public/runtime-module';
+} from '@xln/core/node/api/public/runtime-module';
 import {
   buildTowerRequestUrl as buildCoreTowerRequestUrl,
   discoverRuntimeRecoveryCandidates as discoverCoreRuntimeRecoveryCandidates,
@@ -17,12 +17,12 @@ import {
   normalizeRecoveryTowerMode,
   normalizeTowerBaseUrl,
   parseRuntimeRecoveryCandidateFile as parseCoreRuntimeRecoveryCandidateFile,
-} from '@xln/core/storage/recovery/discovery';
+} from '@xln/core/node/storage/recovery/discovery';
 import {
   deriveRuntimeSignerAddress,
   deriveRuntimeSignerPrivateKey,
   normalizeRuntimeId,
-} from '@xln/core/storage/recovery/bundle/seed-identity';
+} from '@xln/core/node/storage/recovery/bundle/seed-identity';
 import { isUnknownRecord as isRecord, parseJsonUnknown } from '#lib/utils/boundary/index.ts';
 export { isRecord };
 import { getAddress } from 'ethers';
@@ -36,7 +36,7 @@ import { installRuntimeCommandJournalKeys } from '../commands/runtimeCommandJour
 
 /**
  * Vault-shaped wrappers over the canonical recovery implementation in
- * `core/storage/recovery/discovery`. Everything that is engine-independent —
+ * `core/node/storage/recovery/discovery`. Everything that is engine-independent —
  * asking towers and peers, opening bundles, proving the Runtime id, ranking
  * candidates — lives in core so both wallets run the same code. What stays here
  * is the vault's own shape: which towers this browser defaults to, the persisted
@@ -60,8 +60,8 @@ export type {
   RuntimeRecoveryPeerRequest,
   RuntimeRecoveryPeerSource,
   TowerServerInfo,
-} from '@xln/core/storage/recovery/discovery';
-export { classifyRuntimeRecoveryDiscoveryFailure } from '@xln/core/storage/recovery/discovery';
+} from '@xln/core/node/storage/recovery/discovery';
+export { classifyRuntimeRecoveryDiscoveryFailure } from '@xln/core/node/storage/recovery/discovery';
 
 import type {
   RecoveryTowerConfig,
@@ -69,7 +69,7 @@ import type {
   RuntimeRecoveryDiscoveryResult,
   RuntimeRecoveryPeerSource,
   TowerServerInfo,
-} from '@xln/core/storage/recovery/discovery';
+} from '@xln/core/node/storage/recovery/discovery';
 
 /** The page asking, when there is one; enables the local-tower proxy path. */
 const currentPageUrl = (): string | undefined =>

@@ -21,13 +21,13 @@ import {
   getSwapPairDimensions,
   ORDERBOOK_PRICE_SCALE,
   quoteAmountFromWeightedLotsForDecimals,
-} from '../../swapbook';
+} from '../../books/swap';
 import { getSwapPairOrientation, getTokenInfo, isLiquidSwapToken } from '../../account/utils';
 import {
   deriveExactSwapFillRatio,
   exactFillRatioToUint16,
   type NormalizedOrderbookOffer,
-} from '../../swapbook/swap-execution';
+} from '../../books/swap/swap-execution';
 import type { CrossJurisdictionBookAdmission, CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 import type { EntityState } from '../../entity/types';
 import { getJurisdictionStackId } from '../../jurisdiction/machine/jurisdiction-stack';

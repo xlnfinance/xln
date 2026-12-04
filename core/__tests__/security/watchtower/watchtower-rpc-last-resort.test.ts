@@ -17,12 +17,12 @@ import {
   buildTowerAppointmentOwnerMessage,
   deriveRuntimeRecoveryActionLookupKey,
   encryptTowerPayloadForWatchSeed,
-} from '../../../storage/recovery/bundle/crypto';
-import type { TowerLastResortPayloadV1, TowerAppointmentV1, TowerCounterDisputeRemedy } from '../../../storage/recovery/bundle/types';
+} from '../../../node/storage/recovery/bundle/crypto';
+import type { TowerLastResortPayloadV1, TowerAppointmentV1, TowerCounterDisputeRemedy } from '../../../node/storage/recovery/bundle/types';
 import { generateLazyEntityId } from '../../../entity/factory';
-import { encodeTowerCounterDisputeRemedy, runWatchtowerSweep } from '../../../watchtower/action';
-import { startStandaloneWatchtowerServer, type StandaloneWatchtowerServer } from '../../../watchtower/standalone-server';
-import type { StoredTowerActionReceipt } from '../../../watchtower/store';
+import { encodeTowerCounterDisputeRemedy, runWatchtowerSweep } from '../../../node/watchtower/action';
+import { startStandaloneWatchtowerServer, type StandaloneWatchtowerServer } from '../../../node/watchtower/standalone-server';
+import type { StoredTowerActionReceipt } from '../../../node/watchtower/store';
 
 const DEFAULT_HARDHAT_MNEMONIC = 'test test test test test test test test test test test junk';
 const DISPUTE_PROOF = 1;
@@ -174,7 +174,7 @@ const deployWatchtowerContracts = async (
   nextNonce: (wallet: Wallet) => Promise<number>,
 ): Promise<Contract> => {
   const artifact = async (contractPath: string): Promise<{ abi: unknown[]; bytecode: string }> =>
-    loadArtifact(join(process.cwd(), `jurisdictions/artifacts/contracts/${contractPath}`));
+    loadArtifact(join(process.cwd(), `jurisdictions/artifacts/modules/${contractPath}`));
   const accountArtifact = await artifact('Account.sol/Account.json');
   const boundsArtifact = await artifact('DepositoryBounds.sol/DepositoryBounds.json');
   const registryArtifact = await artifact('HashLadderRegistry.sol/HashLadderRegistry.json');
@@ -204,17 +204,17 @@ const deployWatchtowerContracts = async (
   const entityProvider = await deploy(
     entityProviderArtifact,
     linkArtifactBytecode(entityProviderArtifact.bytecode, {
-      'project/contracts/HankoVerifier.sol:HankoVerifier': await hankoVerifier.getAddress(),
+      'project/modules/HankoVerifier.sol:HankoVerifier': await hankoVerifier.getAddress(),
     }),
     [deployer.address],
   );
   const depository = await new ContractFactory(
     depositoryArtifact.abi,
     linkArtifactBytecode(depositoryArtifact.bytecode, {
-      'project/contracts/Account.sol:Account': await account.getAddress(),
-      'project/contracts/DepositoryBounds.sol:DepositoryBounds': await bounds.getAddress(),
-      'project/contracts/HashLadderRegistry.sol:HashLadderRegistry': await registry.getAddress(),
-      'project/contracts/custody/NftCustody.sol:NftCustody': await nftCustody.getAddress(),
+      'project/modules/Account.sol:Account': await account.getAddress(),
+      'project/modules/DepositoryBounds.sol:DepositoryBounds': await bounds.getAddress(),
+      'project/modules/HashLadderRegistry.sol:HashLadderRegistry': await registry.getAddress(),
+      'project/modules/custody/NftCustody.sol:NftCustody': await nftCustody.getAddress(),
     }),
     deployer,
   ).deploy(await entityProvider.getAddress(), await transformer.getAddress(), {

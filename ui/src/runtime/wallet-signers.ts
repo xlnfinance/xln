@@ -1,4 +1,4 @@
-import type { RuntimeReplica, XLNModule } from '@xln/core/api/public/runtime-module';
+import type { RuntimeReplica, XLNModule } from '@xln/core/node/api/public/runtime-module';
 import type { RuntimeInput } from '@xln/core/runtime/types';
 import { walletSignerIndex } from './keys';
 

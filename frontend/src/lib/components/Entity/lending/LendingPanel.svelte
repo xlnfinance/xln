@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
-  import type { RuntimeInput, EntityTx, RuntimeAdapterViewFrame } from '@xln/core/api/public/runtime-module';
+  import type { RuntimeInput, EntityTx, RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
   import { asTokenDecimals } from '@xln/core/account/tx/units';
-  import { LENDING_TERM_MS } from '@xln/core/lendbook/state';
+  import { LENDING_TERM_MS } from '@xln/core/books/lend/state';
   import { deriveDelta } from '@xln/core/account/utils';
   import type { EntityReadView } from '../core/entity-panel-types';
   import { runtimeAdapter, getRuntimeControllerConfig, isRuntimeControllerConfigCurrent } from '#lib/stores/runtimeControllerStore.ts';

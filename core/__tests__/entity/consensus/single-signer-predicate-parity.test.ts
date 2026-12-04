@@ -5,7 +5,7 @@ import {
   isSingleSignerEntity,
 } from '../../../entity/consensus/replica-validation';
 import type { ConsensusConfig, EntityState } from '../../../entity/types';
-import { assertRustEngineSingleSignerBoard } from '../../../orchestrator/process/hub-engine-plan';
+import { assertRustEngineSingleSignerBoard } from '../../../node/orchestrator/process/hub-engine-plan';
 
 const A = `0x${'a1'.repeat(20)}`;
 const B = `0x${'b2'.repeat(20)}`;

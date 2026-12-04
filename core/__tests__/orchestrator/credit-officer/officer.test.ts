@@ -8,13 +8,13 @@ import { fundedLoan, bank, saver, replica, command, jurisdiction } from '../../f
 import { closeRuntimeDb, closeInfraDb, processRuntime } from '../../../runtime';
 import { transitionRuntimeLifecycle } from '../../../runtime/replica/lifecycle';
 import { converge } from '../../../scenarios/harness/helpers';
-import { RemoteRuntimeAdapter } from '../../../api/runtime-adapter/remote';
-import { deriveRuntimeAdapterCapabilityToken } from '../../../api/runtime-adapter/security/auth';
-import { CreditOfficer } from '../../../orchestrator/credit-officer/officer';
-import { CreditLedger } from '../../../orchestrator/credit-officer/ledger';
-import { creditDay, validCreditProof, type CreditRequest } from '../../../orchestrator/credit-officer/proof';
-import { creditDifficulty, creditUsd } from '../../../orchestrator/credit-officer/policy';
-import { creditOfficerHttp } from '../../../orchestrator/credit-officer/http';
+import { RemoteRuntimeAdapter } from '../../../node/api/runtime-adapter/remote';
+import { deriveRuntimeAdapterCapabilityToken } from '../../../node/api/runtime-adapter/security/auth';
+import { CreditOfficer } from '../../../node/orchestrator/credit-officer/officer';
+import { CreditLedger } from '../../../node/orchestrator/credit-officer/ledger';
+import { creditDay, validCreditProof, type CreditRequest } from '../../../node/orchestrator/credit-officer/proof';
+import { creditDifficulty, creditUsd } from '../../../node/orchestrator/credit-officer/policy';
+import { creditOfficerHttp } from '../../../node/orchestrator/credit-officer/http';
 import { startOfficerRpc } from './rpc-fixture';
 
 function mine(amount: string): CreditRequest {

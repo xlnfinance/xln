@@ -4,8 +4,8 @@ pragma solidity ^0.8.24;
 import {console} from "forge-std/Test.sol";
 import {XlnFixture} from "../helpers/XlnFixture.sol";
 import {XlnHanko} from "../helpers/XlnHanko.sol";
-import {DeltaTransformer} from "../../../contracts/DeltaTransformer.sol";
-import "../../../contracts/Types.sol";
+import {DeltaTransformer} from "../../../modules/DeltaTransformer.sol";
+import "../../../modules/Types.sol";
 
 /// @notice Task item 5: does every MAX_BATCH_* cap actually bound *gas*, or only
 ///         array length? These are deliberately not `invariant_*`: gas is a

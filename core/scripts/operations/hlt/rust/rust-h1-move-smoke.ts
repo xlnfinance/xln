@@ -3,7 +3,7 @@ import { JsonRpcProvider } from 'ethers';
 import { join } from 'node:path';
 import { Depository__factory } from '../../../../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
 import { computeAccountKey } from '../../../../jurisdiction/adapter/events/contract-codec';
-import { resetMeshJurisdictionsCache, resolveMeshJurisdictionConfig } from '../../../../orchestrator/mesh/mesh-jurisdictions';
+import { resetMeshJurisdictionsCache, resolveMeshJurisdictionConfig } from '../../../../node/orchestrator/mesh/mesh-jurisdictions';
 import { safeStringify } from '../../../../protocol/serialization';
 import { runRustH1AccountSettlementSmoke } from './rust-h1-account-settlement-smoke';
 

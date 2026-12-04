@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import type { RuntimeReplica, XLNModule } from '../../../core/api/public/runtime-module';
+import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
 
 type RuntimeWindow = Window & {
   __xln?: { env(): RuntimeReplica | null; xln(): Promise<XLNModule> };

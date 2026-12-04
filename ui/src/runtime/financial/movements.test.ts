@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { RuntimeActivityEvent } from '@xln/core/api/public/runtime-module';
+import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import { walletMovements } from './movement-projection';
 
 const swap = (type: 'swap' | 'cross_swap'): RuntimeActivityEvent => ({

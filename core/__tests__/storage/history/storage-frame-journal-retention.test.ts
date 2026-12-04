@@ -37,10 +37,10 @@ import {
   listStorageSnapshotReplicaMetas,
   saveRuntimeFrameToStorage,
   verifyStorageTailIntegrity,
-} from '../../../storage';
+} from '../../../node/storage';
 import { getPerfMs } from '../../../support/time';
-import { decodeBuffer, decodeValidatedBuffer, encodeBuffer, writeBatch } from '../../../storage/codec/codec';
-import { iterateKeys, readRawOrNull } from '../../../storage/database/level';
+import { decodeBuffer, decodeValidatedBuffer, encodeBuffer, writeBatch } from '../../../node/storage/codec/codec';
+import { iterateKeys, readRawOrNull } from '../../../node/storage/database/level';
 import {
   KEY_HEAD,
   KEY_RUNTIME_MACHINE_LEAF,
@@ -54,11 +54,11 @@ import {
   keySnapshotEntity,
   keySnapshotManifest,
   keySnapshotReplicaMeta,
-} from '../../../storage/keys';
-import { validateStorageFrameRecordValue } from '../../../storage/schema/authoritative-schema';
+} from '../../../node/storage/keys';
+import { validateStorageFrameRecordValue } from '../../../node/storage/schema/authoritative-schema';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 import { generateLazyEntityId } from '../../../entity/factory';
-import type { RuntimeFrame } from '../../../storage/types';
+import type { RuntimeFrame } from '../../../node/storage/types';
 import type { RoutedEntityInput } from '../../../runtime/types';
 import type { AccountFrame, AccountInput } from '../../../types/account';
 import type { JurisdictionConfig } from '../../../entity/types';
@@ -69,9 +69,9 @@ import {
   releaseRetainedStorageWriterLock,
   STORAGE_WRITER_LOCK_TTL_MS,
   withStorageWriterLock,
-} from '../../../storage/runtime-dbs';
-import { readEntityStorageLayout } from '../../../storage/schema/entity/layout';
-import { STORAGE_ENTITY_FIELD_TAG } from '../../../storage/schema/entity/field-tags';
+} from '../../../node/storage/runtime-dbs';
+import { readEntityStorageLayout } from '../../../node/storage/schema/entity/layout';
+import { STORAGE_ENTITY_FIELD_TAG } from '../../../node/storage/schema/entity/field-tags';
 import { verifyProfileSignature } from '../../../entity/profile/profile-signing';
 import {
   buildCryptographicProfileFixture,

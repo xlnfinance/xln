@@ -1,13 +1,13 @@
 import { expect, test } from 'bun:test';
 import { applyRuntimeInput, createEmptyEnv } from '../../../../runtime';
-import { verifyRecoveryJournalFrame } from '../../../../storage/recovery/journal/verification';
-import { buildStorageLiveReplicaMetaCommitment } from '../../../../storage/replica/replicas';
-import { computeRuntimePostStateComponentDigests, computeStoragePostStateHash } from '../../../../storage/hashes';
-import { buildReplayVerifiableRuntimePostStateView, buildStorageRuntimeMachineSnapshot } from '../../../../storage/wal/snapshot';
-import { prepareRuntimeOutputRows } from '../../../../storage/wal/outbox-payload';
-import type { PersistedFrameJournal } from '../../../../storage/types';
+import { verifyRecoveryJournalFrame } from '../../../../node/storage/recovery/journal/verification';
+import { buildStorageLiveReplicaMetaCommitment } from '../../../../node/storage/replica/replicas';
+import { computeRuntimePostStateComponentDigests, computeStoragePostStateHash } from '../../../../node/storage/hashes';
+import { buildReplayVerifiableRuntimePostStateView, buildStorageRuntimeMachineSnapshot } from '../../../../node/storage/wal/snapshot';
+import { prepareRuntimeOutputRows } from '../../../../node/storage/wal/outbox-payload';
+import type { PersistedFrameJournal } from '../../../../node/storage/types';
 import type { EntityInfraContext } from '../../../../types/entity/infra-context';
-import { assertRecoveryRuntimeMachineMatches } from '../../../../storage/recovery/machine';
+import { assertRecoveryRuntimeMachineMatches } from '../../../../node/storage/recovery/machine';
 
 const SEED_SENTINEL = 'recovery-diagnostic-private-seed-sentinel';
 const KEY_SENTINEL = `0x${'ad'.repeat(32)}`;

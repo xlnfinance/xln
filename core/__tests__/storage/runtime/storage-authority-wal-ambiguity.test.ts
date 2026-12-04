@@ -12,7 +12,7 @@ import {
 } from '../../../runtime';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { dbRootPath } from '../../../runtime/replica/platform';
-import { readStorageFrameRecord, readStorageHead } from '../../../storage';
+import { readStorageFrameRecord, readStorageHead } from '../../../node/storage';
 
 type WalFault = 'apply-then-reject' | 'reject-before-apply';
 

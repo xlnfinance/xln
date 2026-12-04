@@ -1,14 +1,14 @@
 import { expect, test } from 'bun:test';
 
-import { handleKnownProfileRequest } from '../../../api/server/network/gossip-profiles';
+import { handleKnownProfileRequest } from '../../../node/api/server/network/gossip-profiles';
 import type { Profile } from '../../../entity/profile';
 import { safeParse } from '../../../protocol/serialization';
 import { createEmptyEnv } from '../../../runtime';
-import { createGossipProfileAdmission } from '../../../api/server/network/gossip-admission';
+import { createGossipProfileAdmission } from '../../../node/api/server/network/gossip-admission';
 import {
   createGossipProfileLookupBatcher,
   GOSSIP_PROFILE_LOOKUP_BATCH_MAX_IDS,
-} from '../../../api/server/network/gossip-lookup';
+} from '../../../node/api/server/network/gossip-lookup';
 
 const entityId = (index: number): string => `0x${index.toString(16).padStart(64, '0')}`;
 

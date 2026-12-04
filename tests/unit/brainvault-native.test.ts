@@ -6,8 +6,8 @@ import { join } from 'node:path';
 
 import { deriveBrainVaultNative } from '../../brainvault/src/native/index';
 import { BRAINVAULT_V1_SPEC_ID } from '../../brainvault/src/core/primitives/spec';
-import { validateRuntimeAdapterWireMessage } from '../../core/api/runtime-adapter/wire-schema';
-import { createBrainVaultOwnerController } from '../../core/api/server/ownership/brainvault';
+import { validateRuntimeAdapterWireMessage } from '../../core/node/api/runtime-adapter/wire-schema';
+import { createBrainVaultOwnerController } from '../../core/node/api/server/ownership/brainvault';
 import type { EntityReplica, RuntimeInput, RuntimeReplica } from '../../core/runtime/types';
 
 test('native node backend reproduces the frozen V1 browser wallet', async () => {

@@ -29,7 +29,7 @@ export function Manage() {
 		{ to: '/assets', icon: 'wallet', title: 'Assets', hint: 'On-chain wallet, faucets, debts', testId: 'manage-assets' },
 		{ to: '/lend', icon: 'bank', title: 'Lending', hint: 'Lend to a hub pool or borrow', testId: 'manage-lend' },
 		{ to: '/ownership', icon: 'accounts', title: 'Ownership', hint: 'Board, shares, takeovers', testId: 'manage-ownership' },
-		{ to: '/manage/custom-contracts', icon: 'bolt', title: 'Custom contracts', hint: 'Experimental Solidity rules · experts only', testId: 'manage-custom-contracts' },
+		{ to: '/manage/custom-contracts', icon: 'bolt', title: 'Clause lab', hint: 'Experimental delta clauses · experts only', testId: 'manage-custom-contracts' },
 	];
 
 	return (

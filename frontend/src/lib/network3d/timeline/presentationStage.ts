@@ -5,7 +5,7 @@
  * projector. Pure, so the card, the ledger and the stage can never disagree.
  */
 
-import type { Delta, RuntimeAdapterGraphFrame } from '@xln/core/api/public/runtime-module';
+import type { Delta, RuntimeAdapterGraphFrame } from '@xln/core/node/api/public/runtime-module';
 import type { TrailGraphDebt } from '../../../../../core/scenarios/network-trail';
 
 export type PresentationToken = { symbol: string; decimals: number };

@@ -26,8 +26,8 @@ import {
 } from '../../../jurisdiction/machine/board-registry';
 import type { CertifiedBoardPatriciaNode } from '../../../types/entity-board-registry';
 import { dbRootPath } from '../../../runtime/replica/platform';
-import { computeCanonicalStateHashFromEnv } from '../../../storage/canonical-hash';
-import { buildCertifiedEntityHeadPlan } from '../../../storage/replica/entity-head';
+import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
+import { buildCertifiedEntityHeadPlan } from '../../../node/storage/replica/entity-head';
 import {
   readStorageHead,
   resolveStorageRuntimeConfig,
@@ -35,13 +35,13 @@ import {
   loadEntityStateFromStorage,
   recoverStorageDbFromWal,
   type StoragePersistenceBoundary,
-} from '../../../storage';
-import { decodeBuffer, encodeBuffer } from '../../../storage/codec/codec';
-import { createSnapshot } from '../../../storage/database/lifecycle';
-import { createSnapshotEntityGraphView } from '../../../storage/database/snapshot-graph-view';
-import { iterateKeys, readRawOrNull } from '../../../storage/database/level';
-import { readEntityStorageLayout } from '../../../storage/schema/entity/layout';
-import { validatePersistedCertifiedBoardPathNode } from '../../../storage/schema/authoritative-schema';
+} from '../../../node/storage';
+import { decodeBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
+import { createSnapshot } from '../../../node/storage/database/lifecycle';
+import { createSnapshotEntityGraphView } from '../../../node/storage/database/snapshot-graph-view';
+import { iterateKeys, readRawOrNull } from '../../../node/storage/database/level';
+import { readEntityStorageLayout } from '../../../node/storage/schema/entity/layout';
+import { validatePersistedCertifiedBoardPathNode } from '../../../node/storage/schema/authoritative-schema';
 import {
   KEY_HEAD,
   keyCertifiedBoardNodePrefix,
@@ -53,11 +53,11 @@ import {
   keySnapshotManifest,
   keySnapshotGraphPrefix,
   keySnapshotReplicaMetaPrefix,
-} from '../../../storage/keys';
+} from '../../../node/storage/keys';
 import type {
   StorageReplicaMeta,
   StorageRuntimeConfig,
-} from '../../../storage/types';
+} from '../../../node/storage/types';
 
 const fixture = join(import.meta.dir, '..', '..', 'fixtures/storage/storage-crash-boundary-child.ts');
 const namespaces: Array<{ dbRoot: string; runtimeId: string }> = [];

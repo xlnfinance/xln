@@ -13,7 +13,7 @@ import {
   waitForCustodyRouteableState,
   waitForHttpReady,
   type ManagedChild,
-} from '../../orchestrator/bootstrap/custody-bootstrap';
+} from '../../node/orchestrator/bootstrap/custody-bootstrap';
 
 test('daemon control setup result accepts only the public identity projection', () => {
   const identity = {

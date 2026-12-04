@@ -5,8 +5,8 @@ import type {
 	CrossJurisdictionSwapRoute,
 	RuntimeAdapterEntitySummary,
 	RuntimeAdapterViewFrame,
-} from '@xln/core/api/public/runtime-module';
-import { getJurisdictionStackId } from '@xln/core/api/public/runtime-module';
+} from '@xln/core/node/api/public/runtime-module';
+import { getJurisdictionStackId } from '@xln/core/node/api/public/runtime-module';
 import type { SwapCommandPlan, SwapCommandPlanInput } from '@xln/core/runtime/swap-cmd/swap-command-plan';
 
 import { getEmbeddedEnv, requireAdapter } from '../adapter';

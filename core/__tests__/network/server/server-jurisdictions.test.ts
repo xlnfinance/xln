@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { buildRuntimeJurisdictionsJson, updateJurisdictionsJson } from '../../../api/server/catalog/jurisdictions';
+import { buildRuntimeJurisdictionsJson, updateJurisdictionsJson } from '../../../node/api/server/catalog/jurisdictions';
 
 const tempRoots: string[] = [];
 
@@ -165,7 +165,7 @@ describe('server jurisdiction writer', () => {
   expect(Object.values(result.jurisdictions)[0]).toMatchObject({ mode: 'tron', blockTimeMs: 3000,
     tronFullHost: config.tronFullHost, tronSolidityHost: config.tronSolidityHost, currency: 'TRX', explorer: '' });
   expect(result.defaults).toEqual(defaults);
-  const { publicNativeTransports } = await import('../../../api/server/rpc/tron-proxy');
+  const { publicNativeTransports } = await import('../../../node/api/server/rpc/tron-proxy');
   const publicResult = JSON.parse(publicNativeTransports(safeStringify(result)));
   expect(Object.values(publicResult.jurisdictions)[0]).toMatchObject({
     tronFullHost: '/api/tron/2414086651',

@@ -14,7 +14,7 @@ import type {
   TowerAppointmentV1,
   TowerReceiptV1,
   XLNModule,
-} from '@xln/core/api/public/runtime-module';
+} from '@xln/core/node/api/public/runtime-module';
 
 import {
   activeRuntimeId,

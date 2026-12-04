@@ -3,4 +3,4 @@ export {
   isLocalProxyRequest,
   readRpcProxyRequest,
   RpcProxyError,
-} from '@xln/core/api/server/rpc/proxy-safety';
+} from '@xln/core/node/api/server/rpc/proxy-safety';

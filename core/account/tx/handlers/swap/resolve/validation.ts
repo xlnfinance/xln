@@ -1,4 +1,4 @@
-import { deriveSide } from '../../../../../swapbook/types';
+import { deriveSide } from '../../../../../books/swap/types';
 import { UINT256_MAX } from '../../../../../protocol/boundary/integer-ranges';
 import type { AccountState, SwapOffer } from '../../../../../types/account';
 import { FINANCIAL } from '../../../../../config/constants';
@@ -6,7 +6,7 @@ import {
   deriveExactSwapFillRatio,
   exactFillRatioToUint16,
   MAX_SWAP_FILL_RATIO,
-} from '../../../../../swapbook/swap-execution';
+} from '../../../../../books/swap/swap-execution';
 import { createStructuredLogger, shortOrder } from '../../../../../support/logger';
 import { accountTxValidationRejected } from '../../../apply-result';
 import type { SwapResolveFailure, SwapResolveTx, ValidatedSwapResolve } from './types';

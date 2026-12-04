@@ -6,7 +6,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { cleanupTestArtifactsBeforeRun, TEST_ARTIFACT_CLEANUP_DONE_ENV } from '../harness/test-artifact-cleanup';
-import { sanitizeChildProcessEnv } from '../../../api/server/child-process-env';
+import { sanitizeChildProcessEnv } from '../../../node/api/server/child-process-env';
 import { assertCheckEnvironment } from '../../../../tools/checks/check-environment';
 
 assertCheckEnvironment();
@@ -15,9 +15,9 @@ const DEFAULT_UNIT_TEST_TARGETS = ['core/__tests__', 'tests/unit', 'tests/fronte
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const REQUIRED_CONTRACT_ARTIFACTS = [
-  'jurisdictions/artifacts/contracts/Account.sol/Account.json',
-  'jurisdictions/artifacts/contracts/EntityProvider.sol/EntityProvider.json',
-  'jurisdictions/artifacts/contracts/Depository.sol/Depository.json',
+  'jurisdictions/artifacts/modules/Account.sol/Account.json',
+  'jurisdictions/artifacts/modules/EntityProvider.sol/EntityProvider.json',
+  'jurisdictions/artifacts/modules/Depository.sol/Depository.json',
 ];
 
 // Bun 1.3.x can return empty captured stdout for nested Bun/Node children when

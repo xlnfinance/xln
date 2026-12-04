@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { resolveRuntimeAdapterRead } from '../../../api/runtime-adapter/resolve';
-import type { RuntimeAdapterEntitySummary } from '../../../api/runtime-adapter/types';
+import { resolveRuntimeAdapterRead } from '../../../node/api/runtime-adapter/resolve';
+import type { RuntimeAdapterEntitySummary } from '../../../node/api/runtime-adapter/types';
 import { createEmptyEnv } from '../../../runtime';
 import { createEntityProposalFixture } from '../../helpers/entity-proposal-fixture';
 

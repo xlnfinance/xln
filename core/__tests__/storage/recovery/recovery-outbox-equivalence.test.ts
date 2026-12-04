@@ -9,8 +9,8 @@ import {
   assertRecoveryOutboxMatches,
   collectCurrentOutputSignerHints,
   selectRetainedRecoveryOutbox,
-} from '../../../storage/recovery/journal/verification';
-import { prepareRuntimeOutputRows } from '../../../storage/wal/outbox-payload';
+} from '../../../node/storage/recovery/journal/verification';
+import { prepareRuntimeOutputRows } from '../../../node/storage/wal/outbox-payload';
 import type { RoutedEntityInput } from '../../../runtime/types';
 
 const output = (targetByte: string): RoutedEntityInput => ({

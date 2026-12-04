@@ -1,5 +1,5 @@
 import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
-import type { Profile as GossipProfile } from '@xln/core/api/public/runtime-module';
+import type { Profile as GossipProfile } from '@xln/core/node/api/public/runtime-module';
 
 
 export function isFullEntityId(value: string): boolean {

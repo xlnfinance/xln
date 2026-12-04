@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from 'bun:test';
 import type { EntityState } from '@xln/core/entity/types';
 import { applyEntityProviderActionExecuted } from '@xln/core/entity/tx/j-events-entity-provider-action';
-import { projectEntityCoreDoc } from '@xln/core/storage/read/projections';
-import { compactEntityCoreForRemote } from '@xln/core/api/runtime-adapter/read/compact-view';
+import { projectEntityCoreDoc } from '@xln/core/node/storage/read/projections';
+import { compactEntityCoreForRemote } from '@xln/core/node/api/runtime-adapter/read/compact-view';
 import { PersistentEntityAccountMap } from '@xln/core/entity/state/persistent-account-map';
 import { computeEntityAccountValueHash } from '@xln/core/entity/consensus/state-root';
 import { recomputeEntityProviderActionHash } from '@xln/core/entity/entity-provider-action';

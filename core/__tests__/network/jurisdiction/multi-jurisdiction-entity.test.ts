@@ -36,7 +36,7 @@ import type { RuntimeReplica } from '../../../runtime/types';
 import { installCanonicalRegistrationEvidence } from '../../helpers/registration-evidence';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { createTestJReplica } from '../../helpers/j-replica';
-import { resolveDbPath } from '../../../storage/runtime-dbs';
+import { resolveDbPath } from '../../../node/storage/runtime-dbs';
 import { SigningKey, computeAddress } from 'ethers';
 import { attachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
 

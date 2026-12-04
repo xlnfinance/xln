@@ -35,6 +35,6 @@ xln_ensure_jurisdictions_path "$XLN_JURISDICTIONS_PATH"
 
 xln_kill_by_port "$CUSTODY_PORT" start-custody
 xln_kill_by_port "$CUSTODY_DAEMON_PORT" start-custody
-xln_kill_by_pattern "core/api/server/index.ts --port ${CUSTODY_DAEMON_PORT} --host 127.0.0.1 --server-id custody-daemon-${CUSTODY_DAEMON_PORT}" start-custody
+xln_kill_by_pattern "core/node/api/server/index.ts --port ${CUSTODY_DAEMON_PORT} --host 127.0.0.1 --server-id custody-daemon-${CUSTODY_DAEMON_PORT}" start-custody
 
 exec "$XLN_START_BUN" core/scripts/operations/custody/start-custody-prod.ts

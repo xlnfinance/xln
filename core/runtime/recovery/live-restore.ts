@@ -2,7 +2,7 @@ import { assertTypeScriptAccountExecution } from '../config/account-execution';
 import { createStructuredLogger } from '../../support/logger';
 import type { TrustedJurisdictionRpcBinding } from './j-adapter-restore';
 import type { RuntimeReplica } from '../types';
-import type { ReplayOptions } from '../../storage/recovery/journal/replay';
+import type { ReplayOptions } from '../../node/storage/recovery/journal/replay';
 
 const runtimeLog = createStructuredLogger('runtime');
 

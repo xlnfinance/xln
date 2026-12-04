@@ -9,8 +9,8 @@ import {
   parseChildSecretPayload,
   writeInheritedChildSecrets,
 } from '../../../support/process/child-secrets';
-import { spawnBunChild } from '../../../orchestrator/bootstrap/custody-bootstrap';
-import { buildHubChildProcessEnv } from '../../../orchestrator/process/hub-runtime-env';
+import { spawnBunChild } from '../../../node/orchestrator/bootstrap/custody-bootstrap';
+import { buildHubChildProcessEnv } from '../../../node/orchestrator/process/hub-runtime-env';
 
 const readStream = async (stream: NodeJS.ReadableStream): Promise<string> => {
   let value = '';
@@ -53,7 +53,7 @@ describe('orchestrator child secret channel', () => {
     const childAuthSeed = 'derived-h1-radapter-auth-seed-32-bytes';
     const code = [
       "import { readInheritedChildSecrets, resolveChildSecret } from './core/support/process/child-secrets.ts';",
-      "import { registerRuntimeAdapterAuthSeed, resolveRuntimeAdapterAuthSeed } from './core/api/runtime-adapter/security/auth.ts';",
+      "import { registerRuntimeAdapterAuthSeed, resolveRuntimeAdapterAuthSeed } from './core/node/api/runtime-adapter/security/auth.ts';",
       'const secrets = readInheritedChildSecrets();',
       "const seed = resolveChildSecret(secrets, 'runtimeSeed', process.env['XLN_RUNTIME_SEED'] || '');",
       "const radapterAuthSeed = resolveChildSecret(secrets, 'radapterAuthSeed', process.env['XLN_RADAPTER_AUTH_SEED'] || '');",
@@ -174,16 +174,16 @@ describe('orchestrator child secret channel', () => {
 
   test('managed hub, market maker, and custody argv contain no secrets', () => {
     const root = process.cwd();
-    const orchestrator = readFileSync(join(root, 'core/orchestrator/orchestrator.ts'), 'utf8');
+    const orchestrator = readFileSync(join(root, 'core/node/orchestrator/orchestrator.ts'), 'utf8');
     const hubRuntimeEnv = readFileSync(
-      join(root, 'core/orchestrator/process/hub-runtime-env.ts'),
+      join(root, 'core/node/orchestrator/process/hub-runtime-env.ts'),
       'utf8',
     );
     const marketMakerSpawner = readFileSync(
-      join(root, 'core/orchestrator/process/spawn/market-maker.ts'),
+      join(root, 'core/node/orchestrator/process/spawn/market-maker.ts'),
       'utf8',
     );
-    const custody = readFileSync(join(root, 'core/orchestrator/bootstrap/custody-bootstrap.ts'), 'utf8');
+    const custody = readFileSync(join(root, 'core/node/orchestrator/bootstrap/custody-bootstrap.ts'), 'utf8');
 
     expect(orchestrator).not.toContain("'--seed', child.seed");
     expect(orchestrator).not.toContain("'--seed', marketMakerChild.seed");

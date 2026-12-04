@@ -83,7 +83,7 @@ import { PersistentEntityAccountMap } from '../../../entity/state/persistent-acc
 import {
   assertCrossJurisdictionOrderAdmissible,
   findCrossJurisdictionBookAdmissionForAck,
-} from '../../../swapbook/cross-j/orderbook';
+} from '../../../books/swap/cross-j/orderbook';
 
 import {
   buildCrossJurisdictionMarketOffer,
@@ -167,7 +167,7 @@ import {
   ORDERBOOK_PRICE_SCALE,
   SWAP_LOT_SCALE,
   type OrderbookExtState,
-} from '../../../swapbook';
+} from '../../../books/swap';
 
 import {
   createEmptyEnv,
@@ -196,7 +196,7 @@ import { buffersEqual, safeStringify } from '../../../protocol/serialization';
 import type { ProofBodyStruct } from '../../../protocol/dispute/proof-body';
 import { decodeInt512, encodeInt512 } from '../../../protocol/crypto/abi-money';
 
-import { projectAccountDoc } from '../../../storage/read/projections';
+import { projectAccountDoc } from '../../../node/storage/read/projections';
 
 import { createDefaultDelta } from '../../../account/state/delta';
 
@@ -223,9 +223,9 @@ import { hashEncryptedHtlcLayer } from '../../../protocol/htlc/codec/onion-layer
 import { encodeHtlcSecretOffer, encodeOnionLayer } from '../../../protocol/htlc/codec/onion';
 
 
-import { handleMeshBootstrapLoopError } from '../../../orchestrator/mesh/mesh-bootstrap-fail-fast';
+import { handleMeshBootstrapLoopError } from '../../../node/orchestrator/mesh/mesh-bootstrap-fail-fast';
 
-import { fitCrossAmountsToOrderbook } from '../../../orchestrator/mm-node';
+import { fitCrossAmountsToOrderbook } from '../../../node/orchestrator/mm-node';
 import {
   clearReplayOutputSignerHints,
   installReplayOutputSignerHints,
@@ -243,7 +243,7 @@ import type { DisputeFinalizationEvidence, JurisdictionEvent } from '../../../ty
 import type { EntityTx } from '../../../types/entity-tx';
 
 import { installCanonicalRegisteredBoardAuthority } from '../../helpers/registration-evidence';
-import { exactFillRatioToUint16 } from '../../../swapbook/swap-execution';
+import { exactFillRatioToUint16 } from '../../../books/swap/swap-execution';
 
 import { ethers } from 'ethers';
 import {

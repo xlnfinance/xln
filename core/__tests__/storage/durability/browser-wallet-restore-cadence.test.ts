@@ -18,13 +18,13 @@ import { initCrontab, scheduleHook } from '../../../entity/scheduler';
 import { LIMITS } from '../../../config/constants';
 import { isRuntimeMempoolCapacityError } from '../../../runtime/mempool/input-queue';
 import type { RuntimeReplica } from '../../../runtime/types';
-import { computeCanonicalStateHashFromEnv } from '../../../storage/canonical-hash';
-import { readStorageFrameRecord } from '../../../storage';
-import { encodeBuffer } from '../../../storage/codec/codec';
-import { keyFrame } from '../../../storage/keys';
-import { resolveDbPath } from '../../../storage/runtime-db-path';
+import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
+import { readStorageFrameRecord } from '../../../node/storage';
+import { encodeBuffer } from '../../../node/storage/codec/codec';
+import { keyFrame } from '../../../node/storage/keys';
+import { resolveDbPath } from '../../../node/storage/runtime-db-path';
 import { createTestJReplica } from '../../helpers/j-replica';
-import { checkpointNodeRuntime } from '../../../orchestrator/process/node-runtime-quiesce';
+import { checkpointNodeRuntime } from '../../../node/orchestrator/process/node-runtime-quiesce';
 
 // A browser wallet reopens its Runtime on every unlock and reload. Recovery
 // replays each frame after the last materialized graph through full Entity and

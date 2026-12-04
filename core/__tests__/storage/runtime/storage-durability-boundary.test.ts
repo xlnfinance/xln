@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 test('frame commit fsyncs authoritative WAL before updating the rebuildable cache', () => {
-  const source = readFileSync(join(process.cwd(), 'core/storage/index.ts'), 'utf8');
+  const source = readFileSync(join(process.cwd(), 'core/node/storage/index.ts'), 'utf8');
   const commitStart = source.indexOf('const commitStorageFrame = async');
   const commitEnd = source.indexOf('type CommittedStorageFrame', commitStart);
   const commit = source.slice(commitStart, commitEnd);

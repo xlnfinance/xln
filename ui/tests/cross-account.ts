@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
-import type { RuntimeAdapterViewFrame } from '../../core/api/public/runtime-module';
-import type { RuntimeAdapter } from '../../core/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame } from '../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import { withHubAdapter } from './cross-market';
 
 type Account = NonNullable<RuntimeAdapterViewFrame['activeEntity']>['accounts']['items'][number];

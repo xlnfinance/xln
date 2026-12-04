@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { Challenge, Credential, Store } from 'mppx';
 import { Mppx, Transport } from 'mppx/server';
-import { RemoteRuntimeAdapter } from '../../../api/runtime-adapter/remote';
-import { xlnMppClient } from '../../../api/payments/mpp-client';
-import { xlnMppServer } from '../../../api/payments/mpp-server';
-import { xlnMppCommandId, xlnMppMethod } from '../../../api/payments/mpp-method';
-import { xlnX402Client, xlnX402Server } from '../../../api/payments/x402';
+import { RemoteRuntimeAdapter } from '../../../node/api/runtime-adapter/remote';
+import { xlnMppClient } from '../../../node/api/payments/mpp-client';
+import { xlnMppServer } from '../../../node/api/payments/mpp-server';
+import { xlnMppCommandId, xlnMppMethod } from '../../../node/api/payments/mpp-method';
+import { xlnX402Client, xlnX402Server } from '../../../node/api/payments/x402';
 import { decodePaymentRequiredHeader } from '@x402/core/http';
 
 const recipient = `0x${'11'.repeat(32)}`;

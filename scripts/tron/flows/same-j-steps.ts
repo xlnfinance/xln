@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
-import type { EmbeddedRuntimeAdapter } from '../../../core/api/runtime-adapter/embedded';
-import { buildPaymentRuntimeInput } from '../../../core/api/payments/command';
+import type { EmbeddedRuntimeAdapter } from '../../../core/node/api/runtime-adapter/embedded';
+import { buildPaymentRuntimeInput } from '../../../core/node/api/payments/command';
 import { quoteHtlcPaymentRoute } from '../../../core/pathfinding/htlc-quote';
 import { deriveSwapNetAuthorization } from '../../../core/account/swap/swap-net-authorization';
 import { deriveDelta } from '../../../core/account/utils';

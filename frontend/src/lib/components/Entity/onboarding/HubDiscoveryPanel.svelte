@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 import { asTokenId } from '@xln/core/protocol/units';
-  import type { RuntimeReplica, RuntimeInput } from '@xln/core/api/public/runtime-module';
+  import type { RuntimeReplica, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
   import { errorLog } from '../../../stores/errorLogStore';
   import { runtimeControllerHandle } from '../../../stores/runtimeControllerStore';
   import { getHubOpeningCredit, getOpenAccountRebalancePolicyData } from '#lib/utils/onboarding/onboardingPreferences.ts';

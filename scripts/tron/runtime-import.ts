@@ -17,7 +17,7 @@ import {
   computeRegistrationEvidenceHash,
   computeRegistrationEvidenceClaimHash,
 } from '../../core/jurisdiction/machine/registration-evidence';
-import { readStorageFrameRecord, readStorageHead } from '../../core/storage/read/read';
+import { readStorageFrameRecord, readStorageHead } from '../../core/node/storage/read/read';
 import { safeStringify } from '../../core/protocol/serialization';
 import { registerSignerKey } from '../../core/account/crypto';
 

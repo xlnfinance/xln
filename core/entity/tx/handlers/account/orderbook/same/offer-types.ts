@@ -1,6 +1,6 @@
-import type { BookState } from '../../../../../../swapbook';
+import type { BookState } from '../../../../../../books/swap';
 import type { SwapPairPolicy } from '../../../../../../account/utils';
-import type { SameJurisdictionWorkingOrderbookOffer } from '../../../../../../swapbook/swap-execution';
+import type { SameJurisdictionWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
 
 export type MaterializedSameOffer = {
   offer: SameJurisdictionWorkingOrderbookOffer;

@@ -22,7 +22,7 @@ import {
 } from '../../../entity/consensus/state-root';
 import { applyRuntimeStorageChanges } from '../../../runtime/observability/env-events';
 import { createEmptyEnv, enqueueRuntimeInput, processRuntime } from '../../../runtime';
-import { inspectStorage, saveRuntimeFrameToStorage } from '../../../storage';
+import { inspectStorage, saveRuntimeFrameToStorage } from '../../../node/storage';
 import {
   KEY_CERTIFIED_BOARD_NODE,
   KEY_HEAD,
@@ -40,12 +40,12 @@ import {
   KEY_LIVE_REPLICA_META,
   keyCertifiedBoardNodePrefix,
   keySnapshotGraphPrefix,
-} from '../../../storage/keys';
-import { measurePrefixBytes } from '../../../storage/database/level';
-import { hydrateCertifiedBoardRootNodesFromStorage, readStorageHead } from '../../../storage/read/read';
-import { decodeBuffer } from '../../../storage/codec/codec';
-import { validatePersistedCertifiedBoardPathNode } from '../../../storage/schema/authoritative-schema';
-import type { RuntimeDbLike } from '../../../storage/types';
+} from '../../../node/storage/keys';
+import { measurePrefixBytes } from '../../../node/storage/database/level';
+import { hydrateCertifiedBoardRootNodesFromStorage, readStorageHead } from '../../../node/storage/read/read';
+import { decodeBuffer } from '../../../node/storage/codec/codec';
+import { validatePersistedCertifiedBoardPathNode } from '../../../node/storage/schema/authoritative-schema';
+import type { RuntimeDbLike } from '../../../node/storage/types';
 import type { CertifiedBoardRecord } from '../../../types/entity-board-registry';
 import type { EntityReplica, JurisdictionConfig } from '../../../entity/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';

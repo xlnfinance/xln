@@ -9,7 +9,7 @@
     PaymentDeliveryMode,
     Profile as GossipProfile,
     RuntimeInput,
-  } from '@xln/core/api/public/runtime-module';
+  } from '@xln/core/node/api/public/runtime-module';
   import {
     refreshPaymentRuntimeGossip,
     sendRuntimeDebugEvent,
@@ -37,7 +37,7 @@
     type PaymentPanelView,
     type PaymentReplicaView,
   } from './payment-panel-view';
-  import { buildPaymentRuntimeInput } from '@xln/core/api/payments/command';
+  import { buildPaymentRuntimeInput } from '@xln/core/node/api/payments/command';
   import {
     quotePaymentCandidateRoutes,
     type PaymentRouteQuote,

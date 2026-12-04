@@ -14,10 +14,10 @@ import {
   finishRuntimeParityEvidence,
   type RuntimeParityEvidenceCapture,
 } from '../../runtime/observability/parity-evidence';
-import { computeCanonicalStateHashFromEnv } from '../../storage/canonical-hash';
-import { buildRuntimeRecoveryCheckpointSnapshot } from '../../storage/wal/snapshot';
-import { validateRuntimeRecording } from '../../storage/recovery/bundle/recording';
-import type { RuntimeRecording } from '../../storage/recovery/bundle/types';
+import { computeCanonicalStateHashFromEnv } from '../../node/storage/canonical-hash';
+import { buildRuntimeRecoveryCheckpointSnapshot } from '../../node/storage/wal/snapshot';
+import { validateRuntimeRecording } from '../../node/storage/recovery/bundle/recording';
+import type { RuntimeRecording } from '../../node/storage/recovery/bundle/types';
 import { safeStringify } from '../../protocol/serialization';
 
 export type RecordedFrameEvidence = {

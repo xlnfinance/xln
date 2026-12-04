@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import { verifyRuntimeAdapterAuthCredential } from '../../../api/runtime-adapter/security/auth';
-import { createRuntimeImportController } from '../../../orchestrator/replica-import/runtime-import-controller';
-import type { AggregatedHealth, HubChild, MarketMakerChild } from '../../../orchestrator/orchestrator-types';
+import { verifyRuntimeAdapterAuthCredential } from '../../../node/api/runtime-adapter/security/auth';
+import { createRuntimeImportController } from '../../../node/orchestrator/replica-import/runtime-import-controller';
+import type { AggregatedHealth, HubChild, MarketMakerChild } from '../../../node/orchestrator/orchestrator-types';
 
 const hub = (name: string, engine: HubChild['engine'], runtimeId: string): HubChild => ({
   name,

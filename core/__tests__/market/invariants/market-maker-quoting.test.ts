@@ -5,16 +5,16 @@ import {
   ensureMarketMakerHubConnectivity,
   maintainMarketMakerQuotes,
   planMarketMakerQuoteEntityInputs,
-} from '../../../orchestrator/market-maker/node/mm-node-core';
+} from '../../../node/orchestrator/market-maker/node/mm-node-core';
 import {
   getAccountReplica,
   getBootstrapCreditAmount,
   getCreditGrantedByEntity,
   getEntityOutCapacity,
-} from '../../../orchestrator/mesh/mesh-common';
+} from '../../../node/orchestrator/mesh/mesh-common';
 import { createEmptyEnv } from '../../../runtime';
 import type { EntityReplica } from '../../../entity/types';
-import type { RuntimeP2P } from '../../../network/p2p/p2p';
+import type { RuntimeP2P } from '../../../node/network/p2p/p2p';
 import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-envelope';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { AccountReplica } from '../../../types/account';

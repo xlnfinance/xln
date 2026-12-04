@@ -13,8 +13,8 @@ import { deriveSignerAddressSync } from '../../../account/crypto';
 import { LIMITS } from '../../../config/constants';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { dbRootPath } from '../../../runtime/replica/platform';
-import { readStorageHead, recoverStorageDbFromWal } from '../../../storage';
-import type { StoragePersistenceBoundary } from '../../../storage/types';
+import { readStorageHead, recoverStorageDbFromWal } from '../../../node/storage';
+import type { StoragePersistenceBoundary } from '../../../node/storage/types';
 
 const fixture = join(import.meta.dir, '..', '..', 'fixtures/storage/storage-restore-import-crash-child.ts');
 const namespaces: string[] = [];

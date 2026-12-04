@@ -9,10 +9,10 @@ import { enqueueEntityTxs } from '../../utils/runtime/e2e-runtime-input';
 import { clickFaucet } from '../../../ui/tests/move-wallet';
 import { decodeUint512 } from '../../../core/protocol/crypto/abi-money';
 import { safeStringify } from '../../../core/protocol/serialization';
-import { RemoteRuntimeAdapter } from '../../../core/api/runtime-adapter/remote';
-import type { RuntimeImportManifest } from '../../../core/orchestrator/replica-import/runtime-import-manifest';
-import type { RuntimeAdapter } from '../../../core/api/runtime-adapter/types';
-import type { RuntimeAdapterViewFrame, XLNModule } from '../../../core/api/public/runtime-module';
+import { RemoteRuntimeAdapter } from '../../../core/node/api/runtime-adapter/remote';
+import type { RuntimeImportManifest } from '../../../core/node/orchestrator/replica-import/runtime-import-manifest';
+import type { RuntimeAdapter } from '../../../core/node/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame, XLNModule } from '../../../core/node/api/public/runtime-module';
 import { deriveDelta } from '../../../core/account/utils';
 
 type DebtRow = {

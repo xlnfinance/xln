@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
-import { createCreditOfficerChild } from '../../../orchestrator/credit-officer/child';
-import type { HubChild } from '../../../orchestrator/orchestrator-types';
+import { createCreditOfficerChild } from '../../../node/orchestrator/credit-officer/child';
+import type { HubChild } from '../../../node/orchestrator/orchestrator-types';
 
 function hub(): HubChild {
   return {

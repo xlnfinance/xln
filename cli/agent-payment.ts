@@ -1,9 +1,9 @@
 import { openSync, writeFileSync, fsyncSync, closeSync, readFileSync } from 'node:fs';
 import { SigningKey, computeAddress } from 'ethers';
-import { RemoteRuntimeAdapter } from '../core/api/runtime-adapter/remote';
-import { buildRuntimeAdapterOwnerBindingDigest } from '../core/api/runtime-adapter/security/owner-binding';
-import { prepareAgentPayment, sendAgentPayment } from '../core/api/payments/agent';
-import { readAgentPaymentStatus } from '../core/api/payments/agent-status';
+import { RemoteRuntimeAdapter } from '../core/node/api/runtime-adapter/remote';
+import { buildRuntimeAdapterOwnerBindingDigest } from '../core/node/api/runtime-adapter/security/owner-binding';
+import { prepareAgentPayment, sendAgentPayment } from '../core/node/api/payments/agent';
+import { readAgentPaymentStatus } from '../core/node/api/payments/agent-status';
 import { safeStringify } from '../core/protocol/serialization';
 
 const usage = `Usage:

@@ -1,4 +1,4 @@
-import { readStorageFrameRecord } from '../../../core/storage/read/read';
+import { readStorageFrameRecord } from '../../../core/node/storage/read/read';
 import { markLocalJSubmitRuntimeTx } from '../../../core/runtime/j-submit/j-submit-state';
 /** Real native expiry after the canonical batch raw is committed, before any broadcast. */
 import { strict as assert } from 'node:assert';

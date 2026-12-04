@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { resolveRequestClientIp } from '../../../api/server/network/relay-direct';
+import { resolveRequestClientIp } from '../../../node/api/server/network/relay-direct';
 
 describe('relay socket boundary', () => {
   test('trusts proxy client headers only from a loopback peer', () => {

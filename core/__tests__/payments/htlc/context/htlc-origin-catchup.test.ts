@@ -24,7 +24,7 @@ import {
   hashRawHtlcPaymentTx,
   assertOriginatedHtlcPayments,
   materializeOriginatedHtlcPayments,
-} from '../../../../paybook/payment-admission';
+} from '../../../../books/pay/payment-admission';
 import type { Profile } from '../../../../entity/profile';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { entity, makeJurisdiction, makeState } from '../../../helpers/cross-j';

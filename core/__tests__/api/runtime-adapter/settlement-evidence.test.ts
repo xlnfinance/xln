@@ -1,16 +1,16 @@
 import { XLN_PROTOCOL_VERSION } from '../../../protocol/version';
 import { expect, test } from 'bun:test';
 
-import { decodeRuntimeAdapterBrowserMessage, decodeRuntimeAdapterMessage } from '../../../api/runtime-adapter/codec';
+import { decodeRuntimeAdapterBrowserMessage, decodeRuntimeAdapterMessage } from '../../../node/api/runtime-adapter/codec';
 import {
   buildSettlementEvidence,
   decodeSettlementEvidenceRequest,
   decodeSettlementEvidenceResponse,
-} from '../../../api/runtime-adapter/control/settlement-evidence';
-import { handleRuntimeAdapterMessage } from '../../../api/runtime-adapter/server';
-import { resolveRuntimeAdminControl } from '../../../api/server/control/runtime-admin';
-import { validateRuntimeAdapterWireMessage } from '../../../api/runtime-adapter/wire-schema';
-import { applyCommand, canonicalPair, createBook } from '../../../swapbook';
+} from '../../../node/api/runtime-adapter/control/settlement-evidence';
+import { handleRuntimeAdapterMessage } from '../../../node/api/runtime-adapter/server';
+import { resolveRuntimeAdminControl } from '../../../node/api/server/control/runtime-admin';
+import { validateRuntimeAdapterWireMessage } from '../../../node/api/runtime-adapter/wire-schema';
+import { applyCommand, canonicalPair, createBook } from '../../../books/swap';
 import { createEmptyEnv } from '../../../runtime';
 import {
   addReplica,

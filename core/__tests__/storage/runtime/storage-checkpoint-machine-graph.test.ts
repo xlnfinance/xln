@@ -11,27 +11,27 @@ import {
   loadEnvFromDB,
   saveEnvToDB,
 } from '../../../runtime';
-import { computeCanonicalStateHashFromEnv } from '../../../storage/canonical-hash';
-import { decodeBuffer, encodeBuffer } from '../../../storage/codec/codec';
-import { iterateKeys } from '../../../storage/database/level';
+import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
+import { decodeBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
+import { iterateKeys } from '../../../node/storage/database/level';
 import {
   KEY_RUNTIME_MACHINE_BRANCH,
   KEY_RUNTIME_MACHINE_LEAF,
   keyRuntimeMachineTreePrefix,
-} from '../../../storage/keys';
+} from '../../../node/storage/keys';
 import {
   readStorageFramePayloads,
   readStorageFrameRecord,
   readStorageHead,
-} from '../../../storage/read/read';
-import { verifyStorageTailIntegrity } from '../../../storage/read/verify';
+} from '../../../node/storage/read/read';
+import { verifyStorageTailIntegrity } from '../../../node/storage/read/verify';
 import {
   prepareRuntimeMachineGraphRows,
-} from '../../../storage/wal/runtime-machine-graph';
+} from '../../../node/storage/wal/runtime-machine-graph';
 import {
   buildStorageRuntimeMachineSnapshot,
   restoreDurableRuntimeSnapshot,
-} from '../../../storage/wal/snapshot';
+} from '../../../node/storage/wal/snapshot';
 import { createEntityProposalFixture } from '../../helpers/entity-proposal-fixture';
 
 const cleanupRuntimeStorage = (dbRoot: string, runtimeId: string): void => {

@@ -4,7 +4,7 @@ import {
   getSwapExactQuoteLotMultipleAtPriceForDimensions,
   OrderbookCapacityError,
   resumeCrossedBook,
-} from '../../../../../../swapbook';
+} from '../../../../../../books/swap';
 import { createStructuredLogger, shortId, shortOrder } from '../../../../../../support/logger';
 import {
   classifySameBookMaker,

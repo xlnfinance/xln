@@ -4,7 +4,7 @@ import {
   ENTITY_PROVIDER_ACTION_KIND,
   encodeCancelEntityProviderActionHankoPayload,
 } from '../../../../hanko/onchain-domain';
-import { watchtowerMinSequenceRevokingAll } from '../../../../watchtower/store/appointments';
+import { watchtowerMinSequenceRevokingAll } from '../../../../node/watchtower/store/appointments';
 
 const DOMAIN = {
   chainId: 8453,

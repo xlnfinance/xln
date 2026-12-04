@@ -29,7 +29,7 @@ import {
 } from '../../../runtime';
 import { enqueueRuntimeContinuation } from '../../../runtime/loop/loop-envelope';
 import { generateHookPings } from '../../../runtime/loop/loop-work';
-import { computeCanonicalStateHashFromEnv } from '../../../storage/canonical-hash';
+import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
 import type { EntityReplica, JurisdictionConfig } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { RuntimeAdapter, RuntimeAdapterFrameReceiptResponse } from '@xln/core/api/runtime-adapter/types';
+import type { RuntimeAdapter, RuntimeAdapterFrameReceiptResponse } from '@xln/core/node/api/runtime-adapter/types';
 
 export type TutorialTrade = {
   runtimeId: string;

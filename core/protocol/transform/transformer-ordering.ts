@@ -1,4 +1,4 @@
-import { asOfferId, compareCanonicalText, type OfferId } from '../../swapbook/swap-keys';
+import { asOfferId, compareCanonicalText, type OfferId } from '../../books/swap/swap-keys';
 
 export interface SwapOwnerSideLike {
   makerIsLeft: boolean;

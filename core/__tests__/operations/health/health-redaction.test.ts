@@ -5,7 +5,7 @@ import {
   publicAggregatedHealth,
   publicLocalHubHealth,
   publicRuntimeHealth,
-} from '../../../api/server/health/redaction';
+} from '../../../node/api/server/health/redaction';
 
 test('health redaction keeps local operator requests on loopback only', () => {
   expect(isLocalOperatorRequest(

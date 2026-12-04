@@ -40,11 +40,11 @@ import { applyRuntimeStorageChanges } from '../../../runtime/observability/env-e
 import {
   saveRuntimeFrameToStorage,
   type StoragePersistenceBoundary,
-} from '../../../storage';
+} from '../../../node/storage';
 import type { EntityReplica, JurisdictionConfig } from '../../../entity/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import { getPerfMs } from '../../../support/time';
-import { buildRuntimeCheckpointSnapshot } from '../../../storage/wal/snapshot';
+import { buildRuntimeCheckpointSnapshot } from '../../../node/storage/wal/snapshot';
 import { attachAccountDraftHankosAsEntity } from '../../../qa/account/draft';
 import { forkAccountReplicaShell } from '../../../account/state/account-replica-shell';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';

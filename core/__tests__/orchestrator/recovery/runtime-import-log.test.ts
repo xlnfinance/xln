@@ -3,7 +3,7 @@ import {
   buildRuntimeImportLogLine,
   redactTokenBearingUrlForLog,
   type RuntimeImportLogManifest,
-} from '../../../orchestrator/replica-import/runtime-import-log';
+} from '../../../node/orchestrator/replica-import/runtime-import-log';
 
 test('runtime import stdout log omits token-bearing import URL and capability tokens', () => {
   const manifest = {

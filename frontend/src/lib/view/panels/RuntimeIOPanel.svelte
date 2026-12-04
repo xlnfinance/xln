@@ -8,7 +8,7 @@
    */
 
   import type { Writable } from 'svelte/store';
-  import type { EnvSnapshot } from '@xln/core/api/public/runtime-module';
+  import type { EnvSnapshot } from '@xln/core/node/api/public/runtime-module';
   import { shortAddress } from '#lib/utils/format.ts';
   import type { LogLevel, LogCategory, FrameLogEntry } from '#lib/types/ui.ts';
 
@@ -29,7 +29,7 @@
     mempool?: unknown[];
     state?: EntityStateLike;
   };
-  type XlnomyLike = Pick<import('@xln/core/api/public/runtime-module').JReplica, 'name' | 'blockNumber'>;
+  type XlnomyLike = Pick<import('@xln/core/node/api/public/runtime-module').JReplica, 'name' | 'blockNumber'>;
   type RuntimeFrameLike = EnvSnapshot;
 
   // Receive isolated env as prop (passed from View.svelte)

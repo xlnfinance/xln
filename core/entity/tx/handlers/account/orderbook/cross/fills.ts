@@ -1,7 +1,7 @@
 import { haltRuntimeFailure } from "../../../../../../protocol/errors/failure-taxonomy";
 
 import { createStructuredLogger, shortOrder } from '../../../../../../support/logger';
-import { compareCanonicalText } from '../../../../../../swapbook/swap-execution';
+import { compareCanonicalText } from '../../../../../../books/swap/swap-execution';
 import {
   buildCrossJurisdictionCancelInstruction,
   buildCrossJurisdictionFillInstruction,

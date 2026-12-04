@@ -4,7 +4,7 @@
   import { page } from '$app/state';
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
-  import type { RuntimeAdapterEntitySummary, RuntimeAdapterViewFrame } from '@xln/core/api/public/runtime-module';
+  import type { RuntimeAdapterEntitySummary, RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
   import ActivityHistoryPanel from '#lib/components/Entity/payments/ActivityHistoryPanel.svelte';
   import EntityIdentity from '#lib/components/shared/EntityIdentity.svelte';
   import { errorLog } from '#lib/stores/errorLogStore.ts';

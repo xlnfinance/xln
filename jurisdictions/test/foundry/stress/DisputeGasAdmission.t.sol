@@ -3,9 +3,9 @@ pragma solidity ^0.8.24;
 
 import {console} from "forge-std/Test.sol";
 import {XlnFixture, XlnHanko} from "../helpers/XlnFixture.sol";
-import "../../../contracts/Types.sol";
-import "../../../contracts/HashLadder.sol";
-import {DeltaTransformer} from "../../../contracts/DeltaTransformer.sol";
+import "../../../modules/Types.sol";
+import "../../../modules/HashLadder.sol";
+import {DeltaTransformer} from "../../../modules/DeltaTransformer.sol";
 
 /// Real signed starts/finalizations with a hard transaction allowance, not gas estimates.
 abstract contract DisputeGasFixture is XlnFixture {

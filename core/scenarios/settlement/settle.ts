@@ -44,7 +44,7 @@ import {
 } from '../harness/boot';
 import type { JAdapter } from '../../jurisdiction/adapter/types';
 import { formatRuntime } from '../../qa/runtime-ascii';
-import { createGossipLayer } from '../../network/p2p/gossip';
+import { createGossipLayer } from '../../node/network/p2p/gossip';
 import { userAutoApprove } from '../../entity/tx/handlers/payments/settle';
 import { createRuntimeConfig } from '../../runtime/loop/loop-environment';
 

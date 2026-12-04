@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 
 import { createEmptyEnv, readPersistedAccountFrameHistory } from '../../../runtime';
-import { requireStorageDbOpen } from '../../../storage/commit/availability';
-import { loadEntityStateFromStorage } from '../../../storage/read/read';
+import { requireStorageDbOpen } from '../../../node/storage/commit/availability';
+import { loadEntityStateFromStorage } from '../../../node/storage/read/read';
 
 test('storage availability distinguishes an unavailable handle from an empty database', async () => {
   await expect(requireStorageDbOpen(

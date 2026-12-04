@@ -3,8 +3,8 @@
   import { writable, get } from 'svelte/store';
   import { formatUnits } from 'ethers';
   import { requireTokenDecimals } from '#lib/components/Entity/token-metadata.ts';
-  import type { RuntimeReplica } from '@xln/core/api/public/runtime-module';
-  import type { RuntimeAdapterFrameReceiptResponse } from '@xln/core/api/runtime-adapter/types';
+  import type { RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
+  import type { RuntimeAdapterFrameReceiptResponse } from '@xln/core/node/api/runtime-adapter/types';
   import type { EnvSnapshot } from '@xln/core/runtime/types';
   import { toasts } from '#lib/stores/ui/toastStore.ts';
   import { paymentSpotlight } from '#lib/stores/network/paymentSpotlightStore.ts';

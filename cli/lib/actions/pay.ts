@@ -1,4 +1,4 @@
-import { buildPaymentRuntimeInput } from '../../../core/api/payments/command';
+import { buildPaymentRuntimeInput } from '../../../core/node/api/payments/command';
 import type { CliSession } from '../session';
 import { submitQueued } from '../session';
 import { findAccount } from '../accounts';

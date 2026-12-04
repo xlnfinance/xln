@@ -1,6 +1,6 @@
 import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
-import type { Delta, PaymentRoute, Profile as GossipProfile, RuntimeAdapterEntitySummary, RuntimeAdapterViewFrame } from '@xln/core/api/public/runtime-module';
+import type { Delta, PaymentRoute, Profile as GossipProfile, RuntimeAdapterEntitySummary, RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 
 import type { LocalAccountLike, LocalReplicaLike } from './../payment-routing';
 import { normalizeEntityId } from './../payment-routing';

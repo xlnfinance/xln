@@ -3,13 +3,13 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { createEmptyEnv, startP2P } from '../../../runtime';
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { deriveEncryptionKeyPair } from '../../../protocol/crypto/p2p-crypto';
-import { decodeRuntimeEntityInputsEnvelope } from '../../../network/p2p/auth/entity-input-envelope';
-import { RuntimeWsClient } from '../../../network/p2p/ws-client';
-import { directRuntimeWsAudience } from '../../../network/p2p/ws-protocol';
+import { decodeRuntimeEntityInputsEnvelope } from '../../../node/network/p2p/auth/entity-input-envelope';
+import { RuntimeWsClient } from '../../../node/network/p2p/ws-client';
+import { directRuntimeWsAudience } from '../../../node/network/p2p/ws-protocol';
 import {
   createHubDirectRuntimeRoute,
   type DirectInputDebugState,
-} from '../../../orchestrator/hub/hub-runtime-transport';
+} from '../../../node/orchestrator/hub/hub-runtime-transport';
 import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-envelope';
 import { getRuntimeCommandReadiness, transitionRuntimeLifecycle } from '../../../runtime/replica/lifecycle';
 import type { EntityTx } from '../../../types/entity-tx';

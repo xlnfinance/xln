@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '../../global-setup.mts';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import type { RuntimeReplica } from '../../../core/api/public/runtime-module';
+import type { RuntimeReplica } from '../../../core/node/api/public/runtime-module';
 import { requireBoundaryInteger, requireBoundaryRecord } from '../../../core/protocol/boundary-validation';
 import { createWalletIdentity, readWalletIdentity } from '../../../ui/tests/wallet-ui';
 

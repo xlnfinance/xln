@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { EntityTx } from '@xln/core/api/public/runtime-module';
+import type { EntityTx } from '@xln/core/node/api/public/runtime-module';
 import { entityTxOpensAccount } from './open-account-match';
 
 const hub = `0x${'ab'.repeat(32)}`;

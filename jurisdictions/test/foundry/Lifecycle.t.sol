@@ -4,7 +4,7 @@ pragma solidity ^0.8.24;
 import {XlnFixture} from "./helpers/XlnFixture.sol";
 import {XlnHanko} from "./helpers/XlnHanko.sol";
 import {Vm} from "forge-std/Vm.sol";
-import "../../contracts/Types.sol";
+import "../../modules/Types.sol";
 
 /// @notice Deterministic walkthroughs of the paths the invariant handler must
 ///         be able to reach. If one of these breaks, the corresponding

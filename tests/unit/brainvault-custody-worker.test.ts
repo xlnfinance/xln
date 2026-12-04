@@ -7,7 +7,7 @@ import { safeStringify } from '../../core/protocol/serialization';
 import { BRAINVAULT_V1_SPEC_ID } from '../../brainvault/src/core/primitives/spec';
 
 const run = async (command: unknown) => {
-  const child = Bun.spawn([process.execPath, 'core/api/server/ownership/brainvault-native-worker.ts'], {
+  const child = Bun.spawn([process.execPath, 'core/node/api/server/ownership/brainvault-native-worker.ts'], {
     stdin: 'pipe',
     stdout: 'pipe',
     stderr: 'pipe',

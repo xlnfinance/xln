@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { formatUnits } from 'ethers';
-import type { RuntimeReplica } from '../../core/api/public/runtime-module';
+import type { RuntimeReplica } from '../../core/node/api/public/runtime-module';
 import { enterStack, readWalletCheckpoint } from './stack';
 import { readCommittedPayment } from './payment-evidence';
 

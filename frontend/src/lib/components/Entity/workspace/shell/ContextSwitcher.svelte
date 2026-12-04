@@ -15,7 +15,7 @@
   import { errorLog } from '#lib/stores/errorLogStore.ts';
   import { resetEverything } from '#lib/utils/control/resetEverything.ts';
   import { refreshCurrentRuntimeProjection, xlnFunctions, xlnInstance, error as runtimeError } from '#lib/stores/xlnStore.ts';
-  import type { RuntimeAdapterEntitySummary } from '@xln/core/api/public/runtime-module';
+  import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
   import type { Tab } from '#lib/types/ui.ts';
   import { entityAvatar, preferredAvatar } from '#lib/utils/identity/avatar.ts';
   import { getJurisdictionBadgeInfo, type JurisdictionBadgeInfo } from '#lib/utils/identity/jurisdictionBadge.ts';

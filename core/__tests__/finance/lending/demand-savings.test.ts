@@ -7,9 +7,9 @@ import {
   entity,
   putTestAccountDelta,
 } from '../../helpers/cross-j';
-import { demandSavingsRenewals } from '../../../lendbook/renewals';
-import { ensureLendingState } from '../../../lendbook/state';
-import { lendingTermsKey } from '../../../lendbook/policy';
+import { demandSavingsRenewals } from '../../../books/lend/renewals';
+import { ensureLendingState } from '../../../books/lend/state';
+import { lendingTermsKey } from '../../../books/lend/policy';
 import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
 import {
   assertLendingCovenant,

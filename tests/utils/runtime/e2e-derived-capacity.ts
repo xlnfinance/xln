@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import type { RuntimeAdapterViewFrame, XLNModule } from '../../../core/api/public/runtime-module';
+import type { RuntimeAdapterViewFrame, XLNModule } from '../../../core/node/api/public/runtime-module';
 import type { RuntimeAdapterInspection } from '../../../ui/src/runtime/adapter';
 
 /** Read the committed Account through the same view and capacity derivation as React. */

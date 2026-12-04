@@ -32,7 +32,7 @@ import {
 } from '../runtime/brainvault';
 import { isValidMnemonic, runtimeIdForSeed } from '../runtime/keys';
 import { connectRemote, lockEmbeddedRuntime, requireAdapter } from '../runtime/adapter';
-import type { RuntimeAdapterEntitySummary } from '@xln/core/api/public/runtime-module';
+import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 
 type GateMode = 'landing' | 'create' | 'import' | 'remote' | 'remote-import';
 

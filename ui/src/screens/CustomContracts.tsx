@@ -46,7 +46,7 @@ export function CustomContracts() {
     setSource(await generateClauseSource(rules, model, template)); setContractName('CustomClause'); setArtifact(null);
   };
   return <div className="screen fade-in stack" style={{ gap: 20 }}>
-    <header className="page-head"><h1 className="page-title">Contract source preview</h1><button className="btn ghost" onClick={() => navigate('/manage')}>Back to Manage</button></header>
+    <header className="page-head"><h1 className="page-title">Clause source preview</h1><button className="btn ghost" onClick={() => navigate('/manage')}>Back to Manage</button></header>
     <div className="card" role="note" data-testid="custom-expert-warning"><strong>Experimental · experts only</strong>
       <p data-testid="custom-unavailable">New custom-contract admission is unavailable. Arbitrary programs have no bounded dispute-gas proof. This tool only compiles and previews source; it cannot submit financial state. AI drafts are unverified.</p></div>
     <section className="card stack" style={{ gap: 16 }}>

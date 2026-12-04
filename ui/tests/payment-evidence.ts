@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
-import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/api/public/runtime-module';
-import type { RuntimeAdapter, RuntimeAdapterFrameReceiptResponse } from '../../core/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter, RuntimeAdapterFrameReceiptResponse } from '../../core/node/api/runtime-adapter/types';
 
 /** The embedded receipt monitor reads these same persisted activity journals. */
 export async function readCommittedPayment(page: Page, entityId: string, fromHeight: number) {

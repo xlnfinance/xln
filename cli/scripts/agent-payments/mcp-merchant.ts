@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { Mppx, Transport } from 'mppx/server';
-import { xlnMppServer } from '../../../core/api/payments/mpp-server';
-import { xlnMppMethod } from '../../../core/api/payments/mpp-method';
+import { xlnMppServer } from '../../../core/node/api/payments/mpp-server';
+import { xlnMppMethod } from '../../../core/node/api/payments/mpp-method';
 import { connectParticipant } from './connection';
 
 const path = process.argv[2];

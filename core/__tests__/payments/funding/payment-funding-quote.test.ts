@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { createGossipLayer } from '../../../network/p2p/gossip';
+import { createGossipLayer } from '../../../node/network/p2p/gossip';
 import type { Profile } from '../../../entity/profile';
 
 const OWNER = `0x${'1'.repeat(64)}`;

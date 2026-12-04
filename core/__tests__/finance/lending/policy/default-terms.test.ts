@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { handleLendingPolicy } from '../../../../entity/tx/handlers/payments/lending-policy';
 import { validateEntityTx } from '../../../../entity/tx-validation';
-import { buildDefaultBankTermsTxs } from '../../../../lendbook/default-terms';
-import { bankSavingsAdmissionError, validateLendingPolicies } from '../../../../lendbook/policy';
+import { buildDefaultBankTermsTxs } from '../../../../books/lend/default-terms';
+import { bankSavingsAdmissionError, validateLendingPolicies } from '../../../../books/lend/policy';
 import { LENDING_YEAR_MS } from '../../../../protocol/dispute/lending-covenant';
 import type { AccountTx } from '../../../../types/account';
 import { addr, entity, makeJurisdiction, makeState } from '../../../helpers/cross-j';

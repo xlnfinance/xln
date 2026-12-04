@@ -1,4 +1,4 @@
-import type { RuntimeReplica, XLNModule } from '@xln/core/api/public/runtime-module';
+import type { RuntimeReplica, XLNModule } from '@xln/core/node/api/public/runtime-module';
 
 type CatchupApi = Pick<
   XLNModule,

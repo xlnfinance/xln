@@ -4,14 +4,14 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { HDNodeWallet, JsonRpcProvider, ZeroHash, getBytes, isAddress } from 'ethers';
-import type { EntityTx, RuntimeInput } from '../../core/api/public/runtime-module';
+import type { EntityTx, RuntimeInput } from '../../core/node/api/public/runtime-module';
 import type { AccountFrame } from '../../core/types/account';
 import { withRuntimeCommittedRead } from '../../core/runtime/frame/lifecycle/writer-lock';
 import { accountNetBalance } from '../../frontend/src/lib/utils/ui/accountBalance';
 import { safeParse, safeStringify } from '../../core/protocol/serialization';
 import { requireBigInt } from '../../core/protocol/boundary/boundary-primitives';
 import { Depository__factory } from '../typechain-types';
-import { assertCanonicalRpcContractStack } from '../../core/orchestrator/bootstrap/contract-readiness';
+import { assertCanonicalRpcContractStack } from '../../core/node/orchestrator/bootstrap/contract-readiness';
 import { getJurisdictionIdentityRef } from '../../core/jurisdiction/machine/jurisdiction-runtime';
 import { computeAccountKey } from '../../core/jurisdiction/adapter/events/contract-codec';
 import { decodeInt512 } from '../../core/protocol/crypto/abi-money';

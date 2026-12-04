@@ -2,9 +2,9 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { decodeRelaySocketFrame } from '../../../api/server/network/relay-frame';
-import { serializeWsMessage } from '../../../network/p2p/ws-protocol';
-import { encodeMarketWireMessage } from '../../../network/relay/market/wire';
+import { decodeRelaySocketFrame } from '../../../node/api/server/network/relay-frame';
+import { serializeWsMessage } from '../../../node/network/p2p/ws-protocol';
+import { encodeMarketWireMessage } from '../../../node/network/relay/market/wire';
 
 test('a relay socket never decodes a binary non-peer frame as text', () => {
   const market = encodeMarketWireMessage({ type: 'market_snapshot_request', id: 'market-req-1' });

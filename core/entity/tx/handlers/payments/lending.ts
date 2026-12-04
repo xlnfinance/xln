@@ -2,7 +2,7 @@ import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 import type { AccountTx } from '../../../../types/account';
 import type { EntityInput, EntityState } from '../../../types';
 import type { EntityTx } from '../../../../types/entity-tx';
-import { normalizeInterestBps, normalizeLendingTerm } from '../../../../lendbook/state';
+import { normalizeInterestBps, normalizeLendingTerm } from '../../../../books/lend/state';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import type { AccountTxTarget } from '../account';

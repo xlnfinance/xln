@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
-import type { RuntimeAdapterViewFrame } from '../../core/api/public/runtime-module';
-import type { RuntimeAdapter } from '../../core/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame } from '../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import { enterStack } from './stack';
 
 test('hub opening excludes foreign stacks and rejects their pasted IDs', { tag: '@functional' }, async ({ page }) => {

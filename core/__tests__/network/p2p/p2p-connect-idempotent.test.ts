@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { Wallet, getBytes } from 'ethers';
 
-import { RuntimeP2P } from '../../../network/p2p/p2p';
+import { RuntimeP2P } from '../../../node/network/p2p/p2p';
 import { createEmptyEnv } from '../../../runtime';
 import { createJurisdictionGossipAnnouncement } from '../../../jurisdiction/gossip/announcement';
 

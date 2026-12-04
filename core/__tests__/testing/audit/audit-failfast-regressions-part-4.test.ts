@@ -83,7 +83,7 @@ import {
 import {
   assertCrossJurisdictionOrderAdmissible,
   findCrossJurisdictionBookAdmissionForAck,
-} from '../../../swapbook/cross-j/orderbook';
+} from '../../../books/swap/cross-j/orderbook';
 
 import {
   buildCrossJurisdictionMarketOffer,
@@ -158,7 +158,7 @@ import {
   ORDERBOOK_PRICE_SCALE,
   SWAP_LOT_SCALE,
   type OrderbookExtState,
-} from '../../../swapbook';
+} from '../../../books/swap';
 
 import {
   createEmptyEnv,
@@ -186,11 +186,11 @@ import { buffersEqual, safeStringify } from '../../../protocol/serialization';
 
 import type { ProofBodyStruct } from '../../../protocol/dispute/proof-body';
 
-import { hydrateAccountDocFromStorage, projectPortableAccountDoc } from '../../../storage/read/projections';
+import { hydrateAccountDocFromStorage, projectPortableAccountDoc } from '../../../node/storage/read/projections';
 
-import { validateStorageAccountDocValue } from '../../../storage/schema/authoritative-schema';
+import { validateStorageAccountDocValue } from '../../../node/storage/schema/authoritative-schema';
 
-import { decodeValidatedBuffer, encodeBuffer } from '../../../storage/codec/codec';
+import { decodeValidatedBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
 
 import { createDefaultDelta } from '../../../account/state/delta';
 
@@ -208,9 +208,9 @@ import { resolveHankoBoardDelays } from '../../../hanko/claims';
 import { signEntityHashes, verifyHankoForHash } from '../../../hanko/signing';
 
 
-import { handleMeshBootstrapLoopError } from '../../../orchestrator/mesh/mesh-bootstrap-fail-fast';
+import { handleMeshBootstrapLoopError } from '../../../node/orchestrator/mesh/mesh-bootstrap-fail-fast';
 
-import { fitCrossAmountsToOrderbook } from '../../../orchestrator/mm-node';
+import { fitCrossAmountsToOrderbook } from '../../../node/orchestrator/mm-node';
 
 import {
   clearReplayOutputSignerHints,

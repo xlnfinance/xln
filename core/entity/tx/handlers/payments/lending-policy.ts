@@ -1,8 +1,8 @@
 import type { EntityState } from '../../../types';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { prepareEntityTxState } from '../../../state-clone';
-import { ensureLendingState } from '../../../../lendbook/state';
-import { decodeLendingFacility, lendingFacilityKey, lendingTermsKey } from '../../../../lendbook/policy';
+import { ensureLendingState } from '../../../../books/lend/state';
+import { decodeLendingFacility, lendingFacilityKey, lendingTermsKey } from '../../../../books/lend/policy';
 import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
 import { addMessage } from '../../../frame-events';
 import { validateEntityTx } from '../../../tx-validation';

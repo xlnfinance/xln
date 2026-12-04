@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { JAdapter } from '../../../jurisdiction/adapter';
-import { handleReserveFaucet, parseReserveFaucetAmount } from '../../../api/server/faucet/reserve';
+import { handleReserveFaucet, parseReserveFaucetAmount } from '../../../node/api/server/faucet/reserve';
 import type { RuntimeReplica, RuntimeInput } from '../../../runtime/types';
 import { safeStringify } from '../../../protocol/serialization';
 

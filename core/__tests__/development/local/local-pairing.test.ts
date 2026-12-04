@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 
-import { verifyRuntimeAdapterAuthCredential } from '../../../api/runtime-adapter/security/auth';
-import { createLocalPairingController, isTrustedLocalPairingOrigin } from '../../../api/server/ownership/local-pairing';
+import { verifyRuntimeAdapterAuthCredential } from '../../../node/api/runtime-adapter/security/auth';
+import { createLocalPairingController, isTrustedLocalPairingOrigin } from '../../../node/api/server/ownership/local-pairing';
 import { safeStringify } from '../../../protocol/serialization';
 import type { RuntimeReplica } from '../../../runtime/types';
 

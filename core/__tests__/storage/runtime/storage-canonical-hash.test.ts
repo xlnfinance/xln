@@ -5,24 +5,24 @@ import {
   computeCanonicalEntityHash,
   computeCanonicalRuntimeStateHash,
   computeCanonicalStateHashFromEnv,
-} from '../../../storage/canonical-hash';
+} from '../../../node/storage/canonical-hash';
 import {
   computeRuntimePostStateComponentDigests,
   computeStorageFrameHash,
   computeStoragePostStateHash,
-} from '../../../storage/hashes';
-import { encodeBuffer } from '../../../storage/codec/codec';
-import { buildStorageLiveReplicaMetaCommitment } from '../../../storage/replica/replicas';
+} from '../../../node/storage/hashes';
+import { encodeBuffer } from '../../../node/storage/codec/codec';
+import { buildStorageLiveReplicaMetaCommitment } from '../../../node/storage/replica/replicas';
 import { createEmptyAccountJClaimAccumulator } from '../../../account/j-claims/j-claim-accumulator';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { encodeBoard, hashBoard } from '../../../entity/factory';
-import { applyCommand, createBook, replaceOrderbookPair } from '../../../swapbook';
-import { encodeReplicaMeta, hydrateEntityStateFromStorage, projectAccountDoc, projectEntityCoreDoc, projectReplicaMeta } from '../../../storage/read/projections';
+import { applyCommand, createBook, replaceOrderbookPair } from '../../../books/swap';
+import { encodeReplicaMeta, hydrateEntityStateFromStorage, projectAccountDoc, projectEntityCoreDoc, projectReplicaMeta } from '../../../node/storage/read/projections';
 import {
   commitEntityFrameCandidateState,
   createEntityFrameCandidateState,
 } from '../../../entity/state-clone';
-import type { RuntimeFrame } from '../../../storage/types';
+import type { RuntimeFrame } from '../../../node/storage/types';
 import type { AccountReplica } from '../../../types/account';
 import type { EntityReplica } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
@@ -32,11 +32,11 @@ import {
   buildDurableRuntimeMachineSnapshot,
   buildStorageRuntimeMachineSnapshot,
   projectReplayVerifiableRuntimeMachine,
-} from '../../../storage/wal/snapshot';
+} from '../../../node/storage/wal/snapshot';
 import { makeAccount as makeBaseAccount } from '../.././helpers/cross-j';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
-import { prepareRuntimeMachineGraphRows } from '../../../storage/wal/runtime-machine-graph';
+import { prepareRuntimeMachineGraphRows } from '../../../node/storage/wal/runtime-machine-graph';
 import { canonicalizeBinaryPayload } from '../../../protocol/serialization/binary-codec';
 
 const signerIds = [`0x${'11'.repeat(20)}`, `0x${'12'.repeat(20)}`];

@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
 
-import { reportDirectClientError, reportRelayClientError, RuntimeP2P } from '../../../network/p2p/p2p';
-import { RuntimeWsClient } from '../../../network/p2p/ws-client';
+import { reportDirectClientError, reportRelayClientError, RuntimeP2P } from '../../../node/network/p2p/p2p';
+import { RuntimeWsClient } from '../../../node/network/p2p/ws-client';
 import { deriveEncryptionKeyPair } from '../../../protocol/crypto/p2p-crypto';
 import { stopRuntimeP2P, stopRuntimeP2PAndWait } from '../../../runtime/envelope/p2p-lifecycle';
 import { createEmptyEnv } from '../../../runtime';
 import type { RuntimeReplica } from '../../../runtime/types';
-import { canonicalizeRuntimeWsAudience } from '../../../network/p2p/ws-protocol';
+import { canonicalizeRuntimeWsAudience } from '../../../node/network/p2p/ws-protocol';
 
 const RUNTIME_ID = `0x${'11'.repeat(20)}`;
 

@@ -1,5 +1,5 @@
 import { originatedRecipient } from './payment-receipt-view';
-import type { RuntimeActivityEvent } from '@xln/core/api/public/runtime-module';
+import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 
 export type MovementKind = 'payment' | 'swap' | 'settlement' | 'account' | 'onchain';
 export type MovementTone = 'settled' | 'inflight' | 'pending' | 'failed' | 'neutral';

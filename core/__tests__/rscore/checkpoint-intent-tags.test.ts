@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { decodeRscoreAccountStateTrees } from '../../rscore/checkpoint/checkpoint-restore-state';
-import { assertStorageSchemaVersion } from '../../storage/keys';
+import { assertStorageSchemaVersion } from '../../node/storage/keys';
 
 const trees = (rows: unknown[]) => decodeRscoreAccountStateTrees([[], [], rows, [], [], [], [], [], []]);
 

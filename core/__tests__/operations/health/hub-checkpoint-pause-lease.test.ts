@@ -11,7 +11,7 @@ const readHubNodeSource = (): string =>
     'hub/node/hub-reserves.ts',
     'hub/node/hub-http.ts',
     'hub-node.ts',
-  ].map(file => readFileSync(join(process.cwd(), 'core/orchestrator', file), 'utf8')).join('\n');
+  ].map(file => readFileSync(join(process.cwd(), 'core/node/orchestrator', file), 'utf8')).join('\n');
 
 const source = readHubNodeSource();
 

@@ -15,69 +15,69 @@ import {
   resolveRuntimeAdapterAuthSeed,
   verifyRuntimeAdapterAuthCredential,
   verifyRuntimeAdapterAuthKey,
-} from '../../../api/runtime-adapter/security/auth';
+} from '../../../node/api/runtime-adapter/security/auth';
 
 import {
   decodeRuntimeAdapterBrowserMessage,
   decodeRuntimeAdapterMessage,
   encodeRuntimeAdapterMessage,
   runtimeAdapterMaxMessageBytes,
-} from '../../../api/runtime-adapter/codec';
+} from '../../../node/api/runtime-adapter/codec';
 
-import { EmbeddedRuntimeAdapter } from '../../../api/runtime-adapter/embedded';
+import { EmbeddedRuntimeAdapter } from '../../../node/api/runtime-adapter/embedded';
 
-import { RemoteRuntimeAdapter } from '../../../api/runtime-adapter/remote';
+import { RemoteRuntimeAdapter } from '../../../node/api/runtime-adapter/remote';
 
-import { verifyRuntimeAdapterServerIdentity } from '../../../api/runtime-adapter/security/server-identity';
+import { verifyRuntimeAdapterServerIdentity } from '../../../node/api/runtime-adapter/security/server-identity';
 
-import { buildRuntimeAdapterOwnerBindingDigest } from '../../../api/runtime-adapter/security/owner-binding';
+import { buildRuntimeAdapterOwnerBindingDigest } from '../../../node/api/runtime-adapter/security/owner-binding';
 
-import { signRuntimeAdapterServerIdentity } from '../../../api/runtime-adapter/security/server-identity-signer';
+import { signRuntimeAdapterServerIdentity } from '../../../node/api/runtime-adapter/security/server-identity-signer';
 
-import { resolveRuntimeAdapterRead } from '../../../api/runtime-adapter/resolve';
+import { resolveRuntimeAdapterRead } from '../../../node/api/runtime-adapter/resolve';
 import {
   assertRuntimeAdapterGraphFrameWireBudget,
   type RuntimeAdapterGraphFrame,
-} from '../../../api/runtime-adapter/read/graph-frame';
+} from '../../../node/api/runtime-adapter/read/graph-frame';
 
-import { decryptRuntimeRecoveryBundle, deriveRuntimeRecoveryLookupKey } from '../../../storage/recovery/bundle/crypto';
+import { decryptRuntimeRecoveryBundle, deriveRuntimeRecoveryLookupKey } from '../../../node/storage/recovery/bundle/crypto';
 
-import { broadcastRuntimeAdapterTick, handleRuntimeAdapterMessage } from '../../../api/runtime-adapter/server';
+import { broadcastRuntimeAdapterTick, handleRuntimeAdapterMessage } from '../../../node/api/runtime-adapter/server';
 
 import {
   applyRuntimeAdapterCommandMarker,
   MAX_ACTIVE_RUNTIME_ADAPTER_COMMAND_LANES,
 } from '../../../runtime/command/frontier';
 
-import { decodeBuffer, encodeBuffer } from '../../../storage/codec/codec';
+import { decodeBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
 
-import { KEY_HEAD, STORAGE_SCHEMA_VERSION, hexBytes, keyLiveAccount, keyLiveEntity, keySnapshotAccountPrefix, keySnapshotBookPrefix, keySnapshotEntity, keySnapshotManifest, textBytes } from '../../../storage/keys';
+import { KEY_HEAD, STORAGE_SCHEMA_VERSION, hexBytes, keyLiveAccount, keyLiveEntity, keySnapshotAccountPrefix, keySnapshotBookPrefix, keySnapshotEntity, keySnapshotManifest, textBytes } from '../../../node/storage/keys';
 
-import { projectAccountDoc, projectEntityCoreDoc, projectEntityReplicaCoreView } from '../../../storage/read/projections';
+import { projectAccountDoc, projectEntityCoreDoc, projectEntityReplicaCoreView } from '../../../node/storage/read/projections';
 
 import {
   loadEntityAccountDocFromStorage,
   loadEntityStateFromStorage,
   loadEntityViewPageFromStorage,
-} from '../../../storage/read/read';
+} from '../../../node/storage/read/read';
 
 import type {
   RuntimeDbLike,
   RuntimeFrame,
   StorageHead,
   StorageSnapshotManifest,
-} from '../../../storage/types';
+} from '../../../node/storage/types';
 
 import type { AccountTx, Delta } from '../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { EntityReplica } from '../../../entity/types';
 import type { RuntimeReplica, RuntimeInput } from '../../../runtime/types';
 
-import type { BookState } from '../../../swapbook';
+import type { BookState } from '../../../books/swap';
 
-import { DEFAULT_SPREAD_DISTRIBUTION, type OrderbookExtState } from '../../../swapbook/types';
+import { DEFAULT_SPREAD_DISTRIBUTION, type OrderbookExtState } from '../../../books/swap/types';
 
-import { createGossipLayer } from '../../../network/p2p/gossip';
+import { createGossipLayer } from '../../../node/network/p2p/gossip';
 import type { Profile } from '../../../entity/profile';
 
 import { deriveSignerAddressSync, deriveSignerKeySync } from '../../../account/crypto';

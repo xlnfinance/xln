@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { freemem, loadavg, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { compareStableText } from '../../../protocol/serialization';
-import { sanitizeChildProcessEnv } from '../../../api/server/child-process-env';
+import { sanitizeChildProcessEnv } from '../../../node/api/server/child-process-env';
 import type {
   QaCodeFingerprint,
   QaPerfChildSample,

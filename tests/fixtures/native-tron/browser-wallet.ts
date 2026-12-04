@@ -23,7 +23,7 @@ const hashes = Object.fromEntries(await Promise.all(evidenceFiles.map(async path
 await Bun.write(`${out}/fixture.json`, JSON.stringify({ data, chainId: graph.chainId, sourceBefore, hashes }));
 // Exercise the aggregate's actual shard-bound HTTP handler against this TVM,
 // independently of the standalone runtime server's process-global config.
-const { proxyNativeRest } = await import('../../../core/orchestrator/proxy');
+const { proxyNativeRest } = await import('../../../core/node/orchestrator/proxy');
 const aggregate = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request =>
   proxyNativeRest(request, { 'content-type': 'application/json' }, { shardJurisdictionsPath: jurisdictions, rpc2Url: '' }) });
 try {
@@ -40,8 +40,8 @@ const orchestrated = process.argv.includes('--orchestrator');
 const meshDb = `${data}/browser-orchestrator`;
 if (orchestrated) await Bun.write(`${meshDb}/jurisdictions.json`, await Bun.file(jurisdictions).text());
 const apiCommand = orchestrated
-  ? ['bun', 'core/orchestrator/orchestrator.ts', '--port', '19804', '--db-root', meshDb, '--rpc-url', graph.chain.defaultRpc, '--relay-url', 'ws://localhost:19804/relay', '--public-ws-base-url', 'ws://localhost:19805']
-  : ['bun', 'core/api/server/index.ts', '--port', '19804'];
+  ? ['bun', 'core/node/orchestrator/orchestrator.ts', '--port', '19804', '--db-root', meshDb, '--rpc-url', graph.chain.defaultRpc, '--relay-url', 'ws://localhost:19804/relay', '--public-ws-base-url', 'ws://localhost:19805']
+  : ['bun', 'core/node/api/server/index.ts', '--port', '19804'];
 const api = Bun.spawn(apiCommand, {
   cwd: root, env: { ...process.env, XLN_RUNTIME_SEED: 'native-tron-browser-public-fixture',
     XLN_DB_PATH: `${data}/browser-server`, PUBLIC_RELAY_URL: 'ws://localhost:19805/relay', XLN_JURISDICTIONS_PATH: jurisdictions,

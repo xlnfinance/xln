@@ -2,25 +2,25 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { enforceApiBodyLimit, WATCHTOWER_PROXY_BODY_MAX_BYTES } from '../../../api/server/http-body-limit';
-import { handleWatchtowerProxy } from '../../../api/server/rpc/watchtower-proxy';
+import { enforceApiBodyLimit, WATCHTOWER_PROXY_BODY_MAX_BYTES } from '../../../node/api/server/http-body-limit';
+import { handleWatchtowerProxy } from '../../../node/api/server/rpc/watchtower-proxy';
 import { Wallet, hexlify, keccak256, toUtf8Bytes } from 'ethers';
 
 import { deriveSignerKeySync } from '../../../account/crypto';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { createEmptyEnv, enqueueRuntimeInput, processRuntime, readPersistedFrameJournal } from '../../../runtime.ts';
-import { buildRuntimeRecoveryBundle } from '../../../storage/recovery/bundle';
+import { buildRuntimeRecoveryBundle } from '../../../node/storage/recovery/bundle';
 import {
   buildTowerAppointmentOwnerMessage,
   decryptRuntimeRecoveryBundle,
   encryptRuntimeRecoveryBundle,
   encryptTowerPayloadForWatchSeed,
-} from '../../../storage/recovery/bundle/crypto';
+} from '../../../node/storage/recovery/bundle/crypto';
 import { serializeTaggedJson, safeStringify } from '../../../protocol/serialization';
-import type { JurisdictionConfig, TowerAppointmentV1 } from '../../../api/public/runtime-module';
-import { createWatchtowerStore } from '../../../watchtower/store';
-import { decodeStoredLookupDoc } from '../../../watchtower/store/decode';
-import { startStandaloneWatchtowerServer, type StandaloneWatchtowerServer } from '../../../watchtower/standalone-server';
+import type { JurisdictionConfig, TowerAppointmentV1 } from '../../../node/api/public/runtime-module';
+import { createWatchtowerStore } from '../../../node/watchtower/store';
+import { decodeStoredLookupDoc } from '../../../node/watchtower/store/decode';
+import { startStandaloneWatchtowerServer, type StandaloneWatchtowerServer } from '../../../node/watchtower/standalone-server';
 import { createTestJReplica } from '../../helpers/j-replica';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 
@@ -229,7 +229,7 @@ describe('standalone watchtower service', () => {
   });
 
   test('uses structured logging without direct console output', () => {
-    const source = readFileSync(join(process.cwd(), 'core/watchtower/standalone-server.ts'), 'utf8');
+    const source = readFileSync(join(process.cwd(), 'core/node/watchtower/standalone-server.ts'), 'utf8');
 
     expect(source).toContain("createStructuredLogger('watchtower.standalone')");
     expect(source).toContain('WATCHTOWER_CORS_HEADERS');

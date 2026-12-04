@@ -4,7 +4,7 @@
  * been checked; no generic decode<T> can mint trusted financial state here.
  */
 
-import type { RuntimeAdapterEntitySummary } from '../../../../api/runtime-adapter/types';
+import type { RuntimeAdapterEntitySummary } from '../../../../node/api/runtime-adapter/types';
 import {
   decodeHltEnvironmentManifest,
   requireHltAccountWorkerEvidence,

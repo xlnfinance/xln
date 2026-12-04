@@ -16,14 +16,14 @@ import { materializeEntityInfraContext } from '../../entity/consensus/proposal/i
 import { buildEntityHashesToSign } from '../../entity/consensus/input/hanko-witness';
 import { getEntityLeaderState } from '../../entity/consensus/leader';
 import type { EntityFrame } from '../../entity/types';
-import { createDirectRuntimeWsRoute } from '../../network/p2p/direct-runtime-bun';
+import { createDirectRuntimeWsRoute } from '../../node/network/p2p/direct-runtime-bun';
 import {
   deserializeWsMessage,
   hashHelloMessage,
   hashRuntimeWsFrame,
   serializeWsMessage,
   type RuntimeWsMessage,
-} from '../../network/p2p/ws-protocol';
+} from '../../node/network/p2p/ws-protocol';
 import {
   deriveEncryptionKeyPair,
   encryptPayload,

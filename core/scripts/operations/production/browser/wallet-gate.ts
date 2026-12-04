@@ -178,7 +178,7 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<void> => 
     'wallet-tower',
     process.execPath,
     [
-      join(input.repoRoot, 'core/watchtower/standalone-server.ts'),
+      join(input.repoRoot, 'core/node/watchtower/standalone-server.ts'),
       '--host',
       '127.0.0.1',
       '--port',

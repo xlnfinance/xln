@@ -3,9 +3,9 @@ import { decodeAccountTx } from '../../account/tx-validation';
 import { requireKnownEntityTxType } from '../../entity/tx/processing/catalog';
 import { FailureDispositionError } from '../../protocol/errors/failure-taxonomy';
 import { PersistentAccountStateMap } from '../../account/state/persistent-state-map';
-import { projectPortableAccountDoc } from '../../storage/read/projections';
-import { decodeValidatedBuffer, encodeBuffer } from '../../storage/codec/codec';
-import { validateStorageAccountDocValue } from '../../storage/schema/authoritative-schema';
+import { projectPortableAccountDoc } from '../../node/storage/read/projections';
+import { decodeValidatedBuffer, encodeBuffer } from '../../node/storage/codec/codec';
+import { validateStorageAccountDocValue } from '../../node/storage/schema/authoritative-schema';
 import { entity, makeAccount } from '../helpers/cross-j';
 
 // Obsolete peer payloads reject before interpretation; they cannot authorize financial mutation.

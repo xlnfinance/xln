@@ -20,8 +20,8 @@ const MULTILINGUAL_FILES = new Set([
   'docs/ios-storage-recovery-2026-09-13.md',
   'docs/three-hub-stage-2026-09-13.md',
   'docs/xln-gtm-review-2026-09-13.md',
-  'debates/server.ts',
-  'debates/tests/viral-surface.spec.ts',
+  'lab/debates/server.ts',
+  'lab/debates/tests/viral-surface.spec.ts',
   'frontend/src/lib/ai/xln-guide-context.ts',
   'frontend/src/lib/i18n/index.ts',
   'frontend/src/lib/i18n/locales/ru.json',
@@ -34,7 +34,7 @@ const BUNDLED_ARTIFACT_FILES = new Set(['ui/public/runtime.js']);
 
 // External projects retain their own source-language policy. Root XLN gates
 // must not classify their implementation or documentation as XLN source.
-const EXCLUDED_PREFIXES = ['.archive/', 'ai/', 'brainvault/'];
+const EXCLUDED_PREFIXES = ['.archive/', 'lab/ai/', 'brainvault/'];
 
 const trackedFiles = execFileSync('git', ['ls-files'], { encoding: 'utf8' }).split(/\r?\n/u).filter(Boolean);
 

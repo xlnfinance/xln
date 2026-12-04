@@ -1,7 +1,7 @@
 import type { AccountFailedHtlcLock, AccountFailedLendingDisbursement } from '../../../account/consensus/types';
 import type { AccountReplica, AccountTxBatch } from '../../../types/account';
 import type { EntityState } from '../../types';
-import { hasInboundPayment } from '../../../paybook/views';
+import { hasInboundPayment } from '../../../books/pay/views';
 
 export type FailedProposalHtlcFollowup =
   | Readonly<{ kind: 'absent' }>

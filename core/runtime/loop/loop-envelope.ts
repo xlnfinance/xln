@@ -15,7 +15,7 @@ import {
   tryOpenRuntimeWalDb,
   tryOpenStorageDb,
   type StorageDbRole,
-} from '../../storage/runtime-dbs.ts';
+} from '../../node/storage/runtime-dbs.ts';
 import type { EntityInput } from '../../entity/types.ts';
 import type { RuntimeReplica, RuntimeTx } from '../types.ts';
 import type { JInput } from '../../jurisdiction/machine/input.ts';

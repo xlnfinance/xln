@@ -6,8 +6,8 @@ import type {
   JAdapter,
   RuntimeReplica,
   XLNModule,
-} from "@xln/core/api/public/runtime-module";
-import { isNumberedEntity, toEntityId } from "@xln/core/api/public/runtime-module";
+} from "@xln/core/node/api/public/runtime-module";
+import { isNumberedEntity, toEntityId } from "@xln/core/node/api/public/runtime-module";
 
 import { getXLN, submitEntityInputs } from "#lib/stores/xlnStore.ts";
 import { toasts } from "#lib/stores/ui/toastStore.ts";

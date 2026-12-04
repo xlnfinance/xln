@@ -35,7 +35,7 @@ import {
   resolveScenarioIsolatedDbRoot,
 } from './harness/scenario-isolation';
 import { getScenario, resolveScenarioSet, SCENARIOS } from './runner/catalog';
-import { canonicalHubEngine } from '../orchestrator/process/hub-engine-plan';
+import { canonicalHubEngine } from '../node/orchestrator/process/hub-engine-plan';
 
 type PipedChildProcess = ChildProcessByStdio<null, Readable, Readable>;
 const SCENARIO_PORT_OFFSETS = [0, 1, 2, 3, 4] as const;
@@ -173,8 +173,8 @@ const verifyScenarioPersistence = async (
   const {
     computeCanonicalEntityHashesFromEnv,
     computeCanonicalStateHashFromEnv,
-  } = await import('../storage/canonical-hash');
-  const { buildDurableRuntimeMachineSnapshot } = await import('../storage/wal/snapshot');
+  } = await import('../node/storage/canonical-hash');
+  const { buildDurableRuntimeMachineSnapshot } = await import('../node/storage/wal/snapshot');
   const { buildRuntimeStateDiffReport } = await import('../qa/tools/runtime-state-diff');
   const { safeStringify } = await import('../protocol/serialization');
   const expected = computeCanonicalStateHashFromEnv(env);

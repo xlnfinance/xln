@@ -6,8 +6,8 @@ import { PersistentEntityCollectionMap } from '../../../entity/state/persistent-
 import { initCrontab, scheduleHook } from '../../../entity/scheduler';
 import type { ScheduledHook } from '../../../entity/scheduler/types';
 import type { EntityState, PaybookEntry } from '../../../entity/types';
-import { encodeBuffer } from '../../../storage/codec/codec';
-import { createSnapshot, readSnapshotDocs } from '../../../storage/database/lifecycle';
+import { encodeBuffer } from '../../../node/storage/codec/codec';
+import { createSnapshot, readSnapshotDocs } from '../../../node/storage/database/lifecycle';
 import {
   KEY_HEAD,
   KEY_LIVE_ENTITY_BRANCH,
@@ -17,15 +17,15 @@ import {
   STORAGE_SCHEMA_VERSION,
   keyLiveEntity,
   keyLiveEntityField,
-} from '../../../storage/keys';
-import { inspectSnapshotGraphRows } from '../../../storage/read/integrity/snapshot-graph';
-import { verifyLiveStorageIntegrity } from '../../../storage/read/integrity/live';
+} from '../../../node/storage/keys';
+import { inspectSnapshotGraphRows } from '../../../node/storage/read/integrity/snapshot-graph';
+import { verifyLiveStorageIntegrity } from '../../../node/storage/read/integrity/live';
 import {
   MAX_ENTITY_STORAGE_VALUE_BYTES,
   prepareEntityStorageLayout,
   readEntityStorageLayout,
-} from '../../../storage/schema/entity/layout';
-import type { StorageHead } from '../../../storage/types';
+} from '../../../node/storage/schema/entity/layout';
+import type { StorageHead } from '../../../node/storage/types';
 import { MemoryRuntimeDb } from '../../fixtures/storage/memory-runtime-db';
 
 const entityId = `0x${'31'.repeat(32)}`;

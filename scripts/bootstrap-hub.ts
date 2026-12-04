@@ -11,7 +11,7 @@ import { deriveSignerKeySync, deriveSignerAddressSync, registerSignerKey } from 
 import { encodeBoard, hashBoard } from '../core/entity/factory';
 import { createStructuredLogger } from '../core/support/logger';
 import { getPerfMs } from '../core/support/time';
-import { requireJurisdictionBlockTimeMs } from '../core/orchestrator/mesh/mesh-jurisdictions';
+import { requireJurisdictionBlockTimeMs } from '../core/node/orchestrator/mesh/mesh-jurisdictions';
 import type { ConsensusConfig } from '../core/entity/types';
 import type { RuntimeReplica } from '../core/runtime/types';
 import { importEntity } from '../core/runtime/registration/entity-creation';

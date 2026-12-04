@@ -1,6 +1,6 @@
-import { projectPortableAccountDoc } from '../../../storage/read/projections';
+import { projectPortableAccountDoc } from '../../../node/storage/read/projections';
 import { compareStableText } from '../../../protocol/serialization';
-import { buildCanonicalJReplicaSnapshot } from '../../../storage/wal/snapshot';
+import { buildCanonicalJReplicaSnapshot } from '../../../node/storage/wal/snapshot';
 import {
   createBalancedTsAccountShardAssignment,
   normalizeTsWorkerAccountId,

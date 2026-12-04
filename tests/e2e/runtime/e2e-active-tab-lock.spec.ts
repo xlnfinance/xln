@@ -1,5 +1,5 @@
 import type { RuntimeAdapterInspection } from '../../../ui/src/runtime/adapter';
-import type { RuntimeReplica } from '../../../core/api/public/runtime-module';
+import type { RuntimeReplica } from '../../../core/node/api/public/runtime-module';
 import { createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
 import { gotoApp, selectDemoMnemonic } from '../../utils/e2e-demo-users';
 import { expect, test, type BrowserContext, type Page } from '../../global-setup.mts';

@@ -13,8 +13,8 @@ import {
   resolveSecondaryJurisdictions,
   requireJurisdictionBlockTimeMs,
   type ResolvedMeshJurisdictionConfig,
-} from '../../../../orchestrator/mesh/mesh-jurisdictions';
-import { readMeshSeedOverrides, resolveMeshRuntimeSeed } from '../../../../orchestrator/mesh/mesh-seeds';
+} from '../../../../node/orchestrator/mesh/mesh-jurisdictions';
+import { readMeshSeedOverrides, resolveMeshRuntimeSeed } from '../../../../node/orchestrator/mesh/mesh-seeds';
 import { decodeCrossLoadReport, selectMarketMakerCrossRoutes } from './cross-boundary';
 import { publishHltDashboardPerfFromWorkDir, publishHltDashboardReport } from '../../../../qa/hlt/hlt-dashboard';
 import { decodeLoadFrame } from '../boundary/worker-boundary';

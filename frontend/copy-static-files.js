@@ -35,15 +35,15 @@ const STATIC_DIR = resolve(FRONTEND_DIR, process.env.XLN_STATIC_DIR || 'static')
 const fromStatic = (...parts) => resolve(STATIC_DIR, ...parts);
 
 const files = [
-  { src: '../jurisdictions/artifacts/contracts/Account.sol/Account.json', dest: 'static/contracts/Account.json' },
-  { src: '../jurisdictions/artifacts/contracts/Depository.sol/Depository.json', dest: 'static/contracts/Depository.json' },
-  { src: '../jurisdictions/artifacts/contracts/DepositoryBounds.sol/DepositoryBounds.json', dest: 'static/contracts/DepositoryBounds.json' },
-  { src: '../jurisdictions/artifacts/contracts/EntityProvider.sol/EntityProvider.json', dest: 'static/contracts/EntityProvider.json' },
-  { src: '../jurisdictions/artifacts/contracts/HankoVerifier.sol/HankoVerifier.json', dest: 'static/contracts/HankoVerifier.json' },
-  { src: '../jurisdictions/artifacts/contracts/HashLadderRegistry.sol/HashLadderRegistry.json', dest: 'static/contracts/HashLadderRegistry.json' },
-  { src: '../jurisdictions/artifacts/contracts/custody/NftCustody.sol/NftCustody.json', dest: 'static/contracts/NftCustody.json' },
-  { src: '../jurisdictions/artifacts/contracts/DeltaTransformer.sol/DeltaTransformer.json', dest: 'static/contracts/DeltaTransformer.json' },
-  { src: '../jurisdictions/artifacts/contracts/ERC20Mock.sol/ERC20Mock.json', dest: 'static/contracts/ERC20Mock.json' },
+  { src: '../jurisdictions/artifacts/modules/Account.sol/Account.json', dest: 'static/contracts/Account.json' },
+  { src: '../jurisdictions/artifacts/modules/Depository.sol/Depository.json', dest: 'static/contracts/Depository.json' },
+  { src: '../jurisdictions/artifacts/modules/DepositoryBounds.sol/DepositoryBounds.json', dest: 'static/contracts/DepositoryBounds.json' },
+  { src: '../jurisdictions/artifacts/modules/EntityProvider.sol/EntityProvider.json', dest: 'static/contracts/EntityProvider.json' },
+  { src: '../jurisdictions/artifacts/modules/HankoVerifier.sol/HankoVerifier.json', dest: 'static/contracts/HankoVerifier.json' },
+  { src: '../jurisdictions/artifacts/modules/HashLadderRegistry.sol/HashLadderRegistry.json', dest: 'static/contracts/HashLadderRegistry.json' },
+  { src: '../jurisdictions/artifacts/modules/custody/NftCustody.sol/NftCustody.json', dest: 'static/contracts/NftCustody.json' },
+  { src: '../jurisdictions/artifacts/modules/DeltaTransformer.sol/DeltaTransformer.json', dest: 'static/contracts/DeltaTransformer.json' },
+  { src: '../jurisdictions/artifacts/modules/ERC20Mock.sol/ERC20Mock.json', dest: 'static/contracts/ERC20Mock.json' },
 ];
 
 const buildInfoDir = fromFrontend('../jurisdictions/artifacts/build-info');

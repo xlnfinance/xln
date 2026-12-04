@@ -1,10 +1,10 @@
-import { buildDefaultBankTermsTxs } from '../../../core/lendbook/default-terms';
+import { buildDefaultBankTermsTxs } from '../../../core/books/lend/default-terms';
 import { state as base, executeSameJFinancialEntitySemanticVector } from './same-j-financial';
 import { handleLendingPolicy } from '../../../core/entity/tx/handlers/payments/lending-policy';
-import { applyCommittedLendingFollowup } from '../../../core/lendbook/committed';
-import { settleOverdueLendingLoan } from '../../../core/lendbook/lifecycle';
-import { summarizeLendingState } from '../../../core/lendbook/state';
-import { lendingTermsKey, lendingFacilityKey } from '../../../core/lendbook/policy';
+import { applyCommittedLendingFollowup } from '../../../core/books/lend/committed';
+import { settleOverdueLendingLoan } from '../../../core/books/lend/lifecycle';
+import { summarizeLendingState } from '../../../core/books/lend/state';
+import { lendingTermsKey, lendingFacilityKey } from '../../../core/books/lend/policy';
 import { entitySnapshotWire } from '../../../core/rscore/entity/snapshot-wire';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { canonicalAccountTxForFrameHash } from '../../../core/account/consensus/frame/hash';

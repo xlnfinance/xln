@@ -31,11 +31,11 @@ import {
   type ScheduledWakeTx,
 } from '../../../entity/scheduler/wake/scheduled-wake-validation';
 import { safeStringify } from '../../../protocol/serialization';
-import { computeCanonicalEntityHash } from '../../../storage/canonical-hash';
+import { computeCanonicalEntityHash } from '../../../node/storage/canonical-hash';
 import type { EntityReplica, EntityState } from '../../../entity/types';
 import type { RuntimeInput } from '../../../runtime/types';
-import { buildCanonicalRuntimeStateSnapshot, restoreDurableRuntimeSnapshot } from '../../../storage/wal/snapshot';
-import { buildLocalEntityProfile } from '../../../network/p2p/gossip/helper';
+import { buildCanonicalRuntimeStateSnapshot, restoreDurableRuntimeSnapshot } from '../../../node/storage/wal/snapshot';
+import { buildLocalEntityProfile } from '../../../node/network/p2p/gossip/helper';
 import { computeProfileHash } from '../../../entity/profile/profile-signing';
 import { makeAccount } from '../../helpers/cross-j';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';

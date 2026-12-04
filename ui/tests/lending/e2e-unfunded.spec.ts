@@ -3,8 +3,8 @@ import { enterStack } from '../stack';
 import { setBankPolicy } from './bank-policy';
 import { readAccount } from './financial-evidence';
 import { submitLoanRequest } from './loan-request';
-import type { RuntimeAdapter } from '../../../core/api/runtime-adapter/types';
-import type { RuntimeAdapterViewFrame } from '../../../core/api/public/runtime-module';
+import type { RuntimeAdapter } from '../../../core/node/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame } from '../../../core/node/api/public/runtime-module';
 
 test('an unapproved loan request leaves the bank serving real payments', { tag: '@functional' }, async ({ page }) => {
   test.setTimeout(50_000);

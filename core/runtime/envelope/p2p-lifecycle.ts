@@ -6,7 +6,7 @@
 
 import type { RuntimeReplica, RoutedEntityInput, RuntimeEntityInputsEnvelope } from '../types';
 import { createStructuredLogger, shortId } from '../../support/logger';
-import { RuntimeP2P, type GossipProfileFetchOptions, type P2PConfig } from '../../network/p2p/p2p';
+import { RuntimeP2P, type GossipProfileFetchOptions, type P2PConfig } from '../../node/network/p2p/p2p';
 import {
   getConfiguredOfficialFoundationSignerId,
   loadJurisdictions,
@@ -22,7 +22,7 @@ import { notifyRuntimeStateChanged } from '../frame/notifications';
 import { requestRuntimeLoopWake } from '../mempool/input-queue';
 import { enqueuePeerReadyProposeAccountsNow } from '../mempool/propose-accounts-now';
 
-export type { P2PConfig } from '../../network/p2p/p2p';
+export type { P2PConfig } from '../../node/network/p2p/p2p';
 
 export type RuntimeP2PLifecycleDeps = {
   ensureRuntimeInfrastructure: (env: RuntimeReplica) => NonNullable<RuntimeReplica['infrastructure']>;

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 
-import { decodeGossipProfileBatchRequest, selectProfileBatch } from '../../../network/p2p/gossip/profile-batch';
-import { RuntimeP2P } from '../../../network/p2p/p2p';
+import { decodeGossipProfileBatchRequest, selectProfileBatch } from '../../../node/network/p2p/gossip/profile-batch';
+import { RuntimeP2P } from '../../../node/network/p2p/p2p';
 import type { Profile } from '../../../entity/profile';
 import { createEmptyEnv } from '../../../runtime';
 
@@ -92,7 +92,7 @@ test('routeTo decodes from the wire with a decimal amount and rejects unknown ke
 });
 
 test('relay sinceSeq cursor returns exactly what was stored after the cursor, regardless of profile clocks', async () => {
-  const { createRelayStore, getProfileBatchPage, storeVerifiedGossipProfile } = await import('../../../network/relay/store');
+  const { createRelayStore, getProfileBatchPage, storeVerifiedGossipProfile } = await import('../../../node/network/relay/store');
   const store = createRelayStore('0x' + '1'.repeat(40));
   const older = { ...routedProfile(ALICE, false, [H1]), lastUpdated: 10 };
   const newer = { ...routedProfile(BOB, false, [H1]), lastUpdated: 1_000 };
@@ -106,7 +106,7 @@ test('relay sinceSeq cursor returns exactly what was stored after the cursor, re
 });
 
 test('relay sequence pages cannot skip profiles beyond one batch', async () => {
-  const { createRelayStore, getProfileBatchPage, storeVerifiedGossipProfile } = await import('../../../network/relay/store');
+  const { createRelayStore, getProfileBatchPage, storeVerifiedGossipProfile } = await import('../../../node/network/relay/store');
   const store = createRelayStore('0x' + '1'.repeat(40));
   const count = 1_005;
   for (let index = 0; index < count; index += 1) {
@@ -185,7 +185,7 @@ test('seed readiness refreshes again when a profile announces after the first cu
 });
 
 test('explicit gossip lookup never advances the directory cursor', async () => {
-  const { createRelayStore, getProfileBatchPage, storeVerifiedGossipProfile } = await import('../../../network/relay/store');
+  const { createRelayStore, getProfileBatchPage, storeVerifiedGossipProfile } = await import('../../../node/network/relay/store');
   const store = createRelayStore('0x' + '1'.repeat(40));
   storeVerifiedGossipProfile(store, routedProfile(ALICE, false, []));
   expect(getProfileBatchPage(store, { ids: [ALICE] })).toEqual({ profiles: [expect.objectContaining({ entityId: ALICE })] });

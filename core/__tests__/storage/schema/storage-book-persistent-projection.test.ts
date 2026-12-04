@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Level } from 'level';
 
-import { applyCommand, commitBookOverlay, createBook, reduceBookOrderQuantity } from '../../../swapbook';
-import { hydrateBookPricePageTree } from '../../../swapbook/pages/page';
-import { decodeValidatedBuffer, encodeBuffer } from '../../../storage/codec/codec';
-import { prepareStorageBookGraphWrite } from '../../../storage/commit/book-graph';
-import { readStorageBookGraph } from '../../../storage/read/book-graph';
+import { applyCommand, commitBookOverlay, createBook, reduceBookOrderQuantity } from '../../../books/swap';
+import { hydrateBookPricePageTree } from '../../../books/swap/pages/page';
+import { decodeValidatedBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
+import { prepareStorageBookGraphWrite } from '../../../node/storage/commit/book-graph';
+import { readStorageBookGraph } from '../../../node/storage/read/book-graph';
 import {
   branchRecordFromStorage,
   decodeStorageBookHeader,
@@ -17,13 +17,13 @@ import {
   projectStorageBookGraphChanges,
   projectStorageBookGraphRows,
   projectStorageBookHeader,
-} from '../../../storage/schema/book-graph-codec';
+} from '../../../node/storage/schema/book-graph-codec';
 import {
   KEY_LIVE_BOOK_BRANCH,
   KEY_LIVE_BOOK_LEAF,
   parseLiveBookBranchKey,
   parseLiveBookLeafKey,
-} from '../../../storage/keys';
+} from '../../../node/storage/keys';
 
 const paths: string[] = [];
 afterEach(() => {

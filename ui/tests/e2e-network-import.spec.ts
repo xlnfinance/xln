@@ -5,7 +5,7 @@
  * /api/jurisdictions): refused with its reason, nothing imported, wallet alive.
  */
 import { expect, test, type Page } from '@playwright/test';
-import type { RuntimeReplica } from '../../core/api/public/runtime-module';
+import type { RuntimeReplica } from '../../core/node/api/public/runtime-module';
 import { enterStack } from './stack';
 
 type DebugWindow = Window & { __xln?: { env(): RuntimeReplica | null } };

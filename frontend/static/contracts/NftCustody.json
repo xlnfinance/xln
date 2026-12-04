@@ -1,7 +1,7 @@
 {
   "_format": "hh3-artifact-1",
   "contractName": "NftCustody",
-  "sourceName": "contracts/custody/NftCustody.sol",
+  "sourceName": "modules/custody/NftCustody.sol",
   "abi": [
     {
       "inputs": [],
@@ -89,6 +89,6 @@
       }
     ]
   },
-  "inputSourceName": "project/contracts/custody/NftCustody.sol",
-  "buildInfoId": "solc-0_8_37-8ded33bf55dc036897fa509596fb1970c0c765d0"
+  "inputSourceName": "project/modules/custody/NftCustody.sol",
+  "buildInfoId": "solc-0_8_37-548f01c9146ca636aabd69c696026a6f68c396bd"
 }

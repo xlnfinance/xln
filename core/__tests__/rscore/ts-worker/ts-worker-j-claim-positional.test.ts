@@ -26,7 +26,7 @@ import type { AccountJClaimNode } from '../../../types/finance/account-j-claims'
 import type { AccountInput, AccountTx } from '../../../types/account';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import { createEmptyEnv } from '../../../runtime';
-import { projectPortableAccountDoc } from '../../../storage/read/projections';
+import { projectPortableAccountDoc } from '../../../node/storage/read/projections';
 import { installJurisdictions, makeAccount, makeJurisdiction } from '../../helpers/cross-j';
 
 const ZERO = `0x${'00'.repeat(32)}`;

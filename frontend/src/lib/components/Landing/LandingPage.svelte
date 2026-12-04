@@ -6,7 +6,7 @@
 
   const integrationSource = 'https://github.com/xlnfinance/xln/blob/main/docs/agent-payments.md';
   const example = `import { Mppx } from 'mppx/client';
-import { xlnMppClient } from './core/api/payments/mpp-client';
+import { xlnMppClient } from './core/node/api/payments/mpp-client';
 
 const client = Mppx.create({
   methods: [xlnMppClient(payerOptions)],

@@ -2,7 +2,7 @@ import type {
   EntityReplica,
   EntityState,
   RuntimeAdapterViewFrame,
-} from '@xln/core/api/public/runtime-module';
+} from '@xln/core/node/api/public/runtime-module';
 
 type AccountDoc = NonNullable<RuntimeAdapterViewFrame['activeEntity']>['accounts']['items'][number];
 type ReadMap<T> = T extends ReadonlyMap<infer Key, infer Value> ? ReadonlyMap<Key, Value> : T;

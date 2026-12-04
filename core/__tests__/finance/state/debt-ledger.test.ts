@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
 
 import { getJEventJurisdictionRef } from '../../../jurisdiction/machine/event-observation';
-import { decode, encode } from '../../../storage/codec/snapshot-coder';
+import { decode, encode } from '../../../node/storage/codec/snapshot-coder';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import {
   applyJEventRange,
@@ -20,8 +20,8 @@ import { applyJEvent } from '../../../entity/tx/j-events';
 import { computeCanonicalEntityConsensusStateHash, computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { applyEntityTx } from '../../../entity/tx/apply';
-import { hydrateEntityStateFromStorage, projectEntityCoreDoc } from '../../../storage/read/projections';
-import type { StorageEntityCoreDoc } from '../../../storage/types';
+import { hydrateEntityStateFromStorage, projectEntityCoreDoc } from '../../../node/storage/read/projections';
+import type { StorageEntityCoreDoc } from '../../../node/storage/types';
 import type { ConsensusConfig, EntityState, JurisdictionConfig } from '../../../entity/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';

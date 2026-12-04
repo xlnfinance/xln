@@ -13,11 +13,11 @@ import {
   replaceOrderbookPair,
   type BookState,
   type OrderCmd,
-} from '../../../swapbook';
+} from '../../../books/swap';
 import {
   decodeBookPricePageTree,
   projectBookPricePageTree,
-} from '../../../swapbook/pages/page';
+} from '../../../books/swap/pages/page';
 
 const hubProfile = {
   entityId: `0x${'11'.repeat(32)}`,

@@ -20,7 +20,7 @@ import type {
   RuntimeAdapterGraphFrame,
   RuntimeAdapterTimelineIndexPage,
   RuntimeActivityEvent,
-} from '@xln/core/api/public/runtime-module';
+} from '@xln/core/node/api/public/runtime-module';
 import {
   networkTrailFromSnapshots,
 } from '../../../../../core/scenarios/network-trail';

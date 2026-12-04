@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
-import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../../core/api/public/runtime-module';
-import type { RuntimeAdapter } from '../../../core/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter } from '../../../core/node/api/runtime-adapter/types';
 import { safeStringify } from '../../../core/protocol/serialization';
 
 type DebugWindow = Window & {

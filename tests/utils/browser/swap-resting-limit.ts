@@ -1,6 +1,6 @@
 import { expect, type Page, type TestInfo } from '../../global-setup.mts';
 import { formatUnits, parseUnits } from 'ethers';
-import { quoteAmountAtPriceForDecimals } from '../../../core/swapbook/types';
+import { quoteAmountAtPriceForDecimals } from '../../../core/books/swap/types';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { readAccount, readOrders, expectDeliveryDrained, type DebugWindow } from '../../../ui/tests/swap-evidence';
 import { LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';

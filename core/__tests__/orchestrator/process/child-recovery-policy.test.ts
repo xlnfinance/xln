@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import {
   persistChildFailureReceipt,
   type ChildFailureReceipt,
-} from '../../../orchestrator/process/child-failure-diagnostics';
+} from '../../../node/orchestrator/process/child-failure-diagnostics';
 import {
   decideChildFailure,
   selectChildFailureReason,
   shouldCaptureUnexpectedChildExit,
   type ChildFailureHistory,
-} from '../../../orchestrator/process/child-recovery-policy';
+} from '../../../node/orchestrator/process/child-recovery-policy';
 
 const crash = (reason: string) => ({
   role: 'hub' as const,

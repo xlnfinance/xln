@@ -1,4 +1,4 @@
-import { RuntimeP2P } from '../../../network/p2p/p2p';
+import { RuntimeP2P } from '../../../node/network/p2p/p2p';
 import { closeRuntimeDb, createEmptyEnv, enqueueRuntimeInput, processRuntime } from '../../../runtime';
 import {
   buildCryptographicProfileFixture,
@@ -13,19 +13,19 @@ import type { ServerWebSocket } from 'bun';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { createTestJReplica } from '../../helpers/j-replica';
-import { publishHubOwnerProfile } from '../../../orchestrator/hub/hub-visible-profiles';
-import { DaemonControlClient } from '../../../orchestrator/daemon-control';
-import { ProfileAuthorityUnavailableError } from '../../../network/relay/profile-authority-error';
+import { publishHubOwnerProfile } from '../../../node/orchestrator/hub/hub-visible-profiles';
+import { DaemonControlClient } from '../../../node/orchestrator/daemon-control';
+import { ProfileAuthorityUnavailableError } from '../../../node/network/relay/profile-authority-error';
 import { deriveEncryptionKeyPair, pubKeyToHex } from '../../../protocol/crypto/p2p-crypto';
-import { decodeRuntimeEntityInputsEnvelope } from '../../../network/p2p/auth/entity-input-envelope';
-import { createDirectRuntimeWsRoute, type DirectWebSocket } from '../../../network/p2p/direct-runtime-bun';
-import { RuntimeWsClient } from '../../../network/p2p/ws-client';
+import { decodeRuntimeEntityInputsEnvelope } from '../../../node/network/p2p/auth/entity-input-envelope';
+import { createDirectRuntimeWsRoute, type DirectWebSocket } from '../../../node/network/p2p/direct-runtime-bun';
+import { RuntimeWsClient } from '../../../node/network/p2p/ws-client';
 import {
   deserializeWsMessage,
   directRuntimeWsAudience,
   serializeWsMessage,
   type RuntimeWsMessage,
-} from '../../../network/p2p/ws-protocol';
+} from '../../../node/network/p2p/ws-protocol';
 import type { RuntimeEntityInputsEnvelope } from '../../../runtime/types';
 
 const SERVER_SEED = 'transport-readiness-server';

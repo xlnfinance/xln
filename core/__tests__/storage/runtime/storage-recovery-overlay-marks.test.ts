@@ -12,8 +12,8 @@ import {
 } from '../../../runtime';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { createCheckpointBarrierRuntimeTx } from '../../../runtime/checkpoint/barrier';
-import { readStorageFrameRecord } from '../../../storage';
-import { computeCanonicalStateHashFromEnv } from '../../../storage/canonical-hash';
+import { readStorageFrameRecord } from '../../../node/storage';
+import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
 import { safeStringify } from '../../../protocol/serialization';
 import { createTestJReplica } from '../../helpers/j-replica';
 

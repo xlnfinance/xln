@@ -9,13 +9,13 @@ import { TronSigner } from '../../../jurisdiction/adapter/operations/tron-signer
 import {
   assertWatchtowerSubmissionSupported,
   createWatchtowerSigner,
-} from '../../../watchtower/submission-support';
-import { encodeTowerCounterDisputeRemedy, runWatchtowerSweep } from '../../../watchtower/action';
-import { createWatchtowerStore } from '../../../watchtower/store';
+} from '../../../node/watchtower/submission-support';
+import { encodeTowerCounterDisputeRemedy, runWatchtowerSweep } from '../../../node/watchtower/action';
+import { createWatchtowerStore } from '../../../node/watchtower/store';
 import {
   buildTowerAppointmentOwnerMessage,
   encryptTowerPayloadForWatchSeed,
-} from '../../../storage/recovery/bundle/crypto';
+} from '../../../node/storage/recovery/bundle/crypto';
 import { PROOF_BODY_ABI } from '../../../protocol/dispute/proof-body';
 import { encodeInt512 } from '../../../protocol/crypto/abi-money';
 import type {
@@ -23,7 +23,7 @@ import type {
   TowerAppointmentV1,
   TowerCounterDisputeRemedy,
   TowerLastResortPayloadV1,
-} from '../../../storage/recovery/bundle/types';
+} from '../../../node/storage/recovery/bundle/types';
 
 const TRON_NILE_CHAIN_ID = 3448148188;
 const TRON_MAINNET_CHAIN_ID = 728126428;

@@ -6,7 +6,7 @@ import {
   forkBookState,
   getSwapExactQuoteLotMultipleAtPriceForDimensions,
   OrderbookCapacityError,
-} from '../../../../../../swapbook';
+} from '../../../../../../books/swap';
 import { createStructuredLogger, shortOrder } from '../../../../../../support/logger';
 import { resolveCrossJurisdictionExecutionPriceTicks } from '../../../../../../extensions/cross-j/orderbook';
 import {
@@ -22,7 +22,7 @@ import type {
   CrossOrderbookPass,
   PreparedCrossOffer,
 } from './types';
-import type { CrossJurisdictionWorkingOrderbookOffer } from '../../../../../../swapbook/swap-execution';
+import type { CrossJurisdictionWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
 
 const orderbookCrossLog = createStructuredLogger('orderbook.cross');
 

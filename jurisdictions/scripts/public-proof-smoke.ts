@@ -11,7 +11,7 @@ import { createEmptyBatch, type JBatch } from '../../core/jurisdiction/machine/b
 import { PROOF_BODY_ABI } from '../../core/protocol/dispute/proof-body';
 import { decodeInt512, decodeUint512, decodeUint768, encodeInt512 } from '../../core/protocol/crypto/abi-money';
 import { deriveDisputeTokenFinalization } from '../../core/protocol/dispute/finalization';
-import { assertCanonicalRpcContractStack } from '../../core/orchestrator/bootstrap/contract-readiness';
+import { assertCanonicalRpcContractStack } from '../../core/node/orchestrator/bootstrap/contract-readiness';
 import { Depository__factory } from '../typechain-types/index';
 
 type PublicJurisdiction = Readonly<{

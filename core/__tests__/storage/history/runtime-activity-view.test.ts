@@ -32,17 +32,17 @@ import {
   appendRuntimeActivityViewFrame,
   readRuntimeActivityViewStatus,
   resetRuntimeActivityViewAtFloor,
-} from '../../../storage/history/runtime-activity-view';
-import { readStorageFrameRecord, recoverStorageDbFromWal, resolveStorageRuntimeConfig } from '../../../storage';
-import { encodeBuffer } from '../../../storage/codec/codec';
-import { KEY_LIVE_ENTITY, keyFrame } from '../../../storage/keys';
-import { getStorageDb, withStorageConsistentRead } from '../../../storage/runtime-dbs';
-import { ensureRuntimeActivityView } from '../../../storage/history/runtime-activity-repair';
-import { buildRecoveryJournalFromStorageFrame } from '../../../storage/queries/history';
-import type { PersistenceQueryDeps } from '../../../storage/queries/deps';
-import { resolveRuntimeAdapterRead } from '../../../api/runtime-adapter/resolve';
-import { readRuntimeFrameReceipts } from '../../../api/runtime-adapter/frame-receipts';
-import type { RuntimeAdapterFrameReceiptResponse, RuntimeAdapterReadQuery } from '../../../api/runtime-adapter/types';
+} from '../../../node/storage/history/runtime-activity-view';
+import { readStorageFrameRecord, recoverStorageDbFromWal, resolveStorageRuntimeConfig } from '../../../node/storage';
+import { encodeBuffer } from '../../../node/storage/codec/codec';
+import { KEY_LIVE_ENTITY, keyFrame } from '../../../node/storage/keys';
+import { getStorageDb, withStorageConsistentRead } from '../../../node/storage/runtime-dbs';
+import { ensureRuntimeActivityView } from '../../../node/storage/history/runtime-activity-repair';
+import { buildRecoveryJournalFromStorageFrame } from '../../../node/storage/queries/history';
+import type { PersistenceQueryDeps } from '../../../node/storage/queries/deps';
+import { resolveRuntimeAdapterRead } from '../../../node/api/runtime-adapter/resolve';
+import { readRuntimeFrameReceipts } from '../../../node/api/runtime-adapter/frame-receipts';
+import type { RuntimeAdapterFrameReceiptResponse, RuntimeAdapterReadQuery } from '../../../node/api/runtime-adapter/types';
 
 const barrier = <T>() => {
   let resolve!: (value: T) => void;

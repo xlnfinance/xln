@@ -9,7 +9,7 @@
     runtimeViewQueryAtHeight,
   } from '#lib/stores/runtimeViewStore.ts';
   import { runtimeQueryClient } from '#lib/stores/runtimeQueryClient.ts';
-  import type { RuntimeAdapterViewFrame } from '@xln/core/api/public/runtime-module';
+  import type { RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
   import { REMOTE_RUNTIME } from '@xln/core/config/constants';
   import type { Tab } from '#lib/types/ui.ts';
   import EntityPanelTabs from './shell/EntityPanelTabs.svelte';

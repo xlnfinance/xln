@@ -24,8 +24,8 @@ import { encodeBoard, hashBoard } from '../../../entity/factory';
 import { signEntityHashes } from '../../../hanko/signing';
 import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
 import { createEmptyEnv } from '../../../runtime';
-import { getStaticSwapTokenDimensions, SWAP_LOT_SCALE } from '../../../swapbook/types';
-import { projectPortableAccountDoc } from '../../../storage/read/projections';
+import { getStaticSwapTokenDimensions, SWAP_LOT_SCALE } from '../../../books/swap/types';
+import { projectPortableAccountDoc } from '../../../node/storage/read/projections';
 
 /**
  * L2 parity: the worker-thread Account engine must be byte-identical to the

@@ -4,7 +4,7 @@ import * as runtime from '../../core/runtime';
 import { getLiveJAdapter } from '../../core/runtime/j-submit/live-jadapters';
 import { assertCertifiedRegistrationEvidenceStore, computeRegistrationEvidenceClaimHash }
   from '../../core/jurisdiction/machine/registration-evidence';
-import { readStorageFrameRecord } from '../../core/storage/read/read';
+import { readStorageFrameRecord } from '../../core/node/storage/read/read';
 import { safeStringify } from '../../core/protocol/serialization';
 import { loadJurisdictionsAsync } from '../../core/jurisdiction/adapter/kernel/jurisdiction-loader';
 import { getCertifiedBoardStackKey } from '../../core/jurisdiction/machine/board-registry';

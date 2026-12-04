@@ -42,7 +42,7 @@
     getRuntimeControllerAdapter,
     runtimeControllerHandle,
   } from '#lib/stores/runtimeControllerStore.ts';
-  import type { RuntimeAdapterBrainVaultResult } from '@xln/core/api/runtime-adapter/types';
+  import type { RuntimeAdapterBrainVaultResult } from '@xln/core/node/api/runtime-adapter/types';
   import { generateLazyEntityIdPreview } from '#lib/utils/identity/lazyEntityId.ts';
   import {
     BRAINVAULT_WORKER_CAP_STORAGE_KEY,

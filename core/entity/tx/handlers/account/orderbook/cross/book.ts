@@ -9,7 +9,7 @@ import {
   getSwapPairDimensions,
   type BookOrderState,
   type BookState,
-} from '../../../../../../swapbook';
+} from '../../../../../../books/swap';
 import { isCrossJurisdictionRouteExpired } from '../../../../../../extensions/cross-j';
 import { createStructuredLogger, shortOrder } from '../../../../../../support/logger';
 import {

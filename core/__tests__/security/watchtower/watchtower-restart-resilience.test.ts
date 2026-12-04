@@ -6,19 +6,19 @@ import { Wallet, ethers } from 'ethers';
 import { deriveSignerKeySync } from '../../../account/crypto';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { createEmptyEnv, enqueueRuntimeInput, processRuntime, readPersistedFrameJournal } from '../../../runtime.ts';
-import { buildRuntimeRecoveryBundle } from '../../../storage/recovery/bundle';
+import { buildRuntimeRecoveryBundle } from '../../../node/storage/recovery/bundle';
 import {
   buildTowerAppointmentOwnerMessage,
   deriveRuntimeRecoveryActionLookupKey,
   encryptRuntimeRecoveryBundle,
   encryptTowerPayloadForWatchSeed,
-} from '../../../storage/recovery/bundle/crypto';
-import type { JReplica, JurisdictionConfig, TowerLastResortPayloadV1, TowerAppointmentV1 } from '../../../api/public/runtime-module';
+} from '../../../node/storage/recovery/bundle/crypto';
+import type { JReplica, JurisdictionConfig, TowerLastResortPayloadV1, TowerAppointmentV1 } from '../../../node/api/public/runtime-module';
 import {
   encodeTowerCounterDisputeRemedy,
   runWatchtowerSweep,
-} from '../../../watchtower/action';
-import { startStandaloneWatchtowerServer, type StandaloneWatchtowerServer } from '../../../watchtower/standalone-server';
+} from '../../../node/watchtower/action';
+import { startStandaloneWatchtowerServer, type StandaloneWatchtowerServer } from '../../../node/watchtower/standalone-server';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 
 const addr = (byte: string): string => `0x${byte.repeat(20)}`;

@@ -9,13 +9,13 @@ import {
   resolveRuntimeWsMaxMessageBytes,
   serializeWsMessage,
   type RuntimeWsMessage,
-} from '../../../network/p2p/ws-protocol';
+} from '../../../node/network/p2p/ws-protocol';
 import {
   decodeRuntimeAdapterMessage,
   encodeRuntimeAdapterMessage,
   RuntimeAdapterMessageTooLargeError,
-} from '../../../api/runtime-adapter/codec';
-import { closeInvalidRuntimeAdapterMessage } from '../../../api/runtime-adapter/server';
+} from '../../../node/api/runtime-adapter/codec';
+import { closeInvalidRuntimeAdapterMessage } from '../../../node/api/runtime-adapter/server';
 import {
   assertRuntimeAdapterCommandTxAuthorized,
   markLocalRuntimeAdapterCommandTx,
@@ -29,7 +29,7 @@ import {
   unpackTransportValue,
 } from '../../../protocol/serialization/binary-codec';
 import type { RuntimeTx } from '../../../runtime/types';
-import type { RuntimeAdapterWireMessage } from '../../../api/runtime-adapter/wire-schema';
+import type { RuntimeAdapterWireMessage } from '../../../node/api/runtime-adapter/wire-schema';
 
 const previousWsMax = process.env['XLN_WS_MAX_MESSAGE_BYTES'];
 const previousRadapterMax = process.env['XLN_RADAPTER_MAX_MESSAGE_BYTES'];
@@ -306,7 +306,7 @@ describe('binary decoders reject msgpack reference extensions', () => {
 });
 
 test('explicit invalid transport limits never select defaults or poison the cache', async () => {
-  const { resolveRuntimeWsMaxMessageBytes } = await import('../../../network/p2p/ws-protocol');
+  const { resolveRuntimeWsMaxMessageBytes } = await import('../../../node/network/p2p/ws-protocol');
   const previous = process.env['XLN_WS_MAX_MESSAGE_BYTES'];
   try {
     process.env['XLN_WS_MAX_MESSAGE_BYTES'] = '1024';

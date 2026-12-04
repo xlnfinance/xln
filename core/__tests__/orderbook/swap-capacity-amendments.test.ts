@@ -11,8 +11,8 @@ import {
 } from '../../account/state/candidate-overlay';
 import { processOrderbookSwaps } from '../../entity/tx/handlers/account/orderbook';
 import { hasPendingFrameTokenDebit } from '../../entity/tx/handlers/account/orderbook/same/pass';
-import { computeBookCommitmentHash, createOrderbookExtState, getStaticSwapTokenDimensions } from '../../swapbook';
-import { markWorkingOrderbookOffer, normalizeSwapOfferForOrderbook } from '../../swapbook/swap-execution';
+import { computeBookCommitmentHash, createOrderbookExtState, getStaticSwapTokenDimensions } from '../../books/swap';
+import { markWorkingOrderbookOffer, normalizeSwapOfferForOrderbook } from '../../books/swap/swap-execution';
 import { addr, entity, makeState, makeJurisdiction, makeAccount, openWritableEntityAccounts } from '../helpers/cross-j';
 import vector from '../../../rscore/fixtures/entity-kernel/capacity-amendments.json';
 

@@ -1,19 +1,19 @@
 import { strict as assert } from 'node:assert';
 import * as runtime from '../../core/runtime';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../core/account/crypto';
-import { EmbeddedRuntimeAdapter } from '../../core/api/runtime-adapter/embedded';
+import { EmbeddedRuntimeAdapter } from '../../core/node/api/runtime-adapter/embedded';
 import { loadJurisdictionsAsync } from '../../core/jurisdiction/adapter/kernel/jurisdiction-loader';
 import { getLiveJAdapter } from '../../core/runtime/j-submit/live-jadapters';
-import { DEFAULT_SPREAD_DISTRIBUTION } from '../../core/swapbook/types';
+import { DEFAULT_SPREAD_DISTRIBUTION } from '../../core/books/swap/types';
 import { deriveDelta } from '../../core/account/utils';
 import { computeAccountStateRoot } from '../../core/account/commitment/state-root';
 import { safeStringify } from '../../core/protocol/serialization';
 import type { RuntimeReplica } from '../../core/runtime/types';
-import { createHubDirectRuntimeRoute } from '../../core/orchestrator/hub/hub-runtime-transport';
-import { startStandaloneRelayServer } from '../../core/network/relay/standalone-server';
+import { createHubDirectRuntimeRoute } from '../../core/node/orchestrator/hub/hub-runtime-transport';
+import { startStandaloneRelayServer } from '../../core/node/network/relay/standalone-server';
 // Canonical hub minimum (10 reference units); 10^18 rejected every same-J
 // order on the 6-decimal native TVM reference token.
-import { HUB_DEFAULT_MIN_TRADE_SIZE } from '../../core/orchestrator/mesh/mesh-common';
+import { HUB_DEFAULT_MIN_TRADE_SIZE } from '../../core/node/orchestrator/mesh/mesh-common';
 
 const sameJCase = process.env['XLN_TRON_SAME_J_CASE'];
 if (sameJCase !== undefined && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(sameJCase))

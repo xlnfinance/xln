@@ -1,5 +1,5 @@
 import { validateAccountReplica } from '../../account/validation/state-validation';
-import { validateLendingPolicies } from '../../lendbook/policy';
+import { validateLendingPolicies } from '../../books/lend/policy';
 import {
   FinancialDataCorruptionError,
   validateMapInstance,

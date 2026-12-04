@@ -7,7 +7,7 @@ import {
   deployRpc2JurisdictionStack,
   parseShardJurisdictions,
   resetLocalAnvilChains,
-} from '../../../orchestrator/j-select/jurisdictions';
+} from '../../../node/orchestrator/j-select/jurisdictions';
 
 const native = {
   name: 'Native TVM',

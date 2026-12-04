@@ -5,9 +5,9 @@ import { computeAccountStateRoot } from '../../../account/commitment/state-root'
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
 import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';
 import { applyAccountDisputeFinality } from '../../../account/settlement/j-finality';
-import { encodeBuffer, decodeValidatedBuffer } from '../../../storage/codec/codec';
-import { projectPortableAccountDoc, hydrateAccountDocFromStorage } from '../../../storage/read/projections';
-import { validateStorageAccountDocValue } from '../../../storage/schema/authoritative-schema';
+import { encodeBuffer, decodeValidatedBuffer } from '../../../node/storage/codec/codec';
+import { projectPortableAccountDoc, hydrateAccountDocFromStorage } from '../../../node/storage/read/projections';
+import { validateStorageAccountDocValue } from '../../../node/storage/schema/authoritative-schema';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { assertLendingCovenant, lendingCovenantHash, lendingExitAmount } from '../../../protocol/dispute/lending-covenant';
 import type { AccountReplica, AccountTx } from '../../../types/account';

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { buildPredeployedRestoreRpcBindings } from '../../../api/server/catalog/restore-rpc-bindings';
+import { buildPredeployedRestoreRpcBindings } from '../../../node/api/server/catalog/restore-rpc-bindings';
 import { getJurisdictionIdentityRef } from '../../../jurisdiction/machine/jurisdiction-runtime';
 
 const stack = (chainId: number, rpc: string, primary = false) => ({

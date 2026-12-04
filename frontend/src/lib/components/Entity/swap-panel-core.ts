@@ -3,7 +3,7 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
 
 import type { FrontendXlnFunctions } from '#lib/stores/xlnStore.ts';
 import { amountToUsd } from '#lib/utils/assetPricing.ts';
-import type { AccountCapacityView, ReceiveCapacityPlan } from '@xln/core/api/public/runtime-module';
+import type { AccountCapacityView, ReceiveCapacityPlan } from '@xln/core/node/api/public/runtime-module';
 import {
   defaultAccountDisputeConfigForRoleEvidence,
   type AccountRoleEvidence,

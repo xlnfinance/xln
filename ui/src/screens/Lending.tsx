@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { LENDING_TERM_MS } from '@xln/core/lendbook/state';
+import { LENDING_TERM_MS } from '@xln/core/books/lend/state';
 import { MANAGE, PageHead } from '../components/PageHead';
 import { LendingPositionSummary } from '../components/LendingPositionSummary';
 import { TokenIcon } from '../components/TokenPicker';

@@ -2,8 +2,8 @@ import { catalogTokenRegistry } from '../helpers/j-replica';
 import { expect, test } from 'bun:test';
 import { createDefaultDelta } from '../../account/state/delta';
 import { processOrderbookSwaps } from '../../entity/tx/handlers/account/orderbook';
-import { createOrderbookExtState, getStaticSwapTokenDimensions } from '../../swapbook/types';
-import { markWorkingOrderbookOffer, normalizeSwapOfferForOrderbook } from '../../swapbook/swap-execution';
+import { createOrderbookExtState, getStaticSwapTokenDimensions } from '../../books/swap/types';
+import { markWorkingOrderbookOffer, normalizeSwapOfferForOrderbook } from '../../books/swap/swap-execution';
 import { addr, entity, makeState, makeJurisdiction, makeAccount, openWritableEntityAccounts } from '../helpers/cross-j';
 
 const hub = entity('11');
@@ -141,7 +141,7 @@ test('unknown token metadata is canceled rather than halting admission', () => {
   expect(result.bookUpdates).toHaveLength(0);
 });
 
-import { computeBookCommitmentHash } from '../../swapbook';
+import { computeBookCommitmentHash } from '../../books/swap';
 import capacityVector from '../../../rscore/fixtures/entity-kernel/capacity.json';
 import { handleSwapResolve } from '../../account/tx/handlers/swap/resolve';
 import {

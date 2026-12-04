@@ -3,7 +3,7 @@ import { expect, type Page, type TestInfo } from '../../../global-setup.mts';
 import { API_BASE_URL } from '../../e2e-baseline';
 import { requireOwnedRelay } from './relay-silence';
 import { readAccount, readOrders, expectDeliveryDrained } from '../../../../ui/tests/swap-evidence';
-import { decodeMarketWireResponse, encodeMarketWireMessage } from '../../../../core/network/relay/market/wire';
+import { decodeMarketWireResponse, encodeMarketWireMessage } from '../../../../core/node/network/relay/market/wire';
 import { safeStringify } from '../../../../core/protocol/serialization';
 
 async function subscriptionLimit(page: Page) {

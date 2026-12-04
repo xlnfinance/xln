@@ -15,8 +15,8 @@ import type {
   TowerAppointmentV1,
   TowerReceiptV1,
   XLNModule,
-} from '@xln/core/api/public/runtime-module';
-import type { RuntimeRecoverySignerV1 } from '@xln/core/storage/recovery/bundle/types';
+} from '@xln/core/node/api/public/runtime-module';
+import type { RuntimeRecoverySignerV1 } from '@xln/core/node/storage/recovery/bundle/types';
 import { withRuntimeCommittedRead } from '@xln/core/runtime/frame/lifecycle/writer-lock';
 import { Wallet } from 'ethers';
 import { derivePrivateKey, walletSignerIndex } from './keys';

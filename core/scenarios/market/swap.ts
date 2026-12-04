@@ -24,7 +24,7 @@ import { deriveSwapNetAuthorization } from '../../account/swap/swap-net-authoriz
 import { getLiveJAdapterEntries } from '../../runtime/j-submit/live-jadapters';
 import type { EntityInput } from '../../entity/types';
 import { ethers } from 'ethers';
-import { getBestAsk, getStaticSwapTokenDimensions, SWAP_LOT_SCALE } from '../../swapbook';
+import { getBestAsk, getStaticSwapTokenDimensions, SWAP_LOT_SCALE } from '../../books/swap';
 import {
   bindScenarioJReplica,
   ensureJAdapter,
@@ -53,7 +53,7 @@ import {
 } from '../harness/helpers';
 import { disputeWindowText } from '../harness/story';
 import { tell } from '../harness/narration';
-import { createGossipLayer } from '../../network/p2p/gossip';
+import { createGossipLayer } from '../../node/network/p2p/gossip';
 import { getTokenInfo } from '../../account/utils';
 import { createTestEntityImportRuntimeTx } from '../../qa/entity-creation-fixture';
 import {
@@ -491,7 +491,7 @@ export async function swapWithOrderbook(env: RuntimeReplica): Promise<RuntimeRep
     const hub = getRegisteredEntity('2');
 
     // Initialize hub's orderbook extension (required for RJEA flow)
-    const { DEFAULT_SPREAD_DISTRIBUTION } = await import('../../swapbook');
+    const { DEFAULT_SPREAD_DISTRIBUTION } = await import('../../books/swap');
     snap(env, 'Hub opens an order book', {
       what: `Hub enables a ${getTokenInfo(ETH_TOKEN_ID).symbol}/${getTokenInfo(USDC_TOKEN_ID).symbol} order book. Customers send orders through their own account with Hub; Hub matches them.`,
       why: "Hub never takes custody of a pooled balance. Each fill is a change to the customer's own bilateral account, which the customer co-signs.",
@@ -773,7 +773,7 @@ export async function swapWithOrderbook(env: RuntimeReplica): Promise<RuntimeRep
     const [, hubRepAfter] = findReplica(env, hub.id);
     const extAfter = hubRepAfter.state.orderbookExt;
     if (extAfter?.books) {
-      const { renderAscii } = await import('../../swapbook');
+      const { renderAscii } = await import('../../books/swap');
       const book = extAfter.books.get('1/2');
       if (book) {
         console.log(`\n📚 ORDERBOOK STATE:`);
@@ -1427,7 +1427,7 @@ export async function multiPartyTrading(env: RuntimeReplica): Promise<RuntimeRep
     await converge(env);
 
     // Print orderbook
-    const { renderAscii } = await import('../../swapbook');
+    const { renderAscii } = await import('../../books/swap');
     const [, hubRep1] = findReplica(env, hub.id);
     const book1 = hubRep1.state.orderbookExt?.books?.get('1/2');
     if (book1) {

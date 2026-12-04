@@ -275,7 +275,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
     async ({ page }, testInfo) => {
       const {
         crossJurisdictionBookQtyLots,
-      }: typeof import('../core/swapbook/cross-j/quantity') = require('../core/swapbook/cross-j/quantity');
+      }: typeof import('../core/books/swap/cross-j/quantity') = require('../core/books/swap/cross-j/quantity');
       const baseline = await timedStep('cross_j_mm_fill.ensure_baseline', () =>
         ensureE2EBaseline(page, {
           apiBaseUrl: API_BASE_URL,

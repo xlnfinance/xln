@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { decodeStartupSigners } from '../../../api/server/startup-signers';
+import { decodeStartupSigners } from '../../../node/api/server/startup-signers';
 import { safeStringify } from '../../../protocol/serialization';
 
 describe('managed Runtime startup signer boundary', () => {

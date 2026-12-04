@@ -16,7 +16,7 @@
   import type { EntityWorkspaceRuntimeFrameContext } from '#lib/components/Entity/core/runtime-frame-context.ts';
   import type { EntityWorkspaceEmbeddedRuntimeContext } from '#lib/components/Entity/core/embedded-runtime-context.ts';
   import type { Tab } from '#lib/types/ui.ts';
-  import type { RuntimeReplica, EnvSnapshot } from '@xln/core/api/public/runtime-module';
+  import type { RuntimeReplica, EnvSnapshot } from '@xln/core/node/api/public/runtime-module';
   import { runtimeControllerHandle } from '#lib/stores/runtimeControllerStore.ts';
   import type { EntityOpenAction } from '#lib/view/utils/panelBridge.ts';
 

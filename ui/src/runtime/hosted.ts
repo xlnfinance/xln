@@ -22,7 +22,7 @@ import { readJson } from './http';
 import { waitFor } from './tx';
 import { accountDisputeConfig } from './financial/roles';
 import { entityTxOpensAccount } from './financial/open-account-match';
-import type { EntityTx, RuntimeAdapterEntitySummary, RuntimeReplica } from '@xln/core/api/public/runtime-module';
+import type { EntityTx, RuntimeAdapterEntitySummary, RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 import type { AccountDisputeConfig } from '@xln/core/account/config/dispute-config';
 import { deriveJurisdictionSignerIndex } from '@xln/core/jurisdiction/machine/config/signer-derivation';
 import { useApp, type VaultKind } from './store';

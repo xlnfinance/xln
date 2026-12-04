@@ -4,7 +4,7 @@ import { expect, test, type Page } from '../../global-setup.mts';
 import { gotoApp } from '../../utils/e2e-demo-users';
 import { requireIsolatedBaseUrl } from '../../utils/runtime/e2e-isolated-env';
 import { createWalletIdentity } from '../../../ui/tests/wallet-ui';
-import type { RuntimeReplica } from '../../../core/api/public/runtime-module';
+import type { RuntimeReplica } from '../../../core/node/api/public/runtime-module';
 
 const APP_BASE_URL = requireIsolatedBaseUrl('E2E_BASE_URL');
 const INIT_TIMEOUT = 30_000;

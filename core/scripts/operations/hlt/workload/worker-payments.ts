@@ -12,7 +12,7 @@
 import { collectHltEnvironmentManifest, isProductionEquivalentHltEnvironment } from '../boundary/environment-manifest';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { decodeSettlementEvidenceResponse } from '../../../../api/runtime-adapter/control/settlement-evidence';
+import { decodeSettlementEvidenceResponse } from '../../../../node/api/runtime-adapter/control/settlement-evidence';
 import { safeStringify } from '../../../../protocol/serialization';
 import type { RuntimeInput } from '../../../../runtime/types';
 import type { EntityTx } from '../../../../types/entity-tx';

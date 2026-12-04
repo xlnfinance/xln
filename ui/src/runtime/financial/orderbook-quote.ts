@@ -1,8 +1,8 @@
 import type { TokenDecimals } from '@xln/core/account/tx/units';
 import { SWAP_CONSTANTS } from '@xln/core/config/constants';
-import { deriveSameOrderbookPriceBandBounds, resolveOrderbookPriceReference } from '@xln/core/swapbook/price-band';
+import { deriveSameOrderbookPriceBandBounds, resolveOrderbookPriceReference } from '@xln/core/books/swap/price-band';
 import { formatAmount } from '../format';
-import { quoteAmountAtPriceForDecimals } from '@xln/core/swapbook/types';
+import { quoteAmountAtPriceForDecimals } from '@xln/core/books/swap/types';
 import type { BookLevel, BookView } from './orderbook';
 
 /** Fill a draft from the selected level; Cross never changes the chosen asset direction. */

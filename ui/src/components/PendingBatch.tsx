@@ -2,7 +2,7 @@ import { requestBatchSpeedUp } from '../runtime/financial/batch-fees';
 import { requireAdapter } from '../runtime/adapter';
 import { BatchFeeWarning, useBatchFeeQuote } from './BatchFeeWarning';
 import { useState } from 'react';
-import type { JBatch } from '@xln/core/api/public/runtime-module';
+import type { JBatch } from '@xln/core/node/api/public/runtime-module';
 import { Icon } from './Icons';
 import { useApp } from '../runtime/store';
 import { sendEntityTxs } from '../runtime/tx';

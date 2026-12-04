@@ -9,11 +9,11 @@ import {
   initialDevStartupProgressState,
   reduceDevStartupProgress,
 } from '../../scripts/dev/startup-events';
-import { verifyHelloAuth } from '../network/p2p/auth/hello-auth';
-import { deserializeWsMessage, serializeWsMessage } from '../network/p2p/ws-protocol';
-import { areHubChildrenReady } from '../orchestrator/hub/hub-mesh-readiness';
-import { relayAudienceFromWebUrl, resolveConfiguredRelayAudience } from '../orchestrator/mesh/relay-audience';
-import { resolveOrchestratorRelayUpgradeData } from '../orchestrator/support/runtime-support';
+import { verifyHelloAuth } from '../node/network/p2p/auth/hello-auth';
+import { deserializeWsMessage, serializeWsMessage } from '../node/network/p2p/ws-protocol';
+import { areHubChildrenReady } from '../node/orchestrator/hub/hub-mesh-readiness';
+import { relayAudienceFromWebUrl, resolveConfiguredRelayAudience } from '../node/orchestrator/mesh/relay-audience';
+import { resolveOrchestratorRelayUpgradeData } from '../node/orchestrator/support/runtime-support';
 
 const repoRoot = resolve(import.meta.dir, '../..');
 

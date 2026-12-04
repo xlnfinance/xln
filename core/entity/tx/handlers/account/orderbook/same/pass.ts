@@ -1,5 +1,5 @@
 import type { AccountReplica, AccountTx } from '../../../../../../types/account';
-import { deriveSameOrderbookPriceBandBounds } from '../../../../../../swapbook/price-band';
+import { deriveSameOrderbookPriceBandBounds } from '../../../../../../books/swap/price-band';
 import { haltRuntimeFailure } from '../../../../../../protocol/errors/failure-taxonomy';
 
 import type { EntityState } from '../../../../../types';
@@ -14,15 +14,15 @@ import {
   type BookState,
   type BookOrderState,
   type OrderbookExtState,
-} from '../../../../../../swapbook';
+} from '../../../../../../books/swap';
 import { SWAP_CONSTANTS } from '../../../../../../config/constants';
 import type { SwapPairPolicy } from '../../../../../../account/utils';
 import { createStructuredLogger, shortId, shortOrder } from '../../../../../../support/logger';
 import type {
   NormalizedOrderbookOffer,
   SameJurisdictionWorkingOrderbookOffer,
-} from '../../../../../../swapbook/swap-execution';
-import { normalizeSwapOfferForOrderbook, swapKey } from '../../../../../../swapbook/swap-execution';
+} from '../../../../../../books/swap/swap-execution';
+import { normalizeSwapOfferForOrderbook, swapKey } from '../../../../../../books/swap/swap-execution';
 import {
   hasQueuedSwapResolveForEntityState,
   queueUniqueSwapResolveForEntityState,

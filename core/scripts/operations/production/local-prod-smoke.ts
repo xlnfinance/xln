@@ -7,9 +7,9 @@ import { createConnection } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Level } from 'level';
-import { readStorageHead } from '../../../storage';
-import type { StorageHead } from '../../../storage/types';
-import { RemoteRuntimeAdapter } from '../../../api/runtime-adapter/remote';
+import { readStorageHead } from '../../../node/storage';
+import type { StorageHead } from '../../../node/storage/types';
+import { RemoteRuntimeAdapter } from '../../../node/api/runtime-adapter/remote';
 import {
   E2E_FATAL_LOG_TAIL_LINES,
   findFirstRuntimeFatalLogHit,
@@ -47,7 +47,7 @@ import {
 import { HUB_COUNT } from '../../../config/constants';
 import { readBooleanEnv } from '../../../config/environment';
 import { safeStringify } from '../../../protocol/serialization';
-import { assertRustHubBinaryFresh } from '../../../orchestrator/process/hub-engine-plan';
+import { assertRustHubBinaryFresh } from '../../../node/orchestrator/process/hub-engine-plan';
 import { resetOwnedLocalRunRoot } from '../../e2e/harness/local-run-root';
 import {
   decodeLoadFrame,

@@ -62,9 +62,9 @@ import {
   readStorageHead,
   saveRuntimeFrameToStorage,
   type StoragePersistenceBoundary,
-} from '../../../storage';
-import { encodeBuffer } from '../../../storage/codec/codec';
-import { KEY_HEAD } from '../../../storage/keys';
+} from '../../../node/storage';
+import { encodeBuffer } from '../../../node/storage/codec/codec';
+import { KEY_HEAD } from '../../../node/storage/keys';
 import { getPerfMs } from '../../../support/time';
 import type { CertifiedRegistrationEvidence, JReplica } from '../../../types/jurisdiction-runtime';
 import type { CertifiedEntityFrameLink, EntityState, JurisdictionConfig } from '../../../entity/types';

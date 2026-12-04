@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 
-import { handleLendingStateRequest } from '../../../api/server/entities/lending';
+import { handleLendingStateRequest } from '../../../node/api/server/entities/lending';
 import type { RuntimeReplica } from '../../../runtime/types';
 
 const entity = (byte: string): string => `0x${byte.repeat(32)}`;
@@ -32,10 +32,10 @@ describe('lending API boundary', () => {
 
   test('unauthenticated POST mutation routes are absent', () => {
     for (const path of [
-      'core/api/server/index.ts',
-      'core/orchestrator/hub-node.ts',
-      'core/orchestrator/hub/node/hub-http.ts',
-      'core/orchestrator/orchestrator.ts',
+      'core/node/api/server/index.ts',
+      'core/node/orchestrator/hub-node.ts',
+      'core/node/orchestrator/hub/node/hub-http.ts',
+      'core/node/orchestrator/orchestrator.ts',
     ]) {
       const source = readFileSync(path, 'utf8');
       expect(source).not.toContain("pathname === '/api/lending/offer'");

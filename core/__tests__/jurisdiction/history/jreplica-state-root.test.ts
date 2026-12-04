@@ -5,8 +5,8 @@ import {
   buildCanonicalJReplicaSnapshot,
   buildReplayVerifiableRuntimePostStateView,
   normalizePersistedSnapshotInPlace,
-} from '../../../storage/wal/snapshot';
-import { computeRuntimePostStateComponentDigests } from '../../../storage/hashes';
+} from '../../../node/storage/wal/snapshot';
+import { computeRuntimePostStateComponentDigests } from '../../../node/storage/hashes';
 import {
   applyTrustedJurisdictionRpcBindings,
   ensureLiveJAdapterForReplica,

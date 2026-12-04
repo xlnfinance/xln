@@ -141,11 +141,11 @@ test('review 3: dirty Pull drafts require a signer and wait behind an immutable 
 });
 
 test('review 4: native TRON appointments are built and admitted for TronSigner submission', async () => {
-  const { buildDelayedLastResortAppointments } = await import('../../../watchtower/last-resort-appointment');
-  const { deriveRuntimeSignerPrivateKey } = await import('../../../storage/recovery/bundle/seed-identity');
-  const { buildTowerAppointmentOwnerMessage } = await import('../../../storage/recovery/bundle/crypto');
-  const { handleTowerAppointment } = await import('../../../watchtower/http');
-  const { createWatchtowerStore } = await import('../../../watchtower/store');
+  const { buildDelayedLastResortAppointments } = await import('../../../node/watchtower/last-resort-appointment');
+  const { deriveRuntimeSignerPrivateKey } = await import('../../../node/storage/recovery/bundle/seed-identity');
+  const { buildTowerAppointmentOwnerMessage } = await import('../../../node/storage/recovery/bundle/crypto');
+  const { handleTowerAppointment } = await import('../../../node/watchtower/http');
+  const { createWatchtowerStore } = await import('../../../node/watchtower/store');
   const { mkdtemp, rm } = await import('node:fs/promises');
   const { env, state } = setup();
   const seed = 'test test test test test test test test test test test junk';

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { AccountAnnotationContext } from '#lib/network3d/timeline/accountAnnotation.ts';
-import type { Delta } from '@xln/core/api/public/runtime-module';
+import type { Delta } from '@xln/core/node/api/public/runtime-module';
 import { createAccountBars } from '#lib/network3d/AccountBarRenderer.ts';
 import { toDerivedAccountData, type DerivedAccountData } from '#lib/network3d/derivedAccount.ts';
 import { getGraphThemeColors } from './graph3d-renderer';

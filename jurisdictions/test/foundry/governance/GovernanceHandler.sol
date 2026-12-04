@@ -4,10 +4,10 @@ pragma solidity ^0.8.24;
 import {CommonBase} from "forge-std/Base.sol";
 import {StdCheats} from "forge-std/StdCheats.sol";
 import {StdUtils} from "forge-std/StdUtils.sol";
-import "../../../contracts/EntityProvider.sol";
-import "../../../contracts/Depository.sol";
-import "../../../contracts/EntityTypes.sol";
-import "../../../contracts/Types.sol";
+import "../../../modules/EntityProvider.sol";
+import "../../../modules/Depository.sol";
+import "../../../modules/EntityTypes.sol";
+import "../../../modules/Types.sol";
 import {XlnHanko} from "../helpers/XlnHanko.sol";
 
 /// @title GovernanceHandler

@@ -23,13 +23,13 @@ import {
   MAX_PHYSICAL_STORAGE_VALUE_BYTES,
   prepareBoundedStorageValueRows,
   readBoundedEncodedValue,
-} from '../../../storage/codec/bounded-value';
-import { encodeBuffer, writeBatch } from '../../../storage/codec/codec';
-import { createSnapshot, maybeRotateSnapshots, pruneWalBeforeHeight } from '../../../storage/database/lifecycle';
-import { iterateKeys } from '../../../storage/database/level';
-import { createSnapshotRuntimeMachineGraphView } from '../../../storage/database/snapshot-graph-view';
-import { inspectSnapshotGraphRows } from '../../../storage/read/integrity/snapshot-graph';
-import { exportConcreteCheckpointSource } from '../../../storage/read/concrete-checkpoint-source';
+} from '../../../node/storage/codec/bounded-value';
+import { encodeBuffer, writeBatch } from '../../../node/storage/codec/codec';
+import { createSnapshot, maybeRotateSnapshots, pruneWalBeforeHeight } from '../../../node/storage/database/lifecycle';
+import { iterateKeys } from '../../../node/storage/database/level';
+import { createSnapshotRuntimeMachineGraphView } from '../../../node/storage/database/snapshot-graph-view';
+import { inspectSnapshotGraphRows } from '../../../node/storage/read/integrity/snapshot-graph';
+import { exportConcreteCheckpointSource } from '../../../node/storage/read/concrete-checkpoint-source';
 import { toRuntimeMachineRootHash } from '../../../protocol/hashes';
 import {
   KEY_BOUNDED_VALUE_CHUNK,
@@ -37,20 +37,20 @@ import {
   KEY_SNAPSHOT_GRAPH,
   STORAGE_SCHEMA_VERSION,
   keyEntityContextPayload,
-} from '../../../storage/keys';
+} from '../../../node/storage/keys';
 import {
   prepareEntityContextPayloadRows,
   readEntityContextPayloads,
-} from '../../../storage/wal/entity-context-payload';
+} from '../../../node/storage/wal/entity-context-payload';
 import {
   decodeRuntimeMachineGraphLeaves,
   prepareRuntimeMachineGraphRows,
   prepareRuntimeMachineGraphWrite,
   readRuntimeMachineGraph,
-} from '../../../storage/wal/runtime-machine-graph';
-import { buildStorageRuntimeMachineSnapshot } from '../../../storage/wal/snapshot';
+} from '../../../node/storage/wal/runtime-machine-graph';
+import { buildStorageRuntimeMachineSnapshot } from '../../../node/storage/wal/snapshot';
 import type { EntityInfraContext } from '../../../types/entity/infra-context';
-import type { StorageHead } from '../../../storage/types';
+import type { StorageHead } from '../../../node/storage/types';
 import type { JReplica, JTx } from '../../../types/jurisdiction-runtime';
 
 const ENTITY_ID = `0x${'11'.repeat(32)}`;

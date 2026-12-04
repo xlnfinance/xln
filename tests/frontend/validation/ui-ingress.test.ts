@@ -4,7 +4,7 @@ import { CATALOG_TOKENS } from '../../../core/jurisdiction/machine/config/defaul
 import { requireBigInt } from '../../../frontend/src/lib/utils/boundary/index';
 import { parseAssistantSseLine } from '../../../frontend/src/lib/ai/xln-assistant-client';
 import { resolveJurisdictionChainId } from '../../../frontend/src/lib/stores/vault/vault-bootstrap';
-import type { JurisdictionConfig } from '../../../core/api/public/runtime-module';
+import type { JurisdictionConfig } from '../../../core/node/api/public/runtime-module';
 
 test('monetary previews preserve exact values and reject missing, fractional and malformed amounts', () => {
   expect(requireBigInt('900719925474099312345', 'MONEY_INVALID')).toBe(900719925474099312345n);

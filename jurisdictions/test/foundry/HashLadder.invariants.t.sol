@@ -5,7 +5,7 @@ import {Test, console} from "forge-std/Test.sol";
 import {XlnFixture} from "./helpers/XlnFixture.sol";
 import {XlnHanko} from "./helpers/XlnHanko.sol";
 import {HashLadderHandler} from "./handlers/HashLadderHandler.sol";
-import "../../contracts/Types.sol";
+import "../../modules/Types.sol";
 
 /// @notice Task C4, target 5: ordered-pair hash-ladder reveal slots.
 ///

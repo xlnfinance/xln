@@ -7,4 +7,4 @@
  * Human-audit importance: 82/100 — changing exports can alter every consumer.
  */
 export * from './runtime/composition';
-export * from './api/public/runtime-public';
+export * from './node/api/public/runtime-public';

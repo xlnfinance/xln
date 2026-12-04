@@ -5,12 +5,12 @@
  * authority; the committed HTLC receipt and both Accounts must agree with it.
  */
 import { expect, test, type Page } from '@playwright/test';
-import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/api/public/runtime-module';
+import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/public/runtime-module';
 import type {
   RuntimeAdapter,
   RuntimeAdapterFrameReceiptResponse,
   RuntimeAdapterPaymentRoutesResponse,
-} from '../../core/api/runtime-adapter/types';
+} from '../../core/node/api/runtime-adapter/types';
 import { safeStringify } from '../../core/protocol/serialization';
 import { readCommittedPayment } from './payment-evidence';
 import { enterStack, readWalletCheckpoint } from './stack';

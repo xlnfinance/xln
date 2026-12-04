@@ -10,13 +10,13 @@ import { enterStack, fundFromHub, readWalletCheckpoint, reopenStack, LOCAL_PASSW
 const hashModule = fileURLToPath(new URL('../../.logs/qa/browser-helpers/canonical-hash.mjs', import.meta.url));
 test.beforeAll(() => {
   mkdirSync(fileURLToPath(new URL('../../.logs/qa/browser-helpers/', import.meta.url)), { recursive: true });
-  execFileSync('bun', ['build', fileURLToPath(new URL('../../core/storage/canonical-hash.ts', import.meta.url)),
+  execFileSync('bun', ['build', fileURLToPath(new URL('../../core/node/storage/canonical-hash.ts', import.meta.url)),
     '--target=browser', '--outfile', hashModule], { timeout: 60_000, stdio: 'pipe' });
 });
 
 async function journal(page: Page, height: number) {
   return page.evaluate(async height => {
-    const debug = (window as Window & { __xln: { env(): import('../../core/api/public/runtime-module').RuntimeReplica; xln(): Promise<import('../../core/api/public/runtime-module').XLNModule> } }).__xln;
+    const debug = (window as Window & { __xln: { env(): import('../../core/node/api/public/runtime-module').RuntimeReplica; xln(): Promise<import('../../core/node/api/public/runtime-module').XLNModule> } }).__xln;
     const xln = await debug.xln();
     return JSON.stringify(await xln.readPersistedFrameJournal(debug.env(), height), (key, value) => key === 'runtimeSeed' ? undefined : typeof value === 'bigint' ? value.toString() : value);
   }, height);
@@ -25,7 +25,7 @@ async function journal(page: Page, height: number) {
 async function canonicalRoot(page: Page, height: number): Promise<string> {
   const moduleUrl = `/@fs${hashModule}`;
   return page.evaluate(async ({ height, moduleUrl }) => {
-    const debug = (window as Window & { __xln: { env(): import('../../core/api/public/runtime-module').RuntimeReplica; xln(): Promise<import('../../core/api/public/runtime-module').XLNModule> } }).__xln;
+    const debug = (window as Window & { __xln: { env(): import('../../core/node/api/public/runtime-module').RuntimeReplica; xln(): Promise<import('../../core/node/api/public/runtime-module').XLNModule> } }).__xln;
     const xln = await debug.xln();
     const env = debug.env();
     const canonical = await import(/* @vite-ignore */ moduleUrl);

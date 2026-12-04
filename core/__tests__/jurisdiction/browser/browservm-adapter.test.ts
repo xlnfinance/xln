@@ -3,7 +3,7 @@ import { detachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
 import { registerPendingCommittedJOutbox, splitJOutboxForDurableSubmit, hasReadyCommittedJOutbox } from '../../../runtime/j-submit/j-submit-state';
 import { getNextGovernanceSubmitTimestamp } from '../../../runtime/registration/governance-submit-state';
 import { submitRuntimeJOutbox } from '../../../runtime/j-submit/j-submit';
-import { buildCanonicalJReplicaSnapshot, buildDurableRuntimeMachineSnapshot, restoreDurableRuntimeSnapshot } from '../../../storage/wal/snapshot';
+import { buildCanonicalJReplicaSnapshot, buildDurableRuntimeMachineSnapshot, restoreDurableRuntimeSnapshot } from '../../../node/storage/wal/snapshot';
 import { registerSignerKey } from '../../../account/crypto';
 import { requireRuntimeMempool } from '../../../runtime/mempool/input-queue';
 import type { RuntimeReplica, RuntimeTx } from '../../../runtime/types';

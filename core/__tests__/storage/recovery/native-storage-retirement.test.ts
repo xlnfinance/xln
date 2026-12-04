@@ -22,18 +22,18 @@ import {
   recoverStorageDbFromWal,
   resolveStorageRuntimeConfig,
   verifyStorageTailIntegrity,
-} from '../../../storage';
-import { encodeBuffer } from '../../../storage/codec/codec';
+} from '../../../node/storage';
+import { encodeBuffer } from '../../../node/storage/codec/codec';
 import {
   KEY_HEAD,
   keyFrame,
   keyRscoreAccount,
   keyRscoreAccountRadixLeafNode,
   keyRscoreCheckpoint,
-} from '../../../storage/keys';
-import { buildRecoveryJournalFromStorageFrame } from '../../../storage/queries/history';
-import { assertTypeScriptStorageNamespaces } from '../../../storage/read/integrity/native-authority';
-import type { RuntimeFrame, StorageRscoreCheckpointRef } from '../../../storage/types';
+} from '../../../node/storage/keys';
+import { buildRecoveryJournalFromStorageFrame } from '../../../node/storage/queries/history';
+import { assertTypeScriptStorageNamespaces } from '../../../node/storage/read/integrity/native-authority';
+import type { RuntimeFrame, StorageRscoreCheckpointRef } from '../../../node/storage/types';
 
 const opened: RuntimeReplica[] = [];
 const ownerEntityId = `0x${'aa'.repeat(32)}`;

@@ -4,10 +4,10 @@ import {
   createDirectRuntimeWsRoute as createProductionDirectRuntimeWsRoute,
   hasUndeliveredDirectRuntimeSessionBytes,
   isCleanDirectRuntimeSessionClose,
-} from '../../../network/p2p/direct-runtime-bun';
+} from '../../../node/network/p2p/direct-runtime-bun';
 import { decryptPayload, deriveEncryptionKeyPair, encryptPayload, pubKeyToHex } from '../../../protocol/crypto/p2p-crypto';
-import { hashHelloMessage, hashRuntimeWsFrame, serializeWsMessage, deserializeWsMessage, type RuntimeWsMessage } from '../../../network/p2p/ws-protocol';
-import { verifyHelloAuth, verifyRuntimeWsFrameAuth } from '../../../network/p2p/auth/hello-auth';
+import { hashHelloMessage, hashRuntimeWsFrame, serializeWsMessage, deserializeWsMessage, type RuntimeWsMessage } from '../../../node/network/p2p/ws-protocol';
+import { verifyHelloAuth, verifyRuntimeWsFrameAuth } from '../../../node/network/p2p/auth/hello-auth';
 import { XLN_PROTOCOL_VERSION } from '../../../protocol/version';
 import { encodeBinaryPayload } from '../../../protocol/serialization/binary-codec';
 import type { RoutedEntityInput, RuntimeEntityInputsEnvelope } from '../../../runtime/types';

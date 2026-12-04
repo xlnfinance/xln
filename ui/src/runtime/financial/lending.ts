@@ -4,11 +4,11 @@ import type { TokenDecimals } from '@xln/core/account/tx/units';
  * txs are the frontend's exact shapes; the pool and loan state is served by
  * the hub runtime's HTTP API, so it is live only against a hosted runtime.
  */
-import type { EntityTx } from '@xln/core/api/public/runtime-module';
-import { computeLendingInterest, normalizeInterestBps, normalizeLendingTerm, lendingLoanMaximumAmount } from '@xln/core/lendbook/state';
+import type { EntityTx } from '@xln/core/node/api/public/runtime-module';
+import { computeLendingInterest, normalizeInterestBps, normalizeLendingTerm, lendingLoanMaximumAmount } from '@xln/core/books/lend/state';
 import type { LendingRisk } from '@xln/core/account/validation/lending-risk';
 import { parseAmount } from '../format';
-import { decodeLendingBankTerms, decodeLendingFacility } from '@xln/core/lendbook/policy';
+import { decodeLendingBankTerms, decodeLendingFacility } from '@xln/core/books/lend/policy';
 import type { LendingTermId, LendingBankTerms, LendingFacility, LendingLoan as CoreLendingLoan } from '@xln/core/types/finance/lending';
 
 export function previewLendingTerms(amount: string, rate: string, decimals: TokenDecimals, late?: { termMs: number; lateMs: number }) {

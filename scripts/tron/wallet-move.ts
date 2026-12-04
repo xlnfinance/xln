@@ -2,10 +2,10 @@ import { strict as assert } from 'node:assert';
 import { resolve } from 'node:path';
 import { getBytes, Wallet, zeroPadValue } from 'ethers';
 import * as runtime from '../../core/runtime';
-import { EmbeddedRuntimeAdapter } from '../../core/api/runtime-adapter/embedded';
+import { EmbeddedRuntimeAdapter } from '../../core/node/api/runtime-adapter/embedded';
 import { getLiveJAdapter } from '../../core/runtime/j-submit/live-jadapters';
 import { registerSignerKey } from '../../core/account/crypto';
-import { readStorageFrameRecord } from '../../core/storage/read/read';
+import { readStorageFrameRecord } from '../../core/node/storage/read/read';
 import { safeStringify } from '../../core/protocol/serialization';
 import { buildBroadcastTx, buildExternalToReserveTx, buildReserveToExternalEoaTx }
   from '../../frontend/src/lib/components/Entity/account/entity-action-txs';

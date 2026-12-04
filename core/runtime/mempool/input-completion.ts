@@ -1,7 +1,7 @@
 import { safeStringify } from '../../protocol/serialization';
 import { sleep } from '../../support/boundary-guards';
 import type { RuntimeInput, RuntimeReplica } from '../types';
-import type { RuntimeFrame } from '../../storage/types';
+import type { RuntimeFrame } from '../../node/storage/types';
 
 type RuntimeInputCommitRecord =
   | { state: { height: number }; runtimeInput: RuntimeInput }

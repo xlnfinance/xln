@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { parseUnits } from 'ethers';
-import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/api/public/runtime-module';
-import type { RuntimeAdapter } from '../../core/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import { safeStringify } from '../../core/protocol/serialization';
 import { enterStack, reopenStack } from './stack';
 

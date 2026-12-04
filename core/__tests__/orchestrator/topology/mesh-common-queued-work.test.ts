@@ -8,7 +8,7 @@ import {
   hasQueuedExtendCredit,
   hasQueuedOpenAccount,
   summarizeRuntimeQuiescence,
-} from '../../../orchestrator/mesh/mesh-common';
+} from '../../../node/orchestrator/mesh/mesh-common';
 import { buildCollectiveEntityProposalTx } from '../../../entity/auth/authorization';
 import { hashEntityCommand, hashEntityCommandTxs, signedEntityCommandTx } from '../../../entity/command/command-codec';
 import type { EntityTx } from '../../../types/entity-tx';

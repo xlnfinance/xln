@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { defaultAccountDisputeConfigForRoleEvidence } from '../../../../account/config/dispute-config';
 import { deriveDelta, isLeftEntity } from '../../../../account/utils';
 import { validateAccountDeltas } from '../../../../account/validation/delta-validation';
-import { DaemonControlClient } from '../../../../orchestrator/daemon-control';
+import { DaemonControlClient } from '../../../../node/orchestrator/daemon-control';
 import { requireBoundaryRecord } from '../../../../protocol/boundary-validation';
 import { safeStringify } from '../../../../protocol/serialization';
 import { decodeEntitySummaries, decodeHubSettlementCounters, decodeRuntimeManifestEntries, selectLocalHubIdentity } from '../boundary/worker-boundary';

@@ -7,14 +7,14 @@ import { Level } from 'level';
 import { deriveSignerAddressSync, deriveSignerKeySync } from '../../../account/crypto';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { generateLazyEntityId } from '../../../entity/factory';
-import { applyCommand, createBook } from '../../../swapbook/core';
-import { replaceOrderbookPair } from '../../../swapbook/order-index';
+import { applyCommand, createBook } from '../../../books/swap/core';
+import { replaceOrderbookPair } from '../../../books/swap/order-index';
 import {
   createOrderbookExtState,
   getStaticSwapTokenDimensions,
   getSwapLotScaleForDecimals,
   quoteAmountAtPriceForDecimals,
-} from '../../../swapbook/types';
+} from '../../../books/swap/types';
 import {
   RSCORE_PROTOCOL_FINGERPRINT,
   RscoreProcessClient,
@@ -26,7 +26,7 @@ import {
 import { entityDeterministicContextWire } from '../../../rscore/entity/round-wire';
 import { entityOwnedSectionDigests, entitySnapshotWire } from '../../../rscore/entity/snapshot-wire';
 import { initCrontab, scheduleHook } from '../../../entity/scheduler';
-import { prepareRscoreCheckpointStorage } from '../../../storage/schema/rscore/checkpoint';
+import { prepareRscoreCheckpointStorage } from '../../../node/storage/schema/rscore/checkpoint';
 import {
   accountConsensusWire,
   accountEnvelopeWire,

@@ -2,10 +2,10 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { normalizeDbNamespace, resolveDbNamespace } from '../../../storage/runtime-dbs';
+import { normalizeDbNamespace, resolveDbNamespace } from '../../../node/storage/runtime-dbs';
 
 test('runtime storage DB boundary uses structured logging without direct console output', () => {
-  const source = readFileSync(join(process.cwd(), 'core/storage/runtime-dbs.ts'), 'utf8');
+  const source = readFileSync(join(process.cwd(), 'core/node/storage/runtime-dbs.ts'), 'utf8');
 
   expect(source).toContain("const storageLog = createStructuredLogger('runtime.storage');");
   expect(source).toContain("storageLog.warn('storage_db.blocked'");
@@ -17,7 +17,7 @@ test('runtime storage DB boundary uses structured logging without direct console
 });
 
 test('runtime storage persistence telemetry uses structured logging', () => {
-  const source = readFileSync(join(process.cwd(), 'core/storage/index.ts'), 'utf8');
+  const source = readFileSync(join(process.cwd(), 'core/node/storage/index.ts'), 'utf8');
 
   expect(source).toContain("const storageLog = createStructuredLogger('runtime.storage');");
   expect(source).toContain("storageLog.info('persist.frame'");

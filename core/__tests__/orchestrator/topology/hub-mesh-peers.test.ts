@@ -5,14 +5,14 @@ import { join } from 'node:path';
 
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { encodeBoard, hashBoard } from '../../../entity/factory';
-import { createMarketMakerIdentityResolver } from '../../../orchestrator/market-maker/identity-resolver';
+import { createMarketMakerIdentityResolver } from '../../../node/orchestrator/market-maker/identity-resolver';
 import {
   bindHubMesh,
   hubMeshReady,
   parseConfiguredPeerIdentities,
   type ConfiguredPeerIdentity,
-} from '../../../orchestrator/mesh/hub-mesh-peers';
-import { resetMeshJurisdictionsCache } from '../../../orchestrator/mesh/mesh-jurisdictions';
+} from '../../../node/orchestrator/mesh/hub-mesh-peers';
+import { resetMeshJurisdictionsCache } from '../../../node/orchestrator/mesh/mesh-jurisdictions';
 import { safeStringify } from '../../../protocol/serialization';
 
 const entity = (byte: string): string => `0x${byte.repeat(32)}`;

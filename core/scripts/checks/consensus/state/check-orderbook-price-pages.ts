@@ -15,9 +15,9 @@ const FORBIDDEN_IDENTIFIERS = new Set([
   'getWritableBookLevel',
 ]);
 const SCOPES = [
-  '/core/swapbook/',
-  '/core/storage/',
-  '/core/api/runtime-adapter/',
+  '/core/books/swap/',
+  '/core/node/storage/',
+  '/core/node/api/runtime-adapter/',
   '/core/entity/tx/handlers/account/orderbook/',
   '/core/scripts/operations/hlt/',
 ];
@@ -84,7 +84,7 @@ for (const source of program.getSourceFiles()) {
   const path = source.fileName.replaceAll('\\', '/');
   if (!path.includes('/core/') || path.includes('/core/__tests__/')) continue;
   if (SCOPES.some(scope => path.includes(scope))) visitForbiddenIdentifiers(source, source);
-  if (path.endsWith('/core/swapbook/core.ts')) checkHotMatcher(source);
+  if (path.endsWith('/core/books/swap/core.ts')) checkHotMatcher(source);
   if (
     path.endsWith('/core/entity/tx/handlers/account/orderbook/same/pass.ts') ||
     path.endsWith('/core/entity/tx/handlers/account/orderbook/cross/book.ts')
@@ -92,20 +92,20 @@ for (const source of program.getSourceFiles()) {
 }
 
 const storageFiles = program.getSourceFiles().filter(source =>
-  source.fileName.replaceAll('\\', '/').includes('/core/storage/'));
+  source.fileName.replaceAll('\\', '/').includes('/core/node/storage/'));
 for (const source of storageFiles) {
   const text = source.getFullText();
   if (text.includes('projectBookForStorage')) report(source, source, 'book-blob-projection');
   if (text.includes('projectBookPricePageTree')) report(source, source, 'book-flat-page-projection');
   if (text.includes('decodeBookPricePageTree')) report(source, source, 'book-flat-page-hydration');
 }
-const bookCodec = ts.sys.readFile('core/storage/schema/book-graph-codec.ts') ?? '';
+const bookCodec = ts.sys.readFile('core/node/storage/schema/book-graph-codec.ts') ?? '';
 if (!bookCodec.includes('projectStorageBookGraphChanges')) {
-  violations.push('core/storage/schema/book-graph-codec.ts:dirty-path-writer-missing');
+  violations.push('core/node/storage/schema/book-graph-codec.ts:dirty-path-writer-missing');
 }
-const storageIndex = ts.sys.readFile('core/storage/index.ts') ?? '';
+const storageIndex = ts.sys.readFile('core/node/storage/index.ts') ?? '';
 if (!storageIndex.includes('bookGraphWrites')) {
-  violations.push('core/storage/index.ts:book-graph-batch-missing');
+  violations.push('core/node/storage/index.ts:book-graph-batch-missing');
 }
 
 if (violations.length > 0) throw new Error(`ORDERBOOK_PRICE_PAGE_GATE:${violations.length}\n${violations.sort().join('\n')}`);

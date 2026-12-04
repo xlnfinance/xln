@@ -19,7 +19,7 @@ import { dbRootPath } from '../../../../runtime/replica/platform';
 import {
   buildRuntimeRecoveryBundle,
   validateRuntimeRecoveryBundle,
-} from '../../../../storage/recovery/bundle';
+} from '../../../../node/storage/recovery/bundle';
 import {
   applyRuntimeInput,
   closeInfraDb,

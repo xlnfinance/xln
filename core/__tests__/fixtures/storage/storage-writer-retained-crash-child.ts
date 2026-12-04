@@ -1,4 +1,4 @@
-import { withRetainedStorageWriterLock } from '../../../storage/runtime-dbs';
+import { withRetainedStorageWriterLock } from '../../../node/storage/runtime-dbs';
 import type { RuntimeReplica } from '../../../runtime/types';
 
 const [namespace] = Bun.argv.slice(2);

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { compactAccountDocForView } from '../../../api/runtime-adapter/read/compact-view';
+import { compactAccountDocForView } from '../../../node/api/runtime-adapter/read/compact-view';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { entity, makeAccount } from '../../helpers/cross-j';
 import type { AccountSubcontract } from '../../../types/account';

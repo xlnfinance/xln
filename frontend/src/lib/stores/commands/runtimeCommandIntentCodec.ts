@@ -1,5 +1,5 @@
 import { keccak256, toUtf8Bytes } from 'ethers';
-import type { RuntimeInput } from '@xln/core/api/public/runtime-module';
+import type { RuntimeInput } from '@xln/core/node/api/public/runtime-module';
 import { safeParse, safeStringify } from '@xln/core/protocol/serialization';
 import { decodeRuntimeInput } from '@xln/core/runtime/decode';
 

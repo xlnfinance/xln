@@ -6,8 +6,8 @@
  * 4. Both sides verify exact bilateral balances (-20 USDC / +20 USDC), Desk MML exposure ($10.00 = 0.5 * $20 unsecured), and survive reload.
  */
 import { expect, test, type Page } from '@playwright/test';
-import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/api/public/runtime-module';
-import type { RuntimeAdapter } from '../../core/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import { enterStack, reopenStack } from './stack';
 
 const WAIT = { timeout: 20_000 };

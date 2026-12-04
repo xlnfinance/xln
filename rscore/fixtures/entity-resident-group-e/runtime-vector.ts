@@ -7,7 +7,7 @@ import { clearRuntimeFrameEvents, readRuntimeFrameEvents } from '../../../core/r
 import { beginRuntimeParityEvidence, finishRuntimeParityEvidence } from '../../../core/runtime/observability/parity-evidence';
 import { applyRuntimeInput } from '../../../core/runtime';
 import { safeStringify } from '../../../core/protocol/serialization';
-import { prepareRuntimeOutputRows } from '../../../core/storage/wal/outbox-payload';
+import { prepareRuntimeOutputRows } from '../../../core/node/storage/wal/outbox-payload';
 import type { RoutedEntityInput, RuntimeReplica } from '../../../core/runtime/types';
 import { buildHltEntityEffectEvidence } from '../../../core/scripts/operations/hlt/replay/entity-effect-evidence';
 import { buildHltEntityFrameEventEvidenceFromEvents } from '../../../core/scripts/operations/hlt/replay/entity-frame-event-evidence';

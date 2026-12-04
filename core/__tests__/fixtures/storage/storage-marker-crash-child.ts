@@ -1,7 +1,7 @@
 import {
   writeDurableFile,
   type StorageDurabilityBoundary,
-} from '../../../storage/fs-durability';
+} from '../../../node/storage/fs-durability';
 import { safeStringify } from '../../../protocol/serialization';
 
 const markerPath = String(process.argv[2] || '');

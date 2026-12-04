@@ -1,17 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 
-import { encodeBuffer } from '../../../storage/codec/codec';
-import { inspectStorage } from '../../../storage/read/inspect';
-import { recoverStorageDbFromWal } from '../../../storage/index';
+import { encodeBuffer } from '../../../node/storage/codec/codec';
+import { inspectStorage } from '../../../node/storage/read/inspect';
+import { recoverStorageDbFromWal } from '../../../node/storage/index';
 import {
   KEY_HEAD,
   STORAGE_FRAME_FORMAT,
   STORAGE_SCHEMA_VERSION,
-} from '../../../storage/keys';
-import { seedFreshStorageEpoch } from '../../../storage/database/lifecycle';
-import { readStorageHead } from '../../../storage/read/read';
-import type { RuntimeDbLike, StorageHead, StorageRuntimeConfig } from '../../../storage/types';
-import { verifyStorageTailIntegrity } from '../../../storage/read/verify';
+} from '../../../node/storage/keys';
+import { seedFreshStorageEpoch } from '../../../node/storage/database/lifecycle';
+import { readStorageHead } from '../../../node/storage/read/read';
+import type { RuntimeDbLike, StorageHead, StorageRuntimeConfig } from '../../../node/storage/types';
+import { verifyStorageTailIntegrity } from '../../../node/storage/read/verify';
 import type { RuntimeReplica } from '../../../runtime/types';
 
 const currentHead = (schemaVersion: number): StorageHead => ({

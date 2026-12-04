@@ -74,11 +74,11 @@ const assertFunctionAllowlist = (source: string, path: string, allowed: string[]
   }
 };
 
-const depositoryPath = 'jurisdictions/contracts/Depository.sol';
-const entityProviderPath = 'jurisdictions/contracts/EntityProvider.sol';
-const hankoVerifierPath = 'jurisdictions/contracts/HankoVerifier.sol';
-const accountPath = 'jurisdictions/contracts/Account.sol';
-const deltaTransformerPath = 'jurisdictions/contracts/DeltaTransformer.sol';
+const depositoryPath = 'jurisdictions/modules/Depository.sol';
+const entityProviderPath = 'jurisdictions/modules/EntityProvider.sol';
+const hankoVerifierPath = 'jurisdictions/modules/HankoVerifier.sol';
+const accountPath = 'jurisdictions/modules/Account.sol';
+const deltaTransformerPath = 'jurisdictions/modules/DeltaTransformer.sol';
 const auditDocPath = 'docs/security/contract-governance-scan.md';
 
 const depository = readText(depositoryPath);

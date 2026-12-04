@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { Mppx } from 'mppx/client';
-import { xlnMppClient } from '../../../core/api/payments/mpp-client';
+import { xlnMppClient } from '../../../core/node/api/payments/mpp-client';
 import { paymentIntentStore } from '../../lib/agent-payments/intent-store';
 import { connectParticipant } from './connection';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { wrapFetchWithPaymentFromConfig } from '@x402/fetch';
-import { xlnX402Client } from '../../../core/api/payments/x402';
+import { xlnX402Client } from '../../../core/node/api/payments/x402';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { McpClient } from 'mppx/mcp/client';

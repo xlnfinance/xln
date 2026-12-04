@@ -5,8 +5,8 @@ import {Test, console} from "forge-std/Test.sol";
 import {XlnFixture} from "./helpers/XlnFixture.sol";
 import {XlnHanko} from "./helpers/XlnHanko.sol";
 import {DepositoryHandler} from "./handlers/DepositoryHandler.sol";
-import {ERC20Mock} from "../../contracts/ERC20Mock.sol";
-import "../../contracts/Types.sol";
+import {ERC20Mock} from "../../modules/ERC20Mock.sol";
+import "../../modules/Types.sol";
 
 /// @notice Stateful invariants over Depository.processBatch.
 ///

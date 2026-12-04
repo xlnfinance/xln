@@ -14,7 +14,7 @@ import {
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../../account/crypto';
 import { generateLazyEntityId } from '../../../../entity/factory';
 import { createTestEntityImportRuntimeTx } from '../../../../qa/entity-creation-fixture';
-import { exportConcreteCheckpointSource } from '../../../../storage/read/concrete-checkpoint-source';
+import { exportConcreteCheckpointSource } from '../../../../node/storage/read/concrete-checkpoint-source';
 import {
   RSCORE_ACCOUNT_TREE_NAMESPACES,
   keyLiveEntity,
@@ -22,9 +22,9 @@ import {
   keyRscoreAccountRadixBranchNode,
   keyRscoreAccountRadixLeafNode,
   keyRscoreCheckpoint,
-} from '../../../../storage/keys';
-import { encodeBuffer } from '../../../../storage/codec/codec';
-import { resolveDbPath } from '../../../../storage/runtime-db-path';
+} from '../../../../node/storage/keys';
+import { encodeBuffer } from '../../../../node/storage/codec/codec';
+import { resolveDbPath } from '../../../../node/storage/runtime-db-path';
 import { createCheckpointBarrierRuntimeTx } from '../../../../runtime/checkpoint/barrier';
 
 test('checkpoint before the first Entity exports an empty owner forest', async () => {

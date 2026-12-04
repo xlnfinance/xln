@@ -2,7 +2,7 @@ import type { AccountDraftState } from '../../../../state/account-state-draft';
 import {
   deriveSide,
   requantizeRemainingSwapBaseAtPriceForDimensions,
-} from '../../../../../swapbook/types';
+} from '../../../../../books/swap/types';
 import { releaseHold } from '../../../hold-utils';
 import type {
   AppliedSwapResolve,

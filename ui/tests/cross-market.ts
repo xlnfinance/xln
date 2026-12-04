@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { RemoteRuntimeAdapter } from '../../core/api/runtime-adapter/remote';
+import { RemoteRuntimeAdapter } from '../../core/node/api/runtime-adapter/remote';
 import { decodeRuntimeManifestEntries } from '../../core/scripts/operations/hlt/boundary/worker-boundary';
 import { decodeCommittedCrossRoutes } from '../../core/scripts/operations/hlt/cross/cross-boundary';
 import { readNativeCrossState } from '../../core/scripts/operations/hlt/cross/cross-hub';

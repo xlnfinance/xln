@@ -22,21 +22,21 @@ import {
   buildRuntimeRecoveryBundle,
   computeRuntimeRecoveryCheckpointHash,
   validateRuntimeRecoveryBundle,
-} from '../../../storage/recovery/bundle';
-import { buildRuntimeRecording, validateRuntimeRecording } from '../../../storage/recovery/bundle/recording';
+} from '../../../node/storage/recovery/bundle';
+import { buildRuntimeRecording, validateRuntimeRecording } from '../../../node/storage/recovery/bundle/recording';
 import {
   buildTowerAppointmentOwnerMessage,
   decryptRuntimeRecoveryBundle,
   deriveRuntimeRecoveryActionLookupKey,
   deriveRuntimeRecoveryLookupKey,
   encryptRuntimeRecoveryBundle,
-} from '../../../storage/recovery/bundle/crypto';
-import type { TowerAppointmentV1 } from '../../../storage/recovery/bundle/types';
-import { computeCanonicalStateHashFromEnv } from '../../../storage/canonical-hash';
-import { resolveDbPath } from '../../../storage/runtime-db-path';
-import { buildRuntimeCheckpointSnapshot } from '../../../storage/wal';
-import { createWatchtowerStore } from '../../../watchtower/store';
-import { handleRecoveryDiscover, handleTowerAppointment, handleTowerRestore } from '../../../watchtower/http';
+} from '../../../node/storage/recovery/bundle/crypto';
+import type { TowerAppointmentV1 } from '../../../node/storage/recovery/bundle/types';
+import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
+import { resolveDbPath } from '../../../node/storage/runtime-db-path';
+import { buildRuntimeCheckpointSnapshot } from '../../../node/storage/wal';
+import { createWatchtowerStore } from '../../../node/watchtower/store';
+import { handleRecoveryDiscover, handleTowerAppointment, handleTowerRestore } from '../../../node/watchtower/http';
 import type { JurisdictionConfig } from '../../../entity/types';
 import type { Profile } from '../../../entity/profile';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
@@ -56,8 +56,8 @@ import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fix
 import { requireEntityEncryptionPrivateKey } from '../../../entity/auth/crypto';
 import { scheduleHook } from '../../../entity/scheduler/hook-state';
 import { PersistentEntityCollectionMap } from '../../../entity/state/persistent-collection-map';
-import { hydrateEntityStateFromStorage, projectEntityCoreDoc } from '../../../storage/read/projections';
-import { validateStorageEntityCoreDocValue } from '../../../storage/schema/schema-state-docs';
+import { hydrateEntityStateFromStorage, projectEntityCoreDoc } from '../../../node/storage/read/projections';
+import { validateStorageEntityCoreDocValue } from '../../../node/storage/schema/schema-state-docs';
 import { assertRecordedReplaysMatch, replayRecordedScenario } from '../../../scenarios/runner/recorded-replay';
 import { createCheckpointBarrierRuntimeTx } from '../../../runtime/checkpoint/barrier';
 

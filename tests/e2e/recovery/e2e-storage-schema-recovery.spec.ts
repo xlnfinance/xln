@@ -1,9 +1,9 @@
 import { createWalletIdentity, LOCAL_PASSWORD, waitForWalletBoot } from '../../../ui/tests/wallet-ui';
 import { gotoApp, selectDemoMnemonic } from '../../utils/e2e-demo-users';
 import { decodeBinaryPayload, encodeBinaryPayload } from '../../../core/protocol/serialization/binary-codec';
-import { STORAGE_SCHEMA_VERSION } from '../../../core/storage/keys';
+import { STORAGE_SCHEMA_VERSION } from '../../../core/node/storage/keys';
 import { allowBrowserIssue, expect, test, type Page } from '../../global-setup.mts';
-import type { RuntimeReplica, XLNModule } from '../../../core/api/public/runtime-module';
+import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
 import { timedStep } from '../../utils/e2e-timing.mts';
 
 type BrowserIssue = {

@@ -1,6 +1,6 @@
 import { requireBigInt } from '#lib/utils/boundary/index.ts';
 import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
-import type { AccountFrame, AccountState, AccountTx } from '@xln/core/api/public/runtime-module';
+import type { AccountFrame, AccountState, AccountTx } from '@xln/core/node/api/public/runtime-module';
 import type { FrontendXlnFunctions } from '#lib/stores/xlnStore.ts';
 
 import { entityAvatar as resolveEntityAvatar } from '#lib/utils/identity/avatar.ts';

@@ -2,7 +2,7 @@
 
 import { safeStringify } from "../../../../protocol/serialization";
 import { parseProfile } from "../../../../entity/profile";
-import { decodeMarketSnapshotPayload } from "../../../../network/relay/market/wire";
+import { decodeMarketSnapshotPayload } from "../../../../node/network/relay/market/wire";
 import type { LoadBookSnapshot } from "../boundary/worker-book-boundary";
 import type { HubSettlementCounters, LoadIdentity } from "../boundary/worker-boundary";
 import type { PaymentSettlementSample } from "../boundary/worker-payment-boundary";

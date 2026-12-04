@@ -31,9 +31,9 @@ import {
   applyCommand,
   createBook,
   createOrderbookExtState,
-} from '../../../swapbook';
-import { buildCanonicalEntityReplicaSnapshot } from '../../../storage/wal/snapshot';
-import { encodeBuffer } from '../../../storage/codec/codec';
+} from '../../../books/swap';
+import { buildCanonicalEntityReplicaSnapshot } from '../../../node/storage/wal/snapshot';
+import { encodeBuffer } from '../../../node/storage/codec/codec';
 import { validateConsensusConfig } from '../../../entity/consensus/config-validation';
 import { validateEntityReplica } from '../../../entity/replica/replica-validation';
 import { createEmptyEnv } from '../../../runtime';

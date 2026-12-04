@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { EntityReplica, Profile } from '../../../api/public/runtime-module';
+import type { EntityReplica, Profile } from '../../../node/api/public/runtime-module';
 import { deriveSwapNetAuthorization } from '../../../account/swap/swap-net-authorization';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import {

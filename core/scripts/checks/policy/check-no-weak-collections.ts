@@ -13,11 +13,11 @@ const ROOT = process.cwd();
 // rule with per-file allowlists.
 const SCAN_ROOTS = [
   'agents',
-  'ai',
+  'lab/ai',
   'brainvault',
   'cli',
   'custody',
-  'debates',
+  'lab/debates',
   'design',
   'e2e',
   'frontend/src',

@@ -8,7 +8,7 @@ import {
   setupCustody,
   type EnableRoutingConfig,
   type SetupCustodyConfig,
-} from '../../../orchestrator/daemon-control';
+} from '../../../node/orchestrator/daemon-control';
 import { hasCliFlag, readCliOption } from '../../../config/cli';
 
 const args = process.argv.slice(2);

@@ -3,7 +3,7 @@ import type { AccountState, AccountTx } from '../../../../../types/account';
 import { FINANCIAL, LIMITS } from '../../../../../config/constants';
 import { getAccountSwapMarketLimitError } from '../../../../swap/swap-limits';
 import { assertSwapNetAuthorization } from '../../../../swap/swap-net-authorization';
-import { isCanonicalOfferId, SWAP_OFFER_ID_REJECTION } from '../../../../../swapbook/swap-keys';
+import { isCanonicalOfferId, SWAP_OFFER_ID_REJECTION } from '../../../../../books/swap/swap-keys';
 import { assertCrossJurisdictionSwapRoute } from '../../../../../extensions/cross-j/route-shape';
 import { deriveCanonicalCrossJurisdictionMarket } from '../../../../../extensions/cross-j/market';
 

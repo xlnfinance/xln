@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { RuntimeAdapterActivityPage } from '@xln/core/api/public/runtime-module';
+import type { RuntimeAdapterActivityPage } from '@xln/core/node/api/public/runtime-module';
 import { useAdapterRead } from '../runtime/hooks';
 import { originatedRecipient, paymentReceiptFacts } from '../runtime/financial/payment-receipt-view';
 import { CopyId } from './CopyId';

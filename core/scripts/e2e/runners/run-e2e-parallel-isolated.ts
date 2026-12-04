@@ -47,9 +47,9 @@ import {
 import type { QaFailureCapsule, QaScenarioMetadata, QaTestCategory } from '../../../qa/types';
 import { assertMinDiskFree } from '../../../support/storage-monitor';
 import { compareStableText } from '../../../protocol/serialization';
-import { sanitizeChildProcessEnv } from '../../../api/server/child-process-env';
-import { canonicalHubEngine } from '../../../orchestrator/process/hub-engine-plan';
-import { LOCAL_TESTNET_ENV } from '../../../orchestrator/process/spawn/local-testnet-env';
+import { sanitizeChildProcessEnv } from '../../../node/api/server/child-process-env';
+import { canonicalHubEngine } from '../../../node/orchestrator/process/hub-engine-plan';
+import { LOCAL_TESTNET_ENV } from '../../../node/orchestrator/process/spawn/local-testnet-env';
 import {
   createIncrementalRuntimeFatalLogScanner,
   findRuntimeFatalLogLines,
@@ -1713,7 +1713,7 @@ const runShard = async (
       // Layout:
       // - rpc: anvil
       // - rpc2: secondary anvil for cross-j local simulation
-      // - api: production core/api/server/index.ts on an isolated shard port
+      // - api: production core/node/api/server/index.ts on an isolated shard port
       // - web: vite preview
       // - extra reserved ports kept for any local child APIs the server may spawn
       const preflightStart = Date.now();
@@ -1798,7 +1798,7 @@ const runShard = async (
       api = spawn(
         'bun',
         [
-          'core/orchestrator/orchestrator.ts',
+          'core/node/orchestrator/orchestrator.ts',
           '--host',
           '127.0.0.1',
           '--port',

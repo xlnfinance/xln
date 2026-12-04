@@ -1,6 +1,6 @@
-import type { SameJurisdictionWorkingOrderbookOffer } from '../../../../../../swapbook/swap-execution';
-import { commitBookOverlayInto, getBookOrders } from '../../../../../../swapbook';
-import { markWorkingOrderbookOffer } from '../../../../../../swapbook/swap-execution';
+import type { SameJurisdictionWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
+import { commitBookOverlayInto, getBookOrders } from '../../../../../../books/swap';
+import { markWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
 import { haltRuntimeFailure } from '../../../../../../protocol/errors/failure-taxonomy';
 import { SwapNetAuthorizationError } from '../../../../../../account/swap/swap-net-authorization';
 import {

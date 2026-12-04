@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { RuntimeAdapterReadQuery, RuntimeActivityEvent } from '@xln/core/api/public/runtime-module';
+import type { RuntimeAdapterReadQuery, RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import { useAdapterRead } from '../hooks';
 
 /** User-relevant money movements; consensus internals stay in the developer workspace. */

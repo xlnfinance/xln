@@ -5,7 +5,7 @@ import {
   startRuntimeLoop,
   stopRuntimeLoopAndWait,
 } from '../../../runtime';
-import { reportManagedChildFatal } from '../../../orchestrator/process/managed-child-fatal-ipc';
+import { reportManagedChildFatal } from '../../../node/orchestrator/process/managed-child-fatal-ipc';
 import type { RuntimeTx } from '../../../runtime/types';
 import { assertRuntimeCommandReady } from '../../../runtime/replica/lifecycle';
 

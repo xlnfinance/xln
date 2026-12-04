@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { CrossJurisdictionSwapRoute, SwapBookEntry } from '@xln/core/api/public/runtime-module';
+  import type { CrossJurisdictionSwapRoute, SwapBookEntry } from '@xln/core/node/api/public/runtime-module';
   import { isCrossJurisdictionTerminalStatus } from '@xln/core/extensions/cross-j';
   import { toBigIntSafe } from '../swap-formatting';
   import type { ClosedOrderStatus, ClosedOrderView, OfferLike, PairOrientation } from './swap-order-history';

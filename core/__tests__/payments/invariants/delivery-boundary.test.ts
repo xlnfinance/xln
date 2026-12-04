@@ -23,8 +23,8 @@ const collectRuntimeSourceFiles = (dir: string): string[] =>
   });
 
 const rawEntityInputSendAllowedFiles = new Set([
-  'core/network/p2p/p2p.ts',
-  'core/network/p2p/ws-client.ts',
+  'core/node/network/p2p/p2p.ts',
+  'core/node/network/p2p/ws-client.ts',
 ]);
 
 const deliveryOutcomeComparisonAllowedFiles = new Set([

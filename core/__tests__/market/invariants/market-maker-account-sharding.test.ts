@@ -6,10 +6,10 @@ import {
   buildMarketMakerOfferSpecs,
   mergeMarketMakerQuoteEntityInputs,
   shouldInitiateMarketMakerAccountOpen,
-} from '../../../orchestrator/market-maker/node/mm-node-core';
-import { planMarketMakerIdentityLabels } from '../../../orchestrator/mesh/mesh-common';
-import type { MarketMakerEntityContext } from '../../../orchestrator/market-maker/node/mm-node-core';
-import { getMarketMakerHealth } from '../../../orchestrator/market-maker/node/mm-node-health';
+} from '../../../node/orchestrator/market-maker/node/mm-node-core';
+import { planMarketMakerIdentityLabels } from '../../../node/orchestrator/mesh/mesh-common';
+import type { MarketMakerEntityContext } from '../../../node/orchestrator/market-maker/node/mm-node-core';
+import { getMarketMakerHealth } from '../../../node/orchestrator/market-maker/node/mm-node-health';
 import { buildDefaultEntitySwapPairs } from '../../../account/utils';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { createEmptyEnv } from '../../../runtime';

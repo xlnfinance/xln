@@ -1,14 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 
 import { createEmptyEnv } from '../../../runtime';
-import { resolveStorageRuntimeConfig } from '../../../storage';
+import { resolveStorageRuntimeConfig } from '../../../node/storage';
 import {
   DEFAULT_EPOCH_MAX_BYTES,
   DEFAULT_RETAIN_SNAPSHOTS,
-} from '../../../storage/keys';
+} from '../../../node/storage/keys';
 import { ensureRuntimeConfig } from '../../../runtime/loop/loop-environment.ts';
-import { decodeRuntimeConfig } from '../../../storage/wal/runtime-machine-schema';
-import { buildDurableRuntimeMachineSnapshot } from '../../../storage/wal/snapshot';
+import { decodeRuntimeConfig } from '../../../node/storage/wal/runtime-machine-schema';
+import { buildDurableRuntimeMachineSnapshot } from '../../../node/storage/wal/snapshot';
 
 describe('storage config', () => {
   test('keeps performance budgets opt-in', () => {

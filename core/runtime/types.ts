@@ -1,7 +1,7 @@
 import type { EvmFeeEvidence } from './j-submit/evm/evm-fees';
 import type { TronExpiryEvidence } from '../jurisdiction/adapter/operations/tron-authority';
 import type { Level } from 'level';
-import type { RuntimeP2P } from '../network/p2p/p2p';
+import type { RuntimeP2P } from '../node/network/p2p/p2p';
 import type { AccountReplica, RuntimeOverlayRecord } from '../types/account';
 import type { FrameLogEntry, LogCategory } from '../types/logging';
 import type {
@@ -31,11 +31,11 @@ import type {
  * it must never re-export them as a neutral convenience barrel.
  */
 
-import type { GossipLayer } from '../network/p2p/gossip';
+import type { GossipLayer } from '../node/network/p2p/gossip';
 import type { EntityInfraContext } from '../types/entity/infra-context';
 import type { Profile } from '../entity/profile';
 import type { RuntimeP2PConfig } from './envelope/p2p-types';
-import type { BookState } from '../swapbook/core';
+import type { BookState } from '../books/swap/core';
 
 import type {
   RuntimeSecurityIncident,

@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { SigningKey, computeAddress, hexlify } from 'ethers';
 import { deriveSignerKeySync } from '../../../core/account/crypto';
-import { resolveMeshRuntimeSeed } from '../../../core/orchestrator/mesh/mesh-seeds';
-import { RemoteRuntimeAdapter } from '../../../core/api/runtime-adapter/remote';
-import { buildRuntimeAdapterOwnerBindingDigest } from '../../../core/api/runtime-adapter/security/owner-binding';
-import type { RuntimeAdapterEntityCoreDoc } from '../../../core/api/runtime-adapter/read/context';
+import { resolveMeshRuntimeSeed } from '../../../core/node/orchestrator/mesh/mesh-seeds';
+import { RemoteRuntimeAdapter } from '../../../core/node/api/runtime-adapter/remote';
+import { buildRuntimeAdapterOwnerBindingDigest } from '../../../core/node/api/runtime-adapter/security/owner-binding';
+import type { RuntimeAdapterEntityCoreDoc } from '../../../core/node/api/runtime-adapter/read/context';
 
 /** Local dev participants only. Keys stay inside this trusted test runner. */
 export async function connectParticipant(name: 'H2' | 'H3') {

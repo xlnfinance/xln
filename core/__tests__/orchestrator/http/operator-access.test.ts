@@ -6,7 +6,7 @@ import {
   isOperatorRequest,
   loadOrCreateOperatorToken,
   operatorPreflightResponse,
-} from '../../../orchestrator/hub/operator-access';
+} from '../../../node/orchestrator/hub/operator-access';
 
 const temporaryDirectories: string[] = [];
 
@@ -16,7 +16,7 @@ afterEach(() => {
 
 describe('operator access', () => {
   test('does not expose authenticated Runtime presence as a public API', () => {
-    const server = readFileSync(join(process.cwd(), 'core/api/server/index.ts'), 'utf8');
+    const server = readFileSync(join(process.cwd(), 'core/node/api/server/index.ts'), 'utf8');
     const e2eReadiness = readFileSync(join(process.cwd(), 'tests/utils/e2e-connect.ts'), 'utf8');
     expect(server).not.toContain("pathname === '/api/clients'");
     expect(e2eReadiness).not.toContain("fetch('/api/clients'");

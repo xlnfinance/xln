@@ -14,12 +14,12 @@ import { handleRuntimeFrameStorageFailure } from '../../../runtime/frame/lifecyc
 import { createRuntimeFrameTransaction } from '../../../runtime/frame/transaction';
 import { dbRootPath } from '../../../runtime/replica/platform';
 import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-envelope';
-import { classifyRuntimeFrameCommitProof } from '../../../storage/commit/commit';
+import { classifyRuntimeFrameCommitProof } from '../../../node/storage/commit/commit';
 import {
   computeStorageFrameHash,
   type RuntimeFrame,
   type StorageAuthoritativeFrameIdentity,
-} from '../../../storage';
+} from '../../../node/storage';
 
 const fixture = join(import.meta.dir, '..', '..', 'fixtures/storage/runtime-storage-timeout-child.ts');
 

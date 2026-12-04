@@ -1,6 +1,6 @@
 import { observeTourPayment } from '../../tour/observations';
 import { useReceipts } from './receipt-state';
-import type { RuntimeAdapterFrameReceiptResponse } from '@xln/core/api/runtime-adapter/types';
+import type { RuntimeAdapterFrameReceiptResponse } from '@xln/core/node/api/runtime-adapter/types';
 import {
 	createPaymentTerminalMonitor,
 	PAYMENT_TERMINAL_EVENT_NAMES,

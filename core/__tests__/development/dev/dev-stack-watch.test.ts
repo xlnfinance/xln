@@ -13,8 +13,8 @@ const cleanSlate = readFileSync(resolve(import.meta.dir, '../../../../scripts/de
 test('dev stack starts the mesh once and never reloads durable runtimes from source changes', () => {
   expect(script).not.toContain('watch-process-tree');
   expect(script).not.toContain('--watch-root');
-  expect(script).toContain('bun --no-orphans core/orchestrator/orchestrator.ts');
-  expect(script).toContain('bun --no-orphans core/watchtower/standalone-server.ts');
+  expect(script).toContain('bun --no-orphans core/node/orchestrator/orchestrator.ts');
+  expect(script).toContain('bun --no-orphans core/node/watchtower/standalone-server.ts');
 });
 
 test('no dev child process reloads itself on source changes', () => {

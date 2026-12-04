@@ -23,7 +23,7 @@ watch_bundle() {
     done
 }
 
-watch_bundle core/api/public/browser.ts frontend/static/runtime.js &
+watch_bundle core/node/api/public/browser.ts frontend/static/runtime.js &
 runtime_watch_pid=$!
 watch_bundle core/runtime/workers/account/worker.ts frontend/static/account-worker.js &
 account_watch_pid=$!

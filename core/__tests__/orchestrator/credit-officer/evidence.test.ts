@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fundedLoan, bank, saver, borrower, command, jurisdiction } from '../../fixtures/storage/lending-runtime';
-import { EmbeddedRuntimeAdapter } from '../../../api/runtime-adapter/embedded';
+import { EmbeddedRuntimeAdapter } from '../../../node/api/runtime-adapter/embedded';
 import {
   enqueueRuntimeInput,
   validateRuntimeInputAdmission,
@@ -14,10 +14,10 @@ import {
   closeRuntimeDb,
   closeInfraDb,
 } from '../../../runtime';
-import { readCreditEvidence } from '../../../orchestrator/credit-officer/runtime';
-import { scoreCredit } from '../../../orchestrator/credit-officer/policy';
-import { creditDay, type CreditRequest } from '../../../orchestrator/credit-officer/proof';
-import { CreditLedger } from '../../../orchestrator/credit-officer/ledger';
+import { readCreditEvidence } from '../../../node/orchestrator/credit-officer/runtime';
+import { scoreCredit } from '../../../node/orchestrator/credit-officer/policy';
+import { creditDay, type CreditRequest } from '../../../node/orchestrator/credit-officer/proof';
+import { CreditLedger } from '../../../node/orchestrator/credit-officer/ledger';
 
 test('scoring reads real committed account evidence, excludes bank funding, and counts one trusted source leg', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'xln-credit-evidence-'));

@@ -6,13 +6,13 @@ import { rememberEngineAccountLeaf } from '../../../entity/state/engine-leaf/lea
 import {
   hydrateAccountDocFromStorage,
   projectPortableAccountDoc,
-} from '../../../storage/read/projections';
+} from '../../../node/storage/read/projections';
 import {
   assertStorageAccountDocBinding,
   validateStorageAccountDocValue,
-} from '../../../storage/schema/schema-state-docs';
+} from '../../../node/storage/schema/schema-state-docs';
 import type { RuntimeReplica } from '../../types';
-import type { StorageAccountDoc } from '../../../storage/types';
+import type { StorageAccountDoc } from '../../../node/storage/types';
 import type { AccountInput, AccountTxBatch } from '../../../types/account';
 import type { AccountJClaimNode } from '../../../types/finance/account-j-claims';
 import { collectReachableAccountJClaimNodes } from '../../../account/j-claims/j-claim-accumulator';

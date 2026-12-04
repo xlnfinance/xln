@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { buildPaymentRuntimeInput } from '../../../api/payments/command';
+import { buildPaymentRuntimeInput } from '../../../node/api/payments/command';
 import {
   quotePaymentCandidateRoutes,
   quoteRequiredInboundForForward,

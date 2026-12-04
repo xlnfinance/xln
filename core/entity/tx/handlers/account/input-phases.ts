@@ -1,4 +1,4 @@
-import { inboundPaymentTimeoutError } from '../../../../paybook/lifecycle';
+import { inboundPaymentTimeoutError } from '../../../../books/pay/lifecycle';
 import type { AccountInput, AccountReplica } from '../../../../types/account';
 import type { EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
@@ -18,7 +18,7 @@ import {
   accountInputProposal,
 } from '../../../../account/consensus/flush';
 import { addMessage } from '../../../frame-events';
-import { bankSavingsAdmissionError } from '../../../../lendbook/policy';
+import { bankSavingsAdmissionError } from '../../../../books/lend/policy';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
 import {
   getCertifiedBoardNodeStore,

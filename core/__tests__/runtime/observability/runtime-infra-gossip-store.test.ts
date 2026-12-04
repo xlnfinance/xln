@@ -10,13 +10,13 @@ import {
 } from '../../../runtime/loop/loop-envelope.ts';
 import { serializeTaggedJson } from '../../../protocol/serialization';
 import { clearGossip, closeInfraDb, createEmptyEnv, saveEnvToDB } from '../../../runtime';
-import { resolveDbPath, resolveStorageWriterLockPath } from '../../../storage/runtime-dbs';
+import { resolveDbPath, resolveStorageWriterLockPath } from '../../../node/storage/runtime-dbs';
 import type { RuntimeReplica } from '../../../runtime/types';
 import {
   buildCryptographicProfileFixture,
   deriveSingleSignerFixtureEntityId,
 } from '../../helpers/cryptographic-profile';
-import { createGossipLayer } from '../../../network/p2p/gossip';
+import { createGossipLayer } from '../../../node/network/p2p/gossip';
 
 const keyText = (key: Buffer | string): string => Buffer.isBuffer(key) ? key.toString() : String(key);
 

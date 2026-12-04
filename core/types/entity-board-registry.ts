@@ -6,7 +6,7 @@ export type CertifiedBoardSource =
 /**
  * The only board authority committed by Entity consensus. The registry root is
  * scoped to the exact chain + Depository + EntityProvider stack by every key.
- * Patricia nodes are immutable core/storage objects and are deliberately not
+ * Patricia nodes are immutable core/node/storage objects and are deliberately not
  * duplicated inside each Entity state.
  */
 export type CertifiedBoardRegistryState = {

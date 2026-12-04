@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChildProcess } from 'node:child_process';
-import { createMarketMakerChildPoller } from '../../../orchestrator/market-maker/health/market-maker-child-poll';
-import type { MarketMakerChild, MarketMakerHealthPayload } from '../../../orchestrator/orchestrator-types';
+import { createMarketMakerChildPoller } from '../../../node/orchestrator/market-maker/health/market-maker-child-poll';
+import type { MarketMakerChild, MarketMakerHealthPayload } from '../../../node/orchestrator/orchestrator-types';
 
 const createDeferred = <T>() => {
   let resolve!: (value: T) => void;

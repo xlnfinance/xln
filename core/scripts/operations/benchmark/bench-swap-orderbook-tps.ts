@@ -9,7 +9,7 @@ import {
   getBestBid,
   type BookEvent,
   type BookState,
-} from '../../../swapbook';
+} from '../../../books/swap';
 import { getPerfMs } from '../../../support/time';
 
 type Cli = {

@@ -21,7 +21,7 @@ import {
   runParityGatedHltChild,
 } from '../../../scripts/operations/hlt/controller/live-economic-controller';
 import { summarizeRecordedPaymentWork } from '../../../scripts/operations/hlt/replay/payment-work-ledger';
-import type { PersistedFrameJournal } from '../../../storage/types';
+import type { PersistedFrameJournal } from '../../../node/storage/types';
 import {
   HLT_FAUCET_AMOUNT,
   HLT_FAUCET_TOKEN_ID,

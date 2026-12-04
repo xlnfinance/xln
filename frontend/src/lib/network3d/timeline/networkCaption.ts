@@ -6,7 +6,7 @@
  * An authored cue on the step wins when a demo wants a curated line.
  */
 
-import type { RuntimeActivityEvent } from '@xln/core/api/public/runtime-module';
+import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import { activeNetworkMachineCue, type NetworkMachineCue, type NetworkMachineCueBadge } from '../networkMachine';
 import type { NetworkMotionFlow, NetworkMotionKind, NetworkStepMotion } from './networkStepMotion';
 

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { applyCommand, commitBookOverlay, createBook, getBookOrder, resumeCrossedBook, type BookState } from '../../swapbook';
-import { getSwapExactQuoteLotMultipleAtPriceForDimensions } from '../../swapbook/types';
+import { applyCommand, commitBookOverlay, createBook, getBookOrder, resumeCrossedBook, type BookState } from '../../books/swap';
+import { getSwapExactQuoteLotMultipleAtPriceForDimensions } from '../../books/swap/types';
 
 const options = { executionQtyMultipleAtPrice: (price: bigint) => getSwapExactQuoteLotMultipleAtPriceForDimensions(6, 6, price) };
 const add = (book: BookState, id: string, side: 0 | 1, price: bigint, qty: bigint, suspended = false) =>

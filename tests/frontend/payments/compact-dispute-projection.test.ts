@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { EntityReplica, RuntimeAdapterViewFrame } from '../../../core/api/public/runtime-module';
+import type { EntityReplica, RuntimeAdapterViewFrame } from '../../../core/node/api/public/runtime-module';
 import { createDefaultDelta } from '../../../core/account/state/delta';
 import { deriveDelta } from '../../../core/account/utils';
 import { createEmptyAccountJClaimAccumulator } from '../../../core/account/j-claims/j-claim-accumulator';

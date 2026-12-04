@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/api/public/runtime-module';
-import type { RuntimeAdapter, RuntimeAdapterFrameReceiptResponse } from '../../core/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter, RuntimeAdapterFrameReceiptResponse } from '../../core/node/api/runtime-adapter/types';
 import { safeStringify } from '../../core/protocol/serialization';
 import { enterStack, readWalletCheckpoint, reopenStack, type StackWallet } from './stack';
 import { readCommittedPayment } from './payment-evidence';

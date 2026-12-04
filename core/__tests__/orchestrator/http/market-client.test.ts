@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { fetchMarketTokensFromHub } from '../../../orchestrator/hub/market-client';
+import { fetchMarketTokensFromHub } from '../../../node/orchestrator/hub/market-client';
 
 test('a hub that stalls after its headers cannot hang the market token fetch', async () => {
   const server = Bun.serve({

@@ -5,7 +5,7 @@ import {
   deriveMarketMakerEntityId,
   getBootstrapCreditAmount,
   getBootstrapTokenAmount,
-} from '../../../orchestrator/mesh/mesh-common';
+} from '../../../node/orchestrator/mesh/mesh-common';
 
 import { getBootstrapTokenAmountBySymbol } from '../../../jurisdiction/machine/config/bootstrap-economy';
 

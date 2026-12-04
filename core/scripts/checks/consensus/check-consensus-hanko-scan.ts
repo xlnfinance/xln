@@ -111,9 +111,9 @@ const rpcAdapterPaths = [
   'core/jurisdiction/adapter/rpc/wallet/rpc-wallet-writes.ts',
 ];
 const rpcAdapterPath = rpcAdapterPaths.join(', ');
-const depositoryPath = 'jurisdictions/contracts/Depository.sol';
-const depositoryBoundsPath = 'jurisdictions/contracts/DepositoryBounds.sol';
-const accountContractPath = 'jurisdictions/contracts/Account.sol';
+const depositoryPath = 'jurisdictions/modules/Depository.sol';
+const depositoryBoundsPath = 'jurisdictions/modules/DepositoryBounds.sol';
+const accountContractPath = 'jurisdictions/modules/Account.sol';
 const auditDocPath = 'docs/security/consensus-hanko-scan.md';
 
 const accountConsensus = accountConsensusPaths.map(readText).join('\n');

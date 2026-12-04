@@ -1,5 +1,5 @@
-import type { RuntimeReplica, XLNModule } from '../../../core/api/public/runtime-module';
-import type { RuntimeAdapter } from '../../../core/api/runtime-adapter/types';
+import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter } from '../../../core/node/api/runtime-adapter/types';
 import { createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
 import { test, expect, type BrowserContext, type Page } from '../../global-setup.mts';
 import { Wallet } from 'ethers';

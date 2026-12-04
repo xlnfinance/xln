@@ -2,12 +2,12 @@ import { expect, test } from 'bun:test';
 import {
   marketMakerBootstrapProgressSignature,
   runtimeBacklogBlocksMarketMakerQuotes,
-} from '../../../orchestrator/market-maker/node/mm-bootstrap-progress';
+} from '../../../node/orchestrator/market-maker/node/mm-bootstrap-progress';
 import {
   evaluateBootstrapProgressDeadline,
   isBootstrapWorkWithinDeadline,
   updateBootstrapWorkStartedAt,
-} from '../../../orchestrator/bootstrap/bootstrap-progress-deadline';
+} from '../../../node/orchestrator/bootstrap/bootstrap-progress-deadline';
 
 test('background runtime bookkeeping does not block quote production', () => {
   for (const runtimeTxs of [0, 2, 4]) {

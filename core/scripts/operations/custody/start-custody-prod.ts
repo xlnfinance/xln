@@ -4,9 +4,9 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { deriveManagedEntityIdentity, DaemonControlClient, setupCustody } from '../../../orchestrator/daemon-control';
+import { deriveManagedEntityIdentity, DaemonControlClient, setupCustody } from '../../../node/orchestrator/daemon-control';
 import { resolveJurisdictionsJsonPath } from '../../../jurisdiction/adapter/jurisdictions-path';
-import { deriveRuntimeAdapterCapabilityToken } from '../../../api/runtime-adapter/security/auth';
+import { deriveRuntimeAdapterCapabilityToken } from '../../../node/api/runtime-adapter/security/auth';
 import { safeStringify } from '../../../protocol/serialization';
 import {
   isPublicDaemonHealthReady,
@@ -15,7 +15,7 @@ import {
   waitForHttpReady,
   waitForCustodyRouteableState,
   type ManagedChild,
-} from '../../../orchestrator/bootstrap/custody-bootstrap';
+} from '../../../node/orchestrator/bootstrap/custody-bootstrap';
 
 type MainHealthPayload = {
   hubs?: Array<{ entityId?: string }>;
@@ -109,7 +109,7 @@ const findProcessIdsByPattern = async (pattern: string): Promise<number[]> => {
 };
 
 const killStaleCustodyDaemon = async (): Promise<void> => {
-  const pattern = `core/api/server/index.ts --port ${DAEMON_PORT} --host 127.0.0.1 --server-id custody-daemon-${DAEMON_PORT}`;
+  const pattern = `core/node/api/server/index.ts --port ${DAEMON_PORT} --host 127.0.0.1 --server-id custody-daemon-${DAEMON_PORT}`;
   const pids = await findProcessIdsByPattern(pattern);
   if (pids.length === 0) return;
 
@@ -251,7 +251,7 @@ const startDaemon = async (): Promise<ManagedChild | null> => {
 
   const daemonChild = spawnBunChild(
     'custody-daemon',
-    ['core/api/server/index.ts', '--port', String(DAEMON_PORT), '--host', '127.0.0.1', '--server-id', `custody-daemon-${DAEMON_PORT}`],
+    ['core/node/api/server/index.ts', '--port', String(DAEMON_PORT), '--host', '127.0.0.1', '--server-id', `custody-daemon-${DAEMON_PORT}`],
     {
       USE_ANVIL: 'true',
       BOOTSTRAP_LOCAL_HUBS: '0',

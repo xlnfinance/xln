@@ -38,7 +38,7 @@ const propertyName = (name: ts.PropertyName | undefined): string | undefined => 
 
 for (const source of program.getSourceFiles()) {
   const normalized = source.fileName.replaceAll('\\', '/');
-  if (normalized.endsWith('/core/storage/types.ts')) {
+  if (normalized.endsWith('/core/node/storage/types.ts')) {
     const visitType = (node: ts.Node): void => {
       const isRuntimeFrame =
         (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) &&
@@ -58,7 +58,7 @@ for (const source of program.getSourceFiles()) {
     };
     visitType(source);
   }
-  if (normalized.endsWith('/core/storage/index.ts')) {
+  if (normalized.endsWith('/core/node/storage/index.ts')) {
     const visitHotPath = (node: ts.Node, insideBuilder = false): void => {
       const entersBuilder =
         ts.isVariableDeclaration(node) &&

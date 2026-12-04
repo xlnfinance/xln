@@ -9,12 +9,12 @@
     type MarketCapRole,
     type MarketCapSort,
     type MarketCapTaxonomyFilter,
-  } from '@xln/core/network/relay/market/cap/market-cap-wire';
+  } from '@xln/core/node/network/relay/market/cap/market-cap-wire';
   import {
     ENTITY_SHARE_SUPPLY,
     type EntityMarketCapEntry,
     type EntityMarketCapStatus,
-  } from '@xln/core/network/relay/market/cap/market-cap';
+  } from '@xln/core/node/network/relay/market/cap/market-cap';
   import { readJsonUnknown } from '#lib/utils/boundary/index.ts';
   import MarketCapBoard from './MarketCapBoard.svelte';
 

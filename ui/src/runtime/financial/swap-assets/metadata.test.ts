@@ -1,7 +1,7 @@
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { asTokenId } from '@xln/core/protocol/units';
 import { expect, test } from 'bun:test';
-import { prepareSwapOrderForDimensions } from '@xln/core/swapbook/types';
+import { prepareSwapOrderForDimensions } from '@xln/core/books/swap/types';
 import type { TokenCatalogEntry } from '../../token-meta';
 import { tokenCatalogMeta } from './metadata';
 import { crossBookMarket } from '../cross-book';

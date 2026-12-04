@@ -1,6 +1,6 @@
-import { RemoteRuntimeAdapter } from '../../../../../core/api/runtime-adapter/remote';
-import type { RuntimeAdapterEntitySummary } from '../../../../../core/api/runtime-adapter/types';
-import type { StorageHead } from '../../../../../core/storage/types';
+import { RemoteRuntimeAdapter } from '../../../../../core/node/api/runtime-adapter/remote';
+import type { RuntimeAdapterEntitySummary } from '../../../../../core/node/api/runtime-adapter/types';
+import type { StorageHead } from '../../../../../core/node/storage/types';
 import {
   assertRemoteRuntimeTokenFresh,
   describeRemoteRuntimeImportError,

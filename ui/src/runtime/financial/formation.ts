@@ -1,6 +1,6 @@
 import { sendRuntimeInput, WalletCommandsPausedError } from '../commands';
 import { isAddress } from 'ethers';
-import { isTronChainId } from '@xln/core/api/public/runtime-module';
+import { isTronChainId } from '@xln/core/node/api/public/runtime-module';
 import { getEmbeddedEnv, requireAdapter } from '../adapter';
 import { getXLN } from '../xln-loader';
 import { useApp } from '../store';

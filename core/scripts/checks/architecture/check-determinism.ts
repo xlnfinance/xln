@@ -14,9 +14,9 @@ const ROOT = process.cwd();
 const SCAN_ROOTS = [
   'core/account',
   'core/entity',
-  'core/lendbook',
-  'core/paybook',
-  'core/swapbook',
+  'core/books/lend',
+  'core/books/pay',
+  'core/books/swap',
   'core/jurisdiction/machine',
   'core/runtime/frame',
 ];
@@ -41,7 +41,7 @@ const BANNED_PATTERNS: Array<{ pattern: RegExp; rule: string }> = [
 // none contributes bytes to Runtime, Entity, Account, or Jurisdiction state.
 // Keep every exception exact so adding another nondeterministic call fails CI.
 const ALLOWED_INFRA_CALLS = new Set([
-  'core/paybook/payment-admission.ts:getRandomValues',
+  'core/books/pay/payment-admission.ts:getRandomValues',
   'core/runtime/frame/process-profile.ts:Date.now',
   'core/runtime/frame/lifecycle/start.ts:Date.now',
 ]);

@@ -3,7 +3,7 @@ pragma solidity ^0.8.24;
 
 import {XlnFixture} from "../helpers/XlnFixture.sol";
 import {GovernanceHandler} from "./GovernanceHandler.sol";
-import "../../../contracts/EntityTypes.sol";
+import "../../../modules/EntityTypes.sol";
 
 /// @title GovernanceInvariants
 /// @notice Stateful Foundry invariant fuzzing for XLN TradFi+ Corporate Governance

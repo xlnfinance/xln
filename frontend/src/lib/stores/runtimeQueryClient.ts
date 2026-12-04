@@ -10,8 +10,8 @@ import type {
   RuntimeAdapterSolvencySummary,
   RuntimeAdapterTimelineIndexPage,
   RuntimeAdapterViewFrame,
-} from '@xln/core/api/public/runtime-module';
-import type { StorageHead } from '@xln/core/storage/types';
+} from '@xln/core/node/api/public/runtime-module';
+import type { StorageHead } from '@xln/core/node/storage/types';
 import {
   getRuntimeControllerAdapter,
   runtimeAdapter,

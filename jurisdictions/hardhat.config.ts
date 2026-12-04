@@ -27,6 +27,7 @@ const config = defineConfig({
   // own (non-Foundry-aware) import resolution and fail. Point it at an unused
   // directory so Hardhat's solc test-scanning leaves the Foundry suite alone.
   paths: {
+    sources: 'modules',
     tests: {
       mocha: 'test',
       solidity: 'test-solidity-unused',

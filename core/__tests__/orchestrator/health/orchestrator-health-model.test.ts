@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
 
-import { deriveHubRuntimeHealth, deriveResetHealthOk } from '../../../orchestrator/health/health-model';
-import { deriveAggregatedSystemStatus } from '../../../orchestrator/health/aggregated-health-projections';
+import { deriveHubRuntimeHealth, deriveResetHealthOk } from '../../../node/orchestrator/health/health-model';
+import { deriveAggregatedSystemStatus } from '../../../node/orchestrator/health/aggregated-health-projections';
 import {
   createHealthRecomputer,
   resolveCurrentCapabilityHealth,
-} from '../../../orchestrator/health/orchestrator-health-support';
-import type { AggregatedHealth, CustodySupportState, MarketMakerChild } from '../../../orchestrator/orchestrator-types';
+} from '../../../node/orchestrator/health/orchestrator-health-support';
+import type { AggregatedHealth, CustodySupportState, MarketMakerChild } from '../../../node/orchestrator/orchestrator-types';
 
 test('orchestrator health treats hub process health separately from relay self-presence', () => {
   const health = deriveHubRuntimeHealth({

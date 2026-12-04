@@ -10,18 +10,18 @@ import {
   buildPushUnregisterMessage,
   hashPushToken,
   verifyPushRegistration,
-} from '../../../watchtower/push/registration';
-import { createPushStore } from '../../../watchtower/push/store';
-import { handlePushRegister, handlePushUnregister } from '../../../watchtower/http';
+} from '../../../node/watchtower/push/registration';
+import { createPushStore } from '../../../node/watchtower/push/store';
+import { handlePushRegister, handlePushUnregister } from '../../../node/watchtower/http';
 import {
   buildDisputeWakeNotification,
   disputeWakeCollapseKey,
   selectWakeTargets,
-} from '../../../watchtower/push/dispute-wake';
-import { runDisputeWatchSweep, type DisputeWatchStore } from '../../../watchtower/dispute-watch';
-import { ConsolePushSender, WebhookPushSender } from '../../../watchtower/push/sender';
-import { startStandaloneWatchtowerServer } from '../../../watchtower/standalone-server';
-import type { PushNotificationV1, PushSender, StoredPushRegistration } from '../../../watchtower/push/types';
+} from '../../../node/watchtower/push/dispute-wake';
+import { runDisputeWatchSweep, type DisputeWatchStore } from '../../../node/watchtower/dispute-watch';
+import { ConsolePushSender, WebhookPushSender } from '../../../node/watchtower/push/sender';
+import { startStandaloneWatchtowerServer } from '../../../node/watchtower/standalone-server';
+import type { PushNotificationV1, PushSender, StoredPushRegistration } from '../../../node/watchtower/push/types';
 import { serializeTaggedJson } from '../../../protocol/serialization';
 
 const DEPOSITORY = '0x000000000000000000000000000000000000dead';
@@ -394,7 +394,7 @@ describe('push registration signature', () => {
 
 describe('runDisputeWatchSweep', () => {
   test('uses structured logging without direct console output', () => {
-    const source = readFileSync(join(process.cwd(), 'core/watchtower/dispute-watch.ts'), 'utf8');
+    const source = readFileSync(join(process.cwd(), 'core/node/watchtower/dispute-watch.ts'), 'utf8');
 
     expect(source).toContain("createStructuredLogger('watchtower.dispute_watch')");
     expect(source).toContain("disputeWatchLog.error('target.failed'");

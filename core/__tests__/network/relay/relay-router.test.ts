@@ -3,14 +3,14 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Wallet, getBytes } from 'ethers';
 import type { Profile } from '../../../entity/profile';
-import { relayRoute as productionRelayRoute } from '../../../network/relay/router';
+import { relayRoute as productionRelayRoute } from '../../../node/network/relay/router';
 import {
   createRelayStore,
   storeVerifiedJurisdictionAnnouncement,
-} from '../../../network/relay/store';
-import { deserializeWsMessage, hashHelloMessage, hashRuntimeWsFrame, type RuntimeWsMessage } from '../../../network/p2p/ws-protocol';
+} from '../../../node/network/relay/store';
+import { deserializeWsMessage, hashHelloMessage, hashRuntimeWsFrame, type RuntimeWsMessage } from '../../../node/network/p2p/ws-protocol';
 import { deriveSignerAddressSync, signDigest } from '../../../account/crypto';
-import { DEFAULT_GOSSIP_BATCH_LIMIT } from '../../../network/p2p/gossip/profile-batch';
+import { DEFAULT_GOSSIP_BATCH_LIMIT } from '../../../node/network/p2p/gossip/profile-batch';
 import {
   buildCryptographicProfileFixture,
   certifySingleSignerProfileFixture,
@@ -227,7 +227,7 @@ describe('relay-router gossip fanout', () => {
   });
 
   test('relay diagnostics use structured logging without decrypting envelopes or forwarding peer errors', () => {
-    const routerSource = readFileSync(join(process.cwd(), 'core/network/relay/router.ts'), 'utf8');
+    const routerSource = readFileSync(join(process.cwd(), 'core/node/network/relay/router.ts'), 'utf8');
 
     expect(routerSource).toContain("const relayRouterLog = createStructuredLogger('relay.router');");
     expect(routerSource).toContain("relayRouterLog.debug('verbose'");

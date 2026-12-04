@@ -1,9 +1,9 @@
-import { buildPersistentBookOrderMap } from '../../../../swapbook/book-overlay';
-import { applyCommand, createBook } from '../../../../swapbook/core';
-import { DEFAULT_SPREAD_DISTRIBUTION, validateSpreadDistribution } from '../../../../swapbook/types';
+import { buildPersistentBookOrderMap } from '../../../../books/swap/book-overlay';
+import { applyCommand, createBook } from '../../../../books/swap/core';
+import { DEFAULT_SPREAD_DISTRIBUTION, validateSpreadDistribution } from '../../../../books/swap/types';
 import { expect, test } from 'bun:test';
 
-import { decodeBuffer, encodeBuffer } from '../../../../storage/codec/codec';
+import { decodeBuffer, encodeBuffer } from '../../../../node/storage/codec/codec';
 import {
   appendBookPricePageOrder,
   BOOK_PRICE_PAGE_CAPACITY,
@@ -13,8 +13,8 @@ import {
   getBestBookPricePage,
   reduceBookPricePageOrder,
   removeBookPricePageOrder,
-} from '../../../../swapbook/pages/page';
-import { MAX_BOOK_PRICE_PAGE_SEQUENCE } from '../../../../swapbook/pages/key';
+} from '../../../../books/swap/pages/page';
+import { MAX_BOOK_PRICE_PAGE_SEQUENCE } from '../../../../books/swap/pages/key';
 
 test('price pages preserve price order and FIFO page order without storing price in value', () => {
   let tree = createBookPricePageTree();

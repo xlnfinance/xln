@@ -2,18 +2,18 @@ import type { AccountFrame, AccountTx } from '../../../../types/account';
 import type { EntityCandidateEffect, EntityState, PaybookEntry } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import { HEAVY_LOGS } from '../../../../support/debug-flags';
-import { programPaymentTermination } from '../../../../paybook/lifecycle';
+import { programPaymentTermination } from '../../../../books/pay/lifecycle';
 import { buildHtlcFinalizedEventPayload, buildHtlcReceivedEventPayload } from '../../../../protocol/htlc/events';
 import { createStructuredLogger } from '../../../../support/logger';
 import { hashHtlcSecret } from '../../../../protocol/htlc/utils';
 import type { AccountTxTarget } from './orderbook/queue';
-import { applyCommittedLendingFollowup } from '../../../../lendbook/committed';
+import { applyCommittedLendingFollowup } from '../../../../books/lend/committed';
 import { applyCommittedCreditRequestFollowup } from './credit-request';
 import type { BookIntentSlotWriter } from '../../../books/book-intents';
 import {
   hasInboundPayment,
   isForwardingPayment,
-} from '../../../../paybook/views';
+} from '../../../../books/pay/views';
 
 const accountFollowupLog = createStructuredLogger('account.followup');
 

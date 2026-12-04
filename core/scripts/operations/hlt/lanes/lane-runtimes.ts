@@ -9,14 +9,14 @@
 import { randomBytes } from 'node:crypto';
 import { createWriteStream, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { deriveRuntimeAdapterCapabilityToken } from '../../../../api/runtime-adapter/security/auth';
-import type { ManagedEntityIdentity } from '../../../../orchestrator/daemon-control';
+import { deriveRuntimeAdapterCapabilityToken } from '../../../../node/api/runtime-adapter/security/auth';
+import type { ManagedEntityIdentity } from '../../../../node/orchestrator/daemon-control';
 import {
   spawnBunChild,
   stopManagedChild,
   waitForHttpReady,
   type ManagedChild,
-} from '../../../../orchestrator/bootstrap/custody-bootstrap';
+} from '../../../../node/orchestrator/bootstrap/custody-bootstrap';
 import {
   deserializeTaggedJson,
   safeStringify,

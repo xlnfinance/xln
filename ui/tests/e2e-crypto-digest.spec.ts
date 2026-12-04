@@ -7,7 +7,7 @@ const privateKey = `0x${'00'.repeat(31)}01`;
 const digests = [`0x${'00'.repeat(32)}`, `0x${'ff'.repeat(32)}`, `0x${'01'.repeat(32)}`];
 
 async function probe(moduleUrl: string) {
-  const runtime: typeof import('../../core/api/public/browser') = await import(moduleUrl);
+  const runtime: typeof import('../../core/node/api/public/browser') = await import(moduleUrl);
   const env = { runtimeSeed: 'portable-digest-regression', quietRuntimeLogs: true };
   const signer = '0x7e5f4552091a69125d5dfcb7b8c2659029395bdf';
   const key = new Uint8Array(32);

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { listLiveEntitySummaries } from '../../api/runtime-adapter/read/context';
+import { listLiveEntitySummaries } from '../../node/api/runtime-adapter/read/context';
 import { createEmptyEnv } from '../../runtime';
 import { buildCryptographicProfileFixture } from '../helpers/cryptographic-profile';
 import { entity } from '../helpers/cross-j';

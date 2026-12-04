@@ -16,10 +16,10 @@ import {
   tryRestoreRuntimeEnvFromTower,
 } from '../../../frontend/src/lib/stores/vault/vaultStore';
 import * as xln from '../../../core/runtime';
-import { decryptTowerPayloadWithWatchSeed } from '../../../core/storage/recovery/bundle/crypto';
+import { decryptTowerPayloadWithWatchSeed } from '../../../core/node/storage/recovery/bundle/crypto';
 import { deserializeTaggedJson, safeStringify } from '../../../core/protocol/serialization';
-import { decodeTowerCounterDisputeRemedy } from '../../../core/watchtower/action';
-import type { EncryptedRuntimeRecoveryBundleV1, RuntimeReplica, XLNModule } from '../../../core/api/public/runtime-module';
+import { decodeTowerCounterDisputeRemedy } from '../../../core/node/watchtower/action';
+import type { EncryptedRuntimeRecoveryBundleV1, RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
 import { makeAccount } from '../../../core/__tests__/helpers/cross-j';
 
 test('resolveDefaultRecoveryTowerUrls uses same-origin production tower by default', () => {

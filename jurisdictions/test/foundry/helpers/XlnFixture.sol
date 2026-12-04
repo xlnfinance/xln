@@ -2,11 +2,11 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
-import "../../../contracts/Depository.sol";
-import "../../../contracts/EntityProvider.sol";
-import {ERC20Mock} from "../../../contracts/ERC20Mock.sol";
-import "../../../contracts/Types.sol";
-import {DeltaTransformer} from "../../../contracts/DeltaTransformer.sol";
+import "../../../modules/Depository.sol";
+import "../../../modules/EntityProvider.sol";
+import {ERC20Mock} from "../../../modules/ERC20Mock.sol";
+import "../../../modules/Types.sol";
+import {DeltaTransformer} from "../../../modules/DeltaTransformer.sol";
 import {XlnHanko} from "./XlnHanko.sol";
 
 /// @notice Deploys the J-layer under test with N lazy single-signer entities.

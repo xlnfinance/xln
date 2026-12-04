@@ -138,7 +138,7 @@ separate owner-controlled integrity gates.
 5. `core/entity/consensus/input/consensus.ts` — Entity transition entry
 6. `core/account/consensus/index.ts` — bilateral Account consensus
 7. `core/account/tx/apply.ts` — financial validation and mutation dispatch
-8. `core/storage/commit/commit.ts` — durable Runtime commit boundary
+8. `core/node/storage/commit/commit.ts` — durable Runtime commit boundary
 
 Audit reports and release artifacts are evidence about particular bytes and
 dates. They are not live architecture documents and are not a substitute for

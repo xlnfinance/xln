@@ -419,10 +419,10 @@ export class BrowserVMProvider {
       throw new Error('Depository dependencies must be deployed first');
     }
     const linkedBytecode = Depository__factory.linkBytecode({
-      'project/contracts/Account.sol:Account': this.accountAddress.toString(),
-      'project/contracts/DepositoryBounds.sol:DepositoryBounds': this.depositoryBoundsAddress.toString(),
-      'project/contracts/HashLadderRegistry.sol:HashLadderRegistry': this.hashLadderRegistryAddress.toString(),
-      'project/contracts/custody/NftCustody.sol:NftCustody': this.nftCustodyAddress.toString(),
+      'project/modules/Account.sol:Account': this.accountAddress.toString(),
+      'project/modules/DepositoryBounds.sol:DepositoryBounds': this.depositoryBoundsAddress.toString(),
+      'project/modules/HashLadderRegistry.sol:HashLadderRegistry': this.hashLadderRegistryAddress.toString(),
+      'project/modules/custody/NftCustody.sol:NftCustody': this.nftCustodyAddress.toString(),
     });
     const constructorArgs = ethers.AbiCoder.defaultAbiCoder().encode(
       ['address', 'address'],
@@ -485,7 +485,7 @@ export class BrowserVMProvider {
       throw new Error('HankoVerifier library must be deployed before EntityProvider');
     }
     const linkedBytecode = EntityProvider__factory.linkBytecode({
-      'project/contracts/HankoVerifier.sol:HankoVerifier': this.hankoVerifierAddress.toString(),
+      'project/modules/HankoVerifier.sol:HankoVerifier': this.hankoVerifierAddress.toString(),
     });
     const constructorArgs = ethers.AbiCoder.defaultAbiCoder().encode(
       ['address'],

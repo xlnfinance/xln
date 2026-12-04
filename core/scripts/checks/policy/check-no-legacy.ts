@@ -27,7 +27,7 @@ const SCAN_ROOTS = [
   '.github',
   'cli',
   'custody',
-  'debates',
+  'lab/debates',
   'frontend/src',
   'jurisdictions',
   'native',

@@ -1,7 +1,7 @@
 {
   "_format": "hh3-artifact-1",
   "contractName": "ERC20Mock",
-  "sourceName": "contracts/ERC20Mock.sol",
+  "sourceName": "modules/ERC20Mock.sol",
   "abi": [
     {
       "inputs": [
@@ -368,6 +368,6 @@
       }
     ]
   },
-  "inputSourceName": "project/contracts/ERC20Mock.sol",
-  "buildInfoId": "solc-0_8_37-8ded33bf55dc036897fa509596fb1970c0c765d0"
+  "inputSourceName": "project/modules/ERC20Mock.sol",
+  "buildInfoId": "solc-0_8_37-548f01c9146ca636aabd69c696026a6f68c396bd"
 }

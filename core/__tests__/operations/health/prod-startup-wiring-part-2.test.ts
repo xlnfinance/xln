@@ -3,9 +3,9 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { discoverHubIds } from '../../../orchestrator/bootstrap/custody-bootstrap';
-import { createOrchestratorProxyHandlers } from '../../../orchestrator/proxy';
-import { MAX_WALLET_SNAPSHOT_BODY_BYTES } from '../../../api/public/external-wallet/http';
+import { discoverHubIds } from '../../../node/orchestrator/bootstrap/custody-bootstrap';
+import { createOrchestratorProxyHandlers } from '../../../node/orchestrator/proxy';
+import { MAX_WALLET_SNAPSHOT_BODY_BYTES } from '../../../node/api/public/external-wallet/http';
 import { safeStringify } from '../../../protocol/serialization';
 import {
   E2E_FATAL_LOG_TAIL_LINES,
@@ -17,7 +17,7 @@ import {
   buildHubChildProcessEnv,
   buildHubEngineArgs,
   resolveHubRuntimeFrameDelayMs,
-} from '../../../orchestrator/process/hub-runtime-env';
+} from '../../../node/orchestrator/process/hub-runtime-env';
 import { buildRuntimeChildGcEnv } from '../../../support/process/runtime-gc-env';
 import {
   PRODUCTION_RUNTIME_MIN_FRAME_DELAY_MS,
@@ -28,7 +28,7 @@ const repoRoot = process.cwd();
 const readPlatformDeploy = (): string => readFileSync(join(repoRoot, 'scripts/deployment/deploy-platform.sh'), 'utf8');
 
 const readMarketMakerNodeModule = (file: string): string =>
-  readFileSync(join(repoRoot, 'core/orchestrator', file), 'utf8');
+  readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8');
 
 const readMarketMakerNodeSource = (): string =>
   [
@@ -50,7 +50,7 @@ const readHubNodeSource = (): string =>
     'hub/node/hub-http.ts',
     'hub-node.ts',
   ]
-    .map(file => readFileSync(join(repoRoot, 'core/orchestrator', file), 'utf8'))
+    .map(file => readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8'))
     .join('\n');
 
 const readOrchestratorSource = (): string =>
@@ -67,7 +67,7 @@ const readOrchestratorSource = (): string =>
     'process/supervisor/child-failure-records.ts',
     'server/relay-socket.ts',
   ]
-    .map(file => readFileSync(join(repoRoot, 'core/orchestrator', file), 'utf8'))
+    .map(file => readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8'))
     .join('\n');
 
 const readRpcAdapterSource = (): string =>
@@ -158,7 +158,7 @@ describe('production startup wiring', () => {
 
   test('health enrichment cannot erase an active reset failure', () => {
     const orchestrator = readFileSync(
-      join(repoRoot, 'core/orchestrator/health/orchestrator-health-support.ts'),
+      join(repoRoot, 'core/node/orchestrator/health/orchestrator-health-support.ts'),
       'utf8',
     );
     const recompute = extractSourceBlock(
@@ -298,7 +298,7 @@ describe('production startup wiring', () => {
     const runtimeMain = readFileSync(join(repoRoot, 'core/runtime/composition.ts'), 'utf8');
     const runtimeLoop = readFileSync(join(repoRoot, 'core/runtime/loop/loop.ts'), 'utf8');
     const runtimeWatchers = readFileSync(join(repoRoot, 'core/runtime/loop/loop-watchers.ts'), 'utf8');
-    const nodeQuiesce = readFileSync(join(repoRoot, 'core/orchestrator/process/node-runtime-quiesce.ts'), 'utf8');
+    const nodeQuiesce = readFileSync(join(repoRoot, 'core/node/orchestrator/process/node-runtime-quiesce.ts'), 'utf8');
     const sources = [readHubNodeSource(), readMarketMakerNodeSource()];
 
     expect(runtimeMain).toContain('stopJurisdictionWatchersAndWait,');
@@ -563,11 +563,11 @@ describe('production startup wiring', () => {
     );
     const orchestrator = readOrchestratorSource();
     const runtimeImportHttp = readFileSync(
-      join(repoRoot, 'core/orchestrator/replica-import/runtime-import-http.ts'),
+      join(repoRoot, 'core/node/orchestrator/replica-import/runtime-import-http.ts'),
       'utf8',
     );
     const bootstrapTimeline = readFileSync(
-      join(repoRoot, 'core/orchestrator/bootstrap/bootstrap-timeline-stages.ts'),
+      join(repoRoot, 'core/node/orchestrator/bootstrap/bootstrap-timeline-stages.ts'),
       'utf8',
     );
     const isolatedRunner = readFileSync(
@@ -667,7 +667,7 @@ describe('production startup wiring', () => {
   test('market maker health route serves cached bootstrap readiness without scanning state', () => {
     const mmNode = readMarketMakerNodeSource();
     const mmProgress = readFileSync(
-      join(repoRoot, 'core/orchestrator/market-maker/node/mm-bootstrap-progress.ts'),
+      join(repoRoot, 'core/node/orchestrator/market-maker/node/mm-bootstrap-progress.ts'),
       'utf8',
     );
     const healthRouteStart = mmNode.indexOf("if (pathname === '/api/health')");
@@ -1200,7 +1200,7 @@ describe('production startup wiring', () => {
     expect(releaseGate).toContain("process.env[TEST_ARTIFACT_CLEANUP_DONE_ENV] = '1'");
     expect(releaseGate).toContain('env: withoutTestArtifactCleanupDoneEnv,');
     expect(mainnetGate).toContain('env: withoutTestArtifactCleanupDoneEnv,');
-    expect(cleanupHelper).toContain("import { sanitizeChildProcessEnv } from '../../../api/server/child-process-env';");
+    expect(cleanupHelper).toContain("import { sanitizeChildProcessEnv } from '../../../node/api/server/child-process-env';");
     expect(cleanupHelper).toContain('const next = sanitizeChildProcessEnv(env);');
     expect(unitTestsRunner).toContain('cleanupTestArtifactsBeforeRun({');
     expect(unitTestsRunner).toContain("reason: 'unit-tests'");
@@ -1217,9 +1217,9 @@ describe('production startup wiring', () => {
     expect(e2eFastRunner).toContain("scope: 'e2e'");
     expect(e2eFastRunner).toContain('TEST_ARTIFACT_CLEANUP_DONE_ENV');
     expect(e2eFastRunner).toContain('env: sanitizeChildProcessEnv({');
-    expect(e2eCoreRunner).toContain("import { sanitizeChildProcessEnv } from '../../../api/server/child-process-env';");
+    expect(e2eCoreRunner).toContain("import { sanitizeChildProcessEnv } from '../../../node/api/server/child-process-env';");
     expect(e2eCoreRunner).toContain('env: sanitizeChildProcessEnv(process.env)');
-    expect(runner).toContain("import { sanitizeChildProcessEnv } from '../../../api/server/child-process-env';");
+    expect(runner).toContain("import { sanitizeChildProcessEnv } from '../../../node/api/server/child-process-env';");
     expect(isolatedRuntime).toContain('env: sanitizeChildProcessEnv(process.env)');
     expect(runner).toContain(
       "XLN_AUTO_PROVISION_EXTERNAL_FAUCET: process.env['XLN_AUTO_PROVISION_EXTERNAL_FAUCET'] ?? '1'",
@@ -1230,7 +1230,7 @@ describe('production startup wiring', () => {
     expect(systemRunner).toContain(
       "import { cleanupTestArtifactsBeforeRun, TEST_ARTIFACT_CLEANUP_DONE_ENV } from '../harness/test-artifact-cleanup';",
     );
-    expect(systemRunner).toContain("import { sanitizeChildProcessEnv } from '../../../api/server/child-process-env';");
+    expect(systemRunner).toContain("import { sanitizeChildProcessEnv } from '../../../node/api/server/child-process-env';");
     expect(systemRunner).toContain("cleanupTestArtifactsBeforeRun({ reason: 'system-tests' })");
     expect(systemRunner).toContain("process.env[TEST_ARTIFACT_CLEANUP_DONE_ENV] = '1'");
     expect(systemRunner).toContain('env: sanitizeChildProcessEnv(process.env)');
@@ -1266,7 +1266,7 @@ describe('production startup wiring', () => {
     const runner = readFileSync(join(repoRoot, 'core/scenarios/run.ts'), 'utf8');
     const p2pNode = readFileSync(join(repoRoot, 'core/scenarios/network/p2p-node.ts'), 'utf8');
 
-    expect(runner).not.toContain('core/network/relay/standalone-server.ts');
+    expect(runner).not.toContain('core/node/network/relay/standalone-server.ts');
     expect(runner).not.toContain('RELAY_URL:');
     expect(runner).not.toContain('INTERNAL_RELAY_URL:');
     expect(runner).not.toContain('PUBLIC_RELAY_URL:');
@@ -1284,7 +1284,7 @@ describe('production startup wiring', () => {
     expect(p2pNode).toContain('env.state.eReplicas.has(`${entityId}:${signerId}`)');
     expect(p2pNode).not.toContain('createLocalDeliveryHandler(');
     expect(p2pNode).not.toContain('env.networkInbox.push(routedInput)');
-    const hubTransport = readFileSync(join(repoRoot, 'core/orchestrator/hub/hub-runtime-transport.ts'), 'utf8');
+    const hubTransport = readFileSync(join(repoRoot, 'core/node/orchestrator/hub/hub-runtime-transport.ts'), 'utf8');
     const directInput = extractSourceBlock(
       hubTransport,
       'const admitDirectEntityInputs =',
@@ -1357,10 +1357,10 @@ describe('production startup wiring', () => {
 
   test('bootstrap timeline stages expose typed failure metadata', () => {
     const bootstrapTimeline = ['bootstrap/bootstrap-timeline.ts', 'bootstrap/bootstrap-timeline-stages.ts']
-      .map(file => readFileSync(join(repoRoot, 'core/orchestrator', file), 'utf8'))
+      .map(file => readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8'))
       .join('\n');
-    const types = readFileSync(join(repoRoot, 'core/orchestrator/orchestrator-types.ts'), 'utf8');
-    const healthRedaction = readFileSync(join(repoRoot, 'core/api/server/health/redaction.ts'), 'utf8');
+    const types = readFileSync(join(repoRoot, 'core/node/orchestrator/orchestrator-types.ts'), 'utf8');
+    const healthRedaction = readFileSync(join(repoRoot, 'core/node/api/server/health/redaction.ts'), 'utf8');
 
     expect(types).toContain('failure: RuntimeFailureSignal | null;');
     expect(bootstrapTimeline).toContain('classifyRuntimeBootstrapStageFailure');
@@ -1375,7 +1375,7 @@ describe('production startup wiring', () => {
 
   test('market maker quote hot path is producer-only after runtime loop starts', () => {
     const mmNode = readMarketMakerNodeSource();
-    const meshCommon = readFileSync(join(repoRoot, 'core/orchestrator/mesh/mesh-common.ts'), 'utf8');
+    const meshCommon = readFileSync(join(repoRoot, 'core/node/orchestrator/mesh/mesh-common.ts'), 'utf8');
     const ensureStart = mmNode.indexOf('const ensureMarketMakerHubConnectivity = async (');
     const readyStart = mmNode.indexOf('const isMarketMakerConnectivityReady = (');
     const quotePipelineStart = mmNode.indexOf('type BootstrapSameQuoteDriverDeps = {');
@@ -1491,11 +1491,11 @@ describe('production startup wiring', () => {
   });
 
   test('hub and market maker require one authenticated direct entity route', () => {
-    const apiServer = readFileSync(join(repoRoot, 'core/api/server/index.ts'), 'utf8');
+    const apiServer = readFileSync(join(repoRoot, 'core/node/api/server/index.ts'), 'utf8');
     const hubNode = readHubNodeSource();
-    const hubTransport = readFileSync(join(repoRoot, 'core/orchestrator/hub/hub-runtime-transport.ts'), 'utf8');
+    const hubTransport = readFileSync(join(repoRoot, 'core/node/orchestrator/hub/hub-runtime-transport.ts'), 'utf8');
     const mmNode = readMarketMakerNodeSource();
-    const p2p = readFileSync(join(repoRoot, 'core/network/p2p/p2p.ts'), 'utf8');
+    const p2p = readFileSync(join(repoRoot, 'core/node/network/p2p/p2p.ts'), 'utf8');
 
     expect(p2p).not.toContain('preferRelayForEntityInput');
     expect(p2p).not.toContain('resolveTransportAttempts');
@@ -1545,8 +1545,8 @@ describe('production startup wiring', () => {
   });
 
   test('orchestrator relay sockets never echo internal exception text to a peer', () => {
-    const orchestrator = readFileSync(join(repoRoot, 'core/orchestrator/orchestrator.ts'), 'utf8');
-    const relaySocket = readFileSync(join(repoRoot, 'core/orchestrator/server/relay-socket.ts'), 'utf8');
+    const orchestrator = readFileSync(join(repoRoot, 'core/node/orchestrator/orchestrator.ts'), 'utf8');
+    const relaySocket = readFileSync(join(repoRoot, 'core/node/orchestrator/server/relay-socket.ts'), 'utf8');
     expect(orchestrator).toContain('websocket: createOrchestratorRelaySocketHandlers({');
     const socket = relaySocket.slice(relaySocket.indexOf('export const createOrchestratorRelaySocketHandlers'));
     expect(socket).toContain("ws.send(encodeMarketWireMessage({ type: 'error', error: 'Market handler exception' }));");
@@ -1570,7 +1570,7 @@ describe('production startup wiring', () => {
 
   test('every hub auto-finalizes its disputes unless the E2E dispute stand opts one out', () => {
     const hubNode = readHubNodeSource();
-    const hubSpawn = readFileSync(join(repoRoot, 'core/orchestrator/process/spawn/hub.ts'), 'utf8');
+    const hubSpawn = readFileSync(join(repoRoot, 'core/node/orchestrator/process/spawn/hub.ts'), 'utf8');
     const isolatedRunner = readFileSync(
       join(repoRoot, 'core/scripts/e2e/runners/run-e2e-parallel-isolated.ts'),
       'utf8',
@@ -1672,9 +1672,9 @@ describe('production startup wiring', () => {
 
   test('hub mesh, market maker, and custody bootstrap behind one parallel readiness barrier', () => {
     const orchestrator = readOrchestratorSource();
-    const resetStartupSource = readFileSync(join(repoRoot, 'core/orchestrator/process/reset-startup.ts'), 'utf8');
+    const resetStartupSource = readFileSync(join(repoRoot, 'core/node/orchestrator/process/reset-startup.ts'), 'utf8');
     const custodyBootstrapSource = readFileSync(
-      join(repoRoot, 'core/orchestrator/bootstrap/custody-bootstrap.ts'),
+      join(repoRoot, 'core/node/orchestrator/bootstrap/custody-bootstrap.ts'),
       'utf8',
     );
     const resetStart = orchestrator.indexOf('const runReset = async (');
@@ -1694,7 +1694,7 @@ describe('production startup wiring', () => {
   });
 
   test('custody daemon advertises on relay before opening hub accounts', () => {
-    const daemonControl = readFileSync(join(repoRoot, 'core/orchestrator/daemon-control.ts'), 'utf8');
+    const daemonControl = readFileSync(join(repoRoot, 'core/node/orchestrator/daemon-control.ts'), 'utf8');
     const setupStart = daemonControl.indexOf('export const setupCustody = async (');
     const setupEnd = daemonControl.indexOf('};', setupStart);
     expect(setupStart).toBeGreaterThan(0);
@@ -1716,9 +1716,9 @@ describe('production startup wiring', () => {
 
   test('production account openers bind one explicit role authority per party', () => {
     const sources = [
-      'core/orchestrator/daemon-control.ts',
-      'core/orchestrator/hub/node/hub-mesh-plan.ts',
-      'core/orchestrator/market-maker/node/mm-node-core.ts',
+      'core/node/orchestrator/daemon-control.ts',
+      'core/node/orchestrator/hub/node/hub-mesh-plan.ts',
+      'core/node/orchestrator/market-maker/node/mm-node-core.ts',
       'core/runtime/swap-cmd/swap-command-plan.ts',
       'frontend/src/lib/components/Entity/onboarding/hub-discovery-profile.ts',
       'frontend/src/lib/components/Entity/swap-panel-core.ts',
@@ -1780,7 +1780,7 @@ describe('production startup wiring', () => {
   });
 
   test('orchestrator exposes the gossip profile bundle endpoint used by payments', () => {
-    const debugApi = readFileSync(join(repoRoot, 'core/orchestrator/debug-api.ts'), 'utf8');
+    const debugApi = readFileSync(join(repoRoot, 'core/node/orchestrator/debug-api.ts'), 'utf8');
     const paymentPanel = readFileSync(
       join(repoRoot, 'frontend/src/lib/components/Entity/payments/PaymentPanel.svelte'),
       'utf8',
@@ -1804,8 +1804,8 @@ describe('production startup wiring', () => {
     expect(stopIndex).toBeGreaterThan(0);
     expect(deleteIndex).toBeGreaterThan(0);
     expect(stopIndex).toBeLessThan(deleteIndex);
-    expect(deploy).toContain("pkill -KILL -f 'core/orchestrator/hub-node.ts'");
-    expect(deploy).toContain("pkill -KILL -f 'core/orchestrator/mm-node.ts'");
+    expect(deploy).toContain("pkill -KILL -f 'core/node/orchestrator/hub-node.ts'");
+    expect(deploy).toContain("pkill -KILL -f 'core/node/orchestrator/mm-node.ts'");
   });
 
   test('secondary anvil uses a persistent Tron chain id and state file', () => {
@@ -2087,7 +2087,7 @@ describe('production startup wiring', () => {
   });
 
   test('hub account-status proxy skips health polling when cached child mapping is known', () => {
-    const routes = readFileSync(join(repoRoot, 'core/orchestrator/hub/hub-api-routes.ts'), 'utf8');
+    const routes = readFileSync(join(repoRoot, 'core/node/orchestrator/hub/hub-api-routes.ts'), 'utf8');
     const findHubStart = routes.indexOf('const findHub = async (');
     const accountRouteStart = routes.indexOf('const handleHubAccountRequest = async (');
     expect(findHubStart).toBeGreaterThan(0);

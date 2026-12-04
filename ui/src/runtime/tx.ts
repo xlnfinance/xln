@@ -1,6 +1,6 @@
 import { sendRuntimeInput } from './commands';
-import type { EntityTx, RuntimeInput } from '@xln/core/api/public/runtime-module';
-import type { RuntimeAdapterSendResult } from '@xln/core/api/runtime-adapter/types';
+import type { EntityTx, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
+import type { RuntimeAdapterSendResult } from '@xln/core/node/api/runtime-adapter/types';
 import { getEmbeddedEnv } from './adapter';
 
 export function buildEntityInput(entityId: string, signerId: string, entityTxs: EntityTx[]): RuntimeInput {

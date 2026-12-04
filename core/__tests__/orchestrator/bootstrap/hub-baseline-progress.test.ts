@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import {
   buildHubBaselineProgressSignature,
   evaluateHubBaselineDeadlines,
-} from '../../../orchestrator/hub/hub-baseline-progress';
-import type { HubChild, HubHealthPayload } from '../../../orchestrator/orchestrator-types';
-import { requireHubBootstrapOwners, validateHubHealthPayload, validateHubInfoPayload } from '../../../orchestrator/bootstrap/bootstrap-health-validation';
+} from '../../../node/orchestrator/hub/hub-baseline-progress';
+import type { HubChild, HubHealthPayload } from '../../../node/orchestrator/orchestrator-types';
+import { requireHubBootstrapOwners, validateHubHealthPayload, validateHubInfoPayload } from '../../../node/orchestrator/bootstrap/bootstrap-health-validation';
 
 const health = (overrides: Partial<HubHealthPayload> = {}): HubHealthPayload => ({
   height: 1,

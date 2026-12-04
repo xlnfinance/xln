@@ -13,7 +13,7 @@
   import ahbScenarioCode from '../../../../../core/scenarios/consensus/ahb.ts?raw';
   import { shortAddress } from '#lib/utils/format.ts';
   import { getXLN, submitRuntimeInput } from '#lib/stores/xlnStore.ts';
-  import type { EnvSnapshot, RuntimeInput, RuntimeReplica, XLNModule } from '@xln/core/api/public/runtime-module';
+  import type { EnvSnapshot, RuntimeInput, RuntimeReplica, XLNModule } from '@xln/core/node/api/public/runtime-module';
   import type { EntityReplica } from '@xln/core/entity/types';
   import type { JurisdictionConfig } from '@xln/core/protocol/config/jurisdiction-config';
   import type { JAdapter } from '@xln/core/jurisdiction/adapter';

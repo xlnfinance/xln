@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import retryVector from '../../fixtures/storage/cross-j-proposal-retry.json';
-import { decodeBuffer, encodeBuffer } from '../../../storage/codec/codec';
-import { decodeRuntimeEntityInputsEnvelope } from '../../../network/p2p/auth/entity-input-envelope';
+import { decodeBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
+import { decodeRuntimeEntityInputsEnvelope } from '../../../node/network/p2p/auth/entity-input-envelope';
 import { validateDeliverableEntityInput } from '../../../runtime/delivery/topology/routing-validation';
 import { dispatchEntityOutputs } from '../../../runtime/delivery/dispatch';
 import { groupAtomicCrossJAdmissionOutputs } from '../../../runtime/delivery/pending';

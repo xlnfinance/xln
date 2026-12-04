@@ -1,7 +1,7 @@
 <script lang="ts">
 import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
 
-  import type { RuntimeReplica, EnvSnapshot, Profile as GossipProfile, RuntimeInput } from '@xln/core/api/public/runtime-module';
+  import type { RuntimeReplica, EnvSnapshot, Profile as GossipProfile, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
   import type { ComponentType } from 'svelte';
   import { ArrowDownLeft, ArrowUpRight, Activity, Landmark, PlusCircle, Repeat, Settings as SettingsIcon, SlidersHorizontal } from 'lucide-svelte';
   import type { Tab } from '#lib/types/ui.ts';

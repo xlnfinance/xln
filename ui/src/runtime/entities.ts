@@ -1,6 +1,6 @@
 import { toEntityId, toRuntimeId } from '@xln/core/protocol/identity';
 import { useMemo } from 'react';
-import type { RuntimeAdapterEntitySummary } from '@xln/core/api/public/runtime-module';
+import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 
 import { getAdapter } from './adapter';
 import { useAdapterRead } from './hooks';

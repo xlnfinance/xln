@@ -1,4 +1,4 @@
-import { deriveSameOrderbookPriceBandBounds } from '../../../swapbook/price-band';
+import { deriveSameOrderbookPriceBandBounds } from '../../../books/swap/price-band';
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 
@@ -43,10 +43,10 @@ import {
   getSwapExactQuoteLotMultipleAtPriceForDimensions,
   quoteAmountFromWeightedLotsForDecimals,
   quoteAmountAtPrice,
-} from '../../../swapbook';
-import { projectBookPricePageTree } from '../../../swapbook/pages/page';
-import { getBookSideLevels } from '../../../swapbook/core';
-import { createOrderbookExtState } from '../../../swapbook/types';
+} from '../../../books/swap';
+import { projectBookPricePageTree } from '../../../books/swap/pages/page';
+import { getBookSideLevels } from '../../../books/swap/core';
+import { createOrderbookExtState } from '../../../books/swap/types';
 import {
   assertSwapNetAuthorization,
   deriveSwapNetAuthorization,
@@ -84,8 +84,8 @@ import {
   compactAccountDocForView,
   compactEntityCoreForRemote,
   singleAccountViewPage,
-} from '../../../api/runtime-adapter/read/compact-view';
-import { projectEntityCoreDoc } from '../../../storage/read/projections';
+} from '../../../node/api/runtime-adapter/read/compact-view';
+import { projectEntityCoreDoc } from '../../../node/storage/read/projections';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { createEmptyEnv } from '../../../runtime';
 import type { AccountTx } from '../../../types/account';

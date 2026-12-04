@@ -10,7 +10,7 @@ import { safeStringify } from '../../../protocol/serialization';
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import { getLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
 import { normalizeJurisdictionImportRequest } from '../../../runtime/j-submit/jurisdiction-import-request';
-import { findMissingRpcContractCode } from '../../../orchestrator/bootstrap/contract-readiness';
+import { findMissingRpcContractCode } from '../../../node/orchestrator/bootstrap/contract-readiness';
 import {
   assertDeterministicRpcStackAddresses,
   deployRpc2JurisdictionStack,
@@ -20,7 +20,7 @@ import {
   resetLocalAnvilChains,
   syncCanonicalJurisdictionsFromShard,
   type OrchestratorJurisdictionsConfig,
-} from '../../../orchestrator/j-select/jurisdictions';
+} from '../../../node/orchestrator/j-select/jurisdictions';
 import { createEmptyEnv, enqueueRuntimeInput, processRuntime } from '../../../runtime';
 import { setScenarioStorageEnabled } from '../../../scenarios/harness/helpers';
 import { stopProcess, type ManagedChildProcess } from '../../../scripts/e2e/harness/e2e-managed-process';
@@ -150,7 +150,7 @@ test('shard and canonical jurisdictions files are replaced atomically, never rew
 
 test('every jurisdictions.json writer goes through the atomic replace', async () => {
   // The two deploy-persist writers still rewrote the file in place.
-  const source = await readFile(join(process.cwd(), 'core/orchestrator/j-select/jurisdictions.ts'), 'utf8');
+  const source = await readFile(join(process.cwd(), 'core/node/orchestrator/j-select/jurisdictions.ts'), 'utf8');
   expect(source).not.toContain('writeFileSync(');
   expect(source.match(/writeJurisdictionsFileAtomic\(/g)?.length).toBeGreaterThanOrEqual(5);
 });

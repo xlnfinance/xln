@@ -28,20 +28,20 @@ import { buildQuorumHanko } from '../../../hanko/signing';
 import { provisionTestEntityEncryptionKey } from '../../../qa/entity-creation-fixture';
 import { createEmptyEnv } from '../../../runtime';
 import type { RuntimeReplica } from '../../../runtime/types';
-import { decodeBuffer } from '../../../storage/codec/codec';
+import { decodeBuffer } from '../../../node/storage/codec/codec';
 import {
   applyCertifiedEntityHeadPlan,
   buildCertifiedEntityHeadPlan,
   buildRuntimeCheckpointHeadPlan,
-} from '../../../storage/replica/entity-head';
+} from '../../../node/storage/replica/entity-head';
 import {
   areStorageCheckpointReplicasConverged,
   areStorageCheckpointReplicasQuiescent,
   buildLiveReplicaMetaPlan,
   buildStorageLiveReplicaMetaCommitment,
   buildStorageReplicaMetaCommitment,
-} from '../../../storage/replica/replicas';
-import type { StorageReplicaMeta } from '../../../storage/types';
+} from '../../../node/storage/replica/replicas';
+import type { StorageReplicaMeta } from '../../../node/storage/types';
 import type { EntityTx } from '../../../types/entity-tx';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
 

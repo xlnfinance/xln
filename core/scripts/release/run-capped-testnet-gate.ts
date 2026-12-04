@@ -8,7 +8,7 @@ import {
   cleanupTestArtifactsBeforeRun,
   TEST_ARTIFACT_CLEANUP_DONE_ENV,
 } from '../e2e/harness/test-artifact-cleanup';
-import { sanitizeChildProcessEnv } from '../../api/server/child-process-env';
+import { sanitizeChildProcessEnv } from '../../node/api/server/child-process-env';
 import { readGateSource, runGateSteps } from './gate-child-process';
 
 const DEFAULT_POLICY_PATH = 'ops/capped-testnet-policy.json';

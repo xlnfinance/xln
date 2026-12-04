@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
-import { generateHtlcPaymentPreimage } from '../../../paybook/payment-admission';
+import { generateHtlcPaymentPreimage } from '../../../books/pay/payment-admission';
 import {
   getDeterministicHtlcTestSecret,
   withDeterministicHtlcTestSecret,

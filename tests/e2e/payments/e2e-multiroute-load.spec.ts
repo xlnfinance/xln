@@ -54,7 +54,7 @@ import { getTokenInfo } from '../../../core/account/utils';
 import { closeRuntimeContext } from '../../utils/runtime/e2e-runtime-shutdown.mts';
 
 import { createWalletIdentity, readWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
-import type { RuntimeReplica, XLNModule } from '../../../core/api/public/runtime-module';
+import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
 
 type CurrentRuntimeWindow = Window & {
   __xln?: { env(): RuntimeReplica | null; xln(): Promise<XLNModule> };

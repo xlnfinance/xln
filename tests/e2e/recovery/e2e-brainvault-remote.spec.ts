@@ -4,7 +4,7 @@ import { APP_BASE_URL, API_BASE_URL, ensureE2EBaseline, waitForNamedHubs } from 
 import {
   decodeRuntimeAdapterMessage,
   decodeRuntimeAdapterBrowserMessage,
-} from '../../../core/api/runtime-adapter/codec';
+} from '../../../core/node/api/runtime-adapter/codec';
 import { timedStep } from '../../utils/e2e-timing.mts';
 import { normalizeWsConnectUrl } from '../../../frontend/src/lib/utils/runtime/wsUrl';
 

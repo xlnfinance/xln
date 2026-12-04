@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '../../global-setup.mts';
-import type { RuntimeAdapterViewFrame, XLNModule } from '../../../core/api/public/runtime-module';
+import type { RuntimeAdapterViewFrame, XLNModule } from '../../../core/node/api/public/runtime-module';
 import type { RuntimeAdapterInspection } from '../../../ui/src/runtime/adapter';
 import { createWalletIdentity } from '../../../ui/tests/wallet-ui';
 import { getHealth } from '../../utils/e2e-baseline';

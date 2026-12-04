@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { safeParse, safeStringify } from '../../../../protocol/serialization';
-import type { ConcreteCheckpointSourceExport } from '../../../../storage/read/concrete-checkpoint-source';
+import type { ConcreteCheckpointSourceExport } from '../../../../node/storage/read/concrete-checkpoint-source';
 import type { HltHubRecordingArtifact } from './recording';
 
 const argument = (name: string): string => {
@@ -40,9 +40,9 @@ process.env['XLN_DB_PATH'] = join(workDir, 'prod-mesh', 'h1');
 process.env['XLN_RDB_ROOT'] = join(workDir, 'prod-mesh', 'h1');
 process.env['XLN_JURISDICTIONS_PATH'] = join(workDir, 'prod-mesh', 'jurisdictions.json');
 const [meshSeeds, runtime, { deriveRuntimeIdFromSeed }, recordingApi] = await Promise.all([
-  import('../../../../orchestrator/mesh/mesh-seeds'),
+  import('../../../../node/orchestrator/mesh/mesh-seeds'),
   import('../../../../runtime'),
-  import('../../../../storage/runtime-dbs'),
+  import('../../../../node/storage/runtime-dbs'),
   import('./recording'),
 ]);
 const { prewarmSignerLabels } = await import('../../../../account/crypto');

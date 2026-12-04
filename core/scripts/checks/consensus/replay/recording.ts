@@ -18,7 +18,7 @@ process.env = buildScenarioIsolatedEnv(process.env, dbRoot, null);
 mkdirSync(directory, { recursive: true, mode: 0o700 });
 try {
   // Runtime resolves storage on import. Establish isolation before importing it.
-  const { validateRuntimeRecording } = await import('../../../../storage/recovery/bundle/recording');
+  const { validateRuntimeRecording } = await import('../../../../node/storage/recovery/bundle/recording');
   const { replayRecordedScenario, assertRecordedReplaysMatch, recordedEvidenceHash } =
     await import('../../../../scenarios/runner/recorded-replay');
   const { safeParse, safeStringify } = await import('../../../../protocol/serialization');

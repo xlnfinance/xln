@@ -1,6 +1,6 @@
-import type { RuntimeAdapter } from '../../../core/api/public/runtime-module';
-import { decodeRuntimeAdapterMessage, decodeRuntimeAdapterBrowserMessage } from '../../../core/api/runtime-adapter/codec';
-import type { RuntimeAdapterRequest } from '../../../core/api/runtime-adapter/types';
+import type { RuntimeAdapter } from '../../../core/node/api/public/runtime-module';
+import { decodeRuntimeAdapterMessage, decodeRuntimeAdapterBrowserMessage } from '../../../core/node/api/runtime-adapter/codec';
+import type { RuntimeAdapterRequest } from '../../../core/node/api/runtime-adapter/types';
 import { allowBrowserIssue, allowDebugIncident, expect, test } from '../../global-setup.mts';
 
 import { APP_BASE_URL, API_BASE_URL, ensureE2EBaseline, getHealth, waitForNamedHubs } from '../../utils/e2e-baseline';
@@ -11,9 +11,9 @@ import { acceptRemoteRuntimeConsent, resolveRuntimeImportAppUrl } from '../../ut
 
 import { closeRuntimeContext } from '../../utils/runtime/e2e-runtime-shutdown.mts';
 
-import { HUB_MESH_CREDIT_AMOUNT } from '../../../core/orchestrator/mesh/mesh-common';
+import { HUB_MESH_CREDIT_AMOUNT } from '../../../core/node/orchestrator/mesh/mesh-common';
 
-import { deriveRuntimeAdapterCapabilityToken } from '../../../core/api/runtime-adapter/security/auth';
+import { deriveRuntimeAdapterCapabilityToken } from '../../../core/node/api/runtime-adapter/security/auth';
 
 import { captureLocatorScreenshot } from '../../utils/e2e-screenshots';
 

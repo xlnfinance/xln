@@ -12,7 +12,7 @@ import {
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { sanitizeChildProcessEnv } from '../../../api/server/child-process-env';
+import { sanitizeChildProcessEnv } from '../../../node/api/server/child-process-env';
 
 export const TEST_ARTIFACT_CLEANUP_DONE_ENV = 'XLN_TEST_ARTIFACT_CLEANUP_DONE';
 export const KEEP_TEST_ARTIFACTS_ENV = 'XLN_KEEP_TEST_ARTIFACTS';
@@ -42,7 +42,7 @@ const E2E_TEST_ARTIFACT_DIRS = [
   'frontend/playwright-report',
   'tests/test-results',
   'e2e/test-results',
-  'debates/test-results',
+  'lab/debates/test-results',
   '.svelte-kit-e2e',
   'test-results',
   'playwright-report',
@@ -78,7 +78,7 @@ const UNIT_TEST_ARTIFACT_DIRS = [
   'tests/test-results',
   'frontend/test-results',
   'e2e/test-results',
-  'debates/test-results',
+  'lab/debates/test-results',
 ];
 
 const BUDGETED_WORKSPACE_PATHS = [
@@ -96,7 +96,7 @@ const BUDGETED_WORKSPACE_PATHS = [
   'frontend/playwright-report',
   'tests/test-results',
   'e2e/test-results',
-  'debates/test-results',
+  'lab/debates/test-results',
   '.tmp-tests',
   '.logs/soak',
   '.logs/system-tests',

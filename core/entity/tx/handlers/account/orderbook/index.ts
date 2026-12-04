@@ -1,13 +1,13 @@
 import { haltRuntimeFailure } from '../../../../../protocol/errors/failure-taxonomy';
 
 import type { EntityState } from '../../../../types';
-import { type BookState, type OrderbookExtState } from '../../../../../swapbook';
+import { type BookState, type OrderbookExtState } from '../../../../../books/swap';
 import { createStructuredLogger } from '../../../../../support/logger';
-import { type WorkingOrderbookOffer } from '../../../../../swapbook/swap-execution';
+import { type WorkingOrderbookOffer } from '../../../../../books/swap/swap-execution';
 import { type CrossJurisdictionFillInstruction } from '../../../../../extensions/cross-j/orderbook';
 import { type AccountTxTarget } from './queue';
 import type { MatchResult } from './offers';
-import { sortSwapOffersForOrderbook } from '../../../../../swapbook/swap-execution';
+import { sortSwapOffersForOrderbook } from '../../../../../books/swap/swap-execution';
 import { splitWorkingOrderbookOffers, type OrderbookProcessOptions } from './helpers';
 import { finalizeCrossOrderbookFills } from './cross/fills';
 import { crossBookQtyLots } from './cross/book';

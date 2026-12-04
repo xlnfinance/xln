@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { JBatch } from '@xln/core/api/public/runtime-module';
+import type { JBatch } from '@xln/core/node/api/public/runtime-module';
 
 // Ephemeral admission guard only. The canonical draft/sent batch remains the post-crash authority.
 const submissions = new Set<string>();

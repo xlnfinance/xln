@@ -3,7 +3,7 @@ import {
   advanceBootstrapProgress,
   beginBootstrapProgress,
   buildBootstrapProgressHealth,
-} from '../../../orchestrator/bootstrap/bootstrap-progress-watchdog';
+} from '../../../node/orchestrator/bootstrap/bootstrap-progress-watchdog';
 
 describe('bootstrap progress watchdog', () => {
   test('allows long bootstrap work while bounded steps keep completing', () => {

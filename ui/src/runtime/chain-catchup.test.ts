@@ -5,7 +5,7 @@ import {
   isJWatcherDrainComplete,
   observeJWatcherDrainProgress,
   setRuntimeDeliveryReady,
-} from '@xln/core/api/public/runtime-public';
+} from '@xln/core/node/api/public/runtime-public';
 import { createEmptyEnv, startRuntimeLoop, stopRuntimeLoopAndWait } from '@xln/core/runtime';
 import { getRuntimeCommandReadiness } from '@xln/core/runtime/replica/lifecycle';
 import {

@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { Delta, DerivedDelta, JBatchState, RuntimeAdapterEntitySummary, RuntimeAdapterViewFrame } from '@xln/core/api/public/runtime-module';
+import type { Delta, DerivedDelta, JBatchState, RuntimeAdapterEntitySummary, RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import { useAdapterRead, type ReadState } from './hooks';
 import { useApp } from './store';
 import { peekXLN } from './xln-loader';

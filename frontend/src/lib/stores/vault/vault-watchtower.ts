@@ -1,9 +1,9 @@
-import type { EncryptedRuntimeRecoveryBundleV1, RuntimeReplica } from '@xln/core/api/public/runtime-module';
+import type { EncryptedRuntimeRecoveryBundleV1, RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 import {
   buildDelayedLastResortAppointments,
   type LastResortEntityContext,
   type LastResortTowerAppointmentUpload,
-} from '@xln/core/watchtower/last-resort-appointment';
+} from '@xln/core/node/watchtower/last-resort-appointment';
 import { isMapLike } from '#lib/utils/runtime/liveRuntimeEnv.ts';
 import { resolveRpcUrl } from './vault-helpers';
 import {
@@ -24,7 +24,7 @@ export type { LastResortTowerAppointmentUpload };
  * Vault-side adapter for the canonical last-resort appointment builder.
  *
  * The proof, remedy, owner authorization and appointment envelope are built in
- * `core/watchtower/last-resort-appointment`, shared with every other wallet.
+ * `core/node/watchtower/last-resort-appointment`, shared with every other wallet.
  * What is vault-specific is only the walk: this vault knows which signer owns
  * which Entity, and which browser-reachable RPC URL that Entity's jurisdiction
  * is behind.

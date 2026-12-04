@@ -1,5 +1,5 @@
-import { getJurisdictionStackId, parseJurisdictionStackIdentity } from '@xln/core/api/public/runtime-module';
-import type { RuntimeAdapterEntitySummary } from '@xln/core/api/public/runtime-module';
+import { getJurisdictionStackId, parseJurisdictionStackIdentity } from '@xln/core/node/api/public/runtime-module';
+import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 
 type MoveCounterparty = { counterpartyId: string; label: string };
 type TargetSelection = {

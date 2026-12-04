@@ -1,5 +1,5 @@
 import { chromium } from '../../../ui/node_modules/@playwright/test';
-import { canonicalizeRuntimeWsAudience, deserializeWsMessage } from '../../../core/network/p2p/ws-protocol';
+import { canonicalizeRuntimeWsAudience, deserializeWsMessage } from '../../../core/node/network/p2p/ws-protocol';
 
 // Run under stand:run against the existing local stack. No server replacement,
 // wallet import or signed hello: this checks the transport's first challenge.

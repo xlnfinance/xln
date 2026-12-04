@@ -1,5 +1,5 @@
-import { decodeRuntimeAdapterRequest } from '../../../api/runtime-adapter/codec';
-import { handleRuntimeAdapterMessage, forgetRuntimeAdapterClient } from '../../../api/runtime-adapter/server';
+import { decodeRuntimeAdapterRequest } from '../../../node/api/runtime-adapter/codec';
+import { handleRuntimeAdapterMessage, forgetRuntimeAdapterClient } from '../../../node/api/runtime-adapter/server';
 import {
   enqueueRuntimeInput,
   validateRuntimeInputAdmission,

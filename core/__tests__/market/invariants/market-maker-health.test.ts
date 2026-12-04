@@ -3,14 +3,14 @@ import { expect, test } from 'bun:test';
 import {
   createMarketMakerServerState,
   getMarketMakerHealth as getServerMarketMakerHealth,
-} from '../../../api/server/health/market-maker';
+} from '../../../node/api/server/health/market-maker';
 import { buildDefaultEntitySwapPairs, getTokenInfo } from '../../../account/utils';
 import { deriveSwapNetAuthorization } from '../../../account/swap/swap-net-authorization';
 import { handleSwapOffer } from '../../../account/tx/handlers/swap/offer/index';
 import { deriveSameOrderbookMaterialization } from '../../../entity/tx/handlers/account/orderbook/helpers';
-import { buildMarketSnapshotForReplica } from '../../../network/relay/market/snapshot';
-import { applyCommand, createBook } from '../../../swapbook';
-import { markWorkingOrderbookOffer } from '../../../swapbook/swap-execution';
+import { buildMarketSnapshotForReplica } from '../../../node/network/relay/market/snapshot';
+import { applyCommand, createBook } from '../../../books/swap';
+import { markWorkingOrderbookOffer } from '../../../books/swap/swap-execution';
 import {
   buildMarketMakerOfferSpecs,
   buildMarketMakerBootstrapFingerprint,
@@ -24,18 +24,18 @@ import {
   type MarketMakerEntityContext,
   type MarketMakerHealth,
   type MarketMakerTokenIdsByContext,
-} from '../../../orchestrator/mm-node';
-import { submitMarketMakerBootstrapCrossQuotes } from '../../../orchestrator/market-maker/node/mm-node-run';
-import { buildMarketMakerCrossPlanSummary } from '../../../orchestrator/market-maker/node/mm-node-health';
+} from '../../../node/orchestrator/mm-node';
+import { submitMarketMakerBootstrapCrossQuotes } from '../../../node/orchestrator/market-maker/node/mm-node-run';
+import { buildMarketMakerCrossPlanSummary } from '../../../node/orchestrator/market-maker/node/mm-node-health';
 import {
   MARKET_MAKER_LEVELS_PER_SIDE,
   deriveMarketMakerCrossLevelPriceTicks,
   listMarketMakerQuotablePairs,
   resolvedArgs as marketMakerArgs,
-} from '../../../orchestrator/market-maker/node/mm-node-core';
-import { parseConfiguredPeerIdentities } from '../../../orchestrator/mesh/hub-mesh-peers';
+} from '../../../node/orchestrator/market-maker/node/mm-node-core';
+import { parseConfiguredPeerIdentities } from '../../../node/orchestrator/mesh/hub-mesh-peers';
 import { safeStringify } from '../../../protocol/serialization';
-import { getBootstrapCreditAmount, HUB_DEFAULT_MIN_TRADE_SIZE } from '../../../orchestrator/mesh/mesh-common';
+import { getBootstrapCreditAmount, HUB_DEFAULT_MIN_TRADE_SIZE } from '../../../node/orchestrator/mesh/mesh-common';
 import { createEmptyEnv } from '../../../runtime';
 import type { AccountReplica, SwapOffer } from '../../../types/account';
 import type { EntityReplica } from '../../../entity/types';

@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { safeStringify } from '../../../core/protocol/serialization';
-import { encodeBuffer } from '../../../core/storage/codec/codec';
+import { encodeBuffer } from '../../../core/node/storage/codec/codec';
 import { executeCrossJOpeningLifecycleVector } from './lifecycle';
 
 const target = join(import.meta.dir, 'lifecycle-v1.json');

@@ -5,7 +5,7 @@ import type {
   RuntimeAdapterBrainVaultProgress,
   RuntimeAdapterBrainVaultResult,
   RuntimeAdapterEntitySummary,
-} from '@xln/core/api/runtime-adapter/types';
+} from '@xln/core/node/api/runtime-adapter/types';
 import {
   estimateBrainVaultWork,
   formatRuntimeDurationRounded,

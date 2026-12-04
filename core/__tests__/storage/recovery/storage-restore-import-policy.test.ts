@@ -16,21 +16,21 @@ import {
   readPersistedFrameJournal,
   registerSignerKey,
 } from '../../../runtime';
-import { computeCanonicalRuntimeStateHash, computeCanonicalStateHashFromEnv } from '../../../storage/canonical-hash';
-import { replaceRestoredStorageBase } from '../../../storage/database/restore-import';
-import { STORAGE_SCHEMA_VERSION } from '../../../storage/keys';
-import { verifyStorageTailIntegrity } from '../../../storage/read/verify';
-import { buildStorageRuntimeMachineSnapshot } from '../../../storage/wal/snapshot';
+import { computeCanonicalRuntimeStateHash, computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
+import { replaceRestoredStorageBase } from '../../../node/storage/database/restore-import';
+import { STORAGE_SCHEMA_VERSION } from '../../../node/storage/keys';
+import { verifyStorageTailIntegrity } from '../../../node/storage/read/verify';
+import { buildStorageRuntimeMachineSnapshot } from '../../../node/storage/wal/snapshot';
 import { MemoryRuntimeDb } from '../../fixtures/storage/memory-runtime-db';
 import { createCheckpointBarrierRuntimeTx } from '../../../runtime/checkpoint/barrier';
 import {
   readRuntimeActivityViewStatus,
   resetRuntimeActivityViewAtFloor,
-} from '../../../storage/history/runtime-activity-view';
+} from '../../../node/storage/history/runtime-activity-view';
 import { deriveSignerAddressSync, deriveSignerKeySync, clearSignerKeys } from '../../../account/crypto';
 import { generateLazyEntityId } from '../../../entity/factory';
-import { readStorageFrameRecord, readStorageHead } from '../../../storage';
-import { resolveDbPath } from '../../../storage/runtime-dbs';
+import { readStorageFrameRecord, readStorageHead } from '../../../node/storage';
+import { resolveDbPath } from '../../../node/storage/runtime-dbs';
 import type { EntityReplica, JurisdictionConfig } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';

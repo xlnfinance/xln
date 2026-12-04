@@ -12,12 +12,12 @@ import {
   type SignerId,
 } from '../../../../protocol/identity';
 
-import type { DecodedRuntimeEntityInputsEnvelope } from '../../../../network/p2p/auth/entity-input-envelope';
+import type { DecodedRuntimeEntityInputsEnvelope } from '../../../../node/network/p2p/auth/entity-input-envelope';
 import type { DecodedRuntimeInput } from '../../../../runtime/decode';
-import type { DecodedJInput, DecodedJTx } from '../../../../storage/wal/runtime-machine-schema/j';
+import type { DecodedJInput, DecodedJTx } from '../../../../node/storage/wal/runtime-machine-schema/j';
 import {
   parseSnapshotEntityKey,
-} from '../../../../storage/keys';
+} from '../../../../node/storage/keys';
 import type { DecodedAccountFrame } from '../../../../account/validation/frame-validation';
 import type { DecodedEntityFrame } from '../../../../entity/consensus/frame/validation';
 import type { DecodedProfile } from '../../../../entity/profile';

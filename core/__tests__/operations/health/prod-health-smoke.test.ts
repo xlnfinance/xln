@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isOperatorRequest } from '../../../orchestrator/hub/operator-access';
+import { isOperatorRequest } from '../../../node/orchestrator/hub/operator-access';
 
 import {
   prodHealthRequestOptions,

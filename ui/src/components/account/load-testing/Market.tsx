@@ -1,4 +1,4 @@
-import type { RuntimeAdapterEntitySummary } from '@xln/core/api/public/runtime-module';
+import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 import { useEffect } from 'react';
 import { useOrderbook, type BookView } from '../../../runtime/financial/orderbook';
 import { gossipProfile } from '../../../runtime/financial/roles';

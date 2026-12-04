@@ -24,13 +24,13 @@ import {
   putEntityAccountCandidate,
 } from '../../../entity/state/persistent-account-map';
 import { applyEntityTx } from '../../../entity/tx/apply';
-import { computeCanonicalStateHashFromEnv } from '../../../storage/canonical-hash';
-import { decodeBuffer, encodeBuffer } from '../../../storage/codec/codec';
+import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
+import { decodeBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
 import {
   buildCanonicalEnvSnapshot,
   buildDurableRuntimeMachineSnapshot,
   restoreDurableRuntimeSnapshot,
-} from '../../../storage/wal/snapshot';
+} from '../../../node/storage/wal/snapshot';
 import { applyRuntimeInput, createEmptyEnv } from '../../../runtime';
 import type { BrowserVMState, RuntimeReplica } from '../../../runtime/types';
 import type { ConsensusConfig, EntityReplica, JurisdictionConfig } from '../../../entity/types';

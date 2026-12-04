@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path';
 
 import { safeParse, safeStringify } from '../../../../../protocol/serialization';
 import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../../../../protocol/boundary-validation';
-import { deriveMeshChildSeed } from '../../../../../orchestrator/mesh/mesh-seeds';
+import { deriveMeshChildSeed } from '../../../../../node/orchestrator/mesh/mesh-seeds';
 import { AUTHORITY_EVIDENCE_GATE_BUDGET_MS, authorityEvidenceBinary } from '../evidence/gate-support';
 import { readHltHubRecordingManifest, resolveHltHubRecordingPath, writeHltHubRecording } from '../recording';
 import { importOfflineCheckpointAccounts } from '../import/offline-account-import';

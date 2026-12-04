@@ -20,7 +20,7 @@ import {
   buildPushRegistrationMessage,
   buildPushUnregisterMessage,
   hashPushToken,
-} from '../../../core/watchtower/push/registration';
+} from '../../../core/node/watchtower/push/registration';
 
 const APP_BASE_URL = requireIsolatedBaseUrl('E2E_BASE_URL');
 const INIT_TIMEOUT = 30_000;
@@ -597,7 +597,7 @@ async function startPushWatchtower(options: { webhookUrl: string; allowedRpcUrl:
   const dbRoot = await mkdtemp(join(tmpdir(), 'xln-push-e2e-'));
   const proc = spawn(
     'bun',
-    ['core/watchtower/standalone-server.ts', '--host', '127.0.0.1', '--port', String(port), '--enable-push-wake'],
+    ['core/node/watchtower/standalone-server.ts', '--host', '127.0.0.1', '--port', String(port), '--enable-push-wake'],
     {
       cwd: process.cwd(),
       env: {

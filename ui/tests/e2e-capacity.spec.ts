@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { formatUnits } from 'ethers';
-import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/api/public/runtime-module';
-import type { RuntimeAdapter, RuntimeAdapterActivityPage } from '../../core/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter, RuntimeAdapterActivityPage } from '../../core/node/api/runtime-adapter/types';
 import { enterStack } from './stack';
 
 type DebugWindow = Window & {

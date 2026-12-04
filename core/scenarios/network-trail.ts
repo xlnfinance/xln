@@ -1,8 +1,8 @@
-import type { RuntimeAdapterGraphEntityCore, RuntimeAdapterGraphFrame } from '../api/runtime-adapter/read/graph-frame';
-import { buildRuntimeActivityEvents } from '../api/public/activity-history';
+import type { RuntimeAdapterGraphEntityCore, RuntimeAdapterGraphFrame } from '../node/api/runtime-adapter/read/graph-frame';
+import { buildRuntimeActivityEvents } from '../node/api/public/activity-history';
 import { serializeTaggedJson } from '../protocol/serialization';
 import type { EnvSnapshot } from '../runtime/types';
-import type { RuntimeActivityEvent } from '../storage/views/activity-types';
+import type { RuntimeActivityEvent } from '../node/storage/views/activity-types';
 import type { NarrationBadge, ScenarioNarrationBeat } from './harness/narration';
 
 export type NetworkTrailIndexFrame = {

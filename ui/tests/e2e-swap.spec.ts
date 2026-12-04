@@ -3,7 +3,7 @@ import { formatUnits, parseUnits } from 'ethers';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { deriveSwapFillPolicyFee } from '../../core/account/swap/swap-net-authorization';
 import { safeParse, safeStringify } from '../../core/protocol/serialization';
-import type { RuntimeAdapterSwapHistoryPage } from '../../core/api/runtime-adapter/types';
+import type { RuntimeAdapterSwapHistoryPage } from '../../core/node/api/runtime-adapter/types';
 import { expectDollarScale } from './balance-scale';
 import { enterStack, reopenStack, type StackWallet } from './stack';
 

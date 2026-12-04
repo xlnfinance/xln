@@ -11,7 +11,7 @@ import {
   buildCanonicalEntityReplicaSnapshot,
   buildDurableRuntimeMachineSnapshot,
   restoreDurableRuntimeSnapshot,
-} from '../../../storage/wal/snapshot';
+} from '../../../node/storage/wal/snapshot';
 import type { EntityReplica } from '../../../entity/types';
 import {
   makeJSubmitDurabilityFixture,

@@ -57,7 +57,7 @@ export async function requireOwnedRelay(page: Page) {
     encoding: 'utf8',
     timeout: 1000,
   }).trim();
-  expect(command).toContain('core/orchestrator/orchestrator.ts');
+  expect(command).toContain('core/node/orchestrator/orchestrator.ts');
   expect(command).toContain(`--db-root ${dirname(jurisdictions)} `);
   return actual;
 }

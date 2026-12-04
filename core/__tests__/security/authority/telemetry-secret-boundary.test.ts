@@ -7,7 +7,7 @@ import {
   registerStructuredLogSink,
   type StructuredLogEvent,
 } from '../../../support/logger';
-import { createRelayStore, pushDebugEvent } from '../../../network/relay/store';
+import { createRelayStore, pushDebugEvent } from '../../../node/network/relay/store';
 import { safeStringify } from '../../../protocol/serialization';
 
 const readRpcAdapterSource = (repoRoot: string): string => [

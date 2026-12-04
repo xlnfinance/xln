@@ -1,6 +1,6 @@
-import type { RuntimeAdapterGraphFrame } from '@xln/core/api/public/runtime-module';
+import type { RuntimeAdapterGraphFrame } from '@xln/core/node/api/public/runtime-module';
 import type { Runtime } from '#lib/stores/runtimeStore.ts';
-import type { EnvSnapshot, RuntimeReplica } from '@xln/core/api/public/runtime-module';
+import type { EnvSnapshot, RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 import type { NetworkMachineRuntimeState } from '#lib/stores/network/networkMachineRuntimeStore.ts';
 import {
   projectRuntimeEnv,

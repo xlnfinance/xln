@@ -3,9 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Level } from 'level';
-import { encodeBuffer } from '../../../storage/codec/codec';
-import { readBoundedDecodedValue } from '../../../storage/codec/bounded-value';
-import { readRawOrNull, readRequiredRaw, readValidatedOrNull } from '../../../storage/database/level';
+import { encodeBuffer } from '../../../node/storage/codec/codec';
+import { readBoundedDecodedValue } from '../../../node/storage/codec/bounded-value';
+import { readRawOrNull, readRequiredRaw, readValidatedOrNull } from '../../../node/storage/database/level';
 
 test('current Level API distinguishes absent, valid, malformed and unavailable storage', async () => {
   const path = await mkdtemp(join(tmpdir(), 'xln-level-api-'));

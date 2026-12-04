@@ -18,9 +18,9 @@ import {
 } from '../../../runtime';
 import { applyRuntimeStorageChanges } from '../../../runtime/observability/env-events';
 import { importOfflineCheckpointAccounts } from '../../../scripts/operations/hlt/replay/import/offline-account-import';
-import { exportConcreteCheckpointSource } from '../../../storage/read/concrete-checkpoint-source';
-import { resolveDbPath } from '../../../storage/runtime-db-path';
-import { loadRscoreCheckpoint } from '../../../storage/schema/rscore/checkpoint';
+import { exportConcreteCheckpointSource } from '../../../node/storage/read/concrete-checkpoint-source';
+import { resolveDbPath } from '../../../node/storage/runtime-db-path';
+import { loadRscoreCheckpoint } from '../../../node/storage/schema/rscore/checkpoint';
 import { addReplica, entity, makeJurisdiction, makeState } from '../../helpers/cross-j';
 
 const BINARY = join(import.meta.dir, '../../../../rscore/target/release/xlnrs');

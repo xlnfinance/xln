@@ -4,9 +4,9 @@ import {
   countMarketSnapshotOrderDepth,
   isExactMarketSnapshotOrderDepth,
   mergeMarketSnapshotOrderDepth,
-} from '../../../orchestrator/market-maker/health/market-maker-aggregated-health';
-import { buildPublicMarketMakerHealth } from '../../../orchestrator/market-maker/health/market-maker-public-health';
-import type { MarketMakerHealthPayload } from '../../../orchestrator/orchestrator-types';
+} from '../../../node/orchestrator/market-maker/health/market-maker-aggregated-health';
+import { buildPublicMarketMakerHealth } from '../../../node/orchestrator/market-maker/health/market-maker-public-health';
+import type { MarketMakerHealthPayload } from '../../../node/orchestrator/orchestrator-types';
 
 describe('aggregated market maker health', () => {
   test('treats configured depth as an exact per-side invariant', () => {

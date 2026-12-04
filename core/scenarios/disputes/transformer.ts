@@ -15,7 +15,7 @@ import type { JAdapter } from '../../jurisdiction/adapter/types';
 import { deriveDisputeTokenFinalization } from '../../protocol/dispute/finalization';
 import { decodeInt512, decodeInt768, decodeUint768, encodeInt768 } from '../../protocol/crypto/abi-money';
 import { deriveSwapNetAuthorization } from '../../account/swap/swap-net-authorization';
-import { getStaticSwapTokenDimensions } from '../../swapbook';
+import { getStaticSwapTokenDimensions } from '../../books/swap';
 import { safeStringify } from '../../protocol/serialization';
 import { buildCurrentDisputeArgumentPlan } from '../../protocol/dispute/arguments';
 import { bootScenario, fundEntities, registerEntities } from '../harness/boot';
@@ -385,7 +385,7 @@ export async function runDisputeTransformer(runtimeReplica: RuntimeReplica): Pro
     ]);
     await converge(env, 16);
 
-    const { DEFAULT_SPREAD_DISTRIBUTION } = await import('../../swapbook');
+    const { DEFAULT_SPREAD_DISTRIBUTION } = await import('../../books/swap');
     await process(env, [{
       entityId: hub.id,
       signerId: hub.signer,

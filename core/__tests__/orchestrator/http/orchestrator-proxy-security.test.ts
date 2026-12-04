@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HDNodeWallet, JsonRpcProvider, Mnemonic, Wallet, getIndexedAccountPath, parseEther } from 'ethers';
-import { createOrchestratorProxyHandlers } from '../../../orchestrator/proxy';
+import { createOrchestratorProxyHandlers } from '../../../node/orchestrator/proxy';
 import { safeStringify } from '../../../protocol/serialization';
 
 const freePort = (): Promise<number> => new Promise((resolve, reject) => {

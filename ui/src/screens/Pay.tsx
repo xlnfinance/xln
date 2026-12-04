@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolvePayRecipient, invoiceNote, assertInvoiceJurisdiction } from './pay-intent';
 import { HOME, PageHead } from '../components/PageHead';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import type { PaymentDeliveryMode } from '@xln/core/api/public/runtime-module';
+import type { PaymentDeliveryMode } from '@xln/core/node/api/public/runtime-module';
 import { parseXlnInvoice, type ParsedXlnInvoice } from '$lib/utils/xlnInvoice';
 import { Bar, DeltaBar, DeltaCaption } from '../components/Bars';
 import { Icon } from '../components/Icons';

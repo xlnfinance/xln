@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { createRelayStore } from '../../../network/relay/store';
-import { handleRuntimeRpcProxy } from '../../../api/server/rpc/proxy';
+import { createRelayStore } from '../../../node/network/relay/store';
+import { handleRuntimeRpcProxy } from '../../../node/api/server/rpc/proxy';
 import { safeStringify } from '../../../protocol/serialization';
 
 describe('runtime RPC proxy timeouts', () => {

@@ -93,7 +93,7 @@ import type {
   EntityDisplayInfo,
   CrossJurisdictionSwapRoute,
   Profile as GossipProfile,
-} from '@xln/core/api/public/runtime-module';
+} from '@xln/core/node/api/public/runtime-module';
 import { REMOTE_RUNTIME } from '@xln/core/config/constants';
 
 let unregisterEnvChange: (() => void) | null = null;

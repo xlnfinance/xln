@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 
 import { createDefaultDelta } from '../../../account/state/delta';
 import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
-import { exactFillRatioToUint16, MAX_SWAP_FILL_RATIO } from '../../../swapbook/swap-execution';
-import { getStaticSwapTokenDimensions, SWAP_LOT_SCALE } from '../../../swapbook/types';
+import { exactFillRatioToUint16, MAX_SWAP_FILL_RATIO } from '../../../books/swap/swap-execution';
+import { getStaticSwapTokenDimensions, SWAP_LOT_SCALE } from '../../../books/swap/types';
 import type { AccountReplica, AccountTx } from '../../../types/account';
 import { makeAccount } from '../../helpers/cross-j';
 

@@ -4,12 +4,12 @@ import type {
   RuntimeAdapterViewFrame,
   RuntimeAdapterEntitySummary,
   RuntimeAdapterActivityPage,
-} from '../../../core/api/public/runtime-module';
+} from '../../../core/node/api/public/runtime-module';
 import {
   decodeRuntimeAdapterMessage,
   decodeRuntimeAdapterBrowserMessage,
-} from '../../../core/api/runtime-adapter/codec';
-import type { RuntimeAdapterSolvencySummary, RuntimeAdapterReadQuery } from '../../../core/api/runtime-adapter/types';
+} from '../../../core/node/api/runtime-adapter/codec';
+import type { RuntimeAdapterSolvencySummary, RuntimeAdapterReadQuery } from '../../../core/node/api/runtime-adapter/types';
 import { createWalletIdentity, readWalletIdentity } from '../../../ui/tests/wallet-ui';
 import { allowBrowserIssue, allowDebugIncident, expect, test } from '../../global-setup.mts';
 
@@ -26,7 +26,7 @@ import {
 
 import { closeRuntimeContext } from '../../utils/runtime/e2e-runtime-shutdown.mts';
 
-import { HUB_MESH_CREDIT_AMOUNT } from '../../../core/orchestrator/mesh/mesh-common';
+import { HUB_MESH_CREDIT_AMOUNT } from '../../../core/node/orchestrator/mesh/mesh-common';
 
 import { captureLocatorScreenshot } from '../../utils/e2e-screenshots';
 

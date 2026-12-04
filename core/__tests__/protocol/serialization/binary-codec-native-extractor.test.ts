@@ -14,7 +14,7 @@ const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
 describe('binary codec decoder', () => {
   test('hub storage, Account and dispute graphs never enable the native string extractor', () => {
     const probe = [
-      "await import('./core/storage/index.ts');",
+      "await import('./core/node/storage/index.ts');",
       "await import('./core/runtime/workers/account/provider.ts');",
       "await import('./core/protocol/dispute/proof-builder.ts');",
       "const { isNativeAccelerationEnabled } = await import('msgpackr/pack');",

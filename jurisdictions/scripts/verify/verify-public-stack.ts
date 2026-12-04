@@ -43,12 +43,12 @@ if (!entityProviderAddress) throw new Error('VERIFY_ENTITY_PROVIDER_ADDRESS_MISS
 await verifyEntityProviderGovernanceDomains(rpcUrl, entityProviderAddress);
 
 const targets = [
-  ['account', 'contracts/Account.sol:Account'],
-  ['hankoVerifier', 'contracts/HankoVerifier.sol:HankoVerifier'],
-  ['entityProvider', 'contracts/EntityProvider.sol:EntityProvider'],
-  ['depository', 'contracts/Depository.sol:Depository'],
-  ['deltaTransformer', 'contracts/DeltaTransformer.sol:DeltaTransformer'],
-  ['stablecoin', 'contracts/ERC20Mock.sol:ERC20Mock'],
+  ['account', 'modules/Account.sol:Account'],
+  ['hankoVerifier', 'modules/HankoVerifier.sol:HankoVerifier'],
+  ['entityProvider', 'modules/EntityProvider.sol:EntityProvider'],
+  ['depository', 'modules/Depository.sol:Depository'],
+  ['deltaTransformer', 'modules/DeltaTransformer.sol:DeltaTransformer'],
+  ['stablecoin', 'modules/ERC20Mock.sol:ERC20Mock'],
 ] as const;
 
 const buildInfos = readdirSync(buildInfoDirectory)

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { API_BODY_MAX_BYTES, WATCHTOWER_PROXY_BODY_MAX_BYTES, enforceApiBodyLimit } from '../../../api/server/http-body-limit';
+import { API_BODY_MAX_BYTES, WATCHTOWER_PROXY_BODY_MAX_BYTES, enforceApiBodyLimit } from '../../../node/api/server/http-body-limit';
 
 describe('API recovery transport limits', () => {
   test('real HTTP accepts a 2 MiB recovery request while ordinary commands retain 1 MiB', async () => {

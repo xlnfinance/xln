@@ -1,4 +1,4 @@
-import type { PaymentDeliveryMode } from '@xln/core/api/public/runtime-module';
+import type { PaymentDeliveryMode } from '@xln/core/node/api/public/runtime-module';
 
 /** Navigation state only: this request never authorizes a payment or a Move. */
 export type PaymentDraft = Readonly<{

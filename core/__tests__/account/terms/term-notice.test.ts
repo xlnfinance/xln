@@ -14,9 +14,9 @@ import { commitAccountFrameTransition } from '../../../account/consensus/frame/c
 import { createAccountJClaimSession } from '../../../account/j-claims/j-claim-session';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { createEmptyEnv } from '../../../runtime';
-import { encodeBuffer, decodeBuffer } from '../../../storage/codec/codec';
-import { hydrateAccountDocFromStorage, projectPortableAccountDoc } from '../../../storage/read/projections';
-import { validateStorageAccountDocValue } from '../../../storage/schema/schema-state-docs';
+import { encodeBuffer, decodeBuffer } from '../../../node/storage/codec/codec';
+import { hydrateAccountDocFromStorage, projectPortableAccountDoc } from '../../../node/storage/read/projections';
+import { validateStorageAccountDocValue } from '../../../node/storage/schema/schema-state-docs';
 import type { AccountReplica, AccountTx } from '../../../types/account';
 import { asTokenId } from '../../../protocol/units';
 

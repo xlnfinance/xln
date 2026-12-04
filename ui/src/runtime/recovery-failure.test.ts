@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { classifyRuntimeRecoveryDiscoveryFailure, recoveryFailureErrorText } from '@xln/core/storage/recovery/discovery/failures';
+import { classifyRuntimeRecoveryDiscoveryFailure, recoveryFailureErrorText } from '@xln/core/node/storage/recovery/discovery/failures';
 import { recoveryDiscoveryError } from './recovery-failure';
 
 function explain(...messages: string[]): string {

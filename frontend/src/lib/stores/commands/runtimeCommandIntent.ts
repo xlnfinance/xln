@@ -1,4 +1,4 @@
-import type { RuntimeInput } from '@xln/core/api/public/runtime-module';
+import type { RuntimeInput } from '@xln/core/node/api/public/runtime-module';
 import {
   MAX_UNRESOLVED_REMOTE_INTENTS,
   canonicalRuntimeInput,

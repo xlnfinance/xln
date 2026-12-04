@@ -1,5 +1,5 @@
 import { isAddress, ZeroAddress } from 'ethers';
-import type { JAdapter } from '@xln/core/api/public/runtime-module';
+import type { JAdapter } from '@xln/core/node/api/public/runtime-module';
 import { safeParse } from '@xln/core/protocol/serialization';
 import { WalletSnapshotSourceAdvancedError } from '@xln/core/jurisdiction/adapter/rpc/wallet/snapshot-source';
 import { isUnknownRecord, requireBigInt } from '#lib/utils/boundary/index.ts';

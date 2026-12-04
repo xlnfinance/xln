@@ -1,7 +1,7 @@
 import { haltRuntimeFailure } from '../../../../../protocol/errors/failure-taxonomy';
 import type { AccountState } from '../../../../../types/account';
 import type { SwapCancelEvent, SwapCancelRequestEvent, SwapOfferEvent } from '../../../../../account/tx/apply-types';
-import type { BookState } from '../../../../../swapbook';
+import type { BookState } from '../../../../../books/swap';
 import type { CrossJurisdictionFillInstruction } from '../../../../../extensions/cross-j/orderbook';
 import type { AccountTxTarget } from './queue';
 

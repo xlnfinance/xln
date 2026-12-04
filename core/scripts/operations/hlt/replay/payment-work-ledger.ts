@@ -1,7 +1,7 @@
 /** Exact accounting of the work one payment recording makes H1 perform. */
 
 import type { EntityInput } from '../../../../entity/types';
-import type { PersistedFrameJournal } from '../../../../storage/types';
+import type { PersistedFrameJournal } from '../../../../node/storage/types';
 
 type Direction = 'ingress' | 'egress';
 

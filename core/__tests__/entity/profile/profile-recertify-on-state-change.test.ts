@@ -7,7 +7,7 @@ import { createEmptyEnv, enqueueRuntimeInput, processRuntime } from '../../../ru
 import { setScenarioStorageEnabled } from '../../../scenarios/harness/helpers';
 import type { EntityReplica } from '../../../entity/types';
 import type { EntityTx } from '../../../types/entity-tx';
-import { RuntimeP2P } from '../../../network/p2p/p2p';
+import { RuntimeP2P } from '../../../node/network/p2p/p2p';
 import { buildEntityProfileDescriptor } from '../../../entity/profile/profile-descriptor';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { createDefaultDelta } from '../../../account/state/delta';

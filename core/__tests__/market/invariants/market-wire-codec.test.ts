@@ -4,7 +4,7 @@ import { keccak256, toUtf8Bytes } from 'ethers';
 import {
   decodeMarketWireMessage,
   encodeMarketWireMessage,
-} from '../../../network/relay/market/wire';
+} from '../../../node/network/relay/market/wire';
 
 describe('frontend market JSON protocol', () => {
   const source = (minTradeSize: unknown) => ({

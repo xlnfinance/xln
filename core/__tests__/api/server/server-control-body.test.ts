@@ -3,10 +3,10 @@ import {
   DEFAULT_CONTROL_BODY_MAX_BYTES,
   getControlBodyErrorStatus,
   parseTaggedControlBody,
-} from '../../../api/server/control/auth';
-import { handleRuntimeInputControl } from '../../../api/server/control/runtime-input';
-import { decodeP2PControlBody } from '../../../api/server/control/p2p';
-import { decodeSignerRegistration } from '../../../api/server/control/signer';
+} from '../../../node/api/server/control/auth';
+import { handleRuntimeInputControl } from '../../../node/api/server/control/runtime-input';
+import { decodeP2PControlBody } from '../../../node/api/server/control/p2p';
+import { decodeSignerRegistration } from '../../../node/api/server/control/signer';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../../protocol/serialization';
 import type { RuntimeReplica, RuntimeInput } from '../../../runtime/types';
 

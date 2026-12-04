@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { RuntimeAdapterTimelineIndexPage, StorageHead } from '@xln/core/api/public/runtime-module';
+  import type { RuntimeAdapterTimelineIndexPage, StorageHead } from '@xln/core/node/api/public/runtime-module';
   import type { RuntimeSecurityIncident } from '@xln/core/protocol/errors/security-incident';
   import { safeStringify } from '@xln/core/protocol/serialization';
   import { runtimeControllerHandle } from '#lib/stores/runtimeControllerStore.ts';

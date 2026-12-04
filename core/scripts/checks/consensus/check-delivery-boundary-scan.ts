@@ -14,8 +14,8 @@ import {
 } from '../../../protocol/payments/delivery-result';
 import {
   classifyRelayDeliveryEvent,
-} from '../../../network/relay/store';
-import { classifyWebSocketSendResult } from '../../../network/websocket-send-result';
+} from '../../../node/network/relay/store';
+import { classifyWebSocketSendResult } from '../../../node/network/websocket-send-result';
 
 const repoRoot = process.cwd();
 
@@ -33,14 +33,14 @@ const readRuntimeOutputRoutingBoundary = (): string => {
 
 const readText = (path: string): string => {
   if (path === 'core/runtime/delivery/topology/output-routing.ts') return readRuntimeOutputRoutingBoundary();
-  if (path === 'core/orchestrator/mm-node.ts') {
+  if (path === 'core/node/orchestrator/mm-node.ts') {
     return [
       'mm-node.ts',
       'market-maker/node/mm-node-core.ts',
       'market-maker/node/mm-node-health.ts',
       'market-maker/node/mm-node-run.ts',
     ]
-      .map(file => readFileSync(join(repoRoot, 'core/orchestrator', file), 'utf8'))
+      .map(file => readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8'))
       .join('\n');
   }
   return readFileSync(path, 'utf8');
@@ -176,8 +176,8 @@ const collectRuntimeSourceFiles = (dir: string): string[] =>
 const runtimeSources = collectRuntimeSourceFiles(join(repoRoot, 'core'));
 
 const rawEntityInputSendAllowedFiles = new Set([
-  'core/network/p2p/p2p.ts',
-  'core/network/p2p/ws-client.ts',
+  'core/node/network/p2p/p2p.ts',
+  'core/node/network/p2p/ws-client.ts',
 ]);
 const deliveryDecisionAllowedFiles = new Set([
   'core/protocol/payments/delivery-result.ts',
@@ -230,36 +230,36 @@ for (const [path, markers] of [
     'if (isDeliveryRecipientNotReady(delivery)) return false;',
     'const dispatchP2POutputEnvelope = (',
   ]],
-  ['core/network/p2p/p2p.ts', [
+  ['core/node/network/p2p/p2p.ts', [
     'enqueueEntityInputsDelivery(\n    targetRuntimeId: string,\n    envelope: RuntimeEntityInputsEnvelope,\n    ingressTimestamp?: number,\n  ): EntityInputDeliveryResult',
     'sendEntityInputsRaw',
     "delivery.code === 'P2P_NO_PUBKEY'",
     'P2P_ENTITY_INPUT_HANDED_TO_TRANSPORT',
     'P2P_DIRECT_RECIPIENT_NOT_READY',
   ]],
-  ['core/network/p2p/ws-client.ts', [
+  ['core/node/network/p2p/ws-client.ts', [
     'sendEntityInputsRaw(\n    to: string,\n    envelope: RuntimeEntityInputsEnvelope,\n    ingressTimestamp?: number,\n  ): boolean',
   ]],
-  ['core/network/p2p/direct-runtime-bun.ts', [
+  ['core/node/network/p2p/direct-runtime-bun.ts', [
     'sendEntityInputsDelivery: (\n      targetRuntimeId: string,\n      envelope: RuntimeEntityInputsEnvelope,\n      ingressTimestamp?: number,\n    ): DeliveryResult',
     'ROUTE_DIRECT_SESSION_NOT_READY',
     'ROUTE_DIRECT_RECIPIENT_NOT_READY',
     'ROUTE_DIRECT_SEND_FAILED',
   ]],
-  ['core/network/websocket-send-result.ts', [
+  ['core/node/network/websocket-send-result.ts', [
     'export const classifyWebSocketSendResult',
     "return 'backpressured'",
     "return 'dropped'",
   ]],
-  ['core/network/relay/store.ts', [
+  ['core/node/network/relay/store.ts', [
     'export const classifyRelayDeliveryEvent',
     'deliveryFailure({',
   ]],
-  ['core/orchestrator/hub/hub-runtime-transport.ts', [
+  ['core/node/orchestrator/hub/hub-runtime-transport.ts', [
     'route.sendEntityInputsDelivery(',
     'canDeliverEntityInputs',
   ]],
-  ['core/orchestrator/mm-node.ts', [
+  ['core/node/orchestrator/mm-node.ts', [
     'createDirectRuntimeWsRoute({',
     'directRuntimeWs.setReady(true)',
   ]],
@@ -268,9 +268,9 @@ for (const [path, markers] of [
   for (const marker of markers) assertIncludes(text, marker, path);
 }
 
-const p2pSource = readText('core/network/p2p/p2p.ts');
-assertNotIncludes(p2pSource, 'pendingByRuntime', 'core/network/p2p/p2p.ts');
-assertNotIncludes(p2pSource, 'flushPending', 'core/network/p2p/p2p.ts');
+const p2pSource = readText('core/node/network/p2p/p2p.ts');
+assertNotIncludes(p2pSource, 'pendingByRuntime', 'core/node/network/p2p/p2p.ts');
+assertNotIncludes(p2pSource, 'flushPending', 'core/node/network/p2p/p2p.ts');
 
 const runtimeRoutingPath = 'core/runtime/loop/loop-routing.ts';
 const runtimeRouting = readText(runtimeRoutingPath);
@@ -281,7 +281,7 @@ const sendEntityInputSource = runtimeRouting.slice(sendEntityInputStart, sendEnt
 assertNotIncludes(sendEntityInputSource, 'return true', runtimeRoutingPath);
 assertNotIncludes(sendEntityInputSource, 'return false', runtimeRoutingPath);
 
-const directRuntimePath = 'core/network/p2p/direct-runtime-bun.ts';
+const directRuntimePath = 'core/node/network/p2p/direct-runtime-bun.ts';
 const directRuntime = readText(directRuntimePath);
 assertIncludes(directRuntime, 'publishReadiness', directRuntimePath);
 assertIncludes(directRuntime, 'session.peerReady', directRuntimePath);

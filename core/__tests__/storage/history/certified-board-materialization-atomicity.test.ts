@@ -21,10 +21,10 @@ import {
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { applyRuntimeStorageChanges } from '../../../runtime/observability/env-events';
 import { createEmptyEnv, enqueueRuntimeInput, processRuntime } from '../../../runtime';
-import { saveRuntimeFrameToStorage } from '../../../storage';
-import { keyLiveEntity } from '../../../storage/keys';
-import { readStorageHead, hydrateCertifiedBoardRootNodesFromStorage } from '../../../storage/read/read';
-import { readEntityStorageLayout } from '../../../storage/schema/entity/layout';
+import { saveRuntimeFrameToStorage } from '../../../node/storage';
+import { keyLiveEntity } from '../../../node/storage/keys';
+import { readStorageHead, hydrateCertifiedBoardRootNodesFromStorage } from '../../../node/storage/read/read';
+import { readEntityStorageLayout } from '../../../node/storage/schema/entity/layout';
 import type { EntityReplica, JurisdictionConfig } from '../../../entity/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import type { CertifiedBoardRecord } from '../../../types/entity-board-registry';

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import * as runtime from '../../../runtime';
-import { isXLNModuleLoaded } from '../../../api/public/runtime-module-guard';
+import { isXLNModuleLoaded } from '../../../node/api/public/runtime-module-guard';
 
 describe('browser runtime API boundary', () => {
   test('accepts the actual runtime module', () => {
@@ -36,7 +36,7 @@ describe('browser runtime API boundary', () => {
       expect(exportName in runtime).toBe(false);
     }
 
-    const runtimeModuleSource = readFileSync('core/api/public/runtime-module.ts', 'utf8');
+    const runtimeModuleSource = readFileSync('core/node/api/public/runtime-module.ts', 'utf8');
     for (const retiredType of [
       'AccountSnapshot',
       'CompletedBatch',

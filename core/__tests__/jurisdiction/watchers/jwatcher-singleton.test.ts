@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { getHealthStatus } from '../../../api/server/health';
+import { getHealthStatus } from '../../../node/api/server/health';
 import { startJurisdictionWatchers } from '../../../runtime';
 import { pauseJurisdictionWatchersAndWait } from '../../../runtime/loop/loop-watchers';
 import { attachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';

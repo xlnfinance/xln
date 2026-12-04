@@ -1,6 +1,6 @@
 import { writable } from 'svelte/store';
-import type { XLNModule } from '@xln/core/api/public/runtime-module';
-import { isXLNModuleLoaded } from '@xln/core/api/public/runtime-module-guard';
+import type { XLNModule } from '@xln/core/node/api/public/runtime-module';
+import { isXLNModuleLoaded } from '@xln/core/node/api/public/runtime-module-guard';
 import { registerDebugSurface } from '#lib/utils/runtime/debugSurface.ts';
 import '#lib/utils/runtime/wireDebug.ts';
 

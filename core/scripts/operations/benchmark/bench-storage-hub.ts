@@ -31,14 +31,14 @@ import type { EntityTx } from '../../../types/entity-tx';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import { getPerfMs } from '../../../support/time';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
-import { buildRuntimeCheckpointSnapshot } from '../../../storage/wal/snapshot';
+import { buildRuntimeCheckpointSnapshot } from '../../../node/storage/wal/snapshot';
 import {
   buildStorageLiveReplicaMetaCommitment,
   inspectStorageReplicaMetaEntries,
   summarizeStorageReplicaMetaEntries,
   summarizeStorageReplicaMetaFields,
   summarizeStorageReplicaMetaHeads,
-} from '../../../storage/replica/replicas';
+} from '../../../node/storage/replica/replicas';
 
 type Participant = {
   entityId: string;

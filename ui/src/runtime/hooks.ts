@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { RuntimeAdapter, RuntimeAdapterReadQuery } from '@xln/core/api/runtime-adapter/types';
+import type { RuntimeAdapter, RuntimeAdapterReadQuery } from '@xln/core/node/api/runtime-adapter/types';
 import { getAdapter } from './adapter';
 import { useApp } from './store';
 import { createActivityPageReader } from './financial/activity-reader';

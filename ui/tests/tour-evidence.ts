@@ -13,9 +13,9 @@
  */
 import { expect, type Page } from '@playwright/test';
 import { JsonRpcProvider } from 'ethers';
-import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/api/public/runtime-module';
-import type { RuntimeAdapterFrameSummary } from '../../core/api/runtime-adapter/resolve';
-import type { RuntimeAdapter } from '../../core/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
+import type { RuntimeAdapterFrameSummary } from '../../core/node/api/runtime-adapter/resolve';
+import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import { computeAccountKey } from '../../core/jurisdiction/adapter/events/contract-codec';
 import { decodeInt512 } from '../../core/protocol/crypto/abi-money';
 import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';

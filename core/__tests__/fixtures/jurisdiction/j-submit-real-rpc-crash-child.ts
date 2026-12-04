@@ -13,8 +13,8 @@ import {
 import { deriveSignerAddressSync, getSignerPrivateKey } from '../../../account/crypto';
 import { getNextJSubmitRetryTimestamp } from '../../../runtime/j-submit/j-submit-scheduler';
 import { ENTITY_J_SUBMIT_RETRY_MS } from '../../../entity/consensus/leader';
-import { computeCanonicalEntityHash } from '../../../storage/canonical-hash';
-import { verifyPersistedFrameState } from '../../../storage/recovery/verify';
+import { computeCanonicalEntityHash } from '../../../node/storage/canonical-hash';
+import { verifyPersistedFrameState } from '../../../node/storage/recovery/verify';
 import { getJurisdictionIdentityRef } from '../../../jurisdiction/machine/jurisdiction-runtime';
 import { ensureLiveJAdapterForReplica } from '../../../runtime/recovery/j-adapter-restore';
 import {

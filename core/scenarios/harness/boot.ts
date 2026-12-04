@@ -11,7 +11,7 @@ import type { JAdapter, JAdapterMode } from '../../jurisdiction/adapter/types';
 import { ethers } from 'ethers';
 import { createXlnJsonRpcProvider } from '../../jurisdiction/adapter';
 import { getSignerPrivateKey, registerSignerKey } from '../../account/crypto';
-import { isLoopbackUrl } from '../../network/p2p/loopback-url';
+import { isLoopbackUrl } from '../../node/network/p2p/loopback-url';
 import { commitRuntimeInput, ensureSignerKeysFromSeed, requireRuntimeSeed, processJEvents, converge, setScenarioStorageEnabled } from './helpers';
 import { getCertifiedBoardStackKey } from '../../jurisdiction/machine/board-registry';
 import { registrationEvidenceKey } from '../../jurisdiction/machine/registration-evidence';

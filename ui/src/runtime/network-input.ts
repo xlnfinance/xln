@@ -1,5 +1,5 @@
 import { getAddress } from 'ethers';
-import type { RuntimeInput } from '@xln/core/api/public/runtime-module';
+import type { RuntimeInput } from '@xln/core/node/api/public/runtime-module';
 
 export const CONTRACT_FIELDS = ['depository', 'entityProvider', 'account', 'deltaTransformer'] as const;
 export type NetworkDraft = {

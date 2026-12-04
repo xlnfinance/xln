@@ -1,5 +1,5 @@
-import type { RuntimeAdapterEntitySummary } from '@xln/core/api/public/runtime-module';
-import type { RelayMarketSnapshotPayload } from '@xln/core/network/relay/market/aggregate';
+import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
+import type { RelayMarketSnapshotPayload } from '@xln/core/node/network/relay/market/aggregate';
 
 /** The wallet subscribes to one hub and pair; aggregate or previous-market quotes cannot price its ticket. */
 export function selectRelaySnapshot(

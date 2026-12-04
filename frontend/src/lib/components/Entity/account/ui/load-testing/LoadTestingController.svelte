@@ -2,9 +2,9 @@
 import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
 
   import { onDestroy } from 'svelte';
-  import type { RuntimeInput, RuntimeReplica } from '@xln/core/api/public/runtime-module';
+  import type { RuntimeInput, RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
   import { get } from 'svelte/store';
-  import { getBookSideLevels } from '@xln/core/api/public/runtime-module';
+  import { getBookSideLevels } from '@xln/core/node/api/public/runtime-module';
   import { xlnFunctions } from '#lib/stores/xlnStore.ts';
   import type { PaymentPanelView } from '../../../payments/payment-panel-view';
   import type { SwapPanelRuntimeView } from '../../../swap/swap-panel-helpers';

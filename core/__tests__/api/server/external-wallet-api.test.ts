@@ -4,12 +4,12 @@ import { safeStringify } from '../../../protocol/serialization';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deriveSignerKeySync } from '../../../account/crypto';
-import { createExternalWalletApi, type ExternalWalletApiContext } from '../../../api/public/external-wallet-api';
-import { provisionFaucetWalletFunding } from '../../../api/public/external-wallet/faucet-wallet';
+import { createExternalWalletApi, type ExternalWalletApiContext } from '../../../node/api/public/external-wallet-api';
+import { provisionFaucetWalletFunding } from '../../../node/api/public/external-wallet/faucet-wallet';
 import {
   MAX_WALLET_SNAPSHOT_BODY_BYTES,
   MAX_WALLET_SNAPSHOT_TOKEN_ADDRESSES,
-} from '../../../api/public/external-wallet/http';
+} from '../../../node/api/public/external-wallet/http';
 import { createXlnJsonRpcProvider } from '../../../jurisdiction/adapter';
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
 
@@ -276,12 +276,12 @@ describe('external wallet API faucet transaction gate', () => {
 
   test('external wallet API uses structured logging instead of raw console output', () => {
     const source = [
-      'core/api/public/external-wallet-api.ts',
-      'core/api/public/external-wallet/http.ts',
-      'core/api/public/external-wallet/faucet-wallet.ts',
-      'core/api/public/external-wallet/faucet-handlers.ts',
-      'core/api/public/external-wallet/snapshot-handler.ts',
-      'core/api/public/external-wallet/tokens-handler.ts',
+      'core/node/api/public/external-wallet-api.ts',
+      'core/node/api/public/external-wallet/http.ts',
+      'core/node/api/public/external-wallet/faucet-wallet.ts',
+      'core/node/api/public/external-wallet/faucet-handlers.ts',
+      'core/node/api/public/external-wallet/snapshot-handler.ts',
+      'core/node/api/public/external-wallet/tokens-handler.ts',
     ]
       .map(file => readFileSync(join(process.cwd(), file), 'utf8'))
       .join('\n');

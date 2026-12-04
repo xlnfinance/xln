@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import {
   attachManagedChildFatalIpc,
   parseManagedChildFatalReport,
-} from '../../../orchestrator/process/managed-child-fatal-ipc';
-import { openRelayIncidentJournal } from '../../../network/relay/incident-journal';
-import { createRelayStore, pushDebugEvent } from '../../../network/relay/store';
+} from '../../../node/orchestrator/process/managed-child-fatal-ipc';
+import { openRelayIncidentJournal } from '../../../node/network/relay/incident-journal';
+import { createRelayStore, pushDebugEvent } from '../../../node/network/relay/store';
 
 const fixture = join(import.meta.dir, '../../fixtures/process/managed-child-fatal-ipc-child.ts');
 const tempPaths: string[] = [];

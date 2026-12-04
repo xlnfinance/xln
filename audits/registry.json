@@ -7,7 +7,7 @@
       "jurisdictions/hardhat.config.ts",
       "jurisdictions/scripts/compiler/local-solc.ts",
       "scripts/sync-contract-artifacts.sh",
-      "jurisdictions/contracts/**/*.sol",
+      "jurisdictions/modules/**/*.sol",
       "custody/**/*.ts",
       "frontend/src/lib/components/Entity/**/*",
       "frontend/src/lib/components/PaymentSpotlight.svelte",
@@ -76,7 +76,7 @@
       "criticality": "critical",
       "structuralDebt": 0,
       "sourceGlobs": [
-        "jurisdictions/contracts/**/*.sol",
+        "jurisdictions/modules/**/*.sol",
         "core/hanko/**/*.ts"
       ],
       "testGlobs": [
@@ -93,9 +93,9 @@
       "criticality": "critical",
       "structuralDebt": 0,
       "sourceGlobs": [
-        "jurisdictions/contracts/Depository.sol",
-        "jurisdictions/contracts/Account.sol",
-        "jurisdictions/contracts/DeltaTransformer.sol"
+        "jurisdictions/modules/Depository.sol",
+        "jurisdictions/modules/Account.sol",
+        "jurisdictions/modules/DeltaTransformer.sol"
       ],
       "testGlobs": [
         "jurisdictions/test/**/*Depository*",
@@ -195,8 +195,8 @@
       "criticality": "critical",
       "structuralDebt": 0,
       "sourceGlobs": [
-        "core/storage/**/*.ts",
-        "core/watchtower/**/*.ts"
+        "core/node/storage/**/*.ts",
+        "core/node/watchtower/**/*.ts"
       ],
       "testGlobs": [
         "core/__tests__/**/*storage*",
@@ -216,8 +216,8 @@
       "criticality": "critical",
       "structuralDebt": 8,
       "sourceGlobs": [
-        "core/network/**/*.ts",
-        "core/api/server/network/relay-direct.ts",
+        "core/node/network/**/*.ts",
+        "core/node/api/server/network/relay-direct.ts",
         "core/scripts/checks/consensus/check-delivery-boundary-scan.ts"
       ],
       "testGlobs": [
@@ -239,9 +239,9 @@
       "criticality": "critical",
       "structuralDebt": 0,
       "sourceGlobs": [
-        "core/api/runtime-adapter/**/*.ts",
-        "core/api/payments/**/*.ts",
-        "core/api/server/**/*.ts",
+        "core/node/api/runtime-adapter/**/*.ts",
+        "core/node/api/payments/**/*.ts",
+        "core/node/api/server/**/*.ts",
         "custody/**/*.ts"
       ],
       "testGlobs": [
@@ -265,7 +265,7 @@
       "criticality": "critical",
       "structuralDebt": 4,
       "sourceGlobs": [
-        "core/api/public/**/*.ts",
+        "core/node/api/public/**/*.ts",
         "core/presentation/**/*.ts"
       ],
       "testGlobs": [
@@ -353,7 +353,7 @@
       "criticality": "critical",
       "structuralDebt": 4,
       "sourceGlobs": [
-        "core/paybook/**/*.ts",
+        "core/books/pay/**/*.ts",
         "core/runtime/registration/**/*.ts",
         "core/protocol/payments/**/*.ts",
         "core/protocol/htlc/**/*.ts",
@@ -388,9 +388,9 @@
       "criticality": "high",
       "structuralDebt": 5,
       "sourceGlobs": [
-        "core/swapbook/**/*.ts",
+        "core/books/swap/**/*.ts",
         "core/extensions/**/*.ts",
-        "core/lendbook/**/*.ts"
+        "core/books/lend/**/*.ts"
       ],
       "testGlobs": [
         "core/__tests__/**/*orderbook*",
@@ -459,9 +459,9 @@
       "criticality": "high",
       "structuralDebt": 3,
       "sourceGlobs": [
-        "core/orchestrator/**/*.ts",
+        "core/node/orchestrator/**/*.ts",
         "scripts/deployment/**/*.sh",
-        "core/api/server/health/*.ts"
+        "core/node/api/server/health/*.ts"
       ],
       "testGlobs": [
         "core/__tests__/**/*health*",
@@ -533,7 +533,7 @@
         "independentVerification"
       ],
       "sourceGlobs": [
-        "jurisdictions/contracts/**/*.sol",
+        "jurisdictions/modules/**/*.sol",
         "core/hanko/**/*.ts"
       ],
       "testGlobs": [
@@ -555,9 +555,9 @@
         "independentVerification"
       ],
       "sourceGlobs": [
-        "jurisdictions/contracts/Depository.sol",
-        "jurisdictions/contracts/Account.sol",
-        "jurisdictions/contracts/DeltaTransformer.sol"
+        "jurisdictions/modules/Depository.sol",
+        "jurisdictions/modules/Account.sol",
+        "jurisdictions/modules/DeltaTransformer.sol"
       ],
       "testGlobs": [
         "jurisdictions/test/**/*Depository*",
@@ -673,8 +673,8 @@
         "independentVerification"
       ],
       "sourceGlobs": [
-        "core/storage/**/*.ts",
-        "core/watchtower/**/*.ts"
+        "core/node/storage/**/*.ts",
+        "core/node/watchtower/**/*.ts"
       ],
       "testGlobs": [
         "core/__tests__/**/*storage*",
@@ -696,8 +696,8 @@
         "independentVerification"
       ],
       "sourceGlobs": [
-        "core/network/**/*.ts",
-        "core/api/server/network/relay-direct.ts",
+        "core/node/network/**/*.ts",
+        "core/node/api/server/network/relay-direct.ts",
         "core/scripts/checks/consensus/check-delivery-boundary-scan.ts"
       ],
       "testGlobs": [
@@ -721,8 +721,8 @@
         "independentVerification"
       ],
       "sourceGlobs": [
-        "core/network/**/*.ts",
-        "core/api/server/network/relay-direct.ts",
+        "core/node/network/**/*.ts",
+        "core/node/api/server/network/relay-direct.ts",
         "core/scripts/checks/consensus/check-delivery-boundary-scan.ts"
       ],
       "testGlobs": [
@@ -746,8 +746,8 @@
         "independentVerification"
       ],
       "sourceGlobs": [
-        "core/network/**/*.ts",
-        "core/api/server/network/relay-direct.ts",
+        "core/node/network/**/*.ts",
+        "core/node/api/server/network/relay-direct.ts",
         "core/scripts/checks/consensus/check-delivery-boundary-scan.ts"
       ],
       "testGlobs": [
@@ -771,9 +771,9 @@
         "independentVerification"
       ],
       "sourceGlobs": [
-        "core/api/runtime-adapter/**/*.ts",
-        "core/api/payments/**/*.ts",
-        "core/api/server/**/*.ts",
+        "core/node/api/runtime-adapter/**/*.ts",
+        "core/node/api/payments/**/*.ts",
+        "core/node/api/server/**/*.ts",
         "custody/**/*.ts"
       ],
       "testGlobs": [
@@ -798,9 +798,9 @@
         "independentVerification"
       ],
       "sourceGlobs": [
-        "core/api/runtime-adapter/**/*.ts",
-        "core/api/payments/**/*.ts",
-        "core/api/server/**/*.ts",
+        "core/node/api/runtime-adapter/**/*.ts",
+        "core/node/api/payments/**/*.ts",
+        "core/node/api/server/**/*.ts",
         "custody/**/*.ts"
       ],
       "testGlobs": [
@@ -817,9 +817,9 @@
       "title": "Public faucet routes are explicitly enabled, authority-bounded, and exactly capped.",
       "importance": 18,
       "sourceGlobs": [
-        "core/api/public/external-wallet/faucet-*.ts",
-        "core/api/public/external-wallet/context.ts",
-        "core/api/public/external-wallet/http.ts"
+        "core/node/api/public/external-wallet/faucet-*.ts",
+        "core/node/api/public/external-wallet/context.ts",
+        "core/node/api/public/external-wallet/http.ts"
       ],
       "testGlobs": [
         "core/__tests__/**/*faucet*",
@@ -840,12 +840,12 @@
       "title": "Every public command and projection is bound to its authenticated caller authority.",
       "importance": 24,
       "sourceGlobs": [
-        "core/api/public/browser.ts",
-        "core/api/public/external-wallet-api.ts",
-        "core/api/public/external-wallet/context.ts",
-        "core/api/public/external-wallet/http.ts",
-        "core/api/public/runtime-module-guard.ts",
-        "core/api/public/runtime-module.ts"
+        "core/node/api/public/browser.ts",
+        "core/node/api/public/external-wallet-api.ts",
+        "core/node/api/public/external-wallet/context.ts",
+        "core/node/api/public/external-wallet/http.ts",
+        "core/node/api/public/runtime-module-guard.ts",
+        "core/node/api/public/runtime-module.ts"
       ],
       "testGlobs": [
         "core/__tests__/api/server/external-wallet-api.test.ts",
@@ -867,10 +867,10 @@
       "title": "Public wallet projections derive only from durable committed state.",
       "importance": 20,
       "sourceGlobs": [
-        "core/api/public/activity-history.ts",
-        "core/api/public/external-wallet/snapshot-handler.ts",
-        "core/api/public/external-wallet/tokens-handler.ts",
-        "core/api/public/runtime-public.ts"
+        "core/node/api/public/activity-history.ts",
+        "core/node/api/public/external-wallet/snapshot-handler.ts",
+        "core/node/api/public/external-wallet/tokens-handler.ts",
+        "core/node/api/public/runtime-public.ts"
       ],
       "testGlobs": [
         "core/__tests__/**/*activity-history*",
@@ -892,12 +892,12 @@
       "title": "Public wallet responses never disclose private keys, mnemonics, or unrevealed secrets.",
       "importance": 20,
       "sourceGlobs": [
-        "core/api/public/browser.ts",
-        "core/api/public/external-wallet-api.ts",
-        "core/api/public/external-wallet/snapshot-handler.ts",
-        "core/api/public/external-wallet/tokens-handler.ts",
-        "core/api/public/public-utilities.ts",
-        "core/api/public/runtime-public.ts"
+        "core/node/api/public/browser.ts",
+        "core/node/api/public/external-wallet-api.ts",
+        "core/node/api/public/external-wallet/snapshot-handler.ts",
+        "core/node/api/public/external-wallet/tokens-handler.ts",
+        "core/node/api/public/public-utilities.ts",
+        "core/node/api/public/runtime-public.ts"
       ],
       "testGlobs": [
         "core/__tests__/api/server/external-wallet-api.test.ts",
@@ -919,10 +919,10 @@
       "title": "Public balances, activities, identities, and statuses preserve their committed protocol meaning.",
       "importance": 18,
       "sourceGlobs": [
-        "core/api/public/activity-history.ts",
-        "core/api/public/external-wallet/snapshot-handler.ts",
-        "core/api/public/external-wallet/tokens-handler.ts",
-        "core/api/public/runtime-public.ts",
+        "core/node/api/public/activity-history.ts",
+        "core/node/api/public/external-wallet/snapshot-handler.ts",
+        "core/node/api/public/external-wallet/tokens-handler.ts",
+        "core/node/api/public/runtime-public.ts",
         "core/presentation/**/*.ts"
       ],
       "testGlobs": [
@@ -1053,7 +1053,7 @@
         "independentVerification"
       ],
       "sourceGlobs": [
-        "core/paybook/**/*.ts",
+        "core/books/pay/**/*.ts",
         "core/runtime/registration/**/*.ts",
         "core/protocol/payments/**/*.ts",
         "core/protocol/htlc/**/*.ts",
@@ -1089,7 +1089,7 @@
         "independentVerification"
       ],
       "sourceGlobs": [
-        "core/swapbook/**/*.ts",
+        "core/books/swap/**/*.ts",
         "core/extensions/**/*.ts"
       ],
       "testGlobs": [
@@ -1112,7 +1112,7 @@
         "independentVerification"
       ],
       "sourceGlobs": [
-        "core/lendbook/**/*.ts"
+        "core/books/lend/**/*.ts"
       ],
       "testGlobs": [
         "core/__tests__/finance/state/lending.test.ts",
@@ -1192,9 +1192,9 @@
         "l3BroadGate"
       ],
       "sourceGlobs": [
-        "core/orchestrator/**/*.ts",
+        "core/node/orchestrator/**/*.ts",
         "scripts/deployment/**/*.sh",
-        "core/api/server/health/*.ts"
+        "core/node/api/server/health/*.ts"
       ],
       "testGlobs": [
         "core/__tests__/**/*health*",

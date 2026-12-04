@@ -40,7 +40,7 @@ const ROLES: Readonly<Record<string, readonly Implementation[]>> = {
     },
   ],
   'runtime-adapter API server': [
-    { label: 'TS (core/api/runtime-adapter)', paths: ['core/api/runtime-adapter'], status: 'canonical' },
+    { label: 'TS (core/node/api/runtime-adapter)', paths: ['core/node/api/runtime-adapter'], status: 'canonical' },
     {
       label: 'Rust (rscore/crates/process/src/runtime_adapter)',
       paths: ['rscore/crates/process/src/runtime_adapter'],

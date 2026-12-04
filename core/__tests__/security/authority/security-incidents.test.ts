@@ -6,8 +6,8 @@ import {
   recordRuntimeSecurityIncident,
 } from '../../../runtime/observability/security-incidents';
 import { createEmptyEnv } from '../../../runtime';
-import { buildDurableRuntimeMachineSnapshot, restoreDurableRuntimeSnapshot } from '../../../storage/wal/snapshot';
-import { validateDurableRuntimeMachineSnapshot } from '../../../storage/wal/runtime-machine-schema';
+import { buildDurableRuntimeMachineSnapshot, restoreDurableRuntimeSnapshot } from '../../../node/storage/wal/snapshot';
+import { validateDurableRuntimeMachineSnapshot } from '../../../node/storage/wal/runtime-machine-schema';
 
 const incident = {
   domain: 'cross-j' as const,

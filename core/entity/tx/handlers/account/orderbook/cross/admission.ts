@@ -7,9 +7,9 @@ import {
   getSwapExactQuoteLotMultipleAtPriceForDimensions,
   getSwapPairDimensions,
   MAX_ORDERBOOK_QTY_LOTS,
-} from '../../../../../../swapbook';
+} from '../../../../../../books/swap';
 import { getSwapPairPolicyByBaseQuote } from '../../../../../../account/utils';
-import { swapKey, type CrossJurisdictionWorkingOrderbookOffer } from '../../../../../../swapbook/swap-execution';
+import { swapKey, type CrossJurisdictionWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
 import { createEmptyPairBook } from '../helpers';
 import { hasQueuedSwapResolveForEntityState } from '../queue';
 import { getCrossMarketOffer, queueCrossOfferCancellation } from './pass';

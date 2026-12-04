@@ -1,8 +1,8 @@
 import type {
   RuntimeAdapter,
   RuntimeAdapterGraphFrame,
-} from '@xln/core/api/public/runtime-module';
-import { RemoteRuntimeAdapter } from '../../../../../core/api/runtime-adapter/remote';
+} from '@xln/core/node/api/public/runtime-module';
+import { RemoteRuntimeAdapter } from '../../../../../core/node/api/runtime-adapter/remote';
 import type { Runtime } from '#lib/stores/runtimeStore.ts';
 import { getRuntimeControllerAdapter } from '#lib/stores/runtimeControllerStore.ts';
 import {

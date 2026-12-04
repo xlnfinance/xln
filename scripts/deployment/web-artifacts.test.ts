@@ -14,7 +14,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { serveStaticApp } from '../../core/api/server/static-assets';
+import { serveStaticApp } from '../../core/node/api/server/static-assets';
 
 const project = resolve(import.meta.dir, '../..');
 const script = join(import.meta.dir, 'web-artifacts.sh');

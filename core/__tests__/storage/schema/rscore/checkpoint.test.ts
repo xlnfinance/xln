@@ -2,20 +2,20 @@ import { describe, expect, test } from 'bun:test';
 
 import type { RscoreCheckpointChanges } from '../../../../rscore/checkpoint/checkpoint-wire';
 import type { RscoreWireValue } from '../../../../rscore/client';
-import { MAX_PHYSICAL_STORAGE_VALUE_BYTES } from '../../../../storage/codec/bounded-value';
+import { MAX_PHYSICAL_STORAGE_VALUE_BYTES } from '../../../../node/storage/codec/bounded-value';
 import {
   keyRscoreAccountJClaimPathNode,
   keyRscoreAccountNodePrefix,
   keyRscoreAccountRadixBranchNode,
   keyRscoreAccountRadixLeafNode,
   parseRscoreAccountJClaimPathNodeKey,
-} from '../../../../storage/keys';
+} from '../../../../node/storage/keys';
 import {
   loadRscoreCheckpoint,
   prepareRscoreCheckpointStorage,
   type PreparedRscoreCheckpointStorage,
-} from '../../../../storage/schema/rscore/checkpoint';
-import type { RuntimeDbLike } from '../../../../storage/types';
+} from '../../../../node/storage/schema/rscore/checkpoint';
+import type { RuntimeDbLike } from '../../../../node/storage/types';
 import {
   EMPTY_ACCOUNT_J_CLAIM_ROOT,
   getAccountJClaimKey,

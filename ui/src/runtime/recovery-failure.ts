@@ -1,4 +1,4 @@
-import type { RuntimeRecoveryDiscoveryResult } from '@xln/core/storage/recovery/discovery/types';
+import type { RuntimeRecoveryDiscoveryResult } from '@xln/core/node/storage/recovery/discovery/types';
 
 /** Keep canonical discovery dispositions: an unreachable source cannot prove
  * that a password is wrong or a backup absent. Preserve diagnostics on failure. */

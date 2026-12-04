@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { ENTITY_TX_TYPES } from '../../../entity/tx/processing/catalog';
 import { validateEntityTx } from '../../../entity/tx-validation';
 import { decodeAccountTx } from '../../../account/tx-validation';
-import { validateStorageEntityCoreDocValue } from '../../../storage/schema/schema-state-docs';
-import { projectEntityCoreDoc } from '../../../storage/read/projections';
+import { validateStorageEntityCoreDocValue } from '../../../node/storage/schema/schema-state-docs';
+import { projectEntityCoreDoc } from '../../../node/storage/read/projections';
 import { createEntityProposalFixture } from '../../helpers/entity-proposal-fixture';
 
 const repoRoot = process.cwd();
@@ -101,7 +101,7 @@ test('each payment operation retains one explicit canonical transaction path', (
   expect(ENTITY_TX_TYPES.includes('lendingRepay')).toBe(true);
   expect(ENTITY_TX_TYPES.includes('lendingClosePosition')).toBe(true);
 
-  const paymentCommand = source('core/api/payments/command.ts');
+  const paymentCommand = source('core/node/api/payments/command.ts');
   expect(paymentCommand).toContain("const isDirect = input.deliveryMode === 'direct';");
   expect(paymentCommand).toContain("const isTrusted = input.deliveryMode === 'trusted';");
   expect(paymentCommand).toContain('const usesDirectPayment = isDirect || isTrusted;');
@@ -173,7 +173,7 @@ test('four payment modes stay distinct while retired swap alternatives fail loud
   for (const mode of ['direct', 'instant', 'async', 'trusted']) {
     expect(paymentPanel).toContain(`value: '${mode}'`);
   }
-  expect(source('core/api/payments/command.ts'))
+  expect(source('core/node/api/payments/command.ts'))
     .toContain("type: 'directPayment'");
 });
 

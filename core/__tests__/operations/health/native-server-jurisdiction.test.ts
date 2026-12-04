@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { configuredNativeServerJurisdiction } from '../../../api/server/native-jurisdiction';
+import { configuredNativeServerJurisdiction } from '../../../node/api/server/native-jurisdiction';
 import type { JurisdictionsData } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
 
 const data: JurisdictionsData = {
@@ -56,7 +56,7 @@ test('EVM configuration retains the explicit existing RPC or simulation startup 
 });
 
 test('native REST proxy pins safe-head and signed-broadcast paths to configured hosts', async () => {
-  const { nativeRestUpstream } = await import('../../../api/server/rpc/tron-proxy');
+  const { nativeRestUpstream } = await import('../../../node/api/server/rpc/tron-proxy');
   expect(nativeRestUpstream(data, '/api/tron/2414086651/walletsolidity/getnowblock', 'POST')).toBe(
     'http://127.0.0.1:19091/walletsolidity/getnowblock',
   );
@@ -94,7 +94,7 @@ test('native REST proxy pins safe-head and signed-broadcast paths to configured 
 });
 
 test('native SDK parameterless reads accept no HTTP body without relaxing write or JSON validation', async () => {
-  const { validateNativeRestBody } = await import('../../../api/server/rpc/tron-proxy');
+  const { validateNativeRestBody } = await import('../../../node/api/server/rpc/tron-proxy');
   const prefix = '/api/tron/2414086651/';
   for (const operation of ['wallet/getchainparameters', 'wallet/getnowblock', 'walletsolidity/getnowblock']) {
     expect(() => validateNativeRestBody(prefix + operation, '')).not.toThrow();
@@ -130,7 +130,7 @@ test('native public transport keeps the actual browser HTTPS origin, independent
 });
 
 test('native wallet snapshot reads stay on the configured solidity node without opening signing or writes', async () => {
-  const { nativeRestUpstream } = await import('../../../api/server/rpc/tron-proxy');
+  const { nativeRestUpstream } = await import('../../../node/api/server/rpc/tron-proxy');
   for (const operation of ['getaccount', 'triggerconstantcontract']) {
     const path = `/api/tron/2414086651/walletsolidity/${operation}`;
     expect(nativeRestUpstream(data, path, 'POST')).toBe(`http://127.0.0.1:19091/walletsolidity/${operation}`);

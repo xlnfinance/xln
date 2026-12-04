@@ -2,15 +2,15 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AbiCoder, Interface, ParamType, Wallet, keccak256, solidityPacked, toUtf8Bytes } from 'ethers';
-import { createWatchtowerStore } from '../../../watchtower/store';
+import { createWatchtowerStore } from '../../../node/watchtower/store';
 import {
   assertWatchtowerRpcUrlAllowed,
   decodeTowerCounterDisputeRemedy,
   encodeTowerCounterDisputeRemedy,
   runWatchtowerSweep,
-} from '../../../watchtower/action';
-import { encryptTowerPayloadForWatchSeed } from '../../../storage/recovery/bundle/crypto';
-import type { TowerAppointmentV1 } from '../../../storage/recovery/bundle/types';
+} from '../../../node/watchtower/action';
+import { encryptTowerPayloadForWatchSeed } from '../../../node/storage/recovery/bundle/crypto';
+import type { TowerAppointmentV1 } from '../../../node/storage/recovery/bundle/types';
 
 const makeLookupKey = (label: string): string => keccak256(toUtf8Bytes(label));
 const disputeStartedInterface = new Interface([

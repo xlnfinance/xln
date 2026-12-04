@@ -10,14 +10,14 @@ import {
   validateStorageFrameRecordValue,
   validateStorageHeadValue,
   validateStorageSnapshotManifestValue,
-} from '../../../storage/schema/authoritative-schema';
-import { decodeValidatedBuffer, encodeBuffer } from '../../../storage/codec/codec';
+} from '../../../node/storage/schema/authoritative-schema';
+import { decodeValidatedBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
 import { createEmptyEnv } from '../../../runtime';
-import { buildDurableRuntimeMachineSnapshot, restoreDurableRuntimeSnapshot } from '../../../storage/wal/snapshot';
-import { computeStorageFrameHash } from '../../../storage/hashes';
-import type { RuntimeFrame } from '../../../storage/types';
+import { buildDurableRuntimeMachineSnapshot, restoreDurableRuntimeSnapshot } from '../../../node/storage/wal/snapshot';
+import { computeStorageFrameHash } from '../../../node/storage/hashes';
+import type { RuntimeFrame } from '../../../node/storage/types';
 import { createEmptyBatch } from '../../../jurisdiction/machine/batch';
-import { validateDurableRuntimeMachineSnapshot } from '../../../storage/wal/runtime-machine-schema';
+import { validateDurableRuntimeMachineSnapshot } from '../../../node/storage/wal/runtime-machine-schema';
 import { validateEntityTx } from '../../../entity/tx-validation';
 import { buildEntityTransactionProposalAction } from '../../../entity/auth/authorization';
 import { hashEntityCommandTxs } from '../../../entity/command/command-codec';
@@ -31,11 +31,11 @@ import {
   keyLiveBook,
   keyLiveEntity,
   keySnapshotManifest,
-} from '../../../storage/keys';
-import { decodeStorageBookHeader } from '../../../storage/schema/book-graph-codec';
-import { prepareRuntimeMachineGraphRows } from '../../../storage/wal/runtime-machine-graph';
-import { readStorageFramePayloads, readStorageFrameRecord } from '../../../storage/read/read';
-import { prepareRuntimeOutputRows } from '../../../storage/wal/outbox-payload';
+} from '../../../node/storage/keys';
+import { decodeStorageBookHeader } from '../../../node/storage/schema/book-graph-codec';
+import { prepareRuntimeMachineGraphRows } from '../../../node/storage/wal/runtime-machine-graph';
+import { readStorageFramePayloads, readStorageFrameRecord } from '../../../node/storage/read/read';
+import { prepareRuntimeOutputRows } from '../../../node/storage/wal/outbox-payload';
 
 const paths: string[] = [];
 

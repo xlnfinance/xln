@@ -2,9 +2,9 @@ import { safeStringify } from '../../../protocol/serialization';
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 
-import { toPublicJurisdictionsPayload } from '../../../orchestrator/j-select/jurisdictions';
-import { selectPrimaryHubJurisdiction } from '../../../orchestrator/j-select/jurisdiction-select';
-import { resolveRpcProxyIndex } from '../../../orchestrator/proxy';
+import { toPublicJurisdictionsPayload } from '../../../node/orchestrator/j-select/jurisdictions';
+import { selectPrimaryHubJurisdiction } from '../../../node/orchestrator/j-select/jurisdiction-select';
+import { resolveRpcProxyIndex } from '../../../node/orchestrator/proxy';
 
 describe('orchestrator public RPC routes', () => {
   test('accepts exact public RPC proxy paths for rpc through rpc8', () => {
@@ -286,7 +286,7 @@ test('native aggregate proxy uses its selected shard and the shared bounded HTTP
   const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  const { proxyNativeRest } = await import('../../../orchestrator/proxy');
+  const { proxyNativeRest } = await import('../../../node/orchestrator/proxy');
   const dir = mkdtempSync(join(tmpdir(), 'xln-native-proxy-'));
   const shardJurisdictionsPath = join(dir, 'jurisdictions.json');
   writeFileSync(shardJurisdictionsPath, safeStringify({ version: '1', lastUpdated: '2026-10-07',

@@ -1,6 +1,6 @@
 import { observeTourRestore } from '../tour/observations';
-import type { RuntimeRecoveryCandidate } from '@xln/core/storage/recovery/discovery/types';
-import type { XLNModule, RuntimeReplica } from '@xln/core/api/public/runtime-module';
+import type { RuntimeRecoveryCandidate } from '@xln/core/node/storage/recovery/discovery/types';
+import type { XLNModule, RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 import { runtimeIdForSeed } from './keys';
 import { defaultTowerUrl, normalizeTowerUrl } from './recovery';
 import { getXLN } from './xln-loader';

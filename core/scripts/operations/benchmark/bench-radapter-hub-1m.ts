@@ -13,33 +13,33 @@ import { transitionRuntimeLifecycle } from '../../../runtime/replica/lifecycle';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 
-import { deriveRuntimeAdapterCapabilityToken } from '../../../api/runtime-adapter/security/auth';
-import { decodeRuntimeAdapterRequest } from '../../../api/runtime-adapter/codec';
+import { deriveRuntimeAdapterCapabilityToken } from '../../../node/api/runtime-adapter/security/auth';
+import { decodeRuntimeAdapterRequest } from '../../../node/api/runtime-adapter/codec';
 import { applyRuntimeAdapterCommandMarker } from '../../../runtime/command/frontier';
-import { RemoteRuntimeAdapter } from '../../../api/runtime-adapter/remote';
-import type { RuntimeAdapterReadQuery } from '../../../api/runtime-adapter/types';
-import { createBook, createOrderbookExtState, DEFAULT_SPREAD_DISTRIBUTION } from '../../../swapbook';
+import { RemoteRuntimeAdapter } from '../../../node/api/runtime-adapter/remote';
+import type { RuntimeAdapterReadQuery } from '../../../node/api/runtime-adapter/types';
+import { createBook, createOrderbookExtState, DEFAULT_SPREAD_DISTRIBUTION } from '../../../books/swap';
 import {
   broadcastRuntimeAdapterTick,
   closeInvalidRuntimeAdapterMessage,
   forgetRuntimeAdapterClient,
   handleRuntimeAdapterMessage,
-} from '../../../api/runtime-adapter/server';
-import { encodeBuffer, writeBatch } from '../../../storage/codec/codec';
-import { prepareStorageBookGraphWrite } from '../../../storage/commit/book-graph';
-import { prepareLiveStateGraph } from '../../../storage/commit/live-state-graph';
-import { KEY_HEAD, STORAGE_SCHEMA_VERSION } from '../../../storage/keys';
-import { inspectStorage } from '../../../storage/read/inspect';
-import { createSnapshot, seedFreshStorageEpoch } from '../../../storage/database/lifecycle';
-import { hydrateEntityStateFromStorage, projectEntityCoreDoc } from '../../../storage/read/projections';
+} from '../../../node/api/runtime-adapter/server';
+import { encodeBuffer, writeBatch } from '../../../node/storage/codec/codec';
+import { prepareStorageBookGraphWrite } from '../../../node/storage/commit/book-graph';
+import { prepareLiveStateGraph } from '../../../node/storage/commit/live-state-graph';
+import { KEY_HEAD, STORAGE_SCHEMA_VERSION } from '../../../node/storage/keys';
+import { inspectStorage } from '../../../node/storage/read/inspect';
+import { createSnapshot, seedFreshStorageEpoch } from '../../../node/storage/database/lifecycle';
+import { hydrateEntityStateFromStorage, projectEntityCoreDoc } from '../../../node/storage/read/projections';
 import { createEmptyEnv } from '../../../runtime';
 import {
   listStorageLiveEntityIds,
   loadEntityAccountDocFromStorage,
   loadEntityViewPageFromStorage,
   readStorageHead,
-} from '../../../storage/read/read';
-import type { RuntimeDbLike, StorageDoc, StorageHead } from '../../../storage/types';
+} from '../../../node/storage/read/read';
+import type { RuntimeDbLike, StorageDoc, StorageHead } from '../../../node/storage/types';
 import type { AccountReplica } from '../../../types/account';
 import type { EntityState } from '../../../entity/types';
 import type { RuntimeReplica, RuntimeInput } from '../../../runtime/types';

@@ -5,11 +5,11 @@ import {
   hashHelloMessage,
   resolveRuntimeWsRelayAudience,
   serializeWsMessage,
-} from '../../../network/p2p/ws-protocol';
+} from '../../../node/network/p2p/ws-protocol';
 import {
   decodeRuntimeAdapterBrowserMessage,
   encodeRuntimeAdapterMessageForBrowser,
-} from '../../../api/runtime-adapter/codec';
+} from '../../../node/api/runtime-adapter/codec';
 import { decodeBinaryPayload, encodeBinaryPayload } from '../../../protocol/serialization/binary-codec';
 
 describe('global network protocol version', () => {

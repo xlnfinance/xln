@@ -1,4 +1,4 @@
-import { resolveOrderbookPriceReference } from '../../../core/swapbook/price-band';
+import { resolveOrderbookPriceReference } from '../../../core/books/swap/price-band';
 import { verifyRelayRejection } from '../../utils/browser/market/relay-rejection';
 import { test, verifyRelaySilence } from '../../utils/browser/market/relay-silence';
 import { verifyAllBooks } from '../../utils/browser/swap-all-books';

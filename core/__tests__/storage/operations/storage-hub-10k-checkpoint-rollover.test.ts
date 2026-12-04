@@ -19,7 +19,7 @@ import {
   readPersistedStorageHead,
   verifyRuntimeChain,
 } from '../../../runtime';
-import { readStorageFrameRecord, verifyStorageTailIntegrity } from '../../../storage';
+import { readStorageFrameRecord, verifyStorageTailIntegrity } from '../../../node/storage';
 import type { JurisdictionConfig } from '../../../entity/types';
 
 const FINAL_HEIGHT = 20_050;

@@ -2,9 +2,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { JsonRpcProvider, Wallet, ZeroHash, toQuantity, isHexString } from 'ethers';
-import { deriveMeshChildSeed } from '../../core/orchestrator/mesh/mesh-seeds';
-import { deriveManagedEntityIdentity } from '../../core/orchestrator/daemon-control';
-import { assertCanonicalRpcContractStack } from '../../core/orchestrator/bootstrap/contract-readiness';
+import { deriveMeshChildSeed } from '../../core/node/orchestrator/mesh/mesh-seeds';
+import { deriveManagedEntityIdentity } from '../../core/node/orchestrator/daemon-control';
+import { assertCanonicalRpcContractStack } from '../../core/node/orchestrator/bootstrap/contract-readiness';
 import { prepareSignedBatch } from '../../core/hanko/batch';
 import { createEmptyBatch } from '../../core/jurisdiction/machine/batch';
 import { validateProofBody } from '../../core/jurisdiction/machine/batch-validation';

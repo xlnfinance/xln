@@ -5,8 +5,8 @@ import type {
   RuntimeAdapter,
   RuntimeAdapterConfig,
   RuntimeAdapterReadQuery,
-} from '@xln/core/api/runtime-adapter/types';
-import type { RuntimeReplica } from '@xln/core/api/public/runtime-module';
+} from '@xln/core/node/api/runtime-adapter/types';
+import type { RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 import { getXLN } from './xln-loader';
 import { useApp } from './store';
 import { restoreFreshRuntime, type RuntimeRecoveryCandidate } from './restore';

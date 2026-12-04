@@ -1,15 +1,15 @@
 import { state as base } from './same-j-financial';
 import { applyAccountTxToMutableReplica } from '../../../core/account/tx/apply';
 import { PersistentAccountStateMap } from '../../../core/account/state/persistent-state-map';
-import { applyCommittedLendingFollowup } from '../../../core/lendbook/committed';
-import { collectLendingWithdrawals } from '../../../core/lendbook/withdrawals';
-import { demandSavingsRenewals } from '../../../core/lendbook/renewals';
-import { retireDisputedLendingClaims } from '../../../core/lendbook/lifecycle';
+import { applyCommittedLendingFollowup } from '../../../core/books/lend/committed';
+import { collectLendingWithdrawals } from '../../../core/books/lend/withdrawals';
+import { demandSavingsRenewals } from '../../../core/books/lend/renewals';
+import { retireDisputedLendingClaims } from '../../../core/books/lend/lifecycle';
 import { accountLendingRisk } from '../../../core/account/validation/lending-risk';
-import { lendingTermsKey } from '../../../core/lendbook/policy';
+import { lendingTermsKey } from '../../../core/books/lend/policy';
 import { deriveDelta } from '../../../core/account/utils';
 import { safeStringify } from '../../../core/protocol/serialization';
-import { summarizeLendingState } from '../../../core/lendbook/state';
+import { summarizeLendingState } from '../../../core/books/lend/state';
 import type { AccountTx } from '../../../core/types/account';
 const hub = `0x${'11'.repeat(32)}`,
   peer = `0x${'22'.repeat(32)}`,

@@ -1,8 +1,8 @@
 import { expect, type Page, type TestInfo } from '../../global-setup.mts';
 import { parseUnits } from 'ethers';
 import { buildDefaultEntitySwapPairs, getTokenInfo } from '../../../core/account/utils';
-import { decodeMarketWireResponse, encodeMarketWireMessage } from '../../../core/network/relay/market/wire';
-import type { RelayMarketSnapshotPayload } from '../../../core/network/relay/market/aggregate';
+import { decodeMarketWireResponse, encodeMarketWireMessage } from '../../../core/node/network/relay/market/wire';
+import type { RelayMarketSnapshotPayload } from '../../../core/node/network/relay/market/aggregate';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { readAccount, readOrders } from '../../../ui/tests/swap-evidence';
 import { connectBookAccounts } from './swap-book-switch';

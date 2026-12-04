@@ -3,7 +3,7 @@ import {
 } from '../observability/runtime-trace';
 import { readRuntimeFrameEvents } from '../observability/env-events';
 import type { RuntimeReplica, RuntimeInput } from '../types';
-import { buildCanonicalEnvSnapshot } from '../../storage/wal/snapshot';
+import { buildCanonicalEnvSnapshot } from '../../node/storage/wal/snapshot';
 import type { FrameExecutionState } from './intake/execution-state';
 import type { RuntimeProcessProfile } from './process-profile';
 

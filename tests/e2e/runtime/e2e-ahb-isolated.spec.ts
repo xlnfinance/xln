@@ -10,7 +10,7 @@ import { formatLimit } from '../../../ui/src/runtime/format';
 
 import { test, expect, allowBrowserIssue, type BrowserContext, type Page } from '../../global-setup.mts';
 import { ethers } from 'ethers';
-import type { RuntimeReplica, XLNModule } from '../../../core/api/public/runtime-module';
+import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
 import { createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
 import { prepareUiPayment, openPayWorkspace, fillUiPaymentIntent } from '../../utils/runtime/e2e-pay-ui';
 import { ensureE2EBaseline } from '../../utils/e2e-baseline';

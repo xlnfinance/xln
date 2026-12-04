@@ -5,8 +5,8 @@ import {Test, console} from "forge-std/Test.sol";
 import {XlnFixture} from "./helpers/XlnFixture.sol";
 import {XlnHanko} from "./helpers/XlnHanko.sol";
 import {ConservationHandler} from "./handlers/ConservationHandler.sol";
-import {ERC20Mock} from "../../contracts/ERC20Mock.sol";
-import "../../contracts/Types.sol";
+import {ERC20Mock} from "../../modules/ERC20Mock.sol";
+import "../../modules/Types.sol";
 
 /// @notice Task C4, targets 1 + 3: value conservation through *composed*
 ///         processBatch calls, and entity-nonce monotonicity/replay-resistance.

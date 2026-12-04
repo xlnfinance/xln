@@ -8,14 +8,14 @@ import {
   getCrossJurisdictionLocalUsdCapError,
   isCrossJurisdictionBookRiskRejection,
 } from '../../../extensions/cross-j/orderbook';
-import { applyCommand, createBook, recordAcceptedUsdAskPrice } from '../../../swapbook';
+import { applyCommand, createBook, recordAcceptedUsdAskPrice } from '../../../books/swap';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import { isAuthorizedUsdReferenceAsk } from '../../../entity/tx/handlers/account/orderbook/same/results';
-import { decodeValidatedBuffer, encodeBuffer } from '../../../storage/codec/codec';
+import { decodeValidatedBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
 import {
   decodeStorageBookHeader,
   projectStorageBookHeader,
-} from '../../../storage/schema/book-graph-codec';
+} from '../../../node/storage/schema/book-graph-codec';
 import { jref, makeJurisdiction , addr, entity, installJurisdictions, makeState } from '../../helpers/cross-j';
 import { createEmptyEnv } from '../../../runtime';
 import {

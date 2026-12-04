@@ -19,8 +19,8 @@ import {
   settleRemoteRuntimeCommandIntent,
 } from '../../../../frontend/src/lib/stores/commands/runtimeCommandIntent';
 import { submitRuntimeCommand } from '../../../../frontend/src/lib/stores/commands/runtimeCommandBus';
-import { RuntimeAdapterError } from '../../../api/runtime-adapter/errors';
-import { verifyRuntimeAdapterOwnerBinding } from '../../../api/runtime-adapter/security/owner-binding';
+import { RuntimeAdapterError } from '../../../node/api/runtime-adapter/errors';
+import { verifyRuntimeAdapterOwnerBinding } from '../../../node/api/runtime-adapter/security/owner-binding';
 
 const seed = 'test test test test test test test test test test test junk';
 const otherSeed = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';

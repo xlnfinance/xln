@@ -4,9 +4,9 @@ import {
   assertOrchestratorResetAllowed,
   ORCHESTRATOR_RESET_CONFIRMATION,
   OrchestratorResetRejectedError,
-} from '../../../orchestrator/server/reset-guard';
-import { handleResetHttpRequest, type ResetHttpDeps } from '../../../orchestrator/server/reset-http';
-import type { AggregatedHealth } from '../../../orchestrator/orchestrator-types';
+} from '../../../node/orchestrator/server/reset-guard';
+import { handleResetHttpRequest, type ResetHttpDeps } from '../../../node/orchestrator/server/reset-http';
+import type { AggregatedHealth } from '../../../node/orchestrator/orchestrator-types';
 
 const makeRequest = (headers: Record<string, string> = {}): Request =>
   new Request('http://127.0.0.1:8080/api/reset', {

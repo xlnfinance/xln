@@ -1,7 +1,7 @@
 <script lang="ts">
   import { get } from 'svelte/store';
   import type { AccountReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
-  import type { RuntimeReplica, RuntimeInput } from '@xln/core/api/public/runtime-module';
+  import type { RuntimeReplica, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
   import { xlnFunctions, error } from '../../../../stores/xlnStore';
   import { errorLog } from '../../../../stores/errorLogStore';
   import { runtimeControllerHandle } from '../../../../stores/runtimeControllerStore';

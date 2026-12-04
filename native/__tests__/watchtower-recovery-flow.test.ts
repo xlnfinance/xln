@@ -6,17 +6,17 @@ import { AbiCoder, HDNodeWallet, Interface, Mnemonic, Wallet, getIndexedAccountP
 import { createEntityFrameCandidateState, commitEntityFrameCandidateState } from '../../core/entity/state-clone';
 import { putEntityAccountCandidate } from '../../core/entity/state/persistent-account-map';
 import * as xln from '../../core/runtime.ts';
-import { startStandaloneWatchtowerServer, type StandaloneWatchtowerServer } from '../../core/watchtower/standalone-server';
+import { startStandaloneWatchtowerServer, type StandaloneWatchtowerServer } from '../../core/node/watchtower/standalone-server';
 import {
   buildTowerAppointmentOwnerMessage,
   decryptTowerPayloadWithWatchSeed,
   encryptRuntimeRecoveryBundle,
-} from '../../core/storage/recovery/bundle/crypto';
+} from '../../core/node/storage/recovery/bundle/crypto';
 import type {
   JReplica,
   JurisdictionConfig,
   TowerAppointmentV1,
-} from '../../core/api/public/runtime-module';
+} from '../../core/node/api/public/runtime-module';
 import {
   buildDelayedLastResortAppointmentsForTower,
   resolveDefaultRecoveryTowerUrls,
@@ -27,13 +27,13 @@ import { createDefaultDelta } from '../../core/account/state/delta';
 import { PersistentAccountStateMap } from '../../core/account/state/persistent-state-map';
 import { createEmptyAccountJClaimAccumulator } from '../../core/account/j-claims/j-claim-accumulator';
 import type { AccountReplica } from '../../core/types/account';
-import { runWatchtowerSweep } from '../../core/watchtower/action';
+import { runWatchtowerSweep } from '../../core/node/watchtower/action';
 import {
   resolveDbPath,
   resolveRuntimeWalDbPath,
   resolveStorageDbPath,
   resolveStorageWriterLockPath,
-} from '../../core/storage/runtime-dbs';
+} from '../../core/node/storage/runtime-dbs';
 
 const addr = (byte: string): string => `0x${byte.repeat(20)}`;
 const servers: StandaloneWatchtowerServer[] = [];
@@ -283,7 +283,7 @@ describe('watchtower recovery full flow', () => {
     // This flow deliberately carries no BrowserVM snapshot. `importJ` with no
     // RPCs stores the whole simulated EVM trie in `browserVMState.trieData`,
     // whose contract-code nodes are ~45 KB and exceed the 10 KB durable
-    // Runtime-machine row bound (core/storage/wal/runtime-machine-graph.ts:42)
+    // Runtime-machine row bound (core/node/storage/wal/runtime-machine-graph.ts:42)
     // on the first materialization, restore included. That bound is a separate
     // product defect, not this flow's subject: what is proven here is the
     // tower bundle round trip.

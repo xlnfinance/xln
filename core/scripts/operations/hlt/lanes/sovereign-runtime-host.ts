@@ -3,26 +3,26 @@
 import type { ServerWebSocket } from 'bun';
 import { isMainThread, parentPort } from 'node:worker_threads';
 import { LIMITS } from '../../../../config/constants';
-import { listLocalControlEntities } from '../../../../api/server/control/entities';
-import { parseTaggedControlBody, requireDaemonControlAuth } from '../../../../api/server/control/auth';
-import { handleP2PControl } from '../../../../api/server/control/p2p';
-import { handleGossipProfileCounterparties } from '../../../../api/server/control/gossip-counterparties';
-import { resolveRuntimeAdminControl } from '../../../../api/server/control/runtime-admin';
-import { handleSignerRegistration } from '../../../../api/server/control/signer';
-import { handleRuntimeInputControl } from '../../../../api/server/control/runtime-input';
+import { listLocalControlEntities } from '../../../../node/api/server/control/entities';
+import { parseTaggedControlBody, requireDaemonControlAuth } from '../../../../node/api/server/control/auth';
+import { handleP2PControl } from '../../../../node/api/server/control/p2p';
+import { handleGossipProfileCounterparties } from '../../../../node/api/server/control/gossip-counterparties';
+import { resolveRuntimeAdminControl } from '../../../../node/api/server/control/runtime-admin';
+import { handleSignerRegistration } from '../../../../node/api/server/control/signer';
+import { handleRuntimeInputControl } from '../../../../node/api/server/control/runtime-input';
 import {
   gossipProfileEntityId,
   handleKnownProfileRequest,
-} from '../../../../api/server/network/gossip-profiles';
-import { decodeRuntimeAdapterRequest, runtimeAdapterMaxMessageBytes } from '../../../../api/runtime-adapter/codec';
+} from '../../../../node/api/server/network/gossip-profiles';
+import { decodeRuntimeAdapterRequest, runtimeAdapterMaxMessageBytes } from '../../../../node/api/runtime-adapter/codec';
 import {
   attachRuntimeAdapterTicker,
   closeInvalidRuntimeAdapterMessage,
   countRuntimeAdapterClients,
   forgetRuntimeAdapterClient,
   handleRuntimeAdapterMessage,
-} from '../../../../api/runtime-adapter/server';
-import { registerRuntimeAdapterAuthSeed } from '../../../../api/runtime-adapter/security/auth';
+} from '../../../../node/api/runtime-adapter/server';
+import { registerRuntimeAdapterAuthSeed } from '../../../../node/api/runtime-adapter/security/auth';
 import { serializeTaggedJson, safeStringify } from '../../../../protocol/serialization';
 import {
   requireBoundaryInteger,
@@ -75,7 +75,7 @@ import {
 import { deriveDelta, isLeftEntity } from '../../../../account/utils';
 import { getEntityReplicaById } from '../../../../entity/replica/replica-lookup';
 import { startIdleShutdownWatch } from '../../../../support/process/idle-shutdown';
-import { summarizeRuntimeQuiescence } from '../../../../orchestrator/mesh/mesh-common';
+import { summarizeRuntimeQuiescence } from '../../../../node/orchestrator/mesh/mesh-common';
 import { parseProfile } from '../../../../entity/profile';
 import { toEntityId } from '../../../../protocol/identity';
 import {

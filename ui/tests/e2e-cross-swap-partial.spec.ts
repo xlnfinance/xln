@@ -8,9 +8,9 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { formatUnits } from 'ethers';
-import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/api/public/runtime-module';
-import type { RuntimeAdapter } from '../../core/api/runtime-adapter/types';
-import { getSwapLotScaleForDecimals, requantizeRemainingSwapAtPriceForDimensions } from '../../core/swapbook';
+import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
+import { getSwapLotScaleForDecimals, requantizeRemainingSwapAtPriceForDimensions } from '../../core/books/swap';
 import { safeStringify } from '../../core/protocol/serialization';
 import { enterStack, readWalletCheckpoint } from './stack';
 import { expectBilateralCommit } from './cross-account';

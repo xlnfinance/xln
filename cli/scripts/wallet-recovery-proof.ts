@@ -8,11 +8,11 @@ import {
   importRuntimeRecoveryRecording, quoteHtlcPaymentRoute, getTokenInfo,
   waitForRuntimeWorkDrained,
 } from '../../core/runtime';
-import type { RuntimeRecording } from '../../core/storage/recovery/bundle/types';
-import { computeCanonicalStateHashFromEnv } from '../../core/storage/canonical-hash';
-import { decryptRuntimeRecoveryBundle, encryptRuntimeRecoveryBundle } from '../../core/storage/recovery/bundle/crypto';
+import type { RuntimeRecording } from '../../core/node/storage/recovery/bundle/types';
+import { computeCanonicalStateHashFromEnv } from '../../core/node/storage/canonical-hash';
+import { decryptRuntimeRecoveryBundle, encryptRuntimeRecoveryBundle } from '../../core/node/storage/recovery/bundle/crypto';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../core/protocol/serialization';
-import { quiesceNodeRuntime } from '../../core/orchestrator/process/node-runtime-quiesce';
+import { quiesceNodeRuntime } from '../../core/node/orchestrator/process/node-runtime-quiesce';
 import { closeSession, openSession, submitQueued, type CliSession } from '../lib/session';
 import { loadSettings } from '../lib/settings';
 import { unlockWallet } from '../lib/identity';

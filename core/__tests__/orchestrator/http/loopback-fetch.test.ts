@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 
-import { fetchLoopback } from '../../../orchestrator/server/loopback-fetch';
+import { fetchLoopback } from '../../../node/orchestrator/server/loopback-fetch';
 
 const originalFetch = globalThis.fetch;
 

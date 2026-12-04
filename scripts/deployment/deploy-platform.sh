@@ -1204,13 +1204,13 @@ run_local_deploy() {
       pm2 delete xln-server >/dev/null 2>&1 || true
       pm2 delete xln-watchtower >/dev/null 2>&1 || true
       pm2 delete xln-custody >/dev/null 2>&1 || true
-      pkill -TERM -f 'core/orchestrator/hub-node.ts' >/dev/null 2>&1 || true
-      pkill -TERM -f 'core/orchestrator/mm-node.ts' >/dev/null 2>&1 || true
-      pkill -TERM -f 'core/orchestrator/orchestrator.ts' >/dev/null 2>&1 || true
+      pkill -TERM -f 'core/node/orchestrator/hub-node.ts' >/dev/null 2>&1 || true
+      pkill -TERM -f 'core/node/orchestrator/mm-node.ts' >/dev/null 2>&1 || true
+      pkill -TERM -f 'core/node/orchestrator/orchestrator.ts' >/dev/null 2>&1 || true
       sleep 1
-      pkill -KILL -f 'core/orchestrator/hub-node.ts' >/dev/null 2>&1 || true
-      pkill -KILL -f 'core/orchestrator/mm-node.ts' >/dev/null 2>&1 || true
-      pkill -KILL -f 'core/orchestrator/orchestrator.ts' >/dev/null 2>&1 || true
+      pkill -KILL -f 'core/node/orchestrator/hub-node.ts' >/dev/null 2>&1 || true
+      pkill -KILL -f 'core/node/orchestrator/mm-node.ts' >/dev/null 2>&1 || true
+      pkill -KILL -f 'core/node/orchestrator/orchestrator.ts' >/dev/null 2>&1 || true
 
       export XLN_STATE_ROOT="${XLN_STATE_ROOT:-/var/lib/xln}"
       export XLN_JDB_ROOT="${XLN_JDB_ROOT:-$XLN_STATE_ROOT/jdb}"

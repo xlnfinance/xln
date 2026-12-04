@@ -1,5 +1,5 @@
-import type { JFeeQuote } from '@xln/core/api/public/runtime-module';
-import type { RuntimeAdapter } from '@xln/core/api/runtime-adapter/types';
+import type { JFeeQuote } from '@xln/core/node/api/public/runtime-module';
+import type { RuntimeAdapter } from '@xln/core/node/api/runtime-adapter/types';
 
 /** Payer approval is committed before the wallet can ask for a replacement. */
 export async function requestBatchSpeedUp(options: {

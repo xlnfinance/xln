@@ -1,4 +1,4 @@
-import type { RuntimeAdapterCrossOrder } from '@xln/core/api/runtime-adapter/read/cross-order';
+import type { RuntimeAdapterCrossOrder } from '@xln/core/node/api/runtime-adapter/read/cross-order';
 import { useAdapterRead } from '../../runtime/hooks';
 import { formatClock } from '../../runtime/format';
 

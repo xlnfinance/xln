@@ -84,7 +84,7 @@ assertIncludes(
 const commandRoutePath = 'core/account/swap/swap-command-route.ts';
 assertIncludes(readText(commandRoutePath), 'withCanonicalCrossJurisdictionRouteHash({', commandRoutePath);
 
-const activityPath = 'core/api/public/activity-history.ts';
+const activityPath = 'core/node/api/public/activity-history.ts';
 const activity = readText(activityPath);
 assertIncludes(activity, "case 'swap_resolve':", activityPath);
 assertIncludes(activity, "case 'proposeCancelSwap':", activityPath);

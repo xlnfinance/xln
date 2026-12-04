@@ -9,7 +9,7 @@ import { applyRuntimeTx } from '../../../runtime/tx/tx-handlers';
 import { prepareRuntimeFrameInput } from '../../../runtime/frame/lifecycle/prepare';
 import { createFrameExecutionState } from '../../../runtime/frame/intake/execution-state';
 import { createRuntimeProcessProfile } from '../../../runtime/frame/process-profile';
-import { buildDurableRuntimeMachineSnapshot, restoreDurableRuntimeSnapshot } from '../../../storage/wal/snapshot';
+import { buildDurableRuntimeMachineSnapshot, restoreDurableRuntimeSnapshot } from '../../../node/storage/wal/snapshot';
 import { createEmptyEnv } from '../../../runtime';
 import type { RuntimeInput } from '../../../runtime/types';
 

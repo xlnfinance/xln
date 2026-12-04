@@ -11,7 +11,7 @@ import { createEmptyEnv } from '../../../../runtime';
 import {
   areStorageCheckpointReplicasConverged,
   areStorageCheckpointReplicasQuiescent,
-} from '../../../../storage/replica/replicas';
+} from '../../../../node/storage/replica/replicas';
 import type { AccountReplica } from '../../../../types/account';
 import {
   addReplica,

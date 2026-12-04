@@ -40,7 +40,7 @@ export async function fundNativeOrchestratorFixture(data: string, api: string, o
     if (total > 0n) {
       const current = await adapter.getErc20Balance(token.evm, owner);
       if (current < total) {
-        const abi = (await Bun.file('jurisdictions/artifacts/contracts/ERC20Mock.sol/ERC20Mock.json').json()).abi;
+        const abi = (await Bun.file('jurisdictions/artifacts/modules/ERC20Mock.sol/ERC20Mock.json').json()).abi;
         const contract = tron.contract(abi, token.base58);
         await contract['mint'](TronWeb.address.fromHex(`41${owner.slice(2)}`), String(total - current + 1_000_000n)).send({ feeLimit: Number(process.env['TRON_FEE_LIMIT']), shouldPollResponse: true });
       }

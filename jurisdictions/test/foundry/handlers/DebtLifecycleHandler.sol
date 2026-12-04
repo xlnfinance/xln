@@ -4,9 +4,9 @@ pragma solidity ^0.8.24;
 import {CommonBase} from "forge-std/Base.sol";
 import {StdCheats} from "forge-std/StdCheats.sol";
 import {StdUtils} from "forge-std/StdUtils.sol";
-import "../../../contracts/Depository.sol";
-import "../../../contracts/EntityProvider.sol";
-import "../../../contracts/Types.sol";
+import "../../../modules/Depository.sol";
+import "../../../modules/EntityProvider.sol";
+import "../../../modules/Types.sol";
 import {XlnHanko} from "../helpers/XlnHanko.sol";
 
 /// @notice Stateful handler for DebtLifecycle.invariants.t.sol (C4 hardening

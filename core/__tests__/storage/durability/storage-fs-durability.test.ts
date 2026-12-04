@@ -7,7 +7,7 @@ import {
   fsyncStorageParentDirectory,
   writeDurableFile,
   type StorageDurabilityBoundary,
-} from '../../../storage/fs-durability';
+} from '../../../node/storage/fs-durability';
 import {
   closeRuntimeWalDb,
   closeInfraDb,
@@ -17,7 +17,7 @@ import {
   getStorageDb,
   resolveDbPath,
   tryOpenStorageDb,
-} from '../../../storage/runtime-dbs';
+} from '../../../node/storage/runtime-dbs';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { safeStringify } from '../../../protocol/serialization';
 

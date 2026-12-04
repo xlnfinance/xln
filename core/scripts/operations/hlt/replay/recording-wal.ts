@@ -3,19 +3,19 @@
 import { Level } from 'level';
 
 import { safeStringify } from '../../../../protocol/serialization';
-import { validateRuntimeRecoveryBundle } from '../../../../storage/recovery/bundle';
-import { buildRuntimeRecording } from '../../../../storage/recovery/bundle/recording';
+import { validateRuntimeRecoveryBundle } from '../../../../node/storage/recovery/bundle';
+import { buildRuntimeRecording } from '../../../../node/storage/recovery/bundle/recording';
 import type {
   RuntimeRecording,
   RuntimeRecoveryBundleV1,
-} from '../../../../storage/recovery/bundle/types';
-import { buildRecoveryJournalFromStorageFrame } from '../../../../storage/queries/history';
+} from '../../../../node/storage/recovery/bundle/types';
+import { buildRecoveryJournalFromStorageFrame } from '../../../../node/storage/queries/history';
 import {
   readStorageFramePayloads,
   readStorageFrameRecord,
   readStorageHead,
-} from '../../../../storage/read/read';
-import type { PersistedFrameJournal } from '../../../../storage/types';
+} from '../../../../node/storage/read/read';
+import type { PersistedFrameJournal } from '../../../../node/storage/types';
 import { buildHltAuthorityEvidence } from './authority-evidence';
 import {
   readHltHubRecordingManifest,

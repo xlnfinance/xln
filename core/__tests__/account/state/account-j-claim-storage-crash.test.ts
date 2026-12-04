@@ -19,11 +19,11 @@ import { getAccountJClaimNodeStore } from '../../../entity/account/account-j-cla
 import { generateLazyEntityId } from '../../../entity/factory';
 import { canonicalJurisdictionEventsHash } from '../../../jurisdiction/machine/event-observation';
 import { dbRootPath } from '../../../runtime/replica/platform';
-import { decodeBuffer, encodeBuffer } from '../../../storage/codec/codec';
-import { keyAccountJClaimPathNode, keyLiveAccount } from '../../../storage/keys';
-import { hydrateAccountJClaimRootNodesFromStorage } from '../../../storage/read/read';
-import { readAccountStorageLayout } from '../../../storage/schema/account-layout';
-import { validatePersistedAccountJClaimPathNode } from '../../../storage/schema/authoritative-schema';
+import { decodeBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
+import { keyAccountJClaimPathNode, keyLiveAccount } from '../../../node/storage/keys';
+import { hydrateAccountJClaimRootNodesFromStorage } from '../../../node/storage/read/read';
+import { readAccountStorageLayout } from '../../../node/storage/schema/account-layout';
+import { validatePersistedAccountJClaimPathNode } from '../../../node/storage/schema/authoritative-schema';
 import type { AccountJClaimNode, AccountJClaimRecord } from '../../../types/finance/account-j-claims';
 
 const fixture = join(import.meta.dir, '../../fixtures/storage/account-j-claim-storage-crash-child.ts');

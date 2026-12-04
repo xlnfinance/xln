@@ -1,8 +1,8 @@
 import { allowBrowserIssue, expect, test, type Page } from '../../global-setup.mts';
 import { Interface, JsonRpcProvider, parseUnits } from 'ethers';
 import { safeStringify } from '../../../core/protocol/serialization';
-import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../../core/api/public/runtime-module';
-import type { RuntimeAdapter } from '../../../core/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter } from '../../../core/node/api/runtime-adapter/types';
 import { createWalletIdentity } from '../../../ui/tests/wallet-ui';
 import { exerciseAssetFaucets } from '../../../ui/tests/assets-faucet';
 import { clickFaucet, openMove, readRoutes } from '../../../ui/tests/move-wallet';

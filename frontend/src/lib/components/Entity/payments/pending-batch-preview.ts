@@ -1,6 +1,6 @@
 import { requireBigInt } from '#lib/utils/boundary/index.ts';
 import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
-import type { EntityTx, JBatch } from '@xln/core/api/public/runtime-module';
+import type { EntityTx, JBatch } from '@xln/core/node/api/public/runtime-module';
 import {
   simulateDraftBatchReserveAvailability,
   type DraftBatchReserveIssue,

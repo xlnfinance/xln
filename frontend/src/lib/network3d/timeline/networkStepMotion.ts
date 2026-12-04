@@ -14,7 +14,7 @@
  *     the jurisdiction finalized it.
  */
 
-import type { RuntimeActivityEvent } from '@xln/core/api/public/runtime-module';
+import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import type { RuntimeGraphAccountState, RuntimeGraphProjection } from '../runtimeGraphProjection';
 
 export type NetworkMotionKind =

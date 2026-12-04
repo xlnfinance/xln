@@ -32,9 +32,9 @@ import {
   replaceOrderbookPair,
   type BookState,
   type HubProfile,
-} from '../../../core/swapbook';
-import type { BookPricePageTree } from '../../../core/swapbook/pages/page';
-import { markWorkingOrderbookOffer, type NormalizedOrderbookOffer } from '../../../core/swapbook/swap-execution';
+} from '../../../core/books/swap';
+import type { BookPricePageTree } from '../../../core/books/swap/pages/page';
+import { markWorkingOrderbookOffer, type NormalizedOrderbookOffer } from '../../../core/books/swap/swap-execution';
 import { hashHtlcSecret } from '../../../core/protocol/htlc/utils';
 import { HTLC_OPAQUE_CIPHERTEXT_VERSION, hashOpaqueHtlcCiphertext } from '../../../core/protocol/htlc/multi-recipient';
 import { encodeBase64Bytes } from '../../../core/protocol/serialization/base64';

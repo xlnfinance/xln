@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import * as runtime from '../../core/runtime';
 import { defaultAccountDisputeConfigForParties } from '../../core/account/config/dispute-config';
 import { getLiveJAdapter } from '../../core/runtime/j-submit/live-jadapters';
-import { readStorageFrameRecord } from '../../core/storage/read/read';
+import { readStorageFrameRecord } from '../../core/node/storage/read/read';
 import { buildCrossJurisdictionSwapSubmission } from '../../core/runtime/j-submit/api';
 import { safeStringify } from '../../core/protocol/serialization';
 import { hubs, users, hubSeed, userSeed, credit, amount, replica, walletFor, waitFor, connectChains,

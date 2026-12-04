@@ -1,5 +1,5 @@
 import { isAddress } from 'ethers';
-import type { EntityTx, JBatch, RuntimeAdapterViewFrame } from '@xln/core/api/public/runtime-module';
+import type { EntityTx, JBatch, RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import {
 	buildBroadcastTx,
 	buildExternalToReserveTx,

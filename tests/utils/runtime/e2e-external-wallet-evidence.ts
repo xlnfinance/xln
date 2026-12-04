@@ -1,4 +1,4 @@
-import type { RuntimeAdapter, RuntimeAdapterViewFrame, RuntimeAdapterEntitySummary } from '../../../core/api/public/runtime-module';
+import type { RuntimeAdapter, RuntimeAdapterViewFrame, RuntimeAdapterEntitySummary } from '../../../core/node/api/public/runtime-module';
 import { expect, type Page, type Response } from '@playwright/test';
 import { Interface } from 'ethers';
 

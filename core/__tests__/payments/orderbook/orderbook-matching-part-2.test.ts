@@ -10,8 +10,8 @@ import {
   getBestBid,
   getBookOrder,
   getBookSideLevels,
-} from '../../../swapbook/core';
-import { commitBookOverlay, setBookPageTree } from '../../../swapbook/book-overlay';
+} from '../../../books/swap/core';
+import { commitBookOverlay, setBookPageTree } from '../../../books/swap/book-overlay';
 
 import {
   getStaticSwapTokenDimensions,
@@ -20,9 +20,9 @@ import {
   ORDERBOOK_PRICE_SCALE,
   quoteAmountAtPrice,
   SWAP_LOT_SCALE,
-} from '../../../swapbook/types';
+} from '../../../books/swap/types';
 
-import { removeCrossJurisdictionBookOrderByRouteId } from '../../../swapbook/cross-j';
+import { removeCrossJurisdictionBookOrderByRouteId } from '../../../books/swap/cross-j';
 
 import { processOrderbookCancels, processOrderbookSwaps } from '../../../entity/tx/handlers/account/index';
 
@@ -37,7 +37,7 @@ import {
   deriveCanonicalSwapFillRatio,
   markWorkingOrderbookOffer,
   type NormalizedOrderbookOffer,
-} from '../../../swapbook/swap-execution';
+} from '../../../books/swap/swap-execution';
 
 import type { AccountReplica, AccountTx, SwapOffer } from '../../../types/account';
 import type { EntityCandidateEffect } from '../../../entity/types';

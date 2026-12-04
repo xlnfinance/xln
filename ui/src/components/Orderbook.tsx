@@ -1,6 +1,6 @@
 import { PRICE_DECIMALS, formatMoney } from '../runtime/format';
 import { getTokenMeta, type TokenMeta } from '../runtime/token-meta';
-import { ORDERBOOK_PRICE_SCALE } from '@xln/core/swapbook/types';
+import { ORDERBOOK_PRICE_SCALE } from '@xln/core/books/swap/types';
 import type { BookLevel, BookView } from '../runtime/financial/orderbook';
 
 export type BookSide = 'bid' | 'ask';

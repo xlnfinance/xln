@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { resolveOrderbookRelayWsUrl } from '../../../../frontend/src/lib/components/Trading/orderbook-relay-url';
-import { resolveOrchestratorSocketType } from '../../../orchestrator/orchestrator-types';
+import { resolveOrchestratorSocketType } from '../../../node/orchestrator/orchestrator-types';
 
 const localHttps = {
   protocol: 'https:',

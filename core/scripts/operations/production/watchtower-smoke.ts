@@ -16,13 +16,13 @@ import {
   processRuntime,
   readPersistedFrameJournal,
 } from '../../../runtime';
-import { buildRuntimeRecoveryBundle } from '../../../storage/recovery/bundle';
+import { buildRuntimeRecoveryBundle } from '../../../node/storage/recovery/bundle';
 import {
   buildTowerAppointmentOwnerMessage,
   encryptRuntimeRecoveryBundle,
-} from '../../../storage/recovery/bundle/crypto';
-import type { JReplica, JurisdictionConfig, TowerAppointmentV1 } from '../../../api/public/runtime-module';
-import { startStandaloneWatchtowerServer } from '../../../watchtower/standalone-server';
+} from '../../../node/storage/recovery/bundle/crypto';
+import type { JReplica, JurisdictionConfig, TowerAppointmentV1 } from '../../../node/api/public/runtime-module';
+import { startStandaloneWatchtowerServer } from '../../../node/watchtower/standalone-server';
 
 const addr = (byte: string): string => `0x${byte.repeat(20)}`;
 

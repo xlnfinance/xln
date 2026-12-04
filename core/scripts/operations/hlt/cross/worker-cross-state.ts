@@ -1,8 +1,8 @@
 /** Managed cross-j load identities and exact committed-settlement observation. */
 
 import type { JurisdictionConfig } from '../../../../protocol/config/jurisdiction-config';
-import { DaemonControlClient, setupCustody } from '../../../../orchestrator/daemon-control';
-import { crossLoadSignerLabels, deriveManagedSignerSeed } from '../../../../orchestrator/mesh/mesh-seeds';
+import { DaemonControlClient, setupCustody } from '../../../../node/orchestrator/daemon-control';
+import { crossLoadSignerLabels, deriveManagedSignerSeed } from '../../../../node/orchestrator/mesh/mesh-seeds';
 import type { CrossHub } from './cross-hub';
 import { deriveAccountWatchSeed } from '../../../../protocol/identity/account-watch-seed';
 import { type ConnectedRuntime, waitForCounterpartyCredit } from '../worker-runtime';

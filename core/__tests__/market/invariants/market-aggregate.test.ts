@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 
-import { aggregateMarketSnapshots } from '../../../network/relay/market/aggregate';
-import { decodeMarketSnapshotPayload } from '../../../network/relay/market/wire';
-import type { MarketSnapshotPayload } from '../../../network/relay/market/snapshot';
+import { aggregateMarketSnapshots } from '../../../node/network/relay/market/aggregate';
+import { decodeMarketSnapshotPayload } from '../../../node/network/relay/market/wire';
+import type { MarketSnapshotPayload } from '../../../node/network/relay/market/snapshot';
 
 const hubId = (hex: string): string => `0x${hex.repeat(64)}`;
 

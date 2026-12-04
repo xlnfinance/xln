@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { chmodSync } from 'node:fs';
-import type { xlnMppClient } from '../../../core/api/payments/mpp-client';
-import { decodePreparedAgentPayment } from '../../../core/api/payments/agent-intent';
+import type { xlnMppClient } from '../../../core/node/api/payments/mpp-client';
+import { decodePreparedAgentPayment } from '../../../core/node/api/payments/agent-intent';
 import { safeStringify } from '../../../core/protocol/serialization';
 
 type IntentStore = Parameters<typeof xlnMppClient>[0]['intents'];

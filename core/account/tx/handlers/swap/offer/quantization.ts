@@ -6,7 +6,7 @@ import {
   prepareSwapOrderForDimensions,
   quoteAmountAtPriceForDecimals,
   getSwapLotScaleForDecimals,
-} from '../../../../../swapbook';
+} from '../../../../../books/swap';
 import { deriveCanonicalCrossJurisdictionMarket } from '../../../../../extensions/cross-j';
 import { getSwapPairPolicyForDimensions } from '../../../../utils';
 import type { SwapOfferTx } from './admission';

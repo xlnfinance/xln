@@ -4,19 +4,19 @@ import type { ServerWebSocket } from 'bun';
 import { createEmptyEnv, startP2P } from '../../../runtime';
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { deriveEncryptionKeyPair, pubKeyToHex } from '../../../protocol/crypto/p2p-crypto';
-import { decodeRuntimeEntityInputsEnvelope } from '../../../network/p2p/auth/entity-input-envelope';
-import type { DirectWebSocket } from '../../../network/p2p/direct-runtime-bun';
-import { RuntimeWsClient } from '../../../network/p2p/ws-client';
-import { directRuntimeWsAudience, makeMessageId, type RuntimeWsMessage } from '../../../network/p2p/ws-protocol';
+import { decodeRuntimeEntityInputsEnvelope } from '../../../node/network/p2p/auth/entity-input-envelope';
+import type { DirectWebSocket } from '../../../node/network/p2p/direct-runtime-bun';
+import { RuntimeWsClient } from '../../../node/network/p2p/ws-client';
+import { directRuntimeWsAudience, makeMessageId, type RuntimeWsMessage } from '../../../node/network/p2p/ws-protocol';
 import {
   createHubDirectRuntimeRoute,
   type DirectInputDebugState,
-} from '../../../orchestrator/hub/hub-runtime-transport';
+} from '../../../node/orchestrator/hub/hub-runtime-transport';
 import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-envelope';
 import { getRuntimeCommandReadiness, transitionRuntimeLifecycle } from '../../../runtime/replica/lifecycle';
 import { rejectFailFast } from '../../../support/process/runtime-process';
 
-import { startStandaloneRelayServer } from '../../../network/relay/standalone-server';
+import { startStandaloneRelayServer } from '../../../node/network/relay/standalone-server';
 import {
   buildCryptographicProfileFixture,
   certifySingleSignerProfileFixture,

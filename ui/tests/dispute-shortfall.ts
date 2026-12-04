@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { JsonRpcProvider } from 'ethers';
 import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
-import { RemoteRuntimeAdapter } from '../../core/api/runtime-adapter/remote';
+import { RemoteRuntimeAdapter } from '../../core/node/api/runtime-adapter/remote';
 import {
   decodeRuntimeManifestEntries,
   decodeEntitySummaries,

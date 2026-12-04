@@ -6,9 +6,9 @@ import {
   getBestAsk,
   getBestBid,
   getBookOrder,
-} from '../../../../../../swapbook';
+} from '../../../../../../books/swap';
 import { createStructuredLogger, shortId, shortOrder } from '../../../../../../support/logger';
-import type { SameJurisdictionWorkingOrderbookOffer } from '../../../../../../swapbook/swap-execution';
+import type { SameJurisdictionWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
 import { createEmptyPairBook, deriveSameOrderbookMaterialization, evaluateSameOrderbookPriceBand } from '../helpers';
 import { hasQueuedSwapResolveForEntityState } from '../queue';
 import {

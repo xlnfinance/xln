@@ -1,4 +1,4 @@
-import type { DerivedDelta } from '@xln/core/api/public/runtime-module';
+import type { DerivedDelta } from '@xln/core/node/api/public/runtime-module';
 import { usdOf } from '../runtime/financial/prices';
 
 /**

@@ -1,4 +1,4 @@
-import type { RuntimeAdapterStatus, RuntimeReplica } from '../../../core/api/public/runtime-module';
+import type { RuntimeAdapterStatus, RuntimeReplica } from '../../../core/node/api/public/runtime-module';
 import type { VaultMeta } from '../../../ui/src/runtime/store';
 import { createWalletIdentity } from '../../../ui/tests/wallet-ui';
 import { allowBrowserIssue, expect, test, type Page } from '../../global-setup.mts';

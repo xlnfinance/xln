@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { buildOpenHubAccountInput } from '../lib/actions/open-account';
 import { ensureCliPaymentProfiles } from '../lib/actions/pay';
-import { buildPaymentRuntimeInput } from '../../core/api/payments/command';
+import { buildPaymentRuntimeInput } from '../../core/node/api/payments/command';
 import { buildMoveInput } from '../lib/actions/move';
 import { buildReceiveInvoice } from '../lib/actions/pay';
 import { normalizeNativeDeepLinkPath } from '../../frontend/src/lib/native/deeplink';

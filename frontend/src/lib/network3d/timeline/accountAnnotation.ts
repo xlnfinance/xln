@@ -5,7 +5,7 @@
  */
 
 import * as THREE from 'three';
-import type { Delta } from '@xln/core/api/public/runtime-module';
+import type { Delta } from '@xln/core/node/api/public/runtime-module';
 
 type DeltaView = {
   collateral: bigint;

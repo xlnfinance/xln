@@ -10,15 +10,15 @@ import { createDefaultDelta } from '../../account/state/delta';
 import { INT512_MAX, INT512_MIN, UINT256_MAX } from '../../protocol/boundary/integer-ranges';
 import { buildAccountProofBody } from '../../protocol/dispute/proof-builder';
 import { hashHtlcSecret } from '../../protocol/htlc/utils';
-import { encodeBuffer } from '../../storage/codec/codec';
-import { createSnapshot, readSnapshotDocs } from '../../storage/database/lifecycle';
-import { KEY_HEAD, STORAGE_SCHEMA_VERSION, keyLiveAccount } from '../../storage/keys';
-import { hydrateAccountDocFromStorage } from '../../storage/read/projections';
-import { prepareAccountStorageLayout, readAccountStorageLayout } from '../../storage/schema/account-layout';
+import { encodeBuffer } from '../../node/storage/codec/codec';
+import { createSnapshot, readSnapshotDocs } from '../../node/storage/database/lifecycle';
+import { KEY_HEAD, STORAGE_SCHEMA_VERSION, keyLiveAccount } from '../../node/storage/keys';
+import { hydrateAccountDocFromStorage } from '../../node/storage/read/projections';
+import { prepareAccountStorageLayout, readAccountStorageLayout } from '../../node/storage/schema/account-layout';
 import {
   assertStorageAccountDocBinding,
   validateStorageAccountDocValue,
-} from '../../storage/schema/authoritative-schema';
+} from '../../node/storage/schema/authoritative-schema';
 import type { AccountReplica, PullCommitment } from '../../types/account';
 import { MemoryRuntimeDb } from '../fixtures/storage/memory-runtime-db';
 import { entity, makeAccount, putTestAccountDelta, putTestAccountPull } from '../helpers/cross-j';

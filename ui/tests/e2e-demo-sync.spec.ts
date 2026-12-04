@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import type { RuntimeReplica } from '../../core/api/public/runtime-module';
+import type { RuntimeReplica } from '../../core/node/api/public/runtime-module';
 import { readWalletCheckpoint } from './stack';
 
 // Capture compact scan evidence without recording every historical RPC payload.

@@ -4,7 +4,7 @@
  * alias the UI projection or render uncommitted financial state. [88/100]
  */
 
-import type { EnvSnapshot, Profile, RuntimeReplica } from '@xln/core/api/public/runtime-module';
+import type { EnvSnapshot, Profile, RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 
 const LIVE_RUNTIME_ENV_KEY = '__xlnLiveEnv';
 

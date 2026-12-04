@@ -24,12 +24,12 @@ import {
 import { safeStringify } from '../../../protocol/serialization';
 import { J_BATCH_CONTRACT_LIMITS } from '../../../jurisdiction/machine/batch';
 import { createEmptyEnv } from '../../../runtime';
-import { decodeBuffer, encodeBuffer } from '../../../storage/codec/codec';
+import { decodeBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
 import {
   hydrateEntityStateFromStorage,
   projectPortableAccountDoc,
   projectEntityCoreDoc,
-} from '../../../storage/read/projections';
+} from '../../../node/storage/read/projections';
 import type { EntityReplica, EntityState, JurisdictionConfig } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { EntityTx } from '../../../types/entity-tx';

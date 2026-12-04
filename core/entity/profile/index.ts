@@ -6,7 +6,7 @@
  */
 import { rejectFailure } from '../../protocol/errors/failure-taxonomy';
 
-import { compareCanonicalText } from '../../swapbook/swap-keys';
+import { compareCanonicalText } from '../../books/swap/swap-keys';
 import { observePerfCount, timePerfPhase } from '../../support/performance/profile';
 import { LIMITS, UINT16_MAX } from '../../config/constants';
 import {

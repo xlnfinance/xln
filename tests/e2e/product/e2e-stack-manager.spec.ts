@@ -5,7 +5,7 @@ import { requireIsolatedBaseUrl } from '../../utils/runtime/e2e-isolated-env';
 import {
   deriveAnvilDevPrivateKey,
   STACK_MANAGER_E2E_FUNDER_INDEX,
-} from '../../../core/orchestrator/support/anvil-dev-accounts';
+} from '../../../core/node/orchestrator/support/anvil-dev-accounts';
 
 const APP_BASE_URL = requireIsolatedBaseUrl('E2E_BASE_URL');
 const INIT_TIMEOUT = 30_000;

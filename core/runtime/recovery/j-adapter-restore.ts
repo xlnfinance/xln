@@ -6,7 +6,7 @@ import { createJAdapterWithRetry, isTransientJAdapterStartupError } from '../../
 import { errorMessage } from '../../support/boundary-guards';
 import { createStructuredLogger } from '../../support/logger';
 import { getJurisdictionIdentityRef } from '../../jurisdiction/machine/jurisdiction-runtime';
-import { buildCanonicalJReplicaSnapshot } from '../../storage/wal/snapshot';
+import { buildCanonicalJReplicaSnapshot } from '../../node/storage/wal/snapshot';
 import { attachLiveJAdapter, detachLiveJAdapter, getLiveJAdapter } from '../j-submit/live-jadapters';
 
 const infraLog = createStructuredLogger('runtime.restore');

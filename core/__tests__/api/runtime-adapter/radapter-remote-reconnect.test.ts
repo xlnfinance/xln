@@ -10,10 +10,10 @@ import {
   decodeRuntimeAdapterBrowserMessage,
   decodeRuntimeAdapterMessage,
   encodeRuntimeAdapterMessage,
-} from '../../../api/runtime-adapter/codec';
-import { RemoteRuntimeAdapter } from '../../../api/runtime-adapter/remote';
-import { signRuntimeAdapterServerIdentity } from '../../../api/runtime-adapter/security/server-identity-signer';
-import type { RuntimeAdapterFrameReceipt, RuntimeAdapterFrameReceiptResponse } from '../../../api/runtime-adapter/types';
+} from '../../../node/api/runtime-adapter/codec';
+import { RemoteRuntimeAdapter } from '../../../node/api/runtime-adapter/remote';
+import { signRuntimeAdapterServerIdentity } from '../../../node/api/runtime-adapter/security/server-identity-signer';
+import type { RuntimeAdapterFrameReceipt, RuntimeAdapterFrameReceiptResponse } from '../../../node/api/runtime-adapter/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 

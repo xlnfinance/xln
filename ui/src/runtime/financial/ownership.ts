@@ -4,7 +4,7 @@ import { sendRuntimeInput } from '../commands';
  * treasury release, and a CONTROL takeover of another entity this signer
  * validates. Same builders as the SvelteKit ownership workspace.
  */
-import type { RuntimeAdapterViewFrame, RuntimeInput } from '@xln/core/api/public/runtime-module';
+import type { RuntimeAdapterViewFrame, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
 import { entityTreasuryAddress } from '@xln/core/entity/factory';
 import {
 	ENTITY_SHARE_SUPPLY,

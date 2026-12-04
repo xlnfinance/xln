@@ -220,7 +220,7 @@ case "$role" in
       XLN_MESH_RESET_ALLOWED=1 \
       XLN_AUTO_PROVISION_EXTERNAL_FAUCET="${XLN_AUTO_PROVISION_EXTERNAL_FAUCET:-1}" \
       XLN_PUBLIC_FAUCET="${XLN_PUBLIC_FAUCET:-1}" \
-      bun --no-orphans core/orchestrator/orchestrator.ts \
+      bun --no-orphans core/node/orchestrator/orchestrator.ts \
         --host 127.0.0.1 \
         --port "$API_PORT" \
         --public-ws-base-url "ws://127.0.0.1:${API_PORT}" \
@@ -237,7 +237,7 @@ case "$role" in
         --wallet-url "${DEV_WEB_SCHEME}://localhost:${WEB_PORT}/ui/"
     ;;
   watchtower)
-    run_owned bun --no-orphans core/watchtower/standalone-server.ts \
+    run_owned bun --no-orphans core/node/watchtower/standalone-server.ts \
       --host 127.0.0.1 \
       --port "$WATCHTOWER_PORT" \
       --db "$XLN_RDB_ROOT/watchtower" \

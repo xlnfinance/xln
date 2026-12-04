@@ -1,7 +1,7 @@
 import type { AccountTx } from '../../../../types/account';
 import type { EntityInput } from '../../../../entity/types';
 import type { EntityTx } from '../../../../types/entity-tx';
-import type { PersistedFrameJournal } from '../../../../storage/types';
+import type { PersistedFrameJournal } from '../../../../node/storage/types';
 import type { RoutedEntityInput } from '../../../../runtime/types';
 import type { HltEntityEffectEvidence } from './entity-effect-evidence';
 import type { HltEntityFrameEventEvidence } from './entity-frame-event-evidence';

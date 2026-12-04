@@ -1,16 +1,16 @@
 import { SigningKey, hexlify } from 'ethers';
 import { deriveSignerAddressSync, deriveSignerKeySync } from '../core/account/crypto';
 import { createStructuredLogger } from '../core/support/logger';
-import { RuntimeAdapterError } from '../core/api/runtime-adapter/errors';
-import { buildRuntimeAdapterOwnerBindingDigest } from '../core/api/runtime-adapter/security/owner-binding';
-import { RemoteRuntimeAdapter } from '../core/api/runtime-adapter/remote';
+import { RuntimeAdapterError } from '../core/node/api/runtime-adapter/errors';
+import { buildRuntimeAdapterOwnerBindingDigest } from '../core/node/api/runtime-adapter/security/owner-binding';
+import { RemoteRuntimeAdapter } from '../core/node/api/runtime-adapter/remote';
 import type {
   RuntimeAdapterFrameLog,
   RuntimeAdapterFrameReceiptResponse,
   RuntimeAdapterPaymentRoute,
   RuntimeAdapterPaymentRoutesResponse,
   RuntimeAdapterSendResult,
-} from '../core/api/runtime-adapter/types';
+} from '../core/node/api/runtime-adapter/types';
 import type { RuntimeInput } from '../core/runtime/types';
 import type { EntityTx } from '../core/types/entity-tx';
 import type { PaymentDeliveryMode } from '../core/types/finance/payment';

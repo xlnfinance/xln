@@ -2,7 +2,7 @@ import { bindCrossRuntimeEntry, decodeNativeCrossState } from '../../../scripts/
 import { describe, expect, test } from 'bun:test';
 
 import { withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
-import { deriveManagedEntityIdentity } from '../../../orchestrator/daemon-control';
+import { deriveManagedEntityIdentity } from '../../../node/orchestrator/daemon-control';
 import {
   httpBaseForRuntimeWsUrl,
   resolveLoadJurisdictionRpc,
@@ -15,7 +15,7 @@ import {
 } from '../../../scripts/operations/hlt/cross/cross-boundary';
 import { decodeCrossRecoveryReport } from '../../../scripts/operations/hlt/cross/cross-recovery-boundary';
 import { parseWorkerArgs } from '../../../scripts/operations/hlt/worker-runtime';
-import { decodeBuffer } from '../../../storage/codec/codec';
+import { decodeBuffer } from '../../../node/storage/codec/codec';
 import { groupAtomicCrossJAdmissionOutputs } from '../../../runtime/delivery/pending';
 import { validateDeliverableEntityInput } from '../../../runtime/delivery/topology/routing-validation';
 

@@ -197,7 +197,7 @@ const requirements: CoverageRequirement[] = [
   },
   {
     area: 'pay',
-    file: 'core/api/payments/command.ts',
+    file: 'core/node/api/payments/command.ts',
     patterns: [
       'export const buildPaymentRuntimeInput',
       "type: 'htlcPayment'",

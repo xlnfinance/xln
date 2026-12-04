@@ -1,4 +1,4 @@
-import type { EntityTx } from '@xln/core/api/public/runtime-module';
+import type { EntityTx } from '@xln/core/node/api/public/runtime-module';
 
 /**
  * Whether `tx` opens an Account with `counterpartyId`, looking through the

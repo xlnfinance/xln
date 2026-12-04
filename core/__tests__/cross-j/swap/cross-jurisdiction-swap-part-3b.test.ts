@@ -54,7 +54,7 @@ import { createDefaultDelta } from '../../../account/state/delta';
 
 import { cloneEntityReplica } from '../../../entity/replica/replica-clone';
 
-import { projectAccountDoc, projectEntityCoreDoc } from '../../../storage/read/projections';
+import { projectAccountDoc, projectEntityCoreDoc } from '../../../node/storage/read/projections';
 
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../../../entity/tx/handlers/account-cross-j-followups';
 
@@ -111,7 +111,7 @@ import { normalizeEntitySwapTradingPairs } from '../../../runtime/swap-cmd/swap-
 
 import { verifyHashLadderBinary } from '../../../protocol/htlc/hash-ladder';
 
-import { ORDERBOOK_PRICE_SCALE, SWAP_LOT_SCALE, quoteAmountAtPrice } from '../../../swapbook/types';
+import { ORDERBOOK_PRICE_SCALE, SWAP_LOT_SCALE, quoteAmountAtPrice } from '../../../books/swap/types';
 import { cloneJBatch, createEmptyBatch, initJBatch } from '../../../jurisdiction/machine/batch';
 import { applyHankoBatchProcessedEvent } from '../../../entity/tx/j-events-batch';
 
@@ -172,7 +172,7 @@ import { applyJEventRange, buildJEventRangeData } from '../../helpers/j-history'
 import { recordValidatorJHistory } from '../../../jurisdiction/machine/local-history';
 import { canonicalDisputeFinalizationEvidenceHash } from '../../../jurisdiction/machine/event-observation';
 
-import { buildLocalEntityProfile } from '../../../network/p2p/gossip/helper';
+import { buildLocalEntityProfile } from '../../../node/network/p2p/gossip/helper';
 
 
 import { LIMITS } from '../../../config/constants';

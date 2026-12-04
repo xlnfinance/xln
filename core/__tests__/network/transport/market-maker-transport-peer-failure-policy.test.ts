@@ -4,12 +4,12 @@ import type { ServerWebSocket } from 'bun';
 import { createEmptyEnv, startP2P } from '../../../runtime';
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { deriveEncryptionKeyPair } from '../../../protocol/crypto/p2p-crypto';
-import { decodeRuntimeEntityInputsEnvelope } from '../../../network/p2p/auth/entity-input-envelope';
-import type { DirectWebSocket } from '../../../network/p2p/direct-runtime-bun';
-import { RuntimeWsClient } from '../../../network/p2p/ws-client';
-import { directRuntimeWsAudience } from '../../../network/p2p/ws-protocol';
-import type { DirectInputDebugState } from '../../../orchestrator/hub/hub-runtime-transport';
-import { createMarketMakerDirectRuntimeRoute } from '../../../orchestrator/market-maker/node/mm-node-run';
+import { decodeRuntimeEntityInputsEnvelope } from '../../../node/network/p2p/auth/entity-input-envelope';
+import type { DirectWebSocket } from '../../../node/network/p2p/direct-runtime-bun';
+import { RuntimeWsClient } from '../../../node/network/p2p/ws-client';
+import { directRuntimeWsAudience } from '../../../node/network/p2p/ws-protocol';
+import type { DirectInputDebugState } from '../../../node/orchestrator/hub/hub-runtime-transport';
+import { createMarketMakerDirectRuntimeRoute } from '../../../node/orchestrator/market-maker/node/mm-node-run';
 import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-envelope';
 import { transitionRuntimeLifecycle } from '../../../runtime/replica/lifecycle';
 

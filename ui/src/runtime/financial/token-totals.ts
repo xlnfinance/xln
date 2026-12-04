@@ -1,5 +1,5 @@
 import type { AccountView, PlaceRow, TokenTotals } from '../views';
-import type { RuntimeAdapterViewFrame } from '@xln/core/api/public/runtime-module';
+import type { RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 
 /** Ownership and capacity from one committed wallet projection. */
 export function walletTokenTotals({

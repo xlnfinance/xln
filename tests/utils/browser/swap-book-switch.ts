@@ -1,6 +1,6 @@
 import { expect, type Page, type TestInfo } from '../../global-setup.mts';
 import { getHealth } from '../e2e-baseline';
-import type { RuntimeAdapterViewFrame } from '../../../core/api/public/runtime-module';
+import type { RuntimeAdapterViewFrame } from '../../../core/node/api/public/runtime-module';
 import { type DebugWindow, readAccount, readOrders } from '../../../ui/tests/swap-evidence';
 import { capturePageScreenshot } from '../e2e-screenshots';
 import { safeStringify } from '../../../core/protocol/serialization';

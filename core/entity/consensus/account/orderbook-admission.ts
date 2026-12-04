@@ -4,12 +4,12 @@ import {
   deterministicEntityTimestamp,
   findAccountByCounterparty,
   getTypedCrossJurisdictionBookAdmissionFailure,
-} from '../../../swapbook/cross-j/orderbook';
+} from '../../../books/swap/cross-j/orderbook';
 import {
   markWorkingOrderbookOffer,
   type NormalizedOrderbookOffer,
   type WorkingOrderbookOffer,
-} from '../../../swapbook/swap-execution';
+} from '../../../books/swap/swap-execution';
 import { shortOrder } from '../../../support/logger';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityState } from '../../types';

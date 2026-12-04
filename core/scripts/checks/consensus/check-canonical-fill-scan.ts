@@ -9,7 +9,7 @@ import {
   validateCrossJurisdictionFillProgress,
 } from '../../../extensions/cross-j';
 import { HASHLADDER_MAX_FILL_RATIO } from '../../../protocol/htlc/hash-ladder';
-import { MAX_SWAP_FILL_RATIO, exactFillRatioToUint16 } from '../../../swapbook/swap-execution';
+import { MAX_SWAP_FILL_RATIO, exactFillRatioToUint16 } from '../../../books/swap/swap-execution';
 import { UINT16_MAX } from '../../../config/constants';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 
@@ -185,7 +185,7 @@ for (const [path, markers] of [
 for (const path of [
   'core/qa/runtime-ascii.ts',
   'core/protocol/dispute/proof-builder.ts',
-  'core/network/p2p/gossip/helper.ts',
+  'core/node/network/p2p/gossip/helper.ts',
   'core/entity/profile/index.ts',
 ] as const) {
   assertNotMatches(readText(path), /\b65_535\b|\b65535\b/, path);

@@ -1,6 +1,6 @@
 import { isUnknownRecord as isRecord } from '#lib/utils/boundary/index.ts';
-import { buildPushRegistrationMessage, buildPushUnregisterMessage, hashPushToken } from '@xln/core/watchtower/push/registration';
-import type { PushRegistrationRequestV1, PushUnregisterRequestV1 } from '@xln/core/watchtower/push/types';
+import { buildPushRegistrationMessage, buildPushUnregisterMessage, hashPushToken } from '@xln/core/node/watchtower/push/registration';
+import type { PushRegistrationRequestV1, PushUnregisterRequestV1 } from '@xln/core/node/watchtower/push/types';
 import type { PushWakeTarget, PushWakeDeviceToken } from './pushWakeTypes';
 import { normalizeRuntimeId, normalizeEntityId, normalizeAddress, normalizeChainId, normalizePlatform, normalizeDeviceToken, normalizeHttpUrl, normalizeTokenHash, normalizeTowerUrl } from './pushWakeBoundary';
 const getPath = (value: unknown, path: string[]): unknown => {

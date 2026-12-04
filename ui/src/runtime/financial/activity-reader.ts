@@ -2,8 +2,8 @@ import type {
   RuntimeAdapter,
   RuntimeAdapterActivityPage,
   RuntimeAdapterReadQuery,
-} from '@xln/core/api/runtime-adapter/types';
-import { dedupeRuntimeActivityEvents } from '@xln/core/api/public/activity-history';
+} from '@xln/core/node/api/runtime-adapter/types';
+import { dedupeRuntimeActivityEvents } from '@xln/core/node/api/public/activity-history';
 
 /** One volatile UI page per query. Committed history stays authoritative in RAdapter. */
 export function createActivityPageReader(query: RuntimeAdapterReadQuery = {}) {

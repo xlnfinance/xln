@@ -4,8 +4,8 @@ import { createServer } from 'node:net';
 import { ethers, getIndexedAccountPath, HDNodeWallet, Mnemonic } from 'ethers';
 
 import { deriveSignerKeySync } from '../../../account/crypto';
-import type { ExternalWalletApiContext } from '../../../api/public/external-wallet/context';
-import { provisionFaucetWalletFunding } from '../../../api/public/external-wallet/faucet-wallet';
+import type { ExternalWalletApiContext } from '../../../node/api/public/external-wallet/context';
+import { provisionFaucetWalletFunding } from '../../../node/api/public/external-wallet/faucet-wallet';
 import { createJAdapter } from '../../../jurisdiction/adapter';
 import { verifyGetProofResponse, type GetProofResponse } from '../../../jurisdiction/adapter/rpc/state-anchor/rpc-state-proof';
 import type { JAdapter } from '../../../jurisdiction/adapter/types';

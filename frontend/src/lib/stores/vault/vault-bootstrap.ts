@@ -1,4 +1,4 @@
-import type { JurisdictionConfig } from '@xln/core/api/public/runtime-module';
+import type { JurisdictionConfig } from '@xln/core/node/api/public/runtime-module';
 import { isUnknownRecord, readJsonUnknown } from '#lib/utils/boundary/index.ts';
 import {
   type HealthMachine,

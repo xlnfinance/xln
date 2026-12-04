@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { HDNodeWallet } from 'ethers';
-import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/api/public/runtime-module';
-import type { RuntimeAdapterFrameSummary } from '../../core/api/runtime-adapter/resolve';
-import type { RuntimeAdapter } from '../../core/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/public/runtime-module';
+import type { RuntimeAdapterFrameSummary } from '../../core/node/api/runtime-adapter/resolve';
+import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import { generateLazyEntityId } from '../../core/entity/factory';
 import { isLeftEntity } from '../../core/protocol/identity/entity-id';
 import { safeStringify } from '../../core/protocol/serialization';

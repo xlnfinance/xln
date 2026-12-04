@@ -34,7 +34,7 @@
   import { runtimes, activeRuntimeId, runtimeOperations } from '#lib/stores/runtimeStore.ts';
   import { showVaultPanel, vaultUiOperations } from '#lib/stores/vault/vaultUiStore.ts';
   import type { Tab } from '#lib/types/ui.ts';
-  import type { RuntimeReplica } from '@xln/core/api/public/runtime-module';
+  import type { RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
   import type { EntityReplica } from '@xln/core/entity/types';
   import type { EnvSnapshot } from '@xln/core/runtime/types';
   import {

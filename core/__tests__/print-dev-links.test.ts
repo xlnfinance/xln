@@ -15,7 +15,7 @@ const readHubNodeSource = (): string =>
     'hub/node/hub-reserves.ts',
     'hub/node/hub-http.ts',
     'hub-node.ts',
-  ].map(file => readFileSync(join(repoRoot, 'core/orchestrator', file), 'utf8')).join('\n');
+  ].map(file => readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8')).join('\n');
 
 test('dev link banner prints stable subsystem links and bulk import fragments', () => {
   const dir = mkdtempSync(join(tmpdir(), 'xln-dev-links-'));
@@ -147,7 +147,7 @@ test('bun run dev does not print token-bearing runtime import URLs by default', 
   expect(runDev).not.toContain('USE_ANVIL=true RUNTIME_VERBOSE_LOGS=');
   expect(runDev).not.toContain('concurrently');
   expect(runDev).toContain('trap cleanup_dev_stack EXIT');
-  expect(devChild).toContain('core/orchestrator/orchestrator.ts');
+  expect(devChild).toContain('core/node/orchestrator/orchestrator.ts');
   expect(devChild).toContain('DEV_CHILD_ROLE_UNKNOWN');
   expect(devChild).toContain('set -euo pipefail');
   expect(devChild).toContain('VITE_STARTING port=${port}');
@@ -165,7 +165,7 @@ test('bun run dev does not print token-bearing runtime import URLs by default', 
   // form and the exact entry/output pair rather than a concatenation that the
   // script no longer contains literally.
   expect(runtimeWatcher).toContain('bun --no-orphans build "$entry"');
-  expect(runtimeWatcher).toContain('watch_bundle core/api/public/browser.ts frontend/static/runtime.js');
+  expect(runtimeWatcher).toContain('watch_bundle core/node/api/public/browser.ts frontend/static/runtime.js');
   expect(runtimeWatcher).toContain('watch_bundle core/runtime/workers/account/worker.ts frontend/static/account-worker.js');
   expect(runtimeWatcher).toContain('--external buffer');
   // Blank bundler lines stay out of the dev log; the guard prints only

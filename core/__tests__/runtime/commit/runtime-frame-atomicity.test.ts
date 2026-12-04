@@ -26,20 +26,20 @@ import {
   processRuntime,
   registerRuntimeFrameCommitCallback,
 } from '../../../runtime';
-import { decodeBuffer, encodeBuffer } from '../../../storage/codec/codec';
-import { KEY_HEAD } from '../../../storage/keys';
+import { decodeBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
+import { KEY_HEAD } from '../../../node/storage/keys';
 import { importEntity } from '../../../runtime/registration/entity-creation';
-import { readStorageHead } from '../../../storage';
+import { readStorageHead } from '../../../node/storage';
 import {
   buildCanonicalEntityReplicaSnapshot,
   buildDurableRuntimeMachineSnapshot,
   restoreDurableRuntimeSnapshot,
-} from '../../../storage/wal/snapshot';
+} from '../../../node/storage/wal/snapshot';
 import type { ConsensusConfig, EntityInput, EntityReplica, EntityState, JurisdictionConfig } from '../../../entity/types';
 import type { RuntimeReplica, RoutedEntityInput, RuntimeInput, RuntimeTx } from '../../../runtime/types';
 import { enableStrictScenario } from '../../../scenarios/harness/helpers';
 import { markLocalJAuthorityRuntimeTx } from '../../../jurisdiction/machine/registration-evidence';
-import { readStorageFrameRecord } from '../../../storage/read/read';
+import { readStorageFrameRecord } from '../../../node/storage/read/read';
 import { createTestJReplica } from '../../helpers/j-replica';
 
 const TEST_RUN_ID = `${process.pid}-${Date.now()}`;

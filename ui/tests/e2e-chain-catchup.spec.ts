@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import type { RuntimeReplica } from '../../core/api/public/runtime-module';
+import type { RuntimeReplica } from '../../core/node/api/public/runtime-module';
 import { enterStack } from './stack';
 
 test('fresh Entity imports during RPC catch-up retain a contiguous chain prefix', { tag: '@resilience' }, async ({ page, request }) => {

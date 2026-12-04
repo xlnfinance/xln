@@ -10,8 +10,8 @@
  * Finally an amount above Alice's sending capacity is refused before submit.
  */
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
-import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/api/public/runtime-module';
-import type { RuntimeAdapter, RuntimeAdapterPaymentRoutesResponse } from '../../core/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter, RuntimeAdapterPaymentRoutesResponse } from '../../core/node/api/runtime-adapter/types';
 import { safeStringify } from '../../core/protocol/serialization';
 import { enterStack, readWalletCheckpoint, type StackWallet } from './stack';
 import { readCommittedPayment } from './payment-evidence';

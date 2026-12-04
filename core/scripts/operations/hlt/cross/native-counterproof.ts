@@ -12,7 +12,7 @@ import { hashDepositoryBatchHankoPayload, hashDisputeProofHankoPayload } from '.
 import { safeStringify } from '../../../../protocol/serialization';
 import { decodeUint768 } from '../../../../protocol/crypto/abi-money';
 import { readWithRateLimitRetry, type ConnectedRuntime } from '../worker-runtime';
-import type { ManagedEntityIdentity } from '../../../../orchestrator/daemon-control';
+import type { ManagedEntityIdentity } from '../../../../node/orchestrator/daemon-control';
 
 export const captureCounterproofAccount = async (
   runtime: ConnectedRuntime, entityId: string, hubEntityId: string, transformer: string, watchSeed: string,

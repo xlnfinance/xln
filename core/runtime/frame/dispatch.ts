@@ -1,7 +1,7 @@
 import { getSignerPrivateKeyIfAvailable } from '../../account/crypto';
 import { extractEntityId, extractSignerId } from '../../protocol/identity';
 import { createStructuredLogger } from '../../support/logger';
-import { announceCertifiedLocalProfiles } from '../../network/p2p/gossip/local-profile-lifecycle';
+import { announceCertifiedLocalProfiles } from '../../node/network/p2p/gossip/local-profile-lifecycle';
 import { computeEntityProfileHash } from '../../entity/profile/profile-descriptor';
 import type { EntityReplica } from '../../entity/types';
 import type { RuntimeReplica } from '../types';

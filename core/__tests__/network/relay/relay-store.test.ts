@@ -8,8 +8,8 @@ import {
   pushDebugEvent,
   setDebugIncidentState,
   storeVerifiedGossipProfile,
-} from '../../../network/relay/store';
-import { classifyWebSocketSendResult, type WebSocketSendResult } from '../../../network/websocket-send-result';
+} from '../../../node/network/relay/store';
+import { classifyWebSocketSendResult, type WebSocketSendResult } from '../../../node/network/websocket-send-result';
 import type { Profile } from '../../../entity/profile';
 import {
   buildCryptographicProfileFixture,

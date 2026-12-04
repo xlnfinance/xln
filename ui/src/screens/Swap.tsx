@@ -3,9 +3,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { explainWalletError } from '@xln/frontend/lib/utils/ui/walletError';
 import { HOME, PageHead } from '../components/PageHead';
-import type { AccountState, RuntimeAdapterEntitySummary } from '@xln/core/api/public/runtime-module';
-import { getJurisdictionStackId } from '@xln/core/api/public/runtime-module';
-import { prepareSwapOrderForDimensions, requantizeRemainingSwapAtPriceForDimensions } from '@xln/core/swapbook/types';
+import type { AccountState, RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
+import { getJurisdictionStackId } from '@xln/core/node/api/public/runtime-module';
+import { prepareSwapOrderForDimensions, requantizeRemainingSwapAtPriceForDimensions } from '@xln/core/books/swap/types';
 import { DeltaBar, DeltaCaption } from '../components/Bars';
 import { Orderbook, type BookSide } from '../components/Orderbook';
 import {

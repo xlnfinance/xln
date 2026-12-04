@@ -8,12 +8,12 @@ import {
   buildRustHubProcessPlan,
   canonicalHubEngine,
   parseRustHubStatus,
-} from '../../../orchestrator/process/hub-engine-plan';
-import { buildRustHubGenesisConfig } from '../../../orchestrator/process/rust-hub-genesis';
+} from '../../../node/orchestrator/process/hub-engine-plan';
+import { buildRustHubGenesisConfig } from '../../../node/orchestrator/process/rust-hub-genesis';
 import { readPositiveIntegerEnv } from '../../../config/environment';
-import { buildPublicDirectWsUrl } from '../../../orchestrator/replica-import/runtime-import-manifest';
+import { buildPublicDirectWsUrl } from '../../../node/orchestrator/replica-import/runtime-import-manifest';
 import { safeStringify } from '../../../protocol/serialization';
-import { planNativeHubBootstrapPeers } from '../../../orchestrator/process/reset-startup';
+import { planNativeHubBootstrapPeers } from '../../../node/orchestrator/process/reset-startup';
 
 test('native two-jurisdiction bootstrap requires primary hub mesh and every MM owner in input order', () => {
   const owner = (name: string, jurisdictionName: string) => ({

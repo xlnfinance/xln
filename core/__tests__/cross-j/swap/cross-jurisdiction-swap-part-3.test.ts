@@ -1,13 +1,13 @@
 import { finalizedTargetReveal } from '../../../runtime/registration/target-reveal-finality';
 import { submitRuntimeJOutbox } from '../../../runtime/j-submit/j-submit';
 import { registerPendingCommittedJOutbox, splitJOutboxForDurableSubmit } from '../../../runtime/j-submit/j-submit-state';
-import { buildDurableRuntimeMachineSnapshot, buildRuntimeRecoveryCheckpointSnapshot, restoreDurableRuntimeSnapshot } from '../../../storage/wal/snapshot';
+import { buildDurableRuntimeMachineSnapshot, buildRuntimeRecoveryCheckpointSnapshot, restoreDurableRuntimeSnapshot } from '../../../node/storage/wal/snapshot';
 import { createJReplica } from '../../../scenarios/harness/boot';
 import { pinScenarioJurisdictionUnix } from '../../../scenarios/harness/helpers';
 import { createJAdapter } from '../../../jurisdiction/adapter';
 import { provisionEntityEncryptionKey } from '../../../entity/auth/crypto';
 import { deriveEntityEncryptionPrivateKey } from '../../../runtime/registration/entity-creation/crypto';
-import { validateJInputs } from '../../../storage/wal/runtime-machine-schema/j';
+import { validateJInputs } from '../../../node/storage/wal/runtime-machine-schema/j';
 import { applyGovernanceSubmitResultRuntimeTx, makeGovernanceSubmitResultRuntimeTx, requireCanonicalGovernanceAttempt } from '../../../runtime/registration/governance-submit-state';
 import { describe, expect, test } from 'bun:test';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
@@ -67,7 +67,7 @@ import { createDefaultDelta } from '../../../account/state/delta';
 import { cloneEntityReplica } from '../../../entity/replica/replica-clone';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 
-import { projectAccountDoc, projectEntityCoreDoc } from '../../../storage/read/projections';
+import { projectAccountDoc, projectEntityCoreDoc } from '../../../node/storage/read/projections';
 
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../../../entity/tx/handlers/account-cross-j-followups';
 
@@ -129,7 +129,7 @@ import {
   ORDERBOOK_PRICE_SCALE,
   SWAP_LOT_SCALE,
   quoteAmountAtPrice,
-} from '../../../swapbook/types';
+} from '../../../books/swap/types';
 import { cloneJBatch, createEmptyBatch, initJBatch } from '../../../jurisdiction/machine/batch';
 import { applyHankoBatchProcessedEvent } from '../../../entity/tx/j-events-batch';
 
@@ -197,7 +197,7 @@ import { applyJEventRange, buildJEventRangeData } from '../../helpers/j-history'
 import { recordValidatorJHistory } from '../../../jurisdiction/machine/local-history';
 import { canonicalDisputeFinalizationEvidenceHash } from '../../../jurisdiction/machine/event-observation';
 
-import { buildLocalEntityProfile } from '../../../network/p2p/gossip/helper';
+import { buildLocalEntityProfile } from '../../../node/network/p2p/gossip/helper';
 
 
 import { LIMITS } from '../../../config/constants';

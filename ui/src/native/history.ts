@@ -1,4 +1,4 @@
-import type { RuntimeActivityEvent } from '@xln/core/api/public/runtime-module';
+import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import { requireAdapter } from '../runtime/adapter';
 import { formatMoney } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
@@ -46,7 +46,7 @@ export async function walletOrders(wallet: WalletView, accountId: unknown, curso
   if (typeof accountId !== 'string' || !wallet.accounts.some(account => account.counterpartyId === accountId))
     throw new Error('Choose a connected account.');
   if (cursor !== null && (typeof cursor !== 'string' || !cursor)) throw new Error('Invalid order cursor.');
-  const page = await requireAdapter().read<import('@xln/core/api/runtime-adapter/types').RuntimeAdapterSwapHistoryPage>(
+  const page = await requireAdapter().read<import('@xln/core/node/api/runtime-adapter/types').RuntimeAdapterSwapHistoryPage>(
     `entity/${wallet.entityId}/account/${accountId}/swap-history`,
     { limit: 25, ...(cursor === null ? {} : { cursor }) },
   );

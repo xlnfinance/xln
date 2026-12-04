@@ -4,7 +4,7 @@
  * signature, credit request). Pure helpers over the account document the
  * view-frame already carries; nothing here reads the env.
  */
-import type { EntityTx, JBatch, RuntimeAdapterViewFrame } from '@xln/core/api/public/runtime-module';
+import type { EntityTx, JBatch, RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import type { SettlementOp } from '@xln/core/types/account';
 import { effectiveRebalanceTerms } from '@xln/core/account/config/term-notice';
 import type { BilateralRebalanceFeePolicy } from '@xln/core/types/finance/rebalance';

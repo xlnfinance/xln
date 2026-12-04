@@ -1,7 +1,7 @@
 import type { Expect, Page, TestInfo } from '@playwright/test';
 import { parseEther, type JsonRpcProvider } from 'ethers';
-import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/api/public/runtime-module';
-import type { RuntimeAdapter } from '../../core/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import { safeStringify } from '../../core/protocol/serialization';
 import { requireBoundaryRecord } from '../../core/protocol/boundary-validation';
 

@@ -116,11 +116,11 @@ reports/
 # research/     # REMOVED - moved to docs/research/
 
 # Voice paste transcriptions
-ai/*.txt
+lab/ai/*.txt
 *.wav
 *.m4a
-ai/mlx_models/
-ai/.venv/
+lab/ai/mlx_models/
+lab/ai/.venv/
 db-*/
 runtime/runtime-check.js
 runtime/runtime-check.js.map

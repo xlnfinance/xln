@@ -3,8 +3,8 @@ import { describe, expect, test } from 'bun:test';
 import {
   classifyRuntimeMarketMakerFailure,
 } from '../../../protocol/errors/failure-taxonomy';
-import { resolveRuntimeImportReadiness } from '../../../orchestrator/replica-import/runtime-import-readiness';
-import type { AggregatedHealth } from '../../../orchestrator/orchestrator-types';
+import { resolveRuntimeImportReadiness } from '../../../node/orchestrator/replica-import/runtime-import-readiness';
+import type { AggregatedHealth } from '../../../node/orchestrator/orchestrator-types';
 
 const baseReadyHealth = (): Pick<AggregatedHealth,
   'systemOk' |

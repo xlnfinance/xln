@@ -39,7 +39,7 @@ function discoverSourceFiles(baseDir, { excludeDirectories = [], excludeFiles = 
 const PRODUCTION_RUNTIME_FILES = discoverSourceFiles(path.join(PROJECT_ROOT, 'core'), {
   excludeDirectories: ['__tests__', 'qa', 'scenarios', 'scripts'],
 }).filter((file) => file.endsWith('.ts'));
-const PRODUCTION_CONTRACT_FILES = discoverSourceFiles(path.join(PROJECT_ROOT, 'jurisdictions/contracts'), {
+const PRODUCTION_CONTRACT_FILES = discoverSourceFiles(path.join(PROJECT_ROOT, 'jurisdictions/modules'), {
   excludeDirectories: ['mocks'],
   excludeFiles: ['console.sol'],
 }).filter((file) => file.endsWith('.sol') && !file.endsWith('Mock.sol'));
@@ -54,15 +54,15 @@ const CORE_CRITICAL_RUNTIME_FILES = [
   'runtime.ts',
   'runtime/frame/process.ts',
   'runtime/mempool/input-queue.ts',
-  'storage/index.ts',
-  'storage/commit/commit.ts',
-  'storage/wal/index.ts',
-  'storage/hashes.ts',
-  'storage/wal/snapshot.ts',
-  'storage/recovery/load.ts',
-  'storage/recovery/restore.ts',
-  'storage/read/integrity/live.ts',
-  'storage/canonical-hash.ts',
+  'node/storage/index.ts',
+  'node/storage/commit/commit.ts',
+  'node/storage/wal/index.ts',
+  'node/storage/hashes.ts',
+  'node/storage/wal/snapshot.ts',
+  'node/storage/recovery/load.ts',
+  'node/storage/recovery/restore.ts',
+  'node/storage/read/integrity/live.ts',
+  'node/storage/canonical-hash.ts',
   'protocol/state/radix-merkle.ts',
   'entity/consensus/state-root.ts',
   'account/commitment/state-root.ts',
@@ -165,14 +165,14 @@ const CORE_FILES = {
 
     // Swaps, orderbooks, and cross-jurisdiction markets (critical for current product)
     'runtime/swap-cmd/swap-pairs.ts',         // Canonical same-chain swap pair orientation and policies
-    'swapbook/swap-execution.ts',                     // Swap lifecycle helpers and terminal settlement summaries
-    'swapbook/swap-keys.ts',                          // Swap/order identifier keys and namespacing
-    'swapbook/open-swap-offers.ts',                   // Open swap offer projection
+    'books/swap/swap-execution.ts',                     // Swap lifecycle helpers and terminal settlement summaries
+    'books/swap/swap-keys.ts',                          // Swap/order identifier keys and namespacing
+    'books/swap/open-swap-offers.ts',                   // Open swap offer projection
     'extensions/cross-j/index.ts',                 // Cross-j route hash, market, and fill-progress helpers
     'extensions/cross-j/market.ts',          // Canonical cross-j market derivation
     'extensions/cross-j/orderbook.ts',       // Cross-j book-owner and route ownership rules
     'extensions/cross-j/boundary.ts',        // Runtime topology for source/target/book-owner roles
-    'swapbook/cross-j/orderbook.ts', // Cross-j admission lookup/stash/drain helpers
+    'books/swap/cross-j/orderbook.ts', // Cross-j admission lookup/stash/drain helpers
     'entity/tx/j-events-htlc/cross-j-outputs.ts',          // Cross-j runtime outputs and notices
     'entity/tx/j-events-htlc/cross-jurisdiction-helpers.ts', // Cross-j account/route helper logic
     'entity/tx/handlers/payments/swap-requests.ts',   // Same-chain and cross-j swap request creation
@@ -189,20 +189,20 @@ const CORE_FILES = {
     'extensions/lending.ts',                              // Hub lending pool math, terms, ids, memos
     'types/finance/lending.ts',                // Lending pool/loan state model
     'entity/tx/handlers/payments/lending.ts',           // Lending offer/borrow/repay entity tx handlers
-    'api/server/entities/lending.ts',          // Hub lending API handlers
+    'node/api/server/entities/lending.ts',          // Hub lending API handlers
     'account/tx/handlers/swap/offer/index.ts',     // Account-level swap offer placement
     'account/tx/handlers/swap/resolve/index.ts',   // Swap settlement / hashladder resolution
     'account/tx/handlers/swap/lifecycle/cancel.ts',    // Swap cancellation
-    'swapbook/cross-j/index.ts',            // Cross-j book types and conversion helpers
-    'network/relay/market/snapshot.ts',            // Market snapshot projection
-    'network/relay/market/subscriptions.ts',       // Orderbook streaming subscriptions
-    'network/relay/market/subscription-limiter.ts', // Stream rate limiting
-    'orchestrator/mm-node.ts',               // Market maker bootstrap, quote loop, cross books
-    'api/server/health/market-maker.ts',     // Health/self-test contract for MM books
-    'orchestrator/mesh/mesh-common.ts',           // Bootstrap defaults for hubs/MM/accounts
+    'books/swap/cross-j/index.ts',            // Cross-j book types and conversion helpers
+    'node/network/relay/market/snapshot.ts',            // Market snapshot projection
+    'node/network/relay/market/subscriptions.ts',       // Orderbook streaming subscriptions
+    'node/network/relay/market/subscription-limiter.ts', // Stream rate limiting
+    'node/orchestrator/mm-node.ts',               // Market maker bootstrap, quote loop, cross books
+    'node/api/server/health/market-maker.ts',     // Health/self-test contract for MM books
+    'node/orchestrator/mesh/mesh-common.ts',           // Bootstrap defaults for hubs/MM/accounts
     'protocol/dispute/arguments.ts',                  // Dispute argument builder/evidence inclusion
-    'watchtower/action.ts',                  // Watchtower action decisions
-    'api/server/rpc/watchtower-proxy.ts',    // Runtime watchtower proxy API
+    'node/watchtower/action.ts',                  // Watchtower action decisions
+    'node/api/server/rpc/watchtower-proxy.ts',    // Runtime watchtower proxy API
 
     'account/tx/apply.ts',   // Account transaction dispatcher
     'account/tx/handlers/balance/add-delta.ts', // Delta addition (payment processing)
@@ -219,7 +219,7 @@ const CORE_FILES = {
     'account/state/candidate-overlay.ts', // Account transition candidate isolation
     'entity/state-clone.ts',  // Entity candidate/snapshot isolation
     'entity/replica/replica-clone.ts', // Validator-local replica isolation
-    'storage/codec/snapshot-coder.ts',     // Deterministic state serialization (RLP encoding)
+    'node/storage/codec/snapshot-coder.ts',     // Deterministic state serialization (RLP encoding)
     'runtime/j-submit/api.ts', // J-adapter / on-chain integration surface
   ],
   docs: [
@@ -343,7 +343,7 @@ const CROSS_FILES = {
     'account/input.ts',
     'account/settlement/j-finality.ts',
     'entity/consensus/index.ts',
-    'swapbook/cross-j/orderbook.ts',
+    'books/swap/cross-j/orderbook.ts',
     'account/consensus/index.ts',
     'account/view-state.ts',
     'account/consensus/dispute/policy.ts',
@@ -353,9 +353,9 @@ const CROSS_FILES = {
     'jurisdiction/machine/event-observation.ts',
     'jurisdiction/machine/jurisdiction-runtime/index.ts',
     'protocol/htlc/hash-ladder.ts',
-    'swapbook/swap-execution.ts',
-    'swapbook/swap-keys.ts',
-    'swapbook/open-swap-offers.ts',
+    'books/swap/swap-execution.ts',
+    'books/swap/swap-keys.ts',
+    'books/swap/open-swap-offers.ts',
     'extensions/cross-j/index.ts',
     'extensions/cross-j/market.ts',
     'extensions/cross-j/orderbook.ts',
@@ -387,26 +387,26 @@ const CROSS_FILES = {
     'account/tx/handlers/swap/offer/index.ts',
     'account/tx/handlers/swap/resolve/index.ts',
     'account/tx/handlers/swap/lifecycle/cancel.ts',
-    'storage/queries/history.ts',
+    'node/storage/queries/history.ts',
     'account/tx/handlers/balance/add-delta.ts',
     'account/tx/handlers/j-events/claim.ts',
     'account/tx/handlers/settlement/transition.ts',
-    'swapbook/index.ts',
-    'swapbook/types.ts',
-    'swapbook/core.ts',
-    'swapbook/cross-j/index.ts',
-    'network/relay/market/snapshot.ts',
-    'network/relay/market/subscription-limiter.ts',
-    'network/relay/market/subscriptions.ts',
-    'orchestrator/mm-node.ts',
-    'orchestrator/mesh/mesh-common.ts',
-    'orchestrator/mesh/mesh-jurisdictions.ts',
-    'orchestrator/j-select/jurisdictions.ts',
-    'api/server/health/market-maker.ts',
-    'api/server/catalog/jurisdictions.ts',
+    'books/swap/index.ts',
+    'books/swap/types.ts',
+    'books/swap/core.ts',
+    'books/swap/cross-j/index.ts',
+    'node/network/relay/market/snapshot.ts',
+    'node/network/relay/market/subscription-limiter.ts',
+    'node/network/relay/market/subscriptions.ts',
+    'node/orchestrator/mm-node.ts',
+    'node/orchestrator/mesh/mesh-common.ts',
+    'node/orchestrator/mesh/mesh-jurisdictions.ts',
+    'node/orchestrator/j-select/jurisdictions.ts',
+    'node/api/server/health/market-maker.ts',
+    'node/api/server/catalog/jurisdictions.ts',
     'protocol/dispute/arguments.ts',
-    'watchtower/action.ts',
-    'api/server/rpc/watchtower-proxy.ts',
+    'node/watchtower/action.ts',
+    'node/api/server/rpc/watchtower-proxy.ts',
   ],
   docs: [
     'readme.md',
@@ -521,7 +521,7 @@ const RUNTIME_FILES = {
     'account/crypto.ts',
     'account/state/frame.ts',
     'protocol/serialization/index.ts',
-    'storage/codec/snapshot-coder.ts',
+    'node/storage/codec/snapshot-coder.ts',
     'account/state/account-replica-shell.ts',
     'account/state/candidate-overlay.ts',
     'entity/state-clone.ts',
@@ -532,9 +532,9 @@ const RUNTIME_FILES = {
     'jurisdiction/adapter/kernel/config.ts',
     'jurisdiction/machine/jurisdiction-stack.ts',
     'runtime/j-submit/api.ts',
-    'storage/canonical-hash.ts',
-    'storage/hashes.ts',
-    'storage/wal/outbox-payload.ts',
+    'node/storage/canonical-hash.ts',
+    'node/storage/hashes.ts',
+    'node/storage/wal/outbox-payload.ts',
   ]),
   docs: [
     'readme.md',
@@ -593,9 +593,9 @@ const PERFORMANCE_FILES = {
     'runtime/delivery/dispatch.ts',
     'runtime/delivery/topology/entity-routing.ts',
     'runtime/delivery/topology/output-routing.ts',
-    'network/p2p/direct-runtime-bun.ts',
-    'network/p2p/p2p.ts',
-    'network/p2p/ws-client.ts',
+    'node/network/p2p/direct-runtime-bun.ts',
+    'node/network/p2p/p2p.ts',
+    'node/network/p2p/ws-client.ts',
     'entity/consensus/index.ts',
     'entity/consensus/frame.ts',
     'entity/consensus/frame/application.ts',
@@ -629,18 +629,18 @@ const PERFORMANCE_FILES = {
     'protocol/state/persistent-radix-value-map.ts',
     'protocol/state/persistent-radix-value-ops.ts',
     'protocol/state/radix-merkle.ts',
-    'storage/index.ts',
-    'storage/hashes.ts',
+    'node/storage/index.ts',
+    'node/storage/hashes.ts',
     'protocol/serialization/binary-codec.ts',
-    'storage/codec/codec.ts',
-    'storage/wal/outbox-payload.ts',
-    'storage/wal/entity-context-payload.ts',
+    'node/storage/codec/codec.ts',
+    'node/storage/wal/outbox-payload.ts',
+    'node/storage/wal/entity-context-payload.ts',
     'runtime/delivery/identity.ts',
     'runtime/admit/ingress-priming.ts',
     'protocol/crypto/crypto-pool.ts',
     'protocol/crypto/fast/fast-aead.ts',
     'protocol/crypto/p2p-crypto.ts',
-    'network/p2p/ws-protocol.ts',
+    'node/network/p2p/ws-protocol.ts',
     'hanko/codec.ts',
     'hanko/signing.ts',
     'hanko/claims.ts',
@@ -658,10 +658,10 @@ const PERFORMANCE_FILES = {
     'account/validation/pending-proposal-validation.ts',
     'protocol/htlc/multi-recipient.ts',
     'protocol/htlc/codec/envelope.ts',
-    'swapbook/core.ts',
-    'swapbook/book-overlay.ts',
-    'swapbook/pages/page.ts',
-    'swapbook/commitment.ts',
+    'books/swap/core.ts',
+    'books/swap/book-overlay.ts',
+    'books/swap/pages/page.ts',
+    'books/swap/commitment.ts',
     'support/bytes/integrity-checksum.ts',
     'support/bytes/hex-bytes.ts',
     'support/collections/recency-memo.ts',
@@ -705,11 +705,11 @@ const ORDERBOOK_FILES = {
     'entity/state-clone.ts',
     'entity/replica/replica-clone.ts',
     'runtime/swap-cmd/swap-pairs.ts',
-    'swapbook/swap-execution.ts',
-    'swapbook/swap-keys.ts',
-    'swapbook/open-swap-offers.ts',
+    'books/swap/swap-execution.ts',
+    'books/swap/swap-keys.ts',
+    'books/swap/open-swap-offers.ts',
     'entity/consensus/index.ts',
-    'swapbook/cross-j/orderbook.ts',
+    'books/swap/cross-j/orderbook.ts',
     'entity/tx/handlers/account/index.ts',
     'entity/tx/handlers/account/orderbook/offers.ts',
     'entity/tx/handlers/account/orderbook/queue.ts',
@@ -719,17 +719,17 @@ const ORDERBOOK_FILES = {
     'account/tx/handlers/swap/offer/index.ts',
     'account/tx/handlers/swap/resolve/index.ts',
     'account/tx/handlers/swap/lifecycle/cancel.ts',
-    'storage/queries/history.ts',
-    'swapbook/index.ts',
-    'swapbook/types.ts',
-    'swapbook/core.ts',
-    'swapbook/cross-j/index.ts',
-    'network/relay/market/snapshot.ts',
-    'network/relay/market/subscription-limiter.ts',
-    'network/relay/market/subscriptions.ts',
-    'orchestrator/mm-node.ts',
-    'orchestrator/market-maker/node/mm-transport.ts',
-    'api/server/health/market-maker.ts',
+    'node/storage/queries/history.ts',
+    'books/swap/index.ts',
+    'books/swap/types.ts',
+    'books/swap/core.ts',
+    'books/swap/cross-j/index.ts',
+    'node/network/relay/market/snapshot.ts',
+    'node/network/relay/market/subscription-limiter.ts',
+    'node/network/relay/market/subscriptions.ts',
+    'node/orchestrator/mm-node.ts',
+    'node/orchestrator/market-maker/node/mm-transport.ts',
+    'node/api/server/health/market-maker.ts',
   ],
   docs: [
     'status.md',
@@ -772,9 +772,9 @@ const SWAP_FILES = {
     'entity/state-clone.ts',
     'entity/replica/replica-clone.ts',
     'runtime/swap-cmd/swap-pairs.ts',
-    'swapbook/swap-execution.ts',
-    'swapbook/swap-keys.ts',
-    'swapbook/open-swap-offers.ts',
+    'books/swap/swap-execution.ts',
+    'books/swap/swap-keys.ts',
+    'books/swap/open-swap-offers.ts',
     'entity/tx/apply.ts',
     'entity/tx/handlers/account/index.ts',
     'entity/tx/handlers/payments/swap-requests.ts',
@@ -787,13 +787,13 @@ const SWAP_FILES = {
     'account/tx/handlers/swap/offer/index.ts',
     'account/tx/handlers/swap/resolve/index.ts',
     'account/tx/handlers/swap/lifecycle/cancel.ts',
-    'storage/queries/history.ts',
+    'node/storage/queries/history.ts',
     'account/tx/handlers/balance/add-delta.ts',
-    'swapbook/index.ts',
-    'swapbook/types.ts',
-    'swapbook/core.ts',
-    'network/relay/market/snapshot.ts',
-    'api/server/health/market-maker.ts',
+    'books/swap/index.ts',
+    'books/swap/types.ts',
+    'books/swap/core.ts',
+    'node/network/relay/market/snapshot.ts',
+    'node/api/server/health/market-maker.ts',
   ]),
   docs: [
     'status.md',
@@ -889,7 +889,7 @@ swaps executable and disputable.
 
 ## Scope
 
-- Contracts: full \`jurisdictions/contracts\` local source set, including
+- Contracts: full \`jurisdictions/modules\` local source set, including
   interfaces, mock tokens, \`HashLadder.sol\`, and the HashLadder harness.
 - Runtime: cross-j route hashing, admission, remote book ownership, fill ACKs,
   hashladder reveal/verification, clear/sweep/salvage, and dispute evidence.
@@ -931,7 +931,7 @@ fail fast with debuggable payloads.
 
 ## Included Files
 
-${overviewFileRows('Contracts', fileGroups.contracts, fileSizes, 'contracts/', 'jurisdictions/contracts/')}
+${overviewFileRows('Contracts', fileGroups.contracts, fileSizes, 'contracts/', 'jurisdictions/modules/')}
 
 ${overviewFileRows('Runtime', fileGroups.runtime, fileSizes, 'core/', 'core/')}
 
@@ -962,7 +962,7 @@ ${config.description}
 
 ${overviewFileRows('Repository Invariants', fileGroups.root || [], fileSizes, '', '')}
 
-${overviewFileRows('Contracts', fileGroups.contracts, fileSizes, 'contracts/', 'jurisdictions/contracts/')}
+${overviewFileRows('Contracts', fileGroups.contracts, fileSizes, 'contracts/', 'jurisdictions/modules/')}
 
 ${overviewFileRows('Runtime', fileGroups.runtime, fileSizes, 'core/', 'core/')}
 
@@ -1261,7 +1261,7 @@ Read these together:
 - \`core/extensions/cross-j/market.ts\`
 - \`core/extensions/cross-j/orderbook.ts\`
 - \`core/extensions/cross-j/boundary.ts\`
-- \`core/swapbook/cross-j/orderbook.ts\`
+- \`core/books/swap/cross-j/orderbook.ts\`
 - \`core/entity/tx/handlers/cross-j-*.ts\`
 
 Design rule: expected market failures (no liquidity, no market, quote expired)
@@ -1294,7 +1294,7 @@ Read these together:
 - \`core/extensions/lending.ts\`
 - \`core/types/finance/lending.ts\`
 - \`core/entity/tx/handlers/payments/lending.ts\`
-- \`core/api/server/entities/lending.ts\`
+- \`core/node/api/server/entities/lending.ts\`
 - \`ui/src/screens/Lending.tsx\`
 - \`core/__tests__/finance/state/lending.test.ts\`
 - \`tests/e2e/product/e2e-lending.spec.ts\`
@@ -1304,9 +1304,9 @@ Read these together:
 The test market maker must prepublish same-chain books and ETH/TRON cross-chain
 books before user swaps run. Empty books are a setup failure, not a user-flow
 failure. Health/self-test lives in:
-- \`core/orchestrator/mm-node.ts\`
-- \`core/api/server/health/market-maker.ts\`
-- \`core/network/relay/market/subscriptions.ts\`
+- \`core/node/orchestrator/mm-node.ts\`
+- \`core/node/api/server/health/market-maker.ts\`
+- \`core/node/network/relay/market/subscriptions.ts\`
 - \`tests/e2e-cross-j-swap.spec.ts\` ("market maker prepublishes...")
 
 ### Smart-contract backstop
@@ -1353,8 +1353,8 @@ salvage -> evidence -> dispute -> finalization path is tested.
 **READ SOLIDITY FIRST** - Contracts are the source of truth for all invariants
 
 xln/
-  jurisdictions/contracts/
-    Types.sol                  ${fileSizes['contracts/Types.sol'] || '?'} lines - Shared types: Diff, BatchArgs, InsuranceReg
+  jurisdictions/modules/
+    Types.sol                  ${fileSizes['modules/Types.sol'] || '?'} lines - Shared types: Diff, BatchArgs, InsuranceReg
     Depository.sol             ${fileSizes['contracts/Depository.sol'] || '?'} lines - enforceDebts() FIFO, collateral + credit (INVARIANT: L+R+C=0)
     EntityProvider.sol         ${fileSizes['contracts/EntityProvider.sol'] || '?'} lines - Hanko sigs, Control/Dividend, governance
     Account.sol                ${fileSizes['contracts/Account.sol'] || '?'} lines - A-machine on-chain: bilateral accounts, settlements
@@ -1375,21 +1375,21 @@ xln/
 
     swap/cross-j/orderbook:
       core/swap-cmd/swap-pairs.ts ${fileSizes['core/runtime/swap-cmd/swap-pairs.ts'] || '?'} lines - Same-chain pair orientation/policies
-      orderbook/swap-execution.ts           ${fileSizes['core/swapbook/swap-execution.ts'] || '?'} lines - Swap lifecycle helpers
+      orderbook/swap-execution.ts           ${fileSizes['core/books/swap/swap-execution.ts'] || '?'} lines - Swap lifecycle helpers
       extensions/cross-j/index.ts       ${fileSizes['core/extensions/cross-j/index.ts'] || '?'} lines - Cross-j route hashes and fill progress
       extensions/cross-j/market.ts ${fileSizes['core/extensions/cross-j/market.ts'] || '?'} lines - Cross-j market derivation
       extensions/cross-j/orderbook.ts ${fileSizes['core/extensions/cross-j/orderbook.ts'] || '?'} lines - Cross-j book owner rules
-      orderbook/cross-j/orderbook.ts ${fileSizes['core/swapbook/cross-j/orderbook.ts'] || '?'} lines - Cross-j admissions
+      orderbook/cross-j/orderbook.ts ${fileSizes['core/books/swap/cross-j/orderbook.ts'] || '?'} lines - Cross-j admissions
       entity/tx/handlers/cross-j-*.ts - Cross-j setup/book/fill/salvage/clear/sweep
       entity/tx/handlers/account/orderbook-matching-*.ts - Same/cross matching
       account/tx/handlers/swap-*.ts - Account-level offer/resolve/cancel
-      relay/market-subscriptions.ts ${fileSizes['core/network/relay/market/subscriptions.ts'] || '?'} lines - Book streaming
-      orchestrator/mm-node.ts     ${fileSizes['core/orchestrator/mm-node.ts'] || '?'} lines - Market-maker bootstrap/quotes
-      server/health/market-maker.ts ${fileSizes['core/api/server/health/market-maker.ts'] || '?'} lines - MM readiness health
+      relay/market-subscriptions.ts ${fileSizes['core/node/network/relay/market/subscriptions.ts'] || '?'} lines - Book streaming
+      orchestrator/mm-node.ts     ${fileSizes['core/node/orchestrator/mm-node.ts'] || '?'} lines - Market-maker bootstrap/quotes
+      server/health/market-maker.ts ${fileSizes['core/node/api/server/health/market-maker.ts'] || '?'} lines - MM readiness health
       lending.ts                  ${fileSizes['core/extensions/lending.ts'] || '?'} lines - Lending math and ids
       types/finance/lending.ts    ${fileSizes['core/types/finance/lending.ts'] || '?'} lines - Lending state types
       entity/tx/handlers/payments/lending.ts ${fileSizes['core/entity/tx/handlers/payments/lending.ts'] || '?'} lines - Lending tx handlers
-      server/entities/lending.ts ${fileSizes['core/api/server/entities/lending.ts'] || '?'} lines - Lending API handlers
+      server/entities/lending.ts ${fileSizes['core/node/api/server/entities/lending.ts'] || '?'} lines - Lending API handlers
 
     entity/tx/
       apply.ts                   ${fileSizes['core/entity/tx/apply.ts'] || '?'} lines - Entity tx dispatcher
@@ -1413,7 +1413,7 @@ xln/
     account/state/candidate-overlay.ts     ${fileSizes['core/account/state/candidate-overlay.ts'] || '?'} lines - Account candidate isolation
     entity/state-clone.ts        ${fileSizes['core/entity/state-clone.ts'] || '?'} lines - Entity candidate isolation
     entity/replica/replica-clone.ts      ${fileSizes['core/entity/replica/replica-clone.ts'] || '?'} lines - Replica-local isolation
-    storage/codec/snapshot-coder.ts            ${fileSizes['core/storage/codec/snapshot-coder.ts'] || '?'} lines - Deterministic RLP serialization
+    storage/codec/snapshot-coder.ts            ${fileSizes['core/node/storage/codec/snapshot-coder.ts'] || '?'} lines - Deterministic RLP serialization
   docs/
     readme.md                           ${fileSizes['docs/readme.md'] || '?'} lines - Live docs index and reading path
     constraints.md                      ${fileSizes['docs/constraints.md'] || '?'} lines - Why bilateral provable-credit settlement is necessary
@@ -1522,7 +1522,7 @@ function addFiles({ files, baseDir, statPrefix, outputPrefix, fileStats, allFile
 
 function generateContext({ solOnly, includeFrontend, fileGroups, profile }) {
   const projectRoot = path.resolve(__dirname, '../../');
-  const contractsDir = path.join(projectRoot, 'jurisdictions/contracts');
+  const contractsDir = path.join(projectRoot, 'jurisdictions/modules');
   const runtimeDir = path.join(projectRoot, 'core');
   const docsDir = path.join(projectRoot, 'docs');
   const frontendDir = path.join(projectRoot, 'frontend');
@@ -1546,7 +1546,7 @@ function generateContext({ solOnly, includeFrontend, fileGroups, profile }) {
     files: resolvedFileGroups.contracts,
     baseDir: contractsDir,
     statPrefix: 'contracts/',
-    outputPrefix: 'jurisdictions/contracts/',
+    outputPrefix: 'jurisdictions/modules/',
     fileStats,
     allFiles,
   });

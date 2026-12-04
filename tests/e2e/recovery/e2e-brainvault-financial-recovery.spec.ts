@@ -2,9 +2,9 @@
 // Real local mesh, real sovereign H2, existing production adapter and operator kill.
 import { allowDebugIncident, expect, test } from '../../global-setup.mts';
 import { API_BASE_URL, ensureE2EBaseline, getHealth } from '../../utils/e2e-baseline';
-import { RemoteRuntimeAdapter } from '../../../core/api/runtime-adapter/remote';
+import { RemoteRuntimeAdapter } from '../../../core/node/api/runtime-adapter/remote';
 import type { RuntimeInput } from '../../../core/runtime/types';
-import type { StorageAccountDoc, StorageEntityCoreDoc } from '../../../core/storage/types';
+import type { StorageAccountDoc, StorageEntityCoreDoc } from '../../../core/node/storage/types';
 import { deriveDelta } from '../../../core/account/utils';
 import { BRAINVAULT_V1_SPEC_ID } from '../../../brainvault/src/core/primitives/spec';
 import { timedStep } from '../../utils/e2e-timing.mts';

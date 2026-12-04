@@ -4,11 +4,11 @@ import { createDefaultDelta } from '../../../account/state/delta';
 import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
 import {
   exactFillRatioToUint16,
-} from '../../../swapbook/swap-execution';
+} from '../../../books/swap/swap-execution';
 import {
   getStaticSwapTokenDimensions,
   SWAP_LOT_SCALE,
-} from '../../../swapbook/types';
+} from '../../../books/swap/types';
 import type { AccountOutput, AccountReplica, AccountSwapOfferSnapshot } from '../../../types/account';
 import { makeAccount } from '../../helpers/cross-j';
 

@@ -1,4 +1,4 @@
-import { deriveSameOrderbookPriceBandBounds, resolveOrderbookPriceReference } from '../../../../../swapbook/price-band';
+import { deriveSameOrderbookPriceBandBounds, resolveOrderbookPriceReference } from '../../../../../books/swap/price-band';
 import { haltRuntimeFailure } from '../../../../../protocol/errors/failure-taxonomy';
 
 import { LIMITS, SWAP_CONSTANTS } from '../../../../../config/constants';
@@ -16,7 +16,7 @@ import {
   quoteAmountFromWeightedLotsForDecimals,
   type BookEvent,
   type BookState,
-} from '../../../../../swapbook';
+} from '../../../../../books/swap';
 import {
   getSwapPairPolicyForDimensions,
   getTokenInfo,
@@ -32,7 +32,7 @@ import {
   type SameJurisdictionWorkingOrderbookOffer,
   type WorkingOrderbookOffer,
   swapKey,
-} from '../../../../../swapbook/swap-execution';
+} from '../../../../../books/swap/swap-execution';
 import {
   assertSwapNetAuthorization,
   deriveSwapFillPolicyFee,
@@ -46,7 +46,7 @@ import {
   type CrossMarketOffer,
 } from '../../../../../extensions/cross-j/orderbook';
 import type { EntityCandidateEffect, EntityState } from '../../../../types';
-import { normalizeSwapOfferForOrderbook } from '../../../../../swapbook/swap-execution';
+import { normalizeSwapOfferForOrderbook } from '../../../../../books/swap/swap-execution';
 import { resolveStoredOfferEntityRefs } from './offers';
 import type { SwapResolveEnqueueData } from './queue';
 

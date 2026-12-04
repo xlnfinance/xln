@@ -1,5 +1,5 @@
 import { HTLC_ENFORCEMENT_RESERVE_MS } from '../../config/constants';
-import { inboundPaymentTimeoutError } from '../../paybook/lifecycle';
+import { inboundPaymentTimeoutError } from '../../books/pay/lifecycle';
 /**
  * Per-payment deadlines are not crontab hooks. Every HTLC lock already
  * carries its `timelock` in Account state and every secret-ack wait carries
@@ -9,10 +9,10 @@ import { inboundPaymentTimeoutError } from '../../paybook/lifecycle';
  * historical hook ids and ordering keys (`triggerAt`, then id) so a wake
  * drains them in exactly the order the hook map used to.
  */
-import { demandSavingsRenewals } from '../../lendbook/renewals';
+import { demandSavingsRenewals } from '../../books/lend/renewals';
 import type { EntityState } from '../types';
 import type { ScheduledHookBase } from './types';
-import { isSecretAckPendingPayment, type SecretAckPendingPayment } from '../../paybook/views';
+import { isSecretAckPendingPayment, type SecretAckPendingPayment } from '../../books/pay/views';
 
 import { compareStableText } from '../../protocol/serialization';
 import { canProcessAccountTxForDisputeStatus } from '../../account/consensus/dispute/policy';

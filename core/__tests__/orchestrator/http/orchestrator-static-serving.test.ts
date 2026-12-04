@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { serveStaticApp } from '../../../api/server/static-assets';
+import { serveStaticApp } from '../../../node/api/server/static-assets';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true }); });
@@ -18,7 +18,7 @@ const build = () => {
   return (path: string, method = 'GET') => serveStaticApp(new Request('http://localhost:8080' + path, { method }), path, observer, wallet);
 };
 test('mesh uses the canonical static handler before its 404', () => {
-  const source = readFileSync('core/orchestrator/orchestrator.ts', 'utf8');
+  const source = readFileSync('core/node/orchestrator/orchestrator.ts', 'utf8');
   const route = source.indexOf('serveStaticApp(request, pathname, FRONTEND_STATIC_DIR)');
   expect(route).toBeGreaterThan(0);
   expect(source.indexOf('Unhandled mesh-control route')).toBeGreaterThan(route);

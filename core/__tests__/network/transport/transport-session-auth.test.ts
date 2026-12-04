@@ -2,10 +2,10 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 
 import { deriveSignerAddressSync, signDigest } from '../../../account/crypto';
 import { deriveEncryptionKeyPair, pubKeyToHex } from '../../../protocol/crypto/p2p-crypto';
-import { createDirectRuntimeWsRoute } from '../../../network/p2p/direct-runtime-bun';
-import { createHelloChallengeRegistry } from '../../../network/p2p/auth/hello-challenge';
-import { verifyHelloAuth } from '../../../network/p2p/auth/hello-auth';
-import { RuntimeWsClient } from '../../../network/p2p/ws-client';
+import { createDirectRuntimeWsRoute } from '../../../node/network/p2p/direct-runtime-bun';
+import { createHelloChallengeRegistry } from '../../../node/network/p2p/auth/hello-challenge';
+import { verifyHelloAuth } from '../../../node/network/p2p/auth/hello-auth';
+import { RuntimeWsClient } from '../../../node/network/p2p/ws-client';
 import {
   canonicalizeRuntimeWsAudience,
   deserializeWsMessage,
@@ -14,9 +14,9 @@ import {
   hashRuntimeWsFrame,
   serializeWsMessage,
   type RuntimeWsMessage,
-} from '../../../network/p2p/ws-protocol';
-import { relayRoute } from '../../../network/relay/router';
-import { createRelayStore } from '../../../network/relay/store';
+} from '../../../node/network/p2p/ws-protocol';
+import { relayRoute } from '../../../node/network/relay/router';
+import { createRelayStore } from '../../../node/network/relay/store';
 
 const SERVER_SEED = 'transport-session-auth-server';
 const CLIENT_SEED = 'transport-session-auth-client';

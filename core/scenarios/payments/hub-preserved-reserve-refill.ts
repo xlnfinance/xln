@@ -9,8 +9,8 @@ import { getLiveJAdapter } from '../../runtime/j-submit/live-jadapters';
 import { safeStringify } from '../../protocol/serialization';
 import { bootScenario } from '../harness/boot';
 import { assert, readScenarioJurisdictionUnix } from '../harness/helpers';
-import { hasLocalRuntimeWork, hasPendingRuntimeWork } from '../../orchestrator/mesh/mesh-common';
-import { ensureHubBootstrapReserves } from '../../orchestrator/hub/node/hub-reserves';
+import { hasLocalRuntimeWork, hasPendingRuntimeWork } from '../../node/orchestrator/mesh/mesh-common';
+import { ensureHubBootstrapReserves } from '../../node/orchestrator/hub/node/hub-reserves';
 import {
   createRecoveryNetwork,
   recoveryReplica,

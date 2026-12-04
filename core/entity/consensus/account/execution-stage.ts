@@ -20,8 +20,8 @@ import type {
 } from '../../runtime-context';
 import { accountInputProposal } from '../../../account/consensus/flush';
 import { accountInputApplied } from '../../../account/consensus/result';
-import { bankSavingsAdmissionError } from '../../../lendbook/policy';
-import { inboundPaymentTimeoutError } from '../../../paybook/lifecycle';
+import { bankSavingsAdmissionError } from '../../../books/lend/policy';
+import { inboundPaymentTimeoutError } from '../../../books/pay/lifecycle';
 import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { inboundArrivals } from '../../account/inbound-arrivals';
 import { safeStringify } from '../../../protocol/serialization';

@@ -6,4 +6,4 @@ export type {
   RuntimeInput,
   EntityReplica,
   AccountReplica,
-} from '../../core/api/public/runtime-module.ts';
+} from '../../core/node/api/public/runtime-module.ts';

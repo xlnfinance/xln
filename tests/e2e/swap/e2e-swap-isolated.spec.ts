@@ -1,5 +1,5 @@
 import { parseUnits, formatUnits } from 'ethers';
-import type { RuntimeReplica, XLNModule } from '../../../core/api/public/runtime-module';
+import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
 /**
  * E2E: Alice and Bob run in separate browser contexts, connect to the same hub, and trade
  * directly against each other through the hub orderbook with market maker liquidity disabled.

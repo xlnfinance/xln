@@ -21,7 +21,7 @@ const loadCompilerDeps = async (): Promise<{ solc: SolcCompiler; wideMath: strin
     cachedSolc = mod.default;
   }
   if (cachedWideMath === null) {
-    cachedWideMath = readFileSync(new URL('../../../jurisdictions/contracts/math/WideMath.sol', import.meta.url), 'utf8');
+    cachedWideMath = readFileSync(new URL('../../../jurisdictions/modules/math/WideMath.sol', import.meta.url), 'utf8');
   }
   return { solc: cachedSolc, wideMath: cachedWideMath };
 };

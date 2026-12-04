@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { ethers } from 'ethers';
 
 import { decodeBinaryPayload, encodeBinaryPayload } from '../../../protocol/serialization/binary-codec';
-import { decodeBuffer, encodeBuffer, writeBatch } from '../../../storage/codec/codec';
+import { decodeBuffer, encodeBuffer, writeBatch } from '../../../node/storage/codec/codec';
 import {
   decodeEntityId,
   hexBytes,
@@ -17,7 +17,7 @@ import {
   parseLiveBookKey,
   parseSnapshotAccountKey,
   parseSnapshotEntityKey,
-} from '../../../storage/keys';
+} from '../../../node/storage/keys';
 
 const entityId = `0x${'11'.repeat(32)}`;
 const counterpartyId = `0x${'22'.repeat(32)}`;

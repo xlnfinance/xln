@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { RuntimeAdapterSwapHistoryPage } from '@xln/core/api/runtime-adapter/types';
+import type { RuntimeAdapterSwapHistoryPage } from '@xln/core/node/api/runtime-adapter/types';
 import { useAdapterRead } from '../../runtime/hooks';
 import { formatMoney } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';

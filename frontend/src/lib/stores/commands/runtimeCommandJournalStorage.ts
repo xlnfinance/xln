@@ -1,4 +1,4 @@
-import type { RuntimeInput } from '@xln/core/api/public/runtime-module';
+import type { RuntimeInput } from '@xln/core/node/api/public/runtime-module';
 import { safeParse, safeStringify } from '@xln/core/protocol/serialization';
 import {
   MAX_RUNTIME_INPUT_BYTES,

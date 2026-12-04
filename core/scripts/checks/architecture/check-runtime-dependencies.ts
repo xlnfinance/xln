@@ -47,6 +47,14 @@ for (const retiredRoot of [
   'core/jadapter',
   'core/radapter',
   'core/server',
+  'core/paybook',
+  'core/swapbook',
+  'core/lendbook',
+  'core/api',
+  'core/network',
+  'core/orchestrator',
+  'core/storage',
+  'core/watchtower',
 ]) {
   if (fs.existsSync(retiredRoot)) {
     throw new Error(`RUNTIME_RETIRED_OWNER_ROOT:${retiredRoot}`);
@@ -59,7 +67,7 @@ if (jurisdictionRootFiles.length > 0) {
   throw new Error(`RUNTIME_RETIRED_JURISDICTION_ROOT_FILES:${jurisdictionRootFiles.map(entry => entry.name).join(',')}`);
 }
 
-const apiRootFiles = fs.readdirSync('core/api', { withFileTypes: true })
+const apiRootFiles = fs.readdirSync('core/node/api', { withFileTypes: true })
   .filter(entry => entry.isFile() && entry.name.endsWith('.ts'));
 if (apiRootFiles.length > 0) {
   throw new Error(`RUNTIME_RETIRED_API_ROOT_FILES:${apiRootFiles.map(entry => entry.name).join(',')}`);
@@ -80,7 +88,13 @@ const collectFiles = (directory: string): string[] =>
 const packageOwner = (file: string): string => {
   const relative = path.relative(RUNTIME_ROOT, file);
   const parts = relative.split(path.sep);
-  if ((parts[0] === 'api' || parts[0] === 'jurisdiction' || parts[0] === 'network') && parts[1]) {
+  if (parts[0] === 'node' && parts[1]) {
+    if ((parts[1] === 'api' || parts[1] === 'network') && parts[2]) {
+      return `${parts[1]}/${parts[2]}`;
+    }
+    return parts[1];
+  }
+  if (parts[0] === 'jurisdiction' && parts[1]) {
     return `${parts[0]}/${parts[1]}`;
   }
   return parts.length === 1 ? '(root)' : (parts[0] ?? '(root)');

@@ -19,7 +19,7 @@ import {
   walletSnapshotSourceAdvance,
   type WalletSnapshotSourceAdvance,
 } from '@xln/core/jurisdiction/adapter/rpc/wallet/snapshot-source';
-import type { RuntimeAdapterViewFrame } from '@xln/core/api/public/runtime-module';
+import type { RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import {
   fetchExternalTokenCatalog,
   requestExternalWalletSnapshot,

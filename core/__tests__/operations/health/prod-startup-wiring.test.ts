@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { discoverHubIds } from '../../../orchestrator/bootstrap/custody-bootstrap';
-import { createOrchestratorProxyHandlers } from '../../../orchestrator/proxy';
-import { MAX_WALLET_SNAPSHOT_BODY_BYTES } from '../../../api/public/external-wallet/http';
+import { discoverHubIds } from '../../../node/orchestrator/bootstrap/custody-bootstrap';
+import { createOrchestratorProxyHandlers } from '../../../node/orchestrator/proxy';
+import { MAX_WALLET_SNAPSHOT_BODY_BYTES } from '../../../node/api/public/external-wallet/http';
 import {
   E2E_FATAL_LOG_TAIL_LINES,
   findFirstRuntimeFatalLogHit,
@@ -16,7 +16,7 @@ const repoRoot = process.cwd();
 const readPlatformDeploy = (): string => readFileSync(join(repoRoot, 'scripts/deployment/deploy-platform.sh'), 'utf8');
 
 const readMarketMakerNodeModule = (file: string): string =>
-  readFileSync(join(repoRoot, 'core/orchestrator', file), 'utf8');
+  readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8');
 
 const readMarketMakerNodeSource = (): string =>
   [
@@ -38,7 +38,7 @@ const readHubNodeSource = (): string =>
     'hub/node/hub-http.ts',
     'hub-node.ts',
   ]
-    .map(file => readFileSync(join(repoRoot, 'core/orchestrator', file), 'utf8'))
+    .map(file => readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8'))
     .join('\n');
 
 const readRpcAdapterSource = (): string =>
@@ -66,9 +66,9 @@ const extractSourceBlock = (source: string, marker: string, nextMarker: string):
 describe('production startup wiring', () => {
   test('production servers and Runtime entrypoints do not load QA tooling', () => {
     for (const path of [
-      'core/api/server/index.ts',
-      'core/orchestrator/orchestrator.ts',
-      'core/api/public/runtime-public.ts',
+      'core/node/api/server/index.ts',
+      'core/node/orchestrator/orchestrator.ts',
+      'core/node/api/public/runtime-public.ts',
       'core/runtime/frame/apply.ts',
       'core/runtime/frame/lifecycle/prepare.ts',
       'core/runtime/frame/lifecycle/start.ts',
@@ -80,9 +80,9 @@ describe('production startup wiring', () => {
 
   test('every production Runtime host exposes one canonical admin control resolver', () => {
     const sources = [
-      'core/api/server/network/rpc-ws.ts',
-      'core/orchestrator/hub/hub-runtime-transport.ts',
-      'core/orchestrator/market-maker/node/mm-node-run.ts',
+      'core/node/api/server/network/rpc-ws.ts',
+      'core/node/orchestrator/hub/hub-runtime-transport.ts',
+      'core/node/orchestrator/market-maker/node/mm-node-run.ts',
     ].map(path => readFileSync(join(repoRoot, path), 'utf8'));
 
     for (const source of sources) {
@@ -92,13 +92,13 @@ describe('production startup wiring', () => {
 
   test('managed hub BrainVault prewarms before WAL replay and opens custody only after restore', () => {
     const hub = readHubNodeSource();
-    const transport = readFileSync(join(repoRoot, 'core/orchestrator/hub/hub-runtime-transport.ts'), 'utf8');
-    const orchestrator = readFileSync(join(repoRoot, 'core/orchestrator/orchestrator.ts'), 'utf8');
+    const transport = readFileSync(join(repoRoot, 'core/node/orchestrator/hub/hub-runtime-transport.ts'), 'utf8');
+    const orchestrator = readFileSync(join(repoRoot, 'core/node/orchestrator/orchestrator.ts'), 'utf8');
     // The child environment is built by the helper the orchestrator calls, so
     // the invariant reads as two halves: the orchestrator names the owner file
     // under the hub's own database directory, and the helper is what puts it
     // on XLN_BRAINVAULT_OWNER_PATH.
-    const hubChildEnv = readFileSync(join(repoRoot, 'core/orchestrator/process/hub-runtime-env.ts'), 'utf8');
+    const hubChildEnv = readFileSync(join(repoRoot, 'core/node/orchestrator/process/hub-runtime-env.ts'), 'utf8');
     const prewarm = hub.indexOf('await brainVaultOwner.prewarm(resolvedArgs.seed);');
     const runtimeMain = hub.indexOf('const env = await main(resolvedArgs.seed', prewarm);
     const runtimeLoop = hub.indexOf('startRuntimeLoop(env, {', runtimeMain);
@@ -113,7 +113,7 @@ describe('production startup wiring', () => {
     expect(helperRestore).toBeGreaterThanOrEqual(0);
     expect(helperRestore).toBeLessThan(helperReady);
     expect(transport).toContain("throw new Error('BRAINVAULT_OWNER_STARTUP_PENDING')");
-    expect(readFileSync(join(repoRoot, 'core/orchestrator/process/spawn/hub.ts'), 'utf8')).toContain(
+    expect(readFileSync(join(repoRoot, 'core/node/orchestrator/process/spawn/hub.ts'), 'utf8')).toContain(
       "brainvaultOwnerPath: join(child.dbPath, 'brainvault-owner.json')",
     );
     expect(hubChildEnv).toContain('XLN_BRAINVAULT_OWNER_PATH: options.brainvaultOwnerPath');
@@ -146,7 +146,7 @@ describe('production startup wiring', () => {
 
   test('runtime import rejects public callers before minting admin capabilities', () => {
     const runtimeImportHttp = readFileSync(
-      join(repoRoot, 'core/orchestrator/replica-import/runtime-import-http.ts'),
+      join(repoRoot, 'core/node/orchestrator/replica-import/runtime-import-http.ts'),
       'utf8',
     );
     const handler = runtimeImportHttp.indexOf('export const handleRuntimeImportHttpRequest');
@@ -162,7 +162,7 @@ describe('production startup wiring', () => {
   });
 
   test('orchestrator rejects public debug dumps before generic hub proxying', () => {
-    const orchestrator = readFileSync(join(repoRoot, 'core/orchestrator/orchestrator.ts'), 'utf8');
+    const orchestrator = readFileSync(join(repoRoot, 'core/node/orchestrator/orchestrator.ts'), 'utf8');
     const operatorGate = orchestrator.indexOf('operatorPreflightResponse(request, url, operatorAuthorized)');
     const faucetPolicy = orchestrator.indexOf('enforceFaucetPolicy(', operatorGate);
     const genericApiProxy = orchestrator.indexOf("if (pathname.startsWith('/api/'))", operatorGate);
@@ -308,7 +308,7 @@ describe('production startup wiring', () => {
   });
 
   test('orchestrator has no bootstrap-specific snapshot coordinator', () => {
-    const orchestrator = readFileSync(join(repoRoot, 'core/orchestrator/orchestrator.ts'), 'utf8');
+    const orchestrator = readFileSync(join(repoRoot, 'core/node/orchestrator/orchestrator.ts'), 'utf8');
     expect(orchestrator).not.toContain('persistHubReadySnapshots');
     expect(orchestrator).not.toContain('HUB_READY_SNAPSHOT');
     expect(orchestrator).not.toContain('prepare-ready-snapshot');
@@ -316,7 +316,7 @@ describe('production startup wiring', () => {
   });
 
   test('orchestrator restores the durable incident journal outside resettable runtime state', () => {
-    const orchestrator = readFileSync(join(repoRoot, 'core/orchestrator/orchestrator.ts'), 'utf8');
+    const orchestrator = readFileSync(join(repoRoot, 'core/node/orchestrator/orchestrator.ts'), 'utf8');
     expect(orchestrator).toContain(
       "process.env['XLN_DEBUG_INCIDENT_JOURNAL_PATH'] || `${args.dbRoot}.debug-incidents.jsonl`",
     );
@@ -327,7 +327,7 @@ describe('production startup wiring', () => {
   });
 
   test('standalone runtime fsyncs fatal incidents before exiting', () => {
-    const server = readFileSync(join(repoRoot, 'core/api/server/index.ts'), 'utf8');
+    const server = readFileSync(join(repoRoot, 'core/node/api/server/index.ts'), 'utf8');
     expect(server).toContain(
       "process.env['XLN_SERVER_DEBUG_INCIDENT_JOURNAL_PATH'] || `${dbRootPath}.debug-incidents.jsonl`",
     );
@@ -343,7 +343,7 @@ describe('production startup wiring', () => {
   });
 
   test('standalone runtime requires an explicit production RPC or local-simulation mode', () => {
-    const server = readFileSync(join(repoRoot, 'core/api/server/index.ts'), 'utf8');
+    const server = readFileSync(join(repoRoot, 'core/node/api/server/index.ts'), 'utf8');
     const packagedDaemon = readFileSync(join(repoRoot, 'packages/npm/xlnfinance/lib/process.js'), 'utf8');
     const formationPanel = readFileSync(
       join(repoRoot, 'frontend/src/lib/components/Entity/onboarding/FormationPanel.svelte'),
@@ -351,7 +351,7 @@ describe('production startup wiring', () => {
     );
     expect(server).toContain("process.env['XLN_LOCAL_SIMULATION'] === 'true'");
     expect(server).toContain('configuredNativeServerJurisdiction(await loadJurisdictionsAsync()');
-    expect(readFileSync(join(repoRoot, 'core/api/server/native-jurisdiction.ts'), 'utf8')).toContain(
+    expect(readFileSync(join(repoRoot, 'core/node/api/server/native-jurisdiction.ts'), 'utf8')).toContain(
       'JADAPTER_MODE_REQUIRED:set_USE_ANVIL_or_XLN_LOCAL_SIMULATION',
     );
     expect(server).toContain('JADAPTER_MODE_CONFLICT:USE_ANVIL_and_XLN_LOCAL_SIMULATION');
@@ -363,13 +363,13 @@ describe('production startup wiring', () => {
   });
 
   test('managed runtime fatal remains isolated after parent incident fsync acknowledgement', () => {
-    const orchestrator = readFileSync(join(repoRoot, 'core/orchestrator/orchestrator.ts'), 'utf8');
+    const orchestrator = readFileSync(join(repoRoot, 'core/node/orchestrator/orchestrator.ts'), 'utf8');
     const hubNode = readHubNodeSource();
     const mmNode = readMarketMakerNodeSource();
     const runtimeLoop = readFileSync(join(repoRoot, 'core/runtime/loop/loop-failure.ts'), 'utf8');
 
     const spawners = ['hub.ts', 'market-maker.ts'].map(file =>
-      readFileSync(join(repoRoot, 'core/orchestrator/process/spawn', file), 'utf8'),
+      readFileSync(join(repoRoot, 'core/node/orchestrator/process/spawn', file), 'utf8'),
     );
     for (const spawner of spawners) {
       expect(spawner).toContain("['pipe', 'pipe', 'pipe', 'ipc']");
@@ -647,25 +647,25 @@ describe('production startup wiring', () => {
       'market-maker/identity-resolver.ts',
       'bootstrap/readiness-waits.ts',
     ]
-      .map(file => readFileSync(join(repoRoot, 'core/orchestrator', file), 'utf8'))
+      .map(file => readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8'))
       .join('\n');
     const marketMakerPoller = readFileSync(
-      join(repoRoot, 'core/orchestrator/market-maker/health/market-maker-child-poll.ts'),
+      join(repoRoot, 'core/node/orchestrator/market-maker/health/market-maker-child-poll.ts'),
       'utf8',
     );
     const marketMakerAggregation = readFileSync(
-      join(repoRoot, 'core/orchestrator/market-maker/health/market-maker-aggregated-health.ts'),
+      join(repoRoot, 'core/node/orchestrator/market-maker/health/market-maker-aggregated-health.ts'),
       'utf8',
     );
-    const orchestratorConfig = readFileSync(join(repoRoot, 'core/orchestrator/orchestrator-config.ts'), 'utf8');
+    const orchestratorConfig = readFileSync(join(repoRoot, 'core/node/orchestrator/orchestrator-config.ts'), 'utf8');
     const runtimeEntityRouting = readFileSync(
       join(repoRoot, 'core/runtime/delivery/topology/entity-routing.ts'),
       'utf8',
     );
     const runtimeLoopSource = readFileSync(join(repoRoot, 'core/runtime/loop/loop.ts'), 'utf8');
-    const standaloneServer = readFileSync(join(repoRoot, 'core/api/server/index.ts'), 'utf8');
-    const custodyBootstrap = readFileSync(join(repoRoot, 'core/orchestrator/bootstrap/custody-bootstrap.ts'), 'utf8');
-    const cli = readFileSync(join(repoRoot, 'core/api/server/cli.ts'), 'utf8');
+    const standaloneServer = readFileSync(join(repoRoot, 'core/node/api/server/index.ts'), 'utf8');
+    const custodyBootstrap = readFileSync(join(repoRoot, 'core/node/orchestrator/bootstrap/custody-bootstrap.ts'), 'utf8');
+    const cli = readFileSync(join(repoRoot, 'core/node/api/server/cli.ts'), 'utf8');
     expect(orchestratorConfig).toContain(
       "relayUrl: normalizeWsUrl(getArg('--relay-url', process.env['RELAY_URL'] || '')",
     );
@@ -726,7 +726,7 @@ describe('production startup wiring', () => {
       "const predeployedJurisdictionKey = String(process.env['XLN_PREDEPLOYED_JURISDICTION_KEY'] || '').trim();",
     );
     expect(standaloneServer).toContain('trustedJurisdictionRpcBindings: resolveTrustedServerRestoreRpcBindings(configured),');
-    expect(readFileSync(join(repoRoot, 'core/api/server/catalog/restore-rpc-bindings.ts'), 'utf8')).toContain(
+    expect(readFileSync(join(repoRoot, 'core/node/api/server/catalog/restore-rpc-bindings.ts'), 'utf8')).toContain(
       'const jurisdictionRef = getJurisdictionIdentityRef(selected);',
     );
     expect(standaloneServer).toContain('selectPredeployedJurisdiction(jurisdictions, anvilRpc, jurisdictionKey)');
@@ -797,7 +797,7 @@ describe('production startup wiring', () => {
     expect(marketMakerAggregation).toContain('depthReady: route.depthReady === true');
     expect(marketMakerAggregation).toContain('expectedOffers: Number(pair.expectedOffers || 0)');
     const snapshotEnrichment = readFileSync(
-      join(repoRoot, 'core/orchestrator/market-maker/health/market-maker-public-health.ts'),
+      join(repoRoot, 'core/node/orchestrator/market-maker/health/market-maker-public-health.ts'),
       'utf8',
     );
     expect(snapshotEnrichment).toContain('const snapshotDepthExact = isExactMarketSnapshotOrderDepth');
@@ -809,7 +809,7 @@ describe('production startup wiring', () => {
     expect(orchestrator).not.toContain("jurisdictionId: 'arrakis'");
     expect(cli).toContain("const REMOTE_RPC = process.env['XLN_CLI_REMOTE_RPC'] || 'https://xln.finance/rpc';");
     expect(cli).not.toContain('/rpc/arrakis');
-    expect(readFileSync(join(repoRoot, 'core/orchestrator/j-select/jurisdictions.ts'), 'utf8')).toContain(
+    expect(readFileSync(join(repoRoot, 'core/node/orchestrator/j-select/jurisdictions.ts'), 'utf8')).toContain(
       'const seedPath = existsSync(canonicalPath) ? canonicalPath : resolveRepoJurisdictionsJsonPath();',
     );
     expect(orchestrator).toContain('const buildSecondaryRpcArgs = (): string[] => {');
@@ -819,12 +819,12 @@ describe('production startup wiring', () => {
       "return await proxyRpc(request, args.rpcUrls[rpcProxyIndex] || '', operatorAuthorized);",
     );
     expect(orchestrator).not.toContain('XLN_RUNTIME_EXIT_ON_FATAL');
-    expect(readFileSync(join(repoRoot, 'core/orchestrator/process/spawn/market-maker.ts'), 'utf8')).toContain(
+    expect(readFileSync(join(repoRoot, 'core/node/orchestrator/process/spawn/market-maker.ts'), 'utf8')).toContain(
       "XLN_STORAGE_WRITE_TIMEOUT_MS: process.env['XLN_STORAGE_WRITE_TIMEOUT_MS'] ?? '60000'",
     );
     expect(orchestrator).not.toContain('HUB_BOOTSTRAP_PAUSE_STORAGE');
     expect(orchestrator).not.toContain('HUB_READY_SNAPSHOT');
-    expect(readFileSync(join(repoRoot, 'core/orchestrator/process/hub-runtime-env.ts'), 'utf8')).toContain(
+    expect(readFileSync(join(repoRoot, 'core/node/orchestrator/process/hub-runtime-env.ts'), 'utf8')).toContain(
       "XLN_LOG_LEVEL: source['XLN_HUB_LOG_LEVEL'] ?? source['XLN_LOG_LEVEL'] ?? 'warn'",
     );
     expect(runtimeEntityRouting).not.toContain('deps.startRuntimeLoop(env);');
@@ -870,9 +870,9 @@ describe('production startup wiring', () => {
     expect(orchestrator).toContain('hubsOnline &&');
 
     const hubNode = readHubNodeSource();
-    const hubVisibleProfiles = readFileSync(join(repoRoot, 'core/orchestrator/hub/hub-visible-profiles.ts'), 'utf8');
+    const hubVisibleProfiles = readFileSync(join(repoRoot, 'core/node/orchestrator/hub/hub-visible-profiles.ts'), 'utf8');
     const bootstrapHub = readFileSync(join(repoRoot, 'scripts/bootstrap-hub.ts'), 'utf8');
-    const serverJurisdictions = readFileSync(join(repoRoot, 'core/api/server/catalog/jurisdictions.ts'), 'utf8');
+    const serverJurisdictions = readFileSync(join(repoRoot, 'core/node/api/server/catalog/jurisdictions.ts'), 'utf8');
     const mmNode = readMarketMakerNodeSource();
     const runtimeTxHandlers = readFileSync(join(repoRoot, 'core/runtime/tx/tx-handlers.ts'), 'utf8');
     const jurisdictionImport = readFileSync(join(repoRoot, 'core/runtime/j-submit/jurisdiction-import.ts'), 'utf8');
@@ -907,7 +907,7 @@ describe('production startup wiring', () => {
     expect(hubNode).not.toContain("normalized === 'arrakis'");
     expect(hubNode).not.toContain("normalized === 'wakanda'");
     expect(hubNode).not.toContain('PRIMARY_TESTNET_JURISDICTION_NAME');
-    const meshJurisdictions = readFileSync(join(repoRoot, 'core/orchestrator/mesh/mesh-jurisdictions.ts'), 'utf8');
+    const meshJurisdictions = readFileSync(join(repoRoot, 'core/node/orchestrator/mesh/mesh-jurisdictions.ts'), 'utf8');
     expect(meshJurisdictions).toContain(
       'const exactMatch = entries.find((entry) => sameMeshRpc(entry.rpc, requestedRpc));',
     );
@@ -940,7 +940,7 @@ describe('production startup wiring', () => {
     expect(standaloneServer).not.toContain("const jName = 'arrakis';");
     expect(hubNode).toContain('selectWritableJurisdictionKey(jurisdictions, undefined, [rpcUrl, publicRpcUrl])');
     expect(hubNode).not.toContain("targetKey = 'arrakis'");
-    const hubMeshPeers = readFileSync(join(repoRoot, 'core/orchestrator/mesh/hub-mesh-peers.ts'), 'utf8');
+    const hubMeshPeers = readFileSync(join(repoRoot, 'core/node/orchestrator/mesh/hub-mesh-peers.ts'), 'utf8');
     expect(hubMeshPeers).toContain('jurisdictionRef: getJurisdictionIdentityRef({ chainId, depositoryAddress }),');
     expect(hubMeshPeers).toContain('!identity.jurisdictionRef');
     expect(mmNode).toContain('.filter(profile => profile.jurisdictionRef.length > 0)');

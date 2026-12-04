@@ -9,8 +9,8 @@ WORKER_OUT="${XLN_ACCOUNT_WORKER_BUNDLE_OUT:-$(dirname "$OUT")/account-worker.js
 
 mkdir -p "$(dirname "$OUT")" "$(dirname "$WORKER_OUT")"
 
-echo "[build-runtime] bundling core/api/public/browser.ts -> $OUT"
-bun build core/api/public/browser.ts --target=browser --outfile="$OUT" --minify \
+echo "[build-runtime] bundling core/node/api/public/browser.ts -> $OUT"
+bun build core/node/api/public/browser.ts --target=browser --outfile="$OUT" --minify \
   --define 'process.env.NODE_ENV="production"' \
   --external http --external https --external zlib \
   --external fs --external path \

@@ -15,7 +15,7 @@ import {
   withoutTestArtifactCleanupDoneEnv,
 } from '../../../scripts/e2e/harness/test-artifact-cleanup';
 import { parseRunWithTestCleanupArgs } from '../../../scripts/e2e/runners/run-with-test-cleanup';
-import { sanitizeChildProcessEnv } from '../../../api/server/child-process-env';
+import { sanitizeChildProcessEnv } from '../../../node/api/server/child-process-env';
 
 const makeTempWorkspace = (): string => mkdtempSync(join(tmpdir(), 'xln-test-artifacts-'));
 
@@ -701,7 +701,7 @@ describe('test artifact cleanup', () => {
     expect(scenarioRunner).toContain("cleanupTestArtifactsBeforeRun({ reason: 'scenarios', argv: process.argv.slice(2) })");
     expect(scenarioRunner).toContain("cleanupTestArtifactsBeforeRun({ reason: 'scenario', argv: process.argv.slice(2) })");
     expect(scenarioRunner).toContain("[TEST_ARTIFACT_CLEANUP_DONE_ENV]: '1'");
-    expect(scenarioRunner).not.toContain('core/network/relay/standalone-server.ts');
+    expect(scenarioRunner).not.toContain('core/node/network/relay/standalone-server.ts');
     expect(frontendPackage).toContain('../core/scripts/e2e/runners/run-with-test-cleanup.ts --cwd=.. --reason=frontend-playwright --scope=e2e');
     expect(frontendPackage).toContain('../core/scripts/e2e/runners/run-with-test-cleanup.ts --cwd=.. --reason=frontend-ui --scope=e2e');
     expect(contractsPackage).toContain('../core/scripts/e2e/runners/run-with-test-cleanup.ts --cwd=.. --reason=contracts');

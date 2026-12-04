@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { deriveTransferOffdeltaChange } from '../../../protocol/transform/delta-movement';
-import { deriveSwapOffdeltaChanges } from '../../../swapbook/swap-execution';
+import { deriveSwapOffdeltaChanges } from '../../../books/swap/swap-execution';
 
 describe('canonical Account delta movement', () => {
   test('uses one direction rule for payment and HTLC transfers', () => {

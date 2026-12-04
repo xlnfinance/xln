@@ -4,7 +4,7 @@
   import type {
     RuntimeAdapterReadQuery,
     RuntimeActivityEvent,
-  } from '@xln/core/api/public/runtime-module';
+  } from '@xln/core/node/api/public/runtime-module';
   import { errorLog } from '#lib/stores/errorLogStore.ts';
   import { runtimeControllerHandle, runtimeAdapterHeight } from '#lib/stores/runtimeControllerStore.ts';
   import { runtimeQueryClient } from '#lib/stores/runtimeQueryClient.ts';

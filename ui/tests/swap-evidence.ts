@@ -1,6 +1,6 @@
 import type { Page, expect as PlaywrightExpect } from '@playwright/test';
-import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/api/public/runtime-module';
-import type { RuntimeAdapter, RuntimeAdapterSwapHistoryPage } from '../../core/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter, RuntimeAdapterSwapHistoryPage } from '../../core/node/api/runtime-adapter/types';
 
 export type DebugWindow = Window & {
   __xln?: {
@@ -71,7 +71,7 @@ export const expectDeliveryDrained = async (page: Page, expect: typeof Playwrigh
         page.evaluate(() => {
           const debug = (
             window as Window & {
-              __xln?: { env(): import('../../core/api/public/runtime-module').RuntimeReplica | null };
+              __xln?: { env(): import('../../core/node/api/public/runtime-module').RuntimeReplica | null };
             }
           ).__xln;
           const env = debug?.env();

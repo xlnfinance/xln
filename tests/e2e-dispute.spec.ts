@@ -1,4 +1,4 @@
-import type { RuntimeReplica, XLNModule, RuntimeAdapterActivityPage } from '../core/api/public/runtime-module';
+import type { RuntimeReplica, XLNModule, RuntimeAdapterActivityPage } from '../core/node/api/public/runtime-module';
 import type { RuntimeAdapterInspection } from '../ui/src/runtime/adapter';
 /**
  * E2E dispute coverage for account UI, settlement batching, reserve return, and reload persistence.

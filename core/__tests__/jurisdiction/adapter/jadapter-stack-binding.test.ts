@@ -19,14 +19,14 @@ import { createRpcReadMethods } from '../../../jurisdiction/adapter/rpc/rpc-read
 import { DEFAULT_PRIVATE_KEY } from '../../../jurisdiction/adapter/kernel/factory';
 import { foundationRegisterExternalToken } from '../../../jurisdiction/adapter/operations/foundation-token-listing';
 import { createEmptyEnv } from '../../../runtime';
-import { createTokenCatalogController } from '../../../api/server/catalog/tokens';
+import { createTokenCatalogController } from '../../../node/api/server/catalog/tokens';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
-import { attachValidatedJurisdictionAdapter } from '../../../orchestrator/hub/node/hub-jurisdiction-binding';
+import { attachValidatedJurisdictionAdapter } from '../../../node/orchestrator/hub/node/hub-jurisdiction-binding';
 import { applyTrustedJurisdictionRpcBindings } from '../../../runtime/recovery/j-adapter-restore';
 import { getJurisdictionIdentityRef } from '../../../jurisdiction/machine/jurisdiction-runtime';
 import { getLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
-import { buildReplayVerifiableRuntimePostStateView } from '../../../storage/wal/snapshot';
-import { computeRuntimePostStateComponentDigests } from '../../../storage/hashes';
+import { buildReplayVerifiableRuntimePostStateView } from '../../../node/storage/wal/snapshot';
+import { computeRuntimePostStateComponentDigests } from '../../../node/storage/hashes';
 
 const CHAIN_ID = 31_337;
 
@@ -35,7 +35,7 @@ const deployEntityProvider = async (signer: ethers.Signer) => {
   await verifier.waitForDeployment();
   // Hardhat 3 prefixes project sources with "project/" in link references.
   const bytecode = EntityProvider__factory.linkBytecode({
-    'project/contracts/HankoVerifier.sol:HankoVerifier': await verifier.getAddress(),
+    'project/modules/HankoVerifier.sol:HankoVerifier': await verifier.getAddress(),
   });
   const provider = await new ethers.ContractFactory(
     EntityProvider__factory.abi,

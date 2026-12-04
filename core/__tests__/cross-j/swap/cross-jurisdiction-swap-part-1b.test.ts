@@ -63,14 +63,14 @@ import { getEntityAccountForWrite } from '../../../entity/state/persistent-accou
 import {
   applyCertifiedEntityHeadPlan,
   buildCertifiedEntityHeadPlan,
-} from '../../../storage/replica/entity-head';
+} from '../../../node/storage/replica/entity-head';
 import { resolveEntityProposerId } from '../../../runtime/delivery/entity-output-signer';
 import { forkEntityReplicaForInput } from '../../../entity/replica/replica-clone';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
-import { buildCanonicalEntityReplicaSnapshot } from '../../../storage/wal/snapshot';
+import { buildCanonicalEntityReplicaSnapshot } from '../../../node/storage/wal/snapshot';
 import { safeStringify } from '../../../protocol/serialization';
 
-import { projectEntityCoreDoc } from '../../../storage/read/projections';
+import { projectEntityCoreDoc } from '../../../node/storage/read/projections';
 
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../../../entity/tx/handlers/account-cross-j-followups';
 
@@ -131,14 +131,14 @@ import { normalizeEntitySwapTradingPairs } from '../../../runtime/swap-cmd/swap-
 
 import { verifyHashLadderBinary } from '../../../protocol/htlc/hash-ladder';
 
-import { createBook, recordAcceptedUsdAskPrice } from '../../../swapbook/core';
+import { createBook, recordAcceptedUsdAskPrice } from '../../../books/swap/core';
 import {
   createOrderbookExtState,
   getStaticSwapTokenDimensions,
   ORDERBOOK_PRICE_SCALE,
   SWAP_LOT_SCALE,
   quoteAmountAtPrice,
-} from '../../../swapbook/types';
+} from '../../../books/swap/types';
 
 import { buildAccountProofBody, createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
 
@@ -188,7 +188,7 @@ import {
 
 import { applyJEventRange, buildJEventRangeData } from '../../helpers/j-history';
 
-import { buildLocalEntityProfile } from '../../../network/p2p/gossip/helper';
+import { buildLocalEntityProfile } from '../../../node/network/p2p/gossip/helper';
 import { canonicalizeProfile, type Profile } from '../../../entity/profile';
 import { computeProfileHash, computeProfileRouteHash, verifyProfileSignature } from '../../../entity/profile/profile-signing';
 import { buildSingleSignerHanko } from '../../../hanko/batch';

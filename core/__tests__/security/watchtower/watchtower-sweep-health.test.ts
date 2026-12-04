@@ -6,15 +6,15 @@ import { Wallet, ZeroHash, keccak256, toUtf8Bytes } from 'ethers';
 
 import { Depository__factory } from '../../../../jurisdictions/typechain-types/index.ts';
 import { deserializeTaggedJson, safeStringify } from '../../../protocol/serialization';
-import { encryptTowerPayloadForWatchSeed } from '../../../storage/recovery/bundle/crypto';
-import type { TowerAppointmentV1 } from '../../../storage/recovery/bundle/types';
-import { startStandaloneWatchtowerServer, type StandaloneWatchtowerServer } from '../../../watchtower/standalone-server';
+import { encryptTowerPayloadForWatchSeed } from '../../../node/storage/recovery/bundle/crypto';
+import type { TowerAppointmentV1 } from '../../../node/storage/recovery/bundle/types';
+import { startStandaloneWatchtowerServer, type StandaloneWatchtowerServer } from '../../../node/watchtower/standalone-server';
 import { createStructuredLogger } from '../../../support/logger';
 import {
   createSweepHealthTracker,
   createSerialLock,
   startIntervalSweep,
-} from '../../../watchtower/sweep-health';
+} from '../../../node/watchtower/sweep-health';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 

@@ -1,18 +1,18 @@
 import { expect, test } from 'bun:test';
 
 import type { Profile } from '../../../entity/profile';
-import type { RelayMarketSnapshotPayload } from '../../../network/relay/market/aggregate';
+import type { RelayMarketSnapshotPayload } from '../../../node/network/relay/market/aggregate';
 import {
   ENTITY_DIVIDEND_CLASS_BIT,
   buildEntityMarketCapEntries,
   type MarketCapCatalog,
-} from '../../../network/relay/market/cap/market-cap';
+} from '../../../node/network/relay/market/cap/market-cap';
 import {
   buildMarketCapFacets,
   buildMarketCapJurisdictionLeaders,
   decodeMarketCapQuery,
   selectMarketCapEntries,
-} from '../../../network/relay/market/cap/market-cap-wire';
+} from '../../../node/network/relay/market/cap/market-cap-wire';
 import { toUnixMs } from '../../../protocol/units';
 
 const jurisdictionRef = `stack:1:0x${'c'.repeat(40)}`;

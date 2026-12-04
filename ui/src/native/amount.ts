@@ -1,5 +1,5 @@
 import type { TokenDecimals } from '@xln/core/account/tx/units';
-import { quoteAmountAtPriceForDecimals } from '@xln/core/swapbook/types';
+import { quoteAmountAtPriceForDecimals } from '@xln/core/books/swap/types';
 import { PRICE_DECIMALS, parseAmount } from '../runtime/format';
 
 /** Match the iPhone's decimal separator; grouping, exponents and ambiguous formats are rejected. */

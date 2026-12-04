@@ -49,7 +49,7 @@ describe('numbered Entity registration authority', () => {
       'utf8',
     );
     const publicUtilities = readFileSync(
-      join(process.cwd(), 'core/api/public/public-utilities.ts'),
+      join(process.cwd(), 'core/node/api/public/public-utilities.ts'),
       'utf8',
     );
 

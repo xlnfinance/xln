@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { PersistentAccountStateMap } from '../../account/state/persistent-state-map';
-import { reuseAccountStateMap } from '../../storage/read/hydration';
+import { reuseAccountStateMap } from '../../node/storage/read/hydration';
 
 type Leaf = Readonly<{ amount: bigint; note?: string; tags: readonly string[] }>;
 

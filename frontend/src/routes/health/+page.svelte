@@ -15,7 +15,7 @@
     isRelayTimelineWarning,
     type RelayTimelineDelivery,
   } from '#lib/health/relayEventSeverity.ts';
-  import type { RuntimeActivityEvent, RuntimeAdapterEntitySummary } from '@xln/core/api/public/runtime-module';
+  import type { RuntimeActivityEvent, RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
   import { makeQaSeveritySignal, type QaSeverity, type QaSeveritySignal } from '@xln/core/qa/severity';
   import { DISPLAY } from '@xln/core/config/constants';
 

@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 
 import { wireDebug } from '../../../frontend/src/lib/utils/runtime/wireDebug';
 import { XLN_PROTOCOL_VERSION } from '../../../core/protocol/version';
-import { serializeWsMessage } from '../../../core/network/p2p/ws-protocol';
-import { encodeRuntimeAdapterMessage } from '../../../core/api/runtime-adapter/codec';
+import { serializeWsMessage } from '../../../core/node/network/p2p/ws-protocol';
+import { encodeRuntimeAdapterMessage } from '../../../core/node/api/runtime-adapter/codec';
 
 describe('browser wire debug surface', () => {
   test('decodes exact peer and rAdapter wire values without changing production codecs', () => {

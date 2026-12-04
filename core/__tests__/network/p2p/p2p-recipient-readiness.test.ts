@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { deriveSignerAddressSync } from '../../../account/crypto';
-import { RuntimeP2P } from '../../../network/p2p/p2p';
-import { decodeRuntimeEntityInputsEnvelope } from '../../../network/p2p/auth/entity-input-envelope';
-import { startStandaloneRelayServer } from '../../../network/relay/standalone-server';
+import { RuntimeP2P } from '../../../node/network/p2p/p2p';
+import { decodeRuntimeEntityInputsEnvelope } from '../../../node/network/p2p/auth/entity-input-envelope';
+import { startStandaloneRelayServer } from '../../../node/network/relay/standalone-server';
 import { createEmptyEnv } from '../../../runtime';
-import { RuntimeWsClient } from '../../../network/p2p/ws-client';
-import { canonicalizeRuntimeWsAudience } from '../../../network/p2p/ws-protocol';
+import { RuntimeWsClient } from '../../../node/network/p2p/ws-client';
+import { canonicalizeRuntimeWsAudience } from '../../../node/network/p2p/ws-protocol';
 import { deriveEncryptionKeyPair, pubKeyToHex } from '../../../protocol/crypto/p2p-crypto';
 import {
   buildCryptographicProfileFixture,

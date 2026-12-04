@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { deriveSignerAddressSync } from '../../../account/crypto';
-import { reportDirectClientError, RuntimeP2P } from '../../../network/p2p/p2p';
+import { reportDirectClientError, RuntimeP2P } from '../../../node/network/p2p/p2p';
 import { hexToPubKey } from '../../../protocol/crypto/p2p-crypto';
 import type { Profile } from '../../../entity/profile';
 import type { RuntimeReplica } from '../../../runtime/types';

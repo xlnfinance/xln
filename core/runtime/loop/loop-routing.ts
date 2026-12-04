@@ -1,5 +1,5 @@
 import { createStructuredLogger } from '../../support/logger.ts';
-import { normalizeRuntimeId } from '../../network/p2p/auth/runtime-id.ts';
+import { normalizeRuntimeId } from '../../node/network/p2p/auth/runtime-id.ts';
 import { safeStringify } from '../../protocol/serialization';
 import {
   runtimeInputRequiresOutboxCapacity,
@@ -32,10 +32,10 @@ import { assertScheduledWakeTxAuthorized } from '../mempool/scheduled-wake.ts';
 import { assertProposeAccountsNowTxAuthorized } from '../mempool/propose-accounts-now.ts';
 import { assertRuntimeCommandReady } from '../replica/lifecycle.ts';
 import { MAX_PENDING_NETWORK_OUTPUTS, sendEntityInputWithRouting } from '../delivery/topology/output-routing.ts';
-import { normalizeDbNamespace } from '../../storage/runtime-dbs.ts';
+import { normalizeDbNamespace } from '../../node/storage/runtime-dbs.ts';
 import { decodeRoutedEntityInput } from '../delivery/topology/routing-validation.ts';
 import type { EntityInput } from '../../entity/types.ts';
-import type { GossipProfileFetchOptions } from '../../network/p2p/p2p.ts';
+import type { GossipProfileFetchOptions } from '../../node/network/p2p/p2p.ts';
 import type { RuntimeReplica, RoutedEntityInput, RuntimeEntityInputsEnvelope, RuntimeInput } from '../types.ts';
 import { clearRuntimeGossip } from '../envelope/gossip.ts';
 import { assertRuntimeInputCapabilitiesAuthorized } from '../tx/internal-tx-auth.ts';

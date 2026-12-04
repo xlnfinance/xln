@@ -39,15 +39,15 @@ import {
 import { deriveEncryptionKeyPair, pubKeyToHex } from '../../../protocol/crypto/p2p-crypto';
 import { computeProfileHash, signProfileRuntimeRoute, verifyProfileSignature } from '../../../entity/profile/profile-signing';
 import type { Profile } from '../../../entity/profile';
-import { buildLocalEntityProfile } from '../../../network/p2p/gossip/helper';
-import { announceCertifiedLocalProfiles } from '../../../network/p2p/gossip/local-profile-lifecycle';
+import { buildLocalEntityProfile } from '../../../node/network/p2p/gossip/helper';
+import { announceCertifiedLocalProfiles } from '../../../node/network/p2p/gossip/local-profile-lifecycle';
 import { canonicalJurisdictionEventsHash , getJEventJurisdictionRef } from '../../../jurisdiction/machine/event-observation';
 import { foldJHistoryRoot, EMPTY_J_HISTORY_ROOT } from '../../../jurisdiction/machine/history-consensus';
 import { buildLocalJPrefixAttestation } from '../../../jurisdiction/machine/history/j-prefix-consensus';
 import { recordValidatorJHistory } from '../../../jurisdiction/machine/local-history';
 import { closeInfraDb, createEmptyEnv, restoreEnvFromCheckpointSnapshot } from '../../../runtime';
 import { createDueScheduledWakeInputs, refreshScheduledWakeIndex } from '../../../runtime/mempool/scheduled-wake';
-import { buildRuntimeRecoveryCheckpointSnapshot } from '../../../storage/wal/snapshot';
+import { buildRuntimeRecoveryCheckpointSnapshot } from '../../../node/storage/wal/snapshot';
 import {
   commitEntityFrameCandidateState,
   createEntityFrameCandidateState,
@@ -69,12 +69,12 @@ import { resolveObserverCertifiedAccountCounterpartyProposer } from '../../../en
 import {
   handleGossipProfileVerification,
   PROFILE_CONTROL_BODY_MAX_BYTES,
-} from '../../../api/server/control/gossip/profile-verification';
+} from '../../../node/api/server/control/gossip/profile-verification';
 import {
   deriveRuntimeAdapterCapabilityToken,
   resolveRuntimeAdapterAuthSeed,
-} from '../../../api/runtime-adapter/security/auth';
-import { DaemonControlClient } from '../../../orchestrator/daemon-control';
+} from '../../../node/api/runtime-adapter/security/auth';
+import { DaemonControlClient } from '../../../node/orchestrator/daemon-control';
 import { LIMITS } from '../../../config/constants';
 import { encodeBinaryPayload, encodeCanonicalConsensusBytes } from '../../../protocol/serialization/binary-codec';
 import { serializeTaggedJson } from '../../../protocol/serialization';

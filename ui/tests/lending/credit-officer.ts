@@ -3,8 +3,8 @@ import {
   decodeCreditRequest,
   validCreditProof,
   type CreditRequest,
-} from '../../../core/orchestrator/credit-officer/proof';
-import { creditDifficulty, creditUsd } from '../../../core/orchestrator/credit-officer/policy';
+} from '../../../core/node/orchestrator/credit-officer/proof';
+import { creditDifficulty, creditUsd } from '../../../core/node/orchestrator/credit-officer/policy';
 import type { Parties } from './financial-evidence';
 
 /** Observe the real wallet worker and officer; never submit a proof or grant a facility here. */

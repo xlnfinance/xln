@@ -7,7 +7,7 @@ import { onDestroy, onMount } from "svelte";
 import type { ComponentType } from "svelte";
 import { MaxUint256, Wallet, hexlify, isAddress, parseEther, ZeroAddress } from "ethers";
 import { normalizeExternalRecipient } from "../../move/external-recipient";
-import { isTronChainId, type EntityTx, type RuntimeReplica, type EnvSnapshot, type JAdapter, type Profile, type RoutedEntityInput, type RuntimeAdapterViewFrame, type RuntimeInput, type XLNModule } from "@xln/core/api/public/runtime-module";
+import { isTronChainId, type EntityTx, type RuntimeReplica, type EnvSnapshot, type JAdapter, type Profile, type RoutedEntityInput, type RuntimeAdapterViewFrame, type RuntimeInput, type XLNModule } from "@xln/core/node/api/public/runtime-module";
 import type { EntityReadView } from '../../core/entity-panel-types';
 import { buildDebtEnforcementRuntimeInputFromProjection } from "@xln/core/runtime/tx/debt-enforcement-input";
 import { getDraftBatchReserveDelta } from "@xln/core/jurisdiction/machine/batch";

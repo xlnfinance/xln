@@ -5,7 +5,7 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
 
   import { xlnFunctions } from '../../../stores/xlnStore';
   import type { EntityState } from '#lib/types/ui.ts';
-  import type { RuntimeReplica, EnvSnapshot, Profile as GossipProfile } from '@xln/core/api/public/runtime-module';
+  import type { RuntimeReplica, EnvSnapshot, Profile as GossipProfile } from '@xln/core/node/api/public/runtime-module';
   import { entityAvatar as resolveEntityAvatar } from '#lib/utils/identity/avatar.ts';
   import ActivityHistoryPanel from './ActivityHistoryPanel.svelte';
 

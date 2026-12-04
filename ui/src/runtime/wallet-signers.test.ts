@@ -6,7 +6,7 @@ import { generateLazyEntityId } from '@xln/core/entity/factory';
 import { deriveJurisdictionSignerIndex } from '@xln/core/jurisdiction/machine/config/signer-derivation';
 import { createTestEntityImportRuntimeTx } from '@xln/core/qa/entity-creation-fixture';
 import { createTestJReplica } from '@xln/core/__tests__/helpers/j-replica';
-import { computeCanonicalStateHashFromEnv } from '@xln/core/storage/canonical-hash';
+import { computeCanonicalStateHashFromEnv } from '@xln/core/node/storage/canonical-hash';
 import { readRuntimeMetadata } from '@xln/core/runtime/loop/loop-environment';
 import type { RuntimeInput, RuntimeReplica } from '@xln/core/runtime/types';
 import { prepareWalletSignerKeys } from './wallet-signers';

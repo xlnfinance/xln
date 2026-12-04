@@ -13,10 +13,10 @@ import {
 } from '../../../runtime';
 import { generateLazyEntityId } from '../../../entity/factory';
 import type { JurisdictionConfig } from '../../../entity/types';
-import { createHubControlRequestHandler } from '../../../orchestrator/hub/node/hub-http';
-import { NODE_BOOTSTRAP_IN_PROGRESS } from '../../../orchestrator/process/node-runtime-quiesce';
+import { createHubControlRequestHandler } from '../../../node/orchestrator/hub/node/hub-http';
+import { NODE_BOOTSTRAP_IN_PROGRESS } from '../../../node/orchestrator/process/node-runtime-quiesce';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
-import { resolveDbPath } from '../../../storage/runtime-dbs';
+import { resolveDbPath } from '../../../node/storage/runtime-dbs';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import type { RuntimeReplica } from '../../../runtime/types';
 
@@ -171,7 +171,7 @@ describe('quiesce during node startup bootstrap', () => {
   }, 30_000);
 
   test('hub and market maker admit quiesce only after their last startup stage', () => {
-    const read = (file: string): string => readFileSync(join(process.cwd(), 'core/orchestrator', file), 'utf8');
+    const read = (file: string): string => readFileSync(join(process.cwd(), 'core/node/orchestrator', file), 'utf8');
     const hub = read('hub-node.ts');
     expect(hub).toContain('isBootstrapComplete: () => live.externalIngressReady,');
     expect(hub.indexOf('await ensurePendingNumberedRegistrationsResumed(env);')).toBeLessThan(

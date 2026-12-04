@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { toDerivedAccountData, type DerivedAccountData } from './derivedAccount';
 import { requireTokenDecimals } from '#lib/components/Entity/token-metadata.ts';
-import type { Delta } from '@xln/core/api/public/runtime-module';
+import type { Delta } from '@xln/core/node/api/public/runtime-module';
 import { accountAnnotationLines, createAccountAnnotation, type AccountAnnotationContext } from './timeline/accountAnnotation';
 
 /** Minimal endpoint shape the bars need. Structurally satisfied by GraphEntityData. */

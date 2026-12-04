@@ -11,7 +11,7 @@ import {
   hltAuthorityEvidenceRecording,
   hltAuthorityEvidenceRelayUrls,
 } from '../../../scripts/operations/hlt/authority-evidence-policy';
-import type { PersistedFrameJournal } from '../../../storage/types';
+import type { PersistedFrameJournal } from '../../../node/storage/types';
 import type { EntityTx } from '../../../types/entity-tx';
 
 const entityId = (byte: string): string => `0x${byte.repeat(32)}`;

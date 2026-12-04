@@ -20,17 +20,17 @@ import {
 } from '../../../jurisdiction/machine/registration-evidence';
 import { applyRuntimeTx } from '../../../runtime/tx/tx-handlers';
 import { createEmptyEnv, importEntity } from '../../../runtime';
-import { buildCertifiedEntityHeadPlan } from '../../../storage/replica/entity-head';
+import { buildCertifiedEntityHeadPlan } from '../../../node/storage/replica/entity-head';
 import type { EntityReplica, JurisdictionConfig } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import {
   buildDurableRuntimeMachineSnapshot,
   restoreDurableRuntimeSnapshot,
-} from '../../../storage/wal/snapshot';
+} from '../../../node/storage/wal/snapshot';
 import { addr, makeState } from '../../helpers/cross-j';
 import { installCanonicalRegistrationEvidence } from '../../helpers/registration-evidence';
-import { computeRuntimePostStateComponentDigests } from '../../../storage/hashes';
+import { computeRuntimePostStateComponentDigests } from '../../../node/storage/hashes';
 import { validateRuntimeTx } from '../../../runtime/decode/runtime-tx';
 
 const jurisdiction: JurisdictionConfig = {

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { discoverRuntimeRecoveryCandidates } from '@xln/core/storage/recovery/discovery';
-import { fetchTowerRecoveryBundles, towerHasRecoveryBundle } from '@xln/core/storage/recovery/discovery/tower-http';
+import { discoverRuntimeRecoveryCandidates } from '@xln/core/node/storage/recovery/discovery';
+import { fetchTowerRecoveryBundles, towerHasRecoveryBundle } from '@xln/core/node/storage/recovery/discovery/tower-http';
 
 const seed = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const tower = { url: 'http://127.0.0.1:9100' };

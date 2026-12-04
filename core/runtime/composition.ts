@@ -7,22 +7,22 @@ export const RUNTIME_SCHEMA_VERSION = 1;
 import { assertBrowserVMJurisdiction } from '../jurisdiction/adapter/browservm/browservm-registry';
 import type { EntityInput } from '../entity/types';
 import type { RuntimeReplica } from './types';
-import { createPersistenceQueries } from '../storage/queries';
-import { createRuntimeStorageApi } from '../storage/runtime-storage';
+import { createPersistenceQueries } from '../node/storage/queries';
+import { createRuntimeStorageApi } from '../node/storage/runtime-storage';
 import { rehydrateRestoredRuntimeInfra } from './recovery/j-adapter-restore';
 import { createRuntimeLoopApi } from './loop/loop.ts';
-import { createRuntimeRecoveryApi } from '../storage/recovery/restore';
+import { createRuntimeRecoveryApi } from '../node/storage/recovery/restore';
 import { createRuntimeStateApi } from './replica/state-create';
 import { loadGossipProfilesFromInfraDb } from './envelope/gossip-store';
 import { ensureRuntimeInfrastructure } from './envelope/replica-envelope';
-import { withStorageConsistentRead } from '../storage/runtime-dbs';
+import { withStorageConsistentRead } from '../node/storage/runtime-dbs';
 import { createRuntimeCommandApi } from './command/api';
 import { runtimeInputHasQueuedWork } from './frame/transaction';
 import { admitAtomicCrossJAccountInputs } from './frame/cross-j/atomic-admission';
 import { createRuntimeInputReducer } from './frame/intake/reducer';
 import { createRuntimeProcessor } from './frame/process';
 import { clearRuntimeDatabases } from './envelope/storage-admin';
-import { restoreRuntimeFromRecording, type RecoveryArchiveImportOptions } from '../storage/recovery/bundle/import';
+import { restoreRuntimeFromRecording, type RecoveryArchiveImportOptions } from '../node/storage/recovery/bundle/import';
 import { loadLiveRuntimeFromDB, type RuntimeLoadOptions } from './recovery/live-restore';
 import { bootstrapRuntime, type RuntimeCreationOptions, type RuntimeLocalSigner } from './replica/bootstrap';
 import { notifyRuntimeStateChanged } from './frame/notifications';
@@ -317,7 +317,7 @@ export const loadEnvFromDB = async (
   );
 
 export const importRuntimeRecoveryRecording = (
-  recording: import('../storage/recovery/bundle/types').RuntimeRecording,
+  recording: import('../node/storage/recovery/bundle/types').RuntimeRecording,
   runtimeSeed: string,
   options?: RecoveryArchiveImportOptions,
 ): Promise<RuntimeReplica> =>

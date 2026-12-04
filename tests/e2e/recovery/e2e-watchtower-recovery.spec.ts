@@ -1,4 +1,4 @@
-import type { RuntimeReplica, XLNModule } from '../../../core/api/public/runtime-module';
+import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
 /**
  * E2E recovery coverage for standalone watchtower backups.
  *

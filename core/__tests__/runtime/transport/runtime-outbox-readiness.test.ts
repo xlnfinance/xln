@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import retryVector from '../../fixtures/storage/cross-j-proposal-retry.json';
-import { decodeBuffer } from '../../../storage/codec/codec';
+import { decodeBuffer } from '../../../node/storage/codec/codec';
 import { resolveRuntimeWorkReason } from '../../../runtime/loop/loop-work';
 import { runtimeInputHasQueuedWork } from '../../../runtime/frame/transaction';
 
 import { createEmptyEnv } from '../../../runtime';
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { deriveEncryptionKeyPair } from '../../../protocol/crypto/p2p-crypto';
-import { createDirectRuntimeWsRoute } from '../../../network/p2p/direct-runtime-bun';
-import { RuntimeWsClient } from '../../../network/p2p/ws-client';
-import { directRuntimeWsAudience } from '../../../network/p2p/ws-protocol';
+import { createDirectRuntimeWsRoute } from '../../../node/network/p2p/direct-runtime-bun';
+import { RuntimeWsClient } from '../../../node/network/p2p/ws-client';
+import { directRuntimeWsAudience } from '../../../node/network/p2p/ws-protocol';
 import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-envelope';
 import { createRuntimeRoutingApi } from '../../../runtime/loop/loop-routing';
 import { notifyRuntimeStateChanged } from '../../../runtime/frame/notifications';

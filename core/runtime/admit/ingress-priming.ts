@@ -1,7 +1,7 @@
 import type { RuntimeReplica } from '../types';
 import type { EntityInput } from '../../entity/types';
 import { cryptoPoolEnabled } from '../../protocol/crypto/crypto-pool';
-import { primeInboundLayersAtIngress } from '../../paybook/materialize-context';
+import { primeInboundLayersAtIngress } from '../../books/pay/materialize-context';
 import { primeProposalHankos } from '../../entity/consensus/proposal/hanko/prime-hankos';
 import { requireEntityEncryptionPrivateKey } from '../../entity/auth/crypto';
 

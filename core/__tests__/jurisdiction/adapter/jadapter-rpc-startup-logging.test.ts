@@ -7,7 +7,7 @@ const readMarketMakerNodeSource = (): string => [
   'market-maker/node/mm-node-core.ts',
   'market-maker/node/mm-node-health.ts',
   'market-maker/node/mm-node-run.ts',
-].map(file => readFileSync(join(process.cwd(), 'core/orchestrator', file), 'utf8')).join('\n');
+].map(file => readFileSync(join(process.cwd(), 'core/node/orchestrator', file), 'utf8')).join('\n');
 
 // hub-node.ts goes last so declaration-order slices keep ending inside it.
 const readHubNodeSource = (): string =>
@@ -18,7 +18,7 @@ const readHubNodeSource = (): string =>
     'hub/node/hub-reserves.ts',
     'hub/node/hub-http.ts',
     'hub-node.ts',
-  ].map(file => readFileSync(join(process.cwd(), 'core/orchestrator', file), 'utf8')).join('\n');
+  ].map(file => readFileSync(join(process.cwd(), 'core/node/orchestrator', file), 'utf8')).join('\n');
 
 const readRpcAdapterSource = (): string => [
   'rpc-public.ts',
@@ -66,8 +66,8 @@ test('runtime dev startup status logs stay structured', () => {
   const runtimeFrameStart = readFileSync(join(process.cwd(), 'core/runtime/frame/lifecycle/start.ts'), 'utf8');
   const hubNode = readHubNodeSource();
   const marketMakerNode = readMarketMakerNodeSource();
-  const orchestrator = readFileSync(join(process.cwd(), 'core/orchestrator/orchestrator.ts'), 'utf8');
-  const wsClient = readFileSync(join(process.cwd(), 'core/network/p2p/ws-client.ts'), 'utf8');
+  const orchestrator = readFileSync(join(process.cwd(), 'core/node/orchestrator/orchestrator.ts'), 'utf8');
+  const wsClient = readFileSync(join(process.cwd(), 'core/node/network/p2p/ws-client.ts'), 'utf8');
   const bootstrapHub = readFileSync(join(process.cwd(), 'scripts/bootstrap-hub.ts'), 'utf8');
   const retiredLocalConfigPath = join(process.cwd(), 'core/jurisdiction/adapter/local-config.ts');
   const logger = readFileSync(join(process.cwd(), 'core/support/logger.ts'), 'utf8');

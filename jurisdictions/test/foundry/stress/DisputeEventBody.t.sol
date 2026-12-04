@@ -2,7 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {XlnFixture, XlnHanko} from "../helpers/XlnFixture.sol";
-import "../../../contracts/Types.sol";
+import "../../../modules/Types.sol";
 import {Vm} from "forge-std/Vm.sol";
 
 contract DisputeEventBodyTest is XlnFixture {

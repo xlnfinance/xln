@@ -1,14 +1,14 @@
 // Existing React remote Gate and Pay UI against a real supervised custody owner.
 import { expect, test } from '@playwright/test';
-import type { AggregatedHealth } from '../../core/orchestrator/orchestrator-types';
+import type { AggregatedHealth } from '../../core/node/orchestrator/orchestrator-types';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertSelectedNativeHub, readWalletCheckpoint } from './stack';
 import { readCommittedPayment } from './payment-evidence';
 import { decodeRuntimeManifestEntries } from '../../core/scripts/operations/hlt/boundary/worker-boundary';
-import { RemoteRuntimeAdapter } from '../../core/api/runtime-adapter/remote';
+import { RemoteRuntimeAdapter } from '../../core/node/api/runtime-adapter/remote';
 import type { RuntimeInput } from '../../core/runtime/types';
-import type { StorageAccountDoc, StorageEntityCoreDoc } from '../../core/storage/types';
+import type { StorageAccountDoc, StorageEntityCoreDoc } from '../../core/node/storage/types';
 import { deriveDelta } from '../../core/account/utils';
 import { BRAINVAULT_V1_SPEC_ID } from '../../brainvault/src/core/primitives/spec';
 

@@ -5,9 +5,9 @@ import { dirname, isAbsolute, normalize } from 'node:path';
 
 import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../../../protocol/boundary-validation';
 import { safeParse, serializeTaggedJson } from '../../../../protocol/serialization';
-import { validateRuntimeRecoveryBundle } from '../../../../storage/recovery/bundle';
-import type { RuntimeRecoveryBundleV1 } from '../../../../storage/recovery/bundle/types';
-import type { ConcreteCheckpointSourceExport } from '../../../../storage/read/concrete-checkpoint-source';
+import { validateRuntimeRecoveryBundle } from '../../../../node/storage/recovery/bundle';
+import type { RuntimeRecoveryBundleV1 } from '../../../../node/storage/recovery/bundle/types';
+import type { ConcreteCheckpointSourceExport } from '../../../../node/storage/read/concrete-checkpoint-source';
 import type { HltAuthorityEvidence } from './authority-evidence';
 import {
   HLT_AUTHORITY_SOURCE_BINDING_ALGORITHM,

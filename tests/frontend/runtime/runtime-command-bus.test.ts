@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { RuntimeInput } from '@xln/core/api/public/runtime-module';
+import type { RuntimeInput } from '@xln/core/node/api/public/runtime-module';
 import {
   clearRuntimeCommandReceipts,
   replayRuntimeCommandIntentsInOrder,
@@ -11,7 +11,7 @@ import {
   submitRuntimeCommand,
   type CommandReceipt,
 } from '../../../frontend/src/lib/stores/commands/runtimeCommandBus';
-import { RuntimeAdapterError } from '../../../core/api/runtime-adapter/errors';
+import { RuntimeAdapterError } from '../../../core/node/api/runtime-adapter/errors';
 import { listUnresolvedRemoteRuntimeCommandIntents } from '../../../frontend/src/lib/stores/commands/runtimeCommandIntent';
 import {
   findCommittedEmbeddedRuntimeInputHeight,
@@ -679,7 +679,7 @@ test('credit and collateral configure forms submit RuntimeInput through shared c
   const collateralSource = readFileSync('frontend/src/lib/components/Entity/account/ui/CollateralForm.svelte', 'utf8');
   const configureSource = readFileSync('frontend/src/lib/components/Entity/account/ui/AccountConfigurePanel.svelte', 'utf8');
   const accountWorkspaceSource = readFileSync('frontend/src/lib/components/Entity/workspace/AccountWorkspaceView.svelte', 'utf8');
-  const resolverSource = readFileSync('core/api/runtime-adapter/read/compact-view.ts', 'utf8');
+  const resolverSource = readFileSync('core/node/api/runtime-adapter/read/compact-view.ts', 'utf8');
 
   for (const source of [creditSource, collateralSource]) {
     expect(source).toContain('export let submitRuntimeInput');
@@ -702,12 +702,12 @@ test('credit and collateral configure forms submit RuntimeInput through shared c
 
 test('payment panel submits RuntimeInput through shared command path', () => {
   const paymentSource = readFileSync('frontend/src/lib/components/Entity/payments/PaymentPanel.svelte', 'utf8');
-  const paymentCommandSource = readFileSync('core/api/payments/command.ts', 'utf8');
+  const paymentCommandSource = readFileSync('core/node/api/payments/command.ts', 'utf8');
   const accountWorkspaceSource = readFileSync('frontend/src/lib/components/Entity/workspace/AccountWorkspaceView.svelte', 'utf8');
 
   expect(paymentSource).toContain('export let submitRuntimeInput');
   expect(paymentSource).toContain('await submitRuntimeInput(buildPaymentRuntimeInput({');
-  expect(paymentSource).toContain("import { buildPaymentRuntimeInput } from '@xln/core/api/payments/command'");
+  expect(paymentSource).toContain("import { buildPaymentRuntimeInput } from '@xln/core/node/api/payments/command'");
   expect(paymentCommandSource).toContain('): RuntimeInput => {');
   expect(paymentCommandSource).toContain('runtimeTxs: [],');
   expect(paymentCommandSource).toContain('entityInputs: [{');

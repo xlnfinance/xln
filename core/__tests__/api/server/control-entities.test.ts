@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { listLocalControlEntities } from '../../../api/server/control/entities';
+import { listLocalControlEntities } from '../../../node/api/server/control/entities';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { createEmptyEnv } from '../../../runtime';
 import type { EntityReplica } from '../../../entity/types';

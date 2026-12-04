@@ -12,11 +12,11 @@ import type { JReplica } from '../../../types/jurisdiction-runtime';
 import {
   assertStorageAccountDocBinding,
   validateStorageAccountDocValue,
-} from '../../../storage/schema/schema-state-docs';
+} from '../../../node/storage/schema/schema-state-docs';
 import {
   hydrateAccountDocFromStorage,
   projectPortableAccountDoc,
-} from '../../../storage/read/projections';
+} from '../../../node/storage/read/projections';
 import {
   normalizeTsWorkerAccountId,
   TS_ACCOUNT_LOGICAL_SHARDS,

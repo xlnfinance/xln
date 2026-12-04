@@ -1,5 +1,5 @@
 import { get, writable } from 'svelte/store';
-import type { RuntimeActivityEvent, RuntimeAdapterGraphFrame } from '@xln/core/api/public/runtime-module';
+import type { RuntimeActivityEvent, RuntimeAdapterGraphFrame } from '@xln/core/node/api/public/runtime-module';
 import { compileNetworkMachine, presentationNetworkMachine, type NetworkMachine, type NetworkMachineStep } from '#lib/network3d/networkMachine.ts';
 import { networkMachinePresentation } from './networkMachineDemoStore';
 import {

@@ -6,9 +6,9 @@ import type {
   RuntimeAdapterSendResult,
   RuntimeAdapterStatus,
   RuntimeInput,
-} from '@xln/core/api/public/runtime-module';
-import type { RuntimeAdapterSendOptions } from '@xln/core/api/runtime-adapter/types';
-import { RemoteRuntimeAdapter } from '../../../../core/api/runtime-adapter/remote';
+} from '@xln/core/node/api/public/runtime-module';
+import type { RuntimeAdapterSendOptions } from '@xln/core/node/api/runtime-adapter/types';
+import { RemoteRuntimeAdapter } from '../../../../core/node/api/runtime-adapter/remote';
 import { sameWsEndpoint } from '#lib/utils/runtime/wsUrl.ts';
 
 export type RuntimeHandle = {

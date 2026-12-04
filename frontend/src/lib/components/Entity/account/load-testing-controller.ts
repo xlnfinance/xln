@@ -1,10 +1,10 @@
 import { asTokenId } from '@xln/core/protocol/units';
 import { wholeUsdToTokenAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
-import type { Profile, RuntimeInput, XLNModule } from '@xln/core/api/public/runtime-module';
-import { getJurisdictionStackId } from '@xln/core/api/public/runtime-module';
+import type { Profile, RuntimeInput, XLNModule } from '@xln/core/node/api/public/runtime-module';
+import { getJurisdictionStackId } from '@xln/core/node/api/public/runtime-module';
 import { hasCertifiedEntityEncryptionKey, normalizeEntityId } from '../payment-routing';
-import { buildPaymentRuntimeInput } from '@xln/core/api/payments/command';
+import { buildPaymentRuntimeInput } from '@xln/core/node/api/payments/command';
 import { quotePaymentCandidateRoutes } from '../payments/runtime/payment-route-quote';
 import type { PaymentPanelView } from '../payments/payment-panel-view';
 import { planSameJSwapCommand, resolveSameJSwapPartyRoles } from '../swap/commands/same-j-swap-command';

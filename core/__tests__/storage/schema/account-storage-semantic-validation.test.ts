@@ -8,13 +8,13 @@ import { validateDelta } from '../../../account/validation/delta-validation';
 import { PersistentAccountStateMap, requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { LIMITS, TOKENS } from '../../../config/constants';
 import { UINT256_MAX } from '../../../protocol/boundary/integer-ranges';
-import { decodeValidatedBuffer, encodeBuffer } from '../../../storage/codec/codec';
-import { hydrateAccountDocFromStorage, projectAccountDoc } from '../../../storage/read/projections';
+import { decodeValidatedBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
+import { hydrateAccountDocFromStorage, projectAccountDoc } from '../../../node/storage/read/projections';
 import {
   assertStorageAccountDocBinding,
   validateStorageAccountDocValue,
-} from '../../../storage/schema/authoritative-schema';
-import type { StorageAccountDoc } from '../../../storage/types';
+} from '../../../node/storage/schema/authoritative-schema';
+import type { StorageAccountDoc } from '../../../node/storage/types';
 import { entity, makeAccount } from '../.././helpers/cross-j';
 
 const digest = (byte: string): string => `0x${byte.repeat(32)}`;

@@ -1,4 +1,4 @@
-import type { RuntimeActivityEvent } from '@xln/core/api/public/runtime-module';
+import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 
 /** Terminal events name adjacent accounts. They do not certify an end recipient. */
 export function paymentReceiptFacts(name: string, data: Record<string, unknown>) {

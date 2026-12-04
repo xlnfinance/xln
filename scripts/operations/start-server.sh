@@ -136,7 +136,7 @@ fi
 if [[ "$XLN_START_ASSERT_ONLY_ACTIVE" -ne 1 ]]; then
   xln_kill_by_pattern "scripts/operations/start-custody.sh" start-server
   xln_kill_by_pattern "core/scripts/operations/custody/start-custody-prod.ts" start-server
-  xln_kill_by_pattern "core/api/server/index.ts --port ${XLN_MESH_CUSTODY_DAEMON_PORT} --host 127.0.0.1 --server-id custody-daemon-${XLN_MESH_CUSTODY_DAEMON_PORT}" start-server
+  xln_kill_by_pattern "core/node/api/server/index.ts --port ${XLN_MESH_CUSTODY_DAEMON_PORT} --host 127.0.0.1 --server-id custody-daemon-${XLN_MESH_CUSTODY_DAEMON_PORT}" start-server
   xln_kill_by_port "$XLN_MESH_CUSTODY_PORT" start-server
   xln_kill_by_port "$XLN_MESH_CUSTODY_DAEMON_PORT" start-server
   xln_kill_by_port "$API_PORT" start-server
@@ -146,7 +146,7 @@ unset XLN_LOCAL_TEST_LEASE_MODE XLN_LOCAL_TEST_LEASE_POOL XLN_LOCAL_TEST_LEASE_B
 unset XLN_LOCAL_TEST_LEASE_GUARD XLN_LOCAL_TEST_LEASE_OWNER_PID XLN_LOCAL_TEST_LEASE_REPO_ROOT
 
 ORCHESTRATOR_ARGS=(
-  core/orchestrator/orchestrator.ts
+  core/node/orchestrator/orchestrator.ts
   --host 127.0.0.1
   --port "$API_PORT"
   --public-ws-base-url "$PUBLIC_WS_BASE_URL"

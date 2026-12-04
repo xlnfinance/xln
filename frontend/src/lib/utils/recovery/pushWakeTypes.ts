@@ -1,4 +1,4 @@
-import type { PushPlatformV1 } from '@xln/core/watchtower/push/types';
+import type { PushPlatformV1 } from '@xln/core/node/watchtower/push/types';
 export type PushWakeDeviceToken = {
   token: string;
   platform: PushPlatformV1;

@@ -4,9 +4,9 @@ import { computeAccountStateRoot } from '../../../account/commitment/state-root'
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { assertAccountLendingCovenants } from '../../../protocol/dispute/lending-covenant';
-import { decodeValidatedBuffer, encodeBuffer } from '../../../storage/codec/codec';
-import { hydrateAccountDocFromStorage, projectPortableAccountDoc } from '../../../storage/read/projections';
-import { validateStorageAccountDocValue } from '../../../storage/schema/authoritative-schema';
+import { decodeValidatedBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
+import { hydrateAccountDocFromStorage, projectPortableAccountDoc } from '../../../node/storage/read/projections';
+import { validateStorageAccountDocValue } from '../../../node/storage/schema/authoritative-schema';
 import type { AccountReplica, AccountTx } from '../../../types/account';
 import { entity, makeAccount, putTestAccountDelta } from '../../helpers/cross-j';
 

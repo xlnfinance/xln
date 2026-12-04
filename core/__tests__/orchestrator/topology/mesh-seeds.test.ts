@@ -6,7 +6,7 @@ import {
   readMeshSeedOverrides,
   requireMeshRootSeed,
   resolveMeshRuntimeSeed,
-} from '../../../orchestrator/mesh/mesh-seeds';
+} from '../../../node/orchestrator/mesh/mesh-seeds';
 
 describe('mesh operator seed derivation', () => {
   test('derives stable domain-separated child secrets without exposing the root', () => {
@@ -37,7 +37,7 @@ describe('mesh operator seed derivation', () => {
   });
 
   test('production mesh startup contains no public child runtime seeds', () => {
-    const orchestrator = readFileSync('core/orchestrator/orchestrator.ts', 'utf8');
+    const orchestrator = readFileSync('core/node/orchestrator/orchestrator.ts', 'utf8');
     const startup = readFileSync('scripts/operations/start-server.sh', 'utf8');
     const devStartup = readFileSync('scripts/dev/run-dev.sh', 'utf8');
     expect(orchestrator).not.toContain("seed: 'xln-mesh-mm'");

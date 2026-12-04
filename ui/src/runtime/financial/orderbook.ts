@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { StorageEntityCoreDoc } from '@xln/core/storage/types';
-import type { RuntimeAdapterEntitySummary } from '@xln/core/api/public/runtime-module';
-import type { RuntimeAdapterPortableBookPage } from '@xln/core/api/runtime-adapter/read/compact-view';
-import { decodeMarketWireResponse, encodeMarketWireMessage } from '@xln/core/network/relay/market/wire';
-import type { RelayMarketSnapshotPayload } from '@xln/core/network/relay/market/aggregate';
-import type { MarketSideLevel } from '@xln/core/network/relay/market/snapshot';
+import type { StorageEntityCoreDoc } from '@xln/core/node/storage/types';
+import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
+import type { RuntimeAdapterPortableBookPage } from '@xln/core/node/api/runtime-adapter/read/compact-view';
+import { decodeMarketWireResponse, encodeMarketWireMessage } from '@xln/core/node/network/relay/market/wire';
+import type { RelayMarketSnapshotPayload } from '@xln/core/node/network/relay/market/aggregate';
+import type { MarketSideLevel } from '@xln/core/node/network/relay/market/snapshot';
 import { getSwapPairOrientation } from '@xln/core/account/utils';
-import { getSwapLotScaleForDecimals } from '@xln/core/swapbook/types';
+import { getSwapLotScaleForDecimals } from '@xln/core/books/swap/types';
 import { selectRelaySnapshot, selectOrderbookSource } from './relay-book-snapshot';
 import {
   resolveOrderbookRelayWsUrl,

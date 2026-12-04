@@ -3,16 +3,16 @@ import { createEmptyEnv } from '../../../runtime';
 import { canonicalEntitySeed, importEntity } from '../../../runtime/registration/entity-creation';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { deriveMnemonicCustodySeed } from '../../../runtime/registration/entity-creation/mnemonic-seed';
-import { deriveMeshChildSeed } from '../../../orchestrator/mesh/mesh-seeds';
+import { deriveMeshChildSeed } from '../../../node/orchestrator/mesh/mesh-seeds';
 import { applyRuntimeTx } from '../../../runtime/tx/tx-handlers';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../../protocol/serialization';
 import { validateRuntimeTx } from '../../../runtime/decode/runtime-tx';
-import { restoreEntityKeysFromAuthoritativeSnapshot } from '../../../storage/recovery/load';
+import { restoreEntityKeysFromAuthoritativeSnapshot } from '../../../node/storage/recovery/load';
 import { requireEntityEncryptionPrivateKey } from '../../../entity/auth/crypto';
 import {
   buildDurableRuntimeMachineSnapshot,
   restoreDurableRuntimeSnapshot,
-} from '../../../storage/wal/snapshot';
+} from '../../../node/storage/wal/snapshot';
 
 const SIGNER_ID = `0x${'34'.repeat(20)}`;
 const CONFIG = {

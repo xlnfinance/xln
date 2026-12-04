@@ -4,7 +4,7 @@ import { getBytes, hexlify, Wallet } from 'ethers';
 import * as runtime from '../../../core/runtime';
 import { deriveSignerKeySync } from '../../../core/account/crypto';
 import { getLiveJAdapter } from '../../../core/runtime/j-submit/live-jadapters';
-import { readStorageFrameRecord } from '../../../core/storage/read/read';
+import { readStorageFrameRecord } from '../../../core/node/storage/read/read';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { isBatchEmpty } from '../../../core/jurisdiction/machine/batch';
 import { assertCanonicalSettlementWorkspace } from '../../../core/account/tx/handlers/settlement/transition';

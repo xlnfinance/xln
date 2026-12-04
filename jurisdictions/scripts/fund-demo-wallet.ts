@@ -18,7 +18,7 @@ import { generateLazyEntityId } from '../../core/entity/factory';
 import { prepareSignedBatch } from '../../core/hanko/batch';
 import { createEmptyBatch } from '../../core/jurisdiction/machine/batch';
 import { deriveJurisdictionSignerIndex } from '../../core/jurisdiction/machine/config/signer-derivation';
-import { Depository__factory } from '../typechain-types/factories/contracts/Depository.sol/Depository__factory';
+import { Depository__factory } from '../typechain-types/factories/modules/Depository.sol/Depository__factory';
 
 type PublicJurisdiction = Readonly<{
   name: string;

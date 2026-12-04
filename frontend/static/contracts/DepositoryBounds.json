@@ -1,7 +1,7 @@
 {
   "_format": "hh3-artifact-1",
   "contractName": "DepositoryBounds",
-  "sourceName": "contracts/DepositoryBounds.sol",
+  "sourceName": "modules/DepositoryBounds.sol",
   "abi": [
     {
       "inputs": [],
@@ -783,6 +783,6 @@
   "linkReferences": {},
   "deployedLinkReferences": {},
   "immutableReferences": {},
-  "inputSourceName": "project/contracts/DepositoryBounds.sol",
-  "buildInfoId": "solc-0_8_37-8ded33bf55dc036897fa509596fb1970c0c765d0"
+  "inputSourceName": "project/modules/DepositoryBounds.sol",
+  "buildInfoId": "solc-0_8_37-548f01c9146ca636aabd69c696026a6f68c396bd"
 }

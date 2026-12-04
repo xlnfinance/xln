@@ -11,7 +11,7 @@ import { accountDisputeConfig, gossipProfile } from '../../runtime/financial/rol
 import { parseAmount, shortId, amountInputText } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import type { WalletView } from '../../runtime/views';
-import type { RuntimeAdapterEntitySummary } from '@xln/core/api/public/runtime-module';
+import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 import { useAdapterRead } from '../../runtime/hooks';
 import { getEmbeddedEnv } from '../../runtime/adapter';
 import { accountOpenedOrPending } from '../../runtime/hosted';

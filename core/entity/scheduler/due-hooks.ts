@@ -7,14 +7,14 @@ import type {
 } from './types';
 import { getEntityCertifiedJurisdictionHeight } from '../../jurisdiction/machine/history/height';
 import { createStructuredLogger, shortHash, shortId } from '../../support/logger';
-import { programPaymentTermination } from '../../paybook/lifecycle';
+import { programPaymentTermination } from '../../books/pay/lifecycle';
 import type { DerivedDeadline, DerivedSecretAckTimeout } from './derived-deadlines';
 import { J_BATCH_CONTRACT_LIMITS } from '../../jurisdiction/machine/batch';
 import { createDueHookPlan, type DueHookPlan } from './due-hook-types';
 import { processDisputeDeadlineHook } from './dispute-deadline-hook';
 import { processBoardHankoRefreshHook } from './board-hanko-refresh-hook';
-import { isDisputeReadyPayment } from '../../paybook/views';
-import { settleOverdueLendingLoan } from '../../lendbook/lifecycle';
+import { isDisputeReadyPayment } from '../../books/pay/views';
+import { settleOverdueLendingLoan } from '../../books/lend/lifecycle';
 import { scheduleHook } from './hook-state';
 
 const crontabLog = createStructuredLogger('entity.crontab');

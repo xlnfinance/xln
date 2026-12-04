@@ -8,7 +8,7 @@ import {
   hasSwapPairPolicyForDimensions,
 } from '../../../account/utils';
 import { CATALOG_TOKENS, defaultTokensForJurisdiction } from '../../../jurisdiction/machine/config/default-tokens';
-import { getBootstrapCreditAmount } from '../../../orchestrator/mesh/mesh-common';
+import { getBootstrapCreditAmount } from '../../../node/orchestrator/mesh/mesh-common';
 
 describe('supported-token metadata boundary', () => {
   test('Base USDC financial amounts use its canonical six decimals', () => {

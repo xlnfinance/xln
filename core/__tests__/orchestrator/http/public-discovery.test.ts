@@ -3,10 +3,10 @@ import {
   buildPublicHubDiscoveryPayload,
   getDebugEntityEntries,
   parseDebugEntityLimit,
-} from '../../../orchestrator/hub/public-discovery';
-import { maybeHandleOrchestratorDebugApi } from '../../../orchestrator/debug-api';
-import type { HubChild, MarketMakerChild } from '../../../orchestrator/orchestrator-types';
-import { createRelayStore } from '../../../network/relay/store';
+} from '../../../node/orchestrator/hub/public-discovery';
+import { maybeHandleOrchestratorDebugApi } from '../../../node/orchestrator/debug-api';
+import type { HubChild, MarketMakerChild } from '../../../node/orchestrator/orchestrator-types';
+import { createRelayStore } from '../../../node/network/relay/store';
 
 const RUNTIME_ID = '0x' + '11'.repeat(20);
 const TESTNET_HUB_ID = '0x' + 'aa'.repeat(32);

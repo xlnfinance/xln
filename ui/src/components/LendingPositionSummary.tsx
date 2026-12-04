@@ -1,4 +1,4 @@
-import { lendingLoanMaximumAmount } from '@xln/core/lendbook/state';
+import { lendingLoanMaximumAmount } from '@xln/core/books/lend/state';
 import { formatAmount, formatMoney } from '../runtime/format';
 import { isLendingLoanRepayable, type LendingLoan, type LendingSavings } from '../runtime/financial/lending';
 import { tokenCatalogMeta } from '../runtime/financial/swap-assets/metadata';

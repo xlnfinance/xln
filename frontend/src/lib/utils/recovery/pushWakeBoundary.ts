@@ -1,5 +1,5 @@
 import { getAddress } from 'ethers';
-import type { PushPlatformV1 } from '@xln/core/watchtower/push/types';
+import type { PushPlatformV1 } from '@xln/core/node/watchtower/push/types';
 const VALID_PLATFORMS = new Set<PushPlatformV1>(['ios', 'android', 'web', 'desktop']);
 const MAX_DEVICE_TOKEN_LENGTH = 4096;
 

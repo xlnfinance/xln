@@ -15,8 +15,8 @@ import {
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { createTestJReplica } from '../../helpers/j-replica';
-import { readStorageFrameRecord } from '../../../storage';
-import { buildStorageLiveReplicaMetaCommitment } from '../../../storage/replica/replicas';
+import { readStorageFrameRecord } from '../../../node/storage';
+import { buildStorageLiveReplicaMetaCommitment } from '../../../node/storage/replica/replicas';
 import type { RuntimeReplica } from '../../../runtime/types';
 
 const cleanupRuntimeStorage = (dbRoot: string, runtimeId: string): void => {

@@ -29,8 +29,8 @@ import {
   startP2P,
   startRuntimeLoop,
 } from '../../runtime.ts';
-import { createHubDirectRuntimeRoute } from '../../orchestrator/hub/hub-runtime-transport';
-import { startStandaloneRelayServer } from '../../network/relay/standalone-server';
+import { createHubDirectRuntimeRoute } from '../../node/orchestrator/hub/hub-runtime-transport';
+import { startStandaloneRelayServer } from '../../node/network/relay/standalone-server';
 import {
   deriveSignerAddressSync,
   deriveSignerKeySync,
@@ -54,8 +54,8 @@ import {
 import { assertScenarioRpcOutsideDev } from '../harness/scenario-isolation';
 import { ensureLiveJAdapterForReplica } from '../../runtime/recovery/j-adapter-restore';
 import { deriveDelta, isLeftEntity } from '../../account/utils';
-import { DEFAULT_SPREAD_DISTRIBUTION } from '../../swapbook';
-import { hasCrossJurisdictionBookOrder } from '../../swapbook/cross-j';
+import { DEFAULT_SPREAD_DISTRIBUTION } from '../../books/swap';
+import { hasCrossJurisdictionBookOrder } from '../../books/swap/cross-j';
 import type { AccountReplica } from '../../types/account';
 import {
   assertAccountsOpenPhase,

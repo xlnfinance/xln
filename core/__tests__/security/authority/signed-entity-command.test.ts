@@ -49,8 +49,8 @@ import {
   getCertifiedBoardNodeStore,
 } from '../../../jurisdiction/machine/board-registry';
 import { applyRuntimeInput, createEmptyEnv, enqueueRuntimeInput, processRuntime } from '../../../runtime';
-import { hydrateEntityStateFromStorage } from '../../../storage/read/hydration';
-import { projectEntityCoreDoc } from '../../../storage/read/projections';
+import { hydrateEntityStateFromStorage } from '../../../node/storage/read/hydration';
+import { projectEntityCoreDoc } from '../../../node/storage/read/projections';
 import type { ConsensusConfig, EntityReplica, EntityState, Proposal } from '../../../entity/types';
 import type { RuntimeReplica, RoutedEntityInput } from '../../../runtime/types';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';

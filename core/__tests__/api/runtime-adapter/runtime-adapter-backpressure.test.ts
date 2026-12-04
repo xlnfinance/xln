@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   forgetRuntimeAdapterClient,
   handleRuntimeAdapterMessage,
-} from '../../../api/runtime-adapter/server';
+} from '../../../node/api/runtime-adapter/server';
 import { createEmptyEnv } from '../../../runtime';
 
 describe('runtime adapter socket backpressure', () => {

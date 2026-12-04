@@ -1,8 +1,8 @@
-import { RemoteRuntimeAdapter } from '../../../api/runtime-adapter/remote';
+import { RemoteRuntimeAdapter } from '../../../node/api/runtime-adapter/remote';
 import { readInheritedChildSecrets } from '../../../support/process/child-secrets';
-import { CreditLedger } from '../../../orchestrator/credit-officer/ledger';
-import { CreditOfficer } from '../../../orchestrator/credit-officer/officer';
-import { creditOfficerHttp } from '../../../orchestrator/credit-officer/http';
+import { CreditLedger } from '../../../node/orchestrator/credit-officer/ledger';
+import { CreditOfficer } from '../../../node/orchestrator/credit-officer/officer';
+import { creditOfficerHttp } from '../../../node/orchestrator/credit-officer/http';
 
 if (process.env['XLN_CREDIT_OFFICER_TESTNET'] !== '1') throw new Error('CREDIT_OFFICER_DISABLED');
 const secrets = readInheritedChildSecrets();

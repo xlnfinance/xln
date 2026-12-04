@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
-import { applyCommand, commitBookOverlay, createBook } from '../../../../swapbook';
-import { projectPortableBook, decodePortableBook } from '../../../../storage/schema/book/portable';
+import { applyCommand, commitBookOverlay, createBook } from '../../../../books/swap';
+import { projectPortableBook, decodePortableBook } from '../../../../node/storage/schema/book/portable';
 import { safeParse, safeStringify } from '../../../../protocol/serialization';
 
 describe('portable recovery book codec', () => {

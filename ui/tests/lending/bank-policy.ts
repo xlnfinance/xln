@@ -1,11 +1,11 @@
 import { expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { RemoteRuntimeAdapter } from '../../../core/api/runtime-adapter/remote';
+import { RemoteRuntimeAdapter } from '../../../core/node/api/runtime-adapter/remote';
 import { decodeRuntimeManifestEntries } from '../../../core/scripts/operations/hlt/boundary/worker-boundary';
-import type { AggregatedHealth } from '../../../core/orchestrator/orchestrator-types';
-import type { StorageAccountDoc } from '../../../core/storage/types';
-import type { RuntimeAdapterViewFrame } from '../../../core/api/public/runtime-module';
+import type { AggregatedHealth } from '../../../core/node/orchestrator/orchestrator-types';
+import type { StorageAccountDoc } from '../../../core/node/storage/types';
+import type { RuntimeAdapterViewFrame } from '../../../core/node/api/public/runtime-module';
 import type { EntityTx } from '../../../core/types/entity-tx';
 import type { LendingTermId } from '../../../core/types/finance/lending';
 import type { Parties } from './financial-evidence';

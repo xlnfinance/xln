@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { keccak256, toUtf8Bytes } from 'ethers';
 import cancelAckVector from '../../../../rscore/fixtures/native-cross-cancel-ack-v1.json';
-import { decodeBuffer, encodeBuffer } from '../../../storage/codec/codec';
+import { decodeBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
 import { validateDeliverableEntityInput } from '../../../runtime/delivery/topology/routing-validation';
 
 import { routeInboundP2PEntityInput, resolveRuntimeIdForEntity } from '../../../runtime/delivery/topology/entity-routing';

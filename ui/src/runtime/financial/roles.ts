@@ -1,4 +1,4 @@
-import type { Profile, RuntimeAdapterEntitySummary } from '@xln/core/api/public/runtime-module';
+import type { Profile, RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 import type { AccountDisputeConfig, AccountRoleEvidence } from '@xln/core/account/config/dispute-config';
 import { defaultAccountDisputeConfigForRoleEvidence } from '@xln/core/account/config/dispute-config';
 

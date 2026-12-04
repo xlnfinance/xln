@@ -6,7 +6,7 @@ import {
   resolveBootstrapFunderIndex,
   resolveFaucetFunderIndex,
   STACK_MANAGER_E2E_FUNDER_INDEX,
-} from '../../../orchestrator/support/anvil-dev-accounts';
+} from '../../../node/orchestrator/support/anvil-dev-accounts';
 
 const CORE_ROOT = join(import.meta.dir, '../../..');
 

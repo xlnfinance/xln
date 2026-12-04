@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 
 import type { RoutedEntityInput, RuntimeEntityInputsEnvelope } from '../../../runtime/types';
 import { retryFailure } from '../../../protocol/errors/failure-taxonomy';
-import { RuntimeP2P } from '../../../network/p2p/p2p';
+import { RuntimeP2P } from '../../../node/network/p2p/p2p';
 import { createEmptyEnv } from '../../../runtime';
 import { signRuntimeEntityInputsEnvelope } from '../../../runtime/admit/entity-input-envelope-auth.ts';
 

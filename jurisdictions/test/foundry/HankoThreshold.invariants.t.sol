@@ -5,8 +5,8 @@ import {Test, console} from "forge-std/Test.sol";
 import {XlnFixture} from "./helpers/XlnFixture.sol";
 import {HankoThresholdHandler} from "./handlers/HankoThresholdHandler.sol";
 import {XlnHanko} from "./helpers/XlnHanko.sol";
-import "../../contracts/HankoVerifier.sol";
-import "../../contracts/EntityTypes.sol";
+import "../../modules/HankoVerifier.sol";
+import "../../modules/EntityTypes.sol";
 
 /// @notice Task C4, target 4: Hanko quorum cannot be satisfied below the
 ///         declared threshold weight, and HANKO_FIRST_MEMBER_EOA_REQUIRED

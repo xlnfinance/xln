@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 
-import { applyCommand, computeBookHash, createBook, getBookOrder, getBookOrders, resumeCrossedBook } from '../../../swapbook/core';
-import { commitBookOverlay } from '../../../swapbook/book-overlay';
-import { getSwapExactQuoteLotMultipleAtPriceForDimensions } from '../../../swapbook/types';
+import { applyCommand, computeBookHash, createBook, getBookOrder, getBookOrders, resumeCrossedBook } from '../../../books/swap/core';
+import { commitBookOverlay } from '../../../books/swap/book-overlay';
+import { getSwapExactQuoteLotMultipleAtPriceForDimensions } from '../../../books/swap/types';
 
 const activeOrderIds = (book: ReturnType<typeof createBook>): string[] =>
   getBookOrders(book).map((order) => order.orderId).sort();

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { enterStack } from './stack';
-import type { RuntimeAdapter } from '../../core/api/runtime-adapter/types';
-import type { RuntimeAdapterViewFrame } from '../../core/api/public/runtime-module';
+import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame } from '../../core/node/api/public/runtime-module';
 import { getJurisdictionStackId } from '../../core/jurisdiction/machine/jurisdiction-stack';
 
 const target = `0x${'22'.repeat(32)}`;

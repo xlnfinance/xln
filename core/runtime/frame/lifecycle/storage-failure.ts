@@ -6,9 +6,9 @@ import {
   publishRuntimeFrameTransaction,
 } from '../transaction';
 
-import type { RuntimeFrameCommitStatus } from '../../../storage/commit/commit-status';
+import type { RuntimeFrameCommitStatus } from '../../../node/storage/commit/commit-status';
 
-export type { RuntimeFrameCommitStatus } from '../../../storage/commit/commit-status';
+export type { RuntimeFrameCommitStatus } from '../../../node/storage/commit/commit-status';
 
 /**
  * Resolve a storage error without guessing whether an unknown WAL append won.

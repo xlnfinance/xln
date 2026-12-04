@@ -5,7 +5,7 @@ import type {
   RuntimeAdapterEntitySummary,
   RuntimeAdapterViewFrame,
   EntityReplica,
-} from '@xln/core/api/public/runtime-module';
+} from '@xln/core/node/api/public/runtime-module';
 import type { AccountReadView, EntityReadState, EntityReadView } from './entity-panel-types';
 import { unwrapLiveRuntimeEnv } from '#lib/utils/runtime/liveRuntimeEnv.ts';
 

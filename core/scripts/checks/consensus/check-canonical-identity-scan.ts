@@ -11,7 +11,7 @@ import type { RuntimeReplica } from '../../../runtime/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 
 const readText = (path: string): string => {
-  if (path === 'core/orchestrator/hub-node.ts') {
+  if (path === 'core/node/orchestrator/hub-node.ts') {
     return [
       'hub/node/token-catalog.ts',
       'hub/node/hub-jurisdiction-binding.ts',
@@ -20,17 +20,17 @@ const readText = (path: string): string => {
       'hub/node/hub-http.ts',
       'hub-node.ts',
     ]
-      .map(file => readFileSync(`core/orchestrator/${file}`, 'utf8'))
+      .map(file => readFileSync(`core/node/orchestrator/${file}`, 'utf8'))
       .join('\n');
   }
-  if (path !== 'core/orchestrator/mm-node.ts') return readFileSync(path, 'utf8');
+  if (path !== 'core/node/orchestrator/mm-node.ts') return readFileSync(path, 'utf8');
   return [
     'mm-node.ts',
     'market-maker/node/mm-node-core.ts',
     'market-maker/node/mm-node-health.ts',
     'market-maker/node/mm-node-run.ts',
   ]
-    .map(file => readFileSync(`core/orchestrator/${file}`, 'utf8'))
+    .map(file => readFileSync(`core/node/orchestrator/${file}`, 'utf8'))
     .join('\n');
 };
 
@@ -96,7 +96,7 @@ for (const [path, markers] of [
     '? getJReplicaByJurisdictionRef(env, configuredName)',
     ': getJReplicaByName(env, configuredName);',
   ]],
-  ['core/orchestrator/hub-node.ts', [
+  ['core/node/orchestrator/hub-node.ts', [
     'const sameJurisdictionRef = (left: unknown, right: unknown): boolean => {',
     'return Boolean(leftRef && rightRef && leftRef === rightRef);',
     'DEBUG_RESERVE_JURISDICTION_REF_INVALID',
@@ -105,16 +105,16 @@ for (const [path, markers] of [
     'if (getJurisdictionIdentityRef(candidate) === targetRef) return { name, replica };',
     'sameJurisdictionRef(identity, jurisdiction)',
   ]],
-  ['core/orchestrator/mm-node.ts', [
+  ['core/node/orchestrator/mm-node.ts', [
     'const sameJurisdiction = (',
     'return Boolean(left.jurisdictionRef && right.jurisdictionRef && left.jurisdictionRef === right.jurisdictionRef);',
     'compareStableText(left.context.jurisdictionRef, right.context.jurisdictionRef)',
   ]],
-  ['core/orchestrator/mesh/mesh-jurisdictions.ts', [
+  ['core/node/orchestrator/mesh/mesh-jurisdictions.ts', [
     'const exactMatch = entries.find((entry) => sameMeshRpc(entry.rpc, requestedRpc));',
     'entries.find(isPrimaryJurisdiction)',
   ]],
-  ['core/api/server/catalog/jurisdictions.ts', [
+  ['core/node/api/server/catalog/jurisdictions.ts', [
     'const displayName = normalizeJurisdictionDisplayName(previous[\'name\']) || targetKey;',
     'name: displayName',
     'selectWritableJurisdictionKey(jurisdictions, undefined, [rpcUrl, publicRpc])',
@@ -129,20 +129,20 @@ for (const [path, forbidden] of [
     'if (!isJurisdictionStackRef(raw)) return getJReplicaByName(env, raw);',
     'sameJurisdictionIdentityOrNameOnlyFallback',
   ]],
-  ['core/orchestrator/hub-node.ts', [
+  ['core/node/orchestrator/hub-node.ts', [
     'sameJurisdictionIdentityOrNameOnlyFallback',
     'sameJurisdictionRefOrNameFallback',
     "normalized === 'arrakis'",
     "normalized === 'wakanda'",
   ]],
-  ['core/orchestrator/mm-node.ts', [
+  ['core/node/orchestrator/mm-node.ts', [
     'sameJurisdictionIdentityOrNameOnlyFallback',
     'sameJurisdictionRefOrNameFallback',
   ]],
-  ['core/orchestrator/mesh/mesh-jurisdictions.ts', [
+  ['core/node/orchestrator/mesh/mesh-jurisdictions.ts', [
     "map['arrakis']",
   ]],
-  ['core/api/server/catalog/jurisdictions.ts', [
+  ['core/node/api/server/catalog/jurisdictions.ts', [
     "jurisdictions['arrakis']",
     'arrakisDisplayName',
     'existingArrakis',

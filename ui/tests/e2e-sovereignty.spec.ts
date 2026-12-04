@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { deriveRuntimeRecoveryLookupKey } from '../../core/storage/recovery/bundle/crypto';
+import { deriveRuntimeRecoveryLookupKey } from '../../core/node/storage/recovery/bundle/crypto';
 import { enterStack, fundFromHub, readWalletCheckpoint } from './stack';
 
 /** The stand runs its own watchtower; a deployed stack names its own. */

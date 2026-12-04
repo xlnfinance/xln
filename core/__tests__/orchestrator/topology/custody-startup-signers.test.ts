@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
 import { recoverAddress } from 'ethers';
 import { clearSignerKeys, deriveSignerAddressSync, signDigest } from '../../../account/crypto';
-import { decodeStartupSigners } from '../../../api/server/startup-signers';
+import { decodeStartupSigners } from '../../../node/api/server/startup-signers';
 import {
   buildCrossLoadStartupSignerLabels,
   crossLoadSignerLabels,
   deriveManagedSignerInventory,
-} from '../../../orchestrator/mesh/mesh-seeds';
+} from '../../../node/orchestrator/mesh/mesh-seeds';
 import { safeStringify } from '../../../protocol/serialization';
 import { closeInfraDb, closeRuntimeDb, main } from '../../../runtime';
 

@@ -6,7 +6,7 @@ import { sendRuntimeInput } from '../commands';
  * `buildDebtEnforcementRuntimeInputFromProjection` the frontend sends.
  */
 import type { DebtEntry } from '@xln/core/types/finance/debt';
-import type { RuntimeAdapterViewFrame } from '@xln/core/api/public/runtime-module';
+import type { RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import { getXLN } from '../xln-loader';
 
 export type DebtGroup = {

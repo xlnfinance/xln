@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
-import type { AggregatedHealth } from '../../../orchestrator/orchestrator-types';
-import { buildPrometheusMetrics } from '../../../orchestrator/prometheus';
+import type { AggregatedHealth } from '../../../node/orchestrator/orchestrator-types';
+import { buildPrometheusMetrics } from '../../../node/orchestrator/prometheus';
 
 // Only the fields the metrics builder reads.
 const health = {

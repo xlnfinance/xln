@@ -13,10 +13,10 @@ import {
   parseManagedProcessTable,
   readManagedProcessTable,
   type ManagedProcessOps,
-} from '../../../orchestrator/process/managed-runtime-leases';
-import type { ManagedRuntimeSpec } from '../../../orchestrator/orchestrator-types';
-import { closeRelayClientsForReset } from '../../../network/relay/reset';
-import { createRelayStore } from '../../../network/relay/store';
+} from '../../../node/orchestrator/process/managed-runtime-leases';
+import type { ManagedRuntimeSpec } from '../../../node/orchestrator/orchestrator-types';
+import { closeRelayClientsForReset } from '../../../node/network/relay/reset';
+import { createRelayStore } from '../../../node/network/relay/store';
 import { safeStringify } from '../../../protocol/serialization';
 
 const fakePsChild = () => {
@@ -46,7 +46,7 @@ test('managed process discovery fails closed on spawn error and non-zero exit', 
 
 test('managed process table binds a PID to its OS birth time', () => {
   const entries = parseManagedProcessTable(
-    '  4321 Wed Jul 22 07:55:36 2026 bun core/orchestrator/hub-node.ts --name H1\n',
+    '  4321 Wed Jul 22 07:55:36 2026 bun core/node/orchestrator/hub-node.ts --name H1\n',
   );
   expect(entries).toHaveLength(1);
   expect(entries[0]?.pid).toBe(4321);
@@ -65,12 +65,12 @@ test('managed process table binds a PID to its OS birth time', () => {
 test('malformed persisted runtime lease fails closed instead of being ignored', () => {
   const directory = mkdtempSync(join(tmpdir(), 'xln-managed-lease-invalid-'));
   const spec: ManagedRuntimeSpec = {
-    role: 'hub', name: 'H1', script: 'core/orchestrator/hub-node.ts', apiPort: 21001, dbPath: '/tmp/h1',
+    role: 'hub', name: 'H1', script: 'core/node/orchestrator/hub-node.ts', apiPort: 21001, dbPath: '/tmp/h1',
   };
   try {
     const manager = createManagedRuntimeLeaseManager({ controlPlaneDir: directory, ownerId: 'owner' });
     writeFileSync(manager.leasePathFor(spec), safeStringify({
-      role: 'hub', name: 'H1', script: 'core/orchestrator/hub-node.ts', apiPort: 21001, dbPath: '/tmp/h1',
+      role: 'hub', name: 'H1', script: 'core/node/orchestrator/hub-node.ts', apiPort: 21001, dbPath: '/tmp/h1',
       ownerId: 'owner', orchestratorPid: 1, pid: 2, cwd: '/tmp', startedAt: 1, processStartedAt: 1, updatedAt: 1,
       unexpected: true,
     }));

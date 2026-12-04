@@ -12,8 +12,8 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { commitBookOverlay } from '../../../core/swapbook/book-overlay';
-import { computeBookCommitmentHash } from '../../../core/swapbook/commitment';
+import { commitBookOverlay } from '../../../core/books/swap/book-overlay';
+import { computeBookCommitmentHash } from '../../../core/books/swap/commitment';
 import {
   applyCommand,
   bookOrdersOutsidePriceRange,
@@ -24,8 +24,8 @@ import {
   type ApplyCommandOptions,
   type BookEvent,
   type BookState,
-} from '../../../core/swapbook/core';
-import { getSwapExactQuoteLotMultipleAtPriceForDimensions } from '../../../core/swapbook/types';
+} from '../../../core/books/swap/core';
+import { getSwapExactQuoteLotMultipleAtPriceForDimensions } from '../../../core/books/swap/types';
 import { safeStringify } from '../../../core/protocol/serialization';
 
 const BASE_TOKEN_DECIMALS = 6;

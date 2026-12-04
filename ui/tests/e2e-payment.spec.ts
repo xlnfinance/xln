@@ -12,9 +12,9 @@
  * Actions use real UI controls; recovery also reads committed evidence through the wallet adapter.
  */
 import { expect, test, type Page } from '@playwright/test';
-import type { RuntimeAdapterViewFrame } from '../../core/api/public/runtime-module';
-import type { RuntimeAdapter, RuntimeAdapterFrameReceiptResponse } from '../../core/api/runtime-adapter/types';
-import type { RuntimeAdapterFrameSummary } from '../../core/api/runtime-adapter/resolve';
+import type { RuntimeAdapterViewFrame } from '../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter, RuntimeAdapterFrameReceiptResponse } from '../../core/node/api/runtime-adapter/types';
+import type { RuntimeAdapterFrameSummary } from '../../core/node/api/runtime-adapter/resolve';
 import { safeStringify } from '../../core/protocol/serialization';
 import { enterStack, readWalletCheckpoint, reopenStack } from './stack';
 import { readCommittedPayment, readUsdcAccount } from './payment-evidence';

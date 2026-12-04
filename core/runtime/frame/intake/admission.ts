@@ -1,6 +1,6 @@
 import { createStructuredLogger, logError, shortId } from '../../../support/logger';
 import { decodeRoutedEntityInput } from '../../delivery/topology/routing-validation';
-import { validateJInputs } from '../../../storage/wal/runtime-machine-schema/j';
+import { validateJInputs } from '../../../node/storage/wal/runtime-machine-schema/j';
 import type { RuntimeReplica, RoutedEntityInput, RuntimeInput, RuntimeTx } from '../../types';
 import type { JInput } from '../../../jurisdiction/machine/input';
 import {

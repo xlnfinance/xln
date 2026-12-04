@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-import { RemoteRuntimeAdapter } from '../../core/api/runtime-adapter/remote';
+import { RemoteRuntimeAdapter } from '../../core/node/api/runtime-adapter/remote';
 import { BRAINVAULT_V1_SPEC_ID } from '../../brainvault/src/core/primitives/spec';
 
 const ROOT = resolve(import.meta.dir, '../..');
@@ -96,7 +96,7 @@ const buildPackage = (): void => {
   mkdirSync(CONFIG_DIR, { recursive: true });
   run('bun', [
     'build',
-    'core/api/server/index.ts',
+    'core/node/api/server/index.ts',
     '--target=bun',
     '--external=classic-level',
     '--external=@node-rs/argon2',
@@ -107,7 +107,7 @@ const buildPackage = (): void => {
   ]);
   run('bun', [
     'build',
-    'core/api/server/control/stack-manager/native-worker.ts',
+    'core/node/api/server/control/stack-manager/native-worker.ts',
     '--target=bun',
     '--external=classic-level',
     '--external=@node-rs/argon2',
@@ -117,7 +117,7 @@ const buildPackage = (): void => {
   ]);
   run('bun', [
     'build',
-    'core/api/server/ownership/brainvault-native-worker.ts',
+    'core/node/api/server/ownership/brainvault-native-worker.ts',
     '--target=bun',
     '--external=classic-level',
     '--external=@node-rs/argon2',

@@ -13,12 +13,12 @@ import {
 } from 'node:fs';
 import { basename, join } from 'node:path';
 import { deriveDelta, isLeftEntity } from '../../../account/utils';
-import { RuntimeAdapterError } from '../../../api/runtime-adapter/errors';
-import { RemoteRuntimeAdapter } from '../../../api/runtime-adapter/remote';
-import type { RuntimeAdapterSendResult } from '../../../api/runtime-adapter/types';
-import { DaemonControlClient } from '../../../orchestrator/daemon-control';
+import { RuntimeAdapterError } from '../../../node/api/runtime-adapter/errors';
+import { RemoteRuntimeAdapter } from '../../../node/api/runtime-adapter/remote';
+import type { RuntimeAdapterSendResult } from '../../../node/api/runtime-adapter/types';
+import { DaemonControlClient } from '../../../node/orchestrator/daemon-control';
 import { HUB_NAMES } from '../../../config/constants';
-import { canonicalPair } from '../../../swapbook';
+import { canonicalPair } from '../../../books/swap';
 import { safeParse, safeStringify } from '../../../protocol/serialization';
 import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../../protocol/boundary-validation';
 import {

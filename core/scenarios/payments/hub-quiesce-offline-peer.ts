@@ -18,7 +18,7 @@ import {
 import type { RuntimeReplica } from '../../runtime/types';
 import { getLiveJAdapter } from '../../runtime/j-submit/live-jadapters';
 import { safeStringify } from '../../protocol/serialization';
-import { quiesceNodeRuntime } from '../../orchestrator/process/node-runtime-quiesce';
+import { quiesceNodeRuntime } from '../../node/orchestrator/process/node-runtime-quiesce';
 import { bootScenario } from '../harness/boot';
 import { assert, readScenarioJurisdictionUnix } from '../harness/helpers';
 import {

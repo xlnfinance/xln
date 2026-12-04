@@ -1,11 +1,11 @@
 import { id as keccakText, isAddress, verifyMessage } from 'ethers';
-import type { RuntimeReplica, TowerReceiptV1, XLNModule } from '@xln/core/api/public/runtime-module';
+import type { RuntimeReplica, TowerReceiptV1, XLNModule } from '@xln/core/node/api/public/runtime-module';
 import { withRuntimeCommittedRead } from '@xln/core/runtime/frame/lifecycle/writer-lock';
-import { buildWatchtowerReceiptMessage } from '@xln/core/storage/recovery/bundle/crypto';
+import { buildWatchtowerReceiptMessage } from '@xln/core/node/storage/recovery/bundle/crypto';
 import type {
   LastResortEntityContext,
   LastResortTowerAppointmentUpload,
-} from '@xln/core/watchtower/last-resort-appointment';
+} from '@xln/core/node/watchtower/last-resort-appointment';
 import { encryptTip, recoverySigners, towerHealth, towerRequestUrl } from './recovery';
 
 export type ProtectionReceipt = {

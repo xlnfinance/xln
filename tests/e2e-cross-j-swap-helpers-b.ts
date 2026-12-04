@@ -240,7 +240,7 @@ export async function placeCrossOrder(
   const give = parseUnits(params.amount, giveDecimals);
   const {
     requantizeRemainingSwapAtPriceForDimensions,
-  }: typeof import('../core/swapbook/types') = require('../core/swapbook/types');
+  }: typeof import('../core/books/swap/types') = require('../core/books/swap/types');
   const take = requantizeRemainingSwapAtPriceForDimensions(fromTokenId, toTokenId, give, parseUnits(params.price, 4), {
     giveTokenDecimals: giveDecimals,
     wantTokenDecimals: wantDecimals,

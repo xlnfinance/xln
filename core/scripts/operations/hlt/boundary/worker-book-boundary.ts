@@ -13,11 +13,11 @@ import {
   getStaticSwapTokenDimensions,
   getSwapLotScale,
   quoteAmountAtPrice,
-} from '../../../../swapbook';
+} from '../../../../books/swap';
 import {
   decodeBookPricePageTree,
   type BookPricePageTree,
-} from '../../../../swapbook/pages/page';
+} from '../../../../books/swap/pages/page';
 
 export type LoadBookSnapshot = Readonly<{
   tradeCount: number;

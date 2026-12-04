@@ -2,7 +2,7 @@
   import { requestPushWakeDeviceToken } from '#lib/utils/recovery/pushWakeDevice.ts';
   import { readPushWakeRegistrationRecords, removePushWakeRegistrationRecord, upsertPushWakeRegistrationRecord } from '#lib/utils/recovery/pushWakeRecords.ts';
   import type { PushWakeRegistrationRecord } from '#lib/utils/recovery/pushWakeTypes.ts';
-  import type { RuntimeReplica } from '@xln/core/api/public/runtime-module';
+  import type { RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
   import type { RecoveryTowerConfig, Runtime } from '#lib/stores/vault/vaultStore.ts';
   import { vaultOperations } from '#lib/stores/vault/vaultStore.ts';
   import {

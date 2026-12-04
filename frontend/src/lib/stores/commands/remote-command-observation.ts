@@ -1,4 +1,4 @@
-import type { RuntimeAdapter, RuntimeAdapterSendResult, RuntimeInput } from '@xln/core/api/public/runtime-module';
+import type { RuntimeAdapter, RuntimeAdapterSendResult, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
 
 type Observation = Readonly<{
   adapter: Pick<RuntimeAdapter, 'send'>;

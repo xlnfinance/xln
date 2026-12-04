@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 
 import { createDefaultDelta } from '../../../account/state/delta';
-import { handleOffchainFaucet } from '../../../api/server/faucet/offchain';
+import { handleOffchainFaucet } from '../../../node/api/server/faucet/offchain';
 import {
   describeOffchainFaucetAccountState,
   shouldRejectOffchainFaucetForSettledCapacity,
-} from '../../../api/server/faucet/offchain-admission';
-import { createRelayStore } from '../../../network/relay/store';
+} from '../../../node/api/server/faucet/offchain-admission';
+import { createRelayStore } from '../../../node/network/relay/store';
 import type { AccountFrame, AccountReplica } from '../../../types/account';
 import type { RuntimeReplica, RuntimeInput } from '../../../runtime/types';
 

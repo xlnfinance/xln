@@ -1,4 +1,4 @@
-import type { RuntimeAdapter } from '../../../../core/api/runtime-adapter/types.ts';
+import type { RuntimeAdapter } from '../../../../core/node/api/runtime-adapter/types.ts';
 
 type DiagnosticHandle = Pick<RuntimeAdapter, 'mode' | 'authLevel' | 'runtimeId'> & { endpoint: string };
 

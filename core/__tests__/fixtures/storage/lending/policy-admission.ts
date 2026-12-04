@@ -4,7 +4,7 @@ import { closeInfraDb, closeRuntimeDb, loadEnvFromDB, processRuntime } from '../
 import { converge } from '../../../../scenarios/harness/helpers';
 import { safeStringify } from '../../../../protocol/serialization';
 import { computeAccountStateRootCold } from '../../../../account/commitment/state-root';
-import { computeCanonicalStateHashFromEnv } from '../../../../storage/canonical-hash';
+import { computeCanonicalStateHashFromEnv } from '../../../../node/storage/canonical-hash';
 import { registerStructuredLogSink } from '../../../../support/logger';
 import type { EntityTx } from '../../../../types/entity-tx';
 

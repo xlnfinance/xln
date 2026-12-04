@@ -5,8 +5,8 @@ import {
   closeInfraDb,
   closeStorageDb,
   releaseRetainedStorageWriterLock,
-} from '../../storage/runtime-dbs.ts';
-import { closeRuntimeActivityViewDb } from '../../storage/history/runtime-activity-view.ts';
+} from '../../node/storage/runtime-dbs.ts';
+import { closeRuntimeActivityViewDb } from '../../node/storage/history/runtime-activity-view.ts';
 import {
   ENV_APPLY_ALLOWED_KEY,
   ENV_REPLAY_MODE_KEY,

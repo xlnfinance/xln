@@ -7,7 +7,7 @@ import {
   decodeDeployJurisdictionStackRequest,
   decodeJurisdictionStackManifest,
 } from '../../jurisdiction/adapter/stack-manager/validation';
-import { requiresLocalNodeOperator } from '../../api/server/control/node-http-access';
+import { requiresLocalNodeOperator } from '../../node/api/server/control/node-http-access';
 import {
   acquireStackManagerDeploymentLock,
   persistVerifiedJurisdictionStack,
@@ -26,7 +26,7 @@ import {
 import { createEntityProposalFixture } from '../helpers/entity-proposal-fixture';
 import { getLocalRuntimeSignerIds } from '../../runtime/loop/loop-identity';
 import { registerSignerKey } from '../../account/crypto';
-import { createStackManagerController } from '../../api/server/control/stack-manager';
+import { createStackManagerController } from '../../node/api/server/control/stack-manager';
 import { createEmptyEnv } from '../../runtime';
 
 const signer = new Wallet(`0x${'11'.repeat(32)}`).address;

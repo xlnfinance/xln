@@ -16,8 +16,8 @@ import { collectHltRunProvenance } from '../boundary/environment-manifest';
 
 import { deriveSignerAddressSync, prewarmSignerLabels } from '../../../../account/crypto';
 import { computeAccountStateRootCold } from '../../../../account/commitment/state-root';
-import { computeBookCommitmentHash } from '../../../../swapbook/commitment';
-import { deriveMeshChildSeed } from '../../../../orchestrator/mesh/mesh-seeds';
+import { computeBookCommitmentHash } from '../../../../books/swap/commitment';
+import { deriveMeshChildSeed } from '../../../../node/orchestrator/mesh/mesh-seeds';
 import { safeStringify } from '../../../../protocol/serialization';
 import {
   BOUNDARY_AUDIT_ENABLED,
@@ -45,11 +45,11 @@ import {
   buildStorageLiveReplicaMetaCommitment,
   buildStorageReplicaMetaCommitment,
   inspectStorageReplicaMetaEntries,
-} from '../../../../storage/replica/replicas';
-import { computeRuntimePostStateComponentDigests } from '../../../../storage/hashes';
-import { buildReplayVerifiableRuntimePostStateView } from '../../../../storage/wal/snapshot';
-import type { RuntimeRecoveryBundleV1 } from '../../../../storage/recovery/bundle/types';
-import type { PersistedFrameJournal } from '../../../../storage/types';
+} from '../../../../node/storage/replica/replicas';
+import { computeRuntimePostStateComponentDigests } from '../../../../node/storage/hashes';
+import { buildReplayVerifiableRuntimePostStateView } from '../../../../node/storage/wal/snapshot';
+import type { RuntimeRecoveryBundleV1 } from '../../../../node/storage/recovery/bundle/types';
+import type { PersistedFrameJournal } from '../../../../node/storage/types';
 import { countEntityInputTxKinds } from '../../../../runtime/frame/process-profile';
 import {
   computeEntityAccountDigests,

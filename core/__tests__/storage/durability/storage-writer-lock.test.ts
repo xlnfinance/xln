@@ -10,7 +10,7 @@ import {
   withStorageConsistentRead,
   withStorageWriterLock,
   type StorageWriterLockBoundary,
-} from '../../../storage/runtime-dbs';
+} from '../../../node/storage/runtime-dbs';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { safeStringify } from '../../../protocol/serialization';
 
@@ -223,7 +223,7 @@ test('concurrent processes cannot both reclaim the same expired writer lock', as
 
   const workerSource = `
     import { existsSync, readdirSync, rmSync, writeFileSync } from 'fs';
-    import { withStorageWriterLock } from './core/storage/runtime-dbs.ts';
+    import { withStorageWriterLock } from './core/node/storage/runtime-dbs.ts';
     const env = ${JSON.stringify(env)};
     const readyPath = ${JSON.stringify(readyPath)};
     const activePath = ${JSON.stringify(activePath)};

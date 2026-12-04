@@ -7,8 +7,8 @@ import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from 
 import { generateLazyEntityId } from '../../../../entity/factory';
 import { createTestEntityImportRuntimeTx } from '../../../../qa/entity-creation-fixture';
 import { createTestJReplica } from '../../../helpers/j-replica';
-import { createDirectRuntimeWsRoute } from '../../../../network/p2p/direct-runtime-bun';
-import { RuntimeP2P } from '../../../../network/p2p/p2p';
+import { createDirectRuntimeWsRoute } from '../../../../node/network/p2p/direct-runtime-bun';
+import { RuntimeP2P } from '../../../../node/network/p2p/p2p';
 import { createRuntimeRoutingApi } from '../../../../runtime/loop/loop-routing';
 import { notifyRuntimeStateChanged } from '../../../../runtime/frame/notifications';
 import type { RuntimeReplica } from '../../../../runtime/types';

@@ -6,13 +6,13 @@ import { Wallet, ethers, verifyMessage } from 'ethers';
 
 import { handleLendingOfferEntityTx } from '../../entity/tx/handlers/payments/lending';
 import { FailureDispositionError } from '../../protocol/errors/failure-taxonomy';
-import { reportRelayClientError } from '../../network/p2p/p2p';
-import { assertWatchtowerDepositoryAllowed } from '../../watchtower/action';
-import { createWatchtowerStore } from '../../watchtower/store';
-import { buildWatchtowerReceiptMessage } from '../../watchtower/store/appointments';
+import { reportRelayClientError } from '../../node/network/p2p/p2p';
+import { assertWatchtowerDepositoryAllowed } from '../../node/watchtower/action';
+import { createWatchtowerStore } from '../../node/watchtower/store';
+import { buildWatchtowerReceiptMessage } from '../../node/watchtower/store/appointments';
 import { buildBoardQuorumHanko } from '../../hanko/batch';
 import { hashHankoBoardClaim, resolveHankoBoardDelays, verifyCanonicalHanko } from '../../hanko/claims';
-import { MAX_RUNTIME_OUTPUT_ROWS, prepareRuntimeOutputRows } from '../../storage/wal/outbox-payload';
+import { MAX_RUNTIME_OUTPUT_ROWS, prepareRuntimeOutputRows } from '../../node/storage/wal/outbox-payload';
 import { MAX_PENDING_NETWORK_OUTPUTS } from '../../runtime/delivery/pending';
 import { createEmptyEnv } from '../../runtime/composition';
 import type { EntityState } from '../../entity/types';
@@ -23,7 +23,7 @@ import { handleSwapOffer } from '../../account/tx/handlers/swap/offer';
 import { handleRequestCollateral } from '../../account/tx/handlers/rebalance/request-collateral';
 import { decryptPayload, deriveEncryptionKeyPair, encryptPayload } from '../../protocol/crypto/p2p-crypto';
 import { serializeTaggedJson } from '../../protocol/serialization';
-import { getStaticSwapTokenDimensions, SWAP_LOT_SCALE } from '../../swapbook/types';
+import { getStaticSwapTokenDimensions, SWAP_LOT_SCALE } from '../../books/swap/types';
 import { makeAccount } from '../helpers/cross-j';
 
 describe('Mainnet audit epoch-4 security regressions (Lending, Relay, Watchtower)', () => {

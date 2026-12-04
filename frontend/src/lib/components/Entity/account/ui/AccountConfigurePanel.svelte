@@ -1,7 +1,7 @@
 <script lang="ts">
 import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
 
-  import type { RuntimeReplica, Profile as GossipProfile, RuntimeInput } from '@xln/core/api/public/runtime-module';
+  import type { RuntimeReplica, Profile as GossipProfile, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
   import { runtimeControllerHandle } from '#lib/stores/runtimeControllerStore.ts';
   import type { Tab } from '#lib/types/ui.ts';
   import CollateralForm from './CollateralForm.svelte';

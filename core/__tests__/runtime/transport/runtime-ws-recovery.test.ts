@@ -3,13 +3,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { deriveEncryptionKeyPair } from '../../../protocol/crypto/p2p-crypto';
-import { RuntimeWsClient } from '../../../network/p2p/ws-client';
+import { RuntimeWsClient } from '../../../node/network/p2p/ws-client';
 import {
   canonicalizeRuntimeWsAudience,
   deserializeWsMessage,
   serializeWsMessage,
-} from '../../../network/p2p/ws-protocol';
-import { startStandaloneRelayServer, type StandaloneRelayServer } from '../../../network/relay/standalone-server';
+} from '../../../node/network/p2p/ws-protocol';
+import { startStandaloneRelayServer, type StandaloneRelayServer } from '../../../node/network/relay/standalone-server';
 import { createEmptyEnv } from '../../../runtime';
 import { signRuntimeEntityInputsEnvelope } from '../../../runtime/admit/entity-input-envelope-auth.ts';
 
@@ -78,7 +78,7 @@ afterEach(() => {
 
 describe('runtime websocket recovery requests', () => {
   test('standalone relay uses structured startup logging', () => {
-    const source = readFileSync(join(process.cwd(), 'core/network/relay/standalone-server.ts'), 'utf8');
+    const source = readFileSync(join(process.cwd(), 'core/node/network/relay/standalone-server.ts'), 'utf8');
 
     expect(source).toContain("createStructuredLogger('relay.standalone')");
     expect(source).toContain("relayStandaloneLog.info('service.listen'");

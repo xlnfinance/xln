@@ -13,14 +13,14 @@ import {
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
-import { deleteKeyRange } from '../../../storage/database/level';
-import { readSnapshotDocs } from '../../../storage/database/lifecycle';
+import { deleteKeyRange } from '../../../node/storage/database/level';
+import { readSnapshotDocs } from '../../../node/storage/database/lifecycle';
 import {
   KEY_LIVE_ENTITY,
   KEY_LIVE_ENTITY_BRANCH,
   KEY_LIVE_ENTITY_FIELD,
   KEY_LIVE_ENTITY_LEAF,
-} from '../../../storage/keys';
+} from '../../../node/storage/keys';
 import { cleanupRuntimeStorage } from '../../fixtures/jurisdiction/j-submit-crash-helpers';
 import { createTestJReplica } from '../../helpers/j-replica';
 import type { JurisdictionConfig } from '../../../entity/types';

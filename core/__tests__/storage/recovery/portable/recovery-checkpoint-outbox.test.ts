@@ -3,8 +3,8 @@ import {
   closeInfraDb, closeRuntimeDb, createEmptyEnv, readPersistedFrameJournal,
   restoreEnvFromRecoveryBundles, saveEnvToDB,
 } from '../../../../runtime';
-import { buildRuntimeRecoveryBundle, validateRuntimeRecoveryBundle } from '../../../../storage/recovery/bundle';
-import { computeCanonicalStateHashFromEnv } from '../../../../storage/canonical-hash';
+import { buildRuntimeRecoveryBundle, validateRuntimeRecoveryBundle } from '../../../../node/storage/recovery/bundle';
+import { computeCanonicalStateHashFromEnv } from '../../../../node/storage/canonical-hash';
 import type { RoutedEntityInput } from '../../../../runtime/types';
 
 test('snapshot-only recovery restores the committed ordered outbox without replaying its tip', async () => {

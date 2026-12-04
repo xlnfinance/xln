@@ -25,7 +25,7 @@ import {
   computeEntityFrameAuthorityRoot,
 } from '../../../entity/consensus/state-root';
 import { materializeEntityInfraContext } from '../../../entity/consensus/proposal/infra-context';
-import type { StoragePersistenceBoundary } from '../../../storage';
+import type { StoragePersistenceBoundary } from '../../../node/storage';
 import type { AccountReplica } from '../../../types/account';
 import type { CertifiedEntityFrameLink, JurisdictionConfig } from '../../../entity/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { canDeployHubDefaultTokens, requiredHubTokenCount, selectHubTokenCatalog } from '../../../orchestrator/hub/node/token-catalog';
+import { canDeployHubDefaultTokens, requiredHubTokenCount, selectHubTokenCatalog } from '../../../node/orchestrator/hub/node/token-catalog';
 
 test('native TVM accepts its real registered assets and never deploys dev defaults', () => {
   const catalog = [{ tokenId: 7, symbol: 'XLNUSD', name: 'Real registry', decimals: 6, address: '0x0000000000000000000000000000000000000007', tokenType: 0, externalTokenId: 0n }];

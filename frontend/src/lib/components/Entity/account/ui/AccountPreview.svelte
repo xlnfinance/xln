@@ -1,7 +1,7 @@
 <script lang="ts">
 import type { AccountReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
 
-  import type { Profile as GossipProfile } from '@xln/core/api/public/runtime-module';
+  import type { Profile as GossipProfile } from '@xln/core/node/api/public/runtime-module';
   import type { DerivedDelta } from '#lib/types/ui.ts';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { xlnFunctions } from '../../../../stores/xlnStore';

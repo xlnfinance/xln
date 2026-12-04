@@ -2,7 +2,7 @@
 import { strict as assert } from 'node:assert';
 import { cpSync } from 'node:fs';
 import { Level } from 'level';
-import { decodeBuffer } from '../../../core/storage/codec/codec';
+import { decodeBuffer } from '../../../core/node/storage/codec/codec';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { decodeSignedTronTransaction } from '../../../core/jurisdiction/adapter/operations/tron-transaction';
 

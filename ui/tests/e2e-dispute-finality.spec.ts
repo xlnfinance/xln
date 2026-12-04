@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 import { ZeroHash, keccak256 } from 'ethers';
 import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
 import { safeStringify } from '../../core/protocol/serialization';
-import type { RuntimeAdapterViewFrame } from '../../core/api/public/runtime-module';
-import type { RuntimeAdapter } from '../../core/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame } from '../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import {
   AMOUNT,
   WAIT,

@@ -9,7 +9,7 @@ import {
   computeEntityProfileDescriptorHash,
 } from '../../../entity/profile/profile-descriptor';
 import { computeProfileHash } from '../../../entity/profile/profile-signing';
-import { buildLocalEntityProfile } from '../../../network/p2p/gossip/helper';
+import { buildLocalEntityProfile } from '../../../node/network/p2p/gossip/helper';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { createEmptyEnv, enqueueRuntimeInput, processRuntime } from '../../../runtime';
 import { hasCertifiedCurrentProfileWitness } from '../../../runtime/frame/dispatch';

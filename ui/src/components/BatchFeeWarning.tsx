@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react';
-import type { JFeeQuote } from '@xln/core/api/public/runtime-module';
+import type { JFeeQuote } from '@xln/core/node/api/public/runtime-module';
 import { useAdapterRead, type ReadState } from '../runtime/hooks';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { formatAmount } from '../runtime/format';

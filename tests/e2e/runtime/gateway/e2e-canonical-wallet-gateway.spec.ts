@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { HDNodeWallet } from 'ethers';
-import type { RuntimeReplica, XLNModule } from '../../../../core/api/public/runtime-module';
+import type { RuntimeReplica, XLNModule } from '../../../../core/node/api/public/runtime-module';
 import { timedStep } from '../../../utils/e2e-timing.mts';
 import { expect, test } from '../../../global-setup.mts';
 import { gotoApp } from '../../../utils/e2e-demo-users';

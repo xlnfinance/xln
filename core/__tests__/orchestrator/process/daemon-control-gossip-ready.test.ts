@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 
-import { DaemonControlClient } from '../../../orchestrator/daemon-control';
+import { DaemonControlClient } from '../../../node/orchestrator/daemon-control';
 import { deserializeTaggedJson, safeStringify } from '../../../protocol/serialization';
 
 const originalFetch = globalThis.fetch;

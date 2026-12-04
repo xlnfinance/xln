@@ -1,18 +1,18 @@
-import { buildTowerAppointmentOwnerMessage } from '../../../storage/recovery/bundle/crypto';
+import { buildTowerAppointmentOwnerMessage } from '../../../node/storage/recovery/bundle/crypto';
 import { serializeTaggedJson, safeStringify } from '../../../protocol/serialization';
-import { handleTowerRestore } from '../../../watchtower/http';
-import { extractEncryptedRecoveryBundles } from '../../../storage/recovery/discovery/candidates';
+import { handleTowerRestore } from '../../../node/watchtower/http';
+import { extractEncryptedRecoveryBundles } from '../../../node/storage/recovery/discovery/candidates';
 import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { keccak256, toUtf8Bytes, Wallet } from 'ethers';
-import type { TowerAppointmentV1 } from '../../../storage/recovery/bundle/types';
-import { createWatchtowerStore } from '../../../watchtower/store';
+import type { TowerAppointmentV1 } from '../../../node/storage/recovery/bundle/types';
+import { createWatchtowerStore } from '../../../node/watchtower/store';
 import {
   createWatchtowerStoreContext, closeWatchtowerStore, readLookup, lookupKeyFor, deleteExpiredLookups,
-} from '../../../watchtower/store/db';
-import { upsertAppointment, WatchtowerAppointmentNotRetainedError } from '../../../watchtower/store/appointments';
+} from '../../../node/watchtower/store/db';
+import { upsertAppointment, WatchtowerAppointmentNotRetainedError } from '../../../node/watchtower/store/appointments';
 
 const owner = new Wallet(`0x${'11'.repeat(32)}`);
 const lookupKey = keccak256(toUtf8Bytes('retention-regression'));

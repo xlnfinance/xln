@@ -6,8 +6,8 @@ import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
 import { buildLendingRepayTx, isLendingLoanRepayable, type LendingLoan } from './lending';
 import { walletTokenTotals } from './token-totals';
 import { applyDebtCreated, applyDebtEnforced } from '../../../../core/entity/tx/j-events-observations/debt';
-import { projectEntityCoreDoc } from '../../../../core/storage/read/projections';
-import { compactEntityCoreForRemote } from '../../../../core/api/runtime-adapter/read/compact-view';
+import { projectEntityCoreDoc } from '../../../../core/node/storage/read/projections';
+import { compactEntityCoreForRemote } from '../../../../core/node/api/runtime-adapter/read/compact-view';
 import { addr, entity, makeJurisdiction, makeState } from '../../../../core/__tests__/helpers/cross-j';
 
 test('dispute shortfall remains an unsecured asset after the Account claim retires', () => {

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 
-import { publicAggregatedHealth, publicLocalHubHealth } from '../../../api/server/health/redaction';
-import { createRelayStore } from '../../../network/relay/store';
+import { publicAggregatedHealth, publicLocalHubHealth } from '../../../node/api/server/health/redaction';
+import { createRelayStore } from '../../../node/network/relay/store';
 import { createEmptyEnv } from '../../../runtime';
 import {
   readRuntimeSecurityIncidentTelemetry,
@@ -10,8 +10,8 @@ import {
 import {
   parseRuntimeSecurityIncidentTelemetry,
   syncRuntimeSecurityTelemetry,
-} from '../../../orchestrator/health/runtime-security-telemetry';
-import { validateHubHealthPayload } from '../../../orchestrator/bootstrap/bootstrap-health-validation';
+} from '../../../node/orchestrator/health/runtime-security-telemetry';
+import { validateHubHealthPayload } from '../../../node/orchestrator/bootstrap/bootstrap-health-validation';
 
 const runtimeId = '0x1111111111111111111111111111111111111111';
 

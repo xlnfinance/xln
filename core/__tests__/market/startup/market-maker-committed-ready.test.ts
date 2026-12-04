@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createEntityProposalFixture } from '../../helpers/entity-proposal-fixture';
 import { acquireRuntimeFrameWriter } from '../../../runtime/frame/lifecycle/writer-lock';
-import { waitForReplicaReady } from '../../../orchestrator/market-maker/node/mm-node-core';
+import { waitForReplicaReady } from '../../../node/orchestrator/market-maker/node/mm-node-core';
 
 test('MM readiness waits for the writer publishing the Entity to commit', async () => {
   const fixture = createEntityProposalFixture('mm-committed-readiness', 1n, ['1']);

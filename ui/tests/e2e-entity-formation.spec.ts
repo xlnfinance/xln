@@ -5,7 +5,7 @@
  * only our signer) forms a new entity that the switcher can open and leave.
  */
 import { expect, test, type Page } from '@playwright/test';
-import type { RuntimeReplica, XLNModule } from '../../core/api/public/runtime-module';
+import type { RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import { enterStack } from './stack';
 
 type DebugWindow = Window & { __xln?: { env: () => RuntimeReplica | null; xln: () => Promise<XLNModule> } };

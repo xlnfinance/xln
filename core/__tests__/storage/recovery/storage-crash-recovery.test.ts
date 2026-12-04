@@ -16,13 +16,13 @@ import {
 } from '../../../runtime';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { createTestJReplica } from '../../helpers/j-replica';
-import { recoverStorageDbFromWal } from '../../../storage';
-import { decodeBuffer, encodeBuffer } from '../../../storage/codec/codec';
-import { KEY_HEAD } from '../../../storage/keys';
-import { resolveDbPath } from '../../../storage/runtime-db-path';
-import { preparePathKeyedAuxiliaryRows } from '../../../storage/schema/nodes/path-keyed-auxiliary-nodes';
-import { validatePersistedCertifiedBoardPathNode } from '../../../storage/schema/authoritative-schema';
-import type { StorageHead, StorageRuntimeConfig } from '../../../storage/types';
+import { recoverStorageDbFromWal } from '../../../node/storage';
+import { decodeBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
+import { KEY_HEAD } from '../../../node/storage/keys';
+import { resolveDbPath } from '../../../node/storage/runtime-db-path';
+import { preparePathKeyedAuxiliaryRows } from '../../../node/storage/schema/nodes/path-keyed-auxiliary-nodes';
+import { validatePersistedCertifiedBoardPathNode } from '../../../node/storage/schema/authoritative-schema';
+import type { StorageHead, StorageRuntimeConfig } from '../../../node/storage/types';
 import {
   EMPTY_CERTIFIED_BOARD_ROOT,
   cacheCertifiedBoardNodes,

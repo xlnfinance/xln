@@ -14,8 +14,8 @@ import { collectDueJSubmitRuntimeTxs } from '../../../../runtime/j-submit/j-subm
 import { submitRuntimeJOutbox } from '../../../../runtime/j-submit/j-submit';
 import { ENTITY_J_SUBMIT_RETRY_MS } from '../../../../entity/consensus/leader';
 import { createEmptyBatch } from '../../../../jurisdiction/machine/batch';
-import { computeCanonicalEntityHash } from '../../../../storage/canonical-hash';
-import { buildCanonicalEntityReplicaSnapshot } from '../../../../storage/wal/snapshot';
+import { computeCanonicalEntityHash } from '../../../../node/storage/canonical-hash';
+import { buildCanonicalEntityReplicaSnapshot } from '../../../../node/storage/wal/snapshot';
 import {
   batchHash,
   commitJSubmitAttempt,

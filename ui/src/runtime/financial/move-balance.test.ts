@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { addr, entity, makeJurisdiction, makeState } from '../../../../core/__tests__/helpers/cross-j';
 import { applyDebtCreated, applyDebtEnforced } from '../../../../core/entity/tx/j-events-observations/debt';
-import { projectEntityCoreDoc } from '../../../../core/storage/read/projections';
-import { compactEntityCoreForRemote } from '../../../../core/api/runtime-adapter/read/compact-view';
-import { emptyPageMeta } from '../../../../core/api/runtime-adapter/read/context';
+import { projectEntityCoreDoc } from '../../../../core/node/storage/read/projections';
+import { compactEntityCoreForRemote } from '../../../../core/node/api/runtime-adapter/read/compact-view';
+import { emptyPageMeta } from '../../../../core/node/api/runtime-adapter/read/context';
 import type { EntityState } from '../../../../core/entity/types';
-import type { RuntimeAdapterViewFrame } from '@xln/core/api/public/runtime-module';
+import type { RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import { availableAt } from './move';
 
 const debtor = entity('22');

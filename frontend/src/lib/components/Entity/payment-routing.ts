@@ -1,4 +1,4 @@
-import type { Delta, DerivedDelta, Profile as GossipProfile } from '@xln/core/api/public/runtime-module';
+import type { Delta, DerivedDelta, Profile as GossipProfile } from '@xln/core/node/api/public/runtime-module';
 import { getTokenCapacity } from '@xln/core/pathfinding/capacity';
 
 export type CapacitySnapshot = {

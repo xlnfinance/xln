@@ -32,7 +32,7 @@ import {
 import { planEntityOutputs } from './plan';
 import { canDeliverCommittedOutput } from './readiness';
 import { createPreparedOutputGraph, type PreparedOutputGraph } from './prepared-output';
-import { MAX_P2P_ENTITY_INPUTS } from '../../network/p2p/auth/entity-input-envelope';
+import { MAX_P2P_ENTITY_INPUTS } from '../../node/network/p2p/auth/entity-input-envelope';
 import { traceAccountDeliveryHop } from '../../support/performance/account-delivery-trace';
 
 const routeLog = createStructuredLogger('network.route');

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { normalizeMarketMakerHealthPayload } from '../../../orchestrator/market-maker/health/market-maker-health-payload';
-import type { MarketMakerHealthPayload } from '../../../orchestrator/orchestrator-types';
+import { normalizeMarketMakerHealthPayload } from '../../../node/orchestrator/market-maker/health/market-maker-health-payload';
+import type { MarketMakerHealthPayload } from '../../../node/orchestrator/orchestrator-types';
 
 describe('market maker health payload normalization', () => {
   test('wraps raw /api/health/full market maker health for parent aggregation', () => {

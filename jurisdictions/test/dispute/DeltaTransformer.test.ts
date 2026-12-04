@@ -15,8 +15,8 @@ import { createDefaultDelta } from "../../../core/account/state/delta.ts";
 import { PersistentAccountStateMap } from "../../../core/account/state/persistent-state-map.ts";
 import { hashHtlcSecret } from "../../../core/protocol/htlc/utils.ts";
 import { buildPositionalSwapFillRatioBuckets } from "../../../core/protocol/transform/transformer-ordering";
-import { asOfferId } from "../../../core/swapbook/swap-keys.ts";
-import { deriveSwapOffdeltaChanges } from "../../../core/swapbook/swap-execution.ts";
+import { asOfferId } from "../../../core/books/swap/swap-keys.ts";
+import { deriveSwapOffdeltaChanges } from "../../../core/books/swap/swap-execution.ts";
 import type { AccountReplica, HtlcLock, SwapOffer } from "../../../core/types/account.ts";
 
 const { ethers, networkHelpers } = await hre.network.getOrCreate("hardhat");

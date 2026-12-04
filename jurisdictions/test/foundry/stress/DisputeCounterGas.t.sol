@@ -3,8 +3,8 @@ pragma solidity ^0.8.24;
 
 import {DisputeGasFixture} from "./DisputeGasAdmission.t.sol";
 import {XlnHanko} from "../helpers/XlnHanko.sol";
-import "../../../contracts/Types.sol";
-import "../../../contracts/HashLadder.sol";
+import "../../../modules/Types.sol";
+import "../../../modules/HashLadder.sol";
 import {console} from "forge-std/Test.sol";
 
 /// The selected newer state must retain the same exit budget as an initial proof.

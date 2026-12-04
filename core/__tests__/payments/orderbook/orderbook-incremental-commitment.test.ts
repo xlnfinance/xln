@@ -4,15 +4,15 @@ import {
   invalidateBookCommitment,
   computeBookCommitmentHash,
   verifyAndWarmBookCommitment,
-} from '../../../swapbook/commitment';
-import { applyCommand, createBook, type BookState } from '../../../swapbook/core';
-import { commitBookOverlay } from '../../../swapbook/book-overlay';
+} from '../../../books/swap/commitment';
+import { applyCommand, createBook, type BookState } from '../../../books/swap/core';
+import { commitBookOverlay } from '../../../books/swap/book-overlay';
 import { getPerfMs } from '../../../support/time';
 import { computeIntegrityChecksum, computeIntegrityDigest } from '../../../support/bytes/integrity-checksum';
 import {
   decodeBookPricePageTree,
   projectBookPricePageTree,
-} from '../../../swapbook/pages/page';
+} from '../../../books/swap/pages/page';
 
 const buildFatBook = (orderCount: number) => {
   let book = createBook({ bucketWidthTicks: 10n, maxOrders: orderCount + 1, stpPolicy: 1 });

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { RelayMarketSnapshotPayload } from '@xln/core/network/relay/market/aggregate';
+import type { RelayMarketSnapshotPayload } from '@xln/core/node/network/relay/market/aggregate';
 import { selectRelaySnapshot, selectOrderbookSource } from './relay-book-snapshot';
 
 const source = {

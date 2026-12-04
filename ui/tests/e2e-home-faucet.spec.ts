@@ -11,7 +11,7 @@ test(
     await page.waitForTimeout(2_000);
     const baseline = await page.evaluate(() => {
       const env = (window as Window & { __xln: {
-        env(): import('../../core/api/public/runtime-module').RuntimeReplica;
+        env(): import('../../core/node/api/public/runtime-module').RuntimeReplica;
       } }).__xln.env();
       return { height: env.state.height, histories: [...env.state.eReplicas.values()].map(replica => {
         if (!replica.jHistory) throw new Error(`Idle baseline has no J history: ${replica.entityId}`);
@@ -26,8 +26,8 @@ test(
     console.log(`IDLE: ${idleFrames} Runtime frames / 8 seconds`);
     const idleJournal = await page.evaluate(async ({ from, to }) => {
       const debug = (window as Window & { __xln: {
-        env(): import('../../core/api/public/runtime-module').RuntimeReplica;
-        xln(): Promise<import('../../core/api/public/runtime-module').XLNModule>;
+        env(): import('../../core/node/api/public/runtime-module').RuntimeReplica;
+        xln(): Promise<import('../../core/node/api/public/runtime-module').XLNModule>;
       } }).__xln;
       const xln = await debug.xln();
       const frames = [];

@@ -1,7 +1,7 @@
 {
   "_format": "hh3-artifact-1",
   "contractName": "Account",
-  "sourceName": "contracts/Account.sol",
+  "sourceName": "modules/Account.sol",
   "abi": [
     {
       "inputs": [],
@@ -661,6 +661,6 @@
       }
     ]
   },
-  "inputSourceName": "project/contracts/Account.sol",
-  "buildInfoId": "solc-0_8_37-8ded33bf55dc036897fa509596fb1970c0c765d0"
+  "inputSourceName": "project/modules/Account.sol",
+  "buildInfoId": "solc-0_8_37-548f01c9146ca636aabd69c696026a6f68c396bd"
 }

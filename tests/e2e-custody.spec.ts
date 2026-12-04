@@ -19,10 +19,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { DaemonRpcClient } from '../custody/daemon-client';
-import type { RuntimeAdapterViewFrame, XLNModule } from '../core/api/public/runtime-module';
-import type { RuntimeAdapter } from '../core/api/runtime-adapter/types';
-import { startCustodySupport, stopManagedChild, type ManagedChild } from '../core/orchestrator/bootstrap/custody-bootstrap';
-import { selectPrimaryHubJurisdiction } from '../core/orchestrator/j-select/jurisdiction-select';
+import type { RuntimeAdapterViewFrame, XLNModule } from '../core/node/api/public/runtime-module';
+import type { RuntimeAdapter } from '../core/node/api/runtime-adapter/types';
+import { startCustodySupport, stopManagedChild, type ManagedChild } from '../core/node/orchestrator/bootstrap/custody-bootstrap';
+import { selectPrimaryHubJurisdiction } from '../core/node/orchestrator/j-select/jurisdiction-select';
 import { APP_BASE_URL, API_BASE_URL, ensureE2EBaseline } from './utils/e2e-baseline';
 import {
   getRenderedOutboundForAccount,

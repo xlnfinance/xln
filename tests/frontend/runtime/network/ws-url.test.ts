@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { normalizeWsUrl, sameWsEndpoint } from '../../../../frontend/src/lib/utils/runtime/wsUrl';
-import { canonicalizeRuntimeWsAudience } from '../../../../core/network/p2p/ws-protocol';
+import { canonicalizeRuntimeWsAudience } from '../../../../core/node/network/p2p/ws-protocol';
 
 test('relay connection preserves the exact configured origin used by signed hello authentication', () => {
   for (const origin of ['ws://127.0.0.1:20002', 'ws://localhost:8080', 'ws://[::1]:8080', 'wss://xln.finance']) {

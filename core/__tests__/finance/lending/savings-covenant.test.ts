@@ -6,14 +6,14 @@ import { assertAccountLendingCovenants, lendingExitAmount } from '../../../proto
 import { accountDisputeGasCharge } from '../../../account/validation/dispute-gas-budget';
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
-import { encodeBuffer, decodeValidatedBuffer } from '../../../storage/codec/codec';
-import { projectPortableAccountDoc, hydrateAccountDocFromStorage } from '../../../storage/read/projections';
-import { validateStorageAccountDocValue } from '../../../storage/schema/authoritative-schema';
+import { encodeBuffer, decodeValidatedBuffer } from '../../../node/storage/codec/codec';
+import { projectPortableAccountDoc, hydrateAccountDocFromStorage } from '../../../node/storage/read/projections';
+import { validateStorageAccountDocValue } from '../../../node/storage/schema/authoritative-schema';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import type { AccountTx } from '../../../types/account';
 import { applyAccountDisputeFinality } from '../../../account/settlement/j-finality';
 import { accountLendingRisk } from '../../../account/validation/lending-risk';
-import { compactAccountDocForView } from '../../../api/runtime-adapter/read/compact-view';
+import { compactAccountDocForView } from '../../../node/api/runtime-adapter/read/compact-view';
 
 const LEFT = entity('11');
 const RIGHT = entity('22');

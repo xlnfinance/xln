@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Writable } from 'svelte/store';
-  import type { RuntimeReplica, EnvSnapshot, JReplica } from '@xln/core/api/public/runtime-module';
+  import type { RuntimeReplica, EnvSnapshot, JReplica } from '@xln/core/node/api/public/runtime-module';
   import { safeStringify } from '@xln/core/protocol/serialization';
 
   export let runtimeFrameEnv: Writable<RuntimeReplica | null>;

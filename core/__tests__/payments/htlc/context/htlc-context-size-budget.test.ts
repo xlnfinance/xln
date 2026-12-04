@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { LIMITS } from '../../../../config/constants';
 import { encodeCanonicalConsensusBytes } from '../../../../protocol/serialization/binary-codec';
-import { resolveRuntimeWsMaxMessageBytes, serializeWsMessage } from '../../../../network/p2p/ws-protocol';
+import { resolveRuntimeWsMaxMessageBytes, serializeWsMessage } from '../../../../node/network/p2p/ws-protocol';
 import { deriveEncryptionKeyPair, encryptPayload } from '../../../../protocol/crypto/p2p-crypto';
 import { parseProfile } from '../../../../entity/profile';
 

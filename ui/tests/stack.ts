@@ -3,10 +3,10 @@ import { HDNodeWallet } from 'ethers';
 import { fundFromHubUi } from './fund-from-hub';
 import { attachRustH1 } from '../../core/scripts/operations/hlt/rust/rust-h1';
 import { LOCAL_TEST_STACK_BASES } from '../../core/scripts/e2e/harness/local-test-port-lease';
-import type { RuntimeAdapterViewFrame } from '../../core/api/public/runtime-module';
-import type { StorageHead } from '../../core/storage/types';
-import type { RuntimeAdapter } from '../../core/api/runtime-adapter/types';
-import type { RuntimeAdapterFrameSummary } from '../../core/api/runtime-adapter/resolve';
+import type { RuntimeAdapterViewFrame } from '../../core/node/api/public/runtime-module';
+import type { StorageHead } from '../../core/node/storage/types';
+import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
+import type { RuntimeAdapterFrameSummary } from '../../core/node/api/runtime-adapter/resolve';
 
 import { BOOT_TIMEOUT, LOCAL_PASSWORD, importStackPhraseUi } from './wallet-ui';
 export { BOOT_TIMEOUT, LOCAL_PASSWORD, importStackPhraseUi } from './wallet-ui';

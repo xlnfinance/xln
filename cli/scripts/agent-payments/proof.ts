@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { Mppx } from 'mppx/server';
-import { xlnMppServer } from '../../../core/api/payments/mpp-server';
+import { xlnMppServer } from '../../../core/node/api/payments/mpp-server';
 import { safeStringify, safeParse } from '../../../core/protocol/serialization';
-import { xlnMppCommandId, xlnMppMethod } from '../../../core/api/payments/mpp-method';
-import { xlnX402Server } from '../../../core/api/payments/x402';
-import type { StorageAccountDoc } from '../../../core/storage/types';
-import type { RuntimeAdapterFrameReceiptResponse } from '../../../core/api/runtime-adapter/types';
+import { xlnMppCommandId, xlnMppMethod } from '../../../core/node/api/payments/mpp-method';
+import { xlnX402Server } from '../../../core/node/api/payments/x402';
+import type { StorageAccountDoc } from '../../../core/node/storage/types';
+import type { RuntimeAdapterFrameReceiptResponse } from '../../../core/node/api/runtime-adapter/types';
 import { connectParticipant } from './connection';
 import { deriveDelta } from '../../../core/account/utils';
 

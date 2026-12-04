@@ -4,9 +4,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { scheduler } from 'node:timers/promises';
 
-import { createHttpDrainTracker, stopServerGracefully } from '../../../orchestrator/graceful-server';
+import { createHttpDrainTracker, stopServerGracefully } from '../../../node/orchestrator/graceful-server';
 import { startParentLivenessWatch } from '../../../support/process/parent-watch';
-import { writePrefixedLogChunk, type PrefixLogState } from '../../../orchestrator/process/child-log-buffer';
+import { writePrefixedLogChunk, type PrefixLogState } from '../../../node/orchestrator/process/child-log-buffer';
 
 const withSuppressedStructuredLogs = async <T>(fn: () => T | Promise<T>): Promise<T> => {
   const previousScopes = process.env['XLN_LOG_SCOPES'];
@@ -21,8 +21,8 @@ const withSuppressedStructuredLogs = async <T>(fn: () => T | Promise<T>): Promis
 
 test('orchestrator lifecycle helpers use structured logging without direct console output', () => {
   const files = [
-    'core/orchestrator/graceful-server.ts',
-    'core/orchestrator/process/managed-runtime-leases.ts',
+    'core/node/orchestrator/graceful-server.ts',
+    'core/node/orchestrator/process/managed-runtime-leases.ts',
     'core/support/process/parent-watch.ts',
   ];
   const sources = files.map((file) => readFileSync(join(process.cwd(), file), 'utf8'));
@@ -69,8 +69,8 @@ test('parent watch still fails closed on missing parent pid', async () => {
 });
 
 test('managed custody children terminate when their spawning process is replaced', () => {
-  const bootstrap = readFileSync(join(process.cwd(), 'core/orchestrator/bootstrap/custody-bootstrap.ts'), 'utf8');
-  const daemon = readFileSync(join(process.cwd(), 'core/api/server/index.ts'), 'utf8');
+  const bootstrap = readFileSync(join(process.cwd(), 'core/node/orchestrator/bootstrap/custody-bootstrap.ts'), 'utf8');
+  const daemon = readFileSync(join(process.cwd(), 'core/node/api/server/index.ts'), 'utf8');
   const custody = readFileSync(join(process.cwd(), 'custody/server.ts'), 'utf8');
 
   expect(bootstrap).toContain("XLN_MANAGED_PARENT_PID: String(process.pid)");

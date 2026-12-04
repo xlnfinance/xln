@@ -2,9 +2,9 @@ import { expect, type Page } from '@playwright/test';
 import { HDNodeWallet } from 'ethers';
 import { gotoApp } from '../e2e-demo-users';
 import { importStackPhraseUi, readWalletIdentity } from '../../../ui/tests/wallet-ui';
-import type { RuntimeAdapterViewFrame, XLNModule } from '../../../core/api/public/runtime-module';
-import type { RuntimeAdapter } from '../../../core/api/runtime-adapter/types';
-import type { RuntimeAdapterFrameSummary } from '../../../core/api/runtime-adapter/resolve';
+import type { RuntimeAdapterViewFrame, XLNModule } from '../../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter } from '../../../core/node/api/runtime-adapter/types';
+import type { RuntimeAdapterFrameSummary } from '../../../core/node/api/runtime-adapter/resolve';
 
 type DebugWindow = Window & {
   __xln?: {

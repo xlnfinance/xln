@@ -32,7 +32,7 @@ const SCAN_ROOTS = [
   'core/entity/tx/handlers',
   'core/account/tx/handlers',
   'core/account/consensus',
-  'core/swapbook',
+  'core/books/swap',
   'core/extensions/cross-j',
 ] as const;
 

@@ -1,4 +1,4 @@
-import type { RuntimeReplica } from '../../../core/api/public/runtime-module';
+import type { RuntimeReplica } from '../../../core/node/api/public/runtime-module';
 import { createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
 import { chooseVisibleRoute } from '../../utils/runtime/e2e-pay-ui';
 import { waitForRenderedOutboundForAccountDelta } from '../../utils/runtime/e2e-account-ui';

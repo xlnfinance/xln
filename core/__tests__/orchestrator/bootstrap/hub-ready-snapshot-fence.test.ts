@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildHubChildProcessEnv } from '../../../orchestrator/process/hub-runtime-env';
+import { buildHubChildProcessEnv } from '../../../node/orchestrator/process/hub-runtime-env';
 
 const repoRoot = join(import.meta.dir, '../../../..');
 
@@ -10,7 +10,7 @@ const readMarketMakerNodeSource = (): string => [
   'market-maker/node/mm-node-core.ts',
   'market-maker/node/mm-node-health.ts',
   'market-maker/node/mm-node-run.ts',
-].map(file => readFileSync(join(repoRoot, 'core/orchestrator', file), 'utf8')).join('\n');
+].map(file => readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8')).join('\n');
 
 // hub-node.ts goes last so declaration-order slices keep ending inside it.
 const readHubNodeSource = (): string =>
@@ -21,7 +21,7 @@ const readHubNodeSource = (): string =>
     'hub/node/hub-reserves.ts',
     'hub/node/hub-http.ts',
     'hub-node.ts',
-  ].map(file => readFileSync(join(repoRoot, 'core/orchestrator', file), 'utf8')).join('\n');
+  ].map(file => readFileSync(join(repoRoot, 'core/node/orchestrator', file), 'utf8')).join('\n');
 
 test('bootstrap uses the canonical WAL-before-dispatch commit path', () => {
   const process = readFileSync(join(repoRoot, 'core/runtime/frame/process.ts'), 'utf8');
@@ -31,7 +31,7 @@ test('bootstrap uses the canonical WAL-before-dispatch commit path', () => {
   );
   const hubNode = readHubNodeSource();
   const mmNode = readMarketMakerNodeSource();
-  const orchestrator = readFileSync(join(repoRoot, 'core/orchestrator/orchestrator.ts'), 'utf8');
+  const orchestrator = readFileSync(join(repoRoot, 'core/node/orchestrator/orchestrator.ts'), 'utf8');
 
   const plan = process.indexOf('const outputPlan = planRuntimeFrameOutputs(');
   const commit = process.indexOf('const commit = await commitRuntimeFrame(', plan);
@@ -60,8 +60,8 @@ test('bootstrap uses the canonical WAL-before-dispatch commit path', () => {
 });
 
 test('authority evidence captures materialized H1 before MM bootstrap', () => {
-  const orchestrator = readFileSync(join(repoRoot, 'core/orchestrator/orchestrator.ts'), 'utf8');
-  const resetStartup = readFileSync(join(repoRoot, 'core/orchestrator/process/reset-startup.ts'), 'utf8');
+  const orchestrator = readFileSync(join(repoRoot, 'core/node/orchestrator/orchestrator.ts'), 'utf8');
+  const resetStartup = readFileSync(join(repoRoot, 'core/node/orchestrator/process/reset-startup.ts'), 'utf8');
   const hubNode = readHubNodeSource();
   const reset = orchestrator.indexOf('const runReset = async');
   const startupCall = orchestrator.indexOf('await completeResetStartup({', reset);

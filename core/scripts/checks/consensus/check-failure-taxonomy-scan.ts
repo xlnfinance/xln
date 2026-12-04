@@ -12,15 +12,15 @@ import {
   isRuntimeFailureSignal,
   type RuntimeFailureSignal,
 } from '../../../protocol/errors/failure-taxonomy';
-import { publicAggregatedHealth } from '../../../api/server/health/redaction';
-import { resolveRuntimeImportReadiness } from '../../../orchestrator/replica-import/runtime-import-readiness';
+import { publicAggregatedHealth } from '../../../node/api/server/health/redaction';
+import { resolveRuntimeImportReadiness } from '../../../node/orchestrator/replica-import/runtime-import-readiness';
 
 const readText = (path: string): string => {
   const splitSources: Record<string, string[]> = {
     'core/runtime.ts': [
       'core/runtime.ts',
       'core/runtime/composition.ts',
-      'core/api/public/runtime-public.ts',
+      'core/node/api/public/runtime-public.ts',
       'core/runtime/frame/apply.ts',
       'core/runtime/frame/dispatch.ts',
       'core/runtime/frame/intake/execution-state.ts',
@@ -81,31 +81,31 @@ const readText = (path: string): string => {
       'core/account/consensus/incoming/preflight.ts',
     ],
     'core/account/tx/apply.ts': ['core/account/tx/apply.ts', 'core/account/tx/mutation.ts'],
-    'core/orchestrator/mm-node.ts': [
-      'core/orchestrator/mm-node.ts',
-      'core/orchestrator/market-maker/node/mm-node-core.ts',
-      'core/orchestrator/market-maker/node/mm-node-health.ts',
-      'core/orchestrator/market-maker/node/mm-node-run.ts',
+    'core/node/orchestrator/mm-node.ts': [
+      'core/node/orchestrator/mm-node.ts',
+      'core/node/orchestrator/market-maker/node/mm-node-core.ts',
+      'core/node/orchestrator/market-maker/node/mm-node-health.ts',
+      'core/node/orchestrator/market-maker/node/mm-node-run.ts',
     ],
-    'core/api/public/external-wallet-api.ts': [
-      'core/api/public/external-wallet-api.ts',
-      'core/api/public/external-wallet/http.ts',
-      'core/api/public/external-wallet/faucet-wallet.ts',
-      'core/api/public/external-wallet/faucet-handlers.ts',
-      'core/api/public/external-wallet/snapshot-handler.ts',
-      'core/api/public/external-wallet/tokens-handler.ts',
+    'core/node/api/public/external-wallet-api.ts': [
+      'core/node/api/public/external-wallet-api.ts',
+      'core/node/api/public/external-wallet/http.ts',
+      'core/node/api/public/external-wallet/faucet-wallet.ts',
+      'core/node/api/public/external-wallet/faucet-handlers.ts',
+      'core/node/api/public/external-wallet/snapshot-handler.ts',
+      'core/node/api/public/external-wallet/tokens-handler.ts',
     ],
-    'core/orchestrator/bootstrap/bootstrap-timeline.ts': [
-      'core/orchestrator/bootstrap/bootstrap-timeline.ts',
-      'core/orchestrator/bootstrap/bootstrap-timeline-stages.ts',
+    'core/node/orchestrator/bootstrap/bootstrap-timeline.ts': [
+      'core/node/orchestrator/bootstrap/bootstrap-timeline.ts',
+      'core/node/orchestrator/bootstrap/bootstrap-timeline-stages.ts',
     ],
-    'core/orchestrator/orchestrator.ts': [
-      'core/orchestrator/orchestrator.ts',
-      'core/orchestrator/process/supervisor/child-failure-records.ts',
-      'core/orchestrator/process/spawn/hub.ts',
-      'core/orchestrator/process/spawn/market-maker.ts',
-      'core/orchestrator/replica-import/runtime-import-controller.ts',
-      'core/orchestrator/support/runtime-support.ts',
+    'core/node/orchestrator/orchestrator.ts': [
+      'core/node/orchestrator/orchestrator.ts',
+      'core/node/orchestrator/process/supervisor/child-failure-records.ts',
+      'core/node/orchestrator/process/spawn/hub.ts',
+      'core/node/orchestrator/process/spawn/market-maker.ts',
+      'core/node/orchestrator/replica-import/runtime-import-controller.ts',
+      'core/node/orchestrator/support/runtime-support.ts',
     ],
     'core/__tests__/audit-failfast-regressions.test.ts': [
       'core/__tests__/testing/audit/audit-failfast-regressions-part-1.test.ts',
@@ -182,22 +182,22 @@ const fatalIncidentRoutes = [
           "fetch('/api/debug/events/ingest'",
         ],
       ],
-      ['core/network/relay/debug-http.ts', ["event: 'browser_error'", "source: 'browser'"]],
-      ['core/orchestrator/orchestrator.ts', ['incidentSink: incident => debugIncidentJournal.record(incident)']],
+      ['core/node/network/relay/debug-http.ts', ["event: 'browser_error'", "source: 'browser'"]],
+      ['core/node/orchestrator/orchestrator.ts', ['incidentSink: incident => debugIncidentJournal.record(incident)']],
     ],
   },
   {
     name: 'managed-runtime',
     steps: [
       ['core/runtime/loop/loop.ts', ['await config.onFatal({', 'haltRuntimeRequiresOperator(env, error);']],
-      ['core/orchestrator/hub-node.ts', ['onFatal: async payload => {', 'await reportManagedChildFatal({']],
-      ['core/orchestrator/mm-node.ts', ['onFatal: async payload => {', 'await reportManagedChildFatal({']],
+      ['core/node/orchestrator/hub-node.ts', ['onFatal: async payload => {', 'await reportManagedChildFatal({']],
+      ['core/node/orchestrator/mm-node.ts', ['onFatal: async payload => {', 'await reportManagedChildFatal({']],
       [
-        'core/orchestrator/process/managed-child-fatal-ipc.ts',
+        'core/node/orchestrator/process/managed-child-fatal-ipc.ts',
         ["type: 'xln:managed-child-fatal'", "type: 'xln:managed-child-fatal-ack'", 'persisted: true'],
       ],
       [
-        'core/orchestrator/orchestrator.ts',
+        'core/node/orchestrator/orchestrator.ts',
         [
           'attachManagedChildFatalIpc(',
           'persistManagedChildFatalReport(',
@@ -210,7 +210,7 @@ const fatalIncidentRoutes = [
     name: 'standalone-runtime',
     steps: [
       [
-        'core/api/server/index.ts',
+        'core/node/api/server/index.ts',
         [
           "process.env['XLN_SERVER_DEBUG_INCIDENT_JOURNAL_PATH'] || `${dbRootPath}.debug-incidents.jsonl`",
           'incidentSink: incident => incidentJournal.record(incident)',
@@ -225,7 +225,7 @@ const fatalIncidentRoutes = [
     name: 'orchestrator',
     steps: [
       [
-        'core/orchestrator/orchestrator.ts',
+        'core/node/orchestrator/orchestrator.ts',
         [
           'pushManagedChildIncident(',
           'persistOrchestratorFailure(',
@@ -417,7 +417,7 @@ for (const marker of [
   assertIncludes(taxonomy, marker, taxonomyPath);
 }
 
-const runtimeImportReadinessPath = 'core/orchestrator/replica-import/runtime-import-readiness.ts';
+const runtimeImportReadinessPath = 'core/node/orchestrator/replica-import/runtime-import-readiness.ts';
 const runtimeImportReadiness = readText(runtimeImportReadinessPath);
 for (const marker of [
   "error: 'RUNTIME_IMPORT_NETWORK_NOT_READY'",
@@ -429,7 +429,7 @@ for (const marker of [
   assertIncludes(runtimeImportReadiness, marker, runtimeImportReadinessPath);
 }
 
-const runtimeImportHttpPath = 'core/orchestrator/replica-import/runtime-import-http.ts';
+const runtimeImportHttpPath = 'core/node/orchestrator/replica-import/runtime-import-http.ts';
 const runtimeImportHttp = readText(runtimeImportHttpPath);
 for (const marker of [
   'const readiness = resolveRuntimeImportReadiness(',
@@ -442,7 +442,7 @@ for (const marker of [
   assertIncludes(runtimeImportHttp, marker, runtimeImportHttpPath);
 }
 
-const orchestratorPath = 'core/orchestrator/orchestrator.ts';
+const orchestratorPath = 'core/node/orchestrator/orchestrator.ts';
 const orchestrator = readText(orchestratorPath);
 for (const marker of [
   'const readiness = resolveRuntimeImportReadiness(health);',
@@ -466,7 +466,7 @@ assertNotIncludes(orchestrator, '[MESH] custody bootstrap failed:', orchestrator
 assertNotIncludes(orchestrator, '[MESH] received SIGTERM from parent during reset', orchestratorPath);
 assertNotIncludes(orchestrator, '[MESH] initial reset failed:', orchestratorPath);
 
-const bootstrapTimelinePath = 'core/orchestrator/bootstrap/bootstrap-timeline.ts';
+const bootstrapTimelinePath = 'core/node/orchestrator/bootstrap/bootstrap-timeline.ts';
 const bootstrapTimeline = readText(bootstrapTimelinePath);
 assertIncludes(
   bootstrapTimeline,
@@ -474,7 +474,7 @@ assertIncludes(
   bootstrapTimelinePath,
 );
 
-const hubNodePath = 'core/orchestrator/hub-node.ts';
+const hubNodePath = 'core/node/orchestrator/hub-node.ts';
 const hubNode = readText(hubNodePath);
 for (const marker of [
   "createStructuredLogger('mesh.hub'",
@@ -495,7 +495,7 @@ assertNotIncludes(hubNode, '[MESH-HUB] READY', hubNodePath);
 assertNotIncludes(hubNode, '[MESH-HUB] INSPECT_URL', hubNodePath);
 assertNotIncludes(hubNode, '[MESH-HUB] INSPECT_URL_UNAVAILABLE', hubNodePath);
 
-const marketMakerNodePath = 'core/orchestrator/mm-node.ts';
+const marketMakerNodePath = 'core/node/orchestrator/mm-node.ts';
 const marketMakerNode = readText(marketMakerNodePath);
 for (const marker of [
   "createStructuredLogger('mesh.marketMaker'",
@@ -512,7 +512,7 @@ assertNotIncludes(marketMakerNode, 'Runtime storage disabled for rebuildable mar
 assertNotIncludes(marketMakerNode, '[MESH-MM] RUNTIME_READY', marketMakerNodePath);
 assertNotIncludes(marketMakerNode, '[MESH-MM] OFFERS_READY', marketMakerNodePath);
 
-const healthRedactionPath = 'core/api/server/health/redaction.ts';
+const healthRedactionPath = 'core/node/api/server/health/redaction.ts';
 const healthRedaction = readText(healthRedactionPath);
 for (const marker of [
   'const publicFailureSignal = (value: unknown): Record<string, unknown> | null => {',
@@ -544,11 +544,11 @@ for (const marker of [
 }
 
 for (const [path, markers] of [
-  ['core/api/server/faucet/failure.ts', ['classifyRuntimeFaucetFailure', 'failure,']],
-  ['core/api/server/faucet/offchain.ts', ['faucetFailureBody']],
-  ['core/api/server/faucet/reserve.ts', ['faucetFailureBody']],
+  ['core/node/api/server/faucet/failure.ts', ['classifyRuntimeFaucetFailure', 'failure,']],
+  ['core/node/api/server/faucet/offchain.ts', ['faucetFailureBody']],
+  ['core/node/api/server/faucet/reserve.ts', ['faucetFailureBody']],
   [
-    'core/api/public/external-wallet-api.ts',
+    'core/node/api/public/external-wallet-api.ts',
     ["createStructuredLogger('server.external_wallet')", 'faucet.erc20.failed', 'snapshot.failed', 'faucet.gas.failed'],
   ],
   ['core/entity/tx/processing/invariant-errors.ts', ['FailureDispositionError', 'entityInputFailureDisposition']],
@@ -574,7 +574,7 @@ for (const [path, markers] of [
     ["createStructuredLogger('runtime.input_queue')", 'interesting_entity_inputs'],
   ],
   ['core/runtime/envelope/p2p-lifecycle.ts', ["createStructuredLogger('p2p.lifecycle')", 'gossip.accepted']],
-  ['core/network/relay/standalone-server.ts', ["createStructuredLogger('relay.standalone')", 'service.listen']],
+  ['core/node/network/relay/standalone-server.ts', ["createStructuredLogger('relay.standalone')", 'service.listen']],
   ['core/entity/consensus/input/merge.ts', ["createStructuredLogger('entity.input.merge')", 'frame.conflict']],
   ['core/entity/tx/handlers/account/index.ts', ["createStructuredLogger('account.handler')", 'ACCOUNT_INPUT_EMPTY']],
   ['core/entity/tx/handlers/account/lifecycle/open-account.ts', ["createStructuredLogger('account.open')"]],
@@ -626,21 +626,21 @@ for (const [path, markers] of [
     ["createStructuredLogger('runtime.envelope_gossip')", 'profile.restore_failed'],
   ],
   [
-    'core/storage/runtime-dbs.ts',
+    'core/node/storage/runtime-dbs.ts',
     ["createStructuredLogger('runtime.storage')", 'storage_db.blocked', 'storage_db.open_failed'],
   ],
-  ['core/storage/index.ts', ["createStructuredLogger('runtime.storage')", 'persist.frame']],
+  ['core/node/storage/index.ts', ["createStructuredLogger('runtime.storage')", 'persist.frame']],
   [
-    'core/watchtower/standalone-server.ts',
+    'core/node/watchtower/standalone-server.ts',
     ["createStructuredLogger('watchtower.standalone')", 'service.listen', 'sweep.failed', 'push_sweep.failed'],
   ],
-  ['core/watchtower/dispute-watch.ts', ["createStructuredLogger('watchtower.dispute_watch')", 'target.failed']],
+  ['core/node/watchtower/dispute-watch.ts', ["createStructuredLogger('watchtower.dispute_watch')", 'target.failed']],
   [
-    'core/orchestrator/graceful-server.ts',
+    'core/node/orchestrator/graceful-server.ts',
     ["createStructuredLogger('orchestrator.lifecycle')", 'http.shutdown_timeout'],
   ],
   [
-    'core/orchestrator/process/managed-runtime-leases.ts',
+    'core/node/orchestrator/process/managed-runtime-leases.ts',
     ["createStructuredLogger('orchestrator.managed_leases')", 'stale_processes.kill', 'MANAGED_RUNTIME_LEASE_INVALID'],
   ],
   [
@@ -661,8 +661,8 @@ for (const [path, markers] of [
       'JURISDICTIONS_BROWSER_CONFIG_INVALID',
     ],
   ],
-  ['core/api/runtime-adapter/session/context.ts', ["createStructuredLogger('runtime.radapter')", 'response_too_large']],
-  ['core/orchestrator/proxy.ts', ['classifyRuntimeTransportFailure', 'failure,']],
+  ['core/node/api/runtime-adapter/session/context.ts', ["createStructuredLogger('runtime.radapter')", 'response_too_large']],
+  ['core/node/orchestrator/proxy.ts', ['classifyRuntimeTransportFailure', 'failure,']],
   [
     'core/runtime/j-submit/j-submit.ts',
     ["createStructuredLogger('runtime.jsubmit')", 'J_SUBMIT_TRANSIENT', 'J_SUBMIT_FATAL', 'tx.submit_failed'],
@@ -672,7 +672,7 @@ for (const [path, markers] of [
     ['classifyRuntimeJBatchFailure', 'J_SUBMIT_TRANSIENT', 'J_SUBMIT_FATAL'],
   ],
   [
-    'core/orchestrator/market-maker/health/market-maker-aggregated-health.ts',
+    'core/node/orchestrator/market-maker/health/market-maker-aggregated-health.ts',
     ['classifyRuntimeMarketMakerFailure', 'failure,'],
   ],
   [
@@ -722,30 +722,30 @@ const runtimeInfraGossip = readText(runtimeInfraGossipPath);
 assertNotIncludes(runtimeInfraGossip, 'console.', runtimeInfraGossipPath);
 assertNotIncludes(runtimeInfraGossip, '[infra-db]', runtimeInfraGossipPath);
 
-const runtimeStorageDbsPath = 'core/storage/runtime-dbs.ts';
+const runtimeStorageDbsPath = 'core/node/storage/runtime-dbs.ts';
 const runtimeStorageDbs = readText(runtimeStorageDbsPath);
 assertNotIncludes(runtimeStorageDbs, 'console.', runtimeStorageDbsPath);
 assertNotIncludes(runtimeStorageDbs, '[storage-epoch]', runtimeStorageDbsPath);
 
-const runtimeStoragePath = 'core/storage/index.ts';
+const runtimeStoragePath = 'core/node/storage/index.ts';
 const runtimeStorage = readText(runtimeStoragePath);
 assertNotIncludes(runtimeStorage, 'console.', runtimeStoragePath);
 assertNotIncludes(runtimeStorage, '[PERSIST]', runtimeStoragePath);
 
-const standaloneWatchtowerPath = 'core/watchtower/standalone-server.ts';
+const standaloneWatchtowerPath = 'core/node/watchtower/standalone-server.ts';
 const standaloneWatchtower = readText(standaloneWatchtowerPath);
 assertNotIncludes(standaloneWatchtower, 'console.', standaloneWatchtowerPath);
 assertNotIncludes(standaloneWatchtower, '[WATCHTOWER] sweep', standaloneWatchtowerPath);
 assertNotIncludes(standaloneWatchtower, '[PUSH-WATCH] sweep', standaloneWatchtowerPath);
 
-const disputeWatchPath = 'core/watchtower/dispute-watch.ts';
+const disputeWatchPath = 'core/node/watchtower/dispute-watch.ts';
 const disputeWatch = readText(disputeWatchPath);
 assertNotIncludes(disputeWatch, 'console.', disputeWatchPath);
 assertNotIncludes(disputeWatch, '[PUSH-WATCH] target', disputeWatchPath);
 
 for (const orchestratorLifecyclePath of [
-  'core/orchestrator/graceful-server.ts',
-  'core/orchestrator/process/managed-runtime-leases.ts',
+  'core/node/orchestrator/graceful-server.ts',
+  'core/node/orchestrator/process/managed-runtime-leases.ts',
   'core/support/process/parent-watch.ts',
 ]) {
   assertNotIncludes(readText(orchestratorLifecyclePath), 'console.', orchestratorLifecyclePath);
@@ -769,13 +769,13 @@ const runtimeP2PLifecyclePath = 'core/runtime/envelope/p2p-lifecycle.ts';
 const runtimeP2PLifecycle = readText(runtimeP2PLifecyclePath);
 assertNotIncludes(runtimeP2PLifecycle, 'console.', runtimeP2PLifecyclePath);
 
-for (const relayLoggingPath of ['core/network/relay/router.ts', 'core/network/relay/standalone-server.ts']) {
+for (const relayLoggingPath of ['core/node/network/relay/router.ts', 'core/node/network/relay/standalone-server.ts']) {
   assertNotIncludes(readText(relayLoggingPath), 'console.', relayLoggingPath);
 }
 assertNotIncludes(
-  readText('core/network/relay/standalone-server.ts'),
+  readText('core/node/network/relay/standalone-server.ts'),
   '[WS] Runtime relay',
-  'core/network/relay/standalone-server.ts',
+  'core/node/network/relay/standalone-server.ts',
 );
 
 const solvencyPath = 'core/runtime/swap-cmd/solvency.ts';
@@ -852,18 +852,18 @@ const settlementOps = readText(settlementOpsPath);
 assertIncludes(settlementOps, 'SETTLEMENT_UNKNOWN_OP_TYPE', settlementOpsPath);
 assertNotIncludes(settlementOps, 'console.', settlementOpsPath);
 
-const externalWalletApiPath = 'core/api/public/external-wallet-api.ts';
+const externalWalletApiPath = 'core/node/api/public/external-wallet-api.ts';
 const externalWalletApi = readText(externalWalletApiPath);
 assertNotIncludes(externalWalletApi, 'console.', externalWalletApiPath);
 assertNotIncludes(externalWalletApi, '[EXT-FAUCET/', externalWalletApiPath);
 assertNotIncludes(externalWalletApi, '[EXT-WALLET/', externalWalletApiPath);
 
 for (const runtimeAdapterServerPath of [
-  'core/api/runtime-adapter/server.ts',
-  'core/api/runtime-adapter/session/context.ts',
-  'core/api/runtime-adapter/session/read.ts',
-  'core/api/runtime-adapter/session/command-lane.ts',
-  'core/api/runtime-adapter/session/auth.ts',
+  'core/node/api/runtime-adapter/server.ts',
+  'core/node/api/runtime-adapter/session/context.ts',
+  'core/node/api/runtime-adapter/session/read.ts',
+  'core/node/api/runtime-adapter/session/command-lane.ts',
+  'core/node/api/runtime-adapter/session/auth.ts',
 ]) {
   const runtimeAdapterServer = readText(runtimeAdapterServerPath);
   assertNotIncludes(runtimeAdapterServer, 'console.', runtimeAdapterServerPath);

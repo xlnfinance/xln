@@ -12,9 +12,9 @@ import {
   getCreditGrantedByEntity,
   hasCommittedAccountState,
   isAccountWriteLaneIdle,
-} from '../../orchestrator/mesh/mesh-common';
-import { hasCrossJurisdictionBookOrder } from '../../swapbook/cross-j';
-import { getEntityReplicaById } from '../../api/server/entities/lookup';
+} from '../../node/orchestrator/mesh/mesh-common';
+import { hasCrossJurisdictionBookOrder } from '../../books/swap/cross-j';
+import { getEntityReplicaById } from '../../node/api/server/entities/lookup';
 import { assert } from '../harness/helpers';
 
 export type CrossJAccountPair = Readonly<{

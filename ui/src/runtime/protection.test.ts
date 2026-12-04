@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { Wallet } from 'ethers';
-import { buildWatchtowerReceiptMessage } from '@xln/core/storage/recovery/bundle/crypto';
-import type { TowerReceiptV1 } from '@xln/core/api/public/runtime-module';
-import type { LastResortTowerAppointmentUpload } from '@xln/core/watchtower/last-resort-appointment';
+import { buildWatchtowerReceiptMessage } from '@xln/core/node/storage/recovery/bundle/crypto';
+import type { TowerReceiptV1 } from '@xln/core/node/api/public/runtime-module';
+import type { LastResortTowerAppointmentUpload } from '@xln/core/node/watchtower/last-resort-appointment';
 import { acceptProtectionReceipt } from './protection';
 
 describe('acceptProtectionReceipt cryptographic signature binding', () => {

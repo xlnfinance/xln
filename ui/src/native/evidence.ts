@@ -1,5 +1,5 @@
-import type { RuntimeAdapterFrameReceiptResponse } from '@xln/core/api/runtime-adapter/types';
-import type { PersistedRuntimeActivityPage } from '@xln/core/storage/queries/history';
+import type { RuntimeAdapterFrameReceiptResponse } from '@xln/core/node/api/runtime-adapter/types';
+import type { PersistedRuntimeActivityPage } from '@xln/core/node/storage/queries/history';
 import { walletOrders } from './history';
 import type { WalletView } from '../runtime/views';
 import { requireAdapter } from '../runtime/adapter';

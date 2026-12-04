@@ -1,7 +1,7 @@
-import { RemoteRuntimeAdapter } from '../../../../../core/api/runtime-adapter/remote';
-import { RuntimeWsClient, type RuntimeWsClientOptions } from '../../../../../core/network/p2p/ws-client';
+import { RemoteRuntimeAdapter } from '../../../../../core/node/api/runtime-adapter/remote';
+import { RuntimeWsClient, type RuntimeWsClientOptions } from '../../../../../core/node/network/p2p/ws-client';
 import { deriveEncryptionKeyPair } from '../../../../../core/protocol/crypto/p2p-crypto';
-import { directRuntimeWsAudience } from '../../../../../core/network/p2p/ws-protocol';
+import { directRuntimeWsAudience } from '../../../../../core/node/network/p2p/ws-protocol';
 import { RuntimeQueryClient } from '#lib/stores/runtimeQueryClient.ts';
 import {
   assertRemoteRuntimeTokenFresh,
@@ -11,7 +11,7 @@ import {
   type StoredRemoteRuntimeImportEntry,
 } from '#lib/utils/onboarding/remoteRuntimeImport.ts';
 import type { RuntimeRecoveryPeerSource } from '#lib/stores/vault/vaultStore.ts';
-import type { RuntimeAdapter } from '../../../../../core/api/runtime-adapter/types';
+import type { RuntimeAdapter } from '../../../../../core/node/api/runtime-adapter/types';
 
 const normalizeRuntimeId = (value: unknown): string =>
   String(value || '')

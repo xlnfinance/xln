@@ -3,8 +3,8 @@ import { expect, test } from 'bun:test';
 import { applyWatcherJurisdictionCursor, buildRegisteredTokenCursorTx } from '../../../jurisdiction/adapter/watcher/observe/watcher-cursor';
 import { validateRuntimeTx } from '../../../runtime/decode/runtime-tx';
 import type { RuntimeReplica } from '../../../runtime/types';
-import { validateJReplicas } from '../../../storage/wal/runtime-machine-schema/j';
-import { buildCanonicalJReplicaSnapshot } from '../../../storage/wal/snapshot';
+import { validateJReplicas } from '../../../node/storage/wal/runtime-machine-schema/j';
+import { buildCanonicalJReplicaSnapshot } from '../../../node/storage/wal/snapshot';
 import { createTestJReplica } from '../../helpers/j-replica';
 
 // Same-J matching reads token dimensions from the J replica inside the Entity transition and

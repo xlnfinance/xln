@@ -10,7 +10,7 @@ import {
 } from '../../../../frontend/src/lib/components/Entity/account/load-testing-scheduler';
 import type { PaymentPanelView } from '../../../../frontend/src/lib/components/Entity/payments/payment-panel-view';
 import type { DeriveDeltaFn } from '../../../../frontend/src/lib/components/Entity/payment-routing';
-import { applyCommand, createBook, getBookSideLevels } from '../../../swapbook';
+import { applyCommand, createBook, getBookSideLevels } from '../../../books/swap';
 import type { Delta, DerivedDelta } from '../../../types/account';
 import { readAccountCapacity } from '../../../account/capacity-plan';
 

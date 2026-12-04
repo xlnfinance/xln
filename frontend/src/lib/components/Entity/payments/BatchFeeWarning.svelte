@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import type { JFeeQuote } from '@xln/core/api/public/runtime-module';
+  import type { JFeeQuote } from '@xln/core/node/api/public/runtime-module';
   import { getRuntimeControllerAdapter } from '#lib/stores/runtimeControllerStore.ts';
   export let entityId: string;
   let quote: JFeeQuote | null = null;

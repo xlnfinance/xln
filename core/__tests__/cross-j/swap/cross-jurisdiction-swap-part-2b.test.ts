@@ -58,7 +58,7 @@ import { PersistentAccountStateMap } from '../../../account/state/persistent-sta
 import { forkAccountReplicaShell } from '../../../account/state/account-replica-shell';
 import { cloneEntityReplica } from '../../../entity/replica/replica-clone';
 
-import { projectAccountDoc, projectEntityCoreDoc } from '../../../storage/read/projections';
+import { projectAccountDoc, projectEntityCoreDoc } from '../../../node/storage/read/projections';
 
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../../../entity/tx/handlers/account-cross-j-followups';
 import { classifyCommittedSwapCancels } from '../../../entity/tx/handlers/account/committed-input';
@@ -131,7 +131,7 @@ import {
   ORDERBOOK_PRICE_SCALE,
   SWAP_LOT_SCALE,
   quoteAmountAtPrice,
-} from '../../../swapbook/types';
+} from '../../../books/swap/types';
 
 import { buildAccountProofBody, createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
 
@@ -185,7 +185,7 @@ import {
 
 import { applyJEventRange, buildJEventRangeData } from '../../helpers/j-history';
 
-import { buildLocalEntityProfile } from '../../../network/p2p/gossip/helper';
+import { buildLocalEntityProfile } from '../../../node/network/p2p/gossip/helper';
 
 
 import { LIMITS } from '../../../config/constants';

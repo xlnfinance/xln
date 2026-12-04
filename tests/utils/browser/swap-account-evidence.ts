@@ -1,5 +1,5 @@
 import type { Page } from '../../global-setup.mts';
-import type { RuntimeReplica, XLNModule, RuntimeAdapterViewFrame } from '../../../core/api/public/runtime-module';
+import type { RuntimeReplica, XLNModule, RuntimeAdapterViewFrame } from '../../../core/node/api/public/runtime-module';
 import type { DebugWindow } from '../../../ui/tests/swap-evidence';
 
 type Account = NonNullable<RuntimeAdapterViewFrame['activeEntity']>['accounts']['items'][number];

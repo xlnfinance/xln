@@ -2,7 +2,7 @@
 import { strict as assert } from 'node:assert';
 import { Interface } from 'ethers';
 import type { JAdapter } from '../../../core/jurisdiction/adapter/types';
-import { readExternalWalletSnapshotSource } from '../../../core/api/public/external-wallet/http';
+import { readExternalWalletSnapshotSource } from '../../../core/node/api/public/external-wallet/http';
 import { safeStringify } from '../../../core/protocol/serialization';
 
 type SnapshotGate = {

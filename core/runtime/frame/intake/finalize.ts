@@ -1,5 +1,5 @@
 import { createStructuredLogger } from '../../../support/logger';
-import { createGossipLayer } from '../../../network/p2p/gossip';
+import { createGossipLayer } from '../../../node/network/p2p/gossip';
 import type { RuntimeReplica, RoutedEntityInput, RuntimeInput, RuntimeTx } from '../../types';
 import type { JInput } from '../../../jurisdiction/machine/input';
 

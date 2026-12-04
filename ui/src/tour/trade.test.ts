@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { RuntimeAdapterFrameReceiptResponse } from '@xln/core/api/runtime-adapter/types';
+import type { RuntimeAdapterFrameReceiptResponse } from '@xln/core/node/api/runtime-adapter/types';
 import { tutorialTradeFilled, type TutorialTrade } from './trade';
 
 const trade: TutorialTrade = {

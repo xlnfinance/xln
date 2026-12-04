@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { buildTowerRequestUrl } from '../../../core/storage/recovery/discovery/tower-http';
+import { buildTowerRequestUrl } from '../../../core/node/storage/recovery/discovery/tower-http';
 
 test('packaged iOS recovery uses its fixed proxy path instead of an insecure direct request', () => {
   const result = new URL(buildTowerRequestUrl('http://127.0.0.1:9100', '/api/tower/restore', 'xln://localhost/index.html'));

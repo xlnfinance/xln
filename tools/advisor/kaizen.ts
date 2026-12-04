@@ -32,12 +32,12 @@ const COVERAGE_FILE = '/tmp/xln-kaizen-coverage.json';
 const REPO_ROOT = resolve(import.meta.dir, '../..');
 
 const SURFACES: Record<SurfaceId, { paths: readonly string[]; focus: string }> = {
-  contracts: { paths: ['jurisdictions/contracts/'], focus: 'Solidity invariants, EIP-170 size, dispute/debt/Hanko' },
+  contracts: { paths: ['jurisdictions/modules/'], focus: 'Solidity invariants, EIP-170 size, dispute/debt/Hanko' },
   consensus: { paths: ['core/account/consensus/', 'core/entity/consensus/', 'core/runtime/frame/'], focus: 'RJEA purity, frame cascade, replay, reject policy' },
-  exchange: { paths: ['core/swapbook/', 'core/entity/tx/handlers/account/orderbook/', 'core/extensions/cross-j/'], focus: 'Orderbook matching, conservation, cross-j pulls' },
-  'lending-rebalance': { paths: ['core/account/tx/handlers/balance/lending.ts', 'core/account/tx/handlers/rebalance/', 'core/lendbook/'], focus: 'Exact debt/savings accrual, credit & rebalance invariants' },
-  'storage-recovery': { paths: ['core/storage/', 'core/watchtower/'], focus: 'Path-keyed WAL, recovery conflict fail-closed, watchtower' },
-  'network-relay': { paths: ['core/network/', 'core/protocol/crypto/'], focus: 'Relay auth, sealed-box AEAD, peer isolation, PQ readiness' },
+  exchange: { paths: ['core/books/swap/', 'core/entity/tx/handlers/account/orderbook/', 'core/extensions/cross-j/'], focus: 'Orderbook matching, conservation, cross-j pulls' },
+  'lending-rebalance': { paths: ['core/account/tx/handlers/balance/lending.ts', 'core/account/tx/handlers/rebalance/', 'core/books/lend/'], focus: 'Exact debt/savings accrual, credit & rebalance invariants' },
+  'storage-recovery': { paths: ['core/node/storage/', 'core/node/watchtower/'], focus: 'Path-keyed WAL, recovery conflict fail-closed, watchtower' },
+  'network-relay': { paths: ['core/node/network/', 'core/protocol/crypto/'], focus: 'Relay auth, sealed-box AEAD, peer isolation, PQ readiness' },
   'jurisdictions-tvm': { paths: ['core/jurisdiction/adapter/'], focus: 'EVM & native TRON parity, finality, gas/energy safety' },
   'wallet-react': { paths: ['ui/src/'], focus: 'Flagship React wallet precision, truthfulness, UX craft' },
   'wallet-svelte': { paths: ['frontend/src/'], focus: 'Svelte wallet shell parity, vault recovery, runtime bridge' },

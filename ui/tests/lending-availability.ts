@@ -1,8 +1,8 @@
 import type { Page, TestInfo, expect as PlaywrightExpect } from '@playwright/test';
 type Expect = typeof PlaywrightExpect;
-import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/api/public/runtime-module';
-import type { RuntimeAdapter } from '../../core/api/runtime-adapter/types';
-import type { RuntimeAdapterFrameSummary } from '../../core/api/runtime-adapter/resolve';
+import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
+import type { RuntimeAdapterFrameSummary } from '../../core/node/api/runtime-adapter/resolve';
 import { safeStringify } from '../../core/protocol/serialization';
 import { fundFromHubUi } from './fund-from-hub';
 import { readCommittedPayment } from './payment-evidence';

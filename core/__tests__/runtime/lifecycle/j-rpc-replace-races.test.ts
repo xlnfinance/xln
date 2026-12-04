@@ -5,7 +5,7 @@ import { getJurisdictionIdentityRef } from '../../../jurisdiction/machine/jurisd
 import { createEmptyEnv } from '../../../runtime';
 import { getLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
 import { replaceJurisdictionRpc } from '../../../runtime/recovery/j-rpc-replace';
-import { computeCanonicalStateHashFromEnv } from '../../../storage/canonical-hash';
+import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
 import { createTestJReplica } from '../../helpers/j-replica';
 import { startRuntimeAdapterRpc } from '../../helpers/runtime-jadapter';
 

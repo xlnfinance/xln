@@ -22,20 +22,20 @@ type ExternalRuntimeConsumer = {
 };
 
 const EXTERNAL_RUNTIME_CONSUMERS: Readonly<Record<string, readonly ExternalRuntimeConsumer[]>> = {
-  'core/lendbook/state.ts': [{
+  'core/books/lend/state.ts': [{
     consumer: 'ui/src/runtime/financial/lending.ts',
-    specifier: '@xln/core/lendbook/state',
+    specifier: '@xln/core/books/lend/state',
   }],
-  'core/api/server/rpc/proxy-safety.ts': [{
+  'core/node/api/server/rpc/proxy-safety.ts': [{
     consumer: 'frontend/src/routes/rpc-proxy-safety.ts',
-    specifier: '@xln/core/api/server/rpc/proxy-safety',
+    specifier: '@xln/core/node/api/server/rpc/proxy-safety',
     downstream: {
       consumer: 'frontend/src/routes/rpc/+server.ts',
       specifier: '../rpc-proxy-safety',
     },
   }, {
     consumer: 'frontend/src/routes/rpc-proxy-safety.ts',
-    specifier: '@xln/core/api/server/rpc/proxy-safety',
+    specifier: '@xln/core/node/api/server/rpc/proxy-safety',
     downstream: {
       consumer: 'frontend/src/routes/rpc2/+server.ts',
       specifier: '../rpc-proxy-safety',
@@ -45,13 +45,13 @@ const EXTERNAL_RUNTIME_CONSUMERS: Readonly<Record<string, readonly ExternalRunti
     consumer: 'frontend/src/lib/view/core/TimeMachine.svelte',
     specifier: '@xln/core/config/constants',
   }],
-  'core/network/relay/market/wire.ts': [{
+  'core/node/network/relay/market/wire.ts': [{
     consumer: 'frontend/src/lib/components/Trading/OrderbookPanel.svelte',
-    specifier: '@xln/core/network/relay/market/wire',
+    specifier: '@xln/core/node/network/relay/market/wire',
   }],
-  'core/network/relay/market/cap/market-cap-wire.ts': [{
+  'core/node/network/relay/market/cap/market-cap-wire.ts': [{
     consumer: 'frontend/src/routes/market-cap/+page.svelte',
-    specifier: '@xln/core/network/relay/market/cap/market-cap-wire',
+    specifier: '@xln/core/node/network/relay/market/cap/market-cap-wire',
   }],
   'core/qa/report-types.ts': [{
     consumer: 'core/qa/types.ts',

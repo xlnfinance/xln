@@ -7,8 +7,8 @@ import { defaultAccountDisputeConfigForRoleEvidence } from '../../../../account/
 import {
   deriveManagedEntityIdentity,
   type ManagedEntityIdentity,
-} from '../../../../orchestrator/daemon-control';
-import { deriveMeshChildSeed } from '../../../../orchestrator/mesh/mesh-seeds';
+} from '../../../../node/orchestrator/daemon-control';
+import { deriveMeshChildSeed } from '../../../../node/orchestrator/mesh/mesh-seeds';
 import {
   configureLanePopulationP2P,
   HLT_SETUP_RUNTIME_INPUT_CHUNK_ENTRIES,

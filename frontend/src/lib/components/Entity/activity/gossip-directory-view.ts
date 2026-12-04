@@ -1,4 +1,4 @@
-import type { Profile as GossipProfile, RuntimeAdapterEntitySummary } from '@xln/core/api/public/runtime-module';
+import type { Profile as GossipProfile, RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 
 import { compareStableText } from '#lib/utils/stableSort.ts';
 

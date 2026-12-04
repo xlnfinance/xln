@@ -57,7 +57,7 @@ import { HTLC_ENFORCEMENT_RESERVE_MS, HTLC, LIMITS } from '../../../config/const
 
 import { executeCrontab, initCrontab } from '../../../entity/scheduler';
 import { collectDerivedDeadlines } from '../../../entity/scheduler/derived-deadlines';
-import { HTLC_SECRET_ACK_TIMEOUT_MS } from '../../../paybook/lifecycle';
+import { HTLC_SECRET_ACK_TIMEOUT_MS } from '../../../books/pay/lifecycle';
 
 import { encodeBoard, generateLazyEntityId, generateNumberedEntityId, hashBoard } from '../../../entity/factory';
 
@@ -93,7 +93,7 @@ import {
 import {
   assertCrossJurisdictionOrderAdmissible,
   findCrossJurisdictionBookAdmissionForAck,
-} from '../../../swapbook/cross-j/orderbook';
+} from '../../../books/swap/cross-j/orderbook';
 
 import {
   buildCrossJurisdictionMarketOffer,
@@ -176,7 +176,7 @@ import {
   ORDERBOOK_PRICE_SCALE,
   SWAP_LOT_SCALE,
   type OrderbookExtState,
-} from '../../../swapbook';
+} from '../../../books/swap';
 
 import {
   createEmptyEnv,
@@ -209,14 +209,14 @@ import { buffersEqual, safeStringify } from '../../../protocol/serialization';
 
 import type { ProofBodyStruct } from '../../../protocol/dispute/proof-body';
 
-import { hydrateAccountDocFromStorage, projectAccountDoc } from '../../../storage/read/projections';
+import { hydrateAccountDocFromStorage, projectAccountDoc } from '../../../node/storage/read/projections';
 
-import { validateStorageAccountDocValue } from '../../../storage/schema/authoritative-schema';
+import { validateStorageAccountDocValue } from '../../../node/storage/schema/authoritative-schema';
 
-import { decodeValidatedBuffer, encodeBuffer } from '../../../storage/codec/codec';
+import { decodeValidatedBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
 
 import { decodeAccountInput } from '../../../account/validation/input-validation';
-import { buildRuntimeRecoveryCheckpointSnapshot } from '../../../storage/wal/snapshot';
+import { buildRuntimeRecoveryCheckpointSnapshot } from '../../../node/storage/wal/snapshot';
 import { createDefaultDelta } from '../../../account/state/delta';
 
 
@@ -235,9 +235,9 @@ import { signEntityHashes, verifyHankoForHash } from '../../../hanko/signing';
 import { attachAccountDraftHankosAsEntity } from '../../../qa/account/draft';
 
 
-import { handleMeshBootstrapLoopError } from '../../../orchestrator/mesh/mesh-bootstrap-fail-fast';
+import { handleMeshBootstrapLoopError } from '../../../node/orchestrator/mesh/mesh-bootstrap-fail-fast';
 
-import { fitCrossAmountsToOrderbook } from '../../../orchestrator/mm-node';
+import { fitCrossAmountsToOrderbook } from '../../../node/orchestrator/mm-node';
 
 import { forkAccountReplicaShell } from '../../../account/state/account-replica-shell';
 import {

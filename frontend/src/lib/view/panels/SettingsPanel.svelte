@@ -21,7 +21,7 @@
   import { settings as appSettings, settingsOperations } from '#lib/stores/settingsStore.ts';
   import { networkMachineConfig, networkMachineOperations } from '#lib/stores/network/networkMachineStore.ts';
   import type { NetworkMachineTimelineMode } from '#lib/network3d/networkMachine.ts';
-  import type { EnvSnapshot, RuntimeReplica } from '@xln/core/api/public/runtime-module';
+  import type { EnvSnapshot, RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 
   // Props (isolated stores - reserved for future time-travel settings UI)
   export let runtimeFrameEnv: Writable<RuntimeReplica | null>; void runtimeFrameEnv;

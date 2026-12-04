@@ -17,7 +17,7 @@ import {
 import { advanceCertifiedBoardFinality } from '../../../jurisdiction/machine/board-registry';
 import { createEmptyEnv } from '../../../runtime';
 import { emptyEntityAccountMap } from '../../helpers/entity-account-map';
-import { hydrateEntityStateFromStorage, projectEntityCoreDoc } from '../../../storage/read/projections';
+import { hydrateEntityStateFromStorage, projectEntityCoreDoc } from '../../../node/storage/read/projections';
 import type { EntityState } from '../../../entity/types';
 import type { JurisdictionEvent, JurisdictionEventData, ValidatorJEventBlock } from '../../../types/jurisdiction-events';
 

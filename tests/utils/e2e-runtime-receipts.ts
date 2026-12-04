@@ -1,4 +1,4 @@
-import type { RuntimeReplica, XLNModule } from '../../core/api/public/runtime-module';
+import type { RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import { type Page } from '@playwright/test';
 
 export type PersistedReceiptCursor = {

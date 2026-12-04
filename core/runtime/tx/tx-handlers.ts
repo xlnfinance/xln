@@ -42,7 +42,7 @@ import { createStructuredLogger } from '../../support/logger';
 import { encodeBoard, hashBoard } from '../../entity/factory';
 import { isNumberedEntity, toEntityId } from '../../protocol/identity';
 import { getCertifiedBoardStackKey } from '../../jurisdiction/machine/board-registry';
-import { buildRuntimeCheckpointHeadPlan } from '../../storage/replica/entity-head';
+import { buildRuntimeCheckpointHeadPlan } from '../../node/storage/replica/entity-head';
 import {
   assertCertifiedRegistrationEvidence,
   computeRegistrationEvidenceClaimHash,

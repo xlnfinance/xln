@@ -1,18 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 
 import { createEmptyEnv } from '../../../runtime';
-import { deriveRuntimeAdapterCapabilityToken } from '../../../api/runtime-adapter/security/auth';
-import { decodeRuntimeAdapterBrowserMessage } from '../../../api/runtime-adapter/codec';
-import { handleRuntimeAdapterMessage } from '../../../api/runtime-adapter/server';
+import { deriveRuntimeAdapterCapabilityToken } from '../../../node/api/runtime-adapter/security/auth';
+import { decodeRuntimeAdapterBrowserMessage } from '../../../node/api/runtime-adapter/codec';
+import { handleRuntimeAdapterMessage } from '../../../node/api/runtime-adapter/server';
 import {
   acquireRuntimeCommittedRead,
   acquireRuntimeFrameWriter,
   RuntimeCommittedStateUnavailableError,
   withRuntimeCommittedRead,
 } from '../../../runtime/frame/lifecycle/writer-lock';
-import { toRuntimeAdapterErrorPayload } from '../../../api/runtime-adapter/errors';
-import { resolveRuntimeAdapterRead } from '../../../api/runtime-adapter/resolve';
-import type { RuntimeAdapterResolveContext } from '../../../api/runtime-adapter/read/context';
+import { toRuntimeAdapterErrorPayload } from '../../../node/api/runtime-adapter/errors';
+import { resolveRuntimeAdapterRead } from '../../../node/api/runtime-adapter/resolve';
+import type { RuntimeAdapterResolveContext } from '../../../node/api/runtime-adapter/read/context';
 import { serializeTaggedJson } from '../../../protocol/serialization';
 
 const radapterAuthSeed = process.env['XLN_RADAPTER_AUTH_SEED'] || 'seed';

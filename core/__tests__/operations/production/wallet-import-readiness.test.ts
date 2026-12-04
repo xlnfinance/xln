@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { waitForRuntimeImportManifest } from '../../../scripts/operations/production/browser/wallet-gate';
-import { createRuntimeImportManifest } from '../../../orchestrator/replica-import/runtime-import-manifest';
+import { createRuntimeImportManifest } from '../../../node/orchestrator/replica-import/runtime-import-manifest';
 
 const manifest = () => ({
   importUrl: 'http://localhost/app',

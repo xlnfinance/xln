@@ -11,7 +11,7 @@ import {
 } from '../delivery/topology/routing-validation';
 import { validateRuntimeTx } from './runtime-tx';
 import { validateEntityTx } from '../../entity/tx-validation';
-import { validateJInputs } from '../../storage/wal/runtime-machine-schema/j';
+import { validateJInputs } from '../../node/storage/wal/runtime-machine-schema/j';
 
 const requireInputArray = (
   input: Record<string, unknown>,

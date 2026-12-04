@@ -2,7 +2,7 @@ import { Mnemonic } from 'ethers';
 import {
   deriveRuntimeSignerAddress,
   deriveRuntimeSignerPrivateKey,
-} from '@xln/core/storage/recovery/bundle/seed-identity';
+} from '@xln/core/node/storage/recovery/bundle/seed-identity';
 import { deriveJurisdictionSignerIndex } from '@xln/core/jurisdiction/machine/config/signer-derivation';
 
 export function deriveAddress(seed: string, index: number): string {

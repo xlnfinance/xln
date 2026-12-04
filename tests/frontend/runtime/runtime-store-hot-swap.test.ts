@@ -307,7 +307,7 @@ test('remote RuntimeInput command waits for its observed frontier before project
 });
 
 test('remote runtime refresh ignores unchanged ticks and debounces projection reads', () => {
-  const remoteSource = readFileSync('core/api/runtime-adapter/remote.ts', 'utf8');
+  const remoteSource = readFileSync('core/node/api/runtime-adapter/remote.ts', 'utf8');
   const xlnStoreSource = readFileSync('frontend/src/lib/stores/xlnStore.ts', 'utf8');
   const noteHeightStart = remoteSource.indexOf('private noteHeight(');
   const noteHeightEnd = remoteSource.indexOf('private async openSocket', noteHeightStart);
@@ -550,7 +550,7 @@ test('runtime controller handle carries selected runtime identity', () => {
 
 test('authenticated remote admin authority survives transport reconnect while command readiness fail-closes', () => {
   const source = readFileSync('frontend/src/lib/stores/xlnStore.ts', 'utf8');
-  const remoteSource = readFileSync('core/api/runtime-adapter/remote.ts', 'utf8');
+  const remoteSource = readFileSync('core/node/api/runtime-adapter/remote.ts', 'utf8');
   const switchStart = source.indexOf('export const switchAppRuntimeAdapter =');
   const callbackStart = source.indexOf('unregisterRuntimeControllerStatus = onRuntimeControllerStatus', switchStart);
   const callbackEnd = source.indexOf("if (status === 'connected')", callbackStart);

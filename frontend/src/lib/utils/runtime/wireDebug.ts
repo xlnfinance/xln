@@ -1,14 +1,14 @@
-import type { RuntimeWsMessage } from '@xln/core/network/p2p/ws-protocol';
+import type { RuntimeWsMessage } from '@xln/core/node/network/p2p/ws-protocol';
 import {
   deserializeWsMessage,
   serializeWsMessage,
-} from '@xln/core/network/p2p/ws-protocol';
+} from '@xln/core/node/network/p2p/ws-protocol';
 import {
   decodeRuntimeAdapterBrowserMessage,
   decodeRuntimeAdapterMessage,
   encodeRuntimeAdapterMessage,
-} from '@xln/core/api/runtime-adapter/codec';
-import type { RuntimeAdapterWireMessage } from '@xln/core/api/runtime-adapter/wire-schema';
+} from '@xln/core/node/api/runtime-adapter/codec';
+import type { RuntimeAdapterWireMessage } from '@xln/core/node/api/runtime-adapter/wire-schema';
 import { XLN_PROTOCOL_VERSION } from '@xln/core/protocol/version';
 import { deserializeTaggedJson, serializeTaggedJson } from '@xln/core/protocol/serialization';
 import { decodeBinaryPayload } from '@xln/core/protocol/serialization/binary-codec';

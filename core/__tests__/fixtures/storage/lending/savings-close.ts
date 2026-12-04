@@ -19,7 +19,7 @@ import {
   finishRuntimeParityEvidence,
 } from '../../../../runtime/observability/parity-evidence';
 import { computeEntityAccountFieldDigests } from '../../../../entity/consensus/state-root';
-import { buildRuntimeRecoveryCheckpointSnapshot } from '../../../../storage/wal/snapshot';
+import { buildRuntimeRecoveryCheckpointSnapshot } from '../../../../node/storage/wal/snapshot';
 
 const mode = process.argv[2];
 assert(mode === 'missing-request' || mode === 'mature-underpayment');

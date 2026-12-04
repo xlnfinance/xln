@@ -35,7 +35,7 @@ export async function startWatchtower(): Promise<WatchtowerChild> {
   const proc = spawn(
     'bun',
     [
-      'core/watchtower/standalone-server.ts',
+      'core/node/watchtower/standalone-server.ts',
       '--host',
       '127.0.0.1',
       '--port',

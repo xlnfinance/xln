@@ -149,7 +149,7 @@ test('a malformed queued input never escapes ingress priming as an uncaught exce
       import { configureCryptoPoolEntry } from ${safeStringify(poolUrl)};
       import { primeEntityInputsAtIngress } from ${safeStringify(primingUrl)};
       configureCryptoPoolEntry(new URL(${safeStringify(poolUrl)}));
-      // The API server's handler (core/api/server/index.ts) exits like this.
+      // The API server's handler (core/node/api/server/index.ts) exits like this.
       process.on('uncaughtException', () => process.exit(1));
       const env = { state: { eReplicas: new Map() } };
       primeEntityInputsAtIngress(env, [{

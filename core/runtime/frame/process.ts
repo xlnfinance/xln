@@ -18,9 +18,9 @@ import { materializePendingJurisdictionImportResults } from '../j-submit/jurisdi
 import { requireRuntimeMempool } from '../mempool/input-queue';
 import { haltRuntimeRequiresOperator } from '../replica/lifecycle';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
-import type { createRuntimeRecoveryApi } from '../../storage/recovery/restore';
-import type { createRuntimeStorageApi } from '../../storage/runtime-storage';
-import { notifyRuntimeSyncAfterCommit } from '../../storage/runtime-storage';
+import type { createRuntimeRecoveryApi } from '../../node/storage/recovery/restore';
+import type { createRuntimeStorageApi } from '../../node/storage/runtime-storage';
+import { notifyRuntimeSyncAfterCommit } from '../../node/storage/runtime-storage';
 import type { EntityInput } from '../../entity/types';
 import type { RuntimeInput, RuntimeReplica } from '../types';
 import { getWallClockMs } from '../../support/time';

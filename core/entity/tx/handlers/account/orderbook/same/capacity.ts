@@ -3,8 +3,8 @@ import { createDefaultDelta } from '../../../../../../account/state/delta';
 import {
   baseAmountFromLotsForDecimals, quoteAmountFromWeightedLotsForDecimals, deriveSide,
   type ApplyCommandOptions,
-} from '../../../../../../swapbook';
-import type { NormalizedOrderbookOffer } from '../../../../../../swapbook/swap-execution';
+} from '../../../../../../books/swap';
+import type { NormalizedOrderbookOffer } from '../../../../../../books/swap/swap-execution';
 import {
   buildLiveSameOfferMeta,
   hasPendingFrameTokenDebit,

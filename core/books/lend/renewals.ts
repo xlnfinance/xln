@@ -1,0 +1,79 @@
+import type { EntityState } from '../../entity/types';
+import type { AccountTxTarget } from '../../entity/tx/handlers/account/orderbook/queue';
+import { accountLendingRisk } from '../../account/validation/lending-risk';
+import { lendingCovenantHash, lendingMaximumAmount, renewDemandSavings } from '../../protocol/dispute/lending-covenant';
+import { demandSavingsClaim } from './state';
+import { lendingTermsKey } from './policy';
+
+const RENEW_BEFORE_MS = 24 * 60 * 60 * 1000;
+
+const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Derive both wakeup and admission from the same Account-owned claim. No
+ * persisted rate queue/checkpoint, no history scan, and no renewal above risk.
+ * Withdrawal and existing in-flight work have priority over new rate coverage. */
+export const demandSavingsRenewals = (state: EntityState): Array<AccountTxTarget & { triggerAt: number }> => {
+  const candidates: Array<AccountTxTarget & { triggerAt: number; positionId: string }> = [];
+  const queued = new Set(
+    [...(state.lending?.savings.values() ?? [])]
+      .filter(position => position.status === 'queued')
+      .map(position => position.lenderEntityId + ':' + position.tokenId),
+  );
+  for (const position of state.lending?.savings.values() ?? []) {
+    if (
+      position.termId !== 'demand' ||
+      position.status !== 'open' ||
+      queued.has(position.lenderEntityId + ':' + position.tokenId)
+    )
+      continue;
+    const accountId = position.lenderEntityId;
+    const account = state.accounts.get(accountId);
+    if (!account) throw new Error(`LENDING_DEMAND_ACCOUNT_MISSING:${position.positionId}`);
+    if (account.status !== 'active' || account.pendingFrame || account.mempool.length > 0) continue;
+    const claim = demandSavingsClaim(position, account.state);
+    const terms = state.lending?.terms?.get(
+      lendingTermsKey({ ...account.state.domain, tokenId: position.tokenId, termId: 'demand' }),
+    );
+    if (!terms || terms.expiresAt <= state.timestamp) continue;
+    const triggerAt =
+      claim.interestBps !== terms.savingsInterestBps
+        ? Math.max(state.timestamp, claim.accruedAt + 1)
+        : claim.openedAt + claim.termMs - RENEW_BEFORE_MS;
+    if (triggerAt >= terms.expiresAt) continue;
+    const renewed = renewDemandSavings(claim, terms.savingsInterestBps, Math.max(triggerAt, state.timestamp));
+    if (!renewed.ok) continue;
+    const risk = accountLendingRisk(account).get(position.tokenId);
+    if (!risk) throw new Error('LENDING_DEMAND_RISK_MISSING');
+    const capacity = claim.creditorIsLeft ? risk.rightCouponCapacity : risk.leftCouponCapacity;
+    const extra = lendingMaximumAmount(renewed.claim) - lendingMaximumAmount(claim);
+    if (extra > 0n && extra > capacity) continue;
+    candidates.push({
+      accountId,
+      triggerAt,
+      positionId: position.positionId,
+      tx: {
+        type: 'lending_rate',
+        data: {
+          positionId: position.positionId,
+          hubEntityId: state.entityId,
+          lenderEntityId: accountId,
+          tokenId: position.tokenId,
+          claimHash: lendingCovenantHash(claim),
+          interestBps: terms.savingsInterestBps,
+        },
+      },
+    });
+  }
+  // Sort deterministically by (triggerAt, positionId) before claiming the single
+  // due slot per Account so live Map insertion order and sorted checkpoint restores
+  // always emit the exact same lending_rate proposal.
+  candidates.sort((a, b) => (a.triggerAt - b.triggerAt) || compareText(a.positionId, b.positionId));
+  const work: Array<AccountTxTarget & { triggerAt: number }> = [];
+  const accounts = new Set<string>();
+  for (const { positionId: _positionId, ...item } of candidates) {
+    if (accounts.has(item.accountId)) continue;
+    if (item.triggerAt <= state.timestamp) accounts.add(item.accountId);
+    work.push(item);
+  }
+  return work;
+};

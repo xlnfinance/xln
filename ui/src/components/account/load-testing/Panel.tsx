@@ -1,4 +1,4 @@
-import type { RuntimeAdapterEntitySummary } from '@xln/core/api/public/runtime-module';
+import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   LoadTestScheduler,

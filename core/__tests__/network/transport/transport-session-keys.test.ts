@@ -2,13 +2,13 @@ import { afterEach, describe, expect, test } from 'bun:test';
 
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { deriveEncryptionKeyPair, encryptSessionPayload, hexToPubKey, pubKeyToHex } from '../../../protocol/crypto/p2p-crypto';
-import { createDirectRuntimeWsRoute } from '../../../network/p2p/direct-runtime-bun';
-import { RuntimeWsClient } from '../../../network/p2p/ws-client';
+import { createDirectRuntimeWsRoute } from '../../../node/network/p2p/direct-runtime-bun';
+import { RuntimeWsClient } from '../../../node/network/p2p/ws-client';
 import {
   deserializeWsMessage,
   directRuntimeWsAudience,
   type RuntimeWsMessage,
-} from '../../../network/p2p/ws-protocol';
+} from '../../../node/network/p2p/ws-protocol';
 import type { RuntimeEntityInputsEnvelope } from '../../../runtime/types';
 
 const SERVER_SEED = 'transport-session-keys-server';

@@ -4,8 +4,8 @@
  * balance survives closing the tab and unlocking the wallet again.
  */
 import { expect, test, type Page } from '@playwright/test';
-import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/api/public/runtime-module';
-import type { RuntimeAdapter } from '../../core/api/runtime-adapter/types';
+import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/public/runtime-module';
+import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import { safeStringify } from '../../core/protocol/serialization';
 import { readCommittedPayment } from './payment-evidence';
 import { LOCAL_PASSWORD, enterStack, readWalletCheckpoint, reopenStack } from './stack';

@@ -4,9 +4,9 @@ import {
   decodePreparedAgentPayment,
   agentPaymentInput,
   agentPaymentReference,
-} from '../../../api/payments/agent-intent';
-import { applyAgentPaymentReceipts, type AgentPaymentStatus } from '../../../api/payments/agent-status';
-import type { RuntimeAdapterFrameReceipt } from '../../../api/runtime-adapter/types';
+} from '../../../node/api/payments/agent-intent';
+import { applyAgentPaymentReceipts, type AgentPaymentStatus } from '../../../node/api/payments/agent-status';
+import type { RuntimeAdapterFrameReceipt } from '../../../node/api/runtime-adapter/types';
 import { buildHtlcFinalizedEventPayload } from '../../../protocol/htlc/events';
 import { safeStringify } from '../../../protocol/serialization';
 

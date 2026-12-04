@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { decodeBinaryPayload } from '@xln/core/protocol/serialization/binary-codec';
-  import { STORAGE_ACCOUNT_FIELD_BY_TAG } from '@xln/core/storage/schema/account-field-tags';
+  import { STORAGE_ACCOUNT_FIELD_BY_TAG } from '@xln/core/node/storage/schema/account-field-tags';
   import { compareStableText } from '#lib/utils/stableSort.ts';
   import { parseJsonUnknown } from '#lib/utils/boundary/index.ts';
 

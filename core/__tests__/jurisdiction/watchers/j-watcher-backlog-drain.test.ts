@@ -28,7 +28,7 @@ import {
   buildCanonicalEntityReplicaSnapshot,
   buildDurableRuntimeMachineSnapshot,
   restoreDurableRuntimeSnapshot,
-} from '../../../storage/wal/snapshot';
+} from '../../../node/storage/wal/snapshot';
 import { attachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { cleanupTestProcesses, spawnTestProcess } from '../../helpers/process/test-process';

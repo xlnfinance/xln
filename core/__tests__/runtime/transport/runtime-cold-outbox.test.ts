@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { makeAccount, putTestAccountDelta } from '../../helpers/cross-j';
-import { buildLocalEntityProfile } from '../../../network/p2p/gossip/helper';
+import { buildLocalEntityProfile } from '../../../node/network/p2p/gossip/helper';
 import { computeEntityProfileHash } from '../../../entity/profile/profile-descriptor';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
@@ -14,7 +14,7 @@ import {
   stopP2PAndWait,
   stopRuntimeLoopAndWait,
 } from '../../../runtime';
-import { createDirectRuntimeWsRoute } from '../../../network/p2p/direct-runtime-bun';
+import { createDirectRuntimeWsRoute } from '../../../node/network/p2p/direct-runtime-bun';
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { deriveEncryptionKeyPair, pubKeyToHex } from '../../../protocol/crypto/p2p-crypto';
 import { validateDeliverableEntityInput } from '../../../runtime/delivery/topology/routing-validation';

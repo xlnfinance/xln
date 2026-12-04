@@ -7,9 +7,9 @@ import { asTokenId } from '../../protocol/units';
 import { wholeUsdToTokenAmount } from '../../jurisdiction/machine/config/usd-reference-rate';
 import { ethers } from 'ethers';
 
-import { startStandaloneRelayServer } from '../../network/relay/standalone-server';
+import { startStandaloneRelayServer } from '../../node/network/relay/standalone-server';
 import { main, startP2P, processRuntime, enqueueRuntimeInput, createLazyEntity, generateLazyEntityId, getActiveJAdapter, startRuntimeLoop } from '../../runtime.ts';
-import { createHubDirectRuntimeRoute } from '../../orchestrator/hub/hub-runtime-transport';
+import { createHubDirectRuntimeRoute } from '../../node/orchestrator/hub/hub-runtime-transport';
 import { getTokenCapacity } from '../../pathfinding/capacity';
 import { processUntil } from '../harness/helpers';
 import { isLeftEntity, deriveDelta } from '../../account/utils';

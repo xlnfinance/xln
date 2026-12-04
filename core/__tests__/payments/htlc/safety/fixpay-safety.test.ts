@@ -2,7 +2,7 @@ import { HTLC_ENFORCEMENT_RESERVE_MS } from '../../../../config/constants';
 import { PersistentAccountStateMap } from '../../../../account/state/persistent-state-map';
 import { expect, test } from 'bun:test';
 import { makeAccount, makeState, makeJurisdiction, entity, openWritableEntityAccounts } from '../../../helpers/cross-j';
-import { persistVerifiedPaymentSecret } from '../../../../paybook/lifecycle';
+import { persistVerifiedPaymentSecret } from '../../../../books/pay/lifecycle';
 import { applyBookIntentProgram, createBookIntentProgram } from '../../../../entity/books/book-intents';
 import { hashHtlcSecret, calculateHopTimelock, calculateHopRevealHeight } from '../../../../protocol/htlc/utils';
 import { applyAccountTxToMutableReplica } from '../../../../account/tx/apply';

@@ -1,4 +1,4 @@
-import type { RuntimeReplica, RuntimeInput } from '@xln/core/api/public/runtime-module';
+import type { RuntimeReplica, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
 import {
   deriveJMachineCreatedAt,
   jmachineOperations,

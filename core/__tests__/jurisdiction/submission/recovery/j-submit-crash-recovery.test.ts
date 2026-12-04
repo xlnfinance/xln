@@ -13,7 +13,7 @@ import {
 import { deriveSignerAddressSync } from '../../../../account/crypto';
 import { getNextJSubmitRetryTimestamp } from '../../../../runtime/j-submit/j-submit-scheduler';
 import { dbRootPath } from '../../../../runtime/replica/platform';
-import { computeCanonicalEntityHash } from '../../../../storage/canonical-hash';
+import { computeCanonicalEntityHash } from '../../../../node/storage/canonical-hash';
 import { bootScenario, fundEntities, registerEntities } from '../../../../scenarios/harness/boot';
 import {
   cleanupRuntimeStorage,

@@ -9,7 +9,7 @@ import {
   normalizeXlnMascotDock,
 } from '@xln/frontend/lib/components/XlnMascot/mascot-geometry';
 import type { XlnMascotDockPlacement } from '@xln/frontend/lib/types/ui';
-import type { RuntimeAdapterStatus } from '@xln/core/api/public/runtime-module';
+import type { RuntimeAdapterStatus } from '@xln/core/node/api/public/runtime-module';
 import type { ExternalWallet } from './financial/external';
 import type { TokenCatalogEntry } from './token-meta';
 import { applyDesign, readDesign, saveDesign, type DesignPrefs } from './design';

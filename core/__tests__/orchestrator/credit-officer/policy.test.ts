@@ -8,14 +8,14 @@ import {
   creditUsd,
   scoreCredit,
   type CreditFacts,
-} from '../../../orchestrator/credit-officer/policy';
-import { CreditLedger } from '../../../orchestrator/credit-officer/ledger';
+} from '../../../node/orchestrator/credit-officer/policy';
+import { CreditLedger } from '../../../node/orchestrator/credit-officer/ledger';
 import {
   creditDay,
   decodeCreditRequest,
   validCreditProof,
   type CreditRequest,
-} from '../../../orchestrator/credit-officer/proof';
+} from '../../../node/orchestrator/credit-officer/proof';
 
 const now = Date.UTC(2026, 9, 27);
 const request: CreditRequest = {

@@ -8,8 +8,8 @@ import { handleMintReserves } from '../../../entity/tx/handlers/j-batch/mint-res
 import { handleR2R } from '../../../entity/tx/handlers/j-batch/r2r';
 import { cloneJBatch, initJBatch } from '../../../jurisdiction/machine/batch';
 import { createEmptyEnv } from '../../../runtime';
-import { hydrateEntityStateFromStorage } from '../../../storage/read/hydration';
-import { projectEntityCoreDoc } from '../../../storage/read/projections';
+import { hydrateEntityStateFromStorage } from '../../../node/storage/read/hydration';
+import { projectEntityCoreDoc } from '../../../node/storage/read/projections';
 import type { DebtEntry } from '../../../types/finance/debt';
 import type { EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';

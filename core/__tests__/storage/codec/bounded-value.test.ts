@@ -8,10 +8,10 @@ import {
   prepareBoundedStorageValueRows,
   readBoundedEncodedValue,
   readBoundedValidatedValue,
-} from '../../../storage/codec/bounded-value';
-import { decodeBuffer, encodeBuffer } from '../../../storage/codec/codec';
-import { keyBoundedValueChunk } from '../../../storage/keys';
-import type { RuntimeDbLike } from '../../../storage/types';
+} from '../../../node/storage/codec/bounded-value';
+import { decodeBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
+import { keyBoundedValueChunk } from '../../../node/storage/keys';
+import type { RuntimeDbLike } from '../../../node/storage/types';
 
 const makeMemoryDb = (rows: ReadonlyArray<Readonly<{ key: Buffer; value: Buffer }>>) => {
   const store = new Map(rows.map(row => [row.key.toString('hex'), Buffer.from(row.value)]));

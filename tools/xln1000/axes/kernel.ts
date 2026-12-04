@@ -8,14 +8,14 @@ const KERNEL_ROOTS = [
   'core/entity/',
   'core/protocol/',
   'core/hanko/',
-  'core/paybook/',
-  'core/swapbook/',
-  'core/lendbook/',
+  'core/books/pay/',
+  'core/books/swap/',
+  'core/books/lend/',
   'core/types/',
   'core/extensions/',
   'core/pathfinding/',
   'core/jurisdiction/machine/',
-  'core/storage/codec/',
+  'core/node/storage/codec/',
   ...[
     'frame',
     'admit',
@@ -39,8 +39,8 @@ const TOOLING_DIRS = [
   'core/rscore/',
   'core/scripts/',
   'core/scenarios/',
-  'core/orchestrator/',
-  'core/api/',
+  'core/node/orchestrator/',
+  'core/node/api/',
 ];
 const PURE_SUPPORT = ['core/support/', 'core/config/', 'core/types/'];
 const WEIGHTS = { size: 0.35, long: 0.25, types: 0.15, isolation: 0.25 };
@@ -157,7 +157,7 @@ const kernelRaw = (
   toolingEdgeSample: edges.tooling.slice(0, 12),
   solidityLoc: sumLines(
     repo,
-    ['jurisdictions/contracts'],
+    ['jurisdictions/modules'],
     path => path.endsWith('.sol') && !/\/(mocks?|test)\//.test(path),
   ),
 });

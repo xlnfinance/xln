@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import * as runtime from '../../../core/runtime';
 import { deriveSignerKeySync } from '../../../core/account/crypto';
 import { getLiveJAdapter } from '../../../core/runtime/j-submit/live-jadapters';
-import { readStorageFrameRecord } from '../../../core/storage/read/read';
+import { readStorageFrameRecord } from '../../../core/node/storage/read/read';
 import { safeStringify } from '../../../core/protocol/serialization';
 import type { EntityTx } from '../../../core/types/entity-tx';
 import { buildExternalToReserveTx, buildReserveToCollateralTx, buildMoveSettlementContinuation, buildBroadcastTx }

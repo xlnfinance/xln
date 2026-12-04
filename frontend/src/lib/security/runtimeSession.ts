@@ -1,4 +1,4 @@
-import type { RuntimeReplica, XLNModule } from '@xln/core/api/public/runtime-module';
+import type { RuntimeReplica, XLNModule } from '@xln/core/node/api/public/runtime-module';
 import { runtimeQuiesceWorkSummary } from '../stores/vault/vault-lifecycle-helpers';
 import { RUNTIME_P2P_SHUTDOWN_TIMEOUT_MS } from '../stores/vault/vault-recovery';
 

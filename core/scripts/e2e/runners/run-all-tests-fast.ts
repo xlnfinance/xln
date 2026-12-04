@@ -18,7 +18,7 @@ import {
   TEST_ARTIFACT_CLEANUP_DONE_ENV,
   withoutTestArtifactCleanupDoneEnv,
 } from '../harness/test-artifact-cleanup';
-import { sanitizeChildProcessEnv } from '../../../api/server/child-process-env';
+import { sanitizeChildProcessEnv } from '../../../node/api/server/child-process-env';
 import { assertBroadE2ERunHasNoUnresolvedReruns } from '../harness/selective-rerun/ledger';
 
 type CliArgs = {

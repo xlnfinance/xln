@@ -3,28 +3,28 @@ import type { RoutedEntityInput } from '../../../runtime/types';
 import {
   prepareRuntimeOutputRows,
   readRuntimeOutputRows,
-} from '../../../storage/wal/outbox-payload';
-import { MAX_PHYSICAL_STORAGE_VALUE_BYTES } from '../../../storage/codec/bounded-value';
+} from '../../../node/storage/wal/outbox-payload';
+import { MAX_PHYSICAL_STORAGE_VALUE_BYTES } from '../../../node/storage/codec/bounded-value';
 import {
   prepareEntityContextPayloadRows,
   readEntityContextPayloads,
-} from '../../../storage/wal/entity-context-payload';
+} from '../../../node/storage/wal/entity-context-payload';
 import {
   decodeRuntimeMachineGraphLeaves,
   prepareRuntimeMachineGraphRows,
   readRuntimeMachineGraph,
-} from '../../../storage/wal/runtime-machine-graph';
+} from '../../../node/storage/wal/runtime-machine-graph';
 import {
   buildCanonicalRuntimeStateSnapshot,
   buildDurableRuntimeMachineSnapshot,
   buildReplayVerifiableRuntimePostStateView,
   buildStorageRuntimeMachineSnapshot,
   restoreDurableRuntimeSnapshot,
-} from '../../../storage/wal/snapshot';
-import { validateDurableRuntimeMachineSnapshot } from '../../../storage/wal/runtime-machine-schema';
+} from '../../../node/storage/wal/snapshot';
+import { validateDurableRuntimeMachineSnapshot } from '../../../node/storage/wal/runtime-machine-schema';
 import { createEmptyEnv } from '../../../runtime';
-import { encodeBuffer } from '../../../storage/codec/codec';
-import { KEY_RUNTIME_MACHINE_LEAF, keyEntityContextPayload, parseRuntimeMachineLeafKey } from '../../../storage/keys';
+import { encodeBuffer } from '../../../node/storage/codec/codec';
+import { KEY_RUNTIME_MACHINE_LEAF, keyEntityContextPayload, parseRuntimeMachineLeafKey } from '../../../node/storage/keys';
 
 const ENTITY_ID = `0x${'11'.repeat(32)}`;
 const SIGNER_ID = `0x${'22'.repeat(20)}`;

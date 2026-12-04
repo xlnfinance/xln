@@ -5,15 +5,15 @@ import { join } from 'node:path';
 import { ethers } from 'ethers';
 
 import { Level } from 'level';
-import { verifyStorageTailIntegrity } from '../../storage/read/verify';
-import { selectRecoveryCandidate } from '../../storage/recovery/bundle/restore';
-import { createPushStore } from '../../watchtower/push/store';
-import { hashPushToken } from '../../watchtower/push/registration';
+import { verifyStorageTailIntegrity } from '../../node/storage/read/verify';
+import { selectRecoveryCandidate } from '../../node/storage/recovery/bundle/restore';
+import { createPushStore } from '../../node/watchtower/push/store';
+import { hashPushToken } from '../../node/watchtower/push/registration';
 import { createRpcTransactionSequencer } from '../../jurisdiction/adapter/rpc/write/rpc-transaction-sequencer';
 import { JBroadcastReceiptError, classifyJAdapterFailure } from '../../jurisdiction/adapter/kernel/failure';
 import { applyBatchFeeOverrides } from '../../jurisdiction/adapter/rpc/write/rpc-batch-plan';
-import type { RuntimeRecoveryBundleV1 } from '../../storage/recovery/types';
-import type { RuntimeDbLike } from '../../storage/types';
+import type { RuntimeRecoveryBundleV1 } from '../../node/storage/recovery/types';
+import type { RuntimeDbLike } from '../../node/storage/types';
 
 describe('kaizen core batch B+C (800+/1000 regressions)', () => {
   test('[945/1000] verifyStorageTailIntegrity fails closed when HEAD is missing on a non-empty WAL', async () => {

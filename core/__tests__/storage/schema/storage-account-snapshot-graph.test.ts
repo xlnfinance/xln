@@ -6,8 +6,8 @@ import {
   PersistentAccountStateMap,
   requirePersistentAccountStateMap,
 } from '../../../account/state/persistent-state-map';
-import { encodeBuffer } from '../../../storage/codec/codec';
-import { createSnapshot, readSnapshotDocs } from '../../../storage/database/lifecycle';
+import { encodeBuffer } from '../../../node/storage/codec/codec';
+import { createSnapshot, readSnapshotDocs } from '../../../node/storage/database/lifecycle';
 import {
   KEY_HEAD,
   KEY_LIVE_ACCOUNT_BRANCH,
@@ -20,15 +20,15 @@ import {
   keySnapshotAccount,
   keySnapshotGraph,
   parseSnapshotGraphKey,
-} from '../../../storage/keys';
-import { inspectSnapshotGraphRows } from '../../../storage/read/integrity/snapshot-graph';
+} from '../../../node/storage/keys';
+import { inspectSnapshotGraphRows } from '../../../node/storage/read/integrity/snapshot-graph';
 import {
   MAX_INLINE_STORAGE_VALUE_BYTES,
   prepareAccountStorageLayout,
   readAccountStorageLayout,
-} from '../../../storage/schema/account-layout';
+} from '../../../node/storage/schema/account-layout';
 import type { AccountTx } from '../../../types/account';
-import type { StorageHead } from '../../../storage/types';
+import type { StorageHead } from '../../../node/storage/types';
 import { MemoryRuntimeDb } from '../../fixtures/storage/memory-runtime-db';
 import { makeAccount } from '../../helpers/cross-j';
 

@@ -159,13 +159,13 @@ describe('e2e baseline readiness', () => {
   });
 
   test('orchestrator health exposes pending reset capabilities while imports require successful activation', () => {
-    const orchestrator = readFileSync('core/orchestrator/orchestrator.ts', 'utf8');
+    const orchestrator = readFileSync('core/node/orchestrator/orchestrator.ts', 'utf8');
     const healthSupport = readFileSync(
-      'core/orchestrator/health/orchestrator-health-support.ts',
+      'core/node/orchestrator/health/orchestrator-health-support.ts',
       'utf8',
     );
     const runtimeImportController = readFileSync(
-      'core/orchestrator/replica-import/runtime-import-controller.ts',
+      'core/node/orchestrator/replica-import/runtime-import-controller.ts',
       'utf8',
     );
     expect(orchestrator).toContain('const capabilityHealth = resolveCurrentCapabilityHealthForMesh();');

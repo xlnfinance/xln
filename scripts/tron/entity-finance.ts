@@ -7,7 +7,7 @@ import { getLiveJAdapter } from '../../core/runtime/j-submit/live-jadapters';
 import { registerSignerKey } from '../../core/account/crypto';
 import { encodeBoard, hashBoard } from '../../core/entity/factory';
 import type { ConsensusConfig } from '../../core/entity/types';
-import { readStorageFrameRecord } from '../../core/storage/read/read';
+import { readStorageFrameRecord } from '../../core/node/storage/read/read';
 import { safeStringify } from '../../core/protocol/serialization';
 
 const data = resolve(process.env['XLN_TRON_STAND_PATH'] || resolve(import.meta.dir, '../../db/native-tron-release-20260918'));

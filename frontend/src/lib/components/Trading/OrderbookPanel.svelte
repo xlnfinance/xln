@@ -25,8 +25,8 @@
     decodeMarketWireResponse,
     encodeMarketWireMessage,
     type MarketWireResponse,
-  } from '@xln/core/network/relay/market/wire';
-  import { normalizeMarketPairId as normalizePairId } from '@xln/core/network/relay/market/identifiers';
+  } from '@xln/core/node/network/relay/market/wire';
+  import { normalizeMarketPairId as normalizePairId } from '@xln/core/node/network/relay/market/identifiers';
 
   export let hubId: string = '';
   export let hubIds: string[] = [];

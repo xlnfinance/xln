@@ -10,7 +10,7 @@ import {
   LENDING_YEAR_MS,
 } from '../../../core/protocol/dispute/lending-covenant';
 import { buildAccountProofBody } from '../../../core/protocol/dispute/proof-builder';
-import { computeLendingInterest } from '../../../core/lendbook/state';
+import { computeLendingInterest } from '../../../core/books/lend/state';
 import type { AccountTx, AccountReplica } from '../../../core/types/account';
 import type { LendingTermId } from '../../../core/types/finance/lending';
 const hub = `0x${'10'.repeat(32)}`,
