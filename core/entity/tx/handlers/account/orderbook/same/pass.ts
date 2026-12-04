@@ -1,3 +1,4 @@
+import type { AccountReplica, AccountTx } from '../../../../../../types/account';
 import { deriveSameOrderbookPriceBandBounds } from '../../../../../../swapbook/price-band';
 import { haltRuntimeFailure } from '../../../../../../protocol/errors/failure-taxonomy';
 
@@ -140,6 +141,33 @@ export const buildLiveSameOfferMeta = (
   );
 };
 
+const pendingTxMayDebitToken = (account: AccountReplica, tx: AccountTx, tokenId: number): boolean => {
+  switch (tx.type) {
+    case 'direct_payment':
+    case 'htlc_lock':
+    case 'lending_fund':
+    case 'lending_disburse':
+    case 'lending_repay':
+    case 'lending_close_payout':
+    case 'request_collateral':
+    case 'set_credit_limit':
+    case 'cross_pull_lock':
+      return Number(tx.data.tokenId) === tokenId;
+    case 'swap_resolve': {
+      const queuedOffer = account.state.swapOffers.get(tx.data.offerId);
+      return queuedOffer === undefined || queuedOffer.wantTokenId === tokenId;
+    }
+    case 'settle_transition':
+      return true;
+    default:
+      return false;
+  }
+};
+
+/** True when an un-ACKed outbound frame on this Account may reduce outCapacity for tokenId. */
+export const hasPendingFrameTokenDebit = (account: AccountReplica, tokenId: number): boolean =>
+  Boolean(account.pendingFrame?.accountTxs.some(tx => pendingTxMayDebitToken(account, tx, tokenId)));
+
 export const classifySameBookMaker = (
   pass: SameOrderbookPass,
   pairId: string,
@@ -161,7 +189,10 @@ export const classifySameBookMaker = (
       `ORDERBOOK_SAME_SNAPSHOT_MISSING: pair=${pairId} order=${order.orderId}`,
     );
   }
-  if (hasQueuedSwapResolveForEntityState(pass.hubState, pass.queuedSwapResolutions, meta.accountId, meta.offerId))
+  if (
+    hasQueuedSwapResolveForEntityState(pass.hubState, pass.queuedSwapResolutions, meta.accountId, meta.offerId)
+    || hasPendingFrameTokenDebit(account, meta.wantTokenId)
+  )
     return 'suspended';
   pass.orderbookOfferMeta.set(order.orderId, meta);
   const side = deriveSide(meta.giveTokenId, meta.wantTokenId);

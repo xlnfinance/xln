@@ -59,9 +59,19 @@ export type AccountAuthorityCommittedHankosRequest = Readonly<{
   hankos: ReadonlyMap<string, AccountAuthorityCommittedHanko>;
 }>;
 
+/** Pre-worker Account snapshot used by Entity admission guards on H1 so worker execution never hides pre-state. */
+export type AccountAuthorityInboundPreState = Readonly<{
+  currentHeight: number;
+  locks: ReadonlyMap<string, import('../types/account').HtlcLock>;
+}>;
+
 /** Narrow child-machine capability; lifecycle ownership remains in Runtime. */
 export interface AccountAuthorityEntityStageCapability extends AccountAuthorityExecutionScope {
   hasQueuedSettlementTransition(accountId: string): boolean;
+  peekInboundPreState?(
+    accountId: string,
+    input: import('../types/account').AccountInput,
+  ): AccountAuthorityInboundPreState | undefined;
   beginEntityAccountFrame(request: AccountAuthorityFrameBeginRequest): Promise<void>;
   executeEntityBooks(request: AccountAuthorityFrameBooksRequest): Promise<void>;
   recordAccountEnvelopeUpdate(accountId: string, update: AccountEnvelopeUpdate): void;

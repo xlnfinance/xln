@@ -10,6 +10,7 @@ import {
   publishAccountTransition,
 } from '../../account/state/candidate-overlay';
 import { processOrderbookSwaps } from '../../entity/tx/handlers/account/orderbook';
+import { hasPendingFrameTokenDebit } from '../../entity/tx/handlers/account/orderbook/same/pass';
 import { computeBookCommitmentHash, createOrderbookExtState, getStaticSwapTokenDimensions } from '../../swapbook';
 import { markWorkingOrderbookOffer, normalizeSwapOfferForOrderbook } from '../../swapbook/swap-execution';
 import { addr, entity, makeState, makeJurisdiction, makeAccount, openWritableEntityAccounts } from '../helpers/cross-j';
@@ -148,4 +149,20 @@ test.each(vector.cases)('TS/Rust capacity amendment: $name', async row => {
         resting.filter(offer => offer.giveTokenId === token).reduce((sum, offer) => sum + offer.giveAmount, 0n),
       );
   }
+});
+
+test('hasPendingFrameTokenDebit blocks same-J matching on a token debited by an un-ACKed pendingFrame', () => {
+  const account = makeAccount(`0x${'11'.repeat(32)}`, `0x${'22'.repeat(32)}`);
+  expect(hasPendingFrameTokenDebit(account, 1)).toBe(false);
+  account.pendingFrame = {
+    height: 1,
+    timestamp: 100,
+    jHeight: 0,
+    prevFrameHash: 'genesis',
+    accountStateRoot: `0x${'00'.repeat(32)}`,
+    stateHash: `0x${'aa'.repeat(32)}`,
+    accountTxs: [{ type: 'direct_payment', data: { tokenId: 1, amount: 50n, recipientEntityId: `0x${'22'.repeat(32)}` } }],
+  };
+  expect(hasPendingFrameTokenDebit(account, 1)).toBe(true);
+  expect(hasPendingFrameTokenDebit(account, 2)).toBe(false);
 });

@@ -5,7 +5,11 @@ import {
   type ApplyCommandOptions,
 } from '../../../../../../swapbook';
 import type { NormalizedOrderbookOffer } from '../../../../../../swapbook/swap-execution';
-import { buildLiveSameOfferMeta, type SameOrderbookPass } from './pass';
+import {
+  buildLiveSameOfferMeta,
+  hasPendingFrameTokenDebit,
+  type SameOrderbookPass,
+} from './pass';
 
 const availableCapacity = (
   pass: SameOrderbookPass,
@@ -14,6 +18,7 @@ const availableCapacity = (
 ): bigint => {
   const account = pass.hubState.accounts.get(offer.accountId);
   if (!account) throw new Error(`ORDERBOOK_ACCOUNT_LOOKUP_FAILED:${offer.accountId}`);
+  if (hasPendingFrameTokenDebit(account, offer.wantTokenId)) return 0n;
   let available = deriveDelta(delta, !offer.makerIsLeft).outCapacity;
   for (const { accountId, tx } of pass.accountTxs) {
     if (accountId !== offer.accountId || tx.type !== 'swap_resolve' || tx.data.fillRatio === 0) continue;

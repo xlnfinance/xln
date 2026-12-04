@@ -15,9 +15,13 @@ import type {
   AccountAuthorityCommittedHankosRequest,
   AccountAuthorityFrameOutboundRequest,
   AccountAuthorityEntityStageCapability,
+  AccountAuthorityInboundPreState,
   EntityRuntimeContext,
 } from '../../runtime-context';
+import { accountInputProposal } from '../../../account/consensus/flush';
 import { accountInputApplied } from '../../../account/consensus/result';
+import { bankSavingsAdmissionError } from '../../../lendbook/policy';
+import { inboundPaymentTimeoutError } from '../../../paybook/lifecycle';
 import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { inboundArrivals } from '../../account/inbound-arrivals';
 import { safeStringify } from '../../../protocol/serialization';
@@ -25,6 +29,28 @@ import { countOp, OP_COUNTERS_ENABLED } from '../../../support/performance/op-co
 import { getPerfMs } from '../../../support/time';
 import type { AccountEnvelopeUpdate } from '../../../account/envelope/entity-update';
 import { acceptsExternalAccountInput } from '../../../account/consensus/dispute/policy';
+
+const isPreRejectedInboundProposal = (
+  entityState: AccountAuthorityFrameBeginRequest['entityState'],
+  account: AccountAuthorityInputRequest['account'],
+  input: AccountInput,
+): boolean => {
+  const incomingProposal = accountInputProposal(input);
+  if (!incomingProposal || incomingProposal.frame.height <= account.currentHeight) return false;
+  const proposerIsLeft = input.fromEntityId.toLowerCase() === account.state.leftEntity.toLowerCase();
+  const effectiveTime = Math.max(entityState.timestamp, incomingProposal.frame.timestamp);
+  for (const tx of incomingProposal.frame.accountTxs) {
+    if (tx.type === 'htlc_resolve' && tx.data.outcome === 'error') {
+      const lock = account.state.locks.get(tx.data.lockId);
+      if (lock && lock.senderIsLeft === proposerIsLeft
+        && inboundPaymentTimeoutError(entityState, input.fromEntityId, lock.hashlock)) {
+        return true;
+      }
+    }
+    if (bankSavingsAdmissionError(entityState, account, tx, effectiveTime)) return true;
+  }
+  return false;
+};
 
 const countFrameApplyPhase = (name: string, startedAt: number): void => {
   if (!OP_COUNTERS_ENABLED) return;
@@ -237,6 +263,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
   private frameOutboundPrepared = false;
   private frameBooksExecuted = false;
   private inboundRequests: AccountAuthorityInboundBatchRequest[] = [];
+  private inboundPreStates: AccountAuthorityInboundPreState[] = [];
   private inboundResults: HandleAccountInputResult[] = [];
   private inboundCursor = 0;
   private admissionRequests: AccountAuthorityInputRequest[] = [];
@@ -296,6 +323,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     this.frameOutboundPrepared = false;
     this.frameBooksExecuted = false;
     this.inboundRequests = [];
+    this.inboundPreStates = [];
     this.inboundResults = [];
     this.inboundCursor = 0;
     this.admissionRequests = [];
@@ -327,9 +355,13 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
       const accountId = toEntityId(arrival.accountId);
       const existing = request.accountForWrite(accountId) ?? newAccounts.get(accountId);
       if (existing !== undefined) {
-        // Entity owns the frozen-input drop before Account consensus. Do not
-        // speculatively execute an arrival which its parent will never consume.
-        if (!acceptsExternalAccountInput(existing)) return [];
+        // Entity owns the frozen-input drop and pre-worker admission guards
+        // before Account consensus. Do not speculatively execute an arrival
+        // which prepareAccountConsensusRun will reject on pre-state.
+        if (!acceptsExternalAccountInput(existing)
+          || isPreRejectedInboundProposal(request.entityState, existing, arrival.input)) {
+          return [];
+        }
         return [{
           accountId,
           account: existing,
@@ -368,6 +400,12 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
         },
       }];
     });
+    // Capture pre-worker Account height & locks before worker execution mutates
+    // the Account replica, so prepareAccountConsensusRun sees exact pre-state.
+    this.inboundPreStates = this.inboundRequests.map(item => ({
+      currentHeight: item.account.currentHeight,
+      locks: item.account.state.locks,
+    }));
     countFrameApplyPhase('inbound.prepare', prepareStartedAt);
     const run = this.options.provider.executeAccountInboundBatch;
     const providerStartedAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
@@ -568,6 +606,18 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
       toEntityId(request.account.proofHeader.toEntity) === toEntityId(accountId)
       && request.input.kind === 'enqueue'
       && request.input.txs.some(tx => tx.type === 'settle_transition'));
+  }
+
+  peekInboundPreState(
+    accountId: string,
+    input: AccountInput,
+  ): AccountAuthorityInboundPreState | undefined {
+    const expected = this.inboundRequests[this.inboundCursor];
+    const preState = this.inboundPreStates[this.inboundCursor];
+    if (expected === undefined || preState === undefined) return undefined;
+    if (expected.accountId !== toEntityId(accountId)) return undefined;
+    const sameInput = expected.input === input || safeStringify(expected.input) === safeStringify(input);
+    return sameInput ? preState : undefined;
   }
 
   async executeAccountInput(request: AccountAuthorityInputRequest): Promise<HandleAccountInputResult | null> {

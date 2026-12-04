@@ -249,4 +249,22 @@ test('fixpay-3 final recovery evidence must hash to the committed lock before it
     resolveRoute: async () => { throw new Error('unused'); },
   });
   expect(prepared.entries[0]?.outcome).toEqual({ kind: 'reject', reason: 'ciphertext_invalid' });
+
+  // Leader-supplied prepared HTLC mismatch must reject the proposal via
+  // MalformedEntityFrameInputError instead of halting validating Runtimes.
+  const mismatch = await assertHtlcPreparedInfraContext({
+    state,
+    proposalTxs: [proposal],
+    entityEncryptionPrivateKey: privateKey,
+    context: {
+      version: 1,
+      parentFrameHash: state.prevFrameHash,
+      height: state.height + 1,
+      gossipProfiles: [],
+      peerAssertions: [],
+      htlc: { version: 1, entries: [], originated: [] },
+    },
+  }).then(() => null, (caught: unknown) => caught);
+  expect(mismatch).toBeInstanceOf(MalformedEntityFrameInputError);
+  expect((mismatch as MalformedEntityFrameInputError).rejection).toContain('HTLC_PREPARED_INBOUND_REPLAY_MISMATCH');
 });

@@ -518,7 +518,11 @@ export const assertHtlcPreparedInfraContext = async (
     const firstMismatch = mismatchIndex >= 0
       ? mismatchIndex
       : Math.min(expectedKeys.length, actualKeys.length);
-    throw new Error(
+    // Leader-supplied prepared HTLC context failed deterministic validator replay:
+    // classify as a typed proposal rejection so one Byzantine leader cannot halt
+    // validating Runtimes before quorum (local keypair checks above stay fail-stop).
+    throw new MalformedEntityFrameInputError(
+      'accountInput',
       `HTLC_PREPARED_INBOUND_REPLAY_MISMATCH:` +
       `expected=${expectedEntries.length}:actual=${actual.entries.length}:` +
       `index=${firstMismatch}:` +

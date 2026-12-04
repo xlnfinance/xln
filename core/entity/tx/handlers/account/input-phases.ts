@@ -207,10 +207,14 @@ export const finishAccountConsensusInput = async (
   return assertNeverAccountResult(result);
 };
 
-const incomingPaymentTimeoutError = (context: AccountInputPhaseContext, tx: import('../../../../types/account').AccountTx): string | undefined => {
+const incomingPaymentTimeoutError = (
+  context: AccountInputPhaseContext,
+  tx: import('../../../../types/account').AccountTx,
+  locks: ReadonlyMap<string, import('../../../../types/account').HtlcLock>,
+): string | undefined => {
   if (tx.type !== 'htlc_resolve' || tx.data.outcome !== 'error') return undefined;
   const { state, account, input, options } = context;
-  const lock = account.state.locks.get(tx.data.lockId);
+  const lock = locks.get(tx.data.lockId);
   const proposerIsLeft = input.fromEntityId.toLowerCase() === account.state.leftEntity.toLowerCase();
   if (!lock || lock.senderIsLeft !== proposerIsLeft) return undefined;
   return inboundPaymentTimeoutError(state, input.fromEntityId, lock.hashlock, options?.bookIntentSlot);
@@ -222,9 +226,12 @@ export const prepareAccountConsensusRun = (
   const { env, state, input, account } = context;
   const incomingAck = accountInputAck(input);
   const incomingProposal = accountInputProposal(input);
-  if (incomingProposal && incomingProposal.frame.height > account.currentHeight) {
+  const preState = env.accountAuthorityEntityStage?.peekInboundPreState?.(input.fromEntityId, input);
+  const preHeight = preState?.currentHeight ?? account.currentHeight;
+  const preLocks = preState?.locks ?? account.state.locks;
+  if (incomingProposal && incomingProposal.frame.height > preHeight) {
     for (const tx of incomingProposal.frame.accountTxs) {
-      const timeoutError = incomingPaymentTimeoutError(context, tx);
+      const timeoutError = incomingPaymentTimeoutError(context, tx, preLocks);
       if (timeoutError) throw new AccountFrameRejectionError(timeoutError);
       const rejection = bankSavingsAdmissionError(state, account, tx, Math.max(state.timestamp, incomingProposal.frame.timestamp));
       if (rejection) throw new AccountFrameRejectionError(rejection);
