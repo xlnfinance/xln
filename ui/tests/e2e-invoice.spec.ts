@@ -127,7 +127,7 @@ async function payPrefilled(alice: Party, bob: Party): Promise<void> {
   const a = alice.page;
   const submit = a.getByTestId('pay-submit');
   await expect(submit).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
-  await expect(submit).toHaveText(/^Pay 7\.\d{2} USDC$/);
+  await expect(submit).toHaveText(/^Pay 7\.\d{2,6} USDC$/);
   const quote = a.getByTestId('pay-quote');
   const quotedSender = BigInt((await quote.getAttribute('data-sender-amount')) ?? '');
   const quotedRecipient = BigInt((await quote.getAttribute('data-recipient-amount')) ?? '');

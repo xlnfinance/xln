@@ -110,7 +110,6 @@ test.describe('wallet UI payment', () => {
       const submit = page.getByTestId('pay-submit');
       await page.getByTestId('pay-amount').fill(PAYMENT_AMOUNT);
       await expect(submit).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
-      await expect(submit).toHaveText(new RegExp(`Pay ${PAYMENT_AMOUNT}\\.00 USDC`));
       await page.screenshot({ path: 'tests/test-results/ui-pay.png', fullPage: true });
       const quote = page.getByTestId('pay-quote');
       const senderText = await quote.getAttribute('data-sender-amount');
@@ -120,6 +119,9 @@ test.describe('wallet UI payment', () => {
       const senderAmount = BigInt(senderText);
       expect(BigInt(recipientText)).toBe(25_000_000n);
       expect(senderAmount).toBe(25_000_000n + BigInt(feeText));
+      const exactWhole = senderAmount / 1_000_000n;
+      const exactFrac = (senderAmount % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '').padEnd(2, '0');
+      await expect(submit).toHaveText(`Pay ${exactWhole}.${exactFrac} USDC`);
       const fromHeight = (await readWalletCheckpoint(page)).frame.height;
       expect(await readPaymentStarts(page, wallet.entityId)).toHaveLength(0);
       // A rapid second click must not create a second payment.

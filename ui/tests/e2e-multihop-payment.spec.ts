@@ -161,8 +161,10 @@ test(
       expect(BigInt(recipientText)).toBe(PAYMENT);
       expect(BigInt(senderText)).toBe(PAYMENT + BigInt(feeText));
       expect(BigInt(feeText)).toBeGreaterThan(0n);
+      const senderUnits = BigInt(senderText);
+      const exactFrac = (senderUnits % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '').padEnd(2, '0');
       await expect(a.getByTestId('pay-submit')).toHaveText(
-        new RegExp(`^Pay ${(Number(senderText) / 1e6).toFixed(2)} USDC$`),
+        `Pay ${senderUnits / 1_000_000n}.${exactFrac} USDC`,
       );
 
       const [fromA, fromB] = await Promise.all([readWalletCheckpoint(a), readWalletCheckpoint(b)]);
