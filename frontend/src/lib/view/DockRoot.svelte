@@ -567,8 +567,8 @@
       type="button"
       class="dock-exit-btn"
       data-testid="dock-exit-user-mode"
-      on:click={() => window.location.assign('/app')}
-      title="Open the Svelte wallet"
+      on:click={() => window.location.assign('/ui/')}
+      title="Open the XLN wallet"
     >
       Wallet
     </button>
