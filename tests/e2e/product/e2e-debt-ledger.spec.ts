@@ -129,7 +129,7 @@ test(
     try {
       const health = await ensureE2EBaseline(page, { requireHubMesh: true, requireMarketMaker: false, minHubCount: 3 });
       // React already opened H1 with its normal windows. Open a fresh H3 Account
-      // so this scenario's explicitly signed 5+5-second fixture is actually used.
+      // honoring the sovereign hub's 3600-second own-window floor (advanced via Anvil clock below).
       const selectedHub = health.hubs?.find(row => row.name === 'H3');
       if (!selectedHub?.entityId || !selectedHub.runtimeId || !selectedHub.name) throw new Error('DEBT_HUB_MISSING');
       const hubId = selectedHub.entityId.toLowerCase();
@@ -137,7 +137,7 @@ test(
       const alice = await createWalletIdentity(page, 'alice', selectDemoMnemonic('alice'));
       hub = await connectHubReader(page, selectedHub.runtimeId, hubId, selectedHub.name);
       await connectRuntimeToHub(page, alice, hubId, {
-        disputeConfig: { leftResponseSeconds: 5, rightResponseSeconds: 5 },
+        disputeConfig: { leftResponseSeconds: 3600, rightResponseSeconds: 3600 },
       });
       const hubPath = `/entity/${hubId}`;
       const accountPath = `${hubPath}/account/${alice.entityId}`;
@@ -170,7 +170,7 @@ test(
         .toBeGreaterThan(beforeHub.currentHeight);
       const before = await readBrowser(page, alice.entityId, hubId);
       evidence.before = before;
-      expect(before.disputeConfig).toEqual({ leftResponseSeconds: 5, rightResponseSeconds: 5 });
+      expect(before.disputeConfig).toEqual({ leftResponseSeconds: 3600, rightResponseSeconds: 3600 });
       expect(beforeHub.state.disputeConfig).toEqual(before.disputeConfig);
       expect(before.reserve).toBe('0');
       expect(before.collateral).toBe('0');
