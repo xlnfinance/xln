@@ -15,8 +15,8 @@ export type ChainSyncView = {
   target: number;
 };
 
-/** Catch-up polls only local state; this bounds CPU for a wait with no deadline. */
-export const CHAIN_CATCHUP_POLL_MS = 500;
+/** Catch-up polls only local in-memory state; 100ms keeps unlock snappy without burning CPU. */
+export const CHAIN_CATCHUP_POLL_MS = 100;
 
 const STALLED = 'J_WATCHER_DRAIN_STALLED';
 const CANCELLED = 'WALLET_LOCKED';

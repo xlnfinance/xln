@@ -513,7 +513,7 @@ export function Pay() {
 						onClick={() => void send()}
 					>
 						<Icon name="pay" size={15} />
-						{sending ? 'Sending…' : chosen && parsedAmount ? `Pay ${formatMoney(chosen.senderAmount, meta.decimals)} ${meta.symbol}` : 'Pay'}
+						{sending ? 'Sending…' : chosen && parsedAmount ? `Pay ${formatAmount(chosen.senderAmount, meta.decimals, meta.decimals)} ${meta.symbol}` : 'Pay'}
 					</button>
 				</div>
 

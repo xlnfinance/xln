@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   reconcileRetiredTestnetBeforeConnect,
+  reconcileRetiredTestnetPayload,
   resetRetiredTestnetOnSchemaMismatch,
 } from './retired-testnet-reset';
 
@@ -25,10 +26,23 @@ describe('React wallet retired-testnet reset parity', () => {
       fetchDeployVersion: async () => ({ version: 'testnet-v2', ephemeralTestnet: true }),
       clearRetiredState: async () => { cleared += 1; },
     });
-    expect(result).toEqual({ ephemeralTestnet: true, resetPerformed: true });
+    expect(result).toEqual({ ephemeralTestnet: true, resetPerformed: true, version: 'testnet-v2' });
     expect(cleared).toBe(1);
     expect(storage.getItem('xln-deploy-version')).toBe('testnet-v2');
     expect(storage.getItem('xln-ui-vaults')).toBe('[{"id":"v1"}]');
+  });
+
+  test('reconciles deploy version directly from an already-fetched jurisdictions payload', async () => {
+    const storage = makeMemoryStorage({ 'xln-deploy-version': 'testnet-v1' });
+    let cleared = 0;
+    const result = await reconcileRetiredTestnetPayload(
+      { deployVersion: 'testnet-v2', ephemeralTestnet: true },
+      { development: false, hostname: 'xln.finance' },
+      { storage, clearRetiredState: async () => { cleared += 1; } },
+    );
+    expect(result).toEqual({ ephemeralTestnet: true, resetPerformed: true, version: 'testnet-v2' });
+    expect(cleared).toBe(1);
+    expect(storage.getItem('xln-deploy-version')).toBe('testnet-v2');
   });
 
   test('never auto-resets real-funds deployments when deployVersion changes', async () => {

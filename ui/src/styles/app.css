@@ -1717,6 +1717,10 @@ textarea.input.boxed {
 	white-space: pre-wrap;
 }
 
+.gate-error p {
+	margin: 0 0 8px;
+}
+
 .gate-cards {
 	display: flex;
 	flex-direction: column;

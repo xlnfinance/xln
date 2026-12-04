@@ -22,7 +22,7 @@ const parseDeployVersionPayload = (
 ): DeployVersionState | null => {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
   const root = payload as Record<string, unknown>;
-  const version = String(root['deployVersion'] || root['networkVersion'] || '').trim();
+  const version = String(root['deployVersion'] || root['networkVersion'] || root['version'] || '').trim();
   if (!version) return null;
   return {
     version,
@@ -50,7 +50,49 @@ const defaultFetchDeployVersion = async (): Promise<DeployVersionState | null> =
 export type RetiredTestnetPreflight = Readonly<{
   ephemeralTestnet: boolean;
   resetPerformed: boolean;
+  version?: string;
 }>;
+
+const applyDeployVersionState = async (
+  current: DeployVersionState | null,
+  storage: Pick<Storage, 'getItem' | 'setItem'> | undefined,
+  clearRetiredState: () => Promise<void>,
+): Promise<RetiredTestnetPreflight> => {
+  if (!current || !storage) return { ephemeralTestnet: false, resetPerformed: false };
+
+  const storedVersion = String(storage.getItem(DEPLOY_VERSION_KEY) || '').trim();
+  const action = resolveDeployVersionAction(storedVersion, current.version, current.ephemeralTestnet);
+  if (action === 'persist-current') {
+    storage.setItem(DEPLOY_VERSION_KEY, current.version);
+    return { ephemeralTestnet: current.ephemeralTestnet, resetPerformed: false, version: current.version };
+  }
+  if (action === 'continue') {
+    return { ephemeralTestnet: current.ephemeralTestnet, resetPerformed: false, version: current.version };
+  }
+  if (action === 'reset-ephemeral-testnet') {
+    await clearRetiredState();
+    storage.setItem(DEPLOY_VERSION_KEY, current.version);
+    return { ephemeralTestnet: true, resetPerformed: true, version: current.version };
+  }
+  throw new Error(
+    `DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY: deploy version changed from ${storedVersion} to ${current.version}. `
+    + 'Review recovery coverage before resetting local data.',
+  );
+};
+
+/**
+ * Reconcile an already-fetched `/api/jurisdictions` payload once during stack discovery,
+ * avoiding a duplicate HTTP round-trip inside `connectEmbedded`.
+ */
+export async function reconcileRetiredTestnetPayload(
+  payload: unknown,
+  context: Readonly<{ development: boolean; hostname: string }>,
+  deps: Pick<RetiredTestnetDeps, 'clearRetiredState' | 'storage'> = {},
+): Promise<RetiredTestnetPreflight> {
+  const storage = deps.storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+  const current = parseDeployVersionPayload(payload, context.development, context.hostname);
+  return applyDeployVersionState(current, storage, deps.clearRetiredState ?? clearRetiredTestnetState);
+}
 
 /**
  * Mirror Svelte's keys-preserving reset for retired valueless testnets (owner 2026-11-14).
@@ -62,26 +104,7 @@ export async function reconcileRetiredTestnetBeforeConnect(
 ): Promise<RetiredTestnetPreflight> {
   const storage = deps.storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
   const current = await (deps.fetchDeployVersion ?? defaultFetchDeployVersion)();
-  if (!current || !storage) return { ephemeralTestnet: false, resetPerformed: false };
-
-  const storedVersion = String(storage.getItem(DEPLOY_VERSION_KEY) || '').trim();
-  const action = resolveDeployVersionAction(storedVersion, current.version, current.ephemeralTestnet);
-  if (action === 'persist-current') {
-    storage.setItem(DEPLOY_VERSION_KEY, current.version);
-    return { ephemeralTestnet: current.ephemeralTestnet, resetPerformed: false };
-  }
-  if (action === 'continue') {
-    return { ephemeralTestnet: current.ephemeralTestnet, resetPerformed: false };
-  }
-  if (action === 'reset-ephemeral-testnet') {
-    await (deps.clearRetiredState ?? clearRetiredTestnetState)();
-    storage.setItem(DEPLOY_VERSION_KEY, current.version);
-    return { ephemeralTestnet: true, resetPerformed: true };
-  }
-  throw new Error(
-    `DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY: deploy version changed from ${storedVersion} to ${current.version}. `
-    + 'Review recovery coverage before resetting local data.',
-  );
+  return applyDeployVersionState(current, storage, deps.clearRetiredState ?? clearRetiredTestnetState);
 }
 
 /**

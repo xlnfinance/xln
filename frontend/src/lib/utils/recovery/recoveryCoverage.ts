@@ -106,7 +106,13 @@ export function buildRuntimeRecoveryCoverage(input: RecoveryCoverageInput): Reco
   const receipts = (runtime?.recovery?.lastTowerReceipts || [])
     .filter((receipt) => towerUrls.has(normalizeUrl(receipt.towerUrl)));
   const backupReceipts = receipts.filter((receipt) => normalizeMode(receipt.towerMode) === 'blind_backup');
+  const now = Date.now();
   const lastResortReceipts = receipts.filter((receipt) => normalizeMode(receipt.towerMode) === 'delayed_last_resort');
+  // Expired last-resort appointments no longer protect against disputes; never report them ready.
+  const activeLastResortReceipts = lastResortReceipts.filter(
+    (receipt) => !receipt.expiresAt || receipt.expiresAt > now,
+  );
+  const expiredLastResortCount = lastResortReceipts.length - activeLastResortReceipts.length;
   const backupTowerCount = towers.length;
   const lastResortTowerCount = towers.filter((tower) => normalizeMode(tower.towerMode) === 'delayed_last_resort').length;
   const receiptStoredBytes = Math.max(0, ...receipts.map((receipt) => positiveInt(receipt.storedBytes)));
@@ -114,7 +120,7 @@ export function buildRuntimeRecoveryCoverage(input: RecoveryCoverageInput): Reco
   const runtimeHeight = positiveInt(input.runtimeHeight);
   const quotaWarning = positiveInt(runtime?.recovery?.lastQuotaWarningAt) > 0;
   const latestBackupHeight = Math.max(0, ...backupReceipts.map((receipt) => positiveInt(receipt.height)));
-  const latestLastResortHeight = Math.max(0, ...lastResortReceipts.map((receipt) => positiveInt(receipt.height)));
+  const latestLastResortHeight = Math.max(0, ...activeLastResortReceipts.map((receipt) => positiveInt(receipt.height)));
   const peerSourceCount = positiveInt(input.peerSourceCount);
   const checkedPeerCount = positiveInt(input.discovery?.checkedPeers);
   const peerBackupCount = positiveInt(input.discovery?.peerBackupCount);
@@ -171,12 +177,21 @@ export function buildRuntimeRecoveryCoverage(input: RecoveryCoverageInput): Reco
     {
       id: 'last_resort',
       label: 'Last resort',
-      status: lastResortTowerCount === 0 ? 'missing' : lastResortReceipts.length > 0 ? 'ready' : 'configured',
-      statusLabel: lastResortTowerCount === 0 ? 'Off' : lastResortReceipts.length > 0 ? 'Receipt observed' : 'Configured',
+      status: lastResortTowerCount === 0 ? 'missing' : activeLastResortReceipts.length > 0 ? 'ready' : 'configured',
+      statusLabel:
+        lastResortTowerCount === 0
+          ? 'Off'
+          : activeLastResortReceipts.length > 0
+            ? 'Receipt observed'
+            : expiredLastResortCount > 0
+              ? 'Expired'
+              : 'Configured',
       detail: lastResortTowerCount === 0
         ? 'No delayed dispute service'
-        : lastResortReceipts.length > 0
-          ? `${plural(lastResortReceipts.length, 'receipt', 'receipts')} · h${latestLastResortHeight.toLocaleString('en-US')}`
+        : activeLastResortReceipts.length > 0
+          ? `${plural(activeLastResortReceipts.length, 'receipt', 'receipts')} · h${latestLastResortHeight.toLocaleString('en-US')}`
+        : expiredLastResortCount > 0
+          ? `${plural(expiredLastResortCount, 'receipt', 'receipts')} expired · renewal required`
         : quotaWarning
           ? `${plural(lastResortTowerCount, 'disputer', 'disputers')} configured · quota warning`
           : `${plural(lastResortTowerCount, 'disputer', 'disputers')} configured`,

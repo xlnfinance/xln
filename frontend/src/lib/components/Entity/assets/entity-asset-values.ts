@@ -272,24 +272,6 @@ export function buildAssetLedger(options: {
     });
   }
 
-  const nativeKey = `address:${ZeroAddress.toLowerCase()}`;
-  if (!rows.has(nativeKey)) {
-    rows.set(nativeKey, {
-      symbol: 'ETH',
-      address: ZeroAddress,
-      decimals: 18,
-      tokenId: undefined,
-      isNative: true,
-      externalBalance: 0n,
-      reserveBalance: 0n,
-      accountBalance: 0n,
-      externalUsd: 0,
-      reserveUsd: 0,
-      accountUsd: 0,
-      totalUsd: 0,
-    });
-  }
-
   const result = [...rows.values()].sort((left, right) => options.compareSymbols(left.symbol, right.symbol));
   const totals = result.reduce<AssetLedgerTotals>(
     (sum, row) => ({

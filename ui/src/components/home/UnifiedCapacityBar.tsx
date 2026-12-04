@@ -1,4 +1,4 @@
-import { formatAmount, formatUsd } from '../../runtime/format';
+import { formatLimit, formatUsd } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { usdOf } from '../../runtime/financial/prices';
 import { useApp } from '../../runtime/store';
@@ -84,7 +84,7 @@ export function UnifiedCapacityBar({
 
   const fmt = (tokenAmount: bigint | undefined, usdValue: number): string =>
     token && meta && tokenAmount !== undefined
-      ? `${formatAmount(tokenAmount, meta.decimals, Math.min(2, meta.decimals))} ${meta.symbol}`
+      ? `${formatLimit(tokenAmount, meta.decimals)} ${meta.symbol}`
       : formatUsd(usdValue);
 
   const sendLabel = fmt(token?.sendCapacity, sendUsd);

@@ -54,6 +54,15 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
         void refresh();
         return;
       }
+      if (action === 'revoke') {
+        // Revoke new draws independently of unfinished rate or duration edits.
+        await sendEntityTxs(wallet.entityId, wallet.signerId, [{ type: 'lendingApprove', data: {
+          borrowerEntityId: borrowerId, tokenId, termId, maxPrincipal: 0n, expiresAt: 0,
+        } }]);
+        setNotice('Command sent. The committed bank policy appears below.');
+        void refresh();
+        return;
+      }
       const hours = Number(validHours);
       const expiresAt = Date.now() + hours * 3_600_000;
       if (!Number.isFinite(hours) || hours <= 0 || !Number.isSafeInteger(expiresAt)) throw new Error('Enter a valid approval duration');

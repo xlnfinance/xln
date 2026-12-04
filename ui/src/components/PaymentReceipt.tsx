@@ -7,7 +7,7 @@ import { Icon } from './Icons';
 import { Sheet } from './Sheet';
 import { useApp } from '../runtime/store';
 import { useReceipts } from '../runtime/financial/receipt-state';
-import { formatClock, formatMoney } from '../runtime/format';
+import { formatAmount, formatClock } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { displayEntityName, useWallet } from '../runtime/views';
 
@@ -33,7 +33,7 @@ export function PaymentReceiptSheet() {
 	const counterparty = recipient ?? observedAccount;
 	const partyLabel = sent ? recipient ? 'to' : 'via account' : 'from account';
 	const meta = tokenId === null ? null : getTokenMeta(tokenId);
-	const amountLabel = amount !== null && meta ? `${formatMoney(amount, meta.decimals)} ${meta.symbol}` : 'Amount not recorded';
+	const amountLabel = amount !== null && meta ? `${formatAmount(amount, meta.decimals, meta.decimals)} ${meta.symbol}` : 'Amount not recorded';
 	const elapsedRaw = Number(data['finalizedInMs'] ?? data['elapsedMs'] ?? 0);
 	const elapsed = Number.isFinite(elapsedRaw) && elapsedRaw > 0 ? Math.max(1, Math.floor(elapsedRaw)) : null;
 	const description = String(data['description'] || '').trim();

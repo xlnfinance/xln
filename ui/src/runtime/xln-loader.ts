@@ -12,29 +12,26 @@ export function peekXLN(): XLNModule | null {
 /**
  * The canonical browser runtime bundle for this page load. Values come from
  * /runtime.js (built by scripts/build-runtime.sh before every dev/build run);
- * types come from ../runtime source. Cache-busted per page load: a stale
- * runtime.js silently desyncs UI and runtime schemas.
+ * types come from ../runtime source. Versioned by deployVersion when known so
+ * repeat logins hit HTTP + V8 bytecode cache while redeploys bust immediately.
  */
 let runtimeUrl: string | null = null;
-const resolveRuntimeUrl = (): string =>
-	(runtimeUrl ??= new URL(`${import.meta.env.BASE_URL}runtime.js?v=${Date.now()}`, window.location.origin).href);
+let deployVersion: string | null = null;
 
-/**
- * Every wallet session boots this bundle, but getXLN() first runs after the
- * password is entered, so a multi-megabyte download and compile sat on the
- * unlock path. The page entry calls this while the Gate is shown; getXLN()
- * then imports the same URL from the module map.
- */
-export function preloadXLN(): void {
-	const link = document.createElement('link');
-	link.rel = 'modulepreload';
-	link.href = resolveRuntimeUrl();
-	document.head.append(link);
+export function setRuntimeDeployVersion(version: string): void {
+	const clean = version.trim();
+	if (clean && !runtimeUrl) deployVersion = clean;
 }
 
+const resolveRuntimeUrl = (): string => {
+	const tag = deployVersion ? encodeURIComponent(deployVersion) : String(Date.now());
+	return (runtimeUrl ??= new URL(`${import.meta.env.BASE_URL}runtime.js?v=${tag}`, window.location.origin).href);
+};
+
 /**
- * Evaluate the bundle before the caller needs it. A failure is reported here
- * and raised again by the next getXLN(), which retries with a fresh URL.
+ * Evaluate the bundle before the caller needs it (while Gate is shown), so the
+ * multi-megabyte download and compile are already done before password unlock.
+ * A failure is reported here and raised again by the next getXLN() with a fresh URL.
  */
 export function warmXLN(): void {
 	getXLN().catch(error => console.error('[xln-loader] runtime bundle failed to load', error));
@@ -65,6 +62,7 @@ export async function getXLN(): Promise<XLNModule> {
 		// A module map may retain a failed fetch; a retry asks for a fresh URL.
 		loadPromise = null;
 		runtimeUrl = null;
+		deployVersion = null;
 		throw error;
 	}
 }

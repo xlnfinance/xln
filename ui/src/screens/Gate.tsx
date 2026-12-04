@@ -21,7 +21,7 @@ import { discoverFileRestore, discoverTowerRestore } from '../runtime/restore';
 import { defaultTowerUrl, normalizeTowerUrl, saveRecovery } from '../runtime/recovery';
 import { useApp } from '../runtime/store';
 import { bootHostedVault, detectStack, type Stack } from '../runtime/hosted';
-import { preloadXLN } from '../runtime/xln-loader';
+import { warmXLN } from '../runtime/xln-loader';
 import { settleStackDiscovery } from '../runtime/stack-discovery';
 import {
   FACTOR_PRESETS,
@@ -31,7 +31,7 @@ import {
   type BrainvaultWork,
 } from '../runtime/brainvault';
 import { isValidMnemonic, runtimeIdForSeed } from '../runtime/keys';
-import { connectRemote, requireAdapter } from '../runtime/adapter';
+import { connectRemote, lockEmbeddedRuntime, requireAdapter } from '../runtime/adapter';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/api/public/runtime-module';
 
 type GateMode = 'landing' | 'create' | 'import' | 'remote' | 'remote-import';
@@ -61,7 +61,7 @@ export function Gate() {
       if (!alive) return;
       setStack(result.stack);
       setDiscoveryError(result.error);
-      if (result.stack) preloadXLN();
+      if (result.stack) warmXLN();
     });
     return () => {
       alive = false;
@@ -236,9 +236,17 @@ export function Gate() {
       const activeStack = await resolveCurrentStack();
       if (!activeStack) throw new Error(NO_STACK);
       const recovery = await recoveryFor(result.mnemonic);
-      await savePasswordVault(vaultId, result.mnemonic, passphrase);
+      const savedVault = savePasswordVault(vaultId, result.mnemonic, passphrase);
       setPassphrase('');
-      await bootHostedVault(result.mnemonic, { ...vaultOptions, stack: activeStack, ...(recovery ? { recovery } : {}) });
+      try {
+        await Promise.all([
+          savedVault,
+          bootHostedVault(result.mnemonic, { ...vaultOptions, stack: activeStack, ...(recovery ? { recovery } : {}) }),
+        ]);
+      } catch (bootError) {
+        await lockEmbeddedRuntime();
+        throw bootError;
+      }
       rememberTower(vaultId);
       toast(recovery ? 'Verified backup restored.' : 'Wallet opened.');
       setBusyStep(null);
@@ -479,7 +487,7 @@ export function Gate() {
 
         {discoveryError ? (
           <div className="gate-error" role="alert">
-            <p style={{ margin: '0 0 8px' }}>{discoveryError}</p>
+            <p>{discoveryError}</p>
             <button type="button" className="btn" onClick={() => setDiscoveryAttempt(attempt => attempt + 1)}>
               Retry
             </button>

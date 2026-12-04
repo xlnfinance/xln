@@ -14,10 +14,10 @@ import {
   hydrateJurisdictionPolicyDefaults,
 } from '@xln/frontend/lib/utils/onboarding/onboardingPreferences';
 import { sendRuntimeInput } from './commands';
-import { getXLN } from './xln-loader';
+import { getXLN, setRuntimeDeployVersion } from './xln-loader';
 import type { RuntimeRecoveryCandidate } from './restore';
 import { connectEmbedded, getEmbeddedEnv, lockEmbeddedRuntime, requireAdapter } from './adapter';
-import { reconcileRetiredDeployVersion } from './deploy-version';
+import { reconcileRetiredTestnetPayload, type RetiredTestnetPreflight } from './retired-testnet-reset';
 import { readJson } from './http';
 import { waitFor } from './tx';
 import { accountDisputeConfig } from './financial/roles';
@@ -51,6 +51,7 @@ export type Stack = {
   jurisdiction: StackJurisdiction;
   jurisdictions: StackJurisdiction[];
   hubs: StackHub[];
+  preflight?: RetiredTestnetPreflight;
 };
 
 const USDC = asTokenId(1);
@@ -201,11 +202,16 @@ export async function detectStack(apiBase: string = window.location.origin): Pro
   const jurisdictions = pickJurisdictions(jurisdictionsPayload, apiBase);
   const jurisdiction = jurisdictions[0];
   if (!jurisdiction) return null;
-  await reconcileRetiredDeployVersion(jurisdictionsPayload, {
-    development: import.meta.env.DEV,
-    hostname: window.location.hostname,
-  });
-  const payload = await fetchApi(apiBase, '/api/hubs');
+  // Overlap deploy-version reconciliation with /api/hubs, then pass preflight into connectEmbedded
+  // so boot never re-fetches /api/jurisdictions a second time.
+  const [preflight, payload] = await Promise.all([
+    reconcileRetiredTestnetPayload(jurisdictionsPayload, {
+      development: import.meta.env.DEV,
+      hostname: window.location.hostname,
+    }),
+    fetchApi(apiBase, '/api/hubs'),
+  ]);
+  if (preflight.version) setRuntimeDeployVersion(preflight.version);
   if (!Array.isArray(payload['hubs'])) throw new Error('HUBS_RESPONSE_INVALID');
   const hubs: StackHub[] = payload['hubs']
     .map(raw => asRecord(raw))
@@ -216,7 +222,7 @@ export async function detectStack(apiBase: string = window.location.origin): Pro
       online: hub['online'] !== false,
     }))
     .sort((left, right) => Number(right.online) - Number(left.online));
-  return { apiBase, relayUrl: relayUrlFor(socketOrigin(apiBase)), jurisdiction, jurisdictions, hubs };
+  return { apiBase, relayUrl: relayUrlFor(socketOrigin(apiBase)), jurisdiction, jurisdictions, hubs, preflight };
 }
 
 export type HostedVaultOptions = {
@@ -409,7 +415,7 @@ export async function bootHostedVault(seed: string, options: HostedVaultOptions)
     if (!runtimeId) throw new Error('STACK_PRIMARY_SIGNER_MISSING');
     if (options.runtimeId && options.runtimeId.toLowerCase() !== runtimeId)
       throw new Error('Wallet identity mismatch.');
-    await connectEmbedded(seed, runtimeId, options.recovery);
+    await connectEmbedded(seed, runtimeId, options.recovery, stack?.preflight);
     const env = getEmbeddedEnv();
     if (!env) throw new Error('EMBEDDED_ENV_MISSING');
     const signerId = runtimeId;
@@ -429,39 +435,55 @@ export async function bootHostedVault(seed: string, options: HostedVaultOptions)
           chain.key === j.key ? entityId : String(xln.generateLazyEntityId([chainSignerId], 1n)).toLowerCase();
         return { entityId: chainEntityId, signerId: chainSignerId };
       };
-      const joinChain = async (chain: (typeof stack.jurisdictions)[number]): Promise<void> => {
-        step(`Joining ${chain.name}`);
-        const ready = (): boolean => Boolean(env.state.jReplicas?.get?.(chain.name)?.contracts?.depository);
-        // Install the history consumer before importing another chain. Otherwise
-        // its watcher can finish empty pages before this Entity exists and must
-        // correctly re-read them when the new signer joins from deployment.
-        if (!ready()) {
-          await sendRuntimeInput({
-            runtimeTxs: [
-              {
-                type: 'importJ',
-                data: {
-                  name: chain.name,
-                  chainId: chain.chainId,
-                  ticker: 'USDC',
-                  rpcs: [chain.rpcUrl],
-                  entityProviderDeploymentBlock: chain.entityProviderDeploymentBlock,
-                  blockTimeMs: chain.blockTimeMs,
-                  contracts: chain.contracts,
-                },
-              },
-            ],
-            entityInputs: [],
-          });
-          await waitFor(ready, `importJ ${chain.name}`, 45_000);
-        }
+      // The wallet screen opens on committed state. Until every jurisdiction's
+      // watcher finishes its first authenticated pass, the Runtime's j-catchup
+      // fence admits only chain joins, holds peer input, due hooks and J
+      // submission, and no P2P transport exists: stale J height would admit HTLC
+      // reveals past revealBeforeHeight and sign over unseen disputes. Batch all
+      // missing importJ into one frame and all missing importEntity into one frame
+      // (2 WAL commits total regardless of chain count) while the fence is closed.
+      xln.setRuntimeDeliveryReady(env, false);
 
-        const primary = chain.key === j.key;
-        const { entityId: chainEntityId, signerId: chainSignerId } = chainOwner(chain);
-        if (findReplicaState(env, chainEntityId)) return;
-        step(`Creating your ${chain.name} entity`);
+      const isChainReady = (chain: (typeof stack.jurisdictions)[number]): boolean =>
+        Boolean(env.state.jReplicas?.get?.(chain.name)?.contracts?.depository);
+      const missingChains = stack.jurisdictions.filter(chain => !isChainReady(chain));
+      const firstMissingChain = missingChains[0];
+      if (firstMissingChain) {
+        step(missingChains.length === 1 ? `Joining ${firstMissingChain.name}` : `Joining ${missingChains.length} chains`);
         await sendRuntimeInput({
-          runtimeTxs: [
+          runtimeTxs: missingChains.map(chain => ({
+            type: 'importJ' as const,
+            data: {
+              name: chain.name,
+              chainId: chain.chainId,
+              ticker: 'USDC',
+              rpcs: [chain.rpcUrl],
+              entityProviderDeploymentBlock: chain.entityProviderDeploymentBlock,
+              blockTimeMs: chain.blockTimeMs,
+              contracts: chain.contracts,
+            },
+          })),
+          entityInputs: [],
+        });
+        await waitFor(
+          () => missingChains.every(isChainReady),
+          `importJ ${missingChains.map(chain => chain.name).join(',')}`,
+          45_000,
+        );
+      }
+
+      const missingEntities = stack.jurisdictions
+        .map(chain => ({ chain, primary: chain.key === j.key, ...chainOwner(chain) }))
+        .filter(item => !findReplicaState(env, item.entityId));
+      const firstMissingEntity = missingEntities[0];
+      if (firstMissingEntity) {
+        step(
+          missingEntities.length === 1
+            ? `Creating your ${firstMissingEntity.chain.name} entity`
+            : `Creating ${missingEntities.length} chain entities`,
+        );
+        await sendRuntimeInput({
+          runtimeTxs: missingEntities.map(({ chain, primary, entityId: chainEntityId, signerId: chainSignerId }) =>
             xln.importEntity({
               entityId: chainEntityId,
               signerId: chainSignerId,
@@ -485,19 +507,15 @@ export async function bootHostedVault(seed: string, options: HostedVaultOptions)
                 },
               },
             }),
-          ],
+          ),
           entityInputs: [],
         });
-        await waitFor(() => Boolean(findReplicaState(env, chainEntityId)), `importReplica ${chain.name}`, 45_000);
-      };
-      // The wallet screen opens on committed state. Until every jurisdiction's
-      // watcher finishes its first authenticated pass, the Runtime's j-catchup
-      // fence admits only chain joins, holds peer input, due hooks and J
-      // submission, and no P2P transport exists: stale J height would admit HTLC
-      // reveals past revealBeforeHeight and sign over unseen disputes. A restored
-      // Runtime is already behind it; every chain is joined, then all drain once.
-      xln.setRuntimeDeliveryReady(env, false);
-      for (const chain of stack.jurisdictions) await joinChain(chain);
+        await waitFor(
+          () => missingEntities.every(item => Boolean(findReplicaState(env, item.entityId))),
+          `importReplica ${missingEntities.map(item => item.chain.name).join(',')}`,
+          45_000,
+        );
+      }
     }
     void resumeWalletChainCatchup(env, stack);
 

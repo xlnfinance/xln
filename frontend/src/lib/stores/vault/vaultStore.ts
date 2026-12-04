@@ -1149,11 +1149,6 @@ async function buildOrRestoreRuntimeEnv(runtime: Runtime, xln: XLNModule): Promi
       `importJ(${primaryJurisdictionName})`,
       45_000,
     );
-    await waitForCondition(
-      () => hasRuntimeJurisdictionAddresses(findJReplicaByName(env!, primaryJurisdictionName)),
-      `importJ(${primaryJurisdictionName}).addresses`,
-      45_000,
-    );
   } else {
     applyRuntimeLogPreference(env);
     env.runtimeSeed = runtimeSeed;
@@ -1202,11 +1197,6 @@ async function buildOrRestoreRuntimeEnv(runtime: Runtime, xln: XLNModule): Promi
       },
       () => hasRuntimeJurisdictionAddresses(findJReplicaByName(env!, primaryJurisdictionName)),
       `repairImportJ(${primaryJurisdictionName})`,
-      45_000,
-    );
-    await waitForCondition(
-      () => hasRuntimeJurisdictionAddresses(findJReplicaByName(env!, primaryJurisdictionName)),
-      `repairImportJ(${primaryJurisdictionName}).addresses`,
       45_000,
     );
   }
@@ -1892,97 +1882,66 @@ export const vaultOperations = {
         const rpcUrl = resolveRpcUrl(resolveJurisdictionRpc(primaryConfig), baseOrigin);
         const chainId = resolveJurisdictionChainId(primaryConfig, 'VaultStore.createRuntime');
 
-        // Import the same primary jurisdiction name that hub profiles advertise.
+        // Batch primary + secondary importJ into one Runtime frame (1 WAL commit instead of N sequential frames).
+        const importJTxs = [
+          {
+            type: 'importJ' as const,
+            data: {
+              name: primaryJurisdictionName,
+              chainId,
+              ticker: 'USDC',
+              rpcs: [rpcUrl],
+              entityProviderDeploymentBlock: requireEntityProviderDeploymentBlock(
+                primaryConfig.entityProviderDeploymentBlock,
+                'VaultStore.createRuntime.primary',
+              ),
+              blockTimeMs: primaryBlockTimeMs,
+              contracts: primaryConfig.contracts,
+              startAtCurrentBlock: false,
+            },
+          },
+          ...secondaryJurisdictionImports.map((secondary) => ({
+            type: 'importJ' as const,
+            data: {
+              name: secondary.name,
+              chainId: resolveJurisdictionChainId(secondary.config, `VaultStore.createRuntime.${secondary.name}`),
+              ticker: String((secondary.config as { currency?: unknown }).currency || 'USDC'),
+              rpcs: [resolveRpcUrl(resolveJurisdictionRpc(secondary.config), baseOrigin)],
+              entityProviderDeploymentBlock: requireEntityProviderDeploymentBlock(
+                secondary.config.entityProviderDeploymentBlock,
+                `VaultStore.createRuntime.${secondary.name}`,
+              ),
+              blockTimeMs: requireJurisdictionBlockTimeMs(
+                secondary.config.blockTimeMs,
+                `VaultStore.createRuntime.${secondary.name}`,
+              ),
+              contracts: secondary.config.contracts,
+              startAtCurrentBlock: false,
+            },
+          })),
+        ];
+        const createdEnv = newEnv;
         await enqueueAndAwait(
           xln,
-          newEnv,
-          {
-            runtimeTxs: [
-              {
-                type: 'importJ',
-                data: {
-                  name: primaryJurisdictionName,
-                  chainId,
-                  ticker: 'USDC',
-                  rpcs: [rpcUrl],
-                  entityProviderDeploymentBlock: requireEntityProviderDeploymentBlock(
-                    primaryConfig.entityProviderDeploymentBlock,
-                    'VaultStore.createRuntime.primary',
-                  ),
-                  blockTimeMs: primaryBlockTimeMs,
-                  contracts: primaryConfig.contracts,
-                  startAtCurrentBlock: false,
-                },
-              },
-            ],
-            entityInputs: [],
-          },
+          createdEnv,
+          { runtimeTxs: importJTxs, entityInputs: [] },
           () => {
-            const replica = findJReplicaByName(newEnv!, primaryJurisdictionName);
-            if (hasRuntimeJurisdictionAddresses(replica)) return true;
-            if (newEnv?.infrastructure?.loopActive === false) {
+            if (createdEnv.infrastructure?.loopActive === false) {
               throw new Error(
-                `createRuntime.importJ(${primaryJurisdictionName}) failed: runtime loop halted\n${getRuntimeFatalDiagnostics(newEnv)}`,
+                `createRuntime.importJ(${primaryJurisdictionName}) failed: runtime loop halted\n${getRuntimeFatalDiagnostics(createdEnv)}`,
               );
             }
-            return false;
+            const primaryReady = hasRuntimeJurisdictionAddresses(findJReplicaByName(createdEnv, primaryJurisdictionName));
+            const secondariesReady = secondaryJurisdictionImports.every((secondary) =>
+              hasRuntimeJurisdictionAddresses(createdEnv.state.jReplicas?.get?.(secondary.name)),
+            );
+            return primaryReady && secondariesReady;
           },
-          `createRuntime.importJ(${primaryJurisdictionName})`,
+          `createRuntime.importJ(${[primaryJurisdictionName, ...secondaryJurisdictionImports.map((s) => s.name)].join(',')})`,
           45_000,
-          () => getRuntimeFatalDiagnostics(newEnv!, primaryJurisdictionName),
-        );
-        await waitForCondition(
-          () => hasRuntimeJurisdictionAddresses(findJReplicaByName(newEnv!, primaryJurisdictionName)),
-          `createRuntime.importJ(${primaryJurisdictionName}).addresses`,
-          45_000,
-          50,
-          () => getRuntimeFatalDiagnostics(newEnv!, primaryJurisdictionName),
+          () => getRuntimeFatalDiagnostics(createdEnv, primaryJurisdictionName),
         );
         markPerf('import_j_testnet');
-
-        for (const secondary of secondaryJurisdictionImports) {
-          const secondaryRpcUrl = resolveRpcUrl(resolveJurisdictionRpc(secondary.config), baseOrigin);
-          const secondaryChainId = resolveJurisdictionChainId(
-            secondary.config,
-            `VaultStore.createRuntime.${secondary.name}`,
-          );
-          await enqueueAndAwait(
-            xln,
-            newEnv,
-            {
-              runtimeTxs: [
-                {
-                  type: 'importJ',
-                  data: {
-                    name: secondary.name,
-                    chainId: secondaryChainId,
-                    ticker: String((secondary.config as { currency?: unknown }).currency || 'USDC'),
-                    rpcs: [secondaryRpcUrl],
-                    entityProviderDeploymentBlock: requireEntityProviderDeploymentBlock(
-                      secondary.config.entityProviderDeploymentBlock,
-                      `VaultStore.createRuntime.${secondary.name}`,
-                    ),
-                    blockTimeMs: requireJurisdictionBlockTimeMs(
-                      secondary.config.blockTimeMs,
-                      `VaultStore.createRuntime.${secondary.name}`,
-                    ),
-                    contracts: secondary.config.contracts,
-                    startAtCurrentBlock: false,
-                  },
-                },
-              ],
-              entityInputs: [],
-            },
-            () => hasRuntimeJurisdictionAddresses(newEnv?.state.jReplicas?.get?.(secondary.name)),
-            `createRuntime.importJ(${secondary.name})`,
-            45_000,
-          );
-          await waitForCondition(
-            () => hasRuntimeJurisdictionAddresses(newEnv?.state.jReplicas?.get?.(secondary.name)),
-            `createRuntime.importJ(${secondary.name}).addresses`,
-            45_000,
-          );
-        }
 
         // === MVP: Create entity ===
         // Create entity config (single-signer, threshold 1)

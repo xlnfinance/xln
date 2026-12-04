@@ -67,13 +67,6 @@ export function formatSigned(amount: bigint, decimals: TokenDecimals, fraction =
 	return amount > 0n ? `+${body}` : amount < 0n ? `−${body}` : body;
 }
 
-/** Big-numeral split for the display font: ["12,480", ".20"]. */
-export function splitAmountForDisplay(amount: bigint, decimals: TokenDecimals): [string, string] {
-	const negative = amount < 0n;
-	const { whole, digits } = roundToFraction(negative ? -amount : amount, decimals, 2);
-	return [`${negative ? '−' : ''}${whole.toLocaleString('en-US')}`, decimals > 0 ? `.${digits}` : ''];
-}
-
 export function formatUsd(value: number): string {
 	const abs = Math.abs(value);
 	const sign = value < 0 ? '−' : '';
@@ -122,18 +115,6 @@ export function timeAgo(timestamp: number): string {
 
 export function formatClock(timestamp: number): string {
 	return new Date(timestamp).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-}
-
-export function dayLabel(timestamp: number): string {
-	const date = new Date(timestamp);
-	const today = new Date();
-	const yesterday = new Date(today);
-	yesterday.setDate(today.getDate() - 1);
-	const sameDay = (a: Date, b: Date): boolean =>
-		a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-	if (sameDay(date, today)) return 'Today';
-	if (sameDay(date, yesterday)) return 'Yesterday';
-	return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
 /** Orderbook prices have four fixed decimal places. */

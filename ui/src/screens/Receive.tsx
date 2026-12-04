@@ -11,6 +11,7 @@ import { TokenPicker } from '../components/TokenPicker';
 import { ReceiveCapacity } from '../components/ReceiveCapacity';
 import { useApp } from '../runtime/store';
 import { formatMoney, parseAmount } from '../runtime/format';
+import { jurisdictionRef } from '../runtime/financial/swap';
 import { getTokenMeta } from '../runtime/token-meta';
 import { useWallet } from '../runtime/views';
 
@@ -32,9 +33,16 @@ export function Receive() {
 	const [accountId, setAccountId] = useState('');
 	const meta = getTokenMeta(selectedTokenId);
 
+	const jurisdictionId = jurisdictionRef(wallet.frame);
 	const intent = useMemo(
-		() => ({ targetEntityId: entityId, tokenId: selectedTokenId, amount: amount.trim(), description: description.trim() }),
-		[entityId, selectedTokenId, amount, description],
+		() => ({
+			targetEntityId: entityId,
+			tokenId: selectedTokenId,
+			amount: amount.trim(),
+			description: description.trim(),
+			jurisdictionId,
+		}),
+		[entityId, selectedTokenId, amount, description, jurisdictionId],
 	);
 	const walletHref = useMemo(() => buildWalletPayHref(intent), [intent]);
 	const invoice = useMemo(() => buildXlnInvoiceUri(intent), [intent]);

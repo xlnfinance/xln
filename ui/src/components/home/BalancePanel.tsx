@@ -4,7 +4,7 @@ import { CopyId } from '../CopyId';
 import { Icon } from '../Icons';
 import { TokenIcon } from '../TokenPicker';
 import { useApp } from '../../runtime/store';
-import { formatAmount, formatUsd } from '../../runtime/format';
+import { formatAmount, formatLimit, formatUsd } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import { walletLendingBalance } from '../../runtime/financial/lending-balance';
 import { usdOf } from '../../runtime/financial/prices';
@@ -60,15 +60,8 @@ export function BalancePanel({
     : 0n;
   const money = (amount: bigint): string =>
     meta ? `${formatAmount(amount, meta.decimals, meta.decimals)} ${meta.symbol}` : '0';
-  const compactMoney = (amount: bigint | undefined, usdValue: number): string => {
-    if (!meta || amount === undefined) return formatUsd(usdValue);
-    // High-decimal assets (e.g. WETH) need 4 fractional digits so small
-    // balances never truncate to "0"; reveal up to 6 digits if still tiny.
-    const maxFrac = meta.decimals > 6 ? 4 : Math.min(2, meta.decimals);
-    const text = formatAmount(amount, meta.decimals, maxFrac);
-    const exact = amount !== 0n && text === '0' ? formatAmount(amount, meta.decimals, Math.min(6, meta.decimals)) : text;
-    return `${exact} ${meta.symbol}`;
-  };
+  const compactMoney = (amount: bigint | undefined, usdValue: number): string =>
+    meta && amount !== undefined ? `${formatLimit(amount, meta.decimals)} ${meta.symbol}` : formatUsd(usdValue);
   const held = wallet.accounts.reduce(
     (sum, account) =>
       sum +

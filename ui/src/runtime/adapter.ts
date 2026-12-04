@@ -14,6 +14,7 @@ import { prepareWalletSignerKeys } from './wallet-signers';
 import {
   reconcileRetiredTestnetBeforeConnect,
   resetRetiredTestnetOnSchemaMismatch,
+  type RetiredTestnetPreflight,
 } from './retired-testnet-reset';
 import {
   listUnresolvedRemoteRuntimeCommandIntents,
@@ -143,6 +144,7 @@ export async function connectEmbedded(
   seed: string,
   runtimeId: string,
   recovery?: RuntimeRecoveryCandidate,
+  knownPreflight?: RetiredTestnetPreflight,
 ): Promise<RuntimeAdapter> {
   await closing;
   const xln = await getXLN();
@@ -151,7 +153,7 @@ export async function connectEmbedded(
 
   const preflight = recovery
     ? { ephemeralTestnet: false, resetPerformed: false }
-    : await reconcileRetiredTestnetBeforeConnect();
+    : (knownPreflight ?? (await reconcileRetiredTestnetBeforeConnect()));
 
   let env: RuntimeReplica | null = null;
   const adapter = new xln.EmbeddedRuntimeAdapter({

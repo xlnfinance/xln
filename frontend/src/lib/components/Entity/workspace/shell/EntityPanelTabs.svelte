@@ -7,7 +7,7 @@ import { onDestroy, onMount } from "svelte";
 import type { ComponentType } from "svelte";
 import { MaxUint256, Wallet, hexlify, isAddress, parseEther, ZeroAddress } from "ethers";
 import { normalizeExternalRecipient } from "../../move/external-recipient";
-import type { EntityTx, RuntimeReplica, EnvSnapshot, JAdapter, Profile, RoutedEntityInput, RuntimeAdapterViewFrame, RuntimeInput, XLNModule } from "@xln/core/api/public/runtime-module";
+import { isTronChainId, type EntityTx, type RuntimeReplica, type EnvSnapshot, type JAdapter, type Profile, type RoutedEntityInput, type RuntimeAdapterViewFrame, type RuntimeInput, type XLNModule } from "@xln/core/api/public/runtime-module";
 import type { EntityReadView } from '../../core/entity-panel-types';
 import { buildDebtEnforcementRuntimeInputFromProjection } from "@xln/core/runtime/tx/debt-enforcement-input";
 import { getDraftBatchReserveDelta } from "@xln/core/jurisdiction/machine/batch";
@@ -1593,6 +1593,7 @@ async function fetchExternalTokens(forceSnapshot = false) {
       let allowanceValues: bigint[] = [];
       let snapshotSource: ExternalWalletSnapshotSource | null = null;
       let tokenErrors: ExternalWalletReadResult["tokenErrors"] = [];
+      let allowanceErrors: ExternalWalletReadResult["allowanceErrors"] = [];
       const observed = !forceSnapshot ? readExternalWalletState(replica?.state.externalWallet, tokenList, owner, allowanceReads) : null;
       if (observed) {
         nativeBalance = observed.nativeBalance;
@@ -1617,6 +1618,7 @@ async function fetchExternalTokens(forceSnapshot = false) {
         balances = snapshot.balances;
         allowanceValues = snapshot.allowanceValues;
         tokenErrors = snapshot.tokenErrors ?? [];
+        allowanceErrors = snapshot.allowanceErrors ?? [];
         if (snapshot.sourceHeight !== undefined) {
           snapshotSource = {
             sourceHeight: snapshot.sourceHeight,
@@ -1655,20 +1657,37 @@ async function fetchExternalTokens(forceSnapshot = false) {
       const jurisdictionNow = String(currentEntityJurisdictionName || "");
       const currentKey = `${resolveSelfEoaAddress()}|${String(runtimeIdNow || "").trim()}|${jurisdictionNow.trim()}`;
       if (currentKey === fetchKey) {
+        const activeChainId = Number(replica?.state.config?.jurisdiction?.chainId ?? 0);
+        const isTronJurisdiction =
+          (Number.isSafeInteger(activeChainId) && isTronChainId(activeChainId)) ||
+          jurisdictionNow.toLowerCase().includes("tron");
         externalWalletSnapshotSource = snapshotSource;
         externalTokens = sortExternalTokens([
           {
-            symbol: "ETH",
+            symbol: isTronJurisdiction ? "TRX" : "ETH",
             address: ZeroAddress,
             balance: nativeBalance,
-            decimals: 18,
+            decimals: isTronJurisdiction ? 6 : 18,
             tokenId: 0,
           },
           ...tokenList,
         ]);
         if (moveAllowanceRouteEnabled) {
-          moveAllowanceRaw = selectedAllowanceIndex >= 0 ? (allowanceValues[selectedAllowanceIndex] ?? 0n) : null;
-          moveAllowanceError = null;
+          const selectedRead = selectedAllowanceIndex >= 0 ? allowanceReads[selectedAllowanceIndex] : null;
+          const selectedAllowanceError = selectedRead
+            ? (allowanceErrors ?? []).find(
+                (entry) =>
+                  String(entry.tokenAddress || "").trim().toLowerCase() === selectedRead.tokenAddress.trim().toLowerCase() &&
+                  String(entry.spender || "").trim().toLowerCase() === selectedRead.spender.trim().toLowerCase(),
+              )
+            : undefined;
+          if (selectedAllowanceError) {
+            moveAllowanceRaw = null;
+            moveAllowanceError = selectedAllowanceError.error;
+          } else {
+            moveAllowanceRaw = selectedAllowanceIndex >= 0 ? (allowanceValues[selectedAllowanceIndex] ?? 0n) : null;
+            moveAllowanceError = null;
+          }
           moveAllowanceLoading = false;
         }
         externalTokensLoading = false;

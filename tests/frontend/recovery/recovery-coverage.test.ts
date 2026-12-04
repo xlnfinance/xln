@@ -361,6 +361,29 @@ test('recovery settings panel renders the coverage grid inside existing recovery
 });
 
 
+test('expired delayed_last_resort receipts are never reported as ready protection', () => {
+  const coverage = byId(buildRuntimeRecoveryCoverage({
+    runtime: runtimeFixture({
+      towers: [{ url: 'https://tower.example.com', towerMode: 'delayed_last_resort', enabled: true }],
+      lastTowerReceipts: [{
+        towerUrl: 'https://tower.example.com',
+        towerMode: 'delayed_last_resort',
+        height: 42,
+        bundleHash: '0xdeadbeef',
+        sequence: 3,
+        receivedAt: 1000,
+        expiresAt: 1,
+      }],
+    }),
+  }));
+
+  expect(coverage.last_resort).toMatchObject({
+    status: 'configured',
+    statusLabel: 'Expired',
+    detail: '1 receipt expired · renewal required',
+  });
+});
+
 test('formatRecoveryBytes keeps recovery coverage labels compact', () => {
   expect(formatRecoveryBytes(0)).toBe('0 B');
   expect(formatRecoveryBytes(64)).toBe('64 B');

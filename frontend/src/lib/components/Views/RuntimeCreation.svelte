@@ -473,7 +473,7 @@
   }
 
   async function continueAfterRecoveryDiscovery(): Promise<void> {
-    if (recoveryCandidates.length > 0) {
+    if (recoveryCandidates.length > 0 || recoveryErrors.length > 0) {
       phase = 'recovery';
       return;
     }
@@ -2041,6 +2041,25 @@
                 on:click={triggerBackupFilePicker}
               >
                 I have a runtime backup file
+              </button>
+            </div>
+          {:else}
+            <div class="recovery-actions">
+              <button
+                type="button"
+                class="derive-btn"
+                disabled={creatingRuntime}
+                on:click={triggerBackupFilePicker}
+              >
+                I have a runtime backup file
+              </button>
+              <button
+                type="button"
+                class="backup-upload-btn"
+                disabled={creatingRuntime}
+                on:click={() => (localRuntimeAvailable ? openLocalRuntime() : createFreshRuntime())}
+              >
+                {localRuntimeAvailable ? 'Open local runtime' : 'Start fresh runtime anyway'}
               </button>
             </div>
           {/if}
