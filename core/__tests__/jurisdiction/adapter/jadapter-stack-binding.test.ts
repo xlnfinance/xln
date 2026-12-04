@@ -11,8 +11,11 @@ import {
   HankoVerifier__factory,
   ERC721Mock__factory,
   SupplyLivenessHarness__factory,
+  type Depository,
+  type EntityProvider,
 } from '../../../../jurisdictions/typechain-types/index.ts';
 import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../../jurisdiction/adapter';
+import { createRpcReadMethods } from '../../../jurisdiction/adapter/rpc/rpc-reads';
 import { DEFAULT_PRIVATE_KEY } from '../../../jurisdiction/adapter/kernel/factory';
 import { foundationRegisterExternalToken } from '../../../jurisdiction/adapter/operations/foundation-token-listing';
 import { createEmptyEnv } from '../../../runtime';
@@ -388,3 +391,43 @@ test('BrowserVM restore rejects state metadata pointing at a second live EntityP
     await source.close();
   }
 }, 120_000);
+
+test('RPC getTokenRegistry caches verified entries incrementally and picks up newly registered share classes', async () => {
+  const EP_ADDRESS = '0x00000000000000000000000000000000000000E1';
+  const DIVIDEND_BIT = 1n << 255n;
+  const entries: Array<[string, bigint, bigint]> = [[EP_ADDRESS, 2n, 2n]];
+  const readIds: number[] = [];
+  const depository = {
+    getTokensLength: async () => BigInt(entries.length + 1),
+    _tokens: async (id: number) => {
+      readIds.push(id);
+      return entries[id - 1];
+    },
+  } as unknown as Depository;
+  const entityProvider = { getAddress: async () => EP_ADDRESS } as unknown as EntityProvider;
+  const reads = createRpcReadMethods({
+    config: { mode: 'rpc', chainId: CHAIN_ID, rpcUrl: 'http://127.0.0.1:8545' },
+    provider: {} as ethers.Provider,
+    depository,
+    entityProvider,
+    hasProcessedBatch: async () => false,
+    readEntityProviderActionReceipt: async () => null,
+  });
+
+  expect((await reads.getTokenRegistry()).map(t => t.symbol)).toEqual(['CONTROL-2']);
+  expect(readIds).toEqual([1]);
+
+  // Unchanged length reuses cached entries without re-reading _tokens.
+  expect((await reads.getTokenRegistry()).map(t => t.symbol)).toEqual(['CONTROL-2']);
+  expect(readIds).toEqual([1]);
+
+  // Newly registered share class appends incrementally.
+  entries.push([EP_ADDRESS, DIVIDEND_BIT | 2n, 2n]);
+  expect((await reads.getTokenRegistry()).map(t => t.symbol)).toEqual(['CONTROL-2', 'DIVIDEND-2']);
+  expect(readIds).toEqual([1, 2]);
+
+  // Shrinking length (chain reset) clears cache and reloads cleanly.
+  entries.splice(0, entries.length, [EP_ADDRESS, 3n, 2n]);
+  expect((await reads.getTokenRegistry()).map(t => t.symbol)).toEqual(['CONTROL-3']);
+  expect(readIds).toEqual([1, 2, 1]);
+});

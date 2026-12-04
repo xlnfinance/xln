@@ -52,9 +52,6 @@ const normalize = (value: unknown): string =>
     .trim()
     .toLowerCase();
 
-const embeddedRegistryCache = new Map<string, Awaited<ReturnType<Awaited<ReturnType<typeof hostedJAdapter>>['getTokenRegistry']>>>();
-const remoteCatalogCache = new Map<string, Awaited<ReturnType<typeof fetchExternalTokenCatalog>>>();
-
 /** One snapshot of the signer's ERC20 balances and Depository allowances at the chain head. */
 export async function readExternalWallet(
   entityId: string,
@@ -64,12 +61,8 @@ export async function readExternalWallet(
   if (requireAdapter().mode === 'remote') return readRemoteExternalWallet(entityId, signerId, knownDepository);
   const jadapter = await hostedJAdapter(entityId, signerId);
   const depository = normalize(jadapter.addresses.depository);
-  const cachedRegistry = embeddedRegistryCache.get(depository);
   const [registry, rawBlock] = await Promise.all([
-    cachedRegistry ? Promise.resolve(cachedRegistry) : jadapter.getTokenRegistry().then(list => {
-      if (list.length > 0) embeddedRegistryCache.set(depository, list);
-      return list;
-    }),
+    jadapter.getTokenRegistry(),
     jadapter.getCurrentBlockNumber?.() ?? jadapter.provider.getBlockNumber(),
   ]);
   // readWalletSnapshot reads ERC-20 balanceOf/allowance. ERC-1155 company
@@ -139,12 +132,7 @@ async function readRemoteExternalWallet(
   }
   if (!isAddress(depository)) throw new Error('JURISDICTION_DEPOSITORY_UNAVAILABLE');
   const apiBase = resolveApiBase();
-  const catalogKey = `${apiBase}|${normalize(entityId)}|${normalize(depository)}`;
-  let registry = remoteCatalogCache.get(catalogKey);
-  if (!registry) {
-    registry = await fetchExternalTokenCatalog(apiBase, entityId);
-    if (registry.length > 0) remoteCatalogCache.set(catalogKey, registry);
-  }
+  const registry = await fetchExternalTokenCatalog(apiBase, entityId);
   const tokens = registry.filter(token => token.tokenType === 0);
   const snapshot = await requestExternalWalletSnapshot(
     apiBase,
