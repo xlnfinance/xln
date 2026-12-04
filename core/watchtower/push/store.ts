@@ -283,7 +283,9 @@ const removeToken = async (
       && registration.tokenHash.toLowerCase() === normalizedTokenHash
       // An older signed unregister within the 24h replay window must never
       // delete a newer push registration (blocks push-wake suppression attack).
-      && (signedAt === undefined || registration.signedAt < signedAt)
+      // Same-ms unregister (signedAt === registration.signedAt) matches the
+      // tombstone bound (`registration.signedAt <= tombstoneSignedAt`) and wins.
+      && (signedAt === undefined || registration.signedAt <= signedAt)
     ) {
       keys.push(key);
     }

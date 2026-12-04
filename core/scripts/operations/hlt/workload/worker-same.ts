@@ -274,15 +274,12 @@ const runTypescriptSameProductionSwapLoad = async (args: WorkerArgs): Promise<vo
       );
     }
     const laneRuntimes = [...preparedParallel.traderRuntimes];
-    const readLaneFrames = async () => Promise.all(laneRuntimes.map(async lane =>
-      decodeLoadFrame(await requireConnectedLaneRuntime(lane).adapter.read<unknown>('frame/latest'))));
     await Promise.all([
       resetLaneHostOpCounters(laneRuntimes),
       resetHltProcessOpCounters(args, [hub]),
     ]);
     await exportReplayBaseSnapshotIfConfigured(hub);
     const initialFrame = decodeLoadFrame(await hub.adapter.read<unknown>('frame/latest'));
-    const laneInitialFrames = await readLaneFrames();
     const walPath = resolveWalPath(join(args.workDir, 'prod-mesh', hubLabel.toLowerCase()));
     const walBytesBefore = directoryBytes(walPath);
     const driverRssBefore = process.memoryUsage().rss;
@@ -311,7 +308,6 @@ const runTypescriptSameProductionSwapLoad = async (args: WorkerArgs): Promise<vo
     const rates = assertProductionSwapFullySettled(settlementEvidence);
     const matchedElapsedMs = settlementEvidence.matchedElapsedMs;
     const finalFrame = decodeLoadFrame(await hub.adapter.read<unknown>('frame/latest'));
-    const laneFinalFrames = await readLaneFrames();
     const crossedBookAfterRun = settlementEvidence.bestBidPriceTicks !== null &&
       settlementEvidence.bestAskPriceTicks !== null &&
       settlementEvidence.bestBidPriceTicks >= settlementEvidence.bestAskPriceTicks;
@@ -361,16 +357,8 @@ const runTypescriptSameProductionSwapLoad = async (args: WorkerArgs): Promise<vo
       crossedBookAfterRun,
       durableBefore: initialFrame,
       durableAfter: finalFrame,
-      // Every user Runtime is a separate process; the durable lane frame is
-      // the aggregate height across all lane Runtimes plus the first lane's hash.
-      loadDurableBefore: {
-        height: laneInitialFrames.reduce((total, frame) => total + frame.height, 0),
-        canonicalStateHash: laneInitialFrames[0]!.canonicalStateHash,
-      },
-      loadDurableAfter: {
-        height: laneFinalFrames.reduce((total, frame) => total + frame.height, 0),
-        canonicalStateHash: laneFinalFrames[0]!.canonicalStateHash,
-      },
+      loadDurableBefore: initialFrame,
+      loadDurableAfter: finalFrame,
       settlementEvidence,
       environment: collectHltEnvironmentManifest({ engine: 'ts', requireAccountWorkers: true }),
     });

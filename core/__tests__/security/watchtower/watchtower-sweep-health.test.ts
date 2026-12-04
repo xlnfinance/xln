@@ -45,7 +45,7 @@ type FakeRpc = { url: string; maxConcurrentCalls: () => number; release: () => v
 const startBlockingRpc = (): FakeRpc => {
   const depository = Depository__factory.createInterface();
   const idleAccount = depository.encodeFunctionResult('_accounts', [
-    0n, ZeroHash, 0n, 0n, 0, 0, ZeroHash, false, 0n, ZeroHash, false, ZeroHash, ZeroHash, ZeroHash, false,
+    0n, 0n, 0n, 0, 0, ZeroHash, ZeroHash, false, 0n, ZeroHash, false, ZeroHash, ZeroHash, ZeroHash, false,
   ]);
   let inFlight = 0;
   let maxInFlight = 0;
