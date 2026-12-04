@@ -606,7 +606,7 @@ test('remote /app opens an existing hub runtime through radapter', { tag: '@func
     response =>
       new URL(response.url()).pathname === '/api/external-wallet/snapshot' && response.request().method() === 'POST',
   );
-  await page.getByRole('button', { name: /Assets and deposits/ }).click();
+  await page.getByRole('button', { name: /Assets & Reserve/ }).click();
   const walletResponse = await walletEvidence;
   const walletInput = await verifyExternalWalletSnapshotEvidence(page, walletResponse);
   await verifySiblingWalletDomains(page, walletResponse.url(), walletInput, endpoint.runtimeId);
