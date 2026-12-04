@@ -919,12 +919,12 @@ const hasPendingSubmission = async (
   const receipts = await context.store.listActionReceipts(appointment.lookupKey);
   const sender = provider as WatchtowerRpcSender;
   if (typeof sender.send !== 'function') return false;
-  // Check every matching unconfirmed submission (not only the first): an older
-  // dropped tx must not hide a newer retry still sitting in the mempool, while
-  // a prior mined tx (e.g. pre-T registration) never blocks post-T finalization.
+  // Check every matching unconfirmed submission (pending or unmined submitted):
+  // an older dropped tx must not hide a newer retry still sitting in mempool,
+  // while a mined tx (e.g. pre-T registration) never blocks post-T finalization.
   for (const entry of receipts) {
     if (
-      entry.status !== 'submitted' ||
+      (entry.status !== 'pending' && entry.status !== 'submitted') ||
       entry.blockNumber ||
       entry.appointmentSequence !== appointment.lastResortPayload.appointmentSequence ||
       entry.triggerHint !== appointment.lastResortPayload.triggerHint ||
@@ -1061,21 +1061,20 @@ const processLastResortAppointment = async (
     remedy.ownerAuthorizationHanko,
   ), 'WATCHTOWER_COUNTER_DISPUTE_SEND', context.txSendTimeoutMs);
   const txHash = String(tx.hash || '');
-  // Persist the broadcast txHash BEFORE waiting for inclusion so a crash or
-  // RPC stall during wait() cannot trigger a duplicate paid submission on restart.
-  await appendAppointmentReceipt(context, appointment, createdAt, 'submitted', undefined, txHash, 0);
+  // Persist the broadcast txHash as 'pending' BEFORE waiting for inclusion so a
+  // crash during wait() cannot trigger a duplicate paid submission on restart,
+  // then upgrade that exact record in-place to 'submitted' once mined.
+  await appendAppointmentReceipt(context, appointment, createdAt, 'pending', undefined, txHash, 0);
   const receipt = await waitForReceiptWithTimeout(tx, context.txWaitTimeoutMs);
-  if (receipt?.blockNumber) {
-    await appendAppointmentReceipt(
-      context,
-      appointment,
-      createdAt,
-      'submitted',
-      undefined,
-      txHash,
-      Number(receipt.blockNumber),
-    );
-  }
+  await appendAppointmentReceipt(
+    context,
+    appointment,
+    createdAt,
+    'submitted',
+    undefined,
+    txHash,
+    receipt?.blockNumber ? Number(receipt.blockNumber) : 0,
+  );
   return 'submitted';
 };
 

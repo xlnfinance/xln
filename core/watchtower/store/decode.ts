@@ -237,7 +237,7 @@ export const decodeStoredActionReceipt = (raw: string): StoredTowerActionReceipt
   );
   const towerMode = normalizeTowerModeV1(receipt['towerMode']);
   const status = receipt['status'];
-  if (status !== 'submitted' && status !== 'skipped' && status !== 'error') {
+  if (status !== 'pending' && status !== 'submitted' && status !== 'skipped' && status !== 'error') {
     throw new Error('TOWER_STORED_ACTION_STATUS_INVALID');
   }
   if (receipt['actionKind'] !== 'counter_dispute_only') {

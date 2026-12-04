@@ -60,6 +60,20 @@ export const appendActionReceipt = async (
     const latest = await readLatestActionReceipt(context, receipt.lookupKey);
     if (latest?.status === 'skipped' && latest.appointmentSequence === receipt.appointmentSequence) return;
   }
+  // Upsert in-place when transitioning a broadcast txHash from 'pending' -> 'submitted'
+  // so crash-safe pre-mine persistence never creates duplicate action receipts.
+  if (receipt.txHash && (receipt.status === 'pending' || receipt.status === 'submitted')) {
+    const prefix = actionReceiptPrefix(receipt.lookupKey);
+    const targetHash = receipt.txHash.toLowerCase();
+    for await (const [key, raw] of context.db.iterator({ gte: prefix, lte: `${prefix}\xff`, reverse: true })) {
+      const existing = decodeWatchtowerStoredValue('action-receipt', String(key), String(raw), decodeStoredActionReceipt);
+      if (existing.txHash?.toLowerCase() === targetHash) {
+        await context.db.put(String(key), serializeTaggedJson(receipt));
+        invalidateWatchtowerStats(context);
+        return;
+      }
+    }
+  }
   const metaStats = await readMetaStats(context);
   await context.db.batch([
     {

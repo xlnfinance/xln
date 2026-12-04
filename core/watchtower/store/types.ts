@@ -36,7 +36,7 @@ export type StoredTowerActionReceipt = {
   triggerHint: string;
   appointmentSequence: number;
   txHash?: string;
-  status: 'submitted' | 'skipped' | 'error';
+  status: 'pending' | 'submitted' | 'skipped' | 'error';
   blockNumber?: number;
   error?: string;
   createdAt: number;
