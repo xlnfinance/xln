@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 /// Transient post-inbound Account projection. Missing tokens have zero capacity.
 pub type OrderbookCapacity = BTreeMap<(String, u32), BigInt>;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn admit_match(
     offers: &BTreeMap<(String, String), SameJOffer>,
     capacity: &OrderbookCapacity,

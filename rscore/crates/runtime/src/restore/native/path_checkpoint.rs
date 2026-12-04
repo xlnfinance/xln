@@ -251,7 +251,7 @@ fn account_nodes(
                 path: logical_path.to_vec(),
                 value: decoded,
             });
-        } else if (1..=6).contains(&namespace) || matches!(namespace, 8 | 9 | 10) {
+        } else if (1..=6).contains(&namespace) || matches!(namespace, 8..=10) {
             let logical_path = if kind == 0 {
                 unpack_radix16_path(payload).map_err(invalid)?
             } else {

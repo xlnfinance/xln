@@ -427,18 +427,18 @@ pub(crate) fn apply_to_candidate(
     };
     let decision = sender_delta_rejection(decision)?;
     if matches!(&decision, MutationDecision::Applied { .. }) {
-        if let Some(previous_lending_risk) = previous_lending_risk {
-            if let Some(message) = super::lending_risk::admission(
+        if let Some(previous_lending_risk) = previous_lending_risk
+            && let Some(message) = super::lending_risk::admission(
                 &previous_lending_risk,
                 &super::lending_risk::risk(candidate)?,
-            ) {
-                return Ok(MutationDecision::rejected_with_events(
-                    AccountRejection::Validation(crate::ValidationRejection::AccountTx {
-                        message: message.clone(),
-                    }),
-                    vec![message],
-                ));
-            }
+            )
+        {
+            return Ok(MutationDecision::rejected_with_events(
+                AccountRejection::Validation(crate::ValidationRejection::AccountTx {
+                    message: message.clone(),
+                }),
+                vec![message],
+            ));
         }
         let after = super::dispute_gas_budget::charge(candidate)?;
         if let Some(message) =

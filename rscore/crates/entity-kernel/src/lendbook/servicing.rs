@@ -235,11 +235,11 @@ pub(crate) fn retire_disputed(
                 set(loan, "status", s("disputed"));
                 set(loan, "updatedAt", n(state.timestamp));
             }
-        } else if let Some(saving) = find_mut(&mut book.savings, id) {
-            if matches!(text(saving, "status")?, "open" | "queued") {
-                set(saving, "status", s("disputed"));
-                set(saving, "updatedAt", n(state.timestamp));
-            }
+        } else if let Some(saving) = find_mut(&mut book.savings, id)
+            && matches!(text(saving, "status")?, "open" | "queued")
+        {
+            set(saving, "status", s("disputed"));
+            set(saving, "updatedAt", n(state.timestamp));
         }
     }
     Ok(())

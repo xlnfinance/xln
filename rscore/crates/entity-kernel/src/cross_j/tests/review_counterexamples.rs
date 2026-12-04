@@ -1194,9 +1194,7 @@ fn review_12_amend_out_of_range_claim_is_status_not_fatal() {
         };
         assert_eq!(
             result.events,
-            vec![EntityFrameEvent::Status {
-                message: expected.into()
-            }]
+            vec![EntityFrameEvent::Status { message: expected }]
         );
     }
 }

@@ -47,6 +47,7 @@ export const applyRecoveryRuntimeOutputPlan = (
   const queued = localOutputIncludedIn(env.runtimeMempool?.entityInputs ?? [], plan.localOutputs);
   const localContinuations = plan.localOutputs.filter(output => !queued(output)).map(({
     sourceRuntimeFrame: _sourceRuntimeFrame,
+    runtimeId: _runtimeId,
     ...output
   }) => output);
   capturePlannedLocalContinuations(env, localContinuations);

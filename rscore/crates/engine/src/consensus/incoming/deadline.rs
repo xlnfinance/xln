@@ -39,7 +39,6 @@ pub enum IncomingDeadlineViolation {
 struct DeadlineLock {
     hashlock: HtlcHashlock,
     timelock: BigInt,
-    reveal_before_height: u64,
     sender: Side,
 }
 
@@ -150,7 +149,6 @@ pub fn incoming_deadline_violation(
                 DeadlineLock {
                     hashlock: lock.hashlock().clone(),
                     timelock: lock.timelock().clone(),
-                    reveal_before_height: lock.reveal_before_height(),
                     sender: lock.sender(),
                 },
             )
@@ -196,7 +194,6 @@ pub fn incoming_deadline_violation(
                     DeadlineLock {
                         hashlock: tx.hashlock.clone(),
                         timelock: tx.timelock.clone(),
-                        reveal_before_height: tx.reveal_before_height,
                         sender: proposer,
                     },
                 );

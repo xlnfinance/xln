@@ -5231,6 +5231,9 @@ fn record_j_observation(
         }
     }
     for header in &observation.headers {
+        if header.j_height < base_height {
+            continue;
+        }
         insert_j_history_row(
             &mut hashes,
             header.j_height,
@@ -5249,8 +5252,34 @@ fn record_j_observation(
             .ok_or_else(|| {
                 RuntimeMachineError::ReplicaMetadata("J_HISTORY_LOCAL_BLOCK_HEIGHT_INVALID".into())
             })?;
+        let block_hash = block
+            .get("jBlockHash")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| {
+                RuntimeMachineError::ReplicaMetadata("J_HISTORY_LOCAL_BLOCK_HASH_INVALID".into())
+            })?;
+        if height <= base_height {
+            if height == base_height {
+                insert_j_history_row(
+                    &mut hashes,
+                    height,
+                    serde_json::Value::String(block_hash.to_owned()),
+                )?;
+            }
+            continue;
+        }
+        insert_j_history_row(
+            &mut hashes,
+            height,
+            serde_json::Value::String(block_hash.to_owned()),
+        )?;
         insert_j_history_row(&mut blocks, height, block.clone())?;
     }
+    insert_j_history_row(
+        &mut hashes,
+        observation.scanned_through_height,
+        serde_json::Value::String(render_word(&observation.tip_block_hash)),
+    )?;
     let next_scanned = prior_scanned.max(observation.scanned_through_height);
     let mut contiguous = previous
         .and_then(|value| value.get("contiguousThroughHeight"))
@@ -6141,6 +6170,55 @@ mod tests {
         assert_eq!(
             metadata["jHistory"]["blockHashes"]["value"],
             serde_json::json!([[35, "0x35"], [36, "0x36"], [37, "0x37"]]),
+        );
+    }
+
+    #[test]
+    fn empty_j_observation_records_tip_block_hash_in_block_hashes() {
+        let mut runtime = crate::machine::tests::replica(crate::RuntimeLimits::hlt()).unwrap();
+        let (mut state, mut replica) = runtime
+            .take_entity_slot(
+                &crate::machine::tests::owner_bytes(),
+                &crate::machine::tests::entity_signer_id(),
+            )
+            .unwrap();
+        replica.entity_consensus.state.authority.config.jurisdiction =
+            Some(CanonicalValue::Object(vec![
+                (
+                    "chainId".into(),
+                    CanonicalValue::Number(
+                        xln_rscore_protocol::CanonicalNumber::try_from_u64(31_337).unwrap(),
+                    ),
+                ),
+                (
+                    "depositoryAddress".into(),
+                    CanonicalValue::String("0x2222222222222222222222222222222222222222".into()),
+                ),
+            ]));
+        let tip = [0x89; 32];
+        let observation = crate::j_watcher::ObserveJRange {
+            entity_id: xln_rscore_engine::EntityId::parse(&format!(
+                "0x{}",
+                hex::encode(crate::machine::tests::owner_bytes())
+            ))
+            .expect("entity id"),
+            signer_id: crate::machine::tests::entity_signer_id(),
+            jurisdiction_ref: "stack:31337:0x2222222222222222222222222222222222222222".into(),
+            scanned_through_height: 34,
+            tip_block_hash: tip,
+            headers_present: true,
+            headers: vec![],
+            batches: vec![],
+        };
+        assert!(super::record_j_observation(&mut state, &mut replica, &observation).unwrap());
+        assert_eq!(
+            replica.replica_metadata["jHistory"]["blockHashes"]["value"],
+            serde_json::json!([[34, format!("0x{}", hex::encode(tip))]]),
+        );
+        super::prune_finalized_j_history(&mut replica.replica_metadata, 34).unwrap();
+        assert_eq!(
+            replica.replica_metadata["jHistory"]["blockHashes"]["value"],
+            serde_json::json!([[34, format!("0x{}", hex::encode(tip))]]),
         );
     }
 

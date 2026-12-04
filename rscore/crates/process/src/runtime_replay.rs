@@ -347,6 +347,7 @@ fn text_field<'a>(
 fn routes_from_wal(
     reader: &mut RuntimeWalReader,
     owners: &BTreeSet<String>,
+    local_runtime_id: &str,
     from: u64,
     to: u64,
 ) -> Result<EntityRouteTable, String> {
@@ -372,6 +373,9 @@ fn routes_from_wal(
                 .ok_or_else(|| format!("RUNTIME_REPLAY_ROUTE_FIELD:{height}:{index}:runtimeId"))?;
             let entity_id = text_field(value, "entityId", height, index)?.to_ascii_lowercase();
             if owners.contains(&entity_id) {
+                if runtime_id.eq_ignore_ascii_case(local_runtime_id) {
+                    continue;
+                }
                 return Err(format!(
                     "RUNTIME_REPLAY_LOCAL_OUTPUT_PREBOUND:{height}:{index}"
                 ));
@@ -594,7 +598,8 @@ pub fn replay_runtime_wal(
     }
     let checkpoint_period_frames = restored.replica.limits.checkpoint_period_frames;
 
-    let routes = routes_from_wal(reader, &owners, from, to)?;
+    let local_runtime_id = restored.replica.durable.runtime_id().to_ascii_lowercase();
+    let routes = routes_from_wal(reader, &owners, &local_runtime_id, from, to)?;
     let restart_routes = routes.clone();
     let checkpoint_commit = reader
         .native_checkpoint_import_from_source(checkpoint_source)

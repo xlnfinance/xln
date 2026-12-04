@@ -283,7 +283,6 @@ pub(super) fn run_case(
             },
         ]));
     }
-    let mut request = request;
     if case.height_expired_early || case.wake_at.is_some() {
         request.inbound.clock.entity_timestamp = now;
         request.outbound_timestamp = now;

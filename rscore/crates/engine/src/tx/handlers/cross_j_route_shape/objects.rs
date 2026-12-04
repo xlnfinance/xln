@@ -175,11 +175,7 @@ pub(super) fn time_policy(value: Option<&CanonicalValue>, code: &str) -> Result<
             "floor_ms_to_unix_seconds",
             "CONVERSION",
         ),
-        (
-            "finalityPolicy",
-            "absolute_pull_deadlines",
-            "FINALITY",
-        ),
+        ("finalityPolicy", "absolute_pull_deadlines", "FINALITY"),
     ] {
         literal(get(fields, key), &[allowed], &format!("{code}_{suffix}"))?;
     }

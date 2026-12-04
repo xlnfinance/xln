@@ -1071,6 +1071,7 @@ fn process_resumed_events(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn process_one_offer<'a>(
     state: &mut OrderbookState,
     effects: &mut OrderbookEffects,

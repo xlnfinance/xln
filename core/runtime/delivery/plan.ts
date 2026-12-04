@@ -253,7 +253,9 @@ export const planEntityOutputs = (
       for (const row of rows) {
         graph.prepare(row);
         localOutputs.push(row);
-        orderedOutputs.push(row);
+        // Trigger-only self-wakes carry no signed ACK/proposal payload and
+        // belong only in RAM localContinuations, matching Rust BoundEntityOutput::Local.
+        if (!isTriggerOnlyOutput(row)) orderedOutputs.push(row);
       }
     } else if (decision.kind === 'remote') {
       graph.prepare(decision.output.output);

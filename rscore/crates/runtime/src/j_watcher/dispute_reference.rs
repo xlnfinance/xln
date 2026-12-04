@@ -225,10 +225,10 @@ fn lookup(
     key: String,
     missing: &'static str,
 ) -> Result<Vec<u8>, JWatcherError> {
-    if let Some(entry) = map.get(&key) {
-        if (entry.block_number, entry.log_index) < position(log)? {
-            return parse_hex(&entry.bytes, None, "referenceBytes");
-        }
+    if let Some(entry) = map.get(&key)
+        && (entry.block_number, entry.log_index) < position(log)?
+    {
+        return parse_hex(&entry.bytes, None, "referenceBytes");
     }
     Err(JWatcherError::DisputeReferenceUnavailable(missing))
 }

@@ -23,6 +23,7 @@ pub(crate) fn account_view() -> LocalAccountFinancialView {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn dispute_view() -> xln_rscore_batch::ResidentAccountDisputeView {
     xln_rscore_batch::ResidentAccountDisputeView {
         status: "active".into(),

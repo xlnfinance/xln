@@ -503,19 +503,19 @@ describe('production startup wiring', () => {
 
   test('fresh browser runtimes replay EntityProvider authority from deployment', () => {
     const vaultStore = readFileSync(join(repoRoot, 'frontend/src/lib/stores/vault/vaultStore.ts'), 'utf8');
-    const freshRuntimeBootstrap = extractSourceBlock(
+    const primaryImportBlock = extractSourceBlock(
       vaultStore,
-      '// Import the same primary jurisdiction name that hub profiles advertise.',
+      'const importJTxs = [',
+      '...secondaryJurisdictionImports.map((secondary) => ({',
+    );
+    const secondaryImportBlock = extractSourceBlock(
+      vaultStore,
+      '...secondaryJurisdictionImports.map((secondary) => ({',
       "markPerf('import_j_testnet');",
     );
-    const secondaryJurisdictionBootstrap = extractSourceBlock(
-      vaultStore,
-      'for (const secondary of secondaryJurisdictionImports)',
-      '// === MVP: Create entity ===',
-    );
 
-    expect(freshRuntimeBootstrap).toContain('startAtCurrentBlock: false');
-    expect(secondaryJurisdictionBootstrap).toContain('startAtCurrentBlock: false');
+    expect(primaryImportBlock).toContain('startAtCurrentBlock: false');
+    expect(secondaryImportBlock).toContain('startAtCurrentBlock: false');
   });
 
   test('wallet entity configs commit the imported jurisdiction block time', () => {

@@ -16,8 +16,12 @@ pub fn absolute_deadlines(route: &CanonicalValue) -> Result<(UnixS, UnixS), Stri
     let expiry = unsigned(route, "expiresAt")
         .filter(|value| (1000..=9_007_199_254_740_991).contains(value))
         .ok_or_else(|| "CROSS_J_DEADLINE_MISSING".to_string())?;
-    let source = UnixMs::new(expiry).map_err(|_| "CROSS_J_DEADLINE_MISSING")?.floor_seconds();
-    let target = source.checked_add_seconds(CROSS_J_LEG_MARGIN).map_err(|_| "CROSS_J_DEADLINE_MISSING")?;
+    let source = UnixMs::new(expiry)
+        .map_err(|_| "CROSS_J_DEADLINE_MISSING")?
+        .floor_seconds();
+    let target = source
+        .checked_add_seconds(CROSS_J_LEG_MARGIN)
+        .map_err(|_| "CROSS_J_DEADLINE_MISSING")?;
     Ok((source, target))
 }
 
@@ -25,9 +29,12 @@ fn validate_deadlines(route: &CanonicalValue) -> Result<(), String> {
     let (source, target) = absolute_deadlines(route)?;
     let source_pull = field(route, "sourcePull");
     let target_pull = field(route, "targetPull");
-    if source_pull.is_none() && target_pull.is_none() { return Ok(()); }
+    if source_pull.is_none() && target_pull.is_none() {
+        return Ok(());
+    }
     if source_pull.and_then(|pull| unsigned(pull, "deadline")) != Some(source.get())
-        || target_pull.and_then(|pull| unsigned(pull, "deadline")) != Some(target.get()) {
+        || target_pull.and_then(|pull| unsigned(pull, "deadline")) != Some(target.get())
+    {
         return Err("CROSS_J_DEADLINE_ORDER".into());
     }
     Ok(())
@@ -287,7 +294,8 @@ pub fn validate_pull_binding(route: &CanonicalValue) -> Result<(), String> {
         }
         let expected_amount = required_bigint(route_leg, "amount")
             .map_err(|_| "Cross-j pull amount does not match route".to_string())?;
-        if expected_amount <= 0.into() || bigint(pull, "amount").as_ref() != Some(&expected_amount) {
+        if expected_amount <= 0.into() || bigint(pull, "amount").as_ref() != Some(&expected_amount)
+        {
             return Err("Cross-j pull amount does not match route".into());
         }
         let beneficiary = text(route_leg, "counterpartyEntityId")
@@ -510,10 +518,7 @@ pub fn canonical_route(route: &CanonicalValue) -> Result<CanonicalValue, String>
                 "runtimeExpiresAtMs".into(),
                 number(runtime_expires, "RUNTIME_EXPIRES")?,
             ),
-            (
-                "finalityPolicy".into(),
-                string("absolute_pull_deadlines"),
-            ),
+            ("finalityPolicy".into(), string("absolute_pull_deadlines")),
         ]),
     )?;
     let risk = text(&canonical, "riskMode").unwrap_or("fully_collateralized");

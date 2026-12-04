@@ -26,17 +26,18 @@ pub fn settle_overdue_lending_loans(
         return Ok(());
     };
     for id in loans {
-        if let Some(v) = find_mut(&mut book.loans, &id.loan_id) {
-            if text(v, "status")? == "active" && number(v, "dueAt")? <= state.timestamp {
-                if !state.known_accounts.contains(text(v, "borrowerEntityId")?) {
-                    return Err(err(format!(
-                        "LENDING_OVERDUE_ACCOUNT_MISSING:{}",
-                        id.loan_id
-                    )));
-                }
-                set(v, "status", s("defaulted"));
-                set(v, "updatedAt", n(state.timestamp));
+        if let Some(v) = find_mut(&mut book.loans, &id.loan_id)
+            && text(v, "status")? == "active"
+            && number(v, "dueAt")? <= state.timestamp
+        {
+            if !state.known_accounts.contains(text(v, "borrowerEntityId")?) {
+                return Err(err(format!(
+                    "LENDING_OVERDUE_ACCOUNT_MISSING:{}",
+                    id.loan_id
+                )));
             }
+            set(v, "status", s("defaulted"));
+            set(v, "updatedAt", n(state.timestamp));
         }
     }
     Ok(())

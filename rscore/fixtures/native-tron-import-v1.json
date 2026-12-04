@@ -202,6 +202,20 @@
             "http://127.0.0.1:18545/jsonrpc"
           ],
           "stateRoot": null,
+          "tokenRegistry": [
+            {
+              "address": "0x01f3ccd565b7cc920b464cbc11d5e5ea3192091a",
+              "decimals": 6,
+              "externalTokenId": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "name": "XLN Local Test USD",
+              "symbol": "XLNUSD",
+              "tokenId": 1,
+              "tokenType": 0
+            }
+          ],
           "watcherConfirmationDepth": 0,
           "watcherReceiptCommitment": "tron-rpc-attested"
         }
@@ -235,6 +249,44 @@
             "http://127.0.0.1:18546/"
           ],
           "stateRoot": null,
+          "tokenRegistry": [
+            {
+              "address": "0x8a791620dd6260079bf849dc5567adc3f2fdc318",
+              "decimals": 6,
+              "externalTokenId": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "name": "USD Coin",
+              "symbol": "USDC",
+              "tokenId": 1,
+              "tokenType": 0
+            },
+            {
+              "address": "0x0dcd1bf9a1b36ce34237eeafef220932846bcd82",
+              "decimals": 18,
+              "externalTokenId": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "name": "Wrapped Ether",
+              "symbol": "WETH",
+              "tokenId": 2,
+              "tokenType": 0
+            },
+            {
+              "address": "0x9a9f2ccfde556a7e9ff0848998aa4a0cfd8863ae",
+              "decimals": 6,
+              "externalTokenId": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "name": "Tether USD",
+              "symbol": "USDT",
+              "tokenId": 3,
+              "tokenType": 0
+            }
+          ],
           "watcherConfirmationDepth": 0
         }
       ]

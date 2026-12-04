@@ -62,14 +62,14 @@
     "canonicalEntity": {
       "accountCount": 2,
       "accountsRoot": "0x85927db1dd129ec443346886eb070a7337649fd73b475d2a0ce41c04ad550e5b",
-      "root": "0xd2f5200a22b48c87a80c9786177d6c643ff401621a28c871d5e23b26fe8c8411",
+      "root": "0xcf6c0c8fe7012e8af3fc704563c00766ab3928f4a241e9d269c49c1f5f09f11c",
       "sections": [
         {
           "digest": "0xb21cb53d2bbeadfd742d51bba9af866940fe4400721071bc4629ad7e281493f5",
           "field": "accounts"
         },
         {
-          "digest": "0x236302681cfd161c32f32af65b9d07da5178184f5783a9e83dfcba8b526821a2",
+          "digest": "0x43d1bbc4b128316813e267f71cab4fd786829d3ff80bfc79e434e88995a8e848",
           "field": "config"
         },
         {
@@ -141,14 +141,14 @@
     "canonicalEntity": {
       "accountCount": 2,
       "accountsRoot": "0xffb3118f3c10f3f8aa20f1cb5061dc8907abfedf88724e55e98939e392d85c50",
-      "root": "0xbdf8436c05f1fa3030c01d44e2b757b4a5b9b026fe7ba21d17203e438cc8b44e",
+      "root": "0x491eb554363e91bdee56d89ecde4450a95954c4f97915113b97d99ce8a87b4b9",
       "sections": [
         {
           "digest": "0x57119c5c60591f043283d4b713cd80598405fa0d85435fceeda73409ebf4eb87",
           "field": "accounts"
         },
         {
-          "digest": "0x236302681cfd161c32f32af65b9d07da5178184f5783a9e83dfcba8b526821a2",
+          "digest": "0x43d1bbc4b128316813e267f71cab4fd786829d3ff80bfc79e434e88995a8e848",
           "field": "config"
         },
         {

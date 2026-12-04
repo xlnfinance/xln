@@ -2098,12 +2098,14 @@ fn submit_committed_governance_attempt(
     }
 }
 
+type WatcherDisputeStarts = BTreeMap<([u8; 32], String), Option<u64>>;
+
 // Read current Account heads once per new Entity watcher; never historical frames.
 // Only start coordinates cross the worker boundary, not Account replicas.
 fn watcher_dispute_starts(
     processor: &mut DurableRuntimeProcessor,
     watched: &BTreeSet<([u8; 32], String)>,
-) -> Result<BTreeMap<([u8; 32], String), Option<u64>>, ResidentRuntimeServiceError> {
+) -> Result<WatcherDisputeStarts, ResidentRuntimeServiceError> {
     let requests = processor
         .replica()?
         .state

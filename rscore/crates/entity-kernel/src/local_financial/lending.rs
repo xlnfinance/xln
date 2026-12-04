@@ -51,7 +51,7 @@ pub(super) fn apply(
             events.push(EntityFrameEvent::Status { message });
         }
         Prepared::Account { hub, tx, message } => {
-            out.push((hub, tx));
+            out.push((hub, *tx));
             events.push(EntityFrameEvent::Status { message });
             wakes.push(state.entity_id.clone());
         }
@@ -66,7 +66,7 @@ enum Prepared {
     },
     Account {
         hub: String,
-        tx: AccountTx,
+        tx: Box<AccountTx>,
         message: String,
     },
 }
@@ -169,11 +169,11 @@ fn prepare(
     if tx.kind == EntityTxKind::LendingClosePosition {
         return Ok(Prepared::Account {
             hub: hub.clone(),
-            tx: AccountTx::LendingCloseRequest {
+            tx: Box::new(AccountTx::LendingCloseRequest {
                 position_id: id,
                 hub_entity_id: hub,
                 lender_entity_id: owner,
-            },
+            }),
             message: format!("Lending position close requested: {raw_id}"),
         });
     }
@@ -261,5 +261,9 @@ fn prepare(
         }
         _ => format!("Loan repayment requested: {raw_id}"),
     };
-    Ok(Prepared::Account { hub, tx, message })
+    Ok(Prepared::Account {
+        hub,
+        tx: Box::new(tx),
+        message,
+    })
 }

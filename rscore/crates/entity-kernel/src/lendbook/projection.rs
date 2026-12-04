@@ -44,13 +44,12 @@ pub fn summarize_lending_state(
         } else {
             None
         };
-        if let Some(c) = claim {
-            if c.kind != "demand"
+        if let Some(c) = claim
+            && (c.kind != "demand"
                 || u64::from(c.token_id) != number(v, "tokenId")?
-                || c.principal != big(v, "principalAmount")?
-            {
-                return Err(err("LENDING_DEMAND_CLAIM_BINDING"));
-            }
+                || c.principal != big(v, "principalAmount")?)
+        {
+            return Err(err("LENDING_DEMAND_CLAIM_BINDING"));
         }
         let mut row = v.clone();
         if let Some(c) = claim {

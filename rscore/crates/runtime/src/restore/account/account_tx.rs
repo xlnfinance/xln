@@ -17,36 +17,6 @@ use super::account_value::{
     js_number, optional_fixed_bytes, optional_text, text, text_list, token, tuple, unsigned,
 };
 
-#[cfg(test)]
-mod notice_schema_tests {
-    use super::*;
-    use xln_rscore_abi::BodyTuple;
-
-    #[test]
-    fn lending_restore_preserves_raw_safe_integer_tokens() {
-        for raw in [2, 65536, 4294967297, 9007199254740991_u64] {
-            let tx = AccountTx::LendingRepay {
-                loan_id: "loan-0327fd9035d42518".into(),
-                hub_entity_id: format!("0x{}", "11".repeat(32)),
-                borrower_entity_id: format!("0x{}", "22".repeat(32)),
-                token_id: raw,
-                amount: 100.into(),
-                claim_hash: format!("0x{}", "33".repeat(32)),
-            };
-            let wire = xln_rscore_batch::encode_account_tx(&tx).unwrap();
-            assert_eq!(transaction(&wire).unwrap(), tx);
-        }
-    }
-
-    #[test]
-    fn obsolete_policy_snapshot_requires_testnet_chain_reset() {
-        let value = AbiValue::Tuple(BodyTuple::from_vec(vec![AbiValue::Integer(1); 5]));
-        let error = policy_snapshot(&value).unwrap_err().to_string();
-        assert!(error.contains("noticePeriodSeconds"), "{error}");
-        assert!(error.contains("testnet chain reset required"), "{error}");
-    }
-}
-
 fn optional_bigint(
     value: &AbiValue,
     field: &'static str,
@@ -705,4 +675,34 @@ pub fn claim_accumulator(value: &AbiValue) -> Result<JClaimAccumulator, AccountW
         root: fixed_bytes(&fields[0], "claimRoot")?,
         count: unsigned(&fields[1], "claimCount")?,
     })
+}
+
+#[cfg(test)]
+mod notice_schema_tests {
+    use super::*;
+    use xln_rscore_abi::BodyTuple;
+
+    #[test]
+    fn lending_restore_preserves_raw_safe_integer_tokens() {
+        for raw in [2, 65536, 4294967297, 9007199254740991_u64] {
+            let tx = AccountTx::LendingRepay {
+                loan_id: "loan-0327fd9035d42518".into(),
+                hub_entity_id: format!("0x{}", "11".repeat(32)),
+                borrower_entity_id: format!("0x{}", "22".repeat(32)),
+                token_id: raw,
+                amount: 100.into(),
+                claim_hash: format!("0x{}", "33".repeat(32)),
+            };
+            let wire = xln_rscore_batch::encode_account_tx(&tx).unwrap();
+            assert_eq!(transaction(&wire).unwrap(), tx);
+        }
+    }
+
+    #[test]
+    fn obsolete_policy_snapshot_requires_testnet_chain_reset() {
+        let value = AbiValue::Tuple(BodyTuple::from_vec(vec![AbiValue::Integer(1); 5]));
+        let error = policy_snapshot(&value).unwrap_err().to_string();
+        assert!(error.contains("noticePeriodSeconds"), "{error}");
+        assert!(error.contains("testnet chain reset required"), "{error}");
+    }
 }

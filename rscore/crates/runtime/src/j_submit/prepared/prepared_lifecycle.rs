@@ -102,7 +102,12 @@ pub(super) fn validate_wire(
     let hanko = xln_rscore_hanko::compact_hanko_for_chain(&attempt.sealed.hanko, &hash)
         .map_err(|e| error(e.to_string()))?;
     if wire.data
-        != super::submission::process_batch_calldata(&attempt.sealed.entity_id, &encoded, &hanko, attempt.sealed.nonce)
+        != super::submission::process_batch_calldata(
+            &attempt.sealed.entity_id,
+            &encoded,
+            &hanko,
+            attempt.sealed.nonce,
+        )
         || (!attempt.sealed.batch.external_token_to_reserve.is_empty()
             && wire.signer != attempt.sealed.signer_id)
     {

@@ -90,7 +90,7 @@ pub(super) fn payment(
         DirectPayment {
             token_id: token,
             amount,
-            route: &[peer.clone()],
+            route: std::slice::from_ref(&peer),
             description: Some(&format!("xln:{}", tx.wire_name())),
             from_entity_id: &payer,
             to_entity_id: &peer,

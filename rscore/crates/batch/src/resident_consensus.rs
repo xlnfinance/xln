@@ -36,6 +36,14 @@ use crate::{
     MAX_BATCH_WORKERS,
 };
 
+pub type HeadHtlcLockSides = BTreeMap<
+    AccountId,
+    (
+        xln_rscore_engine::Side,
+        BTreeMap<String, xln_rscore_engine::Side>,
+    ),
+>;
+
 #[derive(Clone)]
 struct InboundWork {
     rows: Vec<AccountInputRow>,
@@ -1152,16 +1160,7 @@ impl ResidentConsensusEngine {
     pub fn head_htlc_locks(
         &mut self,
         requests: Vec<(AccountId, Vec<String>)>,
-    ) -> Result<
-        BTreeMap<
-            AccountId,
-            (
-                xln_rscore_engine::Side,
-                BTreeMap<String, xln_rscore_engine::Side>,
-            ),
-        >,
-        BatchError,
-    > {
+    ) -> Result<HeadHtlcLockSides, BatchError> {
         Ok(self
             .forest
             .read_head(requests, |_, account, ids| {

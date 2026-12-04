@@ -97,19 +97,19 @@ impl AccountState {
                     "LENDING_COVENANT_BINDING:{id}"
                 )));
             }
-            if let Some(close) = self.lending_intent(&format!("close:{id}")) {
-                if !(if c.kind == "demand" {
+            if let Some(close) = self.lending_intent(&format!("close:{id}"))
+                && !(if c.kind == "demand" {
                     close == LendingIntentKind::CloseRequest
                 } else {
                     matches!(
                         close,
                         LendingIntentKind::CloseEarly | LendingIntentKind::CloseMature
                     )
-                }) {
-                    return Err(StateError::AccountStateRoot(format!(
-                        "LENDING_CLOSE_AUTHORIZATION_FORMAT_UNSUPPORTED:{id}"
-                    )));
-                }
+                })
+            {
+                return Err(StateError::AccountStateRoot(format!(
+                    "LENDING_CLOSE_AUTHORIZATION_FORMAT_UNSUPPORTED:{id}"
+                )));
             }
         }
         for (key, kind) in self.lending_intent_entries()? {

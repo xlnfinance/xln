@@ -4,9 +4,11 @@ use sha3::{Digest, Keccak256};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, JS_MAX_SAFE_INTEGER};
 
 use crate::j_batch::{
-    EntityAmount, ExternalTokenToReserve, HashLadderRegistration, HashLadderWitness, JBatch,
-    JBatchFeeOverrides, ReserveToCollateral, ReserveToExternalToken, ReserveToReserve, SentJBatch,
+    EntityAmount, ExternalTokenToReserve, JBatch, JBatchFeeOverrides, ReserveToCollateral,
+    ReserveToExternalToken, ReserveToReserve, SentJBatch,
 };
+#[cfg(test)]
+use crate::j_batch::{HashLadderRegistration, HashLadderWitness};
 use crate::{
     CanonicalEntityTx, EntityFrameAuthority, EntityFrameEvent, EntityJOutput, EntityKernelError,
     EntityProfile, EntityProposal, EntityProposalVote, EntityStateSlice, EntityTxKind, HashToSign,
@@ -1397,17 +1399,19 @@ pub(crate) fn take_broadcast_batch(source: &JBatch, now_sec: u64) -> (JBatch, JB
     });
     let dispute_priority = has_dispute_priority(&ready);
     if !dispute_priority {
-        let mut remainder = JBatch::default();
-        remainder.dispute_finalizations = source
-            .dispute_finalizations
-            .iter()
-            .filter(|proof| {
-                proof
-                    .submit_not_before_timestamp
-                    .is_some_and(|at| at > now_sec)
-            })
-            .cloned()
-            .collect();
+        let remainder = JBatch {
+            dispute_finalizations: source
+                .dispute_finalizations
+                .iter()
+                .filter(|proof| {
+                    proof
+                        .submit_not_before_timestamp
+                        .is_some_and(|at| at > now_sec)
+                })
+                .cloned()
+                .collect(),
+            ..JBatch::default()
+        };
         return (ready, remainder);
     }
     let mut selected = JBatch::default();
@@ -1481,7 +1485,13 @@ fn require_draft_reserves(
     }
 }
 
-fn depository_hash(chain_id: u64, address: [u8; 20], entity_id: [u8; 32], encoded: &[u8], nonce: u64) -> [u8; 32] {
+fn depository_hash(
+    chain_id: u64,
+    address: [u8; 20],
+    entity_id: [u8; 32],
+    encoded: &[u8],
+    nonce: u64,
+) -> [u8; 32] {
     let domain: [u8; 32] = Keccak256::digest(b"XLN_DEPOSITORY_HANKO_V1").into();
     let mut chain = [0_u8; 32];
     U256::from(chain_id).to_big_endian(&mut chain);

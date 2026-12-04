@@ -61,7 +61,8 @@ pub(crate) fn unsigned_prepared_attempt() -> (
     let to = [0x12; 20];
     let batch = super::super::JBatch::default();
     let encoded = super::super::encode_j_batch(&batch).unwrap();
-    let hash = super::super::submission::depository_batch_hash(31337, &to, &entity, &encoded, 1.into());
+    let hash =
+        super::super::submission::depository_batch_hash(31337, &to, &entity, &encoded, 1.into());
     let hanko = xln_rscore_hanko::build_single_signer_hanko_envelope(
         &entity,
         &hash,
@@ -136,7 +137,12 @@ pub(crate) fn unsigned_prepared_attempt() -> (
         gas_limit: 1_000_000.into(),
         to,
         value: 0.into(),
-        data: super::super::submission::process_batch_calldata(&entity, &encoded, &chain_hanko, 1.into()),
+        data: super::super::submission::process_batch_calldata(
+            &entity,
+            &encoded,
+            &chain_hanko,
+            1.into(),
+        ),
     };
     (replica, attempt, retry, tx, key)
 }

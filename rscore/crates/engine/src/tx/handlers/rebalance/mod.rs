@@ -104,7 +104,8 @@ pub(crate) fn apply_request_collateral(
             )));
         }
         let mut next_delta = fee_delta.clone();
-        if let Err(rejection) = validate_transfer(replica, &next_delta, proposer, fee_amount, None) {
+        if let Err(rejection) = validate_transfer(replica, &next_delta, proposer, fee_amount, None)
+        {
             return Ok(MutationDecision::rejected(AccountRejection::Validation(
                 rejection,
             )));

@@ -750,7 +750,7 @@ fn queue_j_broadcast(
 fn apply_hanko_batch_processed(
     state: &mut EntityStateSlice,
     event: &xln_rscore_engine::HankoBatchProcessedEvent,
-    dispute_views: &BTreeMap<String, xln_rscore_batch::ResidentAccountDisputeView>,
+    _dispute_views: &BTreeMap<String, xln_rscore_batch::ResidentAccountDisputeView>,
     routed_outputs: &mut Vec<LocalEntityOutput>,
     frame_events: &mut Vec<EntityFrameEvent>,
 ) -> Result<(), EntityKernelError> {
@@ -1906,6 +1906,7 @@ fn apply_counter_dispute_registered(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_dispute_finalized(
     state: &mut EntityStateSlice,
     authority: Option<&crate::EntityFrameAuthority>,

@@ -61,8 +61,12 @@ pub fn decode_process_batch_calldata(
     }
     let values = ethabi::decode(&process_batch_params(), &calldata[4..])
         .map_err(|error| JSubmitError::Rpc(error.to_string()))?;
-    let (Token::FixedBytes(entity_bytes), Token::Bytes(encoded), Token::Bytes(hanko), Token::Uint(nonce)) =
-        (&values[0], &values[1], &values[2], &values[3])
+    let (
+        Token::FixedBytes(entity_bytes),
+        Token::Bytes(encoded),
+        Token::Bytes(hanko),
+        Token::Uint(nonce),
+    ) = (&values[0], &values[1], &values[2], &values[3])
     else {
         return Err(JSubmitError::Transaction("process-batch-arity"));
     };

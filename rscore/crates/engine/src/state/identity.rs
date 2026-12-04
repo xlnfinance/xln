@@ -27,7 +27,9 @@ impl EntityId {
             .strip_prefix("0x")
             .ok_or_else(|| StateError::InvalidEntityId(value.into()))?;
         if payload.len() != 64
-            || !payload.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            || !payload
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         {
             return Err(StateError::InvalidEntityId(value.into()));
         }

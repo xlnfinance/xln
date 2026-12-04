@@ -445,7 +445,6 @@ pub(crate) fn project_durable_j_replicas(value: &Value) -> Value {
     let mut rows = value.clone();
     for row in rows.as_array_mut().expect("validated J rows") {
         let replica = row[1].as_object_mut().expect("validated J replica");
-        replica.remove("tokenRegistry");
         replica.insert("lastBlockTimestamp".into(), Value::from(0));
     }
     rows

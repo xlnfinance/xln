@@ -18,7 +18,9 @@ pub use opening_proposal::{
     CrossJOpeningSiblingEntityView, select_cross_j_opening_proposal,
 };
 
-use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use ethabi::ethereum_types::U256;
 use ethabi::{ParamType, Token};
@@ -690,10 +692,10 @@ pub(crate) fn cross_jurisdiction_account_view_requests(
                     if let Some(hub) = hub {
                         add(hub, None, None, false);
                     }
-                } else if hub.as_deref() == Some(local.as_str()) {
-                    if let Some(user) = user {
-                        add(user, None, None, false);
-                    }
+                } else if hub.as_deref() == Some(local.as_str())
+                    && let Some(user) = user
+                {
+                    add(user, None, None, false);
                 }
             }
             EntityTxKind::CrossPullClose => {
@@ -3103,34 +3105,42 @@ fn apply_register(
 }
 
 fn route_transition_allowed(current: Option<&str>, next: Option<&str>) -> bool {
-    match (current, next) {
-        (None, _) | (_, None) => true,
-        (
-            Some("intent"),
-            Some("intent" | "target_prepared" | "resting" | "cancelled" | "expired"),
-        ) => true,
-        (
-            Some("target_prepared"),
-            Some("target_prepared" | "resting" | "clearing" | "cancelled" | "expired"),
-        ) => true,
-        (
-            Some("resting"),
-            Some(
-                "resting" | "partially_filled" | "clear_requested" | "clearing" | "cancelled"
-                | "expired",
-            ),
-        ) => true,
-        (
-            Some("partially_filled"),
-            Some("partially_filled" | "clear_requested" | "clearing" | "cancelled" | "expired"),
-        ) => true,
-        (
-            Some("clear_requested"),
-            Some("clear_requested" | "clearing" | "cancelled" | "expired"),
-        ) => true,
-        (Some("clearing"), Some("clearing" | "settled" | "cancelled" | "expired")) => true,
-        _ => false,
-    }
+    matches!(
+        (current, next),
+        (None, _)
+            | (_, None)
+            | (
+                Some("intent"),
+                Some("intent" | "target_prepared" | "resting" | "cancelled" | "expired"),
+            )
+            | (
+                Some("target_prepared"),
+                Some("target_prepared" | "resting" | "clearing" | "cancelled" | "expired"),
+            )
+            | (
+                Some("resting"),
+                Some(
+                    "resting"
+                        | "partially_filled"
+                        | "clear_requested"
+                        | "clearing"
+                        | "cancelled"
+                        | "expired",
+                ),
+            )
+            | (
+                Some("partially_filled"),
+                Some("partially_filled" | "clear_requested" | "clearing" | "cancelled" | "expired"),
+            )
+            | (
+                Some("clear_requested"),
+                Some("clear_requested" | "clearing" | "cancelled" | "expired"),
+            )
+            | (
+                Some("clearing"),
+                Some("clearing" | "settled" | "cancelled" | "expired")
+            )
+    )
 }
 
 fn status_rank(status: Option<&str>) -> u8 {
@@ -6339,28 +6349,33 @@ mod tests {
             match value {
                 CanonicalValue::String(text) => {
                     let byte = match text.as_str() {
-                        "source-hub" => "11", "source-user" => "22",
-                        "target-hub" => "33", "target-user" => "44", _ => return,
+                        "source-hub" => "11",
+                        "source-user" => "22",
+                        "target-hub" => "33",
+                        "target-user" => "44",
+                        _ => return,
                     };
                     *text = format!("0x{}", byte.repeat(32));
                 }
-                CanonicalValue::Object(fields) => fields.iter_mut().for_each(|(_, v)| canonical_parties(v)),
+                CanonicalValue::Object(fields) => {
+                    fields.iter_mut().for_each(|(_, v)| canonical_parties(v))
+                }
                 CanonicalValue::Array(values) => values.iter_mut().for_each(canonical_parties),
                 _ => {}
             }
         }
         let mut raw = route("intent", false);
         canonical_parties(&mut raw);
-        let canonical = canonical_route(
-            &raw,
-            EntityTxKind::PrepareCrossJurisdictionSwap,
-        )
-        .expect("canonical route");
+        let canonical = canonical_route(&raw, EntityTxKind::PrepareCrossJurisdictionSwap)
+            .expect("canonical route");
         assert_eq!(
             text(&canonical, "routeHash"),
             Some("0x64af903419431eedc0dcba34221c1f60cdb004beba15f258c50f4c9a96eb7538")
         );
-        assert_eq!(text(&canonical, "bookOwnerEntityId"), Some("0x1111111111111111111111111111111111111111111111111111111111111111"));
+        assert_eq!(
+            text(&canonical, "bookOwnerEntityId"),
+            Some("0x1111111111111111111111111111111111111111111111111111111111111111")
+        );
         assert_eq!(
             text(&canonical, "venueId"),
             Some(

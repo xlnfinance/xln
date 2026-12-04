@@ -1059,26 +1059,26 @@ fn local_financial_view_requests(
                     .dispute = true;
             }
             LocalEntityFinancialTx::DirectPayment(tx) => {
-                if let Some(next) = tx.route.get(1) {
-                    if state.known_accounts.contains(next) {
-                        requested
-                            .entry(account_id(next)?)
-                            .or_default()
-                            .token_ids
-                            .insert(tx.token_id);
-                    }
+                if let Some(next) = tx.route.get(1)
+                    && state.known_accounts.contains(next)
+                {
+                    requested
+                        .entry(account_id(next)?)
+                        .or_default()
+                        .token_ids
+                        .insert(tx.token_id);
                 }
             }
             LocalEntityFinancialTx::ProcessHtlcTimeouts(tx) => {
                 for (_, hashlock) in &tx.expired_locks {
-                    if let Some(route) = state.paybook.entry(hashlock)? {
-                        if let Some(peer) = &route.outbound_entity {
-                            requested
-                                .entry(account_id(peer)?)
-                                .or_default()
-                                .htlc_lock_ids
-                                .insert(hashlock.clone());
-                        }
+                    if let Some(route) = state.paybook.entry(hashlock)?
+                        && let Some(peer) = &route.outbound_entity
+                    {
+                        requested
+                            .entry(account_id(peer)?)
+                            .or_default()
+                            .htlc_lock_ids
+                            .insert(hashlock.clone());
                     }
                 }
             }
@@ -1099,7 +1099,7 @@ fn local_financial_view_requests(
                 let peer = optional(&tx.wire_data, "hubEntityId")
                     .or_else(|| optional(&tx.wire_data, "borrowerEntityId"))
                     .and_then(|v| string(v).ok());
-                if let Some(peer) = peer.filter(|peer| state.known_accounts.contains(*peer)) {
+                if let Some(peer) = peer.filter(|peer| state.known_accounts.contains(peer)) {
                     let request = requested.entry(account_id(peer)?).or_default();
                     if let Some(token) = number(&tx.wire_data, "tokenId")
                         .ok()

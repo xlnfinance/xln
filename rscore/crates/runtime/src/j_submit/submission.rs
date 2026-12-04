@@ -237,7 +237,12 @@ pub fn depository_batch_hash(
     hasher.finalize().into()
 }
 
-pub fn process_batch_calldata(entity_id: &Word, encoded: &[u8], hanko: &[u8], nonce: U256) -> Vec<u8> {
+pub fn process_batch_calldata(
+    entity_id: &Word,
+    encoded: &[u8],
+    hanko: &[u8],
+    nonce: U256,
+) -> Vec<u8> {
     let mut calldata = Vec::new();
     calldata.extend_from_slice(&Keccak256::digest(PROCESS_BATCH_SIGNATURE)[..4]);
     calldata.extend_from_slice(&ethabi::encode(&[
@@ -1035,7 +1040,8 @@ impl<'a> JSubmitter<'a> {
         if requires_external_signer && operator != sealed.signer_id {
             return Err(JSubmitError::Transaction("external-signer-mismatch"));
         }
-        let calldata = process_batch_calldata(&sealed.entity_id, &encoded, &chain_hanko, sealed.nonce);
+        let calldata =
+            process_batch_calldata(&sealed.entity_id, &encoded, &chain_hanko, sealed.nonce);
         self.prepare_calldata(
             self.config.depository_address,
             calldata,

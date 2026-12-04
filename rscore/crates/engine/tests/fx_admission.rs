@@ -531,7 +531,7 @@ fn admits_every_lending_kind_to_the_mempool() {
         left.account
             .admit_txs(vec![tx.clone()], "test")
             .expect(kind);
-        assert_eq!(left.account.mempool(), &[tx.clone()], "{kind}");
+        assert_eq!(left.account.mempool(), std::slice::from_ref(&tx), "{kind}");
         assert_eq!(
             left.account.entity_account_leaf().expect("after leaf"),
             before,

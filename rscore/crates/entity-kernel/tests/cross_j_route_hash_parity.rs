@@ -40,8 +40,14 @@ fn object(entries: Vec<(&str, CanonicalValue)>) -> CanonicalValue {
 fn route(route_hash: Option<&str>) -> CanonicalValue {
     let mut fields = vec![
         ("orderId", string("order-1")),
-        ("makerEntityId", string("0x2222222222222222222222222222222222222222222222222222222222222222")),
-        ("hubEntityId", string("0x1111111111111111111111111111111111111111111111111111111111111111")),
+        (
+            "makerEntityId",
+            string("0x2222222222222222222222222222222222222222222222222222222222222222"),
+        ),
+        (
+            "hubEntityId",
+            string("0x1111111111111111111111111111111111111111111111111111111111111111"),
+        ),
         ("sourceSignerId", string("source-user-signer")),
         ("sourceHubSignerId", string("source-hub-signer")),
         ("targetHubSignerId", string("target-hub-signer")),
@@ -53,8 +59,14 @@ fn route(route_hash: Option<&str>) -> CanonicalValue {
                     "jurisdiction",
                     string("stack:1:0x1111111111111111111111111111111111111111"),
                 ),
-                ("entityId", string("0x2222222222222222222222222222222222222222222222222222222222222222")),
-                ("counterpartyEntityId", string("0x1111111111111111111111111111111111111111111111111111111111111111")),
+                (
+                    "entityId",
+                    string("0x2222222222222222222222222222222222222222222222222222222222222222"),
+                ),
+                (
+                    "counterpartyEntityId",
+                    string("0x1111111111111111111111111111111111111111111111111111111111111111"),
+                ),
                 ("tokenId", number(2)),
                 (
                     "amount",
@@ -69,8 +81,14 @@ fn route(route_hash: Option<&str>) -> CanonicalValue {
                     "jurisdiction",
                     string("stack:2:0x2222222222222222222222222222222222222222"),
                 ),
-                ("entityId", string("0x3333333333333333333333333333333333333333333333333333333333333333")),
-                ("counterpartyEntityId", string("0x4444444444444444444444444444444444444444444444444444444444444444")),
+                (
+                    "entityId",
+                    string("0x3333333333333333333333333333333333333333333333333333333333333333"),
+                ),
+                (
+                    "counterpartyEntityId",
+                    string("0x4444444444444444444444444444444444444444444444444444444444444444"),
+                ),
                 ("tokenId", number(1)),
                 (
                     "amount",
@@ -150,7 +168,10 @@ fn source_account_view() -> BTreeMap<String, LocalAccountFinancialView> {
 
 #[test]
 fn typescript_route_hash_vector_is_materialized_before_state_commit() {
-    let mut state = EntityStateSlice::empty("0x2222222222222222222222222222222222222222222222222222222222222222", 1_000);
+    let mut state = EntityStateSlice::empty(
+        "0x2222222222222222222222222222222222222222222222222222222222222222",
+        1_000,
+    );
     apply_cross_jurisdiction_entity_txs(
         &mut state,
         &source_account_view(),
@@ -209,7 +230,10 @@ fn cross_j_domain_override_preserves_typescript_authorization_and_rejects_substi
             ),
         ]),
     ));
-    let mut state = EntityStateSlice::empty("0x2222222222222222222222222222222222222222222222222222222222222222", 1_000);
+    let mut state = EntityStateSlice::empty(
+        "0x2222222222222222222222222222222222222222222222222222222222222222",
+        1_000,
+    );
     // The source user's existing board authorizes this exact domain and both
     // leg jurisdictions. A hub cannot substitute the default domain under
     // the same hash, nor may canonicalization rewrite the signed domain.
@@ -246,7 +270,10 @@ fn cross_j_domain_override_preserves_typescript_authorization_and_rejects_substi
 
 #[test]
 fn supplied_route_hash_mismatch_is_rejected_before_state_mutation() {
-    let mut state = EntityStateSlice::empty("0x2222222222222222222222222222222222222222222222222222222222222222", 1_000);
+    let mut state = EntityStateSlice::empty(
+        "0x2222222222222222222222222222222222222222222222222222222222222222",
+        1_000,
+    );
     let error = apply_cross_jurisdiction_entity_txs(
         &mut state,
         &std::collections::BTreeMap::new(),
