@@ -13,7 +13,8 @@ export function resolvePayRecipient(
   const matches = new Set(
     known.filter(entry => query && entry.label.toLowerCase() === query).map(entry => entry.entityId),
   );
-  return { target: matches.size === 1 ? [...matches][0]! : '', ambiguous: matches.size > 1 };
+  const [onlyMatch] = matches;
+  return { target: matches.size === 1 && onlyMatch ? onlyMatch : '', ambiguous: matches.size > 1 };
 }
 
 /** Validate at apply/send boundaries; note formatting must remain safe during render. */

@@ -62,7 +62,7 @@ export function humanTitle(raw: string): string {
 		.replace(/([a-z0-9])([A-Z])/g, '$1 $2')
 		.trim()
 		.toLowerCase();
-	return words ? words[0]!.toUpperCase() + words.slice(1) : raw;
+	return words ? words.charAt(0).toUpperCase() + words.slice(1) : raw;
 }
 
 const isPaymentEvent = (event: RuntimeActivityEvent): boolean =>
@@ -111,8 +111,10 @@ const paymentTitle = (direction: Movement['direction']): string =>
 function foldPayment(id: string, events: RuntimeActivityEvent[], self: string): Movement {
 	// Account frame entries carry the frame's own from/to; runtime logs may be another hop's view.
 	const ordered = [...events].sort((left, right) => right.height - left.height);
+	const head = ordered[0];
+	if (!head) throw new Error(`MOVEMENT_GROUP_EMPTY:${id}`);
 	const authoritative =
-		ordered.find(event => event.source === 'runtime_input' && event.direction !== 'neutral') ?? ordered.find(event => event.direction !== 'neutral') ?? ordered[0]!;
+		ordered.find(event => event.source === 'runtime_input' && event.direction !== 'neutral') ?? ordered.find(event => event.direction !== 'neutral') ?? head;
 	const direction = authoritative.direction === 'in' || authoritative.direction === 'out' ? authoritative.direction : 'neutral';
 	// The runtime names the viewed entity itself as counterparty on some direct-payment entries; skip those.
 	const hop =
@@ -136,7 +138,7 @@ function foldPayment(id: string, events: RuntimeActivityEvent[], self: string): 
 		tone,
 		state,
 		detail,
-		height: finalized?.height ?? ordered[0]!.height,
+		height: finalized?.height ?? head.height,
 		timestamp: finalized?.timestamp ?? Math.max(...ordered.map(event => event.timestamp)),
 		hash,
 		events: ordered,
@@ -224,7 +226,9 @@ export function walletMovements(
 
 	const folded: Movement[] = [];
 	for (const key of order) {
-		const movement = foldPayment(key, groups.get(key)!, self);
+		const bucket = groups.get(key);
+		if (!bucket) continue;
+		const movement = foldPayment(key, bucket, self);
 		if (movement.direction === 'neutral') continue;
 		if (!onOwnAccount(movement.viaId ?? movement.counterpartyId) && !originatedRecipient(movement.events, self, movement.hash ?? '')) continue;
 		folded.push(movement);

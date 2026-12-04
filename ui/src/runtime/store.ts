@@ -92,7 +92,7 @@ function readStoredVaults(): VaultMeta[] {
   if (!Array.isArray(parsed) || !parsed.every(entry => {
     const v = entry as Partial<VaultMeta> | null;
     return v && typeof v.id === 'string' && v.id.length > 0 && typeof v.name === 'string'
-      && ['brainvault', 'mnemonic', 'sandbox', 'remote', 'test'].includes(v.kind!)
+      && typeof v.kind === 'string' && ['brainvault', 'mnemonic', 'sandbox', 'remote', 'test'].includes(v.kind)
       && typeof v.createdAt === 'number' && Number.isSafeInteger(v.createdAt);
   })) throw new Error('VAULT_REGISTRY_INVALID');
   return parsed;

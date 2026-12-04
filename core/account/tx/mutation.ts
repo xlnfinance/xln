@@ -49,7 +49,7 @@ type MutationContext = {
   counterparty: string;
 };
 
-const unsupportedAccountTx = (tx: unknown): never => {
+const unsupportedAccountTx = (tx: never): never => {
   const type = typeof tx === 'object' && tx !== null ? Reflect.get(tx, 'type') : undefined;
   throw new Error(`ACCOUNT_TX_TYPE_UNSUPPORTED:${String(type ?? 'missing')}`);
 };

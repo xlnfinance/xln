@@ -25,7 +25,8 @@ export function createActivityPageReader(query: RuntimeAdapterReadQuery = {}) {
     const events = dedupeRuntimeActivityEvents(
       [...page.events, ...previous.events].filter(event => event.height >= fromHeight),
     ).slice(0, page.limit);
-    if (events.length === page.limit) fromHeight = Math.max(fromHeight, events[events.length - 1]!.height);
+    const lastEvent = events.at(-1);
+    if (events.length === page.limit && lastEvent) fromHeight = Math.max(fromHeight, lastEvent.height);
     return (cached = {
       ...page,
       fromHeight,

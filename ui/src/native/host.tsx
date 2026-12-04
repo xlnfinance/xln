@@ -21,8 +21,22 @@ import { useOrderbook, type BookView } from '../runtime/financial/orderbook';
 declare const __XLN_STACK_ORIGIN__: string;
 declare global {
   interface Window {
-    webkit?: { messageHandlers: { xln: { postMessage: (value: unknown) => void } } };
+    webkit?: {
+      messageHandlers: {
+        xln: { postMessage: (value: unknown) => void };
+        socket?: { postMessage: (value: unknown) => void };
+      };
+    };
     xlnNative: { run: (command: Record<string, unknown>) => Promise<unknown> };
+    xlnSocketEvent?: (packet: {
+      id: string;
+      event: string;
+      text?: string;
+      data?: string;
+      code?: number;
+      reason?: string;
+      bytes?: number;
+    }) => void;
   }
 }
 

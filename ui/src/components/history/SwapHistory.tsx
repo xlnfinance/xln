@@ -37,7 +37,7 @@ function OrderRecord({ order }: { order: Order }) {
 
 function AccountOrders({ entityId, accountId }: { entityId: string; accountId: string }) {
   const [cursors, setCursors] = useState<Array<string | null>>([null]);
-  const cursor = cursors.at(-1)!;
+  const cursor = cursors.at(-1) ?? null;
   const query = useMemo(() => ({ limit: 25, ...(cursor ? { cursor } : {}) }), [cursor]);
   const read = useAdapterRead<HistoryPage>(`entity/${entityId}/account/${accountId}/swap-history`, query);
   return <div>

@@ -142,7 +142,7 @@ export function Networks() {
                   'Not configured'
                 )}
               </p>
-              {network.rpcs?.length ? <NetworkRpc name={name} published={network.rpcs[0]!} /> : null}
+              {network.rpcs?.[0] ? <NetworkRpc name={name} published={network.rpcs[0]} /> : null}
             </details>
           ))}
           <details>

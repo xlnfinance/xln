@@ -9,10 +9,11 @@ type Packet = {
   bytes?: number;
 };
 const sockets = new Map<string, NativeSocket>();
-const post = (value: unknown) =>
-  (
-    window as unknown as { webkit: { messageHandlers: { socket: { postMessage(v: unknown): void } } } }
-  ).webkit.messageHandlers.socket.postMessage(value);
+const post = (value: unknown) => {
+  const handler = window.webkit?.messageHandlers.socket;
+  if (!handler) throw new Error('NATIVE_SOCKET_BRIDGE_UNAVAILABLE');
+  handler.postMessage(value);
+};
 class NativeSocket extends EventTarget {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
@@ -98,6 +99,5 @@ class NativeSocket extends EventTarget {
     }
   }
 }
-(window as unknown as { xlnSocketEvent: (packet: Packet) => void }).xlnSocketEvent = packet =>
-  sockets.get(packet.id)?.receive(packet);
-window.WebSocket = NativeSocket as unknown as typeof WebSocket;
+window.xlnSocketEvent = packet => sockets.get(packet.id)?.receive(packet);
+Object.defineProperty(window, 'WebSocket', { value: NativeSocket, configurable: true, writable: true });

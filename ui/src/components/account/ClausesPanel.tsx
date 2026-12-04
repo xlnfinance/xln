@@ -44,12 +44,14 @@ const TEMPLATES: readonly ClauseTemplate[] = [
 ];
 
 export function ClausesPanel({ account }: { account: AccountView }) {
-	const [templateId, setTemplateId] = useState<string>(TEMPLATES[0]!.id);
+	const defaultTemplate = TEMPLATES[0];
+	if (!defaultTemplate) throw new Error('CLAUSE_TEMPLATES_EMPTY');
+	const [templateId, setTemplateId] = useState<string>(defaultTemplate.id);
 	const [salt, setSalt] = useState(DEFAULT_SALT);
-	const [paramsHex, setParamsHex] = useState(TEMPLATES[0]!.defaultParamsHex);
+	const [paramsHex, setParamsHex] = useState(defaultTemplate.defaultParamsHex);
 	const [leftCapText, setLeftCapText] = useState('100');
 	const [rightCapText, setRightCapText] = useState('100');
-	const template = TEMPLATES.find(item => item.id === templateId) ?? TEMPLATES[0]!;
+	const template = TEMPLATES.find(item => item.id === templateId) ?? defaultTemplate;
 	const token = account.tokens[0];
 	const meta = getTokenMeta(token?.tokenId ?? 1);
 

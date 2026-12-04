@@ -166,6 +166,7 @@ export const handleImmediatePredecessorAck = async (
 
 const verifyPendingAckCertificate = async (
   account: AccountReplica,
+  pendingFrame: NonNullable<AccountReplica['pendingFrame']>,
   ack: AccountAckFrame,
   ackHeight: number,
   validatedDisputeHanko: ValidatedCounterpartyDisputeHanko | undefined,
@@ -186,7 +187,6 @@ const verifyPendingAckCertificate = async (
     };
   }
 
-  const pendingFrame = account.pendingFrame!;
   const frameHash = pendingFrame.stateHash;
   if (
     typeof ack.frameHash !== 'string'
@@ -402,6 +402,7 @@ export const handlePendingAckFrame = async (
   }
   const certificate = await verifyPendingAckCertificate(
     account,
+    pendingFrame,
     ack,
     ackHeight,
     validatedDisputeHanko,

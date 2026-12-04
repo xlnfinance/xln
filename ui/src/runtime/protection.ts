@@ -175,7 +175,8 @@ export async function appointProtection(
         const payload = (await response.json()) as { ok?: boolean; receipt?: unknown; error?: string };
         if (!response.ok || payload.ok !== true) throw new Error(payload.error || `HTTP_${response.status}`);
         const receipt = acceptProtectionReceipt(payload.receipt, appointment, health.signerAddress);
-        const scope = appointment.lastResortPayload!;
+        const scope = appointment.lastResortPayload;
+        if (!scope) throw new Error('APPOINTMENT_LAST_RESORT_PAYLOAD_MISSING');
         result.receipts.push({
           url,
           entityId: scope.watch.watchedEntityId,

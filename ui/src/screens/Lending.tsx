@@ -68,7 +68,8 @@ export function Lending() {
 	const needsReceiveCapacity = borrowPreview?.ok === true && borrowPreview.principal > (hub?.tokens.find(token => token.tokenId === tokenId)?.derived.inCapacity ?? 0n);
 
 	useEffect(() => {
-		if (!hubId && hubs.length > 0) setHubId(hubs[0]!.counterpartyId);
+		const firstHub = hubs[0];
+		if (!hubId && firstHub) setHubId(firstHub.counterpartyId);
 	}, [hubs, hubId]);
 
 	const refresh = useCallback(async (silent = false) => {
@@ -238,7 +239,7 @@ export function Lending() {
 							{side === 'borrow' && <p className="note" data-testid="lending-bank-approval">{bankTerms ? `Bank loan rate: ${rate(bankTerms.loanInterestBps)} per term. ` : ''}The bank must approve your facility before it can fund a request.</p>}
 							{borrowPreview && <p className="note" data-testid="lending-borrow-preview">
 								{!borrowPreview.ok ? borrowPreview.error : <>
-									Term repayment: {formatAmount(borrowPreview.repayment, meta.decimals, meta.decimals)} {meta.symbol}, due {termId === '1m' ? '30 days' : LENDING_TERMS.find(entry => entry.id === termId)!.label} after approval.
+									Term repayment: {formatAmount(borrowPreview.repayment, meta.decimals, meta.decimals)} {meta.symbol}, due {termId === '1m' ? '30 days' : (LENDING_TERMS.find(entry => entry.id === termId)?.label ?? termId)} after approval.
 									{' '}Early repayment charges only elapsed interest. After maturity, simple interest continues for at most {(bankTerms?.loanLateMs ?? 0) / 3_600_000} hours. Maximum repayment: {formatAmount(borrowPreview.maximum, meta.decimals, meta.decimals)} {meta.symbol}. No compounding. These bounds use your maximum rate; the confirmed rate may be lower.
 								</>}
 							</p>}

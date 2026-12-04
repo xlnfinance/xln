@@ -54,14 +54,17 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 	const [from, setFrom] = useState('');
 	const [to, setTo] = useState('');
 	const limit = PAGE;
-	const filters = useMemo(() => ({
-		...(cursors.at(-1) !== null ? { beforeHeight: cursors.at(-1)! } : {}),
-		...(debouncedSearch ? { q: debouncedSearch } : {}),
-		// Day filters: from the start of the first day to the end of the last, in local time.
-		...(from ? { fromTimestamp: new Date(`${from}T00:00:00`).getTime() } : {}),
-		...(to ? { toTimestamp: new Date(`${to}T23:59:59.999`).getTime() } : {}),
-		scanLimit: 1000,
-	}), [cursors, debouncedSearch, from, to]);
+	const filters = useMemo(() => {
+		const beforeHeight = cursors.at(-1) ?? null;
+		return {
+			...(beforeHeight !== null ? { beforeHeight } : {}),
+			...(debouncedSearch ? { q: debouncedSearch } : {}),
+			// Day filters: from the start of the first day to the end of the last, in local time.
+			...(from ? { fromTimestamp: new Date(`${from}T00:00:00`).getTime() } : {}),
+			...(to ? { toTimestamp: new Date(`${to}T23:59:59.999`).getTime() } : {}),
+			scanLimit: 1000,
+		};
+	}, [cursors, debouncedSearch, from, to]);
 	const types = FILTERS.find(entry => entry.id === filter)?.types ?? USER_ACTIVITY_TYPES;
 	const accountIds = useMemo(() => wallet.accounts.map(account => account.counterpartyId), [wallet.accounts]);
 	const { movements: loaded, loading, error, nextBeforeHeight, partial } = useMovements(filter === 'swaps' ? null : entityId, types, limit, accountIds, filters);
@@ -205,15 +208,15 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 				{filter !== 'swaps' && (
 					<div className="aside desktop-only">
 						<div className="card activity-receipt">
-							{selected ? <MovementDetail movement={selected} names={wallet.names} entityId={entityId!} /> : <p className="note">Select a movement to see its receipt.</p>}
+							{selected && entityId ? <MovementDetail movement={selected} names={wallet.names} entityId={entityId} /> : <p className="note">Select a movement to see its receipt.</p>}
 						</div>
 					</div>
 				)}
 			</div>
-			{selected && !desktop && (
+			{selected && entityId && !desktop && (
 				<div className="mobile-only">
 					<Sheet title="Receipt" onClose={() => setSelectedId(null)}>
-						<MovementDetail movement={selected} names={wallet.names} entityId={entityId!} />
+						<MovementDetail movement={selected} names={wallet.names} entityId={entityId} />
 					</Sheet>
 				</div>
 			)}

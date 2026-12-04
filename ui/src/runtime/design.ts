@@ -103,7 +103,8 @@ export function applyDesign(prefs: DesignPrefs): void {
 	root.dataset['accent'] = prefs.accent;
 	root.dataset['numbers'] = prefs.numbers;
 	root.dataset['risk'] = prefs.risk;
-	const font = NUMBER_FONTS.find(entry => entry.id === prefs.numbers) ?? NUMBER_FONTS[0]!;
+	const font = NUMBER_FONTS.find(entry => entry.id === prefs.numbers) ?? NUMBER_FONTS[0];
+	if (!font) throw new Error('NUMBER_FONTS_EMPTY');
 	ensureFont(font.google);
 	root.style.setProperty('--font-num', font.family);
 	if (prefs.accent === 'custom' && isHex(prefs.accentHex)) {

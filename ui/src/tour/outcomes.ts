@@ -22,7 +22,7 @@ export const claims = (wallet: WalletView, kind: 'save' | 'loan') =>
     ),
   );
 
-export const committed = (ctx: TourContext): boolean =>
+export const committed = (ctx: TourContext): ctx is TourContext & { before: WalletView } =>
   Boolean(
     ctx.before &&
     !ctx.wallet.loading &&
@@ -31,15 +31,15 @@ export const committed = (ctx: TourContext): boolean =>
     ctx.wallet.frameHeight > ctx.before.frameHeight,
   );
 export const newClaim = (ctx: TourContext, kind: 'save' | 'loan'): boolean =>
-  committed(ctx) && claims(ctx.wallet, kind).some(claim => !claims(ctx.before!, kind).some(old => old.id === claim.id));
+  committed(ctx) && claims(ctx.wallet, kind).some(claim => !claims(ctx.before, kind).some(old => old.id === claim.id));
 export const closedClaim = (ctx: TourContext, kind: 'save' | 'loan'): boolean =>
   committed(ctx) &&
-  claims(ctx.before!, kind).length > 0 &&
-  claims(ctx.before!, kind).every(old => !claims(ctx.wallet, kind).some(claim => old.id === claim.id));
+  claims(ctx.before, kind).length > 0 &&
+  claims(ctx.before, kind).every(old => !claims(ctx.wallet, kind).some(claim => old.id === claim.id));
 export const creditRaised = (ctx: TourContext): boolean =>
   committed(ctx) &&
   ctx.wallet.accounts.some(account => {
-    const old = ctx.before!.accounts.find(row => row.counterpartyId === account.counterpartyId);
+    const old = ctx.before.accounts.find(row => row.counterpartyId === account.counterpartyId);
     return (
       old &&
       account.frameHeight > old.frameHeight &&
@@ -50,16 +50,16 @@ export const creditRaised = (ctx: TourContext): boolean =>
   });
 export const moved = (ctx: TourContext): boolean =>
   committed(ctx) &&
-  collateral(ctx.wallet) >= collateral(ctx.before!) + 5_000_000n &&
-  reserve(ctx.wallet) <= reserve(ctx.before!) - 5_000_000n;
+  collateral(ctx.wallet) >= collateral(ctx.before) + 5_000_000n &&
+  reserve(ctx.wallet) <= reserve(ctx.before) - 5_000_000n;
 export const withdrawn = (ctx: TourContext): boolean =>
-  committed(ctx) && reserve(ctx.wallet) <= reserve(ctx.before!) - 5_000_000n && external(ctx.wallet) >= external(ctx.before!) + 5_000_000n;
+  committed(ctx) && reserve(ctx.wallet) <= reserve(ctx.before) - 5_000_000n && external(ctx.wallet) >= external(ctx.before) + 5_000_000n;
 export const crossClosed = (ctx: TourContext): boolean =>
   committed(ctx) &&
   [...(core(ctx.wallet)?.crossJurisdictionSwaps ?? [])].some(
     ([id, order]) =>
       order.source.entityId === ctx.wallet.entityId &&
-      !core(ctx.before!)?.crossJurisdictionSwaps?.has(id) &&
+      !core(ctx.before)?.crossJurisdictionSwaps?.has(id) &&
       ['settled', 'cancelled'].includes(order.status),
   );
 export const formed = (ctx: TourContext): boolean =>
@@ -85,10 +85,10 @@ export function invoicePaid(invoice: TourContext['invoice'], event: TourContext[
 }
 
 export const received = (ctx: TourContext): boolean =>
-  committed(ctx) && ctx.invoice?.entityId === ctx.wallet.entityId && ctx.invoice.runtimeId === ctx.runtimeId &&
+  committed(ctx) && Boolean(ctx.incoming) && ctx.invoice?.entityId === ctx.wallet.entityId && ctx.invoice.runtimeId === ctx.runtimeId &&
   ctx.invoice.tokenId === 1 && ctx.invoice.amount === 5_000_000n && invoicePaid(ctx.invoice, ctx.incoming) &&
-  ctx.incoming!.height > ctx.before!.frameHeight && ctx.incoming!.height <= ctx.wallet.frameHeight &&
-  signedBalance(ctx.wallet) >= signedBalance(ctx.before!) + 5_000_000n;
+  (ctx.incoming?.height ?? -1) > ctx.before.frameHeight && (ctx.incoming?.height ?? Infinity) <= ctx.wallet.frameHeight &&
+  signedBalance(ctx.wallet) >= signedBalance(ctx.before) + 5_000_000n;
 
 /**
  * Both chapters require this sender's same runtime/entity/hashlock/token/amount

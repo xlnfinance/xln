@@ -31,7 +31,8 @@ export function NodeVault() {
   const [result, setResult] = useState<RuntimeAdapterBrainVaultResult | null>(null);
   const abort = useRef<AbortController | null>(null);
   const navigate = useNavigate();
-  const work = FACTOR_PRESETS.find(preset => preset.factor === factor)!;
+  const work = FACTOR_PRESETS.find(preset => preset.factor === factor) ?? FACTOR_PRESETS[0];
+  if (!work) throw new Error('FACTOR_PRESETS_EMPTY');
   const estimate = estimateBrainVaultWork(
     work.shardCount,
     BRAINVAULT_V1.SHARD_MEMORY_KB / 1024,

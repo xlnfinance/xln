@@ -158,14 +158,21 @@ async function readRemoteExternalWallet(
     const tokenAddr = normalize(token.address);
     const error = tokenErrors.get(tokenAddr);
     const allowanceError = allowanceErrors.get(tokenAddr);
+    if (token.tokenId === undefined) throw new Error(`TOKEN_CATALOG_ID_MISSING:${token.address}`);
+    const balance = snapshot.balances[index];
+    if (balance === undefined) throw new Error(`EXTERNAL_WALLET_BALANCE_MISSING:${token.address}`);
+    const allowanceValue = allowanceError ? null : snapshot.allowanceValues[index];
+    if (!allowanceError && allowanceValue === undefined) {
+      throw new Error(`EXTERNAL_WALLET_ALLOWANCE_MISSING:${token.address}`);
+    }
     return {
-      tokenId: asTokenId(token.tokenId!),
+      tokenId: asTokenId(token.tokenId),
       symbol: token.symbol,
       name: token.symbol,
       address: token.address,
       decimals: asTokenDecimals(token.decimals),
-      balance: snapshot.balances[index]!,
-      allowance: allowanceError ? null : snapshot.allowanceValues[index]!,
+      balance,
+      allowance: allowanceError ? null : (allowanceValue ?? null),
       ...(allowanceError ? { allowanceError } : {}),
       ...(error ? { error } : {}),
     };

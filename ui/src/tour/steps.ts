@@ -154,7 +154,7 @@ const steps: TourStep[] = [
       'Open Cover it on your hub account. Review the amount and on-chain fee before asking the hub to lock collateral.',
     target: () => 'account-cover',
     route: ctx => (ctx.wallet.accounts[0] ? `/accounts/${ctx.wallet.accounts[0].counterpartyId}` : '/'),
-    done: ctx => committed(ctx) && collateral(ctx.wallet) > collateral(ctx.before!),
+    done: ctx => committed(ctx) && collateral(ctx.wallet) > collateral(ctx.before),
     skipReason: ctx =>
       ctx.wallet.accounts.some(account => account.isHub)
         ? ''

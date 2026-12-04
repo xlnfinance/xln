@@ -217,11 +217,12 @@ export function ManageSheet({
             type="button"
             className="btn primary"
             disabled={account.disputed || busy || !commandReady || !policy || amount <= 0n || net <= 0n}
-            onClick={() =>
+            onClick={() => {
+              if (!policy) return;
               void run(`Collateral request sent to ${account.label}`, async () => {
-                await send([buildRequestCollateralTx(counterpartyId, tokenId, amount, policy!)]);
-              })
-            }
+                await send([buildRequestCollateralTx(counterpartyId, tokenId, amount, policy)]);
+              });
+            }}
             data-testid="collateral-request"
           >
             {busy ? 'Sending…' : 'Request collateral'}
@@ -323,11 +324,12 @@ export function ManageSheet({
             type="button"
             className="btn primary"
             disabled={account.disputed || busy || !commandReady || addTokenId === null}
-            onClick={() =>
-              void run(`${getTokenMeta(addTokenId ?? 0).symbol} lane proposed`, async () => {
-                await send([buildAddTokenTx(counterpartyId, addTokenId!)]);
-              })
-            }
+            onClick={() => {
+              if (addTokenId === null) return;
+              void run(`${getTokenMeta(addTokenId).symbol} lane proposed`, async () => {
+                await send([buildAddTokenTx(counterpartyId, addTokenId)]);
+              });
+            }}
             data-testid="add-token-submit"
           >
             {busy ? 'Proposing…' : 'Add token'}

@@ -65,7 +65,7 @@ const exercises: Record<string, Exercise> = {
         account =>
           account.isHub &&
           account.frameHeight > 0 &&
-          !ctx.before!.accounts.some(old => old.counterpartyId === account.counterpartyId),
+          !ctx.before.accounts.some(old => old.counterpartyId === account.counterpartyId),
       ),
     skipReason: ctx =>
       !ctx.wallet.summaries.some(
@@ -165,12 +165,12 @@ const exercises: Record<string, Exercise> = {
     done: ctx =>
       committed(ctx) &&
       (core(ctx.wallet)?.entityProviderActionState?.confirmedNonce ?? 0n) >
-        (core(ctx.before!)?.entityProviderActionState?.confirmedNonce ?? 0n) &&
+        (core(ctx.before)?.entityProviderActionState?.confirmedNonce ?? 0n) &&
       ctx.shareTokens?.runtimeId === ctx.runtimeId &&
       ctx.shareTokens.entityId === ctx.wallet.entityId &&
       ctx.shareTokens.ids.length === 2 &&
       ctx.shareTokens.ids.every(
-        id => (core(ctx.wallet)?.reserves.get(id) ?? 0n) > (core(ctx.before!)?.reserves.get(id) ?? 0n),
+        id => (core(ctx.wallet)?.reserves.get(id) ?? 0n) > (core(ctx.before)?.reserves.get(id) ?? 0n),
       ),
     skipReason: ctx =>
       !/^0x0{55}[0-9a-f]{9}$/i.test(ctx.wallet.entityId)
@@ -203,9 +203,9 @@ const exercises: Record<string, Exercise> = {
       ctx.wallet.accounts.some(
         account =>
           account.dispute === 'closed' &&
-          ctx.before!.accounts.some(old => old.counterpartyId === account.counterpartyId && old.dispute !== 'closed'),
+          ctx.before.accounts.some(old => old.counterpartyId === account.counterpartyId && old.dispute !== 'closed'),
       ) &&
-      reserve(ctx.wallet) > reserve(ctx.before!),
+      reserve(ctx.wallet) > reserve(ctx.before),
     skipReason: ctx => {
       const account = ctx.wallet.accounts[0];
       if (!account) return 'Select your original personal wallet: this company has no collateralized account to exit.';
@@ -221,7 +221,8 @@ const exercises: Record<string, Exercise> = {
 };
 
 export const FEATURE_CHAPTERS: TourStep[] = WALLET_LESSONS.slice(4).map(lesson => {
-  const exercise = exercises[lesson.id]!;
+  const exercise = exercises[lesson.id];
+  if (!exercise) throw new Error(`TOUR_EXERCISE_MISSING:${lesson.id}`);
   return {
     id: lesson.id,
     title: lesson.title,

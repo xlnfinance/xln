@@ -19,7 +19,7 @@ export function MovementDetail({ movement, names, entityId }: { movement: Moveme
 				<div className="a num" style={{ fontSize: 30, marginTop: 10 }}>
 					{amount ?? movement.title}
 				</div>
-				{amount ? <div className="to">{[movement.title, party ? party[0]!.toLowerCase() + party.slice(1) : ''].filter(Boolean).join(' ')}</div> : null}
+				{amount ? <div className="to">{[movement.title, party ? party.charAt(0).toLowerCase() + party.slice(1) : ''].filter(Boolean).join(' ')}</div> : null}
 			</div>
 			<div>
 				{movement.counterpartyId ? (

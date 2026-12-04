@@ -131,7 +131,8 @@ async function swap(command: Record<string, unknown>, wallet: WalletView, book: 
   );
   if (!limit && !quote) throw new Error('There is no liquidity for this swap.');
   if (quote && give > quote.availableGive) throw new Error('This amount exceeds the best available price. Try a smaller swap.');
-  const want = limit ? limit.want : quote!.want;
+  const want = limit ? limit.want : quote?.want;
+  if (want === undefined) throw new Error('There is no liquidity for this swap.');
   const xln = await getXLN();
   const prepared = xln.prepareSwapOrder(giveToken, wantToken, give, want);
   if (!prepared) throw new Error('Amount is below the market minimum.');

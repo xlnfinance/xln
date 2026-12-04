@@ -15,7 +15,8 @@ export function Sheet({
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	useLayoutEffect(() => {
-		const node = dialog.current!;
+		const node = dialog.current;
+		if (!node) return;
 		const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		// Native modal ownership makes the background inert and handles entry.
 		// Closing must return focus to the opener even if focus left the dialog.

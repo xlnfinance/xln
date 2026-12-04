@@ -33,12 +33,13 @@ function flatten(ledger: Map<number, Map<string, DebtEntry>> | undefined, direct
 		const entries = Array.from(bucket.values()).sort((left, right) => queueIndex(left) - queueIndex(right) || String(left.debtId).localeCompare(String(right.debtId)));
 		if (entries.length === 0) continue;
 		const open = entries.filter(entry => entry.remainingAmount > 0n);
+		const firstOpen = open[0];
 		groups.push({
 			tokenId: Number(tokenId),
 			direction,
 			entries,
 			outstanding: open.reduce((sum, entry) => sum + entry.remainingAmount, 0n),
-			nextIndex: open.length > 0 ? queueIndex(open[0]!) : null,
+			nextIndex: firstOpen ? queueIndex(firstOpen) : null,
 		});
 	}
 	return groups.sort((left, right) => left.tokenId - right.tokenId);

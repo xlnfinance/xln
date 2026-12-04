@@ -7,7 +7,9 @@ import { requireAdapter } from '../runtime/adapter';
 /** Read-only export of durable receipts and exact balances for simulator acceptance. Never exports keys or HTLC secrets. */
 export async function walletEvidence(wallet: WalletView) {
   const adapter = requireAdapter();
-  const height = wallet.frame!.height;
+  const frame = wallet.frame;
+  if (!frame) throw new Error('WALLET_FRAME_UNAVAILABLE');
+  const height = frame.height;
   const payments: Array<Record<string, unknown>> = [];
   const history = await adapter.read<PersistedRuntimeActivityPage>('activity', {
     entityId: wallet.entityId, limit: 1, scanLimit: 1,
