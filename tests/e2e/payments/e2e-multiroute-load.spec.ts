@@ -894,7 +894,6 @@ test.describe('E2E Multi-Route Load: 6 users x 3 hubs x 18 test cases', () => {
             amount: overAmount,
             routeEntityIds: [],
           },
-          `no payment route from ${users.alice.entityId} to ${users.dave.entityId}`,
         ),
       ]);
     });

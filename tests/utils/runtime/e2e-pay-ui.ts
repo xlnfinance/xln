@@ -79,7 +79,7 @@ export async function prepareUiPayment(page: Page, intent: UiPaymentIntent): Pro
 export async function expectUiPaymentNoRoute(
   page: Page,
   intent: UiPaymentIntent,
-  expectedMessage = 'No route has enough real capacity for this amount',
+  expectedMessage = 'No route can carry this amount right now, fees included. Try a smaller amount or top up.',
 ): Promise<string> {
   await openPayWorkspace(page);
   await fillUiPaymentIntent(page, intent.recipientEntityId, intent.amount, intent.tokenId);

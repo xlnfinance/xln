@@ -792,7 +792,6 @@ async function attemptOverspend(page: Page, to: string, route: string[], amount:
       tokenId: 1,
       routeEntityIds: route,
     },
-    `no payment route from ${route[0]} to ${to}`,
   );
   await routeMiss;
   console.log(`[E2E] Overspend rejected by route preflight: ${errorText}`);
