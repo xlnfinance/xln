@@ -124,13 +124,23 @@ export async function exerciseAssetFaucets(
   await expect(page.getByTestId(`external-balance-${symbol}`)).toBeVisible({ timeout: 15_000 });
   await expect
     .poll(
-      async () => {
-        const state = await readAssets(page, symbol);
-        return { pending: state.pending, mempool: state.mempool };
-      },
+      async () =>
+        page.evaluate(async () => {
+          const debug = (window as DebugWindow).__xln;
+          const adapter = debug?.adapter();
+          const entityId = debug?.store.getState().activeEntityId;
+          if (!adapter || !entityId) return { ready: false, pending: true, mempool: 0 };
+          const frame = await adapter.read<RuntimeAdapterViewFrame>('view-frame', { entityId });
+          const active = frame.activeEntity;
+          const account = active?.accounts.items[0];
+          if (!active || frame.activeEntityId !== entityId || !active.core.signerId || !account) {
+            return { ready: false, pending: true, mempool: 0 };
+          }
+          return { ready: true, pending: Boolean(account.pendingFrame), mempool: account.mempoolCount };
+        }),
       { timeout: 15_000 },
     )
-    .toEqual({ pending: false, mempool: 0 });
+    .toEqual({ ready: true, pending: false, mempool: 0 });
   const initial = await readAssets(page, symbol);
   const amount = 100n * 10n ** BigInt(initial.decimals);
   expect(initial.symbol).toBe(symbol);
