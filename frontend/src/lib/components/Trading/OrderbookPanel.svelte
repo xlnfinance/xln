@@ -959,8 +959,8 @@
     extractOrderbook();
     connectMarketStream();
     marketWatchdogTimer = setInterval(() => {
-      syncAgeTick += 1;
       if (!mounted || sourceStatus !== 'syncing') return;
+      syncAgeTick += 1;
       if (marketWs && marketWs.readyState === 1 && !marketSubKey) {
         sendMarketSubscribe(true);
         requestMarketSnapshot();

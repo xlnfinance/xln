@@ -86,11 +86,21 @@ export const attachRpcReplicaContracts = async (
     throw new Error(`fromReplica: Missing required addresses (${missing.join(', ')})`);
   }
   rpcLog.info('contracts.connect_from_replica.start', { chainId: config.chainId, ...addresses });
-  const codes = await Promise.all([
-    provider.getCode(addresses.account),
-    provider.getCode(addresses.depository),
-    provider.getCode(addresses.entityProvider),
-    provider.getCode(addresses.deltaTransformer),
+  const [codes, originResult] = await Promise.all([
+    Promise.all([
+      provider.getCode(addresses.account),
+      provider.getCode(addresses.depository),
+      provider.getCode(addresses.entityProvider),
+      provider.getCode(addresses.deltaTransformer),
+    ]),
+    assertEntityProviderDeploymentOrigin(
+      provider,
+      addresses.entityProvider,
+      state.entityProviderDeploymentBlock,
+    ).then(
+      () => ({ ok: true as const }),
+      error => ({ ok: false as const, error }),
+    ),
   ]);
   if (codes.some(code => code === '0x')) {
     throw new Error(
@@ -100,11 +110,7 @@ export const attachRpcReplicaContracts = async (
         `deltaTransformer=${addresses.deltaTransformer} code=${codes[3]}`,
     );
   }
-  await assertEntityProviderDeploymentOrigin(
-    provider,
-    addresses.entityProvider,
-    state.entityProviderDeploymentBlock,
-  );
+  if (!originResult.ok) throw originResult.error;
   state.account = Account__factory.connect(addresses.account, signer);
   state.depository = Depository__factory.connect(addresses.depository, signer);
   state.entityProvider = EntityProvider__factory.connect(addresses.entityProvider, signer);

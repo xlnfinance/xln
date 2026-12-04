@@ -60,7 +60,11 @@ export function Shell({ children }: { children: ReactNode }) {
   const entityId = useApp(s => s.activeEntityId);
   const wallet = useWallet(entityId);
   useRecoverySync();
-  const assets = useExternalWalletSync(wallet.entityId, wallet.signerId);
+  const assets = useExternalWalletSync(
+    wallet.entityId,
+    wallet.signerId,
+    wallet.frame?.activeEntity?.core?.config.jurisdiction?.depositoryAddress,
+  );
   const [contentMounted, setContentMounted] = useState(false);
   useEffect(() => {
     if (assets.ready) setContentMounted(true);

@@ -1,5 +1,5 @@
 import { RuntimeCommandGate } from './components/RuntimeCommandGate';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Shell } from './components/Shell';
 import { Toasts } from './components/Toasts';
@@ -7,21 +7,22 @@ import { PaymentReceiptSheet } from './components/PaymentReceipt';
 import { useApp } from './runtime/store';
 import { startPaymentTerminal } from './runtime/financial/receipts';
 import { Gate } from './screens/Gate';
-import { Home } from './screens/Home';
-import { AccountDetail } from './screens/AccountDetail';
-import { Pay } from './screens/Pay';
-import { Swap } from './screens/Swap';
-import { Receive } from './screens/Receive';
-import { Move } from './screens/Move';
-import { ActivityScreen } from './screens/Activity';
-import { SettingsScreen } from './screens/Settings';
-import { Manage } from './screens/Manage';
-import { CustomContracts } from './screens/CustomContracts';
-import { Assets } from './screens/Assets';
-import { Lending } from './screens/Lending';
-import { Ownership } from './screens/Ownership';
-import { Sovereignty } from './screens/Sovereignty';
-import { Desk } from './screens/Desk';
+
+const Home = lazy(() => import('./screens/Home').then(m => ({ default: m.Home })));
+const AccountDetail = lazy(() => import('./screens/AccountDetail').then(m => ({ default: m.AccountDetail })));
+const Pay = lazy(() => import('./screens/Pay').then(m => ({ default: m.Pay })));
+const Swap = lazy(() => import('./screens/Swap').then(m => ({ default: m.Swap })));
+const Receive = lazy(() => import('./screens/Receive').then(m => ({ default: m.Receive })));
+const Move = lazy(() => import('./screens/Move').then(m => ({ default: m.Move })));
+const ActivityScreen = lazy(() => import('./screens/Activity').then(m => ({ default: m.ActivityScreen })));
+const SettingsScreen = lazy(() => import('./screens/Settings').then(m => ({ default: m.SettingsScreen })));
+const Manage = lazy(() => import('./screens/Manage').then(m => ({ default: m.Manage })));
+const CustomContracts = lazy(() => import('./screens/CustomContracts').then(m => ({ default: m.CustomContracts })));
+const Assets = lazy(() => import('./screens/Assets').then(m => ({ default: m.Assets })));
+const Lending = lazy(() => import('./screens/Lending').then(m => ({ default: m.Lending })));
+const Ownership = lazy(() => import('./screens/Ownership').then(m => ({ default: m.Ownership })));
+const Sovereignty = lazy(() => import('./screens/Sovereignty').then(m => ({ default: m.Sovereignty })));
+const Desk = lazy(() => import('./screens/Desk').then(m => ({ default: m.Desk })));
 
 /** `/#pay/<invoice>` is the canonical wallet link; it opens Pay with the invoice applied. */
 function useInvoiceDeepLink(): void {
@@ -82,24 +83,26 @@ function WalletApp() {
 
   return (
     <Shell>
-      <Routes>
-        <Route path="/" element={<HomeOrDesk />} />
-        <Route path="/manage/custom-contracts" element={<CustomContracts />} />
-        <Route path="/accounts/:counterpartyId" element={<AccountDetail />} />
-        <Route path="/pay" element={<Pay />} />
-        <Route path="/swap" element={<Swap />} />
-        <Route path="/receive" element={<Receive />} />
-        <Route path="/move" element={<Move />} />
-        <Route path="/sovereignty" element={<Sovereignty />} />
-        <Route path="/desk" element={<Desk />} />
-        <Route path="/manage" element={<Manage />} />
-        <Route path="/assets" element={<Assets />} />
-        <Route path="/lend" element={<Lending />} />
-        <Route path="/ownership" element={<Ownership />} />
-        <Route path="/activity" element={<ActivityScreen />} />
-        <Route path="/settings" element={<SettingsScreen />} />
-        <Route path="*" element={<Home />} />
-      </Routes>
+      <Suspense>
+        <Routes>
+          <Route path="/" element={<HomeOrDesk />} />
+          <Route path="/manage/custom-contracts" element={<CustomContracts />} />
+          <Route path="/accounts/:counterpartyId" element={<AccountDetail />} />
+          <Route path="/pay" element={<Pay />} />
+          <Route path="/swap" element={<Swap />} />
+          <Route path="/receive" element={<Receive />} />
+          <Route path="/move" element={<Move />} />
+          <Route path="/sovereignty" element={<Sovereignty />} />
+          <Route path="/desk" element={<Desk />} />
+          <Route path="/manage" element={<Manage />} />
+          <Route path="/assets" element={<Assets />} />
+          <Route path="/lend" element={<Lending />} />
+          <Route path="/ownership" element={<Ownership />} />
+          <Route path="/activity" element={<ActivityScreen />} />
+          <Route path="/settings" element={<SettingsScreen />} />
+          <Route path="*" element={<Home />} />
+        </Routes>
+      </Suspense>
       <PaymentReceiptSheet />
     </Shell>
   );

@@ -620,7 +620,7 @@ test('radapter page redirects remote users into the canonical app workspace', ()
   const panel = readFileSync('frontend/src/lib/components/Health/RuntimeAdapterPanel.svelte', 'utf8');
 
   expect(route).toContain("throw error(400, 'REMOTE_RUNTIME_QUERY_BOOTSTRAP_FORBIDDEN')");
-  expect(route).toContain("throw redirect(307, '/app')");
+  expect(route).toContain("throw redirect(307, '/ui/')");
   expect(route).not.toContain("searchParams.get('token'");
   expect(panel).toContain('href={walletHref}');
   expect(panel).toContain("let walletHref = $state('/ui/')");

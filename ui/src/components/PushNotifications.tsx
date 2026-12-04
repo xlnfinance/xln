@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { disablePush, enablePush, pushDeviceAvailable, readPushWakeRegistrationRecords } from '../runtime/push';
 import { runtimeIdForSeed } from '../runtime/keys';
 import { useApp } from '../runtime/store';
@@ -8,7 +8,8 @@ export function PushNotifications({ seed, towers }: { seed: string | null | unde
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [failed, setFailed] = useState(false);
-  const records = seed && entityId ? readPushWakeRegistrationRecords(runtimeIdForSeed(seed), entityId) : [];
+  const runtimeId = useMemo(() => (seed ? runtimeIdForSeed(seed) : ''), [seed]);
+  const records = runtimeId && entityId ? readPushWakeRegistrationRecords(runtimeId, entityId) : [];
   const act = async (enable: boolean): Promise<void> => {
     if (!seed || !entityId) return;
     setBusy(true);

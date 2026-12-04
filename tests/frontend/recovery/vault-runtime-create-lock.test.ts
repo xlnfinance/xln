@@ -65,7 +65,7 @@ describe('vault runtime creation lock', () => {
       'ensureRuntimeLoopRunning(newEnv, xln, `create-runtime:',
       createEnv,
     );
-    const importJurisdiction = functionSource.indexOf('`createRuntime.importJ(${primaryJurisdictionName})`');
+    const importJurisdiction = functionSource.indexOf('createRuntime.importJ(');
 
     expect(createEnv).toBeGreaterThan(0);
     expect(startLoop).toBeGreaterThan(createEnv);

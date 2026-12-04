@@ -18,13 +18,23 @@ export function peekXLN(): XLNModule | null {
 let runtimeUrl: string | null = null;
 let deployVersion: string | null = null;
 
+const readStoredDeployVersion = (): string | null => {
+	try {
+		const stored = typeof localStorage !== 'undefined' ? String(localStorage.getItem('xln-deploy-version') || '').trim() : '';
+		return stored || null;
+	} catch {
+		return null;
+	}
+};
+
 export function setRuntimeDeployVersion(version: string): void {
 	const clean = version.trim();
 	if (clean && !runtimeUrl) deployVersion = clean;
 }
 
 const resolveRuntimeUrl = (): string => {
-	const tag = deployVersion ? encodeURIComponent(deployVersion) : String(Date.now());
+	const version = deployVersion ?? readStoredDeployVersion();
+	const tag = version ? encodeURIComponent(version) : String(Date.now());
 	return (runtimeUrl ??= new URL(`${import.meta.env.BASE_URL}runtime.js?v=${tag}`, window.location.origin).href);
 };
 

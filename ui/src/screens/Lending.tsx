@@ -36,7 +36,6 @@ export function Lending() {
 	const selectedTokenId = useApp(s => s.selectedTokenId);
 	const toast = useApp(s => s.toast);
 	const commandReady = useApp(s => s.commandReady);
-	const height = useApp(s => s.height);
 	const wallet = useWallet(entityId);
 	const hubs = useMemo(() => wallet.accounts.filter(account => account.isHub), [wallet.accounts]);
 	const [hubId, setHubId] = useState('');
@@ -72,10 +71,10 @@ export function Lending() {
 		if (!hubId && hubs.length > 0) setHubId(hubs[0]!.counterpartyId);
 	}, [hubs, hubId]);
 
-	const refresh = useCallback(async () => {
+	const refresh = useCallback(async (silent = false) => {
 		if (!hubId || !wallet.entityId) return;
 		const version = ++refreshVersion.current;
-		setLoading(true);
+		if (!silent) setLoading(true);
 		try {
 			const next = await fetchLendingState({ hubEntityId: hubId, userEntityId: wallet.entityId, tokenId, ...(requestId ? { requestId } : {}) });
 			if (version !== refreshVersion.current) return;
@@ -84,26 +83,40 @@ export function Lending() {
 			if (version !== refreshVersion.current) return;
 			setSnapshot({ key: stateKey, state: null, error: error instanceof Error ? error.message : String(error) });
 		} finally {
-			if (version === refreshVersion.current) setLoading(false);
+			if (!silent && version === refreshVersion.current) setLoading(false);
 		}
 	}, [hubId, wallet.entityId, tokenId, requestId, stateKey]);
 
 	useEffect(() => {
 		let stopped = false;
 		let timer = 0;
+		let first = true;
 		// The bank can commit after our last Account ACK. Its HTTP view must
 		// refresh independently of local heights and routing-profile gossip.
-		const poll = async () => {
-			await refresh();
-			if (!stopped) timer = window.setTimeout(poll, 2_000);
+		const schedule = (): void => {
+			window.clearTimeout(timer);
+			if (stopped || document.visibilityState === 'hidden') return;
+			timer = window.setTimeout(() => void poll(), 2_000);
 		};
+		const poll = async (): Promise<void> => {
+			const silent = !first;
+			first = false;
+			await refresh(silent);
+			schedule();
+		};
+		const onVisibility = (): void => {
+			if (document.visibilityState === 'visible') void poll();
+			else window.clearTimeout(timer);
+		};
+		document.addEventListener('visibilitychange', onVisibility);
 		void poll();
 		return () => {
 			stopped = true;
 			window.clearTimeout(timer);
+			document.removeEventListener('visibilitychange', onVisibility);
 			refreshVersion.current++;
 		};
-	}, [refresh, height]);
+	}, [refresh]);
 
 	const submit = async (): Promise<void> => {
 		if (!bankTerms || bankOfferUnavailable || needsRiskConsent || needsReceiveCapacity || quoteError) return;

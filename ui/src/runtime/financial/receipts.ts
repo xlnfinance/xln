@@ -69,15 +69,20 @@ export function startPaymentTerminal(): () => void {
 		seenEventStore: sharedPaymentTerminalSeenEventStore,
 	});
 
+	let lastKey = '';
 	const sync = (): void => {
 		const state = useApp.getState();
 		const adapter = getAdapter();
-		monitor.observe({
+		const observation = {
 			runtimeId: adapter?.runtimeId ?? '',
 			entityId: state.activeEntityId ?? '',
 			height: state.height,
 			connected: Boolean(adapter) && state.adapterStatus === 'connected',
-		});
+		};
+		const key = `${observation.runtimeId}|${observation.entityId}|${observation.height}|${observation.connected ? 1 : 0}`;
+		if (key === lastKey) return;
+		lastKey = key;
+		monitor.observe(observation);
 	};
 	sync();
 	const unsubscribe = useApp.subscribe(sync);

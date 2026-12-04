@@ -256,7 +256,10 @@ const scheduleNextPoll = (
     void pollOnce(state, services).finally(() => {
       if (state.session !== session || state.generation !== session.generation) return;
       const advanced = session.lastSyncedBlock > before;
-      scheduleNextPoll(state, services, session, advanced ? 0 : session.pollMs);
+      // Local j_anchor / pendingHistoryRange commits complete in <10ms; re-poll promptly instead of sleeping pollMs (up to 5s).
+      const pendingCommit = session.pendingAnchor !== null || session.pendingHistoryRange !== null;
+      const nextDelayMs = advanced ? 0 : pendingCommit ? Math.min(25, session.pollMs) : session.pollMs;
+      scheduleNextPoll(state, services, session, nextDelayMs);
     });
   }, delayMs);
 };

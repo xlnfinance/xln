@@ -55,13 +55,14 @@ export function Gate() {
     let alive = true;
     setStack(undefined);
     setDiscoveryError(null);
+    // Warm runtime.js immediately in parallel with discovery (versioned by stored deployVersion).
+    warmXLN();
     const pending = settleStackDiscovery(detectStack());
     discoveryPromiseRef.current = pending;
     void pending.then(result => {
       if (!alive) return;
       setStack(result.stack);
       setDiscoveryError(result.error);
-      if (result.stack) warmXLN();
     });
     return () => {
       alive = false;
@@ -395,8 +396,9 @@ export function Gate() {
         {...passwordEntry}
         status={busyStep}
         onOpen={async seed => {
-          if (discoveryError) throw new Error(discoveryError);
-          await passwordEntry.open(seed, stack ?? null);
+          const activeStack = stack !== undefined ? stack : await resolveCurrentStack();
+          if (discoveryError && !activeStack) throw new Error(discoveryError);
+          await passwordEntry.open(seed, activeStack);
         }}
         onBack={() => {
           setPasswordEntry(null);

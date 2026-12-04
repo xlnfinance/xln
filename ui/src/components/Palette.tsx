@@ -9,22 +9,11 @@ type Command = { id: string; title: string; hint?: string; icon: IconName; run: 
 
 /**
  * ⌘K. Every destination and every account, one keystroke away. Desktop only:
- * on a phone the tab bar is the palette.
+ * on a phone the tab bar is the palette. Stay inert while closed so hidden
+ * chrome never subscribes to wallet frames or entity lists.
  */
 export function Palette() {
-	const navigate = useNavigate();
-	const entityId = useApp(s => s.activeEntityId);
-	const theme = useApp(s => s.theme);
-	const setTheme = useApp(s => s.setTheme);
-	const density = useApp(s => s.density);
-	const setDensity = useApp(s => s.setDensity);
-	const setTour = useApp(s => s.setTour);
-	const wallet = useWallet(entityId);
 	const [open, setOpen] = useState(false);
-	const entities = useServedEntities(open);
-	const [query, setQuery] = useState('');
-	const [cursor, setCursor] = useState(0);
-	const input = useRef<HTMLInputElement>(null);
 
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent): void => {
@@ -37,13 +26,26 @@ export function Palette() {
 		return () => window.removeEventListener('keydown', onKey);
 	}, []);
 
+	return open ? <OpenPalette onClose={() => setOpen(false)} /> : null;
+}
+
+function OpenPalette({ onClose }: { onClose: () => void }) {
+	const navigate = useNavigate();
+	const entityId = useApp(s => s.activeEntityId);
+	const theme = useApp(s => s.theme);
+	const setTheme = useApp(s => s.setTheme);
+	const density = useApp(s => s.density);
+	const setDensity = useApp(s => s.setDensity);
+	const setTour = useApp(s => s.setTour);
+	const wallet = useWallet(entityId);
+	const entities = useServedEntities(true);
+	const [query, setQuery] = useState('');
+	const [cursor, setCursor] = useState(0);
+	const input = useRef<HTMLInputElement>(null);
+
 	useEffect(() => {
-		if (open) {
-			setQuery('');
-			setCursor(0);
-			setTimeout(() => input.current?.focus(), 0);
-		}
-	}, [open]);
+		input.current?.focus();
+	}, []);
 
 	const commands = useMemo<Command[]>(() => {
 		const go = (to: string) => () => navigate(to);
@@ -101,14 +103,13 @@ export function Palette() {
 		return commands.filter(command => `${command.title} ${command.hint ?? ''} ${command.keywords ?? ''}`.toLowerCase().includes(needle)).slice(0, 12);
 	}, [commands, query]);
 
-	if (!open) return null;
 	const pick = (command: Command): void => {
-		setOpen(false);
+		onClose();
 		command.run();
 	};
 
 	return (
-		<div className="scrim" onClick={() => setOpen(false)} data-testid="palette">
+		<div className="scrim" onClick={onClose} data-testid="palette">
 			<div className="palette" onClick={event => event.stopPropagation()}>
 				<div className="palette-input">
 					<Icon name="filter" size={16} />

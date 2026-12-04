@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Icon } from '../Icons';
 import { getEmbeddedEnv } from '../../runtime/adapter';
@@ -21,10 +21,10 @@ export function RecoveryCoverageCard({
   const navigate = useNavigate();
   const activeVaultId = useApp(s => s.activeVaultId);
   const sessionSeeds = useApp(s => s.sessionSeeds);
-  const height = useApp(s => s.height);
   const seed = activeVaultId ? sessionSeeds[activeVaultId] : undefined;
   const [coverage, setCoverage] = useState<TowerCoverage[]>([]);
   const [towers, setTowers] = useState<string[]>(() => readRecovery(activeVaultId).towers);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
     setTowers(readRecovery(activeVaultId).towers);
@@ -37,28 +37,28 @@ export function RecoveryCoverageCard({
     [xln, env, seed],
   );
 
-  const refresh = useCallback(async (urls: string[]) => {
-    if (!lookupKey || urls.length === 0) {
+  useEffect(() => {
+    let cancelled = false;
+    if (!lookupKey || towers.length === 0) {
       setCoverage([]);
       return;
     }
-    const rows = await Promise.all(urls.map(url => readTowerCoverage(url, lookupKey)));
-    setCoverage(rows);
-  }, [lookupKey]);
-
-  useEffect(() => {
-    void refresh(towers);
-  }, [towers, height, refresh]);
+    void Promise.all(towers.map(url => readTowerCoverage(url, lookupKey))).then(rows => {
+      if (!cancelled) setCoverage(rows);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [lookupKey, towers, refreshTick]);
 
   useEffect(() => {
     const onUpdated = (): void => {
-      const next = readRecovery(activeVaultId).towers;
-      setTowers(next);
-      void refresh(next);
+      setTowers(readRecovery(activeVaultId).towers);
+      setRefreshTick(tick => tick + 1);
     };
     window.addEventListener('xln-recovery-updated', onUpdated);
     return () => window.removeEventListener('xln-recovery-updated', onUpdated);
-  }, [activeVaultId, refresh]);
+  }, [activeVaultId]);
 
   const protecting = coverage.filter(row => row.protecting && !row.error);
   const failed = coverage.filter(row => Boolean(row.error));

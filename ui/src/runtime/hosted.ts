@@ -180,7 +180,7 @@ async function fetchApi(apiBase: string, path: string): Promise<Record<string, u
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8_000);
   try {
-    const response = await fetch(new URL(`${path}?ts=${Date.now()}`, apiBase), {
+    const response = await fetch(new URL(path, apiBase), {
       cache: 'no-store',
       signal: controller.signal,
     });
@@ -191,9 +191,15 @@ async function fetchApi(apiBase: string, path: string): Promise<Record<string, u
   }
 }
 
+const stackJurisdictionsCache = new Map<string, StackJurisdiction[]>();
+
 /** The hosted wallet and invoice reader share the same network catalog. */
 export async function loadStackJurisdictions(apiBase: string): Promise<StackJurisdiction[]> {
-  return pickJurisdictions(await fetchApi(apiBase, '/api/jurisdictions'), apiBase);
+  const cached = stackJurisdictionsCache.get(apiBase);
+  if (cached) return cached;
+  const jurisdictions = pickJurisdictions(await fetchApi(apiBase, '/api/jurisdictions'), apiBase);
+  if (jurisdictions.length > 0) stackJurisdictionsCache.set(apiBase, jurisdictions);
+  return jurisdictions;
 }
 
 /** Null only when discovery succeeds with no active jurisdictions. */
@@ -202,6 +208,7 @@ export async function detectStack(apiBase: string = window.location.origin): Pro
   const jurisdictions = pickJurisdictions(jurisdictionsPayload, apiBase);
   const jurisdiction = jurisdictions[0];
   if (!jurisdiction) return null;
+  stackJurisdictionsCache.set(apiBase, jurisdictions);
   // Overlap deploy-version reconciliation with /api/hubs, then pass preflight into connectEmbedded
   // so boot never re-fetches /api/jurisdictions a second time.
   const [preflight, payload] = await Promise.all([

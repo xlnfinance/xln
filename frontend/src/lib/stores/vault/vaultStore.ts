@@ -215,7 +215,7 @@ export const DEFAULT_VAULT_UNLOCK_DURATION_MS: VaultUnlockDurationMs = 600_000;
 
 const vaultLockTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-const BROWSER_GOSSIP_POLL_MS = 250;
+const BROWSER_GOSSIP_POLL_MS = 2_000;
 
 const loggedLiveJAdapterReimports = new Set<string>();
 

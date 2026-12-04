@@ -11,7 +11,7 @@ import type {
   RuntimeAdapterTimelineIndexPage,
   RuntimeAdapterViewFrame,
 } from '@xln/core/api/public/runtime-module';
-import type { StorageAccountDoc, StorageHead } from '@xln/core/storage/types';
+import type { StorageHead } from '@xln/core/storage/types';
 import {
   getRuntimeControllerAdapter,
   runtimeAdapter,
@@ -103,6 +103,8 @@ export class RuntimeQueryClient {
     return adapter.read<T>(path, query);
   }
 
+  private readonly inFlight = new Map<string, Promise<unknown>>();
+
   private async cachedRead<T>(path: string, query?: RuntimeAdapterReadQuery): Promise<T> {
     const adapter = this.resolveAdapter();
     if (!adapter) throw new Error('Runtime adapter is not connected');
@@ -111,11 +113,21 @@ export class RuntimeQueryClient {
     const key = cacheKey(this.cacheRuntimeId || handle.id, path, query);
     const cached = queryCache.get(key) as RuntimeQueryCacheEntry<T> | undefined;
     if (cached && cached.height === requestHeight) return cached.data;
-    const data = await adapter.read<T>(path, query);
-    const observedHeight = query?.atHeight === undefined ? responseHeight(data) : null;
-    queryCache.set(key, { height: observedHeight ?? requestHeight, data });
-    trimQueryCache();
-    return data;
+    const inflightKey = `${key}@${requestHeight}`;
+    const existing = this.inFlight.get(inflightKey) as Promise<T> | undefined;
+    if (existing) return existing;
+    const pending = adapter.read<T>(path, query).then(data => {
+      const observedHeight = query?.atHeight === undefined ? responseHeight(data) : null;
+      queryCache.set(key, { height: observedHeight ?? requestHeight, data });
+      trimQueryCache();
+      return data;
+    });
+    this.inFlight.set(inflightKey, pending);
+    const release = () => {
+      if (this.inFlight.get(inflightKey) === pending) this.inFlight.delete(inflightKey);
+    };
+    void pending.then(release, release);
+    return pending;
   }
 
   readHead(): Promise<StorageHead> {
@@ -136,20 +148,6 @@ export class RuntimeQueryClient {
 
   readViewFrame(query: RuntimeAdapterReadQuery = {}): Promise<RuntimeAdapterViewFrame> {
     return this.cachedRead<RuntimeAdapterViewFrame>('view-frame', query);
-  }
-
-  readAccount(
-    entityId: string,
-    counterpartyId: string,
-    query: RuntimeAdapterReadQuery = {},
-  ): Promise<StorageAccountDoc> {
-    const owner = String(entityId || '').trim().toLowerCase();
-    const counterparty = String(counterpartyId || '').trim().toLowerCase();
-    if (!owner || !counterparty) throw new Error('RUNTIME_ACCOUNT_PROJECTION_ID_MISSING');
-    return this.cachedRead<StorageAccountDoc>(
-      `entity/${encodeURIComponent(owner)}/account/${encodeURIComponent(counterparty)}`,
-      query,
-    );
   }
 
   /**

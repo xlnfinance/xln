@@ -23,7 +23,6 @@
   import { setLocalLauncherOnboarding } from '#lib/stores/localLauncherStore.ts';
   import { errorLog } from '#lib/stores/errorLogStore.ts';
   import { settingsOperations } from '#lib/stores/settingsStore.ts';
-  import { tabOperations } from '#lib/stores/ui/tabStore.ts';
   import { timeOperations } from '#lib/stores/timeStore.ts';
   import { activeRuntime, vaultOperations } from '#lib/stores/vault/vaultStore.ts';
   import { isDisposableLocalTestnet, resolveDeployVersionAction } from '#lib/utils/deployVersionPolicy.ts';
@@ -417,8 +416,6 @@
     try {
       if (generation !== bootGeneration || !hasActiveTabLock) return;
       settingsOperations.initialize();
-      tabOperations.loadFromStorage();
-      tabOperations.initializeDefaultTabs();
       const bootingRemoteRuntime = shouldBootRemoteRuntime();
       if (!bootingRemoteRuntime) {
         await vaultOperations.initialize();

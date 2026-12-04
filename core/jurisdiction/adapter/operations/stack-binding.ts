@@ -44,28 +44,33 @@ export const assertDepositoryEntityProviderBinding = async (
   configuredEntityProvider: unknown,
   entityProvider?: EntityProviderShareDepositoryReader,
 ): Promise<void> => {
-  const depositoryAddress = canonicalJStackAddress(
-    `${context}:depository`,
-    await depository.getAddress(),
-  );
   const configured = canonicalJStackAddress(
     `${context}:configured_entity_provider`,
     configuredEntityProvider,
   );
-  const linked = canonicalJStackAddress(
-    `${context}:linked_entity_provider`,
-    await depository.entityProvider(),
-  );
+  const [rawDepositoryAddress, rawLinked, reverseResult] = await Promise.all([
+    depository.getAddress(),
+    depository.entityProvider(),
+    entityProvider
+      ? entityProvider.shareDepository().then(
+          value => ({ ok: true as const, value }),
+          error => ({ ok: false as const, error }),
+        )
+      : Promise.resolve(null),
+  ]);
+  const depositoryAddress = canonicalJStackAddress(`${context}:depository`, rawDepositoryAddress);
+  const linked = canonicalJStackAddress(`${context}:linked_entity_provider`, rawLinked);
   if (linked !== configured) {
     throw new Error(
       `J_STACK_ENTITY_PROVIDER_MISMATCH:${context}` +
       `:depository=${depositoryAddress}:configured=${configured}:linked=${linked}`,
     );
   }
-  if (entityProvider) {
+  if (reverseResult) {
+    if (!reverseResult.ok) throw reverseResult.error;
     const reverseLinked = canonicalJStackAddress(
       `${context}:linked_share_depository`,
-      await entityProvider.shareDepository(),
+      reverseResult.value,
     );
     if (reverseLinked !== depositoryAddress) {
       throw new Error(

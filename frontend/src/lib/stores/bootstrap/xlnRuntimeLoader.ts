@@ -15,8 +15,15 @@ export async function getXLN(): Promise<XLNModule> {
 	if (xlnLoadPromise) return xlnLoadPromise;
 
 	xlnLoadPromise = (async () => {
-		// Cache-bust runtime module per page load; stale runtime.js caused prod-debug desync.
-		const runtimeUrl = new URL(`/runtime.js?v=${Date.now()}`, window.location.origin).href;
+		// Version by deployVersion when known so repeat loads hit HTTP + V8 bytecode cache while redeploys bust immediately.
+		let version = '';
+		try {
+			version = typeof localStorage !== 'undefined' ? String(localStorage.getItem('xln-deploy-version') || '').trim() : '';
+		} catch {
+			version = '';
+		}
+		const tag = version ? encodeURIComponent(version) : String(Date.now());
+		const runtimeUrl = new URL(`/runtime.js?v=${tag}`, window.location.origin).href;
 		const loaded: unknown = await import(/* @vite-ignore */ runtimeUrl);
 		if (!isXLNModuleLoaded(loaded)) {
 			throw new Error('RUNTIME_API_MISMATCH: runtime.js is missing required bootstrap exports');

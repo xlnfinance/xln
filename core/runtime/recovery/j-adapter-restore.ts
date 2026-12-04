@@ -317,17 +317,21 @@ export const rehydrateRestoredRuntimeInfra = async (
 ): Promise<void> => {
   normalizeRestoredJReplicas(env);
   applyTrustedJurisdictionRpcBindings(env, options.trustedJurisdictionRpcBindings ?? []);
-  await options.loadGossipProfiles(env);
-
   options.assertPersistedContractConfigReady(env, 'loadEnvFromDB post-replay');
 
-  if (!env.state.jReplicas || env.state.jReplicas.size === 0) return;
+  if (!env.state.jReplicas || env.state.jReplicas.size === 0) {
+    await options.loadGossipProfiles(env);
+    return;
+  }
 
-  const restored = await connectRestoredJAdapters(env, {
-    allowBrowserVm: Boolean(env.browserVMState),
-    attempts: 5,
-    ...(options.tolerateUnreachableJurisdictions ? { tolerateUnreachable: true } : {}),
-  });
+  const [, restored] = await Promise.all([
+    options.loadGossipProfiles(env),
+    connectRestoredJAdapters(env, {
+      allowBrowserVm: Boolean(env.browserVMState),
+      attempts: 5,
+      ...(options.tolerateUnreachableJurisdictions ? { tolerateUnreachable: true } : {}),
+    }),
+  ]);
   const attached: RestoredJAdapter[] = [];
   try {
     const browserVM = validateRestoredBrowserVM(restored, options.assertBrowserVMJurisdiction);

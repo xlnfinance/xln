@@ -42,6 +42,29 @@ export type Toast = {
 export type PlaceKey = 'onchain' | 'reserve' | 'accounts';
 export type PlaceVisibility = Record<PlaceKey, boolean>;
 
+function sameExternalWallet(a: ExternalWallet | null, b: ExternalWallet | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.owner !== b.owner || a.depository !== b.depository || a.native !== b.native) return false;
+  if (a.rows.length !== b.rows.length || a.catalog.length !== b.catalog.length) return false;
+  for (let i = 0; i < a.rows.length; i += 1) {
+    const left = a.rows[i];
+    const right = b.rows[i];
+    if (
+      !left ||
+      !right ||
+      left.tokenId !== right.tokenId ||
+      left.balance !== right.balance ||
+      left.allowance !== right.allowance ||
+      left.error !== right.error ||
+      left.allowanceError !== right.allowanceError
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 const VAULTS_KEY = 'xln-ui-vaults';
 const ACTIVE_VAULT_KEY = 'xln-ui-active-vault';
 const THEME_KEY = 'xln-ui-theme';
@@ -375,12 +398,28 @@ export const useApp = create<AppState>((set, get) => ({
   booting: false,
   setBooting: booting => set({ booting }),
   setAdapterState: state =>
-    set({
-      ...(state.status !== undefined ? { adapterStatus: state.status } : {}),
-      ...(state.height !== undefined ? { height: state.height } : {}),
-      ...(state.commandReady !== undefined ? { commandReady: state.commandReady } : {}),
-      ...(state.commandReadyReason !== undefined ? { commandReadyReason: state.commandReadyReason } : {}),
-      ...(state.operatorRuntimeId !== undefined ? { operatorRuntimeId: state.operatorRuntimeId } : {}),
+    set(prev => {
+      const nextStatus = state.status !== undefined ? state.status : prev.adapterStatus;
+      const nextHeight = state.height !== undefined ? state.height : prev.height;
+      const nextReady = state.commandReady !== undefined ? state.commandReady : prev.commandReady;
+      const nextReason = state.commandReadyReason !== undefined ? state.commandReadyReason : prev.commandReadyReason;
+      const nextOperator = state.operatorRuntimeId !== undefined ? state.operatorRuntimeId : prev.operatorRuntimeId;
+      if (
+        nextStatus === prev.adapterStatus &&
+        nextHeight === prev.height &&
+        nextReady === prev.commandReady &&
+        nextReason === prev.commandReadyReason &&
+        nextOperator === prev.operatorRuntimeId
+      ) {
+        return prev;
+      }
+      return {
+        adapterStatus: nextStatus,
+        height: nextHeight,
+        commandReady: nextReady,
+        commandReadyReason: nextReason,
+        operatorRuntimeId: nextOperator,
+      };
     }),
 
   activeEntityId: null,
@@ -388,7 +427,11 @@ export const useApp = create<AppState>((set, get) => ({
 
   externalWallet: null,
   tokenCatalog: [],
-  setExternalWallet: wallet => set({ externalWallet: wallet, tokenCatalog: wallet?.catalog ?? [] }),
+  setExternalWallet: wallet =>
+    set(prev => {
+      if (sameExternalWallet(prev.externalWallet, wallet)) return prev;
+      return { externalWallet: wallet, tokenCatalog: wallet?.catalog ?? [] };
+    }),
 
   selectedTokenId: asTokenId(1),
   setSelectedTokenId: tokenId => set({ selectedTokenId: asTokenId(tokenId) }),

@@ -431,7 +431,6 @@ const CROSS_FILES = {
     'src/lib/components/Entity/move-routes.ts',
     'src/lib/components/Trading/OrderbookPanel.svelte',
     'src/lib/components/Trading/orderbook-relay-url.ts',
-    'src/lib/stores/network/routePreviewStore.ts',
     'src/lib/utils/identity/jurisdictionBadge.ts',
   ],
   tests: [
@@ -685,7 +684,6 @@ const PERFORMANCE_FILES = {
     'core/scripts/operations/hlt/replay/replay-hub-recording.ts',
     'core/scripts/operations/hlt/lanes/sovereign-runtime-host.ts',
     'core/scripts/operations/hlt/boundary/environment-manifest.ts',
-    'core/scripts/operations/benchmark/runtime/hlt-profile-report.ts',
     'core/__tests__/operations/hlt/hlt-payments.test.ts',
     'core/__tests__/operations/hlt/hlt-report.test.ts',
     'core/__tests__/runtime/transport/runtime-output-routing.test.ts',

@@ -39,6 +39,16 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 	const [selectedId, setSelectedId] = useState<string | null>(() =>
 		typeof location.state?.movementId === 'string' ? location.state.movementId : null);
 	const [search, setSearch] = useState('');
+	const [debouncedSearch, setDebouncedSearch] = useState('');
+	useEffect(() => {
+		const trimmed = search.trim();
+		if (!trimmed) {
+			setDebouncedSearch('');
+			return;
+		}
+		const timer = window.setTimeout(() => setDebouncedSearch(trimmed), 150);
+		return () => window.clearTimeout(timer);
+	}, [search]);
 	// A page, not a ceiling: the books outlive any fixed number of rows.
 	const [cursors, setCursors] = useState<Array<number | null>>([null]);
 	const [from, setFrom] = useState('');
@@ -46,12 +56,12 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 	const limit = PAGE;
 	const filters = useMemo(() => ({
 		...(cursors.at(-1) !== null ? { beforeHeight: cursors.at(-1)! } : {}),
-		...(search.trim() ? { q: search.trim() } : {}),
+		...(debouncedSearch ? { q: debouncedSearch } : {}),
 		// Day filters: from the start of the first day to the end of the last, in local time.
 		...(from ? { fromTimestamp: new Date(`${from}T00:00:00`).getTime() } : {}),
 		...(to ? { toTimestamp: new Date(`${to}T23:59:59.999`).getTime() } : {}),
 		scanLimit: 1000,
-	}), [cursors, search, from, to]);
+	}), [cursors, debouncedSearch, from, to]);
 	const types = FILTERS.find(entry => entry.id === filter)?.types ?? USER_ACTIVITY_TYPES;
 	const accountIds = useMemo(() => wallet.accounts.map(account => account.counterpartyId), [wallet.accounts]);
 	const { movements: loaded, loading, error, nextBeforeHeight, partial } = useMovements(filter === 'swaps' ? null : entityId, types, limit, accountIds, filters);

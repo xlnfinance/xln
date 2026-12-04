@@ -4,11 +4,9 @@ import { applyThemeToDocument } from '../utils/themes';
 import {
   DEFAULT_UI_STYLE,
   applyUiStyleToDocument,
-  exportUiSettings,
-  normalizeImportedUiSettings,
   normalizeUiStyle,
 } from '../utils/ui-style';
-import { normalizeWsUrl, sameWsEndpoint } from '#lib/utils/runtime/wsUrl.ts';
+import { normalizeWsUrl } from '#lib/utils/runtime/wsUrl.ts';
 import { errorLog } from './errorLogStore';
 import {
   DEFAULT_XLN_MASCOT_DOCK,
@@ -17,6 +15,7 @@ import {
 
 const VALID_BAR_COLOR_MODES: readonly BarColorMode[] = ['rgy', 'theme', 'token'] as const;
 const VALID_ACCOUNT_DELTA_VIEW_MODES: readonly AccountDeltaViewMode[] = ['per-token', 'aggregated'] as const;
+
 const ACCOUNT_BAR_USD_PER_100PX_MIN = 10;
 const ACCOUNT_BAR_USD_PER_100PX_MAX = 10_000;
 const ACCOUNT_BAR_USD_PER_100PX_DEFAULT = 2_000;
@@ -169,80 +168,9 @@ const settingsOperations = {
     applyUiStyleToDocument(get(settings).uiStyle);
   },
 
-  // Update bar color mode
-  setBarColorMode(mode: string) {
-    const safe: BarColorMode = VALID_BAR_COLOR_MODES.includes(mode as BarColorMode)
-      ? (mode as BarColorMode)
-      : 'rgy';
-    settings.update(current => ({ ...current, barColorMode: safe }));
-    this.saveToStorage();
-  },
-
   setBarLayout(layout: BarLayoutMode) {
     const next: BarLayoutMode = layout === 'sides' ? 'sides' : 'center';
     settings.update(current => ({ ...current, barLayout: next }));
-    this.saveToStorage();
-  },
-
-  // Update dropdown mode
-  setDropdownMode(mode: 'signer-first' | 'entity-first') {
-    settings.update(current => ({ ...current, dropdownMode: mode }));
-    this.saveToStorage();
-  },
-
-  // Toggle dropdown mode
-  toggleDropdownMode() {
-    const current = get(settings);
-    this.setDropdownMode(current.dropdownMode === 'signer-first' ? 'entity-first' : 'signer-first');
-  },
-
-  // Update runtime frame delay
-  setRuntimeDelay(delay: number) {
-    settings.update(current => ({ ...current, runtimeDelay: delay }));
-    this.saveToStorage();
-  },
-
-  setBalanceRefreshMs(_refreshMs: number) {
-    settings.update(current => ({ ...current, balanceRefreshMs: CANONICAL_BALANCE_REFRESH_MS }));
-    this.saveToStorage();
-  },
-
-  setRelayUrl(relayUrl: string) {
-    const canonical = resolveDefaultRelayUrl();
-    if (!sameWsEndpoint(relayUrl, canonical)) {
-      errorLog.log('RELAY_OVERRIDE_BLOCKED: one-relay mode forced', 'Settings', { canonical, requested: relayUrl });
-    }
-    settings.update(current => ({ ...current, relayUrl: canonical }));
-    this.saveToStorage();
-  },
-
-  // Update portfolio scale
-  setPortfolioScale(scale: number) {
-    settings.update(current => ({ ...current, portfolioScale: scale }));
-    this.saveToStorage();
-  },
-
-  // Update compact numbers display
-  setCompactNumbers(compact: boolean) {
-    settings.update(current => ({ ...current, compactNumbers: compact }));
-    this.saveToStorage();
-  },
-
-  // Update verbose logging
-  setVerboseLogging(verbose: boolean) {
-    settings.update(current => ({ ...current, verboseLogging: verbose }));
-    this.saveToStorage();
-  },
-
-  // Update token amount precision (2..18)
-  setTokenPrecision(precision: number) {
-    const clamped = Math.max(2, Math.min(18, Math.floor(Number(precision) || 2)));
-    settings.update(current => ({ ...current, tokenPrecision: clamped }));
-    this.saveToStorage();
-  },
-
-  setShowTokenIcons(show: boolean) {
-    settings.update(current => ({ ...current, showTokenIcons: !!show }));
     this.saveToStorage();
   },
 
@@ -261,11 +189,6 @@ const settingsOperations = {
     this.saveToStorage();
   },
 
-  setLiteMode(enabled: boolean) {
-    settings.update(current => ({ ...current, liteMode: !!enabled }));
-    this.saveToStorage();
-  },
-
   setAccountBarUsdPerPx(value: number) {
     const next = clampAccountBarUsdPerPx(value);
     settings.update(current => ({ ...current, accountBarUsdPerPx: next }));
@@ -276,20 +199,9 @@ const settingsOperations = {
     this.setAccountBarUsdPerPx(Number(value) / 100);
   },
 
-  setAccountDeltaViewMode(mode: AccountDeltaViewMode) {
-    const safe: AccountDeltaViewMode = VALID_ACCOUNT_DELTA_VIEW_MODES.includes(mode) ? mode : defaultSettings.accountDeltaViewMode;
-    settings.update(current => ({ ...current, accountDeltaViewMode: safe }));
-    this.saveToStorage();
-  },
-
   setAccountSkin(skin: AccountSkin) {
     const safe: AccountSkin = skin === 'apple' ? 'apple' : 'classic';
     settings.update(current => ({ ...current, accountSkin: safe }));
-    this.saveToStorage();
-  },
-
-  toggleAccountSkin() {
-    settings.update(current => ({ ...current, accountSkin: current.accountSkin === 'apple' ? 'classic' : 'apple' }));
     this.saveToStorage();
   },
 
@@ -298,34 +210,6 @@ const settingsOperations = {
     const safe: AccountBarStyle = valid.includes(style) ? style : 'hairline';
     settings.update(current => ({ ...current, accountBarStyle: safe }));
     this.saveToStorage();
-  },
-
-  // Get component state (expanded/collapsed)
-  getComponentState(componentId: string): boolean {
-    const current = get(settings);
-    if (current.componentStates[componentId] !== undefined) {
-      return current.componentStates[componentId];
-    }
-
-    return false;
-  },
-
-  // Set component state
-  setComponentState(componentId: string, isExpanded: boolean) {
-    settings.update(current => ({
-      ...current,
-      componentStates: {
-        ...current.componentStates,
-        [componentId]: isExpanded
-      }
-    }));
-    this.saveToStorage();
-  },
-
-  // Toggle component state
-  toggleComponentState(componentId: string) {
-    const currentState = this.getComponentState(componentId);
-    this.setComponentState(componentId, !currentState);
   },
 
   // Reset to defaults
@@ -353,24 +237,6 @@ const settingsOperations = {
     const current = get(settings);
     if (partial.theme) applyThemeToDocument(current.theme);
     if (partial.uiStyle) applyUiStyleToDocument(current.uiStyle);
-  },
-
-  exportUiSettingsJson(): string {
-    return JSON.stringify(exportUiSettings(get(settings)), null, 2);
-  },
-
-  importUiSettingsJson(raw: string) {
-    const parsed = JSON.parse(raw);
-    const next = normalizeImportedUiSettings(parsed);
-    settings.update(current => ({
-      ...current,
-      ...next,
-      uiStyle: normalizeUiStyle(next.uiStyle ?? current.uiStyle),
-    }));
-    this.saveToStorage();
-    const current = get(settings);
-    applyThemeToDocument(current.theme);
-    applyUiStyleToDocument(current.uiStyle);
   },
 
   // Initialize settings

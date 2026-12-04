@@ -110,36 +110,38 @@ export const readEntityProvenValuesFromStorage = async (input: {
     authenticatedBlockHash: input.authenticatedBlockHash,
     fail,
   });
-  const board = await readCertifiedBoardAnchor({
-    send: input.send,
-    jurisdiction: input.jurisdiction,
-    blockNumber: input.blockNumber,
-    authenticatedStateRoot: base.stateRoot,
-  });
-  const reserves = await readReserveAnchor({
-    send: input.send,
-    jurisdiction: input.jurisdiction,
-    blockNumber: input.blockNumber,
-    authenticatedBlockHash: input.authenticatedBlockHash,
-    entityIds: [entityId],
-    base,
-  });
-  const actionNonces = await readEntityActionNonces({
-    send: input.send,
-    entityProviderAddress: String(input.jurisdiction.entityProviderAddress ?? ''),
-    blockNumber: input.blockNumber,
-    stateRoot: base.stateRoot,
-    entityIds: [entityId],
-  });
-  const debts = await readOutDebtAnchor({
-    send: input.send,
-    jurisdiction: input.jurisdiction,
-    blockNumber: input.blockNumber,
-    authenticatedBlockHash: input.authenticatedBlockHash,
-    debtorIds: [...new Set([entityId, ...input.inDebtorIds.map(debtor => provenValuesBytes32(debtor, 'debtor'))])],
-    ...(input.heldTokenIds === undefined ? {} : { heldTokenIds: input.heldTokenIds }),
-    base,
-  });
+  const [board, reserves, actionNonces, debts] = await Promise.all([
+    readCertifiedBoardAnchor({
+      send: input.send,
+      jurisdiction: input.jurisdiction,
+      blockNumber: input.blockNumber,
+      authenticatedStateRoot: base.stateRoot,
+    }),
+    readReserveAnchor({
+      send: input.send,
+      jurisdiction: input.jurisdiction,
+      blockNumber: input.blockNumber,
+      authenticatedBlockHash: input.authenticatedBlockHash,
+      entityIds: [entityId],
+      base,
+    }),
+    readEntityActionNonces({
+      send: input.send,
+      entityProviderAddress: String(input.jurisdiction.entityProviderAddress ?? ''),
+      blockNumber: input.blockNumber,
+      stateRoot: base.stateRoot,
+      entityIds: [entityId],
+    }),
+    readOutDebtAnchor({
+      send: input.send,
+      jurisdiction: input.jurisdiction,
+      blockNumber: input.blockNumber,
+      authenticatedBlockHash: input.authenticatedBlockHash,
+      debtorIds: [...new Set([entityId, ...input.inDebtorIds.map(debtor => provenValuesBytes32(debtor, 'debtor'))])],
+      ...(input.heldTokenIds === undefined ? {} : { heldTokenIds: input.heldTokenIds }),
+      base,
+    }),
+  ]);
   const batchNonce = reserves.batchNonces.get(entityId) ?? fail('NONCE_MISSING', `batch:${entityId}`);
   const storedActionNonce = actionNonces.get(entityId) ?? fail('NONCE_MISSING', `action:${entityId}`);
   const values = buildProvenValuesRoot({

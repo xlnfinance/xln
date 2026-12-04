@@ -776,12 +776,16 @@ const prepareStorageFrameSave = async (options: StorageFrameSaveOptions) => {
     };
   }
   const openStartedAt = options.getPerfMs();
-  if (!(await options.tryOpenDb(options.env))) {
+  const [currentOpened, walOpened] = await Promise.all([
+    options.tryOpenDb(options.env),
+    options.tryOpenRuntimeWalDb(options.env),
+  ]);
+  if (!currentOpened) {
     throw new Error('STORAGE_CURRENT_DB_UNAVAILABLE');
   }
   const db = options.getRuntimeDb(options.env);
   const currentDbOpenedAt = options.getPerfMs();
-  if (!(await options.tryOpenRuntimeWalDb(options.env))) {
+  if (!walOpened) {
     throw new Error('STORAGE_RUNTIME_WAL_UNAVAILABLE');
   }
   const walDb = options.getRuntimeWalDb(options.env);

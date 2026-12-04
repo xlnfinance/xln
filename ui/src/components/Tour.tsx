@@ -21,6 +21,11 @@ const dom: TourContext['dom'] = {
 
 /** Guidance stays in page flow: it never covers controls, moves focus, or signs on the user's behalf. */
 export function Tour() {
+  const active = useApp(s => s.tour.active);
+  return active ? <ActiveTour /> : null;
+}
+
+function ActiveTour() {
   const navigate = useNavigate();
   const tour = useApp(s => s.tour);
   const setTour = useApp(s => s.setTour);
@@ -29,12 +34,12 @@ export function Tour() {
   const [tick, setTick] = useState(0);
   const guide = useRef<HTMLElement>(null);
   const index = Math.max(0, Math.min(tour.index, TOUR_STEPS.length - 1));
-  const step = tour.active ? TOUR_STEPS[index] : undefined;
+  const step = TOUR_STEPS[index];
   const trade = useTradeCompletion(step?.id === 'trade', wallet.entityId);
   const observations = useTourObservations();
   const openedReceipt = useReceipts(s => s.opened);
   const runtimeId = getAdapter()?.runtimeId ?? '';
-  const { creditOfficerUnavailable, error: creditOfficerError } = useCreditOfficerStatus(tour.active);
+  const { creditOfficerUnavailable, error: creditOfficerError } = useCreditOfficerStatus(true);
   const start = useRef<TourBaseline | null>(null);
   start.current = tourBaseline(start.current, step?.id ?? '', wallet);
   const before = start.current?.step === step?.id ? start.current?.wallet : undefined;

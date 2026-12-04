@@ -95,7 +95,7 @@ describe('push wake registration frontend contract', () => {
     const unregisterSignature = await wallet.signMessage(unregisterPayload.message);
     const unregisterRequest = buildPushWakeUnregisterRequest(runtimeId, registrationPayload.tokenHash, signedAt, unregisterSignature);
     const verifiedUnregister = verifyPushUnregister(unregisterRequest, { now: signedAt });
-    expect(verifiedUnregister).toEqual({ runtimeId, tokenHash: registrationPayload.tokenHash });
+    expect(verifiedUnregister).toEqual({ runtimeId, tokenHash: registrationPayload.tokenHash, signedAt });
     expect('token' in unregisterRequest).toBe(false);
   });
 

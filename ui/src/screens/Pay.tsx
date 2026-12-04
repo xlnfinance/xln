@@ -201,7 +201,7 @@ export function Pay() {
 					setQuoting(false);
 				});
 		};
-		timer = setTimeout(attempt, 250);
+		timer = setTimeout(attempt, invoice ? 0 : 80);
 		return () => {
 			clearTimeout(timer);
 			quoteSeq.current += 1;

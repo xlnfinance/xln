@@ -7,10 +7,11 @@ export function WalletScale({ children }: { children: ReactNode }) {
   const fitScale = useApp(s => s.fitScale);
   const scaleMode = useApp(s => s.scaleMode);
   useLayoutEffect(() => {
-    const bars = Array.from(root.current!.querySelectorAll<HTMLElement>('[data-bar-usd]'));
+    const container = root.current;
+    if (!container || scaleMode !== 'auto') return;
     const fit = () => {
       let limiting = { usd: 0, width: 1 };
-      for (const bar of bars) {
+      for (const bar of container.querySelectorAll<HTMLElement>('[data-bar-usd]')) {
         const usd = Number(bar.dataset['barUsd']);
         const width = bar.getBoundingClientRect().width;
         if (width > 0 && usd / width > limiting.usd / limiting.width) limiting = { usd, width };
@@ -19,9 +20,9 @@ export function WalletScale({ children }: { children: ReactNode }) {
     };
     fit();
     const observer = new ResizeObserver(fit);
-    bars.forEach(bar => observer.observe(bar));
+    observer.observe(container);
     return () => observer.disconnect();
-  }, [children, fitScale, scaleMode]);
+  }, [fitScale, scaleMode]);
   return (
     <div ref={root} className="screen wallet-home fade-in">
       {children}

@@ -52,16 +52,30 @@ const normalize = (value: unknown): string =>
     .trim()
     .toLowerCase();
 
+const embeddedRegistryCache = new Map<string, Awaited<ReturnType<Awaited<ReturnType<typeof hostedJAdapter>>['getTokenRegistry']>>>();
+const remoteCatalogCache = new Map<string, Awaited<ReturnType<typeof fetchExternalTokenCatalog>>>();
+
 /** One snapshot of the signer's ERC20 balances and Depository allowances at the chain head. */
-export async function readExternalWallet(entityId: string, signerId: string): Promise<ExternalWallet> {
-  if (requireAdapter().mode === 'remote') return readRemoteExternalWallet(entityId, signerId);
+export async function readExternalWallet(
+  entityId: string,
+  signerId: string,
+  knownDepository?: string,
+): Promise<ExternalWallet> {
+  if (requireAdapter().mode === 'remote') return readRemoteExternalWallet(entityId, signerId, knownDepository);
   const jadapter = await hostedJAdapter(entityId, signerId);
-  const registry = await jadapter.getTokenRegistry();
+  const depository = normalize(jadapter.addresses.depository);
+  const cachedRegistry = embeddedRegistryCache.get(depository);
+  const [registry, rawBlock] = await Promise.all([
+    cachedRegistry ? Promise.resolve(cachedRegistry) : jadapter.getTokenRegistry().then(list => {
+      if (list.length > 0) embeddedRegistryCache.set(depository, list);
+      return list;
+    }),
+    jadapter.getCurrentBlockNumber?.() ?? jadapter.provider.getBlockNumber(),
+  ]);
   // readWalletSnapshot reads ERC-20 balanceOf/allowance. ERC-1155 company
   // classes share one provider address; keep their metadata in the full catalog.
   const tokens = registry.filter(token => token.tokenType === 0 && isAddress(token.address));
-  const depository = normalize(jadapter.addresses.depository);
-  const headBlockNumber = Number(await (jadapter.getCurrentBlockNumber?.() ?? jadapter.provider.getBlockNumber()));
+  const headBlockNumber = Number(rawBlock);
   const snapshot = await jadapter.readWalletSnapshot({
     owner: signerId,
     tokenAddresses: tokens.map(token => token.address),
@@ -72,14 +86,20 @@ export async function readExternalWallet(entityId: string, signerId: string): Pr
   const tokenErrors = new Map(
     (snapshot.tokenErrors ?? []).map(entry => [normalize(entry.tokenAddress), String(entry.error || 'read failed')]),
   );
+  const allowanceErrors = new Map(
+    (snapshot.allowanceErrors ?? [])
+      .filter(entry => normalize(entry.spender) === depository)
+      .map(entry => [normalize(entry.tokenAddress), entry.error]),
+  );
   const rows: ExternalWalletRow[] = tokens.map((token, index) => {
-    const error = tokenErrors.get(normalize(token.address));
-    const allowanceError = snapshot.allowanceErrors?.find(entry => normalize(entry.tokenAddress) === normalize(token.address) && normalize(entry.spender) === depository)?.error;
+    const tokenAddr = normalize(token.address);
+    const error = tokenErrors.get(tokenAddr);
+    const allowanceError = allowanceErrors.get(tokenAddr);
     return {
       tokenId: asTokenId(Number(token.tokenId)),
       symbol: token.symbol,
       name: token.name,
-      address: normalize(token.address),
+      address: tokenAddr,
       decimals: asTokenDecimals(Number(token.decimals)),
       balance: error ? 0n : requireExternalSnapshotBigInt(snapshot.tokenBalances[index], `tokenBalance:${token.address}`),
       allowance: allowanceError ? null : requireExternalSnapshotBigInt(snapshot.allowances[index], `allowance:${token.address}`),
@@ -103,16 +123,28 @@ export async function readExternalWallet(entityId: string, signerId: string): Pr
 }
 
 /** Remote wallets use the same validated HTTP catalog/snapshot reader as the full wallet. */
-async function readRemoteExternalWallet(entityId: string, signerId: string): Promise<ExternalWallet> {
-  const frame = await requireAdapter().read<RuntimeAdapterViewFrame>('view-frame', {
-    entityId,
-    accountsLimit: 1,
-    booksLimit: 1,
-  });
-  const depository = String(frame.activeEntity?.core?.config.jurisdiction?.depositoryAddress || '');
+async function readRemoteExternalWallet(
+  entityId: string,
+  signerId: string,
+  knownDepository?: string,
+): Promise<ExternalWallet> {
+  let depository = String(knownDepository || '');
+  if (!isAddress(depository)) {
+    const frame = await requireAdapter().read<RuntimeAdapterViewFrame>('view-frame', {
+      entityId,
+      accountsLimit: 1,
+      booksLimit: 1,
+    });
+    depository = String(frame.activeEntity?.core?.config.jurisdiction?.depositoryAddress || '');
+  }
   if (!isAddress(depository)) throw new Error('JURISDICTION_DEPOSITORY_UNAVAILABLE');
   const apiBase = resolveApiBase();
-  const registry = await fetchExternalTokenCatalog(apiBase, entityId);
+  const catalogKey = `${apiBase}|${normalize(entityId)}|${normalize(depository)}`;
+  let registry = remoteCatalogCache.get(catalogKey);
+  if (!registry) {
+    registry = await fetchExternalTokenCatalog(apiBase, entityId);
+    if (registry.length > 0) remoteCatalogCache.set(catalogKey, registry);
+  }
   const tokens = registry.filter(token => token.tokenType === 0);
   const snapshot = await requestExternalWalletSnapshot(
     apiBase,
@@ -125,11 +157,19 @@ async function readRemoteExternalWallet(entityId: string, signerId: string): Pro
   const headBlockNumber = snapshot.headBlockNumber;
   if (typeof headBlockNumber !== 'number' || !Number.isSafeInteger(headBlockNumber))
     throw new Error('EXTERNAL_WALLET_HEAD_MISSING');
+  const normDepository = normalize(depository);
+  const tokenErrors = new Map(
+    (snapshot.tokenErrors ?? []).map(entry => [normalize(entry.tokenAddress), entry.error]),
+  );
+  const allowanceErrors = new Map(
+    (snapshot.allowanceErrors ?? [])
+      .filter(entry => normalize(entry.spender) === normDepository)
+      .map(entry => [normalize(entry.tokenAddress), entry.error]),
+  );
   const rows = tokens.map((token, index) => {
-    const error = snapshot.tokenErrors?.find(
-      entry => normalize(entry.tokenAddress) === normalize(token.address),
-    )?.error;
-    const allowanceError = snapshot.allowanceErrors?.find(entry => normalize(entry.tokenAddress) === normalize(token.address) && normalize(entry.spender) === normalize(depository))?.error;
+    const tokenAddr = normalize(token.address);
+    const error = tokenErrors.get(tokenAddr);
+    const allowanceError = allowanceErrors.get(tokenAddr);
     return {
       tokenId: asTokenId(token.tokenId!),
       symbol: token.symbol,
@@ -230,7 +270,7 @@ export function requestExternalWalletRefresh(): void {
   window.dispatchEvent(new Event(EXTERNAL_WALLET_REFRESH));
 }
 
-export function useExternalWalletSync(entityId: string, signerId: string) {
+export function useExternalWalletSync(entityId: string, signerId: string, knownDepository?: string) {
   const setExternalWallet = useApp(s => s.setExternalWallet);
   const [snapshot, setSnapshot] = useState<{
     entityId: string;
@@ -243,6 +283,11 @@ export function useExternalWalletSync(entityId: string, signerId: string) {
     let reading = false;
     let requested = false;
     let timer: ReturnType<typeof setTimeout>;
+    const schedule = (delayMs: number): void => {
+      clearTimeout(timer);
+      if (cancelled || document.visibilityState === 'hidden') return;
+      timer = setTimeout(() => void refresh(), delayMs);
+    };
     const refresh = async (): Promise<void> => {
       if (reading) {
         requested = true;
@@ -252,10 +297,14 @@ export function useExternalWalletSync(entityId: string, signerId: string) {
       reading = true;
       requested = false;
       try {
-        const wallet = await readExternalWallet(entityId, signerId);
+        const wallet = await readExternalWallet(entityId, signerId, knownDepository);
         if (!cancelled) {
           setExternalWallet(wallet);
-          setSnapshot({ entityId, error: '', sourceAdvance: null });
+          setSnapshot(prev =>
+            prev.entityId === entityId && prev.error === '' && prev.sourceAdvance === null
+              ? prev
+              : { entityId, error: '', sourceAdvance: null },
+          );
         }
       } catch (error) {
         if (!cancelled) {
@@ -269,14 +318,19 @@ export function useExternalWalletSync(entityId: string, signerId: string) {
       } finally {
         reading = false;
         // An external ERC20 receipt need not create a Runtime frame. Poll only
-        // after the previous read completes; frame traffic must not starve it.
-        if (!cancelled) timer = setTimeout(() => void refresh(), requested ? 0 : 3_000);
+        // after the previous read completes; pause while hidden to stop idle RPC churn.
+        schedule(requested ? 0 : 3_000);
       }
     };
     const request = (): void => {
       void refresh();
     };
+    const onVisibility = (): void => {
+      if (document.visibilityState === 'visible') void refresh();
+      else clearTimeout(timer);
+    };
     window.addEventListener(EXTERNAL_WALLET_REFRESH, request);
+    document.addEventListener('visibilitychange', onVisibility);
     // Defer only to the next turn so cleanup can cancel an abandoned mount;
     // the first verified snapshot is required before any wallet action opens.
     timer = setTimeout(request, 0);
@@ -284,8 +338,9 @@ export function useExternalWalletSync(entityId: string, signerId: string) {
       cancelled = true;
       clearTimeout(timer);
       window.removeEventListener(EXTERNAL_WALLET_REFRESH, request);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [entityId, signerId, setExternalWallet]);
+  }, [entityId, signerId, knownDepository, setExternalWallet]);
   return {
     ready: Boolean(entityId) && snapshot.entityId === entityId,
     error: snapshot.error,

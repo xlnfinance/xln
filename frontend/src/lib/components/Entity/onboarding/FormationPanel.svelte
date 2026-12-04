@@ -9,7 +9,6 @@
   import { getXLN, registerActiveNumberedEntities, submitRuntimeInput } from '../../../stores/xlnStore';
   import { errorLog } from '../../../stores/errorLogStore';
   import { activeRuntime } from '../../../stores/vault/vaultStore';
-  import { tabOperations } from '../../../stores/ui/tabStore';
   import { generateLazyEntityIdPreview } from '../../../utils/identity/lazyEntityId';
   import { Plus, X, Shield, Hash, UserRound, UsersRound, Zap } from 'lucide-svelte';
   import {
@@ -241,10 +240,8 @@
           })],
           entityInputs: [],
         });
-        tabOperations.addTab(entityId, localSignerId, selectedJurisdiction);
         success = `Entity created: ${formatShortId(entityId)}`;
       } else if (entityType === 'numbered' && numberedImported) {
-        tabOperations.addTab(entityId, localSignerId, selectedJurisdiction);
         success = `Entity created: ${formatShortId(entityId)}`;
       } else {
         success = `Board created: ${formatShortId(entityId)}. Import this configuration in a member wallet.`;
