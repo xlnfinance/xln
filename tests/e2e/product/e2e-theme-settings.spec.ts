@@ -16,7 +16,7 @@ test(
   'settings theme select updates document theme and persists selected option',
   { tag: '@functional' },
   async ({ page }) => {
-    await page.goto(`${APP_BASE_URL}/app`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${APP_BASE_URL}/ui/`, { waitUntil: 'domcontentloaded' });
     const identity = await createWalletIdentity(page, `theme-${Date.now()}`, randomMnemonic());
     await page.getByTestId('nav-settings').locator('visible=true').first().click();
     for (const theme of ['light', 'dark'] as const) {
@@ -46,7 +46,7 @@ test(
   'settings toggles the xln guide without leaving the workspace',
   { tag: '@functional' },
   async ({ page }, testInfo) => {
-    await page.goto(`${APP_BASE_URL}/app`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${APP_BASE_URL}/ui/`, { waitUntil: 'domcontentloaded' });
     const identity = await createWalletIdentity(page, `guide-${Date.now()}`, randomMnemonic());
     await page.getByTestId('nav-settings').locator('visible=true').first().click();
     const toggle = page.getByTestId('settings-xln-mascot-toggle');
@@ -119,7 +119,7 @@ test(
   { tag: '@functional' },
   async ({ page }, testInfo) => {
     test.setTimeout(120_000);
-    await page.goto(`${APP_BASE_URL}/app`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${APP_BASE_URL}/ui/`, { waitUntil: 'domcontentloaded' });
     const identity = await createWalletIdentity(page, `consensus-${Date.now()}`, randomMnemonic());
     await page.getByTestId('nav-settings').locator('visible=true').first().click();
     await page.getByTestId('settings-consensus-tab').click();

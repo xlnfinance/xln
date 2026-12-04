@@ -85,7 +85,7 @@ const openReactRemoteWorkspace = async (
   entityId: string,
 ) => {
   const wire = observeRemoteProjection(page, endpoint.wsUrl);
-  await page.goto(remoteRuntimeUrl('/app', endpoint.wsUrl, key), { waitUntil: 'domcontentloaded' });
+  await page.goto(remoteRuntimeUrl('/ui/', endpoint.wsUrl, key), { waitUntil: 'domcontentloaded' });
   await expect(page.getByLabel('Runtime endpoint', { exact: true })).toHaveValue(endpoint.wsUrl);
   expect(wire.responses.has('auth')).toBe(false);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
@@ -530,7 +530,7 @@ test('remote /app opens an existing hub runtime through radapter', { tag: '@func
   const h1 = String(hubs.h1).toLowerCase();
   const endpoint = await resolveHubRuntimeEndpoint(page, baseline, 'H1');
   const key = (await resolveRuntimeImportCapability(page, endpoint, 'admin')).token;
-  await page.goto(remoteRuntimeUrl('/app', endpoint.wsUrl, key), { waitUntil: 'domcontentloaded' });
+  await page.goto(remoteRuntimeUrl('/ui/', endpoint.wsUrl, key), { waitUntil: 'domcontentloaded' });
   await expect(page.getByLabel('Runtime endpoint', { exact: true })).toHaveValue(endpoint.wsUrl);
   await expect(page.getByLabel('Access key · optional', { exact: true })).toHaveValue(key);
   expect(new URL(page.url()).hash).toBe('');
@@ -789,7 +789,7 @@ test('remote /app pasted capability connects without reloading the page', { tag:
   const endpoint = await resolveHubRuntimeEndpoint(page, baseline, 'H1');
   const key = (await resolveRuntimeImportCapability(page, endpoint, 'admin')).token;
   const wire = observeRemoteProjection(page, endpoint.wsUrl);
-  await page.goto(remoteRuntimeUrl('/app', endpoint.wsUrl), { waitUntil: 'domcontentloaded' });
+  await page.goto(remoteRuntimeUrl('/ui/', endpoint.wsUrl), { waitUntil: 'domcontentloaded' });
   await expect(page.getByLabel('Runtime endpoint', { exact: true })).toHaveValue(endpoint.wsUrl, {
     timeout: REMOTE_E2E_WAIT_MS,
   });
@@ -852,7 +852,7 @@ test(
     const h1 = String(hubs.h1).toLowerCase();
     const endpoint = await resolveHubRuntimeEndpoint(page, baseline, 'H1');
     const key = (await resolveRuntimeImportCapability(page, endpoint, 'admin')).token;
-    await page.goto(remoteRuntimeUrl('/app', endpoint.wsUrl, key), { waitUntil: 'domcontentloaded' });
+    await page.goto(remoteRuntimeUrl('/ui/', endpoint.wsUrl, key), { waitUntil: 'domcontentloaded' });
     await expect(page.getByLabel('Runtime endpoint', { exact: true })).toHaveValue(endpoint.wsUrl);
     await page.getByRole('button', { name: 'Connect', exact: true }).click();
     await page.getByRole('button', { name: new RegExp(h1.slice(0, 18)) }).click({ timeout: REMOTE_E2E_WAIT_MS });
@@ -957,7 +957,7 @@ test('context dropdown groups H1 H2 H3 remote runtimes', { tag: '@functional' },
     const entityId = hubs[name.toLowerCase()];
     if (!entityId) throw new Error(`CONTEXT_HUB_ENTITY_MISSING:${name}`);
     entries.push({ name, entityId, runtimeId: endpoint.runtimeId, wsUrl: endpoint.wsUrl, token: capability.token });
-    await page.goto(remoteRuntimeUrl('/app', endpoint.wsUrl, capability.token), { waitUntil: 'domcontentloaded' });
+    await page.goto(remoteRuntimeUrl('/ui/', endpoint.wsUrl, capability.token), { waitUntil: 'domcontentloaded' });
     await expect(page.getByLabel('Runtime endpoint', { exact: true })).toHaveValue(endpoint.wsUrl);
     expect(
       await page.evaluate(() =>
@@ -1138,7 +1138,7 @@ test(
     });
     page.on('pageerror', error => consoleProblems.push(`pageerror: ${error.message}`));
 
-    await page.goto(remoteRuntimeUrl('/app', h1Endpoint.wsUrl, adminKey), { waitUntil: 'domcontentloaded' });
+    await page.goto(remoteRuntimeUrl('/ui/', h1Endpoint.wsUrl, adminKey), { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'Connect', exact: true }).click();
     await page.getByRole('button', { name: new RegExp(h1.slice(0, 18)) }).click();
     await expect(page.getByTestId('home-entity-id')).toHaveText(h1);

@@ -381,7 +381,7 @@ function expectRenderedDeltaClose(actualDelta: number, expectedDelta: number, la
 
 async function reloadAppForProject(page: Page, appBaseUrl: string, projectName: string): Promise<void> {
   if (projectName === 'webkit-mobile') {
-    await page.goto(`${appBaseUrl}/app`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${appBaseUrl}/ui/`, { waitUntil: 'domcontentloaded' });
   } else {
     await page.reload({ waitUntil: 'domcontentloaded' });
   }

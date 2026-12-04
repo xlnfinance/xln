@@ -3,7 +3,7 @@ import { Wallet } from 'ethers';
 import { createWalletIdentity } from '../../../ui/tests/wallet-ui';
 
 async function deriveCompanyOwner(page: import('@playwright/test').Page): Promise<void> {
-  await page.goto('/app');
+  await page.goto('/ui/');
   const mnemonic = Wallet.createRandom().mnemonic;
   if (!mnemonic) throw new Error('ENTITY_FORMATION_E2E_MNEMONIC_UNAVAILABLE');
   await createWalletIdentity(page, `company-owner-${Date.now()}`, mnemonic.phrase);

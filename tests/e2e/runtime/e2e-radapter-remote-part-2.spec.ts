@@ -539,7 +539,7 @@ test(
           row.status === 'observed' &&
           row.request.input.entityInputs?.some(input => input.entityTxs?.some(tx => tx.type === kind)),
       );
-    await page.goto(remoteRuntimeUrl('/app', wsUrl, adminKey), { waitUntil: 'domcontentloaded' });
+    await page.goto(remoteRuntimeUrl('/ui/', wsUrl, adminKey), { waitUntil: 'domcontentloaded' });
     await expect(page.getByLabel('Runtime endpoint', { exact: true })).toHaveValue(wsUrl);
     await page.getByRole('button', { name: 'Connect', exact: true }).click();
     await page.getByRole('button', { name: new RegExp(h1.slice(0, 18)) }).click();
@@ -959,7 +959,7 @@ test(
     const h1Endpoint = await resolveHubRuntimeEndpoint(page, baseline, 'H1');
     const h2Endpoint = await resolveHubRuntimeEndpoint(page, baseline, 'H2');
     const h1Key = (await resolveRuntimeImportCapability(page, h1Endpoint, 'admin')).token;
-    await page.goto(remoteRuntimeUrl('/app', h1Endpoint.wsUrl, h1Key), { waitUntil: 'domcontentloaded' });
+    await page.goto(remoteRuntimeUrl('/ui/', h1Endpoint.wsUrl, h1Key), { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'Connect', exact: true }).click();
     await page.getByRole('button', { name: new RegExp(h1.slice(0, 18)) }).click();
     await expect(page.getByTestId('home-entity-id')).toHaveText(h1);
