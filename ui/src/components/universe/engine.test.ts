@@ -1,4 +1,10 @@
 import { describe, expect, test } from 'bun:test';
+import { generateLazyEntityId } from '@xln/core/entity/factory';
+import { createEmptyEnv, enqueueRuntimeInput, processRuntime } from '@xln/core/runtime';
+import type { JurisdictionConfig } from '@xln/core/node/api/public/runtime-module';
+import { createTestJReplica } from '@xln/core/__tests__/helpers/j-replica';
+import { createTestEntityImportRuntimeTx } from '@xln/core/qa/entity-creation-fixture';
+import { recordRuntimeScenario } from '@xln/core/scenarios/browser-api';
 import {
 	addAccount,
 	addEntity,
@@ -15,6 +21,7 @@ import {
 	stepAnimations,
 	triggerDispute,
 } from './engine';
+import { projectEnvSnapshotToUniverse, projectGraphFrameToUniverse, tokenAmountToUsd } from './runtime-bridge';
 import { getScenarioById, SCENARIOS } from './scenarios';
 
 describe('XLN Universe deterministic engine', () => {
@@ -147,5 +154,93 @@ describe('XLN Universe deterministic engine', () => {
 			for (let i = 0; i < 60; i++) st = stepAnimations(st, 0.08);
 			expect(st.beams.length).toBe(0);
 		}
+	});
+
+	test('projects REAL XLN Runtime EnvSnapshots & RuntimeAdapterGraphFrame into UniverseState with exact RCPAN bounds & pulses', async () => {
+		const env = createEmptyEnv('universe:test-real');
+		env.quietRuntimeLogs = true;
+		env.runtimeConfig = { ...env.runtimeConfig, storage: { ...env.runtimeConfig?.storage, enabled: false } };
+		const addr = (hex: string): string => `0x${hex.repeat(20)}`;
+		const jurisdiction: JurisdictionConfig = {
+			name: 'Ethereum', address: 'rpc://universe-test', chainId: 31337,
+			depositoryAddress: addr('11'), entityRegistryAddress: addr('12'),
+		};
+		env.activeJurisdiction = jurisdiction.name;
+		env.state.jReplicas.set(jurisdiction.name, createTestJReplica({
+			name: jurisdiction.name, rpcs: [jurisdiction.address], chainId: 31337,
+			contracts: { depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress, account: addr('13'), clauseEvaluator: addr('14') },
+		}));
+		const signerA = addr('a1');
+		const signerB = addr('b2');
+		const aliceId = generateLazyEntityId([signerA], 1n, env).toLowerCase();
+		const hubId = generateLazyEntityId([signerB], 1n, env).toLowerCase();
+
+		const { frames } = await recordRuntimeScenario(env, async target => {
+			enqueueRuntimeInput(target, {
+				runtimeTxs: [
+					createTestEntityImportRuntimeTx(target, {
+						entityId: aliceId, signerId: signerA,
+						data: { config: { mode: 'proposer-based', threshold: 1n, validators: [signerA], shares: { [signerA]: 1n }, jurisdiction }, isProposer: true, profileName: 'Alice' },
+					}),
+					createTestEntityImportRuntimeTx(target, {
+						entityId: hubId, signerId: signerB,
+						data: { config: { mode: 'proposer-based', threshold: 1n, validators: [signerB], shares: { [signerB]: 1n }, jurisdiction }, isProposer: true, profileName: 'Clearing Hub' },
+					}),
+				],
+				entityInputs: [],
+			});
+			await processRuntime(target);
+			return target;
+		});
+
+		expect(frames.length).toBeGreaterThanOrEqual(1);
+		const lastSnap = frames[frames.length - 1];
+		expect(lastSnap).toBeDefined();
+		if (lastSnap) {
+			const projected = projectEnvSnapshotToUniverse(lastSnap, null, [{ height: lastSnap.state.height, title: 'Entities Registered', what: 'Alice & Clearing Hub imported' }], 'real-test', frames.length - 1);
+			expect(projected.entities.length).toBe(2);
+			expect(projected.entities.some(e => e.label === 'Alice')).toBe(true);
+			expect(projected.entities.some(e => e.label === 'Clearing Hub' && e.role === 'hub')).toBe(true);
+			expect(projected.caption).toContain('Entities Registered');
+		}
+
+		// Verify token-to-USD conversion and multi-frame live RuntimeAdapterGraphFrame delta diffing + pulses
+		expect(tokenAmountToUsd(1, 2_500_000_000n)).toBe(2500);
+		const makeGraphFrame = (height: number, offdelta: bigint) => ({
+			head: {
+				schemaVersion: 1, latestHeight: height, latestMaterializedHeight: height, latestSnapshotHeight: height,
+				snapshotPeriodFrames: 100, retainSnapshots: 5, epochMaxBytes: 1_000_000, accountMerkleRadix: 16 as const,
+				epochReplayBytes: 0, retainedWalBytes: 0,
+			},
+			runtimeId: 'rt-1', height, timestamp: 1000 + height * 100, stateHash: `0x${height}`,
+			entities: [
+				{
+					summary: { entityId: '0x0001', label: 'Alice', height },
+					core: { entityId: '0x0001', height, timestamp: 1000, reserves: new Map([[1, 5_000_000_000n]]), profile: { name: 'Alice', isHub: false } },
+					accounts: {
+						items: [{
+							leftEntity: '0x0001', rightEntity: '0x0002', status: 'active' as const, mempool: [], mempoolCount: 0,
+							currentFrame: { height, timestamp: 1000, jHeight: 1, prevFrameHash: '0x0', accountStateRoot: '0x1', stateHash: '0x2', accountTxs: [], accountTxCount: 0 },
+							deltas: new Map([[1, { tokenId: 1, collateral: 10_000_000_000n, ondelta: 0n, offdelta, leftCreditLimit: 1_000_000_000n, rightCreditLimit: 1_000_000_000n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n }]]),
+							currentHeight: height, rollbackCount: 0,
+						}],
+						limit: 100, nextCursor: null, totalItems: 1,
+					},
+				},
+				{
+					summary: { entityId: '0x0002', label: 'Hub', height, isHub: true },
+					core: { entityId: '0x0002', height, timestamp: 1000, reserves: new Map([[1, 25_000_000_000n]]), profile: { name: 'Hub', isHub: true }, isHub: true },
+					accounts: { items: [], limit: 100, nextCursor: null, totalItems: 0 },
+				},
+			],
+		});
+
+		const g1 = projectGraphFrameToUniverse(makeGraphFrame(7, 6_000_000_000n), null);
+		const g2 = projectGraphFrameToUniverse(makeGraphFrame(8, 3_500_000_000n), g1);
+		expect(g1.accounts[0]?.delta).toBe(6_000);
+		expect(g2.accounts[0]?.delta).toBe(3_500);
+		expect(g2.accounts[0] ? isWithinRcpan(g2.accounts[0], g2.accounts[0].delta) : false).toBe(true);
+		expect(g2.pulses.length).toBe(2);
+		expect(g2.pulses[0]?.amountUsd).toBe(2_500);
 	});
 });

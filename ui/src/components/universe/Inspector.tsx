@@ -5,6 +5,7 @@ import type { AccountEdge, EntityNode, Selection, UniverseState } from './types'
 export type InspectorProps = {
 	readonly state: UniverseState;
 	readonly selection: Selection;
+	readonly readOnly?: boolean;
 	readonly onClose: () => void;
 	readonly onQuickPay: (fromId: string, toId: string, amount: number) => void;
 	readonly onToggleOnline: (entityId: string) => void;
@@ -55,17 +56,21 @@ function EntityCard({ entity, connectedCount, props }: { readonly entity: Entity
 			<Row k="Depository Reserve" v={`$${entity.reserveUsd.toLocaleString()}`} />
 			<Row k="Bilateral Accounts" v={String(connectedCount)} />
 			<Row k="Canonical ID" v={entity.id} />
-			<div style={{ display: 'flex', gap: 6, marginTop: 14 }}>
-				<button type="button" onClick={() => props.onStartAction('pay', entity.id)} style={BTN}>Pay From Here</button>
-				<button type="button" onClick={() => props.onStartAction('add-account', entity.id)} style={BTN}>+ Account</button>
-			</div>
-			<button
-				type="button"
-				onClick={() => props.onToggleOnline(entity.id)}
-				style={{ ...BTN, width: '100%', marginTop: 8, borderColor: entity.online ? 'rgba(239,68,68,0.35)' : 'rgba(34,197,94,0.4)', color: entity.online ? '#FCA5A5' : '#86EFAC' }}
-			>
-				{entity.online ? 'Simulate Node Offline' : 'Restore Node Online'}
-			</button>
+			{!props.readOnly ? (
+				<>
+					<div style={{ display: 'flex', gap: 6, marginTop: 14 }}>
+						<button type="button" onClick={() => props.onStartAction('pay', entity.id)} style={BTN}>Pay From Here</button>
+						<button type="button" onClick={() => props.onStartAction('add-account', entity.id)} style={BTN}>+ Account</button>
+					</div>
+					<button
+						type="button"
+						onClick={() => props.onToggleOnline(entity.id)}
+						style={{ ...BTN, width: '100%', marginTop: 8, borderColor: entity.online ? 'rgba(239,68,68,0.35)' : 'rgba(34,197,94,0.4)', color: entity.online ? '#FCA5A5' : '#86EFAC' }}
+					>
+						{entity.online ? 'Simulate Node Offline' : 'Restore Node Online'}
+					</button>
+				</>
+			) : null}
 		</aside>
 	);
 }
@@ -121,14 +126,18 @@ function AccountCard({ edge, props }: { readonly edge: AccountEdge; readonly pro
 					))}
 				</div>
 			) : null}
-			<div style={{ display: 'flex', gap: 6, marginTop: 12 }}>
-				<button type="button" onClick={() => props.onQuickPay(edge.leftId, edge.rightId, 1_000)} style={BTN}>Pay L→R $1k</button>
-				<button type="button" onClick={() => props.onQuickPay(edge.rightId, edge.leftId, 1_000)} style={BTN}>Pay R→L $1k</button>
-			</div>
-			<div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-				<button type="button" onClick={() => props.onDispute(edge.id, 'cheat-rescue')} style={{ ...BTN, borderColor: 'rgba(239,68,68,0.4)', color: '#FCA5A5' }}>Cheat → Rescue</button>
-				<button type="button" onClick={() => props.onDispute(edge.id, 'sovereign-exit')} style={{ ...BTN, borderColor: 'rgba(34,197,94,0.4)', color: '#86EFAC' }}>Exit (5M Gas)</button>
-			</div>
+			{!props.readOnly ? (
+				<>
+					<div style={{ display: 'flex', gap: 6, marginTop: 12 }}>
+						<button type="button" onClick={() => props.onQuickPay(edge.leftId, edge.rightId, 1_000)} style={BTN}>Pay L→R $1k</button>
+						<button type="button" onClick={() => props.onQuickPay(edge.rightId, edge.leftId, 1_000)} style={BTN}>Pay R→L $1k</button>
+					</div>
+					<div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+						<button type="button" onClick={() => props.onDispute(edge.id, 'cheat-rescue')} style={{ ...BTN, borderColor: 'rgba(239,68,68,0.4)', color: '#FCA5A5' }}>Cheat → Rescue</button>
+						<button type="button" onClick={() => props.onDispute(edge.id, 'sovereign-exit')} style={{ ...BTN, borderColor: 'rgba(34,197,94,0.4)', color: '#86EFAC' }}>Exit (5M Gas)</button>
+					</div>
+				</>
+			) : null}
 		</aside>
 	);
 }

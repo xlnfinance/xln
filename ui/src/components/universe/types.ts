@@ -4,6 +4,15 @@ export type EntityRole = 'hub' | 'exchange' | 'bank' | 'merchant' | 'user';
 
 export type ToolMode = 'inspect' | 'add-entity' | 'add-account' | 'pay' | 'swap' | 'dispute';
 
+export type UniverseSourceMode = 'runtime-replay' | 'live-network' | 'sandbox';
+
+export type RealScenarioMeta = {
+	readonly id: string;
+	readonly index: number;
+	readonly shortTitle: string;
+	readonly description: string;
+};
+
 export type ClauseKind = 'htlc' | 'hashladder' | 'pull' | 'dispute' | 'exit';
 
 export type Vec3 = {
