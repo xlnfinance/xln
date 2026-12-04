@@ -459,13 +459,15 @@
       params.get('embed') === '1' ||
       params.has('e');
     const hashRaw = currentUrl.hash.slice(1);
-    const hashParams = new URLSearchParams(hashRaw.toLowerCase().startsWith('pay/') ? '' : hashRaw);
+    const isPayDeepLink = hashRaw.toLowerCase().startsWith('pay/');
+    const hashParams = new URLSearchParams(isPayDeepLink ? '' : hashRaw);
     const hasRemoteOrImportLink = [...REMOTE_LINK_KEYS, 'runtime-import-src', 'runtime-import'].some(
       key => params.has(key) || hashParams.has(key),
     );
-    if (!isObserverOrEmbed && hasRemoteOrImportLink) {
-      // Remote runtime links and runtime-import manifests target the canonical React /ui/ workspace
-      // unless explicitly opened in Svelte observer/embed mode; plain /app remains on Svelte.
+    if (!isObserverOrEmbed && (hasRemoteOrImportLink || isPayDeepLink)) {
+      // Remote runtime links, runtime-import manifests, and canonical /app#pay/ deep links
+      // target the flagship React /ui/ workspace unless opened in Svelte observer/embed mode;
+      // plain /app remains on Svelte.
       const walletUrl = new URL(window.location.href);
       walletUrl.pathname = '/ui/';
       window.location.replace(walletUrl.href);
