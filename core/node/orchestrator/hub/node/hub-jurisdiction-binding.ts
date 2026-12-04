@@ -71,8 +71,8 @@ const assertHubJAdapterBinding = (
   const bindings = [
     ['account', replica.contracts?.account, jadapter.addresses.account],
     ['depository', replica.contracts?.depository, jadapter.addresses.depository],
-    ['entity_provider', replica.contracts?.entityProvider, jadapter.addresses.entityProvider],
-    ['delta_transformer', replica.contracts?.deltaTransformer, jadapter.addresses.deltaTransformer],
+    ['entity_registry', replica.contracts?.entityRegistry, jadapter.addresses.entityRegistry],
+    ['clause_evaluator', replica.contracts?.clauseEvaluator, jadapter.addresses.clauseEvaluator],
   ] as const;
   for (const [contract, expected, actual] of bindings) {
     assertJStackAddressMatch(`${name}:${contract}`, expected, actual);

@@ -17,12 +17,12 @@ export const buildNonFungibleTokenInfo = (input: Readonly<{
   tokenType: bigint | number;
   contractAddress: string;
   externalTokenId: bigint;
-  entityProviderAddress: string;
+  entityRegistryAddress: string;
 }>): JTokenInfo => {
   const tokenType = requireTokenType(input.tokenType);
   if (tokenType === 0) throw new Error('TOKEN_REGISTRY_NON_FUNGIBLE_TYPE_REQUIRED');
   const address = ethers.getAddress(input.contractAddress);
-  const provider = ethers.getAddress(input.entityProviderAddress);
+  const provider = ethers.getAddress(input.entityRegistryAddress);
   if (tokenType === 2 && address === provider) {
     const dividend = (input.externalTokenId & DIVIDEND_CLASS_BIT) !== 0n;
     const entityNumber = input.externalTokenId & ~DIVIDEND_CLASS_BIT;

@@ -46,7 +46,7 @@ fn authority() -> EntityFrameAuthority {
                     CanonicalValue::String("0x000000000000000000000000000000000000dead".into()),
                 ),
                 (
-                    "entityProviderAddress".into(),
+                    "entityRegistryAddress".into(),
                     CanonicalValue::String("0x000000000000000000000000000000000000beef".into()),
                 ),
                 (

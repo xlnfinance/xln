@@ -38,8 +38,8 @@ pub enum RuntimeTx {
     RecordJSubmitResult(crate::j_submit::JSubmitResultData),
     RecordJPreparedTransaction(crate::j_submit::JPreparedTransactionData),
     ReplaceJPreparedTransaction(crate::j_submit::JPreparedReplacement),
-    RetryEntityProviderAction(crate::j_submit::RetryEntityProviderActionData),
-    RecordEntityProviderActionSubmitResult(crate::j_submit::EntityProviderActionResultData),
+    RetryEntityRegistryAction(crate::j_submit::RetryEntityRegistryActionData),
+    RecordEntityRegistryActionSubmitResult(crate::j_submit::EntityRegistryActionResultData),
     RecordGovernanceJSubmitResult(crate::j_submit::GovernanceResultData),
     Unsupported {
         kind: String,

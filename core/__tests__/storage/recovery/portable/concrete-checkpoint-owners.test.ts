@@ -66,7 +66,7 @@ test('multi-Entity checkpoint exports each Account authority and rejects orphan 
     address: 'browservm://checkpoint-owners',
     chainId: 31337,
     depositoryAddress: `0x${'11'.repeat(20)}`,
-    entityProviderAddress: `0x${'12'.repeat(20)}`,
+    entityRegistryAddress: `0x${'12'.repeat(20)}`,
   };
   env.state.jReplicas.set(jurisdiction.name, {
     name: jurisdiction.name,
@@ -80,7 +80,7 @@ test('multi-Entity checkpoint exports each Account authority and rejects orphan 
     rpcs: [jurisdiction.address],
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
     },
   });
   const owners: string[] = [];
@@ -156,12 +156,12 @@ test('Rust Account node rows export in every namespace the writer uses', async (
   env.runtimeConfig = { ...env.runtimeConfig, storage: { materializePeriodFrames: 1, snapshotPeriodFrames: 1 } };
   const jurisdiction = {
     name: 'checkpoint-rscore-ns', address: 'browservm://checkpoint-rscore-ns', chainId: 31337,
-    depositoryAddress: `0x${'11'.repeat(20)}`, entityProviderAddress: `0x${'12'.repeat(20)}`,
+    depositoryAddress: `0x${'11'.repeat(20)}`, entityRegistryAddress: `0x${'12'.repeat(20)}`,
   };
   env.state.jReplicas.set(jurisdiction.name, {
     name: jurisdiction.name, chainId: jurisdiction.chainId, blockNumber: 0n, stateRoot: null, mempool: [],
     blockDelayMs: 0, lastBlockTimestamp: 0, position: { x: 0, y: 0, z: 0 }, rpcs: [jurisdiction.address],
-    contracts: { depository: jurisdiction.depositoryAddress, entityProvider: jurisdiction.entityProviderAddress },
+    contracts: { depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress },
   });
   try {
     const signer = deriveSignerAddressSync(seed, 'owner').toLowerCase();

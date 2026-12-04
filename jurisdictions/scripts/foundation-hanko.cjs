@@ -2,13 +2,13 @@
  * Foundation Hanko helpers for deployment scripts.
  *
  * After "deploy once", no deployer key holds listing power: external tokens are
- * listed through EntityProvider.foundationRegisterExternalToken under a Hanko
+ * listed through EntityRegistry.foundationRegisterExternalToken under a Hanko
  * from the Foundation entity (id bytes32(1)). At genesis the Foundation board is
- * the 1-of-1 EOA passed to the EntityProvider constructor (foundationRecipient),
+ * the 1-of-1 EOA passed to the EntityRegistry constructor (foundationRecipient),
  * so a single raw secp256k1 signature over the action hash authorizes it.
  *
  * Reference: jurisdictions/test/helpers/hanko.ts buildClaimsHanko/buildFoundationAction
- * and EntityProvider.computeFoundationActionHash / _authorizeFoundation.
+ * and EntityRegistry.computeFoundationActionHash / _authorizeFoundation.
  */
 
 const { buildSingleSignerHanko } = require('../../core/hanko/batch.ts');
@@ -21,11 +21,11 @@ const foundationActionDomain = (ethers) =>
 const foundationRegisterTokenAction = (ethers) =>
   ethers.keccak256(ethers.toUtf8Bytes('REGISTER_EXTERNAL_TOKEN'));
 
-/** keccak256(abi.encodePacked(domain, chainId, entityProvider, actionType, argumentsHash, actionNonce)). */
-const computeFoundationActionHash = (ethers, { chainId, entityProviderAddress, actionType, argumentsHash, actionNonce }) =>
+/** keccak256(abi.encodePacked(domain, chainId, entityRegistry, actionType, argumentsHash, actionNonce)). */
+const computeFoundationActionHash = (ethers, { chainId, entityRegistryAddress, actionType, argumentsHash, actionNonce }) =>
   ethers.keccak256(ethers.solidityPacked(
     ['bytes32', 'uint256', 'address', 'bytes32', 'bytes32', 'uint256'],
-    [foundationActionDomain(ethers), BigInt(chainId), entityProviderAddress, actionType, argumentsHash, BigInt(actionNonce)],
+    [foundationActionDomain(ethers), BigInt(chainId), entityRegistryAddress, actionType, argumentsHash, BigInt(actionNonce)],
   ));
 
 /** keccak256(abi.encode(depository, tokenType, contractAddress, externalTokenId)). */
@@ -37,12 +37,12 @@ const tokenListingArgumentsHash = (ethers, { depository, tokenType, contractAddr
 
 /**
  * Build the (hankoData, actionNonce) pair for
- * EntityProvider.foundationRegisterExternalToken(depository, tokenType, contractAddress, externalTokenId, hankoData, actionNonce).
+ * EntityRegistry.foundationRegisterExternalToken(depository, tokenType, contractAddress, externalTokenId, hankoData, actionNonce).
  * `foundationNonce` is the current entityActionNonces(bytes32(1)); the action uses nonce + 1.
  */
 const buildFoundationTokenListing = (ethers, {
   chainId,
-  entityProviderAddress,
+  entityRegistryAddress,
   foundationNonce,
   depository,
   tokenType,
@@ -54,7 +54,7 @@ const buildFoundationTokenListing = (ethers, {
   const argumentsHash = tokenListingArgumentsHash(ethers, { depository, tokenType, contractAddress, externalTokenId });
   const actionHash = computeFoundationActionHash(ethers, {
     chainId,
-    entityProviderAddress,
+    entityRegistryAddress,
     actionType: foundationRegisterTokenAction(ethers),
     argumentsHash,
     actionNonce,

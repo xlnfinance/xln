@@ -40,15 +40,15 @@ const safeUint = (value: unknown, max: number, code: string): number => {
 
 const decodeSignedProofBodyPulls = (
   proofbody: ProofBodyStruct,
-  canonicalDeltaTransformerAddress: string,
+  canonicalClauseEvaluatorAddress: string,
 ): SignedProofBodyPull[] => {
-  if (!ethers.isAddress(canonicalDeltaTransformerAddress)) {
+  if (!ethers.isAddress(canonicalClauseEvaluatorAddress)) {
     throw haltRuntimeFailure(
-      'CROSS_J_FINAL_DELTA_TRANSFORMER_ADDRESS_INVALID',
-      `CROSS_J_FINAL_DELTA_TRANSFORMER_ADDRESS_INVALID:${canonicalDeltaTransformerAddress}`,
+      'CROSS_J_FINAL_CLAUSE_EVALUATOR_ADDRESS_INVALID',
+      `CROSS_J_FINAL_CLAUSE_EVALUATOR_ADDRESS_INVALID:${canonicalClauseEvaluatorAddress}`,
     );
   }
-  const canonical = canonicalDeltaTransformerAddress.toLowerCase();
+  const canonical = canonicalClauseEvaluatorAddress.toLowerCase();
   const pulls: SignedProofBodyPull[] = [];
   let canonicalClauses = 0;
   for (const [transformerIndex, transformer] of proofbody.transformers.entries()) {
@@ -83,7 +83,7 @@ const decodeSignedProofBodyPulls = (
     }
   }
   if (canonicalClauses === 0)
-    throw haltRuntimeFailure('CROSS_J_FINAL_DELTA_TRANSFORMER_MISSING', 'CROSS_J_FINAL_DELTA_TRANSFORMER_MISSING');
+    throw haltRuntimeFailure('CROSS_J_FINAL_CLAUSE_EVALUATOR_MISSING', 'CROSS_J_FINAL_CLAUSE_EVALUATOR_MISSING');
   return pulls;
 };
 
@@ -91,9 +91,9 @@ export const findExactSignedProofBodyPull = (
   proofbody: ProofBodyStruct,
   expected: CrossJurisdictionPullLeg,
   targetRole: boolean,
-  canonicalDeltaTransformerAddress: string,
+  canonicalClauseEvaluatorAddress: string,
 ): SignedProofBodyPull | undefined => {
-  const matches = decodeSignedProofBodyPulls(proofbody, canonicalDeltaTransformerAddress).filter(
+  const matches = decodeSignedProofBodyPulls(proofbody, canonicalClauseEvaluatorAddress).filter(
     pull =>
       pull.targetRole === targetRole &&
       pull.deadline === expected.deadline &&
@@ -114,9 +114,9 @@ const requireExactSignedPull = (
   proofbody: ProofBodyStruct,
   expected: CrossJurisdictionPullLeg,
   targetRole: boolean,
-  canonicalDeltaTransformerAddress: string,
+  canonicalClauseEvaluatorAddress: string,
 ): SignedProofBodyPull => {
-  const pull = findExactSignedProofBodyPull(proofbody, expected, targetRole, canonicalDeltaTransformerAddress);
+  const pull = findExactSignedProofBodyPull(proofbody, expected, targetRole, canonicalClauseEvaluatorAddress);
   if (!pull) {
     throw haltRuntimeFailure(
       'CROSS_J_FINAL_PULL_MISSING',
@@ -182,14 +182,14 @@ export const resolveFinalizedCrossJurisdictionRouteLeg = (input: {
 };
 
 /**
- * Mirror DeltaTransformer.applyPull exactly for route terminal accounting.
+ * Mirror ClauseEvaluator.applyPull exactly for route terminal accounting.
  * A late Target record remains durable evidence, but it contributes zero;
  * the already signed claimedRatio is still part of the final ProofBody state.
  */
 export const resolveFinalizedPullFillRatio = (input: {
   account: AccountReplica;
   proofbody: ProofBodyStruct;
-  canonicalDeltaTransformerAddress: string;
+  canonicalClauseEvaluatorAddress: string;
   expectedPull: CrossJurisdictionPullLeg;
   targetRole: boolean;
   record?: HashLadderRegistryRecord;
@@ -198,7 +198,7 @@ export const resolveFinalizedPullFillRatio = (input: {
     input.proofbody,
     input.expectedPull,
     input.targetRole,
-    input.canonicalDeltaTransformerAddress,
+    input.canonicalClauseEvaluatorAddress,
   );
   validateDisputeClock(input.account, input.proofbody);
   const record = input.record;

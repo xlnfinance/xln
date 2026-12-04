@@ -102,10 +102,10 @@ pub(crate) fn validate_event(event: &JurisdictionEvent) -> Result<(), StateError
             }
             validate_u64(value.nonce, "HANKO_BATCH_NONCE")
         }
-        JurisdictionEvent::EntityProviderActionExecuted(value) => {
+        JurisdictionEvent::EntityRegistryActionExecuted(value) => {
             validate_action(value.action_kind, &value.action_nonce)
         }
-        JurisdictionEvent::EntityProviderActionCancelled(value) => {
+        JurisdictionEvent::EntityRegistryActionCancelled(value) => {
             validate_action(value.cancelled_action_kind, &value.action_nonce)
         }
         JurisdictionEvent::DebtCreated(value) => {
@@ -243,11 +243,11 @@ fn validate_entity(value: &str) -> Result<(), StateError> {
 
 fn validate_action(kind: u8, nonce: &BigInt) -> Result<(), StateError> {
     if kind > 1 {
-        return Err(j_error("ENTITY_PROVIDER_ACTION_KIND_INVALID"));
+        return Err(j_error("ENTITY_REGISTRY_ACTION_KIND_INVALID"));
     }
-    require_positive(nonce, "ENTITY_PROVIDER_ACTION_NONCE")?;
+    require_positive(nonce, "ENTITY_REGISTRY_ACTION_NONCE")?;
     if nonce.bits() > 256 {
-        return Err(j_error("ENTITY_PROVIDER_ACTION_NONCE_INVALID"));
+        return Err(j_error("ENTITY_REGISTRY_ACTION_NONCE_INVALID"));
     }
     Ok(())
 }

@@ -500,10 +500,10 @@ pub struct EntityStateSlice {
     /// is only a post-commit projection and must never become a second oracle.
     pub profile: EntityProfile,
     pub j_batch_state: Option<crate::JBatchState>,
-    /// Bounded current EntityProvider intent. Runtime submission receipts are
+    /// Bounded current EntityRegistry intent. Runtime submission receipts are
     /// replica-local; only this exact action and confirmed on-chain nonce are
     /// part of Entity consensus.
-    pub entity_provider_action_state: Option<crate::EntityProviderActionState>,
+    pub entity_registry_action_state: Option<crate::EntityRegistryActionState>,
     /// Receipt-authenticated board registry used by Entity command, provider
     /// governance and Account dispute verification. Records are one
     /// persistent radix authority; `board_registry_root` is its exact TS
@@ -537,7 +537,7 @@ impl EntityStateSlice {
         Self {
             profile: EntityProfile::default_for_entity(&entity_id),
             j_batch_state: None,
-            entity_provider_action_state: None,
+            entity_registry_action_state: None,
             certified_board_state: None,
             entity_id,
             height: 0,
@@ -779,14 +779,14 @@ pub enum EntityJOutput {
         amount: BigInt,
         timestamp: u64,
     },
-    EntityProviderActionIntent {
+    EntityRegistryActionIntent {
         jurisdiction_name: String,
-        intent: crate::EntityProviderActionIntent,
+        intent: crate::EntityRegistryActionIntent,
         signer_id: String,
     },
     GovernanceIntent {
         jurisdiction_name: String,
-        intent: EntityProviderGovernanceIntent,
+        intent: EntityRegistryGovernanceIntent,
     },
 }
 
@@ -799,7 +799,7 @@ pub struct ControlBoardSupporterVote {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum EntityProviderGovernanceIntent {
+pub enum EntityRegistryGovernanceIntent {
     ProposeControlBoard {
         shareholder_entity_id: [u8; 32],
         target_entity_id: [u8; 32],

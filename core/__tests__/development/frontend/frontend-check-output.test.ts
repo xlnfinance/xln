@@ -54,14 +54,14 @@ describe('frontend check output', () => {
       writeFileSync(join(fixtureFrontend, 'copy-static-files.js'), readFileSync(join(repoRoot, 'frontend/copy-static-files.js')));
       writeFileSync(join(fixtureFrontend, 'docs-catalog.js'), readFileSync(join(repoRoot, 'frontend/docs-catalog.js')));
       for (const contract of [
-        'Account',
+        'Court',
         'Depository',
         'DepositoryBounds',
-        'EntityProvider',
+        'EntityRegistry',
         'HankoVerifier',
         'HashLadderRegistry',
         'NftCustody',
-        'DeltaTransformer',
+        'ClauseEvaluator',
         'ERC20Mock',
       ]) {
         writeFileSync(join(fixtureFrontend, 'static', 'contracts', `${contract}.json`), '{}\n');

@@ -692,7 +692,7 @@ fn inbound_genesis_bundles_required_ack_with_hub_policy_proposal() {
         .expect("genesis state"),
     )
     .expect("peer replica");
-    peer_replica.set_delta_transformer(transformer);
+    peer_replica.set_clause_evaluator(transformer);
     let mut peer_account = AccountConsensus::new(peer_replica);
     peer_account
         .admit_txs(
@@ -761,7 +761,7 @@ fn inbound_genesis_bundles_required_ack_with_hub_policy_proposal() {
                         expected_domain: domain(),
                         shadow_policy_root: xln_rscore_protocol::EMPTY_RADIX_ROOT,
                         shadow_policy_rows: Vec::new(),
-                        delta_transformer: transformer,
+                        clause_evaluator: transformer,
                         public_pinned: false,
                         // Explicit test floor matching the 10 s fixture clock.
                         min_own_response_seconds: 10,
@@ -1265,7 +1265,7 @@ fn authenticated_j_projection_joins_the_single_outbound_account_visit() {
             CanonicalValue::String("0x8888888888888888888888888888888888888888".into()),
         ),
         (
-            "entityProviderAddress".into(),
+            "entityRegistryAddress".into(),
             CanonicalValue::String("0x9999999999999999999999999999999999999999".into()),
         ),
     ]));
@@ -2461,7 +2461,7 @@ fn short_lock_fails_the_resident_entity_round_without_account_mutation() {
     let shared_state = account_state(&hub, &peer);
     let hub_replica = AccountReplica::new(hub.clone(), shared_state.clone()).expect("hub replica");
     let mut peer_replica = AccountReplica::new(peer.clone(), shared_state).expect("peer replica");
-    peer_replica.set_delta_transformer(transformer);
+    peer_replica.set_clause_evaluator(transformer);
     let mut peer_account = AccountConsensus::new(peer_replica);
     let hashlock = format!("0x{}", "55".repeat(32));
     peer_account
@@ -2612,9 +2612,9 @@ fn reserve_window_secret_is_consumed_by_the_resident_entity_dispute_flow() {
     let shared_state = account_state(&hub, &peer);
     let mut hub_replica =
         AccountReplica::new(hub.clone(), shared_state.clone()).expect("hub replica");
-    hub_replica.set_delta_transformer(transformer);
+    hub_replica.set_clause_evaluator(transformer);
     let mut peer_replica = AccountReplica::new(peer.clone(), shared_state).expect("peer replica");
-    peer_replica.set_delta_transformer(transformer);
+    peer_replica.set_clause_evaluator(transformer);
     let mut hub_account = AccountConsensus::new(hub_replica);
     let mut peer_account = AccountConsensus::new(peer_replica);
     let secret_bytes = [0x7c_u8; 32];

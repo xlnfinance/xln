@@ -9,8 +9,8 @@ use num_bigint::BigInt;
 use serde_json::{Map, Value, json};
 use thiserror::Error;
 use xln_rscore_entity_kernel::{
-    EntityHankoWitnessMap, EntityJOutput, EntityProviderActionIntent,
-    EntityProviderGovernanceIntent, HashType,
+    EntityHankoWitnessMap, EntityJOutput, EntityRegistryActionIntent,
+    EntityRegistryGovernanceIntent, HashType,
 };
 
 use super::{DurableGovernanceAttempt, RetryJSubmitData, prepare_governance_attempt};
@@ -36,15 +36,15 @@ pub enum JMaintenanceIntent {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PreparedEntityJIntents {
     pub retries: Vec<RetryJSubmitData>,
-    pub provider_actions: Vec<PreparedEntityProviderActionIntent>,
+    pub provider_actions: Vec<PreparedEntityRegistryActionIntent>,
     pub governance: Vec<DurableGovernanceAttempt>,
     pub maintenance: Vec<JMaintenanceIntent>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PreparedEntityProviderActionIntent {
+pub struct PreparedEntityRegistryActionIntent {
     pub jurisdiction_name: String,
-    pub intent: EntityProviderActionIntent,
+    pub intent: EntityRegistryActionIntent,
     pub signer_id: String,
     pub hanko: Vec<u8>,
 }
@@ -235,12 +235,12 @@ fn prune_hanko_witness_to_reachable_state(
         reachable.push(hash);
     }
     if let Some(pending) = state
-        .entity_provider_action_state
+        .entity_registry_action_state
         .as_ref()
         .and_then(|provider| provider.pending.as_ref())
     {
         let hash = hex(&pending.action_hash);
-        require_reachable_witness(rows, &hash, "entityProviderAction")?;
+        require_reachable_witness(rows, &hash, "entityRegistryAction")?;
         reachable.push(hash);
     }
     if let Some(profile_hash) = newest_profile_witness(rows)? {
@@ -260,7 +260,7 @@ fn prune_hanko_witness_to_reachable_state(
     Ok(())
 }
 
-fn install_entity_provider_action_witness(
+fn install_entity_registry_action_witness(
     replica_metadata: &mut Value,
     action_hash: &[u8; 32],
     hanko: &[u8],
@@ -278,13 +278,13 @@ fn install_entity_provider_action_witness(
             .and_then(Value::as_object)
             .and_then(|entry| entry.get("type"))
             .and_then(Value::as_str)
-            == Some("entityProviderAction");
+            == Some("entityRegistryAction");
         let same_hash = pair.first().and_then(Value::as_str) == Some(&wanted);
         !(is_provider && same_hash)
     });
     rows.push(json!([wanted, {
         "hanko": hex(hanko),
-        "type": "entityProviderAction",
+        "type": "entityRegistryAction",
         "entityHeight": entity_height,
         "createdAt": timestamp,
     }]));
@@ -402,7 +402,7 @@ pub fn prepare_certified_entity_j_intents(
                     timestamp,
                 });
             }
-            EntityJOutput::EntityProviderActionIntent {
+            EntityJOutput::EntityRegistryActionIntent {
                 jurisdiction_name,
                 intent,
                 signer_id,
@@ -410,21 +410,21 @@ pub fn prepare_certified_entity_j_intents(
                 if !intent.entity_id.eq_ignore_ascii_case(&state.entity_id)
                     || signer_id != local_signer_id
                     || state
-                        .entity_provider_action_state
+                        .entity_registry_action_state
                         .as_ref()
                         .and_then(|value| value.pending.as_ref())
                         != Some(&intent)
                 {
-                    return Err(error("ENTITY_PROVIDER_ACTION_INTENT_STATE_MISMATCH"));
+                    return Err(error("ENTITY_REGISTRY_ACTION_INTENT_STATE_MISMATCH"));
                 }
                 let hash = hex(&intent.action_hash);
                 let witness = witnesses.get(&hash).ok_or_else(|| {
-                    error(format!("ENTITY_PROVIDER_ACTION_WITNESS_MISSING:{hash}"))
+                    error(format!("ENTITY_REGISTRY_ACTION_WITNESS_MISSING:{hash}"))
                 })?;
-                if witness.kind != HashType::EntityProviderAction {
-                    return Err(error("ENTITY_PROVIDER_ACTION_WITNESS_TYPE"));
+                if witness.kind != HashType::EntityRegistryAction {
+                    return Err(error("ENTITY_REGISTRY_ACTION_WITNESS_TYPE"));
                 }
-                install_entity_provider_action_witness(
+                install_entity_registry_action_witness(
                     replica_metadata,
                     &intent.action_hash,
                     &witness.hanko,
@@ -433,7 +433,7 @@ pub fn prepare_certified_entity_j_intents(
                 )?;
                 prepared
                     .provider_actions
-                    .push(PreparedEntityProviderActionIntent {
+                    .push(PreparedEntityRegistryActionIntent {
                         jurisdiction_name,
                         intent,
                         signer_id,
@@ -444,8 +444,8 @@ pub fn prepare_certified_entity_j_intents(
                 jurisdiction_name,
                 intent,
             } => match intent {
-                proposal @ EntityProviderGovernanceIntent::ProposeControlBoard { .. } => {
-                    let EntityProviderGovernanceIntent::ProposeControlBoard {
+                proposal @ EntityRegistryGovernanceIntent::ProposeControlBoard { .. } => {
+                    let EntityRegistryGovernanceIntent::ProposeControlBoard {
                         shareholder_entity_id,
                         proposal_hash,
                         signer_id,
@@ -463,7 +463,7 @@ pub fn prepare_certified_entity_j_intents(
                     let witness = witnesses
                         .get(&hash)
                         .ok_or_else(|| error(format!("GOVERNANCE_WITNESS_MISSING:{hash}")))?;
-                    if witness.kind != HashType::EntityProviderAction {
+                    if witness.kind != HashType::EntityRegistryAction {
                         return Err(error("GOVERNANCE_WITNESS_TYPE"));
                     }
                     prepared.governance.push(
@@ -475,7 +475,7 @@ pub fn prepare_certified_entity_j_intents(
                         .map_err(|reason| error(reason.to_string()))?,
                     );
                 }
-                EntityProviderGovernanceIntent::ActivateBoard {
+                EntityRegistryGovernanceIntent::ActivateBoard {
                     entity_id,
                     target_entity_id,
                     signer_id,
@@ -508,9 +508,9 @@ mod tests {
     use ethabi::ethereum_types::U256;
     use serde_json::json;
     use xln_rscore_entity_kernel::{
-        EntityHankoWitness, EntityHankoWitnessMap, EntityProviderActionIntent,
-        EntityProviderActionPayload, EntityProviderActionState, EntityStateSlice, HashType, JBatch,
-        JBatchState, JBatchStatus, SentJBatch, hash_entity_provider_action,
+        EntityHankoWitness, EntityHankoWitnessMap, EntityRegistryActionIntent,
+        EntityRegistryActionPayload, EntityRegistryActionState, EntityStateSlice, HashType, JBatch,
+        JBatchState, JBatchStatus, SentJBatch, hash_entity_registry_action,
     };
 
     use super::prepare_certified_entity_j_intents;
@@ -540,7 +540,7 @@ mod tests {
                     }],
                     [format!("0x{}", "10".repeat(32)), {
                         "hanko": "0xdd",
-                        "type": "entityProviderAction",
+                        "type": "entityRegistryAction",
                         "entityHeight": 1_998,
                         "createdAt": 1_998
                     }],
@@ -619,24 +619,24 @@ mod tests {
             }),
             ..JBatchState::default()
         });
-        let mut provider_intent = EntityProviderActionIntent {
+        let mut provider_intent = EntityRegistryActionIntent {
             entity_id,
             entity_number: U256::from(1_u8),
             chain_id: U256::from(31_337_u64),
-            entity_provider_address: [0x22; 20],
+            entity_registry_address: [0x22; 20],
             board_epoch: U256::from(1_u8),
             action_nonce: U256::from(1_u8),
             action_hash: [0; 32],
             generation: 1,
             created_at: 2_000,
-            payload: EntityProviderActionPayload::Transfer {
+            payload: EntityRegistryActionPayload::Transfer {
                 to: [0x33; 20],
                 token_id: U256::from(1_u8),
                 amount: U256::from(2_u8),
             },
         };
-        provider_intent.action_hash = hash_entity_provider_action(&provider_intent);
-        state.entity_provider_action_state = Some(EntityProviderActionState {
+        provider_intent.action_hash = hash_entity_registry_action(&provider_intent);
+        state.entity_registry_action_state = Some(EntityRegistryActionState {
             confirmed_nonce: U256::zero(),
             generation: 1,
             pending: Some(provider_intent.clone()),
@@ -657,7 +657,7 @@ mod tests {
                         "entityHeight": 2_000, "createdAt": 2_000
                     }],
                     [provider, {
-                        "hanko": "0xcc", "type": "entityProviderAction",
+                        "hanko": "0xcc", "type": "entityRegistryAction",
                         "entityHeight": 2_000, "createdAt": 2_000
                     }]
                 ]
@@ -684,7 +684,7 @@ mod tests {
                 }],
                 [format!("0x{}", hex::encode(provider_intent.action_hash)), {
                     "hanko": "0xcc",
-                    "type": "entityProviderAction",
+                    "type": "entityRegistryAction",
                     "entityHeight": 2_000,
                     "createdAt": 2_000
                 }]

@@ -1,6 +1,6 @@
 import { assertJAuthorityRuntimeTxAuthorized } from '../../jurisdiction/machine/registration-evidence';
 import { assertRuntimeAdapterCommandTxAuthorized } from '../command/frontier-auth';
-import { assertEntityProviderActionRuntimeTxAuthorized } from '../registration/entity-provider-action-submit-auth';
+import { assertEntityRegistryActionRuntimeTxAuthorized } from '../registration/entity-registry-action-submit-auth';
 import { assertJSubmitRuntimeTxAuthorized } from '../j-submit/j-submit-state';
 import { assertJImportResultRuntimeTxAuthorized } from '../j-submit/jurisdiction-import';
 import { assertNumberedRegistrationTxAuthorized } from '../registration/numbered/numbered-registration-auth';
@@ -23,7 +23,7 @@ export const assertRuntimeTxCapabilitiesAuthorized = (
   assertJSubmitRuntimeTxAuthorized(tx, replay);
   assertJAuthorityRuntimeTxAuthorized(tx, replay);
   assertJImportResultRuntimeTxAuthorized(tx, replay);
-  assertEntityProviderActionRuntimeTxAuthorized(tx, replay);
+  assertEntityRegistryActionRuntimeTxAuthorized(tx, replay);
   assertRuntimeAdapterCommandTxAuthorized(tx, replay);
   assertNumberedRegistrationTxAuthorized(tx, replay);
   assertGovernanceResultRuntimeTxAuthorized(tx, replay);

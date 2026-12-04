@@ -48,9 +48,9 @@ const fixture = (wrongChain = false) => {
   env.quietRuntimeLogs = true;
   const contracts = {
     depository: deployed.addresses.depository,
-    entityProvider: deployed.addresses.entityProvider,
+    entityRegistry: deployed.addresses.entityRegistry,
     account: deployed.addresses.account,
-    deltaTransformer: deployed.addresses.deltaTransformer,
+    clauseEvaluator: deployed.addresses.clauseEvaluator,
   };
   for (const name of wrongChain ? ['A', 'B'] : ['A'])
     env.state.jReplicas.set(
@@ -60,7 +60,7 @@ const fixture = (wrongChain = false) => {
         chainId: name === 'A' && wrongChain ? 31338 : 31337,
         rpcs: ['http://127.0.0.1:9/'],
         contracts,
-        entityProviderDeploymentBlock: deployed.entityProviderDeploymentBlock,
+        entityRegistryDeploymentBlock: deployed.entityRegistryDeploymentBlock,
       }),
     );
   return env;

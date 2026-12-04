@@ -4,8 +4,8 @@ import { isTransientJAdapterStartupError } from '../../../jurisdiction/adapter/k
 import { JBroadcastReceiptError, makeJAdapterFailureResult } from '../../../jurisdiction/adapter/kernel/failure';
 import {
   submitBoardActivation,
-  type RpcEntityProviderSubmitContext,
-} from '../../../jurisdiction/adapter/rpc/write/rpc-submit-entity-provider';
+  type RpcEntityRegistrySubmitContext,
+} from '../../../jurisdiction/adapter/rpc/write/rpc-submit-entity-registry';
 import { createRpcWalletWriteMethods } from '../../../jurisdiction/adapter/rpc/wallet/rpc-wallet-writes';
 
 const ethersError = (code: string, message: string): Error & { code: string } =>
@@ -78,14 +78,14 @@ test('a broadcast that times out inside the submit lane keeps its typed failure 
   const context = {
     watchOnly: false,
     signer: {},
-    entityProvider: { connect: () => ({}) },
+    entityRegistry: { connect: () => ({}) },
     runSerialized: async () => {
       throw new JBroadcastReceiptError(txHash, new Error('receipt wait timed out'));
     },
-  } as unknown as RpcEntityProviderSubmitContext;
+  } as unknown as RpcEntityRegistrySubmitContext;
   const result = await submitBoardActivation(
     context,
-    { type: 'entityProviderActivateBoard', data: { targetEntityId: `0x${'11'.repeat(32)}` } } as unknown as Parameters<
+    { type: 'entityRegistryActivateBoard', data: { targetEntityId: `0x${'11'.repeat(32)}` } } as unknown as Parameters<
       typeof submitBoardActivation
     >[1],
     undefined,

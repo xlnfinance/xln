@@ -48,7 +48,7 @@ const jurisdiction: JurisdictionConfig = {
   address: 'rpc://state-boundary',
   chainId: accountDomain.chainId,
   depositoryAddress: accountDomain.depositoryAddress,
-  entityProviderAddress: hex('44', 20),
+  entityRegistryAddress: hex('44', 20),
 };
 
 const jurisdictionReplica = (): JReplica => ({
@@ -63,9 +63,9 @@ const jurisdictionReplica = (): JReplica => ({
   chainId: jurisdiction.chainId,
   contracts: {
     depository: jurisdiction.depositoryAddress,
-    entityProvider: jurisdiction.entityProviderAddress,
+    entityRegistry: jurisdiction.entityRegistryAddress,
     account: hex('55', 20),
-    deltaTransformer: hex('66', 20),
+    clauseEvaluator: hex('66', 20),
   },
 });
 
@@ -122,19 +122,19 @@ const browserState = (): BrowserVMState => ({
   stateRoot: hex('81', 32),
   trieData: [[hex('82', 32), '0x1234']],
   nonce: '7',
-  entityProviderDeploymentBlock: 1,
+  entityRegistryDeploymentBlock: 1,
   chain: {
     blockHeight: 1,
     blockHash: hex('83', 32),
     blockTimestamp: 1_000,
-    entityProviderDeploymentBlock: 1,
+    entityRegistryDeploymentBlock: 1,
     blockHashes: [[1, hex('83', 32)]],
     blockReceiptRoots: [[1, hex('84', 32)]],
     txReceipts: [],
   },
   addresses: {
     depository: accountDomain.depositoryAddress,
-    entityProvider: jurisdiction.entityProviderAddress!,
+    entityRegistry: jurisdiction.entityRegistryAddress!,
   },
 });
 

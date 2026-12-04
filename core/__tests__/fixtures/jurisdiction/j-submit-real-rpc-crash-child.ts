@@ -215,7 +215,7 @@ const runCrashPhase = async (): Promise<never> => {
     await sibling.deployStack();
     enqueueRuntimeInput(env, { runtimeTxs: [{ type: 'importJ', data: { name: 'Nonce sibling', chainId: sibling.chainId,
       ticker: 'ETH', rpcs: [rpcUrl], blockTimeMs: 1000, contracts: { ...sibling.addresses },
-      entityProviderDeploymentBlock: sibling.entityProviderDeploymentBlock } }], entityInputs: [] });
+      entityRegistryDeploymentBlock: sibling.entityRegistryDeploymentBlock } }], entityInputs: [] });
     await driveUntil(env, () => Boolean(getLiveJAdapter(env, 'Nonce sibling')), 'same-chain-second-stack-import');
     await sibling.close();
   }

@@ -58,7 +58,7 @@ const prefundRpcWallets = async (): Promise<void> => {
   if (!rpcUrl) {
     throw new Error(`JURISDICTION_RPC_MISSING: ${jurisdictionName}`);
   }
-  if (!entry.contracts?.depository || !entry.contracts?.entityProvider) {
+  if (!entry.contracts?.depository || !entry.contracts?.entityRegistry) {
     throw new Error(`JURISDICTION_CONTRACTS_MISSING: ${jurisdictionName}`);
   }
 

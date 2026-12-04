@@ -275,7 +275,7 @@ const makeSingleSignerConfig = (): EntityState['config'] => ({
     name: 'AuditTestnet',
     chainId: 31337,
     depositoryAddress: `0x${'dd'.repeat(20)}`,
-    entityProviderAddress: `0x${'ee'.repeat(20)}`,
+    entityRegistryAddress: `0x${'ee'.repeat(20)}`,
   },
 });
 
@@ -288,7 +288,7 @@ const makeSingleSignerConfigFor = (signerId: string): EntityState['config'] => (
     name: 'AuditTestnet',
     chainId: 31337,
     depositoryAddress: `0x${'dd'.repeat(20)}`,
-    entityProviderAddress: `0x${'ee'.repeat(20)}`,
+    entityRegistryAddress: `0x${'ee'.repeat(20)}`,
   },
 });
 
@@ -375,9 +375,9 @@ const attachSigningReplica = (env: ReturnType<typeof createEmptyEnv>, entityId: 
       rpcs: [],
       contracts: {
         depository: jurisdiction.depositoryAddress,
-        entityProvider: jurisdiction.entityProviderAddress,
+        entityRegistry: jurisdiction.entityRegistryAddress,
         account: hex20('98'),
-        deltaTransformer: hex20('99'),
+        clauseEvaluator: hex20('99'),
       },
       tokenRegistry: catalogTokenRegistry,
       blockNumber: 0n,
@@ -559,7 +559,7 @@ describe('audit fail-fast regressions', () => {
     expect(getAccountFrameStructuralError(regressedFrame, 100_000)).toBe('');
   });
 
-  test('HTLC secret enforcement reserve closes on entity time only (matching DeltaTransformer.applyPayment)', () => {
+  test('HTLC secret enforcement reserve closes on entity time only (matching ClauseEvaluator.applyPayment)', () => {
     const lock = { timelock: 100_000n, revealBeforeHeight: 20 };
     expect(
       isHtlcSecretEnforcementWindowClosed(lock, {
@@ -2154,7 +2154,7 @@ describe('audit fail-fast regressions', () => {
       name: 'Testnet',
       address: 'http://localhost:8545',
       depositoryAddress: hex20('1'),
-      entityProviderAddress: hex20('2'),
+      entityRegistryAddress: hex20('2'),
       chainId: 31337,
     };
     env.activeJurisdiction = 'Testnet';
@@ -2166,12 +2166,12 @@ describe('audit fail-fast regressions', () => {
       blockDelayMs: 0,
       lastBlockTimestamp: 0,
       position: { x: 0, y: 0, z: 0 },
-      contracts: { depository: jurisdiction.depositoryAddress, entityProvider: jurisdiction.entityProviderAddress },
+      contracts: { depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress },
       contracts: {
         account: hex20('3'),
         depository: jurisdiction.depositoryAddress,
-        entityProvider: jurisdiction.entityProviderAddress,
-        deltaTransformer: hex20('4'),
+        entityRegistry: jurisdiction.entityRegistryAddress,
+        clauseEvaluator: hex20('4'),
       },
       rpcs: [jurisdiction.address],
       chainId: jurisdiction.chainId,

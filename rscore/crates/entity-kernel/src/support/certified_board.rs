@@ -142,8 +142,8 @@ pub fn certified_board_stack_key(
         "DEPOSITORY",
     )?;
     let provider = canonical_address(
-        jurisdiction_field(jurisdiction, "entityProviderAddress")?,
-        "ENTITY_PROVIDER",
+        jurisdiction_field(jurisdiction, "entityRegistryAddress")?,
+        "ENTITY_REGISTRY",
     )?;
     let mut encoded = [0_u8; 128];
     encoded[..32].copy_from_slice(&domain(b"xln.certified-board.stack.v1"));
@@ -519,7 +519,7 @@ impl CertifiedBoardState {
 
     pub fn apply_j_event(&mut self, event: &JurisdictionEvent) -> Result<(), EntityKernelError> {
         // Event position is committed by eventsHash -> eventHistoryRoot, not
-        // by the leaf: the leaf holds only what EntityProvider storage proves.
+        // by the leaf: the leaf holds only what EntityRegistry storage proves.
         let metadata = event.metadata();
         metadata
             .block_number
@@ -571,7 +571,7 @@ impl CertifiedBoardState {
                     .resolve(&entity_id)
                     .cloned()
                     .ok_or_else(|| invalid("ACTIVATION_BEFORE_REGISTRATION"))?;
-                // EntityProvider increments boardEpochs[entityId] once per
+                // EntityRegistry increments boardEpochs[entityId] once per
                 // activation and emits the result, so the epoch alone orders
                 // activations.
                 let board_epoch = event.board_epoch.to_u64_digits();
@@ -729,7 +729,7 @@ mod tests {
                 CanonicalValue::String(format!("0x{}", "88".repeat(20))),
             ),
             (
-                "entityProviderAddress".into(),
+                "entityRegistryAddress".into(),
                 CanonicalValue::String(format!("0x{}", "99".repeat(20))),
             ),
         ]);

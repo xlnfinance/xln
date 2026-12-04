@@ -17,12 +17,12 @@ const native = {
   tronFullHost: 'http://127.0.0.1:19090',
   tronSolidityHost: 'http://127.0.0.1:19091',
   blockTimeMs: 3_000,
-  entityProviderDeploymentBlock: 25,
+  entityRegistryDeploymentBlock: 25,
   contracts: {
     account: '0x2306e668264f76ce0925b345565118e096b9e5f7',
     depository: '0x51c6eea257ec7ae26ef93db6d24bdf6dea642e16',
-    entityProvider: '0xab6abc55418b5bcb067cf909725500fe08a125dc',
-    deltaTransformer: '0x7d5c7d5ccdc41bd45f4171138d7f21aafc1ae692',
+    entityRegistry: '0xab6abc55418b5bcb067cf909725500fe08a125dc',
+    clauseEvaluator: '0x7d5c7d5ccdc41bd45f4171138d7f21aafc1ae692',
   },
   tokenRegistry: [{
     symbol: 'USDT', name: 'Native test token', tokenId: 1, decimals: 6, tokenType: 0,
@@ -58,7 +58,7 @@ test('native provisioning rejects incomplete operator metadata before any RPC or
     for (const [field, error] of [
       ['chainId', 'RPC2_NATIVE_CHAIN_ID_MISSING'],
       ['contracts', 'RPC2_NATIVE_CONFIGURED_CONTRACTS_INVALID'],
-      ['entityProviderDeploymentBlock', 'RPC2_NATIVE_CONFIGURED_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_INVALID'],
+      ['entityRegistryDeploymentBlock', 'RPC2_NATIVE_CONFIGURED_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_INVALID'],
       ['tokenRegistry', 'RPC2_NATIVE_CONFIGURED_TOKEN_REGISTRY_MISSING'],
     ]) {
       const entry: Record<string, unknown> = { ...native };

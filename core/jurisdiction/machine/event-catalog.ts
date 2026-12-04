@@ -23,10 +23,10 @@ export const DEPOSITORY_J_EVENTS = {
   ],
 } as const;
 
-export const ENTITY_PROVIDER_J_EVENTS = {
+export const ENTITY_REGISTRY_J_EVENTS = {
   consensus: [
     'FoundationBootstrapped', 'EntityRegistered', 'BoardActivated',
-    'EntityProviderActionExecuted', 'EntityProviderActionCancelled',
+    'EntityRegistryActionExecuted', 'EntityRegistryActionCancelled',
   ],
   telemetry: [
     'ApprovalForAll', 'BoardCommitted', 'BoardProposed', 'ControlReserveTokenSynced',
@@ -39,14 +39,14 @@ export const ENTITY_PROVIDER_J_EVENTS = {
 } as const;
 
 // These events are authenticated from tracked ERC20 receipts rather than
-// emitted by Depository or EntityProvider.
+// emitted by Depository or EntityRegistry.
 const SYNTHETIC_J_EVENTS = [
   'ExternalWalletSnapshot',
   'ExternalWalletDelta',
 ] as const;
 
 export const CANONICAL_J_EVENTS = [
-  ...ENTITY_PROVIDER_J_EVENTS.consensus,
+  ...ENTITY_REGISTRY_J_EVENTS.consensus,
   ...DEPOSITORY_J_EVENTS.consensus,
   ...SYNTHETIC_J_EVENTS,
 ] as const;

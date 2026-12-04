@@ -186,7 +186,7 @@ describe('production cross-j swap load boundaries', () => {
       address: 'jreplica://Tron',
       chainId: 31_338,
       depositoryAddress: signer('a'),
-      entityProviderAddress: signer('b'),
+      entityRegistryAddress: signer('b'),
     };
     const identity = deriveManagedEntityIdentity({
       name: 'Load Target',
@@ -205,11 +205,11 @@ describe('production cross-j swap load boundaries', () => {
       blockTimeMs: 300,
       contracts: {
         account: signer('1'),
-        deltaTransformer: signer('2'),
+        clauseEvaluator: signer('2'),
         depository: signer('a'),
-        entityProvider: signer('b'),
+        entityRegistry: signer('b'),
       },
-      entityProviderDeploymentBlock: 3,
+      entityRegistryDeploymentBlock: 3,
     });
     expect(jurisdiction.name).toBe(`stack:31337:${signer('a')}`);
   });

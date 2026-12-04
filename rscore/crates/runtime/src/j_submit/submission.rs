@@ -5,7 +5,7 @@ use sha3::{Digest, Keccak256};
 use xln_rscore_crypto::address_of_private_key;
 use xln_rscore_entity_kernel::j_batch::JBatchFeeOverrides;
 use xln_rscore_entity_kernel::{
-    EntityProviderActionIntent, EntityProviderActionPayload, hash_entity_provider_action,
+    EntityRegistryActionIntent, EntityRegistryActionPayload, hash_entity_registry_action,
 };
 use xln_rscore_hanko::{
     claims::BoardAuthorityValidator, compact_hanko_for_chain, verify_canonical_hanko,
@@ -127,7 +127,7 @@ pub enum JSubmitPreparation {
 }
 
 pub struct ControlBoardProposal<'a> {
-    pub entity_provider: Address,
+    pub entity_registry: Address,
     pub shareholder_entity_id: &'a Word,
     pub target_entity_id: &'a Word,
     pub new_board_hash: &'a Word,
@@ -676,7 +676,7 @@ impl<'a> JSubmitter<'a> {
         proposal: ControlBoardProposal<'_>,
     ) -> Result<JSubmitOutcome, JSubmitError> {
         let ControlBoardProposal {
-            entity_provider,
+            entity_registry,
             shareholder_entity_id,
             target_entity_id,
             new_board_hash,
@@ -691,7 +691,7 @@ impl<'a> JSubmitter<'a> {
         let encoded = ethabi::encode(&[
             ethabi::Token::FixedBytes(domain.to_vec()),
             ethabi::Token::Uint(U256::from(self.config.chain_id)),
-            ethabi::Token::Address(entity_provider.into()),
+            ethabi::Token::Address(entity_registry.into()),
             ethabi::Token::FixedBytes(target_entity_id.to_vec()),
             ethabi::Token::Uint(U256::from(target_board_epoch)),
             ethabi::Token::FixedBytes(new_board_hash.to_vec()),
@@ -713,12 +713,12 @@ impl<'a> JSubmitter<'a> {
         let chain_nonce = quantity(
             &self.call(
                 "eth_call",
-                json!([{"to":hex(&entity_provider),"data":hex(&nonce_call)},"latest"]),
+                json!([{"to":hex(&entity_registry),"data":hex(&nonce_call)},"latest"]),
             )?,
             "governance-chain-nonce",
         )?;
         if chain_nonce >= action_nonce {
-            let proposed = self.entity_provider_board_hashes(&entity_provider, target_entity_id)?;
+            let proposed = self.entity_registry_board_hashes(&entity_registry, target_entity_id)?;
             if chain_nonce == action_nonce
                 && (proposed.0 == *new_board_hash || proposed.1 == *new_board_hash)
             {
@@ -745,29 +745,29 @@ impl<'a> JSubmitter<'a> {
             ),
         ]));
         let _ = shareholder_entity_id;
-        self.submit_calldata(entity_provider, calldata, signer_key, None, &[])
+        self.submit_calldata(entity_registry, calldata, signer_key, None, &[])
     }
 
     pub fn submit_activate_board(
         &self,
-        entity_provider: Address,
+        entity_registry: Address,
         target_entity_id: &Word,
         signer_key: &Word,
     ) -> Result<JSubmitOutcome, JSubmitError> {
         let (proposed, _) =
-            self.entity_provider_board_hashes(&entity_provider, target_entity_id)?;
+            self.entity_registry_board_hashes(&entity_registry, target_entity_id)?;
         if proposed == [0; 32] {
             return Ok(JSubmitOutcome::AwaitingAuthenticatedEvidence);
         }
         let mut calldata = Vec::new();
         calldata.extend_from_slice(&Keccak256::digest(b"activateBoard(bytes32)")[..4]);
         calldata.extend_from_slice(target_entity_id);
-        self.submit_calldata(entity_provider, calldata, signer_key, None, &[])
+        self.submit_calldata(entity_registry, calldata, signer_key, None, &[])
     }
 
-    fn entity_provider_board_hashes(
+    fn entity_registry_board_hashes(
         &self,
-        entity_provider: &Address,
+        entity_registry: &Address,
         entity_id: &Word,
     ) -> Result<(Word, Word), JSubmitError> {
         let selector = Keccak256::digest(b"entities(bytes32)");
@@ -776,7 +776,7 @@ impl<'a> JSubmitter<'a> {
         calldata.extend_from_slice(entity_id);
         let raw = self.call(
             "eth_call",
-            json!([{"to":hex(entity_provider),"data":hex(&calldata)},"latest"]),
+            json!([{"to":hex(entity_registry),"data":hex(&calldata)},"latest"]),
         )?;
         let bytes = hex::decode(
             raw.as_str()
@@ -794,9 +794,9 @@ impl<'a> JSubmitter<'a> {
         Ok((proposed, current))
     }
 
-    pub fn submit_entity_provider_action(
+    pub fn submit_entity_registry_action(
         &self,
-        intent: &EntityProviderActionIntent,
+        intent: &EntityRegistryActionIntent,
         hanko: &[u8],
         signer_key: &Word,
         board_authority: Option<BoardAuthorityValidator<'_>>,
@@ -804,7 +804,7 @@ impl<'a> JSubmitter<'a> {
         if intent.chain_id != U256::from(self.config.chain_id) {
             return Err(JSubmitError::Transaction("provider-chain-id"));
         }
-        let computed = hash_entity_provider_action(intent);
+        let computed = hash_entity_registry_action(intent);
         if computed != intent.action_hash {
             return Err(JSubmitError::Transaction("provider-action-hash"));
         }
@@ -829,7 +829,7 @@ impl<'a> JSubmitter<'a> {
             &self.call(
                 "eth_call",
                 json!([{
-            "to":hex(&intent.entity_provider_address), "data":hex(&nonce_call)
+            "to":hex(&intent.entity_registry_address), "data":hex(&nonce_call)
         }, "latest"]),
             )?,
             "provider-action-nonce",
@@ -841,7 +841,7 @@ impl<'a> JSubmitter<'a> {
             return Err(JSubmitError::Transaction("provider-action-nonce-gap"));
         }
         let (signature, tokens) = match &intent.payload {
-            EntityProviderActionPayload::Transfer {
+            EntityRegistryActionPayload::Transfer {
                 to,
                 token_id,
                 amount,
@@ -855,7 +855,7 @@ impl<'a> JSubmitter<'a> {
                     ethabi::Token::Bytes(hanko.to_vec()),
                 ],
             ),
-            EntityProviderActionPayload::ReleaseControlShares {
+            EntityRegistryActionPayload::ReleaseControlShares {
                 recipient,
                 control_amount,
                 dividend_amount,
@@ -871,11 +871,11 @@ impl<'a> JSubmitter<'a> {
                     ethabi::Token::Bytes(hanko.to_vec()),
                 ],
             ),
-            EntityProviderActionPayload::Cancel {
+            EntityRegistryActionPayload::Cancel {
                 cancelled_action_hash,
                 cancelled_action_kind,
             } => (
-                b"cancelEntityProviderAction(uint256,bytes32,uint8,bytes)".as_slice(),
+                b"cancelEntityRegistryAction(uint256,bytes32,uint8,bytes)".as_slice(),
                 vec![
                     ethabi::Token::Uint(intent.entity_number),
                     ethabi::Token::FixedBytes(cancelled_action_hash.to_vec()),
@@ -888,7 +888,7 @@ impl<'a> JSubmitter<'a> {
         calldata.extend_from_slice(&Keccak256::digest(signature)[..4]);
         calldata.extend_from_slice(&ethabi::encode(&tokens));
         self.submit_calldata(
-            intent.entity_provider_address,
+            intent.entity_registry_address,
             calldata,
             signer_key,
             None,

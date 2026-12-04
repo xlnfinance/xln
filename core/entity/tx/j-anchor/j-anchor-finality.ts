@@ -51,7 +51,7 @@ export const getJAnchorLocalRefusal = (state: EntityState): string | null => {
   if (state.jHistoryFinality) return 'FINALITY_EXISTS';
   if (hasEntries(state.outDebtsByToken) || hasEntries(state.inDebtsByToken)) return 'DEBT_PRESENT';
   if (state.jBatchState?.sentBatch) return 'SENT_BATCH_PRESENT';
-  if (state.entityProviderActionState?.pending) return 'ACTION_PENDING';
+  if (state.entityRegistryActionState?.pending) return 'ACTION_PENDING';
   return null;
 };
 
@@ -91,11 +91,11 @@ export const applyJHistoryAnchor = (input: {
   const reserves = new Map<number, bigint>();
   for (const [tokenId, amount] of values.reserves) if (amount !== 0n) reserves.set(tokenId, amount);
   state.reserves = reserves;
-  const action = state.entityProviderActionState;
+  const action = state.entityRegistryActionState;
   // Same rule as the J-event fold: generation is the local intent counter, and
   // a nonce no action ever advanced leaves the state absent.
   if (action || values.actionNonce !== 0n) {
-    state.entityProviderActionState = {
+    state.entityRegistryActionState = {
       version: 1,
       confirmedNonce: values.actionNonce as bigint,
       generation: action?.generation ?? 0,
@@ -143,7 +143,7 @@ const J_ANCHOR_FRAME_PAYLOAD_DOMAIN = 'xln.entity-frame.j-anchor-payload.v1';
 const normalizeSignerId = (value: unknown): string => String(value || '').trim().toLowerCase();
 
 /**
- * The carried board registry is the whole EntityProvider registry, so the
+ * The carried board registry is the whole EntityRegistry registry, so the
  * anchor is held to the same canonical frame byte limit as a J range before
  * any of its values are hashed.
  */

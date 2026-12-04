@@ -32,12 +32,12 @@ export function getAccountStateDomain(account: AccountDomainSubject): AccountSta
 }
 
 /**
- * Resolve the built-in DeltaTransformer from the exact durable jurisdiction
+ * Resolve the built-in ClauseEvaluator from the exact durable jurisdiction
  * selected by the Entity-certified Account domain. Names, active-J defaults,
  * live adapters and peer payloads are deliberately ignored: only the imported
  * `(chainId, Depository) -> contracts` record is proof authority.
  */
-export function requireAccountDeltaTransformerAddress(
+export function requireAccountClauseEvaluatorAddress(
   jurisdictions: AccountJurisdictionView,
   account: AccountDomainSubject,
 ): string {
@@ -56,7 +56,7 @@ export function requireAccountDeltaTransformerAddress(
   if (matches.length > 1) {
     throw new Error(`ACCOUNT_PROOF_JURISDICTION_AMBIGUOUS:${domain.chainId}:${depository}`);
   }
-  return matches[0]!.deltaTransformer;
+  return matches[0]!.clauseEvaluator;
 }
 
 export const buildAccountProofBodyFromJurisdictions = (
@@ -66,7 +66,7 @@ export const buildAccountProofBodyFromJurisdictions = (
 ) =>
   buildAccountProofBody(
     account,
-    requireAccountDeltaTransformerAddress(jurisdictions, account.state),
+    requireAccountClauseEvaluatorAddress(jurisdictions, account.state),
     deltaOverrides,
   );
 

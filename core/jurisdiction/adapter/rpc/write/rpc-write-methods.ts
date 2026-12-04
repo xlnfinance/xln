@@ -117,7 +117,7 @@ export const processRpcSignedBatch = async (
         blockNumber: receipt.blockNumber,
         events: parseReceiptLogsToJEvents(
           receipt,
-          eventCarriers(context.stack.depository, context.stack.entityProvider),
+          eventCarriers(context.stack.depository, context.stack.entityRegistry),
         ),
       };
     } catch (error) {
@@ -149,7 +149,7 @@ const createCoreWriteMethods = (context: RpcWriteContext): Pick<RpcWriteMethods,
           blockNumber: receipt.blockNumber,
           events: parseReceiptLogsToJEvents(
             receipt,
-            eventCarriers(context.stack.depository, context.stack.entityProvider),
+            eventCarriers(context.stack.depository, context.stack.entityRegistry),
           ),
         };
       } catch (error) {

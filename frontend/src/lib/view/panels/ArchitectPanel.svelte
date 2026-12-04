@@ -244,21 +244,21 @@
     if (!name) throw new Error('ACTIVE_JURISDICTION_REQUIRED');
     const replica = env.state.jReplicas.get(name);
     if (!replica) throw new Error(`ACTIVE_JURISDICTION_REPLICA_MISSING:${name}`);
-    const entityProviderAddress = replica.contracts?.entityProvider;
+    const entityRegistryAddress = replica.contracts?.entityRegistry;
     const depositoryAddress = replica.contracts?.depository;
-    if (!entityProviderAddress || !depositoryAddress) {
+    if (!entityRegistryAddress || !depositoryAddress) {
       throw new Error(`ACTIVE_JURISDICTION_CONTRACTS_MISSING:${name}`);
     }
     return {
-      address: entityProviderAddress,
+      address: entityRegistryAddress,
       name,
-      entityProviderAddress,
+      entityRegistryAddress,
       depositoryAddress,
       ...(replica.chainId === undefined ? {} : { chainId: replica.chainId }),
       ...(replica.blockTimeMs === undefined ? {} : { blockTimeMs: replica.blockTimeMs }),
-      ...(replica.entityProviderDeploymentBlock === undefined
+      ...(replica.entityRegistryDeploymentBlock === undefined
         ? {}
-        : { entityProviderDeploymentBlock: replica.entityProviderDeploymentBlock }),
+        : { entityRegistryDeploymentBlock: replica.entityRegistryDeploymentBlock }),
     };
   }
 
@@ -1355,7 +1355,7 @@
           <h5>Entity Registration</h5>
           <label class="checkbox-label">
             <input type="checkbox" bind:checked={numberedEntities} />
-            <span>Numbered Entities (on-chain via EntityProvider.sol)</span>
+            <span>Numbered Entities (on-chain via EntityRegistry.sol)</span>
           </label>
           <p class="help-text">
             {#if numberedEntities}

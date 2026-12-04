@@ -60,7 +60,7 @@ const leaderTestJurisdiction = {
   chainId: 31_337,
   address: `0x${'a1'.repeat(20)}`,
   depositoryAddress: `0x${'a2'.repeat(20)}`,
-  entityProviderAddress: `0x${'a3'.repeat(20)}`,
+  entityRegistryAddress: `0x${'a3'.repeat(20)}`,
 };
 
 const config = (threshold = 10n): ConsensusConfig => ({
@@ -388,7 +388,7 @@ describe('entity leader policy', () => {
         address: 'http://127.0.0.1:8545',
         chainId: 31337,
         depositoryAddress,
-        entityProviderAddress: `0x${'a2'.repeat(20)}`,
+        entityRegistryAddress: `0x${'a2'.repeat(20)}`,
         registrationBlock: 1,
       },
     };

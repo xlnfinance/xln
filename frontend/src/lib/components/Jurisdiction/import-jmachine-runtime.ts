@@ -13,7 +13,7 @@ export type JMachineCreateDetail = {
   rpcs: string[];
   blockTimeMs: number;
   ticker: string;
-  entityProviderDeploymentBlock?: number;
+  entityRegistryDeploymentBlock?: number;
   contracts?: JMachineConfig['contracts'];
   deploy?: boolean;
 };
@@ -45,10 +45,10 @@ const normalizeBlockTimeMs = (value: unknown): number => {
   return numeric;
 };
 
-const normalizeEntityProviderDeploymentBlock = (value: unknown): number => {
+const normalizeEntityRegistryDeploymentBlock = (value: unknown): number => {
   const numeric = Number(value);
   if (!Number.isSafeInteger(numeric) || numeric < 1) {
-    throw new Error('J_MACHINE_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_INVALID');
+    throw new Error('J_MACHINE_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_INVALID');
   }
   return numeric;
 };
@@ -71,10 +71,10 @@ export const normalizeJMachineCreateDetail = (detail: JMachineCreateDetail): JMa
   if (!ticker) throw new Error('J_MACHINE_TICKER_REQUIRED');
   if (mode === 'rpc' && rpcs.length === 0) throw new Error('J_MACHINE_RPC_REQUIRED');
   if (mode === 'rpc' && rpcs.length > 1) throw new Error('J_MACHINE_MULTIPLE_RPCS_UNSUPPORTED');
-  if (mode === 'rpc' && detail.entityProviderDeploymentBlock === undefined) {
-    throw new Error('J_MACHINE_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_REQUIRED');
+  if (mode === 'rpc' && detail.entityRegistryDeploymentBlock === undefined) {
+    throw new Error('J_MACHINE_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_REQUIRED');
   }
-  if (mode === 'browservm' && detail.entityProviderDeploymentBlock !== undefined) {
+  if (mode === 'browservm' && detail.entityRegistryDeploymentBlock !== undefined) {
     throw new Error('J_MACHINE_BROWSERVM_DEPLOYMENT_BLOCK_UNEXPECTED');
   }
   return {
@@ -86,8 +86,8 @@ export const normalizeJMachineCreateDetail = (detail: JMachineCreateDetail): JMa
     blockTimeMs,
     ...(mode === 'rpc'
       ? {
-          entityProviderDeploymentBlock: normalizeEntityProviderDeploymentBlock(
-            detail.entityProviderDeploymentBlock,
+          entityRegistryDeploymentBlock: normalizeEntityRegistryDeploymentBlock(
+            detail.entityRegistryDeploymentBlock,
           ),
         }
       : {}),
@@ -106,8 +106,8 @@ export const buildJMachineImportRuntimeInput = (detail: JMachineCreateDetail): R
         chainId: config.chainId,
         ticker: config.ticker,
         rpcs: config.rpcs,
-        ...(config.entityProviderDeploymentBlock !== undefined
-          ? { entityProviderDeploymentBlock: config.entityProviderDeploymentBlock }
+        ...(config.entityRegistryDeploymentBlock !== undefined
+          ? { entityRegistryDeploymentBlock: config.entityRegistryDeploymentBlock }
           : {}),
         blockTimeMs: config.blockTimeMs,
         ...(config.contracts ? { contracts: config.contracts } : {}),
@@ -125,16 +125,16 @@ const readImportedContracts = (
   const imported = env.state.jReplicas?.get?.(name);
   const contracts = {
     depository: String(imported?.contracts?.depository || configuredContracts?.depository || ''),
-    entityProvider: String(imported?.contracts?.entityProvider || configuredContracts?.entityProvider || ''),
+    entityRegistry: String(imported?.contracts?.entityRegistry || configuredContracts?.entityRegistry || ''),
     account: String(imported?.contracts?.account || configuredContracts?.account || ''),
-    deltaTransformer: String(imported?.contracts?.deltaTransformer || configuredContracts?.deltaTransformer || ''),
+    clauseEvaluator: String(imported?.contracts?.clauseEvaluator || configuredContracts?.clauseEvaluator || ''),
   };
-  if (!contracts.depository && !contracts.entityProvider && !contracts.account && !contracts.deltaTransformer) return undefined;
+  if (!contracts.depository && !contracts.entityRegistry && !contracts.account && !contracts.clauseEvaluator) return undefined;
   return {
     ...(contracts.depository ? { depository: contracts.depository } : {}),
-    ...(contracts.entityProvider ? { entityProvider: contracts.entityProvider } : {}),
+    ...(contracts.entityRegistry ? { entityRegistry: contracts.entityRegistry } : {}),
     ...(contracts.account ? { account: contracts.account } : {}),
-    ...(contracts.deltaTransformer ? { deltaTransformer: contracts.deltaTransformer } : {}),
+    ...(contracts.clauseEvaluator ? { clauseEvaluator: contracts.clauseEvaluator } : {}),
   };
 };
 
@@ -153,10 +153,10 @@ export const buildPersistedJMachineConfig = (
     ticker: config.ticker,
     rpcs: config.rpcs,
     blockTimeMs: config.blockTimeMs,
-    ...(imported?.entityProviderDeploymentBlock !== undefined
-      ? { entityProviderDeploymentBlock: imported.entityProviderDeploymentBlock }
-      : config.entityProviderDeploymentBlock !== undefined
-        ? { entityProviderDeploymentBlock: config.entityProviderDeploymentBlock }
+    ...(imported?.entityRegistryDeploymentBlock !== undefined
+      ? { entityRegistryDeploymentBlock: imported.entityRegistryDeploymentBlock }
+      : config.entityRegistryDeploymentBlock !== undefined
+        ? { entityRegistryDeploymentBlock: config.entityRegistryDeploymentBlock }
         : {}),
     ...(contracts ? { contracts } : {}),
     createdAt: existing?.createdAt ?? deriveJMachineCreatedAt(config),

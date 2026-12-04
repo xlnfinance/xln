@@ -50,14 +50,14 @@ const buildSnapshottingEnv = async () => {
   };
   const jurisdiction: JurisdictionConfig = {
     name: 'SnapshotSource', address: 'browservm://snapshot-source', chainId: 31337,
-    depositoryAddress: `0x${'11'.repeat(20)}`, entityProviderAddress: `0x${'12'.repeat(20)}`,
+    depositoryAddress: `0x${'11'.repeat(20)}`, entityRegistryAddress: `0x${'12'.repeat(20)}`,
   };
   env.activeJurisdiction = jurisdiction.name;
   env.state.jReplicas.set(jurisdiction.name, createTestJReplica({
     name: jurisdiction.name, rpcs: [], chainId: jurisdiction.chainId,
     contracts: {
-      depository: jurisdiction.depositoryAddress, entityProvider: jurisdiction.entityProviderAddress,
-      account: `0x${'13'.repeat(20)}`, deltaTransformer: `0x${'14'.repeat(20)}`,
+      depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress,
+      account: `0x${'13'.repeat(20)}`, clauseEvaluator: `0x${'14'.repeat(20)}`,
     },
   }));
   registerSignerKey(env, runtimeId, deriveSignerKeySync(seed, '1'));

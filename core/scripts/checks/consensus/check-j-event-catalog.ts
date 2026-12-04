@@ -1,11 +1,11 @@
 import {
-  Account__factory,
+  Court__factory,
   Depository__factory,
-  EntityProvider__factory,
+  EntityRegistry__factory,
 } from '../../../../jurisdictions/typechain-types';
 import {
   DEPOSITORY_J_EVENTS,
-  ENTITY_PROVIDER_J_EVENTS,
+  ENTITY_REGISTRY_J_EVENTS,
 } from '../../../jurisdiction/machine/event-catalog';
 
 type EventPolicy = {
@@ -46,12 +46,12 @@ assertExactPolicy(
   DEPOSITORY_J_EVENTS,
 );
 assertExactPolicy(
-  'EntityProvider',
-  abiEventNames(EntityProvider__factory),
-  ENTITY_PROVIDER_J_EVENTS,
+  'EntityRegistry',
+  abiEventNames(EntityRegistry__factory),
+  ENTITY_REGISTRY_J_EVENTS,
 );
 const depository = Depository__factory.createInterface();
-const account = Account__factory.createInterface();
+const account = Court__factory.createInterface();
 for (const name of ['DisputeStarted', 'CounterDisputeRegistered', 'DisputeFinalized'] as const) {
   const event = depository.getEvent(name);
   if (event.format('full') !== account.getEvent(name).format('full')

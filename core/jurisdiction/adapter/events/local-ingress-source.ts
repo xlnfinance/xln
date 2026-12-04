@@ -12,7 +12,7 @@ export type BoundLocalJEventIngressSource = {
   replicaName: string;
   chainId: number;
   depositoryAddress: string;
-  entityProviderAddress: string;
+  entityRegistryAddress: string;
 };
 
 const requireChainId = (value: unknown, context: string): number => {
@@ -34,8 +34,8 @@ const requireAddress = (value: unknown, field: string, context: string): string 
 const replicaDepository = (replica: JReplica): unknown =>
   replica.contracts?.depository;
 
-const replicaEntityProvider = (replica: JReplica): unknown =>
-  replica.contracts?.entityProvider;
+const replicaEntityRegistry = (replica: JReplica): unknown =>
+  replica.contracts?.entityRegistry;
 
 /**
  * Binds manual event ingress to an object reference already owned by this RuntimeReplica.
@@ -63,12 +63,12 @@ export const bindLocalJEventIngressSource = (
   const [replicaName, replica] = matches[0]!;
   const chainId = requireChainId(replica.chainId, context);
   const depositoryAddress = requireAddress(replicaDepository(replica), 'DEPOSITORY', context);
-  const entityProviderAddress = requireAddress(replicaEntityProvider(replica), 'ENTITY_PROVIDER', context);
+  const entityRegistryAddress = requireAddress(replicaEntityRegistry(replica), 'ENTITY_REGISTRY', context);
   const adapter = getLiveJAdapter(env, replicaName);
   if (adapter) {
     const adapterChainId = requireChainId(adapter.chainId, `${context}:adapter`);
     const adapterDepository = requireAddress(adapter.addresses?.depository, 'DEPOSITORY', `${context}:adapter`);
-    const adapterEntityProvider = requireAddress(adapter.addresses?.entityProvider, 'ENTITY_PROVIDER', `${context}:adapter`);
+    const adapterEntityRegistry = requireAddress(adapter.addresses?.entityRegistry, 'ENTITY_REGISTRY', `${context}:adapter`);
     if (adapterChainId !== chainId) {
       throw new Error(
         `J_EVENT_LOCAL_SOURCE_CHAIN_ID_MISMATCH:${context}:replica=${chainId}:adapter=${adapterChainId}`,
@@ -80,10 +80,10 @@ export const bindLocalJEventIngressSource = (
         `:replica=${depositoryAddress}:adapter=${adapterDepository}`,
       );
     }
-    if (adapterEntityProvider !== entityProviderAddress) {
+    if (adapterEntityRegistry !== entityRegistryAddress) {
       throw new Error(
-        `J_EVENT_LOCAL_SOURCE_ENTITY_PROVIDER_MISMATCH:${context}` +
-        `:replica=${entityProviderAddress}:adapter=${adapterEntityProvider}`,
+        `J_EVENT_LOCAL_SOURCE_ENTITY_REGISTRY_MISMATCH:${context}` +
+        `:replica=${entityRegistryAddress}:adapter=${adapterEntityRegistry}`,
       );
     }
   }
@@ -93,6 +93,6 @@ export const bindLocalJEventIngressSource = (
     replicaName,
     chainId,
     depositoryAddress,
-    entityProviderAddress,
+    entityRegistryAddress,
   };
 };

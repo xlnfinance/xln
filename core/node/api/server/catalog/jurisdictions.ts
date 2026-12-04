@@ -30,12 +30,12 @@ export const updateJurisdictionsJson = async (
   rpcUrl?: string,
   chainIdOverride?: number,
   targetKeyOverride?: string,
-  entityProviderDeploymentBlockOverride?: number,
+  entityRegistryDeploymentBlockOverride?: number,
 ): Promise<UpdatedRuntimeJurisdiction | null> => {
-  const entityProviderDeploymentBlock = Number(entityProviderDeploymentBlockOverride);
-  if (!Number.isSafeInteger(entityProviderDeploymentBlock) || entityProviderDeploymentBlock < 1) {
+  const entityRegistryDeploymentBlock = Number(entityRegistryDeploymentBlockOverride);
+  if (!Number.isSafeInteger(entityRegistryDeploymentBlock) || entityRegistryDeploymentBlock < 1) {
     throw new Error(
-      `JURISDICTIONS_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_INVALID:${String(entityProviderDeploymentBlockOverride)}`,
+      `JURISDICTIONS_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_INVALID:${String(entityRegistryDeploymentBlockOverride)}`,
     );
   }
   try {
@@ -104,14 +104,14 @@ export const updateJurisdictionsJson = async (
       blockTimeMs,
       explorer: previous['explorer'] ?? '',
       currency: previous['currency'] ?? 'ETH',
-      entityProviderDeploymentBlock,
+      entityRegistryDeploymentBlock,
       rpc: publicRpc,
       rebalancePolicyUsd: previous['rebalancePolicyUsd'] ?? defaults['rebalancePolicyUsd'],
       contracts: {
         account: contracts.account,
         depository: contracts.depository,
-        entityProvider: contracts.entityProvider,
-        deltaTransformer: contracts.deltaTransformer,
+        entityRegistry: contracts.entityRegistry,
+        clauseEvaluator: contracts.clauseEvaluator,
       },
     };
     data['jurisdictions'] = jurisdictions;
@@ -144,13 +144,13 @@ export const buildRuntimeJurisdictionsJson = async (env?: RuntimeReplica | null)
         blockTimeMs?: number;
         rpcs?: string[];
         depositoryAddress?: string;
-        entityProviderAddress?: string;
-        entityProviderDeploymentBlock?: number;
+        entityRegistryAddress?: string;
+        entityRegistryDeploymentBlock?: number;
         contracts?: {
           account?: string;
           depository?: string;
-          entityProvider?: string;
-          deltaTransformer?: string;
+          entityRegistry?: string;
+          clauseEvaluator?: string;
         };
       }
     | undefined;
@@ -159,16 +159,16 @@ export const buildRuntimeJurisdictionsJson = async (env?: RuntimeReplica | null)
   const account = String(replica.contracts?.account || '').trim();
   const depository =
     String(replica.contracts?.depository || '').trim();
-  const entityProvider =
-    String(replica.contracts?.entityProvider || '').trim();
-  const deltaTransformer = String(replica.contracts?.deltaTransformer || '').trim();
-  if (!account || !depository || !entityProvider || !deltaTransformer) return null;
-  const entityProviderDeploymentBlock = Number(
-    replica.entityProviderDeploymentBlock,
+  const entityRegistry =
+    String(replica.contracts?.entityRegistry || '').trim();
+  const clauseEvaluator = String(replica.contracts?.clauseEvaluator || '').trim();
+  if (!account || !depository || !entityRegistry || !clauseEvaluator) return null;
+  const entityRegistryDeploymentBlock = Number(
+    replica.entityRegistryDeploymentBlock,
   );
-  if (!Number.isSafeInteger(entityProviderDeploymentBlock) || entityProviderDeploymentBlock < 1) {
+  if (!Number.isSafeInteger(entityRegistryDeploymentBlock) || entityRegistryDeploymentBlock < 1) {
     throw new Error(
-      `RUNTIME_JURISDICTION_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_INVALID:${String(entityProviderDeploymentBlock)}`,
+      `RUNTIME_JURISDICTION_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_INVALID:${String(entityRegistryDeploymentBlock)}`,
     );
   }
 
@@ -207,13 +207,13 @@ export const buildRuntimeJurisdictionsJson = async (env?: RuntimeReplica | null)
         primary: true,
         status: 'active',
         chainId: Number(replica.chainId || 31337),
-        entityProviderDeploymentBlock,
+        entityRegistryDeploymentBlock,
         rpc: toPublicRpcUrl(String(process.env['PUBLIC_RPC'] || replica.rpcs?.[0] || '/rpc')),
         contracts: {
           account,
           depository,
-          entityProvider,
-          deltaTransformer,
+          entityRegistry,
+          clauseEvaluator,
         },
       },
     },

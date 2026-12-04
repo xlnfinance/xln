@@ -164,9 +164,9 @@ const resolveHltJurisdiction = (): JReplica => {
     blockTimeMs: configured.blockTimeMs,
     lastBlockTimestamp: 0,
     position: { x: 0, y: 50, z: 0 },
-    ...(configured.entityProviderDeploymentBlock === undefined
+    ...(configured.entityRegistryDeploymentBlock === undefined
       ? {}
-      : { entityProviderDeploymentBlock: configured.entityProviderDeploymentBlock }),
+      : { entityRegistryDeploymentBlock: configured.entityRegistryDeploymentBlock }),
     contracts: { ...configured.contracts },
     rpcs: [rpc],
     chainId: configured.chainId,

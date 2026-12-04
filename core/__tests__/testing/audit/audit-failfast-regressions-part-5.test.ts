@@ -260,7 +260,7 @@ const makeSingleSignerConfig = (): EntityState['config'] => ({
     name: 'AuditTestnet',
     chainId: 31337,
     depositoryAddress: `0x${'dd'.repeat(20)}`,
-    entityProviderAddress: `0x${'ee'.repeat(20)}`,
+    entityRegistryAddress: `0x${'ee'.repeat(20)}`,
   },
 });
 
@@ -273,7 +273,7 @@ const makeSingleSignerConfigFor = (signerId: string): EntityState['config'] => (
     name: 'AuditTestnet',
     chainId: 31337,
     depositoryAddress: `0x${'dd'.repeat(20)}`,
-    entityProviderAddress: `0x${'ee'.repeat(20)}`,
+    entityRegistryAddress: `0x${'ee'.repeat(20)}`,
   },
 });
 
@@ -286,7 +286,7 @@ const applyFinalizedAccountJEvents = (
   account: AccountReplica,
   counterpartyId: string,
   events: readonly JurisdictionEvent[],
-  deltaTransformerAddress: string,
+  clauseEvaluatorAddress: string,
 ): void => {
   const overlay = beginAccountTransition(account);
   try {
@@ -294,7 +294,7 @@ const applyFinalizedAccountJEvents = (
       accountTransitionView(overlay),
       counterpartyId,
       events,
-      deltaTransformerAddress,
+      clauseEvaluatorAddress,
     );
     publishAccountTransition(account, overlay, 'jFinality');
   } catch (error) {
@@ -368,12 +368,12 @@ const attachSigningReplica = (env: ReturnType<typeof createEmptyEnv>, entityId: 
       name: '__audit_test__',
       chainId: jurisdiction.chainId,
       rpcs: [],
-      contracts: { depository: jurisdiction.depositoryAddress, entityProvider: jurisdiction.entityProviderAddress },
+      contracts: { depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress },
       contracts: {
         depository: jurisdiction.depositoryAddress,
-        entityProvider: jurisdiction.entityProviderAddress,
+        entityRegistry: jurisdiction.entityRegistryAddress,
         account: hex20('98'),
-        deltaTransformer: hex20('99'),
+        clauseEvaluator: hex20('99'),
       },
       blockNumber: 0n,
       stateRoot: null,
@@ -629,14 +629,14 @@ describe('audit fail-fast regressions', () => {
         replica.contracts?.depository?.toLowerCase() === accountMachine.state.domain.depositoryAddress.toLowerCase(),
     );
     if (!signingJurisdiction?.contracts) throw new Error('TEST_SIGNING_JURISDICTION_MISSING');
-    delete signingJurisdiction.contracts.deltaTransformer;
+    delete signingJurisdiction.contracts.clauseEvaluator;
 
     queueMicrotask(() => {
       accountMachine.mempool.push(lateTx);
     });
 
     await expect(proposeAccountFrame(createAccountConsensusContext(env), accountMachine, env.state.timestamp)).rejects.toThrow(
-      'DISPUTE_PROOF_BUILD_FAILED: JURISDICTION_DURABLE_STACK_DELTA_TRANSFORMER_MISSING',
+      'DISPUTE_PROOF_BUILD_FAILED: JURISDICTION_DURABLE_STACK_CLAUSE_EVALUATOR_MISSING',
     );
     expect(accountMachine.pendingFrame).toBeUndefined();
     expect(accountMachine.mempool).toHaveLength(2);
@@ -1144,7 +1144,7 @@ describe('audit fail-fast regressions', () => {
       jurisdiction: {
         name: 'Testnet',
         depositoryAddress,
-        entityProviderAddress: hex20('2'),
+        entityRegistryAddress: hex20('2'),
         chainId: 31337,
       },
     } as EntityState['config'];
@@ -1201,12 +1201,12 @@ describe('audit fail-fast regressions', () => {
       watcherConfirmationDepth: 0,
       position: { x: 0, y: 0, z: 0 },
       depositoryAddress,
-      entityProviderAddress: hex20('2'),
+      entityRegistryAddress: hex20('2'),
       contracts: {
         account: hex20('3'),
         depository: depositoryAddress,
-        entityProvider: hex20('2'),
-        deltaTransformer: hex20('4'),
+        entityRegistry: hex20('2'),
+        clauseEvaluator: hex20('4'),
       },
       rpcs: ['http://localhost:8545'],
       chainId: 31337,
@@ -1250,7 +1250,7 @@ describe('audit fail-fast regressions', () => {
       jurisdiction: {
         name: 'Testnet',
         depositoryAddress,
-        entityProviderAddress: hex20('2'),
+        entityRegistryAddress: hex20('2'),
         chainId: 31337,
       },
     } as EntityState['config'];
@@ -1397,7 +1397,7 @@ describe('audit fail-fast regressions', () => {
       jurisdiction: {
         name: 'Testnet',
         depositoryAddress: hex20('1'),
-        entityProviderAddress: hex20('2'),
+        entityRegistryAddress: hex20('2'),
         chainId: 31337,
       },
     } as EntityState['config'];
@@ -1455,12 +1455,12 @@ describe('audit fail-fast regressions', () => {
       watcherConfirmationDepth: 0,
       position: { x: 0, y: 0, z: 0 },
       depositoryAddress: hex20('1'),
-      entityProviderAddress: hex20('2'),
+      entityRegistryAddress: hex20('2'),
       contracts: {
         account: hex20('3'),
         depository: hex20('1'),
-        entityProvider: hex20('2'),
-        deltaTransformer: hex20('4'),
+        entityRegistry: hex20('2'),
+        clauseEvaluator: hex20('4'),
       },
       rpcs: ['http://localhost:8545'],
       chainId: 31337,

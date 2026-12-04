@@ -109,15 +109,15 @@ export const persistVerifiedJurisdictionStack = async (
     ...(request.description ? { description: request.description } : {}),
     primary: Object.keys(jurisdictions).length === 0,
     stackVersion: manifest.stackVersion,
-    entityProviderDeploymentBlock: manifest.entityProviderDeploymentBlock,
+    entityRegistryDeploymentBlock: manifest.entityRegistryDeploymentBlock,
     deployer: manifest.deployer,
     foundationRecipient: manifest.foundationRecipient,
     contracts: {
       account: manifest.contracts.account,
       hankoVerifier: manifest.contracts.hankoVerifier,
-      entityProvider: manifest.contracts.entityProvider,
+      entityRegistry: manifest.contracts.entityRegistry,
       depository: manifest.contracts.depository,
-      deltaTransformer: manifest.contracts.deltaTransformer,
+      clauseEvaluator: manifest.contracts.clauseEvaluator,
     },
     tokens: {
       USDT: { symbol: 'USDT', ...manifest.registeredTokens.USDT },

@@ -31,7 +31,7 @@ const hasEntries = (ledger: EntityReplica['state']['outDebtsByToken']): boolean 
  * A fresh import its own signer certifies alone: lazy (no registration fence,
  * which needs a J-prefix certificate), no J finality and no scanned history,
  * and none of the local state applyJHistoryAnchor refuses (sent batch, pending
- * EntityProvider action, debts). Everything else keeps the full history scan.
+ * EntityRegistry action, debts). Everything else keeps the full history scan.
  */
 const isAnchorCandidate = (env: RuntimeReplica, replicaKey: string, replica: EntityReplica): boolean => {
   const { state } = replica;
@@ -40,7 +40,7 @@ const isAnchorCandidate = (env: RuntimeReplica, replicaKey: string, replica: Ent
     && !state.jHistoryFinality && replica.isProposer && isSingleSignerEntity(state)
     && state.config.validators.length === 1 && normalize(state.config.validators[0]) === normalize(replica.signerId)
     && !getJScanHistory(env, replicaKey, replica)
-    && !state.jBatchState?.sentBatch && !state.entityProviderActionState?.pending
+    && !state.jBatchState?.sentBatch && !state.entityRegistryActionState?.pending
     && !hasEntries(state.outDebtsByToken) && !hasEntries(state.inDebtsByToken);
 };
 
@@ -61,7 +61,7 @@ const isJAnchorQueued = (env: RuntimeReplica, replicaKey: string, height: number
 };
 
 /**
- * Starts a fresh import at the confirmed tip instead of the EntityProvider
+ * Starts a fresh import at the confirmed tip instead of the EntityRegistry
  * deployment: values only from eth_getProof under the authenticated tip
  * header, admitted by the Entity's own 'j_anchor' frame. The scan cursor moves
  * to the anchor only after every anchored replica committed it; the first

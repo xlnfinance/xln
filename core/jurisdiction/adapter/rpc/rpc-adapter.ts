@@ -76,11 +76,11 @@ export async function createRpcAdapter(
     ...(config.rpcUrl ? { rpcUrl: config.rpcUrl } : {}),
     ...(config.watchPollMs === undefined ? {} : { watchPollMs: config.watchPollMs }),
     get depositoryAddress() { return stack.addresses.depository; },
-    get entityProviderAddress() { return stack.addresses.entityProvider; },
+    get entityRegistryAddress() { return stack.addresses.entityRegistry; },
     getDepository: () => stack.depository,
-    getEntityProvider: () => stack.entityProvider,
+    getEntityRegistry: () => stack.entityRegistry,
     getLiveDepositoryAddress: stack.getDepositoryAddress,
-    getLiveEntityProviderAddress: stack.getEntityProviderAddress,
+    getLiveEntityRegistryAddress: stack.getEntityRegistryAddress,
     assertStackBindingVerified: () => {
       if (!stack.bindingVerified) {
         throw new Error(`J_STACK_BINDING_UNVERIFIED:rpc:chainId=${config.chainId}`);
@@ -106,7 +106,7 @@ export async function createRpcAdapter(
     provider,
     ...(config.rpcUrl ? { rpcUrl: config.rpcUrl } : {}),
     get depository() { return stack.depository; },
-    get entityProvider() { return stack.entityProvider; },
+    get entityRegistry() { return stack.entityRegistry; },
     ...receipts,
   });
   const walletWrites = createRpcWalletWriteMethods({
@@ -126,10 +126,10 @@ export async function createRpcAdapter(
     ...(evmFeeCeilingWei === undefined ? {} : { evmFeeCeilingWei }),
     get account() { return stack.account; },
     get depository() { return stack.depository; },
-    get entityProvider() { return stack.entityProvider; },
-    get deltaTransformer() { return stack.deltaTransformer; },
+    get entityRegistry() { return stack.entityRegistry; },
+    get clauseEvaluator() { return stack.clauseEvaluator; },
     get addresses() { return stack.addresses; },
-    get entityProviderDeploymentBlock() { return stack.entityProviderDeploymentBlock; },
+    get entityRegistryDeploymentBlock() { return stack.entityRegistryDeploymentBlock; },
     setPendingSignedTransactionSource: sequencer.setPendingSignedTransactionSource,
     getTronExpiryEvidence: async raw => readTronExpiryEvidence(await createNativeTronClient(config), provider, raw),
     broadcastPreparedTransaction: raw => broadcastPreparedRpcTransaction(config, provider, raw),

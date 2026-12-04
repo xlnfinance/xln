@@ -51,7 +51,7 @@ const makeJurisdiction = (name: string, chainId: number, depositoryByte: string)
   name,
   chainId,
   depositoryAddress: address(depositoryByte),
-  entityProviderAddress: address('ee'),
+  entityRegistryAddress: address('ee'),
 });
 
 const canonical = makeJurisdiction('Testnet', 31337, '11');

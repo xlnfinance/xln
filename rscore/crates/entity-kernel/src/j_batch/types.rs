@@ -226,12 +226,12 @@ pub enum JBatchStatus {
 pub struct JurisdictionConfig {
     pub address: String,
     pub name: String,
-    pub entity_provider_address: String,
+    pub entity_registry_address: String,
     pub depository_address: String,
     pub chain_id: Option<u64>,
     pub block_time_ms: Option<u64>,
     pub registration_block: Option<u64>,
-    pub entity_provider_deployment_block: Option<u64>,
+    pub entity_registry_deployment_block: Option<u64>,
     pub rebalance_policy_usd: Option<RebalancePolicyUsd>,
 }
 

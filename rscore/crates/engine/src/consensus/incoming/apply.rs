@@ -694,7 +694,7 @@ pub fn apply_incoming_frame_with_authority(
         return Ok(rejected("ACCOUNT_INPUT_FRAME_STATE_ROOT_MISMATCH"));
     }
     let expected_proof_body_hash = candidate
-        .delta_transformer()
+        .clause_evaluator()
         .map(|transformer| proof_body_hash(&candidate, transformer))
         .transpose()?;
     let effect_preview = account.preview_consensus_effects(&consensus_effects)?;
@@ -729,7 +729,7 @@ pub fn apply_incoming_frame_with_authority(
     // Our own proof of the same state, which the acknowledgement carries. It
     // is built for the side that proposed the frame, because that is the side
     // the jurisdiction checks it against.
-    let ack_dispute = match candidate.delta_transformer().copied() {
+    let ack_dispute = match candidate.clause_evaluator().copied() {
         None => None,
         Some(transformer) => {
             account.refresh_ack_dispute_draft(&candidate, &transformer, proposer == Side::Left)?

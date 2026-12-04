@@ -802,7 +802,7 @@ fn jurisdiction_stack_key(
     encoded[..32].copy_from_slice(&Keccak256::digest(b"xln.certified-board.stack.v1"));
     encoded[56..64].copy_from_slice(&chain_id.to_be_bytes());
     encoded[76..96].copy_from_slice(&address("depositoryAddress")?);
-    encoded[108..128].copy_from_slice(&address("entityProviderAddress")?);
+    encoded[108..128].copy_from_slice(&address("entityRegistryAddress")?);
     Ok(render_word(&Keccak256::digest(encoded).into()))
 }
 
@@ -4601,8 +4601,8 @@ fn apply_entity_group(
         .collect::<Vec<_>>();
     post_commit_j_actions.extend(prepared_j.provider_actions.into_iter().map(|prepared| {
         crate::j_submit::DurableJAttempt::ScheduleRuntimeTx(
-            super::RuntimeTx::RetryEntityProviderAction(
-                crate::j_submit::RetryEntityProviderActionData {
+            super::RuntimeTx::RetryEntityRegistryAction(
+                crate::j_submit::RetryEntityRegistryActionData {
                     entity_id: prepared.intent.entity_id,
                     signer_id: prepared.signer_id,
                     jurisdiction_name: prepared.jurisdiction_name,
@@ -4784,8 +4784,8 @@ fn apply_runtime_txs(
                     attempts.push(attempt.into());
                 }
             }
-            super::RuntimeTx::RetryEntityProviderAction(retry) => {
-                if let Some(attempt) = crate::j_submit::apply_entity_provider_action_retry(
+            super::RuntimeTx::RetryEntityRegistryAction(retry) => {
+                if let Some(attempt) = crate::j_submit::apply_entity_registry_action_retry(
                     replica,
                     retry,
                     current_timestamp,
@@ -4795,8 +4795,8 @@ fn apply_runtime_txs(
                     attempts.push(attempt.into());
                 }
             }
-            super::RuntimeTx::RecordEntityProviderActionSubmitResult(result) => {
-                crate::j_submit::apply_entity_provider_action_result(
+            super::RuntimeTx::RecordEntityRegistryActionSubmitResult(result) => {
+                crate::j_submit::apply_entity_registry_action_result(
                     replica,
                     result,
                     current_timestamp,
@@ -6326,7 +6326,7 @@ mod tests {
                     CanonicalValue::String(format!("0x{}", "88".repeat(20))),
                 ),
                 (
-                    "entityProviderAddress".into(),
+                    "entityRegistryAddress".into(),
                     CanonicalValue::String(format!("0x{}", "99".repeat(20))),
                 ),
             ]));
@@ -6408,7 +6408,7 @@ mod tests {
                 CanonicalValue::String(format!("0x{}", "88".repeat(20))),
             ),
             (
-                "entityProviderAddress".into(),
+                "entityRegistryAddress".into(),
                 CanonicalValue::String(format!("0x{}", "99".repeat(20))),
             ),
         ]));
@@ -6512,7 +6512,7 @@ mod tests {
                 CanonicalValue::String(format!("0x{}", "88".repeat(20))),
             ),
             (
-                "entityProviderAddress".into(),
+                "entityRegistryAddress".into(),
                 CanonicalValue::String(format!("0x{}", "99".repeat(20))),
             ),
         ]));
@@ -6647,7 +6647,7 @@ mod tests {
                     CanonicalValue::String(format!("0x{}", "88".repeat(20))),
                 ),
                 (
-                    "entityProviderAddress".into(),
+                    "entityRegistryAddress".into(),
                     CanonicalValue::String(format!("0x{}", "99".repeat(20))),
                 ),
             ]));

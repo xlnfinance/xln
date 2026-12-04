@@ -166,9 +166,9 @@ const realWorkerClaim = async (workers: number) => {
     tokenRegistry: [],
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
       account: `0x${'98'.repeat(20)}`,
-      deltaTransformer: `0x${'99'.repeat(20)}`,
+      clauseEvaluator: `0x${'99'.repeat(20)}`,
     },
   } satisfies JReplica);
   const signer = deriveSignerAddressSync(seed, 'peer').toLowerCase();

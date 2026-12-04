@@ -241,12 +241,12 @@ const makeTestRecoveryEnv = (runtimeId: string, entityId: string, counterpartyId
     rpcs: ['http://127.0.0.1:8545'],
     chainId: 31337,
     depositoryAddress: '0x1111111111111111111111111111111111111111',
-    entityProviderAddress: '0x2222222222222222222222222222222222222222',
+    entityRegistryAddress: '0x2222222222222222222222222222222222222222',
     contracts: {
       depository: '0x1111111111111111111111111111111111111111',
-      entityProvider: '0x2222222222222222222222222222222222222222',
+      entityRegistry: '0x2222222222222222222222222222222222222222',
       account: '0x3333333333333333333333333333333333333333',
-      deltaTransformer: '0x4444444444444444444444444444444444444444',
+      clauseEvaluator: '0x4444444444444444444444444444444444444444',
     },
   } as RuntimeReplica['state']['jReplicas'] extends Map<string, infer T> ? T : never);
 
@@ -282,7 +282,7 @@ const makeTestRecoveryEnv = (runtimeId: string, entityId: string, counterpartyId
           address: 'http://127.0.0.1:8545',
           chainId: 31337,
           depositoryAddress: '0x1111111111111111111111111111111111111111',
-          entityProviderAddress: '0x2222222222222222222222222222222222222222',
+          entityRegistryAddress: '0x2222222222222222222222222222222222222222',
         },
       },
       accounts: new Map([[counterpartyId, account]]),

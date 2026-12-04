@@ -14,9 +14,21 @@ import * as Contracts from ".";
 declare module "hardhat/types/runtime" {
   interface HardhatEthersHelpers extends HardhatEthersHelpersBase {
     getContractFactory(
-      name: "Account",
+      name: "ClauseEvaluator",
       signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.Account__factory>;
+    ): Promise<Contracts.ClauseEvaluator__factory>;
+    getContractFactory(
+      name: "IHashLadderRevealRegistry",
+      signerOrOptions?: ethers.Signer | FactoryOptions
+    ): Promise<Contracts.IHashLadderRevealRegistry__factory>;
+    getContractFactory(
+      name: "ISecretRevealRegistry",
+      signerOrOptions?: ethers.Signer | FactoryOptions
+    ): Promise<Contracts.ISecretRevealRegistry__factory>;
+    getContractFactory(
+      name: "Court",
+      signerOrOptions?: ethers.Signer | FactoryOptions
+    ): Promise<Contracts.Court__factory>;
     getContractFactory(
       name: "ICustodyERC20",
       signerOrOptions?: ethers.Signer | FactoryOptions
@@ -34,18 +46,6 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.NftCustody__factory>;
     getContractFactory(
-      name: "DeltaTransformer",
-      signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.DeltaTransformer__factory>;
-    getContractFactory(
-      name: "IHashLadderRevealRegistry",
-      signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.IHashLadderRevealRegistry__factory>;
-    getContractFactory(
-      name: "ISecretRevealRegistry",
-      signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.ISecretRevealRegistry__factory>;
-    getContractFactory(
       name: "Depository",
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.Depository__factory>;
@@ -58,9 +58,9 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.DepositoryBounds__factory>;
     getContractFactory(
-      name: "EntityProvider",
+      name: "EntityRegistry",
       signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.EntityProvider__factory>;
+    ): Promise<Contracts.EntityRegistry__factory>;
     getContractFactory(
       name: "ERC1155Mock",
       signerOrOptions?: ethers.Signer | FactoryOptions
@@ -90,9 +90,9 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.HashLadderRegistry__factory>;
     getContractFactory(
-      name: "IEntityProvider",
+      name: "IEntityRegistry",
       signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.IEntityProvider__factory>;
+    ): Promise<Contracts.IEntityRegistry__factory>;
     getContractFactory(
       name: "IEntityShareDepository",
       signerOrOptions?: ethers.Signer | FactoryOptions
@@ -106,9 +106,9 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.DepositoryDebtHarness__factory>;
     getContractFactory(
-      name: "EntityProviderSupplyHarness",
+      name: "EntityRegistrySupplyHarness",
       signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.EntityProviderSupplyHarness__factory>;
+    ): Promise<Contracts.EntityRegistrySupplyHarness__factory>;
     getContractFactory(
       name: "ERC1271Mock",
       signerOrOptions?: ethers.Signer | FactoryOptions
@@ -122,9 +122,9 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.HashLadderHarness__factory>;
     getContractFactory(
-      name: "MockEntityProvider",
+      name: "MockEntityRegistry",
       signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.MockEntityProvider__factory>;
+    ): Promise<Contracts.MockEntityRegistry__factory>;
     getContractFactory(
       name: "MockRevealRegistry",
       signerOrOptions?: ethers.Signer | FactoryOptions
@@ -167,10 +167,25 @@ declare module "hardhat/types/runtime" {
     ): Promise<Contracts.IDepositoryDelegateErrorAbi__factory>;
 
     getContractAt(
-      name: "Account",
+      name: "ClauseEvaluator",
       address: string | ethers.Addressable,
       signer?: ethers.Signer
-    ): Promise<Contracts.Account>;
+    ): Promise<Contracts.ClauseEvaluator>;
+    getContractAt(
+      name: "IHashLadderRevealRegistry",
+      address: string | ethers.Addressable,
+      signer?: ethers.Signer
+    ): Promise<Contracts.IHashLadderRevealRegistry>;
+    getContractAt(
+      name: "ISecretRevealRegistry",
+      address: string | ethers.Addressable,
+      signer?: ethers.Signer
+    ): Promise<Contracts.ISecretRevealRegistry>;
+    getContractAt(
+      name: "Court",
+      address: string | ethers.Addressable,
+      signer?: ethers.Signer
+    ): Promise<Contracts.Court>;
     getContractAt(
       name: "ICustodyERC20",
       address: string | ethers.Addressable,
@@ -192,21 +207,6 @@ declare module "hardhat/types/runtime" {
       signer?: ethers.Signer
     ): Promise<Contracts.NftCustody>;
     getContractAt(
-      name: "DeltaTransformer",
-      address: string | ethers.Addressable,
-      signer?: ethers.Signer
-    ): Promise<Contracts.DeltaTransformer>;
-    getContractAt(
-      name: "IHashLadderRevealRegistry",
-      address: string | ethers.Addressable,
-      signer?: ethers.Signer
-    ): Promise<Contracts.IHashLadderRevealRegistry>;
-    getContractAt(
-      name: "ISecretRevealRegistry",
-      address: string | ethers.Addressable,
-      signer?: ethers.Signer
-    ): Promise<Contracts.ISecretRevealRegistry>;
-    getContractAt(
       name: "Depository",
       address: string | ethers.Addressable,
       signer?: ethers.Signer
@@ -222,10 +222,10 @@ declare module "hardhat/types/runtime" {
       signer?: ethers.Signer
     ): Promise<Contracts.DepositoryBounds>;
     getContractAt(
-      name: "EntityProvider",
+      name: "EntityRegistry",
       address: string | ethers.Addressable,
       signer?: ethers.Signer
-    ): Promise<Contracts.EntityProvider>;
+    ): Promise<Contracts.EntityRegistry>;
     getContractAt(
       name: "ERC1155Mock",
       address: string | ethers.Addressable,
@@ -262,10 +262,10 @@ declare module "hardhat/types/runtime" {
       signer?: ethers.Signer
     ): Promise<Contracts.HashLadderRegistry>;
     getContractAt(
-      name: "IEntityProvider",
+      name: "IEntityRegistry",
       address: string | ethers.Addressable,
       signer?: ethers.Signer
-    ): Promise<Contracts.IEntityProvider>;
+    ): Promise<Contracts.IEntityRegistry>;
     getContractAt(
       name: "IEntityShareDepository",
       address: string | ethers.Addressable,
@@ -282,10 +282,10 @@ declare module "hardhat/types/runtime" {
       signer?: ethers.Signer
     ): Promise<Contracts.DepositoryDebtHarness>;
     getContractAt(
-      name: "EntityProviderSupplyHarness",
+      name: "EntityRegistrySupplyHarness",
       address: string | ethers.Addressable,
       signer?: ethers.Signer
-    ): Promise<Contracts.EntityProviderSupplyHarness>;
+    ): Promise<Contracts.EntityRegistrySupplyHarness>;
     getContractAt(
       name: "ERC1271Mock",
       address: string | ethers.Addressable,
@@ -302,10 +302,10 @@ declare module "hardhat/types/runtime" {
       signer?: ethers.Signer
     ): Promise<Contracts.HashLadderHarness>;
     getContractAt(
-      name: "MockEntityProvider",
+      name: "MockEntityRegistry",
       address: string | ethers.Addressable,
       signer?: ethers.Signer
-    ): Promise<Contracts.MockEntityProvider>;
+    ): Promise<Contracts.MockEntityRegistry>;
     getContractAt(
       name: "MockRevealRegistry",
       address: string | ethers.Addressable,
@@ -358,9 +358,21 @@ declare module "hardhat/types/runtime" {
     ): Promise<Contracts.IDepositoryDelegateErrorAbi>;
 
     deployContract(
-      name: "Account",
+      name: "ClauseEvaluator",
       signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.Account>;
+    ): Promise<Contracts.ClauseEvaluator>;
+    deployContract(
+      name: "IHashLadderRevealRegistry",
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.IHashLadderRevealRegistry>;
+    deployContract(
+      name: "ISecretRevealRegistry",
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.ISecretRevealRegistry>;
+    deployContract(
+      name: "Court",
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.Court>;
     deployContract(
       name: "ICustodyERC20",
       signerOrOptions?: ethers.Signer | DeployContractOptions
@@ -378,18 +390,6 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.NftCustody>;
     deployContract(
-      name: "DeltaTransformer",
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.DeltaTransformer>;
-    deployContract(
-      name: "IHashLadderRevealRegistry",
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.IHashLadderRevealRegistry>;
-    deployContract(
-      name: "ISecretRevealRegistry",
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.ISecretRevealRegistry>;
-    deployContract(
       name: "Depository",
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.Depository>;
@@ -402,9 +402,9 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.DepositoryBounds>;
     deployContract(
-      name: "EntityProvider",
+      name: "EntityRegistry",
       signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.EntityProvider>;
+    ): Promise<Contracts.EntityRegistry>;
     deployContract(
       name: "ERC1155Mock",
       signerOrOptions?: ethers.Signer | DeployContractOptions
@@ -434,9 +434,9 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.HashLadderRegistry>;
     deployContract(
-      name: "IEntityProvider",
+      name: "IEntityRegistry",
       signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.IEntityProvider>;
+    ): Promise<Contracts.IEntityRegistry>;
     deployContract(
       name: "IEntityShareDepository",
       signerOrOptions?: ethers.Signer | DeployContractOptions
@@ -450,9 +450,9 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.DepositoryDebtHarness>;
     deployContract(
-      name: "EntityProviderSupplyHarness",
+      name: "EntityRegistrySupplyHarness",
       signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.EntityProviderSupplyHarness>;
+    ): Promise<Contracts.EntityRegistrySupplyHarness>;
     deployContract(
       name: "ERC1271Mock",
       signerOrOptions?: ethers.Signer | DeployContractOptions
@@ -466,9 +466,9 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.HashLadderHarness>;
     deployContract(
-      name: "MockEntityProvider",
+      name: "MockEntityRegistry",
       signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.MockEntityProvider>;
+    ): Promise<Contracts.MockEntityRegistry>;
     deployContract(
       name: "MockRevealRegistry",
       signerOrOptions?: ethers.Signer | DeployContractOptions
@@ -511,10 +511,25 @@ declare module "hardhat/types/runtime" {
     ): Promise<Contracts.IDepositoryDelegateErrorAbi>;
 
     deployContract(
-      name: "Account",
+      name: "ClauseEvaluator",
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.Account>;
+    ): Promise<Contracts.ClauseEvaluator>;
+    deployContract(
+      name: "IHashLadderRevealRegistry",
+      args: any[],
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.IHashLadderRevealRegistry>;
+    deployContract(
+      name: "ISecretRevealRegistry",
+      args: any[],
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.ISecretRevealRegistry>;
+    deployContract(
+      name: "Court",
+      args: any[],
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.Court>;
     deployContract(
       name: "ICustodyERC20",
       args: any[],
@@ -536,21 +551,6 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.NftCustody>;
     deployContract(
-      name: "DeltaTransformer",
-      args: any[],
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.DeltaTransformer>;
-    deployContract(
-      name: "IHashLadderRevealRegistry",
-      args: any[],
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.IHashLadderRevealRegistry>;
-    deployContract(
-      name: "ISecretRevealRegistry",
-      args: any[],
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.ISecretRevealRegistry>;
-    deployContract(
       name: "Depository",
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
@@ -566,10 +566,10 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.DepositoryBounds>;
     deployContract(
-      name: "EntityProvider",
+      name: "EntityRegistry",
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.EntityProvider>;
+    ): Promise<Contracts.EntityRegistry>;
     deployContract(
       name: "ERC1155Mock",
       args: any[],
@@ -606,10 +606,10 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.HashLadderRegistry>;
     deployContract(
-      name: "IEntityProvider",
+      name: "IEntityRegistry",
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.IEntityProvider>;
+    ): Promise<Contracts.IEntityRegistry>;
     deployContract(
       name: "IEntityShareDepository",
       args: any[],
@@ -626,10 +626,10 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.DepositoryDebtHarness>;
     deployContract(
-      name: "EntityProviderSupplyHarness",
+      name: "EntityRegistrySupplyHarness",
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.EntityProviderSupplyHarness>;
+    ): Promise<Contracts.EntityRegistrySupplyHarness>;
     deployContract(
       name: "ERC1271Mock",
       args: any[],
@@ -646,10 +646,10 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.HashLadderHarness>;
     deployContract(
-      name: "MockEntityProvider",
+      name: "MockEntityRegistry",
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.MockEntityProvider>;
+    ): Promise<Contracts.MockEntityRegistry>;
     deployContract(
       name: "MockRevealRegistry",
       args: any[],

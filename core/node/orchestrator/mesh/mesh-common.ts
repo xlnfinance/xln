@@ -50,7 +50,7 @@ const RUNTIME_SETTLE_POLL_MS = Math.max(5, Number(process.env['RUNTIME_SETTLE_PO
 export type MarketMakerEntityJurisdictionConfig = {
   name: string;
   address: string;
-  entityProviderAddress: string;
+  entityRegistryAddress: string;
   depositoryAddress: string;
   chainId: number;
   blockTimeMs: number;

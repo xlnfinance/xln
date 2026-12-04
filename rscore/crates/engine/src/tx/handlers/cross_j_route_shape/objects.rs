@@ -129,10 +129,10 @@ pub(super) fn domain(value: Option<&CanonicalValue>, code: &str) -> Result<(), S
             "targetAssetRef",
         ],
         &[
-            "sourceEntityProviderAddress",
-            "targetEntityProviderAddress",
-            "sourceDeltaTransformerAddress",
-            "targetDeltaTransformerAddress",
+            "sourceEntityRegistryAddress",
+            "targetEntityRegistryAddress",
+            "sourceClauseEvaluatorAddress",
+            "targetClauseEvaluatorAddress",
         ],
         code,
     )?;

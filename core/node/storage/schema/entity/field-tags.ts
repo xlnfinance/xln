@@ -24,7 +24,7 @@ export const STORAGE_ENTITY_FIELD_TAG = Object.freeze({
   certifiedBoardState: 16,
   crontabState: 17,
   jBatchState: 18,
-  entityProviderActionState: 19,
+  entityRegistryActionState: 19,
   entityEncryptionPublicKey: 20,
   profile: 21,
   paybook: 22,

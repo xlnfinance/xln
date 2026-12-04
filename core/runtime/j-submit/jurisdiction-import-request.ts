@@ -24,18 +24,18 @@ export const normalizeJurisdictionImportContracts = (
   }
   const missing = [
     !contracts.depository ? 'depository' : null,
-    !contracts.entityProvider ? 'entityProvider' : null,
+    !contracts.entityRegistry ? 'entityRegistry' : null,
     !contracts.account ? 'account' : null,
-    !contracts.deltaTransformer ? 'deltaTransformer' : null,
+    !contracts.clauseEvaluator ? 'clauseEvaluator' : null,
   ].filter((value): value is string => value !== null);
   if (missing.length > 0) {
     throw new Error(`IMPORT_J_CONTRACTS_INCOMPLETE:${missing.join(',')}`);
   }
   return {
     depository: normalizeJurisdictionImportAddress(contracts.depository, 'DEPOSITORY'),
-    entityProvider: normalizeJurisdictionImportAddress(contracts.entityProvider, 'ENTITY_PROVIDER'),
+    entityRegistry: normalizeJurisdictionImportAddress(contracts.entityRegistry, 'ENTITY_REGISTRY'),
     account: normalizeJurisdictionImportAddress(contracts.account, 'ACCOUNT'),
-    deltaTransformer: normalizeJurisdictionImportAddress(contracts.deltaTransformer, 'DELTA_TRANSFORMER'),
+    clauseEvaluator: normalizeJurisdictionImportAddress(contracts.clauseEvaluator, 'CLAUSE_EVALUATOR'),
   };
 };
 
@@ -69,19 +69,19 @@ export const normalizeJurisdictionImportRequest = (
   if (rpcs.length > 8) throw new Error(`IMPORT_J_RPC_LIMIT_EXCEEDED:${rpcs.length}`);
   const isBrowserVM = rpcs.length === 0;
   const contracts = normalizeJurisdictionImportContracts(raw.contracts, !isBrowserVM);
-  const entityProviderDeploymentBlock = Number(raw.entityProviderDeploymentBlock);
-  if (!isBrowserVM && raw.entityProviderDeploymentBlock === undefined) {
-    throw new Error('IMPORT_J_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_REQUIRED');
+  const entityRegistryDeploymentBlock = Number(raw.entityRegistryDeploymentBlock);
+  if (!isBrowserVM && raw.entityRegistryDeploymentBlock === undefined) {
+    throw new Error('IMPORT_J_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_REQUIRED');
   }
   if (
-    raw.entityProviderDeploymentBlock !== undefined &&
-    (!Number.isSafeInteger(entityProviderDeploymentBlock) || entityProviderDeploymentBlock < 1)
+    raw.entityRegistryDeploymentBlock !== undefined &&
+    (!Number.isSafeInteger(entityRegistryDeploymentBlock) || entityRegistryDeploymentBlock < 1)
   ) {
     throw new Error(
-      `IMPORT_J_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_INVALID:${String(raw.entityProviderDeploymentBlock)}`,
+      `IMPORT_J_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_INVALID:${String(raw.entityRegistryDeploymentBlock)}`,
     );
   }
-  if (isBrowserVM && raw.entityProviderDeploymentBlock !== undefined) {
+  if (isBrowserVM && raw.entityRegistryDeploymentBlock !== undefined) {
     throw new Error('IMPORT_J_BROWSERVM_DEPLOYMENT_BLOCK_UNEXPECTED');
   }
   if ((raw.tokens?.length ?? 0) > 0) throw new Error('IMPORT_J_CUSTOM_TOKENS_UNSUPPORTED');
@@ -125,7 +125,7 @@ export const normalizeJurisdictionImportRequest = (
     chainId,
     ticker,
     rpcs,
-    ...(!isBrowserVM ? { entityProviderDeploymentBlock } : {}),
+    ...(!isBrowserVM ? { entityRegistryDeploymentBlock } : {}),
     ...(raw.blockTimeMs !== undefined ? { blockTimeMs: raw.blockTimeMs } : {}),
     ...(raw.startAtCurrentBlock !== undefined
       ? { startAtCurrentBlock: raw.startAtCurrentBlock }

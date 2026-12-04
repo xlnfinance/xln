@@ -37,7 +37,7 @@ import type {
   ProofBodyStruct,
   TransformerClauseStruct,
 } from '../../../jurisdictions/typechain-types/Depository.sol/Depository';
-import type { DeltaTransformer } from '../../../jurisdictions/typechain-types/DeltaTransformer.sol/DeltaTransformer';
+import type { ClauseEvaluator } from '../../../jurisdictions/typechain-types/ClauseEvaluator.sol/ClauseEvaluator';
 
 export type { DepositoryHankoDomain } from '../../hanko/onchain-domain.ts';
 
@@ -520,12 +520,12 @@ export const summarizeCanonicalProofFootprint = (state: AccountState): Canonical
 const buildProofTransformers = (
   account: AccountReplica,
   deltaIndex: ReadonlyMap<number, number>,
-  deltaTransformerAddress: string,
+  clauseEvaluatorAddress: string,
 ): RuntimeTransformerClause[] => {
   const batches = buildCanonicalProofBatches(account, deltaIndex);
   if (batches.length === 0) return buildSubcontractTransformers(account);
-  const transformerAddress = requireContractAddress('delta_transformer', deltaTransformerAddress);
-  // DeltaTransformer executes clauses sequentially. The canonical order
+  const transformerAddress = requireContractAddress('clause_evaluator', clauseEvaluatorAddress);
+  // ClauseEvaluator executes clauses sequentially. The canonical order
   // payment→swap→pull→savings preserves every obligation and its order. Each
   // stock clause fits the exact storage atom and uint256 allowance domains;
   // chunking cannot alter its linear authorized movements. Argument generation
@@ -546,7 +546,7 @@ const buildProofTransformers = (
  * The resulting proofBodyHash is signed during bilateral consensus.
  *
  * @param account - Current bilateral account state
- * @param deltaTransformerAddress - Exact address resolved by the caller from
+ * @param clauseEvaluatorAddress - Exact address resolved by the caller from
  *   this Account's trusted (chainId, Depository) jurisdiction replica. Keeping
  *   it explicit prevents one runtime or chain from changing another runtime's
  *   signed ProofBody through process-global configuration.
@@ -554,7 +554,7 @@ const buildProofTransformers = (
  */
 export function buildAccountProofBody(
   account: AccountReplica,
-  deltaTransformerAddress: string,
+  clauseEvaluatorAddress: string,
   deltaOverrides?: ReadonlyMap<number, Delta>,
 ): ProofBodyResult {
   const deltaIndex = buildProofDeltaIndex(account, deltaOverrides);
@@ -564,7 +564,7 @@ export function buildAccountProofBody(
     rightResponseSeconds: account.state.disputeConfig.rightResponseSeconds,
     offdeltas: deltaIndex.offdeltas,
     tokenIds: deltaIndex.tokenIds,
-    transformers: buildProofTransformers(account, deltaIndex.byTokenId, deltaTransformerAddress),
+    transformers: buildProofTransformers(account, deltaIndex.byTokenId, clauseEvaluatorAddress),
   };
   const proofBodyStruct = runtimeToProofBodyStruct(runtimeProofBody);
   // This is the final boundary before the hash enters a validator's Hanko.
@@ -595,7 +595,7 @@ export function buildAccountProofBody(
 /**
  * Convert RuntimeProofBody to ABI-compatible ProofBodyStruct
  */
-function runtimeToBatchStruct(batch: RuntimeBatch): DeltaTransformer.BatchStruct {
+function runtimeToBatchStruct(batch: RuntimeBatch): ClauseEvaluator.BatchStruct {
   return {
     payment: batch.payments.map(p => ({
       deltaIndex: BigInt(p.deltaIndex),

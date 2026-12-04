@@ -186,7 +186,7 @@ fn hash_type(value: &str, path: &str) -> Result<HashType, EntityFrameHeadRestore
         "profile" => HashType::Profile,
         "jBatch" => HashType::JBatch,
         "hashLadderReveal" => HashType::HashLadderReveal,
-        "entityProviderAction" => HashType::EntityProviderAction,
+        "entityRegistryAction" => HashType::EntityRegistryAction,
         _ => return Err(invalid(format!("HASH_TYPE:{path}:{value}"))),
     })
 }

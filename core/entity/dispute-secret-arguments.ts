@@ -1,6 +1,6 @@
 import { ethers } from 'ethers';
 import { BATCH_ABI, type ProofBodyStruct } from '../protocol/dispute/proof-body';
-import { encodeDeltaTransformerArgs, wrapTransformerArgs } from '../protocol/dispute/arguments';
+import { encodeClauseEvaluatorArgs, wrapTransformerArgs } from '../protocol/dispute/arguments';
 import { collectKnownDisputeSecretsForHashlocks } from './dispute-arguments';
 import type { EntityState } from './types';
 
@@ -16,13 +16,13 @@ export const refreshDisputeSecretArguments = (
   existing: string,
   state: EntityState,
   counterparty: string,
-  deltaTransformer: string,
+  clauseEvaluator: string,
 ): string => {
   const previous: readonly string[] = existing === '0x' ? [] : coder.decode(['bytes[]'], existing)[0];
   let changed = false;
   const clauses = body.transformers.map((clause, index) => {
     const original = previous[index] ?? '0x';
-    if (String(clause.transformerAddress).toLowerCase() !== deltaTransformer.toLowerCase()) return original;
+    if (String(clause.transformerAddress).toLowerCase() !== clauseEvaluator.toLowerCase()) return original;
     const batch = coder.decode([batchType], clause.encodedBatch)[0];
     const hashlocks = Array.from(batch.payment as readonly { hash: string }[], payment => payment.hash);
     const known = collectKnownDisputeSecretsForHashlocks(hashlocks, state, counterparty);
@@ -30,7 +30,7 @@ export const refreshDisputeSecretArguments = (
     const decoded = original === '0x' ? { fillRatios: [], secrets: [] } : coder.decode([argumentType], original)[0];
     const secrets = [...new Set<string>([...decoded.secrets, ...known].map(secret => secret.toLowerCase()))];
     changed = true;
-    return encodeDeltaTransformerArgs(Array.from(decoded.fillRatios, Number), secrets);
+    return encodeClauseEvaluatorArgs(Array.from(decoded.fillRatios, Number), secrets);
   });
   return changed ? wrapTransformerArgs(clauses) : existing;
 };

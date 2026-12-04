@@ -7,7 +7,7 @@ import { TronWeb } from 'tronweb';
 const require = createRequire(import.meta.url);
 const repoRoot = resolve(import.meta.dir, '../../../..');
 beforeAll(async () => {
-  const artifacts = ['Account', 'HankoVerifier', 'EntityProvider'];
+  const artifacts = ['Court', 'HankoVerifier', 'EntityRegistry'];
   if (artifacts.every(name => existsSync(resolve(repoRoot, 'jurisdictions/build-tron/contracts', `${name}.json`)))) return;
   const child = Bun.spawn([
     'bun', 'run', 'stand:run', '--reason', 'tron-unsigned-test-artifacts', '--timeout-ms', '180000', '--',
@@ -46,8 +46,8 @@ describe('canonical unsigned TRON deployment', () => {
   test('builds reproducible deployment bytes with only the public owner and explicit TAPOS', async () => {
     const client = publicClient();
     expect(client.defaultPrivateKey).toBe(false);
-    const first = await prepareTronContract(client, 'Account', [], {}, header);
-    const second = await prepareTronContract(client, 'Account', [], {}, header);
+    const first = await prepareTronContract(client, 'Court', [], {}, header);
+    const second = await prepareTronContract(client, 'Court', [], {}, header);
     expect(first).toEqual(second);
     expect(first.signature).toBeUndefined();
     expect(first.raw_data.contract[0].parameter.value.owner_address).toBe(TronWeb.address.toHex(owner));
@@ -57,7 +57,7 @@ describe('canonical unsigned TRON deployment', () => {
     expect(first.contract_address).toMatch(/^41[0-9a-f]{40}$/);
     const changed = await prepareTronContract(
       client,
-      'Account',
+      'Court',
       [],
       {},
       { ...header, expiration: header.expiration + 1 },
@@ -72,7 +72,7 @@ describe('canonical unsigned TRON deployment', () => {
     const evm = `0x${library.contract_address.slice(2)}`;
     const transaction = await prepareTronContract(
       client,
-      'EntityProvider',
+      'EntityRegistry',
       [owner],
       { HankoVerifier: { evm } },
       header,
@@ -86,14 +86,14 @@ describe('canonical unsigned TRON deployment', () => {
 
   test('rejects missing links and constructor arguments before any deployment exists', async () => {
     const client = publicClient();
-    await expect(prepareTronContract(client, 'EntityProvider', [owner], {}, header)).rejects.toThrow(
+    await expect(prepareTronContract(client, 'EntityRegistry', [owner], {}, header)).rejects.toThrow(
       'unresolved library link placeholders',
     );
     const library = await prepareTronContract(client, 'HankoVerifier', [], {}, header);
     await expect(
       prepareTronContract(
         client,
-        'EntityProvider',
+        'EntityRegistry',
         [],
         { HankoVerifier: { evm: `0x${library.contract_address.slice(2)}` } },
         header,

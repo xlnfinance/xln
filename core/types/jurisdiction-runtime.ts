@@ -1,5 +1,5 @@
 import type { JBatch } from '../jurisdiction/machine/batch';
-import type { EntityProviderActionJTxData } from './entity-provider-actions';
+import type { EntityRegistryActionJTxData } from './entity-registry-actions';
 
 export type EvmFeeLimits = { maxFeePerGasWei: string; maxPriorityFeePerGasWei: string };
 export type EvmFeeAuthorization = EvmFeeLimits & { signature: string };
@@ -97,16 +97,16 @@ export interface JReplica {
   // Visual position (for 3D rendering)
   position: { x: number; y: number; z: number };
 
-  entityProviderDeploymentBlock?: number;
+  entityRegistryDeploymentBlock?: number;
 
   // The single persisted source for this jurisdiction's on-chain stack.
   // Adapters project whatever address shape they need from here; nothing
   // outside this record may carry a second copy.
   contracts?: {
     depository?: string;
-    entityProvider?: string;
+    entityRegistry?: string;
     account?: string;
-    deltaTransformer?: string;
+    clauseEvaluator?: string;
   };
 }
 
@@ -182,25 +182,25 @@ export type JTx =
       timestamp: number;
     }
   | {
-      type: 'entityProviderTransfer';
+      type: 'entityRegistryTransfer';
       entityId: string;
-      data: EntityProviderActionJTxData;
+      data: EntityRegistryActionJTxData;
       timestamp: number;
     }
   | {
-      type: 'entityProviderReleaseControlShares';
+      type: 'entityRegistryReleaseControlShares';
       entityId: string;
-      data: EntityProviderActionJTxData;
+      data: EntityRegistryActionJTxData;
       timestamp: number;
     }
   | {
-      type: 'entityProviderCancelAction';
+      type: 'entityRegistryCancelAction';
       entityId: string;
-      data: EntityProviderActionJTxData;
+      data: EntityRegistryActionJTxData;
       timestamp: number;
     }
   | {
-      type: 'entityProviderProposeControlBoard';
+      type: 'entityRegistryProposeControlBoard';
       entityId: string;
       data: {
         targetEntityId: string;
@@ -221,7 +221,7 @@ export type JTx =
       timestamp: number;
     }
   | {
-      type: 'entityProviderActivateBoard';
+      type: 'entityRegistryActivateBoard';
       entityId: string;
       data: { targetEntityId: string; signerId?: string };
       timestamp: number;

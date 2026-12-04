@@ -153,7 +153,7 @@ export async function grid(env: RuntimeReplica): Promise<void> {
   const jurisdiction = createJurisdictionConfig(
     'Grid Demo',
     jadapter.addresses.depository,
-    jadapter.addresses.entityProvider,
+    jadapter.addresses.entityRegistry,
     resolveScenarioJurisdictionAddress(jadapter.mode),
     Number(jadapter.chainId || 31337),
   );

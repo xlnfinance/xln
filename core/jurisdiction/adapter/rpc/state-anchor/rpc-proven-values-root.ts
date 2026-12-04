@@ -21,7 +21,7 @@ import { readReserveAnchor } from './rpc-reserve-anchor';
 // certified J block: the B1 certified-board registry root, the E1 reserves,
 // the D1/D2 open debt ledgers (positions, creditors, remaining amounts,
 // generations, activeDebts, inActiveDebts) and the Depository batch and
-// EntityProvider action replay nonces (the Foundation's action nonce excepted,
+// EntityRegistry action replay nonces (the Foundation's action nonce excepted,
 // see the nonce anchor). The history side is built from the
 // Entity fold, the storage side only from eth_getProof reads under a header
 // that hashes to the fenced block hash; equal roots mean equal proven values.
@@ -89,13 +89,13 @@ export const debtViewFromStorage = (anchor: OutDebtStorageAnchor, entityId: stri
 
 /**
  * Storage side at one fenced block: one hash-bound header and _tokens.length
- * proof shared by the reserve and debt reads, plus the EntityProvider registry.
+ * proof shared by the reserve and debt reads, plus the EntityRegistry registry.
  * `inDebtorIds` names the debtors whose queues may hold this creditor's
  * in-debts (non-enumerable on-chain); inActiveDebts in the root bounds them.
  */
 export const readEntityProvenValuesFromStorage = async (input: {
   send: RpcSend;
-  jurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityProviderAddress'>;
+  jurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>;
   entityId: string;
   blockNumber: number;
   authenticatedBlockHash: string;
@@ -127,7 +127,7 @@ export const readEntityProvenValuesFromStorage = async (input: {
     }),
     readEntityActionNonces({
       send: input.send,
-      entityProviderAddress: String(input.jurisdiction.entityProviderAddress ?? ''),
+      entityRegistryAddress: String(input.jurisdiction.entityRegistryAddress ?? ''),
       blockNumber: input.blockNumber,
       stateRoot: base.stateRoot,
       entityIds: [entityId],

@@ -15,7 +15,7 @@ import type { JAdapterFailure } from '../types/jurisdiction-runtime';
 import type { RuntimeFailureSignal } from '../protocol/errors/failure-taxonomy';
 import type { CertifiedBoardRegistryState } from '../types/entity-board-registry';
 import type { AccountJClaimNodeChanges } from '../types/finance/account-j-claims';
-import type { EntityProviderActionState, EntityProviderActionSubmitState } from '../types/entity-provider-actions';
+import type { EntityRegistryActionState, EntityRegistryActionSubmitState } from '../types/entity-registry-actions';
 import type { JBatchState } from '../jurisdiction/machine/batch';
 import type { JInput } from '../jurisdiction/machine/input';
 import type { JurisdictionConfig } from '../protocol/config/jurisdiction-config';
@@ -273,8 +273,8 @@ export interface EntityState {
 
   // 📦 J-Batch system - accumulates operations for on-chain submission (typed in j-batch.ts)
   jBatchState?: JBatchState;
-  /** Bounded current EntityProvider nonce plus at most one committed action. */
-  entityProviderActionState?: EntityProviderActionState;
+  /** Bounded current EntityRegistry nonce plus at most one committed action. */
+  entityRegistryActionState?: EntityRegistryActionState;
   /** One Entity-wide X25519 public key. The private key is Runtime infrastructure only. */
   entityEncryptionPublicKey: string;
 
@@ -349,7 +349,7 @@ export type HashType =
   | 'settlement'
   | 'profile'
   | 'hashLadderReveal' | 'jBatch'
-  | 'entityProviderAction';
+  | 'entityRegistryAction';
 
 
 /** Hash with type info for entity-level signing */
@@ -535,8 +535,8 @@ export interface EntityReplica {
     /** Oldest-to-newest deterministic order for the bounded dedupe journal. */
     resultFingerprintOrder?: string[];
   };
-  /** Validator-local EntityProvider submit receipt; never part of Entity consensus. */
-  entityProviderActionSubmitState?: EntityProviderActionSubmitState;
+  /** Validator-local EntityRegistry submit receipt; never part of Entity consensus. */
+  entityRegistryActionSubmitState?: EntityRegistryActionSubmitState;
   // Position is RELATIVE to j-machine (jurisdiction)
   // Frontend calculates: worldPos = jMachine.position + relativePosition
   position?: {
@@ -550,7 +550,7 @@ export interface EntityReplica {
   // Persists finalized hankos for on-chain disputes, settlements, batch submissions
   hankoWitness?: Map<string, {
     hanko: HankoString;
-    type: 'accountFrame' | 'dispute' | 'profile' | 'settlement' | 'hashLadderReveal' | 'jBatch' | 'entityProviderAction';
+    type: 'accountFrame' | 'dispute' | 'profile' | 'settlement' | 'hashLadderReveal' | 'jBatch' | 'entityRegistryAction';
     entityHeight: number;  // Height when created
     createdAt: number;     // Timestamp
   }>;

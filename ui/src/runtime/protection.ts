@@ -56,10 +56,10 @@ const WATCHTOWER_MIN_SEQUENCE_SELECTOR = keccakText('watchtowerMinSequence(bytes
 
 async function readOnchainWatchtowerMinSequence(
   rpcUrl: string,
-  entityProviderAddress: string | undefined,
+  entityRegistryAddress: string | undefined,
   entityId: string,
 ): Promise<number | undefined> {
-  if (!entityProviderAddress || !isAddress(entityProviderAddress)) return undefined;
+  if (!entityRegistryAddress || !isAddress(entityRegistryAddress)) return undefined;
   if (!/^0x[0-9a-f]{64}$/i.test(entityId)) return undefined;
   const response = await fetch(rpcUrl, {
     method: 'POST',
@@ -68,7 +68,7 @@ async function readOnchainWatchtowerMinSequence(
       jsonrpc: '2.0',
       id: 1,
       method: 'eth_call',
-      params: [{ to: entityProviderAddress, data: `${WATCHTOWER_MIN_SEQUENCE_SELECTOR}${entityId.slice(2)}` }, 'latest'],
+      params: [{ to: entityRegistryAddress, data: `${WATCHTOWER_MIN_SEQUENCE_SELECTOR}${entityId.slice(2)}` }, 'latest'],
     }),
   });
   if (!response.ok) return undefined;
@@ -135,7 +135,7 @@ export async function appointProtection(
       );
       const minSeq = await readOnchainWatchtowerMinSequence(
         entity.rpcUrl,
-        jurisdiction?.contracts?.entityProvider,
+        jurisdiction?.contracts?.entityRegistry,
         entity.entityId,
       ).catch(() => undefined);
       return minSeq !== undefined ? { ...entity, watchtowerMinSequence: minSeq } : entity;

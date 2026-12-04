@@ -1,18 +1,18 @@
 import type { ContractRunner, Signer } from 'ethers';
 import { ethers } from 'ethers';
 import type {
-  Account,
-  DeltaTransformer,
+  Court,
+  ClauseEvaluator,
   Depository,
-  EntityProvider,
+  EntityRegistry,
 } from '../../../../jurisdictions/typechain-types/index.ts';
 import {
-  Account__factory,
-  DeltaTransformer__factory,
+  Court__factory,
+  ClauseEvaluator__factory,
   Depository__factory,
   DepositoryBounds__factory,
   ERC20Mock__factory,
-  EntityProvider__factory,
+  EntityRegistry__factory,
   HankoVerifier__factory,
   HashLadderRegistry__factory,
   NftCustody__factory,
@@ -27,7 +27,7 @@ import { DEV_CHAIN_IDS } from '../chain-ids';
 import type { RpcChainIo } from './rpc-chain-io';
 import { rpcLog } from '../rpc-public';
 import { linkArtifactBytecode } from '../rpc-utils';
-import { assertDepositoryEntityProviderBinding } from '../operations/stack-binding';
+import { assertDepositoryEntityRegistryBinding } from '../operations/stack-binding';
 import type { JAdapterAddresses, JAdapterConfig } from '../types';
 
 import {
@@ -36,29 +36,29 @@ import {
 } from './rpc-contract-attachment';
 
 export type RpcContractStackState = {
-  account?: Account;
+  account?: Court;
   depository?: Depository;
-  entityProvider?: EntityProvider;
-  deltaTransformer?: DeltaTransformer;
+  entityRegistry?: EntityRegistry;
+  clauseEvaluator?: ClauseEvaluator;
   deployed: boolean;
   bindingVerified: boolean;
-  entityProviderDeploymentBlock: number;
+  entityRegistryDeploymentBlock: number;
 };
 
 export type RpcContractStack = {
-  readonly account: Account;
+  readonly account: Court;
   readonly depository: Depository;
-  readonly entityProvider: EntityProvider;
-  readonly deltaTransformer: DeltaTransformer;
+  readonly entityRegistry: EntityRegistry;
+  readonly clauseEvaluator: ClauseEvaluator;
   readonly addresses: JAdapterAddresses;
-  readonly entityProviderDeploymentBlock: number;
+  readonly entityRegistryDeploymentBlock: number;
   readonly bindingVerified: boolean;
   deploy(): Promise<void>;
   verifyBinding(context: string): Promise<void>;
   markBindingUnverified(): void;
   removeAllListeners(): void;
   getDepositoryAddress(): Promise<string>;
-  getEntityProviderAddress(): Promise<string>;
+  getEntityRegistryAddress(): Promise<string>;
 };
 
 const requireContract = <T>(label: string, contract: T | undefined): T => {
@@ -71,13 +71,13 @@ const deployAccount = async (
   addresses: JAdapterAddresses,
   state: RpcContractStackState,
 ): Promise<void> => {
-  const contract = await new Account__factory(signer).deploy();
+  const contract = await new Court__factory(signer).deploy();
   await contract.waitForDeployment();
   addresses.account = await contract.getAddress();
   state.account = contract;
 };
 
-const deployEntityProvider = async (
+const deployEntityRegistry = async (
   config: JAdapterConfig,
   signer: Signer,
   addresses: JAdapterAddresses,
@@ -86,7 +86,7 @@ const deployEntityProvider = async (
   const verifier = await new HankoVerifier__factory(signer).deploy();
   await verifier.waitForDeployment();
   const verifierAddress = await verifier.getAddress();
-  const bytecode = linkArtifactBytecode(EntityProvider__factory.bytecode, {
+  const bytecode = linkArtifactBytecode(EntityRegistry__factory.bytecode, {
     // Hardhat 3 prefixes the project's own compiled source paths with
     // "project/" in the fully-qualified names it uses for link references
     // (distinguishing the local project root from dependency source roots).
@@ -94,20 +94,20 @@ const deployEntityProvider = async (
     // prefix must match here for manual bytecode linking to find it.
     'project/modules/HankoVerifier.sol:HankoVerifier': verifierAddress,
   });
-  const factory = new ethers.ContractFactory(EntityProvider__factory.abi, bytecode, signer);
+  const factory = new ethers.ContractFactory(EntityRegistry__factory.abi, bytecode, signer);
   const foundationRecipient = await signer.getAddress();
   const deployedContract = await factory.deploy(foundationRecipient);
   await deployedContract.waitForDeployment();
   const receipt = await deployedContract.deploymentTransaction()?.wait();
   if (!receipt || !Number.isSafeInteger(receipt.blockNumber)) {
-    throw new Error('ENTITY_PROVIDER_DEPLOYMENT_RECEIPT_MISSING');
+    throw new Error('ENTITY_REGISTRY_DEPLOYMENT_RECEIPT_MISSING');
   }
-  state.entityProviderDeploymentBlock = receipt.blockNumber;
-  addresses.entityProvider = await deployedContract.getAddress();
-  state.entityProvider = EntityProvider__factory.connect(addresses.entityProvider, signer);
-  rpcLog.debug('contracts.deploy.entity_provider', {
+  state.entityRegistryDeploymentBlock = receipt.blockNumber;
+  addresses.entityRegistry = await deployedContract.getAddress();
+  state.entityRegistry = EntityRegistry__factory.connect(addresses.entityRegistry, signer);
+  rpcLog.debug('contracts.deploy.entity_registry', {
     chainId: config.chainId,
-    entityProvider: addresses.entityProvider,
+    entityRegistry: addresses.entityRegistry,
     foundationRecipient,
     hankoVerifier: verifierAddress,
   });
@@ -151,10 +151,10 @@ const deployDepository = async (
   const nftCustody = await new NftCustody__factory(signer).deploy();
   await nftCustody.waitForDeployment();
   const bytecode = linkArtifactBytecode(Depository__factory.bytecode, {
-    // See the matching comment in deployEntityProvider: Hardhat 3 prefixes
+    // See the matching comment in deployEntityRegistry: Hardhat 3 prefixes
     // the project's own source paths with "project/" in fully-qualified
     // names used for link-reference placeholders.
-    'project/modules/Account.sol:Account': addresses.account,
+    'project/modules/Court.sol:Court': addresses.account,
     'project/modules/DepositoryBounds.sol:DepositoryBounds': await bounds.getAddress(),
     'project/modules/HashLadderRegistry.sol:HashLadderRegistry': await registry.getAddress(),
     'project/modules/custody/NftCustody.sol:NftCustody': await nftCustody.getAddress(),
@@ -165,8 +165,8 @@ const deployDepository = async (
     signer as ContractRunner,
   );
   const contract = await factory.deploy(
-    addresses.entityProvider,
-    addresses.deltaTransformer,
+    addresses.entityRegistry,
+    addresses.clauseEvaluator,
     { gasLimit: await resolveDepositoryDeployGas(config, provider) },
   );
   await contract.waitForDeployment();
@@ -174,15 +174,15 @@ const deployDepository = async (
   state.depository = Depository__factory.connect(addresses.depository, signer);
 };
 
-const deployDeltaTransformer = async (
+const deployClauseEvaluator = async (
   signer: Signer,
   addresses: JAdapterAddresses,
   state: RpcContractStackState,
 ): Promise<void> => {
-  const contract = await new DeltaTransformer__factory(signer).deploy();
+  const contract = await new ClauseEvaluator__factory(signer).deploy();
   await contract.waitForDeployment();
-  addresses.deltaTransformer = await contract.getAddress();
-  state.deltaTransformer = contract;
+  addresses.clauseEvaluator = await contract.getAddress();
+  state.clauseEvaluator = contract;
 };
 
 const deployBootstrapTokens = async (
@@ -237,16 +237,16 @@ export const createRpcContractStack = async (
   const state: RpcContractStackState = {
     deployed: false,
     bindingVerified: false,
-    entityProviderDeploymentBlock: Number(config.fromReplica?.entityProviderDeploymentBlock ?? 0),
+    entityRegistryDeploymentBlock: Number(config.fromReplica?.entityRegistryDeploymentBlock ?? 0),
   };
   await attachRpcReplicaContracts(config, provider, signer, addresses, state);
   const verifyBinding = async (context: string): Promise<void> => {
     state.bindingVerified = false;
-    await assertDepositoryEntityProviderBinding(
+    await assertDepositoryEntityRegistryBinding(
       context,
       requireContract('depository', state.depository),
-      addresses.entityProvider,
-      requireContract('entity_provider', state.entityProvider),
+      addresses.entityRegistry,
+      requireContract('entity_registry', state.entityRegistry),
     );
     state.bindingVerified = true;
   };
@@ -262,15 +262,15 @@ export const createRpcContractStack = async (
     }
     rpcLog.info('contracts.deploy.start', { chainId: config.chainId });
     await deployAccount(signer, addresses, state);
-    await deployEntityProvider(config, signer, addresses, state);
-    await deployDeltaTransformer(signer, addresses, state);
+    await deployEntityRegistry(config, signer, addresses, state);
+    await deployClauseEvaluator(signer, addresses, state);
     await deployDepository(config, provider, signer, addresses, state);
     await chainIo.waitForReceipt(
-      await requireContract('entity_provider', state.entityProvider).bindShareDepository(
+      await requireContract('entity_registry', state.entityRegistry).bindShareDepository(
         addresses.depository,
         await chainIo.buildFeeOverrides(),
       ),
-      'entity-provider.bind-share-depository',
+      'entity-registry.bind-share-depository',
     );
     await verifyBinding('rpc_deploy');
     const tokens = await deployBootstrapTokens(
@@ -286,14 +286,14 @@ export const createRpcContractStack = async (
   return {
     get account() { return requireContract('account', state.account); },
     get depository() { return requireContract('depository', state.depository); },
-    get entityProvider() { return requireContract('entity_provider', state.entityProvider); },
-    get deltaTransformer() { return requireContract('delta_transformer', state.deltaTransformer); },
+    get entityRegistry() { return requireContract('entity_registry', state.entityRegistry); },
+    get clauseEvaluator() { return requireContract('clause_evaluator', state.clauseEvaluator); },
     get addresses() { return addresses; },
-    get entityProviderDeploymentBlock() {
-      if (!Number.isSafeInteger(state.entityProviderDeploymentBlock) || state.entityProviderDeploymentBlock < 1) {
-        throw new Error('ENTITY_PROVIDER_DEPLOYMENT_BLOCK_UNAVAILABLE');
+    get entityRegistryDeploymentBlock() {
+      if (!Number.isSafeInteger(state.entityRegistryDeploymentBlock) || state.entityRegistryDeploymentBlock < 1) {
+        throw new Error('ENTITY_REGISTRY_DEPLOYMENT_BLOCK_UNAVAILABLE');
       }
-      return state.entityProviderDeploymentBlock;
+      return state.entityRegistryDeploymentBlock;
     },
     get bindingVerified() { return state.bindingVerified; },
     deploy,
@@ -301,15 +301,15 @@ export const createRpcContractStack = async (
     markBindingUnverified: () => { state.bindingVerified = false; },
     removeAllListeners: () => {
       state.depository?.removeAllListeners();
-      state.entityProvider?.removeAllListeners();
+      state.entityRegistry?.removeAllListeners();
     },
     getDepositoryAddress: async () =>
       requireUsableContractAddress('depository', state.depository
         ? await state.depository.getAddress()
         : addresses.depository),
-    getEntityProviderAddress: async () =>
-      requireUsableContractAddress('entity_provider', state.entityProvider
-        ? await state.entityProvider.getAddress()
-        : addresses.entityProvider),
+    getEntityRegistryAddress: async () =>
+      requireUsableContractAddress('entity_registry', state.entityRegistry
+        ? await state.entityRegistry.getAddress()
+        : addresses.entityRegistry),
   };
 };

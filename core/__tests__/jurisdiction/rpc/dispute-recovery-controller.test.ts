@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from 'bun:test';
 import { ethers } from 'ethers';
 import { sealedHeader } from '../../helpers/jurisdiction/sealed-header';
-import { Depository__factory, EntityProvider__factory } from '../../../../jurisdictions/typechain-types';
+import { Depository__factory, EntityRegistry__factory } from '../../../../jurisdictions/typechain-types';
 import { createRpcWatcherController } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-controller';
 import { runWatcherPoll } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-poll';
 import type { RpcWatcherServices, RpcWatcherSession } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-types';
@@ -13,7 +13,7 @@ import { createJurisdictionConfig } from '../../../scenarios/harness/boot';
 
 const hash = (n: number) => ethers.zeroPadValue(ethers.toBeHex(n), 32);
 const depositoryAddress = `0x${'aa'.repeat(20)}`;
-const entityProviderAddress = `0x${'bb'.repeat(20)}`;
+const entityRegistryAddress = `0x${'bb'.repeat(20)}`;
 const block41 = sealedHeader({ number: 41, parentHash: hash(40), stateRoot: hash(0) });
 const block42 = sealedHeader({ number: 42, parentHash: block41.hash, stateRoot: hash(0) });
 const fork42 = sealedHeader({ number: 42, parentHash: block41.hash, stateRoot: hash(0), extraData: '0xbb' });
@@ -23,10 +23,10 @@ const setup = (certified: number, durable = 41) => {
   const { env, replica } = createEntityProposalFixture('recovery-controller', 1n, ['1']).createValidator('1');
   env.scenarioMode = true;
   const watcher = createTestJReplica({ name: 'recovery', chainId: 31337, blockNumber: BigInt(durable),
-    entityProviderDeploymentBlock: 1, contracts: { depository: depositoryAddress, entityProvider: entityProviderAddress } });
+    entityRegistryDeploymentBlock: 1, contracts: { depository: depositoryAddress, entityRegistry: entityRegistryAddress } });
   env.state.jReplicas.set(watcher.name, watcher);
   replica.state.config.jurisdiction = createJurisdictionConfig(watcher.name, depositoryAddress,
-    entityProviderAddress, 'http://127.0.0.1:1', 31337);
+    entityRegistryAddress, 'http://127.0.0.1:1', 31337);
   const jurisdictionRef = `stack:31337:${depositoryAddress}`;
   replica.state.lastFinalizedJHeight = certified;
   replica.state.jHistoryFinality = { jurisdictionRef, baseHeight: 0, finalizedThroughHeight: certified,
@@ -52,13 +52,13 @@ const setup = (certified: number, durable = 41) => {
   }
   const provider = new FixtureProvider(undefined, 31337, { staticNetwork: true });
   const depository = Depository__factory.connect(depositoryAddress, provider);
-  const entityProvider = EntityProvider__factory.connect(entityProviderAddress, provider);
+  const entityRegistry = EntityRegistry__factory.connect(entityRegistryAddress, provider);
   const chain = { head: 42, replacement: fork42.hash };
   const services: RpcWatcherServices = {
-    provider, mode: 'browservm', chainId: 31337, depositoryAddress, entityProviderAddress,
-    getDepository: () => depository, getEntityProvider: () => entityProvider,
+    provider, mode: 'browservm', chainId: 31337, depositoryAddress, entityRegistryAddress,
+    getDepository: () => depository, getEntityRegistry: () => entityRegistry,
     getLiveDepositoryAddress: async () => depositoryAddress,
-    getLiveEntityProviderAddress: async () => entityProviderAddress,
+    getLiveEntityRegistryAddress: async () => entityRegistryAddress,
     assertStackBindingVerified() {}, readCurrentBlockNumber: async () => chain.head,
     readSafeBlockNumber: async () => chain.head,
     readBlockHeaders: async heights => {

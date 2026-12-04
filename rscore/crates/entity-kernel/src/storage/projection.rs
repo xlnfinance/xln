@@ -25,7 +25,7 @@ pub struct EntityStorageProjection {
     pub timestamp: CanonicalValue,
     pub entity_command_nonces: Option<CanonicalValue>,
     pub proposals: CanonicalValue,
-    pub entity_provider_action_state: Option<CanonicalValue>,
+    pub entity_registry_action_state: Option<CanonicalValue>,
     pub entity_encryption_public_key: CanonicalValue,
     pub profile: CanonicalValue,
     pub config: CanonicalValue,
@@ -80,7 +80,7 @@ impl EntityStorageProjection {
             self.certified_board_state.as_ref().map(|value| (16, value)),
             self.crontab_state.as_ref().map(|value| (17, value)),
             self.j_batch_state.as_ref().map(|value| (18, value)),
-            self.entity_provider_action_state
+            self.entity_registry_action_state
                 .as_ref()
                 .map(|value| (19, value)),
             Some((20, &self.entity_encryption_public_key)),
@@ -199,10 +199,10 @@ pub fn project_entity_storage(
                 detail: error.to_string(),
             })?,
         proposals: crate::canonical_entity_proposals(&state.proposals)?,
-        entity_provider_action_state: state
-            .entity_provider_action_state
+        entity_registry_action_state: state
+            .entity_registry_action_state
             .as_ref()
-            .map(crate::canonical_entity_provider_action_state)
+            .map(crate::canonical_entity_registry_action_state)
             .transpose()?,
         entity_encryption_public_key: CanonicalValue::String(hex(
             &state.entity_encryption_public_key

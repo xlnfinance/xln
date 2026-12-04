@@ -335,7 +335,7 @@ export interface AccountReplica {
 }
 
 export type AccountBoardHankoRefreshMigration = {
-  /** EntityProvider.boardEpochs value of the activated local board. */
+  /** EntityRegistry.boardEpochs value of the activated local board. */
   boardEpoch: number;
   /** Latest Account frame for which a durable board Hanko refresh output was issued. */
   issuedFrameHeight?: number;
@@ -405,7 +405,7 @@ export type AccountAckFrame = {
  * nonce, so the exact certified hashes travel in a separate control input.
  */
 export type AccountBoardHankoRefresh = AccountAckFrame & {
-  /** Exact EntityProvider.boardEpochs value of the activated sender board. */
+  /** Exact EntityRegistry.boardEpochs value of the activated sender board. */
   boardEpoch: number;
 };
 

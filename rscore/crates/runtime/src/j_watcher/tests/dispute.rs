@@ -365,7 +365,7 @@ fn compiled_abi_dispute_signatures_equal_decoder_topics() {
     use super::super::abi::{COUNTER_DISPUTE_REGISTERED_TOPIC, DISPUTE_FINALIZED_TOPIC};
     for artifact in [
         include_str!("../../../../../../frontend/static/contracts/Depository.json"),
-        include_str!("../../../../../../frontend/static/contracts/Account.json"),
+        include_str!("../../../../../../frontend/static/contracts/Court.json"),
     ] {
         let artifact: Value = serde_json::from_str(artifact).expect("compiled artifact");
         let contract = ethabi::Contract::load(artifact["abi"].to_string().as_bytes()).expect("ABI");

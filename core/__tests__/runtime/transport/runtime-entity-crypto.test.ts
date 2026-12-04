@@ -11,7 +11,7 @@ import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fix
 
 const jurisdiction = {
   address: `0x${'22'.repeat(20)}`, name: 'Testnet', chainId: 31337,
-  entityProviderAddress: `0x${'22'.repeat(20)}`,
+  entityRegistryAddress: `0x${'22'.repeat(20)}`,
   depositoryAddress: `0x${'11'.repeat(20)}`,
 };
 
@@ -20,7 +20,7 @@ const installJurisdiction = (env: ReturnType<typeof createEmptyEnv>): void => {
   env.state.jReplicas.set(jurisdiction.name, {
     name: jurisdiction.name, blockNumber: 0n, stateRoot: new Uint8Array(32), mempool: [],
     blockDelayMs: 0, lastBlockTimestamp: 0, position: { x: 0, y: 0, z: 0 },
-    contracts: { depository: jurisdiction.depositoryAddress, entityProvider: jurisdiction.entityProviderAddress },
+    contracts: { depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress },
     chainId: jurisdiction.chainId,
   });
 };

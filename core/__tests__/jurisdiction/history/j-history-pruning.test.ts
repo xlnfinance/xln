@@ -22,7 +22,7 @@ import type { EntityState } from '../../../entity/types';
 import type { JurisdictionEvent, JurisdictionEventData, ValidatorJEventBlock } from '../../../types/jurisdiction-events';
 
 const depositoryAddress = `0x${'dd'.repeat(20)}`;
-const entityProviderAddress = `0x${'aa'.repeat(20)}`;
+const entityRegistryAddress = `0x${'aa'.repeat(20)}`;
 const jurisdictionRef = `stack:31337:${depositoryAddress}`;
 const entityId = `0x${'ee'.repeat(32)}`;
 const previousFrameHash = `0x${'ab'.repeat(32)}`;
@@ -53,7 +53,7 @@ const makeState = (signerId: string, finalizedThroughHeight: number): EntityStat
     name: 'JHistoryAnchorTestnet',
     chainId: 31337,
     depositoryAddress,
-    entityProviderAddress,
+    entityRegistryAddress,
   };
   let eventHistoryRoot = EMPTY_J_HISTORY_ROOT;
   for (let height = 1; height <= finalizedThroughHeight; height += 1) {

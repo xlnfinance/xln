@@ -9,7 +9,7 @@ import "../../../modules/Types.sol";
 /// @notice Solidity mirror of test/helpers/hanko.ts.
 /// @dev Lazy ("unregistered") entities are the cheapest authorization surface:
 ///      HankoVerifier._boardMatches accepts `entityId == boardHash` while
-///      EntityProvider has no record for the id, so a single EOA key is a full
+///      EntityRegistry has no record for the id, so a single EOA key is a full
 ///      entity without any registration transaction.
 library XlnHanko {
   function encodeSingleSignerBoard(address signer) internal pure returns (bytes memory) {

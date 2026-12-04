@@ -380,10 +380,10 @@ pub fn route_hash(route: &CanonicalValue) -> Result<String, String> {
         raw(text(domain, "hashSchema")),
         raw(text(domain, "sourceStackId")),
         raw(text(domain, "targetStackId")),
-        raw(text(domain, "sourceEntityProviderAddress")),
-        raw(text(domain, "targetEntityProviderAddress")),
-        raw(text(domain, "sourceDeltaTransformerAddress")),
-        raw(text(domain, "targetDeltaTransformerAddress")),
+        raw(text(domain, "sourceEntityRegistryAddress")),
+        raw(text(domain, "targetEntityRegistryAddress")),
+        raw(text(domain, "sourceClauseEvaluatorAddress")),
+        raw(text(domain, "targetClauseEvaluatorAddress")),
         raw(text(domain, "sourceAssetRef")),
         raw(text(domain, "targetAssetRef")),
         raw(text(time, "runtimeClock")),
@@ -466,10 +466,10 @@ pub fn canonical_route(route: &CanonicalValue) -> Result<CanonicalValue, String>
         ),
     ];
     for name in [
-        "sourceEntityProviderAddress",
-        "targetEntityProviderAddress",
-        "sourceDeltaTransformerAddress",
-        "targetDeltaTransformerAddress",
+        "sourceEntityRegistryAddress",
+        "targetEntityRegistryAddress",
+        "sourceClauseEvaluatorAddress",
+        "targetClauseEvaluatorAddress",
     ] {
         if let Some(address) =
             optional_address(supplied_domain.and_then(|value| field(value, name)))?

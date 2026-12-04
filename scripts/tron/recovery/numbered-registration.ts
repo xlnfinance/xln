@@ -37,18 +37,18 @@ if (!phase || phase === 'expiry' || phase === 'replacement-crash' || phase === '
   env.scenarioMode = true;
   const adapter = await createJAdapter({ mode: 'tron', chainId: graph.chainId, rpcUrl: graph.chain.defaultRpc,
     tronFullHost: graph.chain.defaultFullHost, tronSolidityHost: graph.chain.defaultSolidityHost,
-    privateKey: '0'.repeat(63) + '1', fromReplica: { contracts: graph.contracts, entityProviderDeploymentBlock: graph.entityProviderDeploymentBlock } });
+    privateKey: '0'.repeat(63) + '1', fromReplica: { contracts: graph.contracts, entityRegistryDeploymentBlock: graph.entityRegistryDeploymentBlock } });
   const jurisdiction = { name: 'Native TVM', address: graph.chain.defaultRpc, chainId: graph.chainId,
-    depositoryAddress: graph.contracts.depository, entityProviderAddress: graph.contracts.entityProvider };
+    depositoryAddress: graph.contracts.depository, entityRegistryAddress: graph.contracts.entityRegistry };
   env.state.jReplicas.set(jurisdiction.name, { name: jurisdiction.name, chainId: graph.chainId, blockNumber: 0n,
     stateRoot: null, mempool: [], blockDelayMs: 0, lastBlockTimestamp: 0, position: { x: 0, y: 0, z: 0 },
-    rpcs: [graph.chain.defaultRpc], contracts: graph.contracts, entityProviderDeploymentBlock: graph.entityProviderDeploymentBlock,
+    rpcs: [graph.chain.defaultRpc], contracts: graph.contracts, entityRegistryDeploymentBlock: graph.entityRegistryDeploymentBlock,
     watcherReceiptCommitment: 'tron-rpc-attested', watcherConfirmationDepth: 0 });
   attachLiveJAdapter(env, jurisdiction.name, adapter);
   adapter.startWatching(env);
   const funding = await adapter.signer.sendTransaction({ to: runtimeId, value: 2_000_000_000n });
   await funding.wait();
-  const before = await adapter.entityProvider.nextNumber();
+  const before = await adapter.entityRegistry.nextNumber();
   const request = buildNumberedRegistrationRequest(env, { jurisdiction, payerSignerId: runtimeId,
     intentId: ethers.id(seed), entities: [{ name: 'Native durable registration', validators: [runtimeId], threshold: 1n,
       localSignerId: runtimeId, entitySeed: canonicalEntitySeed(seed) }] });
@@ -57,7 +57,7 @@ if (!phase || phase === 'expiry' || phase === 'replacement-crash' || phase === '
     return 'accepted';
   });
   assert(pending.status === 'pending', 'TRON_REGISTRATION_NOT_PENDING');
-  assert(await adapter.entityProvider.nextNumber() === before, 'TRON_REGISTRATION_PREMATURE_BROADCAST');
+  assert(await adapter.entityRegistry.nextNumber() === before, 'TRON_REGISTRATION_PREMATURE_BROADCAST');
   await Bun.write(proofPath, safeStringify({ runtimeId, intentId: request.intentId, hash: pending.transactionHash,
     raw: pending.rawTransaction, before: before.toString(), jurisdiction: jurisdiction.name }));
   process.kill(process.pid, 'SIGKILL');
@@ -99,7 +99,7 @@ if (!phase || phase === 'expiry' || phase === 'replacement-crash' || phase === '
       return 'accepted';
     });
     assert(acceptedTx && replacement.transactionHash !== pending.transactionHash, 'TRON_REGISTRATION_REPLACEMENT_NOT_ACCEPTED');
-    assert(await adapter.entityProvider.nextNumber() === BigInt(proof.before), 'TRON_REGISTRATION_REPLACEMENT_PREMATURE_BROADCAST');
+    assert(await adapter.entityRegistry.nextNumber() === BigInt(proof.before), 'TRON_REGISTRATION_REPLACEMENT_PREMATURE_BROADCAST');
     assert(await adapter.provider.getTransactionReceipt(replacement.transactionHash) === null, 'TRON_REGISTRATION_REPLACEMENT_ALREADY_BROADCAST');
     await Bun.write(`${evidence}/numbered-registration-replacement-proof.json`, safeStringify({ ...proof,
       previousHash: proof.hash, previousRaw: pending.rawTransaction, request: replacement.request, requestHash: replacement.requestHash,
@@ -110,13 +110,13 @@ if (!phase || phase === 'expiry' || phase === 'replacement-crash' || phase === '
   if (phase === 'recover-replaced') {
     await commitRuntimeInput(env, { runtimeTxs: [markLocalNumberedRegistrationTx(proof.acceptedTx)], entityInputs: [] });
     assert(getNumberedRegistrationRecord(env, proof.intentId)?.transactionHash === proof.hash, 'TRON_REGISTRATION_REPLACEMENT_DUPLICATE_CHANGED_WIRE');
-    assert(await adapter.entityProvider.nextNumber() === BigInt(proof.before), 'TRON_REGISTRATION_REPLACEMENT_DUPLICATE_BROADCAST');
+    assert(await adapter.entityRegistry.nextNumber() === BigInt(proof.before), 'TRON_REGISTRATION_REPLACEMENT_DUPLICATE_BROADCAST');
   }
   if (phase === 'recover-expired') {
     let failure: string | null = null;
     try { await submitNumberedRegistrationIntent(adapter, pending); }
     catch (error) { failure = error instanceof Error ? error.message : String(error); }
-    const after = await adapter.entityProvider.nextNumber();
+    const after = await adapter.entityRegistry.nextNumber();
     const retained = getNumberedRegistrationRecord(env, proof.intentId);
     const receipt = await adapter.provider.getTransactionReceipt(proof.hash);
     const result = { kind: 'NATIVE_TRON_NUMBERED_REGISTRATION_EXPIRED_WAL_RECOVERY', failure,
@@ -141,11 +141,11 @@ if (!phase || phase === 'expiry' || phase === 'replacement-crash' || phase === '
   await commitRuntimeInput(env, { runtimeTxs: completion, entityInputs: [] });
   const completed = getNumberedRegistrationRecord(env, proof.intentId);
   assert(completed?.status === 'completed', 'TRON_REGISTRATION_NOT_COMPLETED');
-  const after = await adapter.entityProvider.nextNumber();
+  const after = await adapter.entityRegistry.nextNumber();
   assert(after === BigInt(proof.before) + 1n, 'TRON_REGISTRATION_DUPLICATED');
   const duplicate = await submitNumberedRegistrationIntent(adapter, pending);
   assert(duplicate.kind === 'receipt' && duplicate.receipt.hash === proof.hash, 'TRON_REGISTRATION_RETRY_HASH_MISMATCH');
-  assert(await adapter.entityProvider.nextNumber() === after, 'TRON_REGISTRATION_RETRY_DUPLICATED');
+  assert(await adapter.entityRegistry.nextNumber() === after, 'TRON_REGISTRATION_RETRY_DUPLICATED');
   const result = { kind: phase === 'recover-replaced' ? 'NATIVE_TRON_NUMBERED_REGISTRATION_REPLACEMENT_WAL_RECOVERY' : 'NATIVE_TRON_NUMBERED_REGISTRATION_WAL_RECOVERY', hash: proof.hash,
     status: submitted.receipt.status, block: submitted.receipt.blockNumber, before: proof.before, after: after.toString(),
     importedEntities: env.state.eReplicas.size, height: env.state.height };

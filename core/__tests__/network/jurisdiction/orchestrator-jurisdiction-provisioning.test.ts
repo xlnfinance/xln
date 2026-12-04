@@ -99,14 +99,14 @@ test('cross-chain stack address mismatch fails before runtime import', () => {
   const primary = {
     account: `0x${'11'.repeat(20)}`,
     depository: `0x${'22'.repeat(20)}`,
-    entityProvider: `0x${'33'.repeat(20)}`,
-    deltaTransformer: `0x${'44'.repeat(20)}`,
+    entityRegistry: `0x${'33'.repeat(20)}`,
+    clauseEvaluator: `0x${'44'.repeat(20)}`,
   };
   expect(() => assertDeterministicRpcStackAddresses(primary, primary)).not.toThrow();
   expect(() => assertDeterministicRpcStackAddresses(primary, {
     ...primary,
-    deltaTransformer: `0x${'55'.repeat(20)}`,
-  })).toThrow('CROSS_CHAIN_CONTRACT_ADDRESS_MISMATCH:deltaTransformer');
+    clauseEvaluator: `0x${'55'.repeat(20)}`,
+  })).toThrow('CROSS_CHAIN_CONTRACT_ADDRESS_MISMATCH:clauseEvaluator');
 });
 
 test('malformed shard jurisdiction config fails before version synchronization', async () => {
@@ -263,8 +263,8 @@ test('orchestrator provisions exact primary contracts before RPC import', async 
           contracts: {
             account: `0x${'11'.repeat(20)}`,
             depository: `0x${'22'.repeat(20)}`,
-            entityProvider: `0x${'33'.repeat(20)}`,
-            deltaTransformer: `0x${'44'.repeat(20)}`,
+            entityRegistry: `0x${'33'.repeat(20)}`,
+            clauseEvaluator: `0x${'44'.repeat(20)}`,
           },
         },
       },
@@ -279,7 +279,7 @@ test('orchestrator provisions exact primary contracts before RPC import', async 
       chainId: CHAIN_ID,
       rpcs: [rpcUrl],
       contracts: first.contracts,
-      entityProviderDeploymentBlock: first.entityProviderDeploymentBlock,
+      entityRegistryDeploymentBlock: first.entityRegistryDeploymentBlock,
     })).not.toThrow();
 
     const blockAfterDeploy = await rpcCall(rpcUrl, 'eth_blockNumber');
@@ -290,12 +290,12 @@ test('orchestrator provisions exact primary contracts before RPC import', async 
       { jurisdictions: { primary: {
         blockTimeMs: number;
         contracts: Record<string, string>;
-        entityProviderDeploymentBlock: number;
+        entityRegistryDeploymentBlock: number;
       } } };
     expect(persisted.jurisdictions.primary.blockTimeMs).toBe(10_000);
     expect(persisted.jurisdictions.primary.contracts).toEqual(first.contracts);
-    expect(persisted.jurisdictions.primary.entityProviderDeploymentBlock)
-      .toBe(first.entityProviderDeploymentBlock);
+    expect(persisted.jurisdictions.primary.entityRegistryDeploymentBlock)
+      .toBe(first.entityRegistryDeploymentBlock);
 
     const env = createEmptyEnv(`orchestrator-primary-rpc-import-${String(process.pid)}-${String(port)}`);
     env.quietRuntimeLogs = true;
@@ -311,7 +311,7 @@ test('orchestrator provisions exact primary contracts before RPC import', async 
           chainId: CHAIN_ID,
           rpcs: [rpcUrl],
           contracts: first.contracts,
-          entityProviderDeploymentBlock: first.entityProviderDeploymentBlock,
+          entityRegistryDeploymentBlock: first.entityRegistryDeploymentBlock,
         },
       }],
       entityInputs: [],
@@ -339,14 +339,14 @@ test('orchestrator provisions exact primary contracts before RPC import', async 
     await adapterToClose.close();
     importedAdapter = null;
 
-    const deltaTransformer = first.contracts.deltaTransformer;
-    const canonicalDeltaCode = await rpcCall(rpcUrl, 'eth_getCode', [deltaTransformer, 'latest']);
-    await rpcCall(rpcUrl, 'anvil_setCode', [deltaTransformer, '0x60006000f3']);
+    const clauseEvaluator = first.contracts.clauseEvaluator;
+    const canonicalDeltaCode = await rpcCall(rpcUrl, 'eth_getCode', [clauseEvaluator, 'latest']);
+    await rpcCall(rpcUrl, 'anvil_setCode', [clauseEvaluator, '0x60006000f3']);
     await expect(provisionPrimaryRpcJurisdictionStack(config)).rejects.toThrow(
-      'PRIMARY_RPC_CODE_MISMATCH:deltaTransformer',
+      'PRIMARY_RPC_CODE_MISMATCH:clauseEvaluator',
     );
 
-    await rpcCall(rpcUrl, 'anvil_setCode', [deltaTransformer, canonicalDeltaCode]);
+    await rpcCall(rpcUrl, 'anvil_setCode', [clauseEvaluator, canonicalDeltaCode]);
     const depositoryCode = String(await rpcCall(
       rpcUrl,
       'eth_getCode',
@@ -396,31 +396,31 @@ test('orchestrator provisions exact primary contracts before RPC import', async 
     const canonicalPayloadText = await readFile(jurisdictionsPath, 'utf8');
     const misboundPayload = JSON.parse(canonicalPayloadText) as
       { jurisdictions: { primary: { contracts: Record<string, string> } } };
-    const alternateEntityProvider = `0x${'99'.repeat(20)}`;
-    const entityProviderCode = await rpcCall(rpcUrl, 'eth_getCode', [first.contracts.entityProvider, 'latest']);
-    await rpcCall(rpcUrl, 'anvil_setCode', [alternateEntityProvider, entityProviderCode]);
-    misboundPayload.jurisdictions.primary.contracts.entityProvider = alternateEntityProvider;
+    const alternateEntityRegistry = `0x${'99'.repeat(20)}`;
+    const entityRegistryCode = await rpcCall(rpcUrl, 'eth_getCode', [first.contracts.entityRegistry, 'latest']);
+    await rpcCall(rpcUrl, 'anvil_setCode', [alternateEntityRegistry, entityRegistryCode]);
+    misboundPayload.jurisdictions.primary.contracts.entityRegistry = alternateEntityRegistry;
     await writeFile(jurisdictionsPath, `${JSON.stringify(misboundPayload, null, 2)}\n`, 'utf8');
     await expect(provisionPrimaryRpcJurisdictionStack(config)).rejects.toThrow(
-      'PRIMARY_RPC_ENTITY_PROVIDER_BINDING_MISMATCH',
+      'PRIMARY_RPC_ENTITY_REGISTRY_BINDING_MISMATCH',
     );
 
-    const alternateDeltaTransformer = `0x${'98'.repeat(20)}`;
-    await rpcCall(rpcUrl, 'anvil_setCode', [alternateDeltaTransformer, canonicalDeltaCode]);
+    const alternateClauseEvaluator = `0x${'98'.repeat(20)}`;
+    await rpcCall(rpcUrl, 'anvil_setCode', [alternateClauseEvaluator, canonicalDeltaCode]);
     const deltaMisboundPayload = JSON.parse(canonicalPayloadText) as
       { jurisdictions: { primary: { contracts: Record<string, string> } } };
-    deltaMisboundPayload.jurisdictions.primary.contracts.deltaTransformer = alternateDeltaTransformer;
+    deltaMisboundPayload.jurisdictions.primary.contracts.clauseEvaluator = alternateClauseEvaluator;
     await writeFile(jurisdictionsPath, `${JSON.stringify(deltaMisboundPayload, null, 2)}\n`, 'utf8');
     await expect(provisionPrimaryRpcJurisdictionStack(config)).rejects.toThrow(
-      'PRIMARY_RPC_DELTA_TRANSFORMER_BINDING_MISMATCH',
+      'PRIMARY_RPC_CLAUSE_EVALUATOR_BINDING_MISMATCH',
     );
 
     await writeFile(jurisdictionsPath, canonicalPayloadText, 'utf8');
-    await rpcCall(rpcUrl, 'anvil_setCode', [deltaTransformer, '0x']);
+    await rpcCall(rpcUrl, 'anvil_setCode', [clauseEvaluator, '0x']);
     const beforePartialStack = await readFile(jurisdictionsPath, 'utf8');
     const blockBeforePartialStack = await rpcCall(rpcUrl, 'eth_blockNumber');
     await expect(provisionPrimaryRpcJurisdictionStack(config)).rejects.toThrow(
-      'PRIMARY_RPC_PARTIAL_STACK_CORRUPTION:deltaTransformer',
+      'PRIMARY_RPC_PARTIAL_STACK_CORRUPTION:clauseEvaluator',
     );
     expect(await readFile(jurisdictionsPath, 'utf8')).toBe(beforePartialStack);
     expect(await rpcCall(rpcUrl, 'eth_blockNumber')).toBe(blockBeforePartialStack);
@@ -453,21 +453,21 @@ test('fresh RPC import proves deployment origin from receipts after historical s
           contracts: {
             account: `0x${'11'.repeat(20)}`,
             depository: `0x${'22'.repeat(20)}`,
-            entityProvider: `0x${'33'.repeat(20)}`,
-            deltaTransformer: `0x${'44'.repeat(20)}`,
+            entityRegistry: `0x${'33'.repeat(20)}`,
+            clauseEvaluator: `0x${'44'.repeat(20)}`,
           },
         },
       },
     }, null, 2)}\n`, 'utf8');
 
     const provisioned = await provisionPrimaryRpcJurisdictionStack(config);
-    const deploymentBlock = provisioned.entityProviderDeploymentBlock;
+    const deploymentBlock = provisioned.entityRegistryDeploymentBlock;
     expect(await rpcCall(rpcUrl, 'eth_getCode', [
-      provisioned.contracts.entityProvider,
+      provisioned.contracts.entityRegistry,
       `0x${deploymentBlock.toString(16)}`,
     ])).not.toBe('0x');
     expect(await rpcCall(rpcUrl, 'eth_getCode', [
-      provisioned.contracts.entityProvider,
+      provisioned.contracts.entityRegistry,
       `0x${(deploymentBlock - 1).toString(16)}`,
     ])).toBe('0x');
     await rpcCall(rpcUrl, 'anvil_mine', ['0x200']);
@@ -486,7 +486,7 @@ test('fresh RPC import proves deployment origin from receipts after historical s
           chainId: CHAIN_ID,
           rpcs: [rpcUrl],
           contracts: provisioned.contracts,
-          entityProviderDeploymentBlock: deploymentBlock,
+          entityRegistryDeploymentBlock: deploymentBlock,
         },
       }],
       entityInputs: [],
@@ -514,8 +514,8 @@ test('secondary RPC stack reuses deterministic addresses across reset retries', 
   const staleContracts = {
     account: `0x${'11'.repeat(20)}`,
     depository: `0x${'22'.repeat(20)}`,
-    entityProvider: `0x${'33'.repeat(20)}`,
-    deltaTransformer: `0x${'44'.repeat(20)}`,
+    entityRegistry: `0x${'33'.repeat(20)}`,
+    clauseEvaluator: `0x${'44'.repeat(20)}`,
   };
   const config: OrchestratorJurisdictionsConfig = {
     shardJurisdictionsPath: jurisdictionsPath,
@@ -543,13 +543,13 @@ test('secondary RPC stack reuses deterministic addresses across reset retries', 
     const first = JSON.parse(await readFile(jurisdictionsPath, 'utf8')) as { version: string; jurisdictions: {
         primary: {
           chainId: number;
-          entityProviderDeploymentBlock: number;
+          entityRegistryDeploymentBlock: number;
           contracts: Record<string, string>;
           [key: string]: unknown;
         };
         tron: {
           chainId: number;
-          entityProviderDeploymentBlock: number;
+          entityRegistryDeploymentBlock: number;
           contracts: Record<string, string>;
           [key: string]: unknown;
         };
@@ -557,9 +557,9 @@ test('secondary RPC stack reuses deterministic addresses across reset retries', 
     expect(first.jurisdictions.tron.contracts).toEqual(primary.contracts);
     expect(first.jurisdictions.primary.blockTimeMs).toBe(10_000);
     expect(first.jurisdictions.tron.blockTimeMs).toBe(10_000);
-    expect(first.jurisdictions.primary.entityProviderDeploymentBlock)
-      .toBe(primary.entityProviderDeploymentBlock);
-    expect(first.jurisdictions.tron.entityProviderDeploymentBlock).toBeGreaterThan(0);
+    expect(first.jurisdictions.primary.entityRegistryDeploymentBlock)
+      .toBe(primary.entityRegistryDeploymentBlock);
+    expect(first.jurisdictions.tron.entityRegistryDeploymentBlock).toBeGreaterThan(0);
     const primaryBlock = await rpcCall(primaryRpc, 'eth_blockNumber');
     const secondaryBlock = await rpcCall(secondaryRpc, 'eth_blockNumber');
 
@@ -568,8 +568,8 @@ test('secondary RPC stack reuses deterministic addresses across reset retries', 
     // boundaries without redeploying either deterministic stack.
     const interruptedPrimary = { ...first.jurisdictions.primary };
     const interruptedTron = { ...first.jurisdictions.tron };
-    delete interruptedPrimary.entityProviderDeploymentBlock;
-    delete interruptedTron.entityProviderDeploymentBlock;
+    delete interruptedPrimary.entityRegistryDeploymentBlock;
+    delete interruptedTron.entityRegistryDeploymentBlock;
     await writeFile(jurisdictionsPath, `${JSON.stringify({
       version: first.version,
       jurisdictions: {
@@ -580,14 +580,14 @@ test('secondary RPC stack reuses deterministic addresses across reset retries', 
     expect((await provisionPrimaryRpcJurisdictionStack(config)).deployed).toBe(false);
     await deployRpc2JurisdictionStack(config);
     const second = JSON.parse(await readFile(jurisdictionsPath, 'utf8')) as { jurisdictions: {
-        primary: { chainId: number; entityProviderDeploymentBlock: number; contracts: Record<string, string> };
-        tron: { chainId: number; entityProviderDeploymentBlock: number; contracts: Record<string, string> };
+        primary: { chainId: number; entityRegistryDeploymentBlock: number; contracts: Record<string, string> };
+        tron: { chainId: number; entityRegistryDeploymentBlock: number; contracts: Record<string, string> };
       } };
     expect(second.jurisdictions.tron.contracts).toEqual(primary.contracts);
-    expect(second.jurisdictions.primary.entityProviderDeploymentBlock)
-      .toBe(first.jurisdictions.primary.entityProviderDeploymentBlock);
-    expect(second.jurisdictions.tron.entityProviderDeploymentBlock)
-      .toBe(first.jurisdictions.tron.entityProviderDeploymentBlock);
+    expect(second.jurisdictions.primary.entityRegistryDeploymentBlock)
+      .toBe(first.jurisdictions.primary.entityRegistryDeploymentBlock);
+    expect(second.jurisdictions.tron.entityRegistryDeploymentBlock)
+      .toBe(first.jurisdictions.tron.entityRegistryDeploymentBlock);
     expect(await rpcCall(primaryRpc, 'eth_blockNumber')).toBe(primaryBlock);
     expect(await rpcCall(secondaryRpc, 'eth_blockNumber')).toBe(secondaryBlock);
 

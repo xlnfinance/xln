@@ -52,7 +52,7 @@ const makeHubChild = (): HubChild => ({
         jurisdictionName: 'Testnet',
         chainId: 31337,
         depositoryAddress: '0x' + '12'.repeat(20),
-        entityProviderAddress: '0x' + '13'.repeat(20),
+        entityRegistryAddress: '0x' + '13'.repeat(20),
         primary: true,
       },
       {
@@ -61,7 +61,7 @@ const makeHubChild = (): HubChild => ({
         jurisdictionName: 'Tron',
         chainId: 31338,
         depositoryAddress: '0x' + '22'.repeat(20),
-        entityProviderAddress: '0x' + '23'.repeat(20),
+        entityRegistryAddress: '0x' + '23'.repeat(20),
         primary: false,
       },
     ],

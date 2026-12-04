@@ -68,9 +68,9 @@ export interface Xlnomy {
 
   // Deployed contracts
   contracts: {
-    entityProviderAddress: string;
+    entityRegistryAddress: string;
     depositoryAddress: string;
-    deltaTransformerAddress?: string;
+    clauseEvaluatorAddress?: string;
   };
 
   // EVM instance (BrowserVM in-browser, or Reth/Erigon RPC)
@@ -106,7 +106,7 @@ interface JurisdictionEVM {
   serialize(): Promise<XlnomySnapshot>;
 
   // Address getters
-  getEntityProviderAddress(): string;
+  getEntityRegistryAddress(): string;
   getDepositoryAddress(): string;
 
   // Time travel (optional - only BrowserVM supports this)
@@ -135,9 +135,9 @@ interface XlnomySnapshot {
 
   // Deployed contracts
   contracts: {
-    entityProviderAddress: string;
+    entityRegistryAddress: string;
     depositoryAddress: string;
-    deltaTransformerAddress?: string;
+    clauseEvaluatorAddress?: string;
   };
 
   // EVM-specific state

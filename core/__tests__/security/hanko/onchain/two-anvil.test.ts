@@ -12,7 +12,7 @@ import { buildSingleSignerHanko } from '../../../../hanko/batch';
 import {
   hashBoardProposalCancelHankoPayload,
   hashBoardProposalHankoPayload,
-  hashCancelEntityProviderActionHankoPayload,
+  hashCancelEntityRegistryActionHankoPayload,
   hashEntityTransferHankoPayload,
 } from '../../../../hanko/onchain-domain';
 import { buildQuorumHanko } from '../../../../hanko/signing';
@@ -121,7 +121,7 @@ afterAll(async () => {
 });
 
 describe('On-chain Hanko cross-chain replay protection', () => {
-  test('rejects chain-A Account and EntityProvider Hankos on chain B at identical addresses', async () => {
+  test('rejects chain-A Account and EntityRegistry Hankos on chain B at identical addresses', async () => {
     const [anvilA, anvilB] = await Promise.all([startAnvil(CHAIN_A), startAnvil(CHAIN_B)]);
     const [adapterA, adapterB] = await Promise.all([
       createJAdapter({ mode: 'rpc', chainId: CHAIN_A, rpcUrl: anvilA.rpcUrl }),
@@ -166,7 +166,7 @@ describe('On-chain Hanko cross-chain replay protection', () => {
       diffs: [],
       forgiveDebtsInTokenIds: forgivenessTokenIds,
       sig: buildSingleSignerHanko(counterparty.entityId, libraryAddressHash, counterparty.privateKey),
-      entityProvider: adapterA.addresses.entityProvider,
+      entityRegistry: adapterA.addresses.entityRegistry,
       hankoData: '0x',
       nonce: 1,
     });
@@ -191,7 +191,7 @@ describe('On-chain Hanko cross-chain replay protection', () => {
       diffs: [],
       forgiveDebtsInTokenIds: forgivenessTokenIds,
       sig: buildSingleSignerHanko(counterparty.entityId, hashA, counterparty.privateKey),
-      entityProvider: adapterA.addresses.entityProvider,
+      entityRegistry: adapterA.addresses.entityRegistry,
       hankoData: '0x',
       nonce: 1,
     });
@@ -261,8 +261,8 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     const actionEntityId = generateLazyEntityId([initiator.address], 1n).toLowerCase();
     const actionEncodedBoard = encodeSingleSignerBoard(initiator.address);
     await Promise.all([
-      adapterA.entityProvider.registerNumberedEntity(actionEncodedBoard).then((tx) => tx.wait()),
-      adapterB.entityProvider.registerNumberedEntity(actionEncodedBoard).then((tx) => tx.wait()),
+      adapterA.entityRegistry.registerNumberedEntity(actionEncodedBoard).then((tx) => tx.wait()),
+      adapterB.entityRegistry.registerNumberedEntity(actionEncodedBoard).then((tx) => tx.wait()),
     ]);
     const numberedEntityId = ethers.zeroPadValue(ethers.toBeHex(2n), 32);
     // Entity treasuries are namespaced: funding lands in entityTreasury(lazyId-as-number),
@@ -277,23 +277,23 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     };
     const fundingHashA = hashEntityTransferHankoPayload({
       chainId: CHAIN_A,
-      entityProviderAddress: adapterA.addresses.entityProvider,
+      entityRegistryAddress: adapterA.addresses.entityRegistry,
       boardEpoch: 0n,
     }, fundingAuthorization);
     const fundingHashB = hashEntityTransferHankoPayload({
       chainId: CHAIN_B,
-      entityProviderAddress: adapterB.addresses.entityProvider,
+      entityRegistryAddress: adapterB.addresses.entityRegistry,
       boardEpoch: 0n,
     }, fundingAuthorization);
     await Promise.all([
-      adapterA.entityProvider.entityTransferTokens(
+      adapterA.entityRegistry.entityTransferTokens(
         fundingAuthorization.entityNumber,
         fundingAuthorization.to,
         fundingAuthorization.tokenId,
         fundingAuthorization.amount,
         buildSingleSignerHanko(numberedEntityId, fundingHashA, initiator.privateKey),
       ).then((tx) => tx.wait()),
-      adapterB.entityProvider.entityTransferTokens(
+      adapterB.entityRegistry.entityTransferTokens(
         fundingAuthorization.entityNumber,
         fundingAuthorization.to,
         fundingAuthorization.tokenId,
@@ -301,8 +301,8 @@ describe('On-chain Hanko cross-chain replay protection', () => {
         buildSingleSignerHanko(numberedEntityId, fundingHashB, initiator.privateKey),
       ).then((tx) => tx.wait()),
     ]);
-    expect(await adapterA.entityProvider.balanceOf(actionEntityAddress, 2n)).toBe(100n);
-    expect(await adapterB.entityProvider.balanceOf(actionEntityAddress, 2n)).toBe(100n);
+    expect(await adapterA.entityRegistry.balanceOf(actionEntityAddress, 2n)).toBe(100n);
+    expect(await adapterB.entityRegistry.balanceOf(actionEntityAddress, 2n)).toBe(100n);
 
     const entityNumber = BigInt(actionEntityId);
     const transferAuthorization = {
@@ -314,12 +314,12 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     };
     const actionHashA = hashEntityTransferHankoPayload({
       chainId: CHAIN_A,
-      entityProviderAddress: adapterA.addresses.entityProvider,
+      entityRegistryAddress: adapterA.addresses.entityRegistry,
       boardEpoch: 0n,
     }, transferAuthorization);
     const actionHashB = hashEntityTransferHankoPayload({
       chainId: CHAIN_B,
-      entityProviderAddress: adapterB.addresses.entityProvider,
+      entityRegistryAddress: adapterB.addresses.entityRegistry,
       boardEpoch: 0n,
     }, transferAuthorization);
     expect(actionHashA).not.toBe(actionHashB);
@@ -340,18 +340,18 @@ describe('On-chain Hanko cross-chain replay protection', () => {
       actionConfig,
     );
     const actionHankoA = await buildActionQuorumHanko(actionHashA);
-    await (await adapterA.entityProvider.entityTransferTokens(
+    await (await adapterA.entityRegistry.entityTransferTokens(
       entityNumber,
       transferAuthorization.to,
       transferAuthorization.tokenId,
       transferAuthorization.amount,
       actionHankoA,
     )).wait();
-    expect(await adapterA.entityProvider.entityActionNonces(actionEntityId)).toBe(1n);
-    expect(await adapterA.entityProvider.balanceOf(actionEntityAddress, 2n)).toBe(0n);
-    expect(await adapterA.entityProvider.balanceOf(counterparty.address, 2n)).toBe(100n);
+    expect(await adapterA.entityRegistry.entityActionNonces(actionEntityId)).toBe(1n);
+    expect(await adapterA.entityRegistry.balanceOf(actionEntityAddress, 2n)).toBe(0n);
+    expect(await adapterA.entityRegistry.balanceOf(counterparty.address, 2n)).toBe(100n);
 
-    const actionReplayFailure = await adapterB.entityProvider.entityTransferTokens.staticCall(
+    const actionReplayFailure = await adapterB.entityRegistry.entityTransferTokens.staticCall(
       entityNumber,
       transferAuthorization.to,
       transferAuthorization.tokenId,
@@ -361,21 +361,21 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     expect(actionReplayFailure).toBeInstanceOf(Error);
     expect(actionReplayFailure instanceof Error ? actionReplayFailure.message : '')
       .toContain('Invalid entity signature');
-    expect(await adapterB.entityProvider.entityActionNonces(actionEntityId)).toBe(0n);
-    expect(await adapterB.entityProvider.balanceOf(actionEntityAddress, 2n)).toBe(100n);
-    expect(await adapterB.entityProvider.balanceOf(counterparty.address, 2n)).toBe(0n);
+    expect(await adapterB.entityRegistry.entityActionNonces(actionEntityId)).toBe(0n);
+    expect(await adapterB.entityRegistry.balanceOf(actionEntityAddress, 2n)).toBe(100n);
+    expect(await adapterB.entityRegistry.balanceOf(counterparty.address, 2n)).toBe(0n);
 
     const actionHankoB = await buildActionQuorumHanko(actionHashB);
-    await (await adapterB.entityProvider.entityTransferTokens(
+    await (await adapterB.entityRegistry.entityTransferTokens(
       entityNumber,
       transferAuthorization.to,
       transferAuthorization.tokenId,
       transferAuthorization.amount,
       actionHankoB,
     )).wait();
-    expect(await adapterB.entityProvider.entityActionNonces(actionEntityId)).toBe(1n);
-    expect(await adapterB.entityProvider.balanceOf(actionEntityAddress, 2n)).toBe(0n);
-    expect(await adapterB.entityProvider.balanceOf(counterparty.address, 2n)).toBe(100n);
+    expect(await adapterB.entityRegistry.entityActionNonces(actionEntityId)).toBe(1n);
+    expect(await adapterB.entityRegistry.balanceOf(actionEntityAddress, 2n)).toBe(0n);
+    expect(await adapterB.entityRegistry.balanceOf(counterparty.address, 2n)).toBe(100n);
 
     const cancelAuthorization = {
       entityNumber,
@@ -383,14 +383,14 @@ describe('On-chain Hanko cross-chain replay protection', () => {
       cancelledActionHash: `0x${'77'.repeat(32)}`,
       cancelledActionKind: 0 as const,
     };
-    const cancelHashA = hashCancelEntityProviderActionHankoPayload({
+    const cancelHashA = hashCancelEntityRegistryActionHankoPayload({
       chainId: CHAIN_A,
-      entityProviderAddress: adapterA.addresses.entityProvider,
+      entityRegistryAddress: adapterA.addresses.entityRegistry,
       boardEpoch: 0n,
     }, cancelAuthorization);
-    const cancelHashB = hashCancelEntityProviderActionHankoPayload({
+    const cancelHashB = hashCancelEntityRegistryActionHankoPayload({
       chainId: CHAIN_B,
-      entityProviderAddress: adapterB.addresses.entityProvider,
+      entityRegistryAddress: adapterB.addresses.entityRegistry,
       boardEpoch: 0n,
     }, cancelAuthorization);
     expect(cancelHashA).not.toBe(cancelHashB);
@@ -400,7 +400,7 @@ describe('On-chain Hanko cross-chain replay protection', () => {
       entityId: actionEntityId,
       entityNumber,
       chainId: BigInt(CHAIN_A),
-      entityProviderAddress: adapterA.addresses.entityProvider,
+      entityRegistryAddress: adapterA.addresses.entityRegistry,
       boardEpoch: 0n,
       actionNonce: cancelAuthorization.actionNonce,
       actionHash: cancelHashA,
@@ -415,27 +415,27 @@ describe('On-chain Hanko cross-chain replay protection', () => {
       },
     };
     const cancelSubmittedA = await adapterA.submitTx({
-      type: 'entityProviderCancelAction',
+      type: 'entityRegistryCancelAction',
       entityId: actionEntityId,
       data: { intent: cancelIntentA, signerId: actionSigner, hankoSignature: cancelHankoA },
       timestamp: 1,
     }, { env: actionEnv, signerId: actionSigner, timestamp: 1 });
     expect(cancelSubmittedA.success).toBe(true);
-    expect(cancelSubmittedA.events?.filter((event) => event.name === 'EntityProviderActionCancelled'))
+    expect(cancelSubmittedA.events?.filter((event) => event.name === 'EntityRegistryActionCancelled'))
       .toHaveLength(1);
-    expect(await adapterA.entityProvider.entityActionNonces(actionEntityId)).toBe(2n);
+    expect(await adapterA.entityRegistry.entityActionNonces(actionEntityId)).toBe(2n);
 
     const cancelReconciledA = await adapterA.submitTx({
-      type: 'entityProviderCancelAction',
+      type: 'entityRegistryCancelAction',
       entityId: actionEntityId,
       data: { intent: cancelIntentA, signerId: actionSigner, hankoSignature: cancelHankoA },
       timestamp: 2,
     }, { env: actionEnv, signerId: actionSigner, timestamp: 2 });
     expect(cancelReconciledA.success).toBe(true);
-    expect(cancelReconciledA.events?.filter((event) => event.name === 'EntityProviderActionCancelled'))
+    expect(cancelReconciledA.events?.filter((event) => event.name === 'EntityRegistryActionCancelled'))
       .toHaveLength(1);
 
-    const cancelReplayFailure = await adapterB.entityProvider.cancelEntityProviderAction.staticCall(
+    const cancelReplayFailure = await adapterB.entityRegistry.cancelEntityRegistryAction.staticCall(
       entityNumber,
       cancelAuthorization.cancelledActionHash,
       cancelAuthorization.cancelledActionKind,
@@ -444,23 +444,23 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     expect(cancelReplayFailure).toBeInstanceOf(Error);
     expect(cancelReplayFailure instanceof Error ? cancelReplayFailure.message : '')
       .toContain('Invalid entity signature');
-    expect(await adapterB.entityProvider.entityActionNonces(actionEntityId)).toBe(1n);
+    expect(await adapterB.entityRegistry.entityActionNonces(actionEntityId)).toBe(1n);
 
     const cancelHankoB = await buildActionQuorumHanko(cancelHashB);
     const cancelIntentB = {
       ...cancelIntentA,
       chainId: BigInt(CHAIN_B),
-      entityProviderAddress: adapterB.addresses.entityProvider,
+      entityRegistryAddress: adapterB.addresses.entityRegistry,
       actionHash: cancelHashB,
     };
     const cancelSubmittedB = await adapterB.submitTx({
-      type: 'entityProviderCancelAction',
+      type: 'entityRegistryCancelAction',
       entityId: actionEntityId,
       data: { intent: cancelIntentB, signerId: actionSigner, hankoSignature: cancelHankoB },
       timestamp: 3,
     }, { env: actionEnv, signerId: actionSigner, timestamp: 3 });
     expect(cancelSubmittedB.success).toBe(true);
-    expect(await adapterB.entityProvider.entityActionNonces(actionEntityId)).toBe(2n);
+    expect(await adapterB.entityRegistry.entityActionNonces(actionEntityId)).toBe(2n);
 
     const unusedBoardSigner = new ethers.Wallet(ethers.zeroPadValue('0x03', 32));
     const proposedBoardHash = generateLazyEntityId([unusedBoardSigner.address], 1n).toLowerCase();
@@ -468,11 +468,11 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     // the same board on both chains so only the Hanko domain differs below.
     const proposedEncodedBoard = encodeSingleSignerBoard(unusedBoardSigner.address);
     await Promise.all([
-      adapterA.entityProvider.commitBoard(proposedEncodedBoard).then((tx) => tx.wait()),
-      adapterB.entityProvider.commitBoard(proposedEncodedBoard).then((tx) => tx.wait()),
+      adapterA.entityRegistry.commitBoard(proposedEncodedBoard).then((tx) => tx.wait()),
+      adapterB.entityRegistry.commitBoard(proposedEncodedBoard).then((tx) => tx.wait()),
     ]);
-    expect(await adapterA.entityProvider.committedBoards(proposedBoardHash)).toBe(true);
-    expect(await adapterB.entityProvider.committedBoards(proposedBoardHash)).toBe(true);
+    expect(await adapterA.entityRegistry.committedBoards(proposedBoardHash)).toBe(true);
+    expect(await adapterB.entityRegistry.committedBoards(proposedBoardHash)).toBe(true);
     const proposalAuthorization = {
       entityId: numberedEntityId,
       newBoardHash: proposedBoardHash,
@@ -481,26 +481,26 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     };
     const proposalHashA = hashBoardProposalHankoPayload({
       chainId: CHAIN_A,
-      entityProviderAddress: adapterA.addresses.entityProvider,
+      entityRegistryAddress: adapterA.addresses.entityRegistry,
       boardEpoch: 0n,
     }, proposalAuthorization);
     const proposalHashB = hashBoardProposalHankoPayload({
       chainId: CHAIN_B,
-      entityProviderAddress: adapterB.addresses.entityProvider,
+      entityRegistryAddress: adapterB.addresses.entityRegistry,
       boardEpoch: 0n,
     }, proposalAuthorization);
     expect(proposalHashA).not.toBe(proposalHashB);
     const foundationId = ethers.zeroPadValue(ethers.toBeHex(1n), 32);
     const proposalHankoA = buildSingleSignerHanko(foundationId, proposalHashA, PRIVATE_KEYS[0]);
-    await (await adapterA.entityProvider.proposeBoard(
+    await (await adapterA.entityRegistry.proposeBoard(
       numberedEntityId,
       proposedBoardHash,
       proposalAuthorization.authority,
       [proposalHankoA],
     )).wait();
-    expect(await adapterA.entityProvider.boardActionNonces(numberedEntityId)).toBe(1n);
+    expect(await adapterA.entityRegistry.boardActionNonces(numberedEntityId)).toBe(1n);
 
-    const proposalReplayFailure = await adapterB.entityProvider.proposeBoard.staticCall(
+    const proposalReplayFailure = await adapterB.entityRegistry.proposeBoard.staticCall(
       numberedEntityId,
       proposedBoardHash,
       proposalAuthorization.authority,
@@ -509,16 +509,16 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     expect(proposalReplayFailure).toBeInstanceOf(Error);
     expect(proposalReplayFailure instanceof Error ? proposalReplayFailure.message : '')
       .toContain('InvalidAuthorityAuthorization');
-    expect(await adapterB.entityProvider.boardActionNonces(numberedEntityId)).toBe(0n);
+    expect(await adapterB.entityRegistry.boardActionNonces(numberedEntityId)).toBe(0n);
 
     const proposalHankoB = buildSingleSignerHanko(foundationId, proposalHashB, PRIVATE_KEYS[0]);
-    await (await adapterB.entityProvider.proposeBoard(
+    await (await adapterB.entityRegistry.proposeBoard(
       numberedEntityId,
       proposedBoardHash,
       proposalAuthorization.authority,
       [proposalHankoB],
     )).wait();
-    expect(await adapterB.entityProvider.boardActionNonces(numberedEntityId)).toBe(1n);
+    expect(await adapterB.entityRegistry.boardActionNonces(numberedEntityId)).toBe(1n);
 
     const proposalCancelAuthorization = {
       entityId: numberedEntityId,
@@ -529,12 +529,12 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     };
     const proposalCancelHashA = hashBoardProposalCancelHankoPayload({
       chainId: CHAIN_A,
-      entityProviderAddress: adapterA.addresses.entityProvider,
+      entityRegistryAddress: adapterA.addresses.entityRegistry,
       boardEpoch: 0n,
     }, proposalCancelAuthorization);
     const proposalCancelHashB = hashBoardProposalCancelHankoPayload({
       chainId: CHAIN_B,
-      entityProviderAddress: adapterB.addresses.entityProvider,
+      entityRegistryAddress: adapterB.addresses.entityRegistry,
       boardEpoch: 0n,
     }, proposalCancelAuthorization);
     expect(proposalCancelHashA).not.toBe(proposalCancelHashB);
@@ -543,15 +543,15 @@ describe('On-chain Hanko cross-chain replay protection', () => {
       proposalCancelHashA,
       initiator.privateKey,
     );
-    await (await adapterA.entityProvider.cancelBoardProposal(
+    await (await adapterA.entityRegistry.cancelBoardProposal(
       numberedEntityId,
       proposalCancelAuthorization.cancelledBy,
       [proposalCancelHankoA],
     )).wait();
-    expect((await adapterA.entityProvider.entities(numberedEntityId)).proposedBoardHash)
+    expect((await adapterA.entityRegistry.entities(numberedEntityId)).proposedBoardHash)
       .toBe(ethers.ZeroHash);
 
-    const proposalCancelReplayFailure = await adapterB.entityProvider.cancelBoardProposal.staticCall(
+    const proposalCancelReplayFailure = await adapterB.entityRegistry.cancelBoardProposal.staticCall(
       numberedEntityId,
       proposalCancelAuthorization.cancelledBy,
       [proposalCancelHankoA],
@@ -559,7 +559,7 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     expect(proposalCancelReplayFailure).toBeInstanceOf(Error);
     expect(proposalCancelReplayFailure instanceof Error ? proposalCancelReplayFailure.message : '')
       .toContain('InvalidAuthorityAuthorization');
-    expect((await adapterB.entityProvider.entities(numberedEntityId)).proposedBoardHash)
+    expect((await adapterB.entityRegistry.entities(numberedEntityId)).proposedBoardHash)
       .toBe(proposedBoardHash);
 
     const proposalCancelHankoB = buildSingleSignerHanko(
@@ -567,12 +567,12 @@ describe('On-chain Hanko cross-chain replay protection', () => {
       proposalCancelHashB,
       initiator.privateKey,
     );
-    await (await adapterB.entityProvider.cancelBoardProposal(
+    await (await adapterB.entityRegistry.cancelBoardProposal(
       numberedEntityId,
       proposalCancelAuthorization.cancelledBy,
       [proposalCancelHankoB],
     )).wait();
-    expect((await adapterB.entityProvider.entities(numberedEntityId)).proposedBoardHash)
+    expect((await adapterB.entityRegistry.entities(numberedEntityId)).proposedBoardHash)
       .toBe(ethers.ZeroHash);
   }, 120_000);
 });

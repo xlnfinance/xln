@@ -1,7 +1,7 @@
 /**
  * Creates the real numbered Entities used by the company lifecycle scenario.
  * It covers both a one-member company and a 2-of-3 board without synthesizing
- * registry state: every board is first observed from EntityProvider history.
+ * registry state: every board is first observed from EntityRegistry history.
  */
 
 import type { ConsensusConfig } from '../../entity/types';
@@ -61,8 +61,8 @@ const registerBoardCompany = async (
   // Registration takes the abi.encode(Board) preimage; the contract validates
   // reachability and stores keccak256 of it as the board hash.
   const encodedBoard = encodeBoard(config, env);
-  const nextNumber = await actors.jadapter.entityProvider.nextNumber();
-  const tx = await actors.jadapter.entityProvider.registerNumberedEntity(encodedBoard);
+  const nextNumber = await actors.jadapter.entityRegistry.nextNumber();
+  const tx = await actors.jadapter.entityRegistry.registerNumberedEntity(encodedBoard);
   const receipt = await tx.wait();
   if (receipt?.status !== 1) throw new Error('COMPANY_BOARD_REGISTRATION_FAILED');
   const id = generateNumberedEntityId(Number(nextNumber)).toLowerCase();
@@ -89,7 +89,7 @@ export const formCompanyActors = async (env: RuntimeReplica): Promise<CompanySce
   const jurisdiction = createJurisdictionConfig(
     jurisdictionName,
     jadapter.addresses.depository,
-    jadapter.addresses.entityProvider,
+    jadapter.addresses.entityRegistry,
     jadapter.mode === 'browservm' ? 'browservm://' : process.env['ANVIL_RPC'],
     Number(jadapter.chainId),
   );

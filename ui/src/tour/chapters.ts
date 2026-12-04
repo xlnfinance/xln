@@ -164,8 +164,8 @@ const exercises: Record<string, Exercise> = {
     // index. Require its advance in the wallet view and both reserve credits.
     done: ctx =>
       committed(ctx) &&
-      (core(ctx.wallet)?.entityProviderActionState?.confirmedNonce ?? 0n) >
-        (core(ctx.before)?.entityProviderActionState?.confirmedNonce ?? 0n) &&
+      (core(ctx.wallet)?.entityRegistryActionState?.confirmedNonce ?? 0n) >
+        (core(ctx.before)?.entityRegistryActionState?.confirmedNonce ?? 0n) &&
       ctx.shareTokens?.runtimeId === ctx.runtimeId &&
       ctx.shareTokens.entityId === ctx.wallet.entityId &&
       ctx.shareTokens.ids.length === 2 &&

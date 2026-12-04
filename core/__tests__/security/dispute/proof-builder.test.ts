@@ -196,7 +196,7 @@ describe('proof-builder dispute hash', () => {
       watchSeed: TEST_WATCH_SEED,
     });
 
-    expect(() => buildAccountProofBody(accountMachine, '')).toThrow('MISSING_DELTA_TRANSFORMER_ADDRESS');
+    expect(() => buildAccountProofBody(accountMachine, '')).toThrow('MISSING_CLAUSE_EVALUATOR_ADDRESS');
   });
 
   test('maps exclusive runtime HTLC expiry to the inclusive Solidity deadline', () => {
@@ -433,7 +433,7 @@ describe('proof-builder dispute hash', () => {
     expect(proof.proofBodyStruct.rightResponseSeconds).toBe(86_400);
   });
 
-  test('classifies pulls only for the canonical DeltaTransformer and fails loud on malformed canonical bytes', () => {
+  test('classifies pulls only for the canonical ClauseEvaluator and fails loud on malformed canonical bytes', () => {
     const accountMachine = proofAccount({
       deltas: new Map([[1, { offdelta: 0n }]]),
       locks: new Map(),

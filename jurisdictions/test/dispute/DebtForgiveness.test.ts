@@ -6,7 +6,7 @@ import {
   buildSingleSignerHanko,
   canonicalAccountKey,
   computeDepositoryBatchHash,
-  deployEntityProvider,
+  deployEntityRegistry,
   deriveHardhatPrivateKey,
   emptyBatch,
   encodeBatch,
@@ -18,8 +18,8 @@ const { ethers } = await hre.network.getOrCreate('hardhat');
 describe('Depository current-debt forgiveness', () => {
   it('clears only the exact FIFO cursor debt in O(1)', async () => {
     const [owner] = await ethers.getSigners();
-    const entityProvider = await deployEntityProvider(owner!.address);
-    const Account = await ethers.getContractFactory('Account');
+    const entityRegistry = await deployEntityRegistry(owner!.address);
+    const Account = await ethers.getContractFactory('Court');
     const account = await Account.deploy();
     const Bounds = await ethers.getContractFactory('DepositoryBounds');
     const bounds = await Bounds.deploy();
@@ -27,7 +27,7 @@ describe('Depository current-debt forgiveness', () => {
     const registry = await Registry.deploy();
     const NftCustody = await ethers.getContractFactory('NftCustody');
     const nftCustody = await NftCustody.deploy();
-    const Transformer = await ethers.getContractFactory('DeltaTransformer');
+    const Transformer = await ethers.getContractFactory('ClauseEvaluator');
     const transformer = await Transformer.deploy();
     await Promise.all([
       account.waitForDeployment(),
@@ -38,14 +38,14 @@ describe('Depository current-debt forgiveness', () => {
     ]);
     const Harness = await ethers.getContractFactory('DepositoryDebtHarness', {
       libraries: {
-        Account: await account.getAddress(),
+        Court: await account.getAddress(),
         DepositoryBounds: await bounds.getAddress(),
         HashLadderRegistry: await registry.getAddress(),
         NftCustody: await nftCustody.getAddress(),
       },
     });
     const harness = await Harness.deploy(
-      await entityProvider.getAddress(),
+      await entityRegistry.getAddress(),
       await transformer.getAddress(),
     );
     await harness.waitForDeployment();
@@ -83,8 +83,8 @@ describe('Depository current-debt forgiveness', () => {
 
   it('reverts the whole settlement when a third-party FIFO head blocks bilateral forgiveness', async () => {
     const [owner, peer, thirdParty] = await ethers.getSigners();
-    const entityProvider = await deployEntityProvider(owner!.address);
-    const Account = await ethers.getContractFactory('Account');
+    const entityRegistry = await deployEntityRegistry(owner!.address);
+    const Account = await ethers.getContractFactory('Court');
     const account = await Account.deploy();
     const Bounds = await ethers.getContractFactory('DepositoryBounds');
     const bounds = await Bounds.deploy();
@@ -92,7 +92,7 @@ describe('Depository current-debt forgiveness', () => {
     const registry = await Registry.deploy();
     const NftCustody = await ethers.getContractFactory('NftCustody');
     const nftCustody = await NftCustody.deploy();
-    const Transformer = await ethers.getContractFactory('DeltaTransformer');
+    const Transformer = await ethers.getContractFactory('ClauseEvaluator');
     const transformer = await Transformer.deploy();
     await Promise.all([
       account.waitForDeployment(),
@@ -103,14 +103,14 @@ describe('Depository current-debt forgiveness', () => {
     ]);
     const Harness = await ethers.getContractFactory('DepositoryDebtHarness', {
       libraries: {
-        Account: await account.getAddress(),
+        Court: await account.getAddress(),
         DepositoryBounds: await bounds.getAddress(),
         HashLadderRegistry: await registry.getAddress(),
         NftCustody: await nftCustody.getAddress(),
       },
     });
     const harness = await Harness.deploy(
-      await entityProvider.getAddress(),
+      await entityRegistry.getAddress(),
       await transformer.getAddress(),
     );
     await harness.waitForDeployment();

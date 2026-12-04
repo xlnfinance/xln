@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { safeStringify } from '../../../core/protocol/serialization';
-import { verifyEntityProviderGovernanceDomains } from './entity-provider-domains';
+import { verifyEntityRegistryGovernanceDomains } from './entity-registry-domains';
 
 type BuildInfo = Readonly<{
   solcLongVersion: string;
@@ -37,17 +37,17 @@ if (!Number.isSafeInteger(deployment.chainId) || deployment.chainId <= 0) {
 }
 const rpcUrl = argument('--rpc') || deployment.rpc;
 if (!rpcUrl) throw new Error('VERIFY_RPC_URL_MISSING');
-const entityProviderAddress = deployment.evmContracts.entityProvider?.address
-  || deployment.contracts.entityProvider;
-if (!entityProviderAddress) throw new Error('VERIFY_ENTITY_PROVIDER_ADDRESS_MISSING');
-await verifyEntityProviderGovernanceDomains(rpcUrl, entityProviderAddress);
+const entityRegistryAddress = deployment.evmContracts.entityRegistry?.address
+  || deployment.contracts.entityRegistry;
+if (!entityRegistryAddress) throw new Error('VERIFY_ENTITY_REGISTRY_ADDRESS_MISSING');
+await verifyEntityRegistryGovernanceDomains(rpcUrl, entityRegistryAddress);
 
 const targets = [
-  ['account', 'modules/Account.sol:Account'],
+  ['account', 'modules/Court.sol:Court'],
   ['hankoVerifier', 'modules/HankoVerifier.sol:HankoVerifier'],
-  ['entityProvider', 'modules/EntityProvider.sol:EntityProvider'],
+  ['entityRegistry', 'modules/EntityRegistry.sol:EntityRegistry'],
   ['depository', 'modules/Depository.sol:Depository'],
-  ['deltaTransformer', 'modules/DeltaTransformer.sol:DeltaTransformer'],
+  ['clauseEvaluator', 'modules/ClauseEvaluator.sol:ClauseEvaluator'],
   ['stablecoin', 'modules/ERC20Mock.sol:ERC20Mock'],
 ] as const;
 

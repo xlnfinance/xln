@@ -115,7 +115,7 @@ fn field_name(tag: u8) -> Option<&'static str> {
         16 => "certifiedBoardState",
         17 => "crontabState",
         18 => "jBatchState",
-        19 => "entityProviderActionState",
+        19 => "entityRegistryActionState",
         20 => "entityEncryptionPublicKey",
         21 => "profile",
         22 => "paybook",

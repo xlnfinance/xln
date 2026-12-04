@@ -16,11 +16,11 @@ export const applyFinalizedAccountJEvents = (
   account: AccountReplica,
   counterpartyId: string,
   events: readonly JurisdictionEvent[],
-  deltaTransformerAddress: string,
+  clauseEvaluatorAddress: string,
 ): void => {
   const overlay = beginAccountTransition(account);
   try {
-    applyFinalizedAccountJEventsOnView(accountTransitionView(overlay), counterpartyId, events, deltaTransformerAddress);
+    applyFinalizedAccountJEventsOnView(accountTransitionView(overlay), counterpartyId, events, clauseEvaluatorAddress);
     publishAccountTransition(account, overlay, 'jFinality');
   } catch (error) {
     if (overlay.lifecycle.status === 'active') discardAccountTransition(overlay);

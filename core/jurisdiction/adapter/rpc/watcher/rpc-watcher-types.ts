@@ -1,7 +1,7 @@
 import type { ethers } from 'ethers';
 import type {
   Depository,
-  EntityProvider,
+  EntityRegistry,
 } from '../../../../../jurisdictions/typechain-types/index';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { EntityProvenValues } from '../state-anchor/rpc-proven-values-root';
@@ -33,11 +33,11 @@ export type RpcWatcherServices = {
   rpcUrl?: string;
   watchPollMs?: number;
   depositoryAddress: string;
-  entityProviderAddress: string;
+  entityRegistryAddress: string;
   getDepository(): Depository;
-  getEntityProvider(): EntityProvider;
+  getEntityRegistry(): EntityRegistry;
   getLiveDepositoryAddress(): Promise<string>;
-  getLiveEntityProviderAddress(): Promise<string>;
+  getLiveEntityRegistryAddress(): Promise<string>;
   assertStackBindingVerified(): void;
   readCurrentBlockNumber(): Promise<number>;
   readSafeBlockNumber(): Promise<number>;
@@ -67,11 +67,11 @@ export type RpcWatcherSession = {
   pendingAnchor: { height: number; replicaKeys: string[] } | null;
   pendingRewindReplicaKeys: string[];
   lastAuthorityAuditKey: string;
-  /** Finalized board registries proven equal to EntityProvider storage: audit key -> storage registry root. */
+  /** Finalized board registries proven equal to EntityRegistry storage: audit key -> storage registry root. */
   boardAnchorAudits: Map<string, string>;
   /** Finalized Entity reserves proven equal to Depository storage: audit key -> per-Entity reserve root, proven _tokens.length and entityNonces. */
   reserveAnchorAudits: Map<string, { root: string; tokenCount: bigint; batchNonce: bigint }>;
-  /** Finalized Entity action nonces read from EntityProvider storage: audit key -> raw entityActionNonces. */
+  /** Finalized Entity action nonces read from EntityRegistry storage: audit key -> raw entityActionNonces. */
   actionNonceAudits: Map<string, bigint>;
   /** Finalized Entity open debts proven equal to Depository storage: audit key -> per-Entity storage debt root. */
   debtAnchorAudits: Map<string, string>;

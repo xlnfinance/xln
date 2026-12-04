@@ -29,7 +29,7 @@ pub(crate) fn refresh_dispute_secret_arguments(
     state: &EntityStateSlice,
     paybook: &PaybookChanges,
     counterparty: &str,
-    delta_transformer: [u8; 20],
+    clause_evaluator: [u8; 20],
 ) -> Result<Vec<u8>, EntityKernelError> {
     let previous = decode_list(existing, ParamType::Array(Box::new(ParamType::Bytes)))?;
     let mut changed = false;
@@ -40,7 +40,7 @@ pub(crate) fn refresh_dispute_secret_arguments(
             None => Vec::new(),
             _ => return Err(invalid("DISPUTE_ARGUMENT_BYTES")),
         };
-        if clause.transformer_address != delta_transformer {
+        if clause.transformer_address != clause_evaluator {
             clauses.push(Token::Bytes(original));
             continue;
         }
@@ -167,7 +167,7 @@ pub(crate) fn refresh_broadcast_dispute_arguments(
     let transformer = views
         .get(&counterparty)
         .and_then(|view| view.dispute.as_ref())
-        .and_then(|view| view.delta_transformer)
+        .and_then(|view| view.clause_evaluator)
         .ok_or_else(|| invalid("DISPUTE_ARGUMENT_ACCOUNT_MISSING"))?;
     let arguments = refresh_dispute_secret_arguments(
         &proof.final_proofbody,

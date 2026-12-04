@@ -8,7 +8,7 @@ import {
 import { applyFinalizedAccountJEventsOnView } from './finality';
 import {
   getAccountStateDomain,
-  requireAccountDeltaTransformerAddress,
+  requireAccountClauseEvaluatorAddress,
   type AccountJurisdictionView,
 } from '../../../consensus/helpers';
 import { createStructuredLogger, shortHash } from '../../../../support/logger';
@@ -62,7 +62,7 @@ export function handleJEventClaim(
     account,
     counterparty,
     transition.events,
-    requireAccountDeltaTransformerAddress(jurisdictions, account.state),
+    requireAccountClauseEvaluatorAddress(jurisdictions, account.state),
   );
   account.state.lastFinalizedJHeight = jHeight;
   jEventClaimLog.debug('claim.applied_to_draft', { jHeight });

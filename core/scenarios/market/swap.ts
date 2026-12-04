@@ -302,7 +302,7 @@ export async function swap(env: RuntimeReplica): Promise<void> {
     const jurisdiction = createJurisdictionConfig(
       DEMO_JURISDICTION_NAME,
       jadapter.addresses.depository,
-      jadapter.addresses.entityProvider,
+      jadapter.addresses.entityRegistry,
     );
     console.log('✅ JAdapter J-Machine created\n');
 

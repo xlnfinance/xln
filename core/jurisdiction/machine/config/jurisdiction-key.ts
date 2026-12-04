@@ -15,7 +15,7 @@ const normalizeKeySegment = (value: unknown): string =>
     .replace(/^-+|-+$/g, '');
 
 const hasRequiredContracts = (entry: WritableJurisdictionEntry): boolean =>
-  Boolean(entry.contracts?.['depository'] && entry.contracts['entityProvider']);
+  Boolean(entry.contracts?.['depository'] && entry.contracts['entityRegistry']);
 
 const isActiveJurisdiction = (entry: WritableJurisdictionEntry): boolean =>
   String(entry.status || 'active').trim().toLowerCase() === 'active';

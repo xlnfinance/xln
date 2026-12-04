@@ -121,8 +121,8 @@ const attach = (env: RuntimeReplica, adapter: JAdapter, jurisdiction: Jurisdicti
     chainId: adapter.chainId,
     position: { x: 0, y: 0, z: 0 },
     depositoryAddress: adapter.addresses.depository,
-    entityProviderAddress: adapter.addresses.entityProvider,
-    entityProviderDeploymentBlock: adapter.entityProviderDeploymentBlock,
+    entityRegistryAddress: adapter.addresses.entityRegistry,
+    entityRegistryDeploymentBlock: adapter.entityRegistryDeploymentBlock,
     watcherConfirmationDepth: 0,
     contracts: { ...adapter.addresses },
     rpcs: [jurisdiction.address],
@@ -156,7 +156,7 @@ test('production RPC registration resumes exact WAL bytes after restart and impo
       address: anvil.rpcUrl,
       chainId: CHAIN_ID,
       depositoryAddress: adapter.addresses.depository,
-      entityProviderAddress: adapter.addresses.entityProvider,
+      entityRegistryAddress: adapter.addresses.entityRegistry,
     };
     attach(env, adapter, jurisdiction);
     adapter.startWatching(env);
@@ -177,7 +177,7 @@ test('production RPC registration resumes exact WAL bytes after restart and impo
         entitySeed: canonicalEntitySeed(seed),
       }],
     });
-    const registrationData = adapter.entityProvider.interface.encodeFunctionData(
+    const registrationData = adapter.entityRegistry.interface.encodeFunctionData(
       'registerNumberedEntitiesBatch',
       [request.entities.map(entity => entity.encodedBoard)],
     );
@@ -185,7 +185,7 @@ test('production RPC registration resumes exact WAL bytes after restart and impo
     let rejectedNonce = -1;
     await expect(adapter.prepareDurableTransaction(
       getSignerPrivateKey(env, env.runtimeId),
-      { to: request.entityProviderAddress, data: registrationData, value: 0n },
+      { to: request.entityRegistryAddress, data: registrationData, value: 0n },
       async prepared => {
         rejectedNonce = prepared.transactionNonce;
         return 'rejected';
@@ -326,10 +326,10 @@ test('production RPC registration resumes exact WAL bytes after restart and impo
     const chainTx = await adapter.provider.getTransaction(pending.transactionHash);
     expect(completed?.status).toBe('completed');
     expect(restored.state.eReplicas.size).toBe(1);
-    expect(await adapter.entityProvider.nextNumber()).toBe(3n);
+    expect(await adapter.entityRegistry.nextNumber()).toBe(3n);
     expect(chainTx?.hash.toLowerCase()).toBe(pending.transactionHash);
     expect(chainTx?.from.toLowerCase()).toBe(env.runtimeId);
-    expect(chainTx?.to?.toLowerCase()).toBe(request.entityProviderAddress);
+    expect(chainTx?.to?.toLowerCase()).toBe(request.entityRegistryAddress);
     expect(chainTx?.data.toLowerCase()).toBe(registrationData.toLowerCase());
     expect(chainTx?.nonce).toBe(pending.transactionNonce);
 
@@ -353,12 +353,12 @@ test('production RPC registration resumes exact WAL bytes after restart and impo
 
     await expect(adapter.prepareDurableTransaction(
       getSignerPrivateKey(restored, restored.runtimeId!),
-      { to: request.entityProviderAddress, data: registrationData, value: 0n },
+      { to: request.entityRegistryAddress, data: registrationData, value: 0n },
       async () => { throw new Error('WAL_ACCEPTANCE_OUTCOME_UNKNOWN'); },
     )).rejects.toThrow('WAL_ACCEPTANCE_OUTCOME_UNKNOWN');
     await expect(adapter.prepareDurableTransaction(
       getSignerPrivateKey(restored, restored.runtimeId!),
-      { to: request.entityProviderAddress, data: registrationData, value: 0n },
+      { to: request.entityRegistryAddress, data: registrationData, value: 0n },
       async () => 'accepted',
     )).rejects.toThrow('SIGNER_NONCE_SEQUENCER_POISONED');
     expect(await adapter.provider.getTransactionCount(restored.runtimeId!, 'latest')).toBe(1);

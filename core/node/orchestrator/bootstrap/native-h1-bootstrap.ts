@@ -332,7 +332,7 @@ const fundH1OwnedBootstrapReserves = async (
       fromReplica: {
         chainId: jurisdiction.chainId,
         name: jurisdiction.name,
-        entityProviderDeploymentBlock: jurisdiction.entityProviderDeploymentBlock,
+        entityRegistryDeploymentBlock: jurisdiction.entityRegistryDeploymentBlock,
         contracts: { ...jurisdiction.contracts },
       },
     });

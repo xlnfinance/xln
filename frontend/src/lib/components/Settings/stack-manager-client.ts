@@ -35,9 +35,9 @@ export type StackContractAddresses = Readonly<{
   hashLadderRegistry: string;
   nftCustody: string;
   hankoVerifier: string;
-  entityProvider: string;
+  entityRegistry: string;
   depository: string;
-  deltaTransformer: string;
+  clauseEvaluator: string;
 }>;
 export type StackPublicationResult =
   | Readonly<{ status: 'not_requested'; scope: 'local' }>
@@ -53,7 +53,7 @@ export type StackManagerDeployResult = Readonly<{
     chainId: number;
     deployer: string;
     foundationRecipient: string;
-    entityProviderDeploymentBlock: number;
+    entityRegistryDeploymentBlock: number;
     contracts: StackContractAddresses;
     registeredTokens: Readonly<{
       USDT: Readonly<{ address: string; tokenId: 1; decimals: 6 }>;
@@ -146,7 +146,7 @@ export const decodeStackManagerStatusResponse = (value: unknown): StackManagerSt
 };
 const decodeContracts = (value: unknown): StackContractAddresses => {
   const raw = record(value, 'STACK_MANAGER_CONTRACTS_INVALID');
-  const keys = ['account', 'depositoryBounds', 'hashLadderRegistry', 'nftCustody', 'hankoVerifier', 'entityProvider', 'depository', 'deltaTransformer'] as const;
+  const keys = ['account', 'depositoryBounds', 'hashLadderRegistry', 'nftCustody', 'hankoVerifier', 'entityRegistry', 'depository', 'clauseEvaluator'] as const;
   exactKeys(raw, keys, [], 'STACK_MANAGER_CONTRACTS_KEYS_INVALID');
   return {
     account: address(raw['account'], 'STACK_MANAGER_ACCOUNT_INVALID'),
@@ -154,14 +154,14 @@ const decodeContracts = (value: unknown): StackContractAddresses => {
     hashLadderRegistry: address(raw['hashLadderRegistry'], 'STACK_MANAGER_HASH_LADDER_REGISTRY_INVALID'),
     nftCustody: address(raw['nftCustody'], 'STACK_MANAGER_NFT_CUSTODY_INVALID'),
     hankoVerifier: address(raw['hankoVerifier'], 'STACK_MANAGER_HANKO_VERIFIER_INVALID'),
-    entityProvider: address(raw['entityProvider'], 'STACK_MANAGER_ENTITY_PROVIDER_INVALID'),
+    entityRegistry: address(raw['entityRegistry'], 'STACK_MANAGER_ENTITY_REGISTRY_INVALID'),
     depository: address(raw['depository'], 'STACK_MANAGER_DEPOSITORY_INVALID'),
-    deltaTransformer: address(raw['deltaTransformer'], 'STACK_MANAGER_DELTA_TRANSFORMER_INVALID'),
+    clauseEvaluator: address(raw['clauseEvaluator'], 'STACK_MANAGER_CLAUSE_EVALUATOR_INVALID'),
   };
 };
 const decodeEvmContracts = (value: unknown): void => {
   const raw = record(value, 'STACK_MANAGER_EVM_CONTRACTS_INVALID');
-  const deployments = ['account', 'depositoryBounds', 'hashLadderRegistry', 'nftCustody', 'hankoVerifier', 'entityProvider', 'depository', 'deltaTransformer'] as const;
+  const deployments = ['account', 'depositoryBounds', 'hashLadderRegistry', 'nftCustody', 'hankoVerifier', 'entityRegistry', 'depository', 'clauseEvaluator'] as const;
   exactKeys(raw, [...deployments, 'stablecoinRegistration'], ['stablecoin'], 'STACK_MANAGER_EVM_CONTRACTS_KEYS_INVALID');
   for (const name of deployments) {
     const deployment = record(raw[name], `STACK_MANAGER_${name.toUpperCase()}_DEPLOYMENT_INVALID`);
@@ -186,7 +186,7 @@ const decodeDeployResult = (value: unknown): StackManagerDeployResult => {
   const raw = record(value, 'STACK_MANAGER_RESULT_INVALID');
   exactKeys(raw, ['manifest', 'localJurisdiction', 'publication'], [], 'STACK_MANAGER_RESULT_KEYS_INVALID');
   const manifest = record(raw['manifest'], 'STACK_MANAGER_MANIFEST_INVALID');
-  exactKeys(manifest, ['stackVersion', 'network', 'chainId', 'deployer', 'foundationRecipient', 'entityProviderDeploymentBlock', 'contracts', 'evmContracts', 'registeredTokens'], [], 'STACK_MANAGER_MANIFEST_KEYS_INVALID');
+  exactKeys(manifest, ['stackVersion', 'network', 'chainId', 'deployer', 'foundationRecipient', 'entityRegistryDeploymentBlock', 'contracts', 'evmContracts', 'registeredTokens'], [], 'STACK_MANAGER_MANIFEST_KEYS_INVALID');
   // Receipt evidence is decoded even though the compact UI only renders canonical addresses.
   decodeEvmContracts(manifest['evmContracts']);
   const tokens = record(manifest['registeredTokens'], 'STACK_MANAGER_TOKENS_INVALID');
@@ -234,7 +234,7 @@ const decodeDeployResult = (value: unknown): StackManagerDeployResult => {
       chainId: positiveInteger(manifest['chainId'], 'STACK_MANAGER_CHAIN_INVALID'),
       deployer: address(manifest['deployer'], 'STACK_MANAGER_DEPLOYER_INVALID'),
       foundationRecipient: address(manifest['foundationRecipient'], 'STACK_MANAGER_FOUNDATION_INVALID'),
-      entityProviderDeploymentBlock: positiveInteger(manifest['entityProviderDeploymentBlock'], 'STACK_MANAGER_DEPLOYMENT_BLOCK_INVALID'),
+      entityRegistryDeploymentBlock: positiveInteger(manifest['entityRegistryDeploymentBlock'], 'STACK_MANAGER_DEPLOYMENT_BLOCK_INVALID'),
       contracts: decodeContracts(manifest['contracts']),
       registeredTokens: { USDT: { address: address(usdt['address'], 'STACK_MANAGER_USDT_ADDRESS_INVALID'), tokenId: literal(usdt['tokenId'], 1, 'STACK_MANAGER_USDT_TOKEN_INVALID'), decimals: literal(usdt['decimals'], 6, 'STACK_MANAGER_USDT_DECIMALS_INVALID') } },
     },

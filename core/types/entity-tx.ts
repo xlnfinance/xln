@@ -482,7 +482,7 @@ type EntityTxPayload =
     }
   | {
       /** Collective-only transfer from this numbered Entity's ERC1155 balance. */
-      type: 'entityProviderTransfer';
+      type: 'entityRegistryTransfer';
       data: {
         to: string;
         tokenId: bigint;
@@ -491,7 +491,7 @@ type EntityTxPayload =
     }
   | {
       /** Collective-only release to an explicit quorum-selected custodian. */
-      type: 'entityProviderReleaseControlShares';
+      type: 'entityRegistryReleaseControlShares';
       data: {
         recipientAddress: string;
         controlAmount: bigint;
@@ -500,15 +500,15 @@ type EntityTxPayload =
       };
     }
   | {
-      /** Collective-only cancellation of the exact current EntityProvider action. */
-      type: 'entityProviderCancelAction';
+      /** Collective-only cancellation of the exact current EntityRegistry action. */
+      type: 'entityRegistryCancelAction';
       data: {
         actionHash: string;
       };
     }
   | {
       /** Current shareholder Entity quorum votes settled CONTROL for one exact board proposal. */
-      type: 'entityProviderProposeControlBoard';
+      type: 'entityRegistryProposeControlBoard';
       data: {
         targetEntityId: string;
         newBoardHash: string;
@@ -518,7 +518,7 @@ type EntityTxPayload =
     }
   | {
       /** Permissionless liveness call after the proposal delay has elapsed. */
-      type: 'entityProviderActivateBoard';
+      type: 'entityRegistryActivateBoard';
       data: { targetEntityId: string };
     }
   | {

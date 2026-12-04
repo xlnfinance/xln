@@ -1,5 +1,5 @@
 import type { RuntimeFailureSignal } from '../../protocol/errors/failure-taxonomy';
-import type { EntityProviderActionSubmitState } from '../../types/entity-provider-actions';
+import type { EntityRegistryActionSubmitState } from '../../types/entity-registry-actions';
 import type { JAdapterFailure } from '../../types/jurisdiction-runtime';
 import type { EntityReplica } from '../types';
 import { copyJPrefixRound } from '../state/input-clone';
@@ -52,7 +52,7 @@ export const copyJSubmitState = (state: JSubmitState): JSubmitState => ({
   ...(state.resultFingerprintOrder ? { resultFingerprintOrder: [...state.resultFingerprintOrder] } : {}),
 });
 
-type ProviderSubmitFailure = NonNullable<EntityProviderActionSubmitState['lastFailure']>;
+type ProviderSubmitFailure = NonNullable<EntityRegistryActionSubmitState['lastFailure']>;
 
 const copyProviderSubmitFailure = (failure: ProviderSubmitFailure): ProviderSubmitFailure => ({
   message: failure.message,
@@ -60,9 +60,9 @@ const copyProviderSubmitFailure = (failure: ProviderSubmitFailure): ProviderSubm
   ...(failure.adapterFailure ? { adapterFailure: copyJAdapterFailure(failure.adapterFailure) } : {}),
 });
 
-export const copyEntityProviderActionSubmitState = (
-  state: EntityProviderActionSubmitState,
-): EntityProviderActionSubmitState => ({
+export const copyEntityRegistryActionSubmitState = (
+  state: EntityRegistryActionSubmitState,
+): EntityRegistryActionSubmitState => ({
   jurisdictionName: state.jurisdictionName,
   actionHash: state.actionHash,
   actionNonce: state.actionNonce,

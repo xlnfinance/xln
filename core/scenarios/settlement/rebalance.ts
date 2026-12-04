@@ -121,8 +121,8 @@ export async function runRebalanceScenario(env: RuntimeReplica): Promise<Runtime
     contracts: {
       account: jadapter.addresses.account,
       depository: jadapter.addresses.depository,
-      entityProvider: jadapter.addresses.entityProvider,
-      deltaTransformer: jadapter.addresses.deltaTransformer,
+      entityRegistry: jadapter.addresses.entityRegistry,
+      clauseEvaluator: jadapter.addresses.clauseEvaluator,
     },
     rpcs: [jMode === 'browservm' ? 'browservm://' : rpcUrl],
   };
@@ -138,7 +138,7 @@ export async function runRebalanceScenario(env: RuntimeReplica): Promise<Runtime
   const jurisdictionConfig = createJurisdictionConfig(
     jReplicaName,
     jadapter.addresses.depository,
-    jadapter.addresses.entityProvider,
+    jadapter.addresses.entityRegistry,
     resolveScenarioJurisdictionAddress(jMode),
   );
 

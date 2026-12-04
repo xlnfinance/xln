@@ -86,7 +86,7 @@ fn matching_batch_receipt_executes_ready_signed_continuation_in_same_entity_fram
     })
     .unwrap();
     let mut replica = AccountReplica::new(owner.clone(), state).unwrap();
-    replica.set_delta_transformer([0x77; 20]);
+    replica.set_clause_evaluator([0x77; 20]);
     xln_rscore_engine::prepare_settlement_execution(&replica).expect("actual signed TS workspace");
     let signing = SigningIdentity::lazy_from_seed(
         "entity-settlement-semantic-fixture",
@@ -151,7 +151,7 @@ fn matching_batch_receipt_executes_ready_signed_continuation_in_same_entity_fram
             CanonicalValue::String("0x8888888888888888888888888888888888888888".into()),
         ),
         (
-            "entityProviderAddress".into(),
+            "entityRegistryAddress".into(),
             CanonicalValue::String("0x9999999999999999999999999999999999999999".into()),
         ),
     ]));

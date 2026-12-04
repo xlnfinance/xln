@@ -73,7 +73,7 @@ const activatePostSettlementProof = (
   account: AccountDraftReplica,
   counterpartyId: string,
   finalizedNonce: number,
-  deltaTransformerAddress: string,
+  clauseEvaluatorAddress: string,
 ): void => {
   const workspace = account.state.settlementWorkspace;
   if (!workspace) return;
@@ -102,7 +102,7 @@ const activatePostSettlementProof = (
   if (!proof.leftHanko || !proof.rightHanko) throw new Error(`POST_SETTLEMENT_PROOF_HANKO_MISSING:${counterpartyId}`);
   if (!proof.disputeHash) throw new Error(`POST_SETTLEMENT_DISPUTE_HASH_MISSING:${counterpartyId}`);
   if (!proof.proofBodyHash) throw new Error(`POST_SETTLEMENT_PROOF_BODY_HASH_MISSING:${counterpartyId}`);
-  const finalizedProofBodyHash = buildAccountProofBody(account, deltaTransformerAddress).proofBodyHash;
+  const finalizedProofBodyHash = buildAccountProofBody(account, clauseEvaluatorAddress).proofBodyHash;
   if (finalizedProofBodyHash.toLowerCase() !== proof.proofBodyHash.toLowerCase()) {
     throw new Error(
       `POST_SETTLEMENT_FINALIZED_PROOF_BODY_MISMATCH:${proof.proofBodyHash}:${finalizedProofBodyHash}`,
@@ -183,10 +183,10 @@ const applySettledEventsOnView = (
   counterpartyId: string,
   settledEvents: readonly Extract<JurisdictionEvent, { type: 'AccountSettled' }>[],
   finalizedNonce: number,
-  deltaTransformerAddress: string,
+  clauseEvaluatorAddress: string,
 ): void => {
   for (const event of settledEvents) applyAccountSettledEvent(account, event);
-  activatePostSettlementProof(account, counterpartyId, finalizedNonce, deltaTransformerAddress);
+  activatePostSettlementProof(account, counterpartyId, finalizedNonce, clauseEvaluatorAddress);
   account.state.jNonce = finalizedNonce;
 };
 
@@ -194,7 +194,7 @@ export const applyFinalizedAccountJEventsOnView = (
   account: AccountDraftReplica,
   counterpartyId: string,
   events: readonly JurisdictionEvent[],
-  deltaTransformerAddress: string,
+  clauseEvaluatorAddress: string,
 ): number => {
   const collected = collectSettledEvents(account, events);
   if (!collected) return 0;
@@ -204,7 +204,7 @@ export const applyFinalizedAccountJEventsOnView = (
     counterpartyId,
     collected.settledEvents,
     collected.finalizedNonce,
-    deltaTransformerAddress,
+    clauseEvaluatorAddress,
   );
   return unadmitted;
 };

@@ -90,9 +90,9 @@ async function loadJurisdictionConfigs(): Promise<Map<string, JurisdictionConfig
       throw new Error(`JURISDICTION_CONTRACTS_INVALID:${key}`);
     }
     const contractRecord = contracts as Record<string, unknown>;
-    const entityProviderAddress = contractRecord['entityProvider'];
+    const entityRegistryAddress = contractRecord['entityRegistry'];
     const depositoryAddress = contractRecord['depository'];
-    if (!isUsableContractAddress(entityProviderAddress) || !isUsableContractAddress(depositoryAddress)) {
+    if (!isUsableContractAddress(entityRegistryAddress) || !isUsableContractAddress(depositoryAddress)) {
       throw new Error(`JURISDICTION_CONTRACTS_INCOMPLETE:${key}`);
     }
     if (typeof jData['name'] !== 'string' || !jData['name'].trim()) {
@@ -114,7 +114,7 @@ async function loadJurisdictionConfigs(): Promise<Map<string, JurisdictionConfig
       chainId: Number(jData['chainId']),
       blockTimeMs: jData['blockTimeMs'],
       address: rpcUrl,
-      entityProviderAddress,
+      entityRegistryAddress,
       depositoryAddress,
       ...(rebalancePolicyUsd ? { rebalancePolicyUsd } : {}),
     });

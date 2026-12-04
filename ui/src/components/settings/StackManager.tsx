@@ -356,7 +356,7 @@ export function StackManager() {
               <div data-testid="stack-manager-result">
                 <h4>{result.localJurisdiction.name} deployed</h4>
                 <p className="note">
-                  Chain {result.manifest.chainId} · block {result.manifest.entityProviderDeploymentBlock} ·{' '}
+                  Chain {result.manifest.chainId} · block {result.manifest.entityRegistryDeploymentBlock} ·{' '}
                   {result.publication.scope} {result.publication.status.replaceAll('_', ' ')}
                 </p>
                 {Object.entries(result.manifest.contracts).map(([name, address]) => (

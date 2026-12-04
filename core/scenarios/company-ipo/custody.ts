@@ -1,6 +1,6 @@
 /**
  * Registers the company's two ERC1155 share classes in Depository and releases
- * them through the quorum-authenticated EntityProvider action. The resulting
+ * them through the quorum-authenticated EntityRegistry action. The resulting
  * ReserveUpdated events are the sole authority for Runtime custody balances.
  */
 
@@ -25,10 +25,10 @@ const resolveCompanyShareTokens = async (
   const controlExternalTokenId = entityNumber;
   const dividendExternalTokenId = entityNumber | DIVIDEND_CLASS_BIT;
   const registry = await actors.jadapter.getTokenRegistry();
-  const entityProviderAddress = actors.jadapter.addresses.entityProvider.toLowerCase();
+  const entityRegistryAddress = actors.jadapter.addresses.entityRegistry.toLowerCase();
   const companyClasses = registry.filter(candidate =>
     candidate.tokenType === 2 &&
-    candidate.address.toLowerCase() === entityProviderAddress &&
+    candidate.address.toLowerCase() === entityRegistryAddress &&
     (candidate.externalTokenId & ~DIVIDEND_CLASS_BIT) === entityNumber);
   if (companyClasses.length !== 2) {
     throw new Error(`COMPANY_SHARE_CLASS_COUNT_INVALID:${companyClasses.length}`);
@@ -36,7 +36,7 @@ const resolveCompanyShareTokens = async (
   const find = (externalTokenId: bigint): number => {
     const token = registry.find(candidate =>
       candidate.tokenType === 2 &&
-      candidate.address.toLowerCase() === entityProviderAddress &&
+      candidate.address.toLowerCase() === entityRegistryAddress &&
       candidate.externalTokenId === externalTokenId);
     if (!token) throw new Error(`COMPANY_SHARE_TOKEN_METADATA_MISSING:${externalTokenId}`);
     if (token.decimals !== 0) throw new Error(`COMPANY_SHARE_DECIMALS_INVALID:${token.tokenId}:${token.decimals}`);
@@ -53,7 +53,7 @@ export const releaseCompanySharesToCustody = async (
   company: CompanyActor,
 ): Promise<CompanyShareTokens> => {
   await executeCompanyAction(env, company, [{
-    type: 'entityProviderReleaseControlShares',
+    type: 'entityRegistryReleaseControlShares',
     data: {
       recipientAddress: actors.jadapter.addresses.depository,
       controlAmount: CONTROL_SUPPLY,

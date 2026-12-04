@@ -44,18 +44,18 @@ export const hasRuntimeJurisdictionAddresses = (replica: unknown): boolean => {
     contracts?: {
       account?: unknown;
       depository?: unknown;
-      entityProvider?: unknown;
-      deltaTransformer?: unknown;
+      entityRegistry?: unknown;
+      clauseEvaluator?: unknown;
     };
   } | null;
   const depository =
     typeof candidate?.contracts?.depository === 'string' ? candidate.contracts.depository : '';
-  const entityProvider =
-    typeof candidate?.contracts?.entityProvider === 'string' ? candidate.contracts.entityProvider : '';
+  const entityRegistry =
+    typeof candidate?.contracts?.entityRegistry === 'string' ? candidate.contracts.entityRegistry : '';
   const account = typeof candidate?.contracts?.account === 'string' ? candidate.contracts.account : '';
-  const deltaTransformer =
-    typeof candidate?.contracts?.deltaTransformer === 'string' ? candidate.contracts.deltaTransformer : '';
-  return Boolean(depository && entityProvider && account && deltaTransformer);
+  const clauseEvaluator =
+    typeof candidate?.contracts?.clauseEvaluator === 'string' ? candidate.contracts.clauseEvaluator : '';
+  return Boolean(depository && entityRegistry && account && clauseEvaluator);
 };
 
 export const hasConnectedJurisdictionAdapter = (
@@ -65,9 +65,9 @@ export const hasConnectedJurisdictionAdapter = (
   const adapter = env.infrastructure?.liveJAdapters?.get(jurisdictionName);
   return Boolean(
     adapter?.addresses?.depository &&
-    adapter.addresses.entityProvider &&
+    adapter.addresses.entityRegistry &&
     adapter.depository &&
-    adapter.entityProvider,
+    adapter.entityRegistry,
   );
 };
 
@@ -88,7 +88,7 @@ export const hasUsableJurisdictionConfig = (config: ApiJurisdictionConfig): bool
     .toLowerCase();
   return (
     status === 'active' &&
-    Boolean(config?.contracts?.depository && config?.contracts?.entityProvider && resolveJurisdictionRpc(config))
+    Boolean(config?.contracts?.depository && config?.contracts?.entityRegistry && resolveJurisdictionRpc(config))
   );
 };
 

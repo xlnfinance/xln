@@ -2,15 +2,15 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
-import "../../../modules/DeltaTransformer.sol";
+import "../../../modules/ClauseEvaluator.sol";
 import "../../../modules/math/WideMath.sol";
 
 contract WideTransformerTest is Test {
-  DeltaTransformer internal transformer;
+  ClauseEvaluator internal transformer;
   uint256 internal constant MAX = type(uint256).max;
 
   function setUp() public {
-    transformer = new DeltaTransformer();
+    transformer = new ClauseEvaluator();
   }
 
   function _assertDelta(Int768 memory actual, int256 high, uint256 middle, uint256 low) internal pure {
@@ -24,13 +24,13 @@ contract WideTransformerTest is Test {
   {
     bytes32 positiveSecret = bytes32("wide-positive");
     bytes32 negativeSecret = bytes32("wide-negative");
-    DeltaTransformer.Batch memory batch;
-    batch.payment = new DeltaTransformer.Payment[](2);
-    batch.payment[0] = DeltaTransformer.Payment(0, SignedAmount(false, MAX), 10, keccak256(abi.encode(positiveSecret)));
-    batch.payment[1] = DeltaTransformer.Payment(0, SignedAmount(true, MAX), 10, keccak256(abi.encode(negativeSecret)));
-    batch.swap = new DeltaTransformer.Swap[](0);
-    batch.pull = new DeltaTransformer.Pull[](0);
-    DeltaTransformer.Arguments memory arguments;
+    ClauseEvaluator.Batch memory batch;
+    batch.payment = new ClauseEvaluator.Payment[](2);
+    batch.payment[0] = ClauseEvaluator.Payment(0, SignedAmount(false, MAX), 10, keccak256(abi.encode(positiveSecret)));
+    batch.payment[1] = ClauseEvaluator.Payment(0, SignedAmount(true, MAX), 10, keccak256(abi.encode(negativeSecret)));
+    batch.swap = new ClauseEvaluator.Swap[](0);
+    batch.pull = new ClauseEvaluator.Pull[](0);
+    ClauseEvaluator.Arguments memory arguments;
     arguments.fillRatios = new uint16[](0);
     arguments.secrets = new bytes32[](2);
     arguments.secrets[0] = positiveRevealed ? positiveSecret : bytes32(0);
@@ -60,11 +60,11 @@ contract WideTransformerTest is Test {
   }
 
   function test_unrevealedHtlcRejectsNegativeZeroAndPreservesPositiveZero() public {
-    DeltaTransformer.Batch memory batch;
-    batch.payment = new DeltaTransformer.Payment[](1);
-    batch.payment[0] = DeltaTransformer.Payment(0, SignedAmount(false, 0), 10, bytes32("unrevealed-zero"));
-    batch.swap = new DeltaTransformer.Swap[](0);
-    batch.pull = new DeltaTransformer.Pull[](0);
+    ClauseEvaluator.Batch memory batch;
+    batch.payment = new ClauseEvaluator.Payment[](1);
+    batch.payment[0] = ClauseEvaluator.Payment(0, SignedAmount(false, 0), 10, bytes32("unrevealed-zero"));
+    batch.swap = new ClauseEvaluator.Swap[](0);
+    batch.pull = new ClauseEvaluator.Pull[](0);
     Int768[] memory deltas = new Int768[](1);
     deltas[0] = Int768(0, 1, 7);
     uint256[] memory tokenIds = new uint256[](1);
@@ -84,12 +84,12 @@ contract WideTransformerTest is Test {
   }
 
   function test_fullUint256SwapPartialFillPreservesExactOppositeLegs() public view {
-    DeltaTransformer.Batch memory batch;
-    batch.payment = new DeltaTransformer.Payment[](0);
-    batch.swap = new DeltaTransformer.Swap[](1);
-    batch.swap[0] = DeltaTransformer.Swap(1, 0, MAX, 1, MAX);
-    batch.pull = new DeltaTransformer.Pull[](0);
-    DeltaTransformer.Arguments memory counterparty;
+    ClauseEvaluator.Batch memory batch;
+    batch.payment = new ClauseEvaluator.Payment[](0);
+    batch.swap = new ClauseEvaluator.Swap[](1);
+    batch.swap[0] = ClauseEvaluator.Swap(1, 0, MAX, 1, MAX);
+    batch.pull = new ClauseEvaluator.Pull[](0);
+    ClauseEvaluator.Arguments memory counterparty;
     counterparty.fillRatios = new uint16[](1);
     counterparty.fillRatios[0] = 32768;
     counterparty.secrets = new bytes32[](0);

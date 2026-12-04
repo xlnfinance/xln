@@ -77,7 +77,7 @@ fn fixture_config(chain: &ReceiptChain) -> JWatcherConfig {
             .unwrap();
     cfg.entity_id = xln_rscore_engine::EntityId::parse(log["topics"][1].as_str().unwrap()).unwrap();
     cfg.last_finalized_j_height = 42;
-    cfg.entity_provider_deployment_block = Some(41);
+    cfg.entity_registry_deployment_block = Some(41);
     cfg
 }
 
@@ -161,7 +161,7 @@ fn fresh_import_uses_deployment_floor_for_missing_start() {
     }
     let chain = chain();
     let mut cfg = fixture_config(&chain);
-    cfg.entity_provider_deployment_block = Some(700);
+    cfg.entity_registry_deployment_block = Some(700);
     let mut start = chain.receipts[&hex_repeat(42, 32)]["logs"][0].clone();
     start["blockNumber"] = json!(960);
     let mut receipt = chain.receipts[&hex_repeat(43, 32)].clone();

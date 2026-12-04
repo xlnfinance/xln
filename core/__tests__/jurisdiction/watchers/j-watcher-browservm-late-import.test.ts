@@ -62,7 +62,7 @@ describe('BrowserVM J-watcher historical catch-up', () => {
       const replica = env.state.eReplicas.get(`${registered.id}:${registered.signer}`);
       if (!replica) throw new Error('NUMERIC_SIGNER_ISOLATION_REPLICA_MISSING');
 
-      const onchain = await jadapter.entityProvider.getEntityInfo(registered.id);
+      const onchain = await jadapter.entityRegistry.getEntityInfo(registered.id);
       expect(secondAddress).not.toBe(firstAddress);
       expect(registered.signer).toBe(secondAddress);
       expect(replica.state.config.validators).toEqual([secondAddress]);
@@ -99,7 +99,7 @@ describe('BrowserVM J-watcher historical catch-up', () => {
       );
       if (!registered) throw new Error('BROWSERVM_LATE_IMPORT_REGISTRATION_MISSING');
 
-      const onchain = await jadapter.entityProvider.getEntityInfo(registered.id);
+      const onchain = await jadapter.entityRegistry.getEntityInfo(registered.id);
       expect(onchain.exists).toBe(true);
       const replica = env.state.eReplicas.get(`${registered.id}:${registered.signer}`);
       if (!replica) throw new Error('BROWSERVM_LATE_IMPORT_REPLICA_MISSING');

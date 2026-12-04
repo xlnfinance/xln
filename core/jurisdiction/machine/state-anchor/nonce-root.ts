@@ -2,7 +2,7 @@ import { ethers } from 'ethers';
 
 import type { EntityState } from '../../../entity/types';
 
-// Pure nonce anchor root (Depository entityNonces + EntityProvider
+// Pure nonce anchor root (Depository entityNonces + EntityRegistry
 // entityActionNonces). The Foundation's action nonce also counts
 // FoundationActionExecuted, which is telemetry and never folded, so both sides
 // record it as unproven instead of defaulting a value (see the adapter
@@ -44,12 +44,12 @@ export const buildNonceAnchorRoot = (views: Iterable<EntityNonceView>): string =
 
 /** History side: the Entity fold's nonces in anchor form. */
 export const nonceViewFromFold = (
-  state: Pick<EntityState, 'entityId' | 'jBatchState' | 'entityProviderActionState'>,
+  state: Pick<EntityState, 'entityId' | 'jBatchState' | 'entityRegistryActionState'>,
 ): EntityNonceView => {
   const entityId = entityKey(state.entityId);
   const batchNonce = state.jBatchState?.entityNonce ?? 0;
   if (!Number.isSafeInteger(batchNonce) || batchNonce < 0) fail('LOCAL_BATCH_NONCE_INVALID', `${entityId}:${String(batchNonce)}`);
-  const confirmed = state.entityProviderActionState?.confirmedNonce ?? 0n;
+  const confirmed = state.entityRegistryActionState?.confirmedNonce ?? 0n;
   if (typeof confirmed !== 'bigint' || confirmed < 0n) fail('LOCAL_ACTION_NONCE_INVALID', entityId);
   return { entityId, batchNonce: BigInt(batchNonce), actionNonce: entityId === FOUNDATION_ENTITY_ID ? null : confirmed };
 };

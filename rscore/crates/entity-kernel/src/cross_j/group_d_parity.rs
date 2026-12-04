@@ -262,7 +262,7 @@ fn account_views(
                 proof_body: Err("unused without counterparty Hanko".into()),
                 j_nonce: 0,
                 owner_is_left: view.owner_side == Side::Left,
-                delta_transformer: None,
+                clause_evaluator: None,
                 payment_hashlocks: Vec::new(),
                 pull_ids: field(&route, "sourcePull")
                     .and_then(|pull| text(pull, "pullId"))

@@ -29,7 +29,7 @@ import {
 } from '../../jurisdiction/machine/event-observation';
 import { verifyAccountSignature } from '../../account/crypto';
 import { createDisputeProofHashWithNonce, hashProofBodyStruct } from '../../protocol/dispute/proof-builder';
-import { requireAccountDeltaTransformerAddress } from '../../account/consensus/helpers';
+import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
 import {
   assertDisputeProofBodyWithinContractLimits,
   batchAddCounterDispute,
@@ -62,9 +62,9 @@ import { mergeJEventClaimOps } from './j-events-account';
 import type { JEventApplyResult, JEventAccountTx } from './j-events-types';
 import { applyHankoBatchProcessedEvent } from './j-events-batch';
 import {
-  applyEntityProviderActionCancelled,
-  applyEntityProviderActionExecuted,
-} from './j-events-entity-provider-action';
+  applyEntityRegistryActionCancelled,
+  applyEntityRegistryActionExecuted,
+} from './j-events-entity-registry-action';
 import {
   foldJHistoryRoot,
 } from '../../jurisdiction/machine/history-consensus';
@@ -556,7 +556,7 @@ type StartedDispute = {
   disputeTimeout: UnixS;
   counterProofQueued: boolean;
   initialProofbody: ProofBodyStruct;
-  canonicalDeltaTransformerAddress: string;
+  canonicalClauseEvaluatorAddress: string;
 };
 
 const queueSelectedPullCounterProof = (
@@ -593,11 +593,11 @@ const queueSelectedPullCounterProof = (
     context.env,
   );
   if (!selection?.shouldUseCounterProof) return false;
-  const deltaTransformer = requireAccountDeltaTransformerAddress(
+  const clauseEvaluator = requireAccountClauseEvaluatorAddress(
     context.env.state,
     account.state,
   );
-  if (!proofBodyHasPulls(selection.finalProofbody, deltaTransformer)) return false;
+  if (!proofBodyHasPulls(selection.finalProofbody, clauseEvaluator)) return false;
   verifyCounterProofIdentity(context.newState, account, counterpartyId, selection);
   const nowSec = unixMsToUnixSFloor(toUnixMs(Number(context.newState.timestamp || 0)));
   if (nowSec >= active.disputeTimeout) {
@@ -640,7 +640,7 @@ const queueSelectedPullCounterProof = (
     context,
     counterpartyId,
     selection.finalProofbody,
-    deltaTransformer,
+    clauseEvaluator,
   );
   addMessage(
     context.newState,
@@ -790,7 +790,7 @@ const queueStartedProposalExit = (
   const state = context.newState;
   state.jBatchState ??= initJBatch();
   const hasPulls = proofBodyHasPulls(
-    initialProofbody, requireAccountDeltaTransformerAddress(context.env.state, account.state),
+    initialProofbody, requireAccountClauseEvaluatorAddress(context.env.state, account.state),
   );
   const callerIsStarter = (account.state.leftEntity === state.entityId) === active.startedByLeft;
   state.jBatchState.batch.disputeFinalizations.push({
@@ -803,7 +803,7 @@ const queueStartedProposalExit = (
     starterArguments: active.starterInitialArguments,
     otherArguments: callerIsStarter ? '0x' : refreshDisputeSecretArguments(
       initialProofbody, '0x', state, counterpartyId,
-      requireAccountDeltaTransformerAddress(context.env.state, account.state),
+      requireAccountClauseEvaluatorAddress(context.env.state, account.state),
     ),
     sig: '0x',
     startedByLeft: active.startedByLeft,
@@ -894,7 +894,7 @@ const initializeStartedDispute = async (
     disputeTimeout,
     counterProofQueued,
     initialProofbody,
-    canonicalDeltaTransformerAddress: requireAccountDeltaTransformerAddress(
+    canonicalClauseEvaluatorAddress: requireAccountClauseEvaluatorAddress(
       env.state,
       account.state,
     ),
@@ -918,7 +918,7 @@ const applyStartedDisputeFollowups = (
     disputeTimeout,
     counterProofQueued,
     initialProofbody,
-    canonicalDeltaTransformerAddress,
+    canonicalClauseEvaluatorAddress,
   } = dispute;
   const disputeSecrets = decodeDisputeStarterInitialSecrets(starterInitialArguments);
   for (const disputeSecret of disputeSecrets) {
@@ -965,7 +965,7 @@ const applyStartedDisputeFollowups = (
       context,
       counterpartyId,
       initialProofbody,
-      canonicalDeltaTransformerAddress,
+      canonicalClauseEvaluatorAddress,
     );
   }
   // Any local dispute on a live cross-j leg starts the sibling clock too.
@@ -1166,7 +1166,7 @@ const applyCounterDisputeRegisteredJEvent = (context: FinalizedJEventContext): v
     context,
     resolved.counterpartyId,
     selected.proofbody,
-    requireAccountDeltaTransformerAddress(context.env.state, selected.account.state),
+    requireAccountClauseEvaluatorAddress(context.env.state, selected.account.state),
   );
   const removedQueued = retireObservedCounterDisputeOperations(
     context,
@@ -1414,7 +1414,7 @@ const applyResolvedDisputeFinality = async (
     entityIdNorm,
     counterpartyId,
     finalizedProof.proofbody,
-    requireAccountDeltaTransformerAddress(context.env.state, account.state),
+    requireAccountClauseEvaluatorAddress(context.env.state, account.state),
   );
   const accountInput = createAccountDisputeFinalityInput(
     account.state,
@@ -1479,7 +1479,7 @@ const resolveCrossJurisdictionFinalitySettlements = (
   entityId: string,
   counterpartyId: string,
   finalProofbody: ProofBodyStruct,
-  canonicalDeltaTransformerAddress: string,
+  canonicalClauseEvaluatorAddress: string,
 ): CrossJurisdictionFinalitySettlement[] => {
   const self = entityId.toLowerCase();
   const counterparty = counterpartyId.toLowerCase();
@@ -1514,7 +1514,7 @@ const resolveCrossJurisdictionFinalitySettlements = (
       finalProofbody,
       expectedPull,
       role === 'target',
-      canonicalDeltaTransformerAddress,
+      canonicalClauseEvaluatorAddress,
     );
     settlements.push({
       route,
@@ -1526,7 +1526,7 @@ const resolveCrossJurisdictionFinalitySettlements = (
         ? resolveFinalizedPullFillRatio({
             account,
             proofbody: finalProofbody,
-            canonicalDeltaTransformerAddress,
+            canonicalClauseEvaluatorAddress,
             expectedPull,
             targetRole: role === 'target',
             ...(record ? { record } : {}),
@@ -1704,7 +1704,7 @@ const queueSourceHubClaimRegistration = (
   context: FinalizedJEventContext,
   counterpartyId: string,
   signedProofbody: ProofBodyStruct,
-  canonicalDeltaTransformerAddress: string,
+  canonicalClauseEvaluatorAddress: string,
 ): void => {
   const { newState, env, outputs } = context;
   for (const claim of queueSourceHubClaimRegistrationsForAccount(
@@ -1712,7 +1712,7 @@ const queueSourceHubClaimRegistration = (
     counterpartyId,
     env.runtimeSeed,
     signedProofbody,
-    canonicalDeltaTransformerAddress,
+    canonicalClauseEvaluatorAddress,
   )) {
     const { fillRatio: ratio, result: queued } = claim;
     if (queued !== 'queued' && queued !== 'deferred-batch-pending') continue;
@@ -1808,11 +1808,11 @@ async function applyFinalizedJEvent(
         outputs,
       });
       break;
-    case 'EntityProviderActionExecuted':
-      applyEntityProviderActionExecuted(newState, event.data, blockNumber);
+    case 'EntityRegistryActionExecuted':
+      applyEntityRegistryActionExecuted(newState, event.data, blockNumber);
       break;
-    case 'EntityProviderActionCancelled':
-      applyEntityProviderActionCancelled(newState, event.data, blockNumber);
+    case 'EntityRegistryActionCancelled':
+      applyEntityRegistryActionCancelled(newState, event.data, blockNumber);
       break;
     default: {
       const unhandledEvent: never = event;

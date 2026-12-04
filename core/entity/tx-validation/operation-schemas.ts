@@ -34,19 +34,19 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
   r2r: { required: { toEntityId: 'string', tokenId: 'integer', amount: 'bigint' } },
   r2e: { required: { receivingEntity: 'string', tokenId: 'integer', amount: 'bigint' } },
   j_broadcast: { optional: { hankoSignature: 'string', feeOverrides: 'record' } },
-  entityProviderTransfer: { required: { to: 'string', tokenId: 'bigint', amount: 'bigint' } },
-  entityProviderReleaseControlShares: {
+  entityRegistryTransfer: { required: { to: 'string', tokenId: 'bigint', amount: 'bigint' } },
+  entityRegistryReleaseControlShares: {
     required: {
       recipientAddress: 'string', controlAmount: 'bigint',
       dividendAmount: 'bigint', purpose: 'string',
     },
   },
-  entityProviderCancelAction: { required: { actionHash: 'string' } },
-  entityProviderProposeControlBoard: {
+  entityRegistryCancelAction: { required: { actionHash: 'string' } },
+  entityRegistryProposeControlBoard: {
     required: { targetEntityId: 'string', newBoardHash: 'string', actionNonce: 'bigint' },
     optional: { supporterVotes: 'array' },
   },
-  entityProviderActivateBoard: { required: { targetEntityId: 'string' } },
+  entityRegistryActivateBoard: { required: { targetEntityId: 'string' } },
   j_rebroadcast: { optional: { gasBumpBps: 'integer' } },
   j_abort_sent_batch: { optional: { reason: 'string', requeueToCurrent: 'boolean' } },
   j_clear_batch: { optional: { reason: 'string' } },

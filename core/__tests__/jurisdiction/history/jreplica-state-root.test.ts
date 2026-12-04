@@ -91,10 +91,10 @@ describe('JReplica stateRoot semantics', () => {
     expect(snapshot.mempool).toHaveLength(1);
   });
 
-  test('persists trusted EntityProvider deployment height without archive rediscovery', () => {
+  test('persists trusted EntityRegistry deployment height without archive rediscovery', () => {
     const snapshot = buildCanonicalJReplicaSnapshot(makeJReplica({
-      entityProviderDeploymentBlock: 91,
-      entityProviderAddress: `0x${'22'.repeat(20)}`,
+      entityRegistryDeploymentBlock: 91,
+      entityRegistryAddress: `0x${'22'.repeat(20)}`,
       rpcs: ['https://non-archive.invalid'],
     }));
     const persisted = { jReplicas: new Map<string, unknown>([['arrakis', structuredClone(snapshot)]]) };
@@ -102,7 +102,7 @@ describe('JReplica stateRoot semantics', () => {
       normalizeReplicaMap: normalizeMap,
       normalizeJReplicaMap: normalizeMap,
     });
-    expect((persisted.jReplicas.get('arrakis') as JReplica).entityProviderDeploymentBlock).toBe(91);
+    expect((persisted.jReplicas.get('arrakis') as JReplica).entityRegistryDeploymentBlock).toBe(91);
   });
 
   test('canonical snapshots reject incomplete jurisdiction state', () => {
@@ -198,7 +198,7 @@ describe('JReplica stateRoot semantics', () => {
       stateRoot,
       rpcs: [],
       depositoryAddress: adapter.addresses.depository,
-      entityProviderAddress: adapter.addresses.entityProvider,
+      entityRegistryAddress: adapter.addresses.entityRegistry,
       contracts: { ...adapter.addresses },
     });
     const env = {
@@ -220,7 +220,7 @@ describe('JReplica stateRoot semantics', () => {
         stateRoot: null,
         rpcs: ['https://rpc.example/'],
         depositoryAddress: adapter.addresses.depository,
-        entityProviderAddress: adapter.addresses.entityProvider,
+        entityRegistryAddress: adapter.addresses.entityRegistry,
         contracts: { ...adapter.addresses },
       });
       const withAdapter = createEmptyEnv('import-intent-with-ephemeral-adapter');

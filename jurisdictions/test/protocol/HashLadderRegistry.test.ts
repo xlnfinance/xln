@@ -14,7 +14,7 @@ import {
   buildSingleSignerHanko,
   canonicalAccountKey,
   computeDepositoryBatchHash,
-  deployEntityProvider,
+  deployEntityRegistry,
   deriveHardhatPrivateKey,
   emptyBatch,
   encodeBatch,
@@ -137,8 +137,8 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
 
   async function deployFixture() {
     [user0, user1] = await ethers.getSigners();
-    const entityProvider = await deployEntityProvider(user0.address);
-    const AccountFactory = await ethers.getContractFactory('Account');
+    const entityRegistry = await deployEntityRegistry(user0.address);
+    const AccountFactory = await ethers.getContractFactory('Court');
     const accountLib = await AccountFactory.deploy();
     await accountLib.waitForDeployment();
     const BoundsFactory = await ethers.getContractFactory('DepositoryBounds');
@@ -150,19 +150,19 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     const NftCustodyFactory = await ethers.getContractFactory('NftCustody');
     const nftCustodyLib = await NftCustodyFactory.deploy();
     await nftCustodyLib.waitForDeployment();
-    const TransformerFactory = await ethers.getContractFactory('DeltaTransformer');
+    const TransformerFactory = await ethers.getContractFactory('ClauseEvaluator');
     const transformer = await TransformerFactory.deploy();
     await transformer.waitForDeployment();
     const DepositoryFactory = await ethers.getContractFactory('Depository', {
       libraries: {
-        Account: await accountLib.getAddress(),
+        Court: await accountLib.getAddress(),
         DepositoryBounds: await boundsLib.getAddress(),
         HashLadderRegistry: await registryLib.getAddress(),
         NftCustody: await nftCustodyLib.getAddress(),
       },
     });
     const depository = (await DepositoryFactory.deploy(
-      await entityProvider.getAddress(),
+      await entityRegistry.getAddress(),
       await transformer.getAddress(),
     )) as Depository;
     await depository.waitForDeployment();
@@ -932,7 +932,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
       dispute.right.entityId, conflictingDigest, dispute.right.privateKey,
     );
     const accountErrorAbi = await ethers.getContractAt(
-      'Account', await dispute.depository.getAddress(),
+      'Court', await dispute.depository.getAddress(),
     );
     await expect(submit({
       ...leftCounter,
@@ -968,7 +968,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
       }] }),
     );
     const accountErrorAbi = await ethers.getContractAt(
-      'Account', await dispute.depository.getAddress(),
+      'Court', await dispute.depository.getAddress(),
     );
     await expect(
       dispute.depository.connect(dispute.right.signer)
@@ -1121,7 +1121,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     // Depository's generated ABI. Decode the exact revert with Account's ABI
     // while still executing the real Depository call.
     const accountErrorAbi = await ethers.getContractAt(
-      'Account',
+      'Court',
       await dispute.depository.getAddress(),
     );
     await expect(finalizeDispute(dispute, dispute.right))

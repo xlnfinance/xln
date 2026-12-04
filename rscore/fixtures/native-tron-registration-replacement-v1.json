@@ -17,7 +17,7 @@
                         "address": "http://127.0.0.1:18545/jsonrpc",
                         "chainId": 2414086651,
                         "depositoryAddress": "0x114b6977bda08e3433e2d41d281d07499e8c2557",
-                        "entityProviderAddress": "0x6985b98adb7d210edfcedd4364307ec8aa5ffe33",
+                        "entityRegistryAddress": "0x6985b98adb7d210edfcedd4364307ec8aa5ffe33",
                         "name": "Native TVM"
                       },
                       "mode": "proposer-based",
@@ -41,7 +41,7 @@
                     "name": "Native durable registration"
                   }
                 ],
-                "entityProviderAddress": "0x6985b98adb7d210edfcedd4364307ec8aa5ffe33",
+                "entityRegistryAddress": "0x6985b98adb7d210edfcedd4364307ec8aa5ffe33",
                 "intentId": "0x89119eb9027225559d3d56a73c6fb796b96dad2d2f78d1033fc78f9dc14af61f",
                 "payerSignerId": "0x2ee45c1f8957049c14e136a4101f82029a61bd47",
                 "stackKey": "0xd1dffd64f00350d7bbf2f5b4280ef6fbdfbccc1c8ee0168dd473c41f3805733f",
@@ -68,11 +68,11 @@
           "chainId": 2414086651,
           "contracts": {
             "account": "0xc639c5f402abd55bf8a1890ca5019c46657e113b",
-            "deltaTransformer": "0xcd1af0cf85b32da98f5653e0c51c860cb013120a",
+            "clauseEvaluator": "0xcd1af0cf85b32da98f5653e0c51c860cb013120a",
             "depository": "0x114b6977bda08e3433e2d41d281d07499e8c2557",
-            "entityProvider": "0x6985b98adb7d210edfcedd4364307ec8aa5ffe33"
+            "entityRegistry": "0x6985b98adb7d210edfcedd4364307ec8aa5ffe33"
           },
-          "entityProviderDeploymentBlock": 10,
+          "entityRegistryDeploymentBlock": 10,
           "lastBlockTimestamp": 0,
           "mempool": [],
           "name": "Native TVM",
@@ -117,7 +117,7 @@
                         "address": "http://127.0.0.1:18545/jsonrpc",
                         "chainId": 2414086651,
                         "depositoryAddress": "0x114b6977bda08e3433e2d41d281d07499e8c2557",
-                        "entityProviderAddress": "0x6985b98adb7d210edfcedd4364307ec8aa5ffe33",
+                        "entityRegistryAddress": "0x6985b98adb7d210edfcedd4364307ec8aa5ffe33",
                         "name": "Native TVM"
                       },
                       "mode": "proposer-based",
@@ -141,7 +141,7 @@
                     "name": "Native durable registration"
                   }
                 ],
-                "entityProviderAddress": "0x6985b98adb7d210edfcedd4364307ec8aa5ffe33",
+                "entityRegistryAddress": "0x6985b98adb7d210edfcedd4364307ec8aa5ffe33",
                 "intentId": "0x89119eb9027225559d3d56a73c6fb796b96dad2d2f78d1033fc78f9dc14af61f",
                 "payerSignerId": "0x2ee45c1f8957049c14e136a4101f82029a61bd47",
                 "stackKey": "0xd1dffd64f00350d7bbf2f5b4280ef6fbdfbccc1c8ee0168dd473c41f3805733f",
@@ -168,11 +168,11 @@
           "chainId": 2414086651,
           "contracts": {
             "account": "0xc639c5f402abd55bf8a1890ca5019c46657e113b",
-            "deltaTransformer": "0xcd1af0cf85b32da98f5653e0c51c860cb013120a",
+            "clauseEvaluator": "0xcd1af0cf85b32da98f5653e0c51c860cb013120a",
             "depository": "0x114b6977bda08e3433e2d41d281d07499e8c2557",
-            "entityProvider": "0x6985b98adb7d210edfcedd4364307ec8aa5ffe33"
+            "entityRegistry": "0x6985b98adb7d210edfcedd4364307ec8aa5ffe33"
           },
-          "entityProviderDeploymentBlock": 10,
+          "entityRegistryDeploymentBlock": 10,
           "lastBlockTimestamp": 0,
           "mempool": [],
           "name": "Native TVM",

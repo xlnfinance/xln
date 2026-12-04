@@ -75,25 +75,25 @@ const assertFunctionAllowlist = (source: string, path: string, allowed: string[]
 };
 
 const depositoryPath = 'jurisdictions/modules/Depository.sol';
-const entityProviderPath = 'jurisdictions/modules/EntityProvider.sol';
+const entityRegistryPath = 'jurisdictions/modules/EntityRegistry.sol';
 const hankoVerifierPath = 'jurisdictions/modules/HankoVerifier.sol';
-const accountPath = 'jurisdictions/modules/Account.sol';
-const deltaTransformerPath = 'jurisdictions/modules/DeltaTransformer.sol';
+const accountPath = 'jurisdictions/modules/Court.sol';
+const clauseEvaluatorPath = 'jurisdictions/modules/ClauseEvaluator.sol';
 const auditDocPath = 'docs/security/contract-governance-scan.md';
 
 const depository = readText(depositoryPath);
-const entityProvider = readText(entityProviderPath);
+const entityRegistry = readText(entityRegistryPath);
 const hankoVerifier = readText(hankoVerifierPath);
 const account = readText(accountPath);
-const deltaTransformer = readText(deltaTransformerPath);
+const clauseEvaluator = readText(clauseEvaluatorPath);
 const auditDoc = readText(auditDocPath);
 
 for (const [path, source] of [
   [depositoryPath, depository],
-  [entityProviderPath, entityProvider],
+  [entityRegistryPath, entityRegistry],
   [hankoVerifierPath, hankoVerifier],
   [accountPath, account],
-  [deltaTransformerPath, deltaTransformer],
+  [clauseEvaluatorPath, clauseEvaluator],
 ] as const) {
   for (const forbidden of ['tx.origin', 'selfdestruct', 'onlyOwner', 'Ownable']) {
     assertNotIncludes(source, forbidden, path);
@@ -116,7 +116,7 @@ assertFunctionAllowlist(depository, depositoryPath, [
   'watchtowerCounterDispute',
 ]);
 
-assertFunctionAllowlist(deltaTransformer, deltaTransformerPath, [
+assertFunctionAllowlist(clauseEvaluator, clauseEvaluatorPath, [
   'applyBatch',
   'maxPullDeadline',
   'decodeArgumentsStrict',
@@ -124,7 +124,7 @@ assertFunctionAllowlist(deltaTransformer, deltaTransformerPath, [
   'encodeBatch',
 ]);
 
-assertFunctionAllowlist(entityProvider, entityProviderPath, [
+assertFunctionAllowlist(entityRegistry, entityRegistryPath, [
   'activateBoard',
   'bindShareDepository',
   'cancelBoardProposal',
@@ -137,7 +137,7 @@ assertFunctionAllowlist(entityProvider, entityProviderPath, [
   'shareDepository',
   'computeWatchtowerMinSequenceHankoHash',
   'setWatchtowerMinSequence',
-  'cancelEntityProviderAction',
+  'cancelEntityRegistryAction',
   'computeBoardProposalCancelHash',
   'computeBoardProposalHash',
   'computeFoundationActionHash',
@@ -146,8 +146,8 @@ assertFunctionAllowlist(entityProvider, entityProviderPath, [
   'encodeBoardProposalCancelHankoPayload',
   'encodeBoardProposalHankoPayload',
   'computeEntityTransferHankoHash',
-  'encodeCancelEntityProviderActionHankoPayload',
-  'computeCancelEntityProviderActionHankoHash',
+  'encodeCancelEntityRegistryActionHankoPayload',
+  'computeCancelEntityRegistryActionHankoHash',
   'encodeReleaseControlSharesHankoPayload',
   'computeReleaseControlSharesHankoHash',
   'extendFoundationDelay',
@@ -187,7 +187,7 @@ assertIncludes(
 );
 assertIncludes(
   targetReveal,
-  'EntityProvider(entityProvider).verifyCurrentHankoSignature(hankoData, digest);',
+  'EntityRegistry(entityRegistry).verifyCurrentHankoSignature(hankoData, digest);',
   `${depositoryPath}:registerTargetHashLadderReveal`,
 );
 assertIncludes(
@@ -198,24 +198,24 @@ assertIncludes(
 assertFunctionHeaderIncludes(depository, depositoryPath, 'mintToReserve', 'external onlyLocalDevAdmin');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'adminRegisterExternalToken', 'external onlyLocalDevAdmin nonReentrant');
 const tokenRegistration = getFunctionBody(depository, 'registerExternalToken', depositoryPath);
-// Listing authority is the EntityProvider (Foundation Hanko), never a key.
+// Listing authority is the EntityRegistry (Foundation Hanko), never a key.
 assertIncludes(
   tokenRegistration,
-  'if (msg.sender != entityProvider) revert E2();',
+  'if (msg.sender != entityRegistry) revert E2();',
   `${depositoryPath}:registerExternalToken`,
 );
 assertNotIncludes(tokenRegistration, 'admin', `${depositoryPath}:registerExternalToken`);
 assertFunctionHeaderIncludes(depository, depositoryPath, 'enforceDebts', 'external nonReentrant');
 const erc1155Receiver = getFunctionBody(depository, 'onERC1155Received', depositoryPath);
-assertIncludes(erc1155Receiver, 'msg.sender != entityProvider', `${depositoryPath}:onERC1155Received`);
+assertIncludes(erc1155Receiver, 'msg.sender != entityRegistry', `${depositoryPath}:onERC1155Received`);
 assertIncludes(
   erc1155Receiver,
   'from != entityTreasury(entityNumber)',
   `${depositoryPath}:onERC1155Received`,
 );
-// DeltaTransformer must stay 100% stateless: all published facts live in Depository.
-assertNotIncludes(deltaTransformer, 'mapping(', deltaTransformerPath);
-assertNotIncludes(deltaTransformer, 'revealSecret(', deltaTransformerPath);
+// ClauseEvaluator must stay 100% stateless: all published facts live in Depository.
+assertNotIncludes(clauseEvaluator, 'mapping(', clauseEvaluatorPath);
+assertNotIncludes(clauseEvaluator, 'revealSecret(', clauseEvaluatorPath);
 assertIncludes(depository, 'mapping (bytes32 => uint256) public secretReveals;', depositoryPath);
 assertIncludes(depository, 'DepositoryBounds.computeBatchHankoHash(DOMAIN_SEPARATOR, entityId, encodedBatch, nonce)', depositoryPath);
 assertIncludes(depository, 'if (nonce != entityNonces[entityId] + 1) revert E2();', depositoryPath);
@@ -253,18 +253,18 @@ for (const name of ['verifyDisputeProofHanko', '_disputeStart'] as const) {
   assertIncludes(getFunctionBody(account, name, accountPath), '.verifyHankoSignature(', `${accountPath}:${name}`);
 }
 
-assertNotIncludes(entityProvider, 'onlyFoundation', entityProviderPath);
-assertIncludes(entityProvider, '_verifyCurrentHankoSignature(hankoData, actionHash)', entityProviderPath);
-assertIncludes(entityProvider, 'entityActionNonces[foundationId] = actionNonce;', entityProviderPath);
+assertNotIncludes(entityRegistry, 'onlyFoundation', entityRegistryPath);
+assertIncludes(entityRegistry, '_verifyCurrentHankoSignature(hankoData, actionHash)', entityRegistryPath);
+assertIncludes(entityRegistry, 'entityActionNonces[foundationId] = actionNonce;', entityRegistryPath);
 for (const name of [
   'foundationRegisterEntity',
   'foundationRegisterExternalToken',
   'foundationAddShareDepository',
 ] as const) {
   assertIncludes(
-    getFunctionBody(entityProvider, name, entityProviderPath),
+    getFunctionBody(entityRegistry, name, entityRegistryPath),
     '_authorizeFoundation(',
-    `${entityProviderPath}:${name}`,
+    `${entityRegistryPath}:${name}`,
   );
 }
 for (const [name, requiredText] of [
@@ -274,29 +274,29 @@ for (const [name, requiredText] of [
   ['releaseControlShares', '(bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, releaseHash);'],
   ['releaseControlSharesByControl', '_requireReserveControlMajority(entityId, digest, controlHankos, uint48(block.timestamp - 1));'],
   ['extendFoundationDelay', '_requireReserveControlMajority(entityId, digest, controlHankos, uint48(block.timestamp - 1));'],
-  ['cancelEntityProviderAction', '(bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, cancelHash);'],
+  ['cancelEntityRegistryAction', '(bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, cancelHash);'],
 ] as const) {
-  assertIncludes(entityProvider, requiredText, `${entityProviderPath}:${name}`);
+  assertIncludes(entityRegistry, requiredText, `${entityRegistryPath}:${name}`);
 }
 assertIncludes(
-  getFunctionBody(entityProvider, 'activateBoard', entityProviderPath),
+  getFunctionBody(entityRegistry, 'activateBoard', entityRegistryPath),
   'require(block.timestamp >= entity.activateAt, "Delay period not met");',
-  `${entityProviderPath}:activateBoard`,
+  `${entityRegistryPath}:activateBoard`,
 );
 assertIncludes(hankoVerifier, 'if (hanko.claims.length == 0) return (bytes32(0), false);', hankoVerifierPath);
 assertIncludes(hankoVerifier, 'if (signatureCount == 0 && memberCount == 0) return (bytes32(0), false);', hankoVerifierPath);
 assertIncludes(hankoVerifier, 'if (signer == address(0)) return new address[](0);', hankoVerifierPath);
 assertIncludes(hankoVerifier, 'if (nestedIndex >= claimIndex) revert InvalidHankoClaimOrder();', hankoVerifierPath);
 assertIncludes(hankoVerifier, 'revert DuplicateHankoClaimEntity();', hankoVerifierPath);
-assertNotIncludes(entityProvider, 'eoaVotingPower', entityProviderPath);
-assertIncludes(entityProvider, 'entityActionNonces[entityId] = actionNonce;', entityProviderPath);
-assertIncludes(entityProvider, 'event EntityProviderActionExecuted(', entityProviderPath);
-assertIncludes(entityProvider, 'event EntityProviderActionCancelled(', entityProviderPath);
-assertIncludes(entityProvider, 'EntityProviderActionKind.ENTITY_TRANSFER', entityProviderPath);
-assertIncludes(entityProvider, 'EntityProviderActionKind.RELEASE_CONTROL_SHARES', entityProviderPath);
-assertNotIncludes(entityProvider, 'boardHashToEntityId', entityProviderPath);
-assertNotIncludes(entityProvider, 'Board hash already registered', entityProviderPath);
-assertNotIncludes(entityProvider, 'function recoverEntity(', entityProviderPath);
+assertNotIncludes(entityRegistry, 'eoaVotingPower', entityRegistryPath);
+assertIncludes(entityRegistry, 'entityActionNonces[entityId] = actionNonce;', entityRegistryPath);
+assertIncludes(entityRegistry, 'event EntityRegistryActionExecuted(', entityRegistryPath);
+assertIncludes(entityRegistry, 'event EntityRegistryActionCancelled(', entityRegistryPath);
+assertIncludes(entityRegistry, 'EntityRegistryActionKind.ENTITY_TRANSFER', entityRegistryPath);
+assertIncludes(entityRegistry, 'EntityRegistryActionKind.RELEASE_CONTROL_SHARES', entityRegistryPath);
+assertNotIncludes(entityRegistry, 'boardHashToEntityId', entityRegistryPath);
+assertNotIncludes(entityRegistry, 'Board hash already registered', entityRegistryPath);
+assertNotIncludes(entityRegistry, 'function recoverEntity(', entityRegistryPath);
 
 for (const marker of [
   '# Contract Governance And Access-Control Scan',

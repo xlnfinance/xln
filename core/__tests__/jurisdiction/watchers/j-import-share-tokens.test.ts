@@ -11,16 +11,16 @@ function importShares(externalIds: bigint[]) {
   const env = createEmptyEnv('share-token-import');
   const contracts = {
     depository: `0x${'11'.repeat(20)}`,
-    entityProvider: `0x${'22'.repeat(20)}`,
+    entityRegistry: `0x${'22'.repeat(20)}`,
     account: `0x${'33'.repeat(20)}`,
-    deltaTransformer: `0x${'44'.repeat(20)}`,
+    clauseEvaluator: `0x${'44'.repeat(20)}`,
   };
   const request = normalizeJurisdictionImportRequest({
     name: 'Shares',
     chainId: 31337,
     ticker: 'ETH',
     rpcs: ['http://127.0.0.1:8545'],
-    entityProviderDeploymentBlock: 1,
+    entityRegistryDeploymentBlock: 1,
     contracts,
   });
   const requestHash = buildJurisdictionImportRequestHash(request);
@@ -35,12 +35,12 @@ function importShares(externalIds: bigint[]) {
     blockNumber: '1',
     stateRoot: null,
     watcherConfirmationDepth: 0,
-    entityProviderDeploymentBlock: 1,
+    entityRegistryDeploymentBlock: 1,
     contracts,
     tokenRegistry: externalIds.map((externalTokenId, index) => ({
       tokenId: index + 1,
       tokenType: 2,
-      address: contracts.entityProvider,
+      address: contracts.entityRegistry,
       externalTokenId,
       decimals: 0,
       name: 'Company share',
@@ -50,7 +50,7 @@ function importShares(externalIds: bigint[]) {
   return { env, apply: () => applyCompleteImportJurisdiction(env, { type: 'completeImportJ', data }) };
 }
 
-test('completeImportJ accepts different ERC1155 company share ids at one EntityProvider', () => {
+test('completeImportJ accepts different ERC1155 company share ids at one EntityRegistry', () => {
   const { env, apply } = importShares([4n, 5n, 6n, 7n]);
   apply();
   expect(env.state.jReplicas.get('Shares')!.tokenRegistry!.map(token => token.externalTokenId)).toEqual([

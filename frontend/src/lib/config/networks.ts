@@ -13,7 +13,7 @@ export interface NetworkConfig {
   explorer?: string;
   contracts?: {
     depository?: string;
-    entityProvider?: string;
+    entityRegistry?: string;
   };
   testnet?: boolean;
   disabledReason?: string;

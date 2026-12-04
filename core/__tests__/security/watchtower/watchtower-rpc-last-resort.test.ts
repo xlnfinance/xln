@@ -175,13 +175,13 @@ const deployWatchtowerContracts = async (
 ): Promise<Contract> => {
   const artifact = async (contractPath: string): Promise<{ abi: unknown[]; bytecode: string }> =>
     loadArtifact(join(process.cwd(), `jurisdictions/artifacts/modules/${contractPath}`));
-  const accountArtifact = await artifact('Account.sol/Account.json');
+  const accountArtifact = await artifact('Court.sol/Court.json');
   const boundsArtifact = await artifact('DepositoryBounds.sol/DepositoryBounds.json');
   const registryArtifact = await artifact('HashLadderRegistry.sol/HashLadderRegistry.json');
   const nftCustodyArtifact = await artifact('custody/NftCustody.sol/NftCustody.json');
-  const transformerArtifact = await artifact('DeltaTransformer.sol/DeltaTransformer.json');
+  const transformerArtifact = await artifact('ClauseEvaluator.sol/ClauseEvaluator.json');
   const hankoVerifierArtifact = await artifact('HankoVerifier.sol/HankoVerifier.json');
-  const entityProviderArtifact = await artifact('EntityProvider.sol/EntityProvider.json');
+  const entityRegistryArtifact = await artifact('EntityRegistry.sol/EntityRegistry.json');
   const depositoryArtifact = await artifact('Depository.sol/Depository.json');
 
   const deploy = async (
@@ -201,9 +201,9 @@ const deployWatchtowerContracts = async (
   const nftCustody = await deploy(nftCustodyArtifact, nftCustodyArtifact.bytecode);
   const transformer = await deploy(transformerArtifact, transformerArtifact.bytecode);
   const hankoVerifier = await deploy(hankoVerifierArtifact, hankoVerifierArtifact.bytecode);
-  const entityProvider = await deploy(
-    entityProviderArtifact,
-    linkArtifactBytecode(entityProviderArtifact.bytecode, {
+  const entityRegistry = await deploy(
+    entityRegistryArtifact,
+    linkArtifactBytecode(entityRegistryArtifact.bytecode, {
       'project/modules/HankoVerifier.sol:HankoVerifier': await hankoVerifier.getAddress(),
     }),
     [deployer.address],
@@ -211,13 +211,13 @@ const deployWatchtowerContracts = async (
   const depository = await new ContractFactory(
     depositoryArtifact.abi,
     linkArtifactBytecode(depositoryArtifact.bytecode, {
-      'project/modules/Account.sol:Account': await account.getAddress(),
+      'project/modules/Court.sol:Court': await account.getAddress(),
       'project/modules/DepositoryBounds.sol:DepositoryBounds': await bounds.getAddress(),
       'project/modules/HashLadderRegistry.sol:HashLadderRegistry': await registry.getAddress(),
       'project/modules/custody/NftCustody.sol:NftCustody': await nftCustody.getAddress(),
     }),
     deployer,
-  ).deploy(await entityProvider.getAddress(), await transformer.getAddress(), {
+  ).deploy(await entityRegistry.getAddress(), await transformer.getAddress(), {
     gasLimit: 60_000_000n,
     nonce: await nextNonce(deployer),
   });
@@ -232,16 +232,16 @@ const deployWatchtowerContracts = async (
   const depositoryAddress = await depository.getAddress();
   const tokenAddress = await token.getAddress();
   const foundationEntityId = ethers.zeroPadValue(ethers.toBeHex(1), 32);
-  const actionNonce = BigInt(await entityProvider.entityActionNonces(foundationEntityId)) + 1n;
-  const actionHash = await entityProvider.computeFoundationActionHash(
-    await entityProvider.FOUNDATION_REGISTER_TOKEN(),
+  const actionNonce = BigInt(await entityRegistry.entityActionNonces(foundationEntityId)) + 1n;
+  const actionHash = await entityRegistry.computeFoundationActionHash(
+    await entityRegistry.FOUNDATION_REGISTER_TOKEN(),
     ethers.keccak256(abiCoder.encode(
       ['address', 'uint8', 'address', 'uint256'],
       [depositoryAddress, 0, tokenAddress, 0n],
     )),
     actionNonce,
   );
-  await (await entityProvider.foundationRegisterExternalToken(
+  await (await entityRegistry.foundationRegisterExternalToken(
     depositoryAddress,
     0,
     tokenAddress,

@@ -75,7 +75,7 @@ export const getRuntimeFatalDiagnostics = (env: RuntimeReplica, replicaName?: st
         name: replica.name ?? null,
         chainId: replica.chainId ?? null,
         depositoryAddress: replica.contracts?.depository ?? null,
-        entityProviderAddress: replica.contracts?.entityProvider ?? null,
+        entityRegistryAddress: replica.contracts?.entityRegistry ?? null,
         contracts: replica.contracts ?? null,
         rpcs: replica.rpcs ?? null,
         hasAdapter: hasConnectedJurisdictionAdapter(env, replica.name),

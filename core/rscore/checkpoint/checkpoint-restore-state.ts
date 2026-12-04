@@ -71,7 +71,7 @@ export type RscoreAccountStateSeed = Readonly<{
    * the process reading one holds no prior Account.
    */
   envelope: RscoreAccountEnvelope | null;
-  deltaTransformer?: string;
+  clauseEvaluator?: string;
   settlementWorkspace?: SettlementWorkspace;
   deltas: PersistentAccountStateMap<number, Delta>;
   locks: PersistentAccountStateMap<string, HtlcLock>;
@@ -581,7 +581,7 @@ export const decodeRscoreAccountStateSeed = (
       rightPendingJClaims: decodeAccumulator(carried[5], 'RIGHT_CLAIMS'),
     },
     envelope: header[7] === null ? null : decodeEnvelope(header[7]),
-    ...(header[8] === null ? {} : { deltaTransformer: checkpointHex(header[8], 20, 'DELTA_TRANSFORMER') }),
+    ...(header[8] === null ? {} : { clauseEvaluator: checkpointHex(header[8], 20, 'CLAUSE_EVALUATOR') }),
     ...(header[9] === null
       ? {}
       : {

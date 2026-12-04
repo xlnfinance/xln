@@ -6,7 +6,7 @@ import {
   addressEntityId,
   boardHashOf,
   buildClaimsHanko,
-  deployEntityProvider,
+  deployEntityRegistry,
   deriveHardhatPrivateKey,
   encodeBoard,
 } from '../helpers/hanko.ts';
@@ -60,7 +60,7 @@ describe('HankoVerifier: ERC-1271 contract members (single 4-field envelope)', f
 
   async function fixture() {
     const signers = await ethers.getSigners();
-    const provider = await deployEntityProvider(signers[0]!.address);
+    const provider = await deployEntityRegistry(signers[0]!.address);
     const mockFactory = await ethers.getContractFactory('ERC1271Mock');
     const wallet = await mockFactory.deploy(signers[OWNER_INDEX]!.address);
     await wallet.waitForDeployment();
@@ -215,7 +215,7 @@ describe('HankoVerifier: ERC-1271 contract members (single 4-field envelope)', f
       [ecdsaSignature(transferHash, deriveHardhatPrivateKey(OWNER_INDEX))],
     );
     await expect(provider.entityTransferTokens(entityNumber, eoa.address, controlTokenId, 5n, hanko))
-      .to.emit(provider, 'EntityProviderActionExecuted');
+      .to.emit(provider, 'EntityRegistryActionExecuted');
     expect(await provider.balanceOf(eoa.address, controlTokenId)).to.equal(5n);
   });
 });

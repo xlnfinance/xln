@@ -131,7 +131,7 @@ pub(super) fn apply(
         domain: tx.account_domain,
         watch_seed: tx.watch_seed,
         dispute_config: tx.dispute_config,
-        delta_transformer: policy.delta_transformer,
+        clause_evaluator: policy.clause_evaluator,
         public_pinned,
         policy_rows,
     })
@@ -267,7 +267,7 @@ mod tests {
             domain: domain.clone(),
             watch_seed: watch_seed.clone(),
             dispute_config: dispute,
-            delta_transformer: [0x55; 20],
+            clause_evaluator: [0x55; 20],
             public_pinned: false,
             policy_rows: rows.clone(),
         })
@@ -276,7 +276,7 @@ mod tests {
             expected_domain: domain.clone(),
             shadow_policy_root: reference.replica.envelope().rebalance_shadow_policy_root(),
             shadow_policy_rows: rows,
-            delta_transformer: [0x55; 20],
+            clause_evaluator: [0x55; 20],
             public_pinned: false,
             min_own_response_seconds: 10,
         };

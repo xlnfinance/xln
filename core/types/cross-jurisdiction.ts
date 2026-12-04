@@ -61,10 +61,10 @@ export interface CrossJurisdictionRouteDomain {
   hashSchema: 'route-domain';
   sourceStackId: string;
   targetStackId: string;
-  sourceEntityProviderAddress?: string;
-  targetEntityProviderAddress?: string;
-  sourceDeltaTransformerAddress?: string;
-  targetDeltaTransformerAddress?: string;
+  sourceEntityRegistryAddress?: string;
+  targetEntityRegistryAddress?: string;
+  sourceClauseEvaluatorAddress?: string;
+  targetClauseEvaluatorAddress?: string;
   sourceAssetRef: string;
   targetAssetRef: string;
 }

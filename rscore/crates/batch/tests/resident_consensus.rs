@@ -2005,7 +2005,7 @@ fn genesis_seed(owner_signer: &str, peer_signer: &str) -> (AccountSeed, [u8; 32]
     )
     .expect("state");
     let mut replica = AccountReplica::new(owner, state).expect("replica");
-    replica.set_delta_transformer([0x77; 20]);
+    replica.set_clause_evaluator([0x77; 20]);
     replica.set_envelope(genesis_envelope(&replica));
     (
         AccountSeed {

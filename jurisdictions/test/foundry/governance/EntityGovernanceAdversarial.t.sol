@@ -3,13 +3,13 @@ pragma solidity ^0.8.24;
 
 import {XlnFixture} from "../helpers/XlnFixture.sol";
 import {XlnHanko} from "../helpers/XlnHanko.sol";
-import "../../../modules/EntityProvider.sol";
+import "../../../modules/EntityRegistry.sol";
 import "../../../modules/Depository.sol";
 import "../../../modules/EntityTypes.sol";
 import "../../../modules/Types.sol";
 
 /// @title EntityGovernanceAdversarialTest
-/// @notice Monumental adversarial & TradFi+ corporate-law test suite for XLN EntityProvider + Depository.
+/// @notice Monumental adversarial & TradFi+ corporate-law test suite for XLN EntityRegistry + Depository.
 /// @dev Proves all 5 P0 governance security invariants + Entity #1 Foundation constitutional apex:
 ///      P0-1: Checkpointed CONTROL voting (anti-flash-loan via Depository.reserveBalanceAt(t-1))
 ///            + same-tier >50% CONTROL cancel locked to the proposal's immutable snapshot timestamp.
@@ -149,7 +149,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     bytes[] memory auths = _sortedSingle(_hanko(0, digest));
 
     // At t-1, 100% of CONTROL was still in entityTreasury -> circulating == 0 -> NoCirculatingShares.
-    vm.expectRevert(EntityProvider.NoCirculatingShares.selector);
+    vm.expectRevert(EntityRegistry.NoCirculatingShares.selector);
     ep.proposeBoard(entityId, newBoardHash, ProposerType.CONTROL, auths);
 
     // Even when shares were ALREADY circulating (held by actor 0 at t-1), a same-block
@@ -159,7 +159,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
 
     // Actor 1 tries to vote in the exact same block it received the shares from actor 0.
     bytes[] memory actor1Auth = _sortedSingle(_hanko(1, digest));
-    vm.expectRevert(EntityProvider.ShareSupporterHasNoShares.selector);
+    vm.expectRevert(EntityRegistry.ShareSupporterHasNoShares.selector);
     ep.proposeBoard(entityId, newBoardHash, ProposerType.CONTROL, actor1Auth);
   }
 
@@ -214,7 +214,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     bytes32 boardCancelDigest = ep.computeBoardProposalCancelHash(
       entityId, newBoardHash, ProposerType.CONTROL, ProposerType.BOARD, proposalNonce
     );
-    vm.expectRevert(EntityProvider.CancellationPriority.selector);
+    vm.expectRevert(EntityRegistry.CancellationPriority.selector);
     ep.cancelBoardProposal(
       entityId, ProposerType.BOARD, _sortedSingle(_signHanko(entityId, BOARD_PK, boardCancelDigest))
     );
@@ -227,13 +227,13 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     bytes32 ctrlCancelDigest = ep.computeBoardProposalCancelHash(
       entityId, newBoardHash, ProposerType.CONTROL, ProposerType.CONTROL, proposalNonce
     );
-    vm.expectRevert(EntityProvider.ShareSupporterHasNoShares.selector);
+    vm.expectRevert(EntityRegistry.ShareSupporterHasNoShares.selector);
     ep.cancelBoardProposal(entityId, ProposerType.CONTROL, _sortedSingle(_hanko(1, ctrlCancelDigest)));
 
     // 3. After 1 second elapses, Actor 1 is now the legitimate checkpointed majority (CRIT-2)
     //    and cancels cleanly, while ex-holder Actor 0 can no longer cancel!
     vm.warp(block.timestamp + 1);
-    vm.expectRevert(EntityProvider.ShareSupporterHasNoShares.selector);
+    vm.expectRevert(EntityRegistry.ShareSupporterHasNoShares.selector);
     ep.cancelBoardProposal(entityId, ProposerType.CONTROL, _sortedSingle(_hanko(0, ctrlCancelDigest)));
 
     ep.cancelBoardProposal(entityId, ProposerType.CONTROL, _sortedSingle(_hanko(1, ctrlCancelDigest)));
@@ -269,13 +269,13 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     // 1. Issuer tries to vote its own 60% CONTROL reserve -> TreasuryCannotVote!
     uint256 cNonce = ep.controlActionNonces(entityId) + 1;
     bytes32 ctrlDigest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.CONTROL, cNonce);
-    vm.expectRevert(EntityProvider.TreasuryCannotVote.selector);
+    vm.expectRevert(EntityRegistry.TreasuryCannotVote.selector);
     ep.proposeBoard(entityId, newBoardHash, ProposerType.CONTROL, _sortedSingle(_signHanko(entityId, BOARD_PK, ctrlDigest)));
 
     // 2. Issuer tries to vote its own 80% DIVIDEND treasury via numbered-entity Hanko -> TreasuryCannotVote!
     uint256 bNonce = ep.boardActionNonces(entityId) + 1;
     bytes32 divDigest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.DIVIDEND, bNonce);
-    vm.expectRevert(EntityProvider.TreasuryCannotVote.selector);
+    vm.expectRevert(EntityRegistry.TreasuryCannotVote.selector);
     ep.proposeBoard(entityId, newBoardHash, ProposerType.DIVIDEND, _sortedSingle(_signHanko(entityId, BOARD_PK, divDigest)));
   }
 
@@ -298,7 +298,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     bytes32 digest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.CONTROL, pNonce);
 
     // 14% <= 15% (half of 30% circulating) -> REVERT!
-    vm.expectRevert(EntityProvider.InsufficientShareSupport.selector);
+    vm.expectRevert(EntityRegistry.InsufficientShareSupport.selector);
     ep.proposeBoard(entityId, newBoardHash, ProposerType.CONTROL, _sortedSingle(_hanko(1, digest)));
 
     // 16% > 15% (half of 30% circulating) -> PASS!
@@ -318,7 +318,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     vm.warp(block.timestamp + 10);
     uint256 pNonce = ep.controlActionNonces(entityId) + 1;
     bytes32 digest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.CONTROL, pNonce);
-    vm.expectRevert(EntityProvider.NoCirculatingShares.selector);
+    vm.expectRevert(EntityRegistry.NoCirculatingShares.selector);
     ep.proposeBoard(entityId, newBoardHash, ProposerType.CONTROL, _sortedSingle(_hanko(0, digest)));
   }
 
@@ -347,14 +347,14 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     bytes32 relHash = ep.computeReleaseControlSharesHankoHash(
       entityNum, address(dep), (total * 50) / 100, 0, "dilute", aNonce
     );
-    vm.expectRevert(EntityProvider.ControlAuthorityRequired.selector);
+    vm.expectRevert(EntityRegistry.ControlAuthorityRequired.selector);
     ep.releaseControlShares(
       entityNum, address(dep), (total * 50) / 100, 0, "dilute", _signHanko(entityId, BOARD_PK, relHash)
     );
 
     // 2. Rogue Board attempts to transfer treasury CONTROL via entityTransferTokens -> REVERTS!
     bytes32 xferHash = ep.computeEntityTransferHankoHash(entityNum, signer[2], ctrlTokenId, 1, aNonce);
-    vm.expectRevert(EntityProvider.ControlAuthorityRequired.selector);
+    vm.expectRevert(EntityRegistry.ControlAuthorityRequired.selector);
     ep.entityTransferTokens(entityNum, signer[2], ctrlTokenId, 1, _signHanko(entityId, BOARD_PK, xferHash));
 
     // 3. Board CAN still release DIVIDEND shares (non-voting economic class) without CONTROL vote.
@@ -368,7 +368,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     // 4. CRIT-3: Direct release to entityId (Board custody) or zero address REVERTS!
     uint256 cNonce = ep.controlActionNonces(entityId) + 1;
     uint256 extraControl = (total * 10) / 100;
-    vm.expectRevert(EntityProvider.InvalidAuthorityAuthorization.selector);
+    vm.expectRevert(EntityRegistry.InvalidAuthorityAuthorization.selector);
     ep.releaseControlSharesByControl(
       entityNum, address(dep), entityId, extraControl, 0, "self", _sortedSingle(_hanko(0, bytes32(0)))
     );
@@ -413,7 +413,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     // Before sync, CONTROL voting fails with ShareDepositoryRequired because token isn't linked yet.
     {
       bytes32 preDigest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.CONTROL, 1);
-      vm.expectRevert(EntityProvider.ShareDepositoryRequired.selector);
+      vm.expectRevert(EntityRegistry.ShareDepositoryRequired.selector);
       ep.proposeBoard(entityId, newBoardHash, ProposerType.CONTROL, _sortedSingle(_hanko(0, preDigest)));
     }
 
@@ -466,7 +466,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     bytes32 digest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.FOUNDATION, pNonce);
 
     // Non-Foundation signer cannot use FOUNDATION lane.
-    vm.expectRevert(EntityProvider.InvalidAuthorityAuthorization.selector);
+    vm.expectRevert(EntityRegistry.InvalidAuthorityAuthorization.selector);
     ep.proposeBoard(entityId, newBoardHash, ProposerType.FOUNDATION, _sortedSingle(_hanko(0, digest)));
 
     // Entity #1 Foundation signs rescue proposal -> succeeds with 10-day delay.
@@ -491,7 +491,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
   ///           shortening (`30d -> 20d`) or modifying after `0` REVERTS `InvalidFoundationDelay`.
   function test_customFoundationDelayAtBirthAndMonotonicSovereignRatchet() public {
     // 1. Birth floor check: < 10 days rejected, 0 and >= 10 days accepted.
-    vm.expectRevert(EntityProvider.InvalidFoundationDelay.selector);
+    vm.expectRevert(EntityRegistry.InvalidFoundationDelay.selector);
     ep.registerNumberedEntityWithDelay(_singleBoard(boardSigner), uint32(9 days));
 
     uint256 sovereignNum = ep.registerNumberedEntityWithDelay(_singleBoard(boardSigner), 0);
@@ -500,7 +500,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
 
     // Sovereign entity rejects FOUNDATION rescue proposals.
     bytes32 sovDigest = ep.computeBoardProposalHash(sovereignId, newBoardHash, ProposerType.FOUNDATION, 1);
-    vm.expectRevert(EntityProvider.FoundationAuthorityDisabled.selector);
+    vm.expectRevert(EntityRegistry.FoundationAuthorityDisabled.selector);
     ep.proposeBoard(
       sovereignId, newBoardHash, ProposerType.FOUNDATION, _sortedSingle(_signHanko(foundationId, FOUNDATION_PK, sovDigest))
     );
@@ -517,7 +517,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     bytes32 dSame = keccak256(abi.encode(
       ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(10 days), n1
     ));
-    vm.expectRevert(EntityProvider.InvalidFoundationDelay.selector);
+    vm.expectRevert(EntityRegistry.InvalidFoundationDelay.selector);
     ep.extendFoundationDelay(entityId, uint32(10 days), _sortedSingle(_hanko(0, dSame)));
 
     // Extending 10 days -> 30 days succeeds!
@@ -531,7 +531,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     bytes32 d20 = keccak256(abi.encode(
       ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(20 days), n2
     ));
-    vm.expectRevert(EntityProvider.InvalidFoundationDelay.selector);
+    vm.expectRevert(EntityRegistry.InvalidFoundationDelay.selector);
     ep.extendFoundationDelay(entityId, uint32(20 days), _sortedSingle(_hanko(0, d20)));
 
     // Ratcheting 30 days -> 0 (permanent sovereignty) succeeds!
@@ -545,12 +545,12 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     bytes32 dReenable = keccak256(abi.encode(
       ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(40 days), n3
     ));
-    vm.expectRevert(EntityProvider.InvalidFoundationDelay.selector);
+    vm.expectRevert(EntityRegistry.InvalidFoundationDelay.selector);
     ep.extendFoundationDelay(entityId, uint32(40 days), _sortedSingle(_hanko(0, dReenable)));
 
     uint256 fNonce = ep.boardActionNonces(entityId) + 1;
     bytes32 fDigest = ep.computeBoardProposalHash(entityId, altBoardHash, ProposerType.FOUNDATION, fNonce);
-    vm.expectRevert(EntityProvider.FoundationAuthorityDisabled.selector);
+    vm.expectRevert(EntityRegistry.FoundationAuthorityDisabled.selector);
     ep.proposeBoard(
       entityId, altBoardHash, ProposerType.FOUNDATION, _sortedSingle(_signHanko(foundationId, FOUNDATION_PK, fDigest))
     );
@@ -692,7 +692,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     badBoard.votingPowers[0] = 1;
     badBoard.votingThreshold = 1;
 
-    vm.expectRevert(EntityProvider.InvalidBoard.selector);
+    vm.expectRevert(EntityRegistry.InvalidBoard.selector);
     ep.registerNumberedEntity(abi.encode(badBoard));
   }
 }

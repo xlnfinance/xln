@@ -57,7 +57,7 @@ pub struct EntityAccountGenesisPolicy {
     /// Carrying only the root made a freshly-created Account impossible to
     /// restore without consulting TypeScript state outside the Runtime WAL.
     pub shadow_policy_rows: Vec<(u32, CanonicalValue)>,
-    pub delta_transformer: [u8; 20],
+    pub clause_evaluator: [u8; 20],
     /// Kept explicit in the typed boundary so an eventual pinned-account
     /// policy change cannot silently alter H=0 leaves. Inbound peer genesis is
     /// currently never public-pinned and any true value is rejected.

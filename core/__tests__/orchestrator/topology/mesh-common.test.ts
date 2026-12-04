@@ -38,7 +38,7 @@ describe('mesh account bootstrap ownership', () => {
     const baseJurisdiction = {
       name: 'Testnet',
       address: 'http://127.0.0.1:8545',
-      entityProviderAddress: entityId('01'),
+      entityRegistryAddress: entityId('01'),
       depositoryAddress: entityId('02'),
       chainId: 31337,
       blockTimeMs: 1_000,
@@ -47,7 +47,7 @@ describe('mesh account bootstrap ownership', () => {
       ...baseJurisdiction,
       name: 'Tron',
       address: 'http://127.0.0.1:8546',
-      entityProviderAddress: entityId('03'),
+      entityRegistryAddress: entityId('03'),
       depositoryAddress: entityId('04'),
       chainId: 31338,
       blockTimeMs: 3_000,

@@ -25,7 +25,7 @@ import { entity, makeAccount, putTestAccountDelta, putTestAccountPull } from '..
 
 const left = entity('11');
 const right = entity('22');
-const DELTA_TRANSFORMER = '0x00000000000000000000000000000000000000f1';
+const CLAUSE_EVALUATOR = '0x00000000000000000000000000000000000000f1';
 const clock = { committedTimestamp: 1_000, enforcementTimestamp: 1_000, enforcementJHeight: 0 };
 
 const lockTx = (secret: string) => {
@@ -113,9 +113,9 @@ describe('storage accepts exactly the Account money domain the live engine commi
     expect(restored.state.deltas.get(2)).toMatchObject({ ondelta: INT512_MIN, offdelta: INT512_MAX });
     expect(restored.state.pulls?.get('pull-right')?.amount).toBe(-UINT256_MAX);
     // The restored state still encodes as the on-chain dispute ProofBody.
-    const proofBody = buildAccountProofBody(restored, DELTA_TRANSFORMER);
+    const proofBody = buildAccountProofBody(restored, CLAUSE_EVALUATOR);
     expect(proofBody.proofBodyHash).toMatch(/^0x[0-9a-f]{64}$/);
-    expect(proofBody.proofBodyHash).toBe(buildAccountProofBody(account, DELTA_TRANSFORMER).proofBodyHash);
+    expect(proofBody.proofBodyHash).toBe(buildAccountProofBody(account, CLAUSE_EVALUATOR).proofBodyHash);
     expect(proofBody.runtimeProofBody.offdeltas).toContain(INT512_MAX);
 
     const snapshot = new MemoryRuntimeDb();

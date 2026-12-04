@@ -3,8 +3,8 @@ use xln_rscore_batch::{decode_jurisdiction_event, encode_jurisdiction_event};
 use xln_rscore_engine::{
     AccountSettledEvent, BoardActivatedEvent, CounterDisputeRegisteredEvent, DebtCreatedEvent,
     DebtEnforcedEvent, DebtForgivenEvent, DisputeFinalizationEvidence, DisputeFinalizedEvent,
-    DisputeStartedEvent, EntityId, EntityProviderActionCancelledEvent,
-    EntityProviderActionExecutedEvent, EntityRegisteredEvent, ExternalAllowance,
+    DisputeStartedEvent, EntityId, EntityRegistryActionCancelledEvent,
+    EntityRegistryActionExecutedEvent, EntityRegisteredEvent, ExternalAllowance,
     ExternalTokenBalance, ExternalWalletDeltaEvent, ExternalWalletSnapshotEvent,
     FoundationBootstrappedEvent, HankoBatchProcessedEvent, HashLadderRevealRegisteredEvent,
     JEventMetadata, JurisdictionEvent, ProofAllowance, ProofBody, ProofTransformerClause,
@@ -139,14 +139,14 @@ fn catalog() -> Vec<JurisdictionEvent> {
             batch_hash: b32(21),
             nonce: 22,
         }),
-        JurisdictionEvent::EntityProviderActionExecuted(EntityProviderActionExecutedEvent {
+        JurisdictionEvent::EntityRegistryActionExecuted(EntityRegistryActionExecutedEvent {
             metadata: metadata(),
             entity_id: left.clone(),
             action_nonce: 23.into(),
             action_hash: b32(24),
             action_kind: 1,
         }),
-        JurisdictionEvent::EntityProviderActionCancelled(EntityProviderActionCancelledEvent {
+        JurisdictionEvent::EntityRegistryActionCancelled(EntityRegistryActionCancelledEvent {
             metadata: metadata(),
             entity_id: left.clone(),
             action_nonce: 25.into(),

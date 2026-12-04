@@ -16,7 +16,7 @@ const baseJurisdiction: JurisdictionConfig = {
   address: 'http://localhost:8545',
   chainId: 31337,
   depositoryAddress: `0x${'11'.repeat(20)}`,
-  entityProviderAddress: `0x${'22'.repeat(20)}`,
+  entityRegistryAddress: `0x${'22'.repeat(20)}`,
 };
 
 const stateWithJurisdiction = (jurisdiction: JurisdictionConfig): EntityState =>

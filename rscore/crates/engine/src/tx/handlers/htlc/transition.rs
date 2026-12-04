@@ -63,7 +63,7 @@ pub(crate) fn apply_lock(
         }));
     }
     let minimum = BigInt::from(1);
-    // DeltaTransformer SignedAmount carries the full asset magnitude for
+    // ClauseEvaluator SignedAmount carries the full asset magnitude for
     // either payer direction; only the uint256 representation bounds it.
     let maximum = (BigInt::from(1) << 256_usize) - 1_u8;
     if tx.amount < minimum || tx.amount > maximum {
@@ -290,7 +290,7 @@ fn error_rejection(
 }
 
 fn deadline_expired(lock: &HtlcLock, context: &AccountExecutionContext) -> bool {
-    // Parity with TS `isHtlcDeadlineExpired` and Solidity `DeltaTransformer.applyPayment`.
+    // Parity with TS `isHtlcDeadlineExpired` and Solidity `ClauseEvaluator.applyPayment`.
     BigInt::from(context.enforcement_timestamp) >= lock.timelock().clone()
 }
 

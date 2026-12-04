@@ -19,7 +19,7 @@ const entry = (
 
 const stateWithPendingExternalWrites = (batchHash: string, actionHash: string): EntityState => ({
   jBatchState: { sentBatch: { batchHash } },
-  entityProviderActionState: {
+  entityRegistryActionState: {
     version: 1,
     confirmedNonce: 0n,
     generation: 1,
@@ -34,7 +34,7 @@ test('Hanko witness retention keeps only current external writes and newest prof
   const currentProfileHash = hash('d');
   const witnesses = new Map<string, HankoWitnessEntry>([
     [batchHash, entry('jBatch', 7)],
-    [actionHash, entry('entityProviderAction', 8)],
+    [actionHash, entry('entityRegistryAction', 8)],
     [oldProfileHash, entry('profile', 4)],
     [currentProfileHash, entry('profile', 9)],
   ]);
@@ -63,5 +63,5 @@ test('Hanko witness retention fails loud when a pending external write lost its 
   expect(() => pruneHankoWitnessToReachableState(
     stateWithPendingExternalWrites(batchHash, actionHash),
     witnesses,
-  )).toThrow(`HANKO_WITNESS_REACHABLE_MISSING:entityProviderAction:${actionHash}`);
+  )).toThrow(`HANKO_WITNESS_REACHABLE_MISSING:entityRegistryAction:${actionHash}`);
 });

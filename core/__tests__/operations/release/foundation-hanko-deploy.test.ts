@@ -11,7 +11,7 @@ test('deployment Foundation token listing uses the canonical four-field Hanko en
   const privateKey = '11'.repeat(32);
   const listing = buildFoundationTokenListing(ethers, {
     chainId: 1_208_511_695,
-    entityProviderAddress: '0xab6abc55418b5bcb067cf909725500fe08a125dc',
+    entityRegistryAddress: '0xab6abc55418b5bcb067cf909725500fe08a125dc',
     foundationNonce: 0n,
     depository: '0x51c6eea257ec7ae26ef93db6d24bdf6dea642e16',
     tokenType: 0,

@@ -77,7 +77,7 @@ export type HubBootstrapEntry = {
   jurisdictionName: string;
   chainId?: number;
   depositoryAddress?: string;
-  entityProviderAddress?: string;
+  entityRegistryAddress?: string;
   primary: boolean;
 };
 

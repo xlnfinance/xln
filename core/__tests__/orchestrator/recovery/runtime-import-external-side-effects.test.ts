@@ -50,16 +50,16 @@ describe('runtime import external-side-effect atomicity', () => {
   test('rejects RPC policies that the importer does not actually execute', () => {
     const contracts = {
       depository: `0x${'11'.repeat(20)}`,
-      entityProvider: `0x${'22'.repeat(20)}`,
+      entityRegistry: `0x${'22'.repeat(20)}`,
       account: `0x${'33'.repeat(20)}`,
-      deltaTransformer: `0x${'44'.repeat(20)}`,
+      clauseEvaluator: `0x${'44'.repeat(20)}`,
     };
     expect(() => normalizeJurisdictionImportRequest({
       name: 'Unsupported failover',
       chainId: 31337,
       ticker: 'ETH',
       rpcs: ['http://127.0.0.1:8545'],
-      entityProviderDeploymentBlock: 1,
+      entityRegistryDeploymentBlock: 1,
       rpcPolicy: 'failover',
       contracts,
     })).toThrow('IMPORT_J_RPC_POLICY_UNSUPPORTED:failover');
@@ -68,12 +68,12 @@ describe('runtime import external-side-effect atomicity', () => {
       chainId: 31337,
       ticker: 'ETH',
       rpcs: ['http://127.0.0.1:8545', 'http://127.0.0.1:9545'],
-      entityProviderDeploymentBlock: 1,
+      entityRegistryDeploymentBlock: 1,
       contracts,
     })).toThrow('IMPORT_J_MULTIPLE_RPCS_UNSUPPORTED:2');
   });
 
-  test('requires trusted EntityProvider deployment metadata for RPC imports', () => {
+  test('requires trusted EntityRegistry deployment metadata for RPC imports', () => {
     const request = {
       name: 'Missing deployment block',
       chainId: 31337,
@@ -81,19 +81,19 @@ describe('runtime import external-side-effect atomicity', () => {
       rpcs: ['http://127.0.0.1:8545'],
       contracts: {
         depository: `0x${'11'.repeat(20)}`,
-        entityProvider: `0x${'22'.repeat(20)}`,
+        entityRegistry: `0x${'22'.repeat(20)}`,
         account: `0x${'33'.repeat(20)}`,
-        deltaTransformer: `0x${'44'.repeat(20)}`,
+        clauseEvaluator: `0x${'44'.repeat(20)}`,
       },
     };
     expect(() => normalizeJurisdictionImportRequest(request))
-      .toThrow('IMPORT_J_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_REQUIRED');
+      .toThrow('IMPORT_J_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_REQUIRED');
     expect(buildJurisdictionImportRequestHash({
       ...request,
-      entityProviderDeploymentBlock: 1,
+      entityRegistryDeploymentBlock: 1,
     })).not.toBe(buildJurisdictionImportRequestHash({
       ...request,
-      entityProviderDeploymentBlock: 2,
+      entityRegistryDeploymentBlock: 2,
     }));
   });
 
@@ -166,8 +166,8 @@ describe('runtime import external-side-effect atomicity', () => {
       expect(adapter.isWatching()).toBe(true);
       expect(browserVM.getDepositoryAddress().toLowerCase())
         .toBe(adapter.addresses.depository.toLowerCase());
-      expect(replica.contracts?.deltaTransformer?.toLowerCase())
-        .toBe(adapter.addresses.deltaTransformer.toLowerCase());
+      expect(replica.contracts?.clauseEvaluator?.toLowerCase())
+        .toBe(adapter.addresses.clauseEvaluator.toLowerCase());
     } finally {
       await adapter.close();
     }
@@ -381,9 +381,9 @@ describe('pending import materialization failures', () => {
           rpcs: [],
           contracts: {
             depository: `0x${'11'.repeat(20)}`,
-            entityProvider: `0x${'22'.repeat(20)}`,
+            entityRegistry: `0x${'22'.repeat(20)}`,
             account: `0x${'33'.repeat(20)}`,
-            deltaTransformer: `0x${'44'.repeat(20)}`,
+            clauseEvaluator: `0x${'44'.repeat(20)}`,
           },
         },
       }],
@@ -429,12 +429,12 @@ describe('pending import materialization failures', () => {
           chainId: 31337,
           ticker: 'ETH',
           rpcs: [`http://127.0.0.1:${server.port}`],
-          entityProviderDeploymentBlock: 1,
+          entityRegistryDeploymentBlock: 1,
           contracts: {
             depository: `0x${'11'.repeat(20)}`,
-            entityProvider: `0x${'22'.repeat(20)}`,
+            entityRegistry: `0x${'22'.repeat(20)}`,
             account: `0x${'33'.repeat(20)}`,
-            deltaTransformer: `0x${'44'.repeat(20)}`,
+            clauseEvaluator: `0x${'44'.repeat(20)}`,
           },
         },
       });

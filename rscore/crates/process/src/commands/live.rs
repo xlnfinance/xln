@@ -505,7 +505,7 @@ fn native_entity_j(
         let name = canonical_string(config, "name")?;
         let chain = canonical_u64(config, "chainId")?;
         let depository = canonical_string(config, "depositoryAddress")?;
-        let provider = canonical_string(config, "entityProviderAddress")?;
+        let provider = canonical_string(config, "entityRegistryAddress")?;
         let mut matches = rows.iter().filter_map(|row| {
             let pair = row.as_array().filter(|pair| pair.len() == 2)?;
             pair[0]
@@ -528,7 +528,7 @@ fn native_entity_j(
             || !contracts["depository"]
                 .as_str()
                 .is_some_and(|address| address.eq_ignore_ascii_case(depository))
-            || !contracts["entityProvider"]
+            || !contracts["entityRegistry"]
                 .as_str()
                 .is_some_and(|address| address.eq_ignore_ascii_case(provider))
         {

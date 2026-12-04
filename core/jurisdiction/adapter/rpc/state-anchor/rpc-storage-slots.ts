@@ -2,7 +2,7 @@ import { ethers } from 'ethers';
 
 // Storage slots of the canonical EVM contracts, taken from
 // `forge inspect <contract> storageLayout`. Any reorder of state variables in
-// Depository.sol or EntityProvider.sol must update this table; the real-chain
+// Depository.sol or EntityRegistry.sol must update this table; the real-chain
 // test compares every derived slot with the contract getter.
 const DEPOSITORY_SLOTS = {
   reserves: 1n,
@@ -15,7 +15,7 @@ const DEPOSITORY_SLOTS = {
   inActiveDebts: 12n,
 } as const;
 
-const ENTITY_PROVIDER_SLOTS = {
+const ENTITY_REGISTRY_SLOTS = {
   entities: 3n,
   nextNumber: 4n,
   entityActionNonces: 5n,
@@ -23,7 +23,7 @@ const ENTITY_PROVIDER_SLOTS = {
   committedBoards: 11n,
 } as const;
 
-// Word offsets inside EntityProvider.Entity.
+// Word offsets inside EntityRegistry.Entity.
 export const ENTITY_FIELD_OFFSETS = {
   currentBoardHash: 0n,
   previousBoardHash: 1n,
@@ -90,18 +90,18 @@ export const depositoryEntityNonceSlot = (entityId: string): bigint =>
 
 export const depositoryTokenCountSlot = (): bigint => DEPOSITORY_SLOTS.tokens;
 
-export const entityProviderFieldSlot = (
+export const entityRegistryFieldSlot = (
   entityId: string,
   field: keyof typeof ENTITY_FIELD_OFFSETS,
-): bigint => word(bytes32MappingSlot(entityId, ENTITY_PROVIDER_SLOTS.entities) + ENTITY_FIELD_OFFSETS[field]);
+): bigint => word(bytes32MappingSlot(entityId, ENTITY_REGISTRY_SLOTS.entities) + ENTITY_FIELD_OFFSETS[field]);
 
-export const entityProviderNextNumberSlot = (): bigint => ENTITY_PROVIDER_SLOTS.nextNumber;
+export const entityRegistryNextNumberSlot = (): bigint => ENTITY_REGISTRY_SLOTS.nextNumber;
 
-export const entityProviderBoardEpochSlot = (entityId: string): bigint =>
-  bytes32MappingSlot(entityId, ENTITY_PROVIDER_SLOTS.boardEpochs);
+export const entityRegistryBoardEpochSlot = (entityId: string): bigint =>
+  bytes32MappingSlot(entityId, ENTITY_REGISTRY_SLOTS.boardEpochs);
 
-export const entityProviderActionNonceSlot = (entityId: string): bigint =>
-  bytes32MappingSlot(entityId, ENTITY_PROVIDER_SLOTS.entityActionNonces);
+export const entityRegistryActionNonceSlot = (entityId: string): bigint =>
+  bytes32MappingSlot(entityId, ENTITY_REGISTRY_SLOTS.entityActionNonces);
 
-export const entityProviderCommittedBoardSlot = (boardHash: string): bigint =>
-  bytes32MappingSlot(boardHash, ENTITY_PROVIDER_SLOTS.committedBoards);
+export const entityRegistryCommittedBoardSlot = (boardHash: string): bigint =>
+  bytes32MappingSlot(boardHash, ENTITY_REGISTRY_SLOTS.committedBoards);

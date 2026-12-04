@@ -48,7 +48,7 @@ test('genuine faults stay fatal so a broken stack still fails loudly', () => {
     'RPC_BATCH_HTTP_400',
     'RPC_BATCH_HTTP_401',
     'RPC_BATCH_HTTP_404',
-    'DEPOSITORY_ENTITY_PROVIDER_BINDING_MISMATCH',
+    'DEPOSITORY_ENTITY_REGISTRY_BINDING_MISMATCH',
     'J_RECEIPT_ROOT_MISMATCH',
   ]) {
     expect(isTransientRpcUnavailableError(new Error(message))).toBe(false);

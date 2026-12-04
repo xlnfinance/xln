@@ -101,7 +101,7 @@
         "blockTimeMs": 1000,
         "chainId": 1,
         "depositoryAddress": "0x1111111111111111111111111111111111111111",
-        "entityProviderAddress": "0x1212121212121212121212121212121212121212",
+        "entityRegistryAddress": "0x1212121212121212121212121212121212121212",
         "name": "Group D Source"
       },
       "before": {
@@ -534,7 +534,7 @@
         "blockTimeMs": 1000,
         "chainId": 1,
         "depositoryAddress": "0x1111111111111111111111111111111111111111",
-        "entityProviderAddress": "0x1212121212121212121212121212121212121212",
+        "entityRegistryAddress": "0x1212121212121212121212121212121212121212",
         "name": "Group D Source"
       },
       "before": {
@@ -1114,7 +1114,7 @@
         "blockTimeMs": 1000,
         "chainId": 8453,
         "depositoryAddress": "0x2121212121212121212121212121212121212121",
-        "entityProviderAddress": "0x2222222222222222222222222222222222222222",
+        "entityRegistryAddress": "0x2222222222222222222222222222222222222222",
         "name": "Group D Target"
       },
       "before": {
@@ -2028,7 +2028,7 @@
         "blockTimeMs": 1000,
         "chainId": 1,
         "depositoryAddress": "0x1111111111111111111111111111111111111111",
-        "entityProviderAddress": "0x1212121212121212121212121212121212121212",
+        "entityRegistryAddress": "0x1212121212121212121212121212121212121212",
         "name": "Group D Source"
       },
       "before": {
@@ -2813,7 +2813,7 @@
         "blockTimeMs": 1000,
         "chainId": 1,
         "depositoryAddress": "0x1111111111111111111111111111111111111111",
-        "entityProviderAddress": "0x1212121212121212121212121212121212121212",
+        "entityRegistryAddress": "0x1212121212121212121212121212121212121212",
         "name": "Group D Source"
       },
       "before": {
@@ -3438,7 +3438,7 @@
         "blockTimeMs": 1000,
         "chainId": 1,
         "depositoryAddress": "0x1111111111111111111111111111111111111111",
-        "entityProviderAddress": "0x1212121212121212121212121212121212121212",
+        "entityRegistryAddress": "0x1212121212121212121212121212121212121212",
         "name": "Group D Source"
       },
       "before": {
@@ -3826,7 +3826,7 @@
         "blockTimeMs": 1000,
         "chainId": 1,
         "depositoryAddress": "0x1111111111111111111111111111111111111111",
-        "entityProviderAddress": "0x1212121212121212121212121212121212121212",
+        "entityRegistryAddress": "0x1212121212121212121212121212121212121212",
         "name": "Group D Source"
       },
       "before": {
@@ -4210,7 +4210,7 @@
         "blockTimeMs": 1000,
         "chainId": 1,
         "depositoryAddress": "0x1111111111111111111111111111111111111111",
-        "entityProviderAddress": "0x1212121212121212121212121212121212121212",
+        "entityRegistryAddress": "0x1212121212121212121212121212121212121212",
         "name": "Group D Source"
       },
       "before": {
@@ -4823,7 +4823,7 @@
         "blockTimeMs": 1000,
         "chainId": 8453,
         "depositoryAddress": "0x2121212121212121212121212121212121212121",
-        "entityProviderAddress": "0x2222222222222222222222222222222222222222",
+        "entityRegistryAddress": "0x2222222222222222222222222222222222222222",
         "name": "Group D Target"
       },
       "before": {
@@ -5379,7 +5379,7 @@
         "blockTimeMs": 1000,
         "chainId": 1,
         "depositoryAddress": "0x1111111111111111111111111111111111111111",
-        "entityProviderAddress": "0x1212121212121212121212121212121212121212",
+        "entityRegistryAddress": "0x1212121212121212121212121212121212121212",
         "name": "Group D Source"
       },
       "before": {
@@ -5894,7 +5894,7 @@
         "blockTimeMs": 1000,
         "chainId": 8453,
         "depositoryAddress": "0x2121212121212121212121212121212121212121",
-        "entityProviderAddress": "0x2222222222222222222222222222222222222222",
+        "entityRegistryAddress": "0x2222222222222222222222222222222222222222",
         "name": "Group D Target"
       },
       "before": {
@@ -6258,7 +6258,7 @@
         "blockTimeMs": 1000,
         "chainId": 1,
         "depositoryAddress": "0x1111111111111111111111111111111111111111",
-        "entityProviderAddress": "0x1212121212121212121212121212121212121212",
+        "entityRegistryAddress": "0x1212121212121212121212121212121212121212",
         "name": "Group D Source"
       },
       "before": {

@@ -33,7 +33,7 @@ const registry = await Bun.file(`${stand}/jurisdictions.json`).json();
 const foundationKey = '1'.padStart(64, '0');
 const adapter = await createJAdapter({ mode: 'tron', chainId: graph.chainId, rpcUrl: graph.chain.defaultRpc,
   tronFullHost: graph.chain.defaultFullHost, tronSolidityHost: graph.chain.defaultSolidityHost,
-  privateKey: foundationKey, fromReplica: { contracts: graph.contracts, entityProviderDeploymentBlock: graph.entityProviderDeploymentBlock } });
+  privateKey: foundationKey, fromReplica: { contracts: graph.contracts, entityRegistryDeploymentBlock: graph.entityRegistryDeploymentBlock } });
 const tokens = await adapter.getTokenRegistry();
 const wrapped = (await Bun.file(`${stand}/wrapped.json`).json()).wrapped;
 assert.equal(tokens.length, 2);

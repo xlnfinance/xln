@@ -56,9 +56,9 @@ export type JurisdictionEvent =
         entityId: string;
         previousBoardHash: string;
         newBoardHash: string;
-        /** Exclusive Unix-second validity boundary emitted by EntityProvider. */
+        /** Exclusive Unix-second validity boundary emitted by EntityRegistry. */
         previousBoardValidUntil: string;
-        /** EntityProvider boardEpochs[entityId] after this activation (>= 1). */
+        /** EntityRegistry boardEpochs[entityId] after this activation (>= 1). */
         boardEpoch: string;
       };
     })
@@ -132,7 +132,7 @@ export type JurisdictionEvent =
       };
     })
   | (JEventMetadata & {
-      type: 'EntityProviderActionExecuted';
+      type: 'EntityRegistryActionExecuted';
       data: {
         entityId: string;
         actionNonce: string;
@@ -141,7 +141,7 @@ export type JurisdictionEvent =
       };
     })
   | (JEventMetadata & {
-      type: 'EntityProviderActionCancelled';
+      type: 'EntityRegistryActionCancelled';
       data: {
         entityId: string;
         actionNonce: string;

@@ -22,7 +22,7 @@ export type RemoteRuntimeHubJurisdiction = {
   address?: string;
   chainId?: number | string;
   depositoryAddress?: string;
-  entityProviderAddress?: string;
+  entityRegistryAddress?: string;
 };
 
 export type RemoteRuntimeHubSummary = {
@@ -198,12 +198,12 @@ const hubJurisdictionFromUnknown = (value: unknown): RemoteRuntimeHubJurisdictio
   const address = String(value['address'] || '').trim();
   const chainIdValue = value['chainId'];
   const depositoryAddress = String(value['depositoryAddress'] || '').trim();
-  const entityProviderAddress = String(value['entityProviderAddress'] || '').trim();
+  const entityRegistryAddress = String(value['entityRegistryAddress'] || '').trim();
   if (name) jurisdiction.name = name;
   if (address) jurisdiction.address = address;
   if (typeof chainIdValue === 'number' || typeof chainIdValue === 'string') jurisdiction.chainId = chainIdValue;
   if (depositoryAddress) jurisdiction.depositoryAddress = depositoryAddress;
-  if (entityProviderAddress) jurisdiction.entityProviderAddress = entityProviderAddress;
+  if (entityRegistryAddress) jurisdiction.entityRegistryAddress = entityRegistryAddress;
   return Object.keys(jurisdiction).length > 0 ? jurisdiction : undefined;
 };
 

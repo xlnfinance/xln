@@ -15,11 +15,11 @@ import {
 } from '../../../../protocol/dispute/proof-builder';
 import { computeWatchtowerCounterDisputeAuthorizationHash } from '../../../../node/storage/recovery/bundle/crypto';
 import {
-  ENTITY_PROVIDER_ACTION_KIND,
+  ENTITY_REGISTRY_ACTION_KIND,
   encodeBoardProposalCancelHankoPayload,
   encodeBoardProposalHankoPayload,
   encodeCooperativeDisputeProofHankoPayload,
-  encodeCancelEntityProviderActionHankoPayload,
+  encodeCancelEntityRegistryActionHankoPayload,
   encodeCooperativeUpdateHankoPayload,
   encodeDepositoryBatchHankoPayload,
   encodeDisputeProofHankoPayload,
@@ -30,7 +30,7 @@ import {
   hashEntityTransferHankoPayload,
   hashBoardProposalCancelHankoPayload,
   hashBoardProposalHankoPayload,
-  hashCancelEntityProviderActionHankoPayload,
+  hashCancelEntityRegistryActionHankoPayload,
   hashCooperativeDisputeProofHankoPayload,
   hashFinalDisputeProofHankoPayload,
   hashReleaseControlSharesHankoPayload,
@@ -38,7 +38,7 @@ import {
 
 const CHAIN_ID = 8453;
 const DEPOSITORY = '0x1111111111111111111111111111111111111111';
-const ENTITY_PROVIDER = '0x6666666666666666666666666666666666666666';
+const ENTITY_REGISTRY = '0x6666666666666666666666666666666666666666';
 const BOARD_EPOCH = 11;
 const TOWER = '0x2222222222222222222222222222222222222222';
 const LEFT = `0x${'11'.repeat(32)}`;
@@ -47,9 +47,9 @@ const WATCH_SEED = `0x${'33'.repeat(32)}`;
 const PROOF_BODY_HASH = `0x${'44'.repeat(32)}`;
 const STARTER_ARGUMENTS_HASH = `0x${'55'.repeat(32)}`;
 const DOMAIN = { chainId: CHAIN_ID, depositoryAddress: DEPOSITORY } as const;
-const ENTITY_PROVIDER_DOMAIN = {
+const ENTITY_REGISTRY_DOMAIN = {
   chainId: CHAIN_ID,
-  entityProviderAddress: ENTITY_PROVIDER,
+  entityRegistryAddress: ENTITY_REGISTRY,
   boardEpoch: BOARD_EPOCH,
 } as const;
 const ACCOUNT_KEY = `${LEFT}${RIGHT.slice(2)}`;
@@ -112,14 +112,14 @@ describe('on-chain Hanko domain golden vectors', () => {
         lastResortWindowSeconds: 16,
         appointmentSequence: 3,
       }),
-      entityTransfer: encodeEntityTransferHankoPayload(ENTITY_PROVIDER_DOMAIN, {
+      entityTransfer: encodeEntityTransferHankoPayload(ENTITY_REGISTRY_DOMAIN, {
         entityNumber: 42,
         to: TOWER,
         tokenId: 9,
         amount: 123,
         actionNonce: 4,
       }),
-      releaseControlShares: encodeReleaseControlSharesHankoPayload(ENTITY_PROVIDER_DOMAIN, {
+      releaseControlShares: encodeReleaseControlSharesHankoPayload(ENTITY_REGISTRY_DOMAIN, {
         entityNumber: 42,
         recipientAddress: DEPOSITORY,
         controlAmount: 100,
@@ -127,8 +127,8 @@ describe('on-chain Hanko domain golden vectors', () => {
         purpose: 'Series A',
         actionNonce: 5,
       }),
-      cancelEntityProviderAction: encodeCancelEntityProviderActionHankoPayload(
-        ENTITY_PROVIDER_DOMAIN,
+      cancelEntityRegistryAction: encodeCancelEntityRegistryActionHankoPayload(
+        ENTITY_REGISTRY_DOMAIN,
         {
           entityNumber: 42,
           actionNonce: 6,
@@ -136,13 +136,13 @@ describe('on-chain Hanko domain golden vectors', () => {
           cancelledActionKind: 0,
         },
       ),
-      boardProposal: encodeBoardProposalHankoPayload(ENTITY_PROVIDER_DOMAIN, {
+      boardProposal: encodeBoardProposalHankoPayload(ENTITY_REGISTRY_DOMAIN, {
         entityId: LEFT,
         newBoardHash: `0x${'88'.repeat(32)}`,
         authority: 1,
         actionNonce: 7,
       }),
-      boardProposalCancel: encodeBoardProposalCancelHankoPayload(ENTITY_PROVIDER_DOMAIN, {
+      boardProposalCancel: encodeBoardProposalCancelHankoPayload(ENTITY_REGISTRY_DOMAIN, {
         entityId: LEFT,
         proposedBoardHash: `0x${'88'.repeat(32)}`,
         proposedBy: 3,
@@ -188,15 +188,15 @@ describe('on-chain Hanko domain golden vectors', () => {
     )).toBe(ONCHAIN_HANKO_GOLDEN_HASHES.watchtower);
   });
 
-  test('pins every EntityProvider Hanko payload', () => {
-    expect(hashEntityTransferHankoPayload(ENTITY_PROVIDER_DOMAIN, {
+  test('pins every EntityRegistry Hanko payload', () => {
+    expect(hashEntityTransferHankoPayload(ENTITY_REGISTRY_DOMAIN, {
       entityNumber: 42,
       to: TOWER,
       tokenId: 9,
       amount: 123,
       actionNonce: 4,
     })).toBe(ONCHAIN_HANKO_GOLDEN_HASHES.entityTransfer);
-    expect(hashReleaseControlSharesHankoPayload(ENTITY_PROVIDER_DOMAIN, {
+    expect(hashReleaseControlSharesHankoPayload(ENTITY_REGISTRY_DOMAIN, {
       entityNumber: 42,
       recipientAddress: DEPOSITORY,
       controlAmount: 100,
@@ -204,19 +204,19 @@ describe('on-chain Hanko domain golden vectors', () => {
       purpose: 'Series A',
       actionNonce: 5,
     })).toBe(ONCHAIN_HANKO_GOLDEN_HASHES.releaseControlShares);
-    expect(hashCancelEntityProviderActionHankoPayload(ENTITY_PROVIDER_DOMAIN, {
+    expect(hashCancelEntityRegistryActionHankoPayload(ENTITY_REGISTRY_DOMAIN, {
       entityNumber: 42,
       actionNonce: 6,
       cancelledActionHash: `0x${'77'.repeat(32)}`,
       cancelledActionKind: 0,
-    })).toBe(ONCHAIN_HANKO_GOLDEN_HASHES.cancelEntityProviderAction);
-    expect(hashBoardProposalHankoPayload(ENTITY_PROVIDER_DOMAIN, {
+    })).toBe(ONCHAIN_HANKO_GOLDEN_HASHES.cancelEntityRegistryAction);
+    expect(hashBoardProposalHankoPayload(ENTITY_REGISTRY_DOMAIN, {
       entityId: LEFT,
       newBoardHash: `0x${'88'.repeat(32)}`,
       authority: 1,
       actionNonce: 7,
     })).toBe(ONCHAIN_HANKO_GOLDEN_HASHES.boardProposal);
-    expect(hashBoardProposalCancelHankoPayload(ENTITY_PROVIDER_DOMAIN, {
+    expect(hashBoardProposalCancelHankoPayload(ENTITY_REGISTRY_DOMAIN, {
       entityId: LEFT,
       proposedBoardHash: `0x${'88'.repeat(32)}`,
       proposedBy: 3,
@@ -225,12 +225,12 @@ describe('on-chain Hanko domain golden vectors', () => {
     })).toBe(ONCHAIN_HANKO_GOLDEN_HASHES.boardProposalCancel);
   });
 
-  test('pins the exact EntityProvider action kinds', () => {
-    expect(ENTITY_PROVIDER_ACTION_KIND).toEqual(ONCHAIN_HANKO_GOLDEN_ACTION_RECEIPT.kinds);
+  test('pins the exact EntityRegistry action kinds', () => {
+    expect(ENTITY_REGISTRY_ACTION_KIND).toEqual(ONCHAIN_HANKO_GOLDEN_ACTION_RECEIPT.kinds);
   });
 
   test('rejects an empty cancellation target before signing', () => {
-    expect(() => encodeCancelEntityProviderActionHankoPayload(ENTITY_PROVIDER_DOMAIN, {
+    expect(() => encodeCancelEntityRegistryActionHankoPayload(ENTITY_REGISTRY_DOMAIN, {
       entityNumber: 42,
       actionNonce: 6,
       cancelledActionHash: `0x${'00'.repeat(32)}`,
@@ -247,15 +247,15 @@ describe('on-chain Hanko domain golden vectors', () => {
       createDisputeProofHashWithNonce(ACCOUNT_STATE, PROOF_BODY_HASH, DOMAIN, 7, true),
     );
     expect(hashEntityTransferHankoPayload(
-      { ...ENTITY_PROVIDER_DOMAIN, chainId: 1 },
+      { ...ENTITY_REGISTRY_DOMAIN, chainId: 1 },
       { entityNumber: 42, to: TOWER, tokenId: 9, amount: 123, actionNonce: 4 },
     )).not.toBe(hashEntityTransferHankoPayload(
-      ENTITY_PROVIDER_DOMAIN,
+      ENTITY_REGISTRY_DOMAIN,
       { entityNumber: 42, to: TOWER, tokenId: 9, amount: 123, actionNonce: 4 },
     ));
   });
 
-  test('same EntityProvider action cannot replay across board epochs', () => {
+  test('same EntityRegistry action cannot replay across board epochs', () => {
     const authorization = {
       entityNumber: 42,
       to: TOWER,
@@ -264,8 +264,8 @@ describe('on-chain Hanko domain golden vectors', () => {
       actionNonce: 4,
     } as const;
     expect(hashEntityTransferHankoPayload(
-      { ...ENTITY_PROVIDER_DOMAIN, boardEpoch: BOARD_EPOCH + 1 },
+      { ...ENTITY_REGISTRY_DOMAIN, boardEpoch: BOARD_EPOCH + 1 },
       authorization,
-    )).not.toBe(hashEntityTransferHankoPayload(ENTITY_PROVIDER_DOMAIN, authorization));
+    )).not.toBe(hashEntityTransferHankoPayload(ENTITY_REGISTRY_DOMAIN, authorization));
   });
 });

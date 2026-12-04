@@ -164,7 +164,7 @@ export async function runSettleScenario(existingEnv?: RuntimeReplica): Promise<R
     const jurisdiction = createJurisdictionConfig(
       JURISDICTION,
       jadapter.addresses.depository,
-      jadapter.addresses.entityProvider,
+      jadapter.addresses.entityRegistry,
     );
 
     snap(env, 'Two banks join the Depository', {

@@ -38,12 +38,12 @@ library NftCustody {
     uint8 tokenType,
     address token,
     uint256 externalTokenId,
-    address entityProvider
+    address entityRegistry
   ) external view returns (bool) {
     if (tokenType > 2) return false;
     if (tokenType == 1) return true;
-    if (tokenType == 2 && token == entityProvider) {
-      // EntityProvider Class A CONTROL (bit 255 == 0) and Class B DIVIDEND (bit 255 == 1)
+    if (tokenType == 2 && token == entityRegistry) {
+      // EntityRegistry Class A CONTROL (bit 255 == 0) and Class B DIVIDEND (bit 255 == 1)
       // shares have immutable fixed supply of 100_000_000_000 for every registered entity
       // (`1 <= entityNum < nextNumber`), even after 100% of shares leave `entityTreasury(N)`.
       uint256 entityNum = externalTokenId & ~(uint256(1) << 255);

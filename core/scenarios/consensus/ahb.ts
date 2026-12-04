@@ -140,7 +140,7 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
     const arrakis = createJurisdictionConfig(
       DEMO_JURISDICTION_NAME,
       jadapter.addresses.depository,
-      jadapter.addresses.entityProvider,
+      jadapter.addresses.entityRegistry,
       resolveScenarioJurisdictionAddress(jadapter.mode),
       Number(jadapter.chainId || 31337),
     );
@@ -267,7 +267,7 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
 
     console.log(`\n  ✅ Created: ${alice.name}, ${hub.name}, ${bob.name}`);
 
-    console.log('\n📋 Skipping EntityProvider registration (lazy entities)');
+    console.log('\n📋 Skipping EntityRegistry registration (lazy entities)');
 
     // Push Frame 0.5: Entities created but not yet funded
     announce(env, AHB_SETUP.banks);
@@ -606,7 +606,7 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
     // ============================================================================
     console.log('\n💰 FRAME 9: J-Machine processes R2C batch from mempool');
 
-    // DEBUG: Check Alice's on-chain reserves + EntityProvider registration
+    // DEBUG: Check Alice's on-chain reserves + EntityRegistry registration
     const aliceOnChainReserves = await jadapter.getReserves(alice.id, USDC_TOKEN_ID);
     console.log(`[Frame 9 DEBUG] Alice on-chain reserves: ${aliceOnChainReserves / 10n**18n}M`);
 

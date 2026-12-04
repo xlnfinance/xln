@@ -39,26 +39,26 @@ const deploymentEvidence = async (contract, address, label) => {
   };
 };
 
-const registerFoundationToken = async (ethers, entityProvider, depository, token, privateKey, fees) => {
+const registerFoundationToken = async (ethers, entityRegistry, depository, token, privateKey, fees) => {
   const listing = buildFoundationTokenListing(ethers, {
-    chainId: (await entityProvider.runner.provider.getNetwork()).chainId,
-    entityProviderAddress: await entityProvider.getAddress(),
-    foundationNonce: await entityProvider.entityActionNonces(foundationEntityId(ethers)),
+    chainId: (await entityRegistry.runner.provider.getNetwork()).chainId,
+    entityRegistryAddress: await entityRegistry.getAddress(),
+    foundationNonce: await entityRegistry.entityActionNonces(foundationEntityId(ethers)),
     depository,
     tokenType: 0,
     contractAddress: token,
     externalTokenId: 0,
     privateKey,
   });
-  const actionHash = await entityProvider.computeFoundationActionHash(
-    await entityProvider.FOUNDATION_REGISTER_TOKEN(),
+  const actionHash = await entityRegistry.computeFoundationActionHash(
+    await entityRegistry.FOUNDATION_REGISTER_TOKEN(),
     listing.argumentsHash,
     listing.actionNonce,
   );
   if (actionHash.toLowerCase() !== listing.actionHash.toLowerCase()) {
     throw new Error(`FOUNDATION_ACTION_HASH_MISMATCH:${actionHash}:${listing.actionHash}`);
   }
-  const registration = await entityProvider.foundationRegisterExternalToken(
+  const registration = await entityRegistry.foundationRegisterExternalToken(
     depository,
     0,
     token,
@@ -92,41 +92,41 @@ async function main() {
 
   // 1. Deploy Account library
   console.log('1️⃣ Deploying Account library...');
-  const Account = await ethers.getContractFactory('Account');
+  const Account = await ethers.getContractFactory('Court');
   const account = await Account.deploy(await transactionFees());
   await account.waitForDeployment();
   const accountAddr = await account.getAddress();
   const accountDeployment = await deploymentEvidence(account, accountAddr, 'ACCOUNT');
   console.log(`   Account: ${accountAddr}`);
 
-  // 2. Deploy bounded Hanko verifier and linked EntityProvider
-  console.log('2️⃣ Deploying HankoVerifier + EntityProvider...');
+  // 2. Deploy bounded Hanko verifier and linked EntityRegistry
+  console.log('2️⃣ Deploying HankoVerifier + EntityRegistry...');
   const HankoVerifier = await ethers.getContractFactory('HankoVerifier');
   const hankoVerifier = await HankoVerifier.deploy(await transactionFees());
   await hankoVerifier.waitForDeployment();
   const hankoVerifierAddr = await hankoVerifier.getAddress();
   const hankoVerifierDeployment = await deploymentEvidence(hankoVerifier, hankoVerifierAddr, 'HANKO_VERIFIER');
-  const EntityProvider = await ethers.getContractFactory('EntityProvider', {
+  const EntityRegistry = await ethers.getContractFactory('EntityRegistry', {
     libraries: { HankoVerifier: hankoVerifierAddr },
   });
-  const entityProvider = await EntityProvider.deploy(foundationRecipient, await transactionFees());
-  await entityProvider.waitForDeployment();
-  const entityProviderAddr = await entityProvider.getAddress();
-  const entityProviderDeployment = await deploymentEvidence(entityProvider, entityProviderAddr, 'ENTITY_PROVIDER');
-  console.log(`   EntityProvider: ${entityProviderAddr}`);
+  const entityRegistry = await EntityRegistry.deploy(foundationRecipient, await transactionFees());
+  await entityRegistry.waitForDeployment();
+  const entityRegistryAddr = await entityRegistry.getAddress();
+  const entityRegistryDeployment = await deploymentEvidence(entityRegistry, entityRegistryAddr, 'ENTITY_REGISTRY');
+  console.log(`   EntityRegistry: ${entityRegistryAddr}`);
   console.log(`   HankoVerifier: ${hankoVerifierAddr}`);
   console.log(`   Foundation recipient: ${foundationRecipient}`);
 
   // 3. Deploy the immutable canonical transformer and both code-size libraries.
-  console.log('3️⃣ Deploying DeltaTransformer + Depository libraries...');
-  const DeltaTransformer = await ethers.getContractFactory('DeltaTransformer');
-  const deltaTransformer = await DeltaTransformer.deploy(await transactionFees());
-  await deltaTransformer.waitForDeployment();
-  const deltaTransformerAddr = await deltaTransformer.getAddress();
-  const deltaTransformerDeployment = await deploymentEvidence(
-    deltaTransformer,
-    deltaTransformerAddr,
-    'DELTA_TRANSFORMER',
+  console.log('3️⃣ Deploying ClauseEvaluator + Depository libraries...');
+  const ClauseEvaluator = await ethers.getContractFactory('ClauseEvaluator');
+  const clauseEvaluator = await ClauseEvaluator.deploy(await transactionFees());
+  await clauseEvaluator.waitForDeployment();
+  const clauseEvaluatorAddr = await clauseEvaluator.getAddress();
+  const clauseEvaluatorDeployment = await deploymentEvidence(
+    clauseEvaluator,
+    clauseEvaluatorAddr,
+    'CLAUSE_EVALUATOR',
   );
   const DepositoryBounds = await ethers.getContractFactory('DepositoryBounds');
   const depositoryBounds = await DepositoryBounds.deploy(await transactionFees());
@@ -156,25 +156,25 @@ async function main() {
   console.log('4️⃣ Deploying Depository...');
   const Depository = await ethers.getContractFactory('Depository', {
     libraries: {
-      Account: accountAddr,
+      Court: accountAddr,
       DepositoryBounds: depositoryBoundsAddr,
       HashLadderRegistry: hashLadderRegistryAddr,
       NftCustody: nftCustodyAddr,
     },
   });
-  const depository = await Depository.deploy(entityProviderAddr, deltaTransformerAddr, await transactionFees());
+  const depository = await Depository.deploy(entityRegistryAddr, clauseEvaluatorAddr, await transactionFees());
   await depository.waitForDeployment();
   const depositoryAddr = await depository.getAddress();
   const depositoryDeployment = await deploymentEvidence(depository, depositoryAddr, 'DEPOSITORY');
   console.log(`   Depository: ${depositoryAddr}`);
 
-  console.log(`   DeltaTransformer: ${deltaTransformerAddr}`);
+  console.log(`   ClauseEvaluator: ${clauseEvaluatorAddr}`);
 
-  const bindReceipt = await (await entityProvider.bindShareDepository(depositoryAddr, await transactionFees())).wait();
+  const bindReceipt = await (await entityRegistry.bindShareDepository(depositoryAddr, await transactionFees())).wait();
   if (!bindReceipt || bindReceipt.status !== 1) {
     throw new Error('SHARE_DEPOSITORY_BINDING_RECEIPT_INVALID');
   }
-  if ((await entityProvider.shareDepository()).toLowerCase() !== depositoryAddr.toLowerCase()) {
+  if ((await entityRegistry.shareDepository()).toLowerCase() !== depositoryAddr.toLowerCase()) {
     throw new Error('SHARE_DEPOSITORY_BINDING_MISMATCH');
   }
 
@@ -210,8 +210,8 @@ async function main() {
   if (stablecoinDecimals !== 6) {
     throw new Error(`STABLECOIN_DECIMALS_MISMATCH:expected=6:actual=${stablecoinDecimals}`);
   }
-  // Depository.registerExternalToken is callable only by the EntityProvider.
-  // Listing goes through EntityProvider.foundationRegisterExternalToken under a
+  // Depository.registerExternalToken is callable only by the EntityRegistry.
+  // Listing goes through EntityRegistry.foundationRegisterExternalToken under a
   // Foundation Hanko; at genesis the Foundation board is the 1-of-1
   // foundationRecipient EOA, which must be this deployer to sign here.
   if (foundationRecipient.toLowerCase() !== deployer.address.toLowerCase()) {
@@ -220,10 +220,10 @@ async function main() {
     );
   }
   const foundationSignerKey = resolveFoundationSignerKey(ethers, deployer.address);
-  const foundationNonce = await entityProvider.entityActionNonces(foundationEntityId(ethers));
+  const foundationNonce = await entityRegistry.entityActionNonces(foundationEntityId(ethers));
   const stablecoinRegistration = await registerFoundationToken(
     ethers,
-    entityProvider,
+    entityRegistry,
     depositoryAddr,
     stablecoinAddress,
     foundationSignerKey,
@@ -249,7 +249,7 @@ async function main() {
     // Hanko cannot be replayed for a different asset, Depository or chain.
     wrappedNativeRegistration = await registerFoundationToken(
       ethers,
-      entityProvider,
+      entityRegistry,
       depositoryAddr,
       address,
       foundationSignerKey,
@@ -260,7 +260,7 @@ async function main() {
     registeredTokens.WETH = { address, tokenId: Number(tokenId), decimals };
   }
   const expectedNonce = foundationNonce + BigInt(Object.keys(registeredTokens).length);
-  if ((await entityProvider.entityActionNonces(foundationEntityId(ethers))) !== expectedNonce) {
+  if ((await entityRegistry.entityActionNonces(foundationEntityId(ethers))) !== expectedNonce) {
     throw new Error('FOUNDATION_LISTING_NONCE_MISMATCH');
   }
   for (const token of Object.values(registeredTokens)) {
@@ -280,16 +280,16 @@ async function main() {
     chainId: Number(network.chainId),
     deployer: deployer.address,
     foundationRecipient,
-    entityProviderDeploymentBlock: entityProviderDeployment.deploymentBlock,
+    entityRegistryDeploymentBlock: entityRegistryDeployment.deploymentBlock,
     contracts: {
       account: accountAddr,
       depositoryBounds: depositoryBoundsAddr,
       hashLadderRegistry: hashLadderRegistryAddr,
       nftCustody: nftCustodyAddr,
       hankoVerifier: hankoVerifierAddr,
-      entityProvider: entityProviderAddr,
+      entityRegistry: entityRegistryAddr,
       depository: depositoryAddr,
-      deltaTransformer: deltaTransformerAddr,
+      clauseEvaluator: clauseEvaluatorAddr,
     },
     evmContracts: {
       account: accountDeployment,
@@ -297,9 +297,9 @@ async function main() {
       hashLadderRegistry: hashLadderRegistryDeployment,
       nftCustody: nftCustodyDeployment,
       hankoVerifier: hankoVerifierDeployment,
-      entityProvider: entityProviderDeployment,
+      entityRegistry: entityRegistryDeployment,
       depository: depositoryDeployment,
-      deltaTransformer: deltaTransformerDeployment,
+      clauseEvaluator: clauseEvaluatorDeployment,
       ...(stablecoinDeployment ? { stablecoin: stablecoinDeployment } : {}),
       stablecoinRegistration,
       ...(wrappedNativeRegistration ? { wrappedNativeRegistration } : {}),

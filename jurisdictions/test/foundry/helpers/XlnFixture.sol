@@ -3,10 +3,10 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import "../../../modules/Depository.sol";
-import "../../../modules/EntityProvider.sol";
+import "../../../modules/EntityRegistry.sol";
 import {ERC20Mock} from "../../../modules/ERC20Mock.sol";
 import "../../../modules/Types.sol";
-import {DeltaTransformer} from "../../../modules/DeltaTransformer.sol";
+import {ClauseEvaluator} from "../../../modules/ClauseEvaluator.sol";
 import {XlnHanko} from "./XlnHanko.sol";
 
 /// @notice Deploys the J-layer under test with N lazy single-signer entities.
@@ -18,9 +18,9 @@ abstract contract XlnFixture is Test {
     uint256(LEFT_RESPONSE_SECONDS) + uint256(RIGHT_RESPONSE_SECONDS);
 
   Depository internal dep;
-  EntityProvider internal ep;
+  EntityRegistry internal ep;
   ERC20Mock internal erc20;
-  DeltaTransformer internal deltaTransformer;
+  ClauseEvaluator internal clauseEvaluator;
 
   uint256[ACTORS] internal pk;
   bytes32[ACTORS] internal entity;
@@ -34,14 +34,14 @@ abstract contract XlnFixture is Test {
   uint256 internal constant FOUNDATION_PK = uint256(keccak256("xln.foundation"));
 
   function _deployXln() internal {
-    ep = new EntityProvider(vm.addr(FOUNDATION_PK));
-    deltaTransformer = new DeltaTransformer();
-    dep = new Depository(address(ep), address(deltaTransformer));
+    ep = new EntityRegistry(vm.addr(FOUNDATION_PK));
+    clauseEvaluator = new ClauseEvaluator();
+    dep = new Depository(address(ep), address(clauseEvaluator));
     vm.prank(vm.addr(FOUNDATION_PK));
     ep.bindShareDepository(address(dep));
 
     // registerExternalToken requires a non-zero totalSupply and is callable
-    // only through the EntityProvider's Foundation lane.
+    // only through the EntityRegistry's Foundation lane.
     erc20 = new ERC20Mock("Mock", "MCK", 18, 1e30);
     _listToken(address(erc20));
 

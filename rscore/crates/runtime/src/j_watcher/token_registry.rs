@@ -81,7 +81,7 @@ pub(crate) fn hydrate_live_catalogs(rows: &mut Value) -> Result<(), JWatcherErro
             "tokenRegistryDepository",
         )?;
         let provider = fixed_hex::<20>(
-            row["contracts"]["entityProvider"]
+            row["contracts"]["entityRegistry"]
                 .as_str()
                 .ok_or(JWatcherError::EventAbi("tokenRegistryProvider"))?,
             "tokenRegistryProvider",

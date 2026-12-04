@@ -5,13 +5,13 @@ import { ethers } from 'ethers';
 import { abiSchemaFromFragment, abiSchemaFromType, encodeAbi, encodeAbiParams } from '../../protocol/crypto/abi-encode';
 import { BATCH_ABI, PROOF_BODY_ABI } from '../../protocol/dispute/proof-body';
 import { Depository__factory } from '../../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
-import { DeltaTransformer__factory } from '../../../jurisdictions/typechain-types/factories/DeltaTransformer.sol/DeltaTransformer__factory';
+import { ClauseEvaluator__factory } from '../../../jurisdictions/typechain-types/factories/ClauseEvaluator.sol/ClauseEvaluator__factory';
 
 const CODER = ethers.AbiCoder.defaultAbiCoder();
 const PROOF_BODY_PARAM = Depository__factory.createInterface()
   .getFunction('watchtowerCounterDispute')
   ?.inputs[1]?.components?.find(field => field.name === 'finalProofbody');
-const BATCH_PARAM = DeltaTransformer__factory.createInterface().getFunction('encodeBatch')?.inputs[0];
+const BATCH_PARAM = ClauseEvaluator__factory.createInterface().getFunction('encodeBatch')?.inputs[0];
 if (!PROOF_BODY_PARAM || !BATCH_PARAM) throw new Error('GENERATED_DISPUTE_ABI_MISSING');
 const proofBodySchema = abiSchemaFromFragment(PROOF_BODY_ABI);
 const batchSchema = abiSchemaFromFragment(BATCH_ABI);
@@ -92,7 +92,7 @@ const randProofBody = () => {
 };
 
 describe('direct ABI encoder', () => {
-  test('encodes DeltaTransformer.Batch byte-identically to AbiCoder', () => {
+  test('encodes ClauseEvaluator.Batch byte-identically to AbiCoder', () => {
     for (let round = 0; round < 1500; round += 1) {
       const batch = randBatch();
       expect(encodeAbi(batchSchema, batch)).toBe(CODER.encode([BATCH_PARAM], [batch]));

@@ -163,7 +163,7 @@ library HankoEncoding {
     );
   }
 
-  function encodeCancelEntityProviderAction(
+  function encodeCancelEntityRegistryAction(
     uint256 chainId,
     address contractAddress,
     uint256 entityNumber,

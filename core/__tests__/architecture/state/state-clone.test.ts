@@ -678,7 +678,7 @@ describe('state cloning', () => {
 
     expect(() => validateEntityReplica({
       ...replica,
-      entityProviderActionSubmitState: {
+      entityRegistryActionSubmitState: {
         jurisdictionName: 'Testnet',
         actionHash: `0x${'34'.repeat(32)}`,
         actionNonce: 1n,

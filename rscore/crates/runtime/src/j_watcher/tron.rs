@@ -83,7 +83,7 @@ pub(super) fn read_receipts(
         .erc20_tokens
         .keys()
         .copied()
-        .chain([config.depository_address, config.entity_provider_address])
+        .chain([config.depository_address, config.entity_registry_address])
         .collect::<BTreeSet<_>>();
     let logs: Vec<RpcLog> = serde_json::from_value(rpc.call(
         "eth_getLogs",

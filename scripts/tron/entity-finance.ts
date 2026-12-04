@@ -59,8 +59,8 @@ try {
     const config: ConsensusConfig = { mode: 'proposer-based', threshold: 1n,
       validators: [signerId], shares: { [signerId]: 1n }, jurisdiction: {
         name, address: graph.chain.defaultRpc, chainId: graph.chainId,
-        depositoryAddress: graph.contracts.depository, entityProviderAddress: graph.contracts.entityProvider,
-        registrationBlock: graph.entityProviderDeploymentBlock,
+        depositoryAddress: graph.contracts.depository, entityRegistryAddress: graph.contracts.entityRegistry,
+        registrationBlock: graph.entityRegistryDeploymentBlock,
       } };
     const authority = [...(env.infrastructure?.certifiedRegistrationEvidence?.values() ?? [])]
       .find(item => item.entityId === entityId);

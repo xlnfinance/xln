@@ -250,18 +250,18 @@ fn decode_runtime_tx(value: &Value, index: usize) -> Result<RuntimeTx, ConcreteW
             .map(RuntimeTx::RecordJSubmitResult)
             .map_err(|error| invalid(error.to_string()));
     }
-    if kind == "retryEntityProviderAction" {
-        return crate::j_submit::provider_lifecycle::decode_retry_entity_provider_action(
+    if kind == "retryEntityRegistryAction" {
+        return crate::j_submit::provider_lifecycle::decode_retry_entity_registry_action(
             &tx["data"],
         )
-        .map(RuntimeTx::RetryEntityProviderAction)
+        .map(RuntimeTx::RetryEntityRegistryAction)
         .map_err(|error| invalid(error.to_string()));
     }
-    if kind == "recordEntityProviderActionSubmitResult" {
-        return crate::j_submit::provider_lifecycle::decode_entity_provider_action_result(
+    if kind == "recordEntityRegistryActionSubmitResult" {
+        return crate::j_submit::provider_lifecycle::decode_entity_registry_action_result(
             &tx["data"],
         )
-        .map(RuntimeTx::RecordEntityProviderActionSubmitResult)
+        .map(RuntimeTx::RecordEntityRegistryActionSubmitResult)
         .map_err(|error| invalid(error.to_string()));
     }
     if kind == "observeJRange" {

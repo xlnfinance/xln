@@ -83,7 +83,7 @@ beforeAll(async () => {
   jurisdiction = {
     chainId: CHAIN_ID,
     depositoryAddress: adapter.addresses.depository,
-    entityProviderAddress: adapter.addresses.entityProvider,
+    entityRegistryAddress: adapter.addresses.entityRegistry,
   } as JurisdictionConfig;
 }, 60_000);
 

@@ -21,8 +21,8 @@ test('fixpay-8 web accepts the same name, stack identity and contract-bound cata
   const depository = `0x${'ab'.repeat(20)}`;
   const identity = `stack:31337:${depository}`;
   const entry = { key: 'evm', name: 'Testnet', chainId: 31337, rpcUrl: '/rpc', blockTimeMs: 1000,
-    entityProviderDeploymentBlock: 1, contracts: { depository, entityProvider: depository,
-      account: depository, deltaTransformer: depository } };
+    entityRegistryDeploymentBlock: 1, contracts: { depository, entityRegistry: depository,
+      account: depository, clauseEvaluator: depository } };
   const keys = nativeInvoiceJurisdictionKeys(identity, [entry, { ...entry, key: 'other', chainId: 31338 }]);
   const accepted = ['Testnet', identity, ...keys];
   for (const key of accepted) {

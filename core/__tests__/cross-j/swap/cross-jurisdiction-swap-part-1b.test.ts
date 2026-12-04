@@ -321,7 +321,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       name: eth.name,
       chainId: eth.chainId,
       rpcs: [eth.address],
-      contracts: { depository: eth.depositoryAddress, entityProvider: eth.entityProviderAddress },
+      contracts: { depository: eth.depositoryAddress, entityRegistry: eth.entityRegistryAddress },
       tokenRegistry: [usdcToken],
       blockTimeMs: eth.blockTimeMs,
     } as any);
@@ -329,7 +329,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       name: base.name,
       chainId: base.chainId,
       rpcs: [base.address],
-      contracts: { depository: base.depositoryAddress, entityProvider: base.entityProviderAddress },
+      contracts: { depository: base.depositoryAddress, entityRegistry: base.entityRegistryAddress },
       tokenRegistry: [usdcToken],
       blockTimeMs: 200,
     } as any);
@@ -589,7 +589,7 @@ describe('cross-jurisdiction hashledger swap', () => {
         name: jurisdiction.name,
         chainId: jurisdiction.chainId,
         rpcs: [jurisdiction.address],
-        contracts: { depository: jurisdiction.depositoryAddress, entityProvider: jurisdiction.entityProviderAddress },
+        contracts: { depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress },
         blockTimeMs: jurisdiction.blockTimeMs,
       } as any);
     }

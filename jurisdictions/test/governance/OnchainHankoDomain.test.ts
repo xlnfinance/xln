@@ -14,7 +14,7 @@ import {
   encodeCooperativeDisputeProofHankoPayload,
   encodeBoardProposalCancelHankoPayload,
   encodeBoardProposalHankoPayload,
-  encodeCancelEntityProviderActionHankoPayload,
+  encodeCancelEntityRegistryActionHankoPayload,
   encodeCooperativeUpdateHankoPayload,
   encodeCooperativeUpdateDiff,
   encodeDepositoryBatchHankoPayload,
@@ -26,7 +26,7 @@ import {
   hashCooperativeDisputeProofHankoPayload,
   hashBoardProposalCancelHankoPayload,
   hashBoardProposalHankoPayload,
-  hashCancelEntityProviderActionHankoPayload,
+  hashCancelEntityRegistryActionHankoPayload,
   hashCooperativeUpdateHankoPayload,
   hashDepositoryBatchHankoPayload,
   hashDisputeProofHankoPayload,
@@ -35,12 +35,12 @@ import {
   hashReleaseControlSharesHankoPayload,
   hashWatchtowerCounterDisputeHankoPayload,
 } from '../../../core/hanko/onchain-domain.ts';
-import type { EntityProvider } from '../../typechain-types/EntityProvider.ts';
+import type { EntityRegistry } from '../../typechain-types/EntityRegistry.ts';
 import {
   buildSingleSignerHanko,
   deriveHardhatPrivateKey,
   deployDepositoryStack,
-  deployEntityProvider,
+  deployEntityRegistry,
   emptyBatch,
   encodeBatch,
   entityTreasuryAddress,
@@ -80,18 +80,18 @@ const entityId = (entityNumber: bigint): string =>
   ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32);
 
 const exactActionReceipt = (
-  entityProvider: EntityProvider,
+  entityRegistry: EntityRegistry,
   receipt: ContractTransactionReceipt | null,
 ): LogDescription => {
-  const providerAddress = String(entityProvider.target).toLowerCase();
+  const providerAddress = String(entityRegistry.target).toLowerCase();
   const actionEvents = (receipt?.logs ?? [])
     .filter((log) => log.address.toLowerCase() === providerAddress)
     .map((log) => {
-      const parsed = entityProvider.interface.parseLog(log);
-      if (!parsed) throw new Error(`ENTITY_PROVIDER_ACTION_LOG_UNDECODABLE:${log.topics[0] ?? 'missing-topic'}`);
+      const parsed = entityRegistry.interface.parseLog(log);
+      if (!parsed) throw new Error(`ENTITY_REGISTRY_ACTION_LOG_UNDECODABLE:${log.topics[0] ?? 'missing-topic'}`);
       return parsed;
     })
-    .filter((event) => event.name === 'EntityProviderActionExecuted');
+    .filter((event) => event.name === 'EntityRegistryActionExecuted');
   expect(actionEvents).to.have.length(1);
   return actionEvents[0]!;
 };
@@ -101,19 +101,19 @@ describe('canonical on-chain Hanko domains', function () {
     const [admin, entitySigner, recipient] = await ethers.getSigners();
     const entityPrivateKey = deriveHardhatPrivateKey(1);
 
-    const entityProvider = await deployEntityProvider(admin.address);
-    const otherEntityProvider = await deployEntityProvider(admin.address);
+    const entityRegistry = await deployEntityRegistry(admin.address);
+    const otherEntityRegistry = await deployEntityRegistry(admin.address);
 
     const hankoCodecFactory = await ethers.getContractFactory('HankoCodec');
     const hankoCodec = await hankoCodecFactory.deploy();
     await hankoCodec.waitForDeployment();
 
-    const { account, depository } = await deployDepositoryStack(await entityProvider.getAddress());
+    const { account, depository } = await deployDepositoryStack(await entityRegistry.getAddress());
 
     const encodedBoard = encodeSingleSignerBoard(entitySigner.address);
     const boardHash = ethers.keccak256(encodedBoard);
-    await (await entityProvider.registerNumberedEntity(encodedBoard)).wait();
-    await (await otherEntityProvider.registerNumberedEntity(encodedBoard)).wait();
+    await (await entityRegistry.registerNumberedEntity(encodedBoard)).wait();
+    await (await otherEntityRegistry.registerNumberedEntity(encodedBoard)).wait();
 
     return {
       account,
@@ -121,10 +121,10 @@ describe('canonical on-chain Hanko domains', function () {
       encodedBoard,
       entityNumber: 2n,
       entityPrivateKey,
-      entityProvider,
+      entityRegistry,
       entitySigner,
       hankoCodec,
-      otherEntityProvider,
+      otherEntityRegistry,
       recipient,
     };
   }
@@ -223,7 +223,7 @@ describe('canonical on-chain Hanko domains', function () {
       {
         bytes: await hankoCodec.encodeEntityTransferHankoPayloadForDomain(
           vector.chainId,
-          vector.entityProviderAddress,
+          vector.entityRegistryAddress,
           vector.entityTransfer.entityNumber,
           vector.boardEpoch,
           vector.towerAddress,
@@ -233,7 +233,7 @@ describe('canonical on-chain Hanko domains', function () {
         ),
         hash: await hankoCodec.computeEntityTransferHankoHashForDomain(
           vector.chainId,
-          vector.entityProviderAddress,
+          vector.entityRegistryAddress,
           vector.entityTransfer.entityNumber,
           vector.boardEpoch,
           vector.towerAddress,
@@ -247,7 +247,7 @@ describe('canonical on-chain Hanko domains', function () {
       {
         bytes: await hankoCodec.encodeReleaseControlSharesHankoPayloadForDomain(
           vector.chainId,
-          vector.entityProviderAddress,
+          vector.entityRegistryAddress,
           vector.releaseControlShares.entityNumber,
           vector.boardEpoch,
           vector.depositoryAddress,
@@ -258,7 +258,7 @@ describe('canonical on-chain Hanko domains', function () {
         ),
         hash: await hankoCodec.computeReleaseControlSharesHankoHashForDomain(
           vector.chainId,
-          vector.entityProviderAddress,
+          vector.entityRegistryAddress,
           vector.releaseControlShares.entityNumber,
           vector.boardEpoch,
           vector.depositoryAddress,
@@ -271,32 +271,32 @@ describe('canonical on-chain Hanko domains', function () {
         expectedHash: ONCHAIN_HANKO_GOLDEN_HASHES.releaseControlShares,
       },
       {
-        bytes: await hankoCodec.encodeCancelEntityProviderActionHankoPayloadForDomain(
+        bytes: await hankoCodec.encodeCancelEntityRegistryActionHankoPayloadForDomain(
           vector.chainId,
-          vector.entityProviderAddress,
-          vector.cancelEntityProviderAction.entityNumber,
+          vector.entityRegistryAddress,
+          vector.cancelEntityRegistryAction.entityNumber,
           vector.boardEpoch,
-          vector.cancelEntityProviderAction.actionNonce,
-          vector.cancelEntityProviderAction.cancelledActionHash,
-          vector.cancelEntityProviderAction.cancelledActionKind,
+          vector.cancelEntityRegistryAction.actionNonce,
+          vector.cancelEntityRegistryAction.cancelledActionHash,
+          vector.cancelEntityRegistryAction.cancelledActionKind,
         ),
-        hash: await hankoCodec.computeCancelEntityProviderActionHankoHashForDomain(
+        hash: await hankoCodec.computeCancelEntityRegistryActionHankoHashForDomain(
           vector.chainId,
-          vector.entityProviderAddress,
-          vector.cancelEntityProviderAction.entityNumber,
+          vector.entityRegistryAddress,
+          vector.cancelEntityRegistryAction.entityNumber,
           vector.boardEpoch,
-          vector.cancelEntityProviderAction.actionNonce,
-          vector.cancelEntityProviderAction.cancelledActionHash,
-          vector.cancelEntityProviderAction.cancelledActionKind,
+          vector.cancelEntityRegistryAction.actionNonce,
+          vector.cancelEntityRegistryAction.cancelledActionHash,
+          vector.cancelEntityRegistryAction.cancelledActionKind,
         ),
-        expectedBytes: ONCHAIN_HANKO_GOLDEN_PAYLOADS.cancelEntityProviderAction,
-        expectedHash: ONCHAIN_HANKO_GOLDEN_HASHES.cancelEntityProviderAction,
+        expectedBytes: ONCHAIN_HANKO_GOLDEN_PAYLOADS.cancelEntityRegistryAction,
+        expectedHash: ONCHAIN_HANKO_GOLDEN_HASHES.cancelEntityRegistryAction,
       },
       {
         bytes: await hankoCodec.encodeBoardProposalHankoPayloadForDomain(
           BOARD_PROPOSAL_HANKO_DOMAIN,
           vector.chainId,
-          vector.entityProviderAddress,
+          vector.entityRegistryAddress,
           vector.boardProposal.entityId,
           vector.boardEpoch,
           vector.boardProposal.newBoardHash,
@@ -306,7 +306,7 @@ describe('canonical on-chain Hanko domains', function () {
         hash: await hankoCodec.computeBoardProposalHankoHashForDomain(
           BOARD_PROPOSAL_HANKO_DOMAIN,
           vector.chainId,
-          vector.entityProviderAddress,
+          vector.entityRegistryAddress,
           vector.boardProposal.entityId,
           vector.boardEpoch,
           vector.boardProposal.newBoardHash,
@@ -320,7 +320,7 @@ describe('canonical on-chain Hanko domains', function () {
         bytes: await hankoCodec.encodeBoardProposalCancelHankoPayloadForDomain(
           BOARD_PROPOSAL_CANCEL_HANKO_DOMAIN,
           vector.chainId,
-          vector.entityProviderAddress,
+          vector.entityRegistryAddress,
           vector.boardProposalCancel.entityId,
           vector.boardEpoch,
           vector.boardProposalCancel.proposedBoardHash,
@@ -331,7 +331,7 @@ describe('canonical on-chain Hanko domains', function () {
         hash: await hankoCodec.computeBoardProposalCancelHankoHashForDomain(
           BOARD_PROPOSAL_CANCEL_HANKO_DOMAIN,
           vector.chainId,
-          vector.entityProviderAddress,
+          vector.entityRegistryAddress,
           vector.boardProposalCancel.entityId,
           vector.boardEpoch,
           vector.boardProposalCancel.proposedBoardHash,
@@ -351,10 +351,10 @@ describe('canonical on-chain Hanko domains', function () {
   });
 
   it('matches canonical TS bytes and hashes for every contract Hanko payload', async function () {
-    const { depository, entityProvider, hankoCodec, recipient } = await loadFixture(deployFixture);
+    const { depository, entityRegistry, hankoCodec, recipient } = await loadFixture(deployFixture);
     const chainId = (await ethers.provider.getNetwork()).chainId;
     const depositoryAddress = await depository.getAddress();
-    const entityProviderAddress = await entityProvider.getAddress();
+    const entityRegistryAddress = await entityRegistry.getAddress();
     const left = `0x${'11'.repeat(32)}`;
     const right = `0x${'22'.repeat(32)}`;
     const accountKey = `${left}${right.slice(2)}`;
@@ -493,11 +493,11 @@ describe('canonical on-chain Hanko domains', function () {
       purpose: 'Series A',
       actionNonce: 1,
     };
-    const entityProviderDomain = { chainId, entityProviderAddress, boardEpoch: 0n };
+    const entityRegistryDomain = { chainId, entityRegistryAddress, boardEpoch: 0n };
     const cancelAuthorization = {
       entityNumber: 2,
       actionNonce: 1,
-      cancelledActionHash: hashEntityTransferHankoPayload(entityProviderDomain, transferAuthorization),
+      cancelledActionHash: hashEntityTransferHankoPayload(entityRegistryDomain, transferAuthorization),
       cancelledActionKind: 0,
     };
     const boardProposalAuthorization = {
@@ -514,123 +514,123 @@ describe('canonical on-chain Hanko domains', function () {
       actionNonce: 7,
     };
     expect(await hankoCodec.encodeEntityTransferHankoPayloadForDomain(
-      chainId, entityProviderAddress, 2, 0, recipient.address, 2, 100, 1,
-    )).to.equal(encodeEntityTransferHankoPayload(entityProviderDomain, transferAuthorization));
+      chainId, entityRegistryAddress, 2, 0, recipient.address, 2, 100, 1,
+    )).to.equal(encodeEntityTransferHankoPayload(entityRegistryDomain, transferAuthorization));
     expect(await hankoCodec.computeEntityTransferHankoHashForDomain(
-      chainId, entityProviderAddress, 2, 0, recipient.address, 2, 100, 1,
-    )).to.equal(hashEntityTransferHankoPayload(entityProviderDomain, transferAuthorization));
+      chainId, entityRegistryAddress, 2, 0, recipient.address, 2, 100, 1,
+    )).to.equal(hashEntityTransferHankoPayload(entityRegistryDomain, transferAuthorization));
     expect(await hankoCodec.encodeReleaseControlSharesHankoPayloadForDomain(
-      chainId, entityProviderAddress, 2, 0, depositoryAddress, 100, 200, 'Series A', 1,
-    )).to.equal(encodeReleaseControlSharesHankoPayload(entityProviderDomain, releaseAuthorization));
+      chainId, entityRegistryAddress, 2, 0, depositoryAddress, 100, 200, 'Series A', 1,
+    )).to.equal(encodeReleaseControlSharesHankoPayload(entityRegistryDomain, releaseAuthorization));
     expect(await hankoCodec.computeReleaseControlSharesHankoHashForDomain(
-      chainId, entityProviderAddress, 2, 0, depositoryAddress, 100, 200, 'Series A', 1,
-    )).to.equal(hashReleaseControlSharesHankoPayload(entityProviderDomain, releaseAuthorization));
-    expect(await entityProvider.encodeEntityTransferHankoPayload(2, recipient.address, 2, 100, 1))
-      .to.equal(encodeEntityTransferHankoPayload(entityProviderDomain, transferAuthorization));
-    expect(await entityProvider.computeEntityTransferHankoHash(2, recipient.address, 2, 100, 1))
-      .to.equal(hashEntityTransferHankoPayload(entityProviderDomain, transferAuthorization));
-    expect(await entityProvider.encodeReleaseControlSharesHankoPayload(2, depositoryAddress, 100, 200, 'Series A', 1))
-      .to.equal(encodeReleaseControlSharesHankoPayload(entityProviderDomain, releaseAuthorization));
-    expect(await entityProvider.computeReleaseControlSharesHankoHash(2, depositoryAddress, 100, 200, 'Series A', 1))
-      .to.equal(hashReleaseControlSharesHankoPayload(entityProviderDomain, releaseAuthorization));
-    expect(await hankoCodec.encodeCancelEntityProviderActionHankoPayloadForDomain(
+      chainId, entityRegistryAddress, 2, 0, depositoryAddress, 100, 200, 'Series A', 1,
+    )).to.equal(hashReleaseControlSharesHankoPayload(entityRegistryDomain, releaseAuthorization));
+    expect(await entityRegistry.encodeEntityTransferHankoPayload(2, recipient.address, 2, 100, 1))
+      .to.equal(encodeEntityTransferHankoPayload(entityRegistryDomain, transferAuthorization));
+    expect(await entityRegistry.computeEntityTransferHankoHash(2, recipient.address, 2, 100, 1))
+      .to.equal(hashEntityTransferHankoPayload(entityRegistryDomain, transferAuthorization));
+    expect(await entityRegistry.encodeReleaseControlSharesHankoPayload(2, depositoryAddress, 100, 200, 'Series A', 1))
+      .to.equal(encodeReleaseControlSharesHankoPayload(entityRegistryDomain, releaseAuthorization));
+    expect(await entityRegistry.computeReleaseControlSharesHankoHash(2, depositoryAddress, 100, 200, 'Series A', 1))
+      .to.equal(hashReleaseControlSharesHankoPayload(entityRegistryDomain, releaseAuthorization));
+    expect(await hankoCodec.encodeCancelEntityRegistryActionHankoPayloadForDomain(
       chainId,
-      entityProviderAddress,
+      entityRegistryAddress,
       cancelAuthorization.entityNumber,
-      entityProviderDomain.boardEpoch,
+      entityRegistryDomain.boardEpoch,
       cancelAuthorization.actionNonce,
       cancelAuthorization.cancelledActionHash,
       cancelAuthorization.cancelledActionKind,
-    )).to.equal(encodeCancelEntityProviderActionHankoPayload(entityProviderDomain, cancelAuthorization));
-    expect(await hankoCodec.computeCancelEntityProviderActionHankoHashForDomain(
+    )).to.equal(encodeCancelEntityRegistryActionHankoPayload(entityRegistryDomain, cancelAuthorization));
+    expect(await hankoCodec.computeCancelEntityRegistryActionHankoHashForDomain(
       chainId,
-      entityProviderAddress,
+      entityRegistryAddress,
       cancelAuthorization.entityNumber,
-      entityProviderDomain.boardEpoch,
+      entityRegistryDomain.boardEpoch,
       cancelAuthorization.actionNonce,
       cancelAuthorization.cancelledActionHash,
       cancelAuthorization.cancelledActionKind,
-    )).to.equal(hashCancelEntityProviderActionHankoPayload(entityProviderDomain, cancelAuthorization));
-    expect(await entityProvider.encodeCancelEntityProviderActionHankoPayload(
-      cancelAuthorization.entityNumber,
-      cancelAuthorization.actionNonce,
-      cancelAuthorization.cancelledActionHash,
-      cancelAuthorization.cancelledActionKind,
-    )).to.equal(encodeCancelEntityProviderActionHankoPayload(entityProviderDomain, cancelAuthorization));
-    expect(await entityProvider.computeCancelEntityProviderActionHankoHash(
+    )).to.equal(hashCancelEntityRegistryActionHankoPayload(entityRegistryDomain, cancelAuthorization));
+    expect(await entityRegistry.encodeCancelEntityRegistryActionHankoPayload(
       cancelAuthorization.entityNumber,
       cancelAuthorization.actionNonce,
       cancelAuthorization.cancelledActionHash,
       cancelAuthorization.cancelledActionKind,
-    )).to.equal(hashCancelEntityProviderActionHankoPayload(entityProviderDomain, cancelAuthorization));
+    )).to.equal(encodeCancelEntityRegistryActionHankoPayload(entityRegistryDomain, cancelAuthorization));
+    expect(await entityRegistry.computeCancelEntityRegistryActionHankoHash(
+      cancelAuthorization.entityNumber,
+      cancelAuthorization.actionNonce,
+      cancelAuthorization.cancelledActionHash,
+      cancelAuthorization.cancelledActionKind,
+    )).to.equal(hashCancelEntityRegistryActionHankoPayload(entityRegistryDomain, cancelAuthorization));
     expect(await hankoCodec.encodeBoardProposalHankoPayloadForDomain(
       BOARD_PROPOSAL_HANKO_DOMAIN,
       chainId,
-      entityProviderAddress,
+      entityRegistryAddress,
       boardProposalAuthorization.entityId,
-      entityProviderDomain.boardEpoch,
+      entityRegistryDomain.boardEpoch,
       boardProposalAuthorization.newBoardHash,
       boardProposalAuthorization.authority,
       boardProposalAuthorization.actionNonce,
-    )).to.equal(encodeBoardProposalHankoPayload(entityProviderDomain, boardProposalAuthorization));
+    )).to.equal(encodeBoardProposalHankoPayload(entityRegistryDomain, boardProposalAuthorization));
     expect(await hankoCodec.computeBoardProposalHankoHashForDomain(
       BOARD_PROPOSAL_HANKO_DOMAIN,
       chainId,
-      entityProviderAddress,
+      entityRegistryAddress,
       boardProposalAuthorization.entityId,
-      entityProviderDomain.boardEpoch,
+      entityRegistryDomain.boardEpoch,
       boardProposalAuthorization.newBoardHash,
       boardProposalAuthorization.authority,
       boardProposalAuthorization.actionNonce,
-    )).to.equal(hashBoardProposalHankoPayload(entityProviderDomain, boardProposalAuthorization));
-    expect(await entityProvider.encodeBoardProposalHankoPayload(
-      boardProposalAuthorization.entityId,
-      boardProposalAuthorization.newBoardHash,
-      boardProposalAuthorization.authority,
-      boardProposalAuthorization.actionNonce,
-    )).to.equal(encodeBoardProposalHankoPayload(entityProviderDomain, boardProposalAuthorization));
-    expect(await entityProvider.computeBoardProposalHash(
+    )).to.equal(hashBoardProposalHankoPayload(entityRegistryDomain, boardProposalAuthorization));
+    expect(await entityRegistry.encodeBoardProposalHankoPayload(
       boardProposalAuthorization.entityId,
       boardProposalAuthorization.newBoardHash,
       boardProposalAuthorization.authority,
       boardProposalAuthorization.actionNonce,
-    )).to.equal(hashBoardProposalHankoPayload(entityProviderDomain, boardProposalAuthorization));
+    )).to.equal(encodeBoardProposalHankoPayload(entityRegistryDomain, boardProposalAuthorization));
+    expect(await entityRegistry.computeBoardProposalHash(
+      boardProposalAuthorization.entityId,
+      boardProposalAuthorization.newBoardHash,
+      boardProposalAuthorization.authority,
+      boardProposalAuthorization.actionNonce,
+    )).to.equal(hashBoardProposalHankoPayload(entityRegistryDomain, boardProposalAuthorization));
     expect(await hankoCodec.encodeBoardProposalCancelHankoPayloadForDomain(
       BOARD_PROPOSAL_CANCEL_HANKO_DOMAIN,
       chainId,
-      entityProviderAddress,
+      entityRegistryAddress,
       boardProposalCancelAuthorization.entityId,
-      entityProviderDomain.boardEpoch,
+      entityRegistryDomain.boardEpoch,
       boardProposalCancelAuthorization.proposedBoardHash,
       boardProposalCancelAuthorization.proposedBy,
       boardProposalCancelAuthorization.cancelledBy,
       boardProposalCancelAuthorization.actionNonce,
-    )).to.equal(encodeBoardProposalCancelHankoPayload(entityProviderDomain, boardProposalCancelAuthorization));
+    )).to.equal(encodeBoardProposalCancelHankoPayload(entityRegistryDomain, boardProposalCancelAuthorization));
     expect(await hankoCodec.computeBoardProposalCancelHankoHashForDomain(
       BOARD_PROPOSAL_CANCEL_HANKO_DOMAIN,
       chainId,
-      entityProviderAddress,
+      entityRegistryAddress,
       boardProposalCancelAuthorization.entityId,
-      entityProviderDomain.boardEpoch,
+      entityRegistryDomain.boardEpoch,
       boardProposalCancelAuthorization.proposedBoardHash,
       boardProposalCancelAuthorization.proposedBy,
       boardProposalCancelAuthorization.cancelledBy,
       boardProposalCancelAuthorization.actionNonce,
-    )).to.equal(hashBoardProposalCancelHankoPayload(entityProviderDomain, boardProposalCancelAuthorization));
-    expect(await entityProvider.encodeBoardProposalCancelHankoPayload(
-      boardProposalCancelAuthorization.entityId,
-      boardProposalCancelAuthorization.proposedBoardHash,
-      boardProposalCancelAuthorization.proposedBy,
-      boardProposalCancelAuthorization.cancelledBy,
-      boardProposalCancelAuthorization.actionNonce,
-    )).to.equal(encodeBoardProposalCancelHankoPayload(entityProviderDomain, boardProposalCancelAuthorization));
-    expect(await entityProvider.computeBoardProposalCancelHash(
+    )).to.equal(hashBoardProposalCancelHankoPayload(entityRegistryDomain, boardProposalCancelAuthorization));
+    expect(await entityRegistry.encodeBoardProposalCancelHankoPayload(
       boardProposalCancelAuthorization.entityId,
       boardProposalCancelAuthorization.proposedBoardHash,
       boardProposalCancelAuthorization.proposedBy,
       boardProposalCancelAuthorization.cancelledBy,
       boardProposalCancelAuthorization.actionNonce,
-    )).to.equal(hashBoardProposalCancelHankoPayload(entityProviderDomain, boardProposalCancelAuthorization));
+    )).to.equal(encodeBoardProposalCancelHankoPayload(entityRegistryDomain, boardProposalCancelAuthorization));
+    expect(await entityRegistry.computeBoardProposalCancelHash(
+      boardProposalCancelAuthorization.entityId,
+      boardProposalCancelAuthorization.proposedBoardHash,
+      boardProposalCancelAuthorization.proposedBy,
+      boardProposalCancelAuthorization.cancelledBy,
+      boardProposalCancelAuthorization.actionNonce,
+    )).to.equal(hashBoardProposalCancelHankoPayload(entityRegistryDomain, boardProposalCancelAuthorization));
 
     const batch = emptyBatch();
     const encodedBatch = encodeBatch(batch);
@@ -643,39 +643,39 @@ describe('canonical on-chain Hanko domains', function () {
 
   it('executes entityTransferTokens and rejects replay, wrong-chain, and wrong-provider signatures', async function () {
     const fixture = await loadFixture(deployFixture);
-    const { entityNumber, entityPrivateKey, entityProvider, otherEntityProvider, recipient } = fixture;
+    const { entityNumber, entityPrivateKey, entityRegistry, otherEntityRegistry, recipient } = fixture;
     const chainId = (await ethers.provider.getNetwork()).chainId;
     const tokenId = entityNumber;
     const amount = 100n;
     const source = entityAddress(entityNumber);
-    const domain = { chainId, entityProviderAddress: await entityProvider.getAddress(), boardEpoch: 0n };
+    const domain = { chainId, entityRegistryAddress: await entityRegistry.getAddress(), boardEpoch: 0n };
     const authorization = { entityNumber, to: recipient.address, tokenId, amount, actionNonce: 1 };
     const transferHash = hashEntityTransferHankoPayload(domain, authorization);
     const hanko = buildSingleSignerHanko(entityId(entityNumber), transferHash, entityPrivateKey);
 
-    const sourceBefore = await entityProvider.balanceOf(source, tokenId);
-    const transferTx = await entityProvider.entityTransferTokens(
+    const sourceBefore = await entityRegistry.balanceOf(source, tokenId);
+    const transferTx = await entityRegistry.entityTransferTokens(
       entityNumber, recipient.address, tokenId, amount, hanko,
     );
-    const transferEvent = exactActionReceipt(entityProvider, await transferTx.wait());
+    const transferEvent = exactActionReceipt(entityRegistry, await transferTx.wait());
     expect(transferEvent.args.entityId).to.equal(entityId(entityNumber));
     expect(transferEvent.args.actionNonce).to.equal(1n);
     expect(transferEvent.args.actionHash).to.equal(transferHash);
     expect(transferEvent.args.actionKind).to.equal(BigInt(ONCHAIN_HANKO_GOLDEN_ACTION_RECEIPT.kinds.entityTransfer));
-    expect(await entityProvider.balanceOf(source, tokenId)).to.equal(sourceBefore - amount);
-    expect(await entityProvider.balanceOf(recipient.address, tokenId)).to.equal(amount);
-    expect(await entityProvider.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32))).to.equal(1);
+    expect(await entityRegistry.balanceOf(source, tokenId)).to.equal(sourceBefore - amount);
+    expect(await entityRegistry.balanceOf(recipient.address, tokenId)).to.equal(amount);
+    expect(await entityRegistry.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32))).to.equal(1);
 
     const assertPrimaryUnchanged = async (attempt: () => Promise<unknown>): Promise<void> => {
-      const nonceBefore = await entityProvider.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32));
-      const sourceBalance = await entityProvider.balanceOf(source, tokenId);
-      const recipientBalance = await entityProvider.balanceOf(recipient.address, tokenId);
+      const nonceBefore = await entityRegistry.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32));
+      const sourceBalance = await entityRegistry.balanceOf(source, tokenId);
+      const recipientBalance = await entityRegistry.balanceOf(recipient.address, tokenId);
       await expect(attempt()).to.be.revertedWith('Invalid entity signature');
-      expect(await entityProvider.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32))).to.equal(nonceBefore);
-      expect(await entityProvider.balanceOf(source, tokenId)).to.equal(sourceBalance);
-      expect(await entityProvider.balanceOf(recipient.address, tokenId)).to.equal(recipientBalance);
+      expect(await entityRegistry.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32))).to.equal(nonceBefore);
+      expect(await entityRegistry.balanceOf(source, tokenId)).to.equal(sourceBalance);
+      expect(await entityRegistry.balanceOf(recipient.address, tokenId)).to.equal(recipientBalance);
     };
-    await assertPrimaryUnchanged(() => entityProvider.entityTransferTokens(
+    await assertPrimaryUnchanged(() => entityRegistry.entityTransferTokens(
       entityNumber, recipient.address, tokenId, amount, hanko,
     ));
 
@@ -683,23 +683,23 @@ describe('canonical on-chain Hanko domains', function () {
     const wrongChainHanko = buildSingleSignerHanko(entityId(entityNumber), hashEntityTransferHankoPayload(
       { ...domain, chainId: chainId + 1n }, wrongChainAuthorization,
     ), entityPrivateKey);
-    await assertPrimaryUnchanged(() => entityProvider.entityTransferTokens(
+    await assertPrimaryUnchanged(() => entityRegistry.entityTransferTokens(
       entityNumber, recipient.address, tokenId, amount, wrongChainHanko,
     ));
 
-    const otherSourceBefore = await otherEntityProvider.balanceOf(source, tokenId);
-    const otherNonceBefore = await otherEntityProvider.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32));
-    await expect(otherEntityProvider.entityTransferTokens(
+    const otherSourceBefore = await otherEntityRegistry.balanceOf(source, tokenId);
+    const otherNonceBefore = await otherEntityRegistry.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32));
+    await expect(otherEntityRegistry.entityTransferTokens(
       entityNumber, recipient.address, tokenId, amount, hanko,
     )).to.be.revertedWith('Invalid entity signature');
-    expect(await otherEntityProvider.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32))).to.equal(otherNonceBefore);
-    expect(await otherEntityProvider.balanceOf(source, tokenId)).to.equal(otherSourceBefore);
-    expect(await otherEntityProvider.balanceOf(recipient.address, tokenId)).to.equal(0);
+    expect(await otherEntityRegistry.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32))).to.equal(otherNonceBefore);
+    expect(await otherEntityRegistry.balanceOf(source, tokenId)).to.equal(otherSourceBefore);
+    expect(await otherEntityRegistry.balanceOf(recipient.address, tokenId)).to.equal(0);
   });
 
   it('publishes one exact action receipt identity for deterministic reconciliation', async function () {
-    const { entityProvider } = await loadFixture(deployFixture);
-    const event = entityProvider.interface.getEvent('EntityProviderActionExecuted');
+    const { entityRegistry } = await loadFixture(deployFixture);
+    const event = entityRegistry.interface.getEvent('EntityRegistryActionExecuted');
     expect(event.topicHash).to.equal(ONCHAIN_HANKO_GOLDEN_ACTION_RECEIPT.topic);
     expect(event.inputs.map((input) => [input.name, input.type, input.indexed])).to.deep.equal([
       ['entityId', 'bytes32', true],
@@ -707,7 +707,7 @@ describe('canonical on-chain Hanko domains', function () {
       ['actionHash', 'bytes32', true],
       ['actionKind', 'uint8', false],
     ]);
-    const cancelled = entityProvider.interface.getEvent('EntityProviderActionCancelled');
+    const cancelled = entityRegistry.interface.getEvent('EntityRegistryActionCancelled');
     expect(cancelled.topicHash).to.equal(ONCHAIN_HANKO_GOLDEN_ACTION_CANCEL_RECEIPT.topic);
     expect(cancelled.inputs.map((input) => [input.name, input.type, input.indexed])).to.deep.equal([
       ['entityId', 'bytes32', true],
@@ -719,12 +719,12 @@ describe('canonical on-chain Hanko domains', function () {
   });
 
   it('keeps transfer and release in one replay-protected action nonce lane', async function () {
-    const { depository, entityNumber, entityPrivateKey, entityProvider, recipient } = await loadFixture(deployFixture);
+    const { depository, entityNumber, entityPrivateKey, entityRegistry, recipient } = await loadFixture(deployFixture);
     const chainId = (await ethers.provider.getNetwork()).chainId;
-    const providerDomain = { chainId, entityProviderAddress: await entityProvider.getAddress(), boardEpoch: 0n };
+    const providerDomain = { chainId, entityRegistryAddress: await entityRegistry.getAddress(), boardEpoch: 0n };
     const numberedEntityId = entityId(entityNumber);
     const depositoryAddress = await depository.getAddress();
-    const [, dividendTokenId] = await entityProvider.getTokenIds(entityNumber);
+    const [, dividendTokenId] = await entityRegistry.getTokenIds(entityNumber);
     const transferAuthorization = {
       entityNumber,
       to: recipient.address,
@@ -751,7 +751,7 @@ describe('canonical on-chain Hanko domains', function () {
       entityPrivateKey,
     );
 
-    await expect(entityProvider.releaseControlShares(
+    await expect(entityRegistry.releaseControlShares(
       entityNumber,
       depositoryAddress,
       releaseAuthorization.controlAmount,
@@ -759,18 +759,18 @@ describe('canonical on-chain Hanko domains', function () {
       releaseAuthorization.purpose,
       transferHanko,
     )).to.be.revertedWith('Invalid entity signature');
-    expect(await entityProvider.entityActionNonces(numberedEntityId)).to.equal(0n);
+    expect(await entityRegistry.entityActionNonces(numberedEntityId)).to.equal(0n);
 
-    await expect(entityProvider.entityTransferTokens(
+    await expect(entityRegistry.entityTransferTokens(
       entityNumber,
       transferAuthorization.to,
       transferAuthorization.tokenId,
       transferAuthorization.amount,
       transferHanko,
     )).to.not.revert(ethers);
-    expect(await entityProvider.entityActionNonces(numberedEntityId)).to.equal(1n);
+    expect(await entityRegistry.entityActionNonces(numberedEntityId)).to.equal(1n);
 
-    await expect(entityProvider.releaseControlShares(
+    await expect(entityRegistry.releaseControlShares(
       entityNumber,
       depositoryAddress,
       releaseAuthorization.controlAmount,
@@ -778,17 +778,17 @@ describe('canonical on-chain Hanko domains', function () {
       releaseAuthorization.purpose,
       staleReleaseHanko,
     )).to.be.revertedWith('Invalid entity signature');
-    expect(await entityProvider.entityActionNonces(numberedEntityId)).to.equal(1n);
+    expect(await entityRegistry.entityActionNonces(numberedEntityId)).to.equal(1n);
 
     const nextReleaseAuthorization = { ...releaseAuthorization, actionNonce: 2n };
     const nextReleaseHash = hashReleaseControlSharesHankoPayload(providerDomain, nextReleaseAuthorization);
     const nextReleaseHanko = buildSingleSignerHanko(numberedEntityId, nextReleaseHash, entityPrivateKey);
-    const [controlTokenId] = await entityProvider.getTokenIds(entityNumber);
-    // Redesign: only the EntityProvider may list; the release below self-registers the share id.
+    const [controlTokenId] = await entityRegistry.getTokenIds(entityNumber);
+    // Redesign: only the EntityRegistry may list; the release below self-registers the share id.
     await expect(depository.connect(recipient).registerExternalToken(
-      2, await entityProvider.getAddress(), controlTokenId,
+      2, await entityRegistry.getAddress(), controlTokenId,
     )).to.be.revertedWithCustomError(depository, 'E2');
-    const releaseTx = await entityProvider.releaseControlShares(
+    const releaseTx = await entityRegistry.releaseControlShares(
       entityNumber,
       depositoryAddress,
       nextReleaseAuthorization.controlAmount,
@@ -796,7 +796,7 @@ describe('canonical on-chain Hanko domains', function () {
       nextReleaseAuthorization.purpose,
       nextReleaseHanko,
     );
-    const releaseEvent = exactActionReceipt(entityProvider, await releaseTx.wait());
+    const releaseEvent = exactActionReceipt(entityRegistry, await releaseTx.wait());
     expect(releaseEvent.args.actionNonce).to.equal(2n);
     expect(releaseEvent.args.actionHash).to.equal(nextReleaseHash);
     expect(releaseEvent.args.actionKind).to.equal(BigInt(ONCHAIN_HANKO_GOLDEN_ACTION_RECEIPT.kinds.releaseControlShares));
@@ -806,8 +806,8 @@ describe('canonical on-chain Hanko domains', function () {
     const {
       entityNumber,
       entityPrivateKey,
-      entityProvider,
-      otherEntityProvider,
+      entityRegistry,
+      otherEntityRegistry,
       recipient,
     } = await loadFixture(deployFixture);
     const chainId = (await ethers.provider.getNetwork()).chainId;
@@ -823,7 +823,7 @@ describe('canonical on-chain Hanko domains', function () {
     };
     const primaryDomain = {
       chainId,
-      entityProviderAddress: await entityProvider.getAddress(),
+      entityRegistryAddress: await entityRegistry.getAddress(),
       boardEpoch: 0n,
     };
     const transferHash = hashEntityTransferHankoPayload(primaryDomain, transferAuthorization);
@@ -835,7 +835,7 @@ describe('canonical on-chain Hanko domains', function () {
       [
         'CANCEL_ENTITY_PROVIDER_ACTION',
         chainId,
-        primaryDomain.entityProviderAddress,
+        primaryDomain.entityRegistryAddress,
         entityNumber,
         primaryDomain.boardEpoch,
         actionNonce,
@@ -849,7 +849,7 @@ describe('canonical on-chain Hanko domains', function () {
       [
         'CANCEL_ENTITY_PROVIDER_ACTION',
         chainId + 1n,
-        primaryDomain.entityProviderAddress,
+        primaryDomain.entityRegistryAddress,
         entityNumber,
         primaryDomain.boardEpoch,
         actionNonce,
@@ -862,72 +862,72 @@ describe('canonical on-chain Hanko domains', function () {
       wrongChainCancelHash,
       entityPrivateKey,
     );
-    await expect((entityProvider as unknown as {
-      cancelEntityProviderAction: (
+    await expect((entityRegistry as unknown as {
+      cancelEntityRegistryAction: (
         entityNumber: bigint,
         actionHash: string,
         actionKind: number,
         hanko: string,
       ) => Promise<unknown>;
-    }).cancelEntityProviderAction(
+    }).cancelEntityRegistryAction(
       entityNumber,
       transferHash,
       actionKind,
       wrongChainCancelHanko,
     )).to.be.revertedWith('Invalid entity signature');
-    await expect((otherEntityProvider as unknown as {
-      cancelEntityProviderAction: (
+    await expect((otherEntityRegistry as unknown as {
+      cancelEntityRegistryAction: (
         entityNumber: bigint,
         actionHash: string,
         actionKind: number,
         hanko: string,
       ) => Promise<unknown>;
-    }).cancelEntityProviderAction(
+    }).cancelEntityRegistryAction(
       entityNumber,
       transferHash,
       actionKind,
       cancelHanko,
     )).to.be.revertedWith('Invalid entity signature');
-    expect(await entityProvider.entityActionNonces(numberedEntityId)).to.equal(0n);
-    expect(await otherEntityProvider.entityActionNonces(numberedEntityId)).to.equal(0n);
-    const cancelTx = await (entityProvider as unknown as {
-      cancelEntityProviderAction: (
+    expect(await entityRegistry.entityActionNonces(numberedEntityId)).to.equal(0n);
+    expect(await otherEntityRegistry.entityActionNonces(numberedEntityId)).to.equal(0n);
+    const cancelTx = await (entityRegistry as unknown as {
+      cancelEntityRegistryAction: (
         entityNumber: bigint,
         actionHash: string,
         actionKind: number,
         hanko: string,
       ) => Promise<{ wait: () => Promise<ContractTransactionReceipt | null> }>;
-    }).cancelEntityProviderAction(entityNumber, transferHash, actionKind, cancelHanko);
+    }).cancelEntityRegistryAction(entityNumber, transferHash, actionKind, cancelHanko);
     const cancelReceipt = await cancelTx.wait();
     const cancelEvents = (cancelReceipt?.logs ?? [])
-      .filter((log) => log.address.toLowerCase() === String(entityProvider.target).toLowerCase())
-      .map((log) => entityProvider.interface.parseLog(log))
-      .filter((event): event is LogDescription => event?.name === 'EntityProviderActionCancelled');
+      .filter((log) => log.address.toLowerCase() === String(entityRegistry.target).toLowerCase())
+      .map((log) => entityRegistry.interface.parseLog(log))
+      .filter((event): event is LogDescription => event?.name === 'EntityRegistryActionCancelled');
     expect(cancelEvents).to.have.length(1);
     expect(cancelEvents[0]!.args.entityId).to.equal(numberedEntityId);
     expect(cancelEvents[0]!.args.actionNonce).to.equal(actionNonce);
     expect(cancelEvents[0]!.args.cancelledActionHash).to.equal(transferHash);
     expect(cancelEvents[0]!.args.cancelledActionKind).to.equal(BigInt(actionKind));
     expect(cancelEvents[0]!.args.cancelHash).to.equal(cancelHash);
-    expect(await entityProvider.entityActionNonces(numberedEntityId)).to.equal(actionNonce);
+    expect(await entityRegistry.entityActionNonces(numberedEntityId)).to.equal(actionNonce);
 
-    await expect(entityProvider.entityTransferTokens(
+    await expect(entityRegistry.entityTransferTokens(
       entityNumber,
       recipient.address,
       entityNumber,
       1n,
       transferHanko,
     )).to.be.revertedWith('Invalid entity signature');
-    expect(await entityProvider.entityActionNonces(numberedEntityId)).to.equal(actionNonce);
+    expect(await entityRegistry.entityActionNonces(numberedEntityId)).to.equal(actionNonce);
 
     const otherDomain = {
       chainId,
-      entityProviderAddress: await otherEntityProvider.getAddress(),
+      entityRegistryAddress: await otherEntityRegistry.getAddress(),
       boardEpoch: 0n,
     };
     const otherTransferHash = hashEntityTransferHankoPayload(otherDomain, transferAuthorization);
     const otherTransferHanko = buildSingleSignerHanko(numberedEntityId, otherTransferHash, entityPrivateKey);
-    await expect(otherEntityProvider.entityTransferTokens(
+    await expect(otherEntityRegistry.entityTransferTokens(
       entityNumber,
       recipient.address,
       entityNumber,
@@ -939,7 +939,7 @@ describe('canonical on-chain Hanko domains', function () {
       [
         'CANCEL_ENTITY_PROVIDER_ACTION',
         chainId,
-        otherDomain.entityProviderAddress,
+        otherDomain.entityRegistryAddress,
         entityNumber,
         otherDomain.boardEpoch,
         actionNonce,
@@ -952,33 +952,33 @@ describe('canonical on-chain Hanko domains', function () {
       staleOtherCancelHash,
       entityPrivateKey,
     );
-    await expect((otherEntityProvider as unknown as {
-      cancelEntityProviderAction: (
+    await expect((otherEntityRegistry as unknown as {
+      cancelEntityRegistryAction: (
         entityNumber: bigint,
         actionHash: string,
         actionKind: number,
         hanko: string,
       ) => Promise<unknown>;
-    }).cancelEntityProviderAction(
+    }).cancelEntityRegistryAction(
       entityNumber,
       otherTransferHash,
       actionKind,
       staleOtherCancelHanko,
     )).to.be.revertedWith('Invalid entity signature');
-    expect(await otherEntityProvider.entityActionNonces(numberedEntityId)).to.equal(actionNonce);
+    expect(await otherEntityRegistry.entityActionNonces(numberedEntityId)).to.equal(actionNonce);
   });
 
   it('executes releaseControlShares and rejects replay, wrong-chain, and wrong-provider signatures', async function () {
     const fixture = await loadFixture(deployFixture);
-    const { depository, entityNumber, entityPrivateKey, entityProvider, otherEntityProvider } = fixture;
+    const { depository, entityNumber, entityPrivateKey, entityRegistry, otherEntityRegistry } = fixture;
     const chainId = (await ethers.provider.getNetwork()).chainId;
     const depositoryAddress = await depository.getAddress();
-    const [controlTokenId, dividendTokenId] = await entityProvider.getTokenIds(entityNumber);
+    const [controlTokenId, dividendTokenId] = await entityRegistry.getTokenIds(entityNumber);
     const source = entityAddress(entityNumber);
     const controlAmount = 100n;
     const dividendAmount = 200n;
     const purpose = 'Series A';
-    const domain = { chainId, entityProviderAddress: await entityProvider.getAddress(), boardEpoch: 0n };
+    const domain = { chainId, entityRegistryAddress: await entityRegistry.getAddress(), boardEpoch: 0n };
     const authorization = {
       entityNumber,
       recipientAddress: depositoryAddress,
@@ -989,50 +989,50 @@ describe('canonical on-chain Hanko domains', function () {
     };
     const releaseHash = hashReleaseControlSharesHankoPayload(domain, authorization);
     const hanko = buildSingleSignerHanko(entityId(entityNumber), releaseHash, entityPrivateKey);
-    const controlBefore = await entityProvider.balanceOf(source, controlTokenId);
-    const dividendBefore = await entityProvider.balanceOf(source, dividendTokenId);
+    const controlBefore = await entityRegistry.balanceOf(source, controlTokenId);
+    const dividendBefore = await entityRegistry.balanceOf(source, dividendTokenId);
 
     expect(await depository.getTokensLength()).to.equal(1n);
-    const releaseTx = await entityProvider.releaseControlShares(
+    const releaseTx = await entityRegistry.releaseControlShares(
       entityNumber, depositoryAddress, controlAmount, dividendAmount,
       purpose, hanko,
     );
-    const releaseEvent = exactActionReceipt(entityProvider, await releaseTx.wait());
+    const releaseEvent = exactActionReceipt(entityRegistry, await releaseTx.wait());
     expect(releaseEvent.args.entityId).to.equal(entityId(entityNumber));
     expect(releaseEvent.args.actionNonce).to.equal(1n);
     expect(releaseEvent.args.actionHash).to.equal(releaseHash);
     expect(releaseEvent.args.actionKind).to.equal(BigInt(ONCHAIN_HANKO_GOLDEN_ACTION_RECEIPT.kinds.releaseControlShares));
-    expect(await entityProvider.balanceOf(source, controlTokenId)).to.equal(controlBefore - controlAmount);
-    expect(await entityProvider.balanceOf(source, dividendTokenId)).to.equal(dividendBefore - dividendAmount);
-    expect(await entityProvider.balanceOf(depositoryAddress, controlTokenId)).to.equal(controlAmount);
-    expect(await entityProvider.balanceOf(depositoryAddress, dividendTokenId)).to.equal(dividendAmount);
+    expect(await entityRegistry.balanceOf(source, controlTokenId)).to.equal(controlBefore - controlAmount);
+    expect(await entityRegistry.balanceOf(source, dividendTokenId)).to.equal(dividendBefore - dividendAmount);
+    expect(await entityRegistry.balanceOf(depositoryAddress, controlTokenId)).to.equal(controlAmount);
+    expect(await entityRegistry.balanceOf(depositoryAddress, dividendTokenId)).to.equal(dividendAmount);
     expect(await depository.getTokensLength()).to.equal(3n);
     const controlMetadata = await depository._tokens(1n);
     const dividendMetadata = await depository._tokens(2n);
-    expect(controlMetadata.contractAddress).to.equal(await entityProvider.getAddress());
+    expect(controlMetadata.contractAddress).to.equal(await entityRegistry.getAddress());
     expect(controlMetadata.externalTokenId).to.equal(controlTokenId);
     expect(controlMetadata.tokenType).to.equal(2n);
-    expect(dividendMetadata.contractAddress).to.equal(await entityProvider.getAddress());
+    expect(dividendMetadata.contractAddress).to.equal(await entityRegistry.getAddress());
     expect(dividendMetadata.externalTokenId).to.equal(dividendTokenId);
     expect(dividendMetadata.tokenType).to.equal(2n);
     expect(await depository._reserves(entityId(entityNumber), 1n)).to.equal(controlAmount);
     expect(await depository._reserves(entityId(entityNumber), 2n)).to.equal(dividendAmount);
-    expect(await entityProvider.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32))).to.equal(1);
+    expect(await entityRegistry.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32))).to.equal(1);
 
     const assertPrimaryUnchanged = async (attempt: () => Promise<unknown>): Promise<void> => {
-      const nonceBefore = await entityProvider.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32));
-      const sourceControl = await entityProvider.balanceOf(source, controlTokenId);
-      const sourceDividend = await entityProvider.balanceOf(source, dividendTokenId);
-      const targetControl = await entityProvider.balanceOf(depositoryAddress, controlTokenId);
-      const targetDividend = await entityProvider.balanceOf(depositoryAddress, dividendTokenId);
+      const nonceBefore = await entityRegistry.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32));
+      const sourceControl = await entityRegistry.balanceOf(source, controlTokenId);
+      const sourceDividend = await entityRegistry.balanceOf(source, dividendTokenId);
+      const targetControl = await entityRegistry.balanceOf(depositoryAddress, controlTokenId);
+      const targetDividend = await entityRegistry.balanceOf(depositoryAddress, dividendTokenId);
       await expect(attempt()).to.be.revertedWith('Invalid entity signature');
-      expect(await entityProvider.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32))).to.equal(nonceBefore);
-      expect(await entityProvider.balanceOf(source, controlTokenId)).to.equal(sourceControl);
-      expect(await entityProvider.balanceOf(source, dividendTokenId)).to.equal(sourceDividend);
-      expect(await entityProvider.balanceOf(depositoryAddress, controlTokenId)).to.equal(targetControl);
-      expect(await entityProvider.balanceOf(depositoryAddress, dividendTokenId)).to.equal(targetDividend);
+      expect(await entityRegistry.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32))).to.equal(nonceBefore);
+      expect(await entityRegistry.balanceOf(source, controlTokenId)).to.equal(sourceControl);
+      expect(await entityRegistry.balanceOf(source, dividendTokenId)).to.equal(sourceDividend);
+      expect(await entityRegistry.balanceOf(depositoryAddress, controlTokenId)).to.equal(targetControl);
+      expect(await entityRegistry.balanceOf(depositoryAddress, dividendTokenId)).to.equal(targetDividend);
     };
-    await assertPrimaryUnchanged(() => entityProvider.releaseControlShares(
+    await assertPrimaryUnchanged(() => entityRegistry.releaseControlShares(
       entityNumber, depositoryAddress, controlAmount, dividendAmount,
       purpose, hanko,
     ));
@@ -1041,22 +1041,22 @@ describe('canonical on-chain Hanko domains', function () {
     const wrongChainHanko = buildSingleSignerHanko(entityId(entityNumber), hashReleaseControlSharesHankoPayload(
       { ...domain, chainId: chainId + 1n }, wrongChainAuthorization,
     ), entityPrivateKey);
-    await assertPrimaryUnchanged(() => entityProvider.releaseControlShares(
+    await assertPrimaryUnchanged(() => entityRegistry.releaseControlShares(
       entityNumber, depositoryAddress, controlAmount, dividendAmount,
       purpose, wrongChainHanko,
     ));
 
-    const otherControlBefore = await otherEntityProvider.balanceOf(source, controlTokenId);
-    const otherDividendBefore = await otherEntityProvider.balanceOf(source, dividendTokenId);
-    const otherNonceBefore = await otherEntityProvider.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32));
-    await expect(otherEntityProvider.releaseControlShares(
+    const otherControlBefore = await otherEntityRegistry.balanceOf(source, controlTokenId);
+    const otherDividendBefore = await otherEntityRegistry.balanceOf(source, dividendTokenId);
+    const otherNonceBefore = await otherEntityRegistry.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32));
+    await expect(otherEntityRegistry.releaseControlShares(
       entityNumber, depositoryAddress, controlAmount, dividendAmount,
       purpose, hanko,
-    )).to.be.revertedWithCustomError(otherEntityProvider, 'ShareDepositoryRequired');
-    expect(await otherEntityProvider.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32))).to.equal(otherNonceBefore);
-    expect(await otherEntityProvider.balanceOf(source, controlTokenId)).to.equal(otherControlBefore);
-    expect(await otherEntityProvider.balanceOf(source, dividendTokenId)).to.equal(otherDividendBefore);
-    expect(await otherEntityProvider.balanceOf(depositoryAddress, controlTokenId)).to.equal(0);
-    expect(await otherEntityProvider.balanceOf(depositoryAddress, dividendTokenId)).to.equal(0);
+    )).to.be.revertedWithCustomError(otherEntityRegistry, 'ShareDepositoryRequired');
+    expect(await otherEntityRegistry.entityActionNonces(ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32))).to.equal(otherNonceBefore);
+    expect(await otherEntityRegistry.balanceOf(source, controlTokenId)).to.equal(otherControlBefore);
+    expect(await otherEntityRegistry.balanceOf(source, dividendTokenId)).to.equal(otherDividendBefore);
+    expect(await otherEntityRegistry.balanceOf(depositoryAddress, controlTokenId)).to.equal(0);
+    expect(await otherEntityRegistry.balanceOf(depositoryAddress, dividendTokenId)).to.equal(0);
   });
 });

@@ -58,7 +58,7 @@ const initialState = (): EntityState => ({
     jurisdiction: {
       address: depository,
       name: 'overlap-regression',
-      entityProviderAddress: depository,
+      entityRegistryAddress: depository,
       depositoryAddress: depository,
       chainId: 31337,
     },

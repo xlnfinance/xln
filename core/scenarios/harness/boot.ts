@@ -420,7 +420,7 @@ export async function bootScenario(config: ScenarioConfig): Promise<ScenarioBoot
   const jurisdiction = createJurisdictionConfig(
     jReplicaName,
     jadapter.addresses.depository,
-    jadapter.addresses.entityProvider,
+    jadapter.addresses.entityRegistry,
     jurisdictionRpcUrl,
     Number(jadapter.chainId || 31337),
   );
@@ -437,7 +437,7 @@ export async function bootScenario(config: ScenarioConfig): Promise<ScenarioBoot
 type ScenarioBoardIdentity = Readonly<{
   signer: string;
   privateKey: Uint8Array;
-  /** abi.encode(Board); EntityProvider registration takes the preimage. */
+  /** abi.encode(Board); EntityRegistry registration takes the preimage. */
   encodedBoard: string;
   boardHash: string;
 }>;
@@ -479,8 +479,8 @@ export async function registerEntities(
   // 1. Compute board hashes and register on-chain
   const boardIdentities = entities.map(entity => computeBoardIdentity(env, entity.signer));
   const encodedBoards = boardIdentities.map(identity => identity.encodedBoard);
-  const nextEntityNumber = await jadapter.entityProvider.nextNumber();
-  const registerTx = await jadapter.entityProvider.registerNumberedEntitiesBatch(encodedBoards);
+  const nextEntityNumber = await jadapter.entityRegistry.nextNumber();
+  const registerTx = await jadapter.entityRegistry.registerNumberedEntitiesBatch(encodedBoards);
   const registerReceipt = await registerTx.wait();
   if (!registerReceipt || registerReceipt.status === 0) {
     throw new Error('registerNumberedEntitiesBatch failed');
@@ -634,9 +634,9 @@ export function createJReplica(
     position,
     contracts: {
       depository: depositoryAddress,
-      entityProvider: '0x0000000000000000000000000000000000000000',
+      entityRegistry: '0x0000000000000000000000000000000000000000',
       account: '',
-      deltaTransformer: '',
+      clauseEvaluator: '',
     }
   };
 
@@ -667,8 +667,8 @@ export async function bindScenarioJReplica(
     chainId,
     watcherConfirmationDepth: Number(confirmationDepth),
     depositoryAddress: adapter.addresses.depository,
-    entityProviderAddress: adapter.addresses.entityProvider,
-    entityProviderDeploymentBlock: adapter.entityProviderDeploymentBlock,
+    entityRegistryAddress: adapter.addresses.entityRegistry,
+    entityRegistryDeploymentBlock: adapter.entityRegistryDeploymentBlock,
     contracts: { ...adapter.addresses },
     tokenRegistry,
   });
@@ -682,7 +682,7 @@ export async function bindScenarioJReplica(
 export function createJurisdictionConfig(
   name: string,
   depositoryAddress: string,
-  entityProviderAddress: string = '0x0000000000000000000000000000000000000000',
+  entityRegistryAddress: string = '0x0000000000000000000000000000000000000000',
   address: string = 'browservm://',
   chainId: number = 31337,
   // Cross-j derives wall-clock dispute deadlines from the settlement chain's
@@ -696,7 +696,7 @@ export function createJurisdictionConfig(
     address,
     name,
     chainId,
-    entityProviderAddress,
+    entityRegistryAddress,
     depositoryAddress,
     blockTimeMs,
     // Explicit dev floor: scenarios sign short test clocks and do not always

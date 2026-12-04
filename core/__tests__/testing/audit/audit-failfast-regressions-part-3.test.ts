@@ -253,7 +253,7 @@ const makeSingleSignerConfig = (): EntityState['config'] => ({
     name: 'AuditTestnet',
     chainId: 31337,
     depositoryAddress: `0x${'dd'.repeat(20)}`,
-    entityProviderAddress: `0x${'ee'.repeat(20)}`,
+    entityRegistryAddress: `0x${'ee'.repeat(20)}`,
   },
 });
 
@@ -266,7 +266,7 @@ const makeSingleSignerConfigFor = (signerId: string): EntityState['config'] => (
     name: 'AuditTestnet',
     chainId: 31337,
     depositoryAddress: `0x${'dd'.repeat(20)}`,
-    entityProviderAddress: `0x${'ee'.repeat(20)}`,
+    entityRegistryAddress: `0x${'ee'.repeat(20)}`,
   },
 });
 
@@ -348,13 +348,13 @@ const ensureCanonicalCommandBoardAuthority = async (env: RuntimeReplica, state: 
     candidate =>
       candidate.chainId === jurisdiction.chainId &&
       candidate.depositoryAddress?.toLowerCase() === jurisdiction.depositoryAddress.toLowerCase() &&
-      candidate.entityProviderAddress?.toLowerCase() === jurisdiction.entityProviderAddress.toLowerCase(),
+      candidate.entityRegistryAddress?.toLowerCase() === jurisdiction.entityRegistryAddress.toLowerCase(),
   );
   if (!replica) {
     replica = createJReplica(env, jurisdiction.name, jurisdiction.depositoryAddress);
     replica.chainId = jurisdiction.chainId;
     replica.contracts = { ...replica.contracts, depository: jurisdiction.depositoryAddress };
-    replica.contracts = { ...replica.contracts, entityProvider: jurisdiction.entityProviderAddress };
+    replica.contracts = { ...replica.contracts, entityRegistry: jurisdiction.entityRegistryAddress };
   }
   replica.watcherConfirmationDepth = 0;
   await installCanonicalRegisteredBoardAuthority(env, jurisdiction, state, boardHash);
@@ -668,9 +668,9 @@ describe('audit fail-fast regressions', () => {
       position: { x: 0, y: 0, z: 0 },
       contracts: {
         depository: `0x${'dd'.repeat(20)}`,
-        entityProvider: `0x${'ee'.repeat(20)}`,
+        entityRegistry: `0x${'ee'.repeat(20)}`,
         account: `0x${'aa'.repeat(20)}`,
-        deltaTransformer: `0x${'bb'.repeat(20)}`,
+        clauseEvaluator: `0x${'bb'.repeat(20)}`,
       },
     });
     const entityIsLeft = isLeftEntity(entityId, counterpartyId);

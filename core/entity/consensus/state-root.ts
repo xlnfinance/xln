@@ -67,7 +67,7 @@ export const ENTITY_STATE_ROOT_FIELDS = [
   'certifiedBoardState',
   'crontabState',
   'jBatchState',
-  'entityProviderActionState',
+  'entityRegistryActionState',
   'entityEncryptionPublicKey',
   'profile',
   'paybook',
@@ -376,9 +376,9 @@ const JURISDICTION_CONFIG_KEYS = new Set([
   'name',
   'chainId',
   'depositoryAddress',
-  'entityProviderAddress',
+  'entityRegistryAddress',
   'registrationBlock',
-  'entityProviderDeploymentBlock',
+  'entityRegistryDeploymentBlock',
   'blockTimeMs',
   'accountDisputeFloorSeconds',
   'rebalancePolicyUsd',
@@ -424,12 +424,12 @@ const projectConsensusConfigCommitment = (config: ConsensusConfig): Record<strin
           jurisdiction: {
             ...(jurisdiction.chainId !== undefined ? { chainId: jurisdiction.chainId } : {}),
             depositoryAddress: requireConsensusAddress(jurisdiction.depositoryAddress, 'depositoryAddress'),
-            entityProviderAddress: requireConsensusAddress(jurisdiction.entityProviderAddress, 'entityProviderAddress'),
+            entityRegistryAddress: requireConsensusAddress(jurisdiction.entityRegistryAddress, 'entityRegistryAddress'),
             ...(jurisdiction.registrationBlock !== undefined
               ? { registrationBlock: jurisdiction.registrationBlock }
               : {}),
-            ...(jurisdiction.entityProviderDeploymentBlock !== undefined
-              ? { entityProviderDeploymentBlock: jurisdiction.entityProviderDeploymentBlock }
+            ...(jurisdiction.entityRegistryDeploymentBlock !== undefined
+              ? { entityRegistryDeploymentBlock: jurisdiction.entityRegistryDeploymentBlock }
               : {}),
             ...(jurisdiction.blockTimeMs !== undefined ? { blockTimeMs: jurisdiction.blockTimeMs } : {}),
             ...(jurisdiction.accountDisputeFloorSeconds !== undefined

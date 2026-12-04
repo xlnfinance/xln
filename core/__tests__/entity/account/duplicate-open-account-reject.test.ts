@@ -24,14 +24,14 @@ test('a duplicate openAccount is rejected without halting the Runtime', async ()
   const jurisdiction = {
     name: 'duplicate-open-account', address: 'browservm://duplicate-open-account', chainId: 31337,
     depositoryAddress: '0x000000000000000000000000000000000000dEaD',
-    entityProviderAddress: '0x000000000000000000000000000000000000bEEF',
+    entityRegistryAddress: '0x000000000000000000000000000000000000bEEF',
   };
   env.activeJurisdiction = jurisdiction.name;
   env.state.jReplicas.set(jurisdiction.name, createTestJReplica({
     name: jurisdiction.name, chainId: jurisdiction.chainId,
-    contracts: { depository: jurisdiction.depositoryAddress, entityProvider: jurisdiction.entityProviderAddress,
+    contracts: { depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress,
       account: '0x000000000000000000000000000000000000ac01',
-      deltaTransformer: '0x000000000000000000000000000000000000de17' },
+      clauseEvaluator: '0x000000000000000000000000000000000000de17' },
   }));
   const drain = async () => {
     for (let step = 0; step < 12; step += 1) await processRuntime(env, []);

@@ -10,7 +10,7 @@ const buildInfos = readdirSync(buildInfoDir)
   .sort()
   .map(filename => JSON.parse(readFileSync(join(buildInfoDir, filename), 'utf8')));
 
-for (const contractName of ['Account', 'Depository', 'EntityProvider', 'DeltaTransformer']) {
+for (const contractName of ['Court', 'Depository', 'EntityRegistry', 'ClauseEvaluator']) {
   const artifact = JSON.parse(readFileSync(join(staticDir, `${contractName}.json`), 'utf8'));
   const matches = buildInfos.flatMap(buildInfo => {
     // Hardhat 3 prefixes locally-compiled sources with "project/" in build-info

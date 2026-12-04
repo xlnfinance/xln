@@ -15,11 +15,11 @@ test('MM startup registers primary and secondary pair-shard EOAs before recovery
   const previousPrimaryOnly = process.env['XLN_MESH_PRIMARY_JURISDICTION_ONLY'];
   const seed = 'mm-startup-pair-shard-signer-regression';
   const stack = (name: string, chainId: number, rpc: string) => ({
-    name, chainId, rpc, blockTimeMs: 1000, entityProviderDeploymentBlock: 1,
+    name, chainId, rpc, blockTimeMs: 1000, entityRegistryDeploymentBlock: 1,
     explorer: '', currency: 'TEST', status: 'active',
     contracts: {
-      entityProvider: `0x${'11'.repeat(20)}`, depository: `0x${'22'.repeat(20)}`,
-      account: `0x${'33'.repeat(20)}`, deltaTransformer: `0x${'44'.repeat(20)}`,
+      entityRegistry: `0x${'11'.repeat(20)}`, depository: `0x${'22'.repeat(20)}`,
+      account: `0x${'33'.repeat(20)}`, clauseEvaluator: `0x${'44'.repeat(20)}`,
     },
   });
   await Bun.write(join(directory, 'jurisdictions.json'), safeStringify({

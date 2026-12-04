@@ -65,7 +65,7 @@ export const validateCrossJurisdictionDisputeRoute = (
 };
 
 /**
- * Cross-j ProofBody must encode ≥1 DeltaTransformer pull.
+ * Cross-j ProofBody must encode ≥1 ClauseEvaluator pull.
  *
  * Why: registry settlement only runs inside applyPull. A signed ProofBody that
  * carries only payments/swaps on a route-bound disputeStart would finalize
@@ -76,19 +76,19 @@ export const validateCrossJurisdictionDisputeRoute = (
  * True when the signed ProofBody encodes at least one canonical Pull.
  *
  * An ABI-compatible custom transformer is still opaque executable logic: its
- * tuple shape does not grant it DeltaTransformer timing semantics. Conversely,
- * malformed bytes addressed to the canonical DeltaTransformer must fail loud,
+ * tuple shape does not grant it ClauseEvaluator timing semantics. Conversely,
+ * malformed bytes addressed to the canonical ClauseEvaluator must fail loud,
  * exactly as Solidity abi.decode would, rather than being misclassified as a
  * pull-free proof eligible for the role-gated non-starter acceptance path.
  */
 export const proofBodyPullDeadline = (
   proofBody: ProofBodyStruct,
-  canonicalDeltaTransformerAddress: string,
+  canonicalClauseEvaluatorAddress: string,
 ): number | undefined => {
-  if (!ethers.isAddress(canonicalDeltaTransformerAddress)) {
-    throw haltRuntimeFailure("DISPUTE_DELTA_TRANSFORMER_ADDRESS_INVALID", `DISPUTE_DELTA_TRANSFORMER_ADDRESS_INVALID:${canonicalDeltaTransformerAddress}`);
+  if (!ethers.isAddress(canonicalClauseEvaluatorAddress)) {
+    throw haltRuntimeFailure("DISPUTE_CLAUSE_EVALUATOR_ADDRESS_INVALID", `DISPUTE_CLAUSE_EVALUATOR_ADDRESS_INVALID:${canonicalClauseEvaluatorAddress}`);
   }
-  const canonicalAddress = canonicalDeltaTransformerAddress.toLowerCase();
+  const canonicalAddress = canonicalClauseEvaluatorAddress.toLowerCase();
   let deadline: number | undefined;
   for (const [transformerIndex, transformer] of proofBody.transformers.entries()) {
     if (String(transformer.transformerAddress).toLowerCase() !== canonicalAddress) continue;
@@ -115,9 +115,9 @@ export const proofBodyHasPulls = (proofBody: ProofBodyStruct, canonicalAddress: 
 export const assertCrossJurisdictionDisputeProofHasPulls = (
   proofBody: ProofBodyStruct,
   routeId: string,
-  canonicalDeltaTransformerAddress: string,
+  canonicalClauseEvaluatorAddress: string,
 ): void => {
-  if (!proofBodyHasPulls(proofBody, canonicalDeltaTransformerAddress)) {
+  if (!proofBodyHasPulls(proofBody, canonicalClauseEvaluatorAddress)) {
     throw haltRuntimeFailure("DISPUTE_START_CROSS_J_PROOF_PULLS_MISSING", `DISPUTE_START_CROSS_J_PROOF_PULLS_MISSING:${routeId}`);
   }
 };

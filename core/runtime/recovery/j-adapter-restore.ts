@@ -67,10 +67,10 @@ const assertJAdapterMatchesReplica = async (name: string, jReplica: JReplica, ja
     depository: String(jReplica.contracts?.depository || '')
       .trim()
       .toLowerCase(),
-    entityProvider: String(jReplica.contracts?.entityProvider || '')
+    entityRegistry: String(jReplica.contracts?.entityRegistry || '')
       .trim()
       .toLowerCase(),
-    deltaTransformer: String(jReplica.contracts?.deltaTransformer || '')
+    clauseEvaluator: String(jReplica.contracts?.clauseEvaluator || '')
       .trim()
       .toLowerCase(),
   };
@@ -197,11 +197,11 @@ export const connectVerifiedJAdapter = async (
   }
 
   try {
-    if (hasRpcs && (!jadapter.addresses?.depository || !jadapter.addresses?.entityProvider)) {
+    if (hasRpcs && (!jadapter.addresses?.depository || !jadapter.addresses?.entityRegistry)) {
       throw new Error(
         `RESTORE_JADAPTER_ADDRESSES_MISSING: name=${name} ` +
           `depository=${jadapter.addresses?.depository || 'none'} ` +
-          `entityProvider=${jadapter.addresses?.entityProvider || 'none'}`,
+          `entityRegistry=${jadapter.addresses?.entityRegistry || 'none'}`,
       );
     }
     await assertJAdapterMatchesReplica(name, jReplica, jadapter);

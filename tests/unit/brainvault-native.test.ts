@@ -201,7 +201,7 @@ const makeOwnerEnv = (): RuntimeReplica =>
             rpcs: ['http://localhost:8545'],
             contracts: {
               depository: '0x0000000000000000000000000000000000000002',
-              entityProvider: '0x0000000000000000000000000000000000000003',
+              entityRegistry: '0x0000000000000000000000000000000000000003',
             },
           },
         ],

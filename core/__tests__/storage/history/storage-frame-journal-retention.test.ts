@@ -126,7 +126,7 @@ describe('storage frame journal retention', () => {
         address: 'browservm://post-state-divergence',
         chainId: 31337,
         depositoryAddress: '0x0000000000000000000000000000000000000011',
-        entityProviderAddress: '0x0000000000000000000000000000000000000012',
+        entityRegistryAddress: '0x0000000000000000000000000000000000000012',
       };
       installTestJurisdiction(env, jurisdiction);
       await saveEnvToDB(env, { runtimeTxs: [], entityInputs: [] }, [], new Map());
@@ -461,7 +461,7 @@ describe('storage frame journal retention', () => {
       name: 'checkpoint-view-pruned-test',
       address: 'browservm://checkpoint-view-pruned-test',
       depositoryAddress: '0x000000000000000000000000000000000000dead',
-      entityProviderAddress: '0x000000000000000000000000000000000000beef',
+      entityRegistryAddress: '0x000000000000000000000000000000000000beef',
       chainId: 31337,
     };
     installTestJurisdiction(env, jurisdiction);
@@ -532,7 +532,7 @@ describe('storage frame journal retention', () => {
       name: 'retained-snapshot-replay-window-test',
       address: 'browservm://retained-snapshot-replay-window-test',
       depositoryAddress: '0x000000000000000000000000000000000000dead',
-      entityProviderAddress: '0x000000000000000000000000000000000000beef',
+      entityRegistryAddress: '0x000000000000000000000000000000000000beef',
       chainId: 31337,
     };
     installTestJurisdiction(env, jurisdiction);
@@ -609,7 +609,7 @@ describe('storage frame journal retention', () => {
       name: 'historical-local-entities-only',
       address: 'browservm://historical-local-entities-only',
       depositoryAddress: '0x000000000000000000000000000000000000dead',
-      entityProviderAddress: '0x000000000000000000000000000000000000beef',
+      entityRegistryAddress: '0x000000000000000000000000000000000000beef',
       chainId: 31337,
     };
     installTestJurisdiction(env, jurisdiction);
@@ -701,7 +701,7 @@ describe('storage frame journal retention', () => {
       name: 'checkpoint-replica-lineage-test',
       address: 'browservm://checkpoint-replica-lineage-test',
       depositoryAddress: '0x000000000000000000000000000000000000dead',
-      entityProviderAddress: '0x000000000000000000000000000000000000beef',
+      entityRegistryAddress: '0x000000000000000000000000000000000000beef',
       chainId: 31337,
     };
     installTestJurisdiction(env, jurisdiction);
@@ -878,13 +878,13 @@ describe('storage frame journal retention', () => {
       lastBlockTimestamp: 0,
       rpcs: [jurisdiction.address || `jreplica://${jurisdiction.name}`],
       chainId: jurisdiction.chainId,
-      contracts: { depository: jurisdiction.depositoryAddress, entityProvider: jurisdiction.entityProviderAddress },
+      contracts: { depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress },
       position: { x: 0, y: 0, z: 0 },
       contracts: {
         depository: jurisdiction.depositoryAddress,
-        entityProvider: jurisdiction.entityProviderAddress,
+        entityRegistry: jurisdiction.entityRegistryAddress,
         account: '0x000000000000000000000000000000000000ac01',
-        deltaTransformer: '0x000000000000000000000000000000000000de17',
+        clauseEvaluator: '0x000000000000000000000000000000000000de17',
       },
     } as JReplica);
   };
@@ -1122,7 +1122,7 @@ describe('storage frame journal retention', () => {
       name: 'storage-restore-missing-multisig-meta',
       address: 'browservm://storage-restore-missing-multisig-meta',
       depositoryAddress: '0x000000000000000000000000000000000000dead',
-      entityProviderAddress: '0x000000000000000000000000000000000000beef',
+      entityRegistryAddress: '0x000000000000000000000000000000000000beef',
       chainId: 31337,
     };
     installTestJurisdiction(env, jurisdiction);
@@ -1207,7 +1207,7 @@ describe('storage frame journal retention', () => {
       name: 'storage-transport-outbox',
       address: 'browservm://storage-transport-outbox',
       depositoryAddress: '0x000000000000000000000000000000000000dead',
-      entityProviderAddress: '0x000000000000000000000000000000000000beef',
+      entityRegistryAddress: '0x000000000000000000000000000000000000beef',
       chainId: 31337,
     };
     installTestJurisdiction(env, jurisdiction);
@@ -1428,7 +1428,7 @@ describe('storage frame journal retention', () => {
       name: 'canonical-snapshot-restore-test',
       address: 'browservm://canonical-snapshot-restore-test',
       depositoryAddress: '0x000000000000000000000000000000000000dead',
-      entityProviderAddress: '0x000000000000000000000000000000000000beef',
+      entityRegistryAddress: '0x000000000000000000000000000000000000beef',
       chainId: 31337,
     };
     installTestJurisdiction(env, jurisdiction);
@@ -1507,7 +1507,7 @@ describe('storage frame journal retention', () => {
       name: 'epoch-rotation-tail-test',
       address: 'browservm://epoch-rotation-tail-test',
       depositoryAddress: '0x000000000000000000000000000000000000dead',
-      entityProviderAddress: '0x000000000000000000000000000000000000beef',
+      entityRegistryAddress: '0x000000000000000000000000000000000000beef',
       chainId: 31337,
     };
     installTestJurisdiction(env, jurisdiction);
@@ -1663,7 +1663,7 @@ describe('storage frame journal retention', () => {
       name: 'frame-retention-test',
       address: 'browservm://frame-retention-test',
       depositoryAddress: '0x000000000000000000000000000000000000dead',
-      entityProviderAddress: '0x000000000000000000000000000000000000beef',
+      entityRegistryAddress: '0x000000000000000000000000000000000000beef',
       chainId: 31337,
     };
     installTestJurisdiction(env, jurisdiction);
@@ -1825,7 +1825,7 @@ describe('storage frame journal retention', () => {
       name: 'storage-crash-history-view-loss-test',
       address: 'browservm://storage-crash-history-view-loss-test',
       depositoryAddress: '0x000000000000000000000000000000000000dead',
-      entityProviderAddress: '0x000000000000000000000000000000000000beef',
+      entityRegistryAddress: '0x000000000000000000000000000000000000beef',
       chainId: 31337,
     };
     installTestJurisdiction(env, jurisdiction);
@@ -2064,7 +2064,7 @@ describe('storage frame journal retention', () => {
       name: 'storage-crash-torn-snapshot-docs-test',
       address: 'browservm://storage-crash-torn-snapshot-docs-test',
       depositoryAddress: '0x000000000000000000000000000000000000dead',
-      entityProviderAddress: '0x000000000000000000000000000000000000beef',
+      entityRegistryAddress: '0x000000000000000000000000000000000000beef',
       chainId: 31337,
     };
     installTestJurisdiction(env, jurisdiction);
@@ -2170,7 +2170,7 @@ describe('storage frame journal retention', () => {
       name: 'storage-overlay-restart-test',
       address: 'browservm://storage-overlay-restart-test',
       depositoryAddress: '0x000000000000000000000000000000000000dead',
-      entityProviderAddress: '0x000000000000000000000000000000000000beef',
+      entityRegistryAddress: '0x000000000000000000000000000000000000beef',
       chainId: 31337,
     };
     installTestJurisdiction(env, jurisdiction);

@@ -108,7 +108,7 @@ type AccountAuthorityInboundGenesisPolicy = Readonly<{
   expectedDomain: AccountAuthorityInputRequest['account']['state']['domain'];
   shadowPolicyRoot: string;
   shadowPolicyRows: readonly (readonly [number, unknown])[];
-  deltaTransformer: string;
+  clauseEvaluator: string;
   publicPinned: false;
 }>;
 
@@ -395,7 +395,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
             created.account.shadow.rebalance.policy,
             'rebalanceShadowPolicy',
           ).entries()],
-          deltaTransformer: created.deltaTransformer,
+          clauseEvaluator: created.clauseEvaluator,
           publicPinned: false,
         },
       }];

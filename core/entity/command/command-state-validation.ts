@@ -5,7 +5,7 @@ import {
   validateObject,
 } from '../../protocol/boundary/validation-primitives';
 import type { ConsensusConfig } from '../types';
-import { assertEntityProviderActionIntent } from '../entity-provider-action';
+import { assertEntityRegistryActionIntent } from '../entity-registry-action';
 
 const MAX_UINT256 = (1n << 256n) - 1n;
 
@@ -58,10 +58,10 @@ export const validateEntityCommandState = (
   context: string,
 ): void => {
   validateCommandNonces(entity['entityCommandNonces'], context);
-  if (entity['entityProviderActionState'] === undefined) return;
+  if (entity['entityRegistryActionState'] === undefined) return;
   const state = validateObject(
-    entity['entityProviderActionState'],
-    `${context}.entityProviderActionState`,
+    entity['entityRegistryActionState'],
+    `${context}.entityRegistryActionState`,
   );
   if (
     state['version'] !== 1 ||
@@ -72,17 +72,17 @@ export const validateEntityCommandState = (
     Number(state['generation']) < 0
   ) {
     throw new FinancialDataCorruptionError(
-      `${context}.entityProviderActionState header invalid`,
+      `${context}.entityRegistryActionState header invalid`,
     );
   }
   if (state['pending'] === undefined) return;
   const pending = validateObject(
     state['pending'],
-    `${context}.entityProviderActionState.pending`,
+    `${context}.entityRegistryActionState.pending`,
   );
   validateObject(
     pending['payload'],
-    `${context}.entityProviderActionState.pending.payload`,
+    `${context}.entityRegistryActionState.pending.payload`,
   );
   if (
     typeof pending['actionNonce'] !== 'bigint' ||
@@ -90,25 +90,25 @@ export const validateEntityCommandState = (
     pending['generation'] !== state['generation']
   ) {
     throw new FinancialDataCorruptionError(
-      `${context}.entityProviderActionState.pending invalid`,
+      `${context}.entityRegistryActionState.pending invalid`,
     );
   }
   const jurisdiction = config.jurisdiction;
   if (!jurisdiction?.chainId) {
     throw new FinancialDataCorruptionError(
-      `${context}.entityProviderActionState jurisdiction missing`,
+      `${context}.entityRegistryActionState jurisdiction missing`,
     );
   }
   try {
-    assertEntityProviderActionIntent(pending, {
+    assertEntityRegistryActionIntent(pending, {
         chainId: jurisdiction.chainId,
-        entityProviderAddress: jurisdiction.entityProviderAddress,
+        entityRegistryAddress: jurisdiction.entityRegistryAddress,
         depositoryAddress: jurisdiction.depositoryAddress,
         entityId: String(entity['entityId']),
     });
   } catch (error) {
     throw new FinancialDataCorruptionError(
-      `${context}.entityProviderActionState.pending cryptographic binding invalid`,
+      `${context}.entityRegistryActionState.pending cryptographic binding invalid`,
       { cause: error instanceof Error ? error.message : String(error) },
     );
   }

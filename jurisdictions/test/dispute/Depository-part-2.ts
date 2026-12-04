@@ -10,7 +10,7 @@ const { loadFixture, mine, time } = networkHelpers;
 
 import type { HardhatEthersSigner } from '@nomicfoundation/hardhat-ethers/signers.js';
 
-import type { Depository, EntityProvider } from '../../typechain-types/index.js';
+import type { Depository, EntityRegistry } from '../../typechain-types/index.js';
 
 import { Contract, type ContractTransactionReceipt } from 'ethers';
 
@@ -20,7 +20,7 @@ import {
   canonicalAccountKey,
   computeDepositoryBatchHash,
   deployDepositoryStack,
-  deployEntityProvider,
+  deployEntityRegistry,
   deriveHardhatPrivateKey,
   emptyBatch,
   encodeBatch,
@@ -247,7 +247,7 @@ function buildHashLadderProof(
   };
 }
 
-function encodeDeltaTransformerArguments(
+function encodeClauseEvaluatorArguments(
   fillRatios: number[] = [],
   secrets: string[] = [],
 ): string {
@@ -261,7 +261,7 @@ describe('Depository', () => {
 
   let depository: Depository;
 
-  let entityProvider: EntityProvider;
+  let entityRegistry: EntityRegistry;
 
   let erc20: Contract;
 
@@ -272,10 +272,10 @@ describe('Depository', () => {
   async function deployFixture() {
     [user0, user1] = await ethers.getSigners();
 
-    // Deploy EntityProvider
-    entityProvider = await deployEntityProvider(user0.address);
+    // Deploy EntityRegistry
+    entityRegistry = await deployEntityRegistry(user0.address);
 
-    const stack = await deployDepositoryStack(await entityProvider.getAddress());
+    const stack = await deployDepositoryStack(await entityRegistry.getAddress());
     depository = stack.depository;
 
     // Deploy ERC20 mock contract
@@ -297,7 +297,7 @@ describe('Depository', () => {
 
     return {
       depository,
-      deltaTransformer: stack.deltaTransformer,
+      clauseEvaluator: stack.clauseEvaluator,
       erc20,
       erc721,
       erc1155,
@@ -306,14 +306,14 @@ describe('Depository', () => {
     };
   }
 
-  // Listing is a Foundation action routed through the EntityProvider.
+  // Listing is a Foundation action routed through the EntityRegistry.
   async function listExternalToken(
     target: Depository,
     tokenType: number,
     contractAddress: string,
     externalTokenId: bigint | number = 0,
   ): Promise<void> {
-    await foundationListExternalToken(entityProvider, await target.getAddress(), tokenType, contractAddress, externalTokenId);
+    await foundationListExternalToken(entityRegistry, await target.getAddress(), tokenType, contractAddress, externalTokenId);
   }
 
   async function registerFixedSupplyErc20(target: Depository, supply: bigint): Promise<bigint> {
@@ -556,9 +556,9 @@ describe('Depository', () => {
     const { depository } = await loadFixture(deployFixture);
     const [, , tower] = await ethers.getSigners();
 
-    // The fence lives on the EntityProvider per entity id, so the account owner
+    // The fence lives on the EntityRegistry per entity id, so the account owner
     // must be a NUMBERED entity (the starter stays lazy). bytes32(2) sorts first.
-    await (await entityProvider.registerNumberedEntity(encodeSingleSignerBoard(user1.address))).wait();
+    await (await entityRegistry.registerNumberedEntity(encodeSingleSignerBoard(user1.address))).wait();
     const ownerNumber = 2n;
     const owner: TestActor = {
       signer: user1,
@@ -626,21 +626,21 @@ describe('Depository', () => {
     );
 
     // Owner raises the fence with one current-board action on the entity nonce lane.
-    expect(await entityProvider.watchtowerMinSequence(left.entityId)).to.equal(0n);
-    const actionNonce = await entityProvider.entityActionNonces(left.entityId) + 1n;
-    const fenceHash = await entityProvider.computeWatchtowerMinSequenceHankoHash(ownerNumber, 5n, actionNonce);
-    await expect(entityProvider.setWatchtowerMinSequence(ownerNumber, 5n, signEntityHash(left.entityId, fenceHash, left.privateKey)))
-      .to.emit(entityProvider, 'EntityProviderActionExecuted')
+    expect(await entityRegistry.watchtowerMinSequence(left.entityId)).to.equal(0n);
+    const actionNonce = await entityRegistry.entityActionNonces(left.entityId) + 1n;
+    const fenceHash = await entityRegistry.computeWatchtowerMinSequenceHankoHash(ownerNumber, 5n, actionNonce);
+    await expect(entityRegistry.setWatchtowerMinSequence(ownerNumber, 5n, signEntityHash(left.entityId, fenceHash, left.privateKey)))
+      .to.emit(entityRegistry, 'EntityRegistryActionExecuted')
       .withArgs(left.entityId, actionNonce, fenceHash, 2n);
-    expect(await entityProvider.watchtowerMinSequence(left.entityId)).to.equal(5n);
-    expect(await entityProvider.entityActionNonces(left.entityId)).to.equal(actionNonce);
+    expect(await entityRegistry.watchtowerMinSequence(left.entityId)).to.equal(5n);
+    expect(await entityRegistry.entityActionNonces(left.entityId)).to.equal(actionNonce);
     // Monotonic: equal or lower minimums are rejected before any signature check.
-    await expect(entityProvider.setWatchtowerMinSequence(ownerNumber, 5n, '0x'))
-      .to.be.revertedWithCustomError(entityProvider, 'InvalidAuthorityAuthorization');
-    await expect(entityProvider.setWatchtowerMinSequence(ownerNumber, 4n, '0x'))
-      .to.be.revertedWithCustomError(entityProvider, 'InvalidAuthorityAuthorization');
+    await expect(entityRegistry.setWatchtowerMinSequence(ownerNumber, 5n, '0x'))
+      .to.be.revertedWithCustomError(entityRegistry, 'InvalidAuthorityAuthorization');
+    await expect(entityRegistry.setWatchtowerMinSequence(ownerNumber, 4n, '0x'))
+      .to.be.revertedWithCustomError(entityRegistry, 'InvalidAuthorityAuthorization');
     // A stale-nonce Hanko (signed over nonce N) does not replay.
-    await expect(entityProvider.setWatchtowerMinSequence(ownerNumber, 6n, signEntityHash(left.entityId, fenceHash, left.privateKey)))
+    await expect(entityRegistry.setWatchtowerMinSequence(ownerNumber, 6n, signEntityHash(left.entityId, fenceHash, left.privateKey)))
       .to.be.revertedWith('Invalid entity signature');
 
     const timeoutTimestamp = (await depository._accounts(acctKey)).disputeTimeout;
@@ -668,7 +668,7 @@ describe('Depository', () => {
   });
 
   it('waits the signed window for a newer Pull proof and settles only registry evidence', async function () {
-    const { depository, deltaTransformer: transformer } = await loadFixture(deployFixture);
+    const { depository, clauseEvaluator: transformer } = await loadFixture(deployFixture);
 
     const [left, right] = orderedActors(lazyActor(user0, 0), lazyActor(user1, 1));
     const tokenA = 1n;

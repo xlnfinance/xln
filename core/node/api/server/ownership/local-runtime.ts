@@ -42,9 +42,9 @@ export const buildLocalRuntimeOwner = (input: {
     input.jurisdiction.contracts?.depository,
     'LOCAL_RUNTIME_OWNER_DEPOSITORY_INVALID',
   );
-  const entityProviderAddress = requireAddress(
-    input.jurisdiction.contracts?.entityProvider,
-    'LOCAL_RUNTIME_OWNER_ENTITY_PROVIDER_INVALID',
+  const entityRegistryAddress = requireAddress(
+    input.jurisdiction.contracts?.entityRegistry,
+    'LOCAL_RUNTIME_OWNER_ENTITY_REGISTRY_INVALID',
   );
   const config: ConsensusConfig = {
     mode: 'proposer-based',
@@ -57,10 +57,10 @@ export const buildLocalRuntimeOwner = (input: {
       chainId,
       blockTimeMs,
       depositoryAddress,
-      entityProviderAddress,
-      ...(input.jurisdiction.entityProviderDeploymentBlock === undefined
+      entityRegistryAddress,
+      ...(input.jurisdiction.entityRegistryDeploymentBlock === undefined
         ? {}
-        : { entityProviderDeploymentBlock: input.jurisdiction.entityProviderDeploymentBlock }),
+        : { entityRegistryDeploymentBlock: input.jurisdiction.entityRegistryDeploymentBlock }),
     },
   };
   return {

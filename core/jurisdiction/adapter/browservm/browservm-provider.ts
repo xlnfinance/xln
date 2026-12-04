@@ -21,10 +21,10 @@ import type { Address } from '@ethereumjs/util';
 import { createCustomCommon, Mainnet } from '@ethereumjs/common';
 import { ethers } from 'ethers';
 import {
-  Account__factory,
-  EntityProvider__factory,
+  Court__factory,
+  EntityRegistry__factory,
   HankoVerifier__factory,
-  DeltaTransformer__factory,
+  ClauseEvaluator__factory,
   ERC20Mock__factory,
   Depository__factory,
   DepositoryBounds__factory,
@@ -38,11 +38,11 @@ import { createStructuredLogger } from '../../../support/logger';
 import { isLeftEntity } from '../../../entity/id';
 import { encodeSingleSignerBoard, hashBoard } from '../../../entity/factory';
 import { requireBoundaryUint } from '../../../protocol/boundary-validation';
-import type { EntityProviderActionIntent } from '../../../types/entity-provider-actions';
+import type { EntityRegistryActionIntent } from '../../../types/entity-registry-actions';
 import {
-  assertEntityProviderActionIntent,
-  assertEntityProviderActionResolutionReceipt,
-} from '../../../entity/entity-provider-action';
+  assertEntityRegistryActionIntent,
+  assertEntityRegistryActionResolutionReceipt,
+} from '../../../entity/entity-registry-action';
 import { batchAddSettlement, computeBatchHankoHash, createEmptyBatch, decodeJBatch, summarizeBatch } from '../../machine/batch';
 import { buildExternalTokenToReserveBatch, computeAccountKey } from '../events/contract-codec';
 import { buildSingleSignerHanko, prepareSignedBatch } from '../../../hanko/batch';
@@ -216,10 +216,10 @@ export class BrowserVMProvider {
   private configuredChainId = 31_337;
   private accountAddress: Address | null = null;
   private depositoryAddress: Address | null = null;
-  private entityProviderAddress: Address | null = null;
+  private entityRegistryAddress: Address | null = null;
   private hankoVerifierAddress: Address | null = null;
-  private entityProviderDeploymentBlock = 0;
-  private deltaTransformerAddress: Address | null = null;
+  private entityRegistryDeploymentBlock = 0;
+  private clauseEvaluatorAddress: Address | null = null;
   private depositoryBoundsAddress: Address | null = null;
   private hashLadderRegistryAddress: Address | null = null;
   private nftCustodyAddress: Address | null = null;
@@ -228,12 +228,12 @@ export class BrowserVMProvider {
   private nonce = 0n;
   private accountArtifact: ContractArtifact | null = null;
   private depositoryArtifact: ContractArtifact | null = null;
-  private entityProviderArtifact: ContractArtifact | null = null;
+  private entityRegistryArtifact: ContractArtifact | null = null;
   private hankoVerifierArtifact: ContractArtifact | null = null;
-  private deltaTransformerArtifact: ContractArtifact | null = null;
+  private clauseEvaluatorArtifact: ContractArtifact | null = null;
   private erc20Artifact: ContractArtifact | null = null;
   private depositoryInterface: ethers.Interface | null = null;
-  private entityProviderInterface: ethers.Interface | null = null;
+  private entityRegistryInterface: ethers.Interface | null = null;
   private accountInterface: ethers.Interface | null = null;
   private erc20Interface: ethers.Interface | null = null;
   private tokenRegistry: Map<string, JTokenInfo> = new Map();
@@ -305,20 +305,20 @@ export class BrowserVMProvider {
     this.configuredChainId = requestedChainId;
 
     // Canonical ABI/bytecode source: typechain factories (keeps BrowserVM in sync with RPC adapter).
-    this.accountArtifact = { abi: Account__factory.abi, bytecode: Account__factory.bytecode };
+    this.accountArtifact = { abi: Court__factory.abi, bytecode: Court__factory.bytecode };
     this.depositoryArtifact = { abi: Depository__factory.abi, bytecode: Depository__factory.bytecode };
-    this.entityProviderArtifact = { abi: EntityProvider__factory.abi, bytecode: EntityProvider__factory.bytecode };
+    this.entityRegistryArtifact = { abi: EntityRegistry__factory.abi, bytecode: EntityRegistry__factory.bytecode };
     this.hankoVerifierArtifact = { abi: HankoVerifier__factory.abi, bytecode: HankoVerifier__factory.bytecode };
-    this.deltaTransformerArtifact = { abi: DeltaTransformer__factory.abi, bytecode: DeltaTransformer__factory.bytecode };
+    this.clauseEvaluatorArtifact = { abi: ClauseEvaluator__factory.abi, bytecode: ClauseEvaluator__factory.bytecode };
     this.erc20Artifact = { abi: ERC20Mock__factory.abi, bytecode: ERC20Mock__factory.bytecode };
     console.log('[BrowserVM] Loaded artifacts from typechain factories');
 
     // Create ethers Interfaces for ABI encoding
     this.depositoryInterface = new ethers.Interface(this.depositoryArtifact.abi);
-    this.entityProviderInterface = new ethers.Interface(this.entityProviderArtifact.abi);
+    this.entityRegistryInterface = new ethers.Interface(this.entityRegistryArtifact.abi);
     this.accountInterface = new ethers.Interface(this.accountArtifact.abi);
     this.erc20Interface = new ethers.Interface(this.erc20Artifact.abi);
-    console.log('[BrowserVM] Loaded all contract artifacts (including Account library and DeltaTransformer)');
+    console.log('[BrowserVM] Loaded all contract artifacts (including Account library and ClauseEvaluator)');
 
     // Create VM with evmOpts to disable contract size limit
     const common = createCustomCommon({ chainId: this.configuredChainId }, Mainnet);
@@ -342,8 +342,8 @@ export class BrowserVMProvider {
     // Deploy contracts in dependency order.
     await this.deployAccount();
     await this.deployHankoVerifier();
-    await this.deployEntityProvider();
-    await this.deployDeltaTransformer();
+    await this.deployEntityRegistry();
+    await this.deployClauseEvaluator();
     await this.deployDepositoryBounds();
     await this.deployHashLadderRegistry();
     await this.deployNftCustody();
@@ -361,10 +361,10 @@ export class BrowserVMProvider {
     this.initialized = false;
     this.accountAddress = null;
     this.depositoryAddress = null;
-    this.entityProviderAddress = null;
+    this.entityRegistryAddress = null;
     this.hankoVerifierAddress = null;
-    this.entityProviderDeploymentBlock = 0;
-    this.deltaTransformerAddress = null;
+    this.entityRegistryDeploymentBlock = 0;
+    this.clauseEvaluatorAddress = null;
     this.depositoryBoundsAddress = null;
     this.hashLadderRegistryAddress = null;
     this.nftCustodyAddress = null;
@@ -412,21 +412,21 @@ export class BrowserVMProvider {
     if (!this.accountAddress) {
       throw new Error('Account library must be deployed first');
     }
-    if (!this.entityProviderAddress) {
-      throw new Error('EntityProvider must be deployed before Depository');
+    if (!this.entityRegistryAddress) {
+      throw new Error('EntityRegistry must be deployed before Depository');
     }
-    if (!this.deltaTransformerAddress || !this.depositoryBoundsAddress || !this.hashLadderRegistryAddress || !this.nftCustodyAddress) {
+    if (!this.clauseEvaluatorAddress || !this.depositoryBoundsAddress || !this.hashLadderRegistryAddress || !this.nftCustodyAddress) {
       throw new Error('Depository dependencies must be deployed first');
     }
     const linkedBytecode = Depository__factory.linkBytecode({
-      'project/modules/Account.sol:Account': this.accountAddress.toString(),
+      'project/modules/Court.sol:Court': this.accountAddress.toString(),
       'project/modules/DepositoryBounds.sol:DepositoryBounds': this.depositoryBoundsAddress.toString(),
       'project/modules/HashLadderRegistry.sol:HashLadderRegistry': this.hashLadderRegistryAddress.toString(),
       'project/modules/custody/NftCustody.sol:NftCustody': this.nftCustodyAddress.toString(),
     });
     const constructorArgs = ethers.AbiCoder.defaultAbiCoder().encode(
       ['address', 'address'],
-      [this.entityProviderAddress.toString(), this.deltaTransformerAddress.toString()]
+      [this.entityRegistryAddress.toString(), this.clauseEvaluatorAddress.toString()]
     );
     const deployData = linkedBytecode + constructorArgs.slice(2); // Remove 0x from args
 
@@ -457,17 +457,17 @@ export class BrowserVMProvider {
   }
 
   private async bindShareDepository(): Promise<void> {
-    if (!this.entityProviderAddress || !this.depositoryAddress || !this.entityProviderInterface) {
+    if (!this.entityRegistryAddress || !this.depositoryAddress || !this.entityRegistryInterface) {
       throw new Error('Share Depository binding requires both deployed contracts');
     }
-    const entityProviderAddress = this.entityProviderAddress;
-    const callData = this.entityProviderInterface.encodeFunctionData(
+    const entityRegistryAddress = this.entityRegistryAddress;
+    const callData = this.entityRegistryInterface.encodeFunctionData(
       'bindShareDepository',
       [this.depositoryAddress.toString()],
     );
     const { result } = await this.runTxWithNonce(this.deployerAddress, (currentNonce) =>
       createLegacyTx({
-        to: entityProviderAddress,
+        to: entityRegistryAddress,
         gasLimit: 1_000_000n,
         gasPrice: 10n,
         data: callData as `0x${string}`,
@@ -478,13 +478,13 @@ export class BrowserVMProvider {
     }
   }
 
-  /** Deploy EntityProvider contract */
-  private async deployEntityProvider(): Promise<void> {
-    console.log('[BrowserVM] Deploying EntityProvider...');
+  /** Deploy EntityRegistry contract */
+  private async deployEntityRegistry(): Promise<void> {
+    console.log('[BrowserVM] Deploying EntityRegistry...');
     if (!this.hankoVerifierAddress) {
-      throw new Error('HankoVerifier library must be deployed before EntityProvider');
+      throw new Error('HankoVerifier library must be deployed before EntityRegistry');
     }
-    const linkedBytecode = EntityProvider__factory.linkBytecode({
+    const linkedBytecode = EntityRegistry__factory.linkBytecode({
       'project/modules/HankoVerifier.sol:HankoVerifier': this.hankoVerifierAddress.toString(),
     });
     const constructorArgs = ethers.AbiCoder.defaultAbiCoder().encode(
@@ -502,18 +502,18 @@ export class BrowserVMProvider {
       }, { common: this.common }).sign(this.deployerPrivKey));
 
     if (result.execResult.exceptionError) {
-      browserVmLog.error('deploy.entity_provider_failed', {
+      browserVmLog.error('deploy.entity_registry_failed', {
         error: String(result.execResult.exceptionError),
       });
-      throw new Error(`EntityProvider deployment failed: ${result.execResult.exceptionError}`);
+      throw new Error(`EntityRegistry deployment failed: ${result.execResult.exceptionError}`);
     }
 
-    this.entityProviderAddress = result.createdAddress!;
-    this.entityProviderDeploymentBlock = Number(this.getBlockNumber());
-    console.log(`[BrowserVM] EntityProvider deployed at: ${this.entityProviderAddress?.toString() ?? 'null'}`);
+    this.entityRegistryAddress = result.createdAddress!;
+    this.entityRegistryDeploymentBlock = Number(this.getBlockNumber());
+    console.log(`[BrowserVM] EntityRegistry deployed at: ${this.entityRegistryAddress?.toString() ?? 'null'}`);
   }
 
-  /** Deploy the bounded Hanko verification library linked by EntityProvider. */
+  /** Deploy the bounded Hanko verification library linked by EntityRegistry. */
   private async deployHankoVerifier(): Promise<void> {
     console.log('[BrowserVM] Deploying HankoVerifier library...');
     const { result } = await this.runTxWithNonce(this.deployerAddress, (currentNonce) =>
@@ -530,26 +530,26 @@ export class BrowserVMProvider {
     console.log(`[BrowserVM] HankoVerifier deployed at: ${this.hankoVerifierAddress.toString()}`);
   }
 
-  /** Deploy DeltaTransformer contract (HTLC + Swap transformer) */
-  private async deployDeltaTransformer(): Promise<void> {
-    console.log('[BrowserVM] Deploying DeltaTransformer...');
+  /** Deploy ClauseEvaluator contract (HTLC + Swap transformer) */
+  private async deployClauseEvaluator(): Promise<void> {
+    console.log('[BrowserVM] Deploying ClauseEvaluator...');
     const { result } = await this.runTxWithNonce(this.deployerAddress, (currentNonce) =>
       createLegacyTx({
         gasLimit: 100000000n,
         gasPrice: 10n,
-        data: this.deltaTransformerArtifact!.bytecode as `0x${string}`,
+        data: this.clauseEvaluatorArtifact!.bytecode as `0x${string}`,
         nonce: currentNonce,
       }, { common: this.common }).sign(this.deployerPrivKey));
 
     if (result.execResult.exceptionError) {
-      browserVmLog.error('deploy.delta_transformer_failed', {
+      browserVmLog.error('deploy.clause_evaluator_failed', {
         error: String(result.execResult.exceptionError),
       });
-      throw new Error(`DeltaTransformer deployment failed: ${result.execResult.exceptionError}`);
+      throw new Error(`ClauseEvaluator deployment failed: ${result.execResult.exceptionError}`);
     }
 
-    this.deltaTransformerAddress = result.createdAddress!;
-    console.log(`[BrowserVM] DeltaTransformer deployed at: ${this.deltaTransformerAddress?.toString() ?? 'null'}`);
+    this.clauseEvaluatorAddress = result.createdAddress!;
+    console.log(`[BrowserVM] ClauseEvaluator deployed at: ${this.clauseEvaluatorAddress?.toString() ?? 'null'}`);
 
     // Update proof-builder with deployed address
   }
@@ -586,12 +586,12 @@ export class BrowserVMProvider {
     this.nftCustodyAddress = await this.deployLibrary('NftCustody', NftCustody__factory.bytecode);
   }
 
-  /** Get DeltaTransformer contract address */
-  getDeltaTransformerAddress(): string {
-    if (!this.deltaTransformerAddress) {
-      throw new Error('DeltaTransformer not deployed');
+  /** Get ClauseEvaluator contract address */
+  getClauseEvaluatorAddress(): string {
+    if (!this.clauseEvaluatorAddress) {
+      throw new Error('ClauseEvaluator not deployed');
     }
-    return this.deltaTransformerAddress.toString();
+    return this.clauseEvaluatorAddress.toString();
   }
 
   /** Token registry (symbol → metadata) */
@@ -622,13 +622,13 @@ export class BrowserVMProvider {
           address: metadata.contractAddress, name, symbol, decimals });
         continue;
       }
-      if (!this.entityProviderAddress) throw new Error('EntityProvider not deployed');
+      if (!this.entityRegistryAddress) throw new Error('EntityRegistry not deployed');
       tokens.push(buildNonFungibleTokenInfo({
         tokenId,
         tokenType: metadata.tokenType,
         contractAddress: metadata.contractAddress,
         externalTokenId: metadata.externalTokenId,
-        entityProviderAddress: this.entityProviderAddress.toString(),
+        entityRegistryAddress: this.entityRegistryAddress.toString(),
       }));
     }
     return tokens;
@@ -1138,16 +1138,16 @@ export class BrowserVMProvider {
     return this.depositoryAddress?.toString() || '0x0';
   }
 
-  getEntityProviderAddress(): string {
-    return this.entityProviderAddress?.toString() || '0x0';
+  getEntityRegistryAddress(): string {
+    return this.entityRegistryAddress?.toString() || '0x0';
   }
 
   /** Get all deployed contract addresses */
-  getDeployedContracts(): { account: string; depository: string; entityProvider: string } {
+  getDeployedContracts(): { account: string; depository: string; entityRegistry: string } {
     return {
       account: this.getAccountAddress(),
       depository: this.getDepositoryAddress(),
-      entityProvider: this.getEntityProviderAddress(),
+      entityRegistry: this.getEntityRegistryAddress(),
     };
   }
 
@@ -1579,50 +1579,50 @@ export class BrowserVMProvider {
     return { txHash, blockNumber: Number(this.getBlockNumber()), events };
   }
 
-  /** Execute one already quorum-certified EntityProvider action. */
-  async submitEntityProviderAction(
-    intent: EntityProviderActionIntent,
+  /** Execute one already quorum-certified EntityRegistry action. */
+  async submitEntityRegistryAction(
+    intent: EntityRegistryActionIntent,
     hankoData: string,
     expected: {
       entityId: string;
-      kind: EntityProviderActionIntent['payload']['kind'];
+      kind: EntityRegistryActionIntent['payload']['kind'];
     },
   ): Promise<JEvent[]> {
-    if (!this.entityProviderAddress || !this.entityProviderInterface) {
-      throw new Error('EntityProvider not deployed');
+    if (!this.entityRegistryAddress || !this.entityRegistryInterface) {
+      throw new Error('EntityRegistry not deployed');
     }
-    const entityProviderAddress = this.entityProviderAddress;
+    const entityRegistryAddress = this.entityRegistryAddress;
     if (hankoData === '0x') {
-      throw new Error('ENTITY_PROVIDER_ACTION_HANKO_MISSING');
+      throw new Error('ENTITY_REGISTRY_ACTION_HANKO_MISSING');
     }
     assertChainHankoShape(hankoData);
-    assertEntityProviderActionIntent(intent, {
+    assertEntityRegistryActionIntent(intent, {
       chainId: this.getChainId(),
-      entityProviderAddress: this.entityProviderAddress.toString(),
+      entityRegistryAddress: this.entityRegistryAddress.toString(),
       depositoryAddress: this.depositoryAddress?.toString() ?? '',
       entityId: toEntityId(expected.entityId),
       expectedKind: expected.kind,
     });
-    const chainNonce = await this.getEntityProviderActionNonce(intent.entityId);
+    const chainNonce = await this.getEntityRegistryActionNonce(intent.entityId);
     if (chainNonce >= intent.actionNonce) {
-      const receipt = this.getEntityProviderActionReceipt(intent.entityId, intent.actionNonce);
+      const receipt = this.getEntityRegistryActionReceipt(intent.entityId, intent.actionNonce);
       if (!receipt) {
         throw new Error(
-          `ENTITY_PROVIDER_ACTION_NONCE_CONSUMED_WITHOUT_RECEIPT:` +
+          `ENTITY_REGISTRY_ACTION_NONCE_CONSUMED_WITHOUT_RECEIPT:` +
           `${intent.entityId}:${intent.actionNonce.toString()}:${chainNonce.toString()}`,
         );
       }
-      assertEntityProviderActionResolutionReceipt(intent, receipt);
+      assertEntityRegistryActionResolutionReceipt(intent, receipt);
       return [receipt];
     }
     if (chainNonce + 1n !== intent.actionNonce) {
       throw new Error(
-        `ENTITY_PROVIDER_ACTION_CHAIN_NONCE_MISMATCH:` +
+        `ENTITY_REGISTRY_ACTION_CHAIN_NONCE_MISMATCH:` +
         `${intent.actionNonce.toString()}:${(chainNonce + 1n).toString()}`,
       );
     }
     const callData = intent.payload.kind === 'entityTransferTokens'
-      ? this.entityProviderInterface.encodeFunctionData('entityTransferTokens', [
+      ? this.entityRegistryInterface.encodeFunctionData('entityTransferTokens', [
           intent.entityNumber,
           intent.payload.transfer.to,
           intent.payload.transfer.tokenId,
@@ -1630,7 +1630,7 @@ export class BrowserVMProvider {
           hankoData,
         ])
       : intent.payload.kind === 'releaseControlShares'
-        ? this.entityProviderInterface.encodeFunctionData('releaseControlShares', [
+        ? this.entityRegistryInterface.encodeFunctionData('releaseControlShares', [
             intent.entityNumber,
             intent.payload.release.recipientAddress,
             intent.payload.release.controlAmount,
@@ -1638,7 +1638,7 @@ export class BrowserVMProvider {
             intent.payload.release.purpose,
             hankoData,
           ])
-        : this.entityProviderInterface.encodeFunctionData('cancelEntityProviderAction', [
+        : this.entityRegistryInterface.encodeFunctionData('cancelEntityRegistryAction', [
             intent.entityNumber,
             intent.payload.cancel.cancelledActionHash,
             intent.payload.cancel.cancelledActionKind,
@@ -1646,7 +1646,7 @@ export class BrowserVMProvider {
           ]);
     const { tx, result } = await this.runTxWithNonce(this.deployerAddress, (currentNonce) =>
       createLegacyTx({
-        to: entityProviderAddress,
+        to: entityRegistryAddress,
         gasLimit: 10_000_000n,
         gasPrice: 10n,
         data: hexToBytes(callData as `0x${string}`),
@@ -1657,21 +1657,21 @@ export class BrowserVMProvider {
       let reason = String(result.execResult.exceptionError.error || result.execResult.exceptionError);
       if (returnData !== '0x') {
         try {
-          const parsed = this.entityProviderInterface.parseError(returnData);
+          const parsed = this.entityRegistryInterface.parseError(returnData);
           if (parsed) reason = `${parsed.name}(${parsed.args.map((arg: unknown) => String(arg)).join(',')})`;
         } catch {
           // The raw EVM error and return bytes remain in the thrown failure.
         }
       }
-      throw new Error(`ENTITY_PROVIDER_ACTION_SUBMIT_FAILED:${reason}:returnData=${returnData}`);
+      throw new Error(`ENTITY_REGISTRY_ACTION_SUBMIT_FAILED:${reason}:returnData=${returnData}`);
     }
     const events = await this.emitEvents(result.execResult.logs || [], bytesToHex(tx.hash()));
     const exact = events.filter((event) =>
-      event.name === 'EntityProviderActionExecuted' || event.name === 'EntityProviderActionCancelled');
+      event.name === 'EntityRegistryActionExecuted' || event.name === 'EntityRegistryActionCancelled');
     if (exact.length !== 1) {
-      throw new Error(`ENTITY_PROVIDER_ACTION_RECEIPT_COUNT_INVALID:${exact.length}`);
+      throw new Error(`ENTITY_REGISTRY_ACTION_RECEIPT_COUNT_INVALID:${exact.length}`);
     }
-    assertEntityProviderActionResolutionReceipt(intent, exact[0]!);
+    assertEntityRegistryActionResolutionReceipt(intent, exact[0]!);
     return events;
   }
 
@@ -1681,15 +1681,15 @@ export class BrowserVMProvider {
     newBoardHash: string,
     supporterHankos: string[],
   ): Promise<JEvent[]> {
-    if (!this.entityProviderAddress || !this.entityProviderInterface) {
-      throw new Error('EntityProvider not deployed');
+    if (!this.entityRegistryAddress || !this.entityRegistryInterface) {
+      throw new Error('EntityRegistry not deployed');
     }
-    const entityProviderAddress = this.entityProviderAddress;
+    const entityRegistryAddress = this.entityRegistryAddress;
     if (supporterHankos.length === 0 || supporterHankos.some((hanko) => !/^0x(?:[0-9a-f]{2})+$/i.test(hanko))) {
       throw new Error('CONTROL_BOARD_PROPOSAL_HANKOS_INVALID');
     }
     await this.assertBoardCommitted(targetEntityId, newBoardHash);
-    const callData = this.entityProviderInterface.encodeFunctionData('proposeBoard', [
+    const callData = this.entityRegistryInterface.encodeFunctionData('proposeBoard', [
       targetEntityId,
       newBoardHash,
       1,
@@ -1697,7 +1697,7 @@ export class BrowserVMProvider {
     ]);
     const { tx, result } = await this.runTxWithNonce(this.deployerAddress, (currentNonce) =>
       createLegacyTx({
-        to: entityProviderAddress,
+        to: entityRegistryAddress,
         gasLimit: 10_000_000n,
         gasPrice: 10n,
         data: hexToBytes(callData as `0x${string}`),
@@ -1708,7 +1708,7 @@ export class BrowserVMProvider {
       let reason = String(result.execResult.exceptionError.error || result.execResult.exceptionError);
       if (returnData !== '0x') {
         try {
-          const parsed = this.entityProviderInterface.parseError(returnData);
+          const parsed = this.entityRegistryInterface.parseError(returnData);
           if (parsed) reason = `${parsed.name}(${parsed.args.map((arg: unknown) => String(arg)).join(',')})`;
         } catch {
           // Preserve the raw EVM error and return data below.
@@ -1724,14 +1724,14 @@ export class BrowserVMProvider {
   }
 
   async activateBoard(targetEntityId: string): Promise<JEvent[]> {
-    if (!this.entityProviderAddress || !this.entityProviderInterface) {
-      throw new Error('EntityProvider not deployed');
+    if (!this.entityRegistryAddress || !this.entityRegistryInterface) {
+      throw new Error('EntityRegistry not deployed');
     }
-    const entityProviderAddress = this.entityProviderAddress;
-    const callData = this.entityProviderInterface.encodeFunctionData('activateBoard', [targetEntityId]);
+    const entityRegistryAddress = this.entityRegistryAddress;
+    const callData = this.entityRegistryInterface.encodeFunctionData('activateBoard', [targetEntityId]);
     const { tx, result } = await this.runTxWithNonce(this.deployerAddress, (currentNonce) =>
       createLegacyTx({
-        to: entityProviderAddress,
+        to: entityRegistryAddress,
         gasLimit: 10_000_000n,
         gasPrice: 10n,
         data: hexToBytes(callData as `0x${string}`),
@@ -1754,7 +1754,7 @@ export class BrowserVMProvider {
     hankoPrivKey: Uint8Array,
     txPrivKey: Uint8Array = this.deployerPrivKey,
   ): Promise<JEvent[]> {
-    if (!this.depositoryAddress || !this.entityProviderAddress) {
+    if (!this.depositoryAddress || !this.entityRegistryAddress) {
       throw new Error('Depository not deployed');
     }
     const currentEntityNonce = await this.getEntityNonce(entityId);
@@ -1789,7 +1789,7 @@ export class BrowserVMProvider {
       blockHeight: this.blockHeight,
       blockHash: this.blockHash,
       blockTimestamp: this.blockTimestamp,
-      entityProviderDeploymentBlock: this.entityProviderDeploymentBlock,
+      entityRegistryDeploymentBlock: this.entityRegistryDeploymentBlock,
       blockHashes: [...this.blockHashes.entries()],
       blockReceiptRoots: [...this.blockReceiptRoots.entries()],
       txReceipts: [...this.txReceipts.entries()].map(([hash, receipt]) => [hash, {
@@ -1809,12 +1809,12 @@ export class BrowserVMProvider {
       throw new Error(`BROWSERVM_CHECKPOINT_TIMESTAMP_INVALID:${String(checkpoint.blockTimestamp)}`);
     }
     if (
-      !Number.isSafeInteger(checkpoint.entityProviderDeploymentBlock) ||
-      checkpoint.entityProviderDeploymentBlock < 1 ||
-      checkpoint.entityProviderDeploymentBlock > checkpoint.blockHeight
+      !Number.isSafeInteger(checkpoint.entityRegistryDeploymentBlock) ||
+      checkpoint.entityRegistryDeploymentBlock < 1 ||
+      checkpoint.entityRegistryDeploymentBlock > checkpoint.blockHeight
     ) {
       throw new Error(
-        `BROWSERVM_CHECKPOINT_ENTITY_PROVIDER_BLOCK_INVALID:${String(checkpoint.entityProviderDeploymentBlock)}`,
+        `BROWSERVM_CHECKPOINT_ENTITY_REGISTRY_BLOCK_INVALID:${String(checkpoint.entityRegistryDeploymentBlock)}`,
       );
     }
     const blockHash = normalizeCheckpointHash(checkpoint.blockHash, 'BROWSERVM_CHECKPOINT_HASH_INVALID');
@@ -1835,7 +1835,7 @@ export class BrowserVMProvider {
     this.blockHeight = checkpoint.blockHeight;
     this.blockHash = checkpoint.blockHash.toLowerCase();
     this.blockTimestamp = checkpoint.blockTimestamp;
-    this.entityProviderDeploymentBlock = checkpoint.entityProviderDeploymentBlock;
+    this.entityRegistryDeploymentBlock = checkpoint.entityRegistryDeploymentBlock;
     this.blockHashes = validated.blockHashes;
     this.blockReceiptRoots = validated.blockReceiptRoots;
     this.txReceipts = validated.txReceipts;
@@ -1861,11 +1861,11 @@ export class BrowserVMProvider {
     return BigInt(this.blockHeight);
   }
 
-  getEntityProviderDeploymentBlock(): number {
-    if (!Number.isSafeInteger(this.entityProviderDeploymentBlock) || this.entityProviderDeploymentBlock < 1) {
-      throw new Error('BROWSERVM_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_UNAVAILABLE');
+  getEntityRegistryDeploymentBlock(): number {
+    if (!Number.isSafeInteger(this.entityRegistryDeploymentBlock) || this.entityRegistryDeploymentBlock < 1) {
+      throw new Error('BROWSERVM_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_UNAVAILABLE');
     }
-    return this.entityProviderDeploymentBlock;
+    return this.entityRegistryDeploymentBlock;
   }
 
   getBlockTimestamp(): number {
@@ -1912,23 +1912,23 @@ export class BrowserVMProvider {
     return BigInt(decoded[0]);
   }
 
-  /** Current EntityProvider action nonce from the local VM contract. */
-  async getEntityProviderActionNonce(entityId: string): Promise<bigint> {
-    if (!this.entityProviderAddress || !this.entityProviderInterface) {
-      throw new Error('EntityProvider not deployed');
+  /** Current EntityRegistry action nonce from the local VM contract. */
+  async getEntityRegistryActionNonce(entityId: string): Promise<bigint> {
+    if (!this.entityRegistryAddress || !this.entityRegistryInterface) {
+      throw new Error('EntityRegistry not deployed');
     }
     const normalizedEntityId = toEntityId(entityId);
-    const callData = this.entityProviderInterface.encodeFunctionData('entityActionNonces', [normalizedEntityId]);
+    const callData = this.entityRegistryInterface.encodeFunctionData('entityActionNonces', [normalizedEntityId]);
     const result = await this.runReadOnlyCall({
-      to: this.entityProviderAddress,
+      to: this.entityRegistryAddress,
       caller: this.deployerAddress,
       data: hexToBytes(callData as `0x${string}`),
       gasLimit: 100_000n,
     });
     if (result.execResult.exceptionError) {
-      throw new Error(`BROWSERVM_ENTITY_PROVIDER_NONCE_READ_FAILED:${normalizedEntityId}`);
+      throw new Error(`BROWSERVM_ENTITY_REGISTRY_NONCE_READ_FAILED:${normalizedEntityId}`);
     }
-    const decoded = this.entityProviderInterface.decodeFunctionResult(
+    const decoded = this.entityRegistryInterface.decodeFunctionResult(
       'entityActionNonces',
       result.execResult.returnValue,
     );
@@ -1961,19 +1961,19 @@ export class BrowserVMProvider {
     return logs.length === 1;
   }
 
-  getEntityProviderActionReceipt(
+  getEntityRegistryActionReceipt(
     entityId: string,
     actionNonce: bigint,
   ): JEvent | null {
-    if (!this.entityProviderAddress || !this.entityProviderInterface) {
-      throw new Error('EntityProvider not deployed');
+    if (!this.entityRegistryAddress || !this.entityRegistryInterface) {
+      throw new Error('EntityRegistry not deployed');
     }
-    const logs = (['EntityProviderActionExecuted', 'EntityProviderActionCancelled'] as const)
+    const logs = (['EntityRegistryActionExecuted', 'EntityRegistryActionCancelled'] as const)
       .flatMap((eventName) => {
-        const event = this.entityProviderInterface!.getEvent(eventName);
-        if (!event) throw new Error(`BROWSERVM_ENTITY_PROVIDER_ACTION_EVENT_ABI_MISSING:${eventName}`);
+        const event = this.entityRegistryInterface!.getEvent(eventName);
+        if (!event) throw new Error(`BROWSERVM_ENTITY_REGISTRY_ACTION_EVENT_ABI_MISSING:${eventName}`);
         return this.getLogs({
-          address: this.entityProviderAddress!.toString(),
+          address: this.entityRegistryAddress!.toString(),
           topics: [
             event.topicHash,
             ethers.zeroPadValue(toEntityId(entityId), 32),
@@ -1982,16 +1982,16 @@ export class BrowserVMProvider {
         });
       });
     if (logs.length > 1) {
-      throw new Error(`BROWSERVM_ENTITY_PROVIDER_RECEIPT_DUPLICATE:${entityId}:${actionNonce.toString()}`);
+      throw new Error(`BROWSERVM_ENTITY_REGISTRY_RECEIPT_DUPLICATE:${entityId}:${actionNonce.toString()}`);
     }
     const log = logs[0];
     if (!log) return null;
-    const parsed = this.entityProviderInterface.parseLog({ topics: log.topics, data: log.data });
+    const parsed = this.entityRegistryInterface.parseLog({ topics: log.topics, data: log.data });
     if (
       !parsed ||
-      (parsed.name !== 'EntityProviderActionExecuted' && parsed.name !== 'EntityProviderActionCancelled')
+      (parsed.name !== 'EntityRegistryActionExecuted' && parsed.name !== 'EntityRegistryActionCancelled')
     ) {
-      throw new Error(`BROWSERVM_ENTITY_PROVIDER_RECEIPT_DECODE_FAILED:${log.transactionHash}`);
+      throw new Error(`BROWSERVM_ENTITY_REGISTRY_RECEIPT_DECODE_FAILED:${log.transactionHash}`);
     }
     return {
       name: parsed.name,
@@ -2127,26 +2127,26 @@ export class BrowserVMProvider {
         interfaces: [this.depositoryInterface, this.accountInterface],
       });
     }
-    if (this.entityProviderAddress && this.entityProviderInterface) {
+    if (this.entityRegistryAddress && this.entityRegistryInterface) {
       carriers.push({
-        address: this.entityProviderAddress.toString(),
-        interfaces: [this.entityProviderInterface],
+        address: this.entityRegistryAddress.toString(),
+        interfaces: [this.entityRegistryInterface],
       });
     }
     return carriers;
   }
 
-  /** Get next available entity number from EntityProvider contract */
+  /** Get next available entity number from EntityRegistry contract */
   async getNextEntityNumber(): Promise<number> {
-    if (!this.entityProviderAddress || !this.entityProviderInterface) {
-      throw new Error('EntityProvider not deployed');
+    if (!this.entityRegistryAddress || !this.entityRegistryInterface) {
+      throw new Error('EntityRegistry not deployed');
     }
 
     // Read nextNumber public variable
-    const callData = this.entityProviderInterface.encodeFunctionData('nextNumber');
+    const callData = this.entityRegistryInterface.encodeFunctionData('nextNumber');
 
     const result = await this.runReadOnlyCall({
-      to: this.entityProviderAddress,
+      to: this.entityRegistryAddress,
       data: hexToBytes(callData as `0x${string}`),
     });
 
@@ -2156,19 +2156,19 @@ export class BrowserVMProvider {
       throw new Error(`BROWSERVM_GET_NEXT_ENTITY_NUMBER_FAILED:${error}`);
     }
 
-    const decoded = this.entityProviderInterface.decodeFunctionResult('nextNumber', result.execResult.returnValue);
+    const decoded = this.entityRegistryInterface.decodeFunctionResult('nextNumber', result.execResult.returnValue);
     return Number(decoded[0]);
   }
 
-  /** Get entity info by ID from EntityProvider contract */
-  private describeEntityProviderRevert(result: { execResult: { exceptionError?: unknown; returnValue?: Uint8Array } }): string {
+  /** Get entity info by ID from EntityRegistry contract */
+  private describeEntityRegistryRevert(result: { execResult: { exceptionError?: unknown; returnValue?: Uint8Array } }): string {
     const returnData = bytesToHex(result.execResult.returnValue || new Uint8Array());
     let reason = String(
       (result.execResult.exceptionError as { error?: unknown } | undefined)?.error ?? result.execResult.exceptionError,
     );
-    if (returnData !== '0x' && this.entityProviderInterface) {
+    if (returnData !== '0x' && this.entityRegistryInterface) {
       try {
-        const parsed = this.entityProviderInterface.parseError(returnData);
+        const parsed = this.entityRegistryInterface.parseError(returnData);
         if (parsed) reason = `${parsed.name}(${parsed.args.map((arg: unknown) => String(arg)).join(',')})`;
       } catch {
         // Keep the raw EVM error when the return data is not a known custom error.
@@ -2177,19 +2177,19 @@ export class BrowserVMProvider {
     return `${reason}:returnData=${returnData}`;
   }
 
-  private async readEntityProvider(functionName: string, args: readonly unknown[]): Promise<ethers.Result> {
-    if (!this.entityProviderAddress || !this.entityProviderInterface) {
-      throw new Error('EntityProvider not deployed');
+  private async readEntityRegistry(functionName: string, args: readonly unknown[]): Promise<ethers.Result> {
+    if (!this.entityRegistryAddress || !this.entityRegistryInterface) {
+      throw new Error('EntityRegistry not deployed');
     }
-    const callData = this.entityProviderInterface.encodeFunctionData(functionName, [...args]);
+    const callData = this.entityRegistryInterface.encodeFunctionData(functionName, [...args]);
     const result = await this.runReadOnlyCall({
-      to: this.entityProviderAddress,
+      to: this.entityRegistryAddress,
       data: hexToBytes(callData as `0x${string}`),
     });
     if (result.execResult.exceptionError) {
-      throw new Error(`BROWSERVM_ENTITY_PROVIDER_READ_FAILED:${functionName}:${this.describeEntityProviderRevert(result)}`);
+      throw new Error(`BROWSERVM_ENTITY_REGISTRY_READ_FAILED:${functionName}:${this.describeEntityRegistryRevert(result)}`);
     }
-    return this.entityProviderInterface.decodeFunctionResult(functionName, result.execResult.returnValue);
+    return this.entityRegistryInterface.decodeFunctionResult(functionName, result.execResult.returnValue);
   }
 
   /**
@@ -2198,9 +2198,9 @@ export class BrowserVMProvider {
    * retired boards. Surface that as a named failure before spending gas.
    */
   private async assertBoardCommitted(targetEntityId: string, newBoardHash: string): Promise<void> {
-    const committed = (await this.readEntityProvider('committedBoards', [newBoardHash]))[0] as boolean;
+    const committed = (await this.readEntityRegistry('committedBoards', [newBoardHash]))[0] as boolean;
     if (committed) return;
-    const entity = await this.readEntityProvider('entities', [targetEntityId]);
+    const entity = await this.readEntityRegistry('entities', [targetEntityId]);
     const hash = newBoardHash.toLowerCase();
     if (
       String(entity[1]).toLowerCase() === hash ||
@@ -2210,15 +2210,15 @@ export class BrowserVMProvider {
   }
 
   async getEntityInfo(entityId: string): Promise<{ exists: boolean; currentBoardHash?: string; registrationBlock?: number }> {
-    if (!this.entityProviderAddress || !this.entityProviderInterface) {
-      throw new Error('EntityProvider not deployed');
+    if (!this.entityRegistryAddress || !this.entityRegistryInterface) {
+      throw new Error('EntityRegistry not deployed');
     }
 
     // Use getEntityInfo view function
-    const callData = this.entityProviderInterface.encodeFunctionData('getEntityInfo', [entityId]);
+    const callData = this.entityRegistryInterface.encodeFunctionData('getEntityInfo', [entityId]);
 
     const result = await this.runReadOnlyCall({
-      to: this.entityProviderAddress,
+      to: this.entityRegistryAddress,
       data: hexToBytes(callData as `0x${string}`),
     });
 
@@ -2230,7 +2230,7 @@ export class BrowserVMProvider {
 
     // Decode: (bool exists, bytes32 currentBoardHash, bytes32 proposedBoardHash, uint256 registrationBlock).
     // No on-chain name registry: human names are a relay/UI concern.
-    const decoded = this.entityProviderInterface.decodeFunctionResult('getEntityInfo', result.execResult.returnValue);
+    const decoded = this.entityRegistryInterface.decodeFunctionResult('getEntityInfo', result.execResult.returnValue);
     return {
       exists: decoded[0] as boolean,
       currentBoardHash: decoded[1] as string,
@@ -2257,11 +2257,11 @@ export class BrowserVMProvider {
         stateRoot: Buffer.from(stateRoot).toString('hex'),
         trieData,
         nonce: this.nonce.toString(),
-        entityProviderDeploymentBlock: this.entityProviderDeploymentBlock,
+        entityRegistryDeploymentBlock: this.entityRegistryDeploymentBlock,
         chain: this.captureChainCheckpoint(),
         addresses: {
           depository: this.depositoryAddress?.toString() || '',
-          entityProvider: this.entityProviderAddress?.toString() || '',
+          entityRegistry: this.entityRegistryAddress?.toString() || '',
         },
       };
     });
@@ -2284,8 +2284,8 @@ export class BrowserVMProvider {
       );
     }
     const depositoryHex = normalizeBrowserVmAddress(data.addresses.depository);
-    const entityProviderHex = normalizeBrowserVmAddress(data.addresses.entityProvider);
-    if (!depositoryHex || !entityProviderHex) throw storageFailure('BROWSERVM_STATE_ADDRESS_INVALID');
+    const entityRegistryHex = normalizeBrowserVmAddress(data.addresses.entityRegistry);
+    if (!depositoryHex || !entityRegistryHex) throw storageFailure('BROWSERVM_STATE_ADDRESS_INVALID');
     if (!this.initialized) {
       // Need to init first to get contracts deployed structure
       await this.init({ chainId: this.configuredChainId });
@@ -2301,18 +2301,18 @@ export class BrowserVMProvider {
         throw new Error(`BROWSERVM_NONCE_INVALID:${String(data.nonce)}`, { cause: error });
       }
 
-      const deploymentBlock = Number(data.entityProviderDeploymentBlock ?? 0);
+      const deploymentBlock = Number(data.entityRegistryDeploymentBlock ?? 0);
       if (!Number.isSafeInteger(deploymentBlock) || deploymentBlock < 1) {
-        throw new Error(`BROWSERVM_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_INVALID:${String(data.entityProviderDeploymentBlock)}`);
+        throw new Error(`BROWSERVM_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_INVALID:${String(data.entityRegistryDeploymentBlock)}`);
       }
-      this.entityProviderDeploymentBlock = deploymentBlock;
+      this.entityRegistryDeploymentBlock = deploymentBlock;
 
       if (!data.chain) throw new Error('BROWSERVM_CHAIN_STATE_MISSING');
       const validated = await this.validateChainCheckpoint(data.chain);
       this.applyChainCheckpoint(data.chain, validated);
 
       this.depositoryAddress = createAddressFromString(`0x${depositoryHex}`);
-      this.entityProviderAddress = createAddressFromString(`0x${entityProviderHex}`);
+      this.entityRegistryAddress = createAddressFromString(`0x${entityRegistryHex}`);
 
       this.log(`[BrowserVM] Restored state: ${data.trieData.length} trie nodes, root ${data.stateRoot.slice(0, 16)}...`);
     });
@@ -2622,17 +2622,17 @@ export class BrowserVMProvider {
     return result;
   }
 
-  /** Register numbered entities via EntityProvider contract (abi.encode(Board) preimages). */
+  /** Register numbered entities via EntityRegistry contract (abi.encode(Board) preimages). */
   async registerNumberedEntitiesBatch(encodedBoards: string[]): Promise<{ entityNumbers: number[]; txHash: string }> {
-    if (!this.entityProviderAddress || !this.entityProviderInterface) {
-      throw new Error('EntityProvider not deployed');
+    if (!this.entityRegistryAddress || !this.entityRegistryInterface) {
+      throw new Error('EntityRegistry not deployed');
     }
 
     // Encode contract call
-    const callData = this.entityProviderInterface.encodeFunctionData('registerNumberedEntitiesBatch', [encodedBoards]);
+    const callData = this.entityRegistryInterface.encodeFunctionData('registerNumberedEntitiesBatch', [encodedBoards]);
     const { tx, result } = await this.runTxWithNonce(this.deployerAddress, (currentNonce) =>
       createLegacyTx({
-        to: this.entityProviderAddress!,
+        to: this.entityRegistryAddress!,
         gasLimit: 5000000n,
         gasPrice: 10n,
         data: hexToBytes(callData as `0x${string}`),
@@ -2640,11 +2640,11 @@ export class BrowserVMProvider {
       }, { common: this.common }).sign(this.deployerPrivKey));
 
     if (result.execResult.exceptionError) {
-      throw new Error(`registerNumberedEntitiesBatch failed: ${this.describeEntityProviderRevert(result)}`);
+      throw new Error(`registerNumberedEntitiesBatch failed: ${this.describeEntityRegistryRevert(result)}`);
     }
 
     // Decode return value - array of uint256 entity numbers
-    const decoded = this.entityProviderInterface.decodeFunctionResult('registerNumberedEntitiesBatch', result.execResult.returnValue);
+    const decoded = this.entityRegistryInterface.decodeFunctionResult('registerNumberedEntitiesBatch', result.execResult.returnValue);
     const entityNumbers = (decoded[0] as bigint[]).map((n: bigint) => Number(n));
     const txHash = bytesToHex(tx.hash());
     await this.emitEvents(result.execResult.logs || [], txHash);

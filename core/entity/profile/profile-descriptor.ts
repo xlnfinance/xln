@@ -50,8 +50,8 @@ export const profileJurisdiction = (state: EntityState): ProfileJurisdiction | u
   return {
     name,
     ...(jurisdiction.chainId !== undefined ? { chainId: jurisdiction.chainId } : {}),
-    ...(jurisdiction.entityProviderAddress
-      ? { entityProviderAddress: jurisdiction.entityProviderAddress.toLowerCase() }
+    ...(jurisdiction.entityRegistryAddress
+      ? { entityRegistryAddress: jurisdiction.entityRegistryAddress.toLowerCase() }
       : {}),
     ...(jurisdiction.depositoryAddress
       ? { depositoryAddress: jurisdiction.depositoryAddress.toLowerCase() }
@@ -91,7 +91,7 @@ const MAX_PROFILE_ROUTE_OVERHEAD_BYTES = encodeCanonicalConsensusBytes({
     jurisdiction: {
       name: 'x'.repeat(128),
       chainId: Number.MAX_SAFE_INTEGER,
-      entityProviderAddress: `0x${'f'.repeat(40)}`,
+      entityRegistryAddress: `0x${'f'.repeat(40)}`,
       depositoryAddress: `0x${'f'.repeat(40)}`,
     },
   })),

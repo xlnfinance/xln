@@ -41,8 +41,8 @@ const makeBrowserVmAdapter = (provider: ethers.JsonRpcProvider): JAdapter =>
     addresses: {
       account: '0x0000000000000000000000000000000000000001',
       depository: '0x0000000000000000000000000000000000000002',
-      entityProvider: '0x0000000000000000000000000000000000000003',
-      deltaTransformer: '0x0000000000000000000000000000000000000004',
+      entityRegistry: '0x0000000000000000000000000000000000000003',
+      clauseEvaluator: '0x0000000000000000000000000000000000000004',
     },
   }) as unknown as JAdapter;
 

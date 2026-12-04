@@ -25,8 +25,8 @@ import { submitDebtEnforcement, submitMint } from './rpc-submit-basic';
 import {
   submitBoardActivation,
   submitControlBoardProposal,
-  submitEntityProviderAction,
-} from './rpc-submit-entity-provider';
+  submitEntityRegistryAction,
+} from './rpc-submit-entity-registry';
 import type { RpcTransactionSequencer } from './rpc-transaction-sequencer';
 import type { JAdapter, JAdapterConfig, JSubmitResult } from '../../types';
 import type { RpcWriteMethods } from './rpc-write-methods';
@@ -427,7 +427,7 @@ const executeBatchSubmission = async (
       blockNumber: receipt.blockNumber,
       events: parseReceiptLogsToJEvents(
         receipt,
-        eventCarriers(context.stack.depository, context.stack.entityProvider),
+        eventCarriers(context.stack.depository, context.stack.entityRegistry),
       ),
     };
   } catch (error) {
@@ -462,7 +462,7 @@ const submitBatch = async (
       options.signerId,
       context.config.chainId,
       context.stack.addresses.depository,
-      context.stack.addresses.deltaTransformer,
+      context.stack.addresses.clauseEvaluator,
     );
   } catch (error) {
     return makeJAdapterFailureResult(error);
@@ -488,21 +488,21 @@ export const createRpcSubmitTx = (
     return submitDebtEnforcement(jTx, context.writes.enforceDebts);
   }
   if (
-    jTx.type === 'entityProviderTransfer' ||
-    jTx.type === 'entityProviderReleaseControlShares' ||
-    jTx.type === 'entityProviderCancelAction'
+    jTx.type === 'entityRegistryTransfer' ||
+    jTx.type === 'entityRegistryReleaseControlShares' ||
+    jTx.type === 'entityRegistryCancelAction'
   ) {
-    return submitEntityProviderAction(
+    return submitEntityRegistryAction(
       {
         chainId: context.config.chainId,
         watchOnly: context.watchOnly,
         signer: context.signer,
-        entityProvider: context.stack.entityProvider,
+        entityRegistry: context.stack.entityRegistry,
         depository: context.stack.depository,
         getDepositoryAddress: () => context.stack.getDepositoryAddress(),
-        getEntityProviderAddress: () => context.stack.getEntityProviderAddress(),
+        getEntityRegistryAddress: () => context.stack.getEntityRegistryAddress(),
         signerForPrivateKey: context.chainIo.signerForPrivateKey,
-        readActionReceipt: context.receipts.readEntityProviderActionReceipt,
+        readActionReceipt: context.receipts.readEntityRegistryActionReceipt,
         runSerialized: context.sequencer.run,
         estimateGas: context.chainIo.estimateGas,
         send: context.sequencer.send,
@@ -511,18 +511,18 @@ export const createRpcSubmitTx = (
       options.signerPrivateKey,
     );
   }
-  if (jTx.type === 'entityProviderProposeControlBoard') {
+  if (jTx.type === 'entityRegistryProposeControlBoard') {
     return submitControlBoardProposal(
       {
         chainId: context.config.chainId,
         watchOnly: context.watchOnly,
         signer: context.signer,
-        entityProvider: context.stack.entityProvider,
+        entityRegistry: context.stack.entityRegistry,
         depository: context.stack.depository,
         getDepositoryAddress: () => context.stack.getDepositoryAddress(),
-        getEntityProviderAddress: () => context.stack.getEntityProviderAddress(),
+        getEntityRegistryAddress: () => context.stack.getEntityRegistryAddress(),
         signerForPrivateKey: context.chainIo.signerForPrivateKey,
-        readActionReceipt: context.receipts.readEntityProviderActionReceipt,
+        readActionReceipt: context.receipts.readEntityRegistryActionReceipt,
         runSerialized: context.sequencer.run,
         estimateGas: context.chainIo.estimateGas,
         send: context.sequencer.send,
@@ -531,18 +531,18 @@ export const createRpcSubmitTx = (
       options.signerPrivateKey,
     );
   }
-  if (jTx.type === 'entityProviderActivateBoard') {
+  if (jTx.type === 'entityRegistryActivateBoard') {
     return submitBoardActivation(
       {
         chainId: context.config.chainId,
         watchOnly: context.watchOnly,
         signer: context.signer,
-        entityProvider: context.stack.entityProvider,
+        entityRegistry: context.stack.entityRegistry,
         depository: context.stack.depository,
         getDepositoryAddress: () => context.stack.getDepositoryAddress(),
-        getEntityProviderAddress: () => context.stack.getEntityProviderAddress(),
+        getEntityRegistryAddress: () => context.stack.getEntityRegistryAddress(),
         signerForPrivateKey: context.chainIo.signerForPrivateKey,
-        readActionReceipt: context.receipts.readEntityProviderActionReceipt,
+        readActionReceipt: context.receipts.readEntityRegistryActionReceipt,
         runSerialized: context.sequencer.run,
         estimateGas: context.chainIo.estimateGas,
         send: context.sequencer.send,
@@ -566,7 +566,7 @@ export const createRpcSubmitTx = (
       const receipt = await context.sequencer.runFor(signer, () =>
         context.sequencer.send(signer, 'target-reveal', (nonce, fees) =>
           contract.registerTargetHashLadderReveal(...args, { gasLimit, nonce, ...fees })));
-      const events = parseReceiptLogsToJEvents(receipt, eventCarriers(context.stack.depository, context.stack.entityProvider));
+      const events = parseReceiptLogsToJEvents(receipt, eventCarriers(context.stack.depository, context.stack.entityRegistry));
       return { success: true, txHash: receipt.hash, blockNumber: receipt.blockNumber, events };
     } catch (error) { return makeJAdapterFailureResult(error); }
   }

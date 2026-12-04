@@ -87,7 +87,7 @@ const STATE_TYPES: readonly StateType[] = [
     id: 'htlc_lock',
     w: 8,
     design: 1,
-    why: 'DeltaTransformer.sol:258-290',
+    why: 'ClauseEvaluator.sol:258-290',
     deferred: false,
     tests: [
       'uses timestamp deadlines for payment secrets from arguments and on-chain reveals',
@@ -98,7 +98,7 @@ const STATE_TYPES: readonly StateType[] = [
     id: 'same_j_swap',
     w: 6,
     design: 1,
-    why: 'DeltaTransformer.sol:190-212',
+    why: 'ClauseEvaluator.sol:190-212',
     deferred: false,
     tests: [
       'decodes swap fill ratios from uint16 calldata arguments',

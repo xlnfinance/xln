@@ -115,8 +115,8 @@ export const proposeInvestorBoard = async (
   // proposeBoard accepts only committed (on-chain validated) preimages. The
   // proposer holds the board config, so it commits the preimage permissionlessly
   // before the CONTROL proposal carries the bare hash through Entity consensus.
-  if (!(await actors.jadapter.entityProvider.committedBoards(boardHash))) {
-    const commit = await actors.jadapter.entityProvider.commitBoard(encodedBoard);
+  if (!(await actors.jadapter.entityRegistry.committedBoards(boardHash))) {
+    const commit = await actors.jadapter.entityRegistry.commitBoard(encodedBoard);
     const commitReceipt = await commit.wait();
     if (commitReceipt?.status !== 1) throw new Error(`COMPANY_BOARD_COMMIT_FAILED:${boardHash}`);
   }
@@ -126,9 +126,9 @@ export const proposeInvestorBoard = async (
   const settledUnix = await readScenarioJurisdictionUnix(actors.jadapter);
   await advanceScenarioPastDisputeTimeout(env, actors.jadapter, settledUnix + 2);
   await syncChain(env, 12);
-  const actionNonce = await actors.jadapter.entityProvider.controlActionNonces(actors.boardCompany.id) + 1n;
+  const actionNonce = await actors.jadapter.entityRegistry.controlActionNonces(actors.boardCompany.id) + 1n;
   await executeCompanyAction(env, actors.investor, [{
-    type: 'entityProviderProposeControlBoard',
+    type: 'entityRegistryProposeControlBoard',
     data: {
       targetEntityId: actors.boardCompany.id,
       newBoardHash: boardHash,
@@ -136,7 +136,7 @@ export const proposeInvestorBoard = async (
     },
   }]);
   await syncChain(env, 15);
-  const entity = await actors.jadapter.entityProvider.entities(actors.boardCompany.id);
+  const entity = await actors.jadapter.entityRegistry.entities(actors.boardCompany.id);
   if (String(entity.proposedBoardHash).toLowerCase() !== boardHash) {
     throw new Error(`COMPANY_CONTROL_PROPOSAL_NOT_COMMITTED:${String(entity.proposedBoardHash)}:${boardHash}`);
   }
@@ -153,7 +153,7 @@ const advanceControlDelay = async (
   env: RuntimeReplica,
   actors: CompanyScenarioActors,
 ): Promise<void> => {
-  const entity = await actors.jadapter.entityProvider.entities(actors.boardCompany.id);
+  const entity = await actors.jadapter.entityRegistry.entities(actors.boardCompany.id);
   const activateAt = Number(entity.activateAt);
   if (!Number.isSafeInteger(activateAt) || activateAt <= 0) {
     throw new Error(`COMPANY_CONTROL_ACTIVATE_AT_INVALID:${String(entity.activateAt)}`);
@@ -190,7 +190,7 @@ export const activateInvestorBoardAndHandover = async (
     }],
   }], new Set());
   await executeCompanyAction(env, actors.investor, [{
-    type: 'entityProviderActivateBoard',
+    type: 'entityRegistryActivateBoard',
     data: { targetEntityId: actors.boardCompany.id },
   }]);
   await syncChain(env, 20);
@@ -216,7 +216,7 @@ export const activateInvestorBoardAndHandover = async (
   ) {
     throw new Error('COMPANY_HANDOVER_STATE_CONTINUITY_MISMATCH');
   }
-  const record = await actors.jadapter.entityProvider.entities(actors.boardCompany.id);
+  const record = await actors.jadapter.entityRegistry.entities(actors.boardCompany.id);
   if (String(record.currentBoardHash).toLowerCase() !== next.boardHash) {
     throw new Error('COMPANY_HANDOVER_ONCHAIN_BOARD_MISMATCH');
   }
@@ -250,11 +250,11 @@ export const proveSuccessorReserveControl = async (
     actors.boardCompany.id,
     shares.controlTokenId,
   );
-  const beforeCustody = await actors.jadapter.entityProvider.balanceOf(
+  const beforeCustody = await actors.jadapter.entityRegistry.balanceOf(
     actors.jadapter.addresses.depository,
     shares.controlExternalTokenId,
   );
-  const beforeRecipient = await actors.jadapter.entityProvider.balanceOf(
+  const beforeRecipient = await actors.jadapter.entityRegistry.balanceOf(
     signer,
     shares.controlExternalTokenId,
   );
@@ -269,11 +269,11 @@ export const proveSuccessorReserveControl = async (
     actors.boardCompany.id,
     shares.controlTokenId,
   );
-  const afterCustody = await actors.jadapter.entityProvider.balanceOf(
+  const afterCustody = await actors.jadapter.entityRegistry.balanceOf(
     actors.jadapter.addresses.depository,
     shares.controlExternalTokenId,
   );
-  const afterRecipient = await actors.jadapter.entityProvider.balanceOf(
+  const afterRecipient = await actors.jadapter.entityRegistry.balanceOf(
     signer,
     shares.controlExternalTokenId,
   );

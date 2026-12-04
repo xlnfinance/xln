@@ -11,12 +11,12 @@ contract SecretRevealIngressTest is XlnFixture {
     bytes32 secret = keccak256("bob-direct-reveal");
     bytes32 hashlock = keccak256(abi.encode(secret));
     vm.prank(signer[1]);
-    (bool ok,) = address(deltaTransformer).call(abi.encodeWithSignature("revealSecret(bytes32)", secret));
+    (bool ok,) = address(clauseEvaluator).call(abi.encodeWithSignature("revealSecret(bytes32)", secret));
     assertFalse(ok, "stateless transformer has no revealSecret entrypoint");
     assertEq(dep.secretReveals(hashlock), 0);
     Batch memory b = XlnHanko.emptyBatch();
     b.revealSecrets = new SecretReveal[](1);
-    b.revealSecrets[0] = SecretReveal({transformer: address(deltaTransformer), secret: secret});
+    b.revealSecrets[0] = SecretReveal({transformer: address(clauseEvaluator), secret: secret});
     assertTrue(_submit(1, b));
     uint firstSeen = dep.secretReveals(hashlock);
     assertGt(firstSeen, 0);

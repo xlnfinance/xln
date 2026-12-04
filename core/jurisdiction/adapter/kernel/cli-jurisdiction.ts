@@ -15,8 +15,8 @@ type RawJurisdictionEntry = Record<string, unknown> & {
 type CliJurisdictionContracts = {
   account: string;
   depository: string;
-  entityProvider: string;
-  deltaTransformer: string;
+  entityRegistry: string;
+  clauseEvaluator: string;
 };
 
 export type CliJurisdiction = {
@@ -40,7 +40,7 @@ const isActive = (entry: RawJurisdictionEntry): boolean =>
 
 const hasRequiredContracts = (entry: RawJurisdictionEntry): boolean =>
   isUsableContractAddress(entry.contracts?.['depository']) &&
-  isUsableContractAddress(entry.contracts?.['entityProvider']);
+  isUsableContractAddress(entry.contracts?.['entityRegistry']);
 
 const sameRpc = (left: unknown, right: unknown): boolean => {
   const leftRaw = String(left || '').trim();
@@ -89,8 +89,8 @@ const toCliJurisdiction = (
     contracts: {
       account: optionalContractAddress(entry.contracts?.['account']),
       depository: entry.contracts!['depository'] as string,
-      entityProvider: entry.contracts!['entityProvider'] as string,
-      deltaTransformer: optionalContractAddress(entry.contracts?.['deltaTransformer']),
+      entityRegistry: entry.contracts!['entityRegistry'] as string,
+      clauseEvaluator: optionalContractAddress(entry.contracts?.['clauseEvaluator']),
     },
   };
 };

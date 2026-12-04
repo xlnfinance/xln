@@ -126,7 +126,7 @@ test(
       expect(config['rpcs']).toEqual([rpc]);
       expect(config['name']).toBe(helperName);
       const deploymentBlock = requireBoundaryInteger(
-        config['entityProviderDeploymentBlock'],
+        config['entityRegistryDeploymentBlock'],
         'EXTRA_JURISDICTION_ANCHOR_MISSING',
         1,
       );
@@ -140,7 +140,7 @@ test(
       };
       for (const [key, value] of Object.entries(fields)) await page.getByTestId(`network-${key}`).fill(value);
       const normalizedContracts: Record<string, string> = {};
-      for (const key of ['depository', 'entityProvider', 'account', 'deltaTransformer'] as const) {
+      for (const key of ['depository', 'entityRegistry', 'account', 'clauseEvaluator'] as const) {
         const address = contracts[key];
         if (typeof address !== 'string' || !/^0x[0-9a-f]{40}$/i.test(address)) {
           throw new Error(`EXTRA_JURISDICTION_ADDRESS_INVALID:${key}`);
@@ -167,7 +167,7 @@ test(
                 hasReplica: Boolean(replica),
                 chainId: replica?.chainId,
                 contracts: replica?.contracts,
-                deploymentBlock: replica?.entityProviderDeploymentBlock,
+                deploymentBlock: replica?.entityRegistryDeploymentBlock,
                 rpcs: replica?.rpcs,
               };
             }, helperName);

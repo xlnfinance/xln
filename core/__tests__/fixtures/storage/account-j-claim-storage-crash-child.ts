@@ -75,7 +75,7 @@ const jurisdiction: JurisdictionConfig = {
   address: 'browservm://account-j-claim-storage-crash',
   chainId: 31_337,
   depositoryAddress: `0x${'31'.repeat(20)}`,
-  entityProviderAddress: `0x${'32'.repeat(20)}`,
+  entityRegistryAddress: `0x${'32'.repeat(20)}`,
 };
 
 const env = createEmptyEnv(seed);
@@ -104,9 +104,9 @@ env.state.jReplicas.set(jurisdiction.name, {
   position: { x: 0, y: 0, z: 0 },
   contracts: {
     depository: jurisdiction.depositoryAddress,
-    entityProvider: jurisdiction.entityProviderAddress,
+    entityRegistry: jurisdiction.entityRegistryAddress,
     account: '0x000000000000000000000000000000000000ac01',
-    deltaTransformer: '0x000000000000000000000000000000000000de17',
+    clauseEvaluator: '0x000000000000000000000000000000000000de17',
   },
 } as JReplica);
 

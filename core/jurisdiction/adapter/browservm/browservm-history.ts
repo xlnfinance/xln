@@ -1,5 +1,5 @@
 import { resolveDisputeLogReferences, disputeReferenceFilter } from '../events/dispute/log-reference';
-import type { Depository, EntityProvider } from '../../../../jurisdictions/typechain-types/index';
+import type { Depository, EntityRegistry } from '../../../../jurisdictions/typechain-types/index';
 import type { RuntimeReplica, RuntimeTx } from '../../../runtime/types';
 import {
   buildRegisteredTokenCursorTx,
@@ -25,9 +25,9 @@ import { decodeJEventLog } from '../j-event-log-decoder';
 type BrowserVmHistoryOptions = {
   chainId: number;
   depositoryAddress: string;
-  entityProviderAddress: string;
+  entityRegistryAddress: string;
   depository: Depository;
-  entityProvider: EntityProvider;
+  entityRegistry: EntityRegistry;
   browserVM: BrowserVMProvider;
 };
 
@@ -41,8 +41,8 @@ const decodeHistoricalLog = (options: BrowserVmHistoryOptions, log: Authenticate
   const carrier =
     address === options.depositoryAddress.toLowerCase()
       ? options.depository
-      : address === options.entityProviderAddress.toLowerCase()
-        ? options.entityProvider
+      : address === options.entityRegistryAddress.toLowerCase()
+        ? options.entityRegistry
         : null;
   if (!carrier) throw new Error(`BROWSERVM_HISTORICAL_LOG_ADDRESS_UNEXPECTED:${address}`);
   return decodeJEventLog(
@@ -110,7 +110,7 @@ const collectHistoricalEvents = async (
     events.push(event);
     byBlock.set(block, events);
     if (
-      log.address.toLowerCase() === options.entityProviderAddress.toLowerCase() &&
+      log.address.toLowerCase() === options.entityRegistryAddress.toLowerCase() &&
       (event.name === 'EntityRegistered' || event.name === 'FoundationBootstrapped')
     ) {
       const evidence = buildCertifiedRegistrationEvidence(env, watcherReplica, event.name, log, {
@@ -194,14 +194,14 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
       throw new Error(`BROWSERVM_WATCHER_CURSOR_INVALID:${String(committedCursor)}`);
     }
     const fromBlock = Math.max(
-      options.browserVM.getEntityProviderDeploymentBlock(),
+      options.browserVM.getEntityRegistryDeploymentBlock(),
       Math.min(committedCursor + 1, minimumLocalScan === null ? committedCursor + 1 : minimumLocalScan + 1),
     );
     if (fromBlock > targetBlock) return;
     const tipBlockHash = options.browserVM.getBlockHashAt(targetBlock);
     const logs = await options.browserVM.getAuthenticatedLogsForRange(fromBlock, targetBlock, [
       options.depositoryAddress,
-      options.entityProviderAddress,
+      options.entityRegistryAddress,
     ]);
     const { byBlock, authorityTxsByBlock } = await collectHistoricalEvents(
       options,

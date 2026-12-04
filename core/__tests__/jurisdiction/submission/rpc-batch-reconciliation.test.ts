@@ -309,7 +309,7 @@ test('receipt reader authenticates DisputeFinalized evidence entirely from the l
   } as unknown as ethers.JsonRpcProvider;
   const stack = {
     depository: { interface: iface },
-    entityProviderDeploymentBlock: 0,
+    entityRegistryDeploymentBlock: 0,
     getDepositoryAddress: async () => ethers.ZeroAddress,
   } as unknown as RpcContractStack;
 

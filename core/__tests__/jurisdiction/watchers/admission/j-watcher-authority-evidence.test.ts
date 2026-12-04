@@ -9,7 +9,7 @@ import type { CertifiedRegistrationEvidence } from '../../../../types/jurisdicti
 const STACK = {
   chainId: 31_337,
   depositoryAddress: `0x${'11'.repeat(20)}`,
-  entityProviderAddress: `0x${'22'.repeat(20)}`,
+  entityRegistryAddress: `0x${'22'.repeat(20)}`,
 };
 const hashAt = (height: number): string => `0x${height.toString(16).padStart(64, '0')}`;
 

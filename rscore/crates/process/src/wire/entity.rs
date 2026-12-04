@@ -499,11 +499,11 @@ pub fn decode_entity_snapshot(value: &AbiValue) -> Result<EntityStateSnapshot, P
                 &crate::canonical::canonical_value(&row[14])?,
             )?)
         },
-        entity_provider_action_state: if matches!(row[20], AbiValue::Nil) {
+        entity_registry_action_state: if matches!(row[20], AbiValue::Nil) {
             None
         } else {
             Some(
-                xln_rscore_entity_kernel::decode_canonical_entity_provider_action_state(
+                xln_rscore_entity_kernel::decode_canonical_entity_registry_action_state(
                     &crate::canonical::canonical_value(&row[20])?,
                 )?,
             )

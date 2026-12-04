@@ -530,10 +530,10 @@ export const accountSeedWire = (
    */
   consensus: RscoreWireValue | null = null,
   /**
-   * The jurisdiction's `DeltaTransformer`, which the recovery proof names.
+   * The jurisdiction's `ClauseEvaluator`, which the recovery proof names.
    * Absent for the mirror, for the same reason: it signs no proof.
    */
-  deltaTransformer: string | null = null,
+  clauseEvaluator: string | null = null,
 ): RscoreWireValue[] => {
   return [
     hexToWireBytes(counterpartyEntityId, 32, 'SHADOW_ACCOUNT_ID'),
@@ -554,9 +554,9 @@ export const accountSeedWire = (
     carriedSectionsWire(state),
     envelope,
     consensus,
-    deltaTransformer === null
+    clauseEvaluator === null
       ? null
-      : hexToWireBytes(deltaTransformer, 20, 'SHADOW_DELTA_TRANSFORMER'),
+      : hexToWireBytes(clauseEvaluator, 20, 'SHADOW_CLAUSE_EVALUATOR'),
     [...state.lendingIntents ?? []].map(([id,kind]) => [id,kind]),
     [...state.subcontracts ?? []].map(([id,claim]) => [id,canonicalValueWire(claim)]),
   ];

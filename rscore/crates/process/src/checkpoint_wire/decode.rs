@@ -105,7 +105,7 @@ fn account_restore(value: &AbiValue) -> Result<AccountRestore, ProcessError> {
         last_finalized_j_height,
         carried,
         envelope,
-        delta_transformer,
+        clause_evaluator,
         settlement_workspace,
     } = header;
     let counterparty = if &owner == identity.left() {
@@ -137,8 +137,8 @@ fn account_restore(value: &AbiValue) -> Result<AccountRestore, ProcessError> {
     let mut replica = AccountReplica::new(owner, state)?;
     replica.set_envelope(envelope);
     replica.restore_j_claim_nodes(j_claim_nodes)?;
-    if let Some(address) = delta_transformer {
-        replica.set_delta_transformer(address);
+    if let Some(address) = clause_evaluator {
+        replica.set_clause_evaluator(address);
     }
     Ok(AccountRestore {
         account_id,
@@ -255,9 +255,9 @@ pub fn header(value: &AbiValue) -> Result<AccountCheckpointHeader, ProcessError>
         },
         envelope: crate::canonical::envelope(&fields[7])?
             .ok_or(ProcessError::Expected("checkpointEnvelope"))?,
-        delta_transformer: match &fields[8] {
+        clause_evaluator: match &fields[8] {
             AbiValue::Nil => None,
-            value => Some(fixed_bytes(value, "deltaTransformer")?),
+            value => Some(fixed_bytes(value, "clauseEvaluator")?),
         },
         settlement_workspace: match &fields[9] {
             AbiValue::Nil => None,

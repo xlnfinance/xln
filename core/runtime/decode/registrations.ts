@@ -12,15 +12,15 @@ import {
 
 const validateJurisdictionConfig = (value: unknown, code: string): void => {
   const jurisdiction = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(jurisdiction, ['address', 'name', 'entityProviderAddress', 'depositoryAddress'], [
-    'chainId', 'blockTimeMs', 'registrationBlock', 'entityProviderDeploymentBlock',
+  requireExactBoundaryKeys(jurisdiction, ['address', 'name', 'entityRegistryAddress', 'depositoryAddress'], [
+    'chainId', 'blockTimeMs', 'registrationBlock', 'entityRegistryDeploymentBlock',
     'accountDisputeFloorSeconds', 'rebalancePolicyUsd',
   ], `${code}_FIELDS`);
-  for (const field of ['address', 'name', 'entityProviderAddress', 'depositoryAddress']) {
+  for (const field of ['address', 'name', 'entityRegistryAddress', 'depositoryAddress']) {
     requireString(jurisdiction[field], `${code}_${field.toUpperCase()}`);
   }
   for (const field of [
-    'chainId', 'blockTimeMs', 'registrationBlock', 'entityProviderDeploymentBlock', 'accountDisputeFloorSeconds',
+    'chainId', 'blockTimeMs', 'registrationBlock', 'entityRegistryDeploymentBlock', 'accountDisputeFloorSeconds',
   ]) {
     if (jurisdiction[field] !== undefined) requireBoundaryInteger(jurisdiction[field], `${code}_${field.toUpperCase()}`);
   }
@@ -60,13 +60,13 @@ export const validateEntityPosition = (value: unknown, code: string): void => {
 export const validateJurisdictionImportRequest = (value: unknown, code: string): void => {
   const request = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(request, ['name', 'chainId', 'ticker', 'rpcs'], [
-    'entityProviderDeploymentBlock', 'blockTimeMs', 'startAtCurrentBlock', 'rpcPolicy', 'contracts', 'tokens',
+    'entityRegistryDeploymentBlock', 'blockTimeMs', 'startAtCurrentBlock', 'rpcPolicy', 'contracts', 'tokens',
   ], `${code}_FIELDS`);
   requireString(request['name'], `${code}_NAME`);
   requireBoundaryInteger(request['chainId'], `${code}_CHAIN_ID`);
   requireString(request['ticker'], `${code}_TICKER`);
   requireStringArray(request['rpcs'], `${code}_RPCS`);
-  for (const field of ['entityProviderDeploymentBlock', 'blockTimeMs']) {
+  for (const field of ['entityRegistryDeploymentBlock', 'blockTimeMs']) {
     if (request[field] !== undefined) requireBoundaryInteger(request[field], `${code}_${field.toUpperCase()}`);
   }
   if (request['startAtCurrentBlock'] !== undefined) requireBoolean(request['startAtCurrentBlock'], `${code}_START_CURRENT`);
@@ -78,7 +78,7 @@ export const validateJurisdictionImportRequest = (value: unknown, code: string):
   }
   if (request['contracts'] !== undefined) {
     const contracts = requireBoundaryRecord(request['contracts'], `${code}_CONTRACTS`);
-    requireExactBoundaryKeys(contracts, [], ['depository', 'entityProvider', 'account', 'deltaTransformer'], `${code}_CONTRACTS_FIELDS`);
+    requireExactBoundaryKeys(contracts, [], ['depository', 'entityRegistry', 'account', 'clauseEvaluator'], `${code}_CONTRACTS_FIELDS`);
     for (const [key, address] of Object.entries(contracts)) requireString(address, `${code}_CONTRACT_${key}`);
   }
   if (request['tokens'] !== undefined) {
@@ -108,10 +108,10 @@ export const validateNumberedRecord = (value: unknown, code: string): void => {
     ], record['status'] === 'quarantined' ? ['reason'] : [], `${code}_FIELDS`);
     const request = requireBoundaryRecord(record['request'], `${code}_REQUEST`);
     requireExactBoundaryKeys(request, [
-      'version', 'intentId', 'stackKey', 'payerSignerId', 'entityProviderAddress', 'entities',
+      'version', 'intentId', 'stackKey', 'payerSignerId', 'entityRegistryAddress', 'entities',
     ], [], `${code}_REQUEST_FIELDS`);
     if (request['version'] !== 1) throw new Error(`${code}_REQUEST_VERSION`);
-    for (const field of ['intentId', 'stackKey', 'payerSignerId', 'entityProviderAddress']) {
+    for (const field of ['intentId', 'stackKey', 'payerSignerId', 'entityRegistryAddress']) {
       requireString(request[field], `${code}_REQUEST_${field.toUpperCase()}`);
     }
     for (const [index, raw] of requireArray(request['entities'], `${code}_REQUEST_ENTITIES`).entries()) {

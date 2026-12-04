@@ -319,7 +319,7 @@ pub struct ResidentAccountDisputeView {
     pub proof_body: Result<xln_rscore_engine::DisputeProofBody, String>,
     pub j_nonce: u64,
     pub owner_is_left: bool,
-    pub delta_transformer: Option<[u8; 20]>,
+    pub clause_evaluator: Option<[u8; 20]>,
     pub payment_hashlocks: Vec<String>,
     pub pull_ids: Vec<String>,
     pub pull_count: usize,
@@ -1321,7 +1321,7 @@ impl ResidentConsensusEngine {
                             collect(&pending.frame.txs);
                         }
                         collect(account.mempool());
-                        let delta_transformer = replica.delta_transformer().copied();
+                        let clause_evaluator = replica.clause_evaluator().copied();
                         Ok(ResidentAccountDisputeView {
                             lending_claim_ids: state
                                 .lending_claims()
@@ -1345,15 +1345,15 @@ impl ResidentConsensusEngine {
                                 .and_then(|pending| pending.proposal_dispute())
                                 .map(|proof| (proof.clone(), state.identity().domain().clone())),
                             counterparty_dispute: account.counterparty_dispute().cloned(),
-                            proof_body: delta_transformer
-                                .ok_or_else(|| "DELTA_TRANSFORMER_MISSING".to_string())
+                            proof_body: clause_evaluator
+                                .ok_or_else(|| "CLAUSE_EVALUATOR_MISSING".to_string())
                                 .and_then(|address| {
                                     xln_rscore_engine::build_dispute_proof_body(replica, &address)
                                         .map_err(|error| error.to_string())
                                 }),
                             j_nonce: state.j_nonce(),
                             owner_is_left: replica.owner_side() == xln_rscore_engine::Side::Left,
-                            delta_transformer,
+                            clause_evaluator,
                             payment_hashlocks,
                             pull_ids: state
                                 .pull_ids()

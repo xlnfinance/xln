@@ -52,7 +52,7 @@ export const validateBrowserVmState = (value: unknown, code: string): void => {
   requireExactBoundaryKeys(
     state,
     ['chainId', 'stateRoot', 'trieData', 'nonce', 'chain', 'addresses'],
-    ['version', 'entityProviderDeploymentBlock'],
+    ['version', 'entityRegistryDeploymentBlock'],
     `${code}_FIELDS`,
   );
   if (state['version'] !== undefined) requireBoundaryInteger(state['version'], `${code}_VERSION`, 1);
@@ -64,18 +64,18 @@ export const validateBrowserVmState = (value: unknown, code: string): void => {
     requireString(entry[1], `${code}_TRIE_${index}_VALUE`);
   }
   requireString(state['nonce'], `${code}_NONCE`);
-  if (state['entityProviderDeploymentBlock'] !== undefined) {
-    requireBoundaryInteger(state['entityProviderDeploymentBlock'], `${code}_DEPLOYMENT_BLOCK`);
+  if (state['entityRegistryDeploymentBlock'] !== undefined) {
+    requireBoundaryInteger(state['entityRegistryDeploymentBlock'], `${code}_DEPLOYMENT_BLOCK`);
   }
   const chain = requireBoundaryRecord(state['chain'], `${code}_CHAIN`);
   requireExactBoundaryKeys(chain, [
-    'blockHeight', 'blockHash', 'blockTimestamp', 'entityProviderDeploymentBlock',
+    'blockHeight', 'blockHash', 'blockTimestamp', 'entityRegistryDeploymentBlock',
     'blockHashes', 'blockReceiptRoots', 'txReceipts',
   ], [], `${code}_CHAIN_FIELDS`);
   requireBoundaryInteger(chain['blockHeight'], `${code}_CHAIN_HEIGHT`);
   requireString(chain['blockHash'], `${code}_CHAIN_HASH`);
   requireBoundaryInteger(chain['blockTimestamp'], `${code}_CHAIN_TIMESTAMP`);
-  requireBoundaryInteger(chain['entityProviderDeploymentBlock'], `${code}_CHAIN_DEPLOYMENT_BLOCK`);
+  requireBoundaryInteger(chain['entityRegistryDeploymentBlock'], `${code}_CHAIN_DEPLOYMENT_BLOCK`);
   validateNumberStringTuple(chain['blockHashes'], `${code}_CHAIN_BLOCK_HASHES`);
   validateNumberStringTuple(chain['blockReceiptRoots'], `${code}_CHAIN_RECEIPT_ROOTS`);
   for (const [index, entry] of requireArray(chain['txReceipts'], `${code}_CHAIN_RECEIPTS`).entries()) {
@@ -84,7 +84,7 @@ export const validateBrowserVmState = (value: unknown, code: string): void => {
     validateReceipt(entry[1], `${code}_CHAIN_RECEIPT_${index}_VALUE`);
   }
   const addresses = requireBoundaryRecord(state['addresses'], `${code}_ADDRESSES`);
-  requireExactBoundaryKeys(addresses, ['depository', 'entityProvider'], [], `${code}_ADDRESSES_FIELDS`);
+  requireExactBoundaryKeys(addresses, ['depository', 'entityRegistry'], [], `${code}_ADDRESSES_FIELDS`);
   requireString(addresses['depository'], `${code}_DEPOSITORY`);
-  requireString(addresses['entityProvider'], `${code}_ENTITY_PROVIDER`);
+  requireString(addresses['entityRegistry'], `${code}_ENTITY_REGISTRY`);
 };

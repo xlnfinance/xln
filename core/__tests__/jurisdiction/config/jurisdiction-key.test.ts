@@ -7,12 +7,12 @@ describe('jurisdiction key selection', () => {
     expect(selectWritableJurisdictionKey({
       base: {
         status: 'active',
-        contracts: { depository: '0x1', entityProvider: '0x2' },
+        contracts: { depository: '0x1', entityRegistry: '0x2' },
       },
       ethereum: {
         primary: true,
         status: 'active',
-        contracts: { depository: '0x3', entityProvider: '0x4' },
+        contracts: { depository: '0x3', entityRegistry: '0x4' },
       },
     })).toBe('ethereum');
   });
@@ -22,11 +22,11 @@ describe('jurisdiction key selection', () => {
       ethereum: {
         primary: true,
         rpc: 'http://127.0.0.1:8545',
-        contracts: { depository: '0x1', entityProvider: '0x2' },
+        contracts: { depository: '0x1', entityRegistry: '0x2' },
       },
       base: {
         rpc: 'http://localhost:8546',
-        contracts: { depository: '0x3', entityProvider: '0x4' },
+        contracts: { depository: '0x3', entityRegistry: '0x4' },
       },
     }, undefined, ['http://127.0.0.1:8546'])).toBe('base');
   });
@@ -36,7 +36,7 @@ describe('jurisdiction key selection', () => {
       pending: { status: 'pending' },
       usable: {
         status: 'active',
-        contracts: { depository: '0x1', entityProvider: '0x2' },
+        contracts: { depository: '0x1', entityRegistry: '0x2' },
       },
     })).toBe('usable');
     expect(selectWritableJurisdictionKey({ existing: { status: 'pending' } })).toBe('existing');

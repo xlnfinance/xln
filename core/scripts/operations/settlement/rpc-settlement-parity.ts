@@ -181,7 +181,7 @@ const main = async (): Promise<void> => {
     const deployment = toParityDeployment(
       args.chainId,
       adapter.addresses,
-      adapter.entityProviderDeploymentBlock,
+      adapter.entityRegistryDeploymentBlock,
     );
     const written = writeParityDeployment(args.deploymentOut, deployment);
     await adapter.close();

@@ -220,7 +220,7 @@ fn open_policy() -> EntityAccountGenesisPolicy {
         domain: account_domain(),
         watch_seed: WatchSeed::parse(&format!("0x{}", "44".repeat(32))).expect("watch"),
         dispute_config: dispute,
-        delta_transformer: [0x55; 20],
+        clause_evaluator: [0x55; 20],
         public_pinned: true,
         policy_rows: rows.clone(),
     })
@@ -229,7 +229,7 @@ fn open_policy() -> EntityAccountGenesisPolicy {
         expected_domain: account_domain(),
         shadow_policy_root: reference.replica.envelope().rebalance_shadow_policy_root(),
         shadow_policy_rows: rows,
-        delta_transformer: [0x55; 20],
+        clause_evaluator: [0x55; 20],
         public_pinned: true,
         min_own_response_seconds: 10,
     }

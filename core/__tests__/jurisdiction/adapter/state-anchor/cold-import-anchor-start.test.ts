@@ -87,7 +87,7 @@ test('an anchor start proven from storage admits the same values the history fol
   const jurisdiction = createJurisdictionConfig(
     JURISDICTION_NAME,
     jAdapter.addresses.depository,
-    jAdapter.addresses.entityProvider,
+    jAdapter.addresses.entityRegistry,
     rpcUrl,
     CHAIN_ID,
   );
@@ -112,7 +112,7 @@ test('an anchor start proven from storage admits the same values the history fol
     chainId: CHAIN_ID,
     rpcUrl,
     watchPollMs: 100,
-    fromReplica: { ...jReplica, entityProviderDeploymentBlock: jAdapter.entityProviderDeploymentBlock },
+    fromReplica: { ...jReplica, entityRegistryDeploymentBlock: jAdapter.entityRegistryDeploymentBlock },
   });
   attachLiveJAdapter(env, JURISDICTION_NAME, coldAdapter);
   const tip = await provider.getBlockNumber();
@@ -178,8 +178,8 @@ test('an anchor start proven from storage admits the same values the history fol
     lastFinalizedJHeight: getJHistoryRegistrationBaseHeight(foldJurisdiction),
     reserves: new Map(),
     certifiedBoardState: undefined,
-    // As imported: no EntityProvider action has been confirmed or intended.
-    entityProviderActionState: undefined,
+    // As imported: no EntityRegistry action has been confirmed or intended.
+    entityRegistryActionState: undefined,
   } as EntityState;
   const context = { quietRuntimeLogs: true, runtimeSeed: env.runtimeSeed } as EntityRuntimeContext;
   const tx = buildJAnchorTx(context, genesis, signerId, start.header, start.values);
@@ -191,7 +191,7 @@ test('an anchor start proven from storage admits the same values the history fol
   expect(admitted.reserves).toEqual(folded.reserves);
   expect(admitted.certifiedBoardState?.boardRegistryRoot).toBe(registry.boardRegistryRoot);
   // Same representation, not only the same root: an unadvanced nonce stays absent.
-  expect(admitted.entityProviderActionState).toEqual(folded.entityProviderActionState);
+  expect(admitted.entityRegistryActionState).toEqual(folded.entityRegistryActionState);
   expect(admitted.jBatchState).toEqual(folded.jBatchState);
   expect(admitted.lastFinalizedJHeight).toBe(anchorHeight);
   expect(admitted.jHistoryFinality?.tipBlockHash).toBe(block.hash.toLowerCase());
@@ -244,7 +244,7 @@ test('an open debt in either direction keeps both parties on full history', asyn
   const jurisdiction = createJurisdictionConfig(
     JURISDICTION_NAME,
     jAdapter.addresses.depository,
-    jAdapter.addresses.entityProvider,
+    jAdapter.addresses.entityRegistry,
     rpcUrl,
     CHAIN_ID,
   );

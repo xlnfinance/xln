@@ -85,7 +85,7 @@ const validateFeeOverrides = (value: unknown, code: string): void => {
   if (fees['maxPriorityFeePerGasWei'] !== undefined) requireString(fees['maxPriorityFeePerGasWei'], `${code}_PRIORITY`);
 };
 
-const validateEntityProviderPayload = (value: unknown, code: string): void => {
+const validateEntityRegistryPayload = (value: unknown, code: string): void => {
   const payload = requireBoundaryRecord(value, code);
   if (payload['kind'] === 'entityTransferTokens') {
     requireExactBoundaryKeys(payload, ['kind', 'transfer'], [], `${code}_FIELDS`);
@@ -120,12 +120,12 @@ const validateEntityProviderPayload = (value: unknown, code: string): void => {
   } else throw new Error(`${code}_KIND`);
 };
 
-const validateEntityProviderData = (value: unknown, code: string): void => {
+const validateEntityRegistryData = (value: unknown, code: string): void => {
   const data = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(data, ['intent', 'signerId'], ['hankoSignature', 'runtimeSubmitAttempt'], `${code}_FIELDS`);
   const intent = requireBoundaryRecord(data['intent'], `${code}_INTENT`);
   requireExactBoundaryKeys(intent, [
-    'version', 'entityId', 'entityNumber', 'chainId', 'entityProviderAddress',
+    'version', 'entityId', 'entityNumber', 'chainId', 'entityRegistryAddress',
     'boardEpoch', 'actionNonce', 'actionHash', 'generation', 'createdAt', 'payload',
   ], [], `${code}_INTENT_FIELDS`);
   if (intent['version'] !== 1) throw new Error(`${code}_INTENT_VERSION`);
@@ -133,11 +133,11 @@ const validateEntityProviderData = (value: unknown, code: string): void => {
   for (const key of ['entityNumber', 'chainId', 'boardEpoch', 'actionNonce']) {
     requireBigInt(intent[key], `${code}_INTENT_${key.toUpperCase()}`, 0n);
   }
-  requireString(intent['entityProviderAddress'], `${code}_INTENT_PROVIDER`);
+  requireString(intent['entityRegistryAddress'], `${code}_INTENT_PROVIDER`);
   requireString(intent['actionHash'], `${code}_INTENT_HASH`);
   requireBoundaryInteger(intent['generation'], `${code}_INTENT_GENERATION`);
   requireBoundaryInteger(intent['createdAt'], `${code}_INTENT_CREATED`);
-  validateEntityProviderPayload(intent['payload'], `${code}_INTENT_PAYLOAD`);
+  validateEntityRegistryPayload(intent['payload'], `${code}_INTENT_PAYLOAD`);
   requireString(data['signerId'], `${code}_SIGNER`);
   if (data['hankoSignature'] !== undefined) requireString(data['hankoSignature'], `${code}_HANKO`);
   if (data['runtimeSubmitAttempt'] !== undefined) {
@@ -203,7 +203,7 @@ function assertJTx(value: unknown, code: string): asserts value is DecodedJTx {
     requireBoundaryInteger(data['tokenId'], `${code}_DATA_TOKEN`);
     requireBigInt(data['maxIterations'], `${code}_DATA_MAX_ITERATIONS`, 0n);
     if (data['signerId'] !== undefined) requireString(data['signerId'], `${code}_DATA_SIGNER`);
-  } else if (tx['type'] === 'entityProviderProposeControlBoard') {
+  } else if (tx['type'] === 'entityRegistryProposeControlBoard') {
     requireExactBoundaryKeys(data, [
       'targetEntityId', 'newBoardHash', 'boardEpoch', 'actionNonce',
       'proposalHash', 'supporterVotes',
@@ -230,15 +230,15 @@ function assertJTx(value: unknown, code: string): asserts value is DecodedJTx {
     if (data['runtimeSubmitAttempt'] !== undefined) {
       validateGovernanceAttempt(data['runtimeSubmitAttempt'], `${code}_DATA_ATTEMPT`);
     }
-  } else if (tx['type'] === 'entityProviderActivateBoard') {
+  } else if (tx['type'] === 'entityRegistryActivateBoard') {
     requireExactBoundaryKeys(data, ['targetEntityId'], ['signerId'], `${code}_DATA_FIELDS`);
     toEntityId(requireString(data['targetEntityId'], `${code}_DATA_TARGET_ENTITY`));
     if (data['signerId'] !== undefined) requireString(data['signerId'], `${code}_DATA_SIGNER`);
   } else if (
-    tx['type'] === 'entityProviderTransfer' ||
-    tx['type'] === 'entityProviderReleaseControlShares' ||
-    tx['type'] === 'entityProviderCancelAction'
-  ) validateEntityProviderData(data, `${code}_DATA`);
+    tx['type'] === 'entityRegistryTransfer' ||
+    tx['type'] === 'entityRegistryReleaseControlShares' ||
+    tx['type'] === 'entityRegistryCancelAction'
+  ) validateEntityRegistryData(data, `${code}_DATA`);
   else throw new Error(`${code}_TYPE`);
 }
 
@@ -271,7 +271,7 @@ function assertJReplica(
     'lastBlockTimestamp', 'position',
   ], [
     'disputeReferences', 'blockTimeMs', 'blockReady', 'watcherConfirmationDepth', 'watcherReceiptCommitment',
-    'rpcs', 'chainId', 'entityProviderDeploymentBlock', 'contracts', 'tokenRegistry',
+    'rpcs', 'chainId', 'entityRegistryDeploymentBlock', 'contracts', 'tokenRegistry',
   ], `${code}_FIELDS`);
   const name = requireString(replica['name'], `${code}_NAME`);
   if (name !== expectedName) throw new Error(`${code}_NAME_KEY_MISMATCH`);
@@ -300,7 +300,7 @@ function assertJReplica(
   for (const field of [
     'watcherConfirmationDepth',
     'chainId',
-    'entityProviderDeploymentBlock',
+    'entityRegistryDeploymentBlock',
   ] as const) {
     if (replica[field] !== undefined) {
       requireBoundaryInteger(replica[field], `${code}_${field.toUpperCase()}`);
@@ -329,7 +329,7 @@ function assertJReplica(
     requireExactBoundaryKeys(
       contracts,
       [],
-      ['depository', 'entityProvider', 'account', 'deltaTransformer'],
+      ['depository', 'entityRegistry', 'account', 'clauseEvaluator'],
       `${code}_CONTRACTS_FIELDS`,
     );
     for (const [contract, address] of Object.entries(contracts)) {

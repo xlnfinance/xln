@@ -153,7 +153,7 @@ const makeJurisdiction = (): JurisdictionConfig => ({
   chainId: 999_001,
   blockTimeMs: 1_000,
   depositoryAddress: addr('de'),
-  entityProviderAddress: addr('ef'),
+  entityRegistryAddress: addr('ef'),
   // Explicit bench floor: bench Accounts sign 10 s test clocks.
   accountDisputeFloorSeconds: 10,
 });
@@ -225,18 +225,18 @@ const registerBenchIdentity = (
 
 const installJurisdiction = (env: RuntimeReplica, jurisdiction: JurisdictionConfig): void => {
   env.activeJurisdiction = jurisdiction.name;
-  const deltaTransformer = addr('dd');
+  const clauseEvaluator = addr('dd');
   env.state.jReplicas.set(jurisdiction.name, {
     name: jurisdiction.name,
     chainId: jurisdiction.chainId,
     rpcs: [jurisdiction.address],
     depositoryAddress: jurisdiction.depositoryAddress,
-    entityProviderAddress: jurisdiction.entityProviderAddress,
+    entityRegistryAddress: jurisdiction.entityRegistryAddress,
     contracts: {
       account: addr('ac'),
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
-      deltaTransformer,
+      entityRegistry: jurisdiction.entityRegistryAddress,
+      clauseEvaluator,
     },
     blockTimeMs: jurisdiction.blockTimeMs,
   } as never);

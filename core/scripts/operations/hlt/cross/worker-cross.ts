@@ -56,7 +56,7 @@ export const toEntityJurisdiction = (value: ResolvedMeshJurisdictionConfig): Jur
   address: value.rpc,
   chainId: value.chainId,
   depositoryAddress: value.contracts.depository,
-  entityProviderAddress: value.contracts.entityProvider,
+  entityRegistryAddress: value.contracts.entityRegistry,
   blockTimeMs: requireJurisdictionBlockTimeMs(value),
 });
 
@@ -82,7 +82,7 @@ const importJurisdiction = async (
           chainId: jurisdiction.chainId,
           ticker: 'XLN',
           rpcs: [jurisdiction.rpc],
-          entityProviderDeploymentBlock: jurisdiction.entityProviderDeploymentBlock,
+          entityRegistryDeploymentBlock: jurisdiction.entityRegistryDeploymentBlock,
           contracts: { ...jurisdiction.contracts },
         },
       },
@@ -208,7 +208,7 @@ export const runCrossProductionSwapLoad = async (args: WorkerArgs): Promise<void
     if (counterproofRequested && (process.env['XLN_HLT_ENGINE'] !== 'rust' || burstSize !== 1 || rounds !== 1)) {
       throw new Error('COUNTERPROOF_REQUIRES_NATIVE_SINGLE_CROSS_FILL');
     }
-    const transformer = sourceJ.contracts.deltaTransformer;
+    const transformer = sourceJ.contracts.clauseEvaluator;
     if (counterproofRequested && !transformer) throw new Error('COUNTERPROOF_TRANSFORMER_MISSING');
     const beforeCounterproof = counterproofRequested ? await captureCounterproofAccount(
       load, prepared[0]!.cohort.source.entityId, sourceHub.entityId, transformer!,

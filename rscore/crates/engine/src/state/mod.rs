@@ -1051,9 +1051,9 @@ pub struct AccountReplica {
     /// rejection cannot leak partial state; sharing this shell keeps that
     /// transactional snapshot O(1). Consensus metadata writes use COW below.
     envelope: Arc<crate::AccountEnvelope>,
-    /// The jurisdiction's `DeltaTransformer`, when this session builds its own
+    /// The jurisdiction's `ClauseEvaluator`, when this session builds its own
     /// recovery proofs.
-    delta_transformer: Option<[u8; 20]>,
+    clause_evaluator: Option<[u8; 20]>,
 }
 
 impl AccountReplica {
@@ -1067,7 +1067,7 @@ impl AccountReplica {
             owner_side,
             state,
             envelope: Arc::new(crate::AccountEnvelope::default()),
-            delta_transformer: None,
+            clause_evaluator: None,
         })
     }
 
@@ -1139,15 +1139,15 @@ impl AccountReplica {
             .map_err(|error| StateError::Envelope(error.to_string()))
     }
 
-    /// The `DeltaTransformer` this account's jurisdiction runs, which the
+    /// The `ClauseEvaluator` this account's jurisdiction runs, which the
     /// recovery proof names. Absent only when the Account's jurisdiction
     /// defines no transformer.
-    pub const fn delta_transformer(&self) -> Option<&[u8; 20]> {
-        self.delta_transformer.as_ref()
+    pub const fn clause_evaluator(&self) -> Option<&[u8; 20]> {
+        self.clause_evaluator.as_ref()
     }
 
-    pub const fn set_delta_transformer(&mut self, address: [u8; 20]) {
-        self.delta_transformer = Some(address);
+    pub const fn set_clause_evaluator(&mut self, address: [u8; 20]) {
+        self.clause_evaluator = Some(address);
     }
 
     pub fn restore_j_claim_nodes(

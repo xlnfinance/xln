@@ -4,16 +4,16 @@ import type { JurisdictionConfig } from '../../../../entity/types';
 import { buildNonceAnchorRoot, nonceViewFromStorage, type EntityNonceView } from '../../../machine/state-anchor/nonce-root';
 import { resolveDepositoryAnchorBase, type DepositoryAnchorBase } from './rpc-depository-base';
 import { readVerifiedGetProof } from './rpc-state-proof';
-import { depositoryEntityNonceSlot, entityProviderActionNonceSlot } from './rpc-storage-slots';
+import { depositoryEntityNonceSlot, entityRegistryActionNonceSlot } from './rpc-storage-slots';
 
 // Per-Entity replay nonces at one fenced block, proven by eth_getProof against
 // the stateRoot of a header that hashes to the caller's block hash:
 // - Depository entityNonces (slot 11). Its only writer (Depository.sol
 //   processBatch) emits HankoBatchProcessed with the new nonce; the fold keeps
 //   the highest one in jBatchState.entityNonce.
-// - EntityProvider entityActionNonces (slot 5). Every per-Entity writer emits
-//   EntityProviderActionExecuted/Cancelled; the fold keeps the last one in
-//   entityProviderActionState.confirmedNonce.
+// - EntityRegistry entityActionNonces (slot 5). Every per-Entity writer emits
+//   EntityRegistryActionExecuted/Cancelled; the fold keeps the last one in
+//   entityRegistryActionState.confirmedNonce.
 // The Foundation is the exception: _authorizeFoundation advances the same
 // slot and emits only FoundationActionExecuted, which is telemetry and never
 // folded (event-catalog.ts). Its action nonce is not fold-derivable, so both
@@ -64,12 +64,12 @@ const proveContractSlots = async (
 };
 
 /**
- * Raw EntityProvider entityActionNonces of each Entity in one proof. The
+ * Raw EntityRegistry entityActionNonces of each Entity in one proof. The
  * caller supplies a stateRoot already bound to its fenced block hash.
  */
 export const readEntityActionNonces = async (input: {
   send: RpcSend;
-  entityProviderAddress: string;
+  entityRegistryAddress: string;
   blockNumber: number;
   stateRoot: string;
   entityIds: readonly string[];
@@ -77,8 +77,8 @@ export const readEntityActionNonces = async (input: {
   const entityIds = input.entityIds.map(entityKey);
   if (entityIds.length === 0) fail('ENTITIES_EMPTY');
   if (new Set(entityIds).size !== entityIds.length) fail('ENTITY_DUPLICATE');
-  const address = ethers.getAddress(String(input.entityProviderAddress ?? ''));
-  const slots = entityIds.map(entityProviderActionNonceSlot);
+  const address = ethers.getAddress(String(input.entityRegistryAddress ?? ''));
+  const slots = entityIds.map(entityRegistryActionNonceSlot);
   const values = await proveContractSlots(input.send, address, input.stateRoot, input.blockNumber, slots);
   return new Map(entityIds.map((entityId, index) => [
     entityId,
@@ -89,7 +89,7 @@ export const readEntityActionNonces = async (input: {
 /** Storage side: one proof per contract over every requested Entity's slot. */
 export const readEntityNonceAnchor = async (input: {
   send: RpcSend;
-  jurisdiction: Pick<JurisdictionConfig, 'depositoryAddress' | 'entityProviderAddress'>;
+  jurisdiction: Pick<JurisdictionConfig, 'depositoryAddress' | 'entityRegistryAddress'>;
   blockNumber: number;
   authenticatedBlockHash: string;
   entityIds: readonly string[];
@@ -113,7 +113,7 @@ export const readEntityNonceAnchor = async (input: {
     proveContractSlots(send, depository, base.stateRoot, blockNumber, batchSlots),
     readEntityActionNonces({
       send,
-      entityProviderAddress: String(input.jurisdiction.entityProviderAddress ?? ''),
+      entityRegistryAddress: String(input.jurisdiction.entityRegistryAddress ?? ''),
       blockNumber,
       stateRoot: base.stateRoot,
       entityIds,

@@ -31,7 +31,7 @@ const requireAmount = (value: unknown, context: string, allowZero = false): bigi
 
 const absAmount = (value: bigint): bigint => (value < 0n ? -value : value);
 
-// HTLC payments and pulls reach DeltaTransformer as SignedAmount
+// HTLC payments and pulls reach ClauseEvaluator as SignedAmount
 // { bool negative; uint256 magnitude } and withdrawals as uint256. Live
 // admission bounds them the same way (htlc/lock.ts, settlement/pull.ts).
 const requireAssetAmount = (value: unknown, context: string): bigint => {

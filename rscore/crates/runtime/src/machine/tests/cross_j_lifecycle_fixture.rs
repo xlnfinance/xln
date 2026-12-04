@@ -155,7 +155,7 @@ fn single_entity_runtime(
     let empty_root = CanonicalValue::String(format!("0x{}", "00".repeat(32)));
     let mut account_replica =
         AccountReplica::new(owner.clone(), account_state).expect("Account replica");
-    account_replica.set_delta_transformer(hex(text(account, "deltaTransformerAddress")));
+    account_replica.set_clause_evaluator(hex(text(account, "clauseEvaluatorAddress")));
     account_replica.set_envelope(
         AccountEnvelope::new(
             vec![

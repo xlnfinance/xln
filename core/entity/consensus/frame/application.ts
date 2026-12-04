@@ -85,7 +85,7 @@ import { applyRejectedLendingDraws, failedProposalHtlcFollowup } from '../accoun
 import { traceAccountFlushHop } from '../../../support/performance/account-delivery-trace';
 import { getProposableAccountIds, getQueuedAccountIds } from '../account/work-index';
 import { applyAccountInput } from '../../../account/consensus';
-import { requireAccountDeltaTransformerAddress } from '../../../account/consensus/helpers';
+import { requireAccountClauseEvaluatorAddress } from '../../../account/consensus/helpers';
 import { inboundAccountEvidenceFrameRejection, resolveInboundAccount } from '../../tx/handlers/account/inbound-account';
 import { createAccountConsensusContext } from '../../account/account-consensus-context';
 import { getEntityFrameTxByteBudgetError } from '../frame';
@@ -1234,7 +1234,7 @@ const prepareEntityFrameWorkingSet = async (
       }
       return {
         account: resolution.account,
-        deltaTransformer: requireAccountDeltaTransformerAddress(
+        clauseEvaluator: requireAccountClauseEvaluatorAddress(
           context.accountConsensusContext,
           resolution.account.state,
         ),

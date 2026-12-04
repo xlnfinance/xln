@@ -4195,7 +4195,7 @@
               {
                 "chainId": 1,
                 "counterpartyEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
-                "deltaTransformerAddress": "0x9999999999999999999999999999999999999999",
+                "clauseEvaluatorAddress": "0x9999999999999999999999999999999999999999",
                 "depositoryAddress": "0x1111111111111111111111111111111111111111",
                 "entityLeaf": "0x278098ca961398c93df001dddcddaf208d1afd6ce6f07e286f089b3bad110b22",
                 "root": "0xf52610b4c25ac2df367a68540ac4636d533b77fa7e16e9a872e1ee32777a2ad3",
@@ -4279,7 +4279,7 @@
               "blockTimeMs": 1000,
               "chainId": 1,
               "depositoryAddress": "0x1111111111111111111111111111111111111111",
-              "entityProviderAddress": "0x1212121212121212121212121212121212121212",
+              "entityRegistryAddress": "0x1212121212121212121212121212121212121212",
               "name": "Source"
             },
             "sectionDigests": [
@@ -4348,7 +4348,7 @@
               {
                 "chainId": 8453,
                 "counterpartyEntityId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
-                "deltaTransformerAddress": "0x9999999999999999999999999999999999999999",
+                "clauseEvaluatorAddress": "0x9999999999999999999999999999999999999999",
                 "depositoryAddress": "0x2121212121212121212121212121212121212121",
                 "entityLeaf": "0x0bcd467ef84209588e34b75df42b8e075e80e71aec5b3d626984418e2641a2b9",
                 "root": "0xf9147c306662128254dc14ea74c0cf6f9d7e201f22f7cbd0b22b91ff7fdc5b0a",
@@ -4367,7 +4367,7 @@
               "blockTimeMs": 1000,
               "chainId": 8453,
               "depositoryAddress": "0x2121212121212121212121212121212121212121",
-              "entityProviderAddress": "0x2222222222222222222222222222222222222222",
+              "entityRegistryAddress": "0x2222222222222222222222222222222222222222",
               "name": "Target"
             },
             "sectionDigests": [
@@ -4441,7 +4441,7 @@
               {
                 "chainId": 1,
                 "counterpartyEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
-                "deltaTransformerAddress": "0x9999999999999999999999999999999999999999",
+                "clauseEvaluatorAddress": "0x9999999999999999999999999999999999999999",
                 "depositoryAddress": "0x1111111111111111111111111111111111111111",
                 "entityLeaf": "0x182103883a7f024e07eb14ce55f51cbfa0806a1a51100f7891a3d44cc3d244eb",
                 "root": "0xf52610b4c25ac2df367a68540ac4636d533b77fa7e16e9a872e1ee32777a2ad3",
@@ -4525,7 +4525,7 @@
               "blockTimeMs": 1000,
               "chainId": 1,
               "depositoryAddress": "0x1111111111111111111111111111111111111111",
-              "entityProviderAddress": "0x1212121212121212121212121212121212121212",
+              "entityRegistryAddress": "0x1212121212121212121212121212121212121212",
               "name": "Source"
             },
             "sectionDigests": [
@@ -4598,7 +4598,7 @@
               {
                 "chainId": 8453,
                 "counterpartyEntityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930",
-                "deltaTransformerAddress": "0x9999999999999999999999999999999999999999",
+                "clauseEvaluatorAddress": "0x9999999999999999999999999999999999999999",
                 "depositoryAddress": "0x2121212121212121212121212121212121212121",
                 "entityLeaf": "0xec7713e352ff89d80f141ae8c871e9c4706165e2a13471f0585351cfa46882a5",
                 "root": "0xf9147c306662128254dc14ea74c0cf6f9d7e201f22f7cbd0b22b91ff7fdc5b0a",
@@ -4682,7 +4682,7 @@
               "blockTimeMs": 1000,
               "chainId": 8453,
               "depositoryAddress": "0x2121212121212121212121212121212121212121",
-              "entityProviderAddress": "0x2222222222222222222222222222222222222222",
+              "entityRegistryAddress": "0x2222222222222222222222222222222222222222",
               "name": "Target"
             },
             "sectionDigests": [

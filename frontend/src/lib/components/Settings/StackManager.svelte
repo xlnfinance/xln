@@ -309,7 +309,7 @@
   {#if result}
     <div class="result" data-testid="stack-manager-result">
       <h5>{result.localJurisdiction.name} deployed</h5>
-      <p>Chain {result.manifest.chainId} · block {result.manifest.entityProviderDeploymentBlock} · {result.publication.scope} {result.publication.status.replace('_', ' ')}</p>
+      <p>Chain {result.manifest.chainId} · block {result.manifest.entityRegistryDeploymentBlock} · {result.publication.scope} {result.publication.status.replace('_', ' ')}</p>
       <dl>
         {#each Object.entries(result.manifest.contracts) as [name, contractAddress]}
           <dt>{name}</dt><dd><code>{contractAddress}</code></dd>

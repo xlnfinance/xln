@@ -24,7 +24,7 @@ const STORAGE_REPLICA_META_KEYS = new Set<string>([
   'jHistory',
   'jPrefixRound',
   'jSubmitState',
-  'entityProviderActionSubmitState',
+  'entityRegistryActionSubmitState',
 ]);
 
 export const validateStorageReplicaMeta = (

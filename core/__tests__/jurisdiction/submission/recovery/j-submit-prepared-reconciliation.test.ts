@@ -16,7 +16,7 @@ import { resolveRuntimeAdapterRead } from '../../../../node/api/runtime-adapter/
 import { describe, expect, test } from 'bun:test';
 import { ethers } from 'ethers';
 import { encodeJBatch, computeBatchHankoHash } from '../../../../jurisdiction/machine/batch';
-import { Depository__factory, EntityProvider__factory } from '../../../../../jurisdictions/typechain-types';
+import { Depository__factory, EntityRegistry__factory } from '../../../../../jurisdictions/typechain-types';
 import { buildJSubmitAttemptId, registerPendingCommittedJOutbox, makeJSubmitResultRuntimeTx } from '../../../../runtime/j-submit/j-submit-state';
 import { validateJInputs } from '../../../../node/storage/wal/runtime-machine-schema/j';
 import { collectDueJSubmitRuntimeTxs } from '../../../../runtime/j-submit/j-submit-scheduler';
@@ -65,7 +65,7 @@ const preparedAttempt = async (provider: PreparedProvider, adapterExtra: Record<
     pollNow: async () => {},
     signer: payer,
     depository: Depository__factory.connect(`0x${'22'.repeat(20)}`, payer),
-    entityProvider: EntityProvider__factory.connect(`0x${'23'.repeat(20)}`, payer),
+    entityRegistry: EntityRegistry__factory.connect(`0x${'23'.repeat(20)}`, payer),
     provider: { getFeeData: async () => ({ maxFeePerGas: 4n, maxPriorityFeePerGas: 2n }), ...provider },
     broadcastPreparedTransaction: async () => wire.txHash,
     ...adapterExtra,
@@ -649,8 +649,8 @@ test('q61: wallet Speed up commits payer authorization before rebroadcast; stale
     rebroadcast: async gasBumpBps => {
       rebroadcasts++;
       replica.state.config.jurisdiction!.depositoryAddress = `0x${'22'.repeat(20)}`;
-      replica.state.config.jurisdiction!.entityProviderAddress = `0x${'23'.repeat(20)}`;
-      env.state.jReplicas.get(jurisdictionName)!.contracts!.entityProvider = `0x${'23'.repeat(20)}`;
+      replica.state.config.jurisdiction!.entityRegistryAddress = `0x${'23'.repeat(20)}`;
+      env.state.jReplicas.get(jurisdictionName)!.contracts!.entityRegistry = `0x${'23'.repeat(20)}`;
       const result = await handleJRebroadcast(replica.state, { type: 'j_rebroadcast', data: { gasBumpBps } }, env);
       replica.state = result.newState;
       expect(result.jOutputs).toHaveLength(1);

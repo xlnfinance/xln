@@ -31,7 +31,7 @@ export type MarketCapToken = Readonly<{
 
 export type MarketCapCatalog = Readonly<{
   jurisdictionRef: string;
-  entityProviderAddress: string;
+  entityRegistryAddress: string;
   tokens: readonly MarketCapToken[];
 }>;
 
@@ -101,7 +101,7 @@ const profileJurisdictionRef = (profile: Profile): string => {
 
 const shareToken = (
   tokens: readonly MarketCapToken[],
-  entityProviderAddress: string,
+  entityRegistryAddress: string,
   entityNumber: bigint,
   shareClass: 'CONTROL' | 'DIVIDEND',
 ): MarketCapToken | null => {
@@ -109,7 +109,7 @@ const shareToken = (
     ? entityNumber
     : entityNumber | ENTITY_DIVIDEND_CLASS_BIT;
   const expectedSymbol = `${shareClass}-${entityNumber.toString()}`;
-  const provider = entityProviderAddress.toLowerCase();
+  const provider = entityRegistryAddress.toLowerCase();
   const matches = tokens.filter(token =>
     token.tokenType === 2
     && token.address.toLowerCase() === provider
@@ -134,8 +134,8 @@ export const buildShareMarketPairs = (
   const usdt = usdtTokens[0] ?? null;
   const pairs = new Map<string, EntityShareMarketPair>();
   for (const entityNumber of entityNumbers) {
-    const control = shareToken(catalog.tokens, catalog.entityProviderAddress, entityNumber, 'CONTROL');
-    const dividend = shareToken(catalog.tokens, catalog.entityProviderAddress, entityNumber, 'DIVIDEND');
+    const control = shareToken(catalog.tokens, catalog.entityRegistryAddress, entityNumber, 'CONTROL');
+    const dividend = shareToken(catalog.tokens, catalog.entityRegistryAddress, entityNumber, 'DIVIDEND');
     pairs.set(entityNumber.toString(), {
       entityNumber,
       quoteTokenAddress: usdt?.address.toLowerCase() ?? null,
@@ -213,7 +213,7 @@ export const buildEntityMarketCapEntries = (input: Readonly<{
     const values = entityNumbersByJurisdiction.get(catalog.jurisdictionRef) ?? [];
     const pairs = buildShareMarketPairs(catalog, values);
     const previous = pairsByJurisdiction.get(catalog.jurisdictionRef);
-    const provider = catalog.entityProviderAddress.toLowerCase();
+    const provider = catalog.entityRegistryAddress.toLowerCase();
     const previousProvider = providerByJurisdiction.get(catalog.jurisdictionRef);
     if (previousProvider && previousProvider !== provider) {
       throw new Error(`MARKET_CAP_PROVIDER_DIVERGENCE:${catalog.jurisdictionRef}`);

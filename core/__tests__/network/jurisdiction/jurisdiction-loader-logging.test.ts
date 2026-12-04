@@ -58,7 +58,7 @@ const loadConfiguredTransport = (
     explorer: '',
     currency: 'TRX',
     status: 'active',
-    contracts: { depository: `0x${'a'.repeat(40)}`, entityProvider: `0x${'2'.repeat(40)}` },
+    contracts: { depository: `0x${'a'.repeat(40)}`, entityRegistry: `0x${'2'.repeat(40)}` },
     ...transport,
   };
   writeFileSync(

@@ -690,7 +690,7 @@ mod tests {
             }),
             j_nonce: 0,
             owner_is_left: true,
-            delta_transformer: None,
+            clause_evaluator: None,
             payment_hashlocks: Vec::new(),
             pull_ids: Vec::new(),
             pull_count: 0,

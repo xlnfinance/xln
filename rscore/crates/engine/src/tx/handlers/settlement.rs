@@ -132,8 +132,8 @@ pub(crate) fn apply_finalized_account_settlement(
         "POST_SETTLEMENT_PROPOSER_INVALID",
     )?;
     let transformer = account
-        .delta_transformer()
-        .ok_or("SETTLEMENT_DELTA_TRANSFORMER_MISSING")?;
+        .clause_evaluator()
+        .ok_or("SETTLEMENT_CLAUSE_EVALUATOR_MISSING")?;
     let finalized_body =
         crate::proof_body_hash(account, transformer).map_err(|error| error.to_string())?;
     if finalized_body != proof_body_hash {
@@ -506,8 +506,8 @@ fn projected_proof_body_hash(
     compiled: &CompiledOps,
 ) -> Result<[u8; 32], String> {
     let transformer = account
-        .delta_transformer()
-        .ok_or("SETTLEMENT_DELTA_TRANSFORMER_MISSING")?;
+        .clause_evaluator()
+        .ok_or("SETTLEMENT_CLAUSE_EVALUATOR_MISSING")?;
     let mut projected = account.clone();
     for diff in &compiled.diffs {
         let delta = project_delta(&projected, diff)?;
@@ -2218,7 +2218,7 @@ mod tests {
     fn account_settled_finality_activates_exact_post_settlement_proof_effect() {
         let mut account = replica();
         let transformer = [0x77; 20];
-        account.set_delta_transformer(transformer);
+        account.set_clause_evaluator(transformer);
         let context = AccountExecutionContext::new(1_000, 1_000, 10, 0, 10);
         assert!(matches!(
             apply(&mut account, &upsert(), Side::Left, &context).expect("apply"),
@@ -2280,7 +2280,7 @@ mod tests {
         // workspace's last modifier; another value pinned a proof the
         // counterparty's deferred Hanko could never match.
         let mut account = replica();
-        account.set_delta_transformer([0x77; 20]);
+        account.set_clause_evaluator([0x77; 20]);
         let context = AccountExecutionContext::new(1_000, 1_000, 10, 0, 10);
         assert!(matches!(
             apply(&mut account, &upsert(), Side::Left, &context).expect("upsert"),

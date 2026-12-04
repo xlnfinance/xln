@@ -19,10 +19,10 @@ test('crash recovery reads (shared cursor, Entity anchor], binds its tip, and ne
   replica.state.lastFinalizedJHeight = 42;
   env.state.eReplicas.set(`${replica.entityId}:${replica.signerId}`, replica);
   const watcherReplica = createTestJReplica({ name: 'disputes', chainId: 31337,
-    blockNumber: 41n, entityProviderDeploymentBlock: 40,
-    contracts: { depository: started.address, entityProvider: `0x${'bb'.repeat(20)}` } });
+    blockNumber: 41n, entityRegistryDeploymentBlock: 40,
+    contracts: { depository: started.address, entityRegistry: `0x${'bb'.repeat(20)}` } });
   replica.state.config.jurisdiction = createJurisdictionConfig(watcherReplica.name,
-    started.address, watcherReplica.contracts!.entityProvider!, 'http://127.0.0.1:8545', 31337);
+    started.address, watcherReplica.contracts!.entityRegistry!, 'http://127.0.0.1:8545', 31337);
   const ranges: number[][] = [];
   const readRange = async (from: number, to: number): Promise<AuthenticatedReceiptRange> => {
     ranges.push([from, to]);
@@ -38,7 +38,7 @@ test('crash recovery reads (shared cursor, Entity anchor], binds its tip, and ne
   expect(Object.values(references.startBlocks)).toEqual([42]);
   const decoded = await decodeAuthenticatedWatcherEvents({ env, watcherReplica, disputeReferences: references,
     logs: [{ ...fixture.logs[1], blockNumber: 43, blockHash: hash(43), index: 0 }],
-    depositoryAddress: started.address, entityProviderAddress: watcherReplica.contracts!.entityProvider!,
+    depositoryAddress: started.address, entityRegistryAddress: watcherReplica.contracts!.entityRegistry!,
     tokenByAddress: new Map(), trackedOwners: new Map(), observedThroughHeight: 43,
     observedTipBlockHash: hash(43), observedHeadHeight: 43, confirmationDepth: 0,
     readDisputeReferenceLogs: async () => { throw new Error('NO_HISTORY_READ_AFTER_RECOVERY'); },

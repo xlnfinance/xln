@@ -69,7 +69,7 @@ const htlcTimeoutAt = (_state: EntityState, lock: HtlcLock): number | null => {
   if (timelock === undefined || timelock === null) return null;
   const value = Number(timelock);
   if (!Number.isSafeInteger(value) || value <= 0) return null;
-  // HTLC expiry follows `timelock` only (matching `DeltaTransformer.applyPayment`).
+  // HTLC expiry follows `timelock` only (matching `ClauseEvaluator.applyPayment`).
   // Waking earlier on fast-chain J-height would queue a timeout that Account rejects.
   return value;
 };

@@ -178,7 +178,7 @@ const enqueueTipRewind = (
 };
 
 /**
- * Each distinct finalized certified-board registry must equal EntityProvider
+ * Each distinct finalized certified-board registry must equal EntityRegistry
  * storage at its block, with the stateRoot bound to the canonical header hash.
  * Observation only; the history fold stays authoritative. TRON exposes no state
  * trie, so it keeps the full-history guarantee alone.
@@ -203,7 +203,7 @@ const assertBoardRegistriesMatchStorage = async (
   const jurisdiction = {
     chainId: services.chainId,
     depositoryAddress: services.depositoryAddress,
-    entityProviderAddress: services.entityProviderAddress,
+    entityRegistryAddress: services.entityRegistryAddress,
   };
   const audits = new Map<string, string>();
   for (const [auditKey, registry] of registries) {
@@ -383,7 +383,7 @@ const assertEntityOutDebtsMatchStorage = async (
 };
 
 /**
- * EntityProvider entityActionNonces of each audited Entity at its certified J
+ * EntityRegistry entityActionNonces of each audited Entity at its certified J
  * block, one proof per block under the shared hash-bound stateRoot. The board
  * proof covers only numbered entities, so lazy wallet Entities need this one.
  * Keyed by the fold's action nonce: an unchanged nonce is not re-proven. The
@@ -423,7 +423,7 @@ const readEntityActionNoncesFromStorage = async (
     const stored = await observeUnlessStateUnavailable(unavailable, group.height, async () =>
       readEntityActionNonces({
         send: (method, params) => services.provider.send(method, params),
-        entityProviderAddress: services.entityProviderAddress,
+        entityRegistryAddress: services.entityRegistryAddress,
         blockNumber: group.height,
         stateRoot: (await depositoryBases(group.height, canonicalHash)).stateRoot,
         entityIds: [...new Set(group.entities.map(entity => entity.entityId))],
@@ -526,7 +526,7 @@ const assertEntityProvenValuesMatchStorage = (
   const jurisdiction = {
     chainId: services.chainId,
     depositoryAddress: services.depositoryAddress,
-    entityProviderAddress: services.entityProviderAddress,
+    entityRegistryAddress: services.entityRegistryAddress,
   };
   const proven = new Map<string, EntityProvenValues>();
   const changed: Array<{ entityId: string; height: number; root: string }> = [];
@@ -698,7 +698,7 @@ const collectAuthorityEvidence = (
   const stackKey = getCertifiedBoardStackKey({
     chainId: services.chainId,
     depositoryAddress: services.depositoryAddress,
-    entityProviderAddress: services.entityProviderAddress,
+    entityRegistryAddress: services.entityRegistryAddress,
   });
   return Array.from(
     activeEnv.infrastructure?.certifiedRegistrationEvidence?.values() ?? [],

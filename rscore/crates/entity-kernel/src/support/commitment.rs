@@ -518,10 +518,10 @@ pub fn compute_entity_owned_sections(
             })?,
         ));
     }
-    if let Some(provider_state) = &state.entity_provider_action_state {
+    if let Some(provider_state) = &state.entity_registry_action_state {
         values.push((
-            "entityProviderActionState",
-            crate::canonical_entity_provider_action_state(provider_state)?,
+            "entityRegistryActionState",
+            crate::canonical_entity_registry_action_state(provider_state)?,
         ));
     }
     if let Some(certified_board_state) = &state.certified_board_state {

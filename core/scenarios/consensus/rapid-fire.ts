@@ -77,7 +77,7 @@ export async function rapidFire(env: RuntimeReplica): Promise<void> {
   const jurisdiction = createJurisdictionConfig(
     'RapidFire',
     jadapter.addresses.depository,
-    jadapter.addresses.entityProvider,
+    jadapter.addresses.entityRegistry,
   );
   await bindScenarioJReplica(
     env,

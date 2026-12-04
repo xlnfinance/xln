@@ -4,14 +4,14 @@ import type { BrowserVMProvider } from '../types';
 
 export const buildBrowserVMJurisdiction = (
   depositoryAddress: string,
-  entityProviderAddress: string,
+  entityRegistryAddress: string,
   chainId: number,
 ): JurisdictionConfig => ({
   name: 'Simnet',
   chainId,
   address: 'browservm://',
   depositoryAddress,
-  entityProviderAddress,
+  entityRegistryAddress,
 });
 
 export const assertBrowserVMJurisdiction = (
@@ -29,8 +29,8 @@ export const assertBrowserVMJurisdiction = (
     );
   }
   requireUsableContractAddress(
-    'entity_provider',
-    browserVM.getEntityProviderAddress?.(),
+    'entity_registry',
+    browserVM.getEntityRegistryAddress?.(),
   );
   requireUsableContractAddress('depository', depositoryAddress);
 };

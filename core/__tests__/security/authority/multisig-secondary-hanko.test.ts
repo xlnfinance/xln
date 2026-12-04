@@ -103,7 +103,7 @@ const createMultisigAccountState = (
     address: 'rpc://multisig-hanko',
     chainId: 31_337,
     depositoryAddress: `0x${'dd'.repeat(20)}`,
-    entityProviderAddress: `0x${'ee'.repeat(20)}`,
+    entityRegistryAddress: `0x${'ee'.repeat(20)}`,
   };
   env.state.jReplicas.set(jurisdiction.name, {
     name: jurisdiction.name,
@@ -111,9 +111,9 @@ const createMultisigAccountState = (
     rpcs: [jurisdiction.address!],
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
       account: `0x${'98'.repeat(20)}`,
-      deltaTransformer: `0x${'99'.repeat(20)}`,
+      clauseEvaluator: `0x${'99'.repeat(20)}`,
     },
     blockNumber: 0n,
     stateRoot: new Uint8Array(32),

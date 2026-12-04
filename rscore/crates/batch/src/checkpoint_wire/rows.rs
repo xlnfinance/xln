@@ -148,7 +148,7 @@ fn header(value: &AccountCheckpointHeader, carry_envelope: bool) -> AbiValue {
             AbiValue::Nil
         },
         value
-            .delta_transformer
+            .clause_evaluator
             .map_or(AbiValue::Nil, |address| AbiValue::Bytes(address.to_vec())),
         value
             .settlement_workspace

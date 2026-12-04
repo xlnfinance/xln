@@ -38,7 +38,7 @@ const release = buildEntityShareReleaseInput({
   depositoryAddress: '0x2222222222222222222222222222222222222222',
 });
 assert.deepEqual(release.entityTxs, [{
-  type: 'entityProviderReleaseControlShares',
+  type: 'entityRegistryReleaseControlShares',
   data: {
     recipientAddress: '0x2222222222222222222222222222222222222222',
     controlAmount: ENTITY_SHARE_SUPPLY,
@@ -57,7 +57,7 @@ const proposal = buildControlBoardProposalInput({
   actionNonce: 4n,
 });
 assert.deepEqual(proposal.entityTxs, [{
-  type: 'entityProviderProposeControlBoard',
+  type: 'entityRegistryProposeControlBoard',
   data: {
     targetEntityId,
     newBoardHash: `0x${'ab'.repeat(32)}`,
@@ -78,7 +78,7 @@ assert.deepEqual(buildControlBoardActivationInputs({
   board: takeoverBoard,
 }).map((input) => [input.entityId, input.entityTxs[0]?.type]), [
   [targetEntityId, 'boardHandover'],
-  [entityId, 'entityProviderActivateBoard'],
+  [entityId, 'entityRegistryActivateBoard'],
 ]);
 assert.throws(() => buildControlBoardActivationInputs({
   shareholderEntityId: entityId,

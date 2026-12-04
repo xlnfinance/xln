@@ -40,7 +40,7 @@ const decodeHubJurisdictionEntry = (value: unknown, code: string): HubJurisdicti
   const entry = requireBoundaryRecord(value, code);
   const name = entry['name'];
   const chainId = entry['chainId'];
-  const deploymentBlock = entry['entityProviderDeploymentBlock'];
+  const deploymentBlock = entry['entityRegistryDeploymentBlock'];
   const rpc = entry['rpc'];
   const contractsRaw = entry['contracts'];
   if ((name !== undefined && typeof name !== 'string') ||
@@ -62,7 +62,7 @@ const decodeHubJurisdictionEntry = (value: unknown, code: string): HubJurisdicti
     ...decodeJurisdictionTransport(entry, code),
     ...(name === undefined ? {} : { name }),
     ...(chainId === undefined ? {} : { chainId: Number(chainId) }),
-    ...(deploymentBlock === undefined ? {} : { entityProviderDeploymentBlock: Number(deploymentBlock) }),
+    ...(deploymentBlock === undefined ? {} : { entityRegistryDeploymentBlock: Number(deploymentBlock) }),
     ...(rpc === undefined ? {} : { rpc }),
     ...(contracts === undefined ? {} : { contracts }),
   };
@@ -107,13 +107,13 @@ export type PrimaryRpcProvisionResult = {
   key: string;
   chainId: number;
   contracts: CompleteRpcContractAddresses;
-  entityProviderDeploymentBlock: number;
+  entityRegistryDeploymentBlock: number;
   deployed: boolean;
 };
 
 type ProvisionedRpcStack = Pick<
   PrimaryRpcProvisionResult,
-  'contracts' | 'entityProviderDeploymentBlock'
+  'contracts' | 'entityRegistryDeploymentBlock'
 > & { tokenRegistry: PersistedJTokenInfo[] };
 
 const persistableTokenRegistry = (tokens: readonly JTokenInfo[], code: string): PersistedJTokenInfo[] => {
@@ -322,7 +322,7 @@ export const hasShardRpc2Jurisdiction = (config: OrchestratorJurisdictionsConfig
     return Object.entries(payload.jurisdictions ?? {}).some(([key, jurisdiction]) =>
       Boolean(
         jurisdiction?.contracts?.depository &&
-        jurisdiction?.contracts?.entityProvider &&
+        jurisdiction?.contracts?.entityRegistry &&
         isRpc2Jurisdiction(config, key, jurisdiction),
       ),
     );
@@ -384,10 +384,10 @@ const requireCompleteRpcContracts = (
   ) as CompleteRpcContractAddresses;
 };
 
-const requireEntityProviderDeploymentBlock = (value: unknown, context: string): number => {
+const requireEntityRegistryDeploymentBlock = (value: unknown, context: string): number => {
   const block = Number(value);
   if (!Number.isSafeInteger(block) || block < 1) {
-    throw new Error(`${context}_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_INVALID:${String(value)}`);
+    throw new Error(`${context}_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_INVALID:${String(value)}`);
   }
   return block;
 };
@@ -409,14 +409,14 @@ const deployRpcStack = async (
 ): Promise<ProvisionedRpcStack> => {
   const adapter: JAdapter = await createJAdapter({ mode: 'rpc', chainId, rpcUrl });
   let contracts: CompleteRpcContractAddresses | undefined;
-  let entityProviderDeploymentBlock: number | undefined;
+  let entityRegistryDeploymentBlock: number | undefined;
   let tokenRegistry: PersistedJTokenInfo[] | undefined;
   let deploymentError: unknown;
   try {
     await adapter.deployStack();
     contracts = requireCompleteRpcContracts(adapter.addresses, 'PRIMARY_RPC_DEPLOYED');
-    entityProviderDeploymentBlock = requireEntityProviderDeploymentBlock(
-      adapter.entityProviderDeploymentBlock,
+    entityRegistryDeploymentBlock = requireEntityRegistryDeploymentBlock(
+      adapter.entityRegistryDeploymentBlock,
       'PRIMARY_RPC_DEPLOYED',
     );
     tokenRegistry = persistableTokenRegistry(
@@ -436,11 +436,11 @@ const deployRpcStack = async (
   }
   if (deploymentError !== undefined) throw deploymentError;
   if (!contracts) throw new Error('PRIMARY_RPC_DEPLOYED_CONTRACTS_MISSING');
-  if (entityProviderDeploymentBlock === undefined) {
-    throw new Error('PRIMARY_RPC_DEPLOYED_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_MISSING');
+  if (entityRegistryDeploymentBlock === undefined) {
+    throw new Error('PRIMARY_RPC_DEPLOYED_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_MISSING');
   }
   if (!tokenRegistry) throw new Error('PRIMARY_RPC_DEPLOYED_TOKEN_REGISTRY_MISSING');
-  return { contracts, entityProviderDeploymentBlock, tokenRegistry };
+  return { contracts, entityRegistryDeploymentBlock, tokenRegistry };
 };
 
 const persistPrimaryRpcStack = (
@@ -450,7 +450,7 @@ const persistPrimaryRpcStack = (
   rpcUrl: string,
   chainId: number,
   contracts: CompleteRpcContractAddresses,
-  entityProviderDeploymentBlock: number,
+  entityRegistryDeploymentBlock: number,
   tokenRegistry: PersistedJTokenInfo[],
 ): void => {
   const jurisdiction = payload.jurisdictions?.[key];
@@ -458,7 +458,7 @@ const persistPrimaryRpcStack = (
   payload.jurisdictions![key] = {
     ...jurisdiction,
     chainId,
-    entityProviderDeploymentBlock,
+    entityRegistryDeploymentBlock,
     tokenRegistry,
     rpc: toPublicRpcUrl(rpcUrl, '/rpc'),
     contracts: { ...(jurisdiction.contracts ?? {}), ...contracts },
@@ -499,19 +499,19 @@ export const provisionPrimaryRpcJurisdictionStack = async (
     throw new Error(`PRIMARY_RPC_PARTIAL_STACK_CORRUPTION:${missingCode.join(',')}`);
   }
   const deployed = missingCode.length > 0;
-  const configuredDeploymentBlockMissing = jurisdiction.entityProviderDeploymentBlock === undefined;
+  const configuredDeploymentBlockMissing = jurisdiction.entityRegistryDeploymentBlock === undefined;
   const provisioned = deployed
     ? await deployRpcStack(rpcUrl, chainId)
     : {
         contracts: requireCompleteRpcContracts(jurisdiction.contracts, 'PRIMARY_RPC_CONFIGURED'),
-        entityProviderDeploymentBlock: configuredDeploymentBlockMissing
+        entityRegistryDeploymentBlock: configuredDeploymentBlockMissing
           ? await findRpcContractDeploymentBlock(
               rpcUrl,
-              String(jurisdiction.contracts?.entityProvider || ''),
-              'PRIMARY_RPC_ENTITY_PROVIDER_DEPLOYMENT',
+              String(jurisdiction.contracts?.entityRegistry || ''),
+              'PRIMARY_RPC_ENTITY_REGISTRY_DEPLOYMENT',
             )
-          : requireEntityProviderDeploymentBlock(
-              jurisdiction.entityProviderDeploymentBlock,
+          : requireEntityRegistryDeploymentBlock(
+              jurisdiction.entityRegistryDeploymentBlock,
               'PRIMARY_RPC_CONFIGURED',
             ),
         tokenRegistry: requirePersistedTokenRegistry(
@@ -519,7 +519,7 @@ export const provisionPrimaryRpcJurisdictionStack = async (
           'PRIMARY_RPC_CONFIGURED_TOKEN_REGISTRY',
         ),
       };
-  const { contracts, entityProviderDeploymentBlock, tokenRegistry } = provisioned;
+  const { contracts, entityRegistryDeploymentBlock, tokenRegistry } = provisioned;
   await assertCanonicalRpcContractStack(rpcUrl, contracts, 'PRIMARY_RPC');
   if (deployed || configuredDeploymentBlockMissing || blockTimeChanged) {
     persistPrimaryRpcStack(
@@ -529,11 +529,11 @@ export const provisionPrimaryRpcJurisdictionStack = async (
       rpcUrl,
       chainId,
       contracts,
-      entityProviderDeploymentBlock,
+      entityRegistryDeploymentBlock,
       tokenRegistry,
     );
   }
-  return { key: primary.key, chainId, contracts, entityProviderDeploymentBlock, deployed };
+  return { key: primary.key, chainId, contracts, entityRegistryDeploymentBlock, deployed };
 };
 
 export const deployRpc2JurisdictionStack = async (config: OrchestratorJurisdictionsConfig): Promise<void> => {
@@ -551,7 +551,7 @@ export const deployRpc2JurisdictionStack = async (config: OrchestratorJurisdicti
   if (nativeTron) {
     if (existing.chainId === undefined) throw new Error('RPC2_NATIVE_CHAIN_ID_MISSING');
     requireCompleteRpcContracts(existing.contracts, 'RPC2_NATIVE_CONFIGURED');
-    requireEntityProviderDeploymentBlock(existing.entityProviderDeploymentBlock, 'RPC2_NATIVE_CONFIGURED');
+    requireEntityRegistryDeploymentBlock(existing.entityRegistryDeploymentBlock, 'RPC2_NATIVE_CONFIGURED');
     requirePersistedTokenRegistry(existing['tokenRegistry'], 'RPC2_NATIVE_CONFIGURED_TOKEN_REGISTRY');
   }
   const chainId = await readRpcChainId(config.rpc2Url);
@@ -578,14 +578,14 @@ export const deployRpc2JurisdictionStack = async (config: OrchestratorJurisdicti
   const provisioned = missingCode.length === 0
     ? {
         contracts: requireCompleteRpcContracts(existing?.contracts, 'RPC2_CONFIGURED'),
-        entityProviderDeploymentBlock: existing?.entityProviderDeploymentBlock === undefined
+        entityRegistryDeploymentBlock: existing?.entityRegistryDeploymentBlock === undefined
           ? await findRpcContractDeploymentBlock(
               config.rpc2Url,
-              String(existing?.contracts?.entityProvider || ''),
-              'RPC2_ENTITY_PROVIDER_DEPLOYMENT',
+              String(existing?.contracts?.entityRegistry || ''),
+              'RPC2_ENTITY_REGISTRY_DEPLOYMENT',
             )
-          : requireEntityProviderDeploymentBlock(
-              existing.entityProviderDeploymentBlock,
+          : requireEntityRegistryDeploymentBlock(
+              existing.entityRegistryDeploymentBlock,
               'RPC2_CONFIGURED',
             ),
         tokenRegistry: requirePersistedTokenRegistry(
@@ -594,7 +594,7 @@ export const deployRpc2JurisdictionStack = async (config: OrchestratorJurisdicti
         ),
       }
     : await deployRpcStack(config.rpc2Url, chainId);
-  const { contracts, entityProviderDeploymentBlock, tokenRegistry } = provisioned;
+  const { contracts, entityRegistryDeploymentBlock, tokenRegistry } = provisioned;
   await assertCanonicalRpcContractStack(config.rpc2Url, contracts, 'RPC2', 2_000, nativeTron ? 'tron' : 'rpc');
   const primaryContracts = requireCompleteRpcContracts(
     jurisdictions[primary.key]?.contracts as RpcContractAddresses | undefined,
@@ -606,7 +606,7 @@ export const deployRpc2JurisdictionStack = async (config: OrchestratorJurisdicti
     ...(jurisdictions['tron'] ?? {}),
     name: nativeTron ? String(existing.name || 'Tron') : 'Tron',
     chainId,
-    entityProviderDeploymentBlock,
+    entityRegistryDeploymentBlock,
     tokenRegistry,
     rpc: toPublicRpcUrl(config.rpc2Url, '/rpc2'),
     blockTimeMs: nativeTron ? 3_000 : LOCAL_TESTNET_BLOCK_TIME_MS,
@@ -659,11 +659,11 @@ const assertPublicActiveRpcDeploymentMetadata = (
     );
   }
 
-  const deploymentBlock = Number(jurisdiction.entityProviderDeploymentBlock);
+  const deploymentBlock = Number(jurisdiction.entityRegistryDeploymentBlock);
   if (!Number.isSafeInteger(deploymentBlock) || deploymentBlock < 1) {
     throw new Error(
-      `PUBLIC_RPC_JURISDICTION_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_INVALID:${key}:` +
-      String(jurisdiction.entityProviderDeploymentBlock),
+      `PUBLIC_RPC_JURISDICTION_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_INVALID:${key}:` +
+      String(jurisdiction.entityRegistryDeploymentBlock),
     );
   }
 };

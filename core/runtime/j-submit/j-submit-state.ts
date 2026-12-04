@@ -12,11 +12,11 @@ import {
   isEntityActiveLeader,
 } from '../../entity/consensus/leader';
 import {
-  isEntityProviderActionJTx,
-  requireCanonicalEntityProviderActionAttempt,
+  isEntityRegistryActionJTx,
+  requireCanonicalEntityRegistryActionAttempt,
   type ActionJTx,
-} from '../registration/entity-provider-action-submit-state';
-import { markLocalEntityProviderActionRuntimeTx } from '../registration/entity-provider-action-submit-auth';
+} from '../registration/entity-registry-action-submit-state';
+import { markLocalEntityRegistryActionRuntimeTx } from '../registration/entity-registry-action-submit-auth';
 import {
   governanceAttemptIsDue,
   isGovernanceJTx,
@@ -108,7 +108,7 @@ export const isMatchingJSubmitBatch = (
 
 const attemptOf = (jTx: JTx): DurableAttempt | undefined => {
   if (jTx.type === 'batch') return jTx.data.runtimeSubmitAttempt;
-  if (isEntityProviderActionJTx(jTx)) {
+  if (isEntityRegistryActionJTx(jTx)) {
     return jTx.data.runtimeSubmitAttempt;
   }
   if (isGovernanceJTx(jTx)) return jTx.data.runtimeSubmitAttempt;
@@ -121,8 +121,8 @@ const requireCanonicalPendingAttempt = (
 ): DurableAttempt => {
   const attempt = attemptOf(jTx);
   if (!attempt) throw new Error('J_SUBMIT_PENDING_ATTEMPT_METADATA_MISSING');
-  if (isEntityProviderActionJTx(jTx)) {
-    return requireCanonicalEntityProviderActionAttempt(jurisdictionName, jTx);
+  if (isEntityRegistryActionJTx(jTx)) {
+    return requireCanonicalEntityRegistryActionAttempt(jurisdictionName, jTx);
   }
   if (isGovernanceJTx(jTx)) return requireCanonicalGovernanceAttempt(jurisdictionName, jTx);
   if (jTx.type !== 'batch') throw new Error('J_SUBMIT_PENDING_ATTEMPT_UNSUPPORTED');
@@ -464,8 +464,8 @@ export const makeJSubmitResultRuntimeTx = (
 /** Permissionless, non-durable J maintenance; see splitJOutboxForDurableSubmit. */
 export const isMaintenanceJTx = (
   jTx: JTx,
-): jTx is Extract<JTx, { type: 'mint' | 'debtEnforcement' | 'entityProviderActivateBoard' }> =>
-  jTx.type === 'mint' || jTx.type === 'debtEnforcement' || jTx.type === 'entityProviderActivateBoard';
+): jTx is Extract<JTx, { type: 'mint' | 'debtEnforcement' | 'entityRegistryActivateBoard' }> =>
+  jTx.type === 'mint' || jTx.type === 'debtEnforcement' || jTx.type === 'entityRegistryActivateBoard';
 
 export const splitJOutboxForDurableSubmit = (
   jOutbox: JInput[],
@@ -479,18 +479,18 @@ export const splitJOutboxForDurableSubmit = (
     for (const jTx of input.jTxs) {
       if (isGovernanceJTx(jTx)) {
         durableTxs.push(materializeInitialGovernanceAttempt(input.jurisdictionName, jTx));
-      } else if (isEntityProviderActionJTx(jTx)) {
+      } else if (isEntityRegistryActionJTx(jTx)) {
         if (jTx.data.runtimeSubmitAttempt) {
-          requireCanonicalEntityProviderActionAttempt(input.jurisdictionName, jTx);
+          requireCanonicalEntityRegistryActionAttempt(input.jurisdictionName, jTx);
           durableTxs.push(jTx);
         } else {
           const signerId = normalizeSubmitId(jTx.data.signerId);
-          if (!signerId) throw new Error(`ENTITY_PROVIDER_ACTION_SUBMITTER_MISSING:${jTx.entityId}`);
+          if (!signerId) throw new Error(`ENTITY_REGISTRY_ACTION_SUBMITTER_MISSING:${jTx.entityId}`);
           if (!jTx.data.hankoSignature) {
-            throw new Error(`ENTITY_PROVIDER_ACTION_CONSENSUS_HANKO_MISSING:${jTx.entityId}`);
+            throw new Error(`ENTITY_REGISTRY_ACTION_CONSENSUS_HANKO_MISSING:${jTx.entityId}`);
           }
-          retries.push(markLocalEntityProviderActionRuntimeTx({
-            type: 'retryEntityProviderAction',
+          retries.push(markLocalEntityRegistryActionRuntimeTx({
+            type: 'retryEntityRegistryAction',
             data: {
               entityId: jTx.entityId,
               signerId,

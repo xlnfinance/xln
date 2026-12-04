@@ -10,7 +10,7 @@ type DisputeFinalizationReceipt = {
 };
 
 export type RpcReceiptReaders = {
-  readEntityProviderActionReceipt(entityId: string, actionNonce: bigint): Promise<JEvent | null>;
+  readEntityRegistryActionReceipt(entityId: string, actionNonce: bigint): Promise<JEvent | null>;
   hasProcessedBatch(entityId: string, batchHash: string, entityNonce: bigint): Promise<boolean>;
   readDisputeFinalizationReceipt(
     entityId: string,
@@ -24,19 +24,19 @@ export const createRpcReceiptReaders = (
   provider: ethers.JsonRpcProvider,
   stack: RpcContractStack,
 ): RpcReceiptReaders => ({
-  async readEntityProviderActionReceipt(entityId, actionNonce) {
+  async readEntityRegistryActionReceipt(entityId, actionNonce) {
     const normalizedEntityId = toEntityId(entityId);
     if (actionNonce <= 0n || actionNonce > ethers.MaxUint256) {
-      throw new Error(`ENTITY_PROVIDER_ACTION_RECEIPT_NONCE_INVALID:${actionNonce.toString()}`);
+      throw new Error(`ENTITY_REGISTRY_ACTION_RECEIPT_NONCE_INVALID:${actionNonce.toString()}`);
     }
-    const providerAddress = await stack.getEntityProviderAddress();
+    const providerAddress = await stack.getEntityRegistryAddress();
     const logs = (
       await Promise.all(
-        (['EntityProviderActionExecuted', 'EntityProviderActionCancelled'] as const).map(async eventName => {
-          const event = stack.entityProvider.interface.getEvent(eventName);
+        (['EntityRegistryActionExecuted', 'EntityRegistryActionCancelled'] as const).map(async eventName => {
+          const event = stack.entityRegistry.interface.getEvent(eventName);
           return provider.getLogs({
             address: providerAddress,
-            fromBlock: stack.entityProviderDeploymentBlock,
+            fromBlock: stack.entityRegistryDeploymentBlock,
             toBlock: 'latest',
             topics: [
               event.topicHash,
@@ -48,13 +48,13 @@ export const createRpcReceiptReaders = (
       )
     ).flat();
     if (logs.length > 1) {
-      throw new Error(`ENTITY_PROVIDER_ACTION_RECEIPT_DUPLICATE:${normalizedEntityId}:${actionNonce.toString()}`);
+      throw new Error(`ENTITY_REGISTRY_ACTION_RECEIPT_DUPLICATE:${normalizedEntityId}:${actionNonce.toString()}`);
     }
     const log = logs[0];
     if (!log) return null;
-    const parsed = stack.entityProvider.interface.parseLog({ topics: [...log.topics], data: log.data });
-    if (!parsed || (parsed.name !== 'EntityProviderActionExecuted' && parsed.name !== 'EntityProviderActionCancelled')) {
-      throw new Error(`ENTITY_PROVIDER_ACTION_RECEIPT_DECODE_FAILED:${log.transactionHash}`);
+    const parsed = stack.entityRegistry.interface.parseLog({ topics: [...log.topics], data: log.data });
+    if (!parsed || (parsed.name !== 'EntityRegistryActionExecuted' && parsed.name !== 'EntityRegistryActionCancelled')) {
+      throw new Error(`ENTITY_REGISTRY_ACTION_RECEIPT_DECODE_FAILED:${log.transactionHash}`);
     }
     return {
       name: parsed.name,
@@ -76,7 +76,7 @@ export const createRpcReceiptReaders = (
     if (!event) throw new Error('HANKO_BATCH_EVENT_ABI_MISSING');
     const logs = await provider.getLogs({
       address: await stack.getDepositoryAddress(),
-      fromBlock: Math.max(0, stack.entityProviderDeploymentBlock),
+      fromBlock: Math.max(0, stack.entityRegistryDeploymentBlock),
       toBlock: 'latest',
       topics: [event.topicHash, ethers.zeroPadValue(normalizedEntityId, 32), ethers.zeroPadValue(batchHash, 32)],
     });
@@ -105,7 +105,7 @@ export const createRpcReceiptReaders = (
     const depositoryAddress = await stack.getDepositoryAddress();
     const logs = (await Promise.all(pairTopics.map(([sender, peer]) => provider.getLogs({
       address: depositoryAddress,
-      fromBlock: Math.max(0, stack.entityProviderDeploymentBlock),
+      fromBlock: Math.max(0, stack.entityRegistryDeploymentBlock),
       toBlock: 'latest',
       topics: [
         event.topicHash,

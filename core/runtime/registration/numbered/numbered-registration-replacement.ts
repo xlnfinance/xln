@@ -45,7 +45,7 @@ export const replaceExpiredNumberedRegistrationIntent = async (
   const evidence = await adapter.getTronExpiryEvidence(current.rawTransaction);
   if (!evidence) return current;
   await adapter.prepareDurableTransaction(getSignerPrivateKey(env, current.request.payerSignerId), {
-    to: current.request.entityProviderAddress, data: encodeNumberedRegistrationCalldata(current.request), value: 0n,
+    to: current.request.entityRegistryAddress, data: encodeNumberedRegistrationCalldata(current.request), value: 0n,
   }, async prepared => {
     const replacement: ReplaceNumberedRegistrationData = { intentId: current.request.intentId,
       requestHash: current.requestHash, previousTransactionHash: current.transactionHash,

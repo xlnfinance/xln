@@ -252,7 +252,7 @@ describe('frozen AccountState dispute arguments', () => {
 
     // All live same-j offers may belong to one maker side, and every live HTLC
     // may reveal a secret on that same side. This is the largest honest wrapper
-    // one participant can supply for the signed DeltaTransformer plan.
+    // one participant can supply for the signed ClauseEvaluator plan.
     const maximumSide = encodeArguments(maxOffers, maxSecrets, 2);
     expect(encodedBytes(maximumSide)).toBeLessThanOrEqual(J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes);
     expect(sanitizeOptionalDisputeArgument(maximumSide, 'dispute.max-side')).toEqual({

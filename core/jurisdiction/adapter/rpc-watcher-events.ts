@@ -4,7 +4,7 @@ import { resolveDisputeLogReferences, type ReadDisputeReferenceLogs } from './ev
 import { isJEventDeliveredByWatcher, isJEventRelevantToWatcher } from './events/event-observation';
 import {
   Depository__factory,
-  EntityProvider__factory,
+  EntityRegistry__factory,
 } from '../../../jurisdictions/typechain-types';
 import type { AuthenticatedRpcLog } from '../machine/receipt-codec';
 import { CANONICAL_J_EVENTS } from '../machine/event-catalog';
@@ -28,14 +28,14 @@ import {
 import type { JEvent, JTokenInfo } from './types';
 import { buildRegisteredTokenCursorTx } from './watcher';
 
-type WatcherLogKind = 'depository' | 'entityProvider' | 'erc20';
+type WatcherLogKind = 'depository' | 'entityRegistry' | 'erc20';
 
 type WatcherEventDecodeInput = {
   env: RuntimeReplica;
   watcherReplica: JReplica;
   logs: readonly PreparedAuthenticatedWatcherLog[];
   depositoryAddress: string;
-  entityProviderAddress: string;
+  entityRegistryAddress: string;
   tokenByAddress: ReadonlyMap<string, WatchedErc20Token>;
   trackedOwners: ReadonlyMap<string, ExternalWalletTrackedOwnerCursor[]>;
   observedThroughHeight: number;
@@ -53,7 +53,7 @@ export type WatcherEventDecodeResult = {
   authorityTxsByBlock: Map<number, RuntimeTx[]>;
 };
 
-const entityProviderInterface = EntityProvider__factory.createInterface();
+const entityRegistryInterface = EntityRegistry__factory.createInterface();
 const depositoryInterface = Depository__factory.createInterface();
 
 const erc20Interface = new ethers.Interface([
@@ -74,11 +74,11 @@ const requireErc20Amount = (value: unknown, eventName: string): bigint => {
 
 const classifyWatcherLog = (
   log: AuthenticatedRpcLog,
-  input: Pick<WatcherEventDecodeInput, 'depositoryAddress' | 'entityProviderAddress'>,
+  input: Pick<WatcherEventDecodeInput, 'depositoryAddress' | 'entityRegistryAddress'>,
 ): WatcherLogKind => {
   const address = log.address.toLowerCase();
   if (address === input.depositoryAddress) return 'depository';
-  if (address === input.entityProviderAddress) return 'entityProvider';
+  if (address === input.entityRegistryAddress) return 'entityRegistry';
   return 'erc20';
 };
 
@@ -213,7 +213,7 @@ const decodeWatcherLog = async (
 
   const event = decodeDepositoryOrEpEvent(
     log,
-    kind === 'depository' ? depositoryInterface : entityProviderInterface,
+    kind === 'depository' ? depositoryInterface : entityRegistryInterface,
   );
   if (kind === 'depository' && event.name === 'TokenRegistered' && input.readTokenRegistry) {
     const chainId = Number(input.watcherReplica.chainId);
@@ -229,7 +229,7 @@ const decodeWatcherLog = async (
   }
   if (!CANONICAL_J_EVENTS.some(name => name === event.name)) return;
   if (
-    kind === 'entityProvider' &&
+    kind === 'entityRegistry' &&
     (event.name === 'EntityRegistered' || event.name === 'FoundationBootstrapped')
   ) {
     const evidence = buildCertifiedRegistrationEvidence(
@@ -266,7 +266,7 @@ const decodeWatcherLog = async (
     && !isJEventDeliveredByWatcher(input.env, event, input.watcherReplica)) return;
   result.events.push(await resolveDisputeLogReferences(event, input.readDisputeReferenceLogs ?? (async () => {
     throw new Error('J_DISPUTE_EVENT_REFERENCE_READER_MISSING');
-  }), result.disputeReferences, input.watcherReplica.entityProviderDeploymentBlock));
+  }), result.disputeReferences, input.watcherReplica.entityRegistryDeploymentBlock));
 };
 
 export const decodeAuthenticatedWatcherEvents = async (

@@ -163,8 +163,8 @@ const mutators = {
   jBatchState: state => {
     state.jBatchState = { marker: 'jbatch' } as never;
   },
-  entityProviderActionState: state => {
-    state.entityProviderActionState = {
+  entityRegistryActionState: state => {
+    state.entityRegistryActionState = {
       version: 1,
       confirmedNonce: 1n,
       generation: 1,
@@ -240,9 +240,9 @@ test('Entity commitments exclude validator-local jurisdiction locators but bind 
     address: 'http://127.0.0.1:18545',
     chainId: 31_337,
     depositoryAddress: `0x${'ab'.repeat(20)}`,
-    entityProviderAddress: `0x${'cd'.repeat(20)}`,
+    entityRegistryAddress: `0x${'cd'.repeat(20)}`,
     registrationBlock: 17,
-    entityProviderDeploymentBlock: 3,
+    entityRegistryDeploymentBlock: 3,
     blockTimeMs: 1_000,
     rebalancePolicyUsd: {
       r2cRequestSoftLimit: 100,
@@ -268,13 +268,13 @@ test('Entity commitments exclude validator-local jurisdiction locators but bind 
       state.config.jurisdiction!.depositoryAddress = `0x${'ef'.repeat(20)}`;
     },
     (state: EntityState) => {
-      state.config.jurisdiction!.entityProviderAddress = `0x${'01'.repeat(20)}`;
+      state.config.jurisdiction!.entityRegistryAddress = `0x${'01'.repeat(20)}`;
     },
     (state: EntityState) => {
       state.config.jurisdiction!.registrationBlock = 18;
     },
     (state: EntityState) => {
-      state.config.jurisdiction!.entityProviderDeploymentBlock = 4;
+      state.config.jurisdiction!.entityRegistryDeploymentBlock = 4;
     },
     (state: EntityState) => {
       state.config.jurisdiction!.blockTimeMs = 2_000;
@@ -305,7 +305,7 @@ test('Entity config commitment rejects unmodelled fields instead of silently omi
     address: 'http://127.0.0.1:8545',
     chainId: 31_337,
     depositoryAddress: `0x${'ab'.repeat(20)}`,
-    entityProviderAddress: `0x${'cd'.repeat(20)}`,
+    entityRegistryAddress: `0x${'cd'.repeat(20)}`,
   };
   (jurisdictionExtension.config.jurisdiction as unknown as Record<string, unknown>)['consensusExtension'] = 1;
   expect(() => computeCanonicalEntityConsensusStateHash(jurisdictionExtension)).toThrow(
@@ -320,10 +320,10 @@ test('Entity config commitment fails loudly when a jurisdiction stack identity i
     address: 'http://127.0.0.1:8545',
     chainId: 31_337,
     depositoryAddress: `0x${'ab'.repeat(20)}`,
-    entityProviderAddress: '',
+    entityRegistryAddress: '',
   };
   expect(() => computeCanonicalEntityConsensusStateHash(incomplete)).toThrow(
-    'ENTITY_STATE_ROOT_JURISDICTION_FIELD_REQUIRED:entityProviderAddress',
+    'ENTITY_STATE_ROOT_JURISDICTION_FIELD_REQUIRED:entityRegistryAddress',
   );
 });
 

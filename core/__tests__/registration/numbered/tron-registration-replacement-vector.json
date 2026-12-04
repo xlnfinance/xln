@@ -7,9 +7,9 @@
     "hashLadderRegistry": "0x9356ab26eb1d85401e218dc1e9cd4ebf8d76c10a",
     "nftCustody": "0x66aeb3ccbd4877c6b22226a459f44327b283df95",
     "hankoVerifier": "0x8a9002bb94606403983550d4a696f45dc594e31e",
-    "entityProvider": "0x6985b98adb7d210edfcedd4364307ec8aa5ffe33",
+    "entityRegistry": "0x6985b98adb7d210edfcedd4364307ec8aa5ffe33",
     "depository": "0x114b6977bda08e3433e2d41d281d07499e8c2557",
-    "deltaTransformer": "0xcd1af0cf85b32da98f5653e0c51c860cb013120a"
+    "clauseEvaluator": "0xcd1af0cf85b32da98f5653e0c51c860cb013120a"
   },
   "old": {
     "before": "4",

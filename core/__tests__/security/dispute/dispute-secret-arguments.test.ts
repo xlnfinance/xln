@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { AbiCoder, keccak256 } from 'ethers';
 import { refreshDisputeSecretArguments } from '../../../entity/dispute-secret-arguments';
 import { BATCH_ABI } from '../../../protocol/dispute/proof-body';
-import { encodeDeltaTransformerArgs, wrapTransformerArgs } from '../../../protocol/dispute/arguments';
+import { encodeClauseEvaluatorArgs, wrapTransformerArgs } from '../../../protocol/dispute/arguments';
 import { encodeInt512 } from '../../../protocol/crypto/abi-money';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { addr, entity, makeJurisdiction, makeState } from '../../helpers/cross-j';
@@ -42,12 +42,12 @@ test('N8 secrets follow exact clauses, preserve swap arguments, and ignore unrel
       ),
     })),
   };
-  const existing = wrapTransformerArgs([encodeDeltaTransformerArgs([123], []), '0x', '0x']);
+  const existing = wrapTransformerArgs([encodeClauseEvaluatorArgs([123], []), '0x', '0x']);
   const refreshed = refreshDisputeSecretArguments(body, existing, state, entity('22'), addr('44'));
   const expected = wrapTransformerArgs([
-    encodeDeltaTransformerArgs([123], []),
-    encodeDeltaTransformerArgs([], [secrets[1]!]),
-    encodeDeltaTransformerArgs([], [secrets[0]!]),
+    encodeClauseEvaluatorArgs([123], []),
+    encodeClauseEvaluatorArgs([], [secrets[1]!]),
+    encodeClauseEvaluatorArgs([], [secrets[0]!]),
   ]);
   expect(refreshed).toBe(expected);
   expect(refreshDisputeSecretArguments(body, refreshed, state, entity('22'), addr('44'))).toBe(expected);
@@ -55,7 +55,7 @@ test('N8 secrets follow exact clauses, preserve swap arguments, and ignore unrel
   expect(refreshDisputeSecretArguments(body, existing, state, entity('22'), addr('55'))).toBe(existing);
   state.paybook.entries.get(hashHtlcSecret(secrets[1]!))!.secret = secrets[2];
   expect(refreshDisputeSecretArguments(body, '0x', state, entity('22'), addr('44'))).toBe(
-    wrapTransformerArgs(['0x', '0x', encodeDeltaTransformerArgs([], [secrets[0]!])]),
+    wrapTransformerArgs(['0x', '0x', encodeClauseEvaluatorArgs([], [secrets[0]!])]),
   );
   // This exact digest is also asserted in the Rust regression.
   expect(keccak256(expected)).toBe('0x157f569c5db44516a7aef6bfd416997ee3799dc9dd469eb11d2ff7950e987997');

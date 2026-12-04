@@ -68,7 +68,7 @@ describe('checkpoint persistence with pending bilateral state', () => {
       name: 'checkpoint-pending-test',
       address: 'browservm://checkpoint-pending-test',
       depositoryAddress: '0x000000000000000000000000000000000000dEaD',
-      entityProviderAddress: '0x000000000000000000000000000000000000bEEF',
+      entityRegistryAddress: '0x000000000000000000000000000000000000bEEF',
       chainId: 31337,
     };
     env.activeJurisdiction = jurisdiction.name;
@@ -77,9 +77,9 @@ describe('checkpoint persistence with pending bilateral state', () => {
       chainId: jurisdiction.chainId,
       contracts: {
         depository: jurisdiction.depositoryAddress,
-        entityProvider: jurisdiction.entityProviderAddress,
+        entityRegistry: jurisdiction.entityRegistryAddress,
         account: '0x000000000000000000000000000000000000ac01',
-        deltaTransformer: '0x000000000000000000000000000000000000de17',
+        clauseEvaluator: '0x000000000000000000000000000000000000de17',
       },
     }));
 

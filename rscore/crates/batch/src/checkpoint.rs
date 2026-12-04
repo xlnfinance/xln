@@ -36,7 +36,7 @@ pub struct AccountCheckpointHeader {
     pub envelope: AccountEnvelope,
     /// Jurisdiction proof code address. It is outside AccountState but a
     /// restored authority needs it before it can build the next dispute.
-    pub delta_transformer: Option<[u8; 20]>,
+    pub clause_evaluator: Option<[u8; 20]>,
     /// Exact settlement body plus witness Hankos. The Account root strips
     /// witness subsets, but recovery must retain them for submit/retry.
     pub settlement_workspace: Option<CanonicalValue>,
@@ -329,7 +329,7 @@ pub(crate) fn account_rows(
             last_finalized_j_height: state.last_finalized_j_height(),
             carried,
             envelope: account.checkpoint_envelope()?,
-            delta_transformer: account.replica().delta_transformer().copied(),
+            clause_evaluator: account.replica().clause_evaluator().copied(),
             settlement_workspace: state.settlement_workspace().cloned(),
         },
         sections: AccountCheckpointSections {

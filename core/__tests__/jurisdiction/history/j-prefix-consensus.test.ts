@@ -70,7 +70,7 @@ const makeState = (validators: string[]): EntityState => ({
       address: 'http://127.0.0.1:8545',
       chainId: 31337,
       depositoryAddress,
-      entityProviderAddress: `0x${'97'.repeat(20)}`,
+      entityRegistryAddress: `0x${'97'.repeat(20)}`,
       registrationBlock: 10,
     },
   },
@@ -217,7 +217,7 @@ describe('validator J-prefix consensus', () => {
   test('numbered bootstrap waits for registration beyond the first RPC history chunk', () => {
     const state = makeState(['0x' + '11'.repeat(20)]);
     state.config.jurisdiction!.registrationBlock = 4098;
-    state.config.jurisdiction!.entityProviderDeploymentBlock = 11;
+    state.config.jurisdiction!.entityRegistryDeploymentBlock = 11;
     delete state.jHistoryFinality;
     expect(getLocalJPrefixAttestableHeight(state, observedThrough(2058, false))).toBeNull();
     expect(getLocalJPrefixAttestableHeight(state, observedThrough(4097, false))).toBeNull();
@@ -470,7 +470,7 @@ describe('validator J-prefix consensus', () => {
     const validators = [proposerId, validatorId, thirdId];
     entityId = generateLazyEntityId(validators, 3n);
     const state = makeState(validators);
-    state.config.jurisdiction!.entityProviderDeploymentBlock = 11;
+    state.config.jurisdiction!.entityRegistryDeploymentBlock = 11;
     delete state.jHistoryFinality;
 
     const historyAt = (scannedThroughHeight: number): ValidatorJHistory =>

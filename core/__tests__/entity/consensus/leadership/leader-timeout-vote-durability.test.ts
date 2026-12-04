@@ -108,19 +108,19 @@ const installJurisdiction = (env: RuntimeReplica): JurisdictionConfig => {
     address: 'browservm://leader-vote-durability',
     chainId: 31337,
     depositoryAddress: `0x${'11'.repeat(20)}`,
-    entityProviderAddress: `0x${'12'.repeat(20)}`,
+    entityRegistryAddress: `0x${'12'.repeat(20)}`,
   };
   env.activeJurisdiction = jurisdiction.name;
   env.state.jReplicas.set(jurisdiction.name, createTestJReplica({
     name: jurisdiction.name,
     rpcs: [],
     chainId: jurisdiction.chainId,
-    contracts: { depository: jurisdiction.depositoryAddress, entityProvider: jurisdiction.entityProviderAddress },
+    contracts: { depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress },
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
       account: `0x${'13'.repeat(20)}`,
-      deltaTransformer: `0x${'14'.repeat(20)}`,
+      clauseEvaluator: `0x${'14'.repeat(20)}`,
     },
   }));
   return jurisdiction;

@@ -200,8 +200,8 @@ fn account_view(case: &Value) -> LocalAccountFinancialView {
                 proof_body: Ok(proof_body(&case["evidence"]["proofBody"])),
                 j_nonce: view["jNonce"].as_u64().expect("jNonce"),
                 owner_is_left,
-                delta_transformer: Some(
-                    bytes(&case["setup"]["deltaTransformer"])
+                clause_evaluator: Some(
+                    bytes(&case["setup"]["clauseEvaluator"])
                         .try_into()
                         .expect("delta transformer"),
                 ),

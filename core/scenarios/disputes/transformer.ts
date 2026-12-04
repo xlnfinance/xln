@@ -802,7 +802,7 @@ export async function runDisputeTransformer(runtimeReplica: RuntimeReplica): Pro
       return encodeInt768(baseInput.ondelta + decodeInt512(offdelta));
     });
     for (const [clauseIndex, transformer] of finalProofbody.transformers.entries()) {
-      transformed = await jadapter.deltaTransformer.applyBatch.staticCall(
+      transformed = await jadapter.clauseEvaluator.applyBatch.staticCall(
         transformed,
         finalProofbody.tokenIds,
         transformer.encodedBatch,

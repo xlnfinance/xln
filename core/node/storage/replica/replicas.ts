@@ -213,8 +213,8 @@ export const buildStorageLiveReplicaMetaCommitment = (env: RuntimeReplica): {
           : {}),
         ...(replica.jPrefixRound ? { jPrefixRound: replica.jPrefixRound } : {}),
         ...(replica.jSubmitState ? { jSubmitState: replica.jSubmitState } : {}),
-        ...(replica.entityProviderActionSubmitState
-          ? { entityProviderActionSubmitState: replica.entityProviderActionSubmitState }
+        ...(replica.entityRegistryActionSubmitState
+          ? { entityRegistryActionSubmitState: replica.entityRegistryActionSubmitState }
           : {}),
       }, { omitSymbolKeys: true }),
     });

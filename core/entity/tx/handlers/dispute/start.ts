@@ -32,7 +32,7 @@ import {
   type StartEvidence,
 } from './start-evidence';
 import { verifyStartHanko } from './start-hanko';
-import { requireAccountDeltaTransformerAddress } from '../../../../account/consensus/helpers';
+import { requireAccountClauseEvaluatorAddress } from '../../../../account/consensus/helpers';
 import {
   flushDeferredHashLadderReveals,
   queueSourceHubClaimRegistrationsForAccount,
@@ -70,7 +70,7 @@ const queuePullDisputeRegistrations = (
   evidence: StartEvidence,
   outputs: EntityInput[],
   runtimeSeed: string | undefined,
-  canonicalDeltaTransformerAddress: string,
+  canonicalClauseEvaluatorAddress: string,
 ): void => {
   flushDeferredHashLadderReveals(state, tx.data.counterpartyEntityId);
   const sourceClaims = queueSourceHubClaimRegistrationsForAccount(
@@ -78,7 +78,7 @@ const queuePullDisputeRegistrations = (
     tx.data.counterpartyEntityId,
     runtimeSeed,
     evidence.initialProofbody,
-    canonicalDeltaTransformerAddress,
+    canonicalClauseEvaluatorAddress,
   );
   for (const sourceClaim of sourceClaims) {
     if (sourceClaim.result === 'source-window-expired') {
@@ -107,11 +107,11 @@ const queueDisputeStart = (
   evidence: StartEvidence,
   outputs: EntityInput[],
   runtimeSeed: string | undefined,
-  canonicalDeltaTransformerAddress: string,
+  canonicalClauseEvaluatorAddress: string,
 ): boolean => {
   const batchState = state.jBatchState!;
   const batch = batchState.batch;
-  const hasPulls = proofBodyHasPulls(evidence.initialProofbody, canonicalDeltaTransformerAddress);
+  const hasPulls = proofBodyHasPulls(evidence.initialProofbody, canonicalClauseEvaluatorAddress);
   // Pull starts and their registrations need one clean draft. Another
   // account's scheduled start must defer, never halt or leave preparation.
   if (hasPulls && batchOpCount(batch) !== 0) {
@@ -187,7 +187,7 @@ const queueDisputeStart = (
       evidence,
       outputs,
       runtimeSeed,
-      canonicalDeltaTransformerAddress,
+      canonicalClauseEvaluatorAddress,
     );
   }
   encodeJBatch(batch);
@@ -222,7 +222,7 @@ export const handleDisputeStart = async (
     assertCrossJurisdictionDisputeProofHasPulls(
       proof.initialProofbody,
       entityTx.data.crossJurisdictionRouteId,
-      requireAccountDeltaTransformerAddress(env.state, account.state),
+      requireAccountClauseEvaluatorAddress(env.state, account.state),
     );
   }
   const nonce = applyStartEvidenceBoundary(
@@ -251,7 +251,7 @@ export const handleDisputeStart = async (
     evidence,
     outputs,
     env.runtimeSeed,
-    requireAccountDeltaTransformerAddress(env.state, account.state),
+    requireAccountClauseEvaluatorAddress(env.state, account.state),
   )) return { newState, outputs };
   disputeLog.debug('start.jbatch_queued', {
     entity: shortId(entityState.entityId),

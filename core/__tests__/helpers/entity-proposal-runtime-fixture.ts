@@ -58,7 +58,7 @@ const jurisdiction = {
   address: 'browservm://proposal-isolation',
   chainId: 31_337,
   depositoryAddress: `0x${'41'.repeat(20)}`,
-  entityProviderAddress: `0x${'42'.repeat(20)}`,
+  entityRegistryAddress: `0x${'42'.repeat(20)}`,
 };
 const runtimeIds: string[] = [];
 const activeEnvs: RuntimeReplica[] = [];
@@ -153,9 +153,9 @@ export const installPersistedProposalValidator = async (): Promise<{
     chainId: jurisdiction.chainId,
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
       account: `0x${'43'.repeat(20)}`,
-      deltaTransformer: `0x${'44'.repeat(20)}`,
+      clauseEvaluator: `0x${'44'.repeat(20)}`,
     },
   }));
   const signerId = durableProposalFixture.validators[1]!;

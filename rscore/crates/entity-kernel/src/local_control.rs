@@ -84,22 +84,22 @@ pub enum LocalEntityControlTx {
         token_id: u64,
         amount: BigInt,
     },
-    EntityProviderTransfer {
+    EntityRegistryTransfer {
         to: [u8; 20],
         token_id: U256,
         amount: U256,
     },
-    EntityProviderReleaseControlShares {
+    EntityRegistryReleaseControlShares {
         recipient: [u8; 20],
         control_amount: U256,
         dividend_amount: U256,
         purpose: String,
     },
-    EntityProviderCancelAction {
+    EntityRegistryCancelAction {
         action_hash: [u8; 32],
     },
-    EntityProviderProposeControlBoard(ControlBoardProposal),
-    EntityProviderActivateBoard {
+    EntityRegistryProposeControlBoard(ControlBoardProposal),
+    EntityRegistryActivateBoard {
         target_entity_id: [u8; 32],
     },
     InitOrderbookExt(HubProfile),
@@ -519,35 +519,35 @@ pub fn decode_local_entity_control_tx(
                 amount: BigInt::from_bytes_be(Sign::Plus, &bytes),
             }))
         }
-        EntityTxKind::EntityProviderTransfer => {
+        EntityTxKind::EntityRegistryTransfer => {
             let amount = positive_u256(entries, "amount", kind, false)?;
             if amount.is_zero() {
-                return Err(invalid(kind, "ENTITY_PROVIDER_ACTION_AMOUNT_INVALID"));
+                return Err(invalid(kind, "ENTITY_REGISTRY_ACTION_AMOUNT_INVALID"));
             }
-            Ok(Some(LocalEntityControlTx::EntityProviderTransfer {
+            Ok(Some(LocalEntityControlTx::EntityRegistryTransfer {
                 to: fixed_hex(&string(entries, "to", kind)?, kind, "to")?,
                 token_id: positive_u256(entries, "tokenId", kind, false)?,
                 amount,
             }))
         }
-        EntityTxKind::EntityProviderReleaseControlShares => {
+        EntityTxKind::EntityRegistryReleaseControlShares => {
             let control_amount = positive_u256(entries, "controlAmount", kind, false)?;
             let dividend_amount = positive_u256(entries, "dividendAmount", kind, false)?;
             if control_amount.is_zero() && dividend_amount.is_zero() {
-                return Err(invalid(kind, "ENTITY_PROVIDER_ACTION_RELEASE_AMOUNT_EMPTY"));
+                return Err(invalid(kind, "ENTITY_REGISTRY_ACTION_RELEASE_AMOUNT_EMPTY"));
             }
             let purpose = string(entries, "purpose", kind)?;
             if purpose.len() > 1_024 {
                 return Err(invalid(
                     kind,
                     format!(
-                        "ENTITY_PROVIDER_ACTION_PURPOSE_OVERSIZED:{}:1024",
+                        "ENTITY_REGISTRY_ACTION_PURPOSE_OVERSIZED:{}:1024",
                         purpose.len()
                     ),
                 ));
             }
             Ok(Some(
-                LocalEntityControlTx::EntityProviderReleaseControlShares {
+                LocalEntityControlTx::EntityRegistryReleaseControlShares {
                     recipient: fixed_hex(
                         &string(entries, "recipientAddress", kind)?,
                         kind,
@@ -559,12 +559,12 @@ pub fn decode_local_entity_control_tx(
                 },
             ))
         }
-        EntityTxKind::EntityProviderCancelAction => {
-            Ok(Some(LocalEntityControlTx::EntityProviderCancelAction {
+        EntityTxKind::EntityRegistryCancelAction => {
+            Ok(Some(LocalEntityControlTx::EntityRegistryCancelAction {
                 action_hash: fixed_hex(&string(entries, "actionHash", kind)?, kind, "actionHash")?,
             }))
         }
-        EntityTxKind::EntityProviderProposeControlBoard => {
+        EntityTxKind::EntityRegistryProposeControlBoard => {
             let action_nonce = positive_u256(entries, "actionNonce", kind, false)?;
             if action_nonce.is_zero() {
                 return Err(invalid(kind, "CONTROL_BOARD_PROPOSAL_NONCE_INVALID"));
@@ -604,7 +604,7 @@ pub fn decode_local_entity_control_tx(
                 Some(_) => return Err(invalid(kind, "supporterVotes:ARRAY")),
             };
             Ok(Some(
-                LocalEntityControlTx::EntityProviderProposeControlBoard(ControlBoardProposal {
+                LocalEntityControlTx::EntityRegistryProposeControlBoard(ControlBoardProposal {
                     target_entity_id: fixed_hex(
                         &string(entries, "targetEntityId", kind)?,
                         kind,
@@ -620,8 +620,8 @@ pub fn decode_local_entity_control_tx(
                 }),
             ))
         }
-        EntityTxKind::EntityProviderActivateBoard => {
-            Ok(Some(LocalEntityControlTx::EntityProviderActivateBoard {
+        EntityTxKind::EntityRegistryActivateBoard => {
+            Ok(Some(LocalEntityControlTx::EntityRegistryActivateBoard {
                 target_entity_id: fixed_hex(
                     &string(entries, "targetEntityId", kind)?,
                     kind,
@@ -1117,32 +1117,32 @@ fn apply_control_board_proposal(
 ) -> Result<LocalEntityControlResult, EntityKernelError> {
     let registry = state.certified_board_state.as_ref().ok_or_else(|| {
         invalid(
-            "entityProviderProposeControlBoard",
+            "entityRegistryProposeControlBoard",
             "CONTROL_BOARD_REGISTRY_MISSING",
         )
     })?;
     let shareholder = fixed_hex::<32>(
         &state.entity_id,
-        "entityProviderProposeControlBoard",
+        "entityRegistryProposeControlBoard",
         "entityId",
     )?;
     let target = registry.resolve(&tx.target_entity_id).ok_or_else(|| {
         invalid(
-            "entityProviderProposeControlBoard",
+            "entityRegistryProposeControlBoard",
             "CONTROL_BOARD_PROPOSAL_TARGET_AUTHORITY_MISSING",
         )
     })?;
     if registry.resolve(&shareholder).is_none() {
         return Err(invalid(
-            "entityProviderProposeControlBoard",
+            "entityRegistryProposeControlBoard",
             "CONTROL_BOARD_PROPOSAL_SHAREHOLDER_AUTHORITY_MISSING",
         ));
     }
     let chain_id = jurisdiction_chain_id(authority)?;
     let provider = fixed_hex::<20>(
-        &jurisdiction_text(authority, "entityProviderAddress")?,
-        "entityProviderProposeControlBoard",
-        "entityProviderAddress",
+        &jurisdiction_text(authority, "entityRegistryAddress")?,
+        "entityRegistryProposeControlBoard",
+        "entityRegistryAddress",
     )?;
     let proposal_hash = control_board_proposal_hash(
         chain_id,
@@ -1157,13 +1157,13 @@ fn apply_control_board_proposal(
     for supporter in tx.supporter_votes {
         if supporter.entity_id == shareholder || !seen.insert(supporter.entity_id) {
             return Err(invalid(
-                "entityProviderProposeControlBoard",
+                "entityRegistryProposeControlBoard",
                 "CONTROL_BOARD_PROPOSAL_SUPPORTER_DUPLICATE",
             ));
         }
         let record = registry.resolve(&supporter.entity_id).ok_or_else(|| {
             invalid(
-                "entityProviderProposeControlBoard",
+                "entityRegistryProposeControlBoard",
                 "CONTROL_BOARD_PROPOSAL_SUPPORTER_AUTHORITY_MISSING",
             )
         })?;
@@ -1178,7 +1178,7 @@ fn apply_control_board_proposal(
         )
         .map_err(|error| {
             invalid(
-                "entityProviderProposeControlBoard",
+                "entityRegistryProposeControlBoard",
                 format!("CONTROL_BOARD_PROPOSAL_SUPPORTER_HANKO_INVALID:{error}"),
             )
         })?;
@@ -1195,7 +1195,7 @@ fn apply_control_board_proposal(
     let signer_id = authority.leader_state.active_validator_id.clone();
     if signer_id.is_empty() {
         return Err(invalid(
-            "entityProviderProposeControlBoard",
+            "entityRegistryProposeControlBoard",
             "CONTROL_BOARD_PROPOSAL_SUBMITTER_MISSING",
         ));
     }
@@ -1210,7 +1210,7 @@ fn apply_control_board_proposal(
     Ok(LocalEntityControlResult {
         j_outputs: vec![EntityJOutput::GovernanceIntent {
             jurisdiction_name,
-            intent: crate::EntityProviderGovernanceIntent::ProposeControlBoard {
+            intent: crate::EntityRegistryGovernanceIntent::ProposeControlBoard {
                 shareholder_entity_id: shareholder,
                 target_entity_id: tx.target_entity_id,
                 new_board_hash: tx.new_board_hash,
@@ -1224,7 +1224,7 @@ fn apply_control_board_proposal(
         }],
         hashes_to_sign: vec![HashToSign {
             hash: render_hex(&proposal_hash),
-            kind: HashType::EntityProviderAction,
+            kind: HashType::EntityRegistryAction,
             context: format!(
                 "controlBoard:{}:nonce:{}",
                 &render_hex(&tx.target_entity_id)[62..],
@@ -1243,20 +1243,20 @@ fn apply_activate_board(
 ) -> Result<LocalEntityControlResult, EntityKernelError> {
     let registry = state.certified_board_state.as_ref().ok_or_else(|| {
         invalid(
-            "entityProviderActivateBoard",
+            "entityRegistryActivateBoard",
             "CONTROL_BOARD_REGISTRY_MISSING",
         )
     })?;
     if registry.resolve(&target_entity_id).is_none() {
         return Err(invalid(
-            "entityProviderActivateBoard",
+            "entityRegistryActivateBoard",
             "CONTROL_BOARD_ACTIVATION_TARGET_MISSING",
         ));
     }
     let signer_id = authority.leader_state.active_validator_id.clone();
     if signer_id.is_empty() {
         return Err(invalid(
-            "entityProviderActivateBoard",
+            "entityRegistryActivateBoard",
             "CONTROL_BOARD_ACTIVATION_SUBMITTER_MISSING",
         ));
     }
@@ -1266,8 +1266,8 @@ fn apply_activate_board(
     Ok(LocalEntityControlResult {
         j_outputs: vec![EntityJOutput::GovernanceIntent {
             jurisdiction_name: jurisdiction_text(authority, "name")?,
-            intent: crate::EntityProviderGovernanceIntent::ActivateBoard {
-                entity_id: fixed_hex(&state.entity_id, "entityProviderActivateBoard", "entityId")?,
+            intent: crate::EntityRegistryGovernanceIntent::ActivateBoard {
+                entity_id: fixed_hex(&state.entity_id, "entityRegistryActivateBoard", "entityId")?,
                 target_entity_id,
                 signer_id,
                 timestamp: state.timestamp,
@@ -1920,20 +1920,20 @@ fn jurisdiction_text(
     authority: &EntityFrameAuthority,
     name: &'static str,
 ) -> Result<String, EntityKernelError> {
-    authority_jurisdiction_text(authority, "entityProviderAction", name)
+    authority_jurisdiction_text(authority, "entityRegistryAction", name)
 }
 
 fn jurisdiction_chain_id(authority: &EntityFrameAuthority) -> Result<U256, EntityKernelError> {
-    authority_jurisdiction_chain_id(authority, "entityProviderAction")
+    authority_jurisdiction_chain_id(authority, "entityRegistryAction")
 }
 
 fn entity_number(entity_id: &str) -> Result<U256, EntityKernelError> {
-    let bytes = fixed_hex::<32>(entity_id, "entityProviderAction", "entityId")?;
+    let bytes = fixed_hex::<32>(entity_id, "entityRegistryAction", "entityId")?;
     let value = U256::from_big_endian(&bytes);
     if value.is_zero() {
         return Err(invalid(
-            "entityProviderAction",
-            "ENTITY_PROVIDER_ACTION_ENTITY_NUMBER_INVALID",
+            "entityRegistryAction",
+            "ENTITY_REGISTRY_ACTION_ENTITY_NUMBER_INVALID",
         ));
     }
     Ok(value)
@@ -1943,17 +1943,17 @@ fn next_provider_intent(
     state: &EntityStateSlice,
     authority: &EntityFrameAuthority,
     board_epoch: u64,
-    payload: crate::EntityProviderActionPayload,
-) -> Result<(crate::EntityProviderActionState, String), EntityKernelError> {
+    payload: crate::EntityRegistryActionPayload,
+) -> Result<(crate::EntityRegistryActionState, String), EntityKernelError> {
     crate::provider_action::validate_provider_payload(&payload)?;
     let current = state
-        .entity_provider_action_state
+        .entity_registry_action_state
         .clone()
         .unwrap_or_default();
     if current.pending.is_some() {
         return Err(invalid(
-            "entityProviderAction",
-            "ENTITY_PROVIDER_ACTION_PENDING",
+            "entityRegistryAction",
+            "ENTITY_REGISTRY_ACTION_PENDING",
         ));
     }
     let action_nonce = current
@@ -1961,8 +1961,8 @@ fn next_provider_intent(
         .checked_add(U256::one())
         .ok_or_else(|| {
             invalid(
-                "entityProviderAction",
-                "ENTITY_PROVIDER_ACTION_NONCE_EXHAUSTED",
+                "entityRegistryAction",
+                "ENTITY_REGISTRY_ACTION_NONCE_EXHAUSTED",
             )
         })?;
     let generation = current
@@ -1971,26 +1971,26 @@ fn next_provider_intent(
         .filter(|value| *value <= 9_007_199_254_740_991)
         .ok_or_else(|| {
             invalid(
-                "entityProviderAction",
-                "ENTITY_PROVIDER_ACTION_GENERATION_EXHAUSTED",
+                "entityRegistryAction",
+                "ENTITY_REGISTRY_ACTION_GENERATION_EXHAUSTED",
             )
         })?;
-    let provider_text = jurisdiction_text(authority, "entityProviderAddress")?;
+    let provider_text = jurisdiction_text(authority, "entityRegistryAddress")?;
     let provider = fixed_hex(
         &provider_text,
-        "entityProviderAction",
-        "entityProviderAddress",
+        "entityRegistryAction",
+        "entityRegistryAddress",
     )?;
     let _depository = fixed_hex::<20>(
         &jurisdiction_text(authority, "depositoryAddress")?,
-        "entityProviderAction",
+        "entityRegistryAction",
         "depositoryAddress",
     )?;
-    let mut intent = crate::EntityProviderActionIntent {
+    let mut intent = crate::EntityRegistryActionIntent {
         entity_id: state.entity_id.clone(),
         entity_number: entity_number(&state.entity_id)?,
         chain_id: jurisdiction_chain_id(authority)?,
-        entity_provider_address: provider,
+        entity_registry_address: provider,
         board_epoch: U256::from(board_epoch),
         action_nonce,
         action_hash: [0_u8; 32],
@@ -1998,9 +1998,9 @@ fn next_provider_intent(
         created_at: state.timestamp,
         payload,
     };
-    intent.action_hash = crate::hash_entity_provider_action(&intent);
+    intent.action_hash = crate::hash_entity_registry_action(&intent);
     Ok((
-        crate::EntityProviderActionState {
+        crate::EntityRegistryActionState {
             confirmed_nonce: current.confirmed_nonce,
             generation,
             pending: Some(intent),
@@ -2013,7 +2013,7 @@ fn apply_provider_action(
     state: &mut EntityStateSlice,
     authority: &EntityFrameAuthority,
     board_epoch: u64,
-    payload: crate::EntityProviderActionPayload,
+    payload: crate::EntityRegistryActionPayload,
     events: &mut Vec<EntityFrameEvent>,
 ) -> Result<LocalEntityControlResult, EntityKernelError> {
     let (next, jurisdiction_name) = next_provider_intent(state, authority, board_epoch, payload)?;
@@ -2024,23 +2024,23 @@ fn apply_provider_action(
     let signer_id = authority.leader_state.active_validator_id.clone();
     if signer_id.is_empty() {
         return Err(invalid(
-            "entityProviderAction",
-            "ENTITY_PROVIDER_ACTION_SUBMITTER_MISSING",
+            "entityRegistryAction",
+            "ENTITY_REGISTRY_ACTION_SUBMITTER_MISSING",
         ));
     }
     let cancel = matches!(
         &intent.payload,
-        crate::EntityProviderActionPayload::Cancel { .. }
+        crate::EntityRegistryActionPayload::Cancel { .. }
     );
     events.push(EntityFrameEvent::Status {
         message: if cancel {
             format!(
-                "🛑 EntityProvider cancel → hashesToSign [nonce={}]",
+                "🛑 EntityRegistry cancel → hashesToSign [nonce={}]",
                 intent.action_nonce
             )
         } else {
             format!(
-                "📤 EntityProvider {} → hashesToSign [nonce={}]",
+                "📤 EntityRegistry {} → hashesToSign [nonce={}]",
                 intent.payload.kind(),
                 intent.action_nonce
             )
@@ -2048,7 +2048,7 @@ fn apply_provider_action(
     });
     let action_hash = render_hex(&intent.action_hash);
     let context = format!(
-        "entityProviderAction:{}:{}:nonce:{}",
+        "entityRegistryAction:{}:{}:nonce:{}",
         &state.entity_id[state.entity_id.len().saturating_sub(4)..],
         if cancel {
             "cancel"
@@ -2057,16 +2057,16 @@ fn apply_provider_action(
         },
         intent.action_nonce
     );
-    state.entity_provider_action_state = Some(next);
+    state.entity_registry_action_state = Some(next);
     Ok(LocalEntityControlResult {
-        j_outputs: vec![EntityJOutput::EntityProviderActionIntent {
+        j_outputs: vec![EntityJOutput::EntityRegistryActionIntent {
             jurisdiction_name,
             intent,
             signer_id,
         }],
         hashes_to_sign: vec![HashToSign {
             hash: action_hash,
-            kind: HashType::EntityProviderAction,
+            kind: HashType::EntityRegistryAction,
             context,
         }],
         approved_entity_txs: Vec::new(),
@@ -2080,23 +2080,23 @@ fn apply_provider_cancel(
     requested_hash: [u8; 32],
     events: &mut Vec<EntityFrameEvent>,
 ) -> Result<LocalEntityControlResult, EntityKernelError> {
-    let current = state.entity_provider_action_state.clone().ok_or_else(|| {
+    let current = state.entity_registry_action_state.clone().ok_or_else(|| {
         invalid(
-            "entityProviderAction",
-            "ENTITY_PROVIDER_ACTION_CANCEL_PENDING_MISSING",
+            "entityRegistryAction",
+            "ENTITY_REGISTRY_ACTION_CANCEL_PENDING_MISSING",
         )
     })?;
     let pending = current.pending.as_ref().ok_or_else(|| {
         invalid(
-            "entityProviderAction",
-            "ENTITY_PROVIDER_ACTION_CANCEL_PENDING_MISSING",
+            "entityRegistryAction",
+            "ENTITY_REGISTRY_ACTION_CANCEL_PENDING_MISSING",
         )
     })?;
     if pending.action_hash != requested_hash {
         return Err(invalid(
-            "entityProviderAction",
+            "entityRegistryAction",
             format!(
-                "ENTITY_PROVIDER_ACTION_CANCEL_TARGET_MISMATCH:{}:{}",
+                "ENTITY_REGISTRY_ACTION_CANCEL_TARGET_MISMATCH:{}:{}",
                 render_hex(&requested_hash),
                 render_hex(&pending.action_hash)
             ),
@@ -2104,18 +2104,18 @@ fn apply_provider_cancel(
     }
     let cancelled_kind = pending.payload.executable_kind_code().ok_or_else(|| {
         invalid(
-            "entityProviderAction",
-            "ENTITY_PROVIDER_ACTION_CANCEL_ALREADY_PENDING",
+            "entityRegistryAction",
+            "ENTITY_REGISTRY_ACTION_CANCEL_ALREADY_PENDING",
         )
     })?;
     let mut base = current;
     base.pending = None;
-    state.entity_provider_action_state = Some(base);
+    state.entity_registry_action_state = Some(base);
     apply_provider_action(
         state,
         authority,
         board_epoch,
-        crate::EntityProviderActionPayload::Cancel {
+        crate::EntityRegistryActionPayload::Cancel {
             cancelled_action_hash: requested_hash,
             cancelled_action_kind: cancelled_kind,
         },
@@ -2308,7 +2308,7 @@ pub fn apply_local_entity_control_tx(
                 timestamp: state.timestamp,
             });
         }
-        LocalEntityControlTx::EntityProviderTransfer {
+        LocalEntityControlTx::EntityRegistryTransfer {
             to,
             token_id,
             amount,
@@ -2317,7 +2317,7 @@ pub fn apply_local_entity_control_tx(
                 state,
                 authority,
                 board_epoch,
-                crate::EntityProviderActionPayload::Transfer {
+                crate::EntityRegistryActionPayload::Transfer {
                     to,
                     token_id,
                     amount,
@@ -2325,7 +2325,7 @@ pub fn apply_local_entity_control_tx(
                 events,
             )?;
         }
-        LocalEntityControlTx::EntityProviderReleaseControlShares {
+        LocalEntityControlTx::EntityRegistryReleaseControlShares {
             recipient,
             control_amount,
             dividend_amount,
@@ -2335,7 +2335,7 @@ pub fn apply_local_entity_control_tx(
                 state,
                 authority,
                 board_epoch,
-                crate::EntityProviderActionPayload::ReleaseControlShares {
+                crate::EntityRegistryActionPayload::ReleaseControlShares {
                     recipient,
                     control_amount,
                     dividend_amount,
@@ -2344,13 +2344,13 @@ pub fn apply_local_entity_control_tx(
                 events,
             )?;
         }
-        LocalEntityControlTx::EntityProviderCancelAction { action_hash } => {
+        LocalEntityControlTx::EntityRegistryCancelAction { action_hash } => {
             result = apply_provider_cancel(state, authority, board_epoch, action_hash, events)?;
         }
-        LocalEntityControlTx::EntityProviderProposeControlBoard(tx) => {
+        LocalEntityControlTx::EntityRegistryProposeControlBoard(tx) => {
             result = apply_control_board_proposal(state, authority, tx, events)?;
         }
-        LocalEntityControlTx::EntityProviderActivateBoard { target_entity_id } => {
+        LocalEntityControlTx::EntityRegistryActivateBoard { target_entity_id } => {
             result = apply_activate_board(state, authority, target_entity_id, events)?;
         }
         LocalEntityControlTx::InitOrderbookExt(mut profile) => {
@@ -2427,7 +2427,7 @@ mod tests {
                 ),
             ),
             (
-                "entityProviderAddress",
+                "entityRegistryAddress",
                 CanonicalValue::String(format!("0x{}", "22".repeat(20))),
             ),
             (
@@ -3128,7 +3128,7 @@ mod tests {
     fn provider_transfer_commits_one_intent_and_exact_typescript_hash() {
         let entity = format!("0x{}", "11".repeat(32));
         let tx = CanonicalEntityTx::from_frame_projection(
-            EntityTxKind::EntityProviderTransfer,
+            EntityTxKind::EntityRegistryTransfer,
             object(vec![
                 (
                     "to",
@@ -3152,7 +3152,7 @@ mod tests {
         )
         .expect("apply");
         let pending = state
-            .entity_provider_action_state
+            .entity_registry_action_state
             .as_ref()
             .and_then(|state| state.pending.as_ref())
             .expect("pending intent");

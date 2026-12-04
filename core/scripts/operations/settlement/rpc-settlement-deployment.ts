@@ -17,10 +17,10 @@ export type ParityDeployment = {
   schemaVersion: 1;
   chainId: number;
   contracts: JAdapterAddresses;
-  entityProviderDeploymentBlock: number;
+  entityRegistryDeploymentBlock: number;
 };
 
-const ADDRESS_KEYS = ['account', 'depository', 'entityProvider', 'deltaTransformer'] as const;
+const ADDRESS_KEYS = ['account', 'depository', 'entityRegistry', 'clauseEvaluator'] as const;
 
 const assertAddress = (value: unknown, label: string): string => {
   if (typeof value !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(value)) {
@@ -39,17 +39,17 @@ const assertDeploymentBlock = (value: unknown): number => {
 export const toParityDeployment = (
   chainId: number,
   contracts: JAdapterAddresses,
-  entityProviderDeploymentBlock: number,
+  entityRegistryDeploymentBlock: number,
 ): ParityDeployment => ({
   schemaVersion: 1,
   chainId,
   contracts: {
     account: assertAddress(contracts.account, 'account'),
     depository: assertAddress(contracts.depository, 'depository'),
-    entityProvider: assertAddress(contracts.entityProvider, 'entityProvider'),
-    deltaTransformer: assertAddress(contracts.deltaTransformer, 'deltaTransformer'),
+    entityRegistry: assertAddress(contracts.entityRegistry, 'entityRegistry'),
+    clauseEvaluator: assertAddress(contracts.clauseEvaluator, 'clauseEvaluator'),
   },
-  entityProviderDeploymentBlock: assertDeploymentBlock(entityProviderDeploymentBlock),
+  entityRegistryDeploymentBlock: assertDeploymentBlock(entityRegistryDeploymentBlock),
 });
 
 export const writeParityDeployment = (path: string, deployment: ParityDeployment): string => {
@@ -76,7 +76,7 @@ const parseDeployment = (raw: unknown, source: string): ParityDeployment => {
   return toParityDeployment(
     Number(chainId),
     resolved,
-    assertDeploymentBlock(record['entityProviderDeploymentBlock']),
+    assertDeploymentBlock(record['entityRegistryDeploymentBlock']),
   );
 };
 
@@ -88,7 +88,7 @@ export const readParityDeployment = (path: string): ParityDeployment => {
 /**
  * Read a canonical `jurisdictions/deployments/<network>.json` descriptor. The
  * canonical file carries richer per-contract metadata; parity only needs the
- * four adapter addresses plus the EntityProvider deployment block.
+ * four adapter addresses plus the EntityRegistry deployment block.
  */
 export const readJurisdictionDeployment = (path: string): ParityDeployment => {
   const target = resolve(path);
@@ -97,5 +97,5 @@ export const readJurisdictionDeployment = (path: string): ParityDeployment => {
 
 export const toReplicaConnection = (deployment: ParityDeployment): JAdapterReplicaConnection => ({
   contracts: { ...deployment.contracts },
-  entityProviderDeploymentBlock: deployment.entityProviderDeploymentBlock,
+  entityRegistryDeploymentBlock: deployment.entityRegistryDeploymentBlock,
 });

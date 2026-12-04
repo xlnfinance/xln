@@ -45,7 +45,7 @@ const jurisdiction: JurisdictionConfig = {
   name: 'restore-import-crash',
   address: 'browservm://restore-import-crash',
   depositoryAddress: '0x000000000000000000000000000000000000dead',
-  entityProviderAddress: '0x000000000000000000000000000000000000beef',
+  entityRegistryAddress: '0x000000000000000000000000000000000000beef',
   chainId: 31337,
 };
 const env = createEmptyEnv(seed);
@@ -68,9 +68,9 @@ env.state.jReplicas.set(jurisdiction.name, {
   position: { x: 0, y: 0, z: 0 },
   contracts: {
     depository: jurisdiction.depositoryAddress,
-    entityProvider: jurisdiction.entityProviderAddress,
+    entityRegistry: jurisdiction.entityRegistryAddress,
     account: '0x000000000000000000000000000000000000ac01',
-    deltaTransformer: '0x000000000000000000000000000000000000de17',
+    clauseEvaluator: '0x000000000000000000000000000000000000de17',
   },
 } as JReplica);
 enqueueRuntimeInput(env, {

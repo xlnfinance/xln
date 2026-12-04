@@ -12,7 +12,7 @@ import "../../modules/EntityTypes.sol";
 ///         declared threshold weight, and HANKO_FIRST_MEMBER_EOA_REQUIRED
 ///         (HankoVerifier.sol:207-214) is not bypassable via nested claims.
 ///
-/// The verifier is probed through EntityProvider.verifyCurrentHankoSignature,
+/// The verifier is probed through EntityRegistry.verifyCurrentHankoSignature,
 /// the exact call Depository.processBatch performs (Depository.sol:334).
 contract HankoThresholdInvariants is XlnFixture {
   HankoThresholdHandler internal handler;

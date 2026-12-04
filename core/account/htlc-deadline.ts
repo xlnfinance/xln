@@ -21,7 +21,7 @@ export const isHtlcTimelockExpired = (entityTimestamp: number, timelock: bigint)
 /**
  * One canonical predicate for both speculative admission and Account mutation.
  *
- * Parity with `DeltaTransformer.applyPayment` (Solidity): on-chain HTLC
+ * Parity with `ClauseEvaluator.applyPayment` (Solidity): on-chain HTLC
  * settlement checks `revealedUntilTimestamp` only and has no J-height expiry.
  * Counterexample prevented: on a chain producing blocks faster than its
  * configured `blockTimeMs`, expiring by `jHeight > revealBeforeHeight` let an

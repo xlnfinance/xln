@@ -6,7 +6,7 @@ import { keccakBytesHash } from '../../../protocol/crypto/keccak-text';
 import { ethers } from 'ethers';
 
 import { signAccountFrame, verifyAccountSignature } from '../../../account/crypto';
-import { EntityProvider__factory } from '../../../../jurisdictions/typechain-types';
+import { EntityRegistry__factory } from '../../../../jurisdictions/typechain-types';
 import { verifyCanonicalReceiptProof, type AuthenticatedRpcLog } from '../receipt-codec';
 
 import type { CertifiedRegistrationEvidence, JReplica } from '../../../types/jurisdiction-runtime';
@@ -16,7 +16,7 @@ import { getCertifiedBoardStackKey } from '../board-registry';
 const FOUNDATION_ENTITY_ID = ethers.toBeHex(1n, 32).toLowerCase();
 const ZERO_BYTES32 = `0x${'00'.repeat(32)}`;
 const LOCAL_J_AUTHORITY_RUNTIME_TX = Symbol('xln.runtime.j-authority.local');
-const entityProviderInterface = EntityProvider__factory.createInterface();
+const entityRegistryInterface = EntityRegistry__factory.createInterface();
 const MAX_RECEIPT_BYTES = 1_048_576;
 const MAX_RECEIPT_DATA_BYTES = 65_536;
 const MAX_PROOF_NODES = 128;
@@ -148,9 +148,9 @@ export const computeRegistrationEvidenceClaimHash = (evidence: CertifiedRegistra
 const jReplicaStackKey = (replica: JReplica): string | null => {
   const chainId = replica.chainId;
   const depositoryAddress = replica.contracts?.depository;
-  const entityProviderAddress = replica.contracts?.entityProvider;
-  if (!chainId || !depositoryAddress || !entityProviderAddress) return null;
-  return getCertifiedBoardStackKey({ chainId, depositoryAddress, entityProviderAddress });
+  const entityRegistryAddress = replica.contracts?.entityRegistry;
+  if (!chainId || !depositoryAddress || !entityRegistryAddress) return null;
+  return getCertifiedBoardStackKey({ chainId, depositoryAddress, entityRegistryAddress });
 };
 
 const registrationReceiptFields = (replica: JReplica, source: string, log: AuthenticatedRpcLog) => {
@@ -187,7 +187,7 @@ export const buildCertifiedRegistrationEvidence = (
   if (!stackKey) throw new Error('J_AUTHORITY_LOCAL_STACK_INCOMPLETE');
   const receipt = registrationReceiptFields(replica, source, log);
   if (!env.runtimeId) throw new Error('J_AUTHORITY_WITNESS_RUNTIME_MISSING');
-  const parsed = entityProviderInterface.parseLog({ topics: log.topics, data: log.data });
+  const parsed = entityRegistryInterface.parseLog({ topics: log.topics, data: log.data });
   if (!parsed || parsed.name !== source) {
     throw new Error(`J_AUTHORITY_EVENT_TYPE_MISMATCH:${source}:${parsed?.name ?? 'unknown'}`);
   }
@@ -234,15 +234,15 @@ const assertExactLocalStack = (env: RuntimeReplica, evidence: CertifiedRegistrat
     throw new Error(`J_AUTHORITY_STACK_LOCAL_MATCH_INVALID:${evidence.stackKey}:${matches.length}`);
   }
   const replica = matches[0]!;
-  const entityProvider = replica.contracts?.entityProvider;
-  if (address(entityProvider, 'LOCAL_ENTITY_PROVIDER') !== evidence.emitter) {
-    throw new Error(`J_AUTHORITY_EMITTER_STACK_MISMATCH:${evidence.emitter}:${String(entityProvider)}`);
+  const entityRegistry = replica.contracts?.entityRegistry;
+  if (address(entityRegistry, 'LOCAL_ENTITY_REGISTRY') !== evidence.emitter) {
+    throw new Error(`J_AUTHORITY_EMITTER_STACK_MISMATCH:${evidence.emitter}:${String(entityRegistry)}`);
   }
   return replica;
 };
 
 const assertDecodedRegistrationLog = (evidence: CertifiedRegistrationEvidence): void => {
-  const parsed = entityProviderInterface.parseLog({ topics: evidence.topics, data: evidence.data });
+  const parsed = entityRegistryInterface.parseLog({ topics: evidence.topics, data: evidence.data });
   if (!parsed || parsed.name !== evidence.source) {
     throw new Error(`J_AUTHORITY_EVENT_TYPE_MISMATCH:${evidence.source}:${parsed?.name ?? 'unknown'}`);
   }

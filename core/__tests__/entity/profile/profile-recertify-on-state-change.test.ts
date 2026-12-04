@@ -17,7 +17,7 @@ const TEST_JURISDICTION = {
   address: 'rpc://profile-recertify',
   name: 'ProfileRecertify',
   chainId: 31_337,
-  entityProviderAddress: `0x${'e1'.repeat(20)}`,
+  entityRegistryAddress: `0x${'e1'.repeat(20)}`,
   depositoryAddress: `0x${'d1'.repeat(20)}`,
 };
 
@@ -76,8 +76,8 @@ test('gossip profile Hanko recertifies at genesis and when the advertised descri
     contracts: {
       account: `0x${'a1'.repeat(20)}`,
       depository: TEST_JURISDICTION.depositoryAddress,
-      entityProvider: TEST_JURISDICTION.entityProviderAddress,
-      deltaTransformer: `0x${'f1'.repeat(20)}`,
+      entityRegistry: TEST_JURISDICTION.entityRegistryAddress,
+      clauseEvaluator: `0x${'f1'.repeat(20)}`,
     },
     rpcs: [TEST_JURISDICTION.address],
     chainId: TEST_JURISDICTION.chainId,

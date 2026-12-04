@@ -44,7 +44,7 @@ pub struct BoardHankoRefreshInput {
     pub frame_hash: [u8; 32],
     pub frame_hanko: Option<Vec<u8>>,
     pub dispute: Option<crate::consensus::replica::CounterpartyDispute>,
-    /// Exact `EntityProvider.boardEpochs` value of the activated sender board.
+    /// Exact `EntityRegistry.boardEpochs` value of the activated sender board.
     pub board_epoch: u64,
 }
 

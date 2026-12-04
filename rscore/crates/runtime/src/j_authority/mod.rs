@@ -1,4 +1,4 @@
-//! Locally witnessed EntityProvider authority, bound to the committed J policy.
+//! Locally witnessed EntityRegistry authority, bound to the committed J policy.
 mod receipt;
 mod validation;
 pub(crate) use validation::decode;
@@ -102,7 +102,7 @@ pub(crate) fn stack_key(replica: &Value) -> Result<String, String> {
     let mut encoded = domain.to_vec();
     encoded.extend([0; 24]);
     encoded.extend(chain.to_be_bytes());
-    for key in ["depository", "entityProvider"] {
+    for key in ["depository", "entityRegistry"] {
         encoded.extend([0; 12]);
         encoded.extend(bytes(contracts, key, 20, 20)?);
     }
@@ -126,7 +126,7 @@ pub(crate) fn apply(
         let replica = &pair[1];
         if replica.get("chainId").is_some()
             && replica["contracts"].get("depository").is_some()
-            && replica["contracts"].get("entityProvider").is_some()
+            && replica["contracts"].get("entityRegistry").is_some()
             && value["stackKey"] == stack_key(replica)?
         {
             matches.push(replica);
@@ -136,7 +136,7 @@ pub(crate) fn apply(
         return Err("J_AUTHORITY_STACK_LOCAL_MATCH".into());
     }
     let replica = matches[0];
-    if replica["contracts"]["entityProvider"] != value["emitter"] {
+    if replica["contracts"]["entityRegistry"] != value["emitter"] {
         return Err("J_AUTHORITY_EMITTER_STACK_MISMATCH".into());
     }
     let native = value["receiptKind"] == "tron-rpc-attested";

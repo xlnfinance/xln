@@ -80,7 +80,7 @@
         "core/hanko/**/*.ts"
       ],
       "testGlobs": [
-        "jurisdictions/test/**/*EntityProvider*",
+        "jurisdictions/test/**/*EntityRegistry*",
         "core/__tests__/**/*hanko*"
       ],
       "dependencies": [],
@@ -94,8 +94,8 @@
       "structuralDebt": 0,
       "sourceGlobs": [
         "jurisdictions/modules/Depository.sol",
-        "jurisdictions/modules/Account.sol",
-        "jurisdictions/modules/DeltaTransformer.sol"
+        "jurisdictions/modules/Court.sol",
+        "jurisdictions/modules/ClauseEvaluator.sol"
       ],
       "testGlobs": [
         "jurisdictions/test/**/*Depository*",
@@ -537,7 +537,7 @@
         "core/hanko/**/*.ts"
       ],
       "testGlobs": [
-        "jurisdictions/test/**/*EntityProvider*",
+        "jurisdictions/test/**/*EntityRegistry*",
         "core/__tests__/**/*hanko*"
       ]
     },
@@ -556,8 +556,8 @@
       ],
       "sourceGlobs": [
         "jurisdictions/modules/Depository.sol",
-        "jurisdictions/modules/Account.sol",
-        "jurisdictions/modules/DeltaTransformer.sol"
+        "jurisdictions/modules/Court.sol",
+        "jurisdictions/modules/ClauseEvaluator.sol"
       ],
       "testGlobs": [
         "jurisdictions/test/**/*Depository*",
@@ -2241,13 +2241,13 @@
   "findings": [
     {
       "id": "AUD-SEPOLIA-DOMAIN-V1-V3",
-      "rootCauseKey": "sepolia-entity-provider-domain-build-drift",
+      "rootCauseKey": "sepolia-entity-registry-domain-build-drift",
       "moduleId": "contracts-governance",
       "invariantIds": [
         "contracts-governance.active-domain-binding",
         "release-supply-chain.exact-artifact-binding"
       ],
-      "title": "Active Sepolia EntityProvider uses V3 domains while current signer/source use V1; verifier accepts stale exact_match.",
+      "title": "Active Sepolia EntityRegistry uses V3 domains while current signer/source use V1; verifier accepts stale exact_match.",
       "severity": "P1",
       "confidence": 99,
       "state": "CONFIRMED",

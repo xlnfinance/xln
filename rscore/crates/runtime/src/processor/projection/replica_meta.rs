@@ -15,7 +15,7 @@ const LIVE_REPLICA_META_FIELDS: [&str; 5] = [
     "pendingLeaderCertificate",
     "jPrefixRound",
     "jSubmitState",
-    "entityProviderActionSubmitState",
+    "entityRegistryActionSubmitState",
 ];
 
 pub(crate) struct PreparedReplicaMeta {
@@ -398,7 +398,7 @@ fn hash_type(value: &HashType) -> &'static str {
         HashType::Profile => "profile",
         HashType::JBatch => "jBatch",
         HashType::HashLadderReveal => "hashLadderReveal",
-        HashType::EntityProviderAction => "entityProviderAction",
+        HashType::EntityRegistryAction => "entityRegistryAction",
     }
 }
 
@@ -487,7 +487,7 @@ mod tests {
                 "pendingLeaderCertificate",
                 "jPrefixRound",
                 "jSubmitState",
-                "entityProviderActionSubmitState",
+                "entityRegistryActionSubmitState",
             ]
         );
         for checkpoint_or_transient in ["hankoWitness", "jHistory", "lockedFrame"] {
@@ -499,7 +499,7 @@ mod tests {
             "pendingLeaderCertificate": {"kept": 2},
             "jPrefixRound": {"kept": 3},
             "jSubmitState": {"kept": 4},
-            "entityProviderActionSubmitState": {"kept": 5},
+            "entityRegistryActionSubmitState": {"kept": 5},
             "hankoWitness": {"excluded": 1},
             "jHistory": {"excluded": 2},
             "lockedFrame": {"excluded": 3},

@@ -69,7 +69,7 @@ async function main() {
     address: 'browservm://collision-smoke',
     chainId,
     depositoryAddress: contracts.depository,
-    entityProviderAddress: contracts.entityProvider,
+    entityRegistryAddress: contracts.entityRegistry,
   };
   env.activeJurisdiction = jurisdiction.name;
   env.state.jReplicas.set(jurisdiction.name, {
@@ -82,7 +82,7 @@ async function main() {
     blockDelayMs: 0,
     lastBlockTimestamp: 0,
     depositoryAddress: jurisdiction.depositoryAddress,
-    entityProviderAddress: jurisdiction.entityProviderAddress,
+    entityRegistryAddress: jurisdiction.entityRegistryAddress,
     position: { x: 0, y: 0, z: 0 },
     contracts,
   } as JReplica);

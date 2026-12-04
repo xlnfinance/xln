@@ -26,7 +26,7 @@ const makeEnv = (): RuntimeReplica => ({
           mode: 'proposer-based', threshold: 1n, validators: ['signer'], shares: { signer: 1n },
           jurisdiction: {
             address: DEPOSITORY, name: 'Testnet', chainId: 31337,
-            entityProviderAddress: `0x${'44'.repeat(20)}`, depositoryAddress: DEPOSITORY,
+            entityRegistryAddress: `0x${'44'.repeat(20)}`, depositoryAddress: DEPOSITORY,
           },
         },
         reserves: new Map([[1, 3n]]),

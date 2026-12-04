@@ -16,7 +16,7 @@ describe('numbered Entity registration authority', () => {
         encodeSingleSignerBoard(`0x${'22'.repeat(20)}`),
       ] as const;
       const boardHashes = encodedBoards.map((board) => hashBoard(board)) as [string, string];
-      const receipt = await (await adapter.entityProvider.registerNumberedEntitiesBatch(encodedBoards)).wait();
+      const receipt = await (await adapter.entityRegistry.registerNumberedEntitiesBatch(encodedBoards)).wait();
       if (!receipt) throw new Error('NUMBERED_REGISTRATION_TEST_RECEIPT_MISSING');
 
       // Each registration now also emits BoardCommitted before its mint/registration logs.

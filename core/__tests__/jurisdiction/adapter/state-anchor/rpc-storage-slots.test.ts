@@ -11,11 +11,11 @@ import {
   depositoryEntityNonceSlot,
   depositoryReserveSlot,
   depositoryTokenCountSlot,
-  entityProviderActionNonceSlot,
-  entityProviderBoardEpochSlot,
-  entityProviderCommittedBoardSlot,
-  entityProviderFieldSlot,
-  entityProviderNextNumberSlot,
+  entityRegistryActionNonceSlot,
+  entityRegistryBoardEpochSlot,
+  entityRegistryCommittedBoardSlot,
+  entityRegistryFieldSlot,
+  entityRegistryNextNumberSlot,
 } from '../../../../jurisdiction/adapter/rpc/state-anchor/rpc-storage-slots';
 
 const CHAIN_ID = 31_337;
@@ -63,12 +63,12 @@ afterAll(async () => {
   anvil?.kill('SIGKILL');
 });
 
-test('derived Depository/EntityProvider slots prove the same values as the contract getters', async () => {
+test('derived Depository/EntityRegistry slots prove the same values as the contract getters', async () => {
   const jAdapter = adapter!;
   const encodedBoard = encodeSingleSignerBoard(ethers.Wallet.createRandom().address);
   const boardHash = hashBoard(encodedBoard).toLowerCase();
-  await (await jAdapter.entityProvider.registerNumberedEntity(encodedBoard)).wait();
-  const entityNumber = (await jAdapter.entityProvider.nextNumber()) - 1n;
+  await (await jAdapter.entityRegistry.registerNumberedEntity(encodedBoard)).wait();
+  const entityNumber = (await jAdapter.entityRegistry.nextNumber()) - 1n;
   const entityId = ethers.toBeHex(entityNumber, 32);
   const receipt = await (await jAdapter.depository.mintToReserve(entityId, TOKEN_ID, MINTED)).wait();
   const blockTag = ethers.toQuantity(Number(receipt!.blockNumber));
@@ -84,26 +84,26 @@ test('derived Depository/EntityProvider slots prove the same values as the contr
   };
 
   const entitySlots = {
-    nextNumber: entityProviderNextNumberSlot(),
-    currentBoardHash: entityProviderFieldSlot(entityId, 'currentBoardHash'),
-    previousBoardHash: entityProviderFieldSlot(entityId, 'previousBoardHash'),
-    previousBoardValidUntil: entityProviderFieldSlot(entityId, 'previousBoardValidUntil'),
-    registrationBlock: entityProviderFieldSlot(entityId, 'registrationBlock'),
-    boardEpoch: entityProviderBoardEpochSlot(entityId),
-    actionNonce: entityProviderActionNonceSlot(entityId),
-    committedBoard: entityProviderCommittedBoardSlot(boardHash),
+    nextNumber: entityRegistryNextNumberSlot(),
+    currentBoardHash: entityRegistryFieldSlot(entityId, 'currentBoardHash'),
+    previousBoardHash: entityRegistryFieldSlot(entityId, 'previousBoardHash'),
+    previousBoardValidUntil: entityRegistryFieldSlot(entityId, 'previousBoardValidUntil'),
+    registrationBlock: entityRegistryFieldSlot(entityId, 'registrationBlock'),
+    boardEpoch: entityRegistryBoardEpochSlot(entityId),
+    actionNonce: entityRegistryActionNonceSlot(entityId),
+    committedBoard: entityRegistryCommittedBoardSlot(boardHash),
   };
-  const ep = await prove(jAdapter.addresses.entityProvider, Object.values(entitySlots));
-  const onChainEntity = await jAdapter.entityProvider.entities(entityId, { blockTag });
-  expect(ep.get(entitySlots.nextNumber)).toBe(await jAdapter.entityProvider.nextNumber({ blockTag }));
+  const ep = await prove(jAdapter.addresses.entityRegistry, Object.values(entitySlots));
+  const onChainEntity = await jAdapter.entityRegistry.entities(entityId, { blockTag });
+  expect(ep.get(entitySlots.nextNumber)).toBe(await jAdapter.entityRegistry.nextNumber({ blockTag }));
   expect(ethers.toBeHex(ep.get(entitySlots.currentBoardHash)!, 32)).toBe(boardHash);
   expect(ethers.toBeHex(ep.get(entitySlots.currentBoardHash)!, 32)).toBe(String(onChainEntity.currentBoardHash).toLowerCase());
   expect(ep.get(entitySlots.previousBoardHash)).toBe(BigInt(onChainEntity.previousBoardHash));
   expect(ep.get(entitySlots.previousBoardValidUntil)).toBe(BigInt(onChainEntity.previousBoardValidUntil));
   expect(ep.get(entitySlots.registrationBlock)).toBe(BigInt(onChainEntity.registrationBlock));
   expect(ep.get(entitySlots.registrationBlock)).toBeGreaterThan(0n);
-  expect(ep.get(entitySlots.boardEpoch)).toBe(await jAdapter.entityProvider.boardEpochs(entityId, { blockTag }));
-  expect(ep.get(entitySlots.actionNonce)).toBe(await jAdapter.entityProvider.entityActionNonces(entityId, { blockTag }));
+  expect(ep.get(entitySlots.boardEpoch)).toBe(await jAdapter.entityRegistry.boardEpochs(entityId, { blockTag }));
+  expect(ep.get(entitySlots.actionNonce)).toBe(await jAdapter.entityRegistry.entityActionNonces(entityId, { blockTag }));
   expect(ep.get(entitySlots.committedBoard)).toBe(1n);
 
   const depositorySlots = {

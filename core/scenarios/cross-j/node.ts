@@ -88,10 +88,10 @@ type StackPub = {
   chainId: number;
   rpcUrl: string;
   depository: string;
-  entityProvider: string;
+  entityRegistry: string;
   account: string;
-  deltaTransformer: string;
-  entityProviderDeploymentBlock: number;
+  clauseEvaluator: string;
+  entityRegistryDeploymentBlock: number;
 };
 
 type Party = { id: string; signer: string; name: string };
@@ -278,7 +278,7 @@ const jurisdictionFromStack = (stack: StackPub): JurisdictionConfig =>
   createJurisdictionConfig(
     stack.name,
     stack.depository,
-    stack.entityProvider,
+    stack.entityRegistry,
     stack.rpcUrl,
     stack.chainId,
   );
@@ -291,12 +291,12 @@ const bindDeployedStack = async (
 ): Promise<void> => {
   const replica = createJReplica(env, stack.name, stack.depository, position);
   replica.chainId = stack.chainId;
-  replica.entityProviderDeploymentBlock = stack.entityProviderDeploymentBlock;
+  replica.entityRegistryDeploymentBlock = stack.entityRegistryDeploymentBlock;
   replica.contracts = {
     depository: stack.depository,
-    entityProvider: stack.entityProvider,
+    entityRegistry: stack.entityRegistry,
     account: stack.account,
-    deltaTransformer: stack.deltaTransformer,
+    clauseEvaluator: stack.clauseEvaluator,
   };
   env.state.jReplicas.set(stack.name, replica);
   await bindScenarioJReplica(env, replica, adapter);
@@ -318,12 +318,12 @@ const attachExistingStack = async (
         ticker: 'XLN',
         rpcs: [stack.rpcUrl],
         blockTimeMs: 1_000,
-        entityProviderDeploymentBlock: stack.entityProviderDeploymentBlock,
+        entityRegistryDeploymentBlock: stack.entityRegistryDeploymentBlock,
         contracts: {
           depository: stack.depository,
-          entityProvider: stack.entityProvider,
+          entityRegistry: stack.entityRegistry,
           account: stack.account,
-          deltaTransformer: stack.deltaTransformer,
+          clauseEvaluator: stack.clauseEvaluator,
         },
       },
     }],
@@ -349,10 +349,10 @@ const stackPub = (name: string, adapter: JAdapter, rpcUrl: string): StackPub => 
   chainId: Number(adapter.chainId),
   rpcUrl,
   depository: adapter.addresses.depository,
-  entityProvider: adapter.addresses.entityProvider,
+  entityRegistry: adapter.addresses.entityRegistry,
   account: String(adapter.addresses.account),
-  deltaTransformer: String(adapter.addresses.deltaTransformer),
-  entityProviderDeploymentBlock: Number(adapter.entityProviderDeploymentBlock ?? 1),
+  clauseEvaluator: String(adapter.addresses.clauseEvaluator),
+  entityRegistryDeploymentBlock: Number(adapter.entityRegistryDeploymentBlock ?? 1),
 });
 
 const deployHubStacks = async (env: RuntimeReplica): Promise<{

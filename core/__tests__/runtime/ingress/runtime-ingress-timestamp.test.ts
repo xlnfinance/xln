@@ -51,7 +51,7 @@ import { startRuntimeAdapterRpc } from '../../helpers/runtime-jadapter';
 const TEST_JURISDICTION = {
   address: `0x${'22'.repeat(20)}`,
   name: 'Testnet',
-  entityProviderAddress: `0x${'22'.repeat(20)}`,
+  entityRegistryAddress: `0x${'22'.repeat(20)}`,
   depositoryAddress: `0x${'11'.repeat(20)}`,
   chainId: 31337,
 } satisfies JurisdictionConfig;
@@ -111,8 +111,8 @@ const addTestJurisdiction = (env: RuntimeReplica, name = TEST_JURISDICTION.name,
     contracts: {
       account: `0x${'33'.repeat(20)}`,
       depository: jadapter?.addresses.depository ?? TEST_JURISDICTION.depositoryAddress,
-      entityProvider: jadapter?.addresses.entityProvider ?? TEST_JURISDICTION.entityProviderAddress,
-      deltaTransformer: `0x${'44'.repeat(20)}`,
+      entityRegistry: jadapter?.addresses.entityRegistry ?? TEST_JURISDICTION.entityRegistryAddress,
+      clauseEvaluator: `0x${'44'.repeat(20)}`,
     },
     rpcs: ['http://localhost:8545'],
     chainId: TEST_JURISDICTION.chainId,
@@ -1161,7 +1161,7 @@ describe('runtime ingress timestamp', () => {
       if (!replica) throw new Error('WATCHER_JURISDICTION_MISSING');
       replica.rpcs = [rpc.rpcUrl];
       replica.contracts = adapterA.addresses;
-      replica.entityProviderDeploymentBlock = adapterA.entityProviderDeploymentBlock;
+      replica.entityRegistryDeploymentBlock = adapterA.entityRegistryDeploymentBlock;
       const adapterB = await createJAdapter({ mode: 'rpc', chainId: 31337, rpcUrl: rpc.rpcUrl, fromReplica: replica });
       const watcherB = await createWatcherAdapter(adapterB);
       addTestJurisdiction(env, 'J2', adapterB);

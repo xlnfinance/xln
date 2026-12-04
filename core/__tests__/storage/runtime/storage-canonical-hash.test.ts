@@ -284,11 +284,11 @@ test('per-frame Runtime root trusts BrowserVM stateRoot instead of rehashing tri
     stateRoot: `0x${'31'.repeat(32)}`,
     trieData: [['0x01', '0xaa']],
     nonce: '1',
-    entityProviderDeploymentBlock: 1,
+    entityRegistryDeploymentBlock: 1,
     chain: { blockNumber: 1 },
     addresses: {
       depository: `0x${'41'.repeat(20)}`,
-      entityProvider: `0x${'42'.repeat(20)}`,
+      entityRegistry: `0x${'42'.repeat(20)}`,
     },
   };
   const digest = (machine: Record<string, unknown>) =>

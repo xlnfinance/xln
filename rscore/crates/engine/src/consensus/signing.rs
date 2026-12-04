@@ -25,7 +25,7 @@ pub struct CertifiedBoardAuthority {
     /// Exclusive Unix-second boundary, exactly like
     /// `CertifiedBoardRecord.previousBoardValidUntil` in TypeScript.
     pub previous_board_valid_until: u64,
-    /// `EntityProvider.boardEpochs`, exactly like `CertifiedBoardRecord.boardEpoch`.
+    /// `EntityRegistry.boardEpochs`, exactly like `CertifiedBoardRecord.boardEpoch`.
     pub board_epoch: u64,
 }
 

@@ -22,18 +22,18 @@ const jurisdiction: JurisdictionConfig = {
   address: 'browservm://runtime-storage-timeout',
   chainId: 31_337,
   depositoryAddress: '0x000000000000000000000000000000000000dead',
-  entityProviderAddress: '0x000000000000000000000000000000000000beef',
+  entityRegistryAddress: '0x000000000000000000000000000000000000beef',
 };
 const accountAddress = '0x000000000000000000000000000000000000aacc';
-const deltaTransformerAddress = '0x000000000000000000000000000000000000da7a';
+const clauseEvaluatorAddress = '0x000000000000000000000000000000000000da7a';
 env.activeJurisdiction = jurisdiction.name;
 env.state.jReplicas.set(jurisdiction.name, createTestJReplica({
   ...jurisdiction,
   contracts: {
     depository: jurisdiction.depositoryAddress,
-    entityProvider: jurisdiction.entityProviderAddress,
+    entityRegistry: jurisdiction.entityRegistryAddress,
     account: accountAddress,
-    deltaTransformer: deltaTransformerAddress,
+    clauseEvaluator: clauseEvaluatorAddress,
   },
 }));
 

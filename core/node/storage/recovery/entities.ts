@@ -121,10 +121,10 @@ const installPersistedEntityReplicas = async (
         ...(meta?.position ? { position: meta.position } : {}),
         ...(validatorJHistory ? { jHistory: validatorJHistory } : {}),
         ...(meta?.jSubmitState ? { jSubmitState: meta.jSubmitState } : {}),
-        ...(meta?.entityProviderActionSubmitState
+        ...(meta?.entityRegistryActionSubmitState
           ? {
-              entityProviderActionSubmitState:
-                meta.entityProviderActionSubmitState,
+              entityRegistryActionSubmitState:
+                meta.entityRegistryActionSubmitState,
             }
           : {}),
         ...(meta?.leaderVotes ? { leaderVotes: meta.leaderVotes } : {}),

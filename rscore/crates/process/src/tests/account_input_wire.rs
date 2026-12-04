@@ -141,7 +141,7 @@ fn inbound_genesis_policy_is_typed_exact_and_not_peer_derived() {
     );
     assert_eq!(genesis.shadow_policy_root, [0x91; 32]);
     assert!(genesis.shadow_policy_rows.is_empty());
-    assert_eq!(genesis.delta_transformer, [0x92; 20]);
+    assert_eq!(genesis.clause_evaluator, [0x92; 20]);
     assert!(!genesis.public_pinned);
     assert_eq!(genesis.min_own_response_seconds, 3_600);
 

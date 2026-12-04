@@ -35,7 +35,7 @@ const address = (byte: string): string => `0x${byte.repeat(40)}`;
 const transactionHash = (byte: string): string => `0x${byte.repeat(64)}`;
 const names = [
   'account', 'depositoryBounds', 'hashLadderRegistry', 'nftCustody',
-  'hankoVerifier', 'entityProvider', 'depository', 'deltaTransformer',
+  'hankoVerifier', 'entityRegistry', 'depository', 'clauseEvaluator',
 ] as const;
 const signerPrivateKey = `0x${'11'.repeat(32)}`;
 
@@ -61,8 +61,8 @@ const manifest = () => ({
   chainId: 42161,
   deployer: signer,
   foundationRecipient: foundation,
-  // The verified EntityProvider receipt block (entityProvider is names[5]).
-  entityProviderDeploymentBlock: 6,
+  // The verified EntityRegistry receipt block (entityRegistry is names[5]).
+  entityRegistryDeploymentBlock: 6,
   contracts: Object.fromEntries(names.map((name, index) => [name, address((index + 1).toString(16))])),
   evmContracts: {
     ...Object.fromEntries(names.map((name, index) => [name, {
@@ -90,18 +90,18 @@ const announcement = () => {
     chainId: decodedManifest.chainId,
     deployer: decodedManifest.deployer,
     foundationRecipient: decodedManifest.foundationRecipient,
-    entityProviderDeploymentBlock: decodedManifest.entityProviderDeploymentBlock,
+    entityRegistryDeploymentBlock: decodedManifest.entityRegistryDeploymentBlock,
     contracts: decodedManifest.contracts,
     stablecoin: { symbol: 'USDT', ...decodedManifest.registeredTokens.USDT },
   }, getBytes(signerPrivateKey));
 };
 
 describe('Stack Manager exact boundaries', () => {
-  test('refuses a scan floor that is not the verified EntityProvider deployment block', () => {
+  test('refuses a scan floor that is not the verified EntityRegistry deployment block', () => {
     // The floor is persisted and announced to watchers; a later block made
     // them skip every FoundationBootstrapped/EntityRegistered log before it.
-    expect(() => decodeJurisdictionStackManifest({ ...manifest(), entityProviderDeploymentBlock: 7 }))
-      .toThrow('STACK_MANAGER_ENTITY_PROVIDER_BLOCK_MISMATCH:7:6');
+    expect(() => decodeJurisdictionStackManifest({ ...manifest(), entityRegistryDeploymentBlock: 7 }))
+      .toThrow('STACK_MANAGER_ENTITY_REGISTRY_BLOCK_MISMATCH:7:6');
   });
 
   test('accepts canonical V1 operator input and normalizes EOAs', () => {
@@ -135,7 +135,7 @@ describe('Stack Manager exact boundaries', () => {
   test('decodes exact manifest evidence without trusting generic JSON', () => {
     const decoded = decodeJurisdictionStackManifest(manifest());
     expect(decoded.stackVersion).toBe('V1');
-    expect(decoded.evmContracts.entityProvider.deploymentBlock).toBe(6);
+    expect(decoded.evmContracts.entityRegistry.deploymentBlock).toBe(6);
     expect(decoded.registeredTokens.USDT.tokenId).toBe(1);
   });
 
@@ -152,7 +152,7 @@ describe('Stack Manager exact boundaries', () => {
       .toThrow('STACK_MANAGER_CONTRACT_DEPLOYMENT_ADDRESS_MISMATCH:account');
   });
 
-  test('binds the stablecoin listing to deployer, EntityProvider Foundation lane and exact USDT identity', () => {
+  test('binds the stablecoin listing to deployer, EntityRegistry Foundation lane and exact USDT identity', () => {
     const decoded = decodeJurisdictionStackManifest(manifest());
     const codec = new Interface([
       'function foundationRegisterExternalToken(address depository,uint8 tokenType,address contractAddress,uint256 externalTokenId,bytes hankoData,uint256 actionNonce)',
@@ -162,7 +162,7 @@ describe('Stack Manager exact boundaries', () => {
       codec.encodeFunctionData('foundationRegisterExternalToken', [depository, 0, token, 0, hanko, nonce]);
     const canonical = {
       from: decoded.deployer,
-      to: decoded.contracts.entityProvider,
+      to: decoded.contracts.entityRegistry,
       data: listing(decoded.contracts.depository, decoded.registeredTokens.USDT.address),
     };
     expect(() => assertCanonicalStablecoinRegistration(canonical, decoded)).not.toThrow();

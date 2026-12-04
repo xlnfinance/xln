@@ -10,8 +10,8 @@ const normalizedLabel = (value: unknown): string =>
 const depositoryOf = (replica: JReplica | null | undefined): string =>
   normalizedLabel(replica?.contracts?.depository);
 
-const entityProviderOf = (replica: JReplica | null | undefined): string =>
-  normalizedLabel(replica?.contracts?.entityProvider);
+const entityRegistryOf = (replica: JReplica | null | undefined): string =>
+  normalizedLabel(replica?.contracts?.entityRegistry);
 
 export const watcherChainIdOf = (
   replica: JReplica | null | undefined,
@@ -117,11 +117,11 @@ export const isEntityReplicaRelevantToWatcher = (
     watcherChainId === Math.floor(entityChainId);
   if (!chainMatches) return false;
 
-  const watcherProvider = entityProviderOf(watcher);
-  const entityProvider = normalizedLabel(jurisdiction.entityProviderAddress);
+  const watcherProvider = entityRegistryOf(watcher);
+  const entityRegistry = normalizedLabel(jurisdiction.entityRegistryAddress);
   if (
-    (watcherProvider || entityProvider) &&
-    (!watcherProvider || !entityProvider || watcherProvider !== entityProvider)
+    (watcherProvider || entityRegistry) &&
+    (!watcherProvider || !entityRegistry || watcherProvider !== entityRegistry)
   ) return false;
 
   const watcherDepository = depositoryOf(watcher);

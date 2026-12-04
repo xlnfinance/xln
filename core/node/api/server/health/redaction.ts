@@ -269,7 +269,7 @@ export const publicLocalHubHealth = (health: unknown): Record<string, unknown> =
       ready: valueOf(jadapter, 'ready') === true,
       mode: valueOf(jadapter, 'mode') ?? null,
       tokenCatalogCount: valueOf(jadapter, 'tokenCatalogCount') ?? 0,
-      contractsReady: Boolean(valueOf(jadapterContracts, 'depository') && valueOf(jadapterContracts, 'entityProvider')),
+      contractsReady: Boolean(valueOf(jadapterContracts, 'depository') && valueOf(jadapterContracts, 'entityRegistry')),
     },
     timings: valueOf(root, 'timings'),
   };

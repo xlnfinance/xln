@@ -40,7 +40,7 @@ const adapters = [];
 for (const entry of entries) {
   const adapter = await createJAdapter({ mode: entry.mode, chainId: entry.chainId, rpcUrl: entry.rpc, watchOnly: true,
     tronFullHost: entry.tronFullHost, tronSolidityHost: entry.tronSolidityHost,
-    fromReplica: { contracts: entry.contracts, entityProviderDeploymentBlock: entry.entityProviderDeploymentBlock } });
+    fromReplica: { contracts: entry.contracts, entityRegistryDeploymentBlock: entry.entityRegistryDeploymentBlock } });
   adapters.push(adapter);
   Object.assign(entry, { tokenRegistry: (await adapter.getTokenRegistry()).map(row => ({ ...row, externalTokenId: String(row.externalTokenId) })) });
 }

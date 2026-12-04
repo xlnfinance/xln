@@ -243,7 +243,7 @@ export type HubInfoPayload = {
     jurisdictionName?: string;
     chainId?: number;
     depositoryAddress?: string;
-    entityProviderAddress?: string;
+    entityRegistryAddress?: string;
     primary?: boolean;
     isHub?: boolean;
   }>;

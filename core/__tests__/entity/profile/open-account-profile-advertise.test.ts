@@ -23,7 +23,7 @@ const TEST_JURISDICTION = {
   chainId: 31337,
   // Explicit test floor: fixtures sign short dispute windows.
   accountDisputeFloorSeconds: 10,
-  entityProviderAddress: '0x00000000000000000000000000000000000000e1',
+  entityRegistryAddress: '0x00000000000000000000000000000000000000e1',
   depositoryAddress: '0x00000000000000000000000000000000000000d1',
 };
 
@@ -80,9 +80,9 @@ describe('openAccount profile advertise', () => {
       rpcs: [TEST_JURISDICTION.address],
       contracts: {
         depository: TEST_JURISDICTION.depositoryAddress,
-        entityProvider: TEST_JURISDICTION.entityProviderAddress,
+        entityRegistry: TEST_JURISDICTION.entityRegistryAddress,
         account: '0x00000000000000000000000000000000000000a1',
-        deltaTransformer: '0x00000000000000000000000000000000000000f1',
+        clauseEvaluator: '0x00000000000000000000000000000000000000f1',
       },
     }));
 

@@ -122,7 +122,7 @@ const makeHubProfile = (id: string, name: string, lastUpdated = 7): Profile =>
     jurisdiction: {
       name: 'Testnet',
       chainId: 31337,
-      entityProviderAddress: '0x0000000000000000000000000000000000000001',
+      entityRegistryAddress: '0x0000000000000000000000000000000000000001',
       depositoryAddress: '0x0000000000000000000000000000000000000002',
     },
   });
@@ -158,7 +158,7 @@ const makeEnv = (): RuntimeReplica =>
                   address: '0x0000000000000000000000000000000000000002',
                   name: 'Testnet',
                   chainId: 31337,
-                  entityProviderAddress: '0x0000000000000000000000000000000000000001',
+                  entityRegistryAddress: '0x0000000000000000000000000000000000000001',
                   depositoryAddress: '0x0000000000000000000000000000000000000002',
                 },
               },
@@ -509,7 +509,7 @@ test('runtime adapter resolver reads live head and entity paths', async () => {
         address: '0x0000000000000000000000000000000000000002',
         name: 'Testnet',
         chainId: 31337,
-        entityProviderAddress: '0x0000000000000000000000000000000000000001',
+        entityRegistryAddress: '0x0000000000000000000000000000000000000001',
         depositoryAddress: '0x0000000000000000000000000000000000000002',
       },
     },

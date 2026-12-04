@@ -176,7 +176,7 @@
       "name": "settle_propose",
       "setup": {
         "counterpartyEntityId": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
-        "deltaTransformer": "0x7777777777777777777777777777777777777777",
+        "clauseEvaluator": "0x7777777777777777777777777777777777777777",
         "disputeConfig": {
           "leftResponseSeconds": 86400,
           "rightResponseSeconds": 3600
@@ -437,7 +437,7 @@
       "name": "settle_update",
       "setup": {
         "counterpartyEntityId": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
-        "deltaTransformer": "0x7777777777777777777777777777777777777777",
+        "clauseEvaluator": "0x7777777777777777777777777777777777777777",
         "disputeConfig": {
           "leftResponseSeconds": 86400,
           "rightResponseSeconds": 3600
@@ -680,7 +680,7 @@
       "name": "settle_approve",
       "setup": {
         "counterpartyEntityId": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
-        "deltaTransformer": "0x7777777777777777777777777777777777777777",
+        "clauseEvaluator": "0x7777777777777777777777777777777777777777",
         "disputeConfig": {
           "leftResponseSeconds": 86400,
           "rightResponseSeconds": 3600
@@ -919,7 +919,7 @@
       "name": "settle_reject",
       "setup": {
         "counterpartyEntityId": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
-        "deltaTransformer": "0x7777777777777777777777777777777777777777",
+        "clauseEvaluator": "0x7777777777777777777777777777777777777777",
         "disputeConfig": {
           "leftResponseSeconds": 86400,
           "rightResponseSeconds": 3600
@@ -1251,7 +1251,7 @@
       "name": "settle_execute",
       "setup": {
         "counterpartyEntityId": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
-        "deltaTransformer": "0x7777777777777777777777777777777777777777",
+        "clauseEvaluator": "0x7777777777777777777777777777777777777777",
         "disputeConfig": {
           "leftResponseSeconds": 86400,
           "rightResponseSeconds": 3600
@@ -1620,7 +1620,7 @@
       "name": "disputeStart",
       "setup": {
         "counterpartyEntityId": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
-        "deltaTransformer": "0x7777777777777777777777777777777777777777",
+        "clauseEvaluator": "0x7777777777777777777777777777777777777777",
         "disputeConfig": {
           "leftResponseSeconds": 86400,
           "rightResponseSeconds": 3600

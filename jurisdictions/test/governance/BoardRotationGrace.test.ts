@@ -10,7 +10,7 @@ import {
   canonicalAccountKey,
   computeDepositoryBatchHash,
   deployDepositoryStack,
-  deployEntityProvider,
+  deployEntityRegistry,
   deriveHardhatPrivateKey,
   emptyBatch,
   encodeBatch,
@@ -81,10 +81,10 @@ const cooperativeUpdateHash = async (
   accountKey, nonce, diffs, [],
 );
 
-describe('EntityProvider board rotation grace', function () {
+describe('EntityRegistry board rotation grace', function () {
   async function fixture() {
     const [foundation, oldSigner, newSigner, , outsider, fourthSigner] = await ethers.getSigners();
-    const provider = await deployEntityProvider(foundation.address);
+    const provider = await deployEntityRegistry(foundation.address);
 
     const oldBoardHash = singleSignerLazyEntityId(oldSigner.address);
     const newBoardHash = singleSignerLazyEntityId(newSigner.address);

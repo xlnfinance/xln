@@ -4,11 +4,11 @@ import type { JurisdictionTransport } from '../../../jurisdiction/adapter/kernel
 export type HubJurisdictionEntry = Record<string, unknown> & JurisdictionTransport & {
   name?: string;
   chainId?: number;
-  entityProviderDeploymentBlock?: number;
+  entityRegistryDeploymentBlock?: number;
   rpc?: unknown;
   contracts?: Record<string, unknown> & {
     depository?: string;
-    entityProvider?: string;
+    entityRegistry?: string;
   };
 };
 
@@ -21,7 +21,7 @@ export type PrimaryHubJurisdiction = {
   name: string;
   chainId?: number;
   depositoryAddress?: string;
-  entityProviderAddress?: string;
+  entityRegistryAddress?: string;
 };
 
 export const isRpc2Jurisdiction = (
@@ -52,7 +52,7 @@ const toPrimaryHubJurisdiction = (
     name,
     ...(jurisdiction.chainId !== undefined ? { chainId: jurisdiction.chainId } : {}),
     ...(jurisdiction.contracts?.depository ? { depositoryAddress: jurisdiction.contracts.depository } : {}),
-    ...(jurisdiction.contracts?.entityProvider ? { entityProviderAddress: jurisdiction.contracts.entityProvider } : {}),
+    ...(jurisdiction.contracts?.entityRegistry ? { entityRegistryAddress: jurisdiction.contracts.entityRegistry } : {}),
   };
 };
 

@@ -38,7 +38,7 @@ export const makeJurisdiction = (name: string, chainId: number, depByte: string,
   chainId,
   blockTimeMs: 1_000,
   depositoryAddress: addr(depByte),
-  entityProviderAddress: addr(epByte),
+  entityRegistryAddress: addr(epByte),
 });
 
 export const jref = (jurisdiction: JurisdictionConfig): string => getJurisdictionStackId(jurisdiction);
@@ -254,9 +254,9 @@ export const installJurisdictions = (env: RuntimeReplica, ...jurisdictions: Juri
       rpcs: [jurisdiction.address],
       contracts: {
         depository: jurisdiction.depositoryAddress,
-        entityProvider: jurisdiction.entityProviderAddress,
+        entityRegistry: jurisdiction.entityRegistryAddress,
         account: addr('98'),
-        deltaTransformer: addr('99'),
+        clauseEvaluator: addr('99'),
       },
       blockTimeMs: jurisdiction.blockTimeMs,
     } as any);

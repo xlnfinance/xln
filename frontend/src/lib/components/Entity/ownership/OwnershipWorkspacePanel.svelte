@@ -62,7 +62,7 @@ $: isNumbered = (() => {
 $: shareTokens = isNumbered
   ? projectEntityShareTokens(toEntityId(entityId), externalTokens, onchainReserves)
   : [];
-$: actionState = replica.state.entityProviderActionState ?? null;
+$: actionState = replica.state.entityRegistryActionState ?? null;
 $: pendingAction = actionState?.pending ?? null;
 $: pendingRelease = pendingAction?.payload.kind === "releaseControlShares"
   ? pendingAction
@@ -70,12 +70,12 @@ $: pendingRelease = pendingAction?.payload.kind === "releaseControlShares"
 $: takeoverTargets = (() => {
   const currentEntityId = entityId.toLowerCase();
   const currentSignerId = signerId.toLowerCase();
-  const currentProvider = String(replica.state.config.jurisdiction?.entityProviderAddress || "").toLowerCase();
+  const currentProvider = String(replica.state.config.jurisdiction?.entityRegistryAddress || "").toLowerCase();
   const candidates = new Map<string, { entityId: string; name: string }>();
   for (const candidate of activeReplicas?.values() ?? []) {
     const candidateEntityId = String(candidate.state.entityId || candidate.entityId || "").toLowerCase();
     const candidateSigner = String(candidate.signerId || "").toLowerCase();
-    const provider = String(candidate.state.config.jurisdiction?.entityProviderAddress || "").toLowerCase();
+    const provider = String(candidate.state.config.jurisdiction?.entityRegistryAddress || "").toLowerCase();
     if (
       !candidateEntityId
       || candidateEntityId === currentEntityId
@@ -126,7 +126,7 @@ const refreshTakeover = async (targetEntityId: string): Promise<void> => {
     const env = requireRuntimeEnv(runtimeEnv, "control-takeover-refresh");
     const target = requireTakeoverTarget(targetEntityId);
     const jadapter = resolveJAdapter(xln, env, "control-takeover-refresh");
-    const entity = await jadapter.entityProvider.entities(target.state.entityId);
+    const entity = await jadapter.entityRegistry.entities(target.state.entityId);
     // Governance delays are seconds: activateBoard needs block.timestamp >= activateAt.
     const latestBlock = await jadapter.provider.getBlock("latest");
     if (!latestBlock) throw new Error("CONTROL_TAKEOVER_LATEST_BLOCK_MISSING");
@@ -166,11 +166,11 @@ const proposeTakeover = async (targetEntityId: string): Promise<void> => {
     // proposeBoard accepts only committed (on-chain validated) board preimages.
     // Only this proposer holds the preimage; commit it before the proposal
     // carries the bare hash through Entity consensus.
-    if (!(await jadapter.entityProvider.committedBoards(boardHash))) {
-      const commitReceipt = await (await jadapter.entityProvider.commitBoard(encodedBoard)).wait();
+    if (!(await jadapter.entityRegistry.committedBoards(boardHash))) {
+      const commitReceipt = await (await jadapter.entityRegistry.commitBoard(encodedBoard)).wait();
       if (commitReceipt?.status !== 1) throw new Error(`BOARD_COMMIT_FAILED:${boardHash}`);
     }
-    const actionNonce = BigInt(await jadapter.entityProvider.controlActionNonces(target.state.entityId)) + 1n;
+    const actionNonce = BigInt(await jadapter.entityRegistry.controlActionNonces(target.state.entityId)) + 1n;
     await submitEntityInputs([buildControlBoardProposalInput({
       shareholderEntityId: toEntityId(entityId),
       signerId: proposerSignerId,

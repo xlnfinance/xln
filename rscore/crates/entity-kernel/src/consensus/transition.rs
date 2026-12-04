@@ -56,7 +56,7 @@ pub const ENTITY_OWNED_CONSENSUS_FIELDS: &[&str] = &[
     "entityEncryptionPublicKey",
     "profile",
     "jBatchState",
-    "entityProviderActionState",
+    "entityRegistryActionState",
     "certifiedBoardState",
     "lastFinalizedJHeight",
     "jHistoryFinality",

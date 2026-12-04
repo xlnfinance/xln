@@ -22,9 +22,9 @@ const DEPLOYMENTS = [
   'hashLadderRegistry',
   'nftCustody',
   'hankoVerifier',
-  'entityProvider',
+  'entityRegistry',
   'depository',
-  'deltaTransformer',
+  'clauseEvaluator',
 ] as const;
 
 const deploymentResponse = () => ({
@@ -36,7 +36,7 @@ const deploymentResponse = () => ({
       chainId: 42161,
       deployer: SIGNER,
       foundationRecipient: SIGNER,
-      entityProviderDeploymentBlock: 12,
+      entityRegistryDeploymentBlock: 12,
       contracts: Object.fromEntries(DEPLOYMENTS.map((name) => [name, ADDRESS])),
       evmContracts: {
         ...Object.fromEntries(DEPLOYMENTS.map((name) => [name, {
@@ -86,7 +86,7 @@ describe('Stack Manager browser boundary', () => {
   test('decodes canonical V1 deployment evidence and publication state', () => {
     const decoded = decodeStackManagerDeployResponse(deploymentResponse());
     expect(decoded.result.manifest.stackVersion).toBe('V1');
-    expect(decoded.result.manifest.contracts.entityProvider).toBe(ADDRESS);
+    expect(decoded.result.manifest.contracts.entityRegistry).toBe(ADDRESS);
     expect(decoded.result.publication).toEqual({ status: 'not_requested', scope: 'local' });
 
     const invalid = deploymentResponse();
@@ -107,7 +107,7 @@ describe('Stack Manager browser boundary', () => {
       chainId: official.result.manifest.chainId,
       deployer: SIGNER,
       foundationRecipient: SIGNER,
-      entityProviderDeploymentBlock: official.result.manifest.entityProviderDeploymentBlock,
+      entityRegistryDeploymentBlock: official.result.manifest.entityRegistryDeploymentBlock,
       contracts: official.result.manifest.contracts,
       stablecoin: { symbol: 'USDT', ...official.result.manifest.registeredTokens.USDT },
     }, getBytes(SIGNER_KEY), SIGNER);

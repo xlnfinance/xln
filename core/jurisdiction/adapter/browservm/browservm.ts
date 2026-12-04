@@ -10,10 +10,10 @@
 
 import { ethers, type Provider, type Signer } from 'ethers';
 import {
-  Account__factory,
+  Court__factory,
   Depository__factory,
-  DeltaTransformer__factory,
-  EntityProvider__factory,
+  ClauseEvaluator__factory,
+  EntityRegistry__factory,
 } from '../../../../jurisdictions/typechain-types/index';
 
 import type { RuntimeReplica } from '../../../runtime/types';
@@ -23,7 +23,7 @@ import type {
 } from '../types';
 import type { BrowserVMProvider } from './browservm-provider';
 import {
-  assertDepositoryEntityProviderBinding,
+  assertDepositoryEntityRegistryBinding,
   assertJStackAddressMatch,
 } from '../operations/stack-binding';
 import { createBrowserVmHistoryWatcher } from './browservm-history';
@@ -48,14 +48,14 @@ export async function createBrowserVMAdapter(
   const addresses = {
     account: browserVM.getAccountAddress(),
     depository: browserVM.getDepositoryAddress(),
-    entityProvider: browserVM.getEntityProviderAddress(),
-    deltaTransformer: browserVM.getDeltaTransformerAddress(),
+    entityRegistry: browserVM.getEntityRegistryAddress(),
+    clauseEvaluator: browserVM.getClauseEvaluatorAddress(),
   };
 
-  const account = Account__factory.connect(addresses.account, signer);
+  const account = Court__factory.connect(addresses.account, signer);
   const depository = Depository__factory.connect(addresses.depository, signer);
-  const entityProvider = EntityProvider__factory.connect(addresses.entityProvider, signer);
-  const deltaTransformer = DeltaTransformer__factory.connect(addresses.deltaTransformer, signer);
+  const entityRegistry = EntityRegistry__factory.connect(addresses.entityRegistry, signer);
+  const clauseEvaluator = ClauseEvaluator__factory.connect(addresses.clauseEvaluator, signer);
 
   let stackBindingVerified = false;
   const verifyStackBinding = async (context: string): Promise<void> => {
@@ -66,11 +66,11 @@ export async function createBrowserVMAdapter(
       browserVM.getDepositoryAddress(),
     );
     assertJStackAddressMatch(
-      `${context}:entity_provider`,
-      addresses.entityProvider,
-      browserVM.getEntityProviderAddress(),
+      `${context}:entity_registry`,
+      addresses.entityRegistry,
+      browserVM.getEntityRegistryAddress(),
     );
-    await assertDepositoryEntityProviderBinding(context, depository, addresses.entityProvider, entityProvider);
+    await assertDepositoryEntityRegistryBinding(context, depository, addresses.entityRegistry, entityRegistry);
     stackBindingVerified = true;
   };
   await verifyStackBinding('browservm_connect');
@@ -78,9 +78,9 @@ export async function createBrowserVMAdapter(
   const historyWatcher = createBrowserVmHistoryWatcher({
     chainId: config.chainId,
     depositoryAddress: addresses.depository,
-    entityProviderAddress: addresses.entityProvider,
+    entityRegistryAddress: addresses.entityRegistry,
     depository,
-    entityProvider,
+    entityRegistry,
     browserVM,
   });
   const submitTx = createBrowserVmSubmitTx({
@@ -105,10 +105,10 @@ export async function createBrowserVMAdapter(
     signer,
     account,
     depository,
-    entityProvider,
-    deltaTransformer,
+    entityRegistry,
+    clauseEvaluator,
     addresses,
-    get entityProviderDeploymentBlock() { return browserVM.getEntityProviderDeploymentBlock(); },
+    get entityRegistryDeploymentBlock() { return browserVM.getEntityRegistryDeploymentBlock(); },
     setPendingSignedTransactionSource: nonceSequencer.setPendingSignedTransactionSource,
     async broadcastPreparedTransaction(rawTransaction) {
       return (await provider.broadcastTransaction(rawTransaction)).hash;

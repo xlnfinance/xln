@@ -67,7 +67,7 @@ test('cross-j domain overrides preserve the TS/Rust signed route hash', () => {
 
 test('explicit malformed domain addresses cannot hash as absent authorization', () => {
   const baseline = withCanonicalCrossJurisdictionRouteHash(route());
-  for (const field of ['sourceEntityProviderAddress', 'targetEntityProviderAddress', 'sourceDeltaTransformerAddress', 'targetDeltaTransformerAddress']) {
+  for (const field of ['sourceEntityRegistryAddress', 'targetEntityRegistryAddress', 'sourceClauseEvaluatorAddress', 'targetClauseEvaluatorAddress']) {
     for (const value of ['invalid', '', null, 1]) {
       expect(() => withCanonicalCrossJurisdictionRouteHash({
         ...baseline, domain: { ...baseline.domain, [field]: value },

@@ -10,9 +10,9 @@ import {
   getNextJSubmitRetryTimestamp,
 } from '../j-submit/j-submit-scheduler';
 import {
-  collectDueEntityProviderActionRuntimeTxs,
-  getNextEntityProviderActionRetryTimestamp,
-} from '../registration/entity-provider-action-submit-scheduler';
+  collectDueEntityRegistryActionRuntimeTxs,
+  getNextEntityRegistryActionRetryTimestamp,
+} from '../registration/entity-registry-action-submit-scheduler';
 import { getNextGovernanceSubmitTimestamp } from '../registration/governance-submit-state';
 import { getNextJurisdictionImportRetryAt } from '../j-submit/jurisdiction-import';
 
@@ -38,7 +38,7 @@ export { entityNeedsPeriodicWake };
 export const hasDueEntityHooksWithDeps = (env: RuntimeReplica, deps: RuntimeWakeDeps): boolean => {
   const dueAt = getNextScheduledWakeTimestamp(env);
   const jDueAt = getNextJSubmitRetryTimestamp(env);
-  const actionDueAt = getNextEntityProviderActionRetryTimestamp(env);
+  const actionDueAt = getNextEntityRegistryActionRetryTimestamp(env);
   const governanceDueAt = getNextGovernanceSubmitTimestamp(env);
   const now = deps.getRuntimeNowMs(env);
   return (dueAt !== null && dueAt <= now) ||
@@ -51,7 +51,7 @@ export const getNextWallClockWakeTimestamp = (env: RuntimeReplica): number | nul
   const due = [
     getNextScheduledWakeTimestamp(env),
     getNextJSubmitRetryTimestamp(env),
-    getNextEntityProviderActionRetryTimestamp(env),
+    getNextEntityRegistryActionRetryTimestamp(env),
     getNextGovernanceSubmitTimestamp(env),
     getNextJurisdictionImportRetryAt(env),
   ]
@@ -73,7 +73,7 @@ export const generateHookPingsWithDeps = (
   deps.requireRuntimeMempool(env);
   const pings: RoutedEntityInput[] = createDueScheduledWakeInputs(env, nowMs);
   const jRetries = collectDueJSubmitRuntimeTxs(env, nowMs);
-  const actionRetries = collectDueEntityProviderActionRuntimeTxs(env, nowMs);
+  const actionRetries = collectDueEntityRegistryActionRuntimeTxs(env, nowMs);
   if (pings.length > 0) {
     deps.enqueueRuntimeInputs(env, pings, undefined, undefined, queuedAt);
   }

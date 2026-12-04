@@ -73,7 +73,7 @@ fn ready_runtime() -> (RuntimeReplica, RuntimeEntityKey, String) {
     })
     .expect("exact Account state restore");
     let mut account = AccountReplica::new(owner.clone(), account_state).expect("Account replica");
-    account.set_delta_transformer([0x99; 20]);
+    account.set_clause_evaluator([0x99; 20]);
     prepare_settlement_execution(&account).expect("real signed execution proof is valid");
     let account_id = AccountId::from_bytes(*peer.as_bytes());
     let signing_key = derive_signer_key(seed, label).expect("key");

@@ -82,7 +82,7 @@ export type DebugEntitySummary = {
       name?: string;
       chainId?: number;
       depositoryAddress?: string;
-      entityProviderAddress?: string;
+      entityRegistryAddress?: string;
     };
   };
   accounts?: unknown[];
@@ -482,18 +482,18 @@ const fetchDebugEntities = async (apiBaseUrl: string): Promise<DebugEntitySummar
     let jurisdiction: NonNullable<DebugEntitySummary['metadata']>['jurisdiction'];
     if (jurisdictionRaw !== undefined) {
       const raw = requireBoundaryRecord(jurisdictionRaw, `DEBUG_ENTITY_JURISDICTION_INVALID:index=${index}`);
-      requireExactBoundaryKeys(raw, ['name'], ['chainId', 'depositoryAddress', 'entityProviderAddress'], `DEBUG_ENTITY_JURISDICTION_FIELDS_INVALID:index=${index}`);
+      requireExactBoundaryKeys(raw, ['name'], ['chainId', 'depositoryAddress', 'entityRegistryAddress'], `DEBUG_ENTITY_JURISDICTION_FIELDS_INVALID:index=${index}`);
       if (typeof raw['name'] !== 'string' ||
           (raw['chainId'] !== undefined && (!Number.isSafeInteger(raw['chainId']) || Number(raw['chainId']) <= 0)) ||
           (raw['depositoryAddress'] !== undefined && typeof raw['depositoryAddress'] !== 'string') ||
-          (raw['entityProviderAddress'] !== undefined && typeof raw['entityProviderAddress'] !== 'string')) {
+          (raw['entityRegistryAddress'] !== undefined && typeof raw['entityRegistryAddress'] !== 'string')) {
         throw new Error(`DEBUG_ENTITY_JURISDICTION_INVALID:index=${index}`);
       }
       jurisdiction = {
         name: raw['name'],
         ...(raw['chainId'] === undefined ? {} : { chainId: Number(raw['chainId']) }),
         ...(raw['depositoryAddress'] === undefined ? {} : { depositoryAddress: raw['depositoryAddress'] }),
-        ...(raw['entityProviderAddress'] === undefined ? {} : { entityProviderAddress: raw['entityProviderAddress'] }),
+        ...(raw['entityRegistryAddress'] === undefined ? {} : { entityRegistryAddress: raw['entityRegistryAddress'] }),
       };
     }
     return {

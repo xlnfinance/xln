@@ -148,7 +148,7 @@ export const hashBoard = (encodedBoard: string): string => {
 };
 
 /**
- * abi.encode(Board) for a 1-of-1 EOA board. EntityProvider registration and
+ * abi.encode(Board) for a 1-of-1 EOA board. EntityRegistry registration and
  * commitBoard take this preimage; the board hash stays keccak256 of it.
  */
 export const encodeSingleSignerBoard = (signerAddress: string): string => {

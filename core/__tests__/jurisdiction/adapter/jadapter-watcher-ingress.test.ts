@@ -76,14 +76,14 @@ const makeJReplica = (
   blockNumber: bigint,
   depositoryAddress: string,
   chainId = 31_337,
-  entityProviderAddress?: string,
+  entityRegistryAddress?: string,
 ): JReplica => ({
   name,
   blockNumber,
   chainId,
   contracts: {
     depository: depositoryAddress,
-    ...(entityProviderAddress !== undefined ? { entityProvider: entityProviderAddress } : {}),
+    ...(entityRegistryAddress !== undefined ? { entityRegistry: entityRegistryAddress } : {}),
   },
   stateRoot: new Uint8Array(32),
   mempool: [],
@@ -97,7 +97,7 @@ const makeJurisdiction = (name: string, chainId: number, depositoryAddress: stri
   address: `rpc://${name}`,
   chainId,
   depositoryAddress,
-  entityProviderAddress: `0x${(chainId % 256).toString(16).padStart(2, '0').repeat(20)}`,
+  entityRegistryAddress: `0x${(chainId % 256).toString(16).padStart(2, '0').repeat(20)}`,
 });
 
 const makeCursorEnv = (seed: string, replicas: JReplica[], activeJurisdiction?: string): RuntimeReplica => {
@@ -246,13 +246,13 @@ describe('JAdapter watcher ingress', () => {
 
   test('receipt watcher refreshes the complete registry in bounded ordered batches', async () => {
     const erc20 = `0x${'41'.repeat(20)}`;
-    const entityProvider = `0x${'42'.repeat(20)}`;
+    const entityRegistry = `0x${'42'.repeat(20)}`;
     const iface = Depository__factory.createInterface();
     const entries: Array<readonly [string, bigint, bigint]> = [
       [`0x${'00'.repeat(20)}`, 0n, 0n],
       [erc20, 0n, 0n],
-      [entityProvider, 7n, 2n],
-      [entityProvider, 8n, 2n],
+      [entityRegistry, 7n, 2n],
+      [entityRegistry, 8n, 2n],
     ];
     const batches: number[][] = [];
     let lengthReads = 0;
@@ -266,7 +266,7 @@ describe('JAdapter watcher ingress', () => {
           lengthReads += 1;
           return BigInt(entries.length);
         },
-        getAddress: async () => entityProvider,
+        getAddress: async () => entityRegistry,
         interface: iface,
       },
       async calls => {
@@ -371,7 +371,7 @@ describe('JAdapter watcher ingress', () => {
       env,
       watcherReplica: makeJReplica('test', 10n, `0x${'62'.repeat(20)}`),
       depositoryAddress: `0x${'62'.repeat(20)}`,
-      entityProviderAddress: `0x${'63'.repeat(20)}`,
+      entityRegistryAddress: `0x${'63'.repeat(20)}`,
       tokenByAddress: new Map([[tokenAddress, { tokenId: 3, address: tokenAddress }]]),
       trackedOwners: new Map([
         [
@@ -765,7 +765,7 @@ describe('JAdapter watcher ingress', () => {
   test('durably rewinds only the restored pre-anchor replica whose registration base changed', async () => {
     const jurisdiction = {
       ...makeJurisdiction('Pre-anchor rewind', 31_337, `0x${'a1'.repeat(20)}`),
-      entityProviderDeploymentBlock: 11,
+      entityRegistryDeploymentBlock: 11,
       registrationBlock: 12,
     };
     const watcher = makeJReplica(
@@ -773,7 +773,7 @@ describe('JAdapter watcher ingress', () => {
       10n,
       jurisdiction.depositoryAddress!,
       jurisdiction.chainId,
-      jurisdiction.entityProviderAddress,
+      jurisdiction.entityRegistryAddress,
     );
     const env = makeCursorEnv('jadapter-pre-anchor-rewind', [watcher], jurisdiction.name);
     const entityId = `0x${'65'.repeat(32)}`;
@@ -830,8 +830,8 @@ describe('JAdapter watcher ingress', () => {
     const env = makeCursorEnv(
       'jadapter-cursor-jurisdiction-scope',
       [
-        makeJReplica(arrakis.name, 120n, arrakis.depositoryAddress, arrakis.chainId, arrakis.entityProviderAddress),
-        makeJReplica(wakanda.name, 80n, wakanda.depositoryAddress, wakanda.chainId, wakanda.entityProviderAddress),
+        makeJReplica(arrakis.name, 120n, arrakis.depositoryAddress, arrakis.chainId, arrakis.entityRegistryAddress),
+        makeJReplica(wakanda.name, 80n, wakanda.depositoryAddress, wakanda.chainId, wakanda.entityRegistryAddress),
       ],
       arrakis.name,
     );
@@ -866,7 +866,7 @@ describe('JAdapter watcher ingress', () => {
       436n,
       jurisdiction.depositoryAddress!,
       jurisdiction.chainId,
-      jurisdiction.entityProviderAddress,
+      jurisdiction.entityRegistryAddress,
     );
     const env = makeCursorEnv('jadapter-late-replica-contiguous-prefix', [watcher], jurisdiction.name);
     const replica = makeReplica(`0x${'70'.repeat(32)}`, '1', true);
@@ -919,8 +919,8 @@ describe('JAdapter watcher ingress', () => {
     const sharedDepository = `0x${'aa'.repeat(20)}`;
     const arrakis = makeJurisdiction('Arrakis', 31337, sharedDepository);
     const wakanda = makeJurisdiction('Wakanda', 31338, sharedDepository);
-    const arrakisJ = makeJReplica(arrakis.name, 120n, sharedDepository, arrakis.chainId, arrakis.entityProviderAddress);
-    const wakandaJ = makeJReplica(wakanda.name, 80n, sharedDepository, wakanda.chainId, wakanda.entityProviderAddress);
+    const arrakisJ = makeJReplica(arrakis.name, 120n, sharedDepository, arrakis.chainId, arrakis.entityRegistryAddress);
+    const wakandaJ = makeJReplica(wakanda.name, 80n, sharedDepository, wakanda.chainId, wakanda.entityRegistryAddress);
     const env = makeCursorEnv('jadapter-cursor-shared-address', [arrakisJ, wakandaJ], arrakis.name);
     const arrakisEntity = makeReplica(`0x${'68'.repeat(32)}`, '1', true);
     const wakandaEntity = makeReplica(`0x${'69'.repeat(32)}`, '2', true);
@@ -968,7 +968,7 @@ describe('JAdapter watcher ingress', () => {
       100n,
       jurisdiction.depositoryAddress!,
       jurisdiction.chainId,
-      jurisdiction.entityProviderAddress,
+      jurisdiction.entityRegistryAddress,
     );
     env.state.jReplicas = new Map([[watcher.name, watcher]]);
 
@@ -1474,7 +1474,7 @@ describe('JAdapter watcher ingress', () => {
       0n,
       jurisdiction.depositoryAddress!,
       jurisdiction.chainId,
-      jurisdiction.entityProviderAddress,
+      jurisdiction.entityRegistryAddress,
     );
     env.state.jReplicas.set(jurisdiction.name, watcher);
     env.state.eReplicas.set(key, replica);
@@ -1923,7 +1923,7 @@ describe('JAdapter watcher ingress', () => {
       0n,
       jurisdiction.depositoryAddress!,
       jurisdiction.chainId,
-      jurisdiction.entityProviderAddress,
+      jurisdiction.entityRegistryAddress,
     );
     env.state.jReplicas.set(source.name, source);
 
@@ -1983,9 +1983,9 @@ describe('JAdapter watcher ingress', () => {
       120n,
       sharedDepository,
       testnet.chainId,
-      testnet.entityProviderAddress,
+      testnet.entityRegistryAddress,
     );
-    const tronSource = makeJReplica(tron.name, 120n, sharedDepository, tron.chainId, tron.entityProviderAddress);
+    const tronSource = makeJReplica(tron.name, 120n, sharedDepository, tron.chainId, tron.entityRegistryAddress);
     const env = makeCursorEnv('jadapter-receipt-jurisdiction-scope', [testnetSource, tronSource]);
     const testnetEntityId = `0x${'73'.repeat(32)}`;
     const tronEntityId = `0x${'74'.repeat(32)}`;
@@ -2164,7 +2164,7 @@ describe('JAdapter watcher ingress', () => {
     env.quietRuntimeLogs = true;
     const jurisdiction = makeJurisdiction('dispute-audience', 31_337, `0x${'47'.repeat(20)}`);
     const depository = jurisdiction.depositoryAddress!;
-    const watcherReplica = makeJReplica(jurisdiction.name, 0n, depository, 31_337, jurisdiction.entityProviderAddress);
+    const watcherReplica = makeJReplica(jurisdiction.name, 0n, depository, 31_337, jurisdiction.entityRegistryAddress);
     env.state.jReplicas.set(watcherReplica.name, watcherReplica);
     const local = `0x${'a1'.repeat(32)}`;
     const replica = makeReplica(local, '1', true);
@@ -2211,7 +2211,7 @@ describe('JAdapter watcher ingress', () => {
       env,
       watcherReplica,
       depositoryAddress: depository,
-      entityProviderAddress: jurisdiction.entityProviderAddress!.toLowerCase(),
+      entityRegistryAddress: jurisdiction.entityRegistryAddress!.toLowerCase(),
       tokenByAddress: new Map(),
       trackedOwners: new Map(),
       observedThroughHeight: 9,

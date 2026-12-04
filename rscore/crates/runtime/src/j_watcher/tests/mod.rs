@@ -456,7 +456,7 @@ fn config() -> JWatcherConfig {
     JWatcherConfig {
         chain_id: 31337,
         depository_address: [0x11; 20],
-        entity_provider_address: [0x12; 20],
+        entity_registry_address: [0x12; 20],
         entity_id: EntityId::parse(&hex_repeat(0xaa, 32)).expect("entity"),
         erc20_tokens: BTreeMap::new(),
         external_wallets: Vec::new(),
@@ -464,7 +464,7 @@ fn config() -> JWatcherConfig {
         confirmation_depth: 0,
         max_blocks_per_poll: 16,
         last_finalized_j_height: 0,
-        entity_provider_deployment_block: None,
+        entity_registry_deployment_block: None,
     }
 }
 

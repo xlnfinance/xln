@@ -18,14 +18,14 @@ type Artifact = Readonly<{
 type ArtifactDescriptor = Readonly<{ path: string; sourceName: string; contractName: string }>;
 
 export const STACK_ARTIFACTS: Readonly<Record<StackContractName, ArtifactDescriptor>> = {
-  account: { path: 'contracts/Account.sol/Account.json', sourceName: 'contracts/Account.sol', contractName: 'Account' },
+  account: { path: 'contracts/Court.sol/Court.json', sourceName: 'contracts/Court.sol', contractName: 'Account' },
   depositoryBounds: { path: 'contracts/DepositoryBounds.sol/DepositoryBounds.json', sourceName: 'contracts/DepositoryBounds.sol', contractName: 'DepositoryBounds' },
   hashLadderRegistry: { path: 'contracts/HashLadderRegistry.sol/HashLadderRegistry.json', sourceName: 'contracts/HashLadderRegistry.sol', contractName: 'HashLadderRegistry' },
   nftCustody: { path: 'contracts/custody/NftCustody.sol/NftCustody.json', sourceName: 'contracts/custody/NftCustody.sol', contractName: 'NftCustody' },
   hankoVerifier: { path: 'contracts/HankoVerifier.sol/HankoVerifier.json', sourceName: 'contracts/HankoVerifier.sol', contractName: 'HankoVerifier' },
-  entityProvider: { path: 'contracts/EntityProvider.sol/EntityProvider.json', sourceName: 'contracts/EntityProvider.sol', contractName: 'EntityProvider' },
+  entityRegistry: { path: 'contracts/EntityRegistry.sol/EntityRegistry.json', sourceName: 'contracts/EntityRegistry.sol', contractName: 'EntityRegistry' },
   depository: { path: 'contracts/Depository.sol/Depository.json', sourceName: 'contracts/Depository.sol', contractName: 'Depository' },
-  deltaTransformer: { path: 'contracts/DeltaTransformer.sol/DeltaTransformer.json', sourceName: 'contracts/DeltaTransformer.sol', contractName: 'DeltaTransformer' },
+  clauseEvaluator: { path: 'contracts/ClauseEvaluator.sol/ClauseEvaluator.json', sourceName: 'contracts/ClauseEvaluator.sol', contractName: 'ClauseEvaluator' },
 };
 
 const LIBRARY_ADDRESSES: Readonly<Record<string, StackContractName>> = {
@@ -41,8 +41,8 @@ const SOLIDITY_LIBRARY_NAMES = new Set<StackContractName>([
 ]);
 
 /**
- * Depository.registerExternalToken is callable only by the EntityProvider; the
- * canonical stablecoin listing is EntityProvider.foundationRegisterExternalToken
+ * Depository.registerExternalToken is callable only by the EntityRegistry; the
+ * canonical stablecoin listing is EntityRegistry.foundationRegisterExternalToken
  * authorized by a Foundation Hanko. Hanko bytes and the action nonce vary per
  * deployment, so only the listing arguments are pinned.
  */
@@ -63,7 +63,7 @@ export const assertCanonicalStablecoinRegistration = (
   if (transaction.from.toLowerCase() !== manifest.deployer.toLowerCase()) {
     throw new Error('STACK_MANAGER_STABLECOIN_REGISTRATION_SENDER_MISMATCH');
   }
-  if ((transaction.to || '').toLowerCase() !== manifest.contracts.entityProvider.toLowerCase()) {
+  if ((transaction.to || '').toLowerCase() !== manifest.contracts.entityRegistry.toLowerCase()) {
     throw new Error('STACK_MANAGER_STABLECOIN_REGISTRATION_TARGET_MISMATCH');
   }
   let decoded;
@@ -180,11 +180,11 @@ export const verifyJurisdictionStack = async (
       ...(SOLIDITY_LIBRARY_NAMES.has(name) && compilerEvidence.immutableReferences['library_deploy_address']
         ? { library_deploy_address: deployment.address }
         : {}),
-      ...(name === 'entityProvider' ? { foundationDeployer: manifest.foundationRecipient } : {}),
+      ...(name === 'entityRegistry' ? { foundationDeployer: manifest.foundationRecipient } : {}),
       ...(name === 'depository'
         ? {
-            entityProvider: manifest.contracts.entityProvider,
-            deltaTransformer: manifest.contracts.deltaTransformer,
+            entityRegistry: manifest.contracts.entityRegistry,
+            clauseEvaluator: manifest.contracts.clauseEvaluator,
             admin: manifest.deployer,
           }
         : {}),
@@ -208,7 +208,7 @@ export const verifyJurisdictionStack = async (
     !registrationReceipt ||
     registrationReceipt.status !== 1 ||
     registrationReceipt.blockNumber !== registration.blockNumber ||
-    (registrationReceipt.to || '').toLowerCase() !== manifest.contracts.entityProvider.toLowerCase()
+    (registrationReceipt.to || '').toLowerCase() !== manifest.contracts.entityRegistry.toLowerCase()
   ) throw new Error('STACK_MANAGER_STABLECOIN_REGISTRATION_RECEIPT_INVALID');
   if (await registrationReceipt.confirmations() < confirmations) {
     throw new Error('STACK_MANAGER_STABLECOIN_REGISTRATION_NOT_FINAL');

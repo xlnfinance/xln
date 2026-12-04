@@ -120,7 +120,7 @@ fn exact_body_secrets_match_typescript_and_refresh_from_frame_overlay() {
         dispute: Some(xln_rscore_batch::ResidentAccountDisputeView {
             status: "disputed".into(),
             proof_body: Err("N7 must never be consulted".into()),
-            delta_transformer: Some([0x44; 20]),
+            clause_evaluator: Some([0x44; 20]),
             ..dispute_view()
         }),
         ..account_view()

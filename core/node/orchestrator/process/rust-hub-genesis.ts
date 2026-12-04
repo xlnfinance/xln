@@ -89,11 +89,11 @@ export const buildRustHubGenesisConfig = (input: RustHubGenesisInput): Record<st
         contracts: {
           account: requireAddress(contracts['account'], `RUST_HUB_GENESIS_ACCOUNT:${key}`),
           depository: requireAddress(contracts['depository'], `RUST_HUB_GENESIS_DEPOSITORY:${key}`),
-          entityProvider: requireAddress(contracts['entityProvider'], `RUST_HUB_GENESIS_ENTITY_PROVIDER:${key}`),
-          deltaTransformer: requireAddress(contracts['deltaTransformer'], `RUST_HUB_GENESIS_TRANSFORMER:${key}`),
+          entityRegistry: requireAddress(contracts['entityRegistry'], `RUST_HUB_GENESIS_ENTITY_REGISTRY:${key}`),
+          clauseEvaluator: requireAddress(contracts['clauseEvaluator'], `RUST_HUB_GENESIS_TRANSFORMER:${key}`),
         },
-        entityProviderDeploymentBlock: requireSafePositive(
-          value.entityProviderDeploymentBlock,
+        entityRegistryDeploymentBlock: requireSafePositive(
+          value.entityRegistryDeploymentBlock,
           `RUST_HUB_GENESIS_DEPLOYMENT_BLOCK:${key}`,
         ),
         lastBlockTimestamp: 0,
@@ -128,7 +128,7 @@ export const buildRustHubGenesisConfig = (input: RustHubGenesisInput): Record<st
         address: resolveRpcUrl(value.rpc, input.rpcUrls),
         chainId: requireSafePositive(value.chainId, `RUST_HUB_GENESIS_CHAIN_ID:${key}`),
         depositoryAddress: requireAddress(contracts['depository'], `RUST_HUB_GENESIS_DEPOSITORY:${key}`),
-        entityProviderAddress: requireAddress(contracts['entityProvider'], `RUST_HUB_GENESIS_ENTITY_PROVIDER:${key}`),
+        entityRegistryAddress: requireAddress(contracts['entityRegistry'], `RUST_HUB_GENESIS_ENTITY_REGISTRY:${key}`),
         blockTimeMs: requireSafePositive(value['blockTimeMs'], `RUST_HUB_GENESIS_BLOCK_TIME:${key}`),
       },
       entityProfile: {

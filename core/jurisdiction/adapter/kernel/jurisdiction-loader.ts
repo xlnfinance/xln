@@ -38,7 +38,7 @@ type JurisdictionConfig = {
   chainId: number;
   blockTimeMs: number;
   primary?: boolean;
-  entityProviderDeploymentBlock?: number;
+  entityRegistryDeploymentBlock?: number;
   rpc: string;
   rebalancePolicyUsd?: {
     r2cRequestSoftLimit: number;
@@ -46,10 +46,10 @@ type JurisdictionConfig = {
     maxFee: number;
   };
   contracts: {
-    entityProvider: string;
+    entityRegistry: string;
     depository: string;
     account?: string;
-    deltaTransformer?: string;
+    clauseEvaluator?: string;
     hankoVerifier?: string;
   };
   explorer: string;
@@ -146,32 +146,32 @@ const decodeJurisdiction = (
     'explorer', 'currency', 'status',
   ], [
     'description', 'rebalancePolicyUsd',
-    'entityProviderDeploymentBlock', 'tokens', 'tokenRegistry', 'tronContracts', 'evmContracts',
+    'entityRegistryDeploymentBlock', 'tokens', 'tokenRegistry', 'tronContracts', 'evmContracts',
     'primary', 'stackVersion', 'deployer', 'foundationRecipient',
     'mode', 'tronFullHost', 'tronSolidityHost',
   ], `${code}_FIELDS`);
   const contracts = requireBoundaryRecord(entry['contracts'], `${code}_CONTRACTS`);
   requireExactBoundaryKeys(
     contracts,
-    ['entityProvider', 'depository'],
-    ['account', 'deltaTransformer', 'hankoVerifier'],
+    ['entityRegistry', 'depository'],
+    ['account', 'clauseEvaluator', 'hankoVerifier'],
     `${code}_CONTRACT_FIELDS`,
   );
   const decodedContracts: JurisdictionConfig['contracts'] = {
-    entityProvider: requireString(
-      contracts['entityProvider'],
-      `${code}_ENTITY_PROVIDER`,
+    entityRegistry: requireString(
+      contracts['entityRegistry'],
+      `${code}_ENTITY_REGISTRY`,
     ),
     depository: requireString(contracts['depository'], `${code}_DEPOSITORY`),
     ...(contracts['account'] === undefined
       ? {}
       : { account: requireString(contracts['account'], `${code}_ACCOUNT`) }),
-    ...(contracts['deltaTransformer'] === undefined
+    ...(contracts['clauseEvaluator'] === undefined
       ? {}
       : {
-          deltaTransformer: requireString(
-            contracts['deltaTransformer'],
-            `${code}_DELTA_TRANSFORMER`,
+          clauseEvaluator: requireString(
+            contracts['clauseEvaluator'],
+            `${code}_CLAUSE_EVALUATOR`,
           ),
         }),
     ...(contracts['hankoVerifier'] === undefined
@@ -213,11 +213,11 @@ const decodeJurisdiction = (
     ...(entry['primary'] === undefined
       ? {}
       : { primary: requireBoolean(entry['primary'], `${code}_PRIMARY`) }),
-    ...(entry['entityProviderDeploymentBlock'] === undefined
+    ...(entry['entityRegistryDeploymentBlock'] === undefined
       ? {}
       : {
-          entityProviderDeploymentBlock: requireBoundaryInteger(
-            entry['entityProviderDeploymentBlock'],
+          entityRegistryDeploymentBlock: requireBoundaryInteger(
+            entry['entityRegistryDeploymentBlock'],
             `${code}_DEPLOYMENT_BLOCK`,
             1,
           ),

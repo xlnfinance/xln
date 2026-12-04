@@ -1,8 +1,8 @@
 /**
  * External token listing through the Foundation lane.
  *
- * Depository.registerExternalToken is callable only by the EntityProvider. A
- * token is listed by EntityProvider.foundationRegisterExternalToken under a
+ * Depository.registerExternalToken is callable only by the EntityRegistry. A
+ * token is listed by EntityRegistry.foundationRegisterExternalToken under a
  * Hanko from the Foundation entity (bytes32(1)) over
  * computeFoundationActionHash(FOUNDATION_REGISTER_TOKEN, keccak256(abi.encode(
  * depository, tokenType, contractAddress, externalTokenId)), actionNonce) with
@@ -12,7 +12,7 @@
 
 import { ethers } from 'ethers';
 
-import type { EntityProvider } from '../../../../jurisdictions/typechain-types/index.ts';
+import type { EntityRegistry } from '../../../../jurisdictions/typechain-types/index.ts';
 import { buildSingleSignerHanko } from '../../../hanko/batch';
 
 const FOUNDATION_ENTITY_ID = ethers.zeroPadValue(ethers.toBeHex(1), 32) as `0x${string}`;
@@ -32,13 +32,13 @@ const foundationTokenListingArgumentsHash = (listing: FoundationTokenListing): s
 
 /** Build (hankoData, actionNonce) for foundationRegisterExternalToken from the Foundation signer key. */
 const buildFoundationTokenListingAuthorization = async (
-  entityProvider: Pick<EntityProvider, 'entityActionNonces' | 'computeFoundationActionHash' | 'FOUNDATION_REGISTER_TOKEN'>,
+  entityRegistry: Pick<EntityRegistry, 'entityActionNonces' | 'computeFoundationActionHash' | 'FOUNDATION_REGISTER_TOKEN'>,
   listing: FoundationTokenListing,
   foundationSignerPrivateKey: string | Uint8Array,
 ): Promise<{ hankoData: string; actionNonce: bigint }> => {
-  const actionNonce = (await entityProvider.entityActionNonces(FOUNDATION_ENTITY_ID)) + 1n;
-  const actionHash = await entityProvider.computeFoundationActionHash(
-    await entityProvider.FOUNDATION_REGISTER_TOKEN(),
+  const actionNonce = (await entityRegistry.entityActionNonces(FOUNDATION_ENTITY_ID)) + 1n;
+  const actionHash = await entityRegistry.computeFoundationActionHash(
+    await entityRegistry.FOUNDATION_REGISTER_TOKEN(),
     foundationTokenListingArgumentsHash(listing),
     actionNonce,
   );
@@ -50,16 +50,16 @@ const buildFoundationTokenListingAuthorization = async (
 
 /** Submit the Foundation-authorized listing and wait for its receipt. */
 export const foundationRegisterExternalToken = async (
-  entityProvider: EntityProvider,
+  entityRegistry: EntityRegistry,
   listing: FoundationTokenListing,
   foundationSignerPrivateKey: string | Uint8Array,
 ): Promise<ethers.TransactionReceipt> => {
   const authorization = await buildFoundationTokenListingAuthorization(
-    entityProvider,
+    entityRegistry,
     listing,
     foundationSignerPrivateKey,
   );
-  const tx = await entityProvider.foundationRegisterExternalToken(
+  const tx = await entityRegistry.foundationRegisterExternalToken(
     listing.depository,
     listing.tokenType,
     listing.contractAddress,

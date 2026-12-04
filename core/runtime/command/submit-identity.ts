@@ -1,6 +1,6 @@
 /**
  * Identity and failure-message normalization shared by the two Runtime submit
- * families (J batches and EntityProvider actions).
+ * families (J batches and EntityRegistry actions).
  *
  * Both families durably record an attempt keyed by {jurisdiction, entity,
  * signer, hash} and both persist an adapter failure string into a Runtime tx.

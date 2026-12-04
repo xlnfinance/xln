@@ -14,7 +14,7 @@ use xln_rscore_protocol::CanonicalNumber;
 use crate::j_batch::JBatchTerminalFailure;
 use crate::{
     AccountEnvelopeMutation, AccountProposalWork, CanonicalEntityTx, EntityFrameEvent,
-    EntityKernelError, EntityProviderActionPayload, EntityProviderActionState, EntityStateSlice,
+    EntityKernelError, EntityRegistryActionPayload, EntityRegistryActionState, EntityStateSlice,
     EntityTxKind, ExternalWalletAllowanceRecord, ExternalWalletBalanceRecord, ExternalWalletState,
     JBatchStatus, LocalEntityOutput, LocalEntityOutputTx, ScheduledHook, ScheduledHookKind,
 };
@@ -304,36 +304,36 @@ fn action_nonce(value: &BigInt) -> Result<U256, EntityKernelError> {
     let (sign, bytes) = value.to_bytes_be();
     if sign != Sign::Plus || bytes.is_empty() || bytes.len() > 32 {
         return Err(invalid(format!(
-            "ENTITY_PROVIDER_ACTION_EVENT_NONCE_INVALID:{value}"
+            "ENTITY_REGISTRY_ACTION_EVENT_NONCE_INVALID:{value}"
         )));
     }
     Ok(U256::from_big_endian(&bytes))
 }
 
 fn executable_action_identity(
-    pending: &crate::EntityProviderActionIntent,
+    pending: &crate::EntityRegistryActionIntent,
 ) -> Result<([u8; 32], u8), EntityKernelError> {
     match &pending.payload {
-        EntityProviderActionPayload::Transfer { .. } => Ok((pending.action_hash, 0)),
-        EntityProviderActionPayload::ReleaseControlShares { .. } => Ok((pending.action_hash, 1)),
-        EntityProviderActionPayload::Cancel {
+        EntityRegistryActionPayload::Transfer { .. } => Ok((pending.action_hash, 0)),
+        EntityRegistryActionPayload::ReleaseControlShares { .. } => Ok((pending.action_hash, 1)),
+        EntityRegistryActionPayload::Cancel {
             cancelled_action_hash,
             cancelled_action_kind,
         } if *cancelled_action_kind <= 1 => Ok((*cancelled_action_hash, *cancelled_action_kind)),
-        EntityProviderActionPayload::Cancel { .. } => {
-            Err(invalid("ENTITY_PROVIDER_CANCEL_EVENT_KIND_INVALID"))
+        EntityRegistryActionPayload::Cancel { .. } => {
+            Err(invalid("ENTITY_REGISTRY_CANCEL_EVENT_KIND_INVALID"))
         }
     }
 }
 
-fn apply_entity_provider_receipt(
+fn apply_entity_registry_receipt(
     state: &mut EntityStateSlice,
     event: &JurisdictionEvent,
 ) -> Result<(), EntityKernelError> {
     let (entity_id, nonce, action_hash, action_kind, cancel_hash) = match event {
-        JurisdictionEvent::EntityProviderActionExecuted(value) => {
+        JurisdictionEvent::EntityRegistryActionExecuted(value) => {
             if value.action_kind > 1 {
-                return Err(invalid("ENTITY_PROVIDER_ACTION_EVENT_KIND_INVALID"));
+                return Err(invalid("ENTITY_REGISTRY_ACTION_EVENT_KIND_INVALID"));
             }
             (
                 &value.entity_id,
@@ -343,9 +343,9 @@ fn apply_entity_provider_receipt(
                 None,
             )
         }
-        JurisdictionEvent::EntityProviderActionCancelled(value) => {
+        JurisdictionEvent::EntityRegistryActionCancelled(value) => {
             if value.cancelled_action_kind > 1 {
-                return Err(invalid("ENTITY_PROVIDER_CANCEL_EVENT_KIND_INVALID"));
+                return Err(invalid("ENTITY_REGISTRY_CANCEL_EVENT_KIND_INVALID"));
             }
             (
                 &value.entity_id,
@@ -359,28 +359,28 @@ fn apply_entity_provider_receipt(
     };
     if !entity_id.as_hex().eq_ignore_ascii_case(&state.entity_id) {
         return Err(invalid(format!(
-            "ENTITY_PROVIDER_ACTION_EVENT_ENTITY_MISMATCH:{}:{}",
+            "ENTITY_REGISTRY_ACTION_EVENT_ENTITY_MISMATCH:{}:{}",
             entity_id.as_hex(),
             state.entity_id
         )));
     }
     let current = state
-        .entity_provider_action_state
+        .entity_registry_action_state
         .clone()
         .unwrap_or_default();
     let expected_nonce = current
         .confirmed_nonce
         .checked_add(U256::one())
-        .ok_or_else(|| invalid("ENTITY_PROVIDER_ACTION_EVENT_NONCE_OVERFLOW"))?;
+        .ok_or_else(|| invalid("ENTITY_REGISTRY_ACTION_EVENT_NONCE_OVERFLOW"))?;
     if nonce != expected_nonce {
         return Err(invalid(format!(
-            "ENTITY_PROVIDER_ACTION_EVENT_NONCE_MISMATCH:{nonce}:{expected_nonce}"
+            "ENTITY_REGISTRY_ACTION_EVENT_NONCE_MISMATCH:{nonce}:{expected_nonce}"
         )));
     }
     if let Some(pending) = current.pending.as_ref() {
         let (expected_hash, expected_kind) = executable_action_identity(pending)?;
         let cancel_intent_matches = cancel_hash.is_none_or(|received_cancel_hash| {
-            !matches!(pending.payload, EntityProviderActionPayload::Cancel { .. })
+            !matches!(pending.payload, EntityRegistryActionPayload::Cancel { .. })
                 || pending.action_hash == received_cancel_hash
         });
         if pending.action_nonce != nonce
@@ -388,10 +388,10 @@ fn apply_entity_provider_receipt(
             || expected_kind != action_kind
             || !cancel_intent_matches
         {
-            return Err(invalid("ENTITY_PROVIDER_ACTION_RECEIPT_MISMATCH"));
+            return Err(invalid("ENTITY_REGISTRY_ACTION_RECEIPT_MISMATCH"));
         }
     }
-    state.entity_provider_action_state = Some(EntityProviderActionState {
+    state.entity_registry_action_state = Some(EntityRegistryActionState {
         confirmed_nonce: nonce,
         generation: current.generation,
         pending: None,
@@ -679,7 +679,7 @@ fn apply_secret_revealed(
 }
 
 /// Solidity soft-decodes malformed dynamic dispute arguments as no evidence.
-/// Keep that boundary exact: only the first DeltaTransformer argument slot may
+/// Keep that boundary exact: only the first ClauseEvaluator argument slot may
 /// reveal HTLC secrets, and duplicate words retain their first position.
 fn dispute_initial_secrets(arguments: &[u8]) -> Vec<[u8; 32]> {
     if arguments.is_empty() {
@@ -1421,14 +1421,14 @@ fn queue_selected_pull_counter_proof(
     {
         return Ok(false);
     }
-    let delta_transformer = view
-        .delta_transformer
-        .ok_or_else(|| invalid("J_COUNTER_DISPUTE_DELTA_TRANSFORMER_MISSING"))?;
+    let clause_evaluator = view
+        .clause_evaluator
+        .ok_or_else(|| invalid("J_COUNTER_DISPUTE_CLAUSE_EVALUATOR_MISSING"))?;
     // The chain may have selected an older body without these Pulls. The
     // counterparty's newer signature authorizes the current resident body,
     // never the starter's historical body carried by the J event.
     let body = resident_proof_body(view, "J_COUNTER_DISPUTE")?;
-    if !crate::cross_j::proof_body_has_signed_pulls(&body, delta_transformer)? {
+    if !crate::cross_j::proof_body_has_signed_pulls(&body, clause_evaluator)? {
         return Ok(false);
     }
     let body_hash = crate::proof_body_hash(&body)
@@ -1516,7 +1516,7 @@ fn queue_selected_pull_counter_proof(
         counterparty,
         runtime_seed,
         &body,
-        delta_transformer,
+        clause_evaluator,
         view.owner_is_left,
         Some(active),
         outputs,
@@ -1663,8 +1663,8 @@ fn apply_dispute_started(
     {
         let has_pulls = crate::cross_j::proof_body_has_signed_pulls(
             &body,
-            view.delta_transformer
-                .ok_or_else(|| invalid("J_DISPUTE_DELTA_TRANSFORMER_MISSING"))?,
+            view.clause_evaluator
+                .ok_or_else(|| invalid("J_DISPUTE_CLAUSE_EVALUATOR_MISSING"))?,
         )?;
         let other_arguments = if we_are_starter {
             Vec::new()
@@ -1675,8 +1675,8 @@ fn apply_dispute_started(
                 state,
                 paybook_changes,
                 &counterparty,
-                view.delta_transformer
-                    .ok_or_else(|| invalid("J_DISPUTE_DELTA_TRANSFORMER_MISSING"))?,
+                view.clause_evaluator
+                    .ok_or_else(|| invalid("J_DISPUTE_CLAUSE_EVALUATOR_MISSING"))?,
             )?
         };
         let j_state = state.j_batch_state.get_or_insert_with(Default::default);
@@ -1707,8 +1707,8 @@ fn apply_dispute_started(
             &counterparty,
             runtime_seed,
             &body,
-            view.delta_transformer
-                .ok_or_else(|| invalid("J_DISPUTE_DELTA_TRANSFORMER_MISSING"))?,
+            view.clause_evaluator
+                .ok_or_else(|| invalid("J_DISPUTE_CLAUSE_EVALUATOR_MISSING"))?,
             view.owner_is_left,
             Some(&active),
             outputs,
@@ -1868,8 +1868,8 @@ fn apply_counter_dispute_registered(
         &counterparty,
         runtime_seed,
         &body,
-        view.delta_transformer
-            .ok_or_else(|| invalid("J_COUNTER_DISPUTE_DELTA_TRANSFORMER_MISSING"))?,
+        view.clause_evaluator
+            .ok_or_else(|| invalid("J_COUNTER_DISPUTE_CLAUSE_EVALUATOR_MISSING"))?,
         view.owner_is_left,
         Some(&active),
         outputs,
@@ -2317,23 +2317,23 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
                         ),
                     );
                 }
-                JurisdictionEvent::EntityProviderActionExecuted(value) => {
-                    apply_entity_provider_receipt(state, &event)?;
+                JurisdictionEvent::EntityRegistryActionExecuted(value) => {
+                    apply_entity_registry_receipt(state, &event)?;
                     push_status(
                         &mut frame_events,
                         format!(
-                            "✅ EntityProvider action finalized (nonce {}) | Block {}",
+                            "✅ EntityRegistry action finalized (nonce {}) | Block {}",
                             value.action_nonce,
                             event_block(&event)
                         ),
                     );
                 }
-                JurisdictionEvent::EntityProviderActionCancelled(value) => {
-                    apply_entity_provider_receipt(state, &event)?;
+                JurisdictionEvent::EntityRegistryActionCancelled(value) => {
+                    apply_entity_registry_receipt(state, &event)?;
                     push_status(
                         &mut frame_events,
                         format!(
-                            "🛑 EntityProvider action cancelled (nonce {}) | Block {}",
+                            "🛑 EntityRegistry action cancelled (nonce {}) | Block {}",
                             value.action_nonce,
                             event_block(&event)
                         ),
@@ -2476,7 +2476,7 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
 mod tests {
     use super::*;
     use xln_rscore_engine::{
-        EntityProviderActionCancelledEvent, EntityProviderActionExecutedEvent,
+        EntityRegistryActionCancelledEvent, EntityRegistryActionExecutedEvent,
         HankoBatchProcessedEvent, JEventMetadata,
     };
 
@@ -2487,20 +2487,20 @@ mod tests {
     fn pending_state() -> EntityStateSlice {
         let owner = entity(0x11).as_hex();
         let mut state = EntityStateSlice::empty(owner.clone(), 1);
-        state.entity_provider_action_state = Some(EntityProviderActionState {
+        state.entity_registry_action_state = Some(EntityRegistryActionState {
             confirmed_nonce: U256::zero(),
             generation: 7,
-            pending: Some(crate::EntityProviderActionIntent {
+            pending: Some(crate::EntityRegistryActionIntent {
                 entity_id: owner,
                 entity_number: U256::from(0x11_u8),
                 chain_id: U256::from(31_337_u64),
-                entity_provider_address: [0x22; 20],
+                entity_registry_address: [0x22; 20],
                 board_epoch: U256::from(3_u8),
                 action_nonce: U256::one(),
                 action_hash: [0x44; 32],
                 generation: 7,
                 created_at: 10,
-                payload: EntityProviderActionPayload::Transfer {
+                payload: EntityRegistryActionPayload::Transfer {
                     to: [0x33; 20],
                     token_id: U256::from(1_u8),
                     amount: U256::from(2_u8),
@@ -2513,9 +2513,9 @@ mod tests {
     #[test]
     fn provider_execution_receipt_advances_exact_pending_identity() {
         let mut state = pending_state();
-        apply_entity_provider_receipt(
+        apply_entity_registry_receipt(
             &mut state,
-            &JurisdictionEvent::EntityProviderActionExecuted(EntityProviderActionExecutedEvent {
+            &JurisdictionEvent::EntityRegistryActionExecuted(EntityRegistryActionExecutedEvent {
                 metadata: JEventMetadata::default(),
                 entity_id: entity(0x11),
                 action_nonce: BigInt::from(1),
@@ -2524,7 +2524,7 @@ mod tests {
             }),
         )
         .expect("receipt");
-        let action = state.entity_provider_action_state.expect("action state");
+        let action = state.entity_registry_action_state.expect("action state");
         assert_eq!(action.confirmed_nonce, U256::one());
         assert_eq!(action.generation, 7);
         assert!(action.pending.is_none());
@@ -2534,19 +2534,19 @@ mod tests {
     fn provider_cancel_receipt_rejects_wrong_cancel_hash_without_mutation() {
         let mut state = pending_state();
         let pending = state
-            .entity_provider_action_state
+            .entity_registry_action_state
             .as_mut()
             .and_then(|action| action.pending.as_mut())
             .expect("pending");
         pending.action_hash = [0x66; 32];
-        pending.payload = EntityProviderActionPayload::Cancel {
+        pending.payload = EntityRegistryActionPayload::Cancel {
             cancelled_action_hash: [0x44; 32],
             cancelled_action_kind: 0,
         };
-        let before = state.entity_provider_action_state.clone();
-        let error = apply_entity_provider_receipt(
+        let before = state.entity_registry_action_state.clone();
+        let error = apply_entity_registry_receipt(
             &mut state,
-            &JurisdictionEvent::EntityProviderActionCancelled(EntityProviderActionCancelledEvent {
+            &JurisdictionEvent::EntityRegistryActionCancelled(EntityRegistryActionCancelledEvent {
                 metadata: JEventMetadata::default(),
                 entity_id: entity(0x11),
                 action_nonce: BigInt::from(1),
@@ -2557,7 +2557,7 @@ mod tests {
         )
         .expect_err("wrong receipt must fail");
         assert!(error.to_string().contains("RECEIPT_MISMATCH"));
-        assert_eq!(state.entity_provider_action_state, before);
+        assert_eq!(state.entity_registry_action_state, before);
     }
 
     fn sent_batch(nonce: u64, hash: [u8; 32]) -> crate::SentJBatch {
@@ -2827,7 +2827,7 @@ mod tests {
             }),
             j_nonce: 2,
             owner_is_left: true,
-            delta_transformer: Some([0x44; 20]),
+            clause_evaluator: Some([0x44; 20]),
             payment_hashlocks: Vec::new(),
             pull_ids: Vec::new(),
             pull_count: 0,
@@ -3465,7 +3465,7 @@ mod tests {
     fn dispute_started_queues_newer_pull_counter_proof_before_deadline() {
         let owner = entity(0x11);
         let counterparty = entity(0x22);
-        let delta_transformer = [0x44; 20];
+        let clause_evaluator = [0x44; 20];
         let encoded_batch = ethabi::encode(&[Token::Tuple(vec![
             Token::Array(Vec::new()),
             Token::Array(Vec::new()),
@@ -3487,7 +3487,7 @@ mod tests {
             offdeltas: vec![BigInt::from(7)],
             token_ids: vec![1],
             transformers: vec![xln_rscore_engine::DisputeTransformerClause {
-                transformer_address: delta_transformer,
+                transformer_address: clause_evaluator,
                 encoded_batch: encoded_batch.clone(),
                 allowances: Vec::new(),
             }],
@@ -3499,7 +3499,7 @@ mod tests {
             offdeltas: vec![BigInt::from(7)],
             token_ids: vec![BigInt::from(1)],
             transformers: vec![xln_rscore_engine::ProofTransformerClause {
-                transformer_address: prefixed_hex(&delta_transformer),
+                transformer_address: prefixed_hex(&clause_evaluator),
                 encoded_batch: prefixed_hex(&encoded_batch),
                 allowances: Vec::new(),
             }],

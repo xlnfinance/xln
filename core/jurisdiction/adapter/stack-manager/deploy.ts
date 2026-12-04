@@ -189,7 +189,7 @@ export const deployJurisdictionStack = async (
               chainId: manifest.chainId,
               deployer: manifest.deployer,
               foundationRecipient: manifest.foundationRecipient,
-              entityProviderDeploymentBlock: manifest.entityProviderDeploymentBlock,
+              entityRegistryDeploymentBlock: manifest.entityRegistryDeploymentBlock,
               contracts: manifest.contracts,
               stablecoin: { symbol: 'USDT', ...manifest.registeredTokens.USDT },
             },

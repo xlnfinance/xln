@@ -313,7 +313,7 @@ describe('RPC J-watcher backlog drain', () => {
       const jurisdictionName = 'Backlog Drain';
       const jReplica = createJReplica(env, jurisdictionName, adapter.addresses.depository);
       jReplica.contracts = { ...jReplica.contracts, depository: adapter.addresses.depository };
-      jReplica.contracts = { ...jReplica.contracts, entityProvider: adapter.addresses.entityProvider };
+      jReplica.contracts = { ...jReplica.contracts, entityRegistry: adapter.addresses.entityRegistry };
       jReplica.chainId = CHAIN_ID;
       jReplica.watcherConfirmationDepth = 0;
       jReplica.rpcs = [managedAnvil.rpcUrl];
@@ -324,16 +324,16 @@ describe('RPC J-watcher backlog drain', () => {
       const jurisdiction = createJurisdictionConfig(
         jurisdictionName,
         adapter.addresses.depository,
-        adapter.addresses.entityProvider,
+        adapter.addresses.entityRegistry,
         managedAnvil.rpcUrl,
         CHAIN_ID,
       );
       const signerPrivateKey = getSignerPrivateKey(env, SIGNER_ID);
       const registeredEncodedBoard = singleSignerEncodedBoard(signerPrivateKey);
       const registeredBoardHash = hashBoard(registeredEncodedBoard);
-      const nextEntityNumber = await adapter.entityProvider.nextNumber();
+      const nextEntityNumber = await adapter.entityRegistry.nextNumber();
       const registerReceipt = await (
-        await adapter.entityProvider.registerNumberedEntitiesBatch([registeredEncodedBoard])
+        await adapter.entityRegistry.registerNumberedEntitiesBatch([registeredEncodedBoard])
       ).wait();
       if (!registerReceipt || registerReceipt.status !== 1) {
         throw new Error('J_WATCHER_BACKLOG_ENTITY_REGISTRATION_FAILED');
@@ -744,16 +744,16 @@ describe('RPC J-watcher backlog drain', () => {
       const jurisdiction = createJurisdictionConfig(
         jurisdictionName,
         adapter.addresses.depository,
-        adapter.addresses.entityProvider,
+        adapter.addresses.entityRegistry,
         managedAnvil.rpcUrl,
         CHAIN_ID,
       );
 
       // An old board inside the first page must still be certified late.
       const registeredEncodedBoard = singleSignerEncodedBoard(getSignerPrivateKey(env, SIGNER_ID));
-      const nextEntityNumber = await adapter.entityProvider.nextNumber();
+      const nextEntityNumber = await adapter.entityRegistry.nextNumber();
       const registerReceipt = await (
-        await adapter.entityProvider.registerNumberedEntitiesBatch([registeredEncodedBoard])
+        await adapter.entityRegistry.registerNumberedEntitiesBatch([registeredEncodedBoard])
       ).wait();
       if (!registerReceipt || registerReceipt.status !== 1) {
         throw new Error('J_WATCHER_STRADDLE_ENTITY_REGISTRATION_FAILED');

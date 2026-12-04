@@ -69,7 +69,7 @@ export const projectEntityScalarDoc = (state: EntityState): StorageEntityScalarD
     state.crontabState ? { tasks: state.crontabState.tasks } : undefined,
   ),
   ...withDefinedProperty('jBatchState', state.jBatchState),
-  ...withDefinedProperty('entityProviderActionState', state.entityProviderActionState),
+  ...withDefinedProperty('entityRegistryActionState', state.entityRegistryActionState),
   ...withDefinedProperty('outDebtsByToken', state.outDebtsByToken),
   ...withDefinedProperty('inDebtsByToken', state.inDebtsByToken),
   ...withDefinedProperty('swapTradingPairs', state.swapTradingPairs),
@@ -174,7 +174,7 @@ const buildReplicaMetaProjection = (
   ),
   ...withDefinedProperty('jPrefixRound', replica.jPrefixRound),
   ...withDefinedProperty('jSubmitState', replica.jSubmitState),
-  ...withDefinedProperty('entityProviderActionSubmitState', replica.entityProviderActionSubmitState),
+  ...withDefinedProperty('entityRegistryActionSubmitState', replica.entityRegistryActionSubmitState),
 });
 
 export const projectReplicaMeta = (

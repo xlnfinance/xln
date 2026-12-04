@@ -7,12 +7,12 @@ import { join } from 'node:path';
 import { ethers } from 'ethers';
 
 import {
-  EntityProvider__factory,
+  EntityRegistry__factory,
   HankoVerifier__factory,
   ERC721Mock__factory,
   SupplyLivenessHarness__factory,
   type Depository,
-  type EntityProvider,
+  type EntityRegistry,
 } from '../../../../jurisdictions/typechain-types/index.ts';
 import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../../jurisdiction/adapter';
 import { createRpcReadMethods } from '../../../jurisdiction/adapter/rpc/rpc-reads';
@@ -30,15 +30,15 @@ import { computeRuntimePostStateComponentDigests } from '../../../node/storage/h
 
 const CHAIN_ID = 31_337;
 
-const deployEntityProvider = async (signer: ethers.Signer) => {
+const deployEntityRegistry = async (signer: ethers.Signer) => {
   const verifier = await new HankoVerifier__factory(signer).deploy({ gasLimit: 15_000_000n });
   await verifier.waitForDeployment();
   // Hardhat 3 prefixes project sources with "project/" in link references.
-  const bytecode = EntityProvider__factory.linkBytecode({
+  const bytecode = EntityRegistry__factory.linkBytecode({
     'project/modules/HankoVerifier.sol:HankoVerifier': await verifier.getAddress(),
   });
   const provider = await new ethers.ContractFactory(
-    EntityProvider__factory.abi,
+    EntityRegistry__factory.abi,
     bytecode,
     signer,
   ).deploy(await signer.getAddress(), { gasLimit: 15_000_000n });
@@ -116,17 +116,17 @@ const stopAnvil = async (managed: ManagedAnvil): Promise<void> => {
 
 const replicaForAddresses = (
   adapter: JAdapter,
-  entityProvider: string,
-  entityProviderDeploymentBlock = adapter.entityProviderDeploymentBlock,
+  entityRegistry: string,
+  entityRegistryDeploymentBlock = adapter.entityRegistryDeploymentBlock,
 ): JReplica => ({
   chainId: CHAIN_ID,
   depositoryAddress: adapter.addresses.depository,
-  entityProviderAddress: entityProvider,
-  entityProviderDeploymentBlock,
-  contracts: { ...adapter.addresses, entityProvider },
+  entityRegistryAddress: entityRegistry,
+  entityRegistryDeploymentBlock,
+  contracts: { ...adapter.addresses, entityRegistry },
 }) as JReplica;
 
-test('RPC fromReplica rejects a live EntityProvider not bound to the Depository', async () => {
+test('RPC fromReplica rejects a live EntityRegistry not bound to the Depository', async () => {
   const anvil = await startAnvil();
   let deployed: JAdapter | null = null;
   try {
@@ -141,13 +141,13 @@ test('RPC fromReplica rejects a live EntityProvider not bound to the Depository'
     );
     await deployed.deployStack();
 
-    const secondProvider = await deployEntityProvider(deployed.signer);
+    const secondProvider = await deployEntityRegistry(deployed.signer);
     const secondProviderAddress = await secondProvider.getAddress();
     const secondDeployment = await secondProvider.deploymentTransaction()?.wait();
-    if (!secondDeployment) throw new Error('SECOND_ENTITY_PROVIDER_DEPLOYMENT_RECEIPT_MISSING');
+    if (!secondDeployment) throw new Error('SECOND_ENTITY_REGISTRY_DEPLOYMENT_RECEIPT_MISSING');
     expect(await deployed.provider.getCode(secondProviderAddress)).not.toBe('0x');
-    expect((await deployed.depository.entityProvider()).toLowerCase()).toBe(
-      deployed.addresses.entityProvider.toLowerCase(),
+    expect((await deployed.depository.entityRegistry()).toLowerCase()).toBe(
+      deployed.addresses.entityRegistry.toLowerCase(),
     );
 
     const result = await createJAdapter({
@@ -161,14 +161,14 @@ test('RPC fromReplica rejects a live EntityProvider not bound to the Depository'
     }, (error: unknown) => error);
 
     expect(result).toBeInstanceOf(Error);
-    expect(result instanceof Error ? result.message : '').toContain('J_STACK_ENTITY_PROVIDER_MISMATCH');
+    expect(result instanceof Error ? result.message : '').toContain('J_STACK_ENTITY_REGISTRY_MISMATCH');
   } finally {
     await deployed?.close();
     await stopAnvil(anvil);
   }
 }, 120_000);
 
-test('RPC fromReplica proves the exact EntityProvider deployment block', async () => {
+test('RPC fromReplica proves the exact EntityRegistry deployment block', async () => {
   const anvil = await startAnvil();
   const calls: Array<{ method: string; params: unknown[] }> = [];
   const proxy = Bun.serve({
@@ -195,18 +195,18 @@ test('RPC fromReplica proves the exact EntityProvider deployment block', async (
       mode: 'rpc',
       chainId: CHAIN_ID,
       rpcUrl,
-      fromReplica: replicaForAddresses(deployed, deployed.addresses.entityProvider),
+      fromReplica: replicaForAddresses(deployed, deployed.addresses.entityRegistry),
     });
     const restoredAdapter = restored;
     expect(restored.addresses).toEqual(deployed.addresses);
-    expect(restored.entityProviderDeploymentBlock).toBe(deployed.entityProviderDeploymentBlock);
+    expect(restored.entityRegistryDeploymentBlock).toBe(deployed.entityRegistryDeploymentBlock);
     expect(calls.filter(call => call.method === 'eth_getBlockReceipts').map(call => call.params))
-      .toEqual([[ethers.toQuantity(deployed.entityProviderDeploymentBlock)]]);
+      .toEqual([[ethers.toQuantity(deployed.entityRegistryDeploymentBlock)]]);
     expect(calls.filter(call => call.method === 'eth_getTransactionReceipt')).toHaveLength(0);
     const env = createEmptyEnv('hub-trusted-rpc-attachment');
     const name = 'restored-stack';
     const replica: JReplica = {
-      ...replicaForAddresses(deployed, deployed.addresses.entityProvider),
+      ...replicaForAddresses(deployed, deployed.addresses.entityRegistry),
       name,
       blockNumber: 0n,
       stateRoot: null,
@@ -234,7 +234,7 @@ test('RPC fromReplica proves the exact EntityProvider deployment block', async (
     env.state.jReplicas.set(name, { ...replica, chainId: CHAIN_ID + 1 });
     expect(() => attachValidatedJurisdictionAdapter(env, restoredAdapter, anvil.rpcUrl))
       .toThrow('HUB_JADAPTER_IDENTITY_MISMATCH');
-    for (const contract of ['account', 'depository', 'entityProvider', 'deltaTransformer'] as const) {
+    for (const contract of ['account', 'depository', 'entityRegistry', 'clauseEvaluator'] as const) {
       const changed = { ...replica, contracts: { ...replica.contracts, [contract]: `0x${'11'.repeat(20)}` } };
       env.state.jReplicas.set(name, changed);
       applyTrustedJurisdictionRpcBindings(env, [{ jurisdictionRef: getJurisdictionIdentityRef(changed), rpcUrl }]);
@@ -244,14 +244,14 @@ test('RPC fromReplica proves the exact EntityProvider deployment block', async (
     }
     env.state.jReplicas.set(name, replica);
     calls.length = 0;
-    const claimedLaterBlock = deployed.entityProviderDeploymentBlock + 1;
+    const claimedLaterBlock = deployed.entityRegistryDeploymentBlock + 1;
     const result = await createJAdapter({
       mode: 'rpc',
       chainId: CHAIN_ID,
       rpcUrl,
       fromReplica: replicaForAddresses(
         deployed,
-        deployed.addresses.entityProvider,
+        deployed.addresses.entityRegistry,
         claimedLaterBlock,
       ),
     }).then(async (adapter) => {
@@ -261,7 +261,7 @@ test('RPC fromReplica proves the exact EntityProvider deployment block', async (
 
     expect(result).toBeInstanceOf(Error);
     expect(result instanceof Error ? result.message : '').toContain(
-      `RPC_ENTITY_PROVIDER_DEPLOYMENT_RECEIPT_MISSING:${claimedLaterBlock}`,
+      `RPC_ENTITY_REGISTRY_DEPLOYMENT_RECEIPT_MISSING:${claimedLaterBlock}`,
     );
     expect(calls.filter(call => call.method === 'eth_getBlockReceipts').map(call => call.params))
       .toEqual([[ethers.toQuantity(claimedLaterBlock)]]);
@@ -320,9 +320,9 @@ test('RPC token registry fails loud when canonical ERC20 metadata is unavailable
       adapter.signer,
     ).deploy(2n);
     await missingMetadata.waitForDeployment();
-    // Depository.registerExternalToken is EntityProvider-only; list through the
+    // Depository.registerExternalToken is EntityRegistry-only; list through the
     // Foundation lane (the dev deployer key is the genesis Foundation signer).
-    await foundationRegisterExternalToken(adapter.entityProvider, {
+    await foundationRegisterExternalToken(adapter.entityRegistry, {
       depository: adapter.addresses.depository,
       tokenType: 0,
       contractAddress: await missingMetadata.getAddress(),
@@ -355,22 +355,22 @@ test('RPC token registry transport failure rejects instead of returning an empty
   }
 }, 120_000);
 
-test('BrowserVM restore rejects state metadata pointing at a second live EntityProvider', async () => {
+test('BrowserVM restore rejects state metadata pointing at a second live EntityRegistry', async () => {
   const source = await createJAdapter({ mode: 'browservm', chainId: CHAIN_ID });
   try {
     await source.deployStack();
-    const secondProvider = await deployEntityProvider(source.signer);
+    const secondProvider = await deployEntityRegistry(source.signer);
     const secondProviderAddress = await secondProvider.getAddress();
     expect(await source.provider.getCode(secondProviderAddress)).not.toBe('0x');
-    expect((await source.depository.entityProvider()).toLowerCase()).toBe(
-      source.addresses.entityProvider.toLowerCase(),
+    expect((await source.depository.entityRegistry()).toLowerCase()).toBe(
+      source.addresses.entityRegistry.toLowerCase(),
     );
 
     const state = await source.dumpState();
     if (typeof state === 'string') throw new Error('BROWSERVM_STATE_OBJECT_REQUIRED');
     const mismatchedState = {
       ...state,
-      addresses: { ...state.addresses, entityProvider: secondProviderAddress },
+      addresses: { ...state.addresses, entityRegistry: secondProviderAddress },
     };
     await expect(source.loadState(mismatchedState)).rejects.toThrow('J_STACK_CONNECTED_ADDRESS_MISMATCH');
     expect(() => source.startWatching(createEmptyEnv('invalid-browservm-stack'))).toThrow(
@@ -386,7 +386,7 @@ test('BrowserVM restore rejects state metadata pointing at a second live EntityP
     }, (error: unknown) => error);
 
     expect(result).toBeInstanceOf(Error);
-    expect(result instanceof Error ? result.message : '').toContain('J_STACK_ENTITY_PROVIDER_MISMATCH');
+    expect(result instanceof Error ? result.message : '').toContain('J_STACK_ENTITY_REGISTRY_MISMATCH');
   } finally {
     await source.close();
   }
@@ -404,14 +404,14 @@ test('RPC getTokenRegistry caches verified entries incrementally and picks up ne
       return entries[id - 1];
     },
   } as unknown as Depository;
-  const entityProvider = { getAddress: async () => EP_ADDRESS } as unknown as EntityProvider;
+  const entityRegistry = { getAddress: async () => EP_ADDRESS } as unknown as EntityRegistry;
   const reads = createRpcReadMethods({
     config: { mode: 'rpc', chainId: CHAIN_ID, rpcUrl: 'http://127.0.0.1:8545' },
     provider: {} as ethers.Provider,
     depository,
-    entityProvider,
+    entityRegistry,
     hasProcessedBatch: async () => false,
-    readEntityProviderActionReceipt: async () => null,
+    readEntityRegistryActionReceipt: async () => null,
   });
 
   expect((await reads.getTokenRegistry()).map(t => t.symbol)).toEqual(['CONTROL-2']);

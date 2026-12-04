@@ -2,8 +2,8 @@ use ethabi::ethereum_types::U256;
 use serde_json::{Map, Number, Value, json};
 use sha3::{Digest, Keccak256};
 use xln_rscore_entity_kernel::{
-    EntityProviderActionIntent, EntityProviderActionPayload,
-    canonical_entity_provider_action_intent, decode_canonical_entity_provider_action_intent,
+    EntityRegistryActionIntent, EntityRegistryActionPayload,
+    canonical_entity_registry_action_intent, decode_canonical_entity_registry_action_intent,
 };
 
 use crate::{RuntimeReplica, tagged_json_from_canonical_value};
@@ -16,7 +16,7 @@ use super::lifecycle::{
 const RETRY_MS: u64 = 60_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RetryEntityProviderActionData {
+pub struct RetryEntityRegistryActionData {
     pub entity_id: String,
     pub signer_id: String,
     pub jurisdiction_name: String,
@@ -26,9 +26,9 @@ pub struct RetryEntityProviderActionData {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DurableEntityProviderActionAttempt {
+pub struct DurableEntityRegistryActionAttempt {
     pub jurisdiction_name: String,
-    pub intent: EntityProviderActionIntent,
+    pub intent: EntityRegistryActionIntent,
     pub signer_id: [u8; 20],
     pub hanko: Vec<u8>,
     pub attempt_id: String,
@@ -37,14 +37,14 @@ pub struct DurableEntityProviderActionAttempt {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EntityProviderActionResultOutcome {
+pub enum EntityRegistryActionResultOutcome {
     Submitted,
     TransientFailure,
     TerminalFailure,
     Reconciled,
 }
 
-impl EntityProviderActionResultOutcome {
+impl EntityRegistryActionResultOutcome {
     fn text(self) -> &'static str {
         match self {
             Self::Submitted => "submitted",
@@ -66,7 +66,7 @@ impl EntityProviderActionResultOutcome {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EntityProviderActionResultData {
+pub struct EntityRegistryActionResultData {
     pub entity_id: String,
     pub signer_id: String,
     pub jurisdiction_name: String,
@@ -76,7 +76,7 @@ pub struct EntityProviderActionResultData {
     pub attempt_id: String,
     pub attempt_number: u64,
     pub attempted_at: u64,
-    pub outcome: EntityProviderActionResultOutcome,
+    pub outcome: EntityRegistryActionResultOutcome,
     pub message: Option<String>,
     pub adapter_failure: Option<JAdapterFailure>,
     pub transaction_hash: Option<String>,
@@ -104,27 +104,27 @@ fn u256_value(value: U256) -> Value {
     json!({"__xlnType":"BigInt", "value":value.to_string()})
 }
 
-fn action_type(payload: &EntityProviderActionPayload) -> &'static str {
+fn action_type(payload: &EntityRegistryActionPayload) -> &'static str {
     match payload {
-        EntityProviderActionPayload::Transfer { .. } => "entityProviderTransfer",
-        EntityProviderActionPayload::ReleaseControlShares { .. } => {
-            "entityProviderReleaseControlShares"
+        EntityRegistryActionPayload::Transfer { .. } => "entityRegistryTransfer",
+        EntityRegistryActionPayload::ReleaseControlShares { .. } => {
+            "entityRegistryReleaseControlShares"
         }
-        EntityProviderActionPayload::Cancel { .. } => "entityProviderCancelAction",
+        EntityRegistryActionPayload::Cancel { .. } => "entityRegistryCancelAction",
     }
 }
 
-pub fn build_entity_provider_action_attempt_id(
-    retry: &RetryEntityProviderActionData,
+pub fn build_entity_registry_action_attempt_id(
+    retry: &RetryEntityRegistryActionData,
     attempt_number: u64,
 ) -> Result<String, JSubmitLifecycleError> {
     if retry.generation == 0 || attempt_number == 0 || retry.action_nonce.is_zero() {
-        return Err(error("ENTITY_PROVIDER_ACTION_ATTEMPT_IDENTITY_INVALID"));
+        return Err(error("ENTITY_REGISTRY_ACTION_ATTEMPT_IDENTITY_INVALID"));
     }
     let action_hash = normalize(&retry.action_hash);
-    fixed_hex::<32>(&action_hash, "ENTITY_PROVIDER_ACTION_HASH")?;
+    fixed_hex::<32>(&action_hash, "ENTITY_REGISTRY_ACTION_HASH")?;
     let value = json!({
-        "domain":"xln/entity-provider-action-submit-attempt/v1",
+        "domain":"xln/entity-registry-action-submit-attempt/v1",
         "jurisdictionName":normalize(&retry.jurisdiction_name),
         "entityId":normalize(&retry.entity_id),
         "signerId":normalize(&retry.signer_id),
@@ -137,10 +137,10 @@ pub fn build_entity_provider_action_attempt_id(
 }
 
 fn attempt_value(
-    attempt: &DurableEntityProviderActionAttempt,
+    attempt: &DurableEntityRegistryActionAttempt,
 ) -> Result<Value, JSubmitLifecycleError> {
     let intent = tagged_json_from_canonical_value(
-        &canonical_entity_provider_action_intent(&attempt.intent)
+        &canonical_entity_registry_action_intent(&attempt.intent)
             .map_err(|reason| error(reason.to_string()))?,
     )
     .map_err(|reason| error(reason.to_string()))?;
@@ -167,7 +167,7 @@ fn attempt_value(
 
 fn parse_attempt(
     value: &Value,
-) -> Result<DurableEntityProviderActionAttempt, JSubmitLifecycleError> {
+) -> Result<DurableEntityRegistryActionAttempt, JSubmitLifecycleError> {
     let input = value
         .as_object()
         .ok_or_else(|| error("PROVIDER_PENDING_INPUT"))?;
@@ -199,7 +199,7 @@ fn parse_attempt(
             .ok_or_else(|| error("PROVIDER_PENDING_INTENT"))?,
     )
     .map_err(|reason| error(reason.to_string()))?;
-    let intent = decode_canonical_entity_provider_action_intent(&canonical)
+    let intent = decode_canonical_entity_registry_action_intent(&canonical)
         .map_err(|reason| error(reason.to_string()))?;
     if normalize(entity_id) != normalize(&intent.entity_id) || kind != action_type(&intent.payload)
     {
@@ -215,7 +215,7 @@ fn parse_attempt(
             .and_then(Value::as_u64)
             .ok_or_else(|| error(format!("PROVIDER_PENDING_{field}")))
     };
-    let attempt = DurableEntityProviderActionAttempt {
+    let attempt = DurableEntityRegistryActionAttempt {
         jurisdiction_name,
         intent,
         signer_id: fixed_hex(
@@ -245,7 +245,7 @@ fn parse_attempt(
     if read_u64(metadata, "generation")? != attempt.intent.generation {
         return Err(error("PROVIDER_PENDING_GENERATION"));
     }
-    let retry = RetryEntityProviderActionData {
+    let retry = RetryEntityRegistryActionData {
         entity_id: attempt.intent.entity_id.clone(),
         signer_id: hex(&attempt.signer_id),
         jurisdiction_name: attempt.jurisdiction_name.clone(),
@@ -254,16 +254,16 @@ fn parse_attempt(
         generation: attempt.intent.generation,
     };
     if attempt.attempt_id
-        != build_entity_provider_action_attempt_id(&retry, attempt.attempt_number)?
+        != build_entity_registry_action_attempt_id(&retry, attempt.attempt_number)?
     {
         return Err(error("PROVIDER_PENDING_ATTEMPT_ID_MISMATCH"));
     }
     Ok(attempt)
 }
 
-pub fn decode_pending_entity_provider_attempts(
+pub fn decode_pending_entity_registry_attempts(
     infrastructure: &Value,
-) -> Result<Vec<DurableEntityProviderActionAttempt>, JSubmitLifecycleError> {
+) -> Result<Vec<DurableEntityRegistryActionAttempt>, JSubmitLifecycleError> {
     let Some(rows) = infrastructure
         .as_object()
         .and_then(|value| value.get("pendingCommittedJOutbox"))
@@ -275,9 +275,9 @@ pub fn decode_pending_entity_provider_attempts(
         .iter()
         .filter_map(|value| match pending_tx_type(value) {
             Ok(
-                "entityProviderTransfer"
-                | "entityProviderReleaseControlShares"
-                | "entityProviderCancelAction",
+                "entityRegistryTransfer"
+                | "entityRegistryReleaseControlShares"
+                | "entityRegistryCancelAction",
             ) => Some(parse_attempt(value)),
             Ok(_) => None,
             Err(reason) => Some(Err(reason)),
@@ -289,16 +289,16 @@ fn prior_state(replica: &crate::RuntimeEntityReplica) -> Option<Map<String, Valu
     replica
         .replica_metadata()
         .as_object()?
-        .get("entityProviderActionSubmitState")?
+        .get("entityRegistryActionSubmitState")?
         .as_object()
         .cloned()
 }
 
-pub fn apply_entity_provider_action_retry(
+pub fn apply_entity_registry_action_retry(
     replica: &mut RuntimeReplica,
-    retry: &RetryEntityProviderActionData,
+    retry: &RetryEntityRegistryActionData,
     timestamp: u64,
-) -> Result<Option<DurableEntityProviderActionAttempt>, JSubmitLifecycleError> {
+) -> Result<Option<DurableEntityRegistryActionAttempt>, JSubmitLifecycleError> {
     let entity_id = fixed_hex(&retry.entity_id, "PROVIDER_ENTITY")?;
     let (state, live) = replica
         .entity_slot(&entity_id, &retry.signer_id)
@@ -316,7 +316,7 @@ pub fn apply_entity_provider_action_retry(
     }
     let Some(intent) = state
         .entity
-        .entity_provider_action_state
+        .entity_registry_action_state
         .as_ref()
         .and_then(|value| value.pending.as_ref())
     else {
@@ -330,7 +330,7 @@ pub fn apply_entity_provider_action_retry(
         return Ok(None);
     }
     let signer_id = fixed_hex(&retry.signer_id, "PROVIDER_SIGNER")?;
-    if decode_pending_entity_provider_attempts(replica.durable.infrastructure())?
+    if decode_pending_entity_registry_attempts(replica.durable.infrastructure())?
         .iter()
         .any(|attempt| {
             normalize(&attempt.jurisdiction_name) == normalize(&retry.jurisdiction_name)
@@ -374,12 +374,12 @@ pub fn apply_entity_provider_action_retry(
     let attempt_number = attempts
         .checked_add(1)
         .ok_or_else(|| error("PROVIDER_ATTEMPT_OVERFLOW"))?;
-    let attempt = DurableEntityProviderActionAttempt {
+    let attempt = DurableEntityRegistryActionAttempt {
         jurisdiction_name: retry.jurisdiction_name.clone(),
         intent: intent.clone(),
         signer_id,
-        hanko: hanko_for_kind(live, &retry.action_hash, "entityProviderAction")?,
-        attempt_id: build_entity_provider_action_attempt_id(retry, attempt_number)?,
+        hanko: hanko_for_kind(live, &retry.action_hash, "entityRegistryAction")?,
+        attempt_id: build_entity_registry_action_attempt_id(retry, attempt_number)?,
         attempt_number,
         attempted_at: timestamp,
     };
@@ -411,17 +411,17 @@ pub fn apply_entity_provider_action_retry(
         .entity_slot_mut(&entity_id, &retry.signer_id)
         .ok_or_else(|| error("PROVIDER_LOCAL_REPLICA_MISSING"))?;
     metadata_object(live)?.insert(
-        "entityProviderActionSubmitState".into(),
+        "entityRegistryActionSubmitState".into(),
         Value::Object(local),
     );
     Ok(Some(attempt))
 }
 
-pub fn encode_retry_entity_provider_action(
-    value: &RetryEntityProviderActionData,
+pub fn encode_retry_entity_registry_action(
+    value: &RetryEntityRegistryActionData,
 ) -> Result<Value, JSubmitLifecycleError> {
     Ok(json!({
-        "type":"retryEntityProviderAction",
+        "type":"retryEntityRegistryAction",
         "data":{
             "entityId":normalize(&value.entity_id), "signerId":normalize(&value.signer_id),
             "jurisdictionName":value.jurisdiction_name, "actionHash":normalize(&value.action_hash),
@@ -444,9 +444,9 @@ fn decode_u256(value: &Value, field: &str) -> Result<U256, JSubmitLifecycleError
     .map_err(|_| error(field))
 }
 
-pub(crate) fn decode_retry_entity_provider_action(
+pub(crate) fn decode_retry_entity_registry_action(
     value: &Value,
-) -> Result<RetryEntityProviderActionData, JSubmitLifecycleError> {
+) -> Result<RetryEntityRegistryActionData, JSubmitLifecycleError> {
     let data = value
         .as_object()
         .ok_or_else(|| error("PROVIDER_RETRY_OBJECT"))?;
@@ -468,7 +468,7 @@ pub(crate) fn decode_retry_entity_provider_action(
             .map(str::to_string)
             .ok_or_else(|| error(format!("PROVIDER_RETRY_{name}")))
     };
-    let decoded = RetryEntityProviderActionData {
+    let decoded = RetryEntityRegistryActionData {
         entity_id: string("entityId")?,
         signer_id: string("signerId")?,
         jurisdiction_name: string("jurisdictionName")?,
@@ -493,7 +493,7 @@ pub(crate) fn decode_retry_entity_provider_action(
     Ok(decoded)
 }
 
-fn result_value(result: &EntityProviderActionResultData) -> Result<Value, JSubmitLifecycleError> {
+fn result_value(result: &EntityRegistryActionResultData) -> Result<Value, JSubmitLifecycleError> {
     let mut data = Map::from_iter([
         (
             "entityId".into(),
@@ -547,15 +547,15 @@ fn result_value(result: &EntityProviderActionResultData) -> Result<Value, JSubmi
     Ok(Value::Object(data))
 }
 
-pub fn encode_entity_provider_action_result(
-    result: &EntityProviderActionResultData,
+pub fn encode_entity_registry_action_result(
+    result: &EntityRegistryActionResultData,
 ) -> Result<Value, JSubmitLifecycleError> {
-    Ok(json!({"type":"recordEntityProviderActionSubmitResult", "data":result_value(result)?}))
+    Ok(json!({"type":"recordEntityRegistryActionSubmitResult", "data":result_value(result)?}))
 }
 
-pub(crate) fn decode_entity_provider_action_result(
+pub(crate) fn decode_entity_registry_action_result(
     value: &Value,
-) -> Result<EntityProviderActionResultData, JSubmitLifecycleError> {
+) -> Result<EntityRegistryActionResultData, JSubmitLifecycleError> {
     let data = value
         .as_object()
         .ok_or_else(|| error("PROVIDER_RESULT_OBJECT"))?;
@@ -597,7 +597,7 @@ pub(crate) fn decode_entity_provider_action_result(
             })
         })
         .transpose()?;
-    Ok(EntityProviderActionResultData {
+    Ok(EntityRegistryActionResultData {
         entity_id: string("entityId")?,
         signer_id: string("signerId")?,
         jurisdiction_name: string("jurisdictionName")?,
@@ -611,7 +611,7 @@ pub(crate) fn decode_entity_provider_action_result(
         attempt_id: string("attemptId")?,
         attempt_number: number("attemptNumber")?,
         attempted_at: number("attemptedAt")?,
-        outcome: EntityProviderActionResultOutcome::parse(&string("outcome")?)?,
+        outcome: EntityRegistryActionResultOutcome::parse(&string("outcome")?)?,
         message: data
             .get("message")
             .map(|value| {
@@ -644,9 +644,9 @@ fn remove_pending_provider_attempt(
         .enumerate()
         .filter_map(|(index, value)| match pending_tx_type(value) {
             Ok(
-                "entityProviderTransfer"
-                | "entityProviderReleaseControlShares"
-                | "entityProviderCancelAction",
+                "entityRegistryTransfer"
+                | "entityRegistryReleaseControlShares"
+                | "entityRegistryCancelAction",
             ) => Some(parse_attempt(value).map(|attempt| (index, attempt))),
             Ok(_) => None,
             Err(reason) => Some(Err(reason)),
@@ -669,12 +669,12 @@ fn remove_pending_provider_attempt(
     Ok(true)
 }
 
-pub fn apply_entity_provider_action_result(
+pub fn apply_entity_registry_action_result(
     replica: &mut RuntimeReplica,
-    result: &EntityProviderActionResultData,
+    result: &EntityRegistryActionResultData,
     timestamp: u64,
 ) -> Result<(), JSubmitLifecycleError> {
-    let retry = RetryEntityProviderActionData {
+    let retry = RetryEntityRegistryActionData {
         entity_id: result.entity_id.clone(),
         signer_id: result.signer_id.clone(),
         jurisdiction_name: result.jurisdiction_name.clone(),
@@ -682,15 +682,15 @@ pub fn apply_entity_provider_action_result(
         action_nonce: result.action_nonce,
         generation: result.generation,
     };
-    if result.attempt_id != build_entity_provider_action_attempt_id(&retry, result.attempt_number)?
+    if result.attempt_id != build_entity_registry_action_attempt_id(&retry, result.attempt_number)?
     {
         return Err(error("PROVIDER_RESULT_ATTEMPT_ID_MISMATCH"));
     }
     if let Some(failure) = &result.adapter_failure {
         let expected = if failure.category == "transient" {
-            EntityProviderActionResultOutcome::TransientFailure
+            EntityRegistryActionResultOutcome::TransientFailure
         } else if failure.category == "terminal" {
-            EntityProviderActionResultOutcome::TerminalFailure
+            EntityRegistryActionResultOutcome::TerminalFailure
         } else {
             return Err(error("PROVIDER_RESULT_FAILURE_CATEGORY"));
         };
@@ -720,7 +720,7 @@ pub fn apply_entity_provider_action_result(
             Err(error("PROVIDER_RESULT_DUPLICATE_CONFLICT"))
         };
     }
-    let pending = decode_pending_entity_provider_attempts(replica.durable.infrastructure())?
+    let pending = decode_pending_entity_registry_attempts(replica.durable.infrastructure())?
         .into_iter()
         .filter(|attempt| attempt.attempt_id == result.attempt_id)
         .collect::<Vec<_>>();
@@ -744,7 +744,7 @@ pub fn apply_entity_provider_action_result(
     }
     let consensus_matches = state
         .entity
-        .entity_provider_action_state
+        .entity_registry_action_state
         .as_ref()
         .and_then(|value| value.pending.as_ref())
         .is_some_and(|intent| {
@@ -807,19 +807,19 @@ pub fn apply_entity_provider_action_result(
     );
     local.insert("lastResultFingerprint".into(), Value::String(fingerprint));
     match result.outcome {
-        EntityProviderActionResultOutcome::Submitted
-        | EntityProviderActionResultOutcome::Reconciled => {
+        EntityRegistryActionResultOutcome::Submitted
+        | EntityRegistryActionResultOutcome::Reconciled => {
             local.remove("lastFailure");
             if let Some(hash) = &result.transaction_hash {
                 local.insert("txHash".into(), Value::String(normalize(hash)));
             }
         }
-        EntityProviderActionResultOutcome::TransientFailure
-        | EntityProviderActionResultOutcome::TerminalFailure => {
+        EntityRegistryActionResultOutcome::TransientFailure
+        | EntityRegistryActionResultOutcome::TerminalFailure => {
             let failure = json!({"message":result.message.as_deref().unwrap_or("unknown"), "failedAt":timestamp,
                 "adapterFailure":result.adapter_failure.as_ref().map(|value| json!({"category":value.category,"code":value.code,"message":value.message}))});
             local.insert("lastFailure".into(), failure.clone());
-            if result.outcome == EntityProviderActionResultOutcome::TerminalFailure {
+            if result.outcome == EntityRegistryActionResultOutcome::TerminalFailure {
                 local.insert("terminalFailure".into(), failure);
             }
         }
@@ -829,7 +829,7 @@ pub fn apply_entity_provider_action_result(
         .entity_slot_mut(&entity_id, &result.signer_id)
         .ok_or_else(|| error("PROVIDER_RESULT_LOCAL_REPLICA_MISSING"))?;
     metadata_object(live)?.insert(
-        "entityProviderActionSubmitState".into(),
+        "entityRegistryActionSubmitState".into(),
         Value::Object(local),
     );
     Ok(())

@@ -9,7 +9,7 @@ import { dispatchRuntimeInputToRuntimeEnv, getXLN } from '#lib/stores/xlnStore.t
 type JurisdictionConfig = {
   name: string;
   address: string;
-  entityProviderAddress: string;
+  entityRegistryAddress: string;
   depositoryAddress: string;
   chainId?: number;
 };
@@ -64,7 +64,7 @@ export async function createEphemeralEntity(
   const readyReplica = findReplicaBySigner(runtimeEnv, signerId, jurisdictionName);
   if (readyReplica?.entityId) return readyReplica.entityId;
 
-  // Lazy entities are addressed by the EntityProvider board hash.
+  // Lazy entities are addressed by the EntityRegistry board hash.
   const entityId = xln.generateLazyEntityId([signerId], 1n);
 
   // Use createLazyEntity from runtime for proper config structure
@@ -153,12 +153,12 @@ function buildJurisdictionConfig(env: RuntimeReplica, name?: string): Jurisdicti
   }
 
   const depositoryAddress = jReplica.contracts?.depository;
-  const entityProviderAddress = jReplica.contracts?.entityProvider;
+  const entityRegistryAddress = jReplica.contracts?.entityRegistry;
 
-  if (!depositoryAddress || !entityProviderAddress) {
+  if (!depositoryAddress || !entityRegistryAddress) {
     throw new Error(
       `J-machine "${name || jReplica.name || 'default'}" contracts not deployed; ` +
-      `depository=${depositoryAddress || 'MISSING'} entityProvider=${entityProviderAddress || 'MISSING'}`,
+      `depository=${depositoryAddress || 'MISSING'} entityRegistry=${entityRegistryAddress || 'MISSING'}`,
     );
   }
 
@@ -169,7 +169,7 @@ function buildJurisdictionConfig(env: RuntimeReplica, name?: string): Jurisdicti
   return {
     name: jReplica.name || name || 'browservm',
     address: rpcAddress,
-    entityProviderAddress,
+    entityRegistryAddress,
     depositoryAddress,
     ...(jReplica.chainId ? { chainId: jReplica.chainId } : {}),
   };

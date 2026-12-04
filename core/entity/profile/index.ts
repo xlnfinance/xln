@@ -95,7 +95,7 @@ type ProfileMetadata = {
 export type ProfileJurisdiction = {
   name: string;
   chainId?: number;
-  entityProviderAddress?: string;
+  entityRegistryAddress?: string;
   depositoryAddress?: string;
 };
 
@@ -240,7 +240,7 @@ const ALLOWED_PROFILE_TOKEN_CAPACITY_KEYS = [
 const ALLOWED_PROFILE_JURISDICTION_KEYS = [
   'name',
   'chainId',
-  'entityProviderAddress',
+  'entityRegistryAddress',
   'depositoryAddress',
 ] as const;
 
@@ -359,13 +359,13 @@ const parseProfileJurisdiction = (raw: unknown, entityId: string, field: string)
   if (chainIdRaw !== undefined && (typeof chainId !== 'number' || !Number.isFinite(chainId) || chainId <= 0)) {
     throw new Error(`${field}_CHAIN_ID_INVALID: entity=${entityId}`);
   }
-  const entityProviderAddress = typeof raw['entityProviderAddress'] === 'string'
-    ? raw['entityProviderAddress'].trim()
+  const entityRegistryAddress = typeof raw['entityRegistryAddress'] === 'string'
+    ? raw['entityRegistryAddress'].trim()
     : '';
   const depositoryAddress = typeof raw['depositoryAddress'] === 'string'
     ? raw['depositoryAddress'].trim()
     : '';
-  for (const [label, address] of [['entityProviderAddress', entityProviderAddress], ['depositoryAddress', depositoryAddress]] as const) {
+  for (const [label, address] of [['entityRegistryAddress', entityRegistryAddress], ['depositoryAddress', depositoryAddress]] as const) {
     if (address && !/^0x[0-9a-f]{40}$/.test(address)) {
       throw new Error(`${field}_${label}_INVALID: entity=${entityId}`);
     }
@@ -373,7 +373,7 @@ const parseProfileJurisdiction = (raw: unknown, entityId: string, field: string)
   return {
     name,
     ...(chainId !== undefined ? { chainId: Math.floor(chainId) } : {}),
-    ...(entityProviderAddress ? { entityProviderAddress } : {}),
+    ...(entityRegistryAddress ? { entityRegistryAddress } : {}),
     ...(depositoryAddress ? { depositoryAddress } : {}),
   };
 };

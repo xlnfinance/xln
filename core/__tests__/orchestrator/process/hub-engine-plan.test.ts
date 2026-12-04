@@ -246,12 +246,12 @@ test.each([
           chainId: 31337,
           rpc: '/rpc',
           blockTimeMs: 10_000,
-          entityProviderDeploymentBlock: 3,
+          entityRegistryDeploymentBlock: 3,
           contracts: {
             account: address('3'),
             depository: address('4'),
-            entityProvider: address('5'),
-            deltaTransformer: address('6'),
+            entityRegistry: address('5'),
+            clauseEvaluator: address('6'),
           },
           tokenRegistry: [
             {
@@ -273,12 +273,12 @@ test.each([
           chainId: 31338,
           rpc: '/rpc2',
           blockTimeMs: 3_000,
-          entityProviderDeploymentBlock: 3,
+          entityRegistryDeploymentBlock: 3,
           contracts: {
             account: address('3'),
             depository: address('4'),
-            entityProvider: address('5'),
-            deltaTransformer: address('6'),
+            entityRegistry: address('5'),
+            clauseEvaluator: address('6'),
           },
           tokenRegistry: [
             {

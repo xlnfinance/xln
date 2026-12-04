@@ -14,9 +14,9 @@ import type {
 import type { CertifiedBoardNodeStore } from '../types/entity-board-registry';
 import type { AccountJClaimNodeStore } from '../types/finance/account-j-claims';
 import type {
-  RecordEntityProviderActionSubmitResultData,
-  RetryEntityProviderActionData,
-} from '../types/entity-provider-actions';
+  RecordEntityRegistryActionSubmitResultData,
+  RetryEntityRegistryActionData,
+} from '../types/entity-registry-actions';
 import type {
   ConsensusConfig,
   EntityInput,
@@ -68,15 +68,15 @@ export type JurisdictionImportRequest = {
   ticker: string;
   rpcs: string[];
   /** Trusted provisioning receipt height; RPC import never probes pruned historical state. */
-  entityProviderDeploymentBlock?: number;
+  entityRegistryDeploymentBlock?: number;
   blockTimeMs?: number;
   startAtCurrentBlock?: boolean;
   rpcPolicy?: 'single' | 'failover' | { mode: 'quorum'; min: number };
   contracts?: {
     depository?: string;
-    entityProvider?: string;
+    entityRegistry?: string;
     account?: string;
-    deltaTransformer?: string;
+    clauseEvaluator?: string;
   };
   tokens?: Array<{
     symbol: string;
@@ -156,7 +156,7 @@ export type NumberedRegistrationCommandResult = Readonly<{
 type NumberedRegistrationEntityPlan = Readonly<{
   name: string;
   boardHash: string;
-  /** abi.encode(Board) preimage; EntityProvider validates it on chain and hashes it to boardHash. */
+  /** abi.encode(Board) preimage; EntityRegistry validates it on chain and hashes it to boardHash. */
   encodedBoard: string;
   config: ConsensusConfig;
   profileName?: string;
@@ -168,7 +168,7 @@ export type NumberedRegistrationRequest = {
   intentId: string;
   stackKey: string;
   payerSignerId: string;
-  entityProviderAddress: string;
+  entityRegistryAddress: string;
   entities: NumberedRegistrationEntityPlan[];
 };
 
@@ -235,12 +235,12 @@ export type JurisdictionImportResult = {
   watcherConfirmationDepth: number;
   watcherReceiptCommitment?: 'tron-rpc-attested';
   tokenRegistry: import('../jurisdiction/adapter/types').JTokenInfo[];
-  entityProviderDeploymentBlock: number;
+  entityRegistryDeploymentBlock: number;
   contracts: {
     depository: string;
-    entityProvider: string;
+    entityRegistry: string;
     account: string;
-    deltaTransformer: string;
+    clauseEvaluator: string;
   };
   browserVMState?: BrowserVMState;
 };
@@ -374,14 +374,14 @@ export type RuntimeTx =
       };
     }
   | {
-      /** Validator-local, WAL-replayable intent for one committed EntityProvider action. */
-      type: 'retryEntityProviderAction';
-      data: RetryEntityProviderActionData;
+      /** Validator-local, WAL-replayable intent for one committed EntityRegistry action. */
+      type: 'retryEntityRegistryAction';
+      data: RetryEntityRegistryActionData;
     }
   | {
-      /** Validator-local result for one exact durable EntityProvider attempt. */
-      type: 'recordEntityProviderActionSubmitResult';
-      data: RecordEntityProviderActionSubmitResultData;
+      /** Validator-local result for one exact durable EntityRegistry attempt. */
+      type: 'recordEntityRegistryActionSubmitResult';
+      data: RecordEntityRegistryActionSubmitResultData;
     }
   | {
       /** Internal result for one exact reserve-governance write retained in the committed J outbox. */

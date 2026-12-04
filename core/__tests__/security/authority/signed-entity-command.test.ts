@@ -65,7 +65,7 @@ const jurisdiction = {
   name: 'SignedCommandTest',
   chainId: 31_337,
   depositoryAddress: address('a2'),
-  entityProviderAddress: address('a3'),
+  entityRegistryAddress: address('a3'),
 };
 
 const setup = (label: string) => {

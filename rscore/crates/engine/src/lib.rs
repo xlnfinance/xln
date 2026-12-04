@@ -70,8 +70,8 @@ pub use input::mempool::ACCOUNT_MEMPOOL_SIZE;
 pub use j_claims::{
     AccountSettledEvent, BoardActivatedEvent, CounterDisputeRegisteredEvent, DebtCreatedEvent,
     DebtEnforcedEvent, DebtForgivenEvent, DisputeFinalizationEvidence, DisputeFinalizedEvent,
-    DisputeStartedEvent, EMPTY_J_CLAIM_ROOT, EntityProviderActionCancelledEvent,
-    EntityProviderActionExecutedEvent, EntityRegisteredEvent, ExternalAllowance,
+    DisputeStartedEvent, EMPTY_J_CLAIM_ROOT, EntityRegistryActionCancelledEvent,
+    EntityRegistryActionExecutedEvent, EntityRegisteredEvent, ExternalAllowance,
     ExternalTokenBalance, ExternalWalletDeltaEvent, ExternalWalletSnapshotEvent,
     FoundationBootstrappedEvent, HankoBatchProcessedEvent, HashLadderRevealRegisteredEvent,
     JClaimMutation, JClaimNode, JClaimNodeChanges, JClaimProof, JClaimRecord, JClaimSide,

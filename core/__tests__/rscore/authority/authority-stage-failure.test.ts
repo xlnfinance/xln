@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { accountInputAck, accountInputProposal } from '../../../account/consensus/flush';
-import { requireAccountDeltaTransformerAddress } from '../../../account/consensus/helpers';
+import { requireAccountClauseEvaluatorAddress } from '../../../account/consensus/helpers';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { getEntityAccountForWrite } from '../../../entity/state/persistent-account-map';
 import { resolveInboundAccount } from '../../../entity/tx/handlers/account/inbound-account';
@@ -38,7 +38,7 @@ test('an inadmissible tx keeps both the worker apply and discard errors in the l
   const j = createJReplica(env, jurisdiction.name, jurisdiction.depositoryAddress);
   j.chainId = jurisdiction.chainId;
   j.contracts = { ...j.contracts, depository: jurisdiction.depositoryAddress,
-    entityProvider: jurisdiction.entityProviderAddress, account: addr('66'), deltaTransformer: addr('77') };
+    entityRegistry: jurisdiction.entityRegistryAddress, account: addr('66'), clauseEvaluator: addr('77') };
   const state = makeState(owner, signerId, jurisdiction, hub);
   const account = getEntityAccountForWrite(state.accounts, hub);
   if (!account) throw new Error('ACCOUNT_AUTHORITY_STAGE_ACCOUNT_MISSING');
@@ -63,7 +63,7 @@ test('an inadmissible tx keeps both the worker apply and discard errors in the l
         createInboundAccount: input => {
           const resolution = resolveInboundAccount(state, input, Boolean(accountInputAck(input)), Boolean(accountInputProposal(input)));
           return { account: resolution.account,
-            deltaTransformer: requireAccountDeltaTransformerAddress(context, resolution.account.state) };
+            clauseEvaluator: requireAccountClauseEvaluatorAddress(context, resolution.account.state) };
         },
         entityTimestamp: state.timestamp, finalizedJHeight: 0,
       });

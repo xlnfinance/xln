@@ -1191,12 +1191,12 @@ fn encode_runtime_txs<'a>(
             crate::j_submit::encode_j_submit_result(value)
                 .map_err(|error| RuntimeFrameProjectionError::RuntimeTx(error.to_string()))
         }
-        crate::RuntimeTx::RetryEntityProviderAction(value) => {
-            crate::j_submit::encode_retry_entity_provider_action(value)
+        crate::RuntimeTx::RetryEntityRegistryAction(value) => {
+            crate::j_submit::encode_retry_entity_registry_action(value)
                 .map_err(|error| RuntimeFrameProjectionError::RuntimeTx(error.to_string()))
         }
-        crate::RuntimeTx::RecordEntityProviderActionSubmitResult(value) => {
-            crate::j_submit::encode_entity_provider_action_result(value)
+        crate::RuntimeTx::RecordEntityRegistryActionSubmitResult(value) => {
+            crate::j_submit::encode_entity_registry_action_result(value)
                 .map_err(|error| RuntimeFrameProjectionError::RuntimeTx(error.to_string()))
         }
         crate::RuntimeTx::RecordGovernanceJSubmitResult(value) => {

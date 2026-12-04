@@ -836,10 +836,10 @@
               <span class="info-value mono">{selectedJurisdictionData.contracts.depository}</span>
             </div>
           {/if}
-          {#if selectedJurisdictionData?.contracts?.entityProvider}
+          {#if selectedJurisdictionData?.contracts?.entityRegistry}
             <div class="info-row">
-              <span class="info-label">EntityProvider</span>
-              <span class="info-value mono">{selectedJurisdictionData.contracts.entityProvider}</span>
+              <span class="info-label">EntityRegistry</span>
+              <span class="info-value mono">{selectedJurisdictionData.contracts.entityRegistry}</span>
             </div>
           {/if}
           <div class="info-row mempool-section">

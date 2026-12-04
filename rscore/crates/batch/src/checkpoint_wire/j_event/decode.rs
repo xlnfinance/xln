@@ -3,7 +3,7 @@ use xln_rscore_abi::AbiValue;
 use xln_rscore_engine::{
     AccountSettledEvent, BoardActivatedEvent, CounterDisputeRegisteredEvent, DebtCreatedEvent,
     DebtEnforcedEvent, DebtForgivenEvent, DisputeFinalizedEvent, DisputeStartedEvent, EntityId,
-    EntityProviderActionCancelledEvent, EntityProviderActionExecutedEvent, EntityRegisteredEvent,
+    EntityRegistryActionCancelledEvent, EntityRegistryActionExecutedEvent, EntityRegisteredEvent,
     ExternalAllowance, ExternalTokenBalance, ExternalWalletDeltaEvent, ExternalWalletSnapshotEvent,
     FoundationBootstrappedEvent, HankoBatchProcessedEvent, HashLadderRevealRegisteredEvent,
     JEventMetadata, JurisdictionEvent, ProofAllowance, ProofBody, ProofTransformerClause,
@@ -94,7 +94,7 @@ pub fn decode_jurisdiction_event(value: &AbiValue) -> Result<JurisdictionEvent, 
         }
         9 => {
             let row = exact(fields, 6, "ACTION_EXECUTED")?;
-            JurisdictionEvent::EntityProviderActionExecuted(EntityProviderActionExecutedEvent {
+            JurisdictionEvent::EntityRegistryActionExecuted(EntityRegistryActionExecutedEvent {
                 metadata: metadata(&row[1])?,
                 entity_id: entity(&row[2], "ENTITY_ID")?,
                 action_nonce: big(&row[3], "ACTION_NONCE")?,
@@ -104,7 +104,7 @@ pub fn decode_jurisdiction_event(value: &AbiValue) -> Result<JurisdictionEvent, 
         }
         10 => {
             let row = exact(fields, 7, "ACTION_CANCELLED")?;
-            JurisdictionEvent::EntityProviderActionCancelled(EntityProviderActionCancelledEvent {
+            JurisdictionEvent::EntityRegistryActionCancelled(EntityRegistryActionCancelledEvent {
                 metadata: metadata(&row[1])?,
                 entity_id: entity(&row[2], "ENTITY_ID")?,
                 action_nonce: big(&row[3], "ACTION_NONCE")?,

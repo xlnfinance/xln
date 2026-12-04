@@ -48,9 +48,9 @@ const address = (key: string): string => {
 };
 const contracts = {
   account: address('account'),
-  entityProvider: address('entityProvider'),
+  entityRegistry: address('entityRegistry'),
   depository: address('depository'),
-  deltaTransformer: address('deltaTransformer'),
+  clauseEvaluator: address('clauseEvaluator'),
 };
 const name = configured.name;
 if (configured.chainId !== 11155111 || typeof name !== 'string') throw Error('PUBLIC_P6_SEPOLIA_REQUIRED');
@@ -165,7 +165,7 @@ try {
     },
   });
   if (!env.state.jReplicas.has(name)) {
-    const deploymentBlock = configured.entityProviderDeploymentBlock;
+    const deploymentBlock = configured.entityRegistryDeploymentBlock;
     if (typeof deploymentBlock !== 'number' || !Number.isSafeInteger(deploymentBlock))
       throw Error('PUBLIC_P6_DEPLOYMENT_BLOCK_REQUIRED');
     send({
@@ -178,7 +178,7 @@ try {
             ticker: 'ETH',
             rpcs: [rpc],
             blockTimeMs: 12_000,
-            entityProviderDeploymentBlock: deploymentBlock,
+            entityRegistryDeploymentBlock: deploymentBlock,
             contracts,
           },
         },
@@ -207,7 +207,7 @@ try {
                 name,
                 chainId: 11155111,
                 blockTimeMs: 12_000,
-                entityProviderAddress: contracts.entityProvider,
+                entityRegistryAddress: contracts.entityRegistry,
                 depositoryAddress: contracts.depository,
               },
             },

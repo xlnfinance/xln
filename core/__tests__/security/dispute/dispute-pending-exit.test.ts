@@ -36,14 +36,14 @@ test.each(['none', 'ingress', 'seal', 'recovery'] as const)('review 2: Alice exi
     registerSignerKey(env.runtimeSeed!, signer, new Uint8Array(Buffer.from(alice.wallet.privateKey.slice(2), 'hex')));
     const jurisdiction = { ...makeJurisdiction('pending-exit', 31337, '21', '22'),
       depositoryAddress: adapter.addresses.depository,
-      entityProviderAddress: adapter.addresses.entityProvider,
+      entityRegistryAddress: adapter.addresses.entityRegistry,
     };
     installJurisdictions(env, jurisdiction);
     const state = makeState(alice.id, signer, jurisdiction, bob.id);
     state.timestamp = 120_000;
     state.crontabState = initCrontab();
     const account = openWritableEntityAccounts(state).getForWrite(bob.id)!;
-    env.state.jReplicas.get(jurisdiction.name)!.contracts.deltaTransformer = adapter.addresses.deltaTransformer;
+    env.state.jReplicas.get(jurisdiction.name)!.contracts.clauseEvaluator = adapter.addresses.clauseEvaluator;
     const secret = `0x${'61'.repeat(32)}`;
     const hashlock = hashHtlcSecret(secret);
     const lockId = `0x${'71'.repeat(32)}`;

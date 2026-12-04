@@ -103,14 +103,14 @@ import {
 const LEFT = entity('11');
 const RIGHT = entity('22');
 const TEST_ACCOUNT_CONTRACT = addr('c1');
-const TEST_DELTA_TRANSFORMER = addr('d1');
+const TEST_CLAUSE_EVALUATOR = addr('d1');
 
 /** Atomic J finality on a committed replica, the way an Account transition applies it. */
 const applyFinalizedAccountJEvents = (
   account: AccountReplica,
   counterpartyId: string,
   events: readonly JurisdictionEvent[],
-  deltaTransformerAddress: string,
+  clauseEvaluatorAddress: string,
 ): void => {
   const overlay = beginAccountTransition(account);
   try {
@@ -118,7 +118,7 @@ const applyFinalizedAccountJEvents = (
       accountTransitionView(overlay),
       counterpartyId,
       events,
-      deltaTransformerAddress,
+      clauseEvaluatorAddress,
     );
     publishAccountTransition(account, overlay, 'jFinality');
   } catch (error) {
@@ -266,7 +266,7 @@ const signedWorkspaceAccount = async (nonceAtSign: number) => {
   workspace.rightHanko = '0x5678';
   account.state.settlementWorkspace!.nonceAtSign = nonceAtSign;
   account.state.settlementWorkspace!.settlementHash = `0x${'81'.repeat(32)}`;
-  const proofBodyHash = buildAccountProofBody(account, TEST_DELTA_TRANSFORMER).proofBodyHash;
+  const proofBodyHash = buildAccountProofBody(account, TEST_CLAUSE_EVALUATOR).proofBodyHash;
   account.state.settlementWorkspace!.postSettlementDisputeProof = {
     leftHanko: '0x9abc',
     rightHanko: '0xdef0',
@@ -348,9 +348,9 @@ const installProofStack = (env: RuntimeReplica, state: EntityState): void => {
     chainId: jurisdiction.chainId,
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
       account: TEST_ACCOUNT_CONTRACT,
-      deltaTransformer: TEST_DELTA_TRANSFORMER,
+      clauseEvaluator: TEST_CLAUSE_EVALUATOR,
     },
     blockNumber: 0n,
     stateRoot: null,
@@ -1364,7 +1364,7 @@ describe('atomic settlement Account transition', () => {
     const state = makeState(LEFT, addr('38'), jurisdiction, RIGHT);
     const tokenId = 9;
     expect(state.accounts.get(RIGHT)?.state.deltas.has(tokenId)).toBe(false);
-    const before = buildAccountProofBody(state.accounts.get(RIGHT)!, TEST_DELTA_TRANSFORMER).proofBodyHash;
+    const before = buildAccountProofBody(state.accounts.get(RIGHT)!, TEST_CLAUSE_EVALUATOR).proofBodyHash;
     expect((await upsertOnState(state, RIGHT, {
       revision: 1,
       ops: [{ type: 'forgive', tokenId }],
@@ -1381,12 +1381,12 @@ describe('atomic settlement Account transition', () => {
     const expected = forkAccountReplicaShell(account);
     putDelta(expected, createDefaultDelta(tokenId));
     expect(draft.data.postProof.proofBodyHash)
-      .toBe(buildAccountProofBody(expected, TEST_DELTA_TRANSFORMER).proofBodyHash);
+      .toBe(buildAccountProofBody(expected, TEST_CLAUSE_EVALUATOR).proofBodyHash);
     expect(draft.data.postProof.proofBodyHash)
       .not.toBe(before);
     expect(account.state.deltas.has(tokenId)).toBe(true);
     expect(draft.data.postProof.proofBodyHash)
-      .toBe(buildAccountProofBody(account, TEST_DELTA_TRANSFORMER).proofBodyHash);
+      .toBe(buildAccountProofBody(account, TEST_CLAUSE_EVALUATOR).proofBodyHash);
   });
 
   test('a first settlement Hanko cannot choose the post-settlement proposer side', async () => {
@@ -1451,7 +1451,7 @@ describe('atomic settlement Account transition', () => {
     const event = accountSettledEvent(draft.data.settlementNonce);
     event.data.tokenId = tokenId;
 
-    applyFinalizedAccountJEvents(account, RIGHT, [event], TEST_DELTA_TRANSFORMER);
+    applyFinalizedAccountJEvents(account, RIGHT, [event], TEST_CLAUSE_EVALUATOR);
 
     expect(account.state.deltas.has(tokenId)).toBe(true);
     expect(account.currentDisputeProofBodyHash).toBe(draft.data.postProof.proofBodyHash);
@@ -2098,7 +2098,7 @@ describe('atomic settlement Account transition', () => {
       leftHanko: '0x5678',
       rightHanko: '0x9abc',
       disputeHash: `0x${'52'.repeat(32)}`,
-      proofBodyHash: buildAccountProofBody(account, TEST_DELTA_TRANSFORMER).proofBodyHash,
+      proofBodyHash: buildAccountProofBody(account, TEST_CLAUSE_EVALUATOR).proofBodyHash,
       nonce: 2,
     };
 
@@ -2114,7 +2114,7 @@ describe('atomic settlement Account transition', () => {
         ondelta: '0',
         nonce: 1,
       },
-    }], TEST_DELTA_TRANSFORMER);
+    }], TEST_CLAUSE_EVALUATOR);
 
     expect(account.state.settlementWorkspace).toBeUndefined();
     expect(account.state.deltas.get(1)?.leftHold).toBe(0n);
@@ -2143,7 +2143,7 @@ describe('atomic settlement Account transition', () => {
       leftHanko: '0x5678',
       rightHanko: '0x9abc',
       disputeHash: `0x${'72'.repeat(32)}`,
-      proofBodyHash: buildAccountProofBody(account, TEST_DELTA_TRANSFORMER).proofBodyHash,
+      proofBodyHash: buildAccountProofBody(account, TEST_CLAUSE_EVALUATOR).proofBodyHash,
       nonce: 2,
     };
     const rawClaim = {
@@ -2207,7 +2207,7 @@ describe('atomic settlement Account transition', () => {
     const account = await signedWorkspaceAccount(10);
     const workspaceHash = account.state.settlementWorkspace!.workspaceHash;
 
-    applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(9)], TEST_DELTA_TRANSFORMER);
+    applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(9)], TEST_CLAUSE_EVALUATOR);
 
     expect(account.state.jNonce).toBe(9);
     expect(account.state.settlementWorkspace?.workspaceHash).toBe(workspaceHash);
@@ -2219,7 +2219,7 @@ describe('atomic settlement Account transition', () => {
     const account = await signedWorkspaceAccount(1);
     const workspaceHash = account.state.settlementWorkspace!.workspaceHash;
 
-    applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(0)], TEST_DELTA_TRANSFORMER);
+    applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(0)], TEST_CLAUSE_EVALUATOR);
 
     expect(account.state.jNonce).toBe(0);
     expect(account.state.settlementWorkspace?.workspaceHash).toBe(workspaceHash);
@@ -2233,7 +2233,7 @@ describe('atomic settlement Account transition', () => {
     event.data.leftEntity = entity('33');
     event.data.collateral = '99';
 
-    expect(() => applyFinalizedAccountJEvents(account, RIGHT, [event], TEST_DELTA_TRANSFORMER))
+    expect(() => applyFinalizedAccountJEvents(account, RIGHT, [event], TEST_CLAUSE_EVALUATOR))
       .toThrow('ACCOUNT_SETTLED_PAIR_MISMATCH');
 
     expect(account.state.jNonce).toBe(0);
@@ -2247,7 +2247,7 @@ describe('atomic settlement Account transition', () => {
     event.data.tokenId = TOKENS.MAX_TOKEN_ID + 1;
     event.data.collateral = '99';
 
-    expect(() => applyFinalizedAccountJEvents(account, RIGHT, [event], TEST_DELTA_TRANSFORMER))
+    expect(() => applyFinalizedAccountJEvents(account, RIGHT, [event], TEST_CLAUSE_EVALUATOR))
       .toThrow('SETTLEMENT_TOKEN_INVALID:AccountSettled');
     expect(account.state.jNonce).toBe(0);
     expect(account.state.deltas.has(event.data.tokenId)).toBe(false);
@@ -2262,7 +2262,7 @@ describe('atomic settlement Account transition', () => {
     event.data.tokenId = TOKENS.MAX_TOKEN_ID;
     event.data.collateral = '99';
 
-    applyFinalizedAccountJEvents(account, RIGHT, [event], TEST_DELTA_TRANSFORMER);
+    applyFinalizedAccountJEvents(account, RIGHT, [event], TEST_CLAUSE_EVALUATOR);
     expect(account.state.jNonce).toBe(0);
     expect(account.state.deltas.size).toBe(LIMITS.MAX_ACCOUNT_TOKEN_ROWS);
     expect(account.state.deltas.has(TOKENS.MAX_TOKEN_ID)).toBe(false);
@@ -2272,7 +2272,7 @@ describe('atomic settlement Account transition', () => {
   test('matching AccountSettled nonce clears the workspace and activates its next proof', async () => {
     const account = await signedWorkspaceAccount(10);
 
-    applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(10)], TEST_DELTA_TRANSFORMER);
+    applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(10)], TEST_CLAUSE_EVALUATOR);
 
     expect(account.state.jNonce).toBe(10);
     expect(account.state.settlementWorkspace).toBeUndefined();
@@ -2294,7 +2294,7 @@ describe('atomic settlement Account transition', () => {
     account.counterpartyDisputeHash = `0x${'b2'.repeat(32)}`;
     account.proofHeader.nextProofNonce = 6;
 
-    applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(2)], TEST_DELTA_TRANSFORMER);
+    applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(2)], TEST_CLAUSE_EVALUATOR);
 
     expect(account.state.jNonce).toBe(2);
     expect(account.state.settlementWorkspace).toBeUndefined();
@@ -2313,7 +2313,7 @@ describe('atomic settlement Account transition', () => {
     const account = await signedWorkspaceAccount(10);
     account.state.settlementWorkspace!.postSettlementDisputeProof!.nonce = 12;
 
-    expect(() => applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(10)], TEST_DELTA_TRANSFORMER))
+    expect(() => applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(10)], TEST_CLAUSE_EVALUATOR))
       .toThrow('POST_SETTLEMENT_PROOF_NONCE_MISMATCH');
 
     expect(account.state.settlementWorkspace).toBeDefined();
@@ -2324,7 +2324,7 @@ describe('atomic settlement Account transition', () => {
     const account = await signedWorkspaceAccount(10);
     delete account.state.settlementWorkspace!.nonceAtSign;
 
-    expect(() => applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(10)], TEST_DELTA_TRANSFORMER))
+    expect(() => applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(10)], TEST_CLAUSE_EVALUATOR))
       .toThrow('SETTLEMENT_SIGNED_NONCE_MISSING');
 
     expect(account.state.settlementWorkspace).toBeDefined();
@@ -2345,7 +2345,7 @@ describe('atomic settlement Account transition', () => {
     ).toBe(true);
     expect(account.state.deltas.get(1)?.leftHold).toBe(4n);
 
-    applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(1)], TEST_DELTA_TRANSFORMER);
+    applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(1)], TEST_CLAUSE_EVALUATOR);
 
     expect(account.state.jNonce).toBe(1);
     expect(account.state.settlementWorkspace).toBeUndefined();
@@ -2367,7 +2367,7 @@ describe('atomic settlement Account transition', () => {
     expect(account.state.jNonce).toBe(0);
     expect(account.state.deltas.get(1)?.leftHold).toBe(4n);
 
-    applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(0)], TEST_DELTA_TRANSFORMER);
+    applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(0)], TEST_CLAUSE_EVALUATOR);
 
     expect(account.state.jNonce).toBe(0);
     expect(account.state.settlementWorkspace).toBeUndefined();
@@ -2395,7 +2395,7 @@ describe('atomic settlement Account transition', () => {
       leftHanko: '0x9abc',
       rightHanko: '0xdef0',
       disputeHash: `0x${'84'.repeat(32)}`,
-      proofBodyHash: buildAccountProofBody(account, TEST_DELTA_TRANSFORMER).proofBodyHash,
+      proofBodyHash: buildAccountProofBody(account, TEST_CLAUSE_EVALUATOR).proofBodyHash,
       nonce: 11,
     };
     const token2Event = accountSettledEvent(10);
@@ -2407,7 +2407,7 @@ describe('atomic settlement Account transition', () => {
       account,
       RIGHT,
       [accountSettledEvent(10), token2Event],
-      TEST_DELTA_TRANSFORMER,
+      TEST_CLAUSE_EVALUATOR,
     );
 
     expect(account.state.jNonce).toBe(10);
@@ -2422,7 +2422,7 @@ describe('atomic settlement Account transition', () => {
   test('newer AccountSettled nonce clears a stale workspace without activating its post proof', async () => {
     const account = await signedWorkspaceAccount(10);
 
-    applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(12)], TEST_DELTA_TRANSFORMER);
+    applyFinalizedAccountJEvents(account, RIGHT, [accountSettledEvent(12)], TEST_CLAUSE_EVALUATOR);
 
     expect(account.state.jNonce).toBe(12);
     expect(account.state.settlementWorkspace).toBeUndefined();
@@ -2437,7 +2437,7 @@ describe('atomic settlement Account transition', () => {
     applyFinalizedAccountJEvents(account, RIGHT, [
       accountSettledEvent(10),
       accountSettledEvent(12),
-    ], TEST_DELTA_TRANSFORMER);
+    ], TEST_CLAUSE_EVALUATOR);
 
     expect(account.state.jNonce).toBe(12);
     expect(account.state.settlementWorkspace).toBeUndefined();
@@ -2458,7 +2458,7 @@ describe('atomic settlement Account transition', () => {
         account,
         RIGHT,
         [invalidEvent as never],
-        TEST_DELTA_TRANSFORMER,
+        TEST_CLAUSE_EVALUATOR,
       )).toThrow('ACCOUNT_SETTLED_NONCE_INVALID');
     }
   });

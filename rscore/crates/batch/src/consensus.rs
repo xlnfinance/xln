@@ -872,9 +872,9 @@ pub(crate) fn validate_genesis_seed(
             actual: mempool_len,
         });
     }
-    let delta_transformer = seed
+    let clause_evaluator = seed
         .replica
-        .delta_transformer()
+        .clause_evaluator()
         .copied()
         .ok_or(BatchError::WaveCreateTransformer(account_id))?;
 
@@ -906,7 +906,7 @@ pub(crate) fn validate_genesis_seed(
     let envelope = validate_genesis_envelope(account_id, &seed.replica)?;
     let mut replica = AccountReplica::new(seed.replica.owner().clone(), expected_state)
         .map_err(|error| state_error(account_id, &error))?;
-    replica.set_delta_transformer(delta_transformer);
+    replica.set_clause_evaluator(clause_evaluator);
     replica.set_envelope(envelope);
     Ok(AccountConsensus::new(replica))
 }
@@ -1001,7 +1001,7 @@ pub struct LocalGenesisSeedParams {
     pub domain: AccountDomain,
     pub watch_seed: xln_rscore_engine::WatchSeed,
     pub dispute_config: xln_rscore_engine::AccountDisputeConfig,
-    pub delta_transformer: [u8; 20],
+    pub clause_evaluator: [u8; 20],
     pub public_pinned: bool,
     pub policy_rows: Vec<(u32, CanonicalValue)>,
 }
@@ -1013,7 +1013,7 @@ pub fn build_local_genesis_seed(params: LocalGenesisSeedParams) -> Result<Accoun
         domain,
         watch_seed,
         dispute_config,
-        delta_transformer,
+        clause_evaluator,
         public_pinned,
         policy_rows,
     } = params;
@@ -1038,7 +1038,7 @@ pub fn build_local_genesis_seed(params: LocalGenesisSeedParams) -> Result<Accoun
         .map_err(|error| state_error(account_id, &error))?;
     let mut replica =
         AccountReplica::new(owner, state).map_err(|error| state_error(account_id, &error))?;
-    replica.set_delta_transformer(delta_transformer);
+    replica.set_clause_evaluator(clause_evaluator);
     let empty_root = format!("0x{}", hex_of(&[0_u8; 32]));
     let fields = genesis_envelope_fields(&replica, public_pinned, &empty_root);
     let envelope = AccountEnvelope::new(fields, Vec::new())
@@ -1612,7 +1612,7 @@ pub(crate) fn inbound_genesis_account(
         domain: policy.expected_domain.clone(),
         watch_seed,
         dispute_config: envelope.dispute_config,
-        delta_transformer: policy.delta_transformer,
+        clause_evaluator: policy.clause_evaluator,
         public_pinned: false,
         policy_rows: policy.shadow_policy_rows.clone(),
     })?;
@@ -1962,7 +1962,7 @@ mod inbound_genesis_dispute_config_tests {
             expected_domain: domain(),
             shadow_policy_root: [0; 32],
             shadow_policy_rows: Vec::new(),
-            delta_transformer: [0; 20],
+            clause_evaluator: [0; 20],
             public_pinned: false,
             min_own_response_seconds: floor,
         };

@@ -17,12 +17,12 @@ export interface JMachineConfig {
   ticker: string;
   rpcs: string[];
   blockTimeMs: number;
-  entityProviderDeploymentBlock?: number;
+  entityRegistryDeploymentBlock?: number;
   contracts?: {
     depository?: string;
-    entityProvider?: string;
+    entityRegistry?: string;
     account?: string;
-    deltaTransformer?: string;
+    clauseEvaluator?: string;
   };
   createdAt: number;
 }
@@ -95,15 +95,15 @@ export const deriveJMachineCreatedAt = (config: JMachineCreatedAtSeed): number =
 const normalizeContracts = (value: unknown): JMachineConfig['contracts'] | undefined => {
   if (!isRecord(value)) return undefined;
   const depository = normalizeAddress(value['depository']);
-  const entityProvider = normalizeAddress(value['entityProvider']);
+  const entityRegistry = normalizeAddress(value['entityRegistry']);
   const account = normalizeAddress(value['account']);
-  const deltaTransformer = normalizeAddress(value['deltaTransformer']);
-  if (!depository && !entityProvider && !account && !deltaTransformer) return undefined;
+  const clauseEvaluator = normalizeAddress(value['clauseEvaluator']);
+  if (!depository && !entityRegistry && !account && !clauseEvaluator) return undefined;
   return {
     ...(depository ? { depository } : {}),
-    ...(entityProvider ? { entityProvider } : {}),
+    ...(entityRegistry ? { entityRegistry } : {}),
     ...(account ? { account } : {}),
-    ...(deltaTransformer ? { deltaTransformer } : {}),
+    ...(clauseEvaluator ? { clauseEvaluator } : {}),
   };
 };
 
@@ -115,14 +115,14 @@ export function normalizeJMachineConfig(raw: unknown): JMachineConfig | null {
   const chainId = normalizeChainId(raw['chainId']);
   const rpcs = normalizeRpcList(raw['rpcs']);
   const contracts = normalizeContracts(raw['contracts']);
-  const entityProviderDeploymentBlockRaw = raw['entityProviderDeploymentBlock'];
-  const entityProviderDeploymentBlock = Number(entityProviderDeploymentBlockRaw);
+  const entityRegistryDeploymentBlockRaw = raw['entityRegistryDeploymentBlock'];
+  const entityRegistryDeploymentBlock = Number(entityRegistryDeploymentBlockRaw);
   const createdAtRaw = Number(raw['createdAt']);
   if (!name || !ticker || chainId === null) return null;
   if (mode === 'rpc' && rpcs.length !== 1) return null;
   if (
-    entityProviderDeploymentBlockRaw !== undefined &&
-    (!Number.isSafeInteger(entityProviderDeploymentBlock) || entityProviderDeploymentBlock < 1)
+    entityRegistryDeploymentBlockRaw !== undefined &&
+    (!Number.isSafeInteger(entityRegistryDeploymentBlock) || entityRegistryDeploymentBlock < 1)
   ) return null;
   const blockTimeMs = normalizeBlockTimeMs(raw['blockTimeMs'], chainId);
   return {
@@ -132,7 +132,7 @@ export function normalizeJMachineConfig(raw: unknown): JMachineConfig | null {
     ticker,
     rpcs: mode === 'browservm' ? [] : rpcs,
     blockTimeMs,
-    ...(entityProviderDeploymentBlockRaw !== undefined ? { entityProviderDeploymentBlock } : {}),
+    ...(entityRegistryDeploymentBlockRaw !== undefined ? { entityRegistryDeploymentBlock } : {}),
     ...(contracts ? { contracts } : {}),
     createdAt: Number.isFinite(createdAtRaw) && createdAtRaw > 0
       ? Math.floor(createdAtRaw)
@@ -152,7 +152,7 @@ const decodePersistedJMachineConfig = (value: unknown): JMachineConfig => {
   const record = requireUnknownRecord(value, 'J_MACHINE_STORAGE_CONFIG_INVALID');
   rejectExtraKeys(record, [
     'name', 'mode', 'chainId', 'ticker', 'rpcs', 'blockTimeMs',
-    'entityProviderDeploymentBlock', 'contracts', 'createdAt',
+    'entityRegistryDeploymentBlock', 'contracts', 'createdAt',
   ], 'J_MACHINE_STORAGE_CONFIG_EXTRA_FIELD');
   if (
     typeof record['name'] !== 'string' ||
@@ -163,12 +163,12 @@ const decodePersistedJMachineConfig = (value: unknown): JMachineConfig => {
     typeof record['blockTimeMs'] !== 'number' || !Number.isSafeInteger(record['blockTimeMs']) ||
     typeof record['createdAt'] !== 'number' || !Number.isSafeInteger(record['createdAt'])
   ) throw new Error('J_MACHINE_STORAGE_CONFIG_FIELD_INVALID');
-  if (record['entityProviderDeploymentBlock'] !== undefined && (
-    typeof record['entityProviderDeploymentBlock'] !== 'number' || !Number.isSafeInteger(record['entityProviderDeploymentBlock'])
+  if (record['entityRegistryDeploymentBlock'] !== undefined && (
+    typeof record['entityRegistryDeploymentBlock'] !== 'number' || !Number.isSafeInteger(record['entityRegistryDeploymentBlock'])
   )) throw new Error('J_MACHINE_STORAGE_DEPLOYMENT_BLOCK_INVALID');
   if (record['contracts'] !== undefined) {
     const contracts = requireUnknownRecord(record['contracts'], 'J_MACHINE_STORAGE_CONTRACTS_INVALID');
-    rejectExtraKeys(contracts, ['depository', 'entityProvider', 'account', 'deltaTransformer'], 'J_MACHINE_STORAGE_CONTRACTS_EXTRA_FIELD');
+    rejectExtraKeys(contracts, ['depository', 'entityRegistry', 'account', 'clauseEvaluator'], 'J_MACHINE_STORAGE_CONTRACTS_EXTRA_FIELD');
     if (Object.values(contracts).some((address) => address !== undefined && typeof address !== 'string')) {
       throw new Error('J_MACHINE_STORAGE_CONTRACTS_FIELD_INVALID');
     }

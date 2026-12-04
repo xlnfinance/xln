@@ -292,8 +292,8 @@ fn event_abi(value: &Value, path: &str) -> Result<AbiValue, JWatcherError> {
             "ExternalWalletDelta" => 6,
             "SecretRevealed" => 7,
             "HankoBatchProcessed" => 8,
-            "EntityProviderActionExecuted" => 9,
-            "EntityProviderActionCancelled" => 10,
+            "EntityRegistryActionExecuted" => 9,
+            "EntityRegistryActionCancelled" => 10,
             "DebtCreated" => 11,
             "DisputeStarted" => 12,
             "DisputeFinalized" => 13,
@@ -379,13 +379,13 @@ fn event_abi(value: &Value, path: &str) -> Result<AbiValue, JWatcherError> {
         ]),
         "SecretRevealed" => row.extend([t("hashlock")?, t("revealer")?, t("secret")?]),
         "HankoBatchProcessed" => row.extend([b("entityId")?, b("batchHash")?, n("nonce")?]),
-        "EntityProviderActionExecuted" => row.extend([
+        "EntityRegistryActionExecuted" => row.extend([
             b("entityId")?,
             big("actionNonce")?,
             b("actionHash")?,
             n("actionKind")?,
         ]),
-        "EntityProviderActionCancelled" => row.extend([
+        "EntityRegistryActionCancelled" => row.extend([
             b("entityId")?,
             big("actionNonce")?,
             b("cancelledActionHash")?,

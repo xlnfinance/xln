@@ -6,7 +6,7 @@ import {
   boardHashOf,
   buildFoundationAction,
   deployDepositoryStack,
-  deployEntityProvider,
+  deployEntityRegistry,
   deriveHardhatPrivateKey,
   encodeSingleSignerBoard,
   entityTransferFromTreasury,
@@ -27,7 +27,7 @@ const actionArgumentsHash = (types: string[], values: unknown[]): string =>
 describe('Foundation authority', function () {
   async function fixture() {
     const signers = await ethers.getSigners();
-    const provider = await deployEntityProvider(signers[0]!.address);
+    const provider = await deployEntityRegistry(signers[0]!.address);
     const registerEntity = async (signerIndex: number): Promise<bigint> => {
       const encodedBoard = encodeSingleSignerBoard(signers[signerIndex]!.address);
       const authorization = await buildFoundationAction(
@@ -61,7 +61,7 @@ describe('Foundation authority', function () {
       calls => Promise.all(calls.map(call => ethers.provider.send(call.method, call.params))),
       payload => watcherDebugEvents.push(payload),
     );
-    // Only Foundation authority through EntityProvider may list: neither an
+    // Only Foundation authority through EntityRegistry may list: neither an
     // unrelated EOA nor the deployment admin has direct Depository authority.
     await expect(
       depository.connect(signers[1]).registerExternalToken(0, tokenAddress, 0),

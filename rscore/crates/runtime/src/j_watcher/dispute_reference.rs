@@ -300,7 +300,7 @@ pub(super) fn refill(
             .start_blocks
             .get(&pair(log)?)
             .copied()
-            .or(config.entity_provider_deployment_block)
+            .or(config.entity_registry_deployment_block)
             .ok_or(JWatcherError::DisputeReferenceUnavailable(
                 "start-block-missing",
             ))?;

@@ -42,14 +42,14 @@ test('verified financial WAL replay leaves no historic storage marks in the next
     depositoryAddress: '0x000000000000000000000000000000000000dEaD',
     // Explicit test floor: fixtures sign short dispute windows.
     accountDisputeFloorSeconds: 10,
-    entityProviderAddress: '0x000000000000000000000000000000000000bEEF',
+    entityRegistryAddress: '0x000000000000000000000000000000000000bEEF',
   };
   env.activeJurisdiction = jurisdiction.name;
   env.state.jReplicas.set(jurisdiction.name, createTestJReplica({
     name: jurisdiction.name, chainId: jurisdiction.chainId,
-    contracts: { depository: jurisdiction.depositoryAddress, entityProvider: jurisdiction.entityProviderAddress,
+    contracts: { depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress,
       account: '0x000000000000000000000000000000000000ac01',
-      deltaTransformer: '0x000000000000000000000000000000000000de17' },
+      clauseEvaluator: '0x000000000000000000000000000000000000de17' },
   }));
   let recovered: RuntimeReplica | null = null;
   const account = (runtime: RuntimeReplica) => {

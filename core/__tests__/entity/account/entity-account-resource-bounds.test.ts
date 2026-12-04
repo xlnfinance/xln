@@ -48,7 +48,7 @@ const jurisdiction: JurisdictionConfig = {
   // Explicit test floor: fixtures sign short dispute windows.
   accountDisputeFloorSeconds: 10,
   depositoryAddress: `0x${'44'.repeat(20)}`,
-  entityProviderAddress: `0x${'55'.repeat(20)}`,
+  entityRegistryAddress: `0x${'55'.repeat(20)}`,
 };
 
 const makeAccount = (mempool: AccountTx[] = []): AccountReplica => ({
@@ -326,12 +326,12 @@ test('only an accepted signed genesis can reserve an Account slot', async () => 
     name: 'resource-bounds',
     chainId: jurisdiction.chainId,
     rpcs: [],
-    contracts: { depository: jurisdiction.depositoryAddress, entityProvider: jurisdiction.entityProviderAddress },
+    contracts: { depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress },
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
       account: `0x${'66'.repeat(20)}`,
-      deltaTransformer: `0x${'77'.repeat(20)}`,
+      clauseEvaluator: `0x${'77'.repeat(20)}`,
     },
     blockNumber: 0n,
     stateRoot: null,

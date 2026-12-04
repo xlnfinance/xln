@@ -259,7 +259,7 @@ export const hydrateEntityStateFromStorage = (options: {
       },
     ),
     ...withDefinedProperty('jBatchState', core.jBatchState),
-    ...withDefinedProperty('entityProviderActionState', core.entityProviderActionState),
+    ...withDefinedProperty('entityRegistryActionState', core.entityRegistryActionState),
     ...withDefinedProperty('outDebtsByToken', core.outDebtsByToken),
     ...withDefinedProperty('inDebtsByToken', core.inDebtsByToken),
     ...withDefinedProperty('orderbookExt', orderbookExt),

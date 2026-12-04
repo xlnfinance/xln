@@ -48,16 +48,16 @@ export type JurisdictionGossipAnnouncement = Readonly<{
   chainId: number;
   deployer: string;
   foundationRecipient: string;
-  entityProviderDeploymentBlock: number;
+  entityRegistryDeploymentBlock: number;
   contracts: Readonly<{
     account: string;
     depositoryBounds: string;
     hashLadderRegistry: string;
     nftCustody: string;
     hankoVerifier: string;
-    entityProvider: string;
+    entityRegistry: string;
     depository: string;
-    deltaTransformer: string;
+    clauseEvaluator: string;
   }>;
   stablecoin: Readonly<{ symbol: 'USDT'; address: string; tokenId: 1; decimals: 6 }>;
   signerId: string;
@@ -69,11 +69,11 @@ type UnsignedAnnouncement = Omit<JurisdictionGossipAnnouncement, 'signature'>;
 const ROOT_KEYS = [
   'domain', 'stackVersion', 'scope', 'key', 'name', 'rpcUrl', 'blockTimeMs',
   'currency', 'explorer', 'chainId', 'deployer', 'foundationRecipient',
-  'entityProviderDeploymentBlock', 'contracts', 'stablecoin', 'signerId', 'signature',
+  'entityRegistryDeploymentBlock', 'contracts', 'stablecoin', 'signerId', 'signature',
 ] as const;
 const CONTRACT_KEYS = [
   'account', 'depositoryBounds', 'hashLadderRegistry', 'nftCustody',
-  'hankoVerifier', 'entityProvider', 'depository', 'deltaTransformer',
+  'hankoVerifier', 'entityRegistry', 'depository', 'clauseEvaluator',
 ] as const;
 
 const boundedText = (value: unknown, code: string, maxBytes: number): string => {
@@ -183,7 +183,7 @@ const decodeAnnouncement = (
     chainId: requireBoundaryInteger(record['chainId'], 'JURISDICTION_GOSSIP_CHAIN_ID_INVALID', 1),
     deployer: canonicalAddress(record['deployer'], 'JURISDICTION_GOSSIP_DEPLOYER_INVALID'),
     foundationRecipient: canonicalAddress(record['foundationRecipient'], 'JURISDICTION_GOSSIP_FOUNDATION_INVALID'),
-    entityProviderDeploymentBlock: requireBoundaryInteger(record['entityProviderDeploymentBlock'], 'JURISDICTION_GOSSIP_DEPLOYMENT_BLOCK_INVALID', 1),
+    entityRegistryDeploymentBlock: requireBoundaryInteger(record['entityRegistryDeploymentBlock'], 'JURISDICTION_GOSSIP_DEPLOYMENT_BLOCK_INVALID', 1),
     contracts,
     stablecoin: {
       symbol: 'USDT',

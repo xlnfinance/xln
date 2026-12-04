@@ -71,7 +71,7 @@ export const LIMITS = {
   MAX_ACCOUNT_SWAP_OFFERS: 50,
 
   /**
-   * Same-j offers become one signed DeltaTransformer program. Thirty-two offers
+   * Same-j offers become one signed ClauseEvaluator program. Thirty-two offers
    * preserve a full price ladder on both sides while leaving storage-proof headroom.
    * More market depth belongs in additional maker Entity Accounts.
    */

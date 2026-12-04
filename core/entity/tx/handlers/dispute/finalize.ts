@@ -10,7 +10,7 @@ import {
   batchOpCount,
   J_BATCH_CONTRACT_LIMITS,
 } from '../../../../jurisdiction/machine/batch';
-import { requireAccountDeltaTransformerAddress } from '../../../../account/consensus/helpers';
+import { requireAccountClauseEvaluatorAddress } from '../../../../account/consensus/helpers';
 import { collectKnownDisputeSecretsForState } from '../../../dispute-arguments';
 import { isUsableContractAddress } from '../../../../jurisdiction/machine/contract-address';
 import { shortId } from '../../../../support/logger';
@@ -57,10 +57,10 @@ const collectRegistryPublication = (
       )
     : [];
   const transformerAddress = secrets.length > 0
-    ? requireAccountDeltaTransformerAddress(env.state, account.state)
+    ? requireAccountClauseEvaluatorAddress(env.state, account.state)
     : '';
   if (secrets.length > 0 && !isUsableContractAddress(transformerAddress)) {
-    throw haltRuntimeFailure("DISPUTE_FINALIZE_MISSING_DELTA_TRANSFORMER_ADDRESS", 'DISPUTE_FINALIZE_MISSING_DELTA_TRANSFORMER_ADDRESS');
+    throw haltRuntimeFailure("DISPUTE_FINALIZE_MISSING_CLAUSE_EVALUATOR_ADDRESS", 'DISPUTE_FINALIZE_MISSING_CLAUSE_EVALUATOR_ADDRESS');
   }
   return { secrets, transformerAddress };
 };
@@ -87,7 +87,7 @@ const resolveFinalizeSubmitNotBefore = (
 
   const pullDeadline = proofBodyPullDeadline(
     selection.finalProofbody,
-    requireAccountDeltaTransformerAddress(env.state, account.state),
+    requireAccountClauseEvaluatorAddress(env.state, account.state),
   );
   const hasPulls = pullDeadline !== undefined;
   const callerIsLeft = account.state.leftEntity === state.entityId;
@@ -219,7 +219,7 @@ const selectedCrossJurisdictionRecoveryIsReady = (
   const nowSec = unixMsToUnixSFloor(toUnixMs(Number(state.timestamp || 0)));
   // One canonical clock: the signed Target slot remains writable until the
   // local on-chain disputeTimeout. Before it, missing ports wait; at/after it,
-  // DeltaTransformer deterministically reads the latest target slot or zero.
+  // ClauseEvaluator deterministically reads the latest target slot or zero.
   if (timeoutSec > 0 && nowSec >= timeoutSec) return true;
   if (state.crontabState) {
     scheduleHook(state.crontabState, {

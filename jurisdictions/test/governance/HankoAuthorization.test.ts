@@ -3,7 +3,7 @@ import hre from "hardhat";
 const { ethers, networkHelpers } = await hre.network.getOrCreate("hardhat");
 const { loadFixture } = networkHelpers;
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers.js";
-import type { Depository, EntityProvider } from "../../typechain-types/index.js";
+import type { Depository, EntityRegistry } from "../../typechain-types/index.js";
 import {
   addressEntityId,
   buildClaimsHanko,
@@ -11,7 +11,7 @@ import {
   buildSingleSignerHanko,
   computeDepositoryBatchHash,
   deployDepositoryStack,
-  deployEntityProvider,
+  deployEntityRegistry,
   deriveHardhatPrivateKey,
   emptyBatch,
   encodeBatch,
@@ -113,7 +113,7 @@ function buildClaimHanko(
  */
 describe("Hanko Authorization", function () {
   let depository: Depository;
-  let entityProvider: EntityProvider;
+  let entityRegistry: EntityRegistry;
   let admin: HardhatEthersSigner;
   let entity1: HardhatEthersSigner;
   let entity2: HardhatEthersSigner;
@@ -121,12 +121,12 @@ describe("Hanko Authorization", function () {
   async function deployFixture() {
     [admin, entity1, entity2] = await ethers.getSigners();
 
-    // Deploy EntityProvider
-    entityProvider = await deployEntityProvider(admin.address);
+    // Deploy EntityRegistry
+    entityRegistry = await deployEntityRegistry(admin.address);
 
-    ({ depository } = await deployDepositoryStack(await entityProvider.getAddress()));
+    ({ depository } = await deployDepositoryStack(await entityRegistry.getAddress()));
 
-    return { depository, entityProvider, admin, entity1, entity2 };
+    return { depository, entityRegistry, admin, entity1, entity2 };
   }
 
   it("processBatch rejects invalid Hanko", async function () {
@@ -157,13 +157,13 @@ describe("Hanko Authorization", function () {
   });
 
   it("bounds Hanko bytes and aggregate entity slots before quadratic verification", async function () {
-    const { entityProvider } = await loadFixture(deployFixture);
+    const { entityRegistry } = await loadFixture(deployFixture);
     await expect(
-      entityProvider.verifyHankoSignature(
+      entityRegistry.verifyHankoSignature(
         ethers.hexlify(new Uint8Array(64 * 1024 + 1)),
         ethers.ZeroHash,
       )
-    ).to.be.revertedWithCustomError(entityProvider, "HankoProofTooLarge");
+    ).to.be.revertedWithCustomError(entityRegistry, "HankoProofTooLarge");
 
     const oversizedShape = ethers.AbiCoder.defaultAbiCoder().encode(HANKO_ABI, [[
       Array.from({ length: 257 }, (_, index) => ethers.zeroPadValue(ethers.toBeHex(index + 1), 32)),
@@ -172,12 +172,12 @@ describe("Hanko Authorization", function () {
       [],
     ]]);
     await expect(
-      entityProvider.verifyHankoSignature(oversizedShape, ethers.ZeroHash)
-    ).to.be.revertedWithCustomError(entityProvider, "HankoProofTooLarge");
+      entityRegistry.verifyHankoSignature(oversizedShape, ethers.ZeroHash)
+    ).to.be.revertedWithCustomError(entityRegistry, "HankoProofTooLarge");
   });
 
   it("processBatch accepts a correctly signed single-signer reserve transfer", async function () {
-    const { depository, entityProvider, entity1, entity2 } = await loadFixture(deployFixture);
+    const { depository, entityRegistry, entity1, entity2 } = await loadFixture(deployFixture);
 
     const entity1Id = singleSignerLazyEntityId(entity1.address);
     const entity2Id = addressEntityId(entity2.address);
@@ -235,7 +235,7 @@ describe("Hanko Authorization", function () {
   });
 
   it("rejects Hanko claim weights that would truncate below the board hash width", async function () {
-    const { entityProvider, entity1, entity2 } = await loadFixture(deployFixture);
+    const { entityRegistry, entity1, entity2 } = await loadFixture(deployFixture);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("weight truncation"));
     const entity1Member = addressEntityId(entity1.address);
     const entity2Member = addressEntityId(entity2.address);
@@ -259,12 +259,12 @@ describe("Hanko Authorization", function () {
     );
 
     await expect(
-      entityProvider.verifyHankoSignature(maliciousHanko, hash),
-    ).to.be.revertedWithCustomError(entityProvider, "InvalidHankoWeight");
+      entityRegistry.verifyHankoSignature(maliciousHanko, hash),
+    ).to.be.revertedWithCustomError(entityRegistry, "InvalidHankoWeight");
   });
 
   it("rejects one recovered EOA repeated across signature slots", async function () {
-    const { entityProvider, entity1 } = await loadFixture(deployFixture);
+    const { entityRegistry, entity1 } = await loadFixture(deployFixture);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("duplicate recovered EOA"));
     const member = addressEntityId(entity1.address);
     const lazyEntityId = boardHash(100, [member, member], [60, 40]);
@@ -279,12 +279,12 @@ describe("Hanko Authorization", function () {
       100n,
     );
 
-    await expect(entityProvider.verifyHankoSignature(hanko, hash))
-      .to.be.revertedWithCustomError(entityProvider, "DuplicateHankoSigner");
+    await expect(entityRegistry.verifyHankoSignature(hanko, hash))
+      .to.be.revertedWithCustomError(entityRegistry, "DuplicateHankoSigner");
   });
 
   it("rejects one signature slot repeated inside a board claim", async function () {
-    const { entityProvider, entity1 } = await loadFixture(deployFixture);
+    const { entityRegistry, entity1 } = await loadFixture(deployFixture);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("duplicate board index"));
     const member = addressEntityId(entity1.address);
     const lazyEntityId = boardHash(100, [member, member], [60, 40]);
@@ -298,12 +298,12 @@ describe("Hanko Authorization", function () {
       100n,
     );
 
-    await expect(entityProvider.verifyHankoSignature(hanko, hash))
-      .to.be.revertedWithCustomError(entityProvider, "DuplicateHankoEntityIndex");
+    await expect(entityRegistry.verifyHankoSignature(hanko, hash))
+      .to.be.revertedWithCustomError(entityRegistry, "DuplicateHankoEntityIndex");
   });
 
   it("rejects duplicate board members reached through distinct placeholder slots", async function () {
-    const { entityProvider, entity1, entity2 } = await loadFixture(deployFixture);
+    const { entityRegistry, entity1, entity2 } = await loadFixture(deployFixture);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("duplicate resolved board member"));
     const signer = addressEntityId(entity1.address);
     const repeatedPlaceholder = addressEntityId(entity2.address);
@@ -322,12 +322,12 @@ describe("Hanko Authorization", function () {
       1n,
     );
 
-    await expect(entityProvider.verifyHankoSignature(hanko, hash))
-      .to.be.revertedWithCustomError(entityProvider, "DuplicateHankoPlaceholder");
+    await expect(entityRegistry.verifyHankoSignature(hanko, hash))
+      .to.be.revertedWithCustomError(entityRegistry, "DuplicateHankoPlaceholder");
   });
 
   it("keeps a legitimate distinct quorum valid when signature and board order differ", async function () {
-    const { entityProvider, entity1, entity2 } = await loadFixture(deployFixture);
+    const { entityRegistry, entity1, entity2 } = await loadFixture(deployFixture);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("distinct quorum reordered"));
     const firstMember = addressEntityId(entity1.address);
     const secondMember = addressEntityId(entity2.address);
@@ -342,13 +342,13 @@ describe("Hanko Authorization", function () {
       100n,
     );
 
-    const [recoveredEntityId, valid] = await entityProvider.verifyHankoSignature(hanko, hash);
+    const [recoveredEntityId, valid] = await entityRegistry.verifyHankoSignature(hanko, hash);
     expect(valid).to.equal(true);
     expect(recoveredEntityId).to.equal(lazyEntityId);
   });
 
   it("accepts reordered recovered signer slots when indexes reconstruct the exact board", async function () {
-    const { entityProvider, entity1, entity2 } = await loadFixture(deployFixture);
+    const { entityRegistry, entity1, entity2 } = await loadFixture(deployFixture);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("descending recovered signer slots"));
     const firstMember = addressEntityId(entity1.address);
     const secondMember = addressEntityId(entity2.address);
@@ -364,13 +364,13 @@ describe("Hanko Authorization", function () {
       100n,
     );
 
-    const [recoveredEntityId, valid] = await entityProvider.verifyHankoSignature(hanko, hash);
+    const [recoveredEntityId, valid] = await entityRegistry.verifyHankoSignature(hanko, hash);
     expect(valid).to.equal(true);
     expect(recoveredEntityId).to.equal(lazyEntityId);
   });
 
   it("accepts reordered placeholder slots when indexes reconstruct the exact board", async function () {
-    const { entityProvider, admin, entity1, entity2 } = await loadFixture(deployFixture);
+    const { entityRegistry, admin, entity1, entity2 } = await loadFixture(deployFixture);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("descending placeholder slots"));
     const signer = addressEntityId(entity1.address);
     const placeholders = [addressEntityId(admin.address), addressEntityId(entity2.address)];
@@ -386,13 +386,13 @@ describe("Hanko Authorization", function () {
       1n,
     );
 
-    const [recoveredEntityId, valid] = await entityProvider.verifyHankoSignature(hanko, hash);
+    const [recoveredEntityId, valid] = await entityRegistry.verifyHankoSignature(hanko, hash);
     expect(valid).to.equal(true);
     expect(recoveredEntityId).to.equal(lazyEntityId);
   });
 
   it("rejects unused signature, placeholder, and sibling-claim proof material", async function () {
-    const { entityProvider, entity1, entity2 } = await loadFixture(deployFixture);
+    const { entityRegistry, entity1, entity2 } = await loadFixture(deployFixture);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("minimal recursive hanko"));
     const first = addressEntityId(entity1.address);
     const second = addressEntityId(entity2.address);
@@ -405,8 +405,8 @@ describe("Hanko Authorization", function () {
       [],
       [[firstEntity, [1], [1], 1]],
     );
-    await expect(entityProvider.verifyHankoSignature(unusedSignature, hash))
-      .to.be.revertedWithCustomError(entityProvider, "UnusedHankoSignature");
+    await expect(entityRegistry.verifyHankoSignature(unusedSignature, hash))
+      .to.be.revertedWithCustomError(entityRegistry, "UnusedHankoSignature");
 
     const unusedPlaceholder = buildClaimsHanko(
       hash,
@@ -414,8 +414,8 @@ describe("Hanko Authorization", function () {
       [second],
       [[firstEntity, [1], [1], 1]],
     );
-    await expect(entityProvider.verifyHankoSignature(unusedPlaceholder, hash))
-      .to.be.revertedWithCustomError(entityProvider, "UnusedHankoPlaceholder");
+    await expect(entityRegistry.verifyHankoSignature(unusedPlaceholder, hash))
+      .to.be.revertedWithCustomError(entityRegistry, "UnusedHankoPlaceholder");
 
     const unreachableSibling = buildClaimsHanko(
       hash,
@@ -426,12 +426,12 @@ describe("Hanko Authorization", function () {
         [secondEntity, [0], [1], 1],
       ],
     );
-    await expect(entityProvider.verifyHankoSignature(unreachableSibling, hash))
-      .to.be.revertedWithCustomError(entityProvider, "UnusedHankoClaim");
+    await expect(entityRegistry.verifyHankoSignature(unreachableSibling, hash))
+      .to.be.revertedWithCustomError(entityRegistry, "UnusedHankoClaim");
   });
 
   it("accepts a raw 65-byte signature as the signer's own lazy 1-of-1 entity", async function () {
-    const { depository, entityProvider, entity1, entity2 } = await loadFixture(deployFixture);
+    const { depository, entityRegistry, entity1, entity2 } = await loadFixture(deployFixture);
     const privateKey = deriveHardhatPrivateKey(1);
     const lazyId = singleSignerLazyEntityId(entity1.address);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("raw signature shortcut"));
@@ -441,16 +441,16 @@ describe("Hanko Authorization", function () {
     const envelope = buildSingleSignerHanko(lazyId, hash, privateKey);
     expect(ethers.dataLength(envelope)).to.be.greaterThan(65);
     // Same verdict and the same id from both shapes, in both verification modes.
-    expect(await entityProvider.verifyHankoSignature(raw, hash)).to.deep.equal([lazyId, true]);
-    expect(await entityProvider.verifyCurrentHankoSignature(raw, hash)).to.deep.equal([lazyId, true]);
-    expect(await entityProvider.verifyHankoSignature(envelope, hash)).to.deep.equal([lazyId, true]);
-    expect(await entityProvider.verifyCurrentHankoSignature(envelope, hash)).to.deep.equal([lazyId, true]);
+    expect(await entityRegistry.verifyHankoSignature(raw, hash)).to.deep.equal([lazyId, true]);
+    expect(await entityRegistry.verifyCurrentHankoSignature(raw, hash)).to.deep.equal([lazyId, true]);
+    expect(await entityRegistry.verifyHankoSignature(envelope, hash)).to.deep.equal([lazyId, true]);
+    expect(await entityRegistry.verifyCurrentHankoSignature(envelope, hash)).to.deep.equal([lazyId, true]);
     // v may be encoded as 0/1 instead of 27/28.
     const v = BigInt(ethers.dataSlice(raw, 64, 65));
     const rawV01 = ethers.concat([ethers.dataSlice(raw, 0, 64), ethers.toBeHex(v - 27n, 1)]);
-    expect(await entityProvider.verifyHankoSignature(rawV01, hash)).to.deep.equal([lazyId, true]);
+    expect(await entityRegistry.verifyHankoSignature(rawV01, hash)).to.deep.equal([lazyId, true]);
     // A different hash recovers a different key, i.e. a different lazy entity.
-    const [otherId, otherOk] = await entityProvider.verifyHankoSignature(raw, ethers.keccak256("0x01"));
+    const [otherId, otherOk] = await entityRegistry.verifyHankoSignature(raw, ethers.keccak256("0x01"));
     expect(otherOk).to.equal(true);
     expect(otherId).to.not.equal(lazyId);
 
@@ -476,7 +476,7 @@ describe("Hanko Authorization", function () {
   });
 
   it("rejects malformed raw signatures: high-s and bad v fail softly, wrong lengths do not decode", async function () {
-    const { depository, entityProvider, entity1 } = await loadFixture(deployFixture);
+    const { depository, entityRegistry, entity1 } = await loadFixture(deployFixture);
     const privateKey = deriveHardhatPrivateKey(1);
     const lazyId = singleSignerLazyEntityId(entity1.address);
     const encoded = encodeBatch(emptyBatch());
@@ -484,32 +484,32 @@ describe("Hanko Authorization", function () {
     const batchHash = await computeDepositoryBatchHash(depository, lazyId, encoded, nonce);
     const signature = new ethers.SigningKey(privateKey).sign(ethers.getBytes(batchHash));
     const good = signature.serialized;
-    expect(await entityProvider.verifyHankoSignature(good, batchHash)).to.deep.equal([lazyId, true]);
+    expect(await entityRegistry.verifyHankoSignature(good, batchHash)).to.deep.equal([lazyId, true]);
 
     const highS = ethers.concat([
       signature.r,
       ethers.toBeHex(SECP256K1_N - BigInt(signature.s), 32),
       ethers.toBeHex(signature.v === 28 ? 27 : 28, 1),
     ]);
-    expect(await entityProvider.verifyHankoSignature(highS, batchHash)).to.deep.equal([ethers.ZeroHash, false]);
+    expect(await entityRegistry.verifyHankoSignature(highS, batchHash)).to.deep.equal([ethers.ZeroHash, false]);
     await expect(depository.processBatch(lazyId, encoded, highS, nonce)).to.be.revertedWithCustomError(depository, "E4");
 
     const badV = ethers.concat([signature.r, signature.s, "0x1d"]); // v = 29
-    expect(await entityProvider.verifyHankoSignature(badV, batchHash)).to.deep.equal([ethers.ZeroHash, false]);
+    expect(await entityRegistry.verifyHankoSignature(badV, batchHash)).to.deep.equal([ethers.ZeroHash, false]);
     await expect(depository.processBatch(lazyId, encoded, badV, nonce)).to.be.revertedWithCustomError(depository, "E4");
 
     // 64 or 66 bytes are neither the raw shape nor a valid abi.encode(HankoBytes).
     const short = ethers.dataSlice(good, 0, 64);
     const long = ethers.concat([good, "0x00"]);
-    await expect(entityProvider.verifyHankoSignature(short, batchHash)).to.be.revert(ethers);
-    await expect(entityProvider.verifyHankoSignature(long, batchHash)).to.be.revert(ethers);
+    await expect(entityRegistry.verifyHankoSignature(short, batchHash)).to.be.revert(ethers);
+    await expect(entityRegistry.verifyHankoSignature(long, batchHash)).to.be.revert(ethers);
     await expect(depository.processBatch(lazyId, encoded, short, nonce)).to.be.revert(ethers);
     await expect(depository.processBatch(lazyId, encoded, long, nonce)).to.be.revert(ethers);
     expect(await depository.entityNonces(lazyId)).to.equal(0n);
   });
 
   it("binds all three Board delays into the lazy Entity id", async function () {
-    const { entityProvider } = await loadFixture(deployFixture);
+    const { entityRegistry } = await loadFixture(deployFixture);
     const privateKey = ethers.toBeHex(1n, 32);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("xln:hanko:v1:golden"));
     const member = addressEntityId(ethers.computeAddress(new ethers.SigningKey(privateKey).publicKey));
@@ -524,11 +524,11 @@ describe("Hanko Authorization", function () {
     expect(entityId).to.equal("0xe3d6aa2ac02777d0796e2996d73c3e203011357aff8b877ee86beab827a8e4f0");
     // Golden over the single 4-field envelope (memberSignatures = []).
     expect(ethers.keccak256(hanko)).to.equal("0x2ff6529255ffbfc79b506c9c3dce1a61bf644942ad38b5c1dcbd63617af6173f");
-    expect(await entityProvider.verifyHankoSignature(hanko, hash)).to.deep.equal([entityId, true]);
+    expect(await entityRegistry.verifyHankoSignature(hanko, hash)).to.deep.equal([entityId, true]);
   });
 
   it("rejects an Entity claim as the default proposer at member zero", async function () {
-    const { entityProvider, entity1 } = await loadFixture(deployFixture);
+    const { entityRegistry, entity1 } = await loadFixture(deployFixture);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("entity proposer forbidden"));
     const childId = singleSignerLazyEntityId(entity1.address);
     const parentId = boardHash(1, [childId], [1]);
@@ -536,12 +536,12 @@ describe("Hanko Authorization", function () {
       [childId, [0], [1], 1],
       [parentId, [1], [1], 1],
     ]);
-    await expect(entityProvider.verifyHankoSignature(hanko, hash))
-      .to.be.revertedWithCustomError(entityProvider, "InvalidHankoFirstMember");
+    await expect(entityRegistry.verifyHankoSignature(hanko, hash))
+      .to.be.revertedWithCustomError(entityRegistry, "InvalidHankoFirstMember");
   });
 
   it("verifies an EOA-anchored parent from an already-verified child claim", async function () {
-    const { entityProvider, entity1, entity2 } = await loadFixture(deployFixture);
+    const { entityRegistry, entity1, entity2 } = await loadFixture(deployFixture);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("recursive child parent"));
     const childId = singleSignerLazyEntityId(entity1.address);
     const anchor = addressEntityId(admin.address);
@@ -551,13 +551,13 @@ describe("Hanko Authorization", function () {
       [parentId, [0, 2], [1, 1], 1],
     ]);
 
-    expect(await entityProvider.verifyHankoSignature(hanko, hash)).to.deep.equal([parentId, true]);
+    expect(await entityRegistry.verifyHankoSignature(hanko, hash)).to.deep.equal([parentId, true]);
   });
 
   it("binds every registered child claim to its on-chain board", async function () {
-    const { entityProvider, admin, entity1 } = await loadFixture(deployFixture);
+    const { entityRegistry, admin, entity1 } = await loadFixture(deployFixture);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("registered recursive child"));
-    await entityProvider.registerNumberedEntity(encodeSingleSignerBoard(entity1.address));
+    await entityRegistry.registerNumberedEntity(encodeSingleSignerBoard(entity1.address));
     const childId = ethers.zeroPadValue(ethers.toBeHex(2), 32);
     const anchor = addressEntityId(admin.address);
     const parentId = boardHash(1, [anchor, childId], [1, 1]);
@@ -566,18 +566,18 @@ describe("Hanko Authorization", function () {
       [parentId, [0, 2], [1, 1], 1],
     ]);
 
-    expect(await entityProvider.verifyHankoSignature(hanko, hash)).to.deep.equal([parentId, true]);
+    expect(await entityRegistry.verifyHankoSignature(hanko, hash)).to.deep.equal([parentId, true]);
 
     const forgedChild = buildClaimsHanko(hash, [deriveHardhatPrivateKey(2)], [anchor], [
       [childId, [1], [1], 1],
       [parentId, [0, 2], [1, 1], 1],
     ]);
-    expect(await entityProvider.verifyHankoSignature(forgedChild, hash))
+    expect(await entityRegistry.verifyHankoSignature(forgedChild, hash))
       .to.deep.equal([ethers.ZeroHash, false]);
   });
 
   it("rejects self and future claim references", async function () {
-    const { entityProvider, entity1, entity2 } = await loadFixture(deployFixture);
+    const { entityRegistry, entity1, entity2 } = await loadFixture(deployFixture);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("recursive claim order"));
     const childId = singleSignerLazyEntityId(entity1.address);
     const anchor = addressEntityId(entity2.address);
@@ -586,39 +586,39 @@ describe("Hanko Authorization", function () {
       [parentId, [0, 3], [1, 1], 1],
       [childId, [1], [1], 1],
     ]);
-    await expect(entityProvider.verifyHankoSignature(futureReference, hash))
-      .to.be.revertedWithCustomError(entityProvider, "InvalidHankoClaimOrder");
+    await expect(entityRegistry.verifyHankoSignature(futureReference, hash))
+      .to.be.revertedWithCustomError(entityRegistry, "InvalidHankoClaimOrder");
 
     const selfReference = buildClaimsHanko(hash, [deriveHardhatPrivateKey(1)], [anchor], [
       [childId, [0, 2], [1, 1], 1],
     ]);
-    await expect(entityProvider.verifyHankoSignature(selfReference, hash))
-      .to.be.revertedWithCustomError(entityProvider, "InvalidHankoClaimOrder");
+    await expect(entityRegistry.verifyHankoSignature(selfReference, hash))
+      .to.be.revertedWithCustomError(entityRegistry, "InvalidHankoClaimOrder");
   });
 
   it("rejects duplicate claim Entity ids", async function () {
-    const { entityProvider, entity1 } = await loadFixture(deployFixture);
+    const { entityRegistry, entity1 } = await loadFixture(deployFixture);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("duplicate recursive claim"));
     const childId = singleSignerLazyEntityId(entity1.address);
     const duplicate = buildClaimsHanko(hash, [deriveHardhatPrivateKey(1)], [], [
       [childId, [0], [1], 1],
       [childId, [0], [1], 1],
     ]);
-    await expect(entityProvider.verifyHankoSignature(duplicate, hash))
-      .to.be.revertedWithCustomError(entityProvider, "DuplicateHankoClaimEntity");
+    await expect(entityRegistry.verifyHankoSignature(duplicate, hash))
+      .to.be.revertedWithCustomError(entityRegistry, "DuplicateHankoClaimEntity");
   });
 
   it("canonical Hanko verification uses the current board of a registered entity", async function () {
-    const { entityProvider, entity1 } = await loadFixture(deployFixture);
+    const { entityRegistry, entity1 } = await loadFixture(deployFixture);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("indexed recovery"));
     const boardHash = singleSignerLazyEntityId(entity1.address);
 
-    const tx = await entityProvider.registerNumberedEntity(encodeSingleSignerBoard(entity1.address));
+    const tx = await entityRegistry.registerNumberedEntity(encodeSingleSignerBoard(entity1.address));
     const receipt = await tx.wait();
     const event = receipt?.logs
       .map((log) => {
         try {
-          return entityProvider.interface.parseLog(log);
+          return entityRegistry.interface.parseLog(log);
         } catch {
           return null;
         }
@@ -627,45 +627,45 @@ describe("Hanko Authorization", function () {
     const entityNumber = event?.args?.entityNumber as bigint;
     const entityId = ethers.zeroPadValue(ethers.toBeHex(entityNumber), 32);
 
-    const [registered] = await entityProvider.getEntityInfo(entityId);
+    const [registered] = await entityRegistry.getEntityInfo(entityId);
     expect(registered).to.equal(true);
     const hanko = buildSingleSignerHanko(entityId, hash, deriveHardhatPrivateKey(1));
-    const [recoveredEntityId, valid] = await entityProvider.verifyHankoSignature(hanko, hash);
+    const [recoveredEntityId, valid] = await entityRegistry.verifyHankoSignature(hanko, hash);
     expect(valid).to.equal(true);
     expect(recoveredEntityId).to.equal(entityId);
   });
 
   it("binds a shared board independently to every registered entity id", async function () {
-    const { entityProvider, entity1, entity2 } = await loadFixture(deployFixture);
+    const { entityRegistry, entity1, entity2 } = await loadFixture(deployFixture);
     const boardHash = singleSignerLazyEntityId(entity1.address);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("shared board principals"));
 
-    await entityProvider.registerNumberedEntity(encodeSingleSignerBoard(entity1.address));
-    await entityProvider.registerNumberedEntity(encodeSingleSignerBoard(entity1.address));
+    await entityRegistry.registerNumberedEntity(encodeSingleSignerBoard(entity1.address));
+    await entityRegistry.registerNumberedEntity(encodeSingleSignerBoard(entity1.address));
     const firstId = ethers.zeroPadValue(ethers.toBeHex(2), 32);
     const secondId = ethers.zeroPadValue(ethers.toBeHex(3), 32);
-    expect((await entityProvider.entities(firstId)).currentBoardHash).to.equal(boardHash);
-    expect((await entityProvider.entities(secondId)).currentBoardHash).to.equal(boardHash);
+    expect((await entityRegistry.entities(firstId)).currentBoardHash).to.equal(boardHash);
+    expect((await entityRegistry.entities(secondId)).currentBoardHash).to.equal(boardHash);
 
     const firstHanko = buildSingleSignerHanko(firstId, hash, deriveHardhatPrivateKey(1));
     const secondHanko = buildSingleSignerHanko(secondId, hash, deriveHardhatPrivateKey(1));
-    expect(await entityProvider.verifyHankoSignature(firstHanko, hash)).to.deep.equal([firstId, true]);
-    expect(await entityProvider.verifyHankoSignature(secondHanko, hash)).to.deep.equal([secondId, true]);
+    expect(await entityRegistry.verifyHankoSignature(firstHanko, hash)).to.deep.equal([firstId, true]);
+    expect(await entityRegistry.verifyHankoSignature(secondHanko, hash)).to.deep.equal([secondId, true]);
 
-    const [secondControlTokenId] = await entityProvider.getTokenIds(3);
-    const firstActionHash = await entityProvider.computeEntityTransferHankoHash(
+    const [secondControlTokenId] = await entityRegistry.getTokenIds(3);
+    const firstActionHash = await entityRegistry.computeEntityTransferHankoHash(
       2, entity2.address, secondControlTokenId, 1, 1,
     );
-    const secondActionHash = await entityProvider.computeEntityTransferHankoHash(
+    const secondActionHash = await entityRegistry.computeEntityTransferHankoHash(
       3, entity2.address, secondControlTokenId, 1, 1,
     );
     expect(firstActionHash).to.not.equal(secondActionHash);
     const firstActionHanko = buildSingleSignerHanko(firstId, firstActionHash, deriveHardhatPrivateKey(1));
-    await expect(entityProvider.entityTransferTokens(
+    await expect(entityRegistry.entityTransferTokens(
       3, entity2.address, secondControlTokenId, 1, firstActionHanko,
     )).to.be.revertedWith("Invalid entity signature");
     const secondActionHanko = buildSingleSignerHanko(secondId, secondActionHash, deriveHardhatPrivateKey(1));
-    await expect(entityProvider.entityTransferTokens(
+    await expect(entityRegistry.entityTransferTokens(
       3, entity2.address, secondControlTokenId, 1, secondActionHanko,
     )).to.not.revert(ethers);
   });

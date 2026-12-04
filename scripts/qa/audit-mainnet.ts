@@ -57,7 +57,7 @@ const contractSizes: Record<string, { runtimeBytes: number; marginBytes: number 
 // Pillar 1: EIP-170 Bytecode Margins
 {
   const res = await runCmd(['forge', 'build', '--sizes'], resolve(ROOT, 'jurisdictions'));
-  const targets = ['Account', 'Depository', 'DepositoryBounds', 'EntityProvider', 'NftCustody', 'DeltaTransformer'];
+  const targets = ['Account', 'Depository', 'DepositoryBounds', 'EntityRegistry', 'NftCustody', 'ClauseEvaluator'];
   const minMargin = 500;
   let allOk = res.ok;
   const parts: string[] = [];

@@ -107,7 +107,7 @@ import {
   normalizeJurisdictionKey,
   normalizeRecoveryTowerConfigs,
   normalizeRuntimeId,
-  requireEntityProviderDeploymentBlock,
+  requireEntityRegistryDeploymentBlock,
   requireJurisdictionBlockTimeMs,
   runtimeCreationInFlight,
   serializeVaultState,
@@ -1134,8 +1134,8 @@ async function buildOrRestoreRuntimeEnv(runtime: Runtime, xln: XLNModule): Promi
               chainId,
               ticker: 'USDC',
               rpcs: [rpcUrl],
-              entityProviderDeploymentBlock: requireEntityProviderDeploymentBlock(
-                primaryConfig.entityProviderDeploymentBlock,
+              entityRegistryDeploymentBlock: requireEntityRegistryDeploymentBlock(
+                primaryConfig.entityRegistryDeploymentBlock,
                 'VaultStore.restore.importJ',
               ),
               blockTimeMs: primaryBlockTimeMs,
@@ -1184,8 +1184,8 @@ async function buildOrRestoreRuntimeEnv(runtime: Runtime, xln: XLNModule): Promi
               chainId,
               ticker: 'USDC',
               rpcs: [rpcUrl],
-              entityProviderDeploymentBlock: requireEntityProviderDeploymentBlock(
-                primaryConfig.entityProviderDeploymentBlock,
+              entityRegistryDeploymentBlock: requireEntityRegistryDeploymentBlock(
+                primaryConfig.entityRegistryDeploymentBlock,
                 'VaultStore.restore.repairImportJ',
               ),
               blockTimeMs: primaryBlockTimeMs,
@@ -1478,16 +1478,16 @@ export const vaultOperations = {
     if (existing && hasConnectedJurisdictionAdapter(getLatestEnv(), existing.name)) {
       return {
         ...config,
-        ...(existing.entityProviderDeploymentBlock !== undefined
-          ? { entityProviderDeploymentBlock: existing.entityProviderDeploymentBlock }
+        ...(existing.entityRegistryDeploymentBlock !== undefined
+          ? { entityRegistryDeploymentBlock: existing.entityRegistryDeploymentBlock }
           : {}),
         contracts: {
           depository: String(existing?.contracts?.depository || config.contracts?.depository || ''),
-          entityProvider: String(
-            existing?.contracts?.entityProvider || config.contracts?.entityProvider || '',
+          entityRegistry: String(
+            existing?.contracts?.entityRegistry || config.contracts?.entityRegistry || '',
           ),
           account: String(existing?.contracts?.account || config.contracts?.account || ''),
-          deltaTransformer: String(existing?.contracts?.deltaTransformer || config.contracts?.deltaTransformer || ''),
+          clauseEvaluator: String(existing?.contracts?.clauseEvaluator || config.contracts?.clauseEvaluator || ''),
         },
       };
     }
@@ -1513,8 +1513,8 @@ export const vaultOperations = {
               rpcs: config.mode === 'browservm' ? [] : config.rpcs,
               ...(config.mode === 'rpc'
                 ? {
-                    entityProviderDeploymentBlock: requireEntityProviderDeploymentBlock(
-                      config.entityProviderDeploymentBlock,
+                    entityRegistryDeploymentBlock: requireEntityRegistryDeploymentBlock(
+                      config.entityRegistryDeploymentBlock,
                       'VaultStore.importJMachine',
                     ),
                   }
@@ -1559,16 +1559,16 @@ export const vaultOperations = {
     const imported = finalEnv.state.jReplicas?.get(config.name);
     return {
       ...config,
-      ...(imported?.entityProviderDeploymentBlock !== undefined
-        ? { entityProviderDeploymentBlock: imported.entityProviderDeploymentBlock }
+      ...(imported?.entityRegistryDeploymentBlock !== undefined
+        ? { entityRegistryDeploymentBlock: imported.entityRegistryDeploymentBlock }
         : {}),
       contracts: {
         depository: String(imported?.contracts?.depository || config.contracts?.depository || ''),
-        entityProvider: String(
-          imported?.contracts?.entityProvider || config.contracts?.entityProvider || '',
+        entityRegistry: String(
+          imported?.contracts?.entityRegistry || config.contracts?.entityRegistry || '',
         ),
         account: String(imported?.contracts?.account || config.contracts?.account || ''),
-        deltaTransformer: String(imported?.contracts?.deltaTransformer || config.contracts?.deltaTransformer || ''),
+        clauseEvaluator: String(imported?.contracts?.clauseEvaluator || config.contracts?.clauseEvaluator || ''),
       },
     };
   },
@@ -1891,8 +1891,8 @@ export const vaultOperations = {
               chainId,
               ticker: 'USDC',
               rpcs: [rpcUrl],
-              entityProviderDeploymentBlock: requireEntityProviderDeploymentBlock(
-                primaryConfig.entityProviderDeploymentBlock,
+              entityRegistryDeploymentBlock: requireEntityRegistryDeploymentBlock(
+                primaryConfig.entityRegistryDeploymentBlock,
                 'VaultStore.createRuntime.primary',
               ),
               blockTimeMs: primaryBlockTimeMs,
@@ -1907,8 +1907,8 @@ export const vaultOperations = {
               chainId: resolveJurisdictionChainId(secondary.config, `VaultStore.createRuntime.${secondary.name}`),
               ticker: String((secondary.config as { currency?: unknown }).currency || 'USDC'),
               rpcs: [resolveRpcUrl(resolveJurisdictionRpc(secondary.config), baseOrigin)],
-              entityProviderDeploymentBlock: requireEntityProviderDeploymentBlock(
-                secondary.config.entityProviderDeploymentBlock,
+              entityRegistryDeploymentBlock: requireEntityRegistryDeploymentBlock(
+                secondary.config.entityRegistryDeploymentBlock,
                 `VaultStore.createRuntime.${secondary.name}`,
               ),
               blockTimeMs: requireJurisdictionBlockTimeMs(

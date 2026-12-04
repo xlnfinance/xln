@@ -7,14 +7,14 @@ type MeshJurisdictionConfig = {
   name: string;
   chainId: number;
   rpc: string;
-  entityProviderDeploymentBlock: number;
+  entityRegistryDeploymentBlock: number;
   primary?: boolean;
   blockTimeMs?: number;
   contracts?: {
     depository: string;
-    entityProvider: string;
+    entityRegistry: string;
     account?: string;
-    deltaTransformer?: string;
+    clauseEvaluator?: string;
   };
 };
 
@@ -35,12 +35,12 @@ const hasRequiredContracts = (entry: unknown): entry is ResolvedMeshJurisdiction
     && Number.isSafeInteger(entry['chainId'])
     && Number(entry['chainId']) > 0
     && isNonEmptyString(entry['rpc'])
-    && Number.isSafeInteger(entry['entityProviderDeploymentBlock'])
-    && Number(entry['entityProviderDeploymentBlock']) > 0
+    && Number.isSafeInteger(entry['entityRegistryDeploymentBlock'])
+    && Number(entry['entityRegistryDeploymentBlock']) > 0
     && isNonEmptyString(contracts['account'])
     && isNonEmptyString(contracts['depository'])
-    && isNonEmptyString(contracts['entityProvider'])
-    && isNonEmptyString(contracts['deltaTransformer']);
+    && isNonEmptyString(contracts['entityRegistry'])
+    && isNonEmptyString(contracts['clauseEvaluator']);
 };
 
 const sameMeshRpc = (left: unknown, right: unknown): boolean => {

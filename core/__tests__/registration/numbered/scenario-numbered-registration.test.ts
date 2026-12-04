@@ -27,8 +27,8 @@ const attach = (
     chainId: adapter.chainId,
     position: { x: 0, y: 0, z: 0 },
     depositoryAddress: adapter.addresses.depository,
-    entityProviderAddress: adapter.addresses.entityProvider,
-    entityProviderDeploymentBlock: adapter.entityProviderDeploymentBlock,
+    entityRegistryAddress: adapter.addresses.entityRegistry,
+    entityRegistryDeploymentBlock: adapter.entityRegistryDeploymentBlock,
     watcherConfirmationDepth: 0,
     contracts: { ...adapter.addresses },
   };
@@ -50,7 +50,7 @@ describe('scenario numbered-registration boundary', () => {
         address: 'browservm://scenario-registration',
         chainId: adapter.chainId,
         depositoryAddress: adapter.addresses.depository,
-        entityProviderAddress: adapter.addresses.entityProvider,
+        entityRegistryAddress: adapter.addresses.entityRegistry,
       };
       attach(env, adapter, jurisdiction);
       adapter.startWatching(env);
@@ -70,7 +70,7 @@ describe('scenario numbered-registration boundary', () => {
 
       expect(result.errors).toEqual([]);
       expect(result.success).toBe(true);
-      expect(await adapter.entityProvider.nextNumber()).toBe(4n);
+      expect(await adapter.entityRegistry.nextNumber()).toBe(4n);
       expect(env.state.eReplicas.size).toBe(2);
     } finally {
       await adapter.close();
@@ -85,7 +85,7 @@ describe('scenario numbered-registration boundary', () => {
         address: 'browservm://scenario-registration',
         chainId: adapter.chainId,
         depositoryAddress: adapter.addresses.depository,
-        entityProviderAddress: adapter.addresses.entityProvider,
+        entityRegistryAddress: adapter.addresses.entityRegistry,
       };
       const ready = createEmptyEnv('scenario-registration:ready');
       if (!ready.runtimeId || !adapter.fundSignerWallet) {

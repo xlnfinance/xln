@@ -833,14 +833,14 @@ describe('cross-jurisdiction hashledger swap', () => {
       name: eth.name,
       chainId: eth.chainId,
       rpcs: [eth.address],
-      contracts: { depository: eth.depositoryAddress, entityProvider: eth.entityProviderAddress },
+      contracts: { depository: eth.depositoryAddress, entityRegistry: eth.entityRegistryAddress },
       blockTimeMs: eth.blockTimeMs,
     } as any);
     env.state.jReplicas.set(base.name, {
       name: base.name,
       chainId: base.chainId,
       rpcs: [base.address],
-      contracts: { depository: base.depositoryAddress, entityProvider: base.entityProviderAddress },
+      contracts: { depository: base.depositoryAddress, entityRegistry: base.entityRegistryAddress },
       blockTimeMs: base.blockTimeMs,
     } as any);
 
@@ -1161,7 +1161,7 @@ describe('cross-jurisdiction hashledger swap', () => {
         buildSourceRevealRange } = makeBidirectionalSalvageRuntimeFixture('terminal-reveal-restart', 90_000, {
           ...makeJurisdiction('Base', 31337, '21', '22'),
           depositoryAddress: adapter.addresses.depository,
-          entityProviderAddress: adapter.addresses.entityProvider,
+          entityRegistryAddress: adapter.addresses.entityRegistry,
         });
       env.infrastructure!.entityEncryptionSeeds = new Map();
       env.infrastructure!.entityEncryptionPrivateKeys = new Map();

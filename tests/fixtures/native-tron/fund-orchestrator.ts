@@ -14,7 +14,7 @@ export async function fundNativeOrchestratorFixture(data: string, api: string, o
   const tron = new TronWeb({ fullHost: graph.chain.defaultFullHost, solidityNode: graph.chain.defaultSolidityHost, privateKey: key.slice(2) });
   const adapter = await createJAdapter({ mode: 'tron', chainId: graph.chainId, rpcUrl: graph.chain.defaultRpc,
     tronFullHost: graph.chain.defaultFullHost, tronSolidityHost: graph.chain.defaultSolidityHost, privateKey: key,
-    fromReplica: { contracts: graph.contracts, entityProviderDeploymentBlock: graph.entityProviderDeploymentBlock } });
+    fromReplica: { contracts: graph.contracts, entityRegistryDeploymentBlock: graph.entityRegistryDeploymentBlock } });
   try {
     let entities: Array<{entityId: string; tokens: Array<{tokenId: number; expectedMin: string}>}> = [];
     const deadline = Date.now() + 30_000;

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ContractFactory, HDNodeWallet, JsonRpcProvider, NonceManager, Wallet, toBeHex, zeroPadValue } from 'ethers';
 import weth9 from '../../../../jurisdictions/external/weth9.json';
-import { Depository__factory, EntityProvider__factory } from '../../../../jurisdictions/typechain-types';
+import { Depository__factory, EntityRegistry__factory } from '../../../../jurisdictions/typechain-types';
 import { requireBoundaryRecord } from '../../../protocol/boundary-validation';
 import { safeStringify } from '../../../protocol/serialization';
 import { acquireLocalTestPortLease } from '../../../scripts/e2e/harness/local-test-port-lease';
@@ -77,7 +77,7 @@ test('real WETH backing and Foundation listings retain exact assets and sequenti
     const registered = requireBoundaryRecord(deployment['registeredTokens'], 'WRAPPED_REGISTRY_MISSING');
     expect(registered['WETH']).toEqual({ address, tokenId: 2, decimals: 18 });
     const contracts = requireBoundaryRecord(deployment['contracts'], 'WRAPPED_CONTRACTS_MISSING');
-    const ep = EntityProvider__factory.connect(requireString(contracts['entityProvider'], 'WRAPPED_EP'), provider);
+    const ep = EntityRegistry__factory.connect(requireString(contracts['entityRegistry'], 'WRAPPED_EP'), provider);
     const dep = Depository__factory.connect(requireString(contracts['depository'], 'WRAPPED_DEP'), provider);
     expect(await ep.shareDepository()).toBe(await dep.getAddress());
     // Genesis authority lists USDT first and WETH second. A stale/replayed

@@ -6,7 +6,7 @@ import { INT512_ABI_COMPONENTS, SIGNED_AMOUNT_ABI_COMPONENTS } from '../crypto/a
  * Re-exports typechain-generated types and adds runtime-specific interfaces.
  * These types MUST match Solidity structs exactly for on-chain dispute resolution.
  *
- * Reference: Types.sol, DeltaTransformer.sol
+ * Reference: Types.sol, ClauseEvaluator.sol
  */
 
 // Re-export typechain types for external use
@@ -34,7 +34,7 @@ export interface RuntimeProofBody {
 export type RuntimeTransformerClause = RuntimeTypedTransformerClause | RuntimeEncodedTransformerClause;
 
 interface RuntimeTypedTransformerClause {
-  transformerAddress: string; // DeltaTransformer contract address
+  transformerAddress: string; // ClauseEvaluator contract address
   batch: RuntimeBatch; // Decoded batch (not encoded bytes)
   allowances: RuntimeAllowance[];
 }
@@ -70,7 +70,7 @@ export interface RuntimeTermLoan {
 
 /**
  * Runtime-friendly Payment (HTLC)
- * Maps to DeltaTransformer.PaymentStruct
+ * Maps to ClauseEvaluator.PaymentStruct
  */
 export interface RuntimePayment {
   deltaIndex: number; // Index in tokenIds array
@@ -81,7 +81,7 @@ export interface RuntimePayment {
 
 /**
  * Runtime-friendly Swap
- * Maps to DeltaTransformer.SwapStruct
+ * Maps to ClauseEvaluator.SwapStruct
  */
 export interface RuntimeSwap {
   /** Bit 0 (1): ownerIsLeft; Bit 1 (2): fok (Fill-or-Kill). */
@@ -94,7 +94,7 @@ export interface RuntimeSwap {
 
 /**
  * Runtime-friendly Pull
- * Maps to DeltaTransformer.PullStruct
+ * Maps to ClauseEvaluator.PullStruct
  */
 export interface RuntimePull {
   deltaIndex: number;
@@ -165,8 +165,8 @@ export const PROOF_BODY_ABI = {
 } as const;
 
 /**
- * ABI fragment for DeltaTransformer.Batch encoding
- * Must match DeltaTransformer.sol Batch struct exactly
+ * ABI fragment for ClauseEvaluator.Batch encoding
+ * Must match ClauseEvaluator.sol Batch struct exactly
  */
 export const BATCH_ABI = {
   components: [

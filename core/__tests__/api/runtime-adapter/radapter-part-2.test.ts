@@ -151,7 +151,7 @@ const makeEnv = (): RuntimeReplica =>
                   address: '0x0000000000000000000000000000000000000002',
                   name: 'Testnet',
                   chainId: 31337,
-                  entityProviderAddress: '0x0000000000000000000000000000000000000001',
+                  entityRegistryAddress: '0x0000000000000000000000000000000000000001',
                   depositoryAddress: '0x0000000000000000000000000000000000000002',
                 },
               },

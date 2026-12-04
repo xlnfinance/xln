@@ -30,8 +30,8 @@ const clampFillRatio = (value: number): number => {
 // payment secrets). Cross-j pulls are absent by design: their settlement reads
 // the Depository hash-ladder reveal registry, so no dispute calldata may assert
 // a cross-j fill ratio. Keep this tuple in byte parity with
-// DeltaTransformer.Arguments — the dispute ABI gate rejects drift.
-export const encodeDeltaTransformerArgs = (fillRatios: number[], secrets: string[]): string => {
+// ClauseEvaluator.Arguments — the dispute ABI gate rejects drift.
+export const encodeClauseEvaluatorArgs = (fillRatios: number[], secrets: string[]): string => {
   const abiCoder = ethers.AbiCoder.defaultAbiCoder();
   return abiCoder.encode(
     ['tuple(uint16[] fillRatios, bytes32[] secrets)'],
@@ -139,8 +139,8 @@ export function buildDisputeArgumentsFromState(
       leftSwapIndex += leftCount;
       rightSwapIndex += rightCount;
       return {
-        left: encodeDeltaTransformerArgs(leftRatios, leftSecrets),
-        right: encodeDeltaTransformerArgs(rightRatios, rightSecrets),
+        left: encodeClauseEvaluatorArgs(leftRatios, leftSecrets),
+        right: encodeClauseEvaluatorArgs(rightRatios, rightSecrets),
       };
     });
   const left = sanitizeOptionalDisputeArgument(

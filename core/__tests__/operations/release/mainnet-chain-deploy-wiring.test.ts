@@ -81,7 +81,7 @@ describe('mainnet chain deployment wiring', () => {
             ticker: 'XLN',
             rpcs: [entry.rpc],
             blockTimeMs: entry.blockTimeMs,
-            entityProviderDeploymentBlock: entry.entityProviderDeploymentBlock,
+            entityRegistryDeploymentBlock: entry.entityRegistryDeploymentBlock,
             contracts: entry.contracts,
           },
         },
@@ -91,9 +91,9 @@ describe('mainnet chain deployment wiring', () => {
     expect(entry.evmContracts).toEqual(deployment.evmContracts);
     expect(entry.contracts).toEqual({
       account: deployment.contracts.account,
-      entityProvider: deployment.contracts.entityProvider,
+      entityRegistry: deployment.contracts.entityRegistry,
       depository: deployment.contracts.depository,
-      deltaTransformer: deployment.contracts.deltaTransformer,
+      clauseEvaluator: deployment.contracts.clauseEvaluator,
     });
   });
 
@@ -186,7 +186,7 @@ describe('mainnet chain deployment wiring', () => {
     const matrix = readFileSync(join(repoRoot, 'jurisdictions/scripts/deploy-chain-matrix.cjs'), 'utf8');
     expect(stack).toContain('deploymentEvidence');
     expect(stack).toContain('hankoVerifier: hankoVerifierAddr');
-    expect(stack).toContain('entityProviderDeploymentBlock: entityProviderDeployment.deploymentBlock');
+    expect(stack).toContain('entityRegistryDeploymentBlock: entityRegistryDeployment.deploymentBlock');
     expect(stack).toContain('evmContracts:');
     expect(stack).toContain('transactionHash: transaction.hash');
     expect(stack).toContain('STABLECOIN_TOKEN_ID_MISMATCH');
@@ -233,16 +233,16 @@ describe('mainnet chain deployment wiring', () => {
     expect(script).toContain('TRON_MAINNET_USDT');
     expect(script).toContain("base58: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'");
     expect(script).toContain("base58: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf'");
-    expect(script).toContain("'DeltaTransformer', 'HankoVerifier']");
+    expect(script).toContain("'ClauseEvaluator', 'HankoVerifier']");
     expect(script).toContain('{ HankoVerifier: hankoVerifier }');
     expect(script).toContain('hankoVerifier: hankoVerifier.evm');
     expect(script).toContain('hankoVerifier,');
-    expect(script).toContain('[entityProvider.base58, deltaTransformer.base58]');
+    expect(script).toContain('[entityRegistry.base58, clauseEvaluator.base58]');
     expect(script).not.toContain('disputeDelayBlocks');
     expect(script).not.toContain('TRON_DISPUTE_DELAY_MISMATCH');
     // USDT is listed through the Foundation lane; the deployer key holds no Depository listing power.
     expect(script).not.toMatch(/depositoryContract\s*\.registerExternalToken\(/);
-    expect(script).toMatch(/entityProviderContract\s*\.foundationRegisterExternalToken\(/);
+    expect(script).toMatch(/entityRegistryContract\s*\.foundationRegisterExternalToken\(/);
     expect(script).toContain("require('./foundation-hanko.cjs')");
     expect(script).toContain('TRON_TOKEN_REGISTRATION_MISMATCH');
     expect(script).toContain('Mainnet deployment requires --yes');
@@ -325,7 +325,7 @@ describe('mainnet chain deployment wiring', () => {
     expect(preflightIndex).toBeLessThan(script.indexOf('if (options.dryRun)', preflightIndex));
     expect(preflightIndex).toBeLessThan(script.indexOf('const privateKey = requireHexPrivateKey()', preflightIndex));
     expect(preflightIndex).toBeLessThan(script.indexOf("run('bun', ['scripts/compile-tron.cjs'", preflightIndex));
-    const deploymentAfterPreflight = script.slice(preflightIndex).search(/await Promise\.all\(\s*\[\s*'Account'/);
+    const deploymentAfterPreflight = script.slice(preflightIndex).search(/await Promise\.all\(\s*\[\s*'Court'/);
     expect(deploymentAfterPreflight).toBeGreaterThan(0);
   });
 

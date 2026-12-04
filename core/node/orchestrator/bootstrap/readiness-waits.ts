@@ -281,7 +281,7 @@ const waitForShardJurisdictions = async (deps: ReadinessWaitDeps, child: HubChil
         const rawContracts = entry['contracts'];
         if (rawContracts !== undefined) {
           const record = requireBoundaryRecord(rawContracts, `SHARD_JURISDICTION_CONTRACTS_INVALID:${primary.key}`);
-          const allowed = ['account', 'depository', 'entityProvider', 'deltaTransformer'] as const;
+          const allowed = ['account', 'depository', 'entityRegistry', 'clauseEvaluator'] as const;
           if (Object.keys(record).some(key => !allowed.some(allowedKey => allowedKey === key)) ||
               Object.values(record).some(value => typeof value !== 'string')) {
             throw new Error(`SHARD_JURISDICTION_CONTRACTS_INVALID:${primary.key}`);

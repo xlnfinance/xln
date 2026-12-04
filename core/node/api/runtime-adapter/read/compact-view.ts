@@ -426,7 +426,7 @@ export const compactEntityCoreForRemote = (core: RuntimeAdapterEntityCoreDoc): R
       outgoing: debtTotalsByToken(core.outDebtsByToken),
     },
     ...withDefinedProp('metrics', core.metrics),
-    ...withDefinedProp('entityProviderActionState', core.entityProviderActionState),
+    ...withDefinedProp('entityRegistryActionState', core.entityRegistryActionState),
   };
 
   if (core.prevFrameHash) compact.prevFrameHash = core.prevFrameHash;

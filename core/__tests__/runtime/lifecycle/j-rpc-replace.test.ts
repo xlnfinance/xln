@@ -9,9 +9,9 @@ import { startRuntimeAdapterRpc } from '../../helpers/runtime-jadapter';
 
 const contracts = {
   depository: `0x${'41'.repeat(20)}`,
-  entityProvider: `0x${'42'.repeat(20)}`,
+  entityRegistry: `0x${'42'.repeat(20)}`,
   account: `0x${'43'.repeat(20)}`,
-  deltaTransformer: `0x${'44'.repeat(20)}`,
+  clauseEvaluator: `0x${'44'.repeat(20)}`,
 };
 
 const envWith = (rpcs: string[], chainId = 31_337) => {
@@ -24,7 +24,7 @@ const envWith = (rpcs: string[], chainId = 31_337) => {
       chainId,
       rpcs,
       contracts,
-      entityProviderDeploymentBlock: 1,
+      entityRegistryDeploymentBlock: 1,
     }),
   );
   return env;

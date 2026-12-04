@@ -137,7 +137,7 @@ const resolveJurisdiction = (env: RuntimeReplica, requestedName?: string) => {
     name,
     chainId: Number(jr.chainId ?? 0),
     address: jr.rpcs?.[0] ?? '',
-    entityProviderAddress: jr.contracts?.entityProvider ?? '',
+    entityRegistryAddress: jr.contracts?.entityRegistry ?? '',
     depositoryAddress: jr.contracts?.depository ?? '',
     blockTimeMs,
   };

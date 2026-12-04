@@ -14,7 +14,7 @@
  */
 
 import { refreshDisputeSecretArguments } from '../../../dispute-secret-arguments';
-import { requireAccountDeltaTransformerAddress } from '../../../../account/consensus/helpers';
+import { requireAccountClauseEvaluatorAddress } from '../../../../account/consensus/helpers';
 import type { EntityState, EntityInput, HashType } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { JInput } from '../../../../jurisdiction/machine/input';
@@ -146,7 +146,7 @@ const prepareBroadcast = (
   signerId: string,
 ): PreparedBroadcast => {
   const depositoryAddress = requireUsableContractAddress('depository', jurisdiction.depositoryAddress);
-  requireUsableContractAddress('entity_provider', jurisdiction.entityProviderAddress);
+  requireUsableContractAddress('entity_registry', jurisdiction.entityRegistryAddress);
   const chainId = BigInt(jurisdiction.chainId ?? 0);
   const nextNonce = BigInt(state.jBatchState!.entityNonce ?? 0) + 1n;
   assertJBatchWithinContractLimits(batch, 'j_broadcast');
@@ -239,7 +239,7 @@ const refreshBroadcastDisputeArguments = (
     if (!account) throw new Error(`DISPUTE_ARGUMENT_ACCOUNT_MISSING:${proof.counterentity}`);
     proof.otherArguments = refreshDisputeSecretArguments(
       proof.finalProofbody, proof.otherArguments, state, String(proof.counterentity),
-      requireAccountDeltaTransformerAddress(env.state, account.state),
+      requireAccountClauseEvaluatorAddress(env.state, account.state),
     );
   }
 };

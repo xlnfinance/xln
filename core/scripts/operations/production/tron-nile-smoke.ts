@@ -25,7 +25,7 @@ const config = JSON.parse(readFileSync(configPath, 'utf8')) as {
   jurisdictions?: Record<string, {
     chainId?: number;
     rpc?: string;
-    entityProviderDeploymentBlock?: number;
+    entityRegistryDeploymentBlock?: number;
     contracts?: Record<string, string>;
     tokens?: Record<string, { address?: string; tokenId?: number }>;
   }>;
@@ -36,14 +36,14 @@ const contracts = nile.contracts;
 if (
   !contracts?.['account'] ||
   !contracts['depository'] ||
-  !contracts['entityProvider'] ||
-  !contracts['deltaTransformer']
+  !contracts['entityRegistry'] ||
+  !contracts['clauseEvaluator']
 ) throw new Error('TRON_NILE_CONTRACTS_INCOMPLETE');
 const usdt = nile.tokens?.['USDT'];
 if (!usdt?.address || usdt.tokenId !== 1) throw new Error('TRON_NILE_USDT_TOKEN_1_REQUIRED');
-const deploymentBlock = Number(nile.entityProviderDeploymentBlock);
+const deploymentBlock = Number(nile.entityRegistryDeploymentBlock);
 if (!Number.isSafeInteger(deploymentBlock) || deploymentBlock < 1) {
-  throw new Error('TRON_NILE_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_INVALID');
+  throw new Error('TRON_NILE_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_INVALID');
 }
 const rpcUrl = String(nile.rpc || '');
 const fullHost = rpcUrl.replace(/\/jsonrpc\/?$/i, '');
@@ -56,7 +56,7 @@ const adapter = await createJAdapter({
   ...(!privateKey ? { watchOnly: true } : {}),
   fromReplica: {
     contracts,
-    entityProviderDeploymentBlock: deploymentBlock,
+    entityRegistryDeploymentBlock: deploymentBlock,
   },
 });
 const getSolidifiedBlockNumber = adapter.getCurrentBlockNumber;
@@ -139,7 +139,7 @@ try {
     }
     transactionHash = receipt.txHash;
     blockNumber = receipt.blockNumber;
-    authenticatedAddresses = [contracts['depository'], contracts['entityProvider'], usdt.address];
+    authenticatedAddresses = [contracts['depository'], contracts['entityRegistry'], usdt.address];
   }
 
   const deadline = Date.now() + 180_000;

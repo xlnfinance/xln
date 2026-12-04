@@ -68,7 +68,7 @@ import { createMarketSubscriptionStack } from '../../network/relay/market/subscr
 import { encodeMarketWireMessage } from '../../network/relay/market/wire';
 import { decodeRelaySocketFrame } from './network/relay-frame';
 import { JSON_HEADERS, getErrorMessage, resolveRequiredAnvilRpc } from './utils';
-import { handleCustomContractsApi } from './custom-contracts';
+import { handleCustomContractsApi } from './clause-lab';
 import { enforceFaucetPolicy } from './faucet/policy';
 import { ethers } from 'ethers';
 import {
@@ -1163,7 +1163,7 @@ const registerServerJurisdiction = async (
     ...(registration.blockTimeMs === undefined ? {} : { blockTimeMs: registration.blockTimeMs }),
     lastBlockTimestamp: env.state.timestamp,
     position: { x: 0, y: 50, z: 0 },
-    entityProviderDeploymentBlock: adapter.entityProviderDeploymentBlock,
+    entityRegistryDeploymentBlock: adapter.entityRegistryDeploymentBlock,
     watcherConfirmationDepth: requireWatcherConfirmationDepth(adapter),
     ...(adapter.mode === 'tron' ? { watcherReceiptCommitment: 'tron-rpc-attested' as const } : {}),
     contracts: adapter.addresses,
@@ -1222,11 +1222,11 @@ const loadPredeployedReplica = async (
       contracts: {
         account: String(contracts['account'] || ''),
         depository: String(contracts['depository']),
-        entityProvider: String(contracts['entityProvider']),
-        deltaTransformer: String(contracts['deltaTransformer'] || ''),
+        entityRegistry: String(contracts['entityRegistry']),
+        clauseEvaluator: String(contracts['clauseEvaluator'] || ''),
       },
       chainId: Number(predeployedConfig.chainId ?? 31337),
-      entityProviderDeploymentBlock: Number(predeployedConfig.entityProviderDeploymentBlock),
+      entityRegistryDeploymentBlock: Number(predeployedConfig.entityRegistryDeploymentBlock),
     } satisfies NonNullable<JAdapterConfig['fromReplica']>;
     serverLog.info('anvil.predeployed.loaded');
     return fromReplica;
@@ -1261,20 +1261,20 @@ const assertPredeployedStackCode = async (
   fromReplica: JAdapterConfig['fromReplica'] | undefined,
 ): Promise<void> => {
   const depositoryAddress = fromReplica?.contracts?.depository;
-  const entityProviderAddress = fromReplica?.contracts?.entityProvider;
-  if (!depositoryAddress || !entityProviderAddress) return;
+  const entityRegistryAddress = fromReplica?.contracts?.entityRegistry;
+  if (!depositoryAddress || !entityRegistryAddress) return;
 
   serverLog.info('anvil.predeployed.precheck.start');
-  const [depositoryCode, entityProviderCode] = await withStartupStepTimeout(
+  const [depositoryCode, entityRegistryCode] = await withStartupStepTimeout(
     'precheckPredeployedCode',
     Promise.all([
       fetchRpcCode(anvilRpc, depositoryAddress),
-      fetchRpcCode(anvilRpc, entityProviderAddress),
+      fetchRpcCode(anvilRpc, entityRegistryAddress),
     ]),
   );
   serverLog.info('anvil.predeployed.precheck.complete');
-  if (depositoryCode === '0x' || entityProviderCode === '0x') {
-    throw new Error(`PREDEPLOYED_CONTRACT_CODE_MISSING:${depositoryAddress}:${entityProviderAddress}`);
+  if (depositoryCode === '0x' || entityRegistryCode === '0x') {
+    throw new Error(`PREDEPLOYED_CONTRACT_CODE_MISSING:${depositoryAddress}:${entityRegistryAddress}`);
   }
 };
 
@@ -1364,7 +1364,7 @@ const initializeJurisdictionAdapter = async (env: RuntimeReplica, configured: Co
       serverLog.info('anvil.contracts.deployed');
     };
 
-    const hasAddresses = !!globalJAdapter.addresses?.depository && !!globalJAdapter.addresses?.entityProvider;
+    const hasAddresses = !!globalJAdapter.addresses?.depository && !!globalJAdapter.addresses?.entityRegistry;
     if (!hasAddresses) {
       serverLog.info('anvil.contracts.deploy_missing');
       await deployFreshLocalStack('MISSING_ADDRESSES');
@@ -1385,7 +1385,7 @@ const initializeJurisdictionAdapter = async (env: RuntimeReplica, configured: Co
     serverLog.info('anvil.connected', { block });
 
     let updatedRuntimeJurisdiction: Awaited<ReturnType<typeof updateJurisdictionsJson>> = null;
-    if (globalJAdapter.addresses?.depository && globalJAdapter.addresses?.entityProvider) {
+    if (globalJAdapter.addresses?.depository && globalJAdapter.addresses?.entityRegistry) {
       updatedRuntimeJurisdiction = await withStartupStepTimeout(
         'updateJurisdictionsJson',
         updateJurisdictionsJson(
@@ -1393,7 +1393,7 @@ const initializeJurisdictionAdapter = async (env: RuntimeReplica, configured: Co
           anvilRpc,
           detectedChainId,
           predeployedJurisdictionKey,
-          globalJAdapter.entityProviderDeploymentBlock,
+          globalJAdapter.entityRegistryDeploymentBlock,
         ),
       );
     }

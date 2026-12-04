@@ -37,7 +37,7 @@ test(
     // The current wallet starts with a self-issued Entity. Registration and share
     // issuance remain separate, explicit actions; neither creates a hub listing.
     await expect(page.getByTestId('board')).toContainText(
-      'Register it on the EntityProvider to issue shares or change owners.',
+      'Register it on the EntityRegistry to issue shares or change owners.',
     );
     await expect(page.getByTestId('shares')).toHaveCount(0);
     await expect(page.getByTestId('release-shares')).toHaveCount(0);
@@ -75,7 +75,7 @@ test(
     await page.getByTestId('entity-switcher-trigger').click();
     await page.locator(`[data-testid="entity-switcher-entity"][data-entity-id="${entityId}"]`).click();
     await openOwnership(page);
-    await expect(page.getByTestId('board')).toContainText('Registered on the EntityProvider');
+    await expect(page.getByTestId('board')).toContainText('Registered on the EntityRegistry');
     await expect(page.getByTestId('shares-control')).toHaveText('not issued', { timeout: INIT_TIMEOUT });
     await expect(page.getByTestId('shares-dividend')).toHaveText('not issued');
     await expect(page.getByTestId('shares')).toContainText(

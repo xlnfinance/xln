@@ -13,8 +13,8 @@ type PublishedJurisdiction = {
   name: string;
   chainId: number;
   blockTimeMs: number;
-  entityProviderDeploymentBlock: number;
-  contracts: { depository: string; entityProvider: string; account: string; deltaTransformer: string };
+  entityRegistryDeploymentBlock: number;
+  contracts: { depository: string; entityRegistry: string; account: string; clauseEvaluator: string };
 };
 
 const SECOND_CHAIN_RPC = 'http://localhost:8546';
@@ -63,7 +63,7 @@ test(
       chainId: String(published.chainId),
       ticker: 'TRX',
       blockTimeMs: String(published.blockTimeMs),
-      deploymentBlock: String(published.entityProviderDeploymentBlock),
+      deploymentBlock: String(published.entityRegistryDeploymentBlock),
     };
     for (const [key, value] of Object.entries(fields)) await page.getByTestId(`network-${key}`).fill(value);
     for (const [key, value] of Object.entries(published.contracts))

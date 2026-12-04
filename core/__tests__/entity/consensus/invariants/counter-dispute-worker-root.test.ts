@@ -29,9 +29,9 @@ async function counterRoot(workers: number, pendingStart = false) {
   j.chainId = jurisdiction.chainId;
   j.contracts = {
     ...j.contracts,
-    entityProvider: jurisdiction.entityProviderAddress,
+    entityRegistry: jurisdiction.entityRegistryAddress,
     account: addr('98'),
-    deltaTransformer: addr('99'),
+    clauseEvaluator: addr('99'),
   };
   const state = makeState(owner, signer, jurisdiction, peer);
   state.timestamp = env.state.timestamp;

@@ -54,7 +54,7 @@ const encodeDisputeHashTs = (
 
 describe('dispute hash Solidity↔TS vector', function () {
   async function deployAccount() {
-    const factory = await ethers.getContractFactory('Account');
+    const factory = await ethers.getContractFactory('Court');
     const account = await factory.deploy();
     await account.waitForDeployment();
     return { account };

@@ -165,7 +165,7 @@ test('share release needs both registered share tokens and committed reserve gro
       [9, 10n],
     ]),
   );
-  view.activeEntity!.core.entityProviderActionState = { version: 1, confirmedNonce: 1n, generation: 1 };
+  view.activeEntity!.core.entityRegistryActionState = { version: 1, confirmedNonce: 1n, generation: 1 };
   const after = wallet({ frameHeight: 11, frame: view });
   const shareTokens = { runtimeId: 'runtime', entityId: owner, ids: [8, 9] };
   expect(done('shares', context({ wallet: after, shareTokens }))).toBe(true);
@@ -177,7 +177,7 @@ test('share release needs both registered share tokens and committed reserve gro
     done('shares', context({ wallet: after, shareTokens: { runtimeId: 'runtime', entityId: company, ids: [8, 9] } })),
   ).toBe(false);
   // Nonce 0 is the initial state, not a confirmed release.
-  view.activeEntity!.core.entityProviderActionState.confirmedNonce = 0n;
+  view.activeEntity!.core.entityRegistryActionState.confirmedNonce = 0n;
   expect(done('shares', context({ wallet: after, shareTokens }))).toBe(false);
   view.activeEntity!.core.reserves.set(9, 0n);
   expect(done('shares', context({ wallet: after, shareTokens }))).toBe(false);

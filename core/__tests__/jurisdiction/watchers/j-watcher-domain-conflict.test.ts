@@ -12,16 +12,16 @@ test('jurisdiction import rejects a duplicate watcher domain before publication'
   const env = createEmptyEnv('duplicate-watcher-domain');
   const contracts = {
     depository: `0x${'11'.repeat(20)}`,
-    entityProvider: `0x${'22'.repeat(20)}`,
+    entityRegistry: `0x${'22'.repeat(20)}`,
     account: `0x${'33'.repeat(20)}`,
-    deltaTransformer: `0x${'44'.repeat(20)}`,
+    clauseEvaluator: `0x${'44'.repeat(20)}`,
   };
   const primary = createJReplica(env, 'primary', contracts.depository);
   Object.assign(primary, {
     chainId: 31_337,
     depositoryAddress: contracts.depository,
-    entityProviderAddress: contracts.entityProvider,
-    entityProviderDeploymentBlock: 1,
+    entityRegistryAddress: contracts.entityRegistry,
+    entityRegistryDeploymentBlock: 1,
     contracts,
     rpcs: ['http://127.0.0.1:8545/'],
   });
@@ -31,7 +31,7 @@ test('jurisdiction import rejects a duplicate watcher domain before publication'
     chainId: 31_337,
     ticker: 'ETH',
     rpcs: ['http://127.0.0.1:9545'],
-    entityProviderDeploymentBlock: 1,
+    entityRegistryDeploymentBlock: 1,
     contracts,
   });
   const requestHash = buildJurisdictionImportRequestHash(request);
@@ -53,7 +53,7 @@ test('jurisdiction import rejects a duplicate watcher domain before publication'
       blockNumber: '0',
       stateRoot: null,
       watcherConfirmationDepth: 0,
-      entityProviderDeploymentBlock: 1,
+      entityRegistryDeploymentBlock: 1,
       tokenRegistry: [],
       contracts,
     },

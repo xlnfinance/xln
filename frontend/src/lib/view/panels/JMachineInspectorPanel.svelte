@@ -45,9 +45,9 @@
   const contractAddresses = (machine: Machine): Array<{ name: string; address: string }> => {
     const entries = [
       ['Depository', machine.contracts?.depository],
-      ['EntityProvider', machine.contracts?.entityProvider],
-      ['Account', machine.contracts?.account],
-      ['DeltaTransformer', machine.contracts?.deltaTransformer],
+      ['EntityRegistry', machine.contracts?.entityRegistry],
+      ['Court', machine.contracts?.account],
+      ['ClauseEvaluator', machine.contracts?.clauseEvaluator],
     ] as const;
     return entries.flatMap(([name, address]) => address ? [{ name, address }] : []);
   };

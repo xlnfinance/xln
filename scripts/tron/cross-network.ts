@@ -23,7 +23,7 @@ const configuration = await loadJurisdictionsAsync();
 const entries = Object.values(configuration.jurisdictions);
 const stacks = new Map(entries.map(entry => [entry.name, getCertifiedBoardStackKey({
   chainId: entry.chainId, depositoryAddress: entry.contracts.depository,
-  entityProviderAddress: entry.contracts.entityProvider,
+  entityRegistryAddress: entry.contracts.entityRegistry,
 })]));
 const env = await runtime.main('xln-native-cross-release-20260918-public-observer', { numericSignerPrewarmCount: 1 });
 const restoredFromHeight = env.state.height;
@@ -44,7 +44,7 @@ try {
     assert.equal(env.state.height, 0, 'Fresh cross-network import cannot reuse existing WAL');
     for (const entry of entries) runtime.enqueueRuntimeInput(env, { runtimeTxs: [{ type: 'importJ', data: {
       name: entry.name, chainId: entry.chainId, ticker: entry.currency, rpcs: [entry.rpc], blockTimeMs: entry.blockTimeMs,
-      entityProviderDeploymentBlock: entry.entityProviderDeploymentBlock, contracts: entry.contracts,
+      entityRegistryDeploymentBlock: entry.entityRegistryDeploymentBlock, contracts: entry.contracts,
     } }], entityInputs: [] });
   }
   const deadline = Date.now() + 30_000;
@@ -76,7 +76,7 @@ try {
     const authority = evidence.find(item => item.stackKey === stacks.get(entry.name));
     assert(authority);
     assert.equal(authority.source, 'FoundationBootstrapped');
-    assert.equal(authority.activationHeight, entry.entityProviderDeploymentBlock);
+    assert.equal(authority.activationHeight, entry.entityRegistryDeploymentBlock);
     if (entry.mode === 'tron') assert.equal(authority.receiptKind, 'tron-rpc-attested');
     else {
       assert(authority.receiptKind !== 'tron-rpc-attested');

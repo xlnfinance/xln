@@ -98,7 +98,7 @@ export const buildEntityShareReleaseInput = (input: Readonly<{
     throw new Error('ENTITY_SHARE_RELEASE_AMOUNT_INVALID');
   }
   const release: EntityTx = {
-    type: 'entityProviderReleaseControlShares',
+    type: 'entityRegistryReleaseControlShares',
     data: { recipientAddress: depositoryAddress, controlAmount, dividendAmount, purpose },
   };
   return { entityId: input.entityId, signerId, entityTxs: [release] };
@@ -142,7 +142,7 @@ export const buildControlBoardProposalInput = (input: Readonly<{
     entityId: toEntityId(input.shareholderEntityId),
     signerId,
     entityTxs: [{
-      type: 'entityProviderProposeControlBoard',
+      type: 'entityRegistryProposeControlBoard',
       data: { targetEntityId, newBoardHash, actionNonce: input.actionNonce },
     }],
   };
@@ -172,6 +172,6 @@ export const buildControlBoardActivationInputs = (input: Readonly<{
   }, {
     entityId: shareholderEntityId,
     signerId,
-    entityTxs: [{ type: 'entityProviderActivateBoard', data: { targetEntityId } }],
+    entityTxs: [{ type: 'entityRegistryActivateBoard', data: { targetEntityId } }],
   }];
 };

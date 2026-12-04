@@ -36,7 +36,7 @@ import type {
 } from '../../../../types/entity-board-registry';
 
 // History-derived and storage-derived certified-board registries must agree on
-// a real EntityProvider: same leaf for every numbered entity and the same root.
+// a real EntityRegistry: same leaf for every numbered entity and the same root.
 const CHAIN_ID = 31_337;
 const BOARD_AUTHORITY = 0; // ProposerType.BOARD
 const ONE_DAY = 86_400;
@@ -65,10 +65,10 @@ type Fold = {
 
 const foldHistory = async (toBlock: number): Promise<Fold> => {
   const jAdapter = adapter!;
-  const logs = await provider.getLogs({ address: jAdapter.addresses.entityProvider, fromBlock: 0, toBlock });
+  const logs = await provider.getLogs({ address: jAdapter.addresses.entityRegistry, fromBlock: 0, toBlock });
   const fold: Fold = { state: undefined, store: new Map(), events: [] };
   for (const log of logs) {
-    const raw = decodeJEventLog(log, jAdapter.entityProvider.interface, {
+    const raw = decodeJEventLog(log, jAdapter.entityRegistry.interface, {
       blockNumber: log.blockNumber,
       blockHash: log.blockHash,
       transactionHash: log.transactionHash,
@@ -139,7 +139,7 @@ beforeAll(async () => {
   jurisdiction = {
     chainId: CHAIN_ID,
     depositoryAddress: adapter.addresses.depository,
-    entityProviderAddress: adapter.addresses.entityProvider,
+    entityRegistryAddress: adapter.addresses.entityRegistry,
   } as JurisdictionConfig;
 }, 60_000);
 
@@ -150,7 +150,7 @@ afterAll(async () => {
 
 test('history fold and eth_getProof storage give the same board leaves and root across A->B->A', async () => {
   const jAdapter = adapter!;
-  const ep = jAdapter.entityProvider;
+  const ep = jAdapter.entityRegistry;
   const signerA = ethers.Wallet.createRandom();
   const signerB = ethers.Wallet.createRandom();
   const boardA = encodeSingleSignerBoard(signerA.address);
@@ -165,7 +165,7 @@ test('history fold and eth_getProof storage give the same board leaves and root 
 
   const rotate = async (nextHash: string, currentSignerKey: string, epoch: bigint, nonce: bigint): Promise<number> => {
     const digest = hashBoardProposalHankoPayload(
-      { chainId: CHAIN_ID, entityProviderAddress: jAdapter.addresses.entityProvider, boardEpoch: epoch },
+      { chainId: CHAIN_ID, entityRegistryAddress: jAdapter.addresses.entityRegistry, boardEpoch: epoch },
       { entityId, newBoardHash: nextHash, authority: BOARD_AUTHORITY, actionNonce: nonce },
     );
     const hanko = buildSingleSignerHanko(entityId, digest, currentSignerKey);
@@ -224,7 +224,7 @@ test('history fold and eth_getProof storage give the same board leaves and root 
   const otherRoot = await blockStateRoot(registeredAt);
   await expect(readCertifiedBoardAnchor({ send, jurisdiction, blockNumber: backToA, authenticatedStateRoot: otherRoot }))
     .rejects.toThrow('STATE_PROOF_NODE_HASH_MISMATCH');
-  const codeless = { ...jurisdiction, entityProviderAddress: ethers.Wallet.createRandom().address };
+  const codeless = { ...jurisdiction, entityRegistryAddress: ethers.Wallet.createRandom().address };
   await expect(readCertifiedBoardAnchor({
     send, jurisdiction: codeless, blockNumber: backToA, authenticatedStateRoot: await blockStateRoot(backToA),
   })).rejects.toThrow('BOARD_ANCHOR_CONTRACT_MISSING');

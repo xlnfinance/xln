@@ -42,7 +42,7 @@ export function JurisdictionBanner({ wallet }: { wallet: WalletView }) {
           Depository · <code>{network?.depositoryAddress || 'Not loaded'}</code>
         </p>
         <p>
-          Entity Provider · <code>{network?.entityProviderAddress || 'Not loaded'}</code>
+          Entity Provider · <code>{network?.entityRegistryAddress || 'Not loaded'}</code>
         </p>
       </details>
     </aside>

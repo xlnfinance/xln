@@ -37,7 +37,7 @@ const installJurisdiction = (env: ReturnType<typeof createEmptyEnv>, name = 'Tow
     address: 'rpc://tower-restart',
     chainId: 31337,
     depositoryAddress: addr('11'),
-    entityProviderAddress: addr('12'),
+    entityRegistryAddress: addr('12'),
   };
   env.activeJurisdiction = jurisdiction.name;
   env.state.jReplicas.set(jurisdiction.name, {
@@ -50,12 +50,12 @@ const installJurisdiction = (env: ReturnType<typeof createEmptyEnv>, name = 'Tow
     position: { x: 0, y: 0, z: 0 },
     rpcs: [jurisdiction.address],
     chainId: jurisdiction.chainId,
-    contracts: { depository: jurisdiction.depositoryAddress, entityProvider: jurisdiction.entityProviderAddress },
+    contracts: { depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress },
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
       account: addr('13'),
-      deltaTransformer: addr('14'),
+      clauseEvaluator: addr('14'),
     },
   } satisfies JReplica);
   return jurisdiction;

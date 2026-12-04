@@ -76,7 +76,7 @@ export function ClausesPanel({ account }: { account: AccountView }) {
 	return (
 		<div className="fade-in" data-testid="clauses-panel">
 			<p className="note">
-				Counterfactual Delta Transformers (`IDeltaTransformer`) execute off-chain at zero gas and deploy via{' '}
+				Counterfactual Delta Transformers (`IClauseEvaluator`) execute off-chain at zero gas and deploy via{' '}
 				<code>CREATE2</code> only if an uncooperative dispute finalizes. Every outcome is strictly bounded by the signed{' '}
 				<code>Allowance</code> caps on `Account.sol`.
 			</p>

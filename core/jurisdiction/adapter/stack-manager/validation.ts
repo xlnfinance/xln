@@ -20,9 +20,9 @@ const CONTRACT_NAMES = [
   'hashLadderRegistry',
   'nftCustody',
   'hankoVerifier',
-  'entityProvider',
+  'entityRegistry',
   'depository',
-  'deltaTransformer',
+  'clauseEvaluator',
 ] as const satisfies readonly StackContractName[];
 
 const record = (value: unknown, code: string): Record<string, unknown> => {
@@ -160,7 +160,7 @@ export const decodeJurisdictionStackManifest = (value: unknown): JurisdictionSta
   const manifest = record(value, 'STACK_MANAGER_MANIFEST_INVALID');
   exactKeys(manifest, [
     'stackVersion', 'network', 'chainId', 'deployer', 'foundationRecipient',
-    'entityProviderDeploymentBlock', 'contracts', 'evmContracts', 'registeredTokens',
+    'entityRegistryDeploymentBlock', 'contracts', 'evmContracts', 'registeredTokens',
   ], [], 'STACK_MANAGER_MANIFEST_KEYS_INVALID');
   if (manifest['stackVersion'] !== JURISDICTION_STACK_VERSION) {
     throw new Error('STACK_MANAGER_VERSION_INVALID');
@@ -212,17 +212,17 @@ export const decodeJurisdictionStackManifest = (value: unknown): JurisdictionSta
     ? undefined
     : decodeDeployment(deploymentsInput['stablecoin'], 'stablecoin');
   if (usdt['tokenId'] !== 1 || usdt['decimals'] !== 6) throw new Error('STACK_MANAGER_USDT_CANONICAL_INVALID');
-  const entityProviderDeploymentBlock = safePositiveInteger(
-    manifest['entityProviderDeploymentBlock'],
-    'STACK_MANAGER_ENTITY_PROVIDER_BLOCK_INVALID',
+  const entityRegistryDeploymentBlock = safePositiveInteger(
+    manifest['entityRegistryDeploymentBlock'],
+    'STACK_MANAGER_ENTITY_REGISTRY_BLOCK_INVALID',
   );
   // This block is persisted and announced as the history scan floor; it must
   // be the verified deployment receipt's block, or watchers skip every
   // FoundationBootstrapped/EntityRegistered log before it.
-  if (entityProviderDeploymentBlock !== deployments.entityProvider.deploymentBlock) {
+  if (entityRegistryDeploymentBlock !== deployments.entityRegistry.deploymentBlock) {
     throw new Error(
-      `STACK_MANAGER_ENTITY_PROVIDER_BLOCK_MISMATCH:${entityProviderDeploymentBlock}:` +
-      `${deployments.entityProvider.deploymentBlock}`,
+      `STACK_MANAGER_ENTITY_REGISTRY_BLOCK_MISMATCH:${entityRegistryDeploymentBlock}:` +
+      `${deployments.entityRegistry.deploymentBlock}`,
     );
   }
   return {
@@ -231,7 +231,7 @@ export const decodeJurisdictionStackManifest = (value: unknown): JurisdictionSta
     chainId: safePositiveInteger(manifest['chainId'], 'STACK_MANAGER_CHAIN_ID_INVALID'),
     deployer: address(manifest['deployer'], 'STACK_MANAGER_DEPLOYER_INVALID'),
     foundationRecipient: address(manifest['foundationRecipient'], 'STACK_MANAGER_FOUNDATION_RECIPIENT_INVALID'),
-    entityProviderDeploymentBlock,
+    entityRegistryDeploymentBlock,
     contracts,
     evmContracts: {
       ...deployments,

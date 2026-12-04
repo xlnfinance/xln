@@ -19,12 +19,12 @@ const restoredRuntime = async (): Promise<{ env: RuntimeReplica; config: Jurisdi
   adapters.push(adapter);
   const config: JurisdictionConfig = {
     name: 'Testnet', chainId: adapter.chainId, rpc: 'http://localhost:8545',
-    entityProviderDeploymentBlock: 1, blockTimeMs: 1000, contracts: adapter.addresses,
+    entityRegistryDeploymentBlock: 1, blockTimeMs: 1000, contracts: adapter.addresses,
   };
   const env = createEmptyEnv(`hub-jurisdiction-commit:${crypto.randomUUID()}`, 1);
   env.state.jReplicas.set(config.name, createTestJReplica({
     name: config.name, chainId: config.chainId, rpcs: [config.rpc],
-    contracts: config.contracts, entityProviderDeploymentBlock: 1,
+    contracts: config.contracts, entityRegistryDeploymentBlock: 1,
   }));
   const replica = env.state.jReplicas.get(config.name)!;
   replica.stateRoot = await adapter.captureStateRoot!();
@@ -54,7 +54,7 @@ test('a committed importJ does not require unrelated ingress to become idle', as
       runtimeTxs: [{ type: 'importJ', data: {
         name: config.name, chainId: config.chainId, ticker: 'OTHER',
         rpcs: [config.rpc], contracts: config.contracts,
-        entityProviderDeploymentBlock: 1, blockTimeMs: 1000,
+        entityRegistryDeploymentBlock: 1, blockTimeMs: 1000,
       } }], entityInputs: [],
     });
   });

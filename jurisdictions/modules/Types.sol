@@ -322,11 +322,11 @@ struct HashLadderWitness {
 struct HashLadderRegistration {
   // The outer processBatch Hanko authenticates the writing Entity. The other
   // participant selects the exact ordered Account namespace that
-  // DeltaTransformer later derives from its signed left/right entities. A
+  // ClauseEvaluator later derives from its signed left/right entities. A
   // false counterparty creates an inert record; it cannot settle the real Account.
   bytes32 counterpartyEntity;
   // Role selects an independent write-policy namespace. Financial role,
-  // beneficiary and ladder commitments remain signed inside DeltaTransformer.Pull.
+  // beneficiary and ladder commitments remain signed inside ClauseEvaluator.Pull.
   bool targetRole;
   bytes32 fullHash;
   bytes32 partialRoot;

@@ -323,6 +323,6 @@ export type RuntimeAdapterEntitySummary = {
     address?: string;
     chainId?: number | string;
     depositoryAddress?: string;
-    entityProviderAddress?: string;
+    entityRegistryAddress?: string;
   };
 };

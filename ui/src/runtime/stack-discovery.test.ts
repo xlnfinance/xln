@@ -20,8 +20,8 @@ test('retry uses a new discovery result and clears the prior failure', async () 
   expect(failed.error).toBe('HTTP 500');
   const jurisdiction = {
     key: 'testnet', name: 'Testnet', chainId: 31337, rpcUrl: 'http://localhost/rpc',
-    blockTimeMs: 10_000, entityProviderDeploymentBlock: 2,
-    contracts: { account: 'account', depository: 'depository', entityProvider: 'entityProvider', deltaTransformer: 'deltaTransformer' },
+    blockTimeMs: 10_000, entityRegistryDeploymentBlock: 2,
+    contracts: { account: 'account', depository: 'depository', entityRegistry: 'entityRegistry', clauseEvaluator: 'clauseEvaluator' },
   };
   const stack: Stack = {
     apiBase: 'http://localhost', relayUrl: 'ws://localhost/relay',

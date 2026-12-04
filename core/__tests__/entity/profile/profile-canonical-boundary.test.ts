@@ -79,7 +79,7 @@ test('profile caps advertised accounts, keeps one best liquid token each, then f
         jurisdiction: {
           name: `${index.toString().padStart(2, '0')}${'x'.repeat(126)}`,
           chainId: Number.MAX_SAFE_INTEGER,
-          entityProviderAddress: address,
+          entityRegistryAddress: address,
           depositoryAddress: address,
         },
       })),
@@ -111,13 +111,13 @@ test('profile descriptor canonicalizes configured contract addresses before sign
   state.config.jurisdiction = {
     name: 'checksum-addresses',
     chainId: 31_337,
-    entityProviderAddress: '0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0',
+    entityRegistryAddress: '0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0',
     depositoryAddress: '0x0165878A594ca255338adfa4d48449f69242Eb8F',
   };
   expect(buildEntityProfileDescriptor(state).metadata.jurisdiction).toEqual({
     name: 'checksum-addresses',
     chainId: 31_337,
-    entityProviderAddress: '0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0',
+    entityRegistryAddress: '0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0',
     depositoryAddress: '0x0165878a594ca255338adfa4d48449f69242eb8f',
   });
 });
@@ -223,7 +223,7 @@ test('a gossip profile from a foreign stack rejects the payment routed through i
     jurisdiction: {
       name: 'foreign',
       chainId: 999,
-      entityProviderAddress: `0x${'aa'.repeat(20)}`,
+      entityRegistryAddress: `0x${'aa'.repeat(20)}`,
       depositoryAddress: `0x${'bb'.repeat(20)}`,
     },
   }), seed);
@@ -234,7 +234,7 @@ test('a gossip profile from a foreign stack rejects the payment routed through i
   observer.config.jurisdiction = {
     name: 'local',
     chainId: 31_337,
-    entityProviderAddress: `0x${'33'.repeat(20)}`,
+    entityRegistryAddress: `0x${'33'.repeat(20)}`,
     depositoryAddress: address,
   };
   expect(await verifyProfileSignature(foreign, env, observer)).toMatchObject({

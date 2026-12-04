@@ -33,7 +33,7 @@ for (const materializePeriodFrames of [1, 100]) {
       address: 'browservm://Secondary',
       chainId: 31337,
       depositoryAddress: '0x000000000000000000000000000000000000dEaD',
-      entityProviderAddress: '0x000000000000000000000000000000000000bEEF',
+      entityRegistryAddress: '0x000000000000000000000000000000000000bEEF',
     };
     env.state.jReplicas.set(
       jurisdiction.name,
@@ -42,9 +42,9 @@ for (const materializePeriodFrames of [1, 100]) {
         chainId: jurisdiction.chainId,
         contracts: {
           depository: jurisdiction.depositoryAddress,
-          entityProvider: jurisdiction.entityProviderAddress,
+          entityRegistry: jurisdiction.entityRegistryAddress,
           account: '0x000000000000000000000000000000000000ac01',
-          deltaTransformer: '0x000000000000000000000000000000000000de17',
+          clauseEvaluator: '0x000000000000000000000000000000000000de17',
         },
       }),
     );
@@ -141,7 +141,7 @@ test('wallet signer preparation proves exact EOA, jurisdiction path and seed sco
             address: 'browservm://Secondary',
             chainId: 31337,
             depositoryAddress: '0x000000000000000000000000000000000000dEaD',
-            entityProviderAddress: '0x000000000000000000000000000000000000bEEF',
+            entityRegistryAddress: '0x000000000000000000000000000000000000bEEF',
           },
         },
       },

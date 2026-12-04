@@ -655,8 +655,8 @@ fn parties() -> (Party, Party) {
     parties_with_transformer(None)
 }
 
-fn parties_with_transformer(delta_transformer: Option<[u8; 20]>) -> (Party, Party) {
-    parties_with_collateral_and_transformer(1_000_000, delta_transformer, false, None)
+fn parties_with_transformer(clause_evaluator: Option<[u8; 20]>) -> (Party, Party) {
+    parties_with_collateral_and_transformer(1_000_000, clause_evaluator, false, None)
 }
 
 fn parties_with_collateral(collateral: i64) -> (Party, Party) {
@@ -696,7 +696,7 @@ fn parties_with_signed_workspace() -> (Party, Party) {
 
 fn parties_with_collateral_and_transformer(
     collateral: i64,
-    delta_transformer: Option<[u8; 20]>,
+    clause_evaluator: Option<[u8; 20]>,
     with_rebalance_shadow: bool,
     settlement_workspace: Option<CanonicalValue>,
 ) -> (Party, Party) {
@@ -746,9 +746,9 @@ fn parties_with_collateral_and_transformer(
         left_replica.set_envelope(envelope());
         right_replica.set_envelope(envelope());
     }
-    if let Some(delta_transformer) = delta_transformer {
-        left_replica.set_delta_transformer(delta_transformer);
-        right_replica.set_delta_transformer(delta_transformer);
+    if let Some(clause_evaluator) = clause_evaluator {
+        left_replica.set_clause_evaluator(clause_evaluator);
+        right_replica.set_clause_evaluator(clause_evaluator);
     }
     let left = Party {
         account: AccountConsensus::new(left_replica),

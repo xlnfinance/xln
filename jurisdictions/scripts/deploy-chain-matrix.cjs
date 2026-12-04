@@ -460,25 +460,25 @@ const deployTron = async (chain, options) => {
 
   // Native TRON has no sender nonce. These distinct bytecodes have no graph
   // dependencies; wait for every solidified receipt before linking consumers.
-  const [account, depositoryBounds, hashLadderRegistry, nftCustody, deltaTransformer, hankoVerifier] =
+  const [account, depositoryBounds, hashLadderRegistry, nftCustody, clauseEvaluator, hankoVerifier] =
     await Promise.all(
-      ['Account', 'DepositoryBounds', 'HashLadderRegistry', 'NftCustody', 'DeltaTransformer', 'HankoVerifier'].map(
+      ['Court', 'DepositoryBounds', 'HashLadderRegistry', 'NftCustody', 'ClauseEvaluator', 'HankoVerifier'].map(
         name => deploy(name),
       ),
     );
   const foundationRecipient = tronWeb.defaultAddress.base58;
-  const entityProvider = await deploy('EntityProvider', [foundationRecipient], { HankoVerifier: hankoVerifier });
-  const depository = await deploy('Depository', [entityProvider.base58, deltaTransformer.base58], {
-    Account: account,
+  const entityRegistry = await deploy('EntityRegistry', [foundationRecipient], { HankoVerifier: hankoVerifier });
+  const depository = await deploy('Depository', [entityRegistry.base58, clauseEvaluator.base58], {
+    Court: account,
     DepositoryBounds: depositoryBounds,
     HashLadderRegistry: hashLadderRegistry,
     NftCustody: nftCustody,
   });
-  const entityProviderArtifact = loadTronArtifact('EntityProvider');
-  const entityProviderContract = await tronWeb.contract(entityProviderArtifact.abi, entityProvider.base58);
-  const boundDepository = tronAddressInfo(tronWeb, await entityProviderContract.shareDepository().call());
+  const entityRegistryArtifact = loadTronArtifact('EntityRegistry');
+  const entityRegistryContract = await tronWeb.contract(entityRegistryArtifact.abi, entityRegistry.base58);
+  const boundDepository = tronAddressInfo(tronWeb, await entityRegistryContract.shareDepository().call());
   if (/^0x0{40}$/i.test(boundDepository.evm)) {
-    await entityProviderContract.bindShareDepository(depository.base58).send({
+    await entityRegistryContract.bindShareDepository(depository.base58).send({
       feeLimit: Number(process.env.TRON_FEE_LIMIT || '15000000000'),
       shouldPollResponse: true,
     });
@@ -488,14 +488,14 @@ const deployTron = async (chain, options) => {
   const depositoryArtifact = loadTronArtifact('Depository');
   const depositoryContract = await tronWeb.contract(depositoryArtifact.abi, depository.base58);
   // Depository.registerExternalToken is callable only by the
-  // EntityProvider, so USDT is listed through
-  // EntityProvider.foundationRegisterExternalToken under a Foundation Hanko
+  // EntityRegistry, so USDT is listed through
+  // EntityRegistry.foundationRegisterExternalToken under a Foundation Hanko
   // signed by the deployer key (the genesis 1-of-1 Foundation board). The
   // action hash binds block.chainid (TRON EVM chain id) and the EVM-form
-  // EntityProvider address; abi.encode uses the EVM-form addresses.
+  // EntityRegistry address; abi.encode uses the EVM-form addresses.
   const { ethers: tronEthers } = require('ethers');
   const foundationNonce = BigInt(
-    (await entityProviderContract.entityActionNonces(foundationEntityId(tronEthers)).call()).toString(),
+    (await entityRegistryContract.entityActionNonces(foundationEntityId(tronEthers)).call()).toString(),
   );
   const registeredTokens = {};
   for (const [index, [symbol, address]] of [
@@ -503,12 +503,12 @@ const deployTron = async (chain, options) => {
     ['WTRX', wrapped],
   ].entries()) {
     const committedNonce = BigInt(
-      (await entityProviderContract.entityActionNonces(foundationEntityId(tronEthers)).call()).toString(),
+      (await entityRegistryContract.entityActionNonces(foundationEntityId(tronEthers)).call()).toString(),
     );
     if (committedNonce !== foundationNonce + BigInt(index)) throw new Error('TRON_FOUNDATION_LISTING_NONCE_MISMATCH');
     const listing = buildFoundationTokenListing(tronEthers, {
       chainId: chain.chainId,
-      entityProviderAddress: entityProvider.evm,
+      entityRegistryAddress: entityRegistry.evm,
       foundationNonce: committedNonce,
       depository: depository.evm,
       tokenType: 0,
@@ -516,16 +516,16 @@ const deployTron = async (chain, options) => {
       externalTokenId: 0,
       privateKey,
     });
-    const actionHash = await entityProviderContract
+    const actionHash = await entityRegistryContract
       .computeFoundationActionHash(
-        await entityProviderContract.FOUNDATION_REGISTER_TOKEN().call(),
+        await entityRegistryContract.FOUNDATION_REGISTER_TOKEN().call(),
         listing.argumentsHash,
         listing.actionNonce.toString(),
       )
       .call();
     if (actionHash.toLowerCase() !== listing.actionHash.toLowerCase())
       throw new Error('TRON_FOUNDATION_ACTION_HASH_MISMATCH');
-    const receipt = await entityProviderContract
+    const receipt = await entityRegistryContract
       .foundationRegisterExternalToken(
         depository.base58,
         0,
@@ -553,13 +553,13 @@ const deployTron = async (chain, options) => {
       throw new Error(`TRON_TOKEN_REGISTRATION_MISMATCH:${symbol}:${tokenCount}:${registeredAddress.evm}`);
     }
     const afterNonce = BigInt(
-      (await entityProviderContract.entityActionNonces(foundationEntityId(tronEthers)).call()).toString(),
+      (await entityRegistryContract.entityActionNonces(foundationEntityId(tronEthers)).call()).toString(),
     );
     if (afterNonce !== listing.actionNonce) throw new Error('TRON_FOUNDATION_LISTING_NONCE_MISMATCH');
     registeredTokens[symbol] = { ...address, tokenId, decimals: 6 };
   }
   if (
-    tronAddressInfo(tronWeb, await entityProviderContract.shareDepository().call()).evm.toLowerCase() !==
+    tronAddressInfo(tronWeb, await entityRegistryContract.shareDepository().call()).evm.toLowerCase() !==
     depository.evm.toLowerCase()
   ) {
     throw new Error('TRON_SHARE_DEPOSITORY_BINDING_MISMATCH');
@@ -570,16 +570,16 @@ const deployTron = async (chain, options) => {
     preflight,
     network: chain.id,
     chainId: chain.chainId,
-    entityProviderDeploymentBlock: entityProvider.deploymentBlock,
+    entityRegistryDeploymentBlock: entityRegistry.deploymentBlock,
     contracts: {
       account: account.evm,
       depositoryBounds: depositoryBounds.evm,
       hashLadderRegistry: hashLadderRegistry.evm,
       nftCustody: nftCustody.evm,
       hankoVerifier: hankoVerifier.evm,
-      entityProvider: entityProvider.evm,
+      entityRegistry: entityRegistry.evm,
       depository: depository.evm,
-      deltaTransformer: deltaTransformer.evm,
+      clauseEvaluator: clauseEvaluator.evm,
     },
     tronContracts: {
       account,
@@ -587,9 +587,9 @@ const deployTron = async (chain, options) => {
       hashLadderRegistry,
       nftCustody,
       hankoVerifier,
-      entityProvider,
+      entityRegistry,
       depository,
-      deltaTransformer,
+      clauseEvaluator,
     },
     registeredTokens,
   };
@@ -622,14 +622,14 @@ const jurisdictionEntry = result => ({
   } : { mode: 'rpc' }),
   rpc: result.preflight.url,
   blockTimeMs: result.chain.kind === 'tron' ? 3000 : 12000,
-  entityProviderDeploymentBlock: result.entityProviderDeploymentBlock,
+  entityRegistryDeploymentBlock: result.entityRegistryDeploymentBlock,
   // Runtime binds the four entry points. Linked library
   // addresses and receipts remain in evmContracts/tronContracts, not its schema.
   contracts: {
     account: result.contracts.account,
-    entityProvider: result.contracts.entityProvider,
+    entityRegistry: result.contracts.entityRegistry,
     depository: result.contracts.depository,
-    deltaTransformer: result.contracts.deltaTransformer,
+    clauseEvaluator: result.contracts.clauseEvaluator,
   },
   explorer: result.chain.explorer,
   currency: result.chain.currency,

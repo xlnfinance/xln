@@ -245,7 +245,7 @@ const entityState = (
     jurisdiction: {
       chainId: 31_337,
       depositoryAddress: '0x8888888888888888888888888888888888888888',
-      entityProviderAddress: '0x7777777777777777777777777777777777777777',
+      entityRegistryAddress: '0x7777777777777777777777777777777777777777',
       blockTimeMs: 10_000,
     },
   },

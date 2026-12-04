@@ -19,7 +19,7 @@ import {
 } from '../../../../scenarios/harness/helpers';
 
 // Wallet cold import cost is the root latency: a runtime with no checkpoint
-// authenticates every header from the EntityProvider deployment. Two fresh
+// authenticates every header from the EntityRegistry deployment. Two fresh
 // runtimes import the same Entity, the second after EMPTY_BLOCKS empty blocks.
 // Its financial state must equal the first one, and its header reads must not
 // grow with those blocks. Real chain; a forwarding proxy only counts the
@@ -110,7 +110,7 @@ test('a cold import reads a chain-age-independent number of headers and folds th
   const jurisdiction = createJurisdictionConfig(
     JURISDICTION_NAME,
     jAdapter.addresses.depository,
-    jAdapter.addresses.entityProvider,
+    jAdapter.addresses.entityRegistry,
     rpcUrl,
     CHAIN_ID,
   );
@@ -135,7 +135,7 @@ test('a cold import reads a chain-age-independent number of headers and folds th
       chainId: CHAIN_ID,
       rpcUrl,
       watchPollMs: 100,
-      fromReplica: { ...jReplica, entityProviderDeploymentBlock: jAdapter.entityProviderDeploymentBlock },
+      fromReplica: { ...jReplica, entityRegistryDeploymentBlock: jAdapter.entityRegistryDeploymentBlock },
     });
     attachLiveJAdapter(env, JURISDICTION_NAME, coldAdapter);
     const tip = await provider.getBlockNumber();
@@ -202,7 +202,7 @@ test('a cold import reads a chain-age-independent number of headers and folds th
   expect(aged.state.outDebtsByToken).toEqual(funded.state.outDebtsByToken);
   expect(aged.state.inDebtsByToken).toEqual(funded.state.inDebtsByToken);
   expect(aged.state.jBatchState).toEqual(funded.state.jBatchState);
-  expect(aged.state.entityProviderActionState).toEqual(funded.state.entityProviderActionState);
+  expect(aged.state.entityRegistryActionState).toEqual(funded.state.entityRegistryActionState);
   expect(aged.state.certifiedBoardState?.boardRegistryRoot)
     .toBe(funded.state.certifiedBoardState?.boardRegistryRoot);
   expect(aged.headerReads - funded.headerReads).toBeLessThanOrEqual(HEADER_READ_GROWTH_BOUND);

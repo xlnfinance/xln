@@ -143,7 +143,7 @@ test('storage restore rejects an oversized settlement forgiveness list', () => {
     diffs: [],
     forgiveDebtsInTokenIds: Array.from({ length: 33 }, (_, index) => index + 1),
     sig: '0x1234',
-    entityProvider: `0x${'11'.repeat(20)}`,
+    entityRegistry: `0x${'11'.repeat(20)}`,
     hankoData: '0x',
     nonce: 1,
   });

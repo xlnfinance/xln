@@ -9,8 +9,8 @@ use sha3::{Digest as _, Keccak256};
 use thiserror::Error;
 
 use crate::j_submit::{
-    DurableEntityProviderActionAttempt, DurableGovernanceAttempt, DurableJAttempt,
-    DurableJSubmitAttempt, EntityProviderActionResultData, EntityProviderActionResultOutcome,
+    DurableEntityRegistryActionAttempt, DurableGovernanceAttempt, DurableJAttempt,
+    DurableJSubmitAttempt, EntityRegistryActionResultData, EntityRegistryActionResultOutcome,
     GovernanceResultData, GovernanceResultOutcome, JAdapterFailure, JMaintenanceIntent,
     JSubmitConfig, JSubmitError, JSubmitOutcome, JSubmitResultData, JSubmitResultOutcome,
     JSubmitter, decode_pending_j_submit_attempts,
@@ -1129,7 +1129,7 @@ impl ResidentRuntimeService {
                     );
                     self.pending_runtime_txs.push_back(result);
                 }
-                DurableJAttempt::EntityProvider(attempt) => {
+                DurableJAttempt::EntityRegistry(attempt) => {
                     let operator_key = self.j_submit_operator_key.ok_or_else(|| {
                         ResidentRuntimeServiceError::JSubmit("OPERATOR_KEY_MISSING".into())
                     })?;
@@ -1139,7 +1139,7 @@ impl ResidentRuntimeService {
                         &attempt,
                     );
                     self.pending_runtime_txs
-                        .push_back(RuntimeTx::RecordEntityProviderActionSubmitResult(result));
+                        .push_back(RuntimeTx::RecordEntityRegistryActionSubmitResult(result));
                 }
                 DurableJAttempt::Governance(attempt) => {
                     if matches!(
@@ -1211,13 +1211,13 @@ fn live_submit_context(
         .and_then(Value::as_str)
         .and_then(parse_address)
         .ok_or(JSubmitError::Transaction("depository"))?;
-    let entity_provider_address = row
+    let entity_registry_address = row
         .get("contracts")
         .and_then(Value::as_object)
-        .and_then(|contracts| contracts.get("entityProvider"))
+        .and_then(|contracts| contracts.get("entityRegistry"))
         .and_then(Value::as_str)
         .and_then(parse_address)
-        .ok_or(JSubmitError::Transaction("entity-provider"))?;
+        .ok_or(JSubmitError::Transaction("entity-registry"))?;
     let endpoint = row
         .get("rpcs")
         .and_then(Value::as_array)
@@ -1238,7 +1238,7 @@ fn live_submit_context(
             },
             gas_headroom_bps: 12_000,
         },
-        entity_provider_address,
+        entity_registry_address,
     ))
 }
 
@@ -1268,13 +1268,13 @@ fn submit_committed_maintenance(
             target_entity_id,
             ..
         } => {
-            let (rpc, config, entity_provider) =
+            let (rpc, config, entity_registry) =
                 live_submit_context(replica, jurisdiction_name, operator_private_key)
                     .map_err(|error| ResidentRuntimeServiceError::JSubmit(error.to_string()))?;
             JSubmitter::new(&rpc, config)
                 .and_then(|submitter| {
                     submitter.submit_activate_board(
-                        entity_provider,
+                        entity_registry,
                         target_entity_id,
                         &operator_private_key,
                     )
@@ -1295,10 +1295,10 @@ fn recover_pending_j_actions(
         .map(DurableJAttempt::Batch)
         .collect::<Vec<_>>();
     actions.extend(
-        crate::j_submit::decode_pending_entity_provider_attempts(replica.durable.infrastructure())
+        crate::j_submit::decode_pending_entity_registry_attempts(replica.durable.infrastructure())
             .map_err(|error| ResidentRuntimeServiceError::JSubmit(error.to_string()))?
             .into_iter()
-            .map(DurableJAttempt::EntityProvider),
+            .map(DurableJAttempt::EntityRegistry),
     );
     actions.extend(
         crate::j_submit::decode_pending_governance_attempts(replica.durable.infrastructure())
@@ -1757,12 +1757,12 @@ fn submit_committed_attempt(
 fn submit_committed_provider_attempt(
     replica: &crate::RuntimeReplica,
     operator_private_key: [u8; 32],
-    attempt: &DurableEntityProviderActionAttempt,
-) -> EntityProviderActionResultData {
+    attempt: &DurableEntityRegistryActionAttempt,
+) -> EntityRegistryActionResultData {
     let entity_id = attempt.intent.entity_id.clone();
     let signer_id = format!("0x{}", hex::encode(attempt.signer_id));
     let action_hash = format!("0x{}", hex::encode(attempt.intent.action_hash));
-    let base = || EntityProviderActionResultData {
+    let base = || EntityRegistryActionResultData {
         entity_id: entity_id.clone(),
         signer_id: signer_id.clone(),
         jurisdiction_name: attempt.jurisdiction_name.clone(),
@@ -1772,7 +1772,7 @@ fn submit_committed_provider_attempt(
         attempt_id: attempt.attempt_id.clone(),
         attempt_number: attempt.attempt_number,
         attempted_at: attempt.attempted_at,
-        outcome: EntityProviderActionResultOutcome::Submitted,
+        outcome: EntityRegistryActionResultOutcome::Submitted,
         message: None,
         adapter_failure: None,
         transaction_hash: None,
@@ -1786,7 +1786,7 @@ fn submit_committed_provider_attempt(
         let still_pending = replica
             .entity_slot(&entity_word, &signer_id)
             .map(|(state, _)| state)
-            .and_then(|state| state.entity.entity_provider_action_state.as_ref())
+            .and_then(|state| state.entity.entity_registry_action_state.as_ref())
             .and_then(|state| state.pending.as_ref())
             .is_some_and(|intent| intent == &attempt.intent);
         if !still_pending {
@@ -1847,7 +1847,7 @@ fn submit_committed_provider_attempt(
         let authority = |claimed_entity: &[u8; 32], board_hash: &[u8; 32], _claim_index: usize| {
             claimed_entity == &entity_word && current_board.as_ref() == Some(board_hash)
         };
-        submitter.submit_entity_provider_action(
+        submitter.submit_entity_registry_action(
             &attempt.intent,
             &attempt.hanko,
             &operator_private_key,
@@ -1866,20 +1866,20 @@ fn submit_committed_provider_attempt(
             transaction_hash, ..
         }) => {
             let mut result = base();
-            let message = "ENTITY_PROVIDER_ACTION_TRANSACTION_NOT_MINED".to_string();
-            result.outcome = EntityProviderActionResultOutcome::TransientFailure;
+            let message = "ENTITY_REGISTRY_ACTION_TRANSACTION_NOT_MINED".to_string();
+            result.outcome = EntityRegistryActionResultOutcome::TransientFailure;
             result.message = Some(message.clone());
             result.transaction_hash = Some(format!("0x{}", hex::encode(transaction_hash)));
             result.adapter_failure = Some(JAdapterFailure {
                 category: "transient".into(),
-                code: "ENTITY_PROVIDER_ACTION_TRANSACTION_NOT_MINED".into(),
+                code: "ENTITY_REGISTRY_ACTION_TRANSACTION_NOT_MINED".into(),
                 message,
             });
             result
         }
         Ok(JSubmitOutcome::Authenticated(evidence)) => {
             let mut result = base();
-            result.outcome = EntityProviderActionResultOutcome::Reconciled;
+            result.outcome = EntityRegistryActionResultOutcome::Reconciled;
             result.transaction_hash = Some(format!("0x{}", hex::encode(evidence.transaction_hash)));
             result
         }
@@ -1888,19 +1888,19 @@ fn submit_committed_provider_attempt(
             let stale = parse_word(&entity_id)
                 .and_then(|entity_word| replica.entity_slot(&entity_word, &signer_id))
                 .map(|(state, _)| state)
-                .and_then(|state| state.entity.entity_provider_action_state.as_ref())
+                .and_then(|state| state.entity.entity_registry_action_state.as_ref())
                 .and_then(|state| state.pending.as_ref())
                 .is_none();
             result.outcome = if stale {
-                EntityProviderActionResultOutcome::Reconciled
+                EntityRegistryActionResultOutcome::Reconciled
             } else {
-                EntityProviderActionResultOutcome::TransientFailure
+                EntityRegistryActionResultOutcome::TransientFailure
             };
             result.message = Some(
                 if stale {
-                    "entity-provider-action-finalized-before-submit"
+                    "entity-registry-action-finalized-before-submit"
                 } else {
-                    "entity-provider-action-awaiting-authenticated-event"
+                    "entity-registry-action-awaiting-authenticated-event"
                 }
                 .into(),
             );
@@ -1911,9 +1911,9 @@ fn submit_committed_provider_attempt(
             let transient = matches!(reason, JSubmitError::Rpc(_));
             let message = truncate_failure(reason.to_string());
             result.outcome = if transient {
-                EntityProviderActionResultOutcome::TransientFailure
+                EntityRegistryActionResultOutcome::TransientFailure
             } else {
-                EntityProviderActionResultOutcome::TerminalFailure
+                EntityRegistryActionResultOutcome::TerminalFailure
             };
             result.message = Some(message.clone());
             result.adapter_failure = Some(JAdapterFailure {
@@ -1990,7 +1990,7 @@ fn submit_committed_governance_attempt(
         let (entity_state, _) = replica
             .entity_slot(&attempt.shareholder_entity_id, &signer_id)
             .ok_or(JSubmitError::Transaction("governance-local-entity-slot"))?;
-        let (rpc, config, entity_provider) =
+        let (rpc, config, entity_registry) =
             live_submit_context(replica, &attempt.jurisdiction_name, operator_private_key)?;
         let submitter = JSubmitter::new(&rpc, config)?;
         let authority = |claimed_entity: &[u8; 32], board_hash: &[u8; 32], _claim_index: usize| {
@@ -2024,7 +2024,7 @@ fn submit_committed_governance_attempt(
                     .map(|v| (&v.entity_id, v.hanko.as_slice()))
                     .collect::<Vec<_>>();
                 submitter.submit_control_board_proposal(crate::j_submit::ControlBoardProposal {
-                    entity_provider,
+                    entity_registry,
                     shareholder_entity_id: &attempt.shareholder_entity_id,
                     target_entity_id,
                     new_board_hash,
@@ -2189,14 +2189,14 @@ fn live_j_watchers(
             .ok_or_else(|| ResidentRuntimeServiceError::JWatcher("CHAIN_ID_MISSING".into()))?;
         let depository_text = canonical_text(get("depositoryAddress"))
             .ok_or_else(|| ResidentRuntimeServiceError::JWatcher("DEPOSITORY_MISSING".into()))?;
-        let entity_provider_text =
-            canonical_text(get("entityProviderAddress")).ok_or_else(|| {
-                ResidentRuntimeServiceError::JWatcher("ENTITY_PROVIDER_MISSING".into())
+        let entity_registry_text =
+            canonical_text(get("entityRegistryAddress")).ok_or_else(|| {
+                ResidentRuntimeServiceError::JWatcher("ENTITY_REGISTRY_MISSING".into())
             })?;
         let depository_address = parse_address(&depository_text)
             .ok_or_else(|| ResidentRuntimeServiceError::JWatcher("DEPOSITORY_INVALID".into()))?;
-        let entity_provider_address = parse_address(&entity_provider_text).ok_or_else(|| {
-            ResidentRuntimeServiceError::JWatcher("ENTITY_PROVIDER_INVALID".into())
+        let entity_registry_address = parse_address(&entity_registry_text).ok_or_else(|| {
+            ResidentRuntimeServiceError::JWatcher("ENTITY_REGISTRY_INVALID".into())
         })?;
         let rows = replica
             .durable
@@ -2226,12 +2226,12 @@ fn live_j_watchers(
         };
         if !j_replica
             .get("contracts")
-            .and_then(|value| value.get("entityProvider"))
+            .and_then(|value| value.get("entityRegistry"))
             .and_then(Value::as_str)
-            .is_some_and(|address| address.eq_ignore_ascii_case(&entity_provider_text))
+            .is_some_and(|address| address.eq_ignore_ascii_case(&entity_registry_text))
         {
             return Err(ResidentRuntimeServiceError::JWatcher(
-                "ENTITY_PROVIDER_MISMATCH".into(),
+                "ENTITY_REGISTRY_MISMATCH".into(),
             ));
         }
         let endpoint = j_replica
@@ -2264,7 +2264,7 @@ fn live_j_watchers(
             entity_replica.replica_metadata(),
             &entity_state.entity,
             j_replica
-                .get("entityProviderDeploymentBlock")
+                .get("entityRegistryDeploymentBlock")
                 .and_then(Value::as_u64),
             cursor_height,
         ) {
@@ -2292,7 +2292,7 @@ fn live_j_watchers(
             config: JWatcherConfig {
                 chain_id,
                 depository_address,
-                entity_provider_address,
+                entity_registry_address,
                 entity_id: xln_rscore_engine::EntityId::parse(&format!(
                     "0x{}",
                     hex::encode(entity_key.entity_id)
@@ -2304,8 +2304,8 @@ fn live_j_watchers(
                 confirmation_depth,
                 max_blocks_per_poll: J_WATCHER_MAX_BLOCKS_PER_POLL,
                 last_finalized_j_height: entity_state.entity.last_finalized_j_height,
-                entity_provider_deployment_block: j_replica
-                    .get("entityProviderDeploymentBlock")
+                entity_registry_deployment_block: j_replica
+                    .get("entityRegistryDeploymentBlock")
                     .and_then(Value::as_u64),
             },
             cursor: FinalizedWatcherCursor {
@@ -2777,7 +2777,7 @@ mod tests {
         let mut replica = crate::machine::tests::replica(crate::RuntimeLimits::default()).unwrap();
         let key = [0x21; 32];
         *replica.durable.j_replicas_mut() = json!([["SimNet", {"chainId":31337,
-            "contracts":{"depository":format!("0x{}", "22".repeat(20)), "entityProvider":format!("0x{}", "23".repeat(20))},
+            "contracts":{"depository":format!("0x{}", "22".repeat(20)), "entityRegistry":format!("0x{}", "23".repeat(20))},
             "rpcs":["http://127.0.0.1:1"]}]]);
         let (rpc, config, _) = live_submit_context(&replica, "SimNet", key).unwrap();
         let ceiling = config.max_fee_per_gas;

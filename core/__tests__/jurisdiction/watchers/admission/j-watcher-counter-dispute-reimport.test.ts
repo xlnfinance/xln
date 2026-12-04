@@ -89,7 +89,7 @@ test('a fresh import folds a counter-dispute naming the Entity without a local A
   const jurisdiction = createJurisdictionConfig(
     JURISDICTION_NAME,
     jAdapter.addresses.depository,
-    jAdapter.addresses.entityProvider,
+    jAdapter.addresses.entityRegistry,
     rpcUrl,
     CHAIN_ID,
   );
@@ -114,7 +114,7 @@ test('a fresh import folds a counter-dispute naming the Entity without a local A
   );
 
   // The starter's mnemonic is re-imported on a fresh runtime with no
-  // checkpoint; its watcher folds history from the EntityProvider deployment.
+  // checkpoint; its watcher folds history from the EntityRegistry deployment.
   const fatal: string[] = [];
   const exitSpy = spyOn(process, 'exit').mockImplementation(((code?: number) => {
     fatal.push(`exit:${code}`);

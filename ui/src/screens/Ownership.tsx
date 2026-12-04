@@ -102,7 +102,7 @@ function CorporatePassportCard({ passport }: { passport: CorporatePassport }) {
 
 /**
  * Who owns this entity: its CONTROL and DIVIDEND share tokens on the
- * EntityProvider, the treasury release that mints them into the Depository,
+ * EntityRegistry, the treasury release that mints them into the Depository,
  * and a takeover of another entity this signer already validates.
  */
 export function Ownership() {
@@ -204,7 +204,7 @@ export function Ownership() {
 						</div>
 						<div className="kv">
 							<span className="k">Kind</span>
-							<span className="v">{numbered ? 'Registered on the EntityProvider' : 'Self-issued (its id is the hash of its board)'}</span>
+							<span className="v">{numbered ? 'Registered on the EntityRegistry' : 'Self-issued (its id is the hash of its board)'}</span>
 						</div>
 						<div className="kv">
 							<span className="k">Threshold</span>
@@ -229,7 +229,7 @@ export function Ownership() {
 						<p className="note" style={{ marginTop: 10 }}>
 							{numbered
 								? 'A registered entity has a number on-chain; its CONTROL shares decide the board and its DIVIDEND shares carry the economics.'
-								: 'A lazy entity is identified by the hash of its board. Register it on the EntityProvider to issue shares or change owners.'}
+								: 'A lazy entity is identified by the hash of its board. Register it on the EntityRegistry to issue shares or change owners.'}
 						</p>
 					</div>
 

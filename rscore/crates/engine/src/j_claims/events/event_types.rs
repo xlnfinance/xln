@@ -82,7 +82,7 @@ pub struct BoardActivatedEvent {
     pub previous_board_hash: [u8; 32],
     pub new_board_hash: [u8; 32],
     pub previous_board_valid_until: BigInt,
-    /// EntityProvider boardEpochs[entityId] after this activation (always >= 1).
+    /// EntityRegistry boardEpochs[entityId] after this activation (always >= 1).
     pub board_epoch: BigInt,
 }
 
@@ -160,7 +160,7 @@ pub struct HankoBatchProcessedEvent {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EntityProviderActionExecutedEvent {
+pub struct EntityRegistryActionExecutedEvent {
     pub metadata: JEventMetadata,
     pub entity_id: EntityId,
     pub action_nonce: BigInt,
@@ -169,7 +169,7 @@ pub struct EntityProviderActionExecutedEvent {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EntityProviderActionCancelledEvent {
+pub struct EntityRegistryActionCancelledEvent {
     pub metadata: JEventMetadata,
     pub entity_id: EntityId,
     pub action_nonce: BigInt,
@@ -278,8 +278,8 @@ pub enum JurisdictionEvent {
     ExternalWalletDelta(ExternalWalletDeltaEvent),
     SecretRevealed(SecretRevealedEvent),
     HankoBatchProcessed(HankoBatchProcessedEvent),
-    EntityProviderActionExecuted(EntityProviderActionExecutedEvent),
-    EntityProviderActionCancelled(EntityProviderActionCancelledEvent),
+    EntityRegistryActionExecuted(EntityRegistryActionExecutedEvent),
+    EntityRegistryActionCancelled(EntityRegistryActionCancelledEvent),
     DebtCreated(DebtCreatedEvent),
     DisputeStarted(DisputeStartedEvent),
     DisputeFinalized(DisputeFinalizedEvent),
@@ -301,8 +301,8 @@ impl JurisdictionEvent {
             Self::ExternalWalletDelta(_) => "ExternalWalletDelta",
             Self::SecretRevealed(_) => "SecretRevealed",
             Self::HankoBatchProcessed(_) => "HankoBatchProcessed",
-            Self::EntityProviderActionExecuted(_) => "EntityProviderActionExecuted",
-            Self::EntityProviderActionCancelled(_) => "EntityProviderActionCancelled",
+            Self::EntityRegistryActionExecuted(_) => "EntityRegistryActionExecuted",
+            Self::EntityRegistryActionCancelled(_) => "EntityRegistryActionCancelled",
             Self::DebtCreated(_) => "DebtCreated",
             Self::DisputeStarted(_) => "DisputeStarted",
             Self::DisputeFinalized(_) => "DisputeFinalized",
@@ -324,8 +324,8 @@ impl JurisdictionEvent {
             Self::ExternalWalletDelta(value) => &value.metadata,
             Self::SecretRevealed(value) => &value.metadata,
             Self::HankoBatchProcessed(value) => &value.metadata,
-            Self::EntityProviderActionExecuted(value) => &value.metadata,
-            Self::EntityProviderActionCancelled(value) => &value.metadata,
+            Self::EntityRegistryActionExecuted(value) => &value.metadata,
+            Self::EntityRegistryActionCancelled(value) => &value.metadata,
             Self::DebtCreated(value) => &value.metadata,
             Self::DisputeStarted(value) => &value.metadata,
             Self::DisputeFinalized(value) => &value.metadata,

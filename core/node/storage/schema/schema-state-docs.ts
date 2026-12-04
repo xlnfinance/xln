@@ -54,7 +54,7 @@ const ENTITY_OPTIONAL = [
   'certifiedBoardState',
   'crontabState',
   'jBatchState',
-  'entityProviderActionState',
+  'entityRegistryActionState',
   'outDebtsByToken',
   'inDebtsByToken',
   'swapTradingPairs',

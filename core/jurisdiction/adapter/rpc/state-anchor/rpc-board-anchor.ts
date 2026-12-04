@@ -14,12 +14,12 @@ import type {
 import { readHashBoundStateRoot } from './rpc-header-hash';
 import { readVerifiedGetProof } from './rpc-state-proof';
 import {
-  entityProviderBoardEpochSlot,
-  entityProviderFieldSlot,
-  entityProviderNextNumberSlot,
+  entityRegistryBoardEpochSlot,
+  entityRegistryFieldSlot,
+  entityRegistryNextNumberSlot,
 } from './rpc-storage-slots';
 
-// Rebuilds the certified-board registry from EntityProvider storage at one
+// Rebuilds the certified-board registry from EntityRegistry storage at one
 // block, proven by eth_getProof against a caller-authenticated stateRoot. The
 // result must equal the history fold of FoundationBootstrapped/EntityRegistered/
 // BoardActivated up to the same block; the real-chain L1 asserts that equality.
@@ -49,10 +49,10 @@ const safeNumber = (value: bigint, code: string): number => {
 };
 
 const entitySlots = (entityId: string): [bigint, bigint, bigint, bigint] => [
-  entityProviderFieldSlot(entityId, 'currentBoardHash'),
-  entityProviderFieldSlot(entityId, 'previousBoardHash'),
-  entityProviderFieldSlot(entityId, 'previousBoardValidUntil'),
-  entityProviderBoardEpochSlot(entityId),
+  entityRegistryFieldSlot(entityId, 'currentBoardHash'),
+  entityRegistryFieldSlot(entityId, 'previousBoardHash'),
+  entityRegistryFieldSlot(entityId, 'previousBoardValidUntil'),
+  entityRegistryBoardEpochSlot(entityId),
 ];
 
 const slotValue = (values: ReadonlyMap<bigint, bigint>, slot: bigint): bigint =>
@@ -60,7 +60,7 @@ const slotValue = (values: ReadonlyMap<bigint, bigint>, slot: bigint): bigint =>
 
 export const readCertifiedBoardAnchor = async (input: {
   send: RpcSend;
-  jurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityProviderAddress'>;
+  jurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>;
   blockNumber: number;
   authenticatedStateRoot: string;
   entitiesPerProof?: number;
@@ -68,20 +68,20 @@ export const readCertifiedBoardAnchor = async (input: {
 }): Promise<CertifiedBoardStorageAnchor> => {
   const { send, jurisdiction, blockNumber } = input;
   if (!Number.isSafeInteger(blockNumber) || blockNumber < 0) fail('BLOCK_INVALID', String(blockNumber));
-  const address = ethers.getAddress(String(jurisdiction.entityProviderAddress ?? ''));
+  const address = ethers.getAddress(String(jurisdiction.entityRegistryAddress ?? ''));
   const stateRoot = String(input.authenticatedStateRoot).toLowerCase();
   const prove = async (slots: bigint[]): Promise<Map<bigint, bigint>> => {
     const proven = await readVerifiedGetProof(send, stateRoot, address, slots, blockNumber);
     // An absent or code-less account would prove every slot zero, i.e. an empty
-    // registry; that is a wrong address, not an empty EntityProvider.
+    // registry; that is a wrong address, not an empty EntityRegistry.
     if (!proven.account || proven.account.codeHash.toLowerCase() === EMPTY_CODE_HASH) {
       fail('CONTRACT_MISSING', address);
     }
     return proven.storage;
   };
 
-  const nextNumber = slotValue(await prove([entityProviderNextNumberSlot()]), entityProviderNextNumberSlot());
-  // The constructor initializes nextNumber = 1; zero means a non-EntityProvider.
+  const nextNumber = slotValue(await prove([entityRegistryNextNumberSlot()]), entityRegistryNextNumberSlot());
+  // The constructor initializes nextNumber = 1; zero means a non-EntityRegistry.
   if (nextNumber < 1n) fail('NEXT_NUMBER_INVALID', nextNumber.toString());
   const entityCount = safeNumber(nextNumber - 1n, 'NEXT_NUMBER_INVALID');
   const entityIds = Array.from({ length: entityCount }, (_, index) => ethers.toBeHex(BigInt(index + 1), 32).toLowerCase());
@@ -132,14 +132,14 @@ export const readCertifiedBoardAnchor = async (input: {
 
 /**
  * Fail-closed equality between an Entity's finalized certified-board registry
- * and EntityProvider storage at the same block. The caller supplies the fenced
+ * and EntityRegistry storage at the same block. The caller supplies the fenced
  * authenticated block hash; the registry must claim exactly that block, and the
  * stateRoot is taken only from a header that hashes to it. Observation only:
  * the fold is not replaced.
  */
 export const assertCertifiedBoardRegistryMatchesAnchor = async (input: {
   send: RpcSend;
-  jurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityProviderAddress'>;
+  jurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>;
   registry: CertifiedBoardRegistryState;
   authenticatedBlockHash: string;
   entitiesPerProof?: number;

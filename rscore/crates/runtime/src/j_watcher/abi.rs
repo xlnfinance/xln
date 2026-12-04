@@ -30,9 +30,9 @@ pub(crate) const ENTITY_REGISTERED_TOPIC: &str =
     "0xc9234525033c1ac098f69b4dc192ce416b13f69ec0b6de127022496be73337fd";
 pub(crate) const BOARD_ACTIVATED_TOPIC: &str =
     "0x1a569e26c489359ec4ca9e3bb9c3ef2a293f6fa8a6f414bc2ac9ba93f1dce1cd";
-pub(crate) const ENTITY_PROVIDER_ACTION_EXECUTED_TOPIC: &str =
+pub(crate) const ENTITY_REGISTRY_ACTION_EXECUTED_TOPIC: &str =
     "0x4786dc81db7a17df666525a369e46949b73ca65024d9a16dfcc2263b013ac583";
-pub(crate) const ENTITY_PROVIDER_ACTION_CANCELLED_TOPIC: &str =
+pub(crate) const ENTITY_REGISTRY_ACTION_CANCELLED_TOPIC: &str =
     "0x7c041f069bd419a142e2766114ff9890735741ee7041a03f0bf8be52a1c5733a";
 pub(crate) const ERC20_TRANSFER_TOPIC: &str =
     "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -55,8 +55,8 @@ pub(crate) enum ContractEventKind {
     FoundationBootstrapped,
     EntityRegistered,
     BoardActivated,
-    EntityProviderActionExecuted,
-    EntityProviderActionCancelled,
+    EntityRegistryActionExecuted,
+    EntityRegistryActionCancelled,
     Erc20Transfer,
     Erc20Approval,
 }
@@ -81,8 +81,8 @@ pub(crate) fn event_kind(log: &RpcLog) -> Result<Option<ContractEventKind>, JWat
         FOUNDATION_BOOTSTRAPPED_TOPIC => ContractEventKind::FoundationBootstrapped,
         ENTITY_REGISTERED_TOPIC => ContractEventKind::EntityRegistered,
         BOARD_ACTIVATED_TOPIC => ContractEventKind::BoardActivated,
-        ENTITY_PROVIDER_ACTION_EXECUTED_TOPIC => ContractEventKind::EntityProviderActionExecuted,
-        ENTITY_PROVIDER_ACTION_CANCELLED_TOPIC => ContractEventKind::EntityProviderActionCancelled,
+        ENTITY_REGISTRY_ACTION_EXECUTED_TOPIC => ContractEventKind::EntityRegistryActionExecuted,
+        ENTITY_REGISTRY_ACTION_CANCELLED_TOPIC => ContractEventKind::EntityRegistryActionCancelled,
         ERC20_TRANSFER_TOPIC => ContractEventKind::Erc20Transfer,
         ERC20_APPROVAL_TOPIC => ContractEventKind::Erc20Approval,
         _ if fixed_hex::<32>(topic.as_str(), "logTopic")? == ACCOUNT_SETTLED_TOPIC => {
@@ -343,12 +343,12 @@ mod catalog_tests {
                 BOARD_ACTIVATED_TOPIC,
             ),
             (
-                "EntityProviderActionExecuted(bytes32,uint256,bytes32,uint8)",
-                ENTITY_PROVIDER_ACTION_EXECUTED_TOPIC,
+                "EntityRegistryActionExecuted(bytes32,uint256,bytes32,uint8)",
+                ENTITY_REGISTRY_ACTION_EXECUTED_TOPIC,
             ),
             (
-                "EntityProviderActionCancelled(bytes32,uint256,bytes32,uint8,bytes32)",
-                ENTITY_PROVIDER_ACTION_CANCELLED_TOPIC,
+                "EntityRegistryActionCancelled(bytes32,uint256,bytes32,uint8,bytes32)",
+                ENTITY_REGISTRY_ACTION_CANCELLED_TOPIC,
             ),
             ("Transfer(address,address,uint256)", ERC20_TRANSFER_TOPIC),
             ("Approval(address,address,uint256)", ERC20_APPROVAL_TOPIC),

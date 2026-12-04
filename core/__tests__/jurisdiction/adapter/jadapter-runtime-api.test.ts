@@ -8,7 +8,7 @@ test('entity lookup distinguishes transport/config failure from confirmed absenc
     {
       address: 'not-a-valid-rpc-url',
       name: 'invalid test jurisdiction',
-      entityProviderAddress: 'not-an-address',
+      entityRegistryAddress: 'not-an-address',
       depositoryAddress: 'not-an-address',
       chainId: 31337,
     },

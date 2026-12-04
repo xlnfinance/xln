@@ -433,7 +433,7 @@ fn entity_summaries(
                 "address",
                 "chainId",
                 "depositoryAddress",
-                "entityProviderAddress",
+                "entityRegistryAddress",
             ] {
                 if let Some(value) = jurisdiction.get(field) {
                     fields.insert(field.into(), value.clone());

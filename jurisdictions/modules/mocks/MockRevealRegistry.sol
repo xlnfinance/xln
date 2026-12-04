@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import "../DeltaTransformer.sol";
+import "../ClauseEvaluator.sol";
 
 /// @notice Test stand-in for the Depository reveal registry. Forwards
 /// applyBatch so msg.sender inside the transformer is a registry-backed
@@ -45,7 +45,7 @@ contract MockRevealRegistry is IHashLadderRevealRegistry, ISecretRevealRegistry 
   }
 
   function applyBatchViaRegistry(
-    DeltaTransformer transformer,
+    ClauseEvaluator transformer,
     Int768[] calldata deltas,
     uint[] calldata tokenIds,
     bytes calldata encodedBatch,

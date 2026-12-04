@@ -49,7 +49,7 @@ const decodeStringArray = (value: unknown): string[] | undefined => {
   return [...value];
 };
 
-function decodeDeltaTransformerArgs(starterInitialArgumentsRaw: unknown): DisputeTransformerArgs | undefined {
+function decodeClauseEvaluatorArgs(starterInitialArgumentsRaw: unknown): DisputeTransformerArgs | undefined {
   const starterInitialArguments = String(starterInitialArgumentsRaw || '0x');
   if (starterInitialArguments === '0x') return undefined;
   const abiCoder = ethers.AbiCoder.defaultAbiCoder();
@@ -62,7 +62,7 @@ function decodeDeltaTransformerArgs(starterInitialArgumentsRaw: unknown): Disput
   } catch {
     return undefined;
   }
-  // The built-in DeltaTransformer is the first proof-body transformer. Keep
+  // The built-in ClauseEvaluator is the first proof-body transformer. Keep
   // this position: compacting away an empty first slot would reinterpret a
   // subcontract's arguments as payment evidence.
   const deltaArgs = argArray[0];
@@ -86,7 +86,7 @@ function decodeDeltaTransformerArgs(starterInitialArgumentsRaw: unknown): Disput
 
 export function decodeDisputeStarterInitialSecrets(starterInitialArgumentsRaw: unknown): string[] {
   const secrets = new Set<string>();
-  const decoded = decodeDeltaTransformerArgs(starterInitialArgumentsRaw);
+  const decoded = decodeClauseEvaluatorArgs(starterInitialArgumentsRaw);
   for (const secret of decoded?.secrets || []) {
     if (ethers.isHexString(secret, 32)) {
       secrets.add(String(secret).toLowerCase());
@@ -402,7 +402,7 @@ export const queueSourceHubClaimRegistrationsForAccount = (
   counterpartyId: string,
   runtimeSeed: string | undefined,
   signedProofbody: ProofBodyStruct,
-  canonicalDeltaTransformerAddress: string,
+  canonicalClauseEvaluatorAddress: string,
 ): SourceHubClaimRegistration[] => {
   const self = String(state.entityId).toLowerCase();
   const counterparty = counterpartyId.toLowerCase();
@@ -422,7 +422,7 @@ export const queueSourceHubClaimRegistrationsForAccount = (
       signedProofbody,
       route.sourcePull!,
       false,
-      canonicalDeltaTransformerAddress,
+      canonicalClauseEvaluatorAddress,
     )) continue;
     const claim = queueSourceHubClaimRegistrationForRoute(
       state,

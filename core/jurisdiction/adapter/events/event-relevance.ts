@@ -97,8 +97,8 @@ export const isEventRelevantToEntity = (
     case 'ExternalWalletSnapshot':
     case 'ExternalWalletDelta':
     case 'HankoBatchProcessed':
-    case 'EntityProviderActionExecuted':
-    case 'EntityProviderActionCancelled':
+    case 'EntityRegistryActionExecuted':
+    case 'EntityRegistryActionCancelled':
       return normalizedId(args['entityId']) === normalizedEntity;
     case 'AccountSettled':
       return accountSettlementNamesEntity(event, normalizedEntity);

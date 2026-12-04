@@ -67,8 +67,8 @@ const resolveJurisdiction = (): {
   jurisdiction: JurisdictionConfig;
   rpcUrl: string;
   blockTimeMs: number;
-  entityProviderDeploymentBlock: number;
-  contracts: { depository: string; entityProvider: string; account: string; deltaTransformer: string };
+  entityRegistryDeploymentBlock: number;
+  contracts: { depository: string; entityRegistry: string; account: string; clauseEvaluator: string };
 } => {
   const data = loadJurisdictions();
   const entry = data.jurisdictions?.[jurisdictionName];
@@ -80,33 +80,33 @@ const resolveJurisdiction = (): {
   if (!rpcUrl) {
     throw new Error(`JURISDICTION_RPC_MISSING: ${jurisdictionName}`);
   }
-  if (!contracts.depository || !contracts.entityProvider || !contracts.account || !contracts.deltaTransformer) {
+  if (!contracts.depository || !contracts.entityRegistry || !contracts.account || !contracts.clauseEvaluator) {
     throw new Error(`JURISDICTION_CONTRACTS_MISSING: ${jurisdictionName}`);
   }
   const completeContracts = {
     depository: contracts.depository,
-    entityProvider: contracts.entityProvider,
+    entityRegistry: contracts.entityRegistry,
     account: contracts.account,
-    deltaTransformer: contracts.deltaTransformer,
+    clauseEvaluator: contracts.clauseEvaluator,
   };
-  const entityProviderDeploymentBlock = Number(entry.entityProviderDeploymentBlock);
-  if (!Number.isSafeInteger(entityProviderDeploymentBlock) || entityProviderDeploymentBlock < 1) {
-    throw new Error(`JURISDICTION_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_INVALID: ${jurisdictionName}`);
+  const entityRegistryDeploymentBlock = Number(entry.entityRegistryDeploymentBlock);
+  if (!Number.isSafeInteger(entityRegistryDeploymentBlock) || entityRegistryDeploymentBlock < 1) {
+    throw new Error(`JURISDICTION_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_INVALID: ${jurisdictionName}`);
   }
   const jurisdiction: JurisdictionConfig = {
     name: jurisdictionName,
     address: rpcUrl,
-    entityProviderAddress: contracts.entityProvider,
+    entityRegistryAddress: contracts.entityRegistry,
     depositoryAddress: contracts.depository,
     chainId: entry.chainId,
-    entityProviderDeploymentBlock,
+    entityRegistryDeploymentBlock,
   };
   return {
     jurisdiction,
     rpcUrl,
     blockTimeMs: entry.blockTimeMs,
     contracts: completeContracts,
-    entityProviderDeploymentBlock,
+    entityRegistryDeploymentBlock,
   };
 };
 
@@ -603,20 +603,20 @@ const run = async () => {
   console.log('[P2P-NODE] Runtime event loop started');
   let jurisdiction: JurisdictionConfig | null = null;
   let rpcUrl: string | null = null;
-  let contracts: { depository: string; entityProvider: string; account: string; deltaTransformer: string } | null = null;
+  let contracts: { depository: string; entityRegistry: string; account: string; clauseEvaluator: string } | null = null;
 
   if (useRpc) {
     const resolved = resolveJurisdiction();
     jurisdiction = resolved.jurisdiction;
     rpcUrl = resolved.rpcUrl;
     contracts = resolved.contracts;
-    const entityProviderDeploymentBlock = resolved.entityProviderDeploymentBlock;
+    const entityRegistryDeploymentBlock = resolved.entityRegistryDeploymentBlock;
 
     const importJContracts = {
       depository: contracts.depository,
-      entityProvider: contracts.entityProvider,
+      entityRegistry: contracts.entityRegistry,
       account: contracts.account,
-      deltaTransformer: contracts.deltaTransformer,
+      clauseEvaluator: contracts.clauseEvaluator,
     };
 
     enqueueRuntimeInput(env, {
@@ -629,7 +629,7 @@ const run = async () => {
             ticker: 'XLN',
             rpcs: [rpcUrl],
             blockTimeMs: resolved.blockTimeMs,
-            entityProviderDeploymentBlock,
+            entityRegistryDeploymentBlock,
             contracts: importJContracts,
           },
         },
@@ -662,13 +662,13 @@ const run = async () => {
 
     const browserReplica = env.state.jReplicas.get(jurisdictionName);
     const browserAdapter = getLiveJAdapter(env, jurisdictionName);
-    if (!browserReplica || !browserAdapter?.addresses.depository || !browserAdapter.addresses.entityProvider) {
+    if (!browserReplica || !browserAdapter?.addresses.depository || !browserAdapter.addresses.entityRegistry) {
       throw new Error(`P2P_BROWSERVM_JURISDICTION_MISSING: ${jurisdictionName}`);
     }
     jurisdiction = {
       name: browserReplica.name,
       address: 'browservm://',
-      entityProviderAddress: browserAdapter.addresses.entityProvider,
+      entityRegistryAddress: browserAdapter.addresses.entityRegistry,
       depositoryAddress: browserAdapter.addresses.depository,
       chainId: Number(browserAdapter.chainId || 31337),
     };

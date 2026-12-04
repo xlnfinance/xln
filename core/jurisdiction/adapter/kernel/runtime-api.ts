@@ -15,15 +15,15 @@ export const debugFundReserves = async (
   return { events };
 };
 
-// No on-chain name registry (EntityProvider has no nameToNumber/numberToName);
+// No on-chain name registry (EntityRegistry has no nameToNumber/numberToName);
 // human names live relay-side. This returns chain facts only.
 export const getEntityInfoFromChain = async (
   entityId: string,
   jurisdiction: JurisdictionConfig,
 ): Promise<{ exists: boolean; entityNumber?: number }> => {
   try {
-    const { entityProvider } = await connectJurisdictionContracts(jurisdiction);
-    const entityInfo = await entityProvider.entities(entityId);
+    const { entityRegistry } = await connectJurisdictionContracts(jurisdiction);
+    const entityInfo = await entityRegistry.entities(entityId);
     if (entityInfo.registrationBlock === 0n) return { exists: false };
 
     const entityType = detectEntityType(entityId);

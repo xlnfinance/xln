@@ -1,7 +1,7 @@
 import { toEntityId } from '../../../protocol/identity';
 import type { Provider } from 'ethers';
 import { ethers } from 'ethers';
-import type { Depository, EntityProvider } from '../../../../jurisdictions/typechain-types/index.ts';
+import type { Depository, EntityRegistry } from '../../../../jurisdictions/typechain-types/index.ts';
 
 import { computeAccountKey } from '../events/contract-codec';
 import type { JAdapter, JAdapterConfig, JEvent, JTokenInfo, JWalletSnapshot, JWalletSnapshotRequest } from '../types';
@@ -17,8 +17,8 @@ type ReadMethods = Omit<
     | 'getAccountInfo'
     | 'getEntityNonce'
     | 'hasProcessedBatch'
-    | 'getEntityProviderActionNonce'
-    | 'getEntityProviderActionReceipt'
+    | 'getEntityRegistryActionNonce'
+    | 'getEntityRegistryActionReceipt'
     | 'isEntityRegistered'
     | 'getTokenRegistry'
     | 'readWalletSnapshot'
@@ -35,9 +35,9 @@ type RpcReadDeps = {
   provider: Provider;
   rpcUrl?: string;
   depository: Depository;
-  entityProvider: EntityProvider;
+  entityRegistry: EntityRegistry;
   hasProcessedBatch: ReadMethods['hasProcessedBatch'];
-  readEntityProviderActionReceipt(entityId: string, actionNonce: bigint): Promise<JEvent | null>;
+  readEntityRegistryActionReceipt(entityId: string, actionNonce: bigint): Promise<JEvent | null>;
 };
 
 class TokenRegistryReadError extends Error {
@@ -131,13 +131,13 @@ const readTokenRegistryEntry = async (deps: RpcReadDeps, tokenId: number): Promi
     tokenType: rawTokenType,
     contractAddress,
     externalTokenId,
-    entityProviderAddress: await deps.entityProvider.getAddress(),
+    entityRegistryAddress: await deps.entityRegistry.getAddress(),
   });
 };
 
 /** Canonical chain reads. These methods never mutate adapter lifecycle state. */
 export const createRpcReadMethods = (deps: RpcReadDeps): ReadMethods => {
-  const { provider, rpcUrl, hasProcessedBatch, readEntityProviderActionReceipt } = deps;
+  const { provider, rpcUrl, hasProcessedBatch, readEntityRegistryActionReceipt } = deps;
   // Depository._tokens is append-only on-chain (tokenId 1..length-1 never mutate);
   // caching verified entries avoids re-fetching ERC-20 metadata every poll while
   // immediately picking up newly registered share classes when length grows.
@@ -172,16 +172,16 @@ export const createRpcReadMethods = (deps: RpcReadDeps): ReadMethods => {
 
     hasProcessedBatch,
 
-    async getEntityProviderActionNonce(entityId: string): Promise<bigint> {
-      return deps.entityProvider.entityActionNonces(toEntityId(entityId));
+    async getEntityRegistryActionNonce(entityId: string): Promise<bigint> {
+      return deps.entityRegistry.entityActionNonces(toEntityId(entityId));
     },
 
-    async getEntityProviderActionReceipt(entityId: string, actionNonce: bigint): Promise<JEvent | null> {
-      return await readEntityProviderActionReceipt(entityId, actionNonce);
+    async getEntityRegistryActionReceipt(entityId: string, actionNonce: bigint): Promise<JEvent | null> {
+      return await readEntityRegistryActionReceipt(entityId, actionNonce);
     },
 
     async isEntityRegistered(entityId: string): Promise<boolean> {
-      const info = await deps.entityProvider.entities(entityId);
+      const info = await deps.entityRegistry.entities(entityId);
       // registrationBlock > 0 means entity was registered
       return info.registrationBlock !== 0n;
     },

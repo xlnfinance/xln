@@ -41,8 +41,8 @@ describe('J submit maintenance lane', () => {
   });
 
   test('retains exact signed CONTROL governance bytes across transient retry', () => {
-    const governanceTx: Extract<JTx, { type: 'entityProviderProposeControlBoard' }> = {
-      type: 'entityProviderProposeControlBoard',
+    const governanceTx: Extract<JTx, { type: 'entityRegistryProposeControlBoard' }> = {
+      type: 'entityRegistryProposeControlBoard',
       entityId: `0x${'31'.repeat(32)}`,
       data: {
         targetEntityId: `0x${'32'.repeat(32)}`,
@@ -59,7 +59,7 @@ describe('J submit maintenance lane', () => {
     expect(split.maintenance).toEqual([]);
     expect(split.retries).toEqual([]);
     const durable = split.durable[0]?.jTxs[0];
-    if (!durable || durable.type !== 'entityProviderProposeControlBoard') {
+    if (!durable || durable.type !== 'entityRegistryProposeControlBoard') {
       throw new Error('governance durable attempt missing');
     }
     const first = requireCanonicalGovernanceAttempt('Testnet', durable);
@@ -74,7 +74,7 @@ describe('J submit maintenance lane', () => {
     });
     applyGovernanceSubmitResultRuntimeTx(env, transient);
     const retained = env.infrastructure?.pendingCommittedJOutbox?.[0]?.jTxs[0];
-    if (!retained || retained.type !== 'entityProviderProposeControlBoard') {
+    if (!retained || retained.type !== 'entityRegistryProposeControlBoard') {
       throw new Error('governance retry bytes missing');
     }
     expect(retained.data.supporterVotes).toEqual(governanceTx.data.supporterVotes);
@@ -98,7 +98,7 @@ describe('J submit maintenance lane', () => {
     registerPendingCommittedJOutbox(env, splitJOutboxForDurableSubmit(input(governanceTx)).durable);
     const pending = () => env.infrastructure?.pendingCommittedJOutbox ?? [];
     const first = pending()[0]?.jTxs[0];
-    if (first?.type !== 'entityProviderProposeControlBoard') throw new Error('governance attempt missing');
+    if (first?.type !== 'entityRegistryProposeControlBoard') throw new Error('governance attempt missing');
     applyGovernanceSubmitResultRuntimeTx(env, makeGovernanceSubmitResultRuntimeTx('Testnet', first, 'transientFailure', {
       message: 'rpc unavailable',
       adapterFailure: { category: 'transient', code: 'RPC_UNAVAILABLE', message: 'rpc unavailable' },
@@ -119,8 +119,8 @@ describe('J submit maintenance lane', () => {
   });
 });
 
-const makeGovernanceTx = (): Extract<JTx, { type: 'entityProviderProposeControlBoard' }> => ({
-  type: 'entityProviderProposeControlBoard',
+const makeGovernanceTx = (): Extract<JTx, { type: 'entityRegistryProposeControlBoard' }> => ({
+  type: 'entityRegistryProposeControlBoard',
   entityId: `0x${'31'.repeat(32)}`,
   data: {
     targetEntityId: `0x${'32'.repeat(32)}`,

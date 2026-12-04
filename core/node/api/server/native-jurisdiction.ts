@@ -15,13 +15,13 @@ export function configuredNativeServerJurisdiction(data: JurisdictionsData, key:
   if (!config.mode) throw new Error('JADAPTER_MODE_REQUIRED:set_USE_ANVIL_or_XLN_LOCAL_SIMULATION');
   if (DEV_CHAIN_IDS.has(config.chainId)) throw new Error('SERVER_DEV_CHAIN_REQUIRES_EXPLICIT_LOCAL_MODE');
   if (config.mode === 'rpc' && isTronChainId(config.chainId)) throw new Error('SERVER_TRON_TRANSPORT_REQUIRED');
-  if (!config.entityProviderDeploymentBlock) throw new Error('SERVER_JURISDICTION_DEPLOYMENT_BLOCK_REQUIRED');
+  if (!config.entityRegistryDeploymentBlock) throw new Error('SERVER_JURISDICTION_DEPLOYMENT_BLOCK_REQUIRED');
   const adapterConfig: JAdapterConfig = {
     mode: config.mode, chainId: config.chainId, rpcUrl: config.rpc,
     ...(config.mode === 'tron' ? { tronFullHost: config.tronFullHost } : {}),
     ...(config.tronSolidityHost ? { tronSolidityHost: config.tronSolidityHost } : {}),
     watchOnly: true,
-    fromReplica: { contracts: config.contracts, entityProviderDeploymentBlock: config.entityProviderDeploymentBlock },
+    fromReplica: { contracts: config.contracts, entityRegistryDeploymentBlock: config.entityRegistryDeploymentBlock },
   };
   return { ...config, key: name, rpcUrl: config.rpc, adapterConfig };
 }

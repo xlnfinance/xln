@@ -49,8 +49,8 @@ const attach = (
     chainId: adapter.chainId,
     position: { x: 0, y: 0, z: 0 },
     depositoryAddress: adapter.addresses.depository,
-    entityProviderAddress: adapter.addresses.entityProvider,
-    entityProviderDeploymentBlock: adapter.entityProviderDeploymentBlock,
+    entityRegistryAddress: adapter.addresses.entityRegistry,
+    entityRegistryDeploymentBlock: adapter.entityRegistryDeploymentBlock,
     watcherConfirmationDepth: 0,
     contracts: { ...adapter.addresses },
   };
@@ -131,7 +131,7 @@ describe('durable numbered registration intent', () => {
         address: 'browservm://registration-mined-revert',
         chainId: adapter.chainId,
         depositoryAddress: adapter.addresses.depository,
-        entityProviderAddress: adapter.addresses.entityProvider,
+        entityRegistryAddress: adapter.addresses.entityRegistry,
       };
       attach(env, adapter, jurisdiction);
       adapter.startWatching(env);
@@ -206,7 +206,7 @@ describe('durable numbered registration intent', () => {
         address: 'browservm://registration-pending-replacement',
         chainId: adapter.chainId,
         depositoryAddress: adapter.addresses.depository,
-        entityProviderAddress: adapter.addresses.entityProvider,
+        entityRegistryAddress: adapter.addresses.entityRegistry,
       };
       attach(env, adapter, jurisdiction);
       adapter.startWatching(env);
@@ -289,7 +289,7 @@ describe('durable numbered registration intent', () => {
         address: 'browservm://registration-intent-cold-replay',
         chainId: adapter.chainId,
         depositoryAddress: adapter.addresses.depository,
-        entityProviderAddress: adapter.addresses.entityProvider,
+        entityRegistryAddress: adapter.addresses.entityRegistry,
       };
       attach(env, adapter, jurisdiction);
       adapter.startWatching(env);
@@ -363,7 +363,7 @@ describe('durable numbered registration intent', () => {
         address: 'browservm://registration-intent',
         chainId: adapter.chainId,
         depositoryAddress: adapter.addresses.depository,
-        entityProviderAddress: adapter.addresses.entityProvider,
+        entityRegistryAddress: adapter.addresses.entityRegistry,
       };
       attach(env, adapter, jurisdiction);
       env.scenarioMode = true;
@@ -413,7 +413,7 @@ describe('durable numbered registration intent', () => {
         .toEqual([1, 0, 0]);
       expect([getNumberedRegistrationRecord(env, request.intentId), env.state.eReplicas.size]).toEqual([undefined, 0]);
       expect(buildDurableRuntimeMachineSnapshot(env)).toEqual(beforeFailedCommit);
-      expect(await adapter.entityProvider.nextNumber()).toBe(2n);
+      expect(await adapter.entityRegistry.nextNumber()).toBe(2n);
       prematureBroadcast.mockRestore();
       const pending = await prepareNumberedRegistrationIntent(env, adapter, request, async prepared => {
         await commitRuntimeInput(env, {
@@ -427,7 +427,7 @@ describe('durable numbered registration intent', () => {
 
       const sent = await adapter.provider.broadcastTransaction(pending.rawTransaction);
       await sent.wait();
-      expect(await adapter.entityProvider.nextNumber()).toBe(4n);
+      expect(await adapter.entityRegistry.nextNumber()).toBe(4n);
 
       await adapter.stopWatchingAndWait();
       detachLiveJAdapter(env, jurisdiction.name, adapter);
@@ -444,7 +444,7 @@ describe('durable numbered registration intent', () => {
       }
       const submitted = await submitNumberedRegistrationIntent(adapter, restoredPending);
       expect(submitted.kind).toBe('receipt');
-      expect(await adapter.entityProvider.nextNumber()).toBe(4n);
+      expect(await adapter.entityRegistry.nextNumber()).toBe(4n);
 
       await processJEvents(restored);
       if (submitted.kind !== 'receipt') throw new Error('REGISTRATION_INTENT_RECEIPT_MISSING');
@@ -493,7 +493,7 @@ describe('durable numbered registration intent', () => {
         entityId: completed.results[1]!.entityId,
       });
       expect([broadcast.mock.calls.length, commit.mock.calls.length, drain.mock.calls.length]).toEqual([0, 0, 0]);
-      expect(await adapter.entityProvider.nextNumber()).toBe(4n);
+      expect(await adapter.entityRegistry.nextNumber()).toBe(4n);
       expect(restored.state.eReplicas.size).toBe(1);
 
       const changed = buildNumberedRegistrationRequest(restored, {
@@ -511,7 +511,7 @@ describe('durable numbered registration intent', () => {
       await expect(runNumberedRegistrationIntent(restored, adapter, changed, commit, drain))
         .rejects.toThrow('NUMBERED_REGISTRATION_INTENT_PAYLOAD_CONFLICT');
       expect([broadcast.mock.calls.length, commit.mock.calls.length, drain.mock.calls.length]).toEqual([0, 0, 0]);
-      expect(await adapter.entityProvider.nextNumber()).toBe(4n);
+      expect(await adapter.entityRegistry.nextNumber()).toBe(4n);
       expect(restored.state.eReplicas.size).toBe(1);
     } finally {
       await adapter.close();
@@ -529,7 +529,7 @@ describe('durable numbered registration intent', () => {
         address: 'browservm://registration-intent',
         chainId: adapter.chainId,
         depositoryAddress: adapter.addresses.depository,
-        entityProviderAddress: adapter.addresses.entityProvider,
+        entityRegistryAddress: adapter.addresses.entityRegistry,
       };
       attach(env, adapter, jurisdiction);
       env.scenarioMode = true;
@@ -569,7 +569,7 @@ describe('durable numbered registration intent', () => {
       await (await payer.sendTransaction({ to: payer.address, value: 0n })).wait();
       const conflict = await submitNumberedRegistrationIntent(adapter, pending);
       expect(conflict.kind).toBe('nonce-conflict');
-      expect(await adapter.entityProvider.nextNumber()).toBe(2n);
+      expect(await adapter.entityRegistry.nextNumber()).toBe(2n);
       if (conflict.kind !== 'nonce-conflict') throw new Error('REGISTRATION_NONCE_CONFLICT_EXPECTED');
       await commitRuntimeInput(env, {
         runtimeTxs: [markLocalNumberedRegistrationTx({

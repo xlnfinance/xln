@@ -111,7 +111,7 @@ try {
   const adapter = await createJAdapter({ mode: 'tron', chainId: graph.chainId,
     rpcUrl: graph.chain.defaultRpc, tronFullHost: graph.chain.defaultFullHost,
     tronSolidityHost: graph.chain.defaultSolidityHost, privateKey,
-    fromReplica: { contracts: graph.contracts, entityProviderDeploymentBlock: graph.entityProviderDeploymentBlock } });
+    fromReplica: { contracts: graph.contracts, entityRegistryDeploymentBlock: graph.entityRegistryDeploymentBlock } });
   try {
     const before = await adapter.getErc20Balance(token.evm, '0x7e5f4552091a69125d5dfcb7b8c2659029395bdf');
     const resumeFunded = process.argv.includes('--resume-funded');

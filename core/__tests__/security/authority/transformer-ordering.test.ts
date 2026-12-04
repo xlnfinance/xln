@@ -6,7 +6,7 @@ import { asOfferId } from '../../../books/swap/swap-keys';
 import type { AccountReplica, SwapOffer } from '../../../types/account';
 
 const MAX_FILL_RATIO = 65535n;
-const DELTA_TRANSFORMER = '0x1111111111111111111111111111111111111111';
+const CLAUSE_EVALUATOR = '0x1111111111111111111111111111111111111111';
 const TEST_WATCH_SEED = `0x${'11'.repeat(32)}`;
 
 function makeSwapOffer(
@@ -35,7 +35,7 @@ function makeProofAccountMachine(swaps: Array<[string, SwapOffer]>): AccountRepl
     state: {
       leftEntity: 'left',
       rightEntity: 'right',
-      domain: { chainId: 31_337, depositoryAddress: DELTA_TRANSFORMER },
+      domain: { chainId: 31_337, depositoryAddress: CLAUSE_EVALUATOR },
       watchSeed: TEST_WATCH_SEED,
       deltas: new Map([
         [1, { tokenId: 1, collateral: 0n, ondelta: 0n, offdelta: 0n, leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n }],
@@ -71,7 +71,7 @@ function makeProofAccountMachine(swaps: Array<[string, SwapOffer]>): AccountRepl
   };
 }
 
-function applyDeltaTransformerStyleSwaps(
+function applyClauseEvaluatorStyleSwaps(
   swaps: Array<{ flags: number; addDeltaIndex: number; addAmount: bigint; subDeltaIndex: number; subAmount: bigint }>,
   leftFillRatios: number[],
   rightFillRatios: number[],
@@ -141,7 +141,7 @@ describe('transformer ordering', () => {
       [asOfferId('b2'), 8192],
     ]);
 
-    const proofBody = buildAccountProofBody(accountMachine, DELTA_TRANSFORMER);
+    const proofBody = buildAccountProofBody(accountMachine, CLAUSE_EVALUATOR);
     const transformer = proofBody.runtimeProofBody.transformers[0];
     expect(transformer).toBeDefined();
     const swaps = transformer.batch.swaps;
@@ -156,7 +156,7 @@ describe('transformer ordering', () => {
     expect(leftFillRatios).toEqual([16384, 8192]);
     expect(rightFillRatios).toEqual([65535, 32768]);
 
-    const contractStyleDeltas = applyDeltaTransformerStyleSwaps(swaps, leftFillRatios, rightFillRatios);
+    const contractStyleDeltas = applyClauseEvaluatorStyleSwaps(swaps, leftFillRatios, rightFillRatios);
 
     const expectedByOffer = [0n, 0n];
     for (const [offerId, offer] of sortTransformerEntries(accountMachine.state.swapOffers.entries())) {

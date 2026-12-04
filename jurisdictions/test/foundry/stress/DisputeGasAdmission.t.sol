@@ -5,7 +5,7 @@ import {console} from "forge-std/Test.sol";
 import {XlnFixture, XlnHanko} from "../helpers/XlnFixture.sol";
 import "../../../modules/Types.sol";
 import "../../../modules/HashLadder.sol";
-import {DeltaTransformer} from "../../../modules/DeltaTransformer.sol";
+import {ClauseEvaluator} from "../../../modules/ClauseEvaluator.sol";
 
 /// Real signed starts/finalizations with a hard transaction allowance, not gas estimates.
 abstract contract DisputeGasFixture is XlnFixture {
@@ -32,7 +32,7 @@ abstract contract DisputeGasFixture is XlnFixture {
     require(overhead < BUDGET, "calldata exceeds gas budget");
     vm.cool(address(dep));
     vm.cool(address(ep));
-    vm.cool(address(deltaTransformer));
+    vm.cool(address(clauseEvaluator));
     uint256 before = gasleft();
     (bool ok,) = address(dep).call{gas: BUDGET - overhead}(data);
     used = before - gasleft() + overhead;
@@ -72,31 +72,31 @@ abstract contract DisputeGasFixture is XlnFixture {
       uint256 count = kind == 0 ? payments : kind == 1 ? swaps : kind == 2 ? pulls : savingsCount;
       for (uint256 offset; offset < count; offset += chunkSize) {
         uint256 n = count - offset < chunkSize ? count - offset : chunkSize;
-        DeltaTransformer.Batch memory b;
-        b.payment = new DeltaTransformer.Payment[](kind == 0 ? n : 0);
-        b.swap = new DeltaTransformer.Swap[](kind == 1 ? n : 0);
-        b.pull = new DeltaTransformer.Pull[](kind == 2 ? n : 0);
-        b.loans = new DeltaTransformer.TermLoan[](kind == 3 ? n : 0);
-        DeltaTransformer.Arguments memory a;
+        ClauseEvaluator.Batch memory b;
+        b.payment = new ClauseEvaluator.Payment[](kind == 0 ? n : 0);
+        b.swap = new ClauseEvaluator.Swap[](kind == 1 ? n : 0);
+        b.pull = new ClauseEvaluator.Pull[](kind == 2 ? n : 0);
+        b.loans = new ClauseEvaluator.TermLoan[](kind == 3 ? n : 0);
+        ClauseEvaluator.Arguments memory a;
         a.secrets = new bytes32[](kind == 0 ? n : 0);
         a.fillRatios = new uint16[](kind == 1 ? n : 0);
         for (uint256 i; i < n; i++) {
           if (kind == 0) {
             a.secrets[i] = keccak256(abi.encode(offset, i));
-            b.payment[i] = DeltaTransformer.Payment(i % tokens, SignedAmount(false, 1), block.timestamp + DISPUTE_WINDOW_SECONDS + 100, keccak256(abi.encode(a.secrets[i])));
+            b.payment[i] = ClauseEvaluator.Payment(i % tokens, SignedAmount(false, 1), block.timestamp + DISPUTE_WINDOW_SECONDS + 100, keccak256(abi.encode(a.secrets[i])));
           } else if (kind == 1) {
             a.fillRatios[i] = 65535;
-            b.swap[i] = DeltaTransformer.Swap(1, i % tokens, 1, (i + 1) % tokens, 1);
+            b.swap[i] = ClauseEvaluator.Swap(1, i % tokens, 1, (i + 1) % tokens, 1);
           } else if (kind == 2) {
             (bytes32 fullHash, bytes32 root,) = _ladder(offset + i);
-            b.pull[i] = DeltaTransformer.Pull(i % tokens, SignedAmount(false, 10000), 0, block.timestamp + DISPUTE_WINDOW_SECONDS, fullHash, root, false);
+            b.pull[i] = ClauseEvaluator.Pull(i % tokens, SignedAmount(false, 10000), 0, block.timestamp + DISPUTE_WINDOW_SECONDS, fullHash, root, false);
           } else {
             uint256 principal = wideSavings ? type(uint256).max / 2 : 10000;
             // Principal plus both term and late coupons remains a full-width
             // uint256 claim. A half-width coupon doubled here would be invalid
             // at admission, so it cannot represent a signed production state.
             uint256 rateBps = wideSavings ? 5000 : 100;
-            b.loans[i] = DeltaTransformer.TermLoan(i % tokens, i % 2 == 0, principal, rateBps, 0, 0, 0, 0, 86400000, 86400000);
+            b.loans[i] = ClauseEvaluator.TermLoan(i % tokens, i % 2 == 0, principal, rateBps, 0, 0, 0, 0, 86400000, 86400000);
           }
         }
         Allowance[] memory allowances = new Allowance[](tokens);
@@ -104,7 +104,7 @@ abstract contract DisputeGasFixture is XlnFixture {
           uint256 allowance = wideSavings ? type(uint256).max : 1000000;
           allowances[i] = Allowance(i, allowance, allowance);
         }
-        pb.transformers[clause] = TransformerClause(address(deltaTransformer), abi.encode(b), allowances);
+        pb.transformers[clause] = TransformerClause(address(clauseEvaluator), abi.encode(b), allowances);
         args[clause++] = abi.encode(a);
       }
     }
@@ -122,7 +122,7 @@ abstract contract DisputeGasFixture is XlnFixture {
       for (uint256 i; i < args.length; i++) starter[i] = args[i];
     }
     if (irrelevantSecrets) {
-      DeltaTransformer.Arguments memory noise;
+      ClauseEvaluator.Arguments memory noise;
       noise.fillRatios = new uint16[](0);
       noise.secrets = new bytes32[](2000);
       for (uint256 i; i < noise.secrets.length; i++) noise.secrets[i] = keccak256(abi.encode("irrelevant", i));

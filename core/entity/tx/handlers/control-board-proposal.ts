@@ -24,8 +24,8 @@ import { addMessage } from '../../frame-events';
 import { getEntityLeaderState } from '../../consensus/leader';
 import type { EntityTxReducerResult } from '../apply';
 
-type ControlProposalTx = Extract<EntityTx, { type: 'entityProviderProposeControlBoard' }>;
-type ActivateBoardTx = Extract<EntityTx, { type: 'entityProviderActivateBoard' }>;
+type ControlProposalTx = Extract<EntityTx, { type: 'entityRegistryProposeControlBoard' }>;
+type ActivateBoardTx = Extract<EntityTx, { type: 'entityRegistryActivateBoard' }>;
 const CONTROL_AUTHORITY = 1;
 const MAX_SUPPORTER_VOTES = 256;
 
@@ -74,7 +74,7 @@ const verifyControlSupporterVotes = async (
   return supporterVotes.sort((left, right) => compareStableText(left.entityId, right.entityId));
 };
 
-export const handleEntityProviderProposeControlBoard = async (
+export const handleEntityRegistryProposeControlBoard = async (
   entityState: EntityState,
   entityTx: ControlProposalTx,
   env: EntityRuntimeContext,
@@ -89,9 +89,9 @@ export const handleEntityProviderProposeControlBoard = async (
   );
   const chainId = BigInt(jurisdiction.chainId ?? 0);
   if (chainId <= 0n) throw new Error(`CONTROL_BOARD_PROPOSAL_CHAIN_ID_INVALID:${chainId}`);
-  const entityProviderAddress = requireUsableContractAddress(
-    'entity_provider',
-    jurisdiction.entityProviderAddress,
+  const entityRegistryAddress = requireUsableContractAddress(
+    'entity_registry',
+    jurisdiction.entityRegistryAddress,
   ).toLowerCase();
   const targetEntityId = canonicalEntityId(entityTx.data.targetEntityId);
   const shareholderEntityId = canonicalEntityId(entityState.entityId);
@@ -113,7 +113,7 @@ export const handleEntityProviderProposeControlBoard = async (
   const proposalHash = hashBoardProposalHankoPayload(
     {
       chainId,
-      entityProviderAddress,
+      entityRegistryAddress,
       boardEpoch: targetBoard.boardEpoch,
     },
     {
@@ -137,7 +137,7 @@ export const handleEntityProviderProposeControlBoard = async (
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   addMessage(newState, `🗳️ CONTROL vote ${shareholderEntityId.slice(-4)} → ${targetEntityId.slice(-4)}`);
   const jTx: JTx = {
-    type: 'entityProviderProposeControlBoard',
+    type: 'entityRegistryProposeControlBoard',
     entityId: shareholderEntityId,
     data: {
       targetEntityId,
@@ -153,13 +153,13 @@ export const handleEntityProviderProposeControlBoard = async (
   const jOutputs: JInput[] = [{ jurisdictionName: jurisdiction.name, jTxs: [jTx] }];
   const hashesToSign: Array<{ hash: string; type: HashType; context: string }> = [{
     hash: proposalHash,
-    type: 'entityProviderAction',
+    type: 'entityRegistryAction',
     context: `controlBoard:${targetEntityId.slice(-4)}:nonce:${actionNonce.toString()}`,
   }];
   return { newState, outputs: [], jOutputs, hashesToSign };
 };
 
-export const handleEntityProviderActivateBoard = (
+export const handleEntityRegistryActivateBoard = (
   entityState: EntityState,
   entityTx: ActivateBoardTx,
   env: EntityRuntimeContext,
@@ -189,7 +189,7 @@ export const handleEntityProviderActivateBoard = (
     jOutputs: [{
       jurisdictionName: jurisdiction.name,
       jTxs: [{
-        type: 'entityProviderActivateBoard',
+        type: 'entityRegistryActivateBoard',
         entityId: entityState.entityId,
         data: { targetEntityId, signerId },
         timestamp: newState.timestamp,

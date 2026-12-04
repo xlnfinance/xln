@@ -1,5 +1,5 @@
 import { DepositoryBounds__factory } from '../../typechain-types/factories/DepositoryBounds__factory.js';
-import { EntityProvider__factory } from '../../typechain-types/factories/EntityProvider__factory.js';
+import { EntityRegistry__factory } from '../../typechain-types/factories/EntityRegistry__factory.js';
 import { encodeCooperativeUpdateDiff } from '../../../core/hanko/onchain-domain.ts';
 import { requireBoundaryRecord, requireBigInt } from '../../../core/protocol/boundary/boundary-primitives.ts';
 import hre from "hardhat";
@@ -45,16 +45,16 @@ export const singleSignerLazyEntityId = (address: string): string => {
 export const deriveHardhatPrivateKey = (index: number): string =>
   ethers.HDNodeWallet.fromPhrase(DEFAULT_HARDHAT_MNEMONIC, undefined, `m/44'/60'/0'/0/${index}`).privateKey;
 
-export const deployEntityProvider = async (foundationRecipient: string) => {
+export const deployEntityRegistry = async (foundationRecipient: string) => {
   const HankoVerifier = await ethers.getContractFactory('HankoVerifier');
   const hankoVerifier = await HankoVerifier.deploy();
   await hankoVerifier.waitForDeployment();
-  const EntityProvider = await ethers.getContractFactory('EntityProvider', {
+  const EntityRegistry = await ethers.getContractFactory('EntityRegistry', {
     libraries: { HankoVerifier: await hankoVerifier.getAddress() },
   });
-  const entityProvider = await EntityProvider.deploy(foundationRecipient);
-  await entityProvider.waitForDeployment();
-  return entityProvider;
+  const entityRegistry = await EntityRegistry.deploy(foundationRecipient);
+  await entityRegistry.waitForDeployment();
+  return entityRegistry;
 };
 
 /**
@@ -62,16 +62,16 @@ export const deployEntityProvider = async (foundationRecipient: string) => {
  *
  * Keeping this graph in one helper is security-relevant: a test that links
  * only Account, supplies the retired global delay constructor argument, or
- * points Depository at a non-canonical DeltaTransformer is not exercising the
+ * points Depository at a non-canonical ClauseEvaluator is not exercising the
  * contract that can be deployed to mainnet. The transformer address remains
  * an immutable settlement-logic boundary even though registry writes are
  * independent public evidence.
  */
 export const deployDepositoryStack = async (
-  entityProviderAddress: string,
+  entityRegistryAddress: string,
   options: { bindShareDepository?: boolean } = {},
 ) => {
-  const AccountFactory = await ethers.getContractFactory('Account');
+  const AccountFactory = await ethers.getContractFactory('Court');
   const account = await AccountFactory.deploy();
   await account.waitForDeployment();
 
@@ -87,29 +87,29 @@ export const deployDepositoryStack = async (
   const nftCustody = await NftCustodyFactory.deploy();
   await nftCustody.waitForDeployment();
 
-  const DeltaTransformerFactory = await ethers.getContractFactory('DeltaTransformer');
-  const deltaTransformer = await DeltaTransformerFactory.deploy();
-  await deltaTransformer.waitForDeployment();
+  const ClauseEvaluatorFactory = await ethers.getContractFactory('ClauseEvaluator');
+  const clauseEvaluator = await ClauseEvaluatorFactory.deploy();
+  await clauseEvaluator.waitForDeployment();
 
   const DepositoryFactory = await ethers.getContractFactory('Depository', {
     libraries: {
-      Account: await account.getAddress(),
+      Court: await account.getAddress(),
       DepositoryBounds: await depositoryBounds.getAddress(),
       HashLadderRegistry: await hashLadderRegistry.getAddress(),
       NftCustody: await nftCustody.getAddress(),
     },
   });
   const depository = await DepositoryFactory.deploy(
-    entityProviderAddress,
-    await deltaTransformer.getAddress(),
+    entityRegistryAddress,
+    await clauseEvaluator.getAddress(),
   );
   await depository.waitForDeployment();
   if (options.bindShareDepository !== false) {
-    const entityProvider = await ethers.getContractAt('EntityProvider', entityProviderAddress);
-    await (await entityProvider.bindShareDepository(await depository.getAddress())).wait();
+    const entityRegistry = await ethers.getContractAt('EntityRegistry', entityRegistryAddress);
+    await (await entityRegistry.bindShareDepository(await depository.getAddress())).wait();
   }
 
-  return { account, depositoryBounds, hashLadderRegistry, nftCustody, deltaTransformer, depository };
+  return { account, depositoryBounds, hashLadderRegistry, nftCustody, clauseEvaluator, depository };
 };
 
 export const encodeBatch = (value: unknown): string => {
@@ -259,7 +259,7 @@ export const FOUNDATION_ENTITY_ID = ethers.zeroPadValue(ethers.toBeHex(1), 32);
 
 /**
  * List an external token through the Foundation lane. Depository.registerExternalToken
- * is callable only by the EntityProvider; the deployer key has no listing power.
+ * is callable only by the EntityRegistry; the deployer key has no listing power.
  */
 export const foundationListExternalToken = async (
   provider: {
@@ -295,7 +295,7 @@ export const foundationListExternalToken = async (
 
 type ReserveTokenDepository = {
   getAddress(): Promise<string>;
-  entityProvider(): Promise<string>;
+  entityRegistry(): Promise<string>;
   getTokensLength(): Promise<bigint>;
 };
 
@@ -306,7 +306,7 @@ type ReserveTokenDepository = {
  * enumerable over [0, _tokens.length) for storage-proven import. Fixtures that
  * fund reserves by dev mint therefore list each id first, through the same
  * Foundation lane production uses: a fresh positive-supply ERC20 per id,
- * registered by EntityProvider.foundationRegisterExternalToken under the
+ * registered by EntityRegistry.foundationRegisterExternalToken under the
  * Foundation Hanko (signer 0). Ids already listed are left as they are.
  */
 export const listReserveTokensThrough = async (
@@ -318,7 +318,7 @@ export const listReserveTokensThrough = async (
   let length = await depository.getTokensLength();
   if (length > target) return;
   const [foundationSender] = await ethers.getSigners();
-  const provider = EntityProvider__factory.connect(await depository.entityProvider(), foundationSender!);
+  const provider = EntityRegistry__factory.connect(await depository.entityRegistry(), foundationSender!);
   const depositoryAddress = await depository.getAddress();
   const ERC20Mock = await ethers.getContractFactory('ERC20Mock');
   for (; length <= target; length++) {

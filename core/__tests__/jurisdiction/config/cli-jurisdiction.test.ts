@@ -13,7 +13,7 @@ const payload = {
       chainId: 1,
       contracts: {
         depository: `0x${'11'.repeat(20)}`,
-        entityProvider: `0x${'12'.repeat(20)}`,
+        entityRegistry: `0x${'12'.repeat(20)}`,
       },
     },
     base: {
@@ -24,8 +24,8 @@ const payload = {
       contracts: {
         account: `0x${'21'.repeat(20)}`,
         depository: `0x${'22'.repeat(20)}`,
-        entityProvider: `0x${'23'.repeat(20)}`,
-        deltaTransformer: `0x${'24'.repeat(20)}`,
+        entityRegistry: `0x${'23'.repeat(20)}`,
+        clauseEvaluator: `0x${'24'.repeat(20)}`,
       },
     },
   },
@@ -38,7 +38,7 @@ describe('CLI jurisdiction selection', () => {
     expect(selected.rpcUrl).toBe('https://xln.finance/rpc');
     expect(selected.chainId).toBe(8453);
     expect(selected.contracts.depository).toBe(`0x${'22'.repeat(20)}`);
-    expect(selected.contracts.entityProvider).toBe(`0x${'23'.repeat(20)}`);
+    expect(selected.contracts.entityRegistry).toBe(`0x${'23'.repeat(20)}`);
   });
 
   test('honors explicit jurisdiction key and rejects incomplete contract entries', () => {

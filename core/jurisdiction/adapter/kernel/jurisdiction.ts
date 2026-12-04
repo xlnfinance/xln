@@ -8,7 +8,7 @@ const buildFromReplica = (jurisdiction: JurisdictionConfig): JAdapterReplicaConn
     ...(jurisdiction.chainId !== undefined ? { chainId: jurisdiction.chainId } : {}),
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
     },
   });
 
@@ -41,7 +41,7 @@ export const connectJurisdictionContracts = async (jurisdiction: JurisdictionCon
     jadapter,
     provider: jadapter.provider,
     signer: jadapter.signer,
-    entityProvider: jadapter.entityProvider,
+    entityRegistry: jadapter.entityRegistry,
     depository: jadapter.depository,
   };
 };

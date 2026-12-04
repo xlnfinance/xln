@@ -63,7 +63,7 @@ pub fn entity_core(
         ("jBatchState", &p.j_batch_state),
         ("jHistoryFinality", &p.j_history_finality),
         ("certifiedBoardState", &p.certified_board_state),
-        ("entityProviderActionState", &p.entity_provider_action_state),
+        ("entityRegistryActionState", &p.entity_registry_action_state),
         ("outDebtsByToken", &p.out_debts_by_token),
         ("inDebtsByToken", &p.in_debts_by_token),
         ("swapTradingPairs", &p.swap_trading_pairs),

@@ -43,7 +43,7 @@ const profile = (entityId: string, name: string): Profile => ({
       name: 'Test',
       chainId: 1,
       depositoryAddress: `0x${'c'.repeat(40)}`,
-      entityProviderAddress: provider,
+      entityRegistryAddress: provider,
     },
   },
   accounts: [],
@@ -51,7 +51,7 @@ const profile = (entityId: string, name: string): Profile => ({
 
 const catalog: MarketCapCatalog = {
   jurisdictionRef,
-  entityProviderAddress: provider,
+  entityRegistryAddress: provider,
   tokens: [
     { symbol: 'USDT', address: `0x${'a'.repeat(40)}`, decimals: 6, tokenId: 1, tokenType: 0, externalTokenId: 1n },
     { symbol: 'CONTROL-7', address: provider, decimals: 0, tokenId: 2, tokenType: 2, externalTokenId: 7n },

@@ -41,7 +41,7 @@ export type EntityProvenValues = {
 /** Families an anchor claim carries; their canonical root is the claim's provenValuesRoot. */
 export type JHistoryAnchorValues = {
   tokenCount: bigint;
-  /** Complete EntityProvider registry at the anchor block, every registered entity. */
+  /** Complete EntityRegistry registry at the anchor block, every registered entity. */
   boardRecords: readonly CertifiedBoardRecord[];
   reserves: ReadonlyMap<number, bigint>;
   batchNonce: bigint;
@@ -49,7 +49,7 @@ export type JHistoryAnchorValues = {
   actionNonce: bigint | null;
 };
 
-type AnchorJurisdiction = Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityProviderAddress'>;
+type AnchorJurisdiction = Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>;
 
 const PROVEN_VALUES_DOMAIN = ethers.keccak256(ethers.toUtf8Bytes('xln:j-proven-values:v1')).toLowerCase();
 const DEBT_ANCHOR_DOMAIN = ethers.keccak256(ethers.toUtf8Bytes('xln:j-debt-anchor:v1')).toLowerCase();
@@ -140,7 +140,7 @@ export const buildProvenValuesRoot = (input: {
   if (!Number.isSafeInteger(input.blockNumber) || input.blockNumber <= 0) fail('BLOCK_INVALID', String(input.blockNumber));
   const chainId = BigInt(input.jurisdiction.chainId ?? fail('CHAIN_MISSING'));
   const depository = ethers.getAddress(String(input.jurisdiction.depositoryAddress ?? ''));
-  const entityProvider = ethers.getAddress(String(input.jurisdiction.entityProviderAddress ?? ''));
+  const entityRegistry = ethers.getAddress(String(input.jurisdiction.entityRegistryAddress ?? ''));
   const values = {
     entityId: bytes32(input.entityId, 'entity'),
     blockNumber: input.blockNumber,
@@ -152,7 +152,7 @@ export const buildProvenValuesRoot = (input: {
   };
   const root = ethers.keccak256(ABI.encode(
     ['bytes32', 'uint256', 'address', 'address', 'bytes32', 'uint256', 'bytes32', 'bytes32', 'bytes32', 'bytes32', 'bytes32'],
-    [PROVEN_VALUES_DOMAIN, chainId, depository, entityProvider, values.entityId, BigInt(values.blockNumber),
+    [PROVEN_VALUES_DOMAIN, chainId, depository, entityRegistry, values.entityId, BigInt(values.blockNumber),
       values.blockHash, values.boardRegistryRoot, values.reserveRoot, values.debtRoot, values.nonceRoot],
   )).toLowerCase();
   return { ...values, root };
@@ -160,7 +160,7 @@ export const buildProvenValuesRoot = (input: {
 
 /** History side at the Entity's own certified J anchor. tokenCount comes from the proven Depository base. */
 export const buildEntityProvenValuesFromFold = (
-  state: Pick<EntityState, 'entityId' | 'reserves' | 'outDebtsByToken' | 'inDebtsByToken' | 'certifiedBoardState' | 'jBatchState' | 'entityProviderActionState'>,
+  state: Pick<EntityState, 'entityId' | 'reserves' | 'outDebtsByToken' | 'inDebtsByToken' | 'certifiedBoardState' | 'jBatchState' | 'entityRegistryActionState'>,
   jurisdiction: AnchorJurisdiction,
   tokenCount: bigint,
 ): EntityProvenValues => {

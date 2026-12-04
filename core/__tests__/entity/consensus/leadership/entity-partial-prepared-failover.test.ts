@@ -19,7 +19,7 @@ const jurisdiction = {
   chainId: 31_337,
   address: `0x${'a1'.repeat(20)}`,
   depositoryAddress: `0x${'a2'.repeat(20)}`,
-  entityProviderAddress: `0x${'a3'.repeat(20)}`,
+  entityRegistryAddress: `0x${'a3'.repeat(20)}`,
 };
 
 const makeBaseState = (

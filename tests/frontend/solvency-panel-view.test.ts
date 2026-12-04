@@ -11,7 +11,7 @@ test('solvency projection counts committed reserves and collateral once and excl
     mode: 'proposer-based', threshold: 1n, validators: ['signer'], shares: { signer: 1n },
     jurisdiction: {
       address: depository, name: 'Testnet', chainId: 31337,
-      entityProviderAddress: `0x${'44'.repeat(20)}`, depositoryAddress: depository,
+      entityRegistryAddress: `0x${'44'.repeat(20)}`, depositoryAddress: depository,
     },
   } as const;
   const frame = {
@@ -79,7 +79,7 @@ test('solvency projection fails loud on malformed amounts', () => {
             mode: 'proposer-based', threshold: 1n, validators: ['signer'], shares: { signer: 1n },
             jurisdiction: {
               address: `0x${'33'.repeat(20)}`, name: 'Testnet', chainId: 31337,
-              entityProviderAddress: `0x${'44'.repeat(20)}`, depositoryAddress: `0x${'33'.repeat(20)}`,
+              entityRegistryAddress: `0x${'44'.repeat(20)}`, depositoryAddress: `0x${'33'.repeat(20)}`,
             },
           },
           reserves: new Map([[1, 'not-a-number']]),

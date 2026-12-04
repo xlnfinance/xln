@@ -54,7 +54,7 @@ describe('Stack Manager real Anvil deployment', () => {
         if (file.endsWith('.json')) await copyFile(new URL(file, source), new URL(file, target));
       }
       const evidence = await readCompilerBytecodeEvidence(target, 'contracts/Depository.sol', 'Depository');
-      expect(Object.keys(evidence.immutableReferences).sort()).toEqual(['admin', 'deltaTransformer', 'entityProvider']);
+      expect(Object.keys(evidence.immutableReferences).sort()).toEqual(['admin', 'clauseEvaluator', 'entityRegistry']);
       for (const file of await readdir(target)) {
         if (!file.endsWith('.output.json')) continue;
         const output: unknown = JSON.parse(await readFile(new URL(file, target), 'utf8'));

@@ -6,7 +6,7 @@
   export let name = '';
   export let chainId: number | undefined = undefined;
   export let depository = '';
-  export let entityProvider = '';
+  export let entityRegistry = '';
   export let onNavigate: (route: string, lessonId: string) => void;
   export let onCreateEntity: () => void;
   const key = 'xln-wallet-tutorial-chapter';
@@ -53,7 +53,7 @@
     <summary>Contract stack</summary>
     <p>This blockchain enforces the rules. Each stack has its own contracts and governance.</p>
     <p>Depository · <code>{depository || 'Not loaded'}</code></p>
-    <p>Entity Provider · <code>{entityProvider || 'Not loaded'}</code></p>
+    <p>Entity Provider · <code>{entityRegistry || 'Not loaded'}</code></p>
   </details>
 </aside>
 {#if active}

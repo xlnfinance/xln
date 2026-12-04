@@ -55,10 +55,10 @@ Defaults to `https://xln.finance` for `/api/jurisdictions` and `/api/hubs`
 `XLN_API_BASE`.
 
 Fresh `importJ` requires an RPC that can serve
-`entityProviderDeploymentBlock` history (archive). Pruned public RPCs fail loud:
+`entityRegistryDeploymentBlock` history (archive). Pruned public RPCs fail loud:
 
 ```text
-RPC_ENTITY_PROVIDER_DEPLOYMENT_ORIGIN_UNAVAILABLE
+RPC_ENTITY_REGISTRY_DEPLOYMENT_ORIGIN_UNAVAILABLE
 ```
 
 Use a local mesh for development:

@@ -86,7 +86,7 @@ test('retained checkpoint roots preserve board witnesses until snapshot pruning 
     address: 'browservm://certified-board-history-gc',
     chainId: 31_337,
     depositoryAddress: `0x${'11'.repeat(20)}`,
-    entityProviderAddress: `0x${'12'.repeat(20)}`,
+    entityRegistryAddress: `0x${'12'.repeat(20)}`,
   };
   const env = createEmptyEnv(seed);
   env.quietRuntimeLogs = true;
@@ -103,7 +103,7 @@ test('retained checkpoint roots preserve board witnesses until snapshot pruning 
     position: { x: 0, y: 0, z: 0 },
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
     },
   } as JReplica);
   enqueueRuntimeInput(env, {

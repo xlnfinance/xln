@@ -161,12 +161,12 @@ export type ImportedJMachineConfig = {
   ticker: string;
   rpcs: string[];
   blockTimeMs: number;
-  entityProviderDeploymentBlock?: number;
+  entityRegistryDeploymentBlock?: number;
   contracts?: {
     depository?: string;
-    entityProvider?: string;
+    entityRegistry?: string;
     account?: string;
-    deltaTransformer?: string;
+    clauseEvaluator?: string;
   };
 };
 
@@ -176,9 +176,9 @@ export type ApiJurisdictionConfig = JurisdictionConfig & {
   primary?: boolean;
   contracts: {
     depository: string;
-    entityProvider: string;
+    entityRegistry: string;
     account: string;
-    deltaTransformer: string;
+    clauseEvaluator: string;
   };
 };
 
@@ -194,10 +194,10 @@ export const requireContractAddress = (value: string | null | undefined, label: 
   }
 };
 
-export const requireEntityProviderDeploymentBlock = (value: unknown, context: string): number => {
+export const requireEntityRegistryDeploymentBlock = (value: unknown, context: string): number => {
   const block = Number(value);
   if (!Number.isSafeInteger(block) || block < 1) {
-    throw new Error(`[${context}] ENTITY_PROVIDER_DEPLOYMENT_BLOCK_INVALID: ${String(value)}`);
+    throw new Error(`[${context}] ENTITY_REGISTRY_DEPLOYMENT_BLOCK_INVALID: ${String(value)}`);
   }
   return block;
 };
@@ -348,9 +348,9 @@ export const findEntityReplicaByEntityAndSigner = (
 
 export const getJReplicaContractAddress = (
   replica: RuntimeJReplica,
-  label: 'depository' | 'entity_provider',
+  label: 'depository' | 'entity_registry',
 ): string => {
-  const contractKey = label === 'entity_provider' ? 'entityProvider' : 'depository';
+  const contractKey = label === 'entity_registry' ? 'entityRegistry' : 'depository';
   return requireContractAddress(
     (replica[`${contractKey}Address` as keyof RuntimeJReplica] as string | undefined) ||
       replica.contracts?.[contractKey],
@@ -367,7 +367,7 @@ export const buildSignerEntityConfig = (
   const jurisdictionName = getJReplicaJurisdictionName(jReplica, preferredJurisdictionName);
   if (!jurisdictionName) throw new Error('ENTITY_JURISDICTION_MISSING');
   const depositoryAddress = getJReplicaContractAddress(jReplica, 'depository');
-  const entityProviderAddress = getJReplicaContractAddress(jReplica, 'entity_provider');
+  const entityRegistryAddress = getJReplicaContractAddress(jReplica, 'entity_registry');
   const rpcAddress = String(jReplica.rpcs?.[0] || '').trim();
   const chainId = Number(jReplica.chainId ?? defaultChainId);
   const blockTimeMs = Number(jReplica.blockTimeMs);
@@ -387,7 +387,7 @@ export const buildSignerEntityConfig = (
       name: jurisdictionName,
       chainId,
       blockTimeMs,
-      entityProviderAddress,
+      entityRegistryAddress,
       depositoryAddress,
     },
   };

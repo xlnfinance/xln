@@ -48,9 +48,9 @@ test('offline Account import preserves the signed source and restores both owner
     rpcs: [jurisdiction.address],
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
       account: `0x${'98'.repeat(20)}`,
-      deltaTransformer: `0x${'99'.repeat(20)}`,
+      clauseEvaluator: `0x${'99'.repeat(20)}`,
     },
   });
   const expectedRoots = new Map<string, string>();

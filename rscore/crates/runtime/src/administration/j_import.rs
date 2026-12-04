@@ -17,9 +17,9 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JurisdictionContracts {
     pub depository: String,
-    pub entity_provider: String,
+    pub entity_registry: String,
     pub account: String,
-    pub delta_transformer: String,
+    pub clause_evaluator: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,7 +28,7 @@ pub struct JurisdictionImportRequest {
     pub chain_id: u64,
     pub ticker: String,
     pub rpcs: Vec<String>,
-    pub entity_provider_deployment_block: u64,
+    pub entity_registry_deployment_block: u64,
     pub block_time_ms: Option<u64>,
     pub start_at_current_block: Option<bool>,
     pub rpc_policy_single: bool,
@@ -59,7 +59,7 @@ pub struct JurisdictionImportResult {
     pub watcher_confirmation_depth: u64,
     pub tron_rpc_attested: bool,
     pub token_registry: Vec<JurisdictionTokenInfo>,
-    pub entity_provider_deployment_block: u64,
+    pub entity_registry_deployment_block: u64,
     pub contracts: JurisdictionContracts,
 }
 
@@ -159,9 +159,9 @@ fn decode_contracts(
         row,
         &[
             "depository",
-            "entityProvider",
+            "entityRegistry",
             "account",
-            "deltaTransformer",
+            "clauseEvaluator",
         ],
         &[],
         code,
@@ -171,20 +171,20 @@ fn decode_contracts(
             &text(row, "depository", code)?,
             &format!("{code}_DEPOSITORY"),
         )?,
-        entity_provider: normalized_address(
-            &text(row, "entityProvider", code)?,
-            &format!("{code}_ENTITY_PROVIDER"),
+        entity_registry: normalized_address(
+            &text(row, "entityRegistry", code)?,
+            &format!("{code}_ENTITY_REGISTRY"),
         )?,
         account: normalized_address(&text(row, "account", code)?, &format!("{code}_ACCOUNT"))?,
-        delta_transformer: normalized_address(
-            &text(row, "deltaTransformer", code)?,
-            &format!("{code}_DELTA_TRANSFORMER"),
+        clause_evaluator: normalized_address(
+            &text(row, "clauseEvaluator", code)?,
+            &format!("{code}_CLAUSE_EVALUATOR"),
         )?,
     })
 }
 
 fn encode_contracts(value: &JurisdictionContracts) -> Value {
-    json!({"account":value.account,"deltaTransformer":value.delta_transformer,"depository":value.depository,"entityProvider":value.entity_provider})
+    json!({"account":value.account,"clauseEvaluator":value.clause_evaluator,"depository":value.depository,"entityRegistry":value.entity_registry})
 }
 
 pub(crate) fn decode_import_request(
@@ -198,7 +198,7 @@ pub(crate) fn decode_import_request(
             "chainId",
             "ticker",
             "rpcs",
-            "entityProviderDeploymentBlock",
+            "entityRegistryDeploymentBlock",
             "contracts",
         ],
         &["blockTimeMs", "startAtCurrentBlock", "rpcPolicy"],
@@ -236,7 +236,7 @@ pub(crate) fn decode_import_request(
         }
         rpcs.push(canonical);
     }
-    let deployment = safe_u64(&row["entityProviderDeploymentBlock"], "DEPLOYMENT_BLOCK")?;
+    let deployment = safe_u64(&row["entityRegistryDeploymentBlock"], "DEPLOYMENT_BLOCK")?;
     if deployment == 0 {
         return Err(err("DEPLOYMENT_BLOCK_ZERO"));
     }
@@ -265,7 +265,7 @@ pub(crate) fn decode_import_request(
         chain_id,
         ticker,
         rpcs,
-        entity_provider_deployment_block: deployment,
+        entity_registry_deployment_block: deployment,
         block_time_ms,
         start_at_current_block,
         rpc_policy_single,
@@ -281,8 +281,8 @@ pub(crate) fn encode_import_request(value: &JurisdictionImportRequest) -> Value 
         ),
         ("contracts".into(), encode_contracts(&value.contracts)),
         (
-            "entityProviderDeploymentBlock".into(),
-            Value::Number(Number::from(value.entity_provider_deployment_block)),
+            "entityRegistryDeploymentBlock".into(),
+            Value::Number(Number::from(value.entity_registry_deployment_block)),
         ),
         ("name".into(), Value::String(value.name.clone())),
         (
@@ -407,7 +407,7 @@ pub(crate) fn decode_import_result(
             "stateRoot",
             "watcherConfirmationDepth",
             "tokenRegistry",
-            "entityProviderDeploymentBlock",
+            "entityRegistryDeploymentBlock",
             "contracts",
         ],
         &["blockTimeMs", "watcherReceiptCommitment"],
@@ -461,8 +461,8 @@ pub(crate) fn decode_import_result(
             "RESULT_CONFIRMATIONS",
         )?,
         token_registry: decode_token_registry(&row["tokenRegistry"])?,
-        entity_provider_deployment_block: safe_u64(
-            &row["entityProviderDeploymentBlock"],
+        entity_registry_deployment_block: safe_u64(
+            &row["entityRegistryDeploymentBlock"],
             "RESULT_DEPLOYMENT",
         )?,
         contracts: decode_contracts(&row["contracts"], "RESULT_CONTRACTS")?,
@@ -481,8 +481,8 @@ pub(crate) fn encode_import_result(value: &JurisdictionImportResult) -> Value {
         ),
         ("contracts".into(), encode_contracts(&value.contracts)),
         (
-            "entityProviderDeploymentBlock".into(),
-            Value::Number(Number::from(value.entity_provider_deployment_block)),
+            "entityRegistryDeploymentBlock".into(),
+            Value::Number(Number::from(value.entity_registry_deployment_block)),
         ),
         ("importId".into(), Value::String(hex32(&value.import_id))),
         ("name".into(), Value::String(value.name.clone())),
@@ -604,9 +604,9 @@ fn assert_replica_request(
     let row = object(value, "EXISTING")?;
     if row.get("chainId").and_then(Value::as_u64) != Some(request.chain_id)
         || row
-            .get("entityProviderDeploymentBlock")
+            .get("entityRegistryDeploymentBlock")
             .and_then(Value::as_u64)
-            != Some(request.entity_provider_deployment_block)
+            != Some(request.entity_registry_deployment_block)
         || row.get("contracts") != Some(&encode_contracts(&request.contracts))
     {
         return Err(err(format!("EXISTING_CONFLICT:{}", request.name)));
@@ -670,7 +670,7 @@ pub(crate) fn apply_import_result(
         }
         // This is the durable J replica: the TS snapshot commits a zero
         // watcher wall-clock marker, never the live frame timestamp.
-        let mut replica = json!({"blockDelayMs":300,"blockNumber":encode_biguint(&result.block_number),"chainId":result.chain_id,"contracts":encode_contracts(&result.contracts),"entityProviderDeploymentBlock":result.entity_provider_deployment_block,"lastBlockTimestamp":0,"mempool":[],"name":result.name,"position":{"x":0,"y":50,"z":0},"rpcs":result.rpcs,"stateRoot":null,"tokenRegistry":encode_token_registry(&result.token_registry),"watcherConfirmationDepth":result.watcher_confirmation_depth});
+        let mut replica = json!({"blockDelayMs":300,"blockNumber":encode_biguint(&result.block_number),"chainId":result.chain_id,"contracts":encode_contracts(&result.contracts),"entityRegistryDeploymentBlock":result.entity_registry_deployment_block,"lastBlockTimestamp":0,"mempool":[],"name":result.name,"position":{"x":0,"y":50,"z":0},"rpcs":result.rpcs,"stateRoot":null,"tokenRegistry":encode_token_registry(&result.token_registry),"watcherConfirmationDepth":result.watcher_confirmation_depth});
         if result.tron_rpc_attested {
             replica["watcherReceiptCommitment"] = json!("tron-rpc-attested");
         }
@@ -717,7 +717,7 @@ fn assert_result_matches_request(
         || result.rpcs != request.rpcs
         || result.block_time_ms != request.block_time_ms
         || result.contracts != request.contracts
-        || result.entity_provider_deployment_block != request.entity_provider_deployment_block
+        || result.entity_registry_deployment_block != request.entity_registry_deployment_block
     {
         return Err(err("RESULT_INTENT_MISMATCH"));
     }
@@ -755,11 +755,11 @@ mod tests {
             "rpcs":["http://127.0.0.1:18545/jsonrpc"], "blockNumber":"10",
             "stateRoot":null, "watcherConfirmationDepth":0,
             "watcherReceiptCommitment":"tron-rpc-attested", "tokenRegistry":[],
-            "entityProviderDeploymentBlock":10,
+            "entityRegistryDeploymentBlock":10,
             "contracts":{"depository":format!("0x{}","11".repeat(20)),
-                "entityProvider":format!("0x{}","22".repeat(20)),
+                "entityRegistry":format!("0x{}","22".repeat(20)),
                 "account":format!("0x{}","33".repeat(20)),
-                "deltaTransformer":format!("0x{}","44".repeat(20))}
+                "clauseEvaluator":format!("0x{}","44".repeat(20))}
         });
         let result = decode_import_result(&input).unwrap();
         assert!(result.tron_rpc_attested);
@@ -779,7 +779,7 @@ mod tests {
     }
     #[test]
     fn request_normalizes_to_typescript_hash() {
-        let request=decode_import_request(&json!({"name":"Local","chainId":31337,"ticker":"LOC","rpcs":["http://127.0.0.1:8545/"],"entityProviderDeploymentBlock":1,"rpcPolicy":"single","contracts":{"depository":"0x1111111111111111111111111111111111111111","entityProvider":"0x2222222222222222222222222222222222222222","account":"0x3333333333333333333333333333333333333333","deltaTransformer":"0x4444444444444444444444444444444444444444"}})).expect("request");
+        let request=decode_import_request(&json!({"name":"Local","chainId":31337,"ticker":"LOC","rpcs":["http://127.0.0.1:8545/"],"entityRegistryDeploymentBlock":1,"rpcPolicy":"single","contracts":{"depository":"0x1111111111111111111111111111111111111111","entityRegistry":"0x2222222222222222222222222222222222222222","account":"0x3333333333333333333333333333333333333333","clauseEvaluator":"0x4444444444444444444444444444444444444444"}})).expect("request");
         assert_eq!(encode_import_request(&request)["ticker"], "LOC");
         assert_eq!(
             hex32(&request_hash(&request).expect("hash")),

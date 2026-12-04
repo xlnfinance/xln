@@ -361,7 +361,7 @@ const compareLastResortBundles = (
 
 /**
  * Minimum appointment sequence that fences out every appointment in `appointments`
- * (EntityProvider.setWatchtowerMinSequence): one above the highest stored
+ * (EntityRegistry.setWatchtowerMinSequence): one above the highest stored
  * appointmentSequence. Returns 1n when nothing is stored (the contract requires
  * newMinimum > current minimum > 0).
  */

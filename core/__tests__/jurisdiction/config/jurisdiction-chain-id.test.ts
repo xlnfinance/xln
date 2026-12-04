@@ -10,7 +10,7 @@ const jurisdiction = (chainId: number | undefined): JurisdictionConfig => ({
   address: 'http://127.0.0.1:8545',
   chainId,
   depositoryAddress: `0x${'11'.repeat(20)}`,
-  entityProviderAddress: `0x${'22'.repeat(20)}`,
+  entityRegistryAddress: `0x${'22'.repeat(20)}`,
 });
 
 describe('jurisdiction chain identity', () => {

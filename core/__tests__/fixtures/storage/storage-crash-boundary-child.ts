@@ -91,8 +91,8 @@ const jurisdiction: JurisdictionConfig = {
   name: 'storage-real-crash-boundary',
   address: 'browservm://storage-real-crash-boundary',
   depositoryAddress: '0x000000000000000000000000000000000000dead',
-  entityProviderAddress: '0x000000000000000000000000000000000000beef',
-  entityProviderDeploymentBlock: 1,
+  entityRegistryAddress: '0x000000000000000000000000000000000000beef',
+  entityRegistryDeploymentBlock: 1,
   registrationBlock: 2,
   chainId: 31337,
 };
@@ -302,9 +302,9 @@ env.state.jReplicas.set(jurisdiction.name, {
   position: { x: 0, y: 0, z: 0 },
   contracts: {
     depository: jurisdiction.depositoryAddress,
-    entityProvider: jurisdiction.entityProviderAddress,
+    entityRegistry: jurisdiction.entityRegistryAddress,
     account: '0x000000000000000000000000000000000000ac01',
-    deltaTransformer: '0x000000000000000000000000000000000000de17',
+    clauseEvaluator: '0x000000000000000000000000000000000000de17',
   },
   watcherConfirmationDepth: 0,
 } as JReplica);

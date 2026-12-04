@@ -8,7 +8,7 @@ import {
   computeDepositoryBatchHash,
   deriveHardhatPrivateKey,
   deployDepositoryStack,
-  deployEntityProvider,
+  deployEntityRegistry,
   emptyBatch,
   encodeBatch,
   singleSignerLazyEntityId,
@@ -38,8 +38,8 @@ const orderedActors = (first: Actor, second: Actor): [Actor, Actor] =>
 
 const deployFixture = async () => {
   const [signer0, signer1] = await ethers.getSigners();
-  const entityProvider = await deployEntityProvider(signer0.address);
-  const { depository } = await deployDepositoryStack(await entityProvider.getAddress());
+  const entityRegistry = await deployEntityRegistry(signer0.address);
+  const { depository } = await deployDepositoryStack(await entityRegistry.getAddress());
   return { depository, signer0, signer1 };
 };
 

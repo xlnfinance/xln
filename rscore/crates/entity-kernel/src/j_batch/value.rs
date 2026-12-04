@@ -407,8 +407,8 @@ fn jurisdiction(value: &JurisdictionConfig) -> Result<CanonicalValue, JBatchErro
         ("address", text(&value.address)),
         ("name", text(&value.name)),
         (
-            "entityProviderAddress",
-            text(&value.entity_provider_address),
+            "entityRegistryAddress",
+            text(&value.entity_registry_address),
         ),
         ("depositoryAddress", text(&value.depository_address)),
     ];
@@ -417,8 +417,8 @@ fn jurisdiction(value: &JurisdictionConfig) -> Result<CanonicalValue, JBatchErro
         ("blockTimeMs", value.block_time_ms),
         ("registrationBlock", value.registration_block),
         (
-            "entityProviderDeploymentBlock",
-            value.entity_provider_deployment_block,
+            "entityRegistryDeploymentBlock",
+            value.entity_registry_deployment_block,
         ),
     ] {
         if let Some(item) = item {
@@ -1117,14 +1117,14 @@ fn decode_jurisdiction(value: &CanonicalValue) -> Result<JurisdictionConfig, JBa
         &[
             "address",
             "name",
-            "entityProviderAddress",
+            "entityRegistryAddress",
             "depositoryAddress",
         ],
         &[
             "chainId",
             "blockTimeMs",
             "registrationBlock",
-            "entityProviderDeploymentBlock",
+            "entityRegistryDeploymentBlock",
             "rebalancePolicyUsd",
         ],
     )?;
@@ -1151,12 +1151,12 @@ fn decode_jurisdiction(value: &CanonicalValue) -> Result<JurisdictionConfig, JBa
     Ok(JurisdictionConfig {
         address: string(f.get("address")?, "address")?,
         name: string(f.get("name")?, "name")?,
-        entity_provider_address: string(f.get("entityProviderAddress")?, "entityProviderAddress")?,
+        entity_registry_address: string(f.get("entityRegistryAddress")?, "entityRegistryAddress")?,
         depository_address: string(f.get("depositoryAddress")?, "depositoryAddress")?,
         chain_id: optional_number("chainId")?,
         block_time_ms: optional_number("blockTimeMs")?,
         registration_block: optional_number("registrationBlock")?,
-        entity_provider_deployment_block: optional_number("entityProviderDeploymentBlock")?,
+        entity_registry_deployment_block: optional_number("entityRegistryDeploymentBlock")?,
         rebalance_policy_usd,
     })
 }

@@ -67,8 +67,8 @@ const jurisdiction = {
   address: 'http://127.0.0.1:8545',
   chainId: 31_337,
   depositoryAddress: addr('d1'),
-  entityProviderAddress: addr('e1'),
-  entityProviderDeploymentBlock: 1,
+  entityRegistryAddress: addr('e1'),
+  entityRegistryDeploymentBlock: 1,
   registrationBlock: 1,
 } satisfies JurisdictionConfig;
 
@@ -94,7 +94,7 @@ const installBoardHankoRefreshHook = (
 ): void => {
   openWritableEntityAccounts(state);
   // Production resolves the epoch from the certified registry; the fixture's
-  // log index stands in for that strictly increasing EntityProvider epoch.
+  // log index stands in for that strictly increasing EntityRegistry epoch.
   const pending = markBoardRotationHankoRefreshesPending(env, state, {
     entityId: event.data.entityId.toLowerCase(),
     boardEpoch: event.logIndex,

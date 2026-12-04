@@ -147,8 +147,8 @@ export const submitQueued = async (
 
 const hasJAddresses = (env: RuntimeReplica, name: string): boolean => {
   const replica = env.state.jReplicas?.get(name);
-  const contracts = replica?.contracts as { depository?: string; entityProvider?: string } | undefined;
-  return Boolean(contracts?.depository && contracts?.entityProvider);
+  const contracts = replica?.contracts as { depository?: string; entityRegistry?: string } | undefined;
+  return Boolean(contracts?.depository && contracts?.entityRegistry);
 };
 
 const findEntityId = (env: RuntimeReplica, preferred?: string | null): string | null => {
@@ -178,8 +178,8 @@ const buildEntityConfig = (
     throw new Error(`Invalid blockTimeMs for ${jName}`);
   }
   const depositoryAddress = String(config.contracts?.depository || '');
-  const entityProviderAddress = String(config.contracts?.entityProvider || '');
-  if (!depositoryAddress || !entityProviderAddress) {
+  const entityRegistryAddress = String(config.contracts?.entityRegistry || '');
+  if (!depositoryAddress || !entityRegistryAddress) {
     throw new Error(`Missing contracts for ${jName}`);
   }
   return {
@@ -192,7 +192,7 @@ const buildEntityConfig = (
       name: jName,
       chainId,
       blockTimeMs,
-      entityProviderAddress,
+      entityRegistryAddress,
       depositoryAddress,
     },
   };
@@ -211,9 +211,9 @@ const bootstrapFresh = async (
   const imports = listUsableJurisdictions(jurisdictions);
   const primary = imports[0]!;
   const rpcUrl = resolveJurisdictionRpc(primary.config, settings.apiBase);
-  const block = Number(primary.config.entityProviderDeploymentBlock);
+  const block = Number(primary.config.entityRegistryDeploymentBlock);
   if (!Number.isSafeInteger(block) || block < 1) {
-    throw new Error(`ENTITY_PROVIDER_DEPLOYMENT_BLOCK_INVALID for ${primary.name}`);
+    throw new Error(`ENTITY_REGISTRY_DEPLOYMENT_BLOCK_INVALID for ${primary.name}`);
   }
 
   try {
@@ -228,7 +228,7 @@ const bootstrapFresh = async (
               chainId: Math.floor(Number(primary.config.chainId)),
               ticker: String(primary.config.currency || 'USDC'),
               rpcs: [rpcUrl],
-              entityProviderDeploymentBlock: block,
+              entityRegistryDeploymentBlock: block,
               blockTimeMs: Math.floor(Number(primary.config.blockTimeMs)),
               contracts: primary.config.contracts,
               startAtCurrentBlock: false,
@@ -247,14 +247,14 @@ const bootstrapFresh = async (
         `Failed to import jurisdiction ${primary.name} via ${rpcUrl}`,
         message,
         'Hint: point XLN_API_BASE at a live mesh with archive RPC (local: http://127.0.0.1:8080),',
-        'or ensure the public /rpc endpoint can serve entityProviderDeploymentBlock history.',
+        'or ensure the public /rpc endpoint can serve entityRegistryDeploymentBlock history.',
       ].join('\n'),
     );
   }
 
   for (const secondary of imports.slice(1)) {
     const secondaryRpc = resolveJurisdictionRpc(secondary.config, settings.apiBase);
-    const secondaryBlock = Number(secondary.config.entityProviderDeploymentBlock);
+    const secondaryBlock = Number(secondary.config.entityRegistryDeploymentBlock);
     if (!Number.isSafeInteger(secondaryBlock) || secondaryBlock < 1) continue;
     await submitAndProcess(
       env,
@@ -267,7 +267,7 @@ const bootstrapFresh = async (
               chainId: Math.floor(Number(secondary.config.chainId)),
               ticker: String(secondary.config.currency || 'USDC'),
               rpcs: [secondaryRpc],
-              entityProviderDeploymentBlock: secondaryBlock,
+              entityRegistryDeploymentBlock: secondaryBlock,
               blockTimeMs: Math.floor(Number(secondary.config.blockTimeMs)),
               contracts: secondary.config.contracts,
               startAtCurrentBlock: false,

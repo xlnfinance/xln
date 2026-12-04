@@ -8,9 +8,9 @@ export type DepositoryHankoDomain = Readonly<{
   depositoryAddress: string;
 }>;
 
-export type EntityProviderHankoDomain = Readonly<{
+export type EntityRegistryHankoDomain = Readonly<{
   chainId: number | bigint;
-  entityProviderAddress: string;
+  entityRegistryAddress: string;
   boardEpoch: number | bigint;
 }>;
 
@@ -49,7 +49,7 @@ export type ReleaseControlSharesAuthorization = Readonly<{
   actionNonce: number | bigint;
 }>;
 
-export type CancelEntityProviderActionAuthorization = Readonly<{
+export type CancelEntityRegistryActionAuthorization = Readonly<{
   entityNumber: number | bigint;
   actionNonce: number | bigint;
   cancelledActionHash: string;
@@ -82,13 +82,13 @@ const BOARD_PROPOSAL_HANKO_DOMAIN = ethers.keccak256(ethers.toUtf8Bytes('XLN_ENT
 const BOARD_PROPOSAL_CANCEL_HANKO_DOMAIN = ethers.keccak256(
   ethers.toUtf8Bytes('XLN_ENTITY_PROVIDER_BOARD_PROPOSAL_CANCEL_V1'),
 );
-// EntityProvider.EntityProviderActionKind. All three share one entity action nonce lane.
-export const ENTITY_PROVIDER_ACTION_KIND = Object.freeze({
+// EntityRegistry.EntityRegistryActionKind. All three share one entity action nonce lane.
+export const ENTITY_REGISTRY_ACTION_KIND = Object.freeze({
   entityTransfer: 0,
   releaseControlShares: 1,
   watchtowerMinSequence: 2,
 } as const);
-const MAX_ENTITY_PROVIDER_ACTION_KIND = BigInt(ENTITY_PROVIDER_ACTION_KIND.watchtowerMinSequence);
+const MAX_ENTITY_REGISTRY_ACTION_KIND = BigInt(ENTITY_REGISTRY_ACTION_KIND.watchtowerMinSequence);
 
 const ABI_CODER = ethers.AbiCoder.defaultAbiCoder();
 // Flat parameter lists go through the direct encoder (byte-identical to
@@ -139,14 +139,14 @@ const requireDepositoryDomain = (
   return [chainId, requireAddress(domain.depositoryAddress, 'DEPOSITORY_ADDRESS')] as const;
 };
 
-const requireEntityProviderDomain = (
-  domain: EntityProviderHankoDomain,
-): readonly [chainId: bigint, entityProviderAddress: string, boardEpoch: bigint] => {
+const requireEntityRegistryDomain = (
+  domain: EntityRegistryHankoDomain,
+): readonly [chainId: bigint, entityRegistryAddress: string, boardEpoch: bigint] => {
   const chainId = requireUint(domain.chainId, 'DOMAIN_CHAIN_ID');
   if (chainId === 0n) throw new Error('INVALID_HANKO_DOMAIN_CHAIN_ID:0');
   return [
     chainId,
-    requireAddress(domain.entityProviderAddress, 'ENTITY_PROVIDER_ADDRESS'),
+    requireAddress(domain.entityRegistryAddress, 'ENTITY_REGISTRY_ADDRESS'),
     requireUint(domain.boardEpoch, 'BOARD_EPOCH'),
   ] as const;
 };
@@ -278,16 +278,16 @@ export const encodeWatchtowerCounterDisputeHankoPayload = (
 };
 
 export const encodeEntityTransferHankoPayload = (
-  domain: EntityProviderHankoDomain,
+  domain: EntityRegistryHankoDomain,
   authorization: EntityTransferAuthorization,
 ): string => {
-  const [chainId, entityProviderAddress, boardEpoch] = requireEntityProviderDomain(domain);
+  const [chainId, entityRegistryAddress, boardEpoch] = requireEntityRegistryDomain(domain);
   return ethers.solidityPacked(
     ['string', 'uint256', 'address', 'uint256', 'uint256', 'address', 'uint256', 'uint256', 'uint256'],
     [
       ENTITY_TRANSFER_HANKO_LABEL,
       chainId,
-      entityProviderAddress,
+      entityRegistryAddress,
       requireUint(authorization.entityNumber, 'ENTITY_NUMBER'),
       boardEpoch,
       requireAddress(authorization.to, 'TRANSFER_RECIPIENT'),
@@ -299,16 +299,16 @@ export const encodeEntityTransferHankoPayload = (
 };
 
 export const encodeReleaseControlSharesHankoPayload = (
-  domain: EntityProviderHankoDomain,
+  domain: EntityRegistryHankoDomain,
   authorization: ReleaseControlSharesAuthorization,
 ): string => {
-  const [chainId, entityProviderAddress, boardEpoch] = requireEntityProviderDomain(domain);
+  const [chainId, entityRegistryAddress, boardEpoch] = requireEntityRegistryDomain(domain);
   return ethers.solidityPacked(
     ['string', 'uint256', 'address', 'uint256', 'uint256', 'address', 'uint256', 'uint256', 'bytes32', 'uint256'],
     [
       RELEASE_CONTROL_SHARES_HANKO_LABEL,
       chainId,
-      entityProviderAddress,
+      entityRegistryAddress,
       requireUint(authorization.entityNumber, 'ENTITY_NUMBER'),
       boardEpoch,
       requireAddress(authorization.recipientAddress, 'RELEASE_RECIPIENT_ADDRESS'),
@@ -320,13 +320,13 @@ export const encodeReleaseControlSharesHankoPayload = (
   );
 };
 
-export const encodeCancelEntityProviderActionHankoPayload = (
-  domain: EntityProviderHankoDomain,
-  authorization: CancelEntityProviderActionAuthorization,
+export const encodeCancelEntityRegistryActionHankoPayload = (
+  domain: EntityRegistryHankoDomain,
+  authorization: CancelEntityRegistryActionAuthorization,
 ): string => {
-  const [chainId, entityProviderAddress, boardEpoch] = requireEntityProviderDomain(domain);
+  const [chainId, entityRegistryAddress, boardEpoch] = requireEntityRegistryDomain(domain);
   const cancelledActionKind = requireUint(authorization.cancelledActionKind, 'CANCELLED_ACTION_KIND');
-  if (cancelledActionKind > MAX_ENTITY_PROVIDER_ACTION_KIND) {
+  if (cancelledActionKind > MAX_ENTITY_REGISTRY_ACTION_KIND) {
     throw new Error(`INVALID_HANKO_CANCELLED_ACTION_KIND:${cancelledActionKind.toString()}`);
   }
   if (
@@ -340,7 +340,7 @@ export const encodeCancelEntityProviderActionHankoPayload = (
     [
       CANCEL_ENTITY_PROVIDER_ACTION_HANKO_LABEL,
       chainId,
-      entityProviderAddress,
+      entityRegistryAddress,
       requireUint(authorization.entityNumber, 'ENTITY_NUMBER'),
       boardEpoch,
       requireUint(authorization.actionNonce, 'ACTION_NONCE'),
@@ -351,16 +351,16 @@ export const encodeCancelEntityProviderActionHankoPayload = (
 };
 
 export const encodeBoardProposalHankoPayload = (
-  domain: EntityProviderHankoDomain,
+  domain: EntityRegistryHankoDomain,
   authorization: BoardProposalAuthorization,
 ): string => {
-  const [chainId, entityProviderAddress, boardEpoch] = requireEntityProviderDomain(domain);
+  const [chainId, entityRegistryAddress, boardEpoch] = requireEntityRegistryDomain(domain);
   return encodeParams(
     ['bytes32', 'uint256', 'address', 'bytes32', 'uint256', 'bytes32', 'uint8', 'uint256'],
     [
       BOARD_PROPOSAL_HANKO_DOMAIN,
       chainId,
-      entityProviderAddress,
+      entityRegistryAddress,
       authorization.entityId,
       boardEpoch,
       authorization.newBoardHash,
@@ -371,16 +371,16 @@ export const encodeBoardProposalHankoPayload = (
 };
 
 export const encodeBoardProposalCancelHankoPayload = (
-  domain: EntityProviderHankoDomain,
+  domain: EntityRegistryHankoDomain,
   authorization: BoardProposalCancelAuthorization,
 ): string => {
-  const [chainId, entityProviderAddress, boardEpoch] = requireEntityProviderDomain(domain);
+  const [chainId, entityRegistryAddress, boardEpoch] = requireEntityRegistryDomain(domain);
   return encodeParams(
     ['bytes32', 'uint256', 'address', 'bytes32', 'uint256', 'bytes32', 'uint8', 'uint8', 'uint256'],
     [
       BOARD_PROPOSAL_CANCEL_HANKO_DOMAIN,
       chainId,
-      entityProviderAddress,
+      entityRegistryAddress,
       authorization.entityId,
       boardEpoch,
       authorization.proposedBoardHash,
@@ -421,9 +421,9 @@ export const hashReleaseControlSharesHankoPayload = (
   ...args: Parameters<typeof encodeReleaseControlSharesHankoPayload>
 ): string => keccakHexHash(encodeReleaseControlSharesHankoPayload(...args));
 
-export const hashCancelEntityProviderActionHankoPayload = (
-  ...args: Parameters<typeof encodeCancelEntityProviderActionHankoPayload>
-): string => keccakHexHash(encodeCancelEntityProviderActionHankoPayload(...args));
+export const hashCancelEntityRegistryActionHankoPayload = (
+  ...args: Parameters<typeof encodeCancelEntityRegistryActionHankoPayload>
+): string => keccakHexHash(encodeCancelEntityRegistryActionHankoPayload(...args));
 
 export const hashBoardProposalHankoPayload = (...args: Parameters<typeof encodeBoardProposalHankoPayload>): string =>
   keccakHexHash(encodeBoardProposalHankoPayload(...args));

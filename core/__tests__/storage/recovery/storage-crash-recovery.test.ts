@@ -68,14 +68,14 @@ describe('storage crash recovery', () => {
       address: 'browservm://storage-crash-recovery',
       chainId: 31_337,
       depositoryAddress: `0x${'11'.repeat(20)}`,
-      entityProviderAddress: `0x${'22'.repeat(20)}`,
+      entityRegistryAddress: `0x${'22'.repeat(20)}`,
     };
     env.state.jReplicas.set(
       jurisdiction.name,
       createTestJReplica({
         name: jurisdiction.name,
         chainId: jurisdiction.chainId,
-        contracts: { depository: jurisdiction.depositoryAddress, entityProvider: jurisdiction.entityProviderAddress },
+        contracts: { depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress },
       }),
     );
     enqueueRuntimeInput(env, {

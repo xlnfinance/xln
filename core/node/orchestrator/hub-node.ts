@@ -445,8 +445,8 @@ const writeJurisdictionAddresses = async (jadapter: JAdapter, rpcUrl: string): P
   if (
     !jadapter.addresses?.account ||
     !jadapter.addresses?.depository ||
-    !jadapter.addresses?.entityProvider ||
-    !jadapter.addresses?.deltaTransformer
+    !jadapter.addresses?.entityRegistry ||
+    !jadapter.addresses?.clauseEvaluator
   ) {
     throw new Error('JURISDICTION_WRITE_ADDRESSES_MISSING');
   }
@@ -474,8 +474,8 @@ const writeJurisdictionAddresses = async (jadapter: JAdapter, rpcUrl: string): P
         ...(previous.contracts ?? {}),
         account: jadapter.addresses.account,
         depository: jadapter.addresses.depository,
-        entityProvider: jadapter.addresses.entityProvider,
-        deltaTransformer: jadapter.addresses.deltaTransformer,
+        entityRegistry: jadapter.addresses.entityRegistry,
+        clauseEvaluator: jadapter.addresses.clauseEvaluator,
       },
     };
     const nextPayload: JurisdictionsFile = {
@@ -504,12 +504,12 @@ const buildRuntimeJurisdictionsPayload = (env: RuntimeReplica): string | null =>
         chainId?: number;
         rpcs?: string[];
         depositoryAddress?: string;
-        entityProviderAddress?: string;
+        entityRegistryAddress?: string;
         contracts?: {
           account?: string;
           depository?: string;
-          entityProvider?: string;
-          deltaTransformer?: string;
+          entityRegistry?: string;
+          clauseEvaluator?: string;
         };
       }
     | undefined;
@@ -517,9 +517,9 @@ const buildRuntimeJurisdictionsPayload = (env: RuntimeReplica): string | null =>
 
   const account = String(replica.contracts?.account || '').trim();
   const depository = String(replica.contracts?.depository || '').trim();
-  const entityProvider = String(replica.contracts?.entityProvider || '').trim();
-  const deltaTransformer = String(replica.contracts?.deltaTransformer || '').trim();
-  if (!account || !depository || !entityProvider || !deltaTransformer) return null;
+  const entityRegistry = String(replica.contracts?.entityRegistry || '').trim();
+  const clauseEvaluator = String(replica.contracts?.clauseEvaluator || '').trim();
+  if (!account || !depository || !entityRegistry || !clauseEvaluator) return null;
 
   const version = readCurrentJurisdictionsVersion();
   const networkVersion = readCurrentNetworkVersion();
@@ -543,8 +543,8 @@ const buildRuntimeJurisdictionsPayload = (env: RuntimeReplica): string | null =>
         contracts: {
           account,
           depository,
-          entityProvider,
-          deltaTransformer,
+          entityRegistry,
+          clauseEvaluator,
         },
       },
     },
@@ -556,8 +556,8 @@ const ensureRpcStackReady = async (env: RuntimeReplica, jadapter: JAdapter): Pro
   const hasAddresses = Boolean(
     jadapter.addresses?.account &&
     jadapter.addresses?.depository &&
-    jadapter.addresses?.entityProvider &&
-    jadapter.addresses?.deltaTransformer,
+    jadapter.addresses?.entityRegistry &&
+    jadapter.addresses?.clauseEvaluator,
   );
   if (hasAddresses) {
     if (jurisdictionImportDiagnostics) {
@@ -650,7 +650,7 @@ const ensureLendingTerms = async (env: RuntimeReplica, entityId: string, signerI
 type ImportedJurisdictionContracts = {
   chainId?: number;
   depositoryAddress?: string;
-  entityProviderAddress?: string;
+  entityRegistryAddress?: string;
 };
 
 const getImportedJurisdictionContracts = (
@@ -660,14 +660,14 @@ const getImportedJurisdictionContracts = (
 ): ImportedJurisdictionContracts => {
   const replica = env.state.jReplicas?.get(jurisdictionName);
   const depositoryAddress = String(replica?.contracts?.depository || configuredContracts?.depository || '').trim();
-  const entityProviderAddress = String(
-    replica?.contracts?.entityProvider || configuredContracts?.entityProvider || '',
+  const entityRegistryAddress = String(
+    replica?.contracts?.entityRegistry || configuredContracts?.entityRegistry || '',
   ).trim();
   const chainId = Number(replica?.chainId);
   return {
     ...(Number.isFinite(chainId) && chainId > 0 ? { chainId: Math.floor(chainId) } : {}),
     ...(depositoryAddress ? { depositoryAddress } : {}),
-    ...(entityProviderAddress ? { entityProviderAddress } : {}),
+    ...(entityRegistryAddress ? { entityRegistryAddress } : {}),
   };
 };
 
@@ -726,8 +726,8 @@ const bootstrapHubJurisdictions = async (
       jurisdictionName: primary.name,
       chainId: primaryContracts.chainId ?? primary.chainId,
       ...(primaryContracts.depositoryAddress ? { depositoryAddress: primaryContracts.depositoryAddress } : {}),
-      ...(primaryContracts.entityProviderAddress
-        ? { entityProviderAddress: primaryContracts.entityProviderAddress }
+      ...(primaryContracts.entityRegistryAddress
+        ? { entityRegistryAddress: primaryContracts.entityRegistryAddress }
         : {}),
       primary: true,
     },
@@ -775,7 +775,7 @@ const bootstrapHubJurisdictions = async (
       jurisdictionName: name,
       chainId: contracts.chainId ?? jurisdiction.chainId,
       ...(contracts.depositoryAddress ? { depositoryAddress: contracts.depositoryAddress } : {}),
-      ...(contracts.entityProviderAddress ? { entityProviderAddress: contracts.entityProviderAddress } : {}),
+      ...(contracts.entityRegistryAddress ? { entityRegistryAddress: contracts.entityRegistryAddress } : {}),
       primary: false,
     });
     await ensureOrderbook(env, sibling.entityId, sibling.signerId);
@@ -861,7 +861,7 @@ const buildLocalHealth = (
     bootstrapReserves: buildHubBootstrapReserveHealth(hubReserveDeps, env, entityId, tokenCatalog, hubEntities),
     jurisdiction: jurisdictionImportDiagnostics,
     jadapter: {
-      ready: Boolean(jadapter?.addresses?.depository && jadapter?.addresses?.entityProvider),
+      ready: Boolean(jadapter?.addresses?.depository && jadapter?.addresses?.entityRegistry),
       mode: jadapter?.mode ?? null,
       contracts: jadapter?.addresses ?? null,
       tokenCatalogCount: tokenCatalog.length,

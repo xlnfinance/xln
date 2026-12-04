@@ -99,7 +99,7 @@ export interface NftCustody extends BaseContract {
       tokenType: BigNumberish,
       token: AddressLike,
       externalTokenId: BigNumberish,
-      entityProvider: AddressLike
+      entityRegistry: AddressLike
     ],
     [boolean],
     "view"
@@ -123,7 +123,7 @@ export interface NftCustody extends BaseContract {
       tokenType: BigNumberish,
       token: AddressLike,
       externalTokenId: BigNumberish,
-      entityProvider: AddressLike
+      entityRegistry: AddressLike
     ],
     [boolean],
     "view"

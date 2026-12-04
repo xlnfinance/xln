@@ -50,7 +50,7 @@ const commandJurisdiction = {
   address: 'browservm://scheduled-wake-command-test',
   chainId: 31_337,
   depositoryAddress: signerId('91'),
-  entityProviderAddress: signerId('92'),
+  entityRegistryAddress: signerId('92'),
 };
 
 const makeState = (id: string, proposer: string, timestamp: number): EntityState => ({

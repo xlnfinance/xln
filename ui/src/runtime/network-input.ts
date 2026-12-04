@@ -1,7 +1,7 @@
 import { getAddress } from 'ethers';
 import type { RuntimeInput } from '@xln/core/node/api/public/runtime-module';
 
-export const CONTRACT_FIELDS = ['depository', 'entityProvider', 'account', 'deltaTransformer'] as const;
+export const CONTRACT_FIELDS = ['depository', 'entityRegistry', 'account', 'clauseEvaluator'] as const;
 export type NetworkDraft = {
   name: string;
   rpc: string;
@@ -35,7 +35,7 @@ export function networkInput(draft: NetworkDraft): RuntimeInput {
       name, ticker, rpcs: [rpc.href], contracts,
       chainId: positiveInteger(draft.chainId, 'Chain id'),
       blockTimeMs: positiveInteger(draft.blockTimeMs, 'Block time'),
-      entityProviderDeploymentBlock: positiveInteger(draft.deploymentBlock, 'Deployment block'),
+      entityRegistryDeploymentBlock: positiveInteger(draft.deploymentBlock, 'Deployment block'),
     } }],
     entityInputs: [],
   };

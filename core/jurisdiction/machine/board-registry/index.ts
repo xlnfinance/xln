@@ -86,15 +86,15 @@ const memoize = (memo: Map<string, string>, key: string, compute: () => string):
 };
 
 export const getCertifiedBoardStackKey = (
-  jurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityProviderAddress'>,
+  jurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>,
 ): string => memoize(
   stackKeyMemo,
-  `${String(jurisdiction.chainId)}|${String(jurisdiction.depositoryAddress)}|${String(jurisdiction.entityProviderAddress)}`,
+  `${String(jurisdiction.chainId)}|${String(jurisdiction.depositoryAddress)}|${String(jurisdiction.entityRegistryAddress)}`,
   () => getCertifiedBoardStackKeyUncached(jurisdiction),
 );
 
 const getCertifiedBoardStackKeyUncached = (
-  jurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityProviderAddress'>,
+  jurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>,
 ): string => {
   const encoded = ABI.encode(
     ['bytes32', 'uint256', 'address', 'address'],
@@ -102,7 +102,7 @@ const getCertifiedBoardStackKeyUncached = (
       STACK_DOMAIN,
       normalizeChainId(jurisdiction.chainId),
       normalizeAddress(jurisdiction.depositoryAddress, 'DEPOSITORY'),
-      normalizeAddress(jurisdiction.entityProviderAddress, 'ENTITY_PROVIDER'),
+      normalizeAddress(jurisdiction.entityRegistryAddress, 'ENTITY_REGISTRY'),
     ],
   );
   return ethers.keccak256(encoded).toLowerCase();
@@ -118,7 +118,7 @@ export const getCertifiedBoardEntityKey = (stackKey: string, entityId: string): 
 );
 
 export const createEmptyCertifiedBoardRegistryState = (
-  jurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityProviderAddress'>,
+  jurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>,
 ): CertifiedBoardRegistryState => ({
   stackKey: getCertifiedBoardStackKey(jurisdiction),
   boardRegistryRoot: EMPTY_CERTIFIED_BOARD_ROOT,
@@ -324,7 +324,7 @@ const makeRecord = (params: {
 });
 
 // Event position is committed by eventsHash -> eventHistoryRoot, not by the
-// leaf: the leaf holds only what EntityProvider storage can also prove.
+// leaf: the leaf holds only what EntityRegistry storage can also prove.
 const assertCertifiedBoardEventPosition = (event: JurisdictionEvent): void => {
   normalizeJHeight(event.blockNumber);
   normalizeBytes32(event.blockHash, 'BLOCK_HASH');
@@ -387,7 +387,7 @@ export const applyCertifiedBoardRegistryEvent = (
         stackKey,
         entityId,
         boardHash: event.data.newBoardHash,
-        // EntityProvider increments boardEpochs[entityId] once per activation
+        // EntityRegistry increments boardEpochs[entityId] once per activation
         // and emits the result, so the epoch alone orders activations.
         boardEpoch: Number(boardEpoch),
         previousBoardHash: event.data.previousBoardHash,
@@ -490,7 +490,7 @@ export const resolveObserverCertifiedBoardHash = (
 export const resolveSigningCertifiedBoardHash = (
   env: EntityRuntimeContext,
   entityId: string,
-  requestedJurisdiction?: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityProviderAddress'>,
+  requestedJurisdiction?: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>,
   candidateState?: EntityState,
 ): string | null => {
   const normalizedEntityId = normalizeBytes32(entityId, 'ENTITY_ID');
@@ -551,7 +551,7 @@ export const resolveUniqueCertifiedRegisteredBoardRecord = (
     );
   }
   const records = [...perStack.values()][0]!;
-  // EntityProvider increments boardEpochs[entityId] once per activation, so
+  // EntityRegistry increments boardEpochs[entityId] once per activation, so
   // within one stack the highest epoch is the latest certified board.
   const latestEpoch = records.reduce((max, record) => Math.max(max, record.boardEpoch), 0);
   const current = records.filter((record) => record.boardEpoch === latestEpoch);
@@ -565,7 +565,7 @@ export const resolveUniqueCertifiedRegisteredBoardRecord = (
 export const resolveCertifiedRegisteredBoardHash = (
   env: EntityRuntimeContext,
   entityId: string,
-  claimedJurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityProviderAddress'>,
+  claimedJurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>,
 ): string | null => {
   const record = resolveUniqueCertifiedRegisteredBoardRecord(env, entityId);
   if (!record) return null;

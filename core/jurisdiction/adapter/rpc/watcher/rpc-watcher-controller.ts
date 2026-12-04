@@ -285,7 +285,7 @@ export const createRpcWatcherController = (services: RpcWatcherServices): RpcWat
         return;
       }
       services.getDepository().removeAllListeners();
-      services.getEntityProvider().removeAllListeners();
+      services.getEntityRegistry().removeAllListeners();
       state.generation += 1;
       const session = createWatcherSession(env, state.generation, services);
       state.lastScanProgress = session.scanProgress;

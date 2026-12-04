@@ -112,11 +112,11 @@ const decodeJurisdiction = (
   requireExactBoundaryKeys(
     jurisdiction,
     [],
-    ['name', 'address', 'chainId', 'depositoryAddress', 'entityProviderAddress'],
+    ['name', 'address', 'chainId', 'depositoryAddress', 'entityRegistryAddress'],
     `PRODUCTION_SWAP_LOAD_JURISDICTION_FIELDS_INVALID:${index}`,
   );
   const decoded: NonNullable<RuntimeAdapterEntitySummary['jurisdiction']> = {};
-  for (const key of ['name', 'address', 'depositoryAddress', 'entityProviderAddress'] as const) {
+  for (const key of ['name', 'address', 'depositoryAddress', 'entityRegistryAddress'] as const) {
     if (jurisdiction[key] !== undefined) {
       decoded[key] = requireText(
         jurisdiction[key],

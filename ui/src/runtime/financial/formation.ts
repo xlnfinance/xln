@@ -29,8 +29,8 @@ export async function formEntity(draft: FormationDraft): Promise<{ entityId: str
   const network = env.state.jReplicas.get(draft.jurisdiction);
   if (!network) throw new Error('Choose a connected network.');
   const depository = network.contracts?.depository;
-  const entityProvider = network.contracts?.entityProvider;
-  if (!depository || !entityProvider) throw new Error('This network has no configured xln contracts.');
+  const entityRegistry = network.contracts?.entityRegistry;
+  if (!depository || !entityRegistry) throw new Error('This network has no configured xln contracts.');
   const xln = await getXLN();
   const members = draft.members.map(member => ({ ...member, name: member.name.trim().toLowerCase() }));
   const localSignerId = members.some(member => member.name === draft.signerId.toLowerCase()) ? draft.signerId.toLowerCase() : null;
@@ -47,7 +47,7 @@ export async function formEntity(draft: FormationDraft): Promise<{ entityId: str
     if (!entity) throw new Error('Registration returned no entity.');
     return { entityId: entity.entityId, imported: entity.imported, transactionHash: result.transactionHash };
   }
-  const jurisdiction = { name: network.name, address: depository, depositoryAddress: depository, entityProviderAddress: entityProvider };
+  const jurisdiction = { name: network.name, address: depository, depositoryAddress: depository, entityRegistryAddress: entityRegistry };
   const entityId = xln.generateLazyEntityId(members, BigInt(draft.threshold));
   if ([...env.state.eReplicas.values()].some(replica => replica.entityId.toLowerCase() === entityId.toLowerCase())) throw new Error('This board already exists in your wallet.');
   if (!localSignerId) throw new Error('Include your signing address to create a self-issued entity in this wallet.');

@@ -17,7 +17,7 @@ const Move = lazy(() => import('./screens/Move').then(m => ({ default: m.Move })
 const ActivityScreen = lazy(() => import('./screens/Activity').then(m => ({ default: m.ActivityScreen })));
 const SettingsScreen = lazy(() => import('./screens/Settings').then(m => ({ default: m.SettingsScreen })));
 const Manage = lazy(() => import('./screens/Manage').then(m => ({ default: m.Manage })));
-const CustomContracts = lazy(() => import('./screens/CustomContracts').then(m => ({ default: m.CustomContracts })));
+const CustomContracts = lazy(() => import('./screens/ClauseLab').then(m => ({ default: m.CustomContracts })));
 const Assets = lazy(() => import('./screens/Assets').then(m => ({ default: m.Assets })));
 const Lending = lazy(() => import('./screens/Lending').then(m => ({ default: m.Lending })));
 const Ownership = lazy(() => import('./screens/Ownership').then(m => ({ default: m.Ownership })));
@@ -86,7 +86,7 @@ function WalletApp() {
       <Suspense>
         <Routes>
           <Route path="/" element={<HomeOrDesk />} />
-          <Route path="/manage/custom-contracts" element={<CustomContracts />} />
+          <Route path="/manage/clauses" element={<ClauseLab />} />
           <Route path="/accounts/:counterpartyId" element={<AccountDetail />} />
           <Route path="/pay" element={<Pay />} />
           <Route path="/swap" element={<Swap />} />

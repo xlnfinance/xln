@@ -13,7 +13,7 @@ const fixture = async () => {
   const replica = createTestJReplica({
     name, chainId: live.chainId, rpcs: ['browservm://canonical/'],
     depositoryAddress: live.addresses.depository,
-    entityProviderAddress: live.addresses.entityProvider,
+    entityRegistryAddress: live.addresses.entityRegistry,
     contracts: { ...live.addresses },
   });
   env.state.jReplicas.set(name, replica);

@@ -93,7 +93,7 @@ describe('hub mesh binds to configured hub identities', () => {
 const stack = (name: string, rpc: string, byte: string, chainId: number) => ({
   name,
   chainId,
-  entityProviderDeploymentBlock: 2,
+  entityRegistryDeploymentBlock: 2,
   blockTimeMs: 1_000,
   rpc,
   explorer: '',
@@ -101,9 +101,9 @@ const stack = (name: string, rpc: string, byte: string, chainId: number) => ({
   status: 'active',
   contracts: {
     depository: addr(byte),
-    entityProvider: addr(`${byte[0]}3`),
+    entityRegistry: addr(`${byte[0]}3`),
     account: addr(`${byte[0]}4`),
-    deltaTransformer: addr(`${byte[0]}5`),
+    clauseEvaluator: addr(`${byte[0]}5`),
   },
 });
 

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import { computeAccountStateRoot } from '../../../core/account/commitment/state-root';
-import { requireAccountDeltaTransformerAddress } from '../../../core/account/consensus/helpers';
+import { requireAccountClauseEvaluatorAddress } from '../../../core/account/consensus/helpers';
 import {
   computeCanonicalEntityConsensusStateHash,
   computeEntityAccountValueHash,
@@ -90,7 +90,7 @@ const projectInitialRuntime = (env: RuntimeReplica) => ({
       counterpartyEntityId,
       chainId: account.state.domain.chainId,
       depositoryAddress: account.state.domain.depositoryAddress,
-      deltaTransformerAddress: requireAccountDeltaTransformerAddress(env.state, account.state),
+      clauseEvaluatorAddress: requireAccountClauseEvaluatorAddress(env.state, account.state),
       watchSeed: account.state.watchSeed,
       root: computeAccountStateRoot(account.state),
       entityLeaf: computeEntityAccountValueHash(account),

@@ -124,9 +124,9 @@ const CORE_FILES = {
     // * READ THESE FIRST - On-chain source of truth for all invariants
     'Types.sol',           // Shared types: Diff, BatchArgs, InsuranceReg
     'Depository.sol',      // Reserve/collateral management, enforceDebts FIFO, RCPAN invariant
-    'EntityProvider.sol',  // Hanko verification, governance, C/D shares
-    'Account.sol',         // A-machine on-chain: bilateral account state, settlements
-    'DeltaTransformer.sol', // Delta transformations: HTLCs, swaps, limit orders
+    'EntityRegistry.sol',  // Hanko verification, governance, C/D shares
+    'Court.sol',         // A-machine on-chain: bilateral account state, settlements
+    'ClauseEvaluator.sol', // Delta transformations: HTLCs, swaps, limit orders
   ],
   runtime: [
     // Core data structures and implementation
@@ -300,20 +300,20 @@ const CROSS_FILES = {
   contracts: [
     'Types.sol',
     'EntityTypes.sol',
-    'IEntityProvider.sol',
+    'IEntityRegistry.sol',
     'HashLadder.sol',
-    'DeltaTransformer.sol',
+    'ClauseEvaluator.sol',
     'HankoCodec.sol',
     'HankoEncoding.sol',
     'HankoVerifier.sol',
-    'EntityProvider.sol',
-    'Account.sol',
+    'EntityRegistry.sol',
+    'Court.sol',
     'Depository.sol',
     'ERC20Mock.sol',
     'ERC721Mock.sol',
     'ERC1155Mock.sol',
     'mocks/HashLadderHarness.sol',
-    'mocks/MockEntityProvider.sol',
+    'mocks/MockEntityRegistry.sol',
     'mocks/NoReturnERC20Mock.sol',
   ],
   runtime: [
@@ -755,10 +755,10 @@ const ORDERBOOK_FILES = {
 const SWAP_FILES = {
   contracts: [
     'Types.sol',
-    'IEntityProvider.sol',
+    'IEntityRegistry.sol',
     'HashLadder.sol',
-    'DeltaTransformer.sol',
-    'Account.sol',
+    'ClauseEvaluator.sol',
+    'Court.sol',
   ],
   runtime: uniqueFiles([
     'runtime/types.ts',
@@ -900,7 +900,7 @@ swaps executable and disputable.
 
 ## Read Order
 
-1. Contracts first: \`HashLadder.sol\` -> \`DeltaTransformer.sol\` ->
+1. Contracts first: \`HashLadder.sol\` -> \`ClauseEvaluator.sol\` ->
    \`Account.sol\` -> \`Depository.sol\` -> interfaces/types.
 2. Runtime model: \`types/cross-jurisdiction.ts\`, \`extensions/cross-j/index.ts\`,
    \`extensions/cross-j/orderbook.ts\`, \`entity/consensus/index.ts\`.
@@ -1314,7 +1314,7 @@ failure. Health/self-test lives in:
 The security argument depends on the on-chain exit actually working:
 - \`Depository.sol\` anchors reserves/collateral and FIFO debt enforcement
 - \`Account.sol\` verifies bilateral account settlement/dispute state
-- \`DeltaTransformer.sol\` verifies delta-transforming primitives
+- \`ClauseEvaluator.sol\` verifies delta-transforming primitives
 - \`core/protocol/dispute/arguments.ts\` builds dispute arguments/evidence
 - \`core/entity/tx/handlers/dispute/index.ts\` gates dispute starts
 - \`docs/security/dispute-two-arguments-spec.md\` explains the evidence model
@@ -1356,9 +1356,9 @@ xln/
   jurisdictions/modules/
     Types.sol                  ${fileSizes['modules/Types.sol'] || '?'} lines - Shared types: Diff, BatchArgs, InsuranceReg
     Depository.sol             ${fileSizes['contracts/Depository.sol'] || '?'} lines - enforceDebts() FIFO, collateral + credit (INVARIANT: L+R+C=0)
-    EntityProvider.sol         ${fileSizes['contracts/EntityProvider.sol'] || '?'} lines - Hanko sigs, Control/Dividend, governance
-    Account.sol                ${fileSizes['contracts/Account.sol'] || '?'} lines - A-machine on-chain: bilateral accounts, settlements
-    DeltaTransformer.sol       ${fileSizes['contracts/DeltaTransformer.sol'] || '?'} lines - Delta transformations: HTLCs, swaps, limit orders
+    EntityRegistry.sol         ${fileSizes['contracts/EntityRegistry.sol'] || '?'} lines - Hanko sigs, Control/Dividend, governance
+    Account.sol                ${fileSizes['contracts/Court.sol'] || '?'} lines - A-machine on-chain: bilateral accounts, settlements
+    ClauseEvaluator.sol       ${fileSizes['contracts/ClauseEvaluator.sol'] || '?'} lines - Delta transformations: HTLCs, swaps, limit orders
 
   core/
     core/types.ts             ${fileSizes['core/runtime/types.ts'] || '?'} lines - Runtime input/frame/replica interfaces

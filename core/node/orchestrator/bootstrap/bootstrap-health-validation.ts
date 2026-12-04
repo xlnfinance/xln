@@ -160,7 +160,7 @@ export const validateHubInfoPayload = (value: unknown): HubInfoPayload => {
   for (const [index, valueAtIndex] of optionalArray(info['hubEntities'], 'info.hubEntities').entries()) {
     const path = `info.hubEntities[${index}]`;
     const entity = recordAt(valueAtIndex, path);
-    for (const key of ['entityId', 'signerId', 'name', 'jurisdictionName', 'depositoryAddress', 'entityProviderAddress'] as const) {
+    for (const key of ['entityId', 'signerId', 'name', 'jurisdictionName', 'depositoryAddress', 'entityRegistryAddress'] as const) {
       optionalField(entity, key, 'string', path);
     }
     optionalSafeInteger(entity, 'chainId', path);

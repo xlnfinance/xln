@@ -116,8 +116,8 @@ export const buildCanonicalEntityReplicaSnapshot = (
     ...(replica.jHistory ? { jHistory: replica.jHistory } : {}),
     ...(replica.jPrefixRound ? { jPrefixRound: replica.jPrefixRound } : {}),
     ...(replica.jSubmitState ? { jSubmitState: replica.jSubmitState } : {}),
-    ...(replica.entityProviderActionSubmitState
-      ? { entityProviderActionSubmitState: replica.entityProviderActionSubmitState }
+    ...(replica.entityRegistryActionSubmitState
+      ? { entityRegistryActionSubmitState: replica.entityRegistryActionSubmitState }
       : {}),
     ...(replica.position ? { position: replica.position } : {}),
     ...(replica.hankoWitness ? { hankoWitness: replica.hankoWitness } : {}),
@@ -144,8 +144,8 @@ export const hydratePersistedEntityReplicaSnapshot = (
   ...(snapshot.jHistory ? { jHistory: snapshot.jHistory } : {}),
   ...(snapshot.jPrefixRound ? { jPrefixRound: snapshot.jPrefixRound } : {}),
   ...(snapshot.jSubmitState ? { jSubmitState: snapshot.jSubmitState } : {}),
-  ...(snapshot.entityProviderActionSubmitState
-    ? { entityProviderActionSubmitState: snapshot.entityProviderActionSubmitState }
+  ...(snapshot.entityRegistryActionSubmitState
+    ? { entityRegistryActionSubmitState: snapshot.entityRegistryActionSubmitState }
     : {}),
   ...(snapshot.position ? { position: snapshot.position } : {}),
   ...(snapshot.hankoWitness ? { hankoWitness: snapshot.hankoWitness } : {}),
@@ -179,16 +179,16 @@ export const buildCanonicalJReplicaSnapshot = (jr: JReplica): JReplica => ({
   // transition, so it is committed Runtime state and must survive a checkpoint.
   ...(jr.tokenRegistry ? { tokenRegistry: jr.tokenRegistry.map(token => ({ ...token })) } : {}),
   position: requireFinitePosition(jr.position),
-  ...(jr.entityProviderDeploymentBlock !== undefined
-    ? { entityProviderDeploymentBlock: jr.entityProviderDeploymentBlock }
+  ...(jr.entityRegistryDeploymentBlock !== undefined
+    ? { entityRegistryDeploymentBlock: jr.entityRegistryDeploymentBlock }
     : {}),
   ...(jr.contracts
     ? {
         contracts: {
           ...(jr.contracts.depository ? { depository: jr.contracts.depository } : {}),
-          ...(jr.contracts.entityProvider ? { entityProvider: jr.contracts.entityProvider } : {}),
+          ...(jr.contracts.entityRegistry ? { entityRegistry: jr.contracts.entityRegistry } : {}),
           ...(jr.contracts.account ? { account: jr.contracts.account } : {}),
-          ...(jr.contracts.deltaTransformer ? { deltaTransformer: jr.contracts.deltaTransformer } : {}),
+          ...(jr.contracts.clauseEvaluator ? { clauseEvaluator: jr.contracts.clauseEvaluator } : {}),
         },
       }
     : {}),

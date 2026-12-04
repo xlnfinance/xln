@@ -646,7 +646,7 @@ describe('production startup wiring', () => {
     for (const source of sources) {
       expect(source).toContain('assertJStackAddressMatch(');
       expect(source).toContain('attachLiveJAdapter(env, activeName, jadapter);');
-      expect(source).not.toMatch(/\breplica\.(?:depositoryAddress|entityProviderAddress|contracts|rpcs|chainId)\s*=/);
+      expect(source).not.toMatch(/\breplica\.(?:depositoryAddress|entityRegistryAddress|contracts|rpcs|chainId)\s*=/);
     }
   });
 

@@ -650,15 +650,15 @@ fn start(
         let runtime_seed = runtime_seed
             .filter(|seed| !seed.trim().is_empty())
             .ok_or_else(|| invalid("disputeStart", "RUNTIME_SEED_MISSING"))?;
-        let delta_transformer = dispute
-            .delta_transformer
-            .ok_or_else(|| invalid("disputeStart", "DELTA_TRANSFORMER_MISSING"))?;
+        let clause_evaluator = dispute
+            .clause_evaluator
+            .ok_or_else(|| invalid("disputeStart", "CLAUSE_EVALUATOR_MISSING"))?;
         crate::cross_j::queue_source_hub_claim_registrations(
             state,
             counterparty,
             runtime_seed,
             &body,
-            delta_transformer,
+            clause_evaluator,
             dispute.owner_is_left,
             Some(&active_dispute),
             routed_outputs,
@@ -1208,8 +1208,8 @@ pub(super) fn apply_finalize(
     let deadline = crate::cross_j::proof_body_pull_deadline(
         &final_body,
         dispute
-            .delta_transformer
-            .ok_or_else(|| invalid(KIND, "DELTA_TRANSFORMER_MISSING"))?,
+            .clause_evaluator
+            .ok_or_else(|| invalid(KIND, "CLAUSE_EVALUATOR_MISSING"))?,
     )?;
     let has_pulls = deadline.is_some();
     let submit_at = deadline.map_or(timeout, |deadline| timeout.max(deadline) + 1);
@@ -1336,8 +1336,8 @@ pub(super) fn apply_finalize(
     }
     if tx.use_onchain_registry {
         let transformer = dispute
-            .delta_transformer
-            .ok_or_else(|| invalid(KIND, "DELTA_TRANSFORMER_MISSING"))?;
+            .clause_evaluator
+            .ok_or_else(|| invalid(KIND, "CLAUSE_EVALUATOR_MISSING"))?;
         for secret in registry_secrets {
             if !j_state
                 .batch
@@ -1473,7 +1473,7 @@ mod tests {
                     proof_body: Ok(proof_body()),
                     j_nonce: 0,
                     owner_is_left: true,
-                    delta_transformer: Some([0x22; 20]),
+                    clause_evaluator: Some([0x22; 20]),
                     payment_hashlocks: Vec::new(),
                     pull_ids: Vec::new(),
                     pull_count: 0,

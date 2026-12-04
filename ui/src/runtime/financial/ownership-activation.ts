@@ -43,7 +43,7 @@ export type CorporatePassport = {
 };
 
 /**
- * EntityProvider.activateBoard compares both `activateAt` and the second retired
+ * EntityRegistry.activateBoard compares both `activateAt` and the second retired
  * board's 7-day grace window (`previousBoardValidUntil2`) against block.timestamp.
  */
 export function takeoverActivationReady(status: TakeoverStatus | null): boolean {
@@ -58,7 +58,7 @@ const toBps = (part: bigint, total: bigint): number =>
 	total <= 0n ? 0 : Number((part * 10_000n) / total);
 
 /**
- * Mirrors EntityProvider.sol statutory treasury exclusion (DGCL §160(c) / Irish CA s.109):
+ * Mirrors EntityRegistry.sol statutory treasury exclusion (DGCL §160(c) / Irish CA s.109):
  * both `entityTreasury(N)` and the issuer's own Depository reserve are non-voting and
  * excluded from the circulating denominator.
  */

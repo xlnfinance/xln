@@ -312,7 +312,7 @@ const header = (value: unknown, accountId: Uint8Array): readonly RscoreWireValue
   // Null on the round wire: the engine hands the envelope back only to a
   // reader that holds no Account of its own.
   if (row[7] !== null) rscoreCheckpointTuple(row[7], 4, 'WAVE_POST_ACCOUNT_ENVELOPE');
-  if (row[8] !== null) rscoreCheckpointBytes(row[8], 20, 'WAVE_POST_ACCOUNT_DELTA_TRANSFORMER');
+  if (row[8] !== null) rscoreCheckpointBytes(row[8], 20, 'WAVE_POST_ACCOUNT_CLAUSE_EVALUATOR');
   return row;
 };
 

@@ -129,7 +129,7 @@ fn run_empty_route_payments(reject_between: Option<&str>) {
             crate::canonical_value_from_tagged_json(&json!({
                 "chainId":31337, "blockTimeMs":10000,
                 "depositoryAddress":format!("0x{}", "88".repeat(20)),
-                "entityProviderAddress":format!("0x{}", "77".repeat(20)),
+                "entityRegistryAddress":format!("0x{}", "77".repeat(20)),
             }))
             .unwrap(),
         );
@@ -141,7 +141,7 @@ fn run_empty_route_payments(reject_between: Option<&str>) {
                     "name":"test", "blockDelayMs":1000, "lastBlockTimestamp":0,
                     "mempool":[], "position":{"x":0,"y":0,"z":0}, "stateRoot":null,
                     "contracts":{"depository":format!("0x{}", "88".repeat(20)),
-                        "entityProvider":format!("0x{}", "77".repeat(20))},
+                        "entityRegistry":format!("0x{}", "77".repeat(20))},
                     "blockNumber":{"__xlnType":"BigInt", "value":"0"},
                     "watcherConfirmationDepth":0}]],
             }),

@@ -49,13 +49,13 @@ export const createMarketMakerIdentityResolver = (deps: IdentityResolverDeps) =>
   const toJurisdictionConfig = (
     jurisdiction: ResolvedMeshJurisdictionConfig,
   ): MarketMakerEntityJurisdictionConfig => {
-    if (!jurisdiction.contracts?.entityProvider || !jurisdiction.contracts?.depository) {
+    if (!jurisdiction.contracts?.entityRegistry || !jurisdiction.contracts?.depository) {
       throw new Error(`MARKET_MAKER_JURISDICTION_CONTRACTS_MISSING:${jurisdiction.name || 'unknown'}`);
     }
     return {
       name: jurisdiction.name,
       address: resolveLocalRpcUrl(jurisdiction.rpc),
-      entityProviderAddress: jurisdiction.contracts.entityProvider,
+      entityRegistryAddress: jurisdiction.contracts.entityRegistry,
       depositoryAddress: jurisdiction.contracts.depository,
       chainId: Number(jurisdiction.chainId || 0),
       blockTimeMs: requireJurisdictionBlockTimeMs(jurisdiction),

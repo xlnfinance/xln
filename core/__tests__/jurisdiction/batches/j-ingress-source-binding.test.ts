@@ -30,13 +30,13 @@ const jurisdiction = (
   name: string,
   chainId: number,
   depositoryByte: string,
-  entityProviderByte: string,
+  entityRegistryByte: string,
 ): JurisdictionConfig => ({
   name,
   address: `rpc://${name}`,
   chainId,
   depositoryAddress: address(depositoryByte),
-  entityProviderAddress: address(entityProviderByte),
+  entityRegistryAddress: address(entityRegistryByte),
 });
 
 const jReplica = (config: JurisdictionConfig): JReplica => ({
@@ -47,10 +47,10 @@ const jReplica = (config: JurisdictionConfig): JReplica => ({
   blockDelayMs: 0,
   lastBlockTimestamp: 0,
   chainId: config.chainId,
-  contracts: { depository: config.depositoryAddress, entityProvider: config.entityProviderAddress },
+  contracts: { depository: config.depositoryAddress, entityRegistry: config.entityRegistryAddress },
   contracts: {
     depository: config.depositoryAddress,
-    entityProvider: config.entityProviderAddress,
+    entityRegistry: config.entityRegistryAddress,
   },
   position: { x: 0, y: 0, z: 0 },
 });
@@ -99,7 +99,7 @@ describe('manual J-event ingress source binding', () => {
       replica: source,
       chainId: config.chainId,
       depositoryAddress: config.depositoryAddress,
-      entityProviderAddress: config.entityProviderAddress,
+      entityRegistryAddress: config.entityRegistryAddress,
     });
     expect(() => bindLocalJEventIngressSource(env, { ...source }, 'clone'))
       .toThrow('J_EVENT_LOCAL_SOURCE_NOT_REGISTERED:clone');
@@ -259,14 +259,14 @@ describe('manual J-event ingress source binding', () => {
       await adapterA.deployStack();
       await adapterB.deployStack();
       expect(adapterB.addresses.depository).toBe(adapterA.addresses.depository);
-      expect(adapterB.addresses.entityProvider).toBe(adapterA.addresses.entityProvider);
+      expect(adapterB.addresses.entityRegistry).toBe(adapterA.addresses.entityRegistry);
 
       const chainA = jurisdiction('real-chain-a', adapterA.chainId, '01', '02');
       const chainB = jurisdiction('real-chain-b', adapterB.chainId, '01', '02');
       chainA.depositoryAddress = adapterA.addresses.depository;
-      chainA.entityProviderAddress = adapterA.addresses.entityProvider;
+      chainA.entityRegistryAddress = adapterA.addresses.entityRegistry;
       chainB.depositoryAddress = adapterB.addresses.depository;
-      chainB.entityProviderAddress = adapterB.addresses.entityProvider;
+      chainB.entityRegistryAddress = adapterB.addresses.entityRegistry;
       const sourceA = {
         ...jReplica(chainA),
         contracts: { ...adapterA.addresses },
@@ -288,8 +288,8 @@ describe('manual J-event ingress source binding', () => {
       const mismatchedEnv = createEmptyEnv('manual-j-ingress-real-stack-mismatch');
       mismatchedEnv.state.jReplicas.set(chainB.name, {
         ...sourceB,
-        entityProviderAddress: address('ff'),
-        contracts: { ...sourceB.contracts, entityProvider: address('ff') },
+        entityRegistryAddress: address('ff'),
+        contracts: { ...sourceB.contracts, entityRegistry: address('ff') },
       });
       expect(() => attachLiveJAdapter(mismatchedEnv, chainB.name, adapterB)).toThrow('J_ADAPTER_RUNTIME_OWNER_ALREADY_BOUND');
       detachLiveJAdapter(isolatedB, 'shared-name', adapterB);
@@ -298,7 +298,7 @@ describe('manual J-event ingress source binding', () => {
         mismatchedEnv,
         mismatchedEnv.state.jReplicas.get(chainB.name),
         'real-stack-mismatch',
-      )).toThrow('J_EVENT_LOCAL_SOURCE_ENTITY_PROVIDER_MISMATCH');
+      )).toThrow('J_EVENT_LOCAL_SOURCE_ENTITY_REGISTRY_MISMATCH');
       detachLiveJAdapter(isolatedA, 'shared-name', adapterA);
       detachLiveJAdapter(mismatchedEnv, chainB.name, adapterB);
       const env = createEmptyEnv('manual-j-ingress-real-two-stack');
@@ -339,7 +339,7 @@ describe('manual J-event ingress source binding', () => {
       await adapter.deployStack();
       const chain = jurisdiction('browservm-retry', adapter.chainId, '01', '02');
       chain.depositoryAddress = adapter.addresses.depository;
-      chain.entityProviderAddress = adapter.addresses.entityProvider;
+      chain.entityRegistryAddress = adapter.addresses.entityRegistry;
       const env = createEmptyEnv('browservm-retry-seen-logs');
       env.quietRuntimeLogs = true;
       env.state.jReplicas.set(chain.name, {

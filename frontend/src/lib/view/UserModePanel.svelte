@@ -461,7 +461,7 @@
     const jurisdictions = Array.from(currentFrame?.state.jReplicas?.values?.() || []).map((replica) => ({
       name: String(replica?.name || ''),
       address: String(replica?.contracts?.depository || ''),
-      entityProviderAddress: String(replica?.contracts?.entityProvider || ''),
+      entityRegistryAddress: String(replica?.contracts?.entityRegistry || ''),
       depositoryAddress: String(replica?.contracts?.depository || ''),
       ...(typeof replica?.chainId === 'number' ? { chainId: replica.chainId } : {}),
     }));

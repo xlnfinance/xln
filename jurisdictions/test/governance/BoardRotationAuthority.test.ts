@@ -7,7 +7,7 @@ import {
   buildSingleSignerHanko,
   computeDepositoryBatchHash,
   deployDepositoryStack,
-  deployEntityProvider,
+  deployEntityRegistry,
   deriveHardhatPrivateKey,
   emptyBatch,
   encodeBatch,
@@ -39,7 +39,7 @@ const nextBoard = async (label: string, ...providers: BoardCommitter[]): Promise
 
 async function fixture(splitA = 60n) {
   const signers = await ethers.getSigners();
-  const provider = await deployEntityProvider(signers[0]!.address);
+  const provider = await deployEntityRegistry(signers[0]!.address);
   const targetBoard = encodeSingleSignerBoard(signers[1]!.address);
   const argumentsHash = ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(
     ['bytes32', 'tuple(uint32 controlDelay,uint32 dividendDelay,uint32 foundationDelay)'],
@@ -109,7 +109,7 @@ const controlHanko = async (
   return buildSingleSignerHanko(holderId, digest, deriveHardhatPrivateKey(signerIndex));
 };
 
-describe('EntityProvider settled CONTROL governance', function () {
+describe('EntityRegistry settled CONTROL governance', function () {
   it('binds one Depository and releases CONTROL only into that custody', async function () {
     const fx = await fixture();
     expect(await fx.provider.shareDepository()).to.equal(await fx.depository.getAddress());

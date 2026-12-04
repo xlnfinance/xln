@@ -51,7 +51,7 @@ const jurisdiction: JurisdictionConfig = {
   address: 'rpc://entity-head-testnet',
   chainId: 31_337,
   depositoryAddress: address('21'),
-  entityProviderAddress: address('22'),
+  entityRegistryAddress: address('22'),
 };
 
 const makeGenesis = (signerId: string): EntityState => {

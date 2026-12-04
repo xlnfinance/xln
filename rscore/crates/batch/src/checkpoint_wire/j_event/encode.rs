@@ -112,7 +112,7 @@ pub fn encode_jurisdiction_event(event: &JurisdictionEvent) -> Result<AbiValue, 
             bytes(&value.batch_hash),
             integer(value.nonce),
         ]),
-        JurisdictionEvent::EntityProviderActionExecuted(value) => tuple(vec![
+        JurisdictionEvent::EntityRegistryActionExecuted(value) => tuple(vec![
             integer(9),
             metadata(&value.metadata),
             bytes(value.entity_id.as_bytes()),
@@ -120,7 +120,7 @@ pub fn encode_jurisdiction_event(event: &JurisdictionEvent) -> Result<AbiValue, 
             bytes(&value.action_hash),
             integer(value.action_kind),
         ]),
-        JurisdictionEvent::EntityProviderActionCancelled(value) => tuple(vec![
+        JurisdictionEvent::EntityRegistryActionCancelled(value) => tuple(vec![
             integer(10),
             metadata(&value.metadata),
             bytes(value.entity_id.as_bytes()),

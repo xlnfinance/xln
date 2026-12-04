@@ -294,17 +294,17 @@ const normalizeCrossJurisdictionRouteDomain = (
     hashSchema: 'route-domain',
     sourceStackId,
     targetStackId,
-    ...(normalizeOptionalAddress(route.domain?.sourceEntityProviderAddress)
-      ? { sourceEntityProviderAddress: normalizeOptionalAddress(route.domain?.sourceEntityProviderAddress)! }
+    ...(normalizeOptionalAddress(route.domain?.sourceEntityRegistryAddress)
+      ? { sourceEntityRegistryAddress: normalizeOptionalAddress(route.domain?.sourceEntityRegistryAddress)! }
       : {}),
-    ...(normalizeOptionalAddress(route.domain?.targetEntityProviderAddress)
-      ? { targetEntityProviderAddress: normalizeOptionalAddress(route.domain?.targetEntityProviderAddress)! }
+    ...(normalizeOptionalAddress(route.domain?.targetEntityRegistryAddress)
+      ? { targetEntityRegistryAddress: normalizeOptionalAddress(route.domain?.targetEntityRegistryAddress)! }
       : {}),
-    ...(normalizeOptionalAddress(route.domain?.sourceDeltaTransformerAddress)
-      ? { sourceDeltaTransformerAddress: normalizeOptionalAddress(route.domain?.sourceDeltaTransformerAddress)! }
+    ...(normalizeOptionalAddress(route.domain?.sourceClauseEvaluatorAddress)
+      ? { sourceClauseEvaluatorAddress: normalizeOptionalAddress(route.domain?.sourceClauseEvaluatorAddress)! }
       : {}),
-    ...(normalizeOptionalAddress(route.domain?.targetDeltaTransformerAddress)
-      ? { targetDeltaTransformerAddress: normalizeOptionalAddress(route.domain?.targetDeltaTransformerAddress)! }
+    ...(normalizeOptionalAddress(route.domain?.targetClauseEvaluatorAddress)
+      ? { targetClauseEvaluatorAddress: normalizeOptionalAddress(route.domain?.targetClauseEvaluatorAddress)! }
       : {}),
     sourceAssetRef: String(route.domain?.sourceAssetRef || defaultAssetRef(route.source.jurisdiction, route.source.tokenId)).trim().toLowerCase(),
     targetAssetRef: String(route.domain?.targetAssetRef || defaultAssetRef(route.target.jurisdiction, route.target.tokenId)).trim().toLowerCase(),
@@ -676,10 +676,10 @@ const cloneCrossJurisdictionRouteDomain = (
     hashSchema: 'route-domain',
     sourceStackId: String(domain.sourceStackId || ''),
     targetStackId: String(domain.targetStackId || ''),
-    ...(domain.sourceEntityProviderAddress ? { sourceEntityProviderAddress: String(domain.sourceEntityProviderAddress) } : {}),
-    ...(domain.targetEntityProviderAddress ? { targetEntityProviderAddress: String(domain.targetEntityProviderAddress) } : {}),
-    ...(domain.sourceDeltaTransformerAddress ? { sourceDeltaTransformerAddress: String(domain.sourceDeltaTransformerAddress) } : {}),
-    ...(domain.targetDeltaTransformerAddress ? { targetDeltaTransformerAddress: String(domain.targetDeltaTransformerAddress) } : {}),
+    ...(domain.sourceEntityRegistryAddress ? { sourceEntityRegistryAddress: String(domain.sourceEntityRegistryAddress) } : {}),
+    ...(domain.targetEntityRegistryAddress ? { targetEntityRegistryAddress: String(domain.targetEntityRegistryAddress) } : {}),
+    ...(domain.sourceClauseEvaluatorAddress ? { sourceClauseEvaluatorAddress: String(domain.sourceClauseEvaluatorAddress) } : {}),
+    ...(domain.targetClauseEvaluatorAddress ? { targetClauseEvaluatorAddress: String(domain.targetClauseEvaluatorAddress) } : {}),
     sourceAssetRef: String(domain.sourceAssetRef || ''),
     targetAssetRef: String(domain.targetAssetRef || ''),
   };
@@ -904,10 +904,10 @@ export function deriveCrossJurisdictionRouteHash(route: CrossJurisdictionSwapRou
       domain.hashSchema,
       domain.sourceStackId,
       domain.targetStackId,
-      domain.sourceEntityProviderAddress || '',
-      domain.targetEntityProviderAddress || '',
-      domain.sourceDeltaTransformerAddress || '',
-      domain.targetDeltaTransformerAddress || '',
+      domain.sourceEntityRegistryAddress || '',
+      domain.targetEntityRegistryAddress || '',
+      domain.sourceClauseEvaluatorAddress || '',
+      domain.targetClauseEvaluatorAddress || '',
       domain.sourceAssetRef,
       domain.targetAssetRef,
       timePolicy.runtimeClock,

@@ -3,7 +3,7 @@ import hre from 'hardhat';
 import {
   addressEntityId,
   buildClaimsHanko,
-  deployEntityProvider,
+  deployEntityRegistry,
   deriveHardhatPrivateKey,
   encodeBoard,
   entityTreasuryAddress,
@@ -15,7 +15,7 @@ const COMPANY_GAS_LIMIT = 6_000_000n;
 describe('EP multisig company with onchain shares', function () {
   it('creates a 2-of-3 company and distributes shares only with its quorum, within the XLNC transaction budget', async function () {
     const [founder, first, second, third, investor, relayer] = await ethers.getSigners();
-    const provider = await deployEntityProvider(founder.address);
+    const provider = await deployEntityRegistry(founder.address);
     const members = [first, second, third].map(signer => addressEntityId(signer.address));
     const board = encodeBoard(2, members, [1, 1, 1]);
     const registration = await (

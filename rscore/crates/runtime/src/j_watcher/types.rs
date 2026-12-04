@@ -53,7 +53,7 @@ pub trait JsonRpc {
 pub struct JWatcherConfig {
     pub chain_id: u64,
     pub depository_address: [u8; 20],
-    pub entity_provider_address: [u8; 20],
+    pub entity_registry_address: [u8; 20],
     pub entity_id: EntityId,
     /// Complete ERC20 registry snapshot for this poll. Advancing with a stale
     /// registry would permanently omit newly registered token logs.
@@ -67,7 +67,7 @@ pub struct JWatcherConfig {
     /// Entity-certified delivery fence; reference remembrance remains height-agnostic.
     pub last_finalized_j_height: u64,
     /// Committed stack lifetime lower bound for fresh imports without a start.
-    pub entity_provider_deployment_block: Option<u64>,
+    pub entity_registry_deployment_block: Option<u64>,
 }
 
 impl JWatcherConfig {
@@ -77,7 +77,7 @@ impl JWatcherConfig {
         }
         if self.last_finalized_j_height > MAX_SAFE_INTEGER
             || self
-                .entity_provider_deployment_block
+                .entity_registry_deployment_block
                 .is_some_and(|height| height == 0 || height > MAX_SAFE_INTEGER)
         {
             return Err(JWatcherError::Cursor);
@@ -85,11 +85,11 @@ impl JWatcherConfig {
         if self.max_blocks_per_poll == 0 {
             return Err(JWatcherError::RangeLimit);
         }
-        if self.depository_address == self.entity_provider_address
+        if self.depository_address == self.entity_registry_address
             || self.erc20_tokens.contains_key(&self.depository_address)
             || self
                 .erc20_tokens
-                .contains_key(&self.entity_provider_address)
+                .contains_key(&self.entity_registry_address)
         {
             return Err(JWatcherError::CarrierAddressCollision);
         }

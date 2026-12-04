@@ -17,7 +17,7 @@ import {
   validateJPrefixCertificate,
 } from '../consensus/j-prefix/prefix-validation';
 import {
-  validateEntityProviderActionSubmitState,
+  validateEntityRegistryActionSubmitState,
   validateJSubmitState,
 } from './replica-submit-validation';
 import {
@@ -235,10 +235,10 @@ function assertEntityReplicaCoordination(
   if (replica['jSubmitState'] !== undefined) {
     validateJSubmitState(replica['jSubmitState'], `${context}.jSubmitState`);
   }
-  if (replica['entityProviderActionSubmitState'] !== undefined) {
-    validateEntityProviderActionSubmitState(
-      replica['entityProviderActionSubmitState'],
-      `${context}.entityProviderActionSubmitState`,
+  if (replica['entityRegistryActionSubmitState'] !== undefined) {
+    validateEntityRegistryActionSubmitState(
+      replica['entityRegistryActionSubmitState'],
+      `${context}.entityRegistryActionSubmitState`,
     );
   }
 }

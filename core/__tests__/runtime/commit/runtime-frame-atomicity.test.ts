@@ -67,7 +67,7 @@ const jurisdiction: JurisdictionConfig = {
   address: 'rpc://atomicity-testnet',
   chainId: 31_337,
   depositoryAddress: address('d1'),
-  entityProviderAddress: address('e1'),
+  entityRegistryAddress: address('e1'),
 };
 
 const makeAliasedBoardRuntimeInput = (): {
@@ -114,8 +114,8 @@ const installJurisdiction = (env: RuntimeReplica): void => {
     contracts: {
       account: address('a1'),
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
-      deltaTransformer: address('f1'),
+      entityRegistry: jurisdiction.entityRegistryAddress,
+      clauseEvaluator: address('f1'),
     },
   }));
 };

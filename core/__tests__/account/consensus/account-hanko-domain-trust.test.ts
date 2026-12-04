@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   getAccountStateDomain,
-  requireAccountDeltaTransformerAddress,
+  requireAccountClauseEvaluatorAddress,
 } from '../../../account/consensus/helpers';
 import { createEmptyEnv } from '../../../runtime';
 import type { EntityReplica, JurisdictionConfig } from '../../../entity/types';
@@ -14,13 +14,13 @@ const TRUSTED = {
   name: 'Trusted',
   chainId: 8453,
   depositoryAddress: '0x1111111111111111111111111111111111111111',
-  entityProviderAddress: '0x2222222222222222222222222222222222222222',
+  entityRegistryAddress: '0x2222222222222222222222222222222222222222',
 } satisfies JurisdictionConfig;
 const HOSTILE = {
   name: 'Hostile',
   chainId: 1,
   depositoryAddress: '0x3333333333333333333333333333333333333333',
-  entityProviderAddress: '0x4444444444444444444444444444444444444444',
+  entityRegistryAddress: '0x4444444444444444444444444444444444444444',
 } satisfies JurisdictionConfig;
 const ACCOUNT = {
   domain: {
@@ -54,7 +54,7 @@ const installJurisdictionReplica = (
   env: ReturnType<typeof createEmptyEnv>,
   key: string,
   jurisdiction: JurisdictionConfig,
-  deltaTransformer?: string,
+  clauseEvaluator?: string,
 ): void => {
   env.state.jReplicas.set(key, {
     name: key,
@@ -62,9 +62,9 @@ const installJurisdictionReplica = (
     depositoryAddress: jurisdiction.depositoryAddress,
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
       account: TRUSTED_ACCOUNT,
-      ...(deltaTransformer ? { deltaTransformer } : {}),
+      ...(clauseEvaluator ? { clauseEvaluator } : {}),
     },
     blockNumber: 0n,
     stateRoot: null,
@@ -128,7 +128,7 @@ describe('account Hanko trusted domain boundary', () => {
       chainId: TRUSTED.chainId,
       depositoryAddress: TRUSTED.depositoryAddress,
     });
-    expect(requireAccountDeltaTransformerAddress(env.state, ACCOUNT)).toBe(TRUSTED_TRANSFORMER);
+    expect(requireAccountClauseEvaluatorAddress(env.state, ACCOUNT)).toBe(TRUSTED_TRANSFORMER);
   });
 
   test('ignores conflicting local Entity replica domains', () => {
@@ -167,15 +167,15 @@ describe('account Hanko trusted domain boundary', () => {
     const missing = createEmptyEnv('account-proof-transformer-missing');
     installReplica(missing, `${FROM}:validator-a`, FROM, TRUSTED);
     installJurisdictionReplica(missing, TRUSTED.name, TRUSTED);
-    expect(() => requireAccountDeltaTransformerAddress(missing.state, ACCOUNT)).toThrow(
-      'JURISDICTION_DURABLE_STACK_DELTA_TRANSFORMER_MISSING',
+    expect(() => requireAccountClauseEvaluatorAddress(missing.state, ACCOUNT)).toThrow(
+      'JURISDICTION_DURABLE_STACK_CLAUSE_EVALUATOR_MISSING',
     );
 
     const duplicate = createEmptyEnv('account-proof-transformer-duplicate');
     installReplica(duplicate, `${FROM}:validator-a`, FROM, TRUSTED);
     installJurisdictionReplica(duplicate, 'trusted-a', TRUSTED, TRUSTED_TRANSFORMER);
     installJurisdictionReplica(duplicate, 'trusted-b', TRUSTED, TRUSTED_TRANSFORMER);
-    expect(() => requireAccountDeltaTransformerAddress(duplicate.state, ACCOUNT)).toThrow(
+    expect(() => requireAccountClauseEvaluatorAddress(duplicate.state, ACCOUNT)).toThrow(
       'ACCOUNT_PROOF_JURISDICTION_AMBIGUOUS',
     );
   });
@@ -185,7 +185,7 @@ describe('account Hanko trusted domain boundary', () => {
     installReplica(env, `${FROM}:validator-a`, FROM, TRUSTED);
     env.state.jReplicas.set(TRUSTED.name, {
       name: TRUSTED.name,
-      contracts: { deltaTransformer: TRUSTED_TRANSFORMER },
+      contracts: { clauseEvaluator: TRUSTED_TRANSFORMER },
       jadapter: {
         chainId: TRUSTED.chainId,
         addresses: { depository: TRUSTED.depositoryAddress },
@@ -198,7 +198,7 @@ describe('account Hanko trusted domain boundary', () => {
       position: { x: 0, y: 0, z: 0 },
     } as unknown as JReplica);
 
-    expect(() => requireAccountDeltaTransformerAddress(env.state, ACCOUNT)).toThrow(
+    expect(() => requireAccountClauseEvaluatorAddress(env.state, ACCOUNT)).toThrow(
       'ACCOUNT_PROOF_JURISDICTION_NOT_FOUND',
     );
   });
@@ -211,9 +211,9 @@ describe('account Hanko trusted domain boundary', () => {
       chainId: TRUSTED.chainId,
       contracts: {
         depository: HOSTILE.depositoryAddress,
-        entityProvider: TRUSTED.entityProviderAddress,
+        entityRegistry: TRUSTED.entityRegistryAddress,
         account: TRUSTED_ACCOUNT,
-        deltaTransformer: TRUSTED_TRANSFORMER,
+        clauseEvaluator: TRUSTED_TRANSFORMER,
       },
       blockNumber: 0n,
       stateRoot: null,
@@ -225,7 +225,7 @@ describe('account Hanko trusted domain boundary', () => {
 
     // `contracts.depository` is the only source, so a hostile depository is not
     // reconciled against a trusted alias - the trusted stack is simply absent.
-    expect(() => requireAccountDeltaTransformerAddress(env.state, ACCOUNT)).toThrow(
+    expect(() => requireAccountClauseEvaluatorAddress(env.state, ACCOUNT)).toThrow(
       'ACCOUNT_PROOF_JURISDICTION_NOT_FOUND',
     );
   });

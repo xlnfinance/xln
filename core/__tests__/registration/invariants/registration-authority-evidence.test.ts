@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ethers } from 'ethers';
-import { EntityProvider__factory } from '../../../../jurisdictions/typechain-types';
+import { EntityRegistry__factory } from '../../../../jurisdictions/typechain-types';
 
 import {
   deriveSignerAddressSync,
@@ -38,7 +38,7 @@ const jurisdiction: JurisdictionConfig = {
   address: 'http://127.0.0.1:8545',
   chainId: 31_337,
   depositoryAddress: addr('d1'),
-  entityProviderAddress: addr('e1'),
+  entityRegistryAddress: addr('e1'),
   registrationBlock: 5,
 };
 const entityId = `0x${'00'.repeat(31)}02`;
@@ -55,7 +55,7 @@ const installStack = (env: RuntimeReplica, depth = 2): void => {
     chainId: jurisdiction.chainId,
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
     },
     watcherConfirmationDepth: depth,
   };
@@ -116,13 +116,13 @@ const nativeFoundation = () => {
     replica.watcherReceiptCommitment = 'tron-rpc-attested';
     replica.watcherConfirmationDepth = 0;
     replica.rpcs = ['http://127.0.0.1:18545/'];
-    const iface = EntityProvider__factory.createInterface();
+    const iface = EntityRegistry__factory.createInterface();
     const encoded = iface.encodeEventLog(iface.getEvent('FoundationBootstrapped'), [
       env.runtimeId!, boardHash, 2n, 3n,
     ]);
     const blockHash = `0x${'25'.repeat(32)}`;
     const log = {
-      address: jurisdiction.entityProviderAddress,
+      address: jurisdiction.entityRegistryAddress,
       topics: encoded.topics, data: encoded.data, blockNumber: 25, blockHash,
       transactionHash: `0x${'45'.repeat(32)}`, transactionIndex: 0, index: 3,
       nativeRpcAttestation: {

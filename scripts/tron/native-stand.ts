@@ -263,9 +263,9 @@ try {
           currency: 'TRX',
           explorer: '',
           status: 'active',
-          entityProviderDeploymentBlock: graph.entityProviderDeploymentBlock,
+          entityRegistryDeploymentBlock: graph.entityRegistryDeploymentBlock,
           contracts: Object.fromEntries(
-            ['account', 'depository', 'entityProvider', 'deltaTransformer'].map(key => [key, graph.contracts[key]]),
+            ['account', 'depository', 'entityRegistry', 'clauseEvaluator'].map(key => [key, graph.contracts[key]]),
           ),
         },
       },
@@ -355,7 +355,7 @@ try {
         tronFullHost: chain.defaultFullHost,
         tronSolidityHost: chain.defaultSolidityHost,
         privateKey: key,
-        fromReplica: { contracts: graph.contracts, entityProviderDeploymentBlock: graph.entityProviderDeploymentBlock },
+        fromReplica: { contracts: graph.contracts, entityRegistryDeploymentBlock: graph.entityRegistryDeploymentBlock },
       });
       try {
         const registry = await adapter.getTokenRegistry();

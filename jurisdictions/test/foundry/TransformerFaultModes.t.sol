@@ -3,8 +3,8 @@ pragma solidity ^0.8.24;
 
 import {Test, console} from "forge-std/Test.sol";
 import {Vm} from "forge-std/Vm.sol";
-import "../../modules/Account.sol";
-import "../../modules/DeltaTransformer.sol";
+import "../../modules/Court.sol";
+import "../../modules/ClauseEvaluator.sol";
 import "../../modules/Types.sol";
 import "../../modules/mocks/TransformerLivenessHarness.sol";
 import {SettlementDeltasHarness} from "./helpers/SettlementDeltasHarness.sol";
@@ -31,12 +31,12 @@ import {SettlementDeltasHarness} from "./helpers/SettlementDeltasHarness.sol";
 contract TransformerFaultModes is Test {
   SettlementDeltasHarness internal harness;
   TransformerLivenessHarness internal transformer;
-  DeltaTransformer internal decoder;
+  ClauseEvaluator internal decoder;
 
   function setUp() public {
     transformer = new TransformerLivenessHarness();
     harness = new SettlementDeltasHarness(transformer);
-    decoder = new DeltaTransformer();
+    decoder = new ClauseEvaluator();
   }
 
   function _assertDelta(Int768 memory actual, int256 expected, string memory reason) internal pure {
@@ -254,7 +254,7 @@ contract TransformerFaultModes is Test {
   // ═══════════════ the argument-decoder path (Account.sol:1096-1110) ═══════════════
 
   /// @notice A WELL-FORMED bytes[] wrapper decodes through the strict decoder
-  ///         (real DeltaTransformer), the clause executes, and the clamp is
+  ///         (real ClauseEvaluator), the clause executes, and the clamp is
   ///         still exact — non-empty evidence changes nothing about the band.
   function test_wellFormedArgumentsDecodeAndClampExactly() public {
     bytes[] memory leftList = new bytes[](1);

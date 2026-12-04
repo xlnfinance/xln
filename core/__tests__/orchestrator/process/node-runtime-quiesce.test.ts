@@ -99,7 +99,7 @@ describe('node runtime quiesce', () => {
       address: 'rpc://stopped-runtime-drain',
       chainId: 31_337,
       depositoryAddress: '0x000000000000000000000000000000000000dead',
-      entityProviderAddress: '0x000000000000000000000000000000000000beef',
+      entityRegistryAddress: '0x000000000000000000000000000000000000beef',
     };
     env.activeJurisdiction = jurisdiction.name;
     env.state.jReplicas.set(jurisdiction.name, {
@@ -113,7 +113,7 @@ describe('node runtime quiesce', () => {
       position: { x: 0, y: 0, z: 0 },
       contracts: {
         depository: jurisdiction.depositoryAddress,
-        entityProvider: jurisdiction.entityProviderAddress,
+        entityRegistry: jurisdiction.entityRegistryAddress,
       },
     } as JReplica);
     enqueueRuntimeInput(env, {
@@ -183,7 +183,7 @@ describe('node runtime quiesce', () => {
       address: 'rpc://node-checkpoint-lifecycle',
       chainId: 31_337,
       depositoryAddress: '0x000000000000000000000000000000000000dead',
-      entityProviderAddress: '0x000000000000000000000000000000000000beef',
+      entityRegistryAddress: '0x000000000000000000000000000000000000beef',
     };
     env.activeJurisdiction = jurisdiction.name;
     env.state.jReplicas.set(jurisdiction.name, {
@@ -197,7 +197,7 @@ describe('node runtime quiesce', () => {
       position: { x: 0, y: 0, z: 0 },
       contracts: {
         depository: jurisdiction.depositoryAddress,
-        entityProvider: jurisdiction.entityProviderAddress,
+        entityRegistry: jurisdiction.entityRegistryAddress,
       },
     } as JReplica);
     const entityId = generateLazyEntityId([runtimeId], 1n).toLowerCase();
@@ -387,7 +387,7 @@ describe('node runtime quiesce', () => {
       address: 'rpc://bootstrap-paused-drain',
       chainId: 31_337,
       depositoryAddress: '0x000000000000000000000000000000000000dead',
-      entityProviderAddress: '0x000000000000000000000000000000000000beef',
+      entityRegistryAddress: '0x000000000000000000000000000000000000beef',
     };
     env.activeJurisdiction = jurisdiction.name;
     env.state.jReplicas.set(jurisdiction.name, {
@@ -401,7 +401,7 @@ describe('node runtime quiesce', () => {
       position: { x: 0, y: 0, z: 0 },
       contracts: {
         depository: jurisdiction.depositoryAddress,
-        entityProvider: jurisdiction.entityProviderAddress,
+        entityRegistry: jurisdiction.entityRegistryAddress,
       },
     } as JReplica);
     env.infrastructure ??= {};

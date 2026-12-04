@@ -171,7 +171,7 @@ export const runParity = async (
     hash: receipt.txHash,
   }, [
     { address: adapter.addresses.depository, interface: adapter.depository.interface },
-    { address: adapter.addresses.entityProvider, interface: adapter.entityProvider.interface },
+    { address: adapter.addresses.entityRegistry, interface: adapter.entityRegistry.interface },
   ]);
 
   const receiptHash = toJurisdictionHash(receipt.events, sourceEntity);

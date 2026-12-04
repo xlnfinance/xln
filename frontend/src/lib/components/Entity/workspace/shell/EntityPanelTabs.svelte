@@ -2800,7 +2800,7 @@ $: if (typeof window !== "undefined") {
       <WalletGuide name={currentEntityJurisdictionName || ''}
         chainId={replica.state.config.jurisdiction?.chainId}
         depository={replica.state.config.jurisdiction?.depositoryAddress || ''}
-        entityProvider={replica.state.config.jurisdiction?.entityProviderAddress || ''}
+        entityRegistry={replica.state.config.jurisdiction?.entityRegistryAddress || ''}
         onNavigate={(route, lessonId) => { window.location.hash = route; applyDeepLinkViewFromUrl(); if (lessonId === 'dispute') configureWorkspaceTab = 'dispute'; if (lessonId === 'limits') configureWorkspaceTab = 'extend-credit'; }}
         onCreateEntity={handleHeaderAddEntity} />
     {/if}

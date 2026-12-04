@@ -11,7 +11,7 @@ import type { JReplica } from '../../../types/jurisdiction-runtime';
 
 const entityId = `0x${'11'.repeat(32)}`;
 const depositoryAddress = `0x${'dd'.repeat(20)}`;
-const entityProviderAddress = `0x${'ee'.repeat(20)}`;
+const entityRegistryAddress = `0x${'ee'.repeat(20)}`;
 
 const createWalletBindingFixture = (adapter: JAdapter) => {
   const mode = adapter.mode;
@@ -23,7 +23,7 @@ const createWalletBindingFixture = (adapter: JAdapter) => {
     name: jurisdictionName,
     chainId: 31337,
     rpcs: [],
-    contracts: { depository: depositoryAddress, entityProvider: entityProviderAddress },
+    contracts: { depository: depositoryAddress, entityRegistry: entityRegistryAddress },
     blockNumber: 0n,
     stateRoot: null,
     mempool: [],
@@ -53,7 +53,7 @@ const createWalletBindingFixture = (adapter: JAdapter) => {
           name: jurisdictionName,
           chainId: 31337,
           depositoryAddress,
-          entityProviderAddress,
+          entityRegistryAddress,
         },
       },
       reserves: new Map(),

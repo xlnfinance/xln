@@ -50,7 +50,7 @@ test('materializes certified-board root and path nodes atomically', async () => 
     address: 'browservm://certified-board-materialization-atomicity',
     chainId: 31_337,
     depositoryAddress: `0x${'31'.repeat(20)}`,
-    entityProviderAddress: `0x${'32'.repeat(20)}`,
+    entityRegistryAddress: `0x${'32'.repeat(20)}`,
   };
   const rpcAddress = jurisdiction.address;
   if (!rpcAddress) throw new Error('TEST_JURISDICTION_RPC_MISSING');
@@ -69,7 +69,7 @@ test('materializes certified-board root and path nodes atomically', async () => 
     position: { x: 0, y: 0, z: 0 },
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
     },
   } as JReplica);
   enqueueRuntimeInput(env, {

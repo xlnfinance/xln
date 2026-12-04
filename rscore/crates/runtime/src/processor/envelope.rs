@@ -59,7 +59,7 @@ const J_REPLICA_OPTIONAL_FIELDS: [&str; 10] = [
     "watcherReceiptCommitment",
     "rpcs",
     "chainId",
-    "entityProviderDeploymentBlock",
+    "entityRegistryDeploymentBlock",
     "contracts",
     "tokenRegistry",
 ];
@@ -726,7 +726,7 @@ fn validate_j_replicas(value: &Value) -> Result<(), RuntimeDurableEnvelopeError>
         safe_u64(replica, "lastBlockTimestamp")?;
         for field in [
             "chainId",
-            "entityProviderDeploymentBlock",
+            "entityRegistryDeploymentBlock",
             "watcherConfirmationDepth",
         ] {
             optional_safe_u64(replica, field)?;
@@ -756,9 +756,9 @@ fn validate_j_replicas(value: &Value) -> Result<(), RuntimeDurableEnvelopeError>
                 &[],
                 &[
                     "depository",
-                    "entityProvider",
+                    "entityRegistry",
                     "account",
-                    "deltaTransformer",
+                    "clauseEvaluator",
                 ],
                 "jReplica.contracts",
             )?;
@@ -1023,7 +1023,7 @@ mod tests {
         json!({
             "blockDelayMs":300,"blockNumber":{"__xlnType":"BigInt","value":block},
             "blockTimeMs":10000,"chainId":31337,"contracts":{},
-            "entityProviderDeploymentBlock":3,"lastBlockTimestamp":100,
+            "entityRegistryDeploymentBlock":3,"lastBlockTimestamp":100,
             "mempool":[],"name":name,"position":{"x":0,"y":0,"z":0},
             "rpcs":[],"stateRoot":null,"watcherConfirmationDepth":0
         })

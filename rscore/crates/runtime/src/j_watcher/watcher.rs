@@ -15,7 +15,7 @@ use serde_json::json;
 use xln_rscore_engine::{
     BoardActivatedEvent, CounterDisputeRegisteredEvent, DebtCreatedEvent, DebtEnforcedEvent,
     DebtForgivenEvent, DisputeFinalizationEvidence, DisputeFinalizedEvent, DisputeStartedEvent,
-    EntityId, EntityProviderActionCancelledEvent, EntityProviderActionExecutedEvent,
+    EntityId, EntityRegistryActionCancelledEvent, EntityRegistryActionExecutedEvent,
     EntityRegisteredEvent, ExternalWalletDeltaEvent, FoundationBootstrappedEvent,
     HankoBatchProcessedEvent, HashLadderRevealRegisteredEvent, JEventMetadata, JurisdictionEvent,
     ProofAllowance, ProofBody, ProofTransformerClause, ReserveUpdatedEvent, SecretRevealedEvent,
@@ -432,9 +432,9 @@ fn collect_log(
         ContractEventKind::FoundationBootstrapped
         | ContractEventKind::EntityRegistered
         | ContractEventKind::BoardActivated
-        | ContractEventKind::EntityProviderActionExecuted
-        | ContractEventKind::EntityProviderActionCancelled => {
-            address == config.entity_provider_address
+        | ContractEventKind::EntityRegistryActionExecuted
+        | ContractEventKind::EntityRegistryActionCancelled => {
+            address == config.entity_registry_address
         }
         ContractEventKind::Erc20Transfer | ContractEventKind::Erc20Approval => {
             config.erc20_tokens.contains_key(&address)
@@ -688,7 +688,7 @@ fn collect_single_event(
                 board_epoch,
             })
         }
-        ContractEventKind::EntityProviderActionExecuted => {
+        ContractEventKind::EntityRegistryActionExecuted => {
             let words = decode_static_words(log, 3, 1)?;
             let entity_id = entity_word_value(&words.topics[0], "actionEntity")?;
             if !local_entity(config, &entity_id) {
@@ -703,7 +703,7 @@ fn collect_single_event(
             if kind > 1 {
                 return Err(JWatcherError::EventAbi("actionKind"));
             }
-            JurisdictionEvent::EntityProviderActionExecuted(EntityProviderActionExecutedEvent {
+            JurisdictionEvent::EntityRegistryActionExecuted(EntityRegistryActionExecutedEvent {
                 metadata,
                 entity_id,
                 action_nonce,
@@ -711,7 +711,7 @@ fn collect_single_event(
                 action_kind: kind,
             })
         }
-        ContractEventKind::EntityProviderActionCancelled => {
+        ContractEventKind::EntityRegistryActionCancelled => {
             let words = decode_static_words(log, 3, 2)?;
             let entity_id = entity_word_value(&words.topics[0], "cancelEntity")?;
             if !local_entity(config, &entity_id) {
@@ -726,7 +726,7 @@ fn collect_single_event(
             if kind > 1 {
                 return Err(JWatcherError::EventAbi("cancelledActionKind"));
             }
-            JurisdictionEvent::EntityProviderActionCancelled(EntityProviderActionCancelledEvent {
+            JurisdictionEvent::EntityRegistryActionCancelled(EntityRegistryActionCancelledEvent {
                 metadata,
                 entity_id,
                 action_nonce,

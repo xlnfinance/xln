@@ -4,7 +4,7 @@ import {
   buildSingleSignerHanko,
   computeDepositoryBatchHash,
   deployDepositoryStack,
-  deployEntityProvider,
+  deployEntityRegistry,
   deriveHardhatPrivateKey,
   emptyBatch,
   encodeBatch,
@@ -17,10 +17,10 @@ const { time } = networkHelpers;
 describe('Depository secret reveal liveness', function () {
   it('treats an exact repeated reveal as idempotent and preserves first-seen timestamp', async function () {
     const [admin, signer] = await ethers.getSigners();
-    const entityProvider = await deployEntityProvider(admin.address);
-    const { depository, deltaTransformer } = await deployDepositoryStack(await entityProvider.getAddress());
+    const entityRegistry = await deployEntityRegistry(admin.address);
+    const { depository, clauseEvaluator } = await deployDepositoryStack(await entityRegistry.getAddress());
     const entityId = singleSignerLazyEntityId(signer.address);
-    const transformer = await deltaTransformer.getAddress();
+    const transformer = await clauseEvaluator.getAddress();
 
     const secret = ethers.encodeBytes32String('idempotent-secret');
     const hash = ethers.keccak256(

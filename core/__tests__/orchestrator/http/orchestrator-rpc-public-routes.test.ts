@@ -23,8 +23,8 @@ describe('orchestrator public RPC routes', () => {
     const contracts = {
       account: `0x${'11'.repeat(20)}`,
       depository: `0x${'22'.repeat(20)}`,
-      entityProvider: `0x${'33'.repeat(20)}`,
-      deltaTransformer: `0x${'44'.repeat(20)}`,
+      entityRegistry: `0x${'33'.repeat(20)}`,
+      clauseEvaluator: `0x${'44'.repeat(20)}`,
     };
     const payload = JSON.parse(toPublicJurisdictionsPayload({
       shardJurisdictionsPath: '/tmp/unused-jurisdictions.json',
@@ -44,7 +44,7 @@ describe('orchestrator public RPC routes', () => {
           status: 'active',
           chainId: 31337,
           rpc: 'http://127.0.0.1:8545',
-          entityProviderDeploymentBlock: 2,
+          entityRegistryDeploymentBlock: 2,
           contracts,
         },
         tron: {
@@ -52,7 +52,7 @@ describe('orchestrator public RPC routes', () => {
           status: 'active',
           chainId: 31338,
           rpc: 'http://127.0.0.1:8546',
-          entityProviderDeploymentBlock: 2,
+          entityRegistryDeploymentBlock: 2,
           contracts,
         },
         rpc3: {
@@ -60,7 +60,7 @@ describe('orchestrator public RPC routes', () => {
           status: 'active',
           chainId: 31339,
           rpc: 'http://127.0.0.1:8547',
-          entityProviderDeploymentBlock: 2,
+          entityRegistryDeploymentBlock: 2,
           contracts,
         },
         custom8: {
@@ -68,7 +68,7 @@ describe('orchestrator public RPC routes', () => {
           status: 'active',
           chainId: 31344,
           rpc: '/rpc8',
-          entityProviderDeploymentBlock: 2,
+          entityRegistryDeploymentBlock: 2,
           contracts,
         },
         external: {
@@ -76,7 +76,7 @@ describe('orchestrator public RPC routes', () => {
           status: 'active',
           chainId: 1,
           rpc: 'https://example.invalid/rpc',
-          entityProviderDeploymentBlock: 2,
+          entityRegistryDeploymentBlock: 2,
           contracts,
         },
       },
@@ -115,7 +115,7 @@ describe('orchestrator public RPC routes', () => {
     const raw = readFileSync(new URL('../../../../jurisdictions/jurisdictions.json', import.meta.url), 'utf8');
     const seed = JSON.parse(raw);
     // Local deployment metadata comes from provisioning, not from the repo seed.
-    for (const key of ['arrakis', 'tron']) seed.jurisdictions[key].entityProviderDeploymentBlock = 2;
+    for (const key of ['arrakis', 'tron']) seed.jurisdictions[key].entityRegistryDeploymentBlock = 2;
     const published = JSON.parse(toPublicJurisdictionsPayload(config, safeStringify(seed)));
     expect(published.jurisdictions.arrakis.rpc).toBe('/rpc');
     expect(published.jurisdictions.tron.rpc).toBe('/rpc2');
@@ -142,7 +142,7 @@ describe('orchestrator public RPC routes', () => {
     }, '{')).toThrow('PUBLIC_JURISDICTIONS_JSON_INVALID');
   });
 
-  test('rejects an active RPC stack without exact EntityProvider deployment metadata', () => {
+  test('rejects an active RPC stack without exact EntityRegistry deployment metadata', () => {
     const config = {
       shardJurisdictionsPath: '/tmp/unused-jurisdictions.json',
       rpc2Url: '',
@@ -155,26 +155,26 @@ describe('orchestrator public RPC routes', () => {
       contracts: {
         account: `0x${'11'.repeat(20)}`,
         depository: `0x${'22'.repeat(20)}`,
-        entityProvider: `0x${'33'.repeat(20)}`,
-        deltaTransformer: `0x${'44'.repeat(20)}`,
+        entityRegistry: `0x${'33'.repeat(20)}`,
+        clauseEvaluator: `0x${'44'.repeat(20)}`,
       },
     };
 
-    for (const entityProviderDeploymentBlock of [undefined, 0, -1, 1.5]) {
+    for (const entityRegistryDeploymentBlock of [undefined, 0, -1, 1.5]) {
       expect(() => toPublicJurisdictionsPayload(config, JSON.stringify({
         version: '1',
         jurisdictions: {
           primary: {
             ...jurisdiction,
             status: 'active',
-            ...(entityProviderDeploymentBlock === undefined
+            ...(entityRegistryDeploymentBlock === undefined
               ? {}
-              : { entityProviderDeploymentBlock }),
+              : { entityRegistryDeploymentBlock }),
           },
         },
       }))).toThrow(
-        entityProviderDeploymentBlock === undefined
-          ? 'PUBLIC_RPC_JURISDICTION_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_INVALID:primary:undefined'
+        entityRegistryDeploymentBlock === undefined
+          ? 'PUBLIC_RPC_JURISDICTION_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_INVALID:primary:undefined'
           : 'PUBLIC_JURISDICTIONS_JSON_INVALID:jurisdiction=primary_FIELDS_INVALID',
       );
     }
@@ -191,10 +191,10 @@ describe('orchestrator public RPC routes', () => {
     const published = JSON.parse(toPublicJurisdictionsPayload(config, JSON.stringify({
       version: '1',
       jurisdictions: {
-        primary: { ...jurisdiction, status: 'active', entityProviderDeploymentBlock: 2 },
+        primary: { ...jurisdiction, status: 'active', entityRegistryDeploymentBlock: 2 },
       },
     })));
-    expect(published.jurisdictions.primary.entityProviderDeploymentBlock).toBe(2);
+    expect(published.jurisdictions.primary.entityRegistryDeploymentBlock).toBe(2);
   });
 
   test('rejects every nonempty partial or malformed active RPC contract stack', () => {
@@ -208,7 +208,7 @@ describe('orchestrator public RPC routes', () => {
       status: 'active',
       chainId: 31337,
       rpc: 'http://127.0.0.1:8545',
-      entityProviderDeploymentBlock: 2,
+      entityRegistryDeploymentBlock: 2,
     };
     const serialize = (contracts: Record<string, string>, status = 'active') =>
       toPublicJurisdictionsPayload(config, JSON.stringify({
@@ -218,23 +218,23 @@ describe('orchestrator public RPC routes', () => {
 
     expect(() => serialize({
       depository: `0x${'22'.repeat(20)}`,
-      entityProvider: `0x${'33'.repeat(20)}`,
+      entityRegistry: `0x${'33'.repeat(20)}`,
     })).toThrow(
-      'PUBLIC_RPC_JURISDICTION_CONTRACT_STACK_INVALID:primary:account,deltaTransformer',
+      'PUBLIC_RPC_JURISDICTION_CONTRACT_STACK_INVALID:primary:account,clauseEvaluator',
     );
     expect(() => serialize({
       account: 'not-an-address',
       depository: `0x${'22'.repeat(20)}`,
-      entityProvider: `0x${'33'.repeat(20)}`,
-      deltaTransformer: `0x${'44'.repeat(20)}`,
+      entityRegistry: `0x${'33'.repeat(20)}`,
+      clauseEvaluator: `0x${'44'.repeat(20)}`,
     })).toThrow(
       'PUBLIC_RPC_JURISDICTION_CONTRACT_STACK_INVALID:primary:account',
     );
 
     expect(() => serialize({})).not.toThrow();
-    expect(() => serialize({ depository: '', entityProvider: '' })).not.toThrow();
+    expect(() => serialize({ depository: '', entityRegistry: '' })).not.toThrow();
     expect(() => serialize({ depository: `0x${'22'.repeat(20)}` }, 'pending')).not.toThrow();
-    expect(() => serialize({ entityProvider: `0x${'33'.repeat(20)}` }, 'inactive')).not.toThrow();
+    expect(() => serialize({ entityRegistry: `0x${'33'.repeat(20)}` }, 'inactive')).not.toThrow();
   });
 
   test('selects the custody primary jurisdiction key without arrakis coupling', () => {
@@ -245,14 +245,14 @@ describe('orchestrator public RPC routes', () => {
           name: 'Tron',
           chainId: 31338,
           rpc: 'http://127.0.0.1:8546',
-          contracts: { depository: '0x3', entityProvider: '0x4' },
+          contracts: { depository: '0x3', entityRegistry: '0x4' },
         },
         base: {
           name: 'Base',
           primary: true,
           chainId: 8453,
           rpc: 'http://127.0.0.1:8545',
-          contracts: { depository: '0x5', entityProvider: '0x6' },
+          contracts: { depository: '0x5', entityRegistry: '0x6' },
         },
       },
     }, { rpc2Url: 'http://127.0.0.1:8546' });
@@ -262,7 +262,7 @@ describe('orchestrator public RPC routes', () => {
       name: 'Base',
       chainId: 8453,
       depositoryAddress: '0x5',
-      entityProviderAddress: '0x6',
+      entityRegistryAddress: '0x6',
     });
   });
 });
@@ -274,9 +274,9 @@ test('native aggregate metadata publishes the same-origin REST route without exp
   }, safeStringify({ version: '1', jurisdictions: { native: {
     name: 'Native TVM', status: 'active', mode: 'tron', chainId: 2414086651,
     rpc: 'http://127.0.0.1:18545/jsonrpc', tronFullHost: 'http://127.0.0.1:19090',
-    tronSolidityHost: 'http://127.0.0.1:19091', entityProviderDeploymentBlock: 12,
+    tronSolidityHost: 'http://127.0.0.1:19091', entityRegistryDeploymentBlock: 12,
     contracts: { account: `0x${'11'.repeat(20)}`, depository: `0x${'22'.repeat(20)}`,
-      entityProvider: `0x${'33'.repeat(20)}`, deltaTransformer: `0x${'44'.repeat(20)}` },
+      entityRegistry: `0x${'33'.repeat(20)}`, clauseEvaluator: `0x${'44'.repeat(20)}` },
   } } })));
   expect(payload.jurisdictions.native.tronFullHost).toBe('/api/tron/2414086651');
   expect(payload.jurisdictions.native.tronSolidityHost).toBe('/api/tron/2414086651');
@@ -293,8 +293,8 @@ test('native aggregate proxy uses its selected shard and the shared bounded HTTP
     defaults: { timeout: 1000, retryAttempts: 1, gasLimit: 100000 }, jurisdictions: { native: {
       name: 'Native TVM', chainId: 2414086651, blockTimeMs: 3000, rpc: 'http://127.0.0.1:18545/jsonrpc',
       mode: 'tron', tronFullHost: 'http://127.0.0.1:19090', tronSolidityHost: 'http://127.0.0.1:19091',
-      status: 'active', explorer: '', currency: 'TRX', entityProviderDeploymentBlock: 12,
-      contracts: { entityProvider: `0x${'11'.repeat(20)}`, depository: `0x${'22'.repeat(20)}` },
+      status: 'active', explorer: '', currency: 'TRX', entityRegistryDeploymentBlock: 12,
+      contracts: { entityRegistry: `0x${'11'.repeat(20)}`, depository: `0x${'22'.repeat(20)}` },
     } } }));
   try {
     // Resolving a global/EVM config would reject this chain before reaching the

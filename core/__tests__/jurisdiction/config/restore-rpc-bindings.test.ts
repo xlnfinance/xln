@@ -3,10 +3,10 @@ import { buildPredeployedRestoreRpcBindings } from '../../../node/api/server/cat
 import { getJurisdictionIdentityRef } from '../../../jurisdiction/machine/jurisdiction-runtime';
 
 const stack = (chainId: number, rpc: string, primary = false) => ({
-  chainId, rpc, primary, entityProviderDeploymentBlock: 1,
+  chainId, rpc, primary, entityRegistryDeploymentBlock: 1,
   contracts: {
     account: `0x${'11'.repeat(20)}`, depository: `0x${'22'.repeat(20)}`,
-    entityProvider: `0x${'33'.repeat(20)}`, deltaTransformer: `0x${'44'.repeat(20)}`,
+    entityRegistry: `0x${'33'.repeat(20)}`, clauseEvaluator: `0x${'44'.repeat(20)}`,
   },
 });
 const source = stack(31337, '/rpc', true);

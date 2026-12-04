@@ -211,7 +211,7 @@ describe('BrowserVM JAdapter boundary', () => {
       const capture = adapter.captureStateRoot;
       if (!capture) throw new Error('BROWSERVM_STATE_ROOT_READER_MISSING');
       const before = ethers.hexlify(await capture());
-      await adapter.depository.entityProvider();
+      await adapter.depository.entityRegistry();
       await adapter.depository.getTokensLength();
       await adapter.getReserves(ethers.ZeroHash, 1);
       const token = (await adapter.getTokenRegistry()).find(candidate => candidate.symbol === 'USDC');
@@ -416,7 +416,7 @@ describe('BrowserVM JAdapter boundary', () => {
       const logs = await browserVM.getAuthenticatedLogsForRange(
         blockNumber,
         blockNumber,
-        [adapter.addresses.entityProvider],
+        [adapter.addresses.entityRegistry],
       );
       const registrationLogs = logs.filter(log => (
         log.topics[0] === ethers.id('EntityRegistered(bytes32,uint256,bytes32)').toLowerCase()
@@ -455,7 +455,7 @@ describe('BrowserVM JAdapter boundary', () => {
       await adapter.deployStack();
       const browserVM = adapter.getBrowserVM();
       if (!browserVM) throw new Error('BROWSERVM_PROVIDER_MISSING');
-      const registration = await adapter.entityProvider.registerNumberedEntity(encodeSingleSignerBoard(`0x${'54'.repeat(20)}`));
+      const registration = await adapter.entityRegistry.registerNumberedEntity(encodeSingleSignerBoard(`0x${'54'.repeat(20)}`));
       const staleHeight = Number((await registration.wait())?.blockNumber ?? 0);
       expect(browserVM.captureChainCheckpoint().blockReceiptRoots.some(([height]) => height === staleHeight))
         .toBe(true);
@@ -476,12 +476,12 @@ describe('BrowserVM JAdapter boundary', () => {
       await adapter.deployStack();
       const browserVM = adapter.getBrowserVM();
       if (!browserVM) throw new Error('BROWSERVM_PROVIDER_MISSING');
-      const first = await adapter.entityProvider.registerNumberedEntity(encodeSingleSignerBoard(`0x${'51'.repeat(20)}`));
+      const first = await adapter.entityRegistry.registerNumberedEntity(encodeSingleSignerBoard(`0x${'51'.repeat(20)}`));
       const firstReceipt = await first.wait();
       const persistedHeight = Number(firstReceipt?.blockNumber ?? 0);
       const dumped = await adapter.dumpState();
 
-      await (await adapter.entityProvider.registerNumberedEntity(encodeSingleSignerBoard(`0x${'52'.repeat(20)}`))).wait();
+      await (await adapter.entityRegistry.registerNumberedEntity(encodeSingleSignerBoard(`0x${'52'.repeat(20)}`))).wait();
       expect(await adapter.getCurrentBlockNumber?.()).toBeGreaterThan(persistedHeight);
 
       const { chain: _chain, ...missingChain } = dumped;
@@ -490,7 +490,7 @@ describe('BrowserVM JAdapter boundary', () => {
       await adapter.loadState(dumped);
       expect(await adapter.getCurrentBlockNumber?.()).toBe(persistedHeight);
       const restoredLogs = browserVM.getLogs({
-        address: adapter.addresses.entityProvider,
+        address: adapter.addresses.entityRegistry,
         fromBlock: persistedHeight,
         toBlock: persistedHeight,
       });
@@ -507,16 +507,16 @@ describe('BrowserVM JAdapter boundary', () => {
       expect(adapter.mode).toBe('browservm');
       expect(adapter.getBrowserVM()).not.toBeNull();
       expect(adapter.addresses.depository).toMatch(/^0x[0-9a-fA-F]{40}$/);
-      expect(adapter.addresses.entityProvider).toMatch(/^0x[0-9a-fA-F]{40}$/);
+      expect(adapter.addresses.entityRegistry).toMatch(/^0x[0-9a-fA-F]{40}$/);
       expect(await adapter.depository.getTokensLength()).toBeGreaterThan(1n);
 
-      const beforeSnapshot = await adapter.entityProvider.nextNumber();
+      const beforeSnapshot = await adapter.entityRegistry.nextNumber();
       const beforeSnapshotBlock = await adapter.getCurrentBlockNumber?.();
       const snapshot = await adapter.snapshot();
-      await (await adapter.entityProvider.registerNumberedEntity(encodeSingleSignerBoard(`0x${'33'.repeat(20)}`))).wait();
-      expect(await adapter.entityProvider.nextNumber()).toBe(beforeSnapshot + 1n);
+      await (await adapter.entityRegistry.registerNumberedEntity(encodeSingleSignerBoard(`0x${'33'.repeat(20)}`))).wait();
+      expect(await adapter.entityRegistry.nextNumber()).toBe(beforeSnapshot + 1n);
       await adapter.revert(snapshot);
-      expect(await adapter.entityProvider.nextNumber()).toBe(beforeSnapshot);
+      expect(await adapter.entityRegistry.nextNumber()).toBe(beforeSnapshot);
       expect(await adapter.getCurrentBlockNumber?.()).toBe(beforeSnapshotBlock);
       const browserVM = adapter.getBrowserVM();
       if (!browserVM || beforeSnapshotBlock === undefined) throw new Error('BROWSERVM_CHECKPOINT_API_MISSING');
@@ -540,7 +540,7 @@ describe('BrowserVM JAdapter boundary', () => {
       entityReplica.state.config.jurisdiction = createJurisdictionConfig(
         jReplica.name,
         adapter.addresses.depository,
-        adapter.addresses.entityProvider,
+        adapter.addresses.entityRegistry,
         'browservm://',
         Number(adapter.chainId),
       );

@@ -22,7 +22,7 @@
           "blockTimeMs": 10000,
           "chainId": 31337,
           "depositoryAddress": "0xa513e6e4b8f2a923d98304ec87f64353c4d5c853",
-          "entityProviderAddress": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0",
+          "entityRegistryAddress": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0",
           "name": "Testnet"
         },
         "entityEncryptionPublicKey": "0xd2c6bc2dbf21f0c7c73125c1a21a267955a0d9e2bb165bc9a231452bbe5e5678",
@@ -48,7 +48,7 @@
           "blockTimeMs": 10000,
           "chainId": 31338,
           "depositoryAddress": "0xa513e6e4b8f2a923d98304ec87f64353c4d5c853",
-          "entityProviderAddress": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0",
+          "entityRegistryAddress": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0",
           "name": "Tron"
         },
         "entityEncryptionPublicKey": "0xd7aa5f4c51a90c343bb6245f5aedd314304a9cb1f64c9f5e0f3e69996736841b",
@@ -107,11 +107,11 @@
             "chainId": 31337,
             "contracts": {
               "account": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
-              "deltaTransformer": "0xcf7ed3acca5a467e9e704c703e8d87f634fb0fc9",
+              "clauseEvaluator": "0xcf7ed3acca5a467e9e704c703e8d87f634fb0fc9",
               "depository": "0xa513e6e4b8f2a923d98304ec87f64353c4d5c853",
-              "entityProvider": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0"
+              "entityRegistry": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0"
             },
-            "entityProviderDeploymentBlock": 3,
+            "entityRegistryDeploymentBlock": 3,
             "lastBlockTimestamp": 0,
             "mempool": [],
             "name": "Testnet",
@@ -178,11 +178,11 @@
             "chainId": 31338,
             "contracts": {
               "account": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
-              "deltaTransformer": "0xcf7ed3acca5a467e9e704c703e8d87f634fb0fc9",
+              "clauseEvaluator": "0xcf7ed3acca5a467e9e704c703e8d87f634fb0fc9",
               "depository": "0xa513e6e4b8f2a923d98304ec87f64353c4d5c853",
-              "entityProvider": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0"
+              "entityRegistry": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0"
             },
-            "entityProviderDeploymentBlock": 3,
+            "entityRegistryDeploymentBlock": 3,
             "lastBlockTimestamp": 0,
             "mempool": [],
             "name": "Tron",

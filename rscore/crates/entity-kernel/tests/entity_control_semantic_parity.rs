@@ -9,10 +9,10 @@ use xln_rscore_entity_kernel::{
     CanonicalEntityTx, CertifiedBoardRecord, CertifiedBoardSource, CertifiedBoardState,
     ConsensusMode, EntityCommandDisposition, EntityConsensusConfig, EntityFrameAuthority,
     EntityFrameEvent, EntityJOutput, EntityLeaderState, EntityPropose,
-    EntityProviderGovernanceIntent, EntityTxKind, EntityVote, EntityVoteChoice,
+    EntityRegistryGovernanceIntent, EntityTxKind, EntityVote, EntityVoteChoice,
     FinalizedJEventBatch, HashType, LocalEntityControlTx, LocalEntityTx,
     advance_entity_command_nonce, apply_local_entity_control_tx, assert_signed_entity_command,
-    canonical_entity_provider_action_intent, certified_board_stack_key,
+    canonical_entity_registry_action_intent, certified_board_stack_key,
     compute_entity_consensus_root, compute_entity_owned_sections,
     current_entity_command_board_hash, decode_local_entity_control_tx,
     decode_signed_entity_command, project_entity_consensus_sections,
@@ -417,13 +417,13 @@ fn typescript_signed_entity_command_matches_rust_authority_nonce_and_inner_effec
 }
 
 #[test]
-fn typescript_and_rust_entity_provider_actions_match_state_events_hashes_and_j_intents() {
+fn typescript_and_rust_entity_registry_actions_match_state_events_hashes_and_j_intents() {
     let fixture = fixture();
     let cases = fixture["cases"].as_array().expect("cases");
     for name in [
-        "entityProviderTransfer",
-        "entityProviderReleaseControlShares",
-        "entityProviderCancelAction",
+        "entityRegistryTransfer",
+        "entityRegistryReleaseControlShares",
+        "entityRegistryCancelAction",
     ] {
         let case = cases
             .iter()
@@ -435,13 +435,13 @@ fn typescript_and_rust_entity_provider_actions_match_state_events_hashes_and_j_i
             .expect("entityId")
             .to_string();
         state.certified_board_state = Some(provider_registry(case, false));
-        if name == "entityProviderCancelAction" {
+        if name == "entityRegistryCancelAction" {
             let transfer = cases
                 .iter()
-                .find(|row| row["name"] == "entityProviderTransfer")
+                .find(|row| row["name"] == "entityRegistryTransfer")
                 .expect("transfer");
             let tx = CanonicalEntityTx::from_frame_projection(
-                EntityTxKind::EntityProviderTransfer,
+                EntityTxKind::EntityRegistryTransfer,
                 canonical(&transfer["tx"]["data"]),
             )
             .expect("transfer tx");
@@ -473,7 +473,7 @@ fn typescript_and_rust_entity_provider_actions_match_state_events_hashes_and_j_i
         assert_eq!(result.hashes_to_sign.len(), 1, "{name}: one hash");
         assert_eq!(
             result.hashes_to_sign[0].kind,
-            HashType::EntityProviderAction,
+            HashType::EntityRegistryAction,
             "{name}: hash kind"
         );
         assert_eq!(
@@ -485,7 +485,7 @@ fn typescript_and_rust_entity_provider_actions_match_state_events_hashes_and_j_i
             "{name}: context"
         );
 
-        let EntityJOutput::EntityProviderActionIntent {
+        let EntityJOutput::EntityRegistryActionIntent {
             jurisdiction_name,
             intent,
             signer_id,
@@ -505,7 +505,7 @@ fn typescript_and_rust_entity_provider_actions_match_state_events_hashes_and_j_i
             "{name}: signer"
         );
         assert_eq!(
-            tagged(&canonical_entity_provider_action_intent(intent).expect("canonical intent")),
+            tagged(&canonical_entity_registry_action_intent(intent).expect("canonical intent")),
             expected["jTxs"][0]["data"]["intent"],
             "{name}: intent",
         );
@@ -521,8 +521,8 @@ fn typescript_and_rust_control_board_governance_match_exact_j_intents() {
     let fixture = fixture();
     let cases = fixture["cases"].as_array().expect("cases");
     for name in [
-        "entityProviderProposeControlBoard",
-        "entityProviderActivateBoard",
+        "entityRegistryProposeControlBoard",
+        "entityRegistryActivateBoard",
     ] {
         let case = cases
             .iter()
@@ -559,7 +559,7 @@ fn typescript_and_rust_control_board_governance_match_exact_j_intents() {
         );
         let data = &expected["jTxs"][0]["data"];
         match intent {
-            EntityProviderGovernanceIntent::ProposeControlBoard {
+            EntityRegistryGovernanceIntent::ProposeControlBoard {
                 shareholder_entity_id,
                 target_entity_id,
                 new_board_hash,
@@ -596,7 +596,7 @@ fn typescript_and_rust_control_board_governance_match_exact_j_intents() {
                     case["evidence"]["hashesToSign"][0]["context"]
                 );
             }
-            EntityProviderGovernanceIntent::ActivateBoard {
+            EntityRegistryGovernanceIntent::ActivateBoard {
                 entity_id,
                 target_entity_id,
                 signer_id,

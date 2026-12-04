@@ -33,9 +33,9 @@ import {
 } from '../j-submit/j-submit-state';
 import { applyRecordJSubmitResultRuntimeTx } from '../j-submit/j-submit-result';
 import {
-  applyRetryEntityProviderActionRuntimeTx,
-} from '../registration/entity-provider-action-submit-state';
-import { applyRecordEntityProviderActionResultRuntimeTx } from '../registration/entity-provider-action-submit-result';
+  applyRetryEntityRegistryActionRuntimeTx,
+} from '../registration/entity-registry-action-submit-state';
+import { applyRecordEntityRegistryActionResultRuntimeTx } from '../registration/entity-registry-action-submit-result';
 import { applyGovernanceSubmitResultRuntimeTx } from '../registration/governance-submit-state';
 import { DEBUG } from '../../support/debug-flags';
 import { createStructuredLogger } from '../../support/logger';
@@ -153,11 +153,11 @@ export const applyRuntimeTx = async (
     applyRecordJSubmitResultRuntimeTx(env, runtimeTx);
     return [];
   }
-  if (runtimeTx.type === 'retryEntityProviderAction') {
-    return applyRetryEntityProviderActionRuntimeTx(env, runtimeTx);
+  if (runtimeTx.type === 'retryEntityRegistryAction') {
+    return applyRetryEntityRegistryActionRuntimeTx(env, runtimeTx);
   }
-  if (runtimeTx.type === 'recordEntityProviderActionSubmitResult') {
-    applyRecordEntityProviderActionResultRuntimeTx(env, runtimeTx);
+  if (runtimeTx.type === 'recordEntityRegistryActionSubmitResult') {
+    applyRecordEntityRegistryActionResultRuntimeTx(env, runtimeTx);
     return [];
   }
   if (runtimeTx.type === 'recordGovernanceJSubmitResult') {

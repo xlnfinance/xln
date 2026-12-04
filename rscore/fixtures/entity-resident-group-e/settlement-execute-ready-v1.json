@@ -1,6 +1,6 @@
 {
   "canonicalSource": "TypeScript full Runtime signed settlement ready before first execute",
-  "deltaTransformer": "0x9999999999999999999999999999999999999999",
+  "clauseEvaluator": "0x9999999999999999999999999999999999999999",
   "deltas": [
     [
       1,

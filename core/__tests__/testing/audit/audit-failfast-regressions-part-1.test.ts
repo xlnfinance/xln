@@ -310,7 +310,7 @@ const makeSingleSignerConfig = (): EntityState['config'] => ({
     name: 'AuditTestnet',
     chainId: 31337,
     depositoryAddress: `0x${'dd'.repeat(20)}`,
-    entityProviderAddress: `0x${'ee'.repeat(20)}`,
+    entityRegistryAddress: `0x${'ee'.repeat(20)}`,
   },
 });
 
@@ -323,7 +323,7 @@ const makeSingleSignerConfigFor = (signerId: string): EntityState['config'] => (
     name: 'AuditTestnet',
     chainId: 31337,
     depositoryAddress: `0x${'dd'.repeat(20)}`,
-    entityProviderAddress: `0x${'ee'.repeat(20)}`,
+    entityRegistryAddress: `0x${'ee'.repeat(20)}`,
   },
 });
 
@@ -427,12 +427,12 @@ const attachSigningReplica = (env: ReturnType<typeof createEmptyEnv>, entityId: 
       name: '__audit_test__',
       chainId: jurisdiction.chainId,
       rpcs: [],
-      contracts: { depository: jurisdiction.depositoryAddress, entityProvider: jurisdiction.entityProviderAddress },
+      contracts: { depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress },
       contracts: {
         depository: jurisdiction.depositoryAddress,
-        entityProvider: jurisdiction.entityProviderAddress,
+        entityRegistry: jurisdiction.entityRegistryAddress,
         account: hex20('98'),
-        deltaTransformer: hex20('99'),
+        clauseEvaluator: hex20('99'),
       },
       blockNumber: 0n,
       stateRoot: null,
@@ -481,13 +481,13 @@ const ensureCanonicalCommandBoardAuthority = async (env: RuntimeReplica, state: 
     candidate =>
       candidate.chainId === jurisdiction.chainId &&
       candidate.depositoryAddress?.toLowerCase() === jurisdiction.depositoryAddress.toLowerCase() &&
-      candidate.entityProviderAddress?.toLowerCase() === jurisdiction.entityProviderAddress.toLowerCase(),
+      candidate.entityRegistryAddress?.toLowerCase() === jurisdiction.entityRegistryAddress.toLowerCase(),
   );
   if (!replica) {
     replica = createJReplica(env, jurisdiction.name, jurisdiction.depositoryAddress);
     replica.chainId = jurisdiction.chainId;
     replica.contracts = { ...replica.contracts, depository: jurisdiction.depositoryAddress };
-    replica.contracts = { ...replica.contracts, entityProvider: jurisdiction.entityProviderAddress };
+    replica.contracts = { ...replica.contracts, entityRegistry: jurisdiction.entityRegistryAddress };
   }
   replica.watcherConfirmationDepth = 0;
   await installCanonicalRegisteredBoardAuthority(env, jurisdiction, state, boardHash);
@@ -1563,8 +1563,8 @@ describe('audit fail-fast regressions', () => {
       address: 'http://127.0.0.1:8545',
       chainId: 31_337,
       depositoryAddress: `0x${'31'.repeat(20)}`,
-      entityProviderAddress: `0x${'32'.repeat(20)}`,
-      entityProviderDeploymentBlock: 4,
+      entityRegistryAddress: `0x${'32'.repeat(20)}`,
+      entityRegistryDeploymentBlock: 4,
       registrationBlock: 5,
     } satisfies JurisdictionConfig;
     const config: ConsensusConfig = {
@@ -1585,7 +1585,7 @@ describe('audit fail-fast regressions', () => {
     const jReplica = createJReplica(env, jurisdiction.name, jurisdiction.depositoryAddress);
     jReplica.chainId = jurisdiction.chainId;
     jReplica.contracts = { ...jReplica.contracts, depository: jurisdiction.depositoryAddress };
-    jReplica.contracts = { ...jReplica.contracts, entityProvider: jurisdiction.entityProviderAddress };
+    jReplica.contracts = { ...jReplica.contracts, entityRegistry: jurisdiction.entityRegistryAddress };
     jReplica.watcherConfirmationDepth = 0;
     const state = env.state.eReplicas.get(`${entityId}:${signerAddress}`)!.state;
     const boardHash = hashHankoBoard(1, [ethers.zeroPadValue(signerAddress, 32)], [1]);

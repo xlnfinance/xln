@@ -1,11 +1,11 @@
 import { ethers } from 'ethers';
 
-type DepositoryEntityProviderReader = {
-  entityProvider(): Promise<string>;
+type DepositoryEntityRegistryReader = {
+  entityRegistry(): Promise<string>;
   getAddress(): Promise<string>;
 };
 
-type EntityProviderShareDepositoryReader = {
+type EntityRegistryShareDepositoryReader = {
   shareDepository(): Promise<string>;
 };
 
@@ -35,34 +35,34 @@ export const assertJStackAddressMatch = (
 /**
  * Proves the configured watcher carrier is the authority contract selected by
  * Depository itself. Merely finding bytecode at both addresses is insufficient:
- * an attacker can point replica metadata at a second live EntityProvider and
+ * an attacker can point replica metadata at a second live EntityRegistry and
  * make validators observe a registration history Depository never authorizes.
  */
-export const assertDepositoryEntityProviderBinding = async (
+export const assertDepositoryEntityRegistryBinding = async (
   context: string,
-  depository: DepositoryEntityProviderReader,
-  configuredEntityProvider: unknown,
-  entityProvider?: EntityProviderShareDepositoryReader,
+  depository: DepositoryEntityRegistryReader,
+  configuredEntityRegistry: unknown,
+  entityRegistry?: EntityRegistryShareDepositoryReader,
 ): Promise<void> => {
   const configured = canonicalJStackAddress(
-    `${context}:configured_entity_provider`,
-    configuredEntityProvider,
+    `${context}:configured_entity_registry`,
+    configuredEntityRegistry,
   );
   const [rawDepositoryAddress, rawLinked, reverseResult] = await Promise.all([
     depository.getAddress(),
-    depository.entityProvider(),
-    entityProvider
-      ? entityProvider.shareDepository().then(
+    depository.entityRegistry(),
+    entityRegistry
+      ? entityRegistry.shareDepository().then(
           value => ({ ok: true as const, value }),
           error => ({ ok: false as const, error }),
         )
       : Promise.resolve(null),
   ]);
   const depositoryAddress = canonicalJStackAddress(`${context}:depository`, rawDepositoryAddress);
-  const linked = canonicalJStackAddress(`${context}:linked_entity_provider`, rawLinked);
+  const linked = canonicalJStackAddress(`${context}:linked_entity_registry`, rawLinked);
   if (linked !== configured) {
     throw new Error(
-      `J_STACK_ENTITY_PROVIDER_MISMATCH:${context}` +
+      `J_STACK_ENTITY_REGISTRY_MISMATCH:${context}` +
       `:depository=${depositoryAddress}:configured=${configured}:linked=${linked}`,
     );
   }
@@ -75,7 +75,7 @@ export const assertDepositoryEntityProviderBinding = async (
     if (reverseLinked !== depositoryAddress) {
       throw new Error(
         `J_STACK_SHARE_DEPOSITORY_MISMATCH:${context}` +
-        `:entityProvider=${configured}:expected=${depositoryAddress}:actual=${reverseLinked}`,
+        `:entityRegistry=${configured}:expected=${depositoryAddress}:actual=${reverseLinked}`,
       );
     }
   }

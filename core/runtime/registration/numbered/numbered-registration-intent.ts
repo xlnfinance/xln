@@ -182,7 +182,7 @@ export const prepareNumberedRegistrationIntent = async (
   await adapter.prepareDurableTransaction(
     getSignerPrivateKey(env, request.payerSignerId),
     {
-      to: request.entityProviderAddress,
+      to: request.entityRegistryAddress,
       data: encodeNumberedRegistrationCalldata(request),
       value: 0n,
     },
@@ -364,7 +364,7 @@ export const buildNumberedRegistrationCompletionRuntimeTxs = (
             ...planned.config,
             jurisdiction: {
               ...planned.config.jurisdiction!,
-              entityProviderDeploymentBlock: adapter.entityProviderDeploymentBlock,
+              entityRegistryDeploymentBlock: adapter.entityRegistryDeploymentBlock,
               registrationBlock: result.registrationBlock,
             },
           },

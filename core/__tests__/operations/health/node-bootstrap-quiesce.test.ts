@@ -31,7 +31,7 @@ const jurisdiction: JurisdictionConfig = {
   address: 'browservm://bootstrap-quiesce',
   chainId: 31_337,
   depositoryAddress: '0x000000000000000000000000000000000000dead',
-  entityProviderAddress: '0x000000000000000000000000000000000000beef',
+  entityRegistryAddress: '0x000000000000000000000000000000000000beef',
 };
 
 const installJurisdiction = (env: RuntimeReplica): void => {
@@ -47,9 +47,9 @@ const installJurisdiction = (env: RuntimeReplica): void => {
     position: { x: 0, y: 0, z: 0 },
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
       account: '0x000000000000000000000000000000000000a11c',
-      deltaTransformer: '0x000000000000000000000000000000000000d317',
+      clauseEvaluator: '0x000000000000000000000000000000000000d317',
     },
   } as JReplica);
 };

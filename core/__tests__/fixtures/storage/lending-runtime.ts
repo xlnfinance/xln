@@ -25,7 +25,7 @@ export const termMs = 3_600_000;
 export const jurisdiction = {
   name: 'lending-recovery', address: 'browservm://lending-recovery', chainId: 31337,
   depositoryAddress: '0x000000000000000000000000000000000000dead',
-  entityProviderAddress: '0x000000000000000000000000000000000000beef',
+  entityRegistryAddress: '0x000000000000000000000000000000000000beef',
 };
 
 export function replica(env: RuntimeReplica, party: typeof bank) {
@@ -64,8 +64,8 @@ export async function fundedLoan(savingsTerm: '1h' | 'demand' = '1h', dbNamespac
     lastBlockTimestamp: 1_000, position: { x: 0, y: 0, z: 0 },
     contracts: {
       account: '0x000000000000000000000000000000000000ac01',
-      depository: jurisdiction.depositoryAddress, entityProvider: jurisdiction.entityProviderAddress,
-      deltaTransformer: '0x000000000000000000000000000000000000de17',
+      depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress,
+      clauseEvaluator: '0x000000000000000000000000000000000000de17',
     },
   });
   await commitRuntimeInput(env, {

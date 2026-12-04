@@ -131,7 +131,7 @@ import { asTokenId } from "@xln/core/protocol/units";
       roleSource: AccountRoleEvidenceSource;
       metadata: {
         isHub: true;
-        jurisdiction?: { name: string; chainId?: number; depositoryAddress?: string; entityProviderAddress?: string };
+        jurisdiction?: { name: string; chainId?: number; depositoryAddress?: string; entityRegistryAddress?: string };
       };
     }>;
   };
@@ -150,12 +150,12 @@ import { asTokenId } from "@xln/core/protocol/units";
       let jurisdiction: PublicHubResponse['hubs'][number]['metadata']['jurisdiction'];
       if (rawJurisdiction !== undefined) {
         const item = requireUnknownRecord(rawJurisdiction, 'PUBLIC_HUB_JURISDICTION_INVALID');
-        rejectExtraKeys(item, ['name', 'chainId', 'depositoryAddress', 'entityProviderAddress'], 'PUBLIC_HUB_JURISDICTION_EXTRA_FIELD');
+        rejectExtraKeys(item, ['name', 'chainId', 'depositoryAddress', 'entityRegistryAddress'], 'PUBLIC_HUB_JURISDICTION_EXTRA_FIELD');
         jurisdiction = {
           name: requireString(item['name'], 'PUBLIC_HUB_JURISDICTION_NAME_INVALID'),
           ...(item['chainId'] === undefined ? {} : { chainId: requireFiniteNumber(item['chainId'], 'PUBLIC_HUB_JURISDICTION_CHAIN_ID_INVALID') }),
           ...(item['depositoryAddress'] === undefined ? {} : { depositoryAddress: requireString(item['depositoryAddress'], 'PUBLIC_HUB_JURISDICTION_DEPOSITORY_INVALID') }),
-          ...(item['entityProviderAddress'] === undefined ? {} : { entityProviderAddress: requireString(item['entityProviderAddress'], 'PUBLIC_HUB_JURISDICTION_PROVIDER_INVALID') }),
+          ...(item['entityRegistryAddress'] === undefined ? {} : { entityRegistryAddress: requireString(item['entityRegistryAddress'], 'PUBLIC_HUB_JURISDICTION_PROVIDER_INVALID') }),
         };
       }
       const decoded: PublicHubResponse['hubs'][number] = {

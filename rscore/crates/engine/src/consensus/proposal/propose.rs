@@ -392,7 +392,7 @@ pub fn propose_account_frame_with_selection(
     // and left last frame's proof standing is a leaf nobody else computes.
     //
     // A jurisdiction without a transformer requires no dispute proof.
-    let proposal_dispute = match candidate.delta_transformer().copied() {
+    let proposal_dispute = match candidate.clause_evaluator().copied() {
         None => None,
         Some(transformer) => {
             account.refresh_dispute_draft(&candidate, &transformer, candidate_next_nonce)?

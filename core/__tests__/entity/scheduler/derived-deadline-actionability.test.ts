@@ -64,8 +64,8 @@ test.each([false, true])('withheld ACK retains the 70s reserve with a pending pr
     const env = createEmptyEnv('withheld-secret-ack');
     const depository = account.state.domain.depositoryAddress;
     env.state.jReplicas.set('deadline', { name: 'deadline', chainId: 31337,
-      depositoryAddress: depository, contracts: { depository, entityProvider: addr('55'),
-        account: addr('66'), deltaTransformer: addr('77') }, blockNumber: 90n, stateRoot: null,
+      depositoryAddress: depository, contracts: { depository, entityRegistry: addr('55'),
+        account: addr('66'), clauseEvaluator: addr('77') }, blockNumber: 90n, stateRoot: null,
       mempool: [], blockDelayMs: 0, lastBlockTimestamp: 100, position: { x: 0, y: 0, z: 0 } });
     const result = await proposeAccountFrame(createAccountConsensusContext(env), account, 100, 90);
     expect(result.outcome).toBe('proposed');

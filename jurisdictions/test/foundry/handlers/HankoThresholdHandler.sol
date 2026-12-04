@@ -4,14 +4,14 @@ pragma solidity ^0.8.24;
 import {CommonBase} from "forge-std/Base.sol";
 import {StdCheats} from "forge-std/StdCheats.sol";
 import {StdUtils} from "forge-std/StdUtils.sol";
-import "../../../modules/EntityProvider.sol";
+import "../../../modules/EntityRegistry.sol";
 import "../../../modules/EntityTypes.sol";
 import "../../../modules/HankoVerifier.sol";
 
 /// @notice Stateful handler for HankoThreshold.invariants.t.sol.
 ///
 /// Probes HankoVerifier.verify through the production entrypoint
-/// EntityProvider.verifyCurrentHankoSignature (the exact call processBatch
+/// EntityRegistry.verifyCurrentHankoSignature (the exact call processBatch
 /// makes) with seed-generated proofs: nested claims, placeholder members,
 /// lazy boards (entityId == keccak(Board)) and adversarial shapes.
 ///
@@ -32,7 +32,7 @@ import "../../../modules/HankoVerifier.sol";
 contract HankoThresholdHandler is CommonBase, StdCheats, StdUtils {
   uint256 public constant KEYS = 4;
 
-  EntityProvider public immutable ep;
+  EntityRegistry public immutable ep;
 
   uint256[KEYS] internal pk;
   address[KEYS] public signerOf;
@@ -50,7 +50,7 @@ contract HankoThresholdHandler is CommonBase, StdCheats, StdUtils {
   uint256 public revertedProbes;
   uint256 public nestedQuorumAccepts; // accepted proofs using a nested claim
 
-  constructor(EntityProvider _ep, uint256[KEYS] memory _pk) {
+  constructor(EntityRegistry _ep, uint256[KEYS] memory _pk) {
     ep = _ep;
     for (uint256 i = 0; i < KEYS; i++) {
       pk[i] = _pk[i];
@@ -85,7 +85,7 @@ contract HankoThresholdHandler is CommonBase, StdCheats, StdUtils {
   }
 
   /// @dev Lazy entity id for an exact board shape (mirrors XlnHanko.lazyEntityId
-  ///      for arbitrary member lists; accepted while EntityProvider holds no
+  ///      for arbitrary member lists; accepted while EntityRegistry holds no
   ///      registration for the id).
   function _lazyBoardId(
     uint256 threshold,

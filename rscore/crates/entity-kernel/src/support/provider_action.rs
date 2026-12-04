@@ -7,7 +7,7 @@ use crate::EntityKernelError;
 const MAX_PURPOSE_BYTES: usize = 1_024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum EntityProviderActionPayload {
+pub enum EntityRegistryActionPayload {
     Transfer {
         to: [u8; 20],
         token_id: U256,
@@ -25,7 +25,7 @@ pub enum EntityProviderActionPayload {
     },
 }
 
-impl EntityProviderActionPayload {
+impl EntityRegistryActionPayload {
     pub const fn kind(&self) -> &'static str {
         match self {
             Self::Transfer { .. } => "entityTransferTokens",
@@ -44,27 +44,27 @@ impl EntityProviderActionPayload {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EntityProviderActionIntent {
+pub struct EntityRegistryActionIntent {
     pub entity_id: String,
     pub entity_number: U256,
     pub chain_id: U256,
-    pub entity_provider_address: [u8; 20],
+    pub entity_registry_address: [u8; 20],
     pub board_epoch: U256,
     pub action_nonce: U256,
     pub action_hash: [u8; 32],
     pub generation: u64,
     pub created_at: u64,
-    pub payload: EntityProviderActionPayload,
+    pub payload: EntityRegistryActionPayload,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EntityProviderActionState {
+pub struct EntityRegistryActionState {
     pub confirmed_nonce: U256,
     pub generation: u64,
-    pub pending: Option<EntityProviderActionIntent>,
+    pub pending: Option<EntityRegistryActionIntent>,
 }
 
-impl Default for EntityProviderActionState {
+impl Default for EntityRegistryActionState {
     fn default() -> Self {
         Self {
             confirmed_nonce: U256::zero(),
@@ -75,7 +75,7 @@ impl Default for EntityProviderActionState {
 }
 
 fn invalid(detail: impl Into<String>) -> EntityKernelError {
-    EntityKernelError::local("entityProviderAction", detail)
+    EntityKernelError::local("entityRegistryAction", detail)
 }
 
 fn object(entries: Vec<(&str, CanonicalValue)>) -> CanonicalValue {
@@ -119,17 +119,17 @@ fn u256_word(value: U256) -> [u8; 32] {
     output
 }
 
-pub fn hash_entity_provider_action(intent: &EntityProviderActionIntent) -> [u8; 32] {
+pub fn hash_entity_registry_action(intent: &EntityRegistryActionIntent) -> [u8; 32] {
     let mut encoded = Vec::with_capacity(300);
     match &intent.payload {
-        EntityProviderActionPayload::Transfer {
+        EntityRegistryActionPayload::Transfer {
             to,
             token_id,
             amount,
         } => {
             encoded.extend_from_slice(b"ENTITY_TRANSFER");
             encoded.extend_from_slice(&u256_word(intent.chain_id));
-            encoded.extend_from_slice(&intent.entity_provider_address);
+            encoded.extend_from_slice(&intent.entity_registry_address);
             encoded.extend_from_slice(&u256_word(intent.entity_number));
             encoded.extend_from_slice(&u256_word(intent.board_epoch));
             encoded.extend_from_slice(to);
@@ -137,7 +137,7 @@ pub fn hash_entity_provider_action(intent: &EntityProviderActionIntent) -> [u8; 
             encoded.extend_from_slice(&u256_word(*amount));
             encoded.extend_from_slice(&u256_word(intent.action_nonce));
         }
-        EntityProviderActionPayload::ReleaseControlShares {
+        EntityRegistryActionPayload::ReleaseControlShares {
             recipient,
             control_amount,
             dividend_amount,
@@ -145,7 +145,7 @@ pub fn hash_entity_provider_action(intent: &EntityProviderActionIntent) -> [u8; 
         } => {
             encoded.extend_from_slice(b"RELEASE_CONTROL_SHARES");
             encoded.extend_from_slice(&u256_word(intent.chain_id));
-            encoded.extend_from_slice(&intent.entity_provider_address);
+            encoded.extend_from_slice(&intent.entity_registry_address);
             encoded.extend_from_slice(&u256_word(intent.entity_number));
             encoded.extend_from_slice(&u256_word(intent.board_epoch));
             encoded.extend_from_slice(recipient);
@@ -154,13 +154,13 @@ pub fn hash_entity_provider_action(intent: &EntityProviderActionIntent) -> [u8; 
             encoded.extend_from_slice(&Keccak256::digest(purpose.as_bytes()));
             encoded.extend_from_slice(&u256_word(intent.action_nonce));
         }
-        EntityProviderActionPayload::Cancel {
+        EntityRegistryActionPayload::Cancel {
             cancelled_action_hash,
             cancelled_action_kind,
         } => {
             encoded.extend_from_slice(b"CANCEL_ENTITY_PROVIDER_ACTION");
             encoded.extend_from_slice(&u256_word(intent.chain_id));
-            encoded.extend_from_slice(&intent.entity_provider_address);
+            encoded.extend_from_slice(&intent.entity_registry_address);
             encoded.extend_from_slice(&u256_word(intent.entity_number));
             encoded.extend_from_slice(&u256_word(intent.board_epoch));
             encoded.extend_from_slice(&u256_word(intent.action_nonce));
@@ -171,9 +171,9 @@ pub fn hash_entity_provider_action(intent: &EntityProviderActionIntent) -> [u8; 
     Keccak256::digest(encoded).into()
 }
 
-fn canonical_payload(payload: &EntityProviderActionPayload) -> CanonicalValue {
+fn canonical_payload(payload: &EntityRegistryActionPayload) -> CanonicalValue {
     match payload {
-        EntityProviderActionPayload::Transfer {
+        EntityRegistryActionPayload::Transfer {
             to,
             token_id,
             amount,
@@ -188,7 +188,7 @@ fn canonical_payload(payload: &EntityProviderActionPayload) -> CanonicalValue {
                 ]),
             ),
         ]),
-        EntityProviderActionPayload::ReleaseControlShares {
+        EntityRegistryActionPayload::ReleaseControlShares {
             recipient,
             control_amount,
             dividend_amount,
@@ -205,7 +205,7 @@ fn canonical_payload(payload: &EntityProviderActionPayload) -> CanonicalValue {
                 ]),
             ),
         ]),
-        EntityProviderActionPayload::Cancel {
+        EntityRegistryActionPayload::Cancel {
             cancelled_action_hash,
             cancelled_action_kind,
         } => object(vec![
@@ -230,11 +230,11 @@ fn canonical_payload(payload: &EntityProviderActionPayload) -> CanonicalValue {
     }
 }
 
-pub fn canonical_entity_provider_action_intent(
-    intent: &EntityProviderActionIntent,
+pub fn canonical_entity_registry_action_intent(
+    intent: &EntityRegistryActionIntent,
 ) -> Result<CanonicalValue, EntityKernelError> {
-    if intent.action_hash != hash_entity_provider_action(intent) {
-        return Err(invalid("ENTITY_PROVIDER_ACTION_HASH_MISMATCH"));
+    if intent.action_hash != hash_entity_registry_action(intent) {
+        return Err(invalid("ENTITY_REGISTRY_ACTION_HASH_MISMATCH"));
     }
     Ok(object(vec![
         ("version", number(1)?),
@@ -242,8 +242,8 @@ pub fn canonical_entity_provider_action_intent(
         ("entityNumber", bigint(intent.entity_number)),
         ("chainId", bigint(intent.chain_id)),
         (
-            "entityProviderAddress",
-            CanonicalValue::String(hex(&intent.entity_provider_address)),
+            "entityRegistryAddress",
+            CanonicalValue::String(hex(&intent.entity_registry_address)),
         ),
         ("boardEpoch", bigint(intent.board_epoch)),
         ("actionNonce", bigint(intent.action_nonce)),
@@ -257,8 +257,8 @@ pub fn canonical_entity_provider_action_intent(
     ]))
 }
 
-pub fn canonical_entity_provider_action_state(
-    state: &EntityProviderActionState,
+pub fn canonical_entity_registry_action_state(
+    state: &EntityRegistryActionState,
 ) -> Result<CanonicalValue, EntityKernelError> {
     let mut fields = vec![
         ("version", number(1)?),
@@ -266,7 +266,7 @@ pub fn canonical_entity_provider_action_state(
         ("generation", number(state.generation)?),
     ];
     if let Some(pending) = &state.pending {
-        fields.push(("pending", canonical_entity_provider_action_intent(pending)?));
+        fields.push(("pending", canonical_entity_registry_action_intent(pending)?));
     }
     Ok(object(fields))
 }
@@ -288,12 +288,12 @@ fn get<'a>(
     fields
         .iter()
         .find_map(|(key, value)| (key == name).then_some(value))
-        .ok_or_else(|| invalid(format!("ENTITY_PROVIDER_ACTION_FIELD_MISSING:{name}")))
+        .ok_or_else(|| invalid(format!("ENTITY_REGISTRY_ACTION_FIELD_MISSING:{name}")))
 }
 
 fn exact(fields: &[(String, CanonicalValue)], names: &[&str]) -> Result<(), EntityKernelError> {
     if fields.len() != names.len() || fields.iter().any(|(key, _)| !names.contains(&key.as_str())) {
-        return Err(invalid("ENTITY_PROVIDER_ACTION_FIELDS_INVALID"));
+        return Err(invalid("ENTITY_REGISTRY_ACTION_FIELDS_INVALID"));
     }
     Ok(())
 }
@@ -344,29 +344,29 @@ fn fixed_hex<const N: usize>(
 
 fn decode_payload(
     value: &CanonicalValue,
-) -> Result<EntityProviderActionPayload, EntityKernelError> {
-    let payload = fields(value, "ENTITY_PROVIDER_ACTION_PAYLOAD_OBJECT")?;
-    let kind = text(get(payload, "kind")?, "ENTITY_PROVIDER_ACTION_KIND_INVALID")?;
+) -> Result<EntityRegistryActionPayload, EntityKernelError> {
+    let payload = fields(value, "ENTITY_REGISTRY_ACTION_PAYLOAD_OBJECT")?;
+    let kind = text(get(payload, "kind")?, "ENTITY_REGISTRY_ACTION_KIND_INVALID")?;
     let decoded = match kind {
         "entityTransferTokens" => {
             exact(payload, &["kind", "transfer"])?;
             let transfer = fields(
                 get(payload, "transfer")?,
-                "ENTITY_PROVIDER_ACTION_TRANSFER_OBJECT",
+                "ENTITY_REGISTRY_ACTION_TRANSFER_OBJECT",
             )?;
             exact(transfer, &["to", "tokenId", "amount"])?;
-            EntityProviderActionPayload::Transfer {
+            EntityRegistryActionPayload::Transfer {
                 to: fixed_hex(
                     get(transfer, "to")?,
-                    "ENTITY_PROVIDER_ACTION_RECIPIENT_INVALID",
+                    "ENTITY_REGISTRY_ACTION_RECIPIENT_INVALID",
                 )?,
                 token_id: uint(
                     get(transfer, "tokenId")?,
-                    "ENTITY_PROVIDER_ACTION_TOKEN_ID_INVALID",
+                    "ENTITY_REGISTRY_ACTION_TOKEN_ID_INVALID",
                 )?,
                 amount: uint(
                     get(transfer, "amount")?,
-                    "ENTITY_PROVIDER_ACTION_AMOUNT_INVALID",
+                    "ENTITY_REGISTRY_ACTION_AMOUNT_INVALID",
                 )?,
             }
         }
@@ -374,7 +374,7 @@ fn decode_payload(
             exact(payload, &["kind", "release"])?;
             let release = fields(
                 get(payload, "release")?,
-                "ENTITY_PROVIDER_ACTION_RELEASE_OBJECT",
+                "ENTITY_REGISTRY_ACTION_RELEASE_OBJECT",
             )?;
             exact(
                 release,
@@ -385,22 +385,22 @@ fn decode_payload(
                     "purpose",
                 ],
             )?;
-            EntityProviderActionPayload::ReleaseControlShares {
+            EntityRegistryActionPayload::ReleaseControlShares {
                 recipient: fixed_hex(
                     get(release, "recipientAddress")?,
-                    "ENTITY_PROVIDER_ACTION_RECIPIENT_INVALID",
+                    "ENTITY_REGISTRY_ACTION_RECIPIENT_INVALID",
                 )?,
                 control_amount: uint(
                     get(release, "controlAmount")?,
-                    "ENTITY_PROVIDER_ACTION_CONTROL_AMOUNT_INVALID",
+                    "ENTITY_REGISTRY_ACTION_CONTROL_AMOUNT_INVALID",
                 )?,
                 dividend_amount: uint(
                     get(release, "dividendAmount")?,
-                    "ENTITY_PROVIDER_ACTION_DIVIDEND_AMOUNT_INVALID",
+                    "ENTITY_REGISTRY_ACTION_DIVIDEND_AMOUNT_INVALID",
                 )?,
                 purpose: text(
                     get(release, "purpose")?,
-                    "ENTITY_PROVIDER_ACTION_PURPOSE_INVALID",
+                    "ENTITY_REGISTRY_ACTION_PURPOSE_INVALID",
                 )?
                 .to_string(),
             }
@@ -409,24 +409,24 @@ fn decode_payload(
             exact(payload, &["kind", "cancel"])?;
             let cancel = fields(
                 get(payload, "cancel")?,
-                "ENTITY_PROVIDER_ACTION_CANCEL_OBJECT",
+                "ENTITY_REGISTRY_ACTION_CANCEL_OBJECT",
             )?;
             exact(cancel, &["cancelledActionHash", "cancelledActionKind"])?;
-            EntityProviderActionPayload::Cancel {
+            EntityRegistryActionPayload::Cancel {
                 cancelled_action_hash: fixed_hex(
                     get(cancel, "cancelledActionHash")?,
-                    "ENTITY_PROVIDER_ACTION_CANCELLED_HASH_INVALID",
+                    "ENTITY_REGISTRY_ACTION_CANCELLED_HASH_INVALID",
                 )?,
                 cancelled_action_kind: u8::try_from(safe_number(
                     get(cancel, "cancelledActionKind")?,
-                    "ENTITY_PROVIDER_ACTION_CANCELLED_KIND_INVALID",
+                    "ENTITY_REGISTRY_ACTION_CANCELLED_KIND_INVALID",
                 )?)
-                .map_err(|_| invalid("ENTITY_PROVIDER_ACTION_CANCELLED_KIND_INVALID"))?,
+                .map_err(|_| invalid("ENTITY_REGISTRY_ACTION_CANCELLED_KIND_INVALID"))?,
             }
         }
         _ => {
             return Err(invalid(format!(
-                "ENTITY_PROVIDER_ACTION_KIND_INVALID:{kind}"
+                "ENTITY_REGISTRY_ACTION_KIND_INVALID:{kind}"
             )));
         }
     };
@@ -434,10 +434,10 @@ fn decode_payload(
     Ok(decoded)
 }
 
-pub fn decode_canonical_entity_provider_action_intent(
+pub fn decode_canonical_entity_registry_action_intent(
     value: &CanonicalValue,
-) -> Result<EntityProviderActionIntent, EntityKernelError> {
-    let intent = fields(value, "ENTITY_PROVIDER_ACTION_INTENT_OBJECT")?;
+) -> Result<EntityRegistryActionIntent, EntityKernelError> {
+    let intent = fields(value, "ENTITY_REGISTRY_ACTION_INTENT_OBJECT")?;
     exact(
         intent,
         &[
@@ -445,7 +445,7 @@ pub fn decode_canonical_entity_provider_action_intent(
             "entityId",
             "entityNumber",
             "chainId",
-            "entityProviderAddress",
+            "entityRegistryAddress",
             "boardEpoch",
             "actionNonce",
             "actionHash",
@@ -456,48 +456,48 @@ pub fn decode_canonical_entity_provider_action_intent(
     )?;
     if safe_number(
         get(intent, "version")?,
-        "ENTITY_PROVIDER_ACTION_VERSION_INVALID",
+        "ENTITY_REGISTRY_ACTION_VERSION_INVALID",
     )? != 1
     {
-        return Err(invalid("ENTITY_PROVIDER_ACTION_VERSION_INVALID"));
+        return Err(invalid("ENTITY_REGISTRY_ACTION_VERSION_INVALID"));
     }
-    let decoded = EntityProviderActionIntent {
+    let decoded = EntityRegistryActionIntent {
         entity_id: text(
             get(intent, "entityId")?,
-            "ENTITY_PROVIDER_ACTION_ENTITY_ID_INVALID",
+            "ENTITY_REGISTRY_ACTION_ENTITY_ID_INVALID",
         )?
         .to_string(),
         entity_number: uint(
             get(intent, "entityNumber")?,
-            "ENTITY_PROVIDER_ACTION_ENTITY_NUMBER_INVALID",
+            "ENTITY_REGISTRY_ACTION_ENTITY_NUMBER_INVALID",
         )?,
         chain_id: uint(
             get(intent, "chainId")?,
-            "ENTITY_PROVIDER_ACTION_CHAIN_ID_INVALID",
+            "ENTITY_REGISTRY_ACTION_CHAIN_ID_INVALID",
         )?,
-        entity_provider_address: fixed_hex(
-            get(intent, "entityProviderAddress")?,
-            "ENTITY_PROVIDER_ACTION_PROVIDER_INVALID",
+        entity_registry_address: fixed_hex(
+            get(intent, "entityRegistryAddress")?,
+            "ENTITY_REGISTRY_ACTION_PROVIDER_INVALID",
         )?,
         board_epoch: uint(
             get(intent, "boardEpoch")?,
-            "ENTITY_PROVIDER_ACTION_BOARD_EPOCH_INVALID",
+            "ENTITY_REGISTRY_ACTION_BOARD_EPOCH_INVALID",
         )?,
         action_nonce: uint(
             get(intent, "actionNonce")?,
-            "ENTITY_PROVIDER_ACTION_NONCE_INVALID",
+            "ENTITY_REGISTRY_ACTION_NONCE_INVALID",
         )?,
         action_hash: fixed_hex(
             get(intent, "actionHash")?,
-            "ENTITY_PROVIDER_ACTION_HASH_INVALID",
+            "ENTITY_REGISTRY_ACTION_HASH_INVALID",
         )?,
         generation: safe_number(
             get(intent, "generation")?,
-            "ENTITY_PROVIDER_ACTION_GENERATION_INVALID",
+            "ENTITY_REGISTRY_ACTION_GENERATION_INVALID",
         )?,
         created_at: safe_number(
             get(intent, "createdAt")?,
-            "ENTITY_PROVIDER_ACTION_CREATED_AT_INVALID",
+            "ENTITY_REGISTRY_ACTION_CREATED_AT_INVALID",
         )?,
         payload: decode_payload(get(intent, "payload")?)?,
     };
@@ -506,24 +506,24 @@ pub fn decode_canonical_entity_provider_action_intent(
         || decoded.action_nonce.is_zero()
         || decoded.generation == 0
         || decoded
-            .entity_provider_address
+            .entity_registry_address
             .iter()
             .all(|byte| *byte == 0)
-        || decoded.action_hash != hash_entity_provider_action(&decoded)
+        || decoded.action_hash != hash_entity_registry_action(&decoded)
     {
-        return Err(invalid("ENTITY_PROVIDER_ACTION_INTENT_INVALID"));
+        return Err(invalid("ENTITY_REGISTRY_ACTION_INTENT_INVALID"));
     }
     let expected_id = hex(&u256_word(decoded.entity_number));
     if decoded.entity_id != expected_id {
-        return Err(invalid("ENTITY_PROVIDER_ACTION_ENTITY_ID_INVALID"));
+        return Err(invalid("ENTITY_REGISTRY_ACTION_ENTITY_ID_INVALID"));
     }
     Ok(decoded)
 }
 
-pub fn decode_canonical_entity_provider_action_state(
+pub fn decode_canonical_entity_registry_action_state(
     value: &CanonicalValue,
-) -> Result<EntityProviderActionState, EntityKernelError> {
-    let state = fields(value, "ENTITY_PROVIDER_ACTION_STATE_OBJECT")?;
+) -> Result<EntityRegistryActionState, EntityKernelError> {
+    let state = fields(value, "ENTITY_REGISTRY_ACTION_STATE_OBJECT")?;
     if state.len() == 3 {
         exact(state, &["version", "confirmedNonce", "generation"])?;
     } else if state.len() == 4 {
@@ -532,52 +532,52 @@ pub fn decode_canonical_entity_provider_action_state(
             &["version", "confirmedNonce", "generation", "pending"],
         )?;
     } else {
-        return Err(invalid("ENTITY_PROVIDER_ACTION_STATE_FIELDS_INVALID"));
+        return Err(invalid("ENTITY_REGISTRY_ACTION_STATE_FIELDS_INVALID"));
     }
     for name in ["version", "confirmedNonce", "generation"] {
         let _ = get(state, name)?;
     }
     if safe_number(
         get(state, "version")?,
-        "ENTITY_PROVIDER_ACTION_STATE_VERSION_INVALID",
+        "ENTITY_REGISTRY_ACTION_STATE_VERSION_INVALID",
     )? != 1
     {
-        return Err(invalid("ENTITY_PROVIDER_ACTION_STATE_VERSION_INVALID"));
+        return Err(invalid("ENTITY_REGISTRY_ACTION_STATE_VERSION_INVALID"));
     }
-    let decoded = EntityProviderActionState {
+    let decoded = EntityRegistryActionState {
         confirmed_nonce: uint(
             get(state, "confirmedNonce")?,
-            "ENTITY_PROVIDER_ACTION_CONFIRMED_NONCE_INVALID",
+            "ENTITY_REGISTRY_ACTION_CONFIRMED_NONCE_INVALID",
         )?,
         generation: safe_number(
             get(state, "generation")?,
-            "ENTITY_PROVIDER_ACTION_GENERATION_INVALID",
+            "ENTITY_REGISTRY_ACTION_GENERATION_INVALID",
         )?,
         pending: state
             .iter()
             .find_map(|(key, value)| (key == "pending").then_some(value))
-            .map(decode_canonical_entity_provider_action_intent)
+            .map(decode_canonical_entity_registry_action_intent)
             .transpose()?,
     };
     if decoded.pending.as_ref().is_some_and(|pending| {
         pending.generation != decoded.generation
             || pending.action_nonce != decoded.confirmed_nonce.saturating_add(U256::one())
     }) {
-        return Err(invalid("ENTITY_PROVIDER_ACTION_PENDING_STATE_INVALID"));
+        return Err(invalid("ENTITY_REGISTRY_ACTION_PENDING_STATE_INVALID"));
     }
     Ok(decoded)
 }
 
 pub fn validate_provider_payload(
-    payload: &EntityProviderActionPayload,
+    payload: &EntityRegistryActionPayload,
 ) -> Result<(), EntityKernelError> {
     match payload {
-        EntityProviderActionPayload::Transfer { to, amount, .. } => {
+        EntityRegistryActionPayload::Transfer { to, amount, .. } => {
             if to.iter().all(|byte| *byte == 0) || amount.is_zero() {
-                return Err(invalid("ENTITY_PROVIDER_ACTION_TRANSFER_INVALID"));
+                return Err(invalid("ENTITY_REGISTRY_ACTION_TRANSFER_INVALID"));
             }
         }
-        EntityProviderActionPayload::ReleaseControlShares {
+        EntityRegistryActionPayload::ReleaseControlShares {
             recipient,
             control_amount,
             dividend_amount,
@@ -587,15 +587,15 @@ pub fn validate_provider_payload(
                 || (control_amount.is_zero() && dividend_amount.is_zero())
                 || purpose.len() > MAX_PURPOSE_BYTES
             {
-                return Err(invalid("ENTITY_PROVIDER_ACTION_RELEASE_INVALID"));
+                return Err(invalid("ENTITY_REGISTRY_ACTION_RELEASE_INVALID"));
             }
         }
-        EntityProviderActionPayload::Cancel {
+        EntityRegistryActionPayload::Cancel {
             cancelled_action_hash,
             cancelled_action_kind,
         } => {
             if cancelled_action_hash.iter().all(|byte| *byte == 0) || *cancelled_action_kind > 1 {
-                return Err(invalid("ENTITY_PROVIDER_ACTION_CANCEL_INVALID"));
+                return Err(invalid("ENTITY_REGISTRY_ACTION_CANCEL_INVALID"));
             }
         }
     }
@@ -606,12 +606,12 @@ pub fn validate_provider_payload(
 mod tests {
     use super::*;
 
-    fn intent(payload: EntityProviderActionPayload) -> EntityProviderActionIntent {
-        let mut intent = EntityProviderActionIntent {
+    fn intent(payload: EntityRegistryActionPayload) -> EntityRegistryActionIntent {
+        let mut intent = EntityRegistryActionIntent {
             entity_id: format!("0x{}", "11".repeat(32)),
             entity_number: U256::from_big_endian(&[0x11; 32]),
             chain_id: U256::from(31_337_u64),
-            entity_provider_address: [0x22; 20],
+            entity_registry_address: [0x22; 20],
             board_epoch: U256::from(7_u8),
             action_nonce: U256::from(3_u8),
             action_hash: [0_u8; 32],
@@ -619,7 +619,7 @@ mod tests {
             created_at: 99,
             payload,
         };
-        intent.action_hash = hash_entity_provider_action(&intent);
+        intent.action_hash = hash_entity_registry_action(&intent);
         intent
     }
 
@@ -627,7 +627,7 @@ mod tests {
     fn action_hashes_match_typescript_golden() {
         let rows = [
             (
-                EntityProviderActionPayload::Transfer {
+                EntityRegistryActionPayload::Transfer {
                     to: [0x33; 20],
                     token_id: U256::from(5_u8),
                     amount: U256::from(9_u8),
@@ -635,7 +635,7 @@ mod tests {
                 "0xa386281bbd4f8c695aec5de205612c2ba0031449e654ba1f8db898cbcf67643c",
             ),
             (
-                EntityProviderActionPayload::ReleaseControlShares {
+                EntityRegistryActionPayload::ReleaseControlShares {
                     recipient: [0x44; 20],
                     control_amount: U256::from(8_u8),
                     dividend_amount: U256::from(2_u8),
@@ -644,7 +644,7 @@ mod tests {
                 "0xc0904dac9aeb973fa1357cc9e83786896e211bfe2c6ca361d511b761a7b94781",
             ),
             (
-                EntityProviderActionPayload::Cancel {
+                EntityRegistryActionPayload::Cancel {
                     cancelled_action_hash: [0x55; 32],
                     cancelled_action_kind: 1,
                 },
@@ -653,7 +653,7 @@ mod tests {
         ];
         for (payload, expected) in rows {
             assert_eq!(
-                hex(&hash_entity_provider_action(&intent(payload))),
+                hex(&hash_entity_registry_action(&intent(payload))),
                 expected
             );
         }
@@ -661,19 +661,19 @@ mod tests {
 
     #[test]
     fn action_state_round_trips_canonical_value() {
-        let pending = intent(EntityProviderActionPayload::Transfer {
+        let pending = intent(EntityRegistryActionPayload::Transfer {
             to: [0x33; 20],
             token_id: U256::from(5_u8),
             amount: U256::from(9_u8),
         });
-        let state = EntityProviderActionState {
+        let state = EntityRegistryActionState {
             confirmed_nonce: U256::from(2_u8),
             generation: 4,
             pending: Some(pending),
         };
-        let canonical = canonical_entity_provider_action_state(&state).expect("encode");
+        let canonical = canonical_entity_registry_action_state(&state).expect("encode");
         assert_eq!(
-            decode_canonical_entity_provider_action_state(&canonical).expect("decode"),
+            decode_canonical_entity_registry_action_state(&canonical).expect("decode"),
             state
         );
     }

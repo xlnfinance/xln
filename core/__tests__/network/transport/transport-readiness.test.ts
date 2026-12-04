@@ -247,7 +247,7 @@ describe('authenticated direct delivery readiness', () => {
       name: 'custody-profile',
       address: 'rpc://custody-profile',
       chainId: 31337,
-      entityProviderAddress: `0x${'e1'.repeat(20)}`,
+      entityRegistryAddress: `0x${'e1'.repeat(20)}`,
       depositoryAddress: `0x${'d1'.repeat(20)}`,
     };
     env.activeJurisdiction = jurisdiction.name;
@@ -258,10 +258,10 @@ describe('authenticated direct delivery readiness', () => {
         chainId: jurisdiction.chainId,
         rpcs: [jurisdiction.address],
         contracts: {
-          entityProvider: jurisdiction.entityProviderAddress,
+          entityRegistry: jurisdiction.entityRegistryAddress,
           depository: jurisdiction.depositoryAddress,
           account: `0x${'a1'.repeat(20)}`,
-          deltaTransformer: `0x${'f1'.repeat(20)}`,
+          clauseEvaluator: `0x${'f1'.repeat(20)}`,
         },
       }),
     );

@@ -37,21 +37,21 @@ export type MarketCapController = Readonly<{
 
 const profileJurisdiction = (profile: Profile): Readonly<{
   jurisdictionRef: string;
-  entityProviderAddress: string;
+  entityRegistryAddress: string;
 }> | null => {
   const jurisdiction = profile.metadata.jurisdiction;
   if (
     !jurisdiction
     || !Number.isSafeInteger(jurisdiction.chainId)
     || !jurisdiction.depositoryAddress
-    || !jurisdiction.entityProviderAddress
+    || !jurisdiction.entityRegistryAddress
   ) return null;
   return {
     jurisdictionRef: getJurisdictionStackId({
       chainId: jurisdiction.chainId,
       depositoryAddress: jurisdiction.depositoryAddress,
     }),
-    entityProviderAddress: jurisdiction.entityProviderAddress.toLowerCase(),
+    entityRegistryAddress: jurisdiction.entityRegistryAddress.toLowerCase(),
   };
 };
 
@@ -106,7 +106,7 @@ export const createMarketCapController = (options: MarketCapControllerOptions): 
         }
         const catalog: MarketCapCatalog = {
           jurisdictionRef: jurisdiction.jurisdictionRef,
-          entityProviderAddress: jurisdiction.entityProviderAddress,
+          entityRegistryAddress: jurisdiction.entityRegistryAddress,
           tokens,
         };
         const activeBooks = new Set(pairCatalog.pairIds);

@@ -48,8 +48,8 @@ import type { RuntimeReplica } from '../../../core/runtime/types';
 
 const RUNTIME_SEED = 'entity-settlement-semantic-fixture';
 const DEPOSITORY = `0x${'88'.repeat(20)}`;
-const ENTITY_PROVIDER = `0x${'99'.repeat(20)}`;
-const DELTA_TRANSFORMER = `0x${'77'.repeat(20)}`;
+const ENTITY_REGISTRY = `0x${'99'.repeat(20)}`;
+const CLAUSE_EVALUATOR = `0x${'77'.repeat(20)}`;
 const ACCOUNT_CONTRACT = `0x${'66'.repeat(20)}`;
 const CHAIN_ID = 31_337;
 const JURISDICTION = {
@@ -58,7 +58,7 @@ const JURISDICTION = {
   chainId: CHAIN_ID,
   blockTimeMs: 1_000,
   depositoryAddress: DEPOSITORY,
-  entityProviderAddress: ENTITY_PROVIDER,
+  entityRegistryAddress: ENTITY_REGISTRY,
 };
 const TIMESTAMP = 2_000;
 const WATCH_SEED = `0x${'f1'.repeat(32)}`;
@@ -100,9 +100,9 @@ const buildContext = (): Readonly<{
     rpcs: [JURISDICTION.address],
     contracts: {
       depository: DEPOSITORY,
-      entityProvider: ENTITY_PROVIDER,
+      entityRegistry: ENTITY_REGISTRY,
       account: ACCOUNT_CONTRACT,
-      deltaTransformer: DELTA_TRANSFORMER,
+      clauseEvaluator: CLAUSE_EVALUATOR,
     },
     blockTimeMs: JURISDICTION.blockTimeMs,
   } as never);
@@ -282,7 +282,7 @@ const setupSummary = (fixture: Fixture) => ({
   counterpartyEntityId: fixture.counterpartyEntityId,
   localIsLeft: fixture.localIsLeft,
   timestamp: fixture.state.timestamp,
-  deltaTransformer: DELTA_TRANSFORMER,
+  clauseEvaluator: CLAUSE_EVALUATOR,
   domain: { chainId: CHAIN_ID, depositoryAddress: DEPOSITORY },
   disputeConfig: fixture.account.state.disputeConfig,
   watchSeed: WATCH_SEED,

@@ -19,9 +19,9 @@ export const getTrustedRegistrationAdapter = (
     'numbered_registration:depository',
     jurisdiction.depositoryAddress,
   );
-  const expectedEntityProvider = canonicalJStackAddress(
-    'numbered_registration:entity_provider',
-    jurisdiction.entityProviderAddress,
+  const expectedEntityRegistry = canonicalJStackAddress(
+    'numbered_registration:entity_registry',
+    jurisdiction.entityRegistryAddress,
   );
   const candidates = new Set<JAdapter>();
   for (const { adapter } of getLiveJAdapterEntries(env)) {
@@ -34,14 +34,14 @@ export const getTrustedRegistrationAdapter = (
       adapter.addresses.depository,
     ) === expectedDepository &&
     canonicalJStackAddress(
-      'numbered_registration:adapter_entity_provider',
-      adapter.addresses.entityProvider,
-    ) === expectedEntityProvider
+      'numbered_registration:adapter_entity_registry',
+      adapter.addresses.entityRegistry,
+    ) === expectedEntityRegistry
   );
   if (matches.length !== 1) {
     throw new Error(
       `NUMBERED_REGISTRATION_TRUSTED_ADAPTER_${matches.length === 0 ? 'MISSING' : 'AMBIGUOUS'}` +
-      `:chainId=${expectedChainId}:depository=${expectedDepository}:entityProvider=${expectedEntityProvider}`,
+      `:chainId=${expectedChainId}:depository=${expectedDepository}:entityRegistry=${expectedEntityRegistry}`,
     );
   }
   return matches[0]!;
@@ -59,13 +59,13 @@ export const parseNumberedEntityRegistrationReceipt = (
   expectedBoardHashes: readonly string[],
 ): NumberedEntityRegistration[] => {
   if (receipt.status !== 1) throw new Error('NUMBERED_REGISTRATION_RECEIPT_FAILED');
-  const entityProviderAddress = canonicalJStackAddress(
-    'numbered_registration:receipt_entity_provider',
-    jadapter.addresses.entityProvider,
+  const entityRegistryAddress = canonicalJStackAddress(
+    'numbered_registration:receipt_entity_registry',
+    jadapter.addresses.entityRegistry,
   );
   const events = receipt.logs
-    .filter((log) => ethers.getAddress(log.address) === entityProviderAddress)
-    .map((log) => ({ log, event: jadapter.entityProvider.interface.parseLog(log) }))
+    .filter((log) => ethers.getAddress(log.address) === entityRegistryAddress)
+    .map((log) => ({ log, event: jadapter.entityRegistry.interface.parseLog(log) }))
     .filter(({ event }) => event?.name === 'EntityRegistered');
   if (events.length !== expectedBoardHashes.length) {
     throw new Error(

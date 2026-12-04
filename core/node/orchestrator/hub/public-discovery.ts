@@ -7,7 +7,7 @@ export type PublicHubJurisdiction = {
   name: string;
   chainId?: number;
   depositoryAddress?: string;
-  entityProviderAddress?: string;
+  entityRegistryAddress?: string;
 };
 
 export type PublicHubDiscoveryHub = {
@@ -32,7 +32,7 @@ type RawHubJurisdiction = {
   name?: string | undefined;
   chainId?: number | undefined;
   depositoryAddress?: string | undefined;
-  entityProviderAddress?: string | undefined;
+  entityRegistryAddress?: string | undefined;
 };
 
 const buildJurisdictionMetadata = (jurisdiction: RawHubJurisdiction | undefined): { jurisdiction?: PublicHubJurisdiction } => {
@@ -43,7 +43,7 @@ const buildJurisdictionMetadata = (jurisdiction: RawHubJurisdiction | undefined)
       name,
       ...(jurisdiction?.chainId !== undefined ? { chainId: jurisdiction.chainId } : {}),
       ...(jurisdiction?.depositoryAddress ? { depositoryAddress: jurisdiction.depositoryAddress } : {}),
-      ...(jurisdiction?.entityProviderAddress ? { entityProviderAddress: jurisdiction.entityProviderAddress } : {}),
+      ...(jurisdiction?.entityRegistryAddress ? { entityRegistryAddress: jurisdiction.entityRegistryAddress } : {}),
     },
   };
 };
@@ -91,7 +91,7 @@ export const buildPublicHubDiscoveryPayload = (input: {
           jurisdictionName: defaultJurisdiction?.name || '',
           ...(defaultJurisdiction?.chainId !== undefined ? { chainId: defaultJurisdiction.chainId } : {}),
           ...(defaultJurisdiction?.depositoryAddress ? { depositoryAddress: defaultJurisdiction.depositoryAddress } : {}),
-          ...(defaultJurisdiction?.entityProviderAddress ? { entityProviderAddress: defaultJurisdiction.entityProviderAddress } : {}),
+          ...(defaultJurisdiction?.entityRegistryAddress ? { entityRegistryAddress: defaultJurisdiction.entityRegistryAddress } : {}),
         }];
       return hubEntities
         .map((entry) => {
@@ -111,7 +111,7 @@ export const buildPublicHubDiscoveryPayload = (input: {
                 name: entry?.jurisdictionName,
                 chainId: entry.chainId,
                 depositoryAddress: entry.depositoryAddress,
-                entityProviderAddress: entry.entityProviderAddress,
+                entityRegistryAddress: entry.entityRegistryAddress,
               }),
             },
             lastUpdated: serverTime,
@@ -263,7 +263,7 @@ export const getDebugEntityEntries = (input: {
             name: entry?.jurisdictionName,
             chainId: entry?.chainId,
             depositoryAddress: entry?.depositoryAddress,
-            entityProviderAddress: entry?.entityProviderAddress,
+            entityRegistryAddress: entry?.entityRegistryAddress,
           }),
         },
       });

@@ -174,8 +174,8 @@ export const applyAuthenticatedWatcherRange = async (
 ): Promise<boolean> => {
   request.setStep('resolveDepository');
   const depositoryAddress = (await request.services.getLiveDepositoryAddress()).toLowerCase();
-  request.setStep('resolveEntityProvider');
-  const entityProviderAddress = (await request.services.getLiveEntityProviderAddress()).toLowerCase();
+  request.setStep('resolveEntityRegistry');
+  const entityRegistryAddress = (await request.services.getLiveEntityRegistryAddress()).toLowerCase();
   request.setStep('resolveErc20Registry');
   const watchedTokens = await request.session.readWatchedErc20Tokens();
   request.setStep('authenticatedReceipts');
@@ -185,7 +185,7 @@ export const applyAuthenticatedWatcherRange = async (
     request.toBlock,
     [
       depositoryAddress,
-      entityProviderAddress,
+      entityRegistryAddress,
       ...watchedTokens.map(token => token.address),
     ],
     {
@@ -222,7 +222,7 @@ export const applyAuthenticatedWatcherRange = async (
     },
     ...(request.services.readTokenRegistry ? { readTokenRegistry: request.services.readTokenRegistry } : {}),
     depositoryAddress,
-    entityProviderAddress,
+    entityRegistryAddress,
     tokenByAddress,
     trackedOwners: buildTrackedExternalOwners(request.activeEnv),
     observedThroughHeight: request.toBlock,

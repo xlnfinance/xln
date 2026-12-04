@@ -26,7 +26,7 @@ import type { EntityTx } from '../../../core/types/entity-tx';
 import type { JurisdictionEvent } from '../../../core/types/jurisdiction-events';
 
 const OWNER = `0x${'11'.repeat(32)}`;
-/** The peer id must equal its EntityProvider entity number. */
+/** The peer id must equal its EntityRegistry entity number. */
 const PEER_NUMBER = 3n;
 const PEER = `0x${PEER_NUMBER.toString(16).padStart(64, '0')}`;
 const FOUNDATION_BOARD = `0x${'a1'.repeat(32)}`;
@@ -40,7 +40,7 @@ export const JURISDICTION = {
   chainId: 31_337,
   blockTimeMs: 1_000,
   depositoryAddress: `0x${'88'.repeat(20)}`,
-  entityProviderAddress: `0x${'99'.repeat(20)}`,
+  entityRegistryAddress: `0x${'99'.repeat(20)}`,
 };
 
 const observerState = (): EntityState => ({

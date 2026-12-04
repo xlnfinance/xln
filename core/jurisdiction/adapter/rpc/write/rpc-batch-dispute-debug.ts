@@ -30,7 +30,7 @@ export const buildDisputeStartDebug = async (
         item => String(item.entityId).toLowerCase() === String(start.counterentity).toLowerCase(),
       );
       return {
-        contractGuard: 'EntityProvider.sol:469 require(entityId == boardHash)',
+        contractGuard: 'EntityRegistry.sol:469 require(entityId == boardHash)',
         senderEntityId,
         counterentity: start.counterentity,
         nonce: start.nonce,

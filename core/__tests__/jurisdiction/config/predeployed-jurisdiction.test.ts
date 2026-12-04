@@ -4,12 +4,12 @@ import { selectPredeployedJurisdiction } from '../../../node/api/server/catalog/
 const complete = (rpc: string, primary = false) => ({
   rpc,
   primary,
-  entityProviderDeploymentBlock: 1,
+  entityRegistryDeploymentBlock: 1,
   contracts: {
     account: '0x0000000000000000000000000000000000000003',
     depository: '0x0000000000000000000000000000000000000001',
-    entityProvider: '0x0000000000000000000000000000000000000002',
-    deltaTransformer: '0x0000000000000000000000000000000000000004',
+    entityRegistry: '0x0000000000000000000000000000000000000002',
+    clauseEvaluator: '0x0000000000000000000000000000000000000004',
   },
 });
 
@@ -58,7 +58,7 @@ describe('predeployed jurisdiction selection', () => {
       rpc: '/rpc',
       contracts: {
         depository: '0x0000000000000000000000000000000000000005',
-        entityProvider: '0x0000000000000000000000000000000000000006',
+        entityRegistry: '0x0000000000000000000000000000000000000006',
       },
     };
     expect(selectPredeployedJurisdiction({

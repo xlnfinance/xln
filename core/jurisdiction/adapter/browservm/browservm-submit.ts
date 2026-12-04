@@ -4,7 +4,7 @@ import { hashTargetReveal } from '../../../protocol/htlc/target-reveal';
 import { compactHankoForChain } from '../../../hanko/short';
 import { batchOpCount, isBatchEmpty } from '../../machine/batch';
 import { assertSealedJBatchBinding } from '../../machine/batch/sealed-batch';
-import { assertEntityProviderActionJTxBinding } from '../../../entity/entity-provider-action';
+import { assertEntityRegistryActionJTxBinding } from '../../../entity/entity-registry-action';
 import type { JTx } from '../../../types/jurisdiction-runtime';
 import type { BrowserVMProvider } from './browservm-provider';
 import type { JAdapter, JAdapterAddresses, JBatchReceipt, JEvent, JSubmitResult } from '../types';
@@ -32,38 +32,38 @@ export const receiptFromEvents = (events: JEvent[]): JBatchReceipt => {
   return { txHash, blockNumber, events };
 };
 
-type EntityProviderJTx = Extract<
+type EntityRegistryJTx = Extract<
   JTx,
   {
-    type: 'entityProviderTransfer' | 'entityProviderReleaseControlShares' | 'entityProviderCancelAction';
+    type: 'entityRegistryTransfer' | 'entityRegistryReleaseControlShares' | 'entityRegistryCancelAction';
   }
 >;
 
-const submitEntityProviderAction = async (
+const submitEntityRegistryAction = async (
   context: BrowserVmSubmitContext,
-  jTx: EntityProviderJTx,
+  jTx: EntityRegistryJTx,
 ): Promise<JSubmitResult> => {
   if (!jTx.data.hankoSignature) {
     return {
       success: false,
-      error: `ENTITY_PROVIDER_ACTION_CONSENSUS_HANKO_MISSING:${toEntityId(jTx.entityId)}`,
+      error: `ENTITY_REGISTRY_ACTION_CONSENSUS_HANKO_MISSING:${toEntityId(jTx.entityId)}`,
     };
   }
   try {
-    assertEntityProviderActionJTxBinding(jTx, {
+    assertEntityRegistryActionJTxBinding(jTx, {
       chainId: context.chainId,
-      entityProviderAddress: context.addresses.entityProvider,
+      entityRegistryAddress: context.addresses.entityRegistry,
       depositoryAddress: context.addresses.depository,
     });
     // Consensus certifies full envelopes; the chain accepts the 65-byte form for
     // a lazy single-signer entity, so compact at the submission boundary only.
     const hankoData = compactHankoForChain(jTx.data.hankoSignature, jTx.data.intent.actionHash);
-    const events = await context.browserVM.submitEntityProviderAction(jTx.data.intent, hankoData, {
+    const events = await context.browserVM.submitEntityRegistryAction(jTx.data.intent, hankoData, {
       entityId: toEntityId(jTx.entityId),
       kind:
-        jTx.type === 'entityProviderTransfer'
+        jTx.type === 'entityRegistryTransfer'
           ? 'entityTransferTokens'
-          : jTx.type === 'entityProviderReleaseControlShares'
+          : jTx.type === 'entityRegistryReleaseControlShares'
             ? 'releaseControlShares'
             : 'cancelPendingAction',
     });
@@ -81,13 +81,13 @@ const submitEntityProviderAction = async (
 
 const submitControlBoardProposal = async (
   context: BrowserVmSubmitContext,
-  jTx: Extract<JTx, { type: 'entityProviderProposeControlBoard' }>,
+  jTx: Extract<JTx, { type: 'entityRegistryProposeControlBoard' }>,
 ): Promise<JSubmitResult> => {
   try {
     const expectedHash = hashBoardProposalHankoPayload(
       {
         chainId: context.chainId,
-        entityProviderAddress: context.addresses.entityProvider,
+        entityRegistryAddress: context.addresses.entityRegistry,
         boardEpoch: jTx.data.boardEpoch,
       },
       {
@@ -181,16 +181,16 @@ export const createBrowserVmSubmitTx =
       );
     }
     if (
-      jTx.type === 'entityProviderTransfer' ||
-      jTx.type === 'entityProviderReleaseControlShares' ||
-      jTx.type === 'entityProviderCancelAction'
+      jTx.type === 'entityRegistryTransfer' ||
+      jTx.type === 'entityRegistryReleaseControlShares' ||
+      jTx.type === 'entityRegistryCancelAction'
     ) {
-      return submitEntityProviderAction(context, jTx);
+      return submitEntityRegistryAction(context, jTx);
     }
-    if (jTx.type === 'entityProviderProposeControlBoard') {
+    if (jTx.type === 'entityRegistryProposeControlBoard') {
       return submitControlBoardProposal(context, jTx);
     }
-    if (jTx.type === 'entityProviderActivateBoard') {
+    if (jTx.type === 'entityRegistryActivateBoard') {
       try {
         const events = await context.browserVM.activateBoard(jTx.data.targetEntityId);
         const receipt = receiptFromEvents(events);

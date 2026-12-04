@@ -46,10 +46,10 @@ try {
   assert(ready, `Ethereum RPC unavailable: ${String(lastError)}`);
   const adapter = await createJAdapter({ mode: 'rpc', chainId: 31337, rpcUrl,
     ...(graph ? { fromReplica: { contracts: graph.contracts,
-      entityProviderDeploymentBlock: graph.entityProviderDeploymentBlock } } : {}) });
+      entityRegistryDeploymentBlock: graph.entityRegistryDeploymentBlock } } : {}) });
   try {
     if (!graph) await adapter.deployStack();
-    const contracts = Object.fromEntries((['account', 'depository', 'entityProvider', 'deltaTransformer'] as const)
+    const contracts = Object.fromEntries((['account', 'depository', 'entityRegistry', 'clauseEvaluator'] as const)
       .map(name => [name, adapter.addresses[name]]));
     const codeHashes = Object.fromEntries(await Promise.all(Object.entries(contracts).map(async ([name, address]) => {
       const code = await provider.getCode(address);
@@ -58,7 +58,7 @@ try {
     })));
     if (graph) assert.deepEqual(codeHashes, graph.codeHashes);
     const result = { name: 'Private Ethereum', mode: 'rpc', chainId: 31337, rpc: rpcUrl, blockTimeMs: 1000,
-      entityProviderDeploymentBlock: adapter.entityProviderDeploymentBlock, contracts, codeHashes,
+      entityRegistryDeploymentBlock: adapter.entityRegistryDeploymentBlock, contracts, codeHashes,
       registry: await adapter.getTokenRegistry() };
     if (!graph) await Bun.write(`${path}/graph.json`, safeStringify(result, 2));
     await Bun.write(`${path}/readback.json`, safeStringify(result, 2));
@@ -67,7 +67,7 @@ try {
   const ethereum = await Bun.file(`${path}/graph.json`).json();
   configuration.jurisdictions.ethereum = { name: ethereum.name, mode: 'rpc', chainId: ethereum.chainId,
     rpc: ethereum.rpc, blockTimeMs: ethereum.blockTimeMs, contracts: ethereum.contracts,
-    entityProviderDeploymentBlock: ethereum.entityProviderDeploymentBlock,
+    entityRegistryDeploymentBlock: ethereum.entityRegistryDeploymentBlock,
     currency: 'ETH', explorer: '', status: 'active' };
   const configurationPath = `${data}/dual-jurisdictions.json`;
   const configurationText = JSON.stringify(configuration, null, 2);

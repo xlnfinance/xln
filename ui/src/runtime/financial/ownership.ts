@@ -1,6 +1,6 @@
 import { sendRuntimeInput } from '../commands';
 /**
- * Entity ownership on the EntityProvider: share tokens (control + dividend),
+ * Entity ownership on the EntityRegistry: share tokens (control + dividend),
  * treasury release, and a CONTROL takeover of another entity this signer
  * validates. Same builders as the SvelteKit ownership workspace.
  */
@@ -48,7 +48,7 @@ export type ReleaseState = {
 };
 
 export function releaseState(frame: RuntimeAdapterViewFrame | null): ReleaseState {
-	const state = frame?.activeEntity?.core?.entityProviderActionState;
+	const state = frame?.activeEntity?.core?.entityRegistryActionState;
 	const pending = state?.pending;
 	const pendingRelease = pending && pending.payload.kind === 'releaseControlShares' ? pending : null;
 	return {
@@ -86,13 +86,13 @@ export function takeoverTargets(entityId: string, signerId: string, names: Map<s
 	const self = normalize(entityId);
 	const signer = normalize(signerId);
 	const selfReplica = Array.from(env.state.eReplicas?.values?.() ?? []).find(replica => normalize(replica.state?.entityId) === self);
-	const provider = normalize(selfReplica?.state?.config?.jurisdiction?.entityProviderAddress);
+	const provider = normalize(selfReplica?.state?.config?.jurisdiction?.entityRegistryAddress);
 	const out = new Map<string, TakeoverTarget>();
 	for (const replica of env.state.eReplicas?.values?.() ?? []) {
 		const candidate = normalize(replica.state?.entityId);
 		if (!candidate || candidate === self || normalize(replica.signerId) !== signer) continue;
 		if (!replica.state?.config?.validators?.some(validator => normalize(validator) === signer)) continue;
-		if (!provider || normalize(replica.state?.config?.jurisdiction?.entityProviderAddress) !== provider) continue;
+		if (!provider || normalize(replica.state?.config?.jurisdiction?.entityRegistryAddress) !== provider) continue;
 		out.set(candidate, { entityId: candidate, name: names.get(candidate) || candidate });
 	}
 	return Array.from(out.values()).sort((left, right) => left.name.localeCompare(right.name));
@@ -124,20 +124,20 @@ export async function readCorporatePassport(entityId: string, signerId: string):
 	const treasury = entityTreasuryAddress(entityNumber);
 	const jadapter = await hostedJAdapter(entityId, signerId);
 	const [entity, boardEpoch, pendingProposalNonce, tokenIds, latestBlock, registry] = await Promise.all([
-		jadapter.entityProvider.entities(canonicalId),
-		jadapter.entityProvider.boardEpochs(canonicalId),
-		jadapter.entityProvider.pendingProposalNonce(canonicalId),
-		jadapter.entityProvider.getTokenIds(entityNumber),
+		jadapter.entityRegistry.entities(canonicalId),
+		jadapter.entityRegistry.boardEpochs(canonicalId),
+		jadapter.entityRegistry.pendingProposalNonce(canonicalId),
+		jadapter.entityRegistry.getTokenIds(entityNumber),
 		jadapter.provider.getBlock('latest'),
 		jadapter.getTokenRegistry(),
 	]);
 	if (!latestBlock) throw new Error('CORPORATE_PASSPORT_LATEST_BLOCK_MISSING');
 	const [ctrlTokenId, divTokenId] = tokenIds;
 	const [ctrlInTreasury, divInTreasury] = await Promise.all([
-		jadapter.entityProvider.balanceOf(treasury, ctrlTokenId),
-		jadapter.entityProvider.balanceOf(treasury, divTokenId),
+		jadapter.entityRegistry.balanceOf(treasury, ctrlTokenId),
+		jadapter.entityRegistry.balanceOf(treasury, divTokenId),
 	]);
-	const providerAddr = normalize(jadapter.addresses.entityProvider);
+	const providerAddr = normalize(jadapter.addresses.entityRegistry);
 	const ctrlToken = registry.find(
 		token => token.tokenType === 2 && normalize(token.address) === providerAddr && token.externalTokenId === BigInt(ctrlTokenId),
 	);
@@ -170,17 +170,17 @@ export async function readTakeoverStatus(entityId: string, signerId: string, tar
 	const treasury = entityTreasuryAddress(targetNum);
 	const jadapter = await hostedJAdapter(entityId, signerId);
 	const [entity, pendingProposalNonce, tokenIds, latestBlock, registry] = await Promise.all([
-		jadapter.entityProvider.entities(targetId),
-		jadapter.entityProvider.pendingProposalNonce(targetId),
-		jadapter.entityProvider.getTokenIds(targetNum),
+		jadapter.entityRegistry.entities(targetId),
+		jadapter.entityRegistry.pendingProposalNonce(targetId),
+		jadapter.entityRegistry.getTokenIds(targetNum),
 		jadapter.provider.getBlock('latest'),
 		jadapter.getTokenRegistry(),
 	]);
 	if (!latestBlock) throw new Error('CONTROL_TAKEOVER_LATEST_BLOCK_MISSING');
 	const [ctrlTokenId] = tokenIds;
-	const ctrlInTreasury = BigInt(await jadapter.entityProvider.balanceOf(treasury, ctrlTokenId));
+	const ctrlInTreasury = BigInt(await jadapter.entityRegistry.balanceOf(treasury, ctrlTokenId));
 	const control = registry.find(token => token.tokenType === 2 &&
-		normalize(token.address) === normalize(jadapter.addresses.entityProvider) && token.externalTokenId === BigInt(targetId));
+		normalize(token.address) === normalize(jadapter.addresses.entityRegistry) && token.externalTokenId === BigInt(targetId));
 	// Mirror on-chain anti-flash-loan voting snapshot (`block.timestamp - 1`).
 	const snapshotTs = Math.max(0, Number(latestBlock.timestamp) - 1);
 	const [support, ownReserve] = control
@@ -217,11 +217,11 @@ export async function proposeTakeover(entityId: string, signerId: string, target
 	const boardHash = normalize(xln.hashBoard(encodedBoard));
 	const jadapter = await hostedJAdapter(entityId, signerId);
 	// proposeBoard accepts only committed (on-chain validated) board preimages.
-	if (!(await jadapter.entityProvider.committedBoards(boardHash))) {
-		const commitReceipt = await (await jadapter.entityProvider.commitBoard(encodedBoard)).wait();
+	if (!(await jadapter.entityRegistry.committedBoards(boardHash))) {
+		const commitReceipt = await (await jadapter.entityRegistry.commitBoard(encodedBoard)).wait();
 		if (commitReceipt?.status !== 1) throw new Error(`BOARD_COMMIT_FAILED:${boardHash}`);
 	}
-	const actionNonce = BigInt(await jadapter.entityProvider.controlActionNonces(replica.state.entityId)) + 1n;
+	const actionNonce = BigInt(await jadapter.entityRegistry.controlActionNonces(replica.state.entityId)) + 1n;
 	const input = buildControlBoardProposalInput({
 		shareholderEntityId: xln.toEntityId(entityId),
 		signerId: normalize(signerId),

@@ -47,7 +47,7 @@ const expectBoard = async (page: Page, board: { entityId: string; signerId: stri
   await expect(kv('Signer').locator('button')).toHaveAttribute('title', `${board.signerId} · tap to copy`);
   await expect(kv('Signer')).toContainText(`weight ${board.weight}`);
   await expect(kv('Signer').locator('.chip')).toHaveText('you');
-  await expect(card).toContainText('Register it on the EntityProvider to issue shares or change owners.');
+  await expect(card).toContainText('Register it on the EntityRegistry to issue shares or change owners.');
   // Shares exist only for a registered entity: a lazy one has issued none.
   await expect(page.getByTestId('shares')).toHaveCount(0);
   await expect(page.getByTestId('release-shares')).toHaveCount(0);

@@ -25,7 +25,7 @@
     ticker: string;
     rpcs: string[];
     blockTimeMs: number;
-    entityProviderDeploymentBlock?: number;
+    entityRegistryDeploymentBlock?: number;
     contracts?: JMachineConfig['contracts'];
   };
 
@@ -37,7 +37,7 @@
       rpcs: string[];
       blockTimeMs: number;
       ticker: string;
-      entityProviderDeploymentBlock?: number;
+      entityRegistryDeploymentBlock?: number;
       contracts?: JMachineConfig['contracts'];
       deploy?: boolean;
     };
@@ -61,7 +61,7 @@
   let advancedError = '';
   let advancedJsonDirty = false;
   let advancedContracts: JMachineConfig['contracts'] | undefined;
-  let advancedEntityProviderDeploymentBlock: number | undefined;
+  let advancedEntityRegistryDeploymentBlock: number | undefined;
   let deploySelectedNetworkId: number | null = null;
   let deployNotice = '';
   $: submitBusy = isCreating || busy;
@@ -107,8 +107,8 @@
     ticker: fields.ticker,
     rpcs: fields.rpcs,
     blockTimeMs: fields.blockTimeMs,
-    ...(fields.entityProviderDeploymentBlock !== undefined
-      ? { entityProviderDeploymentBlock: fields.entityProviderDeploymentBlock }
+    ...(fields.entityRegistryDeploymentBlock !== undefined
+      ? { entityRegistryDeploymentBlock: fields.entityRegistryDeploymentBlock }
       : {}),
     ...(fields.contracts ? { contracts: fields.contracts } : {}),
     createdAt: deriveJMachineCreatedAt({
@@ -134,8 +134,8 @@
     ticker,
     rpcs,
     blockTimeMs,
-    ...(advancedEntityProviderDeploymentBlock !== undefined
-      ? { entityProviderDeploymentBlock: advancedEntityProviderDeploymentBlock }
+    ...(advancedEntityRegistryDeploymentBlock !== undefined
+      ? { entityRegistryDeploymentBlock: advancedEntityRegistryDeploymentBlock }
       : {}),
     ...(advancedContracts ? { contracts: advancedContracts } : {}),
   });
@@ -179,7 +179,7 @@
     rpcTextarea = net.rpcs.join('\n');
     name = net.name.toLowerCase().replace(/\s+/g, '-');
     advancedContracts = undefined;
-    advancedEntityProviderDeploymentBlock = undefined;
+    advancedEntityRegistryDeploymentBlock = undefined;
     deploySelectedNetworkId = net.chainId;
     advancedJsonDirty = false;
     error = '';
@@ -197,7 +197,7 @@
       name = parsed.name;
       // Custom advanced JSON can carry a chain-specific value even when no preset exists.
       advancedContracts = parsed.contracts;
-      advancedEntityProviderDeploymentBlock = parsed.entityProviderDeploymentBlock;
+      advancedEntityRegistryDeploymentBlock = parsed.entityRegistryDeploymentBlock;
       advancedError = '';
       advancedJsonDirty = false;
     } catch (err) {
@@ -251,8 +251,8 @@
         rpcs: config.rpcs,
         blockTimeMs: config.blockTimeMs,
         ticker: config.ticker,
-        ...(config.entityProviderDeploymentBlock !== undefined
-          ? { entityProviderDeploymentBlock: config.entityProviderDeploymentBlock }
+        ...(config.entityRegistryDeploymentBlock !== undefined
+          ? { entityRegistryDeploymentBlock: config.entityRegistryDeploymentBlock }
           : {}),
         ...(config.contracts ? { contracts: config.contracts } : {}),
         ...(deployRequested ? { deploy: true } : {}),

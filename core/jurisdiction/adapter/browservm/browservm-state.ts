@@ -32,7 +32,7 @@ export type BrowserVmChainCheckpoint = {
   blockHeight: number;
   blockHash: string;
   blockTimestamp: number;
-  entityProviderDeploymentBlock: number;
+  entityRegistryDeploymentBlock: number;
   blockHashes: Array<[number, string]>;
   blockReceiptRoots: Array<[number, string]>;
   txReceipts: Array<[string, BrowserVmStoredReceipt]>;
@@ -44,11 +44,11 @@ export type BrowserVmSerializedState = {
   stateRoot: string;
   trieData: Array<[string, string]>;
   nonce: string;
-  entityProviderDeploymentBlock: number;
+  entityRegistryDeploymentBlock: number;
   chain: BrowserVmChainCheckpoint;
   addresses: {
     depository: string;
-    entityProvider: string;
+    entityRegistry: string;
   };
 };
 
@@ -131,7 +131,7 @@ const decodeStringPairArray = (value: unknown, code: string): Array<[number, str
 const decodeBrowserVmChainCheckpoint = (value: unknown): BrowserVmChainCheckpoint => {
   const chain = boundaryRecord(value, 'BROWSERVM_CHECKPOINT_INVALID');
   exactBoundaryKeys(chain, [
-    'blockHeight', 'blockHash', 'blockTimestamp', 'entityProviderDeploymentBlock',
+    'blockHeight', 'blockHash', 'blockTimestamp', 'entityRegistryDeploymentBlock',
     'blockHashes', 'blockReceiptRoots', 'txReceipts',
   ], 'BROWSERVM_CHECKPOINT_FIELDS_INVALID');
   if (!Array.isArray(chain['txReceipts'])) throw new Error('BROWSERVM_CHECKPOINT_RECEIPTS_INVALID');
@@ -139,9 +139,9 @@ const decodeBrowserVmChainCheckpoint = (value: unknown): BrowserVmChainCheckpoin
     blockHeight: boundaryInteger(chain['blockHeight'], 'BROWSERVM_CHECKPOINT_HEIGHT_INVALID'),
     blockHash: boundaryString(chain['blockHash'], 'BROWSERVM_CHECKPOINT_HASH_INVALID'),
     blockTimestamp: boundaryInteger(chain['blockTimestamp'], 'BROWSERVM_CHECKPOINT_TIMESTAMP_INVALID'),
-    entityProviderDeploymentBlock: boundaryInteger(
-      chain['entityProviderDeploymentBlock'],
-      'BROWSERVM_CHECKPOINT_ENTITY_PROVIDER_BLOCK_INVALID',
+    entityRegistryDeploymentBlock: boundaryInteger(
+      chain['entityRegistryDeploymentBlock'],
+      'BROWSERVM_CHECKPOINT_ENTITY_REGISTRY_BLOCK_INVALID',
     ),
     blockHashes: decodeStringPairArray(chain['blockHashes'], 'BROWSERVM_CHECKPOINT_BLOCK_HASHES_INVALID'),
     blockReceiptRoots: decodeStringPairArray(
@@ -162,12 +162,12 @@ export const decodeBrowserVmSerializedState = (value: unknown): BrowserVmSeriali
   const state = boundaryRecord(value, 'BROWSERVM_STATE_INVALID');
   exactBoundaryKeys(state, [
     'version', 'chainId', 'stateRoot', 'trieData', 'nonce',
-    'entityProviderDeploymentBlock', 'chain', 'addresses',
+    'entityRegistryDeploymentBlock', 'chain', 'addresses',
   ], 'BROWSERVM_STATE_FIELDS_INVALID');
   if (state['version'] !== BROWSERVM_CONTRACT_VERSION) throw new Error('BROWSERVM_STATE_VERSION_INVALID');
   if (!Array.isArray(state['trieData'])) throw new Error('BROWSERVM_STATE_TRIE_INVALID');
   const addresses = boundaryRecord(state['addresses'], 'BROWSERVM_STATE_ADDRESSES_INVALID');
-  exactBoundaryKeys(addresses, ['depository', 'entityProvider'], 'BROWSERVM_STATE_ADDRESS_FIELDS_INVALID');
+  exactBoundaryKeys(addresses, ['depository', 'entityRegistry'], 'BROWSERVM_STATE_ADDRESS_FIELDS_INVALID');
   return {
     version: BROWSERVM_CONTRACT_VERSION,
     chainId: boundaryInteger(state['chainId'], 'BROWSERVM_STATE_CHAIN_ID_INVALID'),
@@ -180,14 +180,14 @@ export const decodeBrowserVmSerializedState = (value: unknown): BrowserVmSeriali
       ];
     }),
     nonce: boundaryString(state['nonce'], 'BROWSERVM_STATE_NONCE_INVALID'),
-    entityProviderDeploymentBlock: boundaryInteger(
-      state['entityProviderDeploymentBlock'],
-      'BROWSERVM_STATE_ENTITY_PROVIDER_BLOCK_INVALID',
+    entityRegistryDeploymentBlock: boundaryInteger(
+      state['entityRegistryDeploymentBlock'],
+      'BROWSERVM_STATE_ENTITY_REGISTRY_BLOCK_INVALID',
     ),
     chain: decodeBrowserVmChainCheckpoint(state['chain']),
     addresses: {
       depository: boundaryString(addresses['depository'], 'BROWSERVM_STATE_DEPOSITORY_INVALID'),
-      entityProvider: boundaryString(addresses['entityProvider'], 'BROWSERVM_STATE_ENTITY_PROVIDER_INVALID'),
+      entityRegistry: boundaryString(addresses['entityRegistry'], 'BROWSERVM_STATE_ENTITY_REGISTRY_INVALID'),
     },
   };
 };

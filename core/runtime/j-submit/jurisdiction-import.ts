@@ -58,14 +58,14 @@ const findJurisdictionReplica = (
 
 export const assertReplicaMatchesRequest = (
   replica: JReplica,
-  request: Pick<JurisdictionImportRequest, 'name' | 'chainId' | 'entityProviderDeploymentBlock' | 'contracts'>,
+  request: Pick<JurisdictionImportRequest, 'name' | 'chainId' | 'entityRegistryDeploymentBlock' | 'contracts'>,
 ): void => {
   if (Number(replica.chainId) !== request.chainId) {
     throw new Error(`IMPORT_J_EXISTING_CHAIN_CONFLICT:${request.name}`);
   }
   if (
-    request.entityProviderDeploymentBlock !== undefined &&
-    Number(replica.entityProviderDeploymentBlock) !== request.entityProviderDeploymentBlock
+    request.entityRegistryDeploymentBlock !== undefined &&
+    Number(replica.entityRegistryDeploymentBlock) !== request.entityRegistryDeploymentBlock
   ) {
     throw new Error(`IMPORT_J_EXISTING_DEPLOYMENT_BLOCK_CONFLICT:${request.name}`);
   }
@@ -173,9 +173,9 @@ const validateImportResult = (
   }
   for (const [label, value] of [
     ['WATCHER_CONFIRMATION_DEPTH', raw.watcherConfirmationDepth],
-    ['ENTITY_PROVIDER_DEPLOYMENT_BLOCK', raw.entityProviderDeploymentBlock],
+    ['ENTITY_REGISTRY_DEPLOYMENT_BLOCK', raw.entityRegistryDeploymentBlock],
   ] as const) {
-    const minimum = label === 'ENTITY_PROVIDER_DEPLOYMENT_BLOCK' ? 1 : 0;
+    const minimum = label === 'ENTITY_REGISTRY_DEPLOYMENT_BLOCK' ? 1 : 0;
     if (!Number.isSafeInteger(value) || value < minimum) {
       throw new Error(`IMPORT_J_RESULT_${label}_INVALID:${String(value)}`);
     }
@@ -193,7 +193,7 @@ const assertReplicaMatchesResult = (
     replica.blockNumber.toString() !== result.blockNumber ||
     Number(replica.watcherConfirmationDepth) !== result.watcherConfirmationDepth ||
     replica.watcherReceiptCommitment !== result.watcherReceiptCommitment ||
-    Number(replica.entityProviderDeploymentBlock) !== result.entityProviderDeploymentBlock ||
+    Number(replica.entityRegistryDeploymentBlock) !== result.entityRegistryDeploymentBlock ||
     safeStringify(replica.tokenRegistry) !== safeStringify(result.tokenRegistry)
   ) throw new Error(`IMPORT_J_RESULT_EXISTING_REPLICA_CONFLICT:${result.name}`);
 };
@@ -243,7 +243,7 @@ export const applyCompleteImportJurisdiction = (
       ...(result.blockTimeMs ? { blockTimeMs: result.blockTimeMs } : {}),
       lastBlockTimestamp: env.state.timestamp,
       position: { x: 0, y: 50, z: 0 },
-      entityProviderDeploymentBlock: result.entityProviderDeploymentBlock,
+      entityRegistryDeploymentBlock: result.entityRegistryDeploymentBlock,
       contracts: structuredClone(result.contracts),
       rpcs: [...result.rpcs],
       chainId: result.chainId,
@@ -266,9 +266,9 @@ const resolveInitialBlockNumber = async (
 ): Promise<bigint> => {
   if (!request.startAtCurrentBlock) {
     if (request.rpcs.length === 0) return 0n;
-    const deploymentBlock = request.entityProviderDeploymentBlock;
+    const deploymentBlock = request.entityRegistryDeploymentBlock;
     if (deploymentBlock === undefined) {
-      throw new JurisdictionImportRejectedError('IMPORT_J_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_REQUIRED', request.name);
+      throw new JurisdictionImportRejectedError('IMPORT_J_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_REQUIRED', request.name);
     }
     return BigInt(deploymentBlock - 1);
   }
@@ -334,8 +334,8 @@ const buildJurisdictionImportAdapterConfig = (
     contracts,
     rpcs: request.rpcs,
     chainId: request.chainId,
-    ...(request.entityProviderDeploymentBlock !== undefined
-      ? { entityProviderDeploymentBlock: request.entityProviderDeploymentBlock }
+    ...(request.entityRegistryDeploymentBlock !== undefined
+      ? { entityRegistryDeploymentBlock: request.entityRegistryDeploymentBlock }
       : {}),
   };
   return config;
@@ -367,9 +367,9 @@ const buildPreparedJurisdictionImportResult = async (
   if (!isBrowserVM && stateRootBytes !== null) {
     throw new JurisdictionImportRejectedError('IMPORT_J_RPC_STATE_ROOT_UNEXPECTED', request.name);
   }
-  const entityProviderDeploymentBlock = adapter.entityProviderDeploymentBlock;
-  if (!Number.isSafeInteger(entityProviderDeploymentBlock) || entityProviderDeploymentBlock < 1) {
-    throw new JurisdictionImportRejectedError('IMPORT_J_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_INVALID', request.name);
+  const entityRegistryDeploymentBlock = adapter.entityRegistryDeploymentBlock;
+  if (!Number.isSafeInteger(entityRegistryDeploymentBlock) || entityRegistryDeploymentBlock < 1) {
+    throw new JurisdictionImportRejectedError('IMPORT_J_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_INVALID', request.name);
   }
   const browserVMState = isBrowserVM ? await adapter.dumpState() : undefined;
   const tokenRegistry = await adapter.getTokenRegistry();
@@ -389,7 +389,7 @@ const buildPreparedJurisdictionImportResult = async (
     watcherConfirmationDepth,
     ...(adapter.mode === 'tron' ? { watcherReceiptCommitment: 'tron-rpc-attested' as const } : {}),
     tokenRegistry,
-    entityProviderDeploymentBlock,
+    entityRegistryDeploymentBlock,
     contracts,
     ...(browserVMState && typeof browserVMState !== 'string'
       ? { browserVMState: structuredClone(browserVMState) }

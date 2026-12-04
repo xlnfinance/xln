@@ -2192,7 +2192,7 @@
               "blockTimeMs": 1000,
               "chainId": 31337,
               "depositoryAddress": "0x8181818181818181818181818181818181818181",
-              "entityProviderAddress": "0x8282828282828282828282828282828282828282",
+              "entityRegistryAddress": "0x8282828282828282828282828282828282828282",
               "name": "GroupE"
             },
             "signerId": "0x12b4da4328d92da7183644bfe04bd37d1baf666b",
@@ -2221,7 +2221,7 @@
               "blockTimeMs": 1000,
               "chainId": 31337,
               "depositoryAddress": "0x8181818181818181818181818181818181818181",
-              "entityProviderAddress": "0x8282828282828282828282828282828282828282",
+              "entityRegistryAddress": "0x8282828282828282828282828282828282828282",
               "name": "GroupE"
             },
             "signerId": "0x074fbcddee1f8b61703b11e5bdc661a335d12dab",

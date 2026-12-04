@@ -10,8 +10,8 @@ type BrowserVmIoMethod =
   | 'getAccountInfo'
   | 'getEntityNonce'
   | 'hasProcessedBatch'
-  | 'getEntityProviderActionNonce'
-  | 'getEntityProviderActionReceipt'
+  | 'getEntityRegistryActionNonce'
+  | 'getEntityRegistryActionReceipt'
   | 'isEntityRegistered'
   | 'getTokenRegistry'
   | 'readWalletSnapshot'
@@ -56,11 +56,11 @@ export const createBrowserVmIoMethods = (
   async hasProcessedBatch(entityId, batchHash, entityNonce) {
     return browserVM.hasProcessedBatch(toEntityId(entityId), batchHash, entityNonce);
   },
-  async getEntityProviderActionNonce(entityId) {
-    return await browserVM.getEntityProviderActionNonce(toEntityId(entityId));
+  async getEntityRegistryActionNonce(entityId) {
+    return await browserVM.getEntityRegistryActionNonce(toEntityId(entityId));
   },
-  async getEntityProviderActionReceipt(entityId, actionNonce) {
-    return browserVM.getEntityProviderActionReceipt(
+  async getEntityRegistryActionReceipt(entityId, actionNonce) {
+    return browserVM.getEntityRegistryActionReceipt(
       toEntityId(entityId),
       actionNonce,
     );

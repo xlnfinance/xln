@@ -114,7 +114,7 @@ export const waitFor = async (label: string, predicate: () => boolean, timeoutMs
 export const connectChains = async (env: RuntimeReplica) => {
   const entries = Object.values((await loadJurisdictionsAsync()).jurisdictions);
   for (const entry of entries) {
-    assert(entry.entityProviderDeploymentBlock !== undefined, `Missing deployment receipt: ${entry.name}`);
+    assert(entry.entityRegistryDeploymentBlock !== undefined, `Missing deployment receipt: ${entry.name}`);
     if (!env.state.jReplicas.has(entry.name))
       runtime.enqueueRuntimeInput(env, {
         runtimeTxs: [
@@ -126,7 +126,7 @@ export const connectChains = async (env: RuntimeReplica) => {
               ticker: entry.currency,
               rpcs: [entry.rpc],
               blockTimeMs: entry.blockTimeMs,
-              entityProviderDeploymentBlock: entry.entityProviderDeploymentBlock,
+              entityRegistryDeploymentBlock: entry.entityRegistryDeploymentBlock,
               contracts: entry.contracts,
             },
           },
@@ -147,15 +147,15 @@ export const createParties = async (
   for (const owner of owners) {
     if (env.state.eReplicas.has(`${owner.entityId}:${owner.signerId}`)) continue;
     const network = env.state.jReplicas.get(owner.network);
-    assert(network?.contracts?.depository && network.contracts.entityProvider);
-    assert(network.entityProviderDeploymentBlock !== undefined);
+    assert(network?.contracts?.depository && network.contracts.entityRegistry);
+    assert(network.entityRegistryDeploymentBlock !== undefined);
     const jurisdiction = {
       name: owner.network,
       address: network.contracts.depository,
       depositoryAddress: network.contracts.depository,
-      entityProviderAddress: network.contracts.entityProvider,
+      entityRegistryAddress: network.contracts.entityRegistry,
       chainId: Number(network.chainId),
-      entityProviderDeploymentBlock: network.entityProviderDeploymentBlock,
+      entityRegistryDeploymentBlock: network.entityRegistryDeploymentBlock,
     };
     const { config } = runtime.createLazyEntity(owner.name, [owner.signerId], 1n, jurisdiction, env);
     await wallet.send({

@@ -67,7 +67,7 @@ pub enum HashType {
     Profile,
     JBatch,
     HashLadderReveal,
-    EntityProviderAction,
+    EntityRegistryAction,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -220,7 +220,7 @@ impl HashType {
             Self::Profile => "profile",
             Self::JBatch => "jBatch",
             Self::HashLadderReveal => "hashLadderReveal",
-            Self::EntityProviderAction => "entityProviderAction",
+            Self::EntityRegistryAction => "entityRegistryAction",
         }
     }
 }

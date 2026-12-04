@@ -1,6 +1,6 @@
 import { ethers } from 'ethers';
 
-import { EntityProvider__factory } from '../../../jurisdictions/typechain-types';
+import { EntityRegistry__factory } from '../../../jurisdictions/typechain-types';
 import type { CertifiedRegistrationEvidence } from '../../types/jurisdiction-runtime';
 import type { EntityState, JurisdictionConfig } from '../../entity/types';
 import type { RuntimeReplica } from '../../runtime/types';
@@ -47,13 +47,13 @@ export const installCanonicalRegistrationEvidence = async (
   const replica = Array.from(env.state.jReplicas.values()).find(candidate => (
     candidate.chainId === jurisdiction.chainId &&
     candidate.contracts?.depository?.toLowerCase() === jurisdiction.depositoryAddress.toLowerCase() &&
-    candidate.contracts?.entityProvider?.toLowerCase() === jurisdiction.entityProviderAddress.toLowerCase() &&
+    candidate.contracts?.entityRegistry?.toLowerCase() === jurisdiction.entityRegistryAddress.toLowerCase() &&
     candidate.watcherConfirmationDepth !== undefined
   ));
   if (!replica || replica.watcherConfirmationDepth === undefined) {
     throw new Error(`TEST_REGISTRATION_EVIDENCE_STACK_MISSING:${stackKey}`);
   }
-  const iface = EntityProvider__factory.createInterface();
+  const iface = EntityRegistry__factory.createInterface();
   const encoded = source === 'EntityRegistered'
     ? iface.encodeEventLog(iface.getEvent('EntityRegistered'), [entityId, BigInt(entityId), boardHash])
     : iface.encodeEventLog(iface.getEvent('FoundationBootstrapped'), [
@@ -74,7 +74,7 @@ export const installCanonicalRegistrationEvidence = async (
     cumulativeGasUsed: 21_000,
     logsBloom: zeroBloom,
     logs: [{
-      address: jurisdiction.entityProviderAddress,
+      address: jurisdiction.entityRegistryAddress,
       topics: encoded.topics,
       data: encoded.data,
       blockNumber: activationHeight,
@@ -88,7 +88,7 @@ export const installCanonicalRegistrationEvidence = async (
   const proof = (await createCanonicalReceiptProofs([receipt], receiptsRoot)).get(0);
   if (!proof) throw new Error('TEST_REGISTRATION_EVIDENCE_PROOF_MISSING');
   const log: AuthenticatedRpcLog = {
-    address: jurisdiction.entityProviderAddress.toLowerCase(),
+    address: jurisdiction.entityRegistryAddress.toLowerCase(),
     topics: encoded.topics.map(topic => topic.toLowerCase()),
     data: encoded.data.toLowerCase(),
     blockNumber: activationHeight,
@@ -128,7 +128,7 @@ export const installCanonicalRegisteredBoardAuthority = async (
     { activationHeight: options.activationHeight },
   );
   const foundationHeight = Number(
-    jurisdiction.entityProviderDeploymentBlock ?? evidence.activationHeight - 1,
+    jurisdiction.entityRegistryDeploymentBlock ?? evidence.activationHeight - 1,
   );
   const events: JurisdictionEvent[] = [{
     type: 'FoundationBootstrapped',

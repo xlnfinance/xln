@@ -4,7 +4,7 @@ pragma solidity ^0.8.24;
 import {console} from "forge-std/Test.sol";
 import {XlnFixture} from "../helpers/XlnFixture.sol";
 import {XlnHanko} from "../helpers/XlnHanko.sol";
-import {DeltaTransformer} from "../../../modules/DeltaTransformer.sol";
+import {ClauseEvaluator} from "../../../modules/ClauseEvaluator.sol";
 import "../../../modules/Types.sol";
 
 /// @notice Task item 5: does every MAX_BATCH_* cap actually bound *gas*, or only
@@ -259,23 +259,23 @@ contract BatchBoundsTest is XlnFixture {
   /// branch, not a proven upper bound for every custom transformer/reveal branch.
   function test_gas_oversizedMixedDimensionsExceedNewAdmissionBudget() public {
     ProofBody memory pb = _proofBody(keccak256("mixed-seed"), 128, 1);
-    DeltaTransformer.Batch memory conditions;
-    conditions.payment = new DeltaTransformer.Payment[](32);
-    conditions.swap = new DeltaTransformer.Swap[](32);
-    conditions.pull = new DeltaTransformer.Pull[](18);
-    DeltaTransformer.Arguments memory args;
+    ClauseEvaluator.Batch memory conditions;
+    conditions.payment = new ClauseEvaluator.Payment[](32);
+    conditions.swap = new ClauseEvaluator.Swap[](32);
+    conditions.pull = new ClauseEvaluator.Pull[](18);
+    ClauseEvaluator.Arguments memory args;
     args.secrets = new bytes32[](32);
     args.fillRatios = new uint16[](32);
     for (uint256 i = 0; i < 32; i++) {
       args.secrets[i] = keccak256(abi.encode("mixed-secret", i));
       args.fillRatios[i] = 65535;
-      conditions.payment[i] = DeltaTransformer.Payment({
+      conditions.payment[i] = ClauseEvaluator.Payment({
         deltaIndex: i,
         amount: SignedAmount(false, 1),
         revealedUntilTimestamp: block.timestamp + DISPUTE_WINDOW_SECONDS + 100,
         hash: keccak256(abi.encode(args.secrets[i]))
       });
-      conditions.swap[i] = DeltaTransformer.Swap({
+      conditions.swap[i] = ClauseEvaluator.Swap({
         flags: 1,
         addDeltaIndex: i + 32,
         addAmount: 1,
@@ -284,7 +284,7 @@ contract BatchBoundsTest is XlnFixture {
       });
     }
     for (uint256 i = 0; i < 18; i++) {
-      conditions.pull[i] = DeltaTransformer.Pull({
+      conditions.pull[i] = ClauseEvaluator.Pull({
         deltaIndex: i + 96,
         amount: SignedAmount(false, 1),
         claimedRatio: 0,
@@ -299,7 +299,7 @@ contract BatchBoundsTest is XlnFixture {
       allowances[i] = Allowance(i, 2, 2);
     }
     pb.transformers = new TransformerClause[](1);
-    pb.transformers[0] = TransformerClause(address(deltaTransformer), abi.encode(conditions), allowances);
+    pb.transformers[0] = TransformerClause(address(clauseEvaluator), abi.encode(conditions), allowances);
     bytes[] memory arguments = new bytes[](1);
     arguments[0] = abi.encode(args);
     // This oversized shape is still contract-valid, but Account admission now refuses
@@ -360,7 +360,7 @@ contract BatchBoundsTest is XlnFixture {
     });
     vm.cool(address(dep));
     vm.cool(address(ep));
-    vm.cool(address(deltaTransformer));
+    vm.cool(address(clauseEvaluator));
     (bool ok, uint256 gasUsed, uint256 calldataBytes) = _rawSubmit(otherArgs.length == 0 ? 0 : 1, fin);
     console.log("disputeFinalize 1x128 ok:", ok);
     console.log("disputeFinalize 1x128 gas:", gasUsed);

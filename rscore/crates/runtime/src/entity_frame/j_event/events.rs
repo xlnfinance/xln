@@ -448,7 +448,7 @@ pub(super) fn normalize_event_data(kind: &str, data: &Map<String, Value>) -> Opt
             )?;
             (decoded["nonce"].as_i64()? >= 1).then_some(Value::Object(decoded))
         }
-        "EntityProviderActionExecuted" => {
+        "EntityRegistryActionExecuted" => {
             let mut decoded = decode_object(
                 data,
                 &[
@@ -465,7 +465,7 @@ pub(super) fn normalize_event_data(kind: &str, data: &Map<String, Value>) -> Opt
             insert(&mut decoded, "actionKind", int_value(action_kind));
             Some(Value::Object(decoded))
         }
-        "EntityProviderActionCancelled" => {
+        "EntityRegistryActionCancelled" => {
             let mut decoded = decode_object(
                 data,
                 &[

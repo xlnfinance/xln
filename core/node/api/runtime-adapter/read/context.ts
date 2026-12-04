@@ -210,20 +210,20 @@ export const jurisdictionSummary = (jurisdiction: unknown): RuntimeAdapterEntity
     address?: unknown;
     chainId?: unknown;
     depositoryAddress?: unknown;
-    entityProviderAddress?: unknown;
+    entityRegistryAddress?: unknown;
   };
   const name = String(value.name ?? '').trim();
   const address = String(value.address ?? '').trim();
   const chainId = value.chainId as number | string | undefined;
   const depositoryAddress = String(value.depositoryAddress ?? '').trim();
-  const entityProviderAddress = String(value.entityProviderAddress ?? '').trim();
-  if (!name && !address && chainId === undefined && !depositoryAddress && !entityProviderAddress) return undefined;
+  const entityRegistryAddress = String(value.entityRegistryAddress ?? '').trim();
+  if (!name && !address && chainId === undefined && !depositoryAddress && !entityRegistryAddress) return undefined;
   return {
     ...(name ? { name } : {}),
     ...(address ? { address } : {}),
     ...(chainId !== undefined ? { chainId } : {}),
     ...(depositoryAddress ? { depositoryAddress } : {}),
-    ...(entityProviderAddress ? { entityProviderAddress } : {}),
+    ...(entityRegistryAddress ? { entityRegistryAddress } : {}),
   };
 };
 

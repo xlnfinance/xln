@@ -45,7 +45,7 @@ library HankoVerifier {
     // placeholder, which must then be a CONTRACT address, prove its vote via
     // ERC-1271 and count its full weight. Signature agility lives here: smart
     // accounts, P-256/passkey wallets and future post-quantum wrapper contracts
-    // join a board with no new EntityProvider and no new identities.
+    // join a board with no new EntityRegistry and no new identities.
     bytes[] memberSignatures;
   }
 

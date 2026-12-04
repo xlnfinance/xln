@@ -1,14 +1,14 @@
 export interface JurisdictionConfig {
   address: string;
   name: string;
-  entityProviderAddress: string;
+  entityRegistryAddress: string;
   depositoryAddress: string;
   chainId?: number;
   blockTimeMs?: number;
   /** First J block relevant to this registered entity's history. */
   registrationBlock?: number;
-  /** Authenticated history scan starts at this EntityProvider deployment block. */
-  entityProviderDeploymentBlock?: number;
+  /** Authenticated history scan starts at this EntityRegistry deployment block. */
+  entityRegistryDeploymentBlock?: number;
   /**
    * Committed minimum own-side Account response window this Entity accepts
    * when a peer proposes Account genesis. Absent means the role default

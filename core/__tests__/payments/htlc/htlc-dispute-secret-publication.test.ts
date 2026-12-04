@@ -27,12 +27,12 @@ const installTrustedJurisdiction = (env: ReturnType<typeof createEmptyEnv>): voi
   const replica = createJReplica(env, jurisdiction.name, jurisdiction.depositoryAddress!);
   replica.chainId = jurisdiction.chainId;
   replica.contracts = { ...replica.contracts, depository: jurisdiction.depositoryAddress };
-  replica.contracts = { ...replica.contracts, entityProvider: jurisdiction.entityProviderAddress };
+  replica.contracts = { ...replica.contracts, entityRegistry: jurisdiction.entityRegistryAddress };
   replica.contracts = {
     account: addr('52'),
     depository: jurisdiction.depositoryAddress!,
-    entityProvider: jurisdiction.entityProviderAddress!,
-    deltaTransformer: transformerAddress,
+    entityRegistry: jurisdiction.entityRegistryAddress!,
+    clauseEvaluator: transformerAddress,
   };
 };
 

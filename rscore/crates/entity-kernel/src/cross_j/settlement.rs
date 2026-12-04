@@ -1,6 +1,6 @@
 use super::*;
 
-// Same inclusive deadline and signed claimed-ratio floor as DeltaTransformer
+// Same inclusive deadline and signed claimed-ratio floor as ClauseEvaluator
 // and TS resolveFinalizedPullFillRatio. Dispute start never bounds publication.
 fn settled_ratio(
     pull: &SignedProofPull,
@@ -105,14 +105,14 @@ pub(crate) fn terminalize_finalized_routes(
         } else {
             let expected = expected.ok_or_else(|| invalid(kind, "FINALITY_PULL_MISSING"))?;
             let transformer = view
-                .delta_transformer
-                .ok_or_else(|| invalid(kind, "FINAL_DELTA_TRANSFORMER_MISSING"))?;
+                .clause_evaluator
+                .ok_or_else(|| invalid(kind, "FINAL_CLAUSE_EVALUATOR_MISSING"))?;
             if !body
                 .transformers
                 .iter()
                 .any(|clause| clause.transformer_address == transformer)
             {
-                return Err(invalid(kind, "FINAL_DELTA_TRANSFORMER_MISSING"));
+                return Err(invalid(kind, "FINAL_CLAUSE_EVALUATOR_MISSING"));
             }
             let pulls = decode_signed_proof_pulls(body, transformer, kind)?;
             match exact_signed_pull(&pulls, expected, target, kind)? {

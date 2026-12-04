@@ -110,7 +110,7 @@ export function resolveRuntimeJurisdictionConfig(
     for (const [field, supplied, selected] of [
       ['chainId', current.chainId, replica.chainId],
       ['depositoryAddress', current.depositoryAddress, replica.contracts?.depository],
-      ['entityProviderAddress', current.entityProviderAddress, replica.contracts?.entityProvider],
+      ['entityRegistryAddress', current.entityRegistryAddress, replica.contracts?.entityRegistry],
     ] as const) {
       if (supplied !== undefined && String(supplied).toLowerCase() !== String(selected).toLowerCase()) {
         throw rejectFailure('ENTITY_JURISDICTION_BINDING_MISMATCH', `ENTITY_JURISDICTION_BINDING_MISMATCH:${field}`);
@@ -122,9 +122,9 @@ export function resolveRuntimeJurisdictionConfig(
     replica?.contracts?.depository,
     current?.depositoryAddress,
   );
-  const entityProviderAddress = firstUsableContractAddress(
-    replica?.contracts?.entityProvider,
-    current?.entityProviderAddress,
+  const entityRegistryAddress = firstUsableContractAddress(
+    replica?.contracts?.entityRegistry,
+    current?.entityRegistryAddress,
   );
   const rawChainId = firstDefined<number | bigint>(
     replica?.chainId,
@@ -134,9 +134,9 @@ export function resolveRuntimeJurisdictionConfig(
     typeof rawChainId === 'bigint'
       ? Number(rawChainId)
       : (typeof rawChainId === 'number' && Number.isFinite(rawChainId) ? rawChainId : undefined);
-  const entityProviderDeploymentBlock = firstDefined<number>(
-    replica?.entityProviderDeploymentBlock,
-    current?.entityProviderDeploymentBlock,
+  const entityRegistryDeploymentBlock = firstDefined<number>(
+    replica?.entityRegistryDeploymentBlock,
+    current?.entityRegistryDeploymentBlock,
   );
   const blockTimeMs = firstDefined(current?.blockTimeMs, replica?.blockTimeMs);
 
@@ -150,7 +150,7 @@ export function resolveRuntimeJurisdictionConfig(
     name ? `jreplica://${name}` : undefined,
   );
 
-  if (!name || !address || !depositoryAddress || !entityProviderAddress) {
+  if (!name || !address || !depositoryAddress || !entityRegistryAddress) {
     return current;
   }
 
@@ -158,11 +158,11 @@ export function resolveRuntimeJurisdictionConfig(
     ...current,
     name,
     address,
-    entityProviderAddress,
+    entityRegistryAddress,
     depositoryAddress,
     ...(chainId !== undefined ? { chainId } : {}),
     ...(blockTimeMs !== undefined ? { blockTimeMs } : {}),
-    ...(entityProviderDeploymentBlock !== undefined ? { entityProviderDeploymentBlock } : {}),
+    ...(entityRegistryDeploymentBlock !== undefined ? { entityRegistryDeploymentBlock } : {}),
   };
 }
 
@@ -186,9 +186,9 @@ export function requireRuntimeJurisdictionConfigByName(
   const candidate: JurisdictionConfig = {
     name: replica.name || configuredName,
     address: current?.address || replica.rpcs?.[0] || `jreplica://${replica.name || configuredName}`,
-    entityProviderAddress:
-      current?.entityProviderAddress ||
-      replica.contracts?.entityProvider ||
+    entityRegistryAddress:
+      current?.entityRegistryAddress ||
+      replica.contracts?.entityRegistry ||
       '',
     depositoryAddress:
       current?.depositoryAddress ||
@@ -203,10 +203,10 @@ export function requireRuntimeJurisdictionConfigByName(
     ),
     ...(current?.blockTimeMs !== undefined ? { blockTimeMs: current.blockTimeMs } : {}),
     ...(current?.registrationBlock !== undefined ? { registrationBlock: current.registrationBlock } : {}),
-    ...(current?.entityProviderDeploymentBlock !== undefined
-      ? { entityProviderDeploymentBlock: current.entityProviderDeploymentBlock }
-      : replica.entityProviderDeploymentBlock !== undefined
-          ? { entityProviderDeploymentBlock: replica.entityProviderDeploymentBlock }
+    ...(current?.entityRegistryDeploymentBlock !== undefined
+      ? { entityRegistryDeploymentBlock: current.entityRegistryDeploymentBlock }
+      : replica.entityRegistryDeploymentBlock !== undefined
+          ? { entityRegistryDeploymentBlock: replica.entityRegistryDeploymentBlock }
           : {}),
     ...(current?.accountDisputeFloorSeconds !== undefined
       ? { accountDisputeFloorSeconds: current.accountDisputeFloorSeconds }
@@ -227,7 +227,7 @@ export function requireRuntimeJurisdictionConfigByName(
   if (!resolved || !sameRequestedRef) {
     throw new Error(`ENTITY_JURISDICTION_RESOLVE_FAILED: ${configuredName}`);
   }
-  if (!resolved.depositoryAddress || !resolved.entityProviderAddress || !resolved.chainId) {
+  if (!resolved.depositoryAddress || !resolved.entityRegistryAddress || !resolved.chainId) {
     throw new Error(`ENTITY_JURISDICTION_INCOMPLETE: ${configuredName}`);
   }
   return resolved;

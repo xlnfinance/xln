@@ -14,9 +14,9 @@ export { compareEntityIds, isLeftEntity } from '../protocol/identity/entity-id';
 /**
  * Create a provider-scoped entity ID.
  * Universal format: keccak256(abi.encodePacked(provider, entityId)), so the
- * same boardHash under different EntityProviders never collides.
+ * same boardHash under different EntityRegistrys never collides.
  *
- * @param provider - EntityProvider contract address
+ * @param provider - EntityRegistry contract address
  * @param entityId - The entity's ID within that provider (32 bytes)
  * @returns Globally unique 32-byte hash
  */

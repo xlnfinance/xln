@@ -64,7 +64,7 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
       jurisdiction = createJurisdictionConfig(
         env.activeJurisdiction || DEMO_JURISDICTION_NAME,
         jadapter.addresses.depository,
-        jadapter.addresses.entityProvider,
+        jadapter.addresses.entityRegistry,
       );
     } catch (error) {
       if (!isScenarioJAdapterMissingError(error)) throw error;
@@ -80,7 +80,7 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
       jurisdiction = createJurisdictionConfig(
         jReplicaName,
         jadapter.addresses.depository,
-        jadapter.addresses.entityProvider,
+        jadapter.addresses.entityRegistry,
       );
     }
 
@@ -1042,7 +1042,7 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
     const charlie = { id: charlieEntityId, signer: charlieSigner };
     console.log(`✅ Created Charlie ${charlie.id.slice(-4)}\n`);
 
-    // Late replicas must ingest the exact EntityProvider history before they
+    // Late replicas must ingest the exact EntityRegistry history before they
     // accept registered counterparties. A local profile/config is never board
     // authority, and opening an account before this catch-up must fail closed.
     await processJEvents(env);
@@ -1148,7 +1148,7 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
     console.log(`✅ Created Hub2 ${hub2.id.slice(-4)}\n`);
 
     // Hub2 is imported after the watcher reached the chain tip. Replay the
-    // authenticated EntityProvider history before it accepts registered peers.
+    // authenticated EntityRegistry history before it accepts registered peers.
     await processJEvents(env);
     await converge(env);
 

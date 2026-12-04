@@ -179,7 +179,7 @@ pub(crate) fn apply(
         .filter(|row| {
             row[1]["chainId"] == j["chainId"]
                 && row[1]["contracts"]["depository"] == j["depositoryAddress"]
-                && row[1]["contracts"]["entityProvider"] == j["entityProviderAddress"]
+                && row[1]["contracts"]["entityRegistry"] == j["entityRegistryAddress"]
         })
         .collect::<Vec<_>>();
     if local.len() != 1 {
@@ -233,7 +233,7 @@ pub(crate) fn apply(
         }
         let mut entity = EntityStateSlice::empty(entity_text, timestamp);
         entity.entity_encryption_public_key = public;
-        entity.last_finalized_j_height = j["entityProviderDeploymentBlock"]
+        entity.last_finalized_j_height = j["entityRegistryDeploymentBlock"]
             .as_u64()
             .unwrap_or(0)
             .saturating_sub(1);

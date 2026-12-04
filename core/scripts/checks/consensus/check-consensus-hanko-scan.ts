@@ -113,7 +113,7 @@ const rpcAdapterPaths = [
 const rpcAdapterPath = rpcAdapterPaths.join(', ');
 const depositoryPath = 'jurisdictions/modules/Depository.sol';
 const depositoryBoundsPath = 'jurisdictions/modules/DepositoryBounds.sol';
-const accountContractPath = 'jurisdictions/modules/Account.sol';
+const accountContractPath = 'jurisdictions/modules/Court.sol';
 const auditDocPath = 'docs/security/consensus-hanko-scan.md';
 
 const accountConsensus = accountConsensusPaths.map(readText).join('\n');

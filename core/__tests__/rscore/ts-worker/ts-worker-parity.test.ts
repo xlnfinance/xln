@@ -65,9 +65,9 @@ const PARITY_JURISDICTION: JReplica = {
   ],
   contracts: {
     depository: `0x${'dd'.repeat(20)}`,
-    entityProvider: `0x${'ee'.repeat(20)}`,
+    entityRegistry: `0x${'ee'.repeat(20)}`,
     account: `0x${'98'.repeat(20)}`,
-    deltaTransformer: `0x${'99'.repeat(20)}`,
+    clauseEvaluator: `0x${'99'.repeat(20)}`,
   },
 };
 

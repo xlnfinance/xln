@@ -8,11 +8,11 @@ export type ApiJurisdictionConfig = {
   rpc?: string;
   rpcs?: string[];
   blockTimeMs?: number;
-  entityProviderDeploymentBlock?: number;
+  entityRegistryDeploymentBlock?: number;
   currency?: string;
   contracts?: {
     depository?: string;
-    entityProvider?: string;
+    entityRegistry?: string;
     [key: string]: string | undefined;
   };
 };
@@ -116,7 +116,7 @@ export const listUsableJurisdictions = (
     const status = String(config.status || 'active').trim().toLowerCase();
     return (
       status === 'active' &&
-      Boolean(config.contracts?.depository && config.contracts?.entityProvider && (config.rpc || config.rpcs?.[0]))
+      Boolean(config.contracts?.depository && config.contracts?.entityRegistry && (config.rpc || config.rpcs?.[0]))
     );
   });
   if (entries.length === 0) throw new Error('No usable jurisdictions from /api/jurisdictions');

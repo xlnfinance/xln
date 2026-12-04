@@ -7,7 +7,7 @@ const placeholderFor = (name: string): string => `__$${ethers.id(name).slice(2, 
 
 describe('RPC artifact bytecode linking', () => {
   test('links each solc placeholder to its own library address', () => {
-    const accountName = 'contracts/Account.sol:Account';
+    const accountName = 'contracts/Court.sol:Court';
     const boundsName = 'contracts/DepositoryBounds.sol:DepositoryBounds';
     const accountAddress = `0x${'11'.repeat(20)}`;
     const boundsAddress = `0x${'22'.repeat(20)}`;

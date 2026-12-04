@@ -1,28 +1,28 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
-  ENTITY_PROVIDER_ACTION_KIND,
-  encodeCancelEntityProviderActionHankoPayload,
+  ENTITY_REGISTRY_ACTION_KIND,
+  encodeCancelEntityRegistryActionHankoPayload,
 } from '../../../../hanko/onchain-domain';
 import { watchtowerMinSequenceRevokingAll } from '../../../../node/watchtower/store/appointments';
 
 const DOMAIN = {
   chainId: 8453,
-  entityProviderAddress: '0x6666666666666666666666666666666666666666',
+  entityRegistryAddress: '0x6666666666666666666666666666666666666666',
   boardEpoch: 11,
 } as const;
 
-describe('watchtower appointment fence (EntityProvider.setWatchtowerMinSequence)', () => {
+describe('watchtower appointment fence (EntityRegistry.setWatchtowerMinSequence)', () => {
   test('action kind 2 is cancellable on the shared entity action lane', () => {
-    expect(ENTITY_PROVIDER_ACTION_KIND.watchtowerMinSequence).toBe(2);
+    expect(ENTITY_REGISTRY_ACTION_KIND.watchtowerMinSequence).toBe(2);
     const cancelledActionHash = `0x${'ab'.repeat(32)}`;
-    expect(() => encodeCancelEntityProviderActionHankoPayload(DOMAIN, {
+    expect(() => encodeCancelEntityRegistryActionHankoPayload(DOMAIN, {
       entityNumber: 42,
       actionNonce: 4,
       cancelledActionHash,
       cancelledActionKind: 2,
     })).not.toThrow();
-    expect(() => encodeCancelEntityProviderActionHankoPayload(DOMAIN, {
+    expect(() => encodeCancelEntityRegistryActionHankoPayload(DOMAIN, {
       entityNumber: 42,
       actionNonce: 4,
       cancelledActionHash,

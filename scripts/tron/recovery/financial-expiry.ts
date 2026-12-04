@@ -71,7 +71,7 @@ try {
     const key = '0'.repeat(63) + '1';
     const foundation = await createJAdapter({ mode: 'tron', chainId: graph.chainId, rpcUrl: graph.chain.defaultRpc,
       tronFullHost: graph.chain.defaultFullHost, tronSolidityHost: graph.chain.defaultSolidityHost, privateKey: key,
-      fromReplica: { contracts: graph.contracts, entityProviderDeploymentBlock: graph.entityProviderDeploymentBlock } });
+      fromReplica: { contracts: graph.contracts, entityRegistryDeploymentBlock: graph.entityRegistryDeploymentBlock } });
     const fund = createEmptyBatch();
     fund.externalTokenToReserve.push({ entity: entityId, contractAddress: token.evm, tokenType: 0, externalTokenId: 0n, internalTokenId: 1, amount: 100n });
     const foundationId = zeroPadValue('0x01', 32);

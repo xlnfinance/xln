@@ -927,7 +927,7 @@ const initializeMarketMakerContexts = async (
           chainId: jurisdiction.chainId,
           ticker: 'XLN',
           rpcs: [resolveImportedJurisdictionRpc(jurisdiction)],
-          entityProviderDeploymentBlock: jurisdiction.entityProviderDeploymentBlock,
+          entityRegistryDeploymentBlock: jurisdiction.entityRegistryDeploymentBlock,
           blockTimeMs: requireJurisdictionBlockTimeMs(jurisdiction),
           contracts: jurisdiction.contracts,
           startAtCurrentBlock: false,

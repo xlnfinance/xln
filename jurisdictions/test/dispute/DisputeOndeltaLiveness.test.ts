@@ -3,14 +3,14 @@ import { PROOF_BODY_ABI } from '../../../core/protocol/dispute/proof-body.ts';
 import { expect } from 'chai';
 import hre from 'hardhat';
 import type { HardhatEthersSigner } from '@nomicfoundation/hardhat-ethers/signers.js';
-import type { Depository, EntityProvider } from '../../typechain-types/index.js';
+import type { Depository, EntityRegistry } from '../../typechain-types/index.js';
 import {
   buildSingleSignerHanko,
   canonicalAccountKey,
   computeDepositoryBatchHash,
   deriveHardhatPrivateKey,
   deployDepositoryStack,
-  deployEntityProvider,
+  deployEntityRegistry,
   emptyBatch,
   encodeBatch,
   foundationListExternalToken,
@@ -41,17 +41,17 @@ const actor = (signer: HardhatEthersSigner, index: number): Actor => ({
 const orderedActors = (first: Actor, second: Actor): [Actor, Actor] =>
   BigInt(first.entityId) < BigInt(second.entityId) ? [first, second] : [second, first];
 
-// Listing is a Foundation action routed through the EntityProvider (deployer
+// Listing is a Foundation action routed through the EntityRegistry (deployer
 // address 0 is the 1-of-1 Foundation board in every fixture).
-let entityProvider: EntityProvider;
+let entityRegistry: EntityRegistry;
 const listErc20 = async (depository: Depository, contractAddress: string): Promise<void> => {
-  await foundationListExternalToken(entityProvider, await depository.getAddress(), 0, contractAddress, 0);
+  await foundationListExternalToken(entityRegistry, await depository.getAddress(), 0, contractAddress, 0);
 };
 
 const deployFixture = async () => {
   const [signer0, signer1] = await ethers.getSigners();
-  entityProvider = await deployEntityProvider(signer0.address);
-  const { depository } = await deployDepositoryStack(await entityProvider.getAddress());
+  entityRegistry = await deployEntityRegistry(signer0.address);
+  const { depository } = await deployDepositoryStack(await entityRegistry.getAddress());
   return { depository, signer0, signer1 };
 };
 

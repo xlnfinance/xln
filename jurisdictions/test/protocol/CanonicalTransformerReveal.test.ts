@@ -4,7 +4,7 @@ import {
   buildSingleSignerHanko,
   computeDepositoryBatchHash,
   deployDepositoryStack,
-  deployEntityProvider,
+  deployEntityRegistry,
   deriveHardhatPrivateKey,
   emptyBatch,
   encodeBatch,
@@ -22,12 +22,12 @@ const { loadFixture } = networkHelpers;
 describe("canonical transformer secret reveal", function () {
   async function deployFixture() {
     const [admin, signer] = await ethers.getSigners();
-    const entityProvider = await deployEntityProvider(admin.address);
-    const { depository, deltaTransformer } = await deployDepositoryStack(await entityProvider.getAddress());
-    const ForeignFactory = await ethers.getContractFactory("DeltaTransformer");
+    const entityRegistry = await deployEntityRegistry(admin.address);
+    const { depository, clauseEvaluator } = await deployDepositoryStack(await entityRegistry.getAddress());
+    const ForeignFactory = await ethers.getContractFactory("ClauseEvaluator");
     const foreignTransformer = await ForeignFactory.deploy();
     await foreignTransformer.waitForDeployment();
-    return { depository, deltaTransformer, foreignTransformer, signer };
+    return { depository, clauseEvaluator, foreignTransformer, signer };
   }
 
   async function submitReveal(
@@ -48,7 +48,7 @@ describe("canonical transformer secret reveal", function () {
   it("records a reveal in Depository storage through the canonical transformer", async function () {
     const fixture = await loadFixture(deployFixture);
     const secret = ethers.keccak256(ethers.toUtf8Bytes("canonical-secret"));
-    const canonical = await fixture.deltaTransformer.getAddress();
+    const canonical = await fixture.clauseEvaluator.getAddress();
     await expect(submitReveal(fixture, canonical, secret)).to.not.revert(ethers);
     const hash = ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["bytes32"], [secret]));
     expect(await fixture.depository.secretReveals(hash)).to.not.equal(0n);

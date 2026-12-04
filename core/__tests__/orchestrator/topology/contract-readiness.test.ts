@@ -9,8 +9,8 @@ import {
 const addresses: RpcContractAddresses = {
   account: `0x${'11'.repeat(20)}`,
   depository: `0x${'22'.repeat(20)}`,
-  entityProvider: `0x${'33'.repeat(20)}`,
-  deltaTransformer: `0x${'44'.repeat(20)}`,
+  entityRegistry: `0x${'33'.repeat(20)}`,
+  clauseEvaluator: `0x${'44'.repeat(20)}`,
 };
 
 test('portable contract artifacts carry bounded immutable metadata without build-info', () => {
@@ -18,13 +18,13 @@ test('portable contract artifacts carry bounded immutable metadata without build
   const immutableGroupCounts = new Map<string, number>();
 
   for (const contractName of [
-    'Account',
+    'Court',
     'Depository',
     'DepositoryBounds',
-    'EntityProvider',
+    'EntityRegistry',
     'HankoVerifier',
     'HashLadderRegistry',
-    'DeltaTransformer',
+    'ClauseEvaluator',
   ]) {
     const artifact = JSON.parse(readFileSync(
       join(root, 'frontend', 'static', 'contracts', `${contractName}.json`),
@@ -45,7 +45,7 @@ test('portable contract artifacts carry bounded immutable metadata without build
     immutableGroupCounts.set(contractName, Object.keys(artifact.immutableReferences).length);
   }
 
-  expect(immutableGroupCounts.get('Account')).toBe(1);
+  expect(immutableGroupCounts.get('Court')).toBe(1);
   expect(immutableGroupCounts.get('Depository')).toBeGreaterThan(0);
   // Solidity libraries embed their own deployment address as a synthetic
   // immutable. Readiness must materialize it from actual code, not compare the
@@ -63,13 +63,13 @@ test('contract readiness checks every required address in one bounded RPC batch'
       return Response.json(batch.map((entry) => ({
         jsonrpc: '2.0',
         id: entry.id,
-        result: entry.params[0]?.toLowerCase() === addresses.deltaTransformer?.toLowerCase() ? '0x' : '0x6000',
+        result: entry.params[0]?.toLowerCase() === addresses.clauseEvaluator?.toLowerCase() ? '0x' : '0x6000',
       })).reverse());
     },
   });
   try {
     const missing = await findMissingRpcContractCode(`http://127.0.0.1:${server.port}`, addresses);
-    expect(missing).toEqual([`deltaTransformer:${addresses.deltaTransformer}`]);
+    expect(missing).toEqual([`clauseEvaluator:${addresses.clauseEvaluator}`]);
     expect(seenMethods).toEqual(Array(4).fill('eth_getCode'));
   } finally {
     await server.stop(true);
@@ -80,7 +80,7 @@ test('contract readiness reports absent addresses without issuing invalid RPC ca
   expect(await findMissingRpcContractCode('http://127.0.0.1:1', {})).toEqual([
     'account:missing',
     'depository:missing',
-    'entityProvider:missing',
-    'deltaTransformer:missing',
+    'entityRegistry:missing',
+    'clauseEvaluator:missing',
   ]);
 });

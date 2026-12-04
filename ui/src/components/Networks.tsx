@@ -12,7 +12,7 @@ const INITIAL: NetworkDraft = {
   ticker: 'ETH',
   blockTimeMs: '12000',
   deploymentBlock: '',
-  contracts: { depository: '', entityProvider: '', account: '', deltaTransformer: '' },
+  contracts: { depository: '', entityRegistry: '', account: '', clauseEvaluator: '' },
 };
 const LABELS: Record<keyof Omit<NetworkDraft, 'contracts'>, string> = {
   name: 'Name',
@@ -20,7 +20,7 @@ const LABELS: Record<keyof Omit<NetworkDraft, 'contracts'>, string> = {
   chainId: 'Chain id',
   ticker: 'Currency ticker',
   blockTimeMs: 'Block time (ms)',
-  deploymentBlock: 'EntityProvider deployment block',
+  deploymentBlock: 'EntityRegistry deployment block',
 };
 
 export function NetworkRpc({
@@ -135,9 +135,9 @@ export function Networks() {
                 )}
               </p>
               <p className="note">
-                EntityProvider{' '}
-                {network.contracts?.entityProvider ? (
-                  <CopyId value={network.contracts.entityProvider} label="EntityProvider" />
+                EntityRegistry{' '}
+                {network.contracts?.entityRegistry ? (
+                  <CopyId value={network.contracts.entityRegistry} label="EntityRegistry" />
                 ) : (
                   'Not configured'
                 )}

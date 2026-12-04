@@ -7,12 +7,12 @@
       "chainId": 3448148188,
       "rpc": "https://nile.trongrid.io/jsonrpc",
       "blockTimeMs": 3000,
-      "entityProviderDeploymentBlock": 69421628,
+      "entityRegistryDeploymentBlock": 69421628,
       "contracts": {
         "account": "0xe25ef10bb79f2c7d23855b73f1776a674eebb964",
-        "entityProvider": "0xc2832268ea9724322cbaf1e5aa30d26087806c9d",
+        "entityRegistry": "0xc2832268ea9724322cbaf1e5aa30d26087806c9d",
         "depository": "0x75eb26153b18feef80006573bd2b38ea7235d25e",
-        "deltaTransformer": "0xf4e527c7b42ad49a435ff95564b317d9f7dd8a11"
+        "clauseEvaluator": "0xf4e527c7b42ad49a435ff95564b317d9f7dd8a11"
       },
       "explorer": "https://nile.tronscan.org",
       "currency": "TRX",
@@ -39,7 +39,7 @@
           "deploymentBlock": 69421609,
           "transactionHash": "637fbbd4eceb6dd5326218f28d73d609e5ddc45fae2fad11e1cb04964969b2dc"
         },
-        "entityProvider": {
+        "entityRegistry": {
           "base58": "TThhBepXm7aoU7V88VscLkuDJ13V6p92FA",
           "hex41": "0x41c2832268ea9724322cbaf1e5aa30d26087806c9d",
           "evm": "0xc2832268ea9724322cbaf1e5aa30d26087806c9d",
@@ -53,7 +53,7 @@
           "deploymentBlock": 69421647,
           "transactionHash": "9674a7cb756dbb68c8330e932c647326ecccea0e79274cff1e3de8e9cee6e828"
         },
-        "deltaTransformer": {
+        "clauseEvaluator": {
           "base58": "TYJ6PrujKpo2FX3iXhheUnGV48EdVw4XfD",
           "hex41": "0x41f4e527c7b42ad49a435ff95564b317d9f7dd8a11",
           "evm": "0xf4e527c7b42ad49a435ff95564b317d9f7dd8a11",
@@ -67,12 +67,12 @@
       "chainId": 11155111,
       "rpc": "https://ethereum-sepolia-rpc.publicnode.com",
       "blockTimeMs": 12000,
-      "entityProviderDeploymentBlock": 11893359,
+      "entityRegistryDeploymentBlock": 11893359,
       "contracts": {
         "account": "0x1a1C16E886385A4720952b0D2b3845A258d559a9",
-        "entityProvider": "0xa4f82fcB80D6198Fb64F75D7B8242643Ca3c960C",
+        "entityRegistry": "0xa4f82fcB80D6198Fb64F75D7B8242643Ca3c960C",
         "depository": "0x4e7333463cDde39AA58587D58AF3f66757117f61",
-        "deltaTransformer": "0x3189d71877F2CE96922FC88d0e9E56f6078A7D04"
+        "clauseEvaluator": "0x3189d71877F2CE96922FC88d0e9E56f6078A7D04"
       },
       "explorer": "https://sepolia.etherscan.io",
       "currency": "ETH",
@@ -112,7 +112,7 @@
           "deploymentBlock": 11893358,
           "transactionHash": "0x73d026d3262a5ff3401d5676db202a5e46a32d3f0c2d5ef17c783c0e3f6abebd"
         },
-        "entityProvider": {
+        "entityRegistry": {
           "address": "0xa4f82fcB80D6198Fb64F75D7B8242643Ca3c960C",
           "deploymentBlock": 11893359,
           "transactionHash": "0x782dacf4b284ebd42339bf1e9fabc36577b3bfc0e02bd7f66a4be407ec2436dd"
@@ -122,7 +122,7 @@
           "deploymentBlock": 11893364,
           "transactionHash": "0x7760032fdd41624ad0a2e7fc8b238e152da717f3593add1012fce033339bd40b"
         },
-        "deltaTransformer": {
+        "clauseEvaluator": {
           "address": "0x3189d71877F2CE96922FC88d0e9E56f6078A7D04",
           "deploymentBlock": 11893360,
           "transactionHash": "0x26f51dc601a70e3a06ebefa430cbcc3cd0b68c4a1683a6a442a9666d7281faee"

@@ -455,7 +455,7 @@ const prepareSettlementExecution = (
   }
   if (!workspace.settlementHash) throw new Error('SETTLEMENT_SIGNED_HASH_MISSING');
   const jurisdiction = entityState.config.jurisdiction;
-  if (!jurisdiction?.depositoryAddress || !jurisdiction.entityProviderAddress) {
+  if (!jurisdiction?.depositoryAddress || !jurisdiction.entityRegistryAddress) {
     throw new Error('SETTLEMENT_JURISDICTION_MISSING');
   }
   const expectedSettlementHash = createSettlementHashWithNonce(

@@ -160,7 +160,7 @@ const validateJSubmit = (value: unknown, code: string, result: boolean): void =>
   if (data['txHash'] !== undefined) requireString(data['txHash'], `${code}_TX_HASH`);
 };
 
-const validateEntityProviderSubmit = (value: unknown, code: string, result: boolean): void => {
+const validateEntityRegistrySubmit = (value: unknown, code: string, result: boolean): void => {
   const data = requireBoundaryRecord(value, code);
   const resultFields = ['attemptId', 'attemptNumber', 'attemptedAt', 'outcome'] as const;
   requireExactBoundaryKeys(
@@ -230,7 +230,7 @@ const validateCompleteImport = (value: unknown, code: string): void => {
   const data = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(data, [
     'importId', 'requestHash', 'name', 'chainId', 'ticker', 'rpcs', 'blockNumber', 'stateRoot',
-    'watcherConfirmationDepth', 'entityProviderDeploymentBlock', 'contracts',
+    'watcherConfirmationDepth', 'entityRegistryDeploymentBlock', 'contracts',
     'tokenRegistry',
   ], ['blockTimeMs', 'browserVMState', 'watcherReceiptCommitment'], `${code}_FIELDS`);
   for (const field of ['importId', 'requestHash', 'name', 'ticker', 'blockNumber']) {
@@ -244,13 +244,13 @@ const validateCompleteImport = (value: unknown, code: string): void => {
   if (data['watcherReceiptCommitment'] !== undefined && data['watcherReceiptCommitment'] !== 'tron-rpc-attested') {
     throw new Error(`${code}_RECEIPT_COMMITMENT`);
   }
-  requireBoundaryInteger(data['entityProviderDeploymentBlock'], `${code}_DEPLOYMENT_BLOCK`, 1);
+  requireBoundaryInteger(data['entityRegistryDeploymentBlock'], `${code}_DEPLOYMENT_BLOCK`, 1);
   validateTokenRegistry(data['tokenRegistry'], code);
   if (data['blockTimeMs'] !== undefined) requireBoundaryInteger(data['blockTimeMs'], `${code}_BLOCK_TIME`, 1);
   const contracts = requireBoundaryRecord(data['contracts'], `${code}_CONTRACTS`);
   requireExactBoundaryKeys(
     contracts,
-    ['depository', 'entityProvider', 'account', 'deltaTransformer'],
+    ['depository', 'entityRegistry', 'account', 'clauseEvaluator'],
     [],
     `${code}_CONTRACTS_FIELDS`,
   );
@@ -322,8 +322,8 @@ const validateRuntimeTxData = (type: string, value: unknown, code: string): void
     for (const field of ['jurisdictionName', 'attemptId', 'rawTransaction']) requireString(data[field], `${code}_${field}`);
   }
   else if (type === 'recordJSubmitResult') validateJSubmit(value, code, true);
-  else if (type === 'retryEntityProviderAction') validateEntityProviderSubmit(value, code, false);
-  else if (type === 'recordEntityProviderActionSubmitResult') validateEntityProviderSubmit(value, code, true);
+  else if (type === 'retryEntityRegistryAction') validateEntityRegistrySubmit(value, code, false);
+  else if (type === 'recordEntityRegistryActionSubmitResult') validateEntityRegistrySubmit(value, code, true);
   else if (type === 'recordGovernanceJSubmitResult') validateGovernanceSubmitResult(value, code);
   else if (type === 'importJ') {
     validateJurisdictionImportRequest(value, code);

@@ -38,9 +38,9 @@ fn jurisdiction(replica: &RuntimeReplica) -> Result<Value, String> {
         .unwrap_or_else(|| format!("jreplica://{name}"));
     let mut value = json!({"address":address,"name":name,"chainId":j["chainId"],
         "blockTimeMs":j.get("blockTimeMs").or_else(||j.get("blockDelayMs")).ok_or("BRAINVAULT_OWNER_BLOCK_TIME_MISSING")?,
-        "depositoryAddress":j["contracts"]["depository"],"entityProviderAddress":j["contracts"]["entityProvider"]});
-    if let Some(block) = j.get("entityProviderDeploymentBlock") {
-        value["entityProviderDeploymentBlock"] = block.clone();
+        "depositoryAddress":j["contracts"]["depository"],"entityRegistryAddress":j["contracts"]["entityRegistry"]});
+    if let Some(block) = j.get("entityRegistryDeploymentBlock") {
+        value["entityRegistryDeploymentBlock"] = block.clone();
     }
     Ok(value)
 }

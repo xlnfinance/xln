@@ -114,8 +114,8 @@ test.each([true, false])('fixpay-2 lost outbound ACK guards only the matching lo
   env.state.jReplicas.set('test', { name: 'test', chainId: 31337,
     depositoryAddress: outbound.state.domain.depositoryAddress,
     contracts: { depository: outbound.state.domain.depositoryAddress,
-      entityProvider: entity('55').slice(0, 42), account: entity('66').slice(0, 42),
-      deltaTransformer: entity('77').slice(0, 42) },
+      entityRegistry: entity('55').slice(0, 42), account: entity('66').slice(0, 42),
+      clauseEvaluator: entity('77').slice(0, 42) },
     blockNumber: 90n, stateRoot: null, mempool: [], blockDelayMs: 0,
     lastBlockTimestamp: 1000, position: { x: 0, y: 0, z: 0 } });
   const proposed = await proposeAccountFrame(createAccountConsensusContext(env), outbound, 1000, 90);

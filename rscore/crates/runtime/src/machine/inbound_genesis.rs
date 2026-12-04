@@ -92,7 +92,7 @@ pub(super) fn derive_policy(
         min_own_response_seconds,
         shadow_policy_root: shadow_policy_root(&shadow_policy_rows)?,
         shadow_policy_rows,
-        delta_transformer: resolve_delta_transformer(j_replicas, chain_id, depository_text)?,
+        clause_evaluator: resolve_clause_evaluator(j_replicas, chain_id, depository_text)?,
         expected_domain,
         public_pinned: false,
     })
@@ -151,7 +151,7 @@ fn shadow_policy_root(rows: &[(u32, CanonicalValue)]) -> Result<[u8; 32], Runtim
     Ok(map.root_hash())
 }
 
-fn resolve_delta_transformer(
+fn resolve_clause_evaluator(
     j_replicas: &Value,
     chain_id: u64,
     depository: &str,
@@ -191,9 +191,9 @@ fn resolve_delta_transformer(
             continue;
         }
         // TS requires the complete persisted jurisdiction stack before using
-        // its DeltaTransformer; accepting a partial row would create another
+        // its ClauseEvaluator; accepting a partial row would create another
         // proof-authority rule in Rust.
-        for field in ["entityProvider", "account"] {
+        for field in ["entityRegistry", "account"] {
             parse_address(
                 contracts
                     .get(field)
@@ -206,10 +206,10 @@ fn resolve_delta_transformer(
         }
         matches.push(parse_address(
             contracts
-                .get("deltaTransformer")
+                .get("clauseEvaluator")
                 .and_then(Value::as_str)
-                .ok_or_else(|| policy_error("J_STACK_DELTA_TRANSFORMER_REQUIRED"))?,
-            "deltaTransformer",
+                .ok_or_else(|| policy_error("J_STACK_CLAUSE_EVALUATOR_REQUIRED"))?,
+            "clauseEvaluator",
         )?);
     }
     match matches.as_slice() {
@@ -479,14 +479,14 @@ mod tests {
             "chainId":31337,
             "contracts":{
                 "depository":format!("0x{}", "a5".repeat(20)),
-                "entityProvider":format!("0x{}", "b6".repeat(20)),
+                "entityRegistry":format!("0x{}", "b6".repeat(20)),
                 "account":format!("0x{}", "c7".repeat(20)),
-                "deltaTransformer":format!("0x{}", "d8".repeat(20))
+                "clauseEvaluator":format!("0x{}", "d8".repeat(20))
             }
         }]]);
         let policy = derive_policy(&jurisdiction, &j_replicas, false).expect("trusted policy");
         assert_eq!(policy.expected_domain.chain_id(), 31_337);
-        assert_eq!(policy.delta_transformer, [0xd8; 20]);
+        assert_eq!(policy.clause_evaluator, [0xd8; 20]);
         assert_eq!(
             hex::encode(policy.shadow_policy_root),
             "29d86f0619ead274f88e66d73dc2fe583a2d0a087f1978ae36c37cf29a936755"
@@ -504,9 +504,9 @@ mod tests {
             "chainId":31337,
             "contracts":{
                 "depository":format!("0x{}", "a5".repeat(20)),
-                "entityProvider":format!("0x{}", "b6".repeat(20)),
+                "entityRegistry":format!("0x{}", "b6".repeat(20)),
                 "account":format!("0x{}", "c7".repeat(20)),
-                "deltaTransformer":format!("0x{}", "d8".repeat(20))
+                "clauseEvaluator":format!("0x{}", "d8".repeat(20))
             }
         }]]);
         let jurisdiction = |floor: u64| {
@@ -562,15 +562,15 @@ mod tests {
                 "chainId":31337,
                 "contracts":{
                     "depository":format!("0x{}", "a5".repeat(20)),
-                    "entityProvider":format!("0x{}", "b6".repeat(20)),
+                    "entityRegistry":format!("0x{}", "b6".repeat(20)),
                     "account":format!("0x{}", "c7".repeat(20)),
-                    "deltaTransformer":format!("0x{}", "d8".repeat(20))
+                    "clauseEvaluator":format!("0x{}", "d8".repeat(20))
                 }
             }]
         ]);
         let policy =
             derive_policy(&jurisdiction, &j_replicas, false).expect("skips malformed rows");
-        assert_eq!(policy.delta_transformer, [0xd8; 20]);
+        assert_eq!(policy.clause_evaluator, [0xd8; 20]);
     }
 
     #[test]

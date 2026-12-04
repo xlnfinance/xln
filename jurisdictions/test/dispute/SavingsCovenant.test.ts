@@ -90,7 +90,7 @@ describe('signed term claims on the production Depository', function () {
         expect(remaining.interestRemainder).to.equal(elapsedMs >= TERM_MS ? 1_000_000_000n : 0n);
       }
       const depository = Depository__factory.connect(stand.domain.depositoryAddress, (await ethers.getSigners())[0]);
-      const proof = buildAccountProofBody(account, await depository.deltaTransformer());
+      const proof = buildAccountProofBody(account, await depository.clauseEvaluator());
       const debtorIsLeft = !creditorIsLeft;
       const hash = hashDisputeProofHankoPayload(stand.domain, pair.accountKey, 1n, debtorIsLeft, proof.proofBodyHash, account.state.watchSeed);
       const bankSignature = buildSingleSignerHanko(debtor.entityId, hash, debtor.privateKey);

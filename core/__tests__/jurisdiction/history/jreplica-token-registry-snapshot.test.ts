@@ -42,7 +42,7 @@ test('TokenRegistered cursor tx deterministically merges tokenRegistry without a
   const replica = createTestJReplica({
     name: 'Testnet',
     chainId: 31337,
-    contracts: { depository, entityProvider: `0x${'22'.repeat(20)}`, account: `0x${'33'.repeat(20)}`, deltaTransformer: `0x${'44'.repeat(20)}` },
+    contracts: { depository, entityRegistry: `0x${'22'.repeat(20)}`, account: `0x${'33'.repeat(20)}`, clauseEvaluator: `0x${'44'.repeat(20)}` },
     tokenRegistry: [usdc],
   });
   replica.blockNumber = 42n;

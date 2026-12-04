@@ -96,9 +96,9 @@ fn project_jurisdiction(value: CanonicalValue) -> Result<CanonicalValue, EntityA
         "name",
         "chainId",
         "depositoryAddress",
-        "entityProviderAddress",
+        "entityRegistryAddress",
         "registrationBlock",
-        "entityProviderDeploymentBlock",
+        "entityRegistryDeploymentBlock",
         "blockTimeMs",
         "accountDisputeFloorSeconds",
         "rebalancePolicyUsd",
@@ -106,9 +106,9 @@ fn project_jurisdiction(value: CanonicalValue) -> Result<CanonicalValue, EntityA
     let committed = BTreeSet::from([
         "chainId",
         "depositoryAddress",
-        "entityProviderAddress",
+        "entityRegistryAddress",
         "registrationBlock",
-        "entityProviderDeploymentBlock",
+        "entityRegistryDeploymentBlock",
         "blockTimeMs",
         "accountDisputeFloorSeconds",
         "rebalancePolicyUsd",
@@ -123,7 +123,7 @@ fn project_jurisdiction(value: CanonicalValue) -> Result<CanonicalValue, EntityA
         if !committed.contains(key.as_str()) {
             continue;
         }
-        if matches!(key.as_str(), "depositoryAddress" | "entityProviderAddress") {
+        if matches!(key.as_str(), "depositoryAddress" | "entityRegistryAddress") {
             let CanonicalValue::String(address) = value else {
                 return Err(EntityAuthorityError::Jurisdiction(format!(
                     "ADDRESS_REQUIRED:{key}"
@@ -167,7 +167,7 @@ fn project_jurisdiction(value: CanonicalValue) -> Result<CanonicalValue, EntityA
         }
         projected.push((key, value));
     }
-    for required in ["depositoryAddress", "entityProviderAddress"] {
+    for required in ["depositoryAddress", "entityRegistryAddress"] {
         if !projected.iter().any(|(key, _)| key == required) {
             return Err(EntityAuthorityError::Jurisdiction(format!(
                 "ADDRESS_REQUIRED:{required}"

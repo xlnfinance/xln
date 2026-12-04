@@ -6,7 +6,7 @@ import type { TronExpiryEvidence } from './operations/tron-authority';
 
 import type { Provider, Signer } from 'ethers';
 import type { Address } from '@ethereumjs/util';
-import type { Account, Depository, EntityProvider, DeltaTransformer } from '../../../jurisdictions/typechain-types/index.ts';
+import type { Court, Depository, EntityRegistry, ClauseEvaluator } from '../../../jurisdictions/typechain-types/index.ts';
 import type { BrowserVMState, RuntimeReplica } from '../../runtime/types';
 import type { DisputeFinalizationEvidence } from '../../types/jurisdiction-events';
 import type { EntityProvenValues } from './rpc/state-anchor/rpc-proven-values-root';
@@ -40,8 +40,8 @@ export interface JAdapterConfig {
 export interface JAdapterAddresses {
   account: string;
   depository: string;
-  entityProvider: string;
-  deltaTransformer: string;
+  entityRegistry: string;
+  clauseEvaluator: string;
 }
 
 /**
@@ -125,13 +125,13 @@ export interface JAdapter {
   readonly signer: Signer;
 
   // Typechain contracts
-  readonly account: Account;
+  readonly account: Court;
   readonly depository: Depository;
-  readonly entityProvider: EntityProvider;
-  readonly deltaTransformer: DeltaTransformer;
+  readonly entityRegistry: EntityRegistry;
+  readonly clauseEvaluator: ClauseEvaluator;
   readonly addresses: JAdapterAddresses;
-  /** Trusted chain-derived first block containing EntityProvider bytecode. */
-  readonly entityProviderDeploymentBlock: number;
+  /** Trusted chain-derived first block containing EntityRegistry bytecode. */
+  readonly entityRegistryDeploymentBlock: number;
 
   // Lifecycle
   deployStack(): Promise<void>;
@@ -158,10 +158,10 @@ export interface JAdapter {
     batchHash: string,
     entityNonce: bigint,
   ): Promise<boolean>;
-  /** Trusted chain state for EntityProvider quorum-action reconciliation. */
-  getEntityProviderActionNonce?(entityId: string): Promise<bigint>;
-  /** Exact canonical receipt for one consumed EntityProvider action nonce. */
-  getEntityProviderActionReceipt?(entityId: string, actionNonce: bigint): Promise<JEvent | null>;
+  /** Trusted chain state for EntityRegistry quorum-action reconciliation. */
+  getEntityRegistryActionNonce?(entityId: string): Promise<bigint>;
+  /** Exact canonical receipt for one consumed EntityRegistry action nonce. */
+  getEntityRegistryActionReceipt?(entityId: string, actionNonce: bigint): Promise<JEvent | null>;
   isEntityRegistered(entityId: string): Promise<boolean>;
   getTokenRegistry(): Promise<JTokenInfo[]>;
   readWalletSnapshot(request: JWalletSnapshotRequest): Promise<JWalletSnapshot>;
@@ -310,7 +310,7 @@ export interface BrowserVMProvider {
   mineEmptyBlock(timestampMs?: number): Promise<number>;
   getChainId(): bigint;
   getDepositoryAddress(): string;
-  getEntityProviderAddress(): string;
+  getEntityRegistryAddress(): string;
   getAccountAddress(): string;
   debugFundReserves(entityId: string, tokenId: number, amount: bigint): Promise<unknown[]>;
   serializeState(): Promise<BrowserVMState>;

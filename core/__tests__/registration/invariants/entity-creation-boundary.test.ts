@@ -25,7 +25,7 @@ const CONFIG = {
     name: 'EntityCreationBoundary',
     chainId: 31_337,
     depositoryAddress: `0x${'a2'.repeat(20)}`,
-    entityProviderAddress: `0x${'a3'.repeat(20)}`,
+    entityRegistryAddress: `0x${'a3'.repeat(20)}`,
   },
 };
 const ENTITY_ID = generateLazyEntityId([SIGNER_ID], 1n);
@@ -35,8 +35,8 @@ const installJurisdiction = (env: ReturnType<typeof createEmptyEnv>): void => {
     blockDelayMs: 0, lastBlockTimestamp: 0, chainId: 31_337,
     position: { x: 0, y: 0, z: 0 },
     depositoryAddress: `0x${'a2'.repeat(20)}`,
-    entityProviderAddress: `0x${'a3'.repeat(20)}`,
-    contracts: { depository: `0x${'a2'.repeat(20)}`, entityProvider: `0x${'a3'.repeat(20)}` },
+    entityRegistryAddress: `0x${'a3'.repeat(20)}`,
+    contracts: { depository: `0x${'a2'.repeat(20)}`, entityRegistry: `0x${'a3'.repeat(20)}` },
   });
 };
 

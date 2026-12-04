@@ -40,8 +40,8 @@ export type StackJurisdiction = {
   chainId: number;
   rpcUrl: string;
   blockTimeMs: number;
-  entityProviderDeploymentBlock: number;
-  contracts: { account: string; depository: string; entityProvider: string; deltaTransformer: string };
+  entityRegistryDeploymentBlock: number;
+  contracts: { account: string; depository: string; entityRegistry: string; clauseEvaluator: string };
 };
 export type StackHub = { entityId: string; name: string; online: boolean };
 /** `jurisdiction` is the primary (the entity's home chain); `jurisdictions` lists every active chain, primary first. */
@@ -143,9 +143,9 @@ function pickJurisdictions(payload: Record<string, unknown>, apiBase: string): S
     const contracts = asRecord(config['contracts']);
     const rpc = String(config['rpc'] || (Array.isArray(config['rpcs']) ? config['rpcs'][0] : '') || '');
     const status = String(config['status'] || 'active').toLowerCase();
-    const deploymentBlock = Number(config['entityProviderDeploymentBlock']);
+    const deploymentBlock = Number(config['entityRegistryDeploymentBlock']);
     const chainId = config['chainId'];
-    if (status !== 'active' || !contracts['depository'] || !contracts['entityProvider'] || !rpc) return [];
+    if (status !== 'active' || !contracts['depository'] || !contracts['entityRegistry'] || !rpc) return [];
     if (typeof chainId !== 'number' || !Number.isSafeInteger(chainId) || chainId <= 0)
       throw new Error(`JURISDICTION_CHAIN_ID_INVALID:${key}`);
     if (!Number.isSafeInteger(deploymentBlock) || deploymentBlock < 1) return [];
@@ -159,12 +159,12 @@ function pickJurisdictions(payload: Record<string, unknown>, apiBase: string): S
           chainId,
           rpcUrl: resolveRpcUrl(rpc, apiBase),
           blockTimeMs: Math.floor(Number(config['blockTimeMs'] || 10_000)),
-          entityProviderDeploymentBlock: deploymentBlock,
+          entityRegistryDeploymentBlock: deploymentBlock,
           contracts: {
             account: String(contracts['account'] || ''),
             depository: String(contracts['depository']),
-            entityProvider: String(contracts['entityProvider']),
-            deltaTransformer: String(contracts['deltaTransformer'] || ''),
+            entityRegistry: String(contracts['entityRegistry']),
+            clauseEvaluator: String(contracts['clauseEvaluator'] || ''),
           },
         } satisfies StackJurisdiction,
       },
@@ -465,7 +465,7 @@ export async function bootHostedVault(seed: string, options: HostedVaultOptions)
               chainId: chain.chainId,
               ticker: 'USDC',
               rpcs: [chain.rpcUrl],
-              entityProviderDeploymentBlock: chain.entityProviderDeploymentBlock,
+              entityRegistryDeploymentBlock: chain.entityRegistryDeploymentBlock,
               blockTimeMs: chain.blockTimeMs,
               contracts: chain.contracts,
             },
@@ -508,7 +508,7 @@ export async function bootHostedVault(seed: string, options: HostedVaultOptions)
                     name: chain.name,
                     chainId: chain.chainId,
                     blockTimeMs: chain.blockTimeMs,
-                    entityProviderAddress: chain.contracts.entityProvider,
+                    entityRegistryAddress: chain.contracts.entityRegistry,
                     depositoryAddress: chain.contracts.depository,
                   },
                 },

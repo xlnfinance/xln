@@ -68,7 +68,7 @@ fn validate(
         let replica = &pair[1];
         if replica.get("chainId").is_some()
             && replica["contracts"].get("depository").is_some()
-            && replica["contracts"].get("entityProvider").is_some()
+            && replica["contracts"].get("entityRegistry").is_some()
             && request["stackKey"] == crate::j_authority::stack_key(replica)?
         {
             bound = Some(replica);
@@ -81,7 +81,7 @@ fn validate(
     let raw = text(input, "rawTransaction")?;
     let next = decode_prepared_transaction(raw, true).map_err(|e| e.to_string())?;
     if next.signer.as_slice() != raw_hex(text(request, "payerSignerId")?, Some(20))?
-        || next.to.as_slice() != raw_hex(text(request, "entityProviderAddress")?, Some(20))?
+        || next.to.as_slice() != raw_hex(text(request, "entityRegistryAddress")?, Some(20))?
         || !next.value.is_zero()
         || next.data != expected_calldata(request)?
     {

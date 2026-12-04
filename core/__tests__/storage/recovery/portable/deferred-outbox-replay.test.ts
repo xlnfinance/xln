@@ -16,7 +16,7 @@ import type { RuntimeReplica } from '../../../../runtime/types';
 const jurisdiction = {
   name: 'deferred-outbox-replay', address: 'browservm://deferred-outbox-replay', chainId: 31337,
   depositoryAddress: '0x000000000000000000000000000000000000dEaD',
-  entityProviderAddress: '0x000000000000000000000000000000000000bEEF',
+  entityRegistryAddress: '0x000000000000000000000000000000000000bEEF',
 };
 
 const createOwner = async (seed: string) => {
@@ -35,9 +35,9 @@ const createOwner = async (seed: string) => {
   env.state.jReplicas.set(jurisdiction.name, createTestJReplica({
     name: jurisdiction.name, chainId: jurisdiction.chainId,
     contracts: {
-      depository: jurisdiction.depositoryAddress, entityProvider: jurisdiction.entityProviderAddress,
+      depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress,
       account: '0x000000000000000000000000000000000000ac01',
-      deltaTransformer: '0x000000000000000000000000000000000000de17',
+      clauseEvaluator: '0x000000000000000000000000000000000000de17',
     },
   }));
   enqueueRuntimeInput(env, {

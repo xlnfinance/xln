@@ -37,7 +37,7 @@ const JURISDICTION: JurisdictionConfig = {
   address: 'rpc://debt-ledger-observed',
   chainId: 31_337,
   depositoryAddress: '0x3333333333333333333333333333333333333333',
-  entityProviderAddress: '0x4444444444444444444444444444444444444444',
+  entityRegistryAddress: '0x4444444444444444444444444444444444444444',
 };
 
 const makeConfig = (signerId: string): ConsensusConfig => ({
@@ -85,7 +85,7 @@ const installJurisdiction = (env: ReturnType<typeof createEmptyEnv>): void => {
     watcherConfirmationDepth: 0,
     contracts: {
       depository: JURISDICTION.depositoryAddress,
-      entityProvider: JURISDICTION.entityProviderAddress,
+      entityRegistry: JURISDICTION.entityRegistryAddress,
     },
     position: { x: 0, y: 0, z: 0 },
   } satisfies JReplica);

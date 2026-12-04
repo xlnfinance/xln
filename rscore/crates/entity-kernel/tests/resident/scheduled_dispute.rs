@@ -19,7 +19,7 @@ fn run_due_dispute(
     let peer = entity(&identity("dispute-peer"));
     let now = TIMESTAMP + 20_000;
     let mut replica = AccountReplica::new(owner.clone(), account_state(&owner, &peer)).unwrap();
-    replica.set_delta_transformer([0x77; 20]);
+    replica.set_clause_evaluator([0x77; 20]);
     let owner_left = owner < peer;
     let mut proof_hash = xln_rscore_engine::proof_body_hash(&replica, &[0x77; 20]).unwrap();
     let mut body = proof_body_from_engine(
@@ -179,7 +179,7 @@ fn run_due_dispute(
             CanonicalValue::String(format!("0x{}", "88".repeat(20))),
         ),
         (
-            "entityProviderAddress".into(),
+            "entityRegistryAddress".into(),
             CanonicalValue::String(format!("0x{}", "99".repeat(20))),
         ),
     ]));

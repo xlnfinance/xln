@@ -3,7 +3,7 @@ import { normalizeLoopbackUrl, toPublicRpcUrl } from '../../../network/p2p/loopb
 type PredeployedJurisdictionEntry = {
   rpc?: unknown;
   chainId?: unknown;
-  entityProviderDeploymentBlock?: unknown;
+  entityRegistryDeploymentBlock?: unknown;
   primary?: unknown;
   contracts?: Record<string, unknown>;
 };
@@ -15,12 +15,12 @@ export type CompletePredeployedJurisdictionEntry = Omit<PredeployedJurisdictionE
 const hasPredeployedContracts = (entry: unknown): entry is CompletePredeployedJurisdictionEntry => {
   const candidate = entry as PredeployedJurisdictionEntry | null | undefined;
   const contracts = candidate?.contracts;
-  const deploymentBlock = Number(candidate?.entityProviderDeploymentBlock);
+  const deploymentBlock = Number(candidate?.entityRegistryDeploymentBlock);
   return Boolean(
     contracts?.['account'] &&
     contracts['depository'] &&
-    contracts['entityProvider'] &&
-    contracts['deltaTransformer'] &&
+    contracts['entityRegistry'] &&
+    contracts['clauseEvaluator'] &&
     Number.isSafeInteger(deploymentBlock) &&
     deploymentBlock > 0,
   );

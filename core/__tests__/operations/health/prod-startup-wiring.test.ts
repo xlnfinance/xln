@@ -501,7 +501,7 @@ describe('production startup wiring', () => {
     expect(receiptHelper).not.toContain('catch {\n      return { cursor: { nextHeight }');
   });
 
-  test('fresh browser runtimes replay EntityProvider authority from deployment', () => {
+  test('fresh browser runtimes replay EntityRegistry authority from deployment', () => {
     const vaultStore = readFileSync(join(repoRoot, 'frontend/src/lib/stores/vault/vaultStore.ts'), 'utf8');
     const primaryImportBlock = extractSourceBlock(
       vaultStore,
@@ -731,7 +731,7 @@ describe('production startup wiring', () => {
     );
     expect(standaloneServer).toContain('selectPredeployedJurisdiction(jurisdictions, anvilRpc, jurisdictionKey)');
     expect(standaloneServer).toContain(
-      'entityProviderDeploymentBlock: Number(predeployedConfig.entityProviderDeploymentBlock)',
+      'entityRegistryDeploymentBlock: Number(predeployedConfig.entityRegistryDeploymentBlock)',
     );
     expect(standaloneServer).toContain('watcherConfirmationDepth: requireWatcherConfirmationDepth(adapter)');
     expect(standaloneServer).toContain("serverLog.error('anvil.predeployed.load_failed'");
@@ -751,7 +751,7 @@ describe('production startup wiring', () => {
     expect(standaloneServer).not.toContain('registerSignerKey(');
     expect(standaloneServer).not.toContain('globalJAdapter?.close().catch(() => undefined)');
     expect(standaloneServer).toContain('updateJurisdictionsJson(');
-    expect(standaloneServer).toContain('globalJAdapter.entityProviderDeploymentBlock,');
+    expect(standaloneServer).toContain('globalJAdapter.entityRegistryDeploymentBlock,');
     expect(standaloneServer).not.toContain('entries.find(entry => samePredeployedRpc(entry.rpc, rpcUrl))');
     expect(standaloneServer).not.toContain('arrakisConfig');
     const waitForMarketMakerReady = orchestrator.slice(

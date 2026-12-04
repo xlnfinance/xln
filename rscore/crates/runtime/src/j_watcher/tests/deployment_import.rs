@@ -36,7 +36,7 @@ fn deployment_minus_one_import_first_poll_recovers_and_rechecks_uncertified_anch
         local.entity_consensus.state.authority.config.jurisdiction = Some(
             crate::canonical_value_from_tagged_json(&json!({
                 "chainId":31337, "depositoryAddress":hex_repeat(0x11, 20),
-                "entityProviderAddress":hex_repeat(0x12, 20),
+                "entityRegistryAddress":hex_repeat(0x12, 20),
             }))
             .unwrap(),
         );
@@ -46,8 +46,8 @@ fn deployment_minus_one_import_first_poll_recovers_and_rechecks_uncertified_anch
                     "name":"test", "blockDelayMs":1000, "lastBlockTimestamp":0,
                     "mempool":[], "position":{"x":0,"y":0,"z":0}, "stateRoot":null,
                     "contracts":{"depository":hex_repeat(0x11, 20),
-                        "entityProvider":hex_repeat(0x12, 20)},
-                    "entityProviderDeploymentBlock":3,
+                        "entityRegistry":hex_repeat(0x12, 20)},
+                    "entityRegistryDeploymentBlock":3,
                     "blockNumber":{"__xlnType":"BigInt", "value":"2"},
                     "watcherConfirmationDepth":0}]]}),
             [0; 32],

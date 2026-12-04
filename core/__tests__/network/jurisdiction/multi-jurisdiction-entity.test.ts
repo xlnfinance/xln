@@ -68,7 +68,7 @@ const makeJurisdiction = (name: string, chainId: number, depByte: string, epByte
   address: `rpc://${name}`,
   chainId,
   depositoryAddress: addr(depByte),
-  entityProviderAddress: addr(epByte),
+  entityRegistryAddress: addr(epByte),
   // Explicit test floor: fixtures sign short dispute windows.
   accountDisputeFloorSeconds: 10,
 });
@@ -80,9 +80,9 @@ const installJurisdiction = (env: RuntimeReplica, jurisdiction: JurisdictionConf
     chainId: jurisdiction.chainId,
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
       account: addr('aa'),
-      deltaTransformer: addr('bb'),
+      clauseEvaluator: addr('bb'),
     },
     ...(jurisdiction.blockTimeMs !== undefined ? { blockTimeMs: jurisdiction.blockTimeMs } : {}),
     watcherConfirmationDepth: 0,
@@ -606,10 +606,10 @@ describe('multi-jurisdiction entity binding', () => {
     adapters.push(adapter2);
     const j1 = { ...makeJurisdiction('J1', 31337, '11', '12'),
       depositoryAddress: adapter1.addresses.depository,
-      entityProviderAddress: adapter1.addresses.entityProvider };
+      entityRegistryAddress: adapter1.addresses.entityRegistry };
     const j2 = { ...makeJurisdiction('J2', 31338, '21', '22'),
       depositoryAddress: adapter2.addresses.depository,
-      entityProviderAddress: adapter2.addresses.entityProvider };
+      entityRegistryAddress: adapter2.addresses.entityRegistry };
     let j1Calls = 0;
     let j2Calls = 0;
     const submit1 = adapter1.submitTx.bind(adapter1);
@@ -662,7 +662,7 @@ describe('multi-jurisdiction entity binding', () => {
         jurisdiction: {
           name: 'Base',
           chainId: 8453,
-          entityProviderAddress: addr('44'),
+          entityRegistryAddress: addr('44'),
           depositoryAddress: addr('45'),
         },
         mirrors: [{
@@ -670,7 +670,7 @@ describe('multi-jurisdiction entity binding', () => {
           jurisdiction: {
             name: 'Ethereum',
             chainId: 1,
-            entityProviderAddress: addr('46'),
+            entityRegistryAddress: addr('46'),
             depositoryAddress: addr('47'),
           },
         }],

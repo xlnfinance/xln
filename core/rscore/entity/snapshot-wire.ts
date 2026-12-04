@@ -25,7 +25,7 @@ const OWNED_FIELDS = new Set([
   'entityEncryptionPublicKey',
   'profile',
   'jBatchState',
-  'entityProviderActionState',
+  'entityRegistryActionState',
   'lending',
   'crossJurisdictionSwaps',
   'crossJurisdictionAuthorizations',
@@ -271,9 +271,9 @@ export const entitySnapshotWire = (state: EntityState): RscoreWireValue[] => {
     crossJurisdictionCollectionWire(state.crossJurisdictionAuthorizations),
     crossJurisdictionCollectionWire(state.crossJurisdictionBookAdmissions),
     canonicalValueWire(state.proposals),
-    state.entityProviderActionState === undefined
+    state.entityRegistryActionState === undefined
       ? null
-      : canonicalValueWire(state.entityProviderActionState),
+      : canonicalValueWire(state.entityRegistryActionState),
     state.swapTradingPairs === undefined
       ? null
       : canonicalValueWire(state.swapTradingPairs),

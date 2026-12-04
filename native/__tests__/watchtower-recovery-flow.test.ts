@@ -96,7 +96,7 @@ const installJurisdiction = (
     address: rpcs[0] ?? 'http://127.0.0.1:8545',
     chainId: 31337,
     depositoryAddress: addr('11'),
-    entityProviderAddress: addr('12'),
+    entityRegistryAddress: addr('12'),
   };
   env.activeJurisdiction = jurisdiction.name;
   env.state.jReplicas.set(jurisdiction.name, {
@@ -110,12 +110,12 @@ const installJurisdiction = (
     chainId: jurisdiction.chainId,
     watcherConfirmationDepth: 0,
     depositoryAddress: jurisdiction.depositoryAddress,
-    entityProviderAddress: jurisdiction.entityProviderAddress,
+    entityRegistryAddress: jurisdiction.entityRegistryAddress,
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
       account: addr('13'),
-      deltaTransformer: addr('14'),
+      clauseEvaluator: addr('14'),
     },
     position: { x: 0, y: 0, z: 0 },
   } satisfies JReplica);
@@ -142,7 +142,7 @@ const makeAccount = (
       leftEntity,
       rightEntity,
       watchSeed,
-      // The proof builder resolves the DeltaTransformer from the exact durable
+      // The proof builder resolves the ClauseEvaluator from the exact durable
       // (chainId, Depository) record, so the fixture domain must name the
       // jurisdiction this Runtime actually imported.
       domain: { chainId: jurisdiction.chainId, depositoryAddress: jurisdiction.depositoryAddress },

@@ -440,7 +440,7 @@ const importParticipants = async (
   env: RuntimeReplica,
   participants: Participant[],
   importBatch: number,
-  jurisdiction: { address: string; name: string; depositoryAddress: string; entityProviderAddress: string; chainId: number },
+  jurisdiction: { address: string; name: string; depositoryAddress: string; entityRegistryAddress: string; chainId: number },
 ): Promise<void> => {
   for (let offset = 0; offset < participants.length; offset += importBatch) {
     const slice = participants.slice(offset, offset + importBatch);
@@ -578,7 +578,7 @@ async function main() {
     address: 'browservm://bench',
     name: 'bench',
     depositoryAddress: '0x000000000000000000000000000000000000dEaD',
-    entityProviderAddress: '0x000000000000000000000000000000000000bEEF',
+    entityRegistryAddress: '0x000000000000000000000000000000000000bEEF',
     chainId: 31337,
   };
   env.activeJurisdiction = jurisdiction.name;
@@ -594,8 +594,8 @@ async function main() {
     contracts: {
       account: '0x000000000000000000000000000000000000ac01',
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
-      deltaTransformer: '0x000000000000000000000000000000000000de17',
+      entityRegistry: jurisdiction.entityRegistryAddress,
+      clauseEvaluator: '0x000000000000000000000000000000000000de17',
     },
   };
   env.state.jReplicas.set(jurisdiction.name, benchJReplica);

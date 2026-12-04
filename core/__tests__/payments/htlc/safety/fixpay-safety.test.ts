@@ -67,7 +67,7 @@ test('fixpay-5 fast-chain height above revealBeforeHeight does not expire lock b
   const account = makeAccount(self, peer, j);
   account.state.locks = PersistentAccountStateMap.fromEntries('locks', [[hashlock, lock]]);
   openWritableEntityAccounts(state).set(peer, account);
-  // DeltaTransformer.applyPayment checks revealedUntilTimestamp only; waking on
+  // ClauseEvaluator.applyPayment checks revealedUntilTimestamp only; waking on
   // J-height before timelock would let an upstream payer cancel while downstream
   // remains enforceable on-chain.
   expect(collectDerivedDeadlines(state, state.timestamp).some(d => d.type === 'htlc_timeout')).toBe(false);

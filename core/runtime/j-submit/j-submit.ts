@@ -27,12 +27,12 @@ import {
   makeJSubmitResultRuntimeTx,
 } from './j-submit-state';
 import {
-  findEntityProviderActionReplica,
-  isEntityProviderActionJTx,
-  requireCanonicalEntityProviderActionAttempt,
+  findEntityRegistryActionReplica,
+  isEntityRegistryActionJTx,
+  requireCanonicalEntityRegistryActionAttempt,
   type ActionJTx,
-} from '../registration/entity-provider-action-submit-state';
-import { makeEntityProviderActionResultRuntimeTx } from '../registration/entity-provider-action-submit-result';
+} from '../registration/entity-registry-action-submit-state';
+import { makeEntityRegistryActionResultRuntimeTx } from '../registration/entity-registry-action-submit-result';
 import {
   governanceAttemptIsDue,
   isGovernanceJTx,
@@ -130,15 +130,15 @@ const validateSealedBatchJTx = (jTx: JTx): void => {
   );
 };
 
-const validateDurableEntityProviderAction = (jurisdictionName: string, jTx: JTx): void => {
-  if (!isEntityProviderActionJTx(jTx)) return;
+const validateDurableEntityRegistryAction = (jurisdictionName: string, jTx: JTx): void => {
+  if (!isEntityRegistryActionJTx(jTx)) return;
   if (!jTx.data.runtimeSubmitAttempt) {
-    throw new Error(`ENTITY_PROVIDER_ACTION_UNDURABLE_SUBMIT_REJECTED:${jTx.entityId}`);
+    throw new Error(`ENTITY_REGISTRY_ACTION_UNDURABLE_SUBMIT_REJECTED:${jTx.entityId}`);
   }
   if (!jTx.data.hankoSignature) {
-    throw new Error(`ENTITY_PROVIDER_ACTION_CONSENSUS_HANKO_MISSING:${jTx.entityId}`);
+    throw new Error(`ENTITY_REGISTRY_ACTION_CONSENSUS_HANKO_MISSING:${jTx.entityId}`);
   }
-  requireCanonicalEntityProviderActionAttempt(jurisdictionName, jTx);
+  requireCanonicalEntityRegistryActionAttempt(jurisdictionName, jTx);
 };
 
 const queueBatchResult = (
@@ -159,17 +159,17 @@ const queueBatchResult = (
   });
 };
 
-const queueEntityProviderActionResult = (
+const queueEntityRegistryActionResult = (
   env: RuntimeReplica,
   deps: RuntimeJSubmitDeps,
   jurisdictionName: string,
   jTx: ActionJTx,
-  outcome: Extract<RuntimeTx, { type: 'recordEntityProviderActionSubmitResult' }>['data']['outcome'],
+  outcome: Extract<RuntimeTx, { type: 'recordEntityRegistryActionSubmitResult' }>['data']['outcome'],
   extra: { message?: string; txHash?: string; adapterFailure?: JAdapterFailure } = {},
 ): void => {
-  const resultTx = makeEntityProviderActionResultRuntimeTx(jTx, jurisdictionName, outcome, extra);
+  const resultTx = makeEntityRegistryActionResultRuntimeTx(jTx, jurisdictionName, outcome, extra);
   deps.enqueueRuntimeInputs(env, undefined, [resultTx], undefined, env.state.timestamp);
-  jSubmitLog.info('entity_provider_action.result_queued', {
+  jSubmitLog.info('entity_registry_action.result_queued', {
     entityId: shortId(jTx.entityId),
     jurisdictionName,
     attemptId: resultTx.data.attemptId,
@@ -190,7 +190,7 @@ const queueGovernanceResult = (
 };
 
 const shouldSubmitFromThisRuntime = (env: RuntimeReplica, jTx: JTx): boolean => {
-  if (jTx.type !== 'batch' && !isEntityProviderActionJTx(jTx) && !isGovernanceJTx(jTx)) return true;
+  if (jTx.type !== 'batch' && !isEntityRegistryActionJTx(jTx) && !isGovernanceJTx(jTx)) return true;
   const signerId = typeof jTx.data?.signerId === 'string' ? jTx.data.signerId.toLowerCase() : '';
   const runtimeId = typeof env.runtimeId === 'string' ? env.runtimeId.toLowerCase() : '';
   if (!signerId || !runtimeId) return true;
@@ -204,18 +204,18 @@ const shouldSubmitFromThisRuntime = (env: RuntimeReplica, jTx: JTx): boolean => 
   return false;
 };
 
-const reconcileDurablyStaleEntityProviderAction = (
+const reconcileDurablyStaleEntityRegistryAction = (
   env: RuntimeReplica,
   deps: RuntimeJSubmitDeps,
   jurisdictionName: string,
   jTx: JTx,
 ): boolean => {
-  if (!isEntityProviderActionJTx(jTx) || !jTx.data.runtimeSubmitAttempt) return false;
-  const replica = findEntityProviderActionReplica(env, jTx.entityId, jTx.data.signerId);
+  if (!isEntityRegistryActionJTx(jTx) || !jTx.data.runtimeSubmitAttempt) return false;
+  const replica = findEntityRegistryActionReplica(env, jTx.entityId, jTx.data.signerId);
   if (!replica) {
-    throw new Error(`ENTITY_PROVIDER_ACTION_LOCAL_REPLICA_MISSING:${jTx.entityId}:${jTx.data.signerId}`);
+    throw new Error(`ENTITY_REGISTRY_ACTION_LOCAL_REPLICA_MISSING:${jTx.entityId}:${jTx.data.signerId}`);
   }
-  const pending = replica.state.entityProviderActionState?.pending;
+  const pending = replica.state.entityRegistryActionState?.pending;
   if (
     pending &&
     isEntityActiveLeader(replica) &&
@@ -223,8 +223,8 @@ const reconcileDurablyStaleEntityProviderAction = (
     pending.actionNonce === jTx.data.intent.actionNonce &&
     pending.generation === jTx.data.intent.generation
   ) return false;
-  queueEntityProviderActionResult(env, deps, jurisdictionName, jTx, 'reconciled', {
-    message: pending ? 'entity-provider-action-leader-changed-before-submit' : 'entity-provider-action-finalized-before-submit',
+  queueEntityRegistryActionResult(env, deps, jurisdictionName, jTx, 'reconciled', {
+    message: pending ? 'entity-registry-action-leader-changed-before-submit' : 'entity-registry-action-finalized-before-submit',
   });
   return true;
 };
@@ -288,8 +288,8 @@ const queueKnownFailure = (
     queueBatchResult(env, deps, jurisdictionName, jTx, outcome, extra);
     return true;
   }
-  if (isEntityProviderActionJTx(jTx)) {
-    queueEntityProviderActionResult(env, deps, jurisdictionName, jTx, outcome, extra);
+  if (isEntityRegistryActionJTx(jTx)) {
+    queueEntityRegistryActionResult(env, deps, jurisdictionName, jTx, outcome, extra);
     return true;
   }
   if (isGovernanceJTx(jTx)) {
@@ -347,7 +347,7 @@ const collectActiveJTxs = (
     !hasInFlightJPreparation(env, jTx) &&
     !hasQueuedJSubmitResult(env, jTx) &&
     !reconcileDurablyAbortedBatch(env, deps, jInput.jurisdictionName, jTx) &&
-    !reconcileDurablyStaleEntityProviderAction(env, deps, jInput.jurisdictionName, jTx) &&
+    !reconcileDurablyStaleEntityRegistryAction(env, deps, jInput.jurisdictionName, jTx) &&
     !reconcileFinalizedTargetReveal(env, deps, jInput.jurisdictionName, jTx) &&
     (!isGovernanceJTx(jTx) || governanceAttemptIsDue(jTx, now)));
 };
@@ -418,8 +418,8 @@ const deferSealedAttemptsForAuthenticatedEvents = (
       queueBatchResult(env, deps, jurisdictionName, jTx, 'eventBarrier', {
         message: 'authenticated-j-events-before-submit',
       });
-    } else if (isEntityProviderActionJTx(jTx)) {
-      queueEntityProviderActionResult(env, deps, jurisdictionName, jTx, 'transientFailure', {
+    } else if (isEntityRegistryActionJTx(jTx)) {
+      queueEntityRegistryActionResult(env, deps, jurisdictionName, jTx, 'transientFailure', {
         message: 'authenticated-j-events-before-submit',
       });
     } else if (isGovernanceJTx(jTx)) {
@@ -433,7 +433,7 @@ const deferSealedAttemptsForAuthenticatedEvents = (
     authenticatedJInputs,
   });
   return activeJTxs.filter(jTx =>
-    jTx.type !== 'batch' && !isEntityProviderActionJTx(jTx) && !isGovernanceJTx(jTx));
+    jTx.type !== 'batch' && !isEntityRegistryActionJTx(jTx) && !isGovernanceJTx(jTx));
 };
 
 const validateSubmitAttempt = (
@@ -444,7 +444,7 @@ const validateSubmitAttempt = (
 ): boolean => {
   try {
     validateSealedBatchJTx(jTx);
-    validateDurableEntityProviderAction(jurisdictionName, jTx);
+    validateDurableEntityRegistryAction(jurisdictionName, jTx);
     if (isGovernanceJTx(jTx)) requireCanonicalGovernanceAttempt(jurisdictionName, jTx);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -452,8 +452,8 @@ const validateSubmitAttempt = (
       queueBatchResult(env, deps, jurisdictionName, jTx, 'terminalFailure', { message });
       return false;
     }
-    if (isEntityProviderActionJTx(jTx) && jTx.data.runtimeSubmitAttempt) {
-      queueEntityProviderActionResult(env, deps, jurisdictionName, jTx, 'terminalFailure', { message });
+    if (isEntityRegistryActionJTx(jTx) && jTx.data.runtimeSubmitAttempt) {
+      queueEntityRegistryActionResult(env, deps, jurisdictionName, jTx, 'terminalFailure', { message });
       return false;
     }
     if (isGovernanceJTx(jTx) && jTx.data.runtimeSubmitAttempt) {
@@ -468,9 +468,9 @@ const validateSubmitAttempt = (
     queueBatchResult(env, deps, jurisdictionName, jTx, 'terminalFailure', {
       message: 'sealed_batch_non_local_submitter',
     });
-  } else if (isEntityProviderActionJTx(jTx)) {
-    queueEntityProviderActionResult(env, deps, jurisdictionName, jTx, 'terminalFailure', {
-      message: 'entity_provider_action_non_local_submitter',
+  } else if (isEntityRegistryActionJTx(jTx)) {
+    queueEntityRegistryActionResult(env, deps, jurisdictionName, jTx, 'terminalFailure', {
+      message: 'entity_registry_action_non_local_submitter',
     });
   } else if (isGovernanceJTx(jTx)) {
     queueGovernanceResult(env, deps, jurisdictionName, jTx, 'terminalFailure', {
@@ -509,7 +509,7 @@ const reconcileKnownBatchTransaction = async (
     category: 'terminal', code: 'J_SUBMIT_RECEIPT_REVERTED', message: 'J_SUBMIT_RECEIPT_REVERTED',
   } };
   // Receipt observation never advances Entity state: authenticated watcher ingress does.
-  return successfulJReceiptResult(receipt, eventCarriers(adapter.depository, adapter.entityProvider));
+  return successfulJReceiptResult(receipt, eventCarriers(adapter.depository, adapter.entityRegistry));
 };
 
 /** A failed read about an already-signed wire proves nothing about that wire's fate. */
@@ -570,7 +570,7 @@ const submitPreparedJBatch = async (adapter: JAdapter, raw: string, siblings: st
       if (receipt) {
         if (receipt.hash.toLowerCase() !== hash.toLowerCase()) return preparedWireFailure(hash, 'J_PREPARED_RECEIPT_HASH_MISMATCH');
         if (receipt.status !== 1) return await classifyPreparedRevert(adapter, hash, receipt);
-        return successfulJReceiptResult(receipt, eventCarriers(adapter.depository, adapter.entityProvider));
+        return successfulJReceiptResult(receipt, eventCarriers(adapter.depository, adapter.entityRegistry));
       }
     }
     if (!receipt) {
@@ -586,7 +586,7 @@ const submitPreparedJBatch = async (adapter: JAdapter, raw: string, siblings: st
     }
     if (receipt.hash.toLowerCase() !== txHash.toLowerCase()) return preparedWireFailure(txHash, 'J_PREPARED_RECEIPT_HASH_MISMATCH');
     if (receipt.status !== 1) return await classifyPreparedRevert(adapter, txHash, receipt);
-    return successfulJReceiptResult(receipt, eventCarriers(adapter.depository, adapter.entityProvider));
+    return successfulJReceiptResult(receipt, eventCarriers(adapter.depository, adapter.entityRegistry));
   } catch (error) {
     if (error instanceof PreparedWireReadError) {
       return { ...makeJAdapterFailureResult(error, { category: 'transient', code: 'J_PREPARED_CHAIN_READ_UNAVAILABLE' }), txHash };
@@ -638,8 +638,8 @@ const recordSuccessfulSubmit = async (
   const extra = result.txHash ? { txHash: result.txHash } : {};
   if (jTx.type === 'batch') {
     queueBatchResult(env, deps, jurisdictionName, jTx, 'submitted', extra);
-  } else if (isEntityProviderActionJTx(jTx)) {
-    queueEntityProviderActionResult(env, deps, jurisdictionName, jTx, 'submitted', extra);
+  } else if (isEntityRegistryActionJTx(jTx)) {
+    queueEntityRegistryActionResult(env, deps, jurisdictionName, jTx, 'submitted', extra);
   } else if (isGovernanceJTx(jTx)) {
     queueGovernanceResult(env, deps, jurisdictionName, jTx, 'submitted', extra);
   }

@@ -56,7 +56,7 @@ export interface HankoCodecInterface extends Interface {
       | "computeBatchHankoHashForDomain"
       | "computeBoardProposalCancelHankoHashForDomain"
       | "computeBoardProposalHankoHashForDomain"
-      | "computeCancelEntityProviderActionHankoHashForDomain"
+      | "computeCancelEntityRegistryActionHankoHashForDomain"
       | "computeCooperativeDisputeProofHankoHashForDomain"
       | "computeCooperativeUpdateHankoHashForDomain"
       | "computeDisputeProofHankoHashForDomain"
@@ -67,7 +67,7 @@ export interface HankoCodecInterface extends Interface {
       | "encodeBatchHankoPayloadForDomain"
       | "encodeBoardProposalCancelHankoPayloadForDomain"
       | "encodeBoardProposalHankoPayloadForDomain"
-      | "encodeCancelEntityProviderActionHankoPayloadForDomain"
+      | "encodeCancelEntityRegistryActionHankoPayloadForDomain"
       | "encodeCooperativeDisputeProofHankoPayloadForDomain"
       | "encodeCooperativeUpdateHankoPayloadForDomain"
       | "encodeDisputeProofHankoPayloadForDomain"
@@ -116,7 +116,7 @@ export interface HankoCodecInterface extends Interface {
     ]
   ): string;
   encodeFunctionData(
-    functionFragment: "computeCancelEntityProviderActionHankoHashForDomain",
+    functionFragment: "computeCancelEntityRegistryActionHankoHashForDomain",
     values: [
       BigNumberish,
       AddressLike,
@@ -246,7 +246,7 @@ export interface HankoCodecInterface extends Interface {
     ]
   ): string;
   encodeFunctionData(
-    functionFragment: "encodeCancelEntityProviderActionHankoPayloadForDomain",
+    functionFragment: "encodeCancelEntityRegistryActionHankoPayloadForDomain",
     values: [
       BigNumberish,
       AddressLike,
@@ -351,7 +351,7 @@ export interface HankoCodecInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
-    functionFragment: "computeCancelEntityProviderActionHankoHashForDomain",
+    functionFragment: "computeCancelEntityRegistryActionHankoHashForDomain",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -395,7 +395,7 @@ export interface HankoCodecInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
-    functionFragment: "encodeCancelEntityProviderActionHankoPayloadForDomain",
+    functionFragment: "encodeCancelEntityRegistryActionHankoPayloadForDomain",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -515,7 +515,7 @@ export interface HankoCodec extends BaseContract {
     "view"
   >;
 
-  computeCancelEntityProviderActionHankoHashForDomain: TypedContractMethod<
+  computeCancelEntityRegistryActionHankoHashForDomain: TypedContractMethod<
     [
       chainId: BigNumberish,
       contractAddress: AddressLike,
@@ -672,7 +672,7 @@ export interface HankoCodec extends BaseContract {
     "view"
   >;
 
-  encodeCancelEntityProviderActionHankoPayloadForDomain: TypedContractMethod<
+  encodeCancelEntityRegistryActionHankoPayloadForDomain: TypedContractMethod<
     [
       chainId: BigNumberish,
       contractAddress: AddressLike,
@@ -837,7 +837,7 @@ export interface HankoCodec extends BaseContract {
     "view"
   >;
   getFunction(
-    nameOrSignature: "computeCancelEntityProviderActionHankoHashForDomain"
+    nameOrSignature: "computeCancelEntityRegistryActionHankoHashForDomain"
   ): TypedContractMethod<
     [
       chainId: BigNumberish,
@@ -1005,7 +1005,7 @@ export interface HankoCodec extends BaseContract {
     "view"
   >;
   getFunction(
-    nameOrSignature: "encodeCancelEntityProviderActionHankoPayloadForDomain"
+    nameOrSignature: "encodeCancelEntityRegistryActionHankoPayloadForDomain"
   ): TypedContractMethod<
     [
       chainId: BigNumberish,

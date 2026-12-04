@@ -35,7 +35,7 @@ const seal = (transformer: string) => {
   };
 };
 
-// Mirror of Depository._processBatch: `reveal.transformer != deltaTransformer`
+// Mirror of Depository._processBatch: `reveal.transformer != clauseEvaluator`
 // reverts E2 on chain. The plan must reject the same batch before it is sent.
 describe('rpc batch plan canonical transformer reveal', () => {
   test('rejects a secret reveal routed to a non-canonical transformer', () => {

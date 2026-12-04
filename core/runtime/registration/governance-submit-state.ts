@@ -8,13 +8,13 @@ import type { JInput } from '../../jurisdiction/machine/input';
 import type { JAdapterFailure, JTx } from '../../types/jurisdiction-runtime';
 import type { RuntimeReplica, RuntimeTx } from '../types';
 
-export type GovernanceJTx = Extract<JTx, { type: 'entityProviderProposeControlBoard' | 'hashLadderReveal' }>;
+export type GovernanceJTx = Extract<JTx, { type: 'entityRegistryProposeControlBoard' | 'hashLadderReveal' }>;
 type GovernanceResultTx = Extract<RuntimeTx, { type: 'recordGovernanceJSubmitResult' }>;
 
 const LOCAL_GOVERNANCE_RESULT = Symbol.for('xln.runtime.governance-submit-result.local');
 
 export const isGovernanceJTx = (jTx: JTx): jTx is GovernanceJTx =>
-  jTx.type === 'entityProviderProposeControlBoard' || jTx.type === 'hashLadderReveal';
+  jTx.type === 'entityRegistryProposeControlBoard' || jTx.type === 'hashLadderReveal';
 
 // Both publications carry immutable signed payloads in the WAL outbox and
 // require no mutable Entity nonce state for retry/recovery.

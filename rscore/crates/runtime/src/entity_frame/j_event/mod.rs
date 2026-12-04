@@ -295,7 +295,7 @@ mod tests {
                 "data": { "entityId": hash, "batchHash": hash, "nonce": 1 }
             },
             {
-                "type": "EntityProviderActionExecuted",
+                "type": "EntityRegistryActionExecuted",
                 "data": { "entityId": hash, "actionNonce": "1", "actionHash": hash, "actionKind": 0 }
             },
             {

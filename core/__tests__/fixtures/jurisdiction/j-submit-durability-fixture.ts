@@ -22,7 +22,7 @@ const makeState = (): EntityState => {
     chainId: 31_337,
     blockTimeMs: 1_000,
     depositoryAddress: '0x000000000000000000000000000000000000dead',
-    entityProviderAddress: '0x000000000000000000000000000000000000beef',
+    entityRegistryAddress: '0x000000000000000000000000000000000000beef',
   });
   state.profile = { name: 'j-submit', isHub: false, avatar: '', bio: '', website: '' };
   state.jBatchState = {

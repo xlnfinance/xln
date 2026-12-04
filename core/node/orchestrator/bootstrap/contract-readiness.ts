@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 export const REQUIRED_RPC_CONTRACT_KEYS = [
   'account',
   'depository',
-  'entityProvider',
-  'deltaTransformer',
+  'entityRegistry',
+  'clauseEvaluator',
 ] as const;
 
 export type RpcContractAddresses = Partial<Record<(typeof REQUIRED_RPC_CONTRACT_KEYS)[number], string>>;
@@ -24,14 +24,14 @@ type ContractArtifact = {
   sourceName: string;
 };
 
-const ENTITY_PROVIDER_SELECTOR = '0x4318cdd0';
-const DELTA_TRANSFORMER_SELECTOR = '0x920a1cd2';
+const ENTITY_REGISTRY_SELECTOR = '0x4318cdd0';
+const CLAUSE_EVALUATOR_SELECTOR = '0x920a1cd2';
 const CONTRACT_ARTIFACT_NAMES = {
   account: 'Account',
   depository: 'Depository',
   depositoryBounds: 'DepositoryBounds',
-  entityProvider: 'EntityProvider',
-  deltaTransformer: 'DeltaTransformer',
+  entityRegistry: 'EntityRegistry',
+  clauseEvaluator: 'ClauseEvaluator',
   hankoVerifier: 'HankoVerifier',
   hashLadderRegistry: 'HashLadderRegistry',
   nftCustody: 'NftCustody',
@@ -224,7 +224,7 @@ const materializeImmutableReferences = (
   expectedImmutableAddress?: string,
 ): string => {
   // A replaced/truncated runtime is a code mismatch, before immutable offsets
-  // can be read. DeltaTransformer now embeds its deployment authority; short
+  // can be read. ClauseEvaluator now embeds its deployment authority; short
   // attacker code must not masquerade as invalid canonical artifact metadata.
   if (actualCode.length !== expectedCode.length) {
     throw new Error(
@@ -268,8 +268,8 @@ const assertDepositoryBindings = async (
   timeoutMs: number,
 ): Promise<void> => {
   const bindings = [
-    { id: 1, name: 'ENTITY_PROVIDER', selector: ENTITY_PROVIDER_SELECTOR, configured: contracts.entityProvider },
-    { id: 2, name: 'DELTA_TRANSFORMER', selector: DELTA_TRANSFORMER_SELECTOR, configured: contracts.deltaTransformer },
+    { id: 1, name: 'ENTITY_REGISTRY', selector: ENTITY_REGISTRY_SELECTOR, configured: contracts.entityRegistry },
+    { id: 2, name: 'CLAUSE_EVALUATOR', selector: CLAUSE_EVALUATOR_SELECTOR, configured: contracts.clauseEvaluator },
   ] as const;
   const responses = await fetchRpcBatch(rpcUrl, bindings.map(binding => ({
     jsonrpc: '2.0' as const,
@@ -309,10 +309,10 @@ export const assertCanonicalRpcContractStack = async (
   if (invalid.length > 0) throw new Error(`${context}_CONTRACTS_INVALID:${invalid.join(',')}`);
   const artifacts = loadCanonicalArtifacts(mode);
   const codes = await readRpcContractCodes(rpcUrl, contracts, timeoutMs);
-  const entityProviderCode = String(codes.get('entityProvider'));
+  const entityRegistryCode = String(codes.get('entityRegistry'));
   const hankoVerifierAddress = readLinkedLibraryAddress(
-    artifacts.entityProvider,
-    entityProviderCode,
+    artifacts.entityRegistry,
+    entityRegistryCode,
     'HankoVerifier',
   );
   const hankoVerifierCode = await readRpcCodeAt(
@@ -448,7 +448,7 @@ const readRpcHexResult = async (
  * Recovers metadata after a process dies after the on-chain deployment commits
  * but before jurisdictions.json is persisted. The adjacent-block checks are the
  * evidence: using "latest" (or guessing block 1) would silently widen or truncate
- * the authenticated EntityProvider event domain.
+ * the authenticated EntityRegistry event domain.
  */
 export const findRpcContractDeploymentBlock = async (
   rpcUrl: string,

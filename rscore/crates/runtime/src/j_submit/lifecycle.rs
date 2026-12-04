@@ -990,10 +990,10 @@ pub fn decode_pending_j_submit_attempts(
         .filter_map(|value| match pending_tx_type(value) {
             Ok("batch") => Some(parse_attempt(value)),
             Ok(
-                "entityProviderTransfer"
-                | "entityProviderReleaseControlShares"
-                | "entityProviderCancelAction"
-                | "entityProviderProposeControlBoard",
+                "entityRegistryTransfer"
+                | "entityRegistryReleaseControlShares"
+                | "entityRegistryCancelAction"
+                | "entityRegistryProposeControlBoard",
             ) => None,
             Ok(kind) => Some(Err(error(format!("PENDING_TX_TYPE:{kind}")))),
             Err(reason) => Some(Err(reason)),

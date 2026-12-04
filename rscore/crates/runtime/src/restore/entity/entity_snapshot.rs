@@ -529,15 +529,15 @@ pub fn entity_snapshot_from_graph(
             .map(xln_rscore_entity_kernel::decode_canonical_j_batch_state)
             .transpose()
             .map_err(|error| invalid(format!("J_BATCH_STATE:{error}")))?,
-        entity_provider_action_state: core
-            .get("entityProviderActionState")
+        entity_registry_action_state: core
+            .get("entityRegistryActionState")
             .map(canonical_value_from_tagged_json)
             .transpose()
-            .map_err(|error| invalid(format!("ENTITY_PROVIDER_ACTION_STATE:{error}")))?
+            .map_err(|error| invalid(format!("ENTITY_REGISTRY_ACTION_STATE:{error}")))?
             .as_ref()
-            .map(xln_rscore_entity_kernel::decode_canonical_entity_provider_action_state)
+            .map(xln_rscore_entity_kernel::decode_canonical_entity_registry_action_state)
             .transpose()
-            .map_err(|error| invalid(format!("ENTITY_PROVIDER_ACTION_STATE:{error}")))?,
+            .map_err(|error| invalid(format!("ENTITY_REGISTRY_ACTION_STATE:{error}")))?,
         certified_board_state: core
             .get("certifiedBoardState")
             .map(canonical_value_from_tagged_json)
@@ -613,7 +613,7 @@ pub fn entity_snapshot_from_graph(
         entity_encryption_public_key: state.entity_encryption_public_key,
         profile: state.profile,
         j_batch_state: state.j_batch_state,
-        entity_provider_action_state: state.entity_provider_action_state,
+        entity_registry_action_state: state.entity_registry_action_state,
         certified_board_state: state.certified_board_state,
         known_accounts: state.known_accounts.iter().cloned().collect(),
         paybook: state.paybook,

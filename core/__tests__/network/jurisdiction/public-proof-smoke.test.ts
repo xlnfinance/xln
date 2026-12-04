@@ -164,8 +164,8 @@ test.each([
       // or deposits again; a successful prior proof cannot authorize different code.
       const contracts = requireBoundaryRecord(deployment['contracts'], 'PUBLIC_PROOF_CONTRACTS_INVALID');
       const beforeNonce = await rpcCall(rpc, 'eth_getTransactionCount', [deployment['deployer'], 'pending']);
-      await rpcCall(rpc, 'anvil_setCode', [contracts['deltaTransformer'], '0x60006000f3']);
-      await expect(run(command, work, proofEnv)).rejects.toThrow('PUBLIC_PROOF_CODE_MISMATCH:deltaTransformer');
+      await rpcCall(rpc, 'anvil_setCode', [contracts['clauseEvaluator'], '0x60006000f3']);
+      await expect(run(command, work, proofEnv)).rejects.toThrow('PUBLIC_PROOF_CODE_MISMATCH:clauseEvaluator');
       expect(await rpcCall(rpc, 'eth_getTransactionCount', [deployment['deployer'], 'pending'])).toBe(beforeNonce);
     } finally {
       if (proxy) console.log('APPROVAL_ORDERING_FINAL:' + safeStringify(proxy.evidence()));

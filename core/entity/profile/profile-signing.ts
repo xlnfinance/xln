@@ -39,7 +39,7 @@ export const hasCurrentProfileBoardAuthority = async (
   const discoveredBoardHash = resolveCertifiedRegisteredBoardHash(env, state.entityId, {
     chainId: Number(jurisdiction.chainId),
     depositoryAddress: jurisdiction.depositoryAddress,
-    entityProviderAddress: jurisdiction.entityProviderAddress,
+    entityRegistryAddress: jurisdiction.entityRegistryAddress,
   });
   return record?.boardHash === configBoardHash && discoveredBoardHash === configBoardHash;
 };
@@ -119,12 +119,12 @@ const sameObserverJurisdiction = (profile: Profile, observerState: EntityState):
     !Number.isSafeInteger(Number(jurisdiction.chainId)) ||
     Number(jurisdiction.chainId) <= 0 ||
     typeof jurisdiction.depositoryAddress !== 'string' ||
-    typeof jurisdiction.entityProviderAddress !== 'string'
+    typeof jurisdiction.entityRegistryAddress !== 'string'
   ) return true;
   return getCertifiedBoardStackKey(observerJurisdiction) === getCertifiedBoardStackKey({
     chainId: Number(jurisdiction.chainId),
     depositoryAddress: jurisdiction.depositoryAddress,
-    entityProviderAddress: jurisdiction.entityProviderAddress,
+    entityRegistryAddress: jurisdiction.entityRegistryAddress,
   });
 };
 
@@ -139,7 +139,7 @@ const resolveProfileCertifiedBoardHash = (
     !Number.isSafeInteger(Number(jurisdiction.chainId)) ||
     Number(jurisdiction.chainId) <= 0 ||
     typeof jurisdiction.depositoryAddress !== 'string' ||
-    typeof jurisdiction.entityProviderAddress !== 'string'
+    typeof jurisdiction.entityRegistryAddress !== 'string'
   ) return null;
   if (observerState) {
     if (!sameObserverJurisdiction(profile, observerState)) {
@@ -158,7 +158,7 @@ const resolveProfileCertifiedBoardHash = (
   return resolveCertifiedRegisteredBoardHash(env, profile.entityId, {
     chainId: Number(jurisdiction.chainId),
     depositoryAddress: jurisdiction.depositoryAddress,
-    entityProviderAddress: jurisdiction.entityProviderAddress,
+    entityRegistryAddress: jurisdiction.entityRegistryAddress,
   });
 };
 

@@ -94,7 +94,7 @@ export async function createEconomy(
   const jurisdiction = createJurisdictionConfig(
     config.jurisdictionName,
     jadapter.addresses.depository,
-    jadapter.addresses.entityProvider,
+    jadapter.addresses.entityRegistry,
   );
   const registered = await registerEntities(
     env,

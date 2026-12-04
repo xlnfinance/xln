@@ -16,8 +16,8 @@ export const importJurisdiction = async (
         chainId: jurisdiction.chainId,
         ticker: 'XLN',
         rpcs: [jurisdiction.rpc],
-        entityProviderDeploymentBlock:
-          jurisdiction.entityProviderDeploymentBlock,
+        entityRegistryDeploymentBlock:
+          jurisdiction.entityRegistryDeploymentBlock,
         blockTimeMs: requireJurisdictionBlockTimeMs(jurisdiction),
         ...(jurisdiction.contracts
           ? { contracts: jurisdiction.contracts }

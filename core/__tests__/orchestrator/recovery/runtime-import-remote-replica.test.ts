@@ -16,19 +16,19 @@ const installJurisdiction = (env: ReturnType<typeof createEmptyEnv>): Jurisdicti
     address: 'rpc://remote-testnet',
     chainId: 31337,
     depositoryAddress: addr('11'),
-    entityProviderAddress: addr('12'),
+    entityRegistryAddress: addr('12'),
   };
   env.activeJurisdiction = jurisdiction.name;
   env.state.jReplicas.set(jurisdiction.name, createTestJReplica({
     name: jurisdiction.name,
     rpcs: [jurisdiction.address],
     chainId: jurisdiction.chainId,
-    contracts: { depository: jurisdiction.depositoryAddress, entityProvider: jurisdiction.entityProviderAddress },
+    contracts: { depository: jurisdiction.depositoryAddress, entityRegistry: jurisdiction.entityRegistryAddress },
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
       account: addr('13'),
-      deltaTransformer: addr('14'),
+      clauseEvaluator: addr('14'),
     },
   }));
   return jurisdiction;

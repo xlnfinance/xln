@@ -103,7 +103,7 @@ export type StorageEntityCoreDoc = {
   certifiedBoardState?: EntityState['certifiedBoardState'];
   crontabState?: CrontabState;
   jBatchState?: JBatchState;
-  entityProviderActionState?: EntityState['entityProviderActionState'];
+  entityRegistryActionState?: EntityState['entityRegistryActionState'];
   entityEncryptionPublicKey: EntityState['entityEncryptionPublicKey'];
   profile: EntityState['profile'];
   paybook: {
@@ -221,7 +221,7 @@ export type StorageReplicaMeta = {
   jHistory?: EntityReplica['jHistory'];
   jPrefixRound?: EntityReplica['jPrefixRound'];
   jSubmitState?: EntityReplica['jSubmitState'];
-  entityProviderActionSubmitState?: EntityReplica['entityProviderActionSubmitState'];
+  entityRegistryActionSubmitState?: EntityReplica['entityRegistryActionSubmitState'];
 };
 
 type AssertNoUnclassifiedPersistenceKeys<T extends never> = T;

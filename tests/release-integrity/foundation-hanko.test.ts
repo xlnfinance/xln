@@ -57,7 +57,7 @@ describe('Foundation release Hanko', () => {
     expect(CURRENT_XLN_RELEASE_VERSION).toBe(version);
   });
 
-  test('produces an EntityProvider-compatible 2-of-3 lazy entity proof', () => {
+  test('produces an EntityRegistry-compatible 2-of-3 lazy entity proof', () => {
     const board = createFoundationReleaseBoard(ADDRESSES, 2);
     const attestation = signReleaseEnvelope(ENVELOPE, board, PRIVATE_KEYS);
     const decoded = decodeHankoEnvelope(attestation.hanko);
@@ -137,9 +137,9 @@ describe('Foundation release Hanko', () => {
     ].join('\n'))).toEqual(['./actual.js']);
     expect(sourceDependencySpecifiers('jurisdictions/modules/fixture.sol', [
       `pragma solidity ^0.8.0;`,
-      `import { EntityProvider } from './EntityProvider.sol';`,
+      `import { EntityRegistry } from './EntityRegistry.sol';`,
       `import './Depository.sol';`,
-    ].join('\n'))).toEqual(['./EntityProvider.sol', './Depository.sol']);
+    ].join('\n'))).toEqual(['./EntityRegistry.sol', './Depository.sol']);
   });
 
   test('pins the checked-in Foundation board and rejects an attacker-owned 2-of-3 board', () => {

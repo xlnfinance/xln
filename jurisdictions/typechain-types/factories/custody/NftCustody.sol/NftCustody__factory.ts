@@ -73,7 +73,7 @@ const _abi = [
       },
       {
         internalType: "address",
-        name: "entityProvider",
+        name: "entityRegistry",
         type: "address",
       },
     ],

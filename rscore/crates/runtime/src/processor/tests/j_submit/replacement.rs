@@ -10,7 +10,7 @@ fn rejected_replacement_hash_survives_result_commit_restore_and_next_retry() {
     let server = crate::j_watcher::tests::FakeRpcServer::submission_market();
     let (mut replica, initial, retry, mut wire, key) = crate::j_submit::unsigned_prepared_attempt();
     replica.durable.j_replicas_mut()[0][1]["rpcs"] = json!([server.endpoint]);
-    replica.durable.j_replicas_mut()[0][1]["contracts"]["entityProvider"] =
+    replica.durable.j_replicas_mut()[0][1]["contracts"]["entityRegistry"] =
         json!(format!("0x{}", "23".repeat(20)));
     wire.max_fee_per_gas = 100.into();
     wire.max_priority_fee_per_gas = 10.into();

@@ -22,7 +22,7 @@ export type AccountAuthorityFrameBeginRequest = Readonly<{
   accountForWrite(accountId: string): AccountReplica | undefined;
   createInboundAccount(input: AccountInput): Readonly<{
     account: AccountReplica;
-    deltaTransformer: string;
+    clauseEvaluator: string;
   }>;
   entityTimestamp: number;
   finalizedJHeight: number;

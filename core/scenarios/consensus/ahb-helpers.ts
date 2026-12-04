@@ -27,7 +27,7 @@ export type RequiredBrowserVM = {
   getBlockHash: () => string;
   getChainId: () => bigint;
   getDepositoryAddress: () => string;
-  getEntityProviderAddress: () => string;
+  getEntityRegistryAddress: () => string;
   getEntityNonce: (entityId: string) => Promise<bigint>;
   getAccountInfo: (entityId: string, counterpartyId: string) => Promise<{ nonce: bigint; disputeHash: string; disputeTimeout: bigint }>;
   onAny: (callback: (events: unknown[]) => void) => () => void;

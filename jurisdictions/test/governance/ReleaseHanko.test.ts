@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 import hre from 'hardhat';
-import { deployEntityProvider } from '../helpers/hanko.ts';
+import { deployEntityRegistry } from '../helpers/hanko.ts';
 
 import {
   createFoundationReleaseBoard,
@@ -20,9 +20,9 @@ describe('Foundation release Hanko parity', function () {
   // 4th `bytes[] memberSignatures` field. frontend/src/lib/releases/release-signature.ts
   // still encodes the retired 3-field envelope, which no longer decodes on chain.
   // Re-enable once that encoder appends `memberSignatures: []` (contract side is final).
-  it('verifies the exact 2-of-3 release Hanko in EntityProvider.sol', async function () {
+  it('verifies the exact 2-of-3 release Hanko in EntityRegistry.sol', async function () {
     const [deployer] = await ethers.getSigners();
-    const provider = await deployEntityProvider(deployer.address);
+    const provider = await deployEntityRegistry(deployer.address);
 
     const addresses = PRIVATE_KEYS.map((key) => ethers.computeAddress(new ethers.SigningKey(key).publicKey));
     const board = createFoundationReleaseBoard(addresses, 2);

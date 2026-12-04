@@ -55,12 +55,12 @@ async function main() {
   const contracts = { ...adapter.addresses };
   await adapter.close();
   const depositoryAddress = contracts.depository;
-  const entityProviderAddress = contracts.entityProvider;
+  const entityRegistryAddress = contracts.entityRegistry;
   const jurisdiction: JurisdictionConfig = {
     name: 'persistence-smoke',
     address: 'browservm://persistence-smoke',
     depositoryAddress,
-    entityProviderAddress,
+    entityRegistryAddress,
     chainId,
   };
   env.activeJurisdiction = jurisdiction.name;

@@ -80,15 +80,15 @@ import { encodeBinaryPayload, encodeCanonicalConsensusBytes } from '../../../pro
 import { serializeTaggedJson } from '../../../protocol/serialization';
 
 const hex = (bytes: Uint8Array): string => `0x${Buffer.from(bytes).toString('hex')}`;
-const entityProviderAddress = addr('e1');
+const entityRegistryAddress = addr('e1');
 const depositoryAddress = addr('d1');
 const jurisdiction = {
   name: 'Certified registry',
   address: 'http://127.0.0.1:8545',
   chainId: 31_337,
   depositoryAddress,
-  entityProviderAddress,
-  entityProviderDeploymentBlock: 1,
+  entityRegistryAddress,
+  entityRegistryDeploymentBlock: 1,
   registrationBlock: 2,
 } satisfies JurisdictionConfig;
 const registeredEntityId = generateNumberedEntityId(2).toLowerCase();
@@ -303,7 +303,7 @@ const buildRegisteredProfile = async (
         name: jurisdiction.name,
         chainId: jurisdiction.chainId,
         depositoryAddress,
-        entityProviderAddress,
+        entityRegistryAddress,
       },
     },
     accounts: Array.from({ length: accountCount }, (_, index) => ({
@@ -1147,7 +1147,7 @@ describe('registered Entity certified board authority', () => {
     const stackKey = getCertifiedBoardStackKey({
       chainId: 31_337,
       depositoryAddress: `0x${'11'.repeat(20)}`,
-      entityProviderAddress: `0x${'22'.repeat(20)}`,
+      entityRegistryAddress: `0x${'22'.repeat(20)}`,
     });
     expect(EMPTY_CERTIFIED_BOARD_ROOT).toBe('0x8e5d9c40132e5ace5d28b5be7e67e734eb0169df12afe81e07f435723290baac');
     expect(stackKey).toBe('0xe9c8bfd53102077073e6891bbe77451100cda4b0a19f1336eb96aeff3e1e2251');
@@ -1517,7 +1517,7 @@ describe('registered Entity certified board authority', () => {
       registeredEntityId,
     );
     if (!currentRecord) throw new Error('TEST_LATEST_CERTIFIED_BOARD_RECORD_MISSING');
-    // EntityProvider emits one board per epoch, so an equal epoch carrying a
+    // EntityRegistry emits one board per epoch, so an equal epoch carrying a
     // different board is the only conflict another replica can present.
     const conflictUpdate = putCertifiedBoardRecord(
       getCertifiedBoardNodeStore(env),

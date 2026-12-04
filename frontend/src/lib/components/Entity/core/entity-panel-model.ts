@@ -96,7 +96,7 @@ function summaryProfile(summary: RuntimeAdapterEntitySummary | null | undefined)
     ? {
         name: String(summary.jurisdiction.name),
         ...(Number.isFinite(chainId) ? { chainId } : {}),
-        ...(summary.jurisdiction.entityProviderAddress ? { entityProviderAddress: summary.jurisdiction.entityProviderAddress } : {}),
+        ...(summary.jurisdiction.entityRegistryAddress ? { entityRegistryAddress: summary.jurisdiction.entityRegistryAddress } : {}),
         ...(summary.jurisdiction.depositoryAddress ? { depositoryAddress: summary.jurisdiction.depositoryAddress } : {}),
       }
     : undefined;

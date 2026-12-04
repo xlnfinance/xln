@@ -103,7 +103,7 @@ const state = (): EntityState => ({
       address: 'http://127.0.0.1:8545',
       chainId: 31337,
       depositoryAddress,
-      entityProviderAddress: `0x${'aa'.repeat(20)}`,
+      entityRegistryAddress: `0x${'aa'.repeat(20)}`,
     },
   },
   reserves: new Map(),
@@ -678,7 +678,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
     });
     const previous = structuredClone(history);
     const entityState = state();
-    entityState.config.jurisdiction!.entityProviderDeploymentBlock = 8;
+    entityState.config.jurisdiction!.entityRegistryDeploymentBlock = 8;
     entityState.lastFinalizedJHeight = 7;
     const next = recordValidatorJHistory(history, {
       jurisdictionRef, scannedThroughHeight: 13, tipBlockHash: blockHash(13), blocks: [],
@@ -713,7 +713,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
 
   test('restores validator history from the trusted registration base before first certification', () => {
     const entityState = state();
-    entityState.config.jurisdiction!.entityProviderDeploymentBlock = 19;
+    entityState.config.jurisdiction!.entityRegistryDeploymentBlock = 19;
     entityState.lastFinalizedJHeight = 18;
     const history = recordValidatorJHistory(undefined, {
       jurisdictionRef,
@@ -807,7 +807,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
     const entityState = state();
     entityState.config.jurisdiction = {
       ...entityState.config.jurisdiction!,
-      entityProviderDeploymentBlock: 11,
+      entityRegistryDeploymentBlock: 11,
       registrationBlock: 12,
     };
     entityState.lastFinalizedJHeight = 10;
@@ -1271,7 +1271,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
 
   test('requires certified finality once Entity state advances past its registration baseline', () => {
     const entityState = state();
-    entityState.config.jurisdiction!.entityProviderDeploymentBlock = 91;
+    entityState.config.jurisdiction!.entityRegistryDeploymentBlock = 91;
     entityState.lastFinalizedJHeight = 90;
 
     expect(reconcileJEventRangeWithFinalizedState(entityState, {
@@ -1636,7 +1636,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
       shares: { [signerId]: 1n },
       jurisdiction: {
         ...entityState.config.jurisdiction!,
-        entityProviderAddress: `0x${'aa'.repeat(20)}`,
+        entityRegistryAddress: `0x${'aa'.repeat(20)}`,
       },
     };
     const signedRange = (baseHeight: number, scannedThroughHeight: number) => {
@@ -1670,10 +1670,10 @@ describe('J validator-local history and Entity-finalized ranges', () => {
     expect(duplicate.newState).toBe(entityState);
   });
 
-  test('starts history at EntityProvider deployment and orders events by EVM log position', () => {
+  test('starts history at EntityRegistry deployment and orders events by EVM log position', () => {
     expect(getJHistoryRegistrationBaseHeight({ registrationBlock: 91 })).toBe(0);
-    expect(getJHistoryRegistrationBaseHeight({ entityProviderDeploymentBlock: 91 })).toBe(90);
-    expect(getJHistoryRegistrationBaseHeight({ entityProviderDeploymentBlock: 1 })).toBe(0);
+    expect(getJHistoryRegistrationBaseHeight({ entityRegistryDeploymentBlock: 91 })).toBe(90);
+    expect(getJHistoryRegistrationBaseHeight({ entityRegistryDeploymentBlock: 1 })).toBe(0);
 
     const later = { ...reserveEvent(12, '5'), logIndex: 42 };
     const earlier = { ...reserveEvent(12, '7'), logIndex: 41 };

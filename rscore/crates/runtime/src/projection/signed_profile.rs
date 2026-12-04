@@ -32,12 +32,12 @@ fn profile_jurisdiction(value: Option<&CanonicalValue>) -> Option<CanonicalValue
     let name = canonical_field(value, "name")?.clone();
     let chain_id = canonical_field(value, "chainId")?.clone();
     let depository = canonical_field(value, "depositoryAddress")?.clone();
-    let provider = canonical_field(value, "entityProviderAddress")?.clone();
+    let provider = canonical_field(value, "entityRegistryAddress")?.clone();
     Some(CanonicalValue::Object(vec![
         ("name".into(), name),
         ("chainId".into(), chain_id),
         ("depositoryAddress".into(), depository),
-        ("entityProviderAddress".into(), provider),
+        ("entityRegistryAddress".into(), provider),
     ]))
 }
 

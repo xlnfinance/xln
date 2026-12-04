@@ -594,7 +594,7 @@ test('two board rotations in one finalized J range collapse to the latest board 
     address: 'http://127.0.0.1:8545',
     chainId: 31_337,
     depositoryAddress: addr('d1'),
-    entityProviderAddress: addr('e1'),
+    entityRegistryAddress: addr('e1'),
   } satisfies JurisdictionConfig;
   let state = makeState(sourceEntityId, signerId, jurisdiction);
   state.crontabState = initCrontab();
@@ -722,7 +722,7 @@ test('certified counterparty board activation arms an exact 24-hour board Hanko 
     address: 'http://127.0.0.1:8545',
     chainId: 31_337,
     depositoryAddress: addr('d1'),
-    entityProviderAddress: addr('e1'),
+    entityRegistryAddress: addr('e1'),
   } satisfies JurisdictionConfig;
   let state = makeState(ownerEntityId, signerId, jurisdiction);
   state.timestamp = 90_000;

@@ -32,7 +32,7 @@ type CliJAdapter = {
     to: string,
     tokenId: number,
     amount: bigint,
-    options: { entityProvider?: string; hankoData: string; nonce: bigint },
+    options: { entityRegistry?: string; hankoData: string; nonce: bigint },
   ): Promise<unknown[]>;
 };
 
@@ -68,18 +68,18 @@ async function init(remote: boolean) {
     provider,
     addresses: activeJurisdiction.contracts,
     async getReserves(entityId: string, tokenId: number) {
-      const entityAddress = createProviderScopedEntityId(activeJurisdiction.contracts.entityProvider, toEntityId(entityId));
+      const entityAddress = createProviderScopedEntityId(activeJurisdiction.contracts.entityRegistry, toEntityId(entityId));
       return depository._reserves(entityAddress, tokenId);
     },
     async getEntityNonce(entityId: string) {
-      const entityAddress = createProviderScopedEntityId(activeJurisdiction.contracts.entityProvider, toEntityId(entityId));
+      const entityAddress = createProviderScopedEntityId(activeJurisdiction.contracts.entityRegistry, toEntityId(entityId));
       return depository.entityNonces(entityAddress);
     },
-    async reserveToReserve(from: string, to: string, tokenId: number, amount: bigint, options?: { entityProvider?: string; hankoData?: string; nonce?: bigint }) {
+    async reserveToReserve(from: string, to: string, tokenId: number, amount: bigint, options?: { entityRegistry?: string; hankoData?: string; nonce?: bigint }) {
       if (!options?.hankoData || options.nonce === undefined) {
         throw new Error('reserveToReserve requires hankoData and nonce');
       }
-      const providerAddr = options.entityProvider || activeJurisdiction.contracts.entityProvider;
+      const providerAddr = options.entityRegistry || activeJurisdiction.contracts.entityRegistry;
       const fromAddr = createProviderScopedEntityId(providerAddr, toEntityId(from));
       const toAddr = createProviderScopedEntityId(providerAddr, toEntityId(to));
       console.log(`Submitting reserveToReserve from ${fromAddr} to ${toAddr}`);
@@ -143,9 +143,9 @@ Commands:
       const toId = to!.startsWith('0x') ? to! : '0x' + to!.padStart(64, '0');
       const amount = ethers.parseUnits(amountStr!, getTokenInfo(1).decimals);
       const nonce = BigInt(nonceStr!);
-      const provider = providerAddr || activeJurisdiction.contracts.entityProvider;
+      const provider = providerAddr || activeJurisdiction.contracts.entityRegistry;
       console.log(`R2R: ${fromId.slice(0,10)}... -> ${toId.slice(0,10)}... : ${amountStr} USDC`);
-      const events = await jAdapter.reserveToReserve(fromId, toId, 1, amount, { entityProvider: provider, hankoData: hankoData!, nonce });
+      const events = await jAdapter.reserveToReserve(fromId, toId, 1, amount, { entityRegistry: provider, hankoData: hankoData!, nonce });
       console.log(`Done. Events: ${events.length}`);
       break;
     }

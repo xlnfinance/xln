@@ -288,13 +288,13 @@ export interface DepositoryInterface extends Interface {
       | "_tokens"
       | "activeDebts"
       | "adminRegisterExternalToken"
+      | "clauseEvaluator"
       | "computeWatchtowerCounterDisputeHash"
       | "debtOutstanding"
       | "debtSeq"
-      | "deltaTransformer"
       | "enforceDebts"
       | "entityNonces"
-      | "entityProvider"
+      | "entityRegistry"
       | "getHashLadderReveal"
       | "getTokensLength"
       | "inActiveDebts"
@@ -370,6 +370,10 @@ export interface DepositoryInterface extends Interface {
     values: [ExternalTokenToReserveStruct]
   ): string;
   encodeFunctionData(
+    functionFragment: "clauseEvaluator",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
     functionFragment: "computeWatchtowerCounterDisputeHash",
     values: [
       AddressLike,
@@ -387,10 +391,6 @@ export interface DepositoryInterface extends Interface {
   ): string;
   encodeFunctionData(functionFragment: "debtSeq", values?: undefined): string;
   encodeFunctionData(
-    functionFragment: "deltaTransformer",
-    values?: undefined
-  ): string;
-  encodeFunctionData(
     functionFragment: "enforceDebts",
     values: [BytesLike, BigNumberish, BigNumberish]
   ): string;
@@ -399,7 +399,7 @@ export interface DepositoryInterface extends Interface {
     values: [BytesLike]
   ): string;
   encodeFunctionData(
-    functionFragment: "entityProvider",
+    functionFragment: "entityRegistry",
     values?: undefined
   ): string;
   encodeFunctionData(
@@ -484,6 +484,10 @@ export interface DepositoryInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "clauseEvaluator",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "computeWatchtowerCounterDisputeHash",
     data: BytesLike
   ): Result;
@@ -493,10 +497,6 @@ export interface DepositoryInterface extends Interface {
   ): Result;
   decodeFunctionResult(functionFragment: "debtSeq", data: BytesLike): Result;
   decodeFunctionResult(
-    functionFragment: "deltaTransformer",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
     functionFragment: "enforceDebts",
     data: BytesLike
   ): Result;
@@ -505,7 +505,7 @@ export interface DepositoryInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
-    functionFragment: "entityProvider",
+    functionFragment: "entityRegistry",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -1138,6 +1138,8 @@ export interface Depository extends BaseContract {
     "nonpayable"
   >;
 
+  clauseEvaluator: TypedContractMethod<[], [string], "view">;
+
   computeWatchtowerCounterDisputeHash: TypedContractMethod<
     [
       tower: AddressLike,
@@ -1160,8 +1162,6 @@ export interface Depository extends BaseContract {
 
   debtSeq: TypedContractMethod<[], [bigint], "view">;
 
-  deltaTransformer: TypedContractMethod<[], [string], "view">;
-
   enforceDebts: TypedContractMethod<
     [entity: BytesLike, tokenId: BigNumberish, maxIterations: BigNumberish],
     [void],
@@ -1170,7 +1170,7 @@ export interface Depository extends BaseContract {
 
   entityNonces: TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
 
-  entityProvider: TypedContractMethod<[], [string], "view">;
+  entityRegistry: TypedContractMethod<[], [string], "view">;
 
   getHashLadderReveal: TypedContractMethod<
     [
@@ -1380,6 +1380,9 @@ export interface Depository extends BaseContract {
     "nonpayable"
   >;
   getFunction(
+    nameOrSignature: "clauseEvaluator"
+  ): TypedContractMethod<[], [string], "view">;
+  getFunction(
     nameOrSignature: "computeWatchtowerCounterDisputeHash"
   ): TypedContractMethod<
     [
@@ -1405,9 +1408,6 @@ export interface Depository extends BaseContract {
     nameOrSignature: "debtSeq"
   ): TypedContractMethod<[], [bigint], "view">;
   getFunction(
-    nameOrSignature: "deltaTransformer"
-  ): TypedContractMethod<[], [string], "view">;
-  getFunction(
     nameOrSignature: "enforceDebts"
   ): TypedContractMethod<
     [entity: BytesLike, tokenId: BigNumberish, maxIterations: BigNumberish],
@@ -1418,7 +1418,7 @@ export interface Depository extends BaseContract {
     nameOrSignature: "entityNonces"
   ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
   getFunction(
-    nameOrSignature: "entityProvider"
+    nameOrSignature: "entityRegistry"
   ): TypedContractMethod<[], [string], "view">;
   getFunction(
     nameOrSignature: "getHashLadderReveal"

@@ -62,9 +62,9 @@ describe('TS Account worker genuine HTLC proposal rejection', () => {
     jReplica.contracts = {
       ...jReplica.contracts,
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
       account: `0x${'77'.repeat(20)}`,
-      deltaTransformer: `0x${'88'.repeat(20)}`,
+      clauseEvaluator: `0x${'88'.repeat(20)}`,
     };
     const authority = new TsAccountWorkerAuthority(env, 2);
     const common = {
@@ -151,7 +151,7 @@ const crossJWorkerFixture = (reciprocal: boolean) => {
     const replica = createJReplica(env, jurisdiction.name, jurisdiction.depositoryAddress);
     replica.chainId = jurisdiction.chainId;
     replica.contracts = { ...replica.contracts, depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress, account: addr('77'), deltaTransformer: addr('88') };
+      entityRegistry: jurisdiction.entityRegistryAddress, account: addr('77'), clauseEvaluator: addr('88') };
   }
   const sourceUser = entity('11');
   const sourceHub = entity('22');

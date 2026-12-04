@@ -81,7 +81,7 @@ describe('live-head restore after advertised account opens', () => {
       name: 'live-head-3hub-test',
       address: 'browservm://live-head-3hub-test',
       depositoryAddress: '0x000000000000000000000000000000000000dEaD',
-      entityProviderAddress: '0x000000000000000000000000000000000000bEEF',
+      entityRegistryAddress: '0x000000000000000000000000000000000000bEEF',
       chainId: 31337,
       // Explicit test floor: fixtures sign short dispute windows.
       accountDisputeFloorSeconds: 10,
@@ -92,9 +92,9 @@ describe('live-head restore after advertised account opens', () => {
       chainId: jurisdiction.chainId,
       contracts: {
         depository: jurisdiction.depositoryAddress,
-        entityProvider: jurisdiction.entityProviderAddress,
+        entityRegistry: jurisdiction.entityRegistryAddress,
         account: '0x000000000000000000000000000000000000ac01',
-        deltaTransformer: '0x000000000000000000000000000000000000de17',
+        clauseEvaluator: '0x000000000000000000000000000000000000de17',
       },
     }));
 

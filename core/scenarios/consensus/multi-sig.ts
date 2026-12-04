@@ -272,7 +272,7 @@ export async function multiSig(env: RuntimeReplica): Promise<void> {
     const jurisdiction = createJurisdictionConfig(
       'MultiSig',
       jadapter.addresses.depository,
-      jadapter.addresses.entityProvider,
+      jadapter.addresses.entityRegistry,
       resolveScenarioJurisdictionAddress(jMode),
       Number(jadapter.chainId),
     );
@@ -323,17 +323,17 @@ export async function multiSig(env: RuntimeReplica): Promise<void> {
       jurisdiction,
     };
     const registeredEncodedBoard = encodeBoard(registeredConfig, env);
-    const nextEntityNumber = await jadapter.entityProvider.nextNumber();
-    const registration = await jadapter.entityProvider.registerNumberedEntity(registeredEncodedBoard);
+    const nextEntityNumber = await jadapter.entityRegistry.nextNumber();
+    const registration = await jadapter.entityRegistry.registerNumberedEntity(registeredEncodedBoard);
     const registrationReceipt = await registration.wait();
-    assert(registrationReceipt?.status === 1, 'numbered multisig board registered on EntityProvider');
+    assert(registrationReceipt?.status === 1, 'numbered multisig board registered on EntityRegistry');
     const registered = {
       id: generateNumberedEntityId(Number(nextEntityNumber)).toLowerCase(),
       validators: registeredConfig.validators,
     };
 
     // Import of a numbered Entity is fail-closed until the watcher has durably
-    // observed its EntityProvider board. The transaction receipt is not runtime
+    // observed its EntityRegistry board. The transaction receipt is not runtime
     // authority and must never be substituted for the certified J observation.
     await syncChain(env, 3);
 

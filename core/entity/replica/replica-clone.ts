@@ -5,7 +5,7 @@ import {
   cloneIsolatedProposedEntityFrame,
 } from '../state/input-clone';
 import {
-  copyEntityProviderActionSubmitState,
+  copyEntityRegistryActionSubmitState,
   copyJPrefixRound,
   copyJSubmitState,
 } from './envelope-copy';
@@ -93,9 +93,9 @@ export const forkEntityReplicaForInput = (
     ...(replica.jSubmitState && {
       jSubmitState: copyJSubmitState(replica.jSubmitState),
     }),
-    ...(replica.entityProviderActionSubmitState && {
-      entityProviderActionSubmitState: copyEntityProviderActionSubmitState(
-        replica.entityProviderActionSubmitState,
+    ...(replica.entityRegistryActionSubmitState && {
+      entityRegistryActionSubmitState: copyEntityRegistryActionSubmitState(
+        replica.entityRegistryActionSubmitState,
       ),
     }),
   };

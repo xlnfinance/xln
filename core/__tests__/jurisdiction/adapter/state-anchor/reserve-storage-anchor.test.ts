@@ -104,7 +104,7 @@ beforeAll(async () => {
   jurisdiction = {
     chainId: CHAIN_ID,
     depositoryAddress: adapter.addresses.depository,
-    entityProviderAddress: adapter.addresses.entityProvider,
+    entityRegistryAddress: adapter.addresses.entityRegistry,
   } as JurisdictionConfig;
 }, 60_000);
 
@@ -211,7 +211,7 @@ test('history reserve fold and eth_getProof storage agree after mints, signed R2
   })).rejects.toThrow('RESERVE_ANCHOR_ENTITY_DUPLICATE');
 }, 60_000);
 
-// Replay nonces (Depository entityNonces, EntityProvider entityActionNonces):
+// Replay nonces (Depository entityNonces, EntityRegistry entityActionNonces):
 // the canonical HankoBatchProcessed fold equals eth_getProof storage at the
 // same hash-bound block. The Foundation's action slot also counts its own
 // Foundation actions (telemetry-only FoundationActionExecuted), so it is
@@ -265,7 +265,7 @@ test('nonce fold and eth_getProof storage agree after signed batches; Foundation
   expect(anchor.views.get(foundation)?.actionNonce).toBeNull();
   // The raw Foundation slot is still proven; deployStack lists its tokens
   // without a Foundation action, so it is zero here.
-  expect(anchor.storedActionNonces.get(foundation)).toBe(BigInt(await jAdapter.entityProvider.entityActionNonces(foundation)));
+  expect(anchor.storedActionNonces.get(foundation)).toBe(BigInt(await jAdapter.entityRegistry.entityActionNonces(foundation)));
   expect(anchor.storedActionNonces.get(foundation)).toBe(0n);
   const foldViews = [...folded.values()].map(nonceViewFromFold);
   expect(buildNonceAnchorRoot(foldViews)).toBe(anchor.root);
@@ -283,12 +283,12 @@ test('nonce fold and eth_getProof storage agree after signed batches; Foundation
   const defaultedFoundation = foldViews.map(view => (view.entityId === foundation ? { ...view, actionNonce: 0n } : view));
   expect(() => buildNonceAnchorRoot(defaultedFoundation)).toThrow('NONCE_ANCHOR_FOUNDATION_SCOPE');
 
-  // Stale hash under the tip number and a code-less EntityProvider are refused.
+  // Stale hash under the tip number and a code-less EntityRegistry are refused.
   await expect(readEntityNonceAnchor({
     send, jurisdiction, blockNumber: tip.number, authenticatedBlockHash: before.hash, entityIds,
   })).rejects.toThrow('CLAIMED_HASH_MISMATCH');
   await expect(readEntityNonceAnchor({
-    send, jurisdiction: { ...jurisdiction, entityProviderAddress: ethers.Wallet.createRandom().address },
+    send, jurisdiction: { ...jurisdiction, entityRegistryAddress: ethers.Wallet.createRandom().address },
     blockNumber: tip.number, authenticatedBlockHash: tip.hash, entityIds,
   })).rejects.toThrow('NONCE_ANCHOR_CONTRACT_MISSING');
 }, 60_000);

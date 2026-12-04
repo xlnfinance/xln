@@ -27,9 +27,9 @@ export const firstUsableContractAddress = (...values: unknown[]): string | null 
 export type DurableJurisdictionStack = Readonly<{
   chainId: number;
   depository: string;
-  entityProvider: string;
+  entityRegistry: string;
   account: string;
-  deltaTransformer: string;
+  clauseEvaluator: string;
 }>;
 
 const requireDurableAddress = (name: string, value: unknown): string => {
@@ -59,9 +59,9 @@ export const requireDurableJurisdictionStack = (replica: JReplica): DurableJuris
   const stack: DurableJurisdictionStack = {
     chainId,
     depository: requireDurableAddress('depository', contracts?.depository),
-    entityProvider: requireDurableAddress('entity_provider', contracts?.entityProvider),
+    entityRegistry: requireDurableAddress('entity_registry', contracts?.entityRegistry),
     account: requireDurableAddress('account', contracts?.account),
-    deltaTransformer: requireDurableAddress('delta_transformer', contracts?.deltaTransformer),
+    clauseEvaluator: requireDurableAddress('clause_evaluator', contracts?.clauseEvaluator),
   };
   if (contracts) durableStacks.set(contracts, stack);
   return stack;

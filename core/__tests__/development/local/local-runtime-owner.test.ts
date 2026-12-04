@@ -4,7 +4,7 @@ import { buildLocalRuntimeOwner } from '../../../node/api/server/ownership/local
 
 const SIGNER = `0x${'11'.repeat(20)}`;
 const DEPOSITORY = `0x${'22'.repeat(20)}`;
-const ENTITY_PROVIDER = `0x${'33'.repeat(20)}`;
+const ENTITY_REGISTRY = `0x${'33'.repeat(20)}`;
 
 describe('local runtime owner', () => {
   test('derives one deterministic local entity bound to the live jurisdiction', () => {
@@ -22,7 +22,7 @@ describe('local runtime owner', () => {
         lastBlockTimestamp: 0,
         position: { x: 0, y: 0, z: 0 },
         chainId: 31_337,
-        contracts: { depository: DEPOSITORY, entityProvider: ENTITY_PROVIDER },
+        contracts: { depository: DEPOSITORY, entityRegistry: ENTITY_REGISTRY },
       },
     });
     const second = buildLocalRuntimeOwner({
@@ -38,7 +38,7 @@ describe('local runtime owner', () => {
         lastBlockTimestamp: 0,
         position: { x: 0, y: 0, z: 0 },
         chainId: 31_337,
-        contracts: { depository: DEPOSITORY, entityProvider: ENTITY_PROVIDER },
+        contracts: { depository: DEPOSITORY, entityRegistry: ENTITY_REGISTRY },
       },
     });
 
@@ -55,7 +55,7 @@ describe('local runtime owner', () => {
         chainId: 31_337,
         blockTimeMs: 300,
         depositoryAddress: DEPOSITORY,
-        entityProviderAddress: ENTITY_PROVIDER,
+        entityRegistryAddress: ENTITY_REGISTRY,
       },
     });
   });

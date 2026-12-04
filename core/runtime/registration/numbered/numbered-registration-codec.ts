@@ -2,7 +2,7 @@ import { decodeSignedTronTransaction } from '../../../jurisdiction/adapter/opera
 import { encodeCanonicalConsensusBytes } from '../../../protocol/serialization/binary-codec';
 import { keccakBytesHash } from '../../../protocol/crypto/keccak-text';
 import { ethers } from 'ethers';
-import { EntityProvider__factory } from '../../../../jurisdictions/typechain-types';
+import { EntityRegistry__factory } from '../../../../jurisdictions/typechain-types';
 
 import { getCertifiedBoardStackKey } from '../../../jurisdiction/machine/board-registry';
 
@@ -17,7 +17,7 @@ import { canonicalEntitySeed } from '../entity-creation';
 
 export type { NumberedRegistrationDefinition } from '../../types';
 
-const entityProviderInterface = EntityProvider__factory.createInterface();
+const entityRegistryInterface = EntityRegistry__factory.createInterface();
 export const MAX_NUMBERED_REGISTRATION_ENTITIES = 128;
 
 export const numberedRegistrationBytes32 = (value: string, label: string): string => {
@@ -52,7 +52,7 @@ const computeNumberedRegistrationIntentId = (
 );
 
 export const encodeNumberedRegistrationCalldata = (request: NumberedRegistrationRequest): string =>
-  entityProviderInterface
+  entityRegistryInterface
     .encodeFunctionData('registerNumberedEntitiesBatch', [request.entities.map(entity => entity.encodedBoard)])
     .toLowerCase();
 
@@ -65,15 +65,15 @@ export const assertNumberedRegistrationRequest = (env: RuntimeReplica, request: 
     throw new Error('NUMBERED_REGISTRATION_STACK_KEY_NON_CANONICAL');
   }
   address(request.payerSignerId, 'PAYER');
-  address(request.entityProviderAddress, 'ENTITY_PROVIDER');
+  address(request.entityRegistryAddress, 'ENTITY_REGISTRY');
   const committedStack = [...env.state.jReplicas.values()].some(replica => {
     const depositoryAddress = replica.contracts?.depository;
-    const entityProviderAddress = replica.contracts?.entityProvider;
-    if (!replica.chainId || !depositoryAddress || !entityProviderAddress) return false;
+    const entityRegistryAddress = replica.contracts?.entityRegistry;
+    if (!replica.chainId || !depositoryAddress || !entityRegistryAddress) return false;
     return getCertifiedBoardStackKey({
       chainId: replica.chainId,
       depositoryAddress,
-      entityProviderAddress,
+      entityRegistryAddress,
     }) === request.stackKey;
   });
   if (!committedStack) throw new Error('NUMBERED_REGISTRATION_COMMITTED_STACK_MISSING');
@@ -88,10 +88,10 @@ export const assertNumberedRegistrationRequest = (env: RuntimeReplica, request: 
       throw new Error(`NUMBERED_REGISTRATION_STACK_MISMATCH:${index}`);
     }
     if (
-      address(entity.config.jurisdiction.entityProviderAddress, 'CONFIG_ENTITY_PROVIDER') !==
-      request.entityProviderAddress
+      address(entity.config.jurisdiction.entityRegistryAddress, 'CONFIG_ENTITY_REGISTRY') !==
+      request.entityRegistryAddress
     ) {
-      throw new Error(`NUMBERED_REGISTRATION_ENTITY_PROVIDER_MISMATCH:${index}`);
+      throw new Error(`NUMBERED_REGISTRATION_ENTITY_REGISTRY_MISMATCH:${index}`);
     }
     const expectedBoard = numberedRegistrationBytes32(entity.boardHash, 'BOARD_HASH');
     if (typeof entity.encodedBoard !== 'string' || !/^0x(?:[0-9a-f]{2})+$/.test(entity.encodedBoard)) {
@@ -122,9 +122,9 @@ export const assertNumberedRegistrationRequest = (env: RuntimeReplica, request: 
 
 export const numberedRegistrationUsesNativeTron = (env: RuntimeReplica, request: NumberedRegistrationRequest): boolean => {
   const replica = [...env.state.jReplicas.values()].find(row => row.chainId !== undefined
-    && row.contracts?.depository !== undefined && row.contracts.entityProvider !== undefined
+    && row.contracts?.depository !== undefined && row.contracts.entityRegistry !== undefined
     && getCertifiedBoardStackKey({ chainId: row.chainId, depositoryAddress: row.contracts.depository,
-      entityProviderAddress: row.contracts.entityProvider }) === request.stackKey);
+      entityRegistryAddress: row.contracts.entityRegistry }) === request.stackKey);
   if (!replica) throw new Error('NUMBERED_REGISTRATION_COMMITTED_STACK_MISSING');
   return replica.watcherReceiptCommitment === 'tron-rpc-attested';
 };
@@ -142,7 +142,7 @@ export const parseNumberedRegistrationIntentTransaction = (pending: PendingNumbe
   }
   const chainId = Number(pending.request.entities[0]!.config.jurisdiction!.chainId);
   if ((!nativeTron && (!('chainId' in tx) || tx.chainId !== BigInt(chainId)))
-    || tx.to?.toLowerCase() !== pending.request.entityProviderAddress) {
+    || tx.to?.toLowerCase() !== pending.request.entityRegistryAddress) {
     throw new Error('NUMBERED_REGISTRATION_TX_DOMAIN_MISMATCH');
   }
   if (tx.value !== 0n || tx.data.toLowerCase() !== encodeNumberedRegistrationCalldata(pending.request)) {
@@ -168,7 +168,7 @@ export const buildNumberedRegistrationRequest = (
     version: 1,
     stackKey: getCertifiedBoardStackKey(input.jurisdiction),
     payerSignerId: address(input.payerSignerId, 'PAYER'),
-    entityProviderAddress: address(input.jurisdiction.entityProviderAddress, 'ENTITY_PROVIDER'),
+    entityRegistryAddress: address(input.jurisdiction.entityRegistryAddress, 'ENTITY_REGISTRY'),
     entities: input.entities.map(entity => {
       const config = createLazyEntity(entity.name, entity.validators, entity.threshold, input.jurisdiction, env).config;
       const ownership = entity.localSignerId === null

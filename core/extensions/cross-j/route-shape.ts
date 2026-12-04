@@ -103,8 +103,8 @@ const validateDomain = (value: unknown, code: string): void => {
   requireExactBoundaryKeys(domain, [
     'protocol', 'hashSchema', 'sourceStackId', 'targetStackId', 'sourceAssetRef', 'targetAssetRef',
   ], [
-    'sourceEntityProviderAddress', 'targetEntityProviderAddress',
-    'sourceDeltaTransformerAddress', 'targetDeltaTransformerAddress',
+    'sourceEntityRegistryAddress', 'targetEntityRegistryAddress',
+    'sourceClauseEvaluatorAddress', 'targetClauseEvaluatorAddress',
   ], `${code}_FIELDS`);
   requireLiteral(domain['protocol'], ['xln-cross-j'], `${code}_PROTOCOL`);
   requireLiteral(domain['hashSchema'], ['route-domain'], `${code}_SCHEMA`);

@@ -18,7 +18,7 @@ const _abi = [
   {
     inputs: [
       {
-        internalType: "contract DeltaTransformer",
+        internalType: "contract ClauseEvaluator",
         name: "transformer",
         type: "address",
       },

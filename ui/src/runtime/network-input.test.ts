@@ -5,9 +5,9 @@ const draft: NetworkDraft = {
   name: 'custom-chain', rpc: 'https://rpc.example.test', chainId: '31339', ticker: 'ETH', blockTimeMs: '1000', deploymentBlock: '1',
   contracts: {
     depository: '0x1111111111111111111111111111111111111111',
-    entityProvider: '0x2222222222222222222222222222222222222222',
+    entityRegistry: '0x2222222222222222222222222222222222222222',
     account: '0x3333333333333333333333333333333333333333',
-    deltaTransformer: '0x4444444444444444444444444444444444444444',
+    clauseEvaluator: '0x4444444444444444444444444444444444444444',
   },
 };
 

@@ -208,7 +208,7 @@ is sound (verified: `verify` evaluates ALL claims — `HankoVerifier.sol:68-85` 
 so on an accepted proof every nested member individually passed its own
 threshold, making ghost-backing exactly contract votingPower). The
 previous-board grace path is unreachable through `verifyCurrentHankoSignature`
-(`currentOnly=true`, `EntityProvider.sol:612-617`) — fine for the processBatch
+(`currentOnly=true`, `EntityRegistry.sol:612-617`) — fine for the processBatch
 claim, but the dispute-evidence grace path
 (`verifyHankoSignature`, `Account.sol:1711-1713`) has no C4 coverage at all.
 
@@ -295,7 +295,7 @@ committed as `944353c7c`, which also resolves c4-repro F4.)
    (bound to int256, loop caps adjusted), non-representable-input revert lemma,
    allowance-validity lemma.
 9. **Hanko depth/width (A9):** one deep-chain probe (claims ≈ 8–16) and one
-   registered-board probe (via EntityProvider registration) to cover
+   registered-board probe (via EntityRegistry registration) to cover
    `_boardMatches`' registered branch and `UnusedHankoClaim` reachability at
    depth.
 10. **Historical-batch replay + deep profile (already listed by the report):**

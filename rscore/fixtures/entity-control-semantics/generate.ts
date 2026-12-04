@@ -31,7 +31,7 @@ const JURISDICTION = {
   chainId: 31_337,
   blockTimeMs: 1_000,
   depositoryAddress: `0x${'88'.repeat(20)}`,
-  entityProviderAddress: `0x${'99'.repeat(20)}`,
+  entityRegistryAddress: `0x${'99'.repeat(20)}`,
 };
 
 const digest = (value: unknown): string =>
@@ -53,7 +53,7 @@ const env = (config?: ConsensusConfig): EntityRuntimeContext => {
     rpcs: [JURISDICTION.address],
     contracts: {
       depository: JURISDICTION.depositoryAddress,
-      entityProvider: JURISDICTION.entityProviderAddress,
+      entityRegistry: JURISDICTION.entityRegistryAddress,
     },
     blockTimeMs: JURISDICTION.blockTimeMs,
   } as never);
@@ -271,7 +271,7 @@ const providerSetup = (label: string) => {
   context.state.jReplicas.set(JURISDICTION.name, {
     name: JURISDICTION.name,
     chainId: JURISDICTION.chainId,
-    contracts: { depository: JURISDICTION.depositoryAddress, entityProvider: JURISDICTION.entityProviderAddress },
+    contracts: { depository: JURISDICTION.depositoryAddress, entityRegistry: JURISDICTION.entityRegistryAddress },
   } as never);
   return { context, state, signer };
 };
@@ -298,33 +298,33 @@ const providerCases = async () => {
   const release = providerSetup('release');
   const cancel = providerSetup('cancel');
   const pending = await applyEntityTx(cancel.context, cancel.state, {
-    type: 'entityProviderTransfer', data: { to: `0x${'b1'.repeat(20)}`, tokenId: 7n, amount: 11n },
+    type: 'entityRegistryTransfer', data: { to: `0x${'b1'.repeat(20)}`, tokenId: 7n, amount: 11n },
   }, { mutableFrameState: true });
-  const pendingHash = pending.newState.entityProviderActionState?.pending?.actionHash;
+  const pendingHash = pending.newState.entityRegistryActionState?.pending?.actionHash;
   if (!pendingHash) throw new Error('ENTITY_CONTROL_FIXTURE_PENDING_ACTION_MISSING');
   const propose = providerSetup('propose-board');
   const proposeTarget = installProviderTarget(propose);
   const activate = providerSetup('activate-board');
   const activateTarget = installProviderTarget(activate);
   return Promise.all([
-    applyCase('entityProviderTransfer', {
-      type: 'entityProviderTransfer', data: { to: `0x${'b1'.repeat(20)}`, tokenId: 7n, amount: 11n },
+    applyCase('entityRegistryTransfer', {
+      type: 'entityRegistryTransfer', data: { to: `0x${'b1'.repeat(20)}`, tokenId: 7n, amount: 11n },
     }, transfer.state, transfer.context),
-    applyCase('entityProviderReleaseControlShares', {
-      type: 'entityProviderReleaseControlShares', data: {
+    applyCase('entityRegistryReleaseControlShares', {
+      type: 'entityRegistryReleaseControlShares', data: {
         recipientAddress: `0x${'b2'.repeat(20)}`, controlAmount: 5n, dividendAmount: 7n, purpose: 'fixture',
       },
     }, release.state, release.context),
-    applyCase('entityProviderCancelAction', {
-      type: 'entityProviderCancelAction', data: { actionHash: pendingHash },
+    applyCase('entityRegistryCancelAction', {
+      type: 'entityRegistryCancelAction', data: { actionHash: pendingHash },
     }, pending.newState, cancel.context),
-    applyCase('entityProviderProposeControlBoard', {
-      type: 'entityProviderProposeControlBoard', data: {
+    applyCase('entityRegistryProposeControlBoard', {
+      type: 'entityRegistryProposeControlBoard', data: {
         targetEntityId: proposeTarget, newBoardHash: blockHash('7a'), actionNonce: 7n,
       },
     }, propose.state, propose.context),
-    applyCase('entityProviderActivateBoard', {
-      type: 'entityProviderActivateBoard', data: { targetEntityId: activateTarget },
+    applyCase('entityRegistryActivateBoard', {
+      type: 'entityRegistryActivateBoard', data: { targetEntityId: activateTarget },
     }, activate.state, activate.context),
   ]);
 };

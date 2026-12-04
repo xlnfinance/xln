@@ -4,8 +4,8 @@ pragma solidity ^0.8.24;
 import "../Depository.sol";
 
 contract DepositoryDebtHarness is Depository {
-  constructor(address entityProvider_, address deltaTransformer_)
-    Depository(entityProvider_, deltaTransformer_)
+  constructor(address entityRegistry_, address clauseEvaluator_)
+    Depository(entityRegistry_, clauseEvaluator_)
   {}
 
   function harnessAddDebt(bytes32 debtor, uint256 tokenId, bytes32 creditor, uint256 amount) external {

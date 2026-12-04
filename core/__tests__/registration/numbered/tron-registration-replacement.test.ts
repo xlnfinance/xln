@@ -12,7 +12,7 @@ import type { PendingNumberedRegistration, ReplaceNumberedRegistrationData } fro
 const setup = () => {
   const env = createEmptyEnv(vector.seed);
   const jurisdiction = { name: 'Native TVM', address: 'http://127.0.0.1:18545/jsonrpc', chainId: vector.chainId,
-    depositoryAddress: vector.contracts.depository, entityProviderAddress: vector.contracts.entityProvider };
+    depositoryAddress: vector.contracts.depository, entityRegistryAddress: vector.contracts.entityRegistry };
   env.state.jReplicas.set(jurisdiction.name, { name: jurisdiction.name, chainId: vector.chainId, blockNumber: 0n,
     stateRoot: null, mempool: [], blockDelayMs: 0, lastBlockTimestamp: 0, position: { x: 0, y: 0, z: 0 },
     contracts: vector.contracts, watcherReceiptCommitment: 'tron-rpc-attested' });

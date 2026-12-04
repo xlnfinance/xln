@@ -19,7 +19,7 @@ type BoardActivatedEvent = Extract<JurisdictionEvent, { type: 'BoardActivated' }
 
 export type BoardHankoRefreshActivation = {
   entityId: string;
-  /** EntityProvider.boardEpochs value of the certified activated board. */
+  /** EntityRegistry.boardEpochs value of the certified activated board. */
   boardEpoch: number;
 };
 
@@ -201,7 +201,7 @@ export const accountBoardHankoRefreshEvidenceChanged = (
 
 /**
  * The refresh key is the certified registry epoch, which mirrors
- * EntityProvider.boardEpochs. Callers apply this BoardActivated event to the
+ * EntityRegistry.boardEpochs. Callers apply this BoardActivated event to the
  * registry first, so the certified record must already be this exact board.
  */
 export const resolveBoardHankoRefreshActivation = (

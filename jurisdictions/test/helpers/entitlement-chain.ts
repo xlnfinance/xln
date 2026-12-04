@@ -27,7 +27,7 @@ import {
   buildSingleSignerHanko,
   canonicalAccountKey,
   deployDepositoryStack,
-  deployEntityProvider,
+  deployEntityRegistry,
   emptyBatch,
   encodeBatch,
   listReserveTokensThrough,
@@ -45,7 +45,7 @@ const NO_ARGUMENTS = abi.encode(['bytes[]'], [[]]);
 
 type Target = Pick<
   Depository,
-  'processBatch' | 'interface' | 'mintToReserve' | 'getTokensLength' | 'entityProvider' | '_reserves' | 'debtOutstanding' | '_collaterals' | '_accounts' | 'getAddress'
+  'processBatch' | 'interface' | 'mintToReserve' | 'getTokensLength' | 'entityRegistry' | '_reserves' | 'debtOutstanding' | '_collaterals' | '_accounts' | 'getAddress'
 >;
 type Actor = { entityId: string; privateKey: string; nonce: bigint };
 export type Stand = Readonly<{ target: Target; harness: DepositoryDebtHarness | null; domain: DepositoryHankoDomain; funder: Actor; seed: bigint }>;
@@ -81,15 +81,15 @@ export type Receipt = Awaited<ReturnType<typeof submit>>;
 
 const deployHarness = async (
   stack: Awaited<ReturnType<typeof deployDepositoryStack>>,
-  entityProviderAddress: string,
+  entityRegistryAddress: string,
 ): Promise<DepositoryDebtHarness> => {
   const factory = await ethers.getContractFactory('DepositoryDebtHarness', { libraries: {
-    Account: await stack.account.getAddress(),
+    Court: await stack.account.getAddress(),
     DepositoryBounds: await stack.depositoryBounds.getAddress(),
     HashLadderRegistry: await stack.hashLadderRegistry.getAddress(),
     NftCustody: await stack.nftCustody.getAddress(),
   } });
-  const deployed = await factory.deploy(entityProviderAddress, await stack.deltaTransformer.getAddress());
+  const deployed = await factory.deploy(entityRegistryAddress, await stack.clauseEvaluator.getAddress());
   await deployed.waitForDeployment();
   return DepositoryDebtHarness__factory.connect(await deployed.getAddress(), (await ethers.getSigners())[0]);
 };
@@ -97,9 +97,9 @@ const deployHarness = async (
 /** The production graph; `withHarness` swaps in Depository + debt seeding (same finalize code). */
 export const deployStand = async (seed: bigint, withHarness: boolean): Promise<Stand> => {
   const [deployer] = await ethers.getSigners();
-  const entityProvider = await deployEntityProvider(deployer!.address);
-  const stack = await deployDepositoryStack(await entityProvider.getAddress());
-  const harness = withHarness ? await deployHarness(stack, await entityProvider.getAddress()) : null;
+  const entityRegistry = await deployEntityRegistry(deployer!.address);
+  const stack = await deployDepositoryStack(await entityRegistry.getAddress());
+  const harness = withHarness ? await deployHarness(stack, await entityRegistry.getAddress()) : null;
   const target: Target = harness ?? Depository__factory.connect(await stack.depository.getAddress(), deployer);
   const domain = { chainId: (await ethers.provider.getNetwork()).chainId, depositoryAddress: await target.getAddress() };
   return { target, harness, domain, funder: actorFor(seed, withHarness ? 'harness-funder' : 'funder', 0), seed };

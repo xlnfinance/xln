@@ -4,14 +4,14 @@ pragma solidity ^0.8.24;
 import {CommonBase} from "forge-std/Base.sol";
 import {StdCheats} from "forge-std/StdCheats.sol";
 import {StdUtils} from "forge-std/StdUtils.sol";
-import "../../../modules/EntityProvider.sol";
+import "../../../modules/EntityRegistry.sol";
 import "../../../modules/Depository.sol";
 import "../../../modules/EntityTypes.sol";
 import "../../../modules/Types.sol";
 import {XlnHanko} from "../helpers/XlnHanko.sol";
 
 /// @title GovernanceHandler
-/// @notice Stateful fuzzing driver for EntityProvider + Depository Class A CONTROL governance.
+/// @notice Stateful fuzzing driver for EntityRegistry + Depository Class A CONTROL governance.
 /// @dev Exercises randomized sequences of:
 ///      - treasury CONTROL releases (both pre-circulation Board and post-circulation CONTROL majority)
 ///      - R2R transfers among 4 external actors + issuer's own Depository reserve
@@ -24,7 +24,7 @@ import {XlnHanko} from "../helpers/XlnHanko.sol";
 contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
   uint256 public constant ACTORS = 4;
 
-  EntityProvider public immutable ep;
+  EntityRegistry public immutable ep;
   Depository public immutable dep;
   uint256 public immutable entityNum;
   bytes32 public immutable entityId;
@@ -54,7 +54,7 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
   uint256 public totalDelayExtensionsAccepted;
 
   constructor(
-    EntityProvider _ep,
+    EntityRegistry _ep,
     Depository _dep,
     uint256 _entityNum,
     uint256 _boardPk,

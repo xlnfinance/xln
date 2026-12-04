@@ -39,7 +39,7 @@ bun core/scenarios/run.ts --set=smoke --workers=4
 For one contract area:
 
 ```bash
-cd jurisdictions && bunx hardhat test --grep DeltaTransformer
+cd jurisdictions && bunx hardhat test --grep ClauseEvaluator
 ```
 
 ## Test Placement

@@ -36,9 +36,9 @@ export type StackContractName =
   | 'hashLadderRegistry'
   | 'nftCustody'
   | 'hankoVerifier'
-  | 'entityProvider'
+  | 'entityRegistry'
   | 'depository'
-  | 'deltaTransformer';
+  | 'clauseEvaluator';
 
 export type StackContractDeployment = Readonly<{
   address: string;
@@ -52,7 +52,7 @@ export type JurisdictionStackManifest = Readonly<{
   chainId: number;
   deployer: string;
   foundationRecipient: string;
-  entityProviderDeploymentBlock: number;
+  entityRegistryDeploymentBlock: number;
   contracts: Readonly<Record<StackContractName, string>>;
   evmContracts: Readonly<Record<StackContractName, StackContractDeployment>> & Readonly<{
     stablecoinRegistration: Readonly<{ transactionHash: string; blockNumber: number }>;

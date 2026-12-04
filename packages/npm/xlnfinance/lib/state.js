@@ -127,7 +127,7 @@ const validateTestnetConfig = (config) => {
   if (!arrakis || Number(arrakis.chainId) !== 31337 || arrakis.status !== 'active') {
     throw new Error('XLNFINANCE_TESTNET_ARRAKIS_INVALID');
   }
-  for (const field of ['account', 'depository', 'entityProvider', 'deltaTransformer']) {
+  for (const field of ['account', 'depository', 'entityRegistry', 'clauseEvaluator']) {
     if (!/^0x[0-9a-fA-F]{40}$/.test(String(arrakis.contracts?.[field] || ''))) {
       throw new Error(`XLNFINANCE_TESTNET_CONTRACT_INVALID:${field}`);
     }

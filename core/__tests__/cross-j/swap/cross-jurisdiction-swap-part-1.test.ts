@@ -306,8 +306,8 @@ describe('cross-jurisdiction hashledger swap', () => {
         name: jurisdiction.name, chainId: jurisdiction.chainId, rpcs: [],
         contracts: {
           depository: jurisdiction.depositoryAddress,
-          entityProvider: jurisdiction.entityProviderAddress,
-          account: addr('98'), deltaTransformer: addr('99'),
+          entityRegistry: jurisdiction.entityRegistryAddress,
+          account: addr('98'), clauseEvaluator: addr('99'),
         },
       }));
       const senderSigner = registerTestSigner(env, seed, 'sender');

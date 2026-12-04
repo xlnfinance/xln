@@ -115,13 +115,13 @@ pub(crate) fn canonical_event_data_value(
             ("batchHash", hash(&value.batch_hash)),
             ("nonce", u64_number(value.nonce)?),
         ]),
-        JurisdictionEvent::EntityProviderActionExecuted(value) => object(vec![
+        JurisdictionEvent::EntityRegistryActionExecuted(value) => object(vec![
             ("entityId", entity(&value.entity_id)),
             ("actionNonce", text(&value.action_nonce.to_string())),
             ("actionHash", hash(&value.action_hash)),
             ("actionKind", u64_number(u64::from(value.action_kind))?),
         ]),
-        JurisdictionEvent::EntityProviderActionCancelled(value) => object(vec![
+        JurisdictionEvent::EntityRegistryActionCancelled(value) => object(vec![
             ("entityId", entity(&value.entity_id)),
             ("actionNonce", text(&value.action_nonce.to_string())),
             ("cancelledActionHash", hash(&value.cancelled_action_hash)),

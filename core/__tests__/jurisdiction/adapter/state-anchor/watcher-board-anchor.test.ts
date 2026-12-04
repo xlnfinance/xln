@@ -6,7 +6,7 @@ import { ethers } from 'ethers';
 import { deriveSignerAddressSync, getSignerPrivateKey } from '../../../../account/crypto';
 import { encodeSingleSignerBoard, generateLazyEntityId, hashBoard } from '../../../../entity/factory';
 import { buildSingleSignerHanko, prepareSignedBatch } from '../../../../hanko/batch';
-import { hashBoardProposalHankoPayload, hashCancelEntityProviderActionHankoPayload } from '../../../../hanko/onchain-domain';
+import { hashBoardProposalHankoPayload, hashCancelEntityRegistryActionHankoPayload } from '../../../../hanko/onchain-domain';
 import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../../../jurisdiction/adapter';
 import { assertEntityOutDebtsMatchAnchor } from '../../../../jurisdiction/adapter/rpc/state-anchor/rpc-debt-anchor';
 import { HISTORY_STORAGE_ADDRESS } from '../../../../jurisdiction/adapter/rpc/state-anchor/rpc-debt-provenance';
@@ -35,7 +35,7 @@ import {
 import { startShortfallDispute } from '../../../fixtures/jurisdiction/real-dispute-shortfall';
 
 // The production RPC watcher proves each finalized certified-board registry
-// against EntityProvider storage (eth_getProof, header-hash-bound stateRoot)
+// against EntityRegistry storage (eth_getProof, header-hash-bound stateRoot)
 // during its canonical audit, on a real chain with a signed A->B rotation. The
 // same audit proves the Entity's reserves after a signed R2R and its non-empty
 // out-debt queue after a real dispute shortfall.
@@ -110,7 +110,7 @@ const followChain = (jAdapter: JAdapter, signerIndexes: string[]) => {
   const jurisdiction = createJurisdictionConfig(
     JURISDICTION_NAME,
     jAdapter.addresses.depository,
-    jAdapter.addresses.entityProvider,
+    jAdapter.addresses.entityRegistry,
     rpcUrl,
     CHAIN_ID,
   );
@@ -198,7 +198,7 @@ const observeHeaderBatches = async (run: () => Promise<void>): Promise<number[][
 
 test('watcher canonical audit proves the finalized registry against storage and halts on a forged root', async () => {
   const jAdapter = adapter!;
-  const ep = jAdapter.entityProvider;
+  const ep = jAdapter.entityRegistry;
   const provider = jAdapter.provider as ethers.JsonRpcProvider;
 
   // Observe, never alter, the watcher's state-proof reads.
@@ -228,7 +228,7 @@ test('watcher canonical audit proves the finalized registry against storage and 
   const rotatedEntityId = ethers.toBeHex((await ep.nextNumber()) - 1n, 32).toLowerCase();
   await mined(ep.commitBoard(boardB));
   const digest = hashBoardProposalHankoPayload(
-    { chainId: CHAIN_ID, entityProviderAddress: jAdapter.addresses.entityProvider, boardEpoch: 0n },
+    { chainId: CHAIN_ID, entityRegistryAddress: jAdapter.addresses.entityRegistry, boardEpoch: 0n },
     { entityId: rotatedEntityId, newBoardHash: hashB, authority: BOARD_AUTHORITY, actionNonce: 1n },
   );
   await mined(ep.proposeBoard(rotatedEntityId, hashB, BOARD_AUTHORITY, [
@@ -446,7 +446,7 @@ test('watcher canonical audit proves the finalized registry against storage and 
   const anchorJurisdiction = {
     chainId: CHAIN_ID,
     depositoryAddress: jAdapter.addresses.depository,
-    entityProviderAddress: jAdapter.addresses.entityProvider,
+    entityRegistryAddress: jAdapter.addresses.entityRegistry,
   };
   const provenSides = [
     { id: entityId, state: liveState(), inDebtors: [] as string[] },
@@ -476,10 +476,10 @@ test('watcher canonical audit proves the finalized registry against storage and 
       ...(state.jBatchState ? [{ ...state, jBatchState: { ...state.jBatchState, entityNonce: state.jBatchState.entityNonce - 1 } }] : []),
       {
         ...state,
-        entityProviderActionState: {
+        entityRegistryActionState: {
           version: 1 as const,
-          confirmedNonce: (state.entityProviderActionState?.confirmedNonce ?? 0n) + 1n,
-          generation: state.entityProviderActionState?.generation ?? 0,
+          confirmedNonce: (state.entityRegistryActionState?.confirmedNonce ?? 0n) + 1n,
+          generation: state.entityRegistryActionState?.generation ?? 0,
         },
       },
     ];
@@ -521,16 +521,16 @@ test('watcher canonical audit proves the finalized registry against storage and 
     expect(entry.root).toBe(independent.values.root);
   }
 
-  // A real signed EntityProvider action on the imported wallet Entity: an
+  // A real signed EntityRegistry action on the imported wallet Entity: an
   // external cancel advances entityActionNonces to 1. The fold confirms it and
   // the watcher's proven root (own slot-5 audit) equals an independent read.
-  expect(liveState().entityProviderActionState?.confirmedNonce ?? 0n).toBe(0n);
+  expect(liveState().entityRegistryActionState?.confirmedNonce ?? 0n).toBe(0n);
   const cancelledActionHash = ethers.keccak256(ethers.toUtf8Bytes('nonce-anchor-external-cancel'));
-  const cancelDigest = hashCancelEntityProviderActionHankoPayload(
-    { chainId: CHAIN_ID, entityProviderAddress: jAdapter.addresses.entityProvider, boardEpoch: 0n },
+  const cancelDigest = hashCancelEntityRegistryActionHankoPayload(
+    { chainId: CHAIN_ID, entityRegistryAddress: jAdapter.addresses.entityRegistry, boardEpoch: 0n },
     { entityNumber: BigInt(entityId), actionNonce: 1n, cancelledActionHash, cancelledActionKind: 0 },
   );
-  const cancelledAt = await mined(ep.cancelEntityProviderAction(BigInt(entityId), cancelledActionHash, 0, buildSingleSignerHanko(
+  const cancelledAt = await mined(ep.cancelEntityRegistryAction(BigInt(entityId), cancelledActionHash, 0, buildSingleSignerHanko(
     entityId, cancelDigest, ethers.hexlify(getSignerPrivateKey(env, SIGNER_ID)),
   )));
   for (let attempt = 0; attempt < 10 && Number(liveState().lastFinalizedJHeight) < cancelledAt; attempt += 1) {
@@ -538,7 +538,7 @@ test('watcher canonical audit proves the finalized registry against storage and 
     await processJEvents(env);
   }
   expect(Number(liveState().lastFinalizedJHeight)).toBeGreaterThanOrEqual(cancelledAt);
-  expect(liveState().entityProviderActionState?.confirmedNonce).toBe(1n);
+  expect(liveState().entityRegistryActionState?.confirmedNonce).toBe(1n);
   await provider.send('evm_mine', []);
   await processJEvents(env);
   const actionProven = (jAdapter.getWatcherProvenValues?.() ?? []).find(values => values.entityId === entityId.toLowerCase());
@@ -557,7 +557,7 @@ test('watcher canonical audit proves the finalized registry against storage and 
   expect(actionProven.root).toBe(actionStorage.values.root);
   expect(buildEntityProvenValuesFromFold(liveState(), anchorJurisdiction, actionStorage.tokenCount).root).toBe(actionStorage.values.root);
   expect(buildEntityProvenValuesFromFold(
-    { ...liveState(), entityProviderActionState: { version: 1 as const, confirmedNonce: 0n, generation: 0 } },
+    { ...liveState(), entityRegistryActionState: { version: 1 as const, confirmedNonce: 0n, generation: 0 } },
     anchorJurisdiction,
     actionStorage.tokenCount,
   ).root).not.toBe(actionStorage.values.root);
@@ -600,7 +600,7 @@ test('watcher canonical audit proves the finalized registry against storage and 
       chainId: CHAIN_ID,
       rpcUrl,
       watchPollMs: 100,
-      fromReplica: { ...jReplica, entityProviderDeploymentBlock: jAdapter.entityProviderDeploymentBlock },
+      fromReplica: { ...jReplica, entityRegistryDeploymentBlock: jAdapter.entityRegistryDeploymentBlock },
     });
     try {
       const cold = followChain(coldAdapter, ['3']);

@@ -12,9 +12,9 @@ pub(super) fn signed_inbound_lock(
     let peer_identity = identity(&peer_label);
     let shared = account_state(hub, peer);
     let mut hub_replica = AccountReplica::new(hub.clone(), shared.clone()).unwrap();
-    hub_replica.set_delta_transformer([0x77; 20]);
+    hub_replica.set_clause_evaluator([0x77; 20]);
     let mut peer_replica = AccountReplica::new(peer.clone(), shared).unwrap();
-    peer_replica.set_delta_transformer([0x77; 20]);
+    peer_replica.set_clause_evaluator([0x77; 20]);
     let mut hub_account = AccountConsensus::new(hub_replica);
     let mut peer_account = AccountConsensus::new(peer_replica);
     peer_account

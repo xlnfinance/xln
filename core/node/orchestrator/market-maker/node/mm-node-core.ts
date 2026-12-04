@@ -553,7 +553,7 @@ export const resolveImportedJurisdictionRpc = (jurisdiction: JurisdictionConfig)
 const toEntityJurisdictionConfig = (jurisdiction: JurisdictionConfig): MarketMakerEntityJurisdictionConfig => ({
   name: jurisdiction.name,
   address: resolveImportedJurisdictionRpc(jurisdiction),
-  entityProviderAddress: jurisdiction.contracts.entityProvider,
+  entityRegistryAddress: jurisdiction.contracts.entityRegistry,
   depositoryAddress: jurisdiction.contracts.depository,
   chainId: jurisdiction.chainId,
   blockTimeMs: requireJurisdictionBlockTimeMs(jurisdiction),
@@ -596,7 +596,7 @@ export const importJurisdictionIfNeeded = async (
           chainId: jurisdiction.chainId,
           ticker: 'XLN',
           rpcs: [resolveImportedJurisdictionRpc(jurisdiction)],
-          entityProviderDeploymentBlock: jurisdiction.entityProviderDeploymentBlock,
+          entityRegistryDeploymentBlock: jurisdiction.entityRegistryDeploymentBlock,
           blockTimeMs: requireJurisdictionBlockTimeMs(jurisdiction),
           contracts: jurisdiction.contracts,
           startAtCurrentBlock: false,
@@ -759,8 +759,8 @@ const assertMarketMakerJAdapterBinding = (
   const bindings = [
     ['account', replica.contracts?.account, jadapter.addresses.account],
     ['depository', replica.contracts?.depository, jadapter.addresses.depository],
-    ['entity_provider', replica.contracts?.entityProvider, jadapter.addresses.entityProvider],
-    ['delta_transformer', replica.contracts?.deltaTransformer, jadapter.addresses.deltaTransformer],
+    ['entity_registry', replica.contracts?.entityRegistry, jadapter.addresses.entityRegistry],
+    ['clause_evaluator', replica.contracts?.clauseEvaluator, jadapter.addresses.clauseEvaluator],
   ] as const;
   for (const [contract, expected, actual] of bindings) {
     assertJStackAddressMatch(`${name}:${contract}`, expected, actual);

@@ -9,7 +9,7 @@ import {
   buildFoundationAction,
   buildSingleSignerHanko,
   deployDepositoryStack,
-  deployEntityProvider,
+  deployEntityRegistry,
   deriveHardhatPrivateKey,
   encodeBoard,
   encodeSingleSignerBoard,
@@ -35,16 +35,16 @@ const numberAsAddress = (entityNumber: bigint | number): string =>
 const syntheticMember = (label: string): string =>
   ethers.getAddress(ethers.dataSlice(ethers.keccak256(ethers.toUtf8Bytes(label)), 12));
 
-describe('EntityProvider deploy-once redesign', function () {
+describe('EntityRegistry deploy-once redesign', function () {
   async function fixture() {
     const signers = await ethers.getSigners();
-    const provider = await deployEntityProvider(signers[0]!.address);
+    const provider = await deployEntityRegistry(signers[0]!.address);
     const stack = await deployDepositoryStack(await provider.getAddress());
     return { provider, depository: stack.depository, signers };
   }
 
   const foundationRegister = async (
-    provider: Awaited<ReturnType<typeof deployEntityProvider>>,
+    provider: Awaited<ReturnType<typeof deployEntityRegistry>>,
     encodedBoard: string,
     articles: { controlDelay: number; dividendDelay: number; foundationDelay: number },
   ): Promise<bigint> => {
@@ -55,7 +55,7 @@ describe('EntityProvider deploy-once redesign', function () {
   };
 
   const boardProposal = async (
-    provider: Awaited<ReturnType<typeof deployEntityProvider>>,
+    provider: Awaited<ReturnType<typeof deployEntityRegistry>>,
     entityId: string,
     newBoardHash: string,
     signerIndex: number,
@@ -328,7 +328,7 @@ describe('EntityProvider deploy-once redesign', function () {
       expect(await depository.getTokensLength()).to.equal(2n);
       expect(await provider.entityActionNonces(FOUNDATION_ENTITY_ID)).to.equal(listing.actionNonce);
 
-      // A target without code or built on another EntityProvider is refused.
+      // A target without code or built on another EntityRegistry is refused.
       const eoaTarget = await buildFoundationAction(
         provider,
         await provider.FOUNDATION_REGISTER_TOKEN(),
@@ -372,10 +372,10 @@ describe('EntityProvider deploy-once redesign', function () {
       await expect(provider.foundationAddShareDepository(secondAddress, again.hankoData, again.actionNonce))
         .to.be.revertedWithCustomError(provider, 'ShareDepositoryAlreadyBound');
 
-      const otherProvider = await deployEntityProvider(signers[0]!.address);
+      const otherProvider = await deployEntityRegistry(signers[0]!.address);
       const { depository: foreign } = await deployDepositoryStack(await otherProvider.getAddress(), { bindShareDepository: false });
       const foreignAddress = await foreign.getAddress();
-      expect(await foreign.entityProvider()).to.not.equal(providerAddress);
+      expect(await foreign.entityRegistry()).to.not.equal(providerAddress);
       const addForeign = await addAction(foreignAddress);
       await expect(provider.foundationAddShareDepository(foreignAddress, addForeign.hankoData, addForeign.actionNonce))
         .to.be.revertedWithCustomError(provider, 'ShareDepositoryBindingInvalid');

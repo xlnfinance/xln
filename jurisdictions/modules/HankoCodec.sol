@@ -259,7 +259,7 @@ contract HankoCodec {
     ));
   }
 
-  function encodeCancelEntityProviderActionHankoPayloadForDomain(
+  function encodeCancelEntityRegistryActionHankoPayloadForDomain(
     uint256 chainId,
     address contractAddress,
     uint256 entityNumber,
@@ -268,7 +268,7 @@ contract HankoCodec {
     bytes32 cancelledActionHash,
     uint8 cancelledActionKind
   ) external pure returns (bytes memory) {
-    return HankoEncoding.encodeCancelEntityProviderAction(
+    return HankoEncoding.encodeCancelEntityRegistryAction(
       chainId,
       contractAddress,
       entityNumber,
@@ -279,7 +279,7 @@ contract HankoCodec {
     );
   }
 
-  function computeCancelEntityProviderActionHankoHashForDomain(
+  function computeCancelEntityRegistryActionHankoHashForDomain(
     uint256 chainId,
     address contractAddress,
     uint256 entityNumber,
@@ -288,7 +288,7 @@ contract HankoCodec {
     bytes32 cancelledActionHash,
     uint8 cancelledActionKind
   ) external pure returns (bytes32) {
-    return keccak256(HankoEncoding.encodeCancelEntityProviderAction(
+    return keccak256(HankoEncoding.encodeCancelEntityRegistryAction(
       chainId,
       contractAddress,
       entityNumber,

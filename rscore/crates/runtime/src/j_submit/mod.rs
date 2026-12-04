@@ -50,7 +50,7 @@ pub use governance_lifecycle::{
     prepare_governance_attempt, register_governance_attempt,
 };
 pub use intent::{
-    JIntentError, JMaintenanceIntent, PreparedEntityJIntents, PreparedEntityProviderActionIntent,
+    JIntentError, JMaintenanceIntent, PreparedEntityJIntents, PreparedEntityRegistryActionIntent,
     prepare_certified_entity_j_intents,
 };
 pub use lifecycle::{
@@ -64,11 +64,11 @@ pub use prepared_lifecycle::{
     prune_completed_prepared_attempts,
 };
 pub use provider_lifecycle::{
-    DurableEntityProviderActionAttempt, EntityProviderActionResultData,
-    EntityProviderActionResultOutcome, RetryEntityProviderActionData,
-    apply_entity_provider_action_result, apply_entity_provider_action_retry,
-    build_entity_provider_action_attempt_id, decode_pending_entity_provider_attempts,
-    encode_entity_provider_action_result, encode_retry_entity_provider_action,
+    DurableEntityRegistryActionAttempt, EntityRegistryActionResultData,
+    EntityRegistryActionResultOutcome, RetryEntityRegistryActionData,
+    apply_entity_registry_action_result, apply_entity_registry_action_retry,
+    build_entity_registry_action_attempt_id, decode_pending_entity_registry_attempts,
+    encode_entity_registry_action_result, encode_retry_entity_registry_action,
 };
 pub(crate) use submission::ControlBoardProposal;
 pub use submission::{
@@ -80,7 +80,7 @@ pub use xln_rscore_entity_kernel::j_batch::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DurableJAttempt {
     Batch(DurableJSubmitAttempt),
-    EntityProvider(DurableEntityProviderActionAttempt),
+    EntityRegistry(DurableEntityRegistryActionAttempt),
     /// Exact TS maintenance lane: `mint` is a dev-chain administrative call,
     /// not a financial submit attempt and therefore has no retry FSM row.
     Governance(DurableGovernanceAttempt),
@@ -94,9 +94,9 @@ impl From<DurableJSubmitAttempt> for DurableJAttempt {
     }
 }
 
-impl From<DurableEntityProviderActionAttempt> for DurableJAttempt {
-    fn from(value: DurableEntityProviderActionAttempt) -> Self {
-        Self::EntityProvider(value)
+impl From<DurableEntityRegistryActionAttempt> for DurableJAttempt {
+    fn from(value: DurableEntityRegistryActionAttempt) -> Self {
+        Self::EntityRegistry(value)
     }
 }
 

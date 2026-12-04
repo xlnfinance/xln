@@ -16,7 +16,7 @@ const jurisdiction = {
   address: 'browservm://lending-admission',
   chainId: 31337,
   depositoryAddress: `0x${'41'.repeat(20)}`,
-  entityProviderAddress: `0x${'42'.repeat(20)}`,
+  entityRegistryAddress: `0x${'42'.repeat(20)}`,
 };
 const peer = `0x${'53'.repeat(32)}`;
 const commands: EntityTx[] = [
@@ -93,8 +93,8 @@ test.each(['0', '1'])(
         contracts: {
           account: `0x${'43'.repeat(20)}`,
           depository: jurisdiction.depositoryAddress,
-          entityProvider: jurisdiction.entityProviderAddress,
-          deltaTransformer: `0x${'44'.repeat(20)}`,
+          entityRegistry: jurisdiction.entityRegistryAddress,
+          clauseEvaluator: `0x${'44'.repeat(20)}`,
         },
       }),
     );

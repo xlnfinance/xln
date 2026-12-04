@@ -80,7 +80,7 @@ describe('cold committed Runtime outbox', () => {
       position: { x: 0, y: 0, z: 0 }, rpcs: ['http://127.0.0.1:18545'],
       contracts: {
         account: `0x${'11'.repeat(20)}`, depository: `0x${'22'.repeat(20)}`,
-        entityProvider: `0x${'33'.repeat(20)}`, deltaTransformer: `0x${'44'.repeat(20)}`,
+        entityRegistry: `0x${'33'.repeat(20)}`, clauseEvaluator: `0x${'44'.repeat(20)}`,
       },
     });
     const hub = createHub(`${seed}-hub`);

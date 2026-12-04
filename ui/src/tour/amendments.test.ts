@@ -1,12 +1,12 @@
 import { afterEach, expect, test } from 'bun:test';
 import type { EntityState } from '@xln/core/entity/types';
-import { applyEntityProviderActionExecuted } from '@xln/core/entity/tx/j-events-entity-provider-action';
+import { applyEntityRegistryActionExecuted } from '@xln/core/entity/tx/j-events-entity-registry-action';
 import { projectEntityCoreDoc } from '@xln/core/node/storage/read/projections';
 import { compactEntityCoreForRemote } from '@xln/core/node/api/runtime-adapter/read/compact-view';
 import { PersistentEntityAccountMap } from '@xln/core/entity/state/persistent-account-map';
 import { computeEntityAccountValueHash } from '@xln/core/entity/consensus/state-root';
-import { recomputeEntityProviderActionHash } from '@xln/core/entity/entity-provider-action';
-import type { EntityProviderActionIntent } from '@xln/core/types/entity-provider-actions';
+import { recomputeEntityRegistryActionHash } from '@xln/core/entity/entity-registry-action';
+import type { EntityRegistryActionIntent } from '@xln/core/types/entity-registry-actions';
 import { observeTourPayment, useTourObservations } from './observations';
 import { tourBaseline } from './outcomes';
 import { TOUR_STEPS, type TourContext } from './steps';
@@ -187,19 +187,19 @@ test('first share release folds nonce 1 and survives the wallet projection befor
     paybook: { entries: new Map(), feesEarned: 0n },
     lastFinalizedJHeight: 0,
   } as EntityState;
-  const intent: Omit<EntityProviderActionIntent, 'actionHash'> = {
+  const intent: Omit<EntityRegistryActionIntent, 'actionHash'> = {
     version: 1, entityId: company, entityNumber: 1n, chainId: 31337n,
-    entityProviderAddress: `0x${'b'.repeat(40)}`, boardEpoch: 1n,
+    entityRegistryAddress: `0x${'b'.repeat(40)}`, boardEpoch: 1n,
     actionNonce: 1n, generation: 1, createdAt: 0,
     payload: { kind: 'releaseControlShares', release: {
       recipientAddress: `0x${'e'.repeat(40)}`, controlAmount: 10n, dividendAmount: 10n, purpose: 'Tutorial',
     } },
   };
-  const pending = { ...intent, actionHash: recomputeEntityProviderActionHash(intent) };
-  released.entityProviderActionState = { version: 1, confirmedNonce: 0n, generation: 1, pending };
+  const pending = { ...intent, actionHash: recomputeEntityRegistryActionHash(intent) };
+  released.entityRegistryActionState = { version: 1, confirmedNonce: 0n, generation: 1, pending };
   after.frame!.activeEntity!.core = compactEntityCoreForRemote(projectEntityCoreDoc(released));
   expect(done('shares', ctx)).toBe(false);
-  applyEntityProviderActionExecuted(
+  applyEntityRegistryActionExecuted(
     released,
     {
       entityId: company,
@@ -209,13 +209,13 @@ test('first share release folds nonce 1 and survives the wallet projection befor
     },
     1,
   );
-  expect(released.entityProviderActionState).toEqual({ version: 1, confirmedNonce: 1n, generation: 1 });
+  expect(released.entityRegistryActionState).toEqual({ version: 1, confirmedNonce: 1n, generation: 1 });
   after.frame!.activeEntity!.core = compactEntityCoreForRemote(projectEntityCoreDoc(released));
-  expect(after.frame!.activeEntity!.core.entityProviderActionState).toEqual(released.entityProviderActionState);
+  expect(after.frame!.activeEntity!.core.entityRegistryActionState).toEqual(released.entityRegistryActionState);
   expect(done('shares', ctx)).toBe(true);
-  before.frame!.activeEntity!.core.entityProviderActionState = { version: 1, confirmedNonce: 1n, generation: 0 };
+  before.frame!.activeEntity!.core.entityRegistryActionState = { version: 1, confirmedNonce: 1n, generation: 0 };
   expect(done('shares', ctx)).toBe(false);
-  after.frame!.activeEntity!.core.entityProviderActionState!.confirmedNonce = 2n;
+  after.frame!.activeEntity!.core.entityRegistryActionState!.confirmedNonce = 2n;
   expect(done('shares', ctx)).toBe(true);
   after.frame!.activeEntity!.core.reserves.set(9, 0n);
   expect(done('shares', ctx)).toBe(false);

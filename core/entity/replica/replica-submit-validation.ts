@@ -238,7 +238,7 @@ const validateSubmitFields = (
   validateResultJournal(state, context);
 };
 
-export const validateEntityProviderActionSubmitState = (
+export const validateEntityRegistryActionSubmitState = (
   value: unknown,
   context: string,
 ): void => {

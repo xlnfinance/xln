@@ -313,7 +313,7 @@ fn decode_entity_account_genesis_policy(
         )?,
         shadow_policy_root: fixed_bytes(&fields[1], "accountGenesisPolicyRoot")?,
         shadow_policy_rows,
-        delta_transformer: fixed_bytes(&fields[3], "accountGenesisDeltaTransformer")?,
+        clause_evaluator: fixed_bytes(&fields[3], "accountGenesisClauseEvaluator")?,
         public_pinned: strict_boolean(&fields[4], "accountGenesisPublicPinned")?,
         min_own_response_seconds: u32::try_from(js_number(
             &fields[5],
@@ -534,7 +534,7 @@ pub(crate) fn decode_seed_account(value: &AbiValue) -> Result<AccountSeed, Proce
     // may leave it out only for an Account whose jurisdiction defines no
     // transformer.
     if !matches!(&fields[14], AbiValue::Nil) {
-        replica.set_delta_transformer(fixed_bytes(&fields[14], "deltaTransformer")?);
+        replica.set_clause_evaluator(fixed_bytes(&fields[14], "clauseEvaluator")?);
     }
     Ok(AccountSeed {
         account_id,

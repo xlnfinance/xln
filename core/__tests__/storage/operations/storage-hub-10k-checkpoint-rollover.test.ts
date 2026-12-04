@@ -77,7 +77,7 @@ test('hub persists 20k non-empty R-wal across 10k checkpoint rollover and cold r
     address: 'browservm://hub-10k-checkpoint-test',
     chainId: 31_337,
     depositoryAddress: '0x000000000000000000000000000000000000dEaD',
-    entityProviderAddress: '0x000000000000000000000000000000000000bEEF',
+    entityRegistryAddress: '0x000000000000000000000000000000000000bEEF',
   };
   env.activeJurisdiction = jurisdiction.name;
   env.state.jReplicas.set(jurisdiction.name, {
@@ -90,9 +90,9 @@ test('hub persists 20k non-empty R-wal across 10k checkpoint rollover and cold r
     position: { x: 0, y: 0, z: 0 },
     contracts: {
       depository: jurisdiction.depositoryAddress,
-      entityProvider: jurisdiction.entityProviderAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
       account: '0x000000000000000000000000000000000000ac01',
-      deltaTransformer: '0x000000000000000000000000000000000000de17',
+      clauseEvaluator: '0x000000000000000000000000000000000000de17',
     },
   } as never);
 

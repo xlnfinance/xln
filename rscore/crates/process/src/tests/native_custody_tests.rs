@@ -37,8 +37,8 @@ fn custody_owner_import_replays_from_wal_then_checkpoint_and_signs_after_restart
     let jurisdiction = serde_json::json!({"name":j["name"],"chainId":j["chainId"],
         "address":j["rpcs"][0],"blockTimeMs":j["blockTimeMs"],
         "depositoryAddress":j["contracts"]["depository"],
-        "entityProviderAddress":j["contracts"]["entityProvider"],
-        "entityProviderDeploymentBlock":j["entityProviderDeploymentBlock"]});
+        "entityRegistryAddress":j["contracts"]["entityRegistry"],
+        "entityRegistryDeploymentBlock":j["entityRegistryDeploymentBlock"]});
     let (entity_id, import) = custody_owner_import(
         &signer,
         private_key,

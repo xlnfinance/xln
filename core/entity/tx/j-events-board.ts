@@ -24,7 +24,7 @@ export const counterpartyBoardHankoRefreshDeadlineHookId = (
 
 /**
  * Applies the three events that advance certified board authority. Pending
- * EntityProvider actions are compared only with the newly certified epoch.
+ * EntityRegistry actions are compared only with the newly certified epoch.
  */
 export const applyCertifiedBoardJEvent = (
   context: FinalizedJEventContext,
@@ -52,7 +52,7 @@ export const applyCertifiedBoardJEvent = (
 
   const isLocalEntity =
     event.data.entityId.toLowerCase() === newState.entityId.toLowerCase();
-  const pending = newState.entityProviderActionState?.pending;
+  const pending = newState.entityRegistryActionState?.pending;
   if (isLocalEntity && pending) {
     const certifiedBoard = resolveObserverCertifiedBoardRecord(
       newState,
@@ -60,18 +60,18 @@ export const applyCertifiedBoardJEvent = (
       newState.entityId,
     );
     if (!certifiedBoard) {
-      throw new Error(`ENTITY_PROVIDER_ACTION_CERTIFIED_BOARD_MISSING:${newState.entityId}`);
+      throw new Error(`ENTITY_REGISTRY_ACTION_CERTIFIED_BOARD_MISSING:${newState.entityId}`);
     }
     const certifiedEpoch = BigInt(certifiedBoard.boardEpoch);
     if (pending.boardEpoch > certifiedEpoch) {
       throw new Error(
-        `ENTITY_PROVIDER_ACTION_PENDING_BOARD_EPOCH_AHEAD:` +
+        `ENTITY_REGISTRY_ACTION_PENDING_BOARD_EPOCH_AHEAD:` +
         `${pending.boardEpoch.toString()}:${certifiedEpoch.toString()}`,
       );
     }
     if (pending.boardEpoch < certifiedEpoch) {
-      delete newState.entityProviderActionState!.pending;
-      addMessage(newState, '🛑 Pending EntityProvider action expired at board activation');
+      delete newState.entityRegistryActionState!.pending;
+      addMessage(newState, '🛑 Pending EntityRegistry action expired at board activation');
     }
   }
 

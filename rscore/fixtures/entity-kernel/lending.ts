@@ -90,7 +90,7 @@ export async function executeLendingBookVectors() {
   s.config.jurisdiction = {
     chainId: 31337,
     depositoryAddress: terms.depositoryAddress,
-    entityProviderAddress: `0x${'77'.repeat(20)}`,
+    entityRegistryAddress: `0x${'77'.repeat(20)}`,
   };
   for (const tx of commands)
     Object.assign(
@@ -237,7 +237,7 @@ export async function executeLendingTokenVectors() {
     s.config.jurisdiction = {
       chainId: terms.chainId,
       depositoryAddress: terms.depositoryAddress,
-      entityProviderAddress: `0x${'77'.repeat(20)}`,
+      entityRegistryAddress: `0x${'77'.repeat(20)}`,
     };
     const original = s.accounts.get(peer)!;
     const account = { ...original, state: { ...original.state, deltas: original.state.deltas.removed(2) } };

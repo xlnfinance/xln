@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { accountInputAck, accountInputProposal } from '../../../account/consensus/flush';
-import { requireAccountDeltaTransformerAddress } from '../../../account/consensus/helpers';
+import { requireAccountClauseEvaluatorAddress } from '../../../account/consensus/helpers';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { getEntityAccountForWrite } from '../../../entity/state/persistent-account-map';
 import { resolveInboundAccount } from '../../../entity/tx/handlers/account/inbound-account';
@@ -21,9 +21,9 @@ test('resident proposal selection does not claim an unchanged Account for writin
   j.contracts = {
     ...j.contracts,
     depository: jurisdiction.depositoryAddress,
-    entityProvider: jurisdiction.entityProviderAddress,
+    entityRegistry: jurisdiction.entityRegistryAddress,
     account: addr('66'),
-    deltaTransformer: addr('77'),
+    clauseEvaluator: addr('77'),
   };
   const state = makeState(owner, signerId, jurisdiction, peer);
   const before = state.accounts.get(peer);
@@ -76,7 +76,7 @@ test('resident proposal selection does not claim an unchanged Account for writin
             );
             return {
               account: resolution.account,
-              deltaTransformer: requireAccountDeltaTransformerAddress(context, resolution.account.state),
+              clauseEvaluator: requireAccountClauseEvaluatorAddress(context, resolution.account.state),
             };
           },
           entityTimestamp: state.timestamp,

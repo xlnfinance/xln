@@ -23,7 +23,7 @@ use xln_rscore_protocol::CanonicalValue;
 
 const JS_MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
 
-/// One `DeltaTransformer.Batch` payment clause.
+/// One `ClauseEvaluator.Batch` payment clause.
 struct Payment {
     delta_index: usize,
     amount: BigInt,
@@ -31,7 +31,7 @@ struct Payment {
     hash: [u8; 32],
 }
 
-/// One `DeltaTransformer.Batch` swap clause.
+/// One `ClauseEvaluator.Batch` swap clause.
 struct Swap {
     owner_is_left: bool,
     add_delta_index: usize,
@@ -392,10 +392,10 @@ fn prefixed_hex(bytes: &[u8]) -> String {
 /// contract checks the signature against.
 pub fn build_dispute_proof(
     replica: &AccountReplica,
-    delta_transformer: &[u8; 20],
+    clause_evaluator: &[u8; 20],
     nonce: u64,
 ) -> Result<DisputeProof, StateError> {
-    let proof_body_hash = proof_body_hash(replica, delta_transformer)?;
+    let proof_body_hash = proof_body_hash(replica, clause_evaluator)?;
     let identity = replica.state().identity();
     let dispute_hash = dispute_proof_hash(
         identity.domain().chain_id(),
@@ -416,9 +416,9 @@ pub fn build_dispute_proof(
 /// keccak of the ABI-encoded `ProofBody`.
 pub fn proof_body_hash(
     replica: &AccountReplica,
-    delta_transformer: &[u8; 20],
+    clause_evaluator: &[u8; 20],
 ) -> Result<[u8; 32], StateError> {
-    let body = build_dispute_proof_body(replica, delta_transformer)?;
+    let body = build_dispute_proof_body(replica, clause_evaluator)?;
     Ok(Keccak256::digest(encode_proof_body(&body)?).into())
 }
 
@@ -427,7 +427,7 @@ pub fn proof_body_hash(
 /// or second formula is permitted.
 pub fn build_dispute_proof_body(
     replica: &AccountReplica,
-    delta_transformer: &[u8; 20],
+    clause_evaluator: &[u8; 20],
 ) -> Result<DisputeProofBody, StateError> {
     let state = replica.state();
     if !state.lending_bodies_loaded() {
@@ -516,21 +516,21 @@ pub fn build_dispute_proof_body(
     // signed storage-atom or uint256 allowance boundary.
     let mut clauses = chunk_clauses(&payments, |items| {
         Ok(DisputeTransformerClause {
-            transformer_address: *delta_transformer,
+            transformer_address: *clause_evaluator,
             encoded_batch: encode_batch(items, &[], &[], &[])?,
             allowances: payment_allowances(items)?,
         })
     })?;
     clauses.extend(chunk_clauses(&swaps, |items| {
         Ok(DisputeTransformerClause {
-            transformer_address: *delta_transformer,
+            transformer_address: *clause_evaluator,
             encoded_batch: encode_batch(&[], items, &[], &[])?,
             allowances: swap_allowances(items)?,
         })
     })?);
     clauses.extend(chunk_clauses(&pulls, |items| {
         Ok(DisputeTransformerClause {
-            transformer_address: *delta_transformer,
+            transformer_address: *clause_evaluator,
             encoded_batch: encode_batch(&[], &[], items, &[])?,
             allowances: pull_allowances(items),
         })
@@ -556,7 +556,7 @@ pub fn build_dispute_proof_body(
             );
         }
         Ok(DisputeTransformerClause {
-            transformer_address: *delta_transformer,
+            transformer_address: *clause_evaluator,
             encoded_batch: encode_batch(&[], &[], &[], items)?,
             allowances: finish_allowances(rows),
         })

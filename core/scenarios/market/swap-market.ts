@@ -220,7 +220,7 @@ export async function swapMarket(env: RuntimeReplica): Promise<void> {
   const jurisdiction = createJurisdictionConfig(
     'Market',
     jadapter.addresses.depository,
-    jadapter.addresses.entityProvider,
+    jadapter.addresses.entityRegistry,
   );
   const registered = await registerEntities(
     env,
@@ -887,7 +887,7 @@ export async function swapMarketStress(env: RuntimeReplica): Promise<void> {
   const jurisdiction = createJurisdictionConfig(
     'StressTest',
     jadapter.addresses.depository,
-    jadapter.addresses.entityProvider,
+    jadapter.addresses.entityRegistry,
   );
   const registered = await registerEntities(
     env,

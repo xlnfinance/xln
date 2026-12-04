@@ -29,7 +29,7 @@ const JURISDICTION: JurisdictionConfig = {
   address: 'rpc://external-wallet-observed',
   chainId: 31_337,
   depositoryAddress: '0x4444444444444444444444444444444444444444',
-  entityProviderAddress: '0x5555555555555555555555555555555555555555',
+  entityRegistryAddress: '0x5555555555555555555555555555555555555555',
 };
 type ExternalWalletSnapshotEvent = Extract<JurisdictionEvent, { type: 'ExternalWalletSnapshot' }>;
 
@@ -53,10 +53,10 @@ const installJurisdiction = (env: ReturnType<typeof createEmptyEnv>): JReplica =
     rpcs: [JURISDICTION.address!],
     chainId: JURISDICTION.chainId,
     watcherConfirmationDepth: 0,
-    contracts: { depository: JURISDICTION.depositoryAddress, entityProvider: JURISDICTION.entityProviderAddress },
+    contracts: { depository: JURISDICTION.depositoryAddress, entityRegistry: JURISDICTION.entityRegistryAddress },
     contracts: {
       depository: JURISDICTION.depositoryAddress,
-      entityProvider: JURISDICTION.entityProviderAddress,
+      entityRegistry: JURISDICTION.entityRegistryAddress,
     },
     position: { x: 0, y: 0, z: 0 },
   } satisfies JReplica;

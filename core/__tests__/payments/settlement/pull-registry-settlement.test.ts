@@ -1,7 +1,7 @@
 import parityVectors from '../../../../rscore/fixtures/cross-j-absolute-deadline.json';
 import { describe, expect, test } from 'bun:test';
 import { ethers } from 'ethers';
-import type { DeltaTransformer } from '../../../../jurisdictions/typechain-types/DeltaTransformer.sol/DeltaTransformer';
+import type { ClauseEvaluator } from '../../../../jurisdictions/typechain-types/ClauseEvaluator.sol/ClauseEvaluator';
 
 import {
   resolveFinalizedCrossJurisdictionRouteLeg,
@@ -15,7 +15,7 @@ import { addr, entity, makeAccount, secret } from '../../helpers/cross-j';
 const left = entity('11');
 const right = entity('22');
 const jurisdiction = { chainId: 1, depositoryAddress: addr('31') };
-const deltaTransformerAddress = `0x${'44'.repeat(20)}`;
+const clauseEvaluatorAddress = `0x${'44'.repeat(20)}`;
 const pull: CrossJurisdictionPullLeg = {
   pullId: 'target-pull',
   deadline: 120,
@@ -33,7 +33,7 @@ const proofbody = (claimedRatio: number, targetRole = true, signedAmount = pull.
   offdeltas: [encodeInt512(0n)],
   tokenIds: [1n],
   transformers: [{
-    transformerAddress: deltaTransformerAddress,
+    transformerAddress: clauseEvaluatorAddress,
     encodedBatch: ethers.AbiCoder.defaultAbiCoder().encode(
       [ethers.ParamType.from(BATCH_ABI)],
       [{
@@ -49,7 +49,7 @@ const proofbody = (claimedRatio: number, targetRole = true, signedAmount = pull.
           partialRoot: pull.partialRoot,
           targetRole,
         }],
-      } satisfies DeltaTransformer.BatchStruct],
+      } satisfies ClauseEvaluator.BatchStruct],
     ),
     allowances: [],
   }],
@@ -80,7 +80,7 @@ describe('finalized Pull registry settlement parity', () => {
     expect(ethers.keccak256(original.transformers[0]!.encodedBatch))
       .not.toBe(ethers.keccak256(changed.transformers[0]!.encodedBatch));
     expect(() => resolveFinalizedPullFillRatio({ account: activeAccount(), proofbody: changed,
-      canonicalDeltaTransformerAddress: deltaTransformerAddress, expectedPull: pull, targetRole: true,
+      canonicalClauseEvaluatorAddress: clauseEvaluatorAddress, expectedPull: pull, targetRole: true,
       record: { fillRatio: 65535, revealedAt: 120 },
     })).toThrow('CROSS_J_FINAL_PULL_MISSING');
   });
@@ -93,7 +93,7 @@ describe('finalized Pull registry settlement parity', () => {
       const body = proofbody(vector.claimed, vector.targetRole, 100n, vector.deadline);
       expect(body.transformers[0]!.encodedBatch).toBe(vector.encodedBatch);
       expect(resolveFinalizedPullFillRatio({ account, proofbody: body,
-        canonicalDeltaTransformerAddress: deltaTransformerAddress,
+        canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
         expectedPull: { ...pull, deadline: vector.deadline }, targetRole: vector.targetRole,
         record: { fillRatio: vector.ratio, revealedAt: vector.revealedAt },
       })).toBe(vector.expected);
@@ -109,7 +109,7 @@ describe('finalized Pull registry settlement parity', () => {
       account.activeDispute!.disputeTimeout = start + 30;
       expect(resolveFinalizedPullFillRatio({ account,
         proofbody: proofbody(0, targetRole, pull.signedAmount, deadline),
-        canonicalDeltaTransformerAddress: deltaTransformerAddress,
+        canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
         expectedPull: { ...pull, deadline }, targetRole,
         record: { fillRatio: 65535, revealedAt },
       })).toBe(65535);
@@ -119,7 +119,7 @@ describe('finalized Pull registry settlement parity', () => {
   test('absolute deadline is inclusive; D+1 is late', () => {
     for (const revealedAt of [120, 121]) expect(resolveFinalizedPullFillRatio({
       account: activeAccount(), proofbody: proofbody(0),
-      canonicalDeltaTransformerAddress: deltaTransformerAddress, expectedPull: pull,
+      canonicalClauseEvaluatorAddress: clauseEvaluatorAddress, expectedPull: pull,
       targetRole: true, record: { fillRatio: 65535, revealedAt },
     })).toBe(revealedAt === 120 ? 65535 : 0);
   });
@@ -178,7 +178,7 @@ describe('finalized Pull registry settlement parity', () => {
         expect(resolveFinalizedPullFillRatio({
           account: activeAccount(),
           proofbody: proofbody(0x1000, true, signedAmount),
-          canonicalDeltaTransformerAddress: deltaTransformerAddress,
+          canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
           expectedPull: { ...pull, signedAmount },
           targetRole: true,
           record: { fillRatio: 0x2000, revealedAt },
@@ -188,7 +188,7 @@ describe('finalized Pull registry settlement parity', () => {
         expect(resolveFinalizedPullFillRatio({
           account: activeAccount(),
           proofbody: proofbody(0x1000, true, signedAmount),
-          canonicalDeltaTransformerAddress: deltaTransformerAddress,
+          canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
           expectedPull: { ...pull, signedAmount },
           targetRole: true,
           record: { fillRatio: 0x2000, revealedAt },
@@ -201,7 +201,7 @@ describe('finalized Pull registry settlement parity', () => {
     expect(resolveFinalizedPullFillRatio({
       account: activeAccount(),
       proofbody: proofbody(0x1000),
-      canonicalDeltaTransformerAddress: deltaTransformerAddress,
+      canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
       expectedPull: pull,
       targetRole: true,
       record: { fillRatio: 0x3000, revealedAt: 121 },
@@ -212,7 +212,7 @@ describe('finalized Pull registry settlement parity', () => {
     expect(resolveFinalizedPullFillRatio({
       account: activeAccount(),
       proofbody: proofbody(0x3000),
-      canonicalDeltaTransformerAddress: deltaTransformerAddress,
+      canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
       expectedPull: pull,
       targetRole: true,
       record: { fillRatio: 0x2000, revealedAt: 105 },
@@ -223,7 +223,7 @@ describe('finalized Pull registry settlement parity', () => {
     expect(() => resolveFinalizedPullFillRatio({
       account: activeAccount(),
       proofbody: proofbody(0x1000, false),
-      canonicalDeltaTransformerAddress: deltaTransformerAddress,
+      canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
       expectedPull: pull,
       targetRole: true,
     })).toThrow('CROSS_J_FINAL_PULL_MISSING');
@@ -233,7 +233,7 @@ describe('finalized Pull registry settlement parity', () => {
     expect(() => resolveFinalizedPullFillRatio({
       account,
       proofbody: proofbody(0x1000),
-      canonicalDeltaTransformerAddress: deltaTransformerAddress,
+      canonicalClauseEvaluatorAddress: clauseEvaluatorAddress,
       expectedPull: pull,
       targetRole: true,
     })).toThrow('CROSS_J_FINAL_CLOCK_MISMATCH');

@@ -6,7 +6,7 @@
  * fall (0x0FFF -> 0x1000), so an observer of two authorized reveals holds the
  * nibble-wise maximum of both — strictly more than either level granted.
  *
- * The dispute path has no defence: DeltaTransformer.verifiedPullFillRatio
+ * The dispute path has no defence: ClauseEvaluator.verifiedPullFillRatio
  * checks only the ladder math against partialRoot and knows nothing about the
  * committed fill level. Both legs of a cross-j order share one commitment, so
  * per-level reveals on the source leg would arm this over-claim against the

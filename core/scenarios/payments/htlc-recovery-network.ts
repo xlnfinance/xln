@@ -105,7 +105,7 @@ const createPeer = async (
     rpcUrl: jurisdiction.address,
     fromReplica: {
       contracts: { ...hub.adapter.addresses },
-      entityProviderDeploymentBlock: hub.adapter.entityProviderDeploymentBlock,
+      entityRegistryDeploymentBlock: hub.adapter.entityRegistryDeploymentBlock,
     },
   });
   const replica = await bindScenarioJReplica(

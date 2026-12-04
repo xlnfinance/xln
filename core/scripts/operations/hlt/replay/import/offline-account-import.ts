@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Level } from 'level';
 import { deriveSignerAddressSync, deriveSignerKeySync } from '../../../../../account/crypto';
-import { requireAccountDeltaTransformerAddress } from '../../../../../account/consensus/helpers';
+import { requireAccountClauseEvaluatorAddress } from '../../../../../account/consensus/helpers';
 import { generateLazyEntityId } from '../../../../../entity/factory';
 import { computeEntityAccountValueHash } from '../../../../../entity/consensus/state-root';
 import { PersistentEntityAccountMap } from '../../../../../entity/state/persistent-account-map';
@@ -205,7 +205,7 @@ const exportImportedForest = async (
       account.state,
       accountEnvelopeWire(account),
       accountConsensusWire(account),
-      requireAccountDeltaTransformerAddress(context, account.state),
+      requireAccountClauseEvaluatorAddress(context, account.state),
     ),
   );
   await client.bootstrapAccounts(0, seeds, true);

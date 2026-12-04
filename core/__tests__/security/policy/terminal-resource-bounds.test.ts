@@ -81,7 +81,7 @@ const makeEntity = (): EntityState => ({
       address: 'http://localhost:8545',
       chainId: 31337,
       depositoryAddress: `0x${'55'.repeat(20)}`,
-      entityProviderAddress: `0x${'66'.repeat(20)}`,
+      entityRegistryAddress: `0x${'66'.repeat(20)}`,
     },
   },
   reserves: new Map(),

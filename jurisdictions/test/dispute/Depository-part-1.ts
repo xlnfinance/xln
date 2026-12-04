@@ -6,7 +6,7 @@ import hre from 'hardhat';
 const { ethers, networkHelpers } = await hre.network.getOrCreate('hardhat');
 const { loadFixture, mine, time } = networkHelpers;
 import type { HardhatEthersSigner } from '@nomicfoundation/hardhat-ethers/signers.js';
-import type { Depository, EntityProvider } from '../../typechain-types/index.js';
+import type { Depository, EntityRegistry } from '../../typechain-types/index.js';
 import { Contract, type ContractTransactionReceipt } from 'ethers';
 import {
   addressEntityId,
@@ -15,7 +15,7 @@ import {
   canonicalAccountKey,
   computeDepositoryBatchHash,
   deployDepositoryStack,
-  deployEntityProvider,
+  deployEntityRegistry,
   deriveHardhatPrivateKey,
   emptyBatch,
   encodeBatch,
@@ -186,7 +186,7 @@ function buildHashLadderProof(
     reveals,
   };
 }
-function encodeDeltaTransformerArguments(
+function encodeClauseEvaluatorArguments(
   fillRatios: number[] = [],
   secrets: string[] = [],
 ): string {
@@ -196,15 +196,15 @@ describe('Depository', () => {
   let user0: HardhatEthersSigner;
   let user1: HardhatEthersSigner;
   let depository: Depository;
-  let entityProvider: EntityProvider;
+  let entityRegistry: EntityRegistry;
   let erc20: Contract;
   let erc721: Contract;
   let erc1155: Contract;
   async function deployFixture() {
     [user0, user1] = await ethers.getSigners();
-    // Deploy EntityProvider
-    entityProvider = await deployEntityProvider(user0.address);
-    const stack = await deployDepositoryStack(await entityProvider.getAddress());
+    // Deploy EntityRegistry
+    entityRegistry = await deployEntityRegistry(user0.address);
+    const stack = await deployDepositoryStack(await entityRegistry.getAddress());
     depository = stack.depository;
     // Deploy ERC20 mock contract
     const ERC20Mock = await ethers.getContractFactory('ERC20Mock');
@@ -220,9 +220,9 @@ describe('Depository', () => {
     erc1155 = await ERC1155Mock.deploy();
     await erc1155.waitForDeployment();
     await erc1155.mint(user0.address, 0, 100, '0x');
-    return { depository, deltaTransformer: stack.deltaTransformer, erc20, erc721, erc1155, user0, user1 };
+    return { depository, clauseEvaluator: stack.clauseEvaluator, erc20, erc721, erc1155, user0, user1 };
   }
-  // Listing is a Foundation action routed through the EntityProvider; the
+  // Listing is a Foundation action routed through the EntityRegistry; the
   // deployer key has no listing power on the Depository.
   async function listExternalToken(
     target: Depository,
@@ -230,7 +230,7 @@ describe('Depository', () => {
     contractAddress: string,
     externalTokenId: bigint | number = 0,
   ): Promise<void> {
-    await foundationListExternalToken(entityProvider, await target.getAddress(), tokenType, contractAddress, externalTokenId);
+    await foundationListExternalToken(entityRegistry, await target.getAddress(), tokenType, contractAddress, externalTokenId);
   }
   async function registerFixedSupplyErc20(target: Depository, supply: bigint): Promise<bigint> {
     const ERC20Mock = await ethers.getContractFactory('ERC20Mock');
@@ -1875,10 +1875,10 @@ describe('Depository', () => {
   });
 
   it('binds starter initial and counter dispute arguments independently', async function () {
-    const starterInitialArguments = abi.encode(['bytes[]'], [[encodeDeltaTransformerArguments([1])]]);
-    const starterCounterArguments = abi.encode(['bytes[]'], [[encodeDeltaTransformerArguments([2])]]);
-    const wrongInitialArguments = abi.encode(['bytes[]'], [[encodeDeltaTransformerArguments([3])]]);
-    const wrongCounterArguments = abi.encode(['bytes[]'], [[encodeDeltaTransformerArguments([4])]]);
+    const starterInitialArguments = abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments([1])]]);
+    const starterCounterArguments = abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments([2])]]);
+    const wrongInitialArguments = abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments([3])]]);
+    const wrongCounterArguments = abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments([4])]]);
 
     async function setupStartedDispute() {
       const { depository } = await loadFixture(deployFixture);
@@ -2073,8 +2073,8 @@ describe('Depository', () => {
 
   it('treats malformed dispute argument wrappers as empty evidence', async function () {
     const { depository } = await loadFixture(deployFixture);
-    const DeltaTransformer = await ethers.getContractFactory('DeltaTransformer');
-    const transformer = await DeltaTransformer.deploy();
+    const ClauseEvaluator = await ethers.getContractFactory('ClauseEvaluator');
+    const transformer = await ClauseEvaluator.deploy();
     await transformer.waitForDeployment();
 
     const [left, right] = orderedActors(lazyActor(user0, 0), lazyActor(user1, 1));
@@ -2600,21 +2600,21 @@ describe('Depository', () => {
   });
 
   it('finalizes 1000 swaps through Depository within the 15M gas envelope with exact allocation', async function () {
-    const { depository, deltaTransformer } = await loadFixture(deployFixture);
+    const { depository, clauseEvaluator } = await loadFixture(deployFixture);
     const tokenA = await registerFixedSupplyErc20(depository, 10_000n);
     const tokenB = await registerFixedSupplyErc20(depository, 10_000n);
-    const encodedBatch = await deltaTransformer.encodeBatch({ payment: [], loans: [], pull: [], swap:
+    const encodedBatch = await clauseEvaluator.encodeBatch({ payment: [], loans: [], pull: [], swap:
       Array.from({ length: 1_000 }, () => ({
         flags: 0, addDeltaIndex: 0, addAmount: 1n, subDeltaIndex: 1, subAmount: 1n,
       })),
     });
     const dispute = await buildTimedOutTransformerFinalization(depository, [tokenA, tokenB], [-100n, -100n], [{
-      transformerAddress: await deltaTransformer.getAddress(), encodedBatch,
+      transformerAddress: await clauseEvaluator.getAddress(), encodedBatch,
       allowances: [
         { deltaIndex: 0n, leftAllowance: 1_000n, rightAllowance: 0n },
         { deltaIndex: 1n, leftAllowance: 0n, rightAllowance: 1_000n },
       ],
-    }], { leftArguments: abi.encode(['bytes[]'], [[encodeDeltaTransformerArguments(Array(1_000).fill(65_535))]]) });
+    }], { leftArguments: abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments(Array(1_000).fill(65_535))]]) });
     const tx = await depository.connect(dispute.left.signer).processBatch(
       dispute.final.entityId,
       dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce, { gasLimit: 15_000_000n },
@@ -2727,8 +2727,8 @@ describe('Depository', () => {
 
   it('executes the runtime maximum swap book inside the bounded transformer call', async function () {
     const { depository } = await loadFixture(deployFixture);
-    const DeltaTransformer = await ethers.getContractFactory('DeltaTransformer');
-    const transformer = await DeltaTransformer.deploy();
+    const ClauseEvaluator = await ethers.getContractFactory('ClauseEvaluator');
+    const transformer = await ClauseEvaluator.deploy();
     await transformer.waitForDeployment();
     const tokenA = 109n;
     const tokenB = 110n;
@@ -2743,7 +2743,7 @@ describe('Depository', () => {
       })),
       loans: [], pull: [],
     });
-    const fullFillArguments = encodeDeltaTransformerArguments(
+    const fullFillArguments = encodeClauseEvaluatorArguments(
       Array.from({ length: 1_000 }, () => Number(MAX_FILL_RATIO)),
     );
     const rightArguments = abi.encode(['bytes[]'], [[fullFillArguments]]);

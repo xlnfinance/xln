@@ -26,7 +26,7 @@ export interface IEntityShareDepositoryInterface extends Interface {
     nameOrSignature:
       | "_reserves"
       | "_status"
-      | "entityProvider"
+      | "entityRegistry"
       | "registerExternalToken"
       | "reserveBalanceAt"
   ): FunctionFragment;
@@ -37,7 +37,7 @@ export interface IEntityShareDepositoryInterface extends Interface {
   ): string;
   encodeFunctionData(functionFragment: "_status", values?: undefined): string;
   encodeFunctionData(
-    functionFragment: "entityProvider",
+    functionFragment: "entityRegistry",
     values?: undefined
   ): string;
   encodeFunctionData(
@@ -52,7 +52,7 @@ export interface IEntityShareDepositoryInterface extends Interface {
   decodeFunctionResult(functionFragment: "_reserves", data: BytesLike): Result;
   decodeFunctionResult(functionFragment: "_status", data: BytesLike): Result;
   decodeFunctionResult(
-    functionFragment: "entityProvider",
+    functionFragment: "entityRegistry",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -116,7 +116,7 @@ export interface IEntityShareDepository extends BaseContract {
 
   _status: TypedContractMethod<[], [bigint], "view">;
 
-  entityProvider: TypedContractMethod<[], [string], "view">;
+  entityRegistry: TypedContractMethod<[], [string], "view">;
 
   registerExternalToken: TypedContractMethod<
     [
@@ -149,7 +149,7 @@ export interface IEntityShareDepository extends BaseContract {
     nameOrSignature: "_status"
   ): TypedContractMethod<[], [bigint], "view">;
   getFunction(
-    nameOrSignature: "entityProvider"
+    nameOrSignature: "entityRegistry"
   ): TypedContractMethod<[], [string], "view">;
   getFunction(
     nameOrSignature: "registerExternalToken"

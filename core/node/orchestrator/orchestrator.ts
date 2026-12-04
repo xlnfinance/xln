@@ -45,7 +45,7 @@ import {
 } from '../../support/storage-monitor';
 import { serveStaticApp } from '../api/server/static-assets';
 import { enforceFaucetPolicy } from '../api/server/faucet/policy';
-import { handleCustomContractsApi } from '../api/server/custom-contracts';
+import { handleCustomContractsApi } from '../api/server/clause-lab';
 import { handleWatchtowerProxy } from '../api/server/rpc/watchtower-proxy';
 import { withApiBodyLimit, WATCHTOWER_PROXY_BODY_MAX_BYTES } from '../api/server/http-body-limit';
 import { createAssistantProxyFromEnv, resolveAssistantDirectClientIp, resolveAssistantRateClientId } from '../api/server/assistant/proxy';

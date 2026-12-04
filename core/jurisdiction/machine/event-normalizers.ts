@@ -206,7 +206,7 @@ const hankoBatchProcessed = defineEventNormalizer('HankoBatchProcessed', data =>
   return decoded && decoded.nonce >= 1 ? decoded : null;
 });
 
-const actionExecuted = defineEventNormalizer('EntityProviderActionExecuted', data => {
+const actionExecuted = defineEventNormalizer('EntityRegistryActionExecuted', data => {
   const decoded = decodeFields(data, {
     entityId: normalizeBytes32,
     actionNonce: normalizeBigNumberish,
@@ -219,7 +219,7 @@ const actionExecuted = defineEventNormalizer('EntityProviderActionExecuted', dat
   return { ...decoded, actionKind };
 });
 
-const actionCancelled = defineEventNormalizer('EntityProviderActionCancelled', data => {
+const actionCancelled = defineEventNormalizer('EntityRegistryActionCancelled', data => {
   const decoded = decodeFields(data, {
     entityId: normalizeBytes32,
     actionNonce: normalizeBigNumberish,
@@ -255,6 +255,6 @@ export const EVENT_NORMALIZERS: Readonly<
   DebtEnforced: debtEnforced,
   DebtForgiven: debtForgiven,
   HankoBatchProcessed: hankoBatchProcessed,
-  EntityProviderActionExecuted: actionExecuted,
-  EntityProviderActionCancelled: actionCancelled,
+  EntityRegistryActionExecuted: actionExecuted,
+  EntityRegistryActionCancelled: actionCancelled,
 };

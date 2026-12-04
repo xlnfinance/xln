@@ -805,10 +805,10 @@ impl AccountConsensus {
     pub(crate) fn refresh_ack_dispute_draft(
         &mut self,
         committed: &AccountReplica,
-        delta_transformer: &[u8; 20],
+        clause_evaluator: &[u8; 20],
         proposer_is_left: bool,
     ) -> Result<Option<DisputeDraft>, StateError> {
-        let proof_body_hash = crate::dispute::proof_body_hash(committed, delta_transformer)?;
+        let proof_body_hash = crate::dispute::proof_body_hash(committed, clause_evaluator)?;
         let j_nonce = self.replica.state().j_nonce();
         let changed = self.dispute.as_ref().is_none_or(|draft| {
             draft.proof_body_hash != proof_body_hash
@@ -1252,10 +1252,10 @@ impl AccountConsensus {
     pub(crate) fn refresh_dispute_draft(
         &mut self,
         candidate: &AccountReplica,
-        delta_transformer: &[u8; 20],
+        clause_evaluator: &[u8; 20],
         candidate_next_proof_nonce: u64,
     ) -> Result<Option<DisputeDraft>, StateError> {
-        let proof_body_hash = crate::dispute::proof_body_hash(candidate, delta_transformer)?;
+        let proof_body_hash = crate::dispute::proof_body_hash(candidate, clause_evaluator)?;
         let j_nonce = candidate.state().j_nonce();
         let body_changed = self
             .dispute

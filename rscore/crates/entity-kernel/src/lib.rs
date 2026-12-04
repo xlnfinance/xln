@@ -153,10 +153,10 @@ pub use proposal::{
     hash_entity_proposal_action,
 };
 pub use provider_action::{
-    EntityProviderActionIntent, EntityProviderActionPayload, EntityProviderActionState,
-    canonical_entity_provider_action_intent, canonical_entity_provider_action_state,
-    decode_canonical_entity_provider_action_intent, decode_canonical_entity_provider_action_state,
-    hash_entity_provider_action,
+    EntityRegistryActionIntent, EntityRegistryActionPayload, EntityRegistryActionState,
+    canonical_entity_registry_action_intent, canonical_entity_registry_action_state,
+    decode_canonical_entity_registry_action_intent, decode_canonical_entity_registry_action_state,
+    hash_entity_registry_action,
 };
 pub use resident::{
     RejectedInboundAccountInput, ResidentEntityCoreResult, ResidentEntityError,
@@ -191,7 +191,7 @@ pub use swapbook::{OrderbookBenchmarkResult, run_orderbook_benchmark};
 pub use types::{
     AccountProposalWork, CommittedAccountTransition, ControlBoardSupporterVote,
     DeterministicContext, EntityCanonicalCollection, EntityJOutput, EntityKernelCommitments,
-    EntityKernelOutput, EntityKernelResult, EntityProfile, EntityProviderGovernanceIntent,
+    EntityKernelOutput, EntityKernelResult, EntityProfile, EntityRegistryGovernanceIntent,
     EntityReferral, EntityStateSlice, EntitySwapPair, HtlcPreparedBinding, HtlcPreparedOutcome,
     HubProfile, JurisdictionScope, KnownAccounts, OrderbookConsensusMetadata, OrderedAccountCommit,
     OriginatedHtlcDeliveryMode, PaybookEntry, PaybookState, PreparedHtlcEntry,

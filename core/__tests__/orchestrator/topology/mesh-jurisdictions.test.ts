@@ -43,12 +43,12 @@ const stack = (
   name: string,
   rpc: string,
   depository: string,
-  entityProvider: string,
+  entityRegistry: string,
   extra: Record<string, unknown> = {},
 ) => ({
   name,
   chainId: Number.parseInt(depository.slice(2, 4), 16) || 1,
-  entityProviderDeploymentBlock: 2,
+  entityRegistryDeploymentBlock: 2,
   blockTimeMs: 1_000,
   rpc,
   explorer: '',
@@ -56,9 +56,9 @@ const stack = (
   status: 'active',
   contracts: {
     depository,
-    entityProvider,
+    entityRegistry,
     account: `0x${depository.slice(2).padStart(40, '0')}`,
-    deltaTransformer: `0x${entityProvider.slice(2).padStart(40, '0')}`,
+    clauseEvaluator: `0x${entityRegistry.slice(2).padStart(40, '0')}`,
   },
   ...extra,
 });
@@ -101,7 +101,7 @@ describe('mesh jurisdiction config resolution', () => {
           status: 'active',
           contracts: {
             depository: '0x0000000000000000000000000000000000000001',
-            entityProvider: '0x0000000000000000000000000000000000000002',
+            entityRegistry: '0x0000000000000000000000000000000000000002',
           },
         },
     }), () => {
@@ -157,7 +157,7 @@ test('an unknown RPC cannot inherit a configured chain identity', () => {
 test('selected secondary jurisdiction must have the complete deployed stack', () => {
   withJurisdictions(jurisdictionsDocument({
     tron: stack('Tron', '/rpc2', `0x${'11'.repeat(20)}`, `0x${'22'.repeat(20)}`, {
-      contracts: { depository: `0x${'11'.repeat(20)}`, entityProvider: `0x${'22'.repeat(20)}` },
+      contracts: { depository: `0x${'11'.repeat(20)}`, entityRegistry: `0x${'22'.repeat(20)}` },
     }),
   }), () => expect(() => resolveSecondaryJurisdictions('/rpc')).toThrow('MESH_JURISDICTION_INCOMPLETE'));
 });

@@ -79,7 +79,7 @@ function projectSummaryJurisdiction(summary: RuntimeAdapterEntitySummary): Gossi
   return {
     name,
     ...(Number.isFinite(rawChainId) ? { chainId: Math.floor(rawChainId) } : {}),
-    ...(source?.entityProviderAddress ? { entityProviderAddress: source.entityProviderAddress } : {}),
+    ...(source?.entityRegistryAddress ? { entityRegistryAddress: source.entityRegistryAddress } : {}),
     ...(source?.depositoryAddress ? { depositoryAddress: source.depositoryAddress } : {}),
   };
 }

@@ -156,13 +156,13 @@ const watcherInput = () => {
   const { env, replica } = createEntityProposalFixture('dispute-audience', 1n, ['1']).createValidator('1');
   env.state.eReplicas.set(`${replica.entityId}:${replica.signerId}`, replica);
   const depositoryAddress = `0x${'aa'.repeat(20)}`;
-  const entityProviderAddress = `0x${'bb'.repeat(20)}`;
+  const entityRegistryAddress = `0x${'bb'.repeat(20)}`;
   const watcherReplica = createTestJReplica({ name: 'disputes', chainId: 31337,
-    contracts: { depository: depositoryAddress, entityProvider: entityProviderAddress } });
+    contracts: { depository: depositoryAddress, entityRegistry: entityRegistryAddress } });
   env.state.jReplicas.set(watcherReplica.name, watcherReplica);
   replica.state.config.jurisdiction = createJurisdictionConfig(watcherReplica.name,
-    depositoryAddress, entityProviderAddress, 'http://127.0.0.1:8545', 31337);
-  return { env, replica, watcherReplica, depositoryAddress, entityProviderAddress,
+    depositoryAddress, entityRegistryAddress, 'http://127.0.0.1:8545', 31337);
+  return { env, replica, watcherReplica, depositoryAddress, entityRegistryAddress,
     tokenByAddress: new Map(), trackedOwners: new Map(), observedThroughHeight: 42,
     observedTipBlockHash: coordinates.blockHash, observedHeadHeight: 42, confirmationDepth: 0 };
 };
@@ -238,7 +238,7 @@ test('only B served retains A receipt nonce for its dispute against B', async ()
 
 test('compiled Account/Depository dispute topics equal TS and Rust decoder topics', async () => {
   const rust = await Bun.file('rscore/crates/runtime/src/j_watcher/abi.rs').text();
-  for (const name of ['Account', 'Depository']) {
+  for (const name of ['Court', 'Depository']) {
     const artifact = await Bun.file(`frontend/static/contracts/${name}.json`).json();
     const compiled = new ethers.Interface(artifact.abi);
     for (const [event, constant] of [
@@ -356,7 +356,7 @@ test('finalized-height rescans remember starts but never resolve old hash-only d
 
 test('fresh storage-anchored import resolves pre-anchor start from bounded deployment pages', async () => {
   const input = watcherInput();
-  input.watcherReplica.entityProviderDeploymentBlock = 700;
+  input.watcherReplica.entityRegistryDeploymentBlock = 700;
   input.replica.state.lastFinalizedJHeight = 980;
   const values = [...start]; values[1] = input.replica.entityId;
   const final = [...finalized.slice(0, 5), '0x', finalization]; final[1] = input.replica.entityId;

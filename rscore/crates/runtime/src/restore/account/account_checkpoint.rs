@@ -252,9 +252,9 @@ fn header(value: &AbiValue) -> Result<AccountCheckpointHeader, AccountWireRestor
             right_pending_j_claims: claim_accumulator(&carried[5])?,
         },
         envelope: envelope(&fields[7])?,
-        delta_transformer: match &fields[8] {
+        clause_evaluator: match &fields[8] {
             AbiValue::Nil => None,
-            value => Some(fixed_bytes(value, "deltaTransformer")?),
+            value => Some(fixed_bytes(value, "clauseEvaluator")?),
         },
         settlement_workspace: match &fields[9] {
             AbiValue::Nil => None,
@@ -361,8 +361,8 @@ fn account_restore(value: &AbiValue) -> Result<AccountRestore, AccountWireRestor
     replica
         .restore_j_claim_nodes(j_claim_nodes)
         .map_err(|error| invalid(format!("J_CLAIM_NODES:{error}")))?;
-    if let Some(address) = header.delta_transformer {
-        replica.set_delta_transformer(address);
+    if let Some(address) = header.clause_evaluator {
+        replica.set_clause_evaluator(address);
     }
     Ok(AccountRestore {
         account_id,

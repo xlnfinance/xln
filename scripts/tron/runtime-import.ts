@@ -90,9 +90,9 @@ try {
             ticker: 'TRX',
             rpcs: [graph.chain.defaultRpc],
             blockTimeMs: 3000,
-            entityProviderDeploymentBlock: graph.entityProviderDeploymentBlock,
+            entityRegistryDeploymentBlock: graph.entityRegistryDeploymentBlock,
             contracts: Object.fromEntries(
-              ['account', 'depository', 'entityProvider', 'deltaTransformer'].map(key => [key, graph.contracts[key]]),
+              ['account', 'depository', 'entityRegistry', 'clauseEvaluator'].map(key => [key, graph.contracts[key]]),
             ),
           },
         },
@@ -135,7 +135,7 @@ try {
   const foundation = evidence[0];
   assert(foundation);
   assert.equal(foundation.source, 'FoundationBootstrapped');
-  assert.equal(foundation.activationHeight, graph.entityProviderDeploymentBlock);
+  assert.equal(foundation.activationHeight, graph.entityRegistryDeploymentBlock);
   assert.equal(foundation.chainId, graph.chainId);
   assert.equal(foundation.receiptKind, 'tron-rpc-attested');
   assert.equal(foundation.finality, 'tron-solidified');

@@ -87,13 +87,13 @@ import { handleCrossJurisdictionBookOrderRemovedEntityTx } from './handlers/cros
 import { handleScheduledWakeEntityTx } from './handlers/system/scheduled-wake';
 import { handleProposeAccountsNowEntityTx } from './handlers/account/propose-accounts-now';
 import {
-  handleEntityProviderCancelAction,
-  handleEntityProviderReleaseControlShares,
-  handleEntityProviderTransfer,
-} from './handlers/entity-provider-action';
+  handleEntityRegistryCancelAction,
+  handleEntityRegistryReleaseControlShares,
+  handleEntityRegistryTransfer,
+} from './handlers/entity-registry-action';
 import {
-  handleEntityProviderActivateBoard,
-  handleEntityProviderProposeControlBoard,
+  handleEntityRegistryActivateBoard,
+  handleEntityRegistryProposeControlBoard,
 } from './handlers/control-board-proposal';
 import { handleBoardHandoverEntityTx } from './handlers/board-handover';
 
@@ -381,38 +381,38 @@ const entityTxDispatchers = {
   r2r: (_env, state, tx, options) =>
     handleR2R(state, tx as Extract<EntityTx, { type: 'r2r' }>, options?.mutableFrameState),
   j_broadcast: handleJBroadcastEntityTx,
-  entityProviderTransfer: (env, state, tx, options) =>
-    handleEntityProviderTransfer(
+  entityRegistryTransfer: (env, state, tx, options) =>
+    handleEntityRegistryTransfer(
       state,
-      tx as Extract<EntityTx, { type: 'entityProviderTransfer' }>,
+      tx as Extract<EntityTx, { type: 'entityRegistryTransfer' }>,
       env,
       options?.mutableFrameState,
     ),
-  entityProviderReleaseControlShares: (env, state, tx, options) =>
-    handleEntityProviderReleaseControlShares(
+  entityRegistryReleaseControlShares: (env, state, tx, options) =>
+    handleEntityRegistryReleaseControlShares(
       state,
-      tx as Extract<EntityTx, { type: 'entityProviderReleaseControlShares' }>,
+      tx as Extract<EntityTx, { type: 'entityRegistryReleaseControlShares' }>,
       env,
       options?.mutableFrameState,
     ),
-  entityProviderCancelAction: (env, state, tx, options) =>
-    handleEntityProviderCancelAction(
+  entityRegistryCancelAction: (env, state, tx, options) =>
+    handleEntityRegistryCancelAction(
       state,
-      tx as Extract<EntityTx, { type: 'entityProviderCancelAction' }>,
+      tx as Extract<EntityTx, { type: 'entityRegistryCancelAction' }>,
       env,
       options?.mutableFrameState,
     ),
-  entityProviderProposeControlBoard: (env, state, tx, options) =>
-    handleEntityProviderProposeControlBoard(
+  entityRegistryProposeControlBoard: (env, state, tx, options) =>
+    handleEntityRegistryProposeControlBoard(
       state,
-      tx as Extract<EntityTx, { type: 'entityProviderProposeControlBoard' }>,
+      tx as Extract<EntityTx, { type: 'entityRegistryProposeControlBoard' }>,
       env,
       options?.mutableFrameState,
     ),
-  entityProviderActivateBoard: (env, state, tx, options) =>
-    handleEntityProviderActivateBoard(
+  entityRegistryActivateBoard: (env, state, tx, options) =>
+    handleEntityRegistryActivateBoard(
       state,
-      tx as Extract<EntityTx, { type: 'entityProviderActivateBoard' }>,
+      tx as Extract<EntityTx, { type: 'entityRegistryActivateBoard' }>,
       env,
       options.mutableFrameState,
     ),

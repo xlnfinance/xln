@@ -1,10 +1,10 @@
 import type { Signer } from 'ethers';
 import { ethers } from 'ethers';
 import {
-  Account__factory,
-  DeltaTransformer__factory,
+  Court__factory,
+  ClauseEvaluator__factory,
   Depository__factory,
-  EntityProvider__factory,
+  EntityRegistry__factory,
 } from '../../../../jurisdictions/typechain-types/index.ts';
 import type { RpcContractStackState } from './rpc-contract-stack';
 import { rpcLog } from '../rpc-public';
@@ -14,16 +14,16 @@ import { parseReceiptQuantity } from '../../machine/receipt-codec';
 
 export const readRpcReplicaAddresses = (config: JAdapterConfig): JAdapterAddresses => {
   const replica = config.fromReplica;
-  if (!replica) return { account: '', depository: '', entityProvider: '', deltaTransformer: '' };
+  if (!replica) return { account: '', depository: '', entityRegistry: '', clauseEvaluator: '' };
   return {
     account: firstAddress(replica.contracts?.account),
     depository: firstAddress(replica.contracts?.depository),
-    entityProvider: firstAddress(replica.contracts?.entityProvider),
-    deltaTransformer: firstAddress(replica.contracts?.deltaTransformer),
+    entityRegistry: firstAddress(replica.contracts?.entityRegistry),
+    clauseEvaluator: firstAddress(replica.contracts?.clauseEvaluator),
   };
 };
 
-const assertEntityProviderDeploymentOrigin = async (
+const assertEntityRegistryDeploymentOrigin = async (
   provider: ethers.JsonRpcProvider,
   address: string,
   deploymentBlock: number,
@@ -40,20 +40,20 @@ const assertEntityProviderDeploymentOrigin = async (
     receipts = await provider.send('eth_getBlockReceipts', [ethers.toQuantity(deploymentBlock)]);
   } catch (error) {
     throw new Error(
-      `RPC_ENTITY_PROVIDER_DEPLOYMENT_ORIGIN_UNAVAILABLE:${deploymentBlock}`,
+      `RPC_ENTITY_REGISTRY_DEPLOYMENT_ORIGIN_UNAVAILABLE:${deploymentBlock}`,
       { cause: error },
     );
   }
   if (receipts === null) {
-    throw new Error(`RPC_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_MISSING:${deploymentBlock}`);
+    throw new Error(`RPC_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_MISSING:${deploymentBlock}`);
   }
   if (!Array.isArray(receipts)) {
-    throw new Error(`RPC_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_INVALID:${deploymentBlock}`);
+    throw new Error(`RPC_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_INVALID:${deploymentBlock}`);
   }
   const normalizedAddress = address.toLowerCase();
   for (const raw of receipts) {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-      throw new Error(`RPC_ENTITY_PROVIDER_DEPLOYMENT_RECEIPT_INVALID:${deploymentBlock}`);
+      throw new Error(`RPC_ENTITY_REGISTRY_DEPLOYMENT_RECEIPT_INVALID:${deploymentBlock}`);
     }
     const receipt = raw as Record<string, unknown>;
     if (
@@ -65,7 +65,7 @@ const assertEntityProviderDeploymentOrigin = async (
       return;
     }
   }
-  throw new Error(`RPC_ENTITY_PROVIDER_DEPLOYMENT_RECEIPT_MISSING:${deploymentBlock}`);
+  throw new Error(`RPC_ENTITY_REGISTRY_DEPLOYMENT_RECEIPT_MISSING:${deploymentBlock}`);
 };
 
 export const attachRpcReplicaContracts = async (
@@ -76,8 +76,8 @@ export const attachRpcReplicaContracts = async (
   state: RpcContractStackState,
 ): Promise<void> => {
   if (!config.fromReplica) return;
-  if (!Number.isSafeInteger(state.entityProviderDeploymentBlock) || state.entityProviderDeploymentBlock < 1) {
-    throw new Error('RPC_ENTITY_PROVIDER_DEPLOYMENT_BLOCK_REQUIRED');
+  if (!Number.isSafeInteger(state.entityRegistryDeploymentBlock) || state.entityRegistryDeploymentBlock < 1) {
+    throw new Error('RPC_ENTITY_REGISTRY_DEPLOYMENT_BLOCK_REQUIRED');
   }
   const missing = Object.entries(addresses)
     .filter(([, address]) => !address)
@@ -90,13 +90,13 @@ export const attachRpcReplicaContracts = async (
     Promise.all([
       provider.getCode(addresses.account),
       provider.getCode(addresses.depository),
-      provider.getCode(addresses.entityProvider),
-      provider.getCode(addresses.deltaTransformer),
+      provider.getCode(addresses.entityRegistry),
+      provider.getCode(addresses.clauseEvaluator),
     ]),
-    assertEntityProviderDeploymentOrigin(
+    assertEntityRegistryDeploymentOrigin(
       provider,
-      addresses.entityProvider,
-      state.entityProviderDeploymentBlock,
+      addresses.entityRegistry,
+      state.entityRegistryDeploymentBlock,
     ).then(
       () => ({ ok: true as const }),
       error => ({ ok: false as const, error }),
@@ -106,18 +106,18 @@ export const attachRpcReplicaContracts = async (
     throw new Error(
       '[JAdapter:rpc] fromReplica contract addresses have no code on chain: ' +
         `account=${addresses.account} code=${codes[0]} depository=${addresses.depository} code=${codes[1]} ` +
-        `entityProvider=${addresses.entityProvider} code=${codes[2]} ` +
-        `deltaTransformer=${addresses.deltaTransformer} code=${codes[3]}`,
+        `entityRegistry=${addresses.entityRegistry} code=${codes[2]} ` +
+        `clauseEvaluator=${addresses.clauseEvaluator} code=${codes[3]}`,
     );
   }
   if (!originResult.ok) throw originResult.error;
-  state.account = Account__factory.connect(addresses.account, signer);
+  state.account = Court__factory.connect(addresses.account, signer);
   state.depository = Depository__factory.connect(addresses.depository, signer);
-  state.entityProvider = EntityProvider__factory.connect(addresses.entityProvider, signer);
-  state.deltaTransformer = DeltaTransformer__factory.connect(addresses.deltaTransformer, signer);
+  state.entityRegistry = EntityRegistry__factory.connect(addresses.entityRegistry, signer);
+  state.clauseEvaluator = ClauseEvaluator__factory.connect(addresses.clauseEvaluator, signer);
   addresses.account = await state.account.getAddress();
   addresses.depository = await state.depository.getAddress();
-  addresses.entityProvider = await state.entityProvider.getAddress();
-  addresses.deltaTransformer = await state.deltaTransformer.getAddress();
+  addresses.entityRegistry = await state.entityRegistry.getAddress();
+  addresses.clauseEvaluator = await state.clauseEvaluator.getAddress();
   state.deployed = true;
 };

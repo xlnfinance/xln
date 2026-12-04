@@ -21,7 +21,7 @@ import { getEntityAccountForWrite } from '../../state/persistent-account-map';
 
 export type HankoWitnessEntry = {
   hanko: HankoString;
-  type: 'accountFrame' | 'dispute' | 'profile' | 'settlement' | 'hashLadderReveal' | 'jBatch' | 'entityProviderAction';
+  type: 'accountFrame' | 'dispute' | 'profile' | 'settlement' | 'hashLadderReveal' | 'jBatch' | 'entityRegistryAction';
   entityHeight: number;
   createdAt: number;
 };
@@ -61,9 +61,9 @@ export const pruneHankoWitnessToReachableState = (
     requireReachableWitness(witness, sentBatchHash, 'jBatch');
     reachable.add(sentBatchHash);
   }
-  const pendingActionHash = state.entityProviderActionState?.pending?.actionHash;
+  const pendingActionHash = state.entityRegistryActionState?.pending?.actionHash;
   if (pendingActionHash) {
-    requireReachableWitness(witness, pendingActionHash, 'entityProviderAction');
+    requireReachableWitness(witness, pendingActionHash, 'entityRegistryAction');
     reachable.add(pendingActionHash);
   }
 
@@ -380,20 +380,20 @@ export const attachHankoWitnessToOutputs = (
         attachedCount++;
       }
       if (
-        jTx.type === 'entityProviderTransfer' ||
-        jTx.type === 'entityProviderReleaseControlShares' ||
-        jTx.type === 'entityProviderCancelAction'
+        jTx.type === 'entityRegistryTransfer' ||
+        jTx.type === 'entityRegistryReleaseControlShares' ||
+        jTx.type === 'entityRegistryCancelAction'
       ) {
         jTx.data.hankoSignature = requireDraftWitness(
           hankoWitness,
           jTx.data.intent.actionHash,
-          'entityProviderAction',
+          'entityRegistryAction',
           entityHeight,
           jTx.data.hankoSignature,
         );
         attachedCount++;
       }
-      if (jTx.type === 'entityProviderProposeControlBoard') {
+      if (jTx.type === 'entityRegistryProposeControlBoard') {
         const ownVote = jTx.data.supporterVotes.find(
           (vote) => vote.entityId === jTx.entityId,
         );
@@ -403,7 +403,7 @@ export const attachHankoWitnessToOutputs = (
         ownVote.hankoSignature = requireDraftWitness(
           hankoWitness,
           jTx.data.proposalHash,
-          'entityProviderAction',
+          'entityRegistryAction',
           entityHeight,
           ownVote.hankoSignature,
         );

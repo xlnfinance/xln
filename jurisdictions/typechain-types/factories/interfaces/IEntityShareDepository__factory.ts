@@ -48,7 +48,7 @@ const _abi = [
   },
   {
     inputs: [],
-    name: "entityProvider",
+    name: "entityRegistry",
     outputs: [
       {
         internalType: "address",

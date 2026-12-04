@@ -50,8 +50,8 @@ const jurisdictionRef = 'eip155:31337:0x5fbdb2315678afecb367f032d93f642f64180aa3
 const jurisdiction = {
   chainId: 31337,
   depositoryAddress: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
-  entityProviderAddress: '0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512',
-  entityProviderDeploymentBlock: 10,
+  entityRegistryAddress: '0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512',
+  entityRegistryDeploymentBlock: 10,
 };
 const registrationBase = 9;
 const anchorHeight = 2049;
@@ -108,7 +108,7 @@ const genesisState = (): EntityState => ({
   lastFinalizedJHeight: registrationBase,
   reserves: new Map(),
   config: { jurisdiction },
-  entityProviderActionState: { version: 1, confirmedNonce: 0n, generation: 3 },
+  entityRegistryActionState: { version: 1, confirmedNonce: 0n, generation: 3 },
 } as unknown as EntityState);
 
 const admit = (provenValuesRoot: string) => {
@@ -159,7 +159,7 @@ describe('J history anchor apply', () => {
     expect(after.lastFinalizedJHeight).toBe(anchorHeight);
     expect(after.certifiedBoardState?.eventHistoryRoot).toBe(validated.eventHistoryRoot);
     expect([...after.reserves]).toEqual([[1, 500n]]);
-    expect(after.entityProviderActionState).toEqual({ version: 1, confirmedNonce: 7n, generation: 3 });
+    expect(after.entityRegistryActionState).toEqual({ version: 1, confirmedNonce: 7n, generation: 3 });
     expect(after.jBatchState?.entityNonce).toBe(4);
     const nodes = getCertifiedBoardNodeStore(env);
     const root = after.certifiedBoardState?.boardRegistryRoot ?? '';
@@ -206,7 +206,7 @@ const signedTx = (values: JHistoryAnchorValues, height = anchorHeight, signer = 
 };
 
 const validatorState = (): EntityState => {
-  // Same minimal full Entity shape as entity-provider-action-flow.test.ts baseState.
+  // Same minimal full Entity shape as entity-registry-action-flow.test.ts baseState.
   const state = {
     ...genesisState(),
     entityEncryptionPublicKey: `0x${'44'.repeat(32)}`,

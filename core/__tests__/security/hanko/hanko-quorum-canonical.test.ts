@@ -75,7 +75,7 @@ const installRegisteredBoardAuthority = async (
   const jReplica = createJReplica(fixture.env, jurisdiction.name, jurisdiction.depositoryAddress);
   jReplica.chainId = jurisdiction.chainId;
   jReplica.contracts = { ...jReplica.contracts, depository: jurisdiction.depositoryAddress };
-  jReplica.contracts = { ...jReplica.contracts, entityProvider: jurisdiction.entityProviderAddress };
+  jReplica.contracts = { ...jReplica.contracts, entityRegistry: jurisdiction.entityRegistryAddress };
   jReplica.watcherConfirmationDepth = 0;
   const boardHash = hashBoard(encodeBoard(config)).toLowerCase();
   const state = fixture.env.state.eReplicas.get(`${entityId}:${config.validators[0]}`)!.state;
@@ -288,8 +288,8 @@ describe('canonical quorum Hanko construction', () => {
       address: 'http://127.0.0.1:8545',
       chainId: 31_337,
       depositoryAddress: `0x${'11'.repeat(20)}`,
-      entityProviderAddress: `0x${'22'.repeat(20)}`,
-      entityProviderDeploymentBlock: 4,
+      entityRegistryAddress: `0x${'22'.repeat(20)}`,
+      entityRegistryDeploymentBlock: 4,
       registrationBlock: 5,
     } satisfies JurisdictionConfig;
     const authoritative = {

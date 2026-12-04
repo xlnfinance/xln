@@ -7,7 +7,7 @@ import "../../../modules/EntityTypes.sol";
 
 /// @title GovernanceInvariants
 /// @notice Stateful Foundry invariant fuzzing for XLN TradFi+ Corporate Governance
-///         (EntityProvider + Depository EIP-7201 CONTROL checkpoints + Foundation apex).
+///         (EntityRegistry + Depository EIP-7201 CONTROL checkpoints + Foundation apex).
 /// @dev Proves 6 ironclad invariants across thousands of randomized action sequences:
 ///      1. `invariant_controlSupplyConservation`:
 ///         `entityTreasury + issuerOwnReserve + sum(externalReserves) == TOTAL_CONTROL_SUPPLY`

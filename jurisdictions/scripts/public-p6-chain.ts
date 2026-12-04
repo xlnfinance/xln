@@ -45,9 +45,9 @@ const rpc = text(prepared['rpc']);
 const contracts = requireBoundaryRecord(prepared['contracts'], 'PUBLIC_P6_CONTRACTS');
 const addresses = {
   account: hash(contracts['account'], 20),
-  entityProvider: hash(contracts['entityProvider'], 20),
+  entityRegistry: hash(contracts['entityRegistry'], 20),
   depository: hash(contracts['depository'], 20),
-  deltaTransformer: hash(contracts['deltaTransformer'], 20),
+  clauseEvaluator: hash(contracts['clauseEvaluator'], 20),
 };
 const latest = requireBoundaryRecord(prepared['latest'], 'PUBLIC_P6_LATEST');
 const latestHash = hash(latest['hash'], 32);

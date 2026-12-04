@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.24;
 
-import "./EntityProvider.sol";
-import "./DeltaTransformer.sol";
+import "./EntityRegistry.sol";
+import "./ClauseEvaluator.sol";
 import "./Types.sol";
-import "./Account.sol";
+import "./Court.sol";
 import "./HankoEncoding.sol";
 import "./HashLadderRegistry.sol";
 import "./DepositoryBounds.sol";
@@ -25,7 +25,7 @@ abstract contract ReentrancyGuardLite {
   }
 }
 
-// IERC1155 already defined in @openzeppelin/contracts (imported via EntityProvider.sol)
+// IERC1155 already defined in @openzeppelin/contracts (imported via EntityRegistry.sol)
 
 contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   // Account emits this shared tuple through DELEGATECALL, at this address.
@@ -45,15 +45,15 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   // first-seen evidence, including before disputes and after Pull deadlines.
   error E12();
 
-  // Immutable EntityProvider (set in constructor, gas-efficient static calls)
-  address public immutable entityProvider;
-  // Only this deployment's canonical DeltaTransformer may define Pull ABI and
+  // Immutable EntityRegistry (set in constructor, gas-efficient static calls)
+  address public immutable entityRegistry;
+  // Only this deployment's canonical ClauseEvaluator may define Pull ABI and
   // authorize hash-ladder registrations from signed ProofBodies.
   // Public getter is a deployment trust boundary, not UI convenience:
   // Runtime readiness must prove that the Depository authorizes the same
   // transformer whose ABI it uses to sign Pull clauses. Code-shape matching
   // alone cannot distinguish two canonical deployments at different addresses.
-  address public immutable deltaTransformer;
+  address public immutable clauseEvaluator;
 
   mapping (bytes32 => mapping (uint => uint)) public _reserves;
 
@@ -62,7 +62,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
 
   // Independent reveal records. Key = (revealer Entity, ladder, role namespace).
   // Value packs (revealedAt << 16) | fillRatio. Account/dispute semantics are
-  // intentionally absent: the signed DeltaTransformer.Pull owns them.
+  // intentionally absent: the signed ClauseEvaluator.Pull owns them.
   // Sprites-like evidence scoped by authenticated writer, Account peer,
   // ladder and signed role. No hashed duplicate of this pair is stored.
   mapping (bytes32 => mapping (bytes32 => mapping (bytes32 => mapping (bool => uint256)))) private hashLadderReveals;
@@ -91,7 +91,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   // never be mined. 256 distinct pairs stays inside the 15M liveness envelope;
   // larger transfers remain losslessly expressible across sequential nonces.
   // Runtime permits up to 1,000 open swaps in one account proof. The canonical
-  // DeltaTransformer path is regression-tested below this cap.
+  // ClauseEvaluator path is regression-tested below this cap.
   event DebtCreated(bytes32 indexed debtor, bytes32 indexed creditor, uint256 indexed tokenId, Uint512 amount, uint256 debtIndex, uint256 debtSeq);
   event DebtEnforced(bytes32 indexed debtor, bytes32 indexed creditor, uint256 indexed tokenId, uint256 amountPaid, Uint512 remainingAmount, uint256 newDebtIndex);
   event DebtForgiven(bytes32 indexed debtor, bytes32 indexed creditor, uint256 indexed tokenId, Uint512 amountForgiven, uint256 debtIndex);
@@ -204,16 +204,16 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   // Efficient token lookup: packedToken -> internalTokenId
   mapping(bytes32 => uint256) private tokenToId;
 
-  constructor(address _entityProvider, address _deltaTransformer) {
-    if (_entityProvider == address(0) || _deltaTransformer == address(0)) revert E7();
-    entityProvider = _entityProvider;
-    deltaTransformer = _deltaTransformer;
+  constructor(address _entityRegistry, address _clauseEvaluator) {
+    if (_entityRegistry == address(0) || _clauseEvaluator == address(0)) revert E7();
+    entityRegistry = _entityRegistry;
+    clauseEvaluator = _clauseEvaluator;
     admin = msg.sender;
     _tokens.push(TokenMetadata({ contractAddress: address(0), externalTokenId: 0, tokenType: TypeERC20 }));
   }
 
   /// @notice Read a registered hash-ladder reveal. Returns (0, 0) when absent.
-  /// @dev Called by DeltaTransformer.applyPull with the pull beneficiary as
+  /// @dev Called by ClauseEvaluator.applyPull with the pull beneficiary as
   /// `entity`; the transformer trusts only this registry, never calldata.
   /// `revealedAt` is unix seconds (block.timestamp at registration).
   function getHashLadderReveal(
@@ -247,7 +247,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     bytes32 digest = keccak256(abi.encode(
       keccak256("XLN_TARGET_HASH_LADDER_REVEAL"), block.chainid, address(this), beneficiary, registration
     ));
-    (bytes32 signerEntity, bool valid) = EntityProvider(entityProvider).verifyCurrentHankoSignature(hankoData, digest);
+    (bytes32 signerEntity, bool valid) = EntityRegistry(entityRegistry).verifyCurrentHankoSignature(hankoData, digest);
     if (!valid || beneficiary == bytes32(0) || signerEntity != beneficiary) revert E4();
     HashLadderRegistry.registerReveal(hashLadderReveals, beneficiary, registration);
   }
@@ -256,15 +256,15 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     return _tokens.length;
   }
 
-  /// @notice Listing entrypoint. Only the immutable EntityProvider may call it:
+  /// @notice Listing entrypoint. Only the immutable EntityRegistry may call it:
   ///         EP share releases auto-register, and every external token is
-  ///         listed through EntityProvider.foundationRegisterExternalToken under
+  ///         listed through EntityRegistry.foundationRegisterExternalToken under
   ///         a Foundation Hanko. No deployer key holds listing power on any chain.
   function registerExternalToken(uint8 tokenType, address contractAddress, uint256 externalTokenId)
     external
     returns (uint256 tokenId)
   {
-    if (msg.sender != entityProvider) revert E2();
+    if (msg.sender != entityRegistry) revert E2();
     tokenId = _registerExternalToken(tokenType, contractAddress, externalTokenId);
   }
 
@@ -281,7 +281,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       tokenType,
       contractAddress,
       externalTokenId,
-      entityProvider
+      entityRegistry
     )) revert E11();
 
     _tokens.push(TokenMetadata({
@@ -291,10 +291,10 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     }));
     tokenId = _tokens.length - 1;
     tokenToId[packedToken] = tokenId;
-    // Class A CONTROL shares minted by our bound EntityProvider have high bit 0.
+    // Class A CONTROL shares minted by our bound EntityRegistry have high bit 0.
     // Mark them for historical checkpointing so flash-loaned CONTROL reserves carry
     // zero voting power while USDC/USDT/WETH incur zero extra SSTORE writes.
-    if (tokenType == TypeERC1155 && contractAddress == entityProvider && (externalTokenId >> 255) == 0) {
+    if (tokenType == TypeERC1155 && contractAddress == entityRegistry && (externalTokenId >> 255) == 0) {
       GovReserveCheckpoints.markGovShareToken(tokenId);
     }
     emit TokenRegistered(tokenId, tokenType, contractAddress, externalTokenId);
@@ -354,7 +354,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
 
   /// @notice Process a batch authorized by entity Hanko.
   /// @dev This is the canonical production write path.
-  ///      Depository is bound to a single immutable EntityProvider at deploy time.
+  ///      Depository is bound to a single immutable EntityRegistry at deploy time.
   ///      `entityId` is cryptographically bound into `batchHash` so two entities
   ///      sharing a board at the same nonce can never cross-replay each other's batches.
   function processBatch(
@@ -370,7 +370,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     DepositoryBounds.assertBatch(batch);
     bytes32 batchHash = DepositoryBounds.computeBatchHankoHash(DOMAIN_SEPARATOR, entityId, encodedBatch, nonce);
     (bytes32 verifiedEntityId, bool hankoValid) =
-      EntityProvider(entityProvider).verifyCurrentHankoSignature(
+      EntityRegistry(entityRegistry).verifyCurrentHankoSignature(
         hankoData,
         batchHash
       );
@@ -396,7 +396,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     uint256 lastResortWindowSeconds,
     uint256 appointmentSequence
   ) external view returns (bytes32) {
-    // Keep the public helper and Account.registerWatchtowerCounterDispute on
+    // Keep the public helper and Court.registerWatchtowerCounterDispute on
     // the same canonical ABI encoding. A hand-written packed address layout is
     // a different signature domain even when every visible value is equal.
     return keccak256(HankoEncoding.encodeWatchtowerCounterDispute(
@@ -431,7 +431,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     if (msg.data.length > MAX_ENCODED_BATCH_BYTES) revert E10();
     // Full delegated authorization and pre-T locking live in Account so this
     // settlement entrypoint remains deployable under EIP-170.
-    if (Account.registerWatchtowerCounterDispute(
+    if (Court.registerWatchtowerCounterDispute(
       _accounts,
       WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR,
       msg.sender,
@@ -440,7 +440,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       lastResortWindowSeconds,
       appointmentSequence,
       ownerAuthorizationHanko,
-      entityProvider
+      entityRegistry
     )) {
       return true;
     }
@@ -508,20 +508,20 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     // Pure C2R = withdraw `amount` from my share of collateral to my reserve
     // Account reverts E4/E3 itself; every rejected item aborts the batch.
     for (uint i = 0; i < batch.collateralToReserve.length; i++) {
-      Account.processC2R(_reserves, _accounts, _collaterals, entityId, batch.collateralToReserve[i], entityProvider);
+      Court.processC2R(_reserves, _accounts, _collaterals, entityId, batch.collateralToReserve[i], entityRegistry);
     }
 
     // Delegate settlement diffs to Account library, handle debt forgiveness in Depository
     if (batch.settlements.length > 0) {
       _enforceSettlementOutflowDebts(batch.settlements);
-      Account.processSettlements(
+      Court.processSettlements(
         _reserves,
         debtOutstanding,
         _accounts,
         _collaterals,
         entityId,
         batch.settlements,
-        entityProvider
+        entityRegistry
       );
       // Handle debt forgiveness (not in Account due to stack limits)
       for (uint i = 0; i < batch.settlements.length; i++) {
@@ -541,14 +541,14 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     }
 
     if (batch.disputeStarts.length > 0) {
-      Account.processDisputeStarts(_accounts, entityId, batch.disputeStarts, entityProvider);
+      Court.processDisputeStarts(_accounts, entityId, batch.disputeStarts, entityRegistry);
     }
 
     // Counter-proofs are state-selection responses, not early settlement.
     // Lock them before reveal/finalization processing so an obsolete initial
     // proof can never win a same-batch race once a newer state is selected.
     if (batch.counterDisputes.length > 0) {
-      Account.processCounterDisputes(_accounts, entityId, batch.counterDisputes, entityProvider);
+      Court.processCounterDisputes(_accounts, entityId, batch.counterDisputes, entityRegistry);
     }
 
     // HTLC secret reveals (must run before dispute finalizations).
@@ -559,7 +559,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     // re-reveal can never move `revealedAt` forward or abort the batch.
     for (uint i = 0; i < batch.revealSecrets.length; i++) {
       SecretReveal memory reveal = batch.revealSecrets[i];
-      if (reveal.transformer != deltaTransformer) revert E2();
+      if (reveal.transformer != clauseEvaluator) revert E2();
       bytes32 hashlock = keccak256(abi.encode(reveal.secret));
       if (secretReveals[hashlock] == 0) {
         secretReveals[hashlock] = block.timestamp;
@@ -617,7 +617,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
 
   function _addDebt(bytes32 debtor, uint256 tokenId, bytes32 creditor, Uint512 memory amount) internal {
     if (creditor == bytes32(0) || debtor == creditor) revert E2();
-    Account.addDebt(
+    Court.addDebt(
       _debts,
       _debtIndex,
       debtOutstanding,
@@ -641,7 +641,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
 
   /// @dev Outflow gate incl. the initiator's implicit flash allowance.
   function _canSpend(bytes32 entity, uint256 tokenId, uint256 amount) internal view returns (bool) {
-    return Account.canSpend(_reserves, debtOutstanding, entity, tokenId, amount);
+    return Court.canSpend(_reserves, debtOutstanding, entity, tokenId, amount);
   }
 
   function _packTokenReference(uint8 tokenType, address contractAddress, uint256 externalTokenId) private pure returns (bytes32) {
@@ -741,7 +741,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   }
 
   function _enforceDebts(bytes32 entity, uint256 tokenId, uint256 maxIterations) internal {
-    Account.enforceDebts(
+    Court.enforceDebts(
       _reserves,
       _debts,
       _debtIndex,
@@ -768,7 +768,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     // debts must be paid before any transfers from reserve 
     _enforceDebts(entity, tokenId, DEBT_ENFORCEMENT_CHUNK);
 
-    return Account.processR2C(
+    return Court.processR2C(
       _reserves, debtOutstanding, _accounts, _collaterals, entity, params
     );
   }
@@ -806,11 +806,11 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   }
 
   function _increaseReserve(bytes32 entity, uint256 tokenId, uint256 amount) internal {
-    Account.increaseReserve(_reserves, entity, tokenId, amount);
+    Court.increaseReserve(_reserves, entity, tokenId, amount);
   }
 
   function _decreaseReserve(bytes32 entity, uint256 tokenId, uint256 amount) internal {
-    Account.decreaseReserve(_reserves, entity, tokenId, amount);
+    Court.decreaseReserve(_reserves, entity, tokenId, amount);
   }
 
   /// @notice Internal dispute finalize with full storage access
@@ -831,12 +831,12 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       uint256 disputeTimeout,
       uint32 leftResponseSeconds,
       uint32 rightResponseSeconds
-    ) = Account.prepareDisputeFinalization(
+    ) = Court.prepareDisputeFinalization(
       _accounts,
       entityId,
       params,
-      entityProvider,
-      deltaTransformer
+      entityRegistry,
+      clauseEvaluator
     );
 
     bool bodyEmitted = finalProofbodyHash == initialBodyHash
@@ -934,7 +934,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
 
     // Account owns bilateral delta arithmetic and signed transformer execution;
     // Depository owns only the resulting custody, reserve, and debt effects.
-    Int768[] memory transformerDeltas = Account.prepareSettlementDeltas(
+    Int768[] memory transformerDeltas = Court.prepareSettlementDeltas(
       _collaterals,
       acct_key,
       proofbody,
@@ -944,7 +944,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       rightArgumentsTimestamp,
       leftAddr,
       rightAddr,
-      deltaTransformer,
+      clauseEvaluator,
       disputeStartTimestamp,
       disputeTimeout,
       leftResponseSeconds,
@@ -1045,7 +1045,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   ///      arbitrary token set was registered or credited.
   ///      SECURITY INVARIANT (MED-1 zero-stranding): empty `data` is ONLY valid
   ///      during Depository's own `NftCustody.depositToken` (`_status == _ENTERED`).
-  ///      Non-empty `data` is exclusively EntityProvider's 32-byte `abi.encode(creditEntity)`
+  ///      Non-empty `data` is exclusively EntityRegistry's 32-byte `abi.encode(creditEntity)`
   ///      for treasury share releases; direct unsolicited transfers revert loudly.
   function onERC1155Received(address, address from, uint256 id, uint256 amount, bytes calldata data)
     external returns (bytes4)
@@ -1057,8 +1057,8 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     // Entity number rides in the low 160 bits of both share ids; the sender
     // must be that entity's namespaced treasury.
     uint256 entityNumber = uint256(uint160(id));
-    if (msg.sender != entityProvider || from != entityTreasury(entityNumber)) revert E11();
-    uint256 tokenId = tokenToId[_packTokenReference(TypeERC1155, entityProvider, id)];
+    if (msg.sender != entityRegistry || from != entityTreasury(entityNumber)) revert E11();
+    uint256 tokenId = tokenToId[_packTokenReference(TypeERC1155, entityRegistry, id)];
     if (tokenId == 0) revert E11();
     bytes32 creditEntity = abi.decode(data, (bytes32));
     if (creditEntity == bytes32(0)) revert E7();

@@ -1,7 +1,7 @@
 use ethabi::ethereum_types::U256;
 use serde_json::{Map, Number, Value, json};
 use sha3::{Digest, Keccak256};
-use xln_rscore_entity_kernel::{ControlBoardSupporterVote, EntityProviderGovernanceIntent};
+use xln_rscore_entity_kernel::{ControlBoardSupporterVote, EntityRegistryGovernanceIntent};
 
 use crate::RuntimeReplica;
 
@@ -149,7 +149,7 @@ fn unsigned_payload(attempt: &DurableGovernanceAttempt) -> Value {
             action_nonce,
             supporter_votes,
         } => (
-            "entityProviderProposeControlBoard",
+            "entityRegistryProposeControlBoard",
             json!({
                 "targetEntityId":hex(target_entity_id), "newBoardHash":hex(new_board_hash),
                 "boardEpoch":bigint(U256::from(*target_board_epoch)), "actionNonce":bigint(*action_nonce),
@@ -198,10 +198,10 @@ pub(super) fn attempt_id(
 
 pub fn prepare_governance_attempt(
     jurisdiction_name: String,
-    intent: EntityProviderGovernanceIntent,
+    intent: EntityRegistryGovernanceIntent,
     own_hanko: Vec<u8>,
 ) -> Result<DurableGovernanceAttempt, JSubmitLifecycleError> {
-    let EntityProviderGovernanceIntent::ProposeControlBoard {
+    let EntityRegistryGovernanceIntent::ProposeControlBoard {
         shareholder_entity_id,
         target_entity_id,
         new_board_hash,
@@ -472,7 +472,7 @@ pub fn decode_pending_governance_attempts(
         .ok_or_else(|| error("PENDING_ARRAY"))?
         .iter()
         .filter_map(|value| match pending_tx_type(value) {
-            Ok("entityProviderProposeControlBoard" | "hashLadderReveal") => {
+            Ok("entityRegistryProposeControlBoard" | "hashLadderReveal") => {
                 Some(parse_pending(value))
             }
             Ok(_) => None,

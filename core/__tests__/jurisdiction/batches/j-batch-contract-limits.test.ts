@@ -20,7 +20,7 @@ const transformer = `0x${'11'.repeat(20)}`;
 const secret = (index: number): string => `0x${index.toString(16).padStart(64, '0')}`;
 const leftEntity = `0x${'11'.repeat(32)}`;
 const rightEntity = `0x${'22'.repeat(32)}`;
-const entityProvider = `0x${'33'.repeat(20)}`;
+const entityRegistry = `0x${'33'.repeat(20)}`;
 const settlementDiff = {
   tokenId: 1,
   leftDiff: -1n,

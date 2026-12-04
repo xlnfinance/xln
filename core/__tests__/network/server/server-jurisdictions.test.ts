@@ -33,8 +33,8 @@ describe('server jurisdiction writer', () => {
     await expect(updateJurisdictionsJson({
       account: '0x0000000000000000000000000000000000000003',
       depository: '0x0000000000000000000000000000000000000004',
-      entityProvider: '0x0000000000000000000000000000000000000005',
-      deltaTransformer: '0x0000000000000000000000000000000000000006',
+      entityRegistry: '0x0000000000000000000000000000000000000005',
+      clauseEvaluator: '0x0000000000000000000000000000000000000006',
     }, 'http://127.0.0.1:8545', 31337, undefined, 2)).rejects.toThrow();
 
     expect(readFileSync(path, 'utf8')).toBe('{not-json');
@@ -47,8 +47,8 @@ describe('server jurisdiction writer', () => {
       await expect(updateJurisdictionsJson({
         account: '0x0000000000000000000000000000000000000003',
         depository: '0x0000000000000000000000000000000000000004',
-        entityProvider: '0x0000000000000000000000000000000000000005',
-        deltaTransformer: '0x0000000000000000000000000000000000000006',
+        entityRegistry: '0x0000000000000000000000000000000000000005',
+        clauseEvaluator: '0x0000000000000000000000000000000000000006',
       }, 'http://127.0.0.1:8545', 31337, undefined, 2)).rejects.toThrow('JURISDICTIONS_');
       expect(readFileSync(path, 'utf8')).toBe(payload);
     }
@@ -69,7 +69,7 @@ describe('server jurisdiction writer', () => {
           rpc: 'http://127.0.0.1:8545',
           contracts: {
             depository: '0x0000000000000000000000000000000000000001',
-            entityProvider: '0x0000000000000000000000000000000000000002',
+            entityRegistry: '0x0000000000000000000000000000000000000002',
           },
         },
       },
@@ -78,22 +78,22 @@ describe('server jurisdiction writer', () => {
     const selected = await updateJurisdictionsJson({
       account: '0x0000000000000000000000000000000000000003',
       depository: '0x0000000000000000000000000000000000000004',
-      entityProvider: '0x0000000000000000000000000000000000000005',
-      deltaTransformer: '0x0000000000000000000000000000000000000006',
+      entityRegistry: '0x0000000000000000000000000000000000000005',
+      clauseEvaluator: '0x0000000000000000000000000000000000000006',
     }, 'http://127.0.0.1:8545', 31337, undefined, 2);
 
     expect(selected).toEqual({ key: 'renamedPrimary', name: 'Base Local', blockTimeMs: 1000 });
     const written = JSON.parse(readFileSync(path, 'utf8')) as {
       jurisdictions: Record<string, {
         name?: string;
-        entityProviderDeploymentBlock?: number;
+        entityRegistryDeploymentBlock?: number;
         contracts?: Record<string, string>;
       }>;
     };
     expect(written.jurisdictions['renamedPrimary']?.name).toBe('Base Local');
     expect(written.jurisdictions['renamedPrimary']?.contracts?.['depository'])
       .toBe('0x0000000000000000000000000000000000000004');
-    expect(written.jurisdictions['renamedPrimary']?.entityProviderDeploymentBlock).toBe(2);
+    expect(written.jurisdictions['renamedPrimary']?.entityRegistryDeploymentBlock).toBe(2);
     expect(written.jurisdictions['arrakis']).toBeUndefined();
   });
 
@@ -105,11 +105,11 @@ describe('server jurisdiction writer', () => {
           name: 'Testnet',
           chainId: 31337,
           blockTimeMs: 1000,
-          entityProviderDeploymentBlock: 2,
+          entityRegistryDeploymentBlock: 2,
           rpcs: ['http://127.0.0.1:8545'],
           contracts: {
             depository: '0x0000000000000000000000000000000000000001',
-            entityProvider: '0x0000000000000000000000000000000000000002',
+            entityRegistry: '0x0000000000000000000000000000000000000002',
           },
         }],
       ]) },
@@ -124,13 +124,13 @@ describe('server jurisdiction writer', () => {
           name: 'Testnet',
           chainId: 31337,
           blockTimeMs: 1000,
-          entityProviderDeploymentBlock: 2,
+          entityRegistryDeploymentBlock: 2,
           rpcs: ['http://127.0.0.1:8545'],
           contracts: {
             account: '0x0000000000000000000000000000000000000003',
             depository: '0x0000000000000000000000000000000000000004',
-            entityProvider: '0x0000000000000000000000000000000000000005',
-            deltaTransformer: '0x0000000000000000000000000000000000000006',
+            entityRegistry: '0x0000000000000000000000000000000000000005',
+            clauseEvaluator: '0x0000000000000000000000000000000000000006',
           },
         }],
       ]) },
@@ -142,25 +142,25 @@ describe('server jurisdiction writer', () => {
     expect(parsed.jurisdictions.testnet.contracts).toEqual({
       account: '0x0000000000000000000000000000000000000003',
       depository: '0x0000000000000000000000000000000000000004',
-      entityProvider: '0x0000000000000000000000000000000000000005',
-      deltaTransformer: '0x0000000000000000000000000000000000000006',
+      entityRegistry: '0x0000000000000000000000000000000000000005',
+      clauseEvaluator: '0x0000000000000000000000000000000000000006',
     });
-    expect(parsed.jurisdictions.testnet.entityProviderDeploymentBlock).toBe(2);
+    expect(parsed.jurisdictions.testnet.entityRegistryDeploymentBlock).toBe(2);
   });
 });
 
  test('runtime export preserves native transport, block time and complete browser configuration', async () => {
   const contracts = { account: `0x${'11'.repeat(20)}`, depository: `0x${'22'.repeat(20)}`,
-    entityProvider: `0x${'33'.repeat(20)}`, deltaTransformer: `0x${'44'.repeat(20)}` };
+    entityRegistry: `0x${'33'.repeat(20)}`, clauseEvaluator: `0x${'44'.repeat(20)}` };
   const config = { name: 'Native TVM', chainId: 2414086651, blockTimeMs: 3000,
     rpc: 'http://127.0.0.1:18545/jsonrpc', mode: 'tron', tronFullHost: 'http://127.0.0.1:19090',
     tronSolidityHost: 'http://127.0.0.1:19091', status: 'active', explorer: '', currency: 'TRX',
-    entityProviderDeploymentBlock: 12, contracts };
+    entityRegistryDeploymentBlock: 12, contracts };
   const defaults = { timeout: 10000, retryAttempts: 3, gasLimit: 10000000 };
   withJurisdictionsPath({ version: '1', lastUpdated: '2026-10-07', defaults, jurisdictions: { native: config } });
   const env = { activeJurisdiction: 'Native TVM', state: { jReplicas: new Map([['Native TVM', {
     name: config.name, chainId: config.chainId, blockTimeMs: config.blockTimeMs, contracts,
-    entityProviderDeploymentBlock: 12, rpcs: [config.rpc] }]]) } };
+    entityRegistryDeploymentBlock: 12, rpcs: [config.rpc] }]]) } };
   const result = JSON.parse(String(await buildRuntimeJurisdictionsJson(env as never)));
   expect(Object.values(result.jurisdictions)[0]).toMatchObject({ mode: 'tron', blockTimeMs: 3000,
     tronFullHost: config.tronFullHost, tronSolidityHost: config.tronSolidityHost, currency: 'TRX', explorer: '' });

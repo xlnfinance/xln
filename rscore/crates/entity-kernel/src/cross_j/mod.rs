@@ -4008,12 +4008,12 @@ pub(crate) fn delta_batch_param() -> ParamType {
 
 fn decode_signed_proof_pulls(
     body: &crate::j_batch::ProofBody,
-    delta_transformer: [u8; 20],
+    clause_evaluator: [u8; 20],
     kind: EntityTxKind,
 ) -> Result<Vec<SignedProofPull>, EntityKernelError> {
     let mut pulls = Vec::new();
     for (clause_index, clause) in body.transformers.iter().enumerate() {
-        if clause.transformer_address != delta_transformer {
+        if clause.transformer_address != clause_evaluator {
             continue;
         }
         let mut decoded =
@@ -4089,10 +4089,10 @@ fn decode_signed_proof_pulls(
 
 pub(crate) fn proof_body_pull_deadline(
     body: &crate::j_batch::ProofBody,
-    delta_transformer: [u8; 20],
+    clause_evaluator: [u8; 20],
 ) -> Result<Option<u64>, EntityKernelError> {
     Ok(
-        decode_signed_proof_pulls(body, delta_transformer, EntityTxKind::DisputeStart)?
+        decode_signed_proof_pulls(body, clause_evaluator, EntityTxKind::DisputeStart)?
             .iter()
             .map(|pull| pull.deadline)
             .max(),
@@ -4101,9 +4101,9 @@ pub(crate) fn proof_body_pull_deadline(
 
 pub(crate) fn proof_body_has_signed_pulls(
     body: &crate::j_batch::ProofBody,
-    delta_transformer: [u8; 20],
+    clause_evaluator: [u8; 20],
 ) -> Result<bool, EntityKernelError> {
-    Ok(proof_body_pull_deadline(body, delta_transformer)?.is_some())
+    Ok(proof_body_pull_deadline(body, clause_evaluator)?.is_some())
 }
 
 fn exact_signed_pull(
@@ -4294,7 +4294,7 @@ pub(crate) fn queue_source_hub_claim_registrations(
     counterparty: &str,
     runtime_seed: &str,
     body: &crate::j_batch::ProofBody,
-    delta_transformer: [u8; 20],
+    clause_evaluator: [u8; 20],
     _owner_is_left: bool,
     _active_dispute: Option<&CanonicalValue>,
     outputs: &mut Vec<LocalEntityOutput>,
@@ -4327,7 +4327,7 @@ pub(crate) fn queue_source_hub_claim_registrations(
         let ratio = u16::try_from(ratio).map_err(|_| invalid(kind, "SOURCE_CLAIM_RATIO"))?;
         let pull = field(&route, "sourcePull").expect("checked source pull");
         if signed_pulls.is_none() {
-            signed_pulls = Some(decode_signed_proof_pulls(body, delta_transformer, kind)?);
+            signed_pulls = Some(decode_signed_proof_pulls(body, clause_evaluator, kind)?);
         }
         if exact_signed_pull(
             signed_pulls.as_deref().expect("initialized signed pulls"),
@@ -5968,7 +5968,7 @@ mod tests {
                     ),
                     ("depositoryAddress", string(depository)),
                     (
-                        "entityProviderAddress",
+                        "entityRegistryAddress",
                         string("0x3333333333333333333333333333333333333333"),
                     ),
                 ])),
@@ -6521,7 +6521,7 @@ mod tests {
                     proof_body: Err("unused".into()),
                     j_nonce: 0,
                     owner_is_left: true,
-                    delta_transformer: None,
+                    clause_evaluator: None,
                     payment_hashlocks: Vec::new(),
                     pull_ids: Vec::new(),
                     pull_count: 0,

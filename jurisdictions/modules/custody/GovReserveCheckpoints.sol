@@ -15,7 +15,7 @@ struct GovCheckpoint {
 ///         from both Depository and the linked Account library (DELEGATECALL) without
 ///         shifting any earlier Depository storage slot (`DEPOSITORY_SLOTS` 0..13 stay
 ///         byte-for-byte intact for `eth_getProof` state anchors).
-///      2. Populated EXCLUSIVELY for EntityProvider Class A CONTROL share tokens
+///      2. Populated EXCLUSIVELY for EntityRegistry Class A CONTROL share tokens
 ///         (`isGovShareToken[tokenId] == true`). Ordinary settlement assets (USDC,
 ///         USDT, WETH, ERC721, DIVIDEND) incur ZERO extra SSTORE writes.
 ///      3. Because every reserve mutation in XLN (E2R, R2E, R2R, R2C, C2R,

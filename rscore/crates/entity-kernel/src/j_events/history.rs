@@ -103,7 +103,7 @@ pub fn canonical_j_event_blocks(
         // The authenticated watcher block is the single event-history source.
         // Account claims are a derived bilateral projection and may contain
         // only the Account-owned subset; rebuilding history from them silently
-        // dropped every EntityProvider, reserve, dispute and wallet event.
+        // dropped every EntityRegistry, reserve, dispute and wallet event.
         for ingress in &batch.account_claims {
             let xln_rscore_engine::AccountTx::JEventClaim(claim) = &ingress.tx else {
                 return Err(invalid("J_RANGE_ACCOUNT_TX"));

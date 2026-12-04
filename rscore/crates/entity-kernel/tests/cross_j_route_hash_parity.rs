@@ -143,7 +143,7 @@ fn authority(signer: &str) -> EntityFrameAuthority {
                     string("0x1111111111111111111111111111111111111111"),
                 ),
                 (
-                    "entityProviderAddress",
+                    "entityRegistryAddress",
                     string("0x3333333333333333333333333333333333333333"),
                 ),
             ])),
@@ -315,10 +315,10 @@ fn growing_collection_matches_typescript_leaf_admission_limits() {
 #[test]
 fn malformed_domain_addresses_cannot_hash_as_absent_authorization() {
     for name in [
-        "sourceEntityProviderAddress",
-        "targetEntityProviderAddress",
-        "sourceDeltaTransformerAddress",
-        "targetDeltaTransformerAddress",
+        "sourceEntityRegistryAddress",
+        "targetEntityRegistryAddress",
+        "sourceClauseEvaluatorAddress",
+        "targetClauseEvaluatorAddress",
     ] {
         for value in [
             string("invalid"),

@@ -43,7 +43,7 @@ struct DeadlineLock {
 }
 
 fn deadline_expired(timestamp: u64, _j_height: u64, lock: &DeadlineLock) -> bool {
-    // Parity with TS `isHtlcDeadlineExpired` and Solidity `DeltaTransformer.applyPayment`:
+    // Parity with TS `isHtlcDeadlineExpired` and Solidity `ClauseEvaluator.applyPayment`:
     // on-chain HTLC enforcement uses unix timestamp only, never J-block height.
     BigInt::from(timestamp) >= lock.timelock
 }
