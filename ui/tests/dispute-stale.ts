@@ -85,9 +85,9 @@ export async function startStaleDispute(
   });
   const encoded = encodeJBatch(batch);
   const nonce = (await contract.entityNonces(hubId)) + 1n;
-  const hash = computeBatchHankoHash(31337n, depository, encoded, nonce);
+  const hash = computeBatchHankoHash(31337n, depository, hubId, encoded, nonce);
   const receipt = await (
-    await contract.processBatch(encoded, buildSingleSignerHanko(hubId, hash, hub.privateKeyHex), nonce)
+    await contract.processBatch(hubId, encoded, buildSingleSignerHanko(hubId, hash, hub.privateKeyHex), nonce)
   ).wait();
   if (!receipt || receipt.status !== 1) throw new Error('P6_STALE_START_FAILED');
   return receipt;
