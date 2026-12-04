@@ -267,9 +267,9 @@ contract TransformerAllowanceInvariants is XlnFixture {
     bytes memory finFaultEncoded = abi.encode(finFault);
     uint256 rightNonce = dep.entityNonces(entity[right]) + 1;
     bytes32 rightBatchH =
-      XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), finFaultEncoded, rightNonce);
+      XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[right], finFaultEncoded, rightNonce);
     vm.expectRevert();
-    dep.processBatch(finFaultEncoded, _hanko(right, rightBatchH), rightNonce);
+    dep.processBatch(entity[right], finFaultEncoded, _hanko(right, rightBatchH), rightNonce);
     assertTrue(_disputeHashOf(left, right) != bytes32(0), "fault finalize must leave the dispute live");
 
     // 2) Starter after timeout: still reverts (fault modes are permanent).
@@ -277,9 +277,9 @@ contract TransformerAllowanceInvariants is XlnFixture {
     vm.warp(timeout + 1);
     uint256 leftNonce = dep.entityNonces(entity[left]) + 1;
     bytes32 leftBatchH =
-      XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), finFaultEncoded, leftNonce);
+      XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[left], finFaultEncoded, leftNonce);
     vm.expectRevert();
-    dep.processBatch(finFaultEncoded, _hanko(left, leftBatchH), leftNonce);
+    dep.processBatch(entity[left], finFaultEncoded, _hanko(left, leftBatchH), leftNonce);
     assertTrue(_disputeHashOf(left, right) != bytes32(0), "timeout fault finalize must leave the dispute live");
 
     // 3) Close via a NEWER counterparty-signed clean state: authored by LEFT

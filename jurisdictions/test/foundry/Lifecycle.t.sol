@@ -175,9 +175,9 @@ contract LifecycleTest is XlnFixture {
   function _expectE3(uint256 actor, Batch memory b) internal {
     bytes memory encoded = abi.encode(b);
     uint256 nonce = dep.entityNonces(entity[actor]) + 1;
-    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce);
+    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[actor], encoded, nonce);
     vm.expectRevert(bytes4(keccak256("E3()")));
-    dep.processBatch(encoded, _hanko(actor, h), nonce);
+    dep.processBatch(entity[actor], encoded, _hanko(actor, h), nonce);
   }
 
   /// @notice (a) R2R more than held, repaid by a same-batch collateral withdrawal.
@@ -324,9 +324,9 @@ contract LifecycleTest is XlnFixture {
 
     bytes memory encoded = abi.encode(b);
     uint256 nonce = dep.entityNonces(entity[0]) + 1;
-    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce);
+    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], encoded, nonce);
     vm.prank(caller);
-    dep.processBatch(encoded, _hanko(0, h), nonce);
+    dep.processBatch(entity[0], encoded, _hanko(0, h), nonce);
 
     assertEq(dep._reserves(entity[0], T), 0, "initiator net must be zero");
     assertEq(dep._reserves(entity[2], T), 1_000);
@@ -389,9 +389,9 @@ contract LifecycleTest is XlnFixture {
     });
     bytes memory encoded = abi.encode(b);
     uint256 nonce = dep.entityNonces(entity[actor]) + 1;
-    bytes memory hanko = _hanko(actor, XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce));
+    bytes memory hanko = _hanko(actor, XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[actor], encoded, nonce));
     vm.prank(signer[actor]);
-    dep.processBatch(encoded, hanko, nonce);
+    dep.processBatch(entity[actor], encoded, hanko, nonce);
     assertEq(erc20.balanceOf(address(dep)), type(uint256).max, "full ERC20 backing");
     assertEq(dep._reserves(entity[actor], T), type(uint256).max, "full deposited reserve");
     assertEq(erc20.balanceOf(signer[actor]), 0);
@@ -757,9 +757,9 @@ contract LifecycleTest is XlnFixture {
     // counterparty to reveal a newer state.
     bytes memory encoded = abi.encode(fin);
     uint256 bn = dep.entityNonces(entity[0]) + 1;
-    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, bn);
+    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], encoded, bn);
     vm.expectRevert();
-    dep.processBatch(encoded, _hanko(0, bh), bn);
+    dep.processBatch(entity[0], encoded, _hanko(0, bh), bn);
 
     vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS);
     assertTrue(_submit(0, fin), "finalize after delay failed");
@@ -782,9 +782,9 @@ contract LifecycleTest is XlnFixture {
 
     bytes memory encoded = abi.encode(fin);
     uint256 bn = dep.entityNonces(entity[0]) + 1;
-    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, bn);
+    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], encoded, bn);
     vm.expectRevert(); // E5 — no active dispute
-    dep.processBatch(encoded, _hanko(0, bh), bn);
+    dep.processBatch(entity[0], encoded, _hanko(0, bh), bn);
   }
 
   function test_disputeStartOverLiveDisputeReverts() public {
@@ -813,9 +813,9 @@ contract LifecycleTest is XlnFixture {
 
     bytes memory encoded = abi.encode(b);
     uint256 bn = dep.entityNonces(me) + 1;
-    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, bn);
+    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), me, encoded, bn);
     vm.expectRevert(); // E6 — dispute in progress
-    dep.processBatch(encoded, _hanko(0, bh), bn);
+    dep.processBatch(me, encoded, _hanko(0, bh), bn);
   }
 
   /// @notice The counterparty may finalize immediately — it is accepting the
@@ -862,8 +862,42 @@ contract LifecycleTest is XlnFixture {
     });
     bytes memory encoded = abi.encode(r2c);
     uint256 bn = dep.entityNonces(entity[0]) + 1;
-    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, bn);
+    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], encoded, bn);
     vm.expectRevert(IDepositoryDelegateErrorAbi.E6.selector);
-    dep.processBatch(encoded, _hanko(0, bh), bn);
+    dep.processBatch(entity[0], encoded, _hanko(0, bh), bn);
+  }
+
+  /// @notice [Epoch 2B-2 / 985/1000] Two registered entities sharing a board at the
+  ///         same nonce cannot cross-replay a signed batch from entityA to entityB.
+  function test_sharedBoardBatchCannotReplayAcrossEntities() public {
+    bytes memory board = XlnHanko.encodeSingleSignerBoard(signer[0]);
+    bytes32 entityA = bytes32(ep.registerNumberedEntity(board));
+    bytes32 entityB = bytes32(ep.registerNumberedEntity(board));
+    dep.mintToReserve(entityA, T, 1_000);
+    dep.mintToReserve(entityB, T, 1_000);
+
+    Batch memory b = XlnHanko.emptyBatch();
+    b.reserveToReserve = new ReserveToReserve[](1);
+    b.reserveToReserve[0] = ReserveToReserve({ receivingEntity: entity[1], tokenId: T, amount: 400 });
+    bytes memory encoded = abi.encode(b);
+
+    // Sign batch specifically for entityA at nonce 1.
+    bytes32 hashA = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entityA, encoded, 1);
+    (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk[0], hashA);
+    bytes memory hankoA = XlnHanko.encodeSingleSignerHanko(entityA, v, r, s);
+    // Re-wrap the EXACT same signature claiming entityB instead of entityA.
+    bytes memory rewrappedForB = XlnHanko.encodeSingleSignerHanko(entityB, v, r, s);
+
+    // Replay against entityB MUST revert E4 (batchHash binds entityId).
+    vm.expectRevert(bytes4(keccak256("E4()")));
+    dep.processBatch(entityB, encoded, rewrappedForB, 1);
+    vm.expectRevert(bytes4(keccak256("E4()")));
+    dep.processBatch(entityB, encoded, hankoA, 1);
+    assertEq(dep._reserves(entityB, T), 1_000, "entityB reserve untouched");
+
+    // Original entityA execution succeeds cleanly.
+    dep.processBatch(entityA, encoded, hankoA, 1);
+    assertEq(dep._reserves(entityA, T), 600);
+    assertEq(dep._reserves(entity[1], T), 400);
   }
 }

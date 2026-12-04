@@ -190,7 +190,7 @@ test('a real dispute shortfall debt: history fold equals hash-bound queue, aggre
   const collateral = createEmptyBatch();
   collateral.reserveToCollateral.push({ tokenId, receivingEntity: left.entityId, pairs: [{ entity: right.entityId, amount: 300n }] });
   const signedCollateral = prepareSignedBatch(collateral, left.entityId, left.wallet.privateKey, BigInt(CHAIN_ID), depository, 0n);
-  await jAdapter.processBatch(signedCollateral.encodedBatch, signedCollateral.hankoData, signedCollateral.nextNonce);
+  await jAdapter.processBatch(left.entityId, signedCollateral.encodedBatch, signedCollateral.hankoData, signedCollateral.nextNonce);
 
   // LEFT signs a state with allocation 300 - 1300 = -1000: RIGHT takes the
   // 300 collateral, LEFT pays its 700 spendable reserve and owes 300.
@@ -216,7 +216,7 @@ test('a real dispute shortfall debt: history fold equals hash-bound queue, aggre
     starterCounterProofCommitment: ethers.ZeroHash,
   });
   const signedStart = prepareSignedBatch(start, right.entityId, right.wallet.privateKey, BigInt(CHAIN_ID), depository, 0n);
-  await jAdapter.processBatch(signedStart.encodedBatch, signedStart.hankoData, signedStart.nextNonce);
+  await jAdapter.processBatch(right.entityId, signedStart.encodedBatch, signedStart.hankoData, signedStart.nextNonce);
   const beforeDebt = await provider.getBlockNumber();
 
   await provider.send('evm_increaseTime', [120]);
@@ -237,7 +237,7 @@ test('a real dispute shortfall debt: history fold equals hash-bound queue, aggre
     cooperative: false,
   });
   const signedFinalize = prepareSignedBatch(finalize, right.entityId, right.wallet.privateKey, BigInt(CHAIN_ID), depository, signedStart.nextNonce);
-  await jAdapter.processBatch(signedFinalize.encodedBatch, signedFinalize.hankoData, signedFinalize.nextNonce);
+  await jAdapter.processBatch(right.entityId, signedFinalize.encodedBatch, signedFinalize.hankoData, signedFinalize.nextNonce);
   const blockNumber = await provider.getBlockNumber();
   const block = (await provider.send('eth_getBlockByNumber', [ethers.toQuantity(blockNumber), false])) as { hash: string };
 

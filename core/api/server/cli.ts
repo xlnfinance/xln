@@ -91,7 +91,7 @@ async function init(remote: boolean) {
         amount,
       );
       const encodedBatch = encodeJBatch(batch);
-      const tx = await depository.processBatch(encodedBatch, options.hankoData, options.nonce);
+      const tx = await depository.processBatch(fromAddr, encodedBatch, options.hankoData, options.nonce);
       await tx.wait();
       return [];
     },

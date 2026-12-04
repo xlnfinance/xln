@@ -76,7 +76,7 @@ try {
     fund.externalTokenToReserve.push({ entity: entityId, contractAddress: token.evm, tokenType: 0, externalTokenId: 0n, internalTokenId: 1, amount: 100n });
     const foundationId = zeroPadValue('0x01', 32);
     const signed = prepareSignedBatch(fund, foundationId, getBytes(`0x${key}`), BigInt(adapter.chainId), adapter.addresses.depository, await adapter.getEntityNonce(foundationId));
-    await foundation.processBatch(signed.encodedBatch, signed.hankoData, signed.nextNonce);
+    await foundation.processBatch(foundationId, signed.encodedBatch, signed.hankoData, signed.nextNonce);
     await foundation.close();
     await drive(() => env.state.eReplicas.get(`${entityId}:${signerId}`)?.state.reserves.get(1) === 100n);
     const nonce = await adapter.getEntityNonce(entityId);

@@ -31,6 +31,7 @@ test('BrowserVM adapter rejects a mismatched sealed batch before mutating chain 
         batchHash: computeBatchHankoHash(
           BigInt(chainId),
           adapter.addresses.depository,
+          `0x${'11'.repeat(32)}`,
           encodedBatch,
           BigInt(entityNonce),
         ),

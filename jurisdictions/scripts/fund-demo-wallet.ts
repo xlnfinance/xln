@@ -86,6 +86,7 @@ const signerProof = prepareSignedBatch(
   signerNonce,
 );
 await depository.processBatch.staticCall(
+  entityId,
   signerProof.encodedBatch,
   signerProof.hankoData,
   signerProof.nextNonce,
@@ -120,11 +121,13 @@ if (existingReserve < units) {
     nonce,
   );
   await depository.processBatch.staticCall(
+    foundationEntityId,
     signed.encodedBatch,
     signed.hankoData,
     signed.nextNonce,
   );
   const transaction = await depository.processBatch(
+    foundationEntityId,
     signed.encodedBatch,
     signed.hankoData,
     signed.nextNonce,

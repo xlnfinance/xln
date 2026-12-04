@@ -12,20 +12,24 @@ import "../../../contracts/Types.sol";
 ///      EntityProvider has no record for the id, so a single EOA key is a full
 ///      entity without any registration transaction.
 library XlnHanko {
-  /// @dev keccak256 of the canonical 1-of-1 board. This IS the entity id.
-  function lazyEntityId(address signer) internal pure returns (bytes32) {
+  function encodeSingleSignerBoard(address signer) internal pure returns (bytes memory) {
     bytes32[] memory members = new bytes32[](1);
     members[0] = bytes32(uint256(uint160(signer)));
     uint16[] memory powers = new uint16[](1);
     powers[0] = 1;
-    return keccak256(abi.encode(Board({
+    return abi.encode(Board({
       votingThreshold: 1,
       entityIds: members,
       votingPowers: powers,
       boardChangeDelay: 0,
       controlChangeDelay: 0,
       dividendChangeDelay: 0
-    })));
+    }));
+  }
+
+  /// @dev keccak256 of the canonical 1-of-1 board. This IS the entity id.
+  function lazyEntityId(address signer) internal pure returns (bytes32) {
+    return keccak256(encodeSingleSignerBoard(signer));
   }
 
   /// @dev Packs one secp256k1 signature into HankoVerifier's r||s||recoveryBits layout.
@@ -70,11 +74,12 @@ library XlnHanko {
   function batchHash(
     bytes32 domainSeparator,
     address depository,
+    bytes32 entityId,
     bytes memory encodedBatch,
     uint256 nonce
   ) internal view returns (bytes32) {
     return keccak256(HankoEncoding.encodeBatch(
-      domainSeparator, block.chainid, depository, encodedBatch, nonce
+      domainSeparator, block.chainid, depository, entityId, encodedBatch, nonce
     ));
   }
 

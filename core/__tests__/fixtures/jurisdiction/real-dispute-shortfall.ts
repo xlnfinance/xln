@@ -135,7 +135,7 @@ export const counterShortfallDispute = async (
   });
   const debtorNonce = BigInt(await jAdapter.depository.entityNonces(debtor.entityId));
   const signed = prepareSignedBatch(batch, debtor.entityId, debtor.wallet.privateKey, BigInt(chainId), depository, debtorNonce);
-  return (await jAdapter.processBatch(signed.encodedBatch, signed.hankoData, signed.nextNonce)).blockNumber;
+  return (await jAdapter.processBatch(debtor.entityId, signed.encodedBatch, signed.hankoData, signed.nextNonce)).blockNumber;
 };
 
 // The debtor (LEFT) signs a proof with `offdelta`; the creditor (RIGHT) starts
@@ -178,7 +178,7 @@ export const startShortfallDispute = async (
   });
   const creditorNonce = BigInt(await jAdapter.depository.entityNonces(creditor.entityId));
   const signedStart = prepareSignedBatch(start, creditor.entityId, creditor.wallet.privateKey, BigInt(chainId), depository, creditorNonce);
-  await jAdapter.processBatch(signedStart.encodedBatch, signedStart.hankoData, signedStart.nextNonce);
+  await jAdapter.processBatch(creditor.entityId, signedStart.encodedBatch, signedStart.hankoData, signedStart.nextNonce);
   return async (): Promise<void> => {
     const finalize = createEmptyBatch();
     finalize.disputeFinalizations.push({
@@ -195,6 +195,6 @@ export const startShortfallDispute = async (
       cooperative: false,
     });
     const signed = prepareSignedBatch(finalize, creditor.entityId, creditor.wallet.privateKey, BigInt(chainId), depository, signedStart.nextNonce);
-    await jAdapter.processBatch(signed.encodedBatch, signed.hankoData, signed.nextNonce);
+    await jAdapter.processBatch(creditor.entityId, signed.encodedBatch, signed.hankoData, signed.nextNonce);
   };
 };

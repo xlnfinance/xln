@@ -66,10 +66,10 @@ const USDC_TOKEN_ID = 1;
 const USDC_DECIMALS = getTokenInfo(USDC_TOKEN_ID).decimals;
 const USDC_UNIT = 10n ** BigInt(USDC_DECIMALS);
 const DEPOSITORY_BATCH_INTERFACE = new ethers.Interface([
-  'function processBatch(bytes encodedBatch, bytes hankoData, uint256 nonce)',
+  'function processBatch(bytes32 entityId, bytes encodedBatch, bytes hankoData, uint256 nonce)',
   'event HankoBatchProcessed(bytes32 indexed entityId, bytes32 indexed batchHash, uint256 nonce)',
 ]);
-const PROCESS_BATCH_SELECTOR = ethers.id('processBatch(bytes,bytes,uint256)').slice(0, 10).toLowerCase();
+const PROCESS_BATCH_SELECTOR = ethers.id('processBatch(bytes32,bytes,bytes,uint256)').slice(0, 10).toLowerCase();
 const HANKO_BATCH_TOPIC = ethers.id('HankoBatchProcessed(bytes32,bytes32,uint256)').toLowerCase();
 const COLLATERAL_INTERFACE = new ethers.Interface([
   'function _collaterals(bytes accountKey,uint256 tokenId) view returns (uint256 collateral,(int256 high,uint256 low) ondelta)',
@@ -672,6 +672,7 @@ async function waitForPendingRebalanceBatch(
         batchHash: computeBatchHankoHash(
           BigInt(input.chainId),
           input.depository,
+          String(parsed.args.entityId),
           encodedBatch,
           entityNonce,
         ),

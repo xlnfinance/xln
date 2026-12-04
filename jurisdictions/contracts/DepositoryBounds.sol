@@ -53,6 +53,7 @@ library DepositoryBounds {
 
   function computeBatchHankoHash(
     bytes32 domainSep,
+    bytes32 entityId,
     bytes memory encodedBatch,
     uint256 nonce
   ) external view returns (bytes32) {
@@ -60,6 +61,7 @@ library DepositoryBounds {
       domainSep,
       block.chainid,
       address(this),
+      entityId,
       encodedBatch,
       nonce
     ));

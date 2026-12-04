@@ -113,7 +113,7 @@ const fundReserves = async (
     adapter.addresses.depository,
     await adapter.getEntityNonce(entityId),
   );
-  await adapter.processBatch(signed.encodedBatch, signed.hankoData, signed.nextNonce);
+  await adapter.processBatch(entityId, signed.encodedBatch, signed.hankoData, signed.nextNonce);
 };
 
 const deriveTargetEntity = (signerAddress: string): string => generateLazyEntityId(
@@ -150,7 +150,7 @@ export const runParity = async (
     adapter.addresses.depository,
     await adapter.getEntityNonce(sourceEntity),
   );
-  const receipt = await adapter.processBatch(encodedBatch, hankoData, nextNonce);
+  const receipt = await adapter.processBatch(sourceEntity, encodedBatch, hankoData, nextNonce);
   const minedReceipt = await provider.getTransactionReceipt(receipt.txHash);
   if (!minedReceipt) throw new Error(`PARITY_RECEIPT_MISSING:${receipt.txHash}`);
 

@@ -217,7 +217,7 @@ assertIncludes(
 assertNotIncludes(deltaTransformer, 'mapping(', deltaTransformerPath);
 assertNotIncludes(deltaTransformer, 'revealSecret(', deltaTransformerPath);
 assertIncludes(depository, 'mapping (bytes32 => uint256) public secretReveals;', depositoryPath);
-assertIncludes(depository, 'DepositoryBounds.computeBatchHankoHash(DOMAIN_SEPARATOR, encodedBatch, nonce)', depositoryPath);
+assertIncludes(depository, 'DepositoryBounds.computeBatchHankoHash(DOMAIN_SEPARATOR, entityId, encodedBatch, nonce)', depositoryPath);
 assertIncludes(depository, 'if (nonce != entityNonces[entityId] + 1) revert E2();', depositoryPath);
 assertIncludes(depository, 'entityNonces[entityId] = nonce;', depositoryPath);
 const watchtowerRegistration = getFunctionBody(account, 'registerWatchtowerCounterDispute', accountPath);

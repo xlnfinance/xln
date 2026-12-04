@@ -355,22 +355,26 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   /// @notice Process a batch authorized by entity Hanko.
   /// @dev This is the canonical production write path.
   ///      Depository is bound to a single immutable EntityProvider at deploy time.
+  ///      `entityId` is cryptographically bound into `batchHash` so two entities
+  ///      sharing a board at the same nonce can never cross-replay each other's batches.
   function processBatch(
+    bytes32 entityId,
     bytes calldata encodedBatch,
     bytes calldata hankoData,
     uint256 nonce
   ) external nonReentrant {
+    if (entityId == bytes32(0)) revert E4();
     if (nonce > JS_SAFE_NONCE_MAX) revert E10();
     if (encodedBatch.length > MAX_ENCODED_BATCH_BYTES) revert E10();
     Batch memory batch = abi.decode(encodedBatch, (Batch));
     DepositoryBounds.assertBatch(batch);
-    bytes32 batchHash = DepositoryBounds.computeBatchHankoHash(DOMAIN_SEPARATOR, encodedBatch, nonce);
-    (bytes32 entityId, bool hankoValid) =
+    bytes32 batchHash = DepositoryBounds.computeBatchHankoHash(DOMAIN_SEPARATOR, entityId, encodedBatch, nonce);
+    (bytes32 verifiedEntityId, bool hankoValid) =
       EntityProvider(entityProvider).verifyCurrentHankoSignature(
         hankoData,
         batchHash
       );
-    if (!hankoValid || entityId == bytes32(0)) revert E4();
+    if (!hankoValid || verifiedEntityId != entityId) revert E4();
     if (nonce != entityNonces[entityId] + 1) revert E2();
     entityNonces[entityId] = nonce;
     _processBatch(entityId, batch);
@@ -627,14 +631,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     inActiveDebts[creditor]++;
   }
 
-  function _afterDebtCleared(bytes32 entity) internal {
-    if (activeDebts[entity] > 0) {
-      unchecked {
-        activeDebts[entity]--;
-      }
-    }
-  }
-
   function _reduceDebtOutstanding(bytes32 entity, uint256 tokenId, Uint512 memory amount) internal {
     debtOutstanding[entity][tokenId] = WideMath.sub(debtOutstanding[entity][tokenId], WideMath.expand(amount));
   }
@@ -794,7 +790,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     if (current.creditor != creditor) return (true, false);
     delete queue[idx];
     _reduceDebtOutstanding(debtor, tokenId, amount);
-    _afterDebtCleared(debtor);
+    activeDebts[debtor]--;
     inActiveDebts[creditor]--;
     emit DebtForgiven(debtor, creditor, tokenId, amount, idx);
     if (idx + 1 == len) {

@@ -28,6 +28,7 @@ const makeSealedBatch = (): Extract<JTx, { type: 'batch' }> => {
       batchHash: computeBatchHankoHash(
         BigInt(chainId),
         depositoryAddress,
+        entityId,
         encodedBatch,
         BigInt(entityNonce),
       ),
@@ -65,6 +66,7 @@ describe('sealed J-batch binding', () => {
     jTx.data.batchHash = computeBatchHankoHash(
       BigInt(chainId + 1),
       depositoryAddress,
+      entityId,
       jTx.data.encodedBatch!,
       BigInt(entityNonce),
     );

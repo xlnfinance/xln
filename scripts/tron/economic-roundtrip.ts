@@ -28,7 +28,7 @@ export async function nativeEconomicRoundtrip(adapter: JAdapter, key: string, to
   const batch = createEmptyBatch();
   batch.reserveToExternalToken.push({ receivingEntity: zeroPadValue(owner, 32), tokenId: 1, amount });
   const signed = prepareSignedBatch(batch, entity, getBytes(`0x${key}`), BigInt(adapter.chainId), adapter.addresses.depository, nonce);
-  const withdrawal = await adapter.processBatch(signed.encodedBatch, signed.hankoData, signed.nextNonce);
+  const withdrawal = await adapter.processBatch(entity, signed.encodedBatch, signed.hankoData, signed.nextNonce);
   const deadline = Date.now() + 15_000;
   while (await adapter.getCurrentBlockNumber() < withdrawal.blockNumber) {
     if (Date.now() >= deadline) throw new Error('NATIVE_ECONOMIC_SOLIDIFICATION_TIMEOUT');

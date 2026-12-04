@@ -107,16 +107,17 @@ fn operation_sections_match_the_typescript_batch_vector() {
 fn domain_calldata_and_eip1559_signing_match_ethers() {
     let encoded = encode_j_batch(&JBatch::default()).expect("encode");
     let depository = address(0x12);
-    let batch_hash = depository_batch_hash(31_337, &depository, &encoded, 23.into());
+    let entity_id = word(0x34);
+    let batch_hash = depository_batch_hash(31_337, &depository, &entity_id, &encoded, 23.into());
     assert_eq!(
         hex::encode(batch_hash),
-        "ba1a8679e355e10071dbd528bfaa8009a23801358d7407f2721d1c053ceefd99"
+        "b48023e5b44082f0a19f9a28dc034ad5867d59cd3eafcdeadaa56995b5b51952"
     );
-    let calldata = process_batch_calldata(&encoded, &[0xaa, 0xbb], 23.into());
-    assert_eq!(calldata.len(), 932);
+    let calldata = process_batch_calldata(&entity_id, &encoded, &[0xaa, 0xbb], 23.into());
+    assert_eq!(calldata.len(), 964);
     assert_eq!(
         hex::encode(Keccak256::digest(&calldata)),
-        "46e64080d3a9b49fea9e4b77941cc194201d45981290ab02eb59c9d770cbcc05"
+        "f6eb84312483cd017d067446c84c3714120b323f06280d271eb79999f43b6a7f"
     );
     assert_eq!(
         decode_process_batch_calldata(&calldata).expect("decode").0,
@@ -136,7 +137,7 @@ fn domain_calldata_and_eip1559_signing_match_ethers() {
     .expect("sign");
     assert_eq!(
         hex::encode(signed.hash),
-        "690a0d2d4d11daba52308a213ca511a0fe368fad3171db1d7688d6a41017f7be"
+        "c52533affd9d99fc0574d9e84fe577ca9ff65227e5c5cdebfd6add544afba25a"
     );
 }
 

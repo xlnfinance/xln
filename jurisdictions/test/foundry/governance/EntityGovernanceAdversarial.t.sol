@@ -117,8 +117,8 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     });
     bytes memory encoded = abi.encode(b);
     uint256 nonce = dep.entityNonces(fromEntityId) + 1;
-    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce);
-    dep.processBatch(encoded, _signHanko(fromEntityId, fromPk, h), nonce);
+    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), fromEntityId, encoded, nonce);
+    dep.processBatch(fromEntityId, encoded, _signHanko(fromEntityId, fromPk, h), nonce);
   }
 
   function _sortedSingle(bytes memory hanko) internal pure returns (bytes[] memory arr) {
@@ -438,9 +438,9 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     });
     bytes memory encoded = abi.encode(depositBatch);
     uint256 dNonce = dep.entityNonces(entity[0]) + 1;
-    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, dNonce);
+    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], encoded, dNonce);
     vm.prank(signer[0]);
-    dep.processBatch(encoded, _hanko(0, bh), dNonce);
+    dep.processBatch(entity[0], encoded, _hanko(0, bh), dNonce);
 
     // 1 second later, checkpointed CONTROL vote succeeds!
     vm.warp(block.timestamp + 1);
@@ -578,8 +578,8 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     });
     bytes memory enc = abi.encode(withdrawBatch);
     uint256 dNonce = dep.entityNonces(entity[1]) + 1;
-    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), enc, dNonce);
-    dep.processBatch(enc, _hanko(1, bh), dNonce);
+    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[1], enc, dNonce);
+    dep.processBatch(entity[1], enc, _hanko(1, bh), dNonce);
 
     // Even if actor 0 also withdraws 50% in the SAME block T (leaving live Depository balance = 10%),
     // historical `heldAtSnapshot` at (T - 1) is STILL 100%, so actor 0's 60% vote at (T - 1) SUCCEEDS!
@@ -590,8 +590,8 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     });
     enc = abi.encode(withdrawBatch);
     dNonce = dep.entityNonces(entity[0]) + 1;
-    bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), enc, dNonce);
-    dep.processBatch(enc, _hanko(0, bh), dNonce);
+    bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], enc, dNonce);
+    dep.processBatch(entity[0], enc, _hanko(0, bh), dNonce);
 
     assertEq(ep.balanceOf(address(dep), entityNum), (total * 10) / 100);
     assertEq(ep.depositoryControlBalanceAt(entityNum, address(dep), uint48(block.timestamp - 1)), total);

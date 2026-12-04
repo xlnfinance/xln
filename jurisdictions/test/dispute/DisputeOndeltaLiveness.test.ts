@@ -77,9 +77,10 @@ const processBatch = async (
 ) => {
   const encoded = encodeBatch(batch);
   const nonce = await depository.entityNonces(sender.entityId) + 1n;
-  const hash = await computeDepositoryBatchHash(depository, encoded, nonce);
+  const hash = await computeDepositoryBatchHash(depository, sender.entityId, encoded, nonce);
   const hanko = buildSingleSignerHanko(sender.entityId, hash, sender.privateKey);
   return depository.connect(sender.signer).processBatch(
+    sender.entityId,
     encoded,
     hanko,
     nonce,

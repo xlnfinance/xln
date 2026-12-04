@@ -173,14 +173,8 @@ library Account {
       if (WideMath.isZero(amount)) {
         delete debt.amount;
         emit DebtEnforced(entity, creditor, tokenId, payableAmount, amount, cursor + 1);
-        uint256 active = activeDebts[entity];
-        if (active > 0) {
-          unchecked {
-            activeDebts[entity] = active - 1;
-          }
-        }
-        // Checked: an underflow means the creditor count lost a live debt,
-        // which would make a storage-proven creditor set look complete.
+        // Checked on both sides: an underflow means live debt accounting diverged.
+        activeDebts[entity]--;
         inActiveDebts[creditor]--;
         delete queue[cursor];
         cursor++;

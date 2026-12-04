@@ -29,9 +29,9 @@ describe('Depository secret reveal liveness', function () {
     const submit = async () => {
       const encodedBatch = encodeBatch(emptyBatch({ revealSecrets: [{ transformer, secret }] }));
       const nonce = (await depository.entityNonces(entityId)) + 1n;
-      const digest = await computeDepositoryBatchHash(depository, encodedBatch, nonce);
+      const digest = await computeDepositoryBatchHash(depository, entityId, encodedBatch, nonce);
       const hanko = buildSingleSignerHanko(entityId, digest, deriveHardhatPrivateKey(1));
-      return depository.connect(signer).processBatch(encodedBatch, hanko, nonce);
+      return depository.connect(signer).processBatch(entityId, encodedBatch, hanko, nonce);
     };
 
     await expect(submit())

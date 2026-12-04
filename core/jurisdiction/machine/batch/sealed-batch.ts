@@ -1,3 +1,4 @@
+import { toEntityId } from '../../../protocol/identity';
 import type { JTx } from '../../../types/jurisdiction-runtime';
 import {
   assertJBatchWithinContractLimits,
@@ -66,6 +67,7 @@ export function assertSealedJBatchBinding(jTx: BatchJTx, domain: SealedJBatchDom
   const expectedBatchHash = computeBatchHankoHash(
     BigInt(domain.chainId),
     domain.depositoryAddress,
+    toEntityId(jTx.entityId),
     expectedEncodedBatch,
     BigInt(data.entityNonce!),
   );

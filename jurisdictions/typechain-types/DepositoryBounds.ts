@@ -433,7 +433,7 @@ export interface DepositoryBoundsInterface extends Interface {
   ): string;
   encodeFunctionData(
     functionFragment: "computeBatchHankoHash",
-    values: [BytesLike, BytesLike, BigNumberish]
+    values: [BytesLike, BytesLike, BytesLike, BigNumberish]
   ): string;
 
   decodeFunctionResult(
@@ -492,7 +492,12 @@ export interface DepositoryBounds extends BaseContract {
   assertBatch: TypedContractMethod<[batch: BatchStruct], [void], "view">;
 
   computeBatchHankoHash: TypedContractMethod<
-    [domainSep: BytesLike, encodedBatch: BytesLike, nonce: BigNumberish],
+    [
+      domainSep: BytesLike,
+      entityId: BytesLike,
+      encodedBatch: BytesLike,
+      nonce: BigNumberish
+    ],
     [string],
     "view"
   >;
@@ -507,7 +512,12 @@ export interface DepositoryBounds extends BaseContract {
   getFunction(
     nameOrSignature: "computeBatchHankoHash"
   ): TypedContractMethod<
-    [domainSep: BytesLike, encodedBatch: BytesLike, nonce: BigNumberish],
+    [
+      domainSep: BytesLike,
+      entityId: BytesLike,
+      encodedBatch: BytesLike,
+      nonce: BigNumberish
+    ],
     [string],
     "view"
   >;

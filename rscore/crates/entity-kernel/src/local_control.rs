@@ -1481,7 +1481,7 @@ fn require_draft_reserves(
     }
 }
 
-fn depository_hash(chain_id: u64, address: [u8; 20], encoded: &[u8], nonce: u64) -> [u8; 32] {
+fn depository_hash(chain_id: u64, address: [u8; 20], entity_id: [u8; 32], encoded: &[u8], nonce: u64) -> [u8; 32] {
     let domain: [u8; 32] = Keccak256::digest(b"XLN_DEPOSITORY_HANKO_V1").into();
     let mut chain = [0_u8; 32];
     U256::from(chain_id).to_big_endian(&mut chain);
@@ -1491,6 +1491,7 @@ fn depository_hash(chain_id: u64, address: [u8; 20], encoded: &[u8], nonce: u64)
     digest.update(domain);
     digest.update(chain);
     digest.update(address);
+    digest.update(entity_id);
     digest.update(encoded);
     digest.update(nonce_word);
     digest.finalize().into()
@@ -1574,7 +1575,8 @@ fn broadcast(
     }
     let encoded =
         crate::encode_j_batch(&batch).map_err(|error| invalid("j_broadcast", error.to_string()))?;
-    let hash = depository_hash(chain_id, depository, &encoded, nonce);
+    let owner_word = fixed_hex::<32>(&owner, "j_broadcast", "entityId")?;
+    let hash = depository_hash(chain_id, depository, owner_word, &encoded, nonce);
     let generation = batch_state
         .broadcast_count
         .checked_add(1)

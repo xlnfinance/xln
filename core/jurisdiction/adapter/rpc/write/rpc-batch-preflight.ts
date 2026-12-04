@@ -20,6 +20,7 @@ type RevertSource = {
 
 type ProcessBatchPreflight = {
   depository: Depository;
+  entityId: string;
   encodedBatch: string;
   hankoData: string;
   entityNonce: bigint;
@@ -64,7 +65,7 @@ export const simulationFailure = (
 
 export const preflightProcessBatch = async (input: ProcessBatchPreflight): Promise<JSubmitResult | null> => {
   try {
-    await input.depository.processBatch.staticCall(input.encodedBatch, input.hankoData, input.entityNonce, {
+    await input.depository.processBatch.staticCall(input.entityId, input.encodedBatch, input.hankoData, input.entityNonce, {
       gasLimit: input.gasLimit,
     });
     return null;

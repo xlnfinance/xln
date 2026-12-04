@@ -132,8 +132,8 @@ contract DepositoryHandler is CommonBase, StdCheats, StdUtils {
   function _submit(uint256 actor, Batch memory batch) internal returns (bool ok) {
     bytes memory encoded = abi.encode(batch);
     uint256 nonce = dep.entityNonces(entityOf[actor]) + 1;
-    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce);
-    try dep.processBatch(encoded, _hanko(actor, h), nonce) {
+    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entityOf[actor], encoded, nonce);
+    try dep.processBatch(entityOf[actor], encoded, _hanko(actor, h), nonce) {
       return true;
     } catch {
       return false;
@@ -452,9 +452,9 @@ contract DepositoryHandler is CommonBase, StdCheats, StdUtils {
 
     bytes memory encoded = abi.encode(b);
     uint256 nonce = dep.entityNonces(entityOf[a]) + 1;
-    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce);
+    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entityOf[a], encoded, nonce);
     vm.prank(caller);
-    try dep.processBatch(encoded, _hanko(a, h), nonce) {
+    try dep.processBatch(entityOf[a], encoded, _hanko(a, h), nonce) {
       _bump("flashDepositOverdrawWithdraw");
       if (pull < overdraw) flashViolations++;
       else if (withdrawAmount > pull - overdraw) flashViolations++;
@@ -513,9 +513,9 @@ contract DepositoryHandler is CommonBase, StdCheats, StdUtils {
 
     bytes memory encoded = abi.encode(b);
     uint256 nonce = dep.entityNonces(entityOf[a]) + 1;
-    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce);
+    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entityOf[a], encoded, nonce);
     vm.prank(caller); // transferFrom pulls from msg.sender
-    try dep.processBatch(encoded, _hanko(a, h), nonce) { _bump("depositExternal"); } catch {}
+    try dep.processBatch(entityOf[a], encoded, _hanko(a, h), nonce) { _bump("depositExternal"); } catch {}
   }
 
   function withdrawExternal(uint256 actorSeed, bool useA, uint256 amount) external {

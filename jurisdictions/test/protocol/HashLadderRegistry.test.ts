@@ -53,11 +53,12 @@ async function signDepositoryBatch(
   privateKey: string,
   batch: Record<string, unknown>,
   nonce?: bigint,
-): Promise<{ encodedBatch: string; hankoData: string; nonce: bigint; batchHash: string }> {
+): Promise<{ entityId: string; encodedBatch: string; hankoData: string; nonce: bigint; batchHash: string }> {
   const encodedBatch = encodeBatch(batch);
   const nextNonce = nonce ?? (await depository.entityNonces(entityId)) + 1n;
-  const batchHash = await computeDepositoryBatchHash(depository, encodedBatch, nextNonce);
+  const batchHash = await computeDepositoryBatchHash(depository, entityId, encodedBatch, nextNonce);
   return {
+    entityId,
     encodedBatch,
     hankoData: buildSingleSignerHanko(entityId, batchHash, privateKey),
     nonce: nextNonce,
@@ -232,7 +233,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
       ],
     });
     const signed = await signDepositoryBatch(depository, payer.entityId, payer.privateKey, fund);
-    await depository.connect(payer.signer).processBatch(signed.encodedBatch, signed.hankoData, signed.nonce);
+    await depository.connect(payer.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce);
 
     const pullProof = buildHashLadderProof(options.label, options.fillRatio);
     const pullAmount = options.pullAmount ?? -MAX_FILL_RATIO;
@@ -327,7 +328,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
       } else {
         const registration = await signDepositoryBatch(depository, starter.entityId, starter.privateKey,
           emptyBatch({ hashLadderRegistrations: startBatch.hashLadderRegistrations }));
-        await depository.connect(starter.signer).processBatch(registration.encodedBatch, registration.hankoData, registration.nonce);
+        await depository.connect(starter.signer).processBatch(registration.entityId, registration.encodedBatch, registration.hankoData, registration.nonce);
       }
       startBatch.hashLadderRegistrations = [];
     }
@@ -338,7 +339,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
       startBatch,
     );
     if (options.startAt) await time.setNextBlockTimestamp(options.startAt);
-    await depository.connect(starter.signer).processBatch(start.encodedBatch, start.hankoData, start.nonce);
+    await depository.connect(starter.signer).processBatch(start.entityId, start.encodedBatch, start.hankoData, start.nonce);
     return {
       depository,
       transformer,
@@ -395,7 +396,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
         buildSingleSignerHanko(signer.entityId, hash, signer.privateKey));
     }
     const signed = await signDepositoryBatch(dispute.depository, signer.entityId, signer.privateKey, revealBatch);
-    return dispute.depository.connect(signer.signer).processBatch(signed.encodedBatch, signed.hankoData, signed.nonce);
+    return dispute.depository.connect(signer.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce);
   }
 
   async function finalizeDispute(dispute: PullDispute, by: TestActor) {
@@ -414,7 +415,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     };
     const finalBatch = emptyBatch({ disputeFinalizations: [finalization] });
     const signed = await signDepositoryBatch(dispute.depository, by.entityId, by.privateKey, finalBatch);
-    return dispute.depository.connect(by.signer).processBatch(signed.encodedBatch, signed.hankoData, signed.nonce);
+    return dispute.depository.connect(by.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce);
   }
 
   async function minePastTimeout(depository: Depository, acctKey: string) {
@@ -460,7 +461,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     await registerReveal(source, source.right, { fullSecret: source.pullProof.fullSecret });
     const unrelated = await signDepositoryBatch(target.depository, target.left.entityId, target.left.privateKey, emptyBatch());
     await time.setNextBlockTimestamp(base + 1148);
-    await target.depository.processBatch(unrelated.encodedBatch, unrelated.hankoData, unrelated.nonce);
+    await target.depository.processBatch(unrelated.entityId, unrelated.encodedBatch, unrelated.hankoData, unrelated.nonce);
     // The watcher will ACK at 1148+144+5=1297. Port observed at 1149 includes
     // at 1173 under the 24s inclusion bound, independently of that ACK.
     await time.setNextBlockTimestamp(base + 1173);
@@ -545,7 +546,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     }] });
     const signed = await signDepositoryBatch(dispute.depository, dispute.right.entityId, dispute.right.privateKey, zeroBatch);
     await expect(
-      dispute.depository.connect(dispute.right.signer).processBatch(signed.encodedBatch, signed.hankoData, signed.nonce),
+      dispute.depository.connect(dispute.right.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce),
     ).to.be.revertedWithCustomError(dispute.depository, 'E1');
   });
 
@@ -820,7 +821,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     const counterBatch = emptyBatch({ counterDisputes: [counterLock] });
     const counterSigned = await signDepositoryBatch(dispute.depository, dispute.left.entityId, dispute.left.privateKey, counterBatch);
     await expect(
-      dispute.depository.connect(dispute.left.signer).processBatch(counterSigned.encodedBatch, counterSigned.hankoData, counterSigned.nonce),
+      dispute.depository.connect(dispute.left.signer).processBatch(counterSigned.entityId, counterSigned.encodedBatch, counterSigned.hankoData, counterSigned.nonce),
     ).to.emit(dispute.depository, 'CounterDisputeRegistered');
 
     // The lock selects N+1 but cannot execute Pull settlement before T.
@@ -830,6 +831,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     );
     await expect(
       dispute.depository.connect(dispute.left.signer).processBatch(
+        earlySelected.entityId,
         earlySelected.encodedBatch, earlySelected.hankoData, earlySelected.nonce,
       ),
     ).to.be.revertedWithCustomError(dispute.depository, 'E2');
@@ -856,6 +858,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     );
     await expect(
       dispute.depository.connect(dispute.right.signer).processBatch(
+        starterRetrySigned.entityId,
         starterRetrySigned.encodedBatch,
         starterRetrySigned.hankoData,
         starterRetrySigned.nonce,
@@ -865,6 +868,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     const accountAfterT = await dispute.depository._accounts(dispute.acctKey);
     await time.increaseTo(accountAfterT.disputeTimeout + accountAfterT.leftResponseSeconds + 1n);
     await dispute.depository.connect(dispute.right.signer).processBatch(
+      starterRetrySigned.entityId,
       starterRetrySigned.encodedBatch,
       starterRetrySigned.hankoData,
       starterRetrySigned.nonce,
@@ -901,7 +905,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
         emptyBatch({ counterDisputes: [counterProof] }),
       );
       return dispute.depository.connect(dispute.left.signer)
-        .processBatch(signed.encodedBatch, signed.hankoData, signed.nonce);
+        .processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce);
     };
     await expect(submit())
       .to.emit(dispute.depository, 'CounterDisputeRegistered')
@@ -968,7 +972,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     );
     await expect(
       dispute.depository.connect(dispute.right.signer)
-        .processBatch(signed.encodedBatch, signed.hankoData, signed.nonce),
+        .processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce),
     ).to.be.revertedWithCustomError(accountErrorAbi, 'E2');
   });
 
@@ -993,7 +997,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
       ],
     });
     const signed = await signDepositoryBatch(depository, left.entityId, left.privateKey, fund);
-    await depository.connect(left.signer).processBatch(signed.encodedBatch, signed.hankoData, signed.nonce);
+    await depository.connect(left.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce);
 
     const proofA = buildHashLadderProof('registry-multi-a', 0x0100);
     const proofB = buildHashLadderProof('registry-multi-b', 0x0200);
@@ -1038,7 +1042,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
       ],
     });
     const start = await signDepositoryBatch(depository, right.entityId, right.privateKey, startBatch);
-    await depository.connect(right.signer).processBatch(start.encodedBatch, start.hankoData, start.nonce);
+    await depository.connect(right.signer).processBatch(start.entityId, start.encodedBatch, start.hankoData, start.nonce);
 
     const register = async (
       proof: ReturnType<typeof buildHashLadderProof>,
@@ -1058,7 +1062,7 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
         }],
       });
       const signedReveal = await signDepositoryBatch(depository, right.entityId, right.privateKey, batch);
-      await depository.connect(right.signer).processBatch(signedReveal.encodedBatch, signedReveal.hankoData, signedReveal.nonce);
+      await depository.connect(right.signer).processBatch(signedReveal.entityId, signedReveal.encodedBatch, signedReveal.hankoData, signedReveal.nonce);
     };
     await register(proofA, 0x0100);
     await register(proofB, 0x0200);
@@ -1089,13 +1093,13 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     const attempt = emptyBatch({ disputeFinalizations: [finalization] });
     const attemptSigned = await signDepositoryBatch(depository, right.entityId, right.privateKey, attempt);
     await expect(
-      depository.connect(right.signer).processBatch(attemptSigned.encodedBatch, attemptSigned.hankoData, attemptSigned.nonce),
+      depository.connect(right.signer).processBatch(attemptSigned.entityId, attemptSigned.encodedBatch, attemptSigned.hankoData, attemptSigned.nonce),
     ).to.be.revertedWithCustomError(depository, 'E2');
 
     await minePastTimeout(depository, acctKey);
     const fin = emptyBatch({ disputeFinalizations: [finalization] });
     const finSigned = await signDepositoryBatch(depository, right.entityId, right.privateKey, fin);
-    await depository.connect(right.signer).processBatch(finSigned.encodedBatch, finSigned.hankoData, finSigned.nonce);
+    await depository.connect(right.signer).processBatch(finSigned.entityId, finSigned.encodedBatch, finSigned.hankoData, finSigned.nonce);
     expect(await depository._reserves(right.entityId, 1n)).to.equal(BigInt(0x0100 + 0x0200));
   });
 

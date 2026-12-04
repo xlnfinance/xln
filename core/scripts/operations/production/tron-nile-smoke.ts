@@ -126,7 +126,7 @@ try {
       contracts['depository'],
       currentNonce,
     );
-    const receipt = await adapter.processBatch(signed.encodedBatch, signed.hankoData, signed.nextNonce);
+    const receipt = await adapter.processBatch(foundationEntityId, signed.encodedBatch, signed.hankoData, signed.nextNonce);
     after = await adapter.getReserves(foundationEntityId, 1);
     const tokenAfter = await adapter.getErc20Balance(usdt.address, recipient);
     if (after !== before - withdrawAmount) {

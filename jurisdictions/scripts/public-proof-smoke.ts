@@ -120,6 +120,7 @@ const sendBatch = async (batch: JBatch): Promise<ethers.TransactionReceipt> => {
     currentNonce,
   );
   const data = depository.interface.encodeFunctionData('processBatch', [
+    ownerEntityId,
     signed.encodedBatch,
     signed.hankoData,
     signed.nextNonce,
@@ -132,7 +133,7 @@ const sendBatch = async (batch: JBatch): Promise<ethers.TransactionReceipt> => {
       ]),
     ),
   );
-  const transaction = await depository.processBatch(signed.encodedBatch, signed.hankoData, signed.nextNonce, overrides);
+  const transaction = await depository.processBatch(ownerEntityId, signed.encodedBatch, signed.hankoData, signed.nextNonce, overrides);
   const receipt = await transaction.wait();
   if (!receipt || receipt.status !== 1) throw new Error(`PUBLIC_PROOF_BATCH_FAILED:${transaction.hash}`);
   lastConfirmedBlock = Math.max(lastConfirmedBlock, receipt.blockNumber);
@@ -268,7 +269,7 @@ try {
     replayNonce - 1n,
   );
   await assertCustomError(
-    () => depository.processBatch.staticCall(replaySigned.encodedBatch, replaySigned.hankoData, replaySigned.nextNonce),
+    () => depository.processBatch.staticCall(ownerEntityId, replaySigned.encodedBatch, replaySigned.hankoData, replaySigned.nextNonce),
     'E2',
   );
 
@@ -342,7 +343,7 @@ try {
     tooEarlyNonce,
   );
   await assertCustomError(
-    () => depository.processBatch.staticCall(tooEarly.encodedBatch, tooEarly.hankoData, tooEarly.nextNonce),
+    () => depository.processBatch.staticCall(ownerEntityId, tooEarly.encodedBatch, tooEarly.hankoData, tooEarly.nextNonce),
     'E2',
   );
 

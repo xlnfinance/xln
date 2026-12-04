@@ -173,10 +173,11 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     const encodedLibraryAddressBatch = encodeJBatch(libraryAddressBatch);
     const libraryAddressOuter = buildSingleSignerHanko(
       initiator.entityId,
-      computeBatchHankoHash(BigInt(CHAIN_A), adapterA.addresses.depository, encodedLibraryAddressBatch, 1n),
+      computeBatchHankoHash(BigInt(CHAIN_A), adapterA.addresses.depository, initiator.entityId, encodedLibraryAddressBatch, 1n),
       initiator.privateKey,
     );
     const libraryContextFailure = await adapterA.depository.processBatch.staticCall(
+      initiator.entityId,
       encodedLibraryAddressBatch,
       libraryAddressOuter,
       1n,
@@ -197,13 +198,14 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     const encodedBatchA = encodeJBatch(batchA);
     const outerA = buildSingleSignerHanko(
       initiator.entityId,
-      computeBatchHankoHash(BigInt(CHAIN_A), adapterA.addresses.depository, encodedBatchA, 1n),
+      computeBatchHankoHash(BigInt(CHAIN_A), adapterA.addresses.depository, initiator.entityId, encodedBatchA, 1n),
       initiator.privateKey,
     );
-    await adapterA.processBatch(encodedBatchA, outerA, 1n);
+    await adapterA.processBatch(initiator.entityId, encodedBatchA, outerA, 1n);
     expect((await adapterA.getAccountInfo(initiator.entityId, counterparty.entityId)).nonce).toBe(1n);
 
     const outerReplayFailure = await adapterB.depository.processBatch.staticCall(
+      initiator.entityId,
       encodedBatchA,
       outerA,
       1n,
@@ -212,20 +214,20 @@ describe('On-chain Hanko cross-chain replay protection', () => {
       (error: unknown) => error,
     );
     expect(outerReplayFailure).toBeInstanceOf(Error);
-    // A 65-byte Hanko is the identity of whoever signed *this* digest. Over the
-    // chain-B digest the chain-A signature recovers an unowned address, so the
-    // batch runs as that stranger entity and dies at the settlement party check
-    // (E7) instead of at Hanko verification; the initiator is never touched.
-    expect(outerReplayFailure instanceof Error ? outerReplayFailure.message : '').toContain('E7');
+    // Epoch 2B-2 binds explicit entityId into the batch Hanko digest and asserts
+    // verifiedEntityId == entityId before running any batch item, so replaying
+    // a chain-A outer Hanko on chain B fails immediately at Hanko verification (E4).
+    expect(outerReplayFailure instanceof Error ? outerReplayFailure.message : '').toContain('E4');
     expect(await adapterB.getEntityNonce(initiator.entityId)).toBe(0n);
     expect((await adapterB.getAccountInfo(initiator.entityId, counterparty.entityId)).nonce).toBe(0n);
 
     const freshOuterB = buildSingleSignerHanko(
       initiator.entityId,
-      computeBatchHankoHash(BigInt(CHAIN_B), adapterB.addresses.depository, encodedBatchA, 1n),
+      computeBatchHankoHash(BigInt(CHAIN_B), adapterB.addresses.depository, initiator.entityId, encodedBatchA, 1n),
       initiator.privateKey,
     );
     const replayFailure = await adapterB.depository.processBatch.staticCall(
+      initiator.entityId,
       encodedBatchA,
       freshOuterB,
       1n,
@@ -246,12 +248,12 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     const encodedBatchB = encodeJBatch(batchB);
     const correctOuterB = buildSingleSignerHanko(
       initiator.entityId,
-      computeBatchHankoHash(BigInt(CHAIN_B), adapterB.addresses.depository, encodedBatchB, 1n),
+      computeBatchHankoHash(BigInt(CHAIN_B), adapterB.addresses.depository, initiator.entityId, encodedBatchB, 1n),
       initiator.privateKey,
     );
     // processBatch returns nothing; a non-reverting staticCall is the acceptance signal.
-    await adapterB.depository.processBatch.staticCall(encodedBatchB, correctOuterB, 1n);
-    await adapterB.processBatch(encodedBatchB, correctOuterB, 1n);
+    await adapterB.depository.processBatch.staticCall(initiator.entityId, encodedBatchB, correctOuterB, 1n);
+    await adapterB.processBatch(initiator.entityId, encodedBatchB, correctOuterB, 1n);
     expect((await adapterB.getAccountInfo(initiator.entityId, counterparty.entityId)).nonce).toBe(1n);
 
     // The 1-of-1 initiator board: its hash is the lazy entity id, and its

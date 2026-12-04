@@ -47,7 +47,7 @@ export async function fundNativeOrchestratorFixture(data: string, api: string, o
       assert(await adapter.getErc20Allowance(token.evm, owner, graph.contracts.depository) >= total);
       const foundation = zeroPadValue('0x01', 32);
       const signed = prepareSignedBatch(batch, foundation, getBytes(key), BigInt(graph.chainId), graph.contracts.depository, await adapter.getEntityNonce(foundation));
-      const receipt = await adapter.processBatch(signed.encodedBatch, signed.hankoData, signed.nextNonce);
+      const receipt = await adapter.processBatch(foundation, signed.encodedBatch, signed.hankoData, signed.nextNonce);
       await Bun.write(`${out}/mesh-funding.json`, JSON.stringify({ total: String(total), receipt, entities }, (_, value) => typeof value === 'bigint' ? String(value) : value));
     }
     for (const entity of entities) {

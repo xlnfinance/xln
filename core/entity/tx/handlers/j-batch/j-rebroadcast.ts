@@ -166,6 +166,7 @@ export async function handleJRebroadcast(
   const batchHash = computeBatchHankoHash(
     jurisdiction.chainId,
     jurisdiction.depositoryAddress,
+    newState.entityId,
     encodedBatch,
     BigInt(sent.entityNonce),
   );

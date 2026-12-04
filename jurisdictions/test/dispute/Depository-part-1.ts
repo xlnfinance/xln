@@ -55,11 +55,12 @@ async function signDepositoryBatch(
   privateKey: string,
   batch: Record<string, unknown>,
   nonce?: bigint,
-): Promise<{ encodedBatch: string; hankoData: string; nonce: bigint; batchHash: string }> {
+): Promise<{ entityId: string; encodedBatch: string; hankoData: string; nonce: bigint; batchHash: string }> {
   const encodedBatch = encodeBatch(batch);
   const nextNonce = nonce ?? (await depository.entityNonces(entityId)) + 1n;
-  const batchHash = await computeDepositoryBatchHash(depository, encodedBatch, nextNonce);
+  const batchHash = await computeDepositoryBatchHash(depository, entityId, encodedBatch, nextNonce);
   return {
+    entityId,
     encodedBatch,
     hankoData: buildSingleSignerHanko(entityId, batchHash, privateKey),
     nonce: nextNonce,
@@ -277,7 +278,7 @@ describe('Depository', () => {
           })),
         }),
       );
-      await target.connect(left.signer).processBatch(funding.encodedBatch, funding.hankoData, funding.nonce);
+      await target.connect(left.signer).processBatch(funding.entityId, funding.encodedBatch, funding.hankoData, funding.nonce);
     }
     const finalProofbody = proofBody(offdeltas, tokenIds, transformers);
     const finalProofbodyHash = proofBodyHash(finalProofbody);
@@ -308,7 +309,7 @@ describe('Depository', () => {
         ],
       }),
     );
-    await target.connect(left.signer).processBatch(start.encodedBatch, start.hankoData, start.nonce);
+    await target.connect(left.signer).processBatch(start.entityId, start.encodedBatch, start.hankoData, start.nonce);
     await advancePastDisputeTimeout(target, left.entityId, right.entityId);
     const finalization = {
       counterentity: right.entityId,
@@ -431,9 +432,9 @@ describe('Depository', () => {
     });
     const encodedBatch = encodeBatch(batch);
     const nonce = (await depository.entityNonces(fromEntity)) + 1n;
-    const batchHash = await computeDepositoryBatchHash(depository, encodedBatch, nonce);
+    const batchHash = await computeDepositoryBatchHash(depository, fromEntity, encodedBatch, nonce);
     const hankoData = buildSingleSignerHanko(fromEntity, batchHash, deriveHardhatPrivateKey(0));
-    await expect(depository.connect(user0).processBatch(encodedBatch, hankoData, nonce)).to.not.revert(ethers);
+    await expect(depository.connect(user0).processBatch(fromEntity, encodedBatch, hankoData, nonce)).to.not.revert(ethers);
     const reserveFrom = await depository._reserves(fromEntity, tokenId);
     const reserveTo = await depository._reserves(toEntity, tokenId);
     expect(reserveFrom).to.equal(750n);
@@ -460,7 +461,7 @@ describe('Depository', () => {
       ],
     });
     const signed = await signDepositoryBatch(depository, actor.entityId, actor.privateKey, batch);
-    await expect(depository.connect(actor.signer).processBatch(signed.encodedBatch, signed.hankoData, signed.nonce))
+    await expect(depository.connect(actor.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce))
       .to.be.revertedWithCustomError(depository, 'E3');
     expect(await depository.entityNonces(actor.entityId)).to.equal(0n);
     expect(await depository._reserves(actor.entityId, tokenId)).to.equal(10n);
@@ -512,7 +513,7 @@ describe('Depository', () => {
       ],
     });
     const signed = await signDepositoryBatch(depository, left.entityId, left.privateKey, batch);
-    await expect(depository.connect(left.signer).processBatch(signed.encodedBatch, signed.hankoData, signed.nonce))
+    await expect(depository.connect(left.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce))
       .to.be.revertedWithCustomError(depository, 'E3');
     expect((await depository._accounts(accountKey)).nonce).to.equal(0n);
     expect(await depository._reserves(left.entityId, tokenId)).to.equal(0n);
@@ -529,7 +530,7 @@ describe('Depository', () => {
     });
     const invalid = await signDepositoryBatch(depository, left.entityId, left.privateKey, invalidBatch);
     await expect(
-      depository.connect(left.signer).processBatch(invalid.encodedBatch, invalid.hankoData, invalid.nonce),
+      depository.connect(left.signer).processBatch(invalid.entityId, invalid.encodedBatch, invalid.hankoData, invalid.nonce),
     ).to.be.revertedWithCustomError(depository, 'E4');
     expect(await depository.entityNonces(left.entityId)).to.equal(0n);
   });
@@ -552,7 +553,7 @@ describe('Depository', () => {
     });
     const deposit = await signDepositoryBatch(depository, actor.entityId, actor.privateKey, depositBatch);
     await expect(
-      depository.connect(user0).processBatch(deposit.encodedBatch, deposit.hankoData, deposit.nonce),
+      depository.connect(user0).processBatch(deposit.entityId, deposit.encodedBatch, deposit.hankoData, deposit.nonce),
     ).to.be.revertedWithCustomError(depository, 'E11');
     expect(await depository.getTokensLength()).to.equal(registryLengthBefore);
   });
@@ -586,7 +587,7 @@ describe('Depository', () => {
       ],
     });
     const deposit = await signDepositoryBatch(depository, actor.entityId, actor.privateKey, depositBatch);
-    await expect(depository.connect(user0).processBatch(deposit.encodedBatch, deposit.hankoData, deposit.nonce))
+    await expect(depository.connect(user0).processBatch(deposit.entityId, deposit.encodedBatch, deposit.hankoData, deposit.nonce))
       .to.emit(depository, 'HankoBatchProcessed')
       .withArgs(actor.entityId, deposit.batchHash, deposit.nonce);
     const erc20id = (await depository.getTokensLength()) - 1n;
@@ -596,7 +597,7 @@ describe('Depository', () => {
       reserveToExternalToken: [{ receivingEntity: recipientEntity, tokenId: erc20id, amount: 2_500n }],
     });
     const withdraw = await signDepositoryBatch(depository, actor.entityId, actor.privateKey, withdrawBatch);
-    await expect(depository.connect(user0).processBatch(withdraw.encodedBatch, withdraw.hankoData, withdraw.nonce))
+    await expect(depository.connect(user0).processBatch(withdraw.entityId, withdraw.encodedBatch, withdraw.hankoData, withdraw.nonce))
       .to.emit(depository, 'ReserveUpdated')
       .withArgs(actor.entityId, erc20id, 7_500n);
     expect(await depository._reserves(actor.entityId, erc20id)).to.equal(7_500n);
@@ -624,7 +625,7 @@ describe('Depository', () => {
       ],
     });
     const deposit = await signDepositoryBatch(depository, actor.entityId, actor.privateKey, depositBatch);
-    await expect(depository.connect(user0).processBatch(deposit.encodedBatch, deposit.hankoData, deposit.nonce))
+    await expect(depository.connect(user0).processBatch(deposit.entityId, deposit.encodedBatch, deposit.hankoData, deposit.nonce))
       .to.emit(depository, 'HankoBatchProcessed')
       .withArgs(actor.entityId, deposit.batchHash, deposit.nonce);
     const tokenId = (await depository.getTokensLength()) - 1n;
@@ -634,7 +635,7 @@ describe('Depository', () => {
       reserveToExternalToken: [{ receivingEntity: recipientEntity, tokenId, amount: 2_500n }],
     });
     const withdraw = await signDepositoryBatch(depository, actor.entityId, actor.privateKey, withdrawBatch);
-    await expect(depository.connect(user0).processBatch(withdraw.encodedBatch, withdraw.hankoData, withdraw.nonce))
+    await expect(depository.connect(user0).processBatch(withdraw.entityId, withdraw.encodedBatch, withdraw.hankoData, withdraw.nonce))
       .to.emit(depository, 'ReserveUpdated')
       .withArgs(actor.entityId, tokenId, 7_500n);
     expect(await depository._reserves(actor.entityId, tokenId)).to.equal(7_500n);
@@ -666,7 +667,7 @@ describe('Depository', () => {
         ],
       }),
     );
-    await depository.connect(user0).processBatch(deposit.encodedBatch, deposit.hankoData, deposit.nonce);
+    await depository.connect(user0).processBatch(deposit.entityId, deposit.encodedBatch, deposit.hankoData, deposit.nonce);
     const tokenId = (await depository.getTokensLength()) - 1n;
     const withdrawal = await signDepositoryBatch(
       depository,
@@ -676,18 +677,17 @@ describe('Depository', () => {
         reserveToExternalToken: [{ receivingEntity: recipientEntity, tokenId, amount: 2_500n }],
       }),
     );
-    await depository.connect(user0).processBatch(withdrawal.encodedBatch, withdrawal.hankoData, withdrawal.nonce);
+    await depository.connect(user0).processBatch(withdrawal.entityId, withdrawal.encodedBatch, withdrawal.hankoData, withdrawal.nonce);
     expect(await depository._reserves(actor.entityId, tokenId)).to.equal(7_500n);
     expect(await token.balanceOf(await depository.getAddress())).to.equal(7_500n);
     expect(await token.balanceOf(user1.address)).to.equal(2_500n);
   });
-  it('rejects fee-on-transfer ERC20 withdrawals without reducing reserve', async function () {
+  it('rejects fee-on-transfer ERC20 deposits at ingress instead of trapping reserves', async function () {
     const { depository } = await loadFixture(deployFixture);
     const FeeToken = await ethers.getContractFactory('FeeOnTransferERC20');
     const token = await FeeToken.deploy(1_000_000n);
     await token.waitForDeployment();
     const actor = lazyActor(user0, 0);
-    const recipientEntity = addressEntityId(user1.address);
     await listExternalToken(depository, 0, await token.getAddress(), 0);
     await token.approve(await depository.getAddress(), 10_000n);
     const depositBatch = emptyBatch({
@@ -703,18 +703,13 @@ describe('Depository', () => {
       ],
     });
     const deposit = await signDepositoryBatch(depository, actor.entityId, actor.privateKey, depositBatch);
-    await depository.connect(user0).processBatch(deposit.encodedBatch, deposit.hankoData, deposit.nonce);
-    const tokenId = (await depository.getTokensLength()) - 1n;
-    expect(await depository._reserves(actor.entityId, tokenId)).to.equal(9_900n);
-    const withdrawBatch = emptyBatch({
-      reserveToExternalToken: [{ receivingEntity: recipientEntity, tokenId, amount: 1_000n }],
-    });
-    const withdraw = await signDepositoryBatch(depository, actor.entityId, actor.privateKey, withdrawBatch);
     await expect(
-      depository.connect(user0).processBatch(withdraw.encodedBatch, withdraw.hankoData, withdraw.nonce),
-    ).to.be.revertedWithCustomError(depository, 'E11');
-    expect(await depository._reserves(actor.entityId, tokenId)).to.equal(9_900n);
-    expect(await token.balanceOf(user1.address)).to.equal(0n);
+      depository.connect(user0).processBatch(deposit.entityId, deposit.encodedBatch, deposit.hankoData, deposit.nonce),
+    ).to.be.revertedWithCustomError(depository, 'E3');
+    const tokenId = (await depository.getTokensLength()) - 1n;
+    expect(await depository._reserves(actor.entityId, tokenId)).to.equal(0n);
+    expect(await token.balanceOf(await depository.getAddress())).to.equal(0n);
+    expect(await token.balanceOf(user0.address)).to.equal(1_000_000n);
   });
   it('rejects zero-amount ERC721 withdrawals instead of transferring the NFT for free', async function () {
     const { depository, erc721 } = await loadFixture(deployFixture);
@@ -735,14 +730,14 @@ describe('Depository', () => {
       ],
     });
     const deposit = await signDepositoryBatch(depository, actor.entityId, actor.privateKey, depositBatch);
-    await depository.connect(user0).processBatch(deposit.encodedBatch, deposit.hankoData, deposit.nonce);
+    await depository.connect(user0).processBatch(deposit.entityId, deposit.encodedBatch, deposit.hankoData, deposit.nonce);
     const erc721id = (await depository.getTokensLength()) - 1n;
     const withdrawBatch = emptyBatch({
       reserveToExternalToken: [{ receivingEntity: recipientEntity, tokenId: erc721id, amount: 0n }],
     });
     const withdraw = await signDepositoryBatch(depository, actor.entityId, actor.privateKey, withdrawBatch);
     await expect(
-      depository.connect(user0).processBatch(withdraw.encodedBatch, withdraw.hankoData, withdraw.nonce),
+      depository.connect(user0).processBatch(withdraw.entityId, withdraw.encodedBatch, withdraw.hankoData, withdraw.nonce),
     ).to.be.revertedWithCustomError(depository, 'E1');
     expect(await erc721.ownerOf(1)).to.equal(await depository.getAddress());
     expect(await depository._reserves(actor.entityId, erc721id)).to.equal(1n);
@@ -765,14 +760,14 @@ describe('Depository', () => {
         amount: 1n,
       }],
     }));
-    await depository.connect(user0).processBatch(deposit.encodedBatch, deposit.hankoData, deposit.nonce);
+    await depository.connect(user0).processBatch(deposit.entityId, deposit.encodedBatch, deposit.hankoData, deposit.nonce);
     const tokenId = (await depository.getTokensLength()) - 1n;
     await token.setNoop(true);
     const withdrawal = await signDepositoryBatch(depository, actor.entityId, actor.privateKey, emptyBatch({
       reserveToExternalToken: [{ receivingEntity: recipientEntity, tokenId, amount: 1n }],
     }));
     await expect(
-      depository.connect(user0).processBatch(withdrawal.encodedBatch, withdrawal.hankoData, withdrawal.nonce),
+      depository.connect(user0).processBatch(withdrawal.entityId, withdrawal.encodedBatch, withdrawal.hankoData, withdrawal.nonce),
     ).to.be.revertedWithCustomError(depository, 'E11');
     expect(await token.ownerOf(1)).to.equal(await depository.getAddress());
     expect(await depository._reserves(actor.entityId, tokenId)).to.equal(1n);
@@ -795,14 +790,14 @@ describe('Depository', () => {
         amount: 10n,
       }],
     }));
-    await depository.connect(user0).processBatch(deposit.encodedBatch, deposit.hankoData, deposit.nonce);
+    await depository.connect(user0).processBatch(deposit.entityId, deposit.encodedBatch, deposit.hankoData, deposit.nonce);
     const tokenId = (await depository.getTokensLength()) - 1n;
     await token.setNoop(true);
     const withdrawal = await signDepositoryBatch(depository, actor.entityId, actor.privateKey, emptyBatch({
       reserveToExternalToken: [{ receivingEntity: recipientEntity, tokenId, amount: 4n }],
     }));
     await expect(
-      depository.connect(user0).processBatch(withdrawal.encodedBatch, withdrawal.hankoData, withdrawal.nonce),
+      depository.connect(user0).processBatch(withdrawal.entityId, withdrawal.encodedBatch, withdrawal.hankoData, withdrawal.nonce),
     ).to.be.revertedWithCustomError(depository, 'E11');
     expect(await token.balanceOf(await depository.getAddress(), 1)).to.equal(10n);
     expect(await depository._reserves(actor.entityId, tokenId)).to.equal(10n);
@@ -817,12 +812,12 @@ describe('Depository', () => {
       reserveToReserve: [{ receivingEntity: recipient, tokenId, amount: 100n }],
     });
     const first = await signDepositoryBatch(depository, actor.entityId, actor.privateKey, firstBatch);
-    await depository.connect(user0).processBatch(first.encodedBatch, first.hankoData, first.nonce);
+    await depository.connect(user0).processBatch(first.entityId, first.encodedBatch, first.hankoData, first.nonce);
     expect(await depository.entityNonces(actor.entityId)).to.equal(1n);
     await expect(
-      depository.connect(user0).processBatch(first.encodedBatch, first.hankoData, first.nonce),
+      depository.connect(user0).processBatch(first.entityId, first.encodedBatch, first.hankoData, first.nonce),
     ).to.be.revertedWithCustomError(depository, 'E2');
-    await expect(depository.connect(user0).processBatch(first.encodedBatch, first.hankoData, 2n)).to.revert(ethers);
+    await expect(depository.connect(user0).processBatch(first.entityId, first.encodedBatch, first.hankoData, 2n)).to.revert(ethers);
     const secondBatch = emptyBatch({
       reserveToReserve: [{ receivingEntity: recipient, tokenId, amount: 25n }],
     });
@@ -830,10 +825,10 @@ describe('Depository', () => {
     const tamperedBatch = emptyBatch({
       reserveToReserve: [{ receivingEntity: recipient, tokenId, amount: 26n }],
     });
-    await expect(depository.connect(user0).processBatch(encodeBatch(tamperedBatch), second.hankoData, second.nonce)).to
+    await expect(depository.connect(user0).processBatch(second.entityId, encodeBatch(tamperedBatch), second.hankoData, second.nonce)).to
       .revert(ethers);
     expect(await depository.entityNonces(actor.entityId)).to.equal(1n);
-    await depository.connect(user0).processBatch(second.encodedBatch, second.hankoData, second.nonce);
+    await depository.connect(user0).processBatch(second.entityId, second.encodedBatch, second.hankoData, second.nonce);
     expect(await depository.entityNonces(actor.entityId)).to.equal(2n);
     expect(await depository._reserves(actor.entityId, tokenId)).to.equal(875n);
     expect(await depository._reserves(recipient, tokenId)).to.equal(125n);
@@ -877,7 +872,7 @@ describe('Depository', () => {
     const signed = await signDepositoryBatch(depository, left.entityId, left.privateKey, batch);
     const settleResponse = await depository
       .connect(left.signer)
-      .processBatch(signed.encodedBatch, signed.hankoData, signed.nonce);
+      .processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce);
     await expect(settleResponse).to.emit(depository, 'AccountSettled');
     // Exactly one ReserveUpdated per mutated reserve side (left decrease + right increase).
     await expect(settleResponse)
@@ -931,7 +926,7 @@ describe('Depository', () => {
     expect(await depository._reserves(right.entityId, tokenId)).to.equal(125n);
     const replay = await signDepositoryBatch(depository, left.entityId, left.privateKey, batch);
     await expect(
-      depository.connect(left.signer).processBatch(replay.encodedBatch, replay.hankoData, replay.nonce),
+      depository.connect(left.signer).processBatch(replay.entityId, replay.encodedBatch, replay.hankoData, replay.nonce),
     ).to.be.revertedWithCustomError(depository, 'E2');
     expect((await depository._accounts(acctKey)).nonce).to.equal(settlementNonce);
     expect(await depository.entityNonces(left.entityId)).to.equal(1n);
@@ -961,7 +956,7 @@ describe('Depository', () => {
     });
     const signed = await signDepositoryBatch(depository, left.entityId, left.privateKey, batch);
     await expect(
-      depository.connect(left.signer).processBatch(signed.encodedBatch, signed.hankoData, signed.nonce),
+      depository.connect(left.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce),
     ).to.be.revertedWithCustomError(depository, 'E2');
     expect(await depository.entityNonces(left.entityId)).to.equal(0n);
     expect((await depository._accounts(acctKey)).nonce).to.equal(0n);
@@ -994,6 +989,7 @@ describe('Depository', () => {
       const candidate = await signDepositoryBatch(depository, left.entityId, left.privateKey, unsafeBatch);
       await expect(
         depository.connect(left.signer).processBatch(
+          candidate.entityId,
           candidate.encodedBatch,
           candidate.hankoData,
           candidate.nonce,
@@ -1054,7 +1050,7 @@ describe('Depository', () => {
       }],
     }));
     await expect(
-      depository.connect(left.signer).processBatch('0x', '0x', maxSafeNonce + 1n),
+      depository.connect(left.signer).processBatch(left.entityId, '0x', '0x', maxSafeNonce + 1n),
     ).to.be.revertedWithCustomError(depository, 'E10');
     expect(await depository.entityNonces(left.entityId)).to.equal(0n);
     expect((await depository._accounts(acctKey)).nonce).to.equal(0n);
@@ -1072,7 +1068,7 @@ describe('Depository', () => {
     await expect(
       depository
         .connect(dispute.left.signer)
-        .processBatch(dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce),
+        .processBatch(dispute.final.entityId, dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce),
     )
       .to.emit(depository, 'DisputeFinalized')
       .withArgs(
@@ -1139,7 +1135,7 @@ describe('Depository', () => {
       emptyBatch({ settlements: [settlement] }),
     );
     await expect(
-      depository.connect(left.signer).processBatch(signed.encodedBatch, signed.hankoData, signed.nonce),
+      depository.connect(left.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce),
     ).to.be.revertedWithPanic(0x11);
     expect(await depository._reserves(left.entityId, tokenId)).to.equal(UINT256_MAX);
     expect(await depository._reserves(right.entityId, tokenId)).to.equal(1n);
@@ -1170,7 +1166,7 @@ describe('Depository', () => {
     );
     await depository
       .connect(left.signer)
-      .processBatch(fundMax.encodedBatch, fundMax.hankoData, fundMax.nonce);
+      .processBatch(fundMax.entityId, fundMax.encodedBatch, fundMax.hankoData, fundMax.nonce);
     const acctKey = await accountKeyFor(depository, left.entityId, right.entityId);
     expect((await depository._collaterals(acctKey, tokenId)).collateral).to.equal(UINT256_MAX);
     // Further R2C into the same collateral bucket must hit E8 (accumulation).
@@ -1191,7 +1187,7 @@ describe('Depository', () => {
     await expect(
       depository
         .connect(right.signer)
-        .processBatch(overflowR2c.encodedBatch, overflowR2c.hankoData, overflowR2c.nonce),
+        .processBatch(overflowR2c.entityId, overflowR2c.encodedBatch, overflowR2c.hankoData, overflowR2c.nonce),
     ).to.be.revertedWithPanic(0x11);
     expect((await depository._collaterals(acctKey, tokenId)).collateral).to.equal(UINT256_MAX);
     expect(await depository._reserves(right.entityId, tokenId)).to.equal(2n);
@@ -1222,7 +1218,7 @@ describe('Depository', () => {
       emptyBatch({ settlements: [settlement] }),
     );
     await expect(
-      depository.connect(left.signer).processBatch(signed.encodedBatch, signed.hankoData, signed.nonce),
+      depository.connect(left.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce),
     ).to.be.revertedWithPanic(0x11);
     expect((await depository._collaterals(acctKey, tokenId)).collateral).to.equal(UINT256_MAX);
     expect(await depository._reserves(right.entityId, tokenId)).to.equal(2n);
@@ -1244,7 +1240,7 @@ describe('Depository', () => {
     const unsignedBatch = emptyBatch({ settlements: [unsignedSettlement] });
     const unsigned = await signDepositoryBatch(depository, left.entityId, left.privateKey, unsignedBatch);
     await expect(
-      depository.connect(left.signer).processBatch(unsigned.encodedBatch, unsigned.hankoData, unsigned.nonce),
+      depository.connect(left.signer).processBatch(unsigned.entityId, unsigned.encodedBatch, unsigned.hankoData, unsigned.nonce),
     ).to.be.revertedWithCustomError(depository, 'E4');
     expect((await depository._accounts(acctKey)).nonce).to.equal(0n);
     expect(await depository.entityNonces(left.entityId)).to.equal(0n);
@@ -1256,7 +1252,7 @@ describe('Depository', () => {
     const signedBatch = emptyBatch({ settlements: [signedSettlement] });
     const signed = await signDepositoryBatch(depository, left.entityId, left.privateKey, signedBatch);
     await expect(
-      depository.connect(left.signer).processBatch(signed.encodedBatch, signed.hankoData, signed.nonce),
+      depository.connect(left.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce),
     ).to.be.revertedWithCustomError(depository, 'E2');
     expect((await depository._accounts(acctKey)).nonce).to.equal(0n);
     expect(await depository.entityNonces(left.entityId)).to.equal(0n);
@@ -1278,7 +1274,7 @@ describe('Depository', () => {
     const fundCollateral = await signDepositoryBatch(depository, left.entityId, left.privateKey, fundCollateralBatch);
     await depository
       .connect(left.signer)
-      .processBatch(fundCollateral.encodedBatch, fundCollateral.hankoData, fundCollateral.nonce);
+      .processBatch(fundCollateral.entityId, fundCollateral.encodedBatch, fundCollateral.hankoData, fundCollateral.nonce);
     const acctKey = await accountKeyFor(depository, left.entityId, right.entityId);
     const collateralState = await depository._collaterals(acctKey, tokenId);
     expect(collateralState.collateral).to.equal(100n);
@@ -1304,7 +1300,7 @@ describe('Depository', () => {
       ],
     });
     const start = await signDepositoryBatch(depository, left.entityId, left.privateKey, startBatch);
-    await depository.connect(left.signer).processBatch(start.encodedBatch, start.hankoData, start.nonce);
+    await depository.connect(left.signer).processBatch(start.entityId, start.encodedBatch, start.hankoData, start.nonce);
     expect((await depository._accounts(acctKey)).disputeHash).to.not.equal(ethers.ZeroHash);
     const settlementNonce = 2n;
     const settlementDiffs = [
@@ -1335,7 +1331,7 @@ describe('Depository', () => {
     });
     const settlement = await signDepositoryBatch(depository, left.entityId, left.privateKey, settlementBatch);
     await expect(
-      depository.connect(left.signer).processBatch(settlement.encodedBatch, settlement.hankoData, settlement.nonce),
+      depository.connect(left.signer).processBatch(settlement.entityId, settlement.encodedBatch, settlement.hankoData, settlement.nonce),
     ).to.be.revertedWithCustomError(depository, 'E6');
     const c2rDiffs = [
       {
@@ -1364,7 +1360,7 @@ describe('Depository', () => {
     });
     const c2r = await signDepositoryBatch(depository, left.entityId, left.privateKey, c2rBatch);
     await expect(
-      depository.connect(left.signer).processBatch(c2r.encodedBatch, c2r.hankoData, c2r.nonce),
+      depository.connect(left.signer).processBatch(c2r.entityId, c2r.encodedBatch, c2r.hankoData, c2r.nonce),
     ).to.be.revertedWithCustomError(depository, 'E6');
     expect((await depository._accounts(acctKey)).nonce).to.equal(disputeNonce);
     expect(await depository._reserves(left.entityId, tokenId)).to.equal(200n);
@@ -1393,7 +1389,7 @@ describe('Depository', () => {
     const accountKey = await accountKeyFor(depository, left.entityId, right.entityId);
 
     await expect(
-      depository.connect(left.signer).processBatch(signed.encodedBatch, signed.hankoData, signed.nonce),
+      depository.connect(left.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce),
     ).to.be.revertedWithCustomError(depository, 'E3');
     expect(await depository._reserves(left.entityId, tokenId)).to.equal(0n);
     expect((await depository._accounts(accountKey)).nonce).to.equal(0n);
@@ -1444,7 +1440,7 @@ describe('Depository', () => {
     const signed = await signDepositoryBatch(depository, left.entityId, left.privateKey, batch);
 
     await expect(
-      depository.connect(left.signer).processBatch(signed.encodedBatch, signed.hankoData, signed.nonce),
+      depository.connect(left.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce),
     ).to.be.revertedWithCustomError(depository, 'E2');
 
     expect(await depository.entityNonces(left.entityId)).to.equal(0n);
@@ -1469,7 +1465,7 @@ describe('Depository', () => {
     const signed = await signDepositoryBatch(depository, actor.entityId, actor.privateKey, batch);
 
     await expect(
-      depository.connect(actor.signer).processBatch(signed.encodedBatch, signed.hankoData, signed.nonce),
+      depository.connect(actor.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce),
     ).to.be.revertedWithCustomError(depository, 'E10');
 
     expect(await depository.entityNonces(actor.entityId)).to.equal(0n);
@@ -1500,7 +1496,7 @@ describe('Depository', () => {
     );
 
     await expect(
-      depository.connect(actor.signer).processBatch(signed.encodedBatch, signed.hankoData, signed.nonce),
+      depository.connect(actor.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce),
     ).to.be.revertedWithCustomError(depository, 'E10');
     expect(await depository.entityNonces(actor.entityId)).to.equal(0n);
   });
@@ -1522,7 +1518,7 @@ describe('Depository', () => {
     const signed = await signDepositoryBatch(depository, actor.entityId, actor.privateKey, batch);
 
     await expect(
-      depository.connect(actor.signer).processBatch(signed.encodedBatch, signed.hankoData, signed.nonce),
+      depository.connect(actor.signer).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce),
     ).to.be.revertedWithCustomError(depository, 'E10');
 
     expect(await depository.entityNonces(actor.entityId)).to.equal(0n);
@@ -1551,7 +1547,7 @@ describe('Depository', () => {
     );
     await depository
       .connect(left.signer)
-      .processBatch(validFunding.encodedBatch, validFunding.hankoData, validFunding.nonce);
+      .processBatch(validFunding.entityId, validFunding.encodedBatch, validFunding.hankoData, validFunding.nonce);
 
     const poison = await signDepositoryBatch(
       depository,
@@ -1568,7 +1564,7 @@ describe('Depository', () => {
     await expect(
       depository
         .connect(attacker.signer)
-        .processBatch(poison.encodedBatch, poison.hankoData, poison.nonce),
+        .processBatch(poison.entityId, poison.encodedBatch, poison.hankoData, poison.nonce),
     ).to.be.revertedWithCustomError(depository, 'E1');
 
     const acctKey = await accountKeyFor(depository, left.entityId, right.entityId);
@@ -1595,7 +1591,7 @@ describe('Depository', () => {
     const fundCollateral = await signDepositoryBatch(depository, left.entityId, left.privateKey, fundCollateralBatch);
     await depository
       .connect(left.signer)
-      .processBatch(fundCollateral.encodedBatch, fundCollateral.hankoData, fundCollateral.nonce);
+      .processBatch(fundCollateral.entityId, fundCollateral.encodedBatch, fundCollateral.hankoData, fundCollateral.nonce);
 
     const acctKey = await accountKeyFor(depository, left.entityId, right.entityId);
     const collateralBefore = await depository._collaterals(acctKey, tokenId);
@@ -1624,7 +1620,7 @@ describe('Depository', () => {
     const start = await signDepositoryBatch(depository, left.entityId, left.privateKey, startBatch);
     const startResponse = await depository
       .connect(left.signer)
-      .processBatch(start.encodedBatch, start.hankoData, start.nonce);
+      .processBatch(start.entityId, start.encodedBatch, start.hankoData, start.nonce);
     await expect(startResponse).to.emit(depository, 'DisputeStarted');
 
     const startReceipt = await startResponse.wait();
@@ -1684,7 +1680,7 @@ describe('Depository', () => {
     await expect(
       depository
         .connect(left.signer)
-        .processBatch(starterFinal.encodedBatch, starterFinal.hankoData, starterFinal.nonce),
+        .processBatch(starterFinal.entityId, starterFinal.encodedBatch, starterFinal.hankoData, starterFinal.nonce),
     ).to.be.revertedWithCustomError(depository, 'E2');
 
     const counterpartyFinalization = {
@@ -1709,7 +1705,7 @@ describe('Depository', () => {
     // starter delay adoption of a state it already signed.
     expect(BigInt(await time.latest())).to.be.lessThan(disputeTimeout);
 
-    await expect(depository.connect(right.signer).processBatch(final.encodedBatch, final.hankoData, final.nonce))
+    await expect(depository.connect(right.signer).processBatch(final.entityId, final.encodedBatch, final.hankoData, final.nonce))
       .to.emit(depository, 'DisputeFinalized')
       .withArgs(
         right.entityId,
@@ -1764,7 +1760,7 @@ describe('Depository', () => {
         ],
       }),
     );
-    await depository.connect(left.signer).processBatch(fund.encodedBatch, fund.hankoData, fund.nonce);
+    await depository.connect(left.signer).processBatch(fund.entityId, fund.encodedBatch, fund.hankoData, fund.nonce);
 
     const acctKey = await accountKeyFor(depository, left.entityId, right.entityId);
     const settlementNonce = 1n;
@@ -1799,7 +1795,7 @@ describe('Depository', () => {
         ],
       }),
     );
-    await depository.connect(left.signer).processBatch(settlement.encodedBatch, settlement.hankoData, settlement.nonce);
+    await depository.connect(left.signer).processBatch(settlement.entityId, settlement.encodedBatch, settlement.hankoData, settlement.nonce);
 
     const afterCooperative = await depository._collaterals(acctKey, tokenId);
     expect((await depository._accounts(acctKey)).nonce).to.equal(settlementNonce);
@@ -1833,7 +1829,7 @@ describe('Depository', () => {
       left.privateKey,
       emptyBatch({ disputeStarts: [disputeStart] }),
     );
-    await depository.connect(left.signer).processBatch(start.encodedBatch, start.hankoData, start.nonce);
+    await depository.connect(left.signer).processBatch(start.entityId, start.encodedBatch, start.hankoData, start.nonce);
 
     const finalSig = signEntityHash(
       left.entityId,
@@ -1858,7 +1854,7 @@ describe('Depository', () => {
       right.privateKey,
       emptyBatch({ disputeFinalizations: [finalization] }),
     );
-    await depository.connect(right.signer).processBatch(finalize.encodedBatch, finalize.hankoData, finalize.nonce);
+    await depository.connect(right.signer).processBatch(finalize.entityId, finalize.encodedBatch, finalize.hankoData, finalize.nonce);
 
     const afterDispute = await depository._collaterals(acctKey, tokenId);
     expect((await depository._accounts(acctKey)).nonce).to.equal(nextNonceEpoch(finalNonce));
@@ -1874,7 +1870,7 @@ describe('Depository', () => {
       emptyBatch({ disputeStarts: [disputeStart] }),
     );
     await expect(
-      depository.connect(left.signer).processBatch(replay.encodedBatch, replay.hankoData, replay.nonce),
+      depository.connect(left.signer).processBatch(replay.entityId, replay.encodedBatch, replay.hankoData, replay.nonce),
     ).to.be.revertedWithCustomError(depository, 'E2');
   });
 
@@ -1913,7 +1909,7 @@ describe('Depository', () => {
         ],
       });
       const start = await signDepositoryBatch(depository, left.entityId, left.privateKey, startBatch);
-      await depository.connect(left.signer).processBatch(start.encodedBatch, start.hankoData, start.nonce);
+      await depository.connect(left.signer).processBatch(start.entityId, start.encodedBatch, start.hankoData, start.nonce);
       return { depository, left, right, acctKey, initialNonce, initialProofbody, initialProofbodyHash };
     }
 
@@ -1943,7 +1939,7 @@ describe('Depository', () => {
         cooperative: false,
       };
       const final = await signFinalBatch(depository, left, finalization);
-      await depository.connect(left.signer).processBatch(final.encodedBatch, final.hankoData, final.nonce);
+      await depository.connect(left.signer).processBatch(final.entityId, final.encodedBatch, final.hankoData, final.nonce);
       expect(
         (await depository._accounts(await accountKeyFor(depository, left.entityId, right.entityId))).disputeHash,
       ).to.equal(ethers.ZeroHash);
@@ -1967,7 +1963,7 @@ describe('Depository', () => {
       };
       const final = await signFinalBatch(depository, left, finalization);
       await expect(
-        depository.connect(left.signer).processBatch(final.encodedBatch, final.hankoData, final.nonce),
+        depository.connect(left.signer).processBatch(final.entityId, final.encodedBatch, final.hankoData, final.nonce),
       ).to.be.revertedWithCustomError(depository, 'E9');
     }
 
@@ -1989,7 +1985,7 @@ describe('Depository', () => {
       };
       const final = await signFinalBatch(depository, left, finalization);
       await expect(
-        depository.connect(left.signer).processBatch(final.encodedBatch, final.hankoData, final.nonce),
+        depository.connect(left.signer).processBatch(final.entityId, final.encodedBatch, final.hankoData, final.nonce),
       ).to.be.revertedWithCustomError(depository, 'E9');
     }
 
@@ -2011,7 +2007,7 @@ describe('Depository', () => {
       };
       const final = await signFinalBatch(depository, left, finalization);
       await expect(
-        depository.connect(left.signer).processBatch(final.encodedBatch, final.hankoData, final.nonce),
+        depository.connect(left.signer).processBatch(final.entityId, final.encodedBatch, final.hankoData, final.nonce),
       ).to.be.revertedWithCustomError(depository, 'E9');
     }
 
@@ -2039,7 +2035,7 @@ describe('Depository', () => {
         cooperative: false,
       };
       const final = await signFinalBatch(depository, right, finalization);
-      await depository.connect(right.signer).processBatch(final.encodedBatch, final.hankoData, final.nonce);
+      await depository.connect(right.signer).processBatch(final.entityId, final.encodedBatch, final.hankoData, final.nonce);
       expect(
         (await depository._accounts(await accountKeyFor(depository, left.entityId, right.entityId))).nonce,
       ).to.equal(nextNonceEpoch(finalNonce));
@@ -2070,7 +2066,7 @@ describe('Depository', () => {
       };
       const final = await signFinalBatch(depository, right, finalization);
       await expect(
-        depository.connect(right.signer).processBatch(final.encodedBatch, final.hankoData, final.nonce),
+        depository.connect(right.signer).processBatch(final.entityId, final.encodedBatch, final.hankoData, final.nonce),
       ).to.be.revertedWithCustomError(depository, 'E9');
     }
   });
@@ -2132,7 +2128,7 @@ describe('Depository', () => {
       ],
     });
     const start = await signDepositoryBatch(depository, left.entityId, left.privateKey, startBatch);
-    await depository.connect(left.signer).processBatch(start.encodedBatch, start.hankoData, start.nonce);
+    await depository.connect(left.signer).processBatch(start.entityId, start.encodedBatch, start.hankoData, start.nonce);
     await advancePastDisputeTimeout(depository, left.entityId, right.entityId);
 
     const finalization = {
@@ -2155,7 +2151,7 @@ describe('Depository', () => {
     );
 
     await expect(
-      depository.connect(left.signer).processBatch(final.encodedBatch, final.hankoData, final.nonce),
+      depository.connect(left.signer).processBatch(final.entityId, final.encodedBatch, final.hankoData, final.nonce),
     ).to.emit(depository, 'DisputeFinalized');
     expect((await depository._accounts(acctKey)).disputeHash).to.equal(ethers.ZeroHash);
     expect(await depository._reserves(left.entityId, 1n)).to.equal(0n);
@@ -2200,7 +2196,7 @@ describe('Depository', () => {
     try {
       const startTx = await depository
         .connect(left.signer)
-        .processBatch(start.encodedBatch, start.hankoData, start.nonce, { gasLimit: 15_000_000n });
+        .processBatch(start.entityId, start.encodedBatch, start.hankoData, start.nonce, { gasLimit: 15_000_000n });
       await startTx.wait();
     } catch (error) {
       expect(String(error)).to.contain('E10');
@@ -2232,7 +2228,7 @@ describe('Depository', () => {
     await expect(
       depository
         .connect(left.signer)
-        .processBatch(final.encodedBatch, final.hankoData, final.nonce, { gasLimit: 15_000_000n }),
+        .processBatch(final.entityId, final.encodedBatch, final.hankoData, final.nonce, { gasLimit: 15_000_000n }),
     ).to.emit(depository, 'DisputeFinalized');
     expect((await depository._accounts(acctKey)).disputeHash).to.equal(ethers.ZeroHash);
   });
@@ -2280,7 +2276,7 @@ describe('Depository', () => {
     await expect(
       depository
         .connect(left.signer)
-        .processBatch(start.encodedBatch, start.hankoData, start.nonce, { gasLimit: 15_000_000n }),
+        .processBatch(start.entityId, start.encodedBatch, start.hankoData, start.nonce, { gasLimit: 15_000_000n }),
     ).to.be.revertedWithCustomError(depository, 'E10');
     expect((await depository._accounts(acctKey)).disputeHash).to.equal(ethers.ZeroHash);
   });
@@ -2334,7 +2330,7 @@ describe('Depository', () => {
       await expect(
         target
           .connect(dispute.left.signer)
-          .processBatch(dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce, {
+          .processBatch(dispute.final.entityId, dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce, {
             gasLimit: 15_000_000n,
           }),
         failureMode,
@@ -2369,7 +2365,7 @@ describe('Depository', () => {
     // Measure the starvation limit instead of hardcoding it: bisect eth_call for the least gas at which
     // this exact finalization succeeds. One gas below, the caller cannot cover the transformer budget
     // (argument decode + settlement reserve) and must get exactly the budget error, never a starved run.
-    const finalizeArgs = [dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce] as const;
+    const finalizeArgs = [dispute.final.entityId, dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce] as const;
     const finalizer = depository.connect(dispute.left.signer);
     const succeeds = (gasLimit: bigint) => finalizer.processBatch.staticCall(...finalizeArgs, { gasLimit })
       .then(() => true, () => false);
@@ -2386,7 +2382,7 @@ describe('Depository', () => {
     await expect(
       depository
         .connect(dispute.left.signer)
-        .processBatch(dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce, {
+        .processBatch(dispute.final.entityId, dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce, {
           gasLimit: 15_000_000n,
         }),
     ).to.emit(depository, 'DisputeFinalized');
@@ -2430,7 +2426,7 @@ describe('Depository', () => {
     await expect(
       depository
         .connect(dispute.left.signer)
-        .processBatch(oversizedFinal.encodedBatch, oversizedFinal.hankoData, oversizedFinal.nonce, {
+        .processBatch(oversizedFinal.entityId, oversizedFinal.encodedBatch, oversizedFinal.hankoData, oversizedFinal.nonce, {
           gasLimit: 15_000_000n,
         }),
     ).to.be.revertedWithCustomError(depository, 'E10');
@@ -2438,7 +2434,7 @@ describe('Depository', () => {
 
     const tx = await depository
       .connect(dispute.left.signer)
-      .processBatch(dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce, {
+      .processBatch(dispute.final.entityId, dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce, {
         gasLimit: 15_000_000n,
       });
     const receipt = await tx.wait();
@@ -2469,7 +2465,7 @@ describe('Depository', () => {
 
     const tx = await depository
       .connect(dispute.left.signer)
-      .processBatch(dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce, {
+      .processBatch(dispute.final.entityId, dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce, {
         gasLimit: 15_000_000n,
       });
     const receipt = await tx.wait();
@@ -2512,7 +2508,7 @@ describe('Depository', () => {
     await expect(
       depository
         .connect(dispute.left.signer)
-        .processBatch(dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce, {
+        .processBatch(dispute.final.entityId, dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce, {
           gasLimit: 15_000_000n,
         }),
     ).to.be.revertedWithCustomError(depository, 'TransformerExecutionFailed');
@@ -2551,7 +2547,7 @@ describe('Depository', () => {
       await expect(
         target
           .connect(dispute.left.signer)
-          .processBatch(dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce),
+          .processBatch(dispute.final.entityId, dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce),
       ).to.be.revertedWithCustomError(target, 'TransformerExecutionFailed');
       expect((await target._accounts(dispute.accountKey)).disputeHash).to.not.equal(ethers.ZeroHash);
     }
@@ -2588,7 +2584,7 @@ describe('Depository', () => {
 
     const tx = await depository
       .connect(dispute.left.signer)
-      .processBatch(dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce, {
+      .processBatch(dispute.final.entityId, dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce, {
         gasLimit: 15_000_000n,
       });
     const receipt = await tx.wait();
@@ -2620,6 +2616,7 @@ describe('Depository', () => {
       ],
     }], { leftArguments: abi.encode(['bytes[]'], [[encodeDeltaTransformerArguments(Array(1_000).fill(65_535))]]) });
     const tx = await depository.connect(dispute.left.signer).processBatch(
+      dispute.final.entityId,
       dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce, { gasLimit: 15_000_000n },
     );
     const receipt = await tx.wait();
@@ -2667,7 +2664,7 @@ describe('Depository', () => {
     );
     const tx = await depository
       .connect(dispute.left.signer)
-      .processBatch(dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce, {
+      .processBatch(dispute.final.entityId, dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce, {
         gasLimit: 15_000_000n,
       });
     const receipt = await tx.wait();
@@ -2721,7 +2718,7 @@ describe('Depository', () => {
       await loadFixture(deployFixture);
       const start = await startBatch(offdelta);
       await expect(
-        depository.connect(left.signer).processBatch(start.encodedBatch, start.hankoData, start.nonce),
+        depository.connect(left.signer).processBatch(start.entityId, start.encodedBatch, start.hankoData, start.nonce),
       ).to.emit(depository, 'DisputeStarted');
       expect((await depository._accounts(accountKey)).disputeHash).to.not.equal(ethers.ZeroHash);
       expect(await depository.entityNonces(left.entityId)).to.equal(1n);
@@ -2784,7 +2781,7 @@ describe('Depository', () => {
 
     const tx = await depository
       .connect(dispute.right.signer)
-      .processBatch(nonstarterFinal.encodedBatch, nonstarterFinal.hankoData, nonstarterFinal.nonce, {
+      .processBatch(nonstarterFinal.entityId, nonstarterFinal.encodedBatch, nonstarterFinal.hankoData, nonstarterFinal.nonce, {
         gasLimit: 15_000_000n,
       });
     const receipt = await tx.wait();
@@ -2814,7 +2811,7 @@ describe('Depository', () => {
     const fundCollateral = await signDepositoryBatch(depository, left.entityId, left.privateKey, fundCollateralBatch);
     await depository
       .connect(left.signer)
-      .processBatch(fundCollateral.encodedBatch, fundCollateral.hankoData, fundCollateral.nonce);
+      .processBatch(fundCollateral.entityId, fundCollateral.encodedBatch, fundCollateral.hankoData, fundCollateral.nonce);
 
     const acctKey = await accountKeyFor(depository, left.entityId, right.entityId);
     const initialProofbody = proofBody([0n], [tokenId]);
@@ -2839,7 +2836,7 @@ describe('Depository', () => {
       ],
     });
     const start = await signDepositoryBatch(depository, left.entityId, left.privateKey, startBatch);
-    await depository.connect(left.signer).processBatch(start.encodedBatch, start.hankoData, start.nonce);
+    await depository.connect(left.signer).processBatch(start.entityId, start.encodedBatch, start.hankoData, start.nonce);
 
     const finalNonce = 2n;
     const finalProofbody = proofBody([-200n], [tokenId]);

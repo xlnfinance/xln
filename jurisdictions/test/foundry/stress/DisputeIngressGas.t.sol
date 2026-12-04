@@ -38,8 +38,8 @@ contract DisputeIngressGasTest is DisputeGasFixture {
       }
       bytes memory encoded = abi.encode(funding);
       uint256 nonce = dep.entityNonces(entity[2]) + 1;
-      bytes memory sig = _hanko(2, XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce));
-      dep.processBatch(encoded, sig, nonce);
+      bytes memory sig = _hanko(2, XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[2], encoded, nonce));
+      dep.processBatch(entity[2], encoded, sig, nonce);
       assertEq(dep._reserves(entity[2], tokenId), 0, "donor deliberately spends its own shares");
       (uint256 collateral,) = dep._collaterals(XlnHanko.accountKey(entity[0], entity[1]), tokenId);
       assertEq(collateral, 2, "unsolicited custody is not signed asset admission");

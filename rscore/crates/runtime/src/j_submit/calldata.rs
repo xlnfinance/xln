@@ -27,6 +27,7 @@ fn selector(signature: &[u8]) -> [u8; 4] {
 
 fn process_batch_params() -> Vec<ethabi::ParamType> {
     vec![
+        ethabi::ParamType::FixedBytes(32),
         ethabi::ParamType::Bytes,
         ethabi::ParamType::Bytes,
         ethabi::ParamType::Uint(256),
@@ -47,7 +48,7 @@ fn watchtower_params() -> Vec<ethabi::ParamType> {
 /// `processBatch` and `watchtowerCounterDispute`.
 pub(crate) fn dispute_call_selectors() -> [[u8; 4]; 2] {
     [
-        selector(b"processBatch(bytes,bytes,uint256)"),
+        selector(b"processBatch(bytes32,bytes,bytes,uint256)"),
         selector(WATCHTOWER_COUNTER_DISPUTE_SIGNATURE),
     ]
 }
@@ -60,12 +61,16 @@ pub fn decode_process_batch_calldata(
     }
     let values = ethabi::decode(&process_batch_params(), &calldata[4..])
         .map_err(|error| JSubmitError::Rpc(error.to_string()))?;
-    let (Token::Bytes(encoded), Token::Bytes(hanko), Token::Uint(nonce)) =
-        (&values[0], &values[1], &values[2])
+    let (Token::FixedBytes(entity_bytes), Token::Bytes(encoded), Token::Bytes(hanko), Token::Uint(nonce)) =
+        (&values[0], &values[1], &values[2], &values[3])
     else {
         return Err(JSubmitError::Transaction("process-batch-arity"));
     };
-    if process_batch_calldata(encoded, hanko, *nonce) != calldata {
+    let entity_id: [u8; 32] = entity_bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| JSubmitError::Transaction("process-batch-entity"))?;
+    if process_batch_calldata(&entity_id, encoded, hanko, *nonce) != calldata {
         return Err(JSubmitError::Transaction("process-batch-non-canonical"));
     }
     let batch = decode_j_batch(encoded)?;

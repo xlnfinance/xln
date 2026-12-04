@@ -237,13 +237,14 @@ export const encodeCooperativeDisputeProofHankoPayload = (
 
 export const encodeDepositoryBatchHankoPayload = (
   domain: DepositoryHankoDomain,
+  entityId: string,
   encodedBatch: string,
   nonce: number | bigint,
 ): string => {
   const [chainId, depositoryAddress] = requireDepositoryDomain(domain);
   return ethers.solidityPacked(
-    ['bytes32', 'uint256', 'address', 'bytes', 'uint256'],
-    [DEPOSITORY_BATCH_HANKO_DOMAIN, chainId, depositoryAddress, encodedBatch, requireUint(nonce, 'NONCE')],
+    ['bytes32', 'uint256', 'address', 'bytes32', 'bytes', 'uint256'],
+    [DEPOSITORY_BATCH_HANKO_DOMAIN, chainId, depositoryAddress, entityId, encodedBatch, requireUint(nonce, 'NONCE')],
   );
 };
 

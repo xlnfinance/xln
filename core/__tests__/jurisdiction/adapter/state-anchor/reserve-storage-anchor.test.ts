@@ -132,14 +132,14 @@ test('history reserve fold and eth_getProof storage agree after mints, signed R2
   batch.reserveToReserve.push({ receivingEntity: payee, tokenId: 1, amount: 300n });
   batch.reserveToReserve.push({ receivingEntity: payee, tokenId: 2, amount: 500n });
   const signed = prepareSignedBatch(batch, payer, signer.privateKey, BigInt(CHAIN_ID), jAdapter.addresses.depository, 0n);
-  await jAdapter.processBatch(signed.encodedBatch, signed.hankoData, signed.nextNonce);
+  await jAdapter.processBatch(payer, signed.encodedBatch, signed.hankoData, signed.nextNonce);
   // Reserve-to-collateral also emits AccountSettled carrying both reserves.
   const collateral = createEmptyBatch();
   collateral.reserveToCollateral.push({ tokenId: 1, receivingEntity: payer, pairs: [{ entity: payee, amount: 200n }] });
   const signedCollateral = prepareSignedBatch(
     collateral, payer, signer.privateKey, BigInt(CHAIN_ID), jAdapter.addresses.depository, signed.nextNonce,
   );
-  await jAdapter.processBatch(signedCollateral.encodedBatch, signedCollateral.hankoData, signedCollateral.nextNonce);
+  await jAdapter.processBatch(payer, signedCollateral.encodedBatch, signedCollateral.hankoData, signedCollateral.nextNonce);
   const settled = await mined();
   expect(settled.number).toBeGreaterThan(funded.number);
 
@@ -230,7 +230,7 @@ test('nonce fold and eth_getProof storage agree after signed batches; Foundation
     const batch = createEmptyBatch();
     batch.reserveToReserve.push({ receivingEntity: idle, tokenId: 1, amount: 1n });
     const signed = prepareSignedBatch(batch, entityId, signer.privateKey, BigInt(CHAIN_ID), jAdapter.addresses.depository, nonce);
-    await jAdapter.processBatch(signed.encodedBatch, signed.hankoData, signed.nextNonce);
+    await jAdapter.processBatch(entityId, signed.encodedBatch, signed.hankoData, signed.nextNonce);
     nonce = signed.nextNonce;
   }
   const tip = await mined();

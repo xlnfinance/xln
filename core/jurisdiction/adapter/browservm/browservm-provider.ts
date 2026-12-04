@@ -1442,20 +1442,22 @@ export class BrowserVMProvider {
   }
 
   /** Process batch (Hanko) - calls Depository.processBatch() directly (no TS logic duplication) */
-  async processBatch(encodedBatch: string, hankoData: string, nonce: bigint): Promise<JEvent[]> {
-    return this.processBatchWithSigner(encodedBatch, hankoData, nonce, this.deployerPrivKey);
+  async processBatch(entityId: string, encodedBatch: string, hankoData: string, nonce: bigint): Promise<JEvent[]> {
+    return this.processBatchWithSigner(entityId, encodedBatch, hankoData, nonce, this.deployerPrivKey);
   }
 
   async processBatchAs(
+    entityId: string,
     encodedBatch: string,
     hankoData: string,
     nonce: bigint,
     txPrivKey: Uint8Array,
   ): Promise<JEvent[]> {
-    return this.processBatchWithSigner(encodedBatch, hankoData, nonce, txPrivKey);
+    return this.processBatchWithSigner(entityId, encodedBatch, hankoData, nonce, txPrivKey);
   }
 
   private async processBatchWithSigner(
+    entityId: string,
     encodedBatch: string,
     hankoData: string,
     nonce: bigint,
@@ -1469,7 +1471,8 @@ export class BrowserVMProvider {
 
     // BrowserVM submits as admin to mirror J-machine execution (Hanko still enforced on-chain).
     // Call Depository.processBatch() - ALL logic in Solidity (single source of truth)
-    const callData = this.depositoryInterface.encodeFunctionData('processBatch', [encodedBatch, hankoData, nonce]);
+    const paddedEntityId = toEntityId(entityId);
+    const callData = this.depositoryInterface.encodeFunctionData('processBatch', [paddedEntityId, encodedBatch, hankoData, nonce]);
 
     const { tx, result } = await this.runTxWithNonce(
       createAddressFromPrivateKey(txPrivKey),
@@ -1492,6 +1495,7 @@ export class BrowserVMProvider {
         const batchHash = computeBatchHankoHash(
           BigInt(this.common.chainId()),
           this.depositoryAddress.toString(),
+          paddedEntityId,
           encodedBatch,
           nonce,
         );
@@ -1763,6 +1767,7 @@ export class BrowserVMProvider {
       currentEntityNonce,
     );
     return this.processBatchWithSigner(
+      entityId,
       encodedBatch,
       hankoData,
       nextNonce,

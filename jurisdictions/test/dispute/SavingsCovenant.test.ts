@@ -18,8 +18,8 @@ const YEAR_MS = 365 * TERM_MS;
 const submit = async (stand: Stand, actor: Pair['left'], batch: Record<string, unknown>) => {
   const encoded = encodeBatch(batch);
   const nonce = actor.nonce + 1n;
-  const signature = buildSingleSignerHanko(actor.entityId, hashDepositoryBatchHankoPayload(stand.domain, encoded, nonce), actor.privateKey);
-  const receipt = await (await stand.target.processBatch(encoded, signature, nonce, { gasLimit: 5_000_000 })).wait();
+  const signature = buildSingleSignerHanko(actor.entityId, hashDepositoryBatchHankoPayload(stand.domain, actor.entityId, encoded, nonce), actor.privateKey);
+  const receipt = await (await stand.target.processBatch(actor.entityId, encoded, signature, nonce, { gasLimit: 5_000_000 })).wait();
   if (!receipt || receipt.status !== 1) throw new Error('SAVINGS_BATCH_FAILED');
   actor.nonce = nonce;
   return receipt;

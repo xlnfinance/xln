@@ -150,13 +150,14 @@ export const emptyBatch = (overrides: Record<string, unknown> = {}): Record<stri
 
 export const computeDepositoryBatchHash = async (
   depository: { getAddress(): Promise<string> },
+  entityId: string,
   encodedBatch: string,
   nonce: bigint,
 ): Promise<string> => {
   const chainId = BigInt((await ethers.provider.getNetwork()).chainId);
   return ethers.keccak256(ethers.solidityPacked(
-    ['bytes32', 'uint256', 'address', 'bytes', 'uint256'],
-    [BATCH_DOMAIN_SEPARATOR, chainId, await depository.getAddress(), encodedBatch, nonce]
+    ['bytes32', 'uint256', 'address', 'bytes32', 'bytes', 'uint256'],
+    [BATCH_DOMAIN_SEPARATOR, chainId, await depository.getAddress(), entityId, encodedBatch, nonce]
   ));
 };
 

@@ -135,15 +135,18 @@ const submitBatch = async (
   try {
     const externalBatch = batch.externalTokenToReserve.length > 0;
     const hankoData = compactHankoForChain(batchData.hankoSignature, batchData.batchHash);
+    const entityId = toEntityId(jTx.entityId);
     const events =
       externalBatch && options.signerPrivateKey
         ? await context.browserVM.processBatchAs(
+            entityId,
             batchData.encodedBatch,
             hankoData,
             BigInt(batchData.entityNonce),
             options.signerPrivateKey,
           )
         : await context.browserVM.processBatch(
+            entityId,
             batchData.encodedBatch,
             hankoData,
             BigInt(batchData.entityNonce),

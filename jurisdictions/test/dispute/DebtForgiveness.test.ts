@@ -147,10 +147,10 @@ describe('Depository current-debt forgiveness', () => {
       }],
     });
     const encodedBatch = encodeBatch(batch);
-    const batchHash = await computeDepositoryBatchHash(harness, encodedBatch, 1n);
+    const batchHash = await computeDepositoryBatchHash(harness, left.entityId, encodedBatch, 1n);
     const hanko = buildSingleSignerHanko(left.entityId, batchHash, left.privateKey);
 
-    await expect(harness.processBatch(encodedBatch, hanko, 1n))
+    await expect(harness.processBatch(left.entityId, encodedBatch, hanko, 1n))
       .to.be.revertedWithCustomError(harness, 'E2');
     expect(await harness.entityNonces(left.entityId)).to.equal(0n);
     expect((await harness._accounts(accountKey)).nonce).to.equal(0n);

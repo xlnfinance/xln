@@ -319,7 +319,7 @@ describe('EntityProvider board rotation grace', function () {
 
     const encodedBatch = encodeBatch(emptyBatch());
     const nonce = 1n;
-    const digest = await computeDepositoryBatchHash(depository, encodedBatch, nonce);
+    const digest = await computeDepositoryBatchHash(depository, entityId, encodedBatch, nonce);
     const previousBoardHanko = buildSingleSignerHanko(
       entityId,
       digest,
@@ -331,11 +331,11 @@ describe('EntityProvider board rotation grace', function () {
       deriveHardhatPrivateKey(2),
     );
 
-    await expect(depository.processBatch(encodedBatch, previousBoardHanko, nonce))
+    await expect(depository.processBatch(entityId, encodedBatch, previousBoardHanko, nonce))
       .to.be.revertedWithCustomError(depository, 'E4');
     expect(await depository.entityNonces(entityId)).to.equal(0n);
 
-    await expect(depository.processBatch(encodedBatch, currentBoardHanko, nonce))
+    await expect(depository.processBatch(entityId, encodedBatch, currentBoardHanko, nonce))
       .to.emit(depository, 'HankoBatchProcessed')
       .withArgs(entityId, digest, nonce);
     expect(await depository.entityNonces(entityId)).to.equal(nonce);
@@ -370,8 +370,9 @@ describe('EntityProvider board rotation grace', function () {
       nonce: bigint,
     ) => {
       const encodedBatch = encodeBatch(batch);
-      const digest = await computeDepositoryBatchHash(depository, encodedBatch, nonce);
+      const digest = await computeDepositoryBatchHash(depository, signerEntity, encodedBatch, nonce);
       return {
+        entityId: signerEntity,
         encodedBatch,
         hanko: buildSingleSignerHanko(signerEntity, digest, signerKey),
       };
@@ -387,7 +388,7 @@ describe('EntityProvider board rotation grace', function () {
         pairs: [{ entity: entityId, amount: 2n }],
       }],
     }), 1n);
-    await depository.processBatch(funding.encodedBatch, funding.hanko, 1n);
+    await depository.processBatch(funding.entityId, funding.encodedBatch, funding.hanko, 1n);
 
     const initiatorIsLeft = BigInt(initiator) < BigInt(entityId);
     const c2rDiffs = [{
@@ -405,7 +406,7 @@ describe('EntityProvider board rotation grace', function () {
       c2r(buildSingleSignerHanko(entityId, c2rDigest, oldBoardKey)),
       2n,
     );
-    await expect(depository.processBatch(oldC2r.encodedBatch, oldC2r.hanko, 2n))
+    await expect(depository.processBatch(oldC2r.entityId, oldC2r.encodedBatch, oldC2r.hanko, 2n))
       .to.be.revertedWithCustomError(depository, 'E4');
     expect((await depository._accounts(accountKey)).nonce).to.equal(0n);
 
@@ -413,7 +414,7 @@ describe('EntityProvider board rotation grace', function () {
       c2r(buildSingleSignerHanko(entityId, c2rDigest, currentBoardKey)),
       2n,
     );
-    await expect(depository.processBatch(currentC2r.encodedBatch, currentC2r.hanko, 2n))
+    await expect(depository.processBatch(currentC2r.entityId, currentC2r.encodedBatch, currentC2r.hanko, 2n))
       .to.emit(depository, 'AccountSettled');
     expect((await depository._accounts(accountKey)).nonce).to.equal(1n);
 
@@ -444,7 +445,7 @@ describe('EntityProvider board rotation grace', function () {
       settlement(buildSingleSignerHanko(entityId, settlementDigest, oldBoardKey)),
       3n,
     );
-    await expect(depository.processBatch(oldSettlement.encodedBatch, oldSettlement.hanko, 3n))
+    await expect(depository.processBatch(oldSettlement.entityId, oldSettlement.encodedBatch, oldSettlement.hanko, 3n))
       .to.be.revertedWithCustomError(depository, 'E4');
     expect((await depository._accounts(accountKey)).nonce).to.equal(1n);
 
@@ -452,7 +453,7 @@ describe('EntityProvider board rotation grace', function () {
       settlement(buildSingleSignerHanko(entityId, settlementDigest, currentBoardKey)),
       3n,
     );
-    await expect(depository.processBatch(currentSettlement.encodedBatch, currentSettlement.hanko, 3n))
+    await expect(depository.processBatch(currentSettlement.entityId, currentSettlement.encodedBatch, currentSettlement.hanko, 3n))
       .to.emit(depository, 'AccountSettled');
     expect((await depository._accounts(accountKey)).nonce).to.equal(2n);
 
@@ -482,7 +483,7 @@ describe('EntityProvider board rotation grace', function () {
       disputeStart(buildSingleSignerHanko(entityId, startDigest, oldBoardKey)),
       4n,
     );
-    await expect(depository.processBatch(oldStart.encodedBatch, oldStart.hanko, 4n))
+    await expect(depository.processBatch(oldStart.entityId, oldStart.encodedBatch, oldStart.hanko, 4n))
       .to.emit(depository, 'DisputeStarted');
     const openedAccount = await depository._accounts(accountKey);
     expect(openedAccount.disputeHash).to.not.equal(ethers.ZeroHash);
@@ -519,6 +520,7 @@ describe('EntityProvider board rotation grace', function () {
       1n,
     );
     await expect(depository.processBatch(
+      historicalStart.entityId,
       historicalStart.encodedBatch,
       historicalStart.hanko,
       1n,
@@ -550,6 +552,7 @@ describe('EntityProvider board rotation grace', function () {
       1n,
     );
     await expect(depository.processBatch(
+      historicalFinal.entityId,
       historicalFinal.encodedBatch,
       historicalFinal.hanko,
       1n,
@@ -607,8 +610,9 @@ describe('EntityProvider board rotation grace', function () {
         starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',
       }],
     }));
-    const startBatchHash = await computeDepositoryBatchHash(depository, startBatch, 1n);
+    const startBatchHash = await computeDepositoryBatchHash(depository, counterentity, startBatch, 1n);
     await depository.processBatch(
+      counterentity,
       startBatch,
       buildSingleSignerHanko(counterentity, startBatchHash, deriveHardhatPrivateKey(4)),
       1n,

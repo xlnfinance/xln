@@ -289,7 +289,7 @@ test('watcher canonical audit proves the finalized registry against storage and 
   const signedR2r = prepareSignedBatch(
     r2r, entityId, ethers.hexlify(getSignerPrivateKey(env, SIGNER_ID)), BigInt(CHAIN_ID), jAdapter.addresses.depository, 0n,
   );
-  await jAdapter.processBatch(signedR2r.encodedBatch, signedR2r.hankoData, signedR2r.nextNonce);
+  await jAdapter.processBatch(entityId, signedR2r.encodedBatch, signedR2r.hankoData, signedR2r.nextNonce);
   const movedAt = Number(await provider.getBlockNumber());
   const liveState = () => env.state.eReplicas.get(`${entityId}:${SIGNER_ID}`)!.state;
   for (let attempt = 0; attempt < 10 && Number(liveState().lastFinalizedJHeight) < movedAt; attempt += 1) {

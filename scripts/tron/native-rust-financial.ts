@@ -108,7 +108,7 @@ try {
   fund.externalTokenToReserve.push({ entity: identity.entityId, contractAddress: token.evm, tokenType: 0, externalTokenId: 0n, internalTokenId: 1, amount });
   const foundation = zeroPadValue('0x01', 32);
   const signed = prepareSignedBatch(fund, foundation, getBytes(`0x${foundationKey}`), BigInt(adapter.chainId), adapter.addresses.depository, await adapter.getEntityNonce(foundation));
-  const deposit = await adapter.processBatch(signed.encodedBatch, signed.hankoData, signed.nextNonce);
+  const deposit = await adapter.processBatch(foundation, signed.encodedBatch, signed.hankoData, signed.nextNonce);
   await wait('Rust committed funded reserve', async () => (await get('/api/health')).bootstrapReserves.tokens.some(row => row.tokenId === 1 && row.current === String(amount)));
   const command = { commandId: 'native-tvm-financial-withdrawal', entityInputs: [{ entityId: identity.entityId, signerId: identity.signerId, entityTxs: [
     { type: 'r2e', data: { tokenId: 1, amount, receivingEntity: zeroPadValue(identity.signerId, 32) } },

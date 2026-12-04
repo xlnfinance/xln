@@ -71,9 +71,9 @@ export const pairFor = (stand: Stand, group: number): Pair => {
 const submit = async (stand: Stand, actor: Actor, batch: Record<string, unknown>) => {
   const encoded = encodeBatch(batch);
   actor.nonce += 1n;
-  const hash = hashDepositoryBatchHankoPayload(stand.domain, encoded, actor.nonce);
+  const hash = hashDepositoryBatchHankoPayload(stand.domain, actor.entityId, encoded, actor.nonce);
   const hanko = buildSingleSignerHanko(actor.entityId, hash, actor.privateKey);
-  const receipt = await (await stand.target.processBatch(encoded, hanko, actor.nonce)).wait();
+  const receipt = await (await stand.target.processBatch(actor.entityId, encoded, hanko, actor.nonce)).wait();
   if (!receipt || receipt.status !== 1) throw new Error(`ENTITLEMENT_BATCH_FAILED:${actor.entityId}`);
   return receipt;
 };

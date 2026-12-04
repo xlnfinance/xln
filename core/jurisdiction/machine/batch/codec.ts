@@ -78,7 +78,8 @@ export const decodeJBatch = (encodedBatch: string): JBatch => {
 export const computeBatchHankoHash = (
   chainId: bigint,
   depositoryAddress: string,
+  entityId: string,
   encodedBatch: string,
   nonce: bigint,
 ): string =>
-  hashDepositoryBatchHankoPayload({ chainId, depositoryAddress }, encodedBatch, nonce);
+  hashDepositoryBatchHankoPayload({ chainId, depositoryAddress }, entityId, encodedBatch, nonce);

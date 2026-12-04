@@ -100,8 +100,10 @@ library NftCustody {
       uint256 beforeBalance = ICustodyERC20(token).balanceOf(address(this));
       _safeERC20Call(token, abi.encodeWithSelector(ICustodyERC20.transferFrom.selector, msg.sender, address(this), amount));
       uint256 afterBalance = ICustodyERC20(token).balanceOf(address(this));
-      if (afterBalance <= beforeBalance) revert E3();
-      return afterBalance - beforeBalance;
+      // Match withdrawToken's exact custody-delta invariant: reject fee-on-transfer
+      // ERC-20 deposits at the gate so user funds can never become trapped in custody.
+      if (afterBalance < beforeBalance || afterBalance - beforeBalance != amount) revert E3();
+      return amount;
     }
     if (tokenType == 1) {
       INftCustodyERC721 nft = INftCustodyERC721(token);

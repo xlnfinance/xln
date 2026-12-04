@@ -2,6 +2,7 @@ import { authorizedEvmFeeLimits, signedEvmFeeLimits, withinEvmFeeLimits } from '
 import { validateEvmReplacement } from './evm/evm-fees';
 import { validateTronReplacement } from '../../jurisdiction/adapter/operations/tron-replacement';
 import { completedJSubmitAttempt } from './j-submit-state';
+import { toEntityId } from '../../protocol/identity';
 import { ethers } from 'ethers';
 import { Depository__factory } from '../../../jurisdictions/typechain-types';
 import { compactHankoForChain } from '../../hanko/short';
@@ -32,7 +33,7 @@ export const validatePreparedJBatch = (env: RuntimeReplica, jurisdictionName: st
   // operator keys and RPC nonce allocation are not consensus state.
   validatePreparedTransaction(raw, { nativeTron, from: decoded.from, to: address, value: 0n,
     nonce: decoded.nonce, chainId: BigInt(jurisdiction.chainId), data: contract.encodeFunctionData('processBatch', [
-      batch.data.encodedBatch, compactHankoForChain(batch.data.hankoSignature, batch.data.batchHash), BigInt(batch.data.entityNonce),
+      toEntityId(batch.entityId), batch.data.encodedBatch, compactHankoForChain(batch.data.hankoSignature, batch.data.batchHash), BigInt(batch.data.entityNonce),
     ]) });
 };
 

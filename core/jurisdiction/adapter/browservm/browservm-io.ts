@@ -99,9 +99,9 @@ export const createBrowserVmIoMethods = (
   async getDebts(entityId, tokenId) {
     return await browserVM.getDebts(entityId, tokenId);
   },
-  async processBatch(encodedBatch, hankoData, nonce) {
+  async processBatch(entityId, encodedBatch, hankoData, nonce) {
     return receiptFromEvents(
-      await browserVM.processBatch(encodedBatch, hankoData, nonce),
+      await browserVM.processBatch(entityId, encodedBatch, hankoData, nonce),
     );
   },
   async enforceDebts(entityId, tokenId, maxIterations) {

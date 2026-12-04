@@ -141,6 +141,7 @@ describe('J submit crash recovery', () => {
     }
     await jadapter.stopWatchingAndWait?.();
     await jadapter.processBatch(
+      sealedAttempt.entityId,
       sealedAttempt.data.encodedBatch,
       sealedAttempt.data.hankoSignature,
       BigInt(sealedAttempt.data.entityNonce),

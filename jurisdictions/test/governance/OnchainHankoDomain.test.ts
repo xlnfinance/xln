@@ -183,11 +183,11 @@ describe('canonical on-chain Hanko domains', function () {
       {
         bytes: await hankoCodec.encodeBatchHankoPayloadForDomain(
           DEPOSITORY_BATCH_HANKO_DOMAIN, vector.chainId, vector.depositoryAddress,
-          vector.encodedBatch, vector.batchNonce,
+          vector.leftEntity, vector.encodedBatch, vector.batchNonce,
         ),
         hash: await hankoCodec.computeBatchHankoHashForDomain(
           DEPOSITORY_BATCH_HANKO_DOMAIN, vector.chainId, vector.depositoryAddress,
-          vector.encodedBatch, vector.batchNonce,
+          vector.leftEntity, vector.encodedBatch, vector.batchNonce,
         ),
         expectedBytes: ONCHAIN_HANKO_GOLDEN_PAYLOADS.batch,
         expectedHash: ONCHAIN_HANKO_GOLDEN_HASHES.batch,
@@ -412,13 +412,13 @@ describe('canonical on-chain Hanko domains', function () {
       },
       {
         solidityBytes: await hankoCodec.encodeBatchHankoPayloadForDomain(
-          DEPOSITORY_BATCH_HANKO_DOMAIN, chainId, depositoryAddress, '0x1234abcd', 8,
+          DEPOSITORY_BATCH_HANKO_DOMAIN, chainId, depositoryAddress, left, '0x1234abcd', 8,
         ),
         solidityHash: await hankoCodec.computeBatchHankoHashForDomain(
-          DEPOSITORY_BATCH_HANKO_DOMAIN, chainId, depositoryAddress, '0x1234abcd', 8,
+          DEPOSITORY_BATCH_HANKO_DOMAIN, chainId, depositoryAddress, left, '0x1234abcd', 8,
         ),
-        tsBytes: encodeDepositoryBatchHankoPayload(depositoryDomain, '0x1234abcd', 8),
-        tsHash: hashDepositoryBatchHankoPayload(depositoryDomain, '0x1234abcd', 8),
+        tsBytes: encodeDepositoryBatchHankoPayload(depositoryDomain, left, '0x1234abcd', 8),
+        tsHash: hashDepositoryBatchHankoPayload(depositoryDomain, left, '0x1234abcd', 8),
       },
     ];
     for (const vector of accountVectors) {
@@ -635,9 +635,9 @@ describe('canonical on-chain Hanko domains', function () {
     const batch = emptyBatch();
     const encodedBatch = encodeBatch(batch);
     const lazyEntityId = singleSignerLazyEntityId(recipient.address);
-    const batchHash = hashDepositoryBatchHankoPayload(depositoryDomain, encodedBatch, 1);
+    const batchHash = hashDepositoryBatchHankoPayload(depositoryDomain, lazyEntityId, encodedBatch, 1);
     const batchHanko = buildSingleSignerHanko(lazyEntityId, batchHash, deriveHardhatPrivateKey(2));
-    await expect(depository.processBatch(encodedBatch, batchHanko, 1)).to.not.revert(ethers);
+    await expect(depository.processBatch(lazyEntityId, encodedBatch, batchHanko, 1)).to.not.revert(ethers);
     expect(await depository.entityNonces(lazyEntityId)).to.equal(1);
   });
 

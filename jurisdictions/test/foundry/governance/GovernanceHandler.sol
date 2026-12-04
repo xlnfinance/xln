@@ -101,8 +101,8 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
     });
     bytes memory encoded = abi.encode(b);
     uint256 nonce = dep.entityNonces(fromId) + 1;
-    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce);
-    try dep.processBatch(encoded, _signHanko(fromId, fromPk, h), nonce) {
+    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), fromId, encoded, nonce);
+    try dep.processBatch(fromId, encoded, _signHanko(fromId, fromPk, h), nonce) {
       totalTransfersAccepted++;
       return true;
     } catch {

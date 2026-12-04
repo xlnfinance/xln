@@ -8,10 +8,11 @@ library HankoEncoding {
     bytes32 domainSeparator,
     uint256 chainId,
     address contractAddress,
+    bytes32 entityId,
     bytes memory encodedBatch,
     uint256 nonce
   ) internal pure returns (bytes memory) {
-    return abi.encodePacked(domainSeparator, chainId, contractAddress, encodedBatch, nonce);
+    return abi.encodePacked(domainSeparator, chainId, contractAddress, entityId, encodedBatch, nonce);
   }
 
   function encodeCooperativeUpdate(

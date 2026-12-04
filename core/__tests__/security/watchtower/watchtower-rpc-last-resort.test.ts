@@ -266,6 +266,7 @@ const signDepositoryBatch = async (
   const batchHash = computeBatchHankoHash(
     BigInt(network.chainId),
     await depository.getAddress(),
+    entityId,
     encodedBatch,
     nextNonce,
   );
@@ -338,6 +339,7 @@ describe('watchtower rpc last-resort integration', () => {
     });
     const collateralSigned = await signDepositoryBatch(depository, watched.entityId, watched.privateKey, collateralBatch);
     await (await depository.connect(watched.wallet).processBatch(
+      watched.entityId,
       collateralSigned.encodedBatch,
       collateralSigned.hankoData,
       collateralSigned.nonce,
@@ -371,6 +373,7 @@ describe('watchtower rpc last-resort integration', () => {
       disputeStartBatch,
     );
     await (await depository.connect(counterparty.wallet).processBatch(
+      counterparty.entityId,
       disputeStartSigned.encodedBatch,
       disputeStartSigned.hankoData,
       disputeStartSigned.nonce,
@@ -630,6 +633,7 @@ describe('watchtower rpc last-resort integration', () => {
     });
     const collateralSigned = await signDepositoryBatch(depository, watched.entityId, watched.privateKey, collateralBatch);
     await (await depository.connect(watched.wallet).processBatch(
+      watched.entityId,
       collateralSigned.encodedBatch,
       collateralSigned.hankoData,
       collateralSigned.nonce,
@@ -661,6 +665,7 @@ describe('watchtower rpc last-resort integration', () => {
       disputeStartBatch,
     );
     await (await depository.connect(counterparty.wallet).processBatch(
+      counterparty.entityId,
       disputeStartSigned.encodedBatch,
       disputeStartSigned.hankoData,
       disputeStartSigned.nonce,
@@ -800,6 +805,7 @@ describe('watchtower rpc last-resort integration', () => {
     });
     const userFinalizeSigned = await signDepositoryBatch(depository, watched.entityId, watched.privateKey, userFinalizeBatch);
     await (await depository.connect(watched.wallet).processBatch(
+      watched.entityId,
       userFinalizeSigned.encodedBatch,
       userFinalizeSigned.hankoData,
       userFinalizeSigned.nonce,

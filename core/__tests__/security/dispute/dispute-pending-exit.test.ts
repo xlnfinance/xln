@@ -76,7 +76,7 @@ test.each(['none', 'ingress', 'seal', 'recovery'] as const)('review 2: Alice exi
     const fund = createEmptyBatch();
     fund.reserveToCollateral.push({ tokenId: 1, receivingEntity: alice.id, pairs: [{ entity: bob.id, amount: 100n }] });
     const funded = prepareSignedBatch(fund, alice.id, alice.wallet.privateKey, 31337n, adapter.addresses.depository, 0n);
-    await adapter.processBatch(funded.encodedBatch, funded.hankoData, funded.nextNonce);
+    await adapter.processBatch(alice.id, funded.encodedBatch, funded.hankoData, funded.nextNonce);
     expect(await adapter.getCollateral(alice.id, bob.id, 1)).toBe(100n);
 
     if (secretAt !== 'none') {
@@ -84,7 +84,7 @@ test.each(['none', 'ingress', 'seal', 'recovery'] as const)('review 2: Alice exi
       const bobFund = createEmptyBatch();
       bobFund.reserveToCollateral.push({ tokenId: 1, receivingEntity: bob.id, pairs: [{ entity: alice.id, amount: 100n }] });
       const signed = prepareSignedBatch(bobFund, bob.id, bob.wallet.privateKey, 31337n, adapter.addresses.depository, 0n);
-      await adapter.processBatch(signed.encodedBatch, signed.hankoData, signed.nextNonce);
+      await adapter.processBatch(bob.id, signed.encodedBatch, signed.hankoData, signed.nextNonce);
     }
     const start = createEmptyBatch();
     start.disputeStarts.push({
@@ -96,7 +96,7 @@ test.each(['none', 'ingress', 'seal', 'recovery'] as const)('review 2: Alice exi
     const signedStart = prepareSignedBatch(start, bob.id, bob.wallet.privateKey, 31337n, adapter.addresses.depository, secretAt === 'none' ? 0n : 1n);
     const vm = adapter.getBrowserVM()!;
     vm.beginJurisdictionBlock(100_000);
-    const receipt = await adapter.processBatch(signedStart.encodedBatch, signedStart.hankoData, signedStart.nextNonce);
+    const receipt = await adapter.processBatch(bob.id, signedStart.encodedBatch, signedStart.hankoData, signedStart.nextNonce);
     vm.endJurisdictionBlock();
     const raw = receipt.events.find(event => event.name === 'DisputeStarted')!;
     const event = rawEventToJEvents(raw, alice.id)[0]!;
@@ -139,7 +139,7 @@ test.each(['none', 'ingress', 'seal', 'recovery'] as const)('review 2: Alice exi
     if (secretAt === 'none') expect(signedExit.encodedBatch).toBe(encodeJBatch(expected));
     expect(hook.triggerAt).toBeLessThan(10_000_000);
     vm.beginJurisdictionBlock(hook.triggerAt);
-    const exit = await adapter.processBatch(signedExit.encodedBatch, signedExit.hankoData, signedExit.nextNonce);
+    const exit = await adapter.processBatch(alice.id, signedExit.encodedBatch, signedExit.hankoData, signedExit.nextNonce);
     vm.endJurisdictionBlock();
     expect(exit.events.some(event => event.name === 'DisputeFinalized')).toBe(true);
     expect(await adapter.getCollateral(alice.id, bob.id, 1)).toBe(0n);

@@ -128,7 +128,7 @@ try {
       tokenType: 0, externalTokenId: 0n, internalTokenId: 1, amount: 1_000_000n });
     const signed = prepareSignedBatch(batch, foundation, getBytes(privateKey), BigInt(adapter.chainId),
       adapter.addresses.depository, await adapter.getEntityNonce(foundation));
-    const fundingReceipt = await adapter.processBatch(signed.encodedBatch, signed.hankoData, signed.nextNonce);
+    const fundingReceipt = await adapter.processBatch(foundation, signed.encodedBatch, signed.hankoData, signed.nextNonce);
     console.log('NATIVE_BROWSER_FIXTURE_FUNDED', JSON.stringify({ txHash: fundingReceipt.txHash, block: fundingReceipt.blockNumber }));
     }
     assert.equal(await adapter.getReserves(wallet.entityId, 1), 1_000_000n);

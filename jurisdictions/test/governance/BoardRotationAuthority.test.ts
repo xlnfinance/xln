@@ -88,8 +88,9 @@ async function fixture(splitA = 60n) {
     ],
   });
   const encodedBatch = encodeBatch(batch);
-  const batchHash = await computeDepositoryBatchHash(depository, encodedBatch, 1n);
+  const batchHash = await computeDepositoryBatchHash(depository, TARGET_ID, encodedBatch, 1n);
   await depository.processBatch(
+    TARGET_ID,
     encodedBatch,
     buildSingleSignerHanko(TARGET_ID, batchHash, deriveHardhatPrivateKey(1)),
     1n,

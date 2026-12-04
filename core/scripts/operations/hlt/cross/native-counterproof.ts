@@ -81,9 +81,9 @@ export const runNativeCounterproof = async (options: {
     starterCounterProofCommitment: ethers.ZeroHash });
   const encoded = encodeJBatch(batch);
   const nonce = await depository.entityNonces(options.identity.entityId) + 1n;
-  const digest = hashDepositoryBatchHankoPayload({ chainId, depositoryAddress: options.depositoryAddress }, encoded, nonce);
+  const digest = hashDepositoryBatchHankoPayload({ chainId, depositoryAddress: options.depositoryAddress }, options.identity.entityId, encoded, nonce);
   const hanko = new ethers.SigningKey(options.identity.privateKeyHex).sign(digest).serialized;
-  const receipt = await (await depository.processBatch(encoded, hanko, nonce, { gasLimit: 15_000_000n })).wait();
+  const receipt = await (await depository.processBatch(options.identity.entityId, encoded, hanko, nonce, { gasLimit: 15_000_000n })).wait();
   if (!receipt || receipt.status !== 1) throw new Error('COUNTERPROOF_START_RECEIPT_FAILED');
   console.log(`[counterproof] old=${options.before.nonce} new=${selectedNonce} startBlock=${receipt.blockNumber}`);
   const deadline = Date.now() + 30_000;

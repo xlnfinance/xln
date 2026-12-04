@@ -35,6 +35,7 @@ const seal = (forgiveDebtsInTokenIds: number[], sig: string) => {
       batchHash: computeBatchHankoHash(
         BigInt(chainId),
         depositoryAddress,
+        entityId,
         encodedBatch,
         1n,
       ),

@@ -202,7 +202,7 @@ const canonicalAttempt = async () => {
   const address = `0x${'22'.repeat(20)}`;
   fixture.env.state.jReplicas.get(jurisdictionName)!.contracts = { depository: address } as never;
   batch.data.encodedBatch = encodeJBatch(batch.data.batch);
-  batch.data.batchHash = computeBatchHankoHash(31337, address, batch.data.encodedBatch, BigInt(batch.data.entityNonce!));
+  batch.data.batchHash = computeBatchHankoHash(31337n, address, batch.entityId, batch.data.encodedBatch, BigInt(batch.data.entityNonce!));
   batch.data.hankoSignature = payer.signingKey.sign(batch.data.batchHash).serialized;
   const attempt = batch.data.runtimeSubmitAttempt;
   attempt.attemptId = buildJSubmitAttemptId({ jurisdictionName, entityId: batch.entityId, signerId: batch.data.signerId!,

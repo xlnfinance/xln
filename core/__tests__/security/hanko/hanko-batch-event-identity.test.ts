@@ -222,6 +222,7 @@ test('BrowserVM production processBatch event finalizes only its exact runtime p
       0n,
     );
     const receipt = await adapter.processBatch(
+      entityId,
       signed.encodedBatch,
       signed.hankoData,
       signed.nextNonce,

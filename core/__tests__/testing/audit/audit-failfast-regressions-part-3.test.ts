@@ -594,7 +594,7 @@ const realAuditSubmit = async (kind: 'success' | 'E3' | 'E5' | 'transient', loca
   else batch.reserveToExternalToken.push({ tokenId: 1, receivingEntity: ethers.zeroPadValue(wallet.address, 32), amount: 1n });
   if (kind === 'success') await adapter.debugFundReserves(entityId, 1, 2n);
   const encodedBatch = encodeJBatch(batch);
-  const batchHash = computeBatchHankoHash(31337n, adapter.addresses.depository, encodedBatch, 1n);
+  const batchHash = computeBatchHankoHash(31337n, adapter.addresses.depository, entityId, encodedBatch, 1n);
   const inputs: JInput[] = [{ jurisdictionName: 'Testnet', jTxs: [{ type: 'batch', entityId,
     timestamp: env.state.timestamp, data: { batch, encodedBatch, batchHash, entityNonce: 1,
       signerId, hankoSignature: wallet.signingKey.sign(batchHash).serialized, batchSize: 1,

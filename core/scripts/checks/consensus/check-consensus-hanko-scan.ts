@@ -366,12 +366,12 @@ assertIncludes(hankoClaims, "if (reachable.size !== claims.length) invalidHanko(
 assertIncludes(hankoClaims, 'claim.delays.boardChangeDelay', hankoClaimsPath);
 
 assertIncludes(onchainHankoDomain, "ethers.toUtf8Bytes('XLN_DEPOSITORY_HANKO_V1')", onchainHankoDomainPath);
-assertIncludes(onchainHankoDomain, '[DEPOSITORY_BATCH_HANKO_DOMAIN, chainId, depositoryAddress, encodedBatch, requireUint(nonce,', onchainHankoDomainPath);
-assertIncludes(jBatch, 'hashDepositoryBatchHankoPayload({ chainId, depositoryAddress }, encodedBatch, nonce)', jBatchPath);
+assertIncludes(onchainHankoDomain, '[DEPOSITORY_BATCH_HANKO_DOMAIN, chainId, depositoryAddress, requireBytes32(entityId,', onchainHankoDomainPath);
+assertIncludes(jBatch, 'hashDepositoryBatchHankoPayload({ chainId, depositoryAddress }, entityId, encodedBatch, nonce)', jBatchPath);
 assertDirectCallCount(jBatchPath, 'hashDepositoryBatchHankoPayload', 1);
-assertIncludes(hankoBatch, 'const batchHash = computeBatchHankoHash(chainId, depositoryAddress, encodedBatch, nextNonce);', hankoBatchPath);
+assertIncludes(hankoBatch, 'const batchHash = computeBatchHankoHash(chainId, depositoryAddress, entityId, encodedBatch, nextNonce);', hankoBatchPath);
 assertIncludes(depository, 'bytes32 public constant DOMAIN_SEPARATOR = keccak256("XLN_DEPOSITORY_HANKO_V1");', depositoryPath);
-assertIncludes(depository, 'DepositoryBounds.computeBatchHankoHash(DOMAIN_SEPARATOR, encodedBatch, nonce)', depositoryPath);
+assertIncludes(depository, 'DepositoryBounds.computeBatchHankoHash(DOMAIN_SEPARATOR, entityId, encodedBatch, nonce)', depositoryPath);
 assertIncludes(depository, 'if (nonce != entityNonces[entityId] + 1) revert E2();', depositoryPath);
 assertIncludes(depositoryBounds, 'return keccak256(HankoEncoding.encodeBatch(', depositoryBoundsPath);
 assertIncludes(accountContract, 'return HankoEncoding.encodeCooperativeUpdate(', accountContractPath);

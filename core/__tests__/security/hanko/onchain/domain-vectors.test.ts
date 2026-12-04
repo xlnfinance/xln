@@ -102,7 +102,7 @@ describe('on-chain Hanko domain golden vectors', () => {
         PROOF_BODY_HASH,
         STARTER_ARGUMENTS_HASH,
       ),
-      batch: encodeDepositoryBatchHankoPayload(DOMAIN, '0x1234abcd', 8),
+      batch: encodeDepositoryBatchHankoPayload(DOMAIN, LEFT, '0x1234abcd', 8),
       watchtower: encodeWatchtowerCounterDisputeHankoPayload(DOMAIN, {
         towerAddress: TOWER,
         entityId: LEFT,
@@ -172,7 +172,7 @@ describe('on-chain Hanko domain golden vectors', () => {
   });
 
   test('pins Depository batch and watchtower Hanko payloads', () => {
-    expect(computeBatchHankoHash(8453n, DEPOSITORY, '0x1234abcd', 8n)).toBe(
+    expect(computeBatchHankoHash(8453n, DEPOSITORY, LEFT, '0x1234abcd', 8n)).toBe(
       ONCHAIN_HANKO_GOLDEN_HASHES.batch,
     );
     expect(computeWatchtowerCounterDisputeAuthorizationHash(

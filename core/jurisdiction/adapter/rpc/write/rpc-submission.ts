@@ -369,7 +369,7 @@ const executeBatchSubmission = async (
     let estimatedGas: bigint;
     try {
       estimatedGas = await context.chainIo.estimateGas(
-        () => depository.processBatch.estimateGas(data.encodedBatch, hankoData, entityNonce),
+        () => depository.processBatch.estimateGas(plan.normalizedEntityId, data.encodedBatch, hankoData, entityNonce),
       );
     } catch (error) {
       return await reconcileFailure(simulationFailure(error), hasNoActiveDisputeSelector(error));
@@ -381,6 +381,7 @@ const executeBatchSubmission = async (
     );
     const preflightFailure = await preflightProcessBatch({
       depository,
+      entityId: plan.normalizedEntityId,
       encodedBatch: data.encodedBatch,
       hankoData,
       entityNonce,
@@ -398,7 +399,7 @@ const executeBatchSubmission = async (
         signer: submitter ?? context.signer,
         nativeTron: context.config.mode === 'tron',
         request: { to: await context.stack.getDepositoryAddress(), value: 0n,
-          data: depository.interface.encodeFunctionData('processBatch', [data.encodedBatch, hankoData, entityNonce]) },
+          data: depository.interface.encodeFunctionData('processBatch', [plan.normalizedEntityId, data.encodedBatch, hankoData, entityNonce]) },
         accept: options.prepareOnly,
         sequencer: context.sequencer,
         buildOverrides: async () => ({ gasLimit,
@@ -410,6 +411,7 @@ const executeBatchSubmission = async (
       submitter ?? context.signer,
       'submitTx:processBatch',
       (nonce, fees) => depository.processBatch(
+        plan.normalizedEntityId,
         data.encodedBatch,
         hankoData,
         entityNonce,

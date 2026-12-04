@@ -78,10 +78,11 @@ export const processRpcSignedBatch = async (
   const activeSigner = txSigner ?? context.signer;
   return context.sequencer.runFor(activeSigner, async () => {
     try {
-      const currentNonce = await context.stack.depository.entityNonces(toEntityId(entityId));
+      const paddedEntityId = toEntityId(entityId);
+      const currentNonce = await context.stack.depository.entityNonces(paddedEntityId);
       const prepared = prepareSignedBatch(
         batch,
-        entityId,
+        paddedEntityId,
         signingKey ?? batchSignerPrivateKey(context),
         BigInt(context.config.chainId),
         await context.stack.depository.getAddress(),
@@ -92,6 +93,7 @@ export const processRpcSignedBatch = async (
         : context.stack.depository;
       const estimatedGas = await context.chainIo.estimateGas(
         () => depository.processBatch.estimateGas(
+          paddedEntityId,
           prepared.encodedBatch,
           prepared.hankoData,
           prepared.nextNonce,
@@ -99,6 +101,7 @@ export const processRpcSignedBatch = async (
       );
       const gasLimit = resolveProcessBatchGasLimit(estimatedGas, batch, context.config.mode);
       const tx = await depository.processBatch(
+        paddedEntityId,
         prepared.encodedBatch,
         prepared.hankoData,
         prepared.nextNonce,
@@ -125,7 +128,7 @@ export const processRpcSignedBatch = async (
 };
 
 const createCoreWriteMethods = (context: RpcWriteContext): Pick<RpcWriteMethods, 'processBatch' | 'enforceDebts'> => ({
-  async processBatch(encodedBatch, hankoData, nonce) {
+  async processBatch(entityId, encodedBatch, hankoData, nonce) {
     return context.sequencer.run(async () => {
       try {
         const batch = decodeJBatch(encodedBatch);
@@ -133,7 +136,7 @@ const createCoreWriteMethods = (context: RpcWriteContext): Pick<RpcWriteMethods,
           context,
           'processBatch',
           context.stack.depository.processBatch,
-          [encodedBatch, hankoData, nonce],
+          [toEntityId(entityId), encodedBatch, hankoData, nonce],
           {
             resolveGasLimit: estimatedGasLimit =>
               resolveProcessBatchGasLimit(estimatedGasLimit, batch, context.config.mode),

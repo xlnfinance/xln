@@ -26,7 +26,7 @@ const seal = (transformer: string) => {
     data: {
       batch,
       encodedBatch,
-      batchHash: computeBatchHankoHash(BigInt(chainId), depositoryAddress, encodedBatch, 1n),
+      batchHash: computeBatchHankoHash(BigInt(chainId), depositoryAddress, entityId, encodedBatch, 1n),
       entityNonce: 1,
       hankoSignature: '0x1234',
       batchSize: batchOpCount(batch),

@@ -17,7 +17,7 @@ use super::transaction::Eip1559Transaction;
 use super::{Address, JSubmitError, SealedJBatch, Word, encode_j_batch};
 
 const DOMAIN_TEXT: &[u8] = b"XLN_DEPOSITORY_HANKO_V1";
-const PROCESS_BATCH_SIGNATURE: &[u8] = b"processBatch(bytes,bytes,uint256)";
+const PROCESS_BATCH_SIGNATURE: &[u8] = b"processBatch(bytes32,bytes,bytes,uint256)";
 
 #[cfg(test)]
 #[test]
@@ -218,6 +218,7 @@ pub(super) fn classify_finalization_chain_time(
 pub fn depository_batch_hash(
     chain_id: u64,
     address: &Address,
+    entity_id: &Word,
     encoded: &[u8],
     nonce: U256,
 ) -> Word {
@@ -230,15 +231,17 @@ pub fn depository_batch_hash(
     hasher.update(domain);
     hasher.update(chain_word);
     hasher.update(address);
+    hasher.update(entity_id);
     hasher.update(encoded);
     hasher.update(nonce_word);
     hasher.finalize().into()
 }
 
-pub fn process_batch_calldata(encoded: &[u8], hanko: &[u8], nonce: U256) -> Vec<u8> {
+pub fn process_batch_calldata(entity_id: &Word, encoded: &[u8], hanko: &[u8], nonce: U256) -> Vec<u8> {
     let mut calldata = Vec::new();
     calldata.extend_from_slice(&Keccak256::digest(PROCESS_BATCH_SIGNATURE)[..4]);
     calldata.extend_from_slice(&ethabi::encode(&[
+        ethabi::Token::FixedBytes(entity_id.to_vec()),
         ethabi::Token::Bytes(encoded.to_vec()),
         ethabi::Token::Bytes(hanko.to_vec()),
         ethabi::Token::Uint(nonce),
@@ -985,6 +988,7 @@ impl<'a> JSubmitter<'a> {
         let batch_hash = depository_batch_hash(
             self.config.chain_id,
             &self.config.depository_address,
+            &sealed.entity_id,
             &encoded,
             sealed.nonce,
         );
@@ -1031,7 +1035,7 @@ impl<'a> JSubmitter<'a> {
         if requires_external_signer && operator != sealed.signer_id {
             return Err(JSubmitError::Transaction("external-signer-mismatch"));
         }
-        let calldata = process_batch_calldata(&encoded, &chain_hanko, sealed.nonce);
+        let calldata = process_batch_calldata(&sealed.entity_id, &encoded, &chain_hanko, sealed.nonce);
         self.prepare_calldata(
             self.config.depository_address,
             calldata,

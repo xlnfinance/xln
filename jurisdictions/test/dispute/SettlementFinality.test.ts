@@ -82,11 +82,11 @@ describe('settlement finality events', function () {
     });
     const encodedBatch = encodeBatch(batch);
     const batchNonce = 1n;
-    const batchHash = await computeDepositoryBatchHash(depository, encodedBatch, batchNonce);
+    const batchHash = await computeDepositoryBatchHash(depository, left.entityId, encodedBatch, batchNonce);
     const batchHanko = buildSingleSignerHanko(left.entityId, batchHash, left.privateKey);
 
     await expect(
-      depository.connect(left.signer).processBatch(encodedBatch, batchHanko, batchNonce),
+      depository.connect(left.signer).processBatch(left.entityId, encodedBatch, batchHanko, batchNonce),
     ).to.emit(depository, 'AccountSettled');
 
     expect((await depository._accounts(accountKey)).nonce).to.equal(settlementNonce);
