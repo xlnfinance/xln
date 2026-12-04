@@ -8,9 +8,6 @@ const CHECKED_EXTENSION = /\.(?:cjs|js|json|md|mjs|py|sol|svelte|ts|tsx)$/u;
 // implementation or its canonical documentation. Keep this list exact: a
 // directory-wide exemption would let Russian comments leak into source code.
 const MULTILINGUAL_FILES = new Set([
-  // Preserve the original external-review quotations, including their language.
-  'design/review/2026-09-06-b02/openrouter_deepseek_deepseek-v4-flash-vision-exp.desktop-dark.json',
-  'design/review/2026-09-06-b02/summary.md',
   'docs/evidence/improvement-loop-20260918/quorum-result-02.json',
   'docs/evidence/improvement-loop-20260918/quorum-result-06.json',
   'docs/evidence/improvement-loop-20260918/quorum-result-07.json',

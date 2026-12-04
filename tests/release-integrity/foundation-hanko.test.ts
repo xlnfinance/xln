@@ -26,9 +26,9 @@ import { sourceDependencySpecifiers } from '../../tools/frozen-core/core.ts';
 import { RELEASE_EDITORIAL_NOTICE, writeReleaseMarkdown } from '../../tools/release-snapshot/render.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
-const RELEASE_019 = JSON.parse(readFileSync(resolve(ROOT, 'docs/releases/data/0.1.9.json'), 'utf8')) as ReleaseSnapshot;
+const RELEASE_019 = JSON.parse(readFileSync(resolve(ROOT, 'docs/releases/data/0.1.31.json'), 'utf8')) as ReleaseSnapshot;
 const MANIFEST = JSON.parse(readFileSync(resolve(ROOT, 'docs/releases/manifest.json'), 'utf8')) as ReleaseManifest;
-const MANIFEST_019 = MANIFEST.releases.find((release) => release.version === '0.1.9')!;
+const MANIFEST_019 = MANIFEST.releases.find((release) => release.version === '0.1.31')!;
 
 const PRIVATE_KEYS = [
   `0x${'01'.padStart(64, '0')}`,
@@ -194,13 +194,13 @@ describe('Foundation release Hanko', () => {
     rolledBack.latest = '0.1.6';
     expect(verifyReleaseManifestPolicy(rolledBack)).toBe(false);
     const stripped = structuredClone(MANIFEST);
-    stripped.releases = stripped.releases.filter((release) => release.version !== '0.1.9');
+    stripped.releases = stripped.releases.filter((release) => release.version !== '0.1.31');
     stripped.latest = '0.1.6';
     expect(verifyReleaseManifestPolicy(stripped)).toBe(false);
 
     const mutations: Array<(entry: typeof MANIFEST_019) => void> = [
       (entry) => { entry.version = '0.1.8'; },
-      (entry) => { entry.tag = 'release-0.1.9'; },
+      (entry) => { entry.tag = 'release-0.1.31'; },
       (entry) => { entry.markdown = '/docs-catalog/releases/0.1.6.md'; },
       (entry) => { entry.snapshot = '/docs-catalog/releases/data/0.1.6.json'; },
       (entry) => { entry.sourceCommit = 'a'.repeat(40); },
@@ -252,7 +252,7 @@ describe('Foundation release Hanko', () => {
     const directory = mkdtempSync(join(tmpdir(), 'xln-release-notes-'));
     const markdownPath = join(directory, '0.1.9.md');
     try {
-      expect(readFileSync(resolve(ROOT, 'docs/releases/0.1.9.md'), 'utf8')).toContain(RELEASE_EDITORIAL_NOTICE);
+      expect(readFileSync(resolve(ROOT, 'docs/releases/0.1.31.md'), 'utf8')).toContain(RELEASE_EDITORIAL_NOTICE);
       const releasesView = readFileSync(resolve(ROOT, 'frontend/src/lib/components/Releases/ReleasesView.svelte'), 'utf8');
       expect(releasesView).toContain('Foundation code root verified');
       expect(releasesView).not.toContain('Foundation verified');
@@ -317,7 +317,7 @@ describe('Foundation release Hanko', () => {
         resolve(ROOT, 'tools/foundation-release.ts'),
         'verify',
         `--board=${boardPath}`,
-        `--snapshot=${resolve(ROOT, 'docs/releases/data/0.1.9.json')}`,
+        `--snapshot=${resolve(ROOT, 'docs/releases/data/0.1.31.json')}`,
       ], { cwd: ROOT, stdout: 'pipe', stderr: 'pipe' });
 
       expect(result.exitCode).not.toBe(0);

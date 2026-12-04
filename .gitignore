@@ -156,3 +156,7 @@ design/review/**/*.jsonl
 # Generated UI evidence stays local; source checks must not decode recordings as text.
 /output/**/*.mp4
 /output/**/*.png
+
+# Generated design review & screenshot outputs
+design/screenshots/
+design/review/2026-*/

@@ -46,12 +46,10 @@ const BANNED_RULES: readonly Readonly<{
 
 // Existing >2 MiB tracked assets only shrink; never add new entries here.
 const EXISTING_OVER_2MB_DEBT = new Set<string>([
-  'frontend/static/img/bailout.png',
-  'frontend/static/img/preview.png',
+  'docs/releases/data/0.1.31.json',
 ]);
 
-const isExistingLargeDebtFile = (filePath: string): boolean =>
-  EXISTING_OVER_2MB_DEBT.has(filePath) || /^docs\/releases\/data\/0\.1\.\d+\.json$/.test(filePath);
+const isExistingLargeDebtFile = (filePath: string): boolean => EXISTING_OVER_2MB_DEBT.has(filePath);
 
 const listTrackedFiles = (repoRoot: string): string[] => {
   const output = execFileSync('git', ['ls-files', '-z'], {
