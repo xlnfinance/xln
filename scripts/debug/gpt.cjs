@@ -39,7 +39,7 @@ function discoverSourceFiles(baseDir, { excludeDirectories = [], excludeFiles = 
 const PRODUCTION_RUNTIME_FILES = discoverSourceFiles(path.join(PROJECT_ROOT, 'core'), {
   excludeDirectories: ['__tests__', 'qa', 'scenarios', 'scripts'],
 }).filter((file) => file.endsWith('.ts'));
-const PRODUCTION_CONTRACT_FILES = discoverSourceFiles(path.join(PROJECT_ROOT, 'jurisdictions/modules'), {
+const PRODUCTION_CONTRACT_FILES = discoverSourceFiles(path.join(PROJECT_ROOT, 'jurisdictions/solidity'), {
   excludeDirectories: ['mocks'],
   excludeFiles: ['console.sol'],
 }).filter((file) => file.endsWith('.sol') && !file.endsWith('Mock.sol'));
@@ -889,7 +889,7 @@ swaps executable and disputable.
 
 ## Scope
 
-- Contracts: full \`jurisdictions/modules\` local source set, including
+- Contracts: full \`jurisdictions/solidity\` local source set, including
   interfaces, mock tokens, \`HashLadder.sol\`, and the HashLadder harness.
 - Runtime: cross-j route hashing, admission, remote book ownership, fill ACKs,
   hashladder reveal/verification, clear/sweep/salvage, and dispute evidence.
@@ -931,7 +931,7 @@ fail fast with debuggable payloads.
 
 ## Included Files
 
-${overviewFileRows('Contracts', fileGroups.contracts, fileSizes, 'contracts/', 'jurisdictions/modules/')}
+${overviewFileRows('Contracts', fileGroups.contracts, fileSizes, 'contracts/', 'jurisdictions/solidity/')}
 
 ${overviewFileRows('Runtime', fileGroups.runtime, fileSizes, 'core/', 'core/')}
 
@@ -962,7 +962,7 @@ ${config.description}
 
 ${overviewFileRows('Repository Invariants', fileGroups.root || [], fileSizes, '', '')}
 
-${overviewFileRows('Contracts', fileGroups.contracts, fileSizes, 'contracts/', 'jurisdictions/modules/')}
+${overviewFileRows('Contracts', fileGroups.contracts, fileSizes, 'contracts/', 'jurisdictions/solidity/')}
 
 ${overviewFileRows('Runtime', fileGroups.runtime, fileSizes, 'core/', 'core/')}
 
@@ -1353,8 +1353,8 @@ salvage -> evidence -> dispute -> finalization path is tested.
 **READ SOLIDITY FIRST** - Contracts are the source of truth for all invariants
 
 xln/
-  jurisdictions/modules/
-    Types.sol                  ${fileSizes['modules/Types.sol'] || '?'} lines - Shared types: Diff, BatchArgs, InsuranceReg
+  jurisdictions/solidity/
+    Types.sol                  ${fileSizes['solidity/Types.sol'] || '?'} lines - Shared types: Diff, BatchArgs, InsuranceReg
     Depository.sol             ${fileSizes['contracts/Depository.sol'] || '?'} lines - enforceDebts() FIFO, collateral + credit (INVARIANT: L+R+C=0)
     EntityRegistry.sol         ${fileSizes['contracts/EntityRegistry.sol'] || '?'} lines - Hanko sigs, Control/Dividend, governance
     Account.sol                ${fileSizes['contracts/Court.sol'] || '?'} lines - A-machine on-chain: bilateral accounts, settlements
@@ -1522,7 +1522,7 @@ function addFiles({ files, baseDir, statPrefix, outputPrefix, fileStats, allFile
 
 function generateContext({ solOnly, includeFrontend, fileGroups, profile }) {
   const projectRoot = path.resolve(__dirname, '../../');
-  const contractsDir = path.join(projectRoot, 'jurisdictions/modules');
+  const contractsDir = path.join(projectRoot, 'jurisdictions/solidity');
   const runtimeDir = path.join(projectRoot, 'core');
   const docsDir = path.join(projectRoot, 'docs');
   const frontendDir = path.join(projectRoot, 'frontend');
@@ -1546,7 +1546,7 @@ function generateContext({ solOnly, includeFrontend, fileGroups, profile }) {
     files: resolvedFileGroups.contracts,
     baseDir: contractsDir,
     statPrefix: 'contracts/',
-    outputPrefix: 'jurisdictions/modules/',
+    outputPrefix: 'jurisdictions/solidity/',
     fileStats,
     allFiles,
   });

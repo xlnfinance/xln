@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.24;
 
-import "../../../modules/Court.sol";
-import "../../../modules/HashLadder.sol";
-import "../../../modules/HashLadderRegistry.sol";
-import "../../../modules/Types.sol";
-import "../../../modules/mocks/TransformerLivenessHarness.sol";
+import "../../../solidity/Court.sol";
+import "../../../solidity/HashLadder.sol";
+import "../../../solidity/HashLadderRegistry.sol";
+import "../../../solidity/Types.sol";
+import "../../../solidity/mocks/TransformerLivenessHarness.sol";
 
 /// @notice Signature-free entry into the REAL Account.prepareSettlementDeltas
 ///         bytecode (the function that owns the Account.sol:996 allowance gate

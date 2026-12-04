@@ -1,6 +1,6 @@
 /**
  * X: exit economics, read from committed gas evidence. X = executable * 120 * (0.7 cost + 0.3 capacity).
- * Positive evidence counts only while jurisdictions/modules is unchanged since its binding commit.
+ * Positive evidence counts only while jurisdictions/solidity is unchanged since its binding commit.
  * Negative evidence counts from the tree or the working tree, if its source SHA has the same contracts.
  */
 import { existsSync, readFileSync } from 'node:fs';
@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { clamp01, gap, logScore, round, type Axis } from '../model';
 import { changedSince, commitKnown, lastTouch, readJsonAt, showAt, type Repo } from '../repo';
 
-const COVERED = ['jurisdictions/modules'];
+const COVERED = ['jurisdictions/solidity'];
 const BUDGET_FILE = 'docs/evidence/xlnc-20261010/dispute-budget-contracts.json';
 const JURISDICTIONS_FILE = 'jurisdictions/jurisdictions.json';
 

@@ -23,7 +23,7 @@ type WatchtowerEvidence = Readonly<{
   daemonTransactions?: readonly Readonly<{ name: string; hash: string; status: number }>[];
 }>;
 
-const COVERED = ['jurisdictions/modules'];
+const COVERED = ['jurisdictions/solidity'];
 const CONTRACTS_EVIDENCE_FILE = 'docs/evidence/sepolia-20261011/contracts-and-exit.json';
 const WATCHTOWER_EVIDENCE_FILE = 'docs/evidence/sepolia-20261011/offline-watchtower.json';
 const WEIGHTS = { headBytecodeOnPublicJ: 0.4, realTimeDisputeOnPublicJ: 0.4, mainnet: 0.2 } as const;

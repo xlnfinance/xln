@@ -43,12 +43,12 @@ if (!entityRegistryAddress) throw new Error('VERIFY_ENTITY_REGISTRY_ADDRESS_MISS
 await verifyEntityRegistryGovernanceDomains(rpcUrl, entityRegistryAddress);
 
 const targets = [
-  ['account', 'modules/Court.sol:Court'],
-  ['hankoVerifier', 'modules/HankoVerifier.sol:HankoVerifier'],
-  ['entityRegistry', 'modules/EntityRegistry.sol:EntityRegistry'],
-  ['depository', 'modules/Depository.sol:Depository'],
-  ['clauseEvaluator', 'modules/ClauseEvaluator.sol:ClauseEvaluator'],
-  ['stablecoin', 'modules/ERC20Mock.sol:ERC20Mock'],
+  ['account', 'solidity/Court.sol:Court'],
+  ['hankoVerifier', 'solidity/HankoVerifier.sol:HankoVerifier'],
+  ['entityRegistry', 'solidity/EntityRegistry.sol:EntityRegistry'],
+  ['depository', 'solidity/Depository.sol:Depository'],
+  ['clauseEvaluator', 'solidity/ClauseEvaluator.sol:ClauseEvaluator'],
+  ['stablecoin', 'solidity/ERC20Mock.sol:ERC20Mock'],
 ] as const;
 
 const buildInfos = readdirSync(buildInfoDirectory)

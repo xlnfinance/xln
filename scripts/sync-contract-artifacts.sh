@@ -18,7 +18,7 @@ hash_contract_inputs() {
     cd "$ROOT_DIR"
     find \
       scripts/sync-contract-artifacts.sh \
-      jurisdictions/modules \
+      jurisdictions/solidity \
       jurisdictions/scripts/generate-typechain.cjs \
       jurisdictions/scripts/compiler/local-solc.ts \
       jurisdictions/hardhat.config.ts \
@@ -34,14 +34,14 @@ hash_contract_inputs() {
 }
 
 hash_contract_outputs() {
-  if [[ ! -d "$ROOT_DIR/jurisdictions/artifacts/modules" \
+  if [[ ! -d "$ROOT_DIR/jurisdictions/artifacts/solidity" \
     || ! -f "$TYPECHAIN_PUBLISH_PATH/index.ts" ]]; then
     echo missing
     return
   fi
   (
     cd "$ROOT_DIR"
-    find jurisdictions/artifacts/modules jurisdictions/typechain-types \
+    find jurisdictions/artifacts/solidity jurisdictions/typechain-types \
       -type f -print0 \
       | LC_ALL=C sort -z \
       | xargs -0 shasum -a 256 \

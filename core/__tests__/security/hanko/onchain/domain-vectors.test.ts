@@ -71,7 +71,7 @@ const GOLDEN_PAYLOADS = ONCHAIN_HANKO_GOLDEN_PAYLOADS;
 describe('on-chain Hanko domain golden vectors', () => {
   test('settlement golden equals compiled Solidity with independent signed-magnitude limbs', async () => {
     const artifact = await Bun.file(new URL(
-      '../../../../../jurisdictions/artifacts/modules/HankoCodec.sol/HankoCodec.json', import.meta.url,
+      '../../../../../jurisdictions/artifacts/solidity/HankoCodec.sol/HankoCodec.json', import.meta.url,
     )).json();
     const codec = new Interface(artifact.abi);
     const method = 'encodeCooperativeUpdateHankoPayloadForDomain';

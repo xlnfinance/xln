@@ -174,7 +174,7 @@ const deployWatchtowerContracts = async (
   nextNonce: (wallet: Wallet) => Promise<number>,
 ): Promise<Contract> => {
   const artifact = async (contractPath: string): Promise<{ abi: unknown[]; bytecode: string }> =>
-    loadArtifact(join(process.cwd(), `jurisdictions/artifacts/modules/${contractPath}`));
+    loadArtifact(join(process.cwd(), `jurisdictions/artifacts/solidity/${contractPath}`));
   const accountArtifact = await artifact('Court.sol/Court.json');
   const boundsArtifact = await artifact('DepositoryBounds.sol/DepositoryBounds.json');
   const registryArtifact = await artifact('HashLadderRegistry.sol/HashLadderRegistry.json');
@@ -204,17 +204,17 @@ const deployWatchtowerContracts = async (
   const entityRegistry = await deploy(
     entityRegistryArtifact,
     linkArtifactBytecode(entityRegistryArtifact.bytecode, {
-      'project/modules/HankoVerifier.sol:HankoVerifier': await hankoVerifier.getAddress(),
+      'project/solidity/HankoVerifier.sol:HankoVerifier': await hankoVerifier.getAddress(),
     }),
     [deployer.address],
   );
   const depository = await new ContractFactory(
     depositoryArtifact.abi,
     linkArtifactBytecode(depositoryArtifact.bytecode, {
-      'project/modules/Court.sol:Court': await account.getAddress(),
-      'project/modules/DepositoryBounds.sol:DepositoryBounds': await bounds.getAddress(),
-      'project/modules/HashLadderRegistry.sol:HashLadderRegistry': await registry.getAddress(),
-      'project/modules/custody/NftCustody.sol:NftCustody': await nftCustody.getAddress(),
+      'project/solidity/Court.sol:Court': await account.getAddress(),
+      'project/solidity/DepositoryBounds.sol:DepositoryBounds': await bounds.getAddress(),
+      'project/solidity/HashLadderRegistry.sol:HashLadderRegistry': await registry.getAddress(),
+      'project/solidity/custody/NftCustody.sol:NftCustody': await nftCustody.getAddress(),
     }),
     deployer,
   ).deploy(await entityRegistry.getAddress(), await transformer.getAddress(), {

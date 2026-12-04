@@ -6,7 +6,7 @@ const path = require('node:path');
 
 const repoRoot = path.resolve(__dirname, '..');
 const workspaceRoot = path.resolve(repoRoot, '..');
-const contractsRoot = path.join(repoRoot, 'modules');
+const contractsRoot = path.join(repoRoot, 'solidity');
 const buildRoot = path.join(repoRoot, 'build-tron');
 const artifactsRoot = path.join(buildRoot, 'contracts');
 const quiet = process.argv.includes('--quiet');
@@ -46,7 +46,7 @@ for (let cursor = 0; cursor < pendingSources.length; cursor += 1) {
       ? path.posix.normalize(path.posix.join(path.posix.dirname(importingName), requested))
       : requested;
     if (sources[sourceName]) continue;
-    const absolute = sourceName.startsWith('modules/')
+    const absolute = sourceName.startsWith('solidity/')
       ? path.resolve(repoRoot, sourceName)
       : path.resolve(workspaceRoot, 'node_modules', sourceName);
     if (!statSync(absolute).isFile()) throw new Error(`TRON_SOLC_IMPORT_NOT_FOUND:${sourceName}`);

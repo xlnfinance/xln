@@ -3,9 +3,9 @@ pragma solidity ^0.8.24;
 
 import {console} from "forge-std/Test.sol";
 import {XlnFixture, XlnHanko} from "../helpers/XlnFixture.sol";
-import "../../../modules/Types.sol";
-import "../../../modules/HashLadder.sol";
-import {ClauseEvaluator} from "../../../modules/ClauseEvaluator.sol";
+import "../../../solidity/Types.sol";
+import "../../../solidity/HashLadder.sol";
+import {ClauseEvaluator} from "../../../solidity/ClauseEvaluator.sol";
 
 /// Real signed starts/finalizations with a hard transaction allowance, not gas estimates.
 abstract contract DisputeGasFixture is XlnFixture {

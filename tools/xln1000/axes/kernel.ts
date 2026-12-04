@@ -157,7 +157,7 @@ const kernelRaw = (
   toolingEdgeSample: edges.tooling.slice(0, 12),
   solidityLoc: sumLines(
     repo,
-    ['jurisdictions/modules'],
+    ['jurisdictions/solidity'],
     path => path.endsWith('.sol') && !/\/(mocks?|test)\//.test(path),
   ),
 });

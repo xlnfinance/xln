@@ -92,7 +92,7 @@ const deployEntityRegistry = async (
     // (distinguishing the local project root from dependency source roots).
     // solc derives each __$...$__ placeholder from this exact string, so the
     // prefix must match here for manual bytecode linking to find it.
-    'project/modules/HankoVerifier.sol:HankoVerifier': verifierAddress,
+    'project/solidity/HankoVerifier.sol:HankoVerifier': verifierAddress,
   });
   const factory = new ethers.ContractFactory(EntityRegistry__factory.abi, bytecode, signer);
   const foundationRecipient = await signer.getAddress();
@@ -154,10 +154,10 @@ const deployDepository = async (
     // See the matching comment in deployEntityRegistry: Hardhat 3 prefixes
     // the project's own source paths with "project/" in fully-qualified
     // names used for link-reference placeholders.
-    'project/modules/Court.sol:Court': addresses.account,
-    'project/modules/DepositoryBounds.sol:DepositoryBounds': await bounds.getAddress(),
-    'project/modules/HashLadderRegistry.sol:HashLadderRegistry': await registry.getAddress(),
-    'project/modules/custody/NftCustody.sol:NftCustody': await nftCustody.getAddress(),
+    'project/solidity/Court.sol:Court': addresses.account,
+    'project/solidity/DepositoryBounds.sol:DepositoryBounds': await bounds.getAddress(),
+    'project/solidity/HashLadderRegistry.sol:HashLadderRegistry': await registry.getAddress(),
+    'project/solidity/custody/NftCustody.sol:NftCustody': await nftCustody.getAddress(),
   });
   const factory = new ethers.ContractFactory(
     Depository__factory.abi,

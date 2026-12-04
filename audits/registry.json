@@ -7,7 +7,7 @@
       "jurisdictions/hardhat.config.ts",
       "jurisdictions/scripts/compiler/local-solc.ts",
       "scripts/sync-contract-artifacts.sh",
-      "jurisdictions/modules/**/*.sol",
+      "jurisdictions/solidity/**/*.sol",
       "custody/**/*.ts",
       "frontend/src/lib/components/Entity/**/*",
       "frontend/src/lib/components/PaymentSpotlight.svelte",
@@ -76,7 +76,7 @@
       "criticality": "critical",
       "structuralDebt": 0,
       "sourceGlobs": [
-        "jurisdictions/modules/**/*.sol",
+        "jurisdictions/solidity/**/*.sol",
         "core/hanko/**/*.ts"
       ],
       "testGlobs": [
@@ -93,9 +93,9 @@
       "criticality": "critical",
       "structuralDebt": 0,
       "sourceGlobs": [
-        "jurisdictions/modules/Depository.sol",
-        "jurisdictions/modules/Court.sol",
-        "jurisdictions/modules/ClauseEvaluator.sol"
+        "jurisdictions/solidity/Depository.sol",
+        "jurisdictions/solidity/Court.sol",
+        "jurisdictions/solidity/ClauseEvaluator.sol"
       ],
       "testGlobs": [
         "jurisdictions/test/**/*Depository*",
@@ -533,7 +533,7 @@
         "independentVerification"
       ],
       "sourceGlobs": [
-        "jurisdictions/modules/**/*.sol",
+        "jurisdictions/solidity/**/*.sol",
         "core/hanko/**/*.ts"
       ],
       "testGlobs": [
@@ -555,9 +555,9 @@
         "independentVerification"
       ],
       "sourceGlobs": [
-        "jurisdictions/modules/Depository.sol",
-        "jurisdictions/modules/Court.sol",
-        "jurisdictions/modules/ClauseEvaluator.sol"
+        "jurisdictions/solidity/Depository.sol",
+        "jurisdictions/solidity/Court.sol",
+        "jurisdictions/solidity/ClauseEvaluator.sol"
       ],
       "testGlobs": [
         "jurisdictions/test/**/*Depository*",

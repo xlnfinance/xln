@@ -4,9 +4,9 @@ pragma solidity ^0.8.24;
 import {CommonBase} from "forge-std/Base.sol";
 import {StdCheats} from "forge-std/StdCheats.sol";
 import {StdUtils} from "forge-std/StdUtils.sol";
-import "../../../modules/EntityRegistry.sol";
-import "../../../modules/EntityTypes.sol";
-import "../../../modules/HankoVerifier.sol";
+import "../../../solidity/EntityRegistry.sol";
+import "../../../solidity/EntityTypes.sol";
+import "../../../solidity/HankoVerifier.sol";
 
 /// @notice Stateful handler for HankoThreshold.invariants.t.sol.
 ///

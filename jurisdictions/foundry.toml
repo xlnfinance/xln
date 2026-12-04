@@ -1,5 +1,5 @@
 [profile.default]
-src = "modules"
+src = "solidity"
 out = "forge-out"
 libs = ["lib"]
 test = "test/foundry"

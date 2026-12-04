@@ -3,8 +3,8 @@ pragma solidity ^0.8.24;
 
 import {DisputeGasFixture} from "./DisputeGasAdmission.t.sol";
 import {XlnHanko} from "../helpers/XlnHanko.sol";
-import {Board} from "../../../modules/EntityTypes.sol";
-import "../../../modules/Types.sol";
+import {Board} from "../../../solidity/EntityTypes.sol";
+import "../../../solidity/Types.sol";
 import {console} from "forge-std/Test.sol";
 
 /// Public-company share spam must not enlarge another pair's exit proof.

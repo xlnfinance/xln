@@ -4,10 +4,10 @@ pragma solidity ^0.8.24;
 import {CommonBase} from "forge-std/Base.sol";
 import {StdCheats} from "forge-std/StdCheats.sol";
 import {StdUtils} from "forge-std/StdUtils.sol";
-import "../../../modules/Depository.sol";
-import "../../../modules/EntityRegistry.sol";
-import {ERC20Mock} from "../../../modules/ERC20Mock.sol";
-import "../../../modules/Types.sol";
+import "../../../solidity/Depository.sol";
+import "../../../solidity/EntityRegistry.sol";
+import {ERC20Mock} from "../../../solidity/ERC20Mock.sol";
+import "../../../solidity/Types.sol";
 import {XlnHanko} from "../helpers/XlnHanko.sol";
 
 /// @notice Stateful handler driving Depository.processBatch through the real

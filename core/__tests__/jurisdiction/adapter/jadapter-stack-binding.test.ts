@@ -35,7 +35,7 @@ const deployEntityRegistry = async (signer: ethers.Signer) => {
   await verifier.waitForDeployment();
   // Hardhat 3 prefixes project sources with "project/" in link references.
   const bytecode = EntityRegistry__factory.linkBytecode({
-    'project/modules/HankoVerifier.sol:HankoVerifier': await verifier.getAddress(),
+    'project/solidity/HankoVerifier.sol:HankoVerifier': await verifier.getAddress(),
   });
   const provider = await new ethers.ContractFactory(
     EntityRegistry__factory.abi,

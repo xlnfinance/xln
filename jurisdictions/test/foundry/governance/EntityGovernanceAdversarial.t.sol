@@ -3,10 +3,10 @@ pragma solidity ^0.8.24;
 
 import {XlnFixture} from "../helpers/XlnFixture.sol";
 import {XlnHanko} from "../helpers/XlnHanko.sol";
-import "../../../modules/EntityRegistry.sol";
-import "../../../modules/Depository.sol";
-import "../../../modules/EntityTypes.sol";
-import "../../../modules/Types.sol";
+import "../../../solidity/EntityRegistry.sol";
+import "../../../solidity/Depository.sol";
+import "../../../solidity/EntityTypes.sol";
+import "../../../solidity/Types.sol";
 
 /// @title EntityGovernanceAdversarialTest
 /// @notice Monumental adversarial & TradFi+ corporate-law test suite for XLN EntityRegistry + Depository.

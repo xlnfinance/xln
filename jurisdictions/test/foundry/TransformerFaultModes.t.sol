@@ -3,10 +3,10 @@ pragma solidity ^0.8.24;
 
 import {Test, console} from "forge-std/Test.sol";
 import {Vm} from "forge-std/Vm.sol";
-import "../../modules/Court.sol";
-import "../../modules/ClauseEvaluator.sol";
-import "../../modules/Types.sol";
-import "../../modules/mocks/TransformerLivenessHarness.sol";
+import "../../solidity/Court.sol";
+import "../../solidity/ClauseEvaluator.sol";
+import "../../solidity/Types.sol";
+import "../../solidity/mocks/TransformerLivenessHarness.sol";
 import {SettlementDeltasHarness} from "./helpers/SettlementDeltasHarness.sol";
 
 /// @notice C4 hardening wave 2 (c4-adversary A4): the adversarial fault modes

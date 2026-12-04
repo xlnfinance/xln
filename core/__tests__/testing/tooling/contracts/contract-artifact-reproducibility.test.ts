@@ -10,15 +10,15 @@ test('contract reproducibility overlay includes both paths of a staged Solidity 
   // Run the production enumeration against real Git rename detection, without compiler builds.
   const command = JSON.parse(enumeration[1].replaceAll("'", '"')) as string[];
   const fixture = mkdtempSync(join(tmpdir(), 'xln-contract-rename-'));
-  const original = 'jurisdictions/modules/ERC721Mock.sol';
-  const renamed = 'jurisdictions/modules/ERC721Renamed.sol';
+  const original = 'jurisdictions/solidity/ERC721Mock.sol';
+  const renamed = 'jurisdictions/solidity/ERC721Renamed.sol';
   const run = (args: string[]): string => {
     const result = Bun.spawnSync(args, { cwd: fixture, stdout: 'pipe', stderr: 'pipe' });
     expect(result.exitCode).toBe(0);
     return result.stdout.toString();
   };
   try {
-    mkdirSync(join(fixture, 'jurisdictions/modules'), { recursive: true });
+    mkdirSync(join(fixture, 'jurisdictions/solidity'), { recursive: true });
     copyFileSync(original, join(fixture, original));
     run(['git', 'init', '--quiet', '--initial-branch=main']);
     run(['git', 'add', original]);

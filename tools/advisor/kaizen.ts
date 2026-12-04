@@ -32,7 +32,7 @@ const COVERAGE_FILE = '/tmp/xln-kaizen-coverage.json';
 const REPO_ROOT = resolve(import.meta.dir, '../..');
 
 const SURFACES: Record<SurfaceId, { paths: readonly string[]; focus: string }> = {
-  contracts: { paths: ['jurisdictions/modules/'], focus: 'Solidity invariants, EIP-170 size, dispute/debt/Hanko' },
+  contracts: { paths: ['jurisdictions/solidity/'], focus: 'Solidity invariants, EIP-170 size, dispute/debt/Hanko' },
   consensus: { paths: ['core/account/consensus/', 'core/entity/consensus/', 'core/runtime/frame/'], focus: 'RJEA purity, frame cascade, replay, reject policy' },
   exchange: { paths: ['core/books/swap/', 'core/entity/tx/handlers/account/orderbook/', 'core/extensions/cross-j/'], focus: 'Orderbook matching, conservation, cross-j pulls' },
   'lending-rebalance': { paths: ['core/account/tx/handlers/balance/lending.ts', 'core/account/tx/handlers/rebalance/', 'core/books/lend/'], focus: 'Exact debt/savings accrual, credit & rebalance invariants' },

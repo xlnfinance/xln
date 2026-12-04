@@ -3,7 +3,7 @@ pragma solidity ^0.8.24;
 
 import {DisputeGasFixture} from "./DisputeGasAdmission.t.sol";
 import {XlnHanko} from "../helpers/XlnHanko.sol";
-import "../../../modules/Types.sol";
+import "../../../solidity/Types.sol";
 
 /// Actual ERC20 custody; funding and exit use an already signed asset proof.
 contract FundingExitTest is DisputeGasFixture {

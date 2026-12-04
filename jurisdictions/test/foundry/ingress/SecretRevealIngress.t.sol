@@ -2,7 +2,7 @@
 pragma solidity ^0.8.24;
 import {XlnFixture} from "../helpers/XlnFixture.sol";
 import {XlnHanko} from "../helpers/XlnHanko.sol";
-import "../../../modules/Types.sol";
+import "../../../solidity/Types.sol";
 
 contract SecretRevealIngressTest is XlnFixture {
   function setUp() public { _deployXln(); }

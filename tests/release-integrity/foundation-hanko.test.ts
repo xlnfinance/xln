@@ -135,7 +135,7 @@ describe('Foundation release Hanko', () => {
       `const importLine = "import { errorLog } from '../../../../stores/errorLogStore'";`,
       `import { actual } from './actual.js';`,
     ].join('\n'))).toEqual(['./actual.js']);
-    expect(sourceDependencySpecifiers('jurisdictions/modules/fixture.sol', [
+    expect(sourceDependencySpecifiers('jurisdictions/solidity/fixture.sol', [
       `pragma solidity ^0.8.0;`,
       `import { EntityRegistry } from './EntityRegistry.sol';`,
       `import './Depository.sol';`,

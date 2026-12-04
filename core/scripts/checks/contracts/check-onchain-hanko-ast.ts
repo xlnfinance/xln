@@ -27,7 +27,7 @@ type BuildInfo = {
 type SourceName = typeof SOURCE_NAMES[number];
 type BuildMap = Record<SourceName, BuildInfo>;
 
-const CONTRACT_ROOT = 'jurisdictions/modules';
+const CONTRACT_ROOT = 'jurisdictions/solidity';
 const EIP_170_MAX_DEPLOYED_BYTES = 24_576;
 const SOURCE_NAMES = ['Court', 'Depository', 'DepositoryBounds', 'EntityRegistry', 'HankoVerifier', 'HankoCodec', 'HankoEncoding'] as const;
 
@@ -47,11 +47,11 @@ const walk = (value: unknown, visit: (node: AstNode) => void): void => {
 };
 
 const artifactPath = (name: string): string =>
-  `jurisdictions/artifacts/modules/${name}.sol/${name}.json`;
+  `jurisdictions/artifacts/solidity/${name}.sol/${name}.json`;
 
 // Hardhat 3 layout: the artifact carries `buildInfoId`; the build-info split is
 // `build-info/<id>.json` (compiler input) and `build-info/<id>.output.json`
-// (compiler output). Local sources are keyed `project/modules/<name>.sol`.
+// (compiler output). Local sources are keyed `project/solidity/<name>.sol`.
 const BUILD_INFO_DIR = 'jurisdictions/artifacts/build-info';
 
 const readBuildInfo = (name: SourceName): BuildInfo => {
@@ -65,10 +65,10 @@ const readBuildInfo = (name: SourceName): BuildInfo => {
 };
 
 const sourceKey = (sources: Record<string, unknown>, name: SourceName): string => {
-  for (const key of [`project/modules/${name}.sol`, `modules/${name}.sol`]) {
+  for (const key of [`project/solidity/${name}.sol`, `solidity/${name}.sol`]) {
     if (key in sources) return key;
   }
-  return `project/modules/${name}.sol`;
+  return `project/solidity/${name}.sol`;
 };
 
 const isFresh = (build: BuildInfo, name: SourceName): boolean => {
@@ -395,7 +395,7 @@ export const checkOnchainHankoAst = (): void => {
     fail('protocol-dead Account.verifyFinalDisputeProofHanko surface was reintroduced');
   }
   const typesSources = builds.HankoEncoding.output.sources;
-  const typesAst = (typesSources['project/modules/Types.sol'] ?? typesSources['modules/Types.sol'])?.ast;
+  const typesAst = (typesSources['project/solidity/Types.sol'] ?? typesSources['solidity/Types.sol'])?.ast;
   if (!typesAst) fail('missing Types.sol AST');
   let messageTypeMembers: string[] | undefined;
   walk(typesAst, (node) => {

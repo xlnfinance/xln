@@ -3,7 +3,7 @@ pragma solidity ^0.8.24;
 
 import {XlnFixture} from "./helpers/XlnFixture.sol";
 import {XlnHanko} from "./helpers/XlnHanko.sol";
-import "../../modules/Types.sol";
+import "../../solidity/Types.sol";
 
 /// @notice Proves the Solidity hanko builder is accepted by the real verifier.
 /// Everything else in this directory depends on this being green.

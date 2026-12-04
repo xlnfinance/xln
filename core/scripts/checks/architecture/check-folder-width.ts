@@ -87,7 +87,7 @@ export const FOLDER_WIDTH_DEBT: Readonly<Record<string, number>> = {
   'core/scripts/e2e/harness': 11,
   'core/scripts/operations/hlt': 11,
   'frontend/src/lib/stores': 11,
-  'jurisdictions/modules': 16,
+  'jurisdictions/solidity': 16,
   'rscore/crates/entity-kernel/src': 11,
   'rscore/crates/entity-kernel/src/consensus': 11,
   'rscore/crates/entity-kernel/tests': 11,

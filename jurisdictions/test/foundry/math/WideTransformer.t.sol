@@ -2,8 +2,8 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
-import "../../../modules/ClauseEvaluator.sol";
-import "../../../modules/math/WideMath.sol";
+import "../../../solidity/ClauseEvaluator.sol";
+import "../../../solidity/math/WideMath.sol";
 
 contract WideTransformerTest is Test {
   ClauseEvaluator internal transformer;

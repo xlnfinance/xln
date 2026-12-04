@@ -5,8 +5,8 @@ import {Test, console} from "forge-std/Test.sol";
 import {XlnFixture} from "./helpers/XlnFixture.sol";
 import {XlnHanko} from "./helpers/XlnHanko.sol";
 import {TransformerAllowanceHandler} from "./handlers/TransformerAllowanceHandler.sol";
-import {TransformerLivenessHarness} from "../../modules/mocks/TransformerLivenessHarness.sol";
-import "../../modules/Types.sol";
+import {TransformerLivenessHarness} from "../../solidity/mocks/TransformerLivenessHarness.sol";
+import "../../solidity/Types.sol";
 
 /// @notice Task C4, target 2: transformer allowances (Account.sol:996).
 ///

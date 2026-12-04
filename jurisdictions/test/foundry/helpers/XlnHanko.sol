@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.24;
 
-import "../../../modules/EntityTypes.sol";
-import "../../../modules/HankoVerifier.sol";
-import "../../../modules/HankoEncoding.sol";
-import "../../../modules/Types.sol";
+import "../../../solidity/EntityTypes.sol";
+import "../../../solidity/HankoVerifier.sol";
+import "../../../solidity/HankoEncoding.sol";
+import "../../../solidity/Types.sol";
 
 /// @notice Solidity mirror of test/helpers/hanko.ts.
 /// @dev Lazy ("unregistered") entities are the cheapest authorization surface:

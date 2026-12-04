@@ -2,11 +2,11 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
-import "../../../modules/Depository.sol";
-import "../../../modules/EntityRegistry.sol";
-import {ERC20Mock} from "../../../modules/ERC20Mock.sol";
-import "../../../modules/Types.sol";
-import {ClauseEvaluator} from "../../../modules/ClauseEvaluator.sol";
+import "../../../solidity/Depository.sol";
+import "../../../solidity/EntityRegistry.sol";
+import {ERC20Mock} from "../../../solidity/ERC20Mock.sol";
+import "../../../solidity/Types.sol";
+import {ClauseEvaluator} from "../../../solidity/ClauseEvaluator.sol";
 import {XlnHanko} from "./XlnHanko.sol";
 
 /// @notice Deploys the J-layer under test with N lazy single-signer entities.

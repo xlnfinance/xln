@@ -171,6 +171,6 @@
 
   <footer class="rcpan-footer">
     <span><ShieldCheck size={14} /> Exact <code>deriveDelta()</code> account bars · exact Depository finalization order</span>
-    <a href="https://github.com/xlnfinance/xln/blob/main/jurisdictions/modules/Depository.sol" target="_blank" rel="noreferrer">Read Depository.sol</a>
+    <a href="https://github.com/xlnfinance/xln/blob/main/jurisdictions/solidity/Depository.sol" target="_blank" rel="noreferrer">Read Depository.sol</a>
   </footer>
 </div>

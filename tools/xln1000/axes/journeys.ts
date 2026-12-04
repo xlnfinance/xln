@@ -19,7 +19,7 @@ type Journey = Readonly<{
   note: string;
 }>;
 
-const PRODUCT_PATHS = ['core', 'ui/src', 'jurisdictions/modules'];
+const PRODUCT_PATHS = ['core', 'ui/src', 'jurisdictions/solidity'];
 const MAX_CANDIDATE_RUNS = 5;
 
 /** Frozen manifest (owner-only). reviewLevel is the static best-ever level from the 2026-10-11 review (ceiling only). */

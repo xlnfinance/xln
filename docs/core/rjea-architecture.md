@@ -181,7 +181,7 @@ Drop ambiguous "smart contract" phrasing from protocol design:
 | Bilateral financial agreement | **`Account`** | The actual contract between two Entities (collateral, credit limits, signed frame history) |
 | Conditional `Δ` term inside an Account | **`Clause`** *(on-chain evaluator: `ClauseEvaluator.sol`)* | Payment (HTLC), Swap, Cross-J Pull, TermLoan — evaluated off-chain in `Account` every frame and on-chain in J only during dispute |
 | Entity-level financial aggregator | **`Book`** (`pay`, `swap`, `lend`) | Entity-owned orderbook, payment routing, and lending inventory that produces bilateral Clauses across Accounts |
-| On-chain Jurisdiction code | **`J-modules`** (`jurisdictions/modules/`) | Settlement & dispute court modules (`Depository`, `Court`, `EntityRegistry`, `ClauseEvaluator`, `HankoVerifier`, `HashLadderRegistry`) |
+| On-chain Jurisdiction code | **`J-modules`** (`jurisdictions/solidity/`) | Settlement & dispute court modules (`Depository`, `Court`, `EntityRegistry`, `ClauseEvaluator`, `HankoVerifier`, `HashLadderRegistry`) |
 | Implementation host / OS | **`Runtime`** + host I/O | Coordinates E/A replicas, WAL, P2P/Relay, J-watchers and APIs; not a fourth financial institution |
 
 ## Folder ownership
@@ -192,7 +192,7 @@ Drop ambiguous "smart contract" phrasing from protocol design:
 - `core/books/`: Financial books (`pay/`, `swap/`, `lend/`) shared by Entity coordination and Account Clause math.
 - `core/jurisdiction/machine/`: Pure Jurisdiction state machine and event normalization.
 - `core/node/`: Host I/O layer (`api/`, `network/`, `orchestrator/`, `storage/`, `watchtower/`), strictly outside deterministic state machine folders.
-- `jurisdictions/modules/`: On-chain Jurisdiction settlement/court Solidity modules (`Depository`, `Court`, `EntityRegistry`, `ClauseEvaluator`, `HankoVerifier`, `HashLadderRegistry`).
+- `jurisdictions/solidity/`: On-chain Jurisdiction settlement/court Solidity modules (`Depository`, `Court`, `EntityRegistry`, `ClauseEvaluator`, `HankoVerifier`, `HashLadderRegistry`).
 - UI (`ui/`, `frontend/`) and QA remain outside state machine folders.
 
 Money moves only through Account-owned transaction handlers. Entity authorizes

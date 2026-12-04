@@ -1,7 +1,7 @@
 {
   "_format": "hh3-artifact-1",
   "contractName": "ClauseEvaluator",
-  "sourceName": "modules/ClauseEvaluator.sol",
+  "sourceName": "solidity/ClauseEvaluator.sol",
   "abi": [
     {
       "inputs": [],
@@ -446,6 +446,6 @@
   "linkReferences": {},
   "deployedLinkReferences": {},
   "immutableReferences": {},
-  "inputSourceName": "project/modules/ClauseEvaluator.sol",
-  "buildInfoId": "solc-0_8_37-b08ecf36bb46df66aa8b033256cc19b7388d72e4"
+  "inputSourceName": "project/solidity/ClauseEvaluator.sol",
+  "buildInfoId": "solc-0_8_37-52d14e45ab7c4579593d2a6e45a902bcb9d32b8d"
 }

@@ -5,7 +5,7 @@ import {Test, console} from "forge-std/Test.sol";
 import {XlnFixture} from "./helpers/XlnFixture.sol";
 import {XlnHanko} from "./helpers/XlnHanko.sol";
 import {DebtLifecycleHandler} from "./handlers/DebtLifecycleHandler.sol";
-import "../../modules/Types.sol";
+import "../../solidity/Types.sol";
 
 /// @notice C4 hardening wave 2 (c4-adversary A1-A3): the debt lifecycle under
 ///         the conservation oracles, with debts actually existing.
