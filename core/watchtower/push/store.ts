@@ -211,11 +211,29 @@ const admitRegistration = async (
   counts.byRuntime.set(runtimeId, runtimeCount + 1);
 };
 
+const unregisterTombstoneKey = (runtimeId: string, tokenHash: string): string =>
+  `unreg:${String(runtimeId || '').toLowerCase()}:${String(tokenHash).toLowerCase()}`;
+
+const readUnregisterTombstone = async (
+  context: PushStoreContext,
+  runtimeId: string,
+  tokenHash: string,
+): Promise<number> => {
+  const raw = await getStoredValue(context, unregisterTombstoneKey(runtimeId, tokenHash));
+  if (!raw) return 0;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
+};
+
 const registerToken = async (
   context: PushStoreContext,
   registration: StoredPushRegistration,
 ): Promise<StoredPushRegistration> => {
   await ensureOpen(context);
+  const tombstoneSignedAt = await readUnregisterTombstone(context, registration.runtimeId, registration.tokenHash);
+  if (tombstoneSignedAt > 0 && registration.signedAt <= tombstoneSignedAt) {
+    throw new Error('PUSH_REGISTRATION_STALE');
+  }
   const key = registrationKey(registration);
   const existingRaw = await getStoredValue(context, key);
   const existing = existingRaw ? decodeStoredPushRegistration(existingRaw, key) : null;
@@ -251,6 +269,7 @@ const removeToken = async (
   context: PushStoreContext,
   runtimeId: string,
   tokenHash: string,
+  signedAt?: number,
 ): Promise<number> => {
   await ensureOpen(context);
   const normalizedRuntimeId = String(runtimeId || '').toLowerCase();
@@ -262,13 +281,24 @@ const removeToken = async (
       registration
       && registration.runtimeId.toLowerCase() === normalizedRuntimeId
       && registration.tokenHash.toLowerCase() === normalizedTokenHash
+      // An older signed unregister within the 24h replay window must never
+      // delete a newer push registration (blocks push-wake suppression attack).
+      && (signedAt === undefined || registration.signedAt < signedAt)
     ) {
       keys.push(key);
     }
   }
-  if (keys.length > 0) {
-    await context.db.batch(keys.map(key => ({ type: 'del' as const, key })));
-    context.registrationCounts = null;
+  const ops: Array<{ type: 'del'; key: string } | { type: 'put'; key: string; value: string }> =
+    keys.map(key => ({ type: 'del' as const, key }));
+  if (signedAt !== undefined && Number.isSafeInteger(signedAt) && signedAt > 0) {
+    const existingTombstone = await readUnregisterTombstone(context, normalizedRuntimeId, normalizedTokenHash);
+    if (signedAt > existingTombstone) {
+      ops.push({ type: 'put', key: unregisterTombstoneKey(normalizedRuntimeId, normalizedTokenHash), value: String(signedAt) });
+    }
+  }
+  if (ops.length > 0) {
+    await context.db.batch(ops);
+    if (keys.length > 0) context.registrationCounts = null;
   }
   return keys.length;
 };
@@ -444,8 +474,8 @@ export const createPushStore = (options: PushStoreOptions = {}) => {
     dbPath,
     registerToken: (registration: StoredPushRegistration) =>
       context.writeLock(() => registerToken(context, registration)),
-    removeToken: (runtimeId: string, tokenHash: string) =>
-      context.writeLock(() => removeToken(context, runtimeId, tokenHash)),
+    removeToken: (runtimeId: string, tokenHash: string, signedAt?: number) =>
+      context.writeLock(() => removeToken(context, runtimeId, tokenHash, signedAt)),
     listRegistrationsForTarget: (chainId: number, depository: string) =>
       listRegistrationsForTarget(context, chainId, depository),
     listWatchTargets: () => listWatchTargets(context),

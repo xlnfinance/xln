@@ -111,39 +111,25 @@ const borrowAuthorizationKey = (
 
 const applyPayment = (
   account: AccountDraftReplica,
-  tx: Extract<LendingAccountTx, { type: 'lending_fund' | 'lending_repay' | 'lending_close_payout' | 'lending_disburse' }>,
+  type: 'lending_fund' | 'lending_repay' | 'lending_close_payout' | 'lending_disburse',
+  tokenId: number,
+  amount: bigint,
+  payer: string,
+  recipient: string,
   byLeft: boolean,
-): LendingResult => {
-  const data = tx.data;
-  let payer: string;
-  let recipient: string;
-  if (tx.type === 'lending_close_payout') {
-    payer = tx.data.hubEntityId;
-    recipient = tx.data.lenderEntityId;
-  } else if (tx.type === 'lending_disburse') {
-    payer = tx.data.hubEntityId;
-    recipient = tx.data.borrowerEntityId;
-  } else if (tx.type === 'lending_fund') {
-    payer = tx.data.lenderEntityId;
-    recipient = tx.data.hubEntityId;
-  } else {
-    payer = tx.data.borrowerEntityId;
-    recipient = tx.data.hubEntityId;
-  }
-  const result = handleDirectPayment(account, {
+): LendingResult =>
+  handleDirectPayment(account, {
     type: 'direct_payment',
     data: {
-      tokenId: data.tokenId,
-      amount: data.amount,
+      tokenId,
+      amount,
       route: [recipient],
       fromEntityId: payer,
       toEntityId: recipient,
       deliveryMode: 'direct',
-      description: `xln:${tx.type}`,
+      description: `xln:${type}`,
     },
   }, byLeft);
-  return result;
-};
 
 const applyTermLoanFunding = (
   account: AccountDraftReplica,
@@ -196,7 +182,7 @@ const applyTermLoanFunding = (
   }
   if (lendingMaximumAmount(covenant) > UINT256_MAX) return accountTxValidationRejected('LENDING_SAVINGS_AMOUNT_OVERFLOW', []);
   assertLendingCovenant(covenant);
-  const result = applyPayment(account, tx, byLeft);
+  const result = applyPayment(account, tx.type, tx.data.tokenId, tx.data.amount, payer, recipient, byLeft);
   if (result.ok) {
     consumeIntent(account, intentKey, intentKind);
     // Only the borrower's earlier signed request authorizes debt. Bind its exact
@@ -305,7 +291,7 @@ export const handleLendingAccountTx = (
     }
     if (tx.data.claimHash !== lendingCovenantHash(covenant)) return accountTxValidationRejected('LENDING_REPAY_COVENANT_CHANGED', []);
     const paid = settleLendingPayment(covenant, tx.data.amount, timestamp);
-    const result = applyPayment(account, { ...tx, data: { ...tx.data, amount: paid.amount } }, byLeft);
+    const result = applyPayment(account, 'lending_repay', tx.data.tokenId, paid.amount, tx.data.borrowerEntityId, tx.data.hubEntityId, byLeft);
     if (result.ok) {
       if (paid.clock.principal === 0n) {
         consumeIntent(account, intentKey, 'repay');
@@ -344,10 +330,10 @@ export const handleLendingAccountTx = (
   if (covenant.kind === 'savings' && tx.data.amount !== amount) {
     return accountTxValidationRejected('LENDING_SAVINGS_PAYOUT_AMOUNT_MISMATCH', []);
   }
-  if (covenant.kind === 'demand' && (tx.data.amount < amount || account.state.lendingIntents.get('close:' + tx.data.positionId) !== 'close-request')) {
+  if (covenant.kind === 'demand' && (tx.data.amount < amount || closeIntent !== 'close-request')) {
     return accountTxValidationRejected('LENDING_DEMAND_PAYOUT_INCOMPLETE', []);
   }
-  const result = applyPayment(account, { ...tx, data: { ...tx.data, amount } }, byLeft);
+  const result = applyPayment(account, 'lending_close_payout', tx.data.tokenId, amount, tx.data.hubEntityId, tx.data.lenderEntityId, byLeft);
   if (result.ok) {
     consumeIntent(account, intentKey, 'close-payout');
     account.state.subcontracts.del(tx.data.positionId);

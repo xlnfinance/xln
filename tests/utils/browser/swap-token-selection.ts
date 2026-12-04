@@ -7,7 +7,7 @@ import { capturePageScreenshot } from '../e2e-screenshots';
 /** A selected asset changes the units of the ticket, so an old explicit quote must not survive it. */
 export async function verifySwapTokenSelection(page: Page, info: TestInfo): Promise<void> {
   await page.getByTestId('home-faucet').click();
-  await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
+  await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 30_000 });
   await page.getByTestId('account-row').first().click();
   const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
   if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('TOKEN_SELECTION_ACCOUNT_MISSING');

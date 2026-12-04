@@ -32,7 +32,7 @@ import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
 import type { RuntimeOverlayRecord } from '../../../../types/account';
 import { getEntityCollectionValueForWrite, ensureEntityCollectionCandidate } from '../../../state/persistent-collection-map';
-import { crossJurisdictionExecutableQtyLots } from '../../../../swapbook';
+import { crossJurisdictionExecutableQtyLotsForDimensions, getSwapPairDimensions } from '../../../../swapbook';
 import {
   materializeCrossJurisdictionBookRemainder,
   removeCrossJurisdictionBookOrderByRouteId,
@@ -154,7 +154,14 @@ const updateBookOrderForProgress = (
       state.entityId,
     );
     if (!market) throw haltRuntimeFailure("CROSS_J_BOOK_PROGRESS_MARKET_INVALID", `CROSS_J_BOOK_PROGRESS_MARKET_INVALID: order=${route.orderId}`);
-    const qtyLots = crossJurisdictionExecutableQtyLots(market.baseTokenId, market.quoteTokenId, market.baseAmount, market.quoteAmount, market.priceTicks);
+    const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(market.side, market.offer);
+    const qtyLots = crossJurisdictionExecutableQtyLotsForDimensions(
+      baseTokenDecimals,
+      quoteTokenDecimals,
+      market.baseAmount,
+      market.quoteAmount,
+      market.priceTicks,
+    );
     if (resizeCrossJurisdictionBookOrderByRouteId(
       state,
       route.source.entityId,

@@ -25,7 +25,7 @@ interface RecoveryCandidate {
   height: number;
 }
 
-const selectRecoveryCandidate = (bundles: RuntimeRecoveryBundleV1[], targetHeight?: number): RecoveryCandidate => {
+export const selectRecoveryCandidate = (bundles: RuntimeRecoveryBundleV1[], targetHeight?: number): RecoveryCandidate => {
   const snapshots = bundles.filter(bundle => (bundle.kind ?? 'snapshot') === 'snapshot');
   if (snapshots.length === 0) throw new Error('RECOVERY_BUNDLE_SNAPSHOT_REQUIRED');
   if (targetHeight !== undefined && (!Number.isSafeInteger(targetHeight) || targetHeight < 0)) {
@@ -71,26 +71,52 @@ const selectRecoveryCandidate = (bundles: RuntimeRecoveryBundleV1[], targetHeigh
   if (candidate.height !== requiredHeight) {
     throw rejectFailure('RECOVERY_BUNDLE_TARGET_HEIGHT_UNAVAILABLE', `RECOVERY_BUNDLE_TARGET_HEIGHT_UNAVAILABLE:${requiredHeight}`);
   }
-  const tipPostStateHashOf = (entry: RecoveryCandidate): string => {
-    const frames = entry.tail && entry.height > entry.snapshot.runtimeHeight
-      ? (entry.tail.frames ?? [])
-      : (entry.snapshot.frames ?? []);
-    const tipFrame = frames.find(frame => frame.height === entry.height);
-    if (tipFrame?.postStateHash) return String(tipFrame.postStateHash).toLowerCase();
-    // Height-0 genesis snapshot has no journal frames; use checkpointHash only at height 0.
-    return entry.height === 0 ? String(entry.snapshot.checkpointHash || '').toLowerCase() : '';
+  const framePostStateHashAt = (entry: RecoveryCandidate, height: number): string => {
+    if (height === 0) return String(entry.snapshot.checkpointHash || '').toLowerCase();
+    const tailFrame = entry.tail?.frames?.find(frame => frame.height === height);
+    if (tailFrame?.postStateHash) return String(tailFrame.postStateHash).toLowerCase();
+    const snapFrame = entry.snapshot.frames?.find(frame => frame.height === height);
+    return snapFrame?.postStateHash ? String(snapFrame.postStateHash).toLowerCase() : '';
   };
+  const tipPostStateHashOf = (entry: RecoveryCandidate): string =>
+    framePostStateHashAt(entry, entry.height);
   const chosenTipHash = tipPostStateHashOf(candidate);
-  const conflicting = candidates.find(other => {
-    if (other.height !== candidate.height) return false;
-    const otherHash = tipPostStateHashOf(other);
-    return chosenTipHash.length > 0 && otherHash.length > 0 && otherHash !== chosenTipHash;
-  });
-  if (conflicting) {
+  if (candidate.height > 0 && chosenTipHash.length === 0) {
     throw rejectFailure(
       'RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT',
-      `RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT:height=${candidate.height}:left=${chosenTipHash}:right=${tipPostStateHashOf(conflicting)}`,
+      `RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT:height=${candidate.height}:missing-tip-hash`,
     );
+  }
+  // Check both same-height equivocation and cross-height forks sharing the
+  // chosen snapshot window: every competing branch tip >= snapshot.runtimeHeight
+  // must match the chosen chain's postStateHash at that height.
+  for (const other of candidates) {
+    if (other === candidate) continue;
+    const otherHash = tipPostStateHashOf(other);
+    if (other.height > 0 && otherHash.length === 0) {
+      throw rejectFailure(
+        'RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT',
+        `RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT:height=${other.height}:missing-other-tip-hash`,
+      );
+    }
+    if (other.height === candidate.height) {
+      if (otherHash !== chosenTipHash) {
+        throw rejectFailure(
+          'RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT',
+          `RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT:height=${candidate.height}:left=${chosenTipHash}:right=${otherHash}`,
+        );
+      }
+      continue;
+    }
+    if (other.height < candidate.height && other.height >= candidate.snapshot.runtimeHeight) {
+      const chosenAtOther = framePostStateHashAt(candidate, other.height);
+      if (chosenAtOther.length === 0 || chosenAtOther !== otherHash) {
+        throw rejectFailure(
+          'RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT',
+          `RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT:height=${other.height}:left=${chosenAtOther}:right=${otherHash}`,
+        );
+      }
+    }
   }
   return candidate;
 };

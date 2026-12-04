@@ -8,6 +8,7 @@ import {
 
 import type { JTx } from '../../../../types/jurisdiction-runtime';
 import { classifyJAdapterFailure, makeJAdapterFailureResult } from '../../kernel/failure';
+import { simulationFailure } from './rpc-batch-preflight';
 import { parseReceiptLogsToJEvents } from '../../j-event-log-decoder';
 import { eventCarriers, type FeeOverrides, type RpcReceipt } from '../rpc-boundary';
 import type { JEvent, JSubmitResult } from '../../types';
@@ -167,12 +168,7 @@ export const submitEntityProviderAction = async (
       try {
         await action.staticCall();
       } catch (error) {
-        const failure = classifyJAdapterFailure(error);
-        return makeJAdapterFailureResult(error, {
-          category: failure.category === 'transient' ? 'transient' : 'terminal',
-          code: failure.code,
-          message: `EntityProvider action staticCall failed: ${failure.message}`,
-        });
+        return simulationFailure(error, { message: `EntityProvider action staticCall failed: ${classifyJAdapterFailure(error).message}` });
       }
       const gasLimit = await context.estimateGas(action.estimateGas);
       const receipt = await context.send(signer, `EntityProvider.${intent.payload.kind}`, (nonce, feeOverrides) =>
@@ -263,12 +259,7 @@ export const submitControlBoardProposal = async (
       try {
         await contract.proposeBoard.staticCall(...args);
       } catch (error) {
-        const failure = classifyJAdapterFailure(error);
-        return makeJAdapterFailureResult(error, {
-          category: failure.category === 'transient' ? 'transient' : 'terminal',
-          code: failure.code,
-          message: `CONTROL board proposal staticCall failed: ${failure.message}`,
-        });
+        return simulationFailure(error, { message: `CONTROL board proposal staticCall failed: ${classifyJAdapterFailure(error).message}` });
       }
       const gasLimit = await context.estimateGas(() => contract.proposeBoard.estimateGas(...args));
       const receipt = await context.send(signer, 'EntityProvider.proposeBoard.CONTROL',
@@ -304,12 +295,7 @@ export const submitBoardActivation = async (
       try {
         await contract.activateBoard.staticCall(jTx.data.targetEntityId);
       } catch (error) {
-        const failure = classifyJAdapterFailure(error);
-        return makeJAdapterFailureResult(error, {
-          category: failure.category,
-          code: failure.code,
-          message: `board activation staticCall failed: ${failure.message}`,
-        });
+        return simulationFailure(error, { message: `board activation staticCall failed: ${classifyJAdapterFailure(error).message}` });
       }
       const gasLimit = await context.estimateGas(() =>
         contract.activateBoard.estimateGas(jTx.data.targetEntityId));

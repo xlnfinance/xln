@@ -1,9 +1,11 @@
 import { haltRuntimeFailure } from "../../../../../../protocol/errors/failure-taxonomy";
 
 import {
+  crossJurisdictionExecutableQtyLotsForDimensions,
   forkBookState,
   getBookOrder,
   getSwapExactQuoteLotMultipleAtPriceForDimensions,
+  getSwapPairDimensions,
   MAX_ORDERBOOK_QTY_LOTS,
 } from '../../../../../../swapbook';
 import { getSwapPairPolicyByBaseQuote } from '../../../../../../account/utils';
@@ -11,9 +13,6 @@ import { swapKey, type CrossJurisdictionWorkingOrderbookOffer } from '../../../.
 import { createEmptyPairBook } from '../helpers';
 import { hasQueuedSwapResolveForEntityState } from '../queue';
 import { getCrossMarketOffer, queueCrossOfferCancellation } from './pass';
-import {
-  crossBookQtyLots,
-} from './book';
 import type {
   CrossOrderbookPass,
   PreparedCrossOffer,
@@ -51,7 +50,14 @@ export const prepareCrossOrderbookOffer = (
   if (!marketOffer) {
     return pass.rejectInvalidCrossOffer(accountId, rawOffer.offerId, 'invalid-cross-j-route');
   }
-  const qtyLots = crossBookQtyLots(marketOffer.baseTokenId, marketOffer.quoteTokenId, marketOffer.baseAmount, marketOffer.quoteAmount, marketOffer.priceTicks);
+  const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(marketOffer.side, marketOffer.offer);
+  const qtyLots = crossJurisdictionExecutableQtyLotsForDimensions(
+    baseTokenDecimals,
+    quoteTokenDecimals,
+    marketOffer.baseAmount,
+    marketOffer.quoteAmount,
+    marketOffer.priceTicks,
+  );
   if (qtyLots <= 0n) {
     // The user's price and size floor to 0 executable lots: nothing can ever
     // fill, so cancel through pull clearing (Rust cancels cross-dust-remainder
@@ -66,13 +72,6 @@ export const prepareCrossOrderbookOffer = (
       `invalid-cross-qty:${qtyLots.toString()}`,
     );
   }
-  const normalized = marketOffer.offer;
-  const baseTokenDecimals = marketOffer.side === 1
-    ? normalized.giveTokenDecimals
-    : normalized.wantTokenDecimals;
-  const quoteTokenDecimals = marketOffer.side === 1
-    ? normalized.wantTokenDecimals
-    : normalized.giveTokenDecimals;
   const exactQuoteLots = getSwapExactQuoteLotMultipleAtPriceForDimensions(
     baseTokenDecimals,
     quoteTokenDecimals,

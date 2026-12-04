@@ -233,7 +233,7 @@ export const verifyPushRegistration = (
 export const verifyPushUnregister = (
   value: unknown,
   options?: { now?: number; maxClockSkewMs?: number },
-): { runtimeId: string; tokenHash: string } => {
+): { runtimeId: string; tokenHash: string; signedAt: number } => {
   const request = requireBoundaryRecord(value, 'PUSH_UNREGISTER_INVALID');
   requireExactBoundaryKeys(
     request,
@@ -262,5 +262,5 @@ export const verifyPushUnregister = (
   if (recovered !== runtimeId) {
     throw new Error(`PUSH_UNREGISTER_SIGNATURE_INVALID: recovered=${recovered} expected=${runtimeId}`);
   }
-  return { runtimeId, tokenHash };
+  return { runtimeId, tokenHash, signedAt };
 };

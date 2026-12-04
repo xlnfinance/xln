@@ -4,7 +4,9 @@ import {
   applyCommand,
   commitBookOverlay,
   crossJurisdictionExecutableQtyLots,
+  crossJurisdictionExecutableQtyLotsForDimensions,
   getBookOrder,
+  getSwapPairDimensions,
   type BookOrderState,
   type BookState,
 } from '../../../../../../swapbook';
@@ -106,7 +108,14 @@ export const classifyCrossBookMaker = (
     return 'cancel';
   }
   if (pass.suspendedOrderIds.has(orderId)) return 'suspended';
-  const canonicalQty = crossBookQtyLots(meta.baseTokenId, meta.quoteTokenId, meta.baseAmount, meta.quoteAmount, meta.priceTicks);
+  const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(meta.side, meta.offer);
+  const canonicalQty = crossJurisdictionExecutableQtyLotsForDimensions(
+    baseTokenDecimals,
+    quoteTokenDecimals,
+    meta.baseAmount,
+    meta.quoteAmount,
+    meta.priceTicks,
+  );
   if (
     meta.pairId !== pairId ||
     order.priceTicks !== meta.priceTicks ||

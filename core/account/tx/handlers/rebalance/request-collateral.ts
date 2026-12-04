@@ -89,7 +89,7 @@ export function handleRequestCollateral(
   byLeft: boolean,
   currentTimestamp: number,
 ): ApplyAccountTxResult {
-  const { tokenId, amount, feeTokenId, feeAmount } = accountTx.data;
+  const { tokenId, amount, feeAmount } = accountTx.data;
 
   const validationError = validateCollateralRequest(account, accountTx.data, byLeft, currentTimestamp);
   if (validationError) return accountTxValidationRejected(validationError, []);
@@ -101,48 +101,32 @@ export function handleRequestCollateral(
     ]);
   }
 
-  // Deterministic request amount comes from frame payload.
-  // Do not recompute from live outPeerCredit at commit time, otherwise the same tx
-  // can produce different request sizes between propose/commit during races.
+  // Validation established amount > 0 and feeTokenId === tokenId (or omitted).
+  // Zero-fee rebalance policies are valid: skip the fee debit and store the full
+  // net request instead of deadlocking auto-rebalance in an infinite reject loop.
   const requesterIsLeft = byLeft;
-  // Validation established amount > 0, and this handler never clamps the
-  // signed payload. Therefore the exact prepaid fee is already feeAmount.
-  const effectiveFeeTarget = feeAmount;
-  if (effectiveFeeTarget <= 0n) {
-    return accountTxValidationRejected('request_collateral: feeAmount must produce effectiveFee > 0', []);
-  }
-
-  const feeToken = feeTokenId ?? tokenId;
-  const feeDelta = account.state.deltas.get(feeToken);
-  if (!feeDelta) {
-    return accountTxValidationRejected(`request_collateral: no delta for fee token ${feeToken}`, []);
-  }
-
-  // Request size is deterministic from payload; when fee is paid in the SAME token,
-  // request collateral for net amount after prepaid fee to avoid tiny pending tails.
-  let effectiveRequest = amount;
-  if (feeToken === tokenId) {
-    effectiveRequest = amount > effectiveFeeTarget ? amount - effectiveFeeTarget : 0n;
-  }
+  const effectiveRequest = amount > feeAmount ? amount - feeAmount : 0n;
   if (effectiveRequest <= 0n) {
     return accountTxApplied([
-      `ℹ️ Collateral request skipped: prepaid fee consumes the full request (fee=${effectiveFeeTarget}, token=${feeToken})`,
+      `ℹ️ Collateral request skipped: prepaid fee consumes the full request (fee=${feeAmount}, token=${tokenId})`,
     ]);
   }
 
-  const requesterFeeCapacity = deriveDelta(feeDelta, requesterIsLeft).outCapacity;
-  if (effectiveFeeTarget > requesterFeeCapacity) {
-    return accountTxValidationRejected(
-      `request_collateral: insufficient fee capacity in token ${feeToken} (${requesterFeeCapacity} < ${effectiveFeeTarget})`,
-      [],
-    );
-  }
-
-  // Convention: positive offdelta means LEFT has more.
-  // requester pays hub upfront here. All no-op exits are above this mutation.
-  if (effectiveFeeTarget > 0n) {
-    const nextFeeDelta = createDeltaDraft(account.state, feeToken);
-    nextFeeDelta.offdelta += deriveTransferOffdeltaChange(requesterIsLeft, effectiveFeeTarget);
+  if (feeAmount > 0n) {
+    const feeDelta = account.state.deltas.get(tokenId);
+    if (!feeDelta) {
+      return accountTxValidationRejected(`request_collateral: no delta for fee token ${tokenId}`, []);
+    }
+    const requesterFeeCapacity = deriveDelta(feeDelta, requesterIsLeft).outCapacity;
+    if (feeAmount > requesterFeeCapacity) {
+      return accountTxValidationRejected(
+        `request_collateral: insufficient fee capacity in token ${tokenId} (${requesterFeeCapacity} < ${feeAmount})`,
+        [],
+      );
+    }
+    // Convention: positive offdelta means LEFT has more. Requester pays hub upfront.
+    const nextFeeDelta = createDeltaDraft(account.state, tokenId);
+    nextFeeDelta.offdelta += deriveTransferOffdeltaChange(requesterIsLeft, feeAmount);
     const representationError = getOffdeltaRepresentationError(account.state, nextFeeDelta);
     if (representationError) return accountTxValidationRejected(representationError, []);
     commitDeltaDraft(account.state, nextFeeDelta);
@@ -155,12 +139,12 @@ export function handleRequestCollateral(
     accountTx,
     requesterIsLeft,
     effectiveRequest,
-    feeToken,
-    effectiveFeeTarget,
+    tokenId,
+    feeAmount,
     currentTimestamp,
   );
 
-  const feeDisplay = effectiveFeeTarget > 0n ? `, prepaidFee=${effectiveFeeTarget}` : '';
+  const feeDisplay = feeAmount > 0n ? `, prepaidFee=${feeAmount}` : '';
   const events = [`🔄 Collateral requested: ${effectiveRequest} token ${tokenId}${feeDisplay} (hub will deposit R→C)`];
 
   return accountTxApplied(events);
@@ -221,9 +205,7 @@ export function checkAutoRebalance(account: AccountReplica, ourEntityId: string,
   // New rebalance cycles must not start during settlement. A committed request
   // is immutable until its finalized event clears it. New exposure accumulates
   // independently and is considered by the next cycle after finalization.
-  const settlementInFlight = !!account.state.settlementWorkspace;
-
-  if (account.shadow.rebalance.policy.size === 0) {
+  if (account.state.settlementWorkspace || account.shadow.rebalance.policy.size === 0) {
     return result;
   }
 
@@ -279,9 +261,6 @@ export function checkAutoRebalance(account: AccountReplica, ourEntityId: string,
       // handleRequestCollateral stores requestedRebalance as net amount
       // when fee token equals request token.
       if (outPeerCredit <= feeAmount) continue;
-      if (settlementInFlight && (!existingRequest || existingRequest <= 0n)) {
-        continue;
-      }
       result.push({
         type: 'request_collateral',
         data: {

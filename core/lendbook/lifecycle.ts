@@ -19,23 +19,35 @@ const retireDisputedLoan = (state: EntityState, loan: LendingLoan): void => {
  * Borrower receivables stay with the bank; finality creates no synthetic cash.
  */
 export const retireDisputedLendingClaims = (state: EntityState, account: AccountReplica): void => {
-  const borrower = state.entityId === account.state.leftEntity ? account.state.rightEntity : account.state.leftEntity;
+  const bankIsLeft = state.entityId === account.state.leftEntity;
+  const counterparty = bankIsLeft ? account.state.rightEntity : account.state.leftEntity;
   // Only authenticated J finality makes every old-epoch pending draw unusable.
   // A timeout cannot release this reservation: the peer may still possess our
   // signed disbursement. Finality settles that evidence through reserves/debt,
   // so release the allocation even when no covenant committed locally.
   for (const loan of state.lending?.loans.values() ?? []) {
-    if (loan.status === 'opening' && loan.borrowerEntityId === borrower) retireDisputedLoan(state, loan);
+    if (loan.status === 'opening' && loan.borrowerEntityId === counterparty) retireDisputedLoan(state, loan);
   }
+  // Bind every book retirement to this Account's counterparty, token and role so
+  // disputing a bank's own deposit at another bank cannot retire an unrelated
+  // customer position sharing the same positionId.
   for (const [id, claim] of account.state.subcontracts ?? []) {
     if (!('kind' in claim)) continue;
     if (claim.kind === 'loan') {
       const loan = state.lending?.loans.get(id);
-      if (loan) retireDisputedLoan(state, loan);
+      if (loan && loan.borrowerEntityId === counterparty && loan.tokenId === claim.tokenId && claim.creditorIsLeft === bankIsLeft) {
+        retireDisputedLoan(state, loan);
+      }
       continue;
     }
     const pool = state.lending?.savings.get(id);
-    if (!pool || (pool.status !== 'open' && pool.status !== 'queued')) continue;
+    if (
+      !pool ||
+      pool.lenderEntityId !== counterparty ||
+      pool.tokenId !== claim.tokenId ||
+      claim.creditorIsLeft === bankIsLeft ||
+      (pool.status !== 'open' && pool.status !== 'queued')
+    ) continue;
     pool.status = 'disputed';
     pool.updatedAt = state.timestamp;
   }

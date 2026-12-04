@@ -402,7 +402,7 @@ const executeBatchSubmission = async (
         accept: options.prepareOnly,
         sequencer: context.sequencer,
         buildOverrides: async () => ({ gasLimit,
-          ...applyBatchFeeOverrides(await context.chainIo.buildFeeOverrides(), data.feeOverrides) }),
+          ...applyBatchFeeOverrides(await context.chainIo.buildFeeOverrides(), data.feeOverrides, context.chainIo.maxFeePerGasWei) }),
       });
       return { success: true };
     }
@@ -413,7 +413,7 @@ const executeBatchSubmission = async (
         data.encodedBatch,
         hankoData,
         entityNonce,
-        { gasLimit, nonce, ...applyBatchFeeOverrides(fees, data.feeOverrides) },
+        { gasLimit, nonce, ...applyBatchFeeOverrides(fees, data.feeOverrides, context.chainIo.maxFeePerGasWei) },
       ),
     );
     if (!Number.isSafeInteger(receipt.blockNumber) || receipt.blockNumber < 0) {

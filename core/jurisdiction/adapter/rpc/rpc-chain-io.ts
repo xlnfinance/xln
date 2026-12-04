@@ -27,6 +27,7 @@ import { resolveRpcFinalityDepth } from './rpc-finality';
 import { assertTronRpcHeaderBinding, parseNativeTronHeader } from '../operations/tron-authority';
 
 export type RpcChainIo = {
+  maxFeePerGasWei: bigint;
   buildFeeOverrides(): Promise<FeeOverrides>;
   waitForReceipt(txLike: unknown, label: string): Promise<RpcReceipt>;
   signerForPrivateKey(privateKey: string): Promise<Signer>;
@@ -356,6 +357,7 @@ export const createRpcChainIo = (
     return parseBlockTimestamp((raw as { timestamp: unknown }).timestamp);
   };
   return {
+    maxFeePerGasWei: settings.maxFeePerGasWei,
     buildFeeOverrides: createFeeReader(config, provider, settings.maxFeePerGasWei),
     waitForReceipt: createReceiptWaiter(settings),
     signerForPrivateKey: createSignerFactory(config, provider, signer),

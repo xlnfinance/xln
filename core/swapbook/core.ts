@@ -286,7 +286,6 @@ const matchPricePages = (
     const slots = [...sourcePage.slots];
     let liveCount = sourcePage.liveCount;
     let totalQtyLots = sourcePage.totalQtyLots;
-    let stopAfterPage = false;
     let pageChanged = false;
     for (let slot = sourcePage.headSlot; slot < sourcePage.nextSlot && remaining > 0n; slot += 1) {
       const entry = slots[slot];
@@ -361,8 +360,9 @@ const matchPricePages = (
         if (!writable) throw new Error(`BOOK_ORDER_INDEX_MISSING:${maker.orderId}`);
         writable.qtyLots = nextQty;
         events.push({ type: 'REDUCED', orderId: maker.orderId, ownerId: maker.ownerId, delta: -fill.qty, remain: nextQty });
-        stopAfterPage = true;
-        break;
+        // If lot rounding left remaining > 0 after partially filling this maker,
+        // continue scanning eligible liquidity (matching Rust book.rs) instead of
+        // aborting FOK prematurely; if remaining === 0n both loops exit cleanly.
       }
     }
     if (pageChanged) publishMatchedPage(state, makerSide, key, {
@@ -372,7 +372,6 @@ const matchPricePages = (
         totalQtyLots,
         slots,
       });
-    if (stopAfterPage) break;
   }
   return { remaining, capacityCancels };
 };

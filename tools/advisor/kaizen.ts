@@ -183,8 +183,8 @@ const buildPrompt = (seat: SeatSpec, surface: SurfaceId, sha: string, verifySha:
     verifyBlock + `2) Audit surface "${surface}" (${target.focus}): ${target.paths.join(', ')}.`,
     'Output format (terse Markdown, <= 120 lines):',
     '- Section A: Verification of previous commit (PASS or exact file:line defects).',
-    '- Section B: Top 3-5 concrete findings ranked P0/P1/P2 with file:line, exact proof, and minimal fix or deletion.',
-    '- Section C: Net-negative simplification opportunities (exact file:line and estimated LOC/bytecode saved).',
+    '- Section B: Top 3-5 concrete findings, EACH with an explicit importance score `NNN/1000` (950-1000: fund loss/theft/auth bypass; 850-949: consensus/replay/determinism/recovery/liveness break; 800-849: high-impact security/protocol hardening or major root simplification; <800: minor/cosmetic). Prioritize ONLY 800+/1000 issues with file:line, exact exploit/proof, and minimal canonical fix or deletion.',
+    '- Section C: Net-negative simplification opportunities scored `NNN/1000` (exact file:line and estimated LOC/bytecode saved).',
   ].join('\n');
 };
 
@@ -212,7 +212,7 @@ const runSeat = async (
   recordBudget({ id, ts: now, provider: 'claude', model: seat.model, reservedUsd: budgetUsd, actualUsd: null, status: 'reserved', sha, surface });
   const res = await runCmd(
     'claude',
-    ['-p', '--model', seat.model, '--permission-mode', 'plan', '--allowedTools', 'Read,Glob,Grep', '--max-turns', '16', '--max-budget-usd', String(budgetUsd), '--output-format', 'json', prompt],
+    ['-p', '--model', seat.model, '--permission-mode', 'plan', '--allowedTools', 'Read,Glob,Grep', '--max-turns', '24', '--max-budget-usd', String(budgetUsd), '--output-format', 'json', prompt],
     { timeoutMs: 300_000 },
   );
   let parsed: { result?: string; total_cost_usd?: number; subtype?: string } = {};

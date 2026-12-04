@@ -296,8 +296,23 @@ export const getLatest = async (
     );
   const best = candidates[0];
   if (!best) return null;
-  const bundles = best.tail ? [best.snapshot.bundle, best.tail.bundle] : [best.snapshot.bundle];
+  // Return every candidate slot at max height (deduplicated by bundleHash) so
+  // client-side recovery detects conflicting signed tips at the same height
+  // instead of silently trusting slot 0.
+  const seenHashes = new Set<string>();
+  const bundles: EncryptedRuntimeRecoveryBundleV1[] = [];
+  const pushUnique = (bundle: EncryptedRuntimeRecoveryBundleV1): void => {
+    if (seenHashes.has(bundle.bundleHash)) return;
+    seenHashes.add(bundle.bundleHash);
+    bundles.push(bundle);
+  };
+  for (const candidate of candidates) {
+    if (candidate.height !== best.height) break;
+    pushUnique(candidate.snapshot.bundle);
+    if (candidate.tail) pushUnique(candidate.tail.bundle);
+  }
   const selected = best.tail ?? best.snapshot;
+  const selectedTip = best.tail ? best.tail.bundle : best.snapshot.bundle;
   // Only return a receipt cryptographically bound to the exact bundleHash of
   // either the selected tip or its base snapshot (never a stale slot receipt).
   const matchingReceipt =
@@ -316,7 +331,7 @@ export const getLatest = async (
   if (!matchingReceipt) return null;
   return {
     receipt: matchingReceipt,
-    bundle: bundles[bundles.length - 1]!,
+    bundle: selectedTip,
     bundles,
   };
 };

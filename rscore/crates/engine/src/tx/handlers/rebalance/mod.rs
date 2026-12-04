@@ -84,41 +84,34 @@ pub(crate) fn apply_request_collateral(
             "ℹ️ request_collateral skipped: pending request is immutable token={token_id} amount={existing}"
         )]));
     }
-    if fee_amount <= &BigInt::from(0) {
-        return Ok(reject(
-            "request_collateral: feeAmount must produce effectiveFee > 0",
-        ));
-    }
     let fee_token = fee_token_id.unwrap_or(token_id);
-    let Some(fee_delta) = replica.state().delta(fee_token) else {
-        return Ok(reject(format!(
-            "request_collateral: no delta for fee token {fee_token}"
-        )));
-    };
-    let effective_request = if fee_token == token_id {
-        (amount - fee_amount).max(BigInt::from(0))
-    } else {
-        amount.clone()
-    };
+    let effective_request = (amount - fee_amount).max(BigInt::from(0));
     if effective_request <= BigInt::from(0) {
         return Ok(MutationDecision::applied(vec![format!(
             "ℹ️ Collateral request skipped: prepaid fee consumes the full request (fee={fee_amount}, token={fee_token})"
         )]));
     }
-    let available = fee_delta.perspective(proposer).out_capacity;
-    if fee_amount > &available {
-        return Ok(reject(format!(
-            "request_collateral: insufficient fee capacity in token {fee_token} ({available} < {fee_amount})"
-        )));
+    if fee_amount > &BigInt::from(0) {
+        let Some(fee_delta) = replica.state().delta(fee_token) else {
+            return Ok(reject(format!(
+                "request_collateral: no delta for fee token {fee_token}"
+            )));
+        };
+        let available = fee_delta.perspective(proposer).out_capacity;
+        if fee_amount > &available {
+            return Ok(reject(format!(
+                "request_collateral: insufficient fee capacity in token {fee_token} ({available} < {fee_amount})"
+            )));
+        }
+        let mut next_delta = fee_delta.clone();
+        if let Err(rejection) = validate_transfer(replica, &next_delta, proposer, fee_amount, None) {
+            return Ok(MutationDecision::rejected(AccountRejection::Validation(
+                rejection,
+            )));
+        }
+        next_delta.apply_transfer(proposer, fee_amount)?;
+        replica.state_mut().put_delta(next_delta)?;
     }
-    let mut next_delta = fee_delta.clone();
-    if let Err(rejection) = validate_transfer(replica, &next_delta, proposer, fee_amount, None) {
-        return Ok(MutationDecision::rejected(AccountRejection::Validation(
-            rejection,
-        )));
-    }
-    next_delta.apply_transfer(proposer, fee_amount)?;
-    replica.state_mut().put_delta(next_delta)?;
     replica
         .state_mut()
         .put_requested_rebalance(token_id, effective_request.clone())?;
@@ -201,6 +194,11 @@ pub(crate) fn apply_rebalance_refund(
         return Ok(reject(
             "rebalance_refund: reason conflicts with partial refund",
         ));
+    }
+    if fee_state.fee_paid_upfront <= BigInt::from(0) {
+        return Ok(reject(format!(
+            "rebalance_refund: no prepaid fee to refund ({request_id})"
+        )));
     }
     let refunded = fee_state
         .refund

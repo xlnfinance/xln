@@ -488,11 +488,11 @@ export const handlePushRegister = async (
 export const handlePushUnregister = async (req: Request, store: PushStore): Promise<Response> => {
   try {
     const body = await parseJsonBody(req, SMALL_MAX_JSON_BODY_BYTES);
-    const { runtimeId, tokenHash } = verifyPushUnregister(body, {
+    const { runtimeId, tokenHash, signedAt } = verifyPushUnregister(body, {
       now: Date.now(),
       maxClockSkewMs: PUSH_REGISTRATION_MAX_CLOCK_SKEW_MS,
     });
-    const removed = await store.removeToken(runtimeId, tokenHash);
+    const removed = await store.removeToken(runtimeId, tokenHash, signedAt);
     return new Response(serializeTaggedJson({ ok: true, removed }), {
       headers: { 'content-type': 'application/json' },
     });

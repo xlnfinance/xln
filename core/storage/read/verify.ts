@@ -149,7 +149,16 @@ export const verifyStorageTailIntegrity = async (
   options: { tailFrames?: number } = {},
 ): Promise<{ latestHeight: number; checkedFrames: number }> => {
   const head = await readStorageHead(db);
-  if (!head || head.latestHeight <= 0) {
+  if (!head) {
+    await assertTypeScriptStorageNamespaces(db);
+    // Missing HEAD on a non-empty WAL/graph must fail closed; returning height=0
+    // would let restore-import wipe live committed frames with an older backup.
+    for await (const key of iterateKeys(db, {})) {
+      throw new Error(`STORAGE_HEAD_MISSING_NONEMPTY_STORE:key=${key.toString('hex')}`);
+    }
+    return { latestHeight: 0, checkedFrames: 0 };
+  }
+  if (head.latestHeight <= 0) {
     await assertTypeScriptStorageNamespaces(db);
     return { latestHeight: 0, checkedFrames: 0 };
   }
@@ -193,11 +202,13 @@ export const verifyStorageTailIntegrity = async (
         `STORAGE_VERIFY_FRAME_CHAIN_BROKEN: height=${height} expectedPrev=${previousHash} actualPrev=${record.prevFrameHash ?? 'none'}`,
       );
     }
+    // Always verify outbox rows and Entity-context payloads for every frame in
+    // the tail, even on non-materialized frames that omit canonicalStateHash.
+    await readStorageFramePayloads(db, record, { includeRuntimeMachine: false });
     if (record.canonicalStateHash || Array.isArray(record.canonicalEntityHashes)) {
       if (!Array.isArray(record.canonicalEntityHashes) || !record.canonicalStateHash) {
         throw new Error(`STORAGE_VERIFY_CANONICAL_HASH_MISSING: height=${height}`);
       }
-      await readStorageFramePayloads(db, record, { includeRuntimeMachine: false });
       const expectedCanonicalHash = computeCanonicalRuntimeStateHash(
         record.height,
         record.timestamp,

@@ -183,22 +183,8 @@ export const baseAmountAtPriceCeil = (
   return (numerator + denominator - 1n) / denominator;
 };
 
-export const baseAmountFromLots = (baseTokenId: number, qtyLots: bigint): bigint =>
-  qtyLots <= 0n ? 0n : qtyLots * getSwapLotScale(baseTokenId);
-
 export const baseAmountFromLotsForDecimals = (baseTokenDecimals: number, qtyLots: bigint): bigint =>
   qtyLots <= 0n ? 0n : qtyLots * getSwapLotScaleForDecimals(baseTokenDecimals);
-
-export const quoteAmountFromWeightedLots = (
-  baseTokenId: number,
-  quoteTokenId: number,
-  weightedPriceTicks: bigint,
-): bigint => quoteAmountAtPrice(
-  baseTokenId,
-  quoteTokenId,
-  getSwapLotScale(baseTokenId),
-  weightedPriceTicks,
-);
 
 export const quoteAmountFromWeightedLotsForDecimals = (
   baseTokenDecimals: number,

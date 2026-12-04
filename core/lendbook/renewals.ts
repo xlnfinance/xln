@@ -7,12 +7,13 @@ import { lendingTermsKey } from './policy';
 
 const RENEW_BEFORE_MS = 24 * 60 * 60 * 1000;
 
+const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 /** Derive both wakeup and admission from the same Account-owned claim. No
  * persisted rate queue/checkpoint, no history scan, and no renewal above risk.
  * Withdrawal and existing in-flight work have priority over new rate coverage. */
 export const demandSavingsRenewals = (state: EntityState): Array<AccountTxTarget & { triggerAt: number }> => {
-  const work: Array<AccountTxTarget & { triggerAt: number }> = [];
-  const accounts = new Set<string>();
+  const candidates: Array<AccountTxTarget & { triggerAt: number; positionId: string }> = [];
   const queued = new Set(
     [...(state.lending?.savings.values() ?? [])]
       .filter(position => position.status === 'queued')
@@ -22,7 +23,6 @@ export const demandSavingsRenewals = (state: EntityState): Array<AccountTxTarget
     if (
       position.termId !== 'demand' ||
       position.status !== 'open' ||
-      accounts.has(position.lenderEntityId) ||
       queued.has(position.lenderEntityId + ':' + position.tokenId)
     )
       continue;
@@ -47,12 +47,10 @@ export const demandSavingsRenewals = (state: EntityState): Array<AccountTxTarget
     const capacity = claim.creditorIsLeft ? risk.rightCouponCapacity : risk.leftCouponCapacity;
     const extra = lendingMaximumAmount(renewed.claim) - lendingMaximumAmount(claim);
     if (extra > 0n && extra > capacity) continue;
-    // A future renewal must not hide another position already due on this
-    // Account. Only actual admission consumes its one-proposal slot.
-    if (triggerAt <= state.timestamp) accounts.add(accountId);
-    work.push({
+    candidates.push({
       accountId,
       triggerAt,
+      positionId: position.positionId,
       tx: {
         type: 'lending_rate',
         data: {
@@ -65,6 +63,17 @@ export const demandSavingsRenewals = (state: EntityState): Array<AccountTxTarget
         },
       },
     });
+  }
+  // Sort deterministically by (triggerAt, positionId) before claiming the single
+  // due slot per Account so live Map insertion order and sorted checkpoint restores
+  // always emit the exact same lending_rate proposal.
+  candidates.sort((a, b) => (a.triggerAt - b.triggerAt) || compareText(a.positionId, b.positionId));
+  const work: Array<AccountTxTarget & { triggerAt: number }> = [];
+  const accounts = new Set<string>();
+  for (const { positionId: _positionId, ...item } of candidates) {
+    if (accounts.has(item.accountId)) continue;
+    if (item.triggerAt <= state.timestamp) accounts.add(item.accountId);
+    work.push(item);
   }
   return work;
 };

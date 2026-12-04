@@ -15,11 +15,12 @@ import {
   getEntityCollectionValueForWrite,
 } from '../../entity/state/persistent-collection-map';
 import {
-  baseAmountFromLots,
+  baseAmountFromLotsForDecimals,
   computePriceTicksForBaseQuote,
-  crossJurisdictionExecutableQtyLots,
+  crossJurisdictionExecutableQtyLotsForDimensions,
+  getSwapPairDimensions,
   ORDERBOOK_PRICE_SCALE,
-  quoteAmountFromWeightedLots,
+  quoteAmountFromWeightedLotsForDecimals,
 } from '../../swapbook';
 import { getSwapPairOrientation, getTokenInfo, isLiquidSwapToken } from '../../account/utils';
 import {
@@ -528,10 +529,11 @@ export const crossJurisdictionExecutionAmounts = (
 ): { executionSourceAmount: bigint; executionTargetAmount: bigint } | null => {
   const filledLotsBig = BigInt(fill.filledLots);
   if (filledLotsBig <= 0n || fill.weightedCost <= 0n) return null;
-  const executionBaseWei = baseAmountFromLots(meta.baseTokenId, filledLotsBig);
-  const executionQuoteWei = quoteAmountFromWeightedLots(
-    meta.baseTokenId,
-    meta.quoteTokenId,
+  const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(meta.side, meta.offer);
+  const executionBaseWei = baseAmountFromLotsForDecimals(baseTokenDecimals, filledLotsBig);
+  const executionQuoteWei = quoteAmountFromWeightedLotsForDecimals(
+    baseTokenDecimals,
+    quoteTokenDecimals,
     fill.weightedCost,
   );
   const executionSourceAmount = meta.side === 1 ? executionBaseWei : executionQuoteWei;
@@ -558,23 +560,25 @@ export const buildCrossJurisdictionFillInstruction = (
     filledTargetAmount: previousTargetClaimed,
     fillRatio: previousCumulativeRatio,
   } = getCrossJurisdictionCommittedFillAmounts(meta.route);
-  if (
-    previousSourceClaimed + executionSourceAmount > sourceTotal ||
-    previousTargetClaimed + executionTargetAmount > targetTotal
-  ) throw haltRuntimeFailure(
-    'CROSS_J_EXECUTION_EXCEEDS_ROUTE',
-    `CROSS_J_EXECUTION_EXCEEDS_ROUTE:order=${meta.route.orderId}:` +
-      `source=${previousSourceClaimed}+${executionSourceAmount}/${sourceTotal}:` +
-      `target=${previousTargetClaimed}+${executionTargetAmount}/${targetTotal}`,
-  );
+  // Accumulate exact executed book amounts, NEVER rounded uint16 ladder claims,
+  // so two 10% fills and one 20% fill project to the exact same close ratio.
+  const previousExecutedSource = meta.route.executionSourceAmount ?? previousSourceClaimed;
+  const previousExecutedTarget = meta.route.executionTargetAmount ?? previousTargetClaimed;
+  const nextExecutedSource = previousExecutedSource + executionSourceAmount;
+  const nextExecutedTarget = previousExecutedTarget + executionTargetAmount;
+  if (nextExecutedSource > sourceTotal || nextExecutedTarget > targetTotal) {
+    throw haltRuntimeFailure(
+      'CROSS_J_EXECUTION_EXCEEDS_ROUTE',
+      `CROSS_J_EXECUTION_EXCEEDS_ROUTE:order=${meta.route.orderId}:` +
+        `source=${previousExecutedSource}+${executionSourceAmount}/${sourceTotal}:` +
+        `target=${previousExecutedTarget}+${executionTargetAmount}/${targetTotal}`,
+    );
+  }
   // Order progress is the target-side fill as one uint16 ratio: the single
   // representation shared by the cooperative close, the ladder reveal and the
   // on-chain dispute. Both legs claim exactly floor(total * ratio / 65535);
   // the Hub absorbs the sub-step difference to the executed book amounts.
-  const fillRatio = exactFillRatioToUint16(deriveExactSwapFillRatio(
-    targetTotal,
-    previousTargetClaimed + executionTargetAmount,
-  ));
+  const fillRatio = exactFillRatioToUint16(deriveExactSwapFillRatio(targetTotal, nextExecutedTarget));
   if (fillRatio <= previousCumulativeRatio) return null;
   // Both legs must step: a ratio that moves only one floor(total·r/65535)
   // claim is absorbed by the Hub like a sub-step fill.
@@ -582,12 +586,13 @@ export const buildCrossJurisdictionFillInstruction = (
   const max = BigInt(CROSS_J_MAX_FILL_RATIO);
   const project = (total: bigint): bigint => (ratioBig >= max ? total : (total * ratioBig) / max);
   if (project(sourceTotal) <= previousSourceClaimed || project(targetTotal) <= previousTargetClaimed) return null;
-  const sourceRemaining = sourceTotal - previousSourceClaimed - executionSourceAmount;
-  const targetRemaining = targetTotal - previousTargetClaimed - executionTargetAmount;
+  const sourceRemaining = sourceTotal - nextExecutedSource;
+  const targetRemaining = targetTotal - nextExecutedTarget;
   const baseRemaining = meta.side === 1 ? sourceRemaining : targetRemaining;
   const quoteRemaining = meta.side === 1 ? targetRemaining : sourceRemaining;
-  const unmatchableRemainder = crossJurisdictionExecutableQtyLots(
-    meta.baseTokenId, meta.quoteTokenId, baseRemaining, quoteRemaining, meta.priceTicks,
+  const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(meta.side, meta.offer);
+  const unmatchableRemainder = crossJurisdictionExecutableQtyLotsForDimensions(
+    baseTokenDecimals, quoteTokenDecimals, baseRemaining, quoteRemaining, meta.priceTicks,
   ) === 0n;
   // A full fill is terminal through the ratio itself; `cancelRemainder` is
   // only the matcher's explicit cancel of an unfilled remainder.

@@ -187,6 +187,16 @@ for (const saverIsLeft of [true, false]) {
       collateral: 10_000n + bankCapital, ondelta: saverIsLeft ? 10_000n : bankCapital,
       leftCreditLimit: saverIsLeft ? 0n : bankLimit, rightCreditLimit: saverIsLeft ? bankLimit : 0n,
     });
+    // Token 2 needs receive capacity for the bank's swap_offer test so it reaches
+    // the lending credit exposure guard instead of failing incoming swap capacity.
+    putTestAccountDelta(account, {
+      ...account.state.deltas.get(1)!,
+      tokenId: 2,
+      collateral: 1_000n,
+      ondelta: saverIsLeft ? 1_000n : 0n,
+      leftCreditLimit: 0n,
+      rightCreditLimit: 0n,
+    });
     return account;
   };
   test(`savings collateral cannot be withdrawn or reserved twice, left=${saverIsLeft}`, async () => {

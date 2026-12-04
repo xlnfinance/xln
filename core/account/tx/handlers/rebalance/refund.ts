@@ -28,6 +28,9 @@ export function handleRebalanceRefund(
   if (feeState.refund && feeState.refund.reason !== reason) {
     return accountTxValidationRejected('rebalance_refund: reason conflicts with partial refund', []);
   }
+  if (feeState.feePaidUpfront <= 0n) {
+    return accountTxValidationRejected(`rebalance_refund: no prepaid fee to refund (${requestId})`, []);
+  }
   const refundedAmount = feeState.refund?.refundedAmount ?? 0n;
   const outstanding = feeState.feePaidUpfront - refundedAmount;
   if (outstanding <= 0n) throw new Error(`REBALANCE_REFUND_STATE_CORRUPT:${requestId}`);

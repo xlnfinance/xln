@@ -1,21 +1,13 @@
 import { toUnixMs, toUnixS, unixMsToUnixSFloor, type UnixS, type UnixMs } from '../../protocol/units';
 import { haltRuntimeFailure } from '../../protocol/errors/failure-taxonomy';
-import { BLOCKCHAIN, TIMING } from '../../config/constants';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 
-// Configured testnet delivery bounds, seconds. Admission assumes these bounds;
-// cross-chain safety requires these bounds; they never authorize extending signed D.
-const CROSS_J_DELIVERY_BOUNDS = {
-  finality: BLOCKCHAIN.CONFIRMATION_BLOCKS * 12,
-  observation: BLOCKCHAIN.J_WATCHER_POLL_INTERVAL_MS / 1000,
-  inclusion: 2 * 12,
-  clockSkew: (2 * TIMING.TIMESTAMP_DRIFT_MS) / 1000,
-} as const;
-// Hub holds the ladder and can start either dispute. D_source + 233 <= D_target
-// leaves 144s finality + 5s observation + 24s Target inclusion + 60s relative
-// clock skew after the last valid Source reveal. Target publication is standalone,
-// independent of dispute starts and every pending processBatch nonce/ACK.
-export const CROSS_J_LEG_MARGIN = Object.values(CROSS_J_DELIVERY_BOUNDS).reduce((sum, seconds) => sum + seconds, 0);
+// Protocol constant (seconds), pinned identically in Rust `cross_j_route.rs`:
+// 144s finality (12 * 12s) + 5s observation + 24s Target inclusion (2 * 12s) +
+// 60s relative clock skew (2 * 30s) = 233s. Must NEVER be computed from mutable
+// operator config, otherwise changing poll/confirmation settings splits consensus
+// or halts WAL replay on in-flight routes.
+export const CROSS_J_LEG_MARGIN = 233;
 
 /** Domain math consumes validated milliseconds and emits only settlement seconds. */
 export const crossJDeadlines = (expiry: UnixMs): { source: UnixS; target: UnixS } => {

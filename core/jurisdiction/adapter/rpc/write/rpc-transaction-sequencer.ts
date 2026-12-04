@@ -1,5 +1,6 @@
 import { Transaction, type Provider, type Signer } from 'ethers';
 import { rpcLog } from '../../rpc-public';
+import { JBroadcastReceiptError } from '../../kernel/failure';
 import { isNonceSyncError, type FeeOverrides, type RpcReceipt } from '../rpc-boundary';
 
 type TransactionSequencerConfig = {
@@ -65,6 +66,7 @@ export const createRpcTransactionSequencer = (config: TransactionSequencerConfig
     submit: (nonce: number, feeOverrides: FeeOverrides) => Promise<unknown>,
   ): Promise<RpcReceipt> => {
     for (let attempt = 1; attempt <= 2; attempt += 1) {
+      let submitted = false;
       try {
         if (attempt > 1) {
           await nonceSequencer.resetFor(signer);
@@ -73,9 +75,15 @@ export const createRpcTransactionSequencer = (config: TransactionSequencerConfig
         const nonce = await nonceSequencer.allocateFor(signer);
         const feeOverrides = await config.buildFeeOverrides();
         console.log(`🔐 [JAdapter:rpc] ${label} nonce=${nonce}`);
-        return await config.waitForReceipt(await submit(nonce, feeOverrides), label);
+        const tx = await submit(nonce, feeOverrides);
+        submitted = true;
+        return await config.waitForReceipt(tx, label);
       } catch (error) {
-        if (attempt < 2 && isNonceSyncError(error)) continue;
+        // NEVER re-allocate a fresh nonce and re-sign after submit() succeeded:
+        // a receipt-wait error carrying "nonce too low" would double-spend!
+        if (!submitted && !(error instanceof JBroadcastReceiptError) && attempt < 2 && isNonceSyncError(error)) {
+          continue;
+        }
         await nonceSequencer.resetFor(signer);
         throw error;
       }

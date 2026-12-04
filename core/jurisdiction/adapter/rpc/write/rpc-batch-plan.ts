@@ -23,7 +23,11 @@ export type RpcBatchPlanResult =
 
 type RequestedFeeOverrides = Extract<JTx, { type: 'batch' }>['data']['feeOverrides'];
 
-export const applyBatchFeeOverrides = (base: FeeOverrides, requested: RequestedFeeOverrides): FeeOverrides => {
+export const applyBatchFeeOverrides = (
+  base: FeeOverrides,
+  requested: RequestedFeeOverrides,
+  maxFeeCeilingWei?: bigint,
+): FeeOverrides => {
   const fees = { ...base };
   if (requested?.maxFeePerGasWei) {
     fees.maxFeePerGas = BigInt(requested.maxFeePerGasWei);
@@ -31,14 +35,24 @@ export const applyBatchFeeOverrides = (base: FeeOverrides, requested: RequestedF
   if (requested?.maxPriorityFeePerGasWei) {
     fees.maxPriorityFeePerGas = BigInt(requested.maxPriorityFeePerGasWei);
   }
-  if (!requested?.gasBumpBps || requested.gasBumpBps <= 0) return fees;
-
-  const factor = 10_000n + BigInt(Math.floor(requested.gasBumpBps));
-  if (fees.maxFeePerGas) {
-    fees.maxFeePerGas = (fees.maxFeePerGas * factor + 9_999n) / 10_000n;
+  if (requested?.gasBumpBps && requested.gasBumpBps > 0) {
+    const factor = 10_000n + BigInt(Math.floor(requested.gasBumpBps));
+    if (fees.maxFeePerGas) {
+      fees.maxFeePerGas = (fees.maxFeePerGas * factor + 9_999n) / 10_000n;
+    }
+    if (fees.maxPriorityFeePerGas) {
+      fees.maxPriorityFeePerGas = (fees.maxPriorityFeePerGas * factor + 9_999n) / 10_000n;
+    }
   }
-  if (fees.maxPriorityFeePerGas) {
-    fees.maxPriorityFeePerGas = (fees.maxPriorityFeePerGas * factor + 9_999n) / 10_000n;
+  // Enforce the payer's configured fee cap AFTER overrides and gas bumps and
+  // BEFORE signing so batch overrides cannot drain the submitter EOA.
+  if (maxFeeCeilingWei !== undefined) {
+    if (fees.maxFeePerGas !== undefined && fees.maxFeePerGas > maxFeeCeilingWei) {
+      throw new Error(`EVM_FEE_CEILING_EXCEEDED:maxFeePerGas=${fees.maxFeePerGas}:cap=${maxFeeCeilingWei}`);
+    }
+    if (fees.maxPriorityFeePerGas !== undefined && fees.maxPriorityFeePerGas > maxFeeCeilingWei) {
+      throw new Error(`EVM_FEE_CEILING_EXCEEDED:maxPriorityFeePerGas=${fees.maxPriorityFeePerGas}:cap=${maxFeeCeilingWei}`);
+    }
   }
   return fees;
 };

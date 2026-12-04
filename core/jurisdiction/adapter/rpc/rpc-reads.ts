@@ -83,6 +83,18 @@ const readTokenMetadata = async <T>(tokenId: number, field: string, read: () => 
   }
 };
 
+const readOptionalDisplayMetadata = async (
+  read: () => Promise<string>,
+  placeholder: string,
+): Promise<string> => {
+  try {
+    const trimmed = String(await read()).trim();
+    return trimmed.length > 0 ? trimmed : placeholder;
+  } catch {
+    return placeholder;
+  }
+};
+
 const readErc20TokenInfo = async (
   provider: Provider,
   tokenId: number,
@@ -90,20 +102,19 @@ const readErc20TokenInfo = async (
   externalTokenId: bigint,
 ): Promise<JTokenInfo> => {
   const erc20 = new ethers.Contract(contractAddress, ERC20_METADATA_INTERFACE, provider);
-  const [rawSymbol, rawName, rawDecimals] = await settleInOrder<string | bigint>([
-    () => readTokenMetadata(tokenId, 'symbol', erc20.getFunction('symbol') as () => Promise<string>),
-    () => readTokenMetadata(tokenId, 'name', erc20.getFunction('name') as () => Promise<string>),
+  // Only `decimals` is consensus-critical for swap/book math; `symbol` and `name`
+  // are display-only so a broken or malicious ERC-20 returning empty/reverting
+  // display strings can never crash the jurisdiction watcher and stall disputes.
+  const [symbol, name, rawDecimals] = await settleInOrder<string | bigint>([
+    () => readOptionalDisplayMetadata(erc20.getFunction('symbol') as () => Promise<string>, `TKN-${tokenId}`),
+    () => readOptionalDisplayMetadata(erc20.getFunction('name') as () => Promise<string>, `Token #${tokenId}`),
     () => readTokenMetadata(tokenId, 'decimals', erc20.getFunction('decimals') as () => Promise<bigint>),
   ]);
-  const symbol = String(rawSymbol).trim();
-  const name = String(rawName).trim();
   const decimals = Number(rawDecimals);
-  if (!symbol) throw new TokenRegistryReadError(`TOKEN_METADATA_INVALID:${tokenId}:symbol`);
-  if (!name) throw new TokenRegistryReadError(`TOKEN_METADATA_INVALID:${tokenId}:name`);
   if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > 255) {
     throw new TokenRegistryReadError(`TOKEN_METADATA_INVALID:${tokenId}:decimals:${String(decimals)}`);
   }
-  return { symbol, name, address: contractAddress, decimals, tokenId, tokenType: 0, externalTokenId };
+  return { symbol: String(symbol), name: String(name), address: contractAddress, decimals, tokenId, tokenType: 0, externalTokenId };
 };
 
 const readTokenRegistryEntry = async (deps: RpcReadDeps, tokenId: number): Promise<JTokenInfo> => {
