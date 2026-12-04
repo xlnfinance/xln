@@ -250,11 +250,20 @@ test(
       await page.screenshot({ path: testInfo.outputPath('dispute-active-history.png'), fullPage: true });
 
       // This runner owns its private chain. Preserve the actual signed window, never shorten it.
+      // Advance both the private chain and the browser wallet clock to disputeTimeout + 1.
       const latest = await provider.getBlock('latest');
       if (!latest) throw new Error('DEBT_CHAIN_HEAD_MISSING');
-      if (latest.timestamp < started.dispute.disputeTimeout)
-        await provider.send('evm_setNextBlockTimestamp', [started.dispute.disputeTimeout]);
+      const deadline = started.dispute.disputeTimeout + 1;
+      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+      if (latest.timestamp < deadline)
+        await provider.send('evm_setNextBlockTimestamp', [deadline]);
       await provider.send('evm_mine', []);
+      const hostTime = await page.evaluate(() => Math.round(performance.timeOrigin + performance.now()));
+      try {
+        await page.clock.fastForward(Math.max(0, deadline * 1000 - hostTime));
+      } finally {
+        await page.clock.resume();
+      }
       await expect
         .poll(async () => {
           const state = await readBrowser(page, alice.entityId, hubId);
