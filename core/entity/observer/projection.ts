@@ -1,0 +1,257 @@
+import { verifyHankoForHash } from '../../hanko/signing';
+import { encodeBoard, hashBoard } from '../factory';
+import { createEntityFrameHashFromStateRoot } from '../consensus/frame';
+import {
+  computeAuthorityBoardHash,
+  computeBoardConsensusBounds,
+  verifyEntityBftQC,
+} from '../consensus/leader/bft-votes';
+import {
+  buildEntityFrameAuthority,
+  computeCanonicalEntityConsensusStateHash,
+  computeEntityFrameAuthorityRoot,
+} from '../consensus/state-root';
+import type { EntityRuntimeContext } from '../runtime-context';
+import type {
+  BoardConsensusBounds,
+  ConsensusConfig,
+  EntityFrame,
+  EntityReplica,
+  EntityState,
+} from '../types';
+
+export type TrustedObserverAuthority =
+  | Readonly<{ kind: 'lazy'; expectedEntityId: string }>
+  | Readonly<{ kind: 'registered'; certifiedBoardHash: string; certifiedBoardEpoch: number }>;
+
+/**
+ * Keyless, consensus-isolated projection for 0-vote observers and shareholders.
+ * Strictly forbidden from holding signing keys, BFT vote state, or entering `eReplicas`.
+ */
+export type EntityObserverRecord = Readonly<{
+  entityId: string;
+  authorityKind: TrustedObserverAuthority['kind'];
+  certifiedBoardHash: string;
+  certifiedBoardEpoch: number;
+  height: number;
+  prevFrameHash: string;
+  timestamp: number;
+  stateRoot: string;
+  authorityRoot: string;
+  config: ConsensusConfig;
+  bounds: BoardConsensusBounds;
+  txsCount: number;
+  events: EntityFrame['events'];
+  lastVerifiedAt: number;
+}>;
+
+type ObservedFrameResult =
+  | Readonly<{ status: 'advanced'; record: EntityObserverRecord }>
+  | Readonly<{ status: 'noop'; record: EntityObserverRecord }>;
+
+const normalizeId = (value: string): string => value.trim().toLowerCase();
+
+const resolveTrustedBoardHash = (
+  env: EntityRuntimeContext,
+  entityId: string,
+  config: ConsensusConfig,
+  authority: TrustedObserverAuthority,
+): { boardHash: string; boardEpoch: number } => {
+  const actualBoardHash = computeAuthorityBoardHash(env, config);
+  if (authority.kind === 'lazy') {
+    const expectedEntityId = normalizeId(authority.expectedEntityId);
+    const derivedEntityId = hashBoard(encodeBoard(config, env)).toLowerCase();
+    if (normalizeId(entityId) !== expectedEntityId || derivedEntityId !== expectedEntityId) {
+      throw new Error(`OBSERVER_LAZY_BOARD_MISMATCH:${derivedEntityId}:${expectedEntityId}`);
+    }
+    return { boardHash: actualBoardHash, boardEpoch: 0 };
+  }
+  const expectedBoardHash = normalizeId(authority.certifiedBoardHash);
+  if (actualBoardHash !== expectedBoardHash) {
+    throw new Error(`OBSERVER_REGISTERED_BOARD_MISMATCH:${actualBoardHash}:${expectedBoardHash}`);
+  }
+  return { boardHash: expectedBoardHash, boardEpoch: authority.certifiedBoardEpoch };
+};
+
+const verifyObservedFrameProof = async (
+  env: EntityRuntimeContext,
+  entityId: string,
+  config: ConsensusConfig,
+  boardHash: string,
+  authorityKind: TrustedObserverAuthority['kind'],
+  frame: EntityFrame,
+): Promise<void> => {
+  if (frame.commitQC) {
+    const qc = frame.commitQC;
+    const bodyMatch =
+      normalizeId(qc.entityId) === entityId &&
+      qc.parentFrameHash === frame.parentFrameHash &&
+      qc.height === frame.height &&
+      normalizeId(qc.frameHash) === normalizeId(frame.hash);
+    if (bodyMatch && verifyEntityBftQC(env, config, boardHash, qc, 'commit')) {
+      return;
+    }
+    throw new Error(`OBSERVER_COMMIT_QC_INVALID:${frame.height}:${frame.hash}`);
+  }
+  const hanko = frame.hankos?.[0];
+  if (!hanko) {
+    throw new Error(`OBSERVER_FINALITY_PROOF_MISSING:${frame.height}:${frame.hash}`);
+  }
+  const verified = await verifyHankoForHash(
+    hanko,
+    frame.hash,
+    entityId,
+    env,
+    authorityKind === 'registered' ? { registeredBoardHash: boardHash, allowPreviousBoard: false } : undefined,
+  );
+  if (!verified.valid) {
+    throw new Error(`OBSERVER_HANKO_INVALID:${frame.height}:${frame.hash}`);
+  }
+};
+
+const projectRecord = (
+  entityId: string,
+  authorityKind: TrustedObserverAuthority['kind'],
+  boardHash: string,
+  boardEpoch: number,
+  config: ConsensusConfig,
+  frame: EntityFrame,
+  observedAt: number,
+): EntityObserverRecord => ({
+  entityId,
+  authorityKind,
+  certifiedBoardHash: boardHash,
+  certifiedBoardEpoch: boardEpoch,
+  height: frame.height,
+  prevFrameHash: normalizeId(frame.hash),
+  timestamp: frame.timestamp,
+  stateRoot: frame.stateRoot,
+  authorityRoot: frame.authorityRoot,
+  config: structuredClone(config),
+  bounds: computeBoardConsensusBounds(config),
+  txsCount: frame.txs.length,
+  events: structuredClone(frame.events),
+  lastVerifiedAt: observedAt,
+});
+
+/** Verify frame hash, external board authority, lineage, and finality proof before advancing an observer view. */
+export const applyObservedEntityFrame = async (
+  env: EntityRuntimeContext,
+  current: EntityObserverRecord | undefined,
+  frame: EntityFrame,
+  config: ConsensusConfig,
+  authority: TrustedObserverAuthority,
+): Promise<ObservedFrameResult> => {
+  const entityId = normalizeId(frame.entityContext.entityId);
+  if (current && normalizeId(current.entityId) !== entityId) {
+    throw new Error(`OBSERVER_ENTITY_MISMATCH:${entityId}:${current.entityId}`);
+  }
+  if (current && frame.height === current.height) {
+    if (normalizeId(frame.hash) === normalizeId(current.prevFrameHash)) {
+      return { status: 'noop', record: current };
+    }
+    throw new Error(`OBSERVER_FRAME_FORK_DETECTED:${frame.height}:${frame.hash}`);
+  }
+  if (current && frame.height !== current.height + 1) {
+    throw new Error(`OBSERVER_HEIGHT_GAP:${frame.height}:${current.height + 1}`);
+  }
+  if (!current && frame.height < 1) {
+    throw new Error(`OBSERVER_HEIGHT_INVALID:${frame.height}`);
+  }
+  const expectedParent = current ? current.prevFrameHash : 'genesis';
+  if (!current && frame.height === 1 && frame.parentFrameHash !== expectedParent) {
+    throw new Error(`OBSERVER_PARENT_MISMATCH:${frame.parentFrameHash}:${expectedParent}`);
+  }
+  if (current && normalizeId(frame.parentFrameHash) !== normalizeId(expectedParent)) {
+    throw new Error(`OBSERVER_PARENT_MISMATCH:${frame.parentFrameHash}:${expectedParent}`);
+  }
+  const { boardHash, boardEpoch } = resolveTrustedBoardHash(env, entityId, config, authority);
+  const recomputed = createEntityFrameHashFromStateRoot(
+    frame.parentFrameHash,
+    frame.height,
+    frame.timestamp,
+    frame.txs,
+    frame.events,
+    entityId,
+    frame.stateRoot,
+    frame.authorityRoot,
+    frame.entityContext,
+    frame.jPrefixCertificate,
+  );
+  if (normalizeId(recomputed) !== normalizeId(frame.hash)) {
+    throw new Error(`OBSERVER_FRAME_HASH_MISMATCH:${recomputed}:${frame.hash}`);
+  }
+  await verifyObservedFrameProof(env, entityId, config, boardHash, authority.kind, frame);
+  return {
+    status: 'advanced',
+    record: projectRecord(entityId, authority.kind, boardHash, boardEpoch, config, frame, env.state.timestamp),
+  };
+};
+
+/**
+ * Anti-circular snapshot anchor: recompute stateRoot & authorityRoot from `state`
+ * and verify `checkpointFrame` against external `TrustedObserverAuthority`.
+ */
+export const verifyObservedEntitySnapshot = async (
+  env: EntityRuntimeContext,
+  state: EntityState,
+  checkpointFrame: EntityFrame,
+  authority: TrustedObserverAuthority,
+): Promise<EntityObserverRecord> => {
+  const entityId = normalizeId(state.entityId);
+  if (entityId !== normalizeId(checkpointFrame.entityContext.entityId)) {
+    throw new Error(`OBSERVER_SNAPSHOT_ENTITY_MISMATCH:${entityId}`);
+  }
+  if (state.height !== checkpointFrame.height) {
+    throw new Error(`OBSERVER_SNAPSHOT_HEIGHT_MISMATCH:${state.height}:${checkpointFrame.height}`);
+  }
+  if (normalizeId(state.prevFrameHash ?? '') !== normalizeId(checkpointFrame.hash)) {
+    throw new Error(`OBSERVER_SNAPSHOT_HEAD_MISMATCH:${String(state.prevFrameHash)}:${checkpointFrame.hash}`);
+  }
+  const { boardHash, boardEpoch } = resolveTrustedBoardHash(env, entityId, state.config, authority);
+  const stateRoot = computeCanonicalEntityConsensusStateHash(state);
+  if (stateRoot !== checkpointFrame.stateRoot) {
+    throw new Error(`OBSERVER_SNAPSHOT_STATE_ROOT_MISMATCH:${stateRoot}:${checkpointFrame.stateRoot}`);
+  }
+  const authorityRoot = computeEntityFrameAuthorityRoot(buildEntityFrameAuthority(state));
+  if (authorityRoot !== checkpointFrame.authorityRoot) {
+    throw new Error(`OBSERVER_SNAPSHOT_AUTHORITY_ROOT_MISMATCH:${authorityRoot}:${checkpointFrame.authorityRoot}`);
+  }
+  const recomputed = createEntityFrameHashFromStateRoot(
+    checkpointFrame.parentFrameHash,
+    checkpointFrame.height,
+    checkpointFrame.timestamp,
+    checkpointFrame.txs,
+    checkpointFrame.events,
+    entityId,
+    checkpointFrame.stateRoot,
+    checkpointFrame.authorityRoot,
+    checkpointFrame.entityContext,
+    checkpointFrame.jPrefixCertificate,
+  );
+  if (normalizeId(recomputed) !== normalizeId(checkpointFrame.hash)) {
+    throw new Error(`OBSERVER_SNAPSHOT_FRAME_HASH_MISMATCH:${recomputed}:${checkpointFrame.hash}`);
+  }
+  await verifyObservedFrameProof(env, entityId, state.config, boardHash, authority.kind, checkpointFrame);
+  return projectRecord(
+    entityId,
+    authority.kind,
+    boardHash,
+    boardEpoch,
+    state.config,
+    checkpointFrame,
+    env.state.timestamp,
+  );
+};
+
+export const assertObserverIsolatedFromReplicas = (
+  replicas: ReadonlyMap<string, EntityReplica>,
+  entityId: string,
+): void => {
+  const normalized = normalizeId(entityId);
+  for (const replica of replicas.values()) {
+    if (normalizeId(replica.entityId || replica.state.entityId) === normalized) {
+      throw new Error(`OBSERVER_REPLICA_ISOLATION_VIOLATION:${normalized}`);
+    }
+  }
+};

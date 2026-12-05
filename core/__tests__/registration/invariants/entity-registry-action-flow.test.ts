@@ -337,6 +337,95 @@ describe('EntityRegistry action flow', () => {
         actionNonce: 0n,
       },
     }, fixture.env)).rejects.toThrow('CONTROL_BOARD_PROPOSAL_NONCE_INVALID');
+
+    const selfBoard = await handleEntityRegistryProposeControlBoard(fixture.state, {
+      type: 'entityRegistryProposeControlBoard',
+      data: {
+        targetEntityId: fixture.state.entityId,
+        newBoardHash: nextBoardHash,
+        actionNonce: 8n,
+        authority: 'board',
+      },
+    }, fixture.env);
+    const selfBoardJTx = selfBoard.jOutputs?.[0]?.jTxs[0];
+    if (!selfBoardJTx || selfBoardJTx.type !== 'entityRegistryProposeControlBoard') {
+      throw new Error('TEST_BOARD_AUTHORITY_JTX_MISSING');
+    }
+    const expectedBoardHash = hashBoardProposalHankoPayload({
+      chainId: 31_337n,
+      entityRegistryAddress: address('a3'),
+      boardEpoch: 0,
+    }, {
+      entityId: fixture.state.entityId,
+      newBoardHash: nextBoardHash,
+      authority: 0,
+      actionNonce: 8n,
+    }).toLowerCase();
+    expect(selfBoardJTx.data.authority).toBe(0);
+    expect(selfBoardJTx.data.proposalHash).toBe(expectedBoardHash);
+    await expect(handleEntityRegistryProposeControlBoard(fixture.state, {
+      type: 'entityRegistryProposeControlBoard',
+      data: {
+        targetEntityId,
+        newBoardHash: nextBoardHash,
+        actionNonce: 8n,
+        authority: 'board',
+      },
+    }, fixture.env)).rejects.toThrow('CONTROL_BOARD_PROPOSAL_BOARD_TARGET_MISMATCH');
+  });
+
+  test('supports abstain votes with capped comments and early rejection when yes quorum is unreachable', async () => {
+    const fixture = setup('abstain-early-reject');
+    const proposerId = deriveSignerAddressSync(fixture.env.runtimeSeed!, 'dir1').toLowerCase();
+    const director2 = deriveSignerAddressSync(fixture.env.runtimeSeed!, 'dir2').toLowerCase();
+    const director3 = deriveSignerAddressSync(fixture.env.runtimeSeed!, 'dir3').toLowerCase();
+    registerSignerKey(fixture.env, proposerId, deriveSignerKeySync(fixture.env.runtimeSeed!, 'dir1'));
+    registerSignerKey(fixture.env, director2, deriveSignerKeySync(fixture.env.runtimeSeed!, 'dir2'));
+    registerSignerKey(fixture.env, director3, deriveSignerKeySync(fixture.env.runtimeSeed!, 'dir3'));
+    const boardState = baseState(
+      numberedEntityId(9n),
+      {
+        mode: 'proposer-based',
+        threshold: 2n,
+        validators: [proposerId, director2, director3],
+        shares: { [proposerId]: 1n, [director2]: 1n, [director3]: 1n },
+        jurisdiction: fixture.state.config.jurisdiction,
+      },
+      fixture.env.state.timestamp,
+    );
+    installCertifiedBoardAuthority(fixture.env, boardState);
+    const proposed = await applyEntityTx(fixture.env, boardState, {
+      type: 'propose',
+      data: {
+        proposer: proposerId,
+        action: { type: 'collective_message', data: { message: 'Approve Q4 treasury policy' } },
+      },
+    });
+    const [proposalId] = Array.from(proposed.newState.proposals.keys());
+    if (!proposalId) throw new Error('TEST_ABSTAIN_PROPOSAL_MISSING');
+
+    const oversized = await applyEntityTx(fixture.env, proposed.newState, {
+      type: 'vote',
+      data: { proposalId, voter: director2, choice: 'abstain', comment: 'x'.repeat(281) },
+    });
+    expect(String(oversized.skippedError)).toContain('ENTITY_PROPOSAL_COMMENT_TOO_LONG');
+
+    // Board threshold=2 out of 3: director1 voted yes (1); director2 abstains (1) -> director3 can still make yes=2.
+    const afterAbstain = await applyEntityTx(fixture.env, proposed.newState, {
+      type: 'vote',
+      data: { proposalId, voter: director2, choice: 'abstain', comment: 'conflict of interest' },
+    });
+    expect(afterAbstain.newState.proposals.get(proposalId)?.votes.get(director2.toLowerCase())).toEqual({
+      choice: 'abstain',
+      comment: 'conflict of interest',
+    });
+
+    // When director3 votes no, yes(1) + unvoted(0) < threshold(2) -> proposal closes immediately.
+    const afterNo = await applyEntityTx(fixture.env, afterAbstain.newState, {
+      type: 'vote',
+      data: { proposalId, voter: director3, choice: 'no' },
+    });
+    expect(afterNo.newState.proposals.has(proposalId)).toBe(false);
   });
 
   test('builds exact trusted-domain transfer and release intents', async () => {

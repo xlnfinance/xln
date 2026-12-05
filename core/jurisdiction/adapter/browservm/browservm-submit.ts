@@ -84,6 +84,7 @@ const submitControlBoardProposal = async (
   jTx: Extract<JTx, { type: 'entityRegistryProposeControlBoard' }>,
 ): Promise<JSubmitResult> => {
   try {
+    const authority = jTx.data.authority ?? 1;
     const expectedHash = hashBoardProposalHankoPayload(
       {
         chainId: context.chainId,
@@ -93,7 +94,7 @@ const submitControlBoardProposal = async (
       {
         entityId: jTx.data.targetEntityId,
         newBoardHash: jTx.data.newBoardHash,
-        authority: 1,
+        authority,
         actionNonce: jTx.data.actionNonce,
       },
     ).toLowerCase();
@@ -108,6 +109,7 @@ const submitControlBoardProposal = async (
       jTx.data.targetEntityId,
       jTx.data.newBoardHash,
       hankos,
+      authority,
     );
     const receipt = receiptFromEvents(events);
     return { success: true, txHash: receipt.txHash, blockNumber: receipt.blockNumber, events };

@@ -154,6 +154,9 @@ export const handleVoteEntityTx = (
   mutableFrameState = false,
 ): BasicEntityTxResult => {
   const { proposalId, choice, comment } = entityTx.data;
+  if (comment !== undefined && (typeof comment !== 'string' || comment.length > 280)) {
+    throw rejectFailure('ENTITY_PROPOSAL_COMMENT_TOO_LONG', `ENTITY_PROPOSAL_COMMENT_TOO_LONG:${String(comment).length}`);
+  }
   const voter = entityTx.data.voter.trim().toLowerCase();
   const proposal = entityState.proposals.get(proposalId);
 
@@ -176,17 +179,22 @@ export const handleVoteEntityTx = (
     ...proposal,
     votes: new Map(proposal.votes),
   };
-  const voteData: 'yes' | 'no' | { choice: 'yes' | 'no'; comment: string } =
+  const voteData:
+    | 'yes'
+    | 'no'
+    | 'abstain'
+    | { choice: 'yes' | 'no' | 'abstain'; comment: string } =
     comment !== undefined ? { choice, comment } : choice;
   updatedProposal.votes.set(voter, voteData);
 
-  const votePower = (choiceToCount: 'yes' | 'no'): bigint =>
+  const votePower = (choiceToCount: 'yes' | 'no' | 'abstain'): bigint =>
     Array.from(updatedProposal.votes.entries()).reduce((total, [signerId, rawVote]) => {
       const vote = typeof rawVote === 'object' ? rawVote.choice : rawVote;
-      return vote === choiceToCount ? total + shares.bySigner.get(signerId)! : total;
+      return vote === choiceToCount ? total + (shares.bySigner.get(signerId) ?? 0n) : total;
     }, 0n);
   const totalYesPower = votePower('yes');
   const totalNoPower = votePower('no');
+  const totalAbstainPower = votePower('abstain');
 
   const totalShares = shares.total;
   const noPowerToBlockQuorum = totalShares - entityState.config.threshold + 1n;
@@ -195,6 +203,7 @@ export const handleVoteEntityTx = (
     proposal: shortHash(proposalId),
     totalYesPower: totalYesPower.toString(),
     totalNoPower: totalNoPower.toString(),
+    totalAbstainPower: totalAbstainPower.toString(),
     noPowerToBlockQuorum: noPowerToBlockQuorum.toString(),
     totalShares: totalShares.toString(),
     threshold: entityState.config.threshold.toString(),
@@ -213,9 +222,9 @@ export const handleVoteEntityTx = (
     };
   }
 
-  // Reject as soon as the remaining possible yes power cannot reach the exact
-  // threshold configured by this board.
-  if (totalNoPower >= noPowerToBlockQuorum) {
+  // Reject as soon as the remaining possible yes power (total - no - abstain)
+  // cannot reach the exact threshold configured by this board.
+  if (totalNoPower + totalAbstainPower >= noPowerToBlockQuorum) {
     newEntityState.proposals.delete(proposalId);
     return { newState: newEntityState, outputs: [] };
   }

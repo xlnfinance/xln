@@ -210,6 +210,7 @@ export type JTx =
         proposalHash: string;
         supporterVotes: Array<{ entityId: string; hankoSignature?: string }>;
         signerId?: string;
+        authority?: 0 | 1;
         /** Runtime-local durable submission identity. Never ABI-encoded. */
         runtimeSubmitAttempt?: {
           attemptId: string;

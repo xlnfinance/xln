@@ -44,7 +44,7 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
   entityRegistryCancelAction: { required: { actionHash: 'string' } },
   entityRegistryProposeControlBoard: {
     required: { targetEntityId: 'string', newBoardHash: 'string', actionNonce: 'bigint' },
-    optional: { supporterVotes: 'array' },
+    optional: { supporterVotes: 'array', authority: 'string' },
   },
   entityRegistryActivateBoard: { required: { targetEntityId: 'string' } },
   j_rebroadcast: { optional: { gasBumpBps: 'integer' } },

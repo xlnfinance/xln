@@ -203,6 +203,7 @@ export const submitControlBoardProposal = async (
     if (context.watchOnly && !signerPrivateKey) {
       throw new Error('JADAPTER_WATCH_ONLY_SIGNER_REQUIRED:controlBoardProposal');
     }
+    const authority: 0 | 1 = jTx.data.authority ?? 1;
     const expectedHash = hashBoardProposalHankoPayload(
       {
         chainId: context.chainId,
@@ -212,7 +213,7 @@ export const submitControlBoardProposal = async (
       {
         entityId: jTx.data.targetEntityId,
         newBoardHash: jTx.data.newBoardHash,
-        authority: 1,
+        authority,
         actionNonce: jTx.data.actionNonce,
       },
     ).toLowerCase();
@@ -228,7 +229,9 @@ export const submitControlBoardProposal = async (
       : context.signer;
     const contract = context.entityRegistry.connect(signer);
     return await context.runSerialized(async () => {
-      const chainNonce = await context.entityRegistry.controlActionNonces(jTx.data.targetEntityId);
+      const chainNonce = authority === 0
+        ? await context.entityRegistry.boardActionNonces(jTx.data.targetEntityId)
+        : await context.entityRegistry.controlActionNonces(jTx.data.targetEntityId);
       if (chainNonce >= jTx.data.actionNonce) {
         const entity = await context.entityRegistry.entities(jTx.data.targetEntityId);
         const proposed = String(entity.proposedBoardHash).toLowerCase();
@@ -255,14 +258,15 @@ export const submitControlBoardProposal = async (
           throw new Error(`BOARD_NOT_COMMITTED:${jTx.data.newBoardHash}`);
         }
       }
-      const args = [jTx.data.targetEntityId, jTx.data.newBoardHash, 1, hankos] as const;
+      const args = [jTx.data.targetEntityId, jTx.data.newBoardHash, authority, hankos] as const;
       try {
         await contract.proposeBoard.staticCall(...args);
       } catch (error) {
-        return simulationFailure(error, { message: `CONTROL board proposal staticCall failed: ${classifyJAdapterFailure(error).message}` });
+        return simulationFailure(error, { message: `Board proposal staticCall failed: ${classifyJAdapterFailure(error).message}` });
       }
       const gasLimit = await context.estimateGas(() => contract.proposeBoard.estimateGas(...args));
-      const receipt = await context.send(signer, 'EntityRegistry.proposeBoard.CONTROL',
+      const label = authority === 0 ? 'EntityRegistry.proposeBoard.BOARD' : 'EntityRegistry.proposeBoard.CONTROL';
+      const receipt = await context.send(signer, label,
         (nonce, feeOverrides) => contract.proposeBoard(...args, { gasLimit, nonce, ...feeOverrides }));
       return {
         success: true,

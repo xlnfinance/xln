@@ -131,8 +131,12 @@ const validateSimpleIdentityTx = (type: string, value: unknown, code: string): b
     requireExactBoundaryKeys(data, ['proposalId', 'voter', 'choice'], ['comment'], `${code}_FIELDS`);
     requireString(data['proposalId'], `${code}_PROPOSAL`);
     requireString(data['voter'], `${code}_VOTER`);
-    if (data['choice'] !== 'yes' && data['choice'] !== 'no') throw new Error(`${code}_CHOICE`);
-    if (data['comment'] !== undefined && typeof data['comment'] !== 'string') throw new Error(`${code}_COMMENT`);
+    if (data['choice'] !== 'yes' && data['choice'] !== 'no' && data['choice'] !== 'abstain') {
+      throw new Error(`${code}_CHOICE`);
+    }
+    if (data['comment'] !== undefined && (typeof data['comment'] !== 'string' || data['comment'].length > 280)) {
+      throw new Error(`${code}_COMMENT`);
+    }
     return true;
   }
   return false;

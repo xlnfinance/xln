@@ -1675,11 +1675,12 @@ export class BrowserVMProvider {
     return events;
   }
 
-  /** Submit a reserve-backed CONTROL proposal; Runtime signer only pays gas. */
+  /** Submit a reserve-backed CONTROL or BOARD proposal; Runtime signer only pays gas. */
   async submitControlBoardProposal(
     targetEntityId: string,
     newBoardHash: string,
     supporterHankos: string[],
+    authority: 0 | 1 = 1,
   ): Promise<JEvent[]> {
     if (!this.entityRegistryAddress || !this.entityRegistryInterface) {
       throw new Error('EntityRegistry not deployed');
@@ -1692,7 +1693,7 @@ export class BrowserVMProvider {
     const callData = this.entityRegistryInterface.encodeFunctionData('proposeBoard', [
       targetEntityId,
       newBoardHash,
-      1,
+      authority,
       supporterHankos,
     ]);
     const { tx, result } = await this.runTxWithNonce(this.deployerAddress, (currentNonce) =>

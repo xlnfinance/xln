@@ -26,6 +26,7 @@ import type { EntityTxReducerResult } from '../apply';
 
 type ControlProposalTx = Extract<EntityTx, { type: 'entityRegistryProposeControlBoard' }>;
 type ActivateBoardTx = Extract<EntityTx, { type: 'entityRegistryActivateBoard' }>;
+const BOARD_AUTHORITY = 0;
 const CONTROL_AUTHORITY = 1;
 const MAX_SUPPORTER_VOTES = 256;
 
@@ -74,6 +75,28 @@ const verifyControlSupporterVotes = async (
   return supporterVotes.sort((left, right) => compareStableText(left.entityId, right.entityId));
 };
 
+const resolveProposalAuthorityCode = (
+  authorityRaw: string | undefined,
+  targetEntityId: string,
+  shareholderEntityId: string,
+  supporterCount: number,
+): 0 | 1 => {
+  const authority = authorityRaw ?? 'control';
+  if (authority !== 'board' && authority !== 'control') {
+    throw new Error(`CONTROL_BOARD_PROPOSAL_AUTHORITY_INVALID:${String(authority)}`);
+  }
+  const authorityCode: 0 | 1 = authority === 'board' ? BOARD_AUTHORITY : CONTROL_AUTHORITY;
+  if (authorityCode === BOARD_AUTHORITY) {
+    if (targetEntityId !== shareholderEntityId) {
+      throw new Error(`CONTROL_BOARD_PROPOSAL_BOARD_TARGET_MISMATCH:${targetEntityId}:${shareholderEntityId}`);
+    }
+    if (supporterCount > 0) {
+      throw new Error('CONTROL_BOARD_PROPOSAL_BOARD_SUPPORTERS_FORBIDDEN');
+    }
+  }
+  return authorityCode;
+};
+
 export const handleEntityRegistryProposeControlBoard = async (
   entityState: EntityState,
   entityTx: ControlProposalTx,
@@ -97,6 +120,12 @@ export const handleEntityRegistryProposeControlBoard = async (
   const shareholderEntityId = canonicalEntityId(entityState.entityId);
   const newBoardHash = toBoardHash(entityTx.data.newBoardHash);
   const actionNonce = requireActionNonce(entityTx.data.actionNonce);
+  const authorityCode = resolveProposalAuthorityCode(
+    entityTx.data.authority,
+    targetEntityId,
+    shareholderEntityId,
+    entityTx.data.supporterVotes?.length ?? 0,
+  );
   const nodeStore = getCertifiedBoardNodeStore(env);
   const targetBoard = resolveObserverCertifiedBoardRecord(entityState, nodeStore, targetEntityId);
   if (!targetBoard) {
@@ -119,7 +148,7 @@ export const handleEntityRegistryProposeControlBoard = async (
     {
       entityId: targetEntityId,
       newBoardHash,
-      authority: CONTROL_AUTHORITY,
+      authority: authorityCode,
       actionNonce,
     },
   ).toLowerCase();
@@ -135,7 +164,12 @@ export const handleEntityRegistryProposeControlBoard = async (
   const signerId = getEntityLeaderState(entityState).activeValidatorId;
   if (!signerId) throw new Error('CONTROL_BOARD_PROPOSAL_SUBMITTER_MISSING');
   const newState = prepareEntityTxState(entityState, mutableFrameState);
-  addMessage(newState, `🗳️ CONTROL vote ${shareholderEntityId.slice(-4)} → ${targetEntityId.slice(-4)}`);
+  addMessage(
+    newState,
+    authorityCode === BOARD_AUTHORITY
+      ? `🗳️ BOARD rotation → ${newBoardHash.slice(0, 10)}`
+      : `🗳️ CONTROL vote ${shareholderEntityId.slice(-4)} → ${targetEntityId.slice(-4)}`,
+  );
   const jTx: JTx = {
     type: 'entityRegistryProposeControlBoard',
     entityId: shareholderEntityId,
@@ -147,6 +181,7 @@ export const handleEntityRegistryProposeControlBoard = async (
       proposalHash,
       supporterVotes,
       signerId,
+      ...(authorityCode === BOARD_AUTHORITY ? { authority: BOARD_AUTHORITY } : {}),
     },
     timestamp: newState.timestamp,
   };
@@ -154,7 +189,7 @@ export const handleEntityRegistryProposeControlBoard = async (
   const hashesToSign: Array<{ hash: string; type: HashType; context: string }> = [{
     hash: proposalHash,
     type: 'entityRegistryAction',
-    context: `controlBoard:${targetEntityId.slice(-4)}:nonce:${actionNonce.toString()}`,
+    context: `${authorityCode === BOARD_AUTHORITY ? 'board' : 'controlBoard'}:${targetEntityId.slice(-4)}:nonce:${actionNonce.toString()}`,
   }];
   return { newState, outputs: [], jOutputs, hashesToSign };
 };

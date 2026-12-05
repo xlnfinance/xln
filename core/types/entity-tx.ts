@@ -170,7 +170,7 @@ type EntityTxPayload =
     }
   | {
       type: 'vote';
-      data: { proposalId: string; voter: string; choice: 'yes' | 'no'; comment?: string };
+      data: { proposalId: string; voter: string; choice: 'yes' | 'no' | 'abstain'; comment?: string };
     }
   | {
       type: 'profile-update';
@@ -507,13 +507,14 @@ type EntityTxPayload =
       };
     }
   | {
-      /** Current shareholder Entity quorum votes settled CONTROL for one exact board proposal. */
+      /** Current shareholder Entity quorum (or own board when authority='board') proposes a board update. */
       type: 'entityRegistryProposeControlBoard';
       data: {
         targetEntityId: string;
         newBoardHash: string;
         actionNonce: bigint;
         supporterVotes?: Array<{ entityId: string; hankoSignature: string }>;
+        authority?: 'board' | 'control';
       };
     }
   | {

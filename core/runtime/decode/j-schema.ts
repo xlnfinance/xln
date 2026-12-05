@@ -207,7 +207,7 @@ function assertJTx(value: unknown, code: string): asserts value is DecodedJTx {
     requireExactBoundaryKeys(data, [
       'targetEntityId', 'newBoardHash', 'boardEpoch', 'actionNonce',
       'proposalHash', 'supporterVotes',
-    ], ['signerId', 'runtimeSubmitAttempt'], `${code}_DATA_FIELDS`);
+    ], ['signerId', 'authority', 'runtimeSubmitAttempt'], `${code}_DATA_FIELDS`);
     toEntityId(requireString(data['targetEntityId'], `${code}_DATA_TARGET_ENTITY`));
     toBoardHash(requireString(data['newBoardHash'], `${code}_DATA_BOARD_HASH`));
     requireBigInt(data['boardEpoch'], `${code}_DATA_BOARD_EPOCH`, 0n);
@@ -227,6 +227,9 @@ function assertJTx(value: unknown, code: string): asserts value is DecodedJTx {
       }
     }
     if (data['signerId'] !== undefined) requireString(data['signerId'], `${code}_DATA_SIGNER`);
+    if (data['authority'] !== undefined && data['authority'] !== 0 && data['authority'] !== 1) {
+      throw new Error(`${code}_DATA_AUTHORITY`);
+    }
     if (data['runtimeSubmitAttempt'] !== undefined) {
       validateGovernanceAttempt(data['runtimeSubmitAttempt'], `${code}_DATA_ATTEMPT`);
     }
