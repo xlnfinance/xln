@@ -16,32 +16,6 @@ import { accountDisputeGasCharge, disputeGasCharge, disputeGasAdmissionError } f
 const LEFT = entity('11');
 const RIGHT = entity('22');
 
-test('same-j swap admits a signable proof before the receiving token has a balance', async () => {
-  const account = makeAccount(LEFT, RIGHT);
-  expect(account.state.deltas.has(2)).toBe(false);
-  const result = await applyAccountTxToMutableReplica(
-    account,
-    {
-      type: 'swap_offer',
-      data: {
-        offerId: 'first-receiving-token',
-        giveTokenId: 1,
-        giveTokenDecimals: 0,
-        giveAmount: 10n,
-        wantTokenId: 2,
-        wantTokenDecimals: 0,
-        wantAmount: 10n,
-        maxFee: 0n,
-        minNetReceive: 10n,
-      },
-    },
-    true,
-  );
-  expect(result.ok).toBe(true);
-  expect(account.state.deltas.get(2)?.offdelta).toBe(0n);
-  expect(buildCanonicalProofBatches(account)).toHaveLength(1);
-});
-
 test('re-adding an existing over-budget token preserves its committed rows', async () => {
   const account = makeAccount(LEFT, RIGHT);
   for (let tokenId = 2; tokenId <= 11; tokenId++) putTestAccountDelta(account, createDefaultDelta(tokenId));

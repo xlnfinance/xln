@@ -76,9 +76,9 @@ test('TS-only launch rejects retired engine activation before configuration', ()
 
 test('mesh supervisor dispatches canonical per-hub process kinds', () => {
   const supervisor = ['orchestrator.ts', 'bootstrap/native-h1-bootstrap.ts', 'bootstrap/readiness-waits.ts']
-    .map(file => readFileSync(join(import.meta.dir, '../../../orchestrator', file), 'utf8'))
+    .map(file => readFileSync(join(import.meta.dir, '../../../node/orchestrator', file), 'utf8'))
     .join('\n');
-  const hubSpawner = readFileSync(join(import.meta.dir, '../../../orchestrator/process/spawn/hub.ts'), 'utf8');
+  const hubSpawner = readFileSync(join(import.meta.dir, '../../../node/orchestrator/process/spawn/hub.ts'), 'utf8');
   const source = `${supervisor}\n${hubSpawner}`;
   expect(supervisor).toContain('const engine = canonicalHubEngine(name)');
   expect(supervisor).toContain('engine,');
