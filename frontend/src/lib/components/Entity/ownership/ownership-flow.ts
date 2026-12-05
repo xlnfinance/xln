@@ -131,6 +131,7 @@ export const buildControlBoardProposalInput = (input: Readonly<{
   targetEntityId: EntityId;
   newBoardHash: string;
   actionNonce: bigint;
+  authority?: 'board' | 'control';
 }>): RoutedEntityInput => {
   const signerId = requireSignerId(input.signerId);
   const targetEntityId = toEntityId(input.targetEntityId);
@@ -138,12 +139,18 @@ export const buildControlBoardProposalInput = (input: Readonly<{
   if (typeof input.actionNonce !== 'bigint' || input.actionNonce <= 0n) {
     throw new Error(`CONTROL_TAKEOVER_ACTION_NONCE_INVALID:${String(input.actionNonce)}`);
   }
+  const authority = input.authority;
   return {
     entityId: toEntityId(input.shareholderEntityId),
     signerId,
     entityTxs: [{
       type: 'entityRegistryProposeControlBoard',
-      data: { targetEntityId, newBoardHash, actionNonce: input.actionNonce },
+      data: {
+        targetEntityId,
+        newBoardHash,
+        actionNonce: input.actionNonce,
+        ...(authority === 'board' ? { authority: 'board' } : {}),
+      },
     }],
   };
 };

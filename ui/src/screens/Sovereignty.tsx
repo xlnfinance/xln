@@ -1,5 +1,6 @@
 import { useTourObservations } from '../tour/observations';
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { getDesktopBridge, type DesktopRecoveryStatus } from '../runtime/desktop';
 import { MANAGE, PageHead } from '../components/PageHead';
 import { useNavigate } from 'react-router-dom';
 import { Bar } from '../components/Bars';
@@ -28,6 +29,20 @@ export function Sovereignty() {
 	const sessionSeeds = useApp(s => s.sessionSeeds);
 	const [exporting, setExporting] = useState(false);
 	const [exportError, setExportError] = useState<string | null>(null);
+	const desktop = getDesktopBridge();
+	const [desktopStatus, setDesktopStatus] = useState<DesktopRecoveryStatus | null>(null);
+	const refreshDesktopBackup = useCallback(async () => {
+		if (!desktop?.getRecoveryStatus) return;
+		try {
+			setDesktopStatus(await desktop.getRecoveryStatus());
+		} catch {}
+	}, [desktop]);
+	useEffect(() => {
+		void refreshDesktopBackup();
+		const onUpdated = () => void refreshDesktopBackup();
+		window.addEventListener('xln-recovery-updated', onUpdated);
+		return () => window.removeEventListener('xln-recovery-updated', onUpdated);
+	}, [refreshDesktopBackup]);
 	const toast = useApp(s => s.toast);
 	const wallet = useWallet(entityId);
 	const vault = vaults.find(entry => entry.id === activeVaultId) ?? null;
@@ -234,6 +249,37 @@ export function Sovereignty() {
 					</div>
 				</div>
 				<div className="aside">
+					{desktop ? (
+						<div className="card" data-testid="desktop-auto-backup" style={{ marginBottom: 14 }}>
+							<h3 className="caps">Mac Desktop Auto-Backup</h3>
+							<div className="kv" style={{ marginTop: 8 }}>
+								<span className="k">Merkle bundle height</span>
+								<span className="v num">#{desktopStatus?.latestHeight ?? 0}</span>
+							</div>
+							<div className="kv">
+								<span className="k">Saved snapshots</span>
+								<span className="v num">{desktopStatus?.files.length ?? 0}</span>
+							</div>
+							<div className="kv">
+								<span className="k">Backup folder</span>
+								<span className="v mono" style={{ fontWeight: 400, wordBreak: 'break-all' }}>{desktopStatus?.dir ?? 'Application Support'}</span>
+							</div>
+							{desktop.pickRecoveryDir ? (
+								<button
+									type="button"
+									className="btn ghost"
+									style={{ marginTop: 10 }}
+									onClick={() => void desktop.pickRecoveryDir?.().then(() => refreshDesktopBackup())}
+									data-testid="desktop-pick-recovery-dir"
+								>
+									Choose backup folder (iCloud / External)
+								</button>
+							) : null}
+							<p className="note" style={{ marginTop: 8 }}>
+								Automatically writes encrypted LevelDB Merkle recovery bundles (preserving counterparty dispute proofs across restarts).
+							</p>
+						</div>
+					) : null}
 					<Watchtower accountCount={safety.length} />
 					<div className="card" data-testid="sovereignty-accounts">
 						<h3 className="caps">Per counterparty</h3>

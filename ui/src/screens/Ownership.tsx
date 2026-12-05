@@ -22,9 +22,15 @@ import {
 	type EntityShareTokenProjection,
 	type TakeoverStatus,
 } from '../runtime/financial/ownership';
+import { BoardDraftEditor } from '../components/ownership/BoardDraftEditor';
+import { BoardroomPanel } from '../components/ownership/BoardroomPanel';
+import { parseBoardDraft, type BoardDirectorDraft } from '../runtime/financial/boardroom';
 import {
+	canInitiateControlCampaign,
+	classifyShareholderRole,
 	formatBps,
 	formatDelaySeconds,
+	SCHEDULE_13D_ACTIVIST_BPS,
 	takeoverActivationReady,
 } from '../runtime/financial/ownership-activation';
 
@@ -123,6 +129,9 @@ export function Ownership() {
 	const [busy, setBusy] = useState<string | null>(null);
 	const [targetId, setTargetId] = useState('');
 	const [takeoverStatus, setStatus] = useState<TakeoverStatus | null>(null);
+	const [customTakeoverOpen, setCustomTakeoverOpen] = useState(false);
+	const [takeoverDirectors, setTakeoverDirectors] = useState<BoardDirectorDraft[]>([]);
+	const [takeoverThreshold, setTakeoverThreshold] = useState('1');
 	const previousStatus = useRef<TakeoverStatus | null>(null);
 	const sharesRequestId = useRef(0);
 	const status = takeoverStatus?.targetEntityId === targetId ? takeoverStatus : null;
@@ -158,7 +167,20 @@ export function Ownership() {
 	useEffect(() => {
 		void refreshShares();
 	}, [refreshShares, height]);
-	useEffect(() => { setTargetId(''); setStatus(null); previousStatus.current = null; useTourObservations.setState({ takeover: undefined }); }, [wallet.entityId]);
+	useEffect(() => {
+		setTargetId('');
+		setStatus(null);
+		previousStatus.current = null;
+		setCustomTakeoverOpen(false);
+		setTakeoverDirectors(wallet.signerId ? [{ address: wallet.signerId, weight: '1' }] : []);
+		setTakeoverThreshold('1');
+		useTourObservations.setState({ takeover: undefined });
+	}, [wallet.entityId, wallet.signerId]);
+
+	const statusVotingBps = status?.votingShareBps ?? 0;
+	const targetIsDirector = Boolean(targetId);
+	const seatRole = status ? classifyShareholderRole(statusVotingBps, targetIsDirector) : null;
+	const canInitiateCampaign = status ? canInitiateControlCampaign(statusVotingBps, targetIsDirector) : true;
 
   const refreshTakeover = async (): Promise<void> => {
     const next = await readTakeoverStatus(wallet.entityId, wallet.signerId, targetId);
@@ -233,6 +255,15 @@ export function Ownership() {
 						</p>
 					</div>
 
+					<BoardroomPanel
+						entityId={wallet.entityId}
+						signerId={wallet.signerId}
+						core={core}
+						numbered={numbered}
+						commandReady={commandReady}
+						busy={busy}
+						onRun={run}
+					/>
 					{numbered ? (
 						<div className="card" data-testid="shares">
 							<h3 className="caps">Shares</h3>
@@ -290,7 +321,7 @@ export function Ownership() {
 				</div>
 				<div className="aside">
 					<div className="card" data-testid="takeover">
-						<h3 className="caps">Take control of another entity</h3>
+						<h3 className="caps">Shareholder Control (§228 / Schedule 13D)</h3>
 						{targets.length === 0 ? (
 							<p className="note" style={{ marginTop: 8 }}>
 								Nothing to take over: no other entity in this runtime lists your signer on its board.
@@ -310,6 +341,29 @@ export function Ownership() {
 								</div>
 								{status ? (
 									<>
+										<div className="kv">
+											<span className="k">Governance standing</span>
+											<span className="v" data-testid="takeover-seat-role">
+												{seatRole === 'majority'
+													? 'Majority >50% CONTROL'
+													: seatRole === 'activist'
+														? 'Activist >=5% (Schedule 13D)'
+														: seatRole === 'director'
+															? 'Board Director'
+															: seatRole === 'minority'
+																? 'Minority <5% · Co-sign only'
+																: 'Observer'}
+											</span>
+										</div>
+										<div aria-label="Control coalition threshold" style={{ display: 'flex', height: 6, borderRadius: 3, overflow: 'hidden', background: 'rgba(255,255,255,0.08)', margin: '6px 0 8px' }}>
+											<div
+												style={{
+													width: `${Math.min(100, statusVotingBps / 100)}%`,
+													background: statusVotingBps > 5_000 ? 'var(--coll)' : statusVotingBps >= SCHEDULE_13D_ACTIVIST_BPS ? 'var(--accent)' : 'var(--line-2)',
+												}}
+												title={`Coalition ${formatBps(statusVotingBps)}`}
+											/>
+										</div>
 										<div className="kv">
 											<span className="k">Current board</span>
 											<span className="v mono" style={{ fontWeight: 400 }}>
@@ -342,15 +396,44 @@ export function Ownership() {
 									<button type="button" className="btn ghost" disabled={!targetId || busy !== null} onClick={() => void run('status', 'Takeover status refreshed', refreshTakeover)}>
 										{busy === 'status' ? 'Reading…' : 'Read status'}
 									</button>
-									<button type="button" className="btn" disabled={!targetId || busy !== null || !commandReady} onClick={() => void run('propose', 'CONTROL board proposal submitted', () => proposeTakeover(wallet.entityId, wallet.signerId, targetId))} data-testid="takeover-propose">
+									<button
+										type="button"
+										className="btn"
+										disabled={!targetId || busy !== null || !commandReady || !canInitiateCampaign}
+										onClick={() => void run('propose', 'CONTROL board proposal submitted', () => proposeTakeover(wallet.entityId, wallet.signerId, targetId))}
+										data-testid="takeover-propose"
+									>
 										{busy === 'propose' ? 'Proposing…' : 'Propose a board with only me'}
 									</button>
-										<button type="button" className="btn danger" disabled={!targetId || busy !== null || !commandReady || !activationReady} onClick={() => void run('activate', 'Board activation and handover submitted', () => activateTakeover(wallet.entityId, wallet.signerId, targetId))} data-testid="takeover-activate">
+									<button type="button" className="btn danger" disabled={!targetId || busy !== null || !commandReady || !activationReady} onClick={() => void run('activate', 'Board activation and handover submitted', () => activateTakeover(wallet.entityId, wallet.signerId, targetId))} data-testid="takeover-activate">
 										{busy === 'activate' ? 'Activating…' : 'Activate after the delay'}
 									</button>
+									<button type="button" className="btn ghost" disabled={!targetId} onClick={() => setCustomTakeoverOpen(open => !open)}>
+										{customTakeoverOpen ? 'Hide custom 1–15 director slate' : 'Propose multi-director slate (1–15 seats)'}
+									</button>
 								</div>
+								{customTakeoverOpen && targetId ? (
+									<BoardDraftEditor
+										title="Replacement §228 director slate"
+										submitLabel={busy === 'propose-custom' ? 'Proposing slate…' : 'Propose custom slate'}
+										submitTestId="takeover-propose-custom"
+										directors={takeoverDirectors}
+										thresholdText={takeoverThreshold}
+										disabled={!commandReady || busy !== null || !canInitiateCampaign}
+										onDirectorsChange={setTakeoverDirectors}
+										onThresholdChange={setTakeoverThreshold}
+										onSubmit={() =>
+											void run('propose-custom', 'Custom §228 board proposal submitted', async () => {
+												const nextBoard = parseBoardDraft(core?.config?.mode ?? 'proposer-based', takeoverDirectors, takeoverThreshold);
+												await proposeTakeover(wallet.entityId, wallet.signerId, targetId, nextBoard);
+												setCustomTakeoverOpen(false);
+											})}
+									/>
+								) : null}
 								<p className="note" style={{ marginTop: 8 }}>
-										The proposal needs a CONTROL majority on-chain and waits out the activation delay before the handover. Read status again after the deadline to enable activation.
+									{status && !canInitiateCampaign
+										? 'Hold >= 5.00% circulating CONTROL (Schedule 13D) or a board seat to initiate a §228 campaign; smaller holders can co-sign active proposals.'
+										: 'Initiating requires >= 5.00% CONTROL (Schedule 13D) or a director seat; activation requires >50% circulating CONTROL after the statutory delay.'}
 								</p>
 							</>
 						)}

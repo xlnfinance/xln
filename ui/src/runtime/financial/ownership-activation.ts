@@ -96,6 +96,24 @@ export function computeCirculatingMajority(
 	};
 }
 
+export const SCHEDULE_13D_ACTIVIST_BPS = 500;
+
+export type ShareholderSeatRole = 'majority' | 'activist' | 'director' | 'minority' | 'observer';
+
+/** Delaware/SEC Schedule 13D role: >50% majority, >=5% activist filer, board director, <5% minority co-signer, or observer. */
+export function classifyShareholderRole(votingShareBps: number, isDirector: boolean): ShareholderSeatRole {
+	if (votingShareBps > 5_000) return 'majority';
+	if (votingShareBps >= SCHEDULE_13D_ACTIVIST_BPS) return 'activist';
+	if (isDirector) return 'director';
+	if (votingShareBps > 0) return 'minority';
+	return 'observer';
+}
+
+/** Initiating a §228 control campaign requires at least 5.00% circulating CONTROL (Schedule 13D) or an active director seat. */
+export function canInitiateControlCampaign(votingShareBps: number, isDirector: boolean): boolean {
+	return votingShareBps >= SCHEDULE_13D_ACTIVIST_BPS || isDirector;
+}
+
 export function formatBps(bps: number): string {
 	const whole = Math.floor(bps / 100);
 	const frac = String(bps % 100).padStart(2, '0');

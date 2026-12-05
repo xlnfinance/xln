@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import {
+	canInitiateControlCampaign,
+	classifyShareholderRole,
 	computeCapTable,
 	computeCirculatingMajority,
 	formatBps,
 	formatDelaySeconds,
+	SCHEDULE_13D_ACTIVIST_BPS,
 	takeoverActivationReady,
 	type TakeoverStatus,
 } from './ownership-activation';
@@ -75,5 +78,19 @@ describe('DGCL §160(c) / Irish CA s.109 Cap Table & circulating majority', () =
 		expect(formatDelaySeconds(86_400n)).toBe('1d');
 		expect(formatDelaySeconds(864_000n)).toBe('10d');
 		expect(formatDelaySeconds(90_000n)).toBe('1d 1h');
+	});
+
+	test('enforces Schedule 13D 5.00% threshold for §228 campaign initiation', () => {
+		expect(SCHEDULE_13D_ACTIVIST_BPS).toBe(500);
+		expect(classifyShareholderRole(5_001, false)).toBe('majority');
+		expect(classifyShareholderRole(500, false)).toBe('activist');
+		expect(classifyShareholderRole(499, true)).toBe('director');
+		expect(classifyShareholderRole(499, false)).toBe('minority');
+		expect(classifyShareholderRole(0, false)).toBe('observer');
+
+		expect(canInitiateControlCampaign(499, false)).toBe(false);
+		expect(canInitiateControlCampaign(500, false)).toBe(true);
+		expect(canInitiateControlCampaign(100, true)).toBe(true);
+		expect(canInitiateControlCampaign(5_001, false)).toBe(true);
 	});
 });

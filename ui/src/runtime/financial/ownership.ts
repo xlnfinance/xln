@@ -206,10 +206,15 @@ export async function readTakeoverStatus(entityId: string, signerId: string, tar
 	};
 }
 
-export async function proposeTakeover(entityId: string, signerId: string, targetEntityId: string): Promise<void> {
+export async function proposeTakeover(
+	entityId: string,
+	signerId: string,
+	targetEntityId: string,
+	customBoard?: ControlTakeoverBoard,
+): Promise<void> {
 	const xln = await getXLN();
 	const { env, replica } = requireTarget(targetEntityId, signerId);
-	const board = takeoverBoard(replica.state.config.mode, signerId);
+	const board = customBoard ?? takeoverBoard(replica.state.config.mode, signerId);
 	const encodedBoard = xln.encodeBoard(
 		{ ...board, ...(replica.state.config.jurisdiction ? { jurisdiction: structuredClone(replica.state.config.jurisdiction) } : {}) },
 		env,

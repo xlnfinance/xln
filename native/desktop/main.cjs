@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Notification, ipcMain, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, safeStorage, shell } = require('electron');
 const fs = require('node:fs');
 const http = require('node:http');
 const https = require('node:https');
@@ -17,6 +17,8 @@ const UI_DIR = path.resolve(process.env.XLN_DESKTOP_UI_DIR || path.join(ROOT, 'u
 const APP_NAME = 'xln finance';
 const DEFAULT_UPSTREAM = (process.env.XLN_DESKTOP_STACK_ORIGIN || 'https://xln.finance').replace(/\/+$/, '');
 const MAX_KEYCHAIN_BYTES = 16 * 1024;
+const MAX_RECOVERY_BUNDLE_BYTES = 16 * 1024 * 1024;
+const RECOVERY_LOOKUP_RE = /^(?:0x)?([0-9a-f]{64})$/i;
 
 let activeUpstream = DEFAULT_UPSTREAM;
 let mainWindow = null;
@@ -503,4 +505,117 @@ ipcMain.handle('xln-desktop-keychain-decrypt', (_event, ciphertextBase64) => {
 		throw new Error('OS_KEYCHAIN_CIPHERTEXT_INVALID');
 	}
 	return safeStorage.decryptString(Buffer.from(ciphertextBase64, 'base64'));
+});
+
+function prefsFilePath() {
+	return path.join(app.getPath('userData'), 'desktop-prefs.json');
+}
+
+function readDesktopPrefs() {
+	try {
+		const raw = fs.readFileSync(prefsFilePath(), 'utf8');
+		const parsed = JSON.parse(raw);
+		return parsed && typeof parsed === 'object' ? parsed : {};
+	} catch {
+		return {};
+	}
+}
+
+function writeDesktopPrefs(next) {
+	const target = prefsFilePath();
+	fs.mkdirSync(path.dirname(target), { recursive: true });
+	fs.writeFileSync(target, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+}
+
+function getRecoveryDir() {
+	const prefs = readDesktopPrefs();
+	const customDir = typeof prefs.recoveryDir === 'string' && prefs.recoveryDir.trim()
+		? path.resolve(prefs.recoveryDir.trim())
+		: null;
+	return {
+		dir: customDir || path.join(app.getPath('userData'), 'recovery-bundles'),
+		customDir,
+	};
+}
+
+function summarizeRecoveryDir(dir) {
+	if (!fs.existsSync(dir)) return { files: [], latestHeight: 0 };
+	const files = [];
+	let latestHeight = 0;
+	for (const name of fs.readdirSync(dir)) {
+		if (!name.endsWith('.xln-bundle.json')) continue;
+		const fullPath = path.join(dir, name);
+		const stat = fs.statSync(fullPath);
+		if (!stat.isFile()) continue;
+		let height = 0;
+		try {
+			const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+			if (Number.isSafeInteger(parsed?.height) && parsed.height > 0) height = parsed.height;
+		} catch {}
+		if (height > latestHeight) latestHeight = height;
+		files.push({
+			lookupKey: name.replace(/\.xln-bundle\.json$/, ''),
+			height,
+			bytes: stat.size,
+			savedAt: Math.floor(stat.mtimeMs),
+		});
+	}
+	return {
+		files: files.sort((a, b) => b.savedAt - a.savedAt),
+		latestHeight,
+	};
+}
+
+ipcMain.handle('xln-desktop-recovery-status', () => {
+	const { dir, customDir } = getRecoveryDir();
+	return { dir, customDir, ...summarizeRecoveryDir(dir) };
+});
+
+ipcMain.handle('xln-desktop-pick-recovery-dir', async () => {
+	const { dir } = getRecoveryDir();
+	const result = await dialog.showOpenDialog(mainWindow, {
+		defaultPath: dir,
+		properties: ['openDirectory', 'createDirectory'],
+		title: 'Choose XLN Recovery Backup Folder',
+	});
+	if (result.canceled || !result.filePaths?.[0]) return { canceled: true, dir };
+	const selected = path.resolve(result.filePaths[0]);
+	const prefs = readDesktopPrefs();
+	writeDesktopPrefs({ ...prefs, recoveryDir: selected });
+	return { canceled: false, dir: selected };
+});
+
+ipcMain.handle('xln-desktop-save-recovery-bundle', (_event, payload = {}) => {
+	const match = typeof payload?.lookupKey === 'string' ? payload.lookupKey.trim().match(RECOVERY_LOOKUP_RE) : null;
+	if (!match) throw new Error('DESKTOP_RECOVERY_LOOKUP_KEY_INVALID');
+	const height = Number(payload?.height);
+	if (!Number.isSafeInteger(height) || height <= 0) throw new Error('DESKTOP_RECOVERY_HEIGHT_INVALID');
+	const bundleJson = payload?.bundleJson;
+	if (typeof bundleJson !== 'string' || Buffer.byteLength(bundleJson, 'utf8') > MAX_RECOVERY_BUNDLE_BYTES) {
+		throw new Error('DESKTOP_RECOVERY_BUNDLE_TOO_LARGE');
+	}
+	JSON.parse(bundleJson);
+	const { dir } = getRecoveryDir();
+	fs.mkdirSync(dir, { recursive: true });
+	const lookupHex = match[1].toLowerCase();
+	const targetPath = path.join(dir, `${lookupHex}.xln-bundle.json`);
+	if (fs.existsSync(targetPath)) {
+		try {
+			const existing = JSON.parse(fs.readFileSync(targetPath, 'utf8'));
+			if (Number.isSafeInteger(existing?.height) && existing.height > height) {
+				return { ok: true, skipped: 'stale-height', height: existing.height, path: targetPath };
+			}
+		} catch {}
+	}
+	const envelope = JSON.stringify({
+		version: 1,
+		lookupKey: `0x${lookupHex}`,
+		height,
+		savedAt: Date.now(),
+		bundle: JSON.parse(bundleJson),
+	});
+	const tmpPath = `${targetPath}.tmp`;
+	fs.writeFileSync(tmpPath, envelope, 'utf8');
+	fs.renameSync(tmpPath, targetPath);
+	return { ok: true, height, path: targetPath };
 });

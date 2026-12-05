@@ -21,6 +21,15 @@ contextBridge.exposeInMainWorld('xlnDesktop', {
 	decryptSecret(ciphertextBase64) {
 		return ipcRenderer.invoke('xln-desktop-keychain-decrypt', ciphertextBase64);
 	},
+	getRecoveryStatus() {
+		return ipcRenderer.invoke('xln-desktop-recovery-status');
+	},
+	saveRecoveryBundle(payload) {
+		return ipcRenderer.invoke('xln-desktop-save-recovery-bundle', payload);
+	},
+	pickRecoveryDir() {
+		return ipcRenderer.invoke('xln-desktop-pick-recovery-dir');
+	},
 });
 
 ipcRenderer.on('xln-desktop-deeplink', (_event, url) => {
