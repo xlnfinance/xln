@@ -69,9 +69,9 @@ const steps: TourStep[] = [
     instruction: ctx =>
       ctx.pathname === '/'
         ? ctx.wallet.accounts.length === 0
-          ? 'Open an account with a hub first. Then request 100 test tokens.'
-          : 'Get 100 test tokens below your balance. Then send a payment with no real money.'
-        : 'Open Home to get your test money.',
+          ? 'Click Open account below to connect to a hub first -> then grab 100 test tokens.'
+          : 'Click Get 100 test USDC below -> opens your channel without touching Ethereum.'
+        : 'Open Home to grab your 100 test tokens.',
     target: ctx => home(ctx, ctx.wallet.accounts.length === 0 ? 'home-open-account' : 'home-faucet'),
     // Starting the guide after funding must never request another payment.
     done: ctx => ctx.wallet.usd.sendCapacity > 0,
@@ -91,14 +91,14 @@ const steps: TourStep[] = [
               : 'pay-submit',
     instruction: ctx =>
       ctx.dom.has('receipt-open')
-        ? 'Payment confirmed. Open its receipt when you are ready.'
+        ? 'Payment settled off-chain -> click Open receipt to check your co-signed proof.'
         : ctx.pathname !== '/pay'
-          ? 'Open Pay below your balance. Choose a connected recipient and send 25 test tokens.'
+          ? 'Click Pay below your balance -> pick a connected hub (like H2) and send 25 test USDC.'
           : ctx.dom.has('pay-recipient-options') || !ctx.dom.value('pay-to').trim()
-            ? 'Choose a connected recipient from the suggestions.'
+            ? 'Pick a connected recipient (e.g. H2) from the suggestions.'
             : !ctx.dom.value('pay-amount').trim()
-              ? 'Choose the funded asset and enter 25.'
-              : 'Review the amount and fee, then confirm the payment.',
+              ? 'Select your funded USDC asset and enter 25.'
+              : 'Review the amount and zero-L1-gas route fee, then confirm the payment.',
     done: ctx =>
       committedPayment({ ...ctx, outgoing: ctx.openedReceipt ?? undefined }) &&
       ctx.dom.has('payment-receipt') &&
@@ -117,12 +117,12 @@ const steps: TourStep[] = [
             : 'swap-submit',
     instruction: ctx =>
       ctx.dom.has('receipt-done')
-        ? 'Payment confirmed. Close the receipt to continue.'
+        ? 'Payment confirmed -> close the receipt to continue to Swap.'
         : ctx.pathname !== '/swap'
-          ? 'Press Swap.'
+          ? 'Click Swap below your balance -> trade inside your channel.'
           : !ctx.dom.value('swap-give').trim()
-            ? 'Enter 25 in You pay. Leave You receive empty to use the live quote; review it before signing.'
-            : 'Review both amounts and the incoming credit notice, then place the order. This step completes when your order executes, fully or partially.',
+            ? 'Enter 25 in You pay -> leave You receive empty for the live quote and review before signing.'
+            : 'Review both amounts and the incoming credit notice, then place the order. Completes when your order executes, fully or partially.',
     done: ctx => ctx.tradeFilled,
   },
   {
@@ -130,10 +130,10 @@ const steps: TourStep[] = [
     title: 'Find your payment and swap',
     instruction: ctx =>
       ctx.pathname === '/activity'
-        ? 'Select your payment or filled swap to read its receipt. Compare the amount and status, then choose Next chapter.'
+        ? 'Click your payment or filled swap to read its signed receipt -> compare amount and status, then click Next.'
         : ctx.dom.has('nav-activity')
-          ? 'Open Activity. Select a record to see its amount, status and hashes.'
-          : 'Return Home, then open Activity. Select your payment or filled swap to read its receipt.',
+          ? 'Open Activity -> select a record to inspect its amount, status, and hashes.'
+          : 'Return Home, then open Activity -> select your payment or filled swap to read its receipt.',
     target: ctx =>
       ctx.pathname === '/activity' ? 'activity-row' : ctx.dom.has('nav-activity') ? 'nav-activity' : 'back',
     // Reading a receipt is user-paced; entering Activity must not immediately navigate away.
@@ -142,6 +142,11 @@ const steps: TourStep[] = [
   {
     id: 'balance',
     title: 'Credit and collateral',
+    value: 'See how your balance splits between unsecured hub credit and enforceable on-chain collateral.',
+    prerequisite: 'Open Home with an active hub account.',
+    example:
+      'Credit lets you pay instantly on trust; locked collateral in the Depository backs your balance on-chain.',
+    outcome: 'You can see how much of your balance is hub credit versus locked collateral.',
     instruction: () =>
       'Review how your balance is held. Unsecured credit depends on repayment; collateral backs an enforceable claim.',
     target: () => 'home-balance-breakdown',
@@ -150,8 +155,13 @@ const steps: TourStep[] = [
   {
     id: 'cover',
     title: 'Request collateral',
+    value: 'Convert unsecured hub credit into on-chain collateral so your balance is enforceable even if the hub goes offline.',
+    prerequisite: 'Use a personal wallet with an active hub account.',
+    example:
+      'Cover it asks the hub to lock matching collateral in the Depository against your signed channel balance.',
+    outcome: 'Your account displays increased confirmed collateral in the balance breakdown.',
     instruction: () =>
-      'Open Cover it on your hub account. Review the amount and on-chain fee before asking the hub to lock collateral.',
+      'Open Cover it on your hub account -> review the amount and on-chain fee before asking the hub to lock collateral.',
     target: () => 'account-cover',
     route: ctx => (ctx.wallet.accounts[0] ? `/accounts/${ctx.wallet.accounts[0].counterpartyId}` : '/'),
     done: ctx => committed(ctx) && collateral(ctx.wallet) > collateral(ctx.before),
@@ -163,8 +173,13 @@ const steps: TourStep[] = [
   {
     id: 'evidence',
     title: 'Keep your signed proofs',
+    value: 'Export your co-signed account frames so you can prove and enforce your balance independently.',
+    prerequisite: 'Have an active account with at least one committed frame.',
+    example:
+      'Your evidence archive contains the latest cryptographic states co-signed by both you and your hub.',
+    outcome: 'An evidence bundle is downloaded for your current committed frame height.',
     instruction: () =>
-      'Export your evidence bundle from Security and recovery. Keep the co-signed frames needed to enforce your collateral-backed claim.',
+      'Export your evidence bundle from Security and recovery -> keep the co-signed frames needed to enforce your claim.',
     target: () => 'evidence-export',
     route: () => '/sovereignty',
     done: ctx =>
@@ -176,6 +191,11 @@ const steps: TourStep[] = [
   {
     id: 'finish',
     title: 'Keep practising',
+    value: 'You have toured how XLN channels move money off-chain with cryptographic proofs instead of L1 gas per payment.',
+    prerequisite: 'Revisit any chapter anytime from the chapter selector or Settings.',
+    example:
+      'Every payment, swap, and loan updates co-signed state you can inspect in Activity or enforce on-chain via Dispute.',
+    outcome: 'Click Finish to close the tutorial, or choose any chapter to practice again.',
     instruction: () =>
       'You have reached the end of the guide. Revisit any exercise you skipped: payments, both kinds of swap, lending, recovery and company control. Each chapter explains the result to verify. Reading a chapter does not prove its transaction completed.',
     target: () => '',
@@ -186,9 +206,9 @@ export const TOUR_STEPS = steps.map(step => {
   const lesson = WALLET_LESSONS.find(lesson => lesson.id === step.id);
   return {
     ...step,
-    example: lesson?.example,
-    value: lesson?.value,
-    outcome: lesson?.outcome,
-    prerequisite: lesson?.prerequisite,
+    example: step.example ?? lesson?.example,
+    value: step.value ?? lesson?.value,
+    outcome: step.outcome ?? lesson?.outcome,
+    prerequisite: step.prerequisite ?? lesson?.prerequisite,
   };
 });

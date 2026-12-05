@@ -2189,137 +2189,6 @@ textarea.input.boxed {
 	margin-right: 6px;
 	vertical-align: -1px;
 }
-/* Guided tour */
-/* ---------- guided tour: a spotlight and one card beside it ---------- */
-
-.tour {
-	position: fixed;
-	inset: 0;
-	z-index: 70;
-	pointer-events: none;
-}
-
-/* The ring dims everything else; clicks still pass through to the page. */
-.tour-ring {
-	position: absolute;
-	border-radius: 14px;
-	box-shadow:
-		0 0 0 2px var(--accent),
-		0 0 0 8px var(--accent-dim),
-		0 0 0 100vmax rgba(10, 12, 20, 0.28);
-	pointer-events: none;
-	transition: all var(--dur-slow) var(--ease);
-	animation: tour-pulse 2.4s var(--ease) infinite;
-}
-
-.tour-ring.detail {
-	box-shadow:
-		0 0 0 2px var(--accent),
-		0 0 0 8px var(--accent-dim),
-		0 0 0 100vmax rgba(10, 12, 20, 0.42);
-	animation: none;
-}
-
-@keyframes tour-pulse {
-	0%,
-	100% {
-		box-shadow:
-			0 0 0 2px var(--accent),
-			0 0 0 8px var(--accent-dim),
-			0 0 0 100vmax rgba(10, 12, 20, 0.28);
-	}
-	50% {
-		box-shadow:
-			0 0 0 2px var(--accent),
-			0 0 0 14px transparent,
-			0 0 0 100vmax rgba(10, 12, 20, 0.28);
-	}
-}
-
-.tour-card {
-	position: absolute;
-	left: 12px;
-	right: 12px;
-	bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 10px);
-	max-height: calc(100vh - 32px);
-	overflow-y: auto;
-	background: var(--surface);
-	border-radius: var(--radius-l);
-	padding: 16px 18px;
-	box-shadow: var(--shadow-lift);
-	pointer-events: auto;
-	animation: tour-in var(--dur-slow) var(--ease);
-}
-
-.tour-card.anchored {
-	left: auto;
-	right: auto;
-	bottom: auto;
-	width: 420px;
-}
-
-@keyframes tour-in {
-	from {
-		opacity: 0;
-		transform: translateY(8px);
-	}
-}
-
-.tour-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 10px;
-}
-
-.tour-head .icon-btn {
-	width: 28px;
-	height: 28px;
-	box-shadow: none;
-	background: var(--surface-2);
-}
-
-.tour-kicker {
-	font-size: 12px;
-	font-weight: 600;
-	color: var(--accent);
-}
-
-.tour-title {
-	margin: 6px 0;
-	font-size: 17px;
-	font-weight: 650;
-	letter-spacing: -0.015em;
-	color: var(--display);
-}
-
-.tour-body {
-	margin: 0 0 12px;
-	font-size: 13.5px;
-	line-height: 1.55;
-	color: var(--ink-2);
-}
-
-.tour-progress {
-	height: 3px;
-	margin: 0 0 12px;
-	border-radius: 2px;
-	background: var(--surface-3);
-	overflow: hidden;
-}
-
-.tour-progress > span {
-	display: block;
-	height: 100%;
-	border-radius: 2px;
-	background: var(--accent);
-	transition: width var(--dur-slow) var(--ease);
-}
-
-.tour-card .btn.primary.sm {
-	pointer-events: auto;
-}
-
 /* Mark: the lit layer glows when a frame commits (Logo lit=…). */
 .logo-lit {
 	filter: drop-shadow(0 0 5px var(--accent));
@@ -2554,102 +2423,17 @@ textarea.input.boxed {
     white-space: normal;
   }
 }
-/* Guidance uses one compact row of controls; actions stay in the first viewport. */
-.tour-head > .tour-chapters {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-  flex: 1;
-}
-.tour-head > .tour-chapters select {
-  width: 100%;
-  max-width: 420px;
-  min-width: 0;
-  padding: 6px;
-  background: var(--surface);
-  color: var(--ink);
-  border: 1px solid var(--line-2);
-  border-radius: 6px;
-}
-.tour-kicker {
-  flex-shrink: 0;
-}
-.tour-footer {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px 16px;
-  flex-wrap: wrap;
-}
-.tour-example {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-}
-.tour-example summary {
-  cursor: pointer;
-}
-.tour-value {
-  margin: 6px 0 0;
-  font-size: 13px;
-  line-height: 1.4;
-  font-weight: 500;
-  color: var(--ink);
-}
-.tour-example p {
-  margin: 8px 0;
-  max-width: 640px;
-}
-.tour-inline {
-  position: relative;
-  inset: auto;
-  z-index: auto;
-  margin: 0 20px 8px;
-  pointer-events: auto;
-}
-.tour-inline .tour-card.anchored {
-  position: relative;
-  width: auto;
-  inset: auto;
-  padding: 10px 14px;
-  box-shadow: none;
-  border-color: var(--jurisdiction-color);
-}
-.tour-inline .tour-body {
-  margin: 6px 0 8px;
-}
-.tour-inline .tour-actions {
-  margin-left: auto;
-}
 .main {
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
 }
-.main > .jurisdiction-banner,
-.main > .tour-inline {
+.main > .jurisdiction-banner {
   width: calc(100% - 40px);
   max-width: 1032px;
 }
-.tutorial-target {
-  outline: 2px solid var(--jurisdiction-color, var(--accent));
-  outline-offset: 4px;
-}
 @media (max-width: 600px) {
-  .tour-inline {
-    margin: 0 12px 8px;
-  }
-  .tour-head > .tour-chapters {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 2px;
-  }
-  .tour-inline .tour-head {
-    align-items: flex-start;
-  }
-  .main > .jurisdiction-banner,
-  .main > .tour-inline {
+  .main > .jurisdiction-banner {
     width: calc(100% - 24px);
   }
 }

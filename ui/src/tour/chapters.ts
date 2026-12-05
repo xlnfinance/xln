@@ -238,6 +238,11 @@ export const FEATURE_CHAPTERS: TourStep[] = WALLET_LESSONS.slice(4).map(lesson =
 FEATURE_CHAPTERS.splice(FEATURE_CHAPTERS.findIndex(step => step.id === 'repay') + 1, 0, {
   id: 'savings-withdraw',
   title: 'Withdraw your savings',
+  value: 'Close your savings position and return your 5 USDC back to spendable channel balance.',
+  prerequisite: 'Have an active 5 USDC savings position from the Lend exercise.',
+  example:
+    'Requesting withdrawal settles your savings covenant with the bank and frees your funds for payments or swaps.',
+  outcome: 'The savings covenant closes and your spendable balance reflects the returned 5 USDC.',
   route: () => '/lend',
   target: () => 'lending-close',
   instruction: () =>

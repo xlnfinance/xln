@@ -10,6 +10,7 @@ import './styles/app.css';
 import './styles/wallet.css';
 import './styles/home.css';
 import './styles/fintech.css';
+import './styles/tour.css';
 
 document.documentElement.dataset['walletShell'] = 'react';
 
