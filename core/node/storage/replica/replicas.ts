@@ -9,7 +9,7 @@ import {
 } from './entity-head';
 import { computeStorageReplicaMetaDigest } from './replica-meta-digest';
 import { keyLiveReplicaMeta } from '../keys';
-import { encodeReplicaMeta } from '../read/projections';
+import { encodeReplicaMeta, projectCommittedJPrefixRound } from '../read/projections';
 import { decodeBuffer, encodeBuffer } from '../codec/codec';
 import type { StorageReplicaLookup } from '../types';
 import { computeIntegrityDigest } from '../../../support/bytes/integrity-checksum';
@@ -214,10 +214,15 @@ export const buildStorageLiveReplicaMetaCommitment = (env: RuntimeReplica): {
         ...(replica.pendingLeaderCertificate
           ? { pendingLeaderCertificate: replica.pendingLeaderCertificate }
           : {}),
+        ...(replica.lockedQC && replica.lockedQC.height > replica.state.height
+          ? { lockedQC: replica.lockedQC }
+          : {}),
         ...(replica.bftVotedViews && replica.bftVotedViews.height > replica.state.height
           ? { bftVotedViews: replica.bftVotedViews }
           : {}),
-        ...(replica.jPrefixRound ? { jPrefixRound: replica.jPrefixRound } : {}),
+        ...(projectCommittedJPrefixRound(replica.jPrefixRound, replica.state)
+          ? { jPrefixRound: projectCommittedJPrefixRound(replica.jPrefixRound, replica.state) }
+          : {}),
         ...(replica.jSubmitState ? { jSubmitState: replica.jSubmitState } : {}),
         ...(replica.entityRegistryActionSubmitState
           ? { entityRegistryActionSubmitState: replica.entityRegistryActionSubmitState }

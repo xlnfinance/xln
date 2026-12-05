@@ -2,7 +2,12 @@ import { describe, expect, test } from 'bun:test';
 
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey, signAccountFrame } from '../../../account/crypto';
 import { applyEntityInput } from '../../../entity/consensus';
-import { encodeBoard, hashBoard } from '../../../entity/factory';
+import { encodeBoard, generateNumberedEntityId, hashBoard } from '../../../entity/factory';
+import {
+  applyCertifiedBoardRegistryEvent,
+  cacheCertifiedBoardNodes,
+  getCertifiedBoardNodeStore,
+} from '../../../jurisdiction/machine/board-registry';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import {
@@ -12,7 +17,7 @@ import {
 } from '../../../entity/observer/projection';
 import { createEntityProposalFixture, deliverBftOutputs } from '../../helpers/entity-proposal-fixture';
 import { createEmptyEnv } from '../../../runtime';
-import { provisionTestEntityEncryptionKey } from '../../helpers/cross-j';
+import { addr, provisionTestEntityEncryptionKey } from '../../helpers/cross-j';
 
 describe('Keyless Read-Only Entity Observer Projection', () => {
   test('verifies CommitQC-certified frames, rejects circular forged boards, rejects forks, and isolates from eReplicas', async () => {
@@ -188,5 +193,98 @@ describe('Keyless Read-Only Entity Observer Projection', () => {
     );
     expect(ok.status).toBe('advanced');
     expect(ok.record.config.jurisdiction?.chainId).toBe(1);
+  });
+
+  test('keyless registered observer verifies Hanko-only frame without local eReplicas', async () => {
+    const env = createEmptyEnv('observer-registered-signer');
+    env.quietRuntimeLogs = true;
+    env.state.timestamp = 1_000;
+    const signerId = deriveSignerAddressSync(env.runtimeSeed!, '1').toLowerCase();
+    registerSignerKey(env, signerId, deriveSignerKeySync(env.runtimeSeed!, '1'));
+    const jurisdiction = {
+      name: 'Certified',
+      chainId: 31_337,
+      address: 'http://127.0.0.1:8545',
+      depositoryAddress: addr('d1'),
+      entityRegistryAddress: addr('e1'),
+    };
+    const config = {
+      mode: 'proposer-based' as const,
+      threshold: 1n,
+      validators: [signerId],
+      shares: { [signerId]: 1n },
+      jurisdiction,
+    };
+    const registeredId = generateNumberedEntityId(7).toLowerCase();
+    const boardHash = hashBoard(encodeBoard(config, env)).toLowerCase();
+    const entityEncryptionPublicKey = provisionTestEntityEncryptionKey(env, registeredId);
+    let certifiedBoardState;
+    for (const ev of [
+      {
+        type: 'FoundationBootstrapped' as const,
+        data: { recipient: addr('f1'), boardHash: `0x${'11'.repeat(32)}`, controlTokenId: '2', dividendTokenId: '3' },
+        blockNumber: 1,
+        blockHash: `0x${'01'.repeat(32)}`,
+        transactionHash: `0x${'21'.repeat(32)}`,
+        logIndex: 0,
+      },
+      {
+        type: 'EntityRegistered' as const,
+        data: { entityId: registeredId, entityNumber: BigInt(registeredId).toString(), boardHash },
+        blockNumber: 2,
+        blockHash: `0x${'02'.repeat(32)}`,
+        transactionHash: `0x${'22'.repeat(32)}`,
+        logIndex: 0,
+      },
+    ]) {
+      const applied = applyCertifiedBoardRegistryEvent(
+        certifiedBoardState,
+        getCertifiedBoardNodeStore(env),
+        jurisdiction,
+        ev,
+      );
+      cacheCertifiedBoardNodes(env, applied.newNodes);
+      certifiedBoardState = applied.state;
+    }
+    const res = await applyEntityInput(env, {
+      entityId: registeredId,
+      signerId,
+      isProposer: true,
+      mempool: [],
+      state: {
+        entityId: registeredId,
+        entityEncryptionPublicKey,
+        height: 0,
+        timestamp: 0,
+        nonces: new Map(),
+        proposals: new Map(),
+        config,
+        reserves: new Map(),
+        accounts: PersistentEntityAccountMap.empty(registeredId, computeEntityAccountValueHash),
+        lastFinalizedJHeight: 2,
+        certifiedBoardState,
+        profile: { name: '', isHub: false, avatar: '', bio: '', website: '' },
+        paybook: { entries: new Map(), feesEarned: 0n },
+      },
+    }, {
+      entityId: registeredId,
+      signerId,
+      entityTxs: [{ type: 'chat', data: { from: signerId, message: 'registered 1-of-1' } }],
+    });
+    const frame = res.workingReplica.certifiedFrameHead?.frame;
+    if (!frame || frame.commitQC) throw new Error('TEST_REGISTERED_HANKO_FRAME_MISSING');
+
+    const observerEnv = createEmptyEnv('keyless-registered-observer');
+    assertObserverIsolatedFromReplicas(observerEnv.state.eReplicas, registeredId);
+    const observed = await applyObservedEntityFrame(
+      observerEnv,
+      undefined,
+      frame,
+      config,
+      { kind: 'registered', certifiedBoardHash: boardHash, certifiedBoardEpoch: 0 },
+    );
+    expect(observed.status).toBe('advanced');
+    expect(observed.record.height).toBe(1);
+    expect(observed.record.authorityKind).toBe('registered');
   });
 });

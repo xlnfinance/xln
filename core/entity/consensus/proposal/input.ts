@@ -143,7 +143,7 @@ const validateProposalViewAndJRange = (
   }
   const lockedQC = workingReplica.lockedQC;
   if (lockedQC && lockedQC.height === frame.height && lockedQC.frameHash.toLowerCase() !== frame.hash.toLowerCase()) {
-    const certHighQC = frame.leader.certificate?.highQC;
+    const certHighQC = (frame.leader.relayCertificate ?? frame.leader.certificate)?.highQC;
     if (!certHighQC || certHighQC.view <= lockedQC.view || certHighQC.frameHash.toLowerCase() !== frame.hash.toLowerCase()) {
       return rejectEntityConsensusInput(context, 'PROPOSAL_CONFLICTS_WITH_LOCKED_QC');
     }
@@ -221,6 +221,10 @@ const signAndPrepareProposal = async (
     execution.state.config,
     execution.state,
   );
+  const localSigner = workingReplica.signerId.trim().toLowerCase();
+  if (!execution.state.config.validators.some(v => v.trim().toLowerCase() === localSigner)) {
+    return noopEntityConsensusInput(context, 'PROPOSAL_LOCAL_SIGNER_RETIRED');
+  }
   const view = effectiveProposalView(frame);
   if (!recordLocalBftVote(workingReplica, 'prepare', frame.height, view, frame.hash)) {
     return rejectEntityConsensusInput(context, 'PROPOSAL_PREPARE_EQUIVOCATION');

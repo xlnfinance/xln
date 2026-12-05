@@ -4,7 +4,7 @@
  * Human-audit importance: 99/100 — projection coverage defines recoverable authority.
  */
 import { storageFailure } from '../../../protocol/errors/failure-taxonomy';
-import { cloneEntityBftVotedViews } from '../../../entity/consensus/leader/bft-votes';
+import { cloneEntityBftQC, cloneEntityBftVotedViews } from '../../../entity/consensus/leader/bft-votes';
 import type { EntityReplica, EntityState } from '../../../entity/types';
 import type { RuntimeReplica, EnvSnapshot, RoutedEntityInput, RuntimeInput } from '../../../runtime/types';
 import type { FrameLogEntry } from '../../../types/logging';
@@ -24,6 +24,7 @@ import {
 } from '../../../entity/account/account-j-claim-node-store';
 import { decodeRuntimeConfig } from './runtime-machine-schema';
 import {
+  projectCommittedJPrefixRound,
   projectEntityCoreDoc,
   projectPortableAccountDoc,
 } from '../read/projections';
@@ -103,6 +104,7 @@ export const buildCanonicalEntityReplicaSnapshot = (
   // This is an immutable projection, not an Entity clone. The committed state
   // and certified authority are persistent values. Replica-envelope work is
   // rebuilt from accepted Runtime WAL inputs and never enters a snapshot.
+  const committedJPrefixRound = projectCommittedJPrefixRound(replica.jPrefixRound, replica.state);
   return {
     entityId: replica.entityId,
     signerId: replica.signerId,
@@ -115,13 +117,16 @@ export const buildCanonicalEntityReplicaSnapshot = (
       ? { lastConsensusProgressAt: replica.lastConsensusProgressAt }
       : {}),
     ...(replica.jHistory ? { jHistory: replica.jHistory } : {}),
-    ...(replica.jPrefixRound ? { jPrefixRound: replica.jPrefixRound } : {}),
+    ...(committedJPrefixRound ? { jPrefixRound: committedJPrefixRound } : {}),
     ...(replica.jSubmitState ? { jSubmitState: replica.jSubmitState } : {}),
     ...(replica.entityRegistryActionSubmitState
       ? { entityRegistryActionSubmitState: replica.entityRegistryActionSubmitState }
       : {}),
     ...(replica.position ? { position: replica.position } : {}),
     ...(replica.hankoWitness ? { hankoWitness: replica.hankoWitness } : {}),
+    ...(replica.lockedQC && replica.lockedQC.height > replica.state.height
+      ? { lockedQC: cloneEntityBftQC(replica.lockedQC) }
+      : {}),
     ...(replica.bftVotedViews && replica.bftVotedViews.height > replica.state.height
       ? { bftVotedViews: cloneEntityBftVotedViews(replica.bftVotedViews) }
       : {}),
@@ -153,6 +158,9 @@ export const hydratePersistedEntityReplicaSnapshot = (
     : {}),
   ...(snapshot.position ? { position: snapshot.position } : {}),
   ...(snapshot.hankoWitness ? { hankoWitness: snapshot.hankoWitness } : {}),
+  ...(snapshot.lockedQC && snapshot.lockedQC.height > snapshot.state.height
+    ? { lockedQC: cloneEntityBftQC(snapshot.lockedQC) }
+    : {}),
   ...(snapshot.bftVotedViews && snapshot.bftVotedViews.height > snapshot.state.height
     ? { bftVotedViews: cloneEntityBftVotedViews(snapshot.bftVotedViews) }
     : {}),

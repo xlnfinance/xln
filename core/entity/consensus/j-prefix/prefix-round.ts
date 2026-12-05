@@ -185,24 +185,23 @@ export const ensureLocalJPrefixAttestation = (
     existing.baseHeight === replica.state.lastFinalizedJHeight
       ? existing.attestations.get(sourceValidatorId)
       : undefined;
-  if (existingLocal && canonicalConsensusValuesEqual(existingLocal, attestation)) {
-    if (pendingConfig && existing) replica.jPrefixRound = existing;
-    return false;
+  if (existingLocal) {
+    if (!pendingConfig) return false;
+    if (existing) replica.jPrefixRound = existing;
+    for (const validatorId of authorityReplica.state.config.validators) {
+      if (validatorId.trim().toLowerCase() === sourceValidatorId) continue;
+      entityOutbox.push({
+        entityId: replica.entityId,
+        signerId: validatorId,
+        jPrefixAttestations: new Map([[sourceValidatorId, structuredClone(existingLocal)]]),
+      });
+    }
+    return true;
   }
-  const mergeBase = existingLocal
-    ? pendingConfig && existing
-      ? {
-          ...existing,
-          attestations: new Map(
-            [...existing.attestations.entries()].filter(([signer]) => signer !== sourceValidatorId),
-          ),
-        }
-      : undefined
-    : existing;
   replica.jPrefixRound = mergeJPrefixAttestations(
     env,
     authorityReplica.state,
-    mergeBase,
+    existing,
     new Map([[sourceValidatorId, attestation]]),
   );
   replica.lastConsensusProgressAt = env.state.timestamp;
@@ -255,7 +254,6 @@ export const runLocalPostCommitHooks = async (
 ): Promise<void> => {
   advanceLocalJPrefixRoundAfterCommit(env, replica, entityOutbox);
 };
-import { canonicalConsensusValuesEqual } from '../../../protocol/serialization/binary-codec';
 import { verifyAccountSignature } from '../../../account/crypto';
 import { shortId } from '../../../support/logger';
 import {

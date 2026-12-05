@@ -223,6 +223,7 @@ export type StorageReplicaMeta = {
   jPrefixRound?: EntityReplica['jPrefixRound'];
   jSubmitState?: EntityReplica['jSubmitState'];
   entityRegistryActionSubmitState?: EntityReplica['entityRegistryActionSubmitState'];
+  lockedQC?: EntityReplica['lockedQC'];
   bftVotedViews?: EntityReplica['bftVotedViews'];
 };
 
@@ -243,7 +244,6 @@ type ReplicaPersistenceSplitKeys =
   | 'candidate'
   | 'localLeaderTimeoutView'
   | 'bftRound'
-  | 'lockedQC'
   | 'commitQC';
 
 type PersistenceCoverage =

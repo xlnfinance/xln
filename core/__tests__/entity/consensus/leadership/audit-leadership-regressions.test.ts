@@ -5,11 +5,13 @@ import { buildSignedEntityCommand } from '../../../../entity/command';
 import { signedEntityCommandTx } from '../../../../entity/command/command-codec';
 import { applyEntityInput } from '../../../../entity/consensus';
 import {
+  buildEntityLeaderCertificate,
   buildEntityLeaderVoteBody,
   hashEntityLeaderVoteBody,
   markLocalEntityLeaderTimeoutVote,
 } from '../../../../entity/consensus/leader';
 import {
+  buildEntityBftQC,
   buildEntityBftVoteBody,
   computeAuthorityBoardHash,
   computeBoardConsensusBounds,
@@ -31,6 +33,7 @@ import {
 } from '../../../../node/storage/wal/snapshot';
 import { projectReplicaMeta } from '../../../../node/storage/read/projections';
 import { validateStorageReplicaMeta } from '../../../../node/storage/replica/replica-meta-validation';
+import { buildRouteOutputKey } from '../../../../runtime/delivery/identity';
 import { serializeTaggedJson, deserializeTaggedJson } from '../../../../protocol/serialization';
 import { applyRuntimeInput, createEmptyEnv } from '../../../../runtime';
 import { createDueScheduledWakeInputs, refreshScheduledWakeIndex } from '../../../../runtime/mempool/scheduled-wake';
@@ -585,5 +588,173 @@ describe('audit entity consensus and leadership regressions', () => {
     });
     expect(v4AfterRelay.outcome.kind).toBe('committed');
     expect(v4AfterRelay.workingReplica.candidate?.frameHash.toLowerCase()).toBe(f0.hash.toLowerCase());
+  });
+
+  test('wave2: early forged BFT vote rejected, relayCertificate overrides stale lockedQC, incomplete timeout rejected, empty hankos still requires CommitQC, lockedQC persists, and distinct QCs get distinct route keys', async () => {
+    const four = createEntityProposalFixture('bft-wave2-invariants', 3n, ['1', '2', '3', '4']);
+    const { frame: f0, proposer, proposerReplica } = await four.buildHonestProposal();
+    const v2 = four.createValidator('2');
+    const v3 = four.createValidator('3');
+    const v4 = four.createValidator('4');
+    const boardHash = computeAuthorityBoardHash(proposer.env, proposerReplica.state.config);
+
+    // 1) Forged early same-board vote is rejected before occupying bufferedVotes slot.
+    const bogusVote = {
+      ...buildEntityBftVoteBody('prepare', four.entityId, boardHash, 'genesis', 1, 0, f0.hash),
+      voterId: v3.signerId,
+      signature: `0x${'11'.repeat(64)}1b`,
+    };
+    const forgedEarly = await applyEntityInput(v2.env, v2.replica, {
+      entityId: four.entityId,
+      signerId: v2.signerId,
+      bftMessage: { kind: 'vote', vote: bogusVote },
+    });
+    expect(forgedEarly.outcome).toEqual({ kind: 'rejected', code: 'BFT_VOTE_SIGNATURE_INVALID' });
+    expect(forgedEarly.workingReplica.bftRound?.bufferedVotes).toBeUndefined();
+
+    // 2) Incomplete timeout evidence (highQC without preparedFrame) is rejected without poisoning view.
+    const badTimeoutBody = buildEntityLeaderVoteBody(v2.replica.state, {
+      activeValidatorId: proposer.signerId,
+      view: 0,
+      changedAtHeight: 0,
+    });
+    badTimeoutBody.highQC = buildEntityBftQC(
+      buildEntityBftVoteBody('prepare', four.entityId, boardHash, 'genesis', 1, 0, f0.hash),
+      new Map([[proposer.signerId, f0.leader.prepareSignature!]]),
+    );
+    const badTimeout = {
+      ...badTimeoutBody,
+      voterId: v2.signerId,
+      signature: signAccountFrame(v2.env, v2.signerId, hashEntityLeaderVoteBody(badTimeoutBody)),
+    };
+    const incompleteTimeoutRes = await applyEntityInput(v3.env, v3.replica, {
+      entityId: four.entityId,
+      signerId: v3.signerId,
+      leaderTimeoutVote: badTimeout,
+    });
+    expect(incompleteTimeoutRes.outcome).toEqual({ kind: 'rejected', code: 'LEADER_TIMEOUT_EVIDENCE_INCOMPLETE' });
+    expect(incompleteTimeoutRes.workingReplica.leaderVotes).toBeUndefined();
+
+    // 3) Distinct QC signer sets produce distinct route keys, and multi-signer empty hankos cannot override lockedFrame without CommitQC.
+    const sig1 = signAccountFrame(proposer.env, proposer.signerId, hashEntityBftVoteBody(buildEntityBftVoteBody('commit', four.entityId, boardHash, 'genesis', 1, 0, f0.hash)));
+    const sig2 = signAccountFrame(v2.env, v2.signerId, hashEntityBftVoteBody(buildEntityBftVoteBody('commit', four.entityId, boardHash, 'genesis', 1, 0, f0.hash)));
+    const sig3 = signAccountFrame(v3.env, v3.signerId, hashEntityBftVoteBody(buildEntityBftVoteBody('commit', four.entityId, boardHash, 'genesis', 1, 0, f0.hash)));
+    const sig4 = signAccountFrame(v4.env, v4.signerId, hashEntityBftVoteBody(buildEntityBftVoteBody('commit', four.entityId, boardHash, 'genesis', 1, 0, f0.hash)));
+    const commitBody = buildEntityBftVoteBody('commit', four.entityId, boardHash, 'genesis', 1, 0, f0.hash);
+    const qcA = buildEntityBftQC(commitBody, new Map([[proposer.signerId, sig1], [v2.signerId, sig2], [v3.signerId, sig3]]));
+    const qcB = buildEntityBftQC(commitBody, new Map([[proposer.signerId, sig1], [v2.signerId, sig2], [v4.signerId, sig4]]));
+    expect(buildRouteOutputKey({ entityId: four.entityId, signerId: v4.signerId, bftMessage: { kind: 'qc', qc: qcA } }))
+      .not.toBe(buildRouteOutputKey({ entityId: four.entityId, signerId: v4.signerId, bftMessage: { kind: 'qc', qc: qcB } }));
+
+    // 4) Relayed proposal carrying higher-view PrepareQC in relayCertificate overrides stale view=0 lockedQC.
+    // Advance {1, 2, 3} from view=0 -> view=1 (no prepared frame), reach PrepareQC(view=1), then timeout 1 -> 2 so relayPreparedFrameIfReady emits genuine view=2 relay with highQC(view=1).
+    const stepNodes = [proposer, v2, v3];
+    const castTimeoutAndDeliver = async (nodesList: typeof stepNodes, withPrepared?: { frame: EntityFrame; highQC: NonNullable<EntityReplica['lockedQC']> }) => {
+      const votes = nodesList.map(node => {
+        const tb = {
+          ...buildEntityLeaderVoteBody(node.replica.state, {
+            activeValidatorId: node.replica.pendingLeaderCertificate?.nextLeaderId ?? proposer.signerId,
+            view: node.replica.pendingLeaderCertificate?.toView ?? 0,
+            changedAtHeight: 0,
+          }),
+          voterId: node.signerId,
+          ...(withPrepared ? { preparedFrame: structuredClone(withPrepared.frame), highQC: structuredClone(withPrepared.highQC) } : {}),
+        };
+        return { ...tb, signature: signAccountFrame(node.env, node.signerId, hashEntityLeaderVoteBody(tb)) };
+      });
+      const collectedOutputs: Awaited<ReturnType<typeof applyEntityInput>>['outputs'] = [];
+      for (const node of nodesList) {
+        for (const vote of votes) {
+          const r = await applyEntityInput(node.env, node.replica, { entityId: four.entityId, signerId: node.signerId, leaderTimeoutVote: vote });
+          node.replica = r.workingReplica;
+          collectedOutputs.push(...r.outputs);
+        }
+      }
+      return collectedOutputs;
+    };
+    const r0 = four.createValidator('1');
+    const r1 = four.createValidator('2');
+    const r2 = four.createValidator('3');
+    const trio = [r0, r1, r2];
+    await castTimeoutAndDeliver(trio);
+    const v1Leader = trio.find(n => n.signerId === trio[0]!.replica.pendingLeaderCertificate?.nextLeaderId)!;
+    const v1Start = await applyEntityInput(v1Leader.env, v1Leader.replica, {
+      entityId: four.entityId,
+      signerId: v1Leader.signerId,
+      entityTxs: [{ type: 'chat', data: { from: v1Leader.signerId, message: 'view1 frame' } }],
+    });
+    v1Leader.replica = v1Start.workingReplica;
+    const fView1 = v1Leader.replica.proposal!;
+    for (const peer of trio) {
+      if (peer.signerId === v1Leader.signerId) continue;
+      peer.replica = (await applyEntityInput(peer.env, peer.replica, { entityId: four.entityId, signerId: peer.signerId, proposedFrame: structuredClone(fView1) })).workingReplica;
+    }
+    const prepDigest1 = hashEntityBftVoteBody(buildEntityBftVoteBody('prepare', four.entityId, boardHash, 'genesis', 1, 1, fView1.hash));
+    const highQC1 = buildEntityBftQC(
+      buildEntityBftVoteBody('prepare', four.entityId, boardHash, 'genesis', 1, 1, fView1.hash),
+      new Map(trio.map(n => [n.signerId, signAccountFrame(n.env, n.signerId, prepDigest1)])),
+    );
+    const cleanPrep1 = structuredClone(fView1);
+    delete cleanPrep1.collectedSigs;
+    delete cleanPrep1.hankos;
+    delete cleanPrep1.commitQC;
+    delete cleanPrep1.leader.relayCertificate;
+    const relayOuts = await castTimeoutAndDeliver(trio, { frame: cleanPrep1, highQC: highQC1 });
+    const relayedFrame = relayOuts.find(o => Boolean(o.proposedFrame?.leader.relayCertificate))!.proposedFrame!;
+
+    const v4WithStaleLock: EntityReplica = {
+      ...v4.replica,
+      lockedQC: {
+        phase: 'prepare',
+        entityId: four.entityId,
+        boardHash,
+        parentFrameHash: 'genesis',
+        height: 1,
+        view: 0,
+        frameHash: `0x${'cd'.repeat(32)}`,
+        votes: new Map([[v4.signerId, '0x01']]),
+      },
+    };
+    // Verify lockedQC round-trips through snapshot & StorageReplicaMeta!
+    const metaDecoded = validateStorageReplicaMeta(
+      decodeBuffer(encodeBuffer(projectReplicaMeta(v4WithStaleLock))),
+      'WAVE2_LOCKED_QC_META',
+    );
+    expect(metaDecoded.lockedQC?.view).toBe(0);
+    const snapHydrated = hydratePersistedEntityReplicaSnapshot(
+      buildCanonicalEntityReplicaSnapshot(v4WithStaleLock),
+    );
+    expect(snapHydrated.lockedQC?.frameHash.toLowerCase()).toBe(`0x${'cd'.repeat(32)}`);
+
+    const v4OverrideRes = await applyEntityInput(v4.env, v4WithStaleLock, {
+      entityId: four.entityId,
+      signerId: v4.signerId,
+      proposedFrame: structuredClone(relayedFrame),
+    });
+    expect(v4OverrideRes.outcome).toEqual({ kind: 'committed' });
+    expect(v4OverrideRes.workingReplica.proposal?.hash.toLowerCase()).toBe(fView1.hash.toLowerCase());
+
+    // 5) Multi-signer commit with empty hankos cannot override conflicting lockedFrame without CommitQC.
+    const commitNoHankos = structuredClone(f0);
+    delete commitNoHankos.hankos;
+    commitNoHankos.collectedSigs = new Map(
+      [
+        { env: proposer.env, id: proposer.signerId },
+        { env: v2.env, id: v2.signerId },
+        { env: v3.env, id: v3.signerId },
+      ].map(({ env, id }) => [
+        id,
+        f0.hashesToSign!.map(h => signAccountFrame(env, id, h.hash)),
+      ]),
+    );
+    const overrideReject = await applyEntityInput(v4.env, {
+      ...v4.replica,
+      lockedFrame: { ...structuredClone(f0), hash: `0x${'ef'.repeat(32)}` },
+    }, {
+      entityId: four.entityId,
+      signerId: v4.signerId,
+      proposedFrame: commitNoHankos,
+    });
+    expect(overrideReject.outcome).toEqual({ kind: 'rejected', code: 'COMMIT_QC_REQUIRED_FOR_OVERRIDE' });
   });
 });

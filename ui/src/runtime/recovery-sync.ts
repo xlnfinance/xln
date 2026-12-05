@@ -27,26 +27,36 @@ export function useRecoverySync(): void {
 				if (xln && env && height > 0) {
 					const needsTower = config.mode === 'tower' && towerKey !== savedTowerKey;
 					const needsDesktop = Boolean(desktop?.saveRecoveryBundle) && height > savedDesktopHeight;
+					const errors: string[] = [];
 					if (needsDesktop && desktop?.saveRecoveryBundle) {
-						const encrypted = await encryptTip(xln, env, seed);
-						if (encrypted) {
-							await desktop.saveRecoveryBundle({
-								lookupKey: encrypted.lookupKey,
-								height,
-								bundleJson: JSON.stringify({ bundles: [encrypted] }),
-							});
-							savedDesktopHeight = height;
-							window.dispatchEvent(new Event('xln-recovery-updated'));
+						try {
+							const encrypted = await encryptTip(xln, env, seed);
+							if (encrypted) {
+								await desktop.saveRecoveryBundle({
+									lookupKey: encrypted.lookupKey,
+									height,
+									bundleJson: JSON.stringify({ bundles: [encrypted] }),
+								});
+								savedDesktopHeight = height;
+								window.dispatchEvent(new Event('xln-recovery-updated'));
+							}
+						} catch (desktopErr) {
+							errors.push(desktopErr instanceof Error ? desktopErr.message : String(desktopErr));
 						}
 					}
 					if (needsTower) {
-						const results = await backupToTowers(xln, env, seed, config.towers);
-						const errors = results.filter(row => row.error).map(row => `${row.url}: ${row.error}`);
-						if (errors.length) throw new Error(errors.join(' · '));
-						savedTowerKey = towerKey;
-						lastError = '';
-						window.dispatchEvent(new Event('xln-recovery-updated'));
+						try {
+							const results = await backupToTowers(xln, env, seed, config.towers);
+							const towerErrors = results.filter(row => row.error).map(row => `${row.url}: ${row.error}`);
+							if (towerErrors.length) throw new Error(towerErrors.join(' · '));
+							savedTowerKey = towerKey;
+							window.dispatchEvent(new Event('xln-recovery-updated'));
+						} catch (towerErr) {
+							errors.push(towerErr instanceof Error ? towerErr.message : String(towerErr));
+						}
 					}
+					if (errors.length === 0) lastError = '';
+					else throw new Error(errors.join(' · '));
 				}
 			} catch (failure) {
 				const message = failure instanceof Error ? failure.message : String(failure);

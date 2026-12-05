@@ -12,6 +12,7 @@ import {
   validateEntityLeaderVote,
   validateProposedEntityFrame,
 } from '../consensus/frame/validation';
+import { validateEntityBftQCShape } from '../consensus/leader/bft-votes';
 import {
   validateJPrefixAttestation,
   validateJPrefixCertificate,
@@ -205,6 +206,9 @@ const validateLeaderConsensus = (
         `${context}.localLeaderTimeoutView must carry positive safe integers`,
       );
     }
+  }
+  if (replica['lockedQC'] !== undefined) {
+    validateEntityBftQCShape(replica['lockedQC'], `${context}.lockedQC`);
   }
   if (replica['bftVotedViews'] !== undefined) {
     validateEntityBftVotedViews(replica['bftVotedViews'], `${context}.bftVotedViews`);

@@ -110,7 +110,7 @@ async function handleCommitNotification(context: ApplyEntityInputContext): Promi
   }
 
   if (workingReplica.lockedFrame && workingReplica.lockedFrame.hash !== proposedFrame.hash) {
-    if (!isSingleSignerBoard(authorityConfig) && !proposedFrame.commitQC && proposedFrame.hankos?.length) {
+    if (!isSingleSignerBoard(authorityConfig) && !proposedFrame.commitQC) {
       return rejectEntityConsensusInput(context, 'COMMIT_QC_REQUIRED_FOR_OVERRIDE');
     }
     entityLog.info('commit.verified_commit_overrides_stale_lock', {

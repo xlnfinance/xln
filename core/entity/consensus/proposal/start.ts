@@ -271,7 +271,8 @@ const shouldStartProposal = (
       (selection.proposalSelection.currentAuthorityReady &&
         (selection.hasProposableAccountMempool || certifiedLeaderTransition))) &&
     !replica.proposal &&
-    !replica.lockedFrame
+    !replica.lockedFrame &&
+    !replica.lockedQC
   );
 };
 

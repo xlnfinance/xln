@@ -163,7 +163,7 @@ export const buildRouteOutputKey = (output: RoutedEntityInput): string => {
     `|${output.proposedFrame ? `${output.proposedFrame.height}:${output.proposedFrame.hash}` : ''}` +
     `|${precommit ? `${precommit.height}:${precommit.frameHash}:${[...(output.hashPrecommits?.keys() ?? [])].sort().join(',')}` : ''}` +
     `|${output.leaderTimeoutVote ? `${output.leaderTimeoutVote.voterId.toLowerCase()}:${hashEntityLeaderVoteBody(output.leaderTimeoutVote)}` : ''}` +
-    `|${output.bftMessage ? (output.bftMessage.kind === 'vote' ? `v:${output.bftMessage.vote.phase}:${output.bftMessage.vote.height}:${output.bftMessage.vote.view}:${output.bftMessage.vote.voterId.toLowerCase()}:${output.bftMessage.vote.frameHash.toLowerCase()}` : `q:${output.bftMessage.qc.phase}:${output.bftMessage.qc.height}:${output.bftMessage.qc.view}:${output.bftMessage.qc.frameHash.toLowerCase()}`) : ''}` +
+    `|${output.bftMessage ? (output.bftMessage.kind === 'vote' ? `v:${output.bftMessage.vote.phase}:${output.bftMessage.vote.height}:${output.bftMessage.vote.view}:${output.bftMessage.vote.voterId.toLowerCase()}:${output.bftMessage.vote.frameHash.toLowerCase()}` : `q:${output.bftMessage.qc.phase}:${output.bftMessage.qc.height}:${output.bftMessage.qc.view}:${output.bftMessage.qc.frameHash.toLowerCase()}:${[...output.bftMessage.qc.votes.keys()].map(v => v.toLowerCase()).sort().join(',')}`) : ''}` +
     `|${[...(output.jPrefixAttestations?.keys() ?? [])].sort().join(',')}` +
     `|${(output.entityTxs || []).map(tx => txFingerprint(tx)).join('\u0001')}`;
 };

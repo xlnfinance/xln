@@ -1,3 +1,4 @@
+import { ethers } from 'ethers';
 import { verifyHankoForHash } from '../../hanko/signing';
 import { normalizeEntityRef } from '../../support/boundary-guards';
 import { encodeBoard, hashBoard } from '../factory';
@@ -80,6 +81,7 @@ const verifyObservedFrameProof = async (
   entityId: string,
   config: ConsensusConfig,
   boardHash: string,
+  boardEpoch: number,
   authorityKind: TrustedObserverAuthority['kind'],
   frame: EntityFrame,
 ): Promise<void> => {
@@ -104,7 +106,19 @@ const verifyObservedFrameProof = async (
     frame.hash,
     entityId,
     env,
-    authorityKind === 'registered' ? { registeredBoardHash: boardHash, allowPreviousBoard: false } : undefined,
+    authorityKind === 'registered'
+      ? {
+          registeredBoardHash: boardHash,
+          certifiedBoardRecord: {
+            entityId,
+            boardHash,
+            boardEpoch,
+            previousBoardHash: ethers.ZeroHash,
+            previousBoardValidUntil: 0,
+          },
+          allowPreviousBoard: false,
+        }
+      : undefined,
   );
   if (!verified.valid) {
     throw new Error(`OBSERVER_HANKO_INVALID:${frame.height}:${frame.hash}`);
@@ -223,7 +237,7 @@ export const applyObservedEntityFrame = async (
   if (normalizeEntityRef(recomputed) !== normalizeEntityRef(frame.hash)) {
     throw new Error(`OBSERVER_FRAME_HASH_MISMATCH:${recomputed}:${frame.hash}`);
   }
-  await verifyObservedFrameProof(env, entityId, config, boardHash, authority.kind, frame);
+  await verifyObservedFrameProof(env, entityId, config, boardHash, boardEpoch, authority.kind, frame);
   return {
     status: 'advanced',
     record: projectRecord(entityId, authority.kind, boardHash, boardEpoch, config, resolvedLeaderState, frame, env.state.timestamp),
@@ -275,7 +289,7 @@ export const verifyObservedEntitySnapshot = async (
   if (normalizeEntityRef(recomputed) !== normalizeEntityRef(checkpointFrame.hash)) {
     throw new Error(`OBSERVER_SNAPSHOT_FRAME_HASH_MISMATCH:${recomputed}:${checkpointFrame.hash}`);
   }
-  await verifyObservedFrameProof(env, entityId, state.config, boardHash, authority.kind, checkpointFrame);
+  await verifyObservedFrameProof(env, entityId, state.config, boardHash, boardEpoch, authority.kind, checkpointFrame);
   return projectRecord(
     entityId,
     authority.kind,

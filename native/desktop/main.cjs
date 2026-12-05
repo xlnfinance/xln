@@ -594,7 +594,8 @@ ipcMain.handle('xln-desktop-save-recovery-bundle', (_event, payload = {}) => {
 	if (typeof bundleJson !== 'string' || Buffer.byteLength(bundleJson, 'utf8') > MAX_RECOVERY_BUNDLE_BYTES) {
 		throw new Error('DESKTOP_RECOVERY_BUNDLE_TOO_LARGE');
 	}
-	JSON.parse(bundleJson);
+	const parsedBundle = JSON.parse(bundleJson);
+	const bundles = Array.isArray(parsedBundle?.bundles) ? parsedBundle.bundles : [parsedBundle];
 	const { dir } = getRecoveryDir();
 	fs.mkdirSync(dir, { recursive: true });
 	const lookupHex = match[1].toLowerCase();
@@ -612,7 +613,7 @@ ipcMain.handle('xln-desktop-save-recovery-bundle', (_event, payload = {}) => {
 		lookupKey: `0x${lookupHex}`,
 		height,
 		savedAt: Date.now(),
-		bundle: JSON.parse(bundleJson),
+		bundles,
 	});
 	const tmpPath = `${targetPath}.tmp`;
 	fs.writeFileSync(tmpPath, envelope, 'utf8');

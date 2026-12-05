@@ -97,7 +97,20 @@ const installLeaderCertificate = (
   if (selected) {
     certificate.preparedFrameHash = selected.frame.hash;
     certificate.highQC = cloneEntityBftQC(selected.highQC);
-    if (!workingReplica.lockedQC || selected.highQC.view >= workingReplica.lockedQC.view) {
+    if (workingReplica.lockedQC && selected.highQC.view < workingReplica.lockedQC.view) {
+      if (selected.frame.hash.toLowerCase() !== workingReplica.lockedQC.frameHash.toLowerCase()) {
+        return rejectEntityConsensusInput(context, 'LEADER_CERTIFICATE_STALE_HIGH_QC');
+      }
+      if (workingReplica.lockedFrame) {
+        workingReplica.lockedFrame = {
+          ...workingReplica.lockedFrame,
+          leader: {
+            ...workingReplica.lockedFrame.leader,
+            relayCertificate: cloneIsolatedEntityLeaderCertificate(certificate),
+          },
+        };
+      }
+    } else if (!workingReplica.lockedQC || selected.highQC.view >= workingReplica.lockedQC.view) {
       workingReplica.lockedQC = cloneEntityBftQC(selected.highQC);
       workingReplica.lockedFrame = {
         ...selected.frame,
@@ -174,6 +187,9 @@ export const handleLeaderTimeoutVote = async (
       ? incoming
       : null;
   if (!vote) return rejectEntityConsensusInput(context);
+  if (Boolean(vote.highQC) !== Boolean(vote.preparedFrame)) {
+    return rejectEntityConsensusInput(context, 'LEADER_TIMEOUT_EVIDENCE_INCOMPLETE');
+  }
 
   const collectionKey = leaderVoteCollectionKey(vote);
   const previous = workingReplica.leaderVotes?.values().next().value;

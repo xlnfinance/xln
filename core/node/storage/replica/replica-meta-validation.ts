@@ -25,6 +25,7 @@ const STORAGE_REPLICA_META_KEYS = new Set<string>([
   'jPrefixRound',
   'jSubmitState',
   'entityRegistryActionSubmitState',
+  'lockedQC',
   'bftVotedViews',
 ]);
 

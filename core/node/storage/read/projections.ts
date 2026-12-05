@@ -10,6 +10,24 @@ import {
 import { pruneFinalizedValidatorJHistory } from '../../../jurisdiction/machine/local-history';
 import { cloneCrossJurisdictionRoute } from '../../../extensions/cross-j';
 import type { CrontabState } from '../../../entity/scheduler/types';
+import { cloneEntityBftQC } from '../../../entity/consensus/leader/bft-votes';
+
+/**
+ * Exclude uncommitted future-board jPrefixRound attestations (e.g. from a
+ * mempool-only boardHandover) so storage reopen validates only against
+ * committed `state.config.validators`.
+ */
+export const projectCommittedJPrefixRound = (
+  round: EntityReplica['jPrefixRound'],
+  state: EntityState,
+): EntityReplica['jPrefixRound'] => {
+  if (!round) return undefined;
+  const validators = new Set(state.config.validators.map(v => v.trim().toLowerCase()));
+  for (const signer of round.attestations.keys()) {
+    if (!validators.has(signer.trim().toLowerCase())) return undefined;
+  }
+  return round;
+};
 
 export {
   hydrateAccountDocFromStorage,
@@ -173,9 +191,13 @@ const buildReplicaMetaProjection = (
     'jHistory',
     pruneFinalizedValidatorJHistory(replica.jHistory, state.lastFinalizedJHeight),
   ),
-  ...withDefinedProperty('jPrefixRound', replica.jPrefixRound),
+  ...withDefinedProperty('jPrefixRound', projectCommittedJPrefixRound(replica.jPrefixRound, state)),
   ...withDefinedProperty('jSubmitState', replica.jSubmitState),
   ...withDefinedProperty('entityRegistryActionSubmitState', replica.entityRegistryActionSubmitState),
+  ...withDefinedProperty(
+    'lockedQC',
+    replica.lockedQC && replica.lockedQC.height > state.height ? cloneEntityBftQC(replica.lockedQC) : undefined,
+  ),
   ...withDefinedProperty(
     'bftVotedViews',
     replica.bftVotedViews && replica.bftVotedViews.height > state.height ? replica.bftVotedViews : undefined,
