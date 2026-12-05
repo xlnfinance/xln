@@ -1,11 +1,11 @@
-import { toEntityId, toSignerId } from '../../../../protocol/identity';
+import { toEntityId, toSignerId } from '../../protocol/identity';
 import {
   requireArray,
   requireBoundaryInteger,
   requireBoundaryRecord,
   requireExactBoundaryKeys,
   requireString,
-} from '../../../../protocol/boundary/boundary-primitives';
+} from '../../protocol/boundary/boundary-primitives';
 
 const word = (value: unknown, code: string): void => {
   if (!/^0x[0-9a-fA-F]{64}$/.test(requireString(value, code))) throw new Error(code);

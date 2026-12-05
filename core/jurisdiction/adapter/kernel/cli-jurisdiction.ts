@@ -1,6 +1,6 @@
 import { isUsableContractAddress } from '../../machine/contract-address';
 import { loadJurisdictions } from './jurisdiction-loader';
-import { normalizeLoopbackUrl } from '../../../node/network/p2p/loopback-url';
+import { normalizeLoopbackUrl } from '../../../support/net/loopback-url';
 import { requireBoundaryRecord } from '../../../protocol/boundary-validation';
 
 type RawJurisdictionEntry = Record<string, unknown> & {

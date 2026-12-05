@@ -1,6 +1,6 @@
 import { ethers } from 'ethers';
 
-import { normalizeLoopbackUrl } from '../../../node/network/p2p/loopback-url';
+import { normalizeLoopbackUrl } from '../../../support/net/loopback-url';
 import { createBrowserVMAdapter } from '../browservm/browservm';
 import { TRON_CHAIN_IDS, sponsorsWithPublicDevKey } from '../chain-ids';
 import { createRpcAdapter } from '../rpc/rpc-adapter';

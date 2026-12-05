@@ -1,5 +1,5 @@
 import { createStructuredLogger } from '../../support/logger.ts';
-import { normalizeRuntimeId } from '../../node/network/p2p/auth/runtime-id.ts';
+import { normalizeRuntimeId } from '../../protocol/identity/runtime-id.ts';
 import { safeStringify } from '../../protocol/serialization';
 import {
   runtimeInputRequiresOutboxCapacity,
