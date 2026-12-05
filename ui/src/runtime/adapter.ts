@@ -51,6 +51,7 @@ let currentAdapter: RuntimeAdapter | null = null;
 let currentEnv: RuntimeReplica | null = null;
 let detach: (() => void) | null = null;
 let closing: Promise<void> | null = null;
+let connecting: Promise<void> | null = null;
 let releaseOwnership: (() => void) | null = null;
 // A capability belongs only to this authenticated connection, never persisted or exposed by inspection.
 let remoteAdmin: { runtimeId: string; apiOrigin: string; capability: string } | null = null;
@@ -145,101 +146,120 @@ export async function connectEmbedded(
   recovery?: RuntimeRecoveryCandidate,
   knownPreflight?: RetiredTestnetPreflight,
 ): Promise<RuntimeAdapter> {
-  await closing;
-  const xln = await getXLN();
-  if (recovery && currentEnv) throw new Error('Close this wallet and reload before restoring on a clean device.');
-  disconnectAdapter();
-
-  if (!recovery && !knownPreflight) await reconcileRetiredTestnetBeforeConnect();
-
-  let env: RuntimeReplica | null = null;
-  const adapter = new xln.EmbeddedRuntimeAdapter({
-    getEnv: () => env,
-    main: async (runtimeSeed?: string | null) => {
-      // Serialize local bootstrap/import across tabs before either opens storage.
-      // bootHostedVault registers every signer this wallet uses before boot;
-      // further numeric signers derive lazily, so warm only the Runtime id.
-      env = await navigator.locks.request(`xln-wallet-bootstrap:${runtimeId}`, () =>
-        recovery
-          ? restoreFreshRuntime(xln, seed, recovery)
-          : xln.main(runtimeSeed ?? seed, {
-              numericSignerPrewarmCount: 1,
-              jCatchupFence: true,
-              tolerateUnreachableJurisdictions: true,
-              prepareLocalSigners: (target, input) => prepareWalletSignerKeys(xln, seed, target, input),
-            }),
-      );
-      installHostedLivenessObserver(env);
-      currentEnv = env;
-      return env;
-    },
-    enqueueRuntimeInput: (target, input) => xln.enqueueRuntimeInput(target, input),
-    validateRuntimeInputAdmission: (target, input) => xln.validateRuntimeInputAdmission(target, input),
-    submitCrossJurisdictionIntent: async (target, route) => {
-      await xln.submitCrossJurisdictionIntent(target, route);
-      return { delivered: true as const };
-    },
-    controlRuntime: async (target, action) => {
-      if (action !== 'verify-chain') throw new Error(`UNSUPPORTED_RUNTIME_CONTROL:${String(action)}`);
-      return xln.verifyLiveRuntimeStorage(target);
-    },
-    registerRuntimePublishedCallback: (target, cb) => xln.registerRuntimePublishedCallback(target, cb),
-    buildReadContext: target => ({
-      readHead: () => xln.readPersistedStorageHead(target),
-      readFrame: (height: number) => xln.readPersistedStorageFrameRecord(target, height),
-      listCheckpoints: () => xln.listPersistedCheckpointHeights(target),
-      loadEntityState: (entityId: string, height: number) => xln.loadEntityStateFromStorageDb(target, entityId, height),
-      loadEntityAccountDoc: (entityId: string, counterpartyId: string, height: number) =>
-        xln.loadEntityAccountDocFromStorageDb(target, entityId, counterpartyId, height),
-      loadEntityViewPages: (entityIds: readonly string[], height: number, query?: RuntimeAdapterReadQuery) =>
-        xln.loadEntityViewPagesFromStorageDb(target, entityIds, height, query),
-      loadEntityViewPage: (entityId: string, height: number, query: unknown) =>
-        xln.loadEntityViewPageFromStorageDb(target, entityId, height, query as never),
-      listEntityIdsAtHeight: (height: number) => xln.listPersistedEntityIdsAtHeight(target, height),
-      readActivityPage: (opts: unknown) => xln.readPersistedRuntimeActivityPage(target, opts as never),
-      readFrameReceipts: query =>
-        xln.readRuntimeFrameReceipts(
-          {
-            latestHeight: () => xln.getPersistedLatestHeight(target),
-            journals: (from, to) => xln.readPersistedRuntimeActivityJournals(target, from, to),
-          },
-          query,
-        ),
-      readAccountSwapHistoryPage: (entityId, counterpartyId, options) =>
-        xln.readPersistedAccountSwapHistoryPage(target, entityId, counterpartyId, options),
-      readAccountFrameHistory: (entityId: string, counterpartyId: string, limit: number) =>
-        xln.readPersistedAccountFrameHistory(target, entityId, counterpartyId, limit),
-      findPaymentRoutes: (query?: RuntimeAdapterReadQuery) => xln.findPaymentRoutes(target, query),
-    }),
-  });
-
-  // Password authentication precedes this call. Reuse the observer's canonical
-  // origin-wide lease; its takeover callback drains the previous signer before
-  // the new Runtime may open storage or connect to the relay.
-  const bootstrapFinished = Promise.withResolvers<void>();
-  const relinquish = async (): Promise<void> => {
-    // main() owns an opening Runtime before currentEnv is available. A takeover
-    // during that await must wait for its owner to be able to drain and close it.
-    await bootstrapFinished.promise;
-    await lockEmbeddedRuntime();
-  };
-  releaseOwnership = adoptActiveTabLock(relinquish) ?? (await initializeActiveTabLock(relinquish));
-  try {
-    await adapter.connect({ mode: 'embedded', seed });
-  } catch (error) {
-    try {
-      await lockEmbeddedRuntime();
-    } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'WALLET_BOOT_AND_CLEANUP_FAILED');
-    }
-    xln.clearSignerKeys(seed);
-    throw error;
-  } finally {
-    bootstrapFinished.resolve();
+  while (connecting || closing) {
+    await (connecting ?? closing);
   }
-  currentAdapter = adapter;
-  attach(adapter);
-  return adapter;
+  const runConnect = async (): Promise<RuntimeAdapter> => {
+    const xln = await getXLN();
+    if (recovery && currentEnv) throw new Error('Close this wallet and reload before restoring on a clean device.');
+    disconnectAdapter();
+
+    if (!recovery && !knownPreflight) await reconcileRetiredTestnetBeforeConnect();
+
+    let env: RuntimeReplica | null = null;
+    const adapter = new xln.EmbeddedRuntimeAdapter({
+      getEnv: () => env,
+      main: async (runtimeSeed?: string | null) => {
+        // Serialize local bootstrap/import across tabs before either opens storage.
+        // bootHostedVault registers every signer this wallet uses before boot;
+        // further numeric signers derive lazily, so warm only the Runtime id.
+        env = await navigator.locks.request(`xln-wallet-bootstrap:${runtimeId}`, () =>
+          recovery
+            ? restoreFreshRuntime(xln, seed, recovery)
+            : xln.main(runtimeSeed ?? seed, {
+                numericSignerPrewarmCount: 1,
+                jCatchupFence: true,
+                tolerateUnreachableJurisdictions: true,
+                prepareLocalSigners: (target, input) => prepareWalletSignerKeys(xln, seed, target, input),
+              }),
+        );
+        installHostedLivenessObserver(env);
+        currentEnv = env;
+        return env;
+      },
+      enqueueRuntimeInput: (target, input) => xln.enqueueRuntimeInput(target, input),
+      validateRuntimeInputAdmission: (target, input) => xln.validateRuntimeInputAdmission(target, input),
+      submitCrossJurisdictionIntent: async (target, route) => {
+        await xln.submitCrossJurisdictionIntent(target, route);
+        return { delivered: true as const };
+      },
+      controlRuntime: async (target, action) => {
+        if (action !== 'verify-chain') throw new Error(`UNSUPPORTED_RUNTIME_CONTROL:${String(action)}`);
+        return xln.verifyLiveRuntimeStorage(target);
+      },
+      registerRuntimePublishedCallback: (target, cb) => xln.registerRuntimePublishedCallback(target, cb),
+      buildReadContext: target => ({
+        readHead: () => xln.readPersistedStorageHead(target),
+        readFrame: (height: number) => xln.readPersistedStorageFrameRecord(target, height),
+        listCheckpoints: () => xln.listPersistedCheckpointHeights(target),
+        loadEntityState: (entityId: string, height: number) => xln.loadEntityStateFromStorageDb(target, entityId, height),
+        loadEntityAccountDoc: (entityId: string, counterpartyId: string, height: number) =>
+          xln.loadEntityAccountDocFromStorageDb(target, entityId, counterpartyId, height),
+        loadEntityViewPages: (entityIds: readonly string[], height: number, query?: RuntimeAdapterReadQuery) =>
+          xln.loadEntityViewPagesFromStorageDb(target, entityIds, height, query),
+        loadEntityViewPage: (entityId: string, height: number, query: unknown) =>
+          xln.loadEntityViewPageFromStorageDb(target, entityId, height, query as never),
+        listEntityIdsAtHeight: (height: number) => xln.listPersistedEntityIdsAtHeight(target, height),
+        readActivityPage: (opts: unknown) => xln.readPersistedRuntimeActivityPage(target, opts as never),
+        readFrameReceipts: query =>
+          xln.readRuntimeFrameReceipts(
+            {
+              latestHeight: () => xln.getPersistedLatestHeight(target),
+              journals: (from, to) => xln.readPersistedRuntimeActivityJournals(target, from, to),
+            },
+            query,
+          ),
+        readAccountSwapHistoryPage: (entityId, counterpartyId, options) =>
+          xln.readPersistedAccountSwapHistoryPage(target, entityId, counterpartyId, options),
+        readAccountFrameHistory: (entityId: string, counterpartyId: string, limit: number) =>
+          xln.readPersistedAccountFrameHistory(target, entityId, counterpartyId, limit),
+        findPaymentRoutes: (query?: RuntimeAdapterReadQuery) => xln.findPaymentRoutes(target, query),
+      }),
+    });
+
+    // Password authentication precedes this call. Reuse the observer's canonical
+    // origin-wide lease; its takeover callback drains the previous signer before
+    // the new Runtime may open storage or connect to the relay.
+    const bootstrapFinished = Promise.withResolvers<void>();
+    let relinquished = false;
+    const relinquish = async (): Promise<void> => {
+      relinquished = true;
+      // main() owns an opening Runtime before currentEnv is available. A takeover
+      // during that await must wait for its owner to be able to drain and close it.
+      await bootstrapFinished.promise;
+      await lockEmbeddedRuntime();
+    };
+    releaseOwnership = adoptActiveTabLock(relinquish) ?? (await initializeActiveTabLock(relinquish));
+    try {
+      await adapter.connect({ mode: 'embedded', seed });
+      if (relinquished || !env || currentEnv !== env) {
+        throw new Error('WALLET_OPEN_IN_OTHER_TAB');
+      }
+    } catch (error) {
+      try {
+        await lockEmbeddedRuntime();
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], 'WALLET_BOOT_AND_CLEANUP_FAILED');
+      }
+      xln.clearSignerKeys(seed);
+      throw error;
+    } finally {
+      bootstrapFinished.resolve();
+    }
+    currentAdapter = adapter;
+    attach(adapter);
+    return adapter;
+  };
+  const inflight = runConnect();
+  connecting = inflight.then(
+    () => undefined,
+    () => undefined,
+  );
+  try {
+    return await inflight;
+  } finally {
+    connecting = null;
+  }
 }
 
 export async function connectRemote(wsUrl: string, authKey?: string): Promise<RuntimeAdapter> {

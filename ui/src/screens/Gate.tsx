@@ -6,6 +6,7 @@ import {
   stripRemoteRuntimeLink,
 } from '../../../frontend/src/lib/utils/runtime/remoteRuntimeLink';
 import { unprotectVaultSecrets } from '../../../frontend/src/lib/security/vaultProtection';
+import { isInactiveTabStandby } from '../../../frontend/src/lib/utils/control/activeTabLock';
 import { assertDemoNetwork } from '../../../frontend/src/lib/config/demo-accounts';
 import { useNavigate } from 'react-router-dom';
 import { explainWalletError } from '@xln/frontend/lib/utils/ui/walletError';
@@ -374,7 +375,13 @@ export function Gate() {
     const saved = vaults.filter(vault => vault.kind !== 'sandbox');
     const selected = saved.find(vault => vault.id === activeVaultId) ?? saved[0];
     if (!selected) return;
-    if (!shouldAutoResumeVault(selected, { manualGate: isManualGateRequested(), hasPassword: hasPasswordVault(selected.id) }))
+    if (
+      !shouldAutoResumeVault(selected, {
+        manualGate: isManualGateRequested(),
+        hasPassword: hasPasswordVault(selected.id),
+        standby: isInactiveTabStandby(),
+      })
+    )
       return;
     autoResumedRef.current = true;
     unlockVault(selected);
@@ -477,7 +484,6 @@ export function Gate() {
       <div className="gate-sheet">
         <GateMark />
         <h1 className="gate-title">xln</h1>
-        <p className="gate-sub muted">Institutional payments, swaps and lending — under your keys.</p>
         <p
           className={`gate-stack state ${stack ? 'st-settled' : stack === undefined ? 'st-pending' : 'st-dispute'}`}
           data-testid="gate-stack"

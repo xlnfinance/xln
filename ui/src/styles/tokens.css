@@ -1,20 +1,20 @@
 :root {
-	--font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+	--font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Inter', 'Segoe UI', sans-serif;
 	--font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 	/* Sums and hero figures. A design preset swaps this; body text never changes. */
 	--font-num: var(--font-ui);
 
-	--radius-s: 6px;
-	--radius-m: 10px;
-	--radius-l: 14px;
+	--radius-s: 10px;
+	--radius-m: 14px;
+	--radius-l: 22px;
 	--radius-pill: 999px;
 
-	--dur-fast: 140ms;
-	--dur-slow: 280ms;
-	--ease: cubic-bezier(0.32, 0.72, 0, 1);
+	--dur-fast: 160ms;
+	--dur-slow: 320ms;
+	--ease: cubic-bezier(0.22, 1, 0.36, 1);
 
-	--rail-w: 72px;
-	--side-w: 236px;
+	--rail-w: 76px;
+	--side-w: 244px;
 	--tabbar-h: 82px;
 
 	/* Visceral value: pixels per dollar. Every bar in the app is drawn from this one number. */
@@ -24,90 +24,110 @@
 	--accent-fill: var(--accent);
 }
 
-/* Institutional default (light-first archival paper): #f6f7f4 paper, #0f1720 obsidian ink, #0c5c3e forest emerald, #1c3557 navy. 0% orange. */
+/* Apple Liquid Glass Light: luminous silver-alabaster canvas with translucent specular panes, forest emerald accent & navy obligations. 0% orange. */
 :root,
 :root[data-theme='light'] {
 	color-scheme: light;
-	--bg: #f6f7f4;
-	--surface: #ffffff;
-	--surface-2: #edf0ec;
-	--surface-3: #e1e6e0;
-	--line: rgba(15, 23, 32, 0.085);
-	--line-2: rgba(15, 23, 32, 0.16);
-	--ink: #0f1720;
-	--ink-2: #475569;
-	--ink-3: #64748b;
-	--display: #090f16;
+	--bg: #eef2f7;
+	--surface: rgba(255, 255, 255, 0.72);
+	--surface-2: rgba(244, 247, 252, 0.68);
+	--surface-3: rgba(232, 238, 247, 0.78);
+	--line: rgba(15, 23, 42, 0.08);
+	--line-2: rgba(15, 23, 42, 0.14);
+	--glass-highlight: rgba(255, 255, 255, 0.9);
+	--glass-border: rgba(255, 255, 255, 0.65);
+	--ink: #0b121c;
+	--ink-2: #465466;
+	--ink-3: #6a788b;
+	--display: #070c14;
 	--accent: #0c5c3e;
 	--accent-2: #084730;
-	--accent-dim: rgba(12, 92, 62, 0.1);
+	--accent-dim: rgba(12, 92, 62, 0.11);
 	--accent-fill: #0c5c3e;
 	--secondary: #1c3557;
-	--secondary-dim: rgba(28, 53, 87, 0.1);
+	--secondary-dim: rgba(28, 53, 87, 0.11);
 	--credit: #0c5c3e;
 	/* Position palette (0% orange): owned liquidity in emerald/spruce, exposure in slate-violet, obligations in institutional navy, holds in petrol-teal, disputes in archival crimson. */
 	--onchain: #2e8b67;
 	--reserve: #157350;
 	--coll: #0c5c3e;
-	--coll-dim: rgba(12, 92, 62, 0.11);
+	--coll-dim: rgba(12, 92, 62, 0.12);
 	--risk: #5b4bb7;
-	--risk-dim: rgba(91, 75, 183, 0.12);
-	--room: rgba(15, 23, 32, 0.11);
+	--risk-dim: rgba(91, 75, 183, 0.13);
+	--room: rgba(15, 23, 42, 0.11);
 	--slate: #64748b;
 	--debt: #1c3557;
-	--debt-dim: rgba(28, 53, 87, 0.1);
+	--debt-dim: rgba(28, 53, 87, 0.11);
 	--hold: #0e6b8a;
-	--hold-dim: rgba(14, 107, 138, 0.18);
+	--hold-dim: rgba(14, 107, 138, 0.16);
 	--dispute: #b4233b;
-	--dispute-dim: rgba(180, 35, 59, 0.09);
+	--dispute-dim: rgba(180, 35, 59, 0.1);
 	--btn-ink: #ffffff;
-	--scrim: rgba(15, 23, 32, 0.44);
-	--shadow-card: 0 0 0 1px var(--line), 0 1px 3px rgba(15, 23, 32, 0.05);
-	--shadow-lift: 0 0 0 1px var(--line-2), 0 10px 28px rgba(15, 23, 32, 0.09);
-	--shadow-sheet: 0 -16px 48px rgba(15, 23, 32, 0.16);
-	--fade: var(--bg);
+	--scrim: rgba(10, 16, 26, 0.36);
+	--shadow-card:
+		inset 0 1px 0 var(--glass-highlight),
+		0 0 0 1px var(--line),
+		0 8px 24px rgba(15, 23, 42, 0.05);
+	--shadow-lift:
+		inset 0 1px 0 var(--glass-highlight),
+		0 0 0 1px var(--line),
+		0 20px 52px rgba(15, 23, 42, 0.1);
+	--shadow-sheet:
+		inset 0 1px 0 var(--glass-highlight),
+		0 24px 64px rgba(15, 23, 42, 0.18);
+	--fade: #f6f8fc;
 }
 
-/* Institutional dark mode: obsidian slate, lifted emerald primary, institutional steel-navy secondary. 0% orange. */
+/* Apple Liquid Glass Dark: deep obsidian glass canvas with specular rim refraction. 0% orange. */
 :root[data-theme='dark'] {
 	color-scheme: dark;
-	--bg: #0a0e12;
-	--surface: #11171d;
-	--surface-2: #172028;
-	--surface-3: #202c36;
-	--line: rgba(214, 226, 236, 0.09);
-	--line-2: rgba(214, 226, 236, 0.17);
-	--ink: #eaf0f4;
-	--ink-2: #94a3b2;
-	--ink-3: #647484;
-	--display: #f7fafc;
+	--bg: #070a10;
+	--surface: rgba(20, 26, 36, 0.68);
+	--surface-2: rgba(28, 36, 49, 0.64);
+	--surface-3: rgba(38, 48, 66, 0.74);
+	--line: rgba(218, 230, 245, 0.095);
+	--line-2: rgba(218, 230, 245, 0.17);
+	--glass-highlight: rgba(255, 255, 255, 0.14);
+	--glass-border: rgba(255, 255, 255, 0.13);
+	--ink: #eef3f8;
+	--ink-2: #98a7b8;
+	--ink-3: #68788a;
+	--display: #f8fbff;
 	--accent: #2ba876;
 	--accent-2: #4cc494;
-	--accent-dim: rgba(43, 168, 118, 0.15);
+	--accent-dim: rgba(43, 168, 118, 0.16);
 	--accent-fill: #0f6e4b;
 	--secondary: #6890c4;
-	--secondary-dim: rgba(104, 144, 196, 0.16);
+	--secondary-dim: rgba(104, 144, 196, 0.18);
 	--credit: #2ba876;
 	--onchain: #6ee7b7;
 	--reserve: #34b87d;
 	--coll: #1e8f61;
-	--coll-dim: rgba(30, 143, 97, 0.18);
+	--coll-dim: rgba(30, 143, 97, 0.19);
 	--risk: #9b8cf2;
-	--risk-dim: rgba(155, 140, 242, 0.2);
-	--room: rgba(214, 226, 236, 0.14);
+	--risk-dim: rgba(155, 140, 242, 0.21);
+	--room: rgba(218, 230, 245, 0.15);
 	--slate: #708294;
 	--debt: #6890c4;
-	--debt-dim: rgba(104, 144, 196, 0.16);
+	--debt-dim: rgba(104, 144, 196, 0.18);
 	--hold: #38a9d6;
 	--hold-dim: rgba(56, 169, 214, 0.22);
 	--dispute: #e55b70;
-	--dispute-dim: rgba(229, 91, 112, 0.16);
+	--dispute-dim: rgba(229, 91, 112, 0.17);
 	--btn-ink: #ffffff;
-	--scrim: rgba(4, 7, 10, 0.72);
-	--shadow-card: 0 0 0 1px var(--line), 0 2px 6px rgba(0, 0, 0, 0.32);
-	--shadow-lift: 0 0 0 1px var(--line-2), 0 14px 36px rgba(0, 0, 0, 0.44);
-	--shadow-sheet: 0 -18px 60px rgba(0, 0, 0, 0.6);
-	--fade: var(--bg);
+	--scrim: rgba(3, 6, 11, 0.68);
+	--shadow-card:
+		inset 0 1px 0 var(--glass-highlight),
+		0 0 0 1px var(--line),
+		0 8px 28px rgba(0, 0, 0, 0.34);
+	--shadow-lift:
+		inset 0 1px 0 var(--glass-highlight),
+		0 0 0 1px var(--line-2),
+		0 22px 54px rgba(0, 0, 0, 0.5);
+	--shadow-sheet:
+		inset 0 1px 0 var(--glass-highlight),
+		0 -18px 64px rgba(0, 0, 0, 0.62);
+	--fade: #0c1018;
 }
 
 /* Optional indigo accent preset. */

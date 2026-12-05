@@ -1,0 +1,717 @@
+/* Apple Liquid Glass Material System — optical translucency, specular rim refraction, capsule controls */
+
+:root[data-theme='light'] body,
+:root[data-theme='light'] .gate,
+:root[data-theme='light'] .app {
+	background-color: var(--bg);
+	background-image:
+		radial-gradient(900px 540px at 14% -8%, color-mix(in srgb, var(--accent) 11%, transparent), transparent 64%),
+		radial-gradient(760px 520px at 88% 6%, color-mix(in srgb, var(--secondary) 11%, transparent), transparent 64%),
+		radial-gradient(640px 440px at 52% 96%, rgba(160, 194, 238, 0.22), transparent 66%);
+	background-attachment: fixed;
+}
+
+:root[data-theme='dark'] body,
+:root[data-theme='dark'] .gate,
+:root[data-theme='dark'] .app {
+	background-color: var(--bg);
+	background-image:
+		radial-gradient(900px 540px at 16% -6%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 64%),
+		radial-gradient(760px 520px at 88% 8%, color-mix(in srgb, var(--secondary) 16%, transparent), transparent 64%),
+		radial-gradient(680px 460px at 50% 98%, rgba(44, 82, 130, 0.14), transparent 68%);
+	background-attachment: fixed;
+}
+
+/* Subtle luminance preservation for Bank and Terminal material presets */
+:root[data-material='terminal'] .gate,
+:root[data-material='terminal'] .app {
+	background-image:
+		radial-gradient(840px 480px at 18% -10%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 65%),
+		radial-gradient(640px 420px at 86% 12%, rgba(20, 60, 38, 0.08), transparent 65%);
+}
+
+/* Primary Liquid Glass Panes */
+.gate-sheet,
+.rail,
+.tabbar,
+.panel.wallet-overview,
+.card,
+.inspector-card,
+.wallet-account,
+.wallet-finances,
+.sheet,
+.wallet-more nav,
+.picker-menu,
+.recipient-stamp,
+.cross-conduit,
+.test-money,
+.toast,
+.field,
+.web-sec-banner,
+.jurisdiction-banner,
+.side-box,
+.id-box,
+.icon-btn,
+.pro-flow-chip {
+	backdrop-filter: blur(28px) saturate(185%);
+	-webkit-backdrop-filter: blur(28px) saturate(185%);
+}
+
+/* Web Preview & Jurisdiction Glass Banners */
+.web-sec-banner {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 10px 14px;
+	margin-bottom: 12px;
+	border-radius: 16px;
+	border: 1px solid var(--glass-border, var(--line));
+	background: color-mix(in srgb, var(--surface) 88%, transparent);
+	box-shadow: var(--shadow-card);
+	font-size: 12.5px;
+	line-height: 1.45;
+	color: var(--ink-2);
+}
+
+.web-sec-banner strong {
+	color: var(--display);
+}
+
+.web-sec-link {
+	color: var(--accent);
+	font-weight: 620;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.web-sec-dismiss {
+	width: 26px;
+	height: 26px;
+	border-radius: 50%;
+	border: 1px solid var(--line-2);
+	background: var(--surface-2);
+	color: var(--ink-2);
+	display: grid;
+	place-items: center;
+	font-size: 11px;
+	flex-shrink: 0;
+	transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.web-sec-dismiss:hover {
+	background: var(--surface);
+	color: var(--display);
+}
+
+.app .jurisdiction-banner {
+	border-radius: 20px;
+	border: 1px solid var(--glass-border, var(--line));
+	background: color-mix(in srgb, var(--surface) 90%, transparent);
+	box-shadow: var(--shadow-card);
+	padding: 12px 16px;
+	margin-bottom: 14px;
+}
+
+.app .jurisdiction-banner .jurisdiction-heading {
+	gap: 10px;
+	flex-wrap: wrap;
+}
+
+.app .jurisdiction-banner [data-testid='wallet-tutorial'] {
+	border-radius: var(--radius-pill);
+	padding: 5px 12px;
+	border: 1px solid var(--line-2);
+	background: var(--surface-2);
+	color: var(--ink);
+	font-size: 12px;
+	font-weight: 600;
+	box-shadow: inset 0 1px 0 var(--glass-highlight, transparent);
+	transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+
+.app .jurisdiction-banner [data-testid='wallet-tutorial']:hover {
+	background: var(--surface);
+	border-color: color-mix(in srgb, var(--accent) 45%, var(--line-2));
+}
+
+/* Gate Screen */
+.gate {
+	min-height: 100%;
+	padding: 32px 18px;
+	display: grid;
+	place-items: center;
+}
+
+.gate-sheet {
+	width: min(472px, 100%);
+	padding: 38px 34px 28px;
+	border-radius: 30px;
+	background: color-mix(in srgb, var(--surface) 92%, transparent);
+	border: 1px solid var(--glass-border, var(--line-2));
+	box-shadow: var(--shadow-lift);
+	gap: 14px;
+}
+
+.gate-mark {
+	width: 52px;
+	height: 52px;
+	border-radius: 16px;
+	margin-bottom: 2px;
+	box-shadow:
+		inset 0 1px 0 rgba(255, 255, 255, 0.42),
+		0 10px 26px color-mix(in srgb, var(--accent-fill) 32%, transparent);
+}
+
+.gate-sheet .gate-title {
+	font-size: 32px;
+	font-weight: 700;
+	letter-spacing: -0.035em;
+	line-height: 1.05;
+}
+
+.gate-stack {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	padding: 5px 12px;
+	border-radius: var(--radius-pill);
+	background: var(--surface-2);
+	border: 1px solid var(--line);
+	box-shadow: inset 0 1px 0 var(--glass-highlight, transparent);
+	font-size: 12px;
+	font-weight: 600;
+	margin: 2px 0 4px;
+}
+
+.gate-error {
+	width: 100%;
+	padding: 12px 15px;
+	border-radius: 16px;
+	background: color-mix(in srgb, var(--dispute-dim) 88%, var(--surface));
+	border: 1px solid color-mix(in srgb, var(--dispute) 34%, transparent);
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+	color: var(--dispute);
+	font-size: 13px;
+	line-height: 1.45;
+	text-align: left;
+}
+
+.gate-welcome {
+	gap: 14px;
+}
+
+.gate-sheet .gate-resume {
+	padding: 20px;
+	border-radius: 22px;
+	background: var(--surface-2);
+	border: 1px solid var(--line);
+	box-shadow:
+		inset 0 1px 0 var(--glass-highlight, transparent),
+		0 4px 16px rgba(15, 23, 42, 0.04);
+}
+
+.gate-resume-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin-bottom: 14px;
+}
+
+.gate-resume-meta {
+	min-width: 0;
+}
+
+.gate-resume-meta h2 {
+	font-size: 20px;
+	font-weight: 680;
+	letter-spacing: -0.02em;
+	margin: 2px 0;
+}
+
+.gate-resume-meta .mono {
+	font-size: 11.5px;
+	color: var(--ink-3);
+}
+
+.gate-resume-actions {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+
+.gate-resume-actions > .btn.primary {
+	flex: 1;
+}
+
+.gate-start {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.gate-start > .btn {
+	margin-top: 0;
+}
+
+.gate-sheet .gate-entry-actions {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 10px;
+	padding-top: 4px;
+	border-top: 0;
+}
+
+.gate-sheet .gate-entry-action {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 14px;
+	border-radius: 18px;
+	background: var(--surface-2);
+	border: 1px solid var(--line);
+	box-shadow: inset 0 1px 0 var(--glass-highlight, transparent);
+	transition:
+		transform var(--dur-fast) var(--ease),
+		border-color var(--dur-fast) var(--ease),
+		background var(--dur-fast) var(--ease),
+		box-shadow var(--dur-fast) var(--ease);
+}
+
+.gate-sheet .gate-entry-action:hover {
+	transform: translateY(-1px);
+	background: var(--surface);
+	border-color: color-mix(in srgb, var(--accent) 42%, var(--line-2));
+	box-shadow: var(--shadow-card);
+}
+
+.gate-entry-icon {
+	width: 34px;
+	height: 34px;
+	border-radius: 11px;
+	display: grid;
+	place-items: center;
+	background: var(--accent-dim);
+	color: var(--accent);
+	flex: none;
+}
+
+.gate-entry-action strong {
+	display: block;
+	font-size: 13.5px;
+	font-weight: 620;
+	color: var(--display);
+}
+
+.gate-entry-action small {
+	display: block;
+	font-size: 11.5px;
+	color: var(--ink-2);
+	margin-top: 2px;
+}
+
+.gate-shell-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding-top: 10px;
+	border-top: 1px solid var(--line);
+}
+
+/* Floating Desktop Liquid Glass Dock */
+@media (min-width: 841px) {
+	.rail {
+		inset: 14px auto 14px 14px;
+		width: calc(var(--side-w) - 18px);
+		border-radius: 26px;
+		border: 1px solid var(--glass-border, var(--line));
+		background: color-mix(in srgb, var(--surface) 88%, transparent);
+		box-shadow: var(--shadow-lift);
+		padding: 18px 12px 16px;
+	}
+
+	.main {
+		padding-left: calc(var(--side-w) + 12px);
+	}
+
+	.rail-item {
+		height: 38px;
+		padding: 0 12px;
+		border-radius: var(--radius-pill);
+	}
+
+	.rail-item.active {
+		background: color-mix(in srgb, var(--accent-dim) 90%, var(--surface));
+		box-shadow: inset 0 1px 0 var(--glass-highlight, transparent);
+	}
+}
+
+@media (min-width: 841px) and (max-width: 1099px) {
+	.rail {
+		width: var(--rail-w);
+		padding: 18px 8px;
+	}
+
+	.main {
+		padding-left: calc(var(--rail-w) + 20px);
+	}
+
+	.rail-item {
+		width: 56px;
+		min-height: 52px;
+		border-radius: 16px;
+		padding: 0;
+	}
+}
+
+/* iOS 26 Floating Mobile Capsule Tab Bar */
+@media (max-width: 840px) {
+	.tabbar {
+		inset: auto 12px calc(env(safe-area-inset-bottom, 0px) + 10px) 12px;
+		height: 64px;
+		padding: 6px 8px;
+		border-radius: var(--radius-pill);
+		border: 1px solid var(--glass-border, var(--line-2));
+		background: color-mix(in srgb, var(--surface) 90%, transparent);
+		box-shadow: var(--shadow-lift);
+	}
+
+	.tabbar-item {
+		border-radius: var(--radius-pill);
+	}
+
+	.tabbar-item.active {
+		background: var(--accent-dim);
+		color: var(--accent);
+	}
+
+	.screen {
+		padding: 20px 16px 104px;
+	}
+}
+
+/* Glass Cards, Hero Balance Sheet & Flow Panels */
+.panel {
+	background: transparent;
+	border: 0;
+	box-shadow: none;
+	padding: 0;
+}
+
+.panel.wallet-overview {
+	border-radius: 28px;
+	border: 1px solid var(--glass-border, var(--line-2));
+	background: color-mix(in srgb, var(--surface) 92%, transparent);
+	box-shadow: var(--shadow-lift);
+	overflow: hidden;
+}
+
+.panel.wallet-overview .panel-card {
+	background: transparent;
+	border: 0;
+	box-shadow: none;
+	padding: 26px 28px 22px;
+}
+
+.panel.wallet-overview .panel-foot {
+	background: color-mix(in srgb, var(--surface-2) 72%, transparent);
+	border-top: 1px solid var(--line);
+	padding: 12px 28px;
+}
+
+.card,
+.wallet-finances,
+.wallet-account,
+.field,
+.side-box,
+.id-box {
+	border-radius: 22px;
+	border: 1px solid var(--glass-border, var(--line));
+	background: color-mix(in srgb, var(--surface) 90%, transparent);
+	box-shadow: var(--shadow-card);
+}
+
+.side-box,
+.id-box,
+.resources,
+.mode-card {
+	border-radius: 20px;
+	border: 1px solid var(--glass-border, var(--line));
+	background: color-mix(in srgb, var(--surface) 90%, transparent);
+	box-shadow: var(--shadow-card);
+	backdrop-filter: blur(28px) saturate(185%);
+	-webkit-backdrop-filter: blur(28px) saturate(185%);
+}
+
+.resources {
+	padding: 6px;
+}
+
+.mode-card {
+	border-radius: 18px;
+	transition:
+		transform var(--dur-fast) var(--ease),
+		border-color var(--dur-fast) var(--ease),
+		background var(--dur-fast) var(--ease),
+		box-shadow var(--dur-fast) var(--ease);
+}
+
+.mode-card.active {
+	border-color: color-mix(in srgb, var(--accent) 55%, var(--glass-border, var(--line-2)));
+	background: color-mix(in srgb, var(--accent-dim) 28%, var(--surface));
+}
+
+.ux-help > summary::before {
+	display: none;
+}
+
+.ux-help > summary {
+	background: var(--surface-2);
+	border-color: var(--line-2);
+	box-shadow: inset 0 1px 0 var(--glass-highlight, transparent);
+}
+
+.chips button {
+	border: 1px solid var(--line);
+	background: var(--surface-2);
+	box-shadow: inset 0 1px 0 var(--glass-highlight, transparent);
+}
+
+.chips button.active {
+	border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+}
+
+.resource {
+	border-radius: 16px;
+	transition: background var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+}
+
+.resource:hover {
+	background: color-mix(in srgb, var(--surface) 92%, transparent);
+	box-shadow: var(--shadow-card);
+}
+
+.icon-btn {
+	border-radius: var(--radius-pill);
+	border: 1px solid var(--glass-border, var(--line));
+	background: color-mix(in srgb, var(--surface) 90%, transparent);
+	box-shadow: var(--shadow-card);
+}
+
+.icon-btn:hover {
+	background: var(--surface);
+	border-color: var(--line-2);
+}
+
+.pro-flow-chip {
+	border-radius: var(--radius-pill);
+	border: 1px solid var(--glass-border, var(--line));
+	background: color-mix(in srgb, var(--surface) 88%, transparent);
+	box-shadow: var(--shadow-card);
+}
+
+.anatomy-cell,
+.security-grid > div {
+	border-radius: 14px;
+	background: color-mix(in srgb, var(--surface-2) 78%, transparent);
+	border: 1px solid var(--line);
+}
+
+.card .field {
+	background: transparent;
+	border: 0;
+	border-top: 1px solid var(--line);
+	border-radius: 0;
+	box-shadow: none;
+	backdrop-filter: none;
+	-webkit-backdrop-filter: none;
+}
+
+.balance-sheet-strip,
+.unified-capacity.rcpan-panel {
+	border-radius: 16px;
+	border: 1px solid var(--line);
+	background: color-mix(in srgb, var(--surface-2) 78%, transparent);
+}
+
+.bs-cell {
+	background: transparent;
+}
+
+.wallet-account {
+	padding: 16px 18px;
+}
+
+.test-money {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 10px 14px;
+	padding: 13px 18px;
+	border-radius: 20px;
+	border: 1px solid var(--glass-border, var(--line));
+	background: color-mix(in srgb, var(--surface) 88%, transparent);
+	box-shadow: var(--shadow-card);
+}
+
+.test-money > [role='status'] {
+	flex-basis: auto;
+	margin-left: auto;
+	padding: 4px 10px;
+	border-radius: var(--radius-pill);
+	background: var(--coll-dim);
+	color: var(--coll);
+	font-weight: 600;
+}
+
+.inspector-card {
+	border-radius: 22px;
+	border-color: color-mix(in srgb, var(--accent) 26%, var(--glass-border, var(--line)));
+}
+
+/* Tactile Apple Capsule Buttons */
+.btn {
+	border-radius: var(--radius-pill);
+	min-height: 44px;
+	height: 44px;
+	padding: 0 18px;
+	border: 1px solid var(--line);
+	background: var(--surface-2);
+	box-shadow:
+		inset 0 1px 0 var(--glass-highlight, transparent),
+		0 2px 6px rgba(15, 23, 42, 0.05);
+	transition:
+		transform var(--dur-fast) var(--ease),
+		background var(--dur-fast) var(--ease),
+		box-shadow var(--dur-fast) var(--ease),
+		border-color var(--dur-fast) var(--ease);
+}
+
+.btn:hover:not(:disabled) {
+	transform: translateY(-0.5px);
+	background: var(--surface);
+	border-color: var(--line-2);
+}
+
+.btn:active:not(:disabled) {
+	transform: scale(0.985);
+}
+
+.btn.primary {
+	border-color: color-mix(in srgb, var(--accent-fill) 78%, #ffffff);
+	background: linear-gradient(180deg, color-mix(in srgb, var(--accent-fill) 88%, #ffffff), var(--accent-fill));
+	color: var(--btn-ink);
+	box-shadow:
+		inset 0 1px 0 rgba(255, 255, 255, 0.28),
+		0 6px 18px color-mix(in srgb, var(--accent-fill) 28%, transparent);
+}
+
+.btn.primary:hover:not(:disabled) {
+	filter: brightness(1.06);
+	box-shadow:
+		inset 0 1px 0 rgba(255, 255, 255, 0.34),
+		0 8px 22px color-mix(in srgb, var(--accent-fill) 34%, transparent);
+}
+
+.btn.primary:disabled,
+.actions.pills .btn.primary:disabled {
+	border-color: var(--line);
+	background: var(--surface-2);
+	color: var(--ink-3);
+	box-shadow: none;
+	filter: none;
+}
+
+.btn.sm {
+	height: 36px;
+	min-height: 36px;
+	padding: 0 15px;
+	border-radius: var(--radius-pill);
+}
+
+.btn.quiet {
+	border: 0;
+	background: transparent;
+	box-shadow: none;
+	min-height: 32px;
+	height: auto;
+	padding: 4px 8px;
+}
+
+.btn.ghost {
+	border: 1px solid var(--line);
+	background: var(--surface-2);
+	box-shadow: inset 0 1px 0 var(--glass-highlight, transparent);
+}
+
+/* Segmented Glass Capsules & Inputs */
+.segc,
+.pro-toggle,
+.shell-switcher-pills {
+	border-radius: var(--radius-pill);
+	padding: 3px;
+	background: var(--surface-2);
+	border: 1px solid var(--line);
+	box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.segc button,
+.pro-toggle button,
+.shell-pill {
+	border-radius: var(--radius-pill);
+}
+
+.segc button.active,
+.shell-pill.active {
+	background: var(--surface);
+	box-shadow:
+		inset 0 1px 0 var(--glass-highlight, transparent),
+		0 2px 6px rgba(15, 23, 42, 0.08);
+}
+
+.input.boxed,
+select.wallet-asset-select {
+	border-radius: 14px;
+	border: 1px solid var(--line-2);
+	background: var(--surface);
+	box-shadow: inset 0 1px 0 var(--glass-highlight, transparent);
+}
+
+.input.boxed:focus {
+	border-color: var(--accent);
+	box-shadow:
+		0 0 0 4px var(--accent-dim),
+		inset 0 1px 0 var(--glass-highlight, transparent);
+}
+
+/* Glass Sheets, Menus & Toasts */
+.sheet,
+.picker-menu,
+.wallet-more nav,
+.toast {
+	border-radius: 24px;
+	border: 1px solid var(--glass-border, var(--line-2));
+	background: color-mix(in srgb, var(--surface) 94%, transparent);
+	box-shadow: var(--shadow-sheet);
+}
+
+.recipient-stamp,
+.cross-conduit {
+	border-radius: 16px;
+	border: 1px solid var(--glass-border, var(--line-2));
+	background: color-mix(in srgb, var(--surface) 90%, transparent);
+	box-shadow: var(--shadow-card);
+}
+
+@media (max-width: 560px) {
+	.gate-sheet {
+		padding: 28px 20px 22px;
+		border-radius: 26px;
+	}
+
+	.gate-sheet .gate-entry-actions {
+		grid-template-columns: 1fr;
+	}
+}

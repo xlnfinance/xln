@@ -427,9 +427,11 @@ export function nextDemoRuntimeName(vaults: readonly { name: string }[]): string
 
 export function shouldAutoResumeVault(
   vault: { kind: string; deviceProtection?: unknown } | undefined,
-  opts: { manualGate: boolean; hasPassword: boolean },
+  opts: { manualGate: boolean; hasPassword: boolean; standby?: boolean },
 ): boolean {
-  return Boolean(vault && vault.kind === 'test' && vault.deviceProtection && !opts.hasPassword && !opts.manualGate);
+  return Boolean(
+    vault && vault.kind === 'test' && vault.deviceProtection && !opts.hasPassword && !opts.manualGate && !opts.standby,
+  );
 }
 
 export async function openFreshTestWallet(options?: {
@@ -466,6 +468,8 @@ export async function openFreshTestWallet(options?: {
   return id;
 }
 
+let bootInFlight: Promise<void> | null = null;
+
 /**
  * Boot a personal runtime against the stack: import its jurisdiction over RPC,
  * create the entity, join the relay, publish a profile and open an account with
@@ -473,6 +477,17 @@ export async function openFreshTestWallet(options?: {
  * network, so the account may still be pending when Home opens.
  */
 export async function bootHostedVault(seed: string, options: HostedVaultOptions): Promise<void> {
+  if (bootInFlight) await bootInFlight.catch(() => undefined);
+  const run = runBootHostedVault(seed, options);
+  bootInFlight = run;
+  try {
+    await run;
+  } finally {
+    if (bootInFlight === run) bootInFlight = null;
+  }
+}
+
+async function runBootHostedVault(seed: string, options: HostedVaultOptions): Promise<void> {
   const { stack } = options;
   if (options.kind === 'test' && stack) assertDemoNetwork(stack.jurisdictions.map(chain => chain.chainId));
   const step = (text: string): void => options.onStep?.(text);

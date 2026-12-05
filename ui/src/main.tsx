@@ -11,6 +11,7 @@ import './styles/wallet.css';
 import './styles/home.css';
 import './styles/fintech.css';
 import './styles/tour.css';
+import './styles/liquid-glass.css';
 
 document.documentElement.dataset['walletShell'] = 'react';
 

@@ -10,7 +10,8 @@
     "build:hosted": "XLN_UI_BASE=/ui/ bun run build",
     "preview": "vite preview",
     "check": "tsc --noEmit -p tsconfig.json --checkers 4",
-    "test:e2e": "bunx playwright test -c playwright.config.ts"
+    "test:e2e": "bunx playwright test -c playwright.config.ts",
+    "ui:visual-audit": "PW_SKIP_WEBSERVER=1 UI_E2E_BASE_URL=http://localhost:8080/ui/ bunx playwright test -c playwright.config.ts tests/e2e-visual-pipeline.spec.ts"
   },
   "dependencies": {
     "ethers": "^6.17.0",

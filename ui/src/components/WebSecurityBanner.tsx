@@ -29,28 +29,11 @@ export function WebSecurityBanner() {
   };
 
   return (
-    <aside
-      className="web-sec-banner"
-      aria-label="Web wallet security notice"
-      data-testid="web-security-banner"
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: '12px',
-        padding: '8px 12px',
-        marginBottom: '12px',
-        borderRadius: '10px',
-        border: '1px solid rgba(251, 191, 36, 0.28)',
-        background: 'rgba(251, 191, 36, 0.08)',
-        fontSize: '12px',
-        lineHeight: 1.4,
-      }}
-    >
+    <aside className="web-sec-banner" aria-label="Web wallet security notice" data-testid="web-security-banner">
       <span>
-        <strong>Web preview:</strong> browser wallets share attack surface with extensions and web origins.
-        For real funds, use the native{' '}
-        <a href="/status#desktop" style={{ color: '#6ee7b7', fontWeight: 600, textDecoration: 'underline' }}>
+        <strong>Web preview:</strong> browser wallets share attack surface with extensions and web origins. For real
+        funds, use the native{' '}
+        <a href="/status#desktop" className="web-sec-link">
           xln Desktop app (macOS / Windows / Linux)
         </a>
         .
@@ -60,16 +43,7 @@ export function WebSecurityBanner() {
         onClick={dismiss}
         aria-label="Dismiss web security notice"
         data-testid="web-security-banner-dismiss"
-        style={{
-          background: 'transparent',
-          border: '1px solid rgba(255,255,255,0.16)',
-          borderRadius: '6px',
-          color: 'inherit',
-          cursor: 'pointer',
-          padding: '2px 8px',
-          fontSize: '12px',
-          flexShrink: 0,
-        }}
+        className="web-sec-dismiss"
       >
         ✕
       </button>

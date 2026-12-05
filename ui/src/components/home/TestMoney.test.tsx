@@ -91,12 +91,18 @@ test('TestMoney offers a fresh throwaway test wallet when a test wallet hub acco
 
 test('nextDemoRuntimeName increments Demo #N sequentially and shouldAutoResumeVault gates test runtimes', async () => {
   ensureDom();
-  const { nextDemoRuntimeName, shouldAutoResumeVault } = await import('../../runtime/hosted');
+  const [{ nextDemoRuntimeName, shouldAutoResumeVault }, { explainWalletError }] = await Promise.all([
+    import('../../runtime/hosted'),
+    import('../../../../frontend/src/lib/utils/ui/walletError'),
+  ]);
   expect(nextDemoRuntimeName([])).toBe('Demo #1');
   expect(nextDemoRuntimeName([{ name: 'Demo #1' }, { name: 'Main' }, { name: 'Demo #4' }])).toBe('Demo #5');
   const testVault = { kind: 'test', deviceProtection: { salt: 'x' } };
   expect(shouldAutoResumeVault(testVault, { manualGate: false, hasPassword: false })).toBe(true);
+  expect(shouldAutoResumeVault(testVault, { manualGate: false, hasPassword: false, standby: true })).toBe(false);
   expect(shouldAutoResumeVault(testVault, { manualGate: true, hasPassword: false })).toBe(false);
   expect(shouldAutoResumeVault(testVault, { manualGate: false, hasPassword: true })).toBe(false);
   expect(shouldAutoResumeVault({ kind: 'brainvault', deviceProtection: { salt: 'x' } }, { manualGate: false, hasPassword: false })).toBe(false);
+  expect(explainWalletError('WALLET_OPEN_IN_OTHER_TAB')).toContain('This wallet is open in another tab');
+  expect(explainWalletError('EMBEDDED_ENV_MISSING')).toContain('The local runtime was interrupted during startup');
 });

@@ -22,15 +22,14 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork }: Props) {
     <div className="gate-cards gate-welcome fade-in">
       {selected && (
         <section className="gate-resume">
-          <p className="caps muted">Your saved wallet</p>
-          <h2>{selected.name}</h2>
-          <p className="muted mono" title={selected.id}>
-            Wallet · {selected.id.slice(-8)}
-          </p>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="btn primary" onClick={() => onUnlock(selected)}>
-              Continue <Icon name="arrow" size={16} />
-            </button>
+          <div className="gate-resume-head">
+            <div className="gate-resume-meta">
+              <p className="caps muted">Saved runtime</p>
+              <h2>{selected.name}</h2>
+              <p className="muted mono" title={selected.id}>
+                Wallet · {selected.id.slice(-8)}
+              </p>
+            </div>
             {selectedIsTest && (
               <button
                 type="button"
@@ -41,6 +40,11 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork }: Props) {
                 Discard
               </button>
             )}
+          </div>
+          <div className="gate-resume-actions">
+            <button type="button" className="btn primary" onClick={() => onUnlock(selected)}>
+              Continue <Icon name="arrow" size={16} />
+            </button>
           </div>
           {others.length > 0 && (
             <details className="gate-other-wallets">
@@ -56,47 +60,42 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork }: Props) {
         </section>
       )}
       {testNetwork && (
-      <section className="gate-start">
-        {!selected && (
-          <>
-              <h2>Demo Runtime</h2>
-              <p className="muted">Spin up a fresh isolated throwaway runtime with an auto-assigned name.</p>
-          </>
-        )}
-          <button type="button" className={`btn ${selected ? 'quiet' : 'primary'}`} onClick={onLearn} data-testid="gate-learn">
+        <section className="gate-start">
+          <button
+            type="button"
+            className={`btn ${selected ? 'ghost' : 'primary'}`}
+            onClick={onLearn}
+            data-testid="gate-learn"
+          >
             Create Demo Runtime
-          <Icon name="arrow" size={16} />
-        </button>
-          <p className="note">Fresh ephemeral keys · auto-named runtime · test funds only.</p>
-      </section>
+            <Icon name="arrow" size={16} />
+          </button>
+        </section>
       )}
-      <div className="gate-or" aria-hidden>
-        <span>or</span>
-      </div>
       <div className="gate-entry-actions">
         <button type="button" className="gate-entry-action" onClick={() => onMode('create')}>
-          <Icon name="plus" size={18} />
+          <span className="gate-entry-icon">
+            <Icon name="plus" size={17} />
+          </span>
           <span>
             <strong>Create a wallet</strong>
-            <small>Use a name and passphrase</small>
+            <small>Name &amp; passphrase</small>
           </span>
         </button>
         <button type="button" className="gate-entry-action" onClick={() => onMode('import')}>
-          <Icon name="receive" size={18} />
+          <span className="gate-entry-icon">
+            <Icon name="receive" size={17} />
+          </span>
           <span>
             <strong>Restore a wallet</strong>
-            <small>Import a phrase · 12 or 24 words</small>
+            <small>12 or 24-word phrase</small>
           </span>
         </button>
       </div>
-      <details className="gate-advanced">
-        <summary>Advanced connection</summary>
+      <div className="gate-shell-foot">
         <button type="button" className="btn quiet" onClick={() => onMode('remote')}>
           Connect a remote runtime
         </button>
-      </details>
-      <div className="gate-shell-foot">
-        <span className="note">Shared browser runtime</span>
         <ShellSwitcher current="react" compact />
       </div>
     </div>
