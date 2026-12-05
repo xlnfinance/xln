@@ -30,7 +30,7 @@ import {
 import { entityLog } from '../entity-log';
 import { ensureLocalJPrefixAttestation } from '../j-prefix/prefix-round';
 import { preauthenticateEntityProposal } from '../proposal/preauthentication';
-import { calculateQuorumPower } from '../replica-validation';
+import { calculateQuorumPower, isSingleSignerBoard } from '../replica-validation';
 import { selectEntityProposal } from '../proposal/selection';
 import { handleJPrefixAttestations } from '../j-prefix/prefix-input';
 import { handleLeaderTimeoutVote } from '../leader/timeout-input';
@@ -110,7 +110,7 @@ async function handleCommitNotification(context: ApplyEntityInputContext): Promi
   }
 
   if (workingReplica.lockedFrame && workingReplica.lockedFrame.hash !== proposedFrame.hash) {
-    if (!proposedFrame.commitQC && proposedFrame.hankos?.length) {
+    if (!isSingleSignerBoard(authorityConfig) && !proposedFrame.commitQC && proposedFrame.hankos?.length) {
       return rejectEntityConsensusInput(context, 'COMMIT_QC_REQUIRED_FOR_OVERRIDE');
     }
     entityLog.info('commit.verified_commit_overrides_stale_lock', {

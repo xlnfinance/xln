@@ -136,6 +136,28 @@ const validatePosition = (value: unknown, context: string): void => {
   }
 };
 
+const validateEntityBftVotedViews = (value: unknown, context: string): void => {
+  const voted = validateObject(value, context);
+  assertExactFields(voted, new Set(['height', 'prepare', 'commit']), context);
+  const height = validateNumber(voted['height'], `${context}.height`);
+  if (!Number.isSafeInteger(height) || height < 1) {
+    throw new FinancialDataCorruptionError(`${context}.height must be a positive safe integer`);
+  }
+  for (const phase of ['prepare', 'commit'] as const) {
+    const map = validateMapInstance(voted[phase], `${context}.${phase}`);
+    for (const [view, frameHash] of map) {
+      const viewNum = validateNumber(view, `${context}.${phase}.view`);
+      if (!Number.isSafeInteger(viewNum) || viewNum < 0) {
+        throw new FinancialDataCorruptionError(`${context}.${phase}.view must be non-negative safe integer`);
+      }
+      const hash = validateString(frameHash, `${context}.${phase}[${viewNum}]`);
+      if (hash.length === 0) {
+        throw new FinancialDataCorruptionError(`${context}.${phase}[${viewNum}] must be non-empty`);
+      }
+    }
+  }
+};
+
 const validateLeaderConsensus = (
   replica: Record<string, unknown>,
   context: string,
@@ -183,6 +205,9 @@ const validateLeaderConsensus = (
         `${context}.localLeaderTimeoutView must carry positive safe integers`,
       );
     }
+  }
+  if (replica['bftVotedViews'] !== undefined) {
+    validateEntityBftVotedViews(replica['bftVotedViews'], `${context}.bftVotedViews`);
   }
   if (replica['lastConsensusProgressAt'] === undefined) return;
   const progressAt = validateNumber(

@@ -78,6 +78,9 @@ export const areStorageCheckpointReplicasQuiescent = (env: RuntimeReplica): bool
       || replica.proposal !== undefined
       || replica.lockedFrame !== undefined
       || replica.candidate !== undefined
+      || replica.bftRound !== undefined
+      || replica.lockedQC !== undefined
+      || replica.commitQC !== undefined
     ) return false;
   }
   return true;
@@ -210,6 +213,9 @@ export const buildStorageLiveReplicaMetaCommitment = (env: RuntimeReplica): {
         ...(replica.leaderVotes ? { leaderVotes: replica.leaderVotes } : {}),
         ...(replica.pendingLeaderCertificate
           ? { pendingLeaderCertificate: replica.pendingLeaderCertificate }
+          : {}),
+        ...(replica.bftVotedViews && replica.bftVotedViews.height > replica.state.height
+          ? { bftVotedViews: replica.bftVotedViews }
           : {}),
         ...(replica.jPrefixRound ? { jPrefixRound: replica.jPrefixRound } : {}),
         ...(replica.jSubmitState ? { jSubmitState: replica.jSubmitState } : {}),

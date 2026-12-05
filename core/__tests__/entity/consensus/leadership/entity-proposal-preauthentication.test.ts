@@ -246,7 +246,7 @@ describe('Entity proposal pre-authentication', () => {
       withThirdVote.workingReplica,
       proposalInput(validator2.signerId),
     );
-    expect(duplicate.outcome).toEqual({ kind: 'noop', reason: 'PROPOSAL_BFT_ALREADY_ACTIVE' });
+    expect(duplicate.outcome).toEqual({ kind: 'committed' });
     expect(Array.from(duplicate.workingReplica.bftRound?.prepareVotes.keys() ?? []).sort()).toEqual(votesBeforeDuplicate);
     expect(duplicate.outputs).toHaveLength(3);
     expect(duplicate.outputs.every(output =>

@@ -223,6 +223,7 @@ export type StorageReplicaMeta = {
   jPrefixRound?: EntityReplica['jPrefixRound'];
   jSubmitState?: EntityReplica['jSubmitState'];
   entityRegistryActionSubmitState?: EntityReplica['entityRegistryActionSubmitState'];
+  bftVotedViews?: EntityReplica['bftVotedViews'];
 };
 
 type AssertNoUnclassifiedPersistenceKeys<T extends never> = T;
@@ -243,8 +244,7 @@ type ReplicaPersistenceSplitKeys =
   | 'localLeaderTimeoutView'
   | 'bftRound'
   | 'lockedQC'
-  | 'commitQC'
-  | 'bftVotedViews';
+  | 'commitQC';
 
 type PersistenceCoverage =
   | AssertNoUnclassifiedPersistenceKeys<Exclude<keyof AccountReplica, keyof StorageAccountDoc | 'state'>>

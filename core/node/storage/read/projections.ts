@@ -176,6 +176,10 @@ const buildReplicaMetaProjection = (
   ...withDefinedProperty('jPrefixRound', replica.jPrefixRound),
   ...withDefinedProperty('jSubmitState', replica.jSubmitState),
   ...withDefinedProperty('entityRegistryActionSubmitState', replica.entityRegistryActionSubmitState),
+  ...withDefinedProperty(
+    'bftVotedViews',
+    replica.bftVotedViews && replica.bftVotedViews.height > state.height ? replica.bftVotedViews : undefined,
+  ),
 });
 
 export const projectReplicaMeta = (

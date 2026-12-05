@@ -5,6 +5,7 @@ import { finalizeCommitNotification } from '../commit/finalization';
 import { getEntityHashManifestMismatch } from '../input/hanko-witness';
 import {
   commitEntityConsensusInput,
+  deferEntityConsensusInput,
   noopEntityConsensusInput,
   rejectEntityConsensusInput,
   type ApplyEntityInputContext,
@@ -161,6 +162,15 @@ export const handleHashPrecommits = async (
       return commitEntityConsensusInput(context);
     }
     return rejectEntityConsensusInput(context, 'PRECOMMIT_FRAME_NOT_ACTIVE');
+  }
+  if (!getValidatorExecutionForFrame(workingReplica, proposal)) {
+    if (!hasIncoming) return null;
+    if (!workingReplica.proposal && workingReplica.lockedFrame) {
+      return deferEntityConsensusInput(context, 'PRECOMMIT_EXECUTION_WAIT');
+    }
+    throw new Error(
+      `ENTITY_VALIDATOR_EXECUTION_MISSING:${proposal.height}:${proposal.hash}`,
+    );
   }
   const mergeResult = mergeIncomingPrecommits(context);
   if (mergeResult) return mergeResult;

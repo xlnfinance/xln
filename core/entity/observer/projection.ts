@@ -9,6 +9,7 @@ import {
 } from '../consensus/leader/bft-votes';
 import {
   buildEntityFrameAuthority,
+  buildEntityFrameAuthorityFromConfig,
   computeCanonicalEntityConsensusStateHash,
   computeEntityFrameAuthorityRoot,
 } from '../consensus/state-root';
@@ -17,6 +18,7 @@ import type {
   BoardConsensusBounds,
   ConsensusConfig,
   EntityFrame,
+  EntityLeaderState,
   EntityReplica,
   EntityState,
 } from '../types';
@@ -40,6 +42,7 @@ export type EntityObserverRecord = Readonly<{
   stateRoot: string;
   authorityRoot: string;
   config: ConsensusConfig;
+  leaderState: EntityLeaderState;
   bounds: BoardConsensusBounds;
   txsCount: number;
   events: EntityFrame['events'];
@@ -114,6 +117,7 @@ const projectRecord = (
   boardHash: string,
   boardEpoch: number,
   config: ConsensusConfig,
+  leaderState: EntityLeaderState,
   frame: EntityFrame,
   observedAt: number,
 ): EntityObserverRecord => ({
@@ -127,11 +131,42 @@ const projectRecord = (
   stateRoot: frame.stateRoot,
   authorityRoot: frame.authorityRoot,
   config: structuredClone(config),
+  leaderState: structuredClone(leaderState),
   bounds: computeBoardConsensusBounds(config),
   txsCount: frame.txs.length,
   events: structuredClone(frame.events),
   lastVerifiedAt: observedAt,
 });
+
+const resolveObservedLeaderState = (
+  current: EntityObserverRecord | undefined,
+  frame: EntityFrame,
+  config: ConsensusConfig,
+  explicitLeaderState?: EntityLeaderState,
+): EntityLeaderState => {
+  if (frame.txs.some(tx => tx.type === 'boardHandover')) {
+    return buildEntityFrameAuthorityFromConfig(config, {
+      activeValidatorId: normalizeEntityRef(config.validators[0] ?? ''),
+      view: 0,
+      changedAtHeight: frame.height,
+    }).leaderState;
+  }
+  if (frame.leader.certificate) {
+    return buildEntityFrameAuthorityFromConfig(config, {
+      activeValidatorId: normalizeEntityRef(frame.leader.certificate.nextLeaderId),
+      view: frame.leader.certificate.toView,
+      changedAtHeight: frame.height,
+    }).leaderState;
+  }
+  return buildEntityFrameAuthorityFromConfig(
+    config,
+    explicitLeaderState ?? current?.leaderState ?? {
+      activeValidatorId: normalizeEntityRef(config.validators[0] ?? ''),
+      view: 0,
+      changedAtHeight: 0,
+    },
+  ).leaderState;
+};
 
 /** Verify frame hash, external board authority, lineage, and finality proof before advancing an observer view. */
 export const applyObservedEntityFrame = async (
@@ -140,6 +175,7 @@ export const applyObservedEntityFrame = async (
   frame: EntityFrame,
   config: ConsensusConfig,
   authority: TrustedObserverAuthority,
+  leaderState?: EntityLeaderState,
 ): Promise<ObservedFrameResult> => {
   const entityId = normalizeEntityRef(frame.entityContext.entityId);
   if (current && normalizeEntityRef(current.entityId) !== entityId) {
@@ -165,6 +201,13 @@ export const applyObservedEntityFrame = async (
     throw new Error(`OBSERVER_PARENT_MISMATCH:${frame.parentFrameHash}:${expectedParent}`);
   }
   const { boardHash, boardEpoch } = resolveTrustedBoardHash(env, entityId, config, authority);
+  const resolvedLeaderState = resolveObservedLeaderState(current, frame, config, leaderState);
+  const expectedAuthorityRoot = computeEntityFrameAuthorityRoot(
+    buildEntityFrameAuthorityFromConfig(config, resolvedLeaderState),
+  );
+  if (normalizeEntityRef(expectedAuthorityRoot) !== normalizeEntityRef(frame.authorityRoot)) {
+    throw new Error(`OBSERVER_AUTHORITY_ROOT_MISMATCH:${expectedAuthorityRoot}:${frame.authorityRoot}`);
+  }
   const recomputed = createEntityFrameHashFromStateRoot(
     frame.parentFrameHash,
     frame.height,
@@ -183,7 +226,7 @@ export const applyObservedEntityFrame = async (
   await verifyObservedFrameProof(env, entityId, config, boardHash, authority.kind, frame);
   return {
     status: 'advanced',
-    record: projectRecord(entityId, authority.kind, boardHash, boardEpoch, config, frame, env.state.timestamp),
+    record: projectRecord(entityId, authority.kind, boardHash, boardEpoch, config, resolvedLeaderState, frame, env.state.timestamp),
   };
 };
 
@@ -212,7 +255,8 @@ export const verifyObservedEntitySnapshot = async (
   if (stateRoot !== checkpointFrame.stateRoot) {
     throw new Error(`OBSERVER_SNAPSHOT_STATE_ROOT_MISMATCH:${stateRoot}:${checkpointFrame.stateRoot}`);
   }
-  const authorityRoot = computeEntityFrameAuthorityRoot(buildEntityFrameAuthority(state));
+  const frameAuthority = buildEntityFrameAuthority(state);
+  const authorityRoot = computeEntityFrameAuthorityRoot(frameAuthority);
   if (authorityRoot !== checkpointFrame.authorityRoot) {
     throw new Error(`OBSERVER_SNAPSHOT_AUTHORITY_ROOT_MISMATCH:${authorityRoot}:${checkpointFrame.authorityRoot}`);
   }
@@ -238,6 +282,7 @@ export const verifyObservedEntitySnapshot = async (
     boardHash,
     boardEpoch,
     state.config,
+    frameAuthority.leaderState,
     checkpointFrame,
     env.state.timestamp,
   );

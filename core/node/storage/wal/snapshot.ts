@@ -4,6 +4,7 @@
  * Human-audit importance: 99/100 — projection coverage defines recoverable authority.
  */
 import { storageFailure } from '../../../protocol/errors/failure-taxonomy';
+import { cloneEntityBftVotedViews } from '../../../entity/consensus/leader/bft-votes';
 import type { EntityReplica, EntityState } from '../../../entity/types';
 import type { RuntimeReplica, EnvSnapshot, RoutedEntityInput, RuntimeInput } from '../../../runtime/types';
 import type { FrameLogEntry } from '../../../types/logging';
@@ -121,6 +122,9 @@ export const buildCanonicalEntityReplicaSnapshot = (
       : {}),
     ...(replica.position ? { position: replica.position } : {}),
     ...(replica.hankoWitness ? { hankoWitness: replica.hankoWitness } : {}),
+    ...(replica.bftVotedViews && replica.bftVotedViews.height > replica.state.height
+      ? { bftVotedViews: cloneEntityBftVotedViews(replica.bftVotedViews) }
+      : {}),
   };
 };
 
@@ -149,6 +153,9 @@ export const hydratePersistedEntityReplicaSnapshot = (
     : {}),
   ...(snapshot.position ? { position: snapshot.position } : {}),
   ...(snapshot.hankoWitness ? { hankoWitness: snapshot.hankoWitness } : {}),
+  ...(snapshot.bftVotedViews && snapshot.bftVotedViews.height > snapshot.state.height
+    ? { bftVotedViews: cloneEntityBftVotedViews(snapshot.bftVotedViews) }
+    : {}),
 });
 
 export const buildCanonicalJReplicaSnapshot = (jr: JReplica): JReplica => ({

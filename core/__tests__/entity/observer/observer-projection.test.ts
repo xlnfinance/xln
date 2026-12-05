@@ -2,6 +2,9 @@ import { describe, expect, test } from 'bun:test';
 
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey, signAccountFrame } from '../../../account/crypto';
 import { applyEntityInput } from '../../../entity/consensus';
+import { encodeBoard, hashBoard } from '../../../entity/factory';
+import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
+import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import {
   applyObservedEntityFrame,
   assertObserverIsolatedFromReplicas,
@@ -9,6 +12,7 @@ import {
 } from '../../../entity/observer/projection';
 import { createEntityProposalFixture, deliverBftOutputs } from '../../helpers/entity-proposal-fixture';
 import { createEmptyEnv } from '../../../runtime';
+import { provisionTestEntityEncryptionKey } from '../../helpers/cross-j';
 
 describe('Keyless Read-Only Entity Observer Projection', () => {
   test('verifies CommitQC-certified frames, rejects circular forged boards, rejects forks, and isolates from eReplicas', async () => {
@@ -113,5 +117,76 @@ describe('Keyless Read-Only Entity Observer Projection', () => {
     expect(observed.status).toBe('advanced');
     expect(observed.record.height).toBe(1);
     expect(observed.record.bounds.mode).toBe('single-signer');
+  });
+
+  test('rejects observer frames when config.jurisdiction.chainId mismatches frame authorityRoot', async () => {
+    const env = createEmptyEnv('observer-chain-binding');
+    env.quietRuntimeLogs = true;
+    env.state.timestamp = 1_000;
+    const signerId = deriveSignerAddressSync(env.runtimeSeed!, '1').toLowerCase();
+    registerSignerKey(env, signerId, deriveSignerKeySync(env.runtimeSeed!, '1'));
+    const baseJurisdiction = {
+      name: 'eth-main',
+      chainId: 1,
+      address: `0x${'a1'.repeat(20)}`,
+      depositoryAddress: `0x${'a2'.repeat(20)}`,
+      entityRegistryAddress: `0x${'a3'.repeat(20)}`,
+    };
+    const config = {
+      mode: 'proposer-based' as const,
+      threshold: 1n,
+      validators: [signerId],
+      shares: { [signerId]: 1n },
+      jurisdiction: baseJurisdiction,
+    };
+    const entityId = hashBoard(encodeBoard(config, env)).toLowerCase();
+    const entityEncryptionPublicKey = provisionTestEntityEncryptionKey(env, entityId);
+    const res = await applyEntityInput(env, {
+      entityId,
+      signerId,
+      isProposer: true,
+      mempool: [],
+      state: {
+        entityId,
+        entityEncryptionPublicKey,
+        height: 0,
+        timestamp: 0,
+        nonces: new Map(),
+        proposals: new Map(),
+        config,
+        reserves: new Map(),
+        accounts: PersistentEntityAccountMap.empty(entityId, computeEntityAccountValueHash),
+        lastFinalizedJHeight: 0,
+        profile: { name: '', isHub: false, avatar: '', bio: '', website: '' },
+        paybook: { entries: new Map(), feesEarned: 0n },
+      },
+    }, {
+      entityId,
+      signerId,
+      entityTxs: [{ type: 'chat', data: { from: signerId, message: 'chain-bound entry' } }],
+    });
+    const frame = res.workingReplica.certifiedFrameHead?.frame;
+    if (!frame) throw new Error('TEST_OBSERVER_CHAIN_FRAME_MISSING');
+    const authority = { kind: 'lazy' as const, expectedEntityId: entityId };
+
+    await expect(
+      applyObservedEntityFrame(
+        createEmptyEnv('observer-wrong-chain'),
+        undefined,
+        frame,
+        { ...config, jurisdiction: { ...baseJurisdiction, chainId: 2 } },
+        authority,
+      ),
+    ).rejects.toThrow('OBSERVER_AUTHORITY_ROOT_MISMATCH');
+
+    const ok = await applyObservedEntityFrame(
+      createEmptyEnv('observer-exact-chain'),
+      undefined,
+      frame,
+      config,
+      authority,
+    );
+    expect(ok.status).toBe('advanced');
+    expect(ok.record.config.jurisdiction?.chainId).toBe(1);
   });
 });

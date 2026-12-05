@@ -14,7 +14,7 @@ import {
   type ApplyEntityInputResult,
 } from '../input/types';
 import { entityLog } from '../entity-log';
-import { ensureLocalJPrefixAttestation } from './prefix-round';
+import { ensureLocalJPrefixAttestation, projectJPrefixRoundForAuthority } from './prefix-round';
 import type { EntityReplica } from '../../types';
 import {
   getPendingBoardHandoverConfig,
@@ -127,7 +127,11 @@ export const handleJPrefixAttestations = (context: ApplyEntityInputContext): App
   let merged;
   try {
     const authorityReplica = getJPrefixAuthorityReplica(workingReplica);
-    const currentRound = authorityReplica === workingReplica ? priorRound : undefined;
+    const currentRound = projectJPrefixRoundForAuthority(
+      priorRound,
+      authorityReplica.state,
+      authorityReplica !== workingReplica,
+    );
     merged = mergeJPrefixAttestations(env, authorityReplica.state, currentRound, incoming);
   } catch (error) {
     entityLog.error('j_prefix.attestation_rejected', {

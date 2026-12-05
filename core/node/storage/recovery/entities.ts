@@ -7,6 +7,7 @@ import {
 } from '../../../jurisdiction/machine/local-history';
 import { assertCertifiedRegistrationEvidenceStore } from '../../../jurisdiction/machine/registration-evidence';
 import { restoreJPrefixRound } from '../../../jurisdiction/machine/history/j-prefix-consensus';
+import { cloneEntityBftVotedViews } from '../../../entity/consensus/leader/bft-votes';
 import type { EntityReplica, EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import {
@@ -133,6 +134,9 @@ const installPersistedEntityReplicas = async (
           : {}),
         ...(meta?.lastConsensusProgressAt !== undefined
           ? { lastConsensusProgressAt: meta.lastConsensusProgressAt }
+          : {}),
+        ...(meta?.bftVotedViews && meta.bftVotedViews.height > replicaState.height
+          ? { bftVotedViews: cloneEntityBftVotedViews(meta.bftVotedViews) }
           : {}),
       };
       if (

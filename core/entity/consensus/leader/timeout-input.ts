@@ -21,6 +21,7 @@ import {
   type SelectedPreparedEvidence,
 } from './certificates';
 import { cloneEntityBftQC } from './bft-votes';
+import { effectiveProposalView } from './bft-round';
 import { entityLog } from '../entity-log';
 import { calculateQuorumPower } from '../replica-validation';
 
@@ -125,6 +126,13 @@ const installLeaderCertificate = (
         delete workingReplica.candidate;
       }
     }
+  }
+  if (
+    workingReplica.proposal &&
+    workingReplica.proposal.height === vote.targetHeight &&
+    effectiveProposalView(workingReplica.proposal) < vote.toView
+  ) {
+    delete workingReplica.proposal;
   }
   if (workingReplica.bftRound && workingReplica.bftRound.height === vote.targetHeight && workingReplica.bftRound.view < vote.toView) {
     delete workingReplica.bftRound;

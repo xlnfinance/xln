@@ -1842,4 +1842,271 @@ describe('registered Entity certified board authority', () => {
     )).toBe(boardHash);
     expect((await verifyProfileSignature(profile, restored)).valid).toBe(true);
   });
+
+  test('codex-6: 1-of-1 to 2-of-2 BoardActivated handover accepts 2-of-2 BFT messages and commits on both replicas', async () => {
+    const seed = 'registry-handover-1to2-bft';
+    const envA = createEmptyEnv(`${seed}:A`);
+    const envB = createEmptyEnv(`${seed}:B`);
+    for (const e of [envA, envB]) {
+      e.runtimeSeed = seed;
+      e.state.timestamp = 1_001;
+      e.scenarioMode = true;
+      e.quietRuntimeLogs = true;
+      clearSignerKeys(e);
+      provisionTestEntityEncryptionKey(e, registeredEntityId);
+    }
+    const keyA = deriveSignerKeySync(seed, '1');
+    const keyB = deriveSignerKeySync(seed, '2');
+    const signerA = computeAddress(new SigningKey(hex(keyA)).publicKey).toLowerCase();
+    const signerB = computeAddress(new SigningKey(hex(keyB)).publicKey).toLowerCase();
+    registerSignerKey(envA, signerA, keyA);
+    registerSignerKey(envB, signerB, keyB);
+
+    const oldConfig = {
+      mode: 'proposer-based' as const,
+      threshold: 1n,
+      validators: [signerA],
+      shares: { [signerA]: 1n },
+      jurisdiction,
+    };
+    const newConfig = {
+      ...oldConfig,
+      threshold: 2n,
+      validators: [signerA, signerB],
+      shares: { [signerA]: 1n, [signerB]: 1n },
+    };
+    const oldBoard = hashBoard(encodeBoard(oldConfig, envA)).toLowerCase();
+    const newBoard = hashBoard(encodeBoard(newConfig, envA)).toLowerCase();
+    const foundation = event('FoundationBootstrapped', blockHash('51'));
+    const registration = event('EntityRegistered', oldBoard);
+    const activation = event('BoardActivated', newBoard, { height: 3, previousBoardHash: oldBoard });
+
+    const buildBaseState = (env: typeof envA) => {
+      const s = makeState(registeredEntityId, signerA, jurisdiction);
+      s.config = oldConfig;
+      installEvents(env, s, [foundation, registration]);
+      certifyEventPrefix(s, [foundation, registration]);
+      return commitEntityFrameCandidateState(s);
+    };
+    const stateA = buildBaseState(envA);
+    const stateB = buildBaseState(envB);
+    const activationData = buildJEventRangeData(stateA, {
+      from: signerA,
+      jurisdictionRef: getJEventJurisdictionRef(jurisdiction),
+      event: activation,
+      observedAt: 3,
+      blockNumber: 3,
+      blockHash: activation.blockHash,
+    }, envA);
+    const activationBlock = activationData.blocks[0]!;
+    const jHistoryA = recordValidatorJHistory(undefined, {
+      jurisdictionRef: getJEventJurisdictionRef(jurisdiction),
+      scannedThroughHeight: 3,
+      tipBlockHash: activation.blockHash,
+      headers: [{ jHeight: 3, jBlockHash: activation.blockHash }],
+      blocks: [{
+        jurisdictionRef: getJEventJurisdictionRef(jurisdiction),
+        jHeight: 3,
+        jBlockHash: activationBlock.blockHash,
+        eventsHash: activationBlock.eventsHash,
+        events: activationBlock.events,
+      }],
+    }, stateA);
+    const handover: EntityTx = {
+      type: 'boardHandover',
+      data: {
+        board: {
+          mode: newConfig.mode,
+          threshold: newConfig.threshold,
+          validators: [...newConfig.validators],
+          shares: { ...newConfig.shares },
+        },
+      },
+    };
+    let replicaA: EntityReplica = {
+      entityId: registeredEntityId,
+      signerId: signerA,
+      state: stateA,
+      mempool: [handover],
+      isProposer: true,
+      jHistory: jHistoryA,
+    };
+    const replicaB: EntityReplica = {
+      entityId: registeredEntityId,
+      signerId: signerB,
+      state: stateB,
+      mempool: [],
+      isProposer: false,
+      jHistory: structuredClone(jHistoryA),
+    };
+    const authorityReplica = { ...replicaA, state: withBoardAuthority(replicaA.state, newConfig) };
+    const authorityReplicaB = { ...replicaB, state: withBoardAuthority(replicaB.state, newConfig) };
+    const attestationA = buildLocalJPrefixAttestation(envA, authorityReplica, jHistoryA);
+    const attestationB = buildLocalJPrefixAttestation(envB, authorityReplicaB, replicaB.jHistory!);
+    if (!attestationA || !attestationB) throw new Error('TEST_HANDOVER_1TO2_ATTESTATION_MISSING');
+
+    const firstRes = await applyEntityInput(envA, replicaA, {
+      entityId: registeredEntityId,
+      signerId: signerA,
+      jPrefixAttestations: new Map([[signerB, attestationB]]),
+    });
+    expect(firstRes.outcome).toEqual({ kind: 'committed' });
+    replicaA = firstRes.workingReplica;
+    const outputs = [...firstRes.outputs];
+    if (!replicaA.proposal) {
+      const startRes = await applyEntityInput(envA, replicaA, {
+        entityId: registeredEntityId,
+        signerId: signerA,
+        jPrefixAttestations: new Map([[signerA, attestationA]]),
+      });
+      expect(startRes.outcome).toEqual({ kind: 'committed' });
+      replicaA = startRes.workingReplica;
+      outputs.push(...startRes.outputs);
+    }
+    expect(replicaA.proposal?.txs.map(tx => tx.type)).toEqual(['j_event', 'boardHandover']);
+
+    // Deliver BFT prepareVote BEFORE proposedFrame to test out-of-order acceptance during 1-of-1 -> 2-of-2 handover.
+    const sortedOutputs = [
+      ...outputs.filter(o => o.bftMessage),
+      ...outputs.filter(o => o.proposedFrame),
+    ];
+    const nodes = new Map([
+      [signerA, { env: envA, replica: replicaA }],
+      [signerB, { env: envB, replica: replicaB }],
+    ]);
+    await deliverBftOutputs(nodes, sortedOutputs);
+    expect(nodes.get(signerA)!.replica.state.height).toBe(1);
+    expect(nodes.get(signerB)!.replica.state.height).toBe(1);
+    expect(nodes.get(signerA)!.replica.state.config).toEqual(newConfig);
+    expect(nodes.get(signerB)!.replica.state.config).toEqual(newConfig);
+  });
+
+  test('pro-2: certified N-to-1 single-signer boardHandover overrides lockedFrame on retired validators', async () => {
+    const seed = 'registry-handover-n-to-1-override';
+    const envB = createEmptyEnv(`${seed}:B`);
+    const envS = createEmptyEnv(`${seed}:S`);
+    for (const e of [envB, envS]) {
+      e.runtimeSeed = seed;
+      e.state.timestamp = 1_001;
+      e.scenarioMode = true;
+      e.quietRuntimeLogs = true;
+      clearSignerKeys(e);
+      provisionTestEntityEncryptionKey(e, registeredEntityId);
+    }
+    const keyS = deriveSignerKeySync(seed, '1');
+    const keyB = deriveSignerKeySync(seed, '2');
+    const signerS = computeAddress(new SigningKey(hex(keyS)).publicKey).toLowerCase();
+    const signerB = computeAddress(new SigningKey(hex(keyB)).publicKey).toLowerCase();
+    const signerC = addr('c2');
+    registerSignerKey(envS, signerS, keyS);
+    registerSignerKey(envB, signerB, keyB);
+
+    const oldConfig = {
+      mode: 'proposer-based' as const,
+      threshold: 2n,
+      validators: [signerS, signerB, signerC],
+      shares: { [signerS]: 1n, [signerB]: 1n, [signerC]: 1n },
+      jurisdiction,
+    };
+    const newConfig = {
+      ...oldConfig,
+      threshold: 1n,
+      validators: [signerS],
+      shares: { [signerS]: 1n },
+    };
+    const oldBoard = hashBoard(encodeBoard(oldConfig, envS)).toLowerCase();
+    const newBoard = hashBoard(encodeBoard(newConfig, envS)).toLowerCase();
+    const foundation = event('FoundationBootstrapped', blockHash('61'));
+    const registration = event('EntityRegistered', oldBoard);
+    const activation = event('BoardActivated', newBoard, { height: 3, previousBoardHash: oldBoard });
+
+    const buildBaseState = (env: typeof envS) => {
+      const s = makeState(registeredEntityId, signerS, jurisdiction);
+      s.config = oldConfig;
+      installEvents(env, s, [foundation, registration]);
+      certifyEventPrefix(s, [foundation, registration]);
+      return commitEntityFrameCandidateState(s);
+    };
+    const stateB = buildBaseState(envB);
+    const stateS = buildBaseState(envS);
+    const activationData = buildJEventRangeData(stateS, {
+      from: signerS,
+      jurisdictionRef: getJEventJurisdictionRef(jurisdiction),
+      event: activation,
+      observedAt: 3,
+      blockNumber: 3,
+      blockHash: activation.blockHash,
+    }, envS);
+    const activationBlock = activationData.blocks[0]!;
+    const jHistoryS = recordValidatorJHistory(undefined, {
+      jurisdictionRef: getJEventJurisdictionRef(jurisdiction),
+      scannedThroughHeight: 3,
+      tipBlockHash: activation.blockHash,
+      headers: [{ jHeight: 3, jBlockHash: activation.blockHash }],
+      blocks: [{
+        jurisdictionRef: getJEventJurisdictionRef(jurisdiction),
+        jHeight: 3,
+        jBlockHash: activationBlock.blockHash,
+        eventsHash: activationBlock.eventsHash,
+        events: activationBlock.events,
+      }],
+    }, stateS);
+    const handover: EntityTx = {
+      type: 'boardHandover',
+      data: {
+        board: {
+          mode: newConfig.mode,
+          threshold: newConfig.threshold,
+          validators: [...newConfig.validators],
+          shares: { ...newConfig.shares },
+        },
+      },
+    };
+    const replicaS: EntityReplica = {
+      entityId: registeredEntityId,
+      signerId: signerS,
+      state: stateS,
+      mempool: [handover],
+      isProposer: true,
+      jHistory: jHistoryS,
+    };
+    const attestationS = buildLocalJPrefixAttestation(
+      envS,
+      { ...replicaS, state: withBoardAuthority(replicaS.state, newConfig) },
+      jHistoryS,
+    );
+    if (!attestationS) throw new Error('TEST_N1_OVERRIDE_ATTESTATION_MISSING');
+
+    const commitS = await applyEntityInput(envS, replicaS, {
+      entityId: registeredEntityId,
+      signerId: signerS,
+      jPrefixAttestations: new Map([[signerS, attestationS]]),
+    });
+    expect(commitS.outcome).toEqual({ kind: 'committed' });
+    expect(commitS.workingReplica.state.height).toBe(1);
+    const commitNotification = commitS.outputs.find(
+      o => o.signerId.toLowerCase() === signerB && Boolean(o.proposedFrame?.collectedSigs?.size),
+    );
+    if (!commitNotification?.proposedFrame) throw new Error('TEST_N1_OVERRIDE_NOTIFY_MISSING');
+    expect(commitNotification.proposedFrame.commitQC).toBeUndefined();
+
+    // Give retired validator B a conflicting Phase-1 lockedFrame at height 1 before commit arrives.
+    const replicaBLocked: EntityReplica = {
+      entityId: registeredEntityId,
+      signerId: signerB,
+      state: stateB,
+      mempool: [],
+      isProposer: false,
+      jHistory: structuredClone(jHistoryS),
+      lockedFrame: {
+        ...structuredClone(commitNotification.proposedFrame),
+        hash: `0x${'ef'.repeat(32)}`,
+      },
+    };
+    const notifyB = await applyEntityInput(envB, replicaBLocked, commitNotification);
+    expect(notifyB.outcome).toEqual({ kind: 'committed' });
+    expect(notifyB.workingReplica.state.height).toBe(1);
+    expect(notifyB.workingReplica.state.config).toEqual(newConfig);
+    expect(notifyB.workingReplica.lockedFrame).toBeUndefined();
+  });
 });

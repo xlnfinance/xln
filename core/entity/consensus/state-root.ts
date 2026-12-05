@@ -817,13 +817,19 @@ const normalizeAuthorityLeader = (
   };
 };
 
-export const buildEntityFrameAuthority = (state: EntityState): EntityFrameAuthority => {
-  const config = normalizeAuthorityConfig(state.config);
+export const buildEntityFrameAuthorityFromConfig = (
+  config: ConsensusConfig,
+  leaderState?: EntityState['leaderState'],
+): EntityFrameAuthority => {
+  const normalized = normalizeAuthorityConfig(config);
   return {
-    config,
-    leaderState: normalizeAuthorityLeader(config, state.leaderState),
+    config: normalized,
+    leaderState: normalizeAuthorityLeader(normalized, leaderState),
   };
 };
+
+export const buildEntityFrameAuthority = (state: EntityState): EntityFrameAuthority =>
+  buildEntityFrameAuthorityFromConfig(state.config, state.leaderState);
 
 export const computeEntityFrameAuthorityRoot = (authority: EntityFrameAuthority): string =>
   keccakBytesHash(

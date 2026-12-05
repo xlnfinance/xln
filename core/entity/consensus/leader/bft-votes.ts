@@ -118,8 +118,10 @@ export const verifyEntityBftVote = (
   config: ConsensusConfig,
   expectedBoardHash: string,
   vote: EntityBftVote,
+  expectedParentFrameHash?: string,
 ): boolean => {
   if (normalizeEntityRef(vote.boardHash) !== normalizeEntityRef(expectedBoardHash)) return false;
+  if (expectedParentFrameHash !== undefined && vote.parentFrameHash !== expectedParentFrameHash) return false;
   const voterId = normalizeEntityRef(vote.voterId);
   if (!config.validators.some(validator => normalizeEntityRef(validator) === voterId)) return false;
   if (!vote.signature) return false;
