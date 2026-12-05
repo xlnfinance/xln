@@ -4,7 +4,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { HOME, PageHead } from '../components/PageHead';
 import { useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
-import { buildWalletPayHref, buildXlnInvoiceDeepLink, buildXlnInvoiceUri, parseXlnInvoice } from '$lib/utils/xlnInvoice';
+import {
+	buildWalletPayHref,
+	buildXlnHandleLink,
+	buildXlnInvoiceDeepLink,
+	buildXlnInvoiceUri,
+	normalizeXlnHandle,
+	parseXlnInvoice,
+} from '$lib/utils/xlnInvoice';
 import { CopyId } from '../components/CopyId';
 import { Icon } from '../components/Icons';
 import { TokenPicker } from '../components/TokenPicker';
@@ -47,6 +54,19 @@ export function Receive() {
 	const walletHref = useMemo(() => buildWalletPayHref(intent), [intent]);
 	const invoice = useMemo(() => buildXlnInvoiceUri(intent), [intent]);
 	const deepLink = useMemo(() => buildXlnInvoiceDeepLink(intent), [intent]);
+	const handle = useMemo(() => normalizeXlnHandle(wallet.name.trim()), [wallet.name]);
+	const handleLink = useMemo(
+		() =>
+			handle
+				? buildXlnHandleLink(handle, {
+						tokenId: selectedTokenId,
+						amount: amount.trim(),
+						description: description.trim(),
+						jurisdictionId,
+					})
+				: null,
+		[handle, selectedTokenId, amount, description, jurisdictionId],
+	);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -81,8 +101,12 @@ export function Receive() {
 	}, [intent, requiredAmount]);
 
 	const copy = async (text: string, label: string): Promise<void> => {
-		await navigator.clipboard.writeText(text);
-		toast(`${label} copied`);
+		try {
+			await navigator.clipboard.writeText(text);
+			toast(`${label} copied`);
+		} catch {
+			toast(`Could not copy ${label.toLowerCase()}`, 'danger');
+		}
 	};
 
 	return (
@@ -149,11 +173,49 @@ export function Receive() {
 			</div>
 
 			<div className="aside">
-				<div className="card">
-					<h3 className="caps">Share</h3>
+				<div className="card" data-testid="receive-payment-link-card">
+					<h3 className="caps">Payment Link</h3>
 					<p className="note" style={{ marginTop: 10 }}>
-						Send the link or show the code. It opens in any browser with the amount and note filled in; the payer just confirms.
+						{handle
+							? `Share ${handle} or the payment link. It opens with the amount and note filled in; the payer just confirms.`
+							: 'Send the link or show the code. It opens in any browser with the amount and note filled in; the payer just confirms.'}
 					</p>
+					{handle && handleLink ? (
+						<div className="stack" style={{ gap: 8, marginTop: 12 }}>
+							<div className="id-box" data-testid="receive-handle-share">
+								<span className="hash" style={{ color: 'var(--ink)', fontWeight: 600 }}>{handle}</span>
+								<button
+									type="button"
+									className="btn quiet"
+									style={{ padding: '4px 8px', fontSize: 12 }}
+									onClick={() => void copy(handle, 'Handle')}
+									data-testid="receive-copy-handle"
+								>
+									<Icon name="copy" size={13} /> Copy
+								</button>
+							</div>
+							<div className="id-box">
+								<span className="hash" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={handleLink}>
+									{handleLink}
+								</span>
+								<button
+									type="button"
+									className="btn quiet"
+									style={{ padding: '4px 8px', fontSize: 12, flexShrink: 0 }}
+									onClick={() => void copy(handleLink, 'Handle link')}
+									data-testid="receive-copy-handle-link"
+								>
+									<Icon name="link" size={13} /> Copy
+								</button>
+							</div>
+						</div>
+					) : (
+						<div className="id-box" style={{ marginTop: 12 }}>
+							<span className="hash" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={walletHref}>
+								{walletHref}
+							</span>
+						</div>
+					)}
 					<button type="button" className="btn primary" style={{ marginTop: 14, width: '100%' }} onClick={() => void copy(walletHref, 'Payment link')} data-testid="receive-copy-link">
 						<Icon name="link" size={14} /> Copy payment link
 					</button>

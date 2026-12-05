@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolvePayRecipient, invoiceNote, assertInvoiceJurisdiction } from './pay-intent';
+import { normalizeXlnHandle, resolveXlnHandle, type HandleResolution } from '../runtime/handles';
 import { HOME, PageHead } from '../components/PageHead';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { PaymentDeliveryMode } from '@xln/core/node/api/public/runtime-module';
@@ -30,7 +31,11 @@ const QUOTE_RETRY_MAX_MS = 30_000;
 
 const looksLikeInvoice = (text: string): boolean => {
 	const value = text.trim();
-	return value.startsWith('xln://') || value.startsWith('http://') || value.startsWith('https://') || (value.startsWith('0x') && value.includes('?'));
+	if (value.startsWith('xln://') || value.startsWith('http://') || value.startsWith('https://')) return true;
+	const qIndex = value.indexOf('?');
+	if (qIndex <= 0) return false;
+	const head = value.slice(0, qIndex);
+	return head.startsWith('0x') || normalizeXlnHandle(head) !== null;
 };
 
 export function Pay() {
@@ -49,6 +54,8 @@ export function Pay() {
 	const [toFocused, setToFocused] = useState(false);
 	const [invoice, setInvoice] = useState<ParsedXlnInvoice | null>(null);
 	const [invoiceError, setInvoiceError] = useState<string | null>(null);
+	const [handleResolution, setHandleResolution] = useState<HandleResolution | null>(null);
+	const [resolvingHandle, setResolvingHandle] = useState(false);
 	const [amountText, setAmountText] = useState(params.get('amount') ?? '');
 	const [tokenId, setTokenId] = useState(Number(params.get('token') ?? selectedTokenId) || selectedTokenId);
 	const [deliveryMode, setDeliveryMode] = useState<PaymentDeliveryMode>(paymentMode(params.get('mode')));
@@ -94,8 +101,14 @@ export function Pay() {
 			const note = invoiceNote(parsed);
 			setInvoice(parsed);
 			setInvoiceError(null);
-			setToText(parsed.targetEntityId);
-			setPickedEntityId(parsed.targetEntityId);
+			if (parsed.targetEntityId) {
+				setToText(parsed.targetEntityId);
+				setPickedEntityId(parsed.targetEntityId);
+				setHandleResolution(null);
+			} else if (parsed.targetHandle) {
+				setToText(parsed.targetHandle);
+				setPickedEntityId(null);
+			}
 			if (parsed.tokenId) setTokenId(parsed.tokenId);
 			if (parsed.amount) setAmountText(parsed.amount);
 			setDescription(note.description);
@@ -105,6 +118,7 @@ export function Pay() {
 			if (seq !== invoiceSeq.current) return false;
 			clearInvoice();
 			setPickedEntityId(null);
+			setHandleResolution(null);
 			setToText(raw);
 			setInvoiceError(error instanceof Error ? error.message : String(error));
 			return false;
@@ -132,14 +146,39 @@ export function Pay() {
 	);
 	const recents = useMemo(() => wallet.accounts.filter(account => !account.disputed).slice(0, 4), [wallet.accounts]);
 
-	const query = toText.trim().toLowerCase();
-	const { target, ambiguous } = resolvePayRecipient(toText, pickedEntityId, known);
+	const trimmedTo = toText.trim();
+	const query = trimmedTo.toLowerCase();
+	const typedHandle = !pickedEntityId && !query.startsWith('0x') && !looksLikeInvoice(trimmedTo)
+		? normalizeXlnHandle(trimmedTo)
+		: null;
+	const activeHandle = invoice?.targetHandle ?? typedHandle;
+	const explicitHandleInput = Boolean(invoice?.targetHandle) || trimmedTo.startsWith('@');
+	useEffect(() => {
+		if (!activeHandle) {
+			setHandleResolution(null);
+			setResolvingHandle(false);
+			return;
+		}
+		let cancelled = false;
+		setResolvingHandle(true);
+		void resolveXlnHandle(activeHandle, known).then(result => {
+			if (cancelled) return;
+			setHandleResolution(result);
+			setResolvingHandle(false);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [activeHandle, known]);
+
+	const { target, ambiguous } = resolvePayRecipient(toText, pickedEntityId, known, handleResolution);
 	const descriptionLocked = invoice !== null && invoiceNote(invoice).locked;
 	const validTarget = Boolean(target);
 	const suggestions = useMemo(() => {
 		if (validTarget) return [];
 		if (!query) return known;
-		return known.filter(entry => entry.label.toLowerCase().includes(query) || entry.entityId.includes(query));
+		const clean = query.startsWith('@') ? query.slice(1) : query;
+		return known.filter(entry => entry.label.toLowerCase().includes(clean) || entry.entityId.includes(query));
 	}, [known, query, validTarget]);
 
 	const parsedAmount = useMemo(() => {
@@ -267,9 +306,13 @@ export function Pay() {
 						<div className="field-head">
 							<span>To</span>
 							{validTarget ? (
-								<span className="st-settled" style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
-									<Icon name="check" size={12} /> {displayEntityName(wallet.names, target)}
+								<span className="st-settled" style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }} data-testid="pay-resolved-badge">
+									<Icon name="check" size={12} />
+									{activeHandle ? `${activeHandle} -> ${shortId(target, 6, 4)}` : displayEntityName(wallet.names, target)}
+									{activeHandle && handleResolution?.verified ? <span className="chip">verified</span> : null}
 								</span>
+							) : resolvingHandle && activeHandle && explicitHandleInput ? (
+								<span className="st-pending">resolving {activeHandle}…</span>
 							) : invoice ? (
 								<span className="st-pending">invoice</span>
 							) : null}
@@ -278,10 +321,10 @@ export function Pay() {
 							<input
 								className="input"
 								style={{
-									fontFamily: query.startsWith('0x') || looksLikeInvoice(query) ? 'var(--font-mono)' : 'var(--font-ui)',
+									fontFamily: query.startsWith('0x') || query.startsWith('@') || looksLikeInvoice(query) ? 'var(--font-mono)' : 'var(--font-ui)',
 									fontSize: 15,
 								}}
-								placeholder="Name, entity id or invoice"
+								placeholder="Name, handle, entity id or invoice"
 								value={toText}
 								spellCheck={false}
 								data-testid="pay-to"
@@ -289,6 +332,7 @@ export function Pay() {
 									const value = event.target.value;
 									setToText(value);
 									setPickedEntityId(null);
+									setHandleResolution(null);
 									clearInvoice();
 									setInvoiceError(null);
 									if (looksLikeInvoice(value)) void applyInvoice(value);
@@ -308,6 +352,7 @@ export function Pay() {
 												event.preventDefault();
 												setToText(entry.label || entry.entityId);
 												setPickedEntityId(entry.entityId);
+												setHandleResolution(null);
 												clearInvoice();
 												setToFocused(false);
 											}}
@@ -322,8 +367,25 @@ export function Pay() {
 								</div>
 							)}
 						</div>
-						{ambiguous ? <span role="alert">Several entities share this name. Pick a recipient by entity ID.</span> : null}
-						{validTarget ? <span className="hash">{target}</span> : null}
+						{ambiguous ? (
+							<span role="alert" style={{ color: 'var(--dispute)', fontSize: 12.5 }} data-testid="pay-recipient-ambiguous">
+								{activeHandle
+									? `Multiple profiles claim ${activeHandle}. Pick a recipient by entity ID.`
+									: 'Several entities share this name. Pick a recipient by entity ID.'}
+							</span>
+						) : null}
+						{explicitHandleInput && activeHandle && !validTarget && !ambiguous && !resolvingHandle && !invoiceError ? (
+							<span style={{ color: 'var(--muted)', fontSize: 12.5 }} data-testid="pay-handle-unresolved">
+								No matching profile found for {activeHandle}.
+							</span>
+						) : null}
+						{validTarget ? <span className="hash" data-testid="pay-resolved-entity">{target}</span> : null}
+						{invoice?.recurringInterval ? (
+							<div className="note" style={{ marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 6 }} data-testid="pay-recurring-preview">
+								<span className="chip">Every {invoice.recurringInterval}</span>
+								<span>Recurring schedule requested (signs one payment now)</span>
+							</div>
+						) : null}
 						{invoiceError ? <span style={{ color: 'var(--dispute)', fontSize: 12.5 }}>{invoiceError}</span> : null}
 					</div>
 
@@ -333,6 +395,7 @@ export function Pay() {
 								<button key={account.counterpartyId} type="button" onClick={() => {
 									setToText(account.label);
 									setPickedEntityId(account.counterpartyId);
+									setHandleResolution(null);
 									clearInvoice();
 								}} data-testid={`pay-recent-${account.label}`}>
 									{account.label}

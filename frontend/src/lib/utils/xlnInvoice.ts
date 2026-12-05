@@ -1,11 +1,22 @@
 export type XlnInvoiceIntent = {
   targetEntityId: string;
+  targetHandle?: string;
   tokenId: number | null;
   amount: string;
   description: string;
   recipientUserId: string;
   jurisdictionId: string;
+  recurringInterval?: string;
   noteLocked: boolean;
+};
+
+export type XlnHandleLinkOptions = {
+  tokenId?: number | null | undefined;
+  amount?: string | undefined;
+  description?: string | undefined;
+  recipientUserId?: string | undefined;
+  jurisdictionId?: string | undefined;
+  recurringInterval?: string | undefined;
 };
 
 export type ParsedXlnInvoice = XlnInvoiceIntent & {
@@ -16,6 +27,20 @@ export type ParsedXlnInvoice = XlnInvoiceIntent & {
 
 const CANONICAL_WALLET_ORIGIN = 'https://xln.finance';
 const ALLOWED_WALLET_ORIGINS = new Set([CANONICAL_WALLET_ORIGIN]);
+const HANDLE_BODY_RE = /^[a-z0-9][a-z0-9._-]{1,31}$/;
+const RECURRING_INTERVAL_RE = /^[1-9]\d*[hdwm]$/;
+const RESERVED_HANDLE_NAMES = new Set([
+  'app', 'home', 'pay', 'swap', 'lend', 'assets', 'settings', 'receive', 'move', 'invoice',
+]);
+
+/** Normalize `homakov` or `@homakov` to canonical lowercase handle, rejecting whitespace, route names and `0x` ids. */
+export function normalizeXlnHandle(input: string): string | null {
+  if (typeof input !== 'string' || !input || /\s/.test(input)) return null;
+  const stripped = input.startsWith('@') ? input.slice(1) : input;
+  const lower = stripped.toLowerCase();
+  if (!lower || lower.startsWith('0x') || RESERVED_HANDLE_NAMES.has(lower)) return null;
+  return HANDLE_BODY_RE.test(lower) ? lower : null;
+}
 
 const isAllowedWalletOrigin = (url: URL): boolean => {
   if (ALLOWED_WALLET_ORIGINS.has(url.origin)) return true;
@@ -23,70 +48,85 @@ const isAllowedWalletOrigin = (url: URL): boolean => {
   return isLoopback && (url.protocol === 'http:' || url.protocol === 'https:');
 };
 
-const sanitizeText = (value: string | null | undefined, maxLen: number): string => {
-  const source = String(value || '').trim();
-  let text = '';
-  let lastWasSpace = false;
-  for (const char of source) {
-    const isWhitespace = char === ' ' || char === '\n' || char === '\r' || char === '\t';
-    if (isWhitespace) {
-      if (!lastWasSpace) text += ' ';
-      lastWasSpace = true;
-      continue;
-    }
-    text += char;
-    lastWasSpace = false;
-  }
-  return text ? text.slice(0, maxLen) : '';
-};
+const sanitizeText = (value: string | null | undefined, maxLen: number): string =>
+  String(value || '').trim().replace(/[ \n\r\t]+/g, ' ').slice(0, maxLen);
 
-const isHexChar = (char: string): boolean => {
-  const code = char.charCodeAt(0);
-  return (
-    (code >= 48 && code <= 57)
-    || (code >= 65 && code <= 70)
-    || (code >= 97 && code <= 102)
-  );
-};
-
-const isEntityId = (value: string): boolean => {
-  if (value.length !== 66 || !value.startsWith('0x')) return false;
-  for (let index = 2; index < value.length; index += 1) {
-    if (!isHexChar(value[index]!)) return false;
-  }
-  return true;
-};
+const isEntityId = (value: string): boolean => /^0x[0-9a-fA-F]{64}$/.test(value);
 
 const isHttpUrl = (value: string): boolean => value.startsWith('http://') || value.startsWith('https://');
 const isXlnUrl = (value: string): boolean => value.startsWith('xln://');
 
-const extractPayHashPayload = (rawHash: string): string => {
-  const hash = rawHash.startsWith('#') ? rawHash.slice(1) : rawHash;
-  if (!hash) throw new Error('Wallet link does not contain payment details');
-  if (!hash.toLowerCase().startsWith('pay/')) {
-    throw new Error('Wallet link does not contain payment details');
-  }
-  const encoded = hash.slice(4).trim();
-  if (!encoded) throw new Error('Wallet link does not contain payment details');
+const decodePathSegment = (segment: string): string => {
   try {
-    return decodeURIComponent(encoded);
+    return decodeURIComponent(segment);
   } catch {
     throw new Error('Wallet link contains an invalid payment payload');
   }
 };
 
-const parseInvoiceParams = (params: URLSearchParams, source: ParsedXlnInvoice['source'], raw: string): ParsedXlnInvoice => {
-  for (const key of ['target', 'token', 'amount', 'desc', 'u', 'jId']) {
+const extractPayHashPayload = (rawHash: string): string => {
+  const hash = rawHash.startsWith('#') ? rawHash.slice(1) : rawHash;
+  if (!hash || !hash.toLowerCase().startsWith('pay/')) {
+    throw new Error('Wallet link does not contain payment details');
+  }
+  const encoded = hash.slice(4).trim();
+  if (!encoded) throw new Error('Wallet link does not contain payment details');
+  return decodePathSegment(encoded);
+};
+
+const buildInvoiceQueryParams = (intent: Partial<XlnInvoiceIntent> | XlnHandleLinkOptions): URLSearchParams => {
+  const params = new URLSearchParams();
+  if (intent.tokenId && Number.isFinite(intent.tokenId) && intent.tokenId > 0) {
+    params.set('token', String(Math.floor(intent.tokenId)));
+  }
+  for (const [key, value, limit] of [
+    ['amount', intent.amount, 64],
+    ['desc', intent.description, 200],
+    ['u', intent.recipientUserId, 96],
+    ['jId', intent.jurisdictionId, 64],
+  ] as const) {
+    const clean = sanitizeText(value, limit);
+    if (clean) params.set(key, clean);
+  }
+  const recurringInterval = sanitizeText(intent.recurringInterval, 16);
+  if (recurringInterval) {
+    if (!RECURRING_INTERVAL_RE.test(recurringInterval)) throw new Error('Invoice contains an invalid recurring interval');
+    params.set('every', recurringInterval);
+  }
+  return params;
+};
+
+const parseInvoiceParams = (
+  params: URLSearchParams,
+  source: ParsedXlnInvoice['source'],
+  raw: string,
+  handleTarget?: string,
+): ParsedXlnInvoice => {
+  for (const key of ['target', 'token', 'amount', 'desc', 'u', 'jId', 'every']) {
     if (params.getAll(key).length > 1) throw new Error('Invoice contains duplicate payment fields');
   }
   // Untrusted invoices must not silently change an asset, amount or custody
   // recipient through rounding/truncation before the user authorizes payment.
-  for (const [key, limit] of [['amount', 64], ['u', 96], ['jId', 64]] as const) {
+  for (const [key, limit] of [['amount', 64], ['u', 96], ['jId', 64], ['every', 16]] as const) {
     if ((params.get(key)?.length ?? 0) > limit) throw new Error('Invoice payment field is too long');
   }
-  const targetEntityId = sanitizeText(params.get('target'), 120).toLowerCase();
-  if (!isEntityId(targetEntityId)) {
-    throw new Error('Invoice is missing a valid recipient entity id');
+
+  let targetEntityId = '';
+  let targetHandle = handleTarget;
+  if (targetHandle) {
+    if (params.has('target')) throw new Error('Invoice contains duplicate payment fields');
+  } else {
+    const rawTarget = sanitizeText(params.get('target'), 120);
+    if (rawTarget.startsWith('@')) {
+      const parsedHandle = normalizeXlnHandle(rawTarget);
+      if (!parsedHandle) throw new Error('Invoice is missing a valid recipient handle');
+      targetHandle = parsedHandle;
+    } else {
+      targetEntityId = rawTarget.toLowerCase();
+      if (!isEntityId(targetEntityId)) {
+        throw new Error('Invoice is missing a valid recipient entity id');
+      }
+    }
   }
 
   const tokenRaw = params.get('token') ?? '';
@@ -102,46 +142,51 @@ const parseInvoiceParams = (params: URLSearchParams, source: ParsedXlnInvoice['s
   if (params.has('u') && /(^|[ |])uid:/.test(description))
     throw new Error('Invoice description contains custody attribution');
   const jurisdictionId = sanitizeText(params.get('jId'), 64);
+  const everyRaw = params.get('every') ?? '';
+  if (params.has('every') && !RECURRING_INTERVAL_RE.test(everyRaw))
+    throw new Error('Invoice contains an invalid recurring interval');
+  const recurringInterval = everyRaw || undefined;
   const noteLocked = Boolean(recipientUserId);
-  const canonicalUri = buildXlnInvoiceUri({
-    targetEntityId,
-    tokenId,
-    amount,
-    description,
-    recipientUserId,
-    jurisdictionId,
-    noteLocked,
-  });
+  const canonicalUri = targetHandle
+    ? buildXlnHandleLink(targetHandle, { tokenId, amount, description, recipientUserId, jurisdictionId, recurringInterval })
+    : buildXlnInvoiceUri({ targetEntityId, tokenId, amount, description, recipientUserId, jurisdictionId, ...(recurringInterval ? { recurringInterval } : {}), noteLocked });
 
   return {
     source,
     raw,
     canonicalUri,
     targetEntityId,
+    ...(targetHandle ? { targetHandle } : {}),
     tokenId,
     amount,
     description,
     recipientUserId,
     jurisdictionId,
+    ...(recurringInterval ? { recurringInterval } : {}),
     noteLocked,
   };
 };
 
 export function buildXlnInvoiceUri(intent: Partial<XlnInvoiceIntent> & { targetEntityId: string }): string {
   const targetEntityId = sanitizeText(intent.targetEntityId, 120).toLowerCase();
-  const params = new URLSearchParams();
-  if (intent.tokenId && Number.isFinite(intent.tokenId) && intent.tokenId > 0) {
-    params.set('token', String(Math.floor(intent.tokenId)));
-  }
-  const amount = sanitizeText(intent.amount, 64);
-  if (amount) params.set('amount', amount);
-  const description = sanitizeText(intent.description, 200);
-  if (description) params.set('desc', description);
-  const recipientUserId = sanitizeText(intent.recipientUserId, 96);
-  if (recipientUserId) params.set('u', recipientUserId);
-  const jurisdictionId = sanitizeText(intent.jurisdictionId, 64);
-  if (jurisdictionId) params.set('jId', jurisdictionId);
+  const params = buildInvoiceQueryParams(intent);
   return params.size > 0 ? `${targetEntityId}?${params.toString()}` : targetEntityId;
+}
+
+const formatHandleLink = (prefix: string, handle: string, intent: XlnHandleLinkOptions): string => {
+  const normalized = normalizeXlnHandle(handle);
+  if (!normalized) throw new Error('Invalid xln handle');
+  const params = buildInvoiceQueryParams(intent);
+  const base = `${prefix}${normalized}`;
+  return params.size > 0 ? `${base}?${params.toString()}` : base;
+};
+
+export function buildXlnHandleLink(handle: string, intent: XlnHandleLinkOptions = {}): string {
+  return formatHandleLink(`${CANONICAL_WALLET_ORIGIN}/pay/`, handle, intent);
+}
+
+export function buildXlnHandleDeepLink(handle: string, intent: XlnHandleLinkOptions = {}): string {
+  return formatHandleLink('xln://pay/', handle, intent);
 }
 
 export function buildWalletPayHref(
@@ -160,6 +205,26 @@ export function buildXlnInvoiceDeepLink(intent: Partial<XlnInvoiceIntent> & { ta
   return `xln://pay/${buildXlnInvoiceUri(intent)}`;
 }
 
+const parseTargetFromSegment = (
+  segment: string,
+  params: URLSearchParams,
+  source: ParsedXlnInvoice['source'],
+  raw: string,
+): ParsedXlnInvoice => {
+  if (params.has('target')) throw new Error('Invoice contains duplicate payment fields');
+  if (isEntityId(segment.toLowerCase())) {
+    params.set('target', segment.toLowerCase());
+    return parseInvoiceParams(params, source, raw);
+  }
+  if (!segment.toLowerCase().startsWith('0x')) {
+    const normalizedHandle = normalizeXlnHandle(segment);
+    if (normalizedHandle) return parseInvoiceParams(params, source, raw, normalizedHandle);
+    if (segment.startsWith('@')) throw new Error('Invoice is missing a valid recipient handle');
+  }
+  params.set('target', segment);
+  return parseInvoiceParams(params, source, raw);
+};
+
 export function parseXlnInvoice(rawValue: string): ParsedXlnInvoice {
   const raw = String(rawValue || '').trim();
   if (!raw) throw new Error('Invoice is empty');
@@ -168,38 +233,52 @@ export function parseXlnInvoice(rawValue: string): ParsedXlnInvoice {
     const [entityIdPart, queryPart = ''] = raw.split('?', 2);
     const entityId = entityIdPart?.trim() ?? '';
     if (isEntityId(entityId)) {
-      return parseInvoiceParams(
-        new URLSearchParams(`target=${entityId}${queryPart ? `&${queryPart}` : ''}`),
-        'entity-query',
-        raw,
-      );
+      return parseInvoiceParams(new URLSearchParams(`target=${entityId}${queryPart ? `&${queryPart}` : ''}`), 'entity-query', raw);
     }
+  }
+
+  if (raw.startsWith('@') || (!raw.includes('://') && raw.includes('?'))) {
+    const [handlePart = '', queryPart = ''] = raw.split('?', 2);
+    const normalizedHandle = handlePart.includes('#') ? null : normalizeXlnHandle(handlePart);
+    if (normalizedHandle) return parseInvoiceParams(new URLSearchParams(queryPart), 'entity-query', raw, normalizedHandle);
   }
 
   if (isHttpUrl(raw)) {
     const url = new URL(raw);
-    if (!isAllowedWalletOrigin(url)) {
-      throw new Error('Unsupported invoice format');
+    if (!isAllowedWalletOrigin(url)) throw new Error('Unsupported invoice format');
+    if (url.hash) {
+      return { ...parseXlnInvoice(extractPayHashPayload(url.hash)), source: 'wallet-url', raw };
     }
-    const payload = extractPayHashPayload(url.hash);
-    const parsed = parseXlnInvoice(payload);
-    return {
-      ...parsed,
-      source: 'wallet-url',
-      raw,
-    };
+    const pathMatch = /^\/(?:(?:ui|app)\/)?pay\/([^/]+)\/?$/.exec(url.pathname);
+    if (pathMatch?.[1]) {
+      return parseTargetFromSegment(decodePathSegment(pathMatch[1]), new URLSearchParams(url.search), 'wallet-url', raw);
+    }
+    throw new Error('Wallet link does not contain payment details');
   }
 
   if (isXlnUrl(raw)) {
+    const afterScheme = raw.slice('xln://'.length);
+    if (afterScheme.startsWith('@')) {
+      const [hostPart = '', queryPart = ''] = afterScheme.split('?', 2);
+      if (hostPart.includes('#') || queryPart.includes('#')) throw new Error('Unsupported invoice format');
+      const cleanHost = hostPart.endsWith('/') ? hostPart.slice(0, -1) : hostPart;
+      if (cleanHost.includes('/')) throw new Error('Unsupported invoice format');
+      const normalizedHandle = normalizeXlnHandle(cleanHost);
+      if (!normalizedHandle) throw new Error('Invoice is missing a valid recipient handle');
+      return parseInvoiceParams(new URLSearchParams(queryPart), 'app-url', raw, normalizedHandle);
+    }
     const url = new URL(raw);
     const host = url.hostname.toLowerCase();
-    if (host !== 'pay' && host !== 'invoice') throw new Error('Unsupported invoice format');
     const pathname = url.pathname.replace(/^\/+/, '').trim();
     const params = new URLSearchParams(url.search);
+    if (host !== 'pay' && host !== 'invoice') {
+      const normalizedHost = !pathname && !url.hash ? normalizeXlnHandle(host) : null;
+      if (!normalizedHost) throw new Error('Unsupported invoice format');
+      return parseInvoiceParams(params, 'app-url', raw, normalizedHost);
+    }
     // Reject ambiguous dual-recipient links (`xln://pay/<A>?target=<B>`) loudly so
     // an integrator and wallet can never disagree on the beneficiary.
-    if (pathname && params.has('target')) throw new Error('Invoice contains duplicate payment fields');
-    if (pathname) params.set('target', pathname);
+    if (pathname) return parseTargetFromSegment(decodePathSegment(pathname), params, 'app-url', raw);
     return parseInvoiceParams(params, 'app-url', raw);
   }
 

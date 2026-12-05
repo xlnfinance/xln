@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 
-import { buildWalletPayHref, buildXlnInvoiceDeepLink, parseXlnInvoice } from '../../../../frontend/src/lib/utils/xlnInvoice';
+import {
+  buildWalletPayHref,
+  buildXlnHandleDeepLink,
+  buildXlnHandleLink,
+  buildXlnInvoiceDeepLink,
+  normalizeXlnHandle,
+  parseXlnInvoice,
+} from '../../../../frontend/src/lib/utils/xlnInvoice';
 
 const TARGET = `0x${'ab'.repeat(32)}`;
 const PAYLOAD = encodeURIComponent(`${TARGET}?token=1&amount=5&desc=Local+payment`);
@@ -67,5 +74,47 @@ test('custody uid is validated before whitespace normalization or truncation', (
   }
   for (const uid of ['alice', 'Alice_09-z', 'a'.repeat(96)]) {
     expect(parseXlnInvoice(`xln://pay?target=${TARGET}&u=${uid}`).recipientUserId).toBe(uid);
+  }
+});
+
+test('handle payment links build without @, accept optional @, reject route words, and validate every cadence', () => {
+  expect(normalizeXlnHandle('homakov')).toBe('homakov');
+  expect(normalizeXlnHandle('@Homakov')).toBe('homakov');
+  for (const reserved of ['app', 'home', 'pay', 'swap', 'lend', 'assets', 'settings', 'receive', 'move', '0x1234', TARGET]) {
+    expect(normalizeXlnHandle(reserved)).toBeNull();
+  }
+
+  const link = buildXlnHandleLink('homakov', { amount: '20', tokenId: 1, recurringInterval: '30d' });
+  expect(link).toBe('https://xln.finance/pay/homakov?token=1&amount=20&every=30d');
+  expect(buildXlnHandleDeepLink('@homakov', { amount: '25', tokenId: 1 })).toBe('xln://pay/homakov?token=1&amount=25');
+
+  expect(parseXlnInvoice(link)).toMatchObject({
+    source: 'wallet-url',
+    targetEntityId: '',
+    targetHandle: 'homakov',
+    amount: '20',
+    tokenId: 1,
+    recurringInterval: '30d',
+  });
+  expect(parseXlnInvoice('https://xln.finance/pay/@homakov?amount=25&token=1')).toMatchObject({
+    targetHandle: 'homakov',
+    amount: '25',
+    tokenId: 1,
+  });
+  expect(parseXlnInvoice('xln://homakov?amount=25')).toMatchObject({
+    source: 'app-url',
+    targetHandle: 'homakov',
+    amount: '25',
+  });
+
+  for (const bad of [
+    'https://xln.finance/pay/pay?amount=5',
+    'https://xln.finance/pay/homakov/extra?amount=5',
+    'xln://pay/homakov/extra?amount=5',
+    'https://xln.finance/pay/0x1234',
+    'https://xln.finance/pay/homakov?amount=20&every=0d',
+    'https://xln.finance/pay/homakov?amount=20&every=30d&every=7d',
+  ]) {
+    expect(() => parseXlnInvoice(bad)).toThrow();
   }
 });
