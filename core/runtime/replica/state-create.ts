@@ -15,7 +15,7 @@ import {
   createRuntimeConfig,
   ENV_REPLAY_MODE_KEY,
   readRuntimeMetadata,
-} from '../loop/loop-environment';
+} from './environment';
 
 const runtimeLog = createStructuredLogger('runtime');
 

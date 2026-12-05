@@ -6,6 +6,7 @@ import {
   XLN_BINARY_MSGPACK_MAGIC,
 } from '../../../protocol/serialization/binary-codec';
 import { countOp, countOpWithSite } from '../../../support/performance/op-counters';
+import type { RuntimeDbLike } from '../types';
 
 export const encodeBuffer = (
   value: unknown,
@@ -42,6 +43,9 @@ export const decodeBuffer = (buffer: Buffer): unknown => {
   requireStorageMsgpack(buffer);
   return decodeBinaryPayload(buffer);
 };
+
+export const readRawOrNull = async (db: Pick<RuntimeDbLike, 'get'>, key: Buffer): Promise<Buffer | null> =>
+  (await db.get(key)) ?? null;
 
 export const decodeValidatedBuffer = <T>(
   buffer: Buffer,

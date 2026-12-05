@@ -17,7 +17,7 @@ import {
   type RuntimeProcessProfile,
 } from './process-profile';
 import { assertCrossJLocalCohorts } from '../delivery/topology/cross-j-topology';
-import { ENV_APPLY_ALLOWED_KEY, writeRuntimeMetadata } from '../loop/loop-environment';
+import { ENV_APPLY_ALLOWED_KEY, writeRuntimeMetadata } from '../replica/environment';
 import type { EntityInfraContext } from '../../types/entity/infra-context';
 import type { RejectedEntityIngressEvidence } from './intake/discard';
 

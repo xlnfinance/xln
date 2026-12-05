@@ -9,7 +9,7 @@ import { requireBoundaryInteger } from '../../protocol/boundary-validation';
 import { recordRuntimeTraceForTesting } from '../observability/runtime-trace';
 import { createStructuredLogger } from '../../support/logger';
 import { flushCommittedNetworkOutputs } from './dispatch';
-import { ensureRuntimeConfig } from '../loop/loop-environment';
+import { ensureRuntimeConfig } from '../replica/environment';
 import { enqueueRuntimeContinuation, enqueueRuntimeInputs } from '../loop/loop-envelope';
 import { collectReplicaMempoolWakeInputs, generateHookPings } from '../loop/loop-work';
 import { notifyRuntimeFrameCommitted } from './notifications';

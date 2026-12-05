@@ -1,11 +1,10 @@
-import { readRawOrNull } from '../database/level';
 /** Bounded physical rows for large authoritative WAL and checkpoint values. */
 
 import { computeIntegrityDigest } from '../../../support/bytes/integrity-checksum';
 import { exactKeys, record } from '../../../support/boundary-guards';
 import type { RuntimeDbLike } from '../types';
-import { keyBoundedValueChunk } from '../keys';
-import { decodeBuffer, decodeValidatedBuffer, encodeBuffer, writeBatch } from './codec';
+import { keyBoundedValueChunk } from './bounded-key';
+import { decodeBuffer, decodeValidatedBuffer, encodeBuffer, readRawOrNull, writeBatch } from './codec';
 
 export const MAX_PHYSICAL_STORAGE_VALUE_BYTES = 10_000;
 export const BOUNDED_STORAGE_DELETE_BATCH_SIZE = 256;

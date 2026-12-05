@@ -6,8 +6,8 @@
 
 import type { RuntimeReplica, RoutedEntityInput, RuntimeEntityInputsEnvelope } from '../types';
 import { createStructuredLogger, shortId } from '../../support/logger';
-import { RuntimeP2P, type GossipProfileFetchOptions, type P2PConfig } from '../../node/network/p2p/p2p';
-import {
+import type { RuntimeP2P, GossipProfileFetchOptions, P2PConfig } from '../../node/network/p2p/p2p';
+import type {
   getConfiguredOfficialFoundationSignerId,
   loadJurisdictions,
 } from '../../jurisdiction/adapter/kernel/jurisdiction-loader';
@@ -35,6 +35,9 @@ export type RuntimeP2PLifecycleDeps = {
     options?: RuntimeInboundEntityInputOptions,
   ) => RuntimeInboundEntityInputsResult;
   enqueueRuntimeInputs: (env: RuntimeReplica, inputs: RoutedEntityInput[]) => void;
+  createP2P?: (options: ConstructorParameters<typeof RuntimeP2P>[0]) => RuntimeP2P;
+  loadJurisdictions?: typeof loadJurisdictions;
+  getConfiguredOfficialFoundationSignerId?: typeof getConfiguredOfficialFoundationSignerId;
 };
 
 export type P2PConnectionState = {
@@ -171,9 +174,11 @@ const buildRuntimeP2POptions = (
   runtimeId: string,
   deps: RuntimeP2PLifecycleDeps,
 ): ConstructorParameters<typeof RuntimeP2P>[0] => {
-  const discovery = typeof window === 'undefined' ? loadJurisdictions() : null;
+  const discovery = typeof window === 'undefined'
+    ? (deps.loadJurisdictions?.() ?? null)
+    : null;
   const officialFoundationSignerId = typeof window === 'undefined'
-    ? getConfiguredOfficialFoundationSignerId()
+    ? deps.getConfiguredOfficialFoundationSignerId?.()
     : undefined;
   for (const announcement of discovery?.jurisdictionAnnouncements ?? []) {
     env.gossip.announceJurisdiction(announcement, officialFoundationSignerId);
@@ -265,7 +270,10 @@ export const startRuntimeP2P = (
     return reusable;
   }
 
-  state.p2p = new RuntimeP2P(buildRuntimeP2POptions(env, config, resolvedRuntimeId, deps));
+  if (!deps.createP2P) {
+    throw new Error('P2P_LIFECYCLE_CREATE_P2P_MISSING');
+  }
+  state.p2p = deps.createP2P(buildRuntimeP2POptions(env, config, resolvedRuntimeId, deps));
   state.p2p.setReady(state.entityInputsReady !== false && !state.fencedInboundEntityInputs);
   // Offline -> online edge only: the transport fires this callback on change.
   // A peer that never received our proposal is owed one explicit, consensus

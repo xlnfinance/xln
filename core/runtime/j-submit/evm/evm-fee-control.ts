@@ -6,7 +6,7 @@ import {
   requireString,
 } from '../../../protocol/boundary/boundary-primitives';
 import { withRuntimeCommittedRead } from '../../frame/lifecycle/writer-lock';
-import { registerRuntimeFrameCommitCallback } from '../../loop/loop-environment';
+import { registerRuntimeFrameCommitCallback } from '../../replica/environment';
 import { authorizeEvmFeeLimits, validateEvmFeeLimits } from './evm-fee-authorization';
 import { evmPayerSigner } from './evm-replacement';
 

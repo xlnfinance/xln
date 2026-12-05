@@ -1,7 +1,7 @@
 import { requireRuntimeJurisdictionConfigByName } from '../../../jurisdiction/machine/jurisdiction-runtime';
 import { registrationEvidenceKey } from '../../../jurisdiction/machine/registration-evidence';
 import { enqueueRuntimeInput } from '../../mempool/input-queue';
-import { registerEnvChangeCallback, registerRuntimeFrameCommitCallback } from '../../loop/loop-environment.ts';
+import { registerEnvChangeCallback, registerRuntimeFrameCommitCallback } from '../../replica/environment.ts';
 import { ensureRuntimeInfrastructure } from '../../envelope/replica-envelope';
 import type {
   NumberedRegistrationCommand,

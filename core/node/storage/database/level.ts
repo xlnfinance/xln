@@ -1,6 +1,6 @@
 import { storageFailure } from '../../../protocol/errors/failure-taxonomy';
 import { countOp, countOpWithSite } from '../../../support/performance/op-counters';
-import { decodeValidatedBuffer, writeBatch } from '../codec/codec';
+import { decodeValidatedBuffer, readRawOrNull, writeBatch } from '../codec/codec';
 import { prefixUpperBound } from '../keys';
 import type { NamespaceBytes, RuntimeDbLike } from '../types';
 
@@ -45,8 +45,7 @@ export const readValidatedOrNull = async <T>(
   return decodeValidatedBuffer(raw, validator);
 };
 
-export const readRawOrNull = async (db: Pick<RuntimeDbLike, 'get'>, key: Buffer): Promise<Buffer | null> =>
-  (await db.get(key)) ?? null;
+export { readRawOrNull };
 
 /** A referenced/iterated row must exist; absence is corruption, not an empty value. */
 export const readRequiredRaw = async (db: Pick<RuntimeDbLike, 'get'>, key: Buffer): Promise<Buffer> => {

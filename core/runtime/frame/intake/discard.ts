@@ -1,7 +1,7 @@
 import { createStructuredLogger } from '../../../support/logger';
 import type { RoutedEntityInput, RuntimeInput, RuntimeReplica } from '../../types';
 import { RuntimeEntityInputApplyError } from '../../mempool/entity-inputs';
-import { ENV_REPLAY_MODE_KEY, readRuntimeMetadata } from '../../loop/loop-environment.ts';
+import { ENV_REPLAY_MODE_KEY, readRuntimeMetadata } from '../../replica/environment.ts';
 import { safeStringify } from '../../../protocol/serialization';
 import { haltRuntimeFailure } from '../../../protocol/errors/failure-taxonomy';
 import { rejectFailFast } from '../../../support/process/runtime-process';

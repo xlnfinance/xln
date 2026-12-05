@@ -5,7 +5,7 @@ import { decodeSignedTronTransaction } from '../../jurisdiction/adapter/operatio
 import type { RuntimeReplica, RuntimeTx } from '../types';
 import type { JAdapter, JPreparedTransactionAcceptance, JSubmitResult } from '../../jurisdiction/adapter/types';
 import type { JTx } from '../../types/jurisdiction-runtime';
-import { registerRuntimeFrameCommitCallback } from '../loop/loop-environment';
+import { registerRuntimeFrameCommitCallback } from '../replica/environment';
 import { haltRuntimeRequiresOperator } from '../replica/lifecycle';
 import { markLocalJSubmitRuntimeTx } from './j-submit-state';
 import { validatePreparedJBatch } from './prepared-transaction';

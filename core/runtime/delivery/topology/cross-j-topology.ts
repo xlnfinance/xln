@@ -5,7 +5,7 @@ import {
 import { normalizeRuntimeId } from '../../../protocol/identity/runtime-id';
 import { normalizeEntityRef } from '../../../support/boundary-guards';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
-import { getLocalEntitySignerKeys, hasLocalSignerForEntitySigner } from '../../loop/loop-identity.ts';
+import { getLocalEntitySignerKeys, hasLocalSignerForEntitySigner } from '../../replica/identity.ts';
 import type { RuntimeReplica } from '../../types';
 
 type OwnerRole = 'user' | 'hub';

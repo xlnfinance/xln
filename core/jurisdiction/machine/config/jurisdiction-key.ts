@@ -1,4 +1,4 @@
-import { normalizeLoopbackUrl } from '../../../node/network/p2p/loopback-url';
+import { normalizeLoopbackUrl } from '../../../support/net/loopback-url';
 
 export type WritableJurisdictionEntry = Record<string, unknown> & {
   primary?: unknown;

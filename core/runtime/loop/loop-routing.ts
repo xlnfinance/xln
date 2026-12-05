@@ -35,7 +35,11 @@ import { MAX_PENDING_NETWORK_OUTPUTS, sendEntityInputWithRouting } from '../deli
 import { normalizeDbNamespace } from '../../node/storage/runtime-dbs.ts';
 import { decodeRoutedEntityInput } from '../delivery/topology/routing-validation.ts';
 import type { EntityInput } from '../../entity/types.ts';
-import type { GossipProfileFetchOptions } from '../../node/network/p2p/p2p.ts';
+import { RuntimeP2P, type GossipProfileFetchOptions } from '../../node/network/p2p/p2p.ts';
+import {
+  getConfiguredOfficialFoundationSignerId,
+  loadJurisdictions,
+} from '../../jurisdiction/adapter/kernel/jurisdiction-loader.ts';
 import type { RuntimeReplica, RoutedEntityInput, RuntimeEntityInputsEnvelope, RuntimeInput } from '../types.ts';
 import { clearRuntimeGossip } from '../envelope/gossip.ts';
 import { assertRuntimeInputCapabilitiesAuthorized } from '../tx/internal-tx-auth.ts';
@@ -124,6 +128,9 @@ const getRuntimeP2PLifecycleDeps = (
   enqueueRuntimeInputs: (env, inputs) => enqueueRuntimeInputs(env, inputs),
   handleInboundP2PEntityInputs: (env, from, envelope, timestamp, options) =>
     handleInboundP2PEntityInputs(apiDeps, env, from, envelope, timestamp, options),
+  createP2P: options => new RuntimeP2P(options),
+  loadJurisdictions,
+  getConfiguredOfficialFoundationSignerId,
 });
 
 const setRuntimeId = (
