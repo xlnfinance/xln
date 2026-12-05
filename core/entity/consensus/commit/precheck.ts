@@ -5,6 +5,8 @@ import type { ConsensusConfig, EntityReplica, HashToSign, EntityFrame } from '..
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityConsensusInput } from '../input/types';
 import { createEntityFrameHashFromStateRoot, isCanonicalEntityFrameDigest } from '../frame';
+import { getBoardHandoverFrameConfig } from '../authority/board-handover';
+import { computeAuthorityBoardHash, verifyEntityBftQC } from '../leader/bft-votes';
 import { getEntityHashManifestMismatch } from '../input/hanko-witness';
 import { isLockedEntityFrame } from '../frame/phase-views';
 
@@ -84,6 +86,18 @@ export const hasVerifiedEntityCommitPrecertificate = (
   // runtime frame cap; full consensus validation remains authoritative.
   const localFrame = locallyValidatedFrame(replica, frame);
   if (!localFrame || !frameBodyAndLeaderMatchesLocalReplay(replica, localFrame, frame)) return false;
+  const authorityConfig = getBoardHandoverFrameConfig(env, replica.state, localFrame.txs) ?? config;
+  if (
+    authorityConfig.validators.length > 1 &&
+    (!frame.commitQC ||
+      frame.commitQC.entityId.toLowerCase() !== replica.state.entityId.toLowerCase() ||
+      frame.commitQC.parentFrameHash !== frame.parentFrameHash ||
+      frame.commitQC.height !== frame.height ||
+      frame.commitQC.frameHash.toLowerCase() !== frame.hash.toLowerCase() ||
+      !verifyEntityBftQC(env, authorityConfig, computeAuthorityBoardHash(env, authorityConfig), frame.commitQC, 'commit'))
+  ) {
+    return false;
+  }
   const hashes: HashToSign[] | undefined = localFrame.hashesToSign;
   if (
     !hashes?.length ||
@@ -97,7 +111,7 @@ export const hasVerifiedEntityCommitPrecertificate = (
   let power = 0n;
   for (const [rawSignerId, signatures] of frame.collectedSigs) {
     const signerId = normalizeEntityRef(rawSignerId);
-    const shares = signerShares(config, signerId);
+    const shares = signerShares(authorityConfig, signerId);
     if (!shares || seen.has(signerId) || !Array.isArray(signatures) || signatures.length !== hashes.length) {
       return false;
     }
@@ -109,5 +123,5 @@ export const hasVerifiedEntityCommitPrecertificate = (
       return false;
     power += shares;
   }
-  return power >= config.threshold;
+  return power >= authorityConfig.threshold;
 };

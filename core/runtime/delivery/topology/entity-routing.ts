@@ -580,7 +580,7 @@ const crossJAdmissionCohortKey = (
   pairKey: string,
 ): string => {
   const frame = input.sourceRuntimeFrame;
-  return JSON.stringify([
+  return safeStringify([
     phase,
     pairKey,
     admissionOriginKey(input),
@@ -1024,6 +1024,7 @@ const stripRejectedAccountTxs = (
   const hasOtherProtocolPayload = Boolean(
     entityTxs.length > 0 ||
     input.proposedFrame ||
+    input.bftMessage ||
     input.hashPrecommitFrame ||
     input.hashPrecommits ||
     input.jPrefixAttestations ||

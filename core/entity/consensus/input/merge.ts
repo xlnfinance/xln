@@ -168,6 +168,15 @@ export const entityInputMergeKey = (input: EntityConsensusInput): string => {
       `${attestation.targetEntityHeight}:${jPrefixAttestationHash(attestation)}`;
   }
   const vote = input.leaderTimeoutVote;
+  if (input.bftMessage) {
+    const msg = input.bftMessage;
+    if (msg.kind === 'vote') {
+      const v = msg.vote;
+      return `${base}:bft-vote:${v.phase}:${v.height}:${v.view}:${v.voterId.toLowerCase()}:${v.frameHash.toLowerCase()}`;
+    }
+    const q = msg.qc;
+    return `${base}:bft-qc:${q.phase}:${q.height}:${q.view}:${q.frameHash.toLowerCase()}`;
+  }
   if (!vote && input.hashPrecommits && input.hashPrecommits.size > 0) {
     const reference = input.hashPrecommitFrame;
     if (!reference) throw new Error('ENTITY_INPUT_PRECOMMIT_FRAME_REFERENCE_MISSING');
@@ -268,6 +277,11 @@ const matchingConsensusEvidence = (
 ): boolean => {
   if (input.leaderTimeoutVote || existing.leaderTimeoutVote) {
     if (safeStringify(input.leaderTimeoutVote) !== safeStringify(existing.leaderTimeoutVote)) {
+      return false;
+    }
+  }
+  if (input.bftMessage || existing.bftMessage) {
+    if (safeStringify(input.bftMessage) !== safeStringify(existing.bftMessage)) {
       return false;
     }
   }

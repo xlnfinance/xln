@@ -39,6 +39,7 @@ import {
   type ApplyEntityInputResult,
 } from '../input/types';
 import { isEntityActiveLeader } from '../leader';
+import { cloneEntityBftQC } from '../leader/bft-votes';
 
 type HankoBuildResult =
   | { accepted: true; hankos: HankoString[] }
@@ -300,6 +301,9 @@ export const finalizeCommitNotification = async (
   // Our own frame's context is already exclusively ours; no clone.
   context.entityContext = options.localProposal ? frame.entityContext : structuredClone(frame.entityContext);
   if (options.broadcastCommit) {
+    if (workingReplica.commitQC && workingReplica.commitQC.frameHash.toLowerCase() === frame.hash.toLowerCase()) {
+      frame.commitQC = cloneEntityBftQC(workingReplica.commitQC);
+    }
     const precommitSigners = [...signaturesBySigner.keys()];
     const validators = options.broadcastValidators ?? workingReplica.state.config.validators;
     entityLog.debug('commit.notify_validators', {
@@ -321,6 +325,12 @@ export const finalizeCommitNotification = async (
 
   delete workingReplica.proposal;
   delete workingReplica.lockedFrame;
+  delete workingReplica.bftRound;
+  delete workingReplica.lockedQC;
+  delete workingReplica.commitQC;
+  if (workingReplica.bftVotedViews && workingReplica.state.height >= workingReplica.bftVotedViews.height) {
+    delete workingReplica.bftVotedViews;
+  }
   delete workingReplica.candidate;
   if (frame.leader.relayCertificate?.preparedFrameHash === frame.hash) {
     workingReplica.pendingLeaderCertificate = structuredClone(

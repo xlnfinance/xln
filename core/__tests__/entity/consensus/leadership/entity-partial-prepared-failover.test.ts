@@ -7,11 +7,16 @@ import { deriveEntityEncryptionPublicKey, provisionEntityEncryptionKey } from '.
 import { buildSignedEntityCommand } from '../../../../entity/command';
 import { signedEntityCommandTx } from '../../../../entity/command/command-codec';
 import { applyEntityInput } from '../../../../entity/consensus';
-import { buildEntityLeaderCertificate, buildEntityLeaderVoteBody, hashEntityLeaderVoteBody } from '../../../../entity/consensus/leader';
+import {
+  buildEntityLeaderCertificate,
+  buildEntityLeaderVoteBody,
+  buildPreparedFrameEvidence,
+  hashEntityLeaderVoteBody,
+} from '../../../../entity/consensus/leader';
 import { verifyEntityLeaderCertificate } from '../../../../entity/consensus/leader/certificates';
 import { encodeBoard, hashBoard } from '../../../../entity/factory';
 import { createEmptyEnv } from '../../../../runtime';
-import type { ConsensusConfig, EntityLeaderTimeoutVote, EntityReplica, EntityState, EntityFrame } from '../../../../entity/types';
+import type { ConsensusConfig, EntityBftQC, EntityLeaderTimeoutVote, EntityReplica, EntityState, EntityFrame } from '../../../../entity/types';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { hexlify } from 'ethers';
 
@@ -53,12 +58,14 @@ const signedTimeoutVote = (
   state: EntityState,
   voterId: string,
   preparedFrame?: EntityFrame,
+  highQC?: EntityBftQC,
 ): EntityLeaderTimeoutVote => {
   const vote: EntityLeaderTimeoutVote = {
     ...buildEntityLeaderVoteBody(state),
     voterId,
     signature: '',
     ...(preparedFrame ? { preparedFrame: structuredClone(preparedFrame) } : {}),
+    ...(highQC ? { highQC: structuredClone(highQC) } : {}),
   };
   vote.signature = signAccountFrame(env, voterId, hashEntityLeaderVoteBody(vote));
   return vote;
@@ -101,7 +108,8 @@ describe('partial prepared failover', () => {
     });
     const proposalForSecondValidator = proposed.outputs.find(output => output.signerId === '2' && output.proposedFrame);
     if (!proposalForSecondValidator?.proposedFrame) throw new Error('TEST_OLD_PROPOSAL_MISSING');
-    expect(proposalForSecondValidator.proposedFrame.collectedSigs?.size).toBe(1);
+    expect(proposalForSecondValidator.proposedFrame.collectedSigs?.size).toBe(0);
+    expect(proposalForSecondValidator.proposedFrame.leader.prepareSignature).toBeTruthy();
 
     const validator2: EntityReplica = {
       entityId,
@@ -112,11 +120,11 @@ describe('partial prepared failover', () => {
       lastConsensusProgressAt: 0,
     };
     const preparedBySecondValidator = await applyEntityInput(env, validator2, proposalForSecondValidator);
-    const partialFrame = preparedBySecondValidator.workingReplica.lockedFrame;
-    if (!partialFrame) throw new Error('TEST_PARTIAL_FRAME_MISSING');
-    expect(partialFrame.collectedSigs?.size).toBe(2);
+    expect(preparedBySecondValidator.workingReplica.lockedFrame).toBeUndefined();
+    expect(preparedBySecondValidator.workingReplica.bftRound?.prepareVotes.size).toBe(2);
+    expect(preparedBySecondValidator.outputs.some(output => Boolean(output.hashPrecommits))).toBe(false);
 
-    const vote2 = signedTimeoutVote(env, base, '2', partialFrame);
+    const vote2 = signedTimeoutVote(env, base, '2');
     const vote3 = signedTimeoutVote(env, base, '3');
     const vote4 = signedTimeoutVote(env, base, '4');
     const validator3: EntityReplica = {
@@ -158,7 +166,7 @@ describe('partial prepared failover', () => {
     expect(failover.workingReplica.pendingLeaderCertificate?.preparedFrameHash).toBeUndefined();
     expect(failover.workingReplica.lockedFrame).toBeUndefined();
     expect(failover.workingReplica.proposal?.leader).toMatchObject({ proposerSignerId: '2', view: 1 });
-    expect(failover.workingReplica.proposal?.hash).not.toBe(partialFrame.hash);
+    expect(failover.workingReplica.proposal?.hash).not.toBe(proposalForSecondValidator.proposedFrame.hash);
   });
 
   test('B2: leader certificate carrying a prepared quorum forbids proposing a conflicting frame without relayCertificate', async () => {
@@ -181,7 +189,7 @@ describe('partial prepared failover', () => {
     const base = makeBaseState(board, entityId, entityEncryptionPublicKey);
     const frame0Cmd = chatCommand(env, base, proposerId, 'prepared frame F0');
 
-    // View 0: proposer + validator2 + validator3 all sign F0 (full 3-of-4 prepared quorum).
+    // View 0: proposer + validator2 + validator3 form PrepareQC(F0, 0) without CommitQC/Hankos.
     const proposer: EntityReplica = {
       entityId, signerId: proposerId, state: createEntityFrameCandidateState(base),
       mempool: [], isProposer: true, lastConsensusProgressAt: 0,
@@ -191,7 +199,7 @@ describe('partial prepared failover', () => {
     const propFor3 = proposed.outputs.find(o => o.signerId === '3' && o.proposedFrame);
     if (!propFor2?.proposedFrame || !propFor3?.proposedFrame) throw new Error('TEST_F0_PROPOSAL_MISSING');
 
-    const v2 = await applyEntityInput(env, {
+    let v2 = await applyEntityInput(env, {
       entityId, signerId: '2', state: createEntityFrameCandidateState(base),
       mempool: [], isProposer: false, lastConsensusProgressAt: 0,
     }, propFor2);
@@ -199,14 +207,19 @@ describe('partial prepared failover', () => {
       entityId, signerId: '3', state: createEntityFrameCandidateState(base),
       mempool: [], isProposer: false, lastConsensusProgressAt: 0,
     }, propFor3);
-    const sig3 = v3.workingReplica.lockedFrame?.collectedSigs?.get('3');
-    if (!v2.workingReplica.lockedFrame || !sig3) throw new Error('TEST_F0_PREPARED_LOCK_MISSING');
-    const preparedF0 = structuredClone(v2.workingReplica.lockedFrame);
-    preparedF0.collectedSigs!.set('3', [...sig3]);
-    expect(preparedF0.collectedSigs!.size).toBe(3);
+    const v3PrepareVoteFor2 = v3.outputs.find(
+      o => o.signerId === '2' && o.bftMessage?.kind === 'vote' && o.bftMessage.vote.phase === 'prepare',
+    );
+    if (!v3PrepareVoteFor2) throw new Error('TEST_V3_PREPARE_VOTE_MISSING');
+    v2 = await applyEntityInput(env, v2.workingReplica, v3PrepareVoteFor2);
+    if (!v2.workingReplica.lockedFrame || !v2.workingReplica.lockedQC) {
+      throw new Error('TEST_F0_PREPARED_LOCK_MISSING');
+    }
+    const preparedF0 = buildPreparedFrameEvidence(v2.workingReplica.lockedFrame);
+    const highQC = v2.workingReplica.lockedQC;
 
-    // View change 0 -> 1: certificate carries F0's prepared quorum in vote2.
-    const vote2 = signedTimeoutVote(env, base, '2', preparedF0);
+    // View change 0 -> 1: certificate carries F0's highQC + preparedFrame in vote2.
+    const vote2 = signedTimeoutVote(env, base, '2', preparedF0, highQC);
     const vote3 = signedTimeoutVote(env, base, '3');
     const vote4 = signedTimeoutVote(env, base, '4');
     const certificate = buildEntityLeaderCertificate(vote2, new Map([['2', vote2], ['3', vote3], ['4', vote4]]));

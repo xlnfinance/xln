@@ -179,6 +179,7 @@ export const prioritizeJEventFrame = (
     const otherTxs = txs.filter(tx => tx.type !== 'j_event');
     const hasConsensusLane = Boolean(
       input.proposedFrame ||
+      input.bftMessage ||
       input.hashPrecommitFrame ||
       input.hashPrecommits?.size ||
       input.jPrefixAttestations?.size ||
@@ -187,6 +188,7 @@ export const prioritizeJEventFrame = (
     if (jEventTxs.length > 0) {
       const {
         proposedFrame: _proposedFrame,
+        bftMessage: _bftMessage,
         hashPrecommitFrame: _hashPrecommitFrame,
         hashPrecommits: _hashPrecommits,
         jPrefixAttestations: _jPrefixAttestations,

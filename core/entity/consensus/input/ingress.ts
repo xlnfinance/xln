@@ -115,6 +115,7 @@ export const prepareEntityInputIngress = (
     ingressInput.entityTxs?.length &&
     ingressInput.entityTxs.every(tx => tx.type === 'accountInput') &&
     !ingressInput.proposedFrame &&
+    !ingressInput.bftMessage &&
     !ingressInput.hashPrecommits &&
     !ingressInput.jPrefixAttestations &&
     !ingressInput.leaderTimeoutVote,

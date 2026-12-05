@@ -2,9 +2,11 @@ import { LIMITS } from '../../config/constants';
 import { log } from '../../support/diagnostics';
 import { safeStringify } from '../../protocol/serialization';
 import type { EntityTx } from '../../types/entity-tx';
-import type { ConsensusConfig, EntityInput, EntityReplica, EntityState } from '../types';
+import type { EntityInput, EntityReplica, EntityState } from '../types';
 import { validateProposedEntityFrame } from './frame/validation';
 import { getEntityInputPhaseCombinationError } from './input/phase-views';
+import { validateEntityBftMessageShape } from './leader/bft-votes';
+import { calculateQuorumPower, isSingleSignerBoard } from './config-validation';
 
 const hasWellFormedEntityTxs = (input: EntityInput): boolean => {
   if (!input.entityTxs) return true;
@@ -111,6 +113,12 @@ const hasWellFormedLeaderTimeoutVote = (input: EntityInput): boolean => {
   return valid;
 };
 
+const hasWellFormedBftMessage = (input: EntityInput): boolean => {
+  if (!input.bftMessage) return true;
+  validateEntityBftMessageShape(input.bftMessage, 'EntityInput.bftMessage');
+  return true;
+};
+
 /** Reject malformed transport data before it can enter the Entity mempool. */
 export const isEntityInputWellFormed = (input: EntityInput): boolean => {
   try {
@@ -128,7 +136,8 @@ export const isEntityInputWellFormed = (input: EntityInput): boolean => {
       hasWellFormedHashPrecommits(input) &&
       hasWellFormedJPrefixAttestations(input) &&
       hasWellFormedProposedFrame(input) &&
-      hasWellFormedLeaderTimeoutVote(input)
+      hasWellFormedLeaderTimeoutVote(input) &&
+      hasWellFormedBftMessage(input)
     );
   } catch (error) {
     log.error(`❌ Input validation error: ${error}`);
@@ -139,22 +148,7 @@ export const isEntityInputWellFormed = (input: EntityInput): boolean => {
 const isCrossJurisdictionLocalRuntimeTx = (tx: EntityTx): boolean =>
   tx.type === 'runtimeOutput' && tx.data.protocol === 'cross-j';
 
-/**
- * Quorum rule shared with the Rust `EntityFrameAuthority::is_single_signer`:
- * exactly one validator, and that validator's share alone reaches the
- * threshold. `{A:5,t:1}` and `{A:5,t:5}` are single-signer; `{A:1,t:5}` never
- * reaches quorum and `{A,B}` needs a second signature, so neither is.
- */
-export const isSingleSignerBoard = (config: ConsensusConfig): boolean => {
-  const signer = config.validators.length === 1 ? config.validators[0] : undefined;
-  const share = signer === undefined ? undefined : config.shares[signer];
-  if (share === undefined) return false;
-  try {
-    return BigInt(share) >= BigInt(config.threshold ?? 0);
-  } catch {
-    return false;
-  }
-};
+export { calculateQuorumPower, isSingleSignerBoard };
 
 export const isSingleSignerEntity = (state: EntityState): boolean =>
   isSingleSignerBoard(state.config);
@@ -198,25 +192,4 @@ export const validateVotingPower = (power: bigint): boolean => {
     log.error(`❌ Voting power validation error: ${error}`);
     return false;
   }
-};
-
-export const calculateQuorumPower = (config: ConsensusConfig, signers: string[]): bigint => {
-  const uniqueSigners = new Set<string>();
-  return signers.reduce((total, rawSignerId) => {
-    const signerId = rawSignerId.trim().toLowerCase();
-    if (uniqueSigners.has(signerId)) {
-      throw new Error(`ENTITY_QUORUM_DUPLICATE_SIGNER:${rawSignerId}`);
-    }
-    uniqueSigners.add(signerId);
-    if (!config.validators.some(validator => validator.trim().toLowerCase() === signerId)) {
-      throw new Error(`ENTITY_QUORUM_UNKNOWN_SIGNER:${rawSignerId}`);
-    }
-    const shares = Object.entries(config.shares).find(
-      ([shareSignerId]) => shareSignerId.trim().toLowerCase() === signerId,
-    )?.[1];
-    if (typeof shares !== 'bigint' || shares <= 0n) {
-      throw new Error(`ENTITY_QUORUM_INVALID_SHARES:${rawSignerId}`);
-    }
-    return total + shares;
-  }, 0n);
 };

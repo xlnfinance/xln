@@ -107,6 +107,9 @@ const normalizeEntityInputForReplica = (
   ...(entityInput.leaderTimeoutVote
     ? { leaderTimeoutVote: entityInput.leaderTimeoutVote }
     : {}),
+  ...(entityInput.bftMessage
+    ? { bftMessage: entityInput.bftMessage }
+    : {}),
 });
 
 const routeEntityOutputs = async (

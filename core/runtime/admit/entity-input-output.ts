@@ -71,6 +71,7 @@ const isCrossJCommandEnvelope = (
   output: RoutedEntityInput,
 ): output is CrossJCommandEnvelope =>
   !output.proposedFrame &&
+  !output.bftMessage &&
   !output.hashPrecommits &&
   !output.leaderTimeoutVote &&
   Array.isArray(output.entityTxs) &&

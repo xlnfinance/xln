@@ -19,6 +19,7 @@ const recipient = (input: EntityInput): string =>
 const payloadKeys = (input: EntityInput): string[] => {
   const payloads: unknown[] = (input.entityTxs ?? []).map(tx => ['tx', tx]);
   if (input.proposedFrame) payloads.push(['frame', input.proposedFrame]);
+  if (input.bftMessage) payloads.push(['bft', input.bftMessage]);
   if (input.leaderTimeoutVote) payloads.push(['leader', input.leaderTimeoutVote]);
   for (const [signer, signatures] of input.hashPrecommits ?? []) {
     for (const signature of signatures) payloads.push(['precommit', input.hashPrecommitFrame, signer, signature]);

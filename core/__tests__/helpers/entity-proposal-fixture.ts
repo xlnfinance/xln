@@ -15,7 +15,13 @@ import {
   provisionEntityEncryptionKey,
 } from '../../entity/auth/crypto';
 import { generateLazyEntityId } from '../../entity/factory';
-import type { EntityFrame, EntityReplica, EntityState } from '../../entity/types';
+import type { EntityFrame, EntityInput, EntityOutput, EntityReplica, EntityState } from '../../entity/types';
+import type { RuntimeReplica } from '../../runtime/types';
+import {
+  buildEntityBftVoteBody,
+  computeAuthorityBoardHash,
+  hashEntityBftVoteBody,
+} from '../../entity/consensus/leader/bft-votes';
 import { createEmptyEnv } from '../../runtime';
 import { hexlify } from 'ethers';
 
@@ -115,7 +121,7 @@ export const createEntityProposalFixture = (
     proposer: ReturnType<typeof createValidator>,
     useCapturedSignature: boolean,
   ): void => {
-    const capturedSignature = frame.collectedSigs?.get(proposer.signerId)?.[0];
+    const capturedSignature = frame.leader.prepareSignature;
     frame.hash = createEntityFrameHashFromStateRoot(
       frame.parentFrameHash,
       frame.height,
@@ -129,12 +135,22 @@ export const createEntityProposalFixture = (
       frame.jPrefixCertificate,
     );
     frame.hashesToSign = buildEntityHashesToSign(entityId, frame.height, frame.hash);
-    frame.collectedSigs = new Map([[
-      proposer.signerId,
-      [useCapturedSignature
-        ? capturedSignature!
-        : signAccountFrame(proposer.env, proposer.signerId, frame.hash)],
-    ]]);
+    frame.collectedSigs = new Map();
+    const boardHash = computeAuthorityBoardHash(proposer.env, proposer.replica.state.config);
+    const prepareDigest = hashEntityBftVoteBody(
+      buildEntityBftVoteBody(
+        'prepare',
+        entityId,
+        boardHash,
+        frame.parentFrameHash,
+        frame.height,
+        frame.leader.view,
+        frame.hash,
+      ),
+    );
+    frame.leader.prepareSignature = useCapturedSignature
+      ? capturedSignature
+      : signAccountFrame(proposer.env, proposer.signerId, prepareDigest);
   };
 
   return {
@@ -146,4 +162,30 @@ export const createEntityProposalFixture = (
     mutateNestedCommand,
     validators,
   };
+};
+
+export const deliverBftOutputs = async (
+  nodes: ReadonlyMap<string, { env: RuntimeReplica; replica: EntityReplica }>,
+  initialOutputs: readonly EntityOutput[],
+  options: { maxSteps?: number; stopOnOutput?: (output: EntityOutput) => boolean } = {},
+) => {
+  const queue: EntityOutput[] = [...initialOutputs];
+  const allOutputs: EntityOutput[] = [];
+  const results: Awaited<ReturnType<typeof applyEntityInput>>[] = [];
+  let steps = 0;
+  const maxSteps = options.maxSteps ?? 250;
+  while (queue.length > 0 && steps < maxSteps) {
+    const next = queue.shift()!;
+    allOutputs.push(next);
+    if (options.stopOnOutput?.(next)) break;
+    if (!next.signerId) continue;
+    const target = nodes.get(next.signerId.toLowerCase());
+    if (!target) continue;
+    steps += 1;
+    const res = await applyEntityInput(target.env, target.replica, structuredClone(next) as EntityInput);
+    target.replica = res.workingReplica;
+    results.push(res);
+    queue.push(...res.outputs);
+  }
+  return { allOutputs, results, steps };
 };

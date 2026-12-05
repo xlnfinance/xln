@@ -44,6 +44,7 @@ import { announceCertifiedLocalProfiles } from '../../../node/network/p2p/gossip
 import { canonicalJurisdictionEventsHash , getJEventJurisdictionRef } from '../../../jurisdiction/machine/event-observation';
 import { foldJHistoryRoot, EMPTY_J_HISTORY_ROOT } from '../../../jurisdiction/machine/history-consensus';
 import { buildLocalJPrefixAttestation } from '../../../jurisdiction/machine/history/j-prefix-consensus';
+import { deliverBftOutputs } from '../../helpers/entity-proposal-fixture';
 import { recordValidatorJHistory } from '../../../jurisdiction/machine/local-history';
 import { closeInfraDb, createEmptyEnv, restoreEnvFromCheckpointSnapshot } from '../../../runtime';
 import { createDueScheduledWakeInputs, refreshScheduledWakeIndex } from '../../../runtime/mempool/scheduled-wake';
@@ -982,10 +983,15 @@ describe('registered Entity certified board authority', () => {
       signerId: signerB,
       proposedFrame: structuredClone(proposal),
     });
-    const precommit = prepared.outputs.find((output) => output.hashPrecommits?.has(signerB));
-    if (!precommit) throw new Error('TEST_BOARD_ROTATION_PRECOMMIT_MISSING');
-    expect(precommit.hashPrecommits?.get(signerB)?.length).toBe(proposal.hashesToSign.length);
-    const committed = await applyEntityInput(env, proposed.workingReplica, structuredClone(precommit));
+    expect(prepared.workingReplica.lockedQC?.phase).toBe('prepare');
+    expect(prepared.outputs.some((output) => output.hashPrecommits?.has(signerB))).toBe(false);
+    expect(prepared.outputs.some((output) => output.bftMessage?.kind === 'vote' && output.bftMessage.vote.phase === 'commit')).toBe(true);
+    const nodes = new Map([
+      [signerA.toLowerCase(), { env, replica: proposed.workingReplica }],
+      [signerB.toLowerCase(), { env, replica: prepared.workingReplica }],
+    ]);
+    await deliverBftOutputs(nodes, [...proposed.outputs, ...prepared.outputs]);
+    const committed = { workingReplica: nodes.get(signerA.toLowerCase())!.replica };
     expect(committed.workingReplica.state.height).toBe(baseState.height + 1);
     expect(resolveObserverCertifiedBoardHash(
       committed.workingReplica.state,
@@ -1093,9 +1099,16 @@ describe('registered Entity certified board authority', () => {
       signerId: signerB,
       proposedFrame: structuredClone(wakeProposal),
     });
-    const wakePrecommit = wakePrepared.outputs.find(output => output.hashPrecommits?.has(signerB));
-    if (!wakePrecommit) throw new Error('TEST_BOARD_ROTATION_HANKO_REFRESH_PRECOMMIT_MISSING');
-    const hankoRefreshCommitted = await applyEntityInput(env, wakeProposed.workingReplica, structuredClone(wakePrecommit));
+    expect(wakePrepared.outputs.some(output => output.hashPrecommits?.has(signerB))).toBe(false);
+    const wakeNodes = new Map([
+      [signerA.toLowerCase(), { env, replica: wakeProposed.workingReplica }],
+      [signerB.toLowerCase(), { env, replica: wakePrepared.workingReplica }],
+    ]);
+    const wakePump = await deliverBftOutputs(wakeNodes, [...wakeProposed.outputs, ...wakePrepared.outputs]);
+    const hankoRefreshCommitted = {
+      workingReplica: wakeNodes.get(signerA.toLowerCase())!.replica,
+      outputs: wakePump.results.flatMap(result => result.outputs),
+    };
     const hankoRefreshedAccount = hankoRefreshCommitted.workingReplica.state.accounts.get(counterpartyEntityId);
     if (!hankoRefreshedAccount) throw new Error('TEST_BOARD_ROTATION_HANKO_REFRESHED_ACCOUNT_MISSING');
     expect(hankoRefreshedAccount.boardHankoRefreshMigration).toEqual({

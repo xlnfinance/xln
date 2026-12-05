@@ -10,7 +10,7 @@ import {
 } from '../../../../entity/consensus/leader';
 import { resolveEntityProposalTimestamp } from '../../../../entity/consensus/proposal/clock';
 import type { EntityInput, EntityLeaderTimeoutVote } from '../../../../entity/types';
-import { createEntityProposalFixture } from '../../../helpers/entity-proposal-fixture';
+import { createEntityProposalFixture, deliverBftOutputs } from '../../../helpers/entity-proposal-fixture';
 
 const { createValidator, entityId } = createEntityProposalFixture(
   'proposer-behind-committed-timestamp',
@@ -48,23 +48,14 @@ describe('proposer behind the committed Entity clock', () => {
     );
     expect(proposal.proposedFrame?.timestamp).toBe(21_000);
 
-    const prepared = await applyEntityInput(b.env, b.replica, proposal);
-    const precommit = requireOutput(
-      prepared.outputs,
-      output => output.signerId === a.signerId && (output.hashPrecommits?.size ?? 0) > 0,
-      'TEST_PRECOMMIT_MISSING',
-    );
-    const committedA = await applyEntityInput(a.env, proposed.workingReplica, precommit);
-    expect(committedA.outcome.kind).toBe('committed');
-    const commit = requireOutput(
-      committedA.outputs,
-      output => output.signerId === b.signerId && Boolean(output.proposedFrame?.hankos?.length),
-      'TEST_COMMIT_MISSING',
-    );
-
-    // B commits A's frame: the committed Entity clock is now ahead of B's Runtime.
+    // B runs through 3-phase BFT (PrepareQC -> CommitQC -> Hanko) while B's clock advances only to 6s.
     b.env.state.timestamp = 6_000;
-    const committedB = await applyEntityInput(b.env, prepared.workingReplica, commit);
+    const nodes = new Map([
+      [a.signerId.toLowerCase(), { env: a.env, replica: proposed.workingReplica }],
+      [b.signerId.toLowerCase(), { env: b.env, replica: b.replica }],
+    ]);
+    await deliverBftOutputs(nodes, proposed.outputs);
+    const committedB = { workingReplica: nodes.get(b.signerId.toLowerCase())!.replica };
     expect(committedB.workingReplica.state.height).toBe(1);
     expect(committedB.workingReplica.state.timestamp).toBe(21_000);
     expect(resolveEntityProposalTimestamp(b.env, committedB.workingReplica.state)).toBe(21_000);

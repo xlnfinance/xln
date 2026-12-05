@@ -231,6 +231,14 @@ const mergeOrdinaryOutput = <T extends RoutedEntityInput>(existing: T, incoming:
   ) {
     throw new Error(`ROUTE_LEADER_VOTE_EQUIVOCATION:${incoming.leaderTimeoutVote?.voterId ?? 'missing'}`);
   }
+  if (
+    (incoming.bftMessage || existing.bftMessage) &&
+    (incoming.bftMessage === undefined || existing.bftMessage === undefined
+      ? incoming.bftMessage !== existing.bftMessage
+      : !canonicalConsensusValuesEqual(incoming.bftMessage, existing.bftMessage))
+  ) {
+    throw new Error('ROUTE_BFT_MESSAGE_CONFLICT');
+  }
   if (incoming.entityTxs?.length) {
     existing.entityTxs = [...(existing.entityTxs || []), ...incoming.entityTxs];
   }
@@ -321,6 +329,7 @@ export const toDeliverableEntityInput = (
 export const isTriggerOnlyOutput = (output: RoutedEntityInput): boolean =>
   (output.entityTxs?.length ?? 0) === 0 &&
   !output.proposedFrame &&
+  !output.bftMessage &&
   !output.leaderTimeoutVote &&
   (!output.jPrefixAttestations || output.jPrefixAttestations.size === 0) &&
   (!output.hashPrecommits || output.hashPrecommits.size === 0);

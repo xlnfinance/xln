@@ -30,6 +30,17 @@ import {
   type EntityProposalSelection,
 } from './selection';
 import { expectedCommittedLeaderState } from '../leader/certificates';
+import {
+  buildEntityBftVoteBody,
+  cloneEntityBftVote,
+  computeAuthorityBoardHash,
+  signEntityBftVote,
+} from '../leader/bft-votes';
+import {
+  advanceBftRound,
+  initBftRoundForProposal,
+  recordLocalBftVote,
+} from '../leader/bft-round';
 import { entityLog } from '../entity-log';
 import {
   assertProposerJRangesMatchLocalHistory,
@@ -194,20 +205,45 @@ export const relayPreparedFrameIfReady = async (
         `actual=${preparedFrame?.hash ?? 'none'}`,
     );
   }
-  workingReplica.candidate = await replayPreparedFrameForRelay(
+  const candidate = await replayPreparedFrameForRelay(
     env,
     workingReplica,
     preparedFrame,
   );
-  workingReplica.proposal = cloneIsolatedProposedEntityFrame(preparedFrame);
-  workingReplica.proposal.leader.relayCertificate =
-    cloneIsolatedEntityLeaderCertificate(certificate);
+  workingReplica.candidate = candidate;
+  const relayed = cloneIsolatedProposedEntityFrame(preparedFrame);
+  delete relayed.hankos;
+  delete relayed.commitQC;
+  relayed.collectedSigs = new Map();
+  relayed.leader.relayCertificate = cloneIsolatedEntityLeaderCertificate(certificate);
+  const boardHash = computeAuthorityBoardHash(env, candidate.state.config);
+  const prepareVote = await signEntityBftVote(
+    env,
+    workingReplica.signerId,
+    buildEntityBftVoteBody(
+      'prepare',
+      workingReplica.state.entityId,
+      boardHash,
+      relayed.parentFrameHash,
+      relayed.height,
+      certificate.toView,
+      relayed.hash,
+    ),
+  );
+  relayed.leader.prepareSignature = prepareVote.signature;
+  if (!recordLocalBftVote(workingReplica, 'prepare', relayed.height, certificate.toView, relayed.hash)) {
+    throw new Error(`ENTITY_BFT_RELAY_PREPARE_EQUIVOCATION:${relayed.height}:${certificate.toView}`);
+  }
+  workingReplica.proposal = relayed;
+  initBftRoundForProposal(env, workingReplica, relayed, candidate.state.config, boardHash, [
+    cloneEntityBftVote(prepareVote),
+  ]);
   for (const validatorId of workingReplica.candidate.state.config.validators) {
     if (validatorId.toLowerCase() === workingReplica.signerId.toLowerCase()) continue;
     entityOutbox.push({
       entityId: entityInput.entityId,
       signerId: validatorId,
-      proposedFrame: cloneIsolatedProposedEntityFrame(workingReplica.proposal),
+      proposedFrame: cloneIsolatedProposedEntityFrame(relayed),
     });
   }
   entityLog.warn('leader.prepared_frame_relayed', {
@@ -215,6 +251,7 @@ export const relayPreparedFrameIfReady = async (
     relayer: shortId(workingReplica.signerId),
     view: certificate.toView,
   });
+  await advanceBftRound(context, relayed, candidate, candidate.state.config, boardHash);
 };
 
 const shouldStartProposal = (
@@ -454,6 +491,87 @@ const fitAndApplyEntityProposal = async (
   };
 };
 
+const signMultiSignerProposalPrepare = async (
+  context: ApplyEntityInputContext,
+  state: EntityState,
+  leaderBody: EntityFrame['leader'],
+  frameBase: Omit<EntityFrame, 'collectedSigs' | 'hankos'>,
+): Promise<void> => {
+  const { env, workingReplica } = context;
+  await assertEntityConfigBoardAuthority(
+    env,
+    workingReplica.state.entityId,
+    state.config,
+    state,
+  );
+  markProposalPhase(env, 'apply.entity.proposal.bft-prepare');
+  const boardHash = computeAuthorityBoardHash(env, state.config);
+  const prepareVote = await signEntityBftVote(
+    env,
+    workingReplica.signerId,
+    buildEntityBftVoteBody(
+      'prepare',
+      workingReplica.state.entityId,
+      boardHash,
+      frameBase.parentFrameHash,
+      frameBase.height,
+      leaderBody.view,
+      frameBase.hash,
+    ),
+  );
+  leaderBody.prepareSignature = prepareVote.signature;
+  if (!recordLocalBftVote(workingReplica, 'prepare', frameBase.height, leaderBody.view, frameBase.hash)) {
+    throw new Error(`ENTITY_BFT_PREPARE_EQUIVOCATION:${frameBase.height}:${leaderBody.view}`);
+  }
+  initBftRoundForProposal(env, workingReplica, frameBase, state.config, boardHash, [
+    cloneEntityBftVote(prepareVote),
+  ]);
+};
+
+const certifySingleSignerProofs = async (
+  context: ApplyEntityInputContext,
+  state: EntityState,
+  height: number,
+  frameHash: string,
+  hashesToSign: ReturnType<typeof buildEntityHashesToSign>,
+  earlySignatures: EarlyManifestSignatures | null,
+  profile: ProposalProfile,
+): Promise<{
+  collectedSigs: Map<string, string[]>;
+  localCommitHankos: readonly HankoString[];
+  entityFrameHanko: HankoString;
+}> => {
+  const { env, workingReplica } = context;
+  markProposalPhase(env, 'apply.entity.proposal.manifest-sign');
+  const selfSigs = await signProposalManifest(env, workingReplica, state, hashesToSign, earlySignatures);
+  profile.checkpoint('manifestSignatures');
+  const localCommitHankos = encodeSingleSignerEntityHankos(
+    env,
+    workingReplica.state.entityId,
+    workingReplica.signerId,
+    selfSigs,
+    state,
+  );
+  const entityFrameHanko = localCommitHankos[0];
+  if (!entityFrameHanko) {
+    throw new Error(`LOCAL_ENTITY_FRAME_HANKO_MISSING:${height}:${frameHash}`);
+  }
+  profile.checkpoint('hankoEncoding');
+  return {
+    collectedSigs: new Map([[workingReplica.signerId.toLowerCase(), selfSigs]]),
+    localCommitHankos,
+    entityFrameHanko,
+  };
+};
+
+const recordProposalWireMetrics = (txCount: number, estimatedWireBytes: number): void => {
+  countOp('entity.frame.certified', estimatedWireBytes);
+  countOp(`entity.frame.txs.${
+    txCount === 0 ? '0' : txCount === 1 ? '1' : txCount < 8 ? '2-7'
+      : txCount < 32 ? '8-31' : txCount < 128 ? '32-127' : '128+'
+  }`);
+};
+
 const certifyEntityProposal = async (
   context: ApplyEntityInputContext,
   selection: EntityProposalSelection,
@@ -468,7 +586,9 @@ const certifyEntityProposal = async (
   const state = buildProposalState(env, workingReplica, applied.newState, txs, height, timestamp, leader.view);
   const parentFrameHash = getPrevFrameHash(workingReplica.state);
   profile.checkpoint('proposalState');
-  const earlySignatures = startEarlyManifestSignatures(env, workingReplica, applied.collectedHashes);
+  const earlySignatures = selection.isSingleSigner
+    ? startEarlyManifestSignatures(env, workingReplica, applied.collectedHashes)
+    : null;
   markProposalPhase(env, 'apply.entity.proposal.state-root');
   const stateRoot = computeCanonicalEntityConsensusStateHash(state);
   profile.checkpoint('stateRoot');
@@ -487,7 +607,7 @@ const certifyEntityProposal = async (
     applied.collectedHashes ?? [],
   );
   profile.checkpoint('hashManifest');
-  const leaderBody = {
+  const leaderBody: EntityFrame['leader'] = {
     proposerSignerId: workingReplica.signerId.toLowerCase(),
     view: leader.view,
     // Only the certificate for this height (getReplicaProposalLeader). A relay
@@ -497,44 +617,47 @@ const certifyEntityProposal = async (
       ? { certificate: workingReplica.pendingLeaderCertificate }
       : {}),
   };
+  const frameBase = {
+    height,
+    parentFrameHash,
+    stateRoot,
+    authorityRoot,
+    timestamp,
+    entityContext,
+    txs: [...txs],
+    events: applied.events,
+    hash: frameHash,
+    leader: leaderBody,
+    hashesToSign,
+  };
   const certifiedContext = selection.isSingleSigner ? 'SingleSignerEntityFrame' : 'MultiSignerEntityFrame';
-  const estimatedWireBytes = assertEstimatedCertifiedEntityFrameWire({
-    height, parentFrameHash, stateRoot, authorityRoot, entityContext,
-    txs: [...txs], events: applied.events, hash: frameHash, timestamp,
-    leader: leaderBody,
-    ...(jPrefixCertificate ? { jPrefixCertificate } : {}),
-    hashesToSign,
-  }, workingReplica.signerId, selection.isSingleSigner, certifiedContext);
-  countOp('entity.frame.certified', estimatedWireBytes);
-  countOp(`entity.frame.txs.${
-    txs.length === 0 ? '0' : txs.length === 1 ? '1' : txs.length < 8 ? '2-7'
-      : txs.length < 32 ? '8-31' : txs.length < 128 ? '32-127' : '128+'
-  }`);
+  const estimatedWireBytes = assertEstimatedCertifiedEntityFrameWire(
+    jPrefixCertificate ? { ...frameBase, jPrefixCertificate } : frameBase,
+    workingReplica.signerId,
+    selection.isSingleSigner,
+    certifiedContext,
+  );
+  recordProposalWireMetrics(txs.length, estimatedWireBytes);
   profile.checkpoint('wireEstimate');
-  markProposalPhase(env, 'apply.entity.proposal.manifest-sign');
-  const selfSigs = await signProposalManifest(env, workingReplica, state, hashesToSign, earlySignatures);
-  profile.checkpoint('manifestSignatures');
-  const localCommitHankos = selection.isSingleSigner
-    ? encodeSingleSignerEntityHankos(
-        env,
-        workingReplica.state.entityId,
-        workingReplica.signerId,
-        selfSigs,
-        state,
-      )
-    : undefined;
-  const entityFrameHanko = localCommitHankos?.[0];
-  if (selection.isSingleSigner && !entityFrameHanko) {
-    throw new Error(`LOCAL_ENTITY_FRAME_HANKO_MISSING:${height}:${frameHash}`);
+  let collectedSigs = new Map<string, string[]>();
+  let localCommitHankos: readonly HankoString[] | undefined;
+  let entityFrameHanko: HankoString | undefined;
+  if (selection.isSingleSigner) {
+    const signed = await certifySingleSignerProofs(
+      context, state, height, frameHash, hashesToSign, earlySignatures, profile,
+    );
+    collectedSigs = signed.collectedSigs;
+    localCommitHankos = signed.localCommitHankos;
+    entityFrameHanko = signed.entityFrameHanko;
+  } else {
+    await signMultiSignerProposalPrepare(context, state, leaderBody, frameBase);
+    profile.checkpoint('manifestSignatures');
   }
-  profile.checkpoint('hankoEncoding');
   const frame: EntityFrame = {
-    height, parentFrameHash, stateRoot, authorityRoot, entityContext,
-    txs: [...txs], events: structuredClone(applied.events), hash: frameHash, timestamp,
-    leader: leaderBody,
+    ...frameBase,
+    events: structuredClone(applied.events),
     ...(jPrefixCertificate ? { jPrefixCertificate: structuredClone(jPrefixCertificate) } : {}),
-    hashesToSign,
-    collectedSigs: new Map([[workingReplica.signerId.toLowerCase(), selfSigs]]),
+    collectedSigs,
     ...(entityFrameHanko ? { hankos: [entityFrameHanko] } : {}),
   };
   // This is the owning constructor, not an untrusted wire boundary. The body
@@ -717,5 +840,6 @@ export const startEntityProposalIfReady = async (
       proposedFrame: frame,
     });
   }
-  return null;
+  const boardHash = computeAuthorityBoardHash(context.env, candidate.state.config);
+  return advanceBftRound(context, frame, candidate, candidate.state.config, boardHash);
 };

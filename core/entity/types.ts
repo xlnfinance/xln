@@ -82,6 +82,66 @@ interface PaybookState {
 }
 
 
+export type EntityBftPhase = 'prepare' | 'commit';
+
+export interface EntityBftVoteBody {
+  phase: EntityBftPhase;
+  entityId: string;
+  boardHash: string;
+  parentFrameHash: string;
+  height: number;
+  view: number;
+  frameHash: string;
+}
+
+export interface EntityBftVote extends EntityBftVoteBody {
+  voterId: string;
+  signature: string;
+}
+
+export interface EntityBftQC extends EntityBftVoteBody {
+  votes: Map<string, string>;
+}
+
+export type EntityBftMessage =
+  | { kind: 'vote'; vote: EntityBftVote }
+  | { kind: 'qc'; qc: EntityBftQC };
+
+export interface EntityBftRoundState {
+  height: number;
+  view: number;
+  boardHash: string;
+  parentFrameHash: string;
+  frameHash: string;
+  prepareVotes: Map<string, string>;
+  commitVotes: Map<string, string>;
+  prepareQC?: EntityBftQC;
+  commitQC?: EntityBftQC;
+  hankoReleased?: boolean;
+  bufferedVotes?: EntityBftVote[];
+}
+
+export interface EntityBftVotedViews {
+  height: number;
+  prepare: Map<number, string>;
+  commit: Map<number, string>;
+}
+
+type BoardConsensusSafetyMode =
+  | 'single-signer'
+  | 'bft'
+  | 'equivocation-safe-no-crash'
+  | 'cft-only'
+  | 'unsafe';
+
+export interface BoardConsensusBounds {
+  totalWeight: bigint;
+  threshold: bigint;
+  byzantineTolerance: bigint;
+  crashTolerance: bigint;
+  mode: BoardConsensusSafetyMode;
+}
+
 export interface EntityLeaderTimeoutVoteBody {
   entityId: string;
   targetHeight: number;
@@ -96,8 +156,10 @@ export interface EntityLeaderTimeoutVoteBody {
 export interface EntityLeaderTimeoutVote extends EntityLeaderTimeoutVoteBody {
   voterId: string;
   signature: string;
-  /** Exact locally locked frame, including every precommit observed so far. */
+  /** Exact locally locked frame body (without Hankos/collectedSigs) paired with `highQC`. */
   preparedFrame?: EntityFrame;
+  /** Highest PrepareQC observed by this voter for `targetHeight`. */
+  highQC?: EntityBftQC;
 }
 
 
@@ -106,8 +168,10 @@ export interface EntityLeaderCertificate extends EntityLeaderTimeoutVoteBody {
   votes: Map<string, string>;
   /** Individual signed votes when prepared evidence differs per voter. */
   preparedVotes?: Map<string, EntityLeaderTimeoutVote>;
-  /** Set only after exact prepared evidence reaches the Entity threshold. */
+  /** Set only after selecting the highest verified PrepareQC across timeout votes. */
   preparedFrameHash?: string;
+  /** Highest verified PrepareQC adopted by this timeout certificate. */
+  highQC?: EntityBftQC;
 }
 
 
@@ -139,6 +203,7 @@ export interface EntityInput {
   /** Dedicated reliable lane for validator-local signed J-prefix evidence. */
   jPrefixAttestations?: Map<string, JPrefixAttestation>;
   leaderTimeoutVote?: EntityLeaderTimeoutVote;
+  bftMessage?: EntityBftMessage;
 }
 
 
@@ -392,10 +457,13 @@ export interface EntityFrame {
   leader: {
     proposerSignerId: string;
     view: number;
+    prepareSignature?: string;
     certificate?: EntityLeaderCertificate;
     /** View-change authorization to relay this exact already-prepared frame. */
     relayCertificate?: EntityLeaderCertificate;
   };
+  /** Irreversible CommitQC certifying multi-signer finality for this frame. */
+  commitQC?: EntityBftQC;
 
   /** Independent board authorization for the exact J prefix, when one is due. */
   jPrefixCertificate?: JPrefixCertificate;
@@ -499,6 +567,14 @@ export interface EntityReplica {
   mempool: EntityTx[];
   proposal?: EntityFrame;
   lockedFrame?: EntityFrame; // Frame this validator is locked/precommitted to
+  /** Active Jolteon-BFT round state for the current pending height (RAM-only). */
+  bftRound?: EntityBftRoundState;
+  /** Highest verified PrepareQC locked by this validator for the current height (RAM-only). */
+  lockedQC?: EntityBftQC;
+  /** Irreversible CommitQC certifying the active height while Hanko shares finish (RAM-only). */
+  commitQC?: EntityBftQC;
+  /** Per-(height, view, phase) signed vote fence preventing cross-branch equivocation (RAM-only). */
+  bftVotedViews?: EntityBftVotedViews;
   /** One validator-local speculative frame; commits never trust proposer-supplied post-state. */
   candidate?: EntityCandidate;
   /** Current finalized certificate only; older frames are available only while retained in the Runtime WAL. */

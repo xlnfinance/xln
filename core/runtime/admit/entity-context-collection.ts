@@ -12,6 +12,7 @@ export type EntityInputCommitShape = {
   hashPrecommitFrame?: { height?: number } | null;
   jPrefixAttestations?: Map<string, { targetEntityHeight: number }> | null;
   leaderTimeoutVote?: { targetHeight: number } | null;
+  bftMessage?: { kind: 'vote' | 'qc'; vote?: { height?: number; view?: number }; qc?: { height?: number; view?: number } } | null;
 };
 
 const originId = (value: unknown, empty: string): string => {
@@ -47,6 +48,9 @@ export const describeEntityInputCommitShape = (input: EntityInputCommitShape): s
     `precommit=${input.hashPrecommitFrame?.height ?? 'none'}*${input.hashPrecommits?.size ?? 0}`,
     `jPrefix=${jPrefixShape(input)}`,
     `leader=${input.leaderTimeoutVote?.targetHeight ?? 'none'}`,
+    ...(input.bftMessage
+      ? [`bft=${input.bftMessage.kind}:${input.bftMessage.kind === 'vote' ? input.bftMessage.vote?.height : input.bftMessage.qc?.height}`]
+      : []),
   ].join(';');
 };
 

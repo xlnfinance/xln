@@ -7,6 +7,7 @@ import type {
   JPrefixRound,
 } from '../../types/jurisdiction-events';
 import { cloneIsolatedProtocolValue } from '../../protocol/state/isolated-value-clone';
+import { cloneEntityBftMessage, cloneEntityBftQC } from '../consensus/leader/bft-votes';
 
 export const cloneIsolatedEntityTxs = (txs: readonly EntityTx[]): EntityTx[] =>
   txs.map(tx => cloneIsolatedProtocolValue(tx, 'ENTITY_TX_CLONE'));
@@ -48,6 +49,7 @@ const cloneLeaderVote = (
   ...(vote.preparedFrame
     ? { preparedFrame: cloneProposedEntityFrame(vote.preparedFrame, activeFrames) }
     : {}),
+  ...(vote.highQC ? { highQC: cloneEntityBftQC(vote.highQC) } : {}),
 });
 
 const cloneLeaderCertificate = (
@@ -64,6 +66,7 @@ const cloneLeaderCertificate = (
         ])),
       }
     : {}),
+  ...(certificate.highQC ? { highQC: cloneEntityBftQC(certificate.highQC) } : {}),
 });
 
 const cloneProposedEntityFrame = (
@@ -86,6 +89,9 @@ const cloneProposedEntityFrame = (
       leader: {
         proposerSignerId: frame.leader.proposerSignerId,
         view: frame.leader.view,
+        ...(frame.leader.prepareSignature !== undefined
+          ? { prepareSignature: frame.leader.prepareSignature }
+          : {}),
         ...(frame.leader.certificate
           ? { certificate: cloneLeaderCertificate(frame.leader.certificate, activeFrames) }
           : {}),
@@ -93,6 +99,7 @@ const cloneProposedEntityFrame = (
           ? { relayCertificate: cloneLeaderCertificate(frame.leader.relayCertificate, activeFrames) }
           : {}),
       },
+      ...(frame.commitQC ? { commitQC: cloneEntityBftQC(frame.commitQC) } : {}),
       ...(frame.jPrefixCertificate
         ? { jPrefixCertificate: cloneJPrefixCertificate(frame.jPrefixCertificate) }
         : {}),
@@ -192,6 +199,10 @@ export const cloneIsolatedEntityInput = <T extends EntityOutput>(input: T): T =>
     }
     if (key === 'leaderTimeoutVote') {
       cloned[key] = cloneIsolatedEntityLeaderTimeoutVote(value as EntityLeaderTimeoutVote);
+      continue;
+    }
+    if (key === 'bftMessage') {
+      cloned[key] = cloneEntityBftMessage(value as NonNullable<EntityInput['bftMessage']>);
       continue;
     }
     // Primitive values are already isolated by value. Sending them through

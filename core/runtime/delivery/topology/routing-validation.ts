@@ -16,6 +16,7 @@ import {
   validateJPrefixAttestation,
 } from '../../../entity/consensus/j-prefix/prefix-validation';
 import { validateProposedEntityFrame } from '../../../entity/consensus/frame/validation';
+import { validateEntityBftMessageShape } from '../../../entity/consensus/leader/bft-votes';
 import { requireKnownEntityTxType } from '../../../entity/tx/processing/catalog';
 import { getEntityInputPhaseCombinationError } from '../../../entity/consensus/input/phase-views';
 import {
@@ -38,13 +39,17 @@ const assertEntityMessagePayload: (
   if (
     input['entityTxs'] === undefined &&
     input['proposedFrame'] === undefined &&
+    input['bftMessage'] === undefined &&
     input['hashPrecommits'] === undefined &&
     input['jPrefixAttestations'] === undefined &&
     input['leaderTimeoutVote'] === undefined
   ) {
     throw new Error(
-      'FINANCIAL-SAFETY: entityTxs, proposedFrame, hashPrecommits, jPrefixAttestations, or leaderTimeoutVote required',
+      'FINANCIAL-SAFETY: entityTxs, proposedFrame, bftMessage, hashPrecommits, jPrefixAttestations, or leaderTimeoutVote required',
     );
+  }
+  if (input['bftMessage'] !== undefined) {
+    validateEntityBftMessageShape(input['bftMessage'], 'EntityInput.bftMessage');
   }
   if (input['entityTxs'] !== undefined && !Array.isArray(input['entityTxs'])) {
     throw new Error('FINANCIAL-SAFETY: entityTxs must be array');

@@ -18,8 +18,10 @@ import {
 import { entityLog } from '../entity-log';
 import {
   calculateQuorumPower,
+  isSingleSignerBoard,
   validateVotingPower,
 } from '../replica-validation';
+import { tryFinalizeMultiSignerCommit } from '../leader/bft-round';
 
 const validateActivePrecommitTarget = (
   context: ApplyEntityInputContext,
@@ -168,8 +170,15 @@ export const handleHashPrecommits = async (
       `ENTITY_VALIDATOR_EXECUTION_MISSING:${proposal.height}:${proposal.hash}`,
     );
   }
-  const signers = [...(proposal.collectedSigs?.keys() ?? [])];
   const authorityConfig = execution.state.config;
+  if (!isSingleSignerBoard(authorityConfig)) {
+    const commitQC = workingReplica.commitQC;
+    if (!commitQC || commitQC.height !== proposal.height || commitQC.frameHash.toLowerCase() !== proposal.hash.toLowerCase()) {
+      return null;
+    }
+    return tryFinalizeMultiSignerCommit(context, proposal, execution);
+  }
+  const signers = [...(proposal.collectedSigs?.keys() ?? [])];
   const power = calculateQuorumPower(authorityConfig, signers);
   if (!validateVotingPower(power)) {
     throw new Error(`ENTITY_CONSENSUS_FATAL_INVALID_VOTING_POWER:${power}`);

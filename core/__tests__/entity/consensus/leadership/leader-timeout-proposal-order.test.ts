@@ -1,10 +1,12 @@
 import { createEntityFrameCandidateState } from '../../../../entity/state-clone';
+import { forkEntityReplicaForInput } from '../../../../entity/replica/replica-clone';
 import { describe, expect, test } from 'bun:test';
 import { emptyEntityAccountMap } from '../../../helpers/entity-account-map';
 
 import { deriveSignerAddressSync, signAccountFrame } from '../../../../account/crypto';
 import { buildSignedEntityCommand } from '../../../../entity/command';
 import { signedEntityCommandTx } from '../../../../entity/command/command-codec';
+import { deliverBftOutputs } from '../../../helpers/entity-proposal-fixture';
 import { applyEntityInput, mergeEntityInputs } from '../../../../entity/consensus';
 import { hasVerifiedEntityCommitPrecertificate } from '../../../../entity/consensus/commit/precheck';
 import { prioritizeEntityConsensusInputs } from '../../../../entity/consensus/input/merge';
@@ -146,23 +148,49 @@ const signedTimeoutInput = (
 
 const buildCertifiedCommitInput = async (fixture: RaceFixture): Promise<RoutedEntityInput> => {
   const proposerId = fixture.state.config.validators[0]!;
-  let proposerResult = { workingReplica: fixture.proposer, outputs: [] as EntityInput[] };
-  for (const signerId of ['2', '3']) {
-    const input = { ...structuredClone(fixture.proposalInput), signerId };
-    // The local validator prepares and commits through the same Runtime-owned
-    // worker coordinator; the other validator is an external consensus peer.
-    const outputs = signerId === '2'
-      ? (await applyRuntimeInput(fixture.env, { runtimeTxs: [], entityInputs: [input] })).entityOutbox
-      : (await applyEntityInput(fixture.env, replica(fixture.state, signerId), input)).outputs;
-    const precommit = outputs.find(
-      output => output.signerId === proposerId && (output.hashPrecommits?.size ?? 0) > 0,
-    );
-    if (!precommit) throw new Error(`TEST_PRECOMMIT_MISSING:${signerId}`);
-    proposerResult = await applyEntityInput(fixture.env, proposerResult.workingReplica, precommit);
+  const queue: EntityInput[] = ['2', '3'].map(signerId => ({
+    ...structuredClone(fixture.proposalInput),
+    signerId,
+  }));
+  const replicas = new Map<string, EntityReplica>([
+    [proposerId.toLowerCase(), forkEntityReplicaForInput(fixture.proposer)],
+    ['2', replica(fixture.state, '2')],
+    ['3', replica(fixture.state, '3')],
+  ]);
+  // Pause validator '2' right after it acquires PrepareQC/CommitQC so its
+  // local candidate/lockedFrame stay pre-commit for the precheck assertions.
+  let commitFor2: EntityInput | undefined;
+  let steps = 0;
+  while (queue.length > 0 && steps < 250) {
+    const next = queue.shift()!;
+    if (next.signerId === '2' && next.proposedFrame?.hankos?.length) {
+      commitFor2 = next;
+      break;
+    }
+    const key = next.signerId.toLowerCase();
+    const current = replicas.get(key);
+    if (!current) continue;
+    if (key === '2') {
+      if (next.hashPrecommits?.size && current.commitQC) {
+        continue;
+      }
+      steps += 1;
+      const runtimeRes = await applyRuntimeInput(fixture.env, {
+        runtimeTxs: [],
+        entityInputs: [structuredClone(next)],
+      });
+      replicas.set(key, fixture.env.state.eReplicas.get(`${fixture.state.entityId}:2`)!);
+      queue.push(...runtimeRes.entityOutbox);
+      continue;
+    }
+    steps += 1;
+    const res = await applyEntityInput(fixture.env, current, structuredClone(next));
+    replicas.set(key, res.workingReplica);
+    queue.push(...res.outputs);
   }
-  const commit = proposerResult.outputs.find(output => output.signerId === '2' && output.proposedFrame?.hankos?.length);
-  if (!commit?.proposedFrame) throw new Error('TEST_CERTIFIED_COMMIT_MISSING');
-  return commit;
+  fixture.env.state.eReplicas.set(`${fixture.state.entityId}:2`, replicas.get('2')!);
+  if (!commitFor2?.proposedFrame) throw new Error('TEST_CERTIFIED_COMMIT_MISSING');
+  return commitFor2;
 };
 
 const inputKind = (input: RoutedEntityInput): string => {

@@ -3,10 +3,13 @@ import { PersistentEntityAccountMap } from '../../../../entity/state/persistent-
 import { createEntityFrameCandidateState } from '../../../../entity/state-clone';
 import { forkEntityReplicaForInput } from '../../../../entity/replica/replica-clone';
 import { provisionTestEntityEncryptionKey } from '../../../helpers/cross-j';
+import { deriveEntityEncryptionPublicKey, provisionEntityEncryptionKey } from '../../../../entity/auth/crypto';
+import { hexlify } from 'ethers';
 
 import {
   buildEntityLeaderCertificate,
   buildEntityLeaderVoteBody,
+  buildPreparedFrameEvidence,
   buildReplicaLeaderVoteBody,
   hashEntityLeaderVoteBody,
   getEntityLeaderOrder,
@@ -16,6 +19,13 @@ import {
   getNextEntityFailoverLeader,
   getReplicaProposalLeader,
 } from '../../../../entity/consensus/leader';
+import {
+  buildEntityBftQC,
+  buildEntityBftVoteBody,
+  computeAuthorityBoardHash,
+  hashEntityBftVoteBody,
+} from '../../../../entity/consensus/leader/bft-votes';
+import { deliverBftOutputs } from '../../../helpers/entity-proposal-fixture';
 import {
   deriveSignerAddressSync,
   deriveSignerKeySync,
@@ -51,7 +61,7 @@ import {
   refreshScheduledWakeIndex,
 } from '../../../../runtime/mempool/scheduled-wake';
 import { applyRuntimeInput, createEmptyEnv } from '../../../../runtime';
-import type { ConsensusConfig, EntityReplica, EntityState, EntityFrame } from '../../../../entity/types';
+import type { ConsensusConfig, EntityBftQC, EntityReplica, EntityState, EntityFrame } from '../../../../entity/types';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { EntityTx } from '../../../../types/entity-tx';
 import type { JurisdictionEvent, ValidatorJHistory } from '../../../../types/jurisdiction-events';
@@ -68,6 +78,34 @@ const leaderTestJurisdiction = {
   address: `0x${'a1'.repeat(20)}`,
   depositoryAddress: `0x${'a2'.repeat(20)}`,
   entityRegistryAddress: `0x${'a3'.repeat(20)}`,
+};
+
+const buildTestPrepareQC = (
+  envForBoard: RuntimeReplica,
+  getSignerEnv: (signerId: string) => RuntimeReplica,
+  consensusState: EntityState,
+  frame: EntityFrame,
+  signerIds: readonly string[],
+  view = 0,
+): EntityBftQC => {
+  const boardHash = computeAuthorityBoardHash(envForBoard, consensusState.config);
+  const body = buildEntityBftVoteBody(
+    'prepare',
+    consensusState.entityId,
+    boardHash,
+    frame.parentFrameHash,
+    frame.height,
+    view,
+    frame.hash,
+  );
+  const digest = hashEntityBftVoteBody(body);
+  return buildEntityBftQC(
+    body,
+    new Map(signerIds.map(signerId => [
+      signerId,
+      signAccountFrame(getSignerEnv(signerId), signerId, digest),
+    ])),
+  );
 };
 
 const config = (threshold = 10n): ConsensusConfig => ({
@@ -411,6 +449,11 @@ describe('entity leader policy', () => {
     };
     const base = state();
     base.entityId = hashBoard(encodeBoard(board, proposerEnv)).toLowerCase();
+    const sharedEncPriv = hexlify(deriveSignerKeySync(proposerEnv.runtimeSeed!, `entity-enc:${base.entityId}`));
+    base.entityEncryptionPublicKey = deriveEntityEncryptionPublicKey(sharedEncPriv, base.entityId);
+    for (const targetEnv of [proposerEnv, failoverEnv, validatorEnv, observerEnv]) {
+      provisionEntityEncryptionKey(targetEnv, base.entityId, sharedEncPriv);
+    }
     base.height = 0;
     base.timestamp = 0;
     base.prevFrameHash = undefined;
@@ -508,20 +551,20 @@ describe('entity leader policy', () => {
       leader: { proposerSignerId: proposerId, view: 0 },
       jPrefixCertificate: structuredClone(certificate),
       hashesToSign,
-      collectedSigs: new Map([proposerId, failoverId, validatorId].map((signerId) => [
-        signerId,
-        hashesToSign.map(({ hash }) => signAccountFrame(signerEnvs.get(signerId)!, signerId, hash)),
-      ])),
+      collectedSigs: new Map(),
     };
-    const withPreparedSigners = (...signerIds: string[]): EntityFrame => ({
-      ...structuredClone(prepared),
-      collectedSigs: new Map(signerIds.map((signerId) => [
-        signerId,
-        prepared.collectedSigs!.get(signerId)!,
-      ])),
-    });
+    const prepareQC = buildTestPrepareQC(
+      proposerEnv,
+      signerId => signerEnvs.get(signerId)!,
+      base,
+      prepared,
+      [proposerId, failoverId, validatorId],
+      0,
+    );
+    const preparedEvidence = buildPreparedFrameEvidence(prepared);
     const failoverReplica = replicaFor(failoverId);
-    failoverReplica.lockedFrame = withPreparedSigners(proposerId, failoverId);
+    failoverReplica.lockedFrame = structuredClone(preparedEvidence);
+    failoverReplica.lockedQC = structuredClone(prepareQC);
     failoverReplica.candidate = {
       frameHash: preparedHash,
       height: 1,
@@ -536,16 +579,13 @@ describe('entity leader policy', () => {
     failoverReplica.lastConsensusProgressAt = 0;
     const voteBody = buildEntityLeaderVoteBody(base);
     let failover = { workingReplica: failoverReplica, outputs: [] as EntityInput[] };
-    const votePreparedSigners = [
-      [failoverId, [proposerId, failoverId]],
-      [validatorId, [proposerId, validatorId]],
-      [observerId, [failoverId, validatorId]],
-    ] as const;
-    for (const [voterId, preparedSignerIds] of votePreparedSigners) {
+    for (const voterId of [failoverId, validatorId, observerId]) {
       const vote = {
         ...voteBody,
         voterId,
-        preparedFrame: withPreparedSigners(...preparedSignerIds),
+        ...(voterId === failoverId
+          ? { preparedFrame: structuredClone(preparedEvidence), highQC: structuredClone(prepareQC) }
+          : {}),
         signature: '',
       };
       vote.signature = signAccountFrame(
@@ -559,9 +599,6 @@ describe('entity leader policy', () => {
         leaderTimeoutVote: vote,
       });
     }
-    expect(failover.workingReplica.state.height).toBe(1);
-    expect(failover.workingReplica.state.lastFinalizedJHeight).toBe(11);
-    expect(failover.workingReplica.state.reserves.get(1)).toBe(111n);
     const relayed = failover.outputs.find((output) =>
       output.signerId === validatorId && output.proposedFrame?.hash === preparedHash
     );
@@ -569,10 +606,20 @@ describe('entity leader policy', () => {
     expect(relayed.proposedFrame.jPrefixCertificate).toEqual(certificate);
     expect(relayed.proposedFrame.txs).toEqual(preparedTxs);
 
-    const caughtUp = await applyEntityInput(validatorEnv, replicaFor(validatorId), relayed);
-    expect(caughtUp.workingReplica.state.height).toBe(1);
-    expect(caughtUp.workingReplica.state.lastFinalizedJHeight).toBe(11);
-    expect(caughtUp.workingReplica.state.reserves.get(1)).toBe(111n);
+    const nodes = new Map([
+      [failoverId.toLowerCase(), { env: failoverEnv, replica: failover.workingReplica }],
+      [validatorId.toLowerCase(), { env: validatorEnv, replica: replicaFor(validatorId) }],
+      [observerId.toLowerCase(), { env: observerEnv, replica: replicaFor(observerId) }],
+    ]);
+    await deliverBftOutputs(nodes, failover.outputs);
+    const committedFailover = nodes.get(failoverId.toLowerCase())!.replica;
+    const committedValidator = nodes.get(validatorId.toLowerCase())!.replica;
+    expect(committedFailover.state.height).toBe(1);
+    expect(committedFailover.state.lastFinalizedJHeight).toBe(11);
+    expect(committedFailover.state.reserves.get(1)).toBe(111n);
+    expect(committedValidator.state.height).toBe(1);
+    expect(committedValidator.state.lastFinalizedJHeight).toBe(11);
+    expect(committedValidator.state.reserves.get(1)).toBe(111n);
 
     const assertRelayRejected = async (frame: EntityFrame): Promise<void> => {
       const result = await applyEntityInput(observerEnv, replicaFor(observerId), {
@@ -671,19 +718,10 @@ describe('entity leader policy', () => {
       hash: preparedHash,
       leader: { proposerSignerId: proposerId, view: 0 },
       hashesToSign: preparedManifest,
-      collectedSigs: new Map([
-        [proposerId, preparedManifest.map(({ hash }) => signAccountFrame(env, proposerId, hash))],
-        ['2', preparedManifest.map(({ hash }) => signAccountFrame(env, '2', hash))],
-        ['3', preparedManifest.map(({ hash }) => signAccountFrame(env, '3', hash))],
-      ]),
+      collectedSigs: new Map(),
     };
-    const withPreparedSigners = (...signers: string[]): EntityFrame => ({
-      ...structuredClone(prepared),
-      collectedSigs: new Map(signers.map(signerId => [
-        signerId,
-        prepared.collectedSigs!.get(signerId)!,
-      ])),
-    });
+    const preparedEvidence = buildPreparedFrameEvidence(prepared);
+    const prepareQC = buildTestPrepareQC(env, () => env, base, prepared, [proposerId, '2', '3'], 0);
     const replica: EntityReplica = {
       entityId: base.entityId,
       signerId: '2',
@@ -693,7 +731,8 @@ describe('entity leader policy', () => {
         type: 'chat',
         data: { from: '2', message: 'must not create F1' },
       }]))],
-      lockedFrame: withPreparedSigners(proposerId, '2'),
+      lockedFrame: structuredClone(preparedEvidence),
+      lockedQC: structuredClone(prepareQC),
       candidate: {
         frameHash: preparedHash,
         height: 1,
@@ -712,12 +751,14 @@ describe('entity leader policy', () => {
     const preparedTimeout = createDueScheduledWakeInputs(env, env.state.timestamp)
       .find(input => input.signerId === '2');
     expect(preparedTimeout?.leaderTimeoutVote?.preparedFrame?.hash).toBe(preparedHash);
-    expect(preparedTimeout?.leaderTimeoutVote?.preparedFrame?.collectedSigs?.size).toBe(2);
+    expect(preparedTimeout?.leaderTimeoutVote?.highQC?.frameHash).toBe(preparedHash);
+    expect(preparedTimeout?.leaderTimeoutVote?.highQC?.votes.size).toBe(3);
     const commonVote = buildEntityLeaderVoteBody(base);
     const vote2 = {
       ...commonVote,
       voterId: '2',
-      preparedFrame: withPreparedSigners(proposerId, '2'),
+      preparedFrame: structuredClone(preparedEvidence),
+      highQC: structuredClone(prepareQC),
       signature: '',
     };
     vote2.signature = signAccountFrame(env, '2', hashEntityLeaderVoteBody(vote2));
@@ -740,14 +781,12 @@ describe('entity leader policy', () => {
     const vote3 = {
       ...commonVote,
       voterId: '3',
-      preparedFrame: withPreparedSigners(proposerId, '3'),
       signature: '',
     };
     vote3.signature = signAccountFrame(env, '3', hashEntityLeaderVoteBody(vote3));
     const vote4 = {
       ...commonVote,
       voterId: '4',
-      preparedFrame: withPreparedSigners('2', '3'),
       signature: '',
     };
     vote4.signature = signAccountFrame(env, '4', hashEntityLeaderVoteBody(vote4));
@@ -789,15 +828,32 @@ describe('entity leader policy', () => {
       hash: conflictingHash,
       leader: { proposerSignerId: proposerId, view: 0 },
       hashesToSign: conflictingManifest,
-      collectedSigs: new Map([proposerId, '2', '3'].map(signerId => [
-        signerId,
-        conflictingManifest.map(({ hash }) => signAccountFrame(env, signerId, hash)),
-      ])),
+      collectedSigs: new Map(),
     };
-    const fullPrepared = withPreparedSigners(proposerId, '2', '3');
+    const conflictingEvidence = buildPreparedFrameEvidence(conflictingPrepared);
+    const conflictingPrepareQC = buildTestPrepareQC(
+      env,
+      () => env,
+      base,
+      conflictingPrepared,
+      [proposerId, '2', '3'],
+      0,
+    );
     const conflictVotes = [
-      { ...commonVote, voterId: '2', preparedFrame: fullPrepared, signature: '' },
-      { ...commonVote, voterId: '3', preparedFrame: conflictingPrepared, signature: '' },
+      {
+        ...commonVote,
+        voterId: '2',
+        preparedFrame: structuredClone(preparedEvidence),
+        highQC: structuredClone(prepareQC),
+        signature: '',
+      },
+      {
+        ...commonVote,
+        voterId: '3',
+        preparedFrame: conflictingEvidence,
+        highQC: conflictingPrepareQC,
+        signature: '',
+      },
       { ...commonVote, voterId: '4', signature: '' },
     ];
     for (const conflictVote of conflictVotes) {
@@ -822,7 +878,7 @@ describe('entity leader policy', () => {
     expect(conflictAttempt.workingReplica.state.height).toBe(0);
     expect(conflictAttempt.workingReplica.pendingLeaderCertificate).toBeUndefined();
 
-    const poisonedPrepared = withPreparedSigners(proposerId, '3');
+    const poisonedPrepared = structuredClone(preparedEvidence);
     const poisonedCommand = poisonedPrepared.txs[0];
     const poisonedTx = poisonedCommand?.type === 'entityCommand'
       ? poisonedCommand.data.txs[0]
@@ -832,8 +888,8 @@ describe('entity leader policy', () => {
     }
     poisonedTx.data.message = 'poisoned payload beta';
     const poisonedVotes = [
-      { ...commonVote, voterId: '2', preparedFrame: withPreparedSigners(proposerId, '2'), signature: '' },
-      { ...commonVote, voterId: '3', preparedFrame: poisonedPrepared, signature: '' },
+      { ...commonVote, voterId: '2', signature: '' },
+      { ...commonVote, voterId: '3', preparedFrame: poisonedPrepared, highQC: structuredClone(prepareQC), signature: '' },
       { ...commonVote, voterId: '4', signature: '' },
     ];
     for (const poisonedVote of poisonedVotes) {
@@ -880,16 +936,36 @@ describe('entity leader policy', () => {
       leaderTimeoutVote: vote4,
     });
 
-    expect(certified.workingReplica.state.height).toBe(1);
     expect(certified.workingReplica.pendingLeaderCertificate?.preparedFrameHash).toBe(preparedHash);
     expect(certified.outputs.some(output => output.proposedFrame?.hash === preparedHash)).toBe(true);
-    expect(certified.workingReplica.state.leaderState).toEqual(getEntityLeaderState(base));
+    expect(Array.from(certified.workingReplica.pendingLeaderCertificate?.votes.keys() ?? []))
+      .toEqual(['2', '3', '4']);
+
+    const replicaAt = (signerId: string): EntityReplica => ({
+      entityId: base.entityId,
+      signerId,
+      entityEncPubKey: '',
+      state: createEntityFrameCandidateState(base),
+      mempool: [],
+      isProposer: signerId === proposerId,
+    });
+    const bftNodes = new Map([
+      ['2', { env, replica: certified.workingReplica }],
+      ['3', { env, replica: replicaAt('3') }],
+      ['4', { env, replica: replicaAt('4') }],
+    ]);
+    const relayPump = await deliverBftOutputs(bftNodes, certified.outputs);
+    const committedTwo = bftNodes.get('2')!.replica;
+    expect(committedTwo.state.height).toBe(1);
+    expect(committedTwo.state.prevFrameHash).toBe(preparedHash);
+    expect(committedTwo.pendingLeaderCertificate?.preparedFrameHash).toBe(preparedHash);
+    expect(committedTwo.state.leaderState).toEqual(getEntityLeaderState(base));
     expect(await createEntityFrameHash(
       'genesis',
       1,
       preparedTimestamp,
       preparedTxs,
-      certified.workingReplica.state,
+      committedTwo.state,
       preparedResult.entityContext,
     )).toBe(preparedHash);
 
@@ -901,14 +977,11 @@ describe('entity leader policy', () => {
         leaderTimeoutVote: structuredClone(vote),
       });
     }
-    expect(reordered.workingReplica.state.prevFrameHash).toBe(preparedHash);
     expect(reordered.workingReplica.pendingLeaderCertificate?.preparedFrameHash).toBe(preparedHash);
     expect(Array.from(reordered.workingReplica.pendingLeaderCertificate?.votes.keys() ?? []))
       .toEqual(['2', '3', '4']);
-    expect(Array.from(certified.workingReplica.pendingLeaderCertificate?.votes.keys() ?? []))
-      .toEqual(['2', '3', '4']);
 
-    const restored = validateEntityReplica(forkEntityReplicaForInput(certified.workingReplica));
+    const restored = validateEntityReplica(forkEntityReplicaForInput(committedTwo));
     expect(restored.pendingLeaderCertificate?.preparedFrameHash).toBe(preparedHash);
     const transitionBody = buildEntityLeaderVoteBody(restored.state);
     let transition = { ...certified, workingReplica: restored };
@@ -933,27 +1006,24 @@ describe('entity leader policy', () => {
       view: 1,
       changedAtHeight: 2,
     });
-    for (const signerId of ['3', '4']) {
-      transition = await applyEntityInput(env, transition.workingReplica, {
-        entityId: base.entityId,
-        signerId: '2',
-        hashPrecommitFrame: {
-          height: transitionProposal.height,
-          frameHash: transitionProposal.hash,
-        },
-        hashPrecommits: new Map([[
-          signerId,
-          transitionProposal.hashesToSign.map(({ hash }) => signAccountFrame(env, signerId, hash)),
-        ]]),
-      });
-    }
-    expect(transition.workingReplica.state.height).toBe(2);
-    expect(transition.workingReplica.state.leaderState?.activeValidatorId).toBe('2');
-    const heightTwoHash = transition.workingReplica.state.prevFrameHash;
-    const delayedOldCommit = await applyEntityInput(env, transition.workingReplica, {
+    const height2Nodes = new Map([
+      ['2', { env, replica: transition.workingReplica }],
+      ['3', { env, replica: bftNodes.get('3')!.replica }],
+      ['4', { env, replica: bftNodes.get('4')!.replica }],
+    ]);
+    await deliverBftOutputs(height2Nodes, transition.outputs);
+    const committedHeight2 = height2Nodes.get('2')!.replica;
+    expect(committedHeight2.state.height).toBe(2);
+    expect(committedHeight2.state.leaderState?.activeValidatorId).toBe('2');
+    const heightTwoHash = committedHeight2.state.prevFrameHash;
+    const certifiedHeight1Commit = relayPump.allOutputs.find(
+      output => output.proposedFrame?.hash === preparedHash && Boolean(output.proposedFrame.hankos?.length),
+    );
+    if (!certifiedHeight1Commit?.proposedFrame) throw new Error('TEST_HEIGHT1_COMMIT_MISSING');
+    const delayedOldCommit = await applyEntityInput(env, committedHeight2, {
       entityId: base.entityId,
       signerId: '2',
-      proposedFrame: structuredClone(prepared),
+      proposedFrame: structuredClone(certifiedHeight1Commit.proposedFrame),
     });
     expect(delayedOldCommit.outcome).toEqual({ kind: 'noop', reason: 'COMMIT_STALE' });
     expect(delayedOldCommit.workingReplica.state.height).toBe(2);
@@ -963,20 +1033,15 @@ describe('entity leader policy', () => {
     // The relay keeps the committed CEO in office and leaves it holding the
     // height-1 relay certificate. Its height-2 frame must not carry that
     // certificate, or every validator rejects the frame as a leader change.
-    const replicaAt = (signerId: string): EntityReplica => ({
-      entityId: base.entityId,
-      signerId,
-      entityEncPubKey: '',
-      state: createEntityFrameCandidateState(base),
-      mempool: [],
-      isProposer: signerId === proposerId,
-    });
     const commitRelayed = async (signerId: string) => {
-      const relayed = certified.outputs.find(output =>
-        output.signerId === signerId && output.proposedFrame?.hash === preparedHash
+      const relayed = relayPump.allOutputs.find(output =>
+        output.proposedFrame?.hash === preparedHash && output.proposedFrame.hankos?.length
       );
       if (!relayed) throw new Error(`TEST_RELAYED_FRAME_MISSING:${signerId}`);
-      const committed = await applyEntityInput(env, replicaAt(signerId), structuredClone(relayed));
+      const committed = await applyEntityInput(env, replicaAt(signerId), {
+        ...structuredClone(relayed),
+        signerId,
+      });
       expect(committed.workingReplica.state.height).toBe(1);
       return committed.workingReplica;
     };
@@ -994,7 +1059,9 @@ describe('entity leader policy', () => {
     const heightTwo = ceoProposal.workingReplica.proposal;
     if (!heightTwo) throw new Error('TEST_POST_RELAY_PROPOSAL_MISSING');
     expect(heightTwo.height).toBe(2);
-    expect(heightTwo.leader).toEqual({ proposerSignerId: proposerId, view: 0 });
+    expect(heightTwo.leader).toMatchObject({ proposerSignerId: proposerId, view: 0 });
+    expect(heightTwo.leader.certificate).toBeUndefined();
+    expect(heightTwo.leader.relayCertificate).toBeUndefined();
     expect(ceoProposal.workingReplica.candidate?.state.leaderState).toEqual(ceo.state.leaderState);
     const sentToValidator = ceoProposal.outputs.find(output =>
       output.signerId === '3' && output.proposedFrame?.hash === heightTwo.hash
@@ -1002,7 +1069,7 @@ describe('entity leader policy', () => {
     if (!sentToValidator) throw new Error('TEST_POST_RELAY_PROPOSAL_NOT_SENT');
     const validatorVote = await applyEntityInput(env, await commitRelayed('3'), sentToValidator);
     expect(validatorVote.outcome.kind).toBe('committed');
-    expect(validatorVote.workingReplica.lockedFrame?.hash).toBe(heightTwo.hash);
+    expect(validatorVote.workingReplica.bftRound?.frameHash).toBe(heightTwo.hash);
   });
 
   test('elects a second successor and commits after two consecutive leader failures (B2)', async () => {
@@ -1140,19 +1207,23 @@ describe('entity leader policy', () => {
     });
     expect(v7Sign.outcome.kind).not.toBe('rejected');
 
-    for (const signerId of [v4, v5, v6]) {
-      const voterRes = await applyEntityInput(env, replicas.get(signerId)!, {
+    const bftNodes = new Map([
+      [v3.toLowerCase(), { env, replica: v3Replica }],
+      [v4.toLowerCase(), { env, replica: replicas.get(v4)! }],
+      [v5.toLowerCase(), { env, replica: replicas.get(v5)! }],
+      [v6.toLowerCase(), { env, replica: replicas.get(v6)! }],
+      [v7.toLowerCase(), { env, replica: v7Sign.workingReplica }],
+    ]);
+    const initialView2Feeds = [
+      { entityId: base.entityId, signerId: v3, proposedFrame: structuredClone(proposal) },
+      ...[v4, v5, v6].map(signerId => ({
         entityId: base.entityId,
         signerId,
         proposedFrame: structuredClone(proposal),
-      });
-      const ack = voterRes.outputs.find(o => o.hashPrecommits);
-      if (!ack) throw new Error(`VIEW2_ACK_MISSING:${signerId}`);
-      v3Replica = (await applyEntityInput(env, v3Replica, ack)).workingReplica;
-    }
-    const v7Ack = v7Sign.outputs.find(o => o.hashPrecommits);
-    if (!v7Ack) throw new Error('V7_ACK_MISSING');
-    v3Replica = (await applyEntityInput(env, v3Replica, v7Ack)).workingReplica;
+      })),
+    ];
+    await deliverBftOutputs(bftNodes, [...initialView2Feeds, ...v7Sign.outputs]);
+    v3Replica = bftNodes.get(v3.toLowerCase())!.replica;
     expect(v3Replica.state.height).toBe(1);
     expect(v3Replica.state.leaderState).toEqual({
       activeValidatorId: v3,
@@ -1219,23 +1290,27 @@ describe('entity leader policy', () => {
       hash: f0Hash,
       leader: { proposerSignerId: v1, view: 0 },
       hashesToSign: f0Manifest,
-      collectedSigs: new Map([v1, v3, v4, v5].map(s => [s, f0Manifest.map(({ hash }) => signAccountFrame(env, s, hash))])),
+      collectedSigs: new Map(),
     };
-    const f0Prepared: EntityFrame = {
-      ...f0Locked,
-      collectedSigs: new Map([v1, v3, v4, v5, v6].map(s => [s, f0Manifest.map(({ hash }) => signAccountFrame(env, s, hash))])),
-    };
+    const f0Evidence = buildPreparedFrameEvidence(f0Locked);
+    const f0PrepareQC = buildTestPrepareQC(env, () => env, base, f0Locked, [v1, v3, v4, v5, v6], 0);
 
     const quorum = [v3, v4, v5, v6, v7];
     expect(v2).toBe('2');
     const body1 = buildEntityLeaderVoteBody(base);
     const cert1Votes = new Map(quorum.map(signerId => {
-      const vote = { ...body1, voterId: signerId, ...(signerId === v3 ? { preparedFrame: structuredClone(f0Prepared) } : {}), signature: '' };
+      const vote = {
+        ...body1,
+        voterId: signerId,
+        ...(signerId === v3
+          ? { preparedFrame: structuredClone(f0Evidence), highQC: structuredClone(f0PrepareQC) }
+          : {}),
+        signature: '',
+      };
       vote.signature = signAccountFrame(env, signerId, hashEntityLeaderVoteBody(vote));
       return [signerId, vote] as const;
     }));
     const cert1 = buildEntityLeaderCertificate(body1, cert1Votes);
-    cert1.preparedFrameHash = f0Hash;
 
     // Starting already in view 1 (with locked prepared F0), view 1 -> 2 must keep F0 and relay it.
     let v3Replica: EntityReplica = {
@@ -1244,7 +1319,8 @@ describe('entity leader policy', () => {
       entityEncPubKey: '',
       state: createEntityFrameCandidateState(base),
       mempool: [],
-      lockedFrame: { ...structuredClone(f0Locked), leader: { ...f0Locked.leader, relayCertificate: cert1 } },
+      lockedFrame: { ...structuredClone(f0Evidence), leader: { ...f0Evidence.leader, relayCertificate: cert1 } },
+      lockedQC: structuredClone(f0PrepareQC),
       candidate: {
         frameHash: f0Hash,
         height: 1,
@@ -1265,7 +1341,14 @@ describe('entity leader policy', () => {
     expect(body2.nextLeaderId).toBe(v3);
 
     const view2Votes = quorum.map(signerId => {
-      const vote = { ...body2, voterId: signerId, ...(signerId === v3 ? { preparedFrame: structuredClone(f0Prepared) } : {}), signature: '' };
+      const vote = {
+        ...body2,
+        voterId: signerId,
+        ...(signerId === v3
+          ? { preparedFrame: structuredClone(f0Evidence), highQC: structuredClone(f0PrepareQC) }
+          : {}),
+        signature: '',
+      };
       vote.signature = signAccountFrame(env, signerId, hashEntityLeaderVoteBody(vote));
       return vote;
     });
@@ -1274,8 +1357,6 @@ describe('entity leader policy', () => {
       lastRes = await applyEntityInput(env, v3Replica, { entityId: base.entityId, signerId: v3, leaderTimeoutVote: vote });
       v3Replica = lastRes.workingReplica;
     }
-    expect(v3Replica.state.height).toBe(1);
-    expect(v3Replica.state.prevFrameHash).toBe(f0Hash);
     expect(v3Replica.pendingLeaderCertificate?.toView).toBe(2);
     expect(v3Replica.pendingLeaderCertificate?.preparedFrameHash).toBe(f0Hash);
 
@@ -1284,16 +1365,35 @@ describe('entity leader policy', () => {
     expect(relayedF0.hash).toBe(f0Hash);
     expect(relayedF0.leader.relayCertificate?.toView).toBe(2);
 
-    // Lagging validator 7 at view 0 accepts relayed F0 with view-2 relayCertificate, and rejects a forged F1 !== F0.
-    const laggingValidator7: EntityReplica = {
+    const makeFreshReplica = (signerId: string): EntityReplica => ({
       entityId: base.entityId,
-      signerId: v7,
+      signerId,
       entityEncPubKey: '',
       state: createEntityFrameCandidateState(base),
       mempool: [],
       isProposer: false,
-    };
-    const acceptF0 = await applyEntityInput(env, laggingValidator7, { entityId: base.entityId, signerId: v7, proposedFrame: structuredClone(relayedF0) });
+    });
+    const bftNodes = new Map([
+      [v3.toLowerCase(), { env, replica: v3Replica }],
+      [v4.toLowerCase(), { env, replica: makeFreshReplica(v4) }],
+      [v5.toLowerCase(), { env, replica: makeFreshReplica(v5) }],
+      [v6.toLowerCase(), { env, replica: makeFreshReplica(v6) }],
+      [v7.toLowerCase(), { env, replica: makeFreshReplica(v7) }],
+    ]);
+    const pump = await deliverBftOutputs(bftNodes, lastRes?.outputs ?? []);
+    v3Replica = bftNodes.get(v3.toLowerCase())!.replica;
+    expect(v3Replica.state.height).toBe(1);
+    expect(v3Replica.state.prevFrameHash).toBe(f0Hash);
+
+    const certifiedCommitForValidator7 = pump.allOutputs.find(
+      o => o.proposedFrame?.hash === f0Hash && Boolean(o.proposedFrame.hankos?.length),
+    );
+    if (!certifiedCommitForValidator7) throw new Error('CERTIFIED_COMMIT_FOR_VALIDATOR7_MISSING');
+    // Lagging validator 7 at view 0 accepts certified commit F0 (with view-2 relayCertificate), and rejects a forged F1 !== F0.
+    const acceptF0 = await applyEntityInput(env, makeFreshReplica(v7), {
+      ...structuredClone(certifiedCommitForValidator7),
+      signerId: v7,
+    });
     expect(acceptF0.workingReplica.state.height).toBe(1);
 
     const f1State: EntityState = { ...prepState, timestamp: 1_501, leaderState: { activeValidatorId: v3, view: 2, changedAtHeight: 1 } };
@@ -1308,7 +1408,7 @@ describe('entity leader policy', () => {
       hash: f1Hash,
       leader: { proposerSignerId: v3, view: 2, certificate: cert2 },
     };
-    const rejectF1 = await applyEntityInput(env, laggingValidator7, { entityId: base.entityId, signerId: v7, proposedFrame: forgedF1 });
+    const rejectF1 = await applyEntityInput(env, makeFreshReplica(v7), { entityId: base.entityId, signerId: v7, proposedFrame: forgedF1 });
     expect(rejectF1.outcome.kind).toBe('rejected');
   });
 });

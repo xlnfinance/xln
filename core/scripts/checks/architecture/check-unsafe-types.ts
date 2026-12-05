@@ -12,9 +12,9 @@ const DOUBLE_ASSERTION_DEBT: Readonly<Record<string, number>> = {};
 // Suppressions can hide unrelated errors on the same line. The empty ratchet
 // makes their removal permanent.
 const TS_SUPPRESSION_DEBT: Readonly<Record<string, number>> = {};
-const NON_NULL_ASSERTION_FILES = 169;
-const NON_NULL_ASSERTION_COUNT = 594;
-const NON_NULL_ASSERTION_SHA256 = 'cb42560a80d2aab9e3ee26cb4fd4dd4f17e9af5050a150771a619f6a1366a6a8';
+const NON_NULL_ASSERTION_FILES = 168;
+const NON_NULL_ASSERTION_COUNT = 591;
+const NON_NULL_ASSERTION_SHA256 = '21a9b65916f490175f1cfd73363aed1eaf5cafc2de57f66a24a5b2d90e3f0d4c';
 
 type UnsafeTypeCounts = {
   explicitAnyLines: number[];

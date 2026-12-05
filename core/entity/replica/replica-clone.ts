@@ -5,6 +5,11 @@ import {
   cloneIsolatedProposedEntityFrame,
 } from '../state/input-clone';
 import {
+  cloneEntityBftQC,
+  cloneEntityBftRoundState,
+  cloneEntityBftVotedViews,
+} from '../consensus/leader/bft-votes';
+import {
   copyEntityRegistryActionSubmitState,
   copyJPrefixRound,
   copyJSubmitState,
@@ -53,6 +58,18 @@ export const forkEntityReplicaForInput = (
     }),
     ...(replica.lockedFrame && {
       lockedFrame: cloneIsolatedProposedEntityFrame(replica.lockedFrame),
+    }),
+    ...(replica.bftRound && {
+      bftRound: cloneEntityBftRoundState(replica.bftRound),
+    }),
+    ...(replica.lockedQC && {
+      lockedQC: cloneEntityBftQC(replica.lockedQC),
+    }),
+    ...(replica.commitQC && {
+      commitQC: cloneEntityBftQC(replica.commitQC),
+    }),
+    ...(replica.bftVotedViews && {
+      bftVotedViews: cloneEntityBftVotedViews(replica.bftVotedViews),
     }),
     isProposer: replica.isProposer,
     ...(replica.position && { position: { ...replica.position } }),

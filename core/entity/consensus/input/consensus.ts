@@ -5,7 +5,7 @@ import { haltRuntimeFailure } from "../../../protocol/errors/failure-taxonomy";
  * committed account/J-layer side effects back into the runtime.
  */
 
-import { logError, shortHash } from '../../../support/logger';
+import { shortHash } from '../../../support/logger';
 import { nodeProcess } from '../../../support/process/runtime-process';
 import type { EntityInput, EntityReplica } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
@@ -34,6 +34,7 @@ import { calculateQuorumPower } from '../replica-validation';
 import { selectEntityProposal } from '../proposal/selection';
 import { handleJPrefixAttestations } from '../j-prefix/prefix-input';
 import { handleLeaderTimeoutVote } from '../leader/timeout-input';
+import { handleEntityBftMessage } from '../leader/bft-round';
 import { resolveCommitExecution } from '../commit/catch-up';
 import { finalizeCommitNotification } from '../commit/finalization';
 import { handleProposedFramePrecommit } from '../proposal/input';
@@ -108,14 +109,14 @@ async function handleCommitNotification(context: ApplyEntityInputContext): Promi
     return null;
   }
 
-  if (workingReplica.lockedFrame) {
-    if (workingReplica.lockedFrame.hash !== proposedFrame.hash) {
-      logError('FRAME_CONSENSUS', `❌ BYZANTINE: Commit frame doesn't match locked frame!`);
-      logError('FRAME_CONSENSUS', `   Locked: ${workingReplica.lockedFrame.hash}`);
-      logError('FRAME_CONSENSUS', `   Commit: ${proposedFrame.hash}`);
-      return rejectEntityConsensusInput(context);
+  if (workingReplica.lockedFrame && workingReplica.lockedFrame.hash !== proposedFrame.hash) {
+    if (!proposedFrame.commitQC && proposedFrame.hankos?.length) {
+      return rejectEntityConsensusInput(context, 'COMMIT_QC_REQUIRED_FOR_OVERRIDE');
     }
-    entityLog.debug('commit.locked_frame_verified', { frame: shortHash(workingReplica.lockedFrame.hash) });
+    entityLog.info('commit.verified_commit_overrides_stale_lock', {
+      locked: shortHash(workingReplica.lockedFrame.hash),
+      committed: shortHash(proposedFrame.hash),
+    });
   }
 
   const executionResolution = await resolveCommitExecution(context, proposedFrame);
@@ -222,6 +223,7 @@ const traceEntityProposal = (
  */
 export const isProposalDeferrableEntityInput = (input: EntityInput): boolean =>
   !input.proposedFrame &&
+  !input.bftMessage &&
   !(input.hashPrecommits && input.hashPrecommits.size > 0) &&
   !input.hashPrecommitFrame &&
   !input.jPrefixAttestations &&
@@ -254,6 +256,20 @@ const shouldDeferEntityProposal = (
   && !accountWorkOnly
   && isProposalDeferrableEntityInput(input),
 );
+
+const processProposalAndPrecommitLanes = async (
+  phaseContext: ApplyEntityInputContext,
+): Promise<ApplyEntityInputResult | null> => {
+  const { env } = phaseContext;
+  markRuntimeEntityPhase(env, 'apply.entity.commit-notification');
+  const commitNotificationResult = await handleCommitNotification(phaseContext);
+  if (commitNotificationResult) return commitNotificationResult;
+
+  markRuntimeEntityPhase(env, 'apply.entity.bft-message');
+  const bftMessageResult = await handleEntityBftMessage(phaseContext);
+  if (bftMessageResult) return bftMessageResult;
+  return null;
+};
 
 export const applyEntityInput = async (
   env: EntityRuntimeContext,
@@ -304,9 +320,8 @@ export const applyEntityInput = async (
     );
   profile.checkpoint('admission');
 
-  markRuntimeEntityPhase(env, 'apply.entity.commit-notification');
-  const commitNotificationResult = await handleCommitNotification(phaseContext);
-  if (commitNotificationResult) return commitNotificationResult;
+  const laneResult = await processProposalAndPrecommitLanes(phaseContext);
+  if (laneResult) return laneResult;
 
   if (shouldDeferEntityProposal(entityInput, options.deferProposal, trustedLocalCrossJurisdiction, accountWorkOnly)) {
     profile.checkpoint('deferred');

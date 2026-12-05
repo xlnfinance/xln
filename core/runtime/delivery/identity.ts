@@ -47,12 +47,14 @@ export const splitRoutedOutputByDeliveryLane = <T extends RoutedEntityInput>(out
     hashPrecommitFrame,
     jPrefixAttestations,
     leaderTimeoutVote,
+    bftMessage,
     ...route
   } = output;
   const split: RoutedEntityInput[] = [];
   const routeInput = route as RoutedEntityInput;
 
   if (proposedFrame) split.push({ ...routeInput, proposedFrame });
+  if (bftMessage) split.push({ ...routeInput, bftMessage });
   if (hashPrecommits && hashPrecommits.size > 0) {
     if (!hashPrecommitFrame) throw new Error('ROUTE_PRECOMMIT_FRAME_REFERENCE_MISSING');
     split.push({ ...routeInput, hashPrecommitFrame, hashPrecommits });
@@ -161,6 +163,7 @@ export const buildRouteOutputKey = (output: RoutedEntityInput): string => {
     `|${output.proposedFrame ? `${output.proposedFrame.height}:${output.proposedFrame.hash}` : ''}` +
     `|${precommit ? `${precommit.height}:${precommit.frameHash}:${[...(output.hashPrecommits?.keys() ?? [])].sort().join(',')}` : ''}` +
     `|${output.leaderTimeoutVote ? `${output.leaderTimeoutVote.voterId.toLowerCase()}:${hashEntityLeaderVoteBody(output.leaderTimeoutVote)}` : ''}` +
+    `|${output.bftMessage ? (output.bftMessage.kind === 'vote' ? `v:${output.bftMessage.vote.phase}:${output.bftMessage.vote.height}:${output.bftMessage.vote.view}:${output.bftMessage.vote.voterId.toLowerCase()}:${output.bftMessage.vote.frameHash.toLowerCase()}` : `q:${output.bftMessage.qc.phase}:${output.bftMessage.qc.height}:${output.bftMessage.qc.view}:${output.bftMessage.qc.frameHash.toLowerCase()}`) : ''}` +
     `|${[...(output.jPrefixAttestations?.keys() ?? [])].sort().join(',')}` +
     `|${(output.entityTxs || []).map(tx => txFingerprint(tx)).join('\u0001')}`;
 };

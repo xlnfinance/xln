@@ -4,6 +4,15 @@ import { createEntityFrameHashFromStateRoot, isCanonicalEntityFrameDigest } from
 import { getPrevFrameHash } from '../frame/lineage';
 import { getEntityFrameShapeError } from '../frame/application';
 import { buildEntityHashesToSign } from '../input/hanko-witness';
+import { getEntityFrameConsensusConfig } from '../authority/board-handover';
+import { isSingleSignerBoard } from '../replica-validation';
+import {
+  buildEntityBftVoteBody,
+  computeAuthorityBoardHash,
+  hashEntityBftVoteBody,
+  verifyEntityBftQC,
+} from '../leader/bft-votes';
+import { effectiveProposalPrepareSigner, effectiveProposalView } from '../leader/bft-round';
 import {
   rejectEntityConsensusInput,
   type ApplyEntityInputContext,
@@ -127,17 +136,57 @@ export const preauthenticateEntityProposal = (
   if (!hasExactFrameManifestHead(context, frame)) {
     return reject(context, 'PROPOSAL_FRAME_MANIFEST_INVALID');
   }
-  const signature = getUniqueProposerFrameSignature(frame);
-  if (!signature) {
-    return reject(context, 'PROPOSAL_PROPOSER_SIGNATURE_REQUIRED');
-  }
-  if (!verifyAccountSignature(
+  const authorityConfig = getEntityFrameConsensusConfig(
     context.env,
-    frame.leader.proposerSignerId,
-    frame.hash,
-    signature,
-  )) {
-    return reject(context, 'PROPOSAL_PROPOSER_SIGNATURE_INVALID');
+    context.workingReplica.state,
+    frame.txs,
+  );
+  if (isSingleSignerBoard(authorityConfig)) {
+    const signature = getUniqueProposerFrameSignature(frame);
+    if (!signature) {
+      return reject(context, 'PROPOSAL_PROPOSER_SIGNATURE_REQUIRED');
+    }
+    if (!verifyAccountSignature(
+      context.env,
+      frame.leader.proposerSignerId,
+      frame.hash,
+      signature,
+    )) {
+      return reject(context, 'PROPOSAL_PROPOSER_SIGNATURE_INVALID');
+    }
+    return null;
+  }
+  const boardHash = computeAuthorityBoardHash(context.env, authorityConfig);
+  if (frame.commitQC) {
+    if (
+      frame.commitQC.entityId.toLowerCase() !== context.workingReplica.state.entityId.toLowerCase() ||
+      frame.commitQC.parentFrameHash !== frame.parentFrameHash ||
+      frame.commitQC.height !== frame.height ||
+      frame.commitQC.frameHash.toLowerCase() !== frame.hash.toLowerCase() ||
+      !verifyEntityBftQC(context.env, authorityConfig, boardHash, frame.commitQC, 'commit')
+    ) {
+      return reject(context, 'COMMIT_QC_INVALID');
+    }
+    return null;
+  }
+  const prepareSignature = frame.leader.prepareSignature;
+  if (!prepareSignature) {
+    return reject(context, 'PROPOSAL_PREPARE_SIGNATURE_REQUIRED');
+  }
+  const prepareSigner = effectiveProposalPrepareSigner(frame);
+  const prepareDigest = hashEntityBftVoteBody(
+    buildEntityBftVoteBody(
+      'prepare',
+      context.workingReplica.state.entityId,
+      boardHash,
+      frame.parentFrameHash,
+      frame.height,
+      effectiveProposalView(frame),
+      frame.hash,
+    ),
+  );
+  if (!verifyAccountSignature(context.env, prepareSigner, prepareDigest, prepareSignature)) {
+    return reject(context, 'PROPOSAL_PREPARE_SIGNATURE_INVALID');
   }
   return null;
 };

@@ -16,6 +16,7 @@ import { signedEntityCommandTx } from '../../../entity/command/command-codec';
 import { applyEntityInput } from '../../../entity/consensus';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
+import { deliverBftOutputs } from '../../helpers/entity-proposal-fixture';
 import {
   commitEntityFrameCandidateState,
   createEntityFrameCandidateState,
@@ -1073,29 +1074,27 @@ describe('EntityRegistry action flow', () => {
     if (!actionManifest) throw new Error('TEST_ACTION_MANIFEST_MISSING');
     expect(frame.hashesToSign?.map(({ type }) => type)).toContain('entityRegistryAction');
 
-    const precommits = [];
-    for (const index of [1, 2]) {
-      const validator = index === 2 ? third : makeIsolated(index);
-      const replayed = await applyEntityInput(validator.env, validator.replica, {
-        entityId,
-        signerId: validator.signerId,
-        proposedFrame: structuredClone(frame),
-      });
-      expect(replayed.workingReplica.lockedFrame?.hashesToSign)
-        .toEqual(frame.hashesToSign);
-      const precommit = replayed.outputs.find((output) =>
-        output.signerId === proposer.signerId && output.hashPrecommits?.has(validator.signerId));
-      if (!precommit) throw new Error(`TEST_ACTION_PRECOMMIT_MISSING:${validator.signerId}`);
-      expect(precommit.hashPrecommits?.get(validator.signerId)).toHaveLength(frame.hashesToSign!.length);
-      precommits.push(precommit);
-    }
-    let leader = proposed;
-    for (const precommit of precommits) {
-      leader = await applyEntityInput(proposer.env, leader.workingReplica, structuredClone(precommit));
-    }
-    expect(leader.workingReplica.state.height).toBe(twoVotes.newState.height + 1);
-    expect(leader.workingReplica.state.proposals.has(proposalId)).toBe(false);
-    const certified = requireActionJTx(leader.jOutputs[0]?.jTxs[0]);
+    const validator1 = makeIsolated(1);
+    const validator2 = makeIsolated(2);
+    const phase1 = await applyEntityInput(validator1.env, validator1.replica, {
+      entityId,
+      signerId: validator1.signerId,
+      proposedFrame: structuredClone(frame),
+    });
+    expect(phase1.workingReplica.lockedFrame).toBeUndefined();
+    expect(phase1.outputs.some(o => Boolean(o.hashPrecommits))).toBe(false);
+
+    const nodes = new Map([
+      [proposer.signerId.toLowerCase(), { env: proposer.env, replica: proposed.workingReplica }],
+      [validator1.signerId.toLowerCase(), { env: validator1.env, replica: phase1.workingReplica }],
+      [validator2.signerId.toLowerCase(), { env: validator2.env, replica: validator2.replica }],
+    ]);
+    const { results } = await deliverBftOutputs(nodes, [...proposed.outputs, ...phase1.outputs]);
+    const leaderReplica = nodes.get(proposer.signerId.toLowerCase())!.replica;
+    expect(leaderReplica.state.height).toBe(twoVotes.newState.height + 1);
+    expect(leaderReplica.state.proposals.has(proposalId)).toBe(false);
+    const jTx = results.flatMap(result => result.jOutputs).flatMap(out => out.jTxs).find(Boolean);
+    const certified = requireActionJTx(jTx);
     expect(certified.data.intent.actionHash).toBe(actionManifest.hash);
     expect(certified.data.signerId).toBe(proposer.signerId);
     expect(certified.data.hankoSignature).toBeDefined();

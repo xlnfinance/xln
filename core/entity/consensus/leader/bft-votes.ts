@@ -1,0 +1,246 @@
+import { signAccountFrame, verifyAccountSignature } from '../../../account/crypto';
+import { LIMITS } from '../../../config/constants';
+import {
+  FinancialDataCorruptionError,
+  validateMapInstance,
+  validateNumber,
+  validateObject,
+  validateString,
+} from '../../../protocol/boundary/validation-primitives';
+import { keccakBytesHash } from '../../../protocol/crypto/keccak-text';
+import { compareStableText } from '../../../protocol/serialization';
+import { encodeCanonicalConsensusBytes } from '../../../protocol/serialization/binary-codec';
+import { encodeBoard, hashBoard } from '../../factory';
+import type { EntityRuntimeContext } from '../../runtime-context';
+import type {
+  BoardConsensusBounds,
+  ConsensusConfig,
+  EntityBftMessage,
+  EntityBftPhase,
+  EntityBftQC,
+  EntityBftRoundState,
+  EntityBftVote,
+  EntityBftVoteBody,
+  EntityBftVotedViews,
+} from '../../types';
+import { calculateQuorumPower, isSingleSignerBoard } from '../config-validation';
+
+const normalizeSignerId = (value: string): string => value.trim().toLowerCase();
+
+/** Exact BFT safety (`2t > W + f`) and crash liveness (`W - t`) bounds for a weighted board. */
+export const computeBoardConsensusBounds = (config: ConsensusConfig): BoardConsensusBounds => {
+  const totalWeight = config.validators.reduce((sum, rawId) => {
+    const share = Object.entries(config.shares).find(
+      ([signerId]) => normalizeSignerId(signerId) === normalizeSignerId(rawId),
+    )?.[1] ?? 0n;
+    return sum + share;
+  }, 0n);
+  const threshold = config.threshold;
+  const byzantineRaw = 2n * threshold - totalWeight - 1n;
+  const byzantineTolerance = byzantineRaw > 0n ? byzantineRaw : 0n;
+  const crashRaw = totalWeight - threshold;
+  const crashTolerance = crashRaw > 0n ? crashRaw : 0n;
+  if (isSingleSignerBoard(config)) {
+    return { totalWeight, threshold, byzantineTolerance: 0n, crashTolerance: 0n, mode: 'single-signer' };
+  }
+  const mode = totalWeight <= 0n || threshold <= 0n || threshold > totalWeight
+    ? 'unsafe'
+    : byzantineTolerance > 0n
+      ? (crashTolerance > 0n ? 'bft' : 'equivocation-safe-no-crash')
+      : (threshold * 2n > totalWeight ? 'cft-only' : 'unsafe');
+  return { totalWeight, threshold, byzantineTolerance, crashTolerance, mode };
+};
+
+export const computeAuthorityBoardHash = (
+  env: Pick<EntityRuntimeContext, 'runtimeSeed'> | undefined,
+  config: ConsensusConfig,
+): string => hashBoard(encodeBoard(config, env)).toLowerCase();
+
+export const buildEntityBftVoteBody = (
+  phase: EntityBftPhase,
+  entityId: string,
+  boardHash: string,
+  parentFrameHash: string,
+  height: number,
+  view: number,
+  frameHash: string,
+): EntityBftVoteBody => ({
+  phase,
+  entityId: normalizeSignerId(entityId),
+  boardHash: normalizeSignerId(boardHash),
+  parentFrameHash: String(parentFrameHash),
+  height,
+  view,
+  frameHash: normalizeSignerId(frameHash),
+});
+
+const canonicalBftVoteFields = (body: EntityBftVoteBody): EntityBftVoteBody =>
+  buildEntityBftVoteBody(
+    body.phase,
+    body.entityId,
+    body.boardHash,
+    body.parentFrameHash,
+    body.height,
+    body.view,
+    body.frameHash,
+  );
+
+export const hashEntityBftVoteBody = (body: EntityBftVoteBody): string =>
+  keccakBytesHash(encodeCanonicalConsensusBytes({
+    domain: 'xln.entity.bft-vote.v1',
+    ...canonicalBftVoteFields(body),
+  }));
+
+export const sameBftVoteBody = (left: EntityBftVoteBody, right: EntityBftVoteBody): boolean =>
+  left.phase === right.phase &&
+  left.height === right.height &&
+  left.view === right.view &&
+  normalizeSignerId(left.entityId) === normalizeSignerId(right.entityId) &&
+  normalizeSignerId(left.boardHash) === normalizeSignerId(right.boardHash) &&
+  left.parentFrameHash === right.parentFrameHash &&
+  normalizeSignerId(left.frameHash) === normalizeSignerId(right.frameHash);
+
+export const signEntityBftVote = async (
+  env: EntityRuntimeContext,
+  signerId: string,
+  body: EntityBftVoteBody,
+): Promise<EntityBftVote> => {
+  const canonical = canonicalBftVoteFields(body);
+  const digest = hashEntityBftVoteBody(canonical);
+  return {
+    ...canonical,
+    voterId: normalizeSignerId(signerId),
+    signature: await signAccountFrame(env, signerId, digest),
+  };
+};
+
+export const verifyEntityBftVote = (
+  env: EntityRuntimeContext,
+  config: ConsensusConfig,
+  expectedBoardHash: string,
+  vote: EntityBftVote,
+): boolean => {
+  if (normalizeSignerId(vote.boardHash) !== normalizeSignerId(expectedBoardHash)) return false;
+  const voterId = normalizeSignerId(vote.voterId);
+  if (!config.validators.some(validator => normalizeSignerId(validator) === voterId)) return false;
+  if (!vote.signature) return false;
+  return verifyAccountSignature(env, voterId, hashEntityBftVoteBody(vote), vote.signature);
+};
+
+export const verifyEntityBftQC = (
+  env: EntityRuntimeContext,
+  config: ConsensusConfig,
+  expectedBoardHash: string,
+  qc: EntityBftQC,
+  expectedPhase?: EntityBftPhase,
+): boolean => {
+  if (expectedPhase && qc.phase !== expectedPhase) return false;
+  if (normalizeSignerId(qc.boardHash) !== normalizeSignerId(expectedBoardHash)) return false;
+  if (!(qc.votes instanceof Map) || qc.votes.size === 0) return false;
+  const digest = hashEntityBftVoteBody(qc);
+  const signers: string[] = [];
+  const seen = new Set<string>();
+  for (const [rawSignerId, signature] of qc.votes) {
+    const signerId = normalizeSignerId(rawSignerId);
+    if (seen.has(signerId) || !signature) return false;
+    seen.add(signerId);
+    if (!config.validators.some(validator => normalizeSignerId(validator) === signerId)) return false;
+    if (!verifyAccountSignature(env, signerId, digest, signature)) return false;
+    signers.push(signerId);
+  }
+  try {
+    return calculateQuorumPower(config, signers) >= config.threshold;
+  } catch {
+    return false;
+  }
+};
+
+export const buildEntityBftQC = (
+  body: EntityBftVoteBody,
+  votes: ReadonlyMap<string, string>,
+): EntityBftQC => {
+  const canonicalEntries = Array.from(votes.entries())
+    .map(([signerId, signature]) => [normalizeSignerId(signerId), signature] as const)
+    .sort(([left], [right]) => compareStableText(left, right));
+  return {
+    ...canonicalBftVoteFields(body),
+    votes: new Map(canonicalEntries),
+  };
+};
+
+const validateBftBodyShape = (value: unknown, context: string): Record<string, unknown> => {
+  const body = validateObject(value, context);
+  const phase = validateString(body['phase'], `${context}.phase`);
+  if (phase !== 'prepare' && phase !== 'commit') {
+    throw new FinancialDataCorruptionError(`${context}.phase must be prepare or commit`);
+  }
+  for (const field of ['entityId', 'boardHash', 'parentFrameHash', 'frameHash'] as const) {
+    validateString(body[field], `${context}.${field}`);
+  }
+  for (const field of ['height', 'view'] as const) {
+    const num = validateNumber(body[field], `${context}.${field}`);
+    if (!Number.isSafeInteger(num) || num < 0) {
+      throw new FinancialDataCorruptionError(`${context}.${field} must be a non-negative safe integer`);
+    }
+  }
+  return body;
+};
+
+const validateEntityBftVoteShape = (value: unknown, context: string): void => {
+  const vote = validateBftBodyShape(value, context);
+  validateString(vote['voterId'], `${context}.voterId`);
+  validateString(vote['signature'], `${context}.signature`);
+};
+
+export const validateEntityBftQCShape = (value: unknown, context: string): void => {
+  const qc = validateBftBodyShape(value, context);
+  const votes = validateMapInstance(qc['votes'], `${context}.votes`);
+  if (votes.size === 0 || votes.size > LIMITS.MAX_VALIDATORS) {
+    throw new FinancialDataCorruptionError(`${context}.votes size out of range`);
+  }
+  for (const [signerId, sig] of votes) {
+    validateString(signerId, `${context}.votes.key`);
+    validateString(sig, `${context}.votes.value`);
+  }
+};
+
+export const validateEntityBftMessageShape = (value: unknown, context: string): void => {
+  const msg = validateObject(value, context);
+  const kind = validateString(msg['kind'], `${context}.kind`);
+  if (kind === 'vote') {
+    validateEntityBftVoteShape(msg['vote'], `${context}.vote`);
+    return;
+  }
+  if (kind === 'qc') {
+    validateEntityBftQCShape(msg['qc'], `${context}.qc`);
+    return;
+  }
+  throw new FinancialDataCorruptionError(`${context}.kind must be vote or qc`);
+};
+
+export const cloneEntityBftVote = (vote: EntityBftVote): EntityBftVote => ({ ...vote });
+
+export const cloneEntityBftQC = (qc: EntityBftQC): EntityBftQC => ({
+  ...qc,
+  votes: new Map(qc.votes),
+});
+
+export const cloneEntityBftMessage = (message: EntityBftMessage): EntityBftMessage =>
+  message.kind === 'vote'
+    ? { kind: 'vote', vote: cloneEntityBftVote(message.vote) }
+    : { kind: 'qc', qc: cloneEntityBftQC(message.qc) };
+
+export const cloneEntityBftRoundState = (round: EntityBftRoundState): EntityBftRoundState => ({
+  ...round,
+  prepareVotes: new Map(round.prepareVotes),
+  commitVotes: new Map(round.commitVotes),
+  ...(round.prepareQC ? { prepareQC: cloneEntityBftQC(round.prepareQC) } : {}),
+  ...(round.commitQC ? { commitQC: cloneEntityBftQC(round.commitQC) } : {}),
+  ...(round.bufferedVotes ? { bufferedVotes: round.bufferedVotes.map(cloneEntityBftVote) } : {}),
+});
+
+export const cloneEntityBftVotedViews = (voted: EntityBftVotedViews): EntityBftVotedViews => ({
+  height: voted.height,
+  prepare: new Map(voted.prepare),
+  commit: new Map(voted.commit),
+});

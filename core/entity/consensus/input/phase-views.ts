@@ -11,9 +11,10 @@ export const ENTITY_INPUT_FIELD_PHASE = {
   hashPrecommits: 'precommit',
   jPrefixAttestations: 'j_prefix',
   leaderTimeoutVote: 'leader_timeout',
+  bftMessage: 'bft',
 } as const satisfies Record<
   keyof EntityInput,
-  'identity' | 'routing' | 'transactions' | 'proposal' | 'precommit' | 'j_prefix' | 'leader_timeout'
+  'identity' | 'routing' | 'transactions' | 'proposal' | 'precommit' | 'j_prefix' | 'leader_timeout' | 'bft'
 >;
 
 export type EntityLeaderTimeoutInput = EntityInput & {
@@ -23,6 +24,7 @@ export type EntityLeaderTimeoutInput = EntityInput & {
   hashPrecommitFrame?: never;
   hashPrecommits?: never;
   jPrefixAttestations?: never;
+  bftMessage?: never;
 };
 
 export const isEntityLeaderTimeoutInput = (
@@ -32,13 +34,26 @@ export const isEntityLeaderTimeoutInput = (
   && input.proposedFrame === undefined
   && input.hashPrecommitFrame === undefined
   && input.hashPrecommits === undefined
-  && input.jPrefixAttestations === undefined;
+  && input.jPrefixAttestations === undefined
+  && input.bftMessage === undefined;
+
+const isStandaloneBftMessageInput = (input: EntityInput): boolean =>
+  input.bftMessage !== undefined
+  && input.entityTxs === undefined
+  && input.proposedFrame === undefined
+  && input.hashPrecommitFrame === undefined
+  && input.hashPrecommits === undefined
+  && input.jPrefixAttestations === undefined
+  && input.leaderTimeoutVote === undefined;
 
 export const getEntityInputPhaseCombinationError = (
   input: EntityInput,
 ): string | null => {
   if (input.leaderTimeoutVote && !isEntityLeaderTimeoutInput(input)) {
     return 'ENTITY_INPUT_LEADER_TIMEOUT_LANE_MIXED';
+  }
+  if (input.bftMessage && !isStandaloneBftMessageInput(input)) {
+    return 'ENTITY_INPUT_BFT_MESSAGE_LANE_MIXED';
   }
   if ((input.hashPrecommitFrame === undefined) !== (input.hashPrecommits === undefined)) {
     return 'ENTITY_INPUT_PRECOMMIT_PAIR_INCOMPLETE';

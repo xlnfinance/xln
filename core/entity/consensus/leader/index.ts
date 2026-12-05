@@ -3,12 +3,13 @@ import {
 } from '../../../protocol/serialization/binary-codec';
 import { keccakBytesHash } from '../../../protocol/crypto/keccak-text';
 
-import type { ConsensusConfig, EntityLeaderState, EntityLeaderCertificate, EntityLeaderTimeoutVote, EntityLeaderTimeoutVoteBody, EntityReplica, EntityState, EntityFrame } from '../../types';
+import type { ConsensusConfig, EntityBftQC, EntityLeaderState, EntityLeaderCertificate, EntityLeaderTimeoutVote, EntityLeaderTimeoutVoteBody, EntityReplica, EntityState, EntityFrame } from '../../types';
 import { isFrozenBaseJPrefixRollAuthorized } from '../../../jurisdiction/machine/history/j-prefix-consensus';
 import { compareStableText, serializeTaggedJson } from '../../../protocol/serialization';
 import { cloneIsolatedProposedEntityFrame } from '../../state/input-clone';
 import { hasQueuedOrPendingAccountWork } from '../account/work-index';
 import { hasActionableSettlementContinuation } from '../account/settlement-continuation';
+import { cloneEntityBftQC } from './bft-votes';
 
 const ENTITY_LEADER_TIMEOUT_BASE_MS = 10_000;
 const ENTITY_LEADER_TIMEOUT_MAX_MS = 60_000;
@@ -138,22 +139,37 @@ const leaderVoteFields = (vote: EntityLeaderTimeoutVoteBody): EntityLeaderTimeou
 export const buildPreparedFrameEvidence = (frame: EntityFrame | undefined): EntityFrame | undefined => {
   if (!frame) return undefined;
   const evidence = cloneIsolatedProposedEntityFrame(frame);
-  // Relay certificates do not participate in the prepared frame hash and must
-  // not recursively nest in later view-change votes. The original proposal
-  // certificate stays: it may be required to validate the frame's bound
-  // leaderState.
+  // Relay certificates, Hankos, and commit QCs do not participate in the
+  // locked frame hash and must not recursively nest in view-change votes.
   delete evidence.leader.relayCertificate;
+  delete evidence.collectedSigs;
   delete evidence.hankos;
+  delete evidence.commitQC;
   return evidence;
 };
 
+const canonicalHighQCForHash = (qc: EntityBftQC | undefined) =>
+  qc
+    ? {
+        phase: qc.phase,
+        entityId: qc.entityId,
+        boardHash: qc.boardHash,
+        parentFrameHash: qc.parentFrameHash,
+        height: qc.height,
+        view: qc.view,
+        frameHash: qc.frameHash,
+        votes: new Map(qc.votes),
+      }
+    : null;
+
 export const hashEntityLeaderVoteBody = (
-  body: EntityLeaderTimeoutVoteBody & { preparedFrame?: EntityFrame },
+  body: EntityLeaderTimeoutVoteBody & { preparedFrame?: EntityFrame; highQC?: EntityBftQC },
 ): string =>
   keccakBytesHash(encodeCanonicalConsensusBytes({
     domain: 'xln.entity.leader-timeout.v1',
     ...leaderVoteFields(body),
     preparedFrame: buildPreparedFrameEvidence(body.preparedFrame) ?? null,
+    highQC: canonicalHighQCForHash(body.highQC),
   }));
 
 export const assertEntityLeaderVoteMatchesState = (
@@ -219,7 +235,7 @@ export const buildEntityLeaderCertificate = (
   const canonicalVotes = Array.from(votes.entries())
     .map(([signerId, vote]) => [normalizeSignerId(signerId), vote] as const)
     .sort(([left], [right]) => compareStableText(left, right));
-  const preparedVotes = canonicalVotes.some(([, vote]) => vote.preparedFrame)
+  const preparedVotes = canonicalVotes.some(([, vote]) => vote.preparedFrame || vote.highQC)
     ? new Map<string, EntityLeaderTimeoutVote>(
         canonicalVotes.map(([signerId, vote]) => {
           const preparedFrame = buildPreparedFrameEvidence(vote.preparedFrame);
@@ -230,6 +246,7 @@ export const buildEntityLeaderCertificate = (
               voterId: normalizeSignerId(vote.voterId),
               signature: vote.signature,
               ...(preparedFrame ? { preparedFrame } : {}),
+              ...(vote.highQC ? { highQC: cloneEntityBftQC(vote.highQC) } : {}),
             },
           ];
         }),
@@ -262,6 +279,8 @@ export const hasEntityLeaderWork = (replica: EntityReplica): boolean => {
     (replica.state.deferredAccountProposals?.size ?? 0) > 0 ||
     replica.proposal ||
     replica.lockedFrame ||
+    replica.lockedQC ||
+    replica.commitQC ||
     replica.pendingLeaderCertificate ||
     certifiedJPrefixAhead ||
     frozenBaseJPrefixRoll

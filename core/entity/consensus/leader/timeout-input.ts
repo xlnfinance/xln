@@ -5,7 +5,7 @@ import {
   cloneIsolatedEntityLeaderCertificate,
   cloneIsolatedEntityLeaderTimeoutVote,
 } from '../../state/input-clone';
-import type { EntityLeaderTimeoutVote, EntityFrame } from '../../types';
+import type { EntityLeaderTimeoutVote } from '../../types';
 import {
   assertEntityLeaderVoteMatchesState,
   buildEntityLeaderCertificate,
@@ -17,9 +17,10 @@ import {
 import { rejectEntityConsensusInput, type ApplyEntityInputContext, type ApplyEntityInputResult } from '../input/types';
 
 import {
-  hasVerifiedPreparedQuorum,
   selectPreparedFrameFromCertificate,
+  type SelectedPreparedEvidence,
 } from './certificates';
+import { cloneEntityBftQC } from './bft-votes';
 import { entityLog } from '../entity-log';
 import { calculateQuorumPower } from '../replica-validation';
 
@@ -64,38 +65,6 @@ const signLocalTimeoutVote = async (
   return vote;
 };
 
-const selectPreparedFrame = (
-  context: ApplyEntityInputContext,
-  certificate: ReturnType<typeof buildEntityLeaderCertificate>,
-): EntityFrame | null => {
-  const { env, workingReplica } = context;
-  const localLockHasPreparedQuorum = workingReplica.lockedFrame
-    ? hasVerifiedPreparedQuorum(env, workingReplica.state, workingReplica.lockedFrame, 'ENTITY_PREPARED_LOCAL_LOCK')
-    : false;
-  const preparedFrame = selectPreparedFrameFromCertificate(env, workingReplica.state, certificate);
-  if (!preparedFrame && localLockHasPreparedQuorum && workingReplica.lockedFrame) {
-    throw new Error(`ENTITY_PREPARED_LOCAL_LOCK_OMITTED:${workingReplica.lockedFrame.hash}`);
-  }
-  if (
-    preparedFrame &&
-    workingReplica.lockedFrame &&
-    localLockHasPreparedQuorum &&
-    workingReplica.lockedFrame.hash !== preparedFrame.hash &&
-    workingReplica.lockedFrame.leader.view >= preparedFrame.leader.view
-  ) {
-    throw new Error(
-      `ENTITY_PREPARED_LOCK_CONFLICT:local=${workingReplica.lockedFrame.hash}:` + `selected=${preparedFrame.hash}`,
-    );
-  }
-  if (!preparedFrame && workingReplica.lockedFrame && !localLockHasPreparedQuorum) {
-    // A sub-threshold local vote is not a QC and must not fence the newly
-    // certified leader from proposing.
-    delete workingReplica.lockedFrame;
-    delete workingReplica.candidate;
-  }
-  return preparedFrame;
-};
-
 const installLeaderCertificate = (
   context: ApplyEntityInputContext,
   vote: EntityLeaderTimeoutVote,
@@ -115,31 +84,50 @@ const installLeaderCertificate = (
     return null;
   }
   const certificate = buildEntityLeaderCertificate(vote, votes);
-  let preparedFrame: EntityFrame | null;
+  let selected: SelectedPreparedEvidence | null;
   try {
-    preparedFrame = selectPreparedFrame(context, certificate);
+    selected = selectPreparedFrameFromCertificate(env, workingReplica.state, certificate);
   } catch (error) {
     entityLog.error('leader.prepared_certificate_rejected', {
       error: error instanceof Error ? error.message : String(error),
     });
     return rejectEntityConsensusInput(context, 'LEADER_PREPARED_CERTIFICATE_REJECTED');
   }
-  if (preparedFrame) {
-    certificate.preparedFrameHash = preparedFrame.hash;
-    workingReplica.lockedFrame = {
-      ...preparedFrame,
-      leader: {
-        ...preparedFrame.leader,
-        relayCertificate: cloneIsolatedEntityLeaderCertificate(certificate),
-      },
-    };
+  if (selected) {
+    certificate.preparedFrameHash = selected.frame.hash;
+    certificate.highQC = cloneEntityBftQC(selected.highQC);
+    if (!workingReplica.lockedQC || selected.highQC.view >= workingReplica.lockedQC.view) {
+      workingReplica.lockedQC = cloneEntityBftQC(selected.highQC);
+      workingReplica.lockedFrame = {
+        ...selected.frame,
+        leader: {
+          ...selected.frame.leader,
+          relayCertificate: cloneIsolatedEntityLeaderCertificate(certificate),
+        },
+      };
+    }
     if (
       workingReplica.candidate &&
-      (workingReplica.candidate.height !== preparedFrame.height ||
-        workingReplica.candidate.frameHash.toLowerCase() !== preparedFrame.hash.toLowerCase())
+      (workingReplica.candidate.height !== selected.frame.height ||
+        workingReplica.candidate.frameHash.toLowerCase() !== selected.frame.hash.toLowerCase())
     ) {
       delete workingReplica.candidate;
     }
+  } else {
+    // Phase-1 prepare votes carry no raw Hankos. When the timeout certificate
+    // carries no PrepareQC, clear any speculative earlier-view proposal cleanly.
+    if (workingReplica.proposal && workingReplica.proposal.height === vote.targetHeight) {
+      delete workingReplica.proposal;
+      if (
+        !workingReplica.lockedFrame ||
+        workingReplica.candidate?.frameHash.toLowerCase() !== workingReplica.lockedFrame.hash.toLowerCase()
+      ) {
+        delete workingReplica.candidate;
+      }
+    }
+  }
+  if (workingReplica.bftRound && workingReplica.bftRound.height === vote.targetHeight && workingReplica.bftRound.view < vote.toView) {
+    delete workingReplica.bftRound;
   }
   workingReplica.pendingLeaderCertificate = certificate;
   workingReplica.lastConsensusProgressAt = env.state.timestamp;

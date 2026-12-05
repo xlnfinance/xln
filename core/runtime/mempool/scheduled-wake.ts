@@ -18,6 +18,7 @@ import {
   leaderVoteCollectionKey,
   markLocalEntityLeaderTimeoutVote,
 } from '../../entity/consensus/leader';
+import { cloneEntityBftQC } from '../../entity/consensus/leader/bft-votes';
 
 type DeadlineEntry = {
   dueAt: number;
@@ -232,12 +233,20 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
         continue;
       }
       const body = buildReplicaLeaderVoteBody(replica);
-      const preparedFrame = buildPreparedFrameEvidence(replica.lockedFrame);
+      const hasMatchingHighQC = Boolean(
+        replica.lockedQC &&
+        replica.lockedFrame &&
+        replica.lockedQC.height === body.targetHeight &&
+        replica.lockedQC.frameHash.toLowerCase() === replica.lockedFrame.hash.toLowerCase(),
+      );
+      const preparedFrame = hasMatchingHighQC ? buildPreparedFrameEvidence(replica.lockedFrame) : undefined;
       const vote: EntityLeaderTimeoutVote = {
         ...body,
         voterId: replica.signerId.toLowerCase(),
         signature: '',
-        ...(preparedFrame ? { preparedFrame } : {}),
+        ...(hasMatchingHighQC && preparedFrame && replica.lockedQC
+          ? { preparedFrame, highQC: cloneEntityBftQC(replica.lockedQC) }
+          : {}),
       };
       markLocalEntityLeaderTimeoutVote(vote);
       inputs.push({

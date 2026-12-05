@@ -240,7 +240,11 @@ type ReplicaPersistenceSplitKeys =
   | 'proposal'
   | 'lockedFrame'
   | 'candidate'
-  | 'localLeaderTimeoutView';
+  | 'localLeaderTimeoutView'
+  | 'bftRound'
+  | 'lockedQC'
+  | 'commitQC'
+  | 'bftVotedViews';
 
 type PersistenceCoverage =
   | AssertNoUnclassifiedPersistenceKeys<Exclude<keyof AccountReplica, keyof StorageAccountDoc | 'state'>>

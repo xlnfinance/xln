@@ -44,6 +44,9 @@ const entityInputParts = (input: RuntimeInput['entityInputs'][number]): RuntimeI
   if (input.leaderTimeoutVote) {
     parts.push({ kind: 'leaderTimeoutVote', owner, value: input.leaderTimeoutVote });
   }
+  if (input.bftMessage) {
+    parts.push({ kind: 'bftMessage', owner, value: input.bftMessage });
+  }
   if (parts.length === 0) parts.push({ kind: 'entityWake', owner, value: null });
   return parts;
 };

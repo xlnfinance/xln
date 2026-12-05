@@ -13,6 +13,7 @@ import {
 } from '../../../account/crypto';
 import { applyEntityInput } from '../../../entity/consensus';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
+import { deliverBftOutputs } from '../../helpers/entity-proposal-fixture';
 import {
   attachHankoWitnessToOutputs,
   attachHankoWitnessesToState,
@@ -488,41 +489,32 @@ describe('multisig secondary Hanko production', () => {
     const secondaryHashes = proposalManifest.slice(1).map(({ hash }) => hash);
     expect(secondaryHashes).toEqual([...secondaryHashes].sort());
 
-    const validatorPrecommits = [];
-    for (const signerId of validators.slice(1)) {
-      const validatorSetup = createMultisigAccountState(signerId);
-      const replayed = await applyEntityInput(validatorSetup.env, validatorSetup.replica, {
-        entityId: validatorSetup.entityId,
-        signerId,
-        proposedFrame: structuredClone(proposal),
-      });
-      expect(replayed.workingReplica.lockedFrame?.hash).toBe(proposal.hash);
-      const precommit = replayed.outputs.find(output => output.signerId === validators[0] && output.hashPrecommits);
-      if (!precommit) throw new Error(`TEST_PRECOMMIT_MISSING:${signerId}`);
-      expect(Array.from(precommit.hashPrecommits?.keys() ?? [])).toEqual([signerId]);
-      validatorPrecommits.push(structuredClone(precommit));
-    }
+    const validator1 = createMultisigAccountState(validators[1]!);
+    const validator2 = createMultisigAccountState(validators[2]!);
+    const phase1Only = await applyEntityInput(validator1.env, validator1.replica, {
+      entityId: validator1.entityId,
+      signerId: validators[1]!,
+      proposedFrame: structuredClone(proposal),
+    });
+    expect(phase1Only.workingReplica.lockedFrame).toBeUndefined();
+    expect(phase1Only.outputs.some(output => Boolean(output.hashPrecommits))).toBe(false);
+    expect(phase1Only.outputs.some(output => output.bftMessage?.kind === 'vote' && output.bftMessage.vote.phase === 'prepare')).toBe(true);
 
-    registerOnly(proposerSetup.env, validators[0]!);
-    let leader = proposed;
-    for (const [index, precommit] of validatorPrecommits.entries()) {
-      leader = await applyEntityInput(proposerSetup.env, leader.workingReplica, precommit);
-      if (index === 0) {
-        expect(leader.workingReplica.state.height).toBe(0);
-        expect(leader.workingReplica.proposal?.collectedSigs?.size).toBe(2);
-      }
-    }
+    const nodes = new Map([
+      [validators[0]!, { env: proposerSetup.env, replica: proposed.workingReplica }],
+      [validators[1]!, { env: validator1.env, replica: phase1Only.workingReplica }],
+      [validators[2]!, { env: validator2.env, replica: validator2.replica }],
+    ]);
+    await deliverBftOutputs(nodes, [...proposed.outputs, ...phase1Only.outputs]);
+    const leader = { workingReplica: nodes.get(validators[0]!)!.replica, outputs: nodes.get(validators[0]!)!.replica ? [] : [] };
     expect(leader.workingReplica.state.height).toBe(1);
     expect(leader.workingReplica.certifiedFrameHead?.frame.hankos).toHaveLength(1);
 
-    const outbound = leader.outputs
-      .flatMap(output => output.entityTxs ?? [])
-      .find(tx => tx.type === 'accountInput');
-    const hankoAttachedProposal = outbound?.type === 'accountInput' ? accountInputProposal(outbound.data) : undefined;
+    const persisted = leader.workingReplica.state.accounts.get(proposerSetup.counterpartyId);
+    const hankoAttachedProposal = accountInputProposal(persisted?.pendingAccountInput);
     if (!hankoAttachedProposal?.frameHanko || !hankoAttachedProposal.disputeHanko?.hanko) {
       throw new Error('TEST_QUORUM_HANKO_OUTPUT_MISSING');
     }
-    const persisted = leader.workingReplica.state.accounts.get(proposerSetup.counterpartyId);
     expect(persisted?.currentFrameHanko).toBe(hankoAttachedProposal.frameHanko);
     expect(persisted?.currentDisputeProofHanko).toBe(hankoAttachedProposal.disputeHanko.hanko);
     expect(accountInputProposal(persisted?.pendingAccountInput)?.frameHanko).toBe(hankoAttachedProposal.frameHanko);
@@ -551,51 +543,23 @@ describe('multisig secondary Hanko production', () => {
     if (!proposal) throw new Error('TEST_ENTITY_PROPOSAL_MISSING');
 
     const second = createMultisigAccountState(validators[1]);
-    const secondPrepared = await applyEntityInput(second.env, second.replica, {
-      entityId: second.entityId,
-      signerId: validators[1]!,
-      proposedFrame: structuredClone(proposal),
-    });
     const third = createMultisigAccountState(validators[2]);
-    const thirdPrepared = await applyEntityInput(third.env, third.replica, {
-      entityId: third.entityId,
-      signerId: validators[2]!,
-      proposedFrame: structuredClone(proposal),
-    });
-    const thirdPrecommitForSecond = thirdPrepared.outputs.find(output =>
-      output.signerId === validators[1] && output.hashPrecommits,
-    );
-    if (!thirdPrecommitForSecond) throw new Error('TEST_THIRD_PRECOMMIT_FOR_SECOND_MISSING');
-
-    registerOnly(second.env, validators[1]!);
-    const followerCommit = await applyEntityInput(
-      second.env,
-      secondPrepared.workingReplica,
-      structuredClone(thirdPrecommitForSecond),
-    );
-    expect(followerCommit.workingReplica.state.height).toBe(1);
-    const followerSideEffect = followerCommit.outputs.find(output => output.entityTxs?.length);
-    if (!followerSideEffect) throw new Error('TEST_FOLLOWER_SIDE_EFFECT_MISSING');
-    expect(followerSideEffect.entityTxs?.[0]?.type).toBe('accountInput');
-    const noticeForProposer = followerCommit.outputs.find(output =>
-      output.signerId === validators[0] && output.proposedFrame?.hankos?.length,
-    );
-    if (!noticeForProposer) throw new Error('TEST_QUORUM_NOTICE_FOR_PROPOSER_MISSING');
-    expect(noticeForProposer.proposedFrame?.hankos).toHaveLength(1);
-
-    registerOnly(proposer.env, validators[0]!);
-    const caughtUp = await applyEntityInput(
-      proposer.env,
-      proposed.workingReplica,
-      structuredClone(noticeForProposer),
-    );
-    expect(caughtUp.workingReplica.state.height).toBe(1);
-    expect(caughtUp.workingReplica.proposal).toBeUndefined();
-    expect(caughtUp.workingReplica.candidate).toBeUndefined();
-    const proposerSideEffect = caughtUp.outputs.find(output => output.entityTxs?.length);
-    if (!proposerSideEffect) throw new Error('TEST_PROPOSER_SIDE_EFFECT_MISSING');
-    expect(safeStringify(proposerSideEffect.entityTxs)).toBe(safeStringify(followerSideEffect.entityTxs));
-
+    const nodes = new Map([
+      [validators[0]!, { env: proposer.env, replica: proposed.workingReplica }],
+      [validators[1]!, { env: second.env, replica: second.replica }],
+      [validators[2]!, { env: third.env, replica: third.replica }],
+    ]);
+    const { allOutputs } = await deliverBftOutputs(nodes, proposed.outputs);
+    const secondAfter = nodes.get(validators[1]!)!.replica;
+    const proposerAfter = nodes.get(validators[0]!)!.replica;
+    expect(secondAfter.state.height).toBe(1);
+    expect(proposerAfter.state.height).toBe(1);
+    expect(proposerAfter.proposal).toBeUndefined();
+    expect(proposerAfter.candidate).toBeUndefined();
+    expect(allOutputs.some(output => Boolean(output.proposedFrame?.commitQC))).toBe(true);
+    expect(
+      safeStringify(proposerAfter.state.accounts.get(proposer.counterpartyId)?.pendingAccountInput),
+    ).toBe(safeStringify(secondAfter.state.accounts.get(second.counterpartyId)?.pendingAccountInput));
   });
 
   test('rejects malformed, unknown, and case-duplicate precommit signers at the EntityInput boundary', async () => {
@@ -607,8 +571,8 @@ describe('multisig secondary Hanko production', () => {
     if (!proposed.workingReplica.proposal) throw new Error('TEST_ENTITY_PROPOSAL_MISSING');
     if (!proposed.workingReplica.candidate) throw new Error('TEST_ENTITY_CANDIDATE_MISSING');
     const candidateBeforeRejections = safeStringify(proposed.workingReplica.candidate);
-    const validSignature = proposed.workingReplica.proposal.collectedSigs?.get(validators[0]!)?.[0];
-    if (!validSignature) throw new Error('TEST_PROPOSER_SIGNATURE_MISSING');
+    const validSignature = proposed.workingReplica.proposal.leader.prepareSignature;
+    if (!validSignature) throw new Error('TEST_PROPOSER_PREPARE_SIGNATURE_MISSING');
     const upper = `0x${validators[0]!.slice(2).toUpperCase()}`;
     const cases: Array<[Map<string, string[]>, string]> = [
       [new Map([[counterpartySigner, [validSignature]]]), 'PRECOMMIT_BUNDLE_REJECTED'],

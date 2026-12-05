@@ -16,6 +16,7 @@ import {
   createEmptyEnv,
 } from '../../../../runtime';
 import { signRuntimeEntityInputsEnvelope } from '../../../../runtime/admit/entity-input-envelope-auth.ts';
+import { deliverBftOutputs } from '../../../helpers/entity-proposal-fixture';
 import {
   buildAuthenticatedInvalidProposal,
   buildMalformedBoardHandoverProposal,
@@ -38,30 +39,23 @@ describe('Entity proposal Runtime isolation', () => {
   test('honest proposal reaches precommit and quorum on the exact frame', async () => {
     const { frame, proposer, proposerReplica } = await proposalRuntimeFixture.buildHonestProposal();
     const validator = proposalRuntimeFixture.createValidator('2');
-    const precommitted = await applyEntityInput(validator.env, validator.replica, {
+    const nodes = new Map([
+      [proposer.signerId.toLowerCase(), { env: proposer.env, replica: proposerReplica }],
+      [validator.signerId.toLowerCase(), { env: validator.env, replica: validator.replica }],
+    ]);
+    await deliverBftOutputs(nodes, [{
       entityId: proposalRuntimeFixture.entityId,
       signerId: validator.signerId,
       proposedFrame: frame,
-    });
-    expect(precommitted.outcome).toEqual({ kind: 'committed' });
-    expect(precommitted.newState.height).toBe(1);
-    expect(precommitted.newState.prevFrameHash).toBe(frame.hash);
-    const commitNotice = precommitted.outputs.find(output =>
-      output.signerId === proposer.signerId &&
-      output.proposedFrame?.hash === frame.hash &&
-      output.proposedFrame.hankos?.length);
-    if (!commitNotice) throw new Error('TEST_PROPOSER_COMMIT_NOTICE_MISSING');
-
-    const quorum = await applyEntityInput(
-      proposer.env,
-      proposerReplica,
-      commitNotice,
-    );
-    expect(quorum.outcome).toEqual({ kind: 'committed' });
-    expect(quorum.newState.height).toBe(1);
-    expect(quorum.newState.prevFrameHash).toBe(frame.hash);
-    expect(quorum.workingReplica.proposal).toBeUndefined();
-    expect(quorum.workingReplica.candidate).toBeUndefined();
+    }]);
+    const v2Final = nodes.get(validator.signerId.toLowerCase())!.replica;
+    const pFinal = nodes.get(proposer.signerId.toLowerCase())!.replica;
+    expect(v2Final.state.height).toBe(1);
+    expect(v2Final.state.prevFrameHash).toBe(frame.hash);
+    expect(pFinal.state.height).toBe(1);
+    expect(pFinal.state.prevFrameHash).toBe(frame.hash);
+    expect(pFinal.proposal).toBeUndefined();
+    expect(pFinal.candidate).toBeUndefined();
   });
 
   test('encrypted wire rejection leaves no frame, candidate, CAS, or restart residue', async () => {

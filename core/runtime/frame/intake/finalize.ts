@@ -14,6 +14,7 @@ const countMeaningfulEntityInputs = (
       Boolean(input.proposedFrame) ||
       (input.hashPrecommits?.size ?? 0) > 0 ||
       (input.jPrefixAttestations?.size ?? 0) > 0 ||
+      Boolean(input.bftMessage) ||
       Boolean(input.leaderTimeoutVote);
     return count + Number(meaningful);
   }, 0);

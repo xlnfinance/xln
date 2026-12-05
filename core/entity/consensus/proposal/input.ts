@@ -1,4 +1,3 @@
-import { signAccountFrame } from '../../../account/crypto';
 import { assertEntityConfigBoardAuthority } from '../../../hanko/signing';
 import { shortHash, shortId } from '../../../support/logger';
 import type { EntityFrame } from '../../types';
@@ -10,17 +9,28 @@ import {
   type ApplyEntityInputResult,
 } from '../input/types';
 import { replayProposedEntityFrame } from './replay';
-import {
-  expectedCommittedLeaderState,
-  normalizePrecommitBundles,
-  verifyHashPrecommitSignatures,
-} from '../leader/certificates';
+import { expectedCommittedLeaderState } from '../leader/certificates';
 import { entityLog } from '../entity-log';
 import {
   getFrameJPrefixValidationError,
   getReplicaJRangeValidationError,
 } from '../j-prefix/prefix-round';
 import { preauthenticateEntityProposal } from './preauthentication';
+import { isSingleSignerBoard } from '../replica-validation';
+import {
+  buildEntityBftVoteBody,
+  cloneEntityBftVote,
+  computeAuthorityBoardHash,
+  signEntityBftVote,
+} from '../leader/bft-votes';
+import {
+  advanceBftRound,
+  effectiveProposalPrepareSigner,
+  effectiveProposalView,
+  initBftRoundForProposal,
+  recordLocalBftVote,
+  reemitActiveBftProgress,
+} from '../leader/bft-round';
 
 const validateProposalEnvelope = (
   context: ApplyEntityInputContext,
@@ -37,15 +47,43 @@ const validateProposalEnvelope = (
   }
   const existingFrame = workingReplica.proposal ?? workingReplica.lockedFrame;
   if (existingFrame) {
-    if (existingFrame.hash === frame.hash) return null;
-    if (existingFrame.height < frame.height) {
+    if (existingFrame.hash === frame.hash) {
+      if (effectiveProposalView(frame) <= effectiveProposalView(existingFrame)) {
+        return null;
+      }
+      // Higher-view relay of our already-locked frame moves proposal view forward.
+    } else if (existingFrame.height < frame.height) {
       return deferEntityConsensusInput(context, 'PROPOSAL_PRIOR_FRAME_PENDING');
+    } else if (
+      workingReplica.lockedQC &&
+      workingReplica.lockedQC.height === frame.height &&
+      frame.leader.certificate?.highQC &&
+      frame.leader.certificate.highQC.view > workingReplica.lockedQC.view
+    ) {
+      // Authorized by a strictly higher PrepareQC from a valid timeout certificate.
+    } else if (!workingReplica.lockedQC && !workingReplica.proposal) {
+      // Un-QC'd speculative proposal already cleared.
+    } else if (
+      workingReplica.proposal &&
+      !workingReplica.lockedQC &&
+      effectiveProposalView(frame) > effectiveProposalView(workingReplica.proposal) &&
+      frame.leader.certificate
+    ) {
+      // Certified higher view safely replaces un-locked previous-view proposal.
+    } else {
+      entityLog.error('proposal.conflict_rejected', {
+        existing: shortHash(existingFrame.hash),
+        incoming: shortHash(frame.hash),
+      });
+      return rejectEntityConsensusInput(context);
     }
-    entityLog.error('proposal.conflict_rejected', {
-      existing: shortHash(existingFrame.hash),
-      incoming: shortHash(frame.hash),
-    });
-    return rejectEntityConsensusInput(context);
+  }
+  if (
+    workingReplica.commitQC &&
+    workingReplica.commitQC.height === frame.height &&
+    workingReplica.commitQC.frameHash.toLowerCase() !== frame.hash.toLowerCase()
+  ) {
+    return rejectEntityConsensusInput(context, 'PROPOSAL_CONFLICTS_WITH_COMMIT_QC');
   }
   const expectedPreviousHeight = frame.height - 1;
   if (workingReplica.state.height !== expectedPreviousHeight) {
@@ -103,6 +141,13 @@ const validateProposalViewAndJRange = (
       'PROPOSAL_SUPERSEDED_BY_LOCAL_VIEW_CHANGE',
     );
   }
+  const lockedQC = workingReplica.lockedQC;
+  if (lockedQC && lockedQC.height === frame.height && lockedQC.frameHash.toLowerCase() !== frame.hash.toLowerCase()) {
+    const certHighQC = frame.leader.certificate?.highQC;
+    if (!certHighQC || certHighQC.view <= lockedQC.view || certHighQC.frameHash.toLowerCase() !== frame.hash.toLowerCase()) {
+      return rejectEntityConsensusInput(context, 'PROPOSAL_CONFLICTS_WITH_LOCKED_QC');
+    }
+  }
   const expectedProposerId = expectedCommittedLeaderState(workingReplica.state, frame).activeValidatorId;
   const rangeError = getReplicaJRangeValidationError(
     env,
@@ -127,131 +172,108 @@ const validateProposalViewAndJRange = (
   return rejectEntityConsensusInput(context, 'PROPOSAL_J_RANGE_MISMATCH');
 };
 
-const publishLocalPrecommit = (
+const broadcastPrepareVote = (
   context: ApplyEntityInputContext,
-  frame: EntityFrame,
-  localSignatures: readonly string[],
+  vote: ReturnType<typeof cloneEntityBftVote>,
   validators: readonly string[],
 ): void => {
-  const localSignerId = context.workingReplica.signerId.toLowerCase();
+  const local = context.workingReplica.signerId.toLowerCase();
   for (const validatorId of validators) {
-    if (validatorId.toLowerCase() === localSignerId) continue;
+    if (validatorId.toLowerCase() === local) continue;
     context.entityOutbox.push({
       entityId: context.entityInput.entityId,
       signerId: validatorId,
-      hashPrecommitFrame: { height: frame.height, frameHash: frame.hash },
-      hashPrecommits: new Map([
-        [context.workingReplica.signerId, [...localSignatures]],
-      ]),
+      bftMessage: { kind: 'vote', vote: cloneEntityBftVote(vote) },
     });
   }
 };
 
-const respondToActiveDuplicate = (
+const respondToActiveDuplicate = async (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
-): ApplyEntityInputResult | null => {
+): Promise<ApplyEntityInputResult | null> => {
   const { workingReplica } = context;
-  const locked = workingReplica.lockedFrame;
-  if (!locked || locked.hash !== frame.hash) return null;
-  const localSignatures = locked.collectedSigs?.get(workingReplica.signerId.toLowerCase());
+  const active = workingReplica.proposal ?? workingReplica.lockedFrame;
+  if (!active || active.hash !== frame.hash) return null;
+  if (effectiveProposalView(frame) > effectiveProposalView(active)) return null;
   const candidate = workingReplica.candidate;
-  // A prepared leader certificate may install the canonical lock without a
-  // process-local execution or this validator's signature. Replaying the same
-  // authenticated frame reconstructs both; treating that honest state as
-  // corruption lets a relayed proposal halt the validator.
-  if (!localSignatures || !candidate) return null;
-  publishLocalPrecommit(context, locked, localSignatures, candidate.state.config.validators);
-  return {
-    outcome: { kind: 'noop', reason: 'PROPOSAL_ALREADY_PRECOMMITTED' },
-    newState: workingReplica.state,
-    outputs: context.entityOutbox,
-    jOutputs: [],
-    workingReplica,
-    candidateEffects: [],
-    storageChanges: [],
-  };
+  if (!candidate || candidate.frameHash !== frame.hash) return null;
+  return reemitActiveBftProgress(context, active, candidate);
 };
 
-const signAndLockProposal = async (
+const signAndPrepareProposal = async (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
 ): Promise<ApplyEntityInputResult | null> => {
   const { env, workingReplica } = context;
+  if ((frame.collectedSigs && frame.collectedSigs.size > 0) || frame.hankos?.length || frame.commitQC) {
+    return rejectEntityConsensusInput(context, 'PROPOSAL_EARLY_HANKO_SIGNATURES_FORBIDDEN');
+  }
   const replay = await replayProposedEntityFrame(context, frame);
   if (!replay.accepted) return replay.result;
   const { execution } = replay;
+  if (isSingleSignerBoard(execution.state.config)) {
+    return rejectEntityConsensusInput(context, 'PROPOSAL_SINGLE_SIGNER_REQUIRES_COMMIT');
+  }
   await assertEntityConfigBoardAuthority(
     env,
     workingReplica.state.entityId,
     execution.state.config,
     execution.state,
   );
-  const localSignatures = await Promise.all(
-    execution.hashesToSign.map(hash =>
-      signAccountFrame(env, workingReplica.signerId, hash.hash),
+  const view = effectiveProposalView(frame);
+  if (!recordLocalBftVote(workingReplica, 'prepare', frame.height, view, frame.hash)) {
+    return rejectEntityConsensusInput(context, 'PROPOSAL_PREPARE_EQUIVOCATION');
+  }
+  const boardHash = computeAuthorityBoardHash(env, execution.state.config);
+  const localVote = await signEntityBftVote(
+    env,
+    workingReplica.signerId,
+    buildEntityBftVoteBody(
+      'prepare',
+      workingReplica.state.entityId,
+      boardHash,
+      frame.parentFrameHash,
+      frame.height,
+      view,
+      frame.hash,
     ),
   );
-  let proposedBundles: Map<string, string[]>;
-  try {
-    proposedBundles = normalizePrecommitBundles(
-      execution.state.config,
-      frame.collectedSigs ?? new Map(),
-      'PROPOSAL_PRECOMMIT_REJECTED',
-    );
-  } catch (error) {
-    entityLog.error('proposal.precommit_bundle_rejected', {
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return rejectEntityConsensusInput(context, 'PROPOSAL_PRECOMMIT_REJECTED');
+  const prepareSignature = frame.leader.prepareSignature;
+  if (!prepareSignature) {
+    throw new Error(`PROPOSAL_PREPARE_SIGNATURE_MISSING:${frame.height}:${frame.hash}`);
   }
-  const collectedSigs = new Map<string, string[]>();
-  for (const [signerId, signatures] of proposedBundles) {
-    if (
-      !verifyHashPrecommitSignatures(
-        env,
-        signerId,
-        execution.hashesToSign,
-        signatures,
-        'PROPOSAL_PRECOMMIT_REJECTED',
-      )
-    ) {
-      return rejectEntityConsensusInput(context);
-    }
-    collectedSigs.set(signerId, [...signatures]);
-  }
-  const localSignerId = workingReplica.signerId.toLowerCase();
-  const existingLocal = collectedSigs.get(localSignerId);
-  if (
-    existingLocal &&
-    (existingLocal.length !== localSignatures.length ||
-      existingLocal.some(
-        (signature, index) => signature !== localSignatures[index],
-      ))
-  ) {
-    return rejectEntityConsensusInput(
-      context,
-      'PROPOSAL_LOCAL_PRECOMMIT_CONFLICT',
-    );
-  }
-  collectedSigs.set(localSignerId, localSignatures);
-  workingReplica.lockedFrame = {
+  const proposerVote = {
+    ...buildEntityBftVoteBody(
+      'prepare',
+      workingReplica.state.entityId,
+      boardHash,
+      frame.parentFrameHash,
+      frame.height,
+      view,
+      frame.hash,
+    ),
+    voterId: effectiveProposalPrepareSigner(frame),
+    signature: prepareSignature,
+  };
+  workingReplica.proposal = {
     ...frame,
     hashesToSign: execution.hashesToSign,
-    collectedSigs,
+    collectedSigs: new Map(),
   };
   workingReplica.candidate = execution;
   workingReplica.lastConsensusProgressAt = env.state.timestamp;
-  publishLocalPrecommit(context, frame, localSignatures, execution.state.config.validators);
-  entityLog.debug('proposal.precommit_sent', {
-    recipients: Math.max(
-      0,
-      execution.state.config.validators.length - 1,
-    ),
+  initBftRoundForProposal(env, workingReplica, workingReplica.proposal, execution.state.config, boardHash, [
+    proposerVote,
+    cloneEntityBftVote(localVote),
+  ]);
+  broadcastPrepareVote(context, localVote, execution.state.config.validators);
+  entityLog.debug('proposal.bft_prepare_sent', {
+    recipients: Math.max(0, execution.state.config.validators.length - 1),
     frame: context.frameHash,
-    signatures: localSignatures.length,
+    view,
   });
-  return null;
+  return advanceBftRound(context, workingReplica.proposal, execution, execution.state.config, boardHash);
 };
 
 export const handleProposedFramePrecommit = async (
@@ -265,7 +287,7 @@ export const handleProposedFramePrecommit = async (
   if (authenticationResult) return authenticationResult;
   const consensusResult = validateProposalViewAndJRange(context, frame);
   if (consensusResult) return consensusResult;
-  const duplicateResult = respondToActiveDuplicate(context, frame);
+  const duplicateResult = await respondToActiveDuplicate(context, frame);
   if (duplicateResult) return duplicateResult;
-  return signAndLockProposal(context, frame);
+  return signAndPrepareProposal(context, frame);
 };

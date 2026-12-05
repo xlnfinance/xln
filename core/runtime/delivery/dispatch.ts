@@ -96,7 +96,7 @@ const batchOutputsByTarget = (
     const laneKey = `${runtimeId}:${output.entityId}:${output.signerId || ''}:${frame.height}:${frame.timestamp}${authorityScope}`;
     // Only tx-only outputs of one lane merge into a single input; every
     // consensus payload keeps its own input.
-    const key = output.entityTxs?.length && !output.proposedFrame && !output.hashPrecommits
+    const key = output.entityTxs?.length && !output.proposedFrame && !output.bftMessage && !output.hashPrecommits
       && !output.leaderTimeoutVote && !output.jPrefixAttestations
       ? laneKey
       : `${laneKey}:${graph.prepare(output).routeKey}`;

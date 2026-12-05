@@ -2,7 +2,14 @@ import { describe, expect, test } from 'bun:test';
 
 import { applyEntityInput, mergeEntityInputs } from '../../../../entity/consensus';
 import { safeStringify } from '../../../../protocol/serialization';
-import { createEntityProposalFixture } from '../../../helpers/entity-proposal-fixture';
+import { createEntityProposalFixture, deliverBftOutputs } from '../../../helpers/entity-proposal-fixture';
+import { signAccountFrame } from '../../../../account/crypto';
+import {
+  buildEntityBftQC,
+  buildEntityBftVoteBody,
+  computeAuthorityBoardHash,
+  signEntityBftVote,
+} from '../../../../entity/consensus/leader/bft-votes';
 
 const {
   bindMutatedFrame,
@@ -25,12 +32,17 @@ describe('Entity proposal pre-authentication', () => {
   test('a forged precommit before a genuine quorum vote preserves honest Entity work', async () => {
     const { frame, proposer, proposerReplica } = await buildHonestProposal();
     const validator = createValidator('2');
-    const prepared = await applyEntityInput(validator.env, validator.replica, {
-      entityId, signerId: validator.signerId, proposedFrame: frame,
-    });
-    const genuine = prepared.outputs.find(output =>
+    const nodes = new Map([
+      [proposer.signerId.toLowerCase(), { env: proposer.env, replica: proposerReplica }],
+      [validator.signerId.toLowerCase(), { env: validator.env, replica: validator.replica }],
+    ]);
+    const { allOutputs } = await deliverBftOutputs(nodes, [
+      { entityId, signerId: validator.signerId, proposedFrame: structuredClone(frame) },
+    ], { stopOnOutput: output => output.signerId === proposer.signerId && Boolean(output.hashPrecommits) });
+    const genuine = allOutputs.find(output =>
       output.signerId === proposer.signerId && output.hashPrecommits);
     if (!genuine) throw new Error('TEST_GENUINE_PRECOMMIT_MISSING');
+    const proposerAfterCommitQC = nodes.get(proposer.signerId.toLowerCase())!.replica;
     const forged = structuredClone(genuine);
     forged.hashPrecommits = new Map([[validator.signerId, [`0x${'55'.repeat(64)}01`]]]);
     const honest = {
@@ -39,9 +51,9 @@ describe('Entity proposal pre-authentication', () => {
     };
     const merged = mergeEntityInputs([forged, genuine, honest]);
     expect(merged).toHaveLength(3);
-    const rejected = await applyEntityInput(proposer.env, proposerReplica, merged[0]!);
+    const rejected = await applyEntityInput(proposer.env, proposerAfterCommitQC, merged[0]!);
     expect(rejected.outcome).toEqual({ kind: 'rejected', code: 'PRECOMMIT_SIGNATURE_REJECTED' });
-    expect(rejected.workingReplica).toEqual(proposerReplica);
+    expect(rejected.workingReplica).toEqual(proposerAfterCommitQC);
     const committed = await applyEntityInput(proposer.env, rejected.workingReplica, merged[1]!);
     expect(committed.outcome).toEqual({ kind: 'committed' });
     expect(committed.workingReplica.state.height).toBe(frame.height);
@@ -53,6 +65,7 @@ describe('Entity proposal pre-authentication', () => {
 
   test('rejects a proposal with no active proposer signature before replay', async () => {
     const { frame } = await buildHonestProposal();
+    delete frame.leader.prepareSignature;
     frame.collectedSigs = new Map();
     const validator = createValidator('2');
 
@@ -64,7 +77,7 @@ describe('Entity proposal pre-authentication', () => {
 
     expect(result.outcome).toEqual({
       kind: 'rejected',
-      code: 'PROPOSAL_PROPOSER_SIGNATURE_REQUIRED',
+      code: 'PROPOSAL_PREPARE_SIGNATURE_REQUIRED',
     });
     expect(result.workingReplica).toEqual(validator.replica);
     expect(result.outputs).toEqual([]);
@@ -86,7 +99,7 @@ describe('Entity proposal pre-authentication', () => {
 
     expect(result.outcome).toEqual({
       kind: 'rejected',
-      code: 'PROPOSAL_PROPOSER_SIGNATURE_INVALID',
+      code: 'PROPOSAL_PREPARE_SIGNATURE_INVALID',
     });
     expect(result.workingReplica).toEqual(validator.replica);
   });
@@ -181,7 +194,7 @@ describe('Entity proposal pre-authentication', () => {
       entityId,
       signerId: validator.signerId,
       proposedFrame: digest.frame,
-    })).outcome).toEqual({ kind: 'rejected', code: 'COMMIT_DIGEST_NON_CANONICAL' });
+    })).outcome).toEqual({ kind: 'rejected', code: 'PROPOSAL_DIGEST_NON_CANONICAL' });
   });
 
   test('rejects a signed Entity proposal beyond receiver clock allowance before replay', async () => {
@@ -206,8 +219,8 @@ describe('Entity proposal pre-authentication', () => {
     expect(result.storageChanges).toEqual([]);
   });
 
-  test('exact active proposal duplicate preserves accumulated precommits', async () => {
-    const { frame } = await fourSignerQuorum.buildHonestProposal();
+  test('exact active proposal duplicate preserves accumulated prepare votes and re-emits phase-1 vote', async () => {
+    const { frame, proposer, proposerReplica } = await fourSignerQuorum.buildHonestProposal();
     const validator2 = fourSignerQuorum.createValidator('2');
     const validator3 = fourSignerQuorum.createValidator('3');
     const validator4 = fourSignerQuorum.createValidator('4');
@@ -221,55 +234,33 @@ describe('Entity proposal pre-authentication', () => {
       applyEntityInput(validator3.env, validator3.replica, proposalInput(validator3.signerId)),
       applyEntityInput(validator4.env, validator4.replica, proposalInput(validator4.signerId)),
     ]);
-    const precommitFor = (
-      result: typeof prepared2,
-      signerId: string,
-    ) => {
-      const output = result.outputs.find(candidate =>
-        candidate.signerId === signerId && candidate.hashPrecommits);
-      if (!output) throw new Error(`TEST_ENTITY_PRECOMMIT_MISSING:${signerId}`);
-      return output;
-    };
-    const withThirdSignature = await applyEntityInput(
-      validator2.env,
-      prepared2.workingReplica,
-      precommitFor(prepared3, validator2.signerId),
-    );
-    const signersBeforeDuplicate = Array.from(
-      withThirdSignature.workingReplica.lockedFrame?.collectedSigs?.keys() ?? [],
-    ).sort();
-    const cachedLocalPrecommit = withThirdSignature.workingReplica.lockedFrame
-      ?.collectedSigs?.get(validator2.signerId);
-    if (!cachedLocalPrecommit) throw new Error('TEST_ENTITY_LOCAL_PRECOMMIT_MISSING');
-    expect(signersBeforeDuplicate).toHaveLength(3);
+    const prepareFor2 = prepared3.outputs.find(output =>
+      output.signerId === validator2.signerId && output.bftMessage?.kind === 'vote');
+    if (!prepareFor2) throw new Error('TEST_ENTITY_PREPARE_VOTE_MISSING');
+    const withThirdVote = await applyEntityInput(validator2.env, prepared2.workingReplica, prepareFor2);
+    const votesBeforeDuplicate = Array.from(withThirdVote.workingReplica.bftRound?.prepareVotes.keys() ?? []).sort();
+    expect(votesBeforeDuplicate).toHaveLength(3);
 
     const duplicate = await applyEntityInput(
       validator2.env,
-      withThirdSignature.workingReplica,
+      withThirdVote.workingReplica,
       proposalInput(validator2.signerId),
     );
-    expect(duplicate.outcome).toEqual({
-      kind: 'noop',
-      reason: 'PROPOSAL_ALREADY_PRECOMMITTED',
-    });
-    expect(duplicate.workingReplica).toEqual(withThirdSignature.workingReplica);
-    expect(Array.from(
-      duplicate.workingReplica.lockedFrame?.collectedSigs?.keys() ?? [],
-    ).sort()).toEqual(signersBeforeDuplicate);
+    expect(duplicate.outcome).toEqual({ kind: 'noop', reason: 'PROPOSAL_BFT_ALREADY_ACTIVE' });
+    expect(Array.from(duplicate.workingReplica.bftRound?.prepareVotes.keys() ?? []).sort()).toEqual(votesBeforeDuplicate);
     expect(duplicate.outputs).toHaveLength(3);
     expect(duplicate.outputs.every(output =>
-      output.hashPrecommits?.size === 1 &&
-      output.hashPrecommits.get(validator2.signerId)?.every(
-        (signature, index) => signature === cachedLocalPrecommit[index],
-      ) === true,
+      output.bftMessage?.kind === 'vote' && output.bftMessage.vote.phase === 'prepare' && !output.hashPrecommits,
     )).toBe(true);
 
-    const committed = await applyEntityInput(
-      validator2.env,
-      duplicate.workingReplica,
-      precommitFor(prepared4, validator2.signerId),
-    );
-    expect(committed.workingReplica.state.height).toBe(1);
+    const nodes = new Map([
+      [proposer.signerId.toLowerCase(), { env: proposer.env, replica: proposerReplica }],
+      [validator2.signerId.toLowerCase(), { env: validator2.env, replica: duplicate.workingReplica }],
+      [validator3.signerId.toLowerCase(), { env: validator3.env, replica: prepared3.workingReplica }],
+      [validator4.signerId.toLowerCase(), { env: validator4.env, replica: prepared4.workingReplica }],
+    ]);
+    await deliverBftOutputs(nodes, [...prepared2.outputs, ...prepared3.outputs, ...prepared4.outputs]);
+    expect(nodes.get(validator2.signerId.toLowerCase())!.replica.state.height).toBe(1);
   });
 
   test('replays and signs a certificate-installed lock missing local execution', async () => {
@@ -285,17 +276,14 @@ describe('Entity proposal pre-authentication', () => {
 
     expect(result.outcome).toEqual({ kind: 'committed' });
     expect(result.workingReplica.candidate?.frameHash).toBe(frame.hash);
-    expect(
-      result.workingReplica.lockedFrame?.collectedSigs?.has(
-        validator.signerId,
-      ),
-    ).toBe(true);
+    expect(result.workingReplica.bftRound?.prepareVotes.has(validator.signerId.toLowerCase())).toBe(true);
     expect(result.outputs).toHaveLength(3);
     expect(
       result.outputs.every(
         output =>
-          output.hashPrecommitFrame?.frameHash === frame.hash &&
-          output.hashPrecommits?.has(validator.signerId) === true,
+          output.bftMessage?.kind === 'vote' &&
+          output.bftMessage.vote.phase === 'prepare' &&
+          output.bftMessage.vote.frameHash.toLowerCase() === frame.hash.toLowerCase(),
       ),
     ).toBe(true);
   });
@@ -344,14 +332,35 @@ describe('Entity proposal pre-authentication', () => {
   });
 
   test('atomically rejects the same invalid command on the immediate commit path', async () => {
-    const { frame, proposer } = await singleSignerQuorum.buildHonestProposal();
-    singleSignerQuorum.mutateNestedCommand(frame);
-    singleSignerQuorum.bindMutatedFrame(frame, proposer, false);
-    const validator = singleSignerQuorum.createValidator('2');
+    const { frame, proposer } = await buildHonestProposal();
+    mutateNestedCommand(frame);
+    bindMutatedFrame(frame, proposer, false);
+    const boardHash = computeAuthorityBoardHash(proposer.env, proposer.replica.state.config);
+    const validator2 = createValidator('2');
+    const signers = [proposer, validator2];
+    const commitBody = buildEntityBftVoteBody(
+      'commit',
+      entityId,
+      boardHash,
+      frame.parentFrameHash,
+      frame.height,
+      frame.leader.view,
+      frame.hash,
+    );
+    const commitVotes = await Promise.all(signers.map(async signer => {
+      const vote = await signEntityBftVote(signer.env, signer.signerId, commitBody);
+      return [signer.signerId, vote.signature] as const;
+    }));
+    frame.commitQC = buildEntityBftQC(commitBody, new Map(commitVotes));
+    frame.collectedSigs = new Map(signers.map(signer => [
+      signer.signerId,
+      frame.hashesToSign.map(entry => signAccountFrame(signer.env, signer.signerId, entry.hash)),
+    ]));
+    const validator3 = createValidator('3');
 
-    const result = await applyEntityInput(validator.env, validator.replica, {
-      entityId: singleSignerQuorum.entityId,
-      signerId: validator.signerId,
+    const result = await applyEntityInput(validator3.env, validator3.replica, {
+      entityId,
+      signerId: validator3.signerId,
       proposedFrame: frame,
     });
 
@@ -359,7 +368,7 @@ describe('Entity proposal pre-authentication', () => {
       kind: 'rejected',
       code: 'COMMIT_ENTITY_COMMAND_REJECTED',
     });
-    expect(result.workingReplica).toEqual(validator.replica);
+    expect(result.workingReplica).toEqual(validator3.replica);
     expect(result.outputs).toEqual([]);
     expect(result.candidateEffects).toEqual([]);
     expect(result.storageChanges).toEqual([]);

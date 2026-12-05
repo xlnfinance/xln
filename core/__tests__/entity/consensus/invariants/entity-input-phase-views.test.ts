@@ -55,10 +55,16 @@ describe('FinTS EntityInput phase views', () => {
 
   test('catalog covers every current wire field deliberately', () => {
     expect(Object.keys(ENTITY_INPUT_FIELD_PHASE).sort()).toEqual([
+      'bftMessage',
       'entityId', 'entityTxs', 'from',
       'hashPrecommitFrame', 'hashPrecommits', 'jPrefixAttestations',
       'leaderTimeoutVote', 'proposedFrame',
       'runtimeId', 'signerId',
     ]);
+    expect(getEntityInputPhaseCombinationError({
+      ...base(),
+      bftMessage: { kind: 'vote', vote: { phase: 'prepare', entityId: 'e', boardHash: 'b', parentFrameHash: 'genesis', height: 1, view: 0, frameHash: 'f', voterId: 's', signature: 'sig' } },
+      entityTxs: [],
+    })).toBe('ENTITY_INPUT_BFT_MESSAGE_LANE_MIXED');
   });
 });

@@ -8,9 +8,7 @@
  */
 import { verifyAccountSignature } from '../../../account/crypto';
 import { log } from '../../../support/diagnostics';
-import { canonicalConsensusValuesEqual } from '../../../protocol/serialization/binary-codec';
-import { compareStableText } from '../../../protocol/serialization';
-import type { ConsensusConfig, EntityCandidate, EntityLeaderCertificate, EntityLeaderTimeoutVote, EntityReplica, EntityState, HashToSign, EntityFrame } from '../../types';
+import type { ConsensusConfig, EntityBftQC, EntityCandidate, EntityLeaderCertificate, EntityLeaderTimeoutVote, EntityReplica, EntityState, HashToSign, EntityFrame } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import { entityLog } from '../entity-log';
 import { createEntityFrameHashFromStateRoot } from '../frame';
@@ -23,6 +21,12 @@ import {
 } from './index';
 import { calculateQuorumPower } from '../replica-validation';
 import { bindEntityCandidateToFrame } from '../candidate-views';
+import {
+  cloneEntityBftQC,
+  computeAuthorityBoardHash,
+  sameBftVoteBody,
+  verifyEntityBftQC,
+} from './bft-votes';
 
 export const normalizePrecommitBundles = (
   config: ConsensusConfig,
@@ -81,23 +85,9 @@ export const verifyHashPrecommitSignatures = (
   return true;
 };
 
-export const hasVerifiedPreparedQuorum = (
-  env: EntityRuntimeContext,
-  state: EntityLeaderStateView,
-  frame: EntityFrame,
-  context: string,
-): boolean => {
-  const hashes = frame.hashesToSign;
-  if (!hashes?.length || hashes[0]?.type !== 'entityFrame' || hashes[0]?.hash !== frame.hash) {
-    throw new Error(`${context}_MANIFEST_INVALID:${frame.hash}`);
-  }
-  const signatures = normalizePrecommitBundles(state.config, frame.collectedSigs ?? new Map(), context);
-  for (const [signerId, bundle] of signatures) {
-    if (!verifyHashPrecommitSignatures(env, signerId, hashes, bundle, context)) {
-      throw new Error(`${context}_SIGNATURE_INVALID:${frame.hash}:${signerId}`);
-    }
-  }
-  return calculateQuorumPower(state.config, Array.from(signatures.keys())) >= state.config.threshold;
+export type SelectedPreparedEvidence = {
+  frame: EntityFrame;
+  highQC: EntityBftQC;
 };
 
 const getCertificateSignedVotes = (certificate: EntityLeaderCertificate): Map<string, EntityLeaderTimeoutVote> => {
@@ -196,9 +186,10 @@ export const verifyEntityLeaderCertificate = (
   try {
     const requiredPrepared = selectPreparedFrameFromCertificate(env, state, certificate);
     if (requiredPrepared) {
-      if (requiredPrepared.hash !== frame.hash) return false;
-      if (certificate.preparedFrameHash && certificate.preparedFrameHash !== requiredPrepared.hash) return false;
-    } else if (certificate.preparedFrameHash) {
+      if (requiredPrepared.frame.hash !== frame.hash) return false;
+      if (certificate.preparedFrameHash && certificate.preparedFrameHash !== requiredPrepared.frame.hash) return false;
+      if (certificate.highQC && !sameBftVoteBody(certificate.highQC, requiredPrepared.highQC)) return false;
+    } else if (certificate.preparedFrameHash || certificate.highQC) {
       return false;
     }
     return true;
@@ -210,17 +201,13 @@ export const verifyEntityLeaderCertificate = (
   }
 };
 
-type PreparedFrameGroup = {
-  frame: EntityFrame;
-  signatures: Map<string, string[]>;
-};
-
 const validatePreparedFrameEvidence = (
   env: EntityRuntimeContext,
   state: EntityLeaderStateView,
   certificate: EntityLeaderCertificate,
   evidence: EntityFrame,
-): Map<string, string[]> => {
+  highQC: EntityBftQC,
+): void => {
   if (evidence.height !== certificate.targetHeight) {
     throw new Error(`ENTITY_PREPARED_HEIGHT_MISMATCH:${evidence.height}:${certificate.targetHeight}`);
   }
@@ -246,99 +233,49 @@ const validatePreparedFrameEvidence = (
   if (evidence.leader.relayCertificate) {
     throw new Error(`ENTITY_PREPARED_RELAY_CERTIFICATE_NESTED:${evidence.hash}`);
   }
-  if (evidence.leader.view >= certificate.toView) {
-    throw new Error(`ENTITY_PREPARED_VIEW_NOT_LOWER:${evidence.hash}:${evidence.leader.view}:${certificate.toView}`);
+  const evidenceView = highQC.view;
+  if (evidenceView >= certificate.toView) {
+    throw new Error(`ENTITY_PREPARED_VIEW_NOT_LOWER:${evidence.hash}:${evidenceView}:${certificate.toView}`);
   }
   if (!verifyEntityLeaderCertificate(env, state, evidence)) {
     throw new Error(`ENTITY_PREPARED_LEADER_INVALID:${evidence.hash}:${evidence.leader.view}`);
   }
-  const hashes = evidence.hashesToSign;
-  if (!hashes?.length || hashes[0]?.type !== 'entityFrame' || hashes[0]?.hash !== evidence.hash) {
-    throw new Error(`ENTITY_PREPARED_MANIFEST_INVALID:${evidence.hash}`);
+  const boardHash = computeAuthorityBoardHash(env, state.config);
+  if (
+    highQC.entityId.toLowerCase() !== state.entityId.toLowerCase() ||
+    highQC.parentFrameHash !== expectedParent ||
+    highQC.height !== evidence.height ||
+    highQC.frameHash.toLowerCase() !== evidence.hash.toLowerCase() ||
+    !verifyEntityBftQC(env, state.config, boardHash, highQC, 'prepare')
+  ) {
+    throw new Error(`ENTITY_PREPARED_HIGH_QC_INVALID:${evidence.hash}:${highQC.view}`);
   }
-  const normalized = normalizePrecommitBundles(
-    state.config,
-    evidence.collectedSigs ?? new Map(),
-    'ENTITY_PREPARED_EVIDENCE',
-  );
-  for (const [signerId, signatures] of normalized) {
-    if (
-      !verifyHashPrecommitSignatures(
-        env,
-        signerId,
-        hashes,
-        signatures,
-        'ENTITY_PREPARED_EVIDENCE',
-      )
-    ) {
-      throw new Error(`ENTITY_PREPARED_SIGNATURE_INVALID:${evidence.hash}:${signerId}`);
-    }
-  }
-  return normalized;
-};
-
-const mergePreparedFrameEvidence = (
-  groups: Map<string, PreparedFrameGroup>,
-  evidence: EntityFrame,
-  signatures: Map<string, string[]>,
-): void => {
-  const group = groups.get(evidence.hash) ?? {
-    frame: structuredClone(evidence),
-    signatures: new Map<string, string[]>(),
-  };
-  const { collectedSigs: _groupSignatures, ...groupBody } = group.frame;
-  const { collectedSigs: _evidenceSignatures, ...evidenceBody } = evidence;
-  if (!canonicalConsensusValuesEqual(groupBody, evidenceBody)) {
-    throw new Error(`ENTITY_PREPARED_BODY_CONFLICT:${evidence.hash}`);
-  }
-  for (const [signerId, signerSignatures] of signatures) {
-    const existing = group.signatures.get(signerId);
-    if (
-      existing &&
-      (existing.length !== signerSignatures.length ||
-        existing.some((signature, index) => signature !== signerSignatures[index]))
-    ) {
-      throw new Error(`ENTITY_PREPARED_SIGNER_EQUIVOCATION:${evidence.hash}:${signerId}`);
-    }
-    group.signatures.set(signerId, signerSignatures);
-  }
-  groups.set(evidence.hash, group);
 };
 
 export const selectPreparedFrameFromCertificate = (
   env: EntityRuntimeContext,
   state: EntityLeaderStateView,
   certificate: EntityLeaderCertificate,
-): EntityFrame | null => {
-  const groups = new Map<string, PreparedFrameGroup>();
-  let evidenceCount = 0;
+): SelectedPreparedEvidence | null => {
+  const candidates: SelectedPreparedEvidence[] = [];
   for (const vote of getCertificateSignedVotes(certificate).values()) {
-    const evidence = vote.preparedFrame;
-    if (!evidence) continue;
-    evidenceCount += 1;
-    const signatures = validatePreparedFrameEvidence(env, state, certificate, evidence);
-    mergePreparedFrameEvidence(groups, evidence, signatures);
+    if (Boolean(vote.highQC) !== Boolean(vote.preparedFrame)) {
+      throw new Error(`ENTITY_PREPARED_HIGH_QC_EVIDENCE_INCOMPLETE:${certificate.toView}`);
+    }
+    if (!vote.highQC || !vote.preparedFrame) continue;
+    validatePreparedFrameEvidence(env, state, certificate, vote.preparedFrame, vote.highQC);
+    candidates.push({ frame: vote.preparedFrame, highQC: cloneEntityBftQC(vote.highQC) });
   }
-  if (evidenceCount === 0) return null;
-
-  const prepared = Array.from(groups.values()).filter(
-    group => calculateQuorumPower(state.config, Array.from(group.signatures.keys())) >= state.config.threshold,
-  );
-  // A signed proposal below threshold is a vote, not a prepared certificate.
-  // Requiring every partial vote to reach quorum would let a vanished proposer
-  // permanently wedge view change after collecting only one validator vote.
-  // Invalid bodies/signatures still fail above; only valid sub-threshold
-  // evidence is safely abandoned by the certified higher view.
-  if (prepared.length === 0) return null;
-  const highestView = Math.max(...prepared.map(group => group.frame.leader.view));
-  const highest = prepared.filter(group => group.frame.leader.view === highestView);
-  if (highest.length !== 1) {
-    throw new Error(`ENTITY_PREPARED_CONFLICTING_QUORUMS:view=${highestView}:count=${highest.length}`);
+  if (candidates.length === 0) return null;
+  const highestView = Math.max(...candidates.map(entry => entry.highQC.view));
+  const atHighest = candidates.filter(entry => entry.highQC.view === highestView);
+  const firstHighest = atHighest[0];
+  if (!firstHighest) return null;
+  const selectedHash = firstHighest.frame.hash.toLowerCase();
+  if (atHighest.some(entry => entry.frame.hash.toLowerCase() !== selectedHash)) {
+    throw new Error(`ENTITY_PREPARED_CONFLICTING_QUORUMS:view=${highestView}`);
   }
-  highest[0]!.frame.collectedSigs = new Map(
-    Array.from(highest[0]!.signatures.entries()).sort(([left], [right]) => compareStableText(left, right)),
-  );
-  return highest[0]!.frame;
+  return firstHighest;
 };
 
 export const verifyEntityRelayCertificate = (
@@ -357,11 +294,12 @@ export const verifyEntityRelayCertificate = (
         certificate: relay,
       },
     })
-  )
+  ) {
     return false;
+  }
   try {
     const selected = selectPreparedFrameFromCertificate(env, state, relay);
-    return selected?.hash === frame.hash && relay.preparedFrameHash === frame.hash;
+    return selected?.frame.hash === frame.hash && relay.preparedFrameHash === frame.hash;
   } catch (error) {
     entityLog.warn('leader.relay_certificate_rejected', {
       error: error instanceof Error ? error.message : String(error),

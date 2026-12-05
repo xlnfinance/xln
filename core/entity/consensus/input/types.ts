@@ -96,10 +96,11 @@ export const commitEntityConsensusInput = (
 export const noopEntityConsensusInput = (
   context: ApplyEntityInputContext,
   reason: string,
+  emitOutbox = false,
 ): ApplyEntityInputResult => ({
   outcome: { kind: 'noop', reason },
   newState: context.workingReplica.state,
-  outputs: [],
+  outputs: emitOutbox ? context.entityOutbox : [],
   jOutputs: [],
   workingReplica: context.workingReplica,
   candidateEffects: [],

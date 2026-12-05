@@ -7,6 +7,7 @@ import {
   validateString,
 } from '../../../protocol/boundary/validation-primitives';
 import type { EntityLeaderTimeoutVote, EntityFrame } from '../../types';
+import { validateEntityBftQCShape } from '../leader/bft-votes';
 import { validateEntityTxs } from '../../tx-validation';
 import { assertEntityFrameEventByteBudget } from './events';
 import { validateJPrefixCertificate } from '../j-prefix/prefix-validation';
@@ -92,6 +93,9 @@ export const validateEntityLeaderVote = (
       `${context}.preparedFrame`,
     );
   }
+  if (vote['highQC'] !== undefined) {
+    validateEntityBftQCShape(vote['highQC'], `${context}.highQC`);
+  }
 };
 
 export const validateEntityLeaderCertificate = (
@@ -149,6 +153,9 @@ export const validateEntityLeaderCertificate = (
       `${context}.preparedFrameHash`,
     );
   }
+  if (certificate['highQC'] !== undefined) {
+    validateEntityBftQCShape(certificate['highQC'], `${context}.highQC`);
+  }
 };
 
 const validateFrameEvents = (
@@ -191,8 +198,8 @@ const validateFrameIdentityAndContext = (
     frame,
     [
       'height', 'parentFrameHash', 'stateRoot', 'authorityRoot', 'timestamp',
-      'entityContext', 'txs', 'events', 'hash', 'leader', 'jPrefixCertificate',
-      'hashesToSign', 'collectedSigs', 'hankos',
+      'entityContext', 'txs', 'events', 'hash', 'leader', 'commitQC',
+      'jPrefixCertificate', 'hashesToSign', 'collectedSigs', 'hankos',
     ],
     context,
   );
@@ -237,10 +244,13 @@ const validateFrameLeader = (
   const leader = validateObject(value, `${context}.leader`);
   rejectUnexpectedKeys(
     leader,
-    ['proposerSignerId', 'view', 'certificate', 'relayCertificate'],
+    ['proposerSignerId', 'view', 'prepareSignature', 'certificate', 'relayCertificate'],
     `${context}.leader`,
   );
   validateString(leader['proposerSignerId'], `${context}.leader.proposerSignerId`);
+  if (leader['prepareSignature'] !== undefined) {
+    validateString(leader['prepareSignature'], `${context}.leader.prepareSignature`);
+  }
   if (
     entityContext.proposerSignerId !== String(leader['proposerSignerId'])
   ) {
@@ -275,6 +285,9 @@ const validateFrameOptionalEvidence = (
       frame['jPrefixCertificate'],
       `${context}.jPrefixCertificate`,
     );
+  }
+  if (frame['commitQC'] !== undefined) {
+    validateEntityBftQCShape(frame['commitQC'], `${context}.commitQC`);
   }
   if ('newState' in frame || 'outputs' in frame || 'jOutputs' in frame) {
     throw new FinancialDataCorruptionError(
