@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons';
 import { tokenGlyph } from '../runtime/format';
 import { getTokenMeta, knownTokenIds, type TokenCatalogEntry } from '../runtime/token-meta';
@@ -34,10 +34,28 @@ export function TokenPicker({
   catalog?: readonly TokenCatalogEntry[];
 }) {
   const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
   const meta = getTokenMeta(tokenId, catalog);
   const tokenIds = knownTokenIds(catalog);
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (containerRef.current && event.target instanceof Node && !containerRef.current.contains(event.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [open]);
   return (
-    <div className="picker">
+    <div ref={containerRef} className="picker">
       <button
         type="button"
         className="pill"

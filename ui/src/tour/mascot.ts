@@ -11,7 +11,7 @@ export type TourMascotView = {
 };
 
 const COMPLETION_QUIPS: Record<string, string> = {
-  faucet: "i've grabbed your 100 test USD! ready to pay?",
+  faucet: "i've grabbed your 100 test USDC! ready to pay?",
   pay: 'done! zero L1 gas — ready to swap!',
   trade: 'swap filled! inspect your signed proof.',
   cross: 'cross-network route settled!',

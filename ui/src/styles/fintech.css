@@ -73,21 +73,19 @@
 /* 5-cell institutional balance sheet summary strip inside BalancePanel */
 .balance-sheet-strip {
 	display: grid;
-	grid-template-columns: repeat(5, minmax(0, 1fr));
+	grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+	gap: 1px;
 	margin-top: 16px;
 	border: 1px solid var(--line);
 	border-radius: var(--radius-m);
-	background: var(--surface-2);
+	background: var(--line);
 	overflow: hidden;
 }
 
 .bs-cell {
 	padding: 10px 12px;
 	min-width: 0;
-}
-
-.bs-cell + .bs-cell {
-	border-left: 1px solid var(--line);
+	background: var(--surface-2);
 }
 
 .bs-k {
@@ -100,8 +98,6 @@
 	text-transform: uppercase;
 	color: var(--ink-3);
 	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
 }
 
 .bs-v {
@@ -112,7 +108,7 @@
 	color: var(--display);
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
-	overflow: hidden;
+}
 	text-overflow: ellipsis;
 }
 

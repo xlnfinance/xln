@@ -206,13 +206,17 @@ export function Swap() {
     if (!assetsReady || (mode === 'cross' && !crossMarket)) return;
     const { base, quote } = bookMetadata;
     const selectedGive = side === 'ask' ? book.quoteTokenId : book.baseTokenId;
+    const rawCapacity = hub?.tokens.find(token => token.tokenId === selectedGive)?.derived.outCapacity ?? 0n;
+    const typedSameSpend = Boolean(parsedGive && parsedGive > 0n && (mode === 'cross' || selectedGive === giveTokenId));
+    const capacity =
+      rawCapacity > 0n && typedSameSpend && parsedGive && parsedGive < rawCapacity ? parsedGive : rawCapacity;
     // The target hub can own the book; spendable capacity still belongs to our source Account.
     const picked = pickBookLevel({
       side,
       level,
       baseDecimals: base.decimals,
       quoteDecimals: quote.decimals,
-      capacity: hub?.tokens.find(token => token.tokenId === selectedGive)?.derived.outCapacity ?? 0n,
+      capacity,
       ...(crossMarket ? { crossSourceIsBase: crossMarket.sourceIsBase } : {}),
     });
     if (!picked) return;
@@ -292,6 +296,10 @@ export function Swap() {
     assetsReady,
     sourceTokens.catalog,
   ]);
+  const crossQuoteHint = useMemo(() => {
+    if (mode !== 'cross' || !assetsReady || !crossMarket || !book || !parsedGive || parsedGive <= 0n) return null;
+    return quoteAtBestLevel(book, giveTokenId, wantTokenId, parsedGive, bookMetadata.base.decimals, bookMetadata.quote.decimals);
+  }, [mode, assetsReady, crossMarket, book, parsedGive, giveTokenId, wantTokenId, bookMetadata.base.decimals, bookMetadata.quote.decimals]);
   const parsedWant = useMemo(() => {
     if (!assetsReady) return null;
     try {
@@ -663,8 +671,26 @@ export function Swap() {
             </div>
             {mode === 'cross' || (giveText.trim() && !wantText.trim()) ? (
               <div className="note" style={{ marginTop: 8 }} data-testid="swap-quote-note">
-                {mode === 'cross'
-                  ? 'Enter the minimum amount you want on the destination network. This is a limit order, not a live cross-network quote. It may remain open until matching liquidity is available.'
+                {mode === 'cross' ? (
+                  <>
+                    Enter the minimum amount you want on the destination network. This is a limit order, not a live cross-network quote. It may remain open until matching liquidity is available.
+                    {crossQuoteHint ? (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+                        <span>
+                          Best book quote: ~{formatLimit(crossQuoteHint.want, wantMeta.decimals)} {wantMeta.symbol}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn quiet sm"
+                          data-testid="swap-use-cross-quote"
+                          onClick={() => setWantText(amountInputText(crossQuoteHint.want, wantMeta.decimals))}
+                        >
+                          Use quote
+                        </button>
+                      </div>
+                    ) : null}
+                  </>
+                )
                   : impliedWantText
                     ? `Quoted at the best price in the book right now. Type your own amount to set a limit; the order then rests on your account until ${hub?.label ?? 'the hub'} fills it.`
                     : `Set the amount you want. The order rests on your account at that price until ${hub?.label ?? 'the hub'} fills it.`}

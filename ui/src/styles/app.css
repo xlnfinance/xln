@@ -1650,6 +1650,9 @@ textarea.input.boxed {
 }
 
 .toast {
+	display: flex;
+	align-items: center;
+	gap: 10px;
 	background: var(--surface-2);
 	border: 1px solid var(--line-2);
 	border-radius: 12px;
@@ -1660,7 +1663,7 @@ textarea.input.boxed {
 	overflow-wrap: anywhere;
 }
 
-.toast button { pointer-events: auto; }
+.toast button { pointer-events: auto; flex-shrink: 0; }
 
 .toast-danger {
 	border-color: color-mix(in srgb, var(--dispute) 40%, transparent);

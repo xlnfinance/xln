@@ -125,15 +125,17 @@ function ActiveTour() {
               {finish ? 'Complete' : `${Math.min(index + 1, TOUR_STEPS.length - 1)} / ${TOUR_STEPS.length - 1}`}
             </span>
           </div>
-          <button
-            type="button"
-            className="tour-skip-btn"
-            aria-label="Pause tutorial"
-            data-testid="tour-exit"
-            onClick={() => setTour({ active: false })}
-          >
-            skip tour
-          </button>
+          {!finish ? (
+            <button
+              type="button"
+              className="tour-skip-btn"
+              aria-label="Pause tutorial"
+              data-testid="tour-exit"
+              onClick={() => setTour({ active: false })}
+            >
+              skip tour
+            </button>
+          ) : null}
         </div>
 
         <div className="tour-quote">

@@ -210,11 +210,20 @@ export function Receive() {
 							</div>
 						</div>
 					) : (
-						<div className="id-box" style={{ marginTop: 12 }}>
-							<span className="hash" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={walletHref}>
-								{walletHref}
-							</span>
-						</div>
+						<>
+							<div className="id-box" style={{ marginTop: 12 }}>
+								<span className="hash" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={walletHref}>
+									{walletHref}
+								</span>
+							</div>
+							<p className="note" style={{ marginTop: 6 }} data-testid="receive-handle-hint">
+								Set a single-word handle (e.g. homakov) in{' '}
+								<button type="button" className="more" onClick={() => navigate('/settings')}>
+									Settings
+								</button>{' '}
+								to share xln.finance/pay/name links.
+							</p>
+						</>
 					)}
 					<button type="button" className="btn primary" style={{ marginTop: 14, width: '100%' }} onClick={() => void copy(walletHref, 'Payment link')} data-testid="receive-copy-link">
 						<Icon name="link" size={14} /> Copy payment link
@@ -230,7 +239,7 @@ export function Receive() {
 					<details style={{ marginTop: 8 }}>
 						<summary className="note" style={{ cursor: 'pointer' }}>Other ways to share</summary>
 						<div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
-							<button type="button" className="btn quiet" style={{ flex: 1 }} onClick={() => void copy(invoice, 'Invoice')} title="The same request as plain text, for a wallet that has no browser">
+							<button type="button" className="btn quiet" style={{ flex: 1 }} onClick={() => void copy(invoice, 'Payment text')} title="The same request as plain text, for a wallet that has no browser">
 								Copy as text
 							</button>
 							<button type="button" className="btn quiet" style={{ flex: 1 }} onClick={() => void copy(deepLink, 'App link')} title="Opens the installed xln app directly">

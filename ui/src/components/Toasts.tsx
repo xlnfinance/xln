@@ -15,13 +15,13 @@ export function Toasts() {
 	return (
 		<div className="toasts" aria-live="polite">
 			{receipt && <div className="toast" data-testid="payment-notification" role="status">
-				<span>{facts?.sent ? 'Paid' : 'Received'} {amount}</span>
+				<span style={{ flex: 1, minWidth: 0 }}>{facts?.sent ? 'Paid' : 'Received'} {amount}</span>
 				<button type="button" className="btn quiet sm" data-testid="receipt-open" onClick={() => useReceipts.getState().open()}>Receipt</button>
 				<button type="button" className="icon-btn" aria-label="Dismiss payment notification" onClick={() => useReceipts.getState().dismissNotification()}>×</button>
 			</div>}
 			{toasts.map(toast => (
 				<div key={toast.id} className={`toast${toast.kind === 'danger' ? ' toast-danger' : ''}`} role={toast.kind === 'danger' ? 'alert' : 'status'} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-					{toast.kind === 'danger' ? explainWalletError(toast.text) : toast.text}
+					<span style={{ flex: 1, minWidth: 0 }}>{toast.kind === 'danger' ? explainWalletError(toast.text) : toast.text}</span>
 					<button type="button" className="icon-btn" aria-label="Dismiss notification" onClick={() => useApp.getState().dismissToast(toast.id)}>×</button>
 				</div>
 			))}

@@ -34,7 +34,7 @@ test('mascot celebrates completed steps, watches live exercises, and warns on mi
 
   const afterFaucet = tourMascotState(pay, context({ pathname: '/' }), 'faucet');
   expect(afterFaucet.mood).toBe('celebrate');
-  expect(afterFaucet.bubble).toContain('100 test USD');
+  expect(afterFaucet.bubble).toContain('100 test USDC');
 
   const paying = tourMascotState(
     pay,

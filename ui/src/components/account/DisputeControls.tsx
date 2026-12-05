@@ -11,6 +11,8 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 	const navigate = useNavigate();
 	const toast = useApp(s => s.toast);
 	const commandReady = useApp(s => s.commandReady);
+	const external = useApp(s => s.externalWallet);
+	const zeroGas = external !== null && external.native !== null && external.native <= 0n;
 	const [busy, setBusy] = useState(false);
 	const [confirmDispute, setConfirmDispute] = useState(false);
 	const counterpartyId = account.counterpartyId;
@@ -49,8 +51,8 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 								This account is frozen and the on-chain dispute start sits in your batch. Sign and send the batch from Home; the chain then opens the challenge
 								window.
 							</p>
-							<button type="button" className="btn" onClick={() => { onClose(); navigate('/'); }} data-testid="dispute-go-batch">
-								Go to the batch
+							<button type="button" className="btn primary" onClick={() => { onClose(); navigate('/'); }} data-testid="dispute-go-batch">
+								Go to batch &amp; sign
 							</button>
 						</>
 					) : dispute.phase === 'sent' ? (
@@ -79,36 +81,57 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 								Disputing freezes this account, withdraws your orders at the hub and puts the latest signed state on-chain. Use it when {account.label} stops
 								responding or refuses a settlement. It cannot be undone.
 							</p>
-							<ol className="note" style={{ margin: '0 0 12px', paddingLeft: 18, display: 'grid', gap: 4 }} data-testid="dispute-window-note">
-								<li>You start it: the latest page both of you signed goes on-chain with your next batch. The account freezes.</li>
-								<li>
-									{account.label} has <b>{formatDuration(accountSafety(account).theirResponseSeconds)}</b> to answer with a newer signed page. The newer page wins.
-								</li>
-								<li>When the window closes, your online wallet submits finalization automatically. Collateral and the debtor’s available reserve fund your payout; any unpaid remainder stays as debt.</li>
-							</ol>
 							{(() => {
 								const safety = accountSafety(account);
+								const totalWindowSeconds = safety.ourResponseSeconds + safety.theirResponseSeconds;
 								return (
-									<div className="dispute-figures" data-testid="dispute-figures">
-										<div className="kv">
-											<span className="k">Enforceable on-chain</span>
-											<span className="v num st-settled">{formatUsd(safety.securedUsd)}</span>
+									<>
+										<ol className="note" style={{ margin: '0 0 12px', paddingLeft: 18, display: 'grid', gap: 4 }} data-testid="dispute-window-note">
+											<li>You start it: confirming freezes this account and puts the latest mutually signed page into your Home batch.</li>
+											<li>
+												{account.label} has <b>{formatDuration(safety.theirResponseSeconds)}</b> to answer with a newer signed page
+												{totalWindowSeconds > safety.theirResponseSeconds
+													? ` (total on-chain challenge window: ${formatDuration(totalWindowSeconds)})`
+													: ''}.
+											</li>
+											<li>When the window closes, your unlocked wallet submits finalization using native gas. Collateral and the debtor’s available reserve fund your payout; any unpaid remainder stays as debt.</li>
+										</ol>
+										{zeroGas ? (
+											<p className="state st-dispute" style={{ marginBottom: 12 }} data-testid="dispute-zero-gas-warning">
+												On-chain dispute start and finalization require native gas (your signer wallet has 0). Fund gas on{' '}
+												<button type="button" className="more" onClick={() => { onClose(); navigate('/assets'); }}>
+													Assets
+												</button>{' '}
+												before broadcasting.
+											</p>
+										) : null}
+										<div className="dispute-figures" data-testid="dispute-figures">
+											<div className="kv">
+												<span className="k">Enforceable on-chain</span>
+												<span className="v num st-settled">{formatUsd(safety.securedUsd)}</span>
+											</div>
+											<div className="kv">
+												<span className="k">At risk · lost if {account.label} never pays</span>
+												<span className="v num" style={{ color: safety.riskUsd > 0 ? 'var(--risk)' : undefined }}>
+													{formatUsd(safety.riskUsd)}
+												</span>
+											</div>
+											<div className="kv">
+												<span className="k">You owe {account.label}</span>
+												<span className="v num">{formatUsd(safety.owedUsd)}</span>
+											</div>
+											<div className="kv">
+												<span className="k">Their answer window</span>
+												<span className="v num">{formatDuration(safety.theirResponseSeconds)}</span>
+											</div>
+											{totalWindowSeconds > safety.theirResponseSeconds ? (
+												<div className="kv">
+													<span className="k">Total challenge window</span>
+													<span className="v num">{formatDuration(totalWindowSeconds)}</span>
+												</div>
+											) : null}
 										</div>
-										<div className="kv">
-											<span className="k">At risk · lost if {account.label} never pays</span>
-											<span className="v num" style={{ color: safety.riskUsd > 0 ? 'var(--risk)' : undefined }}>
-												{formatUsd(safety.riskUsd)}
-											</span>
-										</div>
-										<div className="kv">
-											<span className="k">You owe {account.label}</span>
-											<span className="v num">{formatUsd(safety.owedUsd)}</span>
-										</div>
-										<div className="kv">
-											<span className="k">Their answer window</span>
-											<span className="v num">{formatDuration(safety.theirResponseSeconds)}</span>
-										</div>
-									</div>
+									</>
 								);
 							})()}
 							{!confirmDispute ? (
@@ -117,8 +140,8 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 								</button>
 							) : (
 								<div className="actions">
-									<button type="button" className="btn primary danger" disabled={busy || !commandReady} onClick={() => void run('Dispute prepared; the on-chain start joins your batch', async () => { await send([buildPrepareDisputeTx(counterpartyId)]); })} data-testid="dispute-prepare-confirm">
-										{busy ? 'Preparing…' : 'Yes, dispute'}
+									<button type="button" className="btn primary danger" disabled={busy || !commandReady} onClick={() => void run('Dispute queued in your Home batch', async () => { await send([buildPrepareDisputeTx(counterpartyId)]); })} data-testid="dispute-prepare-confirm">
+										{busy ? 'Preparing…' : 'Yes, freeze & queue dispute'}
 									</button>
 									<button type="button" className="btn ghost" disabled={busy} onClick={() => setConfirmDispute(false)}>
 										Keep the account

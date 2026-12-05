@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LENDING_TERM_MS } from '@xln/core/books/lend/state';
-import { MANAGE, PageHead } from '../components/PageHead';
+import { HOME, PageHead } from '../components/PageHead';
 import { LendingPositionSummary } from '../components/LendingPositionSummary';
 import { TokenIcon } from '../components/TokenPicker';
 import { LendingClose } from '../components/LendingClose';
@@ -42,8 +42,11 @@ export function Lending() {
 	const [tokenId, setTokenId] = useState<number>(selectedTokenId);
 	const [side, setSide] = useState<'lend' | 'borrow'>('lend');
 	const [amountText, setAmountText] = useState('');
-	const [termId, setTermId] = useState<TermId>('demand');
-	const [rateText, setRateText] = useState(side === 'lend' ? '100' : '250');
+	const [lendTermId, setLendTermId] = useState<TermId>('demand');
+	const [borrowTermId, setBorrowTermId] = useState<TermId>('1d');
+	const termId = side === 'lend' ? lendTermId : borrowTermId;
+	const setTermId = side === 'lend' ? setLendTermId : setBorrowTermId;
+	const [rateText, setRateText] = useState('100');
 	const stateKey = `${hubId}:${wallet.entityId}:${tokenId}`;
 	const [snapshot, setSnapshot] = useState<{ key: string; state: LendingState | null; error: string } | null>(null);
 	// Changing selection hides the old result in this render, before effects or HTTP complete.
@@ -168,7 +171,7 @@ export function Lending() {
 		<div className="screen fade-in">
 			<PageHead
 				title="Lending"
-				parent={MANAGE}
+				parent={HOME}
 			/>
 			<details className="disclosure"><summary>How lending works — with an example</summary><p className="note">{walletHelp.lendingBalance}</p></details>
 			{wallet.frame?.activeEntity?.core.profile?.isHub === true && <BankLendingPolicy wallet={wallet} />}
@@ -204,12 +207,28 @@ export function Lending() {
 								<button type="button" role="tab" aria-selected={side === 'lend'} className={side === 'lend' ? 'active' : ''} onClick={() => { setSide('lend'); setRateText('100'); }} data-testid="lend-side-lend">
 									Lend
 								</button>
-								<button type="button" role="tab" aria-selected={side === 'borrow'} className={side === 'borrow' ? 'active' : ''} onClick={() => { setSide('borrow'); setRateText('250'); if (termId === 'demand') setTermId('1d'); }} data-testid="lend-side-borrow">
+								<button type="button" role="tab" aria-selected={side === 'borrow'} className={side === 'borrow' ? 'active' : ''} onClick={() => { setSide('borrow'); setRateText('250'); }} data-testid="lend-side-borrow">
 									Borrow
 								</button>
 							</div>
 							<div className="field">
-								<span className="field-label">{side === 'lend' ? 'Amount to lend' : 'Amount to borrow'}</span>
+								<div className="field-head">
+									<span className="field-label">{side === 'lend' ? 'Amount to lend' : 'Amount to borrow'}</span>
+									{side === 'lend' && hub ? (() => {
+										const lendSpendable = hub.tokens.find(token => token.tokenId === tokenId)?.derived.outCapacity ?? 0n;
+										return lendSpendable > 0n ? (
+											<button
+												type="button"
+												className="btn quiet num"
+												style={{ fontSize: 12 }}
+												onClick={() => setAmountText(formatAmount(lendSpendable, meta.decimals, meta.decimals))}
+												data-testid="lend-max"
+											>
+												Max {formatMoney(lendSpendable, meta.decimals)} {meta.symbol}
+											</button>
+										) : null;
+									})() : null}
+								</div>
 								<div className="field-row">
 									<input className="input big" placeholder="0.00" inputMode="decimal" value={amountText} onChange={event => setAmountText(event.target.value)} data-testid="lend-amount" />
 									<span className="muted">{meta.symbol}</span>
