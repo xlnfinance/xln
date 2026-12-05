@@ -1,4 +1,5 @@
 import { createStructuredLogger } from '../../support/logger';
+import { runtimeIsBrowser } from '../../support/process/runtime-process';
 import type { RuntimeInput, RuntimeReplica } from '../types';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
 
@@ -44,5 +45,49 @@ export const notifyRuntimeFrameCommitted = (
         height: env.state.height,
       });
     }
+  }
+};
+
+type RuntimeSyncChannel = NonNullable<NonNullable<RuntimeReplica['infrastructure']>['runtimeSyncChannel']>;
+
+type RuntimeSyncNotificationOptions = {
+  enabled?: boolean;
+  createChannel?: (name: string) => RuntimeSyncChannel;
+};
+
+/**
+ * Broadcast is an operational effect after the WAL commit, never part of it.
+ * A broken browser channel is visible in Runtime state but cannot turn a
+ * durable financial frame into an apparent rollback.
+ */
+export const notifyRuntimeSyncAfterCommit = (
+  env: RuntimeReplica,
+  options: RuntimeSyncNotificationOptions = {},
+): Error | null => {
+  const enabled = options.enabled ?? runtimeIsBrowser;
+  if (!enabled || !env.runtimeId) return null;
+  const state = ensureRuntimeInfrastructure(env);
+  try {
+    const createChannel =
+      options.createChannel ??
+      ((name: string): RuntimeSyncChannel => new BroadcastChannel(name));
+    state.runtimeSyncChannel ??= createChannel('xln-runtime-sync');
+    state.runtimeSyncChannel.postMessage({ runtimeId: env.runtimeId, height: env.state.height });
+    delete state.runtimeSyncNotificationFailure;
+    return null;
+  } catch (cause) {
+    const notificationError = new Error(`RUNTIME_SYNC_NOTIFICATION_FAILED:height=${env.state.height}`, { cause });
+    let reportedError: Error = notificationError;
+    try {
+      state.runtimeSyncChannel?.close();
+    } catch (closeCause) {
+      reportedError = new AggregateError(
+        [notificationError, closeCause],
+        `RUNTIME_SYNC_NOTIFICATION_AND_CLOSE_FAILED:height=${env.state.height}`,
+      );
+    }
+    state.runtimeSyncChannel = null;
+    state.runtimeSyncNotificationFailure = { height: env.state.height, message: reportedError.message };
+    return reportedError;
   }
 };

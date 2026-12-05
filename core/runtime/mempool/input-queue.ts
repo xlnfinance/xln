@@ -196,3 +196,38 @@ export const enqueueRuntimeInput = (env: RuntimeReplica, runtimeInput: RuntimeIn
     ingressTimestamp,
   );
 };
+
+const defaultInputQueueDeps: RuntimeInputQueueDeps = {
+  ensureRuntimeInfrastructure,
+  requestRuntimeLoopWake,
+};
+
+export const enqueueRuntimeInputs = (
+  env: RuntimeReplica,
+  inputs?: EntityInput[],
+  runtimeTxs?: RuntimeTx[],
+  jInputs?: JInput[],
+  explicitTimestamp?: number,
+  options: RuntimeInputQueueOptions = {},
+): void => {
+  enqueueRuntimeInputsWithDeps(
+    env,
+    defaultInputQueueDeps,
+    inputs,
+    runtimeTxs,
+    jInputs,
+    explicitTimestamp,
+    options,
+  );
+};
+
+export const enqueueRuntimeContinuation = (
+  env: RuntimeReplica,
+  inputs?: EntityInput[],
+  runtimeTxs?: RuntimeTx[],
+  jInputs?: JInput[],
+  explicitTimestamp?: number,
+): void => enqueueRuntimeInputs(env, inputs, runtimeTxs, jInputs, explicitTimestamp, {
+  acceptedBeforeQuiesce: true,
+  localContinuation: true,
+});

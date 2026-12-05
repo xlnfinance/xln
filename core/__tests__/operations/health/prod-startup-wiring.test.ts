@@ -999,7 +999,7 @@ describe('production startup wiring', () => {
     const runtimeSource = readFileSync(join(repoRoot, 'core/runtime/composition.ts'), 'utf8');
     const frameDispatchSource = readFileSync(join(repoRoot, 'core/runtime/frame/dispatch.ts'), 'utf8');
     const framePreparationSource = readFileSync(join(repoRoot, 'core/runtime/frame/lifecycle/prepare.ts'), 'utf8');
-    const runtimeLoopWorkSource = readFileSync(join(repoRoot, 'core/runtime/loop/loop-work.ts'), 'utf8');
+    const runtimeLoopWorkSource = readFileSync(join(repoRoot, 'core/runtime/mempool/work.ts'), 'utf8');
     const runtimeLoopLifecycleSource = readFileSync(join(repoRoot, 'core/runtime/loop/loop-lifecycle.ts'), 'utf8');
     expect(runtimeLoopLifecycleSource).toContain(
       'const tickDelayMs = Math.max(0, Math.floor(Number(config?.tickDelayMs ?? 0)));',

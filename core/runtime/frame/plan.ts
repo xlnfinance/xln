@@ -5,8 +5,8 @@ import type {
   RuntimeOutputRoutingDeps,
 } from '../delivery/topology/output-routing';
 import { applyRecoveryRuntimeOutputPlan } from '../delivery/recovery-output';
-import { enqueueRuntimeContinuation } from '../loop/loop-envelope';
-import { generateHookPings } from '../loop/loop-work';
+import { enqueueRuntimeContinuation } from '../mempool/input-queue';
+import { generateHookPings } from '../mempool/work';
 import type { RuntimeProcessProfile } from './process-profile';
 import type { PreparedOutputGraph } from '../delivery/prepared-output';
 

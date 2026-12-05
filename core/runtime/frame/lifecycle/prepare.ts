@@ -13,7 +13,7 @@ import {
   applyEntityInputFrameCap,
   applyEntityTxFrameCap,
   prioritizeJEventFrame,
-} from '../../loop/loop-work';
+} from '../../mempool/work';
 import { attachCarriedJScanTips } from '../../mempool/j-scan-carry';
 import { LIMITS } from '../../../config/constants';
 import type { FrameExecutionState } from '../intake/execution-state';

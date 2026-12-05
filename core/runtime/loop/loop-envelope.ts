@@ -1,11 +1,6 @@
 import { Level } from 'level';
 import { reportFatalLoopError } from './loop-failure';
 import { createStructuredLogger } from '../../support/logger.ts';
-import {
-  enqueueRuntimeInputsWithDeps,
-  requestRuntimeLoopWake,
-  type RuntimeInputQueueOptions,
-} from '../mempool/input-queue.ts';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope.ts';
 import {
   getRuntimeWalDb,
@@ -16,13 +11,15 @@ import {
   tryOpenStorageDb,
   type StorageDbRole,
 } from '../../node/storage/runtime-dbs.ts';
-import type { EntityInput } from '../../entity/types.ts';
-import type { RuntimeReplica, RuntimeTx } from '../types.ts';
-import type { JInput } from '../../jurisdiction/machine/input.ts';
+import type { RuntimeReplica } from '../types.ts';
+
+export {
+  enqueueRuntimeContinuation,
+  enqueueRuntimeInputs,
+} from '../mempool/input-queue.ts';
 
 const infrastructureLog = createStructuredLogger('runtime.envelope');
 const storageDeps = { ensureRuntimeInfrastructure };
-const inputQueueDeps = { ensureRuntimeInfrastructure, requestRuntimeLoopWake };
 
 export const getRuntimeStorageDb = (
   env: RuntimeReplica,
@@ -105,28 +102,6 @@ export const waitForRuntimeLoopWakeOrTimeout = async (
     timeoutId = setTimeout(finish, timeoutMs);
   });
 };
-
-export const enqueueRuntimeInputs = (
-  env: RuntimeReplica,
-  inputs?: EntityInput[],
-  runtimeTxs?: RuntimeTx[],
-  jInputs?: JInput[],
-  explicitTimestamp?: number,
-  options: RuntimeInputQueueOptions = {},
-): void => {
-  enqueueRuntimeInputsWithDeps(env, inputQueueDeps, inputs, runtimeTxs, jInputs, explicitTimestamp, options);
-};
-
-export const enqueueRuntimeContinuation = (
-  env: RuntimeReplica,
-  inputs?: EntityInput[],
-  runtimeTxs?: RuntimeTx[],
-  jInputs?: JInput[],
-  explicitTimestamp?: number,
-): void => enqueueRuntimeInputs(env, inputs, runtimeTxs, jInputs, explicitTimestamp, {
-  acceptedBeforeQuiesce: true,
-  localContinuation: true,
-});
 
 export const tryOpenRuntimeInfraDb = async (env: RuntimeReplica): Promise<boolean> => {
   // `storage.enabled=false` means the whole Runtime is ephemeral. Opening the

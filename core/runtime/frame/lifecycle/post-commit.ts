@@ -8,7 +8,7 @@ import { getWallClockMs } from '../../../support/time';
 import { dispatchCommittedEntityOutputs, runCommittedRecoveryBarrier } from '../dispatch';
 import type { RuntimeFrameOutputPlan } from '../plan';
 import type { RuntimeProcessProfile } from '../process-profile';
-import { enqueueRuntimeContinuation } from '../../loop/loop-envelope';
+import { enqueueRuntimeContinuation } from '../../mempool/input-queue';
 import { notifyRuntimeStateChanged } from '../notifications';
 import type { RuntimeOutputRoutingDeps } from '../../delivery/topology/output-routing';
 
