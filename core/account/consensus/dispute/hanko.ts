@@ -18,6 +18,63 @@ export type ValidatedCounterpartyDisputeHanko = {
   hash: string;
   proofBodyHash: string;
   proposerIsLeft: boolean;
+  usedPreviousBoard?: boolean;
+};
+
+export const hasStoredCounterpartyDispute = (account: AccountReplica): boolean => Boolean(
+  account.counterpartyDisputeHash
+  || account.counterpartyDisputeProofBodyHash
+  || account.counterpartyDisputeProofNonce !== undefined,
+);
+
+export const advanceCounterpartyBoardHankoRefresh = (
+  account: AccountReplica,
+  certifiedBoard: AccountInputSecurityContext['counterpartyCertifiedBoard'],
+  frameHeight: number,
+  frameHash: string,
+  frameUsedPreviousBoard: boolean,
+  validatedDisputeHanko: ValidatedCounterpartyDisputeHanko | undefined,
+): void => {
+  if (!certifiedBoard || certifiedBoard.boardEpoch < 1 || frameUsedPreviousBoard) return;
+  const disputeIsCurrent = validatedDisputeHanko
+    ? !validatedDisputeHanko.usedPreviousBoard
+    : !hasStoredCounterpartyDispute(account)
+      || (account.counterpartyBoardHankoRefresh !== undefined
+        && account.counterpartyBoardHankoRefresh.boardEpoch >= certifiedBoard.boardEpoch);
+  if (!disputeIsCurrent) return;
+  if (
+    account.counterpartyBoardHankoRefresh
+    && account.counterpartyBoardHankoRefresh.boardEpoch > certifiedBoard.boardEpoch
+  ) {
+    return;
+  }
+  account.counterpartyBoardHankoRefresh = {
+    boardEpoch: certifiedBoard.boardEpoch,
+    frameHeight,
+    frameHash: frameHash.toLowerCase(),
+  };
+};
+
+const verifyDisputeHankoAuthority = async (
+  securityContext: AccountInputSecurityContext,
+  hanko: string,
+  expectedHash: string,
+  expectedEntityId: string,
+  allowPreviousBoard: boolean,
+): Promise<{ valid: boolean; usedPreviousBoard: boolean }> => {
+  const registeredBoardHash = securityContext.counterpartyCertifiedBoard?.boardHash;
+  const verified = await securityContext.verifyHanko(
+    hanko,
+    expectedHash,
+    expectedEntityId,
+    registeredBoardHash
+      ? { registeredBoardHash, allowPreviousBoard }
+      : { allowPreviousBoard },
+  );
+  const valid = Boolean(
+    verified.valid && verified.entityId?.toLowerCase() === expectedEntityId.toLowerCase(),
+  );
+  return { valid, usedPreviousBoard: valid && verified.usedPreviousBoard === true };
 };
 
 export type LocalDisputeDraft = {
@@ -123,16 +180,12 @@ export const validateCounterpartyDisputeHanko = async (
     );
   }
 
-  const { valid } = await securityContext.verifyHanko(
+  const { valid, usedPreviousBoard } = await verifyDisputeHankoAuthority(
+    securityContext,
     disputeHanko.hanko,
     expectedHash,
     input.fromEntityId,
-    {
-      ...(securityContext.counterpartyCertifiedBoard
-        ? { registeredBoardHash: securityContext.counterpartyCertifiedBoard.boardHash }
-        : {}),
-      allowPreviousBoard,
-    },
+    allowPreviousBoard,
   );
   if (!valid) {
     throw new AccountInputEvidenceError(
@@ -147,6 +200,7 @@ export const validateCounterpartyDisputeHanko = async (
     hash: expectedHash,
     proofBodyHash: disputeHanko.proofBodyHash,
     proposerIsLeft: disputeHanko.proposerIsLeft,
+    ...(usedPreviousBoard ? { usedPreviousBoard: true } : {}),
   };
 };
 

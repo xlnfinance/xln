@@ -83,7 +83,7 @@ export type AccountConsensusContext = Readonly<{
     hash: string,
     expectedEntityId: string,
     authority?: { registeredBoardHash?: string; allowPreviousBoard?: boolean },
-  ): Promise<{ valid: boolean; entityId: string | null }>;
+  ): Promise<{ valid: boolean; entityId: string | null; usedPreviousBoard?: boolean }>;
   resolveSettlementBoardAuthority(
     sourceEntityId: string,
     certifiedBoardHash?: string,

@@ -548,3 +548,49 @@ test('board Hanko refresh deadlines beyond the J batch dispute-start cap re-arm,
   expect(rearmed).toEqual([jobs.at(-1)!.id]);
   expect(result.newState.crontabState?.hooks.get(rearmed[0]!)?.triggerAt).toBe(state.timestamp + 1);
 });
+
+test('stale height counterparty refresh does not disarm deadline watchdog after frame advances (4A4)', async () => {
+  const signerId = deriveSignerAddressSync('counterparty-boardHankoRefresh-stale-height', '1').toLowerCase();
+  const sourceEntityId = digest(33_001);
+  const counterpartyId = digest(33_002);
+  const env = createEmptyEnv('counterparty-boardHankoRefresh-stale-height');
+  const state = makeState(sourceEntityId, signerId, jurisdiction);
+  state.timestamp = 80_000;
+  state.crontabState = initCrontab();
+  const account = makeCommittedAccount(sourceEntityId, counterpartyId, digest(33_004));
+  account.currentHeight = 2;
+  account.currentFrame = {
+    ...account.currentFrame,
+    height: 2,
+    stateHash: digest(33_004),
+  };
+  account.counterpartyBoardHankoRefresh = {
+    boardEpoch: 1,
+    frameHeight: 1,
+    frameHash: digest(33_003),
+  };
+  putCommittedAccount(state, counterpartyId, account);
+  const hookId = counterpartyBoardHankoRefreshDeadlineHookId(counterpartyId, 1);
+  scheduleHook(state.crontabState, {
+    id: hookId,
+    triggerAt: state.timestamp,
+    type: 'counterparty_board_hanko_refresh_deadline',
+    data: { accountId: counterpartyId, boardEpoch: 1 },
+  });
+
+  const result = await handleScheduledWakeEntityTx(
+    env,
+    createEntityFrameCandidateState(state),
+    scheduledWakeForId(state, signerId, hookId),
+    false,
+  );
+
+  const prepared = (result.approvedEntityTxs ?? []).filter(tx => tx.type === 'prepareDispute');
+  expect(prepared).toEqual([{
+    type: 'prepareDispute',
+    data: {
+      counterpartyEntityId: counterpartyId,
+      description: 'counterparty-board-hanko-refresh-deadline-expired',
+    },
+  }]);
+});

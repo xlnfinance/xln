@@ -7,6 +7,7 @@ import type { AccountInputSecurityContext } from '../dispute/deadline-policy';
 import { accountInputAck, accountInputProposal } from '../flush';
 import { runPostFrameAutoRebalanceCheck } from '../helpers';
 import {
+  advanceCounterpartyBoardHankoRefresh,
   getDisputeHankoRequirementError,
   storeCounterpartyDisputeHanko,
   type ValidatedCounterpartyDisputeHanko,
@@ -36,6 +37,7 @@ type PendingAckCertificateResult =
     ack: AccountAckFrame;
     ackHanko: string;
     frameHash: string;
+    usedPreviousBoard: boolean;
   }
   | { kind: 'return'; result: HandleAccountInputResult };
 
@@ -164,6 +166,73 @@ export const handleImmediatePredecessorAck = async (
   return accountInputApplied({ events });
 };
 
+const verifyPendingAckSignature = async (
+  account: AccountReplica,
+  ack: AccountAckFrame,
+  ackHanko: string,
+  frameHash: string,
+  ackHeight: number,
+  events: string[],
+  securityContext: AccountInputSecurityContext,
+): Promise<PendingAckCertificateResult> => {
+  const expectedEntity = account.proofHeader.toEntity;
+  ackLog.debug('hanko.verify', { height: ackHeight, frame: shortHash(frameHash) });
+  // An ACK is the second half of the certificate for an already-authored
+  // pending frame, not authority to propose fresh financial movement. A lost
+  // ACK may cross a board rotation; rejecting its exact previous-board Hanko
+  // would strand the proposer, so we accept previous-board grace here while
+  // letting usedPreviousBoard keep counterpartyBoardHankoRefresh armed.
+  const verified = await timePerfPhase(
+    'account.verify.ackHanko',
+    () => securityContext.verifyHanko(
+      ackHanko,
+      frameHash,
+      expectedEntity,
+      securityContext.counterpartyCertifiedBoard
+        ? {
+            registeredBoardHash: securityContext.counterpartyCertifiedBoard.boardHash,
+            allowPreviousBoard: true,
+          }
+        : { allowPreviousBoard: true },
+    ),
+  );
+  if (!verified.valid) {
+    return {
+      kind: 'return',
+      result: rejectAccountInput(
+        'ACCOUNT_INPUT_ACK_CERTIFICATE_INVALID',
+        'Invalid ACK hanko signature',
+        events,
+      ),
+    };
+  }
+  if (
+    !verified.entityId
+    || verified.entityId.toLowerCase() !== expectedEntity.toLowerCase()
+  ) {
+    return {
+      kind: 'return',
+      result: rejectAccountInput(
+        'ACCOUNT_INPUT_ACK_CERTIFICATE_INVALID',
+        `ACK hanko entityId mismatch: got ${verified.entityId?.slice(-4)}, ` +
+          `expected ${expectedEntity.slice(-4)}`,
+        events,
+      ),
+    };
+  }
+  ackLog.debug('hanko.verified', {
+    from: shortId(verified.entityId),
+    height: ackHeight,
+  });
+  return {
+    kind: 'continue',
+    ack,
+    ackHanko,
+    frameHash,
+    usedPreviousBoard: verified.usedPreviousBoard === true,
+  };
+};
+
 const verifyPendingAckCertificate = async (
   account: AccountReplica,
   pendingFrame: NonNullable<AccountReplica['pendingFrame']>,
@@ -211,58 +280,7 @@ const verifyPendingAckCertificate = async (
       ),
     };
   }
-  const ackHanko = ack.frameHanko;
-
-  const expectedEntity = account.proofHeader.toEntity;
-  ackLog.debug('hanko.verify', { height: ackHeight, frame: shortHash(frameHash) });
-  // An ACK is the second half of the certificate for an already-authored
-  // pending frame, not authority to propose fresh financial movement. A lost
-  // ACK may cross a board rotation; rejecting its exact previous-board Hanko
-  // would strand the proposer even though the peer committed these bytes.
-  // Fresh frame proposals remain current-board-only in preflight.ts.
-  const verified = await timePerfPhase(
-    'account.verify.ackHanko',
-    () => securityContext.verifyHanko(
-      ackHanko,
-      frameHash,
-      expectedEntity,
-      securityContext.counterpartyCertifiedBoard
-        ? {
-            registeredBoardHash: securityContext.counterpartyCertifiedBoard.boardHash,
-            allowPreviousBoard: true,
-          }
-        : { allowPreviousBoard: true },
-    ),
-  );
-  if (!verified.valid) {
-    return {
-      kind: 'return',
-      result: rejectAccountInput(
-        'ACCOUNT_INPUT_ACK_CERTIFICATE_INVALID',
-        'Invalid ACK hanko signature',
-        events,
-      ),
-    };
-  }
-  if (
-    !verified.entityId
-    || verified.entityId.toLowerCase() !== expectedEntity.toLowerCase()
-  ) {
-    return {
-      kind: 'return',
-      result: rejectAccountInput(
-        'ACCOUNT_INPUT_ACK_CERTIFICATE_INVALID',
-        `ACK hanko entityId mismatch: got ${verified.entityId?.slice(-4)}, ` +
-          `expected ${expectedEntity.slice(-4)}`,
-        events,
-      ),
-    };
-  }
-  ackLog.debug('hanko.verified', {
-    from: shortId(verified.entityId),
-    height: ackHeight,
-  });
-  return { kind: 'continue', ack, ackHanko, frameHash };
+  return verifyPendingAckSignature(account, ack, ack.frameHanko, frameHash, ackHeight, events, securityContext);
 };
 
 const applyPendingFrameTransactions = async (
@@ -313,6 +331,8 @@ const installPendingFrameCommit = (
   ackHanko: string,
   validatedDisputeHanko: ValidatedCounterpartyDisputeHanko | undefined,
   committedFrames: AccountCommittedFrame[],
+  securityContext: AccountInputSecurityContext,
+  ackUsedPreviousBoard: boolean,
 ): number => {
   installCommittedAccountFrameHead(account, pendingFrame);
   // The ACK is the second half of this bilateral certificate. It must survive
@@ -325,6 +345,14 @@ const installPendingFrameCommit = (
       from: shortId(input.fromEntityId),
     });
   }
+  advanceCounterpartyBoardHankoRefresh(
+    account,
+    securityContext.counterpartyCertifiedBoard,
+    pendingFrame.height,
+    pendingFrame.stateHash,
+    ackUsedPreviousBoard,
+    validatedDisputeHanko,
+  );
   committedFrames.push({
     frame: account.currentFrame,
     proposerIsLeft: account.proofHeader.fromEntity.toLowerCase() === account.state.leftEntity.toLowerCase(),
@@ -433,6 +461,8 @@ export const handlePendingAckFrame = async (
     certificate.ackHanko,
     validatedDisputeHanko,
     committedFrames,
+    securityContext,
+    certificate.usedPreviousBoard,
   );
   events.push(`✅ Frame ${ackHeight} confirmed and committed`);
   await queuePostAckWork(

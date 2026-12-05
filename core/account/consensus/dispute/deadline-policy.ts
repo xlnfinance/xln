@@ -23,7 +23,7 @@ export type AccountInputSecurityContext = {
     hash: string,
     expectedEntityId: string,
     authority?: { registeredBoardHash?: string; allowPreviousBoard?: boolean },
-  ): Promise<{ valid: boolean; entityId: string | null }>;
+  ): Promise<{ valid: boolean; entityId: string | null; usedPreviousBoard?: boolean }>;
 };
 
 export type IncomingDeadlineViolation = {

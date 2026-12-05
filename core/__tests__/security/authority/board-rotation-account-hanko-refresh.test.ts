@@ -14,7 +14,10 @@ import {
   applyBoardRotationHankoRefreshMigrations,
   buildBoardRotationHankoRefreshDrafts,
 } from '../../../entity/tx/state-effects/board-rotation-hanko-refresh';
-import { buildQuorumHanko } from '../../../hanko/signing';
+import { getAccountStateDomain } from '../../../account/consensus/helpers';
+import { computeFrameHash } from '../../../account/consensus/frame/hash';
+import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
+import { buildQuorumHanko, getEntityConfigBoardHash } from '../../../hanko/signing';
 import { createEmptyEnv } from '../../../runtime';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { hydrateAccountDocFromStorage } from '../../../node/storage/read/hydration';
@@ -808,4 +811,311 @@ test('certified counterparty board activation arms an exact 24-hour board Hanko 
     data: { accountId: counterpartyId, boardEpoch: 1 },
   });
   expect(applied.newState.accounts.get(counterpartyId)?.boardHankoRefreshMigration).toBeUndefined();
+});
+
+const installCertifiedCounterpartyRotation = async (
+  env: ReturnType<typeof createEmptyEnv>,
+  observerId: string,
+  observerSigner: string,
+  counterpartyId: string,
+  oldBoardHash: string,
+  newBoardHash: string,
+): Promise<{ oldState: EntityState; observerState: EntityState; jurisdiction: JurisdictionConfig }> => {
+  const jurisdiction = {
+    name: 'board-rotation-dispute-evasion',
+    address: 'http://127.0.0.1:8545',
+    chainId: 31_337,
+    depositoryAddress: addr('d1'),
+    entityRegistryAddress: addr('e1'),
+  } satisfies JurisdictionConfig;
+  let state = makeState(observerId, observerSigner, jurisdiction);
+  state.timestamp = 1_700_000_000_000;
+  const apply = async (event: JurisdictionEvent): Promise<EntityState> =>
+    (await applyJEventRange(state, {
+      from: observerSigner,
+      jurisdictionRef: '',
+      event,
+      observedAt: event.blockNumber,
+      blockNumber: event.blockNumber,
+      blockHash: event.blockHash,
+    }, env)).newState;
+  state = await apply({
+    type: 'FoundationBootstrapped',
+    blockNumber: 1,
+    blockHash: digest('01'),
+    transactionHash: digest('11'),
+    logIndex: 0,
+    data: {
+      recipient: addr('f1'),
+      boardHash: digest('31'),
+      controlTokenId: '2',
+      dividendTokenId: '3',
+    },
+  });
+  const oldState = await apply({
+    type: 'EntityRegistered',
+    blockNumber: 2,
+    blockHash: digest('02'),
+    transactionHash: digest('12'),
+    logIndex: 0,
+    data: { entityId: counterpartyId, entityNumber: '2', boardHash: oldBoardHash },
+  });
+  state = oldState;
+  const observerState = await apply({
+    type: 'BoardActivated',
+    blockNumber: 3,
+    blockHash: digest('03'),
+    transactionHash: digest('13'),
+    logIndex: 7,
+    data: {
+      entityId: counterpartyId,
+      previousBoardHash: oldBoardHash,
+      newBoardHash,
+      previousBoardValidUntil: '1700604800',
+      boardEpoch: '1',
+    },
+  });
+  return { oldState, observerState, jurisdiction };
+};
+
+test('board Hanko refresh rejects omitting disputeHanko when counterparty dispute proof is stored (4A1)', async () => {
+  const env = createEmptyEnv('board-rotation-4a1');
+  const signerId = deriveSignerAddressSync('board-rotation-4a1', '1').toLowerCase();
+  registerSignerKey(env, signerId, deriveSignerKeySync('board-rotation-4a1', '1'));
+  const sourceEntityId = generateLazyEntityId([signerId], 1n).toLowerCase();
+  const receiverEntityId = digest('91');
+  const frameHash = digest('a9');
+  const config = {
+    mode: 'proposer-based' as const,
+    threshold: 1n,
+    validators: [signerId],
+    shares: { [signerId]: 1n },
+  };
+  const frameHanko = await buildQuorumHanko(env, sourceEntityId, frameHash, [{
+    signerId,
+    signature: await signAccountFrame(env, signerId, frameHash),
+  }], config);
+  const account = makeAccount(receiverEntityId, sourceEntityId);
+  account.currentHeight = 4;
+  account.currentFrame = { ...account.currentFrame, height: 4, stateHash: frameHash };
+  account.counterpartyFrameHanko = '0x01';
+  account.counterpartyDisputeHash = digest('d1');
+  account.counterpartyDisputeProofBodyHash = digest('d2');
+  account.counterpartyDisputeProofNonce = 3;
+  account.counterpartyDisputeProofProposerIsLeft = false;
+  account.counterpartyDisputeProofHanko = '0x02';
+
+  const rejected = await applyAccountInput(
+    createAccountConsensusContext(env),
+    account,
+    {
+      kind: 'board_hanko_refresh',
+      fromEntityId: sourceEntityId,
+      toEntityId: receiverEntityId,
+      domain: { ...account.state.domain },
+      disputeConfig: { ...account.state.disputeConfig },
+      boardHankoRefresh: { height: 4, frameHash, frameHanko, boardEpoch: 1 },
+    },
+    certifiedHankoRefreshContext(env, sourceEntityId, 1),
+  );
+
+  expect(rejected.ok).toBe(false);
+  expect(accountInputFailureMessage(rejected)).toContain('ACCOUNT_BOARD_HANKO_REFRESH_DISPUTE_HANKO_MISSING');
+  expect(account.counterpartyBoardHankoRefresh).toBeUndefined();
+});
+
+test('fresh proposal and standalone dispute reject previous-board disputeHanko after rotation (4A2)', async () => {
+  const env = createEmptyEnv('board-rotation-4a2');
+  const oldSigner = deriveSignerAddressSync('board-rotation-4a2', 'old').toLowerCase();
+  const newSigner = deriveSignerAddressSync('board-rotation-4a2', 'new').toLowerCase();
+  const observerSigner = deriveSignerAddressSync('board-rotation-4a2', 'obs').toLowerCase();
+  registerSignerKey(env, oldSigner, deriveSignerKeySync('board-rotation-4a2', 'old'));
+  registerSignerKey(env, newSigner, deriveSignerKeySync('board-rotation-4a2', 'new'));
+  registerSignerKey(env, observerSigner, deriveSignerKeySync('board-rotation-4a2', 'obs'));
+  const oldConfig = { mode: 'proposer-based' as const, threshold: 1n, validators: [oldSigner], shares: { [oldSigner]: 1n } };
+  const newConfig = { mode: 'proposer-based' as const, threshold: 1n, validators: [newSigner], shares: { [newSigner]: 1n } };
+  const oldBoardHash = (await getEntityConfigBoardHash(env, oldConfig)).toLowerCase();
+  const newBoardHash = (await getEntityConfigBoardHash(env, newConfig)).toLowerCase();
+  const counterpartyId = `0x${'0'.repeat(63)}2`;
+  const receiverId = digest('92');
+  const { oldState, observerState, jurisdiction } = await installCertifiedCounterpartyRotation(
+    env,
+    receiverId,
+    observerSigner,
+    counterpartyId,
+    oldBoardHash,
+    newBoardHash,
+  );
+  const oldSigningConfig = { ...oldConfig, jurisdiction };
+  const newSigningConfig = { ...newConfig, jurisdiction };
+  const context = createAccountConsensusContext(env, undefined, observerState);
+  const securityContext: AccountInputSecurityContext = {
+    entityTimestamp: observerState.timestamp,
+    finalizedJHeight: 3,
+    owningEntityIsHub: false,
+    verifyHanko: context.verifyHanko,
+    counterpartyCertifiedBoard: { boardHash: newBoardHash, boardEpoch: 1 },
+  };
+
+  const account = makeAccount(receiverId, counterpartyId);
+  const proofBodyHash = digest('b7');
+  const disputeHash = createDisputeProofHashWithNonce(
+    account.state,
+    proofBodyHash,
+    getAccountStateDomain(account.state),
+    2,
+    false,
+  );
+  account.currentDisputeHash = disputeHash;
+  account.currentDisputeProofBodyHash = proofBodyHash;
+  account.currentDisputeProofNonce = 2;
+  account.currentDisputeProofProposerIsLeft = false;
+  const oldDisputeHanko = await buildQuorumHanko(env, counterpartyId, disputeHash, [{
+    signerId: oldSigner,
+    signature: await signAccountFrame(env, oldSigner, disputeHash),
+  }], oldSigningConfig, oldState);
+
+  const standaloneRejected = await applyAccountInput(context, account, {
+    kind: 'dispute',
+    fromEntityId: counterpartyId,
+    toEntityId: receiverId,
+    domain: { ...account.state.domain },
+    disputeConfig: { ...account.state.disputeConfig },
+    disputeHanko: { hash: disputeHash, proofBodyHash, proofNonce: 2, proposerIsLeft: false, hanko: oldDisputeHanko },
+  }, securityContext);
+  expect(standaloneRejected.ok).toBe(false);
+  expect(accountInputFailureMessage(standaloneRejected)).toContain('ACCOUNT_DISPUTE:DISPUTE_HANKO_HANKO_INVALID');
+
+  const frame = {
+    height: 1,
+    timestamp: observerState.timestamp,
+    jHeight: 3,
+    accountTxs: [],
+    prevFrameHash: 'genesis',
+    accountStateRoot: computeAccountStateRoot(account.state),
+    deltas: [],
+    stateHash: '',
+    byLeft: false,
+  };
+  frame.stateHash = computeFrameHash(frame);
+  const newFrameHanko = await buildQuorumHanko(env, counterpartyId, frame.stateHash, [{
+    signerId: newSigner,
+    signature: await signAccountFrame(env, newSigner, frame.stateHash),
+  }], newSigningConfig, observerState);
+
+  const proposalRejected = await applyAccountInput(context, account, {
+    kind: 'ack_frame',
+    fromEntityId: counterpartyId,
+    toEntityId: receiverId,
+    domain: { ...account.state.domain },
+    disputeConfig: { ...account.state.disputeConfig },
+    watchSeed: account.state.watchSeed,
+    proposal: {
+      frame,
+      frameHanko: newFrameHanko,
+      disputeHanko: { hash: disputeHash, proofBodyHash, proofNonce: 2, proposerIsLeft: false, hanko: oldDisputeHanko },
+    },
+  }, securityContext);
+  expect(proposalRejected.ok).toBe(false);
+  expect(accountInputFailureMessage(proposalRejected)).toContain('ACCOUNT_PROPOSAL:DISPUTE_HANKO_HANKO_INVALID');
+});
+
+test('late previous-board ACK commits h+1 without hiding refresh debt, and epoch-1 refresh at h+1 succeeds (4A3+4A4)', async () => {
+  const env = createEmptyEnv('board-rotation-4a3-4a4');
+  const oldSigner = deriveSignerAddressSync('board-rotation-4a3-4a4', 'old').toLowerCase();
+  const newSigner = deriveSignerAddressSync('board-rotation-4a3-4a4', 'new').toLowerCase();
+  const observerSigner = deriveSignerAddressSync('board-rotation-4a3-4a4', 'obs').toLowerCase();
+  registerSignerKey(env, oldSigner, deriveSignerKeySync('board-rotation-4a3-4a4', 'old'));
+  registerSignerKey(env, newSigner, deriveSignerKeySync('board-rotation-4a3-4a4', 'new'));
+  registerSignerKey(env, observerSigner, deriveSignerKeySync('board-rotation-4a3-4a4', 'obs'));
+  const oldConfig = { mode: 'proposer-based' as const, threshold: 1n, validators: [oldSigner], shares: { [oldSigner]: 1n } };
+  const newConfig = { mode: 'proposer-based' as const, threshold: 1n, validators: [newSigner], shares: { [newSigner]: 1n } };
+  const oldBoardHash = (await getEntityConfigBoardHash(env, oldConfig)).toLowerCase();
+  const newBoardHash = (await getEntityConfigBoardHash(env, newConfig)).toLowerCase();
+  const counterpartyId = `0x${'0'.repeat(63)}2`;
+  const receiverId = digest('93');
+  const { oldState, observerState, jurisdiction } = await installCertifiedCounterpartyRotation(
+    env,
+    receiverId,
+    observerSigner,
+    counterpartyId,
+    oldBoardHash,
+    newBoardHash,
+  );
+  const oldSigningConfig = { ...oldConfig, jurisdiction };
+  const newSigningConfig = { ...newConfig, jurisdiction };
+  const context = createAccountConsensusContext(env, undefined, observerState);
+  const securityContext: AccountInputSecurityContext = {
+    entityTimestamp: observerState.timestamp,
+    finalizedJHeight: 3,
+    owningEntityIsHub: false,
+    verifyHanko: context.verifyHanko,
+    counterpartyCertifiedBoard: { boardHash: newBoardHash, boardEpoch: 1 },
+  };
+
+  const account = makeAccount(receiverId, counterpartyId);
+  const hash1 = digest('e1');
+  account.currentHeight = 1;
+  account.currentFrame = { ...account.currentFrame, height: 1, stateHash: hash1 };
+  account.counterpartyFrameHanko = await buildQuorumHanko(env, counterpartyId, hash1, [{
+    signerId: newSigner,
+    signature: await signAccountFrame(env, newSigner, hash1),
+  }], newSigningConfig, observerState);
+  account.counterpartyBoardHankoRefresh = { boardEpoch: 1, frameHeight: 1, frameHash: hash1 };
+
+  const hash2 = digest('e2');
+  account.pendingFrame = {
+    ...account.currentFrame,
+    height: 2,
+    timestamp: observerState.timestamp,
+    prevFrameHash: hash1,
+    accountStateRoot: computeAccountStateRoot(account.state),
+    stateHash: hash2,
+  };
+  const oldAckHanko = await buildQuorumHanko(env, counterpartyId, hash2, [{
+    signerId: oldSigner,
+    signature: await signAccountFrame(env, oldSigner, hash2),
+  }], oldSigningConfig, oldState);
+
+  const ackApplied = await applyAccountInput(context, account, {
+    kind: 'ack',
+    fromEntityId: counterpartyId,
+    toEntityId: receiverId,
+    domain: { ...account.state.domain },
+    disputeConfig: { ...account.state.disputeConfig },
+    ack: { height: 2, frameHash: hash2, frameHanko: oldAckHanko },
+  }, securityContext);
+  expect(ackApplied.ok, accountInputFailureMessage(ackApplied)).toBe(true);
+  expect(account.currentHeight).toBe(2);
+  // Previous-board ACK commits h=2 safely, but must leave refresh cursor at h=1 so watchdog stays armed.
+  expect(account.counterpartyBoardHankoRefresh).toEqual({ boardEpoch: 1, frameHeight: 1, frameHash: hash1 });
+
+  // Honest same-epoch refresh at new height h=2 succeeds and clears the refresh debt.
+  const freshHanko2 = await buildQuorumHanko(env, counterpartyId, hash2, [{
+    signerId: newSigner,
+    signature: await signAccountFrame(env, newSigner, hash2),
+  }], newSigningConfig, observerState);
+  const honestRefresh2 = await applyAccountInput(context, account, {
+    kind: 'board_hanko_refresh',
+    fromEntityId: counterpartyId,
+    toEntityId: receiverId,
+    domain: { ...account.state.domain },
+    disputeConfig: { ...account.state.disputeConfig },
+    boardHankoRefresh: { height: 2, frameHash: hash2, frameHanko: freshHanko2, boardEpoch: 1 },
+  }, securityContext);
+  expect(honestRefresh2.ok, accountInputFailureMessage(honestRefresh2)).toBe(true);
+  expect(account.counterpartyFrameHanko).toBe(freshHanko2);
+  expect(account.counterpartyBoardHankoRefresh).toEqual({ boardEpoch: 1, frameHeight: 2, frameHash: hash2 });
+
+  // Stale refresh for old height h=1 at same epoch is still rejected after (1, 2) is installed.
+  const staleRefresh = await applyAccountInput(context, account, {
+    kind: 'board_hanko_refresh',
+    fromEntityId: counterpartyId,
+    toEntityId: receiverId,
+    domain: { ...account.state.domain },
+    disputeConfig: { ...account.state.disputeConfig },
+    boardHankoRefresh: { height: 1, frameHash: hash1, frameHanko: account.counterpartyFrameHanko, boardEpoch: 1 },
+  }, securityContext);
+  expect(staleRefresh.ok).toBe(false);
+  expect(accountInputFailureMessage(staleRefresh)).toContain('ACCOUNT_BOARD_HANKO_REFRESH_BOARD_EPOCH_ORDER_INVALID:1:1');
 });

@@ -68,6 +68,7 @@ import { accountInputAck, accountInputProposal, accountInputReferenceHeight } fr
 import { handleBoardHankoRefresh } from './incoming/board-hanko-refresh';
 import { handleImmediatePredecessorAck, handlePendingAckFrame } from './incoming/ack-commit';
 import {
+  advanceCounterpartyBoardHankoRefresh,
   getDisputeHankoRequirementError,
   replaceLocalDisputeDraft,
   storeCounterpartyDisputeHanko,
@@ -468,6 +469,14 @@ async function commitIncomingFrameOnRealState(
     storeCounterpartyDisputeHanko(account, validatedCounterpartyDisputeHanko);
     accountLog.debug('hanko.dispute_frame_stored', { height: receivedFrame.height, from: shortId(input.fromEntityId) });
   }
+  advanceCounterpartyBoardHankoRefresh(
+    account,
+    securityContext.counterpartyCertifiedBoard,
+    receivedFrame.height,
+    receivedFrame.stateHash,
+    false,
+    validatedCounterpartyDisputeHanko,
+  );
 
   // The committed Account graph is frozen at Entity commit, so history may
   // share the live head's frame object; only genesis handlers write
@@ -960,6 +969,7 @@ const handleStandaloneDispute = async (
       input.disputeHanko,
       'ACCOUNT_DISPUTE',
       securityContext,
+      false,
     );
     const hankoError = getDisputeHankoRequirementError(
       account.currentDisputeProofBodyHash,
@@ -1006,6 +1016,7 @@ const handleAccountProposalPhase = async (
       accountInputProposal(input)?.disputeHanko,
       'ACCOUNT_PROPOSAL',
       securityContext,
+      false,
     );
   } catch (error) {
     return rejectAccountInputEvidenceError(error, events);

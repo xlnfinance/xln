@@ -67,7 +67,7 @@ const verifyIncomingFrameHanko = async (
         : { allowPreviousBoard: false },
     ),
   );
-  if (!valid || !recoveredEntityId) {
+  if (!valid || !recoveredEntityId || recoveredEntityId.toLowerCase() !== input.fromEntityId.toLowerCase()) {
     return rejectAccountInput(
       'ACCOUNT_INPUT_FRAME_HANKO_INVALID',
       `Invalid hanko signature from ${input.fromEntityId.slice(-4)}`,

@@ -129,8 +129,12 @@ const processDueHook = (
       const account = replica.state.accounts.get(hook.data.accountId);
       if (!account || Number(account.currentHeight) < 1) return;
       const boardHankoRefresh = account.counterpartyBoardHankoRefresh;
+      const currentFrameHash = String(account.currentFrame.stateHash || '').toLowerCase();
       const hasCurrentBoardHankoRefresh = Boolean(
-        boardHankoRefresh && boardHankoRefresh.boardEpoch >= hook.data.boardEpoch,
+        boardHankoRefresh
+        && boardHankoRefresh.boardEpoch >= hook.data.boardEpoch
+        && boardHankoRefresh.frameHeight === Number(account.currentHeight)
+        && boardHankoRefresh.frameHash.toLowerCase() === currentFrameHash,
       );
       if (hasCurrentBoardHankoRefresh || account.activeDispute || account.disputePrepare) return;
       if (disputeStartsFull(replica, plan, hook.data.accountId)) {

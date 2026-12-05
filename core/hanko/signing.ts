@@ -659,7 +659,7 @@ export async function verifyHankoForHash(
     /** Parent Entity clock paired with `certifiedBoardRecord`. */
     observerTimestamp?: number;
   },
-): Promise<{ valid: boolean; entityId: string | null }> {
+): Promise<{ valid: boolean; entityId: string | null; usedPreviousBoard?: boolean }> {
   countOp('hanko.verifyHankoForHash');
   try {
     const expectedTarget = encodeQuorumEntityId(expectedEntityId);
@@ -694,6 +694,7 @@ export async function verifyHankoForHash(
       : env
         ? unixMsToUnixSFloor(toUnixMs(env.state.timestamp))
         : 0;
+    let usedPreviousBoard = false;
     const verified = verifyCanonicalHanko({
       hanko: hankoBytes,
       digest: hash,
@@ -719,15 +720,21 @@ export async function verifyHankoForHash(
       // here would commit a bilateral state the chain then rejects, leaving the
       // channel ahead of settled truth. Historical evidence — dispute proofs
       // and already-issued Account ACK certificates — keeps the grace.
-      return Boolean(
+      const allowedPrevious = Boolean(
         authority?.allowPreviousBoard !== false &&
         record.previousBoardHash !== ethers.ZeroHash &&
         reconstructedBoardHash === record.previousBoardHash &&
         entityTimestampSeconds < record.previousBoardValidUntil,
       );
+      if (allowedPrevious) usedPreviousBoard = true;
+      return allowedPrevious;
       },
     });
-    return { valid: true, entityId: verified.targetEntityId };
+    return {
+      valid: true,
+      entityId: verified.targetEntityId,
+      ...(usedPreviousBoard ? { usedPreviousBoard: true } : {}),
+    };
   } catch (error) {
     if (error instanceof CertifiedBoardAuthorityError) {
       throw error;

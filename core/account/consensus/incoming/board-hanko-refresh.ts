@@ -4,6 +4,7 @@ import { accountInputBoardHankoRefresh } from '../flush';
 import type { HandleAccountInputResult } from '../types';
 import { accountInputApplied, rejectAccountInputEvidenceError, rejectAccountInput } from '../result';
 import {
+  hasStoredCounterpartyDispute,
   type ValidatedCounterpartyDisputeHanko,
   validateCounterpartyDisputeHanko,
 } from '../dispute/hanko';
@@ -60,7 +61,13 @@ const validateBoardHankoRefreshFrame = (
   const { boardEpoch } = activation;
   const frameHeight = Number(boardHankoRefresh.height);
   const previous = account.counterpartyBoardHankoRefresh;
-  const notNewer = previous && boardEpoch <= previous.boardEpoch;
+  // Order refreshes by (boardEpoch, frameHeight): a late previous-board ACK can
+  // commit h+1 after an honest refresh at (N, h), so the peer must still be able
+  // to refresh (N, h+1) while never moving backwards in epoch or height.
+  const notNewer = previous && (
+    boardEpoch < previous.boardEpoch
+    || (boardEpoch === previous.boardEpoch && frameHeight <= previous.frameHeight)
+  );
   const exactRetry = previous && (
     boardEpoch === previous.boardEpoch
     && frameHeight === previous.frameHeight
@@ -157,7 +164,12 @@ const verifyBoardHankoRefreshWitnesses = async (
   ) {
     return rejectBoardHankoRefresh('ACCOUNT_BOARD_HANKO_REFRESH_FRAME_HANKO_INVALID', events);
   }
-  if (!boardHankoRefresh.disputeHanko) return {};
+  if (!boardHankoRefresh.disputeHanko) {
+    if (hasStoredCounterpartyDispute(account)) {
+      return rejectBoardHankoRefresh('ACCOUNT_BOARD_HANKO_REFRESH_DISPUTE_HANKO_MISSING', events);
+    }
+    return {};
+  }
 
   const expectedHash = account.counterpartyDisputeHash?.toLowerCase();
   const expectedBodyHash = account.counterpartyDisputeProofBodyHash?.toLowerCase();
