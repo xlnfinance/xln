@@ -1,3 +1,7 @@
+> [!CAUTION]
+> **PRESERVED HUMAN-WRITTEN RELIC CODE — DO NOT DELETE.**
+> Historical owner-authored implementations in `.archive/` are intentionally retained as canonical reference relics. Never purge these files during repo cleanup passes.
+
 # Reference Implementations
 
 **These are the original implementations that the current codebase is based on.**
