@@ -672,12 +672,12 @@ export function Swap() {
             {mode === 'cross' || (giveText.trim() && !wantText.trim()) ? (
               <div className="note" style={{ marginTop: 8 }} data-testid="swap-quote-note">
                 {mode === 'cross' ? (
-                  <>
-                    Enter the minimum amount you want on the destination network. This is a limit order, not a live cross-network quote. It may remain open until matching liquidity is available.
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                    <span>Cross-J limit order · fills when opposing liquidity matches</span>
                     {crossQuoteHint ? (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+                      <>
                         <span>
-                          Best book quote: ~{formatLimit(crossQuoteHint.want, wantMeta.decimals)} {wantMeta.symbol}
+                          · Best: ~{formatLimit(crossQuoteHint.want, wantMeta.decimals)} {wantMeta.symbol}
                         </span>
                         <button
                           type="button"
@@ -687,13 +687,13 @@ export function Swap() {
                         >
                           Use quote
                         </button>
-                      </div>
+                      </>
                     ) : null}
-                  </>
+                  </div>
                 )
                   : impliedWantText
-                    ? `Quoted at the best price in the book right now. Type your own amount to set a limit; the order then rests on your account until ${hub?.label ?? 'the hub'} fills it.`
-                    : `Set the amount you want. The order rests on your account at that price until ${hub?.label ?? 'the hub'} fills it.`}
+                    ? `Best book quote · Limit order until ${hub?.label ?? 'the hub'} fills it.`
+                    : `Limit order · rests until ${hub?.label ?? 'the hub'} fills it.`}
               </div>
             ) : null}
           </div>
@@ -715,11 +715,18 @@ export function Swap() {
 
           {mode === 'cross' && (
             <div className="card tight">
-              <p className="note" data-testid="cross-swap-safety">
-                Stay online for this cross-network swap: this device relays the secrets needed to complete it. Use Clear
-                to settle filled amounts, or Cancel rest to settle fills and release the unfilled part. Check the
-                destination balance and final status; submission alone does not mean delivery.
-              </p>
+              <div className="field-head" data-testid="cross-swap-safety" style={{ marginBottom: 8 }}>
+                <span className="note" style={{ margin: 0 }}>
+                  Cross-J · Stay online to relay secrets · Check destination balance
+                </span>
+                <details className="ux-help">
+                  <summary>?</summary>
+                  <p className="note">
+                    This device relays settlement secrets across chains. Use Clear to settle fills, or Cancel rest to
+                    settle fills and release the remaining hold.
+                  </p>
+                </details>
+              </div>
               <div className="kv">
                 <span className="k">Your other account</span>
                 <span className="v">

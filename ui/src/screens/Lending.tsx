@@ -172,8 +172,13 @@ export function Lending() {
 			<PageHead
 				title="Lending"
 				parent={HOME}
+				actions={
+					<details className="ux-help">
+						<summary>?</summary>
+						<p className="note">{walletHelp.lendingBalance}</p>
+					</details>
+				}
 			/>
-			<details className="disclosure"><summary>How lending works — with an example</summary><p className="note">{walletHelp.lendingBalance}</p></details>
 			{wallet.frame?.activeEntity?.core.profile?.isHub === true && <BankLendingPolicy wallet={wallet} />}
 			<div className="two-col">
 				<div>
@@ -245,10 +250,15 @@ export function Lending() {
 								</div>
 							</div>
 							<div className="field">
-								<span className="field-label">{side === 'lend' ? 'Bank savings rate · basis points' : 'Maximum interest you accept · basis points'}</span>
+								<div className="field-head">
+									<span className="field-label">{side === 'lend' ? 'Rate' : 'Max rate'}</span>
+									<span className="rate-hero num">
+										{quotedRate ? `${rate(Number(quotedRate))} ${termId === 'demand' ? '/ yr' : '/ term'}` : bankOffer.kind === 'not-lending' ? 'Not offered' : 'No offer'}
+									</span>
+								</div>
 								<div className="field-row">
 									<input className="input" inputMode="numeric" readOnly={side === 'lend'} value={quotedRate} onChange={event => setRateText(event.target.value)} data-testid="lend-rate" />
-									<span className="muted">{quotedRate ? `= ${rate(Number(quotedRate))} ${termId === 'demand' ? 'per year · simple interest' : 'per term'}` : bankOffer.kind === 'not-lending' ? 'Not offered' : 'No offer yet'}</span>
+									<span className="muted" style={{ fontSize: 12 }}>bps {termId === 'demand' ? '· simple / yr' : '· per term'}</span>
 								</div>
 							</div>
 							{bankOfferUnavailable && <p className="note" data-testid="lending-bank-terms">{bankOffer.kind === 'not-lending'
@@ -283,11 +293,23 @@ export function Lending() {
 										: state.requestStatus === 'opening' ? 'Bank funding is awaiting Account confirmation.'
 											: `Loan ${state.requestStatus}. See your loan below for the committed balance and terms.`}
 							</p>}
-							<p className="note" style={{ marginTop: 10 }}>
-								{side === 'lend'
-									? termId === 'demand' ? 'Withdraw at any time with interest earned until payment. The bank may change future rates through a signed Account update; earned interest stays yours and never compounds. Each signed rate covers up to one year. Renewal requires current bank terms, Account risk capacity and both parties online. The coverage end is shown with your claim.' : 'The bank owes your principal and agreed interest independently of its borrowers. Early cancellation returns principal; at maturity the full agreed return is due. Payout requires capacity in your Account with the bank.'
-									: 'The bank must approve your borrowing facility. Draws within it transfer principal once, subject to Account capacity and accepted risk. Your credit limit stays unchanged. Repayment charges principal plus interest for the actual elapsed time.'}
-							</p>
+							<div className="field-head" style={{ marginTop: 10 }}>
+								<span className="note" style={{ margin: 0 }}>
+									{side === 'lend'
+										? termId === 'demand' ? 'Withdraw any time · simple interest up to 1 yr' : 'Principal + fixed return at maturity'
+										: 'Requires hub facility · simple interest on elapsed time'}
+								</span>
+								<details className="ux-help">
+									<summary>?</summary>
+									<p className="note">
+										{side === 'lend'
+											? termId === 'demand'
+												? 'Withdraw at any time with interest earned until payment. Each signed rate covers up to 1 year; renewal needs both sides online.'
+												: 'Early cancellation returns principal without term interest; payout requires inbound Account capacity.'
+											: 'Draws transfer principal once without changing your credit limit; early repayment pays elapsed interest.'}
+									</p>
+								</details>
+							</div>
 						</>
 					)}
 				</div>

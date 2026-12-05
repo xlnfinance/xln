@@ -553,3 +553,70 @@
 	.panel.wallet-overview .panel-card { padding: 18px 16px 16px; }
 	.panel.wallet-overview .panel-foot { padding: 10px 16px; }
 }
+
+/* Sticky Inline Inspector, What-If Strip & Minimal Help Pills */
+.inspector-card {
+	position: sticky;
+	top: 20px;
+	margin-bottom: 14px;
+	border-color: color-mix(in srgb, var(--accent) 32%, var(--line-2));
+}
+.inspector-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-bottom: 12px;
+}
+.what-if-strip {
+	margin-top: 8px;
+	padding: 6px 10px;
+	border-radius: 8px;
+	border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--line-2));
+	background: color-mix(in srgb, var(--accent-dim) 45%, transparent);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	color: var(--display);
+}
+.anatomy-cell.interactive {
+	cursor: pointer;
+	border-radius: 8px;
+	transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.anatomy-cell.interactive:hover,
+.anatomy-cell.interactive:focus-visible {
+	border-color: color-mix(in srgb, var(--accent) 45%, var(--line-2));
+	background: var(--surface-2);
+}
+.ux-help {
+	display: inline-block;
+	position: relative;
+}
+.ux-help > summary {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	border-radius: 50%;
+	border: 1px solid var(--line-2);
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--ink-2);
+	list-style: none;
+	cursor: pointer;
+}
+.ux-help > summary::-webkit-details-marker { display: none; }
+.ux-help[open] > summary { color: var(--accent); border-color: var(--accent); }
+.ux-help[open] > :not(summary) {
+	margin-top: 6px;
+}
+.rate-hero {
+	font-size: 16px;
+	font-weight: 700;
+	color: var(--accent);
+	letter-spacing: -0.02em;
+}
+@media (max-width: 900px) {
+	.inspector-card { position: static; }
+}

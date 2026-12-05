@@ -5,7 +5,7 @@ import { HOME, PageHead } from '../components/PageHead';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { PaymentDeliveryMode } from '@xln/core/node/api/public/runtime-module';
 import { parseXlnInvoice, type ParsedXlnInvoice } from '$lib/utils/xlnInvoice';
-import { Bar, DeltaBar, DeltaCaption } from '../components/Bars';
+import { DeltaBar, DeltaCaption } from '../components/Bars';
 import { Icon } from '../components/Icons';
 import { ScanSheet } from '../components/ScanSheet';
 import { TokenPicker } from '../components/TokenPicker';
@@ -21,7 +21,6 @@ import { peekXLN } from '../runtime/xln-loader';
 import { DELIVERY_OPTIONS, eligibleRoutes, quotePaymentRoutes, routeModeError, submitPayment, type PaymentRouteQuote } from '../runtime/financial/payments';
 import { amountInputText, formatAmount, formatExactMoney, formatMoney, formatLimit, parseAmount, shortId } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
-import { usdOf } from '../runtime/financial/prices';
 import { displayEntityName, useWallet, type AccountView } from '../runtime/views';
 
 /** Re-ask a retryable route quote (profiles still syncing) with doubling delays up to the cap:
@@ -392,19 +391,16 @@ export function Pay() {
 					{recents.length > 0 && !validTarget && (
 						<div className="chips">
 							{recents.map(account => (
-								<button key={account.counterpartyId} type="button" onClick={() => {
+								<button type="button" onClick={() => {
 									setToText(account.label);
 									setPickedEntityId(account.counterpartyId);
 									setHandleResolution(null);
 									clearInvoice();
-								}} data-testid={`pay-recent-${account.label}`}>
+								}} key={account.counterpartyId} data-testid={`pay-recent-${account.label}`}>
 									{account.label}
 									{account.isHub ? <span className="chip hub">hub</span> : null}
 								</button>
 							))}
-							<button type="button" onClick={() => setScanning(true)}>
-								<Icon name="scan" size={13} /> Scan
-							</button>
 						</div>
 					)}
 
@@ -425,23 +421,14 @@ export function Pay() {
 								}}
 							/>
 						</div>
-						{parsedAmount ? (
+						{parsedAmount && hopAccount && hopToken ? (
 							<div style={{ marginTop: 6 }}>
-								<div className="dcap" style={{ margin: '0 0 5px' }}>
-									<span>This payment</span>
-									<span>{formatMoney(chosen?.senderAmount ?? parsedAmount, meta.decimals)}</span>
+								<div className="dcap" style={{ margin: '6px 0 5px' }}>
+									<span>Account with {hopAccount.label}</span>
+									<span>{formatMoney(hopToken.signed, meta.decimals)}</span>
 								</div>
-								<Bar segments={[{ usd: usdOf(tokenId, chosen?.senderAmount ?? parsedAmount), kind: 'this' }]} height={4} />
-								{hopAccount && hopToken ? (
-									<>
-										<div className="dcap" style={{ margin: '10px 0 5px' }}>
-											<span>Your account with {hopAccount.label}</span>
-											<span>{formatMoney(hopToken.signed, meta.decimals)}</span>
-										</div>
-										<DeltaBar derived={hopToken.derived} tokenId={tokenId} />
-										<DeltaCaption derived={hopToken.derived} format={value => formatLimit(value, meta.decimals)} />
-									</>
-								) : null}
+								<DeltaBar derived={hopToken.derived} tokenId={tokenId} />
+								<DeltaCaption derived={hopToken.derived} format={value => formatLimit(value, meta.decimals)} />
 							</div>
 						) : null}
 					</div>
@@ -608,15 +595,6 @@ export function Pay() {
 						</div>
 					) : null}
 					{hopAccount && hopToken && chosen ? <BeforeAfter account={hopAccount} tokenId={tokenId} senderAmount={chosen.senderAmount} /> : null}
-					<div className="card" style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-						<span style={{ color: 'var(--coll)' }}>
-							<Icon name="shield" size={20} />
-						</span>
-						<div className="note">
-							<b style={{ color: 'var(--ink)', fontWeight: 600 }}>Provable.</b> A payment is a frame signed by both sides of each account it crosses. Collateral is enforceable on-chain if a
-							counterparty ever defaults.
-						</div>
-					</div>
 				</div>
 			</div>
 

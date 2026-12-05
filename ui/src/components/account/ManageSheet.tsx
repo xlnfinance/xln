@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { LoadTestingPanel } from './load-testing/Panel';
-import { Sheet } from '../Sheet';
+import { Icon } from '../Icons';
 import { ClausesPanel } from './ClausesPanel';
 import { DisputeControls } from './DisputeControls';
 import { useApp } from '../../runtime/store';
@@ -16,17 +16,27 @@ import {
   requestCreditFromHub,
 } from '../../runtime/financial/manage';
 export type ManageTab = 'collateral' | 'credit' | 'token' | 'clauses' | 'dispute' | 'load-testing';
+export type AccountManagePreview = {
+  tokenId: number;
+  kind: 'extend-credit' | 'collateral' | 'request-credit';
+  amount: bigint;
+  netAmount?: bigint;
+};
 
 export function ManageSheet({
   account,
   wallet,
   onClose,
   initialTab,
+  initialTokenId,
+  onPreviewChange,
 }: {
   account: AccountView;
   wallet: WalletView;
   onClose: () => void;
   initialTab?: ManageTab;
+  initialTokenId?: number | undefined;
+  onPreviewChange?: (preview: AccountManagePreview | null) => void;
 }) {
   const toast = useApp(s => s.toast);
   const commandReady = useApp(s => s.commandReady);
@@ -35,11 +45,19 @@ export function ManageSheet({
     initialTab ?? (account.dispute !== 'none' ? 'dispute' : 'collateral'),
   );
   const tab = account.dispute === 'closed' ? 'dispute' : selectedTab;
-  const [tokenId, setTokenId] = useState<number>(selectedTokenId);
+  const [tokenId, setTokenId] = useState<number>(initialTokenId ?? selectedTokenId);
   const [amountText, setAmountText] = useState('');
   const [creditText, setCreditText] = useState('');
   const [addTokenId, setAddTokenId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
+  useEffect(() => {
+    if (initialTokenId !== undefined) setTokenId(initialTokenId);
+  }, [initialTokenId]);
+
   const meta = getTokenMeta(tokenId);
   const counterpartyId = account.counterpartyId;
   const laneTokenIds = new Set(account.tokens.map(token => token.tokenId));
@@ -52,18 +70,30 @@ export function ManageSheet({
       return 0n;
     }
   }, [amountText, meta.decimals]);
+  const creditAmount = useMemo(() => {
+    try {
+      return creditText.trim() ? parseAmount(creditText, meta.decimals) : 0n;
+    } catch {
+      return 0n;
+    }
+  }, [creditText, meta.decimals]);
   const fee = policy && amount > 0n ? collateralFee(policy, amount) : 0n;
   const net = amount > fee ? amount - fee : 0n;
 
-  // What is actually worth covering: the part of what they owe that no
-  // collateral stands behind. Collateral past that secures nothing and still
-  // pays their fee, so the form says so instead of letting it happen quietly.
-  //
-  // The fee is prepaid in the same token, so it also shrinks what they owe by
-  // exactly the fee, and the hub never locks more than it owes. Requesting the
-  // uncovered amount itself therefore covers everything left after the fee
-  // with no remainder; asking for more leaves a pending tail that blocks the
-  // next request until the debt grows into it.
+  useEffect(() => {
+    if (!onPreviewChange) return;
+    if (tab === 'collateral' && amount > 0n) {
+      onPreviewChange({ tokenId, kind: 'collateral', amount, netAmount: net });
+      return;
+    }
+    if (tab === 'credit' && creditAmount > 0n) {
+      onPreviewChange({ tokenId, kind: 'request-credit', amount: creditAmount });
+      return;
+    }
+    onPreviewChange(null);
+  }, [tab, tokenId, amount, net, creditAmount, onPreviewChange]);
+  useEffect(() => () => onPreviewChange?.(null), [onPreviewChange]);
+
   const uncoveredPromise = account.tokens.find(token => token.tokenId === tokenId)?.derived.outPeerCredit ?? 0n;
   const coverAmount =
     policy && uncoveredPromise > 0n && collateralFee(policy, uncoveredPromise) < uncoveredPromise
@@ -98,7 +128,18 @@ export function ManageSheet({
   ];
 
   return (
-    <Sheet title={`Manage · ${account.label}`} onClose={onClose}>
+    <section
+      role="dialog"
+      aria-label={`Manage · ${account.label}`}
+      className="card inspector-card fade-in"
+      data-testid="account-inspector"
+    >
+      <div className="inspector-head">
+        <h3 className="caps" style={{ margin: 0 }}>{`Manage · ${account.label}`}</h3>
+        <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
+          <Icon name="close" size={15} />
+        </button>
+      </div>
       <div className="segc" style={{ marginBottom: 14, display: 'flex', flexWrap: 'wrap' }} role="tablist">
         {tabs.map(entry => (
           <button
@@ -128,12 +169,14 @@ export function ManageSheet({
 
       {tab === 'collateral' ? (
         <div className="fade-in">
-          <p className="note">
-            Ask {account.label} to lock collateral on-chain against what they owe you. They charge their published fee,
-            taken from the amount; the rest becomes enforceable collateral.
-          </p>
           <div className="field">
-            <span className="field-label">Token</span>
+            <div className="field-head">
+              <span className="field-label">Token</span>
+              <details className="ux-help">
+                <summary>?</summary>
+                <p className="note">Ask {account.label} to lock collateral on-chain for what they owe you. Fee comes from the amount.</p>
+              </details>
+            </div>
             <div className="mode-grid">
               {account.tokens.map(token => (
                 <button
@@ -149,7 +192,14 @@ export function ManageSheet({
             </div>
           </div>
           <div className="field">
-            <span className="field-label">Gross amount</span>
+            <div className="field-head">
+              <span className="field-label">Gross amount</span>
+              {uncoveredPromise > 0n ? (
+                <span className="num" style={{ color: 'var(--risk)' }}>
+                  {formatMoney(uncoveredPromise, meta.decimals)} {meta.symbol} at risk
+                </span>
+              ) : null}
+            </div>
             <div className="field-row">
               <input
                 className="input big"
@@ -171,17 +221,11 @@ export function ManageSheet({
                 </button>
               ) : null}
             </div>
-            {uncoveredPromise > 0n ? (
-              <p className="note">
-                {account.label} owes you {formatMoney(uncoveredPromise, meta.decimals)} {meta.symbol} that no collateral
-                stands behind.
-              </p>
-            ) : null}
           </div>
           {policy ? (
             <div style={{ marginBottom: 12 }}>
               <div className="kv">
-                <span className="k">Their fee</span>
+                <span className="k">Fee schedule</span>
                 <span className="v num">
                   {formatMoney(policy.baseFee + policy.gasFee, meta.decimals)} +{' '}
                   {(Number(policy.liquidityFeeBps) / 100).toFixed(2)}%
@@ -190,11 +234,11 @@ export function ManageSheet({
               {amount > 0n ? (
                 <>
                   <div className="kv">
-                    <span className="k">Fee on this request</span>
+                    <span className="k">Fee</span>
                     <span className="v num">{formatMoney(fee, meta.decimals)}</span>
                   </div>
                   <div className="kv">
-                    <span className="k">Collateral you get</span>
+                    <span className="k">Net collateral</span>
                     <span className="v num st-settled">{formatMoney(net, meta.decimals)}</span>
                   </div>
                 </>
@@ -202,20 +246,18 @@ export function ManageSheet({
             </div>
           ) : (
             <p className="note" style={{ color: 'var(--debt)' }}>
-              {account.label} has not published a fee policy for {meta.symbol} on this account yet. The request needs
-              their committed policy frame.
+              No fee policy published for {meta.symbol}.
             </p>
           )}
           {excess > 0n && amount > 0n ? (
             <p className="note" style={{ color: 'var(--debt)' }}>
-              {account.label} only locks what it owes you, so {formatMoney(excess, meta.decimals)} {meta.symbol} of this
-              request stays pending until it owes you more, and blocks a new request meanwhile. You still pay their fee
-              on it now.
+              {formatMoney(excess, meta.decimals)} {meta.symbol} waits until they owe more (fee still charged now).
             </p>
           ) : null}
           <button
             type="button"
             className="btn primary"
+            style={{ width: '100%' }}
             disabled={account.disputed || busy || !commandReady || !policy || amount <= 0n || net <= 0n}
             onClick={() => {
               if (!policy) return;
@@ -232,12 +274,14 @@ export function ManageSheet({
 
       {tab === 'credit' ? (
         <div className="fade-in">
-          <p className="note">
-            Ask the hub to extend you a credit line in {meta.symbol}. Your signed request commits in this account; the
-            hub answers with up to 1,000 {meta.symbol} per request, shown as “their credit line to you”.
-          </p>
           <div className="field">
-            <span className="field-label">Token</span>
+            <div className="field-head">
+              <span className="field-label">Token</span>
+              <details className="ux-help">
+                <summary>?</summary>
+                <p className="note">Ask {account.label} for a credit line in {meta.symbol} (up to 1,000 {meta.symbol} per request).</p>
+              </details>
+            </div>
             <div className="mode-grid">
               {account.tokens.map(token => (
                 <button
@@ -269,6 +313,7 @@ export function ManageSheet({
           <button
             type="button"
             className="btn primary"
+            style={{ width: '100%' }}
             disabled={account.disputed || busy || !commandReady || !creditText.trim()}
             onClick={() =>
               void run('Credit requested from the hub', async () => {
@@ -288,19 +333,13 @@ export function ManageSheet({
           >
             {busy ? 'Asking…' : 'Request credit'}
           </button>
-          <p className="note" style={{ marginTop: 8 }}>
-            Signed inside your account with the hub; no operator access needed.
-          </p>
         </div>
       ) : null}
 
       {tab === 'token' ? (
         <div className="fade-in">
-          <p className="note">
-            Adds a lane for another token with zero credit. Use “Extend credit” afterwards to set a line.
-          </p>
           {addable.length === 0 ? (
-            <p className="note">Every known token already has a lane here.</p>
+            <p className="note">All tokens active.</p>
           ) : (
             <div className="field">
               <span className="field-label">Token</span>
@@ -323,6 +362,7 @@ export function ManageSheet({
           <button
             type="button"
             className="btn primary"
+            style={{ width: '100%' }}
             disabled={account.disputed || busy || !commandReady || addTokenId === null}
             onClick={() => {
               if (addTokenId === null) return;
@@ -340,6 +380,6 @@ export function ManageSheet({
       {tab === 'clauses' ? <ClausesPanel account={account} /> : null}
 
       {tab === 'dispute' ? <DisputeControls account={account} wallet={wallet} onClose={onClose} /> : null}
-    </Sheet>
+    </section>
   );
 }

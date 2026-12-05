@@ -4,10 +4,9 @@ import { TermChangeNotice } from '../components/TermChangeNotice';
 import { CopyId } from '../components/CopyId';
 import { HOME, PageHead } from '../components/PageHead';
 import { Icon } from '../components/Icons';
-import { Sheet } from '../components/Sheet';
 import { TokenSection } from '../components/account/TokenSection';
 import { SettlementCard } from '../components/account/SettlementCard';
-import { ManageSheet, type ManageTab } from '../components/account/ManageSheet';
+import { ManageSheet, type AccountManagePreview, type ManageTab } from '../components/account/ManageSheet';
 import { FrameHistory } from '../components/account/FrameHistory';
 import { useApp } from '../runtime/store';
 import { accountSafety, formatDuration } from '../runtime/financial/sovereignty';
@@ -47,9 +46,23 @@ export function AccountDetail() {
 	const dispute = account ? disputeView(account.doc, account.isLeft, wallet.frame?.activeEntity?.core?.jBatchState?.batch ?? null) : null;
 
 	const [extending, setExtending] = useState(false);
+	const [creditTokenId, setCreditTokenId] = useState<number | null>(null);
+	const [manageTokenId, setManageTokenId] = useState<number | undefined>(undefined);
+	const [managePreview, setManagePreview] = useState<AccountManagePreview | null>(null);
 	const [creditText, setCreditText] = useState('');
 	const [submitting, setSubmitting] = useState(false);
-	const meta = getTokenMeta(selectedTokenId);
+	const activeCreditTokenId = creditTokenId ?? selectedTokenId;
+	const meta = getTokenMeta(activeCreditTokenId);
+	const parsedExtendCredit = useMemo(() => {
+		try {
+			return creditText.trim() ? parseAmount(creditText, meta.decimals) : 0n;
+		} catch {
+			return 0n;
+		}
+	}, [creditText, meta.decimals]);
+	const activePreview: AccountManagePreview | null = extending && parsedExtendCredit > 0n
+		? { tokenId: activeCreditTokenId, kind: 'extend-credit', amount: parsedExtendCredit }
+		: managePreview;
 
 	const extendCredit = async (): Promise<void> => {
 		if (!wallet.entityId || !wallet.signerId) return;
@@ -58,7 +71,7 @@ export function AccountDetail() {
 			const amount = parseAmount(creditText, meta.decimals);
 			if (amount <= 0n) throw new Error('Enter a positive amount');
 			await sendEntityTxs(wallet.entityId, wallet.signerId, [
-				{ type: 'extendCredit', data: { counterpartyEntityId: counterpartyId.toLowerCase(), tokenId: selectedTokenId, amount } },
+				{ type: 'extendCredit', data: { counterpartyEntityId: counterpartyId.toLowerCase(), tokenId: activeCreditTokenId, amount } },
 			]);
 			toast(`Credit limit set to ${formatMoney(amount, meta.decimals)} ${meta.symbol} for ${label}`);
 			setExtending(false);
@@ -93,7 +106,7 @@ export function AccountDetail() {
 
 	return (
 		<div className="screen fade-in">
-			{account ? <TermChangeNotice accounts={[account]} onClose={() => setManaging('dispute')} /> : null}
+			{account ? <TermChangeNotice accounts={[account]} onClose={() => { setExtending(false); setManaging('dispute'); }} /> : null}
 			<PageHead
 				parent={HOME}
 				title={
@@ -121,7 +134,7 @@ export function AccountDetail() {
 					<Icon name="pay" size={18} />
 					Pay
 				</button>
-				<button type="button" className="btn" disabled={account?.disputed} onClick={() => setExtending(true)} data-testid="account-extend-credit">
+				<button type="button" className="btn" disabled={account?.disputed} onClick={() => { setManaging(false); setCreditTokenId(selectedTokenId); setExtending(true); }} data-testid="account-extend-credit">
 					<Icon name="plus" size={18} />
 					Extend credit
 				</button>
@@ -136,12 +149,12 @@ export function AccountDetail() {
 						Receive
 					</button>
 				)}
-				<button type="button" className="btn" disabled={!account} onClick={() => setManaging(account?.disputed ? 'dispute' : 'collateral')} data-testid="account-manage">
+				<button type="button" className="btn" disabled={!account} onClick={() => { setExtending(false); setManageTokenId(selectedTokenId); setManaging(account?.disputed ? 'dispute' : 'collateral'); }} data-testid="account-manage">
 					<Icon name="settings" size={18} />
 					Manage
 				</button>
 				{account && account.dispute === 'none' ? (
-					<button type="button" className="btn" onClick={() => setManaging('dispute')} data-testid="account-dispute" title="Take the last page you both signed to the chain. You never need the other side's permission.">
+					<button type="button" className="btn" onClick={() => { setExtending(false); setManaging('dispute'); }} data-testid="account-dispute" title="Take the last page you both signed to the chain. You never need the other side's permission.">
 						<Icon name="shield" size={18} />
 						Dispute
 					</button>
@@ -184,7 +197,24 @@ export function AccountDetail() {
 			) : (
 				<>
 					{lanes.active.map(token => (
-						<TokenSection key={token.tokenId} token={token} disputed={account?.disputed ?? false} closed={account?.dispute === 'closed'} />
+						<TokenSection
+							key={token.tokenId}
+							token={token}
+							disputed={account?.disputed ?? false}
+							closed={account?.dispute === 'closed'}
+							preview={activePreview?.tokenId === token.tokenId ? activePreview : null}
+							onQuickAction={!account?.disputed ? (action, actionTokenId) => {
+								if (action === 'extend-credit') {
+									setManaging(false);
+									setCreditTokenId(actionTokenId);
+									setExtending(true);
+									return;
+								}
+								setExtending(false);
+								setManageTokenId(actionTokenId);
+								setManaging(action);
+							} : undefined}
+						/>
 					))}
 					{lanes.empty.length > 0 ? (
 						<div className="account-links">
@@ -194,11 +224,77 @@ export function AccountDetail() {
 							</button>
 						</div>
 					) : null}
-					{showEmpty ? lanes.empty.map(token => <TokenSection key={token.tokenId} token={token} disputed={account?.disputed ?? false} closed={account?.dispute === 'closed'} />) : null}
+					{showEmpty ? lanes.empty.map(token => (
+						<TokenSection
+							key={token.tokenId}
+							token={token}
+							disputed={account?.disputed ?? false}
+							closed={account?.dispute === 'closed'}
+							preview={activePreview?.tokenId === token.tokenId ? activePreview : null}
+							onQuickAction={!account?.disputed ? (action, actionTokenId) => {
+								if (action === 'extend-credit') {
+									setManaging(false);
+									setCreditTokenId(actionTokenId);
+									setExtending(true);
+									return;
+								}
+								setExtending(false);
+								setManageTokenId(actionTokenId);
+								setManaging(action);
+							} : undefined}
+						/>
+					)) : null}
 				</>
 			)}
 			</div>
 			<div className="aside">
+				{extending && account ? (
+					<section role="dialog" aria-label="Extend credit" className="card inspector-card fade-in" data-testid="extend-credit-inspector">
+						<div className="inspector-head">
+							<h3 className="caps" style={{ margin: 0 }}>Extend credit</h3>
+							<button type="button" className="icon-btn" aria-label="Close" onClick={() => setExtending(false)}>
+								<Icon name="close" size={15} />
+							</button>
+						</div>
+						<div className="field">
+							<div className="field-head">
+								<span className="field-label">Credit line · {meta.symbol}</span>
+								<details className="ux-help">
+									<summary>?</summary>
+									<p className="note">Caps how much {label} can owe you. Widens what you can receive and route.</p>
+								</details>
+							</div>
+							<div className="field-row">
+								<input className="input big" placeholder="0.00" inputMode="decimal" value={creditText} onChange={event => setCreditText(event.target.value)} autoFocus />
+								<span className="muted">{meta.symbol}</span>
+							</div>
+						</div>
+						<div className="chips" style={{ marginBottom: 10 }}>
+							{['1000', '5000', '10000'].map(preset => (
+								<button key={preset} type="button" onClick={() => setCreditText(preset)}>
+									{Number(preset).toLocaleString('en-US')}
+								</button>
+							))}
+						</div>
+						<div className="kv" style={{ marginBottom: 10 }}>
+							<span className="k">Settlement</span>
+							<span className="v st-settled">Instant · $0 fee</span>
+						</div>
+						<button type="button" className="btn primary" style={{ width: '100%' }} disabled={account.disputed || submitting || !commandReady || !creditText.trim()} onClick={() => void extendCredit()}>
+							{submitting ? 'Extending…' : 'Extend credit'}
+						</button>
+					</section>
+				) : null}
+				{managing && account ? (
+					<ManageSheet
+						account={account}
+						wallet={wallet}
+						initialTab={managing}
+						initialTokenId={manageTokenId}
+						onPreviewChange={setManagePreview}
+						onClose={() => setManaging(false)}
+					/>
+				) : null}
 				<div className="card">
 					<h3 className="caps">What is at stake</h3>
 					{account ? (
@@ -211,7 +307,7 @@ export function AccountDetail() {
 										<span className="v num" style={{ color: safety.riskUsd > 0 ? 'var(--risk)' : undefined }}>
 											{formatUsd(safety.riskUsd)}
 											{safety.riskUsd > 0 && account.isHub && account.dispute === 'none' ? (
-												<button type="button" className="btn quiet sm" style={{ marginLeft: 8 }} onClick={() => setManaging('collateral')} data-testid="account-cover" title="Ask the hub to lock its own collateral for what it owes you">
+												<button type="button" className="btn quiet sm" style={{ marginLeft: 8 }} onClick={() => { setExtending(false); setManaging('collateral'); }} data-testid="account-cover" title="Ask the hub to lock its own collateral for what it owes you">
 													Cover it
 												</button>
 											) : null}
@@ -230,39 +326,16 @@ export function AccountDetail() {
 										<span className="v num" style={{ color: safety.owedUsd > 0 ? 'var(--debt)' : undefined }}>{formatUsd(safety.owedUsd)}</span>
 									</div>
 									<div className="kv">
-										<span className="k">If you dispute, they answer within</span>
+										<span className="k">Answer window</span>
 										<span className="v num">{formatDuration(safety.theirResponseSeconds)}</span>
 									</div>
 								</>
 							);
 						})()
 					) : null}
-					<p className="note" style={{ marginTop: 12 }}>
-						Every frame here is signed by both of you. The credit line is your cap on what they can owe you; collateral is what is enforceable on-chain.
-					</p>
 				</div>
 			</div>
 			</div>
-
-			{extending && (
-				<Sheet title="Extend credit" onClose={() => setExtending(false)}>
-					<p className="note">
-						You allow {label} to owe you up to this amount in {meta.symbol}. It widens what you can receive from them and what they can route
-						through you. Your risk is capped at this line.
-					</p>
-					<div className="field">
-						<span className="field-label">Credit line</span>
-						<div className="field-row">
-							<input className="input big" placeholder="0.00" inputMode="decimal" value={creditText} onChange={event => setCreditText(event.target.value)} autoFocus />
-							<span className="muted">{meta.symbol}</span>
-						</div>
-					</div>
-					<button type="button" className="btn" disabled={account?.disputed || submitting || !commandReady || !creditText.trim()} onClick={() => void extendCredit()}>
-						{submitting ? 'Extending…' : 'Extend credit'}
-					</button>
-				</Sheet>
-			)}
-			{managing && account ? <ManageSheet account={account} wallet={wallet} initialTab={managing} onClose={() => setManaging(false)} /> : null}
 		</div>
 	);
 }

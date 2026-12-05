@@ -75,81 +75,81 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 								stable.
 							</p>
 						</>
-					) : (
-						<>
-							<p className="note">
-								Disputing freezes this account, withdraws your orders at the hub and puts the latest signed state on-chain. Use it when {account.label} stops
-								responding or refuses a settlement. It cannot be undone.
-							</p>
-							{(() => {
-								const safety = accountSafety(account);
-								const totalWindowSeconds = safety.ourResponseSeconds + safety.theirResponseSeconds;
-								return (
-									<>
-										<ol className="note" style={{ margin: '0 0 12px', paddingLeft: 18, display: 'grid', gap: 4 }} data-testid="dispute-window-note">
-											<li>You start it: confirming freezes this account and puts the latest mutually signed page into your Home batch.</li>
+					) : (() => {
+						const safety = accountSafety(account);
+						const totalWindowSeconds = safety.ourResponseSeconds + safety.theirResponseSeconds;
+						return (
+							<>
+								<div className="field-head" style={{ marginBottom: 10 }}>
+									<span className="note" style={{ margin: 0 }}>
+										Freezes account, pulls hub orders, and stages on-chain exit. Permanent.
+									</span>
+									<details className="ux-help">
+										<summary>?</summary>
+										<ol className="note" style={{ margin: '6px 0 0', paddingLeft: 18, display: 'grid', gap: 4 }} data-testid="dispute-window-note">
+											<li>Confirming queues the latest mutually signed page into your Home batch.</li>
 											<li>
-												{account.label} has <b>{formatDuration(safety.theirResponseSeconds)}</b> to answer with a newer signed page
+												{account.label} has <b>{formatDuration(safety.theirResponseSeconds)}</b> to answer
 												{totalWindowSeconds > safety.theirResponseSeconds
-													? ` (total on-chain challenge window: ${formatDuration(totalWindowSeconds)})`
+													? ` (${formatDuration(totalWindowSeconds)} total window)`
 													: ''}.
 											</li>
-											<li>When the window closes, your unlocked wallet submits finalization using native gas. Collateral and the debtor’s available reserve fund your payout; any unpaid remainder stays as debt.</li>
+											<li>At timeout, finalize with gas: collateral and available debtor reserve pay out; unpaid excess becomes debt.</li>
 										</ol>
-										{zeroGas ? (
-											<p className="state st-dispute" style={{ marginBottom: 12 }} data-testid="dispute-zero-gas-warning">
-												On-chain dispute start and finalization require native gas (your signer wallet has 0). Fund gas on{' '}
-												<button type="button" className="more" onClick={() => { onClose(); navigate('/assets'); }}>
-													Assets
-												</button>{' '}
-												before broadcasting.
-											</p>
-										) : null}
-										<div className="dispute-figures" data-testid="dispute-figures">
-											<div className="kv">
-												<span className="k">Enforceable on-chain</span>
-												<span className="v num st-settled">{formatUsd(safety.securedUsd)}</span>
-											</div>
-											<div className="kv">
-												<span className="k">At risk · lost if {account.label} never pays</span>
-												<span className="v num" style={{ color: safety.riskUsd > 0 ? 'var(--risk)' : undefined }}>
-													{formatUsd(safety.riskUsd)}
-												</span>
-											</div>
-											<div className="kv">
-												<span className="k">You owe {account.label}</span>
-												<span className="v num">{formatUsd(safety.owedUsd)}</span>
-											</div>
-											<div className="kv">
-												<span className="k">Their answer window</span>
-												<span className="v num">{formatDuration(safety.theirResponseSeconds)}</span>
-											</div>
-											{totalWindowSeconds > safety.theirResponseSeconds ? (
-												<div className="kv">
-													<span className="k">Total challenge window</span>
-													<span className="v num">{formatDuration(totalWindowSeconds)}</span>
-												</div>
-											) : null}
-										</div>
-									</>
-								);
-							})()}
-							{!confirmDispute ? (
-								<button type="button" className="btn danger" disabled={busy} onClick={() => setConfirmDispute(true)} data-testid="dispute-prepare">
-									Dispute this account…
-								</button>
-							) : (
-								<div className="actions">
-									<button type="button" className="btn primary danger" disabled={busy || !commandReady} onClick={() => void run('Dispute queued in your Home batch', async () => { await send([buildPrepareDisputeTx(counterpartyId)]); })} data-testid="dispute-prepare-confirm">
-										{busy ? 'Preparing…' : 'Yes, freeze & queue dispute'}
-									</button>
-									<button type="button" className="btn ghost" disabled={busy} onClick={() => setConfirmDispute(false)}>
-										Keep the account
-									</button>
+									</details>
 								</div>
-							)}
-						</>
-					)}
+								{zeroGas ? (
+									<p className="state st-dispute" style={{ marginBottom: 12 }} data-testid="dispute-zero-gas-warning">
+										On-chain dispute start and finalization require native gas (your signer wallet has 0). Fund gas on{' '}
+										<button type="button" className="more" onClick={() => { onClose(); navigate('/assets'); }}>
+											Assets
+										</button>{' '}
+										before broadcasting.
+									</p>
+								) : null}
+								<div className="dispute-figures" data-testid="dispute-figures">
+									<div className="kv">
+										<span className="k">Enforceable on-chain</span>
+										<span className="v num st-settled">{formatUsd(safety.securedUsd)}</span>
+									</div>
+									<div className="kv">
+										<span className="k">At risk · lost if {account.label} never pays</span>
+										<span className="v num" style={{ color: safety.riskUsd > 0 ? 'var(--risk)' : undefined }}>
+											{formatUsd(safety.riskUsd)}
+										</span>
+									</div>
+									<div className="kv">
+										<span className="k">You owe {account.label}</span>
+										<span className="v num">{formatUsd(safety.owedUsd)}</span>
+									</div>
+									<div className="kv">
+										<span className="k">Their answer window</span>
+										<span className="v num">{formatDuration(safety.theirResponseSeconds)}</span>
+									</div>
+									{totalWindowSeconds > safety.theirResponseSeconds ? (
+										<div className="kv">
+											<span className="k">Total challenge window</span>
+											<span className="v num">{formatDuration(totalWindowSeconds)}</span>
+										</div>
+									) : null}
+								</div>
+								{!confirmDispute ? (
+									<button type="button" className="btn danger" disabled={busy} onClick={() => setConfirmDispute(true)} data-testid="dispute-prepare">
+										Dispute this account…
+									</button>
+								) : (
+									<div className="actions">
+										<button type="button" className="btn primary danger" disabled={busy || !commandReady} onClick={() => void run('Dispute queued in your Home batch', async () => { await send([buildPrepareDisputeTx(counterpartyId)]); })} data-testid="dispute-prepare-confirm">
+											{busy ? 'Preparing…' : 'Yes, freeze & queue dispute'}
+										</button>
+										<button type="button" className="btn ghost" disabled={busy} onClick={() => setConfirmDispute(false)}>
+											Keep the account
+										</button>
+									</div>
+								)}
+							</>
+						);
+					})()}
 				</div>
 	);
 }
