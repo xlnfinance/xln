@@ -48,6 +48,7 @@ const decodeSignedProofBodyPulls = (
       `CROSS_J_FINAL_CLAUSE_EVALUATOR_ADDRESS_INVALID:${canonicalClauseEvaluatorAddress}`,
     );
   }
+  if (proofbody.transformers.length === 0) return [];
   const canonical = canonicalClauseEvaluatorAddress.toLowerCase();
   const pulls: SignedProofBodyPull[] = [];
   let canonicalClauses = 0;

@@ -840,7 +840,7 @@ export function applyKnownHtlcSecret(
   hashlockRaw: string,
   secretRaw: string,
   blockNumber: number,
-  source: 'SecretRevealed' | 'DisputeStarted',
+  source: 'SecretRevealed' | 'DisputeStarted' | 'DisputeFinalized',
   bookIntentSlot?: BookIntentSlotWriter,
 ): boolean {
   const hashlock = String(hashlockRaw).toLowerCase();

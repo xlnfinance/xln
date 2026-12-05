@@ -1,3 +1,4 @@
+import { normalizeEntityRef } from '../../../support/boundary-guards';
 import { assertTypeScriptAccountExecution } from '../../config/account-execution';
 import type { HandleAccountInputResult, ProposeAccountFrameResult } from '../../../account/consensus/types';
 import { replaceAccountReplica } from '../../../account/state/candidate-overlay';
@@ -9,7 +10,6 @@ import {
 } from '../../../node/storage/read/projections';
 import {
   assertStorageAccountDocBinding,
-  validateStorageAccountDocValue,
 } from '../../../node/storage/schema/schema-state-docs';
 import type { RuntimeReplica } from '../../types';
 import type { StorageAccountDoc } from '../../../node/storage/types';
@@ -119,14 +119,12 @@ const addWorkerTotals = (target: WorkerTotals, source: WorkerTotals): void => {
   for (const key of WORKER_TOTAL_KEYS) target[key] += source[key];
 };
 
-const normalize = (value: string): string => value.trim().toLowerCase();
-
 const certifiedBoardFor = (
   env: RuntimeReplica,
   state: AccountAuthorityEntityBatchInbound['entityState'],
   entityIdInput: string,
 ): TsAccountWorkerCertifiedBoard | undefined => {
-  const entityId = normalize(entityIdInput);
+  const entityId = normalizeEntityRef(entityIdInput);
   const record = resolveObserverCertifiedBoardRecord(
     state,
     getCertifiedBoardNodeStore(env),
@@ -170,7 +168,7 @@ const occurrenceFrameId = (
   : `${ownerEntityId}:${ownerSignerId}:local-event:${occurrence.ordinal}`;
 
 const entityReplicaKey = (ownerEntityId: string, ownerSignerId: string): string =>
-  `${normalize(ownerEntityId)}:${normalize(ownerSignerId)}`;
+  `${normalizeEntityRef(ownerEntityId)}:${normalizeEntityRef(ownerSignerId)}`;
 
 const inboundEffect = (
   effect: TsAccountWorkerEffect | undefined,
@@ -182,8 +180,6 @@ const inboundEffect = (
   }
   return effect.result;
 };
-
-const TS_WORKER_VALIDATE_POST_DOCS = process.env['XLN_TS_WORKER_VALIDATE_POST_DOCS'] === '1';
 
 const isWorkerPostDocShape = (value: unknown): value is StorageAccountDoc =>
   typeof value === 'object' && value !== null && 'proofHeader' in value && 'state' in value;
@@ -199,17 +195,14 @@ const replacePostAccount = (
   account: AccountAuthorityInputRequest['account'],
   row: TsAccountWorkerPostAccount,
 ): void => {
-  const accountId = normalize(row.accountId);
+  const accountId = normalizeEntityRef(row.accountId);
   const validateStartedAt = getPerfMs();
   // The document comes from this process's own Account worker over a private
   // channel, exactly like a Rust resident row crossing a lane; Rust never
-  // re-validates its own rows. Full storage schema validation of that trusted
-  // projection cost ~5% of replay wall, so it is a diagnostic switch only.
-  // The endpoint/owner binding is always asserted.
+  // re-validates its own rows. Only structural shape and endpoint binding
+  // are asserted here.
   const validated = assertStorageAccountDocBinding(
-    TS_WORKER_VALIDATE_POST_DOCS
-      ? validateStorageAccountDocValue(row.account)
-      : trustedWorkerPostDoc(row.account),
+    trustedWorkerPostDoc(row.account),
     ownerEntityId,
     accountId,
     'ts-account-worker-post',
@@ -219,7 +212,7 @@ const replacePostAccount = (
   // actually changed are re-sealed (Rust never re-hashes resident rows).
   const prepared = hydrateAccountDocFromStorage(validated, account);
   const replaceStartedAt = getPerfMs();
-  if (normalize(account.proofHeader.toEntity) !== accountId) {
+  if (normalizeEntityRef(account.proofHeader.toEntity) !== accountId) {
     throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_POST_ACCOUNT_MISSING:${accountId}`);
   }
   replaceAccountReplica(account, prepared);
@@ -278,7 +271,7 @@ const verifyOutboundAdmissionEffects = (
   const preparedAdmissions = effects.map((effect, order) => {
     const request = batch.admissions[order];
     if (request === undefined || effect.phase !== 'outbound-enqueue'
-      || effect.order !== order || effect.accountId !== normalize(request.account.proofHeader.toEntity)) {
+      || effect.order !== order || effect.accountId !== normalizeEntityRef(request.account.proofHeader.toEntity)) {
       throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_ADMISSION_ORDER:${order}`);
     }
     return effect.result;
@@ -293,7 +286,7 @@ const selectPlainWorkerProposals = (
   env: RuntimeReplica,
   batch: AccountAuthorityEntityBatchOutbound,
 ) => batch.proposals.map(request => {
-  const accountId = normalize(request.account.proofHeader.toEntity);
+  const accountId = normalizeEntityRef(request.account.proofHeader.toEntity);
   const counterpartyBoardAuthority = certifiedBoardFor(env, batch.entityState, accountId);
   return {
     accountId,
@@ -316,7 +309,7 @@ const failedProposalContinuationRows = (
     return failures.flatMap(({ hashlock, reason }) => {
       const followup = failedProposalHtlcFollowup(entityState, { hashlock, reason });
       return followup.kind === 'forwarded'
-        ? [{ accountId: normalize(followup.accountId), input: followup.input }]
+        ? [{ accountId: normalizeEntityRef(followup.accountId), input: followup.input }]
         : [];
     });
   });
@@ -337,7 +330,7 @@ const outboundAdmissions = (
   if (request.input.kind !== 'enqueue') {
     throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_ADMISSION_KIND:${request.input.kind}`);
   }
-  const accountId = normalize(request.account.proofHeader.toEntity);
+  const accountId = normalizeEntityRef(request.account.proofHeader.toEntity);
   // H=0 is an unsealed local genesis shell. Fitting/retry may revisit it
   // after the Entity map already contains it but before this worker has
   // published it. Carry that exact canonical shell until the first signed
@@ -421,7 +414,7 @@ export class TsAccountWorkerAuthority {
     if (coordinator === undefined) {
       throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_HANKO_COORDINATOR_MISSING:${ownerReplicaKey}`);
     }
-    const rows = [...new Set(request.touchedAccountIds.map(normalize))].sort().flatMap(accountId => {
+    const rows = [...new Set(request.touchedAccountIds.map(normalizeEntityRef))].sort().flatMap(accountId => {
       const account = request.entityState.accounts.get(accountId);
       if (!account) throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_HANKO_ACCOUNT_MISSING:${accountId}`);
       const hankos = accountHankoWitnessRequirements(account).flatMap(requirement => {
@@ -509,7 +502,7 @@ export class TsAccountWorkerAuthority {
   }
 
   async #coordinator(batch: AccountAuthorityEntityBatchInbound): Promise<TsAccountWorkerCoordinator> {
-    const ownerEntityId = normalize(batch.ownerEntityId);
+    const ownerEntityId = normalizeEntityRef(batch.ownerEntityId);
     const ownerReplicaKey = entityReplicaKey(ownerEntityId, batch.ownerSignerId);
     let pending = this.#coordinators.get(ownerReplicaKey);
     if (pending === undefined) {
@@ -557,7 +550,7 @@ export class TsAccountWorkerAuthority {
     }
     const accountById = new Map<string, AccountAuthorityInputRequest['account']>();
     for (const request of batch.requests) {
-      const accountId = normalize(request.accountId);
+      const accountId = normalizeEntityRef(request.accountId);
       const prior = accountById.get(accountId);
       if (prior !== undefined && prior !== request.account) {
         throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_INBOUND_ACCOUNT_ALIAS:${accountId}`);
@@ -565,7 +558,7 @@ export class TsAccountWorkerAuthority {
       accountById.set(accountId, request.account);
     }
     for (const row of result.postAccounts ?? []) {
-      const accountId = normalize(row.accountId);
+      const accountId = normalizeEntityRef(row.accountId);
       const account = accountById.get(accountId);
       if (account === undefined) {
         throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_POST_ACCOUNT_MISSING:${accountId}`);
@@ -573,10 +566,10 @@ export class TsAccountWorkerAuthority {
       replacePostAccount(batch.ownerEntityId, account, row);
     }
     return batch.requests.map((request, order) => {
-      const accountId = normalize(request.accountId);
+      const accountId = normalizeEntityRef(request.accountId);
       const prepared = inboundEffect(result.effects[order], accountId, order);
       return actual => {
-        if (normalize(actual.account.proofHeader.toEntity) !== accountId
+        if (normalizeEntityRef(actual.account.proofHeader.toEntity) !== accountId
           || safeStringify(actual.input) !== safeStringify(request.input)) {
           throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_INBOUND_BINDING:${order}:${accountId}`);
         }
@@ -687,7 +680,7 @@ export class TsAccountWorkerAuthority {
       verifyOutboundAdmissionEffects(batch, admitted?.effects ?? []);
       materializeOutboundAccounts(batch, admitted?.postAccounts ?? []);
       proposalRequests = selectWorkerProposals(this.#env, batch,
-        batch.proposals.map(request => normalize(request.account.proofHeader.toEntity)));
+        batch.proposals.map(request => normalizeEntityRef(request.account.proofHeader.toEntity)));
       result = await coordinator.prepareAccountFrames({
         frameId,
         ...outboundFrameClock(batch),
@@ -731,7 +724,7 @@ export class TsAccountWorkerAuthority {
   }
 
   async #executeOutbound(batch: AccountAuthorityEntityBatchOutbound) {
-    const ownerEntityId = normalize(batch.ownerEntityId);
+    const ownerEntityId = normalizeEntityRef(batch.ownerEntityId);
     const ownerReplicaKey = entityReplicaKey(ownerEntityId, batch.ownerSignerId);
     const coordinator = await this.#coordinators.get(ownerReplicaKey);
     if (coordinator === undefined) {

@@ -8,6 +8,15 @@ import { getEntityAccountForWrite } from '../state/persistent-account-map';
 import { scheduleHook } from './hook-state';
 import type { DueHookPlan } from './due-hook-types';
 import { toUnixMs, unixMsToUnixSFloor } from '../../protocol/units';
+import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
+import {
+  batchAddRevealSecret,
+  encodeJBatch,
+  initJBatch,
+} from '../../jurisdiction/machine/batch';
+import { collectKnownDisputeSecretsForState } from '../dispute-arguments';
+import { proofBodyPullDeadline } from '../tx/handlers/dispute/start-admission';
+import { selectFinalProof } from '../tx/handlers/dispute/finalize-proof';
 import type { EntityRuntimeContext } from '../runtime-context';
 import { applyEntityAccountEnvelopeUpdate } from '../account-envelope-update';
 import type { AccountReplica } from '../../types/account';
@@ -64,6 +73,97 @@ const findQueuedDisputeFinalizations = (
   return { draftHasFinalize, sentHasFinalize, recoveryHasFinalize };
 };
 
+const queueKnownDisputeSecretsForEarlyReveal = (
+  replica: EntityTransitionContext,
+  clauseEvaluator: string,
+  knownSecrets: readonly string[],
+  plan: DueHookPlan,
+): boolean => {
+  if (knownSecrets.length === 0 || replica.state.jBatchState?.sentBatch) return false;
+  replica.state.jBatchState ??= initJBatch();
+  const existing = new Set(
+    replica.state.jBatchState.batch.revealSecrets
+      .filter(entry => entry.transformer.toLowerCase() === clauseEvaluator.toLowerCase())
+      .map(entry => entry.secret.toLowerCase()),
+  );
+  let queued = 0;
+  for (const secret of knownSecrets) {
+    if (existing.has(secret.toLowerCase())) continue;
+    batchAddRevealSecret(replica.state.jBatchState, clauseEvaluator, secret);
+    existing.add(secret.toLowerCase());
+    queued += 1;
+  }
+  if (queued === 0) return false;
+  encodeJBatch(replica.state.jBatchState.batch);
+  plan.shouldBroadcastQueuedDisputeFinalizations = true;
+  return true;
+};
+
+const evaluatePreTimeoutDisputeAction = (
+  env: EntityRuntimeContext,
+  replica: EntityTransitionContext,
+  visible: AccountReplica,
+  accountId: string,
+  weAreStarter: boolean,
+  timeoutSec: number,
+  plan: DueHookPlan,
+): boolean => {
+  const activeDispute = visible.activeDispute;
+  if (
+    timeoutSec <= 0
+    || !activeDispute
+    || activeDispute.selectedCounterNonce !== undefined
+    || env.state.jReplicas.size === 0
+  ) {
+    return false;
+  }
+  const clauseEvaluator = requireAccountClauseEvaluatorAddress(env.state, visible.state);
+  const knownSecrets = collectKnownDisputeSecretsForState(visible, replica.state, accountId);
+  const selection = selectFinalProof(replica.state, replica.state, visible, accountId, env);
+  const hasPulls = Boolean(activeDispute.crossJurisdictionRecovery)
+    || (selection ? proofBodyPullDeadline(selection.finalProofbody, clauseEvaluator) !== undefined : false);
+  if (!weAreStarter && !hasPulls && (selection?.shouldUseCounterProof || knownSecrets.length > 0)) {
+    return true;
+  }
+  if (knownSecrets.length > 0) {
+    queueKnownDisputeSecretsForEarlyReveal(replica, clauseEvaluator, knownSecrets, plan);
+  }
+  return false;
+};
+
+const shouldDeferBeforeDisputeTimeout = (
+  env: EntityRuntimeContext,
+  hook: ScheduledHook & { type: 'dispute_deadline' },
+  replica: EntityTransitionContext,
+  visible: AccountReplica,
+  accountId: string,
+  weAreStarter: boolean,
+  nowSec: number,
+  timeoutSec: number,
+  currentJBlock: number,
+  plan: DueHookPlan,
+): boolean => {
+  if (timeoutSec > 0 && nowSec >= timeoutSec) return false;
+  if (evaluatePreTimeoutDisputeAction(env, replica, visible, accountId, weAreStarter, timeoutSec, plan)) {
+    return false;
+  }
+  const recovery = visible.activeDispute?.crossJurisdictionRecovery;
+  const missingRecoveryResults = recovery
+    ? recovery.requiredPullIds.filter((pullId) => !Object.hasOwn(recovery.resultsByPullId, pullId)).length
+    : 0;
+  retryDisputeDeadline(replica, hook, 1000);
+  crontabLog.debug('dispute.retry_until_timeout', {
+    account: shortId(accountId),
+    nowSec,
+    timeoutSec,
+    currentJBlock,
+    weAreStarter,
+    missingRecoveryResults,
+    retryMs: 1000,
+  });
+  return true;
+};
+
 export const processDisputeDeadlineHook = (
   env: EntityRuntimeContext,
   hook: ScheduledHook & { type: 'dispute_deadline' },
@@ -92,24 +192,22 @@ export const processDisputeDeadlineHook = (
     });
     return;
   }
-  // Wait for the on-chain challenge end; sibling fanout has no extra margin.
-  if (!timeoutSec || nowSec < timeoutSec) {
-    const recovery = visible.activeDispute.crossJurisdictionRecovery;
-    const missingRecoveryResults = recovery
-      ? recovery.requiredPullIds.filter(
-        (pullId) => !Object.hasOwn(recovery.resultsByPullId, pullId),
-      ).length
-      : 0;
-    retryDisputeDeadline(replica, hook, 1000);
-    crontabLog.debug('dispute.retry_until_timeout', {
-      account: shortId(accountId),
+  // Wait for the on-chain challenge end unless an immediate non-starter close
+  // or urgent HTLC secret reveal applies; sibling fanout has no extra margin.
+  if (
+    shouldDeferBeforeDisputeTimeout(
+      env,
+      hook,
+      replica,
+      visible,
+      accountId,
+      weAreStarter,
       nowSec,
       timeoutSec,
       currentJBlock,
-      weAreStarter,
-      missingRecoveryResults,
-      retryMs: 1000,
-    });
+      plan,
+    )
+  ) {
     return;
   }
   const { draftHasFinalize, sentHasFinalize, recoveryHasFinalize } =

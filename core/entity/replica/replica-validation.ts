@@ -160,6 +160,30 @@ const validateLeaderConsensus = (
       `${context}.pendingLeaderCertificate`,
     );
   }
+  if (replica['localLeaderTimeoutView'] !== undefined) {
+    const localTimeout = validateObject(
+      replica['localLeaderTimeoutView'],
+      `${context}.localLeaderTimeoutView`,
+    );
+    assertExactFields(
+      localTimeout,
+      new Set(['targetHeight', 'toView']),
+      `${context}.localLeaderTimeoutView`,
+    );
+    const targetHeight = validateNumber(
+      localTimeout['targetHeight'],
+      `${context}.localLeaderTimeoutView.targetHeight`,
+    );
+    const toView = validateNumber(
+      localTimeout['toView'],
+      `${context}.localLeaderTimeoutView.toView`,
+    );
+    if (!Number.isSafeInteger(targetHeight) || targetHeight < 1 || !Number.isSafeInteger(toView) || toView < 1) {
+      throw new FinancialDataCorruptionError(
+        `${context}.localLeaderTimeoutView must carry positive safe integers`,
+      );
+    }
+  }
   if (replica['lastConsensusProgressAt'] === undefined) return;
   const progressAt = validateNumber(
     replica['lastConsensusProgressAt'],

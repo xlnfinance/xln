@@ -24,7 +24,7 @@ import {
   getEntityHashManifestMismatch,
 } from '../input/hanko-witness';
 import type { ApplyEntityInputContext, ApplyEntityInputResult } from '../input/types';
-import { getReplicaProposalLeader } from '../leader';
+import { getEntityLeaderState, getReplicaProposalLeader } from '../leader';
 import {
   shouldKeepPreparedEntityFrame,
   type EntityProposalSelection,
@@ -75,13 +75,24 @@ const markProposalPhase = (env: EntityRuntimeContext, phase: string): void => {
   if (env.infrastructure) env.infrastructure.runtimeFramePhase = phase;
 };
 
+const withFrameLeaderState = (
+  state: EntityState,
+  leader: ReturnType<typeof getEntityLeaderState>,
+): EntityState => {
+  const committed = getEntityLeaderState(state);
+  return leader.view > committed.view || leader.activeValidatorId.toLowerCase() !== committed.activeValidatorId.toLowerCase()
+    ? { ...state, leaderState: leader }
+    : state;
+};
+
 const replayPreparedFrameForRelay = async (
   env: EntityRuntimeContext,
   replica: EntityReplica,
   frame: EntityFrame,
 ): Promise<EntityCandidate> => {
   assertFrameParentMatchesState(replica.state, frame, 'ENTITY_PREPARED_PARENT_MISMATCH');
-  const jRangeError = getReplicaJRangeValidationError(env, replica, frame.txs);
+  const frameLeader = expectedCommittedLeaderState(replica.state, frame);
+  const jRangeError = getReplicaJRangeValidationError(env, replica, frame.txs, frameLeader.activeValidatorId);
   if (jRangeError) throw new Error(`ENTITY_PREPARED_J_RANGE_MISMATCH:${jRangeError}`);
   assertFrameJPrefix(env, replica, frame);
   await assertEntityInfraContextAuthority(env, frame.entityContext, replica.state, frame.txs);
@@ -91,7 +102,11 @@ const replayPreparedFrameForRelay = async (
     context: frame.entityContext,
     entityEncryptionPrivateKey: requireEntityEncryptionPrivateKey(env, replica.entityId),
   });
-  const applied = await applyEntityFrame(env, replica.state, frame.entityContext, frame.txs, frame.timestamp);
+  const frameInputState = withFrameLeaderState(
+    replica.state,
+    getBoardHandoverLeaderState(env, replica.state, frame.txs) ?? frameLeader,
+  );
+  const applied = await applyEntityFrame(env, frameInputState, frame.entityContext, frame.txs, frame.timestamp);
   if (!entityFrameEventsEqual(applied.events, frame.events)) {
     throw new Error('ENTITY_PREPARED_EVENTS_MISMATCH');
   }
@@ -325,12 +340,13 @@ const assertProposalPrefix = (
   authorityReplica: EntityReplica,
   selection: EntityProposalSelection,
   view: number,
+  leaderId: string,
 ): void => {
   const { proposalJPrefixCertificate, proposalTxs } = selection;
   // The activation chain starts at the committed board. The resulting prefix
   // certificate and leader are authenticated by the board installed by that
   // same frame; using it for both checks would apply the handover twice.
-  assertProposerJRangesMatchLocalHistory(env, committedReplica, proposalTxs);
+  assertProposerJRangesMatchLocalHistory(env, committedReplica, proposalTxs, leaderId);
   assertFrameJPrefix(env, authorityReplica, {
     height: committedReplica.state.height + 1,
     parentFrameHash: getPrevFrameHash(committedReplica.state),
@@ -390,7 +406,7 @@ const fitAndApplyEntityProposal = async (
     ? workingReplica
     : { ...workingReplica, state: withBoardAuthority(workingReplica.state, authorityConfig) };
   const leader = getReplicaProposalLeader(authorityReplica);
-  assertProposalPrefix(env, workingReplica, authorityReplica, selection, leader.view);
+  assertProposalPrefix(env, workingReplica, authorityReplica, selection, leader.view, leader.activeValidatorId);
   markProposalPhase(env, 'apply.entity.proposal.wire-fit');
   const fitted = await fitEntityProposalToWireBudget({
     env,
@@ -413,9 +429,10 @@ const fitAndApplyEntityProposal = async (
   await (context.hankoPriming ??
     primeProposalHankos(selection.proposalTxs, env.accountAuthorityEntityStage ? 'frame' : 'frame-and-dispute'));
   markProposalPhase(env, 'apply.entity.proposal.frame-apply');
+  const frameInputState = withFrameLeaderState(workingReplica.state, leader);
   const applied = await applyEntityFrame(
     env,
-    workingReplica.state,
+    frameInputState,
     fitted.entityContext,
     selection.proposalTxs,
     resolveEntityProposalTimestamp(env, workingReplica.state),

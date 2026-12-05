@@ -506,6 +506,8 @@ export interface EntityReplica {
   isProposer: boolean;
   leaderVotes?: Map<string, EntityLeaderTimeoutVote>;
   pendingLeaderCertificate?: EntityLeaderCertificate;
+  /** Highest view timeout vote signed by this replica for the current height; never wiped by peer vote collections. */
+  localLeaderTimeoutView?: { targetHeight: number; toView: number };
   lastConsensusProgressAt?: number;
   /** Validator-private durable J-chain evidence; never part of EntityState. */
   jHistory?: ValidatorJHistory;

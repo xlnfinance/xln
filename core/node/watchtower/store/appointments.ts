@@ -125,10 +125,24 @@ const prepareAppointment = async (
       && (entry.bundle.kind ?? 'snapshot') === (appointment.bundle.kind ?? 'snapshot'),
   );
   const latestSameSlot = sameSlotEntries.reduce<(typeof sameSlotEntries)[number] | undefined>(
-    (latest, entry) => !latest || entry.ownerSignedAt > latest.ownerSignedAt ? entry : latest,
+    (latest, entry) => {
+      if (!latest) return entry;
+      const entryHeight = Math.max(0, Math.floor(Number(entry.bundle.height || 0)));
+      const latestHeight = Math.max(0, Math.floor(Number(latest.bundle.height || 0)));
+      if (entryHeight !== latestHeight) return entryHeight > latestHeight ? entry : latest;
+      return entry.ownerSignedAt > latest.ownerSignedAt ? entry : latest;
+    },
     undefined,
   );
-  if (latestSameSlot && latestSameSlot.ownerSignedAt > ownerSignedAt) {
+  const incomingHeight = Math.max(0, Math.floor(Number(appointment.bundle.height || 0)));
+  const existingHeight = latestSameSlot
+    ? Math.max(0, Math.floor(Number(latestSameSlot.bundle.height || 0)))
+    : -1;
+  if (
+    latestSameSlot
+    && (incomingHeight < existingHeight
+      || (incomingHeight === existingHeight && latestSameSlot.ownerSignedAt > ownerSignedAt))
+  ) {
     throw new Error('TOWER_APPOINTMENT_STALE');
   }
   if (
@@ -146,6 +160,7 @@ const prepareAppointment = async (
   }
   if (
     latestSameSlot
+    && incomingHeight === existingHeight
     && latestSameSlot.ownerSignedAt === ownerSignedAt
     && (
       latestSameSlot.encryptedEnvelopeHash !== encryptedEnvelopeHash

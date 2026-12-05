@@ -1,11 +1,32 @@
-import { expect, test } from 'bun:test';
-import { AbiCoder, keccak256 } from 'ethers';
+import { describe, expect, test } from 'bun:test';
+import { AbiCoder, ethers, keccak256 } from 'ethers';
+import { findExactSignedProofBodyPull } from '../../../account/pull-registry-settlement';
+import { executeCrontab, initCrontab, scheduleHook } from '../../../entity/scheduler';
+import { createBookIntentProgram } from '../../../entity/books/book-intents';
+import { getEntityLeaderState } from '../../../entity/consensus/leader';
 import { refreshDisputeSecretArguments } from '../../../entity/dispute-secret-arguments';
+import { readEntityFrameEvents } from '../../../entity/frame-events';
+import { handleR2C } from '../../../entity/tx/handlers/j-batch/r2c';
+import { handleScheduledWakeEntityTx } from '../../../entity/tx/handlers/system/scheduled-wake';
+import { getJEventJurisdictionRef } from '../../../jurisdiction/machine/event-observation';
 import { BATCH_ABI } from '../../../protocol/dispute/proof-body';
 import { encodeClauseEvaluatorArgs, wrapTransformerArgs } from '../../../protocol/dispute/arguments';
+import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';
 import { encodeInt512 } from '../../../protocol/crypto/abi-money';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
-import { addr, entity, makeJurisdiction, makeState } from '../../helpers/cross-j';
+import { exclusiveUnixMsBigIntToUnixS } from '../../../protocol/units';
+import { createEmptyEnv } from '../../../runtime';
+import { applyJEventRange } from '../../helpers/j-history';
+import {
+  addr,
+  entity,
+  installJurisdictions,
+  makeJurisdiction,
+  makeState,
+  openWritableEntityAccounts,
+  registerTestSigner,
+  secret,
+} from '../../helpers/cross-j';
 
 test('N8 secrets follow exact clauses, preserve swap arguments, and ignore unrelated paybook evidence', () => {
   const state = makeState(entity('11'), addr('31'), makeJurisdiction('secret', 31337, '21', '22'), entity('22'));
@@ -59,4 +80,226 @@ test('N8 secrets follow exact clauses, preserve swap arguments, and ignore unrel
   );
   // This exact digest is also asserted in the Rust regression.
   expect(keccak256(expected)).toBe('0x157f569c5db44516a7aef6bfd416997ee3799dc9dd469eb11d2ff7950e987997');
+});
+
+const auditJurisdiction = makeJurisdiction('audit-dispute-reg', 31_337, '31', '32');
+const auditHubId = entity('11');
+const auditPeerId = entity('22');
+const auditSignerId = addr('41');
+const auditTransformerAddress = addr('51');
+const auditLockId = `0x${'71'.repeat(32)}`;
+
+describe('audit dispute and HTLC regressions', () => {
+  test('S1-1 & S1-2: non-starter schedules immediate finalize + j_broadcast before timeout when secret or counter-proof exists', async () => {
+    const env = createEmptyEnv('s1-1-s1-2');
+    env.quietRuntimeLogs = true;
+    installJurisdictions(env, auditJurisdiction);
+    const replica = env.state.jReplicas.get(auditJurisdiction.name);
+    if (!replica) throw new Error('TEST_J_REPLICA_MISSING');
+    replica.contracts.clauseEvaluator = auditTransformerAddress;
+
+    const state = makeState(auditHubId, auditSignerId, auditJurisdiction, auditPeerId);
+    state.timestamp = 900_000;
+    state.crontabState = initCrontab();
+    const preimage = secret('61');
+    const hashlock = hashHtlcSecret(preimage);
+    const account = openWritableEntityAccounts(state).getForWrite(auditPeerId);
+    if (!account) throw new Error('TEST_ACCOUNT_MISSING');
+    account.state.locks = account.state.locks.updated(auditLockId, {
+      lockId: auditLockId,
+      hashlock,
+      timelock: 1_000_000n,
+      revealBeforeHeight: 1_000,
+      amount: 10n,
+      tokenId: 1,
+      senderIsLeft: false,
+      createdHeight: 1,
+      createdTimestamp: state.timestamp,
+    });
+    account.proofHeader.nextProofNonce = 2;
+    const proof = buildAccountProofBody(account, auditTransformerAddress);
+    account.status = 'disputed';
+    account.activeDispute = {
+      startedByLeft: false,
+      initialProofbodyHash: proof.proofBodyHash,
+      initialNonce: 1,
+      initialProposerIsLeft: false,
+      disputeTimeout: 2_000,
+      disputeStartTimestamp: 500,
+      observedOnChain: true,
+      observedBlockNumber: 1,
+      starterInitialArguments: '0x',
+      starterCounterArguments: '0x',
+      starterCounterProofCommitment: ethers.ZeroHash,
+    };
+    state.paybook.entries.set(hashlock, {
+      hashlock,
+      secret: preimage,
+      tokenId: 1,
+      amount: 10n,
+      inboundEntity: auditPeerId,
+      inboundLockId: auditLockId,
+      inboundRevealedUntilSec: Number(exclusiveUnixMsBigIntToUnixS(1_000_000n)),
+      createdTimestamp: state.timestamp,
+    });
+    scheduleHook(state.crontabState, {
+      id: `dispute-deadline:${auditPeerId}`,
+      triggerAt: 900_000,
+      type: 'dispute_deadline',
+      data: { accountId: auditPeerId },
+    });
+
+    const outputs = await executeCrontab(env, { entityId: state.entityId, state }, state.crontabState, {
+      manualBroadcastInInput: false,
+    });
+    const txTypes = outputs.flatMap(output => (output.entityTxs ?? []).map(tx => tx.type));
+    expect(txTypes).toEqual(['disputeFinalize', 'j_broadcast']);
+  });
+
+  test('S1-3: secret ACK timeout prepareDispute schedules j_broadcast in the same wake frame', async () => {
+    const env = createEmptyEnv('s1-3');
+    env.quietRuntimeLogs = true;
+    installJurisdictions(env, auditJurisdiction);
+    const state = makeState(auditHubId, auditSignerId, auditJurisdiction, auditPeerId);
+    state.timestamp = 120_000;
+    state.leaderState = { view: 0, activeValidatorId: auditSignerId, changedAtHeight: 0 };
+    state.crontabState = initCrontab();
+    const preimage = secret('62');
+    const hashlock = hashHtlcSecret(preimage);
+    const account = openWritableEntityAccounts(state).getForWrite(auditPeerId);
+    if (!account) throw new Error('TEST_ACCOUNT_MISSING');
+    account.state.locks = account.state.locks.updated(hashlock, {
+      lockId: hashlock,
+      hashlock,
+      timelock: 150_000n,
+      revealBeforeHeight: 1_000,
+      amount: 10n,
+      tokenId: 1,
+      senderIsLeft: false,
+      createdHeight: 1,
+      createdTimestamp: 1_000,
+    });
+    state.paybook.entries.set(hashlock, {
+      hashlock,
+      secret: preimage,
+      tokenId: 1,
+      amount: 10n,
+      inboundEntity: auditPeerId,
+      inboundLockId: hashlock,
+      secretAckPending: true,
+      secretAckStartedAt: 100_000,
+      secretAckDeadlineAt: 220_000,
+      createdTimestamp: 1_000,
+    });
+
+    const wake = await handleScheduledWakeEntityTx(
+      env,
+      state,
+      {
+        type: 'scheduledWake',
+        data: {
+          version: 1,
+          proposerSignerId: auditSignerId,
+          dueAt: 120_000,
+          jobs: [{ kind: 'hook', id: `htlc-secret-ack:${hashlock}`, dueAt: 120_000 }],
+        },
+      },
+      false,
+      createBookIntentProgram().openSlot(),
+    );
+    expect((wake.approvedEntityTxs ?? []).map(tx => tx.type)).toEqual(['prepareDispute', 'j_broadcast']);
+  });
+
+  test('S1-4: DisputeStarted learns HTLC secret published inside starterCounterArguments', async () => {
+    const env = createEmptyEnv('s1-4');
+    env.quietRuntimeLogs = true;
+    const s14SignerId = registerTestSigner(env, 's1-4-seed', '1').toLowerCase();
+    installJurisdictions(env, auditJurisdiction);
+    const replica = env.state.jReplicas.get(auditJurisdiction.name);
+    if (!replica) throw new Error('TEST_J_REPLICA_MISSING');
+    replica.contracts.clauseEvaluator = auditTransformerAddress;
+
+    const state = makeState(auditHubId, s14SignerId, auditJurisdiction, auditPeerId);
+    state.timestamp = 120_000;
+    const preimage = secret('63');
+    const hashlock = hashHtlcSecret(preimage);
+    state.paybook.entries.set(hashlock, {
+      hashlock,
+      tokenId: 1,
+      amount: 10n,
+      inboundEntity: auditPeerId,
+      createdTimestamp: 1_000,
+    });
+    const account = openWritableEntityAccounts(state).getForWrite(auditPeerId);
+    if (!account) throw new Error('TEST_ACCOUNT_MISSING');
+    const proof = buildAccountProofBody(account, auditTransformerAddress);
+    const encodedClauseArgs = ethers.AbiCoder.defaultAbiCoder().encode(
+      ['tuple(uint16[] fillRatios, bytes32[] secrets)'],
+      [{ fillRatios: [], secrets: [preimage] }],
+    );
+    const encodedSecretArgs = ethers.AbiCoder.defaultAbiCoder().encode(['bytes[]'], [[encodedClauseArgs]]);
+    const event = {
+      type: 'DisputeStarted' as const,
+      blockNumber: 1,
+      data: {
+        sender: auditPeerId,
+        counterentity: auditHubId,
+        nonce: '1',
+        proposerIsLeft: false,
+        proofbodyHash: proof.proofBodyHash,
+        watchSeed: proof.proofBodyStruct.watchSeed,
+        initialProofbody: proof.proofBodyStruct,
+        starterInitialArguments: '0x',
+        starterCounterArguments: encodedSecretArgs,
+        starterCounterProofCommitment: ethers.ZeroHash,
+        disputeTimeout: '140',
+        disputeStartTimestamp: '120',
+        leftResponseSeconds: '10',
+        rightResponseSeconds: '10',
+      },
+    };
+    const res = await applyJEventRange(state, {
+      from: getEntityLeaderState(state).activeValidatorId,
+      jurisdictionRef: getJEventJurisdictionRef(auditJurisdiction),
+      event,
+      observedAt: 120_000,
+      blockNumber: 1,
+      blockHash: entity('99'),
+    }, env);
+    expect(res.newState.paybook.entries.get(hashlock)?.secret).toBe(preimage.toLowerCase());
+  });
+
+  test('GPT cross-j & R2C: empty transformers decode to undefined while closed accounts refuse R2C', async () => {
+    const pull = {
+      deadline: 1_000,
+      fullHash: entity('aa'),
+      partialRoot: entity('bb'),
+      signedAmount: 10n,
+    };
+    const emptyProof = { watchSeed: ethers.ZeroHash, offdeltas: [], transformers: [] };
+    expect(findExactSignedProofBodyPull(emptyProof, pull, true, auditTransformerAddress)).toBeUndefined();
+    const opaqueOnly = {
+      watchSeed: ethers.ZeroHash,
+      offdeltas: [],
+      transformers: [{ transformerAddress: addr('99'), encodedBatch: '0x' }],
+    };
+    expect(() => findExactSignedProofBodyPull(opaqueOnly, pull, true, auditTransformerAddress)).toThrow(
+      'CROSS_J_FINAL_CLAUSE_EVALUATOR_MISSING',
+    );
+
+    const env = createEmptyEnv('gpt-r2c-closed');
+    env.quietRuntimeLogs = true;
+    installJurisdictions(env, auditJurisdiction);
+    const state = makeState(auditHubId, auditSignerId, auditJurisdiction, auditPeerId);
+    const account = openWritableEntityAccounts(state).getForWrite(auditPeerId);
+    if (!account) throw new Error('TEST_ACCOUNT_MISSING');
+    account.status = 'disputed';
+    state.reserves.set(1, 1_000n);
+    const r2c = await handleR2C(env, state, {
+      type: 'r2c',
+      data: { counterpartyId: auditPeerId, tokenId: 1, amount: 100n },
+    });
+    expect(r2c.newState.jBatchState?.batch.reserveToCollateral ?? []).toHaveLength(0);
+    expect(readEntityFrameEvents(r2c.newState).some(evt => evt.message.includes('disputed'))).toBe(true);
+  });
 });

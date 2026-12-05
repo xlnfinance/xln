@@ -553,6 +553,7 @@ type StartedDispute = {
   counterpartyId: string;
   weAreStarter: boolean;
   starterInitialArguments: string;
+  starterCounterArguments: string;
   disputeTimeout: UnixS;
   counterProofQueued: boolean;
   initialProofbody: ProofBodyStruct;
@@ -891,6 +892,7 @@ const initializeStartedDispute = async (
     counterpartyId,
     weAreStarter,
     starterInitialArguments: data.starterInitialArguments || '0x',
+    starterCounterArguments: data.starterCounterArguments || '0x',
     disputeTimeout,
     counterProofQueued,
     initialProofbody,
@@ -915,12 +917,16 @@ const applyStartedDisputeFollowups = (
     counterpartyId,
     weAreStarter,
     starterInitialArguments,
+    starterCounterArguments,
     disputeTimeout,
     counterProofQueued,
     initialProofbody,
     canonicalClauseEvaluatorAddress,
   } = dispute;
-  const disputeSecrets = decodeDisputeStarterInitialSecrets(starterInitialArguments);
+  const disputeSecrets = new Set([
+    ...decodeDisputeStarterInitialSecrets(starterInitialArguments),
+    ...decodeDisputeStarterInitialSecrets(starterCounterArguments),
+  ]);
   for (const disputeSecret of disputeSecrets) {
     const hashlock = hashHtlcSecret(disputeSecret);
     applyKnownHtlcSecret(
@@ -1426,6 +1432,23 @@ const applyResolvedDisputeFinality = async (
     throw new Error(`ACCOUNT_DISPUTE_FINALITY_INPUT_KIND:${accountInput.finality.kind}`);
   }
   retireDisputedLendingClaims(newState, account);
+  const finalizedSecrets = new Set([
+    ...decodeDisputeStarterInitialSecrets(resolved.evidence[0]?.leftArguments),
+    ...decodeDisputeStarterInitialSecrets(resolved.evidence[0]?.rightArguments),
+  ]);
+  for (const disputeSecret of finalizedSecrets) {
+    const hashlock = hashHtlcSecret(disputeSecret);
+    applyKnownHtlcSecret(
+      newState,
+      context.accountTxs,
+      context.outputs,
+      hashlock,
+      disputeSecret,
+      context.blockNumber,
+      'DisputeFinalized',
+      context.bookIntentSlot,
+    );
+  }
   const accountFinality = applyEntityAccountEnvelopeUpdate(
     context.env,
     counterpartyId,

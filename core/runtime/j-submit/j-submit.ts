@@ -22,6 +22,7 @@ import {
   completedJSubmitAttempt,
   findJSubmitReplica,
   hasInFlightJPreparation,
+  isMaintenanceJTx,
   isMatchingJSubmitBatch,
   jSubmitDueClockMs,
   makeJSubmitResultRuntimeTx,
@@ -296,7 +297,7 @@ const queueKnownFailure = (
     queueGovernanceResult(env, deps, jurisdictionName, jTx, outcome, extra);
     return true;
   }
-  if (jTx.type === 'mint' || jTx.type === 'debtEnforcement') {
+  if (isMaintenanceJTx(jTx)) {
     // These carry no Entity result to journal: a failed submit is the
     // operator's to retry. Any RPC error here used to halt the Runtime.
     jSubmitLog.error('tx.maintenance_failed', {
@@ -591,7 +592,12 @@ const submitPreparedJBatch = async (adapter: JAdapter, raw: string, siblings: st
     if (error instanceof PreparedWireReadError) {
       return { ...makeJAdapterFailureResult(error, { category: 'transient', code: 'J_PREPARED_CHAIN_READ_UNAVAILABLE' }), txHash };
     }
-    return { ...makeJAdapterFailureResult(error), txHash };
+    const classified = classifyJAdapterFailure(error);
+    const isRevert = /staticCall revert|execution reverted|\brevert(?:ed)?\b|panic\b/i.test(classified.message);
+    return {
+      ...makeJAdapterFailureResult(error, { category: isRevert ? 'terminal' : 'transient' }),
+      txHash,
+    };
   }
 };
 

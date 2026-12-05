@@ -176,3 +176,18 @@ test('short-TTL tail rollover pins the snapshot receipt beyond the newest-N limi
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('same-slot blind backup rejects lower bundle height even with a newer signature timestamp', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xln-tower-height-monotonic-'));
+  const context = createWatchtowerStoreContext({ dbPath: join(root, 'db'), now: () => 2_000_000 });
+  try {
+    await upsertAppointment(context, await appointment(12, 0, 1_000));
+    await expect(upsertAppointment(context, await appointment(8, 0, 2_000))).rejects.toThrow('TOWER_APPOINTMENT_STALE');
+    const doc = (await readLookup(context, lookupKey))!;
+    expect(doc.bundles).toHaveLength(1);
+    expect(doc.bundles[0]!.bundle.height).toBe(12);
+  } finally {
+    await closeWatchtowerStore(context);
+    rmSync(root, { recursive: true, force: true });
+  }
+});

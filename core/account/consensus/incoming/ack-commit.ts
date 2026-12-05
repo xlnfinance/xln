@@ -242,12 +242,42 @@ const verifyPendingAckCertificate = async (
   events: string[],
   securityContext: AccountInputSecurityContext,
 ): Promise<PendingAckCertificateResult> => {
+  const expectedProposerIsLeft =
+    account.proofHeader.fromEntity.toLowerCase() === account.state.leftEntity.toLowerCase();
+  if (validatedDisputeHanko) {
+    if (validatedDisputeHanko.proposerIsLeft !== expectedProposerIsLeft) {
+      return {
+        kind: 'return',
+        result: rejectAccountInput(
+          'ACCOUNT_INPUT_ACK_CERTIFICATE_INVALID',
+          `DISPUTE_HANKO_PROPOSER_ROLE_MISMATCH: expected=${String(expectedProposerIsLeft)} received=${String(validatedDisputeHanko.proposerIsLeft)}`,
+          events,
+        ),
+      };
+    }
+    const localNonce = Number(account.currentDisputeProofNonce ?? 0);
+    if (localNonce > Number(account.state.jNonce ?? 0) && validatedDisputeHanko.nonce <= localNonce) {
+      return {
+        kind: 'return',
+        result: rejectAccountInput(
+          'ACCOUNT_INPUT_ACK_CERTIFICATE_INVALID',
+          `DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF: received=${validatedDisputeHanko.nonce} local=${localNonce}`,
+          events,
+        ),
+      };
+    }
+  }
   const hankoError = getDisputeHankoRequirementError(
     account.currentDisputeProofBodyHash,
     account.counterpartyDisputeProofBodyHash,
     account.counterpartyDisputeProofNonce,
     Number(account.state.jNonce ?? 0),
     validatedDisputeHanko,
+    {
+      proofBodyHash: account.currentDisputeProofBodyHash,
+      nonce: account.currentDisputeProofNonce,
+      proposerIsLeft: account.currentDisputeProofProposerIsLeft,
+    },
   );
   if (hankoError) {
     return {

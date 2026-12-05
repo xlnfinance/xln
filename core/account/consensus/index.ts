@@ -977,6 +977,11 @@ const handleStandaloneDispute = async (
       account.counterpartyDisputeProofNonce,
       Number(account.state.jNonce ?? 0),
       disputeHanko,
+      {
+        proofBodyHash: account.currentDisputeProofBodyHash,
+        nonce: account.currentDisputeProofNonce,
+        proposerIsLeft: account.currentDisputeProofProposerIsLeft,
+      },
     );
     if (hankoError) {
       return rejectAccountInput(

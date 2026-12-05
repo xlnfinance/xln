@@ -11,6 +11,7 @@ import {
 } from '../input/types';
 import { replayProposedEntityFrame } from './replay';
 import {
+  expectedCommittedLeaderState,
   normalizePrecommitBundles,
   verifyHashPrecommitSignatures,
 } from '../leader/certificates';
@@ -69,8 +70,12 @@ const validateProposalViewAndJRange = (
     frame.leader.relayCertificate?.toView ?? -1,
   );
   const localValidatorId = workingReplica.signerId.trim().toLowerCase();
+  const localFenceView =
+    workingReplica.localLeaderTimeoutView?.targetHeight === frame.height
+      ? workingReplica.localLeaderTimeoutView.toView
+      : -1;
   const localVotedView = Math.max(
-    -1,
+    localFenceView,
     ...[...(workingReplica.leaderVotes?.values() ?? [])]
       .filter(
         vote =>
@@ -98,10 +103,12 @@ const validateProposalViewAndJRange = (
       'PROPOSAL_SUPERSEDED_BY_LOCAL_VIEW_CHANGE',
     );
   }
+  const expectedProposerId = expectedCommittedLeaderState(workingReplica.state, frame).activeValidatorId;
   const rangeError = getReplicaJRangeValidationError(
     env,
     workingReplica,
     frame.txs,
+    expectedProposerId,
   );
   if (rangeError) {
     entityLog.error('proposal.j_range_rejected', { error: rangeError });

@@ -1,3 +1,4 @@
+import { normalizeEntityRef } from '../../../support/boundary-guards';
 import { getSignerAddress, getSignerPrivateKeyIfAvailable } from '../../../account/crypto';
 import type { RuntimeReplica } from '../../types';
 import { compareStableText } from '../../../protocol/serialization';
@@ -8,8 +9,6 @@ import {
   signProfileRuntimeRoute,
 } from '../../../entity/profile/profile-signing';
 import type { EntityReplica } from '../../../entity/types';
-
-const normalize = (value: string): string => value.trim().toLowerCase();
 
 export const hasCurrentBoardProfileRouteAuthority = async (
   env: RuntimeReplica,
@@ -40,9 +39,9 @@ export const announceCertifiedLocalProfiles = async (
   entityIds: readonly string[],
 ): Promise<number> => {
   let announced = 0;
-  for (const entityId of [...new Set(entityIds.map(normalize))].sort(compareStableText)) {
+  for (const entityId of [...new Set(entityIds.map(normalizeEntityRef))].sort(compareStableText)) {
     const candidates = [...env.state.eReplicas.values()]
-      .filter(candidate => normalize(candidate.entityId) === entityId)
+      .filter(candidate => normalizeEntityRef(candidate.entityId) === entityId)
       .sort((left, right) => compareStableText(left.signerId, right.signerId));
     const replica = await defaultRouteReplica(env, candidates);
     if (!replica) continue;

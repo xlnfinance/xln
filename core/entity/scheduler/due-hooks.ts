@@ -193,13 +193,16 @@ const appendBatchedHookOutputs = (
     plan.outputs.push({
       entityId: replica.entityId,
       signerId: firstValidator,
-      entityTxs: [...plan.disputePrepareCounterparties].map(([counterpartyEntityId, description]) => ({
-        type: 'prepareDispute',
-        data: {
-          counterpartyEntityId,
-          description,
-        },
-      })),
+      entityTxs: [
+        ...[...plan.disputePrepareCounterparties].map(([counterpartyEntityId, description]) => ({
+          type: 'prepareDispute' as const,
+          data: {
+            counterpartyEntityId,
+            description,
+          },
+        })),
+        ...(!context.manualBroadcastInInput ? [{ type: 'j_broadcast' as const, data: {} }] : []),
+      ],
     });
     crontabLog.debug('dispute_prepare.queued', {
       accounts: plan.disputePrepareCounterparties.size,

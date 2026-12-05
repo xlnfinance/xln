@@ -11,6 +11,7 @@ import type { ApplyEntityInputContext } from './types';
 import {
   getEntityQuorumSafetyWarning,
   getReplicaProposalLeader,
+  hasEntityLeaderWork,
   isReplicaProposalLeader,
 } from '../leader';
 import { entityLog } from '../entity-log';
@@ -126,7 +127,12 @@ const addAdmittedTransactions = (
   const { env, workingReplica } = context;
   const deduped = appendEntityMempoolTransactions([], admitted);
   if (deduped.length === 0) return [];
-  if (!localCanPropose && workingReplica.lastConsensusProgressAt === undefined) {
+  const wasIdle =
+    workingReplica.mempool.length === 0 &&
+    !workingReplica.proposal &&
+    !workingReplica.lockedFrame &&
+    !hasEntityLeaderWork(workingReplica);
+  if (!localCanPropose && (workingReplica.lastConsensusProgressAt === undefined || wasIdle)) {
     workingReplica.lastConsensusProgressAt = env.state.timestamp;
   }
   const voteCount = supplied.filter(tx => tx.type === 'vote').length;

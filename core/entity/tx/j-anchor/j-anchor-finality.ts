@@ -28,6 +28,7 @@ import {
 import { haltRuntimeFailure } from '../../../protocol/errors/failure-taxonomy';
 import { encodeCanonicalConsensusBytes } from '../../../protocol/serialization/binary-codec';
 import { getEntityLeaderState } from '../../consensus/leader';
+import { isSingleSignerEntity } from '../../consensus/replica-validation';
 import { prepareEntityTxState } from '../../state-clone';
 
 export type { JHistoryAnchorValues };
@@ -223,6 +224,7 @@ export const applyJAnchor = (
     }
     throw haltRuntimeFailure('J_ANCHOR_REJECTED', `j_anchor rejected: ${code}`);
   };
+  if (!isSingleSignerEntity(entityState)) reject('J_ANCHOR_SINGLE_SIGNER_ONLY');
   const activeProposerId = normalizeSignerId(getEntityLeaderState(entityState).activeValidatorId);
   if (normalizeSignerId(data?.from) !== activeProposerId) reject('J_ANCHOR_NOT_ACTIVE_PROPOSER');
   const jurisdiction = entityState.config.jurisdiction;

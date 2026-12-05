@@ -182,6 +182,12 @@ export const handleLeaderTimeoutVote = async (
   const collectionKey = leaderVoteCollectionKey(vote);
   const previous = workingReplica.leaderVotes?.values().next().value;
   if (previous && leaderVoteCollectionKey(previous) !== collectionKey) {
+    if (
+      vote.targetHeight < previous.targetHeight ||
+      (vote.targetHeight === previous.targetHeight && vote.toView < previous.toView)
+    ) {
+      return null;
+    }
     workingReplica.leaderVotes = new Map();
   }
   if (!workingReplica.leaderVotes) workingReplica.leaderVotes = new Map();
@@ -195,6 +201,12 @@ export const handleLeaderTimeoutVote = async (
   }
   workingReplica.leaderVotes.set(voterId, vote);
   if (voterId === workingReplica.signerId.toLowerCase()) {
+    const prevFence = workingReplica.localLeaderTimeoutView;
+    if (!prevFence || vote.targetHeight > prevFence.targetHeight) {
+      workingReplica.localLeaderTimeoutView = { targetHeight: vote.targetHeight, toView: vote.toView };
+    } else if (vote.targetHeight === prevFence.targetHeight && vote.toView > prevFence.toView) {
+      workingReplica.localLeaderTimeoutView = { targetHeight: vote.targetHeight, toView: vote.toView };
+    }
     broadcastLocalTimeoutVote(context, vote);
   }
   return installLeaderCertificate(context, vote);

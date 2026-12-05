@@ -6,6 +6,7 @@ export const getReplicaJRangeValidationError = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
   txs: EntityTx[],
+  expectedProposerId?: string,
 ): string | null => {
   try {
     const budgetError = getEntityFrameJRangeBudgetError(txs);
@@ -14,7 +15,9 @@ export const getReplicaJRangeValidationError = (
     const authorityState = handoverConfig
       ? withBoardAuthority(replica.state, handoverConfig)
       : replica.state;
-    const activeProposerId = getEntityLeaderState(authorityState).activeValidatorId;
+    const activeProposerId =
+      expectedProposerId?.trim().toLowerCase() ||
+      getReplicaProposalLeader(handoverConfig ? { ...replica, state: authorityState } : replica).activeValidatorId;
     for (const tx of txs) {
       if (tx.type !== 'j_event') continue;
       const error = getJEventRangeValidationError(
@@ -37,8 +40,9 @@ export const assertProposerJRangesMatchLocalHistory = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
   txs: EntityTx[],
+  expectedProposerId?: string,
 ): void => {
-  const error = getReplicaJRangeValidationError(env, replica, txs);
+  const error = getReplicaJRangeValidationError(env, replica, txs, expectedProposerId);
   if (error) throw new Error(`ENTITY_PROPOSER_J_RANGE_INVALID:${error}`);
 };
 
@@ -233,7 +237,7 @@ import { getEntityFrameJRangeBudgetError } from '../../../jurisdiction/machine/r
 import type { EntityTx } from '../../../types/entity-tx';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityOutput, EntityReplica, EntityFrame } from '../../types';
-import { getEntityLeaderState, isEntityActiveLeader } from '../leader';
+import { getReplicaProposalLeader, isEntityActiveLeader } from '../leader';
 import { entityLog } from '../entity-log';
 import { FailureDispositionError, retryFailure } from '../../../protocol/errors/failure-taxonomy';
 import {

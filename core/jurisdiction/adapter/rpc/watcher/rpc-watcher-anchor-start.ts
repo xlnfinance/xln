@@ -1,3 +1,4 @@
+import { normalizeEntityRef } from '../../../../support/boundary-guards';
 import { emptyDisputeReferences, referencesThrough } from '../../events/dispute/reference-state';
 import type { EntityReplica } from '../../../../entity/types';
 import type { RuntimeReplica } from '../../../../runtime/types';
@@ -22,8 +23,6 @@ type AnchorStartRequest = {
   emitDebug(payload: Record<string, unknown>): void;
 };
 
-const normalize = (value: unknown): string => String(value ?? '').trim().toLowerCase();
-
 const hasEntries = (ledger: EntityReplica['state']['outDebtsByToken']): boolean =>
   [...(ledger?.values() ?? [])].some((byId) => byId.size > 0);
 
@@ -38,7 +37,7 @@ const isAnchorCandidate = (env: RuntimeReplica, replicaKey: string, replica: Ent
   const jurisdiction = state.config.jurisdiction;
   return Boolean(jurisdiction) && jurisdiction?.registrationBlock === undefined
     && !state.jHistoryFinality && replica.isProposer && isSingleSignerEntity(state)
-    && state.config.validators.length === 1 && normalize(state.config.validators[0]) === normalize(replica.signerId)
+    && state.config.validators.length === 1 && normalizeEntityRef(state.config.validators[0]) === normalizeEntityRef(replica.signerId)
     && !getJScanHistory(env, replicaKey, replica)
     && !state.jBatchState?.sentBatch && !state.entityRegistryActionState?.pending
     && !hasEntries(state.outDebtsByToken) && !hasEntries(state.inDebtsByToken);
@@ -51,10 +50,10 @@ const isAnchorTxAt = (height: number) => (tx: EntityTx): boolean =>
 const isJAnchorQueued = (env: RuntimeReplica, replicaKey: string, height: number): boolean => {
   const replica = env.state.eReplicas.get(replicaKey);
   if (!replica) return false;
-  const entityId = normalize(replica.state.entityId);
+  const entityId = normalizeEntityRef(replica.state.entityId);
   const atHeight = isAnchorTxAt(height);
   return (env.runtimeMempool?.entityInputs ?? []).some(input =>
-    normalize(input.entityId) === entityId && (input.entityTxs ?? []).some(atHeight))
+    normalizeEntityRef(input.entityId) === entityId && (input.entityTxs ?? []).some(atHeight))
     || replica.mempool.some(atHeight)
     || Boolean(replica.proposal?.txs.some(atHeight))
     || Boolean(replica.lockedFrame?.txs.some(atHeight));
@@ -108,7 +107,7 @@ export const startWatcherFromStorageAnchor = async (request: AnchorStartRequest)
   // until its EntityRegistered/BoardActivated history certifies it
   // (SELF_BOARD_CERTIFICATION_REQUIRED), so its 'j_anchor' could never commit.
   for (const [, replica] of relevant) {
-    if (await getEntityConfigBoardHash(env, replica.state.config) !== normalize(replica.state.entityId)) return false;
+    if (await getEntityConfigBoardHash(env, replica.state.config) !== normalizeEntityRef(replica.state.entityId)) return false;
   }
   const [header] = await services.readBlockHeaders([request.safeToBlock]);
   if (!header || header.jHeight !== request.safeToBlock) {

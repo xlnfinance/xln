@@ -330,6 +330,12 @@ export const finalizeCommitNotification = async (
     delete workingReplica.pendingLeaderCertificate;
   }
   workingReplica.leaderVotes = new Map();
+  if (
+    workingReplica.localLeaderTimeoutView &&
+    workingReplica.state.height >= workingReplica.localLeaderTimeoutView.targetHeight
+  ) {
+    delete workingReplica.localLeaderTimeoutView;
+  }
   workingReplica.lastConsensusProgressAt = env.state.timestamp;
   workingReplica.isProposer = isEntityActiveLeader(workingReplica);
   await runLocalPostCommitHooks(env, workingReplica, entityOutbox);

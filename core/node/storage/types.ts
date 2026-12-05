@@ -239,7 +239,8 @@ type ReplicaPersistenceSplitKeys =
   | 'mempool'
   | 'proposal'
   | 'lockedFrame'
-  | 'candidate';
+  | 'candidate'
+  | 'localLeaderTimeoutView';
 
 type PersistenceCoverage =
   | AssertNoUnclassifiedPersistenceKeys<Exclude<keyof AccountReplica, keyof StorageAccountDoc | 'state'>>

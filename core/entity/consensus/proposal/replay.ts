@@ -23,6 +23,7 @@ import {
 import {
   expectedCommittedLeaderState,
 } from '../leader/certificates';
+import { getEntityLeaderState } from '../leader';
 import { entityLog } from '../entity-log';
 import { getPrevFrameHash } from '../frame/lineage';
 import { MalformedEntityFrameInputError } from '../../tx/processing/invariant-errors';
@@ -119,6 +120,13 @@ const buildVerifiedProposalHashes = (
   return rejectProposal(context);
 };
 
+const resolveProposalReplayLeaderState = (
+  env: ApplyEntityInputContext['env'],
+  baseState: EntityState,
+  frame: EntityFrame,
+) =>
+  getBoardHandoverLeaderState(env, baseState, frame.txs) ?? expectedCommittedLeaderState(baseState, frame);
+
 export const replayProposedEntityFrame = async (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
@@ -140,9 +148,16 @@ export const replayProposedEntityFrame = async (
         context.workingReplica.state.entityId,
       ),
     });
+    const committedLeader = getEntityLeaderState(context.workingReplica.state);
+    const frameLeader = resolveProposalReplayLeaderState(context.env, context.workingReplica.state, frame);
+    const replayBaseState =
+      frameLeader.view > committedLeader.view ||
+      frameLeader.activeValidatorId.toLowerCase() !== committedLeader.activeValidatorId.toLowerCase()
+        ? { ...context.workingReplica.state, leaderState: frameLeader }
+        : context.workingReplica.state;
     applied = await applyEntityFrame(
       context.env,
-      context.workingReplica.state,
+      replayBaseState,
       frame.entityContext,
       frame.txs,
       frame.timestamp,
@@ -181,12 +196,7 @@ export const replayProposedEntityFrame = async (
     entityId: context.workingReplica.state.entityId,
     height: frame.height,
     timestamp: frame.timestamp,
-    leaderState:
-      getBoardHandoverLeaderState(
-        context.env,
-        context.workingReplica.state,
-        frame.txs,
-      ) ?? expectedCommittedLeaderState(context.workingReplica.state, frame),
+    leaderState: resolveProposalReplayLeaderState(context.env, context.workingReplica.state, frame),
   };
   const rootFailure = verifyProposalRoots(context, frame, state);
   if (rootFailure) return rootFailure;

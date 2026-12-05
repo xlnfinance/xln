@@ -145,6 +145,26 @@ const getR2CAdmissionIssue = (
   return null;
 };
 
+const validateLocalR2CAccount = (entityState: EntityState, counterpartyId: string): string | null => {
+  const localAccount = entityState.accounts.get(counterpartyId);
+  if (!localAccount) {
+    r2cLog.debug('account.missing', {
+      entity: shortId(entityState.entityId),
+      counterparty: shortId(counterpartyId),
+    });
+    return `❌ Cannot deposit collateral: no account with ${counterpartyId?.slice(-4)}`;
+  }
+  if ((localAccount.status ?? 'active') !== 'active') {
+    r2cLog.warn('account.closed_or_disputed', {
+      entity: shortId(entityState.entityId),
+      counterparty: shortId(counterpartyId),
+      status: localAccount.status ?? 'closed',
+    });
+    return `❌ Cannot deposit collateral: account with ${counterpartyId?.slice(-4)} is ${localAccount.status ?? 'closed'}`;
+  }
+  return null;
+};
+
 export async function handleR2C(
   env: EntityRuntimeContext,
   entityState: EntityState,
@@ -193,15 +213,10 @@ export async function handleR2C(
     return { newState, outputs };
   }
 
-  // Validate: Does account exist?
-  if (isLocalReceivingEntity && !entityState.accounts.has(counterpartyId)) {
-    r2cLog.debug('account.missing', {
-      entity: shortId(entityState.entityId),
-      counterparty: shortId(counterpartyId),
-    });
-    addMessage(newState,
-      `❌ Cannot deposit collateral: no account with ${counterpartyId?.slice(-4)}`
-    );
+  // Validate: Does account exist and remain active?
+  const accountIssue = isLocalReceivingEntity ? validateLocalR2CAccount(entityState, counterpartyId) : null;
+  if (accountIssue) {
+    addMessage(newState, accountIssue);
     return { newState, outputs };
   }
 

@@ -81,6 +81,12 @@ export const forkEntityReplicaForInput = (
         replica.pendingLeaderCertificate,
       ),
     }),
+    ...(replica.localLeaderTimeoutView && {
+      localLeaderTimeoutView: {
+        targetHeight: replica.localLeaderTimeoutView.targetHeight,
+        toView: replica.localLeaderTimeoutView.toView,
+      },
+    }),
     ...(replica.lastConsensusProgressAt !== undefined && {
       lastConsensusProgressAt: replica.lastConsensusProgressAt,
     }),
