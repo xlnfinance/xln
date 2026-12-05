@@ -13,7 +13,7 @@ import { applyRuntimeTx } from '../../../runtime/tx/tx-handlers';
 import { createEmptyEnv } from '../../../runtime';
 import { provisionTestEntityEncryptionKey } from '../../../qa/entity-creation-fixture';
 import { emptyEntityAccountMap } from '../../helpers/entity-account-map';
-import type { EntityInput, EntityReplica, EntityState } from '../../../entity/types';
+import type { EntityInput, EntityOutput, EntityReplica, EntityState } from '../../../entity/types';
 
 const seed = 'j-range-overlap-consensus';
 const leaderId = deriveSignerAddressSync(seed, '1').toLowerCase();
@@ -189,39 +189,48 @@ describe('overlapping finalized J-range consensus', () => {
       },
       initialValidator.state,
     );
-    const firstValidation = await applyEntityInput(env, {
-      ...initialValidator,
-      jHistory: validatorHistoryThroughTwelve,
-    }, {
-      entityId,
-      signerId: validatorId,
-      proposedFrame: firstProposal,
-    });
-    const firstPrecommit = firstValidation.outputs.find((output) => output.hashPrecommits);
-    if (!firstPrecommit) throw new Error('TEST_FIRST_PRECOMMIT_MISSING');
+    const commitBftOutputs = async (
+      nodes: ReadonlyMap<string, { env: RuntimeReplica; replica: EntityReplica }>,
+      initialOutputs: readonly EntityOutput[],
+    ): Promise<void> => {
+      const queue = initialOutputs.filter(
+        output => Boolean(output.proposedFrame || output.bftMessage || output.hashPrecommits),
+      );
+      let steps = 0;
+      while (queue.length > 0 && steps < 50) {
+        const next = queue.shift()!;
+        if (!next.signerId) continue;
+        const target = nodes.get(next.signerId.toLowerCase());
+        if (!target) continue;
+        steps += 1;
+        const res = await applyEntityInput(target.env, target.replica, structuredClone(next) as EntityInput);
+        target.replica = res.workingReplica;
+        for (const out of res.outputs) {
+          if (out.proposedFrame || out.bftMessage || out.hashPrecommits) queue.push(out);
+        }
+      }
+    };
 
-    const firstCommit = await applyEntityInput(
-      env,
-      env.state.eReplicas.get(leaderKey)!,
-      firstPrecommit,
-    );
-    env.state.eReplicas.set(leaderKey, firstCommit.workingReplica);
-    frameAtHeight(firstCommit.outputs, 1);
-    const validatorAfterFirstCommit = firstValidation;
-    expect(validatorAfterFirstCommit.workingReplica.state.lastFinalizedJHeight).toBe(7);
-    expect(validatorAfterFirstCommit.workingReplica.state.reserves.get(1)).toBe(7n);
-    const validatorSuffixHead = validatorAfterFirstCommit.outputs.find((output) =>
-      output.signerId === leaderId && output.jPrefixAttestations?.has(validatorId)
-    );
+    const round1Nodes = new Map<string, { env: RuntimeReplica; replica: EntityReplica }>([
+      [leaderId, { env, replica: firstQuorum.workingReplica }],
+      [validatorId, { env, replica: { ...initialValidator, jHistory: validatorHistoryThroughTwelve } }],
+    ]);
+    await commitBftOutputs(round1Nodes, firstQuorum.outputs);
+    const leaderAfterFirstCommit = round1Nodes.get(leaderId)!.replica;
+    const validatorReadyForSuffix = round1Nodes.get(validatorId)!.replica;
+    env.state.eReplicas.set(leaderKey, leaderAfterFirstCommit);
+    expect(leaderAfterFirstCommit.state.lastFinalizedJHeight).toBe(7);
+    expect(validatorReadyForSuffix.state.lastFinalizedJHeight).toBe(7);
+    expect(validatorReadyForSuffix.state.reserves.get(1)).toBe(7n);
+    const validatorSuffixHead = buildLocalJPrefixAttestation(env, validatorReadyForSuffix);
     if (!validatorSuffixHead) throw new Error('TEST_VALIDATOR_SUFFIX_HEAD_MISSING');
     const secondProposalResult = await applyEntityInput(
       env,
-      firstCommit.workingReplica,
-      validatorSuffixHead,
+      leaderAfterFirstCommit,
+      { entityId, signerId: leaderId, jPrefixAttestations: new Map([[validatorId, validatorSuffixHead]]) },
     );
     env.state.eReplicas.set(leaderKey, secondProposalResult.workingReplica);
     const secondProposal = frameAtHeight(secondProposalResult.outputs, 2);
-    const validatorReadyForSuffix = validatorAfterFirstCommit.workingReplica;
 
     const firstRange = firstProposal.txs.find((tx) => tx.type === 'j_event');
     const secondRange = secondProposal.txs.find((tx) => tx.type === 'j_event');
@@ -288,31 +297,24 @@ describe('overlapping finalized J-range consensus', () => {
     expect(conflictResult.workingReplica.state.reserves.get(1)).toBe(7n);
     expect(conflictResult.workingReplica.lockedFrame).toBeUndefined();
 
-    const secondValidation = await applyEntityInput(env, validatorReadyForSuffix, {
-      entityId,
-      signerId: validatorId,
-      proposedFrame: secondProposal,
-    });
-    expect(secondValidation.outcome.kind).toBe('committed');
-    expect(secondValidation.workingReplica.state.lastFinalizedJHeight).toBe(12);
-    expect(secondValidation.workingReplica.state.reserves.get(1)).toBe(12n);
-    expect(secondValidation.workingReplica.state.jBlockChain).toBeUndefined();
-    expect(secondValidation.workingReplica.state.jHistoryFinality?.finalizedThroughHeight).toBe(12);
-    const secondPrecommit = secondValidation.outputs.find((output) => output.hashPrecommits);
-    if (!secondPrecommit) throw new Error('TEST_SECOND_PRECOMMIT_MISSING');
+    const round2Nodes = new Map<string, { env: RuntimeReplica; replica: EntityReplica }>([
+      [leaderId, { env, replica: env.state.eReplicas.get(leaderKey)! }],
+      [validatorId, { env, replica: validatorReadyForSuffix }],
+    ]);
+    await commitBftOutputs(round2Nodes, secondProposalResult.outputs);
+    const validatorAfterSecond = round2Nodes.get(validatorId)!.replica;
+    const leaderAfterSecond = round2Nodes.get(leaderId)!.replica;
+    expect(validatorAfterSecond.state.lastFinalizedJHeight).toBe(12);
+    expect(validatorAfterSecond.state.reserves.get(1)).toBe(12n);
+    expect(validatorAfterSecond.state.jBlockChain).toBeUndefined();
+    expect(validatorAfterSecond.state.jHistoryFinality?.finalizedThroughHeight).toBe(12);
+    expect(leaderAfterSecond.state.lastFinalizedJHeight).toBe(12);
+    expect(leaderAfterSecond.state.reserves.get(1)).toBe(12n);
+    expect(leaderAfterSecond.state.jBlockChain).toBeUndefined();
+    expect(leaderAfterSecond.state.jHistoryFinality?.finalizedThroughHeight).toBe(12);
 
-    const secondCommit = await applyEntityInput(
-      env,
-      env.state.eReplicas.get(leaderKey)!,
-      secondPrecommit,
-    );
-    expect(secondCommit.workingReplica.state.lastFinalizedJHeight).toBe(12);
-    expect(secondCommit.workingReplica.state.reserves.get(1)).toBe(12n);
-    expect(secondCommit.workingReplica.state.jBlockChain).toBeUndefined();
-    expect(secondCommit.workingReplica.state.jHistoryFinality?.finalizedThroughHeight).toBe(12);
-
-    const replay = await applyJEvent(secondCommit.workingReplica.state, firstRange.data, env);
-    expect(replay.newState).toBe(secondCommit.workingReplica.state);
+    const replay = await applyJEvent(leaderAfterSecond.state, firstRange.data, env);
+    expect(replay.newState).toBe(leaderAfterSecond.state);
     expect(replay.accountTxs).toEqual([]);
     expect(replay.outputs).toEqual([]);
   });

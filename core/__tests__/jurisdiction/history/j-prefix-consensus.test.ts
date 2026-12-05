@@ -8,6 +8,11 @@ import { buildSignedEntityCommand } from '../../../entity/command';
 import { signedEntityCommandTx } from '../../../entity/command/command-codec';
 import { createEntityFrameHash } from '../../../entity/consensus/frame';
 import { buildEntityHashesToSign } from '../../../entity/consensus/input/hanko-witness';
+import {
+  buildEntityBftVoteBody,
+  computeAuthorityBoardHash,
+  hashEntityBftVoteBody,
+} from '../../../entity/consensus/leader/bft-votes';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { provisionTestEntityEncryptionKey } from '../../../qa/entity-creation-fixture';
 import { hasEntityLeaderWork } from '../../../entity/consensus/leader';
@@ -195,6 +200,21 @@ const buildOrdinaryProposal = async (
     replay.events,
   );
   const hashesToSign = buildEntityHashesToSign(entityId, postState.height, hash, []);
+  const prepareSignature = signAccountFrame(
+    env,
+    proposerSignerId,
+    hashEntityBftVoteBody(
+      buildEntityBftVoteBody(
+        'prepare',
+        entityId,
+        computeAuthorityBoardHash(env, state.config),
+        state.prevFrameHash ?? 'genesis',
+        postState.height,
+        0,
+        hash,
+      ),
+    ),
+  );
   return {
     height: postState.height,
     parentFrameHash: state.prevFrameHash ?? 'genesis',
@@ -205,7 +225,7 @@ const buildOrdinaryProposal = async (
     events: structuredClone(replay.events),
     entityContext: replay.entityContext,
     hash,
-    leader: { proposerSignerId, view: 0 },
+    leader: { proposerSignerId, view: 0, prepareSignature },
     hashesToSign,
     collectedSigs: new Map([
       [proposerSignerId, hashesToSign.map(({ hash: digest }) => signAccountFrame(env, proposerSignerId, digest))],

@@ -19,6 +19,11 @@ import {
   createEntityFrameHashFromStateRoot,
 } from '../../../entity/consensus/frame';
 import { buildEntityHashesToSign } from '../../../entity/consensus/input/hanko-witness';
+import {
+  buildEntityBftVoteBody,
+  computeAuthorityBoardHash,
+  hashEntityBftVoteBody,
+} from '../../../entity/consensus/leader/bft-votes';
 import { applyEntityInput } from '../../../entity/consensus/index';
 import { applyJEvent } from '../../../entity/tx/j-events';
 import { createEmptyEnv } from '../../../runtime';
@@ -641,6 +646,21 @@ describe('J validator-local history and Entity-finalized ranges', () => {
       authorityRoot,
       entityContext,
     );
+    const prepareSignature = signAccountFrame(
+      env,
+      activeLeaderId,
+      hashEntityBftVoteBody(
+        buildEntityBftVoteBody(
+          'prepare',
+          validatorState.entityId,
+          computeAuthorityBoardHash(env, validatorState.config),
+          previousFrameHash,
+          proposalHeight,
+          0,
+          frameHash,
+        ),
+      ),
+    );
     const result = await applyEntityInput(env, replica, {
       entityId: validatorState.entityId,
       signerId: validatorId,
@@ -654,7 +674,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
         txs: [tx],
         events: [],
         hash: frameHash,
-        leader: { proposerSignerId: activeLeaderId, view: 0 },
+        leader: { proposerSignerId: activeLeaderId, view: 0, prepareSignature },
         hashesToSign: buildEntityHashesToSign(
           validatorState.entityId,
           proposalHeight,
@@ -1380,6 +1400,21 @@ describe('J validator-local history and Entity-finalized ranges', () => {
       entityContext,
     );
 
+    const prepareSignature = signAccountFrame(
+      env,
+      activeLeaderId,
+      hashEntityBftVoteBody(
+        buildEntityBftVoteBody(
+          'prepare',
+          entityState.entityId,
+          computeAuthorityBoardHash(env, entityState.config),
+          previousFrameHash,
+          proposalHeight,
+          0,
+          frameHash,
+        ),
+      ),
+    );
     const failure = await applyEntityInput(env, replica, {
       entityId,
       signerId: validatorId,
@@ -1393,7 +1428,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
         txs: [tx],
         events: [],
         hash: frameHash,
-        leader: { proposerSignerId: activeLeaderId, view: 0 },
+        leader: { proposerSignerId: activeLeaderId, view: 0, prepareSignature },
         hashesToSign: buildEntityHashesToSign(entityState.entityId, proposalHeight, frameHash),
         collectedSigs: new Map([[activeLeaderId, [signAccountFrame(env, activeLeaderId, frameHash)]]]),
       },
