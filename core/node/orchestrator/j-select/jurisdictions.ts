@@ -231,7 +231,7 @@ export const resetLocalAnvilChains = async (
 };
 
 const resolveRepoJurisdictionsJsonPath = (): string => {
-  const repoUrl = new URL('../../../jurisdictions/jurisdictions.json', import.meta.url);
+  const repoUrl = new URL('../../../../jurisdictions/jurisdictions.json', import.meta.url);
   return resolve(decodeURIComponent(repoUrl.pathname));
 };
 

@@ -1422,7 +1422,7 @@ const run = async (): Promise<void> => {
   }
   process.env['JADAPTER_DEV_PRIVATE_KEY'] = deriveAnvilDevPrivateKey(resolveHubSignerIndex(resolvedArgs.name));
 
-  configureCryptoPoolEntry(new URL('../protocol/crypto/crypto-pool.ts', import.meta.url));
+  configureCryptoPoolEntry(new URL('../../protocol/crypto/crypto-pool.ts', import.meta.url));
   await startRuntimeSamplingProfiler(resolvedArgs.name);
   await installGlobalOpCounters(resolvedArgs.name);
   const runtimeBootStartedAt = startTiming('runtime_boot');

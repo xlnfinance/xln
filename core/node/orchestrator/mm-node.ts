@@ -22,7 +22,7 @@ import { runMarketMakerNode } from './market-maker/node/mm-node-run';
 import { configureCryptoPoolEntry } from '../../protocol/crypto/crypto-pool';
 
 // Bun host: the crypto worker pool needs this module URL (shared core cannot spell import.meta).
-configureCryptoPoolEntry(new URL('../protocol/crypto/crypto-pool.ts', import.meta.url));
+configureCryptoPoolEntry(new URL('../../protocol/crypto/crypto-pool.ts', import.meta.url));
 
 if (import.meta.main) {
   resetMeshJurisdictionsCache();
