@@ -9,7 +9,7 @@ import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
 import { createGossipLayer } from '../../node/network/p2p/gossip';
 import type { Profile } from '../../entity/profile';
 import { buildLocalEntityProfile } from '../../node/network/p2p/gossip/helper';
-import { normalizeDbNamespace } from '../../node/storage/runtime-dbs';
+import { normalizeDbNamespace } from './db-namespace';
 import type { RuntimeReplica } from '../types';
 import {
   createRuntimeConfig,

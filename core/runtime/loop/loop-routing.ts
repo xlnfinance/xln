@@ -32,7 +32,7 @@ import { assertScheduledWakeTxAuthorized } from '../mempool/scheduled-wake.ts';
 import { assertProposeAccountsNowTxAuthorized } from '../mempool/propose-accounts-now.ts';
 import { assertRuntimeCommandReady } from '../replica/lifecycle.ts';
 import { MAX_PENDING_NETWORK_OUTPUTS, sendEntityInputWithRouting } from '../delivery/topology/output-routing.ts';
-import { normalizeDbNamespace } from '../../node/storage/runtime-dbs.ts';
+import { normalizeDbNamespace } from '../replica/db-namespace.ts';
 import { decodeRoutedEntityInput } from '../delivery/topology/routing-validation.ts';
 import type { EntityInput } from '../../entity/types.ts';
 import { RuntimeP2P, type GossipProfileFetchOptions } from '../../node/network/p2p/p2p.ts';

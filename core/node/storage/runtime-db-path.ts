@@ -4,6 +4,8 @@ import type { RuntimeReplica } from '../../runtime/types';
 import { createStructuredLogger } from '../../support/logger';
 import { nodeProcess } from '../../support/process/runtime-process';
 
+import { normalizeDbNamespace } from '../../runtime/replica/db-namespace';
+
 const storageLog = createStructuredLogger('runtime.storage');
 const DEFAULT_DB_NAMESPACE = 'default';
 
@@ -12,7 +14,7 @@ type RuntimeDbKind = 'core' | 'infra';
 const formatStorageError = (error: unknown): string =>
   error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 
-export const normalizeDbNamespace = (value: string): string => value.trim().toLowerCase();
+export { normalizeDbNamespace };
 
 export const deriveRuntimeIdFromSeed = (seed?: string | null): string | null => {
   if (!seed) return null;
