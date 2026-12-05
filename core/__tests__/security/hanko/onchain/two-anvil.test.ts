@@ -141,12 +141,19 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     const account = { leftEntity: initiator.entityId, rightEntity: counterparty.entityId };
     const domainA = { chainId: CHAIN_A, depositoryAddress: adapterA.addresses.depository };
     const domainB = { chainId: CHAIN_B, depositoryAddress: adapterB.addresses.depository };
-    // Pure forgiveness is a valid observable settlement even with no existing
-    // debt. An empty settlement is rejected before Hanko verification and
-    // therefore cannot prove the cross-chain/address(this) domain invariant.
-    const forgivenessTokenIds = [1];
-    const hashA = createSettlementHashWithNonce(account, [], forgivenessTokenIds, domainA, 1);
-    const hashB = createSettlementHashWithNonce(account, [], forgivenessTokenIds, domainB, 1);
+    // Non-empty settlement (zero-movement diff on tokenId=1) exercises
+    // CooperativeUpdate domain binding without needing pre-existing reserves or debt;
+    // empty settlements are rejected before Hanko verification.
+    const domainDiffs = [{
+      tokenId: 1,
+      leftDiff: 0n,
+      rightDiff: 0n,
+      collateralDiff: 0n,
+      ondeltaDiff: 0n,
+    }];
+    const forgiveDebts: never[] = [];
+    const hashA = createSettlementHashWithNonce(account, domainDiffs, forgiveDebts, domainA, 1);
+    const hashB = createSettlementHashWithNonce(account, domainDiffs, forgiveDebts, domainB, 1);
     expect(hashA).not.toBe(hashB);
 
     // A linked Account function executes by DELEGATECALL. This negative vector
@@ -154,8 +161,8 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     // own deterministic address.
     const libraryAddressHash = createSettlementHashWithNonce(
       account,
-      [],
-      forgivenessTokenIds,
+      domainDiffs,
+      forgiveDebts,
       { chainId: CHAIN_A, depositoryAddress: adapterA.addresses.account },
       1,
     );
@@ -163,8 +170,8 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     libraryAddressBatch.settlements.push({
       leftEntity: initiator.entityId,
       rightEntity: counterparty.entityId,
-      diffs: [],
-      forgiveDebtsInTokenIds: forgivenessTokenIds,
+      diffs: domainDiffs,
+      forgiveDebts,
       sig: buildSingleSignerHanko(counterparty.entityId, libraryAddressHash, counterparty.privateKey),
       entityRegistry: adapterA.addresses.entityRegistry,
       hankoData: '0x',
@@ -188,8 +195,8 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     batchA.settlements.push({
       leftEntity: initiator.entityId,
       rightEntity: counterparty.entityId,
-      diffs: [],
-      forgiveDebtsInTokenIds: forgivenessTokenIds,
+      diffs: domainDiffs,
+      forgiveDebts,
       sig: buildSingleSignerHanko(counterparty.entityId, hashA, counterparty.privateKey),
       entityRegistry: adapterA.addresses.entityRegistry,
       hankoData: '0x',

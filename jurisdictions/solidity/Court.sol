@@ -96,6 +96,12 @@ library Court {
     if (nonce >= JS_SAFE_NONCE_MAX) revert E10();
   }
 
+  // Reserve JS_SAFE_NONCE_MAX - 1 strictly for final dispute exit so collateral
+  // can never remain stranded at nonce = JS_SAFE_NONCE_MAX - 2.
+  function _requireCooperativeAccountNonce(uint256 nonce) private pure {
+    if (nonce >= JS_SAFE_NONCE_MAX - 1) revert E10();
+  }
+
   function addDebt(
     mapping(bytes32 => mapping(uint256 => Debt[])) storage debts,
     mapping(bytes32 => mapping(uint256 => uint256)) storage debtIndex,
@@ -184,10 +190,10 @@ library Court {
       }
     }
 
-    if (cursor >= length) {
+    if (cursor >= length || WideMath.isZero(debtOutstanding[entity][tokenId])) {
       debtIndex[entity][tokenId] = 0;
-      // Every slot in [0..length-1] was already zeroed via `delete queue[cursor]` when
-      // cleared/forgiven. Reset array length in strict O(1) instead of solc's O(N) `delete queue`
+      // Every remaining slot in [0..length-1] was already zeroed when paid or forgiven.
+      // Reset array length in strict O(1) instead of solc's O(N) `delete queue`
       // cleanup loop, preventing a gas bomb on the final debt settlement after long FIFO history.
       assembly ("memory-safe") {
         sstore(queue.slot, 0)
@@ -483,7 +489,7 @@ library Court {
     bytes memory acct_key,
     uint nonce,
     SettlementDiff[] memory diffs,
-    uint[] memory forgiveDebtsInTokenIds
+    DebtForgiveness[] memory forgiveDebts
   ) private view returns (bytes memory) {
     return HankoEncoding.encodeCooperativeUpdate(
       block.chainid,
@@ -491,7 +497,7 @@ library Court {
       acct_key,
       nonce,
       diffs,
-      forgiveDebtsInTokenIds
+      forgiveDebts
     );
   }
 
@@ -499,9 +505,9 @@ library Court {
     bytes memory acct_key,
     uint nonce,
     SettlementDiff[] memory diffs,
-    uint[] memory forgiveDebtsInTokenIds
+    DebtForgiveness[] memory forgiveDebts
   ) private view returns (bytes32) {
-    return keccak256(_encodeCooperativeUpdateHankoPayload(acct_key, nonce, diffs, forgiveDebtsInTokenIds));
+    return keccak256(_encodeCooperativeUpdateHankoPayload(acct_key, nonce, diffs, forgiveDebts));
   }
 
   function _encodeDisputeProofHankoPayload(
@@ -1208,7 +1214,7 @@ library Court {
 
     if (_accounts[acct_key].disputeHash != bytes32(0)) revert IDepositoryDelegateErrorAbi.E6();
 
-    _requireLiveAccountNonce(c2r.nonce);
+    _requireCooperativeAccountNonce(c2r.nonce);
     // NONCE CHECK: signedNonce > storedNonce (strictly greater)
     if (c2r.nonce <= _accounts[acct_key].nonce) revert E2();
 
@@ -1229,7 +1235,7 @@ library Court {
     });
 
     // Verify counterparty signature (hash includes signedNonce, not storedNonce)
-    bytes32 hash = _cooperativeUpdateHankoHash(acct_key, c2r.nonce, diffs, new uint[](0));
+    bytes32 hash = _cooperativeUpdateHankoHash(acct_key, c2r.nonce, diffs, new DebtForgiveness[](0));
 
     // C2R authorizes a fresh movement of funds, not historical evidence. A
     // rotated-out board must never retain spending authority during its grace.
@@ -1465,7 +1471,7 @@ library Court {
   ) internal {
     bytes32 leftEntity = s.leftEntity;
     bytes32 rightEntity = s.rightEntity;
-    if (leftEntity == rightEntity || leftEntity >= rightEntity) revert E2();
+    if (leftEntity >= rightEntity) revert E2();
     if (initiator != leftEntity && initiator != rightEntity) revert E7();
 
     bytes memory acct_key = _accountKey(leftEntity, rightEntity);
@@ -1474,19 +1480,21 @@ library Court {
     if (_accounts[acct_key].disputeHash != bytes32(0)) revert IDepositoryDelegateErrorAbi.E6();
 
     if (s.diffs.length > MAX_SETTLEMENT_DIFFS) revert E10();
-    if (s.forgiveDebtsInTokenIds.length > MAX_SETTLEMENT_FORGIVENESS_IDS) revert E10();
+    if (s.forgiveDebts.length > MAX_SETTLEMENT_FORGIVENESS_IDS) revert E10();
     for (uint j = 0; j < s.diffs.length; j++) {
       for (uint k = 0; k < j; k++) {
         if (s.diffs[j].tokenId == s.diffs[k].tokenId) revert E2();
       }
     }
-    for (uint j = 0; j < s.forgiveDebtsInTokenIds.length; j++) {
+    for (uint j = 0; j < s.forgiveDebts.length; j++) {
+      DebtForgiveness memory a = s.forgiveDebts[j];
       for (uint k = 0; k < j; k++) {
-        if (s.forgiveDebtsInTokenIds[j] == s.forgiveDebtsInTokenIds[k]) revert E2();
+        DebtForgiveness memory b = s.forgiveDebts[k];
+        if (a.leftIsDebtor == b.leftIsDebtor && a.tokenId == b.tokenId && a.debtIndex == b.debtIndex) revert E2();
       }
     }
 
-    _requireLiveAccountNonce(s.nonce);
+    _requireCooperativeAccountNonce(s.nonce);
     // NONCE CHECK: signedNonce > storedNonce (strictly greater)
     if (s.nonce <= _accounts[acct_key].nonce) revert E2();
 
@@ -1494,13 +1502,13 @@ library Court {
     // A signed empty settlement would advance the account nonce without any
     // token snapshot for the watcher to finalize. Reject that invisible state
     // transition instead of manufacturing a dummy token event.
-    if (s.diffs.length == 0 && s.forgiveDebtsInTokenIds.length == 0) revert E2();
+    if (s.diffs.length == 0 && s.forgiveDebts.length == 0) revert E2();
     // Hash includes signedNonce (from settlement struct), not storedNonce
     bytes32 hash = _cooperativeUpdateHankoHash(
       acct_key,
       s.nonce,
       s.diffs,
-      s.forgiveDebtsInTokenIds
+      s.forgiveDebts
     );
 
     // Cooperative settlement creates a fresh financial state, so only the
@@ -1569,15 +1577,26 @@ library Court {
     // SET nonce = signedNonce (not +1)
     _accounts[acct_key].nonce = uint64(s.nonce);
 
-    // Forgiveness IDs are unique at admission; only overlap with diffs needs deduplication.
+    // Deduplicate tokenIds across diffs and all earlier forgiveness references.
     // Pure forgiveness still emits AccountSettled because it invalidates old proofs.
     uint tokenCount = s.diffs.length;
-    bool[] memory alreadyIncluded = new bool[](s.forgiveDebtsInTokenIds.length);
-    for (uint i = 0; i < s.forgiveDebtsInTokenIds.length; i++) {
-      uint forgiveTokenId = s.forgiveDebtsInTokenIds[i];
+    bool[] memory alreadyIncluded = new bool[](s.forgiveDebts.length);
+    for (uint i = 0; i < s.forgiveDebts.length; i++) {
+      uint forgiveTokenId = s.forgiveDebts[i].tokenId;
       bool included = false;
       for (uint j = 0; j < s.diffs.length; j++) {
-        if (s.diffs[j].tokenId == forgiveTokenId) included = true;
+        if (s.diffs[j].tokenId == forgiveTokenId) {
+          included = true;
+          break;
+        }
+      }
+      if (!included) {
+        for (uint k = 0; k < i; k++) {
+          if (s.forgiveDebts[k].tokenId == forgiveTokenId) {
+            included = true;
+            break;
+          }
+        }
       }
       alreadyIncluded[i] = included;
       if (!included) tokenCount++;
@@ -1596,9 +1615,9 @@ library Court {
         ondelta: col.ondelta
       });
     }
-    for (uint i = 0; i < s.forgiveDebtsInTokenIds.length; i++) {
+    for (uint i = 0; i < s.forgiveDebts.length; i++) {
       if (alreadyIncluded[i]) continue;
-      uint tokenId = s.forgiveDebtsInTokenIds[i];
+      uint tokenId = s.forgiveDebts[i].tokenId;
       AccountCollateral storage col = _collaterals[acct_key][tokenId];
       tokens[tokenIndex++] = TokenSettlement({
         tokenId: tokenId,

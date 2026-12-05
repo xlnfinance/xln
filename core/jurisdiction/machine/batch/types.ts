@@ -46,7 +46,12 @@ export interface JBatch {
       collateralDiff: bigint;
       ondeltaDiff: bigint;
     }>;
-    forgiveDebtsInTokenIds: number[];
+    forgiveDebts: Array<{
+      leftIsDebtor: boolean;
+      tokenId: number;
+      debtIndex: number;
+      createdSeq: bigint;
+    }>;
     sig: string;
     nonce: number;
   }>;

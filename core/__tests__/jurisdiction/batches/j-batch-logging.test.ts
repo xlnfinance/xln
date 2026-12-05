@@ -141,7 +141,12 @@ test('storage restore rejects an oversized settlement forgiveness list', () => {
     leftEntity: entityId,
     rightEntity: counterpartyId,
     diffs: [],
-    forgiveDebtsInTokenIds: Array.from({ length: 33 }, (_, index) => index + 1),
+    forgiveDebts: Array.from({ length: 33 }, (_, index) => ({
+      leftIsDebtor: true,
+      tokenId: index + 1,
+      debtIndex: 0,
+      createdSeq: 1n,
+    })),
     sig: '0x1234',
     entityRegistry: `0x${'11'.repeat(20)}`,
     hankoData: '0x',
@@ -154,7 +159,7 @@ test('storage restore rejects an oversized settlement forgiveness list', () => {
     books: new Map(),
   })).toThrow(
     'J_BATCH_LIMIT_EXCEEDED: storage.entity.jBatchState.batch: '
-    + 'settlements[0].forgiveDebtsInTokenIds 33/32',
+    + 'settlements[0].forgiveDebts 33/32',
   );
 });
 

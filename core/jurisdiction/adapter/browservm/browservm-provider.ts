@@ -1281,7 +1281,7 @@ export class BrowserVMProvider {
       collateralDiff: bigint;
       ondeltaDiff: bigint;
     }>,
-    forgiveDebtsInTokenIds: number[] = []
+    forgiveDebts: Array<{ leftIsDebtor: boolean; tokenId: number; debtIndex: number; createdSeq: bigint }> = []
   ): Promise<string> {
     // Get current nonce from chain
     const accountInfo = await this.getAccountInfo(initiatorEntityId, counterpartyEntityId);
@@ -1299,7 +1299,7 @@ export class BrowserVMProvider {
       accountKey,
       jNonce,
       diffs,
-      forgiveDebtsInTokenIds,
+      forgiveDebts,
     );
     console.log(`[BrowserVM] signSettlement:`);
     console.log(`  hash: ${hash}`);
@@ -2026,10 +2026,10 @@ export class BrowserVMProvider {
       collateralDiff: bigint;
       ondeltaDiff: bigint;
     }>,
-    forgiveDebtsInTokenIds: number[] = [],
+    forgiveDebts: Array<{ leftIsDebtor: boolean; tokenId: number; debtIndex: number; createdSeq: bigint }> = [],
     sig?: string
   ): Promise<JEvent[]> {
-    const hasChanges = diffs.length > 0 || forgiveDebtsInTokenIds.length > 0;
+    const hasChanges = diffs.length > 0 || forgiveDebts.length > 0;
     const finalSig = sig || '0x';
     if (hasChanges && finalSig === '0x') {
       throw new Error('Settlement signature required for settle');
@@ -2046,7 +2046,7 @@ export class BrowserVMProvider {
       leftEntity,
       rightEntity,
       diffs,
-      forgiveDebtsInTokenIds,
+      forgiveDebts,
       finalSig,
       settlementNonce,
     );

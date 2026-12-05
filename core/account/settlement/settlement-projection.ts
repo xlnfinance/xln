@@ -6,7 +6,7 @@
  * proof builder already walks every Delta to create its flat contract array,
  * so it receives only these O(changed-token) replacements.
  */
-import type { AccountReplica, Delta, SettlementDiff } from '../../types/account';
+import type { AccountReplica, DebtForgiveness, Delta, SettlementDiff } from '../../types/account';
 import { getDefaultCreditLimit } from '../utils';
 import { INT512_MAX, INT512_MIN, UINT256_MAX } from '../../protocol/boundary/integer-ranges';
 import { assertSettlementTokenId } from '../../protocol/settlement/operations';
@@ -26,7 +26,7 @@ export const createSettlementDeltaValue = (account: AccountReplica, tokenId: num
 export const projectSettlementDeltaOverrides = (
   account: AccountReplica,
   diffs: readonly SettlementDiff[],
-  forgiveTokenIds: readonly number[],
+  forgiveDebts: readonly DebtForgiveness[],
 ): ReadonlyMap<number, Delta> => {
   const projected = new Map<number, Delta>();
   const getProjected = (tokenId: number): Delta => {
@@ -54,6 +54,6 @@ export const projectSettlementDeltaOverrides = (
     delta.collateral = collateral;
     delta.ondelta = ondelta;
   }
-  for (const tokenId of forgiveTokenIds) getProjected(tokenId);
+  for (const forgive of forgiveDebts) getProjected(forgive.tokenId);
   return projected;
 };

@@ -645,15 +645,21 @@ fn add_settlement_to_batch(
                 ondelta_diff: diff.ondelta_diff.clone(),
             })
             .collect(),
-        forgive_debts_in_token_ids: prepared
-            .forgive_token_ids
+        forgive_debts: prepared
+            .forgive_debts
             .iter()
-            .map(|token| U256::from(token.get()))
+            .map(|fg| crate::j_batch::DebtForgiveness {
+                left_is_debtor: fg.left_is_debtor,
+                token_id: U256::from(fg.token_id.get()),
+                debt_index: U256::from(fg.debt_index),
+                created_seq: positive_u256(&fg.created_seq, KIND)
+                    .expect("validated positive uint192 created_seq"),
+            })
             .collect(),
         sig: prepared.counterparty_hanko.clone(),
         nonce: U256::from(prepared.nonce),
     };
-    if candidate.diffs.len() > 32 || candidate.forgive_debts_in_token_ids.len() > 32 {
+    if candidate.diffs.len() > 32 || candidate.forgive_debts.len() > 32 {
         return Err(invalid(KIND, "J_BATCH_SETTLEMENT_ROW_LIMIT_EXCEEDED"));
     }
     let batch = state
@@ -672,7 +678,7 @@ fn add_settlement_to_batch(
     }
 
     let zero = num_bigint::BigInt::from(0);
-    let pure_c2r = if candidate.diffs.len() == 1 && candidate.forgive_debts_in_token_ids.is_empty()
+    let pure_c2r = if candidate.diffs.len() == 1 && candidate.forgive_debts.is_empty()
     {
         let diff = &candidate.diffs[0];
         if diff.collateral_diff < zero {

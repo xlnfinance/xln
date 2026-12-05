@@ -91,9 +91,9 @@ const getSettlementLimitIssue = (batch: JBatch): string | null => {
     if (settlement.diffs.length > J_BATCH_CONTRACT_LIMITS.maxSettlementDiffs) {
       return `settlements[${index}].diffs ${settlement.diffs.length}/${J_BATCH_CONTRACT_LIMITS.maxSettlementDiffs}`;
     }
-    const forgivenessCount = settlement.forgiveDebtsInTokenIds.length;
+    const forgivenessCount = settlement.forgiveDebts.length;
     if (forgivenessCount > J_BATCH_CONTRACT_LIMITS.maxSettlementForgivenessIds) {
-      return `settlements[${index}].forgiveDebtsInTokenIds ${forgivenessCount}/${J_BATCH_CONTRACT_LIMITS.maxSettlementForgivenessIds}`;
+      return `settlements[${index}].forgiveDebts ${forgivenessCount}/${J_BATCH_CONTRACT_LIMITS.maxSettlementForgivenessIds}`;
     }
   }
   return null;

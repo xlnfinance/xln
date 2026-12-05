@@ -10,7 +10,7 @@
  * Reference: types.ts SettlementOp / SettlementDiff
  */
 
-import type { AccountReplica, SettlementOp, SettlementDiff } from '../../types/account';
+import type { AccountReplica, DebtForgiveness, SettlementOp, SettlementDiff } from '../../types/account';
 import { asTokenId, type TokenId } from '../units';
 import { UINT256_MAX } from '../boundary/integer-ranges';
 const MAX_SETTLEMENT_DIFFS = 32;
@@ -72,16 +72,16 @@ const assertContractExecutableDiff = (diff: SettlementDiff): void => {
  *
  * @param ops - Array of typed settlement operations
  * @param proposerIsLeft - Whether the proposer (last modifier) is the left entity
- * @returns { diffs, forgiveTokenIds }
+ * @returns { diffs, forgiveDebts }
  */
 export function compileOps(
   ops: SettlementOp[],
   proposerIsLeft: boolean,
-): { diffs: SettlementDiff[]; forgiveTokenIds: number[] } {
+): { diffs: SettlementDiff[]; forgiveDebts: DebtForgiveness[] } {
   // Group by tokenId — multiple ops on same token merge into one diff
   const diffMap = new Map<number, SettlementDiff>();
-  const forgiveTokenIds: number[] = [];
-  const forgivenTokenIds = new Set<number>();
+  const forgiveDebts: DebtForgiveness[] = [];
+  const forgivenSlots = new Set<string>();
 
   const ensureDiff = (tokenId: number): SettlementDiff => {
     let diff = diffMap.get(tokenId);
@@ -101,11 +101,26 @@ export function compileOps(
   for (const [index, op] of ops.entries()) {
     assertSettlementTokenId(op.tokenId, `op=${index}`);
     if (op.type === 'forgive') {
-      if (forgivenTokenIds.has(op.tokenId)) {
-        throw new Error(`SETTLEMENT_DUPLICATE_FORGIVENESS_TOKEN:${op.tokenId}`);
+      if (typeof op.leftIsDebtor !== 'boolean') {
+        throw new Error(`SETTLEMENT_FORGIVENESS_SIDE_INVALID:op=${index}`);
       }
-      forgivenTokenIds.add(op.tokenId);
-      forgiveTokenIds.push(op.tokenId);
+      if (!Number.isSafeInteger(op.debtIndex) || op.debtIndex < 0) {
+        throw new Error(`SETTLEMENT_FORGIVENESS_INDEX_INVALID:${String(op.debtIndex)}`);
+      }
+      if (typeof op.createdSeq !== 'bigint' || op.createdSeq < 0n || op.createdSeq > (1n << 192n) - 1n) {
+        throw new Error(`SETTLEMENT_FORGIVENESS_SEQ_INVALID:${String(op.createdSeq)}`);
+      }
+      const slotKey = `${op.leftIsDebtor ? 'L' : 'R'}:${op.tokenId}:${op.debtIndex}`;
+      if (forgivenSlots.has(slotKey)) {
+        throw new Error(`SETTLEMENT_DUPLICATE_FORGIVENESS_SLOT:${op.leftIsDebtor}:${op.tokenId}:${op.debtIndex}`);
+      }
+      forgivenSlots.add(slotKey);
+      forgiveDebts.push({
+        leftIsDebtor: op.leftIsDebtor,
+        tokenId: op.tokenId,
+        debtIndex: op.debtIndex,
+        createdSeq: op.createdSeq,
+      });
       continue;
     }
 
@@ -200,13 +215,13 @@ export function compileOps(
   if (diffs.length > MAX_SETTLEMENT_DIFFS) {
     throw new Error(`SETTLEMENT_DIFF_LIMIT_EXCEEDED:${diffs.length}:${MAX_SETTLEMENT_DIFFS}`);
   }
-  if (forgiveTokenIds.length > MAX_SETTLEMENT_FORGIVENESS_IDS) {
+  if (forgiveDebts.length > MAX_SETTLEMENT_FORGIVENESS_IDS) {
     throw new Error(
-      `SETTLEMENT_FORGIVENESS_LIMIT_EXCEEDED:${forgiveTokenIds.length}:${MAX_SETTLEMENT_FORGIVENESS_IDS}`,
+      `SETTLEMENT_FORGIVENESS_LIMIT_EXCEEDED:${forgiveDebts.length}:${MAX_SETTLEMENT_FORGIVENESS_IDS}`,
     );
   }
 
-  return { diffs, forgiveTokenIds };
+  return { diffs, forgiveDebts };
 }
 
 /**

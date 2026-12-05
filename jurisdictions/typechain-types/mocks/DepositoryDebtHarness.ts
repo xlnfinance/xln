@@ -299,7 +299,7 @@ export interface DepositoryDebtHarnessInterface extends Interface {
       | "getTokensLength"
       | "harnessAddDebt"
       | "harnessAddWideDebt"
-      | "harnessForgiveCurrent"
+      | "harnessForgiveDebt"
       | "inActiveDebts"
       | "isGovShareToken"
       | "mintToReserve"
@@ -422,8 +422,8 @@ export interface DepositoryDebtHarnessInterface extends Interface {
     values: [BytesLike, BigNumberish, BytesLike, Uint512Struct]
   ): string;
   encodeFunctionData(
-    functionFragment: "harnessForgiveCurrent",
-    values: [BytesLike, BytesLike, BigNumberish]
+    functionFragment: "harnessForgiveDebt",
+    values: [BytesLike, BytesLike, BigNumberish, BigNumberish, BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "inActiveDebts",
@@ -540,7 +540,7 @@ export interface DepositoryDebtHarnessInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
-    functionFragment: "harnessForgiveCurrent",
+    functionFragment: "harnessForgiveDebt",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -1234,9 +1234,15 @@ export interface DepositoryDebtHarness extends BaseContract {
     "nonpayable"
   >;
 
-  harnessForgiveCurrent: TypedContractMethod<
-    [debtor: BytesLike, creditor: BytesLike, tokenId: BigNumberish],
-    [[boolean, boolean] & { hasCurrentDebt: boolean; forgiven: boolean }],
+  harnessForgiveDebt: TypedContractMethod<
+    [
+      debtor: BytesLike,
+      creditor: BytesLike,
+      tokenId: BigNumberish,
+      debtIndex: BigNumberish,
+      createdSeq: BigNumberish
+    ],
+    [void],
     "nonpayable"
   >;
 
@@ -1515,10 +1521,16 @@ export interface DepositoryDebtHarness extends BaseContract {
     "nonpayable"
   >;
   getFunction(
-    nameOrSignature: "harnessForgiveCurrent"
+    nameOrSignature: "harnessForgiveDebt"
   ): TypedContractMethod<
-    [debtor: BytesLike, creditor: BytesLike, tokenId: BigNumberish],
-    [[boolean, boolean] & { hasCurrentDebt: boolean; forgiven: boolean }],
+    [
+      debtor: BytesLike,
+      creditor: BytesLike,
+      tokenId: BigNumberish,
+      debtIndex: BigNumberish,
+      createdSeq: BigNumberish
+    ],
+    [void],
     "nonpayable"
   >;
   getFunction(

@@ -113,6 +113,9 @@ contract EntityRegistry is ERC1155 {
   mapping(uint256 => mapping(address => Checkpoints.Trace208)) private _depositoryControlCheckpoints;
   // O(1) membership index for `_shareDepositories` (used inside `_update` hook).
   mapping(address => bool) private _isApprovedDepository;
+  // Registered internal Depository tokenId per (entityId, depository) for DIVIDEND reserves.
+  // Appended strictly after existing storage so anchored slots remain unchanged.
+  mapping(bytes32 => mapping(address => uint256)) private dividendReserveTokenIds;
 
   // Fixed token supplies for all entities (immutable and fair)
   uint256 public constant TOTAL_CONTROL_SUPPLY = 100_000_000_000;
@@ -319,10 +322,16 @@ contract EntityRegistry is ERC1155 {
     if (
       tokenType == 2 &&
       contractAddress == address(this) &&
-      (externalTokenId >> 255) == 0 &&
       _isApprovedDepository[depository]
     ) {
-      _recordControlReserveToken(bytes32(externalTokenId), externalTokenId, depository, tokenId);
+      if ((externalTokenId >> 255) == 0) {
+        _recordControlReserveToken(bytes32(externalTokenId), externalTokenId, depository, tokenId);
+      } else {
+        bytes32 targetEntityId = bytes32(
+          externalTokenId & ~uint256(0x8000000000000000000000000000000000000000000000000000000000000000)
+        );
+        dividendReserveTokenIds[targetEntityId][depository] = tokenId;
+      }
     }
     emit ExternalTokenListed(depository, tokenType, contractAddress, externalTokenId, tokenId);
   }
@@ -515,8 +524,10 @@ contract EntityRegistry is ERC1155 {
     if (entityNumber == 0 || entityNumber >= nextNumber || entities[entityId].currentBoardHash == bytes32(0)) {
       revert EntityDoesNotExist();
     }
-    (uint256 controlTokenId, ) = getTokenIds(entityNumber);
+    (uint256 controlTokenId, uint256 dividendTokenId) = getTokenIds(entityNumber);
     internalTokenId = IEntityShareDepository(depository).registerExternalToken(2, address(this), controlTokenId);
+    dividendReserveTokenIds[entityId][depository] = IEntityShareDepository(depository)
+      .registerExternalToken(2, address(this), dividendTokenId);
     _recordControlReserveToken(entityId, controlTokenId, depository, internalTokenId);
   }
 
@@ -879,6 +890,35 @@ contract EntityRegistry is ERC1155 {
   ///      STATUTORY INVARIANT (DGCL §160(c) / Irish CA 2014 s.109):
   ///      The target entity's own treasury (`entityTreasury(N)`) is strictly
   ///      forbidden from voting and subtracted from the circulating denominator.
+  function _dividendOwnReserveAtSnapshot(
+    bytes32 entityId,
+    uint256 dividendTokenId,
+    uint48 snapshotTs
+  ) private view returns (uint256 ownReserve) {
+    uint256 depositoryCount = _shareDepositories.length;
+    for (uint256 d = 0; d < depositoryCount; d++) {
+      address depository = _shareDepositories[d];
+      uint256 internalTokenId = dividendReserveTokenIds[entityId][depository];
+      if (internalTokenId == 0) continue;
+      (bool statusOk, bytes memory statusData) =
+        depository.staticcall(abi.encodeWithSelector(IEntityShareDepository._status.selector));
+      if (!statusOk || statusData.length != 32 || abi.decode(statusData, (uint256)) == 2) continue;
+      uint256 heldAtSnapshot = _dividendCheckpoints[dividendTokenId][depository].upperLookupRecent(snapshotTs);
+      if (heldAtSnapshot == 0) continue;
+      (bool ownOk, bytes memory ownData) = depository.staticcall(
+        abi.encodeWithSelector(
+          IEntityShareDepository.reserveBalanceAt.selector,
+          entityId,
+          internalTokenId,
+          snapshotTs
+        )
+      );
+      if (!ownOk || ownData.length != 32) continue;
+      uint256 ownDep = abi.decode(ownData, (uint256));
+      ownReserve += ownDep < heldAtSnapshot ? ownDep : heldAtSnapshot;
+    }
+  }
+
   function _requireDividendShareMajority(
     bytes32 entityId,
     bytes32 digest,
@@ -890,9 +930,10 @@ contract EntityRegistry is ERC1155 {
     uint256 targetNumber = uint256(entityId);
     address selfTreasury = entityTreasury(targetNumber);
     (, uint256 tokenId) = getTokenIds(targetNumber);
-    uint256 treasuryAtSnapshot = _dividendCheckpoints[tokenId][selfTreasury].upperLookupRecent(snapshotTs);
-    uint256 circulating = TOTAL_DIVIDEND_SUPPLY > treasuryAtSnapshot
-      ? TOTAL_DIVIDEND_SUPPLY - treasuryAtSnapshot
+    uint256 excluded = _dividendCheckpoints[tokenId][selfTreasury].upperLookupRecent(snapshotTs)
+      + _dividendOwnReserveAtSnapshot(entityId, tokenId, snapshotTs);
+    uint256 circulating = TOTAL_DIVIDEND_SUPPLY > excluded
+      ? TOTAL_DIVIDEND_SUPPLY - excluded
       : 0;
     if (circulating == 0) revert NoCirculatingShares();
     uint256 totalSupport = 0;
@@ -1320,8 +1361,7 @@ contract EntityRegistry is ERC1155 {
     uint256 entityNumber,
     bytes32 entityId,
     address recipient,
-    bytes32 beneficiaryEntity,
-    bool directCredit,
+    bytes32 creditedEntity,
     uint256 controlAmount,
     uint256 dividendAmount,
     string calldata purpose
@@ -1330,7 +1370,7 @@ contract EntityRegistry is ERC1155 {
     (uint256 controlTokenId, uint256 dividendTokenId) = getTokenIds(entityNumber);
     // Pass only the 32-byte credited entity in ERC1155 callback data; `purpose`
     // is emitted below in ControlSharesReleased and never read by Depository.
-    bytes memory cbData = abi.encode(directCredit ? beneficiaryEntity : entityId);
+    bytes memory cbData = abi.encode(creditedEntity);
     if (controlAmount > 0) {
       require(balanceOf(entityAddress, controlTokenId) >= controlAmount, "Insufficient control tokens");
       controlReserveTokenIds[entityId][recipient] = IEntityShareDepository(recipient)
@@ -1339,7 +1379,8 @@ contract EntityRegistry is ERC1155 {
     }
     if (dividendAmount > 0) {
       require(balanceOf(entityAddress, dividendTokenId) >= dividendAmount, "Insufficient dividend tokens");
-      IEntityShareDepository(recipient).registerExternalToken(2, address(this), dividendTokenId);
+      dividendReserveTokenIds[entityId][recipient] = IEntityShareDepository(recipient)
+        .registerExternalToken(2, address(this), dividendTokenId);
       _safeTransferFrom(entityAddress, recipient, dividendTokenId, dividendAmount, cbData);
     }
     emit ControlSharesReleased(entityId, recipient, controlAmount, dividendAmount, purpose);
@@ -1398,7 +1439,7 @@ contract EntityRegistry is ERC1155 {
       releaseHash,
       EntityRegistryActionKind.RELEASE_CONTROL_SHARES
     );
-    _executeShareRelease(entityNumber, entityId, recipient, bytes32(0), false, controlAmount, dividendAmount, purpose);
+    _executeShareRelease(entityNumber, entityId, recipient, entityId, controlAmount, dividendAmount, purpose);
   }
 
   /**
@@ -1456,7 +1497,6 @@ contract EntityRegistry is ERC1155 {
       entityId,
       recipient,
       beneficiaryEntity,
-      true,
       controlAmount,
       dividendAmount,
       purpose

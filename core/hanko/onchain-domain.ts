@@ -151,6 +151,13 @@ const requireEntityRegistryDomain = (
   ] as const;
 };
 
+export type CooperativeUpdateForgiveness = Readonly<{
+  leftIsDebtor: boolean;
+  tokenId: number | bigint;
+  debtIndex: number | bigint;
+  createdSeq: number | bigint;
+}>;
+
 const COOPERATIVE_UPDATE_DIFF_PARAM = ethers.ParamType.from({
   type: 'tuple[]',
   components: [
@@ -163,6 +170,16 @@ const COOPERATIVE_UPDATE_DIFF_PARAM = ethers.ParamType.from({
   ],
 });
 
+const COOPERATIVE_UPDATE_FORGIVENESS_PARAM = ethers.ParamType.from({
+  type: 'tuple[]',
+  components: [
+    { name: 'leftIsDebtor', type: 'bool' },
+    { name: 'tokenId', type: 'uint256' },
+    { name: 'debtIndex', type: 'uint256' },
+    { name: 'createdSeq', type: 'uint192' },
+  ],
+});
+
 export const encodeCooperativeUpdateDiff = (diff: CooperativeUpdateDiff) => ({
   tokenId: diff.tokenId,
   leftDiff: encodeSignedAmount(diff.leftDiff),
@@ -171,16 +188,23 @@ export const encodeCooperativeUpdateDiff = (diff: CooperativeUpdateDiff) => ({
   ondeltaDiff: encodeSignedAmount(diff.ondeltaDiff),
 });
 
+export const encodeCooperativeUpdateForgiveness = (forgive: CooperativeUpdateForgiveness) => ({
+  leftIsDebtor: forgive.leftIsDebtor,
+  tokenId: requireUint(forgive.tokenId, 'FORGIVE_TOKEN_ID'),
+  debtIndex: requireUint(forgive.debtIndex, 'FORGIVE_DEBT_INDEX'),
+  createdSeq: requireUint(forgive.createdSeq, 'FORGIVE_CREATED_SEQ'),
+});
+
 export const encodeCooperativeUpdateHankoPayload = (
   domain: DepositoryHankoDomain,
   accountKey: string,
   nonce: number | bigint,
   diffs: readonly CooperativeUpdateDiff[],
-  forgiveDebtsInTokenIds: readonly (number | bigint)[],
+  forgiveDebts: readonly CooperativeUpdateForgiveness[],
 ): string => {
   const [chainId, depositoryAddress] = requireDepositoryDomain(domain);
   return ABI_CODER.encode(
-    ['uint256', 'uint256', 'address', 'bytes', 'uint256', COOPERATIVE_UPDATE_DIFF_PARAM, 'uint256[]'],
+    ['uint256', 'uint256', 'address', 'bytes', 'uint256', COOPERATIVE_UPDATE_DIFF_PARAM, COOPERATIVE_UPDATE_FORGIVENESS_PARAM],
     [
       0,
       chainId,
@@ -188,7 +212,7 @@ export const encodeCooperativeUpdateHankoPayload = (
       accountKey,
       requireUint(nonce, 'NONCE'),
       diffs.map(encodeCooperativeUpdateDiff),
-      forgiveDebtsInTokenIds,
+      forgiveDebts.map(encodeCooperativeUpdateForgiveness),
     ],
   );
 };

@@ -70,8 +70,24 @@ const validateSettlementOps = (value: unknown, code: string): void => {
     const opCode = `${code}_${index}`;
     const op = requireBoundaryRecord(raw, opCode);
     if (op['type'] === 'forgive') {
-      validateAccountTxDataFields(op, { required: { type: 'string', tokenId: 'integer' } }, opCode);
+      validateAccountTxDataFields(
+        op,
+        {
+          required: {
+            type: 'string',
+            leftIsDebtor: 'boolean',
+            tokenId: 'integer',
+            debtIndex: 'integer',
+            createdSeq: 'bigint',
+          },
+        },
+        opCode,
+      );
       assertSettlementTokenId(op['tokenId'], opCode);
+      if ((op['debtIndex'] as number) < 0) throw new Error(`${opCode}_DEBT_INDEX`);
+      if ((op['createdSeq'] as bigint) < 1n || (op['createdSeq'] as bigint) > (1n << 192n) - 1n) {
+        throw new Error(`${opCode}_CREATED_SEQ`);
+      }
       return;
     }
     if (op['type'] === 'r2c' || op['type'] === 'c2r' || op['type'] === 'r2r') {

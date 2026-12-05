@@ -25,7 +25,7 @@ struct OpDiff {
 
 struct CompiledOps {
     diffs: Vec<OpDiff>,
-    forgive: Vec<TokenId>,
+    forgive: Vec<PreparedDebtForgiveness>,
 }
 
 struct WorkspaceView<'a> {
@@ -236,7 +236,7 @@ fn apply_upsert(
         .diffs
         .iter()
         .map(|diff| diff.token_id)
-        .chain(compiled.forgive.iter().copied())
+        .chain(compiled.forgive.iter().map(|fg| fg.token_id))
     {
         if account.state().delta(token).is_none() {
             planned.insert(
@@ -516,11 +516,11 @@ fn projected_proof_body_hash(
             .put_delta(delta)
             .map_err(|error| error.to_string())?;
     }
-    for token in &compiled.forgive {
-        if projected.state().delta(*token).is_none() {
+    for fg in &compiled.forgive {
+        if projected.state().delta(fg.token_id).is_none() {
             let delta = projected
                 .state()
-                .delta_or_zero(*token)
+                .delta_or_zero(fg.token_id)
                 .map_err(|error| error.to_string())?;
             projected
                 .state_mut()
@@ -529,6 +529,16 @@ fn projected_proof_body_hash(
         }
     }
     crate::proof_body_hash(&projected, transformer).map_err(|error| error.to_string())
+}
+
+fn abi_u256(value: &BigInt) -> Result<[u8; 32], String> {
+    let (sign, bytes) = value.to_bytes_be();
+    if sign == num_bigint::Sign::Minus || bytes.len() > 32 {
+        return Err("SETTLEMENT_FORGIVENESS_CREATED_SEQ_INVALID".into());
+    }
+    let mut word = [0; 32];
+    word[32 - bytes.len()..].copy_from_slice(&bytes);
+    Ok(word)
 }
 
 fn settlement_hash(
@@ -541,7 +551,7 @@ fn settlement_hash(
     let account_key_size = 32 + 64;
     let diffs_size = 32 + compiled.diffs.len() * 9 * 32;
     let mut encoded = Vec::with_capacity(
-        head_size + account_key_size + diffs_size + 32 + compiled.forgive.len() * 32,
+        head_size + account_key_size + diffs_size + 32 + compiled.forgive.len() * 4 * 32,
     );
     encoded.extend_from_slice(&abi_u64(0));
     encoded.extend_from_slice(&abi_u64(identity.domain().chain_id()));
@@ -562,8 +572,11 @@ fn settlement_hash(
         encoded.extend_from_slice(&abi_movement(&diff.ondelta)?);
     }
     encoded.extend_from_slice(&abi_u64(compiled.forgive.len() as u64));
-    for token in &compiled.forgive {
-        encoded.extend_from_slice(&abi_u64(u64::from(token.get())));
+    for fg in &compiled.forgive {
+        encoded.extend_from_slice(&abi_u64(u64::from(fg.left_is_debtor)));
+        encoded.extend_from_slice(&abi_u64(u64::from(fg.token_id.get())));
+        encoded.extend_from_slice(&abi_u64(fg.debt_index));
+        encoded.extend_from_slice(&abi_u256(&fg.created_seq)?);
     }
     Ok(hex_hash(Keccak256::digest(encoded).into()))
 }
@@ -644,12 +657,22 @@ fn commit_hanko(
         compiled
             .forgive
             .iter()
-            .map(|token| CanonicalValue::Number(CanonicalNumber::from_u16(token.get())))
-            .collect(),
+            .map(|fg| -> Result<CanonicalValue, String> {
+                Ok(CanonicalValue::Object(vec![
+                    ("leftIsDebtor".into(), CanonicalValue::Bool(fg.left_is_debtor)),
+                    (
+                        "tokenId".into(),
+                        CanonicalValue::Number(CanonicalNumber::from_u16(fg.token_id.get())),
+                    ),
+                    ("debtIndex".into(), number(fg.debt_index)?),
+                    ("createdSeq".into(), CanonicalValue::BigInt(fg.created_seq.clone())),
+                ]))
+            })
+            .collect::<Result<_, _>>()?,
     );
     let mut replacements = vec![
         ("compiledDiffs", compiled_diffs),
-        ("compiledForgiveTokenIds", forgive),
+        ("compiledForgiveDebts", forgive),
         ("nonceAtSign", number(settlement_nonce)?),
         (
             "settlementHash",
@@ -1223,12 +1246,20 @@ pub struct PreparedSettlementDiff {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreparedDebtForgiveness {
+    pub left_is_debtor: bool,
+    pub token_id: TokenId,
+    pub debt_index: u64,
+    pub created_seq: BigInt,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedSettlementExecution {
     pub revision: u64,
     pub workspace_hash: String,
     pub nonce: u64,
     pub diffs: Vec<PreparedSettlementDiff>,
-    pub forgive_token_ids: Vec<TokenId>,
+    pub forgive_debts: Vec<PreparedDebtForgiveness>,
     pub counterparty_hanko: Vec<u8>,
 }
 
@@ -1487,7 +1518,7 @@ pub fn prepare_settlement_execution(
                 ondelta_diff: diff.ondelta,
             })
             .collect(),
-        forgive_token_ids: compiled.forgive,
+        forgive_debts: compiled.forgive,
         counterparty_hanko,
     })
 }
@@ -1497,8 +1528,9 @@ fn compile_ops(ops: &[CanonicalValue], proposer_is_left: bool) -> Result<Compile
     // order is part of the ABI settlement hash, so a BTreeMap here would
     // silently re-sort otherwise valid user operations and break parity.
     let mut diffs = Vec::<OpDiff>::new();
-    let mut forgive = Vec::<TokenId>::new();
-    let mut forgiven = BTreeSet::<TokenId>::new();
+    let mut forgive = Vec::<PreparedDebtForgiveness>::new();
+    let mut forgiven = BTreeSet::<(bool, TokenId, u64)>::new();
+    let uint192_max = (BigInt::from(1) << 192usize) - 1;
     for (index, value) in ops.iter().enumerate() {
         let fields = object(
             value,
@@ -1518,10 +1550,35 @@ fn compile_ops(ops: &[CanonicalValue], proposer_is_left: bool) -> Result<Compile
         )
         .map_err(|_| format!("SETTLEMENT_TOKEN_INVALID:workspace-op={index}"))?;
         if kind == "forgive" {
-            if !forgiven.insert(token) {
-                return Err(format!("SETTLEMENT_DUPLICATE_FORGIVENESS_TOKEN:{token}"));
+            let left_is_debtor = boolean(
+                required(fields, "leftIsDebtor")
+                    .map_err(|_| format!("SETTLEMENT_FORGIVENESS_SIDE_INVALID:op={index}"))?,
+                &format!("SETTLEMENT_FORGIVENESS_SIDE_INVALID:op={index}"),
+            )?;
+            let debt_index = safe_number(
+                required(fields, "debtIndex")
+                    .map_err(|_| format!("SETTLEMENT_FORGIVENESS_DEBT_INDEX_INVALID:op={index}"))?,
+                &format!("SETTLEMENT_FORGIVENESS_DEBT_INDEX_INVALID:op={index}"),
+            )?;
+            let created_seq = match required(fields, "createdSeq")
+                .map_err(|_| format!("SETTLEMENT_FORGIVENESS_CREATED_SEQ_INVALID:op={index}"))?
+            {
+                CanonicalValue::BigInt(v) if v >= &BigInt::from(1) && v <= &uint192_max => {
+                    v.clone()
+                }
+                _ => return Err(format!("SETTLEMENT_FORGIVENESS_CREATED_SEQ_INVALID:op={index}")),
+            };
+            if !forgiven.insert((left_is_debtor, token, debt_index)) {
+                return Err(format!(
+                    "SETTLEMENT_DUPLICATE_FORGIVENESS_SLOT:{left_is_debtor}:{token}:{debt_index}"
+                ));
             }
-            forgive.push(token);
+            forgive.push(PreparedDebtForgiveness {
+                left_is_debtor,
+                token_id: token,
+                debt_index,
+                created_seq,
+            });
             continue;
         }
         let position = diffs
@@ -1777,7 +1834,7 @@ fn is_unsigned(workspace: &WorkspaceView<'_>) -> bool {
     matches!(workspace.status, "draft" | "awaiting_counterparty")
         && [
             "compiledDiffs",
-            "compiledForgiveTokenIds",
+            "compiledForgiveDebts",
             "leftHanko",
             "rightHanko",
             "settlementHash",
@@ -1955,9 +2012,9 @@ pub(crate) fn lending_risk_deltas(
                 project_delta(account, &diff).map_err(crate::StateError::AccountStateRoot)?,
             );
         }
-        for token in compiled.forgive {
-            if let std::collections::btree_map::Entry::Vacant(entry) = deltas.entry(token) {
-                entry.insert(account.state().delta_or_zero(token)?);
+        for fg in compiled.forgive {
+            if let std::collections::btree_map::Entry::Vacant(entry) = deltas.entry(fg.token_id) {
+                entry.insert(account.state().delta_or_zero(fg.token_id)?);
             }
         }
     }

@@ -333,11 +333,11 @@ const prepareSettlementHanko = (
   assertSettlementHankoNonce(draft, workspace, settlementNonce);
 
   const domain = getAccountStateDomain(draft.state);
-  const { diffs, forgiveTokenIds } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
+  const { diffs, forgiveDebts } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
   const expectedSettlementHash = createSettlementHashWithNonce(
     draft.state,
     diffs,
-    forgiveTokenIds,
+    forgiveDebts,
     domain,
     settlementNonce,
   );
@@ -359,14 +359,14 @@ const prepareSettlementHanko = (
     transition,
     context,
     workspace,
-    { diffs, forgiveTokenIds },
+    { diffs, forgiveDebts },
     settlementNonce,
   );
   return {
     workspace,
     settlementNonce,
     diffs,
-    forgiveTokenIds,
+    forgiveDebts,
     ...postProof,
     expectedSettlementHash,
     proposerIsLeft: transition.postProof.proposerIsLeft,
@@ -379,7 +379,7 @@ const assertPostSettlementProof = (
   transition: Extract<SettleTransitionTx['data'], { kind: 'hanko' }>,
   context: AccountConsensusContext,
   workspace: SettlementWorkspace,
-  { diffs, forgiveTokenIds }: ReturnType<typeof compileOps>,
+  { diffs, forgiveDebts }: ReturnType<typeof compileOps>,
   settlementNonce: number,
 ) => {
   const postNonce = assertSettlementNonce(
@@ -402,7 +402,7 @@ const assertPostSettlementProof = (
   const projectedDeltas = projectSettlementDeltaOverrides(
     draft,
     diffs,
-    forgiveTokenIds,
+    forgiveDebts,
   );
   const { proofBodyHash } = buildAccountProofBodyFromJurisdictions(
     context,
@@ -517,7 +517,7 @@ const commitSettlementHanko = (
     workspace,
     settlementNonce,
     diffs,
-    forgiveTokenIds,
+    forgiveDebts,
     proofBodyHash,
     postNonce,
     expectedSettlementHash,
@@ -530,8 +530,8 @@ const commitSettlementHanko = (
     ...(workspace.compiledDiffs
       ? { compiledDiffs: workspace.compiledDiffs.map((diff) => ({ ...diff })) }
       : {}),
-    ...(workspace.compiledForgiveTokenIds
-      ? { compiledForgiveTokenIds: [...workspace.compiledForgiveTokenIds] }
+    ...(workspace.compiledForgiveDebts
+      ? { compiledForgiveDebts: workspace.compiledForgiveDebts.map((f) => ({ ...f })) }
       : {}),
     ...(workspace.postSettlementDisputeProof
       ? { postSettlementDisputeProof: { ...workspace.postSettlementDisputeProof } }
@@ -548,7 +548,7 @@ const commitSettlementHanko = (
   }
 
   nextWorkspace.compiledDiffs = diffs;
-  nextWorkspace.compiledForgiveTokenIds = forgiveTokenIds;
+  nextWorkspace.compiledForgiveDebts = forgiveDebts;
   nextWorkspace.nonceAtSign = settlementNonce;
   nextWorkspace.settlementHash = expectedSettlementHash;
   nextWorkspace.postSettlementDisputeProof = {
@@ -632,12 +632,12 @@ const buildUpsertWorkspace = (
       throw new Error(`SETTLEMENT_WORKSPACE_PREVIOUS_HASH_MISMATCH:${currentHash}:${previousHash}`);
     }
   }
-  const { diffs, forgiveTokenIds } = compileOps(transition.ops, byLeft);
+  const { diffs, forgiveDebts } = compileOps(transition.ops, byLeft);
   // A peer may have credit but no on-chain collateral. Reject its impossible
   // withdrawal before committing the workspace: deferred auto-approval must
   // never be the first place that discovers an invalid post-settlement proof.
   // Order matches Rust apply_upsert: predecessor, compile, projection.
-  projectSettlementDeltaOverrides(account, diffs, forgiveTokenIds);
+  projectSettlementDeltaOverrides(account, diffs, forgiveDebts);
   const workspace: UnsignedSettlementWorkspace = {
     workspaceHash: '',
     ops: transition.ops.map((op) => ({ ...op })),

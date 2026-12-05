@@ -10,7 +10,7 @@ type CompletePostSettlementProof = NonNullable<
 
 type PinnedSettlementWorkspace = SettlementWorkspace & {
   compiledDiffs: NonNullable<SettlementWorkspace['compiledDiffs']>;
-  compiledForgiveTokenIds: NonNullable<SettlementWorkspace['compiledForgiveTokenIds']>;
+  compiledForgiveDebts: NonNullable<SettlementWorkspace['compiledForgiveDebts']>;
   settlementHash: string;
   nonceAtSign: number;
   postSettlementDisputeProof: NonNullable<SettlementWorkspace['postSettlementDisputeProof']>;
@@ -19,7 +19,7 @@ type PinnedSettlementWorkspace = SettlementWorkspace & {
 export type UnsignedSettlementWorkspace = SettlementWorkspace & {
   status: 'draft' | 'awaiting_counterparty';
   compiledDiffs?: never;
-  compiledForgiveTokenIds?: never;
+  compiledForgiveDebts?: never;
   leftHanko?: never;
   rightHanko?: never;
   settlementHash?: never;
@@ -64,7 +64,7 @@ const hasText = (value: string | undefined): value is string =>
 
 const hasPinnedBody = (workspace: SettlementWorkspace): workspace is PinnedSettlementWorkspace =>
   Array.isArray(workspace.compiledDiffs)
-    && Array.isArray(workspace.compiledForgiveTokenIds)
+    && Array.isArray(workspace.compiledForgiveDebts)
     && hasText(workspace.settlementHash)
     && Number.isSafeInteger(workspace.nonceAtSign)
     && workspace.nonceAtSign! > 0
@@ -75,7 +75,7 @@ export const isUnsignedSettlementWorkspace = (
 ): workspace is UnsignedSettlementWorkspace => (
   workspace.status === 'draft' || workspace.status === 'awaiting_counterparty'
 ) && workspace.compiledDiffs === undefined
-  && workspace.compiledForgiveTokenIds === undefined
+  && workspace.compiledForgiveDebts === undefined
   && workspace.leftHanko === undefined
   && workspace.rightHanko === undefined
   && workspace.settlementHash === undefined

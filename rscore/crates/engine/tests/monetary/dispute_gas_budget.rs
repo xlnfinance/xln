@@ -139,6 +139,10 @@ fn settlement_reserves_zero_diff_and_forgiveness_rows_before_signing() {
             for field in ["leftDiff", "rightDiff", "collateralDiff", "ondeltaDiff"] {
                 op.push((field.into(), V::BigInt(0.into())));
             }
+        } else {
+            op.push(("leftIsDebtor".into(), V::Bool(true)));
+            op.push(("debtIndex".into(), V::Number(CanonicalNumber::from_u16(0))));
+            op.push(("createdSeq".into(), V::BigInt(1.into())));
         }
         let tx = AccountTx::SettleTransition {
             data: V::Object(vec![
@@ -201,7 +205,10 @@ fn pending_settlement_cannot_spend_the_same_exit_budget_twice() {
     ]);
     let forgive = V::Object(vec![
         ("type".into(), V::String("forgive".into())),
+        ("leftIsDebtor".into(), V::Bool(true)),
         ("tokenId".into(), V::Number(CanonicalNumber::from_u16(10))),
+        ("debtIndex".into(), V::Number(CanonicalNumber::from_u16(0))),
+        ("createdSeq".into(), V::BigInt(1.into())),
     ]);
     let upsert = AccountTx::SettleTransition {
         data: V::Object(vec![

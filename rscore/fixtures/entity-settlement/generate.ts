@@ -303,13 +303,13 @@ const accountView = (fixture: Fixture) => {
   const workspace = account.state.settlementWorkspace ?? null;
   const settlementExecution = workspace?.settlementHash && workspace.nonceAtSign
     ? (() => {
-        const { diffs, forgiveTokenIds } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
+        const { diffs, forgiveDebts } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
         return {
           revision: workspace.revision,
           workspaceHash: workspace.workspaceHash,
           nonce: workspace.nonceAtSign,
           diffs,
-          forgiveTokenIds,
+          forgiveDebts,
           counterpartyHanko: fixture.localIsLeft ? workspace.rightHanko : workspace.leftHanko,
         };
       })()
@@ -408,12 +408,12 @@ const installWorkspace = (
   account.state.settlementWorkspace = workspace;
   workspace.workspaceHash = createSettlementWorkspaceHash(account.state, workspace);
   if (!options.signed) return;
-  const { diffs, forgiveTokenIds } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
+  const { diffs, forgiveDebts } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
   const settlementNonce = 1;
   const settlementHash = createSettlementHashWithNonce(
     account.state,
     diffs,
-    forgiveTokenIds,
+    forgiveDebts,
     { chainId: CHAIN_ID, depositoryAddress: DEPOSITORY },
     settlementNonce,
   );
@@ -428,7 +428,7 @@ const installWorkspace = (
   // The executor may only submit a settlement whose post-state dispute proof is
   // already bilaterally signed at `signedNonce + 1`.
   const postNonce = settlementNonce + 1;
-  const projected = projectSettlementDeltaOverrides(account, diffs, forgiveTokenIds);
+  const projected = projectSettlementDeltaOverrides(account, diffs, forgiveDebts);
   const postProof = buildAccountProofBodyFromJurisdictions(info.context.state, account, projected);
   const postDisputeHash = createDisputeProofHashWithNonce(
     account.state,

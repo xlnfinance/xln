@@ -79,7 +79,7 @@ describe('on-chain Hanko domain golden vectors', () => {
     // changes. Do not derive these limbs from the TS encoder under test.
     const args = [CHAIN_ID, DEPOSITORY, ACCOUNT_KEY, 7, [
       [9, [true, 7n], [false, 2n], [false, 5n], [true, 3n]],
-    ], [12]];
+    ], [[true, 12, 0, 1]]];
     const vm = await createVM();
     const result = await vm.evm.runCode({
       code: getBytes(artifact.deployedBytecode), data: getBytes(codec.encodeFunctionData(method, args)),
@@ -92,7 +92,12 @@ describe('on-chain Hanko domain golden vectors', () => {
 
   test('pins exact bytes for active payloads and the reserved FinalDisputeProof vector', () => {
     expect({
-      settlement: encodeCooperativeUpdateHankoPayload(DOMAIN, ACCOUNT_KEY, 7, DIFFS, [12]),
+      settlement: encodeCooperativeUpdateHankoPayload(DOMAIN, ACCOUNT_KEY, 7, DIFFS, [{
+        leftIsDebtor: true,
+        tokenId: 12,
+        debtIndex: 0,
+        createdSeq: 1n,
+      }]),
       dispute: encodeDisputeProofHankoPayload(DOMAIN, ACCOUNT_KEY, 7, true, PROOF_BODY_HASH, WATCH_SEED),
       final: encodeFinalDisputeProofHankoPayload(DOMAIN, ACCOUNT_KEY, 7),
       cooperative: encodeCooperativeDisputeProofHankoPayload(
@@ -153,7 +158,12 @@ describe('on-chain Hanko domain golden vectors', () => {
   });
 
   test('pins active Account hashes and the reserved FinalDisputeProof slot', () => {
-    expect(createSettlementHashWithNonce(ACCOUNT_STATE, DIFFS, [12], DOMAIN, 7)).toBe(
+    expect(createSettlementHashWithNonce(ACCOUNT_STATE, DIFFS, [{
+      leftIsDebtor: true,
+      tokenId: 12,
+      debtIndex: 0,
+      createdSeq: 1n,
+    }], DOMAIN, 7)).toBe(
       ONCHAIN_HANKO_GOLDEN_HASHES.settlement,
     );
     expect(createDisputeProofHashWithNonce(ACCOUNT_STATE, PROOF_BODY_HASH, DOMAIN, 7, true)).toBe(
@@ -240,8 +250,9 @@ describe('on-chain Hanko domain golden vectors', () => {
 
   test('same Depository address and payload produce different account hashes across chains', () => {
     const otherDomain = { ...DOMAIN, chainId: 1 };
-    expect(createSettlementHashWithNonce(ACCOUNT_STATE, DIFFS, [12], otherDomain, 7)).not.toBe(
-      createSettlementHashWithNonce(ACCOUNT_STATE, DIFFS, [12], DOMAIN, 7),
+    const forgive = [{ leftIsDebtor: true, tokenId: 12, debtIndex: 0, createdSeq: 1n }];
+    expect(createSettlementHashWithNonce(ACCOUNT_STATE, DIFFS, forgive, otherDomain, 7)).not.toBe(
+      createSettlementHashWithNonce(ACCOUNT_STATE, DIFFS, forgive, DOMAIN, 7),
     );
     expect(createDisputeProofHashWithNonce(ACCOUNT_STATE, PROOF_BODY_HASH, otherDomain, 7, true)).not.toBe(
       createDisputeProofHashWithNonce(ACCOUNT_STATE, PROOF_BODY_HASH, DOMAIN, 7, true),

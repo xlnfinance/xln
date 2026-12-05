@@ -373,7 +373,7 @@ describe('rscore checkpoint wire', () => {
 for (const status of ['awaiting_counterparty', 'ready_to_submit'] as const) {
   test(`checkpoint restores the canonical Account leaf with ${status} settlement`, () => {
     const workspace: NonNullable<AccountState['settlementWorkspace']> = {
-      workspaceHash: `0x${'77'.repeat(32)}`, ops: [{ type: 'forgive', tokenId: 1 }],
+      workspaceHash: `0x${'77'.repeat(32)}`, ops: [{ type: 'forgive', leftIsDebtor: true, tokenId: 1, debtIndex: 0, createdSeq: 1n }],
       lastModifiedByLeft: true, status, revision: 1, createdAt: 1, lastUpdatedAt: 1,
       executorIsLeft: true, leftHanko: '0x1234',
     };

@@ -107,11 +107,30 @@ export type SettlementDiffStructOutput = [
   ondeltaDiff: SignedAmountStructOutput;
 };
 
+export type DebtForgivenessStruct = {
+  leftIsDebtor: boolean;
+  tokenId: BigNumberish;
+  debtIndex: BigNumberish;
+  createdSeq: BigNumberish;
+};
+
+export type DebtForgivenessStructOutput = [
+  leftIsDebtor: boolean,
+  tokenId: bigint,
+  debtIndex: bigint,
+  createdSeq: bigint
+] & {
+  leftIsDebtor: boolean;
+  tokenId: bigint;
+  debtIndex: bigint;
+  createdSeq: bigint;
+};
+
 export type SettlementStruct = {
   leftEntity: BytesLike;
   rightEntity: BytesLike;
   diffs: SettlementDiffStruct[];
-  forgiveDebtsInTokenIds: BigNumberish[];
+  forgiveDebts: DebtForgivenessStruct[];
   sig: BytesLike;
   nonce: BigNumberish;
 };
@@ -120,14 +139,14 @@ export type SettlementStructOutput = [
   leftEntity: string,
   rightEntity: string,
   diffs: SettlementDiffStructOutput[],
-  forgiveDebtsInTokenIds: bigint[],
+  forgiveDebts: DebtForgivenessStructOutput[],
   sig: string,
   nonce: bigint
 ] & {
   leftEntity: string;
   rightEntity: string;
   diffs: SettlementDiffStructOutput[];
-  forgiveDebtsInTokenIds: bigint[];
+  forgiveDebts: DebtForgivenessStructOutput[];
   sig: string;
   nonce: bigint;
 };

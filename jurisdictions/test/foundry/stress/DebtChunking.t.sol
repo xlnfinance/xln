@@ -205,13 +205,15 @@ contract DebtChunkingTest is XlnFixture {
     _assertBooksAgree("after chunk");
     assertEq(dep.activeDebts(debtor), 3);
 
-    // A signed settlement forgives only the current FIFO head.
-    uint256[] memory forgiveIds = new uint256[](1);
-    forgiveIds[0] = T;
+    // A signed settlement forgives the live FIFO head by its exact index and createdSeq.
+    uint256 head = dep._debtIndex(debtor, T);
+    (,,, uint192 seq) = dep._debts(debtor, T, head);
+    DebtForgiveness[] memory forgives = new DebtForgiveness[](1);
+    forgives[0] = DebtForgiveness({ leftIsDebtor: true, tokenId: T, debtIndex: head, createdSeq: seq });
     SettlementDiff[] memory diffs = new SettlementDiff[](0);
     uint256 nonce = _accountNonce() + 1;
     bytes32 h = XlnHanko.cooperativeUpdateHash(
-      address(dep), XlnHanko.accountKey(entity[0], entity[1]), nonce, diffs, forgiveIds
+      address(dep), XlnHanko.accountKey(entity[0], entity[1]), nonce, diffs, forgives
     );
 
     Batch memory b = XlnHanko.emptyBatch();
@@ -220,7 +222,7 @@ contract DebtChunkingTest is XlnFixture {
       leftEntity: debtor,
       rightEntity: creditor,
       diffs: diffs,
-      forgiveDebtsInTokenIds: forgiveIds,
+      forgiveDebts: forgives,
       sig: _hanko(1, h),
       nonce: nonce
     });

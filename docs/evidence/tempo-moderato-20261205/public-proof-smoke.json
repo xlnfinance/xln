@@ -1,47 +1,43 @@
 {
-  "recordedAt": "2026-12-05T10:33:00Z",
   "network": "tempo-moderato",
   "chainId": 42431,
-  "rpc": "https://rpc.moderato.tempo.xyz",
-  "explorer": "https://explore.testnet.tempo.xyz",
+  "compiler": "0.8.37",
+  "recordedAt": "2026-12-05T13:14:52.495Z",
+  "deployer": "0x1319afd637091727Aa8c84E0271ee45C8F935a2e",
+  "entityRegistryDeploymentBlock": 47503317,
   "contracts": {
-    "account": "0x841370219a1BC54F36F5Db478F9e91dC69c01696",
-    "entityRegistry": "0x4027135F31c208D4D82512368af0E78c9647Fa75",
-    "depository": "0x296bdE5dc5dE0ABCEC04992479c46824855b390D",
-    "clauseEvaluator": "0xD77abf5ef0be4a0D65e430191bF4E4c8133c1C02"
+    "account": "0x7e5Fe95c5860fAE619288F9eb259b0B893406bF6",
+    "depositoryBounds": "0xdb8f9921162E2aeaa4Eea45C91527b42f973CF46",
+    "hashLadderRegistry": "0xad854d480b4bDb70D926EBa0Ea821B9896A495dd",
+    "nftCustody": "0x34E55D733920Fbb4d764A7DFfA7034B8B1b5F1c8",
+    "hankoVerifier": "0x1d4dC072BDd55C829D3E6a88a242a5E2Ddd82F41",
+    "entityRegistry": "0x881a7ce8E92d21bd0906f1990a2500695c332bA1",
+    "depository": "0xEA5779801E33D0F9735F1b95F62Df215582f8264",
+    "clauseEvaluator": "0x9025640EA7679e5ddBf5E3dFfEe091811D4AA39E"
   },
-  "checks": {
-    "governanceDomainsOk": true,
-    "canonicalStackOk": true,
-    "tokensRegisteredAndMatched": true
-  },
-  "tokens": {
+  "registeredTokens": {
     "USDT": {
-      "tokenId": 1,
-      "decimals": 6,
       "address": "0x00123Bb7d3E6c309CF6a0f9d9DeF1dF2F98B6Cb5",
-      "matchesConfig": true
+      "tokenId": 1,
+      "decimals": 6
     },
     "WETH": {
-      "tokenId": 2,
-      "decimals": 18,
       "address": "0xD78a9B2BA9Db3c643E0609fC16a523d14197df06",
-      "matchesConfig": true
+      "tokenId": 2,
+      "decimals": 18
     },
     "USDC": {
-      "tokenId": 3,
-      "decimals": 6,
       "address": "0xdC135002c563625c9114399de11af59036E1B6d6",
-      "matchesConfig": true
+      "tokenId": 3,
+      "decimals": 6
     },
     "WBTC": {
-      "tokenId": 4,
-      "decimals": 8,
       "address": "0x5934aA7e8b8D01eC5FaA7172eDb8c3D8F0042194",
-      "matchesConfig": true
+      "tokenId": 4,
+      "decimals": 8
     }
   },
-  "securedRun": {
+  "secured": {
     "kind": "PUBLIC_PROOF_SMOKE",
     "jurisdictionId": "tempo-moderato",
     "compiler": "0.8.37",
@@ -50,9 +46,9 @@
     "counterpartyEntityId": "0x874312bf3877b1bd26ff0a22c8c07cf41039a08dce6f1ab488962deaf97bf7dd",
     "accountKey": "0x874312bf3877b1bd26ff0a22c8c07cf41039a08dce6f1ab488962deaf97bf7ddc549c3f3c8bc9ed024a0303561e526837faf0ead6b56320c115496a466bd530f",
     "tokenMintTransactionHash": null,
-    "depositTransactionHash": "0xcc7f6d7d9f863decad272fa84d229caf4a37916d101b0b915dfbfa5212022caf",
-    "settlementTransactionHash": "0x9bfa26cbe96b424e305bd637fde204071ef641205cc41bdddbd97344d6255f20",
-    "collateralFundingTransactionHash": "0xd69163a33ed26f75d4d1de496519154ebdbe0dccb9e026bd5b6ad97c509e96e3",
+    "depositTransactionHash": "0xd37922d2181eb709408e23545f42600ed60d3ba9a904919deeef3c1171fe369e",
+    "settlementTransactionHash": "0xbab2a06f98c6c34bfd5b8d2b314a2703a97d87b4ab2aae84e09a05b992a7f781",
+    "collateralFundingTransactionHash": "0xb0ffdb821f5ac2935819691ef9c7e39b86e771a89eca45634b130b3b3b86ffe5",
     "fundedCollateral": "850",
     "unsecuredClaim": "0",
     "collectedUnsecured": "0",
@@ -60,14 +56,14 @@
     "debtCreditor": null,
     "debtIndex": null,
     "finalCollateral": "0",
-    "disputeStartTransactionHash": "0x00891a25fc4e7fa7f566147e11ac766fa2651a6e445e1d0671a6bfce7f5ffaba",
-    "disputeFinalizeTransactionHash": "0x2d82ee79751e77862a0b05db0fa766da873e2470776b67aeb105e188d1f3971a",
-    "withdrawalTransactionHash": "0xe304f73f0215713556ec36947b02aaa753273d5e7e6fd09421a98b40b53fc2f0",
+    "disputeStartTransactionHash": "0xfeae7d7bd65a6a756899c3450f71f462ed28020d5d8cf2b602fd87314920f05d",
+    "disputeFinalizeTransactionHash": "0x4c14d409a4f9cda5e1ea9d088dd44e3d4587b146b1ce1435dc899de765aede53",
+    "withdrawalTransactionHash": "0xcd20e437ee6be2c786499ff7203cd633c33f6310fb16b4d65ad7474d914abd7d",
     "disputeWindowSeconds": 10,
     "ownerReserve": "850",
     "counterpartyReserve": "100"
   },
-  "unsecuredRun": {
+  "unsecured": {
     "kind": "PUBLIC_PROOF_SMOKE",
     "jurisdictionId": "tempo-moderato",
     "compiler": "0.8.37",
@@ -76,123 +72,21 @@
     "counterpartyEntityId": "0x874312bf3877b1bd26ff0a22c8c07cf41039a08dce6f1ab488962deaf97bf7dd",
     "accountKey": "0x874312bf3877b1bd26ff0a22c8c07cf41039a08dce6f1ab488962deaf97bf7ddc549c3f3c8bc9ed024a0303561e526837faf0ead6b56320c115496a466bd530f",
     "tokenMintTransactionHash": null,
-    "depositTransactionHash": "0x167caad7e32a769a58c3def9888fe9daa3c394e46ed408ec02ad8c9057410e44",
-    "settlementTransactionHash": "0xbba30a2d19243c4335c9237c33bb115a9fb1b21db2347b532aa66332faacb68b",
-    "collateralFundingTransactionHash": "0x1c7cc21577d6395a7b19dc7c48340c64072b582a5b3a685bf20a3acb8cfedde2",
+    "depositTransactionHash": "0x9902bfb3701ff6b224955b7a040210d0c79c0584a9e0d4098e6dfbaa12438eab",
+    "settlementTransactionHash": "0xcf2c5387aa738976497ac37966f32b4c6bef087b3d844a4fdadec84a5919d42c",
+    "collateralFundingTransactionHash": "0x1d14771516e9030edfa1711366388af33623b1a69ff0f1d00b3416330e7dc4de",
     "fundedCollateral": "850",
-    "unsecuredClaim": "1500",
-    "collectedUnsecured": "200",
-    "remainingDebt": "1300",
-    "debtCreditor": "0xc549c3f3c8bc9ed024a0303561e526837faf0ead6b56320c115496a466bd530f",
-    "debtIndex": "0",
+    "unsecuredClaim": "100",
+    "collectedUnsecured": "100",
+    "remainingDebt": "0",
+    "debtCreditor": null,
+    "debtIndex": null,
     "finalCollateral": "0",
-    "disputeStartTransactionHash": "0xe5965217af70f8b824be9bc875def793d0cf3a5d844bd5dfb3bca93283ea7e11",
-    "disputeFinalizeTransactionHash": "0x5cb24c9b51920e95552d0e854e721c86510154d435355bf811cda1ba95cc395c",
-    "withdrawalTransactionHash": "0xf39ada9a16746870eaaf14c00c2de205a90bd7b1f552842d71a1c8a1f49e5163",
+    "disputeStartTransactionHash": "0xbf197ff7b4c9b2ce07b9070888c21f86ee6007220262c2433156a91de1bc0d25",
+    "disputeFinalizeTransactionHash": "0x23e11d1aa6365284d6774749f2b79059957e25ca465b8ca315b39e3f95bcc7d3",
+    "withdrawalTransactionHash": "0x17c1a7cc3fbd934aae5b56c0e1e44987289fdc45ff954aa8423bb2719d86a4d5",
     "disputeWindowSeconds": 10,
-    "ownerReserve": "1900",
-    "counterpartyReserve": "0"
-  },
-  "receiptMetrics": {
-    "secured": {
-      "deposit": {
-        "hash": "0xcc7f6d7d9f863decad272fa84d229caf4a37916d101b0b915dfbfa5212022caf",
-        "blockNumber": 47485375,
-        "gasUsed": "878764",
-        "gasPriceWei": "726000000",
-        "feeUsdNative": "0.000637982664",
-        "status": 1
-      },
-      "settlement": {
-        "hash": "0x9bfa26cbe96b424e305bd637fde204071ef641205cc41bdddbd97344d6255f20",
-        "blockNumber": 47485391,
-        "gasUsed": "670380",
-        "gasPriceWei": "726000000",
-        "feeUsdNative": "0.00048669588",
-        "status": 1
-      },
-      "collateralFunding": {
-        "hash": "0xd69163a33ed26f75d4d1de496519154ebdbe0dccb9e026bd5b6ad97c509e96e3",
-        "blockNumber": 47485406,
-        "gasUsed": "384330",
-        "gasPriceWei": "726000000",
-        "feeUsdNative": "0.00027902358",
-        "status": 1
-      },
-      "disputeStart": {
-        "hash": "0x00891a25fc4e7fa7f566147e11ac766fa2651a6e445e1d0671a6bfce7f5ffaba",
-        "blockNumber": 47485413,
-        "gasUsed": "1164847",
-        "gasPriceWei": "726000000",
-        "feeUsdNative": "0.000845678922",
-        "status": 1
-      },
-      "disputeFinalize": {
-        "hash": "0x2d82ee79751e77862a0b05db0fa766da873e2470776b67aeb105e188d1f3971a",
-        "blockNumber": 47485439,
-        "gasUsed": "194622",
-        "gasPriceWei": "726000000",
-        "feeUsdNative": "0.000141295572",
-        "status": 1
-      },
-      "withdrawal": {
-        "hash": "0xe304f73f0215713556ec36947b02aaa753273d5e7e6fd09421a98b40b53fc2f0",
-        "blockNumber": 47485448,
-        "gasUsed": "142667",
-        "gasPriceWei": "726000000",
-        "feeUsdNative": "0.000103576242",
-        "status": 1
-      }
-    },
-    "unsecured": {
-      "deposit": {
-        "hash": "0x167caad7e32a769a58c3def9888fe9daa3c394e46ed408ec02ad8c9057410e44",
-        "blockNumber": 47485495,
-        "gasUsed": "134864",
-        "gasPriceWei": "726000000",
-        "feeUsdNative": "0.000097911264",
-        "status": 1
-      },
-      "settlement": {
-        "hash": "0xbba30a2d19243c4335c9237c33bb115a9fb1b21db2347b532aa66332faacb68b",
-        "blockNumber": 47485502,
-        "gasUsed": "175792",
-        "gasPriceWei": "726000000",
-        "feeUsdNative": "0.000127624992",
-        "status": 1
-      },
-      "collateralFunding": {
-        "hash": "0x1c7cc21577d6395a7b19dc7c48340c64072b582a5b3a685bf20a3acb8cfedde2",
-        "blockNumber": 47485510,
-        "gasUsed": "139330",
-        "gasPriceWei": "726000000",
-        "feeUsdNative": "0.00010115358",
-        "status": 1
-      },
-      "disputeStart": {
-        "hash": "0xe5965217af70f8b824be9bc875def793d0cf3a5d844bd5dfb3bca93283ea7e11",
-        "blockNumber": 47485525,
-        "gasUsed": "185599",
-        "gasPriceWei": "726000000",
-        "feeUsdNative": "0.000134744874",
-        "status": 1
-      },
-      "disputeFinalize": {
-        "hash": "0x5cb24c9b51920e95552d0e854e721c86510154d435355bf811cda1ba95cc395c",
-        "blockNumber": 47485552,
-        "gasUsed": "776856",
-        "gasPriceWei": "741084751",
-        "feeUsdNative": "0.000575716135322856",
-        "status": 1
-      },
-      "withdrawal": {
-        "hash": "0xf39ada9a16746870eaaf14c00c2de205a90bd7b1f552842d71a1c8a1f49e5163",
-        "blockNumber": 47485569,
-        "gasUsed": "142667",
-        "gasPriceWei": "726000000",
-        "feeUsdNative": "0.000103576242",
-        "status": 1
-      }
-    }
+    "ownerReserve": "1800",
+    "counterpartyReserve": "100"
   }
 }

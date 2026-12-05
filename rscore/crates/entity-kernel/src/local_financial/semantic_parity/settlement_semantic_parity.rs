@@ -17,8 +17,8 @@ use num_bigint::BigInt;
 use serde_json::Value;
 use xln_rscore_batch::ResidentAccountDisputeView;
 use xln_rscore_engine::{
-    CounterpartyDispute, DisputeProofBody, DisputeTransformerClause, PreparedSettlementDiff,
-    PreparedSettlementExecution, Side, TokenId,
+    CounterpartyDispute, DisputeProofBody, DisputeTransformerClause, PreparedDebtForgiveness,
+    PreparedSettlementDiff, PreparedSettlementExecution, Side, TokenId,
 };
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
@@ -162,12 +162,16 @@ fn settlement_execution(value: &Value) -> Result<PreparedSettlementExecution, St
                 ondelta_diff: big(&row["ondeltaDiff"]),
             })
             .collect(),
-        forgive_token_ids: value["forgiveTokenIds"]
+        forgive_debts: value["forgiveDebts"]
             .as_array()
-            .expect("forgiveTokenIds")
+            .expect("forgiveDebts")
             .iter()
-            .map(|row| {
-                TokenId::new(row.as_u64().expect("token id") as u32).expect("forgive token id")
+            .map(|row| PreparedDebtForgiveness {
+                left_is_debtor: row["leftIsDebtor"].as_bool().expect("leftIsDebtor"),
+                token_id: TokenId::new(row["tokenId"].as_u64().expect("tokenId") as u32)
+                    .expect("forgive token id"),
+                debt_index: row["debtIndex"].as_u64().expect("debtIndex"),
+                created_seq: big(&row["createdSeq"]),
             })
             .collect(),
         counterparty_hanko: bytes(&value["counterpartyHanko"]),

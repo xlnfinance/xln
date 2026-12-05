@@ -151,8 +151,13 @@ export function validateJBatch(value: unknown, code: string): asserts value is J
         collateralDiff: signedMoney,
         ondeltaDiff: signedMoney,
       }),
-    forgiveDebtsInTokenIds: (ids, idsCode) =>
-      requireArray(ids, idsCode).map((id, index) => integer(id, `${idsCode}_${index}`)),
+    forgiveDebts: (forgives, forgivesCode) =>
+      validateRecordArray(forgives, forgivesCode, {
+        leftIsDebtor: bool,
+        tokenId: integer,
+        debtIndex: integer,
+        createdSeq: money,
+      }),
     sig: string,
     nonce: integer,
   });

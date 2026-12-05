@@ -1,4 +1,8 @@
-import { hashCooperativeUpdateHankoPayload, type CooperativeUpdateDiff } from '../../../core/hanko/onchain-domain.ts';
+import {
+  hashCooperativeUpdateHankoPayload,
+  type CooperativeUpdateDiff,
+  type CooperativeUpdateForgiveness,
+} from '../../../core/hanko/onchain-domain.ts';
 import { encodeInt512, decodeUint768, encodeSignedAmount } from '../../../core/protocol/crypto/abi-money.ts';
 import { PROOF_BODY_ABI } from '../../../core/protocol/dispute/proof-body.ts';
 import { expect } from 'chai';
@@ -118,12 +122,12 @@ async function cooperativeUpdateHash(
   accountKey: string,
   nonce: bigint,
   diffs: CooperativeUpdateDiff[],
-  forgiveDebtsInTokenIds: bigint[] = [],
+  forgiveDebts: CooperativeUpdateForgiveness[] = [],
 ): Promise<string> {
   const chainId = (await ethers.provider.getNetwork()).chainId;
   return hashCooperativeUpdateHankoPayload(
     { chainId, depositoryAddress: await depository.getAddress() },
-    accountKey, nonce, diffs, forgiveDebtsInTokenIds,
+    accountKey, nonce, diffs, forgiveDebts,
   );
 }
 
@@ -958,7 +962,7 @@ describe('Depository', () => {
           leftEntity: left.entityId,
           rightEntity: right.entityId,
           diffs: incomingSettlementDiffs,
-          forgiveDebtsInTokenIds: [],
+          forgiveDebts: [],
           sig: incomingSettlementSig,
           nonce: incomingSettlementNonce,
         },
@@ -966,7 +970,7 @@ describe('Depository', () => {
           leftEntity: left.entityId,
           rightEntity: right.entityId,
           diffs: blockedSettlementDiffs,
-          forgiveDebtsInTokenIds: [],
+          forgiveDebts: [],
           sig: blockedSettlementSig,
           nonce: blockedSettlementNonce,
         },
@@ -1157,7 +1161,7 @@ describe('Depository', () => {
           leftEntity: left.entityId,
           rightEntity: right.entityId,
           diffs,
-          forgiveDebtsInTokenIds: [],
+          forgiveDebts: [],
           sig: settlementSig,
           nonce: settlementNonce,
         },
@@ -1240,7 +1244,7 @@ describe('Depository', () => {
     const acctKey = await accountKeyFor(target, left.entityId, right.entityId);
     const nonce = (await target._accounts(acctKey)).nonce + 1n;
     const sig = signEntityHash(signer.entityId, await cooperativeUpdateHash(target, acctKey, nonce, diffs), signer.privateKey);
-    return { leftEntity: left.entityId, rightEntity: right.entityId, diffs, forgiveDebtsInTokenIds: [] as bigint[], sig, nonce };
+    return { leftEntity: left.entityId, rightEntity: right.entityId, diffs, forgiveDebts: [] as CooperativeUpdateForgiveness[], sig, nonce };
   }
 
   it('implicit flash (a): repays an R2R overdraw from a same-batch collateral withdrawal, exactly', async function () {

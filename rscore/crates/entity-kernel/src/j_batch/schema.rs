@@ -68,7 +68,7 @@ pub(crate) fn batch() -> ParamType {
                 signed_amount(),
                 signed_amount(),
             ]),
-            ParamType::Array(Box::new(uint())),
+            array(vec![ParamType::Bool, uint(), uint(), ParamType::Uint(192)]),
             bytes(),
             uint(),
         ]),

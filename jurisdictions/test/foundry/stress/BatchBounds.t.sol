@@ -90,7 +90,7 @@ contract BatchBoundsTest is XlnFixture {
     for (uint256 i = 0; i < 33; i++) {
       b.settlements[i] = Settlement({
         leftEntity: entity[0], rightEntity: entity[1],
-        diffs: new SettlementDiff[](0), forgiveDebtsInTokenIds: new uint256[](0),
+        diffs: new SettlementDiff[](0), forgiveDebts: new DebtForgiveness[](0),
         sig: "", nonce: 1
       });
     }
@@ -184,7 +184,7 @@ contract BatchBoundsTest is XlnFixture {
         leftEntity: entity[0] < entity[1] ? entity[0] : entity[1],
         rightEntity: entity[0] < entity[1] ? entity[1] : entity[0],
         diffs: diffs,
-        forgiveDebtsInTokenIds: new uint256[](0),
+        forgiveDebts: new DebtForgiveness[](0),
         sig: hex"00",
         nonce: i + 1
       });

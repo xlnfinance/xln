@@ -14,14 +14,14 @@
         "status": "active"
       },
       "after": {
-        "root": "0x59664058c2be6b52602a77d98435eff0bbd09d9c13563fbc3a8f1ff822401bac",
+        "root": "0x9e0ff9d1984723051c45606abeb363d131b364f258be7abe49227e40b4924975",
         "sections": [
           {
             "digest": "0x57e5c462b78d7eee6504efcebf74bf1816caeaf48d68fcd56a1d08bc07746a92",
             "field": "accounts"
           },
           {
-            "digest": "0x9f1c60277cb552023d8410ac823f07a37e1ac737eece6ca7159dc240c143f3f2",
+            "digest": "0x27362a36113f3da22906e225a5b8042b3cda4f282e546ad53e3d2d9702f3af1f",
             "field": "config"
           },
           {
@@ -75,14 +75,14 @@
         ]
       },
       "before": {
-        "root": "0x59664058c2be6b52602a77d98435eff0bbd09d9c13563fbc3a8f1ff822401bac",
+        "root": "0x9e0ff9d1984723051c45606abeb363d131b364f258be7abe49227e40b4924975",
         "sections": [
           {
             "digest": "0x57e5c462b78d7eee6504efcebf74bf1816caeaf48d68fcd56a1d08bc07746a92",
             "field": "accounts"
           },
           {
-            "digest": "0x9f1c60277cb552023d8410ac823f07a37e1ac737eece6ca7159dc240c143f3f2",
+            "digest": "0x27362a36113f3da22906e225a5b8042b3cda4f282e546ad53e3d2d9702f3af1f",
             "field": "config"
           },
           {
@@ -175,8 +175,8 @@
       "jBatchState": null,
       "name": "settle_propose",
       "setup": {
-        "counterpartyEntityId": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
         "clauseEvaluator": "0x7777777777777777777777777777777777777777",
+        "counterpartyEntityId": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
         "disputeConfig": {
           "leftResponseSeconds": 86400,
           "rightResponseSeconds": 3600
@@ -274,14 +274,14 @@
         "status": "active"
       },
       "after": {
-        "root": "0xc802083668cb79ac877cd8d1824fcdc84b4265f0ffc22d1c65cb9c618198276d",
+        "root": "0xda80686632fa1995ffff40e4c1abbb035fdcff95c2d0a75ba8d2b133839b77a7",
         "sections": [
           {
             "digest": "0x4df047b81d55766ee72eb724503689d6230d1b141b149b3c798aa6434ac80c40",
             "field": "accounts"
           },
           {
-            "digest": "0x9f1c60277cb552023d8410ac823f07a37e1ac737eece6ca7159dc240c143f3f2",
+            "digest": "0x27362a36113f3da22906e225a5b8042b3cda4f282e546ad53e3d2d9702f3af1f",
             "field": "config"
           },
           {
@@ -335,14 +335,14 @@
         ]
       },
       "before": {
-        "root": "0xc802083668cb79ac877cd8d1824fcdc84b4265f0ffc22d1c65cb9c618198276d",
+        "root": "0xda80686632fa1995ffff40e4c1abbb035fdcff95c2d0a75ba8d2b133839b77a7",
         "sections": [
           {
             "digest": "0x4df047b81d55766ee72eb724503689d6230d1b141b149b3c798aa6434ac80c40",
             "field": "accounts"
           },
           {
-            "digest": "0x9f1c60277cb552023d8410ac823f07a37e1ac737eece6ca7159dc240c143f3f2",
+            "digest": "0x27362a36113f3da22906e225a5b8042b3cda4f282e546ad53e3d2d9702f3af1f",
             "field": "config"
           },
           {
@@ -436,8 +436,8 @@
       "jBatchState": null,
       "name": "settle_update",
       "setup": {
-        "counterpartyEntityId": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
         "clauseEvaluator": "0x7777777777777777777777777777777777777777",
+        "counterpartyEntityId": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
         "disputeConfig": {
           "leftResponseSeconds": 86400,
           "rightResponseSeconds": 3600
@@ -535,14 +535,14 @@
         "status": "active"
       },
       "after": {
-        "root": "0x3cd22acbf63d37b49ffb601da456b369048e3489afc0c609d05a3f3752595844",
+        "root": "0x51b6a8236b9e3f00e951971f9d27d686a737e5390edc8107d89b56142a13ae83",
         "sections": [
           {
             "digest": "0x4df047b81d55766ee72eb724503689d6230d1b141b149b3c798aa6434ac80c40",
             "field": "accounts"
           },
           {
-            "digest": "0x9f1c60277cb552023d8410ac823f07a37e1ac737eece6ca7159dc240c143f3f2",
+            "digest": "0x27362a36113f3da22906e225a5b8042b3cda4f282e546ad53e3d2d9702f3af1f",
             "field": "config"
           },
           {
@@ -600,14 +600,14 @@
         ]
       },
       "before": {
-        "root": "0xc802083668cb79ac877cd8d1824fcdc84b4265f0ffc22d1c65cb9c618198276d",
+        "root": "0xda80686632fa1995ffff40e4c1abbb035fdcff95c2d0a75ba8d2b133839b77a7",
         "sections": [
           {
             "digest": "0x4df047b81d55766ee72eb724503689d6230d1b141b149b3c798aa6434ac80c40",
             "field": "accounts"
           },
           {
-            "digest": "0x9f1c60277cb552023d8410ac823f07a37e1ac737eece6ca7159dc240c143f3f2",
+            "digest": "0x27362a36113f3da22906e225a5b8042b3cda4f282e546ad53e3d2d9702f3af1f",
             "field": "config"
           },
           {
@@ -679,8 +679,8 @@
       "jBatchState": null,
       "name": "settle_approve",
       "setup": {
-        "counterpartyEntityId": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
         "clauseEvaluator": "0x7777777777777777777777777777777777777777",
+        "counterpartyEntityId": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
         "disputeConfig": {
           "leftResponseSeconds": 86400,
           "rightResponseSeconds": 3600
@@ -768,14 +768,14 @@
         "status": "active"
       },
       "after": {
-        "root": "0xc802083668cb79ac877cd8d1824fcdc84b4265f0ffc22d1c65cb9c618198276d",
+        "root": "0xda80686632fa1995ffff40e4c1abbb035fdcff95c2d0a75ba8d2b133839b77a7",
         "sections": [
           {
             "digest": "0x4df047b81d55766ee72eb724503689d6230d1b141b149b3c798aa6434ac80c40",
             "field": "accounts"
           },
           {
-            "digest": "0x9f1c60277cb552023d8410ac823f07a37e1ac737eece6ca7159dc240c143f3f2",
+            "digest": "0x27362a36113f3da22906e225a5b8042b3cda4f282e546ad53e3d2d9702f3af1f",
             "field": "config"
           },
           {
@@ -829,14 +829,14 @@
         ]
       },
       "before": {
-        "root": "0xc802083668cb79ac877cd8d1824fcdc84b4265f0ffc22d1c65cb9c618198276d",
+        "root": "0xda80686632fa1995ffff40e4c1abbb035fdcff95c2d0a75ba8d2b133839b77a7",
         "sections": [
           {
             "digest": "0x4df047b81d55766ee72eb724503689d6230d1b141b149b3c798aa6434ac80c40",
             "field": "accounts"
           },
           {
-            "digest": "0x9f1c60277cb552023d8410ac823f07a37e1ac737eece6ca7159dc240c143f3f2",
+            "digest": "0x27362a36113f3da22906e225a5b8042b3cda4f282e546ad53e3d2d9702f3af1f",
             "field": "config"
           },
           {
@@ -918,8 +918,8 @@
       "jBatchState": null,
       "name": "settle_reject",
       "setup": {
-        "counterpartyEntityId": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
         "clauseEvaluator": "0x7777777777777777777777777777777777777777",
+        "counterpartyEntityId": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
         "disputeConfig": {
           "leftResponseSeconds": 86400,
           "rightResponseSeconds": 3600
@@ -1006,7 +1006,7 @@
               "tokenId": 1
             }
           ],
-          "forgiveTokenIds": [],
+          "forgiveDebts": [],
           "nonce": 1,
           "revision": 1,
           "workspaceHash": "0x083e73f611f4361596c9470b912bd4a72bd7e4af696ebcc15aba749694934d8c"
@@ -1046,14 +1046,14 @@
         "status": "active"
       },
       "after": {
-        "root": "0x64609e0f45ea94ef09f44009bbf7a4c56ba03c1508a57f087ae3ee7325129c62",
+        "root": "0xcbcc078b9d30b01f851daa3211935a79b00eb2e47bc0b742f5c6f4f6a26b1ddf",
         "sections": [
           {
             "digest": "0x1c41bafe226ccab2ca8dc5645ce520e75ec1dc32d708b9b9adacd1ef9a761c54",
             "field": "accounts"
           },
           {
-            "digest": "0x9f1c60277cb552023d8410ac823f07a37e1ac737eece6ca7159dc240c143f3f2",
+            "digest": "0x27362a36113f3da22906e225a5b8042b3cda4f282e546ad53e3d2d9702f3af1f",
             "field": "config"
           },
           {
@@ -1077,7 +1077,7 @@
             "field": "hubRebalanceConfig"
           },
           {
-            "digest": "0xae7220accfbf5b7b9bd4f5f8e746934e731d12502f7e6982119c286e689a4189",
+            "digest": "0x5bc7c2791a7ed25160a1cf1c7a9ded39dab52ceeda349e29a23209f8c1411ff5",
             "field": "jBatchState"
           },
           {
@@ -1111,14 +1111,14 @@
         ]
       },
       "before": {
-        "root": "0xd203c5625428fc2ca1720a29401169cfe8abe97c15c2a92437aa9207c8d0c097",
+        "root": "0x1a22eaa6270e82494d7cde8f8598c77c740f13b616a44d72cc0424954299fff8",
         "sections": [
           {
             "digest": "0x1c41bafe226ccab2ca8dc5645ce520e75ec1dc32d708b9b9adacd1ef9a761c54",
             "field": "accounts"
           },
           {
-            "digest": "0x9f1c60277cb552023d8410ac823f07a37e1ac737eece6ca7159dc240c143f3f2",
+            "digest": "0x27362a36113f3da22906e225a5b8042b3cda4f282e546ad53e3d2d9702f3af1f",
             "field": "config"
           },
           {
@@ -1234,7 +1234,7 @@
                   "tokenId": 1
                 }
               ],
-              "forgiveDebtsInTokenIds": [],
+              "forgiveDebts": [],
               "leftEntity": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
               "nonce": 1,
               "rightEntity": "0x6b2c590f6020288802fc61e72c7c5dd829c4ddce59c7ec3f81d67f902dce58d2",
@@ -1250,8 +1250,8 @@
       },
       "name": "settle_execute",
       "setup": {
-        "counterpartyEntityId": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
         "clauseEvaluator": "0x7777777777777777777777777777777777777777",
+        "counterpartyEntityId": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
         "disputeConfig": {
           "leftResponseSeconds": 86400,
           "rightResponseSeconds": 3600
@@ -1332,14 +1332,14 @@
         "status": "dispute_preparing"
       },
       "after": {
-        "root": "0x2e836571e183b1bc4623c11b88ab40252be3f3c08efc347ca956cd67892f8a4e",
+        "root": "0x4fd6eadb71e446ca547f6ac37763c234098370beed0c4a0cbffa7a6608bd46cf",
         "sections": [
           {
             "digest": "0x2196432bea7da590a6d9ac31cc9fc6b71182019d4f7ea060273998033bf72571",
             "field": "accounts"
           },
           {
-            "digest": "0x9f1c60277cb552023d8410ac823f07a37e1ac737eece6ca7159dc240c143f3f2",
+            "digest": "0x27362a36113f3da22906e225a5b8042b3cda4f282e546ad53e3d2d9702f3af1f",
             "field": "config"
           },
           {
@@ -1397,14 +1397,14 @@
         ]
       },
       "before": {
-        "root": "0x705bdb9a373d7aa76ba9fc5cbd7b2a2f9782f937ac5c3650a93f9ca96b028085",
+        "root": "0x969bf42255c367eca8ec18e0b94588144d913f3fbdc729903f7e105ec796fce0",
         "sections": [
           {
             "digest": "0xdb021a57ece74114fdb78c4bf4165b5f7ecba26de5ee3080eb6f9b769f6c2da2",
             "field": "accounts"
           },
           {
-            "digest": "0x9f1c60277cb552023d8410ac823f07a37e1ac737eece6ca7159dc240c143f3f2",
+            "digest": "0x27362a36113f3da22906e225a5b8042b3cda4f282e546ad53e3d2d9702f3af1f",
             "field": "config"
           },
           {
@@ -1619,8 +1619,8 @@
       },
       "name": "disputeStart",
       "setup": {
-        "counterpartyEntityId": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
         "clauseEvaluator": "0x7777777777777777777777777777777777777777",
+        "counterpartyEntityId": "0x3f3b923f21441baef2e09e060878cf91ca90ac8e9a3ba10f8554765ff1822e87",
         "disputeConfig": {
           "leftResponseSeconds": 86400,
           "rightResponseSeconds": 3600

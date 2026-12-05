@@ -220,7 +220,7 @@ test('settlement reserves new proof rows even for zero diffs and forgiveness', a
     const before = account.state.deltas;
     const op = type === 'rawDiff'
       ? { type, tokenId: 11, leftDiff: 0n, rightDiff: 0n, collateralDiff: 0n, ondeltaDiff: 0n }
-      : { type, tokenId: 11 };
+      : { type, leftIsDebtor: true, tokenId: 11, debtIndex: 0, createdSeq: 1n };
     const result = await applyAccountTxToMutableReplica(account, {
       type: 'settle_transition', data: { kind: 'upsert', revision: 1, executorIsLeft: true, ops: [op] },
     }, true);
@@ -238,7 +238,7 @@ test('settlement footprint survives clear and older dispute finality', async () 
   const result = await applyAccountTxToMutableReplica(account, {
     type: 'settle_transition', data: { kind: 'upsert', revision: 1, executorIsLeft: true, ops: [
       { type: 'rawDiff', tokenId: 10, leftDiff: 0n, rightDiff: 0n, collateralDiff: 0n, ondeltaDiff: 0n },
-      { type: 'forgive', tokenId: 10 },
+      { type: 'forgive', leftIsDebtor: true, tokenId: 10, debtIndex: 0, createdSeq: 1n },
     ] },
   }, true);
   expect(result.ok).toBe(true);

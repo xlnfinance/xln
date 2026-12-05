@@ -25,9 +25,8 @@ import {XlnHanko} from "../helpers/XlnHanko.sol";
 ///   against a non-empty queue, including partial enforcement through a
 ///   small maxIterations cap (Account.sol:160-229).
 /// - `forgiveDebt`: a cooperative settlement carrying a non-empty
-///   `forgiveDebtsInTokenIds`, exercising the O(1) single-cursor-head
-///   forgiveness admission (Depository.sol:514-529 → :833-858) including the
-///   third-party-FIFO-head E2 guard at :527.
+///   `forgiveDebts` (`DebtForgiveness[]`), exercising O(1) indexed forgiveness
+///   validation (`Court.sol`, `Depository.sol`).
 /// - `mint`, `seedCollateral`, `spend`: reserve/collateral shaping so both
 ///   shortfall branches (Δ<0 on LEFT, Δ>collateral on RIGHT) and the implicit
 ///   `enforceDebts` inside every spendable-gated leg are reached.
@@ -55,6 +54,7 @@ contract DebtLifecycleHandler is CommonBase, StdCheats, StdUtils {
     uint256(LEFT_RESPONSE_SECONDS) + uint256(RIGHT_RESPONSE_SECONDS);
   /// @dev Depository.DEBT_ENFORCEMENT_CHUNK (private constant, mirrored).
   uint256 private constant DEBT_ENFORCEMENT_CHUNK = 32;
+  error BoundedGhostExceeded();
 
   Depository public immutable dep;
   address public immutable admin;
@@ -193,7 +193,7 @@ contract DebtLifecycleHandler is CommonBase, StdCheats, StdUtils {
     uint256 high;
     uint256 middle;
     (high, middle, low) = dep.debtOutstanding(e, tokenId);
-    require(high == 0 && middle == 0, "debt exceeds bounded ghost");
+    if (high != 0 || middle != 0) revert BoundedGhostExceeded();
   }
 
   function _collateral(bytes32 e1, bytes32 e2, uint256 tokenId) internal view returns (uint256 c) {
@@ -306,7 +306,7 @@ contract DebtLifecycleHandler is CommonBase, StdCheats, StdUtils {
         g.queue[cursor].amount = amount;
       }
     }
-    if (cursor >= len) {
+    if (cursor >= len || _ghostOutstanding(a, t) == 0) {
       g.cursor = 0;
       delete g.queue;
     } else {
@@ -314,21 +314,21 @@ contract DebtLifecycleHandler is CommonBase, StdCheats, StdUtils {
     }
   }
 
-  /// @dev Exact simulation of Depository._forgiveDebtsBetweenEntities
-  ///      (:833-858): O(1), cursor-head only, only when the live head belongs
-  ///      to `creditor`; the queue is deleted when the head was the last entry.
-  function _ghostForgive(uint256 a, uint256 t, bytes32 creditor) internal returns (bool forgiven) {
+  /// @dev Exact simulation of Depository._forgiveDebt: deletes exact slot
+  ///      `idx` when live and owned by `creditor`; resets queue on zero total
+  ///      debt or advances cursor by 1 if `idx == g.cursor`.
+  function _ghostForgiveAt(uint256 a, uint256 t, bytes32 creditor, uint256 idx) internal returns (bool forgiven) {
     DebtQueue storage g = debtGhosts[a][t];
     uint256 len = g.queue.length;
-    if (g.cursor >= len) return false;
-    uint256 amount = g.queue[g.cursor].amount;
+    if (idx < g.cursor || idx >= len) return false;
+    uint256 amount = g.queue[idx].amount;
     if (amount == 0) return false;
-    if (g.queue[g.cursor].creditor != creditor) return false;
-    delete g.queue[g.cursor];
-    if (g.cursor + 1 == len) {
+    if (g.queue[idx].creditor != creditor) return false;
+    delete g.queue[idx];
+    if (_ghostOutstanding(a, t) == 0) {
       g.cursor = 0;
       delete g.queue;
-    } else {
+    } else if (idx == g.cursor) {
       g.cursor = g.cursor + 1;
     }
     return true;
@@ -397,7 +397,7 @@ contract DebtLifecycleHandler is CommonBase, StdCheats, StdUtils {
         uint64 createdBlock,
         uint192 createdSeq
       ) {
-        require(amount.high == 0, "queue exceeds bounded ghost");
+        if (amount.high != 0) revert BoundedGhostExceeded();
         g.queue.push(GhostDebt({ creditor: creditor, amount: amount.low, createdBlock: createdBlock, createdSeq: createdSeq }));
       } catch {
         break;
@@ -406,28 +406,26 @@ contract DebtLifecycleHandler is CommonBase, StdCheats, StdUtils {
     g.cursor = dep._debtIndex(entityOf[a], t);
   }
 
-  /// @dev Live head exists at the real cursor for (entity, token).
-  function _headAlive(bytes32 e, uint256 t) internal view returns (bool alive) {
-    uint256 cursor = dep._debtIndex(e, t);
-    try dep._debts(e, t, cursor) returns (bytes32, Uint512 memory amt, uint64, uint192) {
-      if (!WideMath.isZero(amt)) alive = true;
-    } catch {}
-  }
-
-  /// @dev Depository._forgiveDebtsBetweenEntities admission: the live cursor
-  ///      head belongs exactly to `creditor`.
-  function _headForgivable(bytes32 debtor, bytes32 creditor, uint256 t)
+  /// @dev Finds an existing live debt slot in `debtorActor`'s queue for (token, creditor).
+  function _findForgivable(uint256 debtorActor, bytes32 creditor, uint256 t, uint256 pickSeed)
     internal view
-    returns (bool forgivable, uint256 amount)
+    returns (bool forgivable, uint256 idx, uint192 seq, uint256 amount)
   {
-    uint256 cursor = dep._debtIndex(debtor, t);
-    try dep._debts(debtor, t, cursor) returns (bytes32 headCreditor, Uint512 memory amt, uint64, uint192) {
-      if (!WideMath.isZero(amt) && headCreditor == creditor) {
-        require(amt.high == 0, "head exceeds bounded ghost");
-        forgivable = true;
-        amount = amt.low;
+    DebtQueue storage g = debtGhosts[debtorActor][t];
+    uint256 len = g.queue.length;
+    uint256 matches;
+    for (uint256 i = g.cursor; i < len; i++) {
+      GhostDebt storage row = g.queue[i];
+      if (row.amount != 0 && row.creditor == creditor) {
+        matches++;
+        if (matches == 1 || (pickSeed % matches == 0)) {
+          forgivable = true;
+          idx = i;
+          seq = row.createdSeq;
+          amount = row.amount;
+        }
       }
-    } catch {}
+    }
   }
 
   // ═══════════════════════════ actions ═══════════════════════════
@@ -785,9 +783,8 @@ contract DebtLifecycleHandler is CommonBase, StdCheats, StdUtils {
     return g.queue.length != 0 && g.cursor < g.queue.length;
   }
 
-  /// @notice Cooperative settlement with a NON-EMPTY forgiveDebtsInTokenIds:
-  ///         exercises the O(1) cursor-head forgiveness and the third-party
-  ///         FIFO-head E2 admission guard (Depository.sol:514-529, :833-858).
+  /// @notice Cooperative settlement with indexed DebtForgiveness: exercises O(1)
+  ///         slot forgiveness (head and middle slots) and the E2 admission guards.
   function forgiveDebt(uint256 fromSeed, uint256 cpSeed, uint256 tokenSeed, uint256 attemptSeed)
     external
   {
@@ -803,21 +800,36 @@ contract DebtLifecycleHandler is CommonBase, StdCheats, StdUtils {
     bytes32 leftE = entityOf[leftActor];
     bytes32 rightE = entityOf[rightActor];
 
-    // Predict admission from the real queue heads (what the parties read
-    // off-chain): forgivable head on either side, or both queues headless.
-    (bool leftForgivable, uint256 leftAmount) = _headForgivable(leftE, rightE, t);
-    (bool rightForgivable, uint256 rightAmount) = _headForgivable(rightE, leftE, t);
-    bool accepted = leftForgivable || rightForgivable || (!(_headAlive(leftE, t)) && !(_headAlive(rightE, t)));
-    if (!accepted && attemptSeed % 2 == 1) {
-      // Still exercise the E2 rejection path sometimes.
-      e2GuardedForgivenessRejections++;
+    (bool leftForgivable, uint256 leftIdx, uint192 leftSeq, uint256 leftAmount) =
+      _findForgivable(leftActor, rightE, t, attemptSeed);
+    (bool rightForgivable, uint256 rightIdx, uint192 rightSeq, uint256 rightAmount) =
+      _findForgivable(rightActor, leftE, t, attemptSeed);
+    uint256 count = (leftForgivable ? 1 : 0) + (rightForgivable ? 1 : 0);
+
+    DebtForgiveness[] memory forgives;
+    if (count == 0) {
+      if (attemptSeed % 2 == 1) {
+        // Probe E2 rejection with a forged/missing index.
+        e2GuardedForgivenessRejections++;
+        forgives = new DebtForgiveness[](1);
+        forgives[0] = DebtForgiveness({ leftIsDebtor: true, tokenId: t, debtIndex: 0, createdSeq: 0 });
+      } else {
+        forgives = new DebtForgiveness[](0);
+      }
+    } else {
+      forgives = new DebtForgiveness[](count);
+      uint256 pos;
+      if (leftForgivable) {
+        forgives[pos++] = DebtForgiveness({ leftIsDebtor: true, tokenId: t, debtIndex: leftIdx, createdSeq: leftSeq });
+      }
+      if (rightForgivable) {
+        forgives[pos++] = DebtForgiveness({ leftIsDebtor: false, tokenId: t, debtIndex: rightIdx, createdSeq: rightSeq });
+      }
     }
 
     uint256 nonce = _accountNonce(me, other) + 1;
-    uint256[] memory forgiveIds = new uint256[](1);
-    forgiveIds[0] = t;
     SettlementDiff[] memory diffs = new SettlementDiff[](0);
-    bytes32 h = XlnHanko.cooperativeUpdateHash(address(dep), XlnHanko.accountKey(me, other), nonce, diffs, forgiveIds);
+    bytes32 h = XlnHanko.cooperativeUpdateHash(address(dep), XlnHanko.accountKey(me, other), nonce, diffs, forgives);
 
     Batch memory b = XlnHanko.emptyBatch();
     b.settlements = new Settlement[](1);
@@ -825,7 +837,7 @@ contract DebtLifecycleHandler is CommonBase, StdCheats, StdUtils {
       leftEntity: leftE,
       rightEntity: rightE,
       diffs: diffs,
-      forgiveDebtsInTokenIds: forgiveIds,
+      forgiveDebts: forgives,
       sig: _hanko(cp, h),
       nonce: nonce
     });
@@ -837,10 +849,8 @@ contract DebtLifecycleHandler is CommonBase, StdCheats, StdUtils {
       _bump("forgiveDebt");
       _poolUnchanged(pool);
 
-      // Mirror the exact O(1) semantics on the ghost: left head first, then
-      // right head, cursor-only, at most one entry per side per settlement.
-      if (leftForgivable && !_ghostForgive(leftActor, t, rightE)) forgivenessDesyncs++;
-      if (rightForgivable && !_ghostForgive(rightActor, t, leftE)) forgivenessDesyncs++;
+      if (leftForgivable && !_ghostForgiveAt(leftActor, t, rightE, leftIdx)) forgivenessDesyncs++;
+      if (rightForgivable && !_ghostForgiveAt(rightActor, t, leftE, rightIdx)) forgivenessDesyncs++;
       uint256 expectedForgiven = (leftForgivable ? leftAmount : 0) + (rightForgivable ? rightAmount : 0);
       uint256 outstandingAfter = _boundedOutstanding(leftE, t) + _boundedOutstanding(rightE, t);
       if (outstandingBefore - outstandingAfter != expectedForgiven) forgivenessDesyncs++;

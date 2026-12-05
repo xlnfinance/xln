@@ -333,7 +333,7 @@ const compactJBatchForView = (batch: JBatch | undefined): JBatch | undefined => 
     settlements: (compactArrayTail(batch.settlements, BATCH_VIEW_OP_LIMIT) ?? []).map((op) => ({
       ...op,
       diffs: compactArrayTail(op.diffs, 100) ?? [],
-      forgiveDebtsInTokenIds: compactArrayTail(op.forgiveDebtsInTokenIds, 100) ?? [],
+      forgiveDebts: compactArrayTail(op.forgiveDebts, 100) ?? [],
       sig: op.sig ? '[redacted]' : '',
     })),
     disputeStarts: (compactArrayTail(batch.disputeStarts, BATCH_VIEW_OP_LIMIT) ?? []).map((op) => ({

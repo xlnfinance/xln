@@ -118,7 +118,7 @@ const CASES = [
   { type: 'settle_execute', data: { counterpartyEntityId: B, disableC2RShortcut: true } },
   { type: 'settle_propose', data: { counterpartyEntityId: B, ops: [{ type: 'r2c', tokenId: 1, amount: 5n }], executorIsLeft: true, memo: 'settle', continuation: { actions: [{ type: 'r2r', toEntityId: B, tokenId: 1, amount: 1n }], broadcast: true } } },
   { type: 'settle_reject', data: { counterpartyEntityId: B, reason: 'reject' } },
-  { type: 'settle_update', data: { counterpartyEntityId: B, ops: [{ type: 'forgive', tokenId: 1 }], executorIsLeft: false, memo: 'update' } },
+  { type: 'settle_update', data: { counterpartyEntityId: B, ops: [{ type: 'forgive', leftIsDebtor: true, tokenId: 1, debtIndex: 0, createdSeq: 1n }], executorIsLeft: false, memo: 'update' } },
   { type: 'vote', data: { proposalId: 'proposal-1', voter: 'owner', choice: 'yes', comment: 'yes' } },
 ] as const satisfies readonly EntityTx[];
 

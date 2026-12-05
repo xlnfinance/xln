@@ -22,7 +22,7 @@ const settlement = {
   leftEntity: LEFT,
   rightEntity: RIGHT,
   diffs: [{ tokenId: 1, leftDiff: -UINT256_MAX, rightDiff: UINT256_MAX, collateralDiff: 0n, ondeltaDiff: -1n }],
-  forgiveDebtsInTokenIds: [],
+  forgiveDebts: [],
   sig: '0x',
   nonce: 1,
 };

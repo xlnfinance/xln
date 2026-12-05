@@ -36,8 +36,8 @@ export const accountLendingRisk = (account: AccountReplica): LendingRisk => {
   const deltas = new Map(account.state.deltas);
   const workspace = account.state.settlementWorkspace;
   if (workspace) {
-    const { diffs, forgiveTokenIds } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
-    for (const [id, delta] of projectSettlementDeltaOverrides(account, diffs, forgiveTokenIds)) deltas.set(id, delta);
+    const { diffs, forgiveDebts } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
+    for (const [id, delta] of projectSettlementDeltaOverrides(account, diffs, forgiveDebts)) deltas.set(id, delta);
   }
   return new Map([...deltas].map(([id, delta]) => {
     const left = projectedRisk(account.state, delta, true);

@@ -211,7 +211,7 @@ const canonicalAttempt = async () => {
   fixture.replica.jSubmitState!.batchHash = batch.data.batchHash;
   Object.assign(fixture.replica.state.jBatchState!.sentBatch!, { batchHash: batch.data.batchHash, encodedBatch: batch.data.encodedBatch });
   fixture.replica.hankoWitness!.set(batch.data.batchHash, { hanko: batch.data.hankoSignature, type: 'jBatch', entityHeight: 1, createdAt: 1000 });
-  const data = Depository__factory.createInterface().encodeFunctionData('processBatch', [batch.data.encodedBatch, batch.data.hankoSignature, batch.data.entityNonce]);
+  const data = Depository__factory.createInterface().encodeFunctionData('processBatch', [batch.entityId, batch.data.encodedBatch, batch.data.hankoSignature, batch.data.entityNonce]);
   const raw = await payer.signTransaction({ type: 2, chainId: 31337, nonce: 7, to: address, data, gasLimit: 500000n,
     maxFeePerGas: 2n, maxPriorityFeePerGas: 1n });
   attempt.rawTransaction = raw;

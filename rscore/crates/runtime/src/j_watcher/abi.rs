@@ -31,9 +31,9 @@ pub(crate) const ENTITY_REGISTERED_TOPIC: &str =
 pub(crate) const BOARD_ACTIVATED_TOPIC: &str =
     "0x1a569e26c489359ec4ca9e3bb9c3ef2a293f6fa8a6f414bc2ac9ba93f1dce1cd";
 pub(crate) const ENTITY_REGISTRY_ACTION_EXECUTED_TOPIC: &str =
-    "0x4786dc81db7a17df666525a369e46949b73ca65024d9a16dfcc2263b013ac583";
+    "0xe224fd6ef14cede195ecfc899648a0b6403d2ed61ef1cb3e4f9909de329f3bee";
 pub(crate) const ENTITY_REGISTRY_ACTION_CANCELLED_TOPIC: &str =
-    "0x7c041f069bd419a142e2766114ff9890735741ee7041a03f0bf8be52a1c5733a";
+    "0x846fa7f108645624bd33537cc099e59d6ae72b4543194c0176feb36aee43e3e8";
 pub(crate) const ERC20_TRANSFER_TOPIC: &str =
     "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 pub(crate) const ERC20_APPROVAL_TOPIC: &str =

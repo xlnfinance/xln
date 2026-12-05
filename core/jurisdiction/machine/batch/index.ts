@@ -96,7 +96,7 @@ export function summarizeBatch(batch: JBatch): Record<string, unknown> {
             left: batch.settlements[0]?.leftEntity,
             right: batch.settlements[0]?.rightEntity,
             diffs: batch.settlements[0]?.diffs.length ?? 0,
-            forgive: batch.settlements[0]?.forgiveDebtsInTokenIds.length ?? 0,
+            forgive: batch.settlements[0]?.forgiveDebts.length ?? 0,
             sigLen: batch.settlements[0]?.sig?.length ?? 0,
           }
         : null,
@@ -145,7 +145,7 @@ export function preflightBatchForE2(entityId: string, batch: JBatch): string[] {
     if (compareEntityIds(toEntityId(s.leftEntity), toEntityId(s.rightEntity)) >= 0) {
       issues.push(`settlement left>=right: ${s.leftEntity.slice(-4)} >= ${s.rightEntity.slice(-4)}`);
     }
-    const hasChanges = s.diffs.length > 0 || s.forgiveDebtsInTokenIds.length > 0;
+    const hasChanges = s.diffs.length > 0 || s.forgiveDebts.length > 0;
     if (hasChanges && (!s.sig || s.sig === '0x')) {
       issues.push(`settlement missing sig: ${s.leftEntity.slice(-4)}↔${s.rightEntity.slice(-4)}`);
     }
@@ -381,7 +381,7 @@ export function batchAddReserveToCollateral(
  *
  * Pattern:
  * - Only 1 diff
- * - No forgiveDebtsInTokenIds
+ * - No forgiveDebts
  * - One of: leftDiff > 0 XOR rightDiff > 0
  * - collateralDiff = -amount (negative)
  * - ondeltaDiff follows the rule: only left affects ondelta
@@ -396,13 +396,18 @@ function detectPureC2R(
     collateralDiff: bigint;
     ondeltaDiff: bigint;
   }>,
-  forgiveDebtsInTokenIds: number[],
+  forgiveDebts: Array<{
+    leftIsDebtor: boolean;
+    tokenId: number;
+    debtIndex: number;
+    createdSeq: bigint;
+  }>,
 ): { isPureC2R: true; withdrawer: 'left' | 'right'; tokenId: number; amount: bigint } | { isPureC2R: false } {
   // Must have exactly 1 diff
   if (diffs.length !== 1) return { isPureC2R: false };
 
   // Must have no debt forgiveness
-  if (forgiveDebtsInTokenIds.length > 0) return { isPureC2R: false };
+  if (forgiveDebts.length > 0) return { isPureC2R: false };
 
   const diff = diffs[0]!; // Safe: we checked length === 1
 
@@ -448,10 +453,16 @@ const isExactSettlementRetry = (existing: SettlementBatchOp, candidate: Settleme
       diff.ondeltaDiff === other.ondeltaDiff
     );
   }) &&
-  existing.forgiveDebtsInTokenIds.length === candidate.forgiveDebtsInTokenIds.length &&
-  existing.forgiveDebtsInTokenIds.every((tokenId, index) => {
-    const other = candidate.forgiveDebtsInTokenIds[index];
-    return other !== undefined && sameUnsignedInteger(tokenId, other);
+  existing.forgiveDebts.length === candidate.forgiveDebts.length &&
+  existing.forgiveDebts.every((forgiveness, index) => {
+    const other = candidate.forgiveDebts[index];
+    return (
+      other !== undefined &&
+      forgiveness.leftIsDebtor === other.leftIsDebtor &&
+      sameUnsignedInteger(forgiveness.tokenId, other.tokenId) &&
+      sameUnsignedInteger(forgiveness.debtIndex, other.debtIndex) &&
+      forgiveness.createdSeq === other.createdSeq
+    );
   }) &&
   sameHexBytes(existing.sig, candidate.sig) &&
   sameUnsignedInteger(existing.nonce, candidate.nonce);
@@ -471,7 +482,12 @@ export function batchAddSettlement(
     collateralDiff: bigint;
     ondeltaDiff: bigint;
   }>,
-  forgiveDebtsInTokenIds: number[] = [],
+  forgiveDebts: Array<{
+    leftIsDebtor: boolean;
+    tokenId: number;
+    debtIndex: number;
+    createdSeq: bigint;
+  }> = [],
   sig?: string,
   nonce: number = 0,
   initiatorEntity?: string,
@@ -481,9 +497,9 @@ export function batchAddSettlement(
   assertBatchNotPending(jBatchState, 'settlement');
   requireArrayRoom('settlement.diffs', 0, diffs.length, J_BATCH_CONTRACT_LIMITS.maxSettlementDiffs);
   requireArrayRoom(
-    'settlement.forgiveDebtsInTokenIds',
+    'settlement.forgiveDebts',
     0,
-    forgiveDebtsInTokenIds.length,
+    forgiveDebts.length,
     J_BATCH_CONTRACT_LIMITS.maxSettlementForgivenessIds,
   );
 
@@ -492,7 +508,7 @@ export function batchAddSettlement(
     throw new Error(`Settlement entities must be ordered: ${leftEntity} >= ${rightEntity}`);
   }
 
-  const hasChanges = diffs.length > 0 || forgiveDebtsInTokenIds.length > 0;
+  const hasChanges = diffs.length > 0 || forgiveDebts.length > 0;
 
   if (hasChanges && (!sig || sig === '0x')) {
     throw new Error(`Settlement ${leftEntity.slice(-4)}↔${rightEntity.slice(-4)} missing hanko signature`);
@@ -502,7 +518,7 @@ export function batchAddSettlement(
     leftEntity,
     rightEntity,
     diffs,
-    forgiveDebtsInTokenIds,
+    forgiveDebts,
     sig: sig || '',
     nonce,
   };
@@ -519,7 +535,7 @@ export function batchAddSettlement(
   }
 
   // Compress pure C2R settlements into collateralToReserve (saves calldata)
-  const c2rResult = detectPureC2R(diffs, forgiveDebtsInTokenIds);
+  const c2rResult = detectPureC2R(diffs, forgiveDebts);
   const shortcutCounterparty = c2rResult.isPureC2R
     ? c2rResult.withdrawer === 'left'
       ? rightEntity

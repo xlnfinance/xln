@@ -232,13 +232,21 @@ pub fn canonical_j_batch(value: &JBatch) -> Result<CanonicalValue, JBatchError> 
                         })?,
                     ),
                     (
-                        "forgiveDebtsInTokenIds",
-                        CanonicalValue::Array(
-                            op.forgive_debts_in_token_ids
-                                .iter()
-                                .map(|id| u256_number(id, "settlement.forgiveTokenId"))
-                                .collect::<Result<_, _>>()?,
-                        ),
+                        "forgiveDebts",
+                        array(&op.forgive_debts, |forgive| {
+                            Ok(object([
+                                ("leftIsDebtor", CanonicalValue::Bool(forgive.left_is_debtor)),
+                                (
+                                    "tokenId",
+                                    u256_number(&forgive.token_id, "settlement.forgive.tokenId")?,
+                                ),
+                                (
+                                    "debtIndex",
+                                    u256_number(&forgive.debt_index, "settlement.forgive.debtIndex")?,
+                                ),
+                                ("createdSeq", u256_big(&forgive.created_seq)),
+                            ]))
+                        })?,
                     ),
                     ("sig", text(hex(&op.sig))),
                     ("nonce", u256_number(&op.nonce, "settlement.nonce")?),
@@ -874,7 +882,7 @@ fn decode_batch_at(value: &CanonicalValue, context: &str) -> Result<JBatch, JBat
                     "leftEntity",
                     "rightEntity",
                     "diffs",
-                    "forgiveDebtsInTokenIds",
+                    "forgiveDebts",
                     "sig",
                     "nonce",
                 ],
@@ -904,11 +912,20 @@ fn decode_batch_at(value: &CanonicalValue, context: &str) -> Result<JBatch, JBat
                         ondelta_diff: signed_big(d.get("ondeltaDiff")?, c)?,
                     })
                 })?,
-                forgive_debts_in_token_ids: decode_vec(
-                    x.get("forgiveDebtsInTokenIds")?,
-                    c,
-                    number_uint,
-                )?,
+                forgive_debts: decode_vec(x.get("forgiveDebts")?, c, |v, c| {
+                    let fg = Fields::new(
+                        v,
+                        c,
+                        &["leftIsDebtor", "tokenId", "debtIndex", "createdSeq"],
+                        &[],
+                    )?;
+                    Ok(DebtForgiveness {
+                        left_is_debtor: boolean(fg.get("leftIsDebtor")?, c)?,
+                        token_id: number_uint(fg.get("tokenId")?, c)?,
+                        debt_index: number_uint(fg.get("debtIndex")?, c)?,
+                        created_seq: big_uint(fg.get("createdSeq")?, c)?,
+                    })
+                })?,
                 sig: bytes(x.get("sig")?, c)?,
                 nonce: number_uint(x.get("nonce")?, c)?,
             })

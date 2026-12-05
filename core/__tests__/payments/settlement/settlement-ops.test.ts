@@ -24,7 +24,7 @@ test('compileOps rejects unknown settlement operation types without console subs
 test('compileOps preserves valid proposer-left r2c settlement diff semantics', () => {
   const result = compileOps([{ type: 'r2c', tokenId: 1, amount: 10n }], true);
 
-  expect(result.forgiveTokenIds).toEqual([]);
+  expect(result.forgiveDebts).toEqual([]);
   expect(result.diffs).toEqual([{
     tokenId: 1,
     leftDiff: -10n,
@@ -104,12 +104,18 @@ test('compileOps rejects settlements the Solidity ABI or Account contract cannot
   )).toThrow('SETTLEMENT_DIFF_LIMIT_EXCEEDED:33:32');
 
   expect(() => compileOps(
-    Array.from({ length: 33 }, (_, tokenId) => ({ type: 'forgive' as const, tokenId })),
+    Array.from({ length: 33 }, (_, tokenId) => ({
+      type: 'forgive' as const,
+      leftIsDebtor: true,
+      tokenId: tokenId + 1,
+      debtIndex: 0,
+      createdSeq: 1n,
+    })),
     true,
   )).toThrow('SETTLEMENT_FORGIVENESS_LIMIT_EXCEEDED:33:32');
 
   expect(() => compileOps([
-    { type: 'forgive', tokenId: 7 },
-    { type: 'forgive', tokenId: 7 },
-  ], true)).toThrow('SETTLEMENT_DUPLICATE_FORGIVENESS_TOKEN:7');
+    { type: 'forgive', leftIsDebtor: true, tokenId: 7, debtIndex: 0, createdSeq: 1n },
+    { type: 'forgive', leftIsDebtor: true, tokenId: 7, debtIndex: 0, createdSeq: 1n },
+  ], true)).toThrow('SETTLEMENT_DUPLICATE_FORGIVENESS_SLOT:true:7:0');
 });

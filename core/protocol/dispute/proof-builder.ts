@@ -697,7 +697,7 @@ export function createSettlementHashWithNonce(
     collateralDiff: bigint;
     ondeltaDiff: bigint;
   }>,
-  forgiveDebtsInTokenIds: readonly number[],
+  forgiveDebts: readonly { leftIsDebtor: boolean; tokenId: number | bigint; debtIndex: number | bigint; createdSeq: number | bigint }[],
   domain: DepositoryHankoDomain,
   nonce: number,
 ): string {
@@ -714,6 +714,6 @@ export function createSettlementHashWithNonce(
 
   // Match Account.sol CooperativeUpdate encoding exactly:
   // abi.encode(MessageType.CooperativeUpdate, block.chainid, address(this),
-  //   acct_key, s.nonce, s.diffs, s.forgiveDebtsInTokenIds)
-  return hashCooperativeUpdateHankoPayload(domain, accountKey, nonce, diffs, forgiveDebtsInTokenIds);
+  //   acct_key, s.nonce, s.diffs, s.forgiveDebts)
+  return hashCooperativeUpdateHankoPayload(domain, accountKey, nonce, diffs, forgiveDebts);
 }

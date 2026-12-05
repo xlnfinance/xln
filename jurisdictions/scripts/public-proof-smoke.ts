@@ -253,7 +253,7 @@ try {
     leftEntity: leftEntityId,
     rightEntity: rightEntityId,
     diffs,
-    forgiveDebtsInTokenIds: [],
+    forgiveDebts: [],
     sig: buildSingleSignerHanko(counterpartyEntityId, settlementHash, counterpartyPrivateKey),
     nonce: Number(settlementNonce),
   });

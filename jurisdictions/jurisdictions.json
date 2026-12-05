@@ -184,12 +184,12 @@
       "mode": "rpc",
       "rpc": "https://rpc.moderato.tempo.xyz",
       "blockTimeMs": 600,
-      "entityRegistryDeploymentBlock": 47482922,
+      "entityRegistryDeploymentBlock": 47503317,
       "contracts": {
-        "account": "0x841370219a1BC54F36F5Db478F9e91dC69c01696",
-        "entityRegistry": "0x4027135F31c208D4D82512368af0E78c9647Fa75",
-        "depository": "0x296bdE5dc5dE0ABCEC04992479c46824855b390D",
-        "clauseEvaluator": "0xD77abf5ef0be4a0D65e430191bF4E4c8133c1C02"
+        "account": "0x7e5Fe95c5860fAE619288F9eb259b0B893406bF6",
+        "entityRegistry": "0x881a7ce8E92d21bd0906f1990a2500695c332bA1",
+        "depository": "0xEA5779801E33D0F9735F1b95F62Df215582f8264",
+        "clauseEvaluator": "0x9025640EA7679e5ddBf5E3dFfEe091811D4AA39E"
       },
       "explorer": "https://explore.testnet.tempo.xyz",
       "currency": "USD",
@@ -223,53 +223,53 @@
       },
       "evmContracts": {
         "account": {
-          "address": "0x841370219a1BC54F36F5Db478F9e91dC69c01696",
-          "deploymentBlock": 47482905,
-          "transactionHash": "0x330308997cff5bc4e2fcaa759fff5e0677c3af090d87d9f4b80f5e39d42542a4"
+          "address": "0x7e5Fe95c5860fAE619288F9eb259b0B893406bF6",
+          "deploymentBlock": 47503303,
+          "transactionHash": "0x6e9d8fcb1731678c70b3778f0cb30d1357abc0d3985de161f5c3a6f19eecba47"
         },
         "depositoryBounds": {
-          "address": "0x2c1Cc4593110a60755638dc19C1505e3B8fB434c",
-          "deploymentBlock": 47482938,
-          "transactionHash": "0x7d2db62f79eb8e64b3258af866fd8259eac466f4401f7c96c7b1ad0003abaa0d"
+          "address": "0xdb8f9921162E2aeaa4Eea45C91527b42f973CF46",
+          "deploymentBlock": 47503330,
+          "transactionHash": "0x5ddfad562f413e1d864822f3d2d0b6ea6b11a72068e883dde0b3c1bed2e235ad"
         },
         "hashLadderRegistry": {
-          "address": "0xA909c130E81925676702f3C42792eD36832fA24f",
-          "deploymentBlock": 47482946,
-          "transactionHash": "0x70de72fc55442fd7e4087bb105cea7736440453983a0f24b3f0d70b5415052e4"
+          "address": "0xad854d480b4bDb70D926EBa0Ea821B9896A495dd",
+          "deploymentBlock": 47503336,
+          "transactionHash": "0xb705a91e7a3c5b132e339ea6e91d014afb2ff90e140ccf6d312101c426c0d759"
         },
         "nftCustody": {
-          "address": "0xF2805274bC81e83EA7F8B5A5A13f13fD43F96E06",
-          "deploymentBlock": 47482956,
-          "transactionHash": "0x6ce2f0d89e9eb694080913979fc2bcd81d1aba153d54f8cd95b23a23c3b1223b"
+          "address": "0x34E55D733920Fbb4d764A7DFfA7034B8B1b5F1c8",
+          "deploymentBlock": 47503341,
+          "transactionHash": "0x637829e2fd3f0de39ab27a3e7d816e87f515672efc761aa376b7295c117944fe"
         },
         "hankoVerifier": {
-          "address": "0xcc67a06445bC86462a46AED424e54dEc83A34bd7",
-          "deploymentBlock": 47482913,
-          "transactionHash": "0x9787b991111507eac8c26a7e5a2d40d0351416f5d62796d8c77f5a8c90006d94"
+          "address": "0x1d4dC072BDd55C829D3E6a88a242a5E2Ddd82F41",
+          "deploymentBlock": 47503309,
+          "transactionHash": "0xa7c0d026ea81a94ceecb25635f0a27d06097db4de7c7919690450fa1b428aba1"
         },
         "entityRegistry": {
-          "address": "0x4027135F31c208D4D82512368af0E78c9647Fa75",
-          "deploymentBlock": 47482922,
-          "transactionHash": "0x0af65dda8c3d55bafe11fc249e714061a727a39fab6b8327a061258b02877b4c"
+          "address": "0x881a7ce8E92d21bd0906f1990a2500695c332bA1",
+          "deploymentBlock": 47503317,
+          "transactionHash": "0xb091ef896db6a8804340fb8471870cf110effdf950b9102ad1e7d19c924ed7a8"
         },
         "depository": {
-          "address": "0x296bdE5dc5dE0ABCEC04992479c46824855b390D",
-          "deploymentBlock": 47482974,
-          "transactionHash": "0x66a27baa457fa20dfadfac649d3fb73a49417ccc0fc5674ae0c3bf828572875a"
+          "address": "0xEA5779801E33D0F9735F1b95F62Df215582f8264",
+          "deploymentBlock": 47503348,
+          "transactionHash": "0x0861ae2f031ac990aa7fc65b9ab22bd5ce12c4406c0e5977ced8ce9a30d1109b"
         },
         "clauseEvaluator": {
-          "address": "0xD77abf5ef0be4a0D65e430191bF4E4c8133c1C02",
-          "deploymentBlock": 47482929,
-          "transactionHash": "0xccfd2b76824937057503d353f7aad207b44f085f7aa5ffebc19d8a234b835cbf"
+          "address": "0x9025640EA7679e5ddBf5E3dFfEe091811D4AA39E",
+          "deploymentBlock": 47503324,
+          "transactionHash": "0x3bf14baaed0cdfd551ccc52776e022dfb63d6cd130142780bdfac894c12a0c7b"
+        },
+        "stablecoinRegistration": {
+          "transactionHash": "0xa3d3e1c0793d66d2fe6f53c12d322aec99cca35180d6163e7a306307e7e28e75",
+          "blockNumber": 47503362
         },
         "stablecoin": {
           "address": "0x00123Bb7d3E6c309CF6a0f9d9DeF1dF2F98B6Cb5",
           "deploymentBlock": 47482992,
           "transactionHash": "0x17d45916cf12760311f4e80e0d0d3db3c94cc6dbb217c673fb12b4d4b9cbbcff"
-        },
-        "stablecoinRegistration": {
-          "transactionHash": "0xa3bf02aef1413787a457166ba55b768b1450ad46761c14234f57b66329ce7cd4",
-          "blockNumber": 47483004
         },
         "weth": {
           "address": "0xD78a9B2BA9Db3c643E0609fC16a523d14197df06",
@@ -277,8 +277,8 @@
           "transactionHash": "0xcc32258cebfc250d501ab7d1ca5f1214be5962f7ae708e191c868cedab82c205"
         },
         "wethRegistration": {
-          "transactionHash": "0x0aa2b582a98ca1c213ee96b85d3fa6b7bcbd4d7688d615021ae0d9792e425fcd",
-          "blockNumber": 47483237
+          "transactionHash": "0xba53b90923c7a0cab1e2ac06eafca534cb49720b02bb5140c651f094b4e8d6b2",
+          "blockNumber": 47503371
         },
         "usdc": {
           "address": "0xdC135002c563625c9114399de11af59036E1B6d6",
@@ -286,8 +286,8 @@
           "transactionHash": "0x0262a2ae8a64e9d39e623d6a4699126eb9eced8bba535281e1388c0438bb7558"
         },
         "usdcRegistration": {
-          "transactionHash": "0x8d98e951c21ae47ccce5f579b53e16fc1fc0cbe1b880cd231e752c6b88a33d94",
-          "blockNumber": 47483261
+          "transactionHash": "0x0245ae11117e9ccaa00da789360f2950ae8b9e821edc3bb903be94563d4c7700",
+          "blockNumber": 47503406
         },
         "wbtc": {
           "address": "0x5934aA7e8b8D01eC5FaA7172eDb8c3D8F0042194",
@@ -295,8 +295,8 @@
           "transactionHash": "0x3da3a55f04a466d3dbdecb5c93b050145473b573496f62ad199757b7c8a5614d"
         },
         "wbtcRegistration": {
-          "transactionHash": "0xfbd58e6de9f8003cff11ecc678f3dbdc37aed76c950b9caa6615e9b2a8ace445",
-          "blockNumber": 47483285
+          "transactionHash": "0xc71def9d99dff6f545697ce1639524a7a146fe8acc080bf53e9c3b42c6894bf9",
+          "blockNumber": 47503411
         }
       }
     }

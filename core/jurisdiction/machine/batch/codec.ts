@@ -2,7 +2,11 @@ import { ethers } from 'ethers';
 import { DepositoryBounds__factory } from '../../../../jurisdictions/typechain-types/factories/DepositoryBounds__factory';
 import { decodeSignedAmount } from '../../../protocol/crypto/abi-money';
 import { requireArray, requireBoundaryRecord } from '../../../protocol/boundary/boundary-primitives';
-import { encodeCooperativeUpdateDiff, hashDepositoryBatchHankoPayload } from '../../../hanko/onchain-domain';
+import {
+  encodeCooperativeUpdateDiff,
+  encodeCooperativeUpdateForgiveness,
+  hashDepositoryBatchHankoPayload,
+} from '../../../hanko/onchain-domain';
 import { validateJBatch } from '../batch-validation';
 import { encodedHexBytes, J_BATCH_CONTRACT_LIMITS } from './limits';
 import type { JBatch } from './types';
@@ -22,6 +26,7 @@ export const encodeJBatch = (batch: JBatch): string => {
     settlements: batch.settlements.map(settlement => ({
       ...settlement,
       diffs: settlement.diffs.map(encodeCooperativeUpdateDiff),
+      forgiveDebts: settlement.forgiveDebts.map(encodeCooperativeUpdateForgiveness),
     })),
   };
   const encoded = ethers.AbiCoder.defaultAbiCoder().encode([DEPOSITORY_BATCH_PARAM], [contractBatch]);

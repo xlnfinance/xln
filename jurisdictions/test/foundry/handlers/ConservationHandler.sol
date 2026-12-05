@@ -260,7 +260,7 @@ contract ConservationHandler is CommonBase, StdCheats, StdUtils {
       });
       bytes memory key = XlnHanko.accountKey(entityOf[a], entityOf[cp]);
       uint256 acctNonce = _accountNonce(entityOf[a], entityOf[cp]) + 1;
-      bytes32 h = XlnHanko.cooperativeUpdateHash(address(dep), key, acctNonce, diffs, new uint256[](0));
+      bytes32 h = XlnHanko.cooperativeUpdateHash(address(dep), key, acctNonce, diffs, new DebtForgiveness[](0));
       b.collateralToReserve = new CollateralToReserve[](1);
       b.collateralToReserve[0] = CollateralToReserve({
         counterparty: entityOf[cp],
@@ -295,13 +295,13 @@ contract ConservationHandler is CommonBase, StdCheats, StdUtils {
       });
       bytes memory key = XlnHanko.accountKey(me, other);
       uint256 acctNonce = _accountNonce(me, other) + 1;
-      bytes32 h = XlnHanko.cooperativeUpdateHash(address(dep), key, acctNonce, diffs, new uint256[](0));
+      bytes32 h = XlnHanko.cooperativeUpdateHash(address(dep), key, acctNonce, diffs, new DebtForgiveness[](0));
       b.settlements = new Settlement[](1);
       b.settlements[0] = Settlement({
         leftEntity: left,
         rightEntity: right,
         diffs: diffs,
-        forgiveDebtsInTokenIds: new uint256[](0),
+        forgiveDebts: new DebtForgiveness[](0),
         sig: _hanko(cp, h),
         nonce: acctNonce
       });

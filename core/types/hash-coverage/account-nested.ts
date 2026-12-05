@@ -87,7 +87,7 @@ export const HASHABLE_SETTLEMENT_OP_FIELDS = {
   r2c: ['type', 'tokenId', 'amount'],
   c2r: ['type', 'tokenId', 'amount'],
   r2r: ['type', 'tokenId', 'amount'],
-  forgive: ['type', 'tokenId'],
+  forgive: ['type', 'leftIsDebtor', 'tokenId', 'debtIndex', 'createdSeq'],
   rawDiff: ['type', 'tokenId', 'leftDiff', 'rightDiff', 'collateralDiff', 'ondeltaDiff'],
 } as const satisfies {
   [Kind in SettlementOp['type']]: readonly (keyof Extract<SettlementOp, { type: Kind }>)[];
@@ -97,7 +97,7 @@ export const HASHABLE_SETTLEMENT_WORKSPACE_FIELDS = [
   'workspaceHash',
   'ops',
   'compiledDiffs',
-  'compiledForgiveTokenIds',
+  'compiledForgiveDebts',
   'leftHanko',
   'rightHanko',
   'settlementHash',

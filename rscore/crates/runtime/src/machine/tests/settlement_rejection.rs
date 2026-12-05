@@ -8,7 +8,7 @@ pub(crate) fn pending_replica() -> RuntimeReplica {
         let base = seed.replica;
         let data = crate::canonical_value_from_tagged_json(&serde_json::json!({
             "kind": "upsert", "revision": 1, "executorIsLeft": true,
-            "ops": [{"type": "forgive", "tokenId": 1}]
+            "ops": [{"type": "forgive", "leftIsDebtor": true, "tokenId": 1, "debtIndex": 0, "createdSeq": {"__xlnType": "BigInt", "value": "1"}}]
         }))
         .expect("canonical upsert");
         let account = SequentialAccountEngine::apply_with_context(
@@ -33,7 +33,7 @@ pub(crate) fn pending_replica() -> RuntimeReplica {
             .clone();
         let mut next = crate::canonical_value_from_tagged_json(&serde_json::json!({
             "kind":"upsert","revision":2,"executorIsLeft":true,
-            "ops":[{"type":"forgive","tokenId":1}]
+            "ops":[{"type":"forgive","leftIsDebtor":true,"tokenId":1,"debtIndex":0,"createdSeq":{"__xlnType":"BigInt","value":"1"}}]
         }))
         .expect("next upsert");
         let CanonicalValue::Object(fields) = &mut next else {

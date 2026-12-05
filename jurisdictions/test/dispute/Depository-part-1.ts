@@ -1,6 +1,10 @@
 import { decodeInt512, encodeInt512, decodeInt768, encodeInt768, decodeUint768 } from '../../../core/protocol/crypto/abi-money.ts';
 import { PROOF_BODY_ABI } from '../../../core/protocol/dispute/proof-body.ts';
-import { hashCooperativeUpdateHankoPayload, type CooperativeUpdateDiff } from '../../../core/hanko/onchain-domain.ts';
+import {
+  hashCooperativeUpdateHankoPayload,
+  type CooperativeUpdateDiff,
+  type CooperativeUpdateForgiveness,
+} from '../../../core/hanko/onchain-domain.ts';
 import { expect } from 'chai';
 import hre from 'hardhat';
 const { ethers, networkHelpers } = await hre.network.getOrCreate('hardhat');
@@ -90,12 +94,12 @@ async function cooperativeUpdateHash(
   accountKey: string,
   nonce: bigint,
   diffs: CooperativeUpdateDiff[],
-  forgiveDebtsInTokenIds: bigint[] = [],
+  forgiveDebts: CooperativeUpdateForgiveness[] = [],
 ): Promise<string> {
   const chainId = (await ethers.provider.getNetwork()).chainId;
   return hashCooperativeUpdateHankoPayload(
     { chainId, depositoryAddress: await depository.getAddress() },
-    accountKey, nonce, diffs, forgiveDebtsInTokenIds,
+    accountKey, nonce, diffs, forgiveDebts,
   );
 }
 async function disputeProofHash(
@@ -837,7 +841,6 @@ describe('Depository', () => {
     const { depository } = await loadFixture(deployFixture);
     const [left, right] = orderedActors(lazyActor(user0, 0), lazyActor(user1, 1));
     const tokenId = 1n;
-    const forgiveOnlyTokenId = 2n;
     await mintListedReserve(depository, left.entityId, tokenId, 1_000n);
     const acctKey = await accountKeyFor(depository, left.entityId, right.entityId);
     const settlementNonce = 1n;
@@ -850,21 +853,20 @@ describe('Depository', () => {
         ondeltaDiff: 0n,
       },
     ];
-    // Overlap between a diff and forgiveness must not duplicate AccountSettled tokens.
-    const forgiveDebtsInTokenIds = [tokenId, forgiveOnlyTokenId];
+    const forgiveDebts: CooperativeUpdateForgiveness[] = [];
     const settlementHash = await cooperativeUpdateHash(
       depository,
       acctKey,
       settlementNonce,
       diffs,
-      forgiveDebtsInTokenIds,
+      forgiveDebts,
     );
     const settlementSig = signEntityHash(right.entityId, settlementHash, right.privateKey);
     const settlement = {
       leftEntity: left.entityId,
       rightEntity: right.entityId,
       diffs,
-      forgiveDebtsInTokenIds,
+      forgiveDebts,
       sig: settlementSig,
       nonce: settlementNonce,
     };
@@ -909,17 +911,12 @@ describe('Depository', () => {
     expect(settledAccounts[0]!.right).to.equal(right.entityId);
     expect(settledAccounts[0]!.nonce).to.equal(settlementNonce);
     const tokens = settledAccounts[0]!.tokens;
-    expect(tokens.map((t) => t.tokenId)).to.deep.equal([tokenId, forgiveOnlyTokenId]);
+    expect(tokens.map((t) => t.tokenId)).to.deep.equal([tokenId]);
     expect(tokens[0]!.tokenId).to.equal(tokenId);
     expect(tokens[0]!.leftReserve).to.equal(875n);
     expect(tokens[0]!.rightReserve).to.equal(125n);
     expect(tokens[0]!.collateral).to.equal(0n);
     expect(decodeInt512(tokens[0]!.ondelta)).to.equal(0n);
-    expect(tokens[1]!.tokenId).to.equal(forgiveOnlyTokenId);
-    expect(tokens[1]!.leftReserve).to.equal(0n);
-    expect(tokens[1]!.rightReserve).to.equal(0n);
-    expect(tokens[1]!.collateral).to.equal(0n);
-    expect(decodeInt512(tokens[1]!.ondelta)).to.equal(0n);
     const account = await depository._accounts(acctKey);
     expect(account.nonce).to.equal(settlementNonce);
     expect(await depository._reserves(left.entityId, tokenId)).to.equal(875n);
@@ -931,25 +928,28 @@ describe('Depository', () => {
     expect((await depository._accounts(acctKey)).nonce).to.equal(settlementNonce);
     expect(await depository.entityNonces(left.entityId)).to.equal(1n);
   });
-  it('rejects duplicate forgiveness token ids before one settlement can advance the debt cursor twice', async function () {
+  it('rejects duplicate forgiveness slot references before one settlement can retire the debt twice', async function () {
     const { depository } = await loadFixture(deployFixture);
     const [left, right] = orderedActors(lazyActor(user0, 0), lazyActor(user1, 1));
     const tokenId = 1n;
     const acctKey = await accountKeyFor(depository, left.entityId, right.entityId);
-    const forgiveDebtsInTokenIds = [tokenId, tokenId];
+    const forgiveDebts = [
+      { leftIsDebtor: true, tokenId, debtIndex: 0n, createdSeq: 1n },
+      { leftIsDebtor: true, tokenId, debtIndex: 0n, createdSeq: 1n },
+    ];
     const settlementHash = await cooperativeUpdateHash(
       depository,
       acctKey,
       1n,
       [],
-      forgiveDebtsInTokenIds,
+      forgiveDebts,
     );
     const batch = emptyBatch({
       settlements: [{
         leftEntity: left.entityId,
         rightEntity: right.entityId,
         diffs: [],
-        forgiveDebtsInTokenIds,
+        forgiveDebts,
         sig: signEntityHash(right.entityId, settlementHash, right.privateKey),
         nonce: 1n,
       }],
@@ -979,7 +979,7 @@ describe('Depository', () => {
         leftEntity: left.entityId,
         rightEntity: right.entityId,
         diffs,
-        forgiveDebtsInTokenIds: [],
+        forgiveDebts: [],
         sig: signEntityHash(right.entityId, settlementHash, right.privateKey),
         nonce: maxSafeNonce,
       }],
@@ -1124,7 +1124,7 @@ describe('Depository', () => {
       leftEntity: left.entityId,
       rightEntity: right.entityId,
       diffs,
-      forgiveDebtsInTokenIds: [] as bigint[],
+      forgiveDebts: [] as CooperativeUpdateForgiveness[],
       sig: signEntityHash(right.entityId, settlementHash, right.privateKey),
       nonce: settlementNonce,
     };
@@ -1207,7 +1207,7 @@ describe('Depository', () => {
       leftEntity: left.entityId,
       rightEntity: right.entityId,
       diffs,
-      forgiveDebtsInTokenIds: [] as bigint[],
+      forgiveDebts: [] as CooperativeUpdateForgiveness[],
       sig: signEntityHash(right.entityId, settlementHash, right.privateKey),
       nonce: settlementNonce,
     };
@@ -1233,7 +1233,7 @@ describe('Depository', () => {
       leftEntity: left.entityId,
       rightEntity: right.entityId,
       diffs: [],
-      forgiveDebtsInTokenIds: [],
+      forgiveDebts: [],
       sig: '0x',
       nonce: settlementNonce,
     };
@@ -1323,7 +1323,7 @@ describe('Depository', () => {
           leftEntity: left.entityId,
           rightEntity: right.entityId,
           diffs: settlementDiffs,
-          forgiveDebtsInTokenIds: [],
+          forgiveDebts: [],
           sig: settlementSig,
           nonce: settlementNonce,
         },
@@ -1431,7 +1431,7 @@ describe('Depository', () => {
           leftEntity: left.entityId,
           rightEntity: right.entityId,
           diffs,
-          forgiveDebtsInTokenIds: [],
+          forgiveDebts: [],
           sig: settlementSig,
           nonce: settlementNonce,
         },
@@ -1788,7 +1788,7 @@ describe('Depository', () => {
             leftEntity: left.entityId,
             rightEntity: right.entityId,
             diffs,
-            forgiveDebtsInTokenIds: [],
+            forgiveDebts: [],
             sig: settlementSig,
             nonce: settlementNonce,
           },

@@ -86,11 +86,19 @@ pub struct SettlementDiff {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DebtForgiveness {
+    pub left_is_debtor: bool,
+    pub token_id: U256,
+    pub debt_index: U256,
+    pub created_seq: U256,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settlement {
     pub left_entity: Word,
     pub right_entity: Word,
     pub diffs: Vec<SettlementDiff>,
-    pub forgive_debts_in_token_ids: Vec<U256>,
+    pub forgive_debts: Vec<DebtForgiveness>,
     pub sig: Vec<u8>,
     pub nonce: U256,
 }

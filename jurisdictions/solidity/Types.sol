@@ -264,11 +264,18 @@ struct CounterDisputeProof {
 
 // ========== BATCH OPERATIONS ==========
 
+struct DebtForgiveness {
+  bool leftIsDebtor;
+  uint256 tokenId;
+  uint256 debtIndex;
+  uint192 createdSeq;
+}
+
 struct Settlement {
   bytes32 leftEntity;
   bytes32 rightEntity;
   SettlementDiff[] diffs;
-  uint[] forgiveDebtsInTokenIds;
+  DebtForgiveness[] forgiveDebts;
   bytes sig;
   uint256 nonce;
 }

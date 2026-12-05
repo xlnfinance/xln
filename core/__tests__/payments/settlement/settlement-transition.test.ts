@@ -261,7 +261,7 @@ const signedWorkspaceAccount = async (nonceAtSign: number) => {
   const workspace = account.state.settlementWorkspace!;
   const compiled = compileOps(workspace.ops, true);
   workspace.compiledDiffs = compiled.diffs;
-  workspace.compiledForgiveTokenIds = compiled.forgiveTokenIds;
+  workspace.compiledForgiveDebts = compiled.forgiveDebts;
   workspace.leftHanko = '0x1234';
   workspace.rightHanko = '0x5678';
   account.state.settlementWorkspace!.nonceAtSign = nonceAtSign;
@@ -1274,7 +1274,7 @@ describe('atomic settlement Account transition', () => {
     const pureForgiveness = makeAccount(LEFT, RIGHT);
     expect((await upsert(pureForgiveness, {
       revision: 1,
-      ops: [{ type: 'forgive', tokenId: 1 }],
+      ops: [{ type: 'forgive', leftIsDebtor: true, tokenId: 1, debtIndex: 0, createdSeq: 1n }],
       executorIsLeft: true,
     })).ok).toBe(true);
     expect(canAutoApproveWorkspace(pureForgiveness.state.settlementWorkspace!, false)).toBe(false);
@@ -1331,7 +1331,7 @@ describe('atomic settlement Account transition', () => {
     const account = makeAccount(LEFT, RIGHT);
     const result = await upsert(account, {
       revision: 1,
-      ops: [{ type: 'forgive', tokenId: TOKENS.MAX_TOKEN_ID + 1 }],
+      ops: [{ type: 'forgive', leftIsDebtor: true, tokenId: TOKENS.MAX_TOKEN_ID + 1, debtIndex: 0, createdSeq: 1n }],
       executorIsLeft: true,
     });
 
@@ -1342,7 +1342,7 @@ describe('atomic settlement Account transition', () => {
 
   test('settlement projection bounds new token rows and preserves default credit policy', () => {
     const account = makeAccount(LEFT, RIGHT);
-    const projected = projectSettlementDeltaOverrides(account, [], [9]);
+    const projected = projectSettlementDeltaOverrides(account, [], [{ leftIsDebtor: true, tokenId: 9, debtIndex: 0, createdSeq: 1n }]);
     const projectedDelta = projected.get(9);
     const defaultCredit = getDefaultCreditLimit(9);
     expect(projectedDelta?.leftCreditLimit).toBe(defaultCredit);
@@ -1353,7 +1353,7 @@ describe('atomic settlement Account transition', () => {
       putDelta(account, createDefaultDelta(tokenId));
     }
     expect(account.state.deltas.size).toBe(LIMITS.MAX_ACCOUNT_TOKEN_ROWS);
-    expect(() => projectSettlementDeltaOverrides(account, [], [TOKENS.MAX_TOKEN_ID]))
+    expect(() => projectSettlementDeltaOverrides(account, [], [{ leftIsDebtor: true, tokenId: TOKENS.MAX_TOKEN_ID, debtIndex: 0, createdSeq: 1n }]))
       .toThrow('ACCOUNT_DELTA_ROW_LIMIT_EXCEEDED:insert');
     expect(account.state.deltas.size).toBe(LIMITS.MAX_ACCOUNT_TOKEN_ROWS);
     expect(account.state.deltas.has(TOKENS.MAX_TOKEN_ID)).toBe(false);
@@ -1367,7 +1367,7 @@ describe('atomic settlement Account transition', () => {
     const before = buildAccountProofBody(state.accounts.get(RIGHT)!, TEST_CLAUSE_EVALUATOR).proofBodyHash;
     expect((await upsertOnState(state, RIGHT, {
       revision: 1,
-      ops: [{ type: 'forgive', tokenId }],
+      ops: [{ type: 'forgive', leftIsDebtor: true, tokenId, debtIndex: 0, createdSeq: 1n }],
       executorIsLeft: true,
     })).ok).toBe(true);
     const account = writableAccount(state, RIGHT);
@@ -1428,7 +1428,7 @@ describe('atomic settlement Account transition', () => {
     const tokenId = 9;
     expect((await upsertOnState(state, RIGHT, {
       revision: 1,
-      ops: [{ type: 'forgive', tokenId }],
+      ops: [{ type: 'forgive', leftIsDebtor: true, tokenId, debtIndex: 0, createdSeq: 1n }],
       executorIsLeft: true,
     })).ok).toBe(true);
     const account = writableAccount(state, RIGHT);
@@ -1466,7 +1466,7 @@ describe('atomic settlement Account transition', () => {
       revision: 1,
       ops: [
         { type: 'r2r', tokenId: 1, amount: 4n },
-        { type: 'forgive', tokenId: 1 },
+        { type: 'forgive', leftIsDebtor: true, tokenId: 1, debtIndex: 0, createdSeq: 1n },
       ],
       executorIsLeft: true,
     })).ok).toBe(true);
@@ -1975,7 +1975,7 @@ describe('atomic settlement Account transition', () => {
     const workspaceHash = account.state.settlementWorkspace!.workspaceHash;
     const compiled = compileOps(account.state.settlementWorkspace!.ops, true);
     account.state.settlementWorkspace!.compiledDiffs = compiled.diffs;
-    account.state.settlementWorkspace!.compiledForgiveTokenIds = compiled.forgiveTokenIds;
+    account.state.settlementWorkspace!.compiledForgiveDebts = compiled.forgiveDebts;
     account.state.settlementWorkspace!.leftHanko = '0x1234';
     account.state.settlementWorkspace!.nonceAtSign = 1;
     account.state.settlementWorkspace!.settlementHash = `0x${'41'.repeat(32)}`;

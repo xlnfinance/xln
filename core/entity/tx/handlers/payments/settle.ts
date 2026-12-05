@@ -11,7 +11,7 @@
  * 5. settle_reject: Queue an exact Account-frame clear
  */
 
-import type { AccountFrame, AccountTx, SettlementDiff, SettlementWorkspace , AccountReplica } from '../../../../types/account';
+import type { AccountFrame, AccountTx, DebtForgiveness, SettlementDiff, SettlementWorkspace , AccountReplica } from '../../../../types/account';
 import type { EntityInput, EntityState , HashToSign } from '../../../types';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
@@ -53,13 +53,13 @@ const buildPostSettlementDisputeProof = (
   account: AccountReplica,
   settlementNonce: number,
   diffs: readonly SettlementDiff[],
-  forgiveTokenIds: readonly number[],
+  forgiveDebts: readonly DebtForgiveness[],
   proposerIsLeft: boolean,
 ): { proofBodyHash: string; disputeHash: string; nonce: number; proposerIsLeft: boolean } => {
   const jurisdiction = entityState.config.jurisdiction;
   if (!jurisdiction?.depositoryAddress) throw new Error('POST_SETTLEMENT_JURISDICTION_MISSING');
   const nonce = settlementNonce + 1;
-  const projectedDeltas = projectSettlementDeltaOverrides(account, diffs, forgiveTokenIds);
+  const projectedDeltas = projectSettlementDeltaOverrides(account, diffs, forgiveDebts);
   const { proofBodyHash } = buildAccountProofBodyFromJurisdictions(
     env.state,
     account,
@@ -107,13 +107,13 @@ export const buildSettlementHankoDraft = (
   if (!Number.isSafeInteger(settlementNonce) || settlementNonce < 1) {
     throw new Error(`SETTLEMENT_SIGNED_NONCE_INVALID:${String(settlementNonce)}`);
   }
-  const { diffs, forgiveTokenIds } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
+  const { diffs, forgiveDebts } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
   const jurisdiction = entityState.config.jurisdiction;
   if (!jurisdiction?.depositoryAddress) throw new Error('SETTLEMENT_JURISDICTION_MISSING');
   const settlementHash = createSettlementHashWithNonce(
     account.state,
     diffs,
-    forgiveTokenIds,
+    forgiveDebts,
     { chainId: Number(jurisdiction.chainId), depositoryAddress: jurisdiction.depositoryAddress },
     settlementNonce,
   );
@@ -126,7 +126,7 @@ export const buildSettlementHankoDraft = (
     account,
     settlementNonce,
     diffs,
-    forgiveTokenIds,
+    forgiveDebts,
     workspace.lastModifiedByLeft,
   );
   const pinnedPostProof = workspace.postSettlementDisputeProof;
@@ -440,7 +440,7 @@ const prepareSettlementExecution = (
   account: AccountReplica,
   workspace: SettlementWorkspace,
 ) => {
-  const { diffs, forgiveTokenIds } = compileOps(
+  const { diffs, forgiveDebts } = compileOps(
     workspace.ops,
     workspace.lastModifiedByLeft,
   );
@@ -461,7 +461,7 @@ const prepareSettlementExecution = (
   const expectedSettlementHash = createSettlementHashWithNonce(
     account.state,
     diffs,
-    forgiveTokenIds,
+    forgiveDebts,
     {
       chainId: Number(jurisdiction.chainId),
       depositoryAddress: jurisdiction.depositoryAddress,
@@ -490,7 +490,7 @@ const prepareSettlementExecution = (
     account,
     signedNonce,
     diffs,
-    forgiveTokenIds,
+    forgiveDebts,
     postProof.proposerIsLeft,
   );
   if (
@@ -505,7 +505,7 @@ const prepareSettlementExecution = (
   }
   return {
     diffs,
-    forgiveTokenIds,
+    forgiveDebts,
     signedNonce,
     expectedSettlementHash,
     expectedPostProof,
@@ -636,7 +636,7 @@ const queueSettlementExecution = (
     leftEntity,
     rightEntity,
     prepared.diffs,
-    prepared.forgiveTokenIds,
+    prepared.forgiveDebts,
     counterpartyHanko,
     prepared.signedNonce,
     state.entityId,

@@ -117,7 +117,7 @@ fn validate_limits(batch: &JBatch) -> Result<(), JSubmitError> {
     if batch
         .settlements
         .iter()
-        .any(|value| value.diffs.len() > 32 || value.forgive_debts_in_token_ids.len() > 32)
+        .any(|value| value.diffs.len() > 32 || value.forgive_debts.len() > 32)
         || batch
             .reserve_to_collateral
             .iter()
@@ -207,7 +207,22 @@ pub(crate) fn batch_token(batch: &JBatch) -> Result<Token, JSubmitError> {
                                 })
                                 .collect::<Result<Vec<_>, _>>()?,
                         ),
-                        array(v.forgive_debts_in_token_ids.iter().copied().map(uint)),
+                        array(
+                            v.forgive_debts
+                                .iter()
+                                .map(|f| -> Result<Token, JSubmitError> {
+                                    if f.created_seq.bits() > 192 {
+                                        return Err(JSubmitError::Batch("forgive-created-seq-width"));
+                                    }
+                                    Ok(tuple([
+                                        Token::Bool(f.left_is_debtor),
+                                        uint(f.token_id),
+                                        uint(f.debt_index),
+                                        uint(f.created_seq),
+                                    ]))
+                                })
+                                .collect::<Result<Vec<_>, _>>()?,
+                        ),
                         Token::Bytes(v.sig.clone()),
                         uint(v.nonce),
                     ]))
@@ -390,7 +405,7 @@ mod money_abi_tests {
             right_entity: [2; 32],
             nonce: 1.into(),
             sig: vec![1],
-            forgive_debts_in_token_ids: Vec::new(),
+            forgive_debts: Vec::new(),
             diffs: vec![SettlementDiff {
                 token_id: 1.into(),
                 left_diff: u.clone(),

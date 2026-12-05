@@ -146,7 +146,7 @@ const prepareReadySettlement = async (left: Side, right: Side) => {
         counterpartyEntityId: right.entityId,
         // Forgiveness is never auto-approved: both board-authorized Hanko
         // transitions therefore execute explicitly in this parity vector.
-        ops: [{ type: 'forgive', tokenId: 1 }],
+        ops: [{ type: 'forgive', leftIsDebtor: true, tokenId: 1, debtIndex: 0, createdSeq: 1n }],
         executorIsLeft: true,
         memo: 'group-e-v1',
       },

@@ -291,10 +291,9 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     }));
     tokenId = _tokens.length - 1;
     tokenToId[packedToken] = tokenId;
-    // Class A CONTROL shares minted by our bound EntityRegistry have high bit 0.
-    // Mark them for historical checkpointing so flash-loaned CONTROL reserves carry
-    // zero voting power while USDC/USDT/WETH incur zero extra SSTORE writes.
-    if (tokenType == TypeERC1155 && contractAddress == entityRegistry && (externalTokenId >> 255) == 0) {
+    // Mark EntityRegistry governance share tokens (CONTROL + DIVIDEND) for
+    // historical reserve checkpointing while external tokens stay lightweight.
+    if (tokenType == TypeERC1155 && contractAddress == entityRegistry) {
       GovReserveCheckpoints.markGovShareToken(tokenId);
     }
     emit TokenRegistered(tokenId, tokenType, contractAddress, externalTokenId);
@@ -523,19 +522,14 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
         batch.settlements,
         entityRegistry
       );
-      // Handle debt forgiveness (not in Account due to stack limits)
+      // Handle indexed debt forgiveness (not in Account due to stack limits)
       for (uint i = 0; i < batch.settlements.length; i++) {
         Settlement memory s = batch.settlements[i];
-        for (uint j = 0; j < s.forgiveDebtsInTokenIds.length; j++) {
-          uint tokenId = s.forgiveDebtsInTokenIds[j];
-          (bool leftHasDebt, bool leftForgiven) =
-            _forgiveDebtsBetweenEntities(s.leftEntity, s.rightEntity, tokenId);
-          (bool rightHasDebt, bool rightForgiven) =
-            _forgiveDebtsBetweenEntities(s.rightEntity, s.leftEntity, tokenId);
-          // A token-only settlement authorizes the current bilateral debt. A
-          // third-party FIFO head must fail the whole signed settlement rather
-          // than silently consuming its nonce and unrelated diffs as "success".
-          if (!leftForgiven && !rightForgiven && (leftHasDebt || rightHasDebt)) revert E2();
+        for (uint j = 0; j < s.forgiveDebts.length; j++) {
+          DebtForgiveness memory f = s.forgiveDebts[j];
+          bytes32 debtor = f.leftIsDebtor ? s.leftEntity : s.rightEntity;
+          bytes32 creditor = f.leftIsDebtor ? s.rightEntity : s.leftEntity;
+          _forgiveDebt(debtor, creditor, f.tokenId, f.debtIndex, f.createdSeq);
         }
       }
     }
@@ -774,35 +768,36 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   }
 
 
-  function _forgiveDebtsBetweenEntities(bytes32 debtor, bytes32 creditor, uint tokenId)
-    internal returns (bool hasCurrentDebt, bool forgiven)
-  {
-    uint256 idx = _debtIndex[debtor][tokenId];
+  function _forgiveDebt(
+    bytes32 debtor,
+    bytes32 creditor,
+    uint256 tokenId,
+    uint256 debtIndex,
+    uint192 createdSeq
+  ) internal {
+    uint256 head = _debtIndex[debtor][tokenId];
     Debt[] storage queue = _debts[debtor][tokenId];
     uint256 len = queue.length;
-    if (idx >= len) return (false, false);
-    Debt storage current = queue[idx];
+    if (debtIndex < head || debtIndex >= len) revert E2();
+    Debt storage current = queue[debtIndex];
     Uint512 memory amount = current.amount;
-    // Forgiveness is deliberately FIFO and O(1): a bilateral settlement may
-    // forgive only the debtor's current debt when that debt belongs to the
-    // counterparty. It must never scan or partially process an unbounded tail.
-    if (WideMath.isZero(amount)) return (false, false);
-    if (current.creditor != creditor) return (true, false);
-    delete queue[idx];
+    if (WideMath.isZero(amount) || current.creditor != creditor || current.createdSeq != createdSeq) {
+      revert E2();
+    }
+    delete queue[debtIndex];
     _reduceDebtOutstanding(debtor, tokenId, amount);
     activeDebts[debtor]--;
     inActiveDebts[creditor]--;
-    emit DebtForgiven(debtor, creditor, tokenId, amount, idx);
-    if (idx + 1 == len) {
+    emit DebtForgiven(debtor, creditor, tokenId, amount, debtIndex);
+    if (WideMath.isZero(debtOutstanding[debtor][tokenId])) {
       _debtIndex[debtor][tokenId] = 0;
-      // All prior entries [0..idx] are already zeroed; reset queue length in O(1).
+      // All entries in [0..len-1] are zeroed when debtOutstanding reaches zero.
       assembly ("memory-safe") {
         sstore(queue.slot, 0)
       }
-    } else {
-      _debtIndex[debtor][tokenId] = idx + 1;
+    } else if (debtIndex == head) {
+      _debtIndex[debtor][tokenId] = head + 1;
     }
-    return (true, true);
   }
 
   function _increaseReserve(bytes32 entity, uint256 tokenId, uint256 amount) internal {

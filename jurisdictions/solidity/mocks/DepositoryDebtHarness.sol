@@ -16,9 +16,9 @@ contract DepositoryDebtHarness is Depository {
     _addDebt(debtor, tokenId, creditor, amount);
   }
 
-  function harnessForgiveCurrent(bytes32 debtor, bytes32 creditor, uint256 tokenId)
-    external returns (bool hasCurrentDebt, bool forgiven)
+  function harnessForgiveDebt(bytes32 debtor, bytes32 creditor, uint256 tokenId, uint256 debtIndex, uint192 createdSeq)
+    external
   {
-    return _forgiveDebtsBetweenEntities(debtor, creditor, tokenId);
+    _forgiveDebt(debtor, creditor, tokenId, debtIndex, createdSeq);
   }
 }

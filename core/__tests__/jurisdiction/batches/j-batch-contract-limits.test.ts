@@ -33,7 +33,7 @@ const addSettlement = (
   state: ReturnType<typeof initJBatch>,
   overrides: {
     diffs?: typeof settlementDiff[];
-    forgiveness?: number[];
+    forgiveness?: Array<{ leftIsDebtor: boolean; tokenId: number; debtIndex: number; createdSeq: bigint }>;
     sig?: string;
     nonce?: number;
     disablePureC2RShortcut?: boolean;
@@ -250,10 +250,16 @@ describe('j-batch contract limits', () => {
       expect(state.batch).toEqual(before);
     }
 
+    const makeForgiveness = (index: number) => ({
+      leftIsDebtor: true,
+      tokenId: index + 1,
+      debtIndex: 0,
+      createdSeq: 1n,
+    });
     const forgivenessState = initJBatch();
-    addSettlement(forgivenessState, { diffs: [], forgiveness: [1] });
+    addSettlement(forgivenessState, { diffs: [], forgiveness: [makeForgiveness(0)] });
     const beforeForgivenessConflict = cloneJBatch(forgivenessState.batch);
-    expect(() => addSettlement(forgivenessState, { diffs: [], forgiveness: [2] }))
+    expect(() => addSettlement(forgivenessState, { diffs: [], forgiveness: [makeForgiveness(1)] }))
       .toThrow('J_BATCH_SETTLEMENT_CONFLICT');
     expect(forgivenessState.batch).toEqual(beforeForgivenessConflict);
   });
@@ -280,29 +286,35 @@ describe('j-batch contract limits', () => {
     expect(state.batch).toEqual(before);
   });
 
-  test('builder and restored-batch audit enforce at most 32 forgiveness IDs', () => {
-    const maxIds = Array.from(
+  test('builder and restored-batch audit enforce at most 32 forgiveness entries', () => {
+    const makeForgiveness = (index: number) => ({
+      leftIsDebtor: true,
+      tokenId: index + 1,
+      debtIndex: 0,
+      createdSeq: 1n,
+    });
+    const maxForgives = Array.from(
       { length: J_BATCH_CONTRACT_LIMITS.maxSettlementForgivenessIds },
-      (_, index) => index + 1,
+      (_, index) => makeForgiveness(index),
     );
     const state = initJBatch();
-    addSettlement(state, { diffs: [], forgiveness: maxIds });
-    expect(state.batch.settlements[0]?.forgiveDebtsInTokenIds).toEqual(maxIds);
+    addSettlement(state, { diffs: [], forgiveness: maxForgives });
+    expect(state.batch.settlements[0]?.forgiveDebts).toEqual(maxForgives);
 
     const before = cloneJBatch(state.batch);
-    const tooMany = [...maxIds, 33];
+    const tooMany = [...maxForgives, makeForgiveness(32)];
     const oversizedState = initJBatch();
     expect(() => addSettlement(oversizedState, { diffs: [], forgiveness: tooMany }))
-      .toThrow('J_BATCH_LIMIT_EXCEEDED: settlement.forgiveDebtsInTokenIds 33/32');
+      .toThrow('J_BATCH_LIMIT_EXCEEDED: settlement.forgiveDebts 33/32');
     expect(oversizedState.batch.settlements).toHaveLength(0);
 
     const restored = cloneJBatch(before);
-    restored.settlements[0]!.forgiveDebtsInTokenIds.push(33);
+    restored.settlements[0]!.forgiveDebts.push(makeForgiveness(32));
     expect(getJBatchContractLimitIssue(restored))
-      .toBe('settlements[0].forgiveDebtsInTokenIds 33/32');
+      .toBe('settlements[0].forgiveDebts 33/32');
     expect(() => assertJBatchWithinContractLimits(restored, 'restored batch'))
       .toThrow(
-        'J_BATCH_LIMIT_EXCEEDED: restored batch: settlements[0].forgiveDebtsInTokenIds 33/32',
+        'J_BATCH_LIMIT_EXCEEDED: restored batch: settlements[0].forgiveDebts 33/32',
       );
   });
 });

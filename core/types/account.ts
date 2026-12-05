@@ -602,11 +602,18 @@ export interface SettlementDiff {
  * - r2r: proposer's reserve → counterparty's reserve
  * - forgive: forgive debt in this token
  */
+export interface DebtForgiveness {
+  leftIsDebtor: boolean;
+  tokenId: number;
+  debtIndex: number;
+  createdSeq: bigint;
+}
+
 export type SettlementOp =
   | { type: 'r2c';     tokenId: number; amount: bigint }  // Proposer reserve → collateral
   | { type: 'c2r';     tokenId: number; amount: bigint }  // Collateral → proposer reserve
   | { type: 'r2r';     tokenId: number; amount: bigint }  // Proposer reserve → counterparty reserve
-  | { type: 'forgive'; tokenId: number }                   // Forgive debt in this token
+  | { type: 'forgive'; leftIsDebtor: boolean; tokenId: number; debtIndex: number; createdSeq: bigint } // Forgive exact queued debt slot
   | { type: 'rawDiff'; tokenId: number; leftDiff: bigint; rightDiff: bigint; collateralDiff: bigint; ondeltaDiff: bigint };  // V1 escape hatch for complex settlements
 
 /**
@@ -623,7 +630,7 @@ export interface SettlementWorkspace {
   workspaceHash: string;
   ops: SettlementOp[];                        // Typed operations (compiled to diffs at approve)
   compiledDiffs?: SettlementDiff[];           // Cached at approve time
-  compiledForgiveTokenIds?: number[];         // Cached at approve time
+  compiledForgiveDebts?: DebtForgiveness[];   // Cached at approve time
 
   // Hanko signatures
   leftHanko?: HankoString;                    // Left's signature on settlement

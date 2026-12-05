@@ -436,7 +436,7 @@ describe('EntityRegistry board rotation grace', function () {
         leftEntity: initiatorIsLeft ? initiator : entityId,
         rightEntity: initiatorIsLeft ? entityId : initiator,
         diffs: settlementDiffs,
-        forgiveDebtsInTokenIds: [],
+        forgiveDebts: [],
         sig,
         nonce: 2n,
       }],

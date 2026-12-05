@@ -21,7 +21,7 @@ library HankoEncoding {
     bytes memory accountKey,
     uint256 nonce,
     SettlementDiff[] memory diffs,
-    uint256[] memory forgiveDebtsInTokenIds
+    DebtForgiveness[] memory forgiveDebts
   ) internal pure returns (bytes memory) {
     return abi.encode(
       MessageType.CooperativeUpdate,
@@ -30,7 +30,7 @@ library HankoEncoding {
       accountKey,
       nonce,
       diffs,
-      forgiveDebtsInTokenIds
+      forgiveDebts
     );
   }
 

@@ -88,10 +88,10 @@ library XlnHanko {
     bytes memory acctKey,
     uint256 nonce,
     SettlementDiff[] memory diffs,
-    uint256[] memory forgiveDebtsInTokenIds
+    DebtForgiveness[] memory forgiveDebts
   ) internal view returns (bytes32) {
     return keccak256(HankoEncoding.encodeCooperativeUpdate(
-      block.chainid, depository, acctKey, nonce, diffs, forgiveDebtsInTokenIds
+      block.chainid, depository, acctKey, nonce, diffs, forgiveDebts
     ));
   }
 

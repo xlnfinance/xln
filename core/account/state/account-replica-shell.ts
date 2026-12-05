@@ -53,9 +53,9 @@ const copyWorkspace = (workspace: SettlementWorkspace): SettlementWorkspace => (
   ...workspace,
   ops: copyArray(workspace.ops),
   ...(workspace.compiledDiffs === undefined ? {} : { compiledDiffs: copyArray(workspace.compiledDiffs) }),
-  ...(workspace.compiledForgiveTokenIds === undefined
+  ...(workspace.compiledForgiveDebts === undefined
     ? {}
-    : { compiledForgiveTokenIds: copyArray(workspace.compiledForgiveTokenIds) }),
+    : { compiledForgiveDebts: copyArray(workspace.compiledForgiveDebts) }),
   ...(workspace.postSettlementDisputeProof === undefined
     ? {}
     : { postSettlementDisputeProof: copyRecord(workspace.postSettlementDisputeProof) }),

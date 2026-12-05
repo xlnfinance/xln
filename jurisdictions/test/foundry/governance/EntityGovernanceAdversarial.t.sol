@@ -307,6 +307,102 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     assertEq(prop, newBoardHash);
   }
 
+  /// @notice 4) DIVIDEND release into Depository keeps issuer's own Depository reserve
+  ///         excluded from circulating denominator, letting external holders pass >50%.
+  function test_dgcl160cCirculatingDividendOwnDepositoryReserveExcluded() public {
+    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
+    uint256 totalDiv = ep.TOTAL_DIVIDEND_SUPPLY();
+    (, uint256 divTokenId) = ep.getTokenIds(entityNum);
+
+    // Release 40% DIVIDEND into Depository (stays in entityId's OWN reserve); distribute 16% to signer[0] and 14% to signer[1].
+    {
+      uint256 rNonce = ep.entityActionNonces(entityId) + 1;
+      bytes32 rHash = ep.computeReleaseControlSharesHankoHash(
+        entityNum, address(dep), 0, (totalDiv * 40) / 100, "div-seed", rNonce
+      );
+      ep.releaseControlShares(
+        entityNum, address(dep), 0, (totalDiv * 40) / 100, "div-seed", _signHanko(entityId, BOARD_PK, rHash)
+      );
+    }
+    uint256 internalDivId = dep.getTokensLength() - 1;
+    assertEq(dep.reserveBalanceAt(entityId, internalDivId, uint48(block.timestamp)), (totalDiv * 40) / 100);
+    {
+      uint256 tNonce0 = ep.entityActionNonces(entityId) + 1;
+      bytes32 tHash0 = ep.computeEntityTransferHankoHash(entityNum, signer[0], divTokenId, (totalDiv * 16) / 100, tNonce0);
+      ep.entityTransferTokens(entityNum, signer[0], divTokenId, (totalDiv * 16) / 100, _signHanko(entityId, BOARD_PK, tHash0));
+
+      uint256 tNonce1 = ep.entityActionNonces(entityId) + 1;
+      bytes32 tHash1 = ep.computeEntityTransferHankoHash(entityNum, signer[1], divTokenId, (totalDiv * 14) / 100, tNonce1);
+      ep.entityTransferTokens(entityNum, signer[1], divTokenId, (totalDiv * 14) / 100, _signHanko(entityId, BOARD_PK, tHash1));
+    }
+
+    vm.warp(block.timestamp + 10);
+    uint256 bNonce = ep.boardActionNonces(entityId) + 1;
+    bytes32 digest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.DIVIDEND, bNonce);
+
+    // Effective circulating = 30% (16% + 14%), since 30% is in entityTreasury and 40% is in issuer's own Depository reserve.
+    // 14% <= 15% (half of 30% circulating) -> REVERT!
+    vm.expectRevert(EntityRegistry.InsufficientShareSupport.selector);
+    ep.proposeBoard(entityId, newBoardHash, ProposerType.DIVIDEND, _sortedSingle(_signRaw(pk[1], digest)));
+
+    // 16% > 15% (half of 30% circulating) -> PASS!
+    ep.proposeBoard(entityId, newBoardHash, ProposerType.DIVIDEND, _sortedSingle(_signRaw(pk[0], digest)));
+    (, , bytes32 prop, ) = ep.getEntityInfo(entityId);
+    assertEq(prop, newBoardHash);
+  }
+
+  /// @notice Foundation-listing a Class B DIVIDEND token directly populates `dividendReserveTokenIds`
+  ///         without waiting for `syncControlReserveToken`, excluding issuer's Depository reserve.
+  function test_foundationRegisterDividendRecordsReserveTokenIdWithoutSync() public {
+    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
+    uint256 totalDiv = ep.TOTAL_DIVIDEND_SUPPLY();
+    (, uint256 divTokenId) = ep.getTokenIds(entityNum);
+
+    // Register Class B DIVIDEND share token directly through Foundation governance
+    // (without calling syncControlReserveToken).
+    {
+      bytes32 foundationId = bytes32(uint256(1));
+      uint256 fNonce = ep.entityActionNonces(foundationId) + 1;
+      bytes32 actionHash = ep.computeFoundationActionHash(
+        ep.FOUNDATION_REGISTER_TOKEN(),
+        keccak256(abi.encode(address(dep), uint8(2), address(ep), divTokenId)),
+        fNonce
+      );
+      (uint8 v, bytes32 r, bytes32 s) = vm.sign(FOUNDATION_PK, actionHash);
+      ep.foundationRegisterExternalToken(
+        address(dep), 2, address(ep), divTokenId, XlnHanko.encodeSingleSignerHanko(foundationId, v, r, s), fNonce
+      );
+    }
+
+    // Move 40% DIVIDEND into issuer's own Depository reserve without calling syncControlReserveToken,
+    // plus 16% to signer[0] and 14% to signer[1]: issuer's Depository reserve must still be excluded.
+    {
+      uint256 rNonce = ep.entityActionNonces(entityId) + 1;
+      bytes32 rHash = ep.computeReleaseControlSharesHankoHash(
+        entityNum, address(dep), 0, (totalDiv * 40) / 100, "div-foundation-seed", rNonce
+      );
+      ep.releaseControlShares(
+        entityNum, address(dep), 0, (totalDiv * 40) / 100, "div-foundation-seed", _signHanko(entityId, BOARD_PK, rHash)
+      );
+      uint256 tNonce0 = ep.entityActionNonces(entityId) + 1;
+      bytes32 tHash0 = ep.computeEntityTransferHankoHash(entityNum, signer[0], divTokenId, (totalDiv * 16) / 100, tNonce0);
+      ep.entityTransferTokens(entityNum, signer[0], divTokenId, (totalDiv * 16) / 100, _signHanko(entityId, BOARD_PK, tHash0));
+
+      uint256 tNonce1 = ep.entityActionNonces(entityId) + 1;
+      bytes32 tHash1 = ep.computeEntityTransferHankoHash(entityNum, signer[1], divTokenId, (totalDiv * 14) / 100, tNonce1);
+      ep.entityTransferTokens(entityNum, signer[1], divTokenId, (totalDiv * 14) / 100, _signHanko(entityId, BOARD_PK, tHash1));
+    }
+
+    vm.warp(block.timestamp + 10);
+    uint256 bNonce = ep.boardActionNonces(entityId) + 1;
+    bytes32 digest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.DIVIDEND, bNonce);
+    vm.expectRevert(EntityRegistry.InsufficientShareSupport.selector);
+    ep.proposeBoard(entityId, newBoardHash, ProposerType.DIVIDEND, _sortedSingle(_signRaw(pk[1], digest)));
+    ep.proposeBoard(entityId, newBoardHash, ProposerType.DIVIDEND, _sortedSingle(_signRaw(pk[0], digest)));
+    (, , bytes32 prop, ) = ep.getEntityInfo(entityId);
+    assertEq(prop, newBoardHash);
+  }
+
   /// @notice Zero Circulating Supply: when 100% of CONTROL sits in treasury + issuer's own
   ///         Depository reserve (0 external shares), voting MUST revert `NoCirculatingShares`.
   function test_zeroCirculatingControlReverts() public {

@@ -330,7 +330,7 @@ export interface BrowserVMProvider {
     initiatorEntityId: string,
     counterpartyEntityId: string,
     diffs: SettlementDiff[],
-    forgiveDebtsInTokenIds?: number[]
+    forgiveDebts?: Array<{ leftIsDebtor: boolean; tokenId: number; debtIndex: number; createdSeq: bigint }>
   ): Promise<string>;
 }
 

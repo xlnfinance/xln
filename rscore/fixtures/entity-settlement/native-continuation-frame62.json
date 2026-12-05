@@ -40,7 +40,7 @@
         "tokenId": 1
       }
     ],
-    "compiledForgiveTokenIds": [],
+    "compiledForgiveDebts": [],
     "createdAt": 1791408516239,
     "executorIsLeft": true,
     "lastModifiedByLeft": true,

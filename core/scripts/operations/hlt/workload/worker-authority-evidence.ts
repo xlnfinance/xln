@@ -439,7 +439,11 @@ export const materializeSettlementRevisionEvidence = async (options: Readonly<{
   const before = await readHubAccountSettlementView(hub, hubEntityId, counterpartyEntityId);
   await hubCommand('hlt-authority-settle-propose-forgive', {
     type: 'settle_propose',
-    data: { counterpartyEntityId, ops: [{ type: 'forgive', tokenId }], memo: 'hlt-authority-revision-v1' },
+    data: {
+      counterpartyEntityId,
+      ops: [{ type: 'forgive', leftIsDebtor: true, tokenId, debtIndex: 0, createdSeq: 1n }],
+      memo: 'hlt-authority-revision-v1',
+    },
   });
   const proposed = await waitForHubAccountQuiescence(
     hub, hubEntityId, counterpartyEntityId, before.currentHeight + 1,
@@ -447,7 +451,11 @@ export const materializeSettlementRevisionEvidence = async (options: Readonly<{
   );
   await hubCommand('hlt-authority-settle-update', {
     type: 'settle_update',
-    data: { counterpartyEntityId, ops: [{ type: 'forgive', tokenId }], memo: 'hlt-authority-revision-v2' },
+    data: {
+      counterpartyEntityId,
+      ops: [{ type: 'forgive', leftIsDebtor: true, tokenId, debtIndex: 0, createdSeq: 1n }],
+      memo: 'hlt-authority-revision-v2',
+    },
   });
   const updated = await waitForHubAccountQuiescence(
     hub, hubEntityId, counterpartyEntityId, proposed.currentHeight + 1,

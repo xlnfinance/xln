@@ -56,7 +56,12 @@ fn operation_sections_match_the_typescript_batch_vector() {
             collateral_diff: BigInt::from(-14),
             ondelta_diff: BigInt::from(15),
         }],
-        forgive_debts_in_token_ids: vec![16.into()],
+        forgive_debts: vec![DebtForgiveness {
+            left_is_debtor: true,
+            token_id: 16.into(),
+            debt_index: 0.into(),
+            created_seq: 1.into(),
+        }],
         sig: vec![0xcc],
         nonce: 17.into(),
     });
@@ -95,10 +100,10 @@ fn operation_sections_match_the_typescript_batch_vector() {
             },
         });
     let encoded = encode_j_batch(&batch).expect("encode");
-    assert_eq!(encoded.len(), 2_656);
+    assert_eq!(encoded.len(), 2_752);
     assert_eq!(
         hex::encode(Keccak256::digest(&encoded)),
-        "3b4c644f0b501cc44fd1681eea0bc13588c828832a69c4e3acd35bd7094fb73a"
+        "5985a92f071964aaa5e7fbea1ff6548cf084173b69ec2cf6c496bfcb2d295033"
     );
     assert_eq!(decode_j_batch(&encoded).expect("decode"), batch);
 }

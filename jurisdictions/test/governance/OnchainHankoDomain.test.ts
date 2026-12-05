@@ -17,6 +17,7 @@ import {
   encodeCancelEntityRegistryActionHankoPayload,
   encodeCooperativeUpdateHankoPayload,
   encodeCooperativeUpdateDiff,
+  encodeCooperativeUpdateForgiveness,
   encodeDepositoryBatchHankoPayload,
   encodeDisputeProofHankoPayload,
   encodeEntityTransferHankoPayload,
@@ -134,7 +135,7 @@ describe('canonical on-chain Hanko domains', function () {
     const vector = ONCHAIN_HANKO_VECTOR;
     const accountKey = `${vector.leftEntity}${vector.rightEntity.slice(2)}`;
     const diffs = vector.diffs.map(encodeCooperativeUpdateDiff);
-    const forgiveDebts = [...vector.forgiveDebtsInTokenIds];
+    const forgiveDebts = vector.forgiveDebts.map(encodeCooperativeUpdateForgiveness);
     const fixedVectors = [
       {
         bytes: await hankoCodec.encodeCooperativeUpdateHankoPayloadForDomain(
@@ -363,17 +364,20 @@ describe('canonical on-chain Hanko domains', function () {
     const starterArgumentsHash = `0x${'55'.repeat(32)}`;
     const diffs = [{ tokenId: 9, leftDiff: -7n, rightDiff: 2n, collateralDiff: 5n, ondeltaDiff: -3n }];
 
+    const forgiveInput = [{ leftIsDebtor: true, tokenId: 12, debtIndex: 0, createdSeq: 1n }];
+    const forgiveDebts = forgiveInput.map(encodeCooperativeUpdateForgiveness);
+
     const depositoryDomain = { chainId, depositoryAddress };
     const accountVectors = [
       {
         solidityBytes: await hankoCodec.encodeCooperativeUpdateHankoPayloadForDomain(
-          chainId, depositoryAddress, accountKey, 7, diffs.map(encodeCooperativeUpdateDiff), [12],
+          chainId, depositoryAddress, accountKey, 7, diffs.map(encodeCooperativeUpdateDiff), forgiveDebts,
         ),
         solidityHash: await hankoCodec.computeCooperativeUpdateHankoHashForDomain(
-          chainId, depositoryAddress, accountKey, 7, diffs.map(encodeCooperativeUpdateDiff), [12],
+          chainId, depositoryAddress, accountKey, 7, diffs.map(encodeCooperativeUpdateDiff), forgiveDebts,
         ),
-        tsBytes: encodeCooperativeUpdateHankoPayload(depositoryDomain, accountKey, 7, diffs, [12]),
-        tsHash: hashCooperativeUpdateHankoPayload(depositoryDomain, accountKey, 7, diffs, [12]),
+        tsBytes: encodeCooperativeUpdateHankoPayload(depositoryDomain, accountKey, 7, diffs, forgiveInput),
+        tsHash: hashCooperativeUpdateHankoPayload(depositoryDomain, accountKey, 7, diffs, forgiveInput),
       },
       {
         solidityBytes: await hankoCodec.encodeDisputeProofHankoPayloadForDomain(

@@ -35,10 +35,10 @@ contract HankoCodec {
     bytes memory accountKey,
     uint256 nonce,
     SettlementDiff[] memory diffs,
-    uint256[] memory forgiveDebtsInTokenIds
+    DebtForgiveness[] memory forgiveDebts
   ) external pure returns (bytes memory) {
     return HankoEncoding.encodeCooperativeUpdate(
-      chainId, contractAddress, accountKey, nonce, diffs, forgiveDebtsInTokenIds
+      chainId, contractAddress, accountKey, nonce, diffs, forgiveDebts
     );
   }
 
@@ -48,10 +48,10 @@ contract HankoCodec {
     bytes memory accountKey,
     uint256 nonce,
     SettlementDiff[] memory diffs,
-    uint256[] memory forgiveDebtsInTokenIds
+    DebtForgiveness[] memory forgiveDebts
   ) external pure returns (bytes32) {
     return keccak256(HankoEncoding.encodeCooperativeUpdate(
-      chainId, contractAddress, accountKey, nonce, diffs, forgiveDebtsInTokenIds
+      chainId, contractAddress, accountKey, nonce, diffs, forgiveDebts
     ));
   }
 

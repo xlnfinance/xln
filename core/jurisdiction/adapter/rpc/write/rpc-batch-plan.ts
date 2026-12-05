@@ -87,7 +87,7 @@ export const planRpcBatchSubmission = (
   const normalizedEntityId = toEntityId(jTx.entityId);
   for (const settlement of batch.settlements) {
     if (
-      (settlement.diffs.length > 0 || settlement.forgiveDebtsInTokenIds.length > 0) &&
+      (settlement.diffs.length > 0 || settlement.forgiveDebts.length > 0) &&
       settlement.sig === '0x'
     ) {
       return { kind: 'reject', error: 'Settlement missing hanko sig' };

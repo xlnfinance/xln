@@ -235,7 +235,7 @@ contract DepositoryHandler is CommonBase, StdCheats, StdUtils {
 
     bytes memory key = XlnHanko.accountKey(me, other);
     uint256 nonce = _accountNonce(me, other) + 1;
-    bytes32 h = XlnHanko.cooperativeUpdateHash(address(dep), key, nonce, diffs, new uint256[](0));
+    bytes32 h = XlnHanko.cooperativeUpdateHash(address(dep), key, nonce, diffs, new DebtForgiveness[](0));
 
     Batch memory b = XlnHanko.emptyBatch();
     b.collateralToReserve = new CollateralToReserve[](1);
@@ -278,12 +278,20 @@ contract DepositoryHandler is CommonBase, StdCheats, StdUtils {
       ondeltaDiff: WideMath.movement(collateralDiff)
     });
 
-    uint256[] memory forgiveIds = new uint256[](forgive ? 1 : 0);
-    if (forgive) forgiveIds[0] = t;
+    DebtForgiveness[] memory forgives = new DebtForgiveness[](0);
+    if (forgive) {
+      uint256 head = dep._debtIndex(me, t);
+      try dep._debts(me, t, head) returns (bytes32 cred, Uint512 memory amt, uint64, uint192 seq) {
+        if (cred == other && !WideMath.isZero(amt)) {
+          forgives = new DebtForgiveness[](1);
+          forgives[0] = DebtForgiveness({ leftIsDebtor: me < other, tokenId: t, debtIndex: head, createdSeq: seq });
+        }
+      } catch {}
+    }
 
     bytes memory key = XlnHanko.accountKey(me, other);
     uint256 nonce = _accountNonce(me, other) + 1;
-    bytes32 h = XlnHanko.cooperativeUpdateHash(address(dep), key, nonce, diffs, forgiveIds);
+    bytes32 h = XlnHanko.cooperativeUpdateHash(address(dep), key, nonce, diffs, forgives);
 
     Batch memory b = XlnHanko.emptyBatch();
     b.settlements = new Settlement[](1);
@@ -291,7 +299,7 @@ contract DepositoryHandler is CommonBase, StdCheats, StdUtils {
       leftEntity: left,
       rightEntity: right,
       diffs: diffs,
-      forgiveDebtsInTokenIds: forgiveIds,
+      forgiveDebts: forgives,
       sig: _hanko(cp, h),
       nonce: nonce
     });
@@ -318,7 +326,7 @@ contract DepositoryHandler is CommonBase, StdCheats, StdUtils {
     });
     uint256 nonce = _accountNonce(me, other) + 1;
     bytes32 h = XlnHanko.cooperativeUpdateHash(
-      address(dep), XlnHanko.accountKey(me, other), nonce, diffs, new uint256[](0)
+      address(dep), XlnHanko.accountKey(me, other), nonce, diffs, new DebtForgiveness[](0)
     );
     leg = CollateralToReserve({
       counterparty: other, tokenId: t, amount: amount, nonce: nonce, sig: _hanko(cp, h)

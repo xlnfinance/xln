@@ -377,9 +377,7 @@ test('real enforcement, cursor advance, queue reset and index-0 reuse: every fol
     pairs: [a, b, c].map(party => ({ entity: party.entityId, amount: 300n })),
   });
   const signedCollateral = prepareSignedBatch(collateral, debtor.entityId, debtor.wallet.privateKey, BigInt(CHAIN_ID), depository, 0n);
-  await jAdapter.processBatch(signedCollateral.encodedBatch, signedCollateral.hankoData, signedCollateral.nextNonce);
-
-  // Deltas -300/-200/-50: A takes the 100 spendable reserve and is owed 200
+  await jAdapter.processBatch(debtor.entityId, signedCollateral.encodedBatch, signedCollateral.hankoData, signedCollateral.nextNonce);
   // (index 0), B is owed 200 (index 1), C finalizes only after the reset.
   const finalizeA = await startShortfallDispute(jAdapter, CHAIN_ID, debtor, a, -600n, 'a1');
   const finalizeB = await startShortfallDispute(jAdapter, CHAIN_ID, debtor, b, -500n, 'b1');
@@ -492,32 +490,36 @@ test('real signed DebtForgiven: cursor advance then queue reset; every fold step
   ] });
   expect(created.active).toBe(2n);
 
-  // The creditor signs a token-only settlement over the next account nonce; the debtor submits it.
+  // The creditor signs a targeted indexed settlement over the next account nonce; the debtor submits it.
   let debtorNonce = 0n;
-  const forgiveBy = async (creditor: Party) => {
+  const forgiveBy = async (creditor: Party, debtIndex: number, createdSeq: bigint) => {
     const account = { leftEntity: debtor.entityId, rightEntity: creditor.entityId };
     const nonce = Number((await jAdapter.getAccountInfo(debtor.entityId, creditor.entityId)).nonce) + 1;
-    const hash = createSettlementHashWithNonce(account, [], [tokenId], { chainId: CHAIN_ID, depositoryAddress: depository }, nonce);
+    const forgiveDebts = [{ leftIsDebtor: true, tokenId, debtIndex, createdSeq }];
+    const hash = createSettlementHashWithNonce(account, [], forgiveDebts, { chainId: CHAIN_ID, depositoryAddress: depository }, nonce);
     const batch = createEmptyBatch();
     batch.settlements.push({
       ...account,
       diffs: [],
-      forgiveDebtsInTokenIds: [tokenId],
+      forgiveDebts,
       sig: buildSingleSignerHanko(creditor.entityId, hash, creditor.wallet.privateKey),
       nonce,
     });
     return prepareSignedBatch(batch, debtor.entityId, debtor.wallet.privateKey, BigInt(CHAIN_ID), depository, debtorNonce);
   };
 
-  // FIFO: Y cannot forgive past X's head; the whole signed settlement reverts.
-  const early = await forgiveBy(y);
-  const failure = await jAdapter.depository.processBatch.staticCall(early.encodedBatch, early.hankoData, early.nextNonce)
+  // Wrong createdSeq / wrong slot creditor cannot forgive; the whole signed settlement reverts.
+  const wrongSeq = await forgiveBy(y, 1, 999_999n);
+  const failure = await jAdapter.depository.processBatch.staticCall(debtor.entityId, wrongSeq.encodedBatch, wrongSeq.hankoData, wrongSeq.nextNonce)
     .then(() => null, (error: unknown) => error);
   expect(failure instanceof Error ? failure.message : '').toContain('E2');
 
-  // X forgives the head: the entry is deleted and the cursor advances to 1 of 2.
-  const signedX = await forgiveBy(x);
-  await jAdapter.processBatch(signedX.encodedBatch, signedX.hankoData, signedX.nextNonce);
+  const createdSeqX = need(created.out.find(entry => entry.creditor === x.entityId), 'debt X').createdSeq;
+  const createdSeqY = need(created.out.find(entry => entry.creditor === y.entityId), 'debt Y').createdSeq;
+
+  // X forgives slot 0: the entry is deleted and the cursor advances to 1 of 2.
+  const signedX = await forgiveBy(x, 0, createdSeqX);
+  await jAdapter.processBatch(debtor.entityId, signedX.encodedBatch, signedX.hankoData, signedX.nextNonce);
   debtorNonce = signedX.nextNonce;
   const advanced = await step();
   expect(advanced.queue).toEqual({ cursor: 1n, length: 2n, outstanding: 100n, entries: [{ index: 1, creditor: y.entityId, amount: 100n }] });
@@ -527,9 +529,9 @@ test('real signed DebtForgiven: cursor advance then queue reset; every fold step
   expect(advanced.states.get(x.entityId)?.inDebtsByToken).toBeUndefined();
   expect(advanced.states.get(y.entityId)?.inDebtsByToken?.get(tokenId)?.size).toBe(1);
 
-  // Y forgives the last entry: the queue is deleted and the cursor reset.
-  const signedY = await forgiveBy(y);
-  await jAdapter.processBatch(signedY.encodedBatch, signedY.hankoData, signedY.nextNonce);
+  // Y forgives slot 1: the queue is deleted and the cursor reset.
+  const signedY = await forgiveBy(y, 1, createdSeqY);
+  await jAdapter.processBatch(debtor.entityId, signedY.encodedBatch, signedY.hankoData, signedY.nextNonce);
   const reset = await step();
   expect(reset.queue).toBeUndefined();
   expect(reset.active).toBe(0n);
@@ -637,16 +639,16 @@ test('same creditor, index 0 and amount recreated in the SAME block: the retired
   const sent: string[] = [];
   await provider.send('evm_setAutomine', [false]);
   try {
-    const batch = async (signed: { encodedBatch: string; hankoData: string; nextNonce: bigint }) => {
-      const tx = await jAdapter.depository.processBatch(signed.encodedBatch, signed.hankoData, signed.nextNonce, { nonce: txNonce++, gasLimit: 8_000_000n });
+    const batch = async (entityId: string, signed: { encodedBatch: string; hankoData: string; nextNonce: bigint }) => {
+      const tx = await jAdapter.depository.processBatch(entityId, signed.encodedBatch, signed.hankoData, signed.nextNonce, { nonce: txNonce++, gasLimit: 8_000_000n });
       sent.push(tx.hash);
     };
-    await batch(first.start);
-    await batch(first.accept);
+    await batch(creditor.entityId, first.start);
+    await batch(debtor.entityId, first.accept);
     sent.push((await jAdapter.depository.mintToReserve(debtor.entityId, tokenId, 120n, { nonce: txNonce++, gasLimit: 1_000_000n })).hash);
     sent.push((await jAdapter.depository.enforceDebts(debtor.entityId, tokenId, 0, { nonce: txNonce++, gasLimit: 2_000_000n })).hash);
-    await batch(second.start);
-    await batch(second.accept);
+    await batch(creditor.entityId, second.start);
+    await batch(debtor.entityId, second.accept);
     await provider.send('evm_mine', []);
   } finally {
     await provider.send('evm_setAutomine', [true]);
@@ -748,7 +750,7 @@ test('a debtor batch finalizes one dispute; a collateral return between two shor
   collateral.reserveToCollateral.push({ tokenId, receivingEntity: debtor.entityId, pairs: [{ entity: y.entityId, amount: 100n }] });
   const signedCollateral = prepareSignedBatch(collateral, debtor.entityId, debtor.wallet.privateKey, BigInt(CHAIN_ID), depository,
     BigInt(await jAdapter.depository.entityNonces(debtor.entityId)));
-  await jAdapter.processBatch(signedCollateral.encodedBatch, signedCollateral.hankoData, signedCollateral.nextNonce);
+  await jAdapter.processBatch(debtor.entityId, signedCollateral.encodedBatch, signedCollateral.hankoData, signedCollateral.nextNonce);
 
   // Each counterparty starts over a debtor-signed state: X -60, Y 0 (the debtor
   // keeps its 100 collateral), Z -90.
@@ -759,7 +761,7 @@ test('a debtor batch finalizes one dispute; a collateral return between two shor
   for (const { creditor, start } of disputes) {
     const nonce = BigInt(await jAdapter.depository.entityNonces(creditor.entityId));
     const signed = prepareSignedBatch(start, creditor.entityId, creditor.wallet.privateKey, BigInt(CHAIN_ID), depository, nonce);
-    await jAdapter.processBatch(signed.encodedBatch, signed.hankoData, signed.nextNonce);
+    await jAdapter.processBatch(creditor.entityId, signed.encodedBatch, signed.hankoData, signed.nextNonce);
   }
 
   // One batch may finalize at most one dispute (DepositoryBounds, E10), so a
@@ -767,7 +769,7 @@ test('a debtor batch finalizes one dispute; a collateral return between two shor
   const combined = createEmptyBatch();
   for (const dispute of disputes) combined.disputeFinalizations.push(...dispute.accept.disputeFinalizations);
   const signedCombined = prepareSignedBatch(combined, debtor.entityId, debtor.wallet.privateKey, BigInt(CHAIN_ID), depository, signedCollateral.nextNonce);
-  const tooMany = await jAdapter.depository.processBatch.staticCall(signedCombined.encodedBatch, signedCombined.hankoData, signedCombined.nextNonce)
+  const tooMany = await jAdapter.depository.processBatch.staticCall(debtor.entityId, signedCombined.encodedBatch, signedCombined.hankoData, signedCombined.nextNonce)
     .then(() => null, (error: unknown) => error);
   expect(tooMany instanceof Error ? tooMany.message : '').toContain('E10()');
 
@@ -783,7 +785,7 @@ test('a debtor batch finalizes one dispute; a collateral return between two shor
     for (const dispute of disputes) {
       const signed = prepareSignedBatch(dispute.accept, debtor.entityId, debtor.wallet.privateKey, BigInt(CHAIN_ID), depository, entityNonce);
       entityNonce = signed.nextNonce;
-      sent.push((await jAdapter.depository.processBatch(signed.encodedBatch, signed.hankoData, signed.nextNonce, { nonce: txNonce++, gasLimit: 8_000_000n })).hash);
+      sent.push((await jAdapter.depository.processBatch(debtor.entityId, signed.encodedBatch, signed.hankoData, signed.nextNonce, { nonce: txNonce++, gasLimit: 8_000_000n })).hash);
     }
     await provider.send('evm_mine', []);
   } finally {

@@ -121,7 +121,8 @@ pub fn decode_hash_ladder_ratio(binary: &str) -> Result<u64, String> {
 }
 pub use tx::handlers::rebalance::{BilateralRebalanceFeePolicy, RebalanceFeePolicySnapshot};
 pub use tx::handlers::settlement::{
-    PreparedSettlementDiff, PreparedSettlementExecution, SettlementHankoDraft,
+    PreparedDebtForgiveness, PreparedSettlementDiff, PreparedSettlementExecution,
+    SettlementHankoDraft,
     attach_settlement_hanko_witnesses, build_settlement_hanko_draft,
     can_auto_approve_settlement_ops, prepare_settlement_execution, settlement_workspace_body_hash,
     validate_settlement_ops,

@@ -204,16 +204,29 @@ fn decode_diff(mut f: Fields) -> Result<SettlementDiff, JSubmitError> {
     f.done()?;
     Ok(v)
 }
+fn decode_forgive(mut f: Fields) -> Result<DebtForgiveness, JSubmitError> {
+    let left_is_debtor = f.bool()?;
+    let token_id = f.uint()?;
+    let debt_index = f.uint()?;
+    let created_seq = f.uint()?;
+    if created_seq.bits() > 192 {
+        return Err(abi("uint192"));
+    }
+    let v = DebtForgiveness {
+        left_is_debtor,
+        token_id,
+        debt_index,
+        created_seq,
+    };
+    f.done()?;
+    Ok(v)
+}
 fn decode_settlement(mut f: Fields) -> Result<Settlement, JSubmitError> {
     let v = Settlement {
         left_entity: f.word()?,
         right_entity: f.word()?,
         diffs: map_tuples(f.array()?, decode_diff)?,
-        forgive_debts_in_token_ids: f
-            .array()?
-            .into_iter()
-            .map(as_uint)
-            .collect::<Result<_, _>>()?,
+        forgive_debts: map_tuples(f.array()?, decode_forgive)?,
         sig: f.bytes()?,
         nonce: f.uint()?,
     };

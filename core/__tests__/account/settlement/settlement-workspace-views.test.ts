@@ -11,7 +11,7 @@ import {
 
 const unsigned = (): SettlementWorkspace => ({
   workspaceHash: `0x${'11'.repeat(32)}`,
-  ops: [{ type: 'forgive', tokenId: 1 }],
+  ops: [{ type: 'forgive', leftIsDebtor: true, tokenId: 1, debtIndex: 0, createdSeq: 1n }],
   lastModifiedByLeft: true,
   status: 'awaiting_counterparty',
   revision: 1,
@@ -23,7 +23,7 @@ const unsigned = (): SettlementWorkspace => ({
 const pinned = (): SettlementWorkspace => ({
   ...unsigned(),
   compiledDiffs: [],
-  compiledForgiveTokenIds: [1],
+  compiledForgiveDebts: [{ leftIsDebtor: true, tokenId: 1, debtIndex: 0, createdSeq: 1n }],
   settlementHash: `0x${'22'.repeat(32)}`,
   nonceAtSign: 1,
   postSettlementDisputeProof: {
@@ -76,7 +76,7 @@ describe('FinTS settlement workspace phases', () => {
   test('unsigned phase rejects every signed or pinned field', () => {
     const populated: Record<string, unknown> = {
       compiledDiffs: [],
-      compiledForgiveTokenIds: [],
+      compiledForgiveDebts: [],
       leftHanko: 'left',
       rightHanko: 'right',
       settlementHash: 'hash',
@@ -92,8 +92,8 @@ describe('FinTS settlement workspace phases', () => {
     const invalidPatches: Array<readonly [string, Record<string, unknown>]> = [
       ['diffs-missing', { compiledDiffs: undefined }],
       ['diffs-not-array', { compiledDiffs: {} }],
-      ['forgive-missing', { compiledForgiveTokenIds: undefined }],
-      ['forgive-not-array', { compiledForgiveTokenIds: {} }],
+      ['forgive-missing', { compiledForgiveDebts: undefined }],
+      ['forgive-not-array', { compiledForgiveDebts: {} }],
       ['hash-missing', { settlementHash: undefined }],
       ['hash-empty', { settlementHash: '' }],
       ['hash-not-text', { settlementHash: 1 }],

@@ -140,7 +140,7 @@ contract LifecycleTest is XlnFixture {
     });
     uint256 nonce = _accountNonce(me, other) + 1;
     bytes32 h = XlnHanko.cooperativeUpdateHash(
-      address(dep), XlnHanko.accountKey(me, other), nonce, diffs, new uint256[](0)
+      address(dep), XlnHanko.accountKey(me, other), nonce, diffs, new DebtForgiveness[](0)
     );
     return CollateralToReserve({ counterparty: other, tokenId: T, amount: amount, nonce: nonce, sig: _hanko(cp, h) });
   }
@@ -163,12 +163,13 @@ contract LifecycleTest is XlnFixture {
       ondeltaDiff: SignedAmount(false, 0)
     });
     uint256 nonce = _accountNonce(a, b) + 1;
+    DebtForgiveness[] memory emptyForgive = new DebtForgiveness[](0);
     bytes32 h = XlnHanko.cooperativeUpdateHash(
-      address(dep), XlnHanko.accountKey(a, b), nonce, diffs, new uint256[](0)
+      address(dep), XlnHanko.accountKey(a, b), nonce, diffs, emptyForgive
     );
     return Settlement({
       leftEntity: left, rightEntity: right, diffs: diffs,
-      forgiveDebtsInTokenIds: new uint256[](0), sig: _hanko(signerIdx, h), nonce: nonce
+      forgiveDebts: emptyForgive, sig: _hanko(signerIdx, h), nonce: nonce
     });
   }
 
@@ -489,12 +490,13 @@ contract LifecycleTest is XlnFixture {
       collateralDiff: SignedAmount(withdraw != 0, withdraw), ondeltaDiff: allocation
     });
     uint256 nonce = _accountNonce(entity[left], entity[right]) + 1;
+    DebtForgiveness[] memory emptyForgive = new DebtForgiveness[](0);
     bytes32 hash = XlnHanko.cooperativeUpdateHash(
-      address(dep), XlnHanko.accountKey(entity[left], entity[right]), nonce, diffs, new uint256[](0)
+      address(dep), XlnHanko.accountKey(entity[left], entity[right]), nonce, diffs, emptyForgive
     );
     Batch memory batch = XlnHanko.emptyBatch();
     batch.settlements = new Settlement[](1);
-    batch.settlements[0] = Settlement(entity[left], entity[right], diffs, new uint256[](0), _hanko(right, hash), nonce);
+    batch.settlements[0] = Settlement(entity[left], entity[right], diffs, emptyForgive, _hanko(right, hash), nonce);
     assertTrue(_submit(left, batch), "counterparty-authorized wide settlement");
   }
 
@@ -899,5 +901,244 @@ contract LifecycleTest is XlnFixture {
     dep.processBatch(entityA, encoded, hankoA, 1);
     assertEq(dep._reserves(entityA, T), 600);
     assertEq(dep._reserves(entity[1], T), 400);
+  }
+
+  /// @dev Helper to finalize an unsecured debt directly onto `debtor` -> `creditor` for `amount`.
+  function _bookDebt(uint256 debtorIdx, uint256 creditorIdx, uint256 amount) internal {
+    (uint256 nonce, bytes32 pbHash, bytes32 seed) = _startDispute(debtorIdx, creditorIdx,
+      entity[debtorIdx] < entity[creditorIdx] ? -int256(amount) : int256(amount));
+    bool startedByLeft = entity[debtorIdx] < entity[creditorIdx];
+    vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS);
+    assertTrue(_submit(creditorIdx, _timeoutFinalize(debtorIdx, nonce, pbHash, seed,
+      entity[debtorIdx] < entity[creditorIdx] ? -int256(amount) : int256(amount), startedByLeft)));
+  }
+
+  function _forgiveSettlement(
+    uint256 aIdx,
+    uint256 signerIdx,
+    DebtForgiveness[] memory forgives
+  ) internal view returns (Batch memory b) {
+    bytes32 a = entity[aIdx];
+    bytes32 bEnt = entity[signerIdx];
+    (bytes32 left, bytes32 right) = a < bEnt ? (a, bEnt) : (bEnt, a);
+    uint256 nonce = _accountNonce(a, bEnt) + 1;
+    SettlementDiff[] memory diffs = new SettlementDiff[](0);
+    bytes32 h = XlnHanko.cooperativeUpdateHash(address(dep), XlnHanko.accountKey(a, bEnt), nonce, diffs, forgives);
+    b = XlnHanko.emptyBatch();
+    b.settlements = new Settlement[](1);
+    b.settlements[0] = Settlement({
+      leftEntity: left,
+      rightEntity: right,
+      diffs: diffs,
+      forgiveDebts: forgives,
+      sig: _hanko(signerIdx, h),
+      nonce: nonce
+    });
+  }
+
+  /// @notice 1) Indexed bilateral forgiveness clears debt at debtIndex=1 behind debtIndex=0
+  ///         without touching slot 0; later enforceDebts pays slot 0, skips slot 1, and resets O(1).
+  function test_indexedForgivenessMiddleSlotPreservesHeadAndDrainsCleanly() public {
+    // Book slot 0: entity[0] owes entity[2] (Charlie) 300
+    _bookDebt(0, 2, 300);
+    // Book slot 1: entity[0] owes entity[1] (Bob) 500
+    _bookDebt(0, 1, 500);
+    assertEq(dep.activeDebts(entity[0]), 2);
+    assertEq(dep.inActiveDebts(entity[2]), 1);
+    assertEq(dep.inActiveDebts(entity[1]), 1);
+
+    (, , , uint192 seq1) = dep._debts(entity[0], T, 1);
+    DebtForgiveness[] memory forgives = new DebtForgiveness[](1);
+    forgives[0] = DebtForgiveness({
+      leftIsDebtor: entity[0] < entity[1],
+      tokenId: T,
+      debtIndex: 1,
+      createdSeq: seq1
+    });
+
+    assertTrue(_submit(0, _forgiveSettlement(0, 1, forgives)), "middle-slot forgiveness failed");
+
+    // Slot 0 (Charlie) untouched; head remains 0; Bob's counter decremented cleanly.
+    assertEq(dep._debtIndex(entity[0], T), 0);
+    (bytes32 c0, Uint512 memory a0,,) = dep._debts(entity[0], T, 0);
+    assertEq(c0, entity[2]);
+    assertEq(a0.low, 300);
+    (, Uint512 memory a1,,) = dep._debts(entity[0], T, 1);
+    assertEq(a1.low, 0, "forgiven middle slot must be zeroed");
+    assertEq(dep.activeDebts(entity[0]), 1);
+    assertEq(dep.inActiveDebts(entity[1]), 0);
+    assertEq(dep.inActiveDebts(entity[2]), 1);
+
+    // Fund 300 and enforce with maxIterations=1 (one live slot before forgiven trailing slot 1):
+    // Charlie receives 300, debtOutstanding reaches zero, so queue resets to 0 in O(1) without needing another step.
+    dep.mintToReserve(entity[0], T, 300);
+    dep.enforceDebts(entity[0], T, 1);
+    assertEq(dep._reserves(entity[2], T), 300);
+    assertEq(dep._reserves(entity[1], T), 0);
+    assertEq(dep.activeDebts(entity[0]), 0);
+    assertEq(dep.inActiveDebts(entity[2]), 0);
+    assertEq(dep._debtIndex(entity[0], T), 0);
+    vm.expectRevert();
+    dep._debts(entity[0], T, 0);
+  }
+
+  /// @notice 2) Indexed forgiveness rejects zeroed/out-of-range debtIndex, stale createdSeq
+  ///         after slot reuse, wrong creditor, and duplicate (leftIsDebtor, tokenId, debtIndex) with E2.
+  function test_indexedForgivenessValidationGuardsRejectStaleWrongAndDuplicate() public {
+    _bookDebt(0, 1, 200);
+    _bookDebt(0, 2, 300);
+    bool e0IsLeftOf01 = entity[0] < entity[1];
+    (, , , uint192 seq0) = dep._debts(entity[0], T, 0);
+    (, , , uint192 seq1) = dep._debts(entity[0], T, 1);
+
+    // a) Out-of-range index -> E2
+    DebtForgiveness[] memory badOob = new DebtForgiveness[](1);
+    badOob[0] = DebtForgiveness({ leftIsDebtor: e0IsLeftOf01, tokenId: T, debtIndex: 2, createdSeq: seq0 });
+    Batch memory b = _forgiveSettlement(0, 1, badOob);
+    bytes memory enc = abi.encode(b);
+    uint256 bn = dep.entityNonces(entity[0]) + 1;
+    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], enc, bn);
+    vm.expectRevert(bytes4(keccak256("E2()")));
+    dep.processBatch(entity[0], enc, _hanko(0, bh), bn);
+
+    // b) Wrong creditor (pointing at Charlie's slot 1 inside entity0-entity1 settlement) -> E2
+    DebtForgiveness[] memory badCred = new DebtForgiveness[](1);
+    badCred[0] = DebtForgiveness({ leftIsDebtor: e0IsLeftOf01, tokenId: T, debtIndex: 1, createdSeq: seq1 });
+    b = _forgiveSettlement(0, 1, badCred);
+    enc = abi.encode(b);
+    bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], enc, bn);
+    vm.expectRevert(bytes4(keccak256("E2()")));
+    dep.processBatch(entity[0], enc, _hanko(0, bh), bn);
+
+    // c) Duplicate (leftIsDebtor, tokenId, debtIndex) -> E2
+    DebtForgiveness[] memory dup = new DebtForgiveness[](2);
+    dup[0] = DebtForgiveness({ leftIsDebtor: e0IsLeftOf01, tokenId: T, debtIndex: 0, createdSeq: seq0 });
+    dup[1] = dup[0];
+    b = _forgiveSettlement(0, 1, dup);
+    enc = abi.encode(b);
+    bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], enc, bn);
+    vm.expectRevert(bytes4(keccak256("E2()")));
+    dep.processBatch(entity[0], enc, _hanko(0, bh), bn);
+  }
+
+  /// @notice 2b) Stale createdSeq after queue drain + slot 0 reuse reverts with E2.
+  function test_indexedForgivenessRejectsStaleCreatedSeqAfterReuse() public {
+    _bookDebt(0, 1, 200);
+    bool e0IsLeftOf01 = entity[0] < entity[1];
+    (, , , uint192 seq0) = dep._debts(entity[0], T, 0);
+
+    dep.mintToReserve(entity[0], T, 200);
+    dep.enforceDebts(entity[0], T, 10);
+    _bookDebt(0, 1, 150); // new slot 0 has seq > seq0
+
+    DebtForgiveness[] memory stale = new DebtForgiveness[](1);
+    stale[0] = DebtForgiveness({ leftIsDebtor: e0IsLeftOf01, tokenId: T, debtIndex: 0, createdSeq: seq0 });
+    Batch memory b = _forgiveSettlement(0, 1, stale);
+    bytes memory enc = abi.encode(b);
+    uint256 bn = dep.entityNonces(entity[0]) + 1;
+    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], enc, bn);
+    vm.expectRevert(bytes4(keccak256("E2()")));
+    dep.processBatch(entity[0], enc, _hanko(0, bh), bn);
+  }
+
+  /// @notice 3) Mutual forgiveness in both directions for the same tokenId in one Settlement
+  ///         forgives both entries and emits tokenId once in AccountSettled.tokens.
+  function test_mutualForgivenessSameTokenEmitsSingleTokenEntry() public {
+    _bookDebt(0, 1, 250);
+    _bookDebt(1, 0, 175);
+    bool leftIs0 = entity[0] < entity[1];
+    (,,, uint192 seq0) = dep._debts(entity[0], T, 0);
+    (,,, uint192 seq1) = dep._debts(entity[1], T, 0);
+
+    DebtForgiveness[] memory mutual = new DebtForgiveness[](2);
+    mutual[0] = DebtForgiveness({ leftIsDebtor: leftIs0, tokenId: T, debtIndex: 0, createdSeq: seq0 });
+    mutual[1] = DebtForgiveness({ leftIsDebtor: !leftIs0, tokenId: T, debtIndex: 0, createdSeq: seq1 });
+
+    vm.recordLogs();
+    assertTrue(_submit(0, _forgiveSettlement(0, 1, mutual)));
+    assertEq(dep.activeDebts(entity[0]), 0);
+    assertEq(dep.activeDebts(entity[1]), 0);
+
+    Vm.Log[] memory logs = vm.getRecordedLogs();
+    bytes32 sigTopic = keccak256(
+      "AccountSettled((bytes32,bytes32,(uint256,uint256,uint256,uint256,(int256,uint256))[],uint256)[])"
+    );
+    bool checked = false;
+    for (uint256 i = 0; i < logs.length; i++) {
+      if (logs[i].topics[0] == sigTopic) {
+        AccountSettlement[] memory settled = abi.decode(logs[i].data, (AccountSettlement[]));
+        assertEq(settled.length, 1);
+        assertEq(settled[0].tokens.length, 1, "tokenId must be emitted exactly once");
+        assertEq(settled[0].tokens[0].tokenId, T);
+        checked = true;
+      }
+    }
+    assertTrue(checked, "AccountSettled event missing");
+  }
+
+  /// @notice 5) Court reserves JS_SAFE_NONCE_MAX - 1 exclusively for dispute exit:
+  ///         cooperative C2R and _settleDiffs reject nonce == JS_SAFE_NONCE_MAX - 1 (E10),
+  ///         while _disputeStart accepts nonce == JS_SAFE_NONCE_MAX - 1.
+  function test_cooperativeRejectsDisputeExitReservedNonceWhileDisputeStartAccepts() public {
+    uint256 reserved = uint256(type(uint64).max >> 11) - 1; // JS_SAFE_NONCE_MAX - 1
+    // Fast-forward account nonce to reserved - 1 via one cooperative settlement at nonce (reserved - 1)
+    bytes32 left = entity[0] < entity[1] ? entity[0] : entity[1];
+    bytes32 right = entity[0] < entity[1] ? entity[1] : entity[0];
+    SettlementDiff[] memory diffs = new SettlementDiff[](1);
+    diffs[0] = SettlementDiff({
+      tokenId: T,
+      leftDiff: SignedAmount(false, 0),
+      rightDiff: SignedAmount(false, 0),
+      collateralDiff: SignedAmount(false, 0),
+      ondeltaDiff: SignedAmount(false, 0)
+    });
+    bytes memory key = XlnHanko.accountKey(left, right);
+    bytes32 hPre = XlnHanko.cooperativeUpdateHash(address(dep), key, reserved - 1, diffs, new DebtForgiveness[](0));
+    Batch memory bPre = XlnHanko.emptyBatch();
+    bPre.settlements = new Settlement[](1);
+    bPre.settlements[0] = Settlement(left, right, diffs, new DebtForgiveness[](0), _hanko(1, hPre), reserved - 1);
+    assertTrue(_submit(0, bPre), "pre-boundary cooperative settlement failed");
+
+    // Attempt cooperative settlement at `reserved` -> must revert E10
+    bytes32 hCoop = XlnHanko.cooperativeUpdateHash(address(dep), key, reserved, diffs, new DebtForgiveness[](0));
+    Batch memory bCoop = XlnHanko.emptyBatch();
+    bCoop.settlements = new Settlement[](1);
+    bCoop.settlements[0] = Settlement(left, right, diffs, new DebtForgiveness[](0), _hanko(1, hCoop), reserved);
+    bytes memory encCoop = abi.encode(bCoop);
+    uint256 bn = dep.entityNonces(entity[0]) + 1;
+    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], encCoop, bn);
+    vm.expectRevert(bytes4(keccak256("E10()")));
+    dep.processBatch(entity[0], encCoop, _hanko(0, bh), bn);
+
+    // Attempt C2R at `reserved` -> must revert E10
+    bytes32 hC2r = XlnHanko.cooperativeUpdateHash(address(dep), key, reserved, diffs, new DebtForgiveness[](0));
+    Batch memory bC2r = XlnHanko.emptyBatch();
+    bC2r.collateralToReserve = new CollateralToReserve[](1);
+    bC2r.collateralToReserve[0] = CollateralToReserve(entity[1], T, 0, reserved, _hanko(1, hC2r));
+    bytes memory encC2r = abi.encode(bC2r);
+    bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], encC2r, bn);
+    vm.expectRevert(bytes4(keccak256("E10()")));
+    dep.processBatch(entity[0], encC2r, _hanko(0, bh), bn);
+
+    // Attempt disputeStart at `reserved` -> must SUCCEED
+    ProofBody memory pb = _proofBody(keccak256("exit-seed"), T, 0);
+    bytes32 pbHash = keccak256(abi.encode(pb));
+    bool pIsLeft = entity[0] < entity[1];
+    bytes32 dh = XlnHanko.disputeProofHash(address(dep), key, reserved, pIsLeft, pbHash, pb.watchSeed);
+    Batch memory bDisp = XlnHanko.emptyBatch();
+    bDisp.disputeStarts = new InitialDisputeProof[](1);
+    bDisp.disputeStarts[0] = InitialDisputeProof({
+      counterentity: entity[1],
+      nonce: reserved,
+      proposerIsLeft: pIsLeft,
+      proofbodyHash: pbHash,
+      initialProofbody: pb,
+      watchSeed: pb.watchSeed,
+      sig: _hanko(1, dh),
+      starterInitialArguments: "",
+      starterCounterArguments: "",
+      starterCounterProofCommitment: bytes32(0)
+    });
+    assertTrue(_submit(0, bDisp), "disputeStart at reserved boundary must succeed");
   }
 }

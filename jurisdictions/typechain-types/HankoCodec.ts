@@ -50,6 +50,25 @@ export type SettlementDiffStructOutput = [
   ondeltaDiff: SignedAmountStructOutput;
 };
 
+export type DebtForgivenessStruct = {
+  leftIsDebtor: boolean;
+  tokenId: BigNumberish;
+  debtIndex: BigNumberish;
+  createdSeq: BigNumberish;
+};
+
+export type DebtForgivenessStructOutput = [
+  leftIsDebtor: boolean,
+  tokenId: bigint,
+  debtIndex: bigint,
+  createdSeq: bigint
+] & {
+  leftIsDebtor: boolean;
+  tokenId: bigint;
+  debtIndex: bigint;
+  createdSeq: bigint;
+};
+
 export interface HankoCodecInterface extends Interface {
   getFunction(
     nameOrSignature:
@@ -146,7 +165,7 @@ export interface HankoCodecInterface extends Interface {
       BytesLike,
       BigNumberish,
       SettlementDiffStruct[],
-      BigNumberish[]
+      DebtForgivenessStruct[]
     ]
   ): string;
   encodeFunctionData(
@@ -276,7 +295,7 @@ export interface HankoCodecInterface extends Interface {
       BytesLike,
       BigNumberish,
       SettlementDiffStruct[],
-      BigNumberish[]
+      DebtForgivenessStruct[]
     ]
   ): string;
   encodeFunctionData(
@@ -549,7 +568,7 @@ export interface HankoCodec extends BaseContract {
       accountKey: BytesLike,
       nonce: BigNumberish,
       diffs: SettlementDiffStruct[],
-      forgiveDebtsInTokenIds: BigNumberish[]
+      forgiveDebts: DebtForgivenessStruct[]
     ],
     [string],
     "view"
@@ -706,7 +725,7 @@ export interface HankoCodec extends BaseContract {
       accountKey: BytesLike,
       nonce: BigNumberish,
       diffs: SettlementDiffStruct[],
-      forgiveDebtsInTokenIds: BigNumberish[]
+      forgiveDebts: DebtForgivenessStruct[]
     ],
     [string],
     "view"
@@ -874,7 +893,7 @@ export interface HankoCodec extends BaseContract {
       accountKey: BytesLike,
       nonce: BigNumberish,
       diffs: SettlementDiffStruct[],
-      forgiveDebtsInTokenIds: BigNumberish[]
+      forgiveDebts: DebtForgivenessStruct[]
     ],
     [string],
     "view"
@@ -1042,7 +1061,7 @@ export interface HankoCodec extends BaseContract {
       accountKey: BytesLike,
       nonce: BigNumberish,
       diffs: SettlementDiffStruct[],
-      forgiveDebtsInTokenIds: BigNumberish[]
+      forgiveDebts: DebtForgivenessStruct[]
     ],
     [string],
     "view"
