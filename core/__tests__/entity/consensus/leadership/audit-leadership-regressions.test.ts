@@ -702,18 +702,16 @@ describe('audit entity consensus and leadership regressions', () => {
     const relayOuts = await castTimeoutAndDeliver(trio, { frame: cleanPrep1, highQC: highQC1 });
     const relayedFrame = relayOuts.find(o => Boolean(o.proposedFrame?.leader.relayCertificate))!.proposedFrame!;
 
+    const stalePrepHash = `0x${'cd'.repeat(32)}`;
+    const stalePrepDigest = hashEntityBftVoteBody(
+      buildEntityBftVoteBody('prepare', four.entityId, boardHash, 'genesis', 1, 0, stalePrepHash),
+    );
     const v4WithStaleLock: EntityReplica = {
       ...v4.replica,
-      lockedQC: {
-        phase: 'prepare',
-        entityId: four.entityId,
-        boardHash,
-        parentFrameHash: 'genesis',
-        height: 1,
-        view: 0,
-        frameHash: `0x${'cd'.repeat(32)}`,
-        votes: new Map([[v4.signerId, '0x01']]),
-      },
+      lockedQC: buildEntityBftQC(
+        buildEntityBftVoteBody('prepare', four.entityId, boardHash, 'genesis', 1, 0, stalePrepHash),
+        new Map(trio.map(n => [n.signerId, signAccountFrame(n.env, n.signerId, stalePrepDigest)])),
+      ),
     };
     // Verify lockedQC round-trips through snapshot & StorageReplicaMeta!
     const metaDecoded = validateStorageReplicaMeta(
@@ -734,7 +732,7 @@ describe('audit entity consensus and leadership regressions', () => {
     expect(v4OverrideRes.outcome).toEqual({ kind: 'committed' });
     expect(v4OverrideRes.workingReplica.proposal?.hash.toLowerCase()).toBe(fView1.hash.toLowerCase());
 
-    // 5) Multi-signer commit with empty hankos cannot override conflicting lockedFrame without CommitQC.
+    // 5) Multi-signer commit with empty hankos cannot override conflicting lockedFrame OR frame-less lockedQC without CommitQC.
     const commitNoHankos = structuredClone(f0);
     delete commitNoHankos.hankos;
     commitNoHankos.collectedSigs = new Map(
@@ -756,5 +754,43 @@ describe('audit entity consensus and leadership regressions', () => {
       proposedFrame: commitNoHankos,
     });
     expect(overrideReject.outcome).toEqual({ kind: 'rejected', code: 'COMMIT_QC_REQUIRED_FOR_OVERRIDE' });
+
+    const framelessLockReject = await applyEntityInput(v4.env, v4WithStaleLock, {
+      entityId: four.entityId,
+      signerId: v4.signerId,
+      proposedFrame: structuredClone(commitNoHankos),
+    });
+    expect(framelessLockReject.outcome).toEqual({ kind: 'rejected', code: 'COMMIT_QC_REQUIRED_FOR_OVERRIDE' });
+
+    // 6) Wave-3: Late stale-view CommitQC returns noop without overwriting active view commitQC; foreign vote spam does not evict verified buffer slots.
+    const lateCommitBody = buildEntityBftVoteBody('commit', four.entityId, boardHash, 'genesis', 1, 0, fView1.hash);
+    const lateCommitDigest = hashEntityBftVoteBody(lateCommitBody);
+    const staleCommitQC = buildEntityBftQC(
+      lateCommitBody,
+      new Map(trio.map(n => [n.signerId, signAccountFrame(n.env, n.signerId, lateCommitDigest)])),
+    );
+    const lateRes = await applyEntityInput(v4.env, v4OverrideRes.workingReplica, {
+      entityId: four.entityId,
+      signerId: v4.signerId,
+      bftMessage: { kind: 'qc', qc: staleCommitQC },
+    });
+    expect(lateRes.outcome).toEqual({ kind: 'noop', reason: 'BFT_QC_STALE_VIEW' });
+    expect(lateRes.workingReplica.commitQC).toBeUndefined();
+
+    // Forged lockedQC fails cryptographic verification on checkpoint restore.
+    const { verifyRestoredEntityLockedQC } = await import('../../../../entity/consensus/leader/bft-votes');
+    expect(verifyRestoredEntityLockedQC(v4.env, v4.replica.state, {
+      phase: 'prepare',
+      entityId: four.entityId,
+      boardHash,
+      parentFrameHash: 'genesis',
+      height: 1,
+      view: 0,
+      frameHash: stalePrepHash,
+      votes: new Map([[v4.signerId, '0x01']]),
+    })).toBe(false);
+    const validLockedQC = v4WithStaleLock.lockedQC;
+    if (!validLockedQC) throw new Error('TEST_VALID_LOCKED_QC_MISSING');
+    expect(verifyRestoredEntityLockedQC(v4.env, v4.replica.state, validLockedQC)).toBe(true);
   });
 });

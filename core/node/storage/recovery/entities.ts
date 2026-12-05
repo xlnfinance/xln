@@ -7,7 +7,11 @@ import {
 } from '../../../jurisdiction/machine/local-history';
 import { assertCertifiedRegistrationEvidenceStore } from '../../../jurisdiction/machine/registration-evidence';
 import { restoreJPrefixRound } from '../../../jurisdiction/machine/history/j-prefix-consensus';
-import { cloneEntityBftQC, cloneEntityBftVotedViews } from '../../../entity/consensus/leader/bft-votes';
+import {
+  cloneEntityBftQC,
+  cloneEntityBftVotedViews,
+  verifyRestoredEntityLockedQC,
+} from '../../../entity/consensus/leader/bft-votes';
 import type { EntityReplica, EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import {
@@ -100,6 +104,9 @@ const installPersistedEntityReplicas = async (
       // work belongs in their overlays/candidates and must never clone the
       // unbounded Account or orderbook collections during recovery.
       const replicaState = persistedReplicaState;
+      if (meta?.lockedQC && meta.lockedQC.height > replicaState.height && !verifyRestoredEntityLockedQC(env, replicaState, meta.lockedQC)) {
+        throw new Error(`STORAGE_RESTORE_LOCKED_QC_INVALID:${entityId}:${signerId}`);
+      }
       // Process-local private keys are rederived from the authoritative
       // Runtime snapshot seed map after all persisted replicas are installed,
       // then asserted before the recovered Runtime can be returned or used.

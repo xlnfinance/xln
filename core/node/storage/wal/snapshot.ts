@@ -124,6 +124,8 @@ export const buildCanonicalEntityReplicaSnapshot = (
       : {}),
     ...(replica.position ? { position: replica.position } : {}),
     ...(replica.hankoWitness ? { hankoWitness: replica.hankoWitness } : {}),
+    // Persist lockedQC (without RAM-only lockedFrame) so recovered validators
+    // cannot vote/finalize conflicting forks; lockedFrame is re-adopted from view change.
     ...(replica.lockedQC && replica.lockedQC.height > replica.state.height
       ? { lockedQC: cloneEntityBftQC(replica.lockedQC) }
       : {}),

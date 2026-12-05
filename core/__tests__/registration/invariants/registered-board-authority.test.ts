@@ -2244,7 +2244,44 @@ describe('registered Entity certified board authority', () => {
       jPrefixAttestations: new Map([[signerB, attestationB]]),
     });
     expect(openedRes.workingReplica.proposal).toBeDefined();
-    expect(projectReplicaMeta(openedRes.workingReplica).jPrefixRound).toBeUndefined();
+    const projectedMetaRound = projectReplicaMeta(openedRes.workingReplica).jPrefixRound;
+    expect(projectedMetaRound?.attestations.has(signerA)).toBe(true);
+    expect(projectedMetaRound?.attestations.has(signerB)).toBe(false);
+
+    // Wave-3: duplicate jPrefix delivery during handover must NOT trigger infinite rebroadcast ping-pong.
+    const baseRound = handoverAdmitRes.workingReplica.jPrefixRound;
+    const openedProposal = openedRes.workingReplica.proposal;
+    if (!baseRound || !openedProposal) throw new Error('TEST_WAVE3_HANDOVER_STATE_MISSING');
+    const dupRes = await applyEntityInput(envA, {
+      ...handoverAdmitRes.workingReplica,
+      jPrefixRound: {
+        ...baseRound,
+        attestations: new Map([
+          [signerA, preSignedA],
+          [signerB, attestationB],
+        ]),
+      },
+    }, {
+      entityId: registeredEntityId,
+      signerId: signerA,
+      jPrefixAttestations: new Map([[signerB, structuredClone(attestationB)]]),
+    });
+    expect(dupRes.outputs.some(o => Boolean(o.jPrefixAttestations))).toBe(false);
+
+    // Wave-3: 1->N handover ignores old single-signer BFT messages cleanly.
+    const { buildEntityBftVoteBody } = await import('../../../entity/consensus/leader/bft-votes');
+    const oldSingleBoardHash = hashBoard(encodeBoard(stateA.config, envA)).toLowerCase();
+    const singleVote = {
+      ...buildEntityBftVoteBody('prepare', registeredEntityId, oldSingleBoardHash, 'genesis', 1, 0, openedProposal.hash),
+      voterId: signerA,
+      signature: '0x01',
+    };
+    const singleBftRes = await applyEntityInput(envA, handoverAdmitRes.workingReplica, {
+      entityId: registeredEntityId,
+      signerId: signerA,
+      bftMessage: { kind: 'vote', vote: singleVote },
+    });
+    expect(singleBftRes.outcome).toEqual({ kind: 'noop', reason: 'BFT_MESSAGE_SINGLE_SIGNER_IGNORED' });
 
     // Retired signer receiving the new-board proposal ignores it cleanly instead of throwing ENTITY_QUORUM_UNKNOWN_SIGNER.
     const retiredRes = await applyEntityInput(envR, {

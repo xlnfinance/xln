@@ -1,6 +1,7 @@
 import { canonicalConsensusValuesEqual } from '../../../protocol/serialization/binary-codec';
 import {
   getJPrefixAttestationTemporalDisposition,
+  hasCurrentRoundJPrefixAttestation,
   hasDueLocalJPrefixAdvance,
   mergeJPrefixAttestations,
   verifyOutOfRoundJPrefixAttestation,
@@ -147,6 +148,14 @@ export const handleJPrefixAttestations = (context: ApplyEntityInputContext): App
   }
   workingReplica.jPrefixRound = merged;
   if (changed) workingReplica.lastConsensusProgressAt = env.state.timestamp;
+  const authorityWithMerged = getJPrefixAuthorityReplica(workingReplica);
+  if (
+    !changed &&
+    merged.attestations.has(workingReplica.signerId.trim().toLowerCase()) &&
+    hasCurrentRoundJPrefixAttestation(authorityWithMerged)
+  ) {
+    return commitEntityConsensusInput(context);
+  }
   // Watchers deliver this validator's already-signed local vote as input.
   // Compare against the pre-merge round: comparing after assignment makes the
   // new vote look like a duplicate and silently suppresses peer fanout.

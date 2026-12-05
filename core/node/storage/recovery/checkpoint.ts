@@ -20,6 +20,7 @@ import { validateDurableRuntimeMachineSnapshot } from '../wal/runtime-machine-sc
 import { validateJReplicas } from '../wal/runtime-machine-schema/j';
 import { assertCrossJLocalCohorts } from '../../../runtime/delivery/topology/cross-j-topology';
 import { restoreAndAssertLocalEntityCryptoKeys } from './machine';
+import { verifyRestoredEntityLockedQC } from '../../../entity/consensus/leader/bft-votes';
 import type { EntityState } from '../../../entity/types';
 import type { StorageAccountDoc, StorageEntityCoreDoc } from '../types';
 import { hydrateEntityStateFromStorage } from '../read/projections';
@@ -158,6 +159,9 @@ const restoreCheckpointState = (env: RuntimeReplica, snapshot: Record<string, un
       hydratePersistedEntityReplicaSnapshot(persisted),
       context,
     );
+    if (validated.lockedQC && !verifyRestoredEntityLockedQC(env, validated.state, validated.lockedQC)) {
+      throw new Error(`RECOVERY_CHECKPOINT_LOCKED_QC_INVALID:${validated.entityId}:${validated.signerId}`);
+    }
     env.state.eReplicas.set(key, validated);
   }
   env.state.jReplicas = new Map();

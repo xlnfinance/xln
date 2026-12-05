@@ -208,7 +208,7 @@ const validateLeaderConsensus = (
     }
   }
   if (replica['lockedQC'] !== undefined) {
-    validateEntityBftQCShape(replica['lockedQC'], `${context}.lockedQC`);
+    validateEntityBftQCShape(replica['lockedQC'], `${context}.lockedQC`, 'prepare');
   }
   if (replica['bftVotedViews'] !== undefined) {
     validateEntityBftVotedViews(replica['bftVotedViews'], `${context}.bftVotedViews`);

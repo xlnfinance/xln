@@ -111,6 +111,29 @@ const clearCommittedJPrefixRound = (replica: EntityReplica): void => {
   }
 };
 
+export const projectCommittedJPrefixRound = (
+  round: EntityReplica['jPrefixRound'],
+  state: EntityReplica['state'],
+): EntityReplica['jPrefixRound'] => {
+  if (!round) return undefined;
+  const validators = new Set(state.config.validators.map(v => v.trim().toLowerCase()));
+  const attestations = new Map(
+    [...round.attestations.entries()].filter(([signer]) => validators.has(signer.trim().toLowerCase())),
+  );
+  if (attestations.size === 0) return undefined;
+  const certSigners = round.certificate
+    ? [...round.certificate.attestations.keys()].every(s => validators.has(s.trim().toLowerCase()))
+    : false;
+  return {
+    targetEntityHeight: round.targetEntityHeight,
+    parentFrameHash: round.parentFrameHash,
+    jurisdictionRef: round.jurisdictionRef,
+    baseHeight: round.baseHeight,
+    attestations,
+    ...(round.certificate && certSigners ? { certificate: round.certificate } : {}),
+  };
+};
+
 export const projectJPrefixRoundForAuthority = (
   priorRound: EntityReplica['jPrefixRound'],
   authorityState: EntityReplica['state'],
@@ -179,24 +202,31 @@ export const ensureLocalJPrefixAttestation = (
     authorityReplica.state,
     Boolean(pendingConfig),
   );
+  const authorityWithExisting = existing
+    ? { ...authorityReplica, jPrefixRound: existing }
+    : authorityReplica;
+  const localValid = hasCurrentRoundJPrefixAttestation(authorityWithExisting);
   const existingLocal =
-    existing &&
+    localValid && existing &&
     existing.targetEntityHeight === replica.state.height + 1 &&
     existing.baseHeight === replica.state.lastFinalizedJHeight
       ? existing.attestations.get(sourceValidatorId)
       : undefined;
-  if (existingLocal) {
+  if (existingLocal && existing) {
     if (!pendingConfig) return false;
-    if (existing) replica.jPrefixRound = existing;
+    replica.jPrefixRound = existing;
+    let broadcasted = false;
     for (const validatorId of authorityReplica.state.config.validators) {
-      if (validatorId.trim().toLowerCase() === sourceValidatorId) continue;
+      const targetId = validatorId.trim().toLowerCase();
+      if (targetId === sourceValidatorId || existing.attestations.has(targetId)) continue;
       entityOutbox.push({
         entityId: replica.entityId,
         signerId: validatorId,
         jPrefixAttestations: new Map([[sourceValidatorId, structuredClone(existingLocal)]]),
       });
+      broadcasted = true;
     }
-    return true;
+    return broadcasted;
   }
   replica.jPrefixRound = mergeJPrefixAttestations(
     env,

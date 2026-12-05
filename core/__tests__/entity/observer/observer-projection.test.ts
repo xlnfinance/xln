@@ -281,10 +281,69 @@ describe('Keyless Read-Only Entity Observer Projection', () => {
       undefined,
       frame,
       config,
-      { kind: 'registered', certifiedBoardHash: boardHash, certifiedBoardEpoch: 0 },
+      { kind: 'registered', expectedEntityId: registeredId, certifiedBoardHash: boardHash, certifiedBoardEpoch: 0 },
     );
     expect(observed.status).toBe('advanced');
     expect(observed.record.height).toBe(1);
     expect(observed.record.authorityKind).toBe('registered');
+
+    // Wave-3: registered authority must bind expectedEntityId so a lazy spoof cannot reuse the registered boardHash.
+    const spoofedFrame = structuredClone(frame);
+    spoofedFrame.entityContext = { ...spoofedFrame.entityContext, entityId: generateNumberedEntityId(88).toLowerCase() };
+    await expect(
+      applyObservedEntityFrame(observerEnv, undefined, spoofedFrame, config, {
+        kind: 'registered',
+        expectedEntityId: registeredId,
+        certifiedBoardHash: boardHash,
+        certifiedBoardEpoch: 0,
+      }),
+    ).rejects.toThrow('OBSERVER_REGISTERED_ENTITY_MISMATCH');
+
+    // Wave-3: registered observer verifies nested registered-child Hanko when child board record is in env.
+    const childId = generateNumberedEntityId(9).toLowerCase() as `0x${string}`;
+    const seed = env.runtimeSeed ?? 'keyless-registered-observer';
+    const childPrivKey = deriveSignerKeySync(seed, '2');
+    const childSigner = deriveSignerAddressSync(seed, '2').toLowerCase();
+    const childConfig = { mode: 'proposer-based' as const, threshold: 1n, validators: [childSigner], shares: { [childSigner]: 1n }, jurisdiction };
+    const { ethers } = await import('ethers');
+    const { encodeSignedHanko } = await import('../../../hanko/codec');
+    const { verifyHankoForHash } = await import('../../../hanko/signing');
+    const childBoardHash = hashBoard(encodeBoard(childConfig, env)).toLowerCase();
+    const childBoardApp = applyCertifiedBoardRegistryEvent(certifiedBoardState, getCertifiedBoardNodeStore(env), jurisdiction, {
+      type: 'EntityRegistered',
+      data: { entityId: childId, entityNumber: BigInt(childId).toString(), boardHash: childBoardHash },
+      blockNumber: 3,
+      blockHash: `0x${'03'.repeat(32)}`,
+      transactionHash: `0x${'23'.repeat(32)}`,
+      logIndex: 0,
+    });
+    cacheCertifiedBoardNodes(env, childBoardApp.newNodes);
+    const parentConfigWithChild = { ...config, validators: [signerId, childId], shares: { [signerId]: 1n, [childId]: 1n } };
+    const parentBoardWithChildHash = hashBoard(encodeBoard(parentConfigWithChild, env)).toLowerCase();
+    const nestedTarget = `0x${'ab'.repeat(32)}`;
+    const { resolveHankoBoardDelays } = await import('../../../hanko/claims');
+    const delays = resolveHankoBoardDelays(config.boardDelays);
+    const recursiveHanko = encodeSignedHanko({
+      digest: nestedTarget,
+      privateKeys: [ethers.getBytes(childPrivKey)],
+      placeholders: [ethers.zeroPadValue(signerId, 32) as `0x${string}`],
+      claims: [
+        { entityId: childId, entityIndexes: [1n], weights: [1n], threshold: 1n, ...delays },
+        { entityId: registeredId as `0x${string}`, entityIndexes: [0n, 2n], weights: [1n, 1n], threshold: 1n, ...delays },
+      ],
+    });
+    const nestedVerified = await verifyHankoForHash(recursiveHanko, nestedTarget, registeredId, env, {
+      registeredBoardHash: parentBoardWithChildHash,
+      observerState: { ...res.workingReplica.state, entityId: generateNumberedEntityId(99).toLowerCase(), certifiedBoardState: childBoardApp.state },
+      certifiedBoardRecord: {
+        entityId: registeredId,
+        boardHash: parentBoardWithChildHash,
+        boardEpoch: 0,
+        previousBoardHash: `0x${'00'.repeat(32)}`,
+        previousBoardValidUntil: 0,
+      },
+      allowPreviousBoard: false,
+    });
+    expect(nestedVerified.valid).toBe(true);
   });
 });

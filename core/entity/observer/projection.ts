@@ -26,7 +26,7 @@ import type {
 
 export type TrustedObserverAuthority =
   | Readonly<{ kind: 'lazy'; expectedEntityId: string }>
-  | Readonly<{ kind: 'registered'; certifiedBoardHash: string; certifiedBoardEpoch: number }>;
+  | Readonly<{ kind: 'registered'; expectedEntityId: string; certifiedBoardHash: string; certifiedBoardEpoch: number }>;
 
 /**
  * Keyless, consensus-isolated projection for 0-vote observers and shareholders.
@@ -61,13 +61,16 @@ const resolveTrustedBoardHash = (
   authority: TrustedObserverAuthority,
 ): { boardHash: string; boardEpoch: number } => {
   const actualBoardHash = computeAuthorityBoardHash(env, config);
+  const expectedEntityId = normalizeEntityRef(authority.expectedEntityId);
   if (authority.kind === 'lazy') {
-    const expectedEntityId = normalizeEntityRef(authority.expectedEntityId);
     const derivedEntityId = hashBoard(encodeBoard(config, env)).toLowerCase();
     if (normalizeEntityRef(entityId) !== expectedEntityId || derivedEntityId !== expectedEntityId) {
       throw new Error(`OBSERVER_LAZY_BOARD_MISMATCH:${derivedEntityId}:${expectedEntityId}`);
     }
     return { boardHash: actualBoardHash, boardEpoch: 0 };
+  }
+  if (normalizeEntityRef(entityId) !== expectedEntityId) {
+    throw new Error(`OBSERVER_REGISTERED_ENTITY_MISMATCH:${normalizeEntityRef(entityId)}:${expectedEntityId}`);
   }
   const expectedBoardHash = normalizeEntityRef(authority.certifiedBoardHash);
   if (actualBoardHash !== expectedBoardHash) {

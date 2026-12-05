@@ -19,9 +19,11 @@ import { entityLog } from '../entity-log';
 import { isSingleSignerEntity } from '../replica-validation';
 import { selectProposableEntityTxs } from './policy';
 import {
+  getBoardHandoverFrameConfig,
   getPendingBoardHandoverConfig,
   withBoardAuthority,
 } from '../authority/board-handover';
+import { projectCommittedJPrefixRound } from '../j-prefix/prefix-round';
 
 export type EntityProposalSelection = {
   accountWorkOnly: boolean;
@@ -98,6 +100,75 @@ const dropLocallyRefusedJAnchors = (replica: EntityReplica): void => {
   entityLog.warn('proposal.j_anchor_refused', { entityId: replica.entityId, reason: refusal });
 };
 
+const resolveFinalProposalJPrefix = (
+  env: EntityRuntimeContext,
+  replica: EntityReplica,
+  pendingConfig: ReturnType<typeof getPendingBoardHandoverConfig>,
+  proposalTxs: EntityTx[],
+  proposalJPrefixCertificate: ReturnType<typeof buildJPrefixCertificate>,
+  shouldRollFrozenBaseJPrefixRound: boolean,
+): {
+  proposalTxs: EntityTx[];
+  proposalJPrefixCertificate: ReturnType<typeof buildJPrefixCertificate>;
+  shouldRollFrozenBaseJPrefixRound: boolean;
+} => {
+  const handoverSelected = Boolean(pendingConfig && getBoardHandoverFrameConfig(env, replica.state, proposalTxs));
+  const finalJPrefixCertificate = !pendingConfig || handoverSelected
+    ? proposalJPrefixCertificate
+    : replica.jPrefixRound
+      ? buildJPrefixCertificate(
+          replica.state,
+          projectCommittedJPrefixRound(replica.jPrefixRound, replica.state)?.attestations ?? new Map(),
+        )
+      : null;
+  const blocked = Boolean(pendingConfig && !handoverSelected && !finalJPrefixCertificate && entityRequiresJPrefixCertificate(replica.state));
+  return {
+    proposalTxs: blocked ? [] : proposalTxs,
+    proposalJPrefixCertificate: finalJPrefixCertificate,
+    shouldRollFrozenBaseJPrefixRound: shouldRollFrozenBaseJPrefixRound && Boolean(finalJPrefixCertificate),
+  };
+};
+
+const assertProposalSelectionInvariants = (
+  env: EntityRuntimeContext,
+  replica: EntityReplica,
+  proposalTxs: readonly EntityTx[],
+  trustedProposalTxs: readonly EntityTx[],
+  proposalSelectionReason: string | undefined,
+  options: EntityProposalSelectionOptions,
+): number => {
+  const requiredTxIndex = options.requiredEntityTx
+    ? proposalTxs.indexOf(options.requiredEntityTx)
+    : -1;
+  if (options.requiredEntityTx && requiredTxIndex < 0) {
+    throw haltRuntimeFailure(
+      'RUNTIME_CROSS_J_ATOMIC_ACCOUNT_INPUT_NOT_SELECTED',
+      `RUNTIME_CROSS_J_ATOMIC_ACCOUNT_INPUT_NOT_SELECTED:${replica.entityId}:` +
+        `mempool=${replica.mempool.length}:selected=${proposalTxs.length}:` +
+        `reason=${proposalSelectionReason ?? 'none'}`,
+    );
+  }
+  logReplicaMetaSelection(env, replica, proposalTxs, requiredTxIndex, proposalSelectionReason);
+  if (
+    options.trustedLocalCrossJurisdiction &&
+    proposalTxs.length !== trustedProposalTxs.length
+  ) {
+    throw haltRuntimeFailure(
+      'CROSS_J_LOCAL_COMMAND_PARTIAL_FRAME_FORBIDDEN',
+      `CROSS_J_LOCAL_COMMAND_PARTIAL_FRAME_FORBIDDEN:${replica.entityId}:` +
+        `selected=${proposalTxs.length}:required=${trustedProposalTxs.length}`,
+    );
+  }
+  if (proposalSelectionReason) {
+    entityLog.debug('proposal.authority_gate', {
+      reason: proposalSelectionReason,
+      selected: proposalTxs.map(tx => tx.type),
+      pending: replica.mempool.map(tx => tx.type),
+    });
+  }
+  return requiredTxIndex;
+};
+
 export const selectEntityProposal = async (
   env: EntityRuntimeContext,
   replica: EntityReplica,
@@ -154,44 +225,36 @@ export const selectEntityProposal = async (
 
   // A frozen-base roll may only open the next J-prefix round. Mixing ordinary
   // work into it would advance Entity state past an honest observed J event.
-  const proposalTxs = shouldRollFrozenBaseJPrefixRound ? [] : proposalSelection.txs;
-  const requiredTxIndex = options.requiredEntityTx
-    ? proposalTxs.indexOf(options.requiredEntityTx)
-    : -1;
-  if (options.requiredEntityTx && requiredTxIndex < 0) {
-    throw haltRuntimeFailure(
-      'RUNTIME_CROSS_J_ATOMIC_ACCOUNT_INPUT_NOT_SELECTED',
-      `RUNTIME_CROSS_J_ATOMIC_ACCOUNT_INPUT_NOT_SELECTED:${replica.entityId}:` +
-        `mempool=${replica.mempool.length}:selected=${proposalTxs.length}:` +
-        `reason=${proposalSelection.reason ?? 'none'}`,
-    );
-  }
-  logReplicaMetaSelection(env, replica, proposalTxs, requiredTxIndex, proposalSelection.reason);
-  if (
-    options.trustedLocalCrossJurisdiction &&
-    proposalTxs.length !== trustedProposalTxs.length
-  ) {
-    throw haltRuntimeFailure("CROSS_J_LOCAL_COMMAND_PARTIAL_FRAME_FORBIDDEN", `CROSS_J_LOCAL_COMMAND_PARTIAL_FRAME_FORBIDDEN:${replica.entityId}:` +
-        `selected=${proposalTxs.length}:required=${trustedProposalTxs.length}`);
-  }
-  if (proposalSelection.reason) {
-    entityLog.debug('proposal.authority_gate', {
-      reason: proposalSelection.reason,
-      selected: proposalTxs.map(tx => tx.type),
-      pending: replica.mempool.map(tx => tx.type),
-    });
-  }
+  const resolvedJPrefix = resolveFinalProposalJPrefix(
+    env,
+    replica,
+    pendingConfig,
+    shouldRollFrozenBaseJPrefixRound ? [] : proposalSelection.txs,
+    proposalJPrefixCertificate,
+    shouldRollFrozenBaseJPrefixRound,
+  );
+  const proposalTxs = resolvedJPrefix.proposalTxs;
+  const finalJPrefixCertificate = resolvedJPrefix.proposalJPrefixCertificate;
+  const finalRoll = resolvedJPrefix.shouldRollFrozenBaseJPrefixRound;
+  const requiredTxIndex = assertProposalSelectionInvariants(
+    env,
+    replica,
+    proposalTxs,
+    trustedProposalTxs,
+    proposalSelection.reason,
+    options,
+  );
   return {
     accountWorkOnly: options.accountWorkOnly,
     hasProposableAccountMempool,
     isSingleSigner: isSingleSignerEntity(authorityReplica.state),
-    proposalJPrefixCertificate,
+    proposalJPrefixCertificate: finalJPrefixCertificate,
     proposalSelection,
     proposalTxs,
     ...(requiredTxIndex >= 0
       ? { requiredTxPrefixCount: requiredTxIndex + 1 }
       : {}),
-    shouldRollFrozenBaseJPrefixRound,
+    shouldRollFrozenBaseJPrefixRound: finalRoll,
   };
 };
 

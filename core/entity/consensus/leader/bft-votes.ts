@@ -12,17 +12,7 @@ import { compareStableText } from '../../../protocol/serialization';
 import { encodeCanonicalConsensusBytes } from '../../../protocol/serialization/binary-codec';
 import { encodeBoard, hashBoard } from '../../factory';
 import type { EntityRuntimeContext } from '../../runtime-context';
-import type {
-  BoardConsensusBounds,
-  ConsensusConfig,
-  EntityBftMessage,
-  EntityBftPhase,
-  EntityBftQC,
-  EntityBftRoundState,
-  EntityBftVote,
-  EntityBftVoteBody,
-  EntityBftVotedViews,
-} from '../../types';
+import type { EntityBftMessage, EntityBftPhase, EntityBftQC, EntityBftRoundState, EntityBftVote, EntityBftVoteBody, EntityBftVotedViews, BoardConsensusBounds, ConsensusConfig, EntityState } from '../../types';
 import { calculateQuorumPower, isSingleSignerBoard } from '../config-validation';
 import { normalizeEntityRef } from '../../../support/boundary-guards';
 
@@ -156,6 +146,22 @@ export const verifyEntityBftQC = (
   }
 };
 
+export const verifyRestoredEntityLockedQC = (
+  env: EntityRuntimeContext,
+  state: Pick<EntityState, 'entityId' | 'height' | 'prevFrameHash' | 'config'>,
+  qc: EntityBftQC,
+): boolean => {
+  const parentHash = state.height === 0 ? 'genesis' : String(state.prevFrameHash || '');
+  return (
+    qc.phase === 'prepare' &&
+    normalizeEntityRef(qc.entityId) === normalizeEntityRef(state.entityId) &&
+    qc.height === state.height + 1 &&
+    Boolean(parentHash) &&
+    qc.parentFrameHash === parentHash &&
+    verifyEntityBftQC(env, state.config, computeAuthorityBoardHash(env, state.config), qc, 'prepare')
+  );
+};
+
 export const buildEntityBftQC = (
   body: EntityBftVoteBody,
   votes: ReadonlyMap<string, string>,
@@ -193,8 +199,15 @@ const validateEntityBftVoteShape = (value: unknown, context: string): void => {
   validateString(vote['signature'], `${context}.signature`);
 };
 
-export const validateEntityBftQCShape = (value: unknown, context: string): void => {
+export const validateEntityBftQCShape = (
+  value: unknown,
+  context: string,
+  expectedPhase?: EntityBftPhase,
+): void => {
   const qc = validateBftBodyShape(value, context);
+  if (expectedPhase && qc['phase'] !== expectedPhase) {
+    throw new FinancialDataCorruptionError(`${context}.phase must be ${expectedPhase}`);
+  }
   const votes = validateMapInstance(qc['votes'], `${context}.votes`);
   if (votes.size === 0 || votes.size > LIMITS.MAX_VALIDATORS) {
     throw new FinancialDataCorruptionError(`${context}.votes size out of range`);

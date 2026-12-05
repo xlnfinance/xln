@@ -101,15 +101,14 @@ const installLeaderCertificate = (
       if (selected.frame.hash.toLowerCase() !== workingReplica.lockedQC.frameHash.toLowerCase()) {
         return rejectEntityConsensusInput(context, 'LEADER_CERTIFICATE_STALE_HIGH_QC');
       }
-      if (workingReplica.lockedFrame) {
-        workingReplica.lockedFrame = {
-          ...workingReplica.lockedFrame,
-          leader: {
-            ...workingReplica.lockedFrame.leader,
-            relayCertificate: cloneIsolatedEntityLeaderCertificate(certificate),
-          },
-        };
-      }
+      const baseFrame = workingReplica.lockedFrame ?? selected.frame;
+      workingReplica.lockedFrame = {
+        ...baseFrame,
+        leader: {
+          ...baseFrame.leader,
+          relayCertificate: cloneIsolatedEntityLeaderCertificate(certificate),
+        },
+      };
     } else if (!workingReplica.lockedQC || selected.highQC.view >= workingReplica.lockedQC.view) {
       workingReplica.lockedQC = cloneEntityBftQC(selected.highQC);
       workingReplica.lockedFrame = {

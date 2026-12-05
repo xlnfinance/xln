@@ -11,23 +11,9 @@ import { pruneFinalizedValidatorJHistory } from '../../../jurisdiction/machine/l
 import { cloneCrossJurisdictionRoute } from '../../../extensions/cross-j';
 import type { CrontabState } from '../../../entity/scheduler/types';
 import { cloneEntityBftQC } from '../../../entity/consensus/leader/bft-votes';
+import { projectCommittedJPrefixRound } from '../../../entity/consensus/j-prefix/prefix-round';
 
-/**
- * Exclude uncommitted future-board jPrefixRound attestations (e.g. from a
- * mempool-only boardHandover) so storage reopen validates only against
- * committed `state.config.validators`.
- */
-export const projectCommittedJPrefixRound = (
-  round: EntityReplica['jPrefixRound'],
-  state: EntityState,
-): EntityReplica['jPrefixRound'] => {
-  if (!round) return undefined;
-  const validators = new Set(state.config.validators.map(v => v.trim().toLowerCase()));
-  for (const signer of round.attestations.keys()) {
-    if (!validators.has(signer.trim().toLowerCase())) return undefined;
-  }
-  return round;
-};
+export { projectCommittedJPrefixRound };
 
 export {
   hydrateAccountDocFromStorage,

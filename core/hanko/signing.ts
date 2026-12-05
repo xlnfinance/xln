@@ -666,8 +666,8 @@ export async function verifyHankoForHash(
     const certifiedRegisteredBoardHash = authority?.registeredBoardHash?.trim().toLowerCase() || null;
     const resolveAuthorityRecord = (entityId: string) => {
       const dispatched = authority?.certifiedBoardRecord;
-      if (dispatched) {
-        return dispatched.entityId.toLowerCase() === entityId.toLowerCase() ? dispatched : null;
+      if (dispatched && dispatched.entityId.toLowerCase() === entityId.toLowerCase()) {
+        return dispatched;
       }
       if (!env) return null;
       return authority?.observerState
