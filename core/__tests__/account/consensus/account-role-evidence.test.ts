@@ -56,6 +56,51 @@ const createAckRankStubContext = (name: string) => {
   };
 };
 
+const certifyProposal = (
+  account: ReturnType<typeof makeAccount>,
+  input: NonNullable<ReturnType<typeof makeAccount>['pendingAccountInput']>,
+) => {
+  const wire = structuredClone(input);
+  wire.proposal.frameHanko = ACK_HANKO;
+  if (wire.proposal.disputeHanko) wire.proposal.disputeHanko.hanko = ACK_HANKO;
+  account.currentFrameHanko = ACK_HANKO;
+  if (wire.proposal.disputeHanko) account.currentDisputeProofHanko = ACK_HANKO;
+  account.pendingAccountInput = structuredClone(wire);
+  return wire;
+};
+
+const certifyAck = (
+  account: ReturnType<typeof makeAccount>,
+  response: Extract<AccountInput, { kind: 'ack' }>,
+) => {
+  const wire = structuredClone(response);
+  wire.ack.frameHanko = ACK_HANKO;
+  if (wire.ack.disputeHanko) wire.ack.disputeHanko.hanko = ACK_HANKO;
+  account.currentFrameHanko = ACK_HANKO;
+  if (wire.ack.disputeHanko) account.currentDisputeProofHanko = ACK_HANKO;
+  if (account.lastOutboundAckFrame) account.lastOutboundAckFrame.response = structuredClone(wire);
+  return wire;
+};
+
+const runCertifiedProposal = async (
+  proposerCtx: ReturnType<typeof createAckRankStubContext>,
+  proposer: ReturnType<typeof makeAccount>,
+  accepterCtx: ReturnType<typeof createAckRankStubContext>,
+  accepter: ReturnType<typeof makeAccount>,
+  timestamp: number,
+) => {
+  await proposeAccountFrame(proposerCtx, proposer, timestamp, 0);
+  if (!proposer.pendingAccountInput) throw new Error('TEST_PROPOSAL_MISSING');
+  const frame = certifyProposal(proposer, proposer.pendingAccountInput);
+  const applied = await applyAccountInput(accepterCtx, accepter, frame);
+  if (!applied.ok || !applied.response || applied.response.kind !== 'ack') {
+    throw new Error('TEST_ACK_MISSING');
+  }
+  const ack = certifyAck(accepter, applied.response);
+  const committed = await applyAccountInput(proposerCtx, proposer, ack);
+  return { frame, ack, committed };
+};
+
 test.each([
   ['local LEFT', 'aa', 'bb'],
   ['local RIGHT', 'bb', 'aa'],
@@ -67,42 +112,14 @@ test.each([
   const localCtx = createAckRankStubContext(`ack-rank-local-${localByte}`);
   const peerCtx = createAckRankStubContext(`ack-rank-peer-${peerByte}`);
 
-  const certifyProposal = (account: typeof peerAccount, input: NonNullable<typeof peerAccount.pendingAccountInput>) => {
-    const wire = structuredClone(input);
-    wire.proposal.frameHanko = ACK_HANKO;
-    if (wire.proposal.disputeHanko) wire.proposal.disputeHanko.hanko = ACK_HANKO;
-    account.currentFrameHanko = ACK_HANKO;
-    if (wire.proposal.disputeHanko) account.currentDisputeProofHanko = ACK_HANKO;
-    account.pendingAccountInput = structuredClone(wire);
-    return wire;
-  };
-  const certifyAck = (account: typeof localAccount, response: Extract<AccountInput, { kind: 'ack' }>) => {
-    const wire = structuredClone(response);
-    wire.ack.frameHanko = ACK_HANKO;
-    if (wire.ack.disputeHanko) wire.ack.disputeHanko.hanko = ACK_HANKO;
-    account.currentFrameHanko = ACK_HANKO;
-    if (wire.ack.disputeHanko) account.currentDisputeProofHanko = ACK_HANKO;
-    if (account.lastOutboundAckFrame) account.lastOutboundAckFrame.response = structuredClone(wire);
-    return wire;
-  };
-
   const preimage = `0x${'61'.repeat(32)}`;
   const hashlock = hashHtlcSecret(preimage);
   peerAccount.mempool = [{
     type: 'htlc_lock',
     data: { lockId: hashlock, hashlock, timelock: BigInt(ACK_TS + 600_000), revealBeforeHeight: 10_000, amount: 1_000n, tokenId: 1 },
   }];
-  await proposeAccountFrame(peerCtx, peerAccount, ACK_TS, 0);
-  if (!peerAccount.pendingAccountInput) throw new Error('TEST_FRAME1_PROPOSAL_MISSING');
-  const frame1 = certifyProposal(peerAccount, peerAccount.pendingAccountInput);
-
-  const applied1 = await applyAccountInput(localCtx, localAccount, frame1);
-  if (!applied1.ok || !applied1.response || applied1.response.kind !== 'ack') {
-    throw new Error('TEST_FRAME1_ACK_MISSING');
-  }
-  const ack1 = certifyAck(localAccount, applied1.response);
-  const acked1 = await applyAccountInput(peerCtx, peerAccount, ack1);
-  expect(acked1.ok).toBe(true);
+  const step1 = await runCertifiedProposal(peerCtx, peerAccount, localCtx, localAccount, ACK_TS);
+  expect(step1.committed.ok).toBe(true);
 
   localAccount.mempool = [{ type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'secret', secret: preimage } }];
   await proposeAccountFrame(localCtx, localAccount, ACK_TS + 1_000, 0);
@@ -134,4 +151,38 @@ test.each([
   const committed = await applyAccountInput(localCtx, localAccount, lowAck);
   expect(committed.ok).toBe(false);
   expect(localAccount.currentHeight).toBe(1);
+});
+
+test.each([
+  ['local LEFT', 'aa', 'bb'],
+  ['local RIGHT', 'bb', 'aa'],
+])('ACK mints fresh superseding nonce when peer proof nonce exceeds reused local proof nonce (%s)', async (_label, localByte, peerByte) => {
+  const local = entity(localByte);
+  const peer = entity(peerByte);
+  const localAccount = makeAccount(local, peer);
+  const peerAccount = makeAccount(peer, local);
+  const localCtx = createAckRankStubContext(`ack-supersede-local-${localByte}`);
+  const peerCtx = createAckRankStubContext(`ack-supersede-peer-${peerByte}`);
+
+  // Frame 1 (local proposes delta): both sides move proofBodyHash -> nonce 1.
+  localAccount.mempool = [{ type: 'set_credit_limit', data: { tokenId: 1, amount: 10_000n } }];
+  const f1 = await runCertifiedProposal(localCtx, localAccount, peerCtx, peerAccount, ACK_TS);
+  expect(f1.committed.ok).toBe(true);
+
+  // Frame 2 (peer proposes zero-proofBody tx): proofBodyHash unchanged, proposer side flips,
+  // so local mints nonce 2 while peer's currentDisputeProofNonce remains 1.
+  peerAccount.mempool = [{ type: 'set_credit_limit', data: { tokenId: 1, amount: 20_000n } }];
+  const f2 = await runCertifiedProposal(peerCtx, peerAccount, localCtx, localAccount, ACK_TS + 1_000);
+  expect(f2.committed.ok).toBe(true);
+  expect(peerAccount.counterpartyDisputeProofNonce).toBeGreaterThan(
+    peerAccount.currentDisputeProofNonce ?? 0,
+  );
+
+  // Frame 3 (local proposes same-proofBody tx): peer must NOT reuse nonce 1 (<= local nonce 2).
+  localAccount.mempool = [{ type: 'set_credit_limit', data: { tokenId: 1, amount: 30_000n } }];
+  const f3 = await runCertifiedProposal(localCtx, localAccount, peerCtx, peerAccount, ACK_TS + 2_000);
+  expect(f3.committed.ok).toBe(true);
+  expect(f3.ack.ack.disputeHanko?.proofNonce).toBeGreaterThan(f2.ack.ack.disputeHanko?.proofNonce ?? 0);
+  expect(localAccount.currentHeight).toBe(3);
+  expect(peerAccount.currentHeight).toBe(3);
 });

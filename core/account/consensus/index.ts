@@ -553,13 +553,16 @@ function buildIncomingAckFrameMaterial(
   });
 
   const ackHankoDomain = getAccountStateDomain(account.state);
+  const localNonce = Number(account.currentDisputeProofNonce ?? 0);
+  const counterpartyNonce = Number(account.counterpartyDisputeProofNonce ?? 0);
   const proofChanged =
     ackProofResult.proofBodyHash.toLowerCase() !== account.currentDisputeProofBodyHash?.toLowerCase() ||
     account.currentDisputeProofProposerIsLeft !== proposerIsLeft ||
-    Number(account.currentDisputeProofNonce ?? 0) <= Number(account.state.jNonce ?? 0);
+    localNonce <= Number(account.state.jNonce ?? 0) ||
+    localNonce <= counterpartyNonce;
   const ackSignedNonce = proofChanged
     ? getMinimumSafeSettlementNonce(account)
-    : Number(account.currentDisputeProofNonce ?? 0);
+    : localNonce;
   const ackDisputeHash = proofChanged
     ? createDisputeProofHashWithNonce(
         account.state,

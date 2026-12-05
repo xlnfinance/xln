@@ -56,7 +56,7 @@ test('faucet can fund twice on the same page without duplicate payments', { tag:
       `Can receive now${(10_000 - count * 100).toLocaleString('en-US')}.00 USDC`,
     );
     await expect(faucet).toBeEnabled();
-    await expect(faucet).toHaveText('Get 100 USDC');
+    await expect(faucet).toHaveText('Get 100 test USDC');
     await expect(page).toHaveURL(/\/$/);
     await expectDollarScale(page);
     console.log('REPEAT_FAUCET_COMMITTED', count, count * 100_000_000);
@@ -70,3 +70,80 @@ test('faucet can fund twice on the same page without duplicate payments', { tag:
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: '/tmp/xln-wallet-bars-mobile.png', fullPage: true });
 });
+
+test(
+  'faucet survives 5 consecutive clicks across the $500 auto-rebalance threshold without deadlock',
+  { tag: '@functional' },
+  async ({ page }) => {
+    test.setTimeout(90_000);
+    const errors: string[] = [];
+    const consensusWarnings: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', msg => {
+      const text = msg.text();
+      if (
+        text.includes('DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF')
+        || text.includes('entity_input.batch_tx_evicted')
+      ) {
+        consensusWarnings.push(text);
+      }
+    });
+
+    const wallet = await enterStack(page);
+    const faucet = page.getByTestId('home-faucet');
+    for (const clickCount of [1, 2, 3, 4, 5]) {
+      await expect(faucet).toBeEnabled({ timeout: 45_000 });
+      await expect(faucet).toHaveText('Get 100 test USDC');
+      await faucet.click();
+      await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 45_000 });
+      console.log('FIVE_CLICK_FAUCET_CONFIRMED', clickCount);
+    }
+
+    await expect(faucet).toBeEnabled();
+    await expect(faucet).toHaveText('Get 100 test USDC');
+    await expect
+      .poll(() =>
+        page.evaluate(async owner => {
+          const debug = (
+            window as Window & {
+              __xln?: { adapter(): RuntimeAdapter | null; xln(): Promise<XLNModule> };
+            }
+          ).__xln;
+          const adapter = debug?.adapter();
+          if (!debug || !adapter) throw new Error('Wallet adapter unavailable');
+          const view = await adapter.read<RuntimeAdapterViewFrame>('view-frame', { entityId: owner });
+          const account = view.activeEntity?.accounts.items[0];
+          const delta = account?.state.deltas.get(1);
+          if (!account || !delta) throw new Error('Wallet USDC Account unavailable');
+          const derived = (await debug.xln()).deriveDelta(delta, account.state.leftEntity === owner);
+          return {
+            owned: Number(derived.outCollateral + derived.outPeerCredit - derived.inOwnCredit),
+            pending: Boolean(account.pendingFrame),
+            mempool: account.mempoolCount,
+          };
+        }, wallet.entityId),
+      )
+      .toMatchObject({ pending: false, mempool: 0 });
+
+    const finalOwned = await page.evaluate(async owner => {
+      const debug = (
+        window as Window & {
+          __xln?: { adapter(): RuntimeAdapter | null; xln(): Promise<XLNModule> };
+        }
+      ).__xln;
+      const adapter = debug?.adapter();
+      if (!debug || !adapter) throw new Error('Wallet adapter unavailable');
+      const view = await adapter.read<RuntimeAdapterViewFrame>('view-frame', { entityId: owner });
+      const account = view.activeEntity?.accounts.items[0];
+      const delta = account?.state.deltas.get(1);
+      if (!account || !delta) throw new Error('Wallet USDC Account unavailable');
+      const derived = (await debug.xln()).deriveDelta(delta, account.state.leftEntity === owner);
+      return Number(derived.outCollateral + derived.outPeerCredit - derived.inOwnCredit);
+    }, wallet.entityId);
+
+    expect(finalOwned).toBeGreaterThanOrEqual(495_000_000);
+    expect(finalOwned).toBeLessThanOrEqual(500_000_000);
+    expect(consensusWarnings).toEqual([]);
+    expect(errors).toEqual([]);
+  },
+);

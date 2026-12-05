@@ -12,6 +12,50 @@ import { getTokenMeta, knownTokenIds } from '../token-meta';
 const hasOpeningOrPendingFrame = (doc: AccountReplica): boolean =>
   doc.currentHeight === 0 || Boolean(doc.pendingFrame) || doc.mempool.length > 0;
 
+export type FaucetAccountSnapshot = {
+  balance: bigint;
+  requestedRebalance: bigint;
+  outCollateral: bigint;
+  jNonce: number;
+};
+
+/**
+ * Clicks crossing the auto-rebalance soft limit deduct a bounded rebalance fee
+ * right as the faucet transfer settles, so net balance reaches
+ * `before + amount - fee` while `requestedRebalance`, `outCollateral`, or `jNonce` advances.
+ */
+export const isFaucetDeliveryConfirmed = (
+  before: FaucetAccountSnapshot,
+  after: FaucetAccountSnapshot,
+  amount: bigint,
+  maxAutoRebalanceFee: bigint,
+): boolean => {
+  if (after.balance >= before.balance + amount) return true;
+  const feeBound = maxAutoRebalanceFee > 0n && maxAutoRebalanceFee < amount ? maxAutoRebalanceFee : 0n;
+  const rebalanceMoved =
+    after.requestedRebalance > before.requestedRebalance
+    || after.outCollateral > before.outCollateral
+    || after.jNonce > before.jNonce;
+  return rebalanceMoved && after.balance >= before.balance + amount - feeBound;
+};
+
+const snapshotFaucetAccount = (
+  xln: NonNullable<ReturnType<typeof peekXLN>>,
+  state: AccountReplica['state'],
+  entityId: string,
+): FaucetAccountSnapshot => {
+  const delta = state.deltas.get(1);
+  const derived = delta
+    ? xln.deriveDelta(delta, entityId.toLowerCase() === state.leftEntity.toLowerCase())
+    : null;
+  return {
+    balance: derived ? accountNetBalance(derived) : 0n,
+    requestedRebalance: state.requestedRebalance.get(1) ?? 0n,
+    outCollateral: derived ? derived.outCollateral : 0n,
+    jNonce: Number(state.jNonce ?? 0),
+  };
+};
+
 export async function receiveTestMoney(wallet: WalletView, onStage: (stage: string) => void): Promise<void> {
   const hub = wallet.accounts.find(account => account.isHub && !account.disputed);
   if (!hub) throw new Error('Connect a hub before receiving test money.');
@@ -42,12 +86,6 @@ export async function receiveTestMoney(wallet: WalletView, onStage: (stage: stri
     return doc;
   };
   const read = async () => (await readReplica()).state;
-  const balance = (account: Awaited<ReturnType<typeof read>>) => {
-    const delta = account.deltas.get(1);
-    return delta
-      ? accountNetBalance(xln.deriveDelta(delta, entityId.toLowerCase() === account.leftEntity.toLowerCase()))
-      : 0n;
-  };
   let doc = await readReplica();
   // The faucet is a plain payment: it never changes a credit limit. If the
   // initial hub-open credit frame is still committing, wait for it before
@@ -61,7 +99,8 @@ export async function receiveTestMoney(wallet: WalletView, onStage: (stage: stri
       plan = xln.planReceiveCapacity({ ...input, account: doc.state });
     }
   }
-  const before = balance(doc.state);
+  const before = snapshotFaucetAccount(xln, doc.state, entityId);
+  const maxAutoRebalanceFee = doc.shadow.rebalance.policy.get(1)?.maxAcceptableFee ?? 0n;
   if (plan.status !== 'ready') {
     const money = (value: bigint) => `${formatAmount(value, token.decimals, 2)} ${token.symbol}`;
     throw new CreditLimitFullError(hub.counterpartyId,
@@ -78,5 +117,8 @@ export async function receiveTestMoney(wallet: WalletView, onStage: (stage: stri
     tokenSymbol: token.symbol,
     amount: '100',
   });
-  await waitFor(async () => balance(await read()) >= before + amount, 'confirmed test payment');
+  await waitFor(
+    async () => isFaucetDeliveryConfirmed(before, snapshotFaucetAccount(xln, await read(), entityId), amount, maxAutoRebalanceFee),
+    'confirmed test payment',
+  );
 }
