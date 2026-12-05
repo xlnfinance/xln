@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  assertCanonicalRpcContractStack,
   findMissingRpcContractCode,
   type RpcContractAddresses,
 } from '../../../node/orchestrator/bootstrap/contract-readiness';
@@ -83,4 +84,76 @@ test('contract readiness reports absent addresses without issuing invalid RPC ca
     'entityRegistry:missing',
     'clauseEvaluator:missing',
   ]);
+});
+
+test('assertCanonicalRpcContractStack resolves canonical Court/EntityRegistry/ClauseEvaluator bytecode and bindings', async () => {
+  const root = join(import.meta.dir, '..', '..', '..', '..');
+  const libAddresses: Record<string, string> = {
+    Court: String(addresses.account),
+    DepositoryBounds: `0x${'55'.repeat(20)}`,
+    HankoVerifier: `0x${'66'.repeat(20)}`,
+    HashLadderRegistry: `0x${'77'.repeat(20)}`,
+    NftCustody: `0x${'88'.repeat(20)}`,
+  };
+  const materialize = (name: string, selfAddress?: string): string => {
+    const artifact = JSON.parse(readFileSync(join(root, 'frontend', 'static', 'contracts', `${name}.json`), 'utf8')) as {
+      deployedBytecode: string;
+      deployedLinkReferences: Record<string, Record<string, Array<{ start: number; length: number }>>>;
+      immutableReferences: Record<string, Array<{ start: number; length: number }>>;
+    };
+    let hex = artifact.deployedBytecode.slice(2);
+    for (const libs of Object.values(artifact.deployedLinkReferences)) {
+      for (const [libName, refs] of Object.entries(libs)) {
+        const addrHex = String(libAddresses[libName]).slice(2).toLowerCase();
+        for (const ref of refs) {
+          const offset = ref.start * 2;
+          hex = `${hex.slice(0, offset)}${addrHex}${hex.slice(offset + ref.length * 2)}`;
+        }
+      }
+    }
+    const word = String(selfAddress ?? `0x${'99'.repeat(20)}`).slice(2).toLowerCase().padStart(64, '0');
+    for (const refs of Object.values(artifact.immutableReferences)) {
+      for (const ref of refs) {
+        const offset = ref.start * 2;
+        hex = `${hex.slice(0, offset)}${word}${hex.slice(offset + 64)}`;
+      }
+    }
+    return `0x${hex}`;
+  };
+  const codeByAddress = new Map<string, string>([
+    [String(addresses.account).toLowerCase(), materialize('Court', addresses.account)],
+    [String(addresses.depository).toLowerCase(), materialize('Depository')],
+    [String(addresses.entityRegistry).toLowerCase(), materialize('EntityRegistry')],
+    [String(addresses.clauseEvaluator).toLowerCase(), materialize('ClauseEvaluator')],
+    [String(libAddresses.DepositoryBounds).toLowerCase(), materialize('DepositoryBounds')],
+    [String(libAddresses.HankoVerifier).toLowerCase(), materialize('HankoVerifier')],
+    [String(libAddresses.HashLadderRegistry).toLowerCase(), materialize('HashLadderRegistry', libAddresses.HashLadderRegistry)],
+    [String(libAddresses.NftCustody).toLowerCase(), materialize('NftCustody', libAddresses.NftCustody)],
+  ]);
+  const callResults = new Map<string, string>([
+    ['0x0bb18d3f', `0x${'0'.repeat(24)}${String(addresses.entityRegistry).slice(2)}`],
+    ['0xa8b90116', `0x${'0'.repeat(24)}${String(addresses.clauseEvaluator).slice(2)}`],
+  ]);
+  const server = Bun.serve({
+    port: 0,
+    fetch: async (request) => {
+      const batch = await request.json() as Array<{ id: number; method: string; params: Array<string | { to?: string; data?: string }> }>;
+      return Response.json(batch.map((entry) => {
+        if (entry.method === 'eth_getCode') {
+          const target = String(entry.params[0] || '').toLowerCase();
+          return { jsonrpc: '2.0', id: entry.id, result: codeByAddress.get(target) ?? '0x' };
+        }
+        if (entry.method === 'eth_call') {
+          const call = entry.params[0] as { data?: string };
+          return { jsonrpc: '2.0', id: entry.id, result: callResults.get(String(call.data || '').toLowerCase()) ?? '0x' };
+        }
+        return { jsonrpc: '2.0', id: entry.id, error: { message: 'unsupported' } };
+      }));
+    },
+  });
+  try {
+    await expect(assertCanonicalRpcContractStack(`http://127.0.0.1:${server.port}`, addresses, 'TEST_CANONICAL')).resolves.toBeUndefined();
+  } finally {
+    await server.stop(true);
+  }
 });

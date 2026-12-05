@@ -24,10 +24,10 @@ type ContractArtifact = {
   sourceName: string;
 };
 
-const ENTITY_REGISTRY_SELECTOR = '0x4318cdd0';
-const CLAUSE_EVALUATOR_SELECTOR = '0x920a1cd2';
+const ENTITY_REGISTRY_SELECTOR = '0x0bb18d3f';
+const CLAUSE_EVALUATOR_SELECTOR = '0xa8b90116';
 const CONTRACT_ARTIFACT_NAMES = {
-  account: 'Account',
+  account: 'Court',
   depository: 'Depository',
   depositoryBounds: 'DepositoryBounds',
   entityRegistry: 'EntityRegistry',
@@ -144,7 +144,7 @@ const loadCanonicalArtifacts = (mode: 'rpc' | 'tron'): Record<CanonicalArtifactK
   const artifacts = Object.fromEntries((Object.keys(CONTRACT_ARTIFACT_NAMES) as CanonicalArtifactKey[]).map((key) => {
     const name = CONTRACT_ARTIFACT_NAMES[key];
     const root = mode === 'tron' ? 'jurisdictions/build-tron/contracts' : 'frontend/static/contracts';
-    const path = fileURLToPath(new URL(`../../../${root}/${name}.json`, import.meta.url));
+    const path = fileURLToPath(new URL(`../../../../${root}/${name}.json`, import.meta.url));
     const artifact = validateCanonicalArtifact(key, JSON.parse(readFileSync(path, 'utf8')));
     return [key, artifact];
   })) as Record<CanonicalArtifactKey, ContractArtifact>;
@@ -385,7 +385,7 @@ export const assertCanonicalRpcContractStack = async (
   for (const key of REQUIRED_RPC_CONTRACT_KEYS) {
     const actual = String(codes.get(key)).toLowerCase();
     const linkedExpected = linkDeployedBytecode(artifacts[key], {
-      Account: String(contracts.account),
+      Court: String(contracts.account),
       DepositoryBounds: depositoryBoundsAddress,
       HankoVerifier: hankoVerifierAddress,
       HashLadderRegistry: hashLadderRegistryAddress,
