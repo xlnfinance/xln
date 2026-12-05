@@ -4,14 +4,14 @@
  *
  * Orchestrates multi-family read-only expert boards across the 10-surface
  * Coverage Wheel while enforcing the hard rolling $10/hr paid-model budget.
- * Uses only local authenticated CLIs (`codex`, `claude`) and stores ephemeral
+ * Uses local authenticated CLIs (`codex`, `pi`, `claude`) and stores ephemeral
  * budget/coverage telemetry under `/tmp` so working trees stay clean.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 
-type Provider = 'codex' | 'claude';
+type Provider = 'codex' | 'claude' | 'pi';
 type PersonaId = 'red-team' | 'assassin' | 'architect' | 'verifier' | 'gatekeeper';
 type SurfaceId =
   | 'contracts' | 'consensus' | 'exchange' | 'lending-rebalance' | 'storage-recovery'
@@ -67,11 +67,14 @@ const PERSONAS: Record<PersonaId, { title: string; charter: string }> = {
   },
 };
 
-// Proven optimal 2-family board (~$0.65-$0.85/cycle, allowing 12+ cycles/hr under $10/hr cap).
+// Proven 3-family board: OpenAI (gpt-6.2-astra via codex) + xAI (grok-4.7 via pi) + DeepSeek (openrouter/deepseek/deepseek-chat via pi).
 const DEFAULT_BOARD: readonly SeatSpec[] = [
   { persona: 'red-team', provider: 'codex', model: 'gpt-6.2-astra' },
-  { persona: 'assassin', provider: 'claude', model: 'claude-opus-5-5' },
+  { persona: 'assassin', provider: 'pi', model: 'xai/grok-4.7' },
+  { persona: 'architect', provider: 'pi', model: 'openrouter/deepseek/deepseek-chat' },
 ];
+
+const isPaidProvider = (provider: Provider): boolean => provider === 'claude' || provider === 'pi';
 
 const runCmd = (
   bin: string, args: readonly string[], opts: { cwd?: string; timeoutMs: number },
@@ -118,7 +121,7 @@ const rollingPaidSpendUsd = (now: number): number => {
   }
   let total = 0;
   for (const entry of latestById.values()) {
-    if (entry.provider !== 'claude') continue;
+    if (!isPaidProvider(entry.provider)) continue;
     if (entry.status !== 'settled') {
       total += entry.reservedUsd;
       continue;
@@ -149,9 +152,14 @@ const headSha = async (): Promise<string> => {
 };
 
 const parseModelSpec = (spec: string): { provider: Provider; model: string } => {
-  const [provider, model] = spec.split(':');
-  if ((provider !== 'codex' && provider !== 'claude') || !model) {
-    throw new Error(`INVALID_MODEL_SPEC:${spec} (expected codex:<model> or claude:<model>)`);
+  const colon = spec.indexOf(':');
+  const provider = colon === -1 ? '' : spec.slice(0, colon);
+  const model = colon === -1 ? '' : spec.slice(colon + 1);
+  if ((provider !== 'codex' && provider !== 'claude' && provider !== 'pi') || !model) {
+    throw new Error(`INVALID_MODEL_SPEC:${spec} (expected codex:<model>, pi:<provider>/<model>, or claude:<model>)`);
+  }
+  if (provider === 'pi' && !model.includes('/')) {
+    throw new Error(`INVALID_PI_MODEL_SPEC:${spec} (expected pi:<piProvider>/<model>, e.g. pi:xai/grok-4.7)`);
   }
   return { provider, model };
 };
@@ -185,11 +193,18 @@ const buildPrompt = (seat: SeatSpec, surface: SurfaceId, sha: string, verifySha:
     '- Section A: Verification of previous commit (PASS or exact file:line defects).',
     '- Section B: Top 3-5 concrete findings, EACH with an explicit importance score `NNN/1000` (950-1000: fund loss/theft/auth bypass; 850-949: consensus/replay/determinism/recovery/liveness break; 800-849: high-impact security/protocol hardening or major root simplification; <800: minor/cosmetic). Prioritize ONLY 800+/1000 issues with file:line, exact exploit/proof, and minimal canonical fix or deletion.',
     '- Section C: Net-negative simplification opportunities scored `NNN/1000` (exact file:line and estimated LOC/bytecode saved).',
+    '- Section D: Top 2-3 high-leverage product, UX, or XLN-1000 improvement ideas scored `NNN/1000` (concrete files and expected security/simplicity/MML impact).',
   ].join('\n');
 };
 
+const splitPiModel = (spec: string): { piProvider: string; piModel: string } => {
+  const slash = spec.indexOf('/');
+  if (slash <= 0 || slash === spec.length - 1) throw new Error(`INVALID_PI_MODEL:${spec}`);
+  return { piProvider: spec.slice(0, slash), piModel: spec.slice(slash + 1) };
+};
+
 const runSeat = async (
-  seat: SeatSpec, prompt: string, outPath: string, budgetUsd: number, sha: string, surface: string,
+  seat: SeatSpec, prompt: string, outPath: string, budgetUsd: number, sha: string, surface: string, noTools = false,
 ): Promise<{ seat: SeatSpec; ok: boolean; costUsd: number; outPath: string; error?: string }> => {
   if (seat.provider === 'codex') {
     // Clear any stale output file before spawning so a silent empty run can
@@ -208,8 +223,26 @@ const runSeat = async (
   if (used + budgetUsd > ROLLING_CAP_USD) {
     return { seat, ok: false, costUsd: 0, outPath, error: `BUDGET_EXCEEDED:used=${used}:reserve=${budgetUsd}:cap=${ROLLING_CAP_USD}` };
   }
-  const id = `${sha}-${seat.persona}-${now}`;
-  recordBudget({ id, ts: now, provider: 'claude', model: seat.model, reservedUsd: budgetUsd, actualUsd: null, status: 'reserved', sha, surface });
+  const id = `${sha}-${seat.persona}-${seat.provider}-${now}`;
+  recordBudget({ id, ts: now, provider: seat.provider, model: seat.model, reservedUsd: budgetUsd, actualUsd: null, status: 'reserved', sha, surface });
+  if (seat.provider === 'pi') {
+    if (existsSync(outPath)) unlinkSync(outPath);
+    const { piProvider, piModel } = splitPiModel(seat.model);
+    const toolArgs = noTools ? ['--no-tools'] : ['--tools', 'read,grep,find,ls'];
+    const res = await runCmd(
+      'pi',
+      ['--provider', piProvider, '--model', piModel, '--thinking', 'high', '--no-session', '--no-mcp', '-p', ...toolArgs, prompt],
+      { timeoutMs: 360_000 },
+    );
+    const output = res.stdout.trim();
+    if (res.code !== 0 || output.length === 0) {
+      recordBudget({ id, ts: now, provider: 'pi', model: seat.model, reservedUsd: budgetUsd, actualUsd: budgetUsd, status: 'settled', sha, surface });
+      return { seat, ok: false, costUsd: budgetUsd, outPath, error: (res.stderr || res.stdout).slice(0, 300) || `exit_${res.code}` };
+    }
+    writeFileSync(outPath, `${output}\n`, 'utf8');
+    recordBudget({ id, ts: now, provider: 'pi', model: seat.model, reservedUsd: budgetUsd, actualUsd: budgetUsd, status: 'settled', sha, surface });
+    return { seat, ok: true, costUsd: budgetUsd, outPath };
+  }
   const res = await runCmd(
     'claude',
     ['-p', '--model', seat.model, '--permission-mode', 'plan', '--allowedTools', 'Read,Glob,Grep', '--max-turns', '24', '--max-budget-usd', String(budgetUsd), '--output-format', 'json', prompt],
@@ -238,7 +271,7 @@ const runSmoke = async (modelSpec: string): Promise<void> => {
   const outPath = `/tmp/xln-kaizen-smoke-${Date.now()}.txt`;
   const result = await runSeat(
     { persona: 'verifier', provider, model },
-    prompt, outPath, 0.15, await headSha(), 'smoke',
+    prompt, outPath, 0.15, await headSha(), 'smoke', true,
   );
   if (!result.ok) throw new Error(`SMOKE_FAILED:${modelSpec}:${result.error ?? 'unknown'}`);
   const text = readFileSync(outPath, 'utf8').trim();
@@ -268,15 +301,15 @@ const runBoard = async (args: Map<string, string>): Promise<void> => {
   }
   const sha = await headSha();
   const verifySha = args.get('--verify') ?? null;
-  const budgetUsd = Number(args.get('--budget') ?? '1.5');
+  const budgetUsd = Number(args.get('--budget') ?? '0.75');
   if (!Number.isFinite(budgetUsd) || budgetUsd <= 0 || budgetUsd > 4) {
     throw new Error(`INVALID_SEAT_BUDGET:${String(budgetUsd)}`);
   }
   const seats = parseSeatArg(args.get('--seats'));
   const outDir = `/tmp/xln-kaizen-${sha}-${surface}`;
   mkdirSync(outDir, { recursive: true });
-  // Reserve sequentially before parallel launch so concurrent claude seats cannot overspend.
-  const paidSeats = seats.filter(seat => seat.provider === 'claude').length;
+  // Reserve sequentially before parallel launch so concurrent paid seats cannot overspend.
+  const paidSeats = seats.filter(seat => isPaidProvider(seat.provider)).length;
   const projected = rollingPaidSpendUsd(Date.now()) + paidSeats * budgetUsd;
   if (projected > ROLLING_CAP_USD) {
     throw new Error(`BOARD_BUDGET_EXCEEDED:projected=${projected.toFixed(2)}:cap=${ROLLING_CAP_USD}`);
@@ -287,7 +320,7 @@ const runBoard = async (args: Map<string, string>): Promise<void> => {
       runSeat(
         seat,
         buildPrompt(seat, surface, sha, verifySha),
-        join(outDir, `${seat.persona}-${seat.provider}-${seat.model}.md`),
+        join(outDir, `${seat.persona}-${seat.provider}-${seat.model.replaceAll('/', '_')}.md`),
         budgetUsd, sha, surface,
       ),
     ),
