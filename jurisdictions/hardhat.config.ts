@@ -85,6 +85,13 @@ const config = defineConfig({
       allowUnlimitedContractSize: true,
       blockGasLimit: 300_000_000,
     },
+    // Tempo Networks
+    'tempo-moderato': {
+      type: 'http',
+      url: process.env.TEMPO_MODERATO_RPC || 'https://rpc.moderato.tempo.xyz',
+      chainId: 42431,
+      accounts: deployerAccounts(),
+    },
     // Base Networks (Coinbase L2)
     'base-sepolia': {
       type: 'http',
