@@ -29,7 +29,6 @@ import {
 import { redactTelemetryValue } from '../../../support/telemetry-redaction';
 import type { WebSocketSendResult } from '../websocket-send-result';
 import type { EntityMarketCapEntry } from './market/cap/market-cap';
-import { createEntityCommandMailbox, type EntityCommandMailbox } from './command-mailbox';
 import {
   computeJurisdictionGossipHash,
   decodeJurisdictionGossipAnnouncement,
@@ -115,7 +114,6 @@ export type RelayStore = {
   marketCapEntries: Map<string, EntityMarketCapEntry>;
   marketCapUpdatedAt: number;
   gossipJurisdictions: Map<string, JurisdictionGossipAnnouncement>;
-  commandMailbox: EntityCommandMailbox;
   officialFoundationSignerId?: string | undefined;
   debugEvents: RelayDebugEvent[];
   debugEventByteLengths: number[];
@@ -191,7 +189,6 @@ export const createRelayStore = (serverId: string, options: RelayStoreOptions = 
     marketCapEntries: new Map(),
     marketCapUpdatedAt: 0,
     gossipJurisdictions: new Map(),
-    commandMailbox: createEntityCommandMailbox(),
     ...(options.officialFoundationSignerId
       ? { officialFoundationSignerId: options.officialFoundationSignerId }
       : {}),

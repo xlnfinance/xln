@@ -76,10 +76,6 @@ type RuntimeWsMessageType =
   | 'gossip_update'
   | 'recovery_bundle_request'
   | 'recovery_bundle_response'
-  | 'entity_command_mailbox_put'
-  | 'entity_command_mailbox_drain'
-  | 'entity_command_mailbox_ack'
-  | 'entity_command_mailbox_response'
   | 'error'
   | 'ping'
   | 'pong';
@@ -216,14 +212,6 @@ const validateRuntimeWsEnvelope = (value: unknown): RuntimeWsEnvelope => {
       );
       break;
     }
-    case 'entity_command_mailbox_put':
-    case 'entity_command_mailbox_drain':
-    case 'entity_command_mailbox_ack':
-      requiredFields(message, ['from', 'entityId', 'payload'], ['id', 'fromEncryptionPubKey', 'timestamp']);
-      break;
-    case 'entity_command_mailbox_response':
-      requiredFields(message, ['payload'], ['id', 'from', 'fromEncryptionPubKey', 'to', 'entityId', 'timestamp', 'inReplyTo', 'error']);
-      break;
     case 'debug_event':
       requiredFields(message, ['payload'], ['id', 'from', 'fromEncryptionPubKey', 'to', 'timestamp']);
       break;
@@ -279,10 +267,6 @@ const RUNTIME_WS_MESSAGE_TYPES = new Set<RuntimeWsMessageType>([
   'gossip_update',
   'recovery_bundle_request',
   'recovery_bundle_response',
-  'entity_command_mailbox_put',
-  'entity_command_mailbox_drain',
-  'entity_command_mailbox_ack',
-  'entity_command_mailbox_response',
   'error',
   'ping',
   'pong',

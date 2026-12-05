@@ -8,11 +8,6 @@
 import { asFailFastPayload, failfastAssert } from '../p2p/failfast';
 import { serializeWsMessage, type RuntimeWsMessage } from '../p2p/ws-protocol';
 import {
-  ackCommittedEntityCommands,
-  drainEntityCommandsForBoard,
-  putSignedEntityCommand,
-} from './command-mailbox';
-import {
   type RelaySocketLike,
   type RelaySendResult,
   type RelayStore,
@@ -661,76 +656,6 @@ const handleSimpleRelayMessage = (context: RelayRouteContext): boolean => {
   return false;
 };
 
-const sendMailboxResponse = (
-  context: RelayRouteContext,
-  payload: Record<string, unknown>,
-  error?: string,
-): void => {
-  const { config, ws, from, id } = context;
-  config.send(
-    ws,
-    serializeWsMessage({
-      type: 'entity_command_mailbox_response',
-      id: `mailbox_${nextWsTimestamp(config.store)}`,
-      from: config.store.serverId,
-      ...(from ? { to: from } : {}),
-      ...(context.msg.entityId ? { entityId: context.msg.entityId } : {}),
-      timestamp: nextWsTimestamp(config.store),
-      payload,
-      ...(error ? { error } : {}),
-      ...(id ? { inReplyTo: id } : {}),
-    }),
-  );
-};
-
-const handleCommandMailboxMessage = (context: RelayRouteContext): boolean => {
-  const { type, config, msg, payload, from, rememberedRuntimeId, fromKey } = context;
-  if (
-    type !== 'entity_command_mailbox_put' &&
-    type !== 'entity_command_mailbox_drain' &&
-    type !== 'entity_command_mailbox_ack'
-  ) {
-    return false;
-  }
-  const entityId = typeof msg.entityId === 'string' ? msg.entityId.trim().toLowerCase() : '';
-  if (!from || !rememberedRuntimeId || rememberedRuntimeId !== fromKey || !/^0x[0-9a-f]{64}$/.test(entityId)) {
-    sendMailboxResponse(context, { ok: false, code: 'MAILBOX_AUTH_OR_ENTITY_INVALID' }, 'MAILBOX_AUTH_OR_ENTITY_INVALID');
-    return true;
-  }
-  const nowMs = nextWsTimestamp(config.store);
-  if (type === 'entity_command_mailbox_put') {
-    const result = putSignedEntityCommand(config.store.commandMailbox, payload, nowMs);
-    sendMailboxResponse(context, result, result.ok ? undefined : result.code);
-    return true;
-  }
-  if (type === 'entity_command_mailbox_drain') {
-    const req = requireBoundaryRecord(payload, 'MAILBOX_DRAIN_PAYLOAD_INVALID');
-    const boardHash = typeof req['boardHash'] === 'string' ? req['boardHash'] : '';
-    const boardEpoch = Number(req['boardEpoch']);
-    if (!/^0x[0-9a-f]{64}$/i.test(boardHash) || !Number.isSafeInteger(boardEpoch) || boardEpoch < 0) {
-      sendMailboxResponse(context, { ok: false, code: 'MAILBOX_DRAIN_BOARD_INVALID' }, 'MAILBOX_DRAIN_BOARD_INVALID');
-      return true;
-    }
-    const commands = drainEntityCommandsForBoard(config.store.commandMailbox, entityId, boardHash, boardEpoch, nowMs);
-    sendMailboxResponse(context, { ok: true, commands });
-    return true;
-  }
-  const ack = requireBoundaryRecord(payload, 'MAILBOX_ACK_PAYLOAD_INVALID');
-  const rawNonces = requireBoundaryRecord(ack['committedNoncesByAuthor'], 'MAILBOX_ACK_NONCES_INVALID');
-  const nonces = new Map<string, bigint>();
-  for (const [authorId, value] of Object.entries(rawNonces)) {
-    if (typeof value !== 'bigint' && typeof value !== 'number' && typeof value !== 'string') continue;
-    try {
-      nonces.set(authorId, BigInt(value));
-    } catch {
-      continue;
-    }
-  }
-  const removed = ackCommittedEntityCommands(config.store.commandMailbox, entityId, nonces);
-  sendMailboxResponse(context, { ok: true, removed });
-  return true;
-};
-
 const forwardEntityInputs = (context: RelayRouteContext): boolean => {
   if (context.type !== 'entity_inputs') return false;
   const { config, ws, msg, toKey, from, to, id } = context;
@@ -915,8 +840,6 @@ export const relayRoute = async (
   if (await handleGossipAnnounce(context)) return;
 
   if (forwardEntityInputs(context)) return;
-
-  if (handleCommandMailboxMessage(context)) return;
 
   if (handleSimpleRelayMessage(context)) return;
 
