@@ -32,23 +32,72 @@ Implementation and release claims require evidence about the actual candidate.
 
 ```text
 xln/
-├── core/             deterministic Runtime, Entity, Account, and boundaries
-├── rscore/           Rust implementation of the canonical financial machines
-├── brainvault/       standalone deterministic wallet-derivation package
-├── jurisdictions/    Solidity settlement and dispute contracts
-├── ui/               React wallet at /ui/; presentation and user input
-├── frontend/         Svelte wallet at /app; presentation and user input
-├── tests/            browser and full-stack E2E evidence
-├── docs/             canonical documentation and immutable release evidence
-├── scripts/          build, release, and operator tools
-├── tools/            repository checks and evidence tooling
-├── ops/              deployment and operating configuration
-└── .archive/         historical source implementations; never live authority
+├── core/                         # Canonical TypeScript engine & node infrastructure
+│   ├── account/                  # Bilateral state machine, consensus, dispute proofs
+│   ├── entity/                   # Entity quorum consensus, routing, board/control authority
+│   ├── runtime/                  # Single-writer loop, mempool, WAL stages, j-submit, delivery
+│   ├── books/                    # PayBook, SwapBook (same-J & cross-J), LendBook
+│   ├── protocol/                 # Shared binary codecs, unit brands, crypto, invariants
+│   ├── hanko/                    # Recursive threshold signature encoding & verification
+│   ├── jurisdiction/             # J machine schemas + RPC/TRON/BrowserVM adapters & watchers
+│   ├── node/                     # Storage (LevelDB/WAL/snapshots), P2P/WS relay, API, orchestrator
+│   ├── pathfinding/              # Multi-hop route & liquidity search
+│   ├── extensions/               # Cross-jurisdiction boundary extensions
+│   ├── presentation/             # 3D Universe / RCPAN state projections
+│   ├── support/ config/ types/   # Pure utilities, shared constants, cross-layer types
+│   └── qa/ scenarios/ scripts/ __tests__/
+│
+├── rscore/crates/                # Rust engine (H1 accelerator; secondary post-v1)
+│   └── abi/ batch/ crypto/ engine/ entity-kernel/ hanko/ process/ protocol/ runtime/
+│
+├── jurisdictions/                # Solidity settlement & dispute stack + deploy scripts
+│   └── solidity/                 # Core J contracts, math/, interfaces/, custody/, mocks/
+│
+├── ui/                           # Flagship React wallet (/ui/)
+├── frontend/                     # Competing Svelte wallet (/app) & static contract artifacts
+├── brainvault/                   # Standalone memory-hard deterministic key derivation package
+├── cli/                          # Terminal CLI entrypoints
+├── custody/ proofs/ tests/       # Custody helpers, formal proofs, browser & E2E suites
+├── docs/ audits/ tools/ scripts/ # Specs (xlnc-pq-architecture.md), audit registry, CI/checks
+├── ops/ packages/ patches/       # Deploy/nginx ops, shared packages, toolchain patches
+└── release/ native/ lab/ design/ agents/ types/ .archive/
 ```
 
 `core/runtime.ts` is the narrow public facade. Core behavior belongs to its
 owning Runtime, Entity, or Account module; physical I/O remains outside the
 deterministic state-machine transitions.
+
+## Contract architecture
+
+```text
+  Off-chain Signed Proof / Hanko (EOA 65B or recursive board ERC-1271)
+                                   │
+         ┌─────────────────────────┴──────────────────────────┐
+         ▼                                                    ▼
+┌─────────────────────┐      authorizes tokens       ┌──────────────────────┐
+│ EntityRegistry.sol  │ ───────────────────────────► │ Depository.sol       │
+│ - Board & shares    │                              │ - Collateral & debts │
+│ - Foundation voting │◄──── binds share ledger ──── │ - Batch settlement   │
+│ - Governance delays │                              │ - Dispute lifecycle  │
+└────────┬────────────┘                              └───┬───────┬───────┬──┘
+         │ verifies recursive signatures                 │       │       │
+         ▼                                               │       │       │
+┌─────────────────────┐                                  ▼       │       ▼
+│ HankoVerifier.sol   │ ◄───── checks signatures ── ┌─────────┐  │  ┌──────────────────────┐
+│ + HankoCodec.sol    │                             │Court.sol│  │  │HashLadderRegistry.sol│
+│ + HankoEncoding.sol │                             │(Account │  │  │- Cross-J HTLC/pull   │
+└─────────────────────┘                             │ logic)  │  │  │  reveal witnesses    │
+                                                    └────┬────┘  │  └──────────────────────┘
+  Custody & Limits                                       │       ▼
+  ┌─────────────────────────┐   ┌───────────────────────┐│  ┌──────────────────────┐
+  │ NftCustody.sol          │   │ DepositoryBounds.sol  ││  │ ClauseEvaluator.sol  │
+  │ + GovReserveCheckpoints │   │ (FIFO & dispute caps) ││  │ (HTLC & swap clauses)│
+  └─────────────────────────┘   └───────────────────────┘│  └──────────────────────┘
+```
+
+Public testnet deployments configured in `jurisdictions/jurisdictions.json`:
+- `ethereum-sepolia` (`chainId: 11155111`) · `tron-nile` (`chainId: 3448148188`)
+- `tempo-moderato` (`chainId: 42431`, demo deploy with `USDT`, `WETH`, `USDC`, `WBTC`)
 
 ## BrainVault: standalone module used by XLN
 
@@ -143,6 +192,31 @@ separate owner-controlled integrity gates.
 Audit reports and release artifacts are evidence about particular bytes and
 dates. They are not live architecture documents and are not a substitute for
 reading the current canonical path.
+
+## Readiness score (XLN-1000)
+
+Measured via `bun tools/xln1000/cli.ts --ledger` on commit `6214d9e20`
+(`total: 229.5 / 1000` with local QA ledger, `191.8 / 1000` tree-only,
+`ci: off`, `vetoes: none`):
+
+```text
+Total Readiness: [█████░░░░░░░░░░░░░░░]  229.5 / 1000  (ceiling w/o CI/J/D/M: 461.0)
+
+Axis                           Score / Max     Bar          Notes
+─────────────────────────────────────────────────────────────────────────────────────────
+R  Reclaimability                0.0 / 200   ░░░░░░░░░░   Needs --ci on Studio (ceiling 134)
+J  Journey reality               0.0 / 150   ░░░░░░░░░░   Needs React E2E ledger + public J
+X  Exit economics               45.2 / 120   ████░░░░░░   Worst exit+counter $364.95 (17.8k/d)
+H  Evidence honesty             69.1 / 120   ██████░░░░   193/270 clean runs; +24 waiting --ci
+K  Kernel size & clarity        47.1 / 100   █████░░░░░   148,470 closure LOC; 26 infra edges
+S  Single canonical path        52.0 /  90   ██████░░░░   329 extra helper defs remain
+F  Feedback latency              0.0 /  90   ░░░░░░░░░░   Missing timed check/unit/lock-ahb logs
+P  Process weight               16.1 /  50   ███░░░░░░░   75.8 process lines/kLOC; 276 scripts
+D  Public-J reality              0.0 /  40   ░░░░░░░░░░   Pending Sepolia/TRON real-clock exits
+M  MML edges (unaffiliated)      0.0 /  40   ░░░░░░░░░░   0 unaffiliated USD-days on ledger
+```
+
+Recompute anytime with `bun run xln1000` or `bun tools/xln1000/cli.ts --ledger --ci`.
 
 ## Release and operational status
 
