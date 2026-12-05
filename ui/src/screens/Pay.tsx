@@ -7,6 +7,7 @@ import type { PaymentDeliveryMode } from '@xln/core/node/api/public/runtime-modu
 import { parseXlnInvoice, type ParsedXlnInvoice } from '$lib/utils/xlnInvoice';
 import { DeltaBar, DeltaCaption } from '../components/Bars';
 import { Icon } from '../components/Icons';
+import { HoldConfirmButton } from '../components/HoldConfirmButton';
 import { ScanSheet } from '../components/ScanSheet';
 import { TokenPicker } from '../components/TokenPicker';
 import { PaymentTopUp } from '../components/PaymentTopUp';
@@ -15,6 +16,7 @@ import { resolveApiBase } from '../runtime/http';
 import { nativeInvoiceJurisdictionKeys } from '../native/payment-request';
 import { jurisdictionRef } from '../runtime/financial/swap';
 import { paymentMode } from '../runtime/financial/payment-funding';
+import { usdOf } from '../runtime/financial/prices';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
 import { useApp } from '../runtime/store';
 import { peekXLN } from '../runtime/xln-loader';
@@ -66,6 +68,7 @@ export function Pay() {
 	const [routeError, setRouteError] = useState<string | null>(null);
 	const [quoting, setQuoting] = useState(false);
 	const [sending, setSending] = useState(false);
+	const [largeArmed, setLargeArmed] = useState(false);
 	const [scanning, setScanning] = useState(false);
 	const quoteSeq = useRef(0);
 	const submissionStarted = useRef(false);
@@ -253,6 +256,11 @@ export function Pay() {
 	const hopAccount = firstHop ? (wallet.accounts.find(account => account.counterpartyId === firstHop) ?? null) : null;
 	const hopToken = hopAccount?.tokens.find(token => token.tokenId === tokenId) ?? null;
 	const enoughCapacity = Boolean(chosen && hopAccount && !hopAccount.disputed && hopToken && hopToken.derived.outCapacity >= chosen.senderAmount);
+	const isLargePay = Boolean(chosen && usdOf(tokenId, chosen.senderAmount) >= 1000);
+
+	useEffect(() => {
+		setLargeArmed(false);
+	}, [target, tokenId, amountText, chosen?.senderAmount]);
 
 	const send = async (): Promise<void> => {
 		if (submissionStarted.current || !self || !wallet.signerId || !validTarget || quoting || !chosen || !parsedAmount || modeError || !enoughCapacity) return;
@@ -378,7 +386,42 @@ export function Pay() {
 								No matching profile found for {activeHandle}.
 							</span>
 						) : null}
-						{validTarget ? <span className="hash" data-testid="pay-resolved-entity">{target}</span> : null}
+						{validTarget ? (() => {
+							const stampLabel = activeHandle || displayEntityName(wallet.names, target);
+							const stampInitial = stampLabel.replace(/^@/, '').slice(0, 1).toUpperCase() || '?';
+							return (
+								<div className="recipient-stamp fade-in" data-testid="pay-recipient-stamp">
+									<span className="recipient-stamp-seal" aria-hidden="true">{stampInitial}</span>
+									<div className="recipient-stamp-body">
+										<div className="recipient-stamp-head">
+											<span className="recipient-stamp-name">{stampLabel}</span>
+											{handleResolution?.verified ? (
+												<span className="recipient-stamp-verified">
+													<Icon name="check" size={11} />
+													Verified
+												</span>
+											) : null}
+										</div>
+										<span className="recipient-stamp-addr" title={target} data-testid="pay-resolved-entity">{target}</span>
+									</div>
+									<button
+										type="button"
+										className="recipient-stamp-clear"
+										aria-label="Clear recipient"
+										onClick={() => {
+											setToText('');
+											setPickedEntityId(null);
+											setHandleResolution(null);
+											clearInvoice();
+											setInvoiceError(null);
+											setLargeArmed(false);
+										}}
+									>
+										<Icon name="close" size={14} />
+									</button>
+								</div>
+							);
+						})() : null}
 						{invoice?.recurringInterval ? (
 							<div className="note" style={{ marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 6 }} data-testid="pay-recurring-preview">
 								<span className="chip">Every {invoice.recurringInterval}</span>
@@ -555,16 +598,41 @@ export function Pay() {
 						</div>
 					)}
 
-					<button
-						type="button"
-						className="btn primary"
-						data-testid="pay-submit"
-						disabled={!commandReady || !validTarget || !chosen || !parsedAmount || sending || quoting || !enoughCapacity || Boolean(modeError) || !wallet.signerId}
-						onClick={() => void send()}
-					>
-						<Icon name="pay" size={15} />
-						{sending ? 'Sending…' : chosen && parsedAmount ? `Pay ${formatExactMoney(chosen.senderAmount, meta.decimals)} ${meta.symbol}` : 'Pay'}
-					</button>
+					{isLargePay && chosen && parsedAmount ? (
+						<HoldConfirmButton
+							holdMs={900}
+							className="btn primary"
+							testId="pay-submit"
+							disabled={!commandReady || !validTarget || !chosen || !parsedAmount || sending || quoting || !enoughCapacity || Boolean(modeError) || !wallet.signerId}
+							holdingLabel={`Holding · Pay ${formatExactMoney(chosen.senderAmount, meta.decimals)} ${meta.symbol}`}
+							onHoldComplete={() => void send()}
+							onQuickClick={() => {
+								if (largeArmed) {
+									void send();
+									return;
+								}
+								setLargeArmed(true);
+							}}
+						>
+							<Icon name="pay" size={15} />
+							{sending
+								? 'Sending…'
+								: largeArmed
+									? 'Confirm large payment · click again or hold 1s'
+									: `Hold 1s · Pay ${formatExactMoney(chosen.senderAmount, meta.decimals)} ${meta.symbol}`}
+						</HoldConfirmButton>
+					) : (
+						<button
+							type="button"
+							className="btn primary"
+							data-testid="pay-submit"
+							disabled={!commandReady || !validTarget || !chosen || !parsedAmount || sending || quoting || !enoughCapacity || Boolean(modeError) || !wallet.signerId}
+							onClick={() => void send()}
+						>
+							<Icon name="pay" size={15} />
+							{sending ? 'Sending…' : chosen && parsedAmount ? `Pay ${formatExactMoney(chosen.senderAmount, meta.decimals)} ${meta.symbol}` : 'Pay'}
+						</button>
+					)}
 				</div>
 
 				<div className="aside desktop-only">

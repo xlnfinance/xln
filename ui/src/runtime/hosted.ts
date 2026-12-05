@@ -1,5 +1,8 @@
 import { asTokenId } from '@xln/core/protocol/units';
 import { assertDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
+import { protectVaultSecrets } from '@xln/frontend/lib/security/vaultProtection';
+import { HDNodeWallet } from 'ethers';
+import { runtimeIdForSeed } from './keys';
 import {
   assertSessionOwned,
   claimChainCatchupOwnership,
@@ -381,6 +384,88 @@ export async function resumeWalletChainCatchup(env: RuntimeReplica, stack: Stack
   }
 }
 
+const MANUAL_GATE_KEY = 'xln:gate-manual';
+
+export const clearManualGateFlag = (): void => {
+  try {
+    globalThis.window?.sessionStorage?.removeItem?.(MANUAL_GATE_KEY);
+  } catch {
+    // Ignore storage unavailability in non-browser tests.
+  }
+};
+
+export const setManualGateFlag = (): void => {
+  try {
+    globalThis.window?.sessionStorage?.setItem?.(MANUAL_GATE_KEY, '1');
+  } catch {
+    // Ignore storage unavailability in non-browser tests.
+  }
+};
+
+export const isManualGateRequested = (): boolean => {
+  try {
+    const win = globalThis.window;
+    if (!win) return false;
+    if (new URLSearchParams(win.location.search).get('gate') === '1') return true;
+    return win.sessionStorage?.getItem?.(MANUAL_GATE_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+
+export function nextDemoRuntimeName(vaults: readonly { name: string }[]): string {
+  let max = 0;
+  for (const vault of vaults) {
+    const match = /^Demo #(\d+)$/.exec(vault.name.trim());
+    if (match) {
+      const n = Number(match[1]);
+      if (Number.isSafeInteger(n) && n > max) max = n;
+    }
+  }
+  return `Demo #${max + 1}`;
+}
+
+export function shouldAutoResumeVault(
+  vault: { kind: string; deviceProtection?: unknown } | undefined,
+  opts: { manualGate: boolean; hasPassword: boolean },
+): boolean {
+  return Boolean(vault && vault.kind === 'test' && vault.deviceProtection && !opts.hasPassword && !opts.manualGate);
+}
+
+export async function openFreshTestWallet(options?: {
+  stack?: Stack | null;
+  replaceVaultId?: string;
+  onStep?: (step: string) => void;
+}): Promise<string> {
+  const activeStack = options?.stack ?? (await detectStack());
+  if (!activeStack) {
+    throw new Error('No xln network answers at this address. Open the wallet from a running stack (bun run dev, or xln.finance/ui).');
+  }
+  assertDemoNetwork(activeStack.jurisdictions.map(chain => chain.chainId));
+  options?.onStep?.('Creating throwaway demo runtime');
+  const seed = HDNodeWallet.createRandom().mnemonic?.phrase;
+  if (!seed) throw new Error('MNEMONIC_GENERATION_FAILED');
+  const id = runtimeIdForSeed(seed).toLowerCase();
+  const deviceProtection = await protectVaultSecrets(id, { seed }, null);
+  await lockEmbeddedRuntime();
+  const app = useApp.getState();
+  const demoName = nextDemoRuntimeName(app.vaults);
+  if (options?.replaceVaultId) {
+    await app.removeVault(options.replaceVaultId);
+  }
+  app.addVault({ id, name: demoName, kind: 'test', createdAt: Date.now(), deviceProtection });
+  await bootHostedVault(seed, {
+    vaultId: id,
+    vaultName: demoName,
+    kind: 'test',
+    selfLabel: demoName,
+    stack: activeStack,
+    ...(options?.onStep ? { onStep: options.onStep } : {}),
+  });
+  useApp.getState().setTour({ active: false, index: 0 });
+  return id;
+}
+
 /**
  * Boot a personal runtime against the stack: import its jurisdiction over RPC,
  * create the entity, join the relay, publish a profile and open an account with
@@ -527,6 +612,7 @@ export async function bootHostedVault(seed: string, options: HostedVaultOptions)
     void resumeWalletChainCatchup(env, stack);
 
     step('Ready');
+    clearManualGateFlag();
     app.setActiveEntityId(entityId);
     app.setActiveVault(options.vaultId);
     app.unlockSeed(options.vaultId, seed);

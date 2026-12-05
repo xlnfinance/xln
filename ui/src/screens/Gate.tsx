@@ -5,10 +5,9 @@ import {
   parseRemoteRuntimeImportLink,
   stripRemoteRuntimeLink,
 } from '../../../frontend/src/lib/utils/runtime/remoteRuntimeLink';
-import { protectVaultSecrets, unprotectVaultSecrets } from '../../../frontend/src/lib/security/vaultProtection';
+import { unprotectVaultSecrets } from '../../../frontend/src/lib/security/vaultProtection';
 import { assertDemoNetwork } from '../../../frontend/src/lib/config/demo-accounts';
 import { useNavigate } from 'react-router-dom';
-import { HDNodeWallet } from 'ethers';
 import { explainWalletError } from '@xln/frontend/lib/utils/ui/walletError';
 import { PasswordEntry } from '../components/PasswordEntry';
 import { hasPasswordVault, savePasswordVault } from '../../../frontend/src/lib/security/passwordVault';
@@ -20,7 +19,14 @@ import { RestoreChoice } from '../components/RestoreChoice';
 import { discoverFileRestore, discoverTowerRestore } from '../runtime/restore';
 import { defaultTowerUrl, normalizeTowerUrl, saveRecovery } from '../runtime/recovery';
 import { useApp } from '../runtime/store';
-import { bootHostedVault, detectStack, type Stack } from '../runtime/hosted';
+import {
+  bootHostedVault,
+  detectStack,
+  isManualGateRequested,
+  openFreshTestWallet,
+  shouldAutoResumeVault,
+  type Stack,
+} from '../runtime/hosted';
 import { warmXLN } from '../runtime/xln-loader';
 import { settleStackDiscovery } from '../runtime/stack-discovery';
 import {
@@ -86,6 +92,9 @@ export function Gate() {
   const [progress, setProgress] = useState<BrainvaultProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const toast = useApp(s => s.toast);
+  const vaults = useApp(s => s.vaults);
+  const activeVaultId = useApp(s => s.activeVaultId);
+  const autoResumedRef = useRef(false);
 
   const [name, setName] = useState('');
   const [passphrase, setPassphrase] = useState('');
@@ -179,23 +188,7 @@ export function Gate() {
   const learn = (): void => {
     void run(async () => {
       const activeStack = await resolveCurrentStack();
-      if (!activeStack) throw new Error(NO_STACK);
-      assertDemoNetwork(activeStack.jurisdictions.map(chain => chain.chainId));
-      setBusyStep('Creating your test wallet');
-      const seed = HDNodeWallet.createRandom().mnemonic?.phrase;
-      if (!seed) throw new Error('MNEMONIC_GENERATION_FAILED');
-      const id = runtimeIdForSeed(seed).toLowerCase();
-      const deviceProtection = await protectVaultSecrets(id, { seed }, null);
-      useApp.getState().addVault({ id, name: 'Test wallet', kind: 'test', createdAt: Date.now(), deviceProtection });
-      await bootHostedVault(seed, {
-        vaultId: id,
-        vaultName: 'Test wallet',
-        kind: 'test',
-        selfLabel: 'Test wallet',
-        stack: activeStack,
-        onStep: setBusyStep,
-      });
-      useApp.getState().setTour({ active: false, index: 0 });
+      await openFreshTestWallet({ stack: activeStack, onStep: setBusyStep });
       navigate('/', { replace: true });
     });
   };
@@ -374,6 +367,18 @@ export function Gate() {
     }
     setMode('import');
   };
+
+  useEffect(() => {
+    if (autoResumedRef.current || mode !== 'landing' || busyStep || passwordEntry || stack === undefined || discoveryError)
+      return;
+    const saved = vaults.filter(vault => vault.kind !== 'sandbox');
+    const selected = saved.find(vault => vault.id === activeVaultId) ?? saved[0];
+    if (!selected) return;
+    if (!shouldAutoResumeVault(selected, { manualGate: isManualGateRequested(), hasPassword: hasPasswordVault(selected.id) }))
+      return;
+    autoResumedRef.current = true;
+    unlockVault(selected);
+  });
 
   if (mode === 'remote-import')
     return (

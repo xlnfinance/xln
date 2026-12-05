@@ -74,6 +74,10 @@ export function Swap() {
     setWantTextState(text);
   };
   const [submitting, setSubmitting] = useState(false);
+  const lastCrossSubmitAt = useRef<number | null>(null);
+  const hadCrossOrdersRef = useRef(false);
+  const [lastCrossSettledMs, setLastCrossSettledMs] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   // The hub's book stays open, as in the SvelteKit panel; a level fills the ticket.
   const [showBook, setShowBook] = useState(true);
   const [cancelingId, setCancelingId] = useState<string | null>(null);
@@ -405,6 +409,10 @@ export function Swap() {
       (swapMinimumError(book, giveTokenId, prepared, getTokenMeta(book.quoteTokenId, sourceTokens.catalog)) || swapPriceBandError(book, prepared.priceTicks))
     )
       return;
+    if (mode === 'cross') {
+      lastCrossSubmitAt.current = Date.now();
+      setLastCrossSettledMs(null);
+    }
     setSubmitting(true);
     let tutorialOfferId: string | null = null;
     try {
@@ -468,6 +476,9 @@ export function Swap() {
       if (tutorialOfferId && useTutorialTrade.getState().pending?.offerId === tutorialOfferId) {
         useTutorialTrade.getState().setPending(null);
       }
+      if (mode === 'cross' && !hadCrossOrdersRef.current) {
+        lastCrossSubmitAt.current = null;
+      }
       toast(error instanceof Error ? error.message : String(error), 'danger');
     } finally {
       setSubmitting(false);
@@ -483,6 +494,9 @@ export function Swap() {
       ]);
       toast('Cancellation requested');
     } catch (error) {
+      if (mode === 'cross' && !hadCrossOrdersRef.current) {
+        lastCrossSubmitAt.current = null;
+      }
       toast(error instanceof Error ? error.message : String(error), 'danger');
     } finally {
       setCancelingId(null);
@@ -503,6 +517,9 @@ export function Swap() {
       ]);
       toast(cancelRemainder ? 'Cancel and clear requested' : 'Clear requested');
     } catch (error) {
+      if (mode === 'cross' && !hadCrossOrdersRef.current) {
+        lastCrossSubmitAt.current = null;
+      }
       toast(error instanceof Error ? error.message : String(error), 'danger');
     } finally {
       setCancelingId(null);
@@ -511,6 +528,59 @@ export function Swap() {
 
   const mine = openSwapOffers(wallet.frame, wallet.entityId).filter(offer => offer.mine);
   const crossOrders = liveCrossOrders(wallet.frame, wallet.entityId);
+  const isCrossRouting = mode === 'cross' && (submitting || crossOrders.length > 0);
+  useEffect(() => {
+    if (!isCrossRouting) return;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 200);
+    return () => clearInterval(id);
+  }, [isCrossRouting]);
+  useEffect(() => {
+    if (mode !== 'cross') {
+      hadCrossOrdersRef.current = false;
+      lastCrossSubmitAt.current = null;
+      setLastCrossSettledMs(null);
+      return;
+    }
+    if (crossOrders.length > 0) {
+      hadCrossOrdersRef.current = true;
+      if (lastCrossSubmitAt.current === null) lastCrossSubmitAt.current = Date.now();
+      setLastCrossSettledMs(null);
+      return;
+    }
+    if (hadCrossOrdersRef.current && !submitting) {
+      const elapsed = lastCrossSubmitAt.current !== null ? Math.max(100, Date.now() - lastCrossSubmitAt.current) : 1000;
+      hadCrossOrdersRef.current = false;
+      lastCrossSubmitAt.current = null;
+      setLastCrossSettledMs(elapsed);
+    }
+  }, [mode, submitting, crossOrders.length, wallet.entityId]);
+  useEffect(() => {
+    if (lastCrossSettledMs === null) return;
+    const id = setTimeout(() => setLastCrossSettledMs(null), 8_000);
+    return () => clearTimeout(id);
+  }, [lastCrossSettledMs]);
+
+  const pulseActive = mode === 'cross' && Boolean(prepared || submitting || crossOrders.length > 0);
+  const conduitStatus =
+    mode !== 'cross'
+      ? null
+      : isCrossRouting
+        ? {
+            tone: 'routing',
+            text: `routing · ${(Math.max(0, nowMs - (lastCrossSubmitAt.current ?? nowMs)) / 1000).toFixed(1)}s`,
+          }
+        : lastCrossSettledMs !== null
+          ? {
+              tone: 'settled',
+              text: `settled in ${(lastCrossSettledMs / 1000).toFixed(1)}s`,
+            }
+          : prepared
+            ? {
+                tone: '',
+                text: `${wallet.jurisdiction || 'Source'} → ${targetEntity?.jurisdiction?.name || 'Target'} · atomic`,
+              }
+            : null;
   const networkLabel = (stack: string): string =>
     wallet.summaries.find(summary => summary.jurisdiction && getJurisdictionStackId(summary.jurisdiction) === stack)
       ?.jurisdiction?.name || stack;
@@ -617,17 +687,52 @@ export function Swap() {
               />
             </div>
           </div>
-          <div className="flip">
-            <button
-              type="button"
-              onClick={flip}
-              aria-label="Flip"
-              data-testid="swap-flip"
-              disabled={!assetsReady || (mode === 'cross' && !crossMarket)}
-            >
-              <Icon name="swap" size={16} />
-            </button>
-          </div>
+          {mode === 'cross' ? (
+            <div className="cross-conduit" data-testid="cross-j-conduit">
+              <div className="cross-conduit-row">
+                <span className="cross-node">
+                  <span className="cross-chain-pill">{wallet.jurisdiction || 'Source'}</span>
+                  <span className="cross-sym">{giveMeta.symbol}</span>
+                </span>
+                <div className="cross-rail-wrap">
+                  <div className="cross-rail-line" aria-hidden="true">
+                    <span className={`cross-pulse-dot${pulseActive ? ' active' : ''}`} />
+                  </div>
+                  <button
+                    type="button"
+                    className="cross-flip-btn"
+                    onClick={flip}
+                    aria-label="Flip"
+                    data-testid="swap-flip"
+                    disabled={!assetsReady || !crossMarket}
+                  >
+                    <Icon name="swap" size={16} />
+                  </button>
+                </div>
+                <span className="cross-node right">
+                  <span className="cross-sym">{wantMeta.symbol}</span>
+                  <span className="cross-chain-pill">{targetEntity?.jurisdiction?.name || 'Target'}</span>
+                </span>
+              </div>
+              {conduitStatus ? (
+                <div className={`cross-status-pill${conduitStatus.tone ? ` ${conduitStatus.tone}` : ''}`} data-testid="cross-j-status">
+                  {conduitStatus.text}
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="flip">
+              <button
+                type="button"
+                onClick={flip}
+                aria-label="Flip"
+                data-testid="swap-flip"
+                disabled={!assetsReady}
+              >
+                <Icon name="swap" size={16} />
+              </button>
+            </div>
+          )}
           <div className="field">
             <div className="field-head">
               <span>{mode === 'cross' ? 'Minimum to receive' : 'You receive'}</span>
@@ -995,7 +1100,10 @@ export function Swap() {
                         </span>
                       </span>
                       <span className="r">
-                        <span className="state st-inflight">{order.status.replace(/_/g, ' ')}</span>
+                        <span className="cross-order-status">
+                          <span className="cross-order-pulse" aria-hidden="true" />
+                          <span className="state st-inflight">{order.status.replace(/_/g, ' ')}</span>
+                        </span>
                         <div>
                           <button
                             type="button"

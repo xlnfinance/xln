@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CopyId } from '../CopyId';
 import { Icon } from '../Icons';
+import { KineticNumber } from '../KineticNumber';
 import { TokenIcon } from '../TokenPicker';
 import { useApp } from '../../runtime/store';
 import { formatAmount, formatLimit, formatUsd } from '../../runtime/format';
@@ -14,14 +15,7 @@ import { UnifiedCapacityBar } from './UnifiedCapacityBar';
 
 /** The exact committed amount; digits past the cent are dimmed, never rounded away. */
 function HeroAmount({ text }: { text: string }) {
-  const dot = text.indexOf('.');
-  const cut = dot < 0 ? text.length : Math.min(text.length, dot + 3);
-  return (
-    <span className="display num" data-testid="home-total">
-      {text.slice(0, cut)}
-      {cut < text.length ? <span className="dec">{text.slice(cut)}</span> : null}
-    </span>
-  );
+  return <KineticNumber value={text} className="display num" dimAfterCents testId="home-total" />;
 }
 
 /**

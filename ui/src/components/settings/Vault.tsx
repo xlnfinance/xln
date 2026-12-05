@@ -3,6 +3,7 @@ import { Sheet } from '../Sheet';
 import { Icon } from '../Icons';
 import { useApp } from '../../runtime/store';
 import { lockEmbeddedRuntime } from '../../runtime/adapter';
+import { setManualGateFlag } from '../../runtime/hosted';
 import { hasPasswordVault } from '../../../../frontend/src/lib/security/passwordVault';
 import { PasswordEntry } from '../PasswordEntry';
 import { NodeVault } from './NodeVault';
@@ -22,6 +23,7 @@ export function Vault() {
   const seed = activeVaultId ? sessionSeeds[activeVaultId] : undefined;
 
   const lock = (): void => {
+    setManualGateFlag();
     void lockEmbeddedRuntime().catch(error =>
       toast(`Wallet stopped with an error: ${error instanceof Error ? error.message : String(error)}`),
     );
@@ -85,6 +87,7 @@ export function Vault() {
             type="button"
             className="btn danger"
             onClick={() => {
+              setManualGateFlag();
               void lockEmbeddedRuntime()
                 .then(() => removeVault(activeVault.id))
                 .then(

@@ -14,8 +14,10 @@ const identity = (vault: VaultMeta) => `${vault.name} · ${vault.id.slice(-8)}`;
 export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork }: Props) {
   const vaults = useApp(s => s.vaults).filter(vault => vault.kind !== 'sandbox');
   const activeId = useApp(s => s.activeVaultId);
+  const removeVault = useApp(s => s.removeVault);
   const selected = vaults.find(vault => vault.id === activeId) ?? vaults[0];
   const others = vaults.filter(vault => vault.id !== selected?.id);
+  const selectedIsTest = selected?.kind === 'test';
   return (
     <div className="gate-cards gate-welcome fade-in">
       {selected && (
@@ -25,9 +27,21 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork }: Props) {
           <p className="muted mono" title={selected.id}>
             Wallet · {selected.id.slice(-8)}
           </p>
-          <button type="button" className="btn primary" onClick={() => onUnlock(selected)}>
-            Continue <Icon name="arrow" size={16} />
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="btn primary" onClick={() => onUnlock(selected)}>
+              Continue <Icon name="arrow" size={16} />
+            </button>
+            {selectedIsTest && (
+              <button
+                type="button"
+                className="btn quiet"
+                onClick={() => void removeVault(selected.id)}
+                data-testid="gate-discard-test"
+              >
+                Discard
+              </button>
+            )}
+          </div>
           {others.length > 0 && (
             <details className="gate-other-wallets">
               <summary>Choose another wallet ({others.length})</summary>
@@ -45,15 +59,15 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork }: Props) {
       <section className="gate-start">
         {!selected && (
           <>
-              <h2>Open a test wallet</h2>
-              <p className="muted">Use the full wallet on the test network. Choose your own payments and trades.</p>
+              <h2>Demo Runtime</h2>
+              <p className="muted">Spin up a fresh isolated throwaway runtime with an auto-assigned name.</p>
           </>
         )}
           <button type="button" className={`btn ${selected ? 'quiet' : 'primary'}`} onClick={onLearn} data-testid="gate-learn">
-            Open a test wallet
+            Create Demo Runtime
           <Icon name="arrow" size={16} />
         </button>
-          <p className="note">No password needed. Encrypted on this device. Test funds only.</p>
+          <p className="note">Fresh ephemeral keys · auto-named runtime · test funds only.</p>
       </section>
       )}
       <div className="gate-or" aria-hidden>

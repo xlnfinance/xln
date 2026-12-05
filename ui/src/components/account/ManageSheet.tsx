@@ -136,7 +136,7 @@ export function ManageSheet({
     >
       <div className="inspector-head">
         <h3 className="caps" style={{ margin: 0 }}>{`Manage · ${account.label}`}</h3>
-        <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
+        <button type="button" className="icon-btn" aria-label="Close" onClick={onClose} data-testid="sheet-close">
           <Icon name="close" size={15} />
         </button>
       </div>

@@ -8,7 +8,7 @@ for (const wallet of ['svelte', 'react'] as const) {
     const path = wallet === 'svelte' ? '/app' : '/ui/';
     await page.goto(new URL(path, process.env['SVELTE_E2E_BASE_URL'] ?? 'http://localhost:8081').href);
     await expect(page).toHaveURL(new RegExp(`${path}$`));
-    await page.getByRole('button', { name: wallet === 'svelte' ? 'Open test wallet' : 'Open a test wallet', exact: true }).click();
+    await page.getByRole('button', { name: wallet === 'svelte' ? 'Open test wallet' : 'Create Demo Runtime', exact: true }).click();
     const identity = page.getByTestId(wallet === 'svelte' ? 'context-current' : 'nav-home').locator('visible=true').first();
     await expect(identity).toBeVisible({ timeout: 60_000 });
     await expect(page).toHaveURL(wallet === 'svelte' ? /\/app(?:#.*)?$/ : /\/ui\/$/);
@@ -19,7 +19,6 @@ for (const wallet of ['svelte', 'react'] as const) {
     expect(before.runtimeId).toMatch(/^0x[0-9a-f]{40}$/i);
     expect(before.entityId).toMatch(/^0x[0-9a-f]{64}$/i);
     await page.reload();
-    if (wallet === 'react') await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(identity).toBeVisible({ timeout: 60_000 });
     expect(await readIdentity()).toEqual(before);
     expect(errors).toEqual([]);

@@ -1,0 +1,102 @@
+import { expect, test } from 'bun:test';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
+import type { WalletView } from '../../runtime/views';
+
+const ensureDom = () => {
+  const g = globalThis as Record<string, unknown> & { localStorage?: Storage; document?: Document };
+  if (g['__XLN_UI_DIAGNOSTICS__'] === undefined) g['__XLN_UI_DIAGNOSTICS__'] = false;
+  if (!g.document) {
+    g.document = {
+      documentElement: { dataset: {}, style: { setProperty: () => {}, removeProperty: () => {} } },
+      head: { appendChild: () => {} },
+      querySelector: () => null,
+      createElement: () => ({ rel: '', href: '' }),
+    } as unknown as Document;
+  }
+  if (g.localStorage) return;
+  const map = new Map<string, string>();
+  g.localStorage = {
+    get length() { return map.size; },
+    clear: () => map.clear(),
+    getItem: key => map.get(key) ?? null,
+    key: index => [...map.keys()][index] ?? null,
+    removeItem: key => { map.delete(key); },
+    setItem: (key, value) => { map.set(key, String(value)); },
+  };
+};
+
+const mockWallet = (disputed: boolean): WalletView =>
+  ({
+    entityId: '0x11'.padEnd(66, '0'),
+    signerId: '0x11'.padEnd(42, '0'),
+    jurisdiction: 'Test',
+    accounts: [
+      {
+        counterpartyId: '0xdfcb'.padEnd(66, '0'),
+        label: 'Hub 1',
+        isHub: true,
+        disputed,
+        dispute: disputed ? 'frozen' : undefined,
+      },
+    ],
+  }) as unknown as WalletView;
+
+test('formatFaucetError humanizes ACCOUNT_FROZEN without exposing raw hex', async () => {
+  ensureDom();
+  globalThis.localStorage.setItem(
+    'xln-ui-vaults',
+    JSON.stringify([{ id: 'v-test', name: 'Test wallet', kind: 'test', createdAt: 1 }]),
+  );
+  globalThis.localStorage.setItem('xln-ui-active-vault', 'v-test');
+  const { formatFaucetError, shouldOfferFreshTestWallet } = await import('./TestMoney');
+  const formatted = formatFaucetError('ACCOUNT_FROZEN:0xdfcb344daf018c7e59e0fc6d49a4887a79a9e91550001de907162c94522038a6');
+  expect(formatted).toBe('This hub account is frozen by an active dispute.');
+  expect(formatted).not.toContain('0x');
+  expect(shouldOfferFreshTestWallet(true, true)).toBe(true);
+  expect(shouldOfferFreshTestWallet(true, false)).toBe(false);
+  expect(shouldOfferFreshTestWallet(false, true)).toBe(false);
+});
+
+test('TestMoney offers a fresh throwaway test wallet when a test wallet hub account is disputed', async () => {
+  ensureDom();
+  globalThis.localStorage.setItem(
+    'xln-ui-vaults',
+    JSON.stringify([{ id: 'v-test', name: 'Test wallet', kind: 'test', createdAt: 1 }]),
+  );
+  globalThis.localStorage.setItem('xln-ui-active-vault', 'v-test');
+  const [{ TestMoney }, { useApp }] = await Promise.all([
+    import('./TestMoney'),
+    import('../../runtime/store'),
+  ]);
+  const app = useApp.getState();
+  if (typeof app?.addVault !== 'function') return;
+  const prevActive = app.activeVaultId;
+  app.addVault({ id: 'v-test', name: 'Test wallet', kind: 'test', createdAt: 1 });
+  app.setActiveVault('v-test');
+  try {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <TestMoney wallet={mockWallet(true)} />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('test-money-fresh-wallet');
+    expect(html).toContain('Create Demo Runtime');
+    expect(html).not.toContain('ACCOUNT_FROZEN');
+  } finally {
+    await useApp.getState().removeVault('v-test');
+    if (prevActive) useApp.getState().setActiveVault(prevActive);
+  }
+});
+
+test('nextDemoRuntimeName increments Demo #N sequentially and shouldAutoResumeVault gates test runtimes', async () => {
+  ensureDom();
+  const { nextDemoRuntimeName, shouldAutoResumeVault } = await import('../../runtime/hosted');
+  expect(nextDemoRuntimeName([])).toBe('Demo #1');
+  expect(nextDemoRuntimeName([{ name: 'Demo #1' }, { name: 'Main' }, { name: 'Demo #4' }])).toBe('Demo #5');
+  const testVault = { kind: 'test', deviceProtection: { salt: 'x' } };
+  expect(shouldAutoResumeVault(testVault, { manualGate: false, hasPassword: false })).toBe(true);
+  expect(shouldAutoResumeVault(testVault, { manualGate: true, hasPassword: false })).toBe(false);
+  expect(shouldAutoResumeVault(testVault, { manualGate: false, hasPassword: true })).toBe(false);
+  expect(shouldAutoResumeVault({ kind: 'brainvault', deviceProtection: { salt: 'x' } }, { manualGate: false, hasPassword: false })).toBe(false);
+});

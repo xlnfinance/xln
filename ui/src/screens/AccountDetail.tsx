@@ -252,7 +252,7 @@ export function AccountDetail() {
 					<section role="dialog" aria-label="Extend credit" className="card inspector-card fade-in" data-testid="extend-credit-inspector">
 						<div className="inspector-head">
 							<h3 className="caps" style={{ margin: 0 }}>Extend credit</h3>
-							<button type="button" className="icon-btn" aria-label="Close" onClick={() => setExtending(false)}>
+							<button type="button" className="icon-btn" aria-label="Close" onClick={() => setExtending(false)} data-testid="sheet-close">
 								<Icon name="close" size={15} />
 							</button>
 						</div>

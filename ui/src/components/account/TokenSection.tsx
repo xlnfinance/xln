@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { DeltaBar, DeltaCaption, Legend } from '../Bars';
 import { Icon } from '../Icons';
+import { KineticNumber } from '../KineticNumber';
 import { TokenIcon } from '../TokenPicker';
 import { formatLimit, formatMoney, formatSigned } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
@@ -24,31 +25,61 @@ export function TokenSection({
 	const d = token.derived;
 	const money = (value: bigint): string => formatMoney(value, meta.decimals);
 	const [details, setDetails] = useState(false);
-	const previewText = preview && preview.amount > 0n
-		? preview.kind === 'extend-credit'
-			? `What-if · Credit line to them: ${money(d.peerCreditLimit)} → ${money(preview.amount)} ${meta.symbol}`
-			: preview.kind === 'collateral'
-				? `What-if · Requesting ${money(preview.amount)} → +${money(preview.netAmount ?? 0n)} ${meta.symbol} net collateral`
-				: `What-if · Requesting ${money(preview.amount)} ${meta.symbol} credit line`
+	const hasPreview = Boolean(preview && preview.amount > 0n);
+	const activePreview = hasPreview ? preview : null;
+	const previewHero = activePreview
+		? activePreview.kind === 'extend-credit'
+			? {
+					value: money(activePreview.amount),
+					delta: `${formatSigned(activePreview.amount - d.peerCreditLimit, meta.decimals)} ${meta.symbol}`,
+					subtitle: 'what-if · your credit line',
+					strip: `What-if · Credit line to them: ${money(d.peerCreditLimit)} → ${money(activePreview.amount)} ${meta.symbol}`,
+				}
+			: activePreview.kind === 'collateral'
+				? {
+						value: money(d.collateral + (activePreview.netAmount ?? 0n)),
+						delta: `+${money(activePreview.netAmount ?? 0n)} ${meta.symbol}`,
+						subtitle: 'what-if · projected collateral',
+						strip: `What-if · Requesting ${money(activePreview.amount)} → +${money(activePreview.netAmount ?? 0n)} ${meta.symbol} net collateral`,
+					}
+				: {
+						value: money(activePreview.amount),
+						delta: `${formatSigned(activePreview.amount - d.ownCreditLimit, meta.decimals)} ${meta.symbol}`,
+						subtitle: 'what-if · their credit line',
+						strip: `What-if · Requesting ${money(activePreview.amount)} ${meta.symbol} credit line`,
+					}
 		: null;
+	const subtitle = previewHero
+		? previewHero.subtitle
+		: token.signed > 0n
+			? 'they owe you'
+			: token.signed < 0n
+				? 'you owe them'
+				: 'even';
+	const heroValue = previewHero ? previewHero.value : formatSigned(token.signed, meta.decimals);
 	return (
 		<section className="card" style={{ marginBottom: 14 }} data-testid={`account-lane-${meta.symbol}`}>
 			<div className="rt" style={{ marginBottom: 14 }}>
 				<TokenIcon tokenId={token.tokenId} />
 				<span className="tx">
 					<span className="t">{meta.symbol}</span>
-					<span className="s">{token.signed > 0n ? 'they owe you' : token.signed < 0n ? 'you owe them' : 'even'}</span>
+					<span className="s">{subtitle}</span>
 				</span>
-				<span className="r">
-					<span className="v num display" style={{ fontSize: 22 }}>
-						{formatSigned(token.signed, meta.decimals)}
+				<span className="r what-if-hero-wrap">
+					{previewHero ? (
+						<span className="what-if-delta-pill fade-in" data-testid="account-what-if-delta">
+							{previewHero.delta}
+						</span>
+					) : null}
+					<span className={`v num display${previewHero ? ' what-if-hero' : ''}`} style={{ fontSize: 22 }}>
+						<KineticNumber value={heroValue} />
 					</span>
 				</span>
 			</div>
 			<DeltaBar derived={d} tokenId={token.tokenId} />
-			{previewText ? (
+			{previewHero ? (
 				<div className="what-if-strip fade-in" data-testid="account-what-if">
-					{previewText}
+					{previewHero.strip}
 				</div>
 			) : null}
 			{disputed

@@ -6,6 +6,7 @@ import { buildDisputeFinalizeTx, buildPrepareDisputeTx, disputeView } from '../.
 import type { AccountView, WalletView } from '../../runtime/views';
 import { sendEntityTxs } from '../../runtime/tx';
 import { useApp } from '../../runtime/store';
+import { HoldConfirmButton } from '../HoldConfirmButton';
 
 export function DisputeControls({ account, wallet, onClose }: { account: AccountView; wallet: WalletView; onClose: () => void }) {
 	const navigate = useNavigate();
@@ -134,9 +135,25 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 									) : null}
 								</div>
 								{!confirmDispute ? (
-									<button type="button" className="btn danger" disabled={busy} onClick={() => setConfirmDispute(true)} data-testid="dispute-prepare">
+									<HoldConfirmButton
+										holdMs={900}
+										className="btn danger"
+										disabled={busy}
+										testId="dispute-prepare"
+										holdingLabel="Holding · Freeze & queue dispute…"
+										onHoldComplete={() => {
+											if (!commandReady) {
+												setConfirmDispute(true);
+												return;
+											}
+											void run('Dispute queued in your Home batch', async () => {
+												await send([buildPrepareDisputeTx(counterpartyId)]);
+											});
+										}}
+										onQuickClick={() => setConfirmDispute(true)}
+									>
 										Dispute this account…
-									</button>
+									</HoldConfirmButton>
 								) : (
 									<div className="actions">
 										<button type="button" className="btn primary danger" disabled={busy || !commandReady} onClick={() => void run('Dispute queued in your Home batch', async () => { await send([buildPrepareDisputeTx(counterpartyId)]); })} data-testid="dispute-prepare-confirm">

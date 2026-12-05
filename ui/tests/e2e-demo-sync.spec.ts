@@ -41,10 +41,8 @@ test(
       const balance = await page.getByTestId('home-total').innerText();
       await page.reload({ waitUntil: 'domcontentloaded' });
       const reopenedAt = Date.now();
-      await page.getByRole('button', { name: 'Continue', exact: true }).click();
       await expect(page.locator('input[type="password"]')).toHaveCount(0);
-      // Asset discovery continues after the navigation shell appears. Reopening
-      // must reach the same funded Home within the original 60-second test budget.
+      // Device-protected demo runtime auto-resumes without an extra Continue click.
       await expect(page.getByTestId('home-total')).toHaveText(balance, { timeout: 55_000 });
       console.log('DEMO_REOPEN_ELAPSED_MS', Date.now() - reopenedAt);
       const restored = await readWalletCheckpoint(page, before.frame.height);
