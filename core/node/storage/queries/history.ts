@@ -1,3 +1,4 @@
+import { normalizeEntityRef } from '../../../support/boundary-guards';
 import { assertTypeScriptStorageFrame } from '../read/integrity/native-authority';
 import {
   buildRuntimeActivityEvents,
@@ -84,8 +85,6 @@ type PersistedAccountFrameRecord = Readonly<{
   timestamp: number;
 }>;
 
-const normalize = (value: string): string => String(value || '').trim().toLowerCase();
-
 /**
  * Which side of the Account sent this input: `owner` when the owner Entity
  * sent it to the peer, `peer` for the reverse, null for any other pair. The
@@ -98,11 +97,11 @@ const accountInputSide = (
   entityId: string,
   counterpartyId: string,
 ): 'owner' | 'peer' | null => {
-  const from = normalize(input.fromEntityId);
-  const to = normalize(input.toEntityId);
-  if (to !== normalize(envelope.entityId)) return null;
-  const owner = normalize(entityId);
-  const peer = normalize(counterpartyId);
+  const from = normalizeEntityRef(input.fromEntityId);
+  const to = normalizeEntityRef(input.toEntityId);
+  if (to !== normalizeEntityRef(envelope.entityId)) return null;
+  const owner = normalizeEntityRef(entityId);
+  const peer = normalizeEntityRef(counterpartyId);
   if (from === owner && to === peer) return 'owner';
   if (from === peer && to === owner) return 'peer';
   return null;
@@ -121,7 +120,7 @@ const ackOf = (input: AccountInput): AccountAckFrame | null =>
       : null;
 
 const accountFrameIdentity = (height: number, frameHash: string): string =>
-  `${height}:${normalize(frameHash)}`;
+  `${height}:${normalizeEntityRef(frameHash)}`;
 
 const accountInputsOf = (
   envelopes: readonly RoutedEntityInput[],
@@ -209,8 +208,8 @@ const readAccountFrameHistoryRecords = async (
       .get(identity);
     return committed ? [{
       kind: 'accountFrame' as const,
-      entityId: normalize(entityId),
-      counterpartyId: normalize(counterpartyId),
+      entityId: normalizeEntityRef(entityId),
+      counterpartyId: normalizeEntityRef(counterpartyId),
       accountHeight: proposal.frame.height,
       source: proposal.source,
       frame: proposal.frame,
@@ -373,8 +372,8 @@ const readAccountSwapHistoryPage = async (
   });
   const last = selected.at(-1);
   return {
-    entityId: normalize(entityId),
-    accountId: normalize(counterpartyId),
+    entityId: normalizeEntityRef(entityId),
+    accountId: normalizeEntityRef(counterpartyId),
     latestHeight: account.currentHeight,
     items,
     nextCursor: selected.length === limit && last

@@ -149,8 +149,6 @@ const SECTION_DEFS = [
       'qa-cockpit',
       'deployment/deployment',
       'deployment/ops-runbook',
-      'native-wallet-product-plan',
-      'platform-distribution-plan',
     ],
   },
   {

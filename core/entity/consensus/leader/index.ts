@@ -1,5 +1,4 @@
 import {
-  canonicalConsensusValuesEqual,
   encodeCanonicalConsensusBytes,
 } from '../../../protocol/serialization/binary-codec';
 import { keccakBytesHash } from '../../../protocol/crypto/keccak-text';
@@ -59,13 +58,31 @@ export const getEntityLeaderState = (state: EntityLeaderStateView): EntityLeader
   };
 };
 
-export const getNextEntityFailoverLeader = (state: EntityLeaderStateView): string => {
-  const order = getEntityLeaderOrder(state.config);
+const getNextLeaderId = (order: readonly string[], currentLeaderId: string): string => {
   if (order.length < 2) return order[0] ?? '';
-  const activeIndex = order.indexOf(getEntityLeaderState(state).activeValidatorId);
+  const activeIndex = order.indexOf(normalizeSignerId(currentLeaderId));
   if (activeIndex <= 0) return order[1]!;
   return order[1 + (activeIndex % (order.length - 1))]!;
 };
+
+const getLeaderIdForView = (state: EntityLeaderStateView, targetView: number): string => {
+  const order = getEntityLeaderOrder(state.config);
+  const committed = getEntityLeaderState(state);
+  if (!Number.isSafeInteger(targetView) || targetView < committed.view) {
+    throw new Error(`ENTITY_LEADER_VIEW_INVALID:${targetView}:committed=${committed.view}`);
+  }
+  if (order.length < 2 || targetView === committed.view) return committed.activeValidatorId;
+  const activeIndex = order.indexOf(committed.activeValidatorId);
+  const steps = targetView - committed.view;
+  const successorCount = order.length - 1;
+  const offset = activeIndex <= 0 ? steps - 1 : activeIndex - 1 + steps;
+  const next = order[1 + (offset % successorCount)];
+  if (!next) throw new Error(`ENTITY_LEADER_MISSING:${targetView}`);
+  return next;
+};
+
+export const getNextEntityFailoverLeader = (state: EntityLeaderStateView): string =>
+  getNextLeaderId(getEntityLeaderOrder(state.config), getEntityLeaderState(state).activeValidatorId);
 
 export const isEntityActiveLeader = (replica: EntityReplica): boolean =>
   getEntityLeaderState(replica.state).activeValidatorId === normalizeSignerId(replica.signerId);
@@ -88,18 +105,25 @@ export const isReplicaProposalLeader = (replica: EntityReplica): boolean =>
 export const getEntityLeaderTimeoutMs = (nextView: number): number =>
   Math.min(ENTITY_LEADER_TIMEOUT_MAX_MS, ENTITY_LEADER_TIMEOUT_BASE_MS * Math.max(1, Math.floor(nextView)));
 
-export const buildEntityLeaderVoteBody = (state: EntityLeaderStateView): EntityLeaderTimeoutVoteBody => {
-  const leader = getEntityLeaderState(state);
+export const buildEntityLeaderVoteBody = (
+  state: EntityLeaderStateView,
+  currentLeader: EntityLeaderState = getEntityLeaderState(state),
+): EntityLeaderTimeoutVoteBody => {
+  const order = getEntityLeaderOrder(state.config);
+  const activeValidatorId = normalizeSignerId(currentLeader.activeValidatorId);
   return {
     entityId: normalizeSignerId(state.entityId),
     targetHeight: state.height + 1,
     previousFrameHash: state.height === 0 ? 'genesis' : String(state.prevFrameHash || ''),
-    fromView: leader.view,
-    toView: leader.view + 1,
-    previousLeaderId: leader.activeValidatorId,
-    nextLeaderId: getNextEntityFailoverLeader(state),
+    fromView: currentLeader.view,
+    toView: currentLeader.view + 1,
+    previousLeaderId: activeValidatorId,
+    nextLeaderId: getNextLeaderId(order, activeValidatorId),
   };
 };
+
+export const buildReplicaLeaderVoteBody = (replica: EntityReplica): EntityLeaderTimeoutVoteBody =>
+  buildEntityLeaderVoteBody(replica.state, getReplicaProposalLeader(replica));
 
 const leaderVoteFields = (vote: EntityLeaderTimeoutVoteBody): EntityLeaderTimeoutVoteBody => ({
   entityId: normalizeSignerId(vote.entityId),
@@ -135,9 +159,36 @@ export const hashEntityLeaderVoteBody = (
 export const assertEntityLeaderVoteMatchesState = (
   state: EntityLeaderStateView,
   vote: EntityLeaderTimeoutVoteBody,
+  minFromView = 0,
 ): void => {
-  const expected = buildEntityLeaderVoteBody(state);
-  if (!canonicalConsensusValuesEqual(leaderVoteFields(vote), expected)) {
+  const committed = getEntityLeaderState(state);
+  const expectedPrefix = {
+    entityId: normalizeSignerId(state.entityId),
+    targetHeight: state.height + 1,
+    previousFrameHash: state.height === 0 ? 'genesis' : String(state.prevFrameHash || ''),
+  };
+  const validView =
+    Number.isSafeInteger(vote.fromView) &&
+    Number.isSafeInteger(vote.toView) &&
+    vote.toView === vote.fromView + 1 &&
+    vote.fromView >= Math.max(committed.view, minFromView);
+  if (
+    !validView ||
+    normalizeSignerId(vote.entityId) !== expectedPrefix.entityId ||
+    vote.targetHeight !== expectedPrefix.targetHeight ||
+    vote.previousFrameHash !== expectedPrefix.previousFrameHash ||
+    normalizeSignerId(vote.previousLeaderId) !== getLeaderIdForView(state, vote.fromView) ||
+    normalizeSignerId(vote.nextLeaderId) !== getLeaderIdForView(state, vote.toView)
+  ) {
+    const floorLeader =
+      minFromView > committed.view
+        ? {
+            activeValidatorId: getLeaderIdForView(state, minFromView),
+            view: minFromView,
+            changedAtHeight: expectedPrefix.targetHeight,
+          }
+        : committed;
+    const expected = buildEntityLeaderVoteBody(state, floorLeader);
     throw new Error(`ENTITY_LEADER_VOTE_STALE_OR_INVALID: expected=${serializeTaggedJson(expected)}`);
   }
 };

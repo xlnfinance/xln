@@ -1,3 +1,4 @@
+import { normalizeEntityRef } from '../../../support/boundary-guards';
 import { canonicalConsensusValuesEqual } from '../../../protocol/serialization/binary-codec';
 import { verifyAccountSignature } from '../../../account/crypto';
 import type { ConsensusConfig, EntityReplica, HashToSign, EntityFrame } from '../../types';
@@ -7,17 +8,12 @@ import { createEntityFrameHashFromStateRoot, isCanonicalEntityFrameDigest } from
 import { getEntityHashManifestMismatch } from '../input/hanko-witness';
 import { isLockedEntityFrame } from '../frame/phase-views';
 
-const normalize = (value: unknown): string =>
-  String(value ?? '')
-    .trim()
-    .toLowerCase();
-
 const exactReplica = (env: EntityRuntimeContext, input: EntityConsensusInput): EntityReplica | null => {
-  const entityId = normalize(input.entityId);
-  const signerId = normalize(input.signerId);
+  const entityId = normalizeEntityRef(input.entityId);
+  const signerId = normalizeEntityRef(input.signerId);
   for (const replica of env.state.eReplicas.values()) {
-    if (normalize(replica.entityId || replica.state.entityId) !== entityId) continue;
-    if (normalize(replica.signerId) !== signerId) continue;
+    if (normalizeEntityRef(replica.entityId || replica.state.entityId) !== entityId) continue;
+    if (normalizeEntityRef(replica.signerId) !== signerId) continue;
     return replica;
   }
   return null;
@@ -63,8 +59,8 @@ const frameBodyAndLeaderMatchesLocalReplay = (
 };
 
 const signerShares = (config: ConsensusConfig, signerId: string): bigint | null => {
-  if (!config.validators.some(validator => normalize(validator) === signerId)) return null;
-  const shares = Object.entries(config.shares).find(([candidate]) => normalize(candidate) === signerId)?.[1];
+  if (!config.validators.some(validator => normalizeEntityRef(validator) === signerId)) return null;
+  const shares = Object.entries(config.shares).find(([candidate]) => normalizeEntityRef(candidate) === signerId)?.[1];
   return typeof shares === 'bigint' && shares > 0n ? shares : null;
 };
 
@@ -92,7 +88,7 @@ export const hasVerifiedEntityCommitPrecertificate = (
   if (
     !hashes?.length ||
     hashes[0]?.type !== 'entityFrame' ||
-    normalize(hashes[0].hash) !== normalize(frame.hash) ||
+    normalizeEntityRef(hashes[0].hash) !== normalizeEntityRef(frame.hash) ||
     getEntityHashManifestMismatch(hashes, frame.hashesToSign)
   ) {
     return false;
@@ -100,7 +96,7 @@ export const hasVerifiedEntityCommitPrecertificate = (
   const seen = new Set<string>();
   let power = 0n;
   for (const [rawSignerId, signatures] of frame.collectedSigs) {
-    const signerId = normalize(rawSignerId);
+    const signerId = normalizeEntityRef(rawSignerId);
     const shares = signerShares(config, signerId);
     if (!shares || seen.has(signerId) || !Array.isArray(signatures) || signatures.length !== hashes.length) {
       return false;

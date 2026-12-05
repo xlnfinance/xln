@@ -36,6 +36,7 @@
 - [x] **Hub-in-a-Box (`docker compose up`)** — 5-minute turnkey independent hub + watchtower operator deployment kit (`deploy/hub-in-a-box/`)
 - [x] **External Market Maker Bot SDK** — exact BigInt inventory-skew quoting engine (`packages/sdk/mm-bot.ts`, unit-tested)
 - [ ] **Mainnet v1 Live Launch & First Commercial MML** — Ethereum + TRON open launch, live unaffiliated-edge MML counter
+- [ ] **Pay an invoice from another asset** — one-click quote + cross-asset swap-and-pay for invoices denominated in a different asset
 
 ### Layer 3 · Civilization Scale (`3/8 · 38%`)
 
@@ -47,6 +48,8 @@
 - [ ] **B/C/D Corporate Stack v1.1** — `declareDividend` T+0 record-date payouts, ≥75% Special Resolutions, charter amendments & anti-dilution
 - [ ] **Rust H1 High-TPS Accelerator (`rscore/`)** — >5,000 live committed ops/s per hub node with WAL/fsync
 - [ ] **Delta Transformers v1.1** — programmable escrow, recurring subscriptions, B2B factoring, and decentralized hub insurance pools
+- [ ] **Post-anchor jHistory header compaction** — prune old jurisdiction header history once anchored on-chain
+- [ ] **Mobile key-free push wake & contact caps** — silent wake notifications without server key access plus bounded contact/peer caps
 
 ---
 

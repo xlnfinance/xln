@@ -1,3 +1,4 @@
+import { errorMessage } from '../../../support/boundary-guards';
 import { createStructuredLogger } from '../../../support/logger';
 import { pushDebugEvent, removeClient, type RelayStore } from '../../network/relay/store';
 import {
@@ -21,7 +22,6 @@ type RelaySocketDeps = Readonly<{
 }>;
 
 const meshLog = createStructuredLogger('mesh.orchestrator');
-const serializeError = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 export const createOrchestratorRelaySocketHandlers = (
   deps: RelaySocketDeps,
@@ -44,7 +44,7 @@ export const createOrchestratorRelaySocketHandlers = (
         if (frame.kind === 'market') {
           const marketMessage = frame.message;
           Promise.resolve(marketSubscriptionStack.handleMessage(ws, marketMessage)).catch(error => {
-            const reason = serializeError(error);
+            const reason = errorMessage(error);
             pushDebugEvent(relayStore, {
               event: 'error',
               reason: 'MARKET_HANDLER_EXCEPTION',
@@ -55,14 +55,14 @@ export const createOrchestratorRelaySocketHandlers = (
             try {
               ws.send(encodeMarketWireMessage({ type: 'error', error: 'Market handler exception' }));
             } catch (sendError) {
-              meshLog.warn('relay.market_error_send_failed', { error: serializeError(sendError) });
+              meshLog.warn('relay.market_error_send_failed', { error: errorMessage(sendError) });
             }
           });
           return;
         }
         const peerMessage = frame.message;
         Promise.resolve(relayRoute(routerConfig, ws, peerMessage, typeof raw === 'string' ? undefined : toRuntimeWsBytes(raw))).catch(error => {
-          const reason = serializeError(error);
+          const reason = errorMessage(error);
           pushDebugEvent(relayStore, {
             event: 'error',
             reason: 'RELAY_HANDLER_EXCEPTION',
@@ -77,19 +77,19 @@ export const createOrchestratorRelaySocketHandlers = (
           try {
             ws.send(serializeWsMessage({ type: 'error', error: 'Relay handler exception' }));
           } catch (sendError) {
-            meshLog.warn('relay.error_send_failed', { error: serializeError(sendError) });
+            meshLog.warn('relay.error_send_failed', { error: errorMessage(sendError) });
           }
         });
       } catch (error) {
         pushDebugEvent(relayStore, {
           event: 'error',
           reason: 'INVALID_RELAY_MESSAGE',
-          details: { error: serializeError(error) },
+          details: { error: errorMessage(error) },
         });
         try {
           ws.send(serializeWsMessage({ type: 'error', error: 'Invalid relay message' }));
         } catch (sendError) {
-          meshLog.warn('relay.invalid_message_send_failed', { error: serializeError(sendError) });
+          meshLog.warn('relay.invalid_message_send_failed', { error: errorMessage(sendError) });
         }
       }
     },

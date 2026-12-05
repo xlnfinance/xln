@@ -3,6 +3,7 @@ import { decodeJurisdictionsData } from '../../jurisdiction/adapter/kernel/juris
 import { readShardJurisdictions, type OrchestratorJurisdictionsConfig } from './j-select/jurisdictions';
 import { classifyRuntimeTransportFailure, type RuntimeFailureSignal } from '../../protocol/errors/failure-taxonomy';
 import { requireBoundaryRecord } from '../../protocol/boundary-validation';
+import { errorMessage } from '../../support/boundary-guards';
 import { safeStringify } from '../../protocol/serialization';
 import { readPositiveIntegerEnv } from '../../config/environment';
 import {
@@ -51,10 +52,8 @@ const CHAIN_FAUCET_ENDPOINTS = new Set([
   '/api/faucet/erc20', '/api/faucet/gas', '/api/faucet/reserve',
 ]);
 
-const serializeError = (error: unknown): string => error instanceof Error ? error.message : String(error);
-
 const publicRpcProxyError = (error: unknown): string => {
-  const message = serializeError(error);
+  const message = errorMessage(error);
   const timeout = message.match(/PROXY_UPSTREAM_TIMEOUT:\d+/)?.[0];
   if (timeout) return timeout;
   if (error instanceof RpcProxyError) return error.code;
@@ -210,7 +209,7 @@ const proxyHubApi = async (
       const bodyError = error instanceof RequestBodyError ? error : null;
       return new Response(safeStringify({
         success: false,
-        error: bodyError?.message ?? `Invalid JSON: ${serializeError(error)}`,
+        error: bodyError?.message ?? `Invalid JSON: ${errorMessage(error)}`,
         ...(bodyError ? { code: bodyError.code } : {}),
       }), {
         status: bodyError?.status ?? 400,
@@ -252,7 +251,7 @@ const proxyHubApi = async (
       return new Response(safeStringify(proxyFailureBody({
         success: false,
         code: 'FAUCET_PROXY_FAILED',
-        error: serializeError(error),
+        error: errorMessage(error),
       })), {
         status: 502,
         headers: proxyHeaders(),
@@ -297,7 +296,7 @@ const proxyEntityHubApi = async (
       const requestBodyError = error instanceof RequestBodyError ? error : null;
       return new Response(safeStringify({
         success: false,
-        error: requestBodyError?.message ?? `Invalid JSON: ${serializeError(error)}`,
+        error: requestBodyError?.message ?? `Invalid JSON: ${errorMessage(error)}`,
         ...(requestBodyError ? { code: requestBodyError.code } : {}),
       }), {
         status: requestBodyError?.status ?? 400,
@@ -352,7 +351,7 @@ const proxyEntityHubApi = async (
       return new Response(safeStringify(proxyFailureBody({
         success: false,
         code: 'ENTITY_HUB_PROXY_FAILED',
-        error: serializeError(error),
+        error: errorMessage(error),
       })), {
         status: 502,
         headers: proxyHeaders(),
@@ -372,7 +371,7 @@ const proxyAnyHubGet = async (
     } catch (error) {
       return new Response(safeStringify(proxyFailureBody({
         code: 'HUB_PROXY_ENDPOINT_INVALID',
-        error: serializeError(error),
+        error: errorMessage(error),
       })), { status: 400, headers: CORS_JSON_HEADERS });
     }
     const requestedHubId = String(parsedEndpoint.searchParams.get('hubEntityId') || '').trim().toLowerCase();
@@ -411,7 +410,7 @@ const proxyAnyHubGet = async (
     } catch (error) {
       return new Response(safeStringify(proxyFailureBody({
         code: 'HUB_API_PROXY_FAILED',
-        error: serializeError(error),
+        error: errorMessage(error),
         extra: requestedHubId ? { hubEntityId: requestedHubId, apiPort: child.apiPort } : {},
       })), {
         status: 502,
@@ -479,7 +478,7 @@ const proxyAnyHubRequest = async (
     } catch (error) {
       return new Response(safeStringify(proxyFailureBody({
         code: 'HUB_API_PROXY_FAILED',
-        error: serializeError(error),
+        error: errorMessage(error),
       })), {
         status: 502,
         headers: CORS_JSON_HEADERS,

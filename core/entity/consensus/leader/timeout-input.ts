@@ -9,6 +9,7 @@ import type { EntityLeaderTimeoutVote, EntityFrame } from '../../types';
 import {
   assertEntityLeaderVoteMatchesState,
   buildEntityLeaderCertificate,
+  getReplicaProposalLeader,
   hashEntityLeaderVoteBody,
   isLocalEntityLeaderTimeoutVote,
   leaderVoteCollectionKey,
@@ -105,6 +106,14 @@ const installLeaderCertificate = (
   const signers = [...votes.keys()];
   const power = calculateQuorumPower(workingReplica.state.config, signers);
   if (power < workingReplica.state.config.threshold) return null;
+  const existingCertificate = workingReplica.pendingLeaderCertificate;
+  if (
+    existingCertificate &&
+    existingCertificate.targetHeight === vote.targetHeight &&
+    existingCertificate.toView >= vote.toView
+  ) {
+    return null;
+  }
   const certificate = buildEntityLeaderCertificate(vote, votes);
   let preparedFrame: EntityFrame | null;
   try {
@@ -151,7 +160,7 @@ export const handleLeaderTimeoutVote = async (
   const incoming = entityInput.leaderTimeoutVote;
   if (!incoming) return null;
   try {
-    assertEntityLeaderVoteMatchesState(workingReplica.state, incoming);
+    assertEntityLeaderVoteMatchesState(workingReplica.state, incoming, getReplicaProposalLeader(workingReplica).view);
   } catch (error) {
     entityLog.warn('leader.vote.rejected', {
       error: error instanceof Error ? error.message : String(error),

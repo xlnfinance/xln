@@ -1,4 +1,5 @@
 import { scheduler } from 'node:timers/promises';
+import { errorMessage } from '../../../support/boundary-guards';
 import { compareStableText, safeStringify } from '../../../protocol/serialization';
 import { requireBoundaryRecord } from '../../../protocol/boundary-validation';
 import type { AggregatedHealth, Args, HubChild, MarketMakerChild, ResetState } from '../orchestrator-types';
@@ -40,8 +41,6 @@ type ReadinessWaitDeps = Readonly<{
   isFatalOrchestratorShutdownStarted(): boolean;
   isOrchestratorShutdownStarted(): boolean;
 }>;
-
-const serializeError = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 const reportBaselineWait = createBaselineWaitReporter(HUB_BASELINE_STATUS_LOG_INTERVAL_MS);
 
@@ -299,7 +298,7 @@ const waitForShardJurisdictions = async (deps: ReadinessWaitDeps, child: HubChil
       try {
         missingCode = await findMissingRpcContractCode(args.rpcUrl, contracts);
       } catch (error) {
-        probeError = serializeError(error);
+        probeError = errorMessage(error);
       }
     }
     missingCode = [...missingCode].sort(compareStableText);

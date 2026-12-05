@@ -10,11 +10,11 @@ import {
 } from '../../entity/scheduler/wake/scheduled-wake-validation';
 import { compareStableText } from '../../protocol/serialization';
 import {
-  buildEntityLeaderVoteBody,
   buildPreparedFrameEvidence,
+  buildReplicaLeaderVoteBody,
   getEntityLeaderTimeoutMs,
   hasEntityLeaderWork,
-  isEntityActiveLeader,
+  isReplicaProposalLeader,
   leaderVoteCollectionKey,
   markLocalEntityLeaderTimeoutVote,
 } from '../../entity/consensus/leader';
@@ -116,9 +116,9 @@ export const collectDueScheduledWakeJobs = (
 };
 
 const nextReplicaDeadline = (replica: EntityReplica): number | null => {
-  if (!isEntityActiveLeader(replica)) {
+  if (!isReplicaProposalLeader(replica)) {
     if (!hasEntityLeaderWork(replica)) return null;
-    const voteBody = buildEntityLeaderVoteBody(replica.state);
+    const voteBody = buildReplicaLeaderVoteBody(replica);
     const alreadyVoted = replica.leaderVotes?.get(replica.signerId.toLowerCase());
     if (alreadyVoted && leaderVoteCollectionKey(alreadyVoted) === leaderVoteCollectionKey(voteBody)) return null;
     const startedAt = replica.lastConsensusProgressAt ?? replica.state.timestamp;
@@ -226,12 +226,12 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
     const key = replicaKey(entry.entityId, entry.signerId);
     const replica = index.replicas.get(key);
     if (!replica || queued.has(key)) continue;
-    if (!isEntityActiveLeader(replica)) {
+    if (!isReplicaProposalLeader(replica)) {
       if (!hasEntityLeaderWork(replica)) {
         refreshReplica(env, replica);
         continue;
       }
-      const body = buildEntityLeaderVoteBody(replica.state);
+      const body = buildReplicaLeaderVoteBody(replica);
       const preparedFrame = buildPreparedFrameEvidence(replica.lockedFrame);
       const vote: EntityLeaderTimeoutVote = {
         ...body,

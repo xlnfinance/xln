@@ -178,9 +178,38 @@ const parseSeatArg = (raw: string | undefined): readonly SeatSpec[] => {
   });
 };
 
-const buildPrompt = (seat: SeatSpec, surface: SurfaceId, sha: string, verifySha: string | null): string => {
+const THINKING_LEVELS = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+
+const parseThinkingLevel = (raw: string | undefined): string => {
+  const level = raw ?? 'medium';
+  if (!THINKING_LEVELS.has(level)) {
+    throw new Error(`INVALID_THINKING_LEVEL:${level} (valid: ${[...THINKING_LEVELS].join(', ')})`);
+  }
+  return level;
+};
+
+const parseFilesArg = (raw: string | undefined): readonly string[] => {
+  if (!raw) return [];
+  const files = raw.split(',').map(item => item.trim()).filter(Boolean);
+  for (const file of files) {
+    const abs = resolve(REPO_ROOT, file);
+    if (!abs.startsWith(`${REPO_ROOT}/`) || !existsSync(abs)) {
+      throw new Error(`INVALID_SCOPE_FILE:${file}`);
+    }
+  }
+  return files;
+};
+
+const buildPrompt = (
+  seat: SeatSpec,
+  surface: SurfaceId,
+  sha: string,
+  verifySha: string | null,
+  files: readonly string[] = [],
+): string => {
   const target = SURFACES[surface];
   const role = PERSONAS[seat.persona];
+  const scopePaths = files.length > 0 ? files : target.paths;
   const verifyBlock = verifySha
     ? `1) First verify commit ${verifySha} (use git show --stat / Read on changed files) for regressions or missed edges.\n`
     : '';
@@ -188,7 +217,7 @@ const buildPrompt = (seat: SeatSpec, surface: SurfaceId, sha: string, verifySha:
     `You are sitting on the XLN Kaizen Expert Board as: ${role.title}.`,
     `Immutable repository HEAD: ${sha}. Read-only audit only (never edit files).`,
     `Charter: ${role.charter}`,
-    verifyBlock + `2) Audit surface "${surface}" (${target.focus}): ${target.paths.join(', ')}.`,
+    verifyBlock + `2) Audit surface "${surface}" (${target.focus}): ${scopePaths.join(', ')}.`,
     'Output format (terse Markdown, <= 120 lines):',
     '- Section A: Verification of previous commit (PASS or exact file:line defects).',
     '- Section B: Top 3-5 concrete findings, EACH with an explicit importance score `NNN/1000` (950-1000: fund loss/theft/auth bypass; 850-949: consensus/replay/determinism/recovery/liveness break; 800-849: high-impact security/protocol hardening or major root simplification; <800: minor/cosmetic). Prioritize ONLY 800+/1000 issues with file:line, exact exploit/proof, and minimal canonical fix or deletion.',
@@ -204,7 +233,14 @@ const splitPiModel = (spec: string): { piProvider: string; piModel: string } => 
 };
 
 const runSeat = async (
-  seat: SeatSpec, prompt: string, outPath: string, budgetUsd: number, sha: string, surface: string, noTools = false,
+  seat: SeatSpec,
+  prompt: string,
+  outPath: string,
+  budgetUsd: number,
+  sha: string,
+  surface: string,
+  noTools = false,
+  thinking = 'medium',
 ): Promise<{ seat: SeatSpec; ok: boolean; costUsd: number; outPath: string; error?: string }> => {
   if (seat.provider === 'codex') {
     // Clear any stale output file before spawning so a silent empty run can
@@ -231,7 +267,7 @@ const runSeat = async (
     const toolArgs = noTools ? ['--no-tools'] : ['--tools', 'read,grep,find,ls'];
     const res = await runCmd(
       'pi',
-      ['--provider', piProvider, '--model', piModel, '--thinking', 'high', '--no-session', '--no-mcp', '-p', ...toolArgs, prompt],
+      ['--provider', piProvider, '--model', piModel, '--thinking', thinking, '--no-session', '--no-mcp', '-p', ...toolArgs, prompt],
       { timeoutMs: 360_000 },
     );
     const output = res.stdout.trim();
@@ -301,6 +337,8 @@ const runBoard = async (args: Map<string, string>): Promise<void> => {
   }
   const sha = await headSha();
   const verifySha = args.get('--verify') ?? null;
+  const files = parseFilesArg(args.get('--files'));
+  const thinking = parseThinkingLevel(args.get('--thinking'));
   const budgetUsd = Number(args.get('--budget') ?? '0.75');
   if (!Number.isFinite(budgetUsd) || budgetUsd <= 0 || budgetUsd > 4) {
     throw new Error(`INVALID_SEAT_BUDGET:${String(budgetUsd)}`);
@@ -319,9 +357,9 @@ const runBoard = async (args: Map<string, string>): Promise<void> => {
     seats.map(seat =>
       runSeat(
         seat,
-        buildPrompt(seat, surface, sha, verifySha),
+        buildPrompt(seat, surface, sha, verifySha, files),
         join(outDir, `${seat.persona}-${seat.provider}-${seat.model.replaceAll('/', '_')}.md`),
-        budgetUsd, sha, surface,
+        budgetUsd, sha, surface, false, thinking,
       ),
     ),
   );

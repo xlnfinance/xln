@@ -1,3 +1,4 @@
+import { normalizeEntityRef } from '../../../../support/boundary-guards';
 import { generateLazyEntityId } from '../../../../entity/factory';
 import type { ConsensusConfig } from '../../../../entity/types';
 import type { RuntimeReplica, RuntimeInput } from '../../../../runtime/types';
@@ -5,8 +6,6 @@ import type { JReplica } from '../../../../types/jurisdiction-runtime';
 import {
   importEntity,
 } from '../../../../runtime/registration/entity-creation';
-
-const normalize = (value: unknown): string => String(value || '').trim().toLowerCase();
 
 const requireAddress = (value: unknown, code: string): string => {
   const address = String(value || '').trim();
@@ -72,11 +71,11 @@ export const buildLocalRuntimeOwner = (input: {
 };
 
 const hasLocalOwnerReplica = (env: RuntimeReplica, entityId: string, signerId: string): boolean => {
-  const targetEntityId = normalize(entityId);
-  const targetSignerId = normalize(signerId);
+  const targetEntityId = normalizeEntityRef(entityId);
+  const targetSignerId = normalizeEntityRef(signerId);
   return Array.from(env.state.eReplicas.values()).some((replica) => (
-    normalize(replica.entityId || replica.state.entityId) === targetEntityId
-    && normalize(replica.signerId) === targetSignerId
+    normalizeEntityRef(replica.entityId || replica.state.entityId) === targetEntityId
+    && normalizeEntityRef(replica.signerId) === targetSignerId
   ));
 };
 

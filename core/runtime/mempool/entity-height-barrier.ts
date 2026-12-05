@@ -1,22 +1,21 @@
+import { normalizeEntityRef } from '../../support/boundary-guards';
 import type { EntityReplica } from '../../entity/types';
 import type { RuntimeReplica, RoutedEntityInput, RuntimeInput, RuntimeTx } from '../types';
 import { entityInputMergeKey } from '../../entity/consensus/input/merge';
 import { safeStringify } from '../../protocol/serialization';
 import { atomicCrossJInputCohortKey } from '../delivery/topology/entity-routing';
 
-const normalize = (value: unknown): string => String(value ?? '').trim().toLowerCase();
-
 const findExactReplica = (
   env: RuntimeReplica,
   entityId: string,
   signerId: string,
 ): EntityReplica | undefined => [...env.state.eReplicas.values()].find(replica =>
-  normalize(replica.entityId || replica.state.entityId) === entityId &&
-  normalize(replica.signerId) === signerId);
+  normalizeEntityRef(replica.entityId || replica.state.entityId) === entityId &&
+  normalizeEntityRef(replica.signerId) === signerId);
 
 const laneKey = (input: RoutedEntityInput): string | null => {
-  const entityId = normalize(input.entityId);
-  const signerId = normalize(input.signerId);
+  const entityId = normalizeEntityRef(input.entityId);
+  const signerId = normalizeEntityRef(input.signerId);
   return entityId && signerId ? `${entityId}:${signerId}` : null;
 };
 
@@ -62,7 +61,7 @@ const importingReplicaLanes = (runtimeTxs: readonly RuntimeTx[]): Set<string> =>
   const lanes = new Set<string>();
   for (const tx of runtimeTxs) {
     if (tx.type !== 'importReplica') continue;
-    const key = `${normalize(tx.entityId)}:${normalize(tx.signerId)}`;
+    const key = `${normalizeEntityRef(tx.entityId)}:${normalizeEntityRef(tx.signerId)}`;
     if (key !== ':') lanes.add(key);
   }
   return lanes;

@@ -3,6 +3,7 @@ import { requireBoundaryRecord } from '../../../../protocol/boundary-validation'
 import { safeStringify } from '../../../../protocol/serialization';
 import { normalizeRuntimeFailureCode } from '../../../../protocol/errors/failure-taxonomy';
 import { pushDebugEvent, type RelayStore } from '../../../network/relay/store';
+import { errorMessage } from '../../../../support/boundary-guards';
 import { createStructuredLogger } from '../../../../support/logger';
 import type { HubChild, MarketMakerChild, ResetState } from '../../orchestrator-types';
 import { persistChildFailureReceipt, type ChildFailureReceipt } from '../child-failure-diagnostics';
@@ -26,7 +27,6 @@ type ChildFailureRecordDeps = Readonly<{
 }>;
 
 const meshLog = createStructuredLogger('mesh.orchestrator');
-const serializeError = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 const persistManagedChildFailure = (
   deps: ChildFailureRecordDeps,
@@ -193,7 +193,7 @@ const observeManagedRuntimeHalt = (
 const persistOrchestratorFailure = (deps: ChildFailureRecordDeps, error: unknown): string => {
   const { resetState, orchestratorCodeFingerprint, childDiagnosticsDir } = deps;
   const exitedAt = Date.now();
-  const reason = serializeError(error);
+  const reason = errorMessage(error);
   const observation: ChildFailureObservation = {
     role: 'orchestrator',
     name: 'mesh-orchestrator',

@@ -246,6 +246,9 @@ const validatePreparedFrameEvidence = (
   if (evidence.leader.relayCertificate) {
     throw new Error(`ENTITY_PREPARED_RELAY_CERTIFICATE_NESTED:${evidence.hash}`);
   }
+  if (evidence.leader.view >= certificate.toView) {
+    throw new Error(`ENTITY_PREPARED_VIEW_NOT_LOWER:${evidence.hash}:${evidence.leader.view}:${certificate.toView}`);
+  }
   if (!verifyEntityLeaderCertificate(env, state, evidence)) {
     throw new Error(`ENTITY_PREPARED_LEADER_INVALID:${evidence.hash}:${evidence.leader.view}`);
   }
