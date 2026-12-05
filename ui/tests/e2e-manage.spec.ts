@@ -22,7 +22,7 @@ test.describe('wallet UI account management', () => {
 		// Add token: the first token without a lane on this account.
 		await page.getByTestId('account-manage').click();
 		await page.getByTestId('manage-tab-token').click();
-		const addable = page.locator('[data-testid^="add-token-"]').filter({ hasNot: page.getByTestId('add-token-submit') });
+		const addable = page.locator('[data-testid^="add-token-"]:not([data-testid="add-token-submit"])');
 		const before = await page.locator('section.card').count();
 		if ((await addable.count()) > 0) {
 			await addable.first().click();
