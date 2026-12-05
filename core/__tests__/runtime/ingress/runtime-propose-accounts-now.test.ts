@@ -178,6 +178,42 @@ describe('runtime proposeAccountsNow', () => {
     expect(createProposeAccountsNowInputs(clean.env, PEER_RUNTIME)).toEqual([]);
   });
 
+  test('creates a recovery marker when pendingAccountInput is absent but current lastOutboundAckFrame exists (#930)', () => {
+    const { env, state } = fixture('propose-accounts-now-last-ack');
+    if (!(state.accounts instanceof PersistentEntityAccountMap)) throw new Error('TEST_ACCOUNTS_NOT_PERSISTENT');
+    const base = makeAccount(HUB, PEER, jurisdiction);
+    state.accounts = state.accounts.updated(PEER, {
+      ...base,
+      currentHeight: 2,
+      lastOutboundAckFrame: {
+        height: 2,
+        counterpartyEntityId: PEER,
+        response: {
+          kind: 'ack',
+          fromEntityId: HUB,
+          toEntityId: PEER,
+          domain: { chainId: jurisdiction.chainId, depositoryAddress: jurisdiction.depositoryAddress },
+          ack: { height: 2, frameHash: `0x${'55'.repeat(32)}`, frameHanko: `0x${'66'.repeat(65)}` },
+        },
+      },
+    });
+    expect(createProposeAccountsNowInputs(env, PEER_RUNTIME)).toEqual([{
+      entityId: HUB,
+      signerId: PROPOSER,
+      entityTxs: [{
+        type: 'proposeAccountsNow',
+        data: { version: 1, proposerSignerId: PROPOSER, counterparties: [PEER.toLowerCase()] },
+      }],
+    }]);
+
+    // Stale ACK (height !== currentHeight) is never re-emitted.
+    state.accounts = state.accounts.updated(PEER, {
+      ...state.accounts.get(PEER)!,
+      currentHeight: 3,
+    });
+    expect(createProposeAccountsNowInputs(env, PEER_RUNTIME)).toEqual([]);
+  });
+
   test('creates nothing for a replica that is not the active leader', () => {
     const follower = fixture('propose-accounts-now-follower', FOLLOWER);
     expect(createProposeAccountsNowInputs(follower.env, PEER_RUNTIME)).toEqual([]);

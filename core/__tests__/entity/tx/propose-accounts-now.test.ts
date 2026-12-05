@@ -13,14 +13,15 @@ import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from 
 import { prepareLocallyAuthoredEntityTxs } from '../../../entity/command';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { provisionTestEntityEncryptionKey } from '../../../qa/entity-creation-fixture';
+import { applyEntityInput } from '../../../entity/consensus';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
 import { createEmptyEnv } from '../../../runtime';
 import { safeStringify } from '../../../protocol/serialization';
-import { installJurisdictions, makeAccount, makeJurisdiction } from '../../helpers/cross-j';
+import { installJurisdictions, makeAccount, makeJurisdiction, openWritableEntityAccounts } from '../../helpers/cross-j';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { assertProposeAccountsNowMatchesState } from '../../../entity/consensus/account/propose-accounts-now-validation';
-import type { EntityOutput, EntityState } from '../../../entity/types';
+import type { EntityOutput, EntityReplica, EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { EntityTx } from '../../../types/entity-tx';
 
@@ -229,5 +230,143 @@ describe('proposeAccountsNow', () => {
       type: 'proposeAccountsNow',
       data: { version: 1, proposerSignerId: proposer, counterparties: [PEER, PEER] },
     })).toThrow(/PROPOSE_ACCOUNTS_NOW_ORDER_INVALID/);
+  });
+
+  test('re-emits lastOutboundAckFrame verbatim when pendingAccountInput is absent so peer commits lost ACK idempotently (#930)', async () => {
+    const env = createEmptyEnv('propose-accounts-now-ack-recovery');
+    env.state.timestamp = 1_000;
+    installJurisdictions(env, jurisdiction);
+    const seed = env.runtimeSeed;
+    if (!seed) throw new Error('TEST_RUNTIME_SEED_REQUIRED');
+    const proposerSigner = deriveSignerAddressSync(seed, '1').toLowerCase();
+    registerSignerKey(env, proposerSigner, deriveSignerKeySync(seed, '1'));
+    const peerSigner = deriveSignerAddressSync(seed, '2').toLowerCase();
+    registerSignerKey(env, peerSigner, deriveSignerKeySync(seed, '2'));
+    const hubId = generateLazyEntityId([proposerSigner], 1n).toLowerCase();
+    const peerId = generateLazyEntityId([peerSigner], 1n).toLowerCase();
+
+    const hubState = makeState(hubId, proposerSigner, 1_000);
+    hubState.entityEncryptionPublicKey = provisionTestEntityEncryptionKey(env, hubId).publicKey;
+    withAccount(hubState, peerId);
+    let hubReplica: EntityReplica = {
+      entityId: hubId, signerId: proposerSigner, state: hubState, mempool: [], isProposer: true,
+    };
+
+    const peerState = makeState(peerId, peerSigner, 1_000);
+    peerState.entityEncryptionPublicKey = provisionTestEntityEncryptionKey(env, peerId).publicKey;
+    withAccount(peerState, hubId);
+    let peerReplica: EntityReplica = {
+      entityId: peerId, signerId: peerSigner, state: peerState, mempool: [], isProposer: true,
+    };
+
+    // Helper: drive a single-validator EntityReplica through full proposal->precommit->commit.
+    const commitTxs = async (
+      replica: EntityReplica,
+      entityTxs: EntityTx[],
+      timestamp: number,
+    ): Promise<{ replica: EntityReplica; outputs: EntityOutput[] }> => {
+      const first = await applyEntityInput(
+        env, replica, { entityId: replica.entityId, signerId: replica.signerId, entityTxs }, timestamp,
+      );
+      if (first.outcome.kind === 'committed') return { replica: first.workingReplica, outputs: first.outputs };
+      const precommits = first.outputs.filter(o => o.signerId === replica.signerId && o.hashPrecommits);
+      let cur = first.workingReplica;
+      const outputs: EntityOutput[] = [...first.outputs];
+      for (const msg of precommits) {
+        const next = await applyEntityInput(env, cur, msg, timestamp);
+        cur = next.workingReplica;
+        outputs.push(...next.outputs);
+      }
+      return { replica: cur, outputs };
+    };
+
+    // 1. Proposer extends credit -> commits Entity frame 1 & emits signed proposal to peer.
+    const initTxs = prepareLocallyAuthoredEntityTxs(env, hubReplica.state, proposerSigner, [{
+      type: 'extendCredit',
+      data: { counterpartyEntityId: peerId, tokenId: 1, amount: 25n },
+    }]);
+    const hubStep = await commitTxs(hubReplica, initTxs, 1_000);
+    hubReplica = hubStep.replica;
+    const proposalOutputs = accountInputOutputs(hubStep.outputs, peerId);
+    expect(proposalOutputs).toHaveLength(1);
+    expect(hubReplica.state.accounts.get(peerId)?.currentHeight).toBe(0);
+    expect(hubReplica.state.accounts.get(peerId)?.pendingAccountInput).toBeDefined();
+
+    // 2. Peer commits proposal via full signed consensus -> holds lastOutboundAckFrame at height 1, no pendingAccountInput.
+    //    Simulate dropped ACK (crash before fsync on proposer): intentionally discard hub-bound ACK output.
+    const peerStep = await commitTxs(peerReplica, proposalOutputs[0]!.entityTxs!, 1_001);
+    peerReplica = peerStep.replica;
+    const peerAccount = peerReplica.state.accounts.get(hubId);
+    if (!peerAccount) throw new Error('TEST_PEER_ACCOUNT_MISSING');
+    expect(peerAccount.currentHeight).toBe(1);
+    expect(peerAccount.pendingAccountInput).toBeUndefined();
+    expect(peerAccount.lastOutboundAckFrame?.height).toBe(1);
+
+    // 3. On reconnect, peer runs proposeAccountsNow -> re-emits exact lastOutboundAckFrame.response verbatim.
+    const peerRecovery = await commitTxs(peerReplica, [proposeAccountsNowTx(peerSigner, [hubId])], 1_002);
+    const ackOutputs = accountInputOutputs(peerRecovery.outputs, hubId);
+    expect(ackOutputs).toHaveLength(1);
+    expect(safeStringify(ackOutputs[0]!.entityTxs![0]!.data)).toBe(
+      safeStringify(peerAccount.lastOutboundAckFrame!.response),
+    );
+    const peerSecondRecovery = await commitTxs(
+      peerRecovery.replica,
+      [proposeAccountsNowTx(peerSigner, [hubId])],
+      1_003,
+    );
+    expect(safeStringify(accountInputOutputs(peerSecondRecovery.outputs, hubId))).toBe(safeStringify(ackOutputs));
+    expect(safeStringify(peerRecovery.replica.state.accounts.get(hubId))).toBe(safeStringify(peerAccount));
+    expect(safeStringify(peerSecondRecovery.replica.state.accounts.get(hubId))).toBe(safeStringify(peerAccount));
+
+    // 4. Proposer applies re-emitted ACK via full signed commit -> reaches height 1, and duplicate apply is a no-op.
+    const hubRecovered = await commitTxs(hubReplica, ackOutputs[0]!.entityTxs!, 1_004);
+    const hubAfterAck = hubRecovered.replica.state.accounts.get(peerId);
+    expect(hubAfterAck?.currentHeight).toBe(1);
+    expect(hubAfterAck?.pendingAccountInput).toBeUndefined();
+    const accountAfterAck = safeStringify(hubAfterAck);
+    const frameHashAfterAck = hubAfterAck?.currentFrame.stateHash;
+
+    const hubDuplicate = await commitTxs(hubRecovered.replica, ackOutputs[0]!.entityTxs!, 1_005);
+    expect(safeStringify(hubDuplicate.replica.state.accounts.get(peerId))).toBe(accountAfterAck);
+    expect(hubDuplicate.replica.state.accounts.get(peerId)?.currentFrame.stateHash).toBe(frameHashAfterAck);
+  });
+
+  test('prefers pendingAccountInput when both proposal and lastOutboundAckFrame exist, and skips stale ACKs', async () => {
+    const offline = await proposeWhilePeerOffline('propose-accounts-now-prefer-proposal', [PEER], [OTHER_PEER]);
+    const writable = openWritableEntityAccounts(offline.state);
+    const peerAccount = writable.getForWrite(PEER);
+    const otherAccount = writable.getForWrite(OTHER_PEER);
+    if (!peerAccount || !otherAccount) throw new Error('TEST_ACCOUNTS_MISSING');
+    const retainedProposal = safeStringify(peerAccount.pendingAccountInput);
+    const ackInput = {
+      kind: 'ack' as const,
+      fromEntityId: offline.state.entityId,
+      toEntityId: PEER,
+      domain: { chainId: jurisdiction.chainId, depositoryAddress: jurisdiction.depositoryAddress },
+      ack: { height: 0, frameHash: `0x${'11'.repeat(32)}`, frameHanko: `0x${'22'.repeat(65)}` },
+    };
+    writable.set(PEER, {
+      ...peerAccount,
+      lastOutboundAckFrame: { height: 0, counterpartyEntityId: PEER, response: ackInput },
+    });
+    writable.set(OTHER_PEER, {
+      ...otherAccount,
+      currentHeight: 2,
+      lastOutboundAckFrame: {
+        height: 1,
+        counterpartyEntityId: OTHER_PEER,
+        response: { ...ackInput, toEntityId: OTHER_PEER, ack: { ...ackInput.ack, height: 1 } },
+      },
+    });
+    const res = await applyEntityFrameWithMaterializedTestInfraContext(
+      offline.env,
+      offline.state,
+      [proposeAccountsNowTx(offline.proposer, [PEER, OTHER_PEER].sort())],
+      1_001,
+    );
+    const peerOut = accountInputOutputs(res.outputs, PEER);
+    expect(peerOut).toHaveLength(1);
+    expect(safeStringify(peerOut[0]!.entityTxs![0]!.data)).toBe(retainedProposal);
+    expect(accountInputOutputs(res.outputs, OTHER_PEER)).toHaveLength(0);
   });
 });

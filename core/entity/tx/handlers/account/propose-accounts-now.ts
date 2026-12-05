@@ -8,7 +8,7 @@
  * channel and let the ordinary Account flush route them. This handler performs
  * no Account or Entity state mutation at all.
  */
-import type { AccountInput } from '../../../../types/account';
+import type { AccountInput, AccountReplica } from '../../../../types/account';
 import type { EntityState } from '../../../types';
 import {
   assertProposeAccountsNowMatchesState,
@@ -26,6 +26,16 @@ type ProposeAccountsNowResult = Readonly<{
   accountInputWorks: EntityAccountInputWork[];
 }>;
 
+const retainedAccountRecoveryInput = (account?: AccountReplica): AccountInput | undefined => {
+  if (!account) return undefined;
+  if (account.pendingAccountInput) return account.pendingAccountInput;
+  const lastAck = account.lastOutboundAckFrame;
+  if (lastAck && account.currentHeight > 0 && Number(lastAck.height) === Number(account.currentHeight)) {
+    return lastAck.response;
+  }
+  return undefined;
+};
+
 export const handleProposeAccountsNowEntityTx = (
   state: EntityState,
   tx: ProposeAccountsNowTx,
@@ -34,14 +44,14 @@ export const handleProposeAccountsNowEntityTx = (
   const accountInputWorks: EntityAccountInputWork[] = [];
   for (const counterparty of tx.data.counterparties) {
     const account = state.accounts.get(counterparty);
-    const pending: AccountInput | undefined = account?.pendingAccountInput;
-    if (!pending) {
-      // A counterparty whose proposal already committed, or that never had one,
-      // is ordinary progress. Nothing is owed, so nothing is emitted.
+    const retained = retainedAccountRecoveryInput(account);
+    if (!retained) {
+      // Neither a pending proposal nor a latest committed ACK exists for this
+      // counterparty, so nothing is owed and nothing is emitted.
       proposeAccountsNowLog.debug('skip', {
         entity: shortId(state.entityId),
         account: shortId(counterparty),
-        reason: account ? 'no_pending_proposal' : 'no_account',
+        reason: account ? 'no_pending_proposal_or_ack' : 'no_account',
       });
       continue;
     }
@@ -50,8 +60,8 @@ export const handleProposeAccountsNowEntityTx = (
       force: true,
       // Isolate the emitted bytes from the retained evidence: the flush pushes
       // this object into a Runtime output, and the Account must keep owning the
-      // proposal it is still waiting on.
-      response: cloneIsolatedAccountInput(pending),
+      // retained evidence it holds.
+      response: cloneIsolatedAccountInput(retained),
     });
   }
   return { newState: state, outputs: [], accountInputWorks };

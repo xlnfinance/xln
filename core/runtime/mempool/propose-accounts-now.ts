@@ -84,10 +84,17 @@ export const createProposeAccountsNowInputs = (
     if (!isEntityActiveLeader(replica)) continue;
     const covered = queued.get(key);
     const counterparties = [...replica.state.accounts]
-      .filter(([accountId, account]) =>
-        peerEntityIds.has(accountId.trim().toLowerCase()) &&
-        !covered?.has(accountId.trim().toLowerCase()) &&
-        account.pendingAccountInput !== undefined)
+      .filter(([accountId, account]) => {
+        const id = accountId.trim().toLowerCase();
+        if (!peerEntityIds.has(id) || covered?.has(id)) return false;
+        if (account.pendingAccountInput !== undefined) return true;
+        const lastAck = account.lastOutboundAckFrame;
+        return Boolean(
+          lastAck &&
+          account.currentHeight > 0 &&
+          Number(lastAck.height) === Number(account.currentHeight),
+        );
+      })
       .map(([accountId]) => accountId.trim().toLowerCase())
       .sort(compareStableText)
       .slice(0, MAX_PROPOSE_ACCOUNTS_NOW_COUNTERPARTIES);
