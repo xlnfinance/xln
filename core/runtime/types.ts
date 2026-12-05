@@ -31,7 +31,7 @@ import type {
  * it must never re-export them as a neutral convenience barrel.
  */
 
-import type { GossipLayer } from '../node/network/p2p/gossip';
+import type { GossipLayer } from './envelope/gossip/layer';
 import type { EntityInfraContext } from '../types/entity/infra-context';
 import type { Profile } from '../entity/profile';
 import type { RuntimeP2PConfig } from './envelope/p2p-types';

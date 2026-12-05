@@ -6,9 +6,9 @@ import { attachEventEmitters } from '../observability/env-events';
 import { requireRuntimeMempool } from '../mempool/input-queue';
 import { persistGossipProfileToInfraDb } from '../envelope/gossip-store';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
-import { createGossipLayer } from '../../node/network/p2p/gossip';
+import { createGossipLayer } from '../envelope/gossip/layer';
 import type { Profile } from '../../entity/profile';
-import { buildLocalEntityProfile } from '../../node/network/p2p/gossip/helper';
+import { buildLocalEntityProfile } from '../envelope/gossip/profile';
 import { normalizeDbNamespace } from './db-namespace';
 import type { RuntimeReplica } from '../types';
 import {
