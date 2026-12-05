@@ -950,6 +950,7 @@ textarea.input.boxed {
 	white-space: nowrap;
 }
 
+.field:has(.picker-menu),
 .card:has(.picker-menu) {
 	position: relative;
 	z-index: 30;
