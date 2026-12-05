@@ -557,9 +557,13 @@ button.crumb:hover {
 
 /* ---------- toolbar ---------- */
 
+.two-col.activity > div {
+	min-width: 0;
+}
+
 .toolbar {
-	display: grid;
-	grid-template-columns: minmax(160px, 1fr) auto auto;
+	display: flex;
+	flex-wrap: wrap;
 	gap: 10px;
 	align-items: center;
 	margin-bottom: 16px;
@@ -575,12 +579,14 @@ button.crumb:hover {
 }
 
 .toolbar-date .input.boxed {
-	width: 160px;
+	width: 142px;
 	padding: 8px 10px;
 	font-size: 13px;
 }
 
 .toolbar > .input.boxed {
+	flex: 1 1 200px;
+	min-width: 160px;
 	padding: 9px 12px;
 }
 

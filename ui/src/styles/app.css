@@ -950,6 +950,11 @@ textarea.input.boxed {
 	white-space: nowrap;
 }
 
+.card:has(.picker-menu) {
+	position: relative;
+	z-index: 30;
+}
+
 .picker {
 	position: relative;
 }
@@ -962,7 +967,7 @@ textarea.input.boxed {
 	background: var(--surface);
 	border-radius: 12px;
 	padding: 6px;
-	z-index: 30;
+	z-index: 40;
 	max-height: 320px;
 	overflow: auto;
 	box-shadow: var(--shadow-lift);
