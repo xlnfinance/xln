@@ -11,6 +11,7 @@ import {
   depositoryDebtOutstandingSlot,
   depositoryDebtQueueSlot,
   depositoryInActiveDebtsSlot,
+  requireAnchorEntityKey,
 } from './rpc-storage-slots';
 
 // Out-debt (D2) observation: the open debts an Entity owes, read from
@@ -73,12 +74,6 @@ const fail = (code: string, detail = ''): never => {
   throw new Error(`DEBT_ANCHOR_${code}${detail ? `:${detail}` : ''}`);
 };
 
-const entityKey = (entityId: string): string => {
-  const normalized = String(entityId).toLowerCase();
-  if (!/^0x[0-9a-f]{64}$/.test(normalized)) fail('ENTITY_INVALID', String(entityId));
-  return normalized;
-};
-
 const safeIndex = (value: bigint, label: string): number => {
   if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) fail('INDEX_INVALID', `${label}:${value.toString()}`);
   return Number(value);
@@ -94,7 +89,7 @@ export const projectOutDebts = (
   entityId: string,
   outDebtsByToken: ReadonlyMap<number, ReadonlyMap<string, DebtEntry>> | undefined,
 ): Map<number, OutDebtStorageEntry[]> => {
-  const debtor = entityKey(entityId);
+  const debtor = requireAnchorEntityKey(entityId, fail);
   const projected = new Map<number, OutDebtStorageEntry[]>();
   for (const [tokenId, bucket] of outDebtsByToken ?? []) {
     if (!Number.isSafeInteger(tokenId) || tokenId < 0) fail('TOKEN_INVALID', String(tokenId));
@@ -107,7 +102,7 @@ export const projectOutDebts = (
       if (entry.remainingAmount <= 0n) fail('LOCAL_AMOUNT_INVALID', entry.debtId);
       if (!Number.isSafeInteger(entry.createdDebtIndex) || entry.createdDebtIndex < 0) fail('LOCAL_INDEX_INVALID', entry.debtId);
       if (!Number.isSafeInteger(entry.createdAtBlock) || entry.createdAtBlock < 0) fail('LOCAL_BLOCK_INVALID', entry.debtId);
-      entries.push({ index: entry.createdDebtIndex, creditor: entityKey(entry.creditor), amount: entry.remainingAmount });
+      entries.push({ index: entry.createdDebtIndex, creditor: requireAnchorEntityKey(entry.creditor, fail), amount: entry.remainingAmount });
     }
     entries.sort((left, right) => left.index - right.index);
     if (new Set(entries.map(entry => entry.index)).size !== entries.length) fail('LOCAL_INDEX_DUPLICATE', String(tokenId));
@@ -127,7 +122,7 @@ const projectInDebts = (
   entityId: string,
   inDebtsByToken: ReadonlyMap<number, ReadonlyMap<string, DebtEntry>> | undefined,
 ): InDebtClaim[] => {
-  const creditor = entityKey(entityId);
+  const creditor = requireAnchorEntityKey(entityId, fail);
   const claims: InDebtClaim[] = [];
   for (const [tokenId, bucket] of inDebtsByToken ?? []) {
     if (!Number.isSafeInteger(tokenId) || tokenId < 0) fail('TOKEN_INVALID', String(tokenId));
@@ -140,7 +135,7 @@ const projectInDebts = (
       if (!Number.isSafeInteger(entry.createdDebtIndex) || entry.createdDebtIndex < 0) fail('LOCAL_INDEX_INVALID', entry.debtId);
       if (typeof entry.createdSeq !== 'bigint' || entry.createdSeq <= 0n) fail('LOCAL_SEQ_INVALID', entry.debtId);
       claims.push({
-        debtor: entityKey(entry.debtor),
+        debtor: requireAnchorEntityKey(entry.debtor, fail),
         tokenId,
         index: entry.createdDebtIndex,
         amount: entry.remainingAmount,
@@ -172,7 +167,7 @@ export const readOutDebtAnchor = async (input: {
   const { send, blockNumber } = input;
   if (!Number.isSafeInteger(blockNumber) || blockNumber < 0) fail('BLOCK_INVALID', String(blockNumber));
   const address = ethers.getAddress(String(input.jurisdiction.depositoryAddress ?? ''));
-  const debtorIds = input.debtorIds.map(entityKey);
+  const debtorIds = input.debtorIds.map(id => requireAnchorEntityKey(id, fail));
   if (new Set(debtorIds).size !== debtorIds.length) fail('ENTITY_DUPLICATE');
   const perProof = input.slotsPerProof ?? DEFAULT_SLOTS_PER_PROOF;
   if (!Number.isSafeInteger(perProof) || perProof < 1) fail('SLOTS_PER_PROOF_INVALID', String(perProof));
@@ -315,7 +310,7 @@ export const assertEntityOutDebtsMatchAnchor = async (input: {
   const localInEntries = new Map<string, InDebtClaim[]>();
   const localGenerations = new Map<string, Map<number, Map<number, string>>>();
   for (const entity of input.entities) {
-    const entityId = entityKey(entity.entityId);
+    const entityId = requireAnchorEntityKey(entity.entityId, fail);
     const projected = projectOutDebts(entityId, entity.outDebtsByToken);
     const existing = local.get(entityId);
     if (existing && describeOutDebts(existing) !== describeOutDebts(projected)) {

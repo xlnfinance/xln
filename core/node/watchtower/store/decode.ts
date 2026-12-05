@@ -36,10 +36,6 @@ export const decodeWatchtowerStoredValue = <T>(
   }
 };
 
-const record = (value: unknown, code: string): Record<string, unknown> => {
-  return requireBoundaryRecord(value, code);
-};
-
 const text = (value: unknown, code: string): string => {
   if (typeof value !== 'string' || value.trim().length === 0) throw new Error(code);
   return value;
@@ -59,7 +55,7 @@ const decodeBundle = (
   lookupKey: string,
   runtimeId: string,
 ): EncryptedRuntimeRecoveryBundleV1 => {
-  const bundle = record(value, 'TOWER_STORED_BUNDLE_INVALID');
+  const bundle = requireBoundaryRecord(value, 'TOWER_STORED_BUNDLE_INVALID');
   requireExactBoundaryKeys(
     bundle,
     ['version', 'runtimeId', 'lookupKey', 'height', 'createdAt', 'bundleHash', 'iv', 'ciphertext'],
@@ -89,7 +85,7 @@ const decodeBundle = (
 };
 
 const decodeReceipt = (value: unknown, lookupKey: string, runtimeId: string): TowerReceiptV1 => {
-  const receipt = record(value, 'TOWER_STORED_RECEIPT_INVALID');
+  const receipt = requireBoundaryRecord(value, 'TOWER_STORED_RECEIPT_INVALID');
   requireExactBoundaryKeys(
     receipt,
     [
@@ -149,7 +145,7 @@ const decodeReceipt = (value: unknown, lookupKey: string, runtimeId: string): To
 };
 
 export const decodeStoredLookupDoc = (raw: string, expectedLookupKey?: string): StoredLookupDoc => {
-  const doc = record(deserializeTaggedJson(raw), 'TOWER_STORED_LOOKUP_INVALID');
+  const doc = requireBoundaryRecord(deserializeTaggedJson(raw), 'TOWER_STORED_LOOKUP_INVALID');
   requireExactBoundaryKeys(
     doc,
     ['lookupKey', 'runtimeId', 'updatedAt', 'receipts', 'bundles'],
@@ -166,7 +162,7 @@ export const decodeStoredLookupDoc = (raw: string, expectedLookupKey?: string): 
   if (!Array.isArray(doc['bundles'])) throw new Error('TOWER_STORED_BUNDLES_INVALID');
   const receipts = doc['receipts'].map((entry) => decodeReceipt(entry, lookupKey, runtimeId));
   const bundles = doc['bundles'].map((value) => {
-    const entry = record(value, 'TOWER_STORED_BUNDLE_ENTRY_INVALID');
+    const entry = requireBoundaryRecord(value, 'TOWER_STORED_BUNDLE_ENTRY_INVALID');
     requireExactBoundaryKeys(
       entry,
       ['slot', 'towerMode', 'bundle', 'ownerSignedAt', 'encryptedEnvelopeHash', 'lastResortPayloadDigest'],
@@ -189,7 +185,7 @@ export const decodeStoredLookupDoc = (raw: string, expectedLookupKey?: string): 
       'TOWER_STORED_LAST_RESORT_DIGEST_INVALID',
     );
     if (entry['lastResortPayload'] !== undefined) {
-      record(entry['lastResortPayload'], 'TOWER_STORED_LAST_RESORT_PAYLOAD_INVALID');
+      requireBoundaryRecord(entry['lastResortPayload'], 'TOWER_STORED_LAST_RESORT_PAYLOAD_INVALID');
     }
     return {
       slot,
@@ -207,7 +203,7 @@ export const decodeStoredLookupDoc = (raw: string, expectedLookupKey?: string): 
 };
 
 export const decodeStoredMetaStats = (raw: string): StoredTowerMetaStats => {
-  const stats = record(deserializeTaggedJson(raw), 'TOWER_STORED_META_INVALID');
+  const stats = requireBoundaryRecord(deserializeTaggedJson(raw), 'TOWER_STORED_META_INVALID');
   requireExactBoundaryKeys(
     stats,
     ['actionReceiptCount'],
@@ -218,7 +214,7 @@ export const decodeStoredMetaStats = (raw: string): StoredTowerMetaStats => {
 };
 
 export const decodeStoredActionReceipt = (raw: string): StoredTowerActionReceipt => {
-  const receipt = record(deserializeTaggedJson(raw), 'TOWER_STORED_ACTION_INVALID');
+  const receipt = requireBoundaryRecord(deserializeTaggedJson(raw), 'TOWER_STORED_ACTION_INVALID');
   requireExactBoundaryKeys(
     receipt,
     [

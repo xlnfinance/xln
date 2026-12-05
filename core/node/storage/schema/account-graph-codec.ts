@@ -3,6 +3,7 @@
  * Headers retain only namespace roots/counts; branch/leaf rows stay below the
  * LevelDB record budget and hydrate by relinking, never by flattening a blob.
  */
+import { record } from '../../../support/boundary-guards';
 import {
   ACCOUNT_STATE_MAP_NAMESPACES,
   isPersistentAccountStateMap,
@@ -168,11 +169,6 @@ export const projectAccountTreeChanges = (
     }
   }
   return { puts, dels };
-};
-
-const record = (value: unknown, code: string): Record<string, unknown> => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(code);
-  return value as Record<string, unknown>;
 };
 
 const decodeBranch = (value: unknown, path: readonly number[]): PersistentRadixBranchRecord => {

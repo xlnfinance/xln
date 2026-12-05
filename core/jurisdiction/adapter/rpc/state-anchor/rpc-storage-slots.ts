@@ -48,6 +48,15 @@ const bytes32Key = (key: string): string => {
   return normalized;
 };
 
+export const requireAnchorEntityKey = (
+  value: string,
+  fail: (code: string, detail?: string) => never,
+): string => {
+  const normalized = String(value).toLowerCase();
+  if (!/^0x[0-9a-f]{64}$/.test(normalized)) fail('ENTITY_INVALID', String(value));
+  return normalized;
+};
+
 /** Slot of `mapping(bytes32 => V)` at `slot`. */
 const bytes32MappingSlot = (key: string, slot: bigint): bigint =>
   BigInt(ethers.keccak256(ABI.encode(['bytes32', 'uint256'], [bytes32Key(key), word(slot)])));

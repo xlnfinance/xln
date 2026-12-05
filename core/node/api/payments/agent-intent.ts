@@ -1,4 +1,5 @@
 import { TOKENS } from '../../../config/constants';
+import { record } from '../../../support/boundary-guards';
 import { buildPaymentRuntimeInput } from './command';
 
 export type AgentPaymentRequest = Readonly<{
@@ -24,11 +25,6 @@ export type PreparedAgentPayment = AgentPaymentRequest &
     route: string[];
   }>;
 
-const record = (value: unknown): Record<string, unknown> => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('AGENT_PAYMENT_OBJECT_REQUIRED');
-  return value as Record<string, unknown>;
-};
-
 const text = (value: unknown, pattern: RegExp, field: string): string => {
   if (typeof value !== 'string' || !pattern.test(value)) throw new Error(`AGENT_PAYMENT_INVALID:${field}`);
   return value;
@@ -45,7 +41,7 @@ const entity = (value: unknown): string => text(value, /^0x[\da-fA-F]{64}$/, 'en
 export const agentPaymentAmount = (value: unknown): string => text(value, /^[1-9]\d{0,77}$/, 'amount');
 
 export const decodeAgentPaymentRequest = (value: unknown): AgentPaymentRequest => {
-  const input = record(value);
+  const input = record(value, 'AGENT_PAYMENT_OBJECT_REQUIRED');
   const amount = agentPaymentAmount(input['amount']);
   const maxDebit = agentPaymentAmount(input['maxDebit']);
   if (BigInt(maxDebit) < BigInt(amount)) throw new Error('AGENT_PAYMENT_DEBIT_CAP_EXCEEDED');
@@ -61,7 +57,7 @@ export const decodeAgentPaymentRequest = (value: unknown): AgentPaymentRequest =
 };
 
 export const decodePreparedAgentPayment = (value: unknown): PreparedAgentPayment => {
-  const input = record(value);
+  const input = record(value, 'AGENT_PAYMENT_OBJECT_REQUIRED');
   const request = decodeAgentPaymentRequest(input);
   const path = input['route'];
   if (!Array.isArray(path)) throw new Error('AGENT_PAYMENT_ROUTE_REQUIRED');

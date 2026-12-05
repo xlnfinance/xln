@@ -6,6 +6,7 @@
 
 import { Interface, JsonRpcProvider } from 'ethers';
 import { readFile } from 'node:fs/promises';
+import { isRecord } from '../../../support/boundary-guards';
 import type { JurisdictionStackManifest, StackContractName } from './types';
 import { bindCompilerImmutables, readCompilerBytecodeEvidence } from './compiler-bytecode';
 
@@ -86,9 +87,6 @@ export const assertCanonicalStablecoinRegistration = (
 const artifactUrl = (path: string): URL =>
   new URL(`../../../../jurisdictions/artifacts/${path}`, import.meta.url);
 const buildInfoUrl = new URL('../../../../jurisdictions/artifacts/build-info/', import.meta.url);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value && typeof value === 'object' && !Array.isArray(value));
 
 const decodeArtifact = (value: unknown, name: string): Artifact => {
   if (!isRecord(value) || typeof value['deployedBytecode'] !== 'string' || !isRecord(value['deployedLinkReferences'])) {

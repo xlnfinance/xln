@@ -4,7 +4,7 @@ import type { JurisdictionConfig } from '../../../../entity/types';
 import { buildReserveAnchorRoot, projectNonZeroReserves } from '../../../machine/state-anchor/reserve-root';
 import { resolveDepositoryAnchorBase, type DepositoryAnchorBase } from './rpc-depository-base';
 import { readVerifiedGetProof } from './rpc-state-proof';
-import { depositoryEntityNonceSlot, depositoryReserveSlot } from './rpc-storage-slots';
+import { depositoryEntityNonceSlot, depositoryReserveSlot, requireAnchorEntityKey } from './rpc-storage-slots';
 
 // Reads Depository._reserves for a set of entities at one block, proven by
 // eth_getProof against the stateRoot of a header that hashes to the caller's
@@ -44,12 +44,6 @@ const fail = (code: string, detail = ''): never => {
   throw new Error(`RESERVE_ANCHOR_${code}${detail ? `:${detail}` : ''}`);
 };
 
-const entityKey = (entityId: string): string => {
-  const normalized = String(entityId).toLowerCase();
-  if (!/^0x[0-9a-f]{64}$/.test(normalized)) fail('ENTITY_INVALID', String(entityId));
-  return normalized;
-};
-
 export const readReserveAnchor = async (input: {
   send: RpcSend;
   jurisdiction: Pick<JurisdictionConfig, 'depositoryAddress'>;
@@ -64,7 +58,7 @@ export const readReserveAnchor = async (input: {
   const { send, blockNumber } = input;
   if (!Number.isSafeInteger(blockNumber) || blockNumber < 0) fail('BLOCK_INVALID', String(blockNumber));
   const address = ethers.getAddress(String(input.jurisdiction.depositoryAddress ?? ''));
-  const entityIds = input.entityIds.map(entityKey);
+  const entityIds = input.entityIds.map(entityId => requireAnchorEntityKey(entityId, fail));
   if (new Set(entityIds).size !== entityIds.length) fail('ENTITY_DUPLICATE');
   const { stateRoot, tokenCount } = await resolveDepositoryAnchorBase({
     send,
@@ -142,7 +136,7 @@ export const assertEntityReservesMatchAnchor = async (input: {
 }): Promise<ReserveStorageAnchor> => {
   const local = new Map<string, Map<number, bigint>>();
   for (const entity of input.entities) {
-    const entityId = entityKey(entity.entityId);
+    const entityId = requireAnchorEntityKey(entity.entityId, fail);
     const projected = projectNonZeroReserves(entity.reserves);
     const existing = local.get(entityId);
     if (existing && describeReserves(existing) !== describeReserves(projected)) {

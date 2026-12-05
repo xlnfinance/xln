@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { disputeView } from './manage';
+import { describeSettlementOp, disputeView } from './manage';
 
 const LEFT = `0x${'11'.repeat(32)}`;
 const RIGHT = `0x${'22'.repeat(32)}`;
@@ -54,4 +54,23 @@ test('dispute lifecycle distinguishes preparation, its own batch, pending observ
     phase: 'active', startedByUs: true, timeout: 120, observedOnChain: true, finalizeQueued: true, reason: '',
   });
   expect(disputeView(observed, false).startedByUs).toBe(false);
+});
+
+test('describeSettlementOp distinguishes multiple open debts in the same token', () => {
+  const money = (tokenId: number, amount: bigint) => `${amount} T${tokenId}`;
+  const first = describeSettlementOp(
+    { type: 'forgive', leftIsDebtor: true, tokenId: 1, debtIndex: 0, createdSeq: 1n },
+    money,
+    true,
+    true,
+  );
+  const second = describeSettlementOp(
+    { type: 'forgive', leftIsDebtor: false, tokenId: 1, debtIndex: 2, createdSeq: 9n },
+    money,
+    true,
+    true,
+  );
+  expect(first).toBe('forgive your debt #0 (seq 1) in token 1');
+  expect(second).toBe('forgive their debt #2 (seq 9) in token 1');
+  expect(first).not.toBe(second);
 });

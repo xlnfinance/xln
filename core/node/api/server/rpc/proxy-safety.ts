@@ -1,4 +1,5 @@
 import { HDNodeWallet, Mnemonic, Transaction } from 'ethers';
+import { isRecord } from '../../../../support/boundary-guards';
 
 // The browser bridge holds no signing authority. An allowlist fails closed for
 // new client methods, including signing variants such as eth_signTypedData_v4,
@@ -50,9 +51,6 @@ export class RpcProxyError extends Error {
     this.name = 'RpcProxyError';
   }
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
 
 const normalizeClientAddress = (value: string | undefined): string =>
   String(value || '').trim().replace(/^\[(.*)\]$/, '$1').toLowerCase();

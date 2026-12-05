@@ -1,9 +1,8 @@
+import { isRecord } from '../../../../support/boundary-guards';
+
 type PublicHealthRecord = Record<string, unknown>;
 
 const EMPTY_RECORD: PublicHealthRecord = {};
-
-const isRecord = (value: unknown): value is PublicHealthRecord =>
-  typeof value === 'object' && value !== null;
 
 const recordOrEmpty = (value: unknown): PublicHealthRecord => (isRecord(value) ? value : EMPTY_RECORD);
 

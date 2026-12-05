@@ -48,7 +48,7 @@ export function SettlementCard({ account, wallet }: { account: AccountView; wall
 				<div key={index} className="kv">
 					<span className="k">{op.type}</span>
 					<span className="v" style={{ fontWeight: 400 }}>
-						{describeSettlementOp(op, moneyOf, view.proposedByUs)}
+						{describeSettlementOp(op, moneyOf, view.proposedByUs, account.isLeft)}
 					</span>
 				</div>
 			))}

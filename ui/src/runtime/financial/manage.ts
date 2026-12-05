@@ -164,7 +164,7 @@ export function settlementView(doc: AccountDoc | null | undefined, isLeft: boole
 	};
 }
 
-export function describeSettlementOp(op: SettlementOp, money: (tokenId: number, amount: bigint) => string, proposedByUs: boolean): string {
+export function describeSettlementOp(op: SettlementOp, money: (tokenId: number, amount: bigint) => string, proposedByUs: boolean, isLeft?: boolean): string {
 	const who = proposedByUs ? 'your' : 'their';
 	switch (op.type) {
 		case 'r2c':
@@ -173,8 +173,10 @@ export function describeSettlementOp(op: SettlementOp, money: (tokenId: number, 
 			return `${money(op.tokenId, op.amount)} of collateral to ${who} reserve`;
 		case 'r2r':
 			return `${money(op.tokenId, op.amount)} reserve to reserve`;
-		case 'forgive':
-			return `forgive debt in token ${op.tokenId}`;
+		case 'forgive': {
+			const debtorSide = isLeft === undefined ? (op.leftIsDebtor ? 'left' : 'right') : op.leftIsDebtor === isLeft ? 'your' : 'their';
+			return `forgive ${debtorSide} debt #${op.debtIndex} (seq ${op.createdSeq}) in token ${op.tokenId}`;
+		}
 		case 'rawDiff':
 			return `raw diff · collateral ${money(op.tokenId, op.collateralDiff)}`;
 		default:

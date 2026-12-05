@@ -1,3 +1,4 @@
+import { isRecord } from '../../../support/boundary-guards';
 import { computeIntegrityDigest } from '../../../support/bytes/integrity-checksum';
 import {
   PersistentRadixValueMap,
@@ -88,9 +89,6 @@ const pageHash = (page: BookPricePage): string => {
 };
 
 const sealEntry = (entry: BookPricePageEntry): BookPricePageEntry => Object.freeze({ ...entry });
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const requireExactKeys = (record: Record<string, unknown>, keys: readonly string[], code: string): void => {
   const actual = Object.keys(record).sort();

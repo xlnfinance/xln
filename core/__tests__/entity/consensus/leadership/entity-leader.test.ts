@@ -214,7 +214,17 @@ describe('entity leader policy', () => {
     expect(vote2?.leaderTimeoutVote?.nextLeaderId).toBe('2');
     expect(vote3?.leaderTimeoutVote?.nextLeaderId).toBe('2');
 
+    const preReplayReplica = forkEntityReplicaForInput(replicas.get('2')!);
+    const liveCopyReplica = forkEntityReplicaForInput(replicas.get('2')!);
     const ownVoteResult = await applyRuntimeInput(env, { runtimeTxs: [], entityInputs: [vote2!] });
+    const replayEnv = createEmptyEnv('entity-leader-failover');
+    replayEnv.scenarioMode = true;
+    replayEnv.state.timestamp = env.state.timestamp;
+    const liveDirect = await applyEntityInput(replayEnv, liveCopyReplica, vote2!);
+    const replayDirect = await applyEntityInput(replayEnv, preReplayReplica, ownVoteResult.appliedRuntimeInput.entityInputs[0]!);
+    expect(replayDirect.outputs).toEqual(liveDirect.outputs);
+    expect(replayDirect.outputs.filter(o => o.leaderTimeoutVote)).toHaveLength(3);
+    expect(replayDirect.workingReplica.lastConsensusProgressAt).toBe(env.state.timestamp);
     const voteFrom3 = await applyEntityInput(env, replicas.get('3')!, vote3!);
     const voteFrom4 = await applyEntityInput(env, replicas.get('4')!, vote4!);
     const canonicalOwnVote = ownVoteResult.appliedRuntimeInput.entityInputs[0]?.leaderTimeoutVote;

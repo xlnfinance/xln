@@ -1,4 +1,5 @@
 /** Exact LevelDB projection of Entity-owned persistent Patricia collections. */
+import { record } from '../../../../support/boundary-guards';
 import type { EntityState } from '../../../../entity/types';
 import {
   isPersistentEntityCollectionMap,
@@ -145,11 +146,6 @@ export const projectEntityTreeChanges = (
     }
   }
   return { puts, dels };
-};
-
-const record = (value: unknown, code: string): Record<string, unknown> => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(code);
-  return value as Record<string, unknown>;
 };
 
 const decodeBranch = (value: unknown, path: readonly number[]): PersistentRadixBranchRecord => {

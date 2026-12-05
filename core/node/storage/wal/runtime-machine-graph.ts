@@ -8,7 +8,7 @@
  * width, and the root hashes the logical value, never the physical rows.
  */
 import { computeIntegrityDigest } from '../../../support/bytes/integrity-checksum';
-import { exactKeys } from '../../../support/boundary-guards';
+import { exactKeys, record } from '../../../support/boundary-guards';
 import { createStructuredLogger } from '../../../support/logger';
 import { isRuntimePerfProfileEnabled } from '../../../support/performance/runtime-flags';
 
@@ -73,13 +73,6 @@ export type RuntimeMachineGraphWrite = Readonly<{
   rows: readonly RuntimeMachineGraphRow[];
   dels: readonly Buffer[];
 }>;
-
-const record = (value: unknown, code: string): Record<string, unknown> => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error(code);
-  }
-  return value as Record<string, unknown>;
-};
 
 const index = (value: unknown, code: string): number => {
   if (!Number.isSafeInteger(value) || Number(value) < 0) throw new Error(code);

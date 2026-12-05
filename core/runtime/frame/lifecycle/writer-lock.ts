@@ -35,27 +35,12 @@ const waitForCommittedReaders = async (
 };
 
 const queueFrameWriter = (state: RuntimeLifecycleState): number => {
-  if (!state.frameWritersDrained) {
-    let resolve!: () => void;
-    state.frameWritersDrained = new Promise<void>(done => {
-      resolve = done;
-    });
-    state.resolveFrameWritersDrained = resolve;
-  }
   state.queuedFrameWriters = (state.queuedFrameWriters ?? 0) + 1;
   return (state.frameWriterTicket = (state.frameWriterTicket ?? 0) + 1);
 };
 
-const resolveFrameWriterGateIfIdle = (state: RuntimeLifecycleState): void => {
-  if ((state.queuedFrameWriters ?? 0) > 0 || state.processingPromise) return;
-  state.resolveFrameWritersDrained?.();
-  state.frameWritersDrained = null;
-  state.resolveFrameWritersDrained = null;
-};
-
 const finishFrameWriterQueueEntry = (state: RuntimeLifecycleState): void => {
   state.queuedFrameWriters = Math.max(0, (state.queuedFrameWriters ?? 1) - 1);
-  resolveFrameWriterGateIfIdle(state);
 };
 
 /**
@@ -93,7 +78,11 @@ export const acquireRuntimeCommittedRead = async (
   // whole queue draining to zero (the prior behavior) starves reads
   // indefinitely once writers arrive back-to-back under continuous load.
   const admitAfterTicket = state.frameWriterTicket ?? 0;
-  while ((state.completedFrameWriters ?? 0) < admitAfterTicket) {
+  // Re-check processingPromise alongside the ticket count: once W1 finishes and
+  // wakes both a queued writer W2 and this reader, W2 may claim processingPromise
+  // before this microtask runs. Without checking processingPromise, the reader would
+  // enter concurrently while W2 is already running and before stateMutationInFlight flips.
+  while (state.processingPromise || (state.completedFrameWriters ?? 0) < admitAfterTicket) {
     // Lazily install the wake promise: it only otherwise exists once a writer
     // has completed at least once, but a reader can arrive behind a still
     // in-flight first-ever writer.
@@ -207,7 +196,6 @@ export const acquireRuntimeFrameWriter = async (
     return () => {
       state.processingPromise = null;
       unlock();
-      resolveFrameWriterGateIfIdle(state);
       markFrameWriterCompleted(state);
     };
   } catch (error) {

@@ -556,13 +556,9 @@ interface RuntimeInfrastructure {
   runtimeFramePhase?: string | null;
   /** Writer-preference gate: queued financial frames cannot be starved by new API readers. */
   queuedFrameWriters?: number;
-  frameWritersDrained?: Promise<void> | null;
-  resolveFrameWritersDrained?: (() => void) | null;
   /**
    * Ticket counter so a committed reader only waits for writers already queued
-   * ahead of it, not every writer that queues while it waits. Under continuous
-   * write load queuedFrameWriters never hits zero, so a reader gated on
-   * frameWritersDrained alone would starve indefinitely.
+   * ahead of it, not every writer that queues while it waits.
    */
   frameWriterTicket?: number;
   completedFrameWriters?: number;

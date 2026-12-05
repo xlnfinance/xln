@@ -23,7 +23,7 @@ import type {
 import type { Profile } from '../../../entity/profile';
 import { validateEntityInfraContext } from '../../../entity/consensus/frame/infra-context-validation';
 import { computeIntegrityDigest } from '../../../support/bytes/integrity-checksum';
-import { exactKeys } from '../../../support/boundary-guards';
+import { exactKeys, record } from '../../../support/boundary-guards';
 import {
   toEntityContextPayloadHash,
   type EntityContextPayloadHash,
@@ -137,11 +137,6 @@ const assertAppliedReplicaEntity = (
   if (appliedEntityId !== context.entityId) {
     throw new Error(`STORAGE_ENTITY_CONTEXT_REPLICA_BINDING:${appliedReplicaId}`);
   }
-};
-
-const record = (value: unknown, code: string): Record<string, unknown> => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(code);
-  return value as Record<string, unknown>;
 };
 
 const payloadBudgetLabel = (payload: StoredEntityContextRow): string => {

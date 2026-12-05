@@ -1,5 +1,5 @@
 {
-  "sourceSha": "492665a6ebe41a3592da24465f3cb9790059e9ea",
+  "sourceSha": "bd90577a23aa12cf8b5b1df8a657cde449ab24bf",
   "command": "forge test --match-contract \"TransformerFaultModes|DisputeGasAdmissionTest|BatchBoundsTest\" --fuzz-runs 128 -vv",
   "standLockHeld": true,
   "passed": 43,
@@ -12,16 +12,16 @@
     {
       "name": "testFuzz_budget5m_combinedStockFrontier",
       "transactionGas": {
-        "start": 3286440,
-        "reveal": 262753,
-        "finalize": 3429800
+        "start": 3199400,
+        "reveal": 565665,
+        "finalize": 3291560
       }
     },
     {
       "name": "test_budget5m_coldDebts22",
       "transactionGas": {
-        "start": 476107,
-        "finalize": 3587002
+        "start": 476181,
+        "finalize": 3587003
       }
     },
     {
@@ -35,68 +35,68 @@
       "name": "test_budget5m_irrelevantSecrets",
       "transactionGas": {
         "start": 2998440,
-        "finalize": 4631781
+        "finalize": 4632255
       }
     },
     {
       "name": "test_budget5m_maxStarterMmFrontier",
       "transactionGas": {
         "start": 3447720,
-        "reveal": 829393,
-        "finalize": 3974177
+        "reveal": 830624,
+        "finalize": 3974815
       }
     },
     {
       "name": "test_budget5m_maxStarterTenDebts",
       "transactionGas": {
         "start": 2809000,
-        "finalize": 3689462
+        "finalize": 3689491
       }
     },
     {
       "name": "test_budget5m_mixed32",
       "transactionGas": {
-        "start": 680195,
-        "finalize": 1258200
+        "start": 680271,
+        "finalize": 1258404
       }
     },
     {
       "name": "test_budget5m_mixedWithRevealedPulls",
       "transactionGas": {
-        "start": 714643,
-        "reveal": 678186,
-        "finalize": 1469603
+        "start": 714719,
+        "reveal": 679188,
+        "finalize": 1469941
       }
     },
     {
       "name": "test_budget5m_mmFrontier",
       "transactionGas": {
-        "start": 1002579,
-        "reveal": 829393,
-        "finalize": 2344609
+        "start": 1002658,
+        "reveal": 830624,
+        "finalize": 2345217
       }
     },
     {
       "name": "test_budget5m_partialPulls18",
       "transactionGas": {
-        "start": 1002591,
-        "reveal": 979645,
-        "finalize": 2344609
+        "start": 1002670,
+        "reveal": 980876,
+        "finalize": 2345217
       }
     },
     {
       "name": "test_budget5m_payments32",
       "transactionGas": {
-        "start": 680281,
-        "finalize": 1312778
+        "start": 680283,
+        "finalize": 1312872
       }
     },
     {
       "name": "test_budget5m_revealedPulls18",
       "transactionGas": {
-        "start": 606923,
-        "reveal": 829423,
-        "finalize": 1066995
+        "start": 606924,
+        "reveal": 830624,
+        "finalize": 1067039
       }
     },
     {
@@ -110,22 +110,22 @@
       "name": "test_budget5m_savingsMixedMaxStarter",
       "transactionGas": {
         "start": 3376040,
-        "reveal": 451564,
+        "reveal": 452194,
         "finalize": 3414440
       }
     },
     {
       "name": "test_budget5m_swaps32",
       "transactionGas": {
-        "start": 680293,
-        "finalize": 1123962
+        "start": 680295,
+        "finalize": 1123960
       }
     },
     {
       "name": "test_budget5m_wideColdDebts22",
       "transactionGas": {
         "start": 476181,
-        "finalize": 4462632
+        "finalize": 4462603
       }
     }
   ]

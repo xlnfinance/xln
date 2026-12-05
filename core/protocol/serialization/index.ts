@@ -4,6 +4,7 @@
  */
 
 import { FailureDispositionError, haltRuntimeFailure, rejectFailure } from '../errors/failure-taxonomy';
+import { isRecord } from '../../support/boundary-guards';
 import { decodeBase64Bytes, encodeBase64Bytes } from './base64';
 
 const ALWAYS_EXCLUDED_KEYS = new Set(['provider', 'ethersProvider']);
@@ -73,9 +74,6 @@ const TYPED_ARRAY_CTORS: Record<TypedArrayKind, TypedArrayCtor> = {
   BigInt64Array,
   BigUint64Array,
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const isTaggedEnvelope = (value: unknown): value is TaggedEnvelope => {
   if (!isRecord(value) || typeof value['__xlnType'] !== 'string') return false;

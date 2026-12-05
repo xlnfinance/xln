@@ -4,7 +4,7 @@ import type { JurisdictionConfig } from '../../../../entity/types';
 import { buildNonceAnchorRoot, nonceViewFromStorage, type EntityNonceView } from '../../../machine/state-anchor/nonce-root';
 import { resolveDepositoryAnchorBase, type DepositoryAnchorBase } from './rpc-depository-base';
 import { readVerifiedGetProof } from './rpc-state-proof';
-import { depositoryEntityNonceSlot, entityRegistryActionNonceSlot } from './rpc-storage-slots';
+import { depositoryEntityNonceSlot, entityRegistryActionNonceSlot, requireAnchorEntityKey } from './rpc-storage-slots';
 
 // Per-Entity replay nonces at one fenced block, proven by eth_getProof against
 // the stateRoot of a header that hashes to the caller's block hash:
@@ -44,12 +44,6 @@ const fail = (code: string, detail = ''): never => {
   throw new Error(`NONCE_ANCHOR_${code}${detail ? `:${detail}` : ''}`);
 };
 
-const entityKey = (value: string): string => {
-  const normalized = String(value).toLowerCase();
-  if (!/^0x[0-9a-f]{64}$/.test(normalized)) fail('ENTITY_INVALID', String(value));
-  return normalized;
-};
-
 const proveContractSlots = async (
   send: RpcSend,
   address: string,
@@ -74,7 +68,7 @@ export const readEntityActionNonces = async (input: {
   stateRoot: string;
   entityIds: readonly string[];
 }): Promise<Map<string, bigint>> => {
-  const entityIds = input.entityIds.map(entityKey);
+  const entityIds = input.entityIds.map(value => requireAnchorEntityKey(value, fail));
   if (entityIds.length === 0) fail('ENTITIES_EMPTY');
   if (new Set(entityIds).size !== entityIds.length) fail('ENTITY_DUPLICATE');
   const address = ethers.getAddress(String(input.entityRegistryAddress ?? ''));
@@ -96,7 +90,7 @@ export const readEntityNonceAnchor = async (input: {
   base?: DepositoryAnchorBase;
 }): Promise<EntityNonceStorageAnchor> => {
   const { send, blockNumber } = input;
-  const entityIds = input.entityIds.map(entityKey);
+  const entityIds = input.entityIds.map(value => requireAnchorEntityKey(value, fail));
   if (entityIds.length === 0) fail('ENTITIES_EMPTY');
   if (new Set(entityIds).size !== entityIds.length) fail('ENTITY_DUPLICATE');
   const depository = ethers.getAddress(String(input.jurisdiction.depositoryAddress ?? ''));

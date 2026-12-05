@@ -32,7 +32,9 @@ export class AccountNonceExhaustedError extends Error {
 }
 
 const assertSettlementNonceCursor = (value: number): number => {
-  if (!Number.isSafeInteger(value) || value < 0 || value >= Number.MAX_SAFE_INTEGER) {
+  // Court._requireCooperativeAccountNonce rejects nonce >= Number.MAX_SAFE_INTEGER - 1
+  // so the top safe integer slot remains strictly reserved for emergency dispute exit.
+  if (!Number.isSafeInteger(value) || value < 0 || value >= Number.MAX_SAFE_INTEGER - 1) {
     throw new AccountNonceExhaustedError(value);
   }
   return value;

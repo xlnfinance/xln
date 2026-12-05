@@ -22,12 +22,30 @@ import {
 import { entityLog } from '../entity-log';
 import { calculateQuorumPower } from '../replica-validation';
 
-const signAndBroadcastLocalVote = async (
+const broadcastLocalTimeoutVote = (
+  context: ApplyEntityInputContext,
+  vote: EntityLeaderTimeoutVote,
+): void => {
+  const { env, entityInput, entityOutbox, workingReplica } = context;
+  workingReplica.lastConsensusProgressAt = env.state.timestamp;
+  for (const validatorId of workingReplica.state.config.validators) {
+    if (validatorId.toLowerCase() === workingReplica.signerId.toLowerCase()) {
+      continue;
+    }
+    entityOutbox.push({
+      entityId: entityInput.entityId,
+      signerId: validatorId,
+      leaderTimeoutVote: vote,
+    });
+  }
+};
+
+const signLocalTimeoutVote = async (
   context: ApplyEntityInputContext,
   incoming: EntityLeaderTimeoutVote,
   voteHash: string,
 ): Promise<EntityLeaderTimeoutVote | null> => {
-  const { env, entityInput, entityOutbox, workingReplica } = context;
+  const { env, entityInput, workingReplica } = context;
   const voterId = incoming.voterId.toLowerCase();
   if (voterId !== workingReplica.signerId.toLowerCase() || incoming.signature) {
     return null;
@@ -42,17 +60,6 @@ const signAndBroadcastLocalVote = async (
     ...entityInput,
     leaderTimeoutVote: cloneIsolatedEntityLeaderTimeoutVote(vote),
   };
-  workingReplica.lastConsensusProgressAt = env.state.timestamp;
-  for (const validatorId of workingReplica.state.config.validators) {
-    if (validatorId.toLowerCase() === workingReplica.signerId.toLowerCase()) {
-      continue;
-    }
-    entityOutbox.push({
-      entityId: entityInput.entityId,
-      signerId: validatorId,
-      leaderTimeoutVote: vote,
-    });
-  }
   return vote;
 };
 
@@ -157,7 +164,7 @@ export const handleLeaderTimeoutVote = async (
   }
   const voteHash = hashEntityLeaderVoteBody(incoming);
   const vote = isLocalEntityLeaderTimeoutVote(incoming)
-    ? await signAndBroadcastLocalVote(context, incoming, voteHash)
+    ? await signLocalTimeoutVote(context, incoming, voteHash)
     : verifyAccountSignature(env, voterId, voteHash, incoming.signature)
       ? incoming
       : null;
@@ -178,5 +185,8 @@ export const handleLeaderTimeoutVote = async (
     return null;
   }
   workingReplica.leaderVotes.set(voterId, vote);
+  if (voterId === workingReplica.signerId.toLowerCase()) {
+    broadcastLocalTimeoutVote(context, vote);
+  }
   return installLeaderCertificate(context, vote);
 };

@@ -4,6 +4,7 @@
  * through a generic cast. [96/100]
  */
 
+import { record } from '../../../support/boundary-guards';
 import { getAddress, isAddress } from 'ethers';
 import { normalizeJurisdictionKey } from '../../../jurisdiction/machine/config/jurisdiction-key';
 import {
@@ -24,11 +25,6 @@ const CONTRACT_NAMES = [
   'depository',
   'clauseEvaluator',
 ] as const satisfies readonly StackContractName[];
-
-const record = (value: unknown, code: string): Record<string, unknown> => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(code);
-  return value as Record<string, unknown>;
-};
 
 const exactKeys = (
   value: Record<string, unknown>,

@@ -311,4 +311,37 @@ describe('runtime committed read barrier', () => {
     });
     expect(enqueued).toBe(1);
   });
+
+  test('a waiting reader cannot enter while a queued successor writer holds processingPromise', async () => {
+    const env = createEmptyEnv('reader waits when successor writer claims lock');
+    const firstWriter = await acquireRuntimeFrameWriter(env.infrastructure!);
+
+    // Reader arrives behind firstWriter; secondWriter queues behind firstWriter too.
+    let readerEntered = false;
+    let secondWriterEntered = false;
+    const secondWriter = acquireRuntimeFrameWriter(env.infrastructure!).then(release => {
+      secondWriterEntered = true;
+      return release;
+    });
+    const reader = acquireRuntimeCommittedRead(env).then(release => {
+      readerEntered = true;
+      return release;
+    });
+
+    await Promise.resolve();
+    expect(readerEntered).toBeFalse();
+    expect(secondWriterEntered).toBeFalse();
+
+    firstWriter();
+    const releaseSecond = await secondWriter;
+    await Promise.resolve();
+    // Reader must STILL be blocked while secondWriter holds processingPromise!
+    expect(secondWriterEntered).toBeTrue();
+    expect(readerEntered).toBeFalse();
+
+    releaseSecond();
+    const releaseReader = await reader;
+    expect(readerEntered).toBeTrue();
+    releaseReader();
+  });
 });

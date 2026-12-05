@@ -1,5 +1,8 @@
 import { mkdir } from 'fs/promises';
 import { join } from 'path';
+import { isRecord } from '../../../support/boundary-guards';
+
+export { isRecord };
 
 const ENTITY_ID_HEX_32_RE = /^0x[0-9a-fA-F]{64}$/;
 
@@ -15,9 +18,6 @@ export const JSON_HEADERS = {
 
 export const getErrorMessage = (error: unknown, defaultMessage = 'Unknown error'): string =>
   error instanceof Error ? error.message : typeof error === 'string' && error.length > 0 ? error : defaultMessage;
-
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
 
 export const formatTimingMs = (value: number): string => value.toFixed(2);
 

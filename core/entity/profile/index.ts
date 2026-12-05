@@ -5,6 +5,7 @@
  * It manages entity profiles in a distributed network.
  */
 import { rejectFailure } from '../../protocol/errors/failure-taxonomy';
+import { isRecord } from '../../support/boundary-guards';
 
 import { compareCanonicalText } from '../../books/swap/swap-keys';
 import { observePerfCount, timePerfPhase } from '../../support/performance/profile';
@@ -165,9 +166,6 @@ const normalizeX25519Key = (raw: unknown): string | null => {
   const prefixed = trimmed.startsWith('0x') ? trimmed : `0x${trimmed}`;
   return /^0x[0-9a-fA-F]{64}$/.test(prefixed) ? prefixed.toLowerCase() : null;
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const assertProfileByteLimit = (value: unknown, entityId: string): void => {
   const bytes = encodeCanonicalConsensusBytes(value).byteLength;

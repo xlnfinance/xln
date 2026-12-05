@@ -119,3 +119,16 @@ test('compileOps rejects settlements the Solidity ABI or Account contract cannot
     { type: 'forgive', leftIsDebtor: true, tokenId: 7, debtIndex: 0, createdSeq: 1n },
   ], true)).toThrow('SETTLEMENT_DUPLICATE_FORGIVENESS_SLOT:true:7:0');
 });
+
+test('getNextSettlementNonce reserves MAX_SAFE_INTEGER - 1 for dispute finality', async () => {
+  const { getNextSettlementNonce, AccountNonceExhaustedError } = await import('../../../protocol/settlement/operations');
+  const { entity, makeAccount } = await import('../../helpers/cross-j');
+  const makeAccountWithNonce = (nextProofNonce: number) => {
+    const account = makeAccount(entity('11'), entity('22'));
+    account.state.jNonce = 0n;
+    account.proofHeader.nextProofNonce = nextProofNonce;
+    return account;
+  };
+  expect(getNextSettlementNonce(makeAccountWithNonce(Number.MAX_SAFE_INTEGER - 2))).toBe(Number.MAX_SAFE_INTEGER - 2);
+  expect(() => getNextSettlementNonce(makeAccountWithNonce(Number.MAX_SAFE_INTEGER - 1))).toThrow(AccountNonceExhaustedError);
+});

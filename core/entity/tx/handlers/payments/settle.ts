@@ -104,7 +104,7 @@ export const buildSettlementHankoDraft = (
   if (existingPostHanko) throw new Error('SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED');
 
   const settlementNonce = workspace.nonceAtSign ?? getNextSettlementNonce(account);
-  if (!Number.isSafeInteger(settlementNonce) || settlementNonce < 1) {
+  if (!Number.isSafeInteger(settlementNonce) || settlementNonce < 1 || settlementNonce >= Number.MAX_SAFE_INTEGER - 1) {
     throw new Error(`SETTLEMENT_SIGNED_NONCE_INVALID:${String(settlementNonce)}`);
   }
   const { diffs, forgiveDebts } = compileOps(workspace.ops, workspace.lastModifiedByLeft);

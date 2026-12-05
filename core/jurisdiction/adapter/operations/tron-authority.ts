@@ -1,5 +1,6 @@
 import { ethers } from 'ethers';
 import type { TronWeb } from 'tronweb';
+import { record } from '../../../support/boundary-guards';
 import type { JAdapterConfig } from '../types';
 import { decodeSignedTronTransaction } from './tron-transaction';
 
@@ -11,13 +12,12 @@ export type TronExpiryEvidence = {
   timestamp: number;
 };
 type NativeHeader = { blockNumber: number; blockHash: string; timestamp: number };
-const record = (value: unknown): Record<string, unknown> => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('TRON_AUTHORITY_RECORD_INVALID');
-  return value as Record<string, unknown>;
-};
 export const parseNativeTronHeader = (value: unknown): NativeHeader => {
-  const block = record(value);
-  const header = record(record(block['block_header'])['raw_data']);
+  const block = record(value, 'TRON_AUTHORITY_RECORD_INVALID');
+  const header = record(
+    record(block['block_header'], 'TRON_AUTHORITY_RECORD_INVALID')['raw_data'],
+    'TRON_AUTHORITY_RECORD_INVALID',
+  );
   const blockNumber = header['number'];
   const timestamp = header['timestamp'];
   const hash = block['blockID'];
@@ -28,7 +28,7 @@ export const parseNativeTronHeader = (value: unknown): NativeHeader => {
   return { blockNumber, blockHash: `0x${hash.toLowerCase()}`, timestamp };
 };
 export const assertTronRpcHeaderBinding = (native: NativeHeader, value: unknown): void => {
-  const rpc = record(value);
+  const rpc = record(value, 'TRON_AUTHORITY_RECORD_INVALID');
   if (rpc['hash'] !== native.blockHash || BigInt(String(rpc['number'])) !== BigInt(native.blockNumber)
     || BigInt(String(rpc['timestamp'])) !== BigInt(Math.floor(native.timestamp / 1000))) {
     throw new Error('TRON_NATIVE_RPC_HEADER_MISMATCH');
@@ -71,8 +71,8 @@ export const readTronExpiryEvidence = async (
     client.solidityNode.request('walletsolidity/gettransactioninfobyid', { value }, 'post'),
     provider.getTransactionReceipt(transaction.hash),
   ]);
-  const native = record(nativeReceipt);
-  const solid = record(solidReceipt);
+  const native = record(nativeReceipt, 'TRON_AUTHORITY_RECORD_INVALID');
+  const solid = record(solidReceipt, 'TRON_AUTHORITY_RECORD_INVALID');
   const exists = Object.keys(native).length > 0;
   if (exists !== (rpcReceipt !== null) || (Object.keys(solid).length > 0 && !exists)) {
     throw new Error('TRON_RECEIPT_INDEX_INCONSISTENT');
