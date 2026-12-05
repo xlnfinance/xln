@@ -200,7 +200,14 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
       })}
 
       <div className="field" style={{ marginTop: 12 }}>
-        <span className="field-label">Add a tower</span>
+        <div className="field-head">
+          <span className="field-label">Add a tower</span>
+          {config.towers.length === 0 && defaultTowerUrl() ? (
+            <button type="button" className="more" onClick={() => setDraftUrl(defaultTowerUrl())}>
+              Use default tower
+            </button>
+          ) : null}
+        </div>
         <div className="field-row">
           <input
             className="input mono"

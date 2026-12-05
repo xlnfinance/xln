@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Icon } from './Icons';
 import { getAdapter } from '../runtime/adapter';
@@ -81,27 +81,32 @@ export function ManageAccountsCard({ wallet }: { wallet: WalletView }) {
 		setLookup({ key: '', account: null, loading: false });
 	}, [wallet.entityId]);
 
+	const walletRef = useRef(wallet);
+	walletRef.current = wallet;
 	const activeCursor = pagedCursor === undefined ? (wallet.accountsPage?.nextCursor ?? null) : pagedCursor;
 	const merged = useMemo(() => mergeAccountViews(wallet.accounts, extra, lookup.account), [wallet.accounts, extra, lookup.account]);
 	const counts = useMemo(() => accountStatusCounts(merged), [merged]);
 	const visible = useMemo(() => filterAccountViews(merged, filter, query), [merged, filter, query]);
 	const normalizedQuery = normalizeEntityQuery(query);
 	const exactIdQuery = isFullEntityIdQuery(normalizedQuery);
-	const alreadyLoaded = exactIdQuery && merged.some(item => item.counterpartyId.toLowerCase() === normalizedQuery);
+	const alreadyInBase = useMemo(
+		() => exactIdQuery && [...wallet.accounts, ...extra].some(item => item.counterpartyId.toLowerCase() === normalizedQuery),
+		[exactIdQuery, extra, normalizedQuery, wallet.accounts],
+	);
 
 	useEffect(() => {
 		const adapter = getAdapter();
-		if (!exactIdQuery || alreadyLoaded || !wallet.entityId || !adapter) {
-			if (lookup.key || lookup.loading) setLookup({ key: '', account: null, loading: false });
+		if (!exactIdQuery || alreadyInBase || !wallet.entityId || !adapter) {
+			setLookup(prev => (prev.key || prev.loading ? { key: '', account: null, loading: false } : prev));
 			return;
 		}
 		let cancelled = false;
-		setLookup({ key: normalizedQuery, account: null, loading: true });
+		setLookup(prev => (prev.key === normalizedQuery && prev.loading ? prev : { key: normalizedQuery, account: null, loading: true }));
 		adapter
 			.read<WalletAccountPage>(`entity/${wallet.entityId}/accounts`, { accountId: normalizedQuery, accountsLimit: 1 })
 			.then(page => {
 				if (cancelled) return;
-				const match = projectAccountPageItems(page, wallet)[0] ?? null;
+				const match = projectAccountPageItems(page, walletRef.current)[0] ?? null;
 				setLookup({ key: normalizedQuery, account: match, loading: false });
 			})
 			.catch(() => {
@@ -110,7 +115,7 @@ export function ManageAccountsCard({ wallet }: { wallet: WalletView }) {
 		return () => {
 			cancelled = true;
 		};
-	}, [alreadyLoaded, exactIdQuery, lookup.key, lookup.loading, normalizedQuery, wallet]);
+	}, [alreadyInBase, exactIdQuery, normalizedQuery, wallet.entityId]);
 
 	const loadMore = async () => {
 		const adapter = getAdapter();

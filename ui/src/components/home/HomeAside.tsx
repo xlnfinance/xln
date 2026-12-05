@@ -1,5 +1,4 @@
 import { useNavigate } from 'react-router-dom';
-import { CopyId } from '../CopyId';
 import { Icon, type IconName } from '../Icons';
 import { AccountRow } from './Balances';
 import { RecoveryCoverageCard } from './RecoveryCoverageCard';
@@ -61,14 +60,6 @@ export function HomeAside({
               </span>
             </button>
           ))}
-        </div>
-      </section>
-
-      <section className="side-card wallet-id">
-        <h3 className="side-title">Entity ID</h3>
-        <div className="id-box">
-          <CopyId value={wallet.entityId} label="Entity ID" full />
-          <Icon name="copy" size={14} />
         </div>
       </section>
     </aside>

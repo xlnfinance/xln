@@ -118,13 +118,14 @@ export function ManageSheet({
     return sendEntityTxs(wallet.entityId, wallet.signerId, txs);
   };
 
+  const proMode = useApp(s => s.proMode);
   const tabs: Array<{ id: ManageTab; label: string }> = [
     { id: 'collateral', label: 'Collateral' },
     ...(account.isHub ? [{ id: 'credit' as const, label: 'Credit' }] : []),
     { id: 'token', label: 'Add token' },
     { id: 'clauses', label: 'Clauses' },
     { id: 'dispute', label: 'Dispute' },
-    ...(account.isHub ? [{ id: 'load-testing' as const, label: 'Load Testing' }] : []),
+    ...(account.isHub && proMode ? [{ id: 'load-testing' as const, label: 'Load Testing' }] : []),
   ];
 
   return (

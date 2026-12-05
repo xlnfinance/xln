@@ -82,7 +82,11 @@ test(
     test.setTimeout(90_000);
     const errors: string[] = [];
     const consensusWarnings: string[] = [];
+    const requests: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url().endsWith('/api/faucet/offchain')) requests.push(request.url());
+    });
     page.on('console', msg => {
       const text = msg.text();
       if (
@@ -145,8 +149,8 @@ test(
       return Number(derived.outCollateral + derived.outPeerCredit - derived.inOwnCredit);
     }, wallet.entityId);
 
-    expect(finalOwned).toBeGreaterThanOrEqual(495_000_000);
-    expect(finalOwned).toBeLessThanOrEqual(500_000_000);
+    expect(requests).toHaveLength(5);
+    expect([499_850_000, 500_000_000]).toContain(finalOwned);
     expect(consensusWarnings).toEqual([]);
     expect(errors).toEqual([]);
   },

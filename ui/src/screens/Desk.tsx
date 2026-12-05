@@ -93,6 +93,9 @@ export function Desk() {
             <button type="button" className="btn" onClick={() => navigate('/assets#faucets')} data-testid="home-faucet">
               <Icon name="plus" size={15} /> Test money
             </button>
+            <button type="button" className="btn quiet" onClick={() => useApp.getState().setDensity('comfort')}>
+              Comfort
+            </button>
             <button
               type="button"
               className="icon-btn"

@@ -213,7 +213,10 @@ export function Move() {
 		}
 	};
 
-	const placeAmount = (place: MoveEndpoint): bigint => availableAt(place, wallet, tokenId, place === 'account' ? sourceAccountId || firstAccount : '', external);
+	const accountIdFor = (side: 'from' | 'to'): string =>
+		side === 'from' ? (sourceAccountId || firstAccount) : (intent.targetHubId || firstAccount);
+	const placeAmount = (place: MoveEndpoint, side: 'from' | 'to' = 'from'): bigint =>
+		availableAt(place, wallet, tokenId, place === 'account' ? accountIdFor(side) : '', external);
 
 	// Open on a source that holds money: an empty default source is a dead form. A source the user
 	// picked, or one named in the link, is never overridden.
@@ -237,10 +240,10 @@ export function Move() {
 	}, [funded, funding, from, to]);
 
 	// An account holds two different things: collateral (green) and what the hub owes on credit (violet).
-	const placeSegments = (place: MoveEndpoint, value: bigint): BarSegment[] => {
+	const placeSegments = (place: MoveEndpoint, value: bigint, side: 'from' | 'to'): BarSegment[] => {
 		if (place !== 'account') return [{ usd: usdOf(tokenId, value), kind: PLACE_LABEL[place].kind }];
 		const lane = wallet.accounts
-			.find(account => account.counterpartyId === (sourceAccountId || firstAccount))
+			.find(account => account.counterpartyId === accountIdFor(side))
 			?.tokens.find(token => token.tokenId === tokenId);
 		if (!lane) return [];
 		return [
@@ -251,15 +254,16 @@ export function Move() {
 
 	const Place = ({ place, side }: { place: MoveEndpoint; side: 'from' | 'to' }) => {
 		const active = side === 'from' ? from === place : to === place;
-		const value = placeAmount(place);
+		const value = placeAmount(place, side);
+		const invalidTarget = side === 'to' && !isMoveRouteSupported(from, place);
 		return (
-			<button type="button" className={`mode-card${active ? ' active' : ''}`} disabled={Boolean(funding && (side === 'to' ? place !== 'account' : place === 'account')) || fundingSubmitted} onClick={() => (side === 'from' ? pickFrom(place) : setTo(place))} data-testid={`move-${side}-${place}`}>
+			<button type="button" className={`mode-card${active ? ' active' : ''}`} disabled={invalidTarget || Boolean(funding && (side === 'to' ? place !== 'account' : place === 'account')) || fundingSubmitted} onClick={() => (side === 'from' ? pickFrom(place) : setTo(place))} data-testid={`move-${side}-${place}`}>
 				<span className="t">{PLACE_LABEL[place].title}</span>
 				<span className="s">{PLACE_LABEL[place].hint}</span>
 				<span className="v num">
 					{formatMoney(value, meta.decimals)} {meta.symbol}
 				</span>
-				<Bar segments={placeSegments(place, value)} height={4} />
+				<Bar segments={placeSegments(place, value, side)} height={4} />
 			</button>
 		);
 	};
@@ -339,17 +343,25 @@ export function Move() {
 									))}
 								</select>
 							</div>
-							{!funding ? <div className="field">
-								<span className="field-label">Recipient entity · leave empty for yourself</span>
-								<input className="input" placeholder="0x… entity id" value={targetEntityId} onChange={event => { setTargetEntityId(event.target.value); setTargetHubId(''); }} />
-							</div> : null}
+							{!funding ? (
+								<details className="disclosure" style={{ marginBottom: 10 }}>
+									<summary>Send to another entity ID (optional)</summary>
+									<div className="field" style={{ marginTop: 8 }}>
+										<span className="field-label">Recipient entity · leave empty for yourself</span>
+										<input className="input" placeholder="0x… entity id" value={targetEntityId} onChange={event => { setTargetEntityId(event.target.value); setTargetHubId(''); }} />
+									</div>
+								</details>
+							) : null}
 						</>
 					) : null}
 					{to === 'reserve' ? (
-						<div className="field">
-							<span className="field-label">Whose reserve · leave empty for yours</span>
-							<input className="input" placeholder="0x… entity id" value={reserveRecipientId} onChange={event => setReserveRecipientId(event.target.value)} />
-						</div>
+						<details className="disclosure" style={{ marginBottom: 10 }}>
+							<summary>Credit another entity&apos;s reserve (optional)</summary>
+							<div className="field" style={{ marginTop: 8 }}>
+								<span className="field-label">Whose reserve · leave empty for yours</span>
+								<input className="input" placeholder="0x… entity id" value={reserveRecipientId} onChange={event => setReserveRecipientId(event.target.value)} />
+							</div>
+						</details>
 					) : null}
 					{to === 'external' ? (
 						<div className="field">
@@ -374,7 +386,7 @@ export function Move() {
 							) : null}
 							<button type="button" className="btn primary" disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(nowIssue) || needsAllowance} onClick={() => void go('now')} data-testid="move-now">
 								<Icon name="check" size={15} />
-								{busy === 'now' ? 'Sending…' : from === 'account' ? 'Propose settlement' : 'Sign & send'}
+								{busy === 'now' ? 'Sending…' : from === 'account' ? 'Withdraw to Reserve' : 'Sign & send'}
 							</button>
 							<button type="button" className="btn ghost" disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(draftIssue) || Boolean(fundingRequest.error) || !fundingOwnerMatches} onClick={() => void go('draft')} data-testid="move-draft">
 								{busy === 'draft' ? 'Adding…' : 'Add to batch'}
@@ -399,11 +411,13 @@ export function Move() {
 							))}
 						</div>
 						<p className="note" style={{ marginTop: 12 }}>
-							{from === 'account'
-								? 'Leaving an account is a settlement both sides sign; the on-chain part follows in your batch.'
-								: to === 'account'
-									? 'Reserve to account posts collateral on-chain; the account can then be used instantly.'
-									: 'Reserve moves settle in the next Depository batch you sign.'}
+							{direct
+								? 'Sends tokens directly on-chain from your signer wallet.'
+								: from === 'account'
+									? 'Leaving an account settles with your counterparty; the on-chain release follows in your batch.'
+									: to === 'account'
+										? 'Reserve to account locks collateral on-chain so the balance becomes spendable instantly.'
+										: 'Reserve moves settle in the next Depository batch you sign.'}
 						</p>
 					</div>
 					{from === 'external' && external.length === 0 ? (

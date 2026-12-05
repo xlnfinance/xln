@@ -592,6 +592,7 @@ button.crumb:hover {
 
 @media (max-width: 760px) {
 	.toolbar {
+		display: grid;
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 	}
 

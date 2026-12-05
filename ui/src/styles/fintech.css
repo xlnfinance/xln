@@ -959,3 +959,10 @@
 		transition: none !important;
 	}
 }
+
+@media (max-width: 1100px) {
+	.two-col > .aside:has(.inspector-card),
+	.two-col.sovereignty-col > .aside {
+		order: -1;
+	}
+}

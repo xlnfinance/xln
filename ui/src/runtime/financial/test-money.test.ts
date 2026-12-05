@@ -28,43 +28,50 @@ ensureDom();
 const { isFaucetDeliveryConfirmed } = await import('./test-money');
 
 const AMOUNT = 100_000_000n;
-const MAX_FEE = 15_000_000n;
+const EXACT_REBALANCE_FEE = 150_000n;
 
 const snap = (
+  currentHeight: number,
   balance: bigint,
   requestedRebalance = 0n,
   outCollateral = 0n,
   jNonce = 0,
-): FaucetAccountSnapshot => ({ balance, requestedRebalance, outCollateral, jNonce });
+): FaucetAccountSnapshot => ({
+  currentHeight,
+  balance,
+  outPeerCredit: balance,
+  requestedRebalance,
+  outCollateral,
+  jNonce,
+});
 
 describe('isFaucetDeliveryConfirmed', () => {
-  test('confirms exact $100 delivery before and after prior balances', () => {
-    expect(isFaucetDeliveryConfirmed(snap(0n), snap(AMOUNT), AMOUNT, MAX_FEE)).toBe(true);
-    expect(isFaucetDeliveryConfirmed(snap(400_000_000n), snap(500_000_000n), AMOUNT, MAX_FEE)).toBe(true);
+  test('requires a new committed Account frame height', () => {
+    expect(isFaucetDeliveryConfirmed(snap(10, 0n), snap(10, AMOUNT), AMOUNT, EXACT_REBALANCE_FEE)).toBe(false);
+    expect(isFaucetDeliveryConfirmed(snap(10, 0n), snap(11, AMOUNT), AMOUNT, EXACT_REBALANCE_FEE)).toBe(true);
+    expect(isFaucetDeliveryConfirmed(snap(18, 400_000_000n), snap(19, 500_000_000n), AMOUNT, EXACT_REBALANCE_FEE)).toBe(true);
   });
 
-  test('rejects unchanged balance even if rebalance state changes', () => {
-    expect(isFaucetDeliveryConfirmed(snap(400_000_000n), snap(400_000_000n, 400_000_000n), AMOUNT, MAX_FEE)).toBe(false);
-    expect(isFaucetDeliveryConfirmed(snap(400_000_000n), snap(499_850_000n), AMOUNT, MAX_FEE)).toBe(false);
+  test('rejects unchanged balance and unrelated $85 credits outside the exact rebalance fee bound', () => {
+    const before = snap(18, 400_000_000n);
+    expect(isFaucetDeliveryConfirmed(before, snap(19, 400_000_000n, 400_000_000n), AMOUNT, EXACT_REBALANCE_FEE)).toBe(false);
+    expect(isFaucetDeliveryConfirmed(before, snap(19, 485_000_000n, 0n, 0n, 1), AMOUNT, EXACT_REBALANCE_FEE)).toBe(false);
+    expect(isFaucetDeliveryConfirmed(before, snap(19, 499_850_000n), AMOUNT, EXACT_REBALANCE_FEE)).toBe(false);
   });
 
-  test('confirms 5th faucet click when auto-rebalance fee reduces net balance to $499.85', () => {
-    const before = snap(400_000_000n);
+  test('confirms 5th faucet click when auto-rebalance deducts the exact $0.15 fee ($499.85)', () => {
+    const before = snap(18, 400_000_000n);
     expect(
-      isFaucetDeliveryConfirmed(before, snap(499_850_000n, 499_850_000n), AMOUNT, MAX_FEE),
+      isFaucetDeliveryConfirmed(before, snap(20, 499_850_000n, 499_850_000n), AMOUNT, EXACT_REBALANCE_FEE),
     ).toBe(true);
     expect(
-      isFaucetDeliveryConfirmed(before, snap(499_850_000n, 0n, 499_850_000n, 1), AMOUNT, MAX_FEE),
+      isFaucetDeliveryConfirmed(before, snap(21, 499_850_000n, 0n, 499_850_000n, 1), AMOUNT, EXACT_REBALANCE_FEE),
     ).toBe(true);
   });
 
   test('clamps pathological fee bounds at or above faucet amount', () => {
-    const before = snap(400_000_000n);
-    expect(
-      isFaucetDeliveryConfirmed(before, snap(400_000_000n, 400_000_000n), AMOUNT, AMOUNT),
-    ).toBe(false);
-    expect(
-      isFaucetDeliveryConfirmed(before, snap(499_850_000n, 499_850_000n), AMOUNT, AMOUNT),
-    ).toBe(false);
+    const before = snap(18, 400_000_000n);
+    expect(isFaucetDeliveryConfirmed(before, snap(19, 400_000_000n, 400_000_000n), AMOUNT, AMOUNT)).toBe(false);
+    expect(isFaucetDeliveryConfirmed(before, snap(19, 499_850_000n, 499_850_000n), AMOUNT, AMOUNT)).toBe(false);
   });
 });

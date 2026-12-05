@@ -259,7 +259,9 @@ const cacheAckOnlyResponse = (
 
 const reusableCertifiedAckHanko = (account: AccountReplica): AccountDisputeHanko | undefined => {
   if (!hasLocalCertifiedDisputeProof(account)) return undefined;
-  if (Number(account.currentDisputeProofNonce) <= Number(account.state.jNonce ?? 0)) return undefined;
+  const localNonce = Number(account.currentDisputeProofNonce);
+  if (localNonce <= Number(account.state.jNonce ?? 0)) return undefined;
+  if (localNonce <= Number(account.counterpartyDisputeProofNonce ?? 0)) return undefined;
   return {
     hanko: account.currentDisputeProofHanko,
     hash: account.currentDisputeHash,

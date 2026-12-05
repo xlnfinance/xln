@@ -81,9 +81,10 @@ export function SettingsScreen() {
           <div className="flat-col">
             <Profile />
             <Appearance />
+            <Vault />
             <BalanceSettings />
             <div className="sect">
-              <h3 className="caps">Runtime</h3>
+              <h3 className="caps">Runtime &amp; Network</h3>
             </div>
             <Networks />
             <StackManager />
@@ -107,7 +108,6 @@ export function SettingsScreen() {
               </button>
               <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{diagnostics}</pre>
             </details>
-            <Vault />
           </div>
           <div className="aside">
             <ScalePreview usdPerPx={usdPerPx} />

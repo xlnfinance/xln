@@ -25,13 +25,14 @@ export function Manage() {
 	const owed = debts.owed.reduce((sum, group) => sum + group.outstanding, 0n);
 
 	const doors: Array<{ to: string; icon: IconName; title: string; hint: string; testId: string }> = [
-		{ to: '/sovereignty', icon: 'shield', title: 'Security and recovery', hint: 'Keys, proofs, what is at risk', testId: 'manage-sovereignty' },
+		{ to: '/sovereignty', icon: 'shield', title: 'Security and recovery', hint: 'Keys, backups, what is at risk', testId: 'manage-sovereignty' },
 		{ to: '/move', icon: 'arrow', title: 'Move', hint: 'Wallet ↔ reserve ↔ accounts', testId: 'manage-move' },
 		{ to: '/assets', icon: 'wallet', title: 'Assets', hint: 'On-chain wallet, faucets, debts', testId: 'manage-assets' },
 		{ to: '/lend', icon: 'bank', title: 'Lending', hint: 'Lend to a hub pool or borrow', testId: 'manage-lend' },
 		{ to: '/ownership', icon: 'accounts', title: 'Ownership', hint: 'Board, shares, takeovers', testId: 'manage-ownership' },
-		{ to: '/manage/clauses', icon: 'bolt', title: 'Clause lab', hint: 'Experimental delta clauses · experts only', testId: 'manage-clauses' },
 	];
+
+	const hasAttention = needsSignature.length > 0 || disputed.length > 0 || settling.length > 0 || owed > 0n;
 
 	return (
 		<div className="screen fade-in">
@@ -40,6 +41,76 @@ export function Manage() {
 				eyebrow={`Wallet${wallet.jurisdiction ? ` · ${wallet.jurisdiction}` : ''}`}
 				sub="Keys, collateral, on-chain funds and everything that is not a payment."
 			/>
+			<PendingBatch wallet={wallet} />
+			{hasAttention ? (
+				<div className="card" data-testid="attention" style={{ marginBottom: 16 }}>
+					<h3 className="caps">Needs attention</h3>
+					{needsSignature.map(account => (
+						<button key={`sign-${account.counterpartyId}`} type="button" className="row tappable" onClick={() => navigate(`/accounts/${account.counterpartyId}`)} data-testid="attention-sign">
+							<span className="rt">
+								<span className="tx">
+									<span className="t">Sign the settlement with {account.label}</span>
+									<span className="s">They proposed; your signature lets it go on-chain.</span>
+								</span>
+								<span className="chev">
+									<Icon name="chevronRight" size={16} />
+								</span>
+							</span>
+						</button>
+					))}
+					{settling.map(account => (
+						<button key={`settle-${account.counterpartyId}`} type="button" className="row tappable" onClick={() => navigate(`/accounts/${account.counterpartyId}`)}>
+							<span className="rt">
+								<span className="tx">
+									<span className="t">Settlement with {account.label}</span>
+									<span className="s">{account.settlement === 'awaiting_them' ? 'Waiting for their signature.' : account.settlement === 'submitted' ? 'On the chain, waiting for confirmation.' : 'Both signed, going on-chain.'}</span>
+								</span>
+								<span className="chev">
+									<Icon name="chevronRight" size={16} />
+								</span>
+							</span>
+						</button>
+					))}
+					{disputed.map(account => (
+						<button key={`dispute-${account.counterpartyId}`} type="button" className="row tappable" onClick={() => navigate(`/accounts/${account.counterpartyId}`)} data-testid="attention-dispute">
+							<span className="rt">
+								<span className="tx">
+									<span className="t">
+										<span className="state st-dispute">dispute</span> {account.label}
+									</span>
+									<span className="s">
+										{account.dispute === 'active'
+											? 'On-chain challenge window open.'
+											: account.dispute === 'queued'
+												? 'Dispute start waits in your batch.'
+												: account.dispute === 'sent'
+													? 'Dispute start sent; waiting for the chain.'
+													: 'Preparing: orders withdrawn, traffic frozen.'}
+									</span>
+								</span>
+								<span className="chev">
+									<Icon name="chevronRight" size={16} />
+								</span>
+							</span>
+						</button>
+					))}
+					{owed > 0n ? (
+						<button type="button" className="row tappable" onClick={() => navigate('/assets')} data-testid="attention-debt">
+							<span className="rt">
+								<span className="tx">
+									<span className="t">Debts on the Depository</span>
+									<span className="s">
+										{debts.owed.map(group => `${formatMoney(group.outstanding, getTokenMeta(group.tokenId).decimals)} ${getTokenMeta(group.tokenId).symbol}`).join(' · ')} owed
+									</span>
+								</span>
+								<span className="chev">
+									<Icon name="chevronRight" size={16} />
+								</span>
+							</span>
+						</button>
+					) : null}
+				</div>
+			) : null}
 			<div className="doors">
 				{doors.map(door => (
 					<button key={door.to} type="button" className="door" onClick={() => navigate(door.to)} data-testid={door.testId}>
@@ -55,87 +126,27 @@ export function Manage() {
 			</div>
 			<div className="two-col">
 				<div className="stack" style={{ gap: 20 }}>
-					<PendingBatch wallet={wallet} />
-
 					<div className="card" data-testid="manage-position">
 						<h3 className="caps">Where your money stands</h3>
 						<div className="kv"><span className="k">Total</span><span className="v num">{formatUsd(wallet.usd.net)}</span></div>
-						<div className="kv"><span className="k">Enforceable on-chain</span><span className="v num" style={{ color: 'var(--coll)' }}>{formatUsd(wallet.usd.onchain + wallet.usd.reserve + wallet.usd.secured)}</span></div>
-						<div className="kv"><span className="k">At risk · no collateral</span><span className="v num" style={{ color: 'var(--risk)' }}>{formatUsd(wallet.usd.risk)}</span></div>
+						<div className="kv"><span className="k">Backed on-chain</span><span className="v num" style={{ color: 'var(--coll)' }}>{formatUsd(wallet.usd.onchain + wallet.usd.reserve + wallet.usd.secured)}</span></div>
+						<div className="kv"><span className="k">At risk · unbacked</span><span className="v num" style={{ color: 'var(--risk)' }}>{formatUsd(wallet.usd.risk)}</span></div>
 						<div className="kv"><span className="k">You owe</span><span className="v num">{formatUsd(wallet.usd.owed)}</span></div>
-						<p className="note">Enforceable is yours whatever a hub does: on-chain, in your reserve or locked as collateral. At risk is a hub&apos;s promise with nothing locked behind it; cover it with collateral or dispute if the hub misbehaves.</p>
 					</div>
-					<div className="card" data-testid="attention">
-						<h3 className="caps">Needs attention</h3>
-						{needsSignature.length === 0 && disputed.length === 0 && settling.length === 0 && owed === 0n ? (
-							<p className="note" style={{ marginTop: 8 }}>
-								Nothing waiting on you.
-							</p>
-						) : null}
-						{needsSignature.map(account => (
-							<button key={`sign-${account.counterpartyId}`} type="button" className="row tappable" onClick={() => navigate(`/accounts/${account.counterpartyId}`)} data-testid="attention-sign">
-								<span className="rt">
-									<span className="tx">
-										<span className="t">Sign the settlement with {account.label}</span>
-										<span className="s">They proposed; your signature lets it go on-chain.</span>
-									</span>
-									<span className="chev">
-										<Icon name="chevronRight" size={16} />
-									</span>
-								</span>
-							</button>
-						))}
-						{settling.map(account => (
-							<button key={`settle-${account.counterpartyId}`} type="button" className="row tappable" onClick={() => navigate(`/accounts/${account.counterpartyId}`)}>
-								<span className="rt">
-									<span className="tx">
-										<span className="t">Settlement with {account.label}</span>
-										<span className="s">{account.settlement === 'awaiting_them' ? 'Waiting for their signature.' : account.settlement === 'submitted' ? 'On the chain, waiting for confirmation.' : 'Both signed, going on-chain.'}</span>
-									</span>
-									<span className="chev">
-										<Icon name="chevronRight" size={16} />
-									</span>
-								</span>
-							</button>
-						))}
-						{disputed.map(account => (
-							<button key={`dispute-${account.counterpartyId}`} type="button" className="row tappable" onClick={() => navigate(`/accounts/${account.counterpartyId}`)} data-testid="attention-dispute">
-								<span className="rt">
-									<span className="tx">
-										<span className="t">
-											<span className="state st-dispute">dispute</span> {account.label}
-										</span>
-										<span className="s">
-											{account.dispute === 'active'
-												? 'On-chain challenge window open.'
-												: account.dispute === 'queued'
-													? 'Dispute start waits in your batch.'
-													: account.dispute === 'sent'
-														? 'Dispute start sent; waiting for the chain.'
-														: 'Preparing: orders withdrawn, traffic frozen.'}
-										</span>
-									</span>
-									<span className="chev">
-										<Icon name="chevronRight" size={16} />
-									</span>
-								</span>
-							</button>
-						))}
-						{owed > 0n ? (
-							<button type="button" className="row tappable" onClick={() => navigate('/assets')} data-testid="attention-debt">
-								<span className="rt">
-									<span className="tx">
-										<span className="t">Debts on the Depository</span>
-										<span className="s">
-											{debts.owed.map(group => `${formatMoney(group.outstanding, getTokenMeta(group.tokenId).decimals)} ${getTokenMeta(group.tokenId).symbol}`).join(' · ')} owed
-										</span>
-									</span>
-									<span className="chev">
-										<Icon name="chevronRight" size={16} />
-									</span>
-								</span>
-							</button>
-						) : null}
+					{!hasAttention ? (
+						<div className="card" data-testid="attention">
+							<h3 className="caps">Needs attention</h3>
+							<p className="note" style={{ marginTop: 8 }}>Nothing waiting on you.</p>
+						</div>
+					) : null}
+					<div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+						<div>
+							<strong>Clause lab</strong>
+							<span className="note" style={{ display: 'block', marginTop: 2 }}>Experimental delta clauses · experts only</span>
+						</div>
+						<button type="button" className="btn quiet sm" onClick={() => navigate('/manage/clauses')} data-testid="manage-clauses">
+							Open →
+						</button>
 					</div>
 				</div>
 				<div className="aside">

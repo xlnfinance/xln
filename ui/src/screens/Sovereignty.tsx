@@ -88,30 +88,43 @@ export function Sovereignty() {
 		} finally { setExporting(false); }
 	};
 
+	const towers = readRecovery(activeVaultId).towers;
+	const focusTowerInput = () => {
+		const el = document.querySelector<HTMLInputElement>('[data-testid="watchtower-url"]');
+		el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+		el?.focus();
+	};
 	return (
 		<div className="screen fade-in">
 			<PageHead title="Security and recovery" parent={MANAGE} />
-			{readRecovery(activeVaultId).towers.length === 0 ? (
-				<div className="notice" role="status" data-testid="backup-notice">
-					<Icon name="shield" size={16} />
-					<span>
-						<strong>Not backed up.</strong> Only this device holds the pages you and your counterparties signed. Add a watchtower below, or
-						save the evidence bundle somewhere safe.
+			{towers.length === 0 ? (
+				<div className="notice" role="status" data-testid="backup-notice" style={{ justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+					<span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+						<Icon name="shield" size={16} />
+						<span><strong>Not backed up.</strong> Only this device holds your signed accounts.</span>
+					</span>
+					<span style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>
+						<button type="button" className="btn primary sm" onClick={focusTowerInput}>
+							Add watchtower
+						</button>
+						<button type="button" className="btn sm" onClick={exportEvidence} disabled={exporting || !seed || !getEmbeddedEnv()}>
+							{exporting ? 'Saving…' : 'Save backup file'}
+						</button>
 					</span>
 				</div>
 			) : null}
-			<div className="two-col">
+			<div className="two-col sovereignty-col">
 				<div>
 					<div className="hero" data-testid="sovereignty-hero">
 						<div className="hero-pair">
 							<div>
-								<div className="hero-label">Enforceable right now</div>
+								<div className="hero-label">Backed on-chain</div>
 								<div className="display num" style={{ fontSize: 40, lineHeight: 1.1 }}>
 									{formatUsd(wallet.usd.onchain + wallet.usd.reserve + totals.secured)}
 								</div>
 							</div>
 							<div>
-								<div className="hero-label">At risk · no collateral</div>
+								<div className="hero-label">At risk · unbacked</div>
 								<div className="display num" style={{ fontSize: 40, lineHeight: 1.1, color: totals.risk > 0 ? 'var(--risk)' : undefined }}>
 									{formatUsd(totals.risk)}
 								</div>
@@ -129,46 +142,21 @@ export function Sovereignty() {
 							/>
 						</div>
 						<div className="tiers">
-							<span>
-								<i className="sw c-onchain" /> On-chain <b className="num">{formatUsd(wallet.usd.onchain)}</b>
-							</span>
-							<span>
-								<i className="sw c-reserve" /> Reserve <b className="num">{formatUsd(wallet.usd.reserve)}</b>
-							</span>
-							<span>
-								<i className="sw c-coll" /> Collateral behind what you are owed <b className="num">{formatUsd(totals.secured)}</b>
-							</span>
-							<span data-testid="sovereignty-risk">
-								<i className="sw c-risk" /> At risk <b className="num">{formatUsd(totals.risk)}</b>
-							</span>
+							<span><i className="sw c-onchain" /> On-chain <b className="num">{formatUsd(wallet.usd.onchain)}</b></span>
+							<span><i className="sw c-reserve" /> Reserve <b className="num">{formatUsd(wallet.usd.reserve)}</b></span>
+							<span><i className="sw c-coll" /> Collateral-backed <b className="num">{formatUsd(totals.secured)}</b></span>
+							<span data-testid="sovereignty-risk"><i className="sw c-risk" /> At risk <b className="num">{formatUsd(totals.risk)}</b></span>
 						</div>
 						<p className="note" style={{ marginTop: 10 }}>
-								Emerald shows on-chain funds, reserve and collateral backing your account claims. Enforcing an account claim requires signed evidence and gas;
-								outdated-state disputes must be answered before their deadlines. Keep your wallet online or verify current tower protection.
-								Violet shows unsecured promises: repayment depends on the counterparty. These amounts are not a guarantee of recovery.
+							Green funds are enforceably backed on-chain; violet depends on counterparty credit until collateral is posted.
 						</p>
-						<div className="anatomy-grid" style={{ marginTop: 14, marginBottom: 4 }} aria-label="Protection quorum overview">
-							<div className="anatomy-cell">
-								<span className="sec-k">Towers configured</span>
-								<strong className="sec-v num">{readRecovery(activeVaultId).towers.length}</strong>
-							</div>
-							<div className="anatomy-cell">
-								<span className="sec-k">Co-signed</span>
-								<strong className={`sec-v num ${cosigned === safety.length ? 'st-settled' : 'st-pending'}`}>
-									{cosigned} / {safety.length}
-								</strong>
-							</div>
-							<div className="anatomy-cell">
-								<span className="sec-k">Dispute ready</span>
-								<strong className={`sec-v num ${alone === safety.length ? 'st-settled' : 'st-pending'}`}>
-									{alone} / {safety.length}
-								</strong>
-							</div>
-							<div className="anatomy-cell">
-								<span className="sec-k">Runtime height</span>
-								<strong className="sec-v num">#{wallet.frameHeight.toLocaleString('en-US')}</strong>
-							</div>
-						</div>
+						<details className="ux-help" style={{ marginTop: 6 }}>
+							<summary>How on-chain recovery works</summary>
+							<p className="note">
+								Enforcing an account claim requires signed evidence and gas; outdated-state disputes must be answered before their deadlines.
+								Keep your wallet online or add a watchtower. Unsecured promises are not guaranteed if a counterparty defaults.
+							</p>
+						</details>
 					</div>
 
 					<div className="card" data-testid="sovereignty-keys">
@@ -300,7 +288,7 @@ export function Sovereignty() {
 										</span>
 										<span className="s">
 											{entry.frameCosigned ? 'co-signed' : 'awaiting their signature'} · {entry.canDisputeAlone ? 'proof on file: you can dispute alone' : 'no proof yet'} · they answer in{' '}
-											{formatDuration(entry.theirResponseSeconds)}, you in {formatDuration(entry.ourResponseSeconds)} · open → Manage → Dispute
+											{formatDuration(entry.theirResponseSeconds)}, you in {formatDuration(entry.ourResponseSeconds)} · Tap for dispute &amp; limits →
 										</span>
 									</span>
 									<span className="r">

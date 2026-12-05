@@ -258,8 +258,18 @@ export function Lending() {
 								</div>
 								<div className="field-row">
 									<input className="input" inputMode="numeric" readOnly={side === 'lend'} value={quotedRate} onChange={event => setRateText(event.target.value)} data-testid="lend-rate" />
+									<span className="chip">{quotedRate ? `${rate(Number(quotedRate))}` : '—'}</span>
 									<span className="muted" style={{ fontSize: 12 }}>bps {termId === 'demand' ? '· simple / yr' : '· per term'}</span>
 								</div>
+								{side === 'borrow' ? (
+									<div className="chips" style={{ marginTop: 6 }}>
+										{[{ label: '1%', bps: '100' }, { label: '2%', bps: '200' }, { label: '5%', bps: '500' }].map(preset => (
+											<button key={preset.bps} type="button" className={quotedRate === preset.bps ? 'active' : ''} onClick={() => setRateText(preset.bps)}>
+												{preset.label} max
+											</button>
+										))}
+									</div>
+								) : null}
 							</div>
 							{bankOfferUnavailable && <p className="note" data-testid="lending-bank-terms">{bankOffer.kind === 'not-lending'
 								? side === 'lend' ? `This bank does not take ${meta.symbol} savings for this term.` : `This bank does not lend ${meta.symbol} for this term.`
@@ -323,7 +333,7 @@ export function Lending() {
 						</div>
 						{stateError ? (
 							<p className="note" style={{ color: 'var(--debt)' }}>
-								{stateError.includes('HTTP API') ? 'This runtime has no lending API. Pools and loans show against a hosted hub.' : stateError}
+								{stateError.includes('HTTP API') ? 'Connect to a hosted hub to load live lending pools.' : stateError}
 							</p>
 						) : null}
 						{state ? (

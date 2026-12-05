@@ -40,6 +40,7 @@ export function BalancePanel({
   const adapterStatus = useApp(s => s.adapterStatus);
   const activeVaultId = useApp(s => s.activeVaultId);
   const places = useApp(s => s.places);
+  const proMode = useApp(s => s.proMode);
   const lending = walletLendingBalance(wallet);
   const lendingUsd = [...lending].reduce((sum, [id, amount]) => sum + usdOf(id, amount), 0);
   const visibleUsd =
@@ -98,11 +99,11 @@ export function BalancePanel({
             recovery.
           </p>
         )}
-        {wallet.frame && !wallet.error && (
+        {wallet.frame && !wallet.error && proMode && (
           <div className="balance-sheet-strip" aria-label="Institutional balance sheet summary">
             <div className="bs-cell">
               <span className="bs-k">
-                <i className="sw c-coll" /> Available
+                <i className="sw c-coll" /> Can pay (incl. credit)
               </span>
               <strong className="bs-v num">{compactMoney(token?.sendCapacity, wallet.usd.sendCapacity)}</strong>
             </div>

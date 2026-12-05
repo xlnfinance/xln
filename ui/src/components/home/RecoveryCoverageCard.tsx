@@ -102,14 +102,14 @@ export function RecoveryCoverageCard({
             </strong>
           </div>
           <div>
-            <span className="sec-k">Enforceable</span>
+            <span className="sec-k">Accounts covered</span>
             <strong className="sec-v num">
               {accountCount} {accountCount === 1 ? 'account' : 'accounts'}
             </strong>
           </div>
         </div>
         {latest?.storedAt ? (
-          <p className="note security-foot">Synced {timeAgo(latest.storedAt)} · offline dispute counter active</p>
+          <p className="note security-foot">Backup synced {timeAgo(latest.storedAt)} · configure dispute defense in Security</p>
         ) : (
           <p className="note security-foot">
             {towers.length === 0

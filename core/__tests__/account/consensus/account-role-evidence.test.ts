@@ -186,3 +186,36 @@ test.each([
   expect(localAccount.currentHeight).toBe(3);
   expect(peerAccount.currentHeight).toBe(3);
 });
+
+test.each([
+  ['local LEFT', 'aa', 'bb'],
+  ['local RIGHT', 'bb', 'aa'],
+])('Proposal mints fresh superseding nonce when peer proof nonce exceeds reused local proof nonce (%s)', async (_label, localByte, peerByte) => {
+  const local = entity(localByte);
+  const peer = entity(peerByte);
+  const localAccount = makeAccount(local, peer);
+  const peerAccount = makeAccount(peer, local);
+  const localCtx = createAckRankStubContext(`proposal-supersede-local-${localByte}`);
+  const peerCtx = createAckRankStubContext(`proposal-supersede-peer-${peerByte}`);
+
+  // Frame 1 (local proposes delta): both sides establish proofBodyHash at nonce 1.
+  localAccount.mempool = [{ type: 'set_credit_limit', data: { tokenId: 1, amount: 10_000n } }];
+  const f1 = await runCertifiedProposal(localCtx, localAccount, peerCtx, peerAccount, ACK_TS);
+  expect(f1.committed.ok).toBe(true);
+
+  // Frame 2 (peer proposes same-proofBody tx): local ACKs with nonce 2, leaving
+  // peer with currentDisputeProofNonce=1 <= counterpartyDisputeProofNonce=2.
+  peerAccount.mempool = [{ type: 'set_credit_limit', data: { tokenId: 1, amount: 20_000n } }];
+  const f2 = await runCertifiedProposal(peerCtx, peerAccount, localCtx, localAccount, ACK_TS + 1_000);
+  expect(f2.committed.ok).toBe(true);
+  const localAckNonce = f2.ack.ack.disputeHanko?.proofNonce ?? 0;
+  expect(peerAccount.counterpartyDisputeProofNonce).toBe(localAckNonce);
+
+  // Frame 3 (peer initiates same-proofBody proposal): peer must NOT emit stale nonce 1.
+  peerAccount.mempool = [{ type: 'set_credit_limit', data: { tokenId: 1, amount: 30_000n } }];
+  const f3 = await runCertifiedProposal(peerCtx, peerAccount, localCtx, localAccount, ACK_TS + 2_000);
+  expect(f3.committed.ok).toBe(true);
+  expect(f3.frame.proposal.disputeHanko?.proofNonce).toBeGreaterThan(localAckNonce);
+  expect(localAccount.currentHeight).toBe(3);
+  expect(peerAccount.currentHeight).toBe(3);
+});

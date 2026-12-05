@@ -70,7 +70,7 @@ export function AccountBalance({
           HTLC in flight: {money(d.outTotalHold)} {symbol} out · {money(d.inTotalHold)} {symbol} in
         </p>
       )}
-      <span className="account-link">Inspect RCPAN limits &amp; dispute controls →</span>
+      <span className="account-link">Manage limits &amp; safety →</span>
     </div>
   );
 }

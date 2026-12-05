@@ -315,8 +315,7 @@ export function Pay() {
 							{validTarget ? (
 								<span className="st-settled" style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }} data-testid="pay-resolved-badge">
 									<Icon name="check" size={12} />
-									{activeHandle ? `${activeHandle} -> ${shortId(target, 6, 4)}` : displayEntityName(wallet.names, target)}
-									{activeHandle && handleResolution?.verified ? <span className="chip">verified</span> : null}
+									{activeHandle && handleResolution?.verified ? 'Verified handle' : 'Ready'}
 								</span>
 							) : resolvingHandle && activeHandle && explicitHandleInput ? (
 								<span className="st-pending">resolving {activeHandle}…</span>
@@ -482,10 +481,38 @@ export function Pay() {
 						</p>
 					)}
 					{routeError && validTarget && parsedAmount && <p style={{ color: 'var(--dispute)', fontSize: 13 }}>{routeError}</p>}
-					{routes && routes.length > 0 && usable.length === 0 && <p style={{ color: 'var(--dispute)', fontSize: 13 }}>No route matches this delivery mode.</p>}
+					{routes && routes.length > 0 && usable.length === 0 && (
+						<div className="card tight" style={{ borderColor: 'var(--dispute)' }}>
+							<p style={{ color: 'var(--dispute)', fontSize: 13, margin: '0 0 8px' }}>No route matches this delivery mode.</p>
+							<div className="mode-grid fade-in" role="radiogroup" aria-label="Delivery">
+								{DELIVERY_OPTIONS.map(option => (
+									<button
+										key={option.value}
+										type="button"
+										role="radio"
+										aria-checked={deliveryMode === option.value}
+										className={`mode-card${deliveryMode === option.value ? ' active' : ''}`}
+										onClick={() => { setDeliveryMode(option.value); setRouteIndex(0); }}
+									>
+										<span>{option.label}{option.recommended ? <span className="chip" style={{ marginLeft: 6 }}>Default</span> : null}</span>
+										<span className="d">{option.description}</span>
+									</button>
+								))}
+							</div>
+						</div>
+					)}
 
 					{chosen && (
 						<div className="card tight" data-testid="pay-quote" data-route-path={chosen.path.join(',')} data-sender-amount={chosen.senderAmount.toString()} data-recipient-amount={chosen.recipientAmount.toString()} data-fee-amount={chosen.totalFee.toString()}>
+							{hopToken ? (
+								<p className="note mobile-only" style={{ margin: '0 0 8px' }}>
+									{hopToken.signed >= chosen.senderAmount
+										? 'Covered by your existing balance'
+										: hopToken.signed > 0n
+											? 'Uses balance + credit line'
+											: 'Uses your credit line · increases what you owe'}
+								</p>
+							) : null}
 							<div className="kv mobile-only">
 								<span className="k">Route</span>
 								<span className="hops">

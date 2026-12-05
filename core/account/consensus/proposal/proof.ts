@@ -43,14 +43,19 @@ const buildDisputeProjection = (
 ): DisputeProjection => {
   try {
     const proof = buildAccountProofBodyFromJurisdictions(jurisdictions, candidate);
+    const localNonce = Number(account.currentDisputeProofNonce ?? 0);
+    const counterpartyNonce = Number(account.counterpartyDisputeProofNonce ?? 0);
+    const proposerIsLeft =
+      account.proofHeader.fromEntity.toLowerCase() === candidate.state.leftEntity.toLowerCase();
     const bodyChanged =
       proof.proofBodyHash.toLowerCase() !==
       account.currentDisputeProofBodyHash?.toLowerCase();
-    const nonceConsumed =
-      Number(account.currentDisputeProofNonce ?? 0) <= Number(candidate.state.jNonce ?? 0);
-    const proposerIsLeft =
-      account.proofHeader.fromEntity.toLowerCase() === candidate.state.leftEntity.toLowerCase();
-    if (!bodyChanged && !nonceConsumed) return { proof, nonce: 0, proposerIsLeft };
+    const nonceConsumed = localNonce <= Number(candidate.state.jNonce ?? 0);
+    const nonceSuperseded = localNonce <= counterpartyNonce;
+    const roleChanged = account.currentDisputeProofProposerIsLeft !== proposerIsLeft;
+    if (!bodyChanged && !nonceConsumed && !nonceSuperseded && !roleChanged) {
+      return { proof, nonce: 0, proposerIsLeft };
+    }
     const nonce = getMinimumSafeSettlementNonce(candidate);
     return {
       proof,
