@@ -1,4 +1,5 @@
 import { ethers } from 'ethers';
+import { raisePrefixedError } from '../../../../support/boundary-guards';
 
 import type { JurisdictionConfig } from '../../../../entity/types';
 import {
@@ -39,12 +40,8 @@ const DEFAULT_ENTITIES_PER_PROOF = 64;
 const DEFAULT_CONCURRENCY = 4;
 const EMPTY_CODE_HASH = ethers.keccak256('0x').toLowerCase();
 
-const fail = (code: string, detail = ''): never => {
-  throw new Error(`BOARD_ANCHOR_${code}${detail ? `:${detail}` : ''}`);
-};
-
 const safeNumber = (value: bigint, code: string): number => {
-  if (value > BigInt(Number.MAX_SAFE_INTEGER)) fail(code, value.toString());
+  if (value > BigInt(Number.MAX_SAFE_INTEGER)) raisePrefixedError('BOARD_ANCHOR', code, value.toString());
   return Number(value);
 };
 
@@ -56,7 +53,7 @@ const entitySlots = (entityId: string): [bigint, bigint, bigint, bigint] => [
 ];
 
 const slotValue = (values: ReadonlyMap<bigint, bigint>, slot: bigint): bigint =>
-  values.get(slot) ?? fail('SLOT_MISSING', ethers.toBeHex(slot, 32));
+  values.get(slot) ?? raisePrefixedError('BOARD_ANCHOR', 'SLOT_MISSING', ethers.toBeHex(slot, 32));
 
 export const readCertifiedBoardAnchor = async (input: {
   send: RpcSend;
@@ -67,7 +64,7 @@ export const readCertifiedBoardAnchor = async (input: {
   concurrency?: number;
 }): Promise<CertifiedBoardStorageAnchor> => {
   const { send, jurisdiction, blockNumber } = input;
-  if (!Number.isSafeInteger(blockNumber) || blockNumber < 0) fail('BLOCK_INVALID', String(blockNumber));
+  if (!Number.isSafeInteger(blockNumber) || blockNumber < 0) raisePrefixedError('BOARD_ANCHOR', 'BLOCK_INVALID', String(blockNumber));
   const address = ethers.getAddress(String(jurisdiction.entityRegistryAddress ?? ''));
   const stateRoot = String(input.authenticatedStateRoot).toLowerCase();
   const prove = async (slots: bigint[]): Promise<Map<bigint, bigint>> => {
@@ -75,14 +72,14 @@ export const readCertifiedBoardAnchor = async (input: {
     // An absent or code-less account would prove every slot zero, i.e. an empty
     // registry; that is a wrong address, not an empty EntityRegistry.
     if (!proven.account || proven.account.codeHash.toLowerCase() === EMPTY_CODE_HASH) {
-      fail('CONTRACT_MISSING', address);
+      raisePrefixedError('BOARD_ANCHOR', 'CONTRACT_MISSING', address);
     }
     return proven.storage;
   };
 
   const nextNumber = slotValue(await prove([entityRegistryNextNumberSlot()]), entityRegistryNextNumberSlot());
   // The constructor initializes nextNumber = 1; zero means a non-EntityRegistry.
-  if (nextNumber < 1n) fail('NEXT_NUMBER_INVALID', nextNumber.toString());
+  if (nextNumber < 1n) raisePrefixedError('BOARD_ANCHOR', 'NEXT_NUMBER_INVALID', nextNumber.toString());
   const entityCount = safeNumber(nextNumber - 1n, 'NEXT_NUMBER_INVALID');
   const entityIds = Array.from({ length: entityCount }, (_, index) => ethers.toBeHex(BigInt(index + 1), 32).toLowerCase());
 
@@ -95,7 +92,7 @@ export const readCertifiedBoardAnchor = async (input: {
     while (nextChunk < chunks.length) {
       const index = nextChunk;
       nextChunk += 1;
-      const chunk = chunks[index] ?? fail('CHUNK_MISSING', String(index));
+      const chunk = chunks[index] ?? raisePrefixedError('BOARD_ANCHOR', 'CHUNK_MISSING', String(index));
       chunkValues[index] = await prove(chunk.flatMap(entitySlots));
     }
   };
@@ -106,7 +103,7 @@ export const readCertifiedBoardAnchor = async (input: {
   const newNodes = new Map<string, CertifiedBoardPatriciaNode>();
   let root = EMPTY_CERTIFIED_BOARD_ROOT;
   chunks.forEach((chunk, chunkIndex) => {
-    const values = chunkValues[chunkIndex] ?? fail('CHUNK_MISSING', String(chunkIndex));
+    const values = chunkValues[chunkIndex] ?? raisePrefixedError('BOARD_ANCHOR', 'CHUNK_MISSING', String(chunkIndex));
     for (const entityId of chunk) {
       const [current, previous, previousValidUntil, epochSlot] = entitySlots(entityId);
       const boardEpoch = slotValue(values, epochSlot);
@@ -147,9 +144,9 @@ export const assertCertifiedBoardRegistryMatchesAnchor = async (input: {
 }): Promise<CertifiedBoardStorageAnchor> => {
   const { registry } = input;
   const stackKey = getCertifiedBoardStackKey(input.jurisdiction);
-  if (registry.stackKey !== stackKey) fail('STACK_MISMATCH', `${registry.stackKey}:${stackKey}`);
+  if (registry.stackKey !== stackKey) raisePrefixedError('BOARD_ANCHOR', 'STACK_MISMATCH', `${registry.stackKey}:${stackKey}`);
   if (registry.finalizedJBlockHash.toLowerCase() !== String(input.authenticatedBlockHash).toLowerCase()) {
-    fail('BLOCK_HASH_MISMATCH', `${registry.finalizedJHeight}:${registry.finalizedJBlockHash}:${input.authenticatedBlockHash}`);
+    raisePrefixedError('BOARD_ANCHOR', 'BLOCK_HASH_MISMATCH', `${registry.finalizedJHeight}:${registry.finalizedJBlockHash}:${input.authenticatedBlockHash}`);
   }
   const stateRoot = await readHashBoundStateRoot(input.send, registry.finalizedJHeight, input.authenticatedBlockHash);
   const anchor = await readCertifiedBoardAnchor({
@@ -161,7 +158,7 @@ export const assertCertifiedBoardRegistryMatchesAnchor = async (input: {
     ...(input.concurrency === undefined ? {} : { concurrency: input.concurrency }),
   });
   if (anchor.root !== registry.boardRegistryRoot) {
-    fail('ROOT_MISMATCH', `${registry.finalizedJHeight}:${registry.boardRegistryRoot}:${anchor.root}`);
+    raisePrefixedError('BOARD_ANCHOR', 'ROOT_MISMATCH', `${registry.finalizedJHeight}:${registry.boardRegistryRoot}:${anchor.root}`);
   }
   return anchor;
 };

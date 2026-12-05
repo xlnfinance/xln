@@ -1,4 +1,5 @@
 import { ethers } from 'ethers';
+import { raisePrefixedError } from '../../../../support/boundary-guards';
 
 // Binds an Ethereum header's stateRoot to an already authenticated block hash
 // by recomputing keccak256(RLP(header)). An RPC that reports a wrong stateRoot
@@ -8,26 +9,22 @@ import { ethers } from 'ethers';
 
 type RpcSend = (method: string, params: unknown[]) => Promise<unknown>;
 
-const fail = (code: string, detail = ''): never => {
-  throw new Error(`STATE_ANCHOR_HEADER_${code}${detail ? `:${detail}` : ''}`);
-};
-
 const hash32 = (value: unknown, field: string): string => {
   const text = String(value ?? '').toLowerCase();
-  if (!/^0x[0-9a-f]{64}$/.test(text)) fail('FIELD_INVALID', field);
+  if (!/^0x[0-9a-f]{64}$/.test(text)) raisePrefixedError('STATE_ANCHOR_HEADER', 'FIELD_INVALID', field);
   return text;
 };
 
 const bytes = (value: unknown, field: string, length?: number): string => {
   const text = String(value ?? '').toLowerCase();
-  if (!/^0x(?:[0-9a-f]{2})*$/.test(text)) fail('FIELD_INVALID', field);
-  if (length !== undefined && text.length !== 2 + length * 2) fail('FIELD_LENGTH', field);
+  if (!/^0x(?:[0-9a-f]{2})*$/.test(text)) raisePrefixedError('STATE_ANCHOR_HEADER', 'FIELD_INVALID', field);
+  if (length !== undefined && text.length !== 2 + length * 2) raisePrefixedError('STATE_ANCHOR_HEADER', 'FIELD_LENGTH', field);
   return text;
 };
 
 const quantity = (value: unknown, field: string): string => {
   const text = String(value ?? '').toLowerCase();
-  if (!/^0x(?:0|[1-9a-f][0-9a-f]*)$/.test(text)) fail('FIELD_INVALID', field);
+  if (!/^0x(?:0|[1-9a-f][0-9a-f]*)$/.test(text)) raisePrefixedError('STATE_ANCHOR_HEADER', 'FIELD_INVALID', field);
   return text === '0x0' ? '0x' : ethers.toBeHex(BigInt(text));
 };
 
@@ -65,7 +62,7 @@ export const ethereumHeaderHash = (header: Record<string, unknown>): string => {
     if (value === undefined || value === null) {
       ended = true;
     } else {
-      if (ended) fail('FORK_FIELDS_NOT_CONTIGUOUS', name);
+      if (ended) raisePrefixedError('STATE_ANCHOR_HEADER', 'FORK_FIELDS_NOT_CONTIGUOUS', name);
       fields.push(encode(value, name));
     }
   }
@@ -85,15 +82,15 @@ export const readHashBoundHeaderRoots = async (
   blockHash: string,
 ): Promise<HashBoundHeaderRoots> => {
   const raw = await send('eth_getBlockByNumber', [ethers.toQuantity(blockNumber), false]);
-  if (!raw || typeof raw !== 'object') return fail('BLOCK_MISSING', String(blockNumber));
+  if (!raw || typeof raw !== 'object') return raisePrefixedError('STATE_ANCHOR_HEADER', 'BLOCK_MISSING', String(blockNumber));
   const header = raw as Record<string, unknown>;
   if (quantity(header['number'], 'number') !== quantity(ethers.toQuantity(blockNumber), 'number')) {
-    fail('NUMBER_MISMATCH', `${blockNumber}:${String(header['number'])}`);
+    raisePrefixedError('STATE_ANCHOR_HEADER', 'NUMBER_MISMATCH', `${blockNumber}:${String(header['number'])}`);
   }
   const claimed = hash32(header['hash'], 'hash');
-  if (claimed !== hash32(blockHash, 'blockHash')) fail('CLAIMED_HASH_MISMATCH', `${blockNumber}:${blockHash}:${claimed}`);
+  if (claimed !== hash32(blockHash, 'blockHash')) raisePrefixedError('STATE_ANCHOR_HEADER', 'CLAIMED_HASH_MISMATCH', `${blockNumber}:${blockHash}:${claimed}`);
   const computed = ethereumHeaderHash(header);
-  if (computed !== claimed) fail('HASH_MISMATCH', `${blockNumber}:${claimed}:${computed}`);
+  if (computed !== claimed) raisePrefixedError('STATE_ANCHOR_HEADER', 'HASH_MISMATCH', `${blockNumber}:${claimed}:${computed}`);
   return {
     stateRoot: hash32(header['stateRoot'], 'stateRoot'),
     transactionsRoot: hash32(header['transactionsRoot'], 'transactionsRoot'),

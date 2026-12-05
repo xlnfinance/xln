@@ -6,6 +6,7 @@ import {
 import { keccakTextHash } from '../../../../protocol/crypto/keccak-text';
 import { serializeTaggedJson } from '../../../../protocol/serialization';
 import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../../../protocol/boundary-validation';
+import { normalizeEntityRef } from '../../../../support/boundary-guards';
 import { buildRuntimeRecoveryCheckpointSnapshot } from '../../wal';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type {
@@ -41,15 +42,13 @@ function assertRuntimeRecoveryBundleBoundary(
   }
 }
 
-const normalizeRuntimeId = (value: unknown): string => String(value || '').trim().toLowerCase();
-
 const assertRuntimeMachineBoundToRuntime = (
   machine: Record<string, unknown>,
   runtimeId: string,
   height: number,
   phase: 'pre' | 'post',
 ): void => {
-  const machineRuntimeId = normalizeRuntimeId(machine['runtimeId']);
+  const machineRuntimeId = normalizeEntityRef(machine['runtimeId']);
   if (machineRuntimeId !== runtimeId) {
     throw new Error(
       `RECOVERY_BUNDLE_JOURNAL_RUNTIME_ID_MISMATCH:height=${height}:phase=${phase}:` +
@@ -92,7 +91,7 @@ const normalizeAndValidateBundleFields = (
   if (!bundle || bundle.version !== RECOVERY_BUNDLE_VERSION) {
     throw new Error(`RECOVERY_BUNDLE_VERSION_UNSUPPORTED: ${String(bundle?.version ?? 'unknown')}`);
   }
-  const runtimeId = normalizeRuntimeId(bundle.runtimeId);
+  const runtimeId = normalizeEntityRef(bundle.runtimeId);
   if (!/^0x[0-9a-f]{40}$/.test(runtimeId)) {
     throw new Error('RECOVERY_BUNDLE_RUNTIME_ID_REQUIRED');
   }
@@ -115,7 +114,7 @@ const normalizeAndValidateBundleFields = (
         `RECOVERY_BUNDLE_CHECKPOINT_HASH_MISMATCH: expected=${bundle.checkpointHash} actual=${actualCheckpointHash}`,
       );
     }
-    const checkpointRuntimeId = normalizeRuntimeId((checkpoint as Record<string, unknown>)['runtimeId']);
+    const checkpointRuntimeId = normalizeEntityRef((checkpoint as Record<string, unknown>)['runtimeId']);
     if (checkpointRuntimeId && checkpointRuntimeId !== runtimeId) {
       throw new Error(
         `RECOVERY_BUNDLE_RUNTIME_ID_MISMATCH: bundle=${runtimeId} checkpoint=${checkpointRuntimeId}`,
@@ -199,7 +198,7 @@ export const assertRuntimeRecoveryBundleAuthenticity = (
 ): RuntimeRecoveryBundleV1 => {
   if (!runtimeSeed) throw new Error('RECOVERY_BUNDLE_TRUSTED_SEED_REQUIRED');
   const trustedRuntimeId = deriveSignerAddressSync(runtimeSeed, '1').toLowerCase();
-  const requestedRuntimeId = normalizeRuntimeId(expectedRuntimeId);
+  const requestedRuntimeId = normalizeEntityRef(expectedRuntimeId);
   if (requestedRuntimeId && requestedRuntimeId !== trustedRuntimeId) {
     throw new Error(
       `RECOVERY_BUNDLE_TRUSTED_RUNTIME_ID_MISMATCH:derived=${trustedRuntimeId}:requested=${requestedRuntimeId}`,
@@ -247,7 +246,7 @@ export const buildRuntimeRecoveryBundle = (
     frames?: PersistedFrameJournal[];
   },
 ): RuntimeRecoveryBundleV1 => {
-  const runtimeId = normalizeRuntimeId(env.runtimeId);
+  const runtimeId = normalizeEntityRef(env.runtimeId);
   if (!runtimeId) {
     throw new Error('RECOVERY_BUNDLE_RUNTIME_ID_REQUIRED');
   }
@@ -294,9 +293,9 @@ export const buildRuntimeRecoveryCheckpointBundle = (
     createdAt?: number;
   },
 ): RuntimeRecoveryBundleV1 => {
-  const runtimeId = normalizeRuntimeId(env.runtimeId);
+  const runtimeId = normalizeEntityRef(env.runtimeId);
   const checkpoint = structuredClone(options.checkpoint);
-  const checkpointRuntimeId = normalizeRuntimeId(checkpoint['runtimeId']);
+  const checkpointRuntimeId = normalizeEntityRef(checkpoint['runtimeId']);
   if (!runtimeId || checkpointRuntimeId !== runtimeId) {
     throw new Error(
       `RECOVERY_BUNDLE_RUNTIME_ID_MISMATCH:bundle=${runtimeId || 'missing'}:` +

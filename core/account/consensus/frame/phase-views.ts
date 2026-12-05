@@ -4,6 +4,7 @@ import type {
   AccountFrameProposal,
 } from '../../../types/account';
 import type { HankoString } from '../../../types/hanko';
+import { hasNonEmptyString } from '../../../support/boundary-guards';
 
 type CertifiedDisputeHanko = AccountDisputeHanko & { hanko: HankoString };
 
@@ -17,20 +18,17 @@ export type CertifiedAccountAckFrame = AccountAckFrame & {
   disputeHanko?: CertifiedDisputeHanko;
 };
 
-const hasText = (value: string | undefined): value is HankoString =>
-  typeof value === 'string' && value.length > 0;
-
 const hasCertifiedOptionalDisputeHanko = (disputeHanko: AccountDisputeHanko | undefined): boolean =>
-  disputeHanko === undefined || hasText(disputeHanko.hanko);
+  disputeHanko === undefined || hasNonEmptyString(disputeHanko.hanko);
 
 export const isCertifiedAccountFrameProposal = (
   proposal: AccountFrameProposal,
-): proposal is CertifiedAccountFrameProposal => hasText(proposal.frameHanko)
+): proposal is CertifiedAccountFrameProposal => hasNonEmptyString(proposal.frameHanko)
   && hasCertifiedOptionalDisputeHanko(proposal.disputeHanko);
 
 export const isCertifiedAccountAckFrame = (
   ack: AccountAckFrame,
-): ack is CertifiedAccountAckFrame => hasText(ack.frameHanko)
+): ack is CertifiedAccountAckFrame => hasNonEmptyString(ack.frameHanko)
   && hasCertifiedOptionalDisputeHanko(ack.disputeHanko);
 
 export const requireCertifiedAccountFrameProposal = (

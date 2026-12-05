@@ -23,5 +23,12 @@ export const normalizeEntityRef = (value: unknown): string =>
 
 export const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
+export const hasNonEmptyString = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0;
+
 export const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
+
+export const raisePrefixedError = (prefix: string, code: string, detail = ''): never => {
+  throw new Error(`${prefix}_${code}${detail ? `:${detail}` : ''}`);
+};

@@ -1,4 +1,5 @@
 import { ethers } from 'ethers';
+import { raisePrefixedError } from '../../../../support/boundary-guards';
 
 import type { JurisdictionConfig } from '../../../../entity/types';
 import { buildNonceAnchorRoot, nonceViewFromStorage, type EntityNonceView } from '../../../machine/state-anchor/nonce-root';
@@ -40,10 +41,6 @@ export type EntityNonceStorageAnchor = {
 
 const EMPTY_CODE_HASH = ethers.keccak256('0x').toLowerCase();
 
-const fail = (code: string, detail = ''): never => {
-  throw new Error(`NONCE_ANCHOR_${code}${detail ? `:${detail}` : ''}`);
-};
-
 const proveContractSlots = async (
   send: RpcSend,
   address: string,
@@ -53,7 +50,7 @@ const proveContractSlots = async (
 ): Promise<Map<bigint, bigint>> => {
   const proven = await readVerifiedGetProof(send, stateRoot, address, slots, blockNumber);
   // A code-less account proves every nonce zero; that is a wrong address.
-  if (!proven.account || proven.account.codeHash.toLowerCase() === EMPTY_CODE_HASH) fail('CONTRACT_MISSING', address);
+  if (!proven.account || proven.account.codeHash.toLowerCase() === EMPTY_CODE_HASH) raisePrefixedError('NONCE_ANCHOR', 'CONTRACT_MISSING', address);
   return proven.storage;
 };
 
@@ -68,15 +65,15 @@ export const readEntityActionNonces = async (input: {
   stateRoot: string;
   entityIds: readonly string[];
 }): Promise<Map<string, bigint>> => {
-  const entityIds = input.entityIds.map(value => requireAnchorEntityKey(value, fail));
-  if (entityIds.length === 0) fail('ENTITIES_EMPTY');
-  if (new Set(entityIds).size !== entityIds.length) fail('ENTITY_DUPLICATE');
+  const entityIds = input.entityIds.map(value => requireAnchorEntityKey(value, (code, detail) => raisePrefixedError('NONCE_ANCHOR', code, detail)));
+  if (entityIds.length === 0) raisePrefixedError('NONCE_ANCHOR', 'ENTITIES_EMPTY');
+  if (new Set(entityIds).size !== entityIds.length) raisePrefixedError('NONCE_ANCHOR', 'ENTITY_DUPLICATE');
   const address = ethers.getAddress(String(input.entityRegistryAddress ?? ''));
   const slots = entityIds.map(entityRegistryActionNonceSlot);
   const values = await proveContractSlots(input.send, address, input.stateRoot, input.blockNumber, slots);
   return new Map(entityIds.map((entityId, index) => [
     entityId,
-    values.get(slots[index] ?? fail('SLOT_MISSING', entityId)) ?? fail('SLOT_MISSING', `action:${entityId}`),
+    values.get(slots[index] ?? raisePrefixedError('NONCE_ANCHOR', 'SLOT_MISSING', entityId)) ?? raisePrefixedError('NONCE_ANCHOR', 'SLOT_MISSING', `action:${entityId}`),
   ]));
 };
 
@@ -90,9 +87,9 @@ export const readEntityNonceAnchor = async (input: {
   base?: DepositoryAnchorBase;
 }): Promise<EntityNonceStorageAnchor> => {
   const { send, blockNumber } = input;
-  const entityIds = input.entityIds.map(value => requireAnchorEntityKey(value, fail));
-  if (entityIds.length === 0) fail('ENTITIES_EMPTY');
-  if (new Set(entityIds).size !== entityIds.length) fail('ENTITY_DUPLICATE');
+  const entityIds = input.entityIds.map(value => requireAnchorEntityKey(value, (code, detail) => raisePrefixedError('NONCE_ANCHOR', code, detail)));
+  if (entityIds.length === 0) raisePrefixedError('NONCE_ANCHOR', 'ENTITIES_EMPTY');
+  if (new Set(entityIds).size !== entityIds.length) raisePrefixedError('NONCE_ANCHOR', 'ENTITY_DUPLICATE');
   const depository = ethers.getAddress(String(input.jurisdiction.depositoryAddress ?? ''));
   const base = await resolveDepositoryAnchorBase({
     send,
@@ -100,7 +97,7 @@ export const readEntityNonceAnchor = async (input: {
     blockNumber,
     authenticatedBlockHash: input.authenticatedBlockHash,
     base: input.base,
-    fail,
+    fail: (code, detail) => raisePrefixedError('NONCE_ANCHOR', code, detail),
   });
   const batchSlots = entityIds.map(depositoryEntityNonceSlot);
   const [batchValues, storedActionNonces] = await Promise.all([
@@ -115,8 +112,8 @@ export const readEntityNonceAnchor = async (input: {
   ]);
   const views = new Map<string, EntityNonceView>();
   entityIds.forEach((entityId, index) => {
-    const batchNonce = batchValues.get(batchSlots[index] ?? fail('SLOT_MISSING', entityId)) ?? fail('SLOT_MISSING', `batch:${entityId}`);
-    const actionNonce = storedActionNonces.get(entityId) ?? fail('SLOT_MISSING', `action:${entityId}`);
+    const batchNonce = batchValues.get(batchSlots[index] ?? raisePrefixedError('NONCE_ANCHOR', 'SLOT_MISSING', entityId)) ?? raisePrefixedError('NONCE_ANCHOR', 'SLOT_MISSING', `batch:${entityId}`);
+    const actionNonce = storedActionNonces.get(entityId) ?? raisePrefixedError('NONCE_ANCHOR', 'SLOT_MISSING', `action:${entityId}`);
     views.set(entityId, nonceViewFromStorage(entityId, batchNonce, actionNonce));
   });
   return {

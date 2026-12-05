@@ -1,5 +1,6 @@
 import type { HankoString } from '../../../../types/hanko';
 import type { SettlementWorkspace } from '../../../../types/account';
+import { hasNonEmptyString } from '../../../../support/boundary-guards';
 
 type CompletePostSettlementProof = NonNullable<
   SettlementWorkspace['postSettlementDisputeProof']
@@ -59,13 +60,10 @@ type ValidSettlementWorkspacePhase =
   | ReadySettlementWorkspace
   | SubmittedSettlementWorkspace;
 
-const hasText = (value: string | undefined): value is string =>
-  typeof value === 'string' && value.length > 0;
-
 const hasPinnedBody = (workspace: SettlementWorkspace): workspace is PinnedSettlementWorkspace =>
   Array.isArray(workspace.compiledDiffs)
     && Array.isArray(workspace.compiledForgiveDebts)
-    && hasText(workspace.settlementHash)
+    && hasNonEmptyString(workspace.settlementHash)
     && Number.isSafeInteger(workspace.nonceAtSign)
     && workspace.nonceAtSign! > 0
     && workspace.postSettlementDisputeProof !== undefined;
@@ -87,21 +85,21 @@ export const isHankoPendingSettlementWorkspace = (
 ): workspace is HankoPendingSettlementWorkspace => workspace.status === 'awaiting_counterparty'
   && hasPinnedBody(workspace)
   && (
-    hasText(workspace.postSettlementDisputeProof.leftHanko)
-    || hasText(workspace.postSettlementDisputeProof.rightHanko)
+    hasNonEmptyString(workspace.postSettlementDisputeProof.leftHanko)
+    || hasNonEmptyString(workspace.postSettlementDisputeProof.rightHanko)
   );
 
 const hasCompletePostProof = (
   workspace: PinnedSettlementWorkspace,
 ): workspace is PinnedSettlementWorkspace & {
   postSettlementDisputeProof: CompletePostSettlementProof;
-} => hasText(workspace.postSettlementDisputeProof.leftHanko)
-  && hasText(workspace.postSettlementDisputeProof.rightHanko);
+} => hasNonEmptyString(workspace.postSettlementDisputeProof.leftHanko)
+  && hasNonEmptyString(workspace.postSettlementDisputeProof.rightHanko);
 
 const hasExactNonExecutorHanko = (workspace: SettlementWorkspace): boolean =>
   workspace.executorIsLeft
-    ? workspace.leftHanko === undefined && hasText(workspace.rightHanko)
-    : hasText(workspace.leftHanko) && workspace.rightHanko === undefined;
+    ? workspace.leftHanko === undefined && hasNonEmptyString(workspace.rightHanko)
+    : hasNonEmptyString(workspace.leftHanko) && workspace.rightHanko === undefined;
 
 export const isReadySettlementWorkspace = (
   workspace: SettlementWorkspace,

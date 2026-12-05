@@ -13,6 +13,7 @@ import { Depository__factory } from '../../../jurisdictions/typechain-types';
 import { createXlnJsonRpcProvider } from '../../jurisdiction/adapter';
 import { assertWatchtowerRpcUrlAllowed } from './action';
 import { buildDisputeWakeNotification, disputeWakeCollapseKey, selectWakeTargets } from './push/dispute-wake';
+import { errorMessage } from '../../support/boundary-guards';
 import { createStructuredLogger } from '../../support/logger';
 import type {
   DisputeWakeEvent,
@@ -41,8 +42,6 @@ const uint256ToSafeNumber = (value: unknown, label: string): number => {
   }
   return Number(value);
 };
-
-const formatError = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 type WatchLog = { topics: readonly string[]; data: string; blockNumber?: number; transactionHash?: string };
 
@@ -114,7 +113,7 @@ const parseDisputeStarted = (
     };
   } catch (error) {
     const location = `${chainId}:${depositoryAddress.toLowerCase()}:${Number(log.blockNumber || 0)}`;
-    throw new Error(`WATCHTOWER_DISPUTE_MATCHING_LOG_INVALID:${location}:${formatError(error)}`, { cause: error });
+    throw new Error(`WATCHTOWER_DISPUTE_MATCHING_LOG_INVALID:${location}:${errorMessage(error)}`, { cause: error });
   }
 };
 
@@ -162,7 +161,7 @@ const connectTargetProvider = async (
         chainId: target.chainId,
         depositoryAddress: target.depositoryAddress,
         rpcUrl: candidate,
-        error: formatError(error),
+        error: errorMessage(error),
       });
     }
   }
@@ -319,7 +318,7 @@ export const runDisputeWatchSweep = async (
       disputeWatchLog.error('target.failed', {
         chainId: target.chainId,
         depositoryAddress: target.depositoryAddress,
-        error: formatError(error),
+        error: errorMessage(error),
       });
     }
   }

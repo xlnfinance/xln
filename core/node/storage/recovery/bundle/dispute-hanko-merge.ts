@@ -1,5 +1,6 @@
 import type { AccountReplica } from '../../../../types/account';
 import { compareStableText } from '../../../../protocol/serialization';
+import { hasNonEmptyString } from '../../../../support/boundary-guards';
 import type { EntityReplica } from '../../../../entity/types';
 
 export type DisputeProofSnapshot = Pick<
@@ -30,9 +31,6 @@ export type CounterpartyHankoBackupManifest = Readonly<{
   protectedAccounts: ProtectedAccountHankoEntry[];
 }>;
 
-const hasProofHanko = (value: string | undefined): value is string =>
-  typeof value === 'string' && value.length > 0;
-
 /**
  * Merge counterparty dispute proofs monotonically: never overwrite a valid stored
  * Hanko with an empty field or a lower proof nonce, and only replace the same
@@ -42,8 +40,8 @@ export const selectStrongerCounterpartyDisputeProof = (
   existing: DisputeProofSnapshot,
   incoming: DisputeProofSnapshot,
 ): DisputeProofSnapshot => {
-  const existingHasHanko = hasProofHanko(existing.counterpartyDisputeProofHanko);
-  const incomingHasHanko = hasProofHanko(incoming.counterpartyDisputeProofHanko);
+  const existingHasHanko = hasNonEmptyString(existing.counterpartyDisputeProofHanko);
+  const incomingHasHanko = hasNonEmptyString(incoming.counterpartyDisputeProofHanko);
   if (!incomingHasHanko) {
     return { ...existing };
   }
@@ -78,9 +76,9 @@ export const extractCounterpartyHankoManifest = (
     const accounts = Array.from(replica.state.accounts.entries());
     const protectedAccounts: ProtectedAccountHankoEntry[] = [];
     for (const [counterpartyId, account] of accounts) {
-      const hasDisputeHanko = hasProofHanko(account.counterpartyDisputeProofHanko);
-      const hasFrameHanko = hasProofHanko(account.counterpartyFrameHanko);
-      const hasSettlementHanko = hasProofHanko(account.counterpartySettlementHanko);
+      const hasDisputeHanko = hasNonEmptyString(account.counterpartyDisputeProofHanko);
+      const hasFrameHanko = hasNonEmptyString(account.counterpartyFrameHanko);
+      const hasSettlementHanko = hasNonEmptyString(account.counterpartySettlementHanko);
       if (!hasDisputeHanko && !hasFrameHanko && !hasSettlementHanko) continue;
       protectedAccounts.push({
         counterpartyId,

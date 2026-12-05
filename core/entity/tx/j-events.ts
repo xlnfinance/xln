@@ -7,6 +7,7 @@ import type { AccountConsensusContext } from '../../account/consensus/context';
 import type { DisputeFinalizationEvidence, JurisdictionEvent, JurisdictionEventData } from '../../types/jurisdiction-events';
 import type { ProofBodyStruct } from '../../protocol/dispute/proof-body';
 import { prepareEntityTxState } from '../state-clone';
+import { normalizeEntityRef } from '../../support/boundary-guards';
 import { getEntityAccountForWrite } from '../state/persistent-account-map';
 import { getEntityCollectionValueForWrite } from '../state/persistent-collection-map';
 import { addMessage } from '../frame-events';
@@ -116,7 +117,6 @@ import type { BookIntentSlotWriter } from '../books/book-intents';
 import { retireDisputedLendingClaims } from '../../books/lend/lifecycle';
 
 const jEventLog = createStructuredLogger('j.event');
-const normalizeSignerId = (value: unknown): string => String(value || '').trim().toLowerCase();
 
 // Mirror of Depository._disputeFinalizeInternal: finalization moves the Account
 // nonce to the next dispute epoch base (ACCOUNT_NONCE_EPOCH_BITS = 40), saturating
@@ -368,7 +368,7 @@ export const applyJEvent = async (
   mutableFrameState = false,
   bookIntentSlot?: BookIntentSlotWriter,
 ): Promise<JEventApplyResult> => {
-  const activeProposerId = normalizeSignerId(getEntityLeaderState(entityState).activeValidatorId);
+  const activeProposerId = normalizeEntityRef(getEntityLeaderState(entityState).activeValidatorId);
   // Reject unauthorized senders before canonicalizing attacker-controlled bytes.
   // Active proposers still pass the exact same aggregate frame budget below.
   assertEntityFrameJRangeBudget([{ type: 'j_event', data }]);
@@ -385,7 +385,7 @@ export const applyJEvent = async (
     if (validated.code === 'J_RANGE_PROPOSER_SIGNATURE_INVALID') {
       throw haltRuntimeFailure(
         'J_EVENT_PROPOSER_SIGNATURE_INVALID',
-        `j_event rejected: invalid proposer signature for ${normalizeSignerId(data.from)}`,
+        `j_event rejected: invalid proposer signature for ${normalizeEntityRef(data.from)}`,
       );
     }
     throw haltRuntimeFailure('J_EVENT_RANGE_REJECTED', `j_event rejected: ${validated.code}`);

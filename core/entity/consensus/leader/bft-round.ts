@@ -1,5 +1,6 @@
 import { signAccountFrame } from '../../../account/crypto';
 import { LIMITS } from '../../../config/constants';
+import { normalizeEntityRef } from '../../../support/boundary-guards';
 import { shortHash, shortId } from '../../../support/logger';
 import { cloneIsolatedProposedEntityFrame } from '../../state/input-clone';
 import type {
@@ -36,15 +37,13 @@ import {
 } from './bft-votes';
 import { getValidatorExecutionForFrame } from './certificates';
 
-const normalizeId = (value: string): string => value.trim().toLowerCase();
-
 export const effectiveProposalView = (frame: EntityFrame): number =>
   frame.leader.relayCertificate?.preparedFrameHash === frame.hash
     ? frame.leader.relayCertificate.toView
     : frame.leader.view;
 
 export const effectiveProposalPrepareSigner = (frame: EntityFrame): string =>
-  normalizeId(
+  normalizeEntityRef(
     frame.leader.relayCertificate?.preparedFrameHash === frame.hash
       ? frame.leader.relayCertificate.nextLeaderId
       : frame.leader.proposerSignerId,
@@ -69,7 +68,7 @@ export const recordLocalBftVote = (
   view: number,
   frameHash: string,
 ): boolean => {
-  const hash = normalizeId(frameHash);
+  const hash = normalizeEntityRef(frameHash);
   if (!replica.bftVotedViews || replica.bftVotedViews.height !== height) {
     replica.bftVotedViews = { height, prepare: new Map(), commit: new Map() };
   }
@@ -94,9 +93,9 @@ const broadcastBftMessage = (
   validators: readonly string[],
   bftMessage: NonNullable<ApplyEntityInputContext['entityInput']['bftMessage']>,
 ): void => {
-  const local = normalizeId(context.workingReplica.signerId);
+  const local = normalizeEntityRef(context.workingReplica.signerId);
   for (const validatorId of validators) {
-    if (normalizeId(validatorId) === local) continue;
+    if (normalizeEntityRef(validatorId) === local) continue;
     context.entityOutbox.push({
       entityId: context.entityInput.entityId,
       signerId: validatorId,
@@ -111,9 +110,9 @@ const publishPostDecisionPrecommits = (
   localSignatures: readonly string[],
   validators: readonly string[],
 ): void => {
-  const local = normalizeId(context.workingReplica.signerId);
+  const local = normalizeEntityRef(context.workingReplica.signerId);
   for (const validatorId of validators) {
-    if (normalizeId(validatorId) === local) continue;
+    if (normalizeEntityRef(validatorId) === local) continue;
     context.entityOutbox.push({
       entityId: context.entityInput.entityId,
       signerId: validatorId,
@@ -130,7 +129,7 @@ export const tryFinalizeMultiSignerCommit = async (
 ): Promise<ApplyEntityInputResult | null> => {
   const { workingReplica } = context;
   const commitQC = workingReplica.commitQC;
-  if (!commitQC || commitQC.height !== frame.height || normalizeId(commitQC.frameHash) !== normalizeId(frame.hash)) {
+  if (!commitQC || commitQC.height !== frame.height || normalizeEntityRef(commitQC.frameHash) !== normalizeEntityRef(frame.hash)) {
     return null;
   }
   const signers = [...(frame.collectedSigs?.keys() ?? [])];
@@ -140,7 +139,7 @@ export const tryFinalizeMultiSignerCommit = async (
     frame.leader.relayCertificate?.preparedFrameHash === frame.hash
       ? frame.leader.relayCertificate.nextLeaderId
       : frame.leader.proposerSignerId;
-  const isEmitter = normalizeId(emitterId) === normalizeId(workingReplica.signerId);
+  const isEmitter = normalizeEntityRef(emitterId) === normalizeEntityRef(workingReplica.signerId);
   if (!isEmitter && execution.jOutputs.length > 0) {
     entityLog.warn('commit.external_output_waiting_for_certified_emitter', {
       frame: shortHash(frame.hash),
@@ -170,7 +169,7 @@ const releasePostDecisionHankos = async (
   if (
     round &&
     round.height === frame.height &&
-    normalizeId(round.frameHash) === normalizeId(frame.hash) &&
+    normalizeEntityRef(round.frameHash) === normalizeEntityRef(frame.hash) &&
     round.hankoReleased
   ) {
     return tryFinalizeMultiSignerCommit(context, frame, execution);
@@ -179,13 +178,13 @@ const releasePostDecisionHankos = async (
     execution.hashesToSign.map(hash => signAccountFrame(env, workingReplica.signerId, hash.hash)),
   );
   if (!frame.collectedSigs) frame.collectedSigs = new Map();
-  frame.collectedSigs.set(normalizeId(workingReplica.signerId), localSignatures);
-  if (round && round.height === frame.height && normalizeId(round.frameHash) === normalizeId(frame.hash)) {
+  frame.collectedSigs.set(normalizeEntityRef(workingReplica.signerId), localSignatures);
+  if (round && round.height === frame.height && normalizeEntityRef(round.frameHash) === normalizeEntityRef(frame.hash)) {
     round.hankoReleased = true;
     round.commitQC = cloneEntityBftQC(commitQC);
   }
   frame.commitQC = cloneEntityBftQC(commitQC);
-  if (workingReplica.proposal && normalizeId(workingReplica.proposal.hash) === normalizeId(frame.hash)) {
+  if (workingReplica.proposal && normalizeEntityRef(workingReplica.proposal.hash) === normalizeEntityRef(frame.hash)) {
     workingReplica.proposal.collectedSigs = frame.collectedSigs;
     workingReplica.proposal.commitQC = cloneEntityBftQC(commitQC);
   }
@@ -203,7 +202,7 @@ const installPrepareLock = (replica: EntityReplica, prepareQC: EntityBftQC, fram
   const current = replica.lockedQC;
   if (!current || prepareQC.height > current.height || prepareQC.view >= current.view) {
     replica.lockedQC = cloneEntityBftQC(prepareQC);
-    if (frame && normalizeId(frame.hash) === normalizeId(prepareQC.frameHash)) {
+    if (frame && normalizeEntityRef(frame.hash) === normalizeEntityRef(prepareQC.frameHash)) {
       replica.lockedFrame = stripFrameForLockEvidence(frame);
     }
   }
@@ -218,7 +217,7 @@ export const advanceBftRound = async (
 ): Promise<ApplyEntityInputResult | null> => {
   const { env, workingReplica } = context;
   const round = workingReplica.bftRound;
-  if (!round || round.height !== frame.height || normalizeId(round.frameHash) !== normalizeId(frame.hash)) {
+  if (!round || round.height !== frame.height || normalizeEntityRef(round.frameHash) !== normalizeEntityRef(frame.hash)) {
     return null;
   }
   const validators = authorityConfig.validators;
@@ -231,7 +230,7 @@ export const advanceBftRound = async (
     workingReplica.lastConsensusProgressAt = env.state.timestamp;
   }
   if (round.prepareQC && !round.commitQC && getLocalViewFence(workingReplica, frame.height) <= round.view) {
-    const localId = normalizeId(workingReplica.signerId);
+    const localId = normalizeEntityRef(workingReplica.signerId);
     if (!round.commitVotes.has(localId) && recordLocalBftVote(workingReplica, 'commit', frame.height, round.view, frame.hash)) {
       const commitVote = await signEntityBftVote(
         env,
@@ -261,7 +260,7 @@ const addVoteToRoundMap = (
   voterId: string,
   signature: string,
 ): 'added' | 'duplicate' | 'equivocation' => {
-  const key = normalizeId(voterId);
+  const key = normalizeEntityRef(voterId);
   const existing = votes.get(key);
   if (existing !== undefined) return existing === signature ? 'duplicate' : 'equivocation';
   votes.set(key, signature);
@@ -281,21 +280,21 @@ export const initBftRoundForProposal = (
   const round: EntityBftRoundState = {
     height: frame.height,
     view,
-    boardHash: normalizeId(boardHash),
+    boardHash: normalizeEntityRef(boardHash),
     parentFrameHash: frame.parentFrameHash,
-    frameHash: normalizeId(frame.hash),
+    frameHash: normalizeEntityRef(frame.hash),
     prepareVotes: new Map(),
     commitVotes: new Map(),
   };
   for (const vote of initialVotes) {
     const target = vote.phase === 'prepare' ? round.prepareVotes : round.commitVotes;
-    target.set(normalizeId(vote.voterId), vote.signature);
+    target.set(normalizeEntityRef(vote.voterId), vote.signature);
   }
   const remaining: EntityBftVote[] = [];
   for (const vote of buffered) {
     if (
       vote.view === round.view &&
-      normalizeId(vote.frameHash) === round.frameHash &&
+      normalizeEntityRef(vote.frameHash) === round.frameHash &&
       verifyEntityBftVote(env, authorityConfig, boardHash, vote)
     ) {
       addVoteToRoundMap(vote.phase === 'prepare' ? round.prepareVotes : round.commitVotes, vote.voterId, vote.signature);
@@ -303,10 +302,10 @@ export const initBftRoundForProposal = (
       remaining.push(vote);
     }
   }
-  if (replica.lockedQC?.height === frame.height && replica.lockedQC.view === round.view && normalizeId(replica.lockedQC.frameHash) === round.frameHash) {
+  if (replica.lockedQC?.height === frame.height && replica.lockedQC.view === round.view && normalizeEntityRef(replica.lockedQC.frameHash) === round.frameHash) {
     round.prepareQC = cloneEntityBftQC(replica.lockedQC);
   }
-  if (replica.commitQC?.height === frame.height && normalizeId(replica.commitQC.frameHash) === round.frameHash) {
+  if (replica.commitQC?.height === frame.height && normalizeEntityRef(replica.commitQC.frameHash) === round.frameHash) {
     round.commitQC = cloneEntityBftQC(replica.commitQC);
   }
   if (remaining.length > 0) round.bufferedVotes = remaining;
@@ -319,13 +318,13 @@ const bufferOutOfOrderVote = (
 ): ApplyEntityInputResult => {
   const { workingReplica } = context;
   const existing = workingReplica.bftRound?.height === vote.height ? [...(workingReplica.bftRound.bufferedVotes ?? [])] : [];
-  const voter = normalizeId(vote.voterId);
+  const voter = normalizeEntityRef(vote.voterId);
   const conflict = existing.find(
-    item => item.phase === vote.phase && item.view === vote.view && normalizeId(item.voterId) === voter &&
-      (normalizeId(item.frameHash) !== normalizeId(vote.frameHash) || item.signature !== vote.signature),
+    item => item.phase === vote.phase && item.view === vote.view && normalizeEntityRef(item.voterId) === voter &&
+      (normalizeEntityRef(item.frameHash) !== normalizeEntityRef(vote.frameHash) || item.signature !== vote.signature),
   );
   if (conflict) return rejectEntityConsensusInput(context, 'BFT_BUFFERED_VOTE_EQUIVOCATION');
-  const dup = existing.some(item => item.phase === vote.phase && item.view === vote.view && normalizeId(item.voterId) === voter);
+  const dup = existing.some(item => item.phase === vote.phase && item.view === vote.view && normalizeEntityRef(item.voterId) === voter);
   if (!dup && existing.length < LIMITS.MAX_VALIDATORS * 2) {
     existing.push(cloneEntityBftVote(vote));
     if (workingReplica.bftRound && workingReplica.bftRound.height === vote.height) {
@@ -334,9 +333,9 @@ const bufferOutOfOrderVote = (
       workingReplica.bftRound = {
         height: vote.height,
         view: vote.view,
-        boardHash: normalizeId(vote.boardHash),
+        boardHash: normalizeEntityRef(vote.boardHash),
         parentFrameHash: vote.parentFrameHash,
-        frameHash: normalizeId(vote.frameHash),
+        frameHash: normalizeEntityRef(vote.frameHash),
         prepareVotes: new Map(),
         commitVotes: new Map(),
         bufferedVotes: existing,
@@ -358,13 +357,13 @@ const handleIncomingBftVote = async (
     execution &&
     proposal.height === vote.height &&
     effectiveProposalView(proposal) === vote.view &&
-    normalizeId(proposal.hash) === normalizeId(vote.frameHash),
+    normalizeEntityRef(proposal.hash) === normalizeEntityRef(vote.frameHash),
   );
   if (!matchingProposal || !proposal || !execution || !workingReplica.bftRound) {
     if (proposal && execution && vote.height === proposal.height) {
       const activeView = effectiveProposalView(proposal);
       if (vote.view < activeView) return noopEntityConsensusInput(context, 'BFT_VOTE_STALE_VIEW');
-      if (vote.view === activeView && normalizeId(vote.frameHash) !== normalizeId(proposal.hash)) {
+      if (vote.view === activeView && normalizeEntityRef(vote.frameHash) !== normalizeEntityRef(proposal.hash)) {
         return rejectEntityConsensusInput(context, 'BFT_VOTE_FRAME_MISMATCH');
       }
     }
@@ -388,11 +387,11 @@ const handleIncomingBftQC = async (
   const proposal = workingReplica.proposal;
   const execution = proposal ? getValidatorExecutionForFrame(workingReplica, proposal) : undefined;
   const matchingProposal = Boolean(
-    proposal && execution && proposal.height === qc.height && normalizeId(proposal.hash) === normalizeId(qc.frameHash),
+    proposal && execution && proposal.height === qc.height && normalizeEntityRef(proposal.hash) === normalizeEntityRef(qc.frameHash),
   );
   const authConfig = matchingProposal && execution ? execution.state.config : workingReplica.state.config;
   const boardHash = computeAuthorityBoardHash(env, authConfig);
-  if (normalizeId(qc.boardHash) !== boardHash) {
+  if (normalizeEntityRef(qc.boardHash) !== boardHash) {
     return deferEntityConsensusInput(context, 'BFT_QC_BOARD_WAIT');
   }
   if (qc.parentFrameHash !== getPrevFrameHash(workingReplica.state)) {
@@ -423,7 +422,7 @@ export const handleEntityBftMessage = async (
   if (!message) return null;
   const { workingReplica } = context;
   const payload = message.kind === 'vote' ? message.vote : message.qc;
-  if (normalizeId(payload.entityId) !== normalizeId(workingReplica.state.entityId)) {
+  if (normalizeEntityRef(payload.entityId) !== normalizeEntityRef(workingReplica.state.entityId)) {
     return rejectEntityConsensusInput(context, 'BFT_MESSAGE_ENTITY_MISMATCH');
   }
   if (payload.height <= workingReplica.state.height) {
@@ -449,8 +448,8 @@ export const reemitActiveBftProgress = async (
 ): Promise<ApplyEntityInputResult | null> => {
   const { workingReplica } = context;
   const round = workingReplica.bftRound;
-  const localId = normalizeId(workingReplica.signerId);
-  if (!round || round.height !== frame.height || normalizeId(round.frameHash) !== normalizeId(frame.hash)) {
+  const localId = normalizeEntityRef(workingReplica.signerId);
+  if (!round || round.height !== frame.height || normalizeEntityRef(round.frameHash) !== normalizeEntityRef(frame.hash)) {
     return null;
   }
   const validators = execution.state.config.validators;

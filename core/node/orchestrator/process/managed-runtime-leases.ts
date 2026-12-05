@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { scheduler } from 'node:timers/promises';
+import { errorMessage } from '../../../support/boundary-guards';
 import { createStructuredLogger } from '../../../support/logger';
 import {
   requireBoundaryInteger,
@@ -23,8 +24,6 @@ type ManagedRuntimeLeaseManagerConfig = {
   ownerId: string;
   processOps?: ManagedProcessOps;
 };
-
-const formatError = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 const managedLeaseLog = createStructuredLogger('orchestrator.managed_leases');
 
@@ -75,7 +74,7 @@ const isPidAlive = (pid: number, ops: ManagedProcessOps = defaultProcessOps): bo
     const code = (error as NodeJS.ErrnoException)?.code;
     if (code === 'ESRCH') return false;
     if (code === 'EPERM') return true;
-    throw new Error(`MANAGED_RUNTIME_PID_PROBE_FAILED:pid=${pid}:error=${formatError(error)}`, {
+    throw new Error(`MANAGED_RUNTIME_PID_PROBE_FAILED:pid=${pid}:error=${errorMessage(error)}`, {
       cause: error,
     });
   }
@@ -126,7 +125,7 @@ export const killManagedProcessIds = async (
     try {
       ops.kill(pid, 'SIGTERM');
     } catch (error) {
-      managedLeaseLog.warn('stale_process.sigterm_failed', { label, pid, error: formatError(error) });
+      managedLeaseLog.warn('stale_process.sigterm_failed', { label, pid, error: errorMessage(error) });
     }
   }
   await ops.sleep(1_000);
@@ -135,7 +134,7 @@ export const killManagedProcessIds = async (
     try {
       ops.kill(pid, 'SIGKILL');
     } catch (error) {
-      managedLeaseLog.warn('stale_process.sigkill_failed', { label, pid, error: formatError(error) });
+      managedLeaseLog.warn('stale_process.sigkill_failed', { label, pid, error: errorMessage(error) });
     }
   }
   await ops.sleep(200);
@@ -174,7 +173,7 @@ export const readManagedProcessTable = async (
     child.on('error', error => {
       if (settled) return;
       settled = true;
-      reject(new Error(`MANAGED_PROCESS_TABLE_SPAWN_FAILED:${formatError(error)}`, { cause: error }));
+      reject(new Error(`MANAGED_PROCESS_TABLE_SPAWN_FAILED:${errorMessage(error)}`, { cause: error }));
     });
     child.on('close', (code, signal) => {
       if (settled) return;
@@ -233,7 +232,7 @@ export const createManagedRuntimeLeaseManager = (config: ManagedRuntimeLeaseMana
       }
       return null;
     } catch (error) {
-      throw new Error(`MANAGED_RUNTIME_LEASE_INVALID:path=${path}:error=${formatError(error)}`, { cause: error });
+      throw new Error(`MANAGED_RUNTIME_LEASE_INVALID:path=${path}:error=${errorMessage(error)}`, { cause: error });
     }
   };
 

@@ -1,4 +1,5 @@
 import type { JurisdictionConfig } from '../../../../entity/types';
+import { raisePrefixedError } from '../../../../support/boundary-guards';
 import type { CertifiedBoardRecord } from '../../../../types/entity-board-registry';
 import {
   buildCarriedProvenValues,
@@ -60,21 +61,17 @@ type StorageProvenValues = {
   storedActionNonce: bigint;
 };
 
-const fail = (code: string, detail = ''): never => {
-  throw new Error(`PROVEN_VALUES_${code}${detail ? `:${detail}` : ''}`);
-};
-
 /** Storage side: only proven queue words, counters and generations. */
 export const debtViewFromStorage = (anchor: OutDebtStorageAnchor, entityId: string): EntityDebtAnchorView => {
   const entity = provenValuesBytes32(entityId, 'entity');
-  const own = anchor.debtors.get(entity) ?? fail('DEBT_ENTITY_MISSING', entity);
+  const own = anchor.debtors.get(entity) ?? raisePrefixedError('PROVEN_VALUES', 'DEBT_ENTITY_MISSING', entity);
   const leavesOf = (debtor: string, predicate: (creditor: string) => boolean, counterparty: (creditor: string) => string): DebtAnchorLeaf[] => {
-    const view = anchor.debtors.get(debtor) ?? fail('DEBT_ENTITY_MISSING', debtor);
+    const view = anchor.debtors.get(debtor) ?? raisePrefixedError('PROVEN_VALUES', 'DEBT_ENTITY_MISSING', debtor);
     const leaves: DebtAnchorLeaf[] = [];
     for (const [tokenId, queue] of view.byToken) {
       for (const entry of queue.entries) {
         if (!predicate(entry.creditor)) continue;
-        const generation = view.generations.get(tokenId)?.get(entry.index) ?? fail('DEBT_GENERATION_MISSING', `${debtor}:${tokenId}:${entry.index}`);
+        const generation = view.generations.get(tokenId)?.get(entry.index) ?? raisePrefixedError('PROVEN_VALUES', 'DEBT_GENERATION_MISSING', `${debtor}:${tokenId}:${entry.index}`);
         leaves.push({ counterparty: counterparty(entry.creditor), tokenId, index: entry.index, amount: entry.amount, generation });
       }
     }
@@ -108,7 +105,7 @@ export const readEntityProvenValuesFromStorage = async (input: {
     depositoryAddress: String(input.jurisdiction.depositoryAddress ?? ''),
     blockNumber: input.blockNumber,
     authenticatedBlockHash: input.authenticatedBlockHash,
-    fail,
+    fail: (code, detail) => raisePrefixedError('PROVEN_VALUES', code, detail),
   });
   const [board, reserves, actionNonces, debts] = await Promise.all([
     readCertifiedBoardAnchor({
@@ -142,8 +139,8 @@ export const readEntityProvenValuesFromStorage = async (input: {
       base,
     }),
   ]);
-  const batchNonce = reserves.batchNonces.get(entityId) ?? fail('NONCE_MISSING', `batch:${entityId}`);
-  const storedActionNonce = actionNonces.get(entityId) ?? fail('NONCE_MISSING', `action:${entityId}`);
+  const batchNonce = reserves.batchNonces.get(entityId) ?? raisePrefixedError('PROVEN_VALUES', 'NONCE_MISSING', `batch:${entityId}`);
+  const storedActionNonce = actionNonces.get(entityId) ?? raisePrefixedError('PROVEN_VALUES', 'NONCE_MISSING', `action:${entityId}`);
   const values = buildProvenValuesRoot({
     jurisdiction: input.jurisdiction,
     entityId,
@@ -159,8 +156,8 @@ export const readEntityProvenValuesFromStorage = async (input: {
     tokenCount: base.tokenCount,
     header: { anchorHeight: input.blockNumber, anchorBlockHash: base.authenticatedBlockHash, stateRoot: base.stateRoot },
     boardRecords: [...board.records.values()],
-    reserves: reserves.reserves.get(entityId) ?? fail('RESERVE_ENTITY_MISSING', entityId),
-    debts: debts.debtors.get(entityId) ?? fail('DEBT_ENTITY_MISSING', entityId),
+    reserves: reserves.reserves.get(entityId) ?? raisePrefixedError('PROVEN_VALUES', 'RESERVE_ENTITY_MISSING', entityId),
+    debts: debts.debtors.get(entityId) ?? raisePrefixedError('PROVEN_VALUES', 'DEBT_ENTITY_MISSING', entityId),
     batchNonce,
     storedActionNonce,
   };
@@ -204,6 +201,6 @@ export const readJHistoryAnchorStartFromStorage = async (input: {
     blockHash: read.header.anchorBlockHash,
     values,
   });
-  if (carried.root !== read.values.root) fail('ANCHOR_CARRIED_ROOT_MISMATCH', `${carried.root}:${read.values.root}`);
+  if (carried.root !== read.values.root) raisePrefixedError('PROVEN_VALUES', 'ANCHOR_CARRIED_ROOT_MISMATCH', `${carried.root}:${read.values.root}`);
   return { kind: 'anchor', header: read.header, values };
 };

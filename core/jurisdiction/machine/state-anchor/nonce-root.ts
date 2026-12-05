@@ -1,4 +1,5 @@
 import { ethers } from 'ethers';
+import { raisePrefixedError } from '../../../support/boundary-guards';
 
 import type { EntityState } from '../../../entity/types';
 
@@ -19,24 +20,20 @@ const FOUNDATION_ENTITY_ID = ethers.toBeHex(1n, 32).toLowerCase();
 const NONCE_ANCHOR_DOMAIN = ethers.keccak256(ethers.toUtf8Bytes('xln:j-nonce-anchor:v1')).toLowerCase();
 const ABI = ethers.AbiCoder.defaultAbiCoder();
 
-const fail = (code: string, detail = ''): never => {
-  throw new Error(`NONCE_ANCHOR_${code}${detail ? `:${detail}` : ''}`);
-};
-
 const entityKey = (value: string): string => {
   const normalized = String(value).toLowerCase();
-  if (!/^0x[0-9a-f]{64}$/.test(normalized)) fail('ENTITY_INVALID', String(value));
+  if (!/^0x[0-9a-f]{64}$/.test(normalized)) raisePrefixedError('NONCE_ANCHOR', 'ENTITY_INVALID', String(value));
   return normalized;
 };
 
 export const buildNonceAnchorRoot = (views: Iterable<EntityNonceView>): string => {
   const leaves = [...views].map(view => ({ ...view, entityId: entityKey(view.entityId) }))
     .sort((left, right) => (left.entityId < right.entityId ? -1 : left.entityId > right.entityId ? 1 : 0));
-  if (new Set(leaves.map(leaf => leaf.entityId)).size !== leaves.length) fail('ENTITY_DUPLICATE');
+  if (new Set(leaves.map(leaf => leaf.entityId)).size !== leaves.length) raisePrefixedError('NONCE_ANCHOR', 'ENTITY_DUPLICATE');
   return ethers.keccak256(ABI.encode(
     ['bytes32', 'tuple(bytes32,uint256,bool,uint256)[]'],
     [NONCE_ANCHOR_DOMAIN, leaves.map(leaf => {
-      if ((leaf.entityId === FOUNDATION_ENTITY_ID) !== (leaf.actionNonce === null)) fail('FOUNDATION_SCOPE', leaf.entityId);
+      if ((leaf.entityId === FOUNDATION_ENTITY_ID) !== (leaf.actionNonce === null)) raisePrefixedError('NONCE_ANCHOR', 'FOUNDATION_SCOPE', leaf.entityId);
       return [leaf.entityId, leaf.batchNonce, leaf.actionNonce !== null, leaf.actionNonce ?? 0n];
     })],
   )).toLowerCase();
@@ -48,9 +45,9 @@ export const nonceViewFromFold = (
 ): EntityNonceView => {
   const entityId = entityKey(state.entityId);
   const batchNonce = state.jBatchState?.entityNonce ?? 0;
-  if (!Number.isSafeInteger(batchNonce) || batchNonce < 0) fail('LOCAL_BATCH_NONCE_INVALID', `${entityId}:${String(batchNonce)}`);
+  if (!Number.isSafeInteger(batchNonce) || batchNonce < 0) raisePrefixedError('NONCE_ANCHOR', 'LOCAL_BATCH_NONCE_INVALID', `${entityId}:${String(batchNonce)}`);
   const confirmed = state.entityRegistryActionState?.confirmedNonce ?? 0n;
-  if (typeof confirmed !== 'bigint' || confirmed < 0n) fail('LOCAL_ACTION_NONCE_INVALID', entityId);
+  if (typeof confirmed !== 'bigint' || confirmed < 0n) raisePrefixedError('NONCE_ANCHOR', 'LOCAL_ACTION_NONCE_INVALID', entityId);
   return { entityId, batchNonce: BigInt(batchNonce), actionNonce: entityId === FOUNDATION_ENTITY_ID ? null : confirmed };
 };
 

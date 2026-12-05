@@ -10,12 +10,11 @@ import { cloneIsolatedProposedEntityFrame } from '../../state/input-clone';
 import { hasQueuedOrPendingAccountWork } from '../account/work-index';
 import { hasActionableSettlementContinuation } from '../account/settlement-continuation';
 import { cloneEntityBftQC } from './bft-votes';
+import { normalizeEntityRef } from '../../../support/boundary-guards';
 
 const ENTITY_LEADER_TIMEOUT_BASE_MS = 10_000;
 const ENTITY_LEADER_TIMEOUT_MAX_MS = 60_000;
 export const ENTITY_J_SUBMIT_RETRY_MS = 60_000;
-
-const normalizeSignerId = (value: string): string => value.trim().toLowerCase();
 
 /**
  * Exact pre-frame authority projection used by both live consensus and durable
@@ -28,11 +27,11 @@ export type EntityLeaderStateView = Pick<
 >;
 
 const validatorShares = (config: ConsensusConfig, normalizedId: string): bigint => {
-  return Object.entries(config.shares).find(([signerId]) => normalizeSignerId(signerId) === normalizedId)?.[1] ?? 0n;
+  return Object.entries(config.shares).find(([signerId]) => normalizeEntityRef(signerId) === normalizedId)?.[1] ?? 0n;
 };
 
 export const getEntityLeaderOrder = (config: ConsensusConfig): string[] => {
-  const validators = config.validators.map(normalizeSignerId);
+  const validators = config.validators.map(normalizeEntityRef);
   const ceo = validators[0];
   if (!ceo) return [];
   const successors = validators.slice(1).sort((left, right) => {
@@ -48,7 +47,7 @@ export const getEntityLeaderState = (state: EntityLeaderStateView): EntityLeader
   const order = getEntityLeaderOrder(state.config);
   const ceo = order[0];
   if (!ceo) throw new Error(`ENTITY_LEADER_MISSING: entity=${state.entityId}`);
-  const active = normalizeSignerId(state.leaderState?.activeValidatorId ?? ceo);
+  const active = normalizeEntityRef(state.leaderState?.activeValidatorId ?? ceo);
   if (!order.includes(active)) {
     throw new Error(`ENTITY_LEADER_NOT_VALIDATOR: entity=${state.entityId} leader=${active}`);
   }
@@ -61,7 +60,7 @@ export const getEntityLeaderState = (state: EntityLeaderStateView): EntityLeader
 
 const getNextLeaderId = (order: readonly string[], currentLeaderId: string): string => {
   if (order.length < 2) return order[0] ?? '';
-  const activeIndex = order.indexOf(normalizeSignerId(currentLeaderId));
+  const activeIndex = order.indexOf(normalizeEntityRef(currentLeaderId));
   if (activeIndex <= 0) return order[1]!;
   return order[1 + (activeIndex % (order.length - 1))]!;
 };
@@ -86,7 +85,7 @@ export const getNextEntityFailoverLeader = (state: EntityLeaderStateView): strin
   getNextLeaderId(getEntityLeaderOrder(state.config), getEntityLeaderState(state).activeValidatorId);
 
 export const isEntityActiveLeader = (replica: EntityReplica): boolean =>
-  getEntityLeaderState(replica.state).activeValidatorId === normalizeSignerId(replica.signerId);
+  getEntityLeaderState(replica.state).activeValidatorId === normalizeEntityRef(replica.signerId);
 
 export const getReplicaProposalLeader = (replica: EntityReplica): EntityLeaderState => {
   const certificate = replica.pendingLeaderCertificate;
@@ -101,7 +100,7 @@ export const getReplicaProposalLeader = (replica: EntityReplica): EntityLeaderSt
 };
 
 export const isReplicaProposalLeader = (replica: EntityReplica): boolean =>
-  getReplicaProposalLeader(replica).activeValidatorId === normalizeSignerId(replica.signerId);
+  getReplicaProposalLeader(replica).activeValidatorId === normalizeEntityRef(replica.signerId);
 
 export const getEntityLeaderTimeoutMs = (nextView: number): number =>
   Math.min(ENTITY_LEADER_TIMEOUT_MAX_MS, ENTITY_LEADER_TIMEOUT_BASE_MS * Math.max(1, Math.floor(nextView)));
@@ -111,9 +110,9 @@ export const buildEntityLeaderVoteBody = (
   currentLeader: EntityLeaderState = getEntityLeaderState(state),
 ): EntityLeaderTimeoutVoteBody => {
   const order = getEntityLeaderOrder(state.config);
-  const activeValidatorId = normalizeSignerId(currentLeader.activeValidatorId);
+  const activeValidatorId = normalizeEntityRef(currentLeader.activeValidatorId);
   return {
-    entityId: normalizeSignerId(state.entityId),
+    entityId: normalizeEntityRef(state.entityId),
     targetHeight: state.height + 1,
     previousFrameHash: state.height === 0 ? 'genesis' : String(state.prevFrameHash || ''),
     fromView: currentLeader.view,
@@ -127,13 +126,13 @@ export const buildReplicaLeaderVoteBody = (replica: EntityReplica): EntityLeader
   buildEntityLeaderVoteBody(replica.state, getReplicaProposalLeader(replica));
 
 const leaderVoteFields = (vote: EntityLeaderTimeoutVoteBody): EntityLeaderTimeoutVoteBody => ({
-  entityId: normalizeSignerId(vote.entityId),
+  entityId: normalizeEntityRef(vote.entityId),
   targetHeight: vote.targetHeight,
   previousFrameHash: vote.previousFrameHash,
   fromView: vote.fromView,
   toView: vote.toView,
-  previousLeaderId: normalizeSignerId(vote.previousLeaderId),
-  nextLeaderId: normalizeSignerId(vote.nextLeaderId),
+  previousLeaderId: normalizeEntityRef(vote.previousLeaderId),
+  nextLeaderId: normalizeEntityRef(vote.nextLeaderId),
 });
 
 export const buildPreparedFrameEvidence = (frame: EntityFrame | undefined): EntityFrame | undefined => {
@@ -179,7 +178,7 @@ export const assertEntityLeaderVoteMatchesState = (
 ): void => {
   const committed = getEntityLeaderState(state);
   const expectedPrefix = {
-    entityId: normalizeSignerId(state.entityId),
+    entityId: normalizeEntityRef(state.entityId),
     targetHeight: state.height + 1,
     previousFrameHash: state.height === 0 ? 'genesis' : String(state.prevFrameHash || ''),
   };
@@ -190,11 +189,11 @@ export const assertEntityLeaderVoteMatchesState = (
     vote.fromView >= Math.max(committed.view, minFromView);
   if (
     !validView ||
-    normalizeSignerId(vote.entityId) !== expectedPrefix.entityId ||
+    normalizeEntityRef(vote.entityId) !== expectedPrefix.entityId ||
     vote.targetHeight !== expectedPrefix.targetHeight ||
     vote.previousFrameHash !== expectedPrefix.previousFrameHash ||
-    normalizeSignerId(vote.previousLeaderId) !== getLeaderIdForView(state, vote.fromView) ||
-    normalizeSignerId(vote.nextLeaderId) !== getLeaderIdForView(state, vote.toView)
+    normalizeEntityRef(vote.previousLeaderId) !== getLeaderIdForView(state, vote.fromView) ||
+    normalizeEntityRef(vote.nextLeaderId) !== getLeaderIdForView(state, vote.toView)
   ) {
     const floorLeader =
       minFromView > committed.view
@@ -233,7 +232,7 @@ export const buildEntityLeaderCertificate = (
   votes: Map<string, EntityLeaderTimeoutVote>,
 ): EntityLeaderCertificate => {
   const canonicalVotes = Array.from(votes.entries())
-    .map(([signerId, vote]) => [normalizeSignerId(signerId), vote] as const)
+    .map(([signerId, vote]) => [normalizeEntityRef(signerId), vote] as const)
     .sort(([left], [right]) => compareStableText(left, right));
   const preparedVotes = canonicalVotes.some(([, vote]) => vote.preparedFrame || vote.highQC)
     ? new Map<string, EntityLeaderTimeoutVote>(
@@ -243,7 +242,7 @@ export const buildEntityLeaderCertificate = (
             signerId,
             {
               ...leaderVoteFields(vote),
-              voterId: normalizeSignerId(vote.voterId),
+              voterId: normalizeEntityRef(vote.voterId),
               signature: vote.signature,
               ...(preparedFrame ? { preparedFrame } : {}),
               ...(vote.highQC ? { highQC: cloneEntityBftQC(vote.highQC) } : {}),

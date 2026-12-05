@@ -1,4 +1,5 @@
 import type { PaybookEntry } from '../../entity/types';
+import { hasNonEmptyString } from '../../support/boundary-guards';
 
 type InboundPayment = PaybookEntry & Required<Pick<PaybookEntry, 'inboundEntity'>>;
 type OutboundPayment = PaybookEntry & Required<Pick<PaybookEntry, 'outboundEntity'>>;
@@ -12,14 +13,11 @@ export type SecretAckPendingPayment = InboundPayment & {
   secretAckDeadlineAt: number;
 };
 
-const hasText = (value: string | undefined): value is string =>
-  typeof value === 'string' && value.length > 0;
-
 export const hasInboundPayment = (entry: PaybookEntry): entry is InboundPayment =>
-  hasText(entry.inboundEntity);
+  hasNonEmptyString(entry.inboundEntity);
 
 const hasOutboundPayment = (entry: PaybookEntry): entry is OutboundPayment =>
-  hasText(entry.outboundEntity);
+  hasNonEmptyString(entry.outboundEntity);
 
 export const isForwardingPayment = (
   entry: PaybookEntry,
@@ -28,7 +26,7 @@ export const isForwardingPayment = (
 export const isSecretAckPendingPayment = (
   entry: PaybookEntry,
 ): entry is SecretAckPendingPayment => hasInboundPayment(entry)
-  && hasText(entry.secret)
+  && hasNonEmptyString(entry.secret)
   && entry.secretAckPending === true
   && Number.isSafeInteger(entry.secretAckStartedAt)
   && Number.isSafeInteger(entry.secretAckDeadlineAt)

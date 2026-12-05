@@ -6,11 +6,10 @@ import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import { getCreditRequestCapForToken } from '../../../../account/config/defaults';
 import { deriveDelta } from '../../../../account/utils';
+import { normalizeEntityRef } from '../../../../support/boundary-guards';
 import type { AccountTxTarget } from './orderbook/queue';
 
 const CREDIT_REQUEST_ID_RE = /^credit-[0-9a-f]{16}$/;
-
-const normalized = (value: unknown): string => String(value || '').trim().toLowerCase();
 
 type CreditRequestResult = {
   newState: EntityState;
@@ -35,7 +34,7 @@ export const handleRequestCreditEntityTx = (
   entityTx: Extract<EntityTx, { type: 'requestCredit' }>,
   mutableFrameState = false,
 ): CreditRequestResult => {
-  const counterpartyId = normalized(entityTx.data.counterpartyEntityId);
+  const counterpartyId = normalizeEntityRef(entityTx.data.counterpartyEntityId);
   if (!counterpartyId || !entityState.accounts.has(counterpartyId)) {
     throw new Error(`CREDIT_REQUEST_ACCOUNT_MISSING:${counterpartyId || 'missing'}`);
   }
@@ -44,7 +43,7 @@ export const handleRequestCreditEntityTx = (
   if (amount <= 0n) throw new Error('CREDIT_REQUEST_AMOUNT_MUST_BE_POSITIVE');
   const tx: AccountTx = {
     type: 'credit_request',
-    data: { requestId, requesterEntityId: normalized(entityState.entityId), tokenId, amount },
+    data: { requestId, requesterEntityId: normalizeEntityRef(entityState.entityId), tokenId, amount },
   };
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   addMessage(newState, `Credit requested: ${amount} token=${tokenId}`);
@@ -73,10 +72,10 @@ export function applyCommittedCreditRequestFollowup(
   accountTxs: AccountTxTarget[],
 ): void {
   if (tx.type !== 'credit_request' || state.profile?.isHub !== true) return;
-  const counterpartyId = normalized(counterpartyIdRaw);
+  const counterpartyId = normalizeEntityRef(counterpartyIdRaw);
   const account = state.accounts.get(counterpartyId);
   if (!account) throw new Error(`CREDIT_REQUEST_ACCOUNT_MISSING:${counterpartyIdRaw}`);
-  const proposer = normalized(proposerIsLeft ? account.state.leftEntity : account.state.rightEntity);
+  const proposer = normalizeEntityRef(proposerIsLeft ? account.state.leftEntity : account.state.rightEntity);
   if (proposer !== counterpartyId) return;
   const cap = getCreditRequestCapForToken(asTokenId(tx.data.tokenId));
   if (cap === undefined) return;

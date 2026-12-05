@@ -1,4 +1,5 @@
 import { ethers } from 'ethers';
+import { raisePrefixedError } from '../../../../support/boundary-guards';
 
 import type { JurisdictionConfig } from '../../../../entity/types';
 import { buildReserveAnchorRoot, projectNonZeroReserves } from '../../../machine/state-anchor/reserve-root';
@@ -40,10 +41,6 @@ const DEFAULT_SLOTS_PER_PROOF = 256;
 const DEFAULT_CONCURRENCY = 4;
 const EMPTY_CODE_HASH = ethers.keccak256('0x').toLowerCase();
 
-const fail = (code: string, detail = ''): never => {
-  throw new Error(`RESERVE_ANCHOR_${code}${detail ? `:${detail}` : ''}`);
-};
-
 export const readReserveAnchor = async (input: {
   send: RpcSend;
   jurisdiction: Pick<JurisdictionConfig, 'depositoryAddress'>;
@@ -56,23 +53,23 @@ export const readReserveAnchor = async (input: {
   concurrency?: number;
 }): Promise<ReserveStorageAnchor> => {
   const { send, blockNumber } = input;
-  if (!Number.isSafeInteger(blockNumber) || blockNumber < 0) fail('BLOCK_INVALID', String(blockNumber));
+  if (!Number.isSafeInteger(blockNumber) || blockNumber < 0) raisePrefixedError('RESERVE_ANCHOR', 'BLOCK_INVALID', String(blockNumber));
   const address = ethers.getAddress(String(input.jurisdiction.depositoryAddress ?? ''));
-  const entityIds = input.entityIds.map(entityId => requireAnchorEntityKey(entityId, fail));
-  if (new Set(entityIds).size !== entityIds.length) fail('ENTITY_DUPLICATE');
+  const entityIds = input.entityIds.map(entityId => requireAnchorEntityKey(entityId, (code, detail) => raisePrefixedError('RESERVE_ANCHOR', code, detail)));
+  if (new Set(entityIds).size !== entityIds.length) raisePrefixedError('RESERVE_ANCHOR', 'ENTITY_DUPLICATE');
   const { stateRoot, tokenCount } = await resolveDepositoryAnchorBase({
     send,
     depositoryAddress: address,
     blockNumber,
     authenticatedBlockHash: input.authenticatedBlockHash,
     base: input.base,
-    fail,
+    fail: (code, detail) => raisePrefixedError('RESERVE_ANCHOR', code, detail),
   });
   const prove = async (slots: bigint[]): Promise<Map<bigint, bigint>> => {
     const proven = await readVerifiedGetProof(send, stateRoot, address, slots, blockNumber);
     // A code-less account proves every reserve zero; that is a wrong address.
     if (!proven.account || proven.account.codeHash.toLowerCase() === EMPTY_CODE_HASH) {
-      fail('CONTRACT_MISSING', address);
+      raisePrefixedError('RESERVE_ANCHOR', 'CONTRACT_MISSING', address);
     }
     return proven.storage;
   };
@@ -86,7 +83,7 @@ export const readReserveAnchor = async (input: {
     }
   }
   const perProof = input.slotsPerProof ?? DEFAULT_SLOTS_PER_PROOF;
-  if (!Number.isSafeInteger(perProof) || perProof < 1) fail('SLOTS_PER_PROOF_INVALID', String(perProof));
+  if (!Number.isSafeInteger(perProof) || perProof < 1) raisePrefixedError('RESERVE_ANCHOR', 'SLOTS_PER_PROOF_INVALID', String(perProof));
   const chunks: Array<typeof cells> = [];
   for (let start = 0; start < cells.length; start += perProof) chunks.push(cells.slice(start, start + perProof));
   const chunkValues = new Array<Map<bigint, bigint>>(chunks.length);
@@ -95,7 +92,7 @@ export const readReserveAnchor = async (input: {
     while (nextChunk < chunks.length) {
       const index = nextChunk;
       nextChunk += 1;
-      const chunk = chunks[index] ?? fail('CHUNK_MISSING', String(index));
+      const chunk = chunks[index] ?? raisePrefixedError('RESERVE_ANCHOR', 'CHUNK_MISSING', String(index));
       chunkValues[index] = await prove(chunk.map(cell => cell.slot));
     }
   };
@@ -104,11 +101,11 @@ export const readReserveAnchor = async (input: {
   const reserves = new Map<string, Map<number, bigint>>(entityIds.map(entityId => [entityId, new Map()]));
   const batchNonces = new Map<string, bigint>();
   chunks.forEach((chunk, index) => {
-    const values = chunkValues[index] ?? fail('CHUNK_MISSING', String(index));
+    const values = chunkValues[index] ?? raisePrefixedError('RESERVE_ANCHOR', 'CHUNK_MISSING', String(index));
     for (const cell of chunk) {
-      const value = values.get(cell.slot) ?? fail('SLOT_MISSING', ethers.toBeHex(cell.slot, 32));
+      const value = values.get(cell.slot) ?? raisePrefixedError('RESERVE_ANCHOR', 'SLOT_MISSING', ethers.toBeHex(cell.slot, 32));
       if (cell.tokenId === null) batchNonces.set(cell.entityId, value);
-      else if (value !== 0n) (reserves.get(cell.entityId) ?? fail('ENTITY_MISSING', cell.entityId)).set(cell.tokenId, value);
+      else if (value !== 0n) (reserves.get(cell.entityId) ?? raisePrefixedError('RESERVE_ANCHOR', 'ENTITY_MISSING', cell.entityId)).set(cell.tokenId, value);
     }
   });
   return { blockNumber, stateRoot, tokenCount, reserves, batchNonces, root: buildReserveAnchorRoot(tokenCount, reserves) };
@@ -136,11 +133,11 @@ export const assertEntityReservesMatchAnchor = async (input: {
 }): Promise<ReserveStorageAnchor> => {
   const local = new Map<string, Map<number, bigint>>();
   for (const entity of input.entities) {
-    const entityId = requireAnchorEntityKey(entity.entityId, fail);
+    const entityId = requireAnchorEntityKey(entity.entityId, (code, detail) => raisePrefixedError('RESERVE_ANCHOR', code, detail));
     const projected = projectNonZeroReserves(entity.reserves);
     const existing = local.get(entityId);
     if (existing && describeReserves(existing) !== describeReserves(projected)) {
-      fail('REPLICA_DIVERGENCE', `${input.blockNumber}:${entityId}`);
+      raisePrefixedError('RESERVE_ANCHOR', 'REPLICA_DIVERGENCE', `${input.blockNumber}:${entityId}`);
     }
     local.set(entityId, projected);
   }
@@ -155,12 +152,12 @@ export const assertEntityReservesMatchAnchor = async (input: {
     ...(input.concurrency === undefined ? {} : { concurrency: input.concurrency }),
   });
   for (const [entityId, reserves] of local) {
-    const stored = anchor.reserves.get(entityId) ?? fail('ENTITY_MISSING', entityId);
+    const stored = anchor.reserves.get(entityId) ?? raisePrefixedError('RESERVE_ANCHOR', 'ENTITY_MISSING', entityId);
     if (describeReserves(reserves) !== describeReserves(stored)) {
-      fail('MISMATCH', `${input.blockNumber}:${entityId}:local=${describeReserves(reserves)}:storage=${describeReserves(stored)}`);
+      raisePrefixedError('RESERVE_ANCHOR', 'MISMATCH', `${input.blockNumber}:${entityId}:local=${describeReserves(reserves)}:storage=${describeReserves(stored)}`);
     }
   }
   const localRoot = buildReserveAnchorRoot(anchor.tokenCount, local);
-  if (localRoot !== anchor.root) fail('ROOT_MISMATCH', `${input.blockNumber}:${localRoot}:${anchor.root}`);
+  if (localRoot !== anchor.root) raisePrefixedError('RESERVE_ANCHOR', 'ROOT_MISMATCH', `${input.blockNumber}:${localRoot}:${anchor.root}`);
   return anchor;
 };

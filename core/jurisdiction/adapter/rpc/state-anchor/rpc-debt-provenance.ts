@@ -1,4 +1,5 @@
 import { ethers } from 'ethers';
+import { raisePrefixedError } from '../../../../support/boundary-guards';
 
 import type { DebtEntry } from '../../../../types/finance/debt';
 import {
@@ -21,13 +22,9 @@ type RpcSend = (method: string, params: unknown[]) => Promise<unknown>;
 
 const DEBT_CREATED_TOPIC = ethers.id('DebtCreated(bytes32,bytes32,uint256,(uint256,uint256),uint256,uint256)').toLowerCase();
 
-const fail = (code: string, detail = ''): never => {
-  throw new Error(`DEBT_PROVENANCE_${code}${detail ? `:${detail}` : ''}`);
-};
-
 const rawHex = (value: unknown, field: string): string => {
   const text = String(value ?? '').toLowerCase();
-  if (!/^0x(?:[0-9a-f]{2})+$/.test(text)) fail('FIELD_INVALID', field);
+  if (!/^0x(?:[0-9a-f]{2})+$/.test(text)) raisePrefixedError('DEBT_PROVENANCE', 'FIELD_INVALID', field);
   return text;
 };
 
@@ -43,9 +40,9 @@ const proveTransactionIndex = async (
 ): Promise<number> => {
   const [{ createMPT }, { RLP }] = await Promise.all([import('@ethereumjs/mpt'), import('@ethereumjs/rlp')]);
   const countText = String(await send('eth_getBlockTransactionCountByHash', [blockHash]) ?? '').toLowerCase();
-  if (!/^0x(?:0|[1-9a-f][0-9a-f]*)$/.test(countText)) fail('FIELD_INVALID', 'transactionCount');
+  if (!/^0x(?:0|[1-9a-f][0-9a-f]*)$/.test(countText)) raisePrefixedError('DEBT_PROVENANCE', 'FIELD_INVALID', 'transactionCount');
   const count = Number(BigInt(countText));
-  if (!Number.isSafeInteger(count) || count <= 0) fail('BLOCK_EMPTY', blockHash);
+  if (!Number.isSafeInteger(count) || count <= 0) raisePrefixedError('DEBT_PROVENANCE', 'BLOCK_EMPTY', blockHash);
   const calls = Array.from({ length: count }, (_, index) => ({
     method: 'eth_getRawTransactionByBlockHashAndIndex',
     params: [blockHash, ethers.toQuantity(index)],
@@ -56,20 +53,20 @@ const proveTransactionIndex = async (
   let raws: unknown[] = [];
   if (sendBatch) raws = await sendBatchInChunks(sendBatch, calls, 4);
   else for (const call of calls) raws.push(await send(call.method, call.params));
-  if (raws.length !== count) fail('FIELD_INVALID', `rawTransactions:${raws.length}:${count}`);
+  if (raws.length !== count) raisePrefixedError('DEBT_PROVENANCE', 'FIELD_INVALID', `rawTransactions:${raws.length}:${count}`);
   const trie = await createMPT();
   let found = -1;
   for (let index = 0; index < count; index += 1) {
     const raw = rawHex(raws[index], `rawTransaction:${index}`);
     if (ethers.keccak256(raw).toLowerCase() === txHash) {
-      if (found !== -1) fail('TRANSACTION_DUPLICATE', txHash);
+      if (found !== -1) raisePrefixedError('DEBT_PROVENANCE', 'TRANSACTION_DUPLICATE', txHash);
       found = index;
     }
     await trie.put(RLP.encode(index), ethers.getBytes(raw));
   }
   const computed = ethers.hexlify(trie.root()).toLowerCase();
-  if (computed !== transactionsRoot) fail('TRANSACTIONS_ROOT_MISMATCH', `${transactionsRoot}:${computed}`);
-  if (found === -1) fail('TRANSACTION_NOT_IN_BLOCK', txHash);
+  if (computed !== transactionsRoot) raisePrefixedError('DEBT_PROVENANCE', 'TRANSACTIONS_ROOT_MISMATCH', `${transactionsRoot}:${computed}`);
+  if (found === -1) raisePrefixedError('DEBT_PROVENANCE', 'TRANSACTION_NOT_IN_BLOCK', txHash);
   return found;
 };
 
@@ -79,10 +76,10 @@ const decodeReceiptLogs = (encodedReceipt: string): { status: string; logs: Rece
   const bytes = ethers.getBytes(encodedReceipt);
   const body = (bytes[0] ?? 0xff) < 0x80 ? bytes.slice(1) : bytes;
   const decoded = ethers.decodeRlp(body);
-  if (!Array.isArray(decoded) || decoded.length !== 4 || !Array.isArray(decoded[3])) fail('RECEIPT_SHAPE');
+  if (!Array.isArray(decoded) || decoded.length !== 4 || !Array.isArray(decoded[3])) raisePrefixedError('DEBT_PROVENANCE', 'RECEIPT_SHAPE');
   const fields = decoded as [string, string, string, unknown[]];
   const logs = fields[3].map((entry, index) => {
-    if (!Array.isArray(entry) || entry.length !== 3 || !Array.isArray(entry[1])) fail('RECEIPT_LOG_SHAPE', String(index));
+    if (!Array.isArray(entry) || entry.length !== 3 || !Array.isArray(entry[1])) raisePrefixedError('DEBT_PROVENANCE', 'RECEIPT_LOG_SHAPE', String(index));
     const [address, topics, data] = entry as [string, string[], string];
     return { address: address.toLowerCase(), topics: topics.map(topic => topic.toLowerCase()), data: data.toLowerCase() };
   });
@@ -108,19 +105,19 @@ export const assertDebtCreationProvenance = async (claim: DebtProvenanceClaim): 
   const roots = await readHashBoundHeaderRoots(send, entry.createdAtBlock, blockHash);
   const transactionIndex = await proveTransactionIndex(send, claim.sendBatch, blockHash, roots.transactionsRoot, txHash);
   const receipts = await send('eth_getBlockReceipts', [ethers.toQuantity(entry.createdAtBlock)]);
-  if (!Array.isArray(receipts)) return fail('RECEIPTS_MISSING', String(entry.createdAtBlock));
+  if (!Array.isArray(receipts)) return raisePrefixedError('DEBT_PROVENANCE', 'RECEIPTS_MISSING', String(entry.createdAtBlock));
   const proofs = await createCanonicalReceiptProofs(receipts as CanonicalRpcReceipt[], roots.receiptsRoot);
   const proof = proofs.get(transactionIndex);
-  if (!proof) return fail('RECEIPT_MISSING', `${txHash}:${transactionIndex}`);
+  if (!proof) return raisePrefixedError('DEBT_PROVENANCE', 'RECEIPT_MISSING', `${txHash}:${transactionIndex}`);
   await verifyCanonicalReceiptProof(proof);
   const receipt = decodeReceiptLogs(proof.encodedReceipt);
-  if (receipt.status !== '0x01') fail('RECEIPT_REVERTED', txHash);
+  if (receipt.status !== '0x01') raisePrefixedError('DEBT_PROVENANCE', 'RECEIPT_REVERTED', txHash);
   const created = receipt.logs.filter(log =>
     log.address === depository && log.topics[0] === DEBT_CREATED_TOPIC && log.topics.length === 4 && log.data.length === 2 + 4 * 64);
   const seqWord = word(entry.createdSeq).slice(2);
   const match = created.filter(log => log.data.slice(2 + 3 * 64) === seqWord);
   const log = match.length === 1 ? match[0] : undefined;
-  if (!log) return fail('LOG_MISSING', `${txHash}:seq=${entry.createdSeq}:found=${match.length}`);
+  if (!log) return raisePrefixedError('DEBT_PROVENANCE', 'LOG_MISSING', `${txHash}:seq=${entry.createdSeq}:found=${match.length}`);
   const amount = (BigInt(`0x${log.data.slice(2, 66)}`) << 256n) | BigInt(`0x${log.data.slice(66, 130)}`);
   const debtIndex = BigInt(`0x${log.data.slice(130, 194)}`);
   const expected = [word(BigInt(entry.debtor)), word(BigInt(entry.creditor)), word(BigInt(entry.tokenId))];
@@ -128,7 +125,7 @@ export const assertDebtCreationProvenance = async (claim: DebtProvenanceClaim): 
     log.topics[1] !== expected[0] || log.topics[2] !== expected[1] || log.topics[3] !== expected[2] ||
     amount !== entry.createdAmount || debtIndex !== BigInt(entry.createdDebtIndex)
   ) {
-    fail('LOG_MISMATCH', `${txHash}:seq=${entry.createdSeq}`);
+    raisePrefixedError('DEBT_PROVENANCE', 'LOG_MISMATCH', `${txHash}:seq=${entry.createdSeq}`);
   }
   return transactionIndex;
 };
@@ -149,13 +146,13 @@ export const assertBlockHashInAnchorHistory = async (
   blockNumber: number,
   blockHash: string,
 ): Promise<void> => {
-  if (!(blockNumber < anchor.blockNumber)) fail('HISTORY_NOT_BEFORE_ANCHOR', `${blockNumber}:${anchor.blockNumber}`);
-  if (anchor.blockNumber - blockNumber > HISTORY_SERVE_WINDOW) fail('HISTORY_OUT_OF_WINDOW', `${blockNumber}:${anchor.blockNumber}`);
+  if (!(blockNumber < anchor.blockNumber)) raisePrefixedError('DEBT_PROVENANCE', 'HISTORY_NOT_BEFORE_ANCHOR', `${blockNumber}:${anchor.blockNumber}`);
+  if (anchor.blockNumber - blockNumber > HISTORY_SERVE_WINDOW) raisePrefixedError('DEBT_PROVENANCE', 'HISTORY_OUT_OF_WINDOW', `${blockNumber}:${anchor.blockNumber}`);
   const stateRoot = await readHashBoundStateRoot(send, anchor.blockNumber, anchor.blockHash);
   const slot = BigInt(blockNumber % HISTORY_SERVE_WINDOW);
   const proven = await readVerifiedGetProof(send, stateRoot, HISTORY_STORAGE_ADDRESS, [slot], anchor.blockNumber);
-  if (proven.account?.codeHash.toLowerCase() !== HISTORY_CODE_HASH) fail('HISTORY_CONTRACT_MISSING', HISTORY_STORAGE_ADDRESS);
+  if (proven.account?.codeHash.toLowerCase() !== HISTORY_CODE_HASH) raisePrefixedError('DEBT_PROVENANCE', 'HISTORY_CONTRACT_MISSING', HISTORY_STORAGE_ADDRESS);
   const recorded = proven.storage.get(slot);
-  if (recorded === undefined) return fail('HISTORY_SLOT_MISSING', String(slot));
-  if (word(recorded) !== blockHash.toLowerCase()) fail('HISTORY_HASH_MISMATCH', `${blockNumber}:${blockHash}:${word(recorded)}`);
+  if (recorded === undefined) return raisePrefixedError('DEBT_PROVENANCE', 'HISTORY_SLOT_MISSING', String(slot));
+  if (word(recorded) !== blockHash.toLowerCase()) raisePrefixedError('DEBT_PROVENANCE', 'HISTORY_HASH_MISMATCH', `${blockNumber}:${blockHash}:${word(recorded)}`);
 };

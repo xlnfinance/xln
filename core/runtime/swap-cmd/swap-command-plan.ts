@@ -5,6 +5,7 @@ import type { AccountState } from '../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 import type { EntityTx } from '../../types/entity-tx';
 import type { RuntimeInput } from '../types';
+import { normalizeEntityRef } from '../../support/boundary-guards';
 import {
   planReceiveCapacity,
   readAccountCapacity,
@@ -83,8 +84,6 @@ export type SwapCommandPlan =
   | SameJurisdictionSwapCommandPlan
   | CrossJurisdictionSwapCommandPlan;
 
-const normalizeId = (value: string): string => String(value || '').trim().toLowerCase();
-
 const requirePositiveInteger = (value: number, code: string): number => {
   if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${code}:${value}`);
   return value;
@@ -93,10 +92,10 @@ const requirePositiveInteger = (value: number, code: string): number => {
 const requireParty = (party: SwapCommandParty, label: string): SwapCommandParty => {
   const normalized = {
     ...party,
-    entityId: normalizeId(party.entityId),
-    signerId: normalizeId(party.signerId),
-    hubEntityId: normalizeId(party.hubEntityId),
-    hubSignerId: normalizeId(party.hubSignerId),
+    entityId: normalizeEntityRef(party.entityId),
+    signerId: normalizeEntityRef(party.signerId),
+    hubEntityId: normalizeEntityRef(party.hubEntityId),
+    hubSignerId: normalizeEntityRef(party.hubSignerId),
     jurisdiction: String(party.jurisdiction || '').trim().toLowerCase(),
   };
   if (
@@ -105,8 +104,8 @@ const requireParty = (party: SwapCommandParty, label: string): SwapCommandParty 
     !normalized.hubEntityId ||
     !normalized.hubSignerId ||
     !normalized.jurisdiction ||
-    normalizeId(normalized.entityRoleEvidence?.entityId) !== normalized.entityId ||
-    normalizeId(normalized.hubRoleEvidence?.entityId) !== normalized.hubEntityId ||
+    normalizeEntityRef(normalized.entityRoleEvidence?.entityId) !== normalized.entityId ||
+    normalizeEntityRef(normalized.hubRoleEvidence?.entityId) !== normalized.hubEntityId ||
     normalized.hubRoleEvidence?.isHub !== true ||
     normalized.entityId === normalized.hubEntityId
   ) {

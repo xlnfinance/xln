@@ -24,14 +24,13 @@ import type {
   EntityBftVotedViews,
 } from '../../types';
 import { calculateQuorumPower, isSingleSignerBoard } from '../config-validation';
-
-const normalizeSignerId = (value: string): string => value.trim().toLowerCase();
+import { normalizeEntityRef } from '../../../support/boundary-guards';
 
 /** Exact BFT safety (`2t > W + f`) and crash liveness (`W - t`) bounds for a weighted board. */
 export const computeBoardConsensusBounds = (config: ConsensusConfig): BoardConsensusBounds => {
   const totalWeight = config.validators.reduce((sum, rawId) => {
     const share = Object.entries(config.shares).find(
-      ([signerId]) => normalizeSignerId(signerId) === normalizeSignerId(rawId),
+      ([signerId]) => normalizeEntityRef(signerId) === normalizeEntityRef(rawId),
     )?.[1] ?? 0n;
     return sum + share;
   }, 0n);
@@ -66,12 +65,12 @@ export const buildEntityBftVoteBody = (
   frameHash: string,
 ): EntityBftVoteBody => ({
   phase,
-  entityId: normalizeSignerId(entityId),
-  boardHash: normalizeSignerId(boardHash),
+  entityId: normalizeEntityRef(entityId),
+  boardHash: normalizeEntityRef(boardHash),
   parentFrameHash: String(parentFrameHash),
   height,
   view,
-  frameHash: normalizeSignerId(frameHash),
+  frameHash: normalizeEntityRef(frameHash),
 });
 
 const canonicalBftVoteFields = (body: EntityBftVoteBody): EntityBftVoteBody =>
@@ -95,10 +94,10 @@ export const sameBftVoteBody = (left: EntityBftVoteBody, right: EntityBftVoteBod
   left.phase === right.phase &&
   left.height === right.height &&
   left.view === right.view &&
-  normalizeSignerId(left.entityId) === normalizeSignerId(right.entityId) &&
-  normalizeSignerId(left.boardHash) === normalizeSignerId(right.boardHash) &&
+  normalizeEntityRef(left.entityId) === normalizeEntityRef(right.entityId) &&
+  normalizeEntityRef(left.boardHash) === normalizeEntityRef(right.boardHash) &&
   left.parentFrameHash === right.parentFrameHash &&
-  normalizeSignerId(left.frameHash) === normalizeSignerId(right.frameHash);
+  normalizeEntityRef(left.frameHash) === normalizeEntityRef(right.frameHash);
 
 export const signEntityBftVote = async (
   env: EntityRuntimeContext,
@@ -109,7 +108,7 @@ export const signEntityBftVote = async (
   const digest = hashEntityBftVoteBody(canonical);
   return {
     ...canonical,
-    voterId: normalizeSignerId(signerId),
+    voterId: normalizeEntityRef(signerId),
     signature: await signAccountFrame(env, signerId, digest),
   };
 };
@@ -120,9 +119,9 @@ export const verifyEntityBftVote = (
   expectedBoardHash: string,
   vote: EntityBftVote,
 ): boolean => {
-  if (normalizeSignerId(vote.boardHash) !== normalizeSignerId(expectedBoardHash)) return false;
-  const voterId = normalizeSignerId(vote.voterId);
-  if (!config.validators.some(validator => normalizeSignerId(validator) === voterId)) return false;
+  if (normalizeEntityRef(vote.boardHash) !== normalizeEntityRef(expectedBoardHash)) return false;
+  const voterId = normalizeEntityRef(vote.voterId);
+  if (!config.validators.some(validator => normalizeEntityRef(validator) === voterId)) return false;
   if (!vote.signature) return false;
   return verifyAccountSignature(env, voterId, hashEntityBftVoteBody(vote), vote.signature);
 };
@@ -135,16 +134,16 @@ export const verifyEntityBftQC = (
   expectedPhase?: EntityBftPhase,
 ): boolean => {
   if (expectedPhase && qc.phase !== expectedPhase) return false;
-  if (normalizeSignerId(qc.boardHash) !== normalizeSignerId(expectedBoardHash)) return false;
+  if (normalizeEntityRef(qc.boardHash) !== normalizeEntityRef(expectedBoardHash)) return false;
   if (!(qc.votes instanceof Map) || qc.votes.size === 0) return false;
   const digest = hashEntityBftVoteBody(qc);
   const signers: string[] = [];
   const seen = new Set<string>();
   for (const [rawSignerId, signature] of qc.votes) {
-    const signerId = normalizeSignerId(rawSignerId);
+    const signerId = normalizeEntityRef(rawSignerId);
     if (seen.has(signerId) || !signature) return false;
     seen.add(signerId);
-    if (!config.validators.some(validator => normalizeSignerId(validator) === signerId)) return false;
+    if (!config.validators.some(validator => normalizeEntityRef(validator) === signerId)) return false;
     if (!verifyAccountSignature(env, signerId, digest, signature)) return false;
     signers.push(signerId);
   }
@@ -160,7 +159,7 @@ export const buildEntityBftQC = (
   votes: ReadonlyMap<string, string>,
 ): EntityBftQC => {
   const canonicalEntries = Array.from(votes.entries())
-    .map(([signerId, signature]) => [normalizeSignerId(signerId), signature] as const)
+    .map(([signerId, signature]) => [normalizeEntityRef(signerId), signature] as const)
     .sort(([left], [right]) => compareStableText(left, right));
   return {
     ...canonicalBftVoteFields(body),

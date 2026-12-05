@@ -10,6 +10,7 @@ import { keccakTextHash } from '../../../../protocol/crypto/keccak-text';
 import { safeStringify } from '../../../../protocol/serialization';
 import { assertLendingCovenant, lendingCovenantHash, lendingMaximumAmount, settleLendingPayment, renewDemandSavings, lendingExitAmount } from '../../../../protocol/dispute/lending-covenant';
 import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
+import { normalizeEntityRef } from '../../../../support/boundary-guards';
 
 type LendingAccountTx = Extract<AccountTx, {
   type:
@@ -26,8 +27,6 @@ type LendingResult = ApplyAccountTxResult;
 
 const ENTITY_ID_RE = /^0x[0-9a-f]{64}$/;
 const INTENT_ID_RE = /^(?:lend|borrow|loan)-[0-9a-f]{16}$/;
-
-const normalized = (value: unknown): string => String(value || '').trim().toLowerCase();
 
 const proposerId = (account: AccountReplica, byLeft: boolean): string =>
   byLeft ? account.state.leftEntity : account.state.rightEntity;
@@ -64,7 +63,7 @@ const requireCounterparty = (account: AccountReplica, proposer: string, counterp
 };
 
 const requireIntentId = (value: string, prefix: 'lend' | 'borrow' | 'loan'): void => {
-  const id = normalized(value);
+  const id = normalizeEntityRef(value);
   if (!INTENT_ID_RE.test(id) || !id.startsWith(`${prefix}-`)) {
     throw rejectFailure('LENDING_INTENT_ID_INVALID', `LENDING_INTENT_ID_INVALID:${value}`);
   }
@@ -139,7 +138,7 @@ const applyTermLoanFunding = (
 ): LendingResult => {
   const isSavings = tx.type === 'lending_fund';
   const id = isSavings ? tx.data.positionId : tx.data.loanId;
-  if (id !== normalized(id)) {
+  if (id !== normalizeEntityRef(id)) {
     return accountTxValidationRejected('LENDING_POSITION_ID_NON_CANONICAL', []);
   }
   requireIntentId(id, isSavings ? 'lend' : 'loan');
@@ -228,7 +227,7 @@ const applySavingsCloseRequest = (
   // coupon. Commit that choice in the existing intent root: later retries,
   // ACK delivery or restored payment clocks cannot reprice the authorization.
   // The separate payout nonce still permits exactly one atomic extinguishment.
-  const intentKey = `close:${normalized(tx.data.positionId)}`;
+  const intentKey = `close:${normalizeEntityRef(tx.data.positionId)}`;
   const prior = account.state.lendingIntents.get(intentKey);
   const validPrior =
     covenant.kind === 'demand' ? prior === 'close-request' : prior === 'close-early' || prior === 'close-mature';
@@ -263,10 +262,10 @@ export const handleLendingAccountTx = (
     normalizeInterestBps(tx.data.maxInterestBps);
     requireLendingClock(tx.data.maxLateMs, 'LENDING_MAX_LATE_WINDOW_INVALID');
     requireLendingClock(tx.data.expiresAt + LENDING_TERM_MS[tx.data.termId] + tx.data.maxLateMs, 'LENDING_BORROW_CLOCK_OVERFLOW');
-    if (tx.data.requestId !== normalized(tx.data.requestId) || !Number.isSafeInteger(tx.data.expiresAt) || timestamp >= tx.data.expiresAt) {
+    if (tx.data.requestId !== normalizeEntityRef(tx.data.requestId) || !Number.isSafeInteger(tx.data.expiresAt) || timestamp >= tx.data.expiresAt) {
       return accountTxValidationRejected('LENDING_BORROW_AUTHORIZATION_EXPIRED_OR_INVALID', []);
     }
-    const intentKey = `borrow:${normalized(tx.data.requestId)}`;
+    const intentKey = `borrow:${normalizeEntityRef(tx.data.requestId)}`;
     // A separately signed reuse of a consumed request is sender-caused. Reject
     // exactly this transaction before recording another authorization or draw.
     if (account.state.lendingIntents.has(intentKey))
@@ -281,7 +280,7 @@ export const handleLendingAccountTx = (
     requireRole(account, byLeft, 'borrower', tx.data.borrowerEntityId);
     requireCounterparty(account, tx.data.borrowerEntityId, tx.data.hubEntityId);
     positiveAmount(tx.data.amount, 'LENDING_REPAY');
-    const intentKey = `repay:${normalized(tx.data.loanId)}`;
+    const intentKey = `repay:${normalizeEntityRef(tx.data.loanId)}`;
     requireUnusedIntent(account, intentKey);
     const covenant = account.state.subcontracts.get(tx.data.loanId);
     // The debtor's frame authorizes a debit of this exact claim revision. A
@@ -309,7 +308,7 @@ export const handleLendingAccountTx = (
   requireRole(account, byLeft, 'hub', tx.data.hubEntityId);
   requireCounterparty(account, tx.data.hubEntityId, tx.data.lenderEntityId);
   positiveAmount(tx.data.amount, 'LENDING_CLOSE_PAYOUT');
-  const intentKey = `payout:${normalized(tx.data.positionId)}`;
+  const intentKey = `payout:${normalizeEntityRef(tx.data.positionId)}`;
   requireUnusedIntent(account, intentKey);
   const covenant = account.state.subcontracts.get(tx.data.positionId);
   // Both parties certify the payout and extinguishment together. A token swap,

@@ -1,5 +1,6 @@
 import {
   FinancialDataCorruptionError,
+  rejectUnexpectedKeys,
   validateArray,
   validateObject,
   validateString,
@@ -15,20 +16,6 @@ const OUTCOMES = new Set([
   'terminalFailure',
   'reconciled',
 ]);
-
-const rejectUnexpectedKeys = (
-  value: Record<string, unknown>,
-  allowed: readonly string[],
-  context: string,
-): void => {
-  for (const key of Object.keys(value)) {
-    if (!allowed.includes(key)) {
-      throw new FinancialDataCorruptionError(
-        `${context} has unexpected key "${key}"`,
-      );
-    }
-  }
-};
 
 const validateSafeInteger = (
   value: unknown,

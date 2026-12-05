@@ -1,4 +1,5 @@
 import { ethers } from 'ethers';
+import { raisePrefixedError } from '../../../../support/boundary-guards';
 
 import type { JurisdictionConfig } from '../../../../entity/types';
 import type { DebtEntry } from '../../../../types/finance/debt';
@@ -70,12 +71,8 @@ const DEFAULT_SLOTS_PER_PROOF = 256;
 const EMPTY_CODE_HASH = ethers.keccak256('0x').toLowerCase();
 const WORD = 1n << 256n;
 
-const fail = (code: string, detail = ''): never => {
-  throw new Error(`DEBT_ANCHOR_${code}${detail ? `:${detail}` : ''}`);
-};
-
 const safeIndex = (value: bigint, label: string): number => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) fail('INDEX_INVALID', `${label}:${value.toString()}`);
+  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) raisePrefixedError('DEBT_ANCHOR', 'INDEX_INVALID', `${label}:${value.toString()}`);
   return Number(value);
 };
 
@@ -89,23 +86,23 @@ export const projectOutDebts = (
   entityId: string,
   outDebtsByToken: ReadonlyMap<number, ReadonlyMap<string, DebtEntry>> | undefined,
 ): Map<number, OutDebtStorageEntry[]> => {
-  const debtor = requireAnchorEntityKey(entityId, fail);
+  const debtor = requireAnchorEntityKey(entityId, (code, detail) => raisePrefixedError('DEBT_ANCHOR', code, detail));
   const projected = new Map<number, OutDebtStorageEntry[]>();
   for (const [tokenId, bucket] of outDebtsByToken ?? []) {
-    if (!Number.isSafeInteger(tokenId) || tokenId < 0) fail('TOKEN_INVALID', String(tokenId));
+    if (!Number.isSafeInteger(tokenId) || tokenId < 0) raisePrefixedError('DEBT_ANCHOR', 'TOKEN_INVALID', String(tokenId));
     const entries: OutDebtStorageEntry[] = [];
     for (const entry of bucket.values()) {
       if (entry.direction !== 'out' || entry.status !== 'open' || entry.tokenId !== tokenId
         || String(entry.debtor).toLowerCase() !== debtor) {
-        fail('LOCAL_ENTRY_INVALID', entry.debtId);
+        raisePrefixedError('DEBT_ANCHOR', 'LOCAL_ENTRY_INVALID', entry.debtId);
       }
-      if (entry.remainingAmount <= 0n) fail('LOCAL_AMOUNT_INVALID', entry.debtId);
-      if (!Number.isSafeInteger(entry.createdDebtIndex) || entry.createdDebtIndex < 0) fail('LOCAL_INDEX_INVALID', entry.debtId);
-      if (!Number.isSafeInteger(entry.createdAtBlock) || entry.createdAtBlock < 0) fail('LOCAL_BLOCK_INVALID', entry.debtId);
-      entries.push({ index: entry.createdDebtIndex, creditor: requireAnchorEntityKey(entry.creditor, fail), amount: entry.remainingAmount });
+      if (entry.remainingAmount <= 0n) raisePrefixedError('DEBT_ANCHOR', 'LOCAL_AMOUNT_INVALID', entry.debtId);
+      if (!Number.isSafeInteger(entry.createdDebtIndex) || entry.createdDebtIndex < 0) raisePrefixedError('DEBT_ANCHOR', 'LOCAL_INDEX_INVALID', entry.debtId);
+      if (!Number.isSafeInteger(entry.createdAtBlock) || entry.createdAtBlock < 0) raisePrefixedError('DEBT_ANCHOR', 'LOCAL_BLOCK_INVALID', entry.debtId);
+      entries.push({ index: entry.createdDebtIndex, creditor: requireAnchorEntityKey(entry.creditor, (code, detail) => raisePrefixedError('DEBT_ANCHOR', code, detail)), amount: entry.remainingAmount });
     }
     entries.sort((left, right) => left.index - right.index);
-    if (new Set(entries.map(entry => entry.index)).size !== entries.length) fail('LOCAL_INDEX_DUPLICATE', String(tokenId));
+    if (new Set(entries.map(entry => entry.index)).size !== entries.length) raisePrefixedError('DEBT_ANCHOR', 'LOCAL_INDEX_DUPLICATE', String(tokenId));
     if (entries.length > 0) projected.set(tokenId, entries);
   }
   return projected;
@@ -122,20 +119,20 @@ const projectInDebts = (
   entityId: string,
   inDebtsByToken: ReadonlyMap<number, ReadonlyMap<string, DebtEntry>> | undefined,
 ): InDebtClaim[] => {
-  const creditor = requireAnchorEntityKey(entityId, fail);
+  const creditor = requireAnchorEntityKey(entityId, (code, detail) => raisePrefixedError('DEBT_ANCHOR', code, detail));
   const claims: InDebtClaim[] = [];
   for (const [tokenId, bucket] of inDebtsByToken ?? []) {
-    if (!Number.isSafeInteger(tokenId) || tokenId < 0) fail('TOKEN_INVALID', String(tokenId));
+    if (!Number.isSafeInteger(tokenId) || tokenId < 0) raisePrefixedError('DEBT_ANCHOR', 'TOKEN_INVALID', String(tokenId));
     for (const entry of bucket.values()) {
       if (entry.direction !== 'in' || entry.status !== 'open' || entry.tokenId !== tokenId
         || String(entry.creditor).toLowerCase() !== creditor) {
-        fail('LOCAL_IN_ENTRY_INVALID', entry.debtId);
+        raisePrefixedError('DEBT_ANCHOR', 'LOCAL_IN_ENTRY_INVALID', entry.debtId);
       }
-      if (entry.remainingAmount <= 0n) fail('LOCAL_AMOUNT_INVALID', entry.debtId);
-      if (!Number.isSafeInteger(entry.createdDebtIndex) || entry.createdDebtIndex < 0) fail('LOCAL_INDEX_INVALID', entry.debtId);
-      if (typeof entry.createdSeq !== 'bigint' || entry.createdSeq <= 0n) fail('LOCAL_SEQ_INVALID', entry.debtId);
+      if (entry.remainingAmount <= 0n) raisePrefixedError('DEBT_ANCHOR', 'LOCAL_AMOUNT_INVALID', entry.debtId);
+      if (!Number.isSafeInteger(entry.createdDebtIndex) || entry.createdDebtIndex < 0) raisePrefixedError('DEBT_ANCHOR', 'LOCAL_INDEX_INVALID', entry.debtId);
+      if (typeof entry.createdSeq !== 'bigint' || entry.createdSeq <= 0n) raisePrefixedError('DEBT_ANCHOR', 'LOCAL_SEQ_INVALID', entry.debtId);
       claims.push({
-        debtor: requireAnchorEntityKey(entry.debtor, fail),
+        debtor: requireAnchorEntityKey(entry.debtor, (code, detail) => raisePrefixedError('DEBT_ANCHOR', code, detail)),
         tokenId,
         index: entry.createdDebtIndex,
         amount: entry.remainingAmount,
@@ -145,7 +142,7 @@ const projectInDebts = (
   }
   claims.sort((left, right) => (left.debtor < right.debtor ? -1 : left.debtor > right.debtor ? 1 : left.tokenId - right.tokenId || left.index - right.index));
   const positions = claims.map(claim => `${claim.debtor}:${claim.tokenId}:${claim.index}`);
-  if (new Set(positions).size !== positions.length) fail('LOCAL_IN_INDEX_DUPLICATE', creditor);
+  if (new Set(positions).size !== positions.length) raisePrefixedError('DEBT_ANCHOR', 'LOCAL_IN_INDEX_DUPLICATE', creditor);
   return claims;
 };
 
@@ -165,19 +162,19 @@ export const readOutDebtAnchor = async (input: {
   slotsPerProof?: number;
 }): Promise<OutDebtStorageAnchor> => {
   const { send, blockNumber } = input;
-  if (!Number.isSafeInteger(blockNumber) || blockNumber < 0) fail('BLOCK_INVALID', String(blockNumber));
+  if (!Number.isSafeInteger(blockNumber) || blockNumber < 0) raisePrefixedError('DEBT_ANCHOR', 'BLOCK_INVALID', String(blockNumber));
   const address = ethers.getAddress(String(input.jurisdiction.depositoryAddress ?? ''));
-  const debtorIds = input.debtorIds.map(id => requireAnchorEntityKey(id, fail));
-  if (new Set(debtorIds).size !== debtorIds.length) fail('ENTITY_DUPLICATE');
+  const debtorIds = input.debtorIds.map(id => requireAnchorEntityKey(id, (code, detail) => raisePrefixedError('DEBT_ANCHOR', code, detail)));
+  if (new Set(debtorIds).size !== debtorIds.length) raisePrefixedError('DEBT_ANCHOR', 'ENTITY_DUPLICATE');
   const perProof = input.slotsPerProof ?? DEFAULT_SLOTS_PER_PROOF;
-  if (!Number.isSafeInteger(perProof) || perProof < 1) fail('SLOTS_PER_PROOF_INVALID', String(perProof));
+  if (!Number.isSafeInteger(perProof) || perProof < 1) raisePrefixedError('DEBT_ANCHOR', 'SLOTS_PER_PROOF_INVALID', String(perProof));
   const { stateRoot, tokenCount } = await resolveDepositoryAnchorBase({
     send,
     depositoryAddress: address,
     blockNumber,
     authenticatedBlockHash: input.authenticatedBlockHash,
     base: input.base,
-    fail,
+    fail: (code, detail) => raisePrefixedError('DEBT_ANCHOR', code, detail),
   });
 
   // One proof per chunk; every requested slot must come back proven.
@@ -186,17 +183,17 @@ export const readOutDebtAnchor = async (input: {
     for (let start = 0; start < slots.length; start += perProof) {
       const chunk = slots.slice(start, start + perProof);
       const proven = await readVerifiedGetProof(send, stateRoot, address, chunk, blockNumber);
-      if (!proven.account || proven.account.codeHash.toLowerCase() === EMPTY_CODE_HASH) fail('CONTRACT_MISSING', address);
-      for (const slot of chunk) values.set(slot, proven.storage.get(slot) ?? fail('SLOT_MISSING', ethers.toBeHex(slot, 32)));
+      if (!proven.account || proven.account.codeHash.toLowerCase() === EMPTY_CODE_HASH) raisePrefixedError('DEBT_ANCHOR', 'CONTRACT_MISSING', address);
+      for (const slot of chunk) values.set(slot, proven.storage.get(slot) ?? raisePrefixedError('DEBT_ANCHOR', 'SLOT_MISSING', ethers.toBeHex(slot, 32)));
     }
     return values;
   };
   const at = (values: ReadonlyMap<bigint, bigint>, slot: bigint): bigint =>
-    values.get(slot) ?? fail('SLOT_MISSING', ethers.toBeHex(slot, 32));
+    values.get(slot) ?? raisePrefixedError('DEBT_ANCHOR', 'SLOT_MISSING', ethers.toBeHex(slot, 32));
 
   const tokenIds = Array.from({ length: Number(tokenCount) }, (_, tokenId) => BigInt(tokenId));
   for (const tokenId of new Set(input.heldTokenIds ?? [])) {
-    if (!Number.isSafeInteger(tokenId) || tokenId < 0) fail('TOKEN_INVALID', String(tokenId));
+    if (!Number.isSafeInteger(tokenId) || tokenId < 0) raisePrefixedError('DEBT_ANCHOR', 'TOKEN_INVALID', String(tokenId));
     if (BigInt(tokenId) >= tokenCount) tokenIds.push(BigInt(tokenId));
   }
 
@@ -233,7 +230,7 @@ export const readOutDebtAnchor = async (input: {
         + at(head, depositoryDebtOutstandingSlot(debtor, tokenId, 1n))) * WORD
         + at(head, depositoryDebtOutstandingSlot(debtor, tokenId, 2n));
       if (length === 0n && cursor === 0n && outstanding === 0n) continue;
-      if (cursor > length) fail('CURSOR_INVALID', `${debtor}:${tokenId}:${cursor}:${length}`);
+      if (cursor > length) raisePrefixedError('DEBT_ANCHOR', 'CURSOR_INVALID', `${debtor}:${tokenId}:${cursor}:${length}`);
       safeIndex(length, `${debtor}:${tokenId}:length`);
       view.byToken.set(Number(tokenId), { cursor, length, outstanding, entries: [] });
       for (let index = cursor; index < length; index += 1n) {
@@ -310,35 +307,35 @@ export const assertEntityOutDebtsMatchAnchor = async (input: {
   const localInEntries = new Map<string, InDebtClaim[]>();
   const localGenerations = new Map<string, Map<number, Map<number, string>>>();
   for (const entity of input.entities) {
-    const entityId = requireAnchorEntityKey(entity.entityId, fail);
+    const entityId = requireAnchorEntityKey(entity.entityId, (code, detail) => raisePrefixedError('DEBT_ANCHOR', code, detail));
     const projected = projectOutDebts(entityId, entity.outDebtsByToken);
     const existing = local.get(entityId);
     if (existing && describeOutDebts(existing) !== describeOutDebts(projected)) {
-      fail('REPLICA_DIVERGENCE', `${input.blockNumber}:${entityId}`);
+      raisePrefixedError('DEBT_ANCHOR', 'REPLICA_DIVERGENCE', `${input.blockNumber}:${entityId}`);
     }
     local.set(entityId, projected);
     const generations = new Map<number, Map<number, string>>();
     for (const [tokenId, bucket] of entity.outDebtsByToken ?? []) {
       generations.set(tokenId, new Map([...bucket.values()].map(entry => {
-        if (typeof entry.createdSeq !== 'bigint' || entry.createdSeq <= 0n) fail('LOCAL_SEQ_INVALID', entry.debtId);
+        if (typeof entry.createdSeq !== 'bigint' || entry.createdSeq <= 0n) raisePrefixedError('DEBT_ANCHOR', 'LOCAL_SEQ_INVALID', entry.debtId);
         return [entry.createdDebtIndex, `${entry.createdAtBlock}:${entry.createdSeq.toString()}`];
       })));
     }
     const existingGenerations = localGenerations.get(entityId);
     if (existingGenerations && describeGenerations(existingGenerations) !== describeGenerations(generations)) {
-      fail('REPLICA_DIVERGENCE', `${input.blockNumber}:${entityId}:generation`);
+      raisePrefixedError('DEBT_ANCHOR', 'REPLICA_DIVERGENCE', `${input.blockNumber}:${entityId}:generation`);
     }
     localGenerations.set(entityId, generations);
     if (!('inDebtsByToken' in entity)) continue;
     let inCount = 0n;
     for (const ledger of entity.inDebtsByToken?.values() ?? []) inCount += BigInt(ledger.size);
     const existingIn = localIn.get(entityId);
-    if (existingIn !== undefined && existingIn !== inCount) fail('REPLICA_DIVERGENCE', `${input.blockNumber}:${entityId}:in`);
+    if (existingIn !== undefined && existingIn !== inCount) raisePrefixedError('DEBT_ANCHOR', 'REPLICA_DIVERGENCE', `${input.blockNumber}:${entityId}:in`);
     localIn.set(entityId, inCount);
     const claims = projectInDebts(entityId, entity.inDebtsByToken);
     const existingClaims = localInEntries.get(entityId);
     if (existingClaims && describeInDebts(existingClaims) !== describeInDebts(claims)) {
-      fail('REPLICA_DIVERGENCE', `${input.blockNumber}:${entityId}:in-entries`);
+      raisePrefixedError('DEBT_ANCHOR', 'REPLICA_DIVERGENCE', `${input.blockNumber}:${entityId}:in-entries`);
     }
     localInEntries.set(entityId, claims);
   }
@@ -355,33 +352,33 @@ export const assertEntityOutDebtsMatchAnchor = async (input: {
     ...(input.slotsPerProof === undefined ? {} : { slotsPerProof: input.slotsPerProof }),
   });
   for (const [entityId, ledger] of local) {
-    const view = anchor.debtors.get(entityId) ?? fail('ENTITY_MISSING', entityId);
+    const view = anchor.debtors.get(entityId) ?? raisePrefixedError('DEBT_ANCHOR', 'ENTITY_MISSING', entityId);
     const stored = new Map<number, OutDebtStorageEntry[]>();
     let openCount = 0n;
     for (const [tokenId, queue] of view.byToken) {
       const sum = queue.entries.reduce((total, entry) => total + entry.amount, 0n);
       if (sum !== queue.outstanding) {
-        fail('OUTSTANDING_MISMATCH', `${input.blockNumber}:${entityId}:${tokenId}:entries=${sum.toString()}:aggregate=${queue.outstanding.toString()}`);
+        raisePrefixedError('DEBT_ANCHOR', 'OUTSTANDING_MISMATCH', `${input.blockNumber}:${entityId}:${tokenId}:entries=${sum.toString()}:aggregate=${queue.outstanding.toString()}`);
       }
       openCount += BigInt(queue.entries.length);
       if (queue.entries.length > 0) stored.set(tokenId, queue.entries);
     }
     if (openCount !== view.activeDebts) {
-      fail('ACTIVE_COUNT_MISMATCH', `${input.blockNumber}:${entityId}:entries=${openCount.toString()}:active=${view.activeDebts.toString()}`);
+      raisePrefixedError('DEBT_ANCHOR', 'ACTIVE_COUNT_MISMATCH', `${input.blockNumber}:${entityId}:entries=${openCount.toString()}:active=${view.activeDebts.toString()}`);
     }
     const inCount = localIn.get(entityId);
     if (inCount !== undefined && inCount !== view.inActiveDebts) {
-      fail('IN_ACTIVE_COUNT_MISMATCH', `${input.blockNumber}:${entityId}:entries=${inCount.toString()}:active=${view.inActiveDebts.toString()}`);
+      raisePrefixedError('DEBT_ANCHOR', 'IN_ACTIVE_COUNT_MISMATCH', `${input.blockNumber}:${entityId}:entries=${inCount.toString()}:active=${view.inActiveDebts.toString()}`);
     }
     if (describeOutDebts(ledger) !== describeOutDebts(stored)) {
-      fail('MISMATCH', `${input.blockNumber}:${entityId}:local=${describeOutDebts(ledger)}:storage=${describeOutDebts(stored)}`);
+      raisePrefixedError('DEBT_ANCHOR', 'MISMATCH', `${input.blockNumber}:${entityId}:local=${describeOutDebts(ledger)}:storage=${describeOutDebts(stored)}`);
     }
     // Same tokens, positions, creditors and amounts: now each entry's generation.
     for (const [tokenId, generations] of localGenerations.get(entityId) ?? []) {
       for (const [index, generation] of generations) {
         const storedGeneration = view.generations.get(tokenId)?.get(index);
         if (storedGeneration !== generation) {
-          fail('GENERATION_MISMATCH', `${input.blockNumber}:${entityId}:${tokenId}:${index}:local=${generation}:storage=${String(storedGeneration)}`);
+          raisePrefixedError('DEBT_ANCHOR', 'GENERATION_MISMATCH', `${input.blockNumber}:${entityId}:${tokenId}:${index}:local=${generation}:storage=${String(storedGeneration)}`);
         }
       }
     }
@@ -391,11 +388,11 @@ export const assertEntityOutDebtsMatchAnchor = async (input: {
   // in-count equal to inActiveDebts, the creditor's open in-ledger is complete.
   for (const [entityId, claims] of localInEntries) {
     for (const claim of claims) {
-      const view = anchor.debtors.get(claim.debtor) ?? fail('ENTITY_MISSING', claim.debtor);
+      const view = anchor.debtors.get(claim.debtor) ?? raisePrefixedError('DEBT_ANCHOR', 'ENTITY_MISSING', claim.debtor);
       const stored = view.byToken.get(claim.tokenId)?.entries.find(entry => entry.index === claim.index);
       const storedGeneration = view.generations.get(claim.tokenId)?.get(claim.index);
       if (!stored || stored.creditor !== entityId || stored.amount !== claim.amount || storedGeneration !== claim.generation) {
-        fail('IN_ENTRY_MISMATCH', `${input.blockNumber}:${entityId}:${describeInDebts([claim])}:storage=` +
+        raisePrefixedError('DEBT_ANCHOR', 'IN_ENTRY_MISMATCH', `${input.blockNumber}:${entityId}:${describeInDebts([claim])}:storage=` +
           `${stored ? `${stored.creditor}:${stored.amount.toString()}` : 'none'}@${String(storedGeneration)}`);
       }
     }

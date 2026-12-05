@@ -1,4 +1,5 @@
 import type { AccountDisputeHanko, AccountReplica } from '../../../types/account';
+import { hasNonEmptyString } from '../../../support/boundary-guards';
 
 export type LocalCertifiedDisputeProof = AccountReplica & {
   currentDisputeHash: string;
@@ -8,19 +9,16 @@ export type LocalCertifiedDisputeProof = AccountReplica & {
   currentDisputeProofHanko: string;
 };
 
-const hasText = (value: string | undefined): value is string =>
-  typeof value === 'string' && value.length > 0;
-
 const hasNonce = (value: number | undefined): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 
 export const hasLocalCertifiedDisputeProof = (
   account: AccountReplica,
-): account is LocalCertifiedDisputeProof => hasText(account.currentDisputeHash)
-  && hasText(account.currentDisputeProofBodyHash)
+): account is LocalCertifiedDisputeProof => hasNonEmptyString(account.currentDisputeHash)
+  && hasNonEmptyString(account.currentDisputeProofBodyHash)
   && hasNonce(account.currentDisputeProofNonce)
   && typeof account.currentDisputeProofProposerIsLeft === 'boolean'
-  && hasText(account.currentDisputeProofHanko);
+  && hasNonEmptyString(account.currentDisputeProofHanko);
 
 export const reuseCertifiedDisputeHanko = (
   account: AccountReplica,

@@ -7,6 +7,7 @@ import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import type { AccountTxTarget } from '../account';
 import { assertLendingCovenant, lendingCovenantHash } from '../../../../protocol/dispute/lending-covenant';
+import { normalizeEntityRef } from '../../../../support/boundary-guards';
 
 type EntityTxOf<T extends EntityTx['type']> = Extract<EntityTx, { type: T }>;
 
@@ -18,18 +19,13 @@ type LendingResult = {
 
 const INTENT_ID_RE = /^(?:lend|borrow|loan)-[0-9a-f]{16}$/;
 
-const normalized = (value: unknown): string =>
-  String(value || '')
-    .trim()
-    .toLowerCase();
-
 const processingTrigger = (state: EntityState): EntityInput[] => {
   const firstValidator = state.config.validators[0];
   return firstValidator ? [{ entityId: state.entityId, signerId: firstValidator, entityTxs: [] }] : [];
 };
 
 const requireIntentId = (value: string, prefix: 'lend' | 'borrow' | 'loan'): void => {
-  const id = normalized(value);
+  const id = normalizeEntityRef(value);
   if (!INTENT_ID_RE.test(id) || !id.startsWith(`${prefix}-`)) {
     throw rejectFailure('LENDING_INTENT_ID_INVALID', `LENDING_INTENT_ID_INVALID:${value}`);
   }
@@ -42,7 +38,7 @@ const requirePositiveAmount = (amount: bigint, context: string): void => {
 };
 
 const requireHubAccount = (state: EntityState, hubEntityId: string) => {
-  const hub = normalized(hubEntityId);
+  const hub = normalizeEntityRef(hubEntityId);
   const account = state.accounts.get(hub);
   if (!hub || !account) {
     throw rejectFailure('LENDING_HUB_ACCOUNT_MISSING', `LENDING_HUB_ACCOUNT_MISSING:${hub || 'missing'}`);
@@ -82,9 +78,9 @@ export const handleLendingOfferEntityTx = (
   return queueAccountTx(entityState, hubEntityId, {
     type: 'lending_fund',
     data: {
-      positionId: normalized(entityTx.data.positionId),
+      positionId: normalizeEntityRef(entityTx.data.positionId),
       hubEntityId,
-      lenderEntityId: normalized(entityState.entityId),
+      lenderEntityId: normalizeEntityRef(entityState.entityId),
       tokenId: entityTx.data.tokenId,
       amount: entityTx.data.amount,
       termId,
@@ -106,9 +102,9 @@ export const handleLendingBorrowEntityTx = (
   return queueAccountTx(entityState, hubEntityId, {
     type: 'lending_borrow_request',
     data: {
-      requestId: normalized(entityTx.data.requestId),
+      requestId: normalizeEntityRef(entityTx.data.requestId),
       hubEntityId,
-      borrowerEntityId: normalized(entityState.entityId),
+      borrowerEntityId: normalizeEntityRef(entityState.entityId),
       tokenId: entityTx.data.tokenId,
       amount: entityTx.data.amount,
       termId,
@@ -127,7 +123,7 @@ export const handleLendingRepayEntityTx = (
   const { hubEntityId, account } = requireHubAccount(entityState, entityTx.data.hubEntityId);
   requireIntentId(entityTx.data.loanId, 'loan');
   requirePositiveAmount(entityTx.data.amount, 'LENDING_REPAY');
-  const loanId = normalized(entityTx.data.loanId);
+  const loanId = normalizeEntityRef(entityTx.data.loanId);
   // Full repayment removes the claim. A later signed request is stale user
   // input, while a malformed claim that still exists remains an invariant error.
   if (!account.state.subcontracts?.has(loanId)) {
@@ -138,9 +134,9 @@ export const handleLendingRepayEntityTx = (
   return queueAccountTx(entityState, hubEntityId, {
     type: 'lending_repay',
     data: {
-      loanId: normalized(entityTx.data.loanId),
+      loanId: normalizeEntityRef(entityTx.data.loanId),
       hubEntityId,
-      borrowerEntityId: normalized(entityState.entityId),
+      borrowerEntityId: normalizeEntityRef(entityState.entityId),
       tokenId: entityTx.data.tokenId,
       amount: entityTx.data.amount,
       claimHash: lendingCovenantHash(claim),
@@ -158,9 +154,9 @@ export const handleLendingClosePositionEntityTx = (
   return queueAccountTx(entityState, hubEntityId, {
     type: 'lending_close_request',
     data: {
-      positionId: normalized(entityTx.data.positionId),
+      positionId: normalizeEntityRef(entityTx.data.positionId),
       hubEntityId,
-      lenderEntityId: normalized(entityState.entityId),
+      lenderEntityId: normalizeEntityRef(entityState.entityId),
     },
   }, `Lending position close requested: ${entityTx.data.positionId}`, mutableFrameState);
 };

@@ -18,8 +18,6 @@ import type { EntityTx } from '../../types/entity-tx';
 import { findAccountKey, normalizeEntityRef } from '../tx/account-key';
 import { accountHasCrossPullCloseQueued } from '../tx/j-events-htlc/cross-jurisdiction-helpers';
 
-const normalized = (value: unknown): string => String(value ?? '').trim().toLowerCase();
-
 const nestedTxs = (tx: EntityTx): readonly EntityTx[] =>
   tx.type === 'entityCommand'
     ? tx.data.txs
@@ -102,7 +100,7 @@ const crossJOpeningLegs = (txs: readonly AccountTx[]): CrossJOpeningLeg[] => {
   const byOrderId = new Map<string, CrossJOpeningLeg>();
   for (const tx of txs) {
     if (tx.type !== 'cross_pull_lock' || !tx.data.crossJurisdiction || !tx.data.crossJurisdictionRoute) continue;
-    const orderId = normalized(tx.data.crossJurisdiction.orderId);
+    const orderId = normalizeEntityRef(tx.data.crossJurisdiction.orderId);
     if (!orderId) throw haltRuntimeFailure("CROSS_J_OPENING_ORDER_ID_REQUIRED", 'CROSS_J_OPENING_ORDER_ID_REQUIRED');
     byOrderId.set(orderId, { orderId, route: tx.data.crossJurisdictionRoute });
   }
@@ -116,33 +114,33 @@ type CrossJSiblingAccount = Readonly<{
 }>;
 
 const pairedCrossJSiblingAccount = (localEntityId: string, route: CrossJurisdictionSwapRoute): CrossJSiblingAccount => {
-  const local = normalized(localEntityId);
-  if (local === normalized(route.source.entityId)) {
+  const local = normalizeEntityRef(localEntityId);
+  if (local === normalizeEntityRef(route.source.entityId)) {
     return {
-      entityId: normalized(route.target.counterpartyEntityId),
-      signerId: normalized(route.targetSignerId),
-      accountId: normalized(route.target.entityId),
+      entityId: normalizeEntityRef(route.target.counterpartyEntityId),
+      signerId: normalizeEntityRef(route.targetSignerId),
+      accountId: normalizeEntityRef(route.target.entityId),
     };
   }
-  if (local === normalized(route.source.counterpartyEntityId)) {
+  if (local === normalizeEntityRef(route.source.counterpartyEntityId)) {
     return {
-      entityId: normalized(route.target.entityId),
-      signerId: normalized(route.targetHubSignerId),
-      accountId: normalized(route.target.counterpartyEntityId),
+      entityId: normalizeEntityRef(route.target.entityId),
+      signerId: normalizeEntityRef(route.targetHubSignerId),
+      accountId: normalizeEntityRef(route.target.counterpartyEntityId),
     };
   }
-  if (local === normalized(route.target.entityId)) {
+  if (local === normalizeEntityRef(route.target.entityId)) {
     return {
-      entityId: normalized(route.source.counterpartyEntityId),
-      signerId: normalized(route.sourceHubSignerId),
-      accountId: normalized(route.source.entityId),
+      entityId: normalizeEntityRef(route.source.counterpartyEntityId),
+      signerId: normalizeEntityRef(route.sourceHubSignerId),
+      accountId: normalizeEntityRef(route.source.entityId),
     };
   }
-  if (local === normalized(route.target.counterpartyEntityId)) {
+  if (local === normalizeEntityRef(route.target.counterpartyEntityId)) {
     return {
-      entityId: normalized(route.source.entityId),
-      signerId: normalized(route.sourceSignerId),
-      accountId: normalized(route.source.counterpartyEntityId),
+      entityId: normalizeEntityRef(route.source.entityId),
+      signerId: normalizeEntityRef(route.sourceSignerId),
+      accountId: normalizeEntityRef(route.source.counterpartyEntityId),
     };
   }
   throw haltRuntimeFailure("CROSS_J_OPENING_LOCAL_ROLE_INVALID", `CROSS_J_OPENING_LOCAL_ROLE_INVALID:${route.orderId}:${local}`);
@@ -153,12 +151,12 @@ const siblingKey = (sibling: CrossJSiblingAccount): string =>
 
 const crossJOpeningOrderId = (tx: AccountTx): string | undefined => {
   if (tx.type === 'cross_pull_lock' && tx.data.crossJurisdiction) {
-    const orderId = normalized(tx.data.crossJurisdiction.orderId);
+    const orderId = normalizeEntityRef(tx.data.crossJurisdiction.orderId);
     if (!orderId) throw haltRuntimeFailure("CROSS_J_OPENING_ORDER_ID_REQUIRED", 'CROSS_J_OPENING_ORDER_ID_REQUIRED');
     return orderId;
   }
   if (tx.type === 'swap_offer' && tx.data.crossJurisdiction) {
-    const orderId = normalized(tx.data.crossJurisdiction.orderId);
+    const orderId = normalizeEntityRef(tx.data.crossJurisdiction.orderId);
     if (!orderId) throw haltRuntimeFailure("CROSS_J_OPENING_ORDER_ID_REQUIRED", 'CROSS_J_OPENING_ORDER_ID_REQUIRED');
     return orderId;
   }
@@ -182,8 +180,8 @@ const reciprocalOpeningOrderIds = (
       .filter(leg => {
         const reciprocal = pairedCrossJSiblingAccount(siblingEntityId, leg.route);
         return (
-          normalized(reciprocal.entityId) === normalized(localEntityId) &&
-          normalized(reciprocal.accountId) === localAccountCounterparty
+          normalizeEntityRef(reciprocal.entityId) === normalizeEntityRef(localEntityId) &&
+          normalizeEntityRef(reciprocal.accountId) === localAccountCounterparty
         );
       })
       .map(leg => leg.orderId),
@@ -231,9 +229,9 @@ export const selectCrossJOpeningAccountProposalTxs = (
   const localLegs = crossJOpeningLegs(account.mempool);
   if (localLegs.length === 0) return undefined;
   const localAccountCounterparty =
-    normalized(account.proofHeader.fromEntity) === normalized(state.entityId)
-      ? normalized(account.proofHeader.toEntity)
-      : normalized(account.proofHeader.fromEntity);
+    normalizeEntityRef(account.proofHeader.fromEntity) === normalizeEntityRef(state.entityId)
+      ? normalizeEntityRef(account.proofHeader.toEntity)
+      : normalizeEntityRef(account.proofHeader.fromEntity);
 
   const localGroups = new Map<string, CrossJOpeningGroup>();
   for (const leg of localLegs) {
@@ -252,7 +250,7 @@ export const selectCrossJOpeningAccountProposalTxs = (
   )) {
     const replica = [...env.state.eReplicas.values()].find(
       candidate =>
-        normalized(candidate.entityId) === sibling.entityId && normalized(candidate.signerId) === sibling.signerId,
+        normalizeEntityRef(candidate.entityId) === sibling.entityId && normalizeEntityRef(candidate.signerId) === sibling.signerId,
     );
     if (!replica) throw haltRuntimeFailure("CROSS_J_OPENING_SIBLING_REPLICA_MISSING", `CROSS_J_OPENING_SIBLING_REPLICA_MISSING:${siblingKey(sibling)}`);
     const siblingAccountKey = findAccountKey(replica.state, sibling.accountId);
@@ -308,8 +306,8 @@ export const appendDefaultProposerCrossJMaterializations = (
   replica: EntityReplica,
   txs: readonly EntityTx[],
 ): EntityTx[] => {
-  const defaultProposer = normalized(replica.state.config.validators[0]);
-  if (!defaultProposer || normalized(replica.signerId) !== defaultProposer) return [...txs];
+  const defaultProposer = normalizeEntityRef(replica.state.config.validators[0]);
+  if (!defaultProposer || normalizeEntityRef(replica.signerId) !== defaultProposer) return [...txs];
 
   // Registration and Account ACK/frame application are commit phases of an
   // already-materialized envelope. Pulling a new local intent into either
@@ -333,7 +331,7 @@ export const appendDefaultProposerCrossJMaterializations = (
       route.sourcePull ||
       route.targetPull ||
       pending.has(`setup:${route.orderId}`) ||
-      normalized(route.source.counterpartyEntityId) !== normalized(replica.entityId) ||
+      normalizeEntityRef(route.source.counterpartyEntityId) !== normalizeEntityRef(replica.entityId) ||
       // A peer chooses expiresAt; an intent past it can no longer be prepared
       // (CROSS_J_EXPIRES_AT_INVALID halted the hub on the next wake).
       isCrossJurisdictionRouteExpired(route, env.state.timestamp)

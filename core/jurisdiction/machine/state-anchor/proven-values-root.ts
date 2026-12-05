@@ -1,4 +1,5 @@
 import { ethers } from 'ethers';
+import { raisePrefixedError } from '../../../support/boundary-guards';
 
 import type { EntityState, JurisdictionConfig } from '../../../entity/types';
 import type { CertifiedBoardNodeStore, CertifiedBoardRecord } from '../../../types/entity-board-registry';
@@ -55,20 +56,16 @@ const PROVEN_VALUES_DOMAIN = ethers.keccak256(ethers.toUtf8Bytes('xln:j-proven-v
 const DEBT_ANCHOR_DOMAIN = ethers.keccak256(ethers.toUtf8Bytes('xln:j-debt-anchor:v1')).toLowerCase();
 const ABI = ethers.AbiCoder.defaultAbiCoder();
 
-const fail = (code: string, detail = ''): never => {
-  throw new Error(`PROVEN_VALUES_${code}${detail ? `:${detail}` : ''}`);
-};
-
 export const provenValuesBytes32 = (value: string, label: string): string => {
   const normalized = String(value).toLowerCase();
-  if (!/^0x[0-9a-f]{64}$/.test(normalized)) fail('BYTES32_INVALID', `${label}:${String(value)}`);
+  if (!/^0x[0-9a-f]{64}$/.test(normalized)) raisePrefixedError('PROVEN_VALUES', 'BYTES32_INVALID', `${label}:${String(value)}`);
   return normalized;
 };
 const bytes32 = provenValuesBytes32;
 
 const parseGeneration = (generation: string): [bigint, bigint] => {
   const match = /^(\d+):(\d+)$/.exec(generation);
-  if (!match?.[1] || !match[2]) return fail('GENERATION_INVALID', generation);
+  if (!match?.[1] || !match[2]) return raisePrefixedError('PROVEN_VALUES', 'GENERATION_INVALID', generation);
   return [BigInt(match[1]), BigInt(match[2])];
 };
 
@@ -91,7 +88,7 @@ export const buildDebtAnchorRoot = (view: EntityDebtAnchorView): string => {
   const inbound = sortLeaves([...view.in]);
   const positions = (leaves: readonly DebtAnchorLeaf[], side: string) => {
     const keys = leaves.map(leaf => `${leaf.counterparty}:${leaf.tokenId}:${leaf.index}`);
-    if (new Set(keys).size !== keys.length) fail('DEBT_POSITION_DUPLICATE', `${view.entityId}:${side}`);
+    if (new Set(keys).size !== keys.length) raisePrefixedError('PROVEN_VALUES', 'DEBT_POSITION_DUPLICATE', `${view.entityId}:${side}`);
   };
   positions(out, 'out');
   positions(inbound, 'in');
@@ -102,7 +99,7 @@ export const buildDebtAnchorRoot = (view: EntityDebtAnchorView): string => {
 };
 
 const generationOf = (entry: DebtEntry): string => {
-  if (typeof entry.createdSeq !== 'bigint' || entry.createdSeq <= 0n) fail('LOCAL_SEQ_INVALID', entry.debtId);
+  if (typeof entry.createdSeq !== 'bigint' || entry.createdSeq <= 0n) raisePrefixedError('PROVEN_VALUES', 'LOCAL_SEQ_INVALID', entry.debtId);
   return `${entry.createdAtBlock}:${entry.createdSeq.toString()}`;
 };
 
@@ -137,8 +134,8 @@ export const buildProvenValuesRoot = (input: {
   debtRoot: string;
   nonceRoot: string;
 }): EntityProvenValues => {
-  if (!Number.isSafeInteger(input.blockNumber) || input.blockNumber <= 0) fail('BLOCK_INVALID', String(input.blockNumber));
-  const chainId = BigInt(input.jurisdiction.chainId ?? fail('CHAIN_MISSING'));
+  if (!Number.isSafeInteger(input.blockNumber) || input.blockNumber <= 0) raisePrefixedError('PROVEN_VALUES', 'BLOCK_INVALID', String(input.blockNumber));
+  const chainId = BigInt(input.jurisdiction.chainId ?? raisePrefixedError('PROVEN_VALUES', 'CHAIN_MISSING'));
   const depository = ethers.getAddress(String(input.jurisdiction.depositoryAddress ?? ''));
   const entityRegistry = ethers.getAddress(String(input.jurisdiction.entityRegistryAddress ?? ''));
   const values = {
@@ -164,7 +161,7 @@ export const buildEntityProvenValuesFromFold = (
   jurisdiction: AnchorJurisdiction,
   tokenCount: bigint,
 ): EntityProvenValues => {
-  const registry = state.certifiedBoardState ?? fail('BOARD_REGISTRY_MISSING', state.entityId);
+  const registry = state.certifiedBoardState ?? raisePrefixedError('PROVEN_VALUES', 'BOARD_REGISTRY_MISSING', state.entityId);
   const entityId = bytes32(state.entityId, 'entity');
   return buildProvenValuesRoot({
     jurisdiction,
@@ -191,7 +188,7 @@ export const buildCarriedBoardRegistry = (
   const nodes: CertifiedBoardNodeStore = new Map();
   let root = empty.boardRegistryRoot;
   for (const record of records) {
-    if (record.stackKey !== empty.stackKey) fail('BOARD_STACK_MISMATCH', record.entityId);
+    if (record.stackKey !== empty.stackKey) raisePrefixedError('PROVEN_VALUES', 'BOARD_STACK_MISMATCH', record.entityId);
     const put = putCertifiedBoardRecord(nodes, root, record);
     for (const [hash, node] of put.newNodes) nodes.set(hash, node);
     root = put.root;
