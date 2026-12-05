@@ -74,6 +74,8 @@ export type TokenTotals = {
 	jurisdictions: string[];
 };
 
+export type WalletAccountPage = NonNullable<RuntimeAdapterViewFrame['activeEntity']>['accounts'];
+
 export type WalletView = {
 	frame: RuntimeAdapterViewFrame | null;
 	entityId: string;
@@ -85,6 +87,11 @@ export type WalletView = {
 	names: Map<string, string>;
 	hubs: Set<string>;
 	accounts: AccountView[];
+	accountsPage?: {
+		totalItems: number;
+		nextCursor: string | null;
+		pageCount: number;
+	};
 	onchain: PlaceRow[];
 	reserves: PlaceRow[];
 	totals: TokenTotals[];
@@ -134,13 +141,46 @@ function readPendingReserveByToken(entityId: string, jBatchState: JBatchState | 
 	return pending;
 }
 
+export function projectAccountView(
+	doc: AccountDoc,
+	self: string,
+	names: Map<string, string>,
+	hubs: Set<string>,
+	jBatch: JBatchState['batch'] | null,
+): AccountView | null {
+	const xln = peekXLN();
+	const left = normalizeId(doc.state?.leftEntity);
+	const right = normalizeId(doc.state?.rightEntity);
+	if (!left || !right || !xln) return null;
+	const counterpartyId = left === self ? right : left;
+	const isLeft = left === self;
+	const tokens: AccountTokenView[] = [];
+	for (const [tokenId, delta] of doc.state.deltas.entries()) {
+		const derived = xln.deriveDelta(delta, isLeft);
+		tokens.push({ tokenId: Number(tokenId), delta, derived, signed: accountNetBalance(derived) });
+	}
+	tokens.sort((a, b) => a.tokenId - b.tokenId);
+	const dispute = disputeView(doc, isLeft, jBatch);
+	return {
+		counterpartyId,
+		isLeft,
+		label: displayEntityName(names, counterpartyId),
+		isHub: hubs.has(counterpartyId),
+		tokens,
+		disputed: Boolean(doc.activeDispute) || String(doc.status || '').toLowerCase() === 'disputed',
+		dispute: dispute.phase,
+		settlement: settlementView(doc, isLeft)?.phase ?? 'none',
+		frameHeight: Number(doc.currentFrame?.height ?? 0),
+		doc,
+	};
+}
+
 export function useWallet(entityId: string | null): WalletView {
 	const read = useViewFrame(entityId);
 	const frame = read.data;
 	const externalWallet = useApp(s => s.externalWallet);
 
 	return useMemo<WalletView>(() => {
-		const xln = peekXLN();
 		const self = normalizeId(entityId);
 		const summaries = frame?.entities ?? [];
 		const names = new Map<string, string>();
@@ -159,33 +199,17 @@ export function useWallet(entityId: string | null): WalletView {
 		if (profileName && self) names.set(self, profileName);
 
 		const accounts: AccountView[] = [];
+		const jBatch = core?.jBatchState?.batch ?? null;
 		for (const doc of active?.accounts?.items ?? []) {
-			const left = normalizeId(doc.state?.leftEntity);
-			const right = normalizeId(doc.state?.rightEntity);
-			if (!left || !right || !xln) continue;
-			const counterpartyId = left === self ? right : left;
-			const isLeft = left === self;
-			const tokens: AccountTokenView[] = [];
-			for (const [tokenId, delta] of doc.state.deltas.entries()) {
-				const derived = xln.deriveDelta(delta, isLeft);
-				tokens.push({ tokenId: Number(tokenId), delta, derived, signed: accountNetBalance(derived) });
-			}
-			tokens.sort((a, b) => a.tokenId - b.tokenId);
-			const dispute = disputeView(doc, isLeft, core?.jBatchState?.batch ?? null);
-			accounts.push({
-				counterpartyId,
-				isLeft,
-				label: displayEntityName(names, counterpartyId),
-				isHub: hubs.has(counterpartyId),
-				tokens,
-				disputed: Boolean(doc.activeDispute) || String(doc.status || '').toLowerCase() === 'disputed',
-				dispute: dispute.phase,
-				settlement: settlementView(doc, isLeft)?.phase ?? 'none',
-				frameHeight: Number(doc.currentFrame?.height ?? 0),
-				doc,
-			});
+			const projected = projectAccountView(doc, self, names, hubs, jBatch);
+			if (projected) accounts.push(projected);
 		}
 		accounts.sort((a, b) => (a.isHub === b.isHub ? a.label.localeCompare(b.label) : a.isHub ? -1 : 1));
+		const accountsPage = {
+			totalItems: Number(active?.accounts?.totalItems ?? accounts.length),
+			nextCursor: active?.accounts?.nextCursor ?? null,
+			pageCount: Number(active?.accounts?.pageCount ?? (accounts.length > 0 ? 1 : 0)),
+		};
 
 		const onchainByToken = new Map<number, bigint>();
 		// Signer balances use the same current chain snapshot as Assets and Move.
@@ -264,6 +288,7 @@ export function useWallet(entityId: string | null): WalletView {
 			names,
 			hubs,
 			accounts,
+			accountsPage,
 			onchain,
 			reserves,
 			totals,

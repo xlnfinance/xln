@@ -156,7 +156,6 @@ for (const fundingMode of ['direct', 'instant'] as const) {
             await expect(page.getByRole('button', { name: 'Unlock', exact: true })).toHaveCount(0);
           } else {
             await page.goto('/');
-            await page.getByText('Advanced connection', { exact: true }).click();
             await page.getByRole('button', { name: 'Connect a remote runtime', exact: true }).click();
             await page.getByLabel('Runtime endpoint', { exact: true }).fill(entry.wsUrl);
           }

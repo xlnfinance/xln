@@ -1,0 +1,187 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Icon } from './Icons';
+import { getAdapter } from '../runtime/adapter';
+import { projectAccountView, type AccountView, type WalletAccountPage, type WalletView } from '../runtime/views';
+import {
+	accountStatusCounts,
+	filterAccountViews,
+	isFullEntityIdQuery,
+	MANAGE_ACCOUNTS_PAGE_SIZE,
+	mergeAccountViews,
+	normalizeEntityQuery,
+	type AccountFilter,
+} from '../runtime/financial/manage-accounts';
+
+const FILTER_LABELS: Array<{ key: AccountFilter; label: string }> = [
+	{ key: 'all', label: 'All' },
+	{ key: 'attention', label: 'Action' },
+	{ key: 'settling', label: 'Settling' },
+	{ key: 'disputed', label: 'Disputed' },
+	{ key: 'hubs', label: 'Hubs' },
+];
+
+function projectAccountPageItems(page: WalletAccountPage | null | undefined, wallet: WalletView): AccountView[] {
+	if (!page?.items?.length || !wallet.entityId) return [];
+	const jBatch = wallet.frame?.activeEntity?.core?.jBatchState?.batch ?? null;
+	const out: AccountView[] = [];
+	for (const doc of page.items) {
+		const projected = projectAccountView(doc, wallet.entityId, wallet.names, wallet.hubs, jBatch);
+		if (projected) out.push(projected);
+	}
+	return out;
+}
+
+function AccountDirectoryRow({ account, index, onOpen }: { account: AccountView; index: number; onOpen: () => void }) {
+	const stateText =
+		account.dispute === 'closed'
+			? 'closed'
+			: account.dispute !== 'none'
+				? 'disputed'
+				: account.settlement === 'none'
+					? 'open'
+					: 'settling';
+	return (
+		<button type="button" className={`row tappable${index === 0 ? ' first' : ''}`} onClick={onOpen} data-testid="manage-account-row">
+			<span className="rt">
+				<span className="avatar">{account.label.slice(0, 1).toUpperCase()}</span>
+				<span className="tx">
+					<span className="t">
+						{account.label}
+						{account.isHub ? <span className="chip hub">hub</span> : null}
+					</span>
+					<span className="s">
+						{account.tokens.length} {account.tokens.length === 1 ? 'lane' : 'lanes'} · {account.frameHeight.toLocaleString('en-US')} frames · {stateText}
+					</span>
+				</span>
+				<span className="chev">
+					<Icon name="chevronRight" size={16} />
+				</span>
+			</span>
+		</button>
+	);
+}
+
+export function ManageAccountsCard({ wallet }: { wallet: WalletView }) {
+	const navigate = useNavigate();
+	const [filter, setFilter] = useState<AccountFilter>('all');
+	const [query, setQuery] = useState('');
+	const [extra, setExtra] = useState<AccountView[]>([]);
+	const [pagedCursor, setPagedCursor] = useState<string | null | undefined>(undefined);
+	const [loadingMore, setLoadingMore] = useState(false);
+	const [lookup, setLookup] = useState<{ key: string; account: AccountView | null; loading: boolean }>({
+		key: '',
+		account: null,
+		loading: false,
+	});
+
+	useEffect(() => {
+		setExtra([]);
+		setPagedCursor(undefined);
+		setLookup({ key: '', account: null, loading: false });
+	}, [wallet.entityId]);
+
+	const activeCursor = pagedCursor === undefined ? (wallet.accountsPage?.nextCursor ?? null) : pagedCursor;
+	const merged = useMemo(() => mergeAccountViews(wallet.accounts, extra, lookup.account), [wallet.accounts, extra, lookup.account]);
+	const counts = useMemo(() => accountStatusCounts(merged), [merged]);
+	const visible = useMemo(() => filterAccountViews(merged, filter, query), [merged, filter, query]);
+	const normalizedQuery = normalizeEntityQuery(query);
+	const exactIdQuery = isFullEntityIdQuery(normalizedQuery);
+	const alreadyLoaded = exactIdQuery && merged.some(item => item.counterpartyId.toLowerCase() === normalizedQuery);
+
+	useEffect(() => {
+		const adapter = getAdapter();
+		if (!exactIdQuery || alreadyLoaded || !wallet.entityId || !adapter) {
+			if (lookup.key || lookup.loading) setLookup({ key: '', account: null, loading: false });
+			return;
+		}
+		let cancelled = false;
+		setLookup({ key: normalizedQuery, account: null, loading: true });
+		adapter
+			.read<WalletAccountPage>(`entity/${wallet.entityId}/accounts`, { accountId: normalizedQuery, accountsLimit: 1 })
+			.then(page => {
+				if (cancelled) return;
+				const match = projectAccountPageItems(page, wallet)[0] ?? null;
+				setLookup({ key: normalizedQuery, account: match, loading: false });
+			})
+			.catch(() => {
+				if (!cancelled) setLookup({ key: normalizedQuery, account: null, loading: false });
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [alreadyLoaded, exactIdQuery, lookup.key, lookup.loading, normalizedQuery, wallet]);
+
+	const loadMore = async () => {
+		const adapter = getAdapter();
+		if (!adapter || !wallet.entityId || !activeCursor || loadingMore) return;
+		setLoadingMore(true);
+		try {
+			const page = await adapter.read<WalletAccountPage>(`entity/${wallet.entityId}/accounts`, {
+				accountsLimit: MANAGE_ACCOUNTS_PAGE_SIZE,
+				accountsCursor: activeCursor,
+			});
+			setExtra(prev => [...prev, ...projectAccountPageItems(page, wallet)]);
+			setPagedCursor(page?.nextCursor ?? null);
+		} finally {
+			setLoadingMore(false);
+		}
+	};
+
+	const totalItems = Math.max(wallet.accountsPage?.totalItems ?? 0, merged.length);
+	const countBadge = totalItems > merged.length ? `${merged.length} / ${totalItems.toLocaleString('en-US')}` : totalItems.toLocaleString('en-US');
+
+	return (
+		<div className="card">
+			<div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+				<h3 className="caps" style={{ margin: 0 }}>Accounts</h3>
+				<span className="chip" data-testid="manage-accounts-count">{countBadge}</span>
+			</div>
+			<div style={{ marginTop: 10 }}>
+				<input
+					type="search"
+					className="input boxed"
+					value={query}
+					onChange={event => setQuery(event.target.value)}
+					placeholder="Filter loaded or paste 0x... entity id"
+					aria-label="Filter accounts"
+					data-testid="manage-accounts-search"
+					style={{ width: '100%' }}
+				/>
+			</div>
+			<div className="chips" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+				{FILTER_LABELS.map(item => (
+					<button key={item.key} type="button" className={filter === item.key ? 'active' : ''} onClick={() => setFilter(item.key)}>
+						{item.label} {counts[item.key] > 0 ? `(${counts[item.key]})` : ''}
+					</button>
+				))}
+			</div>
+			{visible.map((account, index) => (
+				<AccountDirectoryRow
+					key={account.counterpartyId}
+					account={account}
+					index={index}
+					onOpen={() => navigate(`/accounts/${account.counterpartyId}`)}
+				/>
+			))}
+			{visible.length === 0 && !wallet.loading && !lookup.loading ? (
+				<p className="note" style={{ padding: '8px 0' }}>
+					{totalItems === 0 ? 'No accounts yet. Open one from Home.' : 'No loaded account matches that filter.'}
+				</p>
+			) : null}
+			{lookup.loading ? <p className="note" style={{ padding: '6px 0' }}>Looking up account...</p> : null}
+			{activeCursor ? (
+				<button
+					type="button"
+					className="btn sm quiet"
+					style={{ marginTop: 10, width: '100%' }}
+					disabled={loadingMore}
+					onClick={() => void loadMore()}
+					data-testid="manage-accounts-load-more"
+				>
+					{loadingMore ? 'Loading more…' : `Load ${MANAGE_ACCOUNTS_PAGE_SIZE} more (${totalItems - merged.length} left)`}
+				</button>
+			) : null}
+		</div>
+	);
+}

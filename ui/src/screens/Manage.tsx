@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import { Icon, type IconName } from '../components/Icons';
+import { ManageAccountsCard } from '../components/ManageAccountsCard';
 import { PageHead } from '../components/PageHead';
 import { PendingBatch } from '../components/PendingBatch';
 import { useApp } from '../runtime/store';
@@ -138,34 +139,7 @@ export function Manage() {
 					</div>
 				</div>
 				<div className="aside">
-					<div className="card">
-						<h3 className="caps">Accounts</h3>
-						{wallet.accounts.map((account, index) => (
-							<button key={account.counterpartyId} type="button" className={`row tappable${index === 0 ? ' first' : ''}`} onClick={() => navigate(`/accounts/${account.counterpartyId}`)}>
-								<span className="rt">
-									<span className="avatar">{account.label.slice(0, 1).toUpperCase()}</span>
-									<span className="tx">
-										<span className="t">
-											{account.label}
-											{account.isHub ? <span className="chip hub">hub</span> : null}
-										</span>
-										<span className="s">
-											{account.tokens.length} {account.tokens.length === 1 ? 'lane' : 'lanes'} · {account.frameHeight.toLocaleString('en-US')} frames ·{' '}
-											{account.dispute === 'closed' ? 'closed' : account.dispute !== 'none' ? 'disputed' : account.settlement === 'none' ? 'open' : 'settling'}
-										</span>
-									</span>
-									<span className="chev">
-										<Icon name="chevronRight" size={16} />
-									</span>
-								</span>
-							</button>
-						))}
-						{wallet.accounts.length === 0 && !wallet.loading ? (
-							<p className="note" style={{ padding: '6px 0' }}>
-								No accounts yet. Open one from Home.
-							</p>
-						) : null}
-					</div>
+					<ManageAccountsCard wallet={wallet} />
 				</div>
 			</div>
 		</div>
