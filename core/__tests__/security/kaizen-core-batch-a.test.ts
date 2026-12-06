@@ -131,8 +131,8 @@ describe('kaizen core batch A (800+/1000 regressions)', () => {
     expect(trades[1]).toMatchObject({ makerOrderId: 'ask-2', qty: 1n });
   });
 
-  test('[860/1000] CROSS_J_LEG_MARGIN is protocol literal 233 and bounds current operator delivery config', () => {
-    expect(CROSS_J_LEG_MARGIN).toBe(233);
+  test('[860/1000] CROSS_J_LEG_MARGIN is protocol literal 3600 and bounds current operator delivery config', () => {
+    expect(CROSS_J_LEG_MARGIN).toBe(3600);
     const configured = BLOCKCHAIN.CONFIRMATION_BLOCKS * 12 + BLOCKCHAIN.J_WATCHER_POLL_INTERVAL_MS / 1000 + 24 + (2 * TIMING.TIMESTAMP_DRIFT_MS) / 1000;
     expect(configured).toBeLessThanOrEqual(CROSS_J_LEG_MARGIN);
   });

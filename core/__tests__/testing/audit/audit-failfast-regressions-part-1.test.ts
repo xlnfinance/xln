@@ -3,6 +3,7 @@ import { beginAccountStateDraft } from '../../../account/state/account-state-dra
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { CROSS_J_LEG_MARGIN } from '../../../extensions/cross-j/deadlines';
 import { rmSync } from 'node:fs';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
 
@@ -2184,7 +2185,7 @@ describe('audit fail-fast regressions', () => {
       partialRoot: `0x${'bc'.repeat(32)}`,
     };
     const targetPull = {
-      pullId: 'same-token-target-pull', deadline: 293,
+      pullId: 'same-token-target-pull', deadline: 60 + CROSS_J_LEG_MARGIN,
       tokenId: 1,
       amount: 1_000_000_000_000n,
       signedAmount: 1_000_000_000_000n,
@@ -2402,7 +2403,7 @@ describe('audit fail-fast regressions', () => {
       partialRoot: `0x${'be'.repeat(32)}`,
     };
     const targetPull = {
-      pullId: 'remote-target-pull', deadline: 293,
+      pullId: 'remote-target-pull', deadline: 60 + CROSS_J_LEG_MARGIN,
       tokenId: 2,
       amount: 30_000_000_000_000_000n,
       signedAmount: 30_000_000_000_000_000n,

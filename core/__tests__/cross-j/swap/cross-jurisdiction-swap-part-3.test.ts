@@ -10,6 +10,7 @@ import { deriveEntityEncryptionPrivateKey } from '../../../runtime/registration/
 import { validateJInputs } from '../../../node/storage/wal/runtime-machine-schema/j';
 import { applyGovernanceSubmitResultRuntimeTx, makeGovernanceSubmitResultRuntimeTx, requireCanonicalGovernanceAttempt } from '../../../runtime/registration/governance-submit-state';
 import { describe, expect, test } from 'bun:test';
+import { CROSS_J_LEG_MARGIN } from '../../../extensions/cross-j/deadlines';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
 
 import { ethers } from 'ethers';
@@ -23,6 +24,8 @@ import { proposeAccountFrame } from '../../../account/consensus/proposal/propose
 import { accountInputAck, accountInputProposal } from '../../../account/consensus/flush';
 
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
+import { requireAccountClauseEvaluatorAddress } from '../../../account/consensus/helpers';
+import { hashProofBodyStruct } from '../../../protocol/dispute/proof-builder';
 
 import {
   processOrderbookCancels,
@@ -515,13 +518,16 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(account.state.pulls.has(pull.pullId)).toBe(false);
   });
 
-  test('Target port at 1149 bypasses a batch ACK at 1297 before D_target=1233', async () => {
+  test('Target port before D_target bypasses a batch ACK whose confirmation would pass D_target', async () => {
     const { env, targetUser, targetSigner, route, binary, fillRatio } =
       makeBidirectionalSalvageRuntimeFixture('pending-batch-timeline', 1_000_000);
+    const targetDeadline = 1000 + CROSS_J_LEG_MARGIN;
+    const nowSec = targetDeadline - 84;
+    const batchSec = targetDeadline - 85;
     expect(route.sourcePull!.deadline).toBe(1000);
-    expect(route.targetPull!.deadline).toBe(1233);
+    expect(route.targetPull!.deadline).toBe(targetDeadline);
     const state = env.state.eReplicas.get(`${targetUser}:${targetSigner}`)!.state;
-    state.timestamp = 1_149_000;
+    state.timestamp = nowSec * 1_000;
     const nextLeader = addr('ef');
     state.config.validators.push(nextLeader);
     state.config.shares[nextLeader] = 1n;
@@ -529,16 +535,16 @@ describe('cross-jurisdiction hashledger swap', () => {
     state.jBatchState = initJBatch();
     state.jBatchState.sentBatch = {
       batch: createEmptyBatch(), batchHash: secret('cc'), encodedBatch: '0x',
-      entityNonce: 1, firstSubmittedAt: 1_148_000, lastSubmittedAt: 1_148_000, submitAttempts: 1,
+      entityNonce: 1, firstSubmittedAt: batchSec * 1_000, lastSubmittedAt: batchSec * 1_000, submitAttempts: 1,
     };
     const before = structuredClone(state.jBatchState);
     const result = await applyEntityTx(env, state, { type: 'crossJurisdictionSalvage', data: {
       routeId: route.orderId, binary, fillRatio, sourceEntityId: route.source.entityId,
-      sourceCounterpartyEntityId: route.source.counterpartyEntityId, observedAt: 1_149_000,
+      sourceCounterpartyEntityId: route.source.counterpartyEntityId, observedAt: nowSec * 1_000,
     } });
-    // Standalone inclusion at 1149+24=1173 is timely; batch ACK+24=1321 is not.
-    expect(1149 + 24).toBeLessThanOrEqual(1233);
-    expect(1148 + 144 + 5 + 24).toBeGreaterThan(1233);
+    // Standalone inclusion (+24s) is timely; batch ACK (+144s+5s+24s) is not.
+    expect(nowSec + 24).toBeLessThanOrEqual(targetDeadline);
+    expect(batchSec + 144 + 5 + 24).toBeGreaterThan(targetDeadline);
     expect(result.jOutputs?.flatMap(output => output.jTxs).map(tx => tx.type)).toEqual(['hashLadderReveal']);
     expect(result.jOutputs?.[0]?.jTxs[0]?.data).toMatchObject({ signerId: nextLeader });
     expect(result.hashesToSign).toHaveLength(1);
@@ -919,8 +925,13 @@ describe('cross-jurisdiction hashledger swap', () => {
       [{ swapFills: [], secrets: [revealedSecret] }],
     );
     const starterInitialArguments = abiCoder.encode(['bytes[]'], [[paymentArgs]]);
-    const disputeProof = buildAccountProofBody(state.accounts.get(hub)!, '');
-    const proofbodyHash = disputeProof.proofBodyHash;
+    const clauseEvaluator = requireAccountClauseEvaluatorAddress(env.state, state.accounts.get(hub)!.state);
+    const disputeProof = buildAccountProofBody(state.accounts.get(hub)!, clauseEvaluator);
+    const proofbodyWithEvaluator = {
+      ...structuredClone(disputeProof.proofBodyStruct),
+      transformers: [{ transformerAddress: clauseEvaluator, encodedBatch: '0x', allowances: [] }],
+    };
+    const proofbodyHash = hashProofBodyStruct(proofbodyWithEvaluator);
     state.jBatchState = initJBatch();
     state.jBatchState.autoBroadcastDraft = true;
     state.jBatchState.batch.disputeStarts.push({
@@ -928,7 +939,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       nonce: 1,
       proposerIsLeft: true,
       proofbodyHash,
-      initialProofbody: structuredClone(disputeProof.proofBodyStruct),
+      initialProofbody: proofbodyWithEvaluator,
       watchSeed: state.accounts.get(hub)!.state.watchSeed,
       sig: '0x',
       starterInitialArguments,
@@ -943,7 +954,7 @@ describe('cross-jurisdiction hashledger swap', () => {
         nonce: '1',
         proposerIsLeft: true,
         proofbodyHash,
-        initialProofbody: structuredClone(disputeProof.proofBodyStruct),
+        initialProofbody: proofbodyWithEvaluator,
         starterInitialArguments,
         starterCounterArguments: '0x',
         starterCounterProofCommitment: '0x0000000000000000000000000000000000000000000000000000000000000000',

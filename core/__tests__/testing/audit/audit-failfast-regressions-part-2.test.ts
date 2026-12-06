@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
+import { CROSS_J_LEG_MARGIN } from '../../../extensions/cross-j/deadlines';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
@@ -1458,7 +1459,7 @@ describe('audit fail-fast regressions', () => {
         partialRoot: `0x${'b2'.repeat(32)}`,
       },
       targetPull: {
-        pullId: 'timestamp-parity-target-pull', deadline: 293,
+        pullId: 'timestamp-parity-target-pull', deadline: 60 + CROSS_J_LEG_MARGIN,
         tokenId: 2,
         amount: 100n,
         signedAmount: -100n,
@@ -1773,7 +1774,7 @@ describe('audit fail-fast regressions', () => {
         partialRoot: `0x${'bb'.repeat(32)}`,
       },
       targetPull: {
-        pullId: 'target-pull', deadline: 293,
+        pullId: 'target-pull', deadline: 60 + CROSS_J_LEG_MARGIN,
         tokenId: 2,
         amount,
         signedAmount: amount,

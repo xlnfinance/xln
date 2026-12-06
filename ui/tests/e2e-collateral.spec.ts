@@ -219,7 +219,8 @@ test(
     await expect(page.getByTestId('manage-tab-credit')).toHaveAttribute('aria-selected', 'true');
     await page.getByTestId('credit-amount').fill('50');
     // The request is our signed `credit_request` inside the Account, never an
-    // HTTP call: the hub answers with its own line after that frame commits.
+    // HTTP call; with automatic unsecured credit disabled (default 0), the
+    // request frame commits without the hub auto-granting a credit line.
     const httpCreditCalls: string[] = [];
     page.on('request', request => {
       if (new URL(request.url()).pathname.startsWith('/api/credit')) httpCreditCalls.push(request.url());
@@ -231,24 +232,25 @@ test(
       .poll(
         async () => {
           const lane = await readHubLane(page, hubId);
-          return { theirCreditToUs: lane.theirCreditToUs, pending: lane.pending, mempool: lane.mempool };
+          return { committed: lane.accountHeight > before.accountHeight, pending: lane.pending, mempool: lane.mempool };
         },
         { timeout: 20_000 },
       )
-      .toEqual({ theirCreditToUs: (50n * USDC).toString(), pending: false, mempool: 0 });
+      .toEqual({ committed: true, pending: false, mempool: 0 });
     const credited = await readHubLane(page, hubId);
-    // A credit line changes capacity only: nothing is owed and no collateral moves.
+    // A committed request records zero collateral movement and zero automatic grant.
+    expect(credited.theirCreditToUs).toBe('0');
     expect(credited.signed).toBe(before.signed);
     expect(credited.collateral).toBe(before.collateral);
     expect(credited.ourCreditToThem).toBe(before.ourCreditToThem);
-    await expect(laneRow(page, 'Their credit line to you')).toHaveText('50.00');
+    await expect(laneRow(page, 'Their credit line to you')).toHaveText('0.00');
     expect(httpCreditCalls, 'credit requests never use an HTTP endpoint').toEqual([]);
 
     await page.reload();
     await reopenStack(page, wallet);
     await openHubAccount(page);
-    await expect(laneRow(page, 'Their credit line to you')).toHaveText('50.00', { timeout: 30_000 });
-    expect((await readHubLane(page, hubId)).theirCreditToUs).toBe((50n * USDC).toString());
+    await expect(laneRow(page, 'Their credit line to you')).toHaveText('0.00', { timeout: 30_000 });
+    expect((await readHubLane(page, hubId)).theirCreditToUs).toBe('0');
     expect(pageErrors, 'no uncaught browser errors during the flow').toEqual([]);
   },
 );

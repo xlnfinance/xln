@@ -257,20 +257,24 @@ export const pruneExpired = async (context: WatchtowerStoreContext): Promise<{ d
   const now = context.now();
   const cutoff = now - context.receiptTtlMs;
   const deletedLookups = await deleteExpiredLookups(context, now);
-  const keysToDelete = await collectExpiredKeys(context, cutoff);
-  if (keysToDelete.length === 0) return { deleted: deletedLookups };
-  const metaStats = await readMetaStats(context);
-  const deletedActionReceipts = keysToDelete.filter(key => key.startsWith('action:')).length;
-  await context.db.batch([
-    ...keysToDelete.map(key => ({ type: 'del' as const, key })),
-    {
-      type: 'put' as const,
-      key: META_STATS_KEY,
-      value: serializeTaggedJson({
-        actionReceiptCount: Math.max(0, metaStats.actionReceiptCount - deletedActionReceipts),
-      } satisfies StoredTowerMetaStats),
-    },
-  ]);
-  invalidateWatchtowerStats(context);
-  return { deleted: deletedLookups + keysToDelete.length };
+  return runSerializedAppointmentWrite(context, async () => {
+    const keysToDelete = await collectExpiredKeys(context, cutoff);
+    if (keysToDelete.length === 0) return { deleted: deletedLookups };
+    const metaStats = await readMetaStats(context);
+    const deletedActionReceipts = keysToDelete.filter(key => key.startsWith('action:')).length;
+    const deletedBoardExpiry = keysToDelete.some(key => key.startsWith(BOARD_EXPIRY_PREFIX));
+    await context.db.batch([
+      ...keysToDelete.map(key => ({ type: 'del' as const, key })),
+      {
+        type: 'put' as const,
+        key: META_STATS_KEY,
+        value: serializeTaggedJson({
+          actionReceiptCount: Math.max(0, metaStats.actionReceiptCount - deletedActionReceipts),
+        } satisfies StoredTowerMetaStats),
+      },
+    ]);
+    if (deletedBoardExpiry) context.lookupUsage = null;
+    invalidateWatchtowerStats(context);
+    return { deleted: deletedLookups + keysToDelete.length };
+  });
 };

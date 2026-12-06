@@ -57,12 +57,9 @@ export const handleRequestCreditEntityTx = (
 /**
  * Hub answer to a committed counterparty `credit_request`.
  *
- * Authority: only a hub (`profile.isHub`) answers, and only a request the
- * counterparty proposed; the hub's own request to a peer hub is answered by
- * that peer. The answer is the hub's own `set_credit_limit` raising its line
- * to `max(projected line, min(requested, cap))`: it never lowers a larger
- * existing grant, and a replayed request cannot reach here (Account intent
- * ledger). A token without canonical metadata has no cap and gets no grant.
+ * Fail-closed when canonical `CREDIT_REQUEST_CAP_USD` is `0`: a hub never grants
+ * automatic unsecured credit inside RJEA consensus. If a positive cap were
+ * ever enabled, it emits `set_credit_limit` up to `min(requested, cap)`.
  */
 export function applyCommittedCreditRequestFollowup(
   state: EntityState,
@@ -78,7 +75,7 @@ export function applyCommittedCreditRequestFollowup(
   const proposer = normalizeEntityRef(proposerIsLeft ? account.state.leftEntity : account.state.rightEntity);
   if (proposer !== counterpartyId) return;
   const cap = getCreditRequestCapForToken(asTokenId(tx.data.tokenId));
-  if (cap === undefined) return;
+  if (cap === undefined || cap <= 0n) return;
   const target = tx.data.amount < cap ? tx.data.amount : cap;
   const delta = account.state.deltas.get(tx.data.tokenId);
   if (!delta) throw new Error('CREDIT_REQUEST_TOKEN_NOT_ENABLED:' + tx.data.tokenId);

@@ -53,7 +53,15 @@ const decodeStringArray = (value: unknown): string[] | undefined => {
   return [...value];
 };
 
-function decodeClauseEvaluatorArgs(starterInitialArgumentsRaw: unknown): DisputeTransformerArgs | undefined {
+type TransformerSlotRef = string | { readonly transformerAddress: ethers.AddressLike };
+
+function decodeClauseEvaluatorArgs(
+  starterInitialArgumentsRaw: unknown,
+  options?: {
+    transformers?: readonly TransformerSlotRef[];
+    canonicalClauseEvaluatorAddress?: string;
+  },
+): DisputeTransformerArgs | undefined {
   const starterInitialArguments = String(starterInitialArgumentsRaw || '0x');
   if (starterInitialArguments === '0x') return undefined;
   const abiCoder = ethers.AbiCoder.defaultAbiCoder();
@@ -66,31 +74,54 @@ function decodeClauseEvaluatorArgs(starterInitialArgumentsRaw: unknown): Dispute
   } catch {
     return undefined;
   }
-  // The built-in ClauseEvaluator is the first proof-body transformer. Keep
-  // this position: compacting away an empty first slot would reinterpret a
-  // subcontract's arguments as payment evidence.
-  const deltaArgs = argArray[0];
-  if (!deltaArgs || deltaArgs === '0x') return undefined;
-  try {
-    const decoded = abiCoder.decode(
-      [CLAUSE_EVALUATOR_ARGS_ABI_TYPE],
-      deltaArgs,
-    )[0];
-    if (typeof decoded !== 'object' || decoded === null) return undefined;
-    const secrets = decodeStringArray(Reflect.get(decoded, 'secrets'));
-    return {
-      ...(secrets === undefined ? {} : { secrets }),
-    };
-  } catch {
-    // Optional dispute evidence is adversarial. Solidity treats malformed
-    // arguments as empty, so the observer must reach the same result.
-    return undefined;
+  // When ProofBody.transformers + canonical ClauseEvaluator address are supplied,
+  // inspect every ClauseEvaluator slot (multi-batch payment proofs put later
+  // clauses in slots 1..N) while skipping subcontract slots. Without transformers,
+  // only slot 0 can safely be assumed to belong to ClauseEvaluator.
+  const evaluatorAddr = options?.canonicalClauseEvaluatorAddress?.toLowerCase();
+  const transformers = options?.transformers;
+  const indices: number[] = [];
+  if (transformers && evaluatorAddr) {
+    const count = Math.min(argArray.length, transformers.length);
+    for (let index = 0; index < count; index += 1) {
+      const entry = transformers[index];
+      const rawAddr = typeof entry === 'string' ? entry : entry?.transformerAddress;
+      if (typeof rawAddr === 'string' && rawAddr.toLowerCase() === evaluatorAddr) {
+        indices.push(index);
+      }
+    }
+  } else if (argArray.length > 0) {
+    indices.push(0);
   }
+  const collectedSecrets: string[] = [];
+  for (const index of indices) {
+    const deltaArgs = argArray[index];
+    if (!deltaArgs || deltaArgs === '0x') continue;
+    try {
+      const decoded = abiCoder.decode(
+        [CLAUSE_EVALUATOR_ARGS_ABI_TYPE],
+        deltaArgs,
+      )[0];
+      if (typeof decoded !== 'object' || decoded === null) continue;
+      const secrets = decodeStringArray(Reflect.get(decoded, 'secrets'));
+      if (secrets) collectedSecrets.push(...secrets);
+    } catch {
+      // Optional dispute evidence is adversarial. Solidity treats malformed
+      // arguments as empty, so the observer must reach the same result.
+    }
+  }
+  return collectedSecrets.length > 0 ? { secrets: collectedSecrets } : undefined;
 }
 
-export function decodeDisputeStarterInitialSecrets(starterInitialArgumentsRaw: unknown): string[] {
+export function decodeDisputeStarterInitialSecrets(
+  starterInitialArgumentsRaw: unknown,
+  options?: {
+    transformers?: readonly TransformerSlotRef[];
+    canonicalClauseEvaluatorAddress?: string;
+  },
+): string[] {
   const secrets = new Set<string>();
-  const decoded = decodeClauseEvaluatorArgs(starterInitialArgumentsRaw);
+  const decoded = decodeClauseEvaluatorArgs(starterInitialArgumentsRaw, options);
   for (const secret of decoded?.secrets || []) {
     if (ethers.isHexString(secret, 32)) {
       secrets.add(String(secret).toLowerCase());

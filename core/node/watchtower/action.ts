@@ -1271,6 +1271,7 @@ const hasActiveBoardExpirySubmission = async (
   lookupKey: string,
   triggerHint: string,
   appointmentSequence: number,
+  payloadDigest: string,
 ): Promise<boolean> => {
   const receipts = await context.store.listActionReceipts(lookupKey);
   const sender = provider as WatchtowerRpcSender;
@@ -1281,7 +1282,11 @@ const hasActiveBoardExpirySubmission = async (
       || entry.appointmentSequence !== appointmentSequence
     ) continue;
     if (entry.status === 'submitted') return true;
-    if (entry.status === 'skipped' && entry.error === 'WATCHTOWER_BOARD_EXPIRY_WINDOW_PASSED') return true;
+    if (
+      entry.status === 'skipped'
+      && entry.error === 'WATCHTOWER_BOARD_EXPIRY_WINDOW_PASSED'
+      && entry.payloadDigest === payloadDigest
+    ) return true;
     if (entry.status !== 'pending' || !entry.txHash || typeof sender.send !== 'function') continue;
     const mined = await withWatchtowerRpcTimeout(
       sender.send('eth_getTransactionReceipt', [entry.txHash]),
@@ -1366,7 +1371,7 @@ const processBoardExpiryDisputeStart = async (
   if (typeof depository.watchtowerStartDispute !== 'function') {
     throw new Error('WATCHTOWER_START_DISPUTE_CONTRACT_METHOD_MISSING');
   }
-  if (await hasActiveBoardExpirySubmission(context, provider, lookupKey, triggerHint, request.appointmentSequence)) {
+  if (await hasActiveBoardExpirySubmission(context, provider, lookupKey, triggerHint, request.appointmentSequence, payloadDigest)) {
     return 'skipped';
   }
   const minSeq = await readWatchtowerMinSequence(provider, depository, watch, context.rpcTimeoutMs);

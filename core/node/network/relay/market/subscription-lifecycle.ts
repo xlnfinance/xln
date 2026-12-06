@@ -10,6 +10,8 @@ import type {
   MarketSubscriptionContext,
 } from './subscription-types';
 
+const MAX_PUBLISH_FETCH_CACHE = 512;
+
 export const sendError = (
   ws: MarketSocket,
   inReplyTo: string | undefined,
@@ -82,6 +84,7 @@ export const clearSubscriptions = <WS extends MarketSocket>(
   context.subscriptions.clear();
   context.limiter.clear();
   context.tradeObservations.clear();
+  context.inFlightFetches.clear();
   if (context.publisherTimer) clearInterval(context.publisherTimer);
   context.publisherTimer = null;
   context.publisherInFlight = false;
@@ -107,14 +110,23 @@ export const sendSnapshot = async <WS extends MarketSocket>(
   const pairsCacheKey = pairIds.join(',');
   const snapshots: MarketSnapshotPayload[] = (await Promise.all(
     subscribedHubIds.map(hubEntityId => {
-      if (!fetchCache) return context.options.fetchSnapshots(hubEntityId, pairIds, subscription.depth);
       const key = `${hubEntityId}:${pairsCacheKey}:${subscription.depth}`;
-      let pending = fetchCache.get(key);
-      if (!pending) {
-        pending = Promise.resolve(context.options.fetchSnapshots(hubEntityId, pairIds, subscription.depth));
-        fetchCache.set(key, pending);
+      if (fetchCache) {
+        let cached = fetchCache.get(key);
+        if (!cached) {
+          cached = Promise.resolve(context.options.fetchSnapshots(hubEntityId, pairIds, subscription.depth));
+          if (fetchCache.size < MAX_PUBLISH_FETCH_CACHE) fetchCache.set(key, cached);
+        }
+        return cached;
       }
-      return pending;
+      let shared = context.inFlightFetches.get(key);
+      if (!shared) {
+        shared = Promise.resolve(context.options.fetchSnapshots(hubEntityId, pairIds, subscription.depth)).finally(() => {
+          if (context.inFlightFetches.get(key) === shared) context.inFlightFetches.delete(key);
+        });
+        context.inFlightFetches.set(key, shared);
+      }
+      return shared;
     }),
   )).flat();
   const observedAt = Date.now();
@@ -183,7 +195,8 @@ const publishSnapshots = async <WS extends MarketSocket>(
   context.publisherInFlight = true;
   try {
     const fetchCache = new Map<string, Promise<MarketSnapshotPayload[]>>();
-    for (const [ws, subscription] of context.subscriptions) {
+    for (const [ws, subscription] of Array.from(context.subscriptions.entries())) {
+      if (context.subscriptions.get(ws) !== subscription) continue;
       try {
         await sendSnapshot(context, ws, subscription, fetchCache);
       } catch (error) {

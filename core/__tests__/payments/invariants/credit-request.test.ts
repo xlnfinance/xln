@@ -148,50 +148,20 @@ describe('credit_request AccountTx', () => {
 describe('committed credit_request hub follow-up', () => {
   const cap = getCreditRequestCapForToken(asTokenId(USDC))!;
 
-  test('the deterministic cap is $1,000 at the committed reference rate', () => {
-    expect(cap).toBe(1_000n * WHOLE);
-    expect(getCreditRequestCapForToken(asTokenId(2))).toBe(400_000_000_000_000_000n); // 0.4 WETH
+  test('the canonical auto-credit cap is disabled (0) at the committed reference rate', () => {
+    expect(cap).toBe(0n);
+    expect(getCreditRequestCapForToken(asTokenId(2))).toBe(0n);
     expect(getCreditRequestCapForToken(asTokenId(999))).toBeUndefined();
   });
 
-  test('hub raises its line to min(requested, cap)', async () => {
-    expect(await commitOnHub(makeState(true), request(25n * WHOLE), false)).toEqual([
-      { accountId: USER, tx: { type: 'set_credit_limit', data: { tokenId: USDC, amount: 25n * WHOLE } } },
-    ]);
-    expect(await commitOnHub(makeState(true), request(5_000n * WHOLE), false)).toEqual([
-      { accountId: USER, tx: { type: 'set_credit_limit', data: { tokenId: USDC, amount: cap } } },
-    ]);
+  test('hub does not grant automatic unsecured credit on committed credit_request', async () => {
+    expect(await commitOnHub(makeState(true), request(25n * WHOLE), false)).toEqual([]);
+    expect(await commitOnHub(makeState(true), request(5_000n * WHOLE), false)).toEqual([]);
   });
 
-  test('never lowers an existing larger line', async () => {
+  test('never lowers an existing manually granted credit line', async () => {
     expect(await commitOnHub(makeState(true, 2_000n * WHOLE), request(25n * WHOLE), false)).toEqual([]);
     expect(await commitOnHub(makeState(true, 25n * WHOLE), request(25n * WHOLE), false)).toEqual([]);
-  });
-
-  test('never replaces a larger owner grant already queued or in its pending frame', async () => {
-    for (const location of ['mempool', 'pending'] as const) {
-      const state = makeState(true);
-      const account = state.accounts.get(USER);
-      if (!account) throw new Error('TEST_ACCOUNT_MISSING');
-      const grant: AccountTx = { type: 'set_credit_limit', data: { tokenId: USDC, amount: 100n * WHOLE } };
-      state.accounts = state.accounts.updated(USER, location === 'mempool'
-        ? { ...account, mempool: [grant] }
-        : { ...account, pendingFrame: frame(grant), proofHeader: { ...account.proofHeader, fromEntity: HUB } });
-      expect(await commitOnHub(state, request(25n * WHOLE), false)).toEqual([]);
-    }
-  });
-
-  test('a peer pending grant does not masquerade as the hub own line', async () => {
-    const state = makeState(true);
-    const account = state.accounts.get(USER);
-    if (!account) throw new Error('TEST_ACCOUNT_MISSING');
-    state.accounts = state.accounts.updated(USER, { ...account,
-      pendingFrame: frame({ type: 'set_credit_limit', data: { tokenId: USDC, amount: 100n * WHOLE } }),
-      proofHeader: { ...account.proofHeader, fromEntity: USER },
-    });
-    expect(await commitOnHub(state, request(25n * WHOLE), false)).toEqual([
-      { accountId: USER, tx: { type: 'set_credit_limit', data: { tokenId: USDC, amount: 25n * WHOLE } } },
-    ]);
   });
 
   test('non-hub ignores, and a hub never answers its own request', async () => {

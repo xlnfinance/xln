@@ -232,6 +232,17 @@ describe('audit dispute and HTLC regressions', () => {
     });
     const account = openWritableEntityAccounts(state).getForWrite(auditPeerId);
     if (!account) throw new Error('TEST_ACCOUNT_MISSING');
+    account.state.locks = account.state.locks.updated(hashlock, {
+      lockId: hashlock,
+      hashlock,
+      timelock: 150_000n,
+      revealBeforeHeight: 1_000,
+      amount: 10n,
+      tokenId: 1,
+      senderIsLeft: false,
+      createdHeight: 1,
+      createdTimestamp: 1_000,
+    });
     const proof = buildAccountProofBody(account, auditTransformerAddress);
     const encodedClauseArgs = encodeClauseEvaluatorArgs([], [preimage]);
     const encodedSecretArgs = ethers.AbiCoder.defaultAbiCoder().encode(['bytes[]'], [[encodedClauseArgs]]);

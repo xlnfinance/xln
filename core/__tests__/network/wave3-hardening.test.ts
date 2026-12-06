@@ -326,7 +326,7 @@ describe('Wave 3 networking hardening regressions', () => {
     await Promise.all([p1, p2]);
     expect(order).toEqual(['start:1', 'end:1', 'start:2', 'end:2']);
 
-    // 3. Overflow >1024 queued frames closes cleanly with 4008
+    // 3. Overflow >1024 queued frames OR byte cap >maxPendingInboundBytes closes cleanly with 4008
     const overflowClosed: Array<{ code?: number; reason?: string }> = [];
     const overflowWs = {
       readyState: 1,
@@ -342,6 +342,23 @@ describe('Wave 3 networking hardening regressions', () => {
     }
     await Promise.allSettled(pending);
     expect(overflowClosed.some(entry => entry.code === 4008 && entry.reason === 'inbound-queue-overflow')).toBe(true);
+
+    const byteClosed: Array<{ code?: number; reason?: string }> = [];
+    const byteWs = {
+      readyState: 1,
+      send: () => true,
+      close: (code?: number, reason?: string) => {
+        byteWs.readyState = 3;
+        byteClosed.push({ code, reason });
+      },
+    };
+    const bigPayload = Buffer.alloc(10 * 1024 * 1024, 0x41);
+    const bytePending: Array<Promise<void>> = [];
+    for (let index = 0; index < 4; index += 1) {
+      bytePending.push(route.websocket.message(byteWs, bigPayload).catch(() => undefined));
+    }
+    await Promise.allSettled(bytePending);
+    expect(byteClosed.some(entry => entry.code === 4008 && entry.reason === 'inbound-queue-overflow')).toBe(true);
   });
 
   test('P1: market snapshot tick deduplicates fetchSnapshots and removes dropped subscribers; p2p setReady isolates failing peers', async () => {
@@ -416,9 +433,10 @@ describe('Wave 3 networking hardening regressions', () => {
       publisherTimer: null,
       publisherInFlight: false,
       tradeObservations: new Map(),
+      inFlightFetches: new Map(),
     };
-    const subA = { followsConnectedHubs: true, hubIds: new Set([hubEntityId]), pairIds: new Set(['2/1', '1/2']), depth: 10, seq: 0 };
-    const subB = { followsConnectedHubs: true, hubIds: new Set([hubEntityId]), pairIds: new Set(['1/2', '2/1']), depth: 10, seq: 0 };
+    const subA = { followsConnectedHubs: true, hubIds: new Set([hubEntityId]), pairIds: new Set(['2/1', '1/2']), depth: 10, seq: 0, snapshotRequestInFlight: false };
+    const subB = { followsConnectedHubs: true, hubIds: new Set([hubEntityId]), pairIds: new Set(['1/2', '2/1']), depth: 10, seq: 0, snapshotRequestInFlight: false };
     const tickCache = new Map();
     await sendSnapshot(context, wsA, subA, tickCache);
     await sendSnapshot(context, wsA, subB, tickCache);
@@ -451,5 +469,97 @@ describe('Wave 3 networking hardening regressions', () => {
     });
     expect(() => p2p.setReady(true)).not.toThrow();
     expect(peerCalls).toEqual(['ok:true']);
+  });
+
+  test('Codex P1: coalesces concurrent market_snapshot_request, rejects per-socket overlap, and closes auth malformed relay frames', async () => {
+    const hubEntityId = `0x${'ab'.repeat(32)}`;
+    let releaseFetch: () => void = () => {};
+    let fetchCount = 0;
+    const stack = createMarketSubscriptionStack<MarketSocket>({
+      maxSubscriptions: 10,
+      maxSubscriptionsPerIp: 10,
+      maxCellsPerSubscription: 10,
+      getClientIp: () => '127.0.0.1',
+      getConnectedHubEntityIds: () => [hubEntityId],
+      fetchSnapshots: async () => {
+        fetchCount += 1;
+        await new Promise<void>(resolve => {
+          releaseFetch = resolve;
+        });
+        return [];
+      },
+    });
+    const sentOne: string[] = [];
+    const sentTwo: string[] = [];
+    const wsOne: MarketSocket = { send: payload => { sentOne.push(payload); return true; } };
+    const wsTwo: MarketSocket = { send: payload => { sentTwo.push(payload); return true; } };
+    const subPromiseOne = stack.handleMessage(wsOne, { type: 'market_subscribe', id: 's1', pairs: ['1/2'], depth: 10 });
+    const subPromiseTwo = stack.handleMessage(wsTwo, { type: 'market_subscribe', id: 's2', pairs: ['1/2'], depth: 10 });
+    await Bun.sleep(5);
+    expect(fetchCount).toBe(1);
+    releaseFetch();
+    await Promise.all([subPromiseOne, subPromiseTwo]);
+
+    fetchCount = 0;
+    const reqOne = stack.handleMessage(wsOne, { type: 'market_snapshot_request', id: 'r1' });
+    const reqTwo = stack.handleMessage(wsTwo, { type: 'market_snapshot_request', id: 'r2' });
+    const reqDup = stack.handleMessage(wsOne, { type: 'market_snapshot_request', id: 'r1-dup' });
+    await Bun.sleep(5);
+    expect(fetchCount).toBe(1);
+    expect(sentOne.some(msg => msg.includes('"E_RATE_LIMITED"'))).toBe(true);
+    releaseFetch();
+    await Promise.all([reqOne, reqTwo, reqDup]);
+    stack.clear();
+
+    // Authenticated malformed relay wire frame writes at most one incident and closes socket with 1008.
+    const incidents: RelayDebugIncident[] = [];
+    const store = createRelayStore(SERVER_RUNTIME_ID, {
+      incidentSink: incident => incidents.push(incident),
+    });
+    const helloChallenges = createHelloChallengeRegistry();
+    const challengeAuth = { challenge: 'ch-auth', audience: 'wss://relay.test/relay' };
+    const authSeed = 'wave3-auth-malformed-peer';
+    const authRuntimeId = deriveSignerAddressSync(authSeed, '1').toLowerCase();
+    const authKey = pubKeyToHex(deriveEncryptionKeyPair(authSeed).publicKey);
+    const closedAuth: Array<{ code?: number; reason?: string }> = [];
+    const authWs = {
+      readyState: 1,
+      send: () => true,
+      close: (code?: number, reason?: string) => {
+        authWs.readyState = 3;
+        closedAuth.push({ code, reason });
+      },
+    };
+    const routerConfig = {
+      store,
+      localRuntimeId: SERVER_RUNTIME_ID,
+      send: () => true,
+      consumeHelloChallenge: (socket: object) => (socket === authWs ? challengeAuth : null),
+    };
+    const tsAuth = Date.now();
+    await relayRoute(routerConfig, authWs, {
+      type: 'hello',
+      from: authRuntimeId,
+      fromEncryptionPubKey: authKey,
+      timestamp: tsAuth,
+      audience: challengeAuth.audience,
+      auth: {
+        nonce: challengeAuth.challenge,
+        timestamp: tsAuth,
+        signature: signDigest(authSeed, '1', hashHelloMessage(authRuntimeId, authKey, tsAuth, challengeAuth.challenge, challengeAuth.audience)),
+      },
+    });
+    const shared = {
+      store,
+      helloChallenges,
+      getRouterConfig: () => routerConfig,
+    };
+    handleSharedRelayMessage(shared, authWs, 'bad-json-1');
+    handleSharedRelayMessage(shared, authWs, 'bad-json-2');
+    expect(incidents).toHaveLength(1);
+    expect(closedAuth).toEqual([
+      { code: 1008, reason: 'invalid-relay-message' },
+      { code: 1008, reason: 'invalid-relay-message' },
+    ]);
   });
 });

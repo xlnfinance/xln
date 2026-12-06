@@ -147,6 +147,7 @@ type DirectWsSession = {
   backpressureStartedAt: number;
   inboundQueue: Promise<void>;
   pendingInboundCount: number;
+  pendingInboundBytes: number;
   terminated: boolean;
 };
 
@@ -181,6 +182,7 @@ const DEFAULT_HELLO_SKEW_MS = 5 * 60 * 1000;
  */
 const MAX_OUTSTANDING_OUTPUT_IDS = 4096;
 const MAX_PENDING_INBOUND_FRAMES = 1024;
+const MAX_PENDING_INBOUND_BYTES = 32 * 1024 * 1024;
 
 const rememberOutstandingOutput = (session: DirectWsSession, messageId: string): void => {
   session.outstandingOutputIds.add(messageId);
@@ -369,6 +371,7 @@ const ensureSession = (context: DirectRuntimeWsContext, ws: DirectWebSocket): Di
     backpressureStartedAt: 0,
     inboundQueue: Promise.resolve(),
     pendingInboundCount: 0,
+    pendingInboundBytes: 0,
     terminated: false,
   };
   context.sessions.set(ws, created);
@@ -1065,23 +1068,31 @@ const enqueueDirectMessage = (
 ): Promise<void> => {
   const session = ensureSession(context, ws);
   if (session.terminated) return Promise.resolve();
-  if (session.pendingInboundCount >= MAX_PENDING_INBOUND_FRAMES) {
+  const frameBytes = typeof raw === 'string' ? Buffer.byteLength(raw) : raw.byteLength;
+  if (
+    session.pendingInboundCount >= MAX_PENDING_INBOUND_FRAMES
+    || session.pendingInboundBytes + frameBytes > MAX_PENDING_INBOUND_BYTES
+  ) {
     directWsLog.error('wire_message.inbound_queue_overflow', {
       runtimeId: session.runtimeId ?? null,
       pending: session.pendingInboundCount,
       maxPending: MAX_PENDING_INBOUND_FRAMES,
+      pendingBytes: session.pendingInboundBytes,
+      frameBytes,
+      maxPendingBytes: MAX_PENDING_INBOUND_BYTES,
     });
     closePeerSession(context, session, 4008, 'inbound-queue-overflow');
     return Promise.resolve();
   }
   session.pendingInboundCount += 1;
+  session.pendingInboundBytes += frameBytes;
   const next = session.inboundQueue
     .then(() => handleDirectMessage(context, ws, session, raw))
     .catch(error => {
       const message = error instanceof Error ? error.message : String(error);
       directWsLog.error('wire_message.unhandled_failure', {
         runtimeId: session.runtimeId ?? null,
-        bytes: typeof raw === 'string' ? raw.length : raw.byteLength,
+        bytes: frameBytes,
         error: message,
       });
       context.options.onDeliveryFailure?.({
@@ -1094,6 +1105,7 @@ const enqueueDirectMessage = (
     })
     .finally(() => {
       session.pendingInboundCount = Math.max(0, session.pendingInboundCount - 1);
+      session.pendingInboundBytes = Math.max(0, session.pendingInboundBytes - frameBytes);
     });
   session.inboundQueue = next;
   return next;

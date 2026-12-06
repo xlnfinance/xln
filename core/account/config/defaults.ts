@@ -41,7 +41,7 @@ export const hasRebalanceTokenMetadata = (tokenId: TokenId): boolean => hasToken
 // `entity-kernel` hub_rebalance/open_account/credit_request, runtime inbound_genesis.
 const DEFAULT_REBALANCE_POLICY_USD = { r2cRequestSoftLimit: 500n, hardLimit: 10_000n, maxFee: 15n } as const;
 const REBALANCE_BASE_FEE_USD_MICROS = 100_000n; // $0.10
-const CREDIT_REQUEST_CAP_USD = 1_000n;
+const CREDIT_REQUEST_CAP_USD = 0n;
 
 const policyFromWholeUsd = (
   tokenId: TokenId,
@@ -63,10 +63,11 @@ export const getDefaultRebalanceBaseFeeForToken = (tokenId: TokenId): bigint =>
   usdMicrosToTokenAmount(tokenId, REBALANCE_BASE_FEE_USD_MICROS);
 
 /**
- * Largest credit line a hub grants in answer to one committed
- * `credit_request`: $1,000 at the committed reference rate. Deterministic
- * protocol constant shared with Rust (`entity-kernel/src/account/credit_request.rs`).
- * `undefined` for a token without a catalog rate: no automatic grant.
+ * Largest automatic credit line a hub grants in answer to a committed
+ * `credit_request`. Disabled (`0n`) in canonical consensus to prevent
+ * unauthenticated sybil drains; credit lines are granted explicitly by hub
+ * governance (`set_credit_limit`) or an off-chain policy service (e.g.
+ * testnet Hashcash CreditOfficer). `undefined` for non-catalog tokens.
  */
 export const getCreditRequestCapForToken = (tokenId: TokenId): bigint | undefined =>
   hasTokenUsdRate(tokenId) ? wholeUsdToTokenAmount(tokenId, CREDIT_REQUEST_CAP_USD) : undefined;

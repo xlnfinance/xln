@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { CROSS_J_LEG_MARGIN } from '../../../extensions/cross-j/deadlines';
 
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
 import { handlePullLock } from '../../../account/tx/handlers/settlement/pull';
@@ -78,7 +79,7 @@ const buildRoute = (
   },
   targetPull: {
     pullId: `${orderId}-target`,
-    deadline: 253,
+    deadline: 20 + CROSS_J_LEG_MARGIN,
     tokenId: 2,
     amount: 20n,
     signedAmount: -20n,
@@ -370,7 +371,7 @@ describe('cross-j pull hash material durability', () => {
       },
       targetPull: {
         pullId: 'order-b-target',
-        deadline: 253,
+        deadline: 20 + CROSS_J_LEG_MARGIN,
         tokenId: 2,
         amount: 20n,
         signedAmount: -20n,

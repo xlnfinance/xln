@@ -2,12 +2,12 @@ import { toUnixMs, toUnixS, unixMsToUnixSFloor, type UnixS, type UnixMs } from '
 import { haltRuntimeFailure } from '../../protocol/errors/failure-taxonomy';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 
-// Protocol constant (seconds), pinned identically in Rust `cross_j_route.rs`:
-// 144s finality (12 * 12s) + 5s observation + 24s Target inclusion (2 * 12s) +
-// 60s relative clock skew (2 * 30s) = 233s. Must NEVER be computed from mutable
-// operator config, otherwise changing poll/confirmation settings splits consensus
-// or halts WAL replay on in-flight routes.
-export const CROSS_J_LEG_MARGIN = 233;
+// Protocol constant (seconds), pinned identically across consensus replay:
+// 1 hour (3600s) safety margin covering L1 congestion, finality, observation,
+// target inclusion, relative clock skew, and offline user signing. Must NEVER
+// be computed from mutable operator config, otherwise changing poll/confirmation
+// settings splits consensus or halts WAL replay on in-flight routes.
+export const CROSS_J_LEG_MARGIN = 3600;
 
 /** Domain math consumes validated milliseconds and emits only settlement seconds. */
 export const crossJDeadlines = (expiry: UnixMs): { source: UnixS; target: UnixS } => {

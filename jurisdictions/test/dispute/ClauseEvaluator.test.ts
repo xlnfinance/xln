@@ -1374,4 +1374,38 @@ describe("ClauseEvaluator", function () {
     }
   });
 
+  it("degrades swapFill.want > swap.subAmount to 0% so over-limit asks cannot consume sibling allowance", async function () {
+    const { transformer } = await loadFixture(deployFixture);
+    const batch = {
+      payment: [],
+      swap: [
+        {
+          flags: 1 | 4, // left maker, giveIsBase
+          addDeltaIndex: 0,
+          addAmount: 1_000,
+          subDeltaIndex: 1,
+          subAmount: 2_000,
+        },
+        {
+          flags: 1 | 4,
+          addDeltaIndex: 0,
+          addAmount: 1_000,
+          subDeltaIndex: 1,
+          subAmount: 2_000,
+        },
+      ],
+      loans: [],
+      pull: [],
+    };
+    const encodedBatch = await transformer.encodeBatch(batch);
+    const rightArguments = encodeTransformerArguments([
+      { give: 1_000n, want: 5_000n }, // exceeds subAmount = 2_000 -> must degrade to 0%
+      { give: 500n, want: 1_000n },
+    ]);
+
+    const result = await applyCanonical(transformer, [0, 0], encodedBatch, "0x", rightArguments);
+    expect(result[0]).to.equal(-500);
+    expect(result[1]).to.equal(1000);
+  });
+
 });

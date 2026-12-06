@@ -910,6 +910,33 @@ const initializeStartedDispute = async (
   };
 };
 
+const applyDisputeArgumentSecrets = (
+  context: FinalizedJEventContext,
+  source: 'DisputeStarted' | 'DisputeFinalized',
+  leftOrInitialArgs: unknown,
+  rightOrCounterArgs: unknown,
+  proofbody: ProofBodyStruct,
+  canonicalClauseEvaluatorAddress: string,
+): void => {
+  const options = { transformers: proofbody.transformers, canonicalClauseEvaluatorAddress };
+  const disputeSecrets = new Set([
+    ...decodeDisputeStarterInitialSecrets(leftOrInitialArgs, options),
+    ...decodeDisputeStarterInitialSecrets(rightOrCounterArgs, options),
+  ]);
+  for (const disputeSecret of disputeSecrets) {
+    applyKnownHtlcSecret(
+      context.newState,
+      context.accountTxs,
+      context.outputs,
+      hashHtlcSecret(disputeSecret),
+      disputeSecret,
+      context.blockNumber,
+      source,
+      context.bookIntentSlot,
+    );
+  }
+};
+
 const applyStartedDisputeFollowups = (
   context: FinalizedJEventContext,
   dispute: StartedDispute,
@@ -917,7 +944,6 @@ const applyStartedDisputeFollowups = (
   const {
     newState,
     blockNumber,
-    accountTxs,
     outputs,
   } = context;
   const {
@@ -930,23 +956,14 @@ const applyStartedDisputeFollowups = (
     initialProofbody,
     canonicalClauseEvaluatorAddress,
   } = dispute;
-  const disputeSecrets = new Set([
-    ...decodeDisputeStarterInitialSecrets(starterInitialArguments),
-    ...decodeDisputeStarterInitialSecrets(starterCounterArguments),
-  ]);
-  for (const disputeSecret of disputeSecrets) {
-    const hashlock = hashHtlcSecret(disputeSecret);
-    applyKnownHtlcSecret(
-      newState,
-      accountTxs,
-      outputs,
-      hashlock,
-      disputeSecret,
-      blockNumber,
-      'DisputeStarted',
-      context.bookIntentSlot,
-    );
-  }
+  applyDisputeArgumentSecrets(
+    context,
+    'DisputeStarted',
+    starterInitialArguments,
+    starterCounterArguments,
+    initialProofbody,
+    canonicalClauseEvaluatorAddress,
+  );
   if (!weAreStarter && !counterProofQueued) {
     const visible = newState.accounts.get(counterpartyId);
     const visibleActive = visible?.activeDispute;
@@ -1421,13 +1438,14 @@ const applyResolvedDisputeFinality = async (
   // delayed retry resurrect pre-dispute state.
   // Capture exact Pull economics before Account external finality retires the
   // active dispute clock and signed ProofBody evidence.
+  const canonicalClauseEvaluatorAddress = requireAccountClauseEvaluatorAddress(context.env.state, account.state);
   const crossJSettlements = resolveCrossJurisdictionFinalitySettlements(
     newState,
     account,
     entityIdNorm,
     counterpartyId,
     finalizedProof.proofbody,
-    requireAccountClauseEvaluatorAddress(context.env.state, account.state),
+    canonicalClauseEvaluatorAddress,
   );
   const accountInput = createAccountDisputeFinalityInput(
     account.state,
@@ -1439,23 +1457,14 @@ const applyResolvedDisputeFinality = async (
     throw new Error(`ACCOUNT_DISPUTE_FINALITY_INPUT_KIND:${accountInput.finality.kind}`);
   }
   retireDisputedLendingClaims(newState, account);
-  const finalizedSecrets = new Set([
-    ...decodeDisputeStarterInitialSecrets(resolved.evidence[0]?.leftArguments),
-    ...decodeDisputeStarterInitialSecrets(resolved.evidence[0]?.rightArguments),
-  ]);
-  for (const disputeSecret of finalizedSecrets) {
-    const hashlock = hashHtlcSecret(disputeSecret);
-    applyKnownHtlcSecret(
-      newState,
-      context.accountTxs,
-      context.outputs,
-      hashlock,
-      disputeSecret,
-      context.blockNumber,
-      'DisputeFinalized',
-      context.bookIntentSlot,
-    );
-  }
+  applyDisputeArgumentSecrets(
+    context,
+    'DisputeFinalized',
+    resolved.evidence[0]?.leftArguments,
+    resolved.evidence[0]?.rightArguments,
+    finalizedProof.proofbody,
+    canonicalClauseEvaluatorAddress,
+  );
   const accountFinality = applyEntityAccountEnvelopeUpdate(
     context.env,
     counterpartyId,

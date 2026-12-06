@@ -906,8 +906,126 @@ describe('Watchtower hardening', () => {
       });
       expect(cachedSkip).toEqual({ scanned: 1, submitted: 0, skipped: 1, errors: 0 });
       expect(rpcCalls).toBe(callsAfterFirst);
+
+      // Same appointmentSequence with a corrected retiredEntityId (new payloadDigest) must NOT be skipped.
+      const correctedRetiredEntity = `0x${'dd'.repeat(32)}`;
+      let validUntilOverride = validUntil;
+      let startDisputeCalls = 0;
+      const correctedMsg = buildBoardExpiryOwnerMessage({
+        runtimeId: ownerWallet.address,
+        lookupKey,
+        chainId: 31337,
+        depositoryAddress: DEPOSITORY,
+        watchedEntityId: WATCHED,
+        counterentity: COUNTER,
+        retiredEntityId: correctedRetiredEntity,
+        retiredBoardHash,
+        expiryWindowSeconds: 300,
+        appointmentSequence: 1,
+        ownerSignedAt: signedAt + 10,
+        ownerAuthorizationHanko,
+        initialProof,
+      });
+      const replaceRes = await fetch(`http://127.0.0.1:${server.server.port}/api/tower/board-expiry`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: serializeTaggedJson({
+          type: 'tower_board_expiry',
+          version: 1,
+          lookupKey,
+          ownerProof: { runtimeId: ownerWallet.address, signedAt: signedAt + 10, signature: await ownerWallet.signMessage(correctedMsg) },
+          rpcUrl: 'http://127.0.0.1:8545',
+          chainId: 31337,
+          depositoryAddress: DEPOSITORY,
+          watchedEntityId: WATCHED,
+          counterentity: COUNTER,
+          retiredEntityId: correctedRetiredEntity,
+          retiredBoardHash,
+          expiryWindowSeconds: 300,
+          appointmentSequence: 1,
+          ownerAuthorizationHanko,
+          initialProof,
+        }),
+      });
+      expect(replaceRes.status).toBe(200);
+      validUntilOverride = 1_700_001_200n;
+      const submitSweep = await runWatchtowerSweep(server.store, {
+        towerPrivateKey: towerWallet.privateKey,
+        providerFactory: (() => ({
+          getBlockNumber: async () => 20,
+          getBlock: async () => ({ timestamp: 1_700_001_050 }),
+          call: async ({ data }: { to: string; data: string }) => {
+            const validUntilSel = REGISTRY_IFACE.getFunction('retiredBoardValidUntil')!.selector;
+            if (data.startsWith(validUntilSel)) return abiCoder.encode(['uint256'], [validUntilOverride]);
+            return abiCoder.encode(['uint256'], [0n]);
+          },
+        })) as never,
+        contractFactory: (async () => ({
+          entityRegistry: async () => REGISTRY,
+          _accounts: async () => ({ nonce: 0n, disputeHash: ZeroHash }),
+          watchtowerCounterDispute: async () => { throw new Error('UNEXPECTED_COUNTER_DISPUTE'); },
+          watchtowerStartDispute: async () => {
+            startDisputeCalls += 1;
+            return { hash: `0x${'34'.repeat(32)}`, wait: async () => ({ blockNumber: 21 }) };
+          },
+        })) as never,
+      });
+      expect(submitSweep).toEqual({ scanned: 1, submitted: 1, skipped: 0, errors: 0 });
+      expect(startDisputeCalls).toBe(1);
     } finally {
       await server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('pruneExpired deletes expired board_expiry records and frees lookup quota for new uploads', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xln-wt-prune-quota-'));
+    let now = 1_700_000_000_000;
+    const store = createWatchtowerStore({
+      dbPath: join(dir, 'tower.level'),
+      maxLookupKeys: 1,
+      receiptTtlMs: 60_000,
+      now: () => now,
+    });
+    const makeBoardExpiryRecord = (byte: string) => ({
+      lookupKey: `0x${byte.repeat(32)}`,
+      runtimeId: RUNTIME_ID,
+      rpcUrl: 'http://127.0.0.1:8545',
+      chainId: 31337,
+      depositoryAddress: DEPOSITORY,
+      watchedEntityId: WATCHED,
+      counterentity: COUNTER,
+      retiredEntityId: `0x${'cc'.repeat(32)}`,
+      retiredBoardHash: `0x${'55'.repeat(32)}`,
+      expiryWindowSeconds: 300,
+      appointmentSequence: 1,
+      ownerSignedAt: now,
+      ownerAuthorizationHanko: '0xbeef',
+      initialProof: {
+        counterentity: COUNTER,
+        nonce: 4,
+        proposerIsLeft: true,
+        proofbodyHash: `0x${'12'.repeat(32)}`,
+        initialProofbody: makeProofBody(WATCH_SEED),
+        watchSeed: WATCH_SEED,
+        sig: '0xcafe',
+        starterInitialArguments: '0x',
+        starterCounterArguments: '0x',
+        starterCounterProofCommitment: ZeroHash,
+      },
+      updatedAt: now,
+    });
+    try {
+      await store.upsertBoardExpiryStart(makeBoardExpiryRecord('aa'));
+      await expect(store.upsertBoardExpiryStart(makeBoardExpiryRecord('bb'))).rejects.toThrow();
+      now += 61_000;
+      const pruned = await store.pruneExpired();
+      expect(pruned.deleted).toBe(1);
+      await expect(store.upsertBoardExpiryStart(makeBoardExpiryRecord('bb'))).resolves.toMatchObject({
+        lookupKey: `0x${'bb'.repeat(32)}`,
+      });
+    } finally {
+      await store.close();
       rmSync(dir, { recursive: true, force: true });
     }
   });

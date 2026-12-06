@@ -370,7 +370,9 @@ contract ClauseEvaluator {
     if (swap.addDeltaIndex >= deltas.length || swap.subDeltaIndex >= deltas.length) revert InvalidDeltaIndex();
     // Missing, zero, over-limit, or price-violating fills degrade to 0% so
     // adversarial calldata cannot revert unrelated claims in the same account.
-    if (swapFill.give == 0 || swapFill.want == 0 || swapFill.give > swap.addAmount) return;
+    if (swapFill.give == 0 || swapFill.want == 0 || swapFill.give > swap.addAmount || swapFill.want > swap.subAmount) {
+      return;
+    }
     if (!WideMath.gte(
       WideMath.mul512(swapFill.want, swap.addAmount),
       WideMath.mul512(swapFill.give, swap.subAmount)

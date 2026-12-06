@@ -88,6 +88,9 @@ const buildPendingSwapFills = (account: AccountReplica, plan: DisputeArgumentPla
     const { executionGiveAmount, executionWantAmount, fillRatio } = tx.data;
     if (executionGiveAmount !== undefined && executionWantAmount !== undefined) {
       if (executionGiveAmount <= 0n || executionWantAmount <= 0n) continue;
+      // Intentional unilateral-dispute conservatism: submit gross executionWantAmount
+      // instead of expanding the 5-word Swap ABI for taker feeAmounts, so the Hub
+      // forfeits unacknowledged taker fees in dispute rather than overcharging the user.
       fills.set(offerId, { give: executionGiveAmount, want: executionWantAmount });
       continue;
     }

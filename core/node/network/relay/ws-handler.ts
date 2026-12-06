@@ -33,6 +33,9 @@ export type SharedRelayWsOptions<WS extends RelaySocketLike & MarketSocket> = Re
   sendNotReadyError?: string;
 }>;
 
+const MAX_TRACKED_PARSE_INCIDENT_SOCKETS = 4096;
+const persistedParseIncidentSockets = new Set<RelaySocketLike>();
+
 const trySendSocket = (ws: RelaySocketLike, payload: string | Uint8Array): void => {
   try {
     ws.send(payload);
@@ -54,13 +57,22 @@ export const handleSharedRelayMessage = <WS extends RelaySocketLike & MarketSock
       : { kind: 'peer', message: deserializeWsMessage(raw, { authenticated }) };
   } catch (error) {
     const errText = errorMessage(error);
+    const persistIncident = authenticated && !persistedParseIncidentSockets.has(ws);
+    if (persistIncident) {
+      if (persistedParseIncidentSockets.size >= MAX_TRACKED_PARSE_INCIDENT_SOCKETS) {
+        const oldest = persistedParseIncidentSockets.values().next();
+        if (!oldest.done) persistedParseIncidentSockets.delete(oldest.value);
+      }
+      persistedParseIncidentSockets.add(ws);
+    }
     pushDebugEvent(
       options.store,
       { event: 'error', reason: 'INVALID_RELAY_MESSAGE', details: { error: errText } },
-      { persistIncident: authenticated },
+      { persistIncident },
     );
     options.onHandlerError?.('parse', { error: errText });
     trySendSocket(ws, serializeWsMessage({ type: 'error', error: 'Invalid relay message' }));
+    if (authenticated) ws.close?.(1008, 'invalid-relay-message');
     return;
   }
 
@@ -109,6 +121,7 @@ export const cleanupSharedRelaySocket = <WS extends RelaySocketLike & MarketSock
   ws: WS,
 ): string | null => {
   options.helloChallenges.forget(ws);
+  persistedParseIncidentSockets.delete(ws);
   options.market?.stack.cleanup(ws);
   forgetRelaySocketRuntimeId(ws);
   return removeClient(options.store, ws);

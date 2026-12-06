@@ -10,6 +10,7 @@ export type MarketSubscription = {
   pairIds: Set<string>;
   depth: number;
   seq: number;
+  snapshotRequestInFlight: boolean;
 };
 
 export type MarketSocket = {
@@ -50,6 +51,7 @@ export type MarketSubscriptionContext<WS extends MarketSocket> = {
   publisherTimer: ReturnType<typeof setInterval> | null;
   publisherInFlight: boolean;
   tradeObservations: RelayTradeObservationStore;
+  inFlightFetches: Map<string, Promise<MarketSnapshotPayload[]>>;
 };
 
 type MarketPublishMessage = { type: 'market_publish' };

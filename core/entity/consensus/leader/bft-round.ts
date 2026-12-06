@@ -499,18 +499,13 @@ const handleIncomingBftQC = async (
     return rejectEntityConsensusInput(context, 'BFT_AUTHORITY_BOARD_INVALID');
   }
   const qcBoardHash = normalizeEntityRef(qc.boardHash);
-  let targetConfig = baseConfig;
-  let targetBoardHash = baseBoardHash;
   if (qcBoardHash !== baseBoardHash) {
-    if (matchingProposal) return deferEntityConsensusInput(context, 'BFT_QC_BOARD_WAIT');
-    const pendingHandover = resolvePendingHandoverConfig(workingReplica);
-    if (!pendingHandover) return deferEntityConsensusInput(context, 'BFT_QC_BOARD_WAIT');
-    const pendingBoardHash = computeSafeAuthorityBoardHash(env, pendingHandover);
-    if (!pendingBoardHash) return rejectEntityConsensusInput(context, 'BFT_PENDING_HANDOVER_BOARD_INVALID');
-    if (qcBoardHash !== pendingBoardHash) return deferEntityConsensusInput(context, 'BFT_QC_BOARD_WAIT');
-    targetConfig = pendingHandover;
-    targetBoardHash = pendingBoardHash;
+    // Never certify or install a lock under an unverified mempool handover board;
+    // wait until the proposing frame containing BoardActivated is verified.
+    return deferEntityConsensusInput(context, 'BFT_QC_BOARD_WAIT');
   }
+  const targetConfig = baseConfig;
+  const targetBoardHash = baseBoardHash;
   if (isSingleSignerBoard(targetConfig)) {
     return noopEntityConsensusInput(context, 'BFT_MESSAGE_SINGLE_SIGNER_IGNORED');
   }

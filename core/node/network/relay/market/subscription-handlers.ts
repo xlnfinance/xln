@@ -70,6 +70,7 @@ const buildSubscription = (
     pairIds: pairSet,
     depth,
     seq: existing?.seq ?? 0,
+    snapshotRequestInFlight: existing?.snapshotRequestInFlight ?? false,
   };
 };
 
@@ -193,6 +194,11 @@ const handleSnapshotRequest = async <WS extends MarketSocket>(
     sendError(ws, message.id, 'No active market subscription');
     return;
   }
+  if (existing.snapshotRequestInFlight) {
+    sendError(ws, message.id, 'Market snapshot request already in flight', 'E_RATE_LIMITED');
+    return;
+  }
+  existing.snapshotRequestInFlight = true;
   try {
     const sentAny = await sendSnapshot(context, ws, existing);
     if (!sentAny) sendNoMarketStatus(ws, existing, message.id);
@@ -203,6 +209,8 @@ const handleSnapshotRequest = async <WS extends MarketSocket>(
     }));
   } catch (error) {
     handleSnapshotFailure(context, ws, message, message.id, error);
+  } finally {
+    existing.snapshotRequestInFlight = false;
   }
 };
 
