@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { classifyRuntimeRecoveryDiscoveryFailure, recoveryFailureErrorText } from '@xln/core/node/storage/recovery/discovery/failures';
+import { finalizeHostedBoot, rollbackFailedBoot } from './boot-transaction';
 import { assertBackupTowerReceipt } from './recovery';
 import { recoveryDiscoveryError } from './recovery-failure';
 
@@ -50,18 +51,19 @@ test('saved vault unlock fails closed on evicted local state and failed creation
   const gateSource = readFileSync(join(root, 'ui/src/screens/Gate.tsx'), 'utf8');
   const passwordEntrySource = readFileSync(join(root, 'ui/src/components/PasswordEntry.tsx'), 'utf8');
 
+  const bootTxSource = readFileSync(join(root, 'ui/src/runtime/boot-transaction.ts'), 'utf8');
+
   expect(hostedSource).toContain('if (options.requireExistingLocalState && !options.recovery && !stack?.preflight?.resetPerformed)');
   expect(hostedSource).toContain("WALLET_LOCAL_STATE_MISSING: Local wallet state was cleared on this browser.");
-  expect(hostedSource).toContain('if (createdNewVault) {');
-  expect(hostedSource).toContain('peekXLN()?.clearSignerKeys(seed);');
-  expect(hostedSource).toContain(
-    'await useApp.getState().removeVault(vaultId, { preservePasswordVault: true }).catch(() => undefined);',
-  );
-  expect(hostedSource).toContain('runtime lock rollback failed');
-  expect(hostedSource.indexOf('if (options.afterOpen)')).toBeGreaterThan(-1);
-  expect(hostedSource.indexOf('if (options.afterOpen)')).toBeLessThan(
-    hostedSource.indexOf('app.setActiveEntityId(entityId)'),
-  );
+  expect(hostedSource).toContain('await finalizeHostedBoot({');
+  expect(hostedSource).toContain("isSessionOwned: () => getEmbeddedEnv() === env && useApp.getState().adapterStatus === 'connected',");
+  expect(hostedSource).toContain("if (finalized === 'ownership_lost') {");
+  expect(hostedSource).toContain('if (ownershipLostAtFinalize) throw error;');
+  expect(hostedSource).toContain('await rollbackFailedBoot({');
+  expect(hostedSource).toContain('clearSignerKeys: () => peekXLN()?.clearSignerKeys(seed),');
+  expect(hostedSource).toContain('removeVault: () => useApp.getState().removeVault(options.vaultId, { preservePasswordVault: true }),');
+  expect(bootTxSource).toContain('if (params.afterOpen) {');
+  expect(bootTxSource).toContain('(rollback failed:');
   expect(gateSource).toContain('requireExistingLocalState: true,');
   expect(gateSource).toContain("persistPassword: 'after-open' as const");
   expect(passwordEntrySource).toContain("persistPassword === 'after-open'");
@@ -94,4 +96,59 @@ test('React blind backup tower receipt rejects missing, stale-height, or mismatc
     height: 10,
     bundleHash: hash.toUpperCase(),
   } as never);
+});
+
+test('finalizeHostedBoot commits only after afterOpen when session remains owned', async () => {
+  const events: string[] = [];
+  const outcome = await finalizeHostedBoot({
+    afterOpen: async () => {
+      events.push('afterOpen');
+    },
+    isSessionOwned: () => {
+      events.push('checkOwned');
+      return true;
+    },
+    commitSession: () => events.push('commitSession'),
+    clearSignerKeys: () => events.push('clearSignerKeys'),
+    lockAll: () => events.push('lockAll'),
+  });
+  expect(outcome).toBe('committed');
+  expect(events).toEqual(['afterOpen', 'checkOwned', 'commitSession']);
+});
+
+test('finalizeHostedBoot discards mnemonic and locks session if ownership is lost during afterOpen', async () => {
+  const events: string[] = [];
+  let owned = true;
+  const outcome = await finalizeHostedBoot({
+    afterOpen: async () => {
+      owned = false;
+      events.push('afterOpen-tab-takeover');
+    },
+    isSessionOwned: () => owned,
+    commitSession: () => events.push('commitSession'),
+    clearSignerKeys: () => events.push('clearSignerKeys'),
+    lockAll: () => events.push('lockAll'),
+  });
+  expect(outcome).toBe('ownership_lost');
+  expect(events).toEqual(['afterOpen-tab-takeover', 'clearSignerKeys', 'lockAll']);
+});
+
+test('rollbackFailedBoot cleans keys and vault in order and surfaces lock or removal errors without hiding cause', async () => {
+  const events: string[] = [];
+  await expect(
+    rollbackFailedBoot({
+      createdNewVault: true,
+      error: new Error('SAVE_FAILED'),
+      lockRuntime: async () => {
+        events.push('lockRuntime');
+        throw new Error('LOCK_STUCK');
+      },
+      clearSignerKeys: () => events.push('clearSignerKeys'),
+      removeVault: async () => {
+        events.push('removeVault');
+        throw new Error('STORAGE_READONLY');
+      },
+    }),
+  ).rejects.toThrow('SAVE_FAILED (rollback failed: runtime lock: LOCK_STUCK; vault removal: STORAGE_READONLY)');
+  expect(events).toEqual(['lockRuntime', 'clearSignerKeys', 'removeVault']);
 });
