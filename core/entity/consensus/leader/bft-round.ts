@@ -123,6 +123,17 @@ const publishPostDecisionPrecommits = (
   }
 };
 
+const computeSafeAuthorityBoardHash = (
+  env: ApplyEntityInputContext['env'],
+  config: ConsensusConfig,
+): string | null => {
+  try {
+    return computeAuthorityBoardHash(env, config);
+  } catch {
+    return null;
+  }
+};
+
 export const tryFinalizeMultiSignerCommit = async (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
@@ -133,7 +144,7 @@ export const tryFinalizeMultiSignerCommit = async (
   if (
     !commitQC ||
     commitQC.height !== frame.height ||
-    commitQC.view !== effectiveProposalView(frame) ||
+    commitQC.view < effectiveProposalView(frame) ||
     normalizeEntityRef(commitQC.frameHash) !== normalizeEntityRef(frame.hash)
   ) {
     return null;
@@ -210,6 +221,12 @@ const installPrepareLock = (replica: EntityReplica, prepareQC: EntityBftQC, fram
     replica.lockedQC = cloneEntityBftQC(prepareQC);
     if (frame && normalizeEntityRef(frame.hash) === normalizeEntityRef(prepareQC.frameHash)) {
       replica.lockedFrame = stripFrameForLockEvidence(frame);
+    } else if (
+      replica.lockedFrame &&
+      (replica.lockedFrame.height !== prepareQC.height ||
+        normalizeEntityRef(replica.lockedFrame.hash) !== normalizeEntityRef(prepareQC.frameHash))
+    ) {
+      delete replica.lockedFrame;
     }
   }
 };
@@ -337,22 +354,35 @@ const bufferOutOfOrderVote = (
   vote: EntityBftVote,
 ): ApplyEntityInputResult => {
   const { env, workingReplica } = context;
-  const currentBoardHash = computeAuthorityBoardHash(env, workingReplica.state.config);
+  const currentBoardHash = computeSafeAuthorityBoardHash(env, workingReplica.state.config);
+  if (!currentBoardHash) return rejectEntityConsensusInput(context, 'BFT_AUTHORITY_BOARD_INVALID');
   const voteBoardHash = normalizeEntityRef(vote.boardHash);
   const sameBoard = voteBoardHash === currentBoardHash;
   const pendingHandover = sameBoard ? null : resolvePendingHandoverConfig(workingReplica);
-  const matchesPending = Boolean(
-    pendingHandover && computeAuthorityBoardHash(env, pendingHandover) === voteBoardHash,
-  );
+  const pendingBoardHash = pendingHandover ? computeSafeAuthorityBoardHash(env, pendingHandover) : null;
+  if (pendingHandover && !pendingBoardHash) {
+    return rejectEntityConsensusInput(context, 'BFT_PENDING_HANDOVER_BOARD_INVALID');
+  }
+  const matchesPending = Boolean(pendingBoardHash && pendingBoardHash === voteBoardHash);
   if (sameBoard && !verifyEntityBftVote(env, workingReplica.state.config, currentBoardHash, vote, getPrevFrameHash(workingReplica.state))) {
     return rejectEntityConsensusInput(context, 'BFT_VOTE_SIGNATURE_INVALID');
   }
   if (matchesPending && pendingHandover && !verifyEntityBftVote(env, pendingHandover, voteBoardHash, vote, getPrevFrameHash(workingReplica.state))) {
     return rejectEntityConsensusInput(context, 'BFT_VOTE_SIGNATURE_INVALID');
   }
-  const existing = workingReplica.bftRound?.height === vote.height ? [...(workingReplica.bftRound.bufferedVotes ?? [])] : [];
+  const parentFrameHash = getPrevFrameHash(workingReplica.state);
+  const knownConfig = sameBoard ? workingReplica.state.config : matchesPending ? pendingHandover : null;
+  const rawExisting = workingReplica.bftRound?.height === vote.height ? [...(workingReplica.bftRound.bufferedVotes ?? [])] : [];
+  // Prune forged unverified entries for a now-known board before equivocation/capacity checks.
+  const existing = knownConfig
+    ? rawExisting.filter(
+        item =>
+          normalizeEntityRef(item.boardHash) !== voteBoardHash ||
+          verifyEntityBftVote(env, knownConfig, voteBoardHash, item, parentFrameHash),
+      )
+    : rawExisting;
   const voter = normalizeEntityRef(vote.voterId);
-  const conflict = sameBoard || matchesPending
+  const conflict = knownConfig
     ? existing.find(
         item =>
           normalizeEntityRef(item.boardHash) === voteBoardHash &&
@@ -366,18 +396,17 @@ const bufferOutOfOrderVote = (
     : undefined;
   if (conflict) return rejectEntityConsensusInput(context, 'BFT_BUFFERED_VOTE_EQUIVOCATION');
   const dup = existing.some(item =>
+    normalizeEntityRef(item.boardHash) === voteBoardHash &&
     item.phase === vote.phase &&
     item.view === vote.view &&
     normalizeEntityRef(item.voterId) === voter &&
-    (!sameBoard && !matchesPending
-      ? normalizeEntityRef(item.boardHash) !== currentBoardHash
-      : normalizeEntityRef(item.frameHash) === normalizeEntityRef(vote.frameHash) &&
-        item.parentFrameHash === vote.parentFrameHash &&
-        item.signature === vote.signature),
+    normalizeEntityRef(item.frameHash) === normalizeEntityRef(vote.frameHash) &&
+    item.parentFrameHash === vote.parentFrameHash &&
+    item.signature === vote.signature,
   );
   const foreignCount = existing.filter(item => {
     const itemBoard = normalizeEntityRef(item.boardHash);
-    return itemBoard !== currentBoardHash && !(pendingHandover && computeAuthorityBoardHash(env, pendingHandover) === itemBoard);
+    return itemBoard !== currentBoardHash && itemBoard !== pendingBoardHash;
   }).length;
   const underCap = sameBoard || matchesPending
     ? existing.length - foreignCount < LIMITS.MAX_VALIDATORS * 2
@@ -465,10 +494,13 @@ const handleIncomingBftQC = async (
   const authConfig = matchingProposal && execution
     ? execution.state.config
     : workingReplica.state.config;
-  if (isSingleSignerBoard(authConfig)) {
+  const boardHash = computeSafeAuthorityBoardHash(env, authConfig);
+  if (!boardHash) {
+    return rejectEntityConsensusInput(context, 'BFT_AUTHORITY_BOARD_INVALID');
+  }
+  if (isSingleSignerBoard(authConfig) && normalizeEntityRef(qc.boardHash) === boardHash) {
     return noopEntityConsensusInput(context, 'BFT_MESSAGE_SINGLE_SIGNER_IGNORED');
   }
-  const boardHash = computeAuthorityBoardHash(env, authConfig);
   if (normalizeEntityRef(qc.boardHash) !== boardHash) {
     return deferEntityConsensusInput(context, 'BFT_QC_BOARD_WAIT');
   }
@@ -491,12 +523,8 @@ const handleIncomingBftQC = async (
   if (matchingProposal && proposal && execution) {
     const activeView = effectiveProposalView(proposal);
     if (qc.view < activeView) return noopEntityConsensusInput(context, 'BFT_QC_STALE_VIEW');
-    if (qc.view === activeView) {
-      workingReplica.commitQC = cloneEntityBftQC(qc);
-      return releasePostDecisionHankos(context, proposal, execution, qc);
-    }
     if (canAdvanceCommitQC) workingReplica.commitQC = cloneEntityBftQC(qc);
-    return null;
+    return releasePostDecisionHankos(context, proposal, execution, qc);
   }
   if (canAdvanceCommitQC) workingReplica.commitQC = cloneEntityBftQC(qc);
   return null;

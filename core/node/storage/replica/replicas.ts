@@ -9,7 +9,7 @@ import {
 } from './entity-head';
 import { computeStorageReplicaMetaDigest } from './replica-meta-digest';
 import { keyLiveReplicaMeta } from '../keys';
-import { encodeReplicaMeta, projectCommittedJPrefixRound } from '../read/projections';
+import { encodeReplicaMeta, projectCommittedJPrefixRound, projectCommittedLockedQC } from '../read/projections';
 import { decodeBuffer, encodeBuffer } from '../codec/codec';
 import type { StorageReplicaLookup } from '../types';
 import { computeIntegrityDigest } from '../../../support/bytes/integrity-checksum';
@@ -196,6 +196,8 @@ export const buildStorageLiveReplicaMetaCommitment = (env: RuntimeReplica): {
           { omitSymbolKeys: true },
         ))
       : undefined;
+    const committedLockedQC = projectCommittedLockedQC(replica.lockedQC, replica.state, replica.proposal ?? replica.lockedFrame);
+    const committedJPrefixRound = projectCommittedJPrefixRound(replica.jPrefixRound, replica.state);
     entries.push({
       key: keyLiveReplicaMeta(entityId, signerId),
       value: encodeBuffer({
@@ -214,14 +216,14 @@ export const buildStorageLiveReplicaMetaCommitment = (env: RuntimeReplica): {
         ...(replica.pendingLeaderCertificate
           ? { pendingLeaderCertificate: replica.pendingLeaderCertificate }
           : {}),
-        ...(replica.lockedQC && replica.lockedQC.height > replica.state.height
-          ? { lockedQC: replica.lockedQC }
+        ...(committedLockedQC
+          ? { lockedQC: committedLockedQC }
           : {}),
         ...(replica.bftVotedViews && replica.bftVotedViews.height > replica.state.height
           ? { bftVotedViews: replica.bftVotedViews }
           : {}),
-        ...(projectCommittedJPrefixRound(replica.jPrefixRound, replica.state)
-          ? { jPrefixRound: projectCommittedJPrefixRound(replica.jPrefixRound, replica.state) }
+        ...(committedJPrefixRound
+          ? { jPrefixRound: committedJPrefixRound }
           : {}),
         ...(replica.jSubmitState ? { jSubmitState: replica.jSubmitState } : {}),
         ...(replica.entityRegistryActionSubmitState

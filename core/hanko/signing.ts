@@ -4,7 +4,7 @@
  */
 
 import { countOp } from '../support/performance/op-counters';
-import type { ConsensusConfig, EntityState } from '../entity/types';
+import type { ConsensusConfig, EntityState, JurisdictionConfig } from '../entity/types';
 import type { EntityRuntimeContext } from '../entity/runtime-context';
 import type { HankoBoardDelays, HankoEnvelope, HankoString } from '../types/hanko';
 import type { CertifiedBoardRecord } from '../types/entity-board-registry';
@@ -22,6 +22,7 @@ import { toUnixMs, unixMsToUnixSFloor } from '../protocol/units';
 import {
   getCertifiedBoardNodeStore,
   resolveObserverCertifiedBoardRecord,
+  resolveStackCertifiedRegisteredBoardRecord,
   resolveUniqueCertifiedRegisteredBoardRecord,
   resolveSigningCertifiedBoardHash,
 } from '../jurisdiction/machine/board-registry';
@@ -647,6 +648,8 @@ export async function verifyHankoForHash(
     allowPreviousBoard?: boolean;
     /** Exact Entity-certified registry root for consensus verification. */
     observerState?: EntityState;
+    /** Explicit jurisdiction scope for registered nested-Entity lookups outside observerState. */
+    jurisdiction?: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>;
     /** Compact record resolved from that exact root before isolate dispatch. */
     certifiedBoardRecord?: Readonly<Pick<
       CertifiedBoardRecord,
@@ -670,13 +673,19 @@ export async function verifyHankoForHash(
         return dispatched;
       }
       if (!env) return null;
-      return authority?.observerState
-        ? resolveObserverCertifiedBoardRecord(
-            authority.observerState,
-            getCertifiedBoardNodeStore(env),
-            entityId,
-          )
-        : resolveUniqueCertifiedRegisteredBoardRecord(env, entityId);
+      if (authority?.observerState) {
+        return resolveObserverCertifiedBoardRecord(
+          authority.observerState,
+          getCertifiedBoardNodeStore(env),
+          entityId,
+        );
+      }
+      if (authority?.jurisdiction) {
+        return resolveStackCertifiedRegisteredBoardRecord(env, entityId, authority.jurisdiction);
+      }
+      // Fail closed for nested entities if an observer/worker supplied a bound parent record without stack context.
+      if (dispatched) return null;
+      return resolveUniqueCertifiedRegisteredBoardRecord(env, entityId);
     };
     if (certifiedRegisteredBoardHash && (env || authority?.certifiedBoardRecord)) {
       const record = resolveAuthorityRecord(expectedEntityId);
@@ -769,6 +778,7 @@ export async function resolveHankoDefaultProposerSignerId(
     registeredBoardHash?: string;
     allowPreviousBoard?: boolean;
     observerState?: EntityState;
+    jurisdiction?: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>;
   },
 ): Promise<string> {
   countOp('hanko.resolveHankoDefaultProposerSignerId');

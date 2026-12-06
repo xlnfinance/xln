@@ -524,9 +524,10 @@ export const resolveSigningCertifiedBoardHash = (
  * authority selector: the locally Entity-certified universe must contain the id
  * in exactly one stack. Consensus mutation paths must use observer-root lookup.
  */
-export const resolveUniqueCertifiedRegisteredBoardRecord = (
+const resolveCertifiedRegisteredBoardRecordInUniverse = (
   env: EntityRuntimeContext,
   entityId: string,
+  requiredStackKey?: string,
 ): CertifiedBoardRecord | null => {
   const normalizedEntityId = normalizeBytes32(entityId, 'ENTITY_ID');
   const store = getCertifiedBoardNodeStore(env);
@@ -535,6 +536,7 @@ export const resolveUniqueCertifiedRegisteredBoardRecord = (
   for (const replica of env.state.eReplicas.values()) {
     const registry = replica.state.certifiedBoardState;
     if (!registry) continue;
+    if (requiredStackKey && registry.stackKey !== requiredStackKey) continue;
     const rootIdentity = `${registry.stackKey}:${registry.boardRegistryRoot}`;
     if (seenRoots.has(rootIdentity)) continue;
     seenRoots.add(rootIdentity);
@@ -561,6 +563,18 @@ export const resolveUniqueCertifiedRegisteredBoardRecord = (
   }
   return current[0]!;
 };
+
+export const resolveStackCertifiedRegisteredBoardRecord = (
+  env: EntityRuntimeContext,
+  entityId: string,
+  jurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>,
+): CertifiedBoardRecord | null =>
+  resolveCertifiedRegisteredBoardRecordInUniverse(env, entityId, getCertifiedBoardStackKey(jurisdiction));
+
+export const resolveUniqueCertifiedRegisteredBoardRecord = (
+  env: EntityRuntimeContext,
+  entityId: string,
+): CertifiedBoardRecord | null => resolveCertifiedRegisteredBoardRecordInUniverse(env, entityId);
 
 export const resolveCertifiedRegisteredBoardHash = (
   env: EntityRuntimeContext,

@@ -101,7 +101,12 @@ const installLeaderCertificate = (
       if (selected.frame.hash.toLowerCase() !== workingReplica.lockedQC.frameHash.toLowerCase()) {
         return rejectEntityConsensusInput(context, 'LEADER_CERTIFICATE_STALE_HIGH_QC');
       }
-      const baseFrame = workingReplica.lockedFrame ?? selected.frame;
+      const baseFrame =
+        workingReplica.lockedFrame &&
+        workingReplica.lockedFrame.height === selected.frame.height &&
+        workingReplica.lockedFrame.hash.toLowerCase() === selected.frame.hash.toLowerCase()
+          ? workingReplica.lockedFrame
+          : selected.frame;
       workingReplica.lockedFrame = {
         ...baseFrame,
         leader: {

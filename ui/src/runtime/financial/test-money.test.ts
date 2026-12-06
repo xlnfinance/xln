@@ -25,7 +25,7 @@ const ensureDom = (): void => {
 };
 
 ensureDom();
-const { isFaucetDeliveryConfirmed } = await import('./test-money');
+const { expectedRebalanceFeeBound, isFaucetDeliveryConfirmed } = await import('./test-money');
 
 const AMOUNT = 100_000_000n;
 const EXACT_REBALANCE_FEE = 150_000n;
@@ -73,5 +73,43 @@ describe('isFaucetDeliveryConfirmed', () => {
     const before = snap(18, 400_000_000n);
     expect(isFaucetDeliveryConfirmed(before, snap(19, 400_000_000n, 400_000_000n), AMOUNT, AMOUNT)).toBe(false);
     expect(isFaucetDeliveryConfirmed(before, snap(19, 499_850_000n, 499_850_000n), AMOUNT, AMOUNT)).toBe(false);
+  });
+
+  test('returns 0n fee bound without counterparty policy and tracks policy increase on latest doc', () => {
+    const owner = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const docWithoutCounterpartyPolicy = {
+      currentFrame: { timestamp: 2_000 },
+      state: { leftEntity: owner, rebalanceFeePolicies: new Map() },
+      shadow: {
+        rebalance: {
+          policy: new Map([[1, { softLimit: 400_000_000n, rebalanceChunk: 100_000_000n, maxAcceptableFee: 250_000n }]]),
+        },
+      },
+    } as unknown as Parameters<typeof expectedRebalanceFeeBound>[0];
+    expect(expectedRebalanceFeeBound(docWithoutCounterpartyPolicy, owner, 500_000_000n)).toBe(0n);
+
+    const docWithIncreasedCounterpartyPolicy = {
+      currentFrame: { timestamp: 2_000 },
+      state: {
+        leftEntity: owner,
+        rebalanceFeePolicies: new Map([[
+          1,
+          {
+            right: {
+              policyVersion: 2,
+              baseFee: 0n,
+              gasFee: 0n,
+              liquidityFeeBps: 5n,
+              noticePeriodSeconds: 60,
+              updatedAt: 1_000,
+              effectiveAt: 1_000,
+            },
+          },
+        ]]),
+      },
+    } as unknown as Parameters<typeof expectedRebalanceFeeBound>[0];
+    const increasedBound = expectedRebalanceFeeBound(docWithIncreasedCounterpartyPolicy, owner, 500_000_000n);
+    expect(increasedBound).toBe(250_000n);
+    expect(isFaucetDeliveryConfirmed(snap(18, 400_000_000n), snap(20, 499_750_000n, 499_750_000n), AMOUNT, increasedBound)).toBe(true);
   });
 });

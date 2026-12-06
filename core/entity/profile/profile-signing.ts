@@ -108,32 +108,9 @@ export const computeProfileRouteHash = (profile: Profile): string => {
  * certified-board stack. Only a fully specified claim is compared: anything
  * less carries no registered board to resolve and is verified as lazy.
  */
-const sameObserverJurisdiction = (profile: Profile, observerState: EntityState): boolean => {
-  const observerJurisdiction = observerState.config.jurisdiction;
-  if (!observerJurisdiction) {
-    throw new Error(`PROFILE_OBSERVER_JURISDICTION_MISSING:${observerState.entityId}`);
-  }
-  const jurisdiction = profile.metadata.jurisdiction;
-  if (
-    !jurisdiction ||
-    !Number.isSafeInteger(Number(jurisdiction.chainId)) ||
-    Number(jurisdiction.chainId) <= 0 ||
-    typeof jurisdiction.depositoryAddress !== 'string' ||
-    typeof jurisdiction.entityRegistryAddress !== 'string'
-  ) return true;
-  return getCertifiedBoardStackKey(observerJurisdiction) === getCertifiedBoardStackKey({
-    chainId: Number(jurisdiction.chainId),
-    depositoryAddress: jurisdiction.depositoryAddress,
-    entityRegistryAddress: jurisdiction.entityRegistryAddress,
-  });
-};
-
-const resolveProfileCertifiedBoardHash = (
-  env: EntityRuntimeContext,
-  profile: Profile,
-  observerState?: EntityState,
-): string | null => {
-  const jurisdiction = profile.metadata.jurisdiction;
+const toCertifiedJurisdiction = (
+  jurisdiction: Profile['metadata']['jurisdiction'],
+): { chainId: number; depositoryAddress: string; entityRegistryAddress: string } | null => {
   if (
     !jurisdiction ||
     !Number.isSafeInteger(Number(jurisdiction.chainId)) ||
@@ -141,6 +118,30 @@ const resolveProfileCertifiedBoardHash = (
     typeof jurisdiction.depositoryAddress !== 'string' ||
     typeof jurisdiction.entityRegistryAddress !== 'string'
   ) return null;
+  return {
+    chainId: Number(jurisdiction.chainId),
+    depositoryAddress: jurisdiction.depositoryAddress,
+    entityRegistryAddress: jurisdiction.entityRegistryAddress,
+  };
+};
+
+const sameObserverJurisdiction = (profile: Profile, observerState: EntityState): boolean => {
+  const observerJurisdiction = observerState.config.jurisdiction;
+  if (!observerJurisdiction) {
+    throw new Error(`PROFILE_OBSERVER_JURISDICTION_MISSING:${observerState.entityId}`);
+  }
+  const certified = toCertifiedJurisdiction(profile.metadata.jurisdiction);
+  if (!certified) return true;
+  return getCertifiedBoardStackKey(observerJurisdiction) === getCertifiedBoardStackKey(certified);
+};
+
+const resolveProfileCertifiedBoardHash = (
+  env: EntityRuntimeContext,
+  profile: Profile,
+  observerState?: EntityState,
+): string | null => {
+  const certified = toCertifiedJurisdiction(profile.metadata.jurisdiction);
+  if (!certified) return null;
   if (observerState) {
     if (!sameObserverJurisdiction(profile, observerState)) {
       throw new Error(`PROFILE_OBSERVER_JURISDICTION_MISMATCH:${profile.entityId}`);
@@ -155,11 +156,7 @@ const resolveProfileCertifiedBoardHash = (
   // means the certified store or its authority claim is corrupt/ambiguous and
   // must remain fatal. Falling back to the profile-embedded board in that case
   // would turn local corruption into successful authentication.
-  return resolveCertifiedRegisteredBoardHash(env, profile.entityId, {
-    chainId: Number(jurisdiction.chainId),
-    depositoryAddress: jurisdiction.depositoryAddress,
-    entityRegistryAddress: jurisdiction.entityRegistryAddress,
-  });
+  return resolveCertifiedRegisteredBoardHash(env, profile.entityId, certified);
 };
 
 const assertEntityCertification = async (env: EntityRuntimeContext, profile: Profile): Promise<string> => {
@@ -258,6 +255,7 @@ export async function verifyProfileSignature(
     return { valid: false, reason: 'jurisdiction_mismatch', hash };
   }
   let registeredBoardHash: string | null = null;
+  const certifiedJurisdiction = toCertifiedJurisdiction(canonicalProfile.metadata.jurisdiction);
   if (env && canonicalProfile.metadata.jurisdiction) {
     registeredBoardHash = resolveProfileCertifiedBoardHash(env, canonicalProfile, observerState);
   }
@@ -275,6 +273,7 @@ export async function verifyProfileSignature(
       env,
       {
         ...(registeredBoardHash ? { registeredBoardHash } : {}),
+        ...(certifiedJurisdiction ? { jurisdiction: certifiedJurisdiction } : {}),
         allowPreviousBoard: false,
         ...(observerState ? { observerState } : {}),
       },
@@ -283,6 +282,7 @@ export async function verifyProfileSignature(
     try {
       signerId = await resolveHankoDefaultProposerSignerId(hanko, hash, canonicalProfile.entityId, env, {
         ...(registeredBoardHash ? { registeredBoardHash } : {}),
+        ...(certifiedJurisdiction ? { jurisdiction: certifiedJurisdiction } : {}),
         allowPreviousBoard: false,
         ...(observerState ? { observerState } : {}),
       });

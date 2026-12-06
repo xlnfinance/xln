@@ -106,8 +106,9 @@ const resolveFinalProposalJPrefix = (
   pendingConfig: ReturnType<typeof getPendingBoardHandoverConfig>,
   proposalTxs: EntityTx[],
   proposalJPrefixCertificate: ReturnType<typeof buildJPrefixCertificate>,
-  shouldRollFrozenBaseJPrefixRound: boolean,
 ): {
+  handoverSelected: boolean;
+  blockedByJPrefix: boolean;
   proposalTxs: EntityTx[];
   proposalJPrefixCertificate: ReturnType<typeof buildJPrefixCertificate>;
   shouldRollFrozenBaseJPrefixRound: boolean;
@@ -122,10 +123,13 @@ const resolveFinalProposalJPrefix = (
         )
       : null;
   const blocked = Boolean(pendingConfig && !handoverSelected && !finalJPrefixCertificate && entityRequiresJPrefixCertificate(replica.state));
+  const shouldRoll = !blocked && isFrozenBaseJPrefixRollAuthorized(replica, finalJPrefixCertificate);
   return {
-    proposalTxs: blocked ? [] : proposalTxs,
+    handoverSelected,
+    blockedByJPrefix: blocked,
+    proposalTxs: blocked || shouldRoll ? [] : proposalTxs,
     proposalJPrefixCertificate: finalJPrefixCertificate,
-    shouldRollFrozenBaseJPrefixRound: shouldRollFrozenBaseJPrefixRound && Boolean(finalJPrefixCertificate),
+    shouldRollFrozenBaseJPrefixRound: shouldRoll,
   };
 };
 
@@ -198,7 +202,7 @@ export const selectEntityProposal = async (
     (entityRequiresJPrefixCertificate(authorityReplica.state) ||
       hasPendingLocalJEvent(replica.state, replica.jHistory));
   if (options.localCanPropose) dropLocallyRefusedJAnchors(replica);
-  const shouldRollFrozenBaseJPrefixRound = isFrozenBaseJPrefixRollAuthorized(
+  const preliminaryRoll = isFrozenBaseJPrefixRollAuthorized(
     replica,
     proposalJPrefixCertificate,
   );
@@ -229,27 +233,29 @@ export const selectEntityProposal = async (
     env,
     replica,
     pendingConfig,
-    shouldRollFrozenBaseJPrefixRound ? [] : proposalSelection.txs,
+    preliminaryRoll ? [] : proposalSelection.txs,
     proposalJPrefixCertificate,
-    shouldRollFrozenBaseJPrefixRound,
   );
   const proposalTxs = resolvedJPrefix.proposalTxs;
   const finalJPrefixCertificate = resolvedJPrefix.proposalJPrefixCertificate;
   const finalRoll = resolvedJPrefix.shouldRollFrozenBaseJPrefixRound;
+  const effectiveSelection = resolvedJPrefix.blockedByJPrefix
+    ? { ...proposalSelection, txs: [], currentAuthorityReady: false, reason: 'J_PREFIX_QUORUM_REQUIRED' }
+    : proposalSelection;
   const requiredTxIndex = assertProposalSelectionInvariants(
     env,
     replica,
     proposalTxs,
     trustedProposalTxs,
-    proposalSelection.reason,
+    effectiveSelection.reason,
     options,
   );
   return {
     accountWorkOnly: options.accountWorkOnly,
     hasProposableAccountMempool,
-    isSingleSigner: isSingleSignerEntity(authorityReplica.state),
+    isSingleSigner: isSingleSignerEntity(resolvedJPrefix.handoverSelected ? authorityReplica.state : replica.state),
     proposalJPrefixCertificate: finalJPrefixCertificate,
-    proposalSelection,
+    proposalSelection: effectiveSelection,
     proposalTxs,
     ...(requiredTxIndex >= 0
       ? { requiredTxPrefixCount: requiredTxIndex + 1 }

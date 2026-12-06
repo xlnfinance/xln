@@ -237,7 +237,7 @@ assertIncludes(
   `${accountPath}:registerWatchtowerCounterDispute`,
 );
 const watchtowerEntry = getFunctionBody(depository, 'watchtowerCounterDispute', depositoryPath);
-assertIncludes(watchtowerEntry, 'Account.registerWatchtowerCounterDispute(', `${depositoryPath}:watchtowerCounterDispute`);
+assertIncludes(watchtowerEntry, 'Court.registerWatchtowerCounterDispute(', `${depositoryPath}:watchtowerCounterDispute`);
 assertIncludes(watchtowerEntry, 'msg.sender,', `${depositoryPath}:watchtowerCounterDispute`);
 assertIncludes(watchtowerEntry, 'entityId,', `${depositoryPath}:watchtowerCounterDispute`);
 assertIncludes(

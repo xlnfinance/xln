@@ -102,9 +102,13 @@ export function RecoveryCoverageCard({
             </strong>
           </div>
           <div>
-            <span className="sec-k">Accounts covered</span>
+            <span className="sec-k">{protecting.length > 0 ? 'Accounts covered' : 'Tower coverage'}</span>
             <strong className="sec-v num">
-              {accountCount} {accountCount === 1 ? 'account' : 'accounts'}
+              {protecting.length > 0
+                ? `${accountCount} ${accountCount === 1 ? 'account' : 'accounts'}`
+                : accountCount > 0
+                  ? `0 / ${accountCount} backed up`
+                  : 'None (local only)'}
             </strong>
           </div>
         </div>

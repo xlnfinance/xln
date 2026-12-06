@@ -793,4 +793,174 @@ describe('audit entity consensus and leadership regressions', () => {
     if (!validLockedQC) throw new Error('TEST_VALID_LOCKED_QC_MISSING');
     expect(verifyRestoredEntityLockedQC(v4.env, v4.replica.state, validLockedQC)).toBe(true);
   });
+
+  test('wave3: non-EOA handover buffer rejects without halt, forged early vote does not poison genuine signer, lockedQC beats stale lockedFrame, 1-of-1 handover QC defers, higher-view CommitQC finalizes, and projectCommittedLockedQC omits handover QC', async () => {
+    const four = createEntityProposalFixture('wave3-bft-fixes', 3n, ['1', '2', '3', '4']);
+    const { frame: f0, proposer: v1, proposerReplica: v1Init } = await four.buildHonestProposal();
+    const v2 = four.createValidator('2');
+    const v3 = four.createValidator('3');
+    const v4 = four.createValidator('4');
+    const boardHash = computeAuthorityBoardHash(v1.env, v1Init.state.config);
+    const { signEntityBftVote, projectCommittedLockedQC } = await import('../../../../entity/consensus/leader/bft-votes');
+
+    // 1) Unknown-board dedup keys on full (boardHash, frameHash, signature) tuple.
+    const unknownBoardHash = `0x${'77'.repeat(32)}`;
+    const unknownFrameA = `0x${'11'.repeat(32)}`;
+    const unknownFrameB = `0x${'22'.repeat(32)}`;
+    const dupA = await applyEntityInput(v4.env, structuredClone(v4.replica), {
+      entityId: four.entityId,
+      signerId: v4.signerId,
+      bftMessage: {
+        kind: 'vote',
+        vote: {
+          phase: 'prepare',
+          entityId: four.entityId,
+          boardHash: unknownBoardHash,
+          parentFrameHash: 'genesis',
+          height: 1,
+          view: 0,
+          frameHash: unknownFrameA,
+          voterId: v2.signerId,
+          signature: `0x${'aa'.repeat(65)}`,
+        },
+      },
+    });
+    expect(dupA.outcome).toEqual({ kind: 'committed' });
+    const dupB = await applyEntityInput(v4.env, dupA.workingReplica, {
+      entityId: four.entityId,
+      signerId: v4.signerId,
+      bftMessage: {
+        kind: 'vote',
+        vote: {
+          phase: 'prepare',
+          entityId: four.entityId,
+          boardHash: unknownBoardHash,
+          parentFrameHash: 'genesis',
+          height: 1,
+          view: 0,
+          frameHash: unknownFrameB,
+          voterId: v2.signerId,
+          signature: `0x${'bb'.repeat(65)}`,
+        },
+      },
+    });
+    expect(dupB.workingReplica.bftRound?.bufferedVotes?.length).toBe(2);
+
+    // 2) Forged early buffered vote under known boardHash does not trigger BFT_BUFFERED_VOTE_EQUIVOCATION against a genuine signer vote.
+    const forgedVote = {
+      ...buildEntityBftVoteBody('prepare', four.entityId, boardHash, 'genesis', 1, 0, unknownFrameA),
+      voterId: v2.signerId,
+      signature: `0x${'cc'.repeat(65)}`,
+    };
+    const forgedRes = await applyEntityInput(v4.env, structuredClone(v4.replica), {
+      entityId: four.entityId,
+      signerId: v4.signerId,
+      bftMessage: { kind: 'vote', vote: forgedVote },
+    });
+    expect(forgedRes.outcome).toEqual({ kind: 'rejected', code: 'BFT_VOTE_SIGNATURE_INVALID' });
+
+    const genuineVote = await signEntityBftVote(
+      v2.env,
+      v2.signerId,
+      buildEntityBftVoteBody('prepare', four.entityId, boardHash, 'genesis', 1, 0, unknownFrameB),
+    );
+    const poisonedReplica: EntityReplica = {
+      ...structuredClone(v4.replica),
+      bftRound: {
+        height: 1,
+        view: 0,
+        boardHash,
+        parentFrameHash: 'genesis',
+        frameHash: unknownFrameA,
+        prepareVotes: new Map<string, string>(),
+        commitVotes: new Map<string, string>(),
+        bufferedVotes: [forgedVote],
+      },
+    };
+    const recoveredVoteRes = await applyEntityInput(v4.env, poisonedReplica, {
+      entityId: four.entityId,
+      signerId: v4.signerId,
+      bftMessage: { kind: 'vote', vote: genuineVote },
+    });
+    expect(recoveredVoteRes.outcome).toEqual({ kind: 'committed' });
+
+    // 3) Pending non-EOA handover config in mempool produces typed reject (never halt_runtime).
+    const numberedMember = `0x${'00'.repeat(31)}05`;
+    const nonEoaReplica: EntityReplica = {
+      ...structuredClone(v4.replica),
+      mempool: [{
+        type: 'boardHandover' as const,
+        data: {
+          board: {
+            mode: v4.replica.state.config.mode,
+            threshold: 1n,
+            validators: [numberedMember],
+            shares: { [numberedMember]: 1n },
+          },
+        },
+      }],
+    };
+    const nonEoaRes = await applyEntityInput(v4.env, nonEoaReplica, {
+      entityId: four.entityId,
+      signerId: v4.signerId,
+      bftMessage: { kind: 'vote', vote: { ...genuineVote, boardHash: unknownBoardHash } },
+    });
+    expect(nonEoaRes.outcome).toEqual({ kind: 'rejected', code: 'BFT_PENDING_HANDOVER_BOARD_INVALID' });
+
+    // 4) CommitNotification prioritizes newer lockedQC.frameHash over stale lockedFrame.hash.
+    const newerBody = buildEntityBftVoteBody('prepare', four.entityId, boardHash, 'genesis', 1, 1, `0x${'99'.repeat(32)}`);
+    const newerDigest = hashEntityBftVoteBody(newerBody);
+    const newerLockedQC = buildEntityBftQC(
+      newerBody,
+      new Map([
+        [v1.signerId, signAccountFrame(v1.env, v1.signerId, newerDigest)],
+        [v2.signerId, signAccountFrame(v2.env, v2.signerId, newerDigest)],
+        [v3.signerId, signAccountFrame(v3.env, v3.signerId, newerDigest)],
+      ]),
+    );
+    const commitDigest0 = hashEntityBftVoteBody(buildEntityBftVoteBody('commit', four.entityId, boardHash, 'genesis', 1, 0, f0.hash));
+    const mismatchedLockReplica: EntityReplica = {
+      ...structuredClone(v4.replica),
+      lockedFrame: structuredClone(f0),
+      lockedQC: newerLockedQC,
+    };
+    const commitOverrideAttempt = await applyEntityInput(v4.env, mismatchedLockReplica, {
+      entityId: four.entityId,
+      signerId: v4.signerId,
+      proposedFrame: {
+        ...structuredClone(f0),
+        collectedSigs: new Map([
+          [v1.signerId, f0.hashesToSign!.map(h => signAccountFrame(v1.env, v1.signerId, h.hash))],
+          [v2.signerId, f0.hashesToSign!.map(h => signAccountFrame(v2.env, v2.signerId, h.hash))],
+          [v3.signerId, f0.hashesToSign!.map(h => signAccountFrame(v3.env, v3.signerId, h.hash))],
+        ]),
+      },
+    });
+    expect(commitOverrideAttempt.outcome).toEqual({ kind: 'rejected', code: 'COMMIT_QC_REQUIRED_FOR_OVERRIDE' });
+
+    // 5) 1-of-1 board receiving foreign/handover BFT QC defers with BFT_QC_BOARD_WAIT instead of noop.
+    const solo = createEntityProposalFixture('wave3-solo-qc', 1n, ['1']);
+    const s0 = solo.createValidator('1');
+    const s0Res = await applyEntityInput(s0.env, structuredClone(s0.replica), {
+      entityId: solo.entityId,
+      signerId: s0.signerId,
+      bftMessage: { kind: 'qc', qc: { ...newerLockedQC, entityId: solo.entityId } },
+    });
+    expect(s0Res.outcome).toEqual({ kind: 'deferred', reason: 'BFT_QC_BOARD_WAIT' });
+
+    // 6) projectCommittedLockedQC omits handover lockedQC cleanly while preserving normal lockedQC.
+    expect(commitDigest0).toBeString();
+    const handoverDropped = projectCommittedLockedQC(
+      { ...newerLockedQC, boardHash: unknownBoardHash },
+      v4.replica.state,
+      { txs: [{ type: 'boardHandover', data: { board: v4.replica.state.config } }] },
+    );
+    expect(handoverDropped).toBeUndefined();
+    const keptNormal = projectCommittedLockedQC(
+      { ...newerLockedQC, boardHash },
+      v4.replica.state,
+      { txs: [{ type: 'chat', data: { from: v1.signerId, message: 'normal' } }] },
+    );
+    expect(keptNormal).toBeDefined();
+  });
 });

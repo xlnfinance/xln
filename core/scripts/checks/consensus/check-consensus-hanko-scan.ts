@@ -90,6 +90,7 @@ const entityConsensusPaths = [
   'core/entity/consensus/input/consensus.ts',
   'core/entity/consensus/frame/application.ts',
   'core/entity/consensus/commit/finalization.ts',
+  'core/entity/consensus/proposal/precommit-input.ts',
   'core/entity/consensus/proposal/start.ts',
 ];
 const entityConsensusPath = entityConsensusPaths.join(', ');

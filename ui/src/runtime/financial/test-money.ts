@@ -60,15 +60,14 @@ const snapshotFaucetAccount = (
   };
 };
 
-const expectedRebalanceFeeBound = (
+export const expectedRebalanceFeeBound = (
   doc: AccountReplica,
   entityId: string,
   projectedOutPeerCredit: bigint,
 ): bigint => {
   const isLeft = entityId.toLowerCase() === doc.state.leftEntity.toLowerCase();
   const policy = counterpartyFeePolicy(doc, isLeft, 1);
-  if (policy) return collateralFee(policy, projectedOutPeerCredit);
-  return doc.shadow.rebalance.policy.get(1)?.maxAcceptableFee ?? 0n;
+  return policy ? collateralFee(policy, projectedOutPeerCredit) : 0n;
 };
 
 export async function receiveTestMoney(wallet: WalletView, onStage: (stage: string) => void): Promise<void> {
@@ -132,7 +131,12 @@ export async function receiveTestMoney(wallet: WalletView, onStage: (stage: stri
     amount: '100',
   });
   await waitFor(
-    async () => isFaucetDeliveryConfirmed(before, snapshotFaucetAccount(xln, await readReplica(), entityId), amount, rebalanceFeeBound),
+    async () => {
+      const latestDoc = await readReplica();
+      const afterFeeBound = expectedRebalanceFeeBound(latestDoc, entityId, before.outPeerCredit + amount);
+      const effectiveFeeBound = afterFeeBound > rebalanceFeeBound ? afterFeeBound : rebalanceFeeBound;
+      return isFaucetDeliveryConfirmed(before, snapshotFaucetAccount(xln, latestDoc, entityId), amount, effectiveFeeBound);
+    },
     'confirmed test payment',
   );
 }

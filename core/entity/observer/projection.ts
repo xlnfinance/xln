@@ -112,6 +112,7 @@ const verifyObservedFrameProof = async (
     authorityKind === 'registered'
       ? {
           registeredBoardHash: boardHash,
+          ...(config.jurisdiction ? { jurisdiction: config.jurisdiction } : {}),
           certifiedBoardRecord: {
             entityId,
             boardHash,
@@ -198,6 +199,7 @@ export const applyObservedEntityFrame = async (
   if (current && normalizeEntityRef(current.entityId) !== entityId) {
     throw new Error(`OBSERVER_ENTITY_MISMATCH:${entityId}:${current.entityId}`);
   }
+  const { boardHash, boardEpoch } = resolveTrustedBoardHash(env, entityId, config, authority);
   if (current && frame.height === current.height) {
     if (normalizeEntityRef(frame.hash) === normalizeEntityRef(current.prevFrameHash)) {
       return { status: 'noop', record: current };
@@ -217,7 +219,6 @@ export const applyObservedEntityFrame = async (
   if (current && normalizeEntityRef(frame.parentFrameHash) !== normalizeEntityRef(expectedParent)) {
     throw new Error(`OBSERVER_PARENT_MISMATCH:${frame.parentFrameHash}:${expectedParent}`);
   }
-  const { boardHash, boardEpoch } = resolveTrustedBoardHash(env, entityId, config, authority);
   const resolvedLeaderState = resolveObservedLeaderState(current, frame, config, leaderState);
   const expectedAuthorityRoot = computeEntityFrameAuthorityRoot(
     buildEntityFrameAuthorityFromConfig(config, resolvedLeaderState),

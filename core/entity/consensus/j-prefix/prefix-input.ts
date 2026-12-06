@@ -149,8 +149,15 @@ export const handleJPrefixAttestations = (context: ApplyEntityInputContext): App
   workingReplica.jPrefixRound = merged;
   if (changed) workingReplica.lastConsensusProgressAt = env.state.timestamp;
   const authorityWithMerged = getJPrefixAuthorityReplica(workingReplica);
+  const hasCompanionPayload =
+    Boolean(entityInput.entityTxs?.length) ||
+    Boolean(entityInput.proposedFrame) ||
+    Boolean(entityInput.bftMessage) ||
+    Boolean(entityInput.hashPrecommits?.size) ||
+    Boolean(entityInput.leaderTimeoutVote);
   if (
     !changed &&
+    !hasCompanionPayload &&
     merged.attestations.has(workingReplica.signerId.trim().toLowerCase()) &&
     hasCurrentRoundJPrefixAttestation(authorityWithMerged)
   ) {

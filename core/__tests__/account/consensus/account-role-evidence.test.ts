@@ -203,8 +203,9 @@ test.each([
   const f1 = await runCertifiedProposal(localCtx, localAccount, peerCtx, peerAccount, ACK_TS);
   expect(f1.committed.ok).toBe(true);
 
-  // Frame 2 (peer proposes same-proofBody tx): local ACKs with nonce 2, leaving
-  // peer with currentDisputeProofNonce=1 <= counterpartyDisputeProofNonce=2.
+  // Frame 2 (peer proposes same-proofBody tx): local ACKs with a new proofNonce (3,
+  // superseding peer's reused nonce 1) and peer commits with nonce 4, leaving peer
+  // with currentDisputeProofNonce <= counterpartyDisputeProofNonce.
   peerAccount.mempool = [{ type: 'set_credit_limit', data: { tokenId: 1, amount: 20_000n } }];
   const f2 = await runCertifiedProposal(peerCtx, peerAccount, localCtx, localAccount, ACK_TS + 1_000);
   expect(f2.committed.ok).toBe(true);

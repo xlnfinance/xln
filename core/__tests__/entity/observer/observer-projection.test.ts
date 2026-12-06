@@ -345,5 +345,31 @@ describe('Keyless Read-Only Entity Observer Projection', () => {
       allowPreviousBoard: false,
     });
     expect(nestedVerified.valid).toBe(true);
+
+    // Cross-jurisdiction isolation: child registered ONLY on foreignJurisdiction cannot satisfy registered observer on `jurisdiction`.
+    const foreignJurisdiction = { ...jurisdiction, chainId: 99999 };
+    const foreignVerified = await verifyHankoForHash(recursiveHanko, nestedTarget, registeredId, env, {
+      registeredBoardHash: parentBoardWithChildHash,
+      jurisdiction: foreignJurisdiction,
+      certifiedBoardRecord: {
+        entityId: registeredId,
+        boardHash: parentBoardWithChildHash,
+        boardEpoch: 0,
+        previousBoardHash: `0x${'00'.repeat(32)}`,
+        previousBoardValidUntil: 0,
+      },
+      allowPreviousBoard: false,
+    });
+    expect(foreignVerified.valid).toBe(false);
+
+    // Replay isolation: replaying an observed frame under a mismatched expectedEntityId must throw rather than return noop.
+    await expect(
+      applyObservedEntityFrame(observerEnv, observed.record, frame, config, {
+        kind: 'registered',
+        expectedEntityId: generateNumberedEntityId(77).toLowerCase(),
+        certifiedBoardHash: boardHash,
+        certifiedBoardEpoch: 0,
+      }),
+    ).rejects.toThrow('OBSERVER_REGISTERED_ENTITY_MISMATCH');
   });
 });

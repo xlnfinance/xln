@@ -45,6 +45,7 @@ import { entityLog } from '../entity-log';
 import {
   assertProposerJRangesMatchLocalHistory,
   getReplicaJRangeValidationError,
+  projectCommittedJPrefixRound,
 } from '../j-prefix/prefix-round';
 import {
   assertFrameParentMatchesState,
@@ -385,7 +386,16 @@ const assertProposalPrefix = (
   // certificate and leader are authenticated by the board installed by that
   // same frame; using it for both checks would apply the handover twice.
   assertProposerJRangesMatchLocalHistory(env, committedReplica, proposalTxs, leaderId);
-  assertFrameJPrefix(env, authorityReplica, {
+  const projectedRound = projectCommittedJPrefixRound(committedReplica.jPrefixRound, committedReplica.state);
+  const { jPrefixRound: _ignoredRound, ...committedWithoutRound } = committedReplica;
+  const prefixReplica =
+    authorityReplica === committedReplica
+      ? {
+          ...committedWithoutRound,
+          ...(projectedRound ? { jPrefixRound: projectedRound } : {}),
+        }
+      : authorityReplica;
+  assertFrameJPrefix(env, prefixReplica, {
     height: committedReplica.state.height + 1,
     parentFrameHash: getPrevFrameHash(committedReplica.state),
     leader: { proposerSignerId: authorityReplica.signerId.toLowerCase(), view },

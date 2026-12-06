@@ -121,16 +121,14 @@ export const projectCommittedJPrefixRound = (
     [...round.attestations.entries()].filter(([signer]) => validators.has(signer.trim().toLowerCase())),
   );
   if (attestations.size === 0) return undefined;
-  const certSigners = round.certificate
-    ? [...round.certificate.attestations.keys()].every(s => validators.has(s.trim().toLowerCase()))
-    : false;
+  const certificate = buildJPrefixCertificate(state, attestations);
   return {
     targetEntityHeight: round.targetEntityHeight,
     parentFrameHash: round.parentFrameHash,
     jurisdictionRef: round.jurisdictionRef,
     baseHeight: round.baseHeight,
     attestations,
-    ...(round.certificate && certSigners ? { certificate: round.certificate } : {}),
+    ...(certificate ? { certificate } : {}),
   };
 };
 
@@ -218,7 +216,7 @@ export const ensureLocalJPrefixAttestation = (
     let broadcasted = false;
     for (const validatorId of authorityReplica.state.config.validators) {
       const targetId = validatorId.trim().toLowerCase();
-      if (targetId === sourceValidatorId || existing.attestations.has(targetId)) continue;
+      if (targetId === sourceValidatorId) continue;
       entityOutbox.push({
         entityId: replica.entityId,
         signerId: validatorId,
@@ -228,10 +226,19 @@ export const ensureLocalJPrefixAttestation = (
     }
     return broadcasted;
   }
+  const mergeBase =
+    existing && !localValid
+      ? {
+          ...existing,
+          attestations: new Map(
+            [...existing.attestations.entries()].filter(([signer]) => signer !== sourceValidatorId),
+          ),
+        }
+      : existing;
   replica.jPrefixRound = mergeJPrefixAttestations(
     env,
     authorityReplica.state,
-    existing,
+    mergeBase,
     new Map([[sourceValidatorId, attestation]]),
   );
   replica.lastConsensusProgressAt = env.state.timestamp;
@@ -288,6 +295,7 @@ import { verifyAccountSignature } from '../../../account/crypto';
 import { shortId } from '../../../support/logger';
 import {
   assertFrameJPrefix,
+  buildJPrefixCertificate,
   buildLocalJPrefixAttestation,
   entityRequiresJPrefixCertificate,
   getLocalJPrefixAttestableHeight,

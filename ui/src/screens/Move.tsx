@@ -386,7 +386,17 @@ export function Move() {
 							) : null}
 							<button type="button" className="btn primary" disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(nowIssue) || needsAllowance} onClick={() => void go('now')} data-testid="move-now">
 								<Icon name="check" size={15} />
-								{busy === 'now' ? 'Sending…' : from === 'account' ? 'Withdraw to Reserve' : 'Sign & send'}
+								{busy === 'now'
+									? 'Sending…'
+									: from === 'account'
+										? to === 'reserve'
+											? 'Withdraw to Reserve'
+											: to === 'external'
+												? 'Withdraw to Wallet'
+												: to === 'account'
+													? 'Move via Reserve'
+													: 'Sign & send'
+										: 'Sign & send'}
 							</button>
 							<button type="button" className="btn ghost" disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(draftIssue) || Boolean(fundingRequest.error) || !fundingOwnerMatches} onClick={() => void go('draft')} data-testid="move-draft">
 								{busy === 'draft' ? 'Adding…' : 'Add to batch'}

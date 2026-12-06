@@ -4,7 +4,7 @@
  * Human-audit importance: 99/100 — projection coverage defines recoverable authority.
  */
 import { storageFailure } from '../../../protocol/errors/failure-taxonomy';
-import { cloneEntityBftQC, cloneEntityBftVotedViews } from '../../../entity/consensus/leader/bft-votes';
+import { cloneEntityBftQC, cloneEntityBftVotedViews, projectCommittedLockedQC } from '../../../entity/consensus/leader/bft-votes';
 import type { EntityReplica, EntityState } from '../../../entity/types';
 import type { RuntimeReplica, EnvSnapshot, RoutedEntityInput, RuntimeInput } from '../../../runtime/types';
 import type { FrameLogEntry } from '../../../types/logging';
@@ -105,6 +105,7 @@ export const buildCanonicalEntityReplicaSnapshot = (
   // and certified authority are persistent values. Replica-envelope work is
   // rebuilt from accepted Runtime WAL inputs and never enters a snapshot.
   const committedJPrefixRound = projectCommittedJPrefixRound(replica.jPrefixRound, replica.state);
+  const committedLockedQC = projectCommittedLockedQC(replica.lockedQC, replica.state, replica.proposal ?? replica.lockedFrame);
   return {
     entityId: replica.entityId,
     signerId: replica.signerId,
@@ -126,9 +127,7 @@ export const buildCanonicalEntityReplicaSnapshot = (
     ...(replica.hankoWitness ? { hankoWitness: replica.hankoWitness } : {}),
     // Persist lockedQC (without RAM-only lockedFrame) so recovered validators
     // cannot vote/finalize conflicting forks; lockedFrame is re-adopted from view change.
-    ...(replica.lockedQC && replica.lockedQC.height > replica.state.height
-      ? { lockedQC: cloneEntityBftQC(replica.lockedQC) }
-      : {}),
+    ...(committedLockedQC ? { lockedQC: committedLockedQC } : {}),
     ...(replica.bftVotedViews && replica.bftVotedViews.height > replica.state.height
       ? { bftVotedViews: cloneEntityBftVotedViews(replica.bftVotedViews) }
       : {}),

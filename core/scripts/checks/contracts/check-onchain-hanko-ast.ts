@@ -281,9 +281,9 @@ export const checkOnchainHankoAst = (): void => {
       `${contractName}.${String(fn.name)}:${call}`)));
   assertExact(productionInventory, [
     'DepositoryBounds.computeBatchHankoHash:encodeBatch',
-    'Account._encodeCooperativeUpdateHankoPayload:encodeCooperativeUpdate',
-    'Account._encodeDisputeProofHankoPayload:encodeDisputeProof',
-    'Account.registerWatchtowerCounterDispute:encodeWatchtowerCounterDispute',
+    'Court._encodeCooperativeUpdateHankoPayload:encodeCooperativeUpdate',
+    'Court._encodeDisputeProofHankoPayload:encodeDisputeProof',
+    'Court.registerWatchtowerCounterDispute:encodeWatchtowerCounterDispute',
     'Depository.computeWatchtowerCounterDisputeHash:encodeWatchtowerCounterDispute',
     'EntityRegistry.encodeBoardProposalHankoPayload:encodeBoardProposal',
     'EntityRegistry.encodeBoardProposalCancelHankoPayload:encodeBoardProposalCancel',
@@ -375,15 +375,15 @@ export const checkOnchainHankoAst = (): void => {
     functions(contracts[contractName]!).filter((fn) => calledNames(fn).includes('verifyHankoSignature'))
       .map((fn) => `${contractName}.${String(fn.name)}`));
   assertExact(verifyConsumers, [
-    'Account.verifyDisputeProofHanko',
-    'Account._disputeStart',
+    'Court.verifyDisputeProofHanko',
+    'Court._disputeStart',
   ], 'verifyHankoSignature consumers');
 
   const currentInterfaceVerifyConsumers = (['Court', 'Depository', 'EntityRegistry'] as const).flatMap((contractName) =>
     functions(contracts[contractName]!).filter((fn) => calledNames(fn).includes('verifyCurrentHankoSignature'))
       .map((fn) => `${contractName}.${String(fn.name)}`));
   assertExact(currentInterfaceVerifyConsumers, [
-    'Account.processC2R', 'Account._settleDiffs', 'Account.registerWatchtowerCounterDispute',
+    'Court.processC2R', 'Court._settleDiffs', 'Court.registerWatchtowerCounterDispute',
     'Depository.processBatch', 'Depository.registerTargetHashLadderReveal',
   ], 'verifyCurrentHankoSignature consumers');
 

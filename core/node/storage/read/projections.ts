@@ -10,10 +10,10 @@ import {
 import { pruneFinalizedValidatorJHistory } from '../../../jurisdiction/machine/local-history';
 import { cloneCrossJurisdictionRoute } from '../../../extensions/cross-j';
 import type { CrontabState } from '../../../entity/scheduler/types';
-import { cloneEntityBftQC } from '../../../entity/consensus/leader/bft-votes';
+import { projectCommittedLockedQC } from '../../../entity/consensus/leader/bft-votes';
 import { projectCommittedJPrefixRound } from '../../../entity/consensus/j-prefix/prefix-round';
 
-export { projectCommittedJPrefixRound };
+export { projectCommittedJPrefixRound, projectCommittedLockedQC };
 
 export {
   hydrateAccountDocFromStorage,
@@ -182,7 +182,7 @@ const buildReplicaMetaProjection = (
   ...withDefinedProperty('entityRegistryActionSubmitState', replica.entityRegistryActionSubmitState),
   ...withDefinedProperty(
     'lockedQC',
-    replica.lockedQC && replica.lockedQC.height > state.height ? cloneEntityBftQC(replica.lockedQC) : undefined,
+    projectCommittedLockedQC(replica.lockedQC, state, replica.proposal ?? replica.lockedFrame),
   ),
   ...withDefinedProperty(
     'bftVotedViews',

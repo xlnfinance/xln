@@ -1627,4 +1627,84 @@ describe('validator J-prefix consensus', () => {
       expect(result.workingReplica.lockedFrame).toBeUndefined();
     }
   });
+
+  test('wave3: projectCommittedJPrefixRound drops under-threshold pending cert and duplicate attestation admits companion entityTxs', async () => {
+    const { projectCommittedJPrefixRound } = await import('../../../entity/consensus/j-prefix/prefix-round');
+    const envs = [
+      createEmptyEnv('wave3-jp-0'),
+      createEmptyEnv('wave3-jp-1'),
+      createEmptyEnv('wave3-jp-2'),
+    ];
+    envs.forEach(e => { e.state.timestamp = 2_000; });
+    const signers = envs.map((e, index) => installOwnKey(e, `wave3-${index}`));
+    const committedEntityId = generateLazyEntityId(signers, 3n);
+    entityId = committedEntityId;
+    const committedState = makeState(signers);
+    const history = observedThrough(10, false);
+    const a0 = buildLocalJPrefixAttestation(envs[0]!, {
+      entityId: committedEntityId,
+      signerId: signers[0]!,
+      entityEncPubKey: '',
+      state: cloneEntityState(committedState),
+      mempool: [],
+      isProposer: true,
+      jHistory: history,
+    }, history)!;
+    const a1 = buildLocalJPrefixAttestation(envs[1]!, {
+      entityId: committedEntityId,
+      signerId: signers[1]!,
+      entityEncPubKey: '',
+      state: cloneEntityState(committedState),
+      mempool: [],
+      isProposer: false,
+      jHistory: history,
+    }, history)!;
+    // Pending 2-of-3 cert built under a 2/3 pending board cannot survive projection onto a 3/3 committed board.
+    const pendingState: EntityState = {
+      ...committedState,
+      config: { ...committedState.config, threshold: 2n },
+    };
+    const twoOfThreeAttestations = new Map([[signers[0]!, a0], [signers[1]!, a1]]);
+    const pendingCert = buildJPrefixCertificate(pendingState, twoOfThreeAttestations)!;
+    expect(pendingCert).not.toBeNull();
+    const projected = projectCommittedJPrefixRound(
+      {
+        targetEntityHeight: 1,
+        parentFrameHash: 'genesis',
+        jurisdictionRef: pendingCert.jurisdictionRef,
+        baseHeight: 0,
+        attestations: twoOfThreeAttestations,
+        certificate: pendingCert,
+      },
+      committedState,
+    );
+    expect(projected?.certificate).toBeUndefined();
+
+    // Duplicate local attestation accompanied by entityTxs must admit companion txs instead of returning early.
+    const proposerEnv = envs[0]!;
+    const proposerReplica: EntityReplica = {
+      entityId: committedEntityId,
+      signerId: signers[0]!,
+      entityEncPubKey: '',
+      state: cloneEntityState(committedState),
+      mempool: [],
+      isProposer: true,
+      jHistory: history,
+      jPrefixRound: {
+        targetEntityHeight: 1,
+        parentFrameHash: 'genesis',
+        jurisdictionRef: a0.jurisdictionRef,
+        baseHeight: a0.baseHeight,
+        attestations: new Map([[signers[0]!, a0]]),
+      },
+    };
+    const res = await applyEntityInput(proposerEnv, proposerReplica, {
+      entityId: committedEntityId,
+      signerId: signers[0]!,
+      jPrefixAttestations: new Map([[signers[0]!, a0]]),
+      entityTxs: [{ type: 'chat', data: { from: signers[0]!, message: 'alongside-dup-jprefix' } }],
+    });
+    expect(res.outcome).toEqual({ kind: 'committed' });
+    expect(res.workingReplica.mempool.map(tx => tx.type)).toEqual(['entityCommand']);
+  });
 });
