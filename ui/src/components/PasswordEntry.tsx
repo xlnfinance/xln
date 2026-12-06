@@ -13,7 +13,7 @@ type Props = {
   name: string;
   seed?: string;
   persistPassword?: 'before-open' | 'after-open';
-  onOpen: (seed: string, afterOpen?: () => Promise<void>) => Promise<void>;
+  onOpen: (seed: string, afterOpen?: (isSessionOwned: () => boolean) => Promise<void>) => Promise<void>;
   onBack: () => void;
 };
 export function PasswordEntry({ status, id, name, seed, persistPassword = 'before-open', onOpen, onBack }: Props) {
@@ -37,8 +37,8 @@ export function PasswordEntry({ status, id, name, seed, persistPassword = 'befor
         await onOpen(resolvedSeed);
       } else if (persistPassword === 'after-open') {
         let saved = false;
-        await onOpen(seed, async () => {
-          await savePasswordVault(id, seed, secret);
+        await onOpen(seed, async isSessionOwned => {
+          await savePasswordVault(id, seed, secret, isSessionOwned);
           saved = true;
         });
         if (!saved) {

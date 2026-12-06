@@ -50,7 +50,7 @@ export function Gate() {
     id: string;
     name: string;
     seed?: string;
-    open: (seed: string, stack: Stack | null, afterOpen?: () => Promise<void>) => Promise<void>;
+    open: (seed: string, stack: Stack | null, afterOpen?: (isSessionOwned: () => boolean) => Promise<void>) => Promise<void>;
   } | null>(null);
 
   /** The xln stack serving this page (local orchestrator or xln.finance); null on a static host. */
@@ -237,8 +237,8 @@ export function Gate() {
         ...vaultOptions,
         stack: activeStack,
         ...(recovery ? { recovery } : {}),
-        afterOpen: async () => {
-          await savePasswordVault(vaultId, result.mnemonic, secret);
+        afterOpen: async isSessionOwned => {
+          await savePasswordVault(vaultId, result.mnemonic, secret, isSessionOwned);
         },
       });
       rememberTower(vaultId);
@@ -418,7 +418,16 @@ export function Gate() {
         onOpen={async (seed, afterOpen) => {
           const activeStack = stack !== undefined ? stack : await resolveCurrentStack();
           if (discoveryError && !activeStack) throw new Error(discoveryError);
-          await passwordEntry.open(seed, activeStack, afterOpen);
+          try {
+            await passwordEntry.open(seed, activeStack, afterOpen);
+          } catch (openError) {
+            if (openError instanceof Error && openError.message.startsWith('WALLET_OPEN_IN_OTHER_TAB')) {
+              setPasswordEntry(null);
+              setBusyStep(null);
+              setError(openError.message);
+            }
+            throw openError;
+          }
         }}
         onBack={() => {
           setPasswordEntry(null);

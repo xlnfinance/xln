@@ -244,7 +244,7 @@ export type HostedVaultOptions = {
   requireExistingLocalState?: boolean;
   recovery?: RuntimeRecoveryCandidate;
   onStep?: (step: string) => void;
-  afterOpen?: () => Promise<void>;
+  afterOpen?: (isSessionOwned: () => boolean) => Promise<void>;
 } & (
   | { stack: Stack; runtimeId?: string }
   /** Offline unlock requires the identity of an existing local wallet, never a new empty wallet. */

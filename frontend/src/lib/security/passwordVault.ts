@@ -79,8 +79,15 @@ export async function decryptPasswordVault(id: string, raw: string, password: st
   }
 }
 
-export async function savePasswordVault(id: string, seed: string, password: string): Promise<void> {
-  localStorage.setItem(PREFIX + identity(id), await encryptPasswordVault(id, seed, password));
+export async function savePasswordVault(
+  id: string,
+  seed: string,
+  password: string,
+  canCommit?: () => boolean,
+): Promise<void> {
+  const encrypted = await encryptPasswordVault(id, seed, password);
+  if (canCommit && !canCommit()) throw new Error('WALLET_OPEN_IN_OTHER_TAB');
+  localStorage.setItem(PREFIX + identity(id), encrypted);
 }
 export async function unlockPasswordVault(id: string, password: string): Promise<string> {
   const raw = localStorage.getItem(PREFIX + identity(id));

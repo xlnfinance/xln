@@ -1,12 +1,21 @@
 export async function finalizeHostedBoot(params: {
-  afterOpen?: () => Promise<void>;
+  afterOpen?: (isSessionOwned: () => boolean) => Promise<void>;
   isSessionOwned: () => boolean;
   commitSession: () => void;
   clearSignerKeys: () => void;
   lockAll: () => void;
 }): Promise<'committed' | 'ownership_lost'> {
   if (params.afterOpen) {
-    await params.afterOpen();
+    try {
+      await params.afterOpen(params.isSessionOwned);
+    } catch (error) {
+      if (!params.isSessionOwned()) {
+        params.clearSignerKeys();
+        params.lockAll();
+        return 'ownership_lost';
+      }
+      throw error;
+    }
   }
   if (!params.isSessionOwned()) {
     params.clearSignerKeys();

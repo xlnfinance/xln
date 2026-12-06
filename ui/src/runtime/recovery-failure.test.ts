@@ -53,6 +53,8 @@ test('saved vault unlock fails closed on evicted local state and failed creation
 
   const bootTxSource = readFileSync(join(root, 'ui/src/runtime/boot-transaction.ts'), 'utf8');
 
+  const passwordVaultSource = readFileSync(join(root, 'frontend/src/lib/security/passwordVault.ts'), 'utf8');
+
   expect(hostedSource).toContain('if (options.requireExistingLocalState && !options.recovery && !stack?.preflight?.resetPerformed)');
   expect(hostedSource).toContain("WALLET_LOCAL_STATE_MISSING: Local wallet state was cleared on this browser.");
   expect(hostedSource).toContain('await finalizeHostedBoot({');
@@ -67,9 +69,12 @@ test('saved vault unlock fails closed on evicted local state and failed creation
   expect(gateSource).toContain('requireExistingLocalState: true,');
   expect(gateSource).toContain("persistPassword: 'after-open' as const");
   expect(passwordEntrySource).toContain("persistPassword === 'after-open'");
-  expect(passwordEntrySource).toContain('await savePasswordVault(id, seed, secret);');
+  expect(passwordEntrySource).toContain('await savePasswordVault(id, seed, secret, isSessionOwned);');
   expect(passwordEntrySource).toContain('PASSWORD_VAULT_SAVE_SKIPPED');
-  expect(gateSource).toContain('afterOpen: async () => {\n          await savePasswordVault(vaultId, result.mnemonic, secret);');
+  expect(gateSource).toContain('afterOpen: async isSessionOwned => {\n          await savePasswordVault(vaultId, result.mnemonic, secret, isSessionOwned);');
+  expect(gateSource).toContain("openError.message.startsWith('WALLET_OPEN_IN_OTHER_TAB')");
+  expect(gateSource).toContain('setPasswordEntry(null);');
+  expect(passwordVaultSource).toContain("if (canCommit && !canCommit()) throw new Error('WALLET_OPEN_IN_OTHER_TAB');");
   const importPhraseSlice = gateSource.slice(gateSource.indexOf('const importPhrase ='));
   expect(importPhraseSlice).toContain(
     "if (backupEnabled || (restore && restoreSource === 'tower')) normalizeTowerUrl(towerUrl);",
@@ -151,4 +156,39 @@ test('rollbackFailedBoot cleans keys and vault in order and surfaces lock or rem
     }),
   ).rejects.toThrow('SAVE_FAILED (rollback failed: runtime lock: LOCK_STUCK; vault removal: STORAGE_READONLY)');
   expect(events).toEqual(['lockRuntime', 'clearSignerKeys', 'removeVault']);
+});
+
+test('finalizeHostedBoot returns ownership_lost without propagating when afterOpen fails after takeover', async () => {
+  const events: string[] = [];
+  let owned = true;
+  const outcome = await finalizeHostedBoot({
+    afterOpen: async () => {
+      owned = false;
+      events.push('afterOpen-reject');
+      throw new Error('WRITE_ABORTED');
+    },
+    isSessionOwned: () => owned,
+    commitSession: () => events.push('commitSession'),
+    clearSignerKeys: () => events.push('clearSignerKeys'),
+    lockAll: () => events.push('lockAll'),
+  });
+  expect(outcome).toBe('ownership_lost');
+  expect(events).toEqual(['afterOpen-reject', 'clearSignerKeys', 'lockAll']);
+});
+
+test('finalizeHostedBoot rethrows afterOpen error for rollbackFailedBoot while session stays owned', async () => {
+  const events: string[] = [];
+  await expect(
+    finalizeHostedBoot({
+      afterOpen: async () => {
+        events.push('afterOpen-fail');
+        throw new Error('QUOTA_EXCEEDED');
+      },
+      isSessionOwned: () => true,
+      commitSession: () => events.push('commitSession'),
+      clearSignerKeys: () => events.push('clearSignerKeys'),
+      lockAll: () => events.push('lockAll'),
+    }),
+  ).rejects.toThrow('QUOTA_EXCEEDED');
+  expect(events).toEqual(['afterOpen-fail']);
 });
