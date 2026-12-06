@@ -8,6 +8,7 @@ const svelte = process.env['XLN_LOCAL_PROD_SMOKE_WALLET_UI'] === 'svelte';
 async function createWallet(page: Page) {
   if (!svelte) return (await enterStack(page)).entityId;
   await page.goto('/app');
+  await page.getByRole('button', { name: 'Create or restore a personal wallet', exact: true }).click();
   await page.locator('#name').fill(`notice-${crypto.randomUUID()}`);
   await page.getByLabel('Secret passphrase', { exact: true }).fill('Disposable notification E2E 2026!');
   await page.getByRole('button', { name: 'Derive wallet', exact: true }).click();
