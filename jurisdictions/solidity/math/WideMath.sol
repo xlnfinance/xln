@@ -219,4 +219,19 @@ library WideMath {
     uint256 rem = (amount % denominator) * ratio;
     return (amount / denominator) * ratio + rem / denominator + (rem % denominator != 0 ? 1 : 0);
   }
+
+  /// Exact 256x256 -> 512-bit product via Chinese Remainder Theorem mod 2^256 and (2^256 - 1).
+  function mul512(uint256 a, uint256 b) internal pure returns (Uint512 memory result) {
+    unchecked {
+      uint256 mm = mulmod(a, b, type(uint256).max);
+      uint256 lo = a * b;
+      uint256 hi = mm - lo;
+      if (mm < lo) hi -= 1;
+      result = Uint512(hi, lo);
+    }
+  }
+
+  function gte(Uint512 memory a, Uint512 memory b) internal pure returns (bool) {
+    return a.high > b.high || (a.high == b.high && a.low >= b.low);
+  }
 }

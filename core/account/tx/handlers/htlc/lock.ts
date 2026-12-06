@@ -52,7 +52,7 @@ const validateHtlcLock = (
     return `Timelock ${timelock} exceeds maximum ${MAX_HTLC_TIMELOCK_MS}`;
   }
   // A valid peer signature cannot reserve hub capacity for an unbounded horizon.
-  const maxHorizonMs = maxHtlcHorizonMs(account.state.domain.chainId);
+  const maxHorizonMs = maxHtlcHorizonMs(account.state.domain?.chainId);
   if (timelock > BigInt(currentTimestamp) + BigInt(maxHorizonMs)) {
     return `Timelock ${timelock} exceeds maximum ${BigInt(currentTimestamp) + BigInt(maxHorizonMs)}`;
   }

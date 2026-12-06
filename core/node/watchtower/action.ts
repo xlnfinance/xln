@@ -24,6 +24,7 @@ import {
   decryptTowerPayloadWithWatchSeed,
 } from '../storage/recovery/bundle/crypto';
 import type { LastResortTowerAppointment, WatchtowerStore, StoredTowerActionReceipt } from './store';
+import { MAX_BOARD_EXPIRY_WINDOW_SECONDS } from './store/decode';
 
 const DEPOSITORY_INTERFACE = Depository__factory.createInterface();
 const ENTITY_REGISTRY_INTERFACE = EntityRegistry__factory.createInterface();
@@ -408,6 +409,7 @@ type BoardExpiryDisputeStartRequest = {
   depositoryAddress: string;
   watchedEntityId: string;
   counterentity: string;
+  retiredEntityId?: string;
   retiredBoardHash: string;
   expiryWindowSeconds: number;
   appointmentSequence: number;
@@ -1222,6 +1224,9 @@ const encodeInitialDisputeProofAbi = (proof: BoardExpiryDisputeStartRequest['ini
 const resolveBoardExpiryMeta = (request: BoardExpiryDisputeStartRequest) => {
   const watchedEntityId = normalizeHex32(request.watchedEntityId, 'WATCH_ENTITY');
   const counterentity = normalizeHex32(request.counterentity, 'WATCH_COUNTERENTITY');
+  const retiredEntityId = request.retiredEntityId
+    ? normalizeHex32(request.retiredEntityId, 'RETIRED_ENTITY_ID')
+    : counterentity;
   const retiredBoardHash = normalizeHex32(request.retiredBoardHash, 'RETIRED_BOARD_HASH');
   const lookupKey = request.lookupKey && isHexLike(request.lookupKey, 66)
     ? request.lookupKey.toLowerCase()
@@ -1234,10 +1239,30 @@ const resolveBoardExpiryMeta = (request: BoardExpiryDisputeStartRequest) => {
     runtimeId,
     watchedEntityId,
     counterentity,
+    retiredEntityId,
     retiredBoardHash,
     triggerHint: `board_expiry:${retiredBoardHash}`,
     payloadDigest: ethers.keccak256(ethers.toUtf8Bytes(serializeTaggedJson(request))),
   };
+};
+
+const safeBoardExpiryMeta = (request: BoardExpiryDisputeStartRequest) => {
+  try {
+    return resolveBoardExpiryMeta(request);
+  } catch {
+    const rawLookup = typeof request?.lookupKey === 'string' && isHexLike(request.lookupKey, 66)
+      ? request.lookupKey.toLowerCase()
+      : ethers.ZeroHash;
+    const rawRuntime = typeof request?.runtimeId === 'string' && isHexLike(request.runtimeId, 42)
+      ? request.runtimeId.toLowerCase()
+      : ethers.ZeroAddress;
+    return {
+      lookupKey: rawLookup,
+      runtimeId: rawRuntime,
+      triggerHint: 'board_expiry:invalid',
+      payloadDigest: ethers.ZeroHash,
+    };
+  }
 };
 
 const hasActiveBoardExpirySubmission = async (
@@ -1256,6 +1281,7 @@ const hasActiveBoardExpirySubmission = async (
       || entry.appointmentSequence !== appointmentSequence
     ) continue;
     if (entry.status === 'submitted') return true;
+    if (entry.status === 'skipped' && entry.error === 'WATCHTOWER_BOARD_EXPIRY_WINDOW_PASSED') return true;
     if (entry.status !== 'pending' || !entry.txHash || typeof sender.send !== 'function') continue;
     const mined = await withWatchtowerRpcTimeout(
       sender.send('eth_getTransactionReceipt', [entry.txHash]),
@@ -1294,8 +1320,6 @@ const buildWatchtowerStartDisputeAuthorization = (
   return { authorization, ownerHash };
 };
 
-const MAX_BOARD_EXPIRY_WINDOW_SECONDS = 7 * 86_400;
-
 const processBoardExpiryDisputeStart = async (
   context: WatchtowerSweepContext,
   request: BoardExpiryDisputeStartRequest,
@@ -1310,7 +1334,16 @@ const processBoardExpiryDisputeStart = async (
     context.allowedDepositories,
   );
   const meta = resolveBoardExpiryMeta(request);
-  const { lookupKey, runtimeId, watchedEntityId, counterentity, retiredBoardHash, triggerHint, payloadDigest } = meta;
+  const {
+    lookupKey,
+    runtimeId,
+    watchedEntityId,
+    counterentity,
+    retiredEntityId,
+    retiredBoardHash,
+    triggerHint,
+    payloadDigest,
+  } = meta;
   if (normalizeHex32(request.initialProof.counterentity, 'START_COUNTERENTITY') !== counterentity) {
     throw new Error('WATCHTOWER_START_DISPUTE_COUNTERENTITY_MISMATCH');
   }
@@ -1358,7 +1391,7 @@ const processBoardExpiryDisputeStart = async (
   const validUntilRaw = await callEntityRegistryRead(
     sender,
     entityRegistryAddress,
-    ENTITY_REGISTRY_INTERFACE.encodeFunctionData('retiredBoardValidUntil', [counterentity, retiredBoardHash]),
+    ENTITY_REGISTRY_INTERFACE.encodeFunctionData('retiredBoardValidUntil', [retiredEntityId, retiredBoardHash]),
     'WATCHTOWER_RETIRED_BOARD_VALID_UNTIL',
     context.rpcTimeoutMs,
   );
@@ -1366,7 +1399,15 @@ const processBoardExpiryDisputeStart = async (
   const validUntil = BigInt(ENTITY_REGISTRY_INTERFACE.decodeFunctionResult('retiredBoardValidUntil', validUntilRaw)[0]);
   const currentBlockNumber = await readProviderBlockNumber(provider, context.rpcTimeoutMs);
   const currentTimestamp = await readProviderBlockTimestamp(provider, currentBlockNumber, context.rpcTimeoutMs);
-  if (validUntil === 0n || currentTimestamp >= validUntil || currentTimestamp + BigInt(request.expiryWindowSeconds) < validUntil) {
+  if (validUntil === 0n) return 'skipped';
+  if (currentTimestamp >= validUntil) {
+    await context.store.appendActionReceipt(buildActionReceipt(
+      lookupKey, runtimeId, triggerHint, request.appointmentSequence,
+      'skipped', createdAt, 'WATCHTOWER_BOARD_EXPIRY_WINDOW_PASSED', undefined, undefined, 'board_expiry_start', payloadDigest,
+    ));
+    return 'skipped';
+  }
+  if (currentTimestamp + BigInt(request.expiryWindowSeconds) < validUntil) {
     return 'skipped';
   }
   const account = await withWatchtowerRpcTimeout(
@@ -1686,7 +1727,7 @@ export const runWatchtowerSweep = async (
     boardExpiryByKey.set(persisted.lookupKey, persisted);
   }
   for (const request of options?.boardExpiryStarts ?? []) {
-    boardExpiryByKey.set(resolveBoardExpiryMeta(request).lookupKey, request);
+    boardExpiryByKey.set(safeBoardExpiryMeta(request).lookupKey, request);
   }
   const boardExpiryStarts = [...boardExpiryByKey.values()];
 
@@ -1697,12 +1738,12 @@ export const runWatchtowerSweep = async (
       if (result === 'submitted') submitted += 1;
       else skipped += 1;
     } catch (error) {
-      const meta = resolveBoardExpiryMeta(request);
+      const meta = safeBoardExpiryMeta(request);
       await context.store.appendActionReceipt(buildActionReceipt(
         meta.lookupKey,
         meta.runtimeId,
         meta.triggerHint,
-        request.appointmentSequence,
+        Number.isSafeInteger(request?.appointmentSequence) && request.appointmentSequence > 0 ? request.appointmentSequence : 0,
         'error',
         createdAt,
         formatSweepError(error),

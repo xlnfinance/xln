@@ -79,13 +79,13 @@ abstract contract DisputeGasFixture is XlnFixture {
         b.loans = new ClauseEvaluator.TermLoan[](kind == 3 ? n : 0);
         ClauseEvaluator.Arguments memory a;
         a.secrets = new bytes32[](kind == 0 ? n : 0);
-        a.fillRatios = new uint16[](kind == 1 ? n : 0);
+        a.swapFills = new ClauseEvaluator.SwapFill[](kind == 1 ? n : 0);
         for (uint256 i; i < n; i++) {
           if (kind == 0) {
             a.secrets[i] = keccak256(abi.encode(offset, i));
             b.payment[i] = ClauseEvaluator.Payment(i % tokens, SignedAmount(false, 1), block.timestamp + DISPUTE_WINDOW_SECONDS + 100, keccak256(abi.encode(a.secrets[i])));
           } else if (kind == 1) {
-            a.fillRatios[i] = 65535;
+            a.swapFills[i] = ClauseEvaluator.SwapFill(1, 1);
             b.swap[i] = ClauseEvaluator.Swap(1, i % tokens, 1, (i + 1) % tokens, 1);
           } else if (kind == 2) {
             (bytes32 fullHash, bytes32 root,) = _ladder(offset + i);
@@ -123,7 +123,7 @@ abstract contract DisputeGasFixture is XlnFixture {
     }
     if (irrelevantSecrets) {
       ClauseEvaluator.Arguments memory noise;
-      noise.fillRatios = new uint16[](0);
+      noise.swapFills = new ClauseEvaluator.SwapFill[](0);
       noise.secrets = new bytes32[](2000);
       for (uint256 i; i < noise.secrets.length; i++) noise.secrets[i] = keccak256(abi.encode("irrelevant", i));
       bytes[] memory clauses = new bytes[](1);

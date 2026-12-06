@@ -84,7 +84,7 @@ export interface RuntimePayment {
  * Maps to ClauseEvaluator.SwapStruct
  */
 export interface RuntimeSwap {
-  /** Bit 0 (1): ownerIsLeft; Bit 1 (2): fok (Fill-or-Kill). */
+  /** Bit 0 (1): ownerIsLeft; Bit 1 (2): fok (Fill-or-Kill); Bit 2 (4): giveIsBase. */
   flags: number;
   addDeltaIndex: number; // Token to add (give token)
   addAmount: bigint; // Amount to add

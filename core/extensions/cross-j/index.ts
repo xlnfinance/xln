@@ -116,6 +116,8 @@ export type CrossJurisdictionFillProgressInput = {
   incrementalTargetAmount?: bigint | undefined;
   cumulativeSourceAmount?: bigint | undefined;
   cumulativeTargetAmount?: bigint | undefined;
+  cumulativeExecutionSourceAmount?: bigint | undefined;
+  cumulativeExecutionTargetAmount?: bigint | undefined;
 };
 
 export type CrossJurisdictionFillProgress = {
@@ -366,6 +368,7 @@ export function validateCrossJurisdictionFillProgress(
   if (!exactFillRatio) {
     return { ok: false, error: `CROSS_J_EXACT_FILL_RATIO_REQUIRED:${route.orderId}` };
   }
+  const previousExact = readCrossJurisdictionExactFillRatio(route, route.orderId);
   const previousRatio = getCrossJurisdictionCommittedProofRatio(route);
   const nextRatio = getCrossJurisdictionCommittedProofRatio({
     orderId: route.orderId,
@@ -373,7 +376,20 @@ export function validateCrossJurisdictionFillProgress(
     fillNumerator: input.fillNumerator,
     fillDenominator: input.fillDenominator,
   });
-  if (nextRatio <= previousRatio) {
+  const executionAdvanced =
+    input.cumulativeExecutionSourceAmount !== undefined &&
+    input.cumulativeExecutionTargetAmount !== undefined &&
+    input.cumulativeExecutionSourceAmount > (route.executionSourceAmount ?? 0n) &&
+    input.cumulativeExecutionTargetAmount > (route.executionTargetAmount ?? 0n) &&
+    input.cumulativeExecutionSourceAmount <= BigInt(route.source.amount) &&
+    input.cumulativeExecutionTargetAmount <= BigInt(route.target.amount);
+  const subStepAdvance =
+    nextRatio === previousRatio &&
+    executionAdvanced &&
+    (previousExact
+      ? exactFillRatio.numerator * previousExact.denominator === previousExact.numerator * exactFillRatio.denominator
+      : nextRatio === 0);
+  if (nextRatio <= previousRatio && !subStepAdvance) {
     return { ok: false, error: `non-monotonic ratio ${nextRatio} <= ${previousRatio}` };
   }
 
@@ -393,7 +409,7 @@ export function validateCrossJurisdictionFillProgress(
   const cumulativeTargetAmount = scaleByExactRatio(targetTotal, exactFillRatio.numerator, exactFillRatio.denominator);
   const incrementalSourceAmount = cumulativeSourceAmount - previousSourceAmount;
   const incrementalTargetAmount = cumulativeTargetAmount - previousTargetAmount;
-  if (incrementalSourceAmount <= 0n || incrementalTargetAmount <= 0n) {
+  if (!subStepAdvance && (incrementalSourceAmount <= 0n || incrementalTargetAmount <= 0n)) {
     return { ok: false, error: 'no incremental amount' };
   }
 

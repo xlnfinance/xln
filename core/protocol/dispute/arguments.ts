@@ -10,6 +10,11 @@ import {
 } from '../../jurisdiction/machine/batch';
 export type DisputeArgumentSide = 'left' | 'right';
 
+export type SwapFillArg = Readonly<{
+  give: bigint;
+  want: bigint;
+}>;
+
 export type DisputeArgumentPlan = Readonly<{
   paymentHashlocks: readonly string[];
   leftSwapOfferIds: readonly string[];
@@ -19,6 +24,9 @@ export type DisputeArgumentPlan = Readonly<{
 }>;
 
 const MAX_FILL_RATIO = 0xffff;
+const ZERO_SWAP_FILL: SwapFillArg = { give: 0n, want: 0n };
+
+export const CLAUSE_EVALUATOR_ARGS_ABI_TYPE = 'tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)';
 
 const clampFillRatio = (value: number): number => {
   if (!Number.isFinite(value) || value <= 0) return 0;
@@ -26,18 +34,21 @@ const clampFillRatio = (value: number): number => {
   return Math.floor(value);
 };
 
-// Dispute arguments carry only same-jurisdiction evidence (swap fill ratios,
+// Dispute arguments carry only same-jurisdiction evidence (exact swap fills,
 // payment secrets). Cross-j pulls are absent by design: their settlement reads
 // the Depository hash-ladder reveal registry, so no dispute calldata may assert
-// a cross-j fill ratio. Keep this tuple in byte parity with
+// a cross-j fill. Keep this tuple in byte parity with
 // ClauseEvaluator.Arguments — the dispute ABI gate rejects drift.
-export const encodeClauseEvaluatorArgs = (fillRatios: number[], secrets: string[]): string => {
+export const encodeClauseEvaluatorArgs = (
+  swapFills: readonly SwapFillArg[],
+  secrets: readonly string[],
+): string => {
   const abiCoder = ethers.AbiCoder.defaultAbiCoder();
   return abiCoder.encode(
-    ['tuple(uint16[] fillRatios, bytes32[] secrets)'],
+    [CLAUSE_EVALUATOR_ARGS_ABI_TYPE],
     [
       {
-        fillRatios: fillRatios.map(ratio => BigInt(clampFillRatio(ratio))),
+        swapFills: swapFills.map(fill => ({ give: fill.give, want: fill.want })),
         secrets,
       },
     ],
@@ -52,8 +63,18 @@ export const wrapTransformerArgs = (args: string[]): string => {
   return abiCoder.encode(['bytes[]'], [args]);
 };
 
-const buildPendingSwapFillRatios = (account: AccountReplica, plan: DisputeArgumentPlan): Map<OfferId, number> => {
-  const ratios = new Map<OfferId, number>();
+const fillForRatio = (totalGive: bigint, totalWant: bigint, ratioValue: number): SwapFillArg => {
+  const ratio = BigInt(clampFillRatio(ratioValue));
+  if (ratio === 0n) return ZERO_SWAP_FILL;
+  const max = BigInt(MAX_FILL_RATIO);
+  const give = ratio >= max ? totalGive : (totalGive * ratio) / max;
+  if (give === 0n) return ZERO_SWAP_FILL;
+  const want = ratio >= max ? totalWant : (totalWant * ratio + max - 1n) / max;
+  return { give, want };
+};
+
+const buildPendingSwapFills = (account: AccountReplica, plan: DisputeArgumentPlan): Map<OfferId, SwapFillArg> => {
+  const fills = new Map<OfferId, SwapFillArg>();
   const planned = new Set([...plan.leftSwapOfferIds, ...plan.rightSwapOfferIds].map(asOfferId));
   // A resolve can arrive after this side has already built an optimistic frame.
   // Therefore the Account machine itself is the durable evidence source: first
@@ -63,17 +84,24 @@ const buildPendingSwapFillRatios = (account: AccountReplica, plan: DisputeArgume
   for (const tx of [...(account.pendingFrame?.accountTxs ?? []), ...(account.mempool ?? [])]) {
     if (tx.type !== 'swap_resolve') continue;
     const offerId = asOfferId(tx.data.offerId);
-    if (!planned.has(offerId) || ratios.has(offerId)) continue;
-    const ratio = tx.data.fillRatio;
-    if (!Number.isSafeInteger(ratio) || ratio <= 0 || ratio > MAX_FILL_RATIO) continue;
-    ratios.set(offerId, ratio);
+    if (!planned.has(offerId) || fills.has(offerId)) continue;
+    const { executionGiveAmount, executionWantAmount, fillRatio } = tx.data;
+    if (executionGiveAmount !== undefined && executionWantAmount !== undefined) {
+      if (executionGiveAmount <= 0n || executionWantAmount <= 0n) continue;
+      fills.set(offerId, { give: executionGiveAmount, want: executionWantAmount });
+      continue;
+    }
+    if (!Number.isSafeInteger(fillRatio) || fillRatio <= 0 || fillRatio > MAX_FILL_RATIO) continue;
+    const offer = account.state.swapOffers.get(offerId) ?? account.state.swapOffers.get(tx.data.offerId);
+    if (!offer) continue;
+    const derived = fillForRatio(offer.quantizedGive ?? offer.giveAmount, offer.quantizedWant ?? offer.wantAmount, fillRatio);
+    if (derived.give > 0n && derived.want > 0n) fills.set(offerId, derived);
   }
-  return ratios;
+  return fills;
 };
 
-const hasArgumentData = (fillRatios: number[], secrets: string[]): boolean => {
-  return fillRatios.some(ratio => ratio > 0) || secrets.length > 0;
-};
+const hasArgumentData = (swapFills: readonly SwapFillArg[], secrets: readonly string[]): boolean =>
+  swapFills.some(fill => fill.give > 0n && fill.want > 0n) || secrets.length > 0;
 
 export function buildCurrentDisputeArgumentPlan(account: AccountReplica): DisputeArgumentPlan {
   // Dispute preparation freezes the Account before submission. Therefore the
@@ -115,40 +143,40 @@ export function buildDisputeArgumentsFromState(
   warnings: readonly OptionalDisputeArgumentWarning[];
 } {
   const plan = buildCurrentDisputeArgumentPlan(account);
-  const fillRatios = buildPendingSwapFillRatios(account, plan);
-  const leftFillRatios = plan.leftSwapOfferIds.map(offerId => fillRatios.get(asOfferId(offerId)) ?? 0);
-  const rightFillRatios = plan.rightSwapOfferIds.map(offerId => fillRatios.get(asOfferId(offerId)) ?? 0);
+  const swapFills = buildPendingSwapFills(account, plan);
+  const leftSwapFills = plan.leftSwapOfferIds.map(offerId => swapFills.get(asOfferId(offerId)) ?? ZERO_SWAP_FILL);
+  const rightSwapFills = plan.rightSwapOfferIds.map(offerId => swapFills.get(asOfferId(offerId)) ?? ZERO_SWAP_FILL);
   const leftSecrets = options.secretsSide === 'left' ? [...secrets] : [];
   const rightSecrets = options.secretsSide === 'right' ? [...secrets] : [];
   let leftSwapIndex = 0;
   let rightSwapIndex = 0;
   // Solidity restarts its counterparty-owned swap indexes in every clause.
-  // Slice those ratios by the exact signed chunk plan; repeating the complete
-  // ratio array would let a later swap consume another order's authorization.
+  // Slice those fills by the exact signed chunk plan; repeating the complete
+  // array would let a later swap consume another order's authorization.
   const argumentsByClause = buildCanonicalProofBatches(account)
     .filter(batch => batch.payments.length > 0 || batch.swaps.length > 0)
     .map(batch => {
       const leftCount = batch.swaps.filter(swap => (swap.flags & 1) === 0).length;
       const rightCount = batch.swaps.length - leftCount;
-      const leftRatios =
-        batch.payments.length > 0 ? leftFillRatios : leftFillRatios.slice(leftSwapIndex, leftSwapIndex + leftCount);
-      const rightRatios =
+      const leftFills =
+        batch.payments.length > 0 ? leftSwapFills : leftSwapFills.slice(leftSwapIndex, leftSwapIndex + leftCount);
+      const rightFills =
         batch.payments.length > 0
-          ? rightFillRatios
-          : rightFillRatios.slice(rightSwapIndex, rightSwapIndex + rightCount);
+          ? rightSwapFills
+          : rightSwapFills.slice(rightSwapIndex, rightSwapIndex + rightCount);
       leftSwapIndex += leftCount;
       rightSwapIndex += rightCount;
       return {
-        left: encodeClauseEvaluatorArgs(leftRatios, leftSecrets),
-        right: encodeClauseEvaluatorArgs(rightRatios, rightSecrets),
+        left: encodeClauseEvaluatorArgs(leftFills, leftSecrets),
+        right: encodeClauseEvaluatorArgs(rightFills, rightSecrets),
       };
     });
   const left = sanitizeOptionalDisputeArgument(
-    hasArgumentData(leftFillRatios, leftSecrets) ? wrapTransformerArgs(argumentsByClause.map(args => args.left)) : '0x',
+    hasArgumentData(leftSwapFills, leftSecrets) ? wrapTransformerArgs(argumentsByClause.map(args => args.left)) : '0x',
     'dispute.state.left',
   );
   const right = sanitizeOptionalDisputeArgument(
-    hasArgumentData(rightFillRatios, rightSecrets)
+    hasArgumentData(rightSwapFills, rightSecrets)
       ? wrapTransformerArgs(argumentsByClause.map(args => args.right))
       : '0x',
     'dispute.state.right',

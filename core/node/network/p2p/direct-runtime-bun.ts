@@ -145,6 +145,9 @@ type DirectWsSession = {
    *  envelope through a second route after Bun accepted it. */
   consecutiveBackpressuredSends: number;
   backpressureStartedAt: number;
+  inboundQueue: Promise<void>;
+  pendingInboundCount: number;
+  terminated: boolean;
 };
 
 export type DirectRuntimeSessionState = Readonly<{
@@ -177,6 +180,7 @@ const DEFAULT_HELLO_SKEW_MS = 5 * 60 * 1000;
  * with a recent committed output.
  */
 const MAX_OUTSTANDING_OUTPUT_IDS = 4096;
+const MAX_PENDING_INBOUND_FRAMES = 1024;
 
 const rememberOutstandingOutput = (session: DirectWsSession, messageId: string): void => {
   session.outstandingOutputIds.add(messageId);
@@ -363,6 +367,9 @@ const ensureSession = (context: DirectRuntimeWsContext, ws: DirectWebSocket): Di
     lastSeen: Date.now(),
     consecutiveBackpressuredSends: 0,
     backpressureStartedAt: 0,
+    inboundQueue: Promise.resolve(),
+    pendingInboundCount: 0,
+    terminated: false,
   };
   context.sessions.set(ws, created);
   return created;
@@ -379,6 +386,7 @@ const closePeerSession = (
   code: number,
   reason: string,
 ): void => {
+  session.terminated = true;
   directWsLog.error('session.closed_for_peer_misbehaviour', {
     runtimeId: session.runtimeId,
     code,
@@ -624,6 +632,7 @@ const handleHandshake = async (
   msg: RuntimeWsMessage,
 ): Promise<boolean> => {
   if (session.handshakeDone) return false;
+  if (!session.handshakeDone && context.sessions.get(ws) !== session) return true;
   if (msg.type !== 'hello' || typeof msg.from !== 'string') {
     send(ws, {
       type: 'error',
@@ -686,13 +695,19 @@ const handleHandshake = async (
     // Peer offered an ephemeral key bound by its hello signature: answer with
     // our own (bound by the signed hello_ack) and switch the session to
     // HKDF-derived direction keys (HMAC frames, counter-nonce AEAD payloads).
-    const ephemeral = generateEphemeralKeyPair();
-    session.sessionKeys = deriveRuntimeWsSessionKeys(
-      x25519SharedSecret(ephemeral.privateKey, hexToPubKey(peerSessionPubKey)),
-      binding!.challenge,
-      binding!.audience,
-    );
-    ackSessionPubKey = pubKeyToHex(ephemeral.publicKey);
+    try {
+      const ephemeral = generateEphemeralKeyPair();
+      session.sessionKeys = deriveRuntimeWsSessionKeys(
+        x25519SharedSecret(ephemeral.privateKey, hexToPubKey(peerSessionPubKey)),
+        binding!.challenge,
+        binding!.audience,
+      );
+      ackSessionPubKey = pubKeyToHex(ephemeral.publicKey);
+    } catch {
+      send(ws, { type: 'error', error: 'Invalid sessionPubKey' });
+      closePeerSession(context, session, 4003, 'invalid-session-pubkey');
+      return true;
+    }
   }
   if (!rememberRuntimeSession(context, session, normalizedFrom)) {
     sendSession(context, session, {
@@ -970,9 +985,11 @@ const handlePeerDeliveryFailure = (
 const handleDirectMessage = async (
   context: DirectRuntimeWsContext,
   ws: DirectWebSocket,
+  session: DirectWsSession,
   raw: string | Buffer | ArrayBuffer,
 ): Promise<void> => {
-  const session = ensureSession(context, ws);
+  if (session.terminated) return;
+  if (!session.handshakeDone && context.sessions.get(ws) !== session) return;
   // A replacement hello may close the old socket while already-authenticated
   // frames are queued in Bun. They remain valid Runtime-authorized input and
   // must be drained through normal replay fences. Returning here used to erase
@@ -1015,7 +1032,7 @@ const handleDirectMessage = async (
   countOp('socket.directServer.in.verifyAuth', 0, OP_COUNTERS_ENABLED ? Math.round((getPerfMs() - verifyAt) * 1_000) : 0);
   if (verifiedError) {
     rejectDirectMessage(context, session, msg, verifiedError);
-    ws.close(4003, 'session-auth-invalid');
+    closePeerSession(context, session, 4003, 'session-auth-invalid');
     return;
   }
   session.lastAuthTimestamp = msg.auth!.timestamp;
@@ -1039,6 +1056,47 @@ const handleDirectMessage = async (
   const inputsAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
   await handleEntityInputs(context, session, msg);
   countOp('socket.directServer.in.handleEntityInputs', 0, OP_COUNTERS_ENABLED ? Math.round((getPerfMs() - inputsAt) * 1_000) : 0);
+};
+
+const enqueueDirectMessage = (
+  context: DirectRuntimeWsContext,
+  ws: DirectWebSocket,
+  raw: string | Buffer | ArrayBuffer,
+): Promise<void> => {
+  const session = ensureSession(context, ws);
+  if (session.terminated) return Promise.resolve();
+  if (session.pendingInboundCount >= MAX_PENDING_INBOUND_FRAMES) {
+    directWsLog.error('wire_message.inbound_queue_overflow', {
+      runtimeId: session.runtimeId ?? null,
+      pending: session.pendingInboundCount,
+      maxPending: MAX_PENDING_INBOUND_FRAMES,
+    });
+    closePeerSession(context, session, 4008, 'inbound-queue-overflow');
+    return Promise.resolve();
+  }
+  session.pendingInboundCount += 1;
+  const next = session.inboundQueue
+    .then(() => handleDirectMessage(context, ws, session, raw))
+    .catch(error => {
+      const message = error instanceof Error ? error.message : String(error);
+      directWsLog.error('wire_message.unhandled_failure', {
+        runtimeId: session.runtimeId ?? null,
+        bytes: typeof raw === 'string' ? raw.length : raw.byteLength,
+        error: message,
+      });
+      context.options.onDeliveryFailure?.({
+        direction: 'inbound',
+        peerRuntimeId: sessionRuntimeId(session),
+        messageId: '',
+        error: `DIRECT_UNHANDLED_MESSAGE_FAILURE:${message}`,
+      });
+      closePeerSession(context, session, 1011, 'direct-message-failure');
+    })
+    .finally(() => {
+      session.pendingInboundCount = Math.max(0, session.pendingInboundCount - 1);
+    });
+  session.inboundQueue = next;
+  return next;
 };
 
 export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
@@ -1125,24 +1183,8 @@ export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
         ensureSession(context, ws);
         context.helloChallenges.issue(ws, directRuntimeWsAudience(context.serverRuntimeId));
       },
-      message(ws: DirectWebSocket, raw: string | Buffer | ArrayBuffer): Promise<void> {
-        return handleDirectMessage(context, ws, raw).catch(error => {
-          const session = context.sessions.get(ws);
-          const message = error instanceof Error ? error.message : String(error);
-          directWsLog.error('wire_message.unhandled_failure', {
-            runtimeId: session?.runtimeId ?? null,
-            bytes: typeof raw === 'string' ? raw.length : raw.byteLength,
-            error: message,
-          });
-          context.options.onDeliveryFailure?.({
-            direction: 'inbound',
-            peerRuntimeId: sessionRuntimeId(session ?? ensureSession(context, ws)),
-            messageId: '',
-            error: `DIRECT_UNHANDLED_MESSAGE_FAILURE:${message}`,
-          });
-          ws.close(1011, 'direct-message-failure');
-        });
-      },
+      message: (ws: DirectWebSocket, raw: string | Buffer | ArrayBuffer): Promise<void> =>
+        enqueueDirectMessage(context, ws, raw),
       drain(ws: DirectWebSocket): void {
         const session = context.sessions.get(ws);
         if (session) resetBackpressure(session);

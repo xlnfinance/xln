@@ -79,7 +79,7 @@ const proxyFailureBody = (input: {
   };
 };
 
-const readHubApiProxyTimeoutMs = (endpointWithQuery = ''): number => {
+export const readHubApiProxyTimeoutMs = (endpointWithQuery = ''): number => {
   const defaultTimeoutMs = readPositiveIntegerEnv(
     'XLN_HUB_API_PROXY_TIMEOUT_MS',
     readPositiveIntegerEnv('XLN_RPC_PROXY_TIMEOUT_MS', DEFAULT_HUB_API_PROXY_TIMEOUT_MS),
@@ -92,7 +92,7 @@ const readHubApiProxyTimeoutMs = (endpointWithQuery = ''): number => {
   );
 };
 
-const fetchTextWithTimeout = async (
+export const fetchTextWithTimeout = async (
   url: string,
   init: RequestInit,
   timeoutMs: number,

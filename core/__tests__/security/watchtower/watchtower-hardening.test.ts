@@ -770,4 +770,145 @@ describe('Watchtower hardening', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test('Wave1-P1: board-expiry enforces runtimeId ownership, uses retiredEntityId, and persists expired skip receipts', async () => {
+    const ownerWallet = Wallet.createRandom();
+    const attackerWallet = Wallet.createRandom();
+    const towerWallet = Wallet.createRandom();
+    const dir = mkdtempSync(join(tmpdir(), 'xln-wt-board-w1-'));
+    const server = startStandaloneWatchtowerServer({
+      host: '127.0.0.1',
+      port: 0,
+      dbPath: join(dir, 'tower.level'),
+      towerPrivateKey: towerWallet.privateKey,
+      enableLastResortAgent: false,
+      enableOperatorApi: true,
+    });
+    const lookupKey = `0x${'ef'.repeat(32)}`;
+    const retiredEntityId = `0x${'cc'.repeat(32)}`;
+    const retiredBoardHash = `0x${'55'.repeat(32)}`;
+    const proofBody = makeProofBody(WATCH_SEED);
+    const proofbodyHash = encodeBodyHash(proofBody);
+    const signedAt = Date.now();
+    const initialProof = {
+      counterentity: COUNTER,
+      nonce: 4,
+      proposerIsLeft: true,
+      proofbodyHash,
+      initialProofbody: proofBody,
+      watchSeed: WATCH_SEED,
+      sig: '0xcafe',
+      starterInitialArguments: '0x',
+      starterCounterArguments: '0x',
+      starterCounterProofCommitment: ZeroHash,
+    };
+    const ownerAuthorizationHanko = '0xbeef';
+
+    const putBoardExpiry = async (signer: Wallet, seq: number, ts: number) => {
+      const msg = buildBoardExpiryOwnerMessage({
+        runtimeId: signer.address,
+        lookupKey,
+        chainId: 31337,
+        depositoryAddress: DEPOSITORY,
+        watchedEntityId: WATCHED,
+        counterentity: COUNTER,
+        retiredEntityId,
+        retiredBoardHash,
+        expiryWindowSeconds: 300,
+        appointmentSequence: seq,
+        ownerSignedAt: ts,
+        ownerAuthorizationHanko,
+        initialProof,
+      });
+      return fetch(`http://127.0.0.1:${server.server.port}/api/tower/board-expiry`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: serializeTaggedJson({
+          type: 'tower_board_expiry',
+          version: 1,
+          lookupKey,
+          ownerProof: { runtimeId: signer.address, signedAt: ts, signature: await signer.signMessage(msg) },
+          rpcUrl: 'http://127.0.0.1:8545',
+          chainId: 31337,
+          depositoryAddress: DEPOSITORY,
+          watchedEntityId: WATCHED,
+          counterentity: COUNTER,
+          retiredEntityId,
+          retiredBoardHash,
+          expiryWindowSeconds: 300,
+          appointmentSequence: seq,
+          ownerAuthorizationHanko,
+          initialProof,
+        }),
+      });
+    };
+
+    try {
+      const okRes = await putBoardExpiry(ownerWallet, 1, signedAt);
+      expect(okRes.status).toBe(200);
+
+      // (a) Victim runtimeId cannot be overwritten by a different runtimeId on the same lookupKey.
+      const hijackRes = await putBoardExpiry(attackerWallet, 2, signedAt + 1);
+      expect(hijackRes.ok).toBe(false);
+      const hijackBody = await hijackRes.text();
+      expect(hijackBody).toContain('TOWER_BOARD_EXPIRY_RUNTIME_ID_MISMATCH');
+
+      // (b) & (c) Sweep queries retiredBoardValidUntil(retiredEntityId, retiredBoardHash) and persists expired window skip.
+      const queriedEntities: string[] = [];
+      let rpcCalls = 0;
+      const validUntil = 1_700_001_000n;
+      const providerFactory = () => ({
+        getBlockNumber: async () => {
+          rpcCalls += 1;
+          return 20;
+        },
+        getBlock: async () => {
+          rpcCalls += 1;
+          return { timestamp: 1_700_001_050 };
+        },
+        call: async ({ data }: { to: string; data: string }) => {
+          rpcCalls += 1;
+          const validUntilSel = REGISTRY_IFACE.getFunction('retiredBoardValidUntil')!.selector;
+          if (data.startsWith(validUntilSel)) {
+            const [decodedEntity] = REGISTRY_IFACE.decodeFunctionData('retiredBoardValidUntil', data);
+            queriedEntities.push(String(decodedEntity).toLowerCase());
+            return abiCoder.encode(['uint256'], [validUntil]);
+          }
+          return abiCoder.encode(['uint256'], [0n]);
+        },
+      });
+      const contractFactory = async () => ({
+        entityRegistry: async () => REGISTRY,
+        _accounts: async () => ({ nonce: 0n, disputeHash: ZeroHash }),
+        watchtowerCounterDispute: async () => { throw new Error('UNEXPECTED_COUNTER_DISPUTE'); },
+        watchtowerStartDispute: async () => { throw new Error('UNEXPECTED_START_DISPUTE'); },
+      });
+
+      const expiredSweep = await runWatchtowerSweep(server.store, {
+        towerPrivateKey: towerWallet.privateKey,
+        providerFactory: providerFactory as never,
+        contractFactory: contractFactory as never,
+      });
+      expect(expiredSweep).toEqual({ scanned: 1, submitted: 0, skipped: 1, errors: 0 });
+      expect(queriedEntities).toEqual([retiredEntityId.toLowerCase()]);
+
+      const receipts = await server.store.listActionReceipts(lookupKey);
+      expect(receipts).toHaveLength(1);
+      expect(receipts[0]?.status).toBe('skipped');
+      expect(receipts[0]?.error).toBe('WATCHTOWER_BOARD_EXPIRY_WINDOW_PASSED');
+
+      // Next sweep skips via persisted receipt without issuing RPC calls.
+      const callsAfterFirst = rpcCalls;
+      const cachedSkip = await runWatchtowerSweep(server.store, {
+        towerPrivateKey: towerWallet.privateKey,
+        providerFactory: providerFactory as never,
+        contractFactory: contractFactory as never,
+      });
+      expect(cachedSkip).toEqual({ scanned: 1, submitted: 0, skipped: 1, errors: 0 });
+      expect(rpcCalls).toBe(callsAfterFirst);
+    } finally {
+      await server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

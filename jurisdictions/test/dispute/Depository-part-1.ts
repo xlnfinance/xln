@@ -191,10 +191,10 @@ function buildHashLadderProof(
   };
 }
 function encodeClauseEvaluatorArguments(
-  fillRatios: number[] = [],
+  swapFills: readonly { give: bigint; want: bigint }[] = [],
   secrets: string[] = [],
 ): string {
-  return abi.encode(['tuple(uint16[] fillRatios, bytes32[] secrets)'], [{ fillRatios, secrets }]);
+  return abi.encode(['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'], [{ swapFills, secrets }]);
 }
 describe('Depository', () => {
   let user0: HardhatEthersSigner;
@@ -1875,10 +1875,10 @@ describe('Depository', () => {
   });
 
   it('binds starter initial and counter dispute arguments independently', async function () {
-    const starterInitialArguments = abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments([1])]]);
-    const starterCounterArguments = abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments([2])]]);
-    const wrongInitialArguments = abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments([3])]]);
-    const wrongCounterArguments = abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments([4])]]);
+    const starterInitialArguments = abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments([{ give: 1n, want: 1n }])]]);
+    const starterCounterArguments = abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments([{ give: 2n, want: 2n }])]]);
+    const wrongInitialArguments = abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments([{ give: 3n, want: 3n }])]]);
+    const wrongCounterArguments = abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments([{ give: 4n, want: 4n }])]]);
 
     async function setupStartedDispute() {
       const { depository } = await loadFixture(deployFixture);
@@ -2614,7 +2614,7 @@ describe('Depository', () => {
         { deltaIndex: 0n, leftAllowance: 1_000n, rightAllowance: 0n },
         { deltaIndex: 1n, leftAllowance: 0n, rightAllowance: 1_000n },
       ],
-    }], { leftArguments: abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments(Array(1_000).fill(65_535))]]) });
+    }], { leftArguments: abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments(Array.from({ length: 1_000 }, () => ({ give: 1n, want: 1n })))]]) });
     const tx = await depository.connect(dispute.left.signer).processBatch(
       dispute.final.entityId,
       dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce, { gasLimit: 15_000_000n },
@@ -2744,7 +2744,7 @@ describe('Depository', () => {
       loans: [], pull: [],
     });
     const fullFillArguments = encodeClauseEvaluatorArguments(
-      Array.from({ length: 1_000 }, () => Number(MAX_FILL_RATIO)),
+      Array.from({ length: 1_000 }, () => ({ give: 1n, want: 1n })),
     );
     const rightArguments = abi.encode(['bytes[]'], [[fullFillArguments]]);
     const dispute = await buildTimedOutTransformerFinalization(

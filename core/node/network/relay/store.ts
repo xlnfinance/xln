@@ -425,6 +425,7 @@ const debugEventBytes = (event: RelayDebugEvent): number =>
 export const pushDebugEvent = (
   store: RelayStore,
   event: Omit<RelayDebugEvent, 'id' | 'ts'>,
+  options: { persistIncident?: boolean } = {},
 ): RelayDebugIncident | null => {
   const nextDebugId = store.debugIdAllocator?.() ?? store.debugId + 1;
   if (!Number.isSafeInteger(nextDebugId) || nextDebugId <= store.debugId) {
@@ -469,7 +470,7 @@ export const pushDebugEvent = (
   store.debugEvents.push(storedEvent);
   store.debugEventByteLengths.push(eventBytes);
   store.debugEventBytes += eventBytes;
-  const incident = updateDebugIncident(store, storedEvent);
+  const incident = options.persistIncident === false ? null : updateDebugIncident(store, storedEvent);
   while (
     store.debugEvents.length > MAX_DEBUG_EVENTS ||
     store.debugEventBytes > MAX_DEBUG_TIMELINE_BYTES

@@ -376,8 +376,6 @@ const matchPricePages = (
   return { remaining, capacityCancels };
 };
 
-const matchAgainstBook = matchPricePages;
-
 export function createBook(params: BookParams): BookState {
   if (params.bucketWidthTicks <= 0n) throw new Error('bucketWidthTicks must be positive');
   if (!Number.isFinite(params.maxOrders) || params.maxOrders <= 0) throw new Error('maxOrders must be positive');
@@ -453,7 +451,7 @@ export function applyCommand(
     return { state: mutable, events: [{ type: 'REJECT', orderId, ownerId, reason: 'postOnly would cross' }] };
   }
   const events: BookEvent[] = [];
-  const matched = matchAgainstBook(
+  const matched = matchPricePages(
     mutable,
     { side, ownerId, orderId, priceTicks, qtyLots },
     events,
@@ -474,9 +472,9 @@ export function applyCommand(
     return { state: restored, events: [...cancels, { type: 'REJECT', orderId, ownerId, reason: 'FOK cannot fill entirely' }] };
   }
   if (matched.remaining > 0n && matched.blockingOrderId === undefined && tif === 0) {
-    if (mutable.orders.size >= mutable.params.maxOrders) throw new OrderbookCapacityError();
     const resting = quantizeRestingLotsAtPrice(matched.remaining, priceTicks, options);
     if (resting > 0n) {
+      if (mutable.orders.size >= mutable.params.maxOrders) throw new OrderbookCapacityError();
       try {
         addOrder(mutable, { orderId, ownerId, side, priceTicks, qtyLots: resting, seq: mutable.nextSeq });
       } catch (error) {
@@ -505,7 +503,7 @@ export function resumeCrossedBook(state: BookState, options: ApplyCommandOptions
   if (bid.seq === ask.seq) throw new Error(`BOOK_CORRUPTION: crossed top orders share seq ${bid.seq}`);
   const taker = bid.seq > ask.seq ? bid : ask;
   const events: BookEvent[] = [];
-  const matched = matchAgainstBook(mutable, taker, events, commandOptions);
+  const matched = matchPricePages(mutable, taker, events, commandOptions);
   if (matched.blockingOrderId !== undefined) {
     removeOrder(mutable, taker.orderId);
     bumpHash(mutable, 5, taker.priceTicks, 0);

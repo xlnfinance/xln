@@ -97,14 +97,14 @@ function accountWithSwaps(swaps: Array<[string, SwapOffer]>): AccountReplica {
   };
 }
 
-function decodeFirstRatio(wrapped: string): number {
-  if (wrapped === '0x') return 0;
+function decodeSwapFills(wrapped: string): Array<{ give: bigint; want: bigint }> {
+  if (wrapped === '0x') return [];
   const abi = ethers.AbiCoder.defaultAbiCoder();
   const [items] = abi.decode(['bytes[]'], wrapped) as unknown as [string[]];
-  const [decoded] = abi.decode(['tuple(uint16[] fillRatios, bytes32[] secrets)'], items[0]!) as unknown as [
-    { fillRatios: bigint[] },
+  const [decoded] = abi.decode(['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'], items[0]!) as unknown as [
+    { swapFills: ReadonlyArray<{ give: bigint; want: bigint }> },
   ];
-  return Number(decoded.fillRatios[0] || 0n);
+  return decoded.swapFills.map(fill => ({ give: BigInt(fill.give), want: BigInt(fill.want) }));
 }
 
 describe('frozen AccountState dispute arguments', () => {
@@ -116,28 +116,50 @@ describe('frozen AccountState dispute arguments', () => {
     const account = accountWithSwaps(orders);
     account.mempool = orders.map(([offerId], index) => ({
       type: 'swap_resolve',
-      data: { offerId, fillRatio: index + 1_000, cancelRemainder: false },
+      data: {
+        offerId,
+        fillRatio: index + 1_000,
+        executionGiveAmount: BigInt(index + 1),
+        executionWantAmount: BigInt((index + 1) * 2),
+        cancelRemainder: false,
+      },
     }));
     const chunks = buildCanonicalProofBatches(account);
     expect(chunks.map(batch => batch.swaps.length)).toEqual([29, 5]);
     const args = buildDisputeArgumentsFromState(account, { secretsSide: 'none' }, []);
-    const decodeRatios = (wrapped: string): bigint[][] => {
+    const decodeFills = (wrapped: string): Array<Array<{ give: bigint; want: bigint }>> => {
       const [slots] = ethers.AbiCoder.defaultAbiCoder().decode(['bytes[]'], wrapped);
       return Array.from(slots, slot => {
         const [decoded] = ethers.AbiCoder.defaultAbiCoder().decode(
-          ['tuple(uint16[] fillRatios, bytes32[] secrets)'],
+          ['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'],
           slot,
         );
-        return Array.from(decoded.fillRatios);
+        return Array.from(decoded.swapFills, (fill: { give: bigint; want: bigint }) => ({
+          give: BigInt(fill.give),
+          want: BigInt(fill.want),
+        }));
       });
     };
-    expect(decodeRatios(args.leftArguments)).toEqual([
-      Array.from({ length: 14 }, (_, index) => BigInt(1_001 + index * 2)),
-      [1_029n, 1_031n, 1_033n],
+    expect(decodeFills(args.leftArguments)).toEqual([
+      Array.from({ length: 14 }, (_, index) => ({
+        give: BigInt(2 + index * 2),
+        want: BigInt((2 + index * 2) * 2),
+      })),
+      [
+        { give: 30n, want: 60n },
+        { give: 32n, want: 64n },
+        { give: 34n, want: 68n },
+      ],
     ]);
-    expect(decodeRatios(args.rightArguments)).toEqual([
-      Array.from({ length: 15 }, (_, index) => BigInt(1_000 + index * 2)),
-      [1_030n, 1_032n],
+    expect(decodeFills(args.rightArguments)).toEqual([
+      Array.from({ length: 15 }, (_, index) => ({
+        give: BigInt(1 + index * 2),
+        want: BigInt((1 + index * 2) * 2),
+      })),
+      [
+        { give: 31n, want: 62n },
+        { give: 33n, want: 66n },
+      ],
     ]);
   });
 
@@ -165,7 +187,7 @@ describe('frozen AccountState dispute arguments', () => {
     expect(slots).toHaveLength(2);
     for (const slot of slots) {
       const [decoded] = ethers.AbiCoder.defaultAbiCoder().decode(
-        ['tuple(uint16[] fillRatios, bytes32[] secrets)'],
+        ['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'],
         slot,
       );
       expect(Array.from(decoded.secrets)).toEqual([secret]);
@@ -228,15 +250,15 @@ describe('frozen AccountState dispute arguments', () => {
   test('keeps maximum honest dynamic arguments within the jurisdiction byte cap', () => {
     const abi = ethers.AbiCoder.defaultAbiCoder();
     const encodeArguments = (
-      fillRatioCount: number,
+      swapFillCount: number,
       secretCount: number,
       canonicalArgumentClauseCount: 1 | 2,
     ): string => {
       const transformerArgs = abi.encode(
-        ['tuple(uint16[] fillRatios, bytes32[] secrets)'],
+        ['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'],
         [
           {
-            fillRatios: Array.from({ length: fillRatioCount }, () => 0xffff),
+            swapFills: Array.from({ length: swapFillCount }, () => ({ give: 100n, want: 200n })),
             secrets: Array.from(
               { length: secretCount },
               (_, index) => `0x${(index + 1).toString(16).padStart(64, '0')}`,
@@ -279,14 +301,14 @@ describe('frozen AccountState dispute arguments', () => {
       ['a-left-owned', offer('a-left-owned', true, 1, 2)],
     ]);
     account.mempool = [
-      { type: 'swap_resolve', data: { offerId: 'a-left-owned', fillRatio: 111, cancelRemainder: false } },
-      { type: 'swap_resolve', data: { offerId: 'z-right-owned', fillRatio: 222, cancelRemainder: false } },
-      { type: 'swap_resolve', data: { offerId: 'unrelated', fillRatio: 333, cancelRemainder: false } },
+      { type: 'swap_resolve', data: { offerId: 'a-left-owned', fillRatio: 111, executionGiveAmount: 11n, executionWantAmount: 22n, cancelRemainder: false } },
+      { type: 'swap_resolve', data: { offerId: 'z-right-owned', fillRatio: 222, executionGiveAmount: 33n, executionWantAmount: 66n, cancelRemainder: false } },
+      { type: 'swap_resolve', data: { offerId: 'unrelated', fillRatio: 333, executionGiveAmount: 44n, executionWantAmount: 88n, cancelRemainder: false } },
     ];
     const args = buildDisputeArgumentsFromState(account, { secretsSide: 'left' }, []);
 
-    expect(decodeFirstRatio(args.leftArguments)).toBe(222);
-    expect(decodeFirstRatio(args.rightArguments)).toBe(111);
+    expect(decodeSwapFills(args.leftArguments)).toEqual([{ give: 33n, want: 66n }]);
+    expect(decodeSwapFills(args.rightArguments)).toEqual([{ give: 11n, want: 22n }]);
   });
 
   test('aligns one argument tuple with both canonical payment and swap clauses', () => {
@@ -318,10 +340,12 @@ describe('frozen AccountState dispute arguments', () => {
     expect(clauses).toHaveLength(2);
     expect(clauses[0]).toBe(clauses[1]);
     const [decoded] = ethers.AbiCoder.defaultAbiCoder().decode(
-      ['tuple(uint16[] fillRatios, bytes32[] secrets)'],
+      ['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'],
       clauses[1]!,
-    ) as unknown as [{ fillRatios: bigint[]; secrets: string[] }];
-    expect(Array.from(decoded.fillRatios, Number)).toEqual([32_768]);
+    ) as unknown as [{ swapFills: ReadonlyArray<{ give: bigint; want: bigint }>; secrets: string[] }];
+    expect(decoded.swapFills.map(fill => ({ give: BigInt(fill.give), want: BigInt(fill.want) }))).toEqual([
+      { give: 50n, want: 101n },
+    ]);
     expect(decoded.secrets).toEqual([secret]);
   });
 
@@ -355,7 +379,7 @@ describe('frozen AccountState dispute arguments', () => {
       },
     ];
     const args = buildDisputeArgumentsFromState(account, { secretsSide: 'left' }, []);
-    expect(decodeFirstRatio(args.rightArguments)).toBe(32768);
+    expect(decodeSwapFills(args.rightArguments)).toEqual([{ give: 25n, want: 51n }]);
     account.mempool = [];
     const withoutIntent = buildDisputeArgumentsFromState(account, { secretsSide: 'left' }, []);
     expect(withoutIntent.rightArguments).toBe('0x');
@@ -368,16 +392,19 @@ describe('frozen AccountState dispute arguments', () => {
     ]);
     account.mempool = [
       { type: 'swap_resolve', data: { offerId: 'invalid', fillRatio: 65_536, cancelRemainder: false } },
-      { type: 'swap_resolve', data: { offerId: 'valid', fillRatio: 32_768, cancelRemainder: false } },
-      { type: 'swap_resolve', data: { offerId: 'unplanned', fillRatio: 12_345, cancelRemainder: false } },
+      { type: 'swap_resolve', data: { offerId: 'valid', fillRatio: 32_768, executionGiveAmount: 50n, executionWantAmount: 100n, cancelRemainder: false } },
+      { type: 'swap_resolve', data: { offerId: 'unplanned', fillRatio: 12_345, executionGiveAmount: 10n, executionWantAmount: 20n, cancelRemainder: false } },
     ];
     const args = buildDisputeArgumentsFromState(account, { secretsSide: 'left' }, []);
     const abi = ethers.AbiCoder.defaultAbiCoder();
     const [wrapped] = abi.decode(['bytes[]'], args.rightArguments) as unknown as [string[]];
-    const [decoded] = abi.decode(['tuple(uint16[] fillRatios, bytes32[] secrets)'], wrapped[0]!) as unknown as [
-      { fillRatios: bigint[] },
+    const [decoded] = abi.decode(['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'], wrapped[0]!) as unknown as [
+      { swapFills: ReadonlyArray<{ give: bigint; want: bigint }> },
     ];
-    expect(Array.from(decoded.fillRatios, Number)).toEqual([0, 32_768]);
+    expect(decoded.swapFills.map(fill => ({ give: BigInt(fill.give), want: BigInt(fill.want) }))).toEqual([
+      { give: 0n, want: 0n },
+      { give: 50n, want: 100n },
+    ]);
   });
 
   test('ignores malformed optional HTLC and cross-pull evidence', () => {

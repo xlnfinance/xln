@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { serializeTaggedJson } from '../../../protocol/serialization';
 import {
+  commitWatchtowerQuota,
   deleteExpiredLookups,
   ensureWatchtowerStoreOpen,
   invalidateWatchtowerStats,
   META_STATS_KEY,
   normalizeLookupKey,
   readMetaStats,
+  reserveWatchtowerQuota,
+  runSerializedAppointmentWrite,
   STATS_CACHE_TTL_MS,
 } from './db';
 import {
@@ -119,49 +122,59 @@ export const listActionReceipts = async (
 export const upsertBoardExpiryStart = async (
   context: WatchtowerStoreContext,
   record: StoredBoardExpiryStartRecord,
-): Promise<StoredBoardExpiryStartRecord> => {
-  await ensureWatchtowerStoreOpen(context);
-  const normalizedKey = normalizeLookupKey(record.lookupKey);
-  const dbKey = boardExpiryKey(normalizedKey);
-  try {
-    const rawExisting = await context.db.get(dbKey);
-    if (rawExisting) {
-      const existing = decodeWatchtowerStoredValue(
-        'board-expiry',
-        dbKey,
-        rawExisting,
-        value => decodeStoredBoardExpiryStartRecord(value, normalizedKey),
-      );
-      if (
-        record.appointmentSequence < existing.appointmentSequence
-        || (
-          record.appointmentSequence === existing.appointmentSequence
-          && record.ownerSignedAt < existing.ownerSignedAt
-        )
-      ) {
-        throw new Error(
-          `TOWER_BOARD_EXPIRY_STALE:${record.appointmentSequence}:${existing.appointmentSequence}`,
+): Promise<StoredBoardExpiryStartRecord> =>
+  runSerializedAppointmentWrite(context, async () => {
+    await ensureWatchtowerStoreOpen(context);
+    const normalizedKey = normalizeLookupKey(record.lookupKey);
+    const normalizedRuntimeId = record.runtimeId.trim().toLowerCase();
+    const dbKey = boardExpiryKey(normalizedKey);
+    try {
+      const rawExisting = await context.db.get(dbKey);
+      if (rawExisting) {
+        const existing = decodeWatchtowerStoredValue(
+          'board-expiry',
+          dbKey,
+          rawExisting,
+          value => decodeStoredBoardExpiryStartRecord(value, normalizedKey),
         );
+        if (existing.runtimeId !== normalizedRuntimeId) {
+          throw new Error(`TOWER_BOARD_EXPIRY_RUNTIME_ID_MISMATCH:${existing.runtimeId}:${normalizedRuntimeId}`);
+        }
+        if (
+          record.appointmentSequence < existing.appointmentSequence
+          || (
+            record.appointmentSequence === existing.appointmentSequence
+            && record.ownerSignedAt < existing.ownerSignedAt
+          )
+        ) {
+          throw new Error(
+            `TOWER_BOARD_EXPIRY_STALE:${record.appointmentSequence}:${existing.appointmentSequence}`,
+          );
+        }
       }
+    } catch (error) {
+      const isNotFound = (error as { code?: string })?.code === 'LEVEL_NOT_FOUND';
+      if (!isNotFound) throw error;
     }
-  } catch (error) {
-    const isNotFound = (error as { code?: string })?.code === 'LEVEL_NOT_FOUND';
-    if (!isNotFound) throw error;
-  }
-  const stored: StoredBoardExpiryStartRecord = {
-    ...record,
-    lookupKey: normalizedKey,
-    runtimeId: record.runtimeId.trim().toLowerCase(),
-    depositoryAddress: record.depositoryAddress.trim().toLowerCase(),
-    watchedEntityId: record.watchedEntityId.trim().toLowerCase(),
-    counterentity: record.counterentity.trim().toLowerCase(),
-    retiredBoardHash: record.retiredBoardHash.trim().toLowerCase(),
-    updatedAt: context.now(),
-  };
-  await context.db.put(dbKey, serializeTaggedJson(stored));
-  invalidateWatchtowerStats(context);
-  return stored;
-};
+    const stored: StoredBoardExpiryStartRecord = {
+      ...record,
+      lookupKey: normalizedKey,
+      runtimeId: normalizedRuntimeId,
+      depositoryAddress: record.depositoryAddress.trim().toLowerCase(),
+      watchedEntityId: record.watchedEntityId.trim().toLowerCase(),
+      counterentity: record.counterentity.trim().toLowerCase(),
+      ...(record.retiredEntityId ? { retiredEntityId: record.retiredEntityId.trim().toLowerCase() } : {}),
+      retiredBoardHash: record.retiredBoardHash.trim().toLowerCase(),
+      updatedAt: context.now(),
+    };
+    const serialized = serializeTaggedJson(stored);
+    const storedBytes = Buffer.byteLength(serialized, 'utf8');
+    await reserveWatchtowerQuota(context, dbKey, storedBytes);
+    await context.db.put(dbKey, serialized, { sync: true });
+    await commitWatchtowerQuota(context, dbKey, storedBytes);
+    invalidateWatchtowerStats(context);
+    return stored;
+  });
 
 export const listBoardExpiryStarts = async (
   context: WatchtowerStoreContext,

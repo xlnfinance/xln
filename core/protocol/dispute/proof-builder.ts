@@ -23,6 +23,7 @@ import { assertDisputeProofBodyWithinContractLimits } from '../../jurisdiction/m
 import { compareStableText } from '../serialization';
 import { abiSchemaFromFragment, encodeAbi } from '../crypto/abi-encode';
 import { deriveSwapOffdeltaChanges } from '../../books/swap/swap-execution.ts';
+import { deriveSide } from '../../books/swap/types.ts';
 import { deriveTransferOffdeltaChange } from '../transform/delta-movement';
 import {
   hashCooperativeUpdateHankoPayload,
@@ -199,7 +200,10 @@ const buildProofSwaps = (account: Pick<AccountReplica, 'state'>, deltaIndex: Rea
     if (offer.crossJurisdiction) return [];
     return [
       {
-        flags: (offer.makerIsLeft ? 1 : 0) | (offer.timeInForce === 2 ? 2 : 0),
+        flags:
+          (offer.makerIsLeft ? 1 : 0) |
+          (offer.timeInForce === 2 ? 2 : 0) |
+          (deriveSide(offer.giveTokenId, offer.wantTokenId) === 1 ? 4 : 0),
         addDeltaIndex: requireProofDeltaIndex(
           deltaIndex,
           offer.giveTokenId,

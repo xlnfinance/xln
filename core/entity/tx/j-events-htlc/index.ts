@@ -36,7 +36,10 @@ import { hasInboundPayment } from '../../../books/pay/views';
 import { armPaymentSecretAckTimeout } from '../../../books/pay/lifecycle';
 import { toUnixMs, unixMsToUnixSFloor } from '../../../protocol/units';
 import { getEntityCollectionValueForWrite } from '../../state/persistent-collection-map';
-import { buildCurrentDisputeArgumentPlan } from '../../../protocol/dispute/arguments';
+import {
+  buildCurrentDisputeArgumentPlan,
+  CLAUSE_EVALUATOR_ARGS_ABI_TYPE,
+} from '../../../protocol/dispute/arguments';
 import type { BookIntentSlotWriter } from '../../books/book-intents';
 
 const jEventHtlcLog = createStructuredLogger('j.event.htlc');
@@ -70,7 +73,7 @@ function decodeClauseEvaluatorArgs(starterInitialArgumentsRaw: unknown): Dispute
   if (!deltaArgs || deltaArgs === '0x') return undefined;
   try {
     const decoded = abiCoder.decode(
-      ['tuple(uint16[] fillRatios, bytes32[] secrets)'],
+      [CLAUSE_EVALUATOR_ARGS_ABI_TYPE],
       deltaArgs,
     )[0];
     if (typeof decoded !== 'object' || decoded === null) return undefined;

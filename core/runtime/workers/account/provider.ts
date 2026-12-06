@@ -460,9 +460,9 @@ export class TsAccountWorkerAuthority {
   ): Promise<boolean> {
     const ownerReplicaKey = entityReplicaKey(ownerEntityId, ownerSignerId);
     const coordinatorPromise = this.#coordinators.get(ownerReplicaKey);
-    if (coordinatorPromise === undefined) return true;
+    if (coordinatorPromise === undefined) return false;
     const coordinator = await coordinatorPromise;
-    return coordinator.currentAccountsRoot() === expectedAccountsRoot.trim().toLowerCase();
+    return coordinator.accountsRoot === expectedAccountsRoot.trim().toLowerCase();
   }
 
   async #installCommittedAccountHankos(

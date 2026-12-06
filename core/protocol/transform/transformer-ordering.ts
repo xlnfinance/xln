@@ -10,24 +10,24 @@ export function sortTransformerEntries<TKey extends string, T>(
   return Array.from(entries).sort((left, right) => compareCanonicalText(left[0], right[0]));
 }
 
-export function buildPositionalSwapFillRatioBuckets<TKey extends string, T extends SwapOwnerSideLike>(
+export function buildPositionalSwapFillBuckets<TKey extends string, T extends SwapOwnerSideLike, TFill>(
   entries: Iterable<[TKey, T]>,
-  fillRatiosByOfferId: ReadonlyMap<OfferId, number>,
-): { leftFillRatios: number[]; rightFillRatios: number[] } {
-  const leftFillRatios: number[] = [];
-  const rightFillRatios: number[] = [];
+  fillsByOfferId: ReadonlyMap<OfferId, TFill>,
+): { leftSwapFills: TFill[]; rightSwapFills: TFill[] } {
+  const leftSwapFills: TFill[] = [];
+  const rightSwapFills: TFill[] = [];
 
   for (const [offerId, offer] of sortTransformerEntries(entries)) {
-    const ratio = fillRatiosByOfferId.get(asOfferId(String(offerId)));
-    if (ratio === undefined) {
-      throw new Error(`MISSING_FILL_RATIO_FOR_OFFER:${String(offerId)}`);
+    const fill = fillsByOfferId.get(asOfferId(String(offerId)));
+    if (fill === undefined) {
+      throw new Error(`MISSING_SWAP_FILL_FOR_OFFER:${String(offerId)}`);
     }
     if (offer.makerIsLeft) {
-      rightFillRatios.push(ratio);
+      rightSwapFills.push(fill);
     } else {
-      leftFillRatios.push(ratio);
+      leftSwapFills.push(fill);
     }
   }
 
-  return { leftFillRatios, rightFillRatios };
+  return { leftSwapFills, rightSwapFills };
 }

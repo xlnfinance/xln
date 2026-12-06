@@ -250,10 +250,10 @@ export const processCrossOrderbookOffer = (
         ...committedResult,
         state: commitBookOverlay(committedResult.state),
       });
-      pass.workingBookCache.set(offer.marketOffer.pairId, working);
+      pass.workingBookCache.set(offer.marketOffer.pairId, forkBookState(working));
     }
   } else {
-    pass.workingBookCache.set(offer.marketOffer.pairId, working);
+    pass.workingBookCache.set(offer.marketOffer.pairId, forkBookState(working));
     pass.speculativeTradePairs.add(offer.marketOffer.pairId);
   }
   aggregateCrossTrades(

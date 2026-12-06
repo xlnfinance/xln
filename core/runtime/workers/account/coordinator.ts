@@ -240,10 +240,6 @@ export class TsAccountWorkerCoordinator {
     return this.#rootTree.root;
   }
 
-  currentAccountsRoot(): string {
-    return this.#rootTree.root;
-  }
-
   /** Roll back a recoverably rejected Entity fitting attempt to its exact Account parent. */
   async discardAccountFrame(frameIdInput: string): Promise<void> {
     const frameId = requireWorkerFrameId(frameIdInput);
@@ -604,19 +600,21 @@ export class TsAccountWorkerCoordinator {
     return result;
   }
 
-  #outboundBuckets(input: TsProposeAccountFramesRequest) {
+  #outboundWorkerIndex(accountId: string): number {
+    return tsAccountWorkerForShard(
+      tsAccountLogicalShard(accountId),
+      this.#logicalShardToWorker,
+    );
+  }
+
+  #outboundBuckets(input: TsProposeAccountFramesRequest, prefix: 'OUTBOUND' | 'CONTINUATION') {
     const envelopeUpdateBuckets = Array.from({ length: this.#workerCount }, () =>
       [] as Array<typeof input.envelopeUpdates[number]>);
     for (const item of input.envelopeUpdates) {
       const accountId = normalizeTsWorkerAccountId(item.accountId);
-      const workerIndex = tsAccountWorkerForShard(
-        tsAccountLogicalShard(accountId),
-        this.#logicalShardToWorker,
-      );
+      const workerIndex = this.#outboundWorkerIndex(accountId);
       const bucket = envelopeUpdateBuckets[workerIndex];
-      if (bucket === undefined) {
-        throw new Error(`TS_ACCOUNT_WORKER_ENVELOPE_BUCKET_MISSING:${workerIndex}`);
-      }
+      if (!bucket) throw new Error(`TS_ACCOUNT_WORKER_ENVELOPE_BUCKET_MISSING:${workerIndex}`);
       bucket.push({ accountId, update: item.update });
     }
     const txBuckets = Array.from({ length: this.#workerCount }, () =>
@@ -629,14 +627,13 @@ export class TsAccountWorkerCoordinator {
       }>);
     input.txs.forEach((item, order) => {
       const accountId = normalizeTsWorkerAccountId(item.accountId);
-      const workerIndex = tsAccountWorkerForShard(
-        tsAccountLogicalShard(accountId),
-        this.#logicalShardToWorker,
-      );
+      const workerIndex = this.#outboundWorkerIndex(accountId);
       const bucket = txBuckets[workerIndex];
-      if (bucket === undefined) throw new Error(`TS_ACCOUNT_WORKER_TX_BUCKET_MISSING:${workerIndex}`);
+      if (!bucket) throw new Error(`TS_ACCOUNT_WORKER_${prefix}_TX_BUCKET_MISSING:${workerIndex}`);
       bucket.push({
-        order, accountId, txs: item.txs,
+        order,
+        accountId,
+        txs: item.txs,
         ...(item.initialAccount === undefined ? {} : { initialAccount: item.initialAccount }),
         ...(item.counterpartyBoardAuthority ? { counterpartyBoardAuthority: item.counterpartyBoardAuthority } : {}),
       });
@@ -648,57 +645,45 @@ export class TsAccountWorkerCoordinator {
       ...(item.counterpartyBoardAuthority ? { counterpartyBoardAuthority: item.counterpartyBoardAuthority } : {}),
     }));
     if (new Set(proposals.map(proposal => proposal.accountId)).size !== proposals.length) {
-      throw new Error('TS_ACCOUNT_WORKER_OUTBOUND_PROPOSAL_DUPLICATE');
+      throw new Error(`TS_ACCOUNT_WORKER_${prefix}_PROPOSAL_DUPLICATE`);
     }
-    const proposalBuckets = Array.from({ length: this.#workerCount }, () =>
-      [] as Array<{
-        order: number;
-        accountId: string;
-        selectedMempoolPositions?: readonly number[];
-        counterpartyBoardAuthority?: NonNullable<
-          typeof input.proposals[number]['counterpartyBoardAuthority']
-        >;
-      }>);
+    const proposalBuckets = Array.from({ length: this.#workerCount }, () => [] as typeof proposals);
     for (const proposal of proposals) {
-      const workerIndex = tsAccountWorkerForShard(
-        tsAccountLogicalShard(proposal.accountId),
-        this.#logicalShardToWorker,
-      );
+      const workerIndex = this.#outboundWorkerIndex(proposal.accountId);
       const bucket = proposalBuckets[workerIndex];
-      if (bucket === undefined) throw new Error(`TS_ACCOUNT_WORKER_PROPOSAL_BUCKET_MISSING:${workerIndex}`);
+      if (!bucket) throw new Error(`TS_ACCOUNT_WORKER_${prefix}_PROPOSAL_BUCKET_MISSING:${workerIndex}`);
       bucket.push(proposal);
     }
     return { envelopeUpdateBuckets, txBuckets, proposalBuckets };
   }
 
-  /** Outbound Account proposal stage after Entity-owned work has completed. */
-  async prepareAccountFrames(input: TsProposeAccountFramesRequest): Promise<TsAccountWorkerBatchResult> {
-    const frameId = requireWorkerFrameId(input.frameId);
-    requireWorkerInteger(input.timestamp, 'TS_ACCOUNT_WORKER_OUTBOUND_TIMESTAMP_INVALID');
-    requireWorkerInteger(input.jHeight, 'TS_ACCOUNT_WORKER_OUTBOUND_JHEIGHT_INVALID');
-    this.#assertUsable();
-    if (this.#openFrameId !== frameId) {
-      throw new Error(`TS_ACCOUNT_WORKER_FRAME_NOT_OPEN:${frameId}:${this.#openFrameId ?? 'none'}`);
-    }
-    const { envelopeUpdateBuckets, txBuckets, proposalBuckets } = this.#outboundBuckets(input);
-    const activeWorkerIndexes = this.#clients
-      .map((_client, workerIndex) => workerIndex)
-      .filter(workerIndex => {
-        const txs = txBuckets[workerIndex];
-        const proposalsForWorker = proposalBuckets[workerIndex];
-        const envelopeUpdates = envelopeUpdateBuckets[workerIndex];
-        if (txs === undefined || proposalsForWorker === undefined || envelopeUpdates === undefined) {
-          throw new Error(`TS_ACCOUNT_WORKER_ACTIVE_BUCKET_MISSING:${workerIndex}`);
-        }
-        return envelopeUpdates.length > 0 || txs.length > 0 || proposalsForWorker.length > 0;
-      });
-    const selectedWorkerIndexes = [...new Set([...this.#attemptTouchedWorkerIndexes, ...activeWorkerIndexes])]
-      .sort((left, right) => left - right);
-    const dispatches: PhaseDispatch[] = selectedWorkerIndexes.map(workerIndex => {
+  #buildOutboundDispatches(
+    frameId: string,
+    input: TsProposeAccountFramesRequest,
+    workerIndexes: readonly number[],
+    buckets: {
+      envelopeUpdateBuckets: ReadonlyArray<Array<TsProposeAccountFramesRequest['envelopeUpdates'][number]>>;
+      txBuckets: ReadonlyArray<Array<{
+        order: number;
+        accountId: string;
+        txs: TsProposeAccountFramesRequest['txs'][number]['txs'];
+        initialAccount?: Record<string, unknown>;
+        counterpartyBoardAuthority?: NonNullable<TsProposeAccountFramesRequest['txs'][number]['counterpartyBoardAuthority']>;
+      }>>;
+      proposalBuckets: ReadonlyArray<Array<{
+        order: number;
+        accountId: string;
+        selectedMempoolPositions?: readonly number[];
+        counterpartyBoardAuthority?: NonNullable<TsProposeAccountFramesRequest['proposals'][number]['counterpartyBoardAuthority']>;
+      }>>;
+    },
+  ): PhaseDispatch[] {
+    const { envelopeUpdateBuckets, txBuckets, proposalBuckets } = buckets;
+    return workerIndexes.map(workerIndex => {
+      const envelopeUpdates = envelopeUpdateBuckets[workerIndex];
       const txs = txBuckets[workerIndex];
       const proposalsForWorker = proposalBuckets[workerIndex];
-      const envelopeUpdates = envelopeUpdateBuckets[workerIndex];
-      if (txs === undefined || proposalsForWorker === undefined || envelopeUpdates === undefined) {
+      if (!envelopeUpdates || !txs || !proposalsForWorker) {
         throw new Error(`TS_ACCOUNT_WORKER_DISPATCH_BUCKET_MISSING:${workerIndex}`);
       }
       return {
@@ -718,6 +703,34 @@ export class TsAccountWorkerCoordinator {
         },
       };
     });
+  }
+
+  /** Outbound Account proposal stage after Entity-owned work has completed. */
+  async prepareAccountFrames(input: TsProposeAccountFramesRequest): Promise<TsAccountWorkerBatchResult> {
+    const frameId = requireWorkerFrameId(input.frameId);
+    requireWorkerInteger(input.timestamp, 'TS_ACCOUNT_WORKER_OUTBOUND_TIMESTAMP_INVALID');
+    requireWorkerInteger(input.jHeight, 'TS_ACCOUNT_WORKER_OUTBOUND_JHEIGHT_INVALID');
+    this.#assertUsable();
+    if (this.#openFrameId !== frameId) {
+      throw new Error(`TS_ACCOUNT_WORKER_FRAME_NOT_OPEN:${frameId}:${this.#openFrameId ?? 'none'}`);
+    }
+    const buckets = this.#outboundBuckets(input, 'OUTBOUND');
+    const { envelopeUpdateBuckets, txBuckets, proposalBuckets } = buckets;
+    const activeWorkerIndexes = this.#clients
+      .map((_client, workerIndex) => workerIndex)
+      .filter(workerIndex =>
+        (envelopeUpdateBuckets[workerIndex]?.length ?? 0) > 0
+        || (txBuckets[workerIndex]?.length ?? 0) > 0
+        || (proposalBuckets[workerIndex]?.length ?? 0) > 0,
+      );
+    const selectedWorkerIndexes = [...new Set([...this.#attemptTouchedWorkerIndexes, ...activeWorkerIndexes])]
+      .sort((left, right) => left - right);
+    const dispatches = this.#buildOutboundDispatches(
+      frameId,
+      input,
+      selectedWorkerIndexes,
+      buckets,
+    );
     const result = await this.#runPhase(
       dispatches,
       true,
@@ -747,70 +760,18 @@ export class TsAccountWorkerCoordinator {
     if (input.envelopeUpdates.length !== 0) {
       throw new Error('TS_ACCOUNT_WORKER_CONTINUATION_ENVELOPE_UPDATE_FORBIDDEN');
     }
-    const txBuckets = Array.from({ length: this.#workerCount }, () =>
-      [] as Array<{
-        order: number;
-        accountId: string;
-        txs: typeof input.txs[number]['txs'];
-        counterpartyBoardAuthority?: NonNullable<typeof input.txs[number]['counterpartyBoardAuthority']>;
-      }>);
-    input.txs.forEach((item, order) => {
-      const accountId = normalizeTsWorkerAccountId(item.accountId);
-      const workerIndex = tsAccountWorkerForShard(
-        tsAccountLogicalShard(accountId),
-        this.#logicalShardToWorker,
-      );
-      const bucket = txBuckets[workerIndex];
-      if (!bucket) throw new Error(`TS_ACCOUNT_WORKER_CONTINUATION_TX_BUCKET:${workerIndex}`);
-      bucket.push({
-        order, accountId, txs: item.txs,
-        ...(item.counterpartyBoardAuthority ? { counterpartyBoardAuthority: item.counterpartyBoardAuthority } : {}),
-      });
-    });
-    const proposals = input.proposals.map((item, index) => ({
-      order: input.txs.length + index,
-      accountId: normalizeTsWorkerAccountId(item.accountId),
-      ...(item.selectedMempoolPositions === undefined ? {} : { selectedMempoolPositions: item.selectedMempoolPositions }),
-      ...(item.counterpartyBoardAuthority ? { counterpartyBoardAuthority: item.counterpartyBoardAuthority } : {}),
-    }));
-    if (new Set(proposals.map(row => row.accountId)).size !== proposals.length) {
-      throw new Error('TS_ACCOUNT_WORKER_CONTINUATION_PROPOSAL_DUPLICATE');
-    }
-    const proposalBuckets = Array.from({ length: this.#workerCount }, () =>
-      [] as typeof proposals);
-    for (const proposal of proposals) {
-      const workerIndex = tsAccountWorkerForShard(
-        tsAccountLogicalShard(proposal.accountId),
-        this.#logicalShardToWorker,
-      );
-      const bucket = proposalBuckets[workerIndex];
-      if (!bucket) throw new Error(`TS_ACCOUNT_WORKER_CONTINUATION_PROPOSAL_BUCKET:${workerIndex}`);
-      bucket.push(proposal);
-    }
+    const buckets = this.#outboundBuckets(input, 'CONTINUATION');
+    const { txBuckets, proposalBuckets } = buckets;
     const workerIndexes = this.#clients
       .map((_client, workerIndex) => workerIndex)
       .filter(workerIndex => (txBuckets[workerIndex]?.length ?? 0) > 0
         || (proposalBuckets[workerIndex]?.length ?? 0) > 0);
-    const dispatches: PhaseDispatch[] = workerIndexes.map(workerIndex => {
-      const txs = txBuckets[workerIndex];
-      const proposalsForWorker = proposalBuckets[workerIndex];
-      if (!txs || !proposalsForWorker) {
-        throw new Error(`TS_ACCOUNT_WORKER_CONTINUATION_BUCKET_MISSING:${workerIndex}`);
-      }
-      return { workerIndex, payload: {
-        phase: 'outbound',
-        needShardRoot: true,
-        prepareAttempt: !this.#attemptTouchedWorkerIndexes.has(workerIndex),
-        frameId,
-        timestamp: input.timestamp,
-        jHeight: input.jHeight,
-        ...(input.localBoardAuthority ? { localBoardAuthority: input.localBoardAuthority } : {}),
-        ...(input.extraCertifiedBoards?.length ? { extraCertifiedBoards: input.extraCertifiedBoards } : {}),
-        envelopeUpdates: [],
-        txs,
-        proposals: proposalsForWorker,
-      } };
-    });
+    const dispatches = this.#buildOutboundDispatches(
+      frameId,
+      input,
+      workerIndexes,
+      buckets,
+    );
     const result = dispatches.length === 0
       ? undefined
       : await this.#runPhase(dispatches, true, input.txs.length + input.proposals.length, true);

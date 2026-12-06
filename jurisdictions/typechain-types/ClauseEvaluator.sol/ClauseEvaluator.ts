@@ -40,15 +40,22 @@ export type SignedAmountStructOutput = [
 ] & { negative: boolean; magnitude: bigint };
 
 export declare namespace ClauseEvaluator {
+  export type SwapFillStruct = { give: BigNumberish; want: BigNumberish };
+
+  export type SwapFillStructOutput = [give: bigint, want: bigint] & {
+    give: bigint;
+    want: bigint;
+  };
+
   export type ArgumentsStruct = {
-    fillRatios: BigNumberish[];
+    swapFills: ClauseEvaluator.SwapFillStruct[];
     secrets: BytesLike[];
   };
 
   export type ArgumentsStructOutput = [
-    fillRatios: bigint[],
+    swapFills: ClauseEvaluator.SwapFillStructOutput[],
     secrets: string[]
-  ] & { fillRatios: bigint[]; secrets: string[] };
+  ] & { swapFills: ClauseEvaluator.SwapFillStructOutput[]; secrets: string[] };
 
   export type PaymentStruct = {
     deltaIndex: BigNumberish;

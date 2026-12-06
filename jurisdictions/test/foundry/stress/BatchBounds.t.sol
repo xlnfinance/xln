@@ -265,10 +265,10 @@ contract BatchBoundsTest is XlnFixture {
     conditions.pull = new ClauseEvaluator.Pull[](18);
     ClauseEvaluator.Arguments memory args;
     args.secrets = new bytes32[](32);
-    args.fillRatios = new uint16[](32);
+    args.swapFills = new ClauseEvaluator.SwapFill[](32);
     for (uint256 i = 0; i < 32; i++) {
       args.secrets[i] = keccak256(abi.encode("mixed-secret", i));
-      args.fillRatios[i] = 65535;
+      args.swapFills[i] = ClauseEvaluator.SwapFill(1, 1);
       conditions.payment[i] = ClauseEvaluator.Payment({
         deltaIndex: i,
         amount: SignedAmount(false, 1),

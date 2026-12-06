@@ -7,8 +7,8 @@ describe('dynamic dispute transformer arguments', () => {
   test('decodes canonical secret evidence and ignores malformed adversarial bytes', () => {
     const secret = `0x${'42'.repeat(32)}`;
     const transformerArgs = ethers.AbiCoder.defaultAbiCoder().encode(
-      ['tuple(uint16[] fillRatios, bytes32[] secrets)'],
-      [{ fillRatios: [], secrets: [secret] }],
+      ['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'],
+      [{ swapFills: [], secrets: [secret] }],
     );
     const starterArgs = ethers.AbiCoder.defaultAbiCoder().encode(
       ['bytes[]'],

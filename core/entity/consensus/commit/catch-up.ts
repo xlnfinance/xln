@@ -1,44 +1,26 @@
-import { logError, shortHash } from '../../../support/logger';
-import type { EntityState, EntityFrame, EntityCandidate } from '../../types';
+import { shortHash } from '../../../support/logger';
+import type { EntityFrame, EntityCandidate } from '../../types';
 import { applyEntityFrame } from '../frame/application';
-import { copyProposableAccounts } from '../account/touched-accounts';
-import { createEntityFrameHashFromStateRoot, entityFrameEventsEqual } from '../frame';
-import { buildEntityHashesToSign } from '../input/hanko-witness';
+import {
+  resolveReplayLeaderBaseState,
+  verifyReplayedEntityFrame,
+} from './replay-verify';
 import {
   deferEntityConsensusInput,
   rejectEntityConsensusInput,
   type ApplyEntityInputContext,
   type ApplyEntityInputResult,
 } from '../input/types';
-import {
-  buildEntityFrameAuthority,
-  computeCanonicalEntityConsensusStateHash,
-  computeEntityFrameAuthorityRoot,
-} from '../state-root';
-import {
-  expectedCommittedLeaderState,
-  getValidatorExecutionForFrame,
-} from '../leader/certificates';
+import { getValidatorExecutionForFrame } from '../leader/certificates';
 import { entityLog } from '../entity-log';
 import {
   getFrameJPrefixValidationError,
   getReplicaJRangeValidationError,
 } from '../j-prefix/prefix-round';
-import { getPrevFrameHash } from '../frame/lineage';
 import { MalformedEntityFrameInputError } from '../../tx/processing/invariant-errors';
-import { getBoardHandoverLeaderState } from '../authority/board-handover';
 
 export type CommitExecutionResolution =
   | { kind: 'execution'; execution: EntityCandidate }
-  | { kind: 'result'; result: ApplyEntityInputResult };
-
-type ReplayedCommitments =
-  | {
-      kind: 'valid';
-      authorityRoot: string;
-      replayedHash: string;
-      stateRoot: string;
-    }
   | { kind: 'result'; result: ApplyEntityInputResult };
 
 const validateCatchUpJRange = (
@@ -83,63 +65,26 @@ const validateCatchUpJRange = (
   return null;
 };
 
-const validateReplayedCommitments = (
-  context: ApplyEntityInputContext,
-  frame: EntityFrame,
-  state: EntityState,
-): ReplayedCommitments => {
-  const { workingReplica } = context;
-  const stateRoot = computeCanonicalEntityConsensusStateHash(state);
-  if (stateRoot !== frame.stateRoot) {
-    return {
-      kind: 'result',
-      result: rejectEntityConsensusInput(context, 'COMMIT_STATE_ROOT_MISMATCH'),
-    };
-  }
-  const authorityRoot = computeEntityFrameAuthorityRoot(
-    buildEntityFrameAuthority(state),
-  );
-  if (authorityRoot !== frame.authorityRoot) {
-    return {
-      kind: 'result',
-      result: rejectEntityConsensusInput(context, 'COMMIT_AUTHORITY_ROOT_MISMATCH'),
-    };
-  }
-  const replayedHash = createEntityFrameHashFromStateRoot(
-    getPrevFrameHash(workingReplica.state),
-    frame.height,
-    frame.timestamp,
-    frame.txs,
-    frame.events,
-    state.entityId,
-    stateRoot,
-    authorityRoot,
-    frame.entityContext,
-    frame.jPrefixCertificate,
-  );
-  if (replayedHash !== frame.hash) {
-    logError(
-      'FRAME_CONSENSUS',
-      '❌ COMMIT REJECTED: replayed catch-up state does not match signed frame hash!',
-      { expected: replayedHash, received: frame.hash },
-    );
-    return { kind: 'result', result: rejectEntityConsensusInput(context) };
-  }
-  return { kind: 'valid', authorityRoot, replayedHash, stateRoot };
-};
-
 export const replayCommitFrame = async (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
+  options: { readonly skipJRangeCheck?: boolean } = {},
 ): Promise<CommitExecutionResolution> => {
   const { env, workingReplica } = context;
-  const jValidationResult = validateCatchUpJRange(context, frame);
-  if (jValidationResult) return { kind: 'result', result: jValidationResult };
+  if (!options.skipJRangeCheck) {
+    const jValidationResult = validateCatchUpJRange(context, frame);
+    if (jValidationResult) return { kind: 'result', result: jValidationResult };
+  }
+  const { replayBaseState, frameLeader } = resolveReplayLeaderBaseState(
+    env,
+    workingReplica.state,
+    frame,
+  );
   let applied: Awaited<ReturnType<typeof applyEntityFrame>>;
   try {
     applied = await applyEntityFrame(
       env,
-      workingReplica.state,
+      replayBaseState,
       frame.entityContext,
       frame.txs,
       frame.timestamp,
@@ -160,64 +105,26 @@ export const replayCommitFrame = async (
       ),
     };
   }
-  const {
-    newState,
-    collectedHashes = [],
-    outputs,
-    jOutputs,
-    candidateEffects,
-    events,
-    storageChanges,
-    proposableAccounts,
-    accountJClaimNodeChanges,
-  } = applied;
-  if (!entityFrameEventsEqual(events, frame.events)) {
-    await env.accountAuthorityEntityStage?.discardFinishedAttempt?.();
-    return {
-      kind: 'result',
-      result: rejectEntityConsensusInput(context, 'COMMIT_FRAME_EVENTS_MISMATCH'),
-    };
-  }
-  const state = {
-    ...newState,
-    entityId: workingReplica.state.entityId,
-    height: frame.height,
-    timestamp: frame.timestamp,
-    leaderState:
-      getBoardHandoverLeaderState(env, workingReplica.state, frame.txs) ??
-      expectedCommittedLeaderState(workingReplica.state, frame),
-  };
-  const commitments = validateReplayedCommitments(context, frame, state);
-  if (commitments.kind === 'result') {
-    await env.accountAuthorityEntityStage?.discardFinishedAttempt?.();
-    return commitments;
-  }
-  const { replayedHash } = commitments;
-  const hashesToSign = buildEntityHashesToSign(
-    workingReplica.state.entityId,
-    frame.height,
-    replayedHash,
-    collectedHashes,
-  );
-  entityLog.warn('commit.catch_up_state_replayed', {
-    height: frame.height,
-    frame: shortHash(frame.hash),
-  });
-  return {
-    kind: 'execution',
-    execution: {
-      frameHash: frame.hash,
+  let verifiedOk = false;
+  try {
+    const verified = await verifyReplayedEntityFrame(context, frame, applied, frameLeader, {
+      logEventPrefix: 'commit',
+      eventsMismatchCode: 'COMMIT_FRAME_EVENTS_MISMATCH',
+      stateRootMismatchCode: 'COMMIT_STATE_ROOT_MISMATCH',
+      authorityRootMismatchCode: 'COMMIT_AUTHORITY_ROOT_MISMATCH',
+    });
+    if (!verified.accepted) return { kind: 'result', result: verified.result };
+    verifiedOk = true;
+    entityLog.warn('commit.catch_up_state_replayed', {
       height: frame.height,
-      state,
-      outputs,
-      jOutputs,
-      hashesToSign,
-      candidateEffects,
-      storageChanges,
-      proposableAccounts: copyProposableAccounts(proposableAccounts),
-      ...(accountJClaimNodeChanges ? { accountJClaimNodeChanges } : {}),
-    },
-  };
+      frame: shortHash(frame.hash),
+    });
+    return { kind: 'execution', execution: verified.execution };
+  } finally {
+    if (!verifiedOk) {
+      await env.accountAuthorityEntityStage?.discardFinishedAttempt?.();
+    }
+  }
 };
 
 export const resolveCommitExecution = async (

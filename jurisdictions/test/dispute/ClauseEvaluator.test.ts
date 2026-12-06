@@ -14,8 +14,10 @@ import { beginAccountStateDraft } from "../../../core/account/state/account-stat
 import { createDefaultDelta } from "../../../core/account/state/delta.ts";
 import { PersistentAccountStateMap } from "../../../core/account/state/persistent-state-map.ts";
 import { hashHtlcSecret } from "../../../core/protocol/htlc/utils.ts";
-import { buildPositionalSwapFillRatioBuckets } from "../../../core/protocol/transform/transformer-ordering";
+import { buildPositionalSwapFillBuckets } from "../../../core/protocol/transform/transformer-ordering";
+import { handleSwapResolve } from "../../../core/account/tx/handlers/swap/resolve/index.ts";
 import { asOfferId } from "../../../core/books/swap/swap-keys.ts";
+import { deriveSide } from "../../../core/books/swap/types.ts";
 import { deriveSwapOffdeltaChanges } from "../../../core/books/swap/swap-execution.ts";
 import type { AccountReplica, HtlcLock, SwapOffer } from "../../../core/types/account.ts";
 
@@ -93,19 +95,28 @@ function makeProofAccountReplica(swaps: Array<[string, SwapOffer]>): AccountRepl
   };
 }
 
-function encodeWrappedDisputeArguments(fillRatios: number[]): string {
-  const inner = encodeTransformerArguments(fillRatios);
+type SwapFillInput = { give: bigint; want: bigint };
+
+const ratioToSwapFill = (addAmount: bigint, subAmount: bigint, fillRatio: number): SwapFillInput => {
+  const ratio = BigInt(fillRatio);
+  const give = (addAmount * ratio) / MAX_FILL_RATIO;
+  const want = give === 0n ? 0n : (subAmount * ratio + MAX_FILL_RATIO - 1n) / MAX_FILL_RATIO;
+  return { give, want };
+};
+
+function encodeWrappedDisputeArguments(swapFills: readonly SwapFillInput[]): string {
+  const inner = encodeTransformerArguments(swapFills);
   return ethers.AbiCoder.defaultAbiCoder().encode(["bytes[]"], [[inner]]);
 }
 
 // Cross-j pulls take no dispute arguments: their ratio comes from the
 // Depository reveal registry, so the transformer argument tuple carries only
-// same-jurisdiction swap ratios and payment secrets.
-function encodeTransformerArguments(fillRatios: number[], secrets: string[] = []): string {
+// same-jurisdiction swap fills and payment secrets.
+function encodeTransformerArguments(swapFills: readonly SwapFillInput[], secrets: string[] = []): string {
   return ethers.AbiCoder.defaultAbiCoder().encode(
-    ["tuple(uint16[] fillRatios, bytes32[] secrets)"],
+    ["tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)"],
     [{
-      fillRatios,
+      swapFills: swapFills.map((fill) => ({ give: fill.give, want: fill.want })),
       secrets,
     }],
   );
@@ -155,22 +166,19 @@ function unwrapWrappedDisputeArguments(wrapped: string): string {
 function applyExpectedSwapBatch(
   initialDeltas: bigint[],
   swaps: Array<{ ownerIsLeft?: boolean; flags?: number; addDeltaIndex: number; addAmount: bigint; subDeltaIndex: number; subAmount: bigint }>,
-  leftFillRatios: number[],
-  rightFillRatios: number[],
+  leftSwapFills: readonly SwapFillInput[],
+  rightSwapFills: readonly SwapFillInput[],
 ): bigint[] {
   const deltas = [...initialDeltas];
   let leftIndex = 0;
   let rightIndex = 0;
   for (const swap of swaps) {
     const ownerIsLeft = swap.flags !== undefined ? (swap.flags & 1) !== 0 : Boolean(swap.ownerIsLeft);
-    const fillRatio = ownerIsLeft ? rightFillRatios[rightIndex++] : leftFillRatios[leftIndex++];
-    const ratio = BigInt(fillRatio || 0);
-    const give = (swap.addAmount * ratio) / MAX_FILL_RATIO;
-    const want = give === 0n ? 0n : (swap.subAmount * ratio + MAX_FILL_RATIO - 1n) / MAX_FILL_RATIO;
+    const fill = (ownerIsLeft ? rightSwapFills[rightIndex++] : leftSwapFills[leftIndex++]) ?? { give: 0n, want: 0n };
     const change = deriveSwapOffdeltaChanges(
       ownerIsLeft,
-      give,
-      want,
+      fill.give,
+      fill.want,
     );
     deltas[swap.addDeltaIndex] += change.give;
     deltas[swap.subDeltaIndex] += change.want;
@@ -279,7 +287,7 @@ describe("ClauseEvaluator", function () {
       loans: [], pull: [],
     };
     const encodedBatch = await transformer.encodeBatch(batch);
-    const rightArguments = encodeTransformerArguments([32767]);
+    const rightArguments = encodeTransformerArguments([ratioToSwapFill(1_000n, 2_000n, 32767)]);
 
     const result = await applyCanonical(transformer, [0, 0], encodedBatch, "0x", rightArguments);
 
@@ -287,13 +295,14 @@ describe("ClauseEvaluator", function () {
     expect(result[1]).to.equal(1000);
   });
 
-  it("enforces Fill-or-Kill swaps strictly (partial fillRatio becomes 0, only 65535 fills)", async function () {
+  it("enforces Fill-or-Kill swaps strictly along giveIsBase (partial becomes 0, price-improved bid FOK fills)", async function () {
     const { transformer } = await loadFixture(deployFixture);
-    const encodedBatch = await transformer.encodeBatch({
+    // Ask (giveIsBase = true => flags: 1 | 2 | 4 = 7): partial give rejected to 0%, exact give fills.
+    const askBatch = await transformer.encodeBatch({
       payment: [],
       swap: [
         {
-          flags: 3, // ownerIsLeft | fok
+          flags: 7,
           addDeltaIndex: 0,
           addAmount: 1_000,
           subDeltaIndex: 1,
@@ -303,13 +312,38 @@ describe("ClauseEvaluator", function () {
       loans: [],
       pull: [],
     });
-    const partial = await applyCanonical(transformer, [0, 0], encodedBatch, "0x", encodeTransformerArguments([32767]));
-    expect(partial[0]).to.equal(0);
-    expect(partial[1]).to.equal(0);
+    const askPartial = await applyCanonical(
+      transformer, [0, 0], askBatch, "0x", encodeTransformerArguments([{ give: 500n, want: 1_000n }]),
+    );
+    expect(askPartial[0]).to.equal(0);
+    expect(askPartial[1]).to.equal(0);
 
-    const full = await applyCanonical(transformer, [0, 0], encodedBatch, "0x", encodeTransformerArguments([65535]));
-    expect(full[0]).to.equal(-1_000);
-    expect(full[1]).to.equal(2_000);
+    const askFull = await applyCanonical(
+      transformer, [0, 0], askBatch, "0x", encodeTransformerArguments([{ give: 1_000n, want: 2_000n }]),
+    );
+    expect(askFull[0]).to.equal(-1_000);
+    expect(askFull[1]).to.equal(2_000);
+
+    // Bid (!giveIsBase => flags: 1 | 2 = 3): price-improved full base fill (want == subAmount, give < addAmount) fills!
+    const bidBatch = await transformer.encodeBatch({
+      payment: [],
+      swap: [
+        {
+          flags: 3,
+          addDeltaIndex: 0,
+          addAmount: 2_000,
+          subDeltaIndex: 1,
+          subAmount: 1_000,
+        },
+      ],
+      loans: [],
+      pull: [],
+    });
+    const bidImproved = await applyCanonical(
+      transformer, [0, 0], bidBatch, "0x", encodeTransformerArguments([{ give: 1_500n, want: 1_000n }]),
+    );
+    expect(bidImproved[0]).to.equal(-1_500);
+    expect(bidImproved[1]).to.equal(1_000);
   });
 
   it("treats malformed adversarial argument blobs as empty evidence", async function () {
@@ -378,7 +412,7 @@ describe("ClauseEvaluator", function () {
       loans: [], pull: [],
     };
     const encodedBatch = await transformer.encodeBatch(batch);
-    const rightArguments = encodeTransformerArguments([65535]);
+    const rightArguments = encodeTransformerArguments([{ give: 1n, want: 1n }]);
 
     await expect(
       applyCanonical(transformer, [0], encodedBatch, "0x", rightArguments),
@@ -725,10 +759,16 @@ describe("ClauseEvaluator", function () {
     };
 
     const encodedBatch = await transformer.encodeBatch(batch);
-    const leftFillRatios = [16384, 8192];
-    const rightFillRatios = [65535, 32768];
-    const leftArguments = encodeTransformerArguments(leftFillRatios);
-    const rightArguments = encodeTransformerArguments(rightFillRatios);
+    const leftSwapFills = [
+      ratioToSwapFill(3000n, 7000n, 16384),
+      ratioToSwapFill(4000n, 8000n, 8192),
+    ];
+    const rightSwapFills = [
+      ratioToSwapFill(1000n, 2000n, 65535),
+      ratioToSwapFill(2000n, 5000n, 32768),
+    ];
+    const leftArguments = encodeTransformerArguments(leftSwapFills);
+    const rightArguments = encodeTransformerArguments(rightSwapFills);
 
     const result = await applyCanonical(transformer, [0, 0], encodedBatch, leftArguments, rightArguments);
 
@@ -738,13 +778,8 @@ describe("ClauseEvaluator", function () {
     let rightIndex = 0;
     for (const swap of batch.swap) {
       const ownerIsLeft = (swap.flags & 1) !== 0;
-      const fillRatio = ownerIsLeft ? rightFillRatios[rightIndex++] : leftFillRatios[leftIndex++];
-      const ratio = BigInt(fillRatio);
-      const addAmount = (BigInt(swap.addAmount) * ratio) / MAX_FILL_RATIO;
-      const subAmount = addAmount === 0n
-        ? 0n
-        : (BigInt(swap.subAmount) * ratio + MAX_FILL_RATIO - 1n) / MAX_FILL_RATIO;
-      const change = deriveSwapOffdeltaChanges(ownerIsLeft, addAmount, subAmount);
+      const fill = (ownerIsLeft ? rightSwapFills[rightIndex++] : leftSwapFills[leftIndex++])!;
+      const change = deriveSwapOffdeltaChanges(ownerIsLeft, fill.give, fill.want);
       if (swap.addDeltaIndex === 0) expected0 += change.give;
       if (swap.addDeltaIndex === 1) expected1 += change.give;
       if (swap.subDeltaIndex === 0) expected0 += change.want;
@@ -755,7 +790,7 @@ describe("ClauseEvaluator", function () {
     expect(result[1]).to.equal(expected1);
   });
 
-  it("keeps proof body swaps, positional fill ratios, wrapped dispute args, and contract deltas aligned end-to-end", async function () {
+  it("keeps proof body swaps, positional fill buckets, wrapped dispute args, and contract deltas aligned end-to-end", async function () {
     const { transformer } = await loadFixture(deployFixture);
     const transformerAddress = await transformer.getAddress();
 
@@ -766,11 +801,11 @@ describe("ClauseEvaluator", function () {
       ["b1", makeSwapOffer("b1", false, 2, 300n, 1, 700n)],
     ]);
 
-    const fillRatiosByOfferId = new Map([
-      [asOfferId("a10"), 65535],
-      [asOfferId("a2"), 32768],
-      [asOfferId("b1"), 16384],
-      [asOfferId("b2"), 8192],
+    const swapFillsByOfferId = new Map([
+      [asOfferId("a10"), ratioToSwapFill(100n, 200n, 65535)],
+      [asOfferId("a2"), ratioToSwapFill(200n, 500n, 32768)],
+      [asOfferId("b1"), ratioToSwapFill(300n, 700n, 16384)],
+      [asOfferId("b2"), ratioToSwapFill(400n, 800n, 8192)],
     ]);
 
     const proofBody = buildAccountProofBody(accountReplica, transformerAddress);
@@ -780,13 +815,13 @@ describe("ClauseEvaluator", function () {
       throw new Error("EXPECTED_CLAUSE_EVALUATOR_PROOF");
     }
 
-    const { leftFillRatios, rightFillRatios } = buildPositionalSwapFillRatioBuckets(
+    const { leftSwapFills, rightSwapFills } = buildPositionalSwapFillBuckets(
       accountReplica.state.swapOffers.entries(),
-      fillRatiosByOfferId,
+      swapFillsByOfferId,
     );
 
-    const leftWrappedArguments = encodeWrappedDisputeArguments(leftFillRatios);
-    const rightWrappedArguments = encodeWrappedDisputeArguments(rightFillRatios);
+    const leftWrappedArguments = encodeWrappedDisputeArguments(leftSwapFills);
+    const rightWrappedArguments = encodeWrappedDisputeArguments(rightSwapFills);
     const leftArguments = unwrapWrappedDisputeArguments(leftWrappedArguments);
     const rightArguments = unwrapWrappedDisputeArguments(rightWrappedArguments);
 
@@ -794,8 +829,8 @@ describe("ClauseEvaluator", function () {
     const expected = applyExpectedSwapBatch(
       initialDeltas,
       runtimeTransformer.batch.swaps,
-      leftFillRatios,
-      rightFillRatios,
+      leftSwapFills,
+      rightSwapFills,
     );
 
     const result = await applyCanonical(
@@ -982,7 +1017,7 @@ describe("ClauseEvaluator", function () {
       [giveAmount, 0n],
       batch,
       "0x",
-      encodeTransformerArguments([65535]),
+      encodeTransformerArguments([{ give: giveAmount, want: wantAmount }]),
       undefined,
       undefined,
       [1, 2],
@@ -1086,11 +1121,12 @@ describe("ClauseEvaluator", function () {
     const swapGive = 1_000n;
     const swapWant = 3_000n;
     const swapRatio = 0x5555; // ~33.33%
+    const swapFill = ratioToSwapFill(swapGive, swapWant, swapRatio);
     const swapExpected = applyExpectedSwapBatch(
       [0n, 0n],
       [{ ownerIsLeft: true, addDeltaIndex: 0, addAmount: swapGive, subDeltaIndex: 1, subAmount: swapWant }],
       [],
-      [swapRatio],
+      [swapFill],
     );
     // 3) Partial cross-j pull on token 3 with non-trivial dust truncation
     const pullRatio = 0x4001;
@@ -1157,7 +1193,7 @@ describe("ClauseEvaluator", function () {
       [1_500n, 0n, 10_000n],
       encodedBatch,
       "0x",
-      encodeTransformerArguments([swapRatio], [paySecret]),
+      encodeTransformerArguments([swapFill], [paySecret]),
       [1, 2, 3],
       { startTs: startSec, timeoutTs: timeoutSec },
     );
@@ -1185,45 +1221,157 @@ describe("ClauseEvaluator", function () {
     }
   });
 
-  it("5A: rounds maker want UP when give > 0 and zeroes want when give == 0 under dust fills", async function () {
+  it("5A: rejects/zeroes zero-leg or maker-limit-violating wei fills without overflowing 512-bit cross-multiplication", async function () {
     const { transformer } = await loadFixture(deployFixture);
+    const MAX = (1n << 256n) - 1n;
 
-    // 1) Dust ratio = 1 on addAmount=131070 (give=2 > 0) and subAmount=100 (exact=0.0015 -> ceil=1).
-    // 2) Zero give: addAmount=100, ratio=1 => give=0 => want MUST stay 0 (never charge taker for nothing).
+    // 1) Non-zero give within limit at MAX uint256 scale applies without overflow.
+    // 2) Zero give with non-zero want degrades to 0 (never charges taker for nothing).
+    // 3) Limit violation (want * addAmount < give * subAmount) degrades to 0 even at uint256.max scale.
     const encodedBatch = await transformer.encodeBatch({
       payment: [],
       swap: [
         {
-          flags: 1, // ownerIsLeft: left gives token 0, wants token 1
+          flags: 1, // ownerIsLeft
           addDeltaIndex: 0,
-          addAmount: 131_070n,
+          addAmount: MAX,
           subDeltaIndex: 1,
-          subAmount: 100n,
+          subAmount: MAX,
         },
         {
-          flags: 0, // !ownerIsLeft: right gives token 1, wants token 0
+          flags: 0, // !ownerIsLeft
           addDeltaIndex: 1,
           addAmount: 100n,
           subDeltaIndex: 0,
           subAmount: 500n,
+        },
+        {
+          flags: 0, // !ownerIsLeft, maker asks 2:1 (100 for 200)
+          addDeltaIndex: 1,
+          addAmount: 100n,
+          subDeltaIndex: 0,
+          subAmount: 200n,
         },
       ],
       pull: [],
       loans: [],
     });
 
+    const halfMax = MAX / 2n;
     const solDeltas = await applyCanonical(
       transformer,
       [0, 0],
       encodedBatch,
-      encodeTransformerArguments([1]), // right fills left-owned swap[0] at ratio 1
-      encodeTransformerArguments([1]), // left fills right-owned swap[1] at ratio 1
+      encodeTransformerArguments([
+        { give: 0n, want: 10n }, // zero give => rejected to 0
+        { give: 50n, want: 99n }, // 99*100 = 9900 < 50*200 = 10000 => rejected to 0
+      ]),
+      encodeTransformerArguments([
+        { give: halfMax, want: halfMax + 1n }, // satisfies wide mul512 without overflow
+      ]),
     );
 
-    // swap[0] (ownerIsLeft): give = floor(131070*1/65535) = 2 (delta[0] -= 2), want = ceil(100*1/65535) = 1 (delta[1] += 1).
-    // swap[1] (!ownerIsLeft): give = floor(100*1/65535) = 0 => want = 0 (not ceil(500/65535)=1).
-    expect(solDeltas[0]).to.equal(-2n);
-    expect(solDeltas[1]).to.equal(1n);
+    expect(solDeltas[0]).to.equal(-halfMax);
+    expect(solDeltas[1]).to.equal(halfMax + 1n);
+  });
+
+  it("differential TS=Solidity parity: GTC partials, price-improved FOK bid, FOK ask, and maker-limit violation", async function () {
+    const { transformer } = await loadFixture(deployFixture);
+    const transformerAddress = await transformer.getAddress();
+
+    const cases = [
+      // (a) GTC ask (giveIsBase=true, token 2 WETH -> token 1 USDC): partial exact wei fill
+      { label: "gtc-ask-partial", makerIsLeft: true, giveTokenId: 2, giveAmount: 1_000n, wantTokenId: 1, wantAmount: 2_000n, timeInForce: 0 as const, execGive: 250n, execWant: 505n, fillRatio: 16_384, cancelRemainder: false, expectTsOk: true },
+      // (b) Price-improved FOK bid (giveIsBase=false, token 1 USDC -> token 2 WETH): want == wantAmount, give < giveAmount
+      { label: "fok-bid-improved", makerIsLeft: false, giveTokenId: 1, giveAmount: 2_000n, wantTokenId: 2, wantAmount: 1_000n, timeInForce: 2 as const, execGive: 1_800n, execWant: 1_000n, fillRatio: 58_982, cancelRemainder: false, expectTsOk: true },
+      // (c) Partial FOK ask (giveIsBase=true, token 2 WETH -> token 1 USDC): give < giveAmount rejected in TS and 0 in Solidity
+      { label: "fok-ask-partial-reject", makerIsLeft: true, giveTokenId: 2, giveAmount: 1_000n, wantTokenId: 1, wantAmount: 2_000n, timeInForce: 2 as const, execGive: 999n, execWant: 2_000n, fillRatio: 65_469, cancelRemainder: false, expectTsOk: false },
+      // (d) Maker limit violation (want * giveAmount < give * wantAmount): rejected in TS and 0 in Solidity
+      { label: "limit-violation-reject", makerIsLeft: true, giveTokenId: 2, giveAmount: 1_000n, wantTokenId: 1, wantAmount: 2_000n, timeInForce: 0 as const, execGive: 500n, execWant: 999n, fillRatio: 32_768, cancelRemainder: false, expectTsOk: false },
+    ];
+
+    for (const c of cases) {
+      const swapOffer: SwapOffer = {
+        offerId: c.label,
+        makerIsLeft: c.makerIsLeft,
+        giveTokenId: c.giveTokenId,
+        giveTokenDecimals: 6,
+        giveAmount: c.giveAmount,
+        wantTokenId: c.wantTokenId,
+        wantTokenDecimals: 6,
+        wantAmount: c.wantAmount,
+        maxFee: 0n,
+        minNetReceive: c.wantAmount,
+        createdHeight: 0,
+        priceTicks: 20_000n,
+        quantizedGive: c.giveAmount,
+        quantizedWant: c.wantAmount,
+        timeInForce: c.timeInForce,
+      };
+      const replica: AccountReplica = {
+        ...makeProofAccountReplica([]),
+        state: {
+          ...makeProofAccountReplica([]).state,
+          deltas: PersistentAccountStateMap.fromEntries("deltas", [
+            [1, { ...createDefaultDelta(1), collateral: 100_000n, leftCreditLimit: 100_000n, rightCreditLimit: 100_000n, ...(c.makerIsLeft && c.giveTokenId === 1 ? { leftHold: c.giveAmount } : !c.makerIsLeft && c.giveTokenId === 1 ? { rightHold: c.giveAmount } : {}) }],
+            [2, { ...createDefaultDelta(2), collateral: 100_000n, leftCreditLimit: 100_000n, rightCreditLimit: 100_000n, ...(c.makerIsLeft && c.giveTokenId === 2 ? { leftHold: c.giveAmount } : !c.makerIsLeft && c.giveTokenId === 2 ? { rightHold: c.giveAmount } : {}) }],
+          ]),
+          locks: PersistentAccountStateMap.empty("locks"),
+          swapOffers: PersistentAccountStateMap.fromEntries("swapOffers", [[c.label, swapOffer]]),
+          requestedRebalance: PersistentAccountStateMap.empty("requestedRebalance"),
+          requestedRebalanceFeeState: PersistentAccountStateMap.empty("requestedRebalanceFeeState"),
+        },
+        pendingWithdrawals: PersistentAccountStateMap.empty("pendingWithdrawals"),
+        shadow: {
+          rebalance: {
+            policy: PersistentAccountStateMap.empty("rebalanceShadowPolicy"),
+            submittedAtByToken: PersistentAccountStateMap.empty("rebalanceShadowSubmitted"),
+          },
+        },
+      };
+      const draftReplica = beginAccountStateDraft(replica).draft;
+      const tsRes = await handleSwapResolve(
+        draftReplica,
+        {
+          type: "swap_resolve",
+          data: {
+            offerId: c.label,
+            fillRatio: c.fillRatio,
+            executionGiveAmount: c.execGive,
+            executionWantAmount: c.execWant,
+            cancelRemainder: c.cancelRemainder,
+          },
+        },
+        !c.makerIsLeft,
+        0,
+      );
+      if (tsRes.ok !== c.expectTsOk) throw new Error(`${c.label}: unexpected tsRes=${JSON.stringify(tsRes)}`);
+      expect(tsRes.ok).to.equal(c.expectTsOk);
+
+      const proof = buildAccountProofBody(replica, transformerAddress);
+      const swapStruct = proof.runtimeProofBody.transformers[0]!;
+      expect("batch" in swapStruct).to.equal(true);
+      const giveIsBaseFlag = deriveSide(c.giveTokenId, c.wantTokenId) === 1 ? 4 : 0;
+      if ("batch" in swapStruct) {
+        expect((swapStruct.batch.swaps[0]!.flags & 4)).to.equal(giveIsBaseFlag);
+      }
+
+      const counterpartyArg = encodeTransformerArguments([{ give: c.execGive, want: c.execWant }]);
+      const solDeltas = await applyCanonical(
+        transformer,
+        [0n, 0n],
+        proof.proofBodyStruct.transformers[0]!.encodedBatch,
+        c.makerIsLeft ? "0x" : counterpartyArg,
+        c.makerIsLeft ? counterpartyArg : "0x",
+        undefined,
+        undefined,
+        proof.runtimeProofBody.tokenIds,
+      );
+      const expectedTs1 = draftReplica.state.deltas.get(1)!.offdelta;
+      const expectedTs2 = draftReplica.state.deltas.get(2)!.offdelta;
+      expect(solDeltas[0]!).to.equal(c.expectTsOk ? expectedTs1 : 0n);
+      expect(solDeltas[1]!).to.equal(c.expectTsOk ? expectedTs2 : 0n);
+    }
   });
 
 });

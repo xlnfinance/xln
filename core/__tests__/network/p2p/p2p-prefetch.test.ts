@@ -732,6 +732,8 @@ test('getQueueState reports the runtime-owned durable outbox', () => {
 test('verified profile routes advance monotonically and never replay backward', () => {
   const p2p = Object.create(RuntimeP2P.prototype) as RuntimeP2P & Record<string, any>;
   p2p.env = { infrastructure: {}, state: { eReplicas: new Map() } };
+  p2p.clients = [];
+  p2p.directClients = new Map();
   p2p.readinessListeners = new Set();
   p2p.verifiedProfileRoutes = new Map();
   const profile = (runtimeId: string, lastUpdated: number) => ({

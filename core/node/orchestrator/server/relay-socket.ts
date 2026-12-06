@@ -1,16 +1,11 @@
-import { errorMessage } from '../../../support/boundary-guards';
 import { createStructuredLogger } from '../../../support/logger';
-import { pushDebugEvent, removeClient, type RelayStore } from '../../network/relay/store';
-import {
-  forgetRelaySocketRuntimeId,
-  isRelaySocketAuthenticated,
-  relayRoute,
-  type RelayRouterConfig,
-} from '../../network/relay/router';
-import { resolveRuntimeWsMaxMessageBytes, serializeWsMessage, toRuntimeWsBytes } from '../../network/p2p/ws-protocol';
+import { pushDebugEvent, type RelayStore } from '../../network/relay/store';
+import { type RelayRouterConfig } from '../../network/relay/router';
+import { resolveRuntimeWsMaxMessageBytes } from '../../network/p2p/ws-protocol';
 import type { createHelloChallengeRegistry } from '../../network/p2p/auth/hello-challenge';
 import type { MarketSubscriptionStack } from '../../network/relay/market/subscription-types';
 import { encodeMarketWireMessage } from '../../network/relay/market/wire';
+import { cleanupSharedRelaySocket, handleSharedRelayMessage } from '../../network/relay/ws-handler';
 import { decodeRelaySocketFrame } from '../../api/server/network/relay-frame';
 import type { OrchestratorWebSocket } from '../orchestrator-types';
 
@@ -27,78 +22,32 @@ export const createOrchestratorRelaySocketHandlers = (
   deps: RelaySocketDeps,
 ): Bun.WebSocketHandler<OrchestratorWebSocket['data']> => {
   const { relayStore, relayHelloChallenges, marketSubscriptionStack, routerConfig } = deps;
-  const cleanupRpcMarketSubscription = (ws: OrchestratorWebSocket): void => marketSubscriptionStack.cleanup(ws);
+  const sharedOptions = {
+    store: relayStore,
+    helloChallenges: relayHelloChallenges,
+    getRouterConfig: () => routerConfig,
+    market: {
+      stack: marketSubscriptionStack,
+      decodeFrame: (raw: string | Uint8Array | ArrayBuffer, authenticated: boolean) =>
+        decodeRelaySocketFrame(raw, authenticated),
+      encodeError: (message: string) => encodeMarketWireMessage({ type: 'error', error: message }),
+    },
+    onHandlerError: (kind: 'peer' | 'market' | 'parse', details: Record<string, unknown>) => {
+      if (kind !== 'parse') meshLog.error(`relay.${kind}_handler_exception`, details);
+    },
+  };
   return {
     maxPayloadLength: resolveRuntimeWsMaxMessageBytes(),
     open(ws) {
-      const relayWs = ws;
-      if (relayWs.data.type === 'relay') relayHelloChallenges.issue(relayWs, relayWs.data.audience);
+      if (ws.data.type === 'relay') relayHelloChallenges.issue(ws, ws.data.audience);
       pushDebugEvent(relayStore, {
         event: 'ws_open',
-        details: { wsType: relayWs.data.type },
-      });
+        details: { wsType: ws.data.type },
+      }, { persistIncident: false });
     },
-    message(ws, raw) {
-      try {
-        const frame = decodeRelaySocketFrame(raw, isRelaySocketAuthenticated(ws));
-        if (frame.kind === 'market') {
-          const marketMessage = frame.message;
-          Promise.resolve(marketSubscriptionStack.handleMessage(ws, marketMessage)).catch(error => {
-            const reason = errorMessage(error);
-            pushDebugEvent(relayStore, {
-              event: 'error',
-              reason: 'MARKET_HANDLER_EXCEPTION',
-              details: { error: reason, msgType: marketMessage.type },
-            });
-            meshLog.error('relay.market_handler_exception', { error: reason, msgType: marketMessage.type });
-            // The peer may be unauthenticated: it gets a fixed code, never internal exception text.
-            try {
-              ws.send(encodeMarketWireMessage({ type: 'error', error: 'Market handler exception' }));
-            } catch (sendError) {
-              meshLog.warn('relay.market_error_send_failed', { error: errorMessage(sendError) });
-            }
-          });
-          return;
-        }
-        const peerMessage = frame.message;
-        Promise.resolve(relayRoute(routerConfig, ws, peerMessage, typeof raw === 'string' ? undefined : toRuntimeWsBytes(raw))).catch(error => {
-          const reason = errorMessage(error);
-          pushDebugEvent(relayStore, {
-            event: 'error',
-            reason: 'RELAY_HANDLER_EXCEPTION',
-            details: {
-              error: reason,
-              msgType: peerMessage.type,
-              from: peerMessage.from,
-              to: peerMessage.to,
-            },
-          });
-          meshLog.error('relay.handler_exception', { error: reason, msgType: peerMessage.type });
-          try {
-            ws.send(serializeWsMessage({ type: 'error', error: 'Relay handler exception' }));
-          } catch (sendError) {
-            meshLog.warn('relay.error_send_failed', { error: errorMessage(sendError) });
-          }
-        });
-      } catch (error) {
-        pushDebugEvent(relayStore, {
-          event: 'error',
-          reason: 'INVALID_RELAY_MESSAGE',
-          details: { error: errorMessage(error) },
-        });
-        try {
-          ws.send(serializeWsMessage({ type: 'error', error: 'Invalid relay message' }));
-        } catch (sendError) {
-          meshLog.warn('relay.invalid_message_send_failed', { error: errorMessage(sendError) });
-        }
-      }
-    },
-    close(ws) {
-      const relayWs = ws;
-      relayHelloChallenges.forget(relayWs);
-      cleanupRpcMarketSubscription(relayWs);
-      forgetRelaySocketRuntimeId(relayWs);
-      removeClient(relayStore, relayWs);
+    message: (ws, raw) => handleSharedRelayMessage(sharedOptions, ws, raw),
+    close: ws => {
+      cleanupSharedRelaySocket(sharedOptions, ws);
     },
   };
 };

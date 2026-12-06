@@ -1,3 +1,4 @@
+import { classifyWebSocketSendResult } from '../../websocket-send-result';
 import { RPC_MARKET_PUBLISH_MS, type MarketSnapshotPayload } from './snapshot';
 import { aggregateMarketSnapshots } from './aggregate';
 import { normalizeMarketEntityId } from './identifiers';
@@ -90,9 +91,10 @@ export const sendSnapshot = async <WS extends MarketSocket>(
   context: MarketSubscriptionContext<WS>,
   ws: WS,
   subscription: MarketSubscription,
+  fetchCache?: Map<string, Promise<MarketSnapshotPayload[]>>,
 ): Promise<boolean> => {
   let sentAny = false;
-  const pairIds = Array.from(subscription.pairIds);
+  const pairIds = Array.from(subscription.pairIds).sort();
   const connectedHubIds = Array.from(new Set(
     context.options.getConnectedHubEntityIds()
       .map(normalizeMarketEntityId)
@@ -102,10 +104,18 @@ export const sendSnapshot = async <WS extends MarketSocket>(
   const subscribedHubIds = subscription.followsConnectedHubs
     ? connectedHubIds
     : Array.from(subscription.hubIds).filter(hubEntityId => connectedHubIds.includes(hubEntityId));
+  const pairsCacheKey = pairIds.join(',');
   const snapshots: MarketSnapshotPayload[] = (await Promise.all(
-    subscribedHubIds.map(hubEntityId => context.options.fetchSnapshots(
-      hubEntityId, pairIds, subscription.depth,
-    )),
+    subscribedHubIds.map(hubEntityId => {
+      if (!fetchCache) return context.options.fetchSnapshots(hubEntityId, pairIds, subscription.depth);
+      const key = `${hubEntityId}:${pairsCacheKey}:${subscription.depth}`;
+      let pending = fetchCache.get(key);
+      if (!pending) {
+        pending = Promise.resolve(context.options.fetchSnapshots(hubEntityId, pairIds, subscription.depth));
+        fetchCache.set(key, pending);
+      }
+      return pending;
+    }),
   )).flat();
   const observedAt = Date.now();
   for (const pairId of pairIds) {
@@ -121,12 +131,16 @@ export const sendSnapshot = async <WS extends MarketSocket>(
         context.tradeObservations,
       );
       subscription.seq += 1;
-      ws.send(encodeMarketWireMessage({
+      const sendResult = ws.send(encodeMarketWireMessage({
         type: 'market_snapshot',
         id: `market_${observedAt}_${subscription.seq}`,
         timestamp: observedAt,
         payload,
       }));
+      if (classifyWebSocketSendResult(sendResult) === 'dropped') {
+        cleanupSubscription(context, ws);
+        return false;
+      }
       sentAny = true;
     }
   }
@@ -168,9 +182,10 @@ const publishSnapshots = async <WS extends MarketSocket>(
   if (context.publisherInFlight || context.subscriptions.size === 0) return;
   context.publisherInFlight = true;
   try {
+    const fetchCache = new Map<string, Promise<MarketSnapshotPayload[]>>();
     for (const [ws, subscription] of context.subscriptions) {
       try {
-        await sendSnapshot(context, ws, subscription);
+        await sendSnapshot(context, ws, subscription, fetchCache);
       } catch (error) {
         handleSnapshotFailure(context, ws, { type: 'market_publish' }, undefined, error);
       }

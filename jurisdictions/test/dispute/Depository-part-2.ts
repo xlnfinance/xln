@@ -252,10 +252,10 @@ function buildHashLadderProof(
 }
 
 function encodeClauseEvaluatorArguments(
-  fillRatios: number[] = [],
+  swapFills: readonly { give: bigint; want: bigint }[] = [],
   secrets: string[] = [],
 ): string {
-  return abi.encode(['tuple(uint16[] fillRatios, bytes32[] secrets)'], [{ fillRatios, secrets }]);
+  return abi.encode(['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'], [{ swapFills, secrets }]);
 }
 
 describe('Depository', () => {

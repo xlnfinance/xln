@@ -299,7 +299,7 @@ export const finalizeCommitNotification = async (
   const stage = env.accountAuthorityEntityStage;
   const expectedAccountsRoot = execution.state.accounts.rootHash();
   if (stage?.hasMatchingAccountsRoot && !(await stage.hasMatchingAccountsRoot(expectedAccountsRoot))) {
-    const resolved = await replayCommitFrame(context, frame);
+    const resolved = await replayCommitFrame(context, frame, { skipJRangeCheck: true });
     if (resolved.kind === 'result') return resolved.result;
     const replayedAccountsRoot = resolved.execution.state.accounts.rootHash();
     if (replayedAccountsRoot !== expectedAccountsRoot) {

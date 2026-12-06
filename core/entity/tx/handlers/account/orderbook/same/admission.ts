@@ -117,14 +117,14 @@ export const prepareSameOffer = (pass: SameOrderbookPass, offer: MaterializedSam
   book = book ?? forkBookState(createEmptyPairBook(offer.bucketWidthTicks));
   if (!pass.sweptPairs.has(offer.bookKey)) {
     pass.sweptPairs.add(offer.bookKey);
-    const swept = sweepSamePairOutOfBandOffers(
+    const { book: swept, removed } = sweepSamePairOutOfBandOffers(
       pass,
       offer.bookKey,
       offer.pairPolicy,
       offer.hasExplicitPairPolicy,
       book,
     );
-    if (swept !== book) {
+    if (removed > 0) {
       book = swept;
       pass.bookCache.set(offer.bookKey, book);
       pass.bookUpdates.push({ pairId: offer.bookKey, book });

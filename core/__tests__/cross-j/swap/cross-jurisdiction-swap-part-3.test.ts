@@ -915,8 +915,8 @@ describe('cross-jurisdiction hashledger swap', () => {
 
     const abiCoder = ethers.AbiCoder.defaultAbiCoder();
     const paymentArgs = abiCoder.encode(
-      ['tuple(uint16[] fillRatios, bytes32[] secrets)'],
-      [{ fillRatios: [], secrets: [revealedSecret] }],
+      ['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'],
+      [{ swapFills: [], secrets: [revealedSecret] }],
     );
     const starterInitialArguments = abiCoder.encode(['bytes[]'], [[paymentArgs]]);
     const disputeProof = buildAccountProofBody(state.accounts.get(hub)!, '');
@@ -1653,8 +1653,8 @@ describe('cross-jurisdiction hashledger swap', () => {
       deriveCrossJurisdictionPrivateSeed('test-seed', route),
     ).binary;
     const crossPullArgs = ethers.AbiCoder.defaultAbiCoder().encode(
-      ['tuple(uint16[] fillRatios, bytes32[] secrets)'],
-      [{ fillRatios: [], secrets: [] }],
+      ['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'],
+      [{ swapFills: [], secrets: [] }],
     );
     const finalProofbody = buildAccountProofBody(state.accounts.get(sourceHub)!, '').proofBodyStruct;
     const disputeFinalizationEvidence = [

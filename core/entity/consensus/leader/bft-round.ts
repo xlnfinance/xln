@@ -491,30 +491,40 @@ const handleIncomingBftQC = async (
   const matchingProposal = Boolean(
     proposal && execution && proposal.height === qc.height && normalizeEntityRef(proposal.hash) === normalizeEntityRef(qc.frameHash),
   );
-  const authConfig = matchingProposal && execution
+  const baseConfig = matchingProposal && execution
     ? execution.state.config
     : workingReplica.state.config;
-  const boardHash = computeSafeAuthorityBoardHash(env, authConfig);
-  if (!boardHash) {
+  const baseBoardHash = computeSafeAuthorityBoardHash(env, baseConfig);
+  if (!baseBoardHash) {
     return rejectEntityConsensusInput(context, 'BFT_AUTHORITY_BOARD_INVALID');
   }
-  if (isSingleSignerBoard(authConfig) && normalizeEntityRef(qc.boardHash) === boardHash) {
-    return noopEntityConsensusInput(context, 'BFT_MESSAGE_SINGLE_SIGNER_IGNORED');
+  const qcBoardHash = normalizeEntityRef(qc.boardHash);
+  let targetConfig = baseConfig;
+  let targetBoardHash = baseBoardHash;
+  if (qcBoardHash !== baseBoardHash) {
+    if (matchingProposal) return deferEntityConsensusInput(context, 'BFT_QC_BOARD_WAIT');
+    const pendingHandover = resolvePendingHandoverConfig(workingReplica);
+    if (!pendingHandover) return deferEntityConsensusInput(context, 'BFT_QC_BOARD_WAIT');
+    const pendingBoardHash = computeSafeAuthorityBoardHash(env, pendingHandover);
+    if (!pendingBoardHash) return rejectEntityConsensusInput(context, 'BFT_PENDING_HANDOVER_BOARD_INVALID');
+    if (qcBoardHash !== pendingBoardHash) return deferEntityConsensusInput(context, 'BFT_QC_BOARD_WAIT');
+    targetConfig = pendingHandover;
+    targetBoardHash = pendingBoardHash;
   }
-  if (normalizeEntityRef(qc.boardHash) !== boardHash) {
-    return deferEntityConsensusInput(context, 'BFT_QC_BOARD_WAIT');
+  if (isSingleSignerBoard(targetConfig)) {
+    return noopEntityConsensusInput(context, 'BFT_MESSAGE_SINGLE_SIGNER_IGNORED');
   }
   if (qc.parentFrameHash !== getPrevFrameHash(workingReplica.state)) {
     return rejectEntityConsensusInput(context, 'BFT_QC_PARENT_MISMATCH');
   }
-  if (!verifyEntityBftQC(env, authConfig, boardHash, qc)) {
+  if (!verifyEntityBftQC(env, targetConfig, targetBoardHash, qc)) {
     return rejectEntityConsensusInput(context, 'BFT_QC_INVALID');
   }
   if (qc.phase === 'prepare') {
     installPrepareLock(workingReplica, qc, matchingProposal ? proposal : undefined);
     if (matchingProposal && proposal && execution && workingReplica.bftRound && workingReplica.bftRound.view === qc.view) {
       workingReplica.bftRound.prepareQC = cloneEntityBftQC(qc);
-      return advanceBftRound(context, proposal, execution, authConfig, boardHash);
+      return advanceBftRound(context, proposal, execution, targetConfig, targetBoardHash);
     }
     return null;
   }
@@ -542,7 +552,7 @@ export const handleEntityBftMessage = async (
   }
   if (payload.height <= workingReplica.state.height) {
     return message.kind === 'vote'
-      ? commitEntityConsensusInput(context)
+      ? noopEntityConsensusInput(context, 'BFT_VOTE_ALREADY_COMMITTED')
       : noopEntityConsensusInput(context, 'BFT_QC_ALREADY_COMMITTED');
   }
   if (payload.height > workingReplica.state.height + 1) {

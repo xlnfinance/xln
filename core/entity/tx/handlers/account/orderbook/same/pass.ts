@@ -237,11 +237,11 @@ export const sweepSamePairOutOfBandOffers = (
   pairPolicy: SwapPairPolicy,
   hasExplicitPairPolicy: boolean,
   currentBook: BookState,
-): BookState => {
+): { book: BookState; removed: number } => {
   const bestBid = getBestBid(currentBook);
   const bestAsk = getBestAsk(currentBook);
   const { anchor, label } = resolvePairBandReference(pairPolicy, hasExplicitPairPolicy, bestBid, bestAsk);
-  if (anchor === null) return currentBook;
+  if (anchor === null) return { book: currentBook, removed: 0 };
   const { minAllowed, maxAllowed } = deriveSameOrderbookPriceBandBounds(anchor);
   let nextBook = currentBook;
   let removed = 0;
@@ -274,7 +274,7 @@ export const sweepSamePairOutOfBandOffers = (
         comment: `outside-anchor-band:${order.priceTicks.toString()}`,
       });
   }
-  if (removed === 0) return currentBook;
+  if (removed === 0) return { book: currentBook, removed: 0 };
   pass.pairSweepCount += 1;
-  return nextBook;
+  return { book: nextBook, removed };
 };

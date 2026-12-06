@@ -1,12 +1,16 @@
 import { ethers } from 'ethers';
 import { BATCH_ABI, type ProofBodyStruct } from '../protocol/dispute/proof-body';
-import { encodeClauseEvaluatorArgs, wrapTransformerArgs } from '../protocol/dispute/arguments';
+import {
+  CLAUSE_EVALUATOR_ARGS_ABI_TYPE,
+  encodeClauseEvaluatorArgs,
+  wrapTransformerArgs,
+  type SwapFillArg,
+} from '../protocol/dispute/arguments';
 import { collectKnownDisputeSecretsForHashlocks } from './dispute-arguments';
 import type { EntityState } from './types';
 
 const coder = ethers.AbiCoder.defaultAbiCoder();
 const batchType = ethers.ParamType.from(BATCH_ABI);
-const argumentType = 'tuple(uint16[] fillRatios, bytes32[] secrets)';
 
 // The authenticated body owns clause positions. A retained N8 HTLC can pay
 // Alice only if her unpublished preimage reaches the finalizer arguments;
@@ -27,10 +31,16 @@ export const refreshDisputeSecretArguments = (
     const hashlocks = Array.from(batch.payment as readonly { hash: string }[], payment => payment.hash);
     const known = collectKnownDisputeSecretsForHashlocks(hashlocks, state, counterparty);
     if (known.length === 0) return original;
-    const decoded = original === '0x' ? { fillRatios: [], secrets: [] } : coder.decode([argumentType], original)[0];
+    const decoded = original === '0x'
+      ? { swapFills: [] as SwapFillArg[], secrets: [] as string[] }
+      : coder.decode([CLAUSE_EVALUATOR_ARGS_ABI_TYPE], original)[0];
+    const swapFills: SwapFillArg[] = Array.from(decoded.swapFills, (fill: { give: bigint; want: bigint }) => ({
+      give: BigInt(fill.give),
+      want: BigInt(fill.want),
+    }));
     const secrets = [...new Set<string>([...decoded.secrets, ...known].map(secret => secret.toLowerCase()))];
     changed = true;
-    return encodeClauseEvaluatorArgs(Array.from(decoded.fillRatios, Number), secrets);
+    return encodeClauseEvaluatorArgs(swapFills, secrets);
   });
   return changed ? wrapTransformerArgs(clauses) : existing;
 };

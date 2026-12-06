@@ -1,5 +1,6 @@
 import type { EntityTx } from '../../types/entity-tx';
 import type { CrossJurisdictionFillInstruction } from './orderbook';
+import { getCrossJurisdictionCommittedFillAmounts } from './index';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 
 export type CrossJurisdictionFillNoticeTx = Extract<EntityTx, { type: 'crossJurisdictionFillNotice' }>;
@@ -8,15 +9,23 @@ export type CrossJurisdictionFillProgressData = CrossJurisdictionFillNoticeTx['d
 /** Hub-internal ratio and exact book execution; only the reveal authorizes a close. */
 export const buildCrossJurisdictionFillProgressData = (
   instruction: CrossJurisdictionFillInstruction,
-): CrossJurisdictionFillProgressData => ({
-  orderId: instruction.offerId,
-  ...(instruction.route.routeHash ? { routeHash: instruction.route.routeHash } : {}),
-  fillSeq: instruction.fillSeq,
-  cumulativeFillRatio: instruction.fillRatio,
-  cumulativeExecutionSourceAmount: (instruction.route.executionSourceAmount ?? 0n) + instruction.executionSourceAmount,
-  cumulativeExecutionTargetAmount: (instruction.route.executionTargetAmount ?? 0n) + instruction.executionTargetAmount,
-  cancelRemainder: instruction.cancelRemainder,
-});
+): CrossJurisdictionFillProgressData => {
+  const baseSource =
+    instruction.route.executionSourceAmount ??
+    getCrossJurisdictionCommittedFillAmounts(instruction.route).filledSourceAmount;
+  const baseTarget =
+    instruction.route.executionTargetAmount ??
+    getCrossJurisdictionCommittedFillAmounts(instruction.route).filledTargetAmount;
+  return {
+    orderId: instruction.offerId,
+    ...(instruction.route.routeHash ? { routeHash: instruction.route.routeHash } : {}),
+    fillSeq: instruction.fillSeq,
+    cumulativeFillRatio: instruction.fillRatio,
+    cumulativeExecutionSourceAmount: baseSource + instruction.executionSourceAmount,
+    cumulativeExecutionTargetAmount: baseTarget + instruction.executionTargetAmount,
+    cancelRemainder: instruction.cancelRemainder,
+  };
+};
 
 export const buildCrossJurisdictionFillNoticeTx = (
   instruction: CrossJurisdictionFillInstruction,

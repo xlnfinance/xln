@@ -1258,8 +1258,8 @@ contract LifecycleTest is XlnFixture {
 
     // At max(T, pullDeadline) + 1, non-starter finalizes with full swap fill (65535).
     ClauseEvaluator.Arguments memory peerArgs;
-    peerArgs.fillRatios = new uint16[](1);
-    peerArgs.fillRatios[0] = 65535;
+    peerArgs.swapFills = new ClauseEvaluator.SwapFill[](1);
+    peerArgs.swapFills[0] = ClauseEvaluator.SwapFill(200, 300);
     peerArgs.secrets = new bytes32[](0);
     bytes[] memory peerArgList = new bytes[](1);
     peerArgList[0] = abi.encode(peerArgs);

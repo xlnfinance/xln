@@ -128,11 +128,17 @@ const applyNewBookProgress = (
   now: number,
 ): ReturnType<typeof withCanonicalCrossJurisdictionRouteHash> => {
   const ratio = Math.floor(Number(data.cumulativeFillRatio));
+  const preserveExact =
+    ratio === getCrossJurisdictionCommittedProofRatio(route) &&
+    route.fillNumerator !== undefined &&
+    route.fillDenominator !== undefined;
   const next = applyCrossJurisdictionFillProgress(route, {
     fillSeq: data.fillSeq,
     cumulativeFillRatio: ratio,
-    fillNumerator: BigInt(ratio),
-    fillDenominator: BigInt(CROSS_J_MAX_FILL_RATIO),
+    fillNumerator: preserveExact ? route.fillNumerator : BigInt(ratio),
+    fillDenominator: preserveExact ? route.fillDenominator : BigInt(CROSS_J_MAX_FILL_RATIO),
+    cumulativeExecutionSourceAmount: data.cumulativeExecutionSourceAmount,
+    cumulativeExecutionTargetAmount: data.cumulativeExecutionTargetAmount,
   }, now, 'CROSS_J_BOOK_PROGRESS_INVALID');
   applyCrossJurisdictionExecutionProgress(next, data);
   if (data.cancelRemainder) {

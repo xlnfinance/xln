@@ -79,6 +79,7 @@ export const ONCHAIN_HANKO_GOLDEN_ACTION_RECEIPT = {
     entityTransfer: 0,
     releaseControlShares: 1,
     watchtowerMinSequence: 2,
+    watchtowerPairMinSequence: 3,
   },
 } as const;
 

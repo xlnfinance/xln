@@ -31,7 +31,7 @@ contract WideTransformerTest is Test {
     batch.swap = new ClauseEvaluator.Swap[](0);
     batch.pull = new ClauseEvaluator.Pull[](0);
     ClauseEvaluator.Arguments memory arguments;
-    arguments.fillRatios = new uint16[](0);
+    arguments.swapFills = new ClauseEvaluator.SwapFill[](0);
     arguments.secrets = new bytes32[](2);
     arguments.secrets[0] = positiveRevealed ? positiveSecret : bytes32(0);
     arguments.secrets[1] = negativeRevealed ? negativeSecret : bytes32(0);
@@ -89,9 +89,10 @@ contract WideTransformerTest is Test {
     batch.swap = new ClauseEvaluator.Swap[](1);
     batch.swap[0] = ClauseEvaluator.Swap(1, 0, MAX, 1, MAX);
     batch.pull = new ClauseEvaluator.Pull[](0);
+    uint256 expected = 57896928055670665928733867960092856710703453994410772906766553944782138277888;
     ClauseEvaluator.Arguments memory counterparty;
-    counterparty.fillRatios = new uint16[](1);
-    counterparty.fillRatios[0] = 32768;
+    counterparty.swapFills = new ClauseEvaluator.SwapFill[](1);
+    counterparty.swapFills[0] = ClauseEvaluator.SwapFill(expected, expected);
     counterparty.secrets = new bytes32[](0);
     uint256[] memory tokenIds = new uint256[](2);
     tokenIds[0] = 1;
@@ -100,7 +101,6 @@ contract WideTransformerTest is Test {
       new Int768[](2), tokenIds, abi.encode(batch), "", abi.encode(counterparty), 0, 0,
       bytes32(uint256(1)), bytes32(uint256(2)), 0, 0, 0, 0
     );
-    uint256 expected = 57896928055670665928733867960092856710703453994410772906766553944782138277888;
     _assertDelta(result[0], -1, MAX, MAX - expected + 1);
     _assertDelta(result[1], 0, 0, expected);
   }

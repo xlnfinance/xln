@@ -1004,7 +1004,21 @@ export class RuntimeP2P {
   setReady(ready: boolean): void {
     if (typeof ready !== 'boolean') throw new Error('P2P_READINESS_INVALID');
     this.localReady = ready;
-    for (const client of this.directClients.values()) client.setReady(ready);
+    for (const [runtimeId, client] of Array.from(this.directClients.entries())) {
+      try {
+        client.setReady(ready);
+      } catch (error) {
+        const cause = error instanceof Error ? error : new Error(String(error));
+        this.directClientErrors.set(runtimeId, { at: Date.now(), error: cause.message });
+        reportDirectClientError(
+          this.env,
+          client.getUrl(),
+          runtimeId,
+          cause,
+          () => this.retireDirectClient(runtimeId, client),
+        );
+      }
+    }
   }
 
   canDeliver(runtimeId: string): boolean {
@@ -1556,8 +1570,21 @@ export class RuntimeP2P {
   }
 
   private publishProfilesToOpenDirectClients(profiles: Profile[]): void {
-    for (const [runtimeId, client] of this.directClients) {
-      if (client.isOpen()) this.publishDirectProfiles(runtimeId, client, profiles);
+    for (const [runtimeId, client] of Array.from(this.directClients.entries())) {
+      if (!client.isOpen()) continue;
+      try {
+        this.publishDirectProfiles(runtimeId, client, profiles);
+      } catch (error) {
+        const cause = error instanceof Error ? error : new Error(String(error));
+        this.directClientErrors.set(runtimeId, { at: Date.now(), error: cause.message });
+        reportDirectClientError(
+          this.env,
+          client.getUrl(),
+          runtimeId,
+          cause,
+          () => this.retireDirectClient(runtimeId, client),
+        );
+      }
     }
   }
 
@@ -1960,6 +1987,10 @@ export class RuntimeP2P {
     kind: 'relay' | 'direct',
     key: string,
   ): void {
+    for (const retired of Array.from(this.retiringClients.keys())) {
+      const candidate = retired as RuntimeWsClient & { isTransportClosed?: () => boolean };
+      if (candidate.isTransportClosed?.() === true) this.retiringClients.delete(retired);
+    }
     if (this.retiringClients.has(client)) return;
     this.retiringClients.set(client, { kind, key });
     client.close();
@@ -2039,7 +2070,13 @@ export class RuntimeP2P {
     // Relay identities need not publish Entity profiles. Their transport hint
     // is informational and never becomes encryption authority.
     if (!signedKey) return;
-    const hintedKey = hexToPubKey(pubKeyHex);
+    let hintedKey: Uint8Array;
+    try {
+      hintedKey = hexToPubKey(pubKeyHex);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`P2P_TRANSPORT_ENCRYPTION_KEY_INVALID:${normalizedRuntimeId}:${detail}`);
+    }
     if (signedKey.every((byte, index) => byte === hintedKey[index])) return;
     throw new Error(`P2P_TRANSPORT_ENCRYPTION_KEY_MISMATCH: runtimeId=${normalizedRuntimeId}`);
   }

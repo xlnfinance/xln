@@ -139,8 +139,46 @@ const readLookupUsage = async (
     bytesByKey.set(String(key), bytes);
     totalStoredBytes += bytes;
   }
+  for await (const [key, raw] of context.db.iterator({ gte: 'board_expiry:', lte: 'board_expiry:\xff' })) {
+    const bytes = Buffer.byteLength(String(raw), 'utf8');
+    bytesByKey.set(String(key), bytes);
+    totalStoredBytes += bytes;
+  }
   context.lookupUsage = { bytesByKey, totalStoredBytes };
   return context.lookupUsage;
+};
+
+export const reserveWatchtowerQuota = async (
+  context: WatchtowerStoreContext,
+  storageKey: string,
+  storedBytes: number,
+): Promise<void> => {
+  if (storedBytes > context.maxStoredBytesPerLookupKey) {
+    throw new Error(`TOWER_QUOTA_EXCEEDED: bytes=${storedBytes} max=${context.maxStoredBytesPerLookupKey}`);
+  }
+  const usage = await readLookupUsage(context);
+  const previousBytes = usage.bytesByKey.get(storageKey) ?? 0;
+  const nextLookupCount = usage.bytesByKey.size + (previousBytes === 0 ? 1 : 0);
+  const nextTotalStoredBytes = usage.totalStoredBytes - previousBytes + storedBytes;
+  if (nextLookupCount > context.maxLookupKeys) {
+    throw new WatchtowerGlobalQuotaError(`lookupKeys=${nextLookupCount}:max=${context.maxLookupKeys}`);
+  }
+  if (nextTotalStoredBytes > context.maxTotalStoredBytes && storedBytes > previousBytes) {
+    throw new WatchtowerGlobalQuotaError(
+      `storedBytes=${nextTotalStoredBytes}:max=${context.maxTotalStoredBytes}`,
+    );
+  }
+};
+
+export const commitWatchtowerQuota = async (
+  context: WatchtowerStoreContext,
+  storageKey: string,
+  storedBytes: number,
+): Promise<void> => {
+  const usage = await readLookupUsage(context);
+  const previousBytes = usage.bytesByKey.get(storageKey) ?? 0;
+  usage.bytesByKey.set(storageKey, storedBytes);
+  usage.totalStoredBytes = usage.totalStoredBytes - previousBytes + storedBytes;
 };
 
 const emptyMetaStats = (): StoredTowerMetaStats => ({ actionReceiptCount: 0 });
@@ -175,27 +213,10 @@ export const writeLookup = async (context: WatchtowerStoreContext, doc: StoredLo
   // sending any counter-dispute.
   decodeStoredLookupDoc(serialized, doc.lookupKey);
   const storedBytes = Buffer.byteLength(serialized, 'utf8');
-  // Enforce the limit on the final document, including newly signed receipts.
-  // Preparation estimates must never authorize an oversized persisted backup.
-  if (storedBytes > context.maxStoredBytesPerLookupKey) {
-    throw new Error(`TOWER_QUOTA_EXCEEDED: bytes=${storedBytes} max=${context.maxStoredBytesPerLookupKey}`);
-  }
-  const usage = await readLookupUsage(context);
-  const previousBytes = usage.bytesByKey.get(storageKey) ?? 0;
-  const nextLookupCount = usage.bytesByKey.size + (previousBytes === 0 ? 1 : 0);
-  const nextTotalStoredBytes = usage.totalStoredBytes - previousBytes + storedBytes;
-  if (nextLookupCount > context.maxLookupKeys) {
-    throw new WatchtowerGlobalQuotaError(`lookupKeys=${nextLookupCount}:max=${context.maxLookupKeys}`);
-  }
-  if (nextTotalStoredBytes > context.maxTotalStoredBytes && storedBytes > previousBytes) {
-    throw new WatchtowerGlobalQuotaError(
-      `storedBytes=${nextTotalStoredBytes}:max=${context.maxTotalStoredBytes}`,
-    );
-  }
+  await reserveWatchtowerQuota(context, storageKey, storedBytes);
   // Flush durably to disk before issuing any signed watchtower receipt.
   await context.db.put(storageKey, serialized, { sync: true });
-  usage.bytesByKey.set(storageKey, storedBytes);
-  usage.totalStoredBytes = nextTotalStoredBytes;
+  await commitWatchtowerQuota(context, storageKey, storedBytes);
   invalidateWatchtowerStats(context);
 };
 

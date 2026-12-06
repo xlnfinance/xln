@@ -63,10 +63,10 @@ test('N8 secrets follow exact clauses, preserve swap arguments, and ignore unrel
       ),
     })),
   };
-  const existing = wrapTransformerArgs([encodeClauseEvaluatorArgs([123], []), '0x', '0x']);
+  const existing = wrapTransformerArgs([encodeClauseEvaluatorArgs([{ give: 123n, want: 456n }], []), '0x', '0x']);
   const refreshed = refreshDisputeSecretArguments(body, existing, state, entity('22'), addr('44'));
   const expected = wrapTransformerArgs([
-    encodeClauseEvaluatorArgs([123], []),
+    encodeClauseEvaluatorArgs([{ give: 123n, want: 456n }], []),
     encodeClauseEvaluatorArgs([], [secrets[1]!]),
     encodeClauseEvaluatorArgs([], [secrets[0]!]),
   ]);
@@ -78,8 +78,8 @@ test('N8 secrets follow exact clauses, preserve swap arguments, and ignore unrel
   expect(refreshDisputeSecretArguments(body, '0x', state, entity('22'), addr('44'))).toBe(
     wrapTransformerArgs(['0x', '0x', encodeClauseEvaluatorArgs([], [secrets[0]!])]),
   );
-  // This exact digest is also asserted in the Rust regression.
-  expect(keccak256(expected)).toBe('0x157f569c5db44516a7aef6bfd416997ee3799dc9dd469eb11d2ff7950e987997');
+  // Canonical SwapFill[] + secrets ABI digest.
+  expect(keccak256(expected)).toBe('0x3d5b18189c6bdb292146bb5d4ab3c545bfc0916841c5e1a8a0475e99f2d80cbb');
 });
 
 const auditJurisdiction = makeJurisdiction('audit-dispute-reg', 31_337, '31', '32');
@@ -233,10 +233,7 @@ describe('audit dispute and HTLC regressions', () => {
     const account = openWritableEntityAccounts(state).getForWrite(auditPeerId);
     if (!account) throw new Error('TEST_ACCOUNT_MISSING');
     const proof = buildAccountProofBody(account, auditTransformerAddress);
-    const encodedClauseArgs = ethers.AbiCoder.defaultAbiCoder().encode(
-      ['tuple(uint16[] fillRatios, bytes32[] secrets)'],
-      [{ fillRatios: [], secrets: [preimage] }],
-    );
+    const encodedClauseArgs = encodeClauseEvaluatorArgs([], [preimage]);
     const encodedSecretArgs = ethers.AbiCoder.defaultAbiCoder().encode(['bytes[]'], [[encodedClauseArgs]]);
     const event = {
       type: 'DisputeStarted' as const,

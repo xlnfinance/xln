@@ -4,7 +4,7 @@ import { createStructuredLogger, shortOrder } from '../../../../../../support/lo
 import { compareCanonicalText } from '../../../../../../books/swap/swap-execution';
 import {
   buildCrossJurisdictionCancelInstruction,
-  buildCrossJurisdictionFillInstruction,
+  planCrossJurisdictionFillInstruction,
   crossJurisdictionExecutionAmounts,
   type CrossJurisdictionFillInstruction,
 } from '../../../../../../extensions/cross-j/orderbook';
@@ -53,7 +53,7 @@ const planCrossFills = (pass: CrossOrderbookPass): CrossJurisdictionFillInstruct
       orderId,
       'ORDERBOOK_CROSS_J_MALFORMED_FILL_ORDER',
     );
-    const instruction = buildCrossJurisdictionFillInstruction(
+    const { instruction, subStepAbsorbed } = planCrossJurisdictionFillInstruction(
       accountId,
       offerId,
       orderId,
@@ -65,15 +65,13 @@ const planCrossFills = (pass: CrossOrderbookPass): CrossJurisdictionFillInstruct
       planned.push(buildCrossJurisdictionCancelInstruction(accountId, offerId, orderId, meta.route));
       continue;
     }
-    if (!instruction) {
-      // A fill below one uint16 step does not move the ratio; the Hub absorbs
-      // it and the next fill carries the cumulative progress.
+    if (!instruction) continue;
+    if (subStepAbsorbed) {
       orderbookCrossLog.debug('fill.sub_step_absorbed', {
         account: shortOrder(accountId, 12),
         offer: shortOrder(offerId, 12),
         filledLots: String(fill.filledLots),
       });
-      continue;
     }
     planned.push(instruction);
   }

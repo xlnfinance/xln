@@ -1,5 +1,6 @@
 import { safeStringify } from '../../../protocol/serialization';
 import type { HubChild } from '../orchestrator-types';
+import { fetchTextWithTimeout, readHubApiProxyTimeoutMs } from '../proxy';
 
 type HubApiRouteDependencies = {
   host: string;
@@ -80,8 +81,12 @@ export const createHubApiRoutes = (
     const tokenIds = String(url.searchParams.get('tokenIds') || '').trim();
     if (tokenIds) childUrl.searchParams.set('tokenIds', tokenIds);
     try {
-      const response = await fetch(childUrl);
-      return new Response(await response.text(), {
+      const { response, text } = await fetchTextWithTimeout(
+        childUrl.toString(),
+        { method: 'GET' },
+        readHubApiProxyTimeoutMs('/api/account/status'),
+      );
+      return new Response(text, {
         status: response.status,
         headers: {
           ...headers,

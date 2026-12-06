@@ -38,7 +38,7 @@ const WETH_LOT = 1_000_000_000_000n;
 const DETERMINISTIC_DISPUTE_START_UNIX = 4_102_445_800;
 
 type Registered = { id: string; signer: string; name: string };
-type DecodedArguments = { fillRatios: bigint[]; secrets: string[]; pulls: string[] };
+type DecodedArguments = { swapFills: Array<{ give: bigint; want: bigint }>; secrets: string[]; pulls: string[] };
 type AccountAckInput = Extract<AccountInput, { kind: 'ack' }>;
 type AccountProposalInput = Extract<AccountInput, { kind: 'ack_frame' }>;
 
@@ -263,12 +263,12 @@ const decodeArguments = (encoded: string, context: string): DecodedArguments => 
   const clause = transformerClauseArguments(encoded, context);
   const coder = ethers.AbiCoder.defaultAbiCoder();
   const [decoded] = coder.decode(
-    ['tuple(uint16[] fillRatios,bytes32[] secrets)'],
+    ['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'],
     clause,
-  ) as unknown as [{ fillRatios: readonly bigint[]; secrets: readonly string[] }];
+  ) as unknown as [{ swapFills: readonly { give: bigint; want: bigint }[]; secrets: readonly string[] }];
   // ethers Result loses named keys under object-spread; copy fields explicitly.
   return {
-    fillRatios: Array.from(decoded.fillRatios, (ratio) => BigInt(ratio)),
+    swapFills: Array.from(decoded.swapFills, fill => ({ give: BigInt(fill.give), want: BigInt(fill.want) })),
     secrets: Array.from(decoded.secrets, String),
     pulls: [],
   };
@@ -645,7 +645,7 @@ export async function runDisputeTransformer(runtimeReplica: RuntimeReplica): Pro
       starterCounterArguments: start.starterCounterArguments,
       decoded: starter,
     })}`);
-    assert(starter.fillRatios.some((ratio) => ratio > 0n), 'Starter swap fill argument missing', env);
+    assert(starter.swapFills.some(fill => fill.give > 0n && fill.want > 0n), 'Starter swap fill argument missing', env);
     assert(starter.secrets.length === 0, 'Swap-only starter unexpectedly carried HTLC secrets', env);
 
     const frozenBeforeLateAck = findReplica(env, hub.id)[1].state.accounts.get(alice.id);
@@ -749,7 +749,7 @@ export async function runDisputeTransformer(runtimeReplica: RuntimeReplica): Pro
       otherArguments: finalization.otherArguments,
       decoded: finalizer,
     })}`);
-    assert(finalizer.fillRatios.some((ratio) => ratio > 0n), 'Finalizer swap fill argument missing', env);
+    assert(finalizer.swapFills.some(fill => fill.give > 0n && fill.want > 0n), 'Finalizer swap fill argument missing', env);
     assert(finalizer.secrets.length === 0, 'Swap-only finalizer unexpectedly carried HTLC secrets', env);
 
     // The scheduler may already have broadcast the explicitly requested close.

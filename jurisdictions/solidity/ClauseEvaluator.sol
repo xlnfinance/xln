@@ -79,8 +79,8 @@ contract ClauseEvaluator {
   }
 
   struct Swap {
-    // Bit 0 (1): ownerIsLeft; Bit 1 (2): fok (Fill-or-Kill). Packed into one
-    // word so 1,000 swaps keep their exact 160 KiB ABI ProofBody footprint.
+    // Bit 0 (1): ownerIsLeft; Bit 1 (2): fok (Fill-or-Kill); Bit 2 (4): giveIsBase.
+    // Packed into one word so 1,000 swaps keep their exact 160 KiB ABI ProofBody footprint.
     uint8 flags;
 
     uint addDeltaIndex;
@@ -88,6 +88,11 @@ contract ClauseEvaluator {
 
     uint subDeltaIndex;
     uint subAmount;
+  }
+
+  struct SwapFill {
+    uint256 give;
+    uint256 want;
   }
 
   struct Pull {
@@ -105,9 +110,9 @@ contract ClauseEvaluator {
 
   // Dispute arguments carry only same-jurisdiction evidence. Pulls (cross-j)
   // are deliberately absent: their settlement reads the Depository reveal
-  // registry, so no calldata can assert a cross-j fill ratio.
+  // registry, so no calldata can assert a cross-j swap fill.
   struct Arguments {
-    uint16[] fillRatios;
+    SwapFill[] swapFills;
     bytes32[] secrets;
   }
 
@@ -215,22 +220,20 @@ contract ClauseEvaluator {
     for (uint i = 0; i < decodedBatch.swap.length; i++) {
       Swap memory swap = decodedBatch.swap[i];
 
-      // Counterparty chooses fill ratio; the maker cannot fill its own order in
-      // dispute calldata. A malformed/missing counterparty argument is simply a
-      // 0% fill, not a revert. Otherwise an adversary could send garbage args
-      // and block the honest side from finalizing any other claim in the same
-      // account dispute.
+      // Counterparty chooses exact wei fill amounts within the maker's signed
+      // limit price and bounds. A malformed/missing counterparty argument is
+      // treated as a 0% fill, not a revert, so an adversary cannot block finalization.
       // Left-owned swap -> use right arguments; Right-owned swap -> use left arguments.
-      uint16 fillRatio = 0;
+      SwapFill memory swapFill;
       if ((swap.flags & 1) != 0) {
-        if (rightSwaps < right.fillRatios.length) fillRatio = right.fillRatios[rightSwaps];
+        if (rightSwaps < right.swapFills.length) swapFill = right.swapFills[rightSwaps];
         rightSwaps++;
       } else {
-        if (leftSwaps < left.fillRatios.length) fillRatio = left.fillRatios[leftSwaps];
+        if (leftSwaps < left.swapFills.length) swapFill = left.swapFills[leftSwaps];
         leftSwaps++;
       }
 
-      applySwap(deltas, swap, fillRatio);
+      applySwap(deltas, swap, swapFill);
     }
 
     for (uint i = 0; i < decodedBatch.pull.length; i++) {
@@ -290,7 +293,7 @@ contract ClauseEvaluator {
   }
 
   function _emptyArguments() private pure returns (Arguments memory args) {
-    args.fillRatios = new uint16[](0);
+    args.swapFills = new SwapFill[](0);
     args.secrets = new bytes32[](0);
     return args;
   }
@@ -363,22 +366,32 @@ contract ClauseEvaluator {
     return false;
   }
 
-  function applySwap(Int768[] memory deltas, Swap memory swap, uint16 fillRatio) private pure {
+  function applySwap(Int768[] memory deltas, Swap memory swap, SwapFill memory swapFill) private pure {
     if (swap.addDeltaIndex >= deltas.length || swap.subDeltaIndex >= deltas.length) revert InvalidDeltaIndex();
-    // Fill-or-Kill (bit 1) permits only zero or 100% (uint16.max) fill. Treat
-    // any partial fillRatio as 0% instead of reverting so adversarial calldata
-    // cannot block finalization of unrelated claims in the same account.
-    if ((swap.flags & 2) != 0 && fillRatio != type(uint16).max) return;
-    uint256 give = WideMath.fill(swap.addAmount, fillRatio);
-    uint256 want = give == 0 ? 0 : WideMath.fillUp(swap.subAmount, fillRatio);
+    // Missing, zero, over-limit, or price-violating fills degrade to 0% so
+    // adversarial calldata cannot revert unrelated claims in the same account.
+    if (swapFill.give == 0 || swapFill.want == 0 || swapFill.give > swap.addAmount) return;
+    if (!WideMath.gte(
+      WideMath.mul512(swapFill.want, swap.addAmount),
+      WideMath.mul512(swapFill.give, swap.subAmount)
+    )) {
+      return;
+    }
+    // Fill-or-Kill (bit 1) permits only zero or 100% execution along the base
+    // leg (bit 2: giveIsBase), matching TS validateTimeInForceClose exactly.
+    if ((swap.flags & 2) != 0) {
+      bool giveIsBase = (swap.flags & 4) != 0;
+      bool fullFill = giveIsBase ? (swapFill.give == swap.addAmount) : (swapFill.want == swap.subAmount);
+      if (!fullFill) return;
+    }
     // Delta is LEFT's allocation. A left maker gives the give token (negative)
     // and receives the want token (positive); a right maker is the inverse.
     if ((swap.flags & 1) != 0) {
-      deltas[swap.addDeltaIndex] = WideMath.subUint(deltas[swap.addDeltaIndex], give);
-      deltas[swap.subDeltaIndex] = WideMath.addUint(deltas[swap.subDeltaIndex], want);
+      deltas[swap.addDeltaIndex] = WideMath.subUint(deltas[swap.addDeltaIndex], swapFill.give);
+      deltas[swap.subDeltaIndex] = WideMath.addUint(deltas[swap.subDeltaIndex], swapFill.want);
     } else {
-      deltas[swap.addDeltaIndex] = WideMath.addUint(deltas[swap.addDeltaIndex], give);
-      deltas[swap.subDeltaIndex] = WideMath.subUint(deltas[swap.subDeltaIndex], want);
+      deltas[swap.addDeltaIndex] = WideMath.addUint(deltas[swap.addDeltaIndex], swapFill.give);
+      deltas[swap.subDeltaIndex] = WideMath.subUint(deltas[swap.subDeltaIndex], swapFill.want);
     }
   }
 

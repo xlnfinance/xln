@@ -260,7 +260,7 @@ const handleHello = (context: RelayRouteContext): boolean => {
       status: 'rejected',
       reason: 'Invalid runtimeId in hello',
       details: { traceId },
-    });
+    }, { persistIncident: false });
     send(ws, serializeWsMessage({ type: 'error', error: 'Invalid runtimeId in hello' }));
     return true;
   }
@@ -370,6 +370,7 @@ const storeAnnouncedProfiles = async (
       }
       const normalized: Profile = { ...profile, runtimeId: profile.runtimeId || fromKey };
       const verified = await verifyProfile(normalized);
+      if (config.store.clients.get(fromKey)?.ws !== context.ws) break;
       if (!verified.valid) {
         result.droppedInvalidSignature += 1;
         pushDebugEvent(config.store, {
@@ -702,6 +703,7 @@ const prepareRelaySession = (context: RelayRouteContext): boolean => {
   const { config, ws, msg, type, to, from, id, fromKey, traceId, rememberedRuntimeId, fromEncryptionPubKey } = context;
   const { store, send } = config;
   const authBinding = getSocketAuthBinding(ws);
+  const authenticated = Boolean(rememberedRuntimeId && authBinding);
   if (rememberedRuntimeId && fromKey && rememberedRuntimeId !== fromKey) {
     pushDebugEvent(store, {
       event: 'error',
@@ -711,7 +713,7 @@ const prepareRelaySession = (context: RelayRouteContext): boolean => {
       status: 'rejected',
       reason: 'RELAY_FROM_RUNTIME_MISMATCH',
       details: { traceId, rememberedRuntimeId },
-    });
+    }, { persistIncident: authenticated });
     send(ws, serializeWsMessage({ type: 'error', error: 'Relay socket runtime mismatch' }));
     closeInvalidRelaySession(store, ws);
     return false;
@@ -741,7 +743,7 @@ const prepareRelaySession = (context: RelayRouteContext): boolean => {
         status: 'rejected',
         reason: 'RELAY_SESSION_AUTH_INVALID',
         details: { traceId, authError: verifiedError },
-      });
+      }, { persistIncident: authenticated });
       send(ws, serializeWsMessage({ type: 'error', error: verifiedError }));
       closeInvalidRelaySession(store, ws);
       return false;
@@ -750,19 +752,23 @@ const prepareRelaySession = (context: RelayRouteContext): boolean => {
   }
   if (rememberedRuntimeId && fromKey && rememberedRuntimeId === fromKey) {
     const existing = store.clients.get(rememberedRuntimeId);
+    // Do not allow an evicted, duplicate, or reset socket to re-register itself
+    // on a subsequent frame; only the currently active socket stays bound.
     if (!existing || existing.ws !== ws) {
-      const registered = registerClient(store, rememberedRuntimeId, ws);
       pushDebugEvent(store, {
-        event: 'ws_rebind',
+        event: 'error',
         runtimeId: rememberedRuntimeId,
         from,
         msgType: type,
-        status: registered ? 'reconnected' : 'rejected',
+        status: 'rejected',
+        reason: 'RELAY_SESSION_NOT_REGISTERED',
         details: { traceId: typeof id === 'string' ? id : null },
       });
-    } else {
-      existing.lastSeen = nextWsTimestamp(store);
+      send(ws, serializeWsMessage({ type: 'error', error: 'Relay session evicted or reset' }));
+      closeInvalidRelaySession(store, ws, 'relay-session-evicted');
+      return false;
     }
+    existing.lastSeen = nextWsTimestamp(store);
   }
   if (from && !fromEncryptionPubKey && type !== 'ping' && type !== 'pong') {
     pushDebugEvent(store, {
@@ -773,7 +779,7 @@ const prepareRelaySession = (context: RelayRouteContext): boolean => {
       status: 'rejected',
       reason: 'MISSING_FROM_ENCRYPTION_PUBKEY',
       details: { traceId },
-    });
+    }, { persistIncident: authenticated });
     send(ws, serializeWsMessage({ type: 'error', error: 'Missing fromEncryptionPubKey' }));
     return false;
   }
@@ -825,7 +831,7 @@ export const relayRoute = async (
       status: 'rejected',
       reason: ff.code,
       details: ff,
-    });
+    }, { persistIncident: isRelaySocketAuthenticated(ws) });
     send(ws, serializeWsMessage({ type: 'error', error: `${ff.code}: ${ff.message}` }));
     return;
   }
@@ -852,6 +858,6 @@ export const relayRoute = async (
     status: 'unsupported',
     reason: `Unknown message type: ${type}`,
     details: { traceId },
-  });
+  }, { persistIncident: isRelaySocketAuthenticated(ws) });
   send(ws, serializeWsMessage({ type: 'error', error: `Unknown message type: ${type}` }));
 };

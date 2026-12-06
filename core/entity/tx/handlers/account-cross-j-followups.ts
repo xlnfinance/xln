@@ -429,11 +429,14 @@ const applyCommittedFillProgress = (
     route.clearingPolicy = 'cancel_and_clear';
     return;
   }
+  const preserveExact = ratio === currentRatio && route.fillNumerator !== undefined && route.fillDenominator !== undefined;
   const nextRoute = applyCrossJurisdictionFillProgress(route, {
     fillSeq: fill.fillSeq,
     cumulativeFillRatio: ratio,
-    fillNumerator: BigInt(ratio),
-    fillDenominator: BigInt(CROSS_J_MAX_FILL_RATIO),
+    fillNumerator: preserveExact ? route.fillNumerator : BigInt(ratio),
+    fillDenominator: preserveExact ? route.fillDenominator : BigInt(CROSS_J_MAX_FILL_RATIO),
+    cumulativeExecutionSourceAmount: fill.cumulativeExecutionSourceAmount,
+    cumulativeExecutionTargetAmount: fill.cumulativeExecutionTargetAmount,
   }, state.timestamp, 'CROSS_J_FILL_PROGRESS_INVALID');
   applyCrossJurisdictionExecutionProgress(nextRoute, fill);
   transitionCrossJurisdictionRouteStatus(route, nextRoute.status, state.timestamp);

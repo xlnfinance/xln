@@ -41,17 +41,15 @@ import { hasDaemonControlAuth, parseTaggedControlBody, requireDaemonControlAuth 
 import { resolveSocketPeerAddress } from './health/redaction';
 import { listLocalControlEntities } from './control/entities';
 import { getAccountReplica, getEntityReplicaById } from './entities/lookup';
-import { createRelayStore, pushDebugEvent, removeClient } from '../../network/relay/store';
+import { createRelayStore, pushDebugEvent } from '../../network/relay/store';
 import { openRelayIncidentJournal } from '../../network/relay/incident-journal';
 import { maybeHandleRelayDebugRequest } from '../../network/relay/debug-http';
-import { forgetRelaySocketRuntimeId, isRelaySocketAuthenticated, relayRoute, type RelayRouterConfig } from '../../network/relay/router';
+import { type RelayRouterConfig } from '../../network/relay/router';
+import { cleanupSharedRelaySocket, handleSharedRelayMessage, type SharedRelayWsOptions } from '../../network/relay/ws-handler';
 import {
   canonicalizeRuntimeWsAudience,
   resolveRuntimeWsMaxMessageBytes,
   resolveRuntimeWsRelayAudience,
-  serializeWsMessage,
-  toRuntimeWsBytes,
-  type RuntimeWsMessage,
 } from '../../network/p2p/ws-protocol';
 import { createHelloChallengeRegistry } from '../../network/p2p/auth/hello-challenge';
 import { resolveJurisdictionsJsonPath } from '../../../jurisdiction/adapter/jurisdictions-path';
@@ -429,8 +427,6 @@ const marketSubscriptionStack = createMarketSubscriptionStack<RelaySocket>({
     });
   },
 });
-
-const cleanupRpcMarketSubscription = (ws: RelaySocket): void => marketSubscriptionStack.cleanup(ws);
 
 const handleRpcMessage = createServerRpcMessageHandler({
   validateRuntimeInputAdmission,
@@ -962,34 +958,19 @@ const handleHttpRequest = async (
   return new Response('Not found', { status: 404 });
 };
 
-const routeRelaySocketMessage = (session: ServerSession, ws: RelaySocket, peerMessage: RuntimeWsMessage, rawBytes?: Uint8Array): void => {
-  const routerConfig = session.routerConfig;
-  if (!routerConfig) {
-    ws.send(serializeWsMessage({ type: 'error', error: 'Runtime transport not ready' }));
-    return;
-  }
-  Promise.resolve(relayRoute(routerConfig, ws, peerMessage, rawBytes)).catch(error => {
-    const reason = getErrorMessage(error, 'relay handler error');
-    serverLog.error('ws.relay_handler_error', { reason, type: peerMessage.type });
-    pushDebugEvent(relayStore, {
-      event: 'error',
-      reason: 'RELAY_HANDLER_EXCEPTION',
-      details: {
-        error: reason,
-        msgType: peerMessage.type,
-        from: peerMessage.from,
-        to: peerMessage.to,
-      },
-    });
-    try {
-      ws.send(serializeWsMessage({ type: 'error', error: 'Relay handler exception' }));
-    } catch (sendError) {
-      serverLog.debug('ws.relay_error_response_failed', {
-        error: getErrorMessage(sendError),
-      });
-    }
-  });
-};
+const sharedRelayOptions = (session: ServerSession): SharedRelayWsOptions<RelaySocket> => ({
+  store: relayStore,
+  helloChallenges: session.relayHelloChallenges,
+  getRouterConfig: () => session.routerConfig,
+  market: {
+    stack: marketSubscriptionStack,
+    decodeFrame: (raw, authenticated) => decodeRelaySocketFrame(raw, authenticated),
+    encodeError: (message: string) => encodeMarketWireMessage({ type: 'error', error: message }),
+  },
+  onHandlerError: (kind, details) => {
+    serverLog.error(kind === 'parse' ? 'ws.parse_error' : `ws.${kind}_handler_error`, details);
+  },
+});
 
 const handleWebSocketMessage = (
   session: ServerSession,
@@ -1005,71 +986,46 @@ const handleWebSocketMessage = (
     ws.close(1013, 'Runtime transport not ready');
     return;
   }
-  const messageLength = (): number => typeof message === 'string' ? message.length : message.byteLength;
   const wsType = ws.data.type;
+  if (wsType !== 'rpc') {
+    handleSharedRelayMessage(sharedRelayOptions(session), ws, message);
+    return;
+  }
   try {
-    if (wsType === 'rpc') {
-      const request = decodeRuntimeAdapterRequest(message);
-      // The HTTP listener is intentionally bound before Runtime recovery, but
-      // authenticated RPC must not observe the half-restored owner or enqueue
-      // work while WAL/J/bootstrap recovery is still in progress. Holding every
-      // RPC message behind the boot barrier also ensures a socket opened early
-      // gets its ticker attached to the final Runtime replica.
-      if (session.env) attachRuntimeAdapterTicker(session.env, registerEnvChangeCallback);
-      void handleRpcMessage(ws, request, session.env)
-        .catch(error => {
-          const reason = getErrorMessage(error);
-          serverLog.error('ws.rpc_handler_error', { reason, op: request.op });
-          pushDebugEvent(relayStore, {
-            event: 'error',
-            reason: 'RPC_HANDLER_EXCEPTION',
-            details: { error: reason, op: request.op },
-          });
-          closeInvalidRuntimeAdapterMessage(ws, error);
-        });
-      return;
-    }
-
-    const frame = decodeRelaySocketFrame(message, isRelaySocketAuthenticated(ws));
-    if (frame.kind === 'market') {
-      const marketMessage = frame.message;
-      Promise.resolve(marketSubscriptionStack.handleMessage(ws, marketMessage)).catch(error => {
+    const request = decodeRuntimeAdapterRequest(message);
+    // The HTTP listener is intentionally bound before Runtime recovery, but
+    // authenticated RPC must not observe the half-restored owner or enqueue
+    // work while WAL/J/bootstrap recovery is still in progress. Holding every
+    // RPC message behind the boot barrier also ensures a socket opened early
+    // gets its ticker attached to the final Runtime replica.
+    if (session.env) attachRuntimeAdapterTicker(session.env, registerEnvChangeCallback);
+    void handleRpcMessage(ws, request, session.env)
+      .catch(error => {
         const reason = getErrorMessage(error);
-        serverLog.error('ws.market_handler_error', { reason, type: marketMessage.type });
+        serverLog.error('ws.rpc_handler_error', { reason, op: request.op });
         pushDebugEvent(relayStore, {
           event: 'error',
-          reason: 'MARKET_HANDLER_EXCEPTION',
-          details: { error: reason, msgType: marketMessage.type },
+          reason: 'RPC_HANDLER_EXCEPTION',
+          details: { error: reason, op: request.op },
         });
-        ws.send(encodeMarketWireMessage({ type: 'error', error: reason }));
+        closeInvalidRuntimeAdapterMessage(ws, error);
       });
-      return;
-    }
-
-    routeRelaySocketMessage(session, ws, frame.message, typeof message === 'string' ? undefined : toRuntimeWsBytes(message));
   } catch (error) {
-    const byteLength = wsType === 'rpc' ? runtimeAdapterMessageByteLength(message) : messageLength();
+    const byteLength = runtimeAdapterMessageByteLength(message);
     const errorMessage = getErrorMessage(error);
     serverLog.error('ws.parse_error', { type: wsType, len: byteLength, error: errorMessage });
     pushDebugEvent(relayStore, {
       event: 'error',
-      reason: wsType === 'rpc' ? 'Invalid runtime adapter message' : 'Invalid relay message',
+      reason: 'Invalid runtime adapter message',
       details: { wsType, len: byteLength, error: errorMessage },
-    });
-    if (wsType === 'rpc') {
-      closeInvalidRuntimeAdapterMessage(ws, error);
-    } else {
-      ws.send(serializeWsMessage({ type: 'error', error: 'Invalid relay message' }));
-    }
+    }, { persistIncident: false });
+    closeInvalidRuntimeAdapterMessage(ws, error);
   }
 };
 
 const handleWebSocketClose = (session: ServerSession, ws: RelaySocket, code: number, reason: string | Buffer): void => {
-  session.relayHelloChallenges.forget(ws);
-  cleanupRpcMarketSubscription(ws);
   forgetRuntimeAdapterClient(ws);
-  forgetRelaySocketRuntimeId(ws);
-  const removedId = removeClient(relayStore, ws);
+  const removedId = cleanupSharedRelaySocket(sharedRelayOptions(session), ws);
   const reasonText = typeof reason === 'string' ? reason : reason.toString();
   serverLog.warn('ws.close', {
     type: ws.data.type,

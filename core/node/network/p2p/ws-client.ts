@@ -642,11 +642,19 @@ export class RuntimeWsClient {
           // hello_ack (verified above); a server that ignores the offer stays
           // on per-frame signatures.
           if (serverSessionPubKey) {
-            this.sessionKeys = deriveRuntimeWsSessionKeys(
-              x25519SharedSecret(this.sessionEphemeral.privateKey, hexToPubKey(serverSessionPubKey)),
-              this.helloNonce!,
-              this.helloAudience!,
-            );
+            try {
+              this.sessionKeys = deriveRuntimeWsSessionKeys(
+                x25519SharedSecret(this.sessionEphemeral.privateKey, hexToPubKey(serverSessionPubKey)),
+                this.helloNonce!,
+                this.helloAudience!,
+              );
+            } catch (error) {
+              this.sessionEphemeral = null;
+              const detail = error instanceof Error ? error.message : String(error);
+              this.options.onError?.(new Error(`WS_DIRECT_SERVER_SESSION_KEY_INVALID:${detail}`));
+              this.ws?.close();
+              return true;
+            }
           }
           this.sessionEphemeral = null;
         }
@@ -1230,6 +1238,7 @@ export class RuntimeWsClient {
     try {
       if (isNodeWebSocket(this.ws)) {
         const socket = this.ws;
+        const sendGeneration = this.lifecycleGeneration;
         const messageId = String(outboundMsg.id || '');
         const messageType = String(outboundMsg.type || '');
         const targetRuntimeId = String(outboundMsg.to || '');
@@ -1240,12 +1249,18 @@ export class RuntimeWsClient {
                 runtimeId: this.options.runtimeId,
                 targetRuntimeId,
                 messageId,
-                generation: this.lifecycleGeneration,
+                generation: sendGeneration,
                 bytes: payload.length,
                 bufferedAmount: Number(socket.bufferedAmount ?? 0),
               });
             }
             return;
+          }
+          if (this.closed || sendGeneration !== this.lifecycleGeneration) return;
+          try {
+            if (readSocketReadyState(socket) < 2) socket.close();
+          } catch {
+            // Best-effort socket teardown on async send failure.
           }
           this.options.onError?.(new Error(
             `WS_ASYNC_SEND_FAILED:type=${messageType}:id=${messageId}:to=${targetRuntimeId}:` +
@@ -1308,6 +1323,15 @@ export class RuntimeWsClient {
 
   isConnecting(): boolean {
     return this.connecting;
+  }
+
+  isTransportClosed(): boolean {
+    if (!this.closed || this.connecting || this.connectPromise) return false;
+    try {
+      return !this.ws || readSocketReadyState(this.ws) === 3;
+    } catch {
+      return false;
+    }
   }
 
   /** Retry only an initial TCP/WebSocket admission that never authenticated.

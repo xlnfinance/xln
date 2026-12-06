@@ -693,6 +693,122 @@ describe('orderbook matching execution mapping', () => {
     expect(getBookOrder(finalBook!, orderKey(TAKER_ACCOUNT, 'fresh-bid'))).not.toBeNull();
   });
 
+  test('publishes swept bookUpdate removing far resting zombie order even when incoming offer is itself rejected outside band', () => {
+    const lot = SWAP_LOT_SCALE;
+    const nearAskPriceTicks = 25_000_000n;
+    const farAskPriceTicks = 40_000_000n;
+    const farBidPriceTicks = 5_000_000n;
+
+    const nearAskOffer = {
+      offerId: 'near-ask-z',
+      makerIsLeft: false,
+      fromEntity: HUB_ENTITY,
+      toEntity: 'near-maker',
+      accountId: NEAR_MAKER_ACCOUNT,
+      createdHeight: 1,
+      giveTokenId: 2,
+      giveAmount: lot,
+      wantTokenId: 1,
+      wantAmount: (lot * nearAskPriceTicks) / 10_000n,
+      timeInForce: 0,
+      priceTicks: nearAskPriceTicks,
+    };
+    const farAskOffer = {
+      offerId: 'far-ask-z',
+      makerIsLeft: false,
+      fromEntity: HUB_ENTITY,
+      toEntity: 'far-maker',
+      accountId: FAR_MAKER_ACCOUNT,
+      createdHeight: 2,
+      giveTokenId: 2,
+      giveAmount: lot,
+      wantTokenId: 1,
+      wantAmount: (lot * farAskPriceTicks) / 10_000n,
+      timeInForce: 0,
+      priceTicks: farAskPriceTicks,
+    };
+    const outOfBandBid = {
+      offerId: 'far-bid-z',
+      makerIsLeft: false,
+      fromEntity: HUB_ENTITY,
+      toEntity: 'taker',
+      accountId: TAKER_ACCOUNT,
+      createdHeight: 3,
+      giveTokenId: 1,
+      giveAmount: (lot * farBidPriceTicks) / 10_000n,
+      wantTokenId: 2,
+      wantAmount: lot,
+      timeInForce: 0,
+      priceTicks: farBidPriceTicks,
+    };
+
+    const entityState = {
+      entityId: HUB_ENTITY,
+      accounts: new Map([
+        [NEAR_MAKER_ACCOUNT, makeAccountMachine([nearAskOffer])],
+        [FAR_MAKER_ACCOUNT, makeAccountMachine([farAskOffer])],
+        [TAKER_ACCOUNT, makeAccountMachine([])],
+      ]),
+      orderbookExt: {
+        hubProfile: {
+          entityId: HUB_ENTITY,
+          name: 'Hub',
+          minTradeSize: 0n,
+          spreadDistribution: {
+            makerBps: 0,
+            takerBps: 10_000,
+            hubBps: 0,
+            makerReferrerBps: 0,
+            takerReferrerBps: 0,
+          },
+          referenceTokenId: 1,
+          supportedPairs: ['1/2'],
+        },
+        books: new Map([
+          [
+            '1/2',
+            (() => {
+              let book = createBook({ bucketWidthTicks: 10_000n, maxOrders: 10_000, stpPolicy: 1 });
+              book = applyCommand(book, {
+                kind: 0,
+                ownerId: 'near-maker',
+                orderId: orderKey(NEAR_MAKER_ACCOUNT, 'near-ask-z'),
+                side: 1,
+                tif: 0,
+                postOnly: false,
+                priceTicks: nearAskPriceTicks,
+                qtyLots: 1n,
+              }).state;
+              book = applyCommand(book, {
+                kind: 0,
+                ownerId: 'far-maker',
+                orderId: orderKey(FAR_MAKER_ACCOUNT, 'far-ask-z'),
+                side: 1,
+                tif: 0,
+                postOnly: false,
+                priceTicks: farAskPriceTicks,
+                qtyLots: 1n,
+              }).state;
+              return book;
+            })(),
+          ],
+        ]),
+        orderPairs: new Map(),
+        pairDimensions: new Map(),
+        referrals: new Map(),
+      } as any,
+    } as any;
+
+    const result = processCommittedOrderbookSwaps(entityState, [outOfBandBid] as any);
+    expect(result.bookUpdates.length).toBeGreaterThan(0);
+    const sweptBook = result.bookUpdates.at(-1)!.book;
+    expect(getBookOrder(sweptBook, orderKey(FAR_MAKER_ACCOUNT, 'far-ask-z'))).toBeNull();
+    expect(getBookOrder(sweptBook, orderKey(NEAR_MAKER_ACCOUNT, 'near-ask-z'))).not.toBeNull();
+    expect(result.accountTxs.some(
+      t => t.accountId === FAR_MAKER_ACCOUNT && t.tx.data.offerId === 'far-ask-z' && t.tx.data.cancelRemainder === true,
+    )).toBe(true);
+  });
+
   test('does not enqueue duplicate fail-closed cancel when the same offer is already pending in mempool or pendingFrame', () => {
     const makerOffer = {
       offerId: 'maker-ask',

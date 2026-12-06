@@ -1,0 +1,455 @@
+import { describe, expect, test } from 'bun:test';
+import { deriveSignerAddressSync, signDigest } from '../../account/crypto';
+import {
+  deriveEncryptionKeyPair,
+  encryptPayload,
+  pubKeyToHex,
+} from '../../protocol/crypto/p2p-crypto';
+import { createEmptyEnv } from '../../runtime';
+import { createHelloChallengeRegistry } from '../../node/network/p2p/auth/hello-challenge';
+import { createDirectRuntimeWsRoute } from '../../node/network/p2p/direct-runtime-bun';
+import { RuntimeP2P } from '../../node/network/p2p/p2p';
+import {
+  deserializeWsMessage,
+  hashHelloMessage,
+  hashRuntimeWsFrame,
+  serializeWsMessage,
+  type RuntimeWsMessage,
+} from '../../node/network/p2p/ws-protocol';
+import { createMarketSubscriptionStack } from '../../node/network/relay/market/subscriptions';
+import { sendSnapshot } from '../../node/network/relay/market/subscription-lifecycle';
+import type { MarketSocket, MarketSubscriptionContext } from '../../node/network/relay/market/subscription-types';
+import type { MarketWireRequest } from '../../node/network/relay/market/wire';
+import { MarketSubscriptionLimiter } from '../../node/network/relay/market/subscription-limiter';
+import { relayRoute } from '../../node/network/relay/router';
+import { closeRelayClientsForReset } from '../../node/network/relay/reset';
+import { createRelayStore, type RelayDebugIncident } from '../../node/network/relay/store';
+import { handleSharedRelayMessage } from '../../node/network/relay/ws-handler';
+import {
+  buildCryptographicProfileFixture,
+  certifySingleSignerProfileFixture,
+  deriveSingleSignerFixtureEntityId,
+} from '../helpers/cryptographic-profile';
+
+const SERVER_RUNTIME_ID = '0x9999999999999999999999999999999999999999';
+
+const signEnvelope = (
+  seed: string,
+  runtimeId: string,
+  targetRuntimeId: string,
+  height = 1,
+) => {
+  const payload = {
+    sourceRuntimeId: runtimeId,
+    sourceRuntimeHeight: height,
+    sourceRuntimeTimestamp: height * 1000,
+    entityInputs: [{
+      entityId: `0x${'45'.repeat(32)}`,
+      runtimeId: targetRuntimeId,
+      signerId: targetRuntimeId,
+      entityTxs: [],
+    }],
+  };
+  return {
+    ...payload,
+    sourceSignature: signDigest(seed, '1', hashHelloMessage(runtimeId, pubKeyToHex(deriveEncryptionKeyPair(seed).publicKey), height, `env-${height}`, '')),
+  };
+};
+
+describe('Wave 3 networking hardening regressions', () => {
+  test('P0-1: pre-auth malformed frames and bad hellos never invoke durable incidentSink', async () => {
+    const incidents: RelayDebugIncident[] = [];
+    const store = createRelayStore(SERVER_RUNTIME_ID, {
+      incidentSink: incident => incidents.push(incident),
+    });
+    const helloChallenges = createHelloChallengeRegistry();
+    const shared = {
+      store,
+      helloChallenges,
+      getRouterConfig: () => ({
+        store,
+        localRuntimeId: SERVER_RUNTIME_ID,
+        send: () => true,
+        consumeHelloChallenge: (ws, claim) => helloChallenges.consume(ws, claim as { challenge?: string; audience?: string }),
+      }),
+    };
+    const ws = { readyState: 1, send: () => true, close: () => {} };
+    helloChallenges.issue(ws, 'wss://relay.test/relay');
+
+    // Malformed wire bytes pre-auth
+    handleSharedRelayMessage(shared, ws, 'not-valid-wire-json');
+    // Invalid object type pre-auth
+    await relayRoute(shared.getRouterConfig(), ws, { type: '' });
+    // Invalid runtimeId pre-auth hello
+    await relayRoute(shared.getRouterConfig(), ws, { type: 'hello', from: 'bad-id' });
+    // Missing auth on non-hello frame pre-auth
+    await relayRoute(shared.getRouterConfig(), ws, { type: 'ping', from: '0x1111111111111111111111111111111111111111' });
+
+    expect(store.debugEvents.length).toBeGreaterThanOrEqual(4);
+    expect(incidents).toEqual([]);
+  });
+
+  test('P0-3 & P1: evicted/reset relay socket cannot ws_rebind and mid-verify disconnect aborts storeAnnouncedProfiles', async () => {
+    const seedA = 'wave3-relay-rebind-a';
+    const runtimeA = deriveSignerAddressSync(seedA, '1').toLowerCase();
+    const keyA = pubKeyToHex(deriveEncryptionKeyPair(seedA).publicKey);
+    const store = createRelayStore(SERVER_RUNTIME_ID);
+    const challenges = new Map<object, { challenge: string; audience: string }>();
+    const sent: RuntimeWsMessage[] = [];
+    const closed: Array<{ code?: number; reason?: string }> = [];
+    const ws = {
+      readyState: 1,
+      send: () => true,
+      close: (code?: number, reason?: string) => {
+        ws.readyState = 3;
+        closed.push({ code, reason });
+      },
+    };
+    const challenge = { challenge: 'ch-1', audience: 'wss://relay.test/relay' };
+    challenges.set(ws, challenge);
+    let releaseVerify: () => void = () => {};
+    const verifyGate = new Promise<void>(resolve => {
+      releaseVerify = resolve;
+    });
+    const config = {
+      store,
+      localRuntimeId: SERVER_RUNTIME_ID,
+      send: (_socket: unknown, raw: Uint8Array) => {
+        sent.push(deserializeWsMessage(raw));
+        return true;
+      },
+      consumeHelloChallenge: (socket: object) => challenges.get(socket) ?? null,
+      verifyProfile: async () => {
+        await verifyGate;
+        return { valid: true };
+      },
+    };
+    const tsHello = Date.now();
+    await relayRoute(config, ws, {
+      type: 'hello',
+      from: runtimeA,
+      fromEncryptionPubKey: keyA,
+      timestamp: tsHello,
+      audience: challenge.audience,
+      auth: {
+        nonce: challenge.challenge,
+        timestamp: tsHello,
+        signature: signDigest(seedA, '1', hashHelloMessage(runtimeA, keyA, tsHello, challenge.challenge, challenge.audience)),
+      },
+    });
+    expect(store.clients.get(runtimeA)?.ws).toBe(ws);
+
+    // Start gossip_announce while verifyProfile awaits, then reset relay clients mid-flight.
+    const profile = certifySingleSignerProfileFixture(
+      buildCryptographicProfileFixture({
+        entityId: deriveSingleSignerFixtureEntityId(seedA, '1'),
+        signingSeed: seedA,
+        name: 'Profile A',
+        lastUpdated: 10,
+      }),
+      seedA,
+    );
+    const tsGossip = tsHello + 1;
+    const gossipMsg: RuntimeWsMessage = {
+      type: 'gossip_announce',
+      id: 'g-1',
+      from: runtimeA,
+      fromEncryptionPubKey: keyA,
+      to: SERVER_RUNTIME_ID,
+      payload: { profiles: [profile], jurisdictions: [] },
+    };
+    const announcePromise = relayRoute(config, ws, {
+      ...gossipMsg,
+      auth: {
+        nonce: challenge.challenge,
+        timestamp: tsGossip,
+        signature: signDigest(seedA, '1', hashRuntimeWsFrame(gossipMsg, challenge.audience, challenge.challenge, tsGossip)),
+      },
+    });
+    closeRelayClientsForReset(store);
+    releaseVerify();
+    await announcePromise;
+    expect(store.gossipProfiles.size).toBe(0);
+
+    // A later authenticated frame on the reset/evicted socket must not rebind it into store.clients.
+    const pingTs = tsGossip + 1;
+    const pingMsg: RuntimeWsMessage = {
+      type: 'ping',
+      id: 'ping-after-reset',
+      from: runtimeA,
+      fromEncryptionPubKey: keyA,
+    };
+    await relayRoute(config, ws, {
+      ...pingMsg,
+      auth: {
+        nonce: challenge.challenge,
+        timestamp: pingTs,
+        signature: signDigest(seedA, '1', hashRuntimeWsFrame(pingMsg, challenge.audience, challenge.challenge, pingTs)),
+      },
+    });
+    expect(store.clients.has(runtimeA)).toBe(false);
+    expect(store.debugEvents.some(event => event.reason === 'RELAY_SESSION_NOT_REGISTERED')).toBe(true);
+    expect(closed.some(entry => entry.reason === 'relay-session-evicted')).toBe(true);
+  });
+
+  test('P0-2 & P1: direct-runtime serializes async inbound frames, caps queue overflow, and handles bad sessionPubKey', async () => {
+    const serverSeed = 'wave3-direct-server';
+    const clientSeed = 'wave3-direct-client';
+    const serverRuntimeId = deriveSignerAddressSync(serverSeed, '1').toLowerCase();
+    const clientRuntimeId = deriveSignerAddressSync(clientSeed, '1').toLowerCase();
+    const serverKeys = deriveEncryptionKeyPair(serverSeed);
+    const clientKeys = deriveEncryptionKeyPair(clientSeed);
+    const order: string[] = [];
+    let releaseFirst: () => void = () => {};
+    const firstBlocked = new Promise<void>(resolve => {
+      releaseFirst = resolve;
+    });
+
+    const route = createDirectRuntimeWsRoute({
+      runtimeId: serverRuntimeId,
+      runtimeSeed: serverSeed,
+      onEntityInputs: async (_from, envelope) => {
+        const tag = String(envelope.sourceRuntimeHeight);
+        order.push(`start:${tag}`);
+        if (tag === '1') await firstBlocked;
+        order.push(`end:${tag}`);
+      },
+    });
+    route.setReady(true);
+
+    // 1. Low-order all-zero X25519 sessionPubKey rejects cleanly without throwing
+    const badChallenge = { challenge: '', audience: '' };
+    const badClosed: Array<{ code?: number; reason?: string }> = [];
+    const badWs = {
+      readyState: 1,
+      send: (raw: string | Uint8Array) => {
+        const msg = deserializeWsMessage(raw);
+        if (msg.type === 'hello_challenge') {
+          badChallenge.challenge = msg.challenge ?? '';
+          badChallenge.audience = msg.audience ?? '';
+        }
+        return true;
+      },
+      close: (code?: number, reason?: string) => {
+        badWs.readyState = 3;
+        badClosed.push({ code, reason });
+      },
+    };
+    route.websocket.open(badWs);
+    const badTs = Date.now();
+    const zeroSessionKey = `0x${'00'.repeat(32)}`;
+    const clientPubHex = pubKeyToHex(clientKeys.publicKey);
+    await route.websocket.message(badWs, serializeWsMessage({
+      type: 'hello',
+      from: clientRuntimeId,
+      fromEncryptionPubKey: clientPubHex,
+      sessionPubKey: zeroSessionKey,
+      timestamp: badTs,
+      audience: badChallenge.audience,
+      auth: {
+        nonce: badChallenge.challenge,
+        timestamp: badTs,
+        signature: signDigest(
+          clientSeed,
+          '1',
+          hashHelloMessage(clientRuntimeId, clientPubHex, badTs, badChallenge.challenge, badChallenge.audience, zeroSessionKey),
+        ),
+      },
+    }));
+    expect(badClosed).toContainEqual({ code: 4003, reason: 'invalid-session-pubkey' });
+
+    // 2. Concurrent frames 1 and 2 on good socket run strictly sequentially in wire order
+    const goodChallenge = { challenge: '', audience: '' };
+    const goodClosed: Array<{ code?: number; reason?: string }> = [];
+    const goodWs = {
+      readyState: 1,
+      send: (raw: string | Uint8Array) => {
+        const msg = deserializeWsMessage(raw);
+        if (msg.type === 'hello_challenge') {
+          goodChallenge.challenge = msg.challenge ?? '';
+          goodChallenge.audience = msg.audience ?? '';
+        }
+        return true;
+      },
+      close: (code?: number, reason?: string) => {
+        goodWs.readyState = 3;
+        goodClosed.push({ code, reason });
+      },
+    };
+    route.websocket.open(goodWs);
+    const ts0 = Date.now();
+    await route.websocket.message(goodWs, serializeWsMessage({
+      type: 'hello',
+      from: clientRuntimeId,
+      fromEncryptionPubKey: clientPubHex,
+      timestamp: ts0,
+      audience: goodChallenge.audience,
+      auth: {
+        nonce: goodChallenge.challenge,
+        timestamp: ts0,
+        signature: signDigest(
+          clientSeed,
+          '1',
+          hashHelloMessage(clientRuntimeId, clientPubHex, ts0, goodChallenge.challenge, goodChallenge.audience),
+        ),
+      },
+    }));
+
+    const buildEntityMsg = (height: number): Uint8Array => {
+      const envPayload = signEnvelope(clientSeed, clientRuntimeId, serverRuntimeId, height);
+      const base: RuntimeWsMessage = {
+        type: 'entity_inputs',
+        id: `m-${height}`,
+        from: clientRuntimeId,
+        fromEncryptionPubKey: clientPubHex,
+        to: serverRuntimeId,
+        encrypted: true,
+        payload: encryptPayload(envPayload, serverKeys.publicKey),
+        timestamp: ts0 + height,
+      };
+      const ts = ts0 + height;
+      return serializeWsMessage({
+        ...base,
+        auth: {
+          nonce: goodChallenge.challenge,
+          timestamp: ts,
+          signature: signDigest(clientSeed, '1', hashRuntimeWsFrame(base, goodChallenge.audience, goodChallenge.challenge, ts)),
+        },
+      });
+    };
+
+    const p1 = route.websocket.message(goodWs, buildEntityMsg(1));
+    const p2 = route.websocket.message(goodWs, buildEntityMsg(2));
+    await Bun.sleep(10);
+    expect(order).toEqual(['start:1']);
+    releaseFirst();
+    await Promise.all([p1, p2]);
+    expect(order).toEqual(['start:1', 'end:1', 'start:2', 'end:2']);
+
+    // 3. Overflow >1024 queued frames closes cleanly with 4008
+    const overflowClosed: Array<{ code?: number; reason?: string }> = [];
+    const overflowWs = {
+      readyState: 1,
+      send: () => true,
+      close: (code?: number, reason?: string) => {
+        overflowWs.readyState = 3;
+        overflowClosed.push({ code, reason });
+      },
+    };
+    const pending: Array<Promise<void>> = [];
+    for (let index = 0; index < 1030; index += 1) {
+      pending.push(route.websocket.message(overflowWs, 'not-json-keeps-queue-moving').catch(() => undefined));
+    }
+    await Promise.allSettled(pending);
+    expect(overflowClosed.some(entry => entry.code === 4008 && entry.reason === 'inbound-queue-overflow')).toBe(true);
+  });
+
+  test('P1: market snapshot tick deduplicates fetchSnapshots and removes dropped subscribers; p2p setReady isolates failing peers', async () => {
+    let fetchCalls = 0;
+    const hubEntityId = `0x${'ab'.repeat(32)}`;
+    const sentA: string[] = [];
+    const wsA: MarketSocket = {
+      send: (payload: string) => {
+        sentA.push(payload);
+        return true;
+      },
+    };
+    const wsDropped: MarketSocket = {
+      send: (payload: string) => (payload.includes('"market_snapshot"') ? 0 : true),
+    };
+    const stack = createMarketSubscriptionStack<MarketSocket>({
+      maxSubscriptions: 10,
+      maxSubscriptionsPerIp: 10,
+      maxCellsPerSubscription: 10,
+      getClientIp: () => '127.0.0.1',
+      getConnectedHubEntityIds: () => [hubEntityId],
+      fetchSnapshots: async () => {
+        fetchCalls += 1;
+        return [{
+          format: 'exact-price-levels',
+          hubEntityId,
+          jurisdictionRef: `stack:1:0x${'11'.repeat(20)}`,
+          pairId: '1/2',
+          depth: 10,
+          displayDecimals: 6,
+          priceScale: '1000000000000000000',
+          bucketWidthTicks: null,
+          minTradeSize: null,
+          bids: [],
+          asks: [],
+          spread: null,
+          spreadPercent: '0',
+          lastTradePrice: null,
+          tradeCount: 0,
+          source: 'orderbookExt',
+          entityHeight: 1,
+          entityStateHash: `0x${'11'.repeat(32)}`,
+          hubUpdatedAt: 100,
+          updatedAt: 100,
+        }];
+      },
+    });
+    const req: MarketWireRequest = { type: 'market_subscribe', id: 's1', pairs: ['1/2'], depth: 10 };
+    await stack.handleMessage(wsA, req);
+    await stack.handleMessage(wsDropped, req);
+    // wsDropped returned 0 ('dropped') on its market_snapshot send, so it was removed while wsA stayed active.
+    expect(stack.snapshot().total).toBe(1);
+    stack.clear();
+    expect(sentA.some(msg => msg.includes('"market_snapshot"'))).toBe(true);
+
+    // Tick-scoped fetchCache deduplicates fetchSnapshots across two subscribers sharing (hub, sortedPairs, depth).
+    fetchCalls = 0;
+    const context: MarketSubscriptionContext<MarketSocket> = {
+      options: {
+        maxSubscriptions: 10,
+        maxSubscriptionsPerIp: 10,
+        maxCellsPerSubscription: 10,
+        getClientIp: () => '127.0.0.1',
+        getConnectedHubEntityIds: () => [hubEntityId],
+        fetchSnapshots: async () => {
+          fetchCalls += 1;
+          return [];
+        },
+      },
+      subscriptions: new Map(),
+      limiter: new MarketSubscriptionLimiter(10, 10, 10),
+      publisherTimer: null,
+      publisherInFlight: false,
+      tradeObservations: new Map(),
+    };
+    const subA = { followsConnectedHubs: true, hubIds: new Set([hubEntityId]), pairIds: new Set(['2/1', '1/2']), depth: 10, seq: 0 };
+    const subB = { followsConnectedHubs: true, hubIds: new Set([hubEntityId]), pairIds: new Set(['1/2', '2/1']), depth: 10, seq: 0 };
+    const tickCache = new Map();
+    await sendSnapshot(context, wsA, subA, tickCache);
+    await sendSnapshot(context, wsA, subB, tickCache);
+    expect(fetchCalls).toBe(1);
+
+    // Direct tick dedup via sendSnapshot/publishSnapshots
+    const env = createEmptyEnv('wave3-p2p-setready-isolation');
+    const runtimeId = deriveSignerAddressSync('wave3-p2p-seed', '1').toLowerCase();
+    const p2p = new RuntimeP2P({
+      env,
+      runtimeId,
+      onEntityInputs: () => undefined,
+      onGossipProfiles: () => undefined,
+    });
+    const peerCalls: string[] = [];
+    const internals = p2p as unknown as {
+      directClients: Map<string, { setReady: (ready: boolean) => void; close: () => void; getUrl: () => string }>;
+    };
+    internals.directClients.set(`0x${'11'.repeat(20)}`, {
+      setReady: () => {
+        throw new Error('WS_READINESS_SEND_FAILED');
+      },
+      close: () => {},
+      getUrl: () => 'ws://127.0.0.1:9001/ws',
+    });
+    internals.directClients.set(`0x${'22'.repeat(20)}`, {
+      setReady: ready => peerCalls.push(`ok:${String(ready)}`),
+      close: () => {},
+      getUrl: () => 'ws://127.0.0.1:9002/ws',
+    });
+    expect(() => p2p.setReady(true)).not.toThrow();
+    expect(peerCalls).toEqual(['ok:true']);
+  });
+});

@@ -441,16 +441,24 @@ export const getCrossJurisdictionRouteRemainingAmounts = (
   }
   const { filledSourceAmount, filledTargetAmount, fillRatio } =
     getCrossJurisdictionCommittedFillAmounts(route);
+  const consumedSource =
+    route.executionSourceAmount !== undefined && route.executionSourceAmount > filledSourceAmount
+      ? route.executionSourceAmount
+      : filledSourceAmount;
+  const consumedTarget =
+    route.executionTargetAmount !== undefined && route.executionTargetAmount > filledTargetAmount
+      ? route.executionTargetAmount
+      : filledTargetAmount;
   if (
-    filledSourceAmount < 0n ||
-    filledTargetAmount < 0n ||
-    filledSourceAmount > sourceTotal ||
-    filledTargetAmount > targetTotal
+    consumedSource < 0n ||
+    consumedTarget < 0n ||
+    consumedSource > sourceTotal ||
+    consumedTarget > targetTotal
   ) {
     throw new Error(
       `CROSS_J_ROUTE_FILL_INVALID: order=${route.orderId} ` +
-      `source=${filledSourceAmount.toString()}/${sourceTotal.toString()} ` +
-      `target=${filledTargetAmount.toString()}/${targetTotal.toString()}`,
+      `source=${consumedSource.toString()}/${sourceTotal.toString()} ` +
+      `target=${consumedTarget.toString()}/${targetTotal.toString()}`,
     );
   }
   return {
@@ -458,8 +466,8 @@ export const getCrossJurisdictionRouteRemainingAmounts = (
     targetTotal,
     filledSourceAmount,
     filledTargetAmount,
-    sourceRemaining: sourceTotal - filledSourceAmount,
-    targetRemaining: targetTotal - filledTargetAmount,
+    sourceRemaining: sourceTotal - consumedSource,
+    targetRemaining: targetTotal - consumedTarget,
     fillRatio,
   };
 };
@@ -542,15 +550,15 @@ export const crossJurisdictionExecutionAmounts = (
   return { executionSourceAmount, executionTargetAmount };
 };
 
-export const buildCrossJurisdictionFillInstruction = (
+const computeCrossJurisdictionFillPlan = (
   accountId: string,
   offerId: string,
   namespacedOrderId: string,
   meta: CrossMarketOffer,
   fill: CrossOrderbookFill,
-): CrossJurisdictionFillInstruction | null => {
+): { stepped: CrossJurisdictionFillInstruction | null; subStep: CrossJurisdictionFillInstruction | null } => {
   const execution = crossJurisdictionExecutionAmounts(meta, fill);
-  if (!execution) return null;
+  if (!execution) return { stepped: null, subStep: null };
   const { executionSourceAmount, executionTargetAmount } = execution;
 
   const {
@@ -574,18 +582,6 @@ export const buildCrossJurisdictionFillInstruction = (
         `target=${previousExecutedTarget}+${executionTargetAmount}/${targetTotal}`,
     );
   }
-  // Order progress is the target-side fill as one uint16 ratio: the single
-  // representation shared by the cooperative close, the ladder reveal and the
-  // on-chain dispute. Both legs claim exactly floor(total * ratio / 65535);
-  // the Hub absorbs the sub-step difference to the executed book amounts.
-  const fillRatio = exactFillRatioToUint16(deriveExactSwapFillRatio(targetTotal, nextExecutedTarget));
-  if (fillRatio <= previousCumulativeRatio) return null;
-  // Both legs must step: a ratio that moves only one floor(total·r/65535)
-  // claim is absorbed by the Hub like a sub-step fill.
-  const ratioBig = BigInt(fillRatio);
-  const max = BigInt(CROSS_J_MAX_FILL_RATIO);
-  const project = (total: bigint): bigint => (ratioBig >= max ? total : (total * ratioBig) / max);
-  if (project(sourceTotal) <= previousSourceClaimed || project(targetTotal) <= previousTargetClaimed) return null;
   const sourceRemaining = sourceTotal - nextExecutedSource;
   const targetRemaining = targetTotal - nextExecutedTarget;
   const baseRemaining = meta.side === 1 ? sourceRemaining : targetRemaining;
@@ -594,19 +590,64 @@ export const buildCrossJurisdictionFillInstruction = (
   const unmatchableRemainder = crossJurisdictionExecutableQtyLotsForDimensions(
     baseTokenDecimals, quoteTokenDecimals, baseRemaining, quoteRemaining, meta.priceTicks,
   ) === 0n;
-  // A full fill is terminal through the ratio itself; `cancelRemainder` is
-  // only the matcher's explicit cancel of an unfilled remainder.
-  return {
+  const baseInstruction: CrossJurisdictionFillInstruction = {
     accountId,
     offerId,
     orderId: namespacedOrderId,
     route: meta.route,
     fillSeq: currentFillSeq(meta.route) + 1,
-    fillRatio,
-    cancelRemainder: fill.cancelRemainder === true || (fillRatio < CROSS_J_MAX_FILL_RATIO && unmatchableRemainder),
+    fillRatio: previousCumulativeRatio,
+    cancelRemainder: fill.cancelRemainder === true || unmatchableRemainder,
     executionSourceAmount,
     executionTargetAmount,
   };
+  // Order progress is the target-side fill as one uint16 ratio: the single
+  // representation shared by the cooperative close, the ladder reveal and the
+  // on-chain dispute. Both legs claim exactly floor(total * ratio / 65535);
+  // the Hub absorbs the sub-step difference to the executed book amounts.
+  const fillRatio = exactFillRatioToUint16(deriveExactSwapFillRatio(targetTotal, nextExecutedTarget));
+  if (fillRatio <= previousCumulativeRatio) {
+    return { stepped: null, subStep: baseInstruction };
+  }
+  // Both legs must step: a ratio that moves only one floor(total·r/65535)
+  // claim is absorbed by the Hub like a sub-step fill.
+  const ratioBig = BigInt(fillRatio);
+  const max = BigInt(CROSS_J_MAX_FILL_RATIO);
+  const project = (total: bigint): bigint => (ratioBig >= max ? total : (total * ratioBig) / max);
+  if (project(sourceTotal) <= previousSourceClaimed || project(targetTotal) <= previousTargetClaimed) {
+    return { stepped: null, subStep: baseInstruction };
+  }
+  return {
+    stepped: {
+      ...baseInstruction,
+      fillRatio,
+      cancelRemainder: fill.cancelRemainder === true || (fillRatio < CROSS_J_MAX_FILL_RATIO && unmatchableRemainder),
+    },
+    subStep: null,
+  };
+};
+
+export const buildCrossJurisdictionFillInstruction = (
+  accountId: string,
+  offerId: string,
+  namespacedOrderId: string,
+  meta: CrossMarketOffer,
+  fill: CrossOrderbookFill,
+): CrossJurisdictionFillInstruction | null =>
+  computeCrossJurisdictionFillPlan(accountId, offerId, namespacedOrderId, meta, fill).stepped;
+
+/** Matcher helper persisting absorbed sub-step fills alongside stepped instructions. */
+export const planCrossJurisdictionFillInstruction = (
+  accountId: string,
+  offerId: string,
+  namespacedOrderId: string,
+  meta: CrossMarketOffer,
+  fill: CrossOrderbookFill,
+): { instruction: CrossJurisdictionFillInstruction | null; subStepAbsorbed: boolean } => {
+  const plan = computeCrossJurisdictionFillPlan(accountId, offerId, namespacedOrderId, meta, fill);
+  if (plan.stepped) return { instruction: plan.stepped, subStepAbsorbed: false };
+  if (plan.subStep) return { instruction: plan.subStep, subStepAbsorbed: true };
+  return { instruction: null, subStepAbsorbed: false };
 };
 
 /** Terminal cancel of the unfilled remainder at the committed progress. */

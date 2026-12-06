@@ -1547,11 +1547,15 @@ describe('production startup wiring', () => {
   test('orchestrator relay sockets never echo internal exception text to a peer', () => {
     const orchestrator = readFileSync(join(repoRoot, 'core/node/orchestrator/orchestrator.ts'), 'utf8');
     const relaySocket = readFileSync(join(repoRoot, 'core/node/orchestrator/server/relay-socket.ts'), 'utf8');
+    const wsHandler = readFileSync(join(repoRoot, 'core/node/network/relay/ws-handler.ts'), 'utf8');
     expect(orchestrator).toContain('websocket: createOrchestratorRelaySocketHandlers({');
     const socket = relaySocket.slice(relaySocket.indexOf('export const createOrchestratorRelaySocketHandlers'));
-    expect(socket).toContain("ws.send(encodeMarketWireMessage({ type: 'error', error: 'Market handler exception' }));");
-    expect(socket).toContain("ws.send(serializeWsMessage({ type: 'error', error: 'Relay handler exception' }));");
+    expect(socket).toContain('handleSharedRelayMessage(');
+    expect(socket).toContain("encodeMarketWireMessage({ type: 'error', error: message })");
+    expect(wsHandler).toContain("market.encodeError('Market handler exception')");
+    expect(wsHandler).toContain("serializeWsMessage({ type: 'error', error: 'Relay handler exception' })");
     expect(socket).not.toContain("type: 'error', error: reason }");
+    expect(wsHandler).not.toContain("type: 'error', error: reason }");
   });
 
   test('hub orderbook init stops the boot unless orderbookExt committed', () => {

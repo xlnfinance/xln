@@ -1284,4 +1284,66 @@ describe('audit entity consensus and leadership regressions', () => {
 
     expect(env.pendingNetworkOutputs).toEqual([]);
   });
+
+  test('wave1: stale BFT vote returns BFT_VOTE_ALREADY_COMMITTED noop and pending handover QC verifies against handover board', async () => {
+    const four = createEntityProposalFixture('wave1-bft-fixes', 3n, ['1', '2', '3', '4']);
+    const v1 = four.createValidator('1');
+    const v2 = four.createValidator('2');
+    const v3 = four.createValidator('3');
+    const v4 = four.createValidator('4');
+    const currentBoardHash = computeAuthorityBoardHash(v1.env, v1.replica.state.config);
+
+    // 1) Stale height BFT vote returns noop BFT_VOTE_ALREADY_COMMITTED instead of committed.
+    const committedReplica: EntityReplica = {
+      ...v4.replica,
+      state: { ...v4.replica.state, height: 1, prevFrameHash: `0x${'ab'.repeat(32)}` },
+    };
+    const staleVote = await signEntityBftVote(
+      v2.env,
+      v2.signerId,
+      buildEntityBftVoteBody('prepare', four.entityId, currentBoardHash, 'genesis', 1, 0, `0x${'ab'.repeat(32)}`),
+    );
+    const staleRes = await applyEntityInput(v4.env, committedReplica, {
+      entityId: four.entityId,
+      signerId: v4.signerId,
+      bftMessage: { kind: 'vote', vote: staleVote },
+    });
+    expect(staleRes.outcome).toEqual({ kind: 'noop', reason: 'BFT_VOTE_ALREADY_COMMITTED' });
+
+    // 2) Pending handover BFT QC is verified against the pending board (invalid rejects, valid locks) instead of BFT_QC_BOARD_WAIT.
+    const handoverBoard = {
+      mode: v4.replica.state.config.mode,
+      threshold: 2n,
+      validators: [v1.signerId, v2.signerId, v3.signerId],
+      shares: { [v1.signerId]: 1n, [v2.signerId]: 1n, [v3.signerId]: 1n },
+    };
+    const handoverBoardHash = computeAuthorityBoardHash(v1.env, handoverBoard);
+    const handoverFrameHash = `0x${'cd'.repeat(32)}`;
+    const handoverTx = { type: 'boardHandover' as const, data: { board: handoverBoard } };
+    const forgedQcRes = await applyEntityInput(v4.env, { ...four.createValidator('4').replica, mempool: [handoverTx] }, {
+      entityId: four.entityId,
+      signerId: v4.signerId,
+      bftMessage: { kind: 'qc', qc: buildEntityBftQC(
+        buildEntityBftVoteBody('prepare', four.entityId, handoverBoardHash, 'genesis', 1, 0, handoverFrameHash),
+        new Map([[v1.signerId, `0x${'11'.repeat(65)}`], [v2.signerId, `0x${'22'.repeat(65)}`]]),
+      ) },
+    });
+    expect(forgedQcRes.outcome).toEqual({ kind: 'rejected', code: 'BFT_QC_INVALID' });
+
+    const handoverBody = buildEntityBftVoteBody('prepare', four.entityId, handoverBoardHash, 'genesis', 1, 0, handoverFrameHash);
+    const digest = hashEntityBftVoteBody(handoverBody);
+    const validHandoverQC = buildEntityBftQC(
+      handoverBody,
+      new Map([
+        [v1.signerId, signAccountFrame(v1.env, v1.signerId, digest)],
+        [v2.signerId, signAccountFrame(v2.env, v2.signerId, digest)],
+      ]),
+    );
+    const validQcRes = await applyEntityInput(v4.env, { ...four.createValidator('4').replica, mempool: [handoverTx] }, {
+      entityId: four.entityId,
+      signerId: v4.signerId,
+      bftMessage: { kind: 'qc', qc: validHandoverQC },
+    });
+    expect(validQcRes.workingReplica.lockedQC?.frameHash.toLowerCase()).toBe(handoverFrameHash.toLowerCase());
+  });
 });

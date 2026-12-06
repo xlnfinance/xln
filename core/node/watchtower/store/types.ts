@@ -52,6 +52,7 @@ export type StoredBoardExpiryStartRecord = {
   depositoryAddress: string;
   watchedEntityId: string;
   counterentity: string;
+  retiredEntityId?: string;
   retiredBoardHash: string;
   expiryWindowSeconds: number;
   appointmentSequence: number;
