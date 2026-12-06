@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XLN signature compatibility probe</title>
+<main>
+  <h1>XLN signature compatibility probe</h1>
+  <p>Sign local test data in MetaMask to see whether the current XLN verifiers accept it.</p>
+  <button id="connect">Connect local MetaMask account</button>
+  <p id="status" role="status">Waiting for wallet connection.</p>
+  <div id="cases"></div>
+</main>
+<script type="module">
+  const config = await (await fetch('/vectors')).json();
+  const status = document.querySelector('#status');
+  const show = text => { status.textContent = text; };
+  const buttons = [];
+  let account;
+  for (const { id, label, payload } of config.vectors) {
+    const button = document.createElement('button');
+    const output = document.createElement('output');
+    button.textContent = label;
+    button.disabled = true;
+    output.id = id;
+    button.onclick = async () => {
+      button.disabled = true;
+      output.dataset.state = 'pending';
+      try {
+        output.textContent = await ethereum.request({
+          method: 'eth_signTypedData_v4', params: [account, JSON.stringify(payload)],
+        });
+        output.dataset.state = 'signed';
+      } catch (error) {
+        output.textContent = error.message;
+        output.dataset.state = 'rejected';
+      }
+    };
+    buttons.push(button);
+    document.querySelector('#cases').append(button, output);
+  }
+  document.querySelector('#connect').onclick = async () => {
+    try {
+      const chainId = '0x' + config.chainId.toString(16);
+      if (await ethereum.request({ method: 'eth_chainId' }) !== chainId) {
+        await ethereum.request({ method: 'wallet_addEthereumChain', params: [{
+          chainId, chainName: 'XLN Signature Anvil',
+          nativeCurrency: { name: 'Test Ether', symbol: 'ETH', decimals: 18 },
+          rpcUrls: [location.origin + '/rpc'],
+        }] });
+        if (await ethereum.request({ method: 'eth_chainId' }) !== chainId) {
+          await ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId }] });
+        }
+      }
+      if (await ethereum.request({ method: 'eth_chainId' }) !== chainId) throw Error('Select the local test chain.');
+      [account] = await ethereum.request({ method: 'eth_requestAccounts' });
+      if (account.toLowerCase() !== config.signer.toLowerCase()) throw Error('Select the designated local fixture.');
+      for (const button of buttons) button.disabled = false;
+      show('Local MetaMask account connected.');
+    } catch (error) { show(error.message); }
+  };
+</script>

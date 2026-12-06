@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wallet approval prototype</title>
+<style>
+  body { margin: 4rem auto; max-width: 42rem; padding: 0 1rem; color: #172338; background: #f7f8fb; font: 16px/1.6 system-ui, sans-serif; }
+  h1 { margin: 0; letter-spacing: -.035em; line-height: 1.15; }
+  button { margin: .4rem .4rem .4rem 0; font: inherit; color: white; background: #2947b2; border: 0; border-radius: .45rem; padding: .6rem 1rem; cursor: pointer; }
+  button:disabled { opacity: .52; cursor: default; }
+  dt { font-weight: 600; } dd { margin: 0 0 .75rem; overflow-wrap: anywhere; }
+  dl { padding: 1rem; background: white; border: 1px solid #dce1ee; border-radius: .6rem; }
+</style>
+<main>
+  <h1>Wallet approval prototype</h1>
+  <p>Approve 1 test USDC on local Anvil. The server records the signed transaction before sending it to the chain.</p>
+  <button id="connect">Connect test wallet</button>
+  <button id="approve" disabled>Approve 1 test USDC</button>
+  <button id="refresh">Refresh status</button>
+  <p id="message" role="status">Connect the designated test wallet.</p>
+  <dl>
+    <dt>Wallet</dt><dd id="wallet">Waiting</dd>
+    <dt>Runtime height</dt><dd id="height">Waiting</dd>
+    <dt>Committed hash</dt><dd id="hash">Waiting</dd>
+    <dt>Gateway stage</dt><dd id="stage">Waiting</dd>
+  </dl>
+</main>
+<script type="module">
+  const elements = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
+  const show = value => { elements.message.textContent = value; };
+  const refresh = async () => {
+    const response = await fetch('/status', { cache: 'no-store' });
+    if (!response.ok) throw Error('Status unavailable');
+    const state = await response.json();
+    elements.height.textContent = state.height;
+    elements.hash.textContent = state.hash ?? 'Awaiting approval';
+    elements.stage.textContent = state.events.at(-1)?.phase ?? 'Ready';
+    return state;
+  };
+  let account;
+  elements.refresh.onclick = () => refresh().catch(error => show(error.message));
+  elements.connect.onclick = async () => {
+    try {
+      if (typeof window.ethereum?.request !== 'function') throw Error('The test provider is unavailable.');
+      const state = await refresh();
+      const chain = '0x' + state.chainId.toString(16);
+      if (await ethereum.request({ method: 'eth_chainId' }) !== chain) {
+        show('Waiting for local network approval.');
+        await ethereum.request({ method: 'wallet_addEthereumChain', params: [{ chainId: chain, chainName: 'XLN Approval Anvil', nativeCurrency: { name: 'Test Ether', symbol: 'ETH', decimals: 18 }, rpcUrls: [location.origin + '/rpc'] }] });
+        if (await ethereum.request({ method: 'eth_chainId' }) !== chain) {
+          await ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: chain }] });
+        }
+        if (await ethereum.request({ method: 'eth_chainId' }) !== chain) throw Error('Select XLN Approval Anvil in the wallet.');
+      }
+      show('Waiting for account access.');
+      [account] = await ethereum.request({ method: 'eth_requestAccounts' });
+      if (account.toLowerCase() !== state.payer) throw Error('Select the designated local test account.');
+      elements.wallet.textContent = account;
+      elements.approve.disabled = Boolean(state.hash);
+      show('Local test wallet connected.');
+    } catch (error) { show(error.message); }
+  };
+  elements.approve.onclick = async () => {
+    elements.approve.disabled = true;
+    try {
+      const state = await refresh();
+      if (state.hash) throw Error('The approval already has a committed hash.');
+      const chain = '0x' + state.chainId.toString(16);
+      if (await ethereum.request({ method: 'eth_chainId' }) !== chain) throw Error('Select the local test network.');
+      show('Waiting for the approval transaction.');
+      const hash = await ethereum.request({ method: 'eth_sendTransaction', params: [{ from: account, to: state.token, data: state.call, value: '0x0', gas: '0x186a0', nonce: '0x' + state.nonce.toString(16) }] });
+      show('RPC accepted ' + hash);
+      await refresh();
+    } catch (error) { show(error.message); }
+  };
+  await refresh().catch(error => show(error.message));
+</script>
