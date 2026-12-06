@@ -489,5 +489,21 @@ describe('frozen AccountState dispute arguments', () => {
     expect(decoded.swapFills.map(fill => ({ give: BigInt(fill.give), want: BigInt(fill.want) }))).toEqual([
       { give: 3_000n, want: 8_700n },
     ]);
+
+    // Over-limit executionGiveAmount (> maxGive) is dropped rather than emitted.
+    account.mempool = [
+      {
+        type: 'swap_resolve',
+        data: {
+          offerId: 'sell-improved',
+          fillRatio: 65_535,
+          executionGiveAmount: 3_001n,
+          executionWantAmount: 9_000n,
+          cancelRemainder: true,
+        },
+      },
+    ];
+    const dropped = buildDisputeArgumentsFromState(account, { secretsSide: 'right' }, []);
+    expect(dropped.rightArguments).toBe('0x');
   });
 });

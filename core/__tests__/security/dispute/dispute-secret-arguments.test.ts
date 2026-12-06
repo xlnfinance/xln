@@ -471,8 +471,8 @@ describe('audit dispute and HTLC regressions', () => {
         type: 'CounterDisputeRegistered',
         blockNumber: 2,
         data: {
-          sender: auditPeerId,
-          counterentity: auditHubId,
+          sender: auditHubId,
+          counterentity: auditPeerId,
           nonce: '2',
           proposerIsLeft: true,
           proofbodyHash: hashProofBodyStruct(counterProofbody),

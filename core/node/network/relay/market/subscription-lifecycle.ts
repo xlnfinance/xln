@@ -70,7 +70,6 @@ export const cleanupSubscription = <WS extends MarketSocket>(
   context: MarketSubscriptionContext<WS>,
   ws: WS,
 ): void => {
-  context.snapshotRequestsInFlight.delete(ws);
   if (context.subscriptions.delete(ws)) {
     context.limiter.remove(context.options.getClientIp(ws));
   }

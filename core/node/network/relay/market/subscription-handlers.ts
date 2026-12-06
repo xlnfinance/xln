@@ -148,14 +148,20 @@ const handleSubscribe = async <WS extends MarketSocket>(
   subscriptions.set(ws, subscription);
   ensurePublisher(context);
   sendSubscriptionAck(ws, message.id, subscription);
-  context.snapshotRequestsInFlight.add(ws);
+  const token = Symbol('market-subscribe');
+  context.snapshotRequestsInFlight.set(ws, token);
   try {
     const sentAny = await sendSnapshot(context, ws, subscription);
+    if (context.subscriptions.get(ws) !== subscription) return;
     if (!sentAny) sendNoMarketStatus(ws, subscription, message.id);
   } catch (error) {
-    handleSnapshotFailure(context, ws, message, message.id, error);
+    if (context.subscriptions.get(ws) === subscription) {
+      handleSnapshotFailure(context, ws, message, message.id, error);
+    }
   } finally {
-    context.snapshotRequestsInFlight.delete(ws);
+    if (context.snapshotRequestsInFlight.get(ws) === token) {
+      context.snapshotRequestsInFlight.delete(ws);
+    }
   }
 };
 
@@ -204,9 +210,11 @@ const handleSnapshotRequest = async <WS extends MarketSocket>(
     sendError(ws, message.id, 'Market snapshot request already in flight', 'E_RATE_LIMITED');
     return;
   }
-  context.snapshotRequestsInFlight.add(ws);
+  const token = Symbol('market-snapshot');
+  context.snapshotRequestsInFlight.set(ws, token);
   try {
     const sentAny = await sendSnapshot(context, ws, existing);
+    if (context.subscriptions.get(ws) !== existing) return;
     if (!sentAny) sendNoMarketStatus(ws, existing, message.id);
     ws.send(encodeMarketWireMessage({
       type: 'ack',
@@ -214,9 +222,13 @@ const handleSnapshotRequest = async <WS extends MarketSocket>(
       status: 'market_snapshot_sent',
     }));
   } catch (error) {
-    handleSnapshotFailure(context, ws, message, message.id, error);
+    if (context.subscriptions.get(ws) === existing) {
+      handleSnapshotFailure(context, ws, message, message.id, error);
+    }
   } finally {
-    context.snapshotRequestsInFlight.delete(ws);
+    if (context.snapshotRequestsInFlight.get(ws) === token) {
+      context.snapshotRequestsInFlight.delete(ws);
+    }
   }
 };
 

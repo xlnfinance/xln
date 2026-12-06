@@ -13,6 +13,7 @@ import {
   deserializeWsMessage,
   hashHelloMessage,
   hashRuntimeWsFrame,
+  MAX_WS_PREAUTH_MESSAGE_BYTES,
   serializeWsMessage,
   type RuntimeWsMessage,
 } from '../../node/network/p2p/ws-protocol';
@@ -343,29 +344,81 @@ describe('Wave 3 networking hardening regressions', () => {
     await Promise.allSettled(pending);
     expect(overflowClosed.some(entry => entry.code === 4008 && entry.reason === 'inbound-queue-overflow')).toBe(true);
 
-    // A single large frame (> 32 MiB) on an idle queue is NOT rejected as queue overflow.
-    const singleLargeClosed: Array<{ code?: number; reason?: string }> = [];
-    const singleLargeWs = {
+    // Pre-auth >64 KiB string/binary frames reject at enqueue before allocating/queuing.
+    const preauthClosed: Array<{ code?: number; reason?: string }> = [];
+    const preauthWs = {
       readyState: 1,
       send: () => true,
       close: (code?: number, reason?: string) => {
-        singleLargeWs.readyState = 3;
-        singleLargeClosed.push({ code, reason });
+        preauthWs.readyState = 3;
+        preauthClosed.push({ code, reason });
       },
     };
-    await route.websocket.message(singleLargeWs, Buffer.alloc(33 * 1024 * 1024, 0x42)).catch(() => undefined);
-    expect(singleLargeClosed.some(entry => entry.code === 4008 && entry.reason === 'inbound-queue-overflow')).toBe(false);
+    await route.websocket.message(preauthWs, 'x'.repeat(MAX_WS_PREAUTH_MESSAGE_BYTES + 1));
+    expect(preauthClosed).toEqual([{ code: 4008, reason: 'preauth-message-too-large' }]);
 
+    // A single valid authenticated binary frame (>32 MiB) on an idle queue is delivered cleanly (not closed 4008).
+    const largeTs = ts0 + 50;
+    const largeDebugBase: RuntimeWsMessage = {
+      type: 'debug_event',
+      id: 'large-auth-debug',
+      from: clientRuntimeId,
+      fromEncryptionPubKey: clientPubHex,
+      payload: { data: new Uint8Array(33 * 1024 * 1024) },
+      timestamp: largeTs,
+    };
+    const largeDebugFrame = serializeWsMessage({
+      ...largeDebugBase,
+      auth: {
+        nonce: goodChallenge.challenge,
+        timestamp: largeTs,
+        signature: signDigest(clientSeed, '1', hashRuntimeWsFrame(largeDebugBase, goodChallenge.audience, goodChallenge.challenge, largeTs)),
+      },
+    });
+    expect(largeDebugFrame.byteLength).toBeGreaterThan(32 * 1024 * 1024);
+    await route.websocket.message(goodWs, largeDebugFrame);
+    expect(goodClosed).toEqual([]);
+
+    // Authenticated queue backlog >32 MiB closes cleanly with 4008 inbound-queue-overflow.
+    const byteClientSeed = 'wave3-direct-client-bytecap';
+    const byteRuntimeId = deriveSignerAddressSync(byteClientSeed, '1').toLowerCase();
+    const bytePubHex = pubKeyToHex(deriveEncryptionKeyPair(byteClientSeed).publicKey);
+    const byteChallenge = { challenge: '', audience: '' };
     const byteClosed: Array<{ code?: number; reason?: string }> = [];
     const byteWs = {
       readyState: 1,
-      send: () => true,
+      send: (raw: string | Uint8Array) => {
+        const msg = deserializeWsMessage(raw);
+        if (msg.type === 'hello_challenge') {
+          byteChallenge.challenge = msg.challenge ?? '';
+          byteChallenge.audience = msg.audience ?? '';
+        }
+        return true;
+      },
       close: (code?: number, reason?: string) => {
         byteWs.readyState = 3;
         byteClosed.push({ code, reason });
       },
     };
-    const bigPayload = Buffer.alloc(10 * 1024 * 1024, 0x41);
+    route.websocket.open(byteWs);
+    const byteHelloTs = Date.now();
+    await route.websocket.message(byteWs, serializeWsMessage({
+      type: 'hello',
+      from: byteRuntimeId,
+      fromEncryptionPubKey: bytePubHex,
+      timestamp: byteHelloTs,
+      audience: byteChallenge.audience,
+      auth: {
+        nonce: byteChallenge.challenge,
+        timestamp: byteHelloTs,
+        signature: signDigest(
+          byteClientSeed,
+          '1',
+          hashHelloMessage(byteRuntimeId, bytePubHex, byteHelloTs, byteChallenge.challenge, byteChallenge.audience),
+        ),
+      },
+    }));
+    const bigPayload = Buffer.alloc(12 * 1024 * 1024, 0x41);
     const bytePending: Array<Promise<void>> = [];
     for (let index = 0; index < 4; index += 1) {
       bytePending.push(route.websocket.message(byteWs, bigPayload).catch(() => undefined));
@@ -447,7 +500,7 @@ describe('Wave 3 networking hardening regressions', () => {
       publisherInFlight: false,
       tradeObservations: new Map(),
       inFlightFetches: new Map(),
-      snapshotRequestsInFlight: new Set(),
+      snapshotRequestsInFlight: new Map(),
     };
     const subA = { followsConnectedHubs: true, hubIds: new Set([hubEntityId]), pairIds: new Set(['2/1', '1/2']), depth: 10, seq: 0 };
     const subB = { followsConnectedHubs: true, hubIds: new Set([hubEntityId]), pairIds: new Set(['1/2', '2/1']), depth: 10, seq: 0 };
@@ -525,7 +578,17 @@ describe('Wave 3 networking hardening regressions', () => {
     releaseFetch();
     await Promise.all([reqOne, reqTwo, reqDup, subOverlap]);
 
-    // Completing the request clears the per-socket in-flight set cleanly without permanent lockup.
+    // Unsubscribe mid-flight must NOT clear the in-flight socket lock early before the fetch finishes.
+    const unsubOverlap = stack.handleMessage(wsOne, { type: 'market_snapshot_request', id: 'r1-unsub' });
+    await Bun.sleep(5);
+    await stack.handleMessage(wsOne, { type: 'market_unsubscribe', id: 'u1-mid' });
+    const countBeforeReSub = sentOne.length;
+    await stack.handleMessage(wsOne, { type: 'market_subscribe', id: 's1-during-unsub', pairs: ['1/2'], depth: 10 });
+    expect(sentOne.slice(countBeforeReSub).some(msg => msg.includes('"E_RATE_LIMITED"'))).toBe(true);
+    releaseFetch();
+    await unsubOverlap;
+
+    // Completing the request clears the per-socket in-flight token cleanly without permanent lockup.
     const sentBeforeRetry = sentOne.length;
     const postSub = stack.handleMessage(wsOne, { type: 'market_subscribe', id: 's1-after', replace: true, pairs: ['1/2'], depth: 10 });
     await Bun.sleep(5);

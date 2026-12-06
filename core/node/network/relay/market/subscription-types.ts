@@ -51,7 +51,7 @@ export type MarketSubscriptionContext<WS extends MarketSocket> = {
   publisherInFlight: boolean;
   tradeObservations: RelayTradeObservationStore;
   inFlightFetches: Map<string, Promise<MarketSnapshotPayload[]>>;
-  snapshotRequestsInFlight: Set<WS>;
+  snapshotRequestsInFlight: Map<WS, symbol>;
 };
 
 type MarketPublishMessage = { type: 'market_publish' };

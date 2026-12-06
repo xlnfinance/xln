@@ -272,10 +272,7 @@ const RUNTIME_WS_MESSAGE_TYPES = new Set<RuntimeWsMessageType>([
   'pong',
 ]);
 
-const wsMessageByteLength = (raw: string | Buffer | Uint8Array | ArrayBuffer): number => {
-  if (typeof raw === 'string') return new TextEncoder().encode(raw).byteLength;
-  return raw.byteLength;
-};
+const wsMessageByteLength = (raw: Buffer | Uint8Array | ArrayBuffer): number => raw.byteLength;
 
 export const toRuntimeWsBytes = (raw: string | Buffer | Uint8Array | ArrayBuffer): Uint8Array => {
   if (typeof raw === 'string') throw new Error('WS_WIRE_BINARY_REQUIRED');
@@ -381,13 +378,13 @@ export const deserializeWsMessage = (
   raw: string | Buffer | Uint8Array | ArrayBuffer,
   ingress?: Readonly<{ authenticated: boolean }>,
 ): RuntimeWsMessage => {
+  if (typeof raw === 'string') throw new Error('WS_WIRE_BINARY_REQUIRED');
   const byteLength = wsMessageByteLength(raw);
   if (ingress && !ingress.authenticated && byteLength > MAX_WS_PREAUTH_MESSAGE_BYTES) {
     throw new Error(`WS_MESSAGE_TOO_LARGE_PREAUTH:bytes=${byteLength}:max=${MAX_WS_PREAUTH_MESSAGE_BYTES}`);
   }
   const maxBytes = resolveRuntimeWsMaxMessageBytes();
   if (byteLength > maxBytes) throw new Error(`WS_MESSAGE_TOO_LARGE:bytes=${byteLength}:max=${maxBytes}`);
-  if (typeof raw === 'string') throw new Error('WS_WIRE_BINARY_REQUIRED');
   const bytes = toRuntimeWsBytes(raw);
   return stripRuntimeWsEnvelope(runtimeWsEnvelopeCodec.decode(bytes));
 };

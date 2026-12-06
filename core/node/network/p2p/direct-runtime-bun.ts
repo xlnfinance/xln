@@ -26,6 +26,7 @@ import {
   hashRuntimeWsFrame,
   deriveRuntimeWsSessionKeys,
   macRuntimeWsFrame,
+  MAX_WS_PREAUTH_MESSAGE_BYTES,
   type RuntimeWsSessionKeys,
   makeMessageId,
   resolveRuntimeWsMaxMessageBytes,
@@ -1068,6 +1069,19 @@ const enqueueDirectMessage = (
 ): Promise<void> => {
   const session = ensureSession(context, ws);
   if (session.terminated) return Promise.resolve();
+  if (
+    !session.handshakeDone
+    && (typeof raw === 'string'
+      ? raw.length > MAX_WS_PREAUTH_MESSAGE_BYTES || Buffer.byteLength(raw) > MAX_WS_PREAUTH_MESSAGE_BYTES
+      : raw.byteLength > MAX_WS_PREAUTH_MESSAGE_BYTES)
+  ) {
+    directWsLog.warn('wire_message.preauth_oversize', {
+      runtimeId: session.runtimeId ?? null,
+      maxPreauthBytes: MAX_WS_PREAUTH_MESSAGE_BYTES,
+    });
+    closePeerSession(context, session, 4008, 'preauth-message-too-large');
+    return Promise.resolve();
+  }
   const frameBytes = typeof raw === 'string' ? Buffer.byteLength(raw) : raw.byteLength;
   if (
     session.pendingInboundCount >= MAX_PENDING_INBOUND_FRAMES
