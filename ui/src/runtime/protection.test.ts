@@ -119,6 +119,27 @@ describe('acceptProtectionReceipt cryptographic signature binding', () => {
       const reactOk = await resolveProtectedEntities(env, seed, seq5Fetch);
       expect(reactOk.errors).toEqual([]);
       expect(reactOk.entities[0]?.watchtowerMinSequence).toBe(5);
+
+      // Truncated non-32-byte ABI return ('0x00') must fail closed instead of coercing to 0n.
+      const truncatedFetch = (async () =>
+        new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x00' }), { status: 200 })) as unknown as typeof fetch;
+      const reactTruncated = await resolveProtectedEntities(env, seed, truncatedFetch);
+      expect(reactTruncated.entities).toEqual([]);
+      expect(reactTruncated.errors[0]).toContain('WATCHTOWER_MIN_SEQUENCE_RESULT_INVALID');
+
+      // Missing EntityRegistry address must fail closed rather than defaulting sequence to 0.
+      const envNoRegistry = {
+        state: {
+          jReplicas: new Map([[
+            'primary',
+            { name: 'primary', chainId: 31337, rpcs: ['http://127.0.0.1:8545'], depositoryAddress, contracts: { depository: depositoryAddress } },
+          ]]),
+          eReplicas: env.state.eReplicas,
+        },
+      } as unknown as RuntimeReplica;
+      const reactMissingReg = await resolveProtectedEntities(envNoRegistry, seed, seq5Fetch);
+      expect(reactMissingReg.entities).toEqual([]);
+      expect(reactMissingReg.errors[0]).toContain('WATCHTOWER_MIN_SEQUENCE_REGISTRY_MISSING');
     } finally {
       (globalThis as { window?: unknown }).window = prevWindow;
     }

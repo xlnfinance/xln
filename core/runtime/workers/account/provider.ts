@@ -156,7 +156,7 @@ const collectExtraCertifiedBoards = (
     const value = stack.pop();
     if (value === null || value === undefined) continue;
     if (typeof value === 'string') {
-      if (value.length <= 200 || !value.startsWith('0x')) continue;
+      if (value.length <= 200 || (!value.startsWith('0x') && !value.startsWith('0X'))) continue;
       try {
         const envelope = decodeHankoEnvelope(value as HankoString);
         if (envelope.claims.length > 1) {

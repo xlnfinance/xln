@@ -586,6 +586,16 @@ describe('TS Account worker engine parity with canonical sequential transitions'
     });
     expect(workerRes).toEqual({ valid: true, entityId: parentEntityId });
     expect(workerRes).toEqual(inlineRes);
+
+    const upperNestedHanko = `0X${nestedHanko.slice(2)}`;
+    const workerUpperRes = await workerCtx.verifyHanko(upperNestedHanko, digestHex, parentEntityId, {
+      registeredBoardHash: parentBoardHash,
+      allowPreviousBoard: false,
+    });
+    expect(workerUpperRes).toEqual({ valid: true, entityId: parentEntityId });
+    const { readFileSync } = await import('node:fs');
+    const providerSrc = readFileSync('core/runtime/workers/account/provider.ts', 'utf8');
+    expect(providerSrc).toContain("!value.startsWith('0x') && !value.startsWith('0X')");
   });
 
   test('sequential baseline admits the local admission fixtures', async () => {

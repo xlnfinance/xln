@@ -265,6 +265,25 @@ export type BackupResult = { url: string; receipt: TowerReceiptV1 | null; error:
  * tower so the screen can show exactly which of them accepted it; a tower that
  * refuses is reported, never swallowed.
  */
+export function assertBackupTowerReceipt(
+  raw: unknown,
+  expected: { height: number; bundleHash: string },
+): TowerReceiptV1 {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('TOWER_RECEIPT_MISSING');
+  }
+  const receipt = raw as Record<string, unknown>;
+  if (Number(receipt['height']) !== expected.height) {
+    throw new Error(`TOWER_RECEIPT_HEIGHT_MISMATCH:expected=${expected.height}:received=${String(receipt['height'])}`);
+  }
+  const expectedHash = expected.bundleHash.trim().toLowerCase();
+  const receiptHash = String(receipt['bundleHash'] || '').trim().toLowerCase();
+  if (!expectedHash || !receiptHash || receiptHash !== expectedHash) {
+    throw new Error(`TOWER_RECEIPT_HASH_MISMATCH:expected=${expectedHash}:received=${receiptHash || 'missing'}`);
+  }
+  return raw as TowerReceiptV1;
+}
+
 export async function backupToTowers(
   xln: XLNModule,
   env: RuntimeReplica,
@@ -296,9 +315,11 @@ export async function backupToTowers(
         );
         if (!response.ok || payload['ok'] !== true)
           throw new Error(String(payload['error'] || `HTTP_${response.status}`));
-        const receipt = payload['receipt'];
-        if (!receipt) throw new Error('TOWER_RECEIPT_MISSING');
-        return { url, receipt: receipt as TowerReceiptV1, error: null };
+        const receipt = assertBackupTowerReceipt(payload['receipt'], {
+          height: encrypted.height,
+          bundleHash: encrypted.bundleHash,
+        });
+        return { url, receipt, error: null };
       } catch (error) {
         return { url, receipt: null, error: error instanceof Error ? error.message : String(error) };
       }

@@ -55,6 +55,7 @@ const rewindOwnProposalProofCursors = (
   account: AccountReplica,
   draft: AccountDraftReplica,
   role: CommitAccountFrameTransitionOptions['role'],
+  settlementNonce: number,
 ): RewoundProposalProofCursors | undefined => {
   if (role !== 'proposer/commit') return undefined;
   const pendingNonce = account.pendingAccountInput?.proposal?.disputeHanko?.proofNonce;
@@ -62,6 +63,7 @@ const rewindOwnProposalProofCursors = (
     typeof pendingNonce !== 'number'
     || !Number.isSafeInteger(pendingNonce)
     || pendingNonce <= 0
+    || settlementNonce !== pendingNonce
     || draft.currentDisputeProofNonce !== pendingNonce
     || draft.proofHeader.nextProofNonce !== pendingNonce + 1
   ) {
@@ -117,7 +119,7 @@ export const commitAccountFrameTransition = async (
     await timePerfPhase('account.commit.applyTxs', async () => {
       for (const tx of frame.accountTxs) {
         const savedProofCursors = tx.type === 'settle_transition' && tx.data.kind === 'hanko'
-          ? rewindOwnProposalProofCursors(account, draft, options.role)
+          ? rewindOwnProposalProofCursors(account, draft, options.role, tx.data.settlementNonce)
           : undefined;
         let result: Awaited<ReturnType<typeof applyAccountTx>>;
         try {

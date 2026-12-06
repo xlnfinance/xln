@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { classifyRuntimeRecoveryDiscoveryFailure, recoveryFailureErrorText } from '@xln/core/node/storage/recovery/discovery/failures';
+import { assertBackupTowerReceipt } from './recovery';
 import { recoveryDiscoveryError } from './recovery-failure';
 
 function explain(...messages: string[]): string {
@@ -52,12 +53,31 @@ test('saved vault unlock fails closed on evicted local state and failed creation
   expect(hostedSource).toContain('if (options.requireExistingLocalState && !options.recovery && !stack?.preflight?.resetPerformed)');
   expect(hostedSource).toContain("WALLET_LOCAL_STATE_MISSING: Local wallet state was cleared on this browser.");
   expect(hostedSource).toContain('if (createdNewVault) {');
-  expect(hostedSource).toContain('await useApp.getState().removeVault(options.vaultId).catch(() => undefined);');
-  expect(gateSource).toContain('requireExistingLocalState: true,');
-  expect(passwordEntrySource.indexOf('await onOpen(resolvedSeed)')).toBeLessThan(
-    passwordEntrySource.indexOf('await savePasswordVault(id, seed, secret)'),
+  expect(hostedSource).toContain(
+    'await useApp.getState().removeVault(options.vaultId, { preservePasswordVault: true }).catch(() => undefined);',
   );
+  expect(gateSource).toContain('requireExistingLocalState: true,');
+  expect(gateSource).toContain("(await getXLN()).clearSignerKeys(result.mnemonic);");
+  expect(gateSource).toContain('persistPassword: \'after-open\' as const');
+  expect(passwordEntrySource).toContain("persistPassword === 'after-open'");
+  expect(passwordEntrySource).toContain('(await getXLN()).clearSignerKeys(seed);');
+  expect(passwordEntrySource).toContain('await savePasswordVault(id, seed, secret);');
   expect(gateSource.indexOf('await bootHostedVault(result.mnemonic')).toBeLessThan(
     gateSource.indexOf('await savePasswordVault(vaultId, result.mnemonic, secret)'),
   );
+});
+
+test('React blind backup tower receipt rejects missing, stale-height, or mismatched-hash receipts', () => {
+  const hash = `0x${'ab'.repeat(32)}`;
+  expect(() => assertBackupTowerReceipt(undefined, { height: 10, bundleHash: hash })).toThrow('TOWER_RECEIPT_MISSING');
+  expect(() => assertBackupTowerReceipt({ height: 9, bundleHash: hash }, { height: 10, bundleHash: hash })).toThrow(
+    'TOWER_RECEIPT_HEIGHT_MISMATCH',
+  );
+  expect(() =>
+    assertBackupTowerReceipt({ height: 10, bundleHash: `0x${'cd'.repeat(32)}` }, { height: 10, bundleHash: hash }),
+  ).toThrow('TOWER_RECEIPT_HASH_MISMATCH');
+  expect(assertBackupTowerReceipt({ height: 10, bundleHash: hash.toUpperCase() }, { height: 10, bundleHash: hash })).toEqual({
+    height: 10,
+    bundleHash: hash.toUpperCase(),
+  } as never);
 });

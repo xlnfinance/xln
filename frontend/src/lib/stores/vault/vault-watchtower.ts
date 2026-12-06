@@ -67,23 +67,29 @@ export async function collectWatchedEntities(
     const rpcUrl = resolveRpcUrl(rpcBase);
 
     let watchtowerMinSequence: number | undefined;
-    if (entityRegistryAddress) {
-      try {
-        const minSeq = await readOnchainWatchtowerMinSequence(
-          rpcUrl,
-          entityRegistryAddress,
-          entityId,
-          fetchFn,
-        );
-        if (minSeq > 0) watchtowerMinSequence = minSeq;
-      } catch (error) {
-        failures.push({
-          entityId,
-          counterpartyId: '*',
-          error: error instanceof Error ? error.message : String(error),
-        });
-        continue;
-      }
+    if (!entityRegistryAddress) {
+      failures.push({
+        entityId,
+        counterpartyId: '*',
+        error: 'WATCHTOWER_MIN_SEQUENCE_REGISTRY_MISSING',
+      });
+      continue;
+    }
+    try {
+      const minSeq = await readOnchainWatchtowerMinSequence(
+        rpcUrl,
+        entityRegistryAddress,
+        entityId,
+        fetchFn,
+      );
+      if (minSeq > 0) watchtowerMinSequence = minSeq;
+    } catch (error) {
+      failures.push({
+        entityId,
+        counterpartyId: '*',
+        error: error instanceof Error ? error.message : String(error),
+      });
+      continue;
     }
 
     entities.push({

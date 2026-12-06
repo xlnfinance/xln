@@ -28,4 +28,10 @@ describe('deploy version policy', () => {
     expect(resolveDeployVersionAction('same', 'same', true, false)).toBe('continue');
     expect(resolveDeployVersionAction('', 'new', true, false)).toBe('persist-current');
   });
+
+  test('Svelte layout persistDeployVersion never promotes an existing non-ephemeral store to ephemeral', async () => {
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync('frontend/src/routes/app/+layout.svelte', 'utf8');
+    expect(source).toContain('const safeEphemeral = ephemeralTestnet && (!storedVersion || storedEphemeral);');
+  });
 });

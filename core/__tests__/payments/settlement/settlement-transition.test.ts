@@ -2800,4 +2800,95 @@ describe('atomic settlement Account transition', () => {
     expect(liveRight.proofHeader.nextProofNonce).toBeGreaterThanOrEqual(24);
     expect(liveRight.state.settlementWorkspace?.nonceAtSign).toBe(23);
   });
+
+  test('proposer/commit does not rewind a reused dispute proof N when settle_transition uses N+1', async () => {
+    const env = createEmptyEnv('settlement-proposer-commit-reused-proof-nonce');
+    const jurisdiction = makeJurisdiction('settlement-transition', 31337, 'a1', 'b2');
+    const signerA = registerTestSigner(env, 'settlement-proposer-commit-reused-proof-nonce', '1');
+    const signerB = registerTestSigner(env, 'settlement-proposer-commit-reused-proof-nonce', '2');
+    const entityA = generateLazyEntityId([signerA], 1n).toLowerCase();
+    const entityB = generateLazyEntityId([signerB], 1n).toLowerCase();
+    const [leftEntity, rightEntity] = entityA < entityB ? [entityA, entityB] : [entityB, entityA];
+    const leftSigner = leftEntity === entityA ? signerA : signerB;
+    const rightSigner = rightEntity === entityA ? signerA : signerB;
+    const rightState = makeState(rightEntity, rightSigner, jurisdiction, leftEntity);
+    addReplica(env, rightState, rightSigner);
+    installProofStack(env, rightState);
+
+    const upsertTx = transition({
+      kind: 'upsert',
+      revision: 1,
+      ops: [{ type: 'r2r', tokenId: 1, amount: 4n }],
+      executorIsLeft: true,
+    });
+    expect((await applyEntityAccountTx(rightState, leftEntity, upsertTx, true, 1_000)).ok).toBe(true);
+
+    const rightAccount = forkAccountReplicaShell(rightState.accounts.get(leftEntity)!);
+    const clauseEvaluator = env.state.jReplicas.get(jurisdiction.name)!.contracts.clauseEvaluator;
+    const body = buildAccountProofBody(rightAccount, clauseEvaluator);
+    rightAccount.currentDisputeProofNonce = 25;
+    rightAccount.counterpartyDisputeProofNonce = 24;
+    rightAccount.currentDisputeProofBodyHash = body.proofBodyHash;
+    rightAccount.currentDisputeProofProposerIsLeft = false;
+    rightAccount.currentDisputeHash = keccak256('0x1234');
+    rightAccount.currentDisputeProofHanko = `0x${'77'.repeat(65)}`;
+    rightAccount.proofHeader.nextProofNonce = 26;
+    rightAccount.currentFrame.accountStateRoot = computeAccountStateRoot(rightAccount.state);
+
+    // Sync nextProofNonce in state view for buildSettlementHankoDraft (settlementNonce = 26, postProof = 27).
+    const stateAcct = openWritableEntityAccounts(rightState).getForWrite(leftEntity)!;
+    stateAcct.currentDisputeProofNonce = 25;
+    stateAcct.counterpartyDisputeProofNonce = 24;
+    stateAcct.proofHeader.nextProofNonce = 26;
+
+    const rightApproval = await handleSettleApprove(
+      rightState,
+      {
+        type: 'settle_approve',
+        data: { counterpartyEntityId: leftEntity, workspaceHash: stateAcct.state.settlementWorkspace!.workspaceHash },
+      },
+      env,
+    );
+    const rightHankoDraft = buildSettlementHankoDraft(
+      rightApproval.newState.accounts.get(leftEntity)!,
+      rightApproval.newState,
+      leftEntity,
+      env,
+    );
+    if (rightHankoDraft.tx?.type !== 'settle_transition' || rightHankoDraft.tx.data.kind !== 'hanko') {
+      throw new Error('TEST_REUSED_PROOF_HANKO_MISSING');
+    }
+    expect(rightHankoDraft.tx.data.settlementNonce).toBe(26);
+    const signedTx = await attachSettlementHankoWitness(
+      env,
+      rightApproval.newState,
+      leftEntity,
+      rightHankoDraft.tx,
+      rightHankoDraft.hashesToSign,
+      1,
+    );
+    rightAccount.mempool = [signedTx];
+
+    const rightCtx = createAccountConsensusContext(env);
+    const proposed = await proposeAccountFrame(rightCtx, rightAccount, 2_000);
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok || proposed.outcome !== 'proposed') throw new Error('TEST_REUSED_PROOF_PROPOSAL_FAILED');
+    // Unchanged proofBodyHash reuses proof nonce 25 while nextProofNonce remains 26.
+    expect(rightAccount.pendingAccountInput?.proposal?.disputeHanko?.proofNonce).toBe(25);
+    expect(rightAccount.currentDisputeProofNonce).toBe(25);
+    expect(rightAccount.proofHeader.nextProofNonce).toBe(26);
+
+    const committed = await commitAccountFrameTransition({
+      context: rightCtx,
+      account: rightAccount,
+      frame: rightAccount.pendingFrame!,
+      proposerIsLeft: false,
+      jClaimSession: createAccountJClaimSession(),
+      role: 'proposer/commit',
+    });
+    expect(committed.accountStateRoot).toBe(rightAccount.pendingFrame!.accountStateRoot);
+    expect(rightAccount.state.settlementWorkspace?.nonceAtSign).toBe(26);
+    expect(rightAccount.currentDisputeProofNonce).toBe(25);
+    expect(rightAccount.proofHeader.nextProofNonce).toBe(26);
+  });
 });

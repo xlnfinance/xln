@@ -94,10 +94,10 @@ const resolveFinalizeSubmitNotBefore = (
   const callerIsStarter = callerIsLeft === activeDispute.startedByLeft;
   const hasSelectedCounterProof = activeDispute.selectedCounterNonce !== undefined;
   const baseSubmitAt = hasPulls ? Math.max(timeoutSec, pullDeadline) + 1 : timeoutSec;
-  // Mirror Account.sol: after a counter-proof is registered, the non-starter
-  // owns an exclusive response window from max(T, pullDeadline) + 1 to submit
-  // live otherArguments before the starter may finalize with empty peer args.
-  const nonStarterGrace = hasSelectedCounterProof && callerIsStarter
+  // Mirror Court._starterMinFinalizeTime: starter grants the non-starter an
+  // exclusive response window from max(T, pullDeadline) + 1 whenever either a
+  // counter-proof was selected or the ProofBody includes Pulls.
+  const nonStarterGrace = callerIsStarter && (hasSelectedCounterProof || hasPulls)
     ? (activeDispute.startedByLeft
         ? Number(selection.finalProofbody.rightResponseSeconds || 0)
         : Number(selection.finalProofbody.leftResponseSeconds || 0))

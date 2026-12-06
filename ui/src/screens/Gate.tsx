@@ -28,7 +28,7 @@ import {
   shouldAutoResumeVault,
   type Stack,
 } from '../runtime/hosted';
-import { warmXLN } from '../runtime/xln-loader';
+import { getXLN, warmXLN } from '../runtime/xln-loader';
 import { settleStackDiscovery } from '../runtime/stack-discovery';
 import {
   FACTOR_PRESETS,
@@ -233,6 +233,7 @@ export function Gate() {
       const recovery = await recoveryFor(result.mnemonic);
       const secret = passphrase;
       setPassphrase('');
+      const hadReactVault = useApp.getState().vaults.some(v => v.id === vaultId);
       try {
         await bootHostedVault(result.mnemonic, {
           ...vaultOptions,
@@ -242,6 +243,10 @@ export function Gate() {
         await savePasswordVault(vaultId, result.mnemonic, secret);
       } catch (bootError) {
         await lockEmbeddedRuntime();
+        (await getXLN()).clearSignerKeys(result.mnemonic);
+        if (!hadReactVault) {
+          await useApp.getState().removeVault(vaultId, { preservePasswordVault: true }).catch(() => undefined);
+        }
         throw bootError;
       }
       rememberTower(vaultId);
@@ -410,6 +415,7 @@ export function Gate() {
     return (
       <PasswordEntry
         {...passwordEntry}
+        {...(passwordEntry.seed ? { persistPassword: 'after-open' as const } : {})}
         status={busyStep}
         onOpen={async seed => {
           const activeStack = stack !== undefined ? stack : await resolveCurrentStack();

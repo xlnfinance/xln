@@ -112,7 +112,7 @@ import {
   selectFinalProof,
   verifyCounterProofIdentity,
 } from './handlers/dispute/finalize-proof';
-import { proofBodyHasPulls } from './handlers/dispute/start-admission';
+import { proofBodyHasPulls, proofBodyPullDeadline } from './handlers/dispute/start-admission';
 import type { BookIntentSlotWriter } from '../books/book-intents';
 import { retireDisputedLendingClaims } from '../../books/lend/lifecycle';
 
@@ -790,10 +790,17 @@ const queueStartedProposalExit = (
   if (!active) throw new Error(`DISPUTE_EXIT_ACTIVE_MISSING:${counterpartyId}`);
   const state = context.newState;
   state.jBatchState ??= initJBatch();
-  const hasPulls = proofBodyHasPulls(
-    initialProofbody, requireAccountClauseEvaluatorAddress(context.env.state, account.state),
-  );
+  const clauseEvaluator = requireAccountClauseEvaluatorAddress(context.env.state, account.state);
+  const pullDeadline = proofBodyPullDeadline(initialProofbody, clauseEvaluator);
+  const hasPulls = pullDeadline !== undefined;
   const callerIsStarter = (account.state.leftEntity === state.entityId) === active.startedByLeft;
+  const baseSubmitAt = hasPulls ? Math.max(active.disputeTimeout, pullDeadline) + 1 : active.disputeTimeout;
+  const nonStarterGrace = callerIsStarter && hasPulls
+    ? (active.startedByLeft
+        ? Number(initialProofbody.rightResponseSeconds || 0)
+        : Number(initialProofbody.leftResponseSeconds || 0))
+    : 0;
+  const submitNotBeforeTimestamp = baseSubmitAt + nonStarterGrace;
   state.jBatchState.batch.disputeFinalizations.push({
     counterentity: counterpartyId,
     initialNonce: active.initialNonce,
@@ -804,12 +811,12 @@ const queueStartedProposalExit = (
     starterArguments: active.starterInitialArguments,
     otherArguments: callerIsStarter ? '0x' : refreshDisputeSecretArguments(
       initialProofbody, '0x', state, counterpartyId,
-      requireAccountClauseEvaluatorAddress(context.env.state, account.state),
+      clauseEvaluator,
     ),
     sig: '0x',
     startedByLeft: active.startedByLeft,
     cooperative: false,
-    ...(hasPulls || callerIsStarter ? { submitNotBeforeTimestamp: active.disputeTimeout } : {}),
+    ...(hasPulls || callerIsStarter ? { submitNotBeforeTimestamp } : {}),
   });
   encodeJBatch(state.jBatchState.batch);
   // The existing deadline hook drains this draft; no pending candidate survives.

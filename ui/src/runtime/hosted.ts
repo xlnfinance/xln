@@ -467,7 +467,7 @@ export async function openFreshTestWallet(options?: {
       ...(options?.onStep ? { onStep: options.onStep } : {}),
     });
   } catch (error) {
-    await app.removeVault(id).catch(() => undefined);
+    await app.removeVault(id, { preservePasswordVault: true }).catch(() => undefined);
     throw error;
   }
   useApp.getState().setTour({ active: false, index: 0 });
@@ -650,7 +650,7 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
     await lockEmbeddedRuntime();
     (await getXLN()).clearSignerKeys(seed);
     if (createdNewVault) {
-      await useApp.getState().removeVault(options.vaultId).catch(() => undefined);
+      await useApp.getState().removeVault(options.vaultId, { preservePasswordVault: true }).catch(() => undefined);
     }
     throw error;
   } finally {

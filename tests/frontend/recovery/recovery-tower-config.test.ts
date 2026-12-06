@@ -461,6 +461,32 @@ test('one account that cannot be appointed does not leave the other accounts unp
   expect(failedEntities.entities).toEqual([]);
   expect(failedEntities.failures).toHaveLength(1);
   expect(failedEntities.failures[0]?.error).toContain('WATCHTOWER_MIN_SEQUENCE_HTTP_FAILED:503');
+
+  // Missing EntityRegistry address also fails closed in Svelte collectWatchedEntities.
+  const jReplica = [...env.state.jReplicas.values()][0]!;
+  const cleanReplicas = new Map(env.state.eReplicas);
+  cleanReplicas.set(`${entityId}:${runtimeId}`, {
+    ...replica,
+    state: {
+      ...replica.state,
+      config: {
+        ...replica.state.config,
+        jurisdiction: { ...replica.state.config.jurisdiction!, entityRegistryAddress: '' },
+      },
+    },
+  });
+  const noRegEnv = {
+    ...env,
+    state: {
+      ...env.state,
+      jReplicas: new Map([['Local', { ...jReplica, contracts: { ...jReplica.contracts, entityRegistry: '' } }]]),
+      eReplicas: cleanReplicas,
+    },
+  } as unknown as RuntimeReplica;
+  const missingReg = await collectWatchedEntities(runtime as never, noRegEnv, originalFetch);
+  expect(missingReg.entities).toEqual([]);
+  expect(missingReg.failures).toHaveLength(1);
+  expect(missingReg.failures[0]?.error).toBe('WATCHTOWER_MIN_SEQUENCE_REGISTRY_MISSING');
 });
 
 test('tower restore checks discovery before restore to avoid expected missing-backup 404s', async () => {

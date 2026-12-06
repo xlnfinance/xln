@@ -1,16 +1,24 @@
 import { useEffect, useState } from 'react';
-import { savePasswordVault, unlockPasswordVault } from '../../../frontend/src/lib/security/passwordVault';
-import { warmXLN } from '../runtime/xln-loader';
+import {
+  hasPasswordVault,
+  removePasswordVault,
+  savePasswordVault,
+  unlockPasswordVault,
+} from '../../../frontend/src/lib/security/passwordVault';
+import { lockEmbeddedRuntime } from '../runtime/adapter';
+import { useApp } from '../runtime/store';
+import { getXLN, warmXLN } from '../runtime/xln-loader';
 
 type Props = {
   status?: string | null;
   id: string;
   name: string;
   seed?: string;
+  persistPassword?: 'before-open' | 'after-open';
   onOpen: (seed: string) => Promise<void>;
   onBack: () => void;
 };
-export function PasswordEntry({ status, id, name, seed, onOpen, onBack }: Props) {
+export function PasswordEntry({ status, id, name, seed, persistPassword = 'before-open', onOpen, onBack }: Props) {
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [busy, setBusy] = useState(false);
@@ -26,9 +34,32 @@ export function PasswordEntry({ status, id, name, seed, onOpen, onBack }: Props)
     try {
       if (seed && secret.length < 8) throw new Error('Use at least 8 characters.');
       if (seed && secret !== confirmation) throw new Error('Passwords do not match.');
-      const resolvedSeed = seed ?? (await unlockPasswordVault(id, secret));
-      await onOpen(resolvedSeed);
-      if (seed) await savePasswordVault(id, seed, secret);
+      if (!seed) {
+        const resolvedSeed = await unlockPasswordVault(id, secret);
+        await onOpen(resolvedSeed);
+      } else if (persistPassword === 'after-open') {
+        const hadReactVault = useApp.getState().vaults.some(v => v.id === id);
+        await onOpen(seed);
+        try {
+          await savePasswordVault(id, seed, secret);
+        } catch (saveError) {
+          await lockEmbeddedRuntime();
+          (await getXLN()).clearSignerKeys(seed);
+          if (!hadReactVault) {
+            await useApp.getState().removeVault(id, { preservePasswordVault: true }).catch(() => undefined);
+          }
+          throw saveError;
+        }
+      } else {
+        const hadPasswordBefore = hasPasswordVault(id);
+        await savePasswordVault(id, seed, secret);
+        try {
+          await onOpen(seed);
+        } catch (openError) {
+          if (!hadPasswordBefore) removePasswordVault(id);
+          throw openError;
+        }
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {

@@ -213,7 +213,7 @@ type AppState = {
   activeVaultId: string | null;
   addVault: (vault: VaultMeta) => void;
   finishPasswordEnrollment: (id: string) => Promise<void>;
-  removeVault: (id: string) => Promise<void>;
+  removeVault: (id: string, options?: { preservePasswordVault?: boolean }) => Promise<void>;
   setActiveVault: (id: string | null) => void;
 
   /** Unlocked seed phrases, memory only. Never persisted. */
@@ -364,10 +364,10 @@ export const useApp = create<AppState>((set, get) => ({
     const { deviceProtection: _deviceProtection, ...protectedVault } = vault;
     get().addVault(protectedVault);
   },
-  removeVault: async id => {
+  removeVault: async (id, options) => {
     const vault = get().vaults.find(v => v.id === id);
     if (vault?.deviceProtection) await deleteVaultDeviceKey(id, vault.deviceProtection);
-    removePasswordVault(id);
+    if (!options?.preservePasswordVault) removePasswordVault(id);
     const vaults = get().vaults.filter(v => v.id !== id);
     persistVaults(vaults);
     const sessionSeeds = { ...get().sessionSeeds };

@@ -106,9 +106,10 @@ export async function resolveProtectedEntities(
       const jurisdiction = [...env.state.jReplicas.values()].find(
         value => value.name === entity.entityState.config.jurisdiction?.name,
       );
-      const entityRegistry = jurisdiction?.contracts?.entityRegistry;
+      const entityRegistry = jurisdiction?.contracts?.entityRegistry
+        || entity.entityState.config.jurisdiction?.entityRegistryAddress;
       if (!entityRegistry) {
-        entities.push(entity);
+        errors.push(`${entity.entityId}:WATCHTOWER_MIN_SEQUENCE_REGISTRY_MISSING`);
         return;
       }
       try {

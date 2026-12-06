@@ -33,7 +33,7 @@ export async function readOnchainWatchtowerMinSequence(
   if (body.error) {
     throw new Error(`WATCHTOWER_MIN_SEQUENCE_RPC_ERROR:${String(body.error.message ?? body.error.code ?? 'unknown')}`);
   }
-  if (typeof body.result !== 'string' || !/^0x[0-9a-f]+$/i.test(body.result)) {
+  if (typeof body.result !== 'string' || !/^0x[0-9a-f]{64}$/i.test(body.result)) {
     throw new Error(`WATCHTOWER_MIN_SEQUENCE_RESULT_INVALID:${String(body.result)}`);
   }
   const value = BigInt(body.result);

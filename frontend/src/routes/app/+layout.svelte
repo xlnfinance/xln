@@ -333,8 +333,11 @@
 
   function persistDeployVersion(version: string, ephemeralTestnet: boolean): void {
     if (!browser || !version) return;
+    const storedVersion = readStoredDeployVersion();
+    const storedEphemeral = readStoredDeployEphemeral();
+    const safeEphemeral = ephemeralTestnet && (!storedVersion || storedEphemeral);
     localStorage.setItem(DEPLOY_VERSION_KEY, version);
-    localStorage.setItem(DEPLOY_EPHEMERAL_KEY, ephemeralTestnet ? '1' : '0');
+    localStorage.setItem(DEPLOY_EPHEMERAL_KEY, safeEphemeral ? '1' : '0');
   }
 
   function parseDeployVersionPayload(payload: unknown): DeployVersionPayload {
