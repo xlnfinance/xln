@@ -18,7 +18,6 @@ import { attachCarriedJScanTips } from '../../mempool/j-scan-carry';
 import { LIMITS } from '../../../config/constants';
 import type { FrameExecutionState } from '../intake/execution-state';
 import {
-  ACCOUNT_CAUSAL_TRACE,
   countEntityInputTxKinds,
   type RuntimeProcessProfile,
 } from '../process-profile';
@@ -87,7 +86,7 @@ export const prepareRuntimeFrameInput = async (
   }
   frame.inputForRequeue = input;
 
-  if (ACCOUNT_CAUSAL_TRACE) {
+  if (profile.observation.causalTrace) {
     const ingress = summarizeRuntimeAccountCausality(input.entityInputs);
     if (causalTraceContainsWork(ingress)) profile.metrics.accountCausality = { ingress, egress: [] };
   }

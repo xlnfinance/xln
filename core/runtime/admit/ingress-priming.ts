@@ -1,5 +1,6 @@
 import type { RuntimeReplica } from '../types';
 import type { EntityInput } from '../../entity/types';
+import { createStructuredLogger, logContained } from '../../support/logger';
 import { cryptoPoolEnabled } from '../../protocol/crypto/crypto-pool';
 import { primeInboundLayersAtIngress } from '../../books/pay/materialize-context';
 import { primeProposalHankos } from '../../entity/consensus/proposal/hanko/prime-hankos';
@@ -11,11 +12,40 @@ import { requireEntityEncryptionPrivateKey } from '../../entity/auth/crypto';
  * a pool this is a no-op. Never throws: a missing local replica or key just
  * leaves the synchronous path to do the work.
  */
+const primingLog = createStructuredLogger('runtime.ingress_priming');
+
 type PendingPrime = { txs: NonNullable<EntityInput['entityTxs']>; env: RuntimeReplica };
 const pendingByEntity = new Map<string, PendingPrime>();
 let flushScheduled = false;
 const FLUSH_AT_ITEMS = 512;
 let pendingItems = 0;
+
+/** One coalesced prime. A thrown prime or a thrown log stays inside this call. */
+export const primeEntityIngressBestEffort = (
+  entityId: string,
+  txs: NonNullable<EntityInput['entityTxs']>,
+  env: RuntimeReplica,
+): void => {
+  try {
+    void primeProposalHankos(txs, env.accountAuthorityExecutionMode === 'cutover' ? 'frame' : 'frame-and-dispute');
+    const replica = Array.from(env.state.eReplicas.values()).find(
+      candidate => candidate.entityId.toLowerCase() === entityId,
+    );
+    if (!replica) return;
+    primeInboundLayersAtIngress({
+      state: replica.state,
+      proposalTxs: txs,
+      entityEncryptionPublicKey: replica.state.entityEncryptionPublicKey,
+      entityEncryptionPrivateKey: requireEntityEncryptionPrivateKey(env, replica.entityId),
+    });
+  } catch (error) {
+    // The timer must not become an uncaught exception. The frame still judges the input.
+    logContained(() => primingLog.error('prime_failed', {
+      entityId,
+      error: error instanceof Error ? error.message : String(error),
+    }));
+  }
+};
 
 const flushPending = (): void => {
   flushScheduled = false;
@@ -26,21 +56,7 @@ const flushPending = (): void => {
     // Priming is best effort and runs from a timer: a malformed input (or a
     // missing local key) must reach the frame that judges it, never escape
     // here as an uncaught exception that exits the process.
-    try {
-      void primeProposalHankos(txs, env.accountAuthorityExecutionMode === 'cutover' ? 'frame' : 'frame-and-dispute');
-      const replica = Array.from(env.state.eReplicas.values()).find(
-        candidate => candidate.entityId.toLowerCase() === entityId,
-      );
-      if (!replica) continue;
-      primeInboundLayersAtIngress({
-        state: replica.state,
-        proposalTxs: txs,
-        entityEncryptionPublicKey: replica.state.entityEncryptionPublicKey,
-        entityEncryptionPrivateKey: requireEntityEncryptionPrivateKey(env, replica.entityId),
-      });
-    } catch {
-      // Nothing to prime; the synchronous path does the work.
-    }
+    primeEntityIngressBestEffort(entityId, txs, env);
   }
 };
 

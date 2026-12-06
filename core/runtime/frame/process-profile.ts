@@ -1,6 +1,6 @@
 import type { EntityInputCausalTrace } from '../observability/account-causal-trace';
 import { cumulativeMarksToPhases, snapshotPerfPhases } from '../../support/performance/profile';
-import { isRuntimePerfProfileEnabled, readRuntimePerfSlowMs } from '../../support/performance/runtime-flags';
+import type { RuntimeFrameObservation } from '../../support/performance/runtime-flags';
 import { createStructuredLogger } from '../../support/logger';
 import type { EntityInput } from '../../entity/types';
 import type { RuntimeReplica } from '../types';
@@ -15,11 +15,6 @@ import {
 } from '../../support/performance/op-counters';
 
 const runtimeLog = createStructuredLogger('runtime');
-const APPLY_PROFILE = nodeProcess?.env?.['XLN_RUNTIME_APPLY_PROFILE'] === '1';
-export const ACCOUNT_CAUSAL_TRACE = nodeProcess?.env?.['XLN_ACCOUNT_CAUSAL_TRACE'] === '1';
-const PROCESS_PROFILE =
-  APPLY_PROFILE || ACCOUNT_CAUSAL_TRACE || nodeProcess?.env?.['XLN_RUNTIME_PROCESS_PROFILE'] === '1';
-const PROCESS_SLOW_MS = Math.max(0, Number(nodeProcess?.env?.['XLN_RUNTIME_PROCESS_SLOW_MS'] || '1000'));
 
 type RuntimeProcessProfileMetrics = {
   triggerReason?: string;
@@ -61,19 +56,12 @@ type RuntimeProcessProfileMetrics = {
 
 export type RuntimeProcessProfile = {
   enabled: boolean;
+  observation: RuntimeFrameObservation;
   metrics: RuntimeProcessProfileMetrics;
   outcome: string;
   mark(label: string): void;
   finish(env: RuntimeReplica): void;
 };
-
-const profileEnabled = (env: RuntimeReplica): boolean =>
-  PROCESS_PROFILE ||
-  Object.keys(env.runtimeConfig?.performance ?? {}).length > 0 ||
-  isRuntimePerfProfileEnabled('XLN_RUNTIME_APPLY_PROFILE', 'XLN_ACCOUNT_CAUSAL_TRACE');
-
-const slowThresholdMs = (): number =>
-  readRuntimePerfSlowMs('XLN_RUNTIME_PROCESS_SLOW_MS', PROCESS_SLOW_MS);
 
 const profileHasWork = (metrics: RuntimeProcessProfileMetrics): boolean =>
   metrics.runtimeTxs > 0 ||
@@ -83,8 +71,6 @@ const profileHasWork = (metrics: RuntimeProcessProfileMetrics): boolean =>
   metrics.remoteOutputs > 0 ||
   metrics.jOutputs > 0 ||
   metrics.frameAdvanced;
-
-const FRAME_LOG = typeof process !== 'undefined' && process.env?.['XLN_RUNTIME_FRAME_LOG'] === '1';
 
 const bumpKind = (counts: Record<string, number>, key: string): void => {
   counts[key] = (counts[key] ?? 0) + 1;
@@ -113,6 +99,7 @@ export const countEntityInputTxKinds = (
 type CpuUsage = { user: number; system: number };
 type ProcessProfileState = {
   liveEnv: RuntimeReplica;
+  observation: RuntimeFrameObservation;
   enabled: boolean;
   startedAt: number;
   lastWallAt: number;
@@ -198,8 +185,9 @@ const logRuntimeFrameProfile = (
   env: RuntimeReplica,
   metrics: RuntimeProcessProfileMetrics,
   elapsedMs: number,
+  frameLog: boolean,
 ): void => {
-  if (!FRAME_LOG || !metrics.frameAdvanced) return;
+  if (!frameLog || !metrics.frameAdvanced) return;
   runtimeLog.info('frame', {
     h: metrics.heightAfter,
     ms: Math.round(elapsedMs),
@@ -239,8 +227,8 @@ const finishRuntimeProcessProfile = (
   state.metrics.timestampAfter = env.state.timestamp;
   const elapsedMs = Math.round(getPerfMs() - state.startedAt);
   finishProfileCounters(state);
-  logRuntimeFrameProfile(env, state.metrics, elapsedMs);
-  if ((!state.enabled || !profileHasWork(state.metrics)) && elapsedMs < slowThresholdMs()) return;
+  logRuntimeFrameProfile(env, state.metrics, elapsedMs, state.observation.frameLog);
+  if ((!state.enabled || !profileHasWork(state.metrics)) && elapsedMs < state.observation.processSlowMs) return;
   const fields = {
     outcome: profile.outcome,
     elapsedMs,
@@ -263,20 +251,23 @@ const finishRuntimeProcessProfile = (
 export const createRuntimeProcessProfile = (
   liveEnv: RuntimeReplica,
   triggerReason: string | null | undefined,
+  observation: RuntimeFrameObservation,
 ): RuntimeProcessProfile => {
-  const enabled = profileEnabled(liveEnv);
+  const enabled = observation.processProfile
+    || Object.keys(liveEnv.runtimeConfig?.performance ?? {}).length > 0;
   const startedAt = getPerfMs();
-  const cpuStart = (enabled || FRAME_LOG) && nodeProcess?.cpuUsage ? nodeProcess.cpuUsage() : undefined;
+  const cpuStart = (enabled || observation.frameLog) && nodeProcess?.cpuUsage ? nodeProcess.cpuUsage() : undefined;
   const opsStart = enabled && OP_COUNTERS_ENABLED ? snapshotOpCounters('frame') : undefined;
   const metrics = createProfileMetrics(liveEnv, enabled, triggerReason);
   const state: ProcessProfileState = {
-    liveEnv, enabled, startedAt, lastWallAt: startedAt, cpuStart, opsStart,
+    liveEnv, observation, enabled, startedAt, lastWallAt: startedAt, cpuStart, opsStart,
     marks: {}, cpuMarks: [], lastCpu: cpuStart,
     phaseOps: {}, lastOps: opsStart, metrics,
   };
   let profile: RuntimeProcessProfile;
   profile = {
     enabled,
+    observation,
     metrics,
     outcome: 'unknown',
     mark: label => markRuntimeProcessProfile(state, label),

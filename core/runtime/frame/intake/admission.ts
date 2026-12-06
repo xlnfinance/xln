@@ -1,3 +1,4 @@
+import { rejectFailure } from '../../../protocol/errors/failure-taxonomy';
 import { createStructuredLogger, logError, shortId } from '../../../support/logger';
 import { decodeRoutedEntityInput } from '../../delivery/topology/routing-validation';
 import { validateJInputs } from '../../decode/j-schema';
@@ -29,7 +30,7 @@ export type PreparedRuntimeIngress = {
 
 const rejectRuntimeInput = (message: string): never => {
   runtimeLog.error('input.rejected', { message });
-  throw new Error(message);
+  throw rejectFailure('RUNTIME_INPUT_REJECTED', message);
 };
 
 const collectJOutbox = (

@@ -93,6 +93,23 @@ export const registerStructuredLogSink = (sink: StructuredLogSink): (() => void)
   return () => structuredLogSinks.delete(sink);
 };
 
+/**
+ * A best-effort diagnostic. A throwing sink or console stays here.
+ * Storage and consensus fail-stop logs do not use this wrapper.
+ */
+export const logContained = (emit: () => void): void => {
+  try {
+    emit();
+  } catch (sinkError) {
+    try {
+      const message = sinkError instanceof Error ? sinkError.message : String(sinkError);
+      console.error(`[logger] STRUCTURED_LOG_CONTAINED ${message}`);
+    } catch {
+      // Console is dead too. The caller still owns the original failure.
+    }
+  }
+};
+
 const LOG_LEVEL_ORDER: Record<LogLevel, number> = {
   trace: 0,
   debug: 10,
