@@ -322,7 +322,7 @@ export function AccountDetail() {
 									</div>
 									<div className="kv">
 										<span className="k">Collateral you posted</span>
-										<span className="v num">{formatUsd(account.tokens.reduce((sum, token) => sum + usdOf(token.tokenId, token.derived.collateral), 0))}</span>
+										<span className="v num">{formatUsd(account.tokens.reduce((sum, token) => sum + usdOf(token.tokenId, token.derived.outCollateral), 0))}</span>
 									</div>
 									<div className="kv">
 										<span className="k">You owe</span>

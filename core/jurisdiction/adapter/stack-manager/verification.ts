@@ -19,18 +19,18 @@ type Artifact = Readonly<{
 type ArtifactDescriptor = Readonly<{ path: string; sourceName: string; contractName: string }>;
 
 export const STACK_ARTIFACTS: Readonly<Record<StackContractName, ArtifactDescriptor>> = {
-  account: { path: 'contracts/Court.sol/Court.json', sourceName: 'contracts/Court.sol', contractName: 'Account' },
-  depositoryBounds: { path: 'contracts/DepositoryBounds.sol/DepositoryBounds.json', sourceName: 'contracts/DepositoryBounds.sol', contractName: 'DepositoryBounds' },
-  hashLadderRegistry: { path: 'contracts/HashLadderRegistry.sol/HashLadderRegistry.json', sourceName: 'contracts/HashLadderRegistry.sol', contractName: 'HashLadderRegistry' },
-  nftCustody: { path: 'contracts/custody/NftCustody.sol/NftCustody.json', sourceName: 'contracts/custody/NftCustody.sol', contractName: 'NftCustody' },
-  hankoVerifier: { path: 'contracts/HankoVerifier.sol/HankoVerifier.json', sourceName: 'contracts/HankoVerifier.sol', contractName: 'HankoVerifier' },
-  entityRegistry: { path: 'contracts/EntityRegistry.sol/EntityRegistry.json', sourceName: 'contracts/EntityRegistry.sol', contractName: 'EntityRegistry' },
-  depository: { path: 'contracts/Depository.sol/Depository.json', sourceName: 'contracts/Depository.sol', contractName: 'Depository' },
-  clauseEvaluator: { path: 'contracts/ClauseEvaluator.sol/ClauseEvaluator.json', sourceName: 'contracts/ClauseEvaluator.sol', contractName: 'ClauseEvaluator' },
+  account: { path: 'solidity/Court.sol/Court.json', sourceName: 'solidity/Court.sol', contractName: 'Court' },
+  depositoryBounds: { path: 'solidity/DepositoryBounds.sol/DepositoryBounds.json', sourceName: 'solidity/DepositoryBounds.sol', contractName: 'DepositoryBounds' },
+  hashLadderRegistry: { path: 'solidity/HashLadderRegistry.sol/HashLadderRegistry.json', sourceName: 'solidity/HashLadderRegistry.sol', contractName: 'HashLadderRegistry' },
+  nftCustody: { path: 'solidity/custody/NftCustody.sol/NftCustody.json', sourceName: 'solidity/custody/NftCustody.sol', contractName: 'NftCustody' },
+  hankoVerifier: { path: 'solidity/HankoVerifier.sol/HankoVerifier.json', sourceName: 'solidity/HankoVerifier.sol', contractName: 'HankoVerifier' },
+  entityRegistry: { path: 'solidity/EntityRegistry.sol/EntityRegistry.json', sourceName: 'solidity/EntityRegistry.sol', contractName: 'EntityRegistry' },
+  depository: { path: 'solidity/Depository.sol/Depository.json', sourceName: 'solidity/Depository.sol', contractName: 'Depository' },
+  clauseEvaluator: { path: 'solidity/ClauseEvaluator.sol/ClauseEvaluator.json', sourceName: 'solidity/ClauseEvaluator.sol', contractName: 'ClauseEvaluator' },
 };
 
 const LIBRARY_ADDRESSES: Readonly<Record<string, StackContractName>> = {
-  Account: 'account',
+  Court: 'account',
   DepositoryBounds: 'depositoryBounds',
   HashLadderRegistry: 'hashLadderRegistry',
   NftCustody: 'nftCustody',
@@ -220,7 +220,7 @@ export const verifyJurisdictionStack = async (
     ) throw new Error('STACK_MANAGER_TEST_STABLECOIN_RECEIPT_INVALID');
     if (await receipt.confirmations() < confirmations) throw new Error('STACK_MANAGER_TEST_STABLECOIN_NOT_FINAL');
     const artifactValue: unknown = JSON.parse(await readFile(
-      artifactUrl('contracts/ERC20Mock.sol/ERC20Mock.json'),
+      artifactUrl('solidity/ERC20Mock.sol/ERC20Mock.json'),
       'utf8',
     ));
     const artifact = decodeArtifact(artifactValue, 'stablecoin');
@@ -229,7 +229,7 @@ export const verifyJurisdictionStack = async (
       artifact.deployedBytecode.toLowerCase(),
       await readCompilerBytecodeEvidence(
         buildInfoUrl,
-        'contracts/ERC20Mock.sol',
+        'solidity/ERC20Mock.sol',
         'ERC20Mock',
       ),
       { tokenDecimals: '0x06' },

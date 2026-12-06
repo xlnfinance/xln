@@ -16,7 +16,7 @@ const ABI = ethers.AbiCoder.defaultAbiCoder();
 const domain = (label: string): string => ethers.keccak256(ethers.toUtf8Bytes(label));
 const STACK_DOMAIN = domain('xln.certified-board.stack.v1');
 const KEY_DOMAIN = domain('xln.certified-board.key.v1');
-const RECORD_DOMAIN = domain('xln.certified-board.record.v2');
+const RECORD_DOMAIN = domain('xln.certified-board.record.v3');
 const LEAF_DOMAIN = domain('xln.certified-board.leaf.v1');
 const BRANCH_DOMAIN = domain('xln.certified-board.branch.v1');
 export const EMPTY_CERTIFIED_BOARD_ROOT = domain('xln.certified-board.empty.v1');
@@ -134,11 +134,13 @@ const sameRecord = (left: CertifiedBoardRecord, right: CertifiedBoardRecord): bo
   left.boardEpoch === right.boardEpoch &&
   left.previousBoardHash === right.previousBoardHash &&
   left.previousBoardValidUntil === right.previousBoardValidUntil &&
+  left.previousBoardHash2 === right.previousBoardHash2 &&
+  left.previousBoardValidUntil2 === right.previousBoardValidUntil2 &&
   left.source === right.source;
 
 export const hashCertifiedBoardRecord = (record: CertifiedBoardRecord): string =>
   ethers.keccak256(ABI.encode(
-    ['bytes32', 'bytes32', 'bytes32', 'bytes32', 'uint64', 'bytes32', 'uint64', 'uint8'],
+    ['bytes32', 'bytes32', 'bytes32', 'bytes32', 'uint64', 'bytes32', 'uint64', 'bytes32', 'uint64', 'uint8'],
     [
       RECORD_DOMAIN,
       normalizeBytes32(record.stackKey, 'STACK_KEY'),
@@ -147,6 +149,8 @@ export const hashCertifiedBoardRecord = (record: CertifiedBoardRecord): string =
       record.boardEpoch,
       normalizeBytes32(record.previousBoardHash, 'PREVIOUS_HASH'),
       normalizeUnixSeconds(record.previousBoardValidUntil, 'PREVIOUS_VALID_UNTIL'),
+      normalizeBytes32(record.previousBoardHash2, 'PREVIOUS_HASH_2'),
+      normalizeUnixSeconds(record.previousBoardValidUntil2, 'PREVIOUS_VALID_UNTIL_2'),
       SOURCE_CODE[record.source],
     ],
   )).toLowerCase();
@@ -306,6 +310,8 @@ const makeRecord = (params: {
   boardEpoch?: unknown;
   previousBoardHash?: unknown;
   previousBoardValidUntil?: unknown;
+  previousBoardHash2?: unknown;
+  previousBoardValidUntil2?: unknown;
   source: CertifiedBoardSource;
 }): CertifiedBoardRecord => ({
   stackKey: normalizeBytes32(params.stackKey, 'STACK_KEY'),
@@ -320,6 +326,8 @@ const makeRecord = (params: {
   })(),
   previousBoardHash: normalizeBytes32(params.previousBoardHash ?? ethers.ZeroHash, 'PREVIOUS_HASH'),
   previousBoardValidUntil: normalizeUnixSeconds(params.previousBoardValidUntil ?? 0, 'PREVIOUS_VALID_UNTIL'),
+  previousBoardHash2: normalizeBytes32(params.previousBoardHash2 ?? ethers.ZeroHash, 'PREVIOUS_HASH_2'),
+  previousBoardValidUntil2: normalizeUnixSeconds(params.previousBoardValidUntil2 ?? 0, 'PREVIOUS_VALID_UNTIL_2'),
   source: params.source,
 });
 
@@ -383,6 +391,8 @@ export const applyCertifiedBoardRegistryEvent = (
       if (boardEpoch <= 0n || boardEpoch > BigInt(Number.MAX_SAFE_INTEGER)) {
         throw new Error(`CERTIFIED_BOARD_EPOCH_INVALID:${String(event.data.boardEpoch)}`);
       }
+      const existingBefore = lookupCertifiedBoardRecord(existingStore, state.boardRegistryRoot, stackKey, entityId);
+      const isDuplicateEpoch = existingBefore && Number(boardEpoch) === existingBefore.boardEpoch;
       record = makeRecord({
         stackKey,
         entityId,
@@ -392,6 +402,12 @@ export const applyCertifiedBoardRegistryEvent = (
         boardEpoch: Number(boardEpoch),
         previousBoardHash: event.data.previousBoardHash,
         previousBoardValidUntil: event.data.previousBoardValidUntil,
+        previousBoardHash2: isDuplicateEpoch
+          ? existingBefore.previousBoardHash2
+          : (existingBefore?.previousBoardHash ?? ethers.ZeroHash),
+        previousBoardValidUntil2: isDuplicateEpoch
+          ? existingBefore.previousBoardValidUntil2
+          : (existingBefore?.previousBoardValidUntil ?? 0),
         source: 'BoardActivated',
       });
     }

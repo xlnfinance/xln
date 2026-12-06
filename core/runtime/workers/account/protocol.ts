@@ -20,7 +20,13 @@ import type { AccountEnvelopeUpdate } from '../../../account/envelope/entity-upd
 export type TsAccountWorkerCertifiedBoard = Readonly<
   Pick<
     CertifiedBoardRecord,
-    'entityId' | 'boardHash' | 'previousBoardHash' | 'previousBoardValidUntil' | 'boardEpoch'
+    | 'entityId'
+    | 'boardHash'
+    | 'previousBoardHash'
+    | 'previousBoardValidUntil'
+    | 'previousBoardHash2'
+    | 'previousBoardValidUntil2'
+    | 'boardEpoch'
   >
 >;
 
@@ -44,6 +50,7 @@ export type TsApplyAccountInputsRequest = Readonly<{
   /** Mirrors the sequential Account transition's hub-role policy exactly. */
   owningEntityIsHub: boolean;
   localBoardAuthority?: TsAccountWorkerCertifiedBoard;
+  extraCertifiedBoards?: readonly TsAccountWorkerCertifiedBoard[];
   inputs: readonly Readonly<{
     accountId: string;
     input: AccountInput;
@@ -58,6 +65,7 @@ export type TsProposeAccountFramesRequest = Readonly<{
   timestamp: number;
   jHeight: number;
   localBoardAuthority?: TsAccountWorkerCertifiedBoard;
+  extraCertifiedBoards?: readonly TsAccountWorkerCertifiedBoard[];
   envelopeUpdates: readonly Readonly<{
     accountId: string;
     update: AccountEnvelopeUpdate;
@@ -192,6 +200,7 @@ export type TsAccountWorkerInboundPayload = Readonly<{
   finalizedJHeight: number;
   owningEntityIsHub: boolean;
   localBoardAuthority?: TsAccountWorkerCertifiedBoard;
+  extraCertifiedBoards?: readonly TsAccountWorkerCertifiedBoard[];
   inputs: readonly Readonly<{
     order: number;
     accountId: string;
@@ -211,6 +220,7 @@ export type TsAccountWorkerOutboundPayload = Readonly<{
   timestamp: number;
   jHeight: number;
   localBoardAuthority?: TsAccountWorkerCertifiedBoard;
+  extraCertifiedBoards?: readonly TsAccountWorkerCertifiedBoard[];
   envelopeUpdates: readonly Readonly<{
     accountId: string;
     update: AccountEnvelopeUpdate;

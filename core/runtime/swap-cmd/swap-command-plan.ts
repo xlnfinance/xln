@@ -16,6 +16,7 @@ import {
   buildCrossJurisdictionSwapIntent,
   buildDeterministicSwapOfferId,
 } from '../../account/swap/swap-command-route';
+import { deriveCanonicalCrossJurisdictionMarketForLegs } from '../../extensions/cross-j/market';
 import {
   defaultAccountDisputeConfigForRoleEvidence,
   type AccountRoleEvidence,
@@ -119,6 +120,16 @@ const prepareOrder = (input: SwapCommandPlanInput): SwapCommandPreparedOrder => 
   requirePositiveInteger(input.wantTokenId, 'SWAP_COMMAND_WANT_TOKEN_INVALID');
   if (input.giveAmount <= 0n) throw new Error('SWAP_COMMAND_GIVE_AMOUNT_INVALID');
   if (input.priceTicks <= 0n) throw new Error('SWAP_COMMAND_PRICE_TICKS_INVALID');
+  const side: 0 | 1 | undefined = input.mode === 'cross' && input.target
+    ? (deriveCanonicalCrossJurisdictionMarketForLegs(
+        input.source.jurisdiction,
+        input.giveTokenId,
+        input.target.jurisdiction,
+        input.wantTokenId,
+      ).sourceIsBase
+        ? 1
+        : 0)
+    : undefined;
   const prepared = requantizeRemainingSwapAtPriceForDimensions(
     input.giveTokenId,
     input.wantTokenId,
@@ -127,6 +138,7 @@ const prepareOrder = (input: SwapCommandPlanInput): SwapCommandPreparedOrder => 
     {
       giveTokenDecimals: input.giveTokenDecimals,
       wantTokenDecimals: input.wantTokenDecimals,
+      ...(side !== undefined ? { side } : {}),
     },
   );
   if (!prepared) throw new Error('SWAP_COMMAND_ORDER_TOO_SMALL');

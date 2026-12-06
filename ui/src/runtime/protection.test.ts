@@ -3,7 +3,8 @@ import { Wallet } from 'ethers';
 import { buildWatchtowerReceiptMessage } from '@xln/core/node/storage/recovery/bundle/crypto';
 import type { TowerReceiptV1 } from '@xln/core/node/api/public/runtime-module';
 import type { LastResortTowerAppointmentUpload } from '@xln/core/node/watchtower/last-resort-appointment';
-import { acceptProtectionReceipt } from './protection';
+import { acceptProtectionReceipt, resolveProtectedEntities } from './protection';
+import type { RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 
 describe('acceptProtectionReceipt cryptographic signature binding', () => {
   test('accepts valid tower-signed receipt and rejects wrong signer or tampered appointmentSequence', async () => {
@@ -58,5 +59,68 @@ describe('acceptProtectionReceipt cryptographic signature binding', () => {
     expect(() => acceptProtectionReceipt(unsignedReceipt, appointment, towerWallet.address)).toThrow(
       'TOWER_PROTECTION_RECEIPT_SIGNATURE_INVALID',
     );
+  });
+
+  test('React resolveProtectedEntities and Svelte collectWatchedEntities fail closed on watchtowerMinSequence RPC errors', async () => {
+    const mnemonic = 'test test test test test test test test test test test junk';
+    const seed = mnemonic;
+    const signer = Wallet.fromPhrase(mnemonic);
+    const signerAddress = signer.address.toLowerCase();
+    const entityId = `0x${'aa'.repeat(32)}`;
+    const registryAddress = `0x${'22'.repeat(20)}`;
+    const depositoryAddress = `0x${'11'.repeat(20)}`;
+    const env = {
+      state: {
+        jReplicas: new Map([
+          [
+            'primary',
+            {
+              name: 'primary',
+              chainId: 31337,
+              rpcs: ['http://127.0.0.1:8545'],
+              entityRegistryAddress: registryAddress,
+              depositoryAddress,
+              contracts: { depository: depositoryAddress, entityRegistry: registryAddress },
+            },
+          ],
+        ]),
+        eReplicas: new Map([
+          [
+            entityId,
+            {
+              entityId,
+              signerId: signerAddress,
+              state: {
+                entityId,
+                accounts: new Map(),
+                config: {
+                  validators: [signerAddress],
+                  jurisdiction: { name: 'primary', address: 'jreplica://primary', chainId: 31337 },
+                },
+              },
+            },
+          ],
+        ]),
+      },
+    } as unknown as RuntimeReplica;
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = { location: { origin: 'http://127.0.0.1:8080' } };
+    try {
+      const failingFetch = (async () => new Response('down', { status: 503 })) as unknown as typeof fetch;
+      const reactRes = await resolveProtectedEntities(env, seed, failingFetch);
+      expect(reactRes.entities).toEqual([]);
+      expect(reactRes.errors.length).toBe(1);
+      expect(reactRes.errors[0]).toContain('WATCHTOWER_MIN_SEQUENCE_HTTP_FAILED:503');
+
+      const seq5Fetch = (async () =>
+        new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: `0x${(5n).toString(16).padStart(64, '0')}` }), {
+          status: 200,
+        })) as unknown as typeof fetch;
+      const reactOk = await resolveProtectedEntities(env, seed, seq5Fetch);
+      expect(reactOk.errors).toEqual([]);
+      expect(reactOk.entities[0]?.watchtowerMinSequence).toBe(5);
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
   });
 });

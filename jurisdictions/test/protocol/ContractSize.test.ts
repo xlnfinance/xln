@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import hre from 'hardhat';
 
 const EIP_170_MAX_DEPLOYED_BYTES = 24_576;
-const productionContracts = ['Account', 'Depository', 'EntityRegistry'] as const;
+const productionContracts = ['Court', 'Depository', 'EntityRegistry'] as const;
 
 describe('EIP-170 production contract sizes', function () {
   for (const contractName of productionContracts) {

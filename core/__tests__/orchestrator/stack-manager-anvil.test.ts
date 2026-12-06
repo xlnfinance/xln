@@ -53,7 +53,7 @@ describe('Stack Manager real Anvil deployment', () => {
       for (const file of await readdir(source)) {
         if (file.endsWith('.json')) await copyFile(new URL(file, source), new URL(file, target));
       }
-      const evidence = await readCompilerBytecodeEvidence(target, 'contracts/Depository.sol', 'Depository');
+      const evidence = await readCompilerBytecodeEvidence(target, 'solidity/Depository.sol', 'Depository');
       expect(Object.keys(evidence.immutableReferences).sort()).toEqual(['admin', 'clauseEvaluator', 'entityRegistry']);
       for (const file of await readdir(target)) {
         if (!file.endsWith('.output.json')) continue;
@@ -61,7 +61,7 @@ describe('Stack Manager real Anvil deployment', () => {
         if (!output || typeof output !== 'object' || Array.isArray(output)) throw new Error('TEST_BUILD_OUTPUT_INVALID');
         await writeFile(new URL(file, target), safeStringify({ ...output, id: 'different-compiler-input' }));
       }
-      await expect(readCompilerBytecodeEvidence(target, 'contracts/Depository.sol', 'Depository'))
+      await expect(readCompilerBytecodeEvidence(target, 'solidity/Depository.sol', 'Depository'))
         .rejects.toThrow('STACK_MANAGER_BUILD_OUTPUT_BINDING_INVALID');
     } finally {
       await rm(directory, { recursive: true, force: true });

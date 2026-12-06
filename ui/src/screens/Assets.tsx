@@ -1,4 +1,3 @@
-import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { useEffect, useState } from 'react';
 import { MANAGE, PageHead } from '../components/PageHead';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -13,6 +12,7 @@ import { getTokenMeta, knownTokenIds } from '../runtime/token-meta';
 import { usdOf } from '../runtime/financial/prices';
 import { useWallet } from '../runtime/views';
 import { requestFaucet, requestExternalWalletRefresh, type FaucetKind } from '../runtime/financial/external';
+import { nativeGasAsset } from '../runtime/financial/move';
 import { debtGroups, enforceDebts, type DebtGroup } from '../runtime/financial/debts';
 import { getAdapter } from '../runtime/adapter';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
@@ -41,6 +41,7 @@ export function Assets() {
   const [faucetHubId, setFaucetHubId] = useState('');
   const faucetHub = hubs.find(account => account.counterpartyId === faucetHubId) ?? hubs[0];
   const faucetMeta = getTokenMeta(faucetTokenId);
+  const gasAsset = nativeGasAsset(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);
   let faucetRequired = 0n;
   try {
     faucetRequired = parseAmount(faucetAmount, faucetMeta.decimals);
@@ -92,7 +93,7 @@ export function Assets() {
           runtimeId: getAdapter()?.runtimeId ?? '',
           ...(faucetHub ? { hubEntityId: faucetHub.counterpartyId } : {}),
           tokenId: faucetTokenId,
-          tokenSymbol: kind === 'gas' ? 'ETH' : faucetMeta.symbol,
+          tokenSymbol: kind === 'gas' ? gasAsset.symbol : faucetMeta.symbol,
           amount,
         });
       },
@@ -135,7 +136,7 @@ export function Assets() {
                   <div className="kv">
                     <span className="k">Gas</span>
                     <span className="v num">
-                      {external.native === null ? '—' : `${formatMoney(external.native, asTokenDecimals(18), 4)} ETH`}
+                      {external.native === null ? '—' : `${formatMoney(external.native, gasAsset.decimals, 4)} ${gasAsset.symbol}`}
                     </span>
                   </div>
                   {external.rows.map((row, index) => (
@@ -333,7 +334,7 @@ export function Assets() {
                     onClick={() => void faucet('gas')}
                     data-testid="faucet-gas"
                   >
-                    {busy === 'faucet-gas' ? 'Sending…' : 'Get test ETH for gas'}
+                    {busy === 'faucet-gas' ? 'Sending…' : `Get test ${gasAsset.symbol} for gas`}
                   </button>
                   <button
                     type="button"

@@ -544,6 +544,7 @@ export class TsAccountWorkerCoordinator {
             finalizedJHeight: input.finalizedJHeight,
             owningEntityIsHub: input.owningEntityIsHub,
             ...(input.localBoardAuthority ? { localBoardAuthority: input.localBoardAuthority } : {}),
+            ...(input.extraCertifiedBoards?.length ? { extraCertifiedBoards: input.extraCertifiedBoards } : {}),
             inputs,
           },
         };
@@ -667,6 +668,7 @@ export class TsAccountWorkerCoordinator {
           timestamp: input.timestamp,
           jHeight: input.jHeight,
           ...(input.localBoardAuthority ? { localBoardAuthority: input.localBoardAuthority } : {}),
+          ...(input.extraCertifiedBoards?.length ? { extraCertifiedBoards: input.extraCertifiedBoards } : {}),
           envelopeUpdates,
           txs,
           proposals: proposalsForWorker,
@@ -760,6 +762,7 @@ export class TsAccountWorkerCoordinator {
         timestamp: input.timestamp,
         jHeight: input.jHeight,
         ...(input.localBoardAuthority ? { localBoardAuthority: input.localBoardAuthority } : {}),
+        ...(input.extraCertifiedBoards?.length ? { extraCertifiedBoards: input.extraCertifiedBoards } : {}),
         envelopeUpdates: [],
         txs,
         proposals: proposalsForWorker,

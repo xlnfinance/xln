@@ -85,6 +85,7 @@
   const storageSchemaMismatch = $derived(parseStorageSchemaMismatch($error));
   let deployIsEphemeralTestnet = false;
   const DEPLOY_VERSION_KEY = 'xln-deploy-version';
+  const DEPLOY_EPHEMERAL_KEY = 'xln-deploy-ephemeral';
   type DeployVersionPayload = {
     version: string;
     ephemeralTestnet: boolean;
@@ -246,7 +247,8 @@
       await bootApp();
       if (options.persistDeployVersionAfterBoot) {
         try {
-          persistDeployVersion((await fetchCurrentDeployVersion()).version);
+          const current = await fetchCurrentDeployVersion();
+          persistDeployVersion(current.version, current.ephemeralTestnet);
         } catch (deployError) {
           logAppShellDiagnostic('Deploy version persistence failed after boot', deployError);
         }
@@ -324,9 +326,15 @@
     return String(localStorage.getItem(DEPLOY_VERSION_KEY) || '').trim();
   }
 
-  function persistDeployVersion(version: string): void {
+  function readStoredDeployEphemeral(): boolean {
+    if (!browser) return false;
+    return localStorage.getItem(DEPLOY_EPHEMERAL_KEY) === '1';
+  }
+
+  function persistDeployVersion(version: string, ephemeralTestnet: boolean): void {
     if (!browser || !version) return;
     localStorage.setItem(DEPLOY_VERSION_KEY, version);
+    localStorage.setItem(DEPLOY_EPHEMERAL_KEY, ephemeralTestnet ? '1' : '0');
   }
 
   function parseDeployVersionPayload(payload: unknown): DeployVersionPayload {
@@ -371,11 +379,17 @@
       throw error;
     }
 
-    deployIsEphemeralTestnet = current.ephemeralTestnet;
     const storedVersion = readStoredDeployVersion();
-    const action = resolveDeployVersionAction(storedVersion, current.version, current.ephemeralTestnet);
+    const storedEphemeral = readStoredDeployEphemeral();
+    deployIsEphemeralTestnet = current.ephemeralTestnet && (!storedVersion || storedEphemeral);
+    const action = resolveDeployVersionAction(
+      storedVersion,
+      current.version,
+      current.ephemeralTestnet,
+      storedEphemeral,
+    );
     if (action === 'persist-current') {
-      persistDeployVersion(current.version);
+      persistDeployVersion(current.version, current.ephemeralTestnet);
       return false;
     }
     if (action === 'continue') return false;
@@ -511,7 +525,8 @@
         isLoading.set(false);
         error.set(null);
         try {
-          persistDeployVersion((await fetchCurrentDeployVersion()).version);
+          const deployInfo = await fetchCurrentDeployVersion();
+          persistDeployVersion(deployInfo.version, deployInfo.ephemeralTestnet);
         } catch (error) {
           logAppShellDiagnostic('Deploy version persistence failed in lock test mode', error);
         }
@@ -519,7 +534,8 @@
       }
       await bootApp();
       try {
-        persistDeployVersion((await fetchCurrentDeployVersion()).version);
+        const deployInfo = await fetchCurrentDeployVersion();
+        persistDeployVersion(deployInfo.version, deployInfo.ephemeralTestnet);
       } catch (error) {
         logAppShellDiagnostic('Deploy version persistence failed after app boot', error);
       }

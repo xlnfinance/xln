@@ -14,6 +14,8 @@ import {
 import type { RuntimeReplica } from '../../types';
 import type { StorageAccountDoc } from '../../../node/storage/types';
 import type { AccountInput, AccountTxBatch } from '../../../types/account';
+import { decodeHankoEnvelope } from '../../../hanko/codec';
+import type { HankoString } from '../../../types/hanko';
 import type { AccountJClaimNode } from '../../../types/finance/account-j-claims';
 import { collectReachableAccountJClaimNodes } from '../../../account/j-claims/j-claim-accumulator';
 import { getAccountJClaimNodeStore } from '../../../entity/account/account-j-claim-node-store';
@@ -136,8 +138,52 @@ const certifiedBoardFor = (
     boardHash: record.boardHash,
     previousBoardHash: record.previousBoardHash,
     previousBoardValidUntil: record.previousBoardValidUntil,
+    previousBoardHash2: record.previousBoardHash2,
+    previousBoardValidUntil2: record.previousBoardValidUntil2,
     boardEpoch: record.boardEpoch,
   };
+};
+
+const collectExtraCertifiedBoards = (
+  env: RuntimeReplica,
+  state: AccountAuthorityEntityBatchInbound['entityState'],
+  roots: readonly unknown[],
+): readonly TsAccountWorkerCertifiedBoard[] => {
+  const seen = new Set<unknown>();
+  const claimEntityIds = new Set<string>();
+  const stack: unknown[] = [...roots];
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (value === null || value === undefined) continue;
+    if (typeof value === 'string') {
+      if (value.length <= 200 || !value.startsWith('0x')) continue;
+      try {
+        const envelope = decodeHankoEnvelope(value as HankoString);
+        if (envelope.claims.length > 1) {
+          for (const claim of envelope.claims) claimEntityIds.add(claim.entityId.toLowerCase());
+        }
+      } catch {
+        // Malformed Hanko bytes still reach worker verification and its typed rejection.
+      }
+      continue;
+    }
+    if (typeof value !== 'object' || seen.has(value)) continue;
+    seen.add(value);
+    if (value instanceof Uint8Array || value instanceof Set) continue;
+    if (Array.isArray(value)) {
+      for (const entry of value) stack.push(entry);
+    } else if (value instanceof Map) {
+      for (const entry of value.values()) stack.push(entry);
+    } else {
+      for (const entry of Object.values(value)) stack.push(entry);
+    }
+  }
+  const boards: TsAccountWorkerCertifiedBoard[] = [];
+  for (const entityId of claimEntityIds) {
+    const board = certifiedBoardFor(env, state, entityId);
+    if (board) boards.push(board);
+  }
+  return boards;
 };
 
 const reachableJClaimNodes = (
@@ -525,6 +571,15 @@ export class TsAccountWorkerAuthority {
     const coordinator = await this.#coordinator(batch);
     const frameId = occurrenceFrameId(batch.ownerEntityId, batch.ownerSignerId, batch.occurrence);
     const localBoardAuthority = certifiedBoardFor(this.#env, batch.entityState, batch.ownerEntityId);
+    const extraCertifiedBoards = collectExtraCertifiedBoards(
+      this.#env,
+      batch.entityState,
+      batch.requests.map(request => ({
+        input: request.input,
+        currentFrame: request.account.currentFrame,
+        pendingFrame: request.account.pendingFrame,
+      })),
+    );
     const result = await coordinator.applyAccountInputs({
       frameId,
       expectedAccountsRoot: batch.expectedAccountsRoot,
@@ -532,6 +587,7 @@ export class TsAccountWorkerAuthority {
       finalizedJHeight: batch.requests[0]?.finalizedJHeight ?? batch.entityState.lastFinalizedJHeight,
       owningEntityIsHub: Boolean(batch.entityState.hubRebalanceConfig),
       ...(localBoardAuthority ? { localBoardAuthority } : {}),
+      ...(extraCertifiedBoards.length > 0 ? { extraCertifiedBoards } : {}),
       inputs: batch.requests.map(request => {
         const counterpartyBoardAuthority = certifiedBoardFor(this.#env, batch.entityState, request.accountId);
         return {
@@ -657,6 +713,7 @@ export class TsAccountWorkerAuthority {
     frameId: string,
     localBoardAuthority: TsAccountWorkerCertifiedBoard | undefined,
     txs: ReturnType<typeof outboundAdmissions>,
+    extraCertifiedBoards: readonly TsAccountWorkerCertifiedBoard[] = [],
   ) {
     const crossJSelection = batchNeedsCrossJOpeningSelection(batch, txs);
     // Without any `cross_pull_lock` in the batch or proposal mempools,
@@ -671,6 +728,7 @@ export class TsAccountWorkerAuthority {
             frameId,
             ...outboundFrameClock(batch),
             ...(localBoardAuthority ? { localBoardAuthority } : {}),
+            ...(extraCertifiedBoards.length > 0 ? { extraCertifiedBoards } : {}),
             envelopeUpdates: batch.envelopeUpdates,
             txs,
             proposals: [],
@@ -685,6 +743,7 @@ export class TsAccountWorkerAuthority {
         frameId,
         ...outboundFrameClock(batch),
         ...(localBoardAuthority ? { localBoardAuthority } : {}),
+        ...(extraCertifiedBoards.length > 0 ? { extraCertifiedBoards } : {}),
         envelopeUpdates: [],
         txs: [],
         proposals: proposalRequests,
@@ -695,6 +754,7 @@ export class TsAccountWorkerAuthority {
         frameId,
         ...outboundFrameClock(batch),
         ...(localBoardAuthority ? { localBoardAuthority } : {}),
+        ...(extraCertifiedBoards.length > 0 ? { extraCertifiedBoards } : {}),
         envelopeUpdates: batch.envelopeUpdates,
         txs,
         proposals: proposalRequests,
@@ -733,9 +793,21 @@ export class TsAccountWorkerAuthority {
     const frameId = occurrenceFrameId(ownerEntityId, batch.ownerSignerId, batch.occurrence);
     const localBoardAuthority = certifiedBoardFor(this.#env, batch.entityState, ownerEntityId);
     const txs = outboundAdmissions(this.#env, batch);
+    const extraCertifiedBoards = collectExtraCertifiedBoards(
+      this.#env,
+      batch.entityState,
+      [
+        batch.admissions.map(row => row.input),
+        batch.proposals.map(row => ({
+          mempool: row.account.mempool,
+          currentFrame: row.account.currentFrame,
+          pendingFrame: row.account.pendingFrame,
+        })),
+      ],
+    );
     const baseRoot = coordinator.accountsRoot;
     const { admitted, result, preparedProposals } = await this.#prepareOutboundProposals(
-      batch, coordinator, frameId, localBoardAuthority, txs,
+      batch, coordinator, frameId, localBoardAuthority, txs, extraCertifiedBoards,
     );
     const {
       generated,

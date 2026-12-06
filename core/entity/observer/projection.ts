@@ -119,6 +119,8 @@ const verifyObservedFrameProof = async (
             boardEpoch,
             previousBoardHash: ethers.ZeroHash,
             previousBoardValidUntil: 0,
+            previousBoardHash2: ethers.ZeroHash,
+            previousBoardValidUntil2: 0,
           },
           allowPreviousBoard: false,
         }

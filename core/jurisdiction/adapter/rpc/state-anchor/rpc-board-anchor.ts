@@ -45,10 +45,12 @@ const safeNumber = (value: bigint, code: string): number => {
   return Number(value);
 };
 
-const entitySlots = (entityId: string): [bigint, bigint, bigint, bigint] => [
+const entitySlots = (entityId: string): [bigint, bigint, bigint, bigint, bigint, bigint] => [
   entityRegistryFieldSlot(entityId, 'currentBoardHash'),
   entityRegistryFieldSlot(entityId, 'previousBoardHash'),
   entityRegistryFieldSlot(entityId, 'previousBoardValidUntil'),
+  entityRegistryFieldSlot(entityId, 'previousBoardHash2'),
+  entityRegistryFieldSlot(entityId, 'previousBoardValidUntil2'),
   entityRegistryBoardEpochSlot(entityId),
 ];
 
@@ -105,7 +107,7 @@ export const readCertifiedBoardAnchor = async (input: {
   chunks.forEach((chunk, chunkIndex) => {
     const values = chunkValues[chunkIndex] ?? raisePrefixedError('BOARD_ANCHOR', 'CHUNK_MISSING', String(chunkIndex));
     for (const entityId of chunk) {
-      const [current, previous, previousValidUntil, epochSlot] = entitySlots(entityId);
+      const [current, previous, previousValidUntil, previous2, previousValidUntil2, epochSlot] = entitySlots(entityId);
       const boardEpoch = slotValue(values, epochSlot);
       const record: CertifiedBoardRecord = {
         stackKey,
@@ -114,6 +116,8 @@ export const readCertifiedBoardAnchor = async (input: {
         boardEpoch: safeNumber(boardEpoch, 'BOARD_EPOCH_INVALID'),
         previousBoardHash: ethers.toBeHex(slotValue(values, previous), 32).toLowerCase(),
         previousBoardValidUntil: safeNumber(slotValue(values, previousValidUntil), 'PREVIOUS_VALID_UNTIL_INVALID'),
+        previousBoardHash2: ethers.toBeHex(slotValue(values, previous2), 32).toLowerCase(),
+        previousBoardValidUntil2: safeNumber(slotValue(values, previousValidUntil2), 'PREVIOUS_VALID_UNTIL_2_INVALID'),
         // Only activateBoard increments boardEpochs; before that the leaf
         // carries its creation event, and entity #1 is the Foundation.
         source: boardEpoch > 0n ? 'BoardActivated' : entityId === entityIds[0] ? 'FoundationBootstrapped' : 'EntityRegistered',

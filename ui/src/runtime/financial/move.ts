@@ -1,5 +1,6 @@
 import { isAddress } from 'ethers';
-import type { EntityTx, JBatch, RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
+import { asTokenDecimals, type TokenDecimals } from '@xln/core/account/tx/units';
+import { isTronChainId, type EntityTx, type JBatch, type RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import {
 	buildBroadcastTx,
 	buildExternalToReserveTx,
@@ -135,6 +136,30 @@ export type MoveMode = 'draft' | 'now';
  * J-adapter. Input that does not normalize is returned as typed, so validateMove
  * rejects it instead of a guess being sent.
  */
+export function nativeGasAsset(chainId: number | undefined): { symbol: 'TRX' | 'ETH'; decimals: TokenDecimals } {
+	return isTronChainId(Number(chainId ?? 0))
+		? { symbol: 'TRX', decimals: asTokenDecimals(6) }
+		: { symbol: 'ETH', decimals: asTokenDecimals(18) };
+}
+
+export function resolveMoveJurisdictionMode(
+	env: Parameters<NonNullable<Awaited<ReturnType<typeof getXLN>>['getEntityJAdapter']>>[0] | null,
+	xln: { getEntityJAdapter?: (env: never, entityId: string, signerId: string) => { mode?: string } | null } | null,
+	entityId: string,
+	signerId: string,
+	chainId?: number | null,
+): string | undefined {
+	if (env && xln?.getEntityJAdapter && entityId) {
+		try {
+			const mode = xln.getEntityJAdapter(env as never, entityId, signerId)?.mode;
+			if (mode) return mode;
+		} catch (error) {
+			if (!(error instanceof Error && error.message.startsWith('ENTITY_JURISDICTION_MISSING'))) throw error;
+		}
+	}
+	return isTronChainId(Number(chainId ?? 0)) ? 'tron' : undefined;
+}
+
 export function normalizeMoveRecipient(input: string, jurisdictionMode: string | undefined): string {
 	try {
 		return normalizeExternalRecipient(input, jurisdictionMode);

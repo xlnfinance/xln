@@ -108,6 +108,8 @@ describe('storage crash recovery', () => {
       boardEpoch: 0,
       previousBoardHash: `0x${'00'.repeat(32)}`,
       previousBoardValidUntil: 0,
+      previousBoardHash2: `0x${'00'.repeat(32)}`,
+      previousBoardValidUntil2: 0,
       source: 'EntityRegistered',
     });
     const boardStore = new Map(update.newNodes);

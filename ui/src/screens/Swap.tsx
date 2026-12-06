@@ -302,7 +302,15 @@ export function Swap() {
   ]);
   const crossQuoteHint = useMemo(() => {
     if (mode !== 'cross' || !assetsReady || !crossMarket || !book || !parsedGive || parsedGive <= 0n) return null;
-    return quoteAtBestLevel(book, giveTokenId, wantTokenId, parsedGive, bookMetadata.base.decimals, bookMetadata.quote.decimals);
+    return quoteAtBestLevel(
+      book,
+      giveTokenId,
+      wantTokenId,
+      parsedGive,
+      bookMetadata.base.decimals,
+      bookMetadata.quote.decimals,
+      crossMarket.sourceIsBase,
+    );
   }, [mode, assetsReady, crossMarket, book, parsedGive, giveTokenId, wantTokenId, bookMetadata.base.decimals, bookMetadata.quote.decimals]);
   const parsedWant = useMemo(() => {
     if (!assetsReady) return null;
@@ -328,9 +336,14 @@ export function Swap() {
 
   // Equal token ids on distinct jurisdictions identify different balances.
   const sameToken = mode === 'same' && giveTokenId === wantTokenId;
+  const crossSide = mode === 'cross' && crossMarket ? ((crossMarket.sourceIsBase ? 1 : 0) as 0 | 1) : undefined;
   const prepared = useMemo(() => {
     if (!xln || !parsedGive || !parsedWant || sameToken) return null;
-    const dimensions = { giveTokenDecimals: giveMeta.decimals, wantTokenDecimals: wantMeta.decimals };
+    const dimensions = {
+      giveTokenDecimals: giveMeta.decimals,
+      wantTokenDecimals: wantMeta.decimals,
+      ...(crossSide !== undefined ? { side: crossSide } : {}),
+    };
     try {
       // Give dust would shift a price rebuilt from amounts; at a picked level, quantize first.
       const atPrice =
@@ -343,7 +356,7 @@ export function Swap() {
     } catch {
       return null;
     }
-  }, [xln, sameToken, giveTokenId, wantTokenId, parsedGive, parsedWant, giveMeta.decimals, wantMeta.decimals, pickedPriceTicks]);
+  }, [xln, sameToken, crossSide, giveTokenId, wantTokenId, parsedGive, parsedWant, giveMeta.decimals, wantMeta.decimals, pickedPriceTicks]);
 
   const feeBps = useMemo(() => {
     if (!hub || mode !== 'same') return null;

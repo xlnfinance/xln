@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { classifyRuntimeRecoveryDiscoveryFailure, recoveryFailureErrorText } from '@xln/core/node/storage/recovery/discovery/failures';
 import { recoveryDiscoveryError } from './recovery-failure';
 
@@ -39,4 +41,23 @@ test('invalid evidence takes precedence over a retryable outage', () => {
 
 test('missing discovery evidence is never reported as a missing backup', () => {
   expect(explain()).toBe('The backup could not be verified. No recovery data was applied.');
+});
+
+test('saved vault unlock fails closed on evicted local state and failed creation rolls back vault/password state', () => {
+  const root = process.cwd();
+  const hostedSource = readFileSync(join(root, 'ui/src/runtime/hosted.ts'), 'utf8');
+  const gateSource = readFileSync(join(root, 'ui/src/screens/Gate.tsx'), 'utf8');
+  const passwordEntrySource = readFileSync(join(root, 'ui/src/components/PasswordEntry.tsx'), 'utf8');
+
+  expect(hostedSource).toContain('if (options.requireExistingLocalState && !options.recovery && !stack?.preflight?.resetPerformed)');
+  expect(hostedSource).toContain("WALLET_LOCAL_STATE_MISSING: Local wallet state was cleared on this browser.");
+  expect(hostedSource).toContain('if (createdNewVault) {');
+  expect(hostedSource).toContain('await useApp.getState().removeVault(options.vaultId).catch(() => undefined);');
+  expect(gateSource).toContain('requireExistingLocalState: true,');
+  expect(passwordEntrySource.indexOf('await onOpen(resolvedSeed)')).toBeLessThan(
+    passwordEntrySource.indexOf('await savePasswordVault(id, seed, secret)'),
+  );
+  expect(gateSource.indexOf('await bootHostedVault(result.mnemonic')).toBeLessThan(
+    gateSource.indexOf('await savePasswordVault(vaultId, result.mnemonic, secret)'),
+  );
 });

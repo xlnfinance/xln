@@ -9,14 +9,14 @@ test('cross-network orders require an explicit minimum instead of borrowing a sa
   await page.getByTestId('home-swap').click();
   await expect(page.getByTestId('orderbook').locator('visible=true').first()).toHaveAttribute('data-status', 'live');
   await page.getByTestId('swap-give').fill('25');
-  await expect(page.getByTestId('swap-quote-note')).toContainText('Quoted at the best price');
+  await expect(page.getByTestId('swap-quote-note')).toContainText('Best book quote');
   await expect(page.getByTestId('swap-submit')).toBeEnabled();
 
   await page.getByRole('button', { name: 'Across networks', exact: true }).click();
   await expect(page.getByTestId('swap-want')).toHaveValue('');
   await expect(page.getByTestId('swap-want')).toHaveAttribute('placeholder', '0.00');
-  await expect(page.getByTestId('swap-quote-note')).toContainText('not a live cross-network quote');
-  await expect(page.getByTestId('swap-quote-note')).toContainText('matching liquidity');
+  await expect(page.getByTestId('swap-quote-note')).toContainText('Cross-J limit order');
+  await expect(page.getByTestId('swap-quote-note')).toContainText('opposing liquidity matches');
   await expect(page.getByTestId('cross-swap-safety')).toContainText('Stay online');
   await expect(page.getByTestId('cross-swap-safety')).toContainText('Cancel rest');
   await expect(page.getByTestId('swap-submit')).toBeDisabled();

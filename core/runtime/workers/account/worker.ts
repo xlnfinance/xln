@@ -141,6 +141,7 @@ const phaseCertifiedBoards = (
     ? input.inputs
     : [...input.txs, ...input.proposals];
   for (const row of rows) add(row.counterpartyBoardAuthority);
+  for (const board of input.extraCertifiedBoards ?? []) add(board);
   return boards;
 };
 

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { buildMoveTxs, normalizeMoveRecipient, validateMove, type MoveIntent } from './move';
+import { buildMoveTxs, nativeGasAsset, normalizeMoveRecipient, resolveMoveJurisdictionMode, validateMove, type MoveIntent } from './move';
 
 const tron = 'TMVQGm1qAQYVdetCeGRRkTWYYrLXuHK2HC';
 const hex = '0x7e5f4552091a69125d5dfcb7b8c2659029395bdf';
@@ -30,6 +30,14 @@ test('without a TRON J-adapter, Base58 is rejected rather than reinterpreted', (
 	expect(normalizeMoveRecipient(` ${tron} `, 'rpc')).toBe(tron);
 	expect(check(normalizeMoveRecipient(tron, undefined))).toBe('That is not a valid wallet address');
 	expect(normalizeMoveRecipient(hex.toUpperCase().replace('0X', '0x'), undefined)).toBe(hex);
+});
+
+test('remote TRON wallets resolve tron mode and 6-decimal TRX native gas without local adapter', () => {
+	const mode = resolveMoveJurisdictionMode(null, null, self, hex, 728126428);
+	expect(mode).toBe('tron');
+	expect(check(normalizeMoveRecipient(tron, mode))).toBeNull();
+	expect(nativeGasAsset(728126428)).toEqual({ symbol: 'TRX', decimals: 6 as never });
+	expect(nativeGasAsset(11155111)).toEqual({ symbol: 'ETH', decimals: 18 as never });
 });
 
 test('reserve->account funding is rejected until the counterparty signs the account', () => {

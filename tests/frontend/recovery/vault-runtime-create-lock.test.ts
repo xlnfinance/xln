@@ -182,4 +182,14 @@ describe('vault runtime creation lock', () => {
     expect(adapter).toContain('useApp.getState().lockAll();');
     expect(adapter).toContain('env.runtimeSeed = undefined;');
   });
+
+  test('cleanupRuntimeEnv preserves pre-existing storage when createRuntime fails and RuntimeCreation exits deriving on failure', () => {
+    const vaultSource = read('frontend/src/lib/stores/vault/vaultStore.ts');
+    expect(vaultSource).toContain('await cleanupRuntimeEnv(runtimeId, { wipeStorage: false });');
+    expect(vaultSource).toContain('if (wipeStorage) {');
+
+    const creationSource = read('frontend/src/lib/components/Views/RuntimeCreation.svelte');
+    expect(creationSource).toContain('removePasswordVault(temporaryPasswordVaultRuntimeId)');
+    expect(creationSource).toContain("derivationError = recoveryErrors[0] || 'Failed to inspect wallet recovery status.';");
+  });
 });

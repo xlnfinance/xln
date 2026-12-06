@@ -8,6 +8,7 @@ const RUNTIME_DATABASE =
   /^level-js-db-(?:default|0x[0-9a-f]{40})-(?:storage-current|storage-previous|wal|infra|history-views)$/;
 const STORAGE_KEYS = new Set([
   'xln-deploy-version',
+  'xln-deploy-ephemeral',
   'xln-network-machine-config-v1',
   'xln-locale',
   'xln-remote-runtime-imports',
@@ -63,6 +64,7 @@ const STORAGE_PREFIXES = [
 const RETIRED_DEPLOYMENT_DATABASES = new Set(['xln-runtime-command-journal-v1']);
 const RETIRED_DEPLOYMENT_STORAGE_KEYS = new Set([
   'xln-deploy-version',
+  'xln-deploy-ephemeral',
   'xln-network-machine-config-v1',
   'xln-remote-runtime-imports',
   'xln-remote-runtime-import-last-result',

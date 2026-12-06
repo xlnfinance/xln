@@ -37,10 +37,17 @@ export function quoteAtBestLevel(
   give: bigint,
   baseDecimals: number,
   quoteDecimals: number,
+  crossSourceIsBase?: boolean,
 ): { want: bigint; availableGive: bigint } | null {
   if (give <= 0n) return null;
-  const buying = giveTokenId === book.quoteTokenId && wantTokenId === book.baseTokenId;
-  const selling = giveTokenId === book.baseTokenId && wantTokenId === book.quoteTokenId;
+  const buying =
+    crossSourceIsBase !== undefined
+      ? !crossSourceIsBase
+      : giveTokenId === book.quoteTokenId && wantTokenId === book.baseTokenId;
+  const selling =
+    crossSourceIsBase !== undefined
+      ? crossSourceIsBase
+      : giveTokenId === book.baseTokenId && wantTokenId === book.quoteTokenId;
   if (!buying && !selling) return null;
   const level = buying ? book.asks[0] : book.bids[0];
   if (!level || level.size <= 0n || level.priceTicks <= 0n) return null;
@@ -58,9 +65,11 @@ export function swapMinimumError(
   giveTokenId: number,
   prepared: { effectiveGive: bigint; effectiveWant: bigint },
   quote: { decimals: TokenDecimals; symbol: string },
+  crossSourceIsBase?: boolean,
 ): string | null {
   if (book.minTradeSize === null) return 'Waiting for the market minimum.';
-  const quoteAmount = giveTokenId === book.quoteTokenId ? prepared.effectiveGive : prepared.effectiveWant;
+  const isGivingQuote = crossSourceIsBase !== undefined ? !crossSourceIsBase : giveTokenId === book.quoteTokenId;
+  const quoteAmount = isGivingQuote ? prepared.effectiveGive : prepared.effectiveWant;
   return quoteAmount < book.minTradeSize
     ? `Minimum swap is ${formatAmount(book.minTradeSize, quote.decimals, quote.decimals)} ${quote.symbol} after lot rounding.`
     : null;

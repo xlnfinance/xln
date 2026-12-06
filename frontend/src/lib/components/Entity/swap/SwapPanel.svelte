@@ -6,6 +6,10 @@ import { explainWalletError } from '#lib/utils/ui/walletError.ts';
 import type { Tab } from '#lib/types/ui.ts';
 import type { BookState, CrossJurisdictionSwapRoute, Profile, RuntimeReplica, SwapBookEntry } from '@xln/core/node/api/public/runtime-module';
 import {
+  prepareSwapOrderForDimensions,
+  requantizeRemainingSwapAtPriceForDimensions,
+} from '@xln/core/books/swap/types';
+import {
   deriveCanonicalCrossJurisdictionBookOwnerForLegs,
   deriveCanonicalCrossJurisdictionMarketForLegs,
   getJurisdictionStackId,
@@ -1873,7 +1877,16 @@ function computeOrderAmountSelection(percent: number): {
   const rawGive = (levelGiveCapacity * BigInt(clamped)) / 100n;
   const explicitPriceTicks = selectedOrderLevel.inputPriceTicks > 0n ? selectedOrderLevel.inputPriceTicks : selectedOrderLevel.priceTicks;
   const levelWantTokenId = selectedOrderLevel.side === 'ask' ? selectedOrderLevel.baseTokenId : selectedOrderLevel.quoteTokenId;
-  const requantized = requantizeAtLimitPrice(levelGiveTokenId, levelWantTokenId, rawGive, explicitPriceTicks);
+  const crossSide =
+    swapRouteMode === 'cross' && activeCrossMarket ? ((activeCrossMarket.sourceIsBase ? 1 : 0) as 0 | 1) : undefined;
+  const requantized =
+    crossSide !== undefined
+      ? requantizeRemainingSwapAtPriceForDimensions(levelGiveTokenId, levelWantTokenId, rawGive, explicitPriceTicks, {
+          giveTokenDecimals: getTokenDecimals(levelGiveTokenId),
+          wantTokenDecimals: getTokenDecimals(levelWantTokenId),
+          side: crossSide,
+        })
+      : requantizeAtLimitPrice(levelGiveTokenId, levelWantTokenId, rawGive, explicitPriceTicks);
   const fillGive = requantized?.effectiveGive ?? 0n;
   return {
     amountInput: formatAmountForInput(fillGive, levelGiveTokenId),
@@ -2119,6 +2132,33 @@ function prepareCanonicalOrder(rawGiveAmount: bigint, rawWantAmount: bigint): Pr
   if (rawGiveAmount <= 0n || rawWantAmount <= 0n) return null;
   const explicitPriceTicks =
     selectedOrderLevel?.inputPriceTicks && selectedOrderLevel.inputPriceTicks > 0n ? selectedOrderLevel.inputPriceTicks : limitPriceTicks;
+  const crossSide =
+    swapRouteMode === 'cross' && activeCrossMarket ? ((activeCrossMarket.sourceIsBase ? 1 : 0) as 0 | 1) : undefined;
+  if (crossSide !== undefined) {
+    const dimensions = {
+      giveTokenDecimals: getTokenDecimals(giveToken),
+      wantTokenDecimals: getTokenDecimals(wantToken),
+      side: crossSide,
+    };
+    if (explicitPriceTicks && explicitPriceTicks > 0n) {
+      const requantized = requantizeRemainingSwapAtPriceForDimensions(
+        giveToken,
+        wantToken,
+        rawGiveAmount,
+        explicitPriceTicks,
+        dimensions,
+      );
+      if (requantized && requantized.effectiveGive > 0n && requantized.effectiveWant > 0n) {
+        return {
+          priceTicks: explicitPriceTicks,
+          effectiveGive: requantized.effectiveGive,
+          effectiveWant: requantized.effectiveWant,
+          unspentGiveAmount: requantized.releasedGiveDust,
+        };
+      }
+    }
+    return prepareSwapOrderForDimensions(giveToken, wantToken, rawGiveAmount, rawWantAmount, dimensions);
+  }
   if (explicitPriceTicks && explicitPriceTicks > 0n) {
     const requantized = requantizeAtLimitPrice(giveToken, wantToken, rawGiveAmount, explicitPriceTicks);
     if (requantized && requantized.effectiveGive > 0n && requantized.effectiveWant > 0n) {
@@ -2413,8 +2453,27 @@ async function placeSwapOffer() {
     if (giveAmount <= 0n || wantAmount <= 0n) {
       throw new Error('Enter amount and limit price');
     }
+    const crossSubmitSide =
+      placementMode === 'cross' && activeCrossMarket ? ((activeCrossMarket.sourceIsBase ? 1 : 0) as 0 | 1) : undefined;
     const clickedPrepared = selectedOrderLevel
-      ? requantizeAtLimitPrice(giveToken, wantToken, giveAmount, selectedOrderLevel.inputPriceTicks || selectedOrderLevel.priceTicks)
+      ? crossSubmitSide !== undefined
+        ? (() => {
+            const tickPrice = selectedOrderLevel.inputPriceTicks || selectedOrderLevel.priceTicks;
+            const q = requantizeRemainingSwapAtPriceForDimensions(giveToken, wantToken, giveAmount, tickPrice, {
+              giveTokenDecimals: getTokenDecimals(giveToken),
+              wantTokenDecimals: getTokenDecimals(wantToken),
+              side: crossSubmitSide,
+            });
+            return q
+              ? {
+                  priceTicks: tickPrice,
+                  effectiveGive: q.effectiveGive,
+                  effectiveWant: q.effectiveWant,
+                  unspentGiveAmount: q.releasedGiveDust,
+                }
+              : null;
+          })()
+        : requantizeAtLimitPrice(giveToken, wantToken, giveAmount, selectedOrderLevel.inputPriceTicks || selectedOrderLevel.priceTicks)
       : null;
     const prepared = clickedPrepared ?? prepareCanonicalOrder(giveAmount, wantAmount);
     if (!prepared) throw new Error('Order does not fit canonical lot/tick constraints');

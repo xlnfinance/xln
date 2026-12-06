@@ -26,6 +26,9 @@ export type CertifiedBoardRecord = {
   previousBoardHash: string;
   /** Exclusive Unix-second validity boundary; zero means no previous board. */
   previousBoardValidUntil: number;
+  previousBoardHash2: string;
+  /** Second retired board slot matching EntityRegistry.previousBoardValidUntil2. */
+  previousBoardValidUntil2: number;
   source: CertifiedBoardSource;
 };
 

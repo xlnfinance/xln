@@ -1,9 +1,10 @@
 <script lang="ts">
   import WalletPasswordForm from './WalletPasswordForm.svelte';
   import { explainWalletError } from '#lib/utils/ui/walletError.ts';
-  import { hasPasswordVault, savePasswordVault } from '#lib/security/passwordVault.ts';
+  import { hasPasswordVault, removePasswordVault, savePasswordVault } from '#lib/security/passwordVault.ts';
   let passwordSetupRuntimeId: string | null = null;
   let pendingPasswordOpen: (() => Promise<boolean>) | null = null;
+  let temporaryPasswordVaultRuntimeId: string | null = null;
   import './runtime-creation.css';
   import { createEventDispatcher, onMount, onDestroy } from 'svelte';
   import { locale, translations$, initI18n, loadTranslations } from '#lib/i18n/index.ts';
@@ -523,6 +524,10 @@
       finishWalletEntry(runtimeId);
       return true;
     } catch (err) {
+      if (temporaryPasswordVaultRuntimeId) {
+        removePasswordVault(temporaryPasswordVaultRuntimeId);
+        temporaryPasswordVaultRuntimeId = null;
+      }
       logRuntimeCreationDiagnostic('Failed to create XLN wallet', err);
       clearSensitiveWalletMaterial();
       derivationError = err instanceof Error ? err.message : 'Failed to create XLN wallet';
@@ -542,6 +547,7 @@
 
   function finishWalletEntry(runtimeId: string): void {
     passwordSetupRuntimeId = null;
+    temporaryPasswordVaultRuntimeId = null;
     dispatch('walletReady', { runtimeId });
     if (!embedded) {
       appStateOperations.setViewMode('home');
@@ -897,6 +903,10 @@
         createLoginType = 'manual';
         if (await prepareRecoveryDecisionFromCurrentSeed(`Mnemonic ${ethereumAddress.slice(0, 6)}`)) {
           await continueAfterRecoveryDiscovery();
+        } else if (phase === 'deriving') {
+          clearSensitiveWalletMaterial();
+          derivationError = recoveryErrors[0] || 'Failed to inspect wallet recovery status.';
+          phase = 'input';
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Failed to import mnemonic';
@@ -1230,11 +1240,16 @@
       const nextEthereumAddress = await deriveEthereumAddress(nextMnemonic24);
       if (!isCurrentRun()) return;
       const nextEntityId = generateLazyEntityIdPreview([nextEthereumAddress], 1n);
-      if (!unlockRuntimeId || nextEthereumAddress.toLowerCase() === unlockRuntimeId.toLowerCase()) {
+      let enrolledPasswordHere = false;
+      const shouldSavePassword = !unlockRuntimeId || nextEthereumAddress.toLowerCase() === unlockRuntimeId.toLowerCase();
+      if (shouldSavePassword && !hasPasswordVault(nextEthereumAddress)) {
         await savePasswordVault(nextEthereumAddress, nextMnemonic24, run.passphrase);
-        if (!isCurrentRun()) return;
+        if (!isCurrentRun()) {
+          removePasswordVault(nextEthereumAddress);
+          return;
+        }
+        enrolledPasswordHere = true;
       }
-
 
       // Commit derived strings together only after every async crypto step
       // still belongs to the active run. Cancel/reset may start another run
@@ -1244,11 +1259,30 @@
       devicePassphrase = nextDevicePassphrase;
       ethereumAddress = nextEthereumAddress;
       entityId = nextEntityId;
+      temporaryPasswordVaultRuntimeId = enrolledPasswordHere ? nextEthereumAddress : null;
       passphrase = '';
       derivationRun = null;
 
       if (await prepareRecoveryDecisionFromCurrentSeed(run.name.trim() || `Wallet ${ethereumAddress.slice(0, 6)}`)) {
-        await continueAfterRecoveryDiscovery();
+        try {
+          await continueAfterRecoveryDiscovery();
+        } catch (err) {
+          if (enrolledPasswordHere) {
+            removePasswordVault(nextEthereumAddress);
+            temporaryPasswordVaultRuntimeId = null;
+          }
+          throw err;
+        }
+      } else {
+        if (enrolledPasswordHere) {
+          removePasswordVault(nextEthereumAddress);
+          temporaryPasswordVaultRuntimeId = null;
+        }
+        clearSensitiveWalletMaterial();
+        if (phase === 'deriving') {
+          derivationError = recoveryErrors[0] || 'Failed to inspect wallet recovery status.';
+          phase = 'input';
+        }
       }
     } finally {
       masterKey?.fill(0);

@@ -115,6 +115,7 @@ import {
   signerCreationInFlight,
   summarizeRuntimeRecoveryTowerFailure,
   summarizeRuntimeRecoveryTowerReceipt,
+  validateRuntimeRecoveryTowerReceipt,
   type CreateRuntimeOptions,
   type ImportedJMachineConfig,
   type Runtime,
@@ -165,6 +166,7 @@ export {
   shouldSkipRuntimeRecoveryUploadAtHeight,
   summarizeRuntimeRecoveryTowerFailure,
   summarizeRuntimeRecoveryTowerReceipt,
+  validateRuntimeRecoveryTowerReceipt,
 } from './vault-recovery';
 
 // Default state
@@ -588,16 +590,20 @@ async function uploadRuntimeRecoverySnapshot(
         }
         continue;
       }
-      if (!payload.receipt) {
-        const errorText = 'TOWER_RECEIPT_MISSING';
-        errors.push(`${tower.url}:${errorText}`);
-        failureSummaries.push(summarizeRuntimeRecoveryTowerFailure(tower, errorText, uploadCheckedAt));
+      const receiptError = validateRuntimeRecoveryTowerReceipt(payload.receipt, {
+        height: encrypted.height,
+        bundleHash: encrypted.bundleHash,
+      });
+      if (receiptError) {
+        errors.push(`${tower.url}:${receiptError}`);
+        failureSummaries.push(summarizeRuntimeRecoveryTowerFailure(tower, receiptError, uploadCheckedAt));
         continue;
       }
-      const receiptSummary = summarizeRuntimeRecoveryTowerReceipt(tower, payload.receipt);
+      const receipt = payload.receipt!;
+      const receiptSummary = summarizeRuntimeRecoveryTowerReceipt(tower, receipt);
       receiptSummaries.push(receiptSummary);
       successfulTowers += 1;
-      maxObservedStoredBytes = Math.max(maxObservedStoredBytes, Number(payload.receipt.storedBytes || 0));
+      maxObservedStoredBytes = Math.max(maxObservedStoredBytes, Number(receipt.storedBytes || 0));
     } catch (error) {
       const errorText = error instanceof Error ? error.message : String(error);
       errors.push(`${tower.url}:${errorText}`);
@@ -647,11 +653,16 @@ async function uploadRuntimeRecoverySnapshot(
           }
           throw new Error(`${upload.triggerHint}:${errorText}`);
         }
-        if (!payload.receipt) {
-          throw new Error(`${upload.triggerHint}:TOWER_RECEIPT_MISSING`);
+        const receiptError = validateRuntimeRecoveryTowerReceipt(payload.receipt, {
+          height: upload.appointment.bundle.height,
+          bundleHash: upload.appointment.bundle.bundleHash,
+        });
+        if (receiptError) {
+          throw new Error(`${upload.triggerHint}:${receiptError}`);
         }
-        receiptSummaries.push(summarizeRuntimeRecoveryTowerReceipt(tower, payload.receipt));
-        maxObservedStoredBytes = Math.max(maxObservedStoredBytes, Number(payload.receipt.storedBytes || 0));
+        const receipt = payload.receipt!;
+        receiptSummaries.push(summarizeRuntimeRecoveryTowerReceipt(tower, receipt));
+        maxObservedStoredBytes = Math.max(maxObservedStoredBytes, Number(receipt.storedBytes || 0));
       }
     } catch (error) {
       const errorText = error instanceof Error ? error.message : String(error);
@@ -800,7 +811,11 @@ async function ensureRuntimePipelineAlive(runtime: Runtime | null, xln: XLNModul
   }
 }
 
-async function cleanupRuntimeEnv(runtimeId: string): Promise<void> {
+async function cleanupRuntimeEnv(
+  runtimeId: string,
+  options: { wipeStorage?: boolean } = {},
+): Promise<void> {
+  const wipeStorage = options.wipeStorage !== false;
   const normalizedRuntimeId = normalizeRuntimeId(runtimeId);
   if (!normalizedRuntimeId) {
     throw new Error(`RUNTIME_CLEANUP_INVALID_ID:${runtimeId}`);
@@ -819,10 +834,12 @@ async function cleanupRuntimeEnv(runtimeId: string): Promise<void> {
     }
 
     const cleanupFailures: unknown[] = [];
-    try {
-      await xln.clearDB(runtimeEnv);
-    } catch (dbErr) {
-      cleanupFailures.push(dbErr);
+    if (wipeStorage) {
+      try {
+        await xln.clearDB(runtimeEnv);
+      } catch (dbErr) {
+        cleanupFailures.push(dbErr);
+      }
     }
     for (const closeDb of [xln.closeRuntimeDb, xln.closeInfraDb]) {
       if (typeof closeDb !== 'function') continue;
@@ -2126,7 +2143,7 @@ export const vaultOperations = {
       try {
         if (runtimeId) {
           lockRuntimeCommandJournal(runtimeId);
-          await cleanupRuntimeEnv(runtimeId);
+          await cleanupRuntimeEnv(runtimeId, { wipeStorage: false });
         }
       } catch (cleanupError) {
         errorLog.log(`Failed to cleanup partial runtime ${id.slice(0, 12)}`, 'Runtime Creation', {

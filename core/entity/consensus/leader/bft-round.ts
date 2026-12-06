@@ -550,7 +550,7 @@ export const handleEntityBftMessage = async (
   }
   if (
     isSingleSignerBoard(workingReplica.state.config) &&
-    normalizeEntityRef(payload.boardHash) === computeAuthorityBoardHash(context.env, workingReplica.state.config)
+    normalizeEntityRef(payload.boardHash) === computeSafeAuthorityBoardHash(context.env, workingReplica.state.config)
   ) {
     return noopEntityConsensusInput(context, 'BFT_MESSAGE_SINGLE_SIGNER_IGNORED');
   }

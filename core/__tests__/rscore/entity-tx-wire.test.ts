@@ -75,7 +75,12 @@ const CASES = [
     provenValuesRoot: H, signature: SIGNATURE,
     values: {
       tokenCount: 2n, batchNonce: 3n, actionNonce: null, reserves: new Map([[1, 5n]]),
-      boardRecords: [{ stackKey: 'j1', entityId: A, boardHash: H, boardEpoch: 1, previousBoardHash: H2, previousBoardValidUntil: 0, source: 'BoardActivated' }],
+      boardRecords: [{
+        stackKey: 'j1', entityId: A, boardHash: H, boardEpoch: 1,
+        previousBoardHash: H2, previousBoardValidUntil: 0,
+        previousBoardHash2: H2, previousBoardValidUntil2: 0,
+        source: 'BoardActivated',
+      }],
     },
   } },
   { type: 'j_broadcast', data: { hankoSignature: SIGNATURE, feeOverrides: { gasBumpBps: 100, maxFeePerGasWei: '2', maxPriorityFeePerGasWei: '1' } } },

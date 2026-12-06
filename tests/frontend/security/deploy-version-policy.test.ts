@@ -10,16 +10,22 @@ describe('deploy version policy', () => {
     expect(isDisposableLocalTestnet(true, 'xln.finance')).toBe(false);
     expect(isDisposableLocalTestnet(true, 'localhost.example.com')).toBe(false);
   });
-  test('fresh testnet deploy resets incompatible local state', () => {
-    expect(resolveDeployVersionAction('old', 'new', true)).toBe('reset-ephemeral-testnet');
+  test('fresh testnet deploy resets incompatible local state only when prior state was also ephemeral', () => {
+    expect(resolveDeployVersionAction('old', 'new', true, true)).toBe('reset-ephemeral-testnet');
+  });
+
+  test('mainnet or unknown prior deploy remains fail-closed even if new catalog says ephemeral', () => {
+    expect(resolveDeployVersionAction('old', 'new', true, false)).toBe('require-recovery');
+    expect(resolveDeployVersionAction('old', 'new', true)).toBe('require-recovery');
   });
 
   test('mainnet mismatch remains fail-closed', () => {
-    expect(resolveDeployVersionAction('old', 'new', false)).toBe('require-recovery');
+    expect(resolveDeployVersionAction('old', 'new', false, false)).toBe('require-recovery');
+    expect(resolveDeployVersionAction('old', 'new', false, true)).toBe('require-recovery');
   });
 
   test('matching or missing versions do not reset data', () => {
-    expect(resolveDeployVersionAction('same', 'same', true)).toBe('continue');
-    expect(resolveDeployVersionAction('', 'new', true)).toBe('persist-current');
+    expect(resolveDeployVersionAction('same', 'same', true, false)).toBe('continue');
+    expect(resolveDeployVersionAction('', 'new', true, false)).toBe('persist-current');
   });
 });

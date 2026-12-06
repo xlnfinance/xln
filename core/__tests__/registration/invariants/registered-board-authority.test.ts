@@ -1170,21 +1170,21 @@ describe('registered Entity certified board authority', () => {
     const expected = [
       {
         key: '0x101d8743884cf0bcfb79aac20c3e58f2e38223ef22c443f130f465fcab2dfe5d',
-        record: '0x990d35217fd2bf852f8d7d4da266c8ce3a0b276b087e3292797f38588941a988',
-        leaf: '0x418253f7ed093e49d794d4834d78f5e90e1ec59d29149c4c33a8555b1dcfebc0',
-        root: '0x418253f7ed093e49d794d4834d78f5e90e1ec59d29149c4c33a8555b1dcfebc0',
+        record: '0xdb630779884bc740fe2802f9a7393336b2489a5a0c6e78515ebc2eb4127b95bd',
+        leaf: '0x44b0b6ed7c4dfda0cc0586e345fab40606b2e7e346aa4a2533046af8a8b5a780',
+        root: '0x44b0b6ed7c4dfda0cc0586e345fab40606b2e7e346aa4a2533046af8a8b5a780',
       },
       {
         key: '0x6a4415fffbcfa0b81563e18f4533cef61b69e68423d73670ce00274e29b8f345',
-        record: '0xe100fa5202515fb2c2ba8d30ca0462f139cd420394e1ae9701d82d34d8c94018',
-        leaf: '0x1f62a50321552b11e5a5d68960319abdd50b12b5c61a25acbedfd96169e4d463',
-        root: '0x87ad07db80ff53d664a491767be0bdcfd49edaa4374a46ea17fb4dadd7d7feba',
+        record: '0x31ee9018817fde55666e8ddf3a029ebcd2e9490f7204d7120a63f30b6b943325',
+        leaf: '0x736c6c8ffe5808dfdb8363aedead714171009fd3d9c2156136a9bcad923f6932',
+        root: '0x3db3f526792b3076d9661ea2bd0d0ac4df78914cf0f2d60408ea521c43ca3514',
       },
       {
         key: '0x995cbe426d58a56ecfe2c946c943b3e7c0737a8b5e3482da001332fee22e361f',
-        record: '0x9d70048f0a17ee464f9ae2a5df5179e555fead7920fa45e5e31de17ecc9c3985',
-        leaf: '0x4436b61bd25a37aca495c15611354df227bb0d268b9096c4bf7ee4f16779ce5e',
-        root: '0x23d4ceee9fee9afbbecb4f74d9227d5121651dba0368ac8730d36b62495698d2',
+        record: '0x61adffc8cf7cab6a7d1322ddf745ad8d77c0878876f34361b888e134f2d052cd',
+        leaf: '0xe9f1d2d396d339ec1572f7ac0972b1ef47e56180b1dc2955dbd83ec1aa471108',
+        root: '0x7337208a51f804f3f572f9d949b144a89d6acb0735800c955731d5e079a757aa',
       },
     ];
     for (let index = 0; index < expected.length; index += 1) {
@@ -1196,6 +1196,8 @@ describe('registered Entity certified board authority', () => {
         boardEpoch: 0,
         previousBoardHash: blockHash('00'),
         previousBoardValidUntil: 0,
+        previousBoardHash2: blockHash('00'),
+        previousBoardValidUntil2: 0,
         source: 'EntityRegistered' as const,
       };
       const update = putCertifiedBoardRecord(store, root, record);
@@ -1564,6 +1566,8 @@ describe('registered Entity certified board authority', () => {
       boardEpoch: 0,
       previousBoardHash: blockHash('00'),
       previousBoardValidUntil: 0,
+      previousBoardHash2: blockHash('00'),
+      previousBoardValidUntil2: 0,
       source: 'EntityRegistered' as const,
     }));
     const build = (ordered: typeof records) => {
@@ -1674,6 +1678,50 @@ describe('registered Entity certified board authority', () => {
         observerTimestamp: previousBoardValidUntil * 1_000,
       },
     )).valid).toBe(false);
+  });
+
+  test('two board rotations A -> B -> C retain historical slot-2 grace and enforce expiry & currentOnly', async () => {
+    const { profile, localEnv, boardHash: boardA } = await buildRegisteredProfile();
+    const state = [...localEnv.state.eReplicas.values()][0]!.state;
+    const boardB = blockHash('66');
+    const boardC = blockHash('77');
+    const validUntilA = 1_700_604_800;
+    const validUntilB = 1_700_704_800;
+    installEvents(localEnv, state, [
+      event('BoardActivated', boardB, {
+        height: 3,
+        previousBoardHash: boardA,
+        previousBoardValidUntil: validUntilA,
+        boardEpoch: 1,
+      }),
+      event('BoardActivated', boardC, {
+        height: 4,
+        previousBoardHash: boardB,
+        previousBoardValidUntil: validUntilB,
+        boardEpoch: 2,
+      }),
+    ]);
+    const record = resolveObserverCertifiedBoardRecord(state, getCertifiedBoardNodeStore(localEnv), registeredEntityId);
+    expect(record?.boardHash).toBe(boardC);
+    expect(record?.previousBoardHash).toBe(boardB);
+    expect(record?.previousBoardHash2).toBe(boardA);
+    expect(record?.previousBoardValidUntil2).toBe(validUntilA);
+
+    const hankoA = profile.metadata.profileHanko!;
+    const digest = computeProfileHash(profile);
+    expect((await verifyHankoForHash(hankoA, digest, registeredEntityId, localEnv, {
+      registeredBoardHash: boardC,
+      observerState: { ...state, timestamp: validUntilA * 1_000 - 1 },
+    })).valid).toBe(true);
+    expect((await verifyHankoForHash(hankoA, digest, registeredEntityId, localEnv, {
+      registeredBoardHash: boardC,
+      observerState: { ...state, timestamp: validUntilA * 1_000 },
+    })).valid).toBe(false);
+    expect((await verifyHankoForHash(hankoA, digest, registeredEntityId, localEnv, {
+      registeredBoardHash: boardC,
+      observerState: { ...state, timestamp: validUntilA * 1_000 - 1 },
+      allowPreviousBoard: false,
+    })).valid).toBe(false);
   });
 
   test('previous board verifies through nested claims at the exclusive seven-day boundary and survives restore', async () => {

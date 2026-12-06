@@ -481,6 +481,22 @@ export const compactRecoveryError = (error: unknown): string => {
   return text.replace(/\s+/g, ' ').trim().slice(0, 240) || 'unknown';
 };
 
+export const validateRuntimeRecoveryTowerReceipt = (
+  receipt: TowerReceiptV1 | undefined,
+  expected: { height: number; bundleHash?: string },
+): string | null => {
+  if (!receipt) return 'TOWER_RECEIPT_MISSING';
+  if (Number(receipt.height) !== expected.height) {
+    return `TOWER_RECEIPT_HEIGHT_MISMATCH:expected=${expected.height}:received=${receipt.height}`;
+  }
+  const expectedHash = String(expected.bundleHash || '').trim().toLowerCase();
+  const receiptHash = String(receipt.bundleHash || '').trim().toLowerCase();
+  if (expectedHash && (!receiptHash || receiptHash !== expectedHash)) {
+    return `TOWER_RECEIPT_HASH_MISMATCH:expected=${expectedHash}:received=${receiptHash || 'missing'}`;
+  }
+  return null;
+};
+
 export const summarizeRuntimeRecoveryTowerReceipt = (
   tower: RecoveryTowerConfig,
   receipt: TowerReceiptV1,

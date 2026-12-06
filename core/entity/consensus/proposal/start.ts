@@ -29,7 +29,10 @@ import {
   shouldKeepPreparedEntityFrame,
   type EntityProposalSelection,
 } from './selection';
-import { expectedCommittedLeaderState } from '../leader/certificates';
+import {
+  expectedCommittedLeaderState,
+  selectPreparedFrameFromCertificate,
+} from '../leader/certificates';
 import {
   buildEntityBftVoteBody,
   cloneEntityBftVote,
@@ -199,11 +202,21 @@ export const relayPreparedFrameIfReady = async (
     !certificate.preparedFrameHash
   ) return;
 
-  const preparedFrame = workingReplica.lockedFrame;
+  const locked = workingReplica.lockedFrame;
+  const preparedFrame = locked && locked.hash === certificate.preparedFrameHash
+    ? locked
+    : (() => {
+        const recovered = selectPreparedFrameFromCertificate(env, workingReplica.state, certificate)?.frame;
+        if (recovered && recovered.hash === certificate.preparedFrameHash) {
+          workingReplica.lockedFrame = recovered;
+          return recovered;
+        }
+        return undefined;
+      })();
   if (!preparedFrame || preparedFrame.hash !== certificate.preparedFrameHash) {
     throw new Error(
       `ENTITY_PREPARED_RELAY_FRAME_MISSING:expected=${certificate.preparedFrameHash}:` +
-        `actual=${preparedFrame?.hash ?? 'none'}`,
+        `actual=${workingReplica.lockedFrame?.hash ?? 'none'}`,
     );
   }
   const candidate = await replayPreparedFrameForRelay(

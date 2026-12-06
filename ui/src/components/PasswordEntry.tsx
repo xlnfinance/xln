@@ -26,8 +26,9 @@ export function PasswordEntry({ status, id, name, seed, onOpen, onBack }: Props)
     try {
       if (seed && secret.length < 8) throw new Error('Use at least 8 characters.');
       if (seed && secret !== confirmation) throw new Error('Passwords do not match.');
+      const resolvedSeed = seed ?? (await unlockPasswordVault(id, secret));
+      await onOpen(resolvedSeed);
       if (seed) await savePasswordVault(id, seed, secret);
-      await onOpen(seed ?? (await unlockPasswordVault(id, secret)));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {

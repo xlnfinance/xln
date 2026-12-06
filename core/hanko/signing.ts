@@ -638,6 +638,26 @@ export async function assertEntityConfigBoardAuthority(
  * @param authority - Consensus callers bind an exact observer State/root;
  * global resolution is reserved for profile/gossip discovery.
  */
+const isPreviousBoardGraceAllowed = (
+  record: Readonly<Pick<CertifiedBoardRecord, 'previousBoardHash' | 'previousBoardValidUntil' | 'previousBoardHash2' | 'previousBoardValidUntil2'>>,
+  reconstructedBoardHash: string,
+  entityTimestampSeconds: number,
+  allowPreviousBoard: boolean | undefined,
+): boolean =>
+  allowPreviousBoard !== false &&
+  (
+    (
+      record.previousBoardHash !== ethers.ZeroHash &&
+      reconstructedBoardHash === record.previousBoardHash &&
+      entityTimestampSeconds < record.previousBoardValidUntil
+    ) ||
+    (
+      record.previousBoardHash2 !== ethers.ZeroHash &&
+      reconstructedBoardHash === record.previousBoardHash2 &&
+      entityTimestampSeconds < record.previousBoardValidUntil2
+    )
+  );
+
 export async function verifyHankoForHash(
   hankoBytes: HankoString,
   hash: string,
@@ -657,8 +677,21 @@ export async function verifyHankoForHash(
       | 'boardHash'
       | 'previousBoardHash'
       | 'previousBoardValidUntil'
+      | 'previousBoardHash2'
+      | 'previousBoardValidUntil2'
       | 'boardEpoch'
     >>;
+    /** Additional certified board records (e.g. nested registered Hanko entities) resolved before isolate dispatch. */
+    certifiedBoardRecords?: ReadonlyMap<string, Readonly<Pick<
+      CertifiedBoardRecord,
+      | 'entityId'
+      | 'boardHash'
+      | 'previousBoardHash'
+      | 'previousBoardValidUntil'
+      | 'previousBoardHash2'
+      | 'previousBoardValidUntil2'
+      | 'boardEpoch'
+    >>>;
     /** Parent Entity clock paired with `certifiedBoardRecord`. */
     observerTimestamp?: number;
   },
@@ -668,9 +701,14 @@ export async function verifyHankoForHash(
     const expectedTarget = encodeQuorumEntityId(expectedEntityId);
     const certifiedRegisteredBoardHash = authority?.registeredBoardHash?.trim().toLowerCase() || null;
     const resolveAuthorityRecord = (entityId: string) => {
+      const normalized = entityId.toLowerCase();
       const dispatched = authority?.certifiedBoardRecord;
-      if (dispatched && dispatched.entityId.toLowerCase() === entityId.toLowerCase()) {
+      if (dispatched && dispatched.entityId.toLowerCase() === normalized) {
         return dispatched;
+      }
+      const dispatchedNested = authority?.certifiedBoardRecords?.get(normalized);
+      if (dispatchedNested) {
+        return dispatchedNested;
       }
       if (!env) return null;
       if (authority?.observerState) {
@@ -729,11 +767,11 @@ export async function verifyHankoForHash(
       // here would commit a bilateral state the chain then rejects, leaving the
       // channel ahead of settled truth. Historical evidence — dispute proofs
       // and already-issued Account ACK certificates — keeps the grace.
-      const allowedPrevious = Boolean(
-        authority?.allowPreviousBoard !== false &&
-        record.previousBoardHash !== ethers.ZeroHash &&
-        reconstructedBoardHash === record.previousBoardHash &&
-        entityTimestampSeconds < record.previousBoardValidUntil,
+      const allowedPrevious = isPreviousBoardGraceAllowed(
+        record,
+        reconstructedBoardHash,
+        entityTimestampSeconds,
+        authority?.allowPreviousBoard,
       );
       if (allowedPrevious) usedPreviousBoard = true;
       return allowedPrevious;

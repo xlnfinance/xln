@@ -341,6 +341,8 @@ describe('Keyless Read-Only Entity Observer Projection', () => {
         boardEpoch: 0,
         previousBoardHash: `0x${'00'.repeat(32)}`,
         previousBoardValidUntil: 0,
+        previousBoardHash2: `0x${'00'.repeat(32)}`,
+        previousBoardValidUntil2: 0,
       },
       allowPreviousBoard: false,
     });
@@ -357,6 +359,8 @@ describe('Keyless Read-Only Entity Observer Projection', () => {
         boardEpoch: 0,
         previousBoardHash: `0x${'00'.repeat(32)}`,
         previousBoardValidUntil: 0,
+        previousBoardHash2: `0x${'00'.repeat(32)}`,
+        previousBoardValidUntil2: 0,
       },
       allowPreviousBoard: false,
     });

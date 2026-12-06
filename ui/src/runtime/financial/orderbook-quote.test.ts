@@ -82,3 +82,27 @@ test('single-sided books use their available side; an empty remote book cannot i
   }
   expect(swapPriceBandError({ bids: [], asks: [] }, 1n)).toBeNull();
 });
+
+test('cross-J identical token IDs (USDC<->USDC) use explicit crossSourceIsBase direction', () => {
+  const crossUsdcBook: BookView = {
+    ...book,
+    baseTokenId: 2,
+    quoteTokenId: 2,
+    minTradeSize: 10_000_000n,
+    asks: [{ ...level, size: 5_000_000n, priceTicks: 10_100n, total: 5_000_000n }],
+    bids: [{ ...level, size: 5_000_000n, priceTicks: 9_900n, total: 5_000_000n }],
+  };
+  // sourceIsBase = false -> giving quote (USDC on target/quote side) against ask (1.01) buys base.
+  const buyQuote = quoteAtBestLevel(crossUsdcBook, 2, 2, 1_010_000n, 6, 6, false);
+  expect(buyQuote).toEqual({ want: 1_000_000n, availableGive: 5_050_000n });
+  // sourceIsBase = true -> selling base against bid (0.99) receives quote.
+  const sellQuote = quoteAtBestLevel(crossUsdcBook, 2, 2, 1_000_000n, 6, 6, true);
+  expect(sellQuote).toEqual({ want: 990_000n, availableGive: 5_000_000n });
+
+  expect(
+    swapMinimumError(crossUsdcBook, 2, { effectiveGive: 5_000_000n, effectiveWant: 15_000_000n }, usdc, false),
+  ).toBe('Minimum swap is 10 USDC after lot rounding.');
+  expect(
+    swapMinimumError(crossUsdcBook, 2, { effectiveGive: 5_000_000n, effectiveWant: 15_000_000n }, usdc, true),
+  ).toBeNull();
+});

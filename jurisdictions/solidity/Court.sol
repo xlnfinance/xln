@@ -655,17 +655,13 @@ library Court {
         // because applyPull requires strict block.timestamp > max(T, D)), the
         // non-starter gets one exclusive response window to finalize with live
         // otherArguments before the starter may close with empty peer args.
-        uint256 minFinalizeTime = account.disputeTimeout;
-        if (!senderIsCounterparty) {
-          uint256 pullDeadline = _proofBodyMaxPullDeadline(params.finalProofbody, canonicalClauseEvaluator);
-          if (pullDeadline > 0) {
-            uint256 pullBase = pullDeadline > minFinalizeTime ? pullDeadline : minFinalizeTime;
-            minFinalizeTime = pullBase + 1;
-          }
-          minFinalizeTime += account.disputeStartedByLeft
-            ? uint256(account.rightResponseSeconds)
-            : uint256(account.leftResponseSeconds);
-        }
+        uint256 minFinalizeTime = !senderIsCounterparty
+          ? _starterMinFinalizeTime(
+              account,
+              _proofBodyMaxPullDeadline(params.finalProofbody, canonicalClauseEvaluator),
+              true
+            )
+          : account.disputeTimeout;
         if (block.timestamp < minFinalizeTime) revert E2();
         if (params.finalNonce != account.disputeCounterNonce) revert E2();
         if (params.proposerIsLeft != account.disputeCounterProposerIsLeft) {
@@ -728,16 +724,16 @@ library Court {
         }
         if (finalProofbodyHash != account.disputeInitialProofbodyHash) revert IDepositoryDelegateErrorAbi.E9();
         // The starter has no fresh response from the non-starter and must wait.
-        // The non-starter may immediately accept the exact state the starter
-        // chose. Pull still forces both callers to wait for reveal publication
-        // (applyPull enforces strict block.timestamp > max(T, D)).
-        if (
-          block.timestamp < account.disputeTimeout &&
-          (
-            !senderIsCounterparty ||
-            _proofBodyMaxPullDeadline(params.finalProofbody, canonicalClauseEvaluator) != 0
-          )
-        ) revert E2();
+        // The non-starter may immediately accept a pull-free initial proof.
+        // When Pulls exist, applyPull blocks finalization until max(T, D) + 1
+        // and the non-starter has no newer nonce to register a counter-proof;
+        // grant the same exclusive response window after max(T, D) + 1 so
+        // starter cannot zero-fill peer swaps at max(T, D) + 1.
+        uint256 pullDeadline = _proofBodyMaxPullDeadline(params.finalProofbody, canonicalClauseEvaluator);
+        uint256 minFinalizeTime = !senderIsCounterparty
+          ? _starterMinFinalizeTime(account, pullDeadline, false)
+          : (pullDeadline != 0 ? account.disputeTimeout : 0);
+        if (block.timestamp < minFinalizeTime) revert E2();
         expectedStarterArgumentsCommitment = account.starterInitialArgumentsCommitment;
       }
 
@@ -786,6 +782,23 @@ library Court {
     account.starterCounterArgumentsCommitment = bytes32(0);
     account.starterCounterProofCommitment = bytes32(0);
     account.disputeStartedByLeft = false;
+  }
+
+  function _starterMinFinalizeTime(
+    AccountInfo storage account,
+    uint256 pullDeadline,
+    bool alwaysIncludeResponseWindow
+  ) private view returns (uint256 minFinalizeTime) {
+    minFinalizeTime = account.disputeTimeout;
+    if (pullDeadline > 0) {
+      if (pullDeadline > minFinalizeTime) minFinalizeTime = pullDeadline;
+      minFinalizeTime += 1;
+    } else if (!alwaysIncludeResponseWindow) {
+      return minFinalizeTime;
+    }
+    minFinalizeTime += account.disputeStartedByLeft
+      ? uint256(account.rightResponseSeconds)
+      : uint256(account.leftResponseSeconds);
   }
 
   /// @dev Pull is a protocol semantic of the immutable canonical

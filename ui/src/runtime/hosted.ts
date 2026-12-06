@@ -240,6 +240,7 @@ export type HostedVaultOptions = {
   vaultName: string;
   kind: VaultKind;
   selfLabel: string;
+  requireExistingLocalState?: boolean;
   recovery?: RuntimeRecoveryCandidate;
   onStep?: (step: string) => void;
 } & (
@@ -456,14 +457,19 @@ export async function openFreshTestWallet(options?: {
     await app.removeVault(options.replaceVaultId);
   }
   app.addVault({ id, name: demoName, kind: 'test', createdAt: Date.now(), deviceProtection });
-  await bootHostedVault(seed, {
-    vaultId: id,
-    vaultName: demoName,
-    kind: 'test',
-    selfLabel: demoName,
-    stack: activeStack,
-    ...(options?.onStep ? { onStep: options.onStep } : {}),
-  });
+  try {
+    await bootHostedVault(seed, {
+      vaultId: id,
+      vaultName: demoName,
+      kind: 'test',
+      selfLabel: demoName,
+      stack: activeStack,
+      ...(options?.onStep ? { onStep: options.onStep } : {}),
+    });
+  } catch (error) {
+    await app.removeVault(id).catch(() => undefined);
+    throw error;
+  }
   useApp.getState().setTour({ active: false, index: 0 });
   return id;
 }
@@ -491,12 +497,13 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
   const { stack } = options;
   if (options.kind === 'test' && stack) assertDemoNetwork(stack.jurisdictions.map(chain => chain.chainId));
   const step = (text: string): void => options.onStep?.(text);
+  const appBeforeBoot = useApp.getState();
+  const createdNewVault = !appBeforeBoot.vaults.some(v => v.id === options.vaultId);
   useApp.getState().setBooting(true);
   try {
-    // The caller has saved the encrypted key before starting the Runtime.
-    // Keep the wallet discoverable even if chain sync or this tab stops here.
+    // Keep the wallet discoverable while bootstrapping; rolled back in catch if creation fails.
     const app = useApp.getState();
-    if (!app.vaults.some(v => v.id === options.vaultId)) {
+    if (createdNewVault) {
       app.addVault({ id: options.vaultId, name: options.vaultName, kind: options.kind, createdAt: Date.now() });
     }
     step('Starting your runtime');
@@ -527,6 +534,13 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
     if (!env) throw new Error('EMBEDDED_ENV_MISSING');
     const signerId = runtimeId;
     const entityId = String(xln.generateLazyEntityId([signerId], 1n)).toLowerCase();
+    if (options.requireExistingLocalState && !options.recovery && !stack?.preflight?.resetPerformed) {
+      if (!findReplicaState(env, entityId) || !env.state.jReplicas.size) {
+        throw new Error(
+          'WALLET_LOCAL_STATE_MISSING: Local wallet state was cleared on this browser. Restore from your backup or re-import with recovery.',
+        );
+      }
+    }
     if (!stack) {
       if (!findReplicaState(env, entityId) || !env.state.jReplicas.size) throw new Error('WALLET_LOCAL_STATE_MISSING');
       if (options.kind === 'test') assertDemoNetwork([...env.state.jReplicas.values()].map(chain => chain.chainId));
@@ -632,9 +646,12 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
     app.setActiveVault(options.vaultId);
     app.unlockSeed(options.vaultId, seed);
   } catch (error) {
-    // No failed boot keeps a Runtime or this seed's keys in memory.
+    // No failed boot keeps a Runtime, orphan newly-added vault, or this seed's keys in memory.
     await lockEmbeddedRuntime();
     (await getXLN()).clearSignerKeys(seed);
+    if (createdNewVault) {
+      await useApp.getState().removeVault(options.vaultId).catch(() => undefined);
+    }
     throw error;
   } finally {
     useApp.getState().setBooting(false);

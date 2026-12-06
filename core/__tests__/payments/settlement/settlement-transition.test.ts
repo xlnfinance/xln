@@ -19,6 +19,7 @@ import { runAccountAuthorityEntityStage } from '../../../entity/consensus/accoun
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
 import { proposeAccountFrame } from '../../../account/consensus/proposal/propose';
 import { applyAccountInput } from '../../../account/consensus';
+import { commitAccountFrameTransition } from '../../../account/consensus/frame/commit-transition';
 import { accountInputFailureMessage } from '../../../account/consensus/result';
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
@@ -1596,8 +1597,8 @@ describe('atomic settlement Account transition', () => {
     });
     expect((await applyEntityAccountTx(rightState, leftEntity, tx, true, 1_000)).ok).toBe(true);
     expect((await applyEntityAccountTx(leftState, rightEntity, tx, true, 1_000)).ok).toBe(true);
-    const rightAccount = rightState.accounts.get(leftEntity)!;
-    const leftAccount = leftState.accounts.get(rightEntity)!;
+    const rightAccount = writableAccount(rightState, leftEntity);
+    const leftAccount = writableAccount(leftState, rightEntity);
 
     const rightApproval = await handleSettleApprove(
       rightState,
@@ -2669,5 +2670,134 @@ describe('atomic settlement Account transition', () => {
     if (selected.kind === 'execute') {
       expect(selected.counterpartyId).toBe(peerB);
     }
+  });
+
+  test('proposer/commit replays settle_transition hanko without SETTLEMENT_HANKO_NONCE_MISMATCH after proposal proof cursor advance', async () => {
+    const env = createEmptyEnv('settlement-proposer-commit-nonce-replay');
+    const jurisdiction = makeJurisdiction('settlement-transition', 31337, 'a1', 'b2');
+    const signerA = registerTestSigner(env, 'settlement-proposer-commit-nonce-replay', '1');
+    const signerB = registerTestSigner(env, 'settlement-proposer-commit-nonce-replay', '2');
+    const entityA = generateLazyEntityId([signerA], 1n).toLowerCase();
+    const entityB = generateLazyEntityId([signerB], 1n).toLowerCase();
+    const [leftEntity, rightEntity] = entityA < entityB ? [entityA, entityB] : [entityB, entityA];
+    const leftSigner = leftEntity === entityA ? signerA : signerB;
+    const rightSigner = rightEntity === entityA ? signerA : signerB;
+    const rightState = makeState(rightEntity, rightSigner, jurisdiction, leftEntity);
+    const leftState = makeState(leftEntity, leftSigner, jurisdiction, rightEntity);
+    addReplica(env, rightState, rightSigner);
+    addReplica(env, leftState, leftSigner);
+    installProofStack(env, rightState);
+    installProofStack(env, leftState);
+
+    const upsertTx = transition({
+      kind: 'upsert',
+      revision: 1,
+      ops: [{ type: 'r2r', tokenId: 1, amount: 4n }],
+      executorIsLeft: true,
+    });
+    expect((await applyEntityAccountTx(rightState, leftEntity, upsertTx, true, 1_000)).ok).toBe(true);
+    expect((await applyEntityAccountTx(leftState, rightEntity, upsertTx, true, 1_000)).ok).toBe(true);
+
+    const rightAccount = writableAccount(rightState, leftEntity);
+    const leftAccount = writableAccount(leftState, rightEntity);
+    // Match the exact browser worker failure cursors: pre-proposal local=22, peer=21, next=23.
+    rightAccount.currentDisputeProofNonce = 22;
+    rightAccount.counterpartyDisputeProofNonce = 21;
+    rightAccount.proofHeader.nextProofNonce = 23;
+    leftAccount.currentDisputeProofNonce = 21;
+    leftAccount.counterpartyDisputeProofNonce = 22;
+    leftAccount.proofHeader.nextProofNonce = 23;
+    rightAccount.currentFrame.accountStateRoot = computeAccountStateRoot(rightAccount.state);
+    leftAccount.currentFrame.accountStateRoot = computeAccountStateRoot(leftAccount.state);
+
+    const rightApproval = await handleSettleApprove(
+      rightState,
+      {
+        type: 'settle_approve',
+        data: { counterpartyEntityId: leftEntity, workspaceHash: rightAccount.state.settlementWorkspace!.workspaceHash },
+      },
+      env,
+    );
+    const rightHankoDraft = buildSettlementHankoDraft(
+      rightApproval.newState.accounts.get(leftEntity)!,
+      rightApproval.newState,
+      leftEntity,
+      env,
+    );
+    if (rightHankoDraft.tx?.type !== 'settle_transition' || rightHankoDraft.tx.data.kind !== 'hanko') {
+      throw new Error('TEST_PROPOSER_REPLAY_HANKO_MISSING');
+    }
+    expect(rightHankoDraft.tx.data.settlementNonce).toBe(23);
+    const signedTx = await attachSettlementHankoWitness(
+      env,
+      rightApproval.newState,
+      leftEntity,
+      rightHankoDraft.tx,
+      rightHankoDraft.hashesToSign,
+      1,
+    );
+    const liveRight = forkAccountReplicaShell(rightAccount);
+    const liveLeft = forkAccountReplicaShell(leftAccount);
+    liveRight.mempool = [signedTx];
+
+    const rightCtx = createAccountConsensusContext(env);
+    const proposed = await proposeAccountFrame(rightCtx, liveRight, 2_000);
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok || proposed.outcome !== 'proposed') throw new Error('TEST_PROPOSER_REPLAY_PROPOSAL_FAILED');
+    // finalizeAccountProposal bumped these onto liveRight while pendingFrame is in flight.
+    expect(liveRight.currentDisputeProofNonce).toBe(23);
+    expect(liveRight.proofHeader.nextProofNonce).toBe(24);
+    expect(liveRight.pendingAccountInput?.proposal?.disputeHanko?.proofNonce).toBe(23);
+
+    // Negative check: receiver/collision-commit (without proposer/commit cursor rewind) still rejects 23 vs 24.
+    await expect(commitAccountFrameTransition({
+      context: rightCtx,
+      account: forkAccountReplicaShell(liveRight),
+      frame: liveRight.pendingFrame!,
+      proposerIsLeft: false,
+      jClaimSession: createAccountJClaimSession(),
+      role: 'receiver/collision-commit',
+    })).rejects.toThrow('SETTLEMENT_HANKO_NONCE_MISMATCH:23:24');
+
+    const [frameSig, disputeSig] = await signEntityHashes(
+      env,
+      rightEntity,
+      rightSigner,
+      proposed.hashesToSign.map(({ hash }) => hash),
+    );
+    const wireProposal = structuredClone(proposed.accountInput);
+    if (!wireProposal.proposal) throw new Error('TEST_PROPOSER_REPLAY_MISSING_WIRE_PROPOSAL');
+    wireProposal.proposal.frameHanko = frameSig;
+    if (wireProposal.proposal.disputeHanko && disputeSig) {
+      wireProposal.proposal.disputeHanko.hanko = disputeSig;
+    }
+
+    const leftCtx = createAccountConsensusContext(env);
+    const ackBuild = await applyAccountInput(leftCtx, liveLeft, wireProposal);
+    expect(ackBuild.ok).toBe(true);
+    if (!ackBuild.ok || !ackBuild.response || !ackBuild.hashesToSign) {
+      throw new Error('TEST_PROPOSER_REPLAY_LEFT_ACK_BUILD_FAILED');
+    }
+    const [leftFrameSig, leftDisputeSig] = await signEntityHashes(
+      env,
+      leftEntity,
+      leftSigner,
+      ackBuild.hashesToSign.map(({ hash }) => hash),
+    );
+    const wireAck = structuredClone(ackBuild.response);
+    if (wireAck.ack) {
+      wireAck.ack.frameHanko = leftFrameSig;
+      if (wireAck.ack.disputeHanko && leftDisputeSig) {
+        wireAck.ack.disputeHanko.hanko = leftDisputeSig;
+      }
+    }
+
+    // Proposer commits via commitAccountFrameTransition re-execution (settle_transition is never cached).
+    const committed = await applyAccountInput(rightCtx, liveRight, wireAck);
+    expect(committed.ok).toBe(true);
+    expect(liveRight.pendingFrame).toBeUndefined();
+    expect(liveRight.currentDisputeProofNonce).toBe(23);
+    expect(liveRight.proofHeader.nextProofNonce).toBeGreaterThanOrEqual(24);
+    expect(liveRight.state.settlementWorkspace?.nonceAtSign).toBe(23);
   });
 });

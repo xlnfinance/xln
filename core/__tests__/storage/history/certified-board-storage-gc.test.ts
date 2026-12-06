@@ -191,6 +191,8 @@ test('retained checkpoint roots preserve board witnesses until snapshot pruning 
         boardEpoch: epoch,
         previousBoardHash: `0x${Math.max(0, epoch - 1).toString(16).padStart(64, '0')}`,
         previousBoardValidUntil: 0,
+        previousBoardHash2: `0x${Math.max(0, epoch - 2).toString(16).padStart(64, '0')}`,
+        previousBoardValidUntil2: 0,
         source: epoch === 1 ? 'EntityRegistered' : 'BoardActivated',
       };
       const updated = putCertifiedBoardRecord(getCertifiedBoardNodeStore(env), previous.boardRegistryRoot, record);

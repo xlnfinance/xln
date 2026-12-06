@@ -1,7 +1,8 @@
-import { id as keccakText, isAddress, verifyMessage } from 'ethers';
+import { isAddress, verifyMessage } from 'ethers';
 import type { RuntimeReplica, TowerReceiptV1, XLNModule } from '@xln/core/node/api/public/runtime-module';
 import { withRuntimeCommittedRead } from '@xln/core/runtime/frame/lifecycle/writer-lock';
 import { buildWatchtowerReceiptMessage } from '@xln/core/node/storage/recovery/bundle/crypto';
+import { readOnchainWatchtowerMinSequence } from '@xln/core/node/watchtower/min-sequence';
 import type {
   LastResortEntityContext,
   LastResortTowerAppointmentUpload,
@@ -52,33 +53,6 @@ function watchedEntities(env: RuntimeReplica, seed: string): LastResortEntityCon
   });
 }
 
-const WATCHTOWER_MIN_SEQUENCE_SELECTOR = keccakText('watchtowerMinSequence(bytes32)').slice(0, 10);
-
-async function readOnchainWatchtowerMinSequence(
-  rpcUrl: string,
-  entityRegistryAddress: string | undefined,
-  entityId: string,
-): Promise<number | undefined> {
-  if (!entityRegistryAddress || !isAddress(entityRegistryAddress)) return undefined;
-  if (!/^0x[0-9a-f]{64}$/i.test(entityId)) return undefined;
-  const response = await fetch(rpcUrl, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'eth_call',
-      params: [{ to: entityRegistryAddress, data: `${WATCHTOWER_MIN_SEQUENCE_SELECTOR}${entityId.slice(2)}` }, 'latest'],
-    }),
-  });
-  if (!response.ok) return undefined;
-  const body = (await response.json()) as { result?: unknown };
-  if (typeof body.result !== 'string' || !/^0x[0-9a-f]+$/i.test(body.result)) return undefined;
-  const value = BigInt(body.result);
-  if (value <= 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) return undefined;
-  return Number(value);
-}
-
 /** Accept only a cryptographically signed receipt for the exact submitted account proof. */
 export function acceptProtectionReceipt(
   value: unknown,
@@ -118,6 +92,41 @@ export function acceptProtectionReceipt(
   return receipt;
 }
 
+/** Resolve entities with fail-closed `watchtowerMinSequence` check for every configured registry. */
+export async function resolveProtectedEntities(
+  env: RuntimeReplica,
+  seed: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<{ entities: LastResortEntityContext[]; errors: string[] }> {
+  const baseEntities = watchedEntities(env, seed);
+  const entities: LastResortEntityContext[] = [];
+  const errors: string[] = [];
+  await Promise.all(
+    baseEntities.map(async entity => {
+      const jurisdiction = [...env.state.jReplicas.values()].find(
+        value => value.name === entity.entityState.config.jurisdiction?.name,
+      );
+      const entityRegistry = jurisdiction?.contracts?.entityRegistry;
+      if (!entityRegistry) {
+        entities.push(entity);
+        return;
+      }
+      try {
+        const minSeq = await readOnchainWatchtowerMinSequence(
+          entity.rpcUrl,
+          entityRegistry,
+          entity.entityId,
+          fetchFn,
+        );
+        entities.push(minSeq > 0 ? { ...entity, watchtowerMinSequence: minSeq } : entity);
+      } catch (error) {
+        errors.push(`${entity.entityId}:${error instanceof Error ? error.message : String(error)}`);
+      }
+    }),
+  );
+  return { entities, errors };
+}
+
 /** Core owns signing and the exact remedy. The wallet resolves owned entities and transports envelopes. */
 export async function appointProtection(
   xln: XLNModule,
@@ -127,21 +136,11 @@ export async function appointProtection(
 ): Promise<ProtectionResult> {
   const encryptedBundle = await encryptTip(xln, env, seed);
   if (!encryptedBundle) throw new Error('No committed state to protect yet.');
-  const baseEntities = watchedEntities(env, seed);
-  const entitiesWithMinSequence = await Promise.all(
-    baseEntities.map(async entity => {
-      const jurisdiction = [...env.state.jReplicas.values()].find(
-        value => value.name === entity.entityState.config.jurisdiction?.name,
-      );
-      const minSeq = await readOnchainWatchtowerMinSequence(
-        entity.rpcUrl,
-        jurisdiction?.contracts?.entityRegistry,
-        entity.entityId,
-      ).catch(() => undefined);
-      return minSeq !== undefined ? { ...entity, watchtowerMinSequence: minSeq } : entity;
-    }),
-  );
-  const result: ProtectionResult = { receipts: [], errors: [] };
+  const { entities: entitiesWithMinSequence, errors: preflightErrors } = await resolveProtectedEntities(env, seed);
+  const result: ProtectionResult = { receipts: [], errors: [...preflightErrors] };
+  if (entitiesWithMinSequence.length === 0) {
+    return result;
+  }
   for (const url of towers) {
     try {
       const health = await towerHealth(url);

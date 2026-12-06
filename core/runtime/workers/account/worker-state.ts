@@ -212,7 +212,8 @@ export const createWorkerConsensusContext = (
     }
     return verifyHankoForHash(hanko, hash, expectedEntityId, undefined, {
       ...authority,
-      ...(certifiedBoardRecord ? { certifiedBoardRecord, observerTimestamp: timestamp } : {}),
+      ...(certifiedBoardRecord ? { certifiedBoardRecord } : {}),
+      ...(certifiedBoards.size > 0 ? { certifiedBoardRecords: certifiedBoards, observerTimestamp: timestamp } : {}),
     });
   },
   resolveSettlementBoardAuthority: async (sourceEntityId, certifiedBoardHash) =>

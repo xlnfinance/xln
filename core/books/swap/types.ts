@@ -53,6 +53,8 @@ const tokenScale = (tokenId: number): bigint =>
 export type SwapTokenDimensions = Readonly<{
   giveTokenDecimals: number;
   wantTokenDecimals: number;
+  /** Optional canonical direction override (`1 = SELL base`, `0 = BUY base`) for cross-J swaps where token IDs are not ordered. */
+  side?: 0 | 1;
 }>;
 
 export type SwapPairDimensions = Readonly<{
@@ -247,7 +249,7 @@ export function computeSwapPriceTicksForDimensions(
   dimensions: SwapTokenDimensions,
 ): bigint {
   if (giveAmount <= 0n || wantAmount <= 0n) return 0n;
-  const side = deriveSide(giveTokenId, wantTokenId);
+  const side = dimensions.side ?? deriveSide(giveTokenId, wantTokenId);
   const rawBaseAmount = side === 1 ? giveAmount : wantAmount;
   const rawQuoteAmount = side === 1 ? wantAmount : giveAmount;
   const { base, quote } = canonicalPair(giveTokenId, wantTokenId);
@@ -358,7 +360,7 @@ const prepareSwapOrderWithDimensions = (
 ): PreparedSwapOrder | null => {
   if (giveAmount <= 0n || wantAmount <= 0n) return null;
 
-  const side = deriveSide(giveTokenId, wantTokenId);
+  const side = dimensions.side ?? deriveSide(giveTokenId, wantTokenId);
   const rawBaseAmount = side === 1 ? giveAmount : wantAmount;
   const rawQuoteAmount = side === 1 ? wantAmount : giveAmount;
   const { base, quote } = canonicalPair(giveTokenId, wantTokenId);
@@ -474,7 +476,7 @@ const requantizeRemainingSwapWithDimensions = (
 ): { effectiveGive: bigint; effectiveWant: bigint; releasedGiveDust: bigint } | null => {
   if (remainingGiveAmount <= 0n || priceTicks <= 0n) return null;
 
-  const side = deriveSide(giveTokenId, wantTokenId);
+  const side = dimensions.side ?? deriveSide(giveTokenId, wantTokenId);
   const decimals = getSwapPairDimensions(side, dimensions);
   const lotScale = getSwapLotScaleForDecimals(decimals.baseTokenDecimals);
   const executionLotScale = lotScale * getSwapExactQuoteLotMultipleAtPriceForDimensions(
@@ -553,7 +555,7 @@ export function requantizeRemainingSwapBaseAtPriceForDimensions(
   dimensions: SwapTokenDimensions,
 ): { effectiveGive: bigint; effectiveWant: bigint } | null {
   if (remainingBaseAmount <= 0n || priceTicks <= 0n) return null;
-  const side = deriveSide(giveTokenId, wantTokenId);
+  const side = dimensions.side ?? deriveSide(giveTokenId, wantTokenId);
   const decimals = getSwapPairDimensions(side, dimensions);
   const baseQuantum = getSwapLotScaleForDecimals(decimals.baseTokenDecimals) *
     getSwapExactQuoteLotMultipleAtPriceForDimensions(

@@ -467,6 +467,8 @@ describe('TS Account worker engine parity with canonical sequential transitions'
       boardHash: accountId,
       previousBoardHash: `0x${'00'.repeat(32)}`,
       previousBoardValidUntil: 0,
+      previousBoardHash2: `0x${'00'.repeat(32)}`,
+      previousBoardValidUntil2: 0,
       boardEpoch: 0,
     };
     const inbound = await coordinator.applyAccountInputs({
@@ -487,6 +489,103 @@ describe('TS Account worker engine parity with canonical sequential transitions'
       txs: [],
       proposals: [],
     });
+  });
+
+  test('worker verifies a nested registered child-entity Hanko via extraCertifiedBoards', async () => {
+    const { ethers } = await import('ethers');
+    const { encodeSignedHanko } = await import('../../../hanko/codec');
+    const { resolveHankoBoardDelays, hashHankoBoardClaim } = await import('../../../hanko/claims');
+    const { verifyHankoForHash } = await import('../../../hanko/signing');
+
+    const parentPlaceholder = ethers.zeroPadValue(deriveSignerAddressSync(RUNTIME_SEED, 'nested-parent-0'), 32).toLowerCase() as `0x${string}`;
+    const childKey = deriveSignerKeySync(RUNTIME_SEED, 'nested-child-1');
+    const childAddress = deriveSignerAddressSync(RUNTIME_SEED, 'nested-child-1');
+    const childPlaceholder = ethers.zeroPadValue(childAddress, 32).toLowerCase() as `0x${string}`;
+    const childEntityId = `0x${'00'.repeat(31)}0b`;
+    const parentEntityId = `0x${'00'.repeat(31)}0a`;
+    const delays = resolveHankoBoardDelays();
+
+    const childBoardHash = hashHankoBoardClaim({
+      entityId: childEntityId,
+      members: [{ entityId: childPlaceholder, weight: 1n }],
+      threshold: 1n,
+      delays,
+    });
+    const parentBoardHash = hashHankoBoardClaim({
+      entityId: parentEntityId,
+      members: [
+        { entityId: parentPlaceholder, weight: 1n },
+        { entityId: childEntityId as `0x${string}`, weight: 1n },
+      ],
+      threshold: 1n,
+      delays,
+    });
+    const digestHex = `0x${'77'.repeat(32)}`;
+    const nestedHanko = encodeSignedHanko({
+      digest: digestHex,
+      privateKeys: [ethers.getBytes(childKey)],
+      placeholders: [parentPlaceholder],
+      claims: [
+        { entityId: childEntityId as `0x${string}`, entityIndexes: [1n], weights: [1n], threshold: 1n, ...delays },
+        { entityId: parentEntityId as `0x${string}`, entityIndexes: [0n, 2n], weights: [1n, 1n], threshold: 1n, ...delays },
+      ],
+    });
+
+    const parentBoard = {
+      entityId: parentEntityId,
+      boardHash: parentBoardHash,
+      previousBoardHash: ethers.ZeroHash,
+      previousBoardValidUntil: 0,
+      previousBoardHash2: ethers.ZeroHash,
+      previousBoardValidUntil2: 0,
+      boardEpoch: 0,
+    };
+    const childBoard = {
+      entityId: childEntityId,
+      boardHash: childBoardHash,
+      previousBoardHash: ethers.ZeroHash,
+      previousBoardValidUntil: 0,
+      previousBoardHash2: ethers.ZeroHash,
+      previousBoardValidUntil2: 0,
+      boardEpoch: 0,
+    };
+    const workerStub = {
+      accounts: new Map(),
+      candidateBaseAccounts: null,
+      frameTouchedAccountIds: new Set<string>(),
+      workerIndex: 0,
+      workerCount: 1,
+      ownerEntityId: OWNER,
+      jReplicas: new Map([[PARITY_JURISDICTION.name, PARITY_JURISDICTION]]),
+      jClaimNodes: new Map(),
+      settlementBoardAuthorities: new Map(),
+    } as unknown as TsAccountWorkerState;
+
+    const workerCtx = createWorkerConsensusContext(
+      workerStub,
+      1_000,
+      0,
+      new Map(),
+      new Map([
+        [parentEntityId, parentBoard],
+        [childEntityId, childBoard],
+      ]),
+    );
+    const workerRes = await workerCtx.verifyHanko(nestedHanko, digestHex, parentEntityId, {
+      registeredBoardHash: parentBoardHash,
+      allowPreviousBoard: false,
+    });
+    const inlineRes = await verifyHankoForHash(nestedHanko, digestHex, parentEntityId, undefined, {
+      registeredBoardHash: parentBoardHash,
+      certifiedBoardRecord: parentBoard,
+      certifiedBoardRecords: new Map([
+        [parentEntityId, parentBoard],
+        [childEntityId, childBoard],
+      ]),
+      allowPreviousBoard: false,
+    });
+    expect(workerRes).toEqual({ valid: true, entityId: parentEntityId });
+    expect(workerRes).toEqual(inlineRes);
   });
 
   test('sequential baseline admits the local admission fixtures', async () => {

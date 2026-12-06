@@ -12,8 +12,9 @@ export const resolveDeployVersionAction = (
   storedVersion: string,
   currentVersion: string,
   ephemeralTestnet: boolean,
+  storedEphemeralTestnet = false,
 ): DeployVersionAction => {
   if (!storedVersion) return 'persist-current';
   if (storedVersion === currentVersion) return 'continue';
-  return ephemeralTestnet ? 'reset-ephemeral-testnet' : 'require-recovery';
+  return ephemeralTestnet && storedEphemeralTestnet ? 'reset-ephemeral-testnet' : 'require-recovery';
 };

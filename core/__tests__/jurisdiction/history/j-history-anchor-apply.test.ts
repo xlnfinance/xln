@@ -66,6 +66,8 @@ const record = (id: string, epoch: number): CertifiedBoardRecord => ({
   boardEpoch: epoch,
   previousBoardHash: epoch > 0 ? ethers.keccak256(ethers.toUtf8Bytes(`board-${id}-${epoch - 1}`)) : ethers.ZeroHash,
   previousBoardValidUntil: epoch > 0 ? 1_900_000_000 : 0,
+  previousBoardHash2: epoch > 1 ? ethers.keccak256(ethers.toUtf8Bytes(`board-${id}-${epoch - 2}`)) : ethers.ZeroHash,
+  previousBoardValidUntil2: epoch > 1 ? 1_899_900_000 : 0,
   source: epoch > 0 ? 'BoardActivated' : 'EntityRegistered',
 });
 const foundationId = `0x${'00'.repeat(31)}01`;

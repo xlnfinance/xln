@@ -92,7 +92,10 @@ export {
   deriveRuntimeSignerPrivateKey,
   normalizeRuntimeId,
 } from '../../storage/recovery/bundle/seed-identity';
-export { buildDelayedLastResortAppointments } from '../../watchtower/last-resort-appointment';
+export {
+  buildDelayedLastResortAppointments,
+  readOnchainWatchtowerMinSequence,
+} from '../../watchtower/last-resort-appointment';
 export type {
   LastResortAppointmentContext,
   LastResortEntityContext,

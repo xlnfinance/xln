@@ -33,19 +33,34 @@ const requireBytes32 = (value: unknown, code: string): string => {
   return normalized;
 };
 
-const decodeCertifiedBoard = (
+const requireCertifiedBoard = (
   value: unknown,
   code: string,
-): TsAccountWorkerCertifiedBoard | undefined => {
-  if (value === undefined) return undefined;
+): TsAccountWorkerCertifiedBoard => {
   const row = requireRecord(value, code);
   return {
     entityId: normalizeTsWorkerAccountId(requireString(row['entityId'], `${code}_ENTITY`)),
     boardHash: requireBytes32(row['boardHash'], `${code}_BOARD_HASH`),
     previousBoardHash: requireBytes32(row['previousBoardHash'], `${code}_PREVIOUS_BOARD_HASH`),
     previousBoardValidUntil: requireInteger(row['previousBoardValidUntil'], `${code}_PREVIOUS_VALID_UNTIL`),
+    previousBoardHash2: requireBytes32(row['previousBoardHash2'], `${code}_PREVIOUS_BOARD_HASH_2`),
+    previousBoardValidUntil2: requireInteger(row['previousBoardValidUntil2'], `${code}_PREVIOUS_VALID_UNTIL_2`),
     boardEpoch: requireInteger(row['boardEpoch'], `${code}_BOARD_EPOCH`),
   };
+};
+
+const decodeCertifiedBoard = (
+  value: unknown,
+  code: string,
+): TsAccountWorkerCertifiedBoard | undefined =>
+  value === undefined ? undefined : requireCertifiedBoard(value, code);
+
+const decodeCertifiedBoardList = (
+  value: unknown,
+  code: string,
+): readonly TsAccountWorkerCertifiedBoard[] => {
+  if (value === undefined) return [];
+  return requireArray(value, code).map((entry, index) => requireCertifiedBoard(entry, `${code}_${index}`));
 };
 
 const pairs = (input: Record<string, unknown>, field: string): Array<readonly [unknown, unknown]> =>
@@ -149,6 +164,10 @@ const decodeInboundPayload = (
     input['localBoardAuthority'],
     'TS_ACCOUNT_WORKER_INBOUND_LOCAL_BOARD',
   );
+  const extraCertifiedBoards = decodeCertifiedBoardList(
+    input['extraCertifiedBoards'],
+    'TS_ACCOUNT_WORKER_INBOUND_EXTRA_BOARDS',
+  );
   if (localBoardAuthority && localBoardAuthority.entityId !== worker.ownerEntityId) {
     throw new Error('TS_ACCOUNT_WORKER_INBOUND_LOCAL_BOARD_ENTITY');
   }
@@ -164,6 +183,7 @@ const decodeInboundPayload = (
     ),
     frameId, restorePrevious, entityTimestamp, finalizedJHeight, inputs,
     ...(localBoardAuthority ? { localBoardAuthority } : {}),
+    ...(extraCertifiedBoards.length > 0 ? { extraCertifiedBoards } : {}),
   };
 };
 
@@ -296,6 +316,10 @@ const decodeOutboundPayload = (
     input['localBoardAuthority'],
     'TS_ACCOUNT_WORKER_OUTBOUND_LOCAL_BOARD',
   );
+  const extraCertifiedBoards = decodeCertifiedBoardList(
+    input['extraCertifiedBoards'],
+    'TS_ACCOUNT_WORKER_OUTBOUND_EXTRA_BOARDS',
+  );
   if (localBoardAuthority && localBoardAuthority.entityId !== worker.ownerEntityId) {
     throw new Error('TS_ACCOUNT_WORKER_OUTBOUND_LOCAL_BOARD_ENTITY');
   }
@@ -313,6 +337,7 @@ const decodeOutboundPayload = (
     timestamp: requireInteger(input['timestamp'], 'TS_ACCOUNT_WORKER_OUTBOUND_TIMESTAMP'),
     jHeight: requireInteger(input['jHeight'], 'TS_ACCOUNT_WORKER_OUTBOUND_JHEIGHT'),
     ...(localBoardAuthority ? { localBoardAuthority } : {}),
+    ...(extraCertifiedBoards.length > 0 ? { extraCertifiedBoards } : {}),
     envelopeUpdates,
     txs,
     proposals,

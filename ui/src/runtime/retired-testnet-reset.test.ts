@@ -17,6 +17,7 @@ describe('React wallet retired-testnet reset parity', () => {
   test('resets retired valueless testnet state while preserving vault keys and updating deployVersion', async () => {
     const storage = makeMemoryStorage({
       'xln-deploy-version': 'testnet-v1',
+      'xln-deploy-ephemeral': '1',
       'xln-ui-vaults': '[{"id":"v1"}]',
     });
     let cleared = 0;
@@ -28,11 +29,12 @@ describe('React wallet retired-testnet reset parity', () => {
     expect(result).toEqual({ ephemeralTestnet: true, resetPerformed: true, version: 'testnet-v2' });
     expect(cleared).toBe(1);
     expect(storage.getItem('xln-deploy-version')).toBe('testnet-v2');
+    expect(storage.getItem('xln-deploy-ephemeral')).toBe('1');
     expect(storage.getItem('xln-ui-vaults')).toBe('[{"id":"v1"}]');
   });
 
   test('reconciles deploy version directly from an already-fetched jurisdictions payload', async () => {
-    const storage = makeMemoryStorage({ 'xln-deploy-version': 'testnet-v1' });
+    const storage = makeMemoryStorage({ 'xln-deploy-version': 'testnet-v1', 'xln-deploy-ephemeral': '1' });
     let cleared = 0;
     const result = await reconcileRetiredTestnetPayload(
       { deployVersion: 'testnet-v2', ephemeralTestnet: true },
@@ -42,10 +44,11 @@ describe('React wallet retired-testnet reset parity', () => {
     expect(result).toEqual({ ephemeralTestnet: true, resetPerformed: true, version: 'testnet-v2' });
     expect(cleared).toBe(1);
     expect(storage.getItem('xln-deploy-version')).toBe('testnet-v2');
+    expect(storage.getItem('xln-deploy-ephemeral')).toBe('1');
   });
 
-  test('never auto-resets real-funds deployments when deployVersion changes', async () => {
-    const storage = makeMemoryStorage({ 'xln-deploy-version': 'mainnet-v1' });
+  test('never auto-resets real-funds deployments when deployVersion changes or new payload flips ephemeralTestnet', async () => {
+    const storage = makeMemoryStorage({ 'xln-deploy-version': 'mainnet-v1', 'xln-deploy-ephemeral': '0' });
     let cleared = 0;
     await expect(
       reconcileRetiredTestnetBeforeConnect({
@@ -54,7 +57,15 @@ describe('React wallet retired-testnet reset parity', () => {
         clearRetiredState: async () => { cleared += 1; },
       }),
     ).rejects.toThrow('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY');
+    await expect(
+      reconcileRetiredTestnetBeforeConnect({
+        storage,
+        fetchDeployVersion: async () => ({ version: 'testnet-v2', ephemeralTestnet: true }),
+        clearRetiredState: async () => { cleared += 1; },
+      }),
+    ).rejects.toThrow('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY');
     expect(cleared).toBe(0);
     expect(storage.getItem('xln-deploy-version')).toBe('mainnet-v1');
+    expect(storage.getItem('xln-deploy-ephemeral')).toBe('0');
   });
 });

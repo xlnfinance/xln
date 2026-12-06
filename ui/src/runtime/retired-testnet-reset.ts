@@ -2,6 +2,7 @@ import { clearRetiredTestnetState } from '../../../frontend/src/lib/utils/contro
 import { isDisposableLocalTestnet, resolveDeployVersionAction } from '../../../frontend/src/lib/utils/deployVersionPolicy';
 
 const DEPLOY_VERSION_KEY = 'xln-deploy-version';
+const DEPLOY_EPHEMERAL_KEY = 'xln-deploy-ephemeral';
 
 export type DeployVersionState = Readonly<{
   version: string;
@@ -60,9 +61,16 @@ const applyDeployVersionState = async (
   if (!current || !storage) return { ephemeralTestnet: false, resetPerformed: false };
 
   const storedVersion = String(storage.getItem(DEPLOY_VERSION_KEY) || '').trim();
-  const action = resolveDeployVersionAction(storedVersion, current.version, current.ephemeralTestnet);
+  const storedEphemeral = storage.getItem(DEPLOY_EPHEMERAL_KEY) === '1';
+  const action = resolveDeployVersionAction(
+    storedVersion,
+    current.version,
+    current.ephemeralTestnet,
+    storedEphemeral,
+  );
   if (action === 'persist-current') {
     storage.setItem(DEPLOY_VERSION_KEY, current.version);
+    storage.setItem(DEPLOY_EPHEMERAL_KEY, current.ephemeralTestnet ? '1' : '0');
     return { ephemeralTestnet: current.ephemeralTestnet, resetPerformed: false, version: current.version };
   }
   if (action === 'continue') {
@@ -71,6 +79,7 @@ const applyDeployVersionState = async (
   if (action === 'reset-ephemeral-testnet') {
     await clearRetiredState();
     storage.setItem(DEPLOY_VERSION_KEY, current.version);
+    storage.setItem(DEPLOY_EPHEMERAL_KEY, '1');
     return { ephemeralTestnet: true, resetPerformed: true, version: current.version };
   }
   throw new Error(

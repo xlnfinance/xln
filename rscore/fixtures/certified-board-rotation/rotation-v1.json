@@ -64,13 +64,13 @@
   "stackKey": "0xb4f6c4ac068d635fd2a654a727e971a2fe1e16c3c7a6a20c434dd50b587040b9",
   "steps": [
     {
-      "boardRegistryRoot": "0xfd1bbbd2ebc5e6f8c42284ee6500f63f4089c4fcccd8ea29dd40b2645cd4b5ea",
+      "boardRegistryRoot": "0x96f7d28e0bf9cc94c3feb00dce7fee84a730fa39bc7324d7d97d53e59034a7dc",
       "event": "FoundationBootstrapped",
       "jHeight": 1,
       "resolvedPeerBoard": null
     },
     {
-      "boardRegistryRoot": "0x99ce4b41e7e5e1263a84106f29b2fb5541f1e3faa1fd8fa3fe89fb37c159ff0c",
+      "boardRegistryRoot": "0x0dae52cfb024623842ae8b92295d2429e2d01ea2d24ed9c3f5eb3f35e1cf5510",
       "event": "EntityRegistered",
       "jHeight": 2,
       "resolvedPeerBoard": {
@@ -78,13 +78,15 @@
         "boardHash": "0xb2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
         "entityId": "0x0000000000000000000000000000000000000000000000000000000000000003",
         "previousBoardHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "previousBoardHash2": "0x0000000000000000000000000000000000000000000000000000000000000000",
         "previousBoardValidUntil": 0,
+        "previousBoardValidUntil2": 0,
         "source": "EntityRegistered",
         "stackKey": "0xb4f6c4ac068d635fd2a654a727e971a2fe1e16c3c7a6a20c434dd50b587040b9"
       }
     },
     {
-      "boardRegistryRoot": "0xfcfe381fa3f4248fc55ecd59f48d2a5ef7164aaf2261c9c1664ded03f9e47350",
+      "boardRegistryRoot": "0xc2b4e8ce78eaeba9bd17ddbdebb0eb33861d302fb3eaced150c1a4bd6798bfb4",
       "event": "BoardActivated",
       "jHeight": 3,
       "resolvedPeerBoard": {
@@ -92,7 +94,9 @@
         "boardHash": "0xc3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
         "entityId": "0x0000000000000000000000000000000000000000000000000000000000000003",
         "previousBoardHash": "0xb2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "previousBoardHash2": "0x0000000000000000000000000000000000000000000000000000000000000000",
         "previousBoardValidUntil": 1700604800,
+        "previousBoardValidUntil2": 0,
         "source": "BoardActivated",
         "stackKey": "0xb4f6c4ac068d635fd2a654a727e971a2fe1e16c3c7a6a20c434dd50b587040b9"
       }

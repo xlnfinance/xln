@@ -231,13 +231,15 @@ export function Gate() {
       const activeStack = await resolveCurrentStack();
       if (!activeStack) throw new Error(NO_STACK);
       const recovery = await recoveryFor(result.mnemonic);
-      const savedVault = savePasswordVault(vaultId, result.mnemonic, passphrase);
+      const secret = passphrase;
       setPassphrase('');
       try {
-        await Promise.all([
-          savedVault,
-          bootHostedVault(result.mnemonic, { ...vaultOptions, stack: activeStack, ...(recovery ? { recovery } : {}) }),
-        ]);
+        await bootHostedVault(result.mnemonic, {
+          ...vaultOptions,
+          stack: activeStack,
+          ...(recovery ? { recovery } : {}),
+        });
+        await savePasswordVault(vaultId, result.mnemonic, secret);
       } catch (bootError) {
         await lockEmbeddedRuntime();
         throw bootError;
@@ -332,6 +334,7 @@ export function Gate() {
             kind: vault.kind,
             selfLabel: vault.name,
             stack: currentStack,
+            requireExistingLocalState: true,
             onStep: setBusyStep,
           });
           // Device authority is revoked only after boot proved this seed is the vault's identity.
@@ -356,6 +359,7 @@ export function Gate() {
           kind: 'test',
           selfLabel: vault.name,
           stack: activeStack,
+          requireExistingLocalState: true,
           onStep: setBusyStep,
         });
       });

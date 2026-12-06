@@ -5,6 +5,8 @@ import {XlnFixture} from "./helpers/XlnFixture.sol";
 import {XlnHanko} from "./helpers/XlnHanko.sol";
 import {Vm} from "forge-std/Vm.sol";
 import "../../solidity/Types.sol";
+import {ClauseEvaluator} from "../../solidity/ClauseEvaluator.sol";
+import {ERC20Mock} from "../../solidity/ERC20Mock.sol";
 
 /// @notice Deterministic walkthroughs of the paths the invariant handler must
 ///         be able to reach. If one of these breaks, the corresponding
@@ -1140,5 +1142,194 @@ contract LifecycleTest is XlnFixture {
       starterCounterProofCommitment: bytes32(0)
     });
     assertTrue(_submit(0, bDisp), "disputeStart at reserved boundary must succeed");
+  }
+
+  function _mixedSwapPullProofBody(bytes32 seed, uint256 pullDeadline, bool ownerIsLeft)
+    internal view returns (ProofBody memory pb)
+  {
+    ClauseEvaluator.Batch memory cb;
+    cb.payment = new ClauseEvaluator.Payment[](0);
+    cb.swap = new ClauseEvaluator.Swap[](1);
+    cb.swap[0] = ClauseEvaluator.Swap({
+      flags: ownerIsLeft ? uint8(1) : uint8(0),
+      addDeltaIndex: 0,
+      addAmount: 200,
+      subDeltaIndex: 1,
+      subAmount: 300
+    });
+    cb.pull = new ClauseEvaluator.Pull[](1);
+    cb.pull[0] = ClauseEvaluator.Pull({
+      deltaIndex: 0,
+      amount: SignedAmount({ negative: false, magnitude: 50 }),
+      claimedRatio: 0,
+      deadline: pullDeadline,
+      fullHash: keccak256("pull-full"),
+      partialRoot: keccak256("pull-partial"),
+      targetRole: true
+    });
+    cb.loans = new ClauseEvaluator.TermLoan[](0);
+
+    pb.watchSeed = seed;
+    pb.leftResponseSeconds = LEFT_RESPONSE_SECONDS;
+    pb.rightResponseSeconds = RIGHT_RESPONSE_SECONDS;
+    pb.offdeltas = new Int512[](2);
+    pb.offdeltas[0] = WideMath.fromInt(0);
+    pb.offdeltas[1] = WideMath.fromInt(0);
+    pb.tokenIds = new uint256[](2);
+    pb.tokenIds[0] = T;
+    pb.tokenIds[1] = 2;
+    Allowance[] memory allowances = new Allowance[](2);
+    allowances[0] = Allowance({ deltaIndex: 0, rightAllowance: 200, leftAllowance: 50 });
+    allowances[1] = Allowance({ deltaIndex: 1, rightAllowance: 0, leftAllowance: 300 });
+    pb.transformers = new TransformerClause[](1);
+    pb.transformers[0] = TransformerClause({
+      transformerAddress: address(clauseEvaluator),
+      encodedBatch: abi.encode(cb),
+      allowances: allowances
+    });
+  }
+
+  function _fundPairToken(uint256 actorIdx, uint256 peerIdx, uint256 tokenId, uint256 amount) internal {
+    dep.mintToReserve(entity[actorIdx], tokenId, amount);
+    Batch memory b = XlnHanko.emptyBatch();
+    b.reserveToCollateral = new ReserveToCollateral[](1);
+    EntityAmount[] memory pairs = new EntityAmount[](1);
+    pairs[0] = EntityAmount({ entity: entity[peerIdx], amount: amount });
+    b.reserveToCollateral[0] = ReserveToCollateral({
+      tokenId: tokenId,
+      receivingEntity: entity[actorIdx],
+      pairs: pairs
+    });
+    assertTrue(_submit(actorIdx, b));
+  }
+
+  function test_disputeInitialMixedSwapAndPullGivesNonstarterExclusiveWindow() public {
+    ERC20Mock erc20Two = new ERC20Mock("Mock2", "MK2", 18, 1e30);
+    assertEq(_listToken(address(erc20Two)), 2);
+
+    (uint256 leftIdx, uint256 rightIdx) = entity[0] < entity[1] ? (uint256(0), uint256(1)) : (uint256(1), uint256(0));
+    _fundPairToken(leftIdx, rightIdx, T, 200);
+    _fundPairToken(rightIdx, leftIdx, 2, 300);
+
+    uint256 pullDeadline = block.timestamp + DISPUTE_WINDOW_SECONDS + 20;
+    ProofBody memory pb = _mixedSwapPullProofBody(keccak256("mixed-swap-pull"), pullDeadline, true);
+    bytes32 pbHash = keccak256(abi.encode(pb));
+    bytes memory key = XlnHanko.accountKey(entity[leftIdx], entity[rightIdx]);
+    bytes32 dh = XlnHanko.disputeProofHash(address(dep), key, 1, false, pbHash, pb.watchSeed);
+
+    Batch memory startBatch = XlnHanko.emptyBatch();
+    startBatch.disputeStarts = new InitialDisputeProof[](1);
+    startBatch.disputeStarts[0] = InitialDisputeProof({
+      counterentity: entity[rightIdx],
+      nonce: 1,
+      proposerIsLeft: false,
+      proofbodyHash: pbHash,
+      initialProofbody: pb,
+      watchSeed: pb.watchSeed,
+      sig: _hanko(rightIdx, dh),
+      starterInitialArguments: "",
+      starterCounterArguments: "",
+      starterCounterProofCommitment: bytes32(0)
+    });
+    assertTrue(_submit(leftIdx, startBatch));
+
+    // Move to max(T, pullDeadline) + 1: starter must NOT snipe with empty args.
+    vm.warp(pullDeadline + 1);
+    Batch memory starterEarlyFin = XlnHanko.emptyBatch();
+    starterEarlyFin.disputeFinalizations = new FinalDisputeProof[](1);
+    starterEarlyFin.disputeFinalizations[0] = FinalDisputeProof({
+      counterentity: entity[rightIdx],
+      initialNonce: 1,
+      finalNonce: 1,
+      proposerIsLeft: false,
+      initialProofbodyHash: pbHash,
+      finalProofbody: pb,
+      starterArguments: "",
+      otherArguments: "",
+      sig: "",
+      startedByLeft: true,
+      cooperative: false
+    });
+    bytes memory encStarterEarly = abi.encode(starterEarlyFin);
+    uint256 bnStarter = dep.entityNonces(entity[leftIdx]) + 1;
+    bytes32 bhStarter = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[leftIdx], encStarterEarly, bnStarter);
+    vm.expectRevert(bytes4(keccak256("E2()")));
+    dep.processBatch(entity[leftIdx], encStarterEarly, _hanko(leftIdx, bhStarter), bnStarter);
+
+    // At max(T, pullDeadline) + 1, non-starter finalizes with full swap fill (65535).
+    ClauseEvaluator.Arguments memory peerArgs;
+    peerArgs.fillRatios = new uint16[](1);
+    peerArgs.fillRatios[0] = 65535;
+    peerArgs.secrets = new bytes32[](0);
+    bytes[] memory peerArgList = new bytes[](1);
+    peerArgList[0] = abi.encode(peerArgs);
+    Batch memory peerFin = XlnHanko.emptyBatch();
+    peerFin.disputeFinalizations = new FinalDisputeProof[](1);
+    peerFin.disputeFinalizations[0] = FinalDisputeProof({
+      counterentity: entity[leftIdx],
+      initialNonce: 1,
+      finalNonce: 1,
+      proposerIsLeft: false,
+      initialProofbodyHash: pbHash,
+      finalProofbody: pb,
+      starterArguments: "",
+      otherArguments: abi.encode(peerArgList),
+      sig: "",
+      startedByLeft: true,
+      cooperative: false
+    });
+    assertTrue(_submit(rightIdx, peerFin), "nonstarter finalize with swap fill failed");
+    assertEq(dep._reserves(entity[rightIdx], T), 200, "nonstarter received swap token 1");
+    assertEq(dep._reserves(entity[leftIdx], 2), 300, "starter received swap token 2");
+  }
+
+  function test_disputeInitialMixedSwapAndPullStarterKeepsLiveness() public {
+    ERC20Mock erc20Two = new ERC20Mock("Mock2", "MK2", 18, 1e30);
+    assertEq(_listToken(address(erc20Two)), 2);
+
+    (uint256 l2, uint256 r2) = entity[2] < entity[3] ? (uint256(2), uint256(3)) : (uint256(3), uint256(2));
+    _fundPairToken(l2, r2, T, 200);
+    _fundPairToken(r2, l2, 2, 300);
+    uint256 pullDeadline2 = block.timestamp + DISPUTE_WINDOW_SECONDS + 20;
+    ProofBody memory pb2 = _mixedSwapPullProofBody(keccak256("mixed-swap-pull-liveness"), pullDeadline2, true);
+    bytes32 pbHash2 = keccak256(abi.encode(pb2));
+    bytes32 dh2 = XlnHanko.disputeProofHash(
+      address(dep), XlnHanko.accountKey(entity[l2], entity[r2]), 1, false, pbHash2, pb2.watchSeed
+    );
+    Batch memory start2 = XlnHanko.emptyBatch();
+    start2.disputeStarts = new InitialDisputeProof[](1);
+    start2.disputeStarts[0] = InitialDisputeProof({
+      counterentity: entity[r2],
+      nonce: 1,
+      proposerIsLeft: false,
+      proofbodyHash: pbHash2,
+      initialProofbody: pb2,
+      watchSeed: pb2.watchSeed,
+      sig: _hanko(r2, dh2),
+      starterInitialArguments: "",
+      starterCounterArguments: "",
+      starterCounterProofCommitment: bytes32(0)
+    });
+    assertTrue(_submit(l2, start2));
+
+    vm.warp(pullDeadline2 + 1 + RIGHT_RESPONSE_SECONDS);
+    Batch memory starterLivenessFin = XlnHanko.emptyBatch();
+    starterLivenessFin.disputeFinalizations = new FinalDisputeProof[](1);
+    starterLivenessFin.disputeFinalizations[0] = FinalDisputeProof({
+      counterentity: entity[r2],
+      initialNonce: 1,
+      finalNonce: 1,
+      proposerIsLeft: false,
+      initialProofbodyHash: pbHash2,
+      finalProofbody: pb2,
+      starterArguments: "",
+      otherArguments: "",
+      sig: "",
+      startedByLeft: true,
+      cooperative: false
+    });
+    assertTrue(_submit(l2, starterLivenessFin), "starter liveness finalize after response window failed");
+    assertEq(dep._reserves(entity[l2], T), 200, "starter reclaimed unfilled collateral after window");
+    assertEq(dep._reserves(entity[r2], 2), 300, "nonstarter kept collateral after window");
   }
 }

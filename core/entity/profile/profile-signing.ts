@@ -3,6 +3,7 @@ import { Signature, keccak256 } from 'ethers';
 import { canonicalizeProfile, type Profile } from './';
 import type { EntityRuntimeContext } from '../runtime-context';
 import type { HankoString } from '../../types/hanko';
+import { decodeHankoEnvelope } from '../../hanko/codec';
 import {
   getEntityConfigBoardHash,
   resolveHankoDefaultProposerSignerId,
@@ -259,7 +260,13 @@ export async function verifyProfileSignature(
   if (env && canonicalProfile.metadata.jurisdiction) {
     registeredBoardHash = resolveProfileCertifiedBoardHash(env, canonicalProfile, observerState);
   }
-  const certificationCacheKey = observerState
+  let hasNestedClaims = false;
+  try {
+    hasNestedClaims = decodeHankoEnvelope(hanko).claims.length > 1;
+  } catch {
+    hasNestedClaims = false;
+  }
+  const certificationCacheKey = observerState || hasNestedClaims
     ? null
     : `${hash}|${String(hanko)}|${registeredBoardHash ?? ''}`;
   let signerId = certificationCacheKey ? profileCertificationCache.get(certificationCacheKey) : undefined;

@@ -36,12 +36,12 @@ const validateCertifiedBoardRecord = (value: unknown, code: string): void => {
   const record = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(record, [
     'stackKey', 'entityId', 'boardHash', 'boardEpoch', 'previousBoardHash',
-    'previousBoardValidUntil', 'source',
+    'previousBoardValidUntil', 'previousBoardHash2', 'previousBoardValidUntil2', 'source',
   ], [], `${code}_FIELDS`);
-  for (const key of ['stackKey', 'entityId', 'boardHash', 'previousBoardHash']) {
+  for (const key of ['stackKey', 'entityId', 'boardHash', 'previousBoardHash', 'previousBoardHash2']) {
     requireStorageHash(record[key], `${code}_${key}`);
   }
-  for (const key of ['boardEpoch', 'previousBoardValidUntil']) {
+  for (const key of ['boardEpoch', 'previousBoardValidUntil', 'previousBoardValidUntil2']) {
     requireBoundaryInteger(record[key], `${code}_${key}`);
   }
   if (!['FoundationBootstrapped', 'EntityRegistered', 'BoardActivated'].includes(String(record['source']))) {

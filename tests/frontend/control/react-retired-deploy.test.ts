@@ -33,6 +33,7 @@ test('a retired testnet deploy drops React chain state and keeps vault keys and 
     'xln-settings': 'prefs',
     'xln-ui-theme': 'dark',
     'xln-deploy-version': 'old',
+    'xln-deploy-ephemeral': '1',
     'xln-jmachines': 'old chain',
     'xln-ui-recovery': 'old tower',
     'other-app': 'keep',
@@ -55,6 +56,7 @@ test('a retired testnet deploy drops React chain state and keeps vault keys and 
     await reconcileRetiredDeployVersion({ deployVersion: 'new', ephemeralTestnet: true }, publicTestnet);
     expect(deleted).toEqual(retired);
     expect(local.values.get('xln-deploy-version')).toBe('new');
+    expect(local.values.get('xln-deploy-ephemeral')).toBe('1');
     expect([...local.values.keys()]).toEqual([
       'xln-vaults',
       'xln-ui-vaults',
@@ -63,6 +65,7 @@ test('a retired testnet deploy drops React chain state and keeps vault keys and 
       'xln-ui-theme',
       'other-app',
       'xln-deploy-version',
+      'xln-deploy-ephemeral',
     ]);
   } finally {
     restore.reverse().forEach(restoreGlobal => restoreGlobal());
@@ -102,8 +105,12 @@ test('a matching or first-seen deploy version does not delete wallet data', asyn
   }
 });
 
-test('local development treats a version change as a disposable testnet', async () => {
-  const local = storage({ 'xln-ui-vaults': 'react-vault', 'xln-deploy-version': 'old' });
+test('local development treats an ephemeral version change as a disposable testnet', async () => {
+  const local = storage({
+    'xln-ui-vaults': 'react-vault',
+    'xln-deploy-version': 'old',
+    'xln-deploy-ephemeral': '1',
+  });
   const deleted: string[] = [];
   const restore = [
     replaceGlobal('localStorage', local),
@@ -159,5 +166,37 @@ test('a real-funds deploy mismatch keeps the old chain and asks for recovery', a
     expect(local.values.get('xln-password-vault:alice')).toBe('secret');
   } finally {
     restore.reverse().forEach(restoreGlobal => restoreGlobal());
+  }
+});
+
+test('a non-ephemeral or unknown prior deploy is never wiped even if the new catalog claims ephemeralTestnet', async () => {
+  for (const prior of [{}, { 'xln-deploy-ephemeral': '0' }]) {
+    const local = storage({
+      'xln-ui-vaults': 'react-vault',
+      'xln-password-vault:alice': 'secret',
+      'xln-deploy-version': 'mainnet-v1',
+      ...prior,
+    });
+    const deleted: string[] = [];
+    const restore = [
+      replaceGlobal('localStorage', local),
+      replaceGlobal('sessionStorage', storage({})),
+      replaceGlobal('indexedDB', {
+        databases: async () => [{ name: 'level-js-db-default-wal' }],
+        deleteDatabase: (name: string) => {
+          deleted.push(name);
+          return {};
+        },
+      }),
+    ];
+    try {
+      await expect(
+        reconcileRetiredDeployVersion({ deployVersion: 'testnet-v2', ephemeralTestnet: true }, publicTestnet),
+      ).rejects.toThrow('Deploy version changed from mainnet-v1 to testnet-v2');
+      expect(deleted).toEqual([]);
+      expect(local.values.get('xln-deploy-version')).toBe('mainnet-v1');
+    } finally {
+      restore.reverse().forEach(restoreGlobal => restoreGlobal());
+    }
   }
 });

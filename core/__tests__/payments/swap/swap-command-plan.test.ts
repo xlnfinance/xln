@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 
 import { assertCrossJurisdictionSwapTargetReady, planSwapCommand } from '../../../runtime/swap-cmd/swap-command-plan';
+import {
+  prepareSwapOrderForDimensions,
+  requantizeRemainingSwapAtPriceForDimensions,
+} from '../../../books/swap';
 import { createDefaultDelta } from '../../../account/state/delta';
 import { UINT256_MAX } from '../../../protocol/boundary/integer-ranges';
 import { entity, makeAccount, putTestAccountDelta } from '../../helpers/cross-j';
@@ -269,5 +273,77 @@ describe('runtime-owned swap command plan', () => {
         allowOpenTargetAccount: true,
       }),
     ).toThrow(`ACCOUNT_ROLE_EVIDENCE_COMMITTED_CONFLICT:${targetHub}`);
+  });
+
+  test('cross-J swaps with identical token IDs respect canonical sourceIsBase direction', () => {
+    const tronUsdc = { ...sourceAccount(), state: makeAccount(sourceUser, sourceHub).state };
+    const token2 = createDefaultDelta(2);
+    putTestAccountDelta(
+      tronUsdc,
+      { ...token2, offdelta: 5_000_000n },
+    );
+
+    const buyBase = prepareSwapOrderForDimensions(2, 2, 1_500_000n, 1_000_000n, {
+      giveTokenDecimals: 6,
+      wantTokenDecimals: 6,
+      side: 0,
+    });
+    const sellBase = prepareSwapOrderForDimensions(2, 2, 1_500_000n, 1_000_000n, {
+      giveTokenDecimals: 6,
+      wantTokenDecimals: 6,
+      side: 1,
+    });
+    expect(buyBase?.side).toBe(0);
+    expect(sellBase?.side).toBe(1);
+    expect(buyBase?.priceTicks).toBe(15_000n);
+    expect(sellBase?.priceTicks).toBe(6_667n);
+
+    const requantBuy = requantizeRemainingSwapAtPriceForDimensions(2, 2, 1_000_000n, 10_000n, {
+      giveTokenDecimals: 6,
+      wantTokenDecimals: 6,
+      side: 0,
+    });
+    expect(requantBuy).toEqual({
+      effectiveGive: 1_000_000n,
+      effectiveWant: 1_000_000n,
+      releasedGiveDust: 0n,
+    });
+
+    const buyCrossExpected = requantizeRemainingSwapAtPriceForDimensions(2, 2, 2_000_000n, 10_100n, {
+      giveTokenDecimals: 6,
+      wantTokenDecimals: 6,
+      side: 0,
+    })!;
+    expect(buyCrossExpected.effectiveWant).toBeLessThan(buyCrossExpected.effectiveGive);
+
+    const usdcCrossSourceInput = {
+      ...baseInput(),
+      mode: 'cross' as const,
+      giveTokenId: 2,
+      wantTokenId: 2,
+      giveTokenDecimals: 6,
+      wantTokenDecimals: 6,
+      giveAmount: 2_000_000n,
+      priceTicks: 10_100n,
+      minNetReceive: buyCrossExpected.effectiveWant,
+      source: {
+        ...baseInput().source,
+        jurisdiction: targetJurisdiction,
+        account: tronUsdc.state,
+      },
+      target: {
+        entityId: targetUser,
+        signerId: targetSigner,
+        hubEntityId: targetHub,
+        hubSignerId: targetHubSigner,
+        jurisdiction: sourceJurisdiction,
+        ...partyRoles(targetUser, true, targetHub),
+        account: null,
+      },
+      allowOpenTargetAccount: true,
+    };
+    const crossPlan = planSwapCommand(usdcCrossSourceInput);
+    expect(crossPlan.preparedOrder.effectiveGive).toBe(buyCrossExpected.effectiveGive);
+    expect(crossPlan.preparedOrder.effectiveWant).toBe(buyCrossExpected.effectiveWant);
   });
 });

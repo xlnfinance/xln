@@ -714,10 +714,6 @@ export class RuntimeWsClient {
 
   private async handleEntityInputsMessage(msg: RuntimeWsMessage): Promise<boolean> {
     if (msg.type !== 'entity_inputs' || !msg.payload || !msg.from) return false;
-    if (this.options.helloAudience.startsWith('xln-runtime:') && !this.localReady) {
-      this.reportInboundEntityInputsRejection(msg, new Error('DIRECT_RECIPIENT_NOT_READY'));
-      return true;
-    }
     // One encrypted envelope carries every output from one source R-frame.
     if (!msg.encrypted) {
       console.error(`❌ WS-CLIENT: Rejected unencrypted entity_inputs from ${msg.from}`);
@@ -751,6 +747,7 @@ export class RuntimeWsClient {
     const sessionKeys = this.sessionKeys;
     if (sessionKeys) {
       // Mirrors the server route and the Rust transport: exactly last+1, never 0.
+      // Advance before readiness checks so a readiness flap does not desync encSeq.
       if (msg.encSeq !== this.inboundEncSeq + 1) {
         this.rejectPeerSession('P2P_SESSION_ENC_SEQ_ORDER', {
           messageId: String(msg.id || ''),
@@ -761,6 +758,10 @@ export class RuntimeWsClient {
         return true;
       }
       this.inboundEncSeq += 1;
+    }
+    if (this.options.helloAudience.startsWith('xln-runtime:') && !this.localReady) {
+      this.reportInboundEntityInputsRejection(msg, new Error('DIRECT_RECIPIENT_NOT_READY'));
+      return true;
     }
     try {
       envelope = decodeRuntimeEntityInputsEnvelope(

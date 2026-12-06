@@ -4,6 +4,7 @@ import {
   type LastResortEntityContext,
   type LastResortTowerAppointmentUpload,
 } from '@xln/core/node/watchtower/last-resort-appointment';
+import { readOnchainWatchtowerMinSequence } from '@xln/core/node/watchtower/min-sequence';
 import { isMapLike } from '#lib/utils/runtime/liveRuntimeEnv.ts';
 import { resolveRpcUrl } from './vault-helpers';
 import {
@@ -29,8 +30,16 @@ export type { LastResortTowerAppointmentUpload };
  * which Entity, and which browser-reachable RPC URL that Entity's jurisdiction
  * is behind.
  */
-const collectWatchedEntities = (runtime: Runtime, env: RuntimeReplica): LastResortEntityContext[] => {
+export async function collectWatchedEntities(
+  runtime: Runtime,
+  env: RuntimeReplica,
+  fetchFn: typeof fetch = fetch,
+): Promise<{
+  entities: LastResortEntityContext[];
+  failures: Array<{ entityId: string; counterpartyId: string; error: string }>;
+}> {
   const entities: LastResortEntityContext[] = [];
+  const failures: Array<{ entityId: string; counterpartyId: string; error: string }> = [];
   for (const signer of runtime.signers || []) {
     const entityId = normalizeEntityId(signer.entityId);
     const signerAddress = normalizeRuntimeId(signer.address);
@@ -47,23 +56,48 @@ const collectWatchedEntities = (runtime: Runtime, env: RuntimeReplica): LastReso
     if (!jReplica) continue;
 
     const depositoryAddress = getJReplicaContractAddress(jReplica, 'depository');
+    const entityRegistryAddress = String(
+      jReplica.contracts?.entityRegistry || replica.state.config.jurisdiction?.entityRegistryAddress || '',
+    ).trim();
     const chainId = Number(jReplica.chainId ?? 0);
     if (!Number.isFinite(chainId) || chainId <= 0) continue;
 
     const rpcBase = String(jReplica.rpcs?.[0] || '').trim();
     if (!rpcBase) continue;
+    const rpcUrl = resolveRpcUrl(rpcBase);
+
+    let watchtowerMinSequence: number | undefined;
+    if (entityRegistryAddress) {
+      try {
+        const minSeq = await readOnchainWatchtowerMinSequence(
+          rpcUrl,
+          entityRegistryAddress,
+          entityId,
+          fetchFn,
+        );
+        if (minSeq > 0) watchtowerMinSequence = minSeq;
+      } catch (error) {
+        failures.push({
+          entityId,
+          counterpartyId: '*',
+          error: error instanceof Error ? error.message : String(error),
+        });
+        continue;
+      }
+    }
 
     entities.push({
       entityId,
       signerDerivationIndex: getSignerDerivationIndex(signer),
       chainId,
       depositoryAddress,
-      rpcUrl: resolveRpcUrl(rpcBase),
+      rpcUrl,
       entityState: replica.state,
+      ...(watchtowerMinSequence !== undefined ? { watchtowerMinSequence } : {}),
     });
   }
-  return entities;
-};
+  return { entities, failures };
+}
 
 export async function buildDelayedLastResortAppointmentsForTower(
   runtime: Runtime,
@@ -74,7 +108,11 @@ export async function buildDelayedLastResortAppointmentsForTower(
 ): ReturnType<typeof buildDelayedLastResortAppointments> {
   const normalizedRuntimeId = normalizeRuntimeId(runtime.id);
   if (!normalizedRuntimeId || !runtime.seed) return { uploads: [], failures: [] };
-  return await buildDelayedLastResortAppointments(
+  const { entities, failures: preflightFailures } = await collectWatchedEntities(runtime, env);
+  if (entities.length === 0) {
+    return { uploads: [], failures: preflightFailures };
+  }
+  const built = await buildDelayedLastResortAppointments(
     {
       runtimeId: normalizedRuntimeId,
       seed: runtime.seed,
@@ -83,6 +121,10 @@ export async function buildDelayedLastResortAppointmentsForTower(
       towerSignerAddress,
       encryptedBundle,
     },
-    collectWatchedEntities(runtime, env),
+    entities,
   );
+  return {
+    uploads: built.uploads,
+    failures: [...preflightFailures, ...built.failures],
+  };
 }
