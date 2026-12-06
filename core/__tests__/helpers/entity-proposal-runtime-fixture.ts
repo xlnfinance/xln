@@ -16,6 +16,7 @@ import { materializeEntityInfraContext } from '../../entity/consensus/proposal/i
 import { buildEntityHashesToSign } from '../../entity/consensus/input/hanko-witness';
 import { getEntityLeaderState } from '../../entity/consensus/leader';
 import type { EntityFrame } from '../../entity/types';
+import { hashEntityFrameCertificate } from '../../entity/consensus/frame/phase-views';
 import { createDirectRuntimeWsRoute } from '../../network/p2p/direct-runtime-bun';
 import {
   deserializeWsMessage,
@@ -235,7 +236,7 @@ export const buildAuthenticatedInvalidProposal = async (
     hashesToSign: buildEntityHashesToSign(entityId, height, hash),
     collectedSigs: new Map([[
       proposerId,
-      [signAccountFrame(proposer.env, proposerId, hash)],
+      [signAccountFrame(proposer.env, proposerId, hashEntityFrameCertificate(entityId, height, hash))],
     ]]),
   };
 };
@@ -295,7 +296,7 @@ export const buildMalformedBoardHandoverProposal = async (
     hashesToSign: buildEntityHashesToSign(entityId, height, hash),
     collectedSigs: new Map([[
       proposerId,
-      [signAccountFrame(proposer.env, proposerId, hash)],
+      [signAccountFrame(proposer.env, proposerId, hashEntityFrameCertificate(entityId, height, hash))],
     ]]),
   };
 };

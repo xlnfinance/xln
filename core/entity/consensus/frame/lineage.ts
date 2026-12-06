@@ -10,6 +10,7 @@ import type {
   EntityFrame,
 } from '../../types';
 import { createEntityFrameHashFromStateRoot } from '../frame';
+import { hasEntityFrameCertificateDigest } from './phase-views';
 import { trustLocallyCertifiedEntityFrame } from './validation';
 import {
   buildEntityFrameAuthority,
@@ -96,8 +97,7 @@ export const buildCertifiedEntityFrameLink = (
   if (!frame.collectedSigs?.size) {
     throw new Error(`ENTITY_CERTIFIED_LINK_SIGNATURES_MISSING:${frame.height}:${frame.hash}`);
   }
-  const frameManifestEntry = frame.hashesToSign?.[0];
-  if (!frameManifestEntry || frameManifestEntry.type !== 'entityFrame' || frameManifestEntry.hash !== frame.hash) {
+  if (!hasEntityFrameCertificateDigest(entityId, frame)) {
     throw new Error(`ENTITY_CERTIFIED_LINK_FRAME_MANIFEST_INVALID:${frame.height}:${frame.hash}`);
   }
   const cloned = cloneIsolatedProposedEntityFrame(frame);

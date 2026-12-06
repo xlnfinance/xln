@@ -1,4 +1,5 @@
 import type { AccountBoardHankoRefreshMigration, AccountDisputeHanko, AccountReplica } from '../../../types/account';
+import { hashAccountFrameCertificate } from '../../../account/consensus/frame/certificate';
 import type { EntityInput, EntityState, HashToSign } from '../../types';
 import type { CertifiedBoardNodeStore } from '../../../types/entity-board-registry';
 import { resolveObserverCertifiedBoardRecord } from '../../../jurisdiction/machine/board-registry';
@@ -327,7 +328,13 @@ const buildCertifiedAccountHankoRefreshDraft = (
   const issue = output ? 'issued' : 'output-route-unavailable';
   const context = `board-hanko-refresh:${activation.boardEpoch}:${counterpartyId}`;
   const hashesToSign: HashToSign[] = output
-    ? [{ hash: frameHash, type: 'accountFrame', context: `${context}:frame` }]
+    ? [{
+        hash: hashAccountFrameCertificate(
+          account.state.domain, state.entityId, counterpartyId, boardHankoRefresh.height, frameHash,
+        ),
+        type: 'accountFrame',
+        context: `${context}:frame`,
+      }]
     : [];
   if (output && dispute.hanko) {
     hashesToSign.push({ hash: dispute.hanko.hash, type: 'dispute', context: `${context}:dispute` });

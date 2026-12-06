@@ -51,7 +51,7 @@ export function assertSealedJBatchBinding(jTx: BatchJTx, domain: SealedJBatchDom
     throw new Error(`J_BATCH_SIZE_MISMATCH:${data.batchSize}:${expectedSize}`);
   }
 
-  const expectedEncodedBatch = encodeJBatch(data.batch);
+  const expectedEncodedBatch = encodeJBatch(jTx.entityId, data.batch);
   if (normalizedHex(data.encodedBatch!) !== normalizedHex(expectedEncodedBatch)) {
     throw new Error(
       `J_BATCH_ENCODING_MISMATCH:` +

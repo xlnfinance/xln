@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
+import { TypedDataEncoder } from 'ethers';
 import { LIMITS } from '../../../config/constants';
 import { createDefaultDelta } from '../../../account/state/delta';
 import {
   buildEntityProfileDescriptor,
   buildChangedEntityProfileHashToSign,
-  computeEntityProfileDescriptorHash,
+  computeEntityProfileHash,
   MAX_ENTITY_PROFILE_DESCRIPTOR_BYTES,
   MAX_PROFILE_ADVERTISED_ACCOUNTS,
 } from '../../../entity/profile/profile-descriptor';
@@ -17,7 +18,7 @@ import {
   deriveSingleSignerFixtureEntityId,
 } from '../../helpers/cryptographic-profile';
 import { canonicalizeProfile, parseProfile } from '../../../entity/profile';
-import { verifyProfileSignature } from '../../../entity/profile/profile-signing';
+import { computeProfileRouteHash, getProfileRuntimeRouteTypedData, verifyProfileSignature } from '../../../entity/profile/profile-signing';
 import { assertEntityInfraContextAuthority } from '../../../entity/consensus/frame/infra-context-validation';
 import { hashRawHtlcPaymentTx } from '../../../paybook/payment-admission';
 import { MalformedEntityFrameInputError } from '../../../entity/tx/processing/invariant-errors';
@@ -124,7 +125,7 @@ test('profile descriptor canonicalizes configured contract addresses before sign
 
 test('profile hash witness changes only with the final descriptor, even after in-place state mutation', () => {
   const state = stateWithAccounts(id(1), 1, 1);
-  const previous = computeEntityProfileDescriptorHash(buildEntityProfileDescriptor(state));
+  const previous = computeEntityProfileHash(state);
   expect(buildChangedEntityProfileHashToSign(state, previous)).toBeNull();
   state.profile.name = 'mutated-final-profile';
   const changed = buildChangedEntityProfileHashToSign(state, previous);
@@ -142,6 +143,16 @@ test('certified route authority comes from the verified Hanko claim, never an em
     name: 'authority',
   }), seed);
   expect((await verifyProfileSignature(certified)).valid).toBe(true);
+  const { domain, types, message } = getProfileRuntimeRouteTypedData(certified);
+  expect(TypedDataEncoder.hash(domain, types, message)).toBe(computeProfileRouteHash(certified));
+  for (const changed of [{ runtimeId: address }, { runtimeEncPubKey: key }, { lastUpdated: certified.lastUpdated + 1 }]) {
+    expect(await verifyProfileSignature({ ...certified, ...changed })).toMatchObject({
+      valid: false, reason: 'runtime_signature_invalid',
+    });
+  }
+  expect(await verifyProfileSignature({ ...certified, name: 'changed descriptor' })).toMatchObject({
+    valid: false, reason: 'entity_certification_invalid',
+  });
   const forged = structuredClone(certified) as unknown as { metadata: Record<string, unknown> };
   forged.metadata['board'] = {
     threshold: 1,

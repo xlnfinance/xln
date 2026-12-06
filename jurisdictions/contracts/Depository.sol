@@ -336,8 +336,11 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   ///         Appended last so every earlier storage slot keeps its position.
   uint256 public debtSeq;
 
-  /// @notice Domain separator used when hashing Hanko payloads for verification.
-  bytes32 public constant DOMAIN_SEPARATOR = keccak256("XLN_DEPOSITORY_HANKO_V1");
+  /// @notice EIP-712 domain separator for this chain and Depository.
+  function DOMAIN_SEPARATOR() public view returns (bytes32) {
+    return HankoEncoding.depositoryDomainSeparator(block.chainid, address(this));
+  }
+
   bytes32 public constant WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR =
     keccak256("XLN_WATCHTOWER_COUNTER_DISPUTE_V1");
 
@@ -360,20 +363,21 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   ) external nonReentrant {
     if (nonce > JS_SAFE_NONCE_MAX) revert E10();
     if (encodedBatch.length > MAX_ENCODED_BATCH_BYTES) revert E10();
-    Batch memory batch = abi.decode(encodedBatch, (Batch));
+    (bytes32 entityId, Batch memory batch) = abi.decode(encodedBatch, (bytes32, Batch));
     DepositoryBounds.assertBatch(batch);
     Account.validateDisputeProofs(
       batch.disputeStarts,
       batch.counterDisputes,
       batch.disputeFinalizations
     );
-    bytes32 batchHash = Account.computeBatchHankoHash(DOMAIN_SEPARATOR, encodedBatch, nonce);
-    (bytes32 entityId, bool hankoValid) =
+    bytes32 batchHash = Account.computeBatchHankoHash(entityId, encodedBatch, nonce);
+    (bytes32 certifiedEntity, bool hankoValid) =
       EntityProvider(entityProvider).verifyCurrentHankoSignature(
         hankoData,
         batchHash
       );
-    if (!hankoValid || entityId == bytes32(0)) revert E4();
+    // A valid proof from another Entity cannot authorize this Entity's payload or nonce.
+    if (!hankoValid || entityId == bytes32(0) || certifiedEntity != entityId) revert E4();
     if (nonce != entityNonces[entityId] + 1) revert E2();
     entityNonces[entityId] = nonce;
     _processBatch(entityId, batch);

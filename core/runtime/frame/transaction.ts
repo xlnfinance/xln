@@ -1,5 +1,6 @@
 import type { RuntimeInput, RuntimeReplica } from '../types';
 import { requireRuntimeMempool } from '../mempool/input-queue';
+import { hostedAccountAckDisposition, isAwaitingHostedAccountAck } from '../mempool/hosted-account-ack';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
 import { rebuildScheduledWakeIndex } from '../mempool/scheduled-wake';
 import { getLiveJAdapterEntries } from '../j-submit/live-jadapters';
@@ -29,6 +30,11 @@ export const createRuntimeFrameTransaction = (
   const frameMempool = requireRuntimeMempool(liveEnv);
   const activeMempool: RuntimeInput = { runtimeTxs: [], entityInputs: [] };
   const infrastructure = ensureRuntimeInfrastructure(liveEnv);
+  if (infrastructure.hostedWalletSignerId) {
+    const queued = frameMempool.entityInputs;
+    activeMempool.entityInputs = queued.filter(input => isAwaitingHostedAccountAck(liveEnv, input));
+    frameMempool.entityInputs = queued.filter(input => !isAwaitingHostedAccountAck(liveEnv, input));
+  }
   infrastructure.inFlightEntityInputs = frameMempool.entityInputs.length;
   liveEnv.runtimeMempool = activeMempool;
   return {
@@ -79,6 +85,10 @@ export const publishRuntimeFrameTransaction = (
   if (transaction.published) return transaction.liveEnv;
   const { liveEnv, frameMempool } = transaction;
   const activeMempool = requireRuntimeMempool(liveEnv);
+  if (liveEnv.infrastructure?.hostedWalletSignerId) {
+    activeMempool.entityInputs = activeMempool.entityInputs.filter(input =>
+      !isAwaitingHostedAccountAck(liveEnv, input) || hostedAccountAckDisposition(liveEnv, input) === 'pending');
+  }
   const mergedMempool = prependOlderRuntimeInput(frameMempool, activeMempool);
   liveEnv.runtimeMempool = mergedMempool;
   truncateRuntimeFrameEvents(liveEnv, transaction.liveFrameEventBaseLength);

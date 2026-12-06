@@ -16,7 +16,7 @@ const TERM_MS = 86_400_000;
 const YEAR_MS = 365 * TERM_MS;
 
 const submit = async (stand: Stand, actor: Pair['left'], batch: Record<string, unknown>) => {
-  const encoded = encodeBatch(batch);
+  const encoded = encodeBatch(actor.entityId, batch);
   const nonce = actor.nonce + 1n;
   const signature = buildSingleSignerHanko(actor.entityId, hashDepositoryBatchHankoPayload(stand.domain, encoded, nonce), actor.privateKey);
   const receipt = await (await stand.target.processBatch(encoded, signature, nonce, { gasLimit: 5_000_000 })).wait();

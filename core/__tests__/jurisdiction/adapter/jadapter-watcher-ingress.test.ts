@@ -1694,8 +1694,11 @@ describe('JAdapter watcher ingress', () => {
     env.state.timestamp = 1_000;
     env.quietRuntimeLogs = true;
     const entityId = `0x${'48'.repeat(32)}`;
-    const signerId = '1';
-    env.state.eReplicas.set(`${entityId}:${signerId}`, makeReplica(entityId, signerId, true));
+    const signerId = env.runtimeId;
+    if (!signerId) throw new Error('TEST_SIGNER_MISSING');
+    const replica = makeReplica(entityId, signerId, true);
+    replica.state.config.jurisdiction = makeJurisdiction('Local', 31337, `0x${'4a'.repeat(20)}`);
+    env.state.eReplicas.set(`${entityId}:${signerId}`, replica);
     const blockHash = (height: number): string => `0x${height.toString(16).padStart(64, '0')}`;
 
     const observedInput = processEventBatch(
@@ -1755,8 +1758,11 @@ describe('JAdapter watcher ingress', () => {
     env.state.timestamp = 1_000;
     env.quietRuntimeLogs = true;
     const entityId = `0x${'58'.repeat(32)}`;
-    const signerId = '1';
-    env.state.eReplicas.set(`${entityId}:${signerId}`, makeReplica(entityId, signerId, true));
+    const signerId = env.runtimeId;
+    if (!signerId) throw new Error('TEST_SIGNER_MISSING');
+    const replica = makeReplica(entityId, signerId, true);
+    replica.state.config.jurisdiction = makeJurisdiction('Local', 31337, `0x${'5a'.repeat(20)}`);
+    env.state.eReplicas.set(`${entityId}:${signerId}`, replica);
     const blockHash = (height: number): string => `0x${height.toString(16).padStart(64, '0')}`;
 
     const observedInput = processEventBatch(

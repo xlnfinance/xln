@@ -190,7 +190,7 @@ const queueDisputeStart = (
       canonicalDeltaTransformerAddress,
     );
   }
-  encodeJBatch(batch);
+  encodeJBatch(state.entityId, batch);
   return true;
 };
 

@@ -19,6 +19,7 @@ import type {
   ProposalTransactionEffects,
 } from './transactions';
 import { reuseCertifiedDisputeHanko } from '../dispute/proof-views';
+import { hashAccountFrameCertificate } from '../frame/certificate';
 
 type DisputeHanko = NonNullable<
   Extract<AccountInput, { kind: 'ack_frame' }>['proposal']['disputeHanko']
@@ -110,7 +111,9 @@ export const finalizeAccountProposal = (
   checkpointProfile('finalize');
 
   const hashesToSign: AccountConsensusHashToSign[] = [{
-    hash: frame.stateHash,
+    hash: hashAccountFrameCertificate(
+      account.state.domain, account.proofHeader.fromEntity, account.proofHeader.toEntity, frame.height, frame.stateHash,
+    ),
     type: 'accountFrame',
     context: `account:${counterparty.slice(-8)}:frame:${frame.height}`,
   }];

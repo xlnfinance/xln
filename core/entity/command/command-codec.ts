@@ -1,5 +1,6 @@
 import { RecencyMemo } from '../../support/collections/recency-memo';
 import { isCanonicalCompactSignatureHex } from '../../account/crypto';
+import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
 import { encodeCanonicalConsensusBytes } from '../../protocol/serialization/binary-codec';
 import { keccakBytesHash } from '../../protocol/crypto/keccak-text';
 import { ethers } from 'ethers';
@@ -10,7 +11,22 @@ import type { EntityTx, SignedEntityCommandV1 } from '../../types/entity-tx';
 import { canonicalEntityBoardSignerId, isEntityProtocolTx, snapshotOwnDataFields } from '../auth/authorization';
 import { EntityCommandRejectionError } from '../tx/processing/invariant-errors';
 
-const ENTITY_COMMAND_DOMAIN = 'xln:entity-command:binary' as const;
+const ENTITY_COMMAND_TXS_DOMAIN = 'xln:entity-command:binary';
+const ENTITY_COMMAND_SIGNING_DOMAIN = { name: 'XLN', version: '1' } as const;
+const entityCommandDomainHash = ethers.TypedDataEncoder.hashDomain(ENTITY_COMMAND_SIGNING_DOMAIN);
+const entityCommandEncoder = ethers.TypedDataEncoder.from({
+  EntityCommand: [
+    { name: 'version', type: 'uint8' },
+    { name: 'entityId', type: 'bytes32' },
+    { name: 'stackKey', type: 'bytes32' },
+    { name: 'boardHash', type: 'bytes32' },
+    { name: 'boardEpoch', type: 'uint256' },
+    { name: 'authorSignerId', type: 'string' },
+    { name: 'authorSigner', type: 'address' },
+    { name: 'nonce', type: 'uint256' },
+    { name: 'txsHash', type: 'bytes32' },
+  ],
+});
 export const UNREGISTERED_ENTITY_COMMAND_STACK_KEY = ethers
   .id('xln:entity-command:unregistered-stack:v1')
   .toLowerCase();
@@ -69,7 +85,7 @@ const encodeEntityCommandTxs = (txs: unknown): Uint8Array => {
       throw new Error(`ENTITY_COMMAND_PROTOCOL_TX_FORBIDDEN:${String((tx as { type: unknown }).type)}`);
     }
   }
-  const bytes = encodeCanonicalConsensusBytes({ version: ENTITY_COMMAND_DOMAIN, txs });
+  const bytes = encodeCanonicalConsensusBytes({ version: ENTITY_COMMAND_TXS_DOMAIN, txs });
   if (bytes.byteLength > MAX_ENTITY_COMMAND_BYTES) {
     throw new Error(`ENTITY_COMMAND_BYTE_LIMIT_EXCEEDED:${bytes.byteLength}:${MAX_ENTITY_COMMAND_BYTES}`);
   }
@@ -111,7 +127,7 @@ export const hashEntityCommandTxs = (txs: EntityTx[]): string =>
 
 const normalizeEntityCommandBody = (command: EntityCommandBody): EntityCommandBody => {
   if (command.version !== 1) throw new Error(`ENTITY_COMMAND_VERSION_INVALID:${String(command.version)}`);
-  if (typeof command.nonce !== 'bigint' || command.nonce < 1n) {
+  if (typeof command.nonce !== 'bigint' || command.nonce < 1n || command.nonce > UINT256_MAX) {
     throw new Error(`ENTITY_COMMAND_NONCE_INVALID:${String(command.nonce)}`);
   }
   // The owned clone (not the caller's value) is structure/size-checked and hashed.
@@ -134,6 +150,18 @@ const normalizeEntityCommandBody = (command: EntityCommandBody): EntityCommandBo
   return body;
 };
 
+const entityCommandMessage = (command: EntityCommandBody) => {
+  const { txs: _txs, ...message } = normalizeEntityCommandBody(command);
+  return message;
+};
+
+/** The stack commitment binds the configured chain and contracts in the signed message. */
+export const getEntityCommandTypedData = (command: EntityCommandBody) => ({
+  domain: { ...ENTITY_COMMAND_SIGNING_DOMAIN },
+  types: entityCommandEncoder.types,
+  message: entityCommandMessage(command),
+});
+
 // One signed command is hashed by admission, disposition, signature check
 // and nonce advance; the body is immutable once signed.
 const commandHashMemo = new RecencyMemo<EntityCommandBody, string>(4_096);
@@ -141,27 +169,13 @@ const commandHashMemo = new RecencyMemo<EntityCommandBody, string>(4_096);
 export const hashEntityCommand = (command: EntityCommandBody): string => {
   const memoized = commandHashMemo.get(command);
   if (memoized !== undefined) return memoized;
-  const hash = hashEntityCommandUncached(command);
+  const hash = ethers.keccak256(ethers.concat([
+    '0x1901',
+    entityCommandDomainHash,
+    entityCommandEncoder.hash(entityCommandMessage(command)),
+  ]));
   commandHashMemo.set(command, hash);
   return hash;
-};
-
-const hashEntityCommandUncached = (command: EntityCommandBody): string => {
-  const body = normalizeEntityCommandBody(command);
-  return keccakBytesHash(
-    encodeCanonicalConsensusBytes({
-      domain: ENTITY_COMMAND_DOMAIN,
-      version: body.version,
-      entityId: body.entityId,
-      stackKey: body.stackKey,
-      boardHash: body.boardHash,
-      boardEpoch: body.boardEpoch,
-      authorSignerId: body.authorSignerId,
-      authorSigner: body.authorSigner,
-      nonce: body.nonce,
-      txsHash: body.txsHash,
-    }),
-  );
 };
 
 const exactCommandKeys = new Set([
@@ -213,7 +227,7 @@ export const normalizeSignedEntityCommand = (value: unknown): SignedEntityComman
   return { ...body, signature };
 };
 
-export const signedEntityCommandTx = (command: SignedEntityCommandV1): EntityTx => ({
+export const signedEntityCommandTx = (command: SignedEntityCommandV1): Extract<EntityTx, { type: 'entityCommand' }> => ({
   type: 'entityCommand',
   data: command,
 });

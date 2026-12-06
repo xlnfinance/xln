@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { computeAccountStateRootCold } from '../../account/commitment/state-root';
+import { hashAccountFrameCertificate } from '../../account/consensus/frame/certificate';
 import { deriveDelta, isLeftEntity } from '../../account/utils';
 import { verifyHankoForHash } from '../../hanko/signing';
 import type { RuntimeReplica } from '../../runtime/types';
@@ -39,11 +40,13 @@ export const assertLendingEvidence = async (
       const account = lendingAccount(env, owner, peer);
       assert(!account.pendingFrame && account.mempool.length === 0);
       assert(account.currentFrameHanko && account.counterpartyFrameHanko);
-      for (const [hanko, entityId] of [
-        [account.currentFrameHanko, owner.id],
-        [account.counterpartyFrameHanko, peer.id],
+      const { height, stateHash } = account.currentFrame;
+      for (const [hanko, entityId, counterpartyId] of [
+        [account.currentFrameHanko, owner.id, peer.id],
+        [account.counterpartyFrameHanko, peer.id, owner.id],
       ] as const) {
-        const verified = await verifyHankoForHash(hanko, account.currentFrame.stateHash, entityId, env, {
+        const digest = hashAccountFrameCertificate(account.state.domain, entityId, counterpartyId, height, stateHash);
+        const verified = await verifyHankoForHash(hanko, digest, entityId, env, {
           observerState: findReplica(env, owner.id)[1].state,
         });
         assert(verified.valid, `LENDING_SCENARIO_INVALID_HANKO:${owner.name}:${entityId}`);

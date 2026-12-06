@@ -17,7 +17,7 @@ import { describe, expect, test } from 'bun:test';
 import { ethers } from 'ethers';
 import { encodeJBatch, computeBatchHankoHash } from '../../../../jurisdiction/machine/batch';
 import { Depository__factory, EntityProvider__factory } from '../../../../../jurisdictions/typechain-types';
-import { buildJSubmitAttemptId, registerPendingCommittedJOutbox, makeJSubmitResultRuntimeTx } from '../../../../runtime/j-submit/j-submit-state';
+import { buildJSubmitAttemptId, hasReadyCommittedJOutbox, registerPendingCommittedJOutbox, makeJSubmitResultRuntimeTx } from '../../../../runtime/j-submit/j-submit-state';
 import { validateJInputs } from '../../../../storage/wal/runtime-machine-schema/j';
 import { collectDueJSubmitRuntimeTxs } from '../../../../runtime/j-submit/j-submit-scheduler';
 
@@ -146,11 +146,11 @@ describe('prepared J batch wire reconciliation', () => {
     });
   });
 
-  test('a broadcast never waits for mining under the Runtime frame writer', async () => {
+  test.each(['native', 'hosted'] as const)('a %s broadcast never waits for mining under the Runtime frame writer', async (mode) => {
     // Waiting up to 10 s for one confirmation stalled every frame (payments,
     // ACKs) on a 12 s-block chain although the receipt only serves observers.
     const calls = { broadcast: 0, wait: 0 };
-    const { env, replica, jOutbox, txHash } = await preparedAttempt({
+    const { env, replica, jOutbox, txHash, raw } = await preparedAttempt({
       getTransactionReceipt: async () => null,
       getTransaction: async () => null,
       waitForTransaction: async () => {
@@ -158,11 +158,29 @@ describe('prepared J batch wire reconciliation', () => {
         return null;
       },
     }, {
-      broadcastPreparedTransaction: async () => {
+      broadcastPreparedTransaction: async (bytes: string) => {
+        expect(bytes).toBe(raw);
         calls.broadcast += 1;
         return txHash;
       },
     });
+
+    if (mode === 'hosted') {
+      const batch = jOutbox[0]?.jTxs[0];
+      if (batch?.type !== 'batch' || !batch.data.runtimeSubmitAttempt) throw new Error('prepared fixture missing');
+      env.runtimeId = payer.address.toLowerCase();
+      ensureRuntimeInfrastructure(env).hostedWalletSignerId = replica.signerId;
+      batch.data.batch.reserveToReserve.length = 0;
+      batch.data.batch.externalTokenToReserve.push({
+        entity: replica.entityId, contractAddress: payer.address, tokenType: 0,
+        externalTokenId: 0n, internalTokenId: 1, amount: 10n,
+      });
+      delete batch.data.runtimeSubmitAttempt.rawTransaction;
+      expect(hasReadyCommittedJOutbox(env)).toBe(false);
+      expect(await submit(env, jOutbox)).toEqual([]);
+      batch.data.runtimeSubmitAttempt.rawTransaction = raw;
+      expect(hasReadyCommittedJOutbox(env)).toBe(true);
+    }
 
     const queued = await submit(env, jOutbox);
 
@@ -201,7 +219,7 @@ const canonicalAttempt = async () => {
   if (batch.type !== 'batch' || !batch.data.runtimeSubmitAttempt) throw new Error('batch missing');
   const address = `0x${'22'.repeat(20)}`;
   fixture.env.state.jReplicas.get(jurisdictionName)!.contracts = { depository: address } as never;
-  batch.data.encodedBatch = encodeJBatch(batch.data.batch);
+  batch.data.encodedBatch = encodeJBatch(batch.entityId, batch.data.batch);
   batch.data.batchHash = computeBatchHankoHash(31337, address, batch.data.encodedBatch, BigInt(batch.data.entityNonce!));
   batch.data.hankoSignature = payer.signingKey.sign(batch.data.batchHash).serialized;
   const attempt = batch.data.runtimeSubmitAttempt;

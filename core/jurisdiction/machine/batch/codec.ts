@@ -1,7 +1,7 @@
 import { ethers } from 'ethers';
 import { DepositoryBounds__factory } from '../../../../jurisdictions/typechain-types/factories/DepositoryBounds__factory';
 import { decodeSignedAmount } from '../../../protocol/crypto/abi-money';
-import { requireArray, requireBoundaryRecord } from '../../../protocol/boundary/boundary-primitives';
+import { requireArray, requireBoundaryRecord, requireString } from '../../../protocol/boundary/boundary-primitives';
 import { encodeCooperativeUpdateDiff, hashDepositoryBatchHankoPayload } from '../../../hanko/onchain-domain';
 import { validateJBatch } from '../batch-validation';
 import { encodedHexBytes, J_BATCH_CONTRACT_LIMITS } from './limits';
@@ -16,7 +16,7 @@ const getDepositoryBatchParam = (): ethers.ParamType => {
 
 const DEPOSITORY_BATCH_PARAM = getDepositoryBatchParam();
 
-export const encodeJBatch = (batch: JBatch): string => {
+export const encodeJBatch = (entityId: string, batch: JBatch): string => {
   const contractBatch = {
     ...batch,
     settlements: batch.settlements.map(settlement => ({
@@ -24,7 +24,7 @@ export const encodeJBatch = (batch: JBatch): string => {
       diffs: settlement.diffs.map(encodeCooperativeUpdateDiff),
     })),
   };
-  const encoded = ethers.AbiCoder.defaultAbiCoder().encode([DEPOSITORY_BATCH_PARAM], [contractBatch]);
+  const encoded = ethers.AbiCoder.defaultAbiCoder().encode(['bytes32', DEPOSITORY_BATCH_PARAM], [entityId, contractBatch]);
   const size = encodedHexBytes(encoded, 'encodedBatch');
   if (size > J_BATCH_CONTRACT_LIMITS.maxEncodedBatchBytes) {
     throw new Error(`J_BATCH_ENCODED_BYTES_EXCEEDED:${size}/${J_BATCH_CONTRACT_LIMITS.maxEncodedBatchBytes}`);
@@ -67,12 +67,13 @@ const decodeSettlementAmounts = (value: unknown): void => {
   }
 };
 
-export const decodeJBatch = (encodedBatch: string): JBatch => {
-  const decoded = ethers.AbiCoder.defaultAbiCoder().decode([DEPOSITORY_BATCH_PARAM], encodedBatch);
-  const batch = materializeAbiValue(DEPOSITORY_BATCH_PARAM, decoded[0], 'batch');
+export const decodeJBatch = (encodedBatch: string): { entityId: string; batch: JBatch } => {
+  const decoded = ethers.AbiCoder.defaultAbiCoder().decode(['bytes32', DEPOSITORY_BATCH_PARAM], encodedBatch);
+  const entityId = requireString(decoded[0], 'J_BATCH_ABI_ENTITY_ID');
+  const batch = materializeAbiValue(DEPOSITORY_BATCH_PARAM, decoded[1], 'batch');
   decodeSettlementAmounts(batch);
   validateJBatch(batch, 'J_BATCH_ABI_RESULT');
-  return batch;
+  return { entityId, batch };
 };
 
 export const computeBatchHankoHash = (

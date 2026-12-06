@@ -648,7 +648,8 @@ async function waitForPendingRebalanceBatch(
       const parsed = DEPOSITORY_BATCH_INTERFACE.parseTransaction({ data });
       if (!parsed || parsed.name !== 'processBatch') throw new Error('REBALANCE_PENDING_BATCH_DECODE_FAILED');
       const encodedBatch = String(parsed.args.encodedBatch);
-      const batch = decodeJBatch(encodedBatch);
+      const { entityId, batch } = decodeJBatch(encodedBatch);
+      if (entityId !== input.hubId.toLowerCase()) continue;
       const amount = batch.reserveToCollateral.reduce((total, operation) => {
         if (operation.tokenId !== USDC_TOKEN_ID) return total;
         if (operation.receivingEntity.toLowerCase() !== input.hubId.toLowerCase()) return total;

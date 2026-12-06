@@ -357,13 +357,15 @@ assertIncludes(hankoClaims, 'HANKO_FIRST_MEMBER_EOA_REQUIRED', hankoClaimsPath);
 assertIncludes(hankoClaims, "if (reachable.size !== claims.length) invalidHanko('HANKO_UNUSED_CLAIM');", hankoClaimsPath);
 assertIncludes(hankoClaims, 'claim.delays.boardChangeDelay', hankoClaimsPath);
 
-assertIncludes(onchainHankoDomain, "ethers.toUtf8Bytes('XLN_DEPOSITORY_HANKO_V1')", onchainHankoDomainPath);
-assertIncludes(onchainHankoDomain, '[DEPOSITORY_BATCH_HANKO_DOMAIN, chainId, depositoryAddress, encodedBatch, requireUint(nonce,', onchainHankoDomainPath);
+assertIncludes(onchainHankoDomain, "return { name: 'XLN', version: '1', chainId, verifyingContract };", onchainHankoDomainPath);
+assertIncludes(onchainHankoDomain, 'ethers.TypedDataEncoder.encode(xlnDepositoryTypedDataDomain(domain), depositoryBatchTypes, {', onchainHankoDomainPath);
+assertIncludes(onchainHankoDomain, 'entityId: ethers.dataSlice(encodedBatch, 0, 32),', onchainHankoDomainPath);
+assertIncludes(onchainHankoDomain, "nonce: requireUint(nonce, 'NONCE'),\n    encodedBatchHash: ethers.keccak256(encodedBatch),", onchainHankoDomainPath);
 assertIncludes(jBatch, 'hashDepositoryBatchHankoPayload({ chainId, depositoryAddress }, encodedBatch, nonce)', jBatchPath);
 assertDirectCallCount(jBatchPath, 'hashDepositoryBatchHankoPayload', 1);
 assertIncludes(hankoBatch, 'const batchHash = computeBatchHankoHash(chainId, depositoryAddress, encodedBatch, nextNonce);', hankoBatchPath);
-assertIncludes(depository, 'bytes32 public constant DOMAIN_SEPARATOR = keccak256("XLN_DEPOSITORY_HANKO_V1");', depositoryPath);
-assertIncludes(depository, 'Account.computeBatchHankoHash(DOMAIN_SEPARATOR, encodedBatch, nonce)', depositoryPath);
+assertIncludes(depository, 'return HankoEncoding.depositoryDomainSeparator(block.chainid, address(this));', depositoryPath);
+assertIncludes(depository, 'Account.computeBatchHankoHash(entityId, encodedBatch, nonce)', depositoryPath);
 assertIncludes(depository, 'if (nonce != entityNonces[entityId] + 1) revert E2();', depositoryPath);
 assertIncludes(accountContract, 'return HankoEncoding.encodeBatch(', accountContractPath);
 assertIncludes(accountContract, 'return HankoEncoding.encodeCooperativeUpdate(', accountContractPath);
@@ -384,7 +386,7 @@ for (const marker of [
   'Account frame receive keeps `jHeight=0` valid',
   'Receiver validation runs on a clone before committing',
   'Entity mempool admission is checked before cloning',
-  'Batch Hanko domain is bound to `XLN_DEPOSITORY_HANKO_V1`',
+  'Batch Hanko uses the `XLN` EIP-712 domain',
 ]) {
   assertIncludes(auditDoc, marker, auditDocPath);
 }

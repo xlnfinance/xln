@@ -97,7 +97,7 @@ const getUniqueProposerFrameSignature = (
  * Authenticate the immutable proposal body before executing any nested tx.
  *
  * The proposer signature is index zero because the canonical manifest always
- * starts with the Entity frame hash. Secondary hashes are derived only after
+ * starts with the Entity frame certificate. Secondary hashes are derived only after
  * isolated replay and are verified by the ordinary precommit path.
  */
 export const preauthenticateEntityProposal = (
@@ -124,7 +124,8 @@ export const preauthenticateEntityProposal = (
   if (recomputedHash !== frame.hash) {
     return reject(context, 'PROPOSAL_FRAME_HASH_MISMATCH');
   }
-  if (!hasExactFrameManifestHead(context, frame)) {
+  const certificate = frame.hashesToSign?.[0];
+  if (!certificate || !hasExactFrameManifestHead(context, frame)) {
     return reject(context, 'PROPOSAL_FRAME_MANIFEST_INVALID');
   }
   const signature = getUniqueProposerFrameSignature(frame);
@@ -134,7 +135,7 @@ export const preauthenticateEntityProposal = (
   if (!verifyAccountSignature(
     context.env,
     frame.leader.proposerSignerId,
-    frame.hash,
+    certificate.hash,
     signature,
   )) {
     return reject(context, 'PROPOSAL_PROPOSER_SIGNATURE_INVALID');

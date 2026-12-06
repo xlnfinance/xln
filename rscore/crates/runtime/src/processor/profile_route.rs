@@ -1,3 +1,4 @@
+use crate::signed_profile::{entity_profile_certificate_digest, entity_runtime_route_digest};
 use serde_json::{Map, Value};
 use sha3::{Digest as _, Keccak256};
 use thiserror::Error;
@@ -117,7 +118,8 @@ pub(super) fn verify_profile_route(
         .map_err(|_| ProfileRouteError::Invalid("DESCRIPTOR"))?;
     let descriptor_bytes = encode_canonical_consensus_bytes(&canonical)
         .map_err(|_| ProfileRouteError::Invalid("DESCRIPTOR_ENCODING"))?;
-    let profile_hash: [u8; 32] = Keccak256::digest(descriptor_bytes).into();
+    let descriptor_hash = Keccak256::digest(descriptor_bytes).into();
+    let profile_hash = entity_profile_certificate_digest(&entity_bytes, &descriptor_hash);
     let hanko = hex_bytes(text(metadata, "profileHanko")?, "PROFILE_HANKO")?;
     let verified = if let Some(authority) = authority {
         if authority.entity_id != entity_bytes {
@@ -147,7 +149,7 @@ pub(super) fn verify_profile_route(
     let signer = &first_member[12..];
     let route = serde_json::json!({
         "domain": "xln-profile-runtime-route-v1",
-        "profileHash": render_hex(&profile_hash),
+        "profileHash": render_hex(&descriptor_hash),
         "entityId": entity_id,
         "runtimeId": runtime_id,
         "runtimeEncPubKey": profile["runtimeEncPubKey"].clone(),
@@ -159,8 +161,14 @@ pub(super) fn verify_profile_route(
     let route_json =
         serde_json::to_vec(&route).map_err(|_| ProfileRouteError::Invalid("ROUTE_ENCODING"))?;
     let route_hash: [u8; 32] = Keccak256::digest(route_json).into();
+    let route_digest = entity_runtime_route_digest(
+        &entity_bytes,
+        &runtime_id,
+        text(profile, "runtimeEncPubKey")?,
+        &route_hash,
+    );
     let signature = signature(text(profile, "runtimeSignature")?)?;
-    let recovered = xln_rscore_crypto::recover_signer_address(&route_hash, &signature)
+    let recovered = xln_rscore_crypto::recover_signer_address(&route_digest, &signature)
         .ok_or(ProfileRouteError::Invalid("RUNTIME_SIGNATURE"))?;
     if recovered.as_slice() != signer {
         return Err(ProfileRouteError::Invalid("RUNTIME_SIGNATURE_SIGNER"));
@@ -362,10 +370,11 @@ mod tests {
         let metadata = fields["metadata"].as_object().expect("metadata");
         let descriptor = profile_descriptor(fields, metadata).expect("descriptor");
         let canonical = crate::canonical_value_from_tagged_json(&descriptor).expect("canonical");
-        let profile_hash: [u8; 32] = Keccak256::digest(
+        let descriptor_hash = Keccak256::digest(
             encode_canonical_consensus_bytes(&canonical).expect("descriptor bytes"),
         )
         .into();
+        let profile_hash = entity_profile_certificate_digest(&entity_id, &descriptor_hash);
         let hanko = build_single_signer_hanko_envelope(
             &entity_id,
             &profile_hash,
@@ -378,7 +387,7 @@ mod tests {
         profile["metadata"]["profileHanko"] = Value::String(render_hex(&hanko));
         let route = serde_json::json!({
             "domain": "xln-profile-runtime-route-v1",
-            "profileHash": render_hex(&profile_hash),
+            "profileHash": render_hex(&descriptor_hash),
             "entityId": render_hex(&entity_id),
             "runtimeId": runtime_id,
             "runtimeEncPubKey": profile["runtimeEncPubKey"].clone(),
@@ -389,7 +398,13 @@ mod tests {
         });
         let route_hash: [u8; 32] =
             Keccak256::digest(serde_json::to_vec(&route).expect("route bytes")).into();
-        let signature = xln_rscore_crypto::sign_digest(&private_key, &route_hash).expect("sign");
+        let route_digest = entity_runtime_route_digest(
+            &entity_id,
+            &runtime_id,
+            text(profile.as_object().unwrap(), "runtimeEncPubKey").unwrap(),
+            &route_hash,
+        );
+        let signature = xln_rscore_crypto::sign_digest(&private_key, &route_digest).expect("sign");
         profile["runtimeSignature"] = Value::String(render_hex(&signature));
 
         let verified = verify_profile_route(&profile, &runtime_id, None).expect("verified");

@@ -21,9 +21,9 @@ abstract contract DisputeGasFixture is XlnFixture {
   function setUp() public { _deployXln(); }
 
   function _submitBudget(uint256 actor, Batch memory batch) internal returns (uint256 used) {
-    bytes memory encoded = abi.encode(batch);
+    bytes memory encoded = abi.encode(entity[actor], batch);
     uint256 nonce = dep.entityNonces(entity[actor]) + 1;
-    bytes memory signature = _hanko(actor, XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce));
+    bytes memory signature = _hanko(actor, XlnHanko.batchHash(entity[actor], address(dep), encoded, nonce));
     bytes memory data = abi.encodeCall(dep.processBatch, (encoded, signature, nonce));
     // Treat even zero bytes as nonzero. EIP-7623 is a FLOOR, not an
     // additional execution charge: max(intrinsic + execution, calldata floor).

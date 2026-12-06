@@ -42,16 +42,18 @@ describe('uint256 custody, SignedAmount movements and Int512 proof ABI', () => {
     const batch = createEmptyBatch();
     batch.reserveToReserve.push({ receivingEntity: RIGHT, tokenId: 1, amount: UINT256_MAX });
     expect(() => validateJBatch(batch, 'T')).not.toThrow();
-    expect(decodeJBatch(encodeJBatch(batch))).toEqual(batch);
+    expect(decodeJBatch(encodeJBatch(LEFT, batch))).toEqual({ entityId: LEFT, batch });
     const over = { ...batch, reserveToReserve: [{ receivingEntity: RIGHT, tokenId: 1, amount: UINT256_MAX + 1n }] };
     expect(() => validateJBatch(over, 'T')).toThrow('ABI_MONEY_WIDTH:T_R2R_0_AMOUNT');
   });
 
   test('production batch encoder matches the contract tuple and restores scalar runtime diffs', () => {
     const batch = { ...createEmptyBatch(), settlements: [settlement] };
-    const expected = CODER.encode([batchParam], [{ ...batch, settlements: [{ ...settlement, diffs: contractDiffs }] }]);
-    expect(encodeJBatch(batch)).toBe(expected);
-    expect(decodeJBatch(expected)).toEqual(batch);
+    const contractBatch = { ...batch, settlements: [{ ...settlement, diffs: contractDiffs }] };
+    const expected = CODER.encode(['bytes32', batchParam], [LEFT, contractBatch]);
+    expect(encodeJBatch(LEFT, batch)).toBe(expected);
+    expect(decodeJBatch(expected)).toEqual({ entityId: LEFT, batch });
+    expect(() => decodeJBatch(CODER.encode([batchParam], [contractBatch]))).toThrow();
   });
 
   test('cooperative Hanko binds the exact same wide movement bytes, nonce and deployment domain', () => {
@@ -87,8 +89,9 @@ describe('uint256 custody, SignedAmount movements and Int512 proof ABI', () => {
     const first = contractDiffs[0];
     if (!first) throw new Error('FIXED_SETTLEMENT_VECTOR_MISSING');
     const encoded = CODER.encode(
-      [batchParam],
+      ['bytes32', batchParam],
       [
+        LEFT,
         {
           ...createEmptyBatch(),
           settlements: [{ ...settlement, diffs: [{ ...first, leftDiff: { negative: true, magnitude: 0n } }] }],

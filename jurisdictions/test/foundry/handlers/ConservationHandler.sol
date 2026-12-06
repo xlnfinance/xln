@@ -345,9 +345,9 @@ contract ConservationHandler is CommonBase, StdCheats, StdUtils {
     }
 
     address caller = vm.addr(pk[a]);
-    bytes memory encoded = abi.encode(b);
+    bytes memory encoded = abi.encode(entityOf[a], b);
     uint256 nonce = dep.entityNonces(entityOf[a]) + 1;
-    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce);
+    bytes32 h = XlnHanko.batchHash(entityOf[a], address(dep), encoded, nonce);
     bytes memory hanko = _hanko(a, h);
     vm.prank(caller); // deposit legs pull transferFrom(msg.sender, ...)
     try dep.processBatch(encoded, hanko, nonce) {

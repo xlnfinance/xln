@@ -14,9 +14,9 @@ contract FundingExitTest is DisputeGasFixture {
     Batch memory batch = XlnHanko.emptyBatch();
     batch.externalTokenToReserve = new ExternalTokenToReserve[](1);
     batch.externalTokenToReserve[0] = ExternalTokenToReserve(entity[actor], address(erc20), 0, 0, 1, amount);
-    bytes memory encoded = abi.encode(batch);
+    bytes memory encoded = abi.encode(entity[actor], batch);
     uint256 nonce = dep.entityNonces(entity[actor]) + 1;
-    bytes memory signature = _hanko(actor, XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce));
+    bytes memory signature = _hanko(actor, XlnHanko.batchHash(entity[actor], address(dep), encoded, nonce));
     vm.prank(signer[actor]);
     dep.processBatch(encoded, signature, nonce);
   }

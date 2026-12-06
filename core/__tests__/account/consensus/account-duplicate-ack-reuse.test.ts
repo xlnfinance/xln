@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { buildDuplicateCommittedAckFrame } from '../../../account/consensus/incoming/replay';
 import { applyAccountInput } from '../../../account/consensus';
+import { hashAccountFrameCertificate } from '../../../account/consensus/frame/certificate';
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
 import { accountInputFailureMessage, accountInputPeerRejectionCode } from '../../../account/consensus/result';
 import type { AccountInputSecurityContext } from '../../../account/consensus/dispute/deadline-policy';
@@ -15,6 +16,7 @@ import { createAccountConsensusContext } from '../../../entity/account/account-c
 
 const LEFT = `0x${'11'.repeat(32)}`;
 const RIGHT = `0x${'22'.repeat(32)}`;
+const DOMAIN = { chainId: 31_337, depositoryAddress: `0x${'77'.repeat(20)}` };
 const ACK_HANKO = `0x${'44'.repeat(65)}` as HankoString;
 const SUCCESSOR_HANKO = `0x${'55'.repeat(65)}` as HankoString;
 const COUNTERPARTY_HANKO = `0x${'99'.repeat(65)}` as HankoString;
@@ -39,7 +41,7 @@ const account = (): AccountReplica => ({
   state: {
     leftEntity: LEFT,
     rightEntity: RIGHT,
-    domain: { chainId: 31_337, depositoryAddress: `0x${'77'.repeat(20)}` },
+    domain: { ...DOMAIN },
     watchSeed: `0x${'88'.repeat(32)}`,
     deltas: PersistentAccountStateMap.empty('deltas'),
     locks: PersistentAccountStateMap.empty('locks'),
@@ -93,7 +95,7 @@ const verifier = (
   verifyHanko: async (hanko, hash, expectedEntityId, authority) => {
     calls.count += 1;
     expect(hanko).toBe(expectedHanko);
-    expect(hash).toBe(FRAME_HASH);
+    expect(hash).toBe(hashAccountFrameCertificate(DOMAIN, LEFT, RIGHT, 10, FRAME_HASH));
     expect(expectedEntityId).toBe(LEFT);
     expect(authority).toEqual({ allowPreviousBoard: true });
     return valid

@@ -120,9 +120,9 @@ contract TransformerAllowanceHandler is CommonBase, StdCheats, StdUtils {
   }
 
   function _submit(uint256 actor, Batch memory batch) internal returns (bool ok) {
-    bytes memory encoded = abi.encode(batch);
+    bytes memory encoded = abi.encode(entityOf[actor], batch);
     uint256 nonce = dep.entityNonces(entityOf[actor]) + 1;
-    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce);
+    bytes32 h = XlnHanko.batchHash(entityOf[actor], address(dep), encoded, nonce);
     try dep.processBatch(encoded, _hanko(actor, h), nonce) {
       return true;
     } catch {

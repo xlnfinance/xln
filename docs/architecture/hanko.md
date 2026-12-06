@@ -63,14 +63,18 @@ createEntityFrameHash(prevFrameHash, height, timestamp, txs, deterministicForHas
 ### 3. proposer builds hashesToSign array
 
 ```
-entity-consensus.ts:873-897
 hashesToSign = [
-  { hash: frameHash, type: 'entityFrame', context: 'entity:XXXX:frame:N' },
+  { hash: hashEntityFrameCertificate(entityId, height, frameHash), type: 'entityFrame', context },
   ...collectedHashes.sort(by hash)  // accountFrame, dispute, profile, settlement
 ]
 ```
 
-entity frame hash is always index 0 (signatures[0] used for frame verification).
+The Entity frame certificate digest is always at index 0. Its EIP-712 domain
+is `XLN`, version `1`. The message is
+`EntityFrameCertificate(bytes32 entityId,uint256 height,bytes32 frameHash)`.
+The frame hash commits the canonical state and authority roots, including the
+jurisdiction stack when one is configured. The same certificate supports
+Entities before they join a jurisdiction.
 
 ### 4. proposer self-signs all hashes
 
@@ -354,7 +358,7 @@ on-chain (EP.sol):
 
 2. **deterministic frame hashing**: proposer uses `deterministicState` (before account proposals). validators use `verifyOnly=true` which returns before proposals. both produce identical state -> identical hash.
 
-3. **signature ordering**: `hashesToSign[0]` is always entityFrame hash. commit verification checks `sigs[0]` against frame hash. additional hashes sorted by value for determinism.
+3. **Signature ordering**. `hashesToSign[0]` holds the Entity frame certificate digest. Commit verification checks `sigs[0]` against that digest. The remaining hashes are sorted by value.
 
 4. **quorum power calculation**: `calculateQuorumPower` sums `config.shares[signerId]` for all signers. throws on unknown validator (prevents ghost votes).
 
@@ -446,7 +450,7 @@ count signatures -> packed bytes
 ```
 entity-consensus.ts:1270
 proposeAccountFrame(env, accountMachine, false, lastFinalizedJHeight)
-  -> returns hashesToSign: [{ hash: stateHash, type: 'accountFrame', context }]
+  -> returns hashesToSign with the AccountFrameCertificate digest
   -> collected during applyEntityFrame
   -> included in entity proposal hashesToSign
   -> validators sign all hashes
@@ -456,6 +460,11 @@ proposeAccountFrame(env, accountMachine, false, lastFinalizedJHeight)
 ```
 
 ### dispute -> hanko
+
+`AccountDisputeProof(bytes accountKey,uint256 nonce,bool proposerIsLeft,bytes32 proofBodyHash,bytes32 watchSeed)`
+uses the `XLN` version `1` EIP-712 domain for the Account's chain and
+Depository. The canonical Account key packs the two sorted Entity IDs.
+
 ```
 dispute hashes collected same way as accountFrame hashes
 included in hashesToSign array

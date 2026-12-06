@@ -175,7 +175,7 @@ test('pending j_broadcast rejects only the retry and preserves the next user tra
   const state = makeState(self, signer, makeJurisdiction('source', 31337, 'a1', 'a2'));
   state.jBatchState = initJBatch();
   state.jBatchState.batch.reserveToReserve.push({ receivingEntity: entity('33'), tokenId: 1, amount: 2n });
-  const encodedBatch = encodeJBatch(state.jBatchState.batch);
+  const encodedBatch = encodeJBatch(state.entityId, state.jBatchState.batch);
   state.jBatchState.sentBatch = {
     batch: state.jBatchState.batch, encodedBatch, batchHash: keccak256(encodedBatch),
     entityNonce: 1, firstSubmittedAt: state.timestamp, lastSubmittedAt: 0, submitAttempts: 0,

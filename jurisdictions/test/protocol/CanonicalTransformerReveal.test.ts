@@ -39,7 +39,7 @@ describe("canonical transformer secret reveal", function () {
     const { depository, signer } = fixture;
     const entityId = singleSignerLazyEntityId(signer.address);
     const batch = emptyBatch({ revealSecrets: [{ transformer, secret }] });
-    const encodedBatch = encodeBatch(batch);
+    const encodedBatch = encodeBatch(entityId, batch);
     const nonce = (await depository.entityNonces(entityId)) + 1n;
     const batchHash = await computeDepositoryBatchHash(depository, encodedBatch, nonce);
     const hanko = buildSingleSignerHanko(entityId, batchHash, deriveHardhatPrivateKey(1));

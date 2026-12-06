@@ -16,6 +16,7 @@ import { LIMITS } from '../../../config/constants';
 import { EMPTY_ACCOUNT_STATE_ROOT } from '../../../account/commitment/state-root';
 import { deriveAccountWatchSeed } from '../../../protocol/identity/account-watch-seed';
 import { createEntityFrameHashFromStateRoot } from '../../../entity/consensus/frame';
+import { buildEntityHashesToSign } from '../../../entity/consensus/input/hanko-witness';
 import { buildQuorumHanko } from '../../../hanko/signing';
 import { getEntityLeaderState } from '../../../entity/consensus/leader';
 import { generateLazyEntityId } from '../../../entity/factory';
@@ -180,18 +181,15 @@ const commitEntityFrame = async (): Promise<void> => {
     authorityRoot,
     entityContext,
   );
-  const hashesToSign = [{
-    hash,
-    type: 'entityFrame' as const,
-    context: `entity-frame:${entityHeight}`,
-  }];
-  const signature = await signAccountFrame(env, signerId, hash);
+  const hashesToSign = buildEntityHashesToSign(entityId, entityHeight, hash);
+  const digest = hashesToSign[0]!.hash;
+  const signature = signAccountFrame(env, signerId, digest);
   // Certified frames persist exactly their own quorum Hanko next to
   // collectedSigs; see finalization.ts installCommittedState.
   const hanko = await buildQuorumHanko(
     env,
     entityId,
-    hash,
+    digest,
     [{ signerId, signature }],
     postStateWithoutHead.config,
     postStateWithoutHead,

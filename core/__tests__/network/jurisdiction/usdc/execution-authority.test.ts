@@ -7,12 +7,16 @@ import {
 } from '../../../../../jurisdictions/scripts/usdc-cross-j-preflight/execution/authority';
 import { validateAuthorizedWire } from '../../../../../jurisdictions/scripts/usdc-cross-j-preflight/execution/calls';
 import { decodeJBatch, createEmptyBatch } from '../../../../jurisdiction/machine/batch';
-import { prepareSignedBatch } from '../../../../hanko/batch';
+import { buildSingleSignerHanko, prepareSignedBatch } from '../../../../hanko/batch';
 import { generateLazyEntityId } from '../../../../entity/factory';
-import { Interface, Wallet, type TransactionRequest } from 'ethers';
+import { createSettlementHashWithNonce } from '../../../../protocol/dispute/proof-builder';
+import { compareEntityIds } from '../../../../protocol/identity/entity-id';
+import { compileOps } from '../../../../protocol/settlement/operations';
+import { Interface, Wallet, zeroPadValue, type TransactionRequest } from 'ethers';
 import { Depository__factory } from '../../../../../jurisdictions/typechain-types';
 
 const sourceWallet = new Wallet(`0x${'11'.repeat(32)}`);
+const otherWallet = new Wallet(`0x${'22'.repeat(32)}`);
 const sourceEntity = generateLazyEntityId([sourceWallet.address], 1n).toLowerCase();
 const proposal = {
   ...vector.authority,
@@ -84,8 +88,7 @@ test.each(denied)('the signed wire cannot add $name to its approval', async ({ p
 test('a valid signature from another EOA does not inherit the payer grant', async () => {
   const authority = sourceAuthority(),
     chain = authority.chains[0]!;
-  const other = new Wallet(`0x${'22'.repeat(32)}`);
-  const wire = await other.signTransaction({
+  const wire = await otherWallet.signTransaction({
     type: 2,
     chainId: chain.chainId,
     nonce: 0,
@@ -111,10 +114,10 @@ test('the source approval cannot enlarge allowance or change the spender', async
   }
 });
 
-test('an exact one-USDC ingress cannot hide another batch operation or recipient', async () => {
+test('an exact one-USDC ingress cannot hide another batch Entity, operation or recipient', async () => {
   const authority = sourceAuthority(),
     chain = authority.chains[0]!;
-  for (const attack of ['none', 'extra-operation', 'recipient', 'amount']) {
+  for (const attack of ['none', 'entity', 'extra-operation', 'recipient', 'amount']) {
     const batch = createEmptyBatch();
     batch.externalTokenToReserve.push({
       entity: attack === 'recipient' ? chain.hubEntity : chain.userEntity,
@@ -126,10 +129,11 @@ test('an exact one-USDC ingress cannot hide another batch operation or recipient
     });
     if (attack === 'extra-operation')
       batch.reserveToReserve.push({ receivingEntity: chain.hubEntity, tokenId: 1, amount: 1n });
+    const signer = attack === 'entity' ? otherWallet : sourceWallet;
     const signed = prepareSignedBatch(
       batch,
-      chain.userEntity,
-      sourceWallet.privateKey,
+      generateLazyEntityId([signer.address], 1n).toLowerCase(),
+      signer.privateKey,
       BigInt(chain.chainId),
       chain.depository,
       0n,
@@ -177,14 +181,60 @@ test('missing, expired and changed-candidate authority reject before execution c
   ).toThrow('USDC_EXECUTION_AUTHORITY_CANDIDATE_CHANGED');
 });
 
-test('a canonical right-side C2R exit has zero ondelta movement and remains inside the payer grant', () => {
-  const authority = decodeAuthority(vector.authority);
+test('a canonical right-side C2R exit has zero ondelta movement and remains inside the payer grant', async () => {
+  const parties = [otherWallet, new Wallet(`0x${'33'.repeat(32)}`)].map(wallet => ({
+    wallet,
+    entityId: generateLazyEntityId([wallet.address], 1n).toLowerCase(),
+  }));
+  const [hub, user] = parties.sort((left, right) => compareEntityIds(left.entityId, right.entityId));
+  const authority = decodeAuthority({
+    ...proposal,
+    chains: proposal.chains.map((chain, index) => index === 0 ? chain : {
+      ...chain,
+      hubEntity: hub!.entityId,
+      hubSigner: hub!.wallet.address.toLowerCase(),
+      userEntity: user!.entityId,
+      userSigner: user!.wallet.address.toLowerCase(),
+      payers: chain.payers.map(payer => ({
+        ...payer,
+        address: (payer.role === 'target-hub' ? hub!.wallet : user!.wallet).address.toLowerCase(),
+      })),
+    }),
+  });
   const chain = authority.chains[1]!;
-  const wire = validateAuthorizedWire(authority, chain, vector.rawTransaction);
+  const amount = 899_801n;
+  const nonce = 1;
+  const account = { leftEntity: chain.hubEntity, rightEntity: chain.userEntity };
+  const { diffs, forgiveTokenIds } = compileOps([{ type: 'c2r', tokenId: 1, amount }], false);
+  const digest = createSettlementHashWithNonce(
+    account, diffs, forgiveTokenIds, { chainId: chain.chainId, depositoryAddress: chain.depository }, nonce,
+  );
+  const batch = createEmptyBatch();
+  batch.settlements.push({
+    ...account, diffs, forgiveDebtsInTokenIds: forgiveTokenIds,
+    nonce, sig: buildSingleSignerHanko(chain.hubEntity, digest, hub!.wallet.privateKey),
+  });
+  batch.reserveToExternalToken.push({ receivingEntity: zeroPadValue(chain.userSigner, 32), tokenId: 1, amount });
+  const signed = prepareSignedBatch(batch, chain.userEntity, user!.wallet.privateKey, BigInt(chain.chainId), chain.depository, 0n);
+  const payer = chain.payers.find(candidate => candidate.role === 'target-user')!;
+  const rawTransaction = await user!.wallet.signTransaction({
+    type: 2,
+    chainId: chain.chainId,
+    nonce: payer.firstNonce,
+    to: chain.depository,
+    data: Depository__factory.createInterface().encodeFunctionData('processBatch', [
+      signed.encodedBatch, signed.hankoData, signed.nextNonce,
+    ]),
+    value: 0n,
+    gasLimit: payer.gasLimit,
+    maxFeePerGas: payer.maxFeePerGasWei,
+    maxPriorityFeePerGas: payer.maxPriorityFeePerGasWei,
+  });
+  const wire = validateAuthorizedWire(authority, chain, rawTransaction);
   expect(wire.payer.role).toBe('target-user');
   expect(wire.runIndex).toBe(0);
   if (!wire.batch) throw new Error('TEST_EXIT_BATCH_MISSING');
-  const diff = decodeJBatch(wire.batch.encoded).settlements[0]!.diffs[0]!;
+  const diff = decodeJBatch(wire.batch.encoded).batch.settlements[0]!.diffs[0]!;
   expect(diff.ondeltaDiff).toBe(0n);
   expect(diff.rightDiff).toBe(899_801n);
 });

@@ -1,4 +1,4 @@
-import { hashCooperativeUpdateHankoPayload, type CooperativeUpdateDiff } from '../../../core/hanko/onchain-domain.ts';
+import { hashCooperativeUpdateHankoPayload, hashDisputeProofHankoPayload, type CooperativeUpdateDiff } from '../../../core/hanko/onchain-domain.ts';
 import { PROOF_BODY_ABI } from '../../../core/protocol/dispute/proof-body.ts';
 import { expect } from 'chai';
 import hre from 'hardhat';
@@ -31,7 +31,6 @@ const DEFAULT_ARTICLES = {
 };
 
 const BOARD_GRACE_SECONDS = 7 * 24 * 60 * 60;
-const DISPUTE_PROOF = 1;
 const WATCH_SEED = ethers.keccak256(ethers.toUtf8Bytes('board-rotation-watch-seed'));
 
 const anchoredEntityMemberBoard = (anchor: string, memberEntityId: string): string =>
@@ -57,19 +56,10 @@ const disputeProofHash = async (
   nonce: bigint,
   bodyHash: string,
   proposerIsLeft = false,
-): Promise<string> => ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(
-  ['uint8', 'uint256', 'address', 'bytes', 'uint256', 'bool', 'bytes32', 'bytes32'],
-  [
-    DISPUTE_PROOF,
-    (await ethers.provider.getNetwork()).chainId,
-    await depository.getAddress(),
-    accountKey,
-    nonce,
-    proposerIsLeft,
-    bodyHash,
-    WATCH_SEED,
-  ],
-));
+): Promise<string> => hashDisputeProofHankoPayload(
+  { chainId: (await ethers.provider.getNetwork()).chainId, depositoryAddress: await depository.getAddress() },
+  accountKey, nonce, proposerIsLeft, bodyHash, WATCH_SEED,
+);
 
 const cooperativeUpdateHash = async (
   depository: { getAddress(): Promise<string> },
@@ -317,7 +307,7 @@ describe('EntityProvider board rotation grace', function () {
 
     const { depository } = await deployDepositoryStack(await provider.getAddress());
 
-    const encodedBatch = encodeBatch(emptyBatch());
+    const encodedBatch = encodeBatch(entityId, emptyBatch());
     const nonce = 1n;
     const digest = await computeDepositoryBatchHash(depository, encodedBatch, nonce);
     const previousBoardHanko = buildSingleSignerHanko(
@@ -369,7 +359,7 @@ describe('EntityProvider board rotation grace', function () {
       batch: unknown,
       nonce: bigint,
     ) => {
-      const encodedBatch = encodeBatch(batch);
+      const encodedBatch = encodeBatch(signerEntity, batch);
       const digest = await computeDepositoryBatchHash(depository, encodedBatch, nonce);
       return {
         encodedBatch,
@@ -581,7 +571,6 @@ describe('EntityProvider board rotation grace', function () {
     const initialProofbody = emptyProofBody();
     const initialProofbodyHash = proofBodyHash(initialProofbody);
     const initialProposerIsLeft = BigInt(entityId) < BigInt(counterentity);
-    const chainId = (await ethers.provider.getNetwork()).chainId;
     const startHash = await disputeProofHash(
       depository,
       accountKey,
@@ -589,7 +578,7 @@ describe('EntityProvider board rotation grace', function () {
       initialProofbodyHash,
       initialProposerIsLeft,
     );
-    const startBatch = encodeBatch(emptyBatch({
+    const startBatch = encodeBatch(counterentity, emptyBatch({
       disputeStarts: [{
         counterentity: entityId,
         nonce: initialNonce,
@@ -618,19 +607,7 @@ describe('EntityProvider board rotation grace', function () {
     const finalProofbody = emptyProofBody();
     const finalProofbodyHash = proofBodyHash(finalProofbody);
     const finalProposerIsLeft = BigInt(counterentity) < BigInt(entityId);
-    const finalHash = ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(
-      ['uint8', 'uint256', 'address', 'bytes', 'uint256', 'bool', 'bytes32', 'bytes32'],
-      [
-        DISPUTE_PROOF,
-        chainId,
-        await depository.getAddress(),
-        accountKey,
-        finalNonce,
-        finalProposerIsLeft,
-        finalProofbodyHash,
-        WATCH_SEED,
-      ],
-    ));
+    const finalHash = await disputeProofHash(depository, accountKey, finalNonce, finalProofbodyHash, finalProposerIsLeft);
     const finalization = {
       counterentity,
       initialNonce,

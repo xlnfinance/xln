@@ -177,10 +177,10 @@ test('approval cannot enlarge the amount or change the spender', async () => {
   }
 });
 
-test('a Hub deposit cannot redirect capital, add another operation or change its Entity nonce', async () => {
+test('a Hub deposit cannot redirect capital, replace the funder, add an operation or change its Entity nonce', async () => {
   const chain = decodeFundingAuthority(template()).chains[1]!;
   const tx = Transaction.from((await signFundingWires(chain, wallet))[1]!);
-  for (const mode of ['recipient', 'extra', 'nonce']) {
+  for (const mode of ['recipient', 'entity', 'extra', 'nonce']) {
     const batch = createEmptyBatch();
     batch.externalTokenToReserve.push({
       entity: mode === 'recipient' ? chain.funderEntity : chain.hubEntity,
@@ -191,10 +191,11 @@ test('a Hub deposit cannot redirect capital, add another operation or change its
       amount: chain.limits.amount,
     });
     if (mode === 'extra') batch.reserveToReserve.push({ receivingEntity: chain.funderEntity, tokenId: 1, amount: 1n });
+    const signer = mode === 'entity' ? new Wallet(`0x${'33'.repeat(32)}`) : wallet;
     const signed = prepareSignedBatch(
       batch,
-      chain.funderEntity,
-      wallet.privateKey,
+      entity(signer.address),
+      signer.privateKey,
       BigInt(chain.chainId),
       chain.depository,
       mode === 'nonce' ? chain.entityNonce + 1n : chain.entityNonce,

@@ -19,6 +19,7 @@ import type { EntityInfraContext } from '../../../types/entity/infra-context';
  * parent Runtime queue or transport implementation.
  */
 export interface EntityConsensusInput extends EntityInput {
+  jPrefixVoteOnly?: true;
   sourceRuntimeFrame?: {
     height: number;
     timestamp: number;

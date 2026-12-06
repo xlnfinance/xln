@@ -127,7 +127,7 @@ const createCoreWriteMethods = (context: RpcWriteContext): Pick<RpcWriteMethods,
   async processBatch(encodedBatch, hankoData, nonce) {
     return context.sequencer.run(async () => {
       try {
-        const batch = decodeJBatch(encodedBatch);
+        const { batch } = decodeJBatch(encodedBatch);
         const receipt = await sendTypedTx(
           context,
           'processBatch',

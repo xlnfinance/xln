@@ -100,24 +100,20 @@ const rawTransactionRejection = (params: unknown): string | null => {
   return null;
 };
 
-function findForbiddenRpcProxyMethod(bodyText: string): string | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(bodyText);
-  } catch {
-    return 'invalid-json';
+export type RpcProxyCall = { id: number | string | null; method: string; params: unknown };
+
+const readRpcProxyCall = (value: unknown): RpcProxyCall => {
+  if (!isRecord(value) || typeof value['method'] !== 'string' || !value['method']) {
+    throw new RpcProxyError(400, 'RPC_PROXY_JSON_INVALID', 'invalid-json-rpc');
   }
+  const { id, method, params } = value;
+  return { id: typeof id === 'number' || typeof id === 'string' ? id : null, method, params };
+};
 
-  const calls = Array.isArray(parsed) ? parsed : [parsed];
-  if (calls.length === 0) return 'empty-batch';
-
-  for (const call of calls) {
-    const method = isRecord(call) ? call['method'] : null;
-    if (typeof method !== 'string' || !method) {
-      return 'invalid-json-rpc';
-    }
+function findForbiddenRpcProxyMethod(calls: RpcProxyCall[]): string | null {
+  for (const { method, params } of calls) {
     if (method === RAW_TRANSACTION_METHOD) {
-      const rejection = rawTransactionRejection(isRecord(call) ? call['params'] : undefined);
+      const rejection = rawTransactionRejection(params);
       if (rejection) return `${method}:${rejection}`;
       continue;
     }
@@ -168,7 +164,7 @@ export const readBoundedProxyRequest = (request: Request): Promise<string> =>
 
 export const readRpcProxyRequest = async (
   request: Request,
-): Promise<{ bodyText: string; forbiddenMethod: string | null }> => {
+): Promise<{ bodyText: string; batch: boolean; calls: RpcProxyCall[]; forbiddenMethod: string | null }> => {
   const bodyText = await readBoundedProxyRequest(request);
   let parsed: unknown;
   try {
@@ -176,16 +172,13 @@ export const readRpcProxyRequest = async (
   } catch {
     throw new RpcProxyError(400, 'RPC_PROXY_JSON_INVALID', 'expected JSON-RPC object or batch');
   }
-  const calls = Array.isArray(parsed) ? parsed : [parsed];
-  if (calls.length === 0) throw new RpcProxyError(400, 'RPC_PROXY_BATCH_EMPTY', 'empty batch');
-  if (calls.length > MAX_RPC_PROXY_BATCH_CALLS) {
-    throw new RpcProxyError(413, 'RPC_PROXY_BATCH_TOO_LARGE', `calls=${calls.length}:max=${MAX_RPC_PROXY_BATCH_CALLS}`);
+  const values = Array.isArray(parsed) ? parsed : [parsed];
+  if (values.length === 0) throw new RpcProxyError(400, 'RPC_PROXY_BATCH_EMPTY', 'empty batch');
+  if (values.length > MAX_RPC_PROXY_BATCH_CALLS) {
+    throw new RpcProxyError(413, 'RPC_PROXY_BATCH_TOO_LARGE', `calls=${values.length}:max=${MAX_RPC_PROXY_BATCH_CALLS}`);
   }
-  const forbiddenMethod = findForbiddenRpcProxyMethod(bodyText);
-  if (forbiddenMethod === 'invalid-json' || forbiddenMethod === 'invalid-json-rpc' || forbiddenMethod === 'empty-batch') {
-    throw new RpcProxyError(400, 'RPC_PROXY_JSON_INVALID', forbiddenMethod);
-  }
-  return { bodyText, forbiddenMethod };
+  const calls = values.map(readRpcProxyCall);
+  return { bodyText, batch: Array.isArray(parsed), calls, forbiddenMethod: findForbiddenRpcProxyMethod(calls) };
 };
 
 export const fetchRpcProxyText = async (

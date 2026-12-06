@@ -1,6 +1,6 @@
 import { Interface, Transaction, isError, zeroPadValue } from 'ethers';
 import { Depository__factory } from '../../../typechain-types';
-import { decodeJBatch } from '../../../../core/jurisdiction/machine/batch';
+import { decodeJBatch, type JBatch } from '../../../../core/jurisdiction/machine/batch';
 import { isLeftEntity } from '../../../../core/protocol/identity/entity-id';
 import { compileOps } from '../../../../core/protocol/settlement/operations';
 import { payerSlots, type ChainAuthority, type ExecutionAuthority, type PayerGrant } from './authority';
@@ -39,8 +39,9 @@ const decodeCalldata = <T>(decode: () => T): T => {
   }
 };
 
-const validateBatch = (chain: ChainAuthority, payer: PayerGrant, stage: number, encoded: string): void => {
-  const batch = decodeCalldata(() => decodeJBatch(encoded));
+const validateBatch = (chain: ChainAuthority, payer: PayerGrant, stage: number, encoded: string): string => {
+  const { entityId, batch } = decodeCalldata(() => decodeJBatch(encoded));
+  requireCall(same(entityId, payer.role === 'target-hub' ? chain.hubEntity : chain.userEntity));
   const operation =
     payer.role === 'source-user'
       ? stage === 1
@@ -67,12 +68,13 @@ const validateBatch = (chain: ChainAuthority, payer: PayerGrant, stage: number, 
     );
   } else if (operation === 'reserveToCollateral') validateCollateral(chain, payer, batch.reserveToCollateral[0]!);
   else validateExit(chain, batch);
+  return entityId;
 };
 
 const validateCollateral = (
   chain: ChainAuthority,
   payer: PayerGrant,
-  collateral: ReturnType<typeof decodeJBatch>['reserveToCollateral'][number],
+  collateral: JBatch['reserveToCollateral'][number],
 ): void => {
   const source = payer.role === 'source-user';
   requireCall(
@@ -89,7 +91,7 @@ const validateCollateral = (
 
 /** Approval scope only. Runtime and the contracts still own settlement admission
  * and both Entity signatures; a gas grant cannot authorize a new counterparty. */
-const validateExit = (chain: ChainAuthority, batch: ReturnType<typeof decodeJBatch>): void => {
+const validateExit = (chain: ChainAuthority, batch: JBatch): void => {
   const exit = batch.reserveToExternalToken[0]!;
   const settlement = batch.settlements[0]!;
   const left = isLeftEntity(chain.userEntity, chain.hubEntity);
@@ -151,7 +153,7 @@ export const validateAuthorizedWire = (authority: ExecutionAuthority, chain: Cha
   requireCall(same(transaction.to!, chain.depository));
   const args = decodeCalldata(() => Array.from(batchAbi.decodeFunctionData('processBatch', transaction.data)));
   requireCall(transaction.data === batchAbi.encodeFunctionData('processBatch', [args[0], args[1], args[2]]));
-  validateBatch(chain, payer, stage, String(args[0]));
+  const entityId = validateBatch(chain, payer, stage, String(args[0]));
   return {
     transaction,
     payer,
@@ -160,7 +162,7 @@ export const validateAuthorizedWire = (authority: ExecutionAuthority, chain: Cha
       encoded: String(args[0]),
       hanko: String(args[1]),
       nonce: BigInt(args[2]),
-      entityId: payer.role === 'target-hub' ? chain.hubEntity : chain.userEntity,
+      entityId,
     },
   };
 };

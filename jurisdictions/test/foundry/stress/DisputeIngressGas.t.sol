@@ -36,9 +36,9 @@ contract DisputeIngressGasTest is DisputeGasFixture {
         pairs[0] = EntityAmount(entity[1-side], 1);
         funding.reserveToCollateral[side] = ReserveToCollateral(tokenId, entity[side], pairs);
       }
-      bytes memory encoded = abi.encode(funding);
+      bytes memory encoded = abi.encode(entity[2], funding);
       uint256 nonce = dep.entityNonces(entity[2]) + 1;
-      bytes memory sig = _hanko(2, XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce));
+      bytes memory sig = _hanko(2, XlnHanko.batchHash(entity[2], address(dep), encoded, nonce));
       dep.processBatch(encoded, sig, nonce);
       assertEq(dep._reserves(entity[2], tokenId), 0, "donor deliberately spends its own shares");
       (uint256 collateral,) = dep._collaterals(XlnHanko.accountKey(entity[0], entity[1]), tokenId);

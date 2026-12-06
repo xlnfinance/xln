@@ -57,6 +57,7 @@ import {
 } from '../../../storage/keys';
 import { validateStorageFrameRecordValue } from '../../../storage/schema/authoritative-schema';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
+import { hashAccountFrameCertificate } from '../../../account/consensus/frame/certificate';
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
 import { signEntityHashes } from '../../../hanko/signing';
 import { readEvmAttemptHistory } from '../../../storage/queries/evm-attempts';
@@ -249,6 +250,8 @@ describe('storage frame journal retention', () => {
     const user = owner!.entity;
     const hub = peer!.entity;
     const hex = (byte: string, size = 32): string => `0x${byte.repeat(size * 2)}`;
+    const domain = { chainId: 1, depositoryAddress: hex('d', 20) };
+    const otherStack = { ...domain, depositoryAddress: hex('c', 20) };
     const frame = (height: number, root: string, prevFrameHash: string): AccountFrame => {
       const payload = {
         height,
@@ -267,7 +270,7 @@ describe('storage frame journal retention', () => {
     ): AccountInput => ({
       fromEntityId,
       toEntityId,
-      domain: { chainId: 1, depositoryAddress: hex('d', 20) },
+      domain,
       disputeConfig: { leftResponseSeconds: 60, rightResponseSeconds: 60 },
       ...value,
     } as AccountInput);
@@ -280,14 +283,15 @@ describe('storage frame journal retention', () => {
     const loser = frame(17, hex('1'), hex('0'));
     const winner = frame(17, hex('2'), hex('0'));
     const final = frame(18, hex('3'), winner.stateHash);
-    const [userWinner, userFinal] = await signEntityHashes(env, user, owner!.signer, [
-      winner.stateHash,
-      final.stateHash,
+    const [userWinner, userFinal, otherStackAck] = await signEntityHashes(env, user, owner!.signer, [
+      hashAccountFrameCertificate(domain, user, hub, winner.height, winner.stateHash),
+      hashAccountFrameCertificate(domain, user, hub, final.height, final.stateHash),
+      hashAccountFrameCertificate(otherStack, user, hub, loser.height, loser.stateHash),
     ]);
     const [hubLoser, hubWinner, hubFinal] = await signEntityHashes(env, hub, peer!.signer, [
-      loser.stateHash,
-      winner.stateHash,
-      final.stateHash,
+      hashAccountFrameCertificate(domain, hub, user, loser.height, loser.stateHash),
+      hashAccountFrameCertificate(domain, hub, user, winner.height, winner.stateHash),
+      hashAccountFrameCertificate(domain, hub, user, final.height, final.stateHash),
     ]);
 
     env.state.height = 2;
@@ -343,6 +347,14 @@ describe('storage frame journal retention', () => {
           accountInput(user, hub, {
             kind: 'ack',
             ack: { height: final.height, frameHash: final.stateHash, frameHanko: userFinal },
+          }),
+        ),
+        // A valid ACK on a different Depository cannot certify this proposal.
+        routed(
+          accountInput(user, hub, {
+            kind: 'ack',
+            domain: otherStack,
+            ack: { height: loser.height, frameHash: loser.stateHash, frameHanko: otherStackAck },
           }),
         ),
       ],

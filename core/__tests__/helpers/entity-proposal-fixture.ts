@@ -133,7 +133,7 @@ export const createEntityProposalFixture = (
       proposer.signerId,
       [useCapturedSignature
         ? capturedSignature!
-        : signAccountFrame(proposer.env, proposer.signerId, frame.hash)],
+        : signAccountFrame(proposer.env, proposer.signerId, frame.hashesToSign[0]!.hash)],
     ]]);
   };
 

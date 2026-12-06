@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
+import { signAccountFrame } from '../../../../account/crypto';
 import { applyEntityInput, mergeEntityInputs } from '../../../../entity/consensus';
 import { safeStringify } from '../../../../protocol/serialization';
 import { createEntityProposalFixture } from '../../../helpers/entity-proposal-fixture';
@@ -22,6 +23,24 @@ const fourSignerQuorum = createEntityProposalFixture(
 );
 
 describe('Entity proposal pre-authentication', () => {
+  test('requires the typed Entity certificate even from the authorized proposer', async () => {
+    const { frame, proposer } = await buildHonestProposal();
+    frame.collectedSigs = new Map([[
+      proposer.signerId,
+      [signAccountFrame(proposer.env, proposer.signerId, frame.hash)],
+    ]]);
+    const validator = createValidator('2');
+    const result = await applyEntityInput(validator.env, validator.replica, {
+      entityId,
+      signerId: validator.signerId,
+      proposedFrame: frame,
+    });
+
+    expect(result.outcome).toEqual({ kind: 'rejected', code: 'PROPOSAL_PROPOSER_SIGNATURE_INVALID' });
+    expect(result.workingReplica).toEqual(validator.replica);
+    expect(result.outputs).toEqual([]);
+  });
+
   test('a forged precommit before a genuine quorum vote preserves honest Entity work', async () => {
     const { frame, proposer, proposerReplica } = await buildHonestProposal();
     const validator = createValidator('2');

@@ -437,12 +437,12 @@ const fitAndApplyEntityProposal = async (
   };
 };
 
-const certifyEntityProposal = async (
+const buildUnsignedEntityProposal = (
   context: ApplyEntityInputContext,
   selection: EntityProposalSelection,
   prepared: PreparedEntityProposal,
   profile: ProposalProfile,
-): Promise<CertifiedEntityProposal> => {
+) => {
   const { env, workingReplica } = context;
   const { txs, entityContext, applied, leader, jPrefixCertificate } = prepared;
   const height = workingReplica.state.height + 1;
@@ -451,7 +451,6 @@ const certifyEntityProposal = async (
   const state = buildProposalState(env, workingReplica, applied.newState, txs, height, timestamp, leader.view);
   const parentFrameHash = getPrevFrameHash(workingReplica.state);
   profile.checkpoint('proposalState');
-  const earlySignatures = startEarlyManifestSignatures(env, workingReplica, applied.collectedHashes);
   markProposalPhase(env, 'apply.entity.proposal.state-root');
   const stateRoot = computeCanonicalEntityConsensusStateHash(state);
   profile.checkpoint('stateRoot');
@@ -481,19 +480,37 @@ const certifyEntityProposal = async (
       : {}),
   };
   const certifiedContext = selection.isSingleSigner ? 'SingleSignerEntityFrame' : 'MultiSignerEntityFrame';
-  const estimatedWireBytes = assertEstimatedCertifiedEntityFrameWire({
+  const body = {
     height, parentFrameHash, stateRoot, authorityRoot, entityContext,
-    txs: [...txs], events: applied.events, hash: frameHash, timestamp,
+    txs: [...txs], events: structuredClone(applied.events), hash: frameHash, timestamp,
     leader: leaderBody,
-    ...(jPrefixCertificate ? { jPrefixCertificate } : {}),
+    ...(jPrefixCertificate ? { jPrefixCertificate: structuredClone(jPrefixCertificate) } : {}),
     hashesToSign,
-  }, workingReplica.signerId, selection.isSingleSigner, certifiedContext);
+  } satisfies EntityFrame;
+  const estimatedWireBytes = assertEstimatedCertifiedEntityFrameWire(
+    body, workingReplica.signerId, selection.isSingleSigner, certifiedContext,
+  );
+  profile.checkpoint('wireEstimate');
+  const frame: EntityFrame = body;
+  return { frame, state, authority, estimatedWireBytes };
+};
+
+const certifyEntityProposal = async (
+  context: ApplyEntityInputContext,
+  selection: EntityProposalSelection,
+  prepared: PreparedEntityProposal,
+  profile: ProposalProfile,
+): Promise<CertifiedEntityProposal> => {
+  const { env, workingReplica } = context;
+  const { applied, txs } = prepared;
+  const earlySignatures = startEarlyManifestSignatures(env, workingReplica, applied.collectedHashes);
+  const { frame, state, authority, estimatedWireBytes } = buildUnsignedEntityProposal(context, selection, prepared, profile);
+  const { height, hash: frameHash, hashesToSign } = frame;
   countOp('entity.frame.certified', estimatedWireBytes);
   countOp(`entity.frame.txs.${
     txs.length === 0 ? '0' : txs.length === 1 ? '1' : txs.length < 8 ? '2-7'
       : txs.length < 32 ? '8-31' : txs.length < 128 ? '32-127' : '128+'
   }`);
-  profile.checkpoint('wireEstimate');
   markProposalPhase(env, 'apply.entity.proposal.manifest-sign');
   const selfSigs = await signProposalManifest(env, workingReplica, state, hashesToSign, earlySignatures);
   profile.checkpoint('manifestSignatures');
@@ -511,15 +528,8 @@ const certifyEntityProposal = async (
     throw new Error(`LOCAL_ENTITY_FRAME_HANKO_MISSING:${height}:${frameHash}`);
   }
   profile.checkpoint('hankoEncoding');
-  const frame: EntityFrame = {
-    height, parentFrameHash, stateRoot, authorityRoot, entityContext,
-    txs: [...txs], events: structuredClone(applied.events), hash: frameHash, timestamp,
-    leader: leaderBody,
-    ...(jPrefixCertificate ? { jPrefixCertificate: structuredClone(jPrefixCertificate) } : {}),
-    hashesToSign,
-    collectedSigs: new Map([[workingReplica.signerId.toLowerCase(), selfSigs]]),
-    ...(entityFrameHanko ? { hankos: [entityFrameHanko] } : {}),
-  };
+  frame.collectedSigs = new Map([[workingReplica.signerId.toLowerCase(), selfSigs]]);
+  if (entityFrameHanko) frame.hankos = [entityFrameHanko];
   // This is the owning constructor, not an untrusted wire boundary. The body
   // was already canonically encoded and bounded by createEntityFrameHash*, and
   // the conservative certified-size template above includes every fixed-size
@@ -531,6 +541,21 @@ const certifyEntityProposal = async (
     frame,
     ...(localCommitHankos ? { localCommitHankos } : {}),
   };
+};
+
+/** Reuse the production proposer up to the signing boundary. The caller
+ * owns the isolated input and keeps the result outside committed state.
+ */
+export const prepareEntityProposalForSigning = async (
+  context: ApplyEntityInputContext,
+  selection: EntityProposalSelection,
+  profile: ProposalProfile,
+) => {
+  if (!shouldStartProposal(context.workingReplica, selection, true)) return null;
+  const prepared = await fitAndApplyEntityProposal(context, selection, profile);
+  if (!prepared) return null;
+  const { frame, state } = buildUnsignedEntityProposal(context, selection, prepared, profile);
+  return { frame, state, outputs: prepared.applied.outputs };
 };
 
 /**

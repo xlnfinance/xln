@@ -12,6 +12,7 @@ import { FailureDispositionError } from '../../protocol/errors/failure-taxonomy'
  */
 
 import type { RuntimeReplica, RoutedEntityInput, RuntimeEntityInputsEnvelope } from '../../runtime/types';
+import type { EntityReplica } from '../../entity/types';
 import { canonicalizeProfile, parseProfile, type Profile } from '../../entity/profile';
 import { RuntimeWsClient } from './ws-client';
 import { canonicalizeRuntimeWsAudience, directRuntimeWsAudience } from './ws-protocol';
@@ -21,6 +22,8 @@ import { buildEntityProfileDescriptor } from '../../entity/profile/profile-descr
 import { getEntityReplicaById } from '../../entity/replica/replica-lookup';
 import {
   computeProfileHash,
+  computeProfileRouteHash,
+  hasCurrentProfileBoardAuthority,
   signProfileRuntimeRoute,
   verifyProfileSignature,
 } from '../../entity/profile/profile-signing';
@@ -1452,10 +1455,12 @@ export class RuntimeP2P {
     if (this.closing || this.closed) return;
     const jurisdictions = this.env.gossip.getJurisdictions();
     if (profiles.length === 0 && jurisdictions.length === 0) return;
-    for (const profile of profiles) {
-      this.env.gossip?.announce?.(profile);
-      this.rememberAnnouncedProfile(profile);
-    }
+    for (const profile of profiles) this.env.gossip.announce(profile);
+    this.publishLocalProfiles(profiles, jurisdictions);
+  }
+
+  private publishLocalProfiles(profiles: Profile[], jurisdictions: GossipResponsePayload['jurisdictions']): void {
+    for (const profile of profiles) this.rememberAnnouncedProfile(profile);
     this.publishProfilesToOpenDirectClients(profiles);
 
     // ALWAYS announce to relay for storage (relay stores regardless of 'to' field)
@@ -1657,23 +1662,61 @@ export class RuntimeP2P {
     for (const profile of builtProfiles) this.env.gossip?.announce?.(profile);
     const profiles = builtProfiles.filter(profile => this.shouldAnnounceProfile(profile));
     if (profiles.length === 0) return;
-    for (const profile of profiles) this.rememberAnnouncedProfile(profile);
-    this.publishProfilesToOpenDirectClients(profiles);
-    const client = this.getActiveClient();
-    if (client) {
-      client.sendGossipAnnounce(this.runtimeId, {
-        profiles,
-        jurisdictions: [],
-      } satisfies GossipResponsePayload);
-    }
-    for (const seedId of this.seedRuntimeIds) {
-      this.announceProfilesTo(seedId, profiles);
-    }
+    this.publishLocalProfiles(profiles, []);
     p2pLog.debug('profile.announce', {
       reason,
       count: profiles.length,
       entities: profiles.map(profile => shortId(profile.entityId)),
     });
+  }
+
+  prepareLocalProfileRoute(replica: EntityReplica, lastUpdated?: number): Profile | null {
+    const existing = this.env.gossip.getProfile(replica.entityId);
+    const timestamp = lastUpdated ?? Math.max((existing?.lastUpdated ?? 0) + 1, this.env.state.timestamp);
+    const profile = buildLocalEntityProfile(this.env, replica.state, timestamp);
+    profile.runtimeId = this.runtimeId;
+    profile.wsUrl = profile.metadata.isHub === true ? this.wsUrl : null;
+    profile.relays = this.relayUrls;
+    const certification = replica.hankoWitness?.get(computeProfileHash(profile));
+    if (certification?.type !== 'profile') return null;
+    profile.metadata.profileHanko = certification.hanko;
+    return profile;
+  }
+
+  private profileRouteKey(profile: Profile, signerId: string): string {
+    return safeStringify([
+      computeProfileHash(profile), profile.metadata.profileHanko, signerId,
+      profile.runtimeId, profile.runtimeEncPubKey, profile.wsUrl, profile.relays, profile.metadata.mirrors ?? [],
+    ]);
+  }
+
+  private restoreSignedProfileRoute(replica: EntityReplica, profile: Profile, stored: Profile | undefined) {
+    if (!stored?.runtimeSignature || stored.metadata.profileHanko !== profile.metadata.profileHanko
+      || computeProfileRouteHash({ ...profile, lastUpdated: stored.lastUpdated }) !== computeProfileRouteHash(stored)) {
+      return null;
+    }
+    return verifyProfileSignature(stored, this.env, replica.state).then(result => result.valid ? stored : null);
+  }
+
+  async publishSignedLocalProfileRoute(replica: EntityReplica, signed: Profile) {
+    if (this.closing || this.closed || this.backgroundIoPaused) return 'unavailable';
+    const draft = this.prepareLocalProfileRoute(replica, signed.lastUpdated);
+    if (!draft || draft.metadata.profileHanko !== signed.metadata.profileHanko
+      || computeProfileRouteHash(draft) !== computeProfileRouteHash(signed)) return 'stale';
+    if (!await hasCurrentProfileBoardAuthority(this.env, replica.state)
+      || !(await verifyProfileSignature(signed, this.env, replica.state)).valid) return 'invalid';
+    const current = this.env.gossip.getProfile(signed.entityId);
+    if (current && current.lastUpdated >= signed.lastUpdated) {
+      if (current.lastUpdated !== signed.lastUpdated || current.runtimeSignature !== signed.runtimeSignature
+        || computeProfileRouteHash(current) !== computeProfileRouteHash(signed)) return 'stale';
+    } else {
+      this.env.gossip.announce(signed);
+    }
+    this.signedLocalProfiles.set(normalizeId(signed.entityId), {
+      key: this.profileRouteKey(signed, replica.signerId), profile: signed,
+    });
+    this.publishLocalProfiles([signed], []);
+    return 'published';
   }
 
   async getLocalProfilesForEntities(entityIds?: string[]): Promise<Profile[]> {
@@ -1688,55 +1731,28 @@ export class RuntimeP2P {
     for (const [replicaKey, replica] of this.env.state.eReplicas.entries()) {
       const entityId = extractEntityId(replicaKey);
       const replicaSignerId = getReplicaSignerId(replicaKey);
-      // Only advertise entities we can actually sign for.
-      // This excludes imported/foreign replicas in browser runtimes while still
-      // allowing server runtimes (runtimeId may differ from signer addresses).
       if (!replicaSignerId) {
         continue;
       }
-      if (!(await hasCurrentBoardProfileRouteAuthority(this.env, replica, replicaSignerId))) continue;
       const normalizedEntityId = normalizeId(entityId);
       if (seen.has(normalizedEntityId)) continue;
       if (advertisedSet && !advertisedSet.has(normalizedEntityId)) continue;
       if (targetSet && !targetSet.has(normalizedEntityId)) continue;
-      seen.add(normalizedEntityId);
-
-      // MONOTONIC TIMESTAMP: Ensure timestamp grows even if env.timestamp doesn't change
-      // Get last announced timestamp for this entity from gossip
       const existingProfile = this.env.gossip?.getProfile?.(entityId);
-      const lastTimestamp = existingProfile?.lastUpdated || 0;
-      const monotonicTimestamp = Math.max(lastTimestamp + 1, this.env.state.timestamp);
-      const profile = buildLocalEntityProfile(this.env, replica.state, monotonicTimestamp);
-      profile.runtimeId = this.runtimeId;
-      profile.wsUrl = profile.metadata.isHub === true ? this.wsUrl : null;
-      profile.relays = this.relayUrls;
-      const profileHash = computeProfileHash(profile);
-      const certification = replica.hankoWitness?.get(profileHash);
-      if (!certification || certification.type !== 'profile') {
-        p2pLog.debug('profile.certification_pending', {
-          entity: shortId(entityId),
-          hash: profileHash.slice(0, 18),
-          signer: shortId(replicaSignerId),
-        });
-        continue;
-      }
-      profile.metadata.profileHanko = certification.hanko;
-      const routeKey = safeStringify([
-        profileHash,
-        certification.hanko,
-        replicaSignerId,
-        profile.runtimeId,
-        profile.runtimeEncPubKey,
-        profile.wsUrl,
-        profile.relays,
-        profile.metadata.mirrors ?? [],
-      ]);
+      const locallySignable = await hasCurrentBoardProfileRouteAuthority(this.env, replica, replicaSignerId);
+      if (!locallySignable && (!existingProfile?.runtimeSignature
+        || !await hasCurrentProfileBoardAuthority(this.env, replica.state))) continue;
+      const profile = this.prepareLocalProfileRoute(replica);
+      if (!profile) continue;
+      const routeKey = this.profileRouteKey(profile, replicaSignerId);
       const cached = this.signedLocalProfiles.get(normalizedEntityId);
-      if (cached && cached.key === routeKey && cached.profile.lastUpdated <= monotonicTimestamp) {
-        profiles.push(cached.profile);
-        continue;
-      }
-      const signedProfile = await signProfileRuntimeRoute(this.env as RuntimeReplica, profile, replicaSignerId);
+      const signedProfile = cached?.key === routeKey && cached.profile.lastUpdated <= profile.lastUpdated
+        ? cached.profile
+        : locallySignable
+          ? await signProfileRuntimeRoute(this.env, profile, replicaSignerId)
+          : await this.restoreSignedProfileRoute(replica, profile, existingProfile);
+      if (!signedProfile) continue;
+      seen.add(normalizedEntityId);
       this.signedLocalProfiles.set(normalizedEntityId, { key: routeKey, profile: signedProfile });
       profiles.push(signedProfile);
     }

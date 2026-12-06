@@ -1,6 +1,6 @@
 import { decodeInt512, encodeInt512, decodeInt768, encodeInt768, decodeUint768 } from '../../../core/protocol/crypto/abi-money.ts';
 import { PROOF_BODY_ABI } from '../../../core/protocol/dispute/proof-body.ts';
-import { hashCooperativeUpdateHankoPayload, type CooperativeUpdateDiff } from '../../../core/hanko/onchain-domain.ts';
+import { hashCooperativeUpdateHankoPayload, hashDisputeProofHankoPayload, type CooperativeUpdateDiff } from '../../../core/hanko/onchain-domain.ts';
 import { expect } from 'chai';
 import hre from 'hardhat';
 const { ethers, networkHelpers } = await hre.network.getOrCreate('hardhat');
@@ -23,7 +23,6 @@ import {
   mintListedReserve,
 } from '../helpers/hanko.ts';
 const abi = ethers.AbiCoder.defaultAbiCoder();
-const DISPUTE_PROOF = 1;
 const MAX_FILL_RATIO = 65535n;
 
 const TEST_WATCH_SEED = ethers.keccak256(ethers.toUtf8Bytes('xln:test-watch-seed'));
@@ -53,7 +52,7 @@ async function signDepositoryBatch(
   batch: Record<string, unknown>,
   nonce?: bigint,
 ): Promise<{ encodedBatch: string; hankoData: string; nonce: bigint; batchHash: string }> {
-  const encodedBatch = encodeBatch(batch);
+  const encodedBatch = encodeBatch(entityId, batch);
   const nextNonce = nonce ?? (await depository.entityNonces(entityId)) + 1n;
   const batchHash = await computeDepositoryBatchHash(depository, encodedBatch, nextNonce);
   return {
@@ -103,11 +102,9 @@ async function disputeProofHash(
   proposerIsLeft = false,
 ): Promise<string> {
   const chainId = (await ethers.provider.getNetwork()).chainId;
-  return ethers.keccak256(
-    abi.encode(
-      ['uint8', 'uint256', 'address', 'bytes', 'uint256', 'bool', 'bytes32', 'bytes32'],
-      [DISPUTE_PROOF, chainId, await depository.getAddress(), accountKey, nonce, proposerIsLeft, proofbodyHash, watchSeed],
-    ),
+  return hashDisputeProofHankoPayload(
+    { chainId, depositoryAddress: await depository.getAddress() },
+    accountKey, nonce, proposerIsLeft, proofbodyHash, watchSeed,
   );
 }
 async function watchtowerCounterDisputeHash(
@@ -426,7 +423,7 @@ describe('Depository', () => {
     const batch = emptyBatch({
       reserveToReserve: [{ receivingEntity: toEntity, tokenId, amount: 250n }],
     });
-    const encodedBatch = encodeBatch(batch);
+    const encodedBatch = encodeBatch(fromEntity, batch);
     const nonce = (await depository.entityNonces(fromEntity)) + 1n;
     const batchHash = await computeDepositoryBatchHash(depository, encodedBatch, nonce);
     const hankoData = buildSingleSignerHanko(fromEntity, batchHash, deriveHardhatPrivateKey(0));
@@ -825,7 +822,7 @@ describe('Depository', () => {
     const tamperedBatch = emptyBatch({
       reserveToReserve: [{ receivingEntity: recipient, tokenId, amount: 26n }],
     });
-    await expect(depository.connect(user0).processBatch(encodeBatch(tamperedBatch), second.hankoData, second.nonce)).to
+    await expect(depository.connect(user0).processBatch(encodeBatch(actor.entityId, tamperedBatch), second.hankoData, second.nonce)).to
       .revert(ethers);
     expect(await depository.entityNonces(actor.entityId)).to.equal(1n);
     await depository.connect(user0).processBatch(second.encodedBatch, second.hankoData, second.nonce);

@@ -87,7 +87,7 @@ async function fixture(splitA = 60n) {
       { receivingEntity: HOLDER_B_ID, tokenId: controlTokenId, amount: supply - amountA },
     ],
   });
-  const encodedBatch = encodeBatch(batch);
+  const encodedBatch = encodeBatch(TARGET_ID, batch);
   const batchHash = await computeDepositoryBatchHash(depository, encodedBatch, 1n);
   await depository.processBatch(
     encodedBatch,

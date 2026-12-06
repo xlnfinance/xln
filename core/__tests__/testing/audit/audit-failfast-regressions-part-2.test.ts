@@ -13,6 +13,7 @@ import {
   proposeAccountFrame,
 } from '../../../account/consensus/index';
 import { getIncomingAccountDeadlineViolation, isHtlcSecretEnforcementWindowClosed } from '../../../account/consensus/dispute/deadline-policy';
+import { hashAccountFrameCertificate } from '../../../account/consensus/frame/certificate';
 import {
   computeFrameHash,
   getAccountFrameStructuralError,
@@ -823,7 +824,10 @@ describe('audit fail-fast regressions', () => {
       accountTxs: [{ type: 'set_credit_limit', data: { tokenId: 1, amount: -1n } }],
     };
     invalidFrame.stateHash = computeFrameHash(invalidFrame);
-    const [frameHanko] = await signEntityHashes(env, right.entityId, right.signerId, [invalidFrame.stateHash]);
+    const digest = hashAccountFrameCertificate(
+      peer.state.domain, right.entityId, left.entityId, invalidFrame.height, invalidFrame.stateHash,
+    );
+    const [frameHanko] = await signEntityHashes(env, right.entityId, right.signerId, [digest]);
     if (!frameHanko) throw new Error('SIGNED_SUCCESSOR_HANKO_REQUIRED');
     const input = decodeAccountInput(
       { ...ack, kind: 'ack_frame', proposal: { frame: invalidFrame, frameHanko } },
@@ -965,7 +969,10 @@ describe('audit fail-fast regressions', () => {
     );
     invalidFrame.prevFrameHash = 'genesis';
     invalidFrame.stateHash = computeFrameHash(invalidFrame);
-    const [frameHanko] = await signEntityHashes(env, left.entityId, left.signerId, [invalidFrame.stateHash]);
+    const digest = hashAccountFrameCertificate(
+      receiver.state.domain, left.entityId, right.entityId, invalidFrame.height, invalidFrame.stateHash,
+    );
+    const [frameHanko] = await signEntityHashes(env, left.entityId, left.signerId, [digest]);
     if (!frameHanko) throw new Error('SIGNED_INVALID_FRAME_HANKO_MISSING');
     const accountInput: AccountInput = {
       kind: 'ack_frame',
@@ -1059,7 +1066,10 @@ describe('audit fail-fast regressions', () => {
     const staleFrame = makeIncomingAccountFrame(receiver, staleHankoTx, true, env.state.timestamp, 0);
     staleFrame.prevFrameHash = 'genesis';
     staleFrame.stateHash = computeFrameHash(staleFrame);
-    const [frameHanko] = await signEntityHashes(env, left.entityId, left.signerId, [staleFrame.stateHash]);
+    const digest = hashAccountFrameCertificate(
+      receiver.state.domain, left.entityId, right.entityId, staleFrame.height, staleFrame.stateHash,
+    );
+    const [frameHanko] = await signEntityHashes(env, left.entityId, left.signerId, [digest]);
     if (!frameHanko) throw new Error('SIGNED_STALE_SETTLEMENT_FRAME_HANKO_MISSING');
     const accountInput: AccountInput = {
       kind: 'ack_frame',

@@ -1515,7 +1515,7 @@ export class BrowserVMProvider {
         );
         claimedEntityId = chainHankoTargetEntityId(hankoData, batchHash);
         expectedNextNonce = (await this.getEntityNonce(claimedEntityId)) + 1n;
-        const batch = decodeJBatch(encodedBatch);
+        const { batch } = decodeJBatch(encodedBatch);
         batchSummary = safeStringify(summarizeBatch(batch));
         if (returnData !== '0x') {
           try {

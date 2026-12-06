@@ -1,14 +1,11 @@
 /**
  * Runtime-side creation of the `proposeAccountsNow` recovery marker.
  *
- * Outbox delivery is best effort: nothing is ever resent silently and no
- * retention layer exists. A peer that was offline when this Runtime dispatched
- * an Account proposal therefore leaves the Account holding `pendingFrame` plus
- * the exact `pendingAccountInput` it signed. Recovery is explicit and
- * consensus-visible: on the offline -> online edge for that peer runtime, the
- * local proposer replica enqueues one marker per Entity, and Entity consensus
- * re-emits the retained bytes unchanged. Nothing here is durable state.
+ * The offline -> online edge can ask a local proposer to re-emit its retained
+ * `pendingAccountInput` through a new certified Entity frame. Externally
+ * signed inputs use the original committed Runtime outbox.
  */
+import { getSignerPrivateKeyIfAvailable } from '../../account/crypto';
 import type { EntityInput } from '../../entity/types';
 import type { EntityTx } from '../../types/entity-tx';
 import type { RuntimeReplica } from '../types';
@@ -81,7 +78,7 @@ export const createProposeAccountsNowInputs = (
   const inputs: EntityInput[] = [];
   for (const replica of env.state.eReplicas.values()) {
     const key = replicaKey(replica.entityId, replica.signerId);
-    if (!isEntityActiveLeader(replica)) continue;
+    if (!isEntityActiveLeader(replica) || getSignerPrivateKeyIfAvailable(env, replica.signerId) === null) continue;
     const covered = queued.get(key);
     const counterparties = [...replica.state.accounts]
       .filter(([accountId, account]) =>

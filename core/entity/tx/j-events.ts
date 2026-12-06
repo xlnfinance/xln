@@ -808,7 +808,7 @@ const queueStartedProposalExit = (
     cooperative: false,
     ...(hasPulls || callerIsStarter ? { submitNotBeforeTimestamp: active.disputeTimeout } : {}),
   });
-  encodeJBatch(state.jBatchState.batch);
+  encodeJBatch(state.entityId, state.jBatchState.batch);
   // The existing deadline hook drains this draft; no pending candidate survives.
 };
 

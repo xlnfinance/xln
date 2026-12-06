@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { ethers } from 'ethers';
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
@@ -6,6 +7,8 @@ import { computeEntityAccountValueHash } from '../../../entity/consensus/state-r
 import {
   deriveSignerAddressSync,
   deriveSignerKeySync,
+  getSignerPrivateKey,
+  getSignerPrivateKeyIfAvailable,
   registerSignerKey,
   signAccountFrame,
 } from '../../../account/crypto';
@@ -13,8 +16,10 @@ import { getEntityCommandDisposition,
   advanceEntityCommandNonce,
   assertSignedEntityCommand,
   buildSignedEntityCommand,
+  buildUnsignedEntityCommand,
 } from '../../../entity/command';
 import {
+  getEntityCommandTypedData,
   hashEntityCommand,
   hashEntityCommandTxs,
   MAX_ENTITY_COMMAND_BYTES,
@@ -30,6 +35,7 @@ import {
 import { applyEntityInput } from '../../../entity/consensus';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
+import { createTestJReplica } from '../../helpers/j-replica';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
 import {
   assertEntityFrameEventByteBudget,
@@ -43,6 +49,8 @@ import { encodeBoard, hashBoard } from '../../../entity/factory';
 import { withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
 import { crossJurisdictionRouteSigner } from '../../../extensions/cross-j/boundary';
 import { routeInboundP2PEntityInput } from '../../../runtime/delivery/topology/entity-routing';
+import { keccakBytesHash } from '../../../protocol/crypto/keccak-text';
+import { encodeCanonicalConsensusBytes } from '../../../protocol/serialization/binary-codec';
 import {
   applyCertifiedBoardRegistryEvent,
   cacheCertifiedBoardNodes,
@@ -397,6 +405,57 @@ describe('signed Entity command admission', () => {
     const conflicting = buildSignedEntityCommand(env, state, signerId, [chatCommand(signerId, 'equivocation')]);
     expect(getEntityCommandDisposition(advanced, conflicting)).toBe('cancel');
     expect(advanceEntityCommandNonce(advanced, conflicting)).toBe(advanced);
+  });
+
+  test('executes an EIP-712 openAccount command without the author key in the Runtime', async () => {
+    const { env: authorEnv, signerId, state } = setup('typed-open-account');
+    const wallet = new ethers.Wallet(ethers.hexlify(getSignerPrivateKey(authorEnv, signerId)));
+    const runtime = createEmptyEnv(null);
+    expect(getSignerPrivateKeyIfAvailable(runtime, signerId)).toBeNull();
+    expect(provisionTestEntityEncryptionKey(runtime, state.entityId)).toBe(state.entityEncryptionPublicKey);
+    runtime.state.jReplicas.set(jurisdiction.name, createTestJReplica({
+      name: jurisdiction.name,
+      chainId: jurisdiction.chainId,
+      contracts: {
+        depository: jurisdiction.depositoryAddress,
+        entityProvider: jurisdiction.entityProviderAddress,
+        account: address('a4'),
+        deltaTransformer: address('a5'),
+      },
+    }));
+    const targetEntityId = entityId('bc');
+    const tx = buildCollectiveEntityProposalTx(signerId, [{
+      type: 'openAccount',
+      data: {
+        targetEntityId, tokenId: 1, creditAmount: 100n, watchSeed: entityId('b1'),
+        disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
+        accountDomain: { chainId: jurisdiction.chainId, depositoryAddress: jurisdiction.depositoryAddress },
+      },
+    }]);
+    const body = buildUnsignedEntityCommand(runtime, state, signerId, [tx]);
+    const { domain, types, message } = getEntityCommandTypedData(body);
+    expect(ethers.TypedDataEncoder.from(types).encodeType('EntityCommand')).toBe(
+      'EntityCommand(uint8 version,bytes32 entityId,bytes32 stackKey,bytes32 boardHash,uint256 boardEpoch,string authorSignerId,address authorSigner,uint256 nonce,bytes32 txsHash)',
+    );
+    expect(ethers.TypedDataEncoder.hash(domain, types, message)).toBe(hashEntityCommand(body));
+    const walletSignature = ethers.Signature.from(await wallet.signTypedData(domain, types, message));
+    const signature = ethers.concat([walletSignature.r, walletSignature.s, ethers.toBeHex(walletSignature.yParity, 1)]);
+    const command = assertSignedEntityCommand(runtime, state, { ...body, signature });
+
+    const oldDigest = keccakBytesHash(encodeCanonicalConsensusBytes({
+      domain: 'xln:entity-command:binary', ...message,
+    }));
+    const oldSignature = signAccountFrame(authorEnv, signerId, oldDigest);
+    expect(() => assertSignedEntityCommand(runtime, state, { ...body, signature: oldSignature }))
+      .toThrow('ENTITY_COMMAND_SIGNATURE_MISMATCH');
+
+    const { newState } = await applyEntityFrameWithMaterializedTestInfraContext(
+      runtime, state, [signedEntityCommandTx(command)], 1_001,
+    );
+    expect(state.accounts.has(targetEntityId)).toBe(false);
+    expect(newState.accounts.has(targetEntityId)).toBe(true);
+    expect(newState.entityCommandNonces?.bySigner.get(signerId)?.nonce).toBe(1n);
+    expect(getEntityCommandDisposition(newState, command)).toBe('retry');
   });
 
   test('cancels an older command after a later nonce is committed', () => {

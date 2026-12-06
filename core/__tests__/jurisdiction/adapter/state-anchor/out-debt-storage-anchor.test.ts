@@ -8,6 +8,7 @@ import { generateLazyEntityId } from '../../../../entity/factory';
 import { batchNonce, buildStartAndAccept, signShortfallStartAndAccept, startShortfallDispute, type DisputeParty } from '../../../fixtures/jurisdiction/real-dispute-shortfall';
 import { applyDebtCreated, applyDebtEnforced, applyDebtForgiven } from '../../../../entity/tx/j-events-observations/debt';
 import { buildSingleSignerHanko, prepareSignedBatch } from '../../../../hanko/batch';
+import { hashDisputeProofHankoPayload } from '../../../../hanko/onchain-domain';
 import { encodeInt512 } from '../../../../protocol/crypto/abi-money';
 import { createJAdapter, createXlnJsonRpcProvider } from '../../../../jurisdiction/adapter';
 import type { JAdapter } from '../../../../jurisdiction/adapter/types';
@@ -162,7 +163,6 @@ test('out-debt anchor agrees with an empty real queue and rejects a debt storage
   ])]]))).toThrow('DEBT_ANCHOR_LOCAL_INDEX_DUPLICATE');
 }, 60_000);
 
-const DISPUTE_PROOF = 1;
 const PROOF_BODY_ABI =
   'tuple(bytes32 watchSeed,uint32 leftResponseSeconds,uint32 rightResponseSeconds,tuple(int256 high,uint256 low)[] offdeltas,uint256[] tokenIds,tuple(address transformerAddress,bytes encodedBatch,tuple(uint256 deltaIndex,uint256 rightAllowance,uint256 leftAllowance)[] allowances)[] transformers)';
 const ABI = ethers.AbiCoder.defaultAbiCoder();
@@ -196,10 +196,10 @@ test('a real dispute shortfall debt: history fold equals hash-bound queue, aggre
   const proofbodyHash = ethers.keccak256(ABI.encode([PROOF_BODY_ABI], [proofbody]));
   const accountKey = computeAccountKey(left.entityId, right.entityId);
   const disputeNonce = 1n;
-  const startHash = ethers.keccak256(ABI.encode(
-    ['uint8', 'uint256', 'address', 'bytes', 'uint256', 'bool', 'bytes32', 'bytes32'],
-    [DISPUTE_PROOF, CHAIN_ID, depository, accountKey, disputeNonce, true, proofbodyHash, watchSeed],
-  ));
+  const startHash = hashDisputeProofHankoPayload(
+    { chainId: CHAIN_ID, depositoryAddress: depository },
+    accountKey, disputeNonce, true, proofbodyHash, watchSeed,
+  );
   const start = createEmptyBatch();
   start.disputeStarts.push({
     counterentity: left.entityId,

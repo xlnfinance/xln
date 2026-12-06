@@ -113,7 +113,8 @@ test('runtime-only deadline does not change canonical batch calldata', () => {
   timed.disputeFinalizations.push(timedFinalization());
   const canonical = structuredClone(timed);
   delete canonical.disputeFinalizations[0]!.submitNotBeforeTimestamp;
-  expect(encodeJBatch(timed)).toBe(encodeJBatch(canonical));
+  const entityId = bytes32('11');
+  expect(encodeJBatch(entityId, timed)).toBe(encodeJBatch(entityId, canonical));
 });
 
 test('timeout gate covers finalization co-batched with registry reveal evidence', async () => {

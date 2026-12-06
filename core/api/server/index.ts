@@ -102,6 +102,7 @@ import {
   handleKnownProfileRequest,
 } from './network/gossip-profiles';
 import { attachLiveJAdapter, getLiveJAdapter } from '../../runtime/j-submit/live-jadapters';
+import { setRuntimeDeliveryReady } from '../../runtime/envelope/p2p-lifecycle';
 import { maybeHandleDebugDumpsRequest } from './health/debug-dumps';
 import { handleLendingStateRequest } from './entities/lending';
 import { handleWatchtowerProxy } from './rpc/watchtower-proxy';
@@ -116,6 +117,9 @@ import { handleP2PControl } from './control/p2p';
 import { handleGossipProfileCounterparties } from './control/gossip-counterparties';
 import { handleGossipProfilesSendReady } from './control/gossip-send-ready';
 import { handleRuntimeInputControl } from './control/runtime-input';
+import { createHostedWalletApi, readHostedWalletOptions } from './hosted-wallet';
+import { completeHostedWalletStartup } from './hosted-wallet/j-prefix/startup';
+import type { HostedWalletOptions } from './hosted-wallet/session';
 import { handleSignerRegistration } from './control/signer';
 import { createStackManagerController } from './control/stack-manager';
 import { getConfiguredOfficialFoundationSignerId, loadJurisdictionsAsync } from '../../jurisdiction/adapter/kernel/jurisdiction-loader';
@@ -306,6 +310,7 @@ export type XlnServerOptions = {
   host?: string | undefined;
   staticDir?: string | undefined;
   serverId?: string | undefined;
+  hostedWallet?: HostedWalletOptions | undefined;
 };
 
 const DEFAULT_OPTIONS: XlnServerOptions = {
@@ -894,6 +899,7 @@ type ServerSession = {
   relayHelloChallenges: ReturnType<typeof createHelloChallengeRegistry>;
   internalRelayAudience: string;
   publicRelayAudience: string | null;
+  hostedWallet: ReturnType<typeof createHostedWalletApi> | null;
 };
 
 const handleHttpRequest = async (
@@ -927,6 +933,8 @@ const handleHttpRequest = async (
       // Bun's default error page (stack included) instead of a typed answer.
       const localPairingResponse = await localPairingController.handle(req, pathname, session.env);
       if (localPairingResponse) return localPairingResponse;
+      const hostedWalletResponse = await session.hostedWallet?.(req, pathname, session.env);
+      if (hostedWalletResponse) return hostedWalletResponse;
       const directClientIp = resolveAssistantDirectClientIp(server, req);
       const clientId = resolveAssistantRateClientId(req, directClientIp);
       // This listener may sit behind a same-host reverse proxy, so a loopback
@@ -1432,6 +1440,7 @@ const bindServerSession = (options: XlnServerOptions): BoundServerSession => {
     publicRelayAudience: process.env['PUBLIC_RELAY_URL']
       ? canonicalizeRuntimeWsAudience(process.env['PUBLIC_RELAY_URL'])
       : null,
+    hostedWallet: options.hostedWallet ? createHostedWalletApi(options.hostedWallet) : null,
   };
   return {
     internalRelayUrl: resolveConfiguredRelayUrl(options.port),
@@ -1508,6 +1517,11 @@ export async function startXlnServer(opts: Partial<XlnServerOptions> = {}): Prom
         ...(LOCAL_RUNTIME_OWNER ? [{ label: LOCAL_RUNTIME_OWNER.label }] : []),
       ],
     });
+    const hostedSignerId = options.hostedWallet?.walletAddress.toLowerCase();
+    if (hostedSignerId) {
+      (env.infrastructure ??= {}).hostedWalletSignerId = hostedSignerId;
+      setRuntimeDeliveryReady(env, false);
+    }
     serverEnv = env;
     bound.session.env = env;
     serverLog.info('runtime.init.ready', { runtimeId: shortId(env.runtimeId, 10) });
@@ -1520,7 +1534,6 @@ export async function startXlnServer(opts: Partial<XlnServerOptions> = {}): Prom
     // the hub; the API server's inbound /relay client map is not an outbound
     // route directory. Installing directEntityInputsDispatch here previously
     // made custody search for H1 in its own server map and fail after commit.
-    env.infrastructure = env.infrastructure ?? {};
     // A daemon hosting many entities must not disappear into one long
     // synchronous frame: bounded frames keep the event loop accepting sockets
     // and answering control calls between them (same knob as hub-node).
@@ -1592,6 +1605,7 @@ export async function startXlnServer(opts: Partial<XlnServerOptions> = {}): Prom
       // pull hubs and fetch counterparties / route chains on demand.
       gossipSet: hubEntityIds.length > 0 ? 'default' : 'hubs',
     });
+    if (hostedSignerId) await completeHostedWalletStartup(env, hostedSignerId);
     serverBootPhase = 'ready';
     serverBootCompletedAt = Date.now();
   } catch (error) {
@@ -1636,6 +1650,7 @@ if (import.meta.main) {
     host: readCliOption(args, '--host', '127.0.0.1'),
     staticDir: readCliOption(args, '--static-dir', './frontend/build'),
     serverId: readCliOption(args, '--server-id', 'xln-server'),
+    hostedWallet: readHostedWalletOptions(process.env),
   };
 
   serverLog.info('cli.start', {

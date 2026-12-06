@@ -41,7 +41,7 @@ export const startNativeJSubmitCrashProof = (port: number, upstreamPort: number,
         if (tx.from?.toLowerCase() === armed.signer && tx.to?.toLowerCase() === armed.target) {
           const decoded = iface.parseTransaction({ data: tx.data });
           if (decoded?.name === 'processBatch') {
-            const batch = decodeJBatch(decoded.args[0]);
+            const { batch } = decodeJBatch(decoded.args[0]);
             match = batch.reserveToReserve.some(op => op.receivingEntity.toLowerCase() === armed!.recipient && op.amount === 1n);
           }
         }

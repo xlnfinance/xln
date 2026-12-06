@@ -6,6 +6,10 @@ import {
   requireCertifiedEntityFrameAfterQuorum,
 } from '../../../../entity/consensus/frame/phase-views';
 import type { EntityFrame } from '../../../../entity/types';
+import { buildEntityHashesToSign } from '../../../../entity/consensus/input/hanko-witness';
+
+const entityId = `0x${'11'.repeat(32)}`;
+const frameHash = `0x${'04'.repeat(32)}`;
 
 const frame = (): EntityFrame => ({
   height: 1,
@@ -15,8 +19,8 @@ const frame = (): EntityFrame => ({
   timestamp: 1,
   entityContext: {
     version: 1,
-    proposerReplicaId: 'entity:signer',
-    entityId: 'entity',
+    proposerReplicaId: `${entityId}:signer`,
+    entityId,
     proposerSignerId: 'signer',
     parentFrameHash: `0x${'01'.repeat(32)}`,
     height: 1,
@@ -26,9 +30,9 @@ const frame = (): EntityFrame => ({
   },
   txs: [],
   events: [],
-  hash: `0x${'04'.repeat(32)}`,
+  hash: frameHash,
   leader: { proposerSignerId: 'signer', view: 0 },
-  hashesToSign: [{ hash: `0x${'04'.repeat(32)}`, type: 'entityFrame', context: 'frame' }],
+  hashesToSign: buildEntityHashesToSign(entityId, 1, frameHash),
 });
 
 describe('FinTS EntityFrame phase views', () => {

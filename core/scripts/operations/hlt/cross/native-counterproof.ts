@@ -79,7 +79,7 @@ export const runNativeCounterproof = async (options: {
     initialProofbody: options.before.proof.proofBodyStruct, watchSeed: options.before.account.state.watchSeed,
     sig: options.before.hanko, starterInitialArguments: '0x', starterCounterArguments: '0x',
     starterCounterProofCommitment: ethers.ZeroHash });
-  const encoded = encodeJBatch(batch);
+  const encoded = encodeJBatch(options.identity.entityId, batch);
   const nonce = await depository.entityNonces(options.identity.entityId) + 1n;
   const digest = hashDepositoryBatchHankoPayload({ chainId, depositoryAddress: options.depositoryAddress }, encoded, nonce);
   const hanko = new ethers.SigningKey(options.identity.privateKeyHex).sign(digest).serialized;

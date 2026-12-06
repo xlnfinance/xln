@@ -1,11 +1,32 @@
+import { isHexString } from 'ethers';
+import { hashAccountInputFrameCertificate } from '../../../../account/consensus/frame/certificate';
 import { accountInputAck, accountInputDisputeHanko, accountInputProposal } from '../../../../account/consensus/flush';
 import { primeRecoveredHankoSignatures } from '../../../../hanko/codec';
 import { cryptoPoolEnabled } from '../../../../protocol/crypto/crypto-pool';
+import type { AccountInput } from '../../../../types/account';
 import type { EntityTx } from '../../../../types/entity-tx';
 
+const addFrameHanko = (
+  items: { digest: string; hanko: string }[],
+  input: AccountInput,
+  height: number,
+  frameHash: string,
+  hanko: string,
+): void => {
+  // Priming sees peer fields before Account admission. Malformed fields still
+  // follow the Account rejection path, and the memo grants no authority.
+  const domain = input.domain;
+  if (
+    !domain || !Number.isSafeInteger(domain.chainId) || domain.chainId <= 0 ||
+    !isHexString(domain.depositoryAddress, 20) ||
+    !isHexString(input.fromEntityId, 32) || !isHexString(input.toEntityId, 32) ||
+    !Number.isSafeInteger(height) || height <= 0 || !isHexString(frameHash, 32)
+  ) return;
+  items.push({ digest: hashAccountInputFrameCertificate(input, height, frameHash), hanko });
+};
+
 /**
- * Every inbound Account input carries the digests its Hankos sign (frame
- * `stateHash`, ack `frameHash`, disputeHanko `hash`). Recover all of them on the worker
+ * Recover Account frame certificates and dispute Hankos on the worker
  * pool while the main thread fits the proposal, so the synchronous verifiers in
  * frame apply hit the memo instead of running secp256k1 one input at a time.
  * Resident Account workers verify dispute signatures in their own isolate;
@@ -23,14 +44,14 @@ export const primeProposalHankos = (
     const input = tx.data;
     const proposal = accountInputProposal(input);
     if (proposal?.frameHanko) {
-      items.push({ digest: proposal.frame.stateHash, hanko: proposal.frameHanko });
+      addFrameHanko(items, input, proposal.frame.height, proposal.frame.stateHash, proposal.frameHanko);
       if (scope === 'frame-and-dispute' && proposal.disputeHanko?.hanko) {
         items.push({ digest: proposal.disputeHanko.hash, hanko: proposal.disputeHanko.hanko });
       }
     }
     const ack = accountInputAck(input);
     if (ack?.frameHanko) {
-      items.push({ digest: ack.frameHash, hanko: ack.frameHanko });
+      addFrameHanko(items, input, ack.height, ack.frameHash, ack.frameHanko);
       if (scope === 'frame-and-dispute' && ack.disputeHanko?.hanko) {
         items.push({ digest: ack.disputeHanko.hash, hanko: ack.disputeHanko.hanko });
       }

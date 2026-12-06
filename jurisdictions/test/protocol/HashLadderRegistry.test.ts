@@ -1,6 +1,7 @@
 import { hashTargetReveal } from '../../../core/protocol/htlc/target-reveal.ts';
 import { encodeInt512, encodeSignedAmount } from '../../../core/protocol/crypto/abi-money.ts';
 import { PROOF_BODY_ABI } from '../../../core/protocol/dispute/proof-body.ts';
+import { hashDisputeProofHankoPayload } from '../../../core/hanko/onchain-domain.ts';
 import { expect } from 'chai';
 import hre from 'hardhat';
 
@@ -24,7 +25,6 @@ import {
 
 const abi = ethers.AbiCoder.defaultAbiCoder();
 
-const DISPUTE_PROOF = 1;
 const MAX_FILL_RATIO = 65535n;
 const TEST_WATCH_SEED = ethers.keccak256(ethers.toUtf8Bytes('xln:test-watch-seed'));
 
@@ -54,7 +54,7 @@ async function signDepositoryBatch(
   batch: Record<string, unknown>,
   nonce?: bigint,
 ): Promise<{ encodedBatch: string; hankoData: string; nonce: bigint; batchHash: string }> {
-  const encodedBatch = encodeBatch(batch);
+  const encodedBatch = encodeBatch(entityId, batch);
   const nextNonce = nonce ?? (await depository.entityNonces(entityId)) + 1n;
   const batchHash = await computeDepositoryBatchHash(depository, encodedBatch, nextNonce);
   return {
@@ -122,11 +122,9 @@ async function disputeProofHashFor(
   proposerIsLeft = false,
 ): Promise<string> {
   const chainId = (await ethers.provider.getNetwork()).chainId;
-  return ethers.keccak256(
-    abi.encode(
-      ['uint8', 'uint256', 'address', 'bytes', 'uint256', 'bool', 'bytes32', 'bytes32'],
-      [DISPUTE_PROOF, chainId, await depository.getAddress(), acctKey, nonce, proposerIsLeft, bodyHash, TEST_WATCH_SEED],
-    ),
+  return hashDisputeProofHankoPayload(
+    { chainId, depositoryAddress: await depository.getAddress() },
+    acctKey, nonce, proposerIsLeft, bodyHash, TEST_WATCH_SEED,
   );
 }
 

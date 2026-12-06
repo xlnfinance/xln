@@ -101,6 +101,7 @@ for (const [path, source] of [
 }
 
 assertFunctionAllowlist(depository, depositoryPath, [
+  'DOMAIN_SEPARATOR',
   'adminRegisterExternalToken',
   'computeWatchtowerCounterDisputeHash',
   'enforceDebts',
@@ -188,7 +189,10 @@ assertIncludes(
   'from != entityTreasury(entityNumber)',
   `${depositoryPath}:onERC1155Received`,
 );
-assertIncludes(depository, 'Account.computeBatchHankoHash(DOMAIN_SEPARATOR, encodedBatch, nonce)', depositoryPath);
+const processBatch = getFunctionBody(depository, 'processBatch', depositoryPath);
+assertIncludes(processBatch, 'abi.decode(encodedBatch, (bytes32, Batch))', depositoryPath);
+assertIncludes(processBatch, 'Account.computeBatchHankoHash(entityId, encodedBatch, nonce)', depositoryPath);
+assertIncludes(processBatch, 'certifiedEntity != entityId) revert E4();', depositoryPath);
 assertIncludes(depository, 'if (nonce != entityNonces[entityId] + 1) revert E2();', depositoryPath);
 assertIncludes(depository, 'entityNonces[entityId] = nonce;', depositoryPath);
 const watchtowerRegistration = getFunctionBody(account, 'registerWatchtowerCounterDispute', accountPath);

@@ -1,5 +1,6 @@
 import type { AccountInput, AccountFrame, AccountTx } from '../../../types/account';
 import { assertRuntimeMempoolCapacity, requireRuntimeMempool, type RuntimeInputQueueOptions } from '../../mempool/input-queue';
+import { hostedAccountAckDisposition } from '../../mempool/hosted-account-ack';
 import type { EntityInput, EntityReplica } from '../../../entity/types';
 import type { RuntimeReplica, RoutedEntityInput, RuntimeEntityInputsEnvelope, RuntimeTx } from '../../types';
 import type { JInput } from '../../../jurisdiction/machine/input';
@@ -1420,7 +1421,9 @@ const validateInboundP2PEntityInput = (
       txTypes: context.txTypes,
     }, context);
   }
-  if (!deps.hasLocalSignerForEntitySigner(env, input.entityId, input.signerId)) {
+  const nativeSigner = deps.hasLocalSignerForEntitySigner(env, input.entityId, input.signerId);
+  const hostedAck = nativeSigner ? undefined : hostedAccountAckDisposition(env, input);
+  if (!nativeSigner && !hostedAck) {
     return rejectUnavailableInboundTarget(env, input, 'INBOUND_ENTITY_SIGNER_MISMATCH', {
       fromRuntimeId: from,
       entityId: input.entityId,
@@ -1455,6 +1458,7 @@ const validateInboundP2PEntityInput = (
 
   validateInboundEntityCommands(env, from, input, deps);
   assertInboundCrossJCommandsUseCanonicalTopology(env, from, input, deps);
+  if (hostedAck === 'committed') return { kind: 'ignored' };
   // Never learn sender routes from raw payload fields. The authenticated
   // account/entity transition registers them only after successful apply.
   return { kind: 'accepted' };

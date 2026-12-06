@@ -44,8 +44,8 @@ import {
   getJEventJurisdictionRef,
 } from '../../../jurisdiction/machine/event-observation';
 import {
-  buildJEventRangeDigest,
   canonicalJEventRangeHash,
+  computeJEventRangeDigest,
   EMPTY_J_HISTORY_ROOT,
   foldJHistoryRoot,
 } from '../../../jurisdiction/machine/history-consensus';
@@ -178,7 +178,7 @@ const buildCertifiedBoardRangeTx = (
     data: {
       from: signerA,
       observedAt: last.blockNumber,
-      signature: signAccountFrame(env, signerA, buildJEventRangeDigest({
+      signature: signAccountFrame(env, signerA, computeJEventRangeDigest(jurisdictionRef, {
         entityId: state.entityId,
         signerId: signerA,
         ...unsigned,
@@ -240,7 +240,7 @@ const certifyNextFrame = async (
   const entityFrameHanko = await buildQuorumHanko(
     env,
     state.entityId,
-    hash,
+    hashesToSign[0]!.hash,
     [signerA, signerB].map(signerId => ({
       signerId,
       signature: collectedSigs.get(signerId)![0]!,

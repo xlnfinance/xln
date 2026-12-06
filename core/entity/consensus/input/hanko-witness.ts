@@ -1,4 +1,6 @@
-import type { AccountInput, AccountReplica, AccountTx } from '../../../types/account';
+import type { AccountAckFrame, AccountInput, AccountReplica, AccountTx } from '../../../types/account';
+import { hashAccountInputFrameCertificate } from '../../../account/consensus/frame/certificate';
+import { hashEntityFrameCertificate } from '../frame/phase-views';
 import type { EntityOutput, EntityState, HashToSign, HashType } from '../../types';
 import type { JInput } from '../../../jurisdiction/machine/input';
 import type { HankoString } from '../../../types/hanko';
@@ -146,9 +148,8 @@ const getOutboundAccount = (
 const getAckFrameHash = (
   state: AccountHankoWitnessState | undefined,
   input: AccountInput,
-): string | undefined => {
-  const ack = accountInputAck(input);
-  if (!ack) return undefined;
+  ack: AccountAckFrame,
+): string => {
   if (typeof ack.frameHash !== 'string' || ack.frameHash.trim().length === 0) {
     throw new Error(`ACK_FRAME_HASH_MISSING:counterparty=${input.toEntityId}:height=${ack.height}`);
   }
@@ -193,7 +194,7 @@ const attachAccountInputHankos = (
   if (boardHankoRefresh) {
     boardHankoRefresh.frameHanko = requireDraftWitness(
       witness,
-      boardHankoRefresh.frameHash,
+      hashAccountInputFrameCertificate(input, boardHankoRefresh.height, boardHankoRefresh.frameHash),
       'accountFrame',
       entityHeight,
       boardHankoRefresh.frameHanko,
@@ -203,15 +204,10 @@ const attachAccountInputHankos = (
   }
   const ack = accountInputAck(input);
   if (ack) {
-    const ackHash = getAckFrameHash(state, input);
-    if (!ackHash && !ack.frameHanko) {
-      throw new Error(`ACK_FRAME_HASH_UNRESOLVED:counterparty=${input.toEntityId}:height=${ack.height}`);
-    }
-    if (ackHash) {
-      ack.frameHanko = requireDraftWitness(witness, ackHash, 'accountFrame', entityHeight, ack.frameHanko);
-      if (accountForWrite) accountForWrite.currentFrameHanko = ack.frameHanko;
-      attached += 1;
-    }
+    const digest = hashAccountInputFrameCertificate(input, ack.height, getAckFrameHash(state, input, ack));
+    ack.frameHanko = requireDraftWitness(witness, digest, 'accountFrame', entityHeight, ack.frameHanko);
+    if (accountForWrite) accountForWrite.currentFrameHanko = ack.frameHanko;
+    attached += 1;
   }
 
   // A ack_frame first acknowledges the committed current frame and then opens
@@ -222,7 +218,7 @@ const attachAccountInputHankos = (
   if (proposal?.frame.stateHash) {
     proposal.frameHanko = requireDraftWitness(
       witness,
-      proposal.frame.stateHash,
+      hashAccountInputFrameCertificate(input, proposal.frame.height, proposal.frame.stateHash),
       'accountFrame',
       entityHeight,
       proposal.frameHanko,
@@ -480,9 +476,17 @@ const addAccountInputWitnessRequirements = (
   const boardHankoRefresh = accountInputBoardHankoRefresh(input);
   const ack = accountInputAck(input);
   const proposal = accountInputProposal(input);
-  addAccountHankoRequirement(requirements, boardHankoRefresh?.frameHash, 'accountFrame');
-  addAccountHankoRequirement(requirements, ack?.frameHash, 'accountFrame');
-  addAccountHankoRequirement(requirements, proposal?.frame.stateHash, 'accountFrame');
+  if (boardHankoRefresh) {
+    const { height, frameHash } = boardHankoRefresh;
+    addAccountHankoRequirement(requirements, hashAccountInputFrameCertificate(input, height, frameHash), 'accountFrame');
+  }
+  if (ack) {
+    addAccountHankoRequirement(requirements, hashAccountInputFrameCertificate(input, ack.height, ack.frameHash), 'accountFrame');
+  }
+  if (proposal) {
+    const { height, stateHash } = proposal.frame;
+    addAccountHankoRequirement(requirements, hashAccountInputFrameCertificate(input, height, stateHash), 'accountFrame');
+  }
   for (const dispute of [
     boardHankoRefresh?.disputeHanko,
     ack?.disputeHanko,
@@ -516,10 +520,12 @@ export const buildEntityHashesToSign = (
   frameHash: string,
   collectedHashes: Array<{ hash: string; type: HashType | string; context: string }> = [],
 ): HashToSign[] => {
-  const seenHashes = new Map<string, { type: string; context: string }>([[frameHash, {
+  const certificate: HashToSign = {
+    hash: hashEntityFrameCertificate(entityId, height, frameHash),
     type: 'entityFrame',
     context: `entity:${entityId.slice(-4)}:frame:${height}`,
-  }]]);
+  };
+  const seenHashes = new Map<string, { type: string; context: string }>([[certificate.hash, certificate]]);
   const additionalHashes = collectedHashes
     .map((hashInfo) => {
       const seen = seenHashes.get(hashInfo.hash);
@@ -538,11 +544,7 @@ export const buildEntityHashesToSign = (
       context: hashInfo.context,
     }))
     .sort((a, b) => compareCanonicalText(a.hash, b.hash));
-  return [{
-    hash: frameHash,
-    type: 'entityFrame',
-    context: `entity:${entityId.slice(-4)}:frame:${height}`,
-  }, ...additionalHashes];
+  return [certificate, ...additionalHashes];
 };
 
 export const getEntityHashManifestMismatch = (

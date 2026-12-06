@@ -1,6 +1,7 @@
 import type { AccountInput, AccountReplica } from '../../../types/account';
 import type { AccountInputSecurityContext } from '../dispute/deadline-policy';
 import { accountInputBoardHankoRefresh } from '../flush';
+import { hashAccountFrameCertificate } from '../frame/certificate';
 import type { HandleAccountInputResult } from '../types';
 import { accountInputApplied, rejectAccountInputEvidenceError, rejectAccountInput } from '../result';
 import {
@@ -147,7 +148,9 @@ const verifyBoardHankoRefreshWitnesses = async (
   };
   const verifiedFrame = await securityContext.verifyHanko(
     boardHankoRefresh.frameHanko!,
-    metadata.currentFrameHash,
+    hashAccountFrameCertificate(
+      account.state.domain, input.fromEntityId, input.toEntityId, metadata.frameHeight, metadata.currentFrameHash,
+    ),
     input.fromEntityId,
     frameAuthority,
   );

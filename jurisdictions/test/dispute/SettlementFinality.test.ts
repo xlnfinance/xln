@@ -80,7 +80,7 @@ describe('settlement finality events', function () {
         nonce: settlementNonce,
       }],
     });
-    const encodedBatch = encodeBatch(batch);
+    const encodedBatch = encodeBatch(left.entityId, batch);
     const batchNonce = 1n;
     const batchHash = await computeDepositoryBatchHash(depository, encodedBatch, batchNonce);
     const batchHanko = buildSingleSignerHanko(left.entityId, batchHash, left.privateKey);

@@ -251,7 +251,9 @@ export function buildJHistoryRangeRuntimeInput(
     // not an Entity range until the liveness interval is due. Treating every
     // scanned replica as pending finality deadlocks the watcher one empty block
     // after an event because no proposal is supposed to exist for that suffix.
-    if (!hasDuePrefixAdvance) continue;
+    // The hosted wallet signs its J prefix separately. Persist the verified
+    // page and keep the finality fence while that signature is pending.
+    if (!hasDuePrefixAdvance || env.infrastructure?.hostedWalletSignerId === signerId) continue;
     if (!tentativeHistory) throw new Error(`J_HISTORY_DUE_WITHOUT_HISTORY:${replicaKey}`);
     if (hasCurrentRoundJPrefixAttestation(replica)) continue;
     if (getLocalJPrefixAttestableHeight(replica.state, tentativeHistory) === null) {

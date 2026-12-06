@@ -10,7 +10,7 @@ export const DEFAULT_HARDHAT_MNEMONIC = "test test test test test test test test
 
 const batchMethod = DepositoryBounds__factory.createInterface().getFunction('assertBatch');
 if (!batchMethod) throw new Error('TEST_BATCH_ABI_MISSING');
-export const BATCH_ABI = [batchMethod.inputs[0]!];
+const BATCH_ABI = ['bytes32', batchMethod.inputs[0]!];
 
 /** abi.encode(HankoBytes): placeholders, packedSignatures, claims, memberSignatures. One envelope only. */
 export const HANKO_ABI = [
@@ -19,8 +19,6 @@ export const HANKO_ABI = [
 const BOARD_ABI = [
   'tuple(uint16 votingThreshold, bytes32[] entityIds, uint16[] votingPowers, uint32 boardChangeDelay, uint32 controlChangeDelay, uint32 dividendChangeDelay)'
 ];
-
-const BATCH_DOMAIN_SEPARATOR = ethers.keccak256(ethers.toUtf8Bytes("XLN_DEPOSITORY_HANKO_V1"));
 
 export const addressEntityId = (address: string): string => ethers.zeroPadValue(address, 32);
 
@@ -113,7 +111,7 @@ export const deployDepositoryStack = async (
   return { account, depositoryBounds, hashLadderRegistry, nftCustody, deltaTransformer, depository };
 };
 
-export const encodeBatch = (value: unknown): string => {
+export const encodeBatch = (entityId: string, value: unknown): string => {
   const batch = requireBoundaryRecord(value, 'TEST_BATCH_INVALID');
   if (!Array.isArray(batch.settlements)) throw new Error('TEST_SETTLEMENTS_INVALID');
   const settlements = batch.settlements.map(value => {
@@ -131,7 +129,7 @@ export const encodeBatch = (value: unknown): string => {
     });
     return { ...settlement, diffs };
   });
-  return ethers.AbiCoder.defaultAbiCoder().encode(BATCH_ABI, [{ ...batch, settlements }]);
+  return ethers.AbiCoder.defaultAbiCoder().encode(BATCH_ABI, [entityId, { ...batch, settlements }]);
 };
 
 export const emptyBatch = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -155,10 +153,17 @@ export const computeDepositoryBatchHash = async (
   nonce: bigint,
 ): Promise<string> => {
   const chainId = BigInt((await ethers.provider.getNetwork()).chainId);
-  return ethers.keccak256(ethers.solidityPacked(
-    ['bytes32', 'uint256', 'address', 'bytes', 'uint256'],
-    [BATCH_DOMAIN_SEPARATOR, chainId, await depository.getAddress(), encodedBatch, nonce]
-  ));
+  return ethers.TypedDataEncoder.hash({
+    name: 'XLN', version: '1', chainId, verifyingContract: await depository.getAddress(),
+  }, {
+    DepositoryBatch: [
+      { name: 'entityId', type: 'bytes32' },
+      { name: 'nonce', type: 'uint256' },
+      { name: 'encodedBatchHash', type: 'bytes32' },
+    ],
+  }, {
+    entityId: ethers.dataSlice(encodedBatch, 0, 32), nonce, encodedBatchHash: ethers.keccak256(encodedBatch),
+  });
 };
 
 export const buildSingleSignerHanko = (entityId: string, hash: string, privateKey: string): string => {

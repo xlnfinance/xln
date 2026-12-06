@@ -34,7 +34,7 @@ fn owned_profile_projection_preserves_bytes_and_verifies_real_signatures() {
     use sha3::{Digest, Keccak256};
     assert_eq!(
         hex(&Keccak256::digest(&bytes)),
-        "0x4ae43c518807cd642a0b156ec0b15ab924ae66c7e3f603ae10b8d41fc71e11c3"
+        "0xda7d16291d34616088bccdc1a8898236f9b29e3de70dd59828f86507cce7e141"
     );
     let repeated = signed_entity_profile(
         state,

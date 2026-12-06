@@ -459,7 +459,7 @@ export interface HankoCodec extends BaseContract {
 
   computeBatchHankoHashForDomain: TypedContractMethod<
     [
-      domainSeparator: BytesLike,
+      entityId: BytesLike,
       chainId: BigNumberish,
       contractAddress: AddressLike,
       encodedBatch: BytesLike,
@@ -615,7 +615,7 @@ export interface HankoCodec extends BaseContract {
 
   encodeBatchHankoPayloadForDomain: TypedContractMethod<
     [
-      domainSeparator: BytesLike,
+      entityId: BytesLike,
       chainId: BigNumberish,
       contractAddress: AddressLike,
       encodedBatch: BytesLike,
@@ -777,7 +777,7 @@ export interface HankoCodec extends BaseContract {
     nameOrSignature: "computeBatchHankoHashForDomain"
   ): TypedContractMethod<
     [
-      domainSeparator: BytesLike,
+      entityId: BytesLike,
       chainId: BigNumberish,
       contractAddress: AddressLike,
       encodedBatch: BytesLike,
@@ -944,7 +944,7 @@ export interface HankoCodec extends BaseContract {
     nameOrSignature: "encodeBatchHankoPayloadForDomain"
   ): TypedContractMethod<
     [
-      domainSeparator: BytesLike,
+      entityId: BytesLike,
       chainId: BigNumberish,
       contractAddress: AddressLike,
       encodedBatch: BytesLike,

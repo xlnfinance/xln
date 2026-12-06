@@ -4,8 +4,8 @@ import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey, signAc
 import { applyJEvent } from '../../../entity/tx/j-events';
 import { canonicalJurisdictionEventsHash } from '../../../jurisdiction/machine/event-observation';
 import {
-  buildJEventRangeDigest,
   canonicalJEventRangeHash,
+  computeJEventRangeDigest,
   EMPTY_J_HISTORY_ROOT,
   foldJHistoryRoot,
 } from '../../../jurisdiction/machine/history-consensus';
@@ -122,7 +122,7 @@ const signedRange = (
   return {
     from: signerId,
     ...unsigned,
-    signature: signAccountFrame(env, signerId, buildJEventRangeDigest({
+    signature: signAccountFrame(env, signerId, computeJEventRangeDigest(jurisdictionRef, {
       entityId,
       signerId,
       ...unsigned,
@@ -178,7 +178,9 @@ describe('single-anchor Entity-certified J history', () => {
     const range: JurisdictionEventData = {
       from: signerId,
       ...unsigned,
-      signature: signAccountFrame(env, signerId, buildJEventRangeDigest({ entityId, signerId, ...unsigned })),
+      signature: signAccountFrame(env, signerId, computeJEventRangeDigest(jurisdictionRef, {
+        entityId, signerId, ...unsigned,
+      })),
       observedAt: 4,
     };
 

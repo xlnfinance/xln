@@ -69,7 +69,7 @@ export const pairFor = (stand: Stand, group: number): Pair => {
 };
 
 const submit = async (stand: Stand, actor: Actor, batch: Record<string, unknown>) => {
-  const encoded = encodeBatch(batch);
+  const encoded = encodeBatch(actor.entityId, batch);
   actor.nonce += 1n;
   const hash = hashDepositoryBatchHankoPayload(stand.domain, encoded, actor.nonce);
   const hanko = buildSingleSignerHanko(actor.entityId, hash, actor.privateKey);

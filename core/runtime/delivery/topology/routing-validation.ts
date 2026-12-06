@@ -178,6 +178,13 @@ function assertRoutedEntityInput(
     ));
   }
   assertEntityMessagePayload(input);
+  if (input['jPrefixVoteOnly'] !== undefined && (
+    input['jPrefixVoteOnly'] !== true || input['from'] !== undefined || input['runtimeId'] !== undefined ||
+    input['sourceRuntimeFrame'] !== undefined || input['atomicCrossJurisdictionPair'] !== undefined ||
+    input['entityTxs'] !== undefined || input['proposedFrame'] !== undefined || input['hashPrecommits'] !== undefined ||
+    input['hashPrecommitFrame'] !== undefined || input['leaderTimeoutVote'] !== undefined ||
+    !(input['jPrefixAttestations'] instanceof Map) || input['jPrefixAttestations'].size !== 1
+  )) throw new Error('FINANCIAL-SAFETY: ENTITY_INPUT_LOCAL_J_PREFIX_VOTE_INVALID');
 }
 
 export const decodeRoutedEntityInput = (value: unknown): ValidatedRoutedEntityInput => {
@@ -198,7 +205,7 @@ export const decodeEntityOutput = (
       'FINANCIAL-SAFETY: EntityOutput entityId is missing - routing corruption',
     );
   }
-  if (value['runtimeId'] !== undefined || value['from'] !== undefined) {
+  if (value['runtimeId'] !== undefined || value['from'] !== undefined || value['jPrefixVoteOnly'] !== undefined) {
     throw new Error(
       'FINANCIAL-SAFETY: EntityOutput cannot contain Runtime transport routing',
     );

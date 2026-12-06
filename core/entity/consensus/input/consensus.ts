@@ -10,6 +10,7 @@ import { nodeProcess } from '../../../support/process/runtime-process';
 import type { EntityInput, EntityReplica } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityTx } from '../../../types/entity-tx';
+import { canonicalConsensusValuesEqual } from '../../../protocol/serialization/binary-codec';
 import { getPerfMs } from '../../../support/time';
 import { countOp } from '../../../support/performance/op-counters';
 import { hasProposableAccount } from '../account/work-index';
@@ -30,7 +31,7 @@ import {
 import { entityLog } from '../entity-log';
 import { ensureLocalJPrefixAttestation } from '../j-prefix/prefix-round';
 import { preauthenticateEntityProposal } from '../proposal/preauthentication';
-import { calculateQuorumPower } from '../replica-validation';
+import { calculateQuorumPower, isSingleSignerEntity } from '../replica-validation';
 import { selectEntityProposal } from '../proposal/selection';
 import { handleJPrefixAttestations } from '../j-prefix/prefix-input';
 import { handleLeaderTimeoutVote } from '../leader/timeout-input';
@@ -39,6 +40,7 @@ import { finalizeCommitNotification } from '../commit/finalization';
 import { handleProposedFramePrecommit } from '../proposal/input';
 import { handleHashPrecommits } from '../proposal/precommit-input';
 import {
+  prepareEntityProposalForSigning,
   relayPreparedFrameIfReady,
   startEntityProposalIfReady,
 } from '../proposal/start';
@@ -125,6 +127,9 @@ async function handleCommitNotification(context: ApplyEntityInputContext): Promi
     proposedFrame,
     executionResolution.execution,
     frameCollectedSigs,
+    // The sole validator supplied a certified frame. A later J event needs
+    // its own vote, so applying this input cannot authorize a new signature.
+    { deferJPrefixSigning: isSingleSignerEntity(workingReplica.state) },
   );
 }
 
@@ -172,6 +177,36 @@ const createEntityConsensusProfile = (): EntityConsensusProfile => {
       previousAt = now;
     },
   };
+};
+
+export const prepareEntityTransactionForSigning = async (
+  env: EntityRuntimeContext,
+  replica: EntityReplica,
+  transaction: Extract<EntityTx, { type: 'entityCommand' | 'accountInput' | 'j_event' }>,
+) => {
+  const previewEnv = { ...env, infrastructure: { ...env.infrastructure } };
+  const ingress = prepareEntityInputIngress(previewEnv, replica, {
+    entityId: replica.entityId, signerId: replica.signerId,
+    entityTxs: transaction.type === 'j_event' ? [] : [transaction],
+  }, undefined, false);
+  if (!ingress.accepted) return { kind: 'blocked', reason: ingress.result.outcome.kind } as const;
+  const { context } = ingress;
+  const profile = createEntityConsensusProfile();
+  const { localCanPropose, trustedLocalEntityTxs } = await admitEntityTransactions(context, false);
+  const selection = await selectEntityProposal(previewEnv, context.workingReplica, {
+    localCanPropose, trustedLocalCrossJurisdiction: false, trustedLocalEntityTxs,
+    accountWorkOnly: false, externalSigning: true, checkpoint: profile.checkpoint,
+    ...(transaction.type === 'j_event' ? { externalJEvent: transaction } : {}),
+  });
+  const [selected] = selection.proposalTxs;
+  if (selection.proposalTxs.length !== 1 || !canonicalConsensusValuesEqual(selected, transaction)) {
+    const reason = transaction.type === 'entityCommand' ? 'ENTITY_COMMAND_NOT_SELECTED' : 'ENTITY_TRANSACTION_NOT_SELECTED';
+    return { kind: 'blocked', reason: selection.proposalSelection.reason ?? reason } as const;
+  }
+  const prepared = await prepareEntityProposalForSigning(context, selection, profile);
+  return prepared
+    ? { kind: 'prepared', ...prepared } as const
+    : { kind: 'blocked', reason: 'ENTITY_PROPOSAL_UNAVAILABLE' } as const;
 };
 
 const currentEntityInputResult = (context: ApplyEntityInputContext): ApplyEntityInputResult => ({
@@ -255,22 +290,25 @@ const shouldDeferEntityProposal = (
   && isProposalDeferrableEntityInput(input),
 );
 
+type ApplyEntityInputOptions = {
+  trustedLocalRuntimeProtocol?: 'cross-j' | 'account-work';
+  jPrefixVoteOnly?: true;
+  promoteCandidateState?: boolean;
+  /** Index of the raw AccountInput required by a Runtime atomic cohort. */
+  requiredEntityTxIndex?: number;
+  /**
+   * Admit the input's transactions into the replica mempool without opening
+   * a proposal. The Runtime batch flushes every touched replica once at the
+   * end of the frame, so N plain inputs become one Entity frame (R → E → A).
+   */
+  deferProposal?: boolean;
+};
+
 export const applyEntityInput = async (
   env: EntityRuntimeContext,
   entityReplica: EntityReplica,
   entityInput: EntityInput,
-  options: {
-    trustedLocalRuntimeProtocol?: 'cross-j' | 'account-work';
-    promoteCandidateState?: boolean;
-    /** Index of the raw AccountInput required by a Runtime atomic cohort. */
-    requiredEntityTxIndex?: number;
-    /**
-     * Admit the input's transactions into the replica mempool without opening
-     * a proposal. The Runtime batch flushes every touched replica once at the
-     * end of the frame, so N plain inputs become one Entity frame (R → E → A).
-     */
-    deferProposal?: boolean;
-  } = {},
+  options: ApplyEntityInputOptions = {},
 ): Promise<ApplyEntityInputResult> => {
   const profile = createEntityConsensusProfile();
   const trustedLocalCrossJurisdiction = options.trustedLocalRuntimeProtocol === 'cross-j';
@@ -293,7 +331,7 @@ export const applyEntityInput = async (
   markRuntimeEntityPhase(env, 'apply.entity.leader-vote');
   const leaderVoteResult = await handleLeaderTimeoutVote(phaseContext);
   if (leaderVoteResult) return leaderVoteResult;
-  const jPrefixResult = handleJPrefixAttestations(phaseContext);
+  const jPrefixResult = handleJPrefixAttestations(phaseContext, options.jPrefixVoteOnly);
   if (jPrefixResult) return jPrefixResult;
   markRuntimeEntityPhase(env, 'apply.entity.admission');
   const { localCanPropose, trustedLocalEntityTxs } =

@@ -164,7 +164,7 @@ export const entityInputMergeKey = (input: EntityConsensusInput): string => {
     const entry = input.jPrefixAttestations.entries().next().value;
     if (!entry) throw new Error('ENTITY_INPUT_J_PREFIX_MISSING');
     const [rawSignerId, attestation] = entry;
-    return `${base}:j-prefix:${rawSignerId.toLowerCase()}:` +
+    return `${base}:j-prefix:${input.jPrefixVoteOnly ? 'vote-only:' : ''}${rawSignerId.toLowerCase()}:` +
       `${attestation.targetEntityHeight}:${jPrefixAttestationHash(attestation)}`;
   }
   const vote = input.leaderTimeoutVote;

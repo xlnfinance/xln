@@ -45,7 +45,7 @@ export function prepareSignedBatch(
   nextNonce: bigint;
   batchHash: string;
 } {
-  const encodedBatch = encodeJBatch(batch);
+  const encodedBatch = encodeJBatch(entityId, batch);
   const nextNonce = currentNonce + 1n;
   const batchHash = computeBatchHankoHash(chainId, depositoryAddress, encodedBatch, nextNonce);
   const hankoData = buildSingleSignerHanko(entityId, batchHash, privateKey);

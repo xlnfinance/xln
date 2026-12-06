@@ -3,6 +3,7 @@ import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { describe, expect, spyOn, test } from 'bun:test';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { attachAccountDraftHankosAsEntity } from '../../../qa/account/draft';
+import { hashAccountFrameCertificate, hashAccountInputFrameCertificate } from '../../../account/consensus/frame/certificate';
 
 import { x25519 } from '@noble/curves/ed25519.js';
 
@@ -401,6 +402,19 @@ const registerLazySigner = (seed: string, signerSlot: string): { signerId: strin
     signerId,
     entityId: generateLazyEntityId([signerId], 1n).toLowerCase(),
   };
+};
+
+const signFixtureFrameCertificate = async (
+  env: RuntimeReplica,
+  account: AccountReplica,
+  signer: ReturnType<typeof registerLazySigner>,
+  peerId: string,
+  { height, stateHash }: Pick<AccountFrame, 'height' | 'stateHash'> = account.currentFrame,
+): Promise<string> => {
+  const digest = hashAccountFrameCertificate(account.state.domain, signer.entityId, peerId, height, stateHash);
+  const [hanko] = await signEntityHashes(env, signer.entityId, signer.signerId, [digest]);
+  if (!hanko) throw new Error('FIXTURE_ACCOUNT_FRAME_CERTIFICATE_MISSING');
+  return hanko;
 };
 
 const ensureCanonicalCommandBoardAuthority = async (env: RuntimeReplica, state: EntityState): Promise<void> => {
@@ -1190,7 +1204,7 @@ describe('audit fail-fast regressions', () => {
       accountStateRoot: frameHash,
     };
     account.counterpartyFrameHanko = signedHankoForTest(
-      frameHash,
+      hashAccountFrameCertificate(account.state.domain, counterpartyId, localEntityId, 1, frameHash),
       [deriveSignerKeySync(counterpartySeed, '1')],
       [],
       [[counterpartyId, [0n], [1n], 1n]],
@@ -1299,12 +1313,7 @@ describe('audit fail-fast regressions', () => {
     };
     accountMachine.currentFrame.stateHash = computeFrameHash(accountMachine.currentFrame);
     accountMachine.counterpartyFrameHanko = `0x${'56'.repeat(65)}`;
-    const [ackHanko] = await signEntityHashes(
-      env,
-      left.entityId,
-      left.signerId,
-      [accountMachine.currentFrame.stateHash],
-    );
+    const ackHanko = await signFixtureFrameCertificate(env, accountMachine, left, right.entityId);
     accountMachine.currentFrameHanko = ackHanko;
     accountMachine.lastOutboundAckFrame = {
       height: 10,
@@ -1408,7 +1417,9 @@ describe('audit fail-fast regressions', () => {
     expect([...(accepted.hashesToSign ?? []), ...(flushed.hashesToSign ?? [])]).toEqual(
       expect.arrayContaining([
         {
-          hash: hankoAttachedProposal.proposal.frame.stateHash,
+          hash: hashAccountInputFrameCertificate(
+            hankoAttachedFlushed, hankoAttachedFlushed.ack.height, hankoAttachedFlushed.ack.frameHash,
+          ),
           type: 'accountFrame',
           context: `account:${left.entityId.slice(-8)}:ack:1`,
         },
@@ -1418,7 +1429,10 @@ describe('audit fail-fast regressions', () => {
           context: `account:${left.entityId.slice(-8)}:ack-dispute`,
         },
         {
-          hash: hankoAttachedFlushed.proposal.frame.stateHash,
+          hash: hashAccountInputFrameCertificate(
+            hankoAttachedFlushed, hankoAttachedFlushed.proposal.frame.height,
+            hankoAttachedFlushed.proposal.frame.stateHash,
+          ),
           type: 'accountFrame',
           context: expect.stringContaining(':frame:2'),
         },
@@ -1562,12 +1576,7 @@ describe('audit fail-fast regressions', () => {
     };
     accountMachine.currentFrame.stateHash = computeFrameHash(accountMachine.currentFrame);
     accountMachine.counterpartyFrameHanko = `0x${'78'.repeat(65)}`;
-    const [ackHanko] = await signEntityHashes(
-      env,
-      left.entityId,
-      left.signerId,
-      [accountMachine.currentFrame.stateHash],
-    );
+    const ackHanko = await signFixtureFrameCertificate(env, accountMachine, left, right.entityId);
     const pendingFrame = {
       ...accountMachine.currentFrame,
       height: 11,
@@ -1591,12 +1600,9 @@ describe('audit fail-fast regressions', () => {
     delete accountMachine.lastOutboundAckFrame;
 
     const predecessorHash = accountMachine.currentFrame.prevFrameHash;
-    const [predecessorHanko] = await signEntityHashes(
-      env,
-      right.entityId,
-      right.signerId,
-      [predecessorHash],
-    );
+    const predecessorHanko = await signFixtureFrameCertificate(env, accountMachine, right, left.entityId, {
+      height: 9, stateHash: predecessorHash,
+    });
     const duplicateInput = {
       kind: 'ack_frame' as const,
       fromEntityId: right.entityId,
@@ -1660,12 +1666,7 @@ describe('audit fail-fast regressions', () => {
       stateHash: `0x${'ef'.repeat(32)}`,
     };
     accountMachine.currentFrame.stateHash = computeFrameHash(accountMachine.currentFrame);
-    const [ackHanko] = await signEntityHashes(
-      env,
-      left.entityId,
-      left.signerId,
-      [accountMachine.currentFrame.stateHash],
-    );
+    const ackHanko = await signFixtureFrameCertificate(env, accountMachine, left, right.entityId);
     accountMachine.currentFrameHanko = ackHanko;
     accountMachine.counterpartyFrameHanko = `0x${'56'.repeat(65)}`;
     delete accountMachine.lastOutboundAckFrame;
@@ -1711,12 +1712,7 @@ describe('audit fail-fast regressions', () => {
       height: 8,
       stateHash: `0x${'ef'.repeat(32)}`,
     };
-    const [peerHanko] = await signEntityHashes(
-      env,
-      right.entityId,
-      right.signerId,
-      [accountMachine.currentFrame.stateHash],
-    );
+    const peerHanko = await signFixtureFrameCertificate(env, accountMachine, right, left.entityId);
     accountMachine.counterpartyFrameHanko = peerHanko;
 
     const result = await applyAccountInput(createAccountConsensusContext(env), accountMachine, {
@@ -1844,7 +1840,7 @@ describe('audit fail-fast regressions', () => {
       prevFrameHash: 'genesis', accountStateRoot: computeAccountStateRoot(oppositeSide.state), stateHash: '',
     };
     maliciousFrame.stateHash = computeFrameHash(maliciousFrame);
-    const [newHanko] = await signEntityHashes(env, left.entityId, left.signerId, [maliciousFrame.stateHash]);
+    const newHanko = await signFixtureFrameCertificate(env, receiverAccount, left, right.entityId, maliciousFrame);
 
     const result = await applyAccountInput(createAccountConsensusContext(env), receiverAccount, {
       kind: 'ack_frame',
@@ -1852,7 +1848,7 @@ describe('audit fail-fast regressions', () => {
       toEntityId: right.entityId,
       domain: { ...receiverAccount.state.domain },
       disputeConfig: { ...receiverAccount.state.disputeConfig },
-      proposal: { frame: maliciousFrame, frameHanko: newHanko! },
+      proposal: { frame: maliciousFrame, frameHanko: newHanko },
     });
 
     expect(result.ok).toBe(false);
@@ -1906,7 +1902,7 @@ describe('audit fail-fast regressions', () => {
       ],
     };
     frame.stateHash = computeFrameHash(frame);
-    const [newHanko] = await signEntityHashes(env, left.entityId, left.signerId, [frame.stateHash]);
+    const newHanko = await signFixtureFrameCertificate(env, receiverAccount, left, right.entityId, frame);
     const poisonedHash = `0x${'ab'.repeat(32)}`;
     const [newDisputeHanko] = await signEntityHashes(env, left.entityId, left.signerId, [poisonedHash]);
 
@@ -1918,7 +1914,7 @@ describe('audit fail-fast regressions', () => {
       disputeConfig: { ...receiverAccount.state.disputeConfig },
       proposal: {
         frame,
-        frameHanko: newHanko!,
+        frameHanko: newHanko,
         disputeHanko: {
           hanko: newDisputeHanko!,
           hash: poisonedHash,
@@ -2047,7 +2043,7 @@ describe('audit fail-fast regressions', () => {
       frameHash: winningFrame.stateHash,
     });
     expect(accepted.hashesToSign?.[0]).toMatchObject({
-      hash: winningFrame.stateHash,
+      hash: hashAccountInputFrameCertificate(accepted.response, winningFrame.height, winningFrame.stateHash),
       type: 'accountFrame',
     });
     expect(accepted.accountJClaimNodeChanges).toBeUndefined();
@@ -2199,7 +2195,7 @@ describe('audit fail-fast regressions', () => {
       deltas: [],
     };
     frame.stateHash = computeFrameHash(frame);
-    const [frameHanko] = await signEntityHashes(env, left.entityId, left.signerId, [frame.stateHash]);
+    const frameHanko = await signFixtureFrameCertificate(env, receiver, left, right.entityId, frame);
     const rejected = await applyAccountInput(
       createAccountConsensusContext(env),
       receiver,
@@ -2209,7 +2205,7 @@ describe('audit fail-fast regressions', () => {
         toEntityId: right.entityId,
         domain: { ...receiver.state.domain },
         disputeConfig: { ...receiver.state.disputeConfig },
-        proposal: { frame, frameHanko: frameHanko! },
+        proposal: { frame, frameHanko },
       },
       {
         entityTimestamp: env.state.timestamp,

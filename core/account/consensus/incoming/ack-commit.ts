@@ -20,6 +20,7 @@ import { assertLiveCommitMatchesFrame } from './commit-root';
 import { countOp } from '../../../support/performance/op-counters';
 import { timePerfPhase } from '../../../support/performance/profile';
 import { installCommittedAccountFrameHead } from '../frame/committed-envelope';
+import { hashAccountFrameCertificate } from '../frame/certificate';
 
 const ackLog = createStructuredLogger('account.ack');
 
@@ -82,7 +83,9 @@ const handleRepeatedCurrentAck = async (
   };
   const verified = await securityContext.verifyHanko(
     material.frameHanko,
-    material.currentHash,
+    hashAccountFrameCertificate(
+      account.state.domain, input.fromEntityId, input.toEntityId, ackHeight, material.currentHash,
+    ),
     input.fromEntityId,
     securityContext.counterpartyCertifiedBoard
       ? {
@@ -137,7 +140,9 @@ export const immediatePredecessorAckError = async (
   if (!ack.frameHanko) return 'Missing ACK immediate predecessor Hanko';
   const verified = await securityContext.verifyHanko(
     ack.frameHanko,
-    expectedHash,
+    hashAccountFrameCertificate(
+      account.state.domain, input.fromEntityId, input.toEntityId, ack.height, expectedHash,
+    ),
     input.fromEntityId,
     securityContext.counterpartyCertifiedBoard
       ? { registeredBoardHash: securityContext.counterpartyCertifiedBoard.boardHash, allowPreviousBoard: true }
@@ -213,7 +218,7 @@ const verifyPendingAckCertificate = async (
   }
   const ackHanko = ack.frameHanko;
 
-  const expectedEntity = account.proofHeader.toEntity;
+  const { fromEntity, toEntity: expectedEntity } = account.proofHeader;
   ackLog.debug('hanko.verify', { height: ackHeight, frame: shortHash(frameHash) });
   // An ACK is the second half of the certificate for an already-authored
   // pending frame, not authority to propose fresh financial movement. A lost
@@ -224,7 +229,7 @@ const verifyPendingAckCertificate = async (
     'account.verify.ackHanko',
     () => securityContext.verifyHanko(
       ackHanko,
-      frameHash,
+      hashAccountFrameCertificate(account.state.domain, expectedEntity, fromEntity, pendingFrame.height, frameHash),
       expectedEntity,
       securityContext.counterpartyCertifiedBoard
         ? {

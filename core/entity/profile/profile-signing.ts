@@ -1,5 +1,5 @@
 import { countOp } from '../../support/performance/op-counters';
-import { Signature, keccak256 } from 'ethers';
+import { Signature, concat, keccak256, TypedDataEncoder } from 'ethers';
 import { canonicalizeProfile, type Profile } from './';
 import type { EntityRuntimeContext } from '../runtime-context';
 import type { HankoString } from '../../types/hanko';
@@ -19,6 +19,7 @@ import { getSignerAddress, recoverDigestSignerAddress, signAccountFrame } from '
 import { serializeTaggedJson } from '../../protocol/serialization';
 import {
   computeEntityProfileDescriptorHash,
+  hashEntityProfileCertificate,
   profileToEntityProfileDescriptor,
 } from './profile-descriptor';
 import type { EntityState } from '../types';
@@ -45,9 +46,19 @@ export const hasCurrentProfileBoardAuthority = async (
 };
 
 const PROFILE_ROUTE_DOMAIN = 'xln-profile-runtime-route-v1';
+const routeCertificateDomain = { name: 'XLN', version: '1' };
+const routeCertificateDomainHash = TypedDataEncoder.hashDomain(routeCertificateDomain);
+const routeCertificateEncoder = TypedDataEncoder.from({
+  EntityRuntimeRoute: [
+    { name: 'entityId', type: 'bytes32' },
+    { name: 'runtimeId', type: 'string' },
+    { name: 'runtimeEncPubKey', type: 'string' },
+    { name: 'routeHash', type: 'bytes32' },
+  ],
+});
 const SECP256K1_HALF_ORDER = BigInt('0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0');
 const PROFILE_HASH_MEMO_MAX = 4_096;
-const canonicalProfileHashMemo = new Map<Profile, string>();
+const canonicalProfileDescriptorHashMemo = new Map<Profile, string>();
 const canonicalProfileRouteHashMemo = new Map<Profile, string>();
 
 const rememberProfileHash = (memo: Map<Profile, string>, profile: Profile, hash: string): string => {
@@ -64,23 +75,23 @@ export const computeProfileHash = (profile: Profile): string => {
   return memoizedCanonicalProfileHash(canonicalProfile);
 };
 
-const computeCanonicalProfileHash = (canonicalProfile: Profile): string =>
-  computeEntityProfileDescriptorHash(profileToEntityProfileDescriptor(canonicalProfile));
+const memoizedCanonicalProfileHash = (profile: Profile): string =>
+  hashEntityProfileCertificate(profile.entityId, memoizedCanonicalProfileDescriptorHash(profile));
 
-const memoizedCanonicalProfileHash = (canonicalProfile: Profile): string => {
-  const cached = canonicalProfileHashMemo.get(canonicalProfile);
+const memoizedCanonicalProfileDescriptorHash = (canonicalProfile: Profile): string => {
+  const cached = canonicalProfileDescriptorHashMemo.get(canonicalProfile);
   if (cached) return cached;
   return rememberProfileHash(
-    canonicalProfileHashMemo,
+    canonicalProfileDescriptorHashMemo,
     canonicalProfile,
-    computeCanonicalProfileHash(canonicalProfile),
+    computeEntityProfileDescriptorHash(profileToEntityProfileDescriptor(canonicalProfile)),
   );
 };
 
-const computeCanonicalProfileRouteHash = (canonicalProfile: Profile): string => {
+const profileRouteMessage = (canonicalProfile: Profile) => {
   const route = {
     domain: PROFILE_ROUTE_DOMAIN,
-    profileHash: memoizedCanonicalProfileHash(canonicalProfile),
+    profileHash: memoizedCanonicalProfileDescriptorHash(canonicalProfile),
     entityId: canonicalProfile.entityId,
     runtimeId: canonicalProfile.runtimeId,
     runtimeEncPubKey: canonicalProfile.runtimeEncPubKey,
@@ -89,8 +100,23 @@ const computeCanonicalProfileRouteHash = (canonicalProfile: Profile): string => 
     relays: canonicalProfile.relays,
     mirrors: canonicalProfile.metadata.mirrors ?? [],
   };
-  return keccak256(new TextEncoder().encode(serializeTaggedJson(route)));
+  return {
+    entityId: route.entityId,
+    runtimeId: route.runtimeId,
+    runtimeEncPubKey: route.runtimeEncPubKey,
+    routeHash: keccak256(new TextEncoder().encode(serializeTaggedJson(route))),
+  };
 };
+
+export const getProfileRuntimeRouteTypedData = (profile: Profile) => ({
+  domain: { ...routeCertificateDomain },
+  types: routeCertificateEncoder.types,
+  message: profileRouteMessage(canonicalizeProfile(profile)),
+});
+
+const computeCanonicalProfileRouteHash = (profile: Profile): string => keccak256(concat([
+  '0x1901', routeCertificateDomainHash, routeCertificateEncoder.hash(profileRouteMessage(profile)),
+]));
 
 export const computeProfileRouteHash = (profile: Profile): string => {
   const canonicalProfile = canonicalizeProfile(profile);
@@ -166,7 +192,7 @@ const assertEntityCertification = async (env: EntityRuntimeContext, profile: Pro
   const hanko = profile.metadata.profileHanko as HankoString | undefined;
   if (!hanko) throw new Error(`PROFILE_ENTITY_CERTIFICATION_REQUIRED: entity=${profile.entityId}`);
   const registeredBoardHash = resolveProfileCertifiedBoardHash(env, profile);
-  const profileHash = computeCanonicalProfileHash(profile);
+  const profileHash = memoizedCanonicalProfileHash(profile);
   return resolveHankoDefaultProposerSignerId(hanko, profileHash, profile.entityId, env, {
     ...(registeredBoardHash ? { registeredBoardHash } : {}),
     allowPreviousBoard: false,
@@ -249,7 +275,7 @@ export async function verifyProfileSignature(
   // From this line down every helper consumes the exact canonical object.
   // Re-entering public normalization here used to parse/encode the same signed
   // profile up to five times during one authority check.
-  const hash = computeCanonicalProfileHash(canonicalProfile);
+  const hash = memoizedCanonicalProfileHash(canonicalProfile);
   const hanko = canonicalProfile.metadata.profileHanko as HankoString | undefined;
   if (!hanko) return { valid: false, reason: 'entity_certification_missing', hash };
   // Gossip admits a self-signed profile from any stack. For a consensus

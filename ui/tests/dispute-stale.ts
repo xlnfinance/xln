@@ -83,7 +83,7 @@ export async function startStaleDispute(
     starterCounterArguments: '0x',
     starterCounterProofCommitment: ZeroHash,
   });
-  const encoded = encodeJBatch(batch);
+  const encoded = encodeJBatch(hubId, batch);
   const nonce = (await contract.entityNonces(hubId)) + 1n;
   const hash = computeBatchHankoHash(31337n, depository, encoded, nonce);
   const receipt = await (

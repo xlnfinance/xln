@@ -1,4 +1,4 @@
-import { requireCertifiedEntityFrameAfterQuorum } from '../../entity/consensus/frame/phase-views';
+import { hasEntityFrameCertificateDigest, requireCertifiedEntityFrameAfterQuorum } from '../../entity/consensus/frame/phase-views';
 import { validateProposedEntityFrame } from '../../entity/consensus/frame/validation';
 import { createEntityFrameHashFromStateRoot } from '../../entity/consensus/frame';
 import {
@@ -112,8 +112,7 @@ const assertExactCertifiedHead = (
         `expected=${expectedHash}:received=${frame.hash}`,
     );
   }
-  const manifest = frame.hashesToSign?.[0];
-  if (!manifest || manifest.type !== 'entityFrame' || manifest.hash !== frame.hash) {
+  if (!hasEntityFrameCertificateDigest(entityId, frame)) {
     throw new Error(`STORAGE_ENTITY_CERTIFIED_HEAD_MANIFEST_INVALID:${entityId}:${frame.height}`);
   }
   return link;

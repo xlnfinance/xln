@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { Contract, ContractFactory, HDNodeWallet, JsonRpcProvider, Wallet, ethers } from 'ethers';
 
 import { buildSingleSignerHanko } from '../../../hanko/batch';
+import { hashDisputeProofHankoPayload } from '../../../hanko/onchain-domain';
 import { decodeInt512, encodeInt512 } from '../../../protocol/crypto/abi-money';
 import { safeStringify } from '../../../protocol/serialization';
 import { computeBatchHankoHash, createEmptyBatch, encodeJBatch, type JBatch } from '../../../jurisdiction/machine/batch';
@@ -25,7 +26,6 @@ import { startStandaloneWatchtowerServer, type StandaloneWatchtowerServer } from
 import type { StoredTowerActionReceipt } from '../../../watchtower/store';
 
 const DEFAULT_HARDHAT_MNEMONIC = 'test test test test test test test test test test test junk';
-const DISPUTE_PROOF = 1;
 const PROOF_BODY_ABI =
   'tuple(bytes32 watchSeed,uint32 leftResponseSeconds,uint32 rightResponseSeconds,tuple(int256 high,uint256 low)[] offdeltas,uint256[] tokenIds,tuple(address transformerAddress,bytes encodedBatch,tuple(uint256 deltaIndex,uint256 rightAllowance,uint256 leftAllowance)[] allowances)[] transformers)';
 
@@ -260,7 +260,7 @@ const signDepositoryBatch = async (
   privateKey: string,
   batch: JBatch,
 ): Promise<{ encodedBatch: string; hankoData: string; nonce: bigint }> => {
-  const encodedBatch = encodeJBatch(batch);
+  const encodedBatch = encodeJBatch(entityId, batch);
   const nextNonce = BigInt(await depository.entityNonces(entityId)) + 1n;
   const network = await depository.runner!.provider!.getNetwork();
   const batchHash = computeBatchHankoHash(
@@ -285,10 +285,10 @@ const disputeProofHash = async (
   watchSeed: string,
 ): Promise<string> => {
   const network = await depository.runner!.provider!.getNetwork();
-  return ethers.keccak256(abiCoder.encode(
-    ['uint8', 'uint256', 'address', 'bytes', 'uint256', 'bool', 'bytes32', 'bytes32'],
-    [DISPUTE_PROOF, network.chainId, await depository.getAddress(), accountKey, nonce, proposerIsLeft, proofbodyHashValue, watchSeed],
-  ));
+  return hashDisputeProofHankoPayload(
+    { chainId: network.chainId, depositoryAddress: await depository.getAddress() },
+    accountKey, nonce, proposerIsLeft, proofbodyHashValue, watchSeed,
+  );
 };
 
 describe('watchtower rpc last-resort integration', () => {

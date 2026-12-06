@@ -18,6 +18,51 @@ fn keccak(value: &[u8]) -> [u8; 32] {
     Keccak256::digest(value).into()
 }
 
+fn xln_typed_digest(message: [u8; 32]) -> [u8; 32] {
+    let domain = keccak(
+        &[
+            keccak(b"EIP712Domain(string name,string version)"),
+            keccak(b"XLN"),
+            keccak(b"1"),
+        ]
+        .concat(),
+    );
+    let mut digest = Keccak256::new();
+    digest.update([0x19, 0x01]);
+    digest.update(domain);
+    digest.update(message);
+    digest.finalize().into()
+}
+
+pub(crate) fn entity_profile_certificate_digest(
+    entity_id: &[u8; 32],
+    descriptor_hash: &[u8; 32],
+) -> [u8; 32] {
+    xln_typed_digest(keccak(
+        &[
+            keccak(b"EntityProfileCertificate(bytes32 entityId,bytes32 descriptorHash)"),
+            *entity_id,
+            *descriptor_hash,
+        ]
+        .concat(),
+    ))
+}
+
+pub(crate) fn entity_runtime_route_digest(
+    entity_id: &[u8; 32],
+    runtime_id: &str,
+    runtime_encryption_public_key: &str,
+    route_hash: &[u8; 32],
+) -> [u8; 32] {
+    xln_typed_digest(keccak(&[
+        keccak(b"EntityRuntimeRoute(bytes32 entityId,string runtimeId,string runtimeEncPubKey,bytes32 routeHash)"),
+        *entity_id,
+        keccak(runtime_id.as_bytes()),
+        keccak(runtime_encryption_public_key.as_bytes()),
+        *route_hash,
+    ].concat()))
+}
+
 fn canonical_field<'a>(value: &'a CanonicalValue, field: &str) -> Option<&'a CanonicalValue> {
     let CanonicalValue::Object(fields) = value else {
         return None;
@@ -142,14 +187,16 @@ pub fn signed_entity_profile(
         crate::signed_profile_accounts::apply_accounts(&mut descriptor, account_rows)?;
     let descriptor_bytes = encode_canonical_consensus_bytes(&descriptor)
         .map_err(|error| format!("RRS_RUNTIME_PROFILE_ENCODE:{error}"))?;
-    let profile_digest = keccak(&descriptor_bytes);
+    let descriptor_hash = keccak(&descriptor_bytes);
+    let profile_digest =
+        entity_profile_certificate_digest(&entity_replica.entity_id, &descriptor_hash);
     let last_updated = last_updated.max(1);
     let runtime_id = &transport.runtime_id;
     let runtime_encryption_public_key = &transport.runtime_encryption_public_key;
     let ws_url = &transport.ws_url;
     let route = serde_json::json!({
         "domain": "xln-profile-runtime-route-v1",
-        "profileHash": bytes_hex(&profile_digest),
+        "profileHash": bytes_hex(&descriptor_hash),
         "entityId": entity.entity_id,
         "runtimeId": runtime_id,
         "runtimeEncPubKey": runtime_encryption_public_key,
@@ -160,9 +207,15 @@ pub fn signed_entity_profile(
     });
     let route_bytes = serde_json::to_vec(&route)
         .map_err(|error| format!("RRS_RUNTIME_PROFILE_ROUTE_JSON:{error}"))?;
+    let route_digest = entity_runtime_route_digest(
+        &entity_replica.entity_id,
+        runtime_id,
+        runtime_encryption_public_key,
+        &keccak(&route_bytes),
+    );
     let (hanko, route_signature) = entity_replica
         .entity_signer
-        .sign_public_projection(&profile_digest, &keccak(&route_bytes))
+        .sign_public_projection(&profile_digest, &route_digest)
         .map_err(|error| format!("RRS_RUNTIME_PROFILE_SIGN:{error}"))?;
     let jurisdiction_json = jurisdiction
         .as_ref()

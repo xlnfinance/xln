@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { TypedDataEncoder } from 'ethers';
 
 import {
   deriveSignerAddressSync,
@@ -7,6 +8,7 @@ import {
   signAccountFrame,
 } from '../../../account/crypto';
 import { applyAccountInput } from '../../../account/consensus';
+import { hashAccountFrameCertificate } from '../../../account/consensus/frame/certificate';
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { initCrontab } from '../../../entity/scheduler';
@@ -83,17 +85,20 @@ test('board Hanko refresh replaces only the exact current counterparty Hanko', a
   const sourceEntityId = generateLazyEntityId([signerId], 1n).toLowerCase();
   const receiverEntityId = digest('77');
   const frameHash = digest('a1');
+  const account = makeAccount(receiverEntityId, sourceEntityId);
+  const certificateDigest = hashAccountFrameCertificate(
+    account.state.domain, sourceEntityId, receiverEntityId, 7, frameHash,
+  );
   const config = {
     mode: 'proposer-based' as const,
     threshold: 1n,
     validators: [signerId],
     shares: { [signerId]: 1n },
   };
-  const frameHanko = await buildQuorumHanko(env, sourceEntityId, frameHash, [{
+  const frameHanko = await buildQuorumHanko(env, sourceEntityId, certificateDigest, [{
     signerId,
-    signature: await signAccountFrame(env, signerId, frameHash),
+    signature: signAccountFrame(env, signerId, certificateDigest),
   }], config);
-  const account = makeAccount(receiverEntityId, sourceEntityId);
   account.currentHeight = 7;
   account.currentFrame = {
     ...account.currentFrame,
@@ -185,16 +190,19 @@ test('board Hanko refresh epoch is exact, starts after registration and never mo
   const sourceEntityId = generateLazyEntityId([signerId], 1n).toLowerCase();
   const receiverEntityId = digest('78');
   const frameHash = digest('a2');
-  const frameHanko = await buildQuorumHanko(env, sourceEntityId, frameHash, [{
+  const account = makeAccount(receiverEntityId, sourceEntityId);
+  const certificateDigest = hashAccountFrameCertificate(
+    account.state.domain, sourceEntityId, receiverEntityId, 3, frameHash,
+  );
+  const frameHanko = await buildQuorumHanko(env, sourceEntityId, certificateDigest, [{
     signerId,
-    signature: await signAccountFrame(env, signerId, frameHash),
+    signature: signAccountFrame(env, signerId, certificateDigest),
   }], {
     mode: 'proposer-based' as const,
     threshold: 1n,
     validators: [signerId],
     shares: { [signerId]: 1n },
   });
-  const account = makeAccount(receiverEntityId, sourceEntityId);
   account.currentHeight = 3;
   account.currentFrame = { ...account.currentFrame, height: 3, stateHash: frameHash };
   account.counterpartyFrameHanko = '0x01';
@@ -250,11 +258,22 @@ test('ACK commit retains the counterparty Hanko needed for later board Hanko ref
     validators: [peerSigner],
     shares: { [peerSigner]: 1n },
   };
-  const peerHanko = await buildQuorumHanko(env, peerEntityId, frameHash, [{
-    signerId: peerSigner,
-    signature: await signAccountFrame(env, peerSigner, frameHash),
-  }], peerConfig);
   const account = makeAccount(localEntityId, peerEntityId);
+  const { chainId, depositoryAddress } = account.state.domain;
+  const certificateDigest = TypedDataEncoder.hash({
+    name: 'XLN', version: '1', chainId, verifyingContract: depositoryAddress,
+  }, {
+    AccountFrameCertificate: [
+      { name: 'entityId', type: 'bytes32' },
+      { name: 'counterpartyEntityId', type: 'bytes32' },
+      { name: 'height', type: 'uint256' },
+      { name: 'frameHash', type: 'bytes32' },
+    ],
+  }, { entityId: peerEntityId, counterpartyEntityId: localEntityId, height: 1, frameHash });
+  const peerHanko = await buildQuorumHanko(env, peerEntityId, certificateDigest, [{
+    signerId: peerSigner,
+    signature: signAccountFrame(env, peerSigner, certificateDigest),
+  }], peerConfig);
   account.pendingFrame = {
     ...account.currentFrame,
     height: 1,
@@ -291,13 +310,14 @@ test('board Hanko refresh routing is identical with sparse and populated validat
   const targetEntityId = generateLazyEntityId([targetSigner], 1n).toLowerCase();
   const sourceEntityId = generateLazyEntityId([sourceSigner], 1n).toLowerCase();
   const frameHash = digest('f1');
+  const account = makeAccount(sourceEntityId, targetEntityId);
+  const targetDigest = hashAccountFrameCertificate(account.state.domain, targetEntityId, sourceEntityId, 4, frameHash);
   const populated = createEmptyEnv('board-hanko-refresh-topology-populated');
   registerSignerKey(populated, targetSigner, targetKey);
-  const counterpartyHanko = await buildQuorumHanko(populated, targetEntityId, frameHash, [{
+  const counterpartyHanko = await buildQuorumHanko(populated, targetEntityId, targetDigest, [{
     signerId: targetSigner,
-    signature: await signAccountFrame(populated, targetSigner, frameHash),
+    signature: signAccountFrame(populated, targetSigner, targetDigest),
   }], targetConfig);
-  const account = makeAccount(sourceEntityId, targetEntityId);
   account.currentHeight = 4;
   account.currentFrame = { ...account.currentFrame, height: 4, stateHash: frameHash };
   account.currentFrameHanko = '0x01';
@@ -340,7 +360,10 @@ test('board Hanko refresh routing is identical with sparse and populated validat
     expect.objectContaining({ entityId: targetEntityId, signerId: targetSigner }),
   ]);
   expect(sparseDraft.hashesToSign).toEqual([
-    expect.objectContaining({ hash: frameHash, type: 'accountFrame' }),
+    expect.objectContaining({
+      hash: hashAccountFrameCertificate(account.state.domain, sourceEntityId, targetEntityId, 4, frameHash),
+      type: 'accountFrame',
+    }),
   ]);
   expect(sparseDraft.accountMigrations).toEqual([{
     counterpartyId: targetEntityId,
@@ -369,9 +392,12 @@ test('one uncertified Account cannot block BoardActivated Hanko refreshes for ce
   certified.currentHeight = 2;
   certified.currentFrame = { ...certified.currentFrame, height: 2, stateHash: digest('d2') };
   certified.currentFrameHanko = '0x01';
-  certified.counterpartyFrameHanko = await buildQuorumHanko(env, certifiedId, certified.currentFrame.stateHash, [{
+  const peerDigest = hashAccountFrameCertificate(
+    certified.state.domain, certifiedId, sourceEntityId, 2, certified.currentFrame.stateHash,
+  );
+  certified.counterpartyFrameHanko = await buildQuorumHanko(env, certifiedId, peerDigest, [{
     signerId,
-    signature: await signAccountFrame(env, signerId, certified.currentFrame.stateHash),
+    signature: signAccountFrame(env, signerId, peerDigest),
   }], {
     threshold: 1n,
     validators: [signerId],
@@ -418,7 +444,7 @@ test('one uncertified Account cannot block BoardActivated Hanko refreshes for ce
   expect(result.outputs).toHaveLength(1);
   expect(result.outputs[0]?.entityId).toBe(certifiedId);
   expect(result.hashesToSign).toEqual([expect.objectContaining({
-    hash: digest('d2'),
+    hash: hashAccountFrameCertificate(certified.state.domain, sourceEntityId, certifiedId, 2, digest('d2')),
     type: 'accountFrame',
   })]);
   expect(state.accounts.rootHash()).toBe(accountsRootBeforeDraft);
@@ -538,9 +564,12 @@ test('one board Hanko refresh pass emits at most 32 deterministic Accounts', asy
       stateHash: `0x${(index + 101).toString(16).padStart(64, '0')}`,
     };
     account.currentFrameHanko = '0x01';
-    account.counterpartyFrameHanko = await buildQuorumHanko(env, counterpartyId, account.currentFrame.stateHash, [{
+    const peerDigest = hashAccountFrameCertificate(
+      account.state.domain, counterpartyId, sourceEntityId, 1, account.currentFrame.stateHash,
+    );
+    account.counterpartyFrameHanko = await buildQuorumHanko(env, counterpartyId, peerDigest, [{
       signerId,
-      signature: await signAccountFrame(env, signerId, account.currentFrame.stateHash),
+      signature: signAccountFrame(env, signerId, peerDigest),
     }], {
       threshold: 1n,
       validators: [signerId],

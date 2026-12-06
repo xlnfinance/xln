@@ -19,7 +19,7 @@ const chainId = 31337;
 const seal = (transformer: string) => {
   const batch = createEmptyBatch();
   batch.revealSecrets.push({ transformer, secret: `0x${'ab'.repeat(32)}` });
-  const encodedBatch = encodeJBatch(batch);
+  const encodedBatch = encodeJBatch(entityId, batch);
   return {
     type: 'batch' as const,
     entityId,

@@ -88,7 +88,7 @@ async function init(remote: boolean) {
         tokenId,
         amount,
       );
-      const encodedBatch = encodeJBatch(batch);
+      const encodedBatch = encodeJBatch(fromAddr, batch);
       const tx = await depository.processBatch(encodedBatch, options.hankoData, options.nonce);
       await tx.wait();
       return [];

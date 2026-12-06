@@ -1,12 +1,15 @@
 import { describe, expect, test } from 'bun:test';
+import { Signature, Wallet, concat, hexlify, toBeHex } from 'ethers';
 import {
   buildJEventRangeDigest,
   buildJHistoryAnchorClaimDigest,
   buildJHistoryAnchorRoot,
   canonicalJEventRangeHash,
   canonicalJHistoryObservationLeaf,
+  computeJEventRangeDigest,
   EMPTY_J_HISTORY_ROOT,
   foldJHistoryRoot,
+  getJEventRangeTypedData,
   getJHistoryRegistrationBaseHeight,
 } from '../../../jurisdiction/machine/history-consensus';
 import {
@@ -19,6 +22,7 @@ import {
   createEntityFrameHashFromStateRoot,
 } from '../../../entity/consensus/frame';
 import { buildEntityHashesToSign } from '../../../entity/consensus/input/hanko-witness';
+import { hashEntityFrameCertificate } from '../../../entity/consensus/frame/phase-views';
 import { applyEntityInput } from '../../../entity/consensus/index';
 import { applyJEvent } from '../../../entity/tx/j-events';
 import { createEmptyEnv } from '../../../runtime';
@@ -275,9 +279,9 @@ describe('J validator-local history and Entity-finalized ranges', () => {
       blocks: [proposerBlock, laterBlock],
     });
     const unsigned = buildUnsignedJEventRangeAtHeight(state(), proposerHistory, proposerHistory.scannedThroughHeight)!;
-    const proposal = { from: 'leader', signature: '0xsig', observedAt: 10, ...unsigned };
+    const proposal = { from: leaderId, signature: '0xsig', observedAt: 10, ...unsigned };
 
-    expect(getJEventRangeValidationError(state(), validatorHistory, proposal, 'leader', () => true)).toBeNull();
+    expect(getJEventRangeValidationError(state(), validatorHistory, proposal, leaderId, () => true)).toBeNull();
 
     const omittedHistory = recordValidatorJHistory(undefined, {
       jurisdictionRef,
@@ -286,13 +290,44 @@ describe('J validator-local history and Entity-finalized ranges', () => {
       headers: [10, 12].map((jHeight) => ({ jHeight, jBlockHash: blockHash(jHeight) })),
       blocks: [laterBlock],
     });
-    expect(getJEventRangeValidationError(state(), omittedHistory, proposal, 'leader', () => true))
+    expect(getJEventRangeValidationError(state(), omittedHistory, proposal, leaderId, () => true))
       .toBe('J_RANGE_EVENT_BLOCK_COUNT_MISMATCH');
 
     const substituted = structuredClone(proposal);
     substituted.blocks[0]!.eventsHash = `0x${'ff'.repeat(32)}`;
-    expect(getJEventRangeValidationError(state(), validatorHistory, substituted, 'leader', () => true))
+    expect(getJEventRangeValidationError(state(), validatorHistory, substituted, leaderId, () => true))
       .toBe('J_RANGE_EVENTS_HASH_MISMATCH');
+  });
+
+  test('admits a typed proposer range and rejects raw-digest and wrong-domain proofs', async () => {
+    const env = createEmptyEnv('j-range-typed-domain');
+    env.quietRuntimeLogs = true;
+    const wallet = new Wallet(hexlify(deriveSignerKeySync(env.runtimeSeed!, 'j-range-proposer')));
+    const signerId = wallet.address.toLowerCase();
+    const entityState = state();
+    const history = recordValidatorJHistory(undefined, {
+      jurisdictionRef,
+      scannedThroughHeight: 7,
+      tipBlockHash: blockHash(7),
+      blocks: [eventBlock(7, '7')],
+    });
+    const unsigned = buildUnsignedJEventRangeAtHeight(entityState, history, 7)!;
+    const range = { entityId, signerId, ...unsigned };
+    const { domain, types, message } = getJEventRangeTypedData({ chainId: 31337, depositoryAddress }, range);
+    const validate = (walletProof: string) => {
+      const { r, s, yParity } = Signature.from(walletProof);
+      const signature = concat([r, s, toBeHex(yParity, 1)]);
+      return getJEventRangeValidationError(
+        entityState, history, { from: signerId, observedAt: 7, ...unsigned, signature }, signerId,
+        (candidate, digest, proof) => verifyAccountSignature(env, candidate, digest, proof),
+      );
+    };
+
+    expect(validate(await wallet.signTypedData(domain, types, message))).toBeNull();
+    expect(validate(wallet.signingKey.sign(buildJEventRangeDigest(range)).serialized))
+      .toBe('J_RANGE_PROPOSER_SIGNATURE_INVALID');
+    expect(validate(await wallet.signTypedData({ ...domain, chainId: 31338n }, types, message)))
+      .toBe('J_RANGE_PROPOSER_SIGNATURE_INVALID');
   });
 
   test('preflight rejects non-canonical event order and observedAt drift before reducer replay', () => {
@@ -313,22 +348,22 @@ describe('J validator-local history and Entity-finalized ranges', () => {
       blocks: [localBlock],
     });
     const unsigned = buildUnsignedJEventRangeAtHeight(state(), history, history.scannedThroughHeight)!;
-    const canonical = { from: 'leader', signature: '0xsig', observedAt: 7, ...unsigned };
+    const canonical = { from: leaderId, signature: '0xsig', observedAt: 7, ...unsigned };
 
     expect(getJEventRangeValidationError(
       state(),
       history,
       { ...canonical, observedAt: 6 },
-      'leader',
+      leaderId,
       () => true,
     )).toBe('J_RANGE_OBSERVED_AT_MISMATCH');
 
     const reversed = structuredClone(canonical);
     reversed.blocks[0]!.events.reverse();
-    expect(getJEventRangeValidationError(state(), history, reversed, 'leader', () => true))
+    expect(getJEventRangeValidationError(state(), history, reversed, leaderId, () => true))
       .toBe('J_RANGE_EVENT_ORDER_INVALID');
 
-    expect(getJEventRangeValidationError(state(), history, canonical, 'leader', () => false))
+    expect(getJEventRangeValidationError(state(), history, canonical, leaderId, () => false))
       .toBe('J_RANGE_PROPOSER_SIGNATURE_INVALID');
 
     const staleState = state();
@@ -339,11 +374,11 @@ describe('J validator-local history and Entity-finalized ranges', () => {
       finalizedThroughHeight: 7,
       tipBlockHash: blockHash(7),
       eventHistoryRoot: unsigned.eventHistoryRoot,
-      proposerSignerId: 'leader',
+      proposerSignerId: leaderId,
       proposerSignature: '0xsig',
       entityHeight: staleState.height,
     };
-    expect(getJEventRangeValidationError(staleState, history, canonical, 'leader', () => false))
+    expect(getJEventRangeValidationError(staleState, history, canonical, leaderId, () => false))
       .toBe('J_RANGE_PROPOSER_SIGNATURE_INVALID');
   });
 
@@ -360,7 +395,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
 
     const blocks = [{ blockNumber: 7, blockHash: blockHash(7), eventsHash, events: duplicated }];
     const proposal = {
-      from: 'leader',
+      from: leaderId,
       jurisdictionRef,
       baseHeight: 0,
       scannedThroughHeight: 7,
@@ -373,7 +408,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
       blocks,
       signature: '0xsig',
     };
-    expect(getJEventRangeValidationError(state(), undefined, proposal, 'leader', () => true))
+    expect(getJEventRangeValidationError(state(), undefined, proposal, leaderId, () => true))
       .toBe('J_RANGE_EVENT_DUPLICATE');
   });
 
@@ -446,7 +481,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
       rangeHash: canonicalJEventRangeHash(jurisdictionRef, forgedBlocks),
       blocks: forgedBlocks,
     };
-    const digest = buildJEventRangeDigest({ entityId, signerId, ...forgedUnsigned });
+    const digest = computeJEventRangeDigest(jurisdictionRef, { entityId, signerId, ...forgedUnsigned });
     const signature = signAccountFrame(env, signerId, digest);
     expect(verifyAccountSignature(env, signerId, digest, signature)).toBe(true);
 
@@ -596,7 +631,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
       blocks: [],
     });
     const unsigned = buildUnsignedJEventRangeAtHeight(validatorState, maliciousHistory, maliciousHistory.scannedThroughHeight)!;
-    const digest = buildJEventRangeDigest({
+    const digest = computeJEventRangeDigest(jurisdictionRef, {
       entityId: validatorState.entityId,
       signerId: activeLeaderId,
       ...unsigned,
@@ -661,7 +696,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
           frameHash,
         ),
         collectedSigs: new Map([[activeLeaderId, [
-          signAccountFrame(env, activeLeaderId, frameHash),
+          signAccountFrame(env, activeLeaderId, hashEntityFrameCertificate(validatorState.entityId, proposalHeight, frameHash)),
         ]]]),
       },
     });
@@ -1395,7 +1430,9 @@ describe('J validator-local history and Entity-finalized ranges', () => {
         hash: frameHash,
         leader: { proposerSignerId: activeLeaderId, view: 0 },
         hashesToSign: buildEntityHashesToSign(entityState.entityId, proposalHeight, frameHash),
-        collectedSigs: new Map([[activeLeaderId, [signAccountFrame(env, activeLeaderId, frameHash)]]]),
+        collectedSigs: new Map([[activeLeaderId, [
+          signAccountFrame(env, activeLeaderId, hashEntityFrameCertificate(entityState.entityId, proposalHeight, frameHash)),
+        ]]]),
       },
     }).then(() => null, (error: unknown) => error);
     // The classifier branches on the typed disposition, never on message text.
@@ -1652,7 +1689,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
       return {
         from: signerId,
         ...unsigned,
-        signature: signAccountFrame(env, signerId, buildJEventRangeDigest({
+        signature: signAccountFrame(env, signerId, computeJEventRangeDigest(jurisdictionRef, {
           entityId,
           signerId,
           ...unsigned,

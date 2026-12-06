@@ -112,7 +112,7 @@ test.each(['none', 'ingress', 'seal', 'recovery'] as const)('review 2: Alice exi
       initialProofbodyHash: pending.proofBodyHash, finalProofbody: body,
       starterArguments: '0x', otherArguments: '0x', sig: '0x', startedByLeft: false, cooperative: false,
     });
-    if (secretAt === 'none') expect(encodeJBatch(queued.batch)).toBe(encodeJBatch(expected));
+    if (secretAt === 'none') expect(encodeJBatch(alice.id, queued.batch)).toBe(encodeJBatch(alice.id, expected));
     if (secretAt === 'ingress') expect(queued.batch.disputeFinalizations[0]!.otherArguments).not.toBe('0x');
     else expect(queued.batch.disputeFinalizations[0]!.otherArguments).toBe('0x');
     if (secretAt === 'seal' || secretAt === 'recovery') learnSecret(result.newState);
@@ -136,7 +136,7 @@ test.each(['none', 'ingress', 'seal', 'recovery'] as const)('review 2: Alice exi
     expect(sent.batch.disputeFinalizations[0]!.starterArguments).toBe('0x');
     const signedExit = prepareSignedBatch(sent.batch, alice.id, alice.wallet.privateKey, 31337n,
       adapter.addresses.depository, funded.nextNonce);
-    if (secretAt === 'none') expect(signedExit.encodedBatch).toBe(encodeJBatch(expected));
+    if (secretAt === 'none') expect(signedExit.encodedBatch).toBe(encodeJBatch(alice.id, expected));
     expect(hook.triggerAt).toBeLessThan(10_000_000);
     vm.beginJurisdictionBlock(hook.triggerAt);
     const exit = await adapter.processBatch(signedExit.encodedBatch, signedExit.hankoData, signedExit.nextNonce);
@@ -158,8 +158,8 @@ test('timed queued exit stays mutable before T while other work can broadcast', 
     cooperative: false, submitNotBeforeTimestamp: 130 };
   exit.initialProofbodyHash = hashProofBodyStruct(exit.finalProofbody);
   batch.disputeFinalizations.push(exit);
-  // Same exact ABI vector is pinned by the Rust Entity ingress regression.
-  expect(keccak256(encodeJBatch(batch))).toBe('0xcfc1ff3f5dcbf3cdcb576ef1de18e32e18122c5e7cb19d997482dfc4b2b32fa1');
+  const entityId = `0x${'11'.repeat(32)}`;
+  expect(keccak256(encodeJBatch(entityId, batch))).toBe('0xe8c422f9eabe33d0d7f7b05a591fa2432c17a25b634fa8c798aabeb4ba15ac15');
   batch.reserveToReserve.push({ receivingEntity: `0x${'44'.repeat(32)}`, tokenId: 1, amount: 1n });
   const early = takeBroadcastBatch(batch, 129);
   expect(early.selected.disputeFinalizations).toHaveLength(0);

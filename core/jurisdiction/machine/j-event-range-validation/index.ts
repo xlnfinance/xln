@@ -11,7 +11,7 @@ import {
 } from '../event-observation';
 import type { EntityState } from '../../../entity/types';
 import {
-  buildJEventRangeDigest,
+  computeJEventRangeDigest,
   buildJHistoryAnchorClaimDigest,
   buildJHistoryAnchorRoot,
   canonicalJEventRangeHash,
@@ -169,7 +169,7 @@ export const validateJEventRangeEnvelope = (input: {
     const eventHistoryRoot = hash(input.data.eventHistoryRoot, 'J_RANGE_HISTORY_ROOT_INVALID');
     const signature = text(input.data.signature);
     if (!signature) return { ok: false, code: 'J_RANGE_PROPOSER_SIGNATURE_INVALID' };
-    const digest = buildJEventRangeDigest({
+    const digest = computeJEventRangeDigest(input.expectedJurisdictionRef, {
       entityId: input.entityId,
       jurisdictionRef,
       signerId,

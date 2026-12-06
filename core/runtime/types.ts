@@ -43,7 +43,7 @@ import type {
 
 export interface RuntimeInput {
   runtimeTxs: RuntimeTx[];
-  entityInputs: EntityInput[];
+  entityInputs: RoutedEntityInput[];
   jInputs?: JInput[]; // J-layer inputs (queue to J-mempool)
   timestamp?: number | undefined; // External ingress timestamp seed (ms) for this runtime input batch
   queuedAt?: number | undefined; // When first queued into runtime mempool (ms)
@@ -432,6 +432,8 @@ export type RuntimeTx =
 export interface RoutedEntityInput extends EntityInput {
   signerId: string;
   runtimeId?: string;
+  /** A local wallet vote commits before the proposer range is signed. */
+  jPrefixVoteOnly?: true;
   /**
    * Authenticated Runtime-frame provenance. Outbound it survives durable
    * retries so frames are never combined; inbound it binds paired cross-j
@@ -584,6 +586,8 @@ interface RuntimeInfrastructure {
   resolveCommittedReadersDrained?: (() => void) | null;
   /** True after owned-State mutation starts and until WAL-backed publish. */
   stateMutationInFlight?: boolean;
+  /** EOA that authorizes hosted Entity frames through the wallet API. */
+  hostedWalletSignerId?: string;
   /** Entity inputs detached from the live mempool and owned by the active runtime frame. */
   inFlightEntityInputs?: number;
   /**

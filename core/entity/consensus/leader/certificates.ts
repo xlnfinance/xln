@@ -14,6 +14,7 @@ import type { ConsensusConfig, EntityCandidate, EntityLeaderCertificate, EntityL
 import type { EntityRuntimeContext } from '../../runtime-context';
 import { entityLog } from '../entity-log';
 import { createEntityFrameHashFromStateRoot } from '../frame';
+import { hasEntityFrameCertificateDigest } from '../frame/phase-views';
 import {
   assertEntityLeaderVoteMatchesState,
   getEntityLeaderState,
@@ -88,7 +89,7 @@ export const hasVerifiedPreparedQuorum = (
   context: string,
 ): boolean => {
   const hashes = frame.hashesToSign;
-  if (!hashes?.length || hashes[0]?.type !== 'entityFrame' || hashes[0]?.hash !== frame.hash) {
+  if (!hasEntityFrameCertificateDigest(state.entityId, frame)) {
     throw new Error(`${context}_MANIFEST_INVALID:${frame.hash}`);
   }
   const signatures = normalizePrecommitBundles(state.config, frame.collectedSigs ?? new Map(), context);
@@ -229,7 +230,7 @@ const validatePreparedFrameEvidence = (
     throw new Error(`ENTITY_PREPARED_LEADER_INVALID:${evidence.hash}:${evidence.leader.view}`);
   }
   const hashes = evidence.hashesToSign;
-  if (!hashes?.length || hashes[0]?.type !== 'entityFrame' || hashes[0]?.hash !== evidence.hash) {
+  if (!hasEntityFrameCertificateDigest(state.entityId, evidence)) {
     throw new Error(`ENTITY_PREPARED_MANIFEST_INVALID:${evidence.hash}`);
   }
   const normalized = normalizePrecommitBundles(

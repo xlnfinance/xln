@@ -547,12 +547,12 @@ library Account {
   }
 
   function _encodeBatchHankoPayload(
-    bytes32 domainSep,
+    bytes32 entityId,
     bytes memory encodedBatch,
     uint256 nonce
   ) private view returns (bytes memory) {
     return HankoEncoding.encodeBatch(
-      domainSep,
+      entityId,
       block.chainid,
       address(this),
       encodedBatch,
@@ -561,11 +561,11 @@ library Account {
   }
 
   function computeBatchHankoHash(
-    bytes32 domainSep,
+    bytes32 entityId,
     bytes memory encodedBatch,
     uint256 nonce
   ) external view returns (bytes32) {
-    return keccak256(_encodeBatchHankoPayload(domainSep, encodedBatch, nonce));
+    return keccak256(_encodeBatchHankoPayload(entityId, encodedBatch, nonce));
   }
 
   // Account is a linked library, so production entry points execute by

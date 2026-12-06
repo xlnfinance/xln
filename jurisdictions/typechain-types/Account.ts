@@ -639,7 +639,7 @@ export interface Account extends BaseContract {
   ): Promise<this>;
 
   computeBatchHankoHash: TypedContractMethod<
-    [domainSep: BytesLike, encodedBatch: BytesLike, nonce: BigNumberish],
+    [entityId: BytesLike, encodedBatch: BytesLike, nonce: BigNumberish],
     [string],
     "view"
   >;
@@ -690,7 +690,7 @@ export interface Account extends BaseContract {
   getFunction(
     nameOrSignature: "computeBatchHankoHash"
   ): TypedContractMethod<
-    [domainSep: BytesLike, encodedBatch: BytesLike, nonce: BigNumberish],
+    [entityId: BytesLike, encodedBatch: BytesLike, nonce: BigNumberish],
     [string],
     "view"
   >;

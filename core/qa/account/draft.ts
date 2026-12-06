@@ -1,4 +1,5 @@
 import { signEntityHashes } from '../../hanko/signing';
+import { hashAccountInputFrameCertificate } from '../../account/consensus/frame/certificate';
 import type { RuntimeReplica } from '../../runtime/types';
 import type { AccountInput } from '../../types/account';
 
@@ -46,11 +47,13 @@ export const attachAccountDraftHankosAsEntity = async (
   };
 
   if ((input.kind === 'ack' || input.kind === 'ack_frame') && input.ack) {
-    input.ack.frameHanko = requireWitness(input.ack.frameHash);
+    const { height, frameHash } = input.ack;
+    input.ack.frameHanko = requireWitness(hashAccountInputFrameCertificate(input, height, frameHash));
     if (input.ack.disputeHanko) input.ack.disputeHanko.hanko = requireWitness(input.ack.disputeHanko.hash);
   }
   if (input.kind === 'ack_frame') {
-    input.proposal.frameHanko = requireWitness(input.proposal.frame.stateHash);
+    const { height, stateHash } = input.proposal.frame;
+    input.proposal.frameHanko = requireWitness(hashAccountInputFrameCertificate(input, height, stateHash));
     if (input.proposal.disputeHanko) {
       input.proposal.disputeHanko.hanko = requireWitness(input.proposal.disputeHanko.hash);
     }

@@ -449,7 +449,7 @@ function runtimeToProofBodyStruct(runtime: RuntimeProofBody): ProofBodyStruct {
   };
 }
 
-function getCanonicalAccountKey(account: DisputeHashState): string {
+export function getCanonicalAccountKey(account: Pick<DisputeHashState, 'leftEntity' | 'rightEntity'>): string {
   const leftEntity = String(account.leftEntity).toLowerCase();
   const rightEntity = String(account.rightEntity).toLowerCase();
   const [first, second] =

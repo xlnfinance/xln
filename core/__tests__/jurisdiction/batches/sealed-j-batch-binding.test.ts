@@ -18,7 +18,7 @@ const entityNonce = 1;
 const makeSealedBatch = (): Extract<JTx, { type: 'batch' }> => {
   const batch = createEmptyBatch();
   batch.reserveToReserve.push({ receivingEntity, tokenId: 1, amount: 10n });
-  const encodedBatch = encodeJBatch(batch);
+  const encodedBatch = encodeJBatch(entityId, batch);
   return {
     type: 'batch',
     entityId,
@@ -52,6 +52,11 @@ describe('sealed J-batch binding', () => {
     const jTx = makeSealedBatch();
     jTx.data.batch.reserveToReserve[0]!.amount = 11n;
     expect(() => assertBinding(jTx)).toThrow('J_BATCH_ENCODING_MISMATCH');
+  });
+
+  test('binds the signed encoding to the submitting Entity', () => {
+    const sealed = makeSealedBatch();
+    expect(() => assertBinding({ ...sealed, entityId: receivingEntity })).toThrow('J_BATCH_ENCODING_MISMATCH');
   });
 
   test('rejects a stale batch size', () => {

@@ -94,6 +94,11 @@ test('inbound genesis rejects a malformed dispute config as typed evidence', () 
   expect(rejection(() => resolve(genesisInput(-1, 86_400))).code).toBe('ACCOUNT_INPUT_DISPUTE_CONFIG_INVALID');
 });
 
+test('inbound genesis rejects an Entity ID that cannot be certified as bytes32', () => {
+  const input = genesisFor(owner, '0x22', 86_400, 86_400);
+  expect(rejection(() => resolve(input)).code).toBe('ACCOUNT_INPUT_PARTY_MISMATCH');
+});
+
 test('a committed floor below one second is never valid', () => {
   expect(() => resolveAt(owner, genesisInput(86_400, 0), { label: 'zero', isHub: false, configured: 0, seconds: 0 }))
     .toThrow('ACCOUNT_DISPUTE_FLOOR_SECONDS_INVALID:0');

@@ -2,8 +2,8 @@ import { signAccountFrame } from '../../account/crypto';
 import { createAccountConsensusContext } from '../../entity/account/account-consensus-context';
 import { applyJEvent } from '../../entity/tx/j-events';
 import {
-  buildJEventRangeDigest,
   canonicalJEventRangeHash,
+  computeJEventRangeDigest,
   foldJHistoryRoot,
 } from '../../jurisdiction/machine/history-consensus';
 import { canonicalJurisdictionEventsHash, getJEventJurisdictionRef } from '../../jurisdiction/machine/event-observation';
@@ -40,7 +40,7 @@ const signRange = (
 ): JurisdictionEventData => ({
   from: signerId,
   observedAt: unsigned.scannedThroughHeight,
-  signature: signAccountFrame(env, signerId, buildJEventRangeDigest({
+  signature: signAccountFrame(env, signerId, computeJEventRangeDigest(unsigned.jurisdictionRef, {
     entityId: state.entityId,
     signerId,
     ...unsigned,

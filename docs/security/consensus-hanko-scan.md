@@ -30,8 +30,9 @@ tests, formal vectors, or independent review.
 - Entity frame commits verify precommit signature bundles before applying the
   signed frame, build quorum Hankos for signed hashes, attach Hanko witnesses to
   entity/J outputs, and remove committed txs from the mempool.
-- Batch Hanko domain is bound to `XLN_DEPOSITORY_HANKO_V1`, chain ID,
-  depository, encoded batch, and nonce on both runtime and Solidity paths.
+- Batch Hanko uses the `XLN` EIP-712 domain with version `1`, chain ID, and
+  Depository address. The typed message binds the authorizing Entity, nonce,
+  and hash of the complete `(bytes32, Batch)` payload.
 - Hanko verification rejects zero-EOA envelopes and validates lazy-entity board
   reconstruction before accepting the expected target entity.
 

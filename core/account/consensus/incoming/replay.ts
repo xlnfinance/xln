@@ -26,6 +26,7 @@ import {
 } from '../result';
 import type { AccountInputSecurityContext } from '../dispute/deadline-policy';
 import { computeFrameHash } from '../frame/hash';
+import { hashAccountFrameCertificate } from '../frame/certificate';
 import { immediatePredecessorAckError } from './ack-commit';
 import { validateCounterpartyDisputeHanko } from '../dispute/hanko';
 
@@ -191,11 +192,13 @@ const requireVerifiedDuplicateAckHanko = async (
   // Both sources are persisted evidence for an already-committed frame. They
   // may legitimately have been signed by the immediately previous board when
   // the original ACK crossed a board rotation. The verifier still binds the
-  // bytes to this exact frame hash and enforces the exclusive grace deadline;
+  // bytes to this exact frame and signing side and enforces the exclusive grace deadline;
   // this mode is never used for a fresh proposal.
   const verified = await securityContext.verifyHanko(
     hanko,
-    frameHash,
+    hashAccountFrameCertificate(
+      account.state.domain, ownEntityId, account.proofHeader.toEntity, receivedHeight, frameHash,
+    ),
     ownEntityId,
     { allowPreviousBoard: true },
   );

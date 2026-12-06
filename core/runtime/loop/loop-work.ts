@@ -14,6 +14,7 @@ import {
   hasDueEntityHooksWithDeps,
 } from '../mempool/wake.ts';
 import { requireRuntimeMempool } from '../mempool/input-queue.ts';
+import { isAwaitingHostedAccountAck } from '../mempool/hosted-account-ack';
 import { ensureRuntimeConfig } from './loop-environment.ts';
 import { enqueueRuntimeInputs } from './loop-envelope.ts';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope.ts';
@@ -113,6 +114,8 @@ export const collectReplicaMempoolWakeInputs = (env: RuntimeReplica): ReplicaMem
   for (const replica of env.state.eReplicas.values()) {
     const ids = replicaWakeIds(replica);
     if (!ids) continue;
+    if (env.infrastructure?.hostedWalletSignerId === ids.signerId &&
+      (replica.jPrefixRound?.certificate || hasPendingLocalJEvent(replica.state, replica.jHistory))) continue;
     if (entityMempoolNeedsWake(replica)) entityInputs.push({ ...ids, entityTxs: [] });
     if (hasProposableAccount(replica.state)) accountInputs.push({ ...ids, entityTxs: [] });
   }
@@ -142,10 +145,13 @@ export const resolveRuntimeWorkReason = (
   const jCatchupFenced = isJCatchupFenced(env);
   if (!jCatchupFenced && hasReadyCommittedJOutbox(env)) return 'committed-j-outbox';
   if (hasDueJurisdictionImport(env)) return 'jurisdiction-import';
-  if (mempool.runtimeTxs.length > 0 || mempool.entityInputs.length > 0) return 'runtime-mempool';
+  const hasEntityWork = env.infrastructure?.hostedWalletSignerId
+    ? mempool.entityInputs.some(input => !isAwaitingHostedAccountAck(env, input))
+    : mempool.entityInputs.length > 0;
+  if (mempool.runtimeTxs.length > 0 || hasEntityWork) return 'runtime-mempool';
   if ((mempool.jInputs?.length ?? 0) > 0) return 'j-input';
   if (
-    deps.runtimeInputHasQueuedWork(mempool) &&
+    !env.infrastructure?.hostedWalletSignerId && deps.runtimeInputHasQueuedWork(mempool) &&
     (mempool.queuedAt ?? 0) > (env.state.timestamp ?? 0)
   ) {
     return 'future-queued-input';

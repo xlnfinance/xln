@@ -1,6 +1,7 @@
 import { ethers } from 'ethers';
 
 import { buildSingleSignerHanko, prepareSignedBatch } from '../../../hanko/batch';
+import { hashDisputeProofHankoPayload } from '../../../hanko/onchain-domain';
 import { computeAccountKey } from '../../../jurisdiction/adapter/events/contract-codec';
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import { createEmptyBatch, type JBatch } from '../../../jurisdiction/machine/batch';
@@ -11,7 +12,6 @@ import { encodeInt512 } from '../../../protocol/crypto/abi-money';
 // as a FIFO debt to the creditor. No mock, no storage write.
 export type DisputeParty = { wallet: { privateKey: string }; entityId: string };
 
-const DISPUTE_PROOF = 1;
 const PROOF_BODY_ABI =
   'tuple(bytes32 watchSeed,uint32 leftResponseSeconds,uint32 rightResponseSeconds,tuple(int256 high,uint256 low)[] offdeltas,uint256[] tokenIds,tuple(address transformerAddress,bytes encodedBatch,tuple(uint256 deltaIndex,uint256 rightAllowance,uint256 leftAllowance)[] allowances)[] transformers)';
 const ABI = ethers.AbiCoder.defaultAbiCoder();
@@ -48,10 +48,10 @@ export const buildStartAndAccept = (input: StartAndAcceptInput): { start: JBatch
   const watchSeed = `0x${input.seedByte.repeat(32)}`;
   const proofbody = { watchSeed, leftResponseSeconds: 15n, rightResponseSeconds: 15n, offdeltas: [encodeInt512(input.offdelta)], tokenIds: [input.tokenId], transformers: [] };
   const proofbodyHash = ethers.keccak256(ABI.encode([PROOF_BODY_ABI], [proofbody]));
-  const startHash = ethers.keccak256(ABI.encode(
-    ['uint8', 'uint256', 'address', 'bytes', 'uint256', 'bool', 'bytes32', 'bytes32'],
-    [DISPUTE_PROOF, chainId, depository, computeAccountKey(debtor.entityId, creditor.entityId), disputeNonce, true, proofbodyHash, watchSeed],
-  ));
+  const startHash = hashDisputeProofHankoPayload(
+    { chainId, depositoryAddress: depository },
+    computeAccountKey(debtor.entityId, creditor.entityId), disputeNonce, true, proofbodyHash, watchSeed,
+  );
   const start = createEmptyBatch();
   start.disputeStarts.push({
     counterentity: debtor.entityId,
@@ -119,10 +119,10 @@ export const counterShortfallDispute = async (
   const initial = shortfallProof(started.offdelta, started.seedByte, tokenId);
   const next = shortfallProof(counter.offdelta, counter.seedByte, tokenId);
   const proposerIsLeft = false;
-  const counterHash = ethers.keccak256(ABI.encode(
-    ['uint8', 'uint256', 'address', 'bytes', 'uint256', 'bool', 'bytes32', 'bytes32'],
-    [DISPUTE_PROOF, chainId, depository, computeAccountKey(debtor.entityId, creditor.entityId), counterNonce, proposerIsLeft, next.proofbodyHash, next.watchSeed],
-  ));
+  const counterHash = hashDisputeProofHankoPayload(
+    { chainId, depositoryAddress: depository },
+    computeAccountKey(debtor.entityId, creditor.entityId), counterNonce, proposerIsLeft, next.proofbodyHash, next.watchSeed,
+  );
   const batch = createEmptyBatch();
   batch.counterDisputes.push({
     counterentity: creditor.entityId,
@@ -159,10 +159,10 @@ export const startShortfallDispute = async (
   const watchSeed = `0x${seedByte.repeat(32)}`;
   const proofbody = { watchSeed, leftResponseSeconds: 15n, rightResponseSeconds: 15n, offdeltas: [encodeInt512(offdelta)], tokenIds: [tokenId], transformers: [] };
   const proofbodyHash = ethers.keccak256(ABI.encode([PROOF_BODY_ABI], [proofbody]));
-  const startHash = ethers.keccak256(ABI.encode(
-    ['uint8', 'uint256', 'address', 'bytes', 'uint256', 'bool', 'bytes32', 'bytes32'],
-    [DISPUTE_PROOF, chainId, depository, computeAccountKey(debtor.entityId, creditor.entityId), disputeNonce, true, proofbodyHash, watchSeed],
-  ));
+  const startHash = hashDisputeProofHankoPayload(
+    { chainId, depositoryAddress: depository },
+    computeAccountKey(debtor.entityId, creditor.entityId), disputeNonce, true, proofbodyHash, watchSeed,
+  );
   const start = createEmptyBatch();
   start.disputeStarts.push({
     counterentity: debtor.entityId,

@@ -339,19 +339,19 @@ export const advanceEntityCommandNonce = (
   };
 };
 
-export const buildSignedEntityCommand = (
+export const buildUnsignedEntityCommand = (
   env: EntityRuntimeContext,
   state: EntityState,
   authorSignerId: string,
   txs: EntityTx[],
-): SignedEntityCommandV1 => {
+): EntityCommandBody => {
   assertEntityCommandTxs(txs);
   const board = resolveEntityCommandBoard(env, state);
   const author = resolveEntityCommandAuthor(env, state, authorSignerId, board);
   const signerId = author.signerId;
   assertEntityCommandAuthorBindings(signerId, txs);
   assertIndividualEntityCommandTxs(txs);
-  const unsigned: EntityCommandBody = {
+  return {
     version: 1,
     entityId: canonicalEntityCommandEntityId(state.entityId),
     stackKey: getEntityCommandStackKey(state),
@@ -363,13 +363,22 @@ export const buildSignedEntityCommand = (
     txsHash: hashEntityCommandTxs(txs),
     txs: structuredClone(txs),
   };
+};
+
+export const buildSignedEntityCommand = (
+  env: EntityRuntimeContext,
+  state: EntityState,
+  authorSignerId: string,
+  txs: EntityTx[],
+): SignedEntityCommandV1 => {
+  const unsigned = buildUnsignedEntityCommand(env, state, authorSignerId, txs);
   return {
     ...unsigned,
-    signature: signAccountFrame(env, signerId, hashEntityCommand(unsigned)).toLowerCase(),
+    signature: signAccountFrame(env, unsigned.authorSignerId, hashEntityCommand(unsigned)).toLowerCase(),
   };
 };
 
-const materializeLocallyAuthoredEntityTx = (
+export const materializeEntityCommandTx = (
   env: EntityRuntimeContext,
   state: EntityState,
   tx: EntityTx,
@@ -431,7 +440,7 @@ export const prepareLocallyAuthoredEntityTxs = (
     userRun = [];
     userRunKind = null;
   };
-  const materializedTxs = txs.map(tx => materializeLocallyAuthoredEntityTx(env, state, tx));
+  const materializedTxs = txs.map(tx => materializeEntityCommandTx(env, state, tx));
   for (const tx of mergeEntityCommandTransactions(materializedTxs)) {
     if (tx.type === 'entityCommand') {
       flushUserRun();

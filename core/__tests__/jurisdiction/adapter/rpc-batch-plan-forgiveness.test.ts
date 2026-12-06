@@ -25,7 +25,7 @@ const seal = (forgiveDebtsInTokenIds: number[], sig: string) => {
     sig,
     nonce: 1,
   });
-  const encodedBatch = encodeJBatch(batch);
+  const encodedBatch = encodeJBatch(entityId, batch);
   return {
     type: 'batch' as const,
     entityId,

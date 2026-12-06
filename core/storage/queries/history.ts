@@ -4,12 +4,14 @@ import {
   dedupeRuntimeActivityEvents,
 } from '../../api/public/activity-history';
 import { findAccountByCounterparty } from '../../account/state/account-lookup';
+import { hashAccountFrameCertificate } from '../../account/consensus/frame/certificate';
 import { computeFrameHash } from '../../account/consensus/frame/hash';
 import { verifyCanonicalHanko } from '../../hanko/claims';
-import { HankoValidationError } from '../../hanko/codec';
+import { asHankoBytes32, HankoValidationError } from '../../hanko/codec';
 import { getEntityReplicaById } from '../../entity/replica/replica-lookup';
+import { toLowerAddressOrNull } from '../../protocol/crypto/address-cache';
 import type { RuntimeReplica, RoutedEntityInput } from '../../runtime/types';
-import type { AccountAckFrame, AccountFrame, AccountFrameProposal, AccountInput, AccountTx } from '../../types/account';
+import type { AccountAckFrame, AccountFrame, AccountFrameProposal, AccountInput, AccountStateDomain, AccountTx } from '../../types/account';
 import type { FrameLogEntry } from '../../types/logging';
 import type {
   PersistedActivityJournal,
@@ -96,9 +98,20 @@ type AccountHistoryOptions = {
   requireLazyCertificate?: boolean;
 };
 
-const verifyLazyFrameHanko = (hanko: string | undefined, digest: string, entityId: string): boolean => {
+const verifyLazyFrameHanko = (
+  hanko: string | undefined,
+  domain: AccountStateDomain,
+  input: AccountInput,
+  height: number,
+  frameHash: string,
+): boolean => {
   if (!hanko) return false;
   try {
+    const entityId = asHankoBytes32(normalize(input.fromEntityId), 'FRAME_CERTIFICATE_ENTITY');
+    const counterpartyId = asHankoBytes32(normalize(input.toEntityId), 'FRAME_CERTIFICATE_COUNTERPARTY');
+    const digest = hashAccountFrameCertificate(
+      domain, entityId, counterpartyId, height, asHankoBytes32(frameHash, 'FRAME_CERTIFICATE_HASH'),
+    );
     verifyCanonicalHanko({ hanko, digest, expectedTargetEntityId: entityId });
     return true;
   } catch (error) {
@@ -141,8 +154,9 @@ const ackOf = (input: AccountInput): AccountAckFrame | null =>
       ? input.ack ?? null
       : null;
 
-const accountFrameIdentity = (height: number, frameHash: string): string =>
-  `${height}:${normalize(frameHash)}`;
+// Both sides must certify the same stack as well as the same frame identity.
+const accountFrameHistoryKey = (domain: AccountStateDomain, height: number, frameHash: string): string =>
+  `${domain.chainId}:${domain.depositoryAddress}:${height}:${normalize(frameHash)}`;
 
 const accountInputsOf = (
   envelopes: readonly RoutedEntityInput[],
@@ -217,14 +231,16 @@ const readAccountFrameHistoryRecords = async (
     for (const { envelope, input } of inputs) {
       const side = accountInputSide(envelope, input, entityId, counterpartyId);
       if (!side) continue;
-      const sender = side === 'owner' ? normalize(entityId) : normalize(counterpartyId);
+      const depositoryAddress = toLowerAddressOrNull(input.domain.depositoryAddress);
+      if (!depositoryAddress) continue;
+      const domain = { chainId: input.domain.chainId, depositoryAddress };
       const ack = ackOf(input);
       if (
         ack &&
         ack.height <= maxAccountHeight &&
-        (!opts?.requireLazyCertificate || verifyLazyFrameHanko(ack.frameHanko, ack.frameHash, sender))
+        (!opts?.requireLazyCertificate || verifyLazyFrameHanko(ack.frameHanko, domain, input, ack.height, ack.frameHash))
       ) {
-        const identity = accountFrameIdentity(ack.height, ack.frameHash);
+        const identity = accountFrameHistoryKey(domain, ack.height, ack.frameHash);
         if (!acknowledgements[side].has(identity)) {
           acknowledgements[side].set(identity, {
             runtimeHeight,
@@ -239,10 +255,10 @@ const readAccountFrameHistoryRecords = async (
       if (
         opts?.requireLazyCertificate &&
         (computeFrameHash(frame) !== frame.stateHash ||
-          !verifyLazyFrameHanko(proposal.frameHanko, frame.stateHash, sender))
+          !verifyLazyFrameHanko(proposal.frameHanko, domain, input, frame.height, frame.stateHash))
       )
         continue;
-      const identity = accountFrameIdentity(frame.height, frame.stateHash);
+      const identity = accountFrameHistoryKey(domain, frame.height, frame.stateHash);
       if (!proposals.has(`${side}:${identity}`)) {
         proposals.set(`${side}:${identity}`, {
           identity,

@@ -146,7 +146,7 @@ describe('Depository current-debt forgiveness', () => {
         nonce: 1n,
       }],
     });
-    const encodedBatch = encodeBatch(batch);
+    const encodedBatch = encodeBatch(left.entityId, batch);
     const batchHash = await computeDepositoryBatchHash(harness, encodedBatch, 1n);
     const hanko = buildSingleSignerHanko(left.entityId, batchHash, left.privateKey);
 

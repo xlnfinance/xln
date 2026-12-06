@@ -244,12 +244,13 @@ test.each(['exact', 'nonce', 'role', 'body', 'hash'] as const)(
     from: signer, jurisdictionRef: jurisdiction.name, event,
     observedAt: 1, blockNumber: 1, blockHash: entity('ab'),
   }, env);
-  expect(encodeJBatch(replayed.newState.jBatchState!.batch)).toBe(encodeJBatch(result.newState.jBatchState!.batch));
+  const encoded = encodeJBatch(result.newState.entityId, result.newState.jBatchState!.batch);
+  expect(encodeJBatch(replayed.newState.entityId, replayed.newState.jBatchState!.batch)).toBe(encoded);
   const expected = createEmptyBatch();
   expected.disputeFinalizations.push({
     counterentity: peer, initialNonce: 8, finalNonce: 8, proposerIsLeft: true,
     initialProofbodyHash: pending.proofBodyHash, finalProofbody: body,
     starterArguments: '0x', otherArguments: '0x', sig: '0x', startedByLeft: false, cooperative: false,
   });
-  expect(encodeJBatch(result.newState.jBatchState!.batch)).toBe(encodeJBatch(expected));
+  expect(encoded).toBe(encodeJBatch(owner, expected));
 });

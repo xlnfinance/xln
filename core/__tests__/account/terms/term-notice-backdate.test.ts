@@ -19,6 +19,7 @@ import { createAccountJClaimSession } from '../../../account/j-claims/j-claim-se
 import { applyAccountInput } from '../../../account/consensus';
 import { ACCOUNT_NETWORK_ALLOWANCE_MS } from '../../../account/consensus/constants';
 import { getAccountFrameStructuralError } from '../../../account/consensus/frame/hash';
+import { hashAccountFrameCertificate } from '../../../account/consensus/frame/certificate';
 
 const policy = (version: number, baseFee: bigint, noticePeriodSeconds = 2): AccountTx => ({
   type: 'rebalance_policy',
@@ -145,10 +146,16 @@ test('authenticated receiver rejects, restarts, accepts re-proposal and retries 
   let account = makeAccount(right.entityId, left.entityId);
   const signedContext = createAccountConsensusContext(env);
   const clock = { ...receiverClock(40_001), verifyHanko: signedContext.verifyHanko };
+  const certifyFrame = async (signer: typeof left, peer: typeof right, frame: AccountReplica['currentFrame']) => {
+    const digest = hashAccountFrameCertificate(account.state.domain, signer.entityId, peer.entityId, frame.height, frame.stateHash);
+    const [hanko] = await signEntityHashes(env, signer.entityId, signer.signerId, [digest]);
+    if (!hanko) throw new Error('notice frame certificate missing');
+    return hanko;
+  };
   const inputFor = async (frame: AccountReplica['currentFrame']): Promise<AccountInput> => ({
     kind: 'ack_frame', fromEntityId: left.entityId, toEntityId: right.entityId,
     domain: account.state.domain, disputeConfig: account.state.disputeConfig, watchSeed: account.state.watchSeed,
-    proposal: { frame, frameHanko: (await signEntityHashes(env, left.entityId, left.signerId, [frame.stateHash]))[0]! },
+    proposal: { frame, frameHanko: await certifyFrame(left, right, frame) },
   });
   const certify = async (frame: AccountReplica['currentFrame']) => {
     await commitAccountFrameTransition({
@@ -157,8 +164,8 @@ test('authenticated receiver rejects, restarts, accepts re-proposal and retries 
     });
     account.currentFrame = frame;
     account.currentHeight = frame.height;
-    account.currentFrameHanko = (await signEntityHashes(env, right.entityId, right.signerId, [frame.stateHash]))[0]!;
-    account.counterpartyFrameHanko = (await signEntityHashes(env, left.entityId, left.signerId, [frame.stateHash]))[0]!;
+    account.currentFrameHanko = await certifyFrame(right, left, frame);
+    account.counterpartyFrameHanko = await certifyFrame(left, right, frame);
   };
   await certify(await makeFrame(account, [policy(1, 10n)], 1000));
   const stale = await inputFor(await makeFrame(account, [policy(2, 30n)], 2000));

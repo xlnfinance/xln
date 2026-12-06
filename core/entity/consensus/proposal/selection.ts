@@ -39,6 +39,8 @@ export type EntityProposalSelectionOptions = {
   trustedLocalCrossJurisdiction: boolean;
   trustedLocalEntityTxs: EntityTx[];
   accountWorkOnly: boolean;
+  externalSigning?: boolean;
+  externalJEvent?: Extract<EntityTx, { type: 'j_event' }>;
   /** Runtime-authenticated atomic AccountInput that this staged frame must evaluate. */
   requiredEntityTx?: EntityTx;
   checkpoint(label: string): void;
@@ -48,21 +50,22 @@ const addCertifiedJRange = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
   authorityReplica: EntityReplica,
-  trustedLocalCrossJurisdiction: boolean,
   certificate: NonNullable<ReturnType<typeof buildJPrefixCertificate>>,
+  options: Pick<EntityProposalSelectionOptions, 'trustedLocalCrossJurisdiction' | 'externalJEvent'>,
 ): Extract<EntityTx, { type: 'j_event' }> | null => {
   if (!replica.jPrefixRound) return null;
   replica.jPrefixRound.certificate = certificate;
   if (certificate.selected.scannedThroughHeight <= replica.state.lastFinalizedJHeight) {
     return null;
   }
-  const certifiedRange = buildCertifiedJPrefixTx(
+  // The frame precheck verifies the external signature against this same certificate.
+  const certifiedRange = options.externalJEvent ?? buildCertifiedJPrefixTx(
     env,
     authorityReplica,
     certificate,
     getReplicaProposalLeader(authorityReplica).activeValidatorId,
   );
-  if (!trustedLocalCrossJurisdiction) {
+  if (!options.trustedLocalCrossJurisdiction) {
     replica.mempool = prioritizeScheduledWakeTransactions([
       certifiedRange,
       ...replica.mempool.filter(tx => tx.type !== 'j_event'),
@@ -112,20 +115,16 @@ export const selectEntityProposal = async (
     options.localCanPropose && replica.jPrefixRound
       ? buildJPrefixCertificate(authorityReplica.state, replica.jPrefixRound.attestations)
       : null;
-  const certifiedJRange = proposalJPrefixCertificate
-    ? addCertifiedJRange(
-        env,
-        replica,
-        authorityReplica,
-        options.trustedLocalCrossJurisdiction,
-        proposalJPrefixCertificate,
-      )
+  const jPrefixSignatureRequired = options.externalSigning && !options.externalJEvent && proposalJPrefixCertificate
+    && proposalJPrefixCertificate.selected.scannedThroughHeight > replica.state.lastFinalizedJHeight;
+  const certifiedJRange = proposalJPrefixCertificate && !jPrefixSignatureRequired
+    ? addCertifiedJRange(env, replica, authorityReplica, proposalJPrefixCertificate, options)
     : null;
   const jPrefixProposalBlocked =
-    options.localCanPropose &&
+    jPrefixSignatureRequired || (options.localCanPropose &&
     !proposalJPrefixCertificate &&
     (entityRequiresJPrefixCertificate(authorityReplica.state) ||
-      hasPendingLocalJEvent(replica.state, replica.jHistory));
+      hasPendingLocalJEvent(replica.state, replica.jHistory)));
   if (options.localCanPropose) dropLocallyRefusedJAnchors(replica);
   const shouldRollFrozenBaseJPrefixRound = isFrozenBaseJPrefixRollAuthorized(
     replica,
@@ -148,7 +147,9 @@ export const selectEntityProposal = async (
       : {
           txs: [],
           currentAuthorityReady: false,
-          ...(jPrefixProposalBlocked ? { reason: 'J_PREFIX_QUORUM_REQUIRED' } : {}),
+          ...(jPrefixProposalBlocked
+            ? { reason: jPrefixSignatureRequired ? 'J_PREFIX_SIGNATURE_REQUIRED' : 'J_PREFIX_QUORUM_REQUIRED' }
+            : {}),
         };
   options.checkpoint('selection');
 

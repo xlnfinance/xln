@@ -173,9 +173,9 @@ contract LifecycleTest is XlnFixture {
   }
 
   function _expectE3(uint256 actor, Batch memory b) internal {
-    bytes memory encoded = abi.encode(b);
+    bytes memory encoded = abi.encode(entity[actor], b);
     uint256 nonce = dep.entityNonces(entity[actor]) + 1;
-    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce);
+    bytes32 h = XlnHanko.batchHash(entity[actor], address(dep), encoded, nonce);
     vm.expectRevert(bytes4(keccak256("E3()")));
     dep.processBatch(encoded, _hanko(actor, h), nonce);
   }
@@ -322,9 +322,9 @@ contract LifecycleTest is XlnFixture {
       receivingEntity: bytes32(uint256(uint160(caller))), tokenId: T, amount: 300
     });
 
-    bytes memory encoded = abi.encode(b);
+    bytes memory encoded = abi.encode(entity[0], b);
     uint256 nonce = dep.entityNonces(entity[0]) + 1;
-    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce);
+    bytes32 h = XlnHanko.batchHash(entity[0], address(dep), encoded, nonce);
     vm.prank(caller);
     dep.processBatch(encoded, _hanko(0, h), nonce);
 
@@ -387,9 +387,9 @@ contract LifecycleTest is XlnFixture {
       entity: entity[actor], contractAddress: address(erc20), externalTokenId: 0,
       tokenType: 0, internalTokenId: T, amount: type(uint256).max
     });
-    bytes memory encoded = abi.encode(b);
+    bytes memory encoded = abi.encode(entity[actor], b);
     uint256 nonce = dep.entityNonces(entity[actor]) + 1;
-    bytes memory hanko = _hanko(actor, XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce));
+    bytes memory hanko = _hanko(actor, XlnHanko.batchHash(entity[actor], address(dep), encoded, nonce));
     vm.prank(signer[actor]);
     dep.processBatch(encoded, hanko, nonce);
     assertEq(erc20.balanceOf(address(dep)), type(uint256).max, "full ERC20 backing");
@@ -755,9 +755,9 @@ contract LifecycleTest is XlnFixture {
 
     // Too early: the starter must leave the full signed response sum for the
     // counterparty to reveal a newer state.
-    bytes memory encoded = abi.encode(fin);
+    bytes memory encoded = abi.encode(entity[0], fin);
     uint256 bn = dep.entityNonces(entity[0]) + 1;
-    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, bn);
+    bytes32 bh = XlnHanko.batchHash(entity[0], address(dep), encoded, bn);
     vm.expectRevert();
     dep.processBatch(encoded, _hanko(0, bh), bn);
 
@@ -780,9 +780,9 @@ contract LifecycleTest is XlnFixture {
     Batch memory fin = _timeoutFinalize(1, nonce, pbHash, seed, 400, startedByLeft);
     assertTrue(_submit(0, fin));
 
-    bytes memory encoded = abi.encode(fin);
+    bytes memory encoded = abi.encode(entity[0], fin);
     uint256 bn = dep.entityNonces(entity[0]) + 1;
-    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, bn);
+    bytes32 bh = XlnHanko.batchHash(entity[0], address(dep), encoded, bn);
     vm.expectRevert(); // E5 — no active dispute
     dep.processBatch(encoded, _hanko(0, bh), bn);
   }
@@ -811,9 +811,9 @@ contract LifecycleTest is XlnFixture {
       starterCounterProofCommitment: bytes32(0)
     });
 
-    bytes memory encoded = abi.encode(b);
+    bytes memory encoded = abi.encode(me, b);
     uint256 bn = dep.entityNonces(me) + 1;
-    bytes32 bh = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, bn);
+    bytes32 bh = XlnHanko.batchHash(me, address(dep), encoded, bn);
     vm.expectRevert(); // E6 — dispute in progress
     dep.processBatch(encoded, _hanko(0, bh), bn);
   }

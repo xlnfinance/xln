@@ -4,14 +4,26 @@ pragma solidity ^0.8.24;
 import "./Types.sol";
 
 library HankoEncoding {
+  bytes32 private constant EIP712_DOMAIN_TYPEHASH =
+    keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
+  bytes32 private constant DEPOSITORY_BATCH_TYPEHASH =
+    keccak256("DepositoryBatch(bytes32 entityId,uint256 nonce,bytes32 encodedBatchHash)");
+  bytes32 private constant ACCOUNT_DISPUTE_PROOF_TYPEHASH =
+    keccak256("AccountDisputeProof(bytes accountKey,uint256 nonce,bool proposerIsLeft,bytes32 proofBodyHash,bytes32 watchSeed)");
+
+  function depositoryDomainSeparator(uint256 chainId, address contractAddress) internal pure returns (bytes32) {
+    return keccak256(abi.encode(EIP712_DOMAIN_TYPEHASH, keccak256("XLN"), keccak256("1"), chainId, contractAddress));
+  }
+
   function encodeBatch(
-    bytes32 domainSeparator,
+    bytes32 entityId,
     uint256 chainId,
     address contractAddress,
     bytes memory encodedBatch,
     uint256 nonce
   ) internal pure returns (bytes memory) {
-    return abi.encodePacked(domainSeparator, chainId, contractAddress, encodedBatch, nonce);
+    bytes32 structHash = keccak256(abi.encode(DEPOSITORY_BATCH_TYPEHASH, entityId, nonce, keccak256(encodedBatch)));
+    return abi.encodePacked(hex"1901", depositoryDomainSeparator(chainId, contractAddress), structHash);
   }
 
   function encodeCooperativeUpdate(
@@ -42,16 +54,17 @@ library HankoEncoding {
     bytes32 proofbodyHash,
     bytes32 watchSeed
   ) internal pure returns (bytes memory) {
-    return abi.encode(
-      MessageType.DisputeProof,
-      chainId,
-      contractAddress,
-      accountKey,
+    // Both sides share an account key. The role and nonce bind a proof to its
+    // dispute transition, so a valid signature cannot certify the other side.
+    bytes32 structHash = keccak256(abi.encode(
+      ACCOUNT_DISPUTE_PROOF_TYPEHASH,
+      keccak256(accountKey),
       nonce,
       proposerIsLeft,
       proofbodyHash,
       watchSeed
-    );
+    ));
+    return abi.encodePacked(hex"1901", depositoryDomainSeparator(chainId, contractAddress), structHash);
   }
 
   function encodeFinalDisputeProof(

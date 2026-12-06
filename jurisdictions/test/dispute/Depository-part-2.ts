@@ -1,4 +1,4 @@
-import { hashCooperativeUpdateHankoPayload, type CooperativeUpdateDiff } from '../../../core/hanko/onchain-domain.ts';
+import { hashCooperativeUpdateHankoPayload, hashDisputeProofHankoPayload, type CooperativeUpdateDiff } from '../../../core/hanko/onchain-domain.ts';
 import { encodeInt512, decodeUint768, encodeSignedAmount } from '../../../core/protocol/crypto/abi-money.ts';
 import { PROOF_BODY_ABI } from '../../../core/protocol/dispute/proof-body.ts';
 import { expect } from 'chai';
@@ -33,7 +33,6 @@ import {
 const abi = ethers.AbiCoder.defaultAbiCoder();
 
 
-const DISPUTE_PROOF = 1;
 
 const COOPERATIVE_DISPUTE_PROOF = 3;
 
@@ -79,7 +78,7 @@ async function signDepositoryBatch(
   batch: Record<string, unknown>,
   nonce?: bigint,
 ): Promise<{ encodedBatch: string; hankoData: string; nonce: bigint; batchHash: string }> {
-  const encodedBatch = encodeBatch(batch);
+  const encodedBatch = encodeBatch(entityId, batch);
   const nextNonce = nonce ?? (await depository.entityNonces(entityId)) + 1n;
   const batchHash = await computeDepositoryBatchHash(depository, encodedBatch, nextNonce);
   return {
@@ -132,11 +131,9 @@ async function disputeProofHash(
   proposerIsLeft = false,
 ): Promise<string> {
   const chainId = (await ethers.provider.getNetwork()).chainId;
-  return ethers.keccak256(
-    abi.encode(
-      ['uint8', 'uint256', 'address', 'bytes', 'uint256', 'bool', 'bytes32', 'bytes32'],
-      [DISPUTE_PROOF, chainId, await depository.getAddress(), accountKey, nonce, proposerIsLeft, proofbodyHash, watchSeed],
-    ),
+  return hashDisputeProofHankoPayload(
+    { chainId, depositoryAddress: await depository.getAddress() },
+    accountKey, nonce, proposerIsLeft, proofbodyHash, watchSeed,
   );
 }
 

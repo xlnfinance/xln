@@ -3,7 +3,8 @@
  * replaying any transaction. This phase never mutates live Account state.
  */
 
-import type { AccountFrame, AccountInput, AccountReplica } from '../../../types/account';
+import type { AccountFrame, AccountInput, AccountReplica, AccountStateDomain } from '../../../types/account';
+import { hashAccountFrameCertificate } from '../frame/certificate';
 import { createStructuredLogger, shortId } from '../../../support/logger';
 import { HEAVY_LOGS } from '../../../support/debug-flags';
 import { getAccountFrameStructuralError } from '../frame/hash';
@@ -34,6 +35,7 @@ export type IncomingFramePreflightResult =
   | { kind: 'return'; result: HandleAccountInputResult };
 
 const verifyIncomingFrameHanko = async (
+  domain: AccountStateDomain,
   input: AccountInput,
   receivedFrame: AccountFrame,
   events: string[],
@@ -53,11 +55,14 @@ const verifyIncomingFrameHanko = async (
     height: receivedFrame.height,
     from: shortId(input.fromEntityId),
   });
+  const digest = hashAccountFrameCertificate(
+    domain, input.fromEntityId, input.toEntityId, receivedFrame.height, receivedFrame.stateHash,
+  );
   const { valid, entityId: recoveredEntityId } = await timePerfPhase(
     'account.verify.frameHanko',
     () => securityContext.verifyHanko(
       hankoToVerify,
-      receivedFrame.stateHash,
+      digest,
       input.fromEntityId,
       securityContext.counterpartyCertifiedBoard
         ? {
@@ -306,7 +311,7 @@ export const preflightIncomingAccountFrame = async (
   const txAdmissionError = validateIncomingFrameTxAdmission(receivedFrame, events);
   if (txAdmissionError) return { kind: 'return', result: txAdmissionError };
 
-  const hankoError = await verifyIncomingFrameHanko(input, receivedFrame, events, securityContext);
+  const hankoError = await verifyIncomingFrameHanko(account.state.domain, input, receivedFrame, events, securityContext);
   if (hankoError) return { kind: 'return', result: hankoError };
 
   const deadlineError = validateIncomingFrameDeadline(

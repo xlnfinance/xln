@@ -5,7 +5,7 @@ import { generateLazyEntityId } from '../../../entity/factory';
 import { applyJEvent } from '../../../entity/tx/j-events';
 import { buildJHistoryRangeRuntimeInput } from '../../../jurisdiction/adapter/events/history-ingress';
 import { canonicalJurisdictionEventsHash } from '../../../jurisdiction/machine/event-observation';
-import { buildJEventRangeDigest, canonicalJEventRangeHash } from '../../../jurisdiction/machine/history-consensus';
+import { canonicalJEventRangeHash, computeJEventRangeDigest } from '../../../jurisdiction/machine/history-consensus';
 import { assertFrameJPrefix, buildLocalJPrefixAttestation } from '../../../jurisdiction/machine/history/j-prefix-consensus';
 import { recordValidatorJHistory } from '../../../jurisdiction/machine/local-history';
 import { markLocalJAuthorityRuntimeTx } from '../../../jurisdiction/machine/registration-evidence';
@@ -245,7 +245,7 @@ describe('overlapping finalized J-range consensus', () => {
     crossingTx.data = {
       ...crossingTx.data,
       ...crossingUnsigned,
-      signature: signAccountFrame(env, leaderId, buildJEventRangeDigest({
+      signature: signAccountFrame(env, leaderId, computeJEventRangeDigest(jurisdictionRef, {
         entityId,
         signerId: leaderId,
         ...crossingUnsigned,

@@ -1,4 +1,5 @@
-import { keccakBytesHash } from '../../protocol/crypto/keccak-text';
+import { concat, TypedDataEncoder } from 'ethers';
+import { keccakBytesHash, keccakHexHash } from '../../protocol/crypto/keccak-text';
 import { deriveDelta } from '../../account/utils';
 import { getAccountPerspective } from '../../account/state/perspective';
 import type { EntityState } from '../types';
@@ -255,6 +256,26 @@ export const buildEntityProfileDescriptor = (
 export const computeEntityProfileDescriptorHash = (descriptor: EntityProfileDescriptor): string =>
   keccakBytesHash(encodeCanonicalConsensusBytes(descriptor));
 
+const profileCertificateDomain = { name: 'XLN', version: '1' };
+const profileCertificateDomainHash = TypedDataEncoder.hashDomain(profileCertificateDomain);
+const profileCertificateEncoder = TypedDataEncoder.from({
+  EntityProfileCertificate: [
+    { name: 'entityId', type: 'bytes32' },
+    { name: 'descriptorHash', type: 'bytes32' },
+  ],
+});
+
+const profileCertificateMessage = (entityId: string, descriptorHash: string) => ({ entityId, descriptorHash });
+
+// The descriptor commits the advertised stack. Transplanting a certificate to
+// a different descriptor or Entity must fail before checking board authority.
+export const hashEntityProfileCertificate = (entityId: string, descriptorHash: string): string =>
+  keccakHexHash(concat([
+    '0x1901',
+    profileCertificateDomainHash,
+    profileCertificateEncoder.hash(profileCertificateMessage(entityId, descriptorHash)),
+  ]));
+
 /**
  * The descriptor walks every Account; the hub rebuilt it four times per
  * R-frame (before/after apply, dispatch witness check, gossip). Committed
@@ -264,7 +285,7 @@ export const computeEntityProfileDescriptorHash = (descriptor: EntityProfileDesc
 type ProfileHashMemo = { accounts: unknown; profile: unknown; hubConfig: unknown; config: unknown; key: unknown; hash: string };
 const profileHashMemos = new RecencyMemo<EntityState, ProfileHashMemo>(256);
 
-export const computeEntityProfileHash = (state: EntityState): string => {
+const computeStateProfileDescriptorHash = (state: EntityState): string => {
   const accounts = state.accounts;
   const cacheable = accounts instanceof PersistentEntityAccountMap;
   const memo = cacheable ? profileHashMemos.get(state) : undefined;
@@ -289,6 +310,15 @@ export const computeEntityProfileHash = (state: EntityState): string => {
   }
   return hash;
 };
+
+export const computeEntityProfileHash = (state: EntityState): string =>
+  hashEntityProfileCertificate(state.entityId, computeStateProfileDescriptorHash(state));
+
+export const getEntityProfileCertificateTypedData = (state: EntityState) => ({
+  domain: { ...profileCertificateDomain },
+  types: profileCertificateEncoder.types,
+  message: profileCertificateMessage(state.entityId, computeStateProfileDescriptorHash(state)),
+});
 
 export const buildChangedEntityProfileHashToSign = (
   state: EntityState,

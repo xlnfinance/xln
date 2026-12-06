@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { hashAccountInputFrameCertificate } from '../../../account/consensus/frame/certificate';
 
 import { attachHankoWitnessToOutputs } from '../../../entity/consensus/input/hanko-witness';
 import type { EntityOutput } from '../../../entity/types';
@@ -30,7 +31,7 @@ test('post-commit Hanko attachment isolates a readonly Account output payload', 
   expect(attachHankoWitnessToOutputs(
     [output],
     [],
-    new Map([[frameHash, {
+    new Map([[hashAccountInputFrameCertificate(input, input.ack.height, frameHash), {
       hanko,
       type: 'accountFrame',
       entityHeight: 1,

@@ -145,9 +145,9 @@ export const reportCompletedRun = async (
   )
     throw new Error('USDC_EXECUTION_RUN_NOT_FULLY_SETTLED');
   if (!cover.batch || !exit.batch) throw new Error('USDC_EXECUTION_RUN_TARGET_BATCH_MISSING');
-  const paid = decodeJBatch(exit.batch.encoded).reserveToExternalToken[0]!.amount;
+  const paid = decodeJBatch(exit.batch.encoded).batch.reserveToExternalToken[0]!.amount;
   if (
-    decodeJBatch(cover.batch.encoded).reserveToCollateral[0]!.pairs[0]!.amount !== paid ||
+    decodeJBatch(cover.batch.encoded).batch.reserveToCollateral[0]!.pairs[0]!.amount !== paid ||
     paid < 850_000n ||
     1_000_000n - paid > 150_000n ||
     paid > route.target.amount

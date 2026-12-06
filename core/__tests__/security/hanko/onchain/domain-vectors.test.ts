@@ -6,9 +6,10 @@ import {
   ONCHAIN_HANKO_GOLDEN_ACTION_RECEIPT,
   ONCHAIN_HANKO_GOLDEN_HASHES,
   ONCHAIN_HANKO_GOLDEN_PAYLOADS,
+  ONCHAIN_HANKO_VECTOR,
 } from '../../../../../tests/fixtures/onchain-hanko-golden';
 
-import { computeBatchHankoHash } from '../../../../jurisdiction/machine/batch';
+import { computeBatchHankoHash, createEmptyBatch, encodeJBatch } from '../../../../jurisdiction/machine/batch';
 import {
   createDisputeProofHashWithNonce,
   createSettlementHashWithNonce,
@@ -102,7 +103,7 @@ describe('on-chain Hanko domain golden vectors', () => {
         PROOF_BODY_HASH,
         STARTER_ARGUMENTS_HASH,
       ),
-      batch: encodeDepositoryBatchHankoPayload(DOMAIN, '0x1234abcd', 8),
+      batch: encodeDepositoryBatchHankoPayload(DOMAIN, ONCHAIN_HANKO_VECTOR.encodedBatch, ONCHAIN_HANKO_VECTOR.batchNonce),
       watchtower: encodeWatchtowerCounterDisputeHankoPayload(DOMAIN, {
         towerAddress: TOWER,
         entityId: LEFT,
@@ -172,7 +173,9 @@ describe('on-chain Hanko domain golden vectors', () => {
   });
 
   test('pins Depository batch and watchtower Hanko payloads', () => {
-    expect(computeBatchHankoHash(8453n, DEPOSITORY, '0x1234abcd', 8n)).toBe(
+    const encodedBatch = encodeJBatch(LEFT, createEmptyBatch());
+    expect(encodedBatch).toBe(ONCHAIN_HANKO_VECTOR.encodedBatch);
+    expect(computeBatchHankoHash(CHAIN_ID, DEPOSITORY, encodedBatch, ONCHAIN_HANKO_VECTOR.batchNonce)).toBe(
       ONCHAIN_HANKO_GOLDEN_HASHES.batch,
     );
     expect(computeWatchtowerCounterDisputeAuthorizationHash(

@@ -7,6 +7,7 @@ import { keccak256, toUtf8Bytes } from 'ethers';
 import { batchOpCount, cloneJBatch } from '../../jurisdiction/machine/batch';
 import { safeStringify } from '../../protocol/serialization';
 import { getWallClockMs } from '../../support/time';
+import { getLiveJAdapter } from './live-jadapters';
 import {
   ENTITY_J_SUBMIT_RETRY_MS,
   isEntityActiveLeader,
@@ -201,6 +202,20 @@ export const hasInFlightJPreparation = (env: RuntimeReplica, tx: JTx): boolean =
   tx.type === 'batch' && !tx.data.runtimeSubmitAttempt?.rawTransaction
   && Boolean(env.infrastructure?.jPreparationTasks?.has(tx.data.runtimeSubmitAttempt?.attemptId ?? ''));
 
+export const isHostedEvmBatch = (env: RuntimeReplica, jurisdictionName: string, tx: JTx): boolean => {
+  const signer = env.infrastructure?.hostedWalletSignerId;
+  const mode = getLiveJAdapter(env, jurisdictionName)?.mode;
+  return Boolean(signer && tx.type === 'batch' && tx.data.signerId?.toLowerCase() === signer &&
+    tx.data.batch.externalTokenToReserve.length === 1 && batchOpCount(tx.data.batch) === 1 &&
+    env.state.jReplicas.get(jurisdictionName)?.watcherReceiptCommitment !== 'tron-rpc-attested' &&
+    (mode === undefined || mode === 'rpc'));
+};
+
+/** The wallet supplies the exact EVM wire. The local adapter owns publication
+ * only after that wire becomes part of the existing durable attempt. */
+export const awaitsHostedEvmWire = (env: RuntimeReplica, jurisdictionName: string, tx: JTx): boolean =>
+  tx.type === 'batch' && isHostedEvmBatch(env, jurisdictionName, tx) && !tx.data.runtimeSubmitAttempt?.rawTransaction;
+
 /**
  * Clock for post-commit due checks (governance retries, import backoff). Loop
  * readiness and the I/O it wakes for must read the same one: an empty frame
@@ -214,7 +229,7 @@ export const hasReadyCommittedJOutbox = (env: RuntimeReplica): boolean => {
   const now = jSubmitDueClockMs(env);
   for (const input of env.infrastructure?.pendingCommittedJOutbox ?? []) {
     for (const tx of input.jTxs) {
-      if (completedJSubmitAttempt(env, tx) || hasInFlightJPreparation(env, tx)) continue;
+      if (completedJSubmitAttempt(env, tx) || hasInFlightJPreparation(env, tx) || awaitsHostedEvmWire(env, input.jurisdictionName, tx)) continue;
       if (!isGovernanceJTx(tx) || governanceAttemptIsDue(tx, now)) return true;
     }
   }

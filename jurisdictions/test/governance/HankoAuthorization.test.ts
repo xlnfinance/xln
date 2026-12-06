@@ -148,7 +148,7 @@ describe("Hanko Authorization", function () {
     );
 
     await expect(
-      depository.processBatch(encodeBatch(emptyBatch()), emptyHanko, 1)
+      depository.processBatch(encodeBatch(ethers.ZeroHash, emptyBatch()), emptyHanko, 1)
     ).to.be.revertedWithCustomError(depository, "E4");
   });
 
@@ -187,7 +187,7 @@ describe("Hanko Authorization", function () {
       reserveToReserve: [{ receivingEntity: entity2Id, tokenId, amount: transferAmount }],
     });
 
-    const encodedBatch = encodeBatch(batch);
+    const encodedBatch = encodeBatch(entity1Id, batch);
     const entityNonce = await depository.entityNonces(entity1Id);
     const nextNonce = entityNonce + 1n;
     const batchHash = await computeDepositoryBatchHash(depository, encodedBatch, nextNonce);
@@ -216,7 +216,7 @@ describe("Hanko Authorization", function () {
     const batch = emptyBatch({
       reserveToReserve: [{ receivingEntity: entity2Id, tokenId, amount: 100n }],
     });
-    const encodedBatch = encodeBatch(batch);
+    const encodedBatch = encodeBatch(entity1Id, batch);
     const nextNonce = (await depository.entityNonces(entity1Id)) + 1n;
     const batchHash = await computeDepositoryBatchHash(depository, encodedBatch, nextNonce);
     const hankoData = buildHighSHanko(entity1Id, batchHash, deriveHardhatPrivateKey(1));
@@ -454,7 +454,7 @@ describe("Hanko Authorization", function () {
     const tokenId = 1;
     const recipient = addressEntityId(entity2.address);
     await mintListedReserve(depository, lazyId, tokenId, 300n);
-    const encoded = encodeBatch(emptyBatch({
+    const encoded = encodeBatch(lazyId, emptyBatch({
       reserveToReserve: [{ receivingEntity: recipient, tokenId, amount: 100n }],
     }));
     for (const [nonce, useRaw] of [[1n, true], [2n, false], [3n, true]] as const) {
@@ -475,7 +475,7 @@ describe("Hanko Authorization", function () {
     const { depository, entityProvider, entity1 } = await loadFixture(deployFixture);
     const privateKey = deriveHardhatPrivateKey(1);
     const lazyId = singleSignerLazyEntityId(entity1.address);
-    const encoded = encodeBatch(emptyBatch());
+    const encoded = encodeBatch(lazyId, emptyBatch());
     const nonce = 1n;
     const batchHash = await computeDepositoryBatchHash(depository, encoded, nonce);
     const signature = new ethers.SigningKey(privateKey).sign(ethers.getBytes(batchHash));

@@ -6,6 +6,7 @@ import {
   createDisputeProofHashWithNonce,
 } from '../../../protocol/dispute/proof-builder';
 import { encodeAccountStateValue } from '../../../account/commitment/state-root';
+import { hashDisputeProofHankoPayload } from '../../../hanko/onchain-domain';
 import { proofBodyHasPulls } from '../../../entity/tx/handlers/dispute/start-admission';
 import { encodeBuffer } from '../../../storage/codec/codec';
 import { INT512_MIN, INT512_MAX, UINT256_MAX } from '../../../protocol/boundary/integer-ranges';
@@ -137,11 +138,8 @@ describe('proof-builder dispute hash', () => {
       ['bytes32', 'bytes32'],
       [leftOriented.state.leftEntity, leftOriented.state.rightEntity],
     );
-    const expected = ethers.keccak256(
-      ethers.AbiCoder.defaultAbiCoder().encode(
-        ['uint256', 'uint256', 'address', 'bytes', 'uint256', 'bool', 'bytes32', 'bytes32'],
-        [1, HANKO_DOMAIN.chainId, DEPOSITORY, sortedKey, 1, true, PROOF_BODY_HASH, TEST_WATCH_SEED],
-      ),
+    const expected = hashDisputeProofHankoPayload(
+      HANKO_DOMAIN, sortedKey, 1, true, PROOF_BODY_HASH, TEST_WATCH_SEED,
     );
 
     expect(createDisputeProofHashWithNonce(leftOriented.state, PROOF_BODY_HASH, HANKO_DOMAIN, 1, true)).toBe(expected);

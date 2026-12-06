@@ -77,9 +77,9 @@ abstract contract XlnFixture is Test {
 
   /// @notice Submit `batch` authorized by actor `actorIndex` at its next nonce.
   function _submit(uint256 actorIndex, Batch memory batch) internal returns (bool) {
-    bytes memory encoded = abi.encode(batch);
+    bytes memory encoded = abi.encode(entity[actorIndex], batch);
     uint256 nonce = dep.entityNonces(entity[actorIndex]) + 1;
-    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce);
+    bytes32 h = XlnHanko.batchHash(entity[actorIndex], address(dep), encoded, nonce);
     dep.processBatch(encoded, _hanko(actorIndex, h), nonce);
     return true;
   }

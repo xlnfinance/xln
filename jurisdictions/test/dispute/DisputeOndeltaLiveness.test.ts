@@ -1,5 +1,6 @@
 import { encodeInt512, decodeInt512, decodeUint512, decodeUint768 } from '../../../core/protocol/crypto/abi-money.ts';
 import { PROOF_BODY_ABI } from '../../../core/protocol/dispute/proof-body.ts';
+import { hashDisputeProofHankoPayload } from '../../../core/hanko/onchain-domain.ts';
 import { expect } from 'chai';
 import hre from 'hardhat';
 import type { HardhatEthersSigner } from '@nomicfoundation/hardhat-ethers/signers.js';
@@ -21,7 +22,6 @@ import {
 const { ethers, networkHelpers } = await hre.network.getOrCreate('hardhat');
 const { loadFixture, mine, time } = networkHelpers;
 const abi = ethers.AbiCoder.defaultAbiCoder();
-const DISPUTE_PROOF = 1;
 const UINT256_MAX = (1n << 256n) - 1n;
 const MAX_MONEY = 1n << 200n; // Large test magnitude, not a protocol cap.
 const WATCH_SEED = ethers.keccak256(ethers.toUtf8Bytes('xln:ondelta-liveness'));
@@ -75,7 +75,7 @@ const processBatch = async (
   batch: Record<string, unknown>,
   gasLimit?: bigint,
 ) => {
-  const encoded = encodeBatch(batch);
+  const encoded = encodeBatch(sender.entityId, batch);
   const nonce = await depository.entityNonces(sender.entityId) + 1n;
   const hash = await computeDepositoryBatchHash(depository, encoded, nonce);
   const hanko = buildSingleSignerHanko(sender.entityId, hash, sender.privateKey);
@@ -95,10 +95,10 @@ const disputeProofHash = async (
   proposerIsLeft = false,
 ): Promise<string> => {
   const chainId = (await ethers.provider.getNetwork()).chainId;
-  return ethers.keccak256(abi.encode(
-    ['uint8', 'uint256', 'address', 'bytes', 'uint256', 'bool', 'bytes32', 'bytes32'],
-    [DISPUTE_PROOF, chainId, await depository.getAddress(), accountKey, nonce, proposerIsLeft, proofbodyHash, WATCH_SEED],
-  ));
+  return hashDisputeProofHankoPayload(
+    { chainId, depositoryAddress: await depository.getAddress() },
+    accountKey, nonce, proposerIsLeft, proofbodyHash, WATCH_SEED,
+  );
 };
 
 describe('dispute ondelta liveness', function () {

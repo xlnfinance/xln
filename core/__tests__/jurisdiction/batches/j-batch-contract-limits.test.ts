@@ -90,10 +90,10 @@ describe('j-batch contract limits', () => {
   test('ABI decode returns plain cloneable canonical data', () => {
     const batch = createEmptyBatch();
     batch.reserveToReserve.push({ receivingEntity: `0x${'ab'.repeat(32)}`, tokenId: 1, amount: 2n });
-    const decoded = decodeJBatch(encodeJBatch(batch));
+    const decoded = decodeJBatch(encodeJBatch(leftEntity, batch));
 
-    expect(decoded).toEqual(batch);
-    expect(cloneJBatch(decoded)).toEqual(batch);
+    expect(decoded).toEqual({ entityId: leftEntity, batch });
+    expect(cloneJBatch(decoded.batch)).toEqual(batch);
   });
 
   test('ABI decode preserves signed response clocks and independent registry evidence', () => {
@@ -134,9 +134,9 @@ describe('j-batch contract limits', () => {
     // This is the exact processBatch calldata path used by the RPC watcher and
     // WAL hydration. A stale boundary schema would fail only after Solidity
     // had already committed the transaction, halting the observer.
-    const decoded = decodeJBatch(encodeJBatch(batch));
-    expect(decoded).toEqual(batch);
-    expect(cloneJBatch(decoded)).toEqual(batch);
+    const decoded = decodeJBatch(encodeJBatch(leftEntity, batch));
+    expect(decoded).toEqual({ entityId: leftEntity, batch });
+    expect(cloneJBatch(decoded.batch)).toEqual(batch);
   });
 
   test('R2C builder mirrors the aggregate 256-pair contract work bound', () => {

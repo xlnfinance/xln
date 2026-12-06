@@ -4,6 +4,7 @@ import { type EntityTx } from '../../../types/entity-tx';
 import type { JAdapter } from '../types';
 import { safeStringify } from '../../../protocol/serialization';
 import { scheduler } from 'node:timers/promises';
+import { withRuntimeCommittedRead } from '../../../runtime/frame/lifecycle/writer-lock';
 import { getLiveJAdapterEntries } from '../../../runtime/j-submit/live-jadapters';
 import { rpcLog } from '../rpc-public';
 
@@ -44,11 +45,19 @@ const getUniqueWatcherAdapters = (env: RuntimeReplica): JAdapter[] => {
 };
 
 const captureTrustedJWatcherTargets = async (
-  env: RuntimeReplica, stop?: AbortSignal,
+  env: RuntimeReplica, stop?: AbortSignal, hostedReplicaKeys?: ReadonlySet<string>,
 ): Promise<CapturedJWatcherTarget[]> => {
   const targets: CapturedJWatcherTarget[] = [];
+  const unwatchedHostedReplicas = new Set(hostedReplicaKeys);
   for (const adapter of getUniqueWatcherAdapters(env)) {
     if (stop?.aborted) return [];
+    // Validate the trusted stack selector without retaining the mutable JReplica.
+    const watcherReplica = requireWatcherReplica(env, adapter);
+    if (hostedReplicaKeys) {
+      const watchedKeys = relevantReplicas(env, watcherReplica).filter(([key]) => hostedReplicaKeys.has(key));
+      if (watchedKeys.length === 0) continue;
+      for (const [key] of watchedKeys) unwatchedHostedReplicas.delete(key);
+    }
     const readHead = adapter.mode === 'browservm' ? adapter.getCurrentBlockNumber : adapter.getWatcherCurrentBlockNumber;
     if (
       !adapter.pollNow ||
@@ -60,13 +69,13 @@ const captureTrustedJWatcherTargets = async (
     }
     const chainHead = requireSafeBlock(await readHead.call(adapter), 'J_WATCHER_CHAIN_HEAD_INVALID');
     const finalityDepth = requireSafeBlock(adapter.getFinalityDepth(), 'J_WATCHER_FINALITY_DEPTH_INVALID');
-    // Validate the trusted stack selector now, but never retain the mutable
-    // JReplica object. Atomic frame publication replaces canonical replicas.
-    requireWatcherReplica(env, adapter);
     targets.push({
       adapter,
       targetBlock: Math.max(0, chainHead - finalityDepth),
     });
+  }
+  if (unwatchedHostedReplicas.size > 0) {
+    throw new Error(`HOSTED_STARTUP_WATCHER_MISSING:${[...unwatchedHostedReplicas].join(',')}`);
   }
   return targets;
 };
@@ -148,8 +157,9 @@ export const drainJWatcherBacklog = async (
   env: RuntimeReplica,
   processFrame: ProcessRuntimeFrame,
   stop?: AbortSignal,
+  hostedReplicaKeys?: ReadonlySet<string>,
 ): Promise<JWatcherDrainStatus[]> => {
-  const targets = await captureTrustedJWatcherTargets(env, stop).catch(error => {
+  const targets = await captureTrustedJWatcherTargets(env, stop, hostedReplicaKeys).catch(error => {
     if (stop?.aborted) return [];
     throw error;
   });
@@ -162,15 +172,32 @@ export const drainJWatcherBacklog = async (
   let progress: JWatcherDrainProgress | null = null;
   let lastLoggedAt = -Infinity;
   while (!stop?.aborted) {
-    const statuses = targets.map((target) => getJWatcherDrainStatus(env, target));
-    const complete = statuses.every(isJWatcherDrainComplete);
+    const { statuses, complete, fingerprint } = await withRuntimeCommittedRead(env, () => {
+      const statuses = targets.map(target => getJWatcherDrainStatus(env, target));
+      // The watcher reports authenticated progress when it enqueues a page.
+      // Hosted startup must wait for that observation or rewind to reach WAL.
+      const observationQueued = hostedReplicaKeys && env.runtimeMempool.runtimeTxs.some(tx =>
+        (tx.type === 'observeJRange' || tx.type === 'rewindJHistory') &&
+        hostedReplicaKeys.has(`${tx.data.entityId}:${tx.data.signerId}`));
+      const complete = !observationQueued && statuses.every(isJWatcherDrainComplete);
+      const awaitingWallet = hostedReplicaKeys && !observationQueued && statuses.every(status =>
+        !needsJWatcherPoll(status) && status.replicas.every(replica =>
+          !replica.pendingDueFinality || hostedReplicaKeys.has(replica.key)));
+      return { statuses, complete, fingerprint: complete || awaitingWallet ? null : getDrainFingerprint(env, targets, statuses) };
+    });
     const now = performance.now();
     if (complete || now - lastLoggedAt >= J_WATCHER_DRAIN_PROGRESS_INTERVAL_MS) {
       logDrainProgress(statuses, complete);
       lastLoggedAt = now;
     }
     if (complete) return statuses;
-    const fingerprint = getDrainFingerprint(env, targets, statuses);
+    // Authenticated history is present. The running hosted Runtime can wait
+    // for the wallet to authorize finality independently of the RPC stall timer.
+    if (fingerprint === null) {
+      progress = null;
+      await scheduler.wait(J_WATCHER_DRAIN_RETRY_DELAY_MS);
+      continue;
+    }
     progress = observeJWatcherDrainProgress(progress, fingerprint, now);
     if (progress.retrying) {
       // RPC watchers intentionally absorb transient read races. Avoid a hot

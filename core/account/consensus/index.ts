@@ -39,6 +39,7 @@ import {
 import { prepareAccountJClaimTx } from '../j-claims/j-claim-transition';
 import { createStructuredLogger, shortHash, shortId } from '../../support/logger';
 import { assertAccountFrameHash, accountTxFrameDigest } from './frame/hash';
+import { hashAccountFrameCertificate } from './frame/certificate';
 import {
   assertNoUnilateralSettlementMutation,
   buildAccountProofBodyFromJurisdictions,
@@ -644,7 +645,9 @@ function buildIncomingFrameReturnPayload(
 ): HandleAccountInputResult {
   const hashesToSign: AccountConsensusHashToSign[] = [
     {
-      hash: receivedFrame.stateHash,
+      hash: hashAccountFrameCertificate(
+        response.domain, response.fromEntityId, response.toEntityId, receivedFrame.height, receivedFrame.stateHash,
+      ),
       type: 'accountFrame',
       context: `account:${input.fromEntityId.slice(-8)}:ack:${receivedFrame.height}`,
     },

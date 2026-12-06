@@ -31,7 +31,7 @@ const requireBindings = (config: StatusConfig, authority: ExecutionAuthority): n
 const verifyDeposit = (authority: ExecutionAuthority, slot: SlotObservation) => {
   if (slot.status !== 'confirmed') return null;
   const source = authority.chains[0]!;
-  const amount = decodeJBatch(slot.entry.batch!.encoded).externalTokenToReserve[0]!.amount;
+  const amount = decodeJBatch(slot.entry.batch!.encoded).batch.externalTokenToReserve[0]!.amount;
   requireTokenTransfer(
     { receipts: [receiptFields(slot.entry)] },
     {
@@ -47,7 +47,7 @@ const verifyDeposit = (authority: ExecutionAuthority, slot: SlotObservation) => 
 const verifyPayout = (authority: ExecutionAuthority, cover: SlotObservation, withdrawal: SlotObservation) => {
   if (withdrawal.status !== 'confirmed') return null;
   const target = authority.chains[1]!;
-  const amount = decodeJBatch(withdrawal.entry.batch!.encoded).reserveToExternalToken[0]!.amount;
+  const amount = decodeJBatch(withdrawal.entry.batch!.encoded).batch.reserveToExternalToken[0]!.amount;
   requireTokenTransfer(
     { receipts: [receiptFields(withdrawal.entry)] },
     {
@@ -59,7 +59,7 @@ const verifyPayout = (authority: ExecutionAuthority, cover: SlotObservation, wit
   );
   const covered =
     cover.status === 'confirmed'
-      ? decodeJBatch(cover.entry.batch!.encoded).reserveToCollateral[0]!.pairs[0]!.amount
+      ? decodeJBatch(cover.entry.batch!.encoded).batch.reserveToCollateral[0]!.pairs[0]!.amount
       : null;
   return {
     amount,

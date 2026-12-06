@@ -150,7 +150,7 @@ const prepareBroadcast = (
   const chainId = BigInt(jurisdiction.chainId ?? 0);
   const nextNonce = BigInt(state.jBatchState!.entityNonce ?? 0) + 1n;
   assertJBatchWithinContractLimits(batch, 'j_broadcast');
-  const encodedBatch = encodeJBatch(batch);
+  const encodedBatch = encodeJBatch(entityId, batch);
   const batchHash = computeBatchHankoHash(chainId, depositoryAddress, encodedBatch, nextNonce);
   const batchSize = batchOpCount(batch);
   const opCount = batchSize;

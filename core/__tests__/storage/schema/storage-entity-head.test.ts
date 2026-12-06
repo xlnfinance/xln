@@ -7,6 +7,7 @@ import {
   signAccountFrame,
 } from '../../../account/crypto';
 import { createEntityFrameHashFromStateRoot } from '../../../entity/consensus/frame';
+import { buildEntityHashesToSign } from '../../../entity/consensus/input/hanko-witness';
 import { appendCertifiedEntityFrameLink } from '../../../entity/consensus/frame/lineage';
 import { getEntityLeaderState } from '../../../entity/consensus/leader';
 import {
@@ -124,12 +125,13 @@ const certifyNextFrame = async (
     authorityRoot,
     applied.entityContext,
   );
-  const hashesToSign = [{ hash, type: 'entityFrame' as const, context: `entity-frame:${height}` }];
-  const signature = await signAccountFrame(env, signerId, hash);
+  const hashesToSign = buildEntityHashesToSign(preState.entityId, height, hash);
+  const digest = hashesToSign[0]!.hash;
+  const signature = signAccountFrame(env, signerId, digest);
   const hanko = await buildQuorumHanko(
     env,
     preState.entityId,
-    hash,
+    digest,
     [{ signerId, signature }],
     postState.config,
     postState,

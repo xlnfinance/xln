@@ -22,8 +22,8 @@ import {
   assertFrameJPrefix,
   buildJPrefixCertificate,
   buildLocalJPrefixAttestation,
+  computeJPrefixAttestationDigest,
   getLocalJPrefixAttestableHeight,
-  hashJPrefixAttestation,
   mergeJPrefixAttestations,
   restoreJPrefixRound,
   selectHighestWeightedCommonJPrefix,
@@ -662,6 +662,65 @@ describe('validator J-prefix consensus', () => {
     expect(selection?.signerIds).toEqual([...signerIds].sort());
   }, 10_000);
 
+  test('a seedless replica replaces its wallet vote only after an authenticated fork', async () => {
+    const author = createEmptyEnv('wallet-vote-reorg');
+    const signerId = installOwnKey(author, 'wallet-vote');
+    entityId = generateLazyEntityId([signerId], 1n);
+    const state = makeState([signerId]);
+    state.config.threshold = 1n;
+    const replica: EntityReplica = { entityId, signerId, isProposer: true, state, mempool: [], jHistory: observedThrough(11, true) };
+    const seedless = createEmptyEnv(null);
+    const submit = (target: EntityReplica, vote: NonNullable<ReturnType<typeof buildLocalJPrefixAttestation>>) =>
+      applyEntityInput(seedless, target, {
+        entityId, signerId, jPrefixAttestations: new Map([[signerId, vote]]),
+      }, { jPrefixVoteOnly: true });
+
+    const vote = buildLocalJPrefixAttestation(author, replica)!;
+    const committed = await submit(replica, vote);
+    expect(committed.outcome).toEqual({ kind: 'committed' });
+    const signedReplica = committed.workingReplica;
+    expect(signedReplica.jPrefixRound?.certificate?.selected.tipBlockHash).toBe(vote.tipBlockHash);
+
+    for (const laterTip of [blockHash(12), `0x${'f5'.repeat(32)}`]) {
+      const extended = { ...signedReplica, jHistory: recordValidatorJHistory(signedReplica.jHistory, {
+        jurisdictionRef, scannedThroughHeight: 12, tipBlockHash: laterTip,
+        headers: [{ jHeight: 12, jBlockHash: laterTip }], blocks: [],
+      }, state) };
+      const laterVote = buildLocalJPrefixAttestation(author, extended)!;
+      expect(laterVote.tipBlockHash).toBe(laterTip);
+      const laterPage = await submit(extended, laterVote);
+      expect(laterPage.outcome).toEqual({ kind: 'rejected', code: 'J_PREFIX_WALLET_VOTE_NOT_PENDING' });
+      expect(laterPage.workingReplica.jPrefixRound?.attestations.get(signerId)).toEqual(vote);
+    }
+
+    const tipBlockHash = `0x${'f6'.repeat(32)}`;
+    const event = { ...disputeStarted(), blockHash: tipBlockHash };
+    const replaced = recordValidatorJHistory(undefined, {
+      jurisdictionRef, scannedThroughHeight: 11, tipBlockHash,
+      headers: [{ jHeight: 10, jBlockHash: blockHash(10) }, { jHeight: 11, jBlockHash: tipBlockHash }],
+      blocks: [{ jurisdictionRef, jHeight: 11, jBlockHash: tipBlockHash,
+        eventsHash: canonicalJurisdictionEventsHash([event]), events: [event] }],
+    }, state);
+    const rewound = { ...signedReplica, jHistory: replaced };
+    const stale = await submit(rewound, vote);
+    expect(stale.outcome).toEqual({ kind: 'rejected', code: 'J_PREFIX_WALLET_VOTE_HISTORY_CHANGED' });
+    expect(stale.workingReplica.jPrefixRound?.attestations.get(signerId)).toEqual(vote);
+    expect(stale.newState).toEqual(state);
+
+    const freshVote = buildLocalJPrefixAttestation(author, rewound)!;
+    expect(freshVote.targetEntityHeight).toBe(vote.targetEntityHeight);
+    expect(freshVote.parentFrameHash).toBe(vote.parentFrameHash);
+    expect(freshVote.baseHeight).toBe(vote.baseHeight);
+    expect(freshVote.tipBlockHash).toBe(tipBlockHash);
+    const fresh = await submit(rewound, freshVote);
+    expect(fresh.outcome).toEqual({ kind: 'committed' });
+    expect(fresh.newState).toEqual(state);
+    const round = fresh.workingReplica.jPrefixRound!;
+    expect(round.attestations.get(signerId)).toEqual(freshVote);
+    expect(round.certificate?.selected.tipBlockHash).toBe(tipBlockHash);
+    expect(restoreJPrefixRound(seedless, fresh.newState, round)).toEqual(round);
+  });
+
   test('three isolated validators independently sign and route one J-prefix head into a real quorum certificate', async () => {
     const proposerEnv = createEmptyEnv('j-prefix-isolated-proposer');
     const validatorEnv = createEmptyEnv('j-prefix-isolated-validator');
@@ -725,7 +784,7 @@ describe('validator J-prefix consensus', () => {
       ).map(output => output.signerId).sort(),
     ).toEqual([thirdId, validatorId].sort());
     const { signature: _proposerSignature, ...proposerUnsigned } = proposerHead;
-    const proposerDigest = hashJPrefixAttestation(proposerUnsigned);
+    const proposerDigest = computeJPrefixAttestationDigest(baseState, proposerUnsigned);
     expect(() => signAccountFrame(proposerEnv, validatorId, proposerDigest)).toThrow('MISSING_SIGNER_KEY');
     expect(() => signAccountFrame(proposerEnv, thirdId, proposerDigest)).toThrow('MISSING_SIGNER_KEY');
 
@@ -960,7 +1019,7 @@ describe('validator J-prefix consensus', () => {
     const conflictingUnsigned = { ...unsigned, tipBlockHash: `0x${'fe'.repeat(32)}` };
     const conflicting = {
       ...conflictingUnsigned,
-      signature: signAccountFrame(env, validatorId, hashJPrefixAttestation(conflictingUnsigned)),
+      signature: signAccountFrame(env, validatorId, computeJPrefixAttestationDigest(state, conflictingUnsigned)),
     };
 
     expect(() => mergeJPrefixAttestations(env, state, undefined, new Map([[validatorId, conflicting]]))).toThrow(
@@ -1030,7 +1089,7 @@ describe('validator J-prefix consensus', () => {
         // reject the current-round outsider before quorum shares are read.
         incoming.set(outsiderId, {
           ...outsiderVote,
-          signature: signAccountFrame(env, outsiderId, hashJPrefixAttestation(outsiderVote)),
+          signature: signAccountFrame(env, outsiderId, computeJPrefixAttestationDigest(state, outsiderVote)),
         });
       } else {
         incoming.set(sourceId.toUpperCase(), honest);
@@ -1136,7 +1195,7 @@ describe('validator J-prefix consensus', () => {
     };
     const future = {
       ...futureUnsigned,
-      signature: signAccountFrame(env, receiverId, hashJPrefixAttestation(futureUnsigned)),
+      signature: signAccountFrame(env, receiverId, computeJPrefixAttestationDigest(committedState, futureUnsigned)),
     };
     const futureResult = await applyEntityInput(env, receiverReplica, {
       entityId,

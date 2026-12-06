@@ -130,9 +130,9 @@ contract DepositoryHandler is CommonBase, StdCheats, StdUtils {
   /// @dev Submits with the correct next nonce. Returns false when the
   ///      Depository rejected the whole batch.
   function _submit(uint256 actor, Batch memory batch) internal returns (bool ok) {
-    bytes memory encoded = abi.encode(batch);
+    bytes memory encoded = abi.encode(entityOf[actor], batch);
     uint256 nonce = dep.entityNonces(entityOf[actor]) + 1;
-    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce);
+    bytes32 h = XlnHanko.batchHash(entityOf[actor], address(dep), encoded, nonce);
     try dep.processBatch(encoded, _hanko(actor, h), nonce) {
       return true;
     } catch {
@@ -450,9 +450,9 @@ contract DepositoryHandler is CommonBase, StdCheats, StdUtils {
       });
     }
 
-    bytes memory encoded = abi.encode(b);
+    bytes memory encoded = abi.encode(entityOf[a], b);
     uint256 nonce = dep.entityNonces(entityOf[a]) + 1;
-    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce);
+    bytes32 h = XlnHanko.batchHash(entityOf[a], address(dep), encoded, nonce);
     vm.prank(caller);
     try dep.processBatch(encoded, _hanko(a, h), nonce) {
       _bump("flashDepositOverdrawWithdraw");
@@ -511,9 +511,9 @@ contract DepositoryHandler is CommonBase, StdCheats, StdUtils {
       amount: amount
     });
 
-    bytes memory encoded = abi.encode(b);
+    bytes memory encoded = abi.encode(entityOf[a], b);
     uint256 nonce = dep.entityNonces(entityOf[a]) + 1;
-    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce);
+    bytes32 h = XlnHanko.batchHash(entityOf[a], address(dep), encoded, nonce);
     vm.prank(caller); // transferFrom pulls from msg.sender
     try dep.processBatch(encoded, _hanko(a, h), nonce) { _bump("depositExternal"); } catch {}
   }

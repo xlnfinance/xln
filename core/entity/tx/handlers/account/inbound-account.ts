@@ -10,6 +10,7 @@ import {
   sameAccountStateDomain,
 } from '../../../../account/commitment/state-root';
 import { isAccountWatchSeed } from '../../../../protocol/identity/account-watch-seed';
+import { isValidEntityId } from '../../../../protocol/identity';
 import {
   DEFAULT_ACCOUNT_TOKEN_IDS,
   resolveJurisdictionRebalanceDefaults,
@@ -57,6 +58,9 @@ const assertAccountInputParticipants = (
   state: EntityState,
   input: AccountInput,
 ): string => {
+  if (!isValidEntityId(input.fromEntityId) || !isValidEntityId(input.toEntityId)) {
+    return rejectAccountInput('ACCOUNT_INPUT_PARTY_MISMATCH', 'ACCOUNT_INPUT_PARTY_ID_INVALID');
+  }
   if (normalizeEntityRef(input.toEntityId) !== normalizeEntityRef(state.entityId)) {
     return rejectAccountInput(
       'ACCOUNT_INPUT_PARTY_MISMATCH',

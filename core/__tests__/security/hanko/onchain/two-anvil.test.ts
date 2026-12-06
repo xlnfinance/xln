@@ -170,7 +170,7 @@ describe('On-chain Hanko cross-chain replay protection', () => {
       hankoData: '0x',
       nonce: 1,
     });
-    const encodedLibraryAddressBatch = encodeJBatch(libraryAddressBatch);
+    const encodedLibraryAddressBatch = encodeJBatch(initiator.entityId, libraryAddressBatch);
     const libraryAddressOuter = buildSingleSignerHanko(
       initiator.entityId,
       computeBatchHankoHash(BigInt(CHAIN_A), adapterA.addresses.depository, encodedLibraryAddressBatch, 1n),
@@ -194,7 +194,7 @@ describe('On-chain Hanko cross-chain replay protection', () => {
       hankoData: '0x',
       nonce: 1,
     });
-    const encodedBatchA = encodeJBatch(batchA);
+    const encodedBatchA = encodeJBatch(initiator.entityId, batchA);
     const outerA = buildSingleSignerHanko(
       initiator.entityId,
       computeBatchHankoHash(BigInt(CHAIN_A), adapterA.addresses.depository, encodedBatchA, 1n),
@@ -212,11 +212,9 @@ describe('On-chain Hanko cross-chain replay protection', () => {
       (error: unknown) => error,
     );
     expect(outerReplayFailure).toBeInstanceOf(Error);
-    // A 65-byte Hanko is the identity of whoever signed *this* digest. Over the
-    // chain-B digest the chain-A signature recovers an unowned address, so the
-    // batch runs as that stranger entity and dies at the settlement party check
-    // (E7) instead of at Hanko verification; the initiator is never touched.
-    expect(outerReplayFailure instanceof Error ? outerReplayFailure.message : '').toContain('E7');
+    // On chain B this compact Hanko recovers a different signer. Depository
+    // rejects its Entity mismatch before applying the batch or advancing nonce.
+    expect(outerReplayFailure instanceof Error ? outerReplayFailure.message : '').toContain('E4');
     expect(await adapterB.getEntityNonce(initiator.entityId)).toBe(0n);
     expect((await adapterB.getAccountInfo(initiator.entityId, counterparty.entityId)).nonce).toBe(0n);
 
@@ -243,7 +241,7 @@ describe('On-chain Hanko cross-chain replay protection', () => {
       ...batchA.settlements[0]!,
       sig: buildSingleSignerHanko(counterparty.entityId, hashB, counterparty.privateKey),
     });
-    const encodedBatchB = encodeJBatch(batchB);
+    const encodedBatchB = encodeJBatch(initiator.entityId, batchB);
     const correctOuterB = buildSingleSignerHanko(
       initiator.entityId,
       computeBatchHankoHash(BigInt(CHAIN_B), adapterB.addresses.depository, encodedBatchB, 1n),

@@ -9,10 +9,10 @@ import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
-import { signEntityHashes } from '../../../hanko/signing';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { safeStringify } from '../../../protocol/serialization';
 import { cloneIsolatedAccountInput } from '../../../protocol/state/account-input-clone';
+import { attachAccountDraftHankosAsEntity } from '../../../qa/account/draft';
 import { createEmptyEnv } from '../../../runtime';
 import { TsAccountWorkerCoordinator } from '../../../runtime/workers/account';
 import { createJReplica } from '../../../scenarios/harness/boot';
@@ -102,26 +102,8 @@ const signedResolveInput = async (): Promise<Readonly<{
   if (!proposed.ok || proposed.outcome !== 'proposed') {
     throw new Error('COMMITTED_HTLC_FIXTURE_RESOLVE_PROPOSAL');
   }
-  const input = cloneIsolatedAccountInput(proposed.accountInput);
+  const input = await attachAccountDraftHankosAsEntity(env, proposer.entityId, proposer.signerId, proposed);
   if (input.kind !== 'ack_frame') throw new Error(`COMMITTED_HTLC_FIXTURE_INPUT:${input.kind}`);
-  const hankos = await signEntityHashes(
-    env,
-    proposer.entityId,
-    proposer.signerId,
-    (proposed.hashesToSign ?? []).map(row => row.hash),
-  );
-  const byHash = new Map((proposed.hashesToSign ?? []).map((row, index) => [
-    row.hash.toLowerCase(),
-    hankos[index],
-  ]));
-  input.proposal.frameHanko = byHash.get(input.proposal.frame.stateHash.toLowerCase());
-  if (!input.proposal.frameHanko) throw new Error('COMMITTED_HTLC_FIXTURE_FRAME_HANKO');
-  if (input.proposal.disputeHanko) {
-    input.proposal.disputeHanko.hanko = byHash.get(input.proposal.disputeHanko.hash.toLowerCase());
-    if (!input.proposal.disputeHanko.hanko) {
-      throw new Error('COMMITTED_HTLC_FIXTURE_DISPUTE_HANKO');
-    }
-  }
   return {
     input,
     receiverBase,

@@ -71,7 +71,8 @@ const validateDeposit = (chain: FundingChain, data: string) => {
     data === depository.encodeFunctionData('processBatch', [args[0], args[1], args[2]]) &&
       BigInt(args[2]) === chain.entityNonce + 1n,
   );
-  const batch = decodeJBatch(String(args[0]));
+  const { entityId, batch } = decodeJBatch(String(args[0]));
+  requireCall(entityId === chain.funderEntity);
   requireCall(
     Object.entries(batch).every(
       ([key, value]) => Array.isArray(value) && value.length === (key === 'externalTokenToReserve' ? 1 : 0),
@@ -86,7 +87,7 @@ const validateDeposit = (chain: FundingChain, data: string) => {
       deposit.tokenType === 0 &&
       deposit.amount === chain.limits.amount,
   );
-  return { encoded: String(args[0]), hanko: String(args[1]), nonce: BigInt(args[2]), entityId: chain.funderEntity };
+  return { encoded: String(args[0]), hanko: String(args[1]), nonce: BigInt(args[2]), entityId };
 };
 
 /** The funding EOA spends its own allowance/gas; its Entity authorizes this

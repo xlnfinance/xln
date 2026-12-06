@@ -20,11 +20,12 @@ test('BrowserVM adapter rejects a mismatched sealed batch before mutating chain 
       tokenId: 1,
       amount: 10n,
     });
-    const encodedBatch = encodeJBatch(batch);
+    const entityId = `0x${'11'.repeat(32)}`;
+    const encodedBatch = encodeJBatch(entityId, batch);
     const entityNonce = 1;
     const jTx: Extract<JTx, { type: 'batch' }> = {
       type: 'batch',
-      entityId: `0x${'11'.repeat(32)}`,
+      entityId,
       data: {
         batch,
         encodedBatch,

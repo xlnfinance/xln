@@ -117,7 +117,9 @@ const markTxAccountsProposable = (
   if (entityTx.type === 'accountInput') {
     addIfReady(entityTx.data.fromEntityId);
   } else if (entityTx.type === 'openAccount') {
-    addIfReady(entityTx.data.targetEntityId);
+    // A successful open enqueues the initial token transactions. Worker
+    // admission materializes that queue in the outbound phase.
+    markProposableAccount(context.proposableAccounts, entityTx.data.targetEntityId);
   } else if (entityTx.type === 'extendCredit') {
     addIfReady(entityTx.data.counterpartyEntityId);
   }

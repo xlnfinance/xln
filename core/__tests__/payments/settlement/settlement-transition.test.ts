@@ -1046,7 +1046,7 @@ describe('atomic settlement Account transition', () => {
 
     const unrelatedBatch = createEmptyBatch();
     unrelatedBatch.reserveToReserve.push({ receivingEntity: entity('55'), tokenId: 1, amount: 1n });
-    const encodedBatch = encodeJBatch(unrelatedBatch);
+    const encodedBatch = encodeJBatch(state.entityId, unrelatedBatch);
     const batchHash = keccak256(encodedBatch);
     state.jBatchState = initJBatch();
     state.jBatchState.sentBatch = {

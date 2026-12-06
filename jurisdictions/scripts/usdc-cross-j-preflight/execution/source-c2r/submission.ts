@@ -46,15 +46,16 @@ const validateTransaction = ({ payer, chain }: SourceC2RAuthority, raw: string) 
 const validateCalldata = ({ hubEntity, userEntity, settlement }: SourceC2RAuthority, data: string) => {
   const args = depositoryAbi.decodeFunctionData('processBatch', data);
   const [encoded, hanko, nonce] = [String(args[0]), String(args[1]), BigInt(args[2])];
-  const decoded = decodeJBatch(encoded);
+  const { entityId, batch } = decodeJBatch(encoded);
   if (
     data !== depositoryAbi.encodeFunctionData('processBatch', [encoded, hanko, nonce]) ||
-    encodeJBatch(decoded) !== encoded ||
+    entityId !== hubEntity ||
+    encodeJBatch(entityId, batch) !== encoded ||
     nonce !== settlement.hubBatchNonce ||
-    !Object.entries(decoded).every(([name, ops]) => ops.length === (name === 'collateralToReserve' ? 1 : 0))
+    !Object.entries(batch).every(([name, ops]) => ops.length === (name === 'collateralToReserve' ? 1 : 0))
   )
     throw new Error('USDC_SOURCE_C2R_BATCH_NOT_AUTHORIZED');
-  const c2r = decoded.collateralToReserve[0]!;
+  const c2r = batch.collateralToReserve[0]!;
   if (
     c2r.counterparty !== userEntity ||
     c2r.tokenId !== 1 ||
@@ -62,7 +63,7 @@ const validateCalldata = ({ hubEntity, userEntity, settlement }: SourceC2RAuthor
     c2r.nonce !== settlement.accountNonce
   )
     throw new Error('USDC_SOURCE_C2R_CALL_NOT_AUTHORIZED');
-  return { batch: { encoded, hanko, nonce, entityId: hubEntity }, consent: c2r.sig };
+  return { batch: { encoded, hanko, nonce, entityId }, consent: c2r.sig };
 };
 
 const settlementScope = ({ chain, settlement, hubEntity, userEntity }: SourceC2RAuthority) => {

@@ -7,6 +7,7 @@ import { encodeBoard, hashBoard } from '../../../entity/factory';
 import {
   buildEntityProfileDescriptor,
   computeEntityProfileDescriptorHash,
+  hashEntityProfileCertificate,
 } from '../../../entity/profile/profile-descriptor';
 import { computeProfileHash } from '../../../entity/profile/profile-signing';
 import { buildLocalEntityProfile } from '../../../network/p2p/gossip/helper';
@@ -42,6 +43,7 @@ const profileDump = (env: RuntimeReplica, replica: EntityReplica, hubId: string)
     : null;
   const descriptor = buildEntityProfileDescriptor(replica.state);
   const descriptorHash = computeEntityProfileDescriptorHash(descriptor);
+  const certificateHash = hashEntityProfileCertificate(replica.entityId, descriptorHash);
   const gossip = env.gossip.getProfiles().find(profile =>
     profile.entityId.toLowerCase() === replica.entityId.toLowerCase(),
   );
@@ -63,7 +65,7 @@ const profileDump = (env: RuntimeReplica, replica: EntityReplica, hubId: string)
     descriptorHash: descriptorHash.slice(0, 18),
     gossipAccounts: (gossip?.accounts ?? []).map(row => String(row.counterpartyId || '').toLowerCase()),
     witnessAtCurrentHeight: profileWitnesses.some(entry => entry.height === replica.state.height),
-    witnessHasDescriptorHash: replica.hankoWitness?.get(descriptorHash)?.type === 'profile',
+    witnessHasDescriptorHash: replica.hankoWitness?.get(certificateHash)?.type === 'profile',
     localProfileHash: computeProfileHash(buildLocalEntityProfile(env, replica.state, 1)).slice(0, 18),
     profileWitnesses,
   };

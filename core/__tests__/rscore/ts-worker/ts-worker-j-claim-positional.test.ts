@@ -9,8 +9,8 @@ import { isProposedAccountFrame } from '../../../account/consensus/result';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { generateLazyEntityId } from '../../../entity/factory';
-import { signEntityHashes } from '../../../hanko/signing';
 import { safeStringify } from '../../../protocol/serialization';
+import { attachAccountDraftHankosAsEntity } from '../../../qa/account/draft';
 import { aggregateWorkerPhaseResults } from '../../../runtime/workers/account/coordinator/result';
 import { TsAccountCanonicalRoot } from '../../../runtime/workers/account/sharding';
 import { TsAccountWorkerCoordinator } from '../../../runtime/workers/account/coordinator';
@@ -23,7 +23,7 @@ import type {
   TsAccountWorkerPhaseResult,
 } from '../../../runtime/workers/account/protocol';
 import type { AccountJClaimNode } from '../../../types/finance/account-j-claims';
-import type { AccountInput, AccountTx } from '../../../types/account';
+import type { AccountTx } from '../../../types/account';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import { createEmptyEnv } from '../../../runtime';
 import { projectPortableAccountDoc } from '../../../storage/read/projections';
@@ -210,17 +210,8 @@ const realWorkerClaim = async (workers: number) => {
   }
   const proposed = await proposeAccountFrame(context, proposer, 1_000, 0);
   if (!isProposedAccountFrame(proposed)) throw new Error('TS_ACCOUNT_WORKER_REAL_JCLAIM_PROPOSAL');
-  const hashes = proposed.hashesToSign ?? [];
-  const hankos = await signEntityHashes(env, peer, signer, hashes.map(row => row.hash));
-  const witness = new Map(hashes.map((row, index) => [row.hash.toLowerCase(), hankos[index]!]));
-  const input = structuredClone(proposed.accountInput) as AccountInput;
+  const input = await attachAccountDraftHankosAsEntity(env, peer, signer, proposed);
   if (input.kind !== 'ack_frame') throw new Error(`TS_ACCOUNT_WORKER_REAL_JCLAIM_INPUT:${input.kind}`);
-  input.proposal.frameHanko = witness.get(input.proposal.frame.stateHash.toLowerCase());
-  if (!input.proposal.frameHanko) throw new Error('TS_ACCOUNT_WORKER_REAL_JCLAIM_HANKO');
-  if (input.proposal.disputeHanko) {
-    input.proposal.disputeHanko.hanko = witness.get(input.proposal.disputeHanko.hash.toLowerCase());
-    if (!input.proposal.disputeHanko.hanko) throw new Error('TS_ACCOUNT_WORKER_REAL_JCLAIM_DISPUTE_HANKO');
-  }
 
   const coordinator = await TsAccountWorkerCoordinator.create({
     ownerEntityId: owner,

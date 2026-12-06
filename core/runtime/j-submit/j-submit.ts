@@ -19,9 +19,11 @@ import { ensureLiveJAdapterForReplica } from '../recovery/j-adapter-restore';
 import { getLiveJAdapter } from './live-jadapters';
 import { createStructuredLogger, shortId } from '../../support/logger';
 import {
+  awaitsHostedEvmWire,
   completedJSubmitAttempt,
   findJSubmitReplica,
   hasInFlightJPreparation,
+  isHostedEvmBatch,
   isMatchingJSubmitBatch,
   jSubmitDueClockMs,
   makeJSubmitResultRuntimeTx,
@@ -189,8 +191,11 @@ const queueGovernanceResult = (
   deps.enqueueRuntimeInputs(env, undefined, [resultTx], undefined, env.state.timestamp);
 };
 
-const shouldSubmitFromThisRuntime = (env: RuntimeReplica, jTx: JTx): boolean => {
+const shouldSubmitFromThisRuntime = (env: RuntimeReplica, jurisdictionName: string, jTx: JTx): boolean => {
   if (jTx.type !== 'batch' && !isEntityProviderActionJTx(jTx) && !isGovernanceJTx(jTx)) return true;
+  // The hosted gateway authenticated the payer and exact sealed calldata before
+  // recording this wire. The local adapter may publish those committed bytes.
+  if (jTx.type === 'batch' && jTx.data.runtimeSubmitAttempt?.rawTransaction && isHostedEvmBatch(env, jurisdictionName, jTx)) return true;
   const signerId = typeof jTx.data?.signerId === 'string' ? jTx.data.signerId.toLowerCase() : '';
   const runtimeId = typeof env.runtimeId === 'string' ? env.runtimeId.toLowerCase() : '';
   if (!signerId || !runtimeId) return true;
@@ -342,6 +347,7 @@ const collectActiveJTxs = (
   const now = jSubmitDueClockMs(env);
   return jInput.jTxs.filter(jTx =>
     !completedJSubmitAttempt(env, jTx) &&
+    !awaitsHostedEvmWire(env, jInput.jurisdictionName, jTx) &&
     // A non-first preparation is not awaited and may still queue its own
     // preflight result; a barrier or reconcile result here would conflict.
     !hasInFlightJPreparation(env, jTx) &&
@@ -463,7 +469,7 @@ const validateSubmitAttempt = (
     throw error;
   }
 
-  if (shouldSubmitFromThisRuntime(env, jTx)) return true;
+  if (shouldSubmitFromThisRuntime(env, jurisdictionName, jTx)) return true;
   if (jTx.type === 'batch') {
     queueBatchResult(env, deps, jurisdictionName, jTx, 'terminalFailure', {
       message: 'sealed_batch_non_local_submitter',
@@ -724,7 +730,7 @@ const submitOneJTx = async (
   let result: JSubmitResult;
   try {
   const raw = jTx.type === 'batch' ? jTx.data.runtimeSubmitAttempt?.rawTransaction : undefined;
-  if (raw && jTx.type === 'batch' && adapter.mode !== 'tron') {
+  if (raw && jTx.type === 'batch' && adapter.mode !== 'tron' && !isHostedEvmBatch(env, jurisdictionName, jTx)) {
     const feeReplacement = await prepareEvmFeeReplacement(env, adapter, jurisdictionName, jTx);
     if (feeReplacement) {
       deps.enqueueRuntimeInputs(env, undefined, [feeReplacement], undefined, env.state.timestamp);

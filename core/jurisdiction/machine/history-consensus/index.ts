@@ -1,6 +1,8 @@
 import { ethers } from 'ethers';
+import { xlnDepositoryTypedDataDomain, type DepositoryHankoDomain } from '../../../hanko/onchain-domain';
 import type { JurisdictionEventBlock, ValidatorJEventBlock } from '../../../types/jurisdiction-events';
 import { abiSchemaFromType, encodeAbiParams } from '../../../protocol/crypto/abi-encode';
+import { parseJurisdictionStackIdentity } from '../jurisdiction-stack';
 
 const HISTORY_EMPTY_DOMAIN = 'xln:j-history-empty:v1';
 const HISTORY_LEAF_DOMAIN = 'xln:j-history-event-block:v1';
@@ -220,4 +222,36 @@ export const buildJEventRangeDigest = (input: JEventRangeDigestInput): string =>
       normalizeRoot(input.rangeHash, 'RANGE_ROOT'),
     ],
   ));
+};
+
+const jEventRangeTypes = {
+  JEventRange: [
+    { name: 'entityId', type: 'bytes32' },
+    { name: 'proposer', type: 'address' },
+    { name: 'baseHeight', type: 'uint256' },
+    { name: 'scannedThroughHeight', type: 'uint256' },
+    { name: 'rangeDigest', type: 'bytes32' },
+  ],
+};
+
+/** Preserve the proposer and exact canonical range. The enclosing J-prefix
+ * certificate supplies the Entity round and parent when a frame is admitted.
+ */
+export const getJEventRangeTypedData = (domain: DepositoryHankoDomain, input: JEventRangeDigestInput) => ({
+  domain: xlnDepositoryTypedDataDomain(domain),
+  types: jEventRangeTypes,
+  message: {
+    entityId: input.entityId,
+    proposer: input.signerId,
+    baseHeight: input.baseHeight,
+    scannedThroughHeight: input.scannedThroughHeight,
+    rangeDigest: buildJEventRangeDigest(input),
+  },
+});
+
+export const computeJEventRangeDigest = (expectedJurisdictionRef: string, input: JEventRangeDigestInput): string => {
+  const stack = parseJurisdictionStackIdentity(expectedJurisdictionRef);
+  if (!stack) throw new Error(`J_RANGE_STACK_IDENTITY_INVALID:${expectedJurisdictionRef}`);
+  const { domain, types, message } = getJEventRangeTypedData(stack, input);
+  return ethers.TypedDataEncoder.hash(domain, types, message);
 };

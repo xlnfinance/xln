@@ -14,8 +14,8 @@ import {
   prepareCommittedEntitySizeLog,
 } from '../state-quota';
 import {
+  advanceJPrefixRoundAfterCommit,
   pruneReplicaFinalizedJHistory,
-  runLocalPostCommitHooks,
   seedReplicaJHistoryFromCommittedAnchor,
 } from '../j-prefix/prefix-round';
 import { materializeCommittedEntityOutputs } from '../output/publication';
@@ -279,6 +279,8 @@ export const finalizeCommitNotification = async (
     broadcastValidators?: readonly string[];
     /** Frame built by this replica in this same input (single-signer board = own quorum). */
     localProposal?: boolean;
+    /** A received sole-validator certificate authorizes this frame's range. */
+    deferJPrefixSigning?: boolean;
     /** Full single-signer proof list owned only by the current call stack. */
     localCommitHankos?: readonly HankoString[];
   } = {},
@@ -332,7 +334,7 @@ export const finalizeCommitNotification = async (
   workingReplica.leaderVotes = new Map();
   workingReplica.lastConsensusProgressAt = env.state.timestamp;
   workingReplica.isProposer = isEntityActiveLeader(workingReplica);
-  await runLocalPostCommitHooks(env, workingReplica, entityOutbox);
+  advanceJPrefixRoundAfterCommit(env, workingReplica, entityOutbox, options.deferJPrefixSigning === true);
   entityLog.debug('commit.applied', {
     height: workingReplica.state.height,
     frame: shortHash(frame.hash),

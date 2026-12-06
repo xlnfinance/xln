@@ -6,6 +6,7 @@
  * once. It carries no authority of its own: external ingress is rejected.
  */
 import { describe, expect, test } from 'bun:test';
+import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 
 import { initCrontab } from '../../../entity/scheduler';
 import { createEmptyEnv } from '../../../runtime';
@@ -29,7 +30,8 @@ const addr20 = (byte: string): string => `0x${byte.repeat(20)}`;
 const HUB = entityId('a1');
 const PEER = entityId('b2');
 const OTHER_HOST_PEER = entityId('c3');
-const PROPOSER = addr20('d4');
+const PROPOSER_SEED = 'propose-accounts-now-fixture-proposer';
+const PROPOSER = deriveSignerAddressSync(PROPOSER_SEED, '1').toLowerCase();
 const FOLLOWER = addr20('d5');
 const PEER_RUNTIME = addr20('e6').toLowerCase();
 const OTHER_RUNTIME = addr20('e7').toLowerCase();
@@ -101,8 +103,9 @@ const makeReplica = (state: EntityState, signerId: string): EntityReplica => ({
 
 type Fixture = Readonly<{ env: RuntimeReplica; state: EntityState; replica: EntityReplica }>;
 
-const fixture = (label: string, signerId = PROPOSER): Fixture => {
+const fixture = (label: string, signerId = PROPOSER, withProposerKey = true): Fixture => {
   const env = createEmptyEnv(label);
+  if (withProposerKey) registerSignerKey(env, PROPOSER, deriveSignerKeySync(PROPOSER_SEED, '1'));
   env.state.timestamp = 1_000;
   env.runtimeMempool = { runtimeTxs: [], entityInputs: [] };
   installJurisdictions(env, jurisdiction);
@@ -181,6 +184,12 @@ describe('runtime proposeAccountsNow', () => {
   test('creates nothing for a replica that is not the active leader', () => {
     const follower = fixture('propose-accounts-now-follower', FOLLOWER);
     expect(createProposeAccountsNowInputs(follower.env, PEER_RUNTIME)).toEqual([]);
+  });
+
+  test('leaves externally signed proposals to the committed outbox when a peer becomes ready', () => {
+    const { env } = fixture('propose-accounts-now-external-signer', PROPOSER, false);
+    enqueuePeerReadyProposeAccountsNow(env, PEER_RUNTIME, true);
+    expect(env.runtimeMempool.entityInputs).toEqual([]);
   });
 
   test('enqueues once on the offline -> online edge and never duplicates', () => {

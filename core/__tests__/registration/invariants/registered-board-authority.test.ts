@@ -8,6 +8,7 @@ import {
   signAccountFrame,
   signDigestBytesWithPrivateKey,
 } from '../../../account/crypto';
+import { hashAccountFrameCertificate } from '../../../account/consensus/frame/certificate';
 import { encodeBoard, generateLazyEntityId, generateNumberedEntityId, hashBoard } from '../../../entity/factory';
 import { applyEntityInput, selectProposableEntityTxs } from '../../../entity/consensus';
 import {
@@ -412,11 +413,12 @@ describe('registered Entity certified board authority', () => {
   });
 
   test('Account transport stops addressing the previous board immediately after activation', async () => {
-    const { profile, boardHash } = await buildRegisteredProfile();
+    const { profile, localEnv, boardHash, privateKey } = await buildRegisteredProfile();
     const env = remoteObserverEnv(boardHash);
     const observer = [...env.state.eReplicas.values()][0]!.state;
+    const owner = localEnv.state.eReplicas.get(`${registeredEntityId}:${profile.runtimeId}`)!.state;
     const frameHash = computeProfileHash(profile);
-    const account = makeAccount(observer.entityId, registeredEntityId);
+    const account = makeAccount(observer.entityId, registeredEntityId, jurisdiction);
     account.currentHeight = 1;
     account.currentFrame = {
       ...account.currentFrame,
@@ -424,7 +426,17 @@ describe('registered Entity certified board authority', () => {
       stateHash: frameHash,
       accountStateRoot: frameHash,
     };
-    account.counterpartyFrameHanko = profile.metadata.profileHanko!;
+    const certificateDigest = hashAccountFrameCertificate(
+      account.state.domain, registeredEntityId, observer.entityId, account.currentFrame.height, frameHash,
+    );
+    account.counterpartyFrameHanko = await buildQuorumHanko(
+      localEnv,
+      registeredEntityId,
+      certificateDigest,
+      [{ signerId: profile.runtimeId, signature: signDigest(privateKey, certificateDigest) }],
+      owner.config,
+      owner,
+    );
 
     expect(resolveObserverCertifiedAccountCounterpartyProposer(
       getCertifiedBoardNodeStore(env),
@@ -844,13 +856,19 @@ describe('registered Entity certified board authority', () => {
       stateHash: certifiedFrameHash,
       accountStateRoot: certifiedFrameHash,
     };
-    account.currentFrameHanko = await buildQuorumHanko(env, registeredEntityId, certifiedFrameHash, [
-      { signerId: signerA, signature: await signAccountFrame(env, signerA, certifiedFrameHash) },
-      { signerId: signerB, signature: await signAccountFrame(env, signerB, certifiedFrameHash) },
+    const localCertificateDigest = hashAccountFrameCertificate(
+      account.state.domain, registeredEntityId, counterpartyEntityId, account.currentFrame.height, certifiedFrameHash,
+    );
+    const counterpartyCertificateDigest = hashAccountFrameCertificate(
+      account.state.domain, counterpartyEntityId, registeredEntityId, account.currentFrame.height, certifiedFrameHash,
+    );
+    account.currentFrameHanko = await buildQuorumHanko(env, registeredEntityId, localCertificateDigest, [
+      { signerId: signerA, signature: await signAccountFrame(env, signerA, localCertificateDigest) },
+      { signerId: signerB, signature: await signAccountFrame(env, signerB, localCertificateDigest) },
     ], oldConfig, baseState);
-    account.counterpartyFrameHanko = await buildQuorumHanko(env, counterpartyEntityId, certifiedFrameHash, [{
+    account.counterpartyFrameHanko = await buildQuorumHanko(env, counterpartyEntityId, counterpartyCertificateDigest, [{
       signerId: signerC,
-      signature: await signAccountFrame(env, signerC, certifiedFrameHash),
+      signature: await signAccountFrame(env, signerC, counterpartyCertificateDigest),
     }], counterpartyState.config, counterpartyState);
     account.currentDisputeHash = certifiedDisputeHash;
     account.currentDisputeProofBodyHash = certifiedProofBodyHash;
@@ -941,7 +959,7 @@ describe('registered Entity certified board authority', () => {
     const proposal = proposed.workingReplica.proposal;
     if (!proposal) throw new Error('TEST_BOARD_ROTATION_PROPOSAL_MISSING');
     expect(proposal.txs.map((tx) => tx.type)).toEqual(['j_event']);
-    expect(proposal.hashesToSign.some(entry => entry.hash === certifiedFrameHash)).toBe(false);
+    expect(proposal.hashesToSign.some(entry => entry.hash === localCertificateDigest)).toBe(false);
     expect(proposal.hashesToSign.some(entry => entry.hash === certifiedDisputeHash)).toBe(false);
 
     const oldValidatorState = createEntityFrameCandidateState(baseState);
@@ -1073,7 +1091,7 @@ describe('registered Entity certified board authority', () => {
       );
     }
     expect(wakeProposal.hashesToSign).toContainEqual(expect.objectContaining({
-      hash: certifiedFrameHash,
+      hash: localCertificateDigest,
       type: 'accountFrame',
     }));
     expect(wakeProposal.hashesToSign).toContainEqual(expect.objectContaining({
@@ -1129,7 +1147,7 @@ describe('registered Entity certified board authority', () => {
     env.state.eReplicas.set(`${registeredEntityId}:${signerA}`, hankoRefreshCommitted.workingReplica);
     expect((await verifyHankoForHash(
       rawBoardHankoRefresh.data.boardHankoRefresh.frameHanko!,
-      certifiedFrameHash,
+      localCertificateDigest,
       registeredEntityId,
       env,
       { registeredBoardHash: newBoard, allowPreviousBoard: false },

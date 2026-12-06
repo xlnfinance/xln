@@ -488,14 +488,14 @@ const makeDisputeFinalizedFixture = (seed: string, finalProofbody: ProofBodyStru
     initialNonce: 7,
     finalizeQueued: true,
   } as AccountState['activeDispute'];
+  const env = createEmptyEnv(seed);
+  const { signerId } = registerLazySigner(seed, '1');
+  state.config = makeSingleSignerConfigFor(signerId);
+  attachSigningReplica(env, entityId, signerId);
   return {
     account,
     counterpartyId,
-    env: (() => {
-      const env = createEmptyEnv(seed);
-      attachSigningReplica(env, entityId, '1');
-      return env;
-    })(),
+    env,
     event: {
       type: 'DisputeFinalized',
       data: {
@@ -509,6 +509,7 @@ const makeDisputeFinalizedFixture = (seed: string, finalProofbody: ProofBodyStru
       },
     } satisfies JurisdictionEvent,
     finalProofbodyHash,
+    signerId,
     state,
   };
 };
@@ -521,7 +522,7 @@ const applyDisputeFinalizedFixture = async (
   return applyJEventRange(
     fixture.state,
     {
-      from: '1',
+      from: fixture.signerId,
       observedAt: 22,
       blockNumber: 22,
       blockHash: `0x${'99'.repeat(32)}`,
@@ -776,8 +777,11 @@ describe('audit fail-fast regressions', () => {
       entityNonce: 6,
     } as EntityState['jBatchState'];
 
-    const env = createEmptyEnv('dispute-finalize-scrub-seed');
-    attachSigningReplica(env, entityId, '1');
+    const seed = 'dispute-finalize-scrub-seed';
+    const env = createEmptyEnv(seed);
+    const { signerId } = registerLazySigner(seed, '1');
+    state.config = makeSingleSignerConfigFor(signerId);
+    attachSigningReplica(env, entityId, signerId);
     const disputeFinalizedEvent: JurisdictionEvent = {
       type: 'DisputeFinalized',
       data: {
@@ -808,7 +812,7 @@ describe('audit fail-fast regressions', () => {
         sig: '0x',
       },
     ];
-    const signedDisputeFinalized = prepareJEventInput(env, entityId, '1', {
+    const signedDisputeFinalized = prepareJEventInput(env, entityId, signerId, {
       blockNumber: 22,
       blockHash: `0x${'99'.repeat(32)}`,
       transactionHash: `0x${'88'.repeat(32)}`,
@@ -816,14 +820,14 @@ describe('audit fail-fast regressions', () => {
       disputeFinalizationEvidence,
       jurisdictionRef: getJEventJurisdictionRef(state.config.jurisdiction),
     });
-    const sealedBatchBefore = encodeJBatch(state.jBatchState.sentBatch!.batch);
+    const sealedBatchBefore = encodeJBatch(state.entityId, state.jBatchState.sentBatch!.batch);
     state.jBatchState.sentBatch!.encodedBatch = sealedBatchBefore;
     const clonedSealedBatch = createEntityFrameCandidateState(state).jBatchState!.sentBatch!.batch;
     expect(safeStringify(clonedSealedBatch)).toBe(safeStringify(state.jBatchState.sentBatch!.batch));
     const finalized = await applyJEventRange(
       state,
       {
-        from: '1',
+        from: signerId,
         observedAt: 2000,
         blockNumber: 22,
         blockHash: `0x${'99'.repeat(32)}`,
@@ -856,7 +860,7 @@ describe('audit fail-fast regressions', () => {
       && output.entityTxs?.some(tx => tx.type === 'j_broadcast'),
     )).toHaveLength(1);
     expect(state.jBatchState?.sentBatch?.encodedBatch).toBe(sealedBatchBefore);
-    expect(encodeJBatch(state.jBatchState!.sentBatch!.batch)).toBe(sealedBatchBefore);
+    expect(encodeJBatch(state.entityId, state.jBatchState!.sentBatch!.batch)).toBe(sealedBatchBefore);
     const finalizedDelta = finalized.newState.accounts.get(counterpartyId)?.state.deltas.get(1);
     expect(finalizedDelta?.collateral).toBe(0n);
     expect(finalizedDelta?.ondelta).toBe(0n);

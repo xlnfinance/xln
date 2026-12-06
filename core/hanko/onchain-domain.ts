@@ -71,7 +71,22 @@ export type BoardProposalCancelAuthorization = Readonly<{
   actionNonce: number | bigint;
 }>;
 
-const DEPOSITORY_BATCH_HANKO_DOMAIN = ethers.keccak256(ethers.toUtf8Bytes('XLN_DEPOSITORY_HANKO_V1'));
+const depositoryBatchTypes = {
+  DepositoryBatch: [
+    { name: 'entityId', type: 'bytes32' },
+    { name: 'nonce', type: 'uint256' },
+    { name: 'encodedBatchHash', type: 'bytes32' },
+  ],
+};
+const accountDisputeProofEncoder = ethers.TypedDataEncoder.from({
+  AccountDisputeProof: [
+    { name: 'accountKey', type: 'bytes' },
+    { name: 'nonce', type: 'uint256' },
+    { name: 'proposerIsLeft', type: 'bool' },
+    { name: 'proofBodyHash', type: 'bytes32' },
+    { name: 'watchSeed', type: 'bytes32' },
+  ],
+});
 const WATCHTOWER_COUNTER_DISPUTE_HANKO_DOMAIN = ethers.keccak256(
   ethers.toUtf8Bytes('XLN_WATCHTOWER_COUNTER_DISPUTE_V1'),
 );
@@ -132,6 +147,14 @@ const requireDepositoryDomain = (
   return [chainId, requireAddress(domain.depositoryAddress, 'DEPOSITORY_ADDRESS')] as const;
 };
 
+export const xlnDepositoryTypedDataDomain = (domain: DepositoryHankoDomain) => {
+  const [chainId, verifyingContract] = requireDepositoryDomain({
+    chainId: domain.chainId,
+    depositoryAddress: domain.depositoryAddress.toLowerCase(),
+  });
+  return { name: 'XLN', version: '1', chainId, verifyingContract };
+};
+
 const requireEntityProviderDomain = (
   domain: EntityProviderHankoDomain,
 ): readonly [chainId: bigint, entityProviderAddress: string, boardEpoch: bigint] => {
@@ -186,19 +209,34 @@ export const encodeCooperativeUpdateHankoPayload = (
   );
 };
 
-export const encodeDisputeProofHankoPayload = (
-  domain: DepositoryHankoDomain,
+const accountDisputeProofMessage = (
   accountKey: string,
   nonce: number | bigint,
   proposerIsLeft: boolean,
   proofbodyHash: string,
   watchSeed: string,
+) => ({
+  accountKey, nonce: requireUint(nonce, 'NONCE'), proposerIsLeft, proofBodyHash: proofbodyHash, watchSeed,
+});
+
+export const getAccountDisputeProofTypedData = (
+  domain: DepositoryHankoDomain,
+  ...proof: Parameters<typeof accountDisputeProofMessage>
+) => ({
+  domain: xlnDepositoryTypedDataDomain(domain),
+  types: accountDisputeProofEncoder.types,
+  message: accountDisputeProofMessage(...proof),
+});
+
+export const encodeDisputeProofHankoPayload = (
+  domain: DepositoryHankoDomain,
+  ...proof: Parameters<typeof accountDisputeProofMessage>
 ): string => {
-  const [chainId, depositoryAddress] = requireDepositoryDomain(domain);
-  return encodeParams(
-    ['uint256', 'uint256', 'address', 'bytes', 'uint256', 'bool', 'bytes32', 'bytes32'],
-    [1, chainId, depositoryAddress, accountKey, requireUint(nonce, 'NONCE'), proposerIsLeft, proofbodyHash, watchSeed],
-  );
+  return ethers.concat([
+    '0x1901',
+    ethers.TypedDataEncoder.hashDomain(xlnDepositoryTypedDataDomain(domain)),
+    accountDisputeProofEncoder.hash(accountDisputeProofMessage(...proof)),
+  ]);
 };
 
 export const encodeFinalDisputeProofHankoPayload = (
@@ -235,16 +273,24 @@ export const encodeCooperativeDisputeProofHankoPayload = (
   );
 };
 
-export const encodeDepositoryBatchHankoPayload = (
+export const getDepositoryBatchTypedData = (
   domain: DepositoryHankoDomain,
   encodedBatch: string,
   nonce: number | bigint,
-): string => {
-  const [chainId, depositoryAddress] = requireDepositoryDomain(domain);
-  return ethers.solidityPacked(
-    ['bytes32', 'uint256', 'address', 'bytes', 'uint256'],
-    [DEPOSITORY_BATCH_HANKO_DOMAIN, chainId, depositoryAddress, encodedBatch, requireUint(nonce, 'NONCE')],
-  );
+) => ({
+  domain: xlnDepositoryTypedDataDomain(domain),
+  types: depositoryBatchTypes,
+  message: {
+    // ABI (bytes32, Batch) places the authorizing Entity in the first word.
+    entityId: ethers.dataSlice(encodedBatch, 0, 32),
+    nonce: requireUint(nonce, 'NONCE'),
+    encodedBatchHash: ethers.keccak256(encodedBatch),
+  },
+});
+
+export const encodeDepositoryBatchHankoPayload = (...args: Parameters<typeof getDepositoryBatchTypedData>): string => {
+  const { domain, types, message } = getDepositoryBatchTypedData(...args);
+  return ethers.TypedDataEncoder.encode(domain, types, message);
 };
 
 export const encodeWatchtowerCounterDisputeHankoPayload = (

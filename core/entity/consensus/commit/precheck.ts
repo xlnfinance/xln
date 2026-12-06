@@ -5,7 +5,7 @@ import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityConsensusInput } from '../input/types';
 import { createEntityFrameHashFromStateRoot, isCanonicalEntityFrameDigest } from '../frame';
 import { getEntityHashManifestMismatch } from '../input/hanko-witness';
-import { isLockedEntityFrame } from '../frame/phase-views';
+import { hasEntityFrameCertificateDigest, isLockedEntityFrame } from '../frame/phase-views';
 
 const normalize = (value: unknown): string =>
   String(value ?? '')
@@ -91,8 +91,7 @@ export const hasVerifiedEntityCommitPrecertificate = (
   const hashes: HashToSign[] | undefined = localFrame.hashesToSign;
   if (
     !hashes?.length ||
-    hashes[0]?.type !== 'entityFrame' ||
-    normalize(hashes[0].hash) !== normalize(frame.hash) ||
+    !hasEntityFrameCertificateDigest(replica.state.entityId, localFrame) ||
     getEntityHashManifestMismatch(hashes, frame.hashesToSign)
   ) {
     return false;

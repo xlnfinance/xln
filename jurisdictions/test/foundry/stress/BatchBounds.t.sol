@@ -27,9 +27,9 @@ contract BatchBoundsTest is XlnFixture {
   function _rawSubmit(uint256 actor, Batch memory batch)
     internal returns (bool ok, uint256 gasUsed, uint256 calldataBytes)
   {
-    bytes memory encoded = abi.encode(batch);
+    bytes memory encoded = abi.encode(entity[actor], batch);
     uint256 nonce = dep.entityNonces(entity[actor]) + 1;
-    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce);
+    bytes32 h = XlnHanko.batchHash(entity[actor], address(dep), encoded, nonce);
     bytes memory hanko = _hanko(actor, h);
     calldataBytes = abi.encodeCall(dep.processBatch, (encoded, hanko, nonce)).length;
 
@@ -39,9 +39,9 @@ contract BatchBoundsTest is XlnFixture {
   }
 
   function _expectBoundsRevert(uint256 actor, Batch memory batch) internal {
-    bytes memory encoded = abi.encode(batch);
+    bytes memory encoded = abi.encode(entity[actor], batch);
     uint256 nonce = dep.entityNonces(entity[actor]) + 1;
-    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), encoded, nonce);
+    bytes32 h = XlnHanko.batchHash(entity[actor], address(dep), encoded, nonce);
     vm.expectRevert(bytes4(keccak256("E10()")));
     dep.processBatch(encoded, _hanko(actor, h), nonce);
   }
@@ -386,7 +386,7 @@ contract BatchBoundsTest is XlnFixture {
         tokenId: T, receivingEntity: entity[0], pairs: pairs
       });
     }
-    uint256 size = abi.encode(b).length;
+    uint256 size = abi.encode(entity[0], b).length;
     console.log("max-shape encoded batch bytes:", size);
     console.log("EIP-7623 floor cost (40/byte):", size * 40);
     assertLt(size, 256 * 1024, "max-shape batch already exceeds MAX_ENCODED_BATCH_BYTES");

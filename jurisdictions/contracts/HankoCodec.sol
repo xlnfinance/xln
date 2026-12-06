@@ -8,23 +8,23 @@ import "./HankoEncoding.sol";
 ///      internally and supply block.chainid + address(this) themselves.
 contract HankoCodec {
   function encodeBatchHankoPayloadForDomain(
-    bytes32 domainSeparator,
+    bytes32 entityId,
     uint256 chainId,
     address contractAddress,
     bytes memory encodedBatch,
     uint256 nonce
   ) external pure returns (bytes memory) {
-    return HankoEncoding.encodeBatch(domainSeparator, chainId, contractAddress, encodedBatch, nonce);
+    return HankoEncoding.encodeBatch(entityId, chainId, contractAddress, encodedBatch, nonce);
   }
 
   function computeBatchHankoHashForDomain(
-    bytes32 domainSeparator,
+    bytes32 entityId,
     uint256 chainId,
     address contractAddress,
     bytes memory encodedBatch,
     uint256 nonce
   ) external pure returns (bytes32) {
-    return keccak256(HankoEncoding.encodeBatch(domainSeparator, chainId, contractAddress, encodedBatch, nonce));
+    return keccak256(HankoEncoding.encodeBatch(entityId, chainId, contractAddress, encodedBatch, nonce));
   }
 
   function encodeCooperativeUpdateHankoPayloadForDomain(

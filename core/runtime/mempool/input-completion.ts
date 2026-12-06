@@ -1,11 +1,16 @@
 import { safeStringify } from '../../protocol/serialization';
 import { sleep } from '../../support/boundary-guards';
 import type { RuntimeInput, RuntimeReplica } from '../types';
-import type { RuntimeFrame } from '../../storage/types';
 
 type RuntimeInputCommitRecord =
   | { state: { height: number }; runtimeInput: RuntimeInput }
   | { height: number; runtimeInput: RuntimeInput };
+
+export class RuntimeInputCommitTimeoutError extends Error {
+  constructor(afterHeight: number, latestHeight: number) {
+    super(`RUNTIME_INPUT_COMMIT_TIMEOUT:after=${afterHeight}:latest=${latestHeight}`);
+  }
+}
 
 const committedFrameHeight = (frame: RuntimeInputCommitRecord): number =>
   'state' in frame ? frame.state.height : frame.height;
@@ -39,7 +44,9 @@ const entityInputParts = (input: RuntimeInput['entityInputs'][number]): RuntimeI
     });
   }
   if (input.jPrefixAttestations) {
-    parts.push({ kind: 'jPrefixAttestations', owner, value: input.jPrefixAttestations });
+    parts.push({ kind: 'jPrefixAttestations', owner, value: {
+      voteOnly: input.jPrefixVoteOnly ?? false, attestations: input.jPrefixAttestations,
+    } });
   }
   if (input.leaderTimeoutVote) {
     parts.push({ kind: 'leaderTimeoutVote', owner, value: input.leaderTimeoutVote });
@@ -140,7 +147,7 @@ export const waitForRuntimeInputCommitted = async (input: {
   env: RuntimeReplica;
   submitted: RuntimeInput;
   afterHeight: number;
-  readPersistedFrame: (height: number) => Promise<RuntimeFrame | null>;
+  readPersistedFrame: (height: number) => Promise<RuntimeInputCommitRecord | null>;
   timeoutMs?: number;
   pollMs?: number;
 }): Promise<number> => {
@@ -155,7 +162,5 @@ export const waitForRuntimeInputCommitted = async (input: {
     if (persisted !== null) return persisted;
     await sleep(pollMs);
   }
-  throw new Error(
-    `RUNTIME_INPUT_COMMIT_TIMEOUT:after=${input.afterHeight}:latest=${Math.max(0, Number(input.env.state.height || 0))}`,
-  );
+  throw new RuntimeInputCommitTimeoutError(input.afterHeight, Math.max(0, Number(input.env.state.height || 0)));
 };

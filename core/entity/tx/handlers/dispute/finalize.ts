@@ -171,7 +171,7 @@ const queueDisputeFinalize = (
     ...proof,
     ...(submitNotBeforeTimestamp === null ? {} : { submitNotBeforeTimestamp }),
   });
-  encodeJBatch(batch);
+  encodeJBatch(state.entityId, batch);
 };
 
 const selectedCrossJurisdictionRecoveryIsReady = (

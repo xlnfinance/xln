@@ -1,3 +1,4 @@
+import { TypedDataEncoder } from 'ethers';
 import {
   canonicalConsensusValuesEqual,
   encodeCanonicalConsensusBytes,
@@ -5,6 +6,7 @@ import {
 import { keccakBytesHash } from '../../../protocol/crypto/keccak-text';
 
 import { signAccountFrame, verifyAccountSignature } from '../../../account/crypto';
+import { xlnDepositoryTypedDataDomain, type DepositoryHankoDomain } from '../../../hanko/onchain-domain';
 
 import { compareStableText } from '../../../protocol/serialization';
 import { retryFailure } from '../../../protocol/errors/failure-taxonomy';
@@ -13,8 +15,9 @@ import type { EntityRuntimeContext } from '../../../entity/runtime-context';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { JPrefixAttestation, JPrefixCertificate, JPrefixClaim, JPrefixRound, JurisdictionEventBlock, ValidatorJHistory } from '../../../types/jurisdiction-events';
 import { getJEventJurisdictionRef } from '../event-observation';
-import { buildJEventRangeDigest, canonicalJEventRangeHash, foldJHistoryRoot } from '../history-consensus';
+import { computeJEventRangeDigest, canonicalJEventRangeHash, foldJHistoryRoot } from '../history-consensus';
 import { normalizeStrictJEventBlock } from '../j-event-range-validation';
+import { parseJurisdictionStackIdentity } from '../jurisdiction-stack';
 import {
   buildUnsignedJEventRangeAtHeight,
   buildValidatorJPrefixHeaders,
@@ -128,6 +131,45 @@ const attestationBody = (attestation: Omit<JPrefixAttestation, 'signature'>): un
 export const hashJPrefixAttestation = (attestation: Omit<JPrefixAttestation, 'signature'>): string =>
   keccakBytesHash(encodeCanonicalConsensusBytes(attestationBody(attestation)));
 
+const jPrefixAttestationTypes = {
+  JPrefixAttestation: [
+    { name: 'entityId', type: 'bytes32' },
+    { name: 'validatorId', type: 'address' },
+    { name: 'targetEntityHeight', type: 'uint256' },
+    { name: 'baseHeight', type: 'uint256' },
+    { name: 'scannedThroughHeight', type: 'uint256' },
+    { name: 'attestationHash', type: 'bytes32' },
+  ],
+};
+
+/** Present the range and round to the wallet. The attestation hash also
+ * commits the parent frame, exact authenticated headers and block contents.
+ */
+export const getJPrefixAttestationTypedData = (
+  domain: DepositoryHankoDomain, attestation: Omit<JPrefixAttestation, 'signature'>,
+) => ({
+  domain: xlnDepositoryTypedDataDomain(domain),
+  types: jPrefixAttestationTypes,
+  message: {
+    entityId: attestation.entityId,
+    validatorId: attestation.validatorId,
+    targetEntityHeight: attestation.targetEntityHeight,
+    baseHeight: attestation.baseHeight,
+    scannedThroughHeight: attestation.scannedThroughHeight,
+    attestationHash: hashJPrefixAttestation(attestation),
+  },
+});
+
+export const computeJPrefixAttestationDigest = (
+  state: Pick<EntityState, 'config'>, attestation: Omit<JPrefixAttestation, 'signature'>,
+): string => {
+  const stackRef = getJEventJurisdictionRef(state.config.jurisdiction);
+  const stack = parseJurisdictionStackIdentity(stackRef);
+  if (!stack) throw new Error(`J_PREFIX_STACK_IDENTITY_INVALID:${stackRef}`);
+  const { domain, types, message } = getJPrefixAttestationTypedData(stack, attestation);
+  return TypedDataEncoder.hash(domain, types, message);
+};
+
 const currentParentFrameHash = (state: EntityState): string =>
   state.height === 0 ? 'genesis' : String(state.prevFrameHash || '');
 
@@ -215,9 +257,10 @@ export const getLocalJPrefixAttestableHeight = (state: EntityState, history: Val
   return baseHeight;
 };
 
-const buildBudgetedLocalClaim = (state: EntityState, history: ValidatorJHistory): JPrefixClaim | null => {
+const buildBudgetedLocalClaim = (
+  state: EntityState, history: ValidatorJHistory, highestHeight = getLocalJPrefixAttestableHeight(state, history),
+): JPrefixClaim | null => {
   const baseHeight = state.lastFinalizedJHeight;
-  const highestHeight = getLocalJPrefixAttestableHeight(state, history);
   if (highestHeight === null) return null;
   if (highestHeight === baseHeight) return buildBaseClaim(state, history);
   const claimAt = (height: number): JPrefixClaim => {
@@ -420,7 +463,7 @@ export const verifyOutOfRoundJPrefixAttestation = (
     signature,
   };
   const { signature: _signature, ...unsigned } = attestation;
-  if (!verifyAccountSignature(env, validatorId, hashJPrefixAttestation(unsigned), signature)) {
+  if (!verifyAccountSignature(env, validatorId, computeJPrefixAttestationDigest(state, unsigned), signature)) {
     throw new Error(`J_PREFIX_SIGNATURE_REJECTED:${validatorId}`);
   }
   return attestation;
@@ -434,10 +477,27 @@ const verifyJPrefixAttestation = (
   const attestation = normalizeJPrefixAttestation(state, raw);
   requireBoardSignerShares(state.config, attestation.validatorId);
   const { signature, ...unsigned } = attestation;
-  if (!verifyAccountSignature(env, attestation.validatorId, hashJPrefixAttestation(unsigned), signature)) {
+  if (!verifyAccountSignature(env, attestation.validatorId, computeJPrefixAttestationDigest(state, unsigned), signature)) {
     throw new Error(`J_PREFIX_SIGNATURE_REJECTED:${attestation.validatorId}`);
   }
   return attestation;
+};
+
+const buildUnsignedLocalAttestation = (
+  replica: EntityReplica, history: ValidatorJHistory, claim: JPrefixClaim,
+): Omit<JPrefixAttestation, 'signature'> => {
+  const { state } = replica;
+  const validatorId = normalizeText(replica.signerId);
+  requireBoardSignerShares(state.config, validatorId);
+  return {
+    version: 1,
+    entityId: normalizeText(state.entityId),
+    targetEntityHeight: state.height + 1,
+    parentFrameHash: normalizeText(currentParentFrameHash(state)),
+    validatorId,
+    ...claim,
+    headers: buildValidatorJPrefixHeaders(state, history, claim.scannedThroughHeight),
+  };
 };
 
 export const buildLocalJPrefixAttestation = (
@@ -453,17 +513,8 @@ export const buildLocalJPrefixAttestation = (
   }
   const claim = buildBudgetedLocalClaim(replica.state, history);
   if (!claim) return null;
-  const unsigned: Omit<JPrefixAttestation, 'signature'> = {
-    version: 1,
-    entityId: normalizeText(replica.state.entityId),
-    targetEntityHeight: replica.state.height + 1,
-    parentFrameHash: normalizeText(currentParentFrameHash(replica.state)),
-    validatorId: normalizeText(replica.signerId),
-    ...claim,
-    headers: buildValidatorJPrefixHeaders(replica.state, history, claim.scannedThroughHeight),
-  };
-  requireBoardSignerShares(replica.state.config, unsigned.validatorId);
-  return { ...unsigned, signature: signAccountFrame(env, unsigned.validatorId, hashJPrefixAttestation(unsigned)) };
+  const unsigned = buildUnsignedLocalAttestation(replica, history, claim);
+  return { ...unsigned, signature: signAccountFrame(env, unsigned.validatorId, computeJPrefixAttestationDigest(replica.state, unsigned)) };
 };
 
 export const hasCurrentRoundJPrefixAttestation = (replica: EntityReplica): boolean => {
@@ -479,6 +530,7 @@ export const hasCurrentRoundJPrefixAttestation = (replica: EntityReplica): boole
   }
   const attestation = round.attestations.get(normalizeText(replica.signerId));
   if (!attestation || !replica.jHistory) return false;
+  if (getValidatorJContiguousThroughHeight(replica.state, replica.jHistory) < attestation.scannedThroughHeight) return false;
   // A signed prefix is immutable once the Entity frame commits. Until then,
   // watcher catch-up can still fill an already-scanned height. Re-attest the
   // exact current local claim instead of proposing a stale 1-block certificate
@@ -830,6 +882,23 @@ const localClaimAtHeight = (
   return buildUnsignedJEventRangeAtHeight(state, history, height) ?? buildBaseClaim(state, history);
 };
 
+/** Rebuild the first outstanding event range using the current round and
+ * committed history. The first event's height stays fixed as later pages arrive.
+ */
+export const buildPendingJPrefixAttestation = (replica: EntityReplica): Omit<JPrefixAttestation, 'signature'> | null => {
+  const { state, jHistory: history } = replica;
+  if (!state.jHistoryFinality || !history || hasCurrentRoundJPrefixAttestation(replica)) return null;
+  const attestableHeight = getLocalJPrefixAttestableHeight(state, history);
+  if (attestableHeight === null) return null;
+  let firstEventHeight = Infinity;
+  for (const height of history.eventBlocks.keys()) {
+    if (height > state.lastFinalizedJHeight && height < firstEventHeight) firstEventHeight = height;
+  }
+  if (firstEventHeight > attestableHeight) return null;
+  const claim = buildBudgetedLocalClaim(state, history, firstEventHeight);
+  return claim?.scannedThroughHeight === firstEventHeight ? buildUnsignedLocalAttestation(replica, history, claim) : null;
+};
+
 const assertJPrefixCertificateMatchesLocalHistory = (
   env: EntityRuntimeContext,
   state: EntityState,
@@ -852,28 +921,33 @@ const assertJPrefixCertificateMatchesLocalHistory = (
   return verified;
 };
 
+export const buildUnsignedCertifiedJRange = (
+  env: EntityRuntimeContext,
+  replica: EntityReplica,
+  certificate: JPrefixCertificate,
+  proposerSignerId: string,
+): Omit<Extract<EntityTx, { type: 'j_event' }>['data'], 'signature'> => {
+  const verified = assertJPrefixCertificateMatchesLocalHistory(env, replica.state, replica.jHistory, certificate);
+  return {
+    from: normalizeText(proposerSignerId),
+    observedAt: verified.selected.scannedThroughHeight,
+    ...structuredClone(verified.selected),
+  };
+};
+
 export const buildCertifiedJPrefixTx = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
   certificate: JPrefixCertificate,
   proposerSignerId: string,
 ): Extract<EntityTx, { type: 'j_event' }> => {
-  const verified = assertJPrefixCertificateMatchesLocalHistory(env, replica.state, replica.jHistory, certificate);
-  const from = normalizeText(proposerSignerId);
-  const digest = buildJEventRangeDigest({
+  const data = buildUnsignedCertifiedJRange(env, replica, certificate, proposerSignerId);
+  const digest = computeJEventRangeDigest(getJEventJurisdictionRef(replica.state.config.jurisdiction), {
     entityId: normalizeText(replica.state.entityId),
-    signerId: from,
-    ...verified.selected,
+    signerId: data.from,
+    ...data,
   });
-  return {
-    type: 'j_event',
-    data: {
-      from,
-      signature: signAccountFrame(env, from, digest),
-      observedAt: verified.selected.scannedThroughHeight,
-      ...structuredClone(verified.selected),
-    },
-  };
+  return { type: 'j_event', data: { ...data, signature: signAccountFrame(env, data.from, digest) } };
 };
 
 export const hasPendingLocalJEvent = (state: EntityState, history: ValidatorJHistory | undefined): boolean =>
@@ -1024,7 +1098,7 @@ export const assertFrameJPrefix = (
   }
   const proposerSignerId = normalizeText(frame.leader.proposerSignerId);
   if (normalizeText(range.from) !== proposerSignerId) throw new Error('J_PREFIX_RANGE_PROPOSER_MISMATCH');
-  const digest = buildJEventRangeDigest({
+  const digest = computeJEventRangeDigest(getJEventJurisdictionRef(replica.state.config.jurisdiction), {
     entityId: normalizeText(replica.state.entityId),
     signerId: proposerSignerId,
     ...normalizedReceivedClaim,

@@ -1,10 +1,12 @@
 import { canonicalConsensusValuesEqual } from '../../../protocol/serialization/binary-codec';
 import {
+  buildPendingJPrefixAttestation,
   getJPrefixAttestationTemporalDisposition,
   hasDueLocalJPrefixAdvance,
   mergeJPrefixAttestations,
   verifyOutOfRoundJPrefixAttestation,
 } from '../../../jurisdiction/machine/history/j-prefix-consensus';
+import { getValidatorJExpectedBlockHash } from '../../../jurisdiction/machine/local-history';
 
 import {
   commitEntityConsensusInput,
@@ -16,6 +18,7 @@ import {
 import { entityLog } from '../entity-log';
 import { ensureLocalJPrefixAttestation } from './prefix-round';
 import type { EntityReplica } from '../../types';
+import { isSingleSignerEntity } from '../replica-validation';
 import {
   getPendingBoardHandoverConfig,
   withBoardAuthority,
@@ -26,6 +29,13 @@ const getJPrefixAuthorityReplica = (replica: EntityReplica): EntityReplica => {
   return config
     ? { ...replica, state: withBoardAuthority(replica.state, config) }
     : replica;
+};
+
+const hasOrphanedWalletVote = (replica: EntityReplica, signerId: string): boolean => {
+  const prior = replica.jPrefixRound?.attestations.get(signerId);
+  if (!prior || !isSingleSignerEntity(replica.state)) return false;
+  const canonicalHash = getValidatorJExpectedBlockHash(replica.state, replica.jHistory, prior.scannedThroughHeight);
+  return canonicalHash !== null && canonicalHash !== prior.tipBlockHash;
 };
 
 const verifyAttestationRound = (context: ApplyEntityInputContext): 'stale' | 'current' | 'future' => {
@@ -84,7 +94,10 @@ const rebroadcastLocalAttestation = (
   }
 };
 
-export const handleJPrefixAttestations = (context: ApplyEntityInputContext): ApplyEntityInputResult | null => {
+export const handleJPrefixAttestations = (
+  context: ApplyEntityInputContext,
+  voteOnly = false,
+): ApplyEntityInputResult | null => {
   const { env, entityInput, workingReplica, entityOutbox } = context;
   const incoming = entityInput.jPrefixAttestations;
   if (!incoming) return null;
@@ -100,6 +113,9 @@ export const handleJPrefixAttestations = (context: ApplyEntityInputContext): App
       error: error instanceof Error ? error.message : String(error),
     });
     return rejectEntityConsensusInput(context, 'J_PREFIX_ATTESTATION_REJECTED');
+  }
+  if (voteOnly && disposition !== 'current') {
+    return rejectEntityConsensusInput(context, 'J_PREFIX_WALLET_VOTE_STALE');
   }
   if (disposition === 'future') {
     return deferEntityConsensusInput(context, 'J_PREFIX_FUTURE_HEIGHT');
@@ -127,7 +143,21 @@ export const handleJPrefixAttestations = (context: ApplyEntityInputContext): App
   let merged;
   try {
     const authorityReplica = getJPrefixAuthorityReplica(workingReplica);
-    const currentRound = authorityReplica === workingReplica ? priorRound : undefined;
+    let currentRound = authorityReplica === workingReplica ? priorRound : undefined;
+    if (voteOnly) {
+      // Runtime applies J observations and rewinds before this input. An HTTP
+      // preflight against the old tip cannot authorize a vote on the new fork.
+      const local = buildPendingJPrefixAttestation(authorityReplica);
+      const vote = incoming.get(workingReplica.signerId.toLowerCase());
+      if (!local || !vote) return rejectEntityConsensusInput(context, 'J_PREFIX_WALLET_VOTE_NOT_PENDING');
+      const { signature: _signature, ...unsigned } = vote;
+      if (!canonicalConsensusValuesEqual(local, unsigned)) {
+        return rejectEntityConsensusInput(context, 'J_PREFIX_WALLET_VOTE_HISTORY_CHANGED');
+      }
+      // Rewind can also discard scans above a still-canonical vote. Require
+      // a replacement hash at the signed tip before retiring that vote.
+      if (currentRound && hasOrphanedWalletVote(authorityReplica, vote.validatorId)) currentRound = undefined;
+    }
     merged = mergeJPrefixAttestations(env, authorityReplica.state, currentRound, incoming);
   } catch (error) {
     entityLog.error('j_prefix.attestation_rejected', {
@@ -147,5 +177,5 @@ export const handleJPrefixAttestations = (context: ApplyEntityInputContext): App
   // Compare against the pre-merge round: comparing after assignment makes the
   // new vote look like a duplicate and silently suppresses peer fanout.
   rebroadcastLocalAttestation(context, priorRound);
-  return null;
+  return voteOnly ? commitEntityConsensusInput(context) : null;
 };

@@ -178,19 +178,19 @@ export const ensureLocalJPrefixAttestation = (
  * into the next Entity round immediately after commit.
  *
  * A signed prefix is immutable for its Entity height. The watcher therefore
- * keeps a later scan in durable validator-local history. A semantic event
- * must not wait for unrelated Entity traffic,
- * so deriving that due vote here is a deterministic consequence of the commit.
- * An empty suffix remains local and is certified by the next real Entity frame
- * instead of creating one itself.
+ * keeps a later scan in durable validator-local history. Native validators
+ * derive a due vote here so it can progress without unrelated Entity traffic.
+ * A received sole-validator certificate leaves the new vote to that validator.
+ * An empty suffix is certified by the next Entity frame.
  */
-const advanceLocalJPrefixRoundAfterCommit = (
+export const advanceJPrefixRoundAfterCommit = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
   entityOutbox: EntityOutput[],
+  deferSigning: boolean,
 ): void => {
   clearCommittedJPrefixRound(replica);
-  if (!hasDueLocalJPrefixAdvance(replica.state, replica.jHistory)) return;
+  if (deferSigning || !hasDueLocalJPrefixAdvance(replica.state, replica.jHistory)) return;
   if (!ensureLocalJPrefixAttestation(env, replica, entityOutbox, false)) return;
   const round = replica.jPrefixRound!;
   if (
@@ -202,14 +202,6 @@ const advanceLocalJPrefixRoundAfterCommit = (
     // signed head itself is already in the same durable replica projection.
     entityOutbox.push({ entityId: replica.entityId, signerId: replica.signerId, entityTxs: [] });
   }
-};
-
-export const runLocalPostCommitHooks = async (
-  env: EntityRuntimeContext,
-  replica: EntityReplica,
-  entityOutbox: EntityOutput[],
-): Promise<void> => {
-  advanceLocalJPrefixRoundAfterCommit(env, replica, entityOutbox);
 };
 import { verifyAccountSignature } from '../../../account/crypto';
 import { shortId } from '../../../support/logger';

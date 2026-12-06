@@ -68,13 +68,13 @@ library XlnHanko {
   // ── payload hashes (must match Account.sol / Depository.sol exactly) ──
 
   function batchHash(
-    bytes32 domainSeparator,
+    bytes32 entityId,
     address depository,
     bytes memory encodedBatch,
     uint256 nonce
   ) internal view returns (bytes32) {
     return keccak256(HankoEncoding.encodeBatch(
-      domainSeparator, block.chainid, depository, encodedBatch, nonce
+      entityId, block.chainid, depository, encodedBatch, nonce
     ));
   }
 

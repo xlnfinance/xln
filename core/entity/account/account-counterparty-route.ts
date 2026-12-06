@@ -1,5 +1,6 @@
 import { ethers } from 'ethers';
 import { toLowerAddressOrNull } from '../../protocol/crypto/address-cache';
+import { hashAccountFrameCertificate } from '../../account/consensus/frame/certificate';
 
 import type { AccountReplica } from '../../types/account';
 import type { CertifiedBoardNodeStore } from '../../types/entity-board-registry';
@@ -24,7 +25,9 @@ export const resolveObserverCertifiedAccountCounterpartyProposer = (
   const hanko = account.counterpartyFrameHanko;
   if (!hanko) return null;
   const counterparty = normalizeEntityRef(counterpartyEntityId);
-  if (counterparty !== normalizeEntityRef(account.state.leftEntity) && counterparty !== normalizeEntityRef(account.state.rightEntity)) {
+  const left = normalizeEntityRef(account.state.leftEntity);
+  const right = normalizeEntityRef(account.state.rightEntity);
+  if (counterparty !== left && counterparty !== right) {
     throw new Error(`ACCOUNT_COUNTERPARTY_ROUTE_ID_MISMATCH:${counterparty}`);
   }
   const frameHash = normalizeEntityRef(account.currentFrame.stateHash);
@@ -32,9 +35,10 @@ export const resolveObserverCertifiedAccountCounterpartyProposer = (
     throw new Error(`ACCOUNT_COUNTERPARTY_ROUTE_FRAME_HASH_INVALID:${frameHash || 'missing'}`);
   }
   const expectedTarget = ethers.toBeHex(BigInt(counterparty), 32).toLowerCase() as `0x${string}`;
+  const owner = counterparty === left ? right : left;
   const verified = verifyCanonicalHanko({
     hanko,
-    digest: frameHash,
+    digest: hashAccountFrameCertificate(account.state.domain, expectedTarget, owner, account.currentFrame.height, frameHash),
     expectedTargetEntityId: expectedTarget,
     validateBoardAuthority: (entityId, reconstructedBoardHash) => {
       const record = resolveObserverCertifiedBoardRecord(observerState, store, entityId);

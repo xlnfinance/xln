@@ -15,6 +15,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { applyAccountInput, proposeAccountFrame } from '../../../account/consensus';
 import type { AccountConsensusContext } from '../../../account/consensus/context';
+import { hashAccountInputFrameCertificate } from '../../../account/consensus/frame/certificate';
 import { isProposedAccountFrame } from '../../../account/consensus/result';
 import type {
   AccountConsensusHashToSign,
@@ -126,16 +127,19 @@ class VectorHarness {
   private attachHankos(side: Side, input: AccountInput): AccountInput {
     const signed = structuredClone(input);
     const attach = (value: AccountInput): void => {
+      const frameWitness = (height: number, frameHash: string): string =>
+        this.requireWitness(side, hashAccountInputFrameCertificate(value, height, frameHash));
       if (value.kind === 'ack' || (value.kind === 'ack_frame' && value.ack)) {
-        value.ack.frameHanko = value.ack.frameHanko ?? this.requireWitness(side, value.ack.frameHash);
+        value.ack.frameHanko = value.ack.frameHanko ?? frameWitness(value.ack.height, value.ack.frameHash);
         if (value.ack.disputeHanko) {
           value.ack.disputeHanko.hanko = value.ack.disputeHanko.hanko
             ?? this.requireWitness(side, value.ack.disputeHanko.hash);
         }
       }
       if (value.kind === 'ack_frame') {
+        const { height, stateHash } = value.proposal.frame;
         value.proposal.frameHanko = value.proposal.frameHanko
-          ?? this.requireWitness(side, value.proposal.frame.stateHash);
+          ?? frameWitness(height, stateHash);
         if (value.proposal.disputeHanko) {
           value.proposal.disputeHanko.hanko = value.proposal.disputeHanko.hanko
             ?? this.requireWitness(side, value.proposal.disputeHanko.hash);

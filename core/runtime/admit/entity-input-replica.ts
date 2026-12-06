@@ -73,6 +73,7 @@ const preserveAppliedRoutedProvenance = (
     ? { runtimeId: routedInput.runtimeId }
     : {}),
   ...(routedInput.from !== undefined ? { from: routedInput.from } : {}),
+  ...(routedInput.jPrefixVoteOnly ? { jPrefixVoteOnly: true } : {}),
   ...(routedInput.sourceRuntimeFrame
     ? { sourceRuntimeFrame: { ...routedInput.sourceRuntimeFrame } }
     : {}),
@@ -181,6 +182,7 @@ const executeNormalizedEntityInput = async (
           : {
               promoteCandidateState,
               deferProposal,
+              ...(routedInput.jPrefixVoteOnly ? { jPrefixVoteOnly: true } : {}),
               ...(requiredEntityTxIndex === undefined ? {} : { requiredEntityTxIndex }),
             },
       ),

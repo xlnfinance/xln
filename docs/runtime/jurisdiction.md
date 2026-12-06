@@ -15,7 +15,7 @@ The J-machine converts finalized chain observations into deterministic entity in
 
 - `normalizeJurisdictionEvents(events)` - canonicalizes external observations.
 - `canonicalJurisdictionEventKey(event)` - stable event ordering and identity.
-- `encodeJBatch(batch)` / `decodeJBatch(bytes)` - deterministic batch wire format.
+- `encodeJBatch(entityId, batch)` and `decodeJBatch(bytes)` use the canonical ABI pair `(bytes32, Batch)`. The decoder returns `{ entityId, batch }`.
 - `computeBatchHankoHash(...)` - commitment signed by the entity board.
 - `getEntityCertifiedJurisdictionHeight(state)` - the J-height an Entity reducer may read: its certified prefix, never a watcher tip.
 - `connectJurisdictionAdapter(config)` - opens the selected external chain adapter.

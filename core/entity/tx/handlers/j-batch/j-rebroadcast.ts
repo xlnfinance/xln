@@ -162,7 +162,7 @@ export async function handleJRebroadcast(
     addMessage(newState, `🧹 j_rebroadcast cleared empty stale sentBatch nonce=${sent.entityNonce}`);
     return { newState, outputs, jOutputs };
   }
-  const encodedBatch = encodeJBatch(rebroadcastBatch);
+  const encodedBatch = encodeJBatch(newState.entityId, rebroadcastBatch);
   const batchHash = computeBatchHankoHash(
     jurisdiction.chainId,
     jurisdiction.depositoryAddress,
