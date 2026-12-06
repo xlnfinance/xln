@@ -43,10 +43,20 @@ export function PasswordEntry({ status, id, name, seed, persistPassword = 'befor
           await onOpen(seed);
           await savePasswordVault(id, seed, secret);
         } catch (openOrSaveError) {
-          await lockEmbeddedRuntime().catch(() => undefined);
-          (await getXLN()).clearSignerKeys(seed);
+          let cleanupError: unknown = null;
+          try {
+            await lockEmbeddedRuntime();
+          } catch (lockError) {
+            cleanupError = lockError;
+          }
+          await getXLN().then(xln => xln.clearSignerKeys(seed)).catch(() => undefined);
           if (!hadReactVault) {
             await useApp.getState().removeVault(id, { preservePasswordVault: true }).catch(() => undefined);
+          }
+          if (cleanupError) {
+            const base = openOrSaveError instanceof Error ? openOrSaveError.message : String(openOrSaveError);
+            const extra = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
+            throw new Error(`${base} (runtime lock rollback failed: ${extra})`);
           }
           throw openOrSaveError;
         }

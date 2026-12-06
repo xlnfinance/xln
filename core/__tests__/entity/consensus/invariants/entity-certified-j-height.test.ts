@@ -340,6 +340,144 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
     expect(broadcastResult.jOutputs).toHaveLength(1);
   });
 
+  test('boundary Pull deadline near MAX_SAFE_INTEGER clamps wake target instead of halting runtime', async () => {
+    const maxSecForMs = Math.floor(Number.MAX_SAFE_INTEGER / 1_000);
+    const state = baseState();
+    state.crontabState = initCrontab();
+    const account = openWritableEntityAccounts(state).getForWrite(counterpartyId)!;
+    account.state.disputeConfig = { leftResponseSeconds: 10, rightResponseSeconds: 30 };
+    account.state.pulls = PersistentAccountStateMap.fromEntries('pulls', [[
+      'pull-boundary',
+      {
+        pullId: 'pull-boundary',
+        tokenId: 1,
+        amount: 1n,
+        fullHash: `0x${'cd'.repeat(32)}`,
+        partialRoot: `0x${'ef'.repeat(32)}`,
+        deadline: maxSecForMs,
+        crossJurisdiction: {
+          orderId: 'order-boundary',
+          routeHash: `0x${'12'.repeat(32)}`,
+          leg: 'source',
+          status: 'resting',
+        },
+        createdHeight: 1,
+        createdTimestamp: 1,
+      },
+    ]]);
+    account.proofHeader.nextProofNonce = 1;
+    const proof = buildAccountProofBody(account, addr('99'));
+    account.activeDispute = {
+      startedByLeft: true,
+      initialProofbodyHash: proof.proofBodyHash,
+      initialNonce: 1,
+      disputeTimeout: 120,
+      jNonce: 0,
+      starterInitialArguments: '0x',
+      starterCounterArguments: '0x',
+      starterCounterProofCommitment: ZeroHash,
+      observedOnChain: true,
+      finalizeQueued: false,
+    };
+
+    const tx = {
+      type: 'disputeFinalize',
+      data: { counterpartyEntityId: counterpartyId },
+    } satisfies Extract<EntityTx, { type: 'disputeFinalize' }>;
+
+    state.timestamp = 120_000;
+    const early = await handleDisputeFinalize(state, tx, envAt(120));
+    expect(early.newState.jBatchState?.batch.disputeFinalizations ?? []).toEqual([]);
+    expect(early.newState.crontabState?.hooks.get(`dispute-deadline:${counterpartyId}`)?.triggerAt)
+      .toBe(Number.MAX_SAFE_INTEGER);
+
+    const exitEnv = envAt(1);
+    const exitSigner = registerTestSigner(exitEnv, 'pull-exit-boundary');
+    const exitState = makeState(entityId, exitSigner, jurisdiction, counterpartyId);
+    exitState.crontabState = initCrontab();
+    exitState.lastFinalizedJHeight = 0;
+    addReplica(exitEnv, exitState, exitSigner);
+    const exitAccount = openWritableEntityAccounts(exitState).getForWrite(counterpartyId)!;
+    exitAccount.state.disputeConfig = { leftResponseSeconds: 10, rightResponseSeconds: 30 };
+    exitAccount.state.pulls = PersistentAccountStateMap.fromEntries('pulls', [...account.state.pulls.entries()]);
+    exitAccount.pendingAccountInput = {
+      kind: 'ack_frame',
+      fromEntityId: entityId,
+      toEntityId: counterpartyId,
+      domain: exitAccount.state.domain,
+      disputeConfig: exitAccount.state.disputeConfig,
+      watchSeed: exitAccount.state.watchSeed,
+      proposal: {
+        frame: exitAccount.currentFrame,
+        disputeHanko: {
+          proofNonce: 1,
+          proposerIsLeft: true,
+          proofBodyHash: proof.proofBodyHash,
+          hash: createDisputeProofHashWithNonce(
+            exitAccount.state,
+            proof.proofBodyHash,
+            exitAccount.state.domain,
+            1,
+            true,
+          ),
+        },
+      },
+    };
+    const event = {
+      type: 'DisputeStarted' as const,
+      data: {
+        sender: entityId,
+        counterentity: counterpartyId,
+        nonce: '1',
+        proposerIsLeft: true,
+        proofbodyHash: proof.proofBodyHash,
+        initialProofbody: proof.proofBodyStruct,
+        watchSeed: proof.proofBodyStruct.watchSeed,
+        starterInitialArguments: '0x',
+        starterCounterArguments: '0x',
+        starterCounterProofCommitment: ZeroHash,
+        disputeStartTimestamp: 80,
+        disputeTimeout: 120,
+        leftResponseSeconds: 10,
+        rightResponseSeconds: 30,
+      },
+    };
+    const exitResult = await applyJEventRange(
+      exitState,
+      {
+        from: exitSigner,
+        jurisdictionRef: 'ethereum',
+        event,
+        observedAt: 1,
+        blockNumber: 1,
+        blockHash: ZeroHash,
+      },
+      exitEnv,
+    );
+    expect(exitResult.newState.jBatchState?.batch.disputeFinalizations[0])
+      .toMatchObject({ finalNonce: 1, submitNotBeforeTimestamp: maxSecForMs + 31 });
+
+    const exitHook = exitResult.newState.crontabState!.hooks.get(`dispute-deadline:${counterpartyId}`)!;
+    exitResult.newState.timestamp = 120_000;
+    const wakeClamped = await handleScheduledWakeEntityTx(
+      exitEnv,
+      createEntityFrameCandidateState(exitResult.newState),
+      {
+        type: 'scheduledWake',
+        data: {
+          version: 1,
+          proposerSignerId: exitSigner,
+          dueAt: 120_000,
+          jobs: [{ kind: 'hook', id: exitHook.id, dueAt: 120_000 }],
+        },
+      },
+      false,
+    );
+    expect((wakeClamped.approvedEntityTxs ?? []).filter(t => t.type === 'j_broadcast')).toHaveLength(0);
+    expect(wakeClamped.newState.crontabState?.hooks.get(exitHook.id)?.triggerAt)
+      .toBe(Number.MAX_SAFE_INTEGER);
+  });
+
   test('scheduled dispute wake is independent of validator-local scan height', async () => {
     const state = baseState();
     installDispute(state, 120);

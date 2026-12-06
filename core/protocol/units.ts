@@ -7,6 +7,8 @@
  */
 // The ABI token domain is uint16 in both engines; no environment/config read mints a brand.
 export const MAX_TOKEN_ID = 0xffff;
+export const MAX_SAFE_UNIX_MS = Number.MAX_SAFE_INTEGER;
+const MAX_SAFE_UNIX_S_FOR_MS = Math.floor(MAX_SAFE_UNIX_MS / 1_000);
 
 declare const TokenIdBrand: unique symbol;
 declare const UnixMsBrand: unique symbol;
@@ -79,6 +81,9 @@ export const unixMsToUnixSFloor = (value: UnixMs): UnixS =>
 
 export const unixSToUnixMs = (value: UnixS): UnixMs =>
   toUnixMs(value * 1_000);
+
+export const unixSToUnixMsClamped = (value: UnixS): UnixMs =>
+  value > MAX_SAFE_UNIX_S_FOR_MS ? toUnixMs(MAX_SAFE_UNIX_MS) : unixSToUnixMs(value);
 
 /**
  * Convert an exclusive bigint unix-ms deadline to the greatest representable

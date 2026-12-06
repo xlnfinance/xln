@@ -7,7 +7,13 @@ import { createStructuredLogger, shortId } from '../../support/logger';
 import { getEntityAccountForWrite } from '../state/persistent-account-map';
 import { scheduleHook } from './hook-state';
 import type { DueHookPlan } from './due-hook-types';
-import { toUnixMs, toUnixS, unixMsToUnixSFloor, unixSToUnixMs } from '../../protocol/units';
+import {
+  MAX_SAFE_UNIX_MS,
+  toUnixMs,
+  toUnixS,
+  unixMsToUnixSFloor,
+  unixSToUnixMsClamped,
+} from '../../protocol/units';
 import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
 import {
   batchAddRevealSecret,
@@ -29,9 +35,11 @@ const retryDisputeDeadline = (
   retryMs: number,
 ): void => {
   if (!replica.state.crontabState) return;
+  const nowMs = toUnixMs(Number(replica.state.timestamp));
+  const triggerAt = retryMs > MAX_SAFE_UNIX_MS - nowMs ? toUnixMs(MAX_SAFE_UNIX_MS) : toUnixMs(nowMs + retryMs);
   scheduleHook(replica.state.crontabState, {
     id: hook.id,
-    triggerAt: toUnixMs(toUnixMs(Number(replica.state.timestamp)) + retryMs),
+    triggerAt,
     type: 'dispute_deadline',
     data: { accountId: hook.data.accountId },
   });
@@ -202,7 +210,8 @@ const tryHandleQueuedDisputeFinalization = (
   }
   if (!draftHasFinalize && !recoveryHasFinalize) return false;
   if (queuedReadyAtSec !== undefined && queuedReadyAtSec > nowSec) {
-    const retryMs = Math.max(1, unixSToUnixMs(toUnixS(queuedReadyAtSec)) - nowMs);
+    const readyAtMs = unixSToUnixMsClamped(toUnixS(queuedReadyAtSec));
+    const retryMs = Math.max(1, readyAtMs - nowMs);
     retryDisputeDeadline(replica, hook, retryMs);
     crontabLog.debug('dispute.wait_queued_ready', {
       account: shortId(accountId),

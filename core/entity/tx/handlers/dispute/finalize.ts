@@ -36,7 +36,7 @@ import {
   toUnixS,
   type UnixS,
   unixMsToUnixSFloor,
-  unixSToUnixMs,
+  unixSToUnixMsClamped,
 } from '../../../../protocol/units';
 import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
 
@@ -106,7 +106,7 @@ const resolveFinalizeSubmitNotBefore = (
   if (hasPulls && nowSec < submitAt) {
     if (state.crontabState) scheduleHook(state.crontabState, {
       id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
-      triggerAt: unixSToUnixMs(toUnixS(submitAt)),
+      triggerAt: unixSToUnixMsClamped(toUnixS(submitAt)),
       type: 'dispute_deadline', data: { accountId: counterpartyId },
     });
     addMessage(state, `⏳ Pull finalization waits until ${submitAt}`);
@@ -126,7 +126,7 @@ const resolveFinalizeSubmitNotBefore = (
   if (hasSelectedCounterProof && callerIsStarter && nowSec >= timeoutSec && nowSec < submitAt) {
     if (state.crontabState) scheduleHook(state.crontabState, {
       id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
-      triggerAt: unixSToUnixMs(toUnixS(submitAt)),
+      triggerAt: unixSToUnixMsClamped(toUnixS(submitAt)),
       type: 'dispute_deadline', data: { accountId: counterpartyId },
     });
     addMessage(state, `⏳ Starter waits for non-starter counter-proof grace until ${submitAt}`);
@@ -264,7 +264,7 @@ const deferFinalizeForPendingReveals = (
     const timeoutSec = toUnixS(Number(account.activeDispute!.disputeTimeout || 0));
     const nowMs = toUnixMs(Number(state.timestamp ?? 0));
     const timeoutMs = timeoutSec > 0
-      ? unixSToUnixMs(timeoutSec)
+      ? unixSToUnixMsClamped(timeoutSec)
       : toUnixMs(nowMs + 1000);
     scheduleHook(state.crontabState, {
       id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
