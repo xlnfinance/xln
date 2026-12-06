@@ -5,9 +5,7 @@ import {
   savePasswordVault,
   unlockPasswordVault,
 } from '../../../frontend/src/lib/security/passwordVault';
-import { lockEmbeddedRuntime } from '../runtime/adapter';
-import { useApp } from '../runtime/store';
-import { getXLN, warmXLN } from '../runtime/xln-loader';
+import { warmXLN } from '../runtime/xln-loader';
 
 type Props = {
   status?: string | null;
@@ -15,7 +13,7 @@ type Props = {
   name: string;
   seed?: string;
   persistPassword?: 'before-open' | 'after-open';
-  onOpen: (seed: string) => Promise<void>;
+  onOpen: (seed: string, afterOpen?: () => Promise<void>) => Promise<void>;
   onBack: () => void;
 };
 export function PasswordEntry({ status, id, name, seed, persistPassword = 'before-open', onOpen, onBack }: Props) {
@@ -38,27 +36,13 @@ export function PasswordEntry({ status, id, name, seed, persistPassword = 'befor
         const resolvedSeed = await unlockPasswordVault(id, secret);
         await onOpen(resolvedSeed);
       } else if (persistPassword === 'after-open') {
-        const hadReactVault = useApp.getState().vaults.some(v => v.id === id);
-        try {
-          await onOpen(seed);
+        let saved = false;
+        await onOpen(seed, async () => {
           await savePasswordVault(id, seed, secret);
-        } catch (openOrSaveError) {
-          let cleanupError: unknown = null;
-          try {
-            await lockEmbeddedRuntime();
-          } catch (lockError) {
-            cleanupError = lockError;
-          }
-          await getXLN().then(xln => xln.clearSignerKeys(seed)).catch(() => undefined);
-          if (!hadReactVault) {
-            await useApp.getState().removeVault(id, { preservePasswordVault: true }).catch(() => undefined);
-          }
-          if (cleanupError) {
-            const base = openOrSaveError instanceof Error ? openOrSaveError.message : String(openOrSaveError);
-            const extra = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
-            throw new Error(`${base} (runtime lock rollback failed: ${extra})`);
-          }
-          throw openOrSaveError;
+          saved = true;
+        });
+        if (!saved) {
+          throw new Error('PASSWORD_VAULT_SAVE_SKIPPED');
         }
       } else {
         const hadPasswordBefore = hasPasswordVault(id);

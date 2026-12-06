@@ -17,7 +17,7 @@ import {
   hydrateJurisdictionPolicyDefaults,
 } from '@xln/frontend/lib/utils/onboarding/onboardingPreferences';
 import { sendRuntimeInput } from './commands';
-import { getXLN, setRuntimeDeployVersion } from './xln-loader';
+import { getXLN, peekXLN, setRuntimeDeployVersion } from './xln-loader';
 import type { RuntimeRecoveryCandidate } from './restore';
 import { connectEmbedded, getEmbeddedEnv, lockEmbeddedRuntime, requireAdapter } from './adapter';
 import { reconcileRetiredTestnetPayload, type RetiredTestnetPreflight } from './retired-testnet-reset';
@@ -243,6 +243,7 @@ export type HostedVaultOptions = {
   requireExistingLocalState?: boolean;
   recovery?: RuntimeRecoveryCandidate;
   onStep?: (step: string) => void;
+  afterOpen?: () => Promise<void>;
 } & (
   | { stack: Stack; runtimeId?: string }
   /** Offline unlock requires the identity of an existing local wallet, never a new empty wallet. */
@@ -493,6 +494,30 @@ export async function bootHostedVault(seed: string, options: HostedVaultOptions)
   }
 }
 
+async function rollbackFailedBoot(
+  seed: string,
+  vaultId: string,
+  createdNewVault: boolean,
+  error: unknown,
+): Promise<never> {
+  let cleanupError: unknown = null;
+  try {
+    await lockEmbeddedRuntime();
+  } catch (lockError) {
+    cleanupError = lockError;
+  }
+  peekXLN()?.clearSignerKeys(seed);
+  if (createdNewVault) {
+    await useApp.getState().removeVault(vaultId, { preservePasswordVault: true }).catch(() => undefined);
+  }
+  if (cleanupError) {
+    const base = error instanceof Error ? error.message : String(error);
+    const extra = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
+    throw new Error(`${base} (runtime lock rollback failed: ${extra})`);
+  }
+  throw error;
+}
+
 async function runBootHostedVault(seed: string, options: HostedVaultOptions): Promise<void> {
   const { stack } = options;
   if (options.kind === 'test' && stack) assertDemoNetwork(stack.jurisdictions.map(chain => chain.chainId));
@@ -642,17 +667,15 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
 
     step('Ready');
     clearManualGateFlag();
+    if (options.afterOpen) {
+      await options.afterOpen();
+    }
     app.setActiveEntityId(entityId);
     app.setActiveVault(options.vaultId);
     app.unlockSeed(options.vaultId, seed);
   } catch (error) {
     // No failed boot keeps a Runtime, orphan newly-added vault, or this seed's keys in memory.
-    await lockEmbeddedRuntime();
-    (await getXLN()).clearSignerKeys(seed);
-    if (createdNewVault) {
-      await useApp.getState().removeVault(options.vaultId, { preservePasswordVault: true }).catch(() => undefined);
-    }
-    throw error;
+    await rollbackFailedBoot(seed, options.vaultId, createdNewVault, error);
   } finally {
     useApp.getState().setBooting(false);
   }

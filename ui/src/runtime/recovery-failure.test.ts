@@ -53,27 +53,26 @@ test('saved vault unlock fails closed on evicted local state and failed creation
   expect(hostedSource).toContain('if (options.requireExistingLocalState && !options.recovery && !stack?.preflight?.resetPerformed)');
   expect(hostedSource).toContain("WALLET_LOCAL_STATE_MISSING: Local wallet state was cleared on this browser.");
   expect(hostedSource).toContain('if (createdNewVault) {');
+  expect(hostedSource).toContain('peekXLN()?.clearSignerKeys(seed);');
   expect(hostedSource).toContain(
-    'await useApp.getState().removeVault(options.vaultId, { preservePasswordVault: true }).catch(() => undefined);',
+    'await useApp.getState().removeVault(vaultId, { preservePasswordVault: true }).catch(() => undefined);',
+  );
+  expect(hostedSource).toContain('runtime lock rollback failed');
+  expect(hostedSource.indexOf('if (options.afterOpen)')).toBeGreaterThan(-1);
+  expect(hostedSource.indexOf('if (options.afterOpen)')).toBeLessThan(
+    hostedSource.indexOf('app.setActiveEntityId(entityId)'),
   );
   expect(gateSource).toContain('requireExistingLocalState: true,');
-  expect(gateSource).toContain("(await getXLN()).clearSignerKeys(result.mnemonic);");
-  expect(gateSource).toContain('persistPassword: \'after-open\' as const');
+  expect(gateSource).toContain("persistPassword: 'after-open' as const");
   expect(passwordEntrySource).toContain("persistPassword === 'after-open'");
-  expect(passwordEntrySource).toContain('await getXLN().then(xln => xln.clearSignerKeys(seed)).catch(() => undefined);');
   expect(passwordEntrySource).toContain('await savePasswordVault(id, seed, secret);');
-  expect(gateSource.indexOf('await bootHostedVault(result.mnemonic')).toBeLessThan(
-    gateSource.indexOf('await savePasswordVault(vaultId, result.mnemonic, secret)'),
-  );
-  const afterOpenSlice = passwordEntrySource.slice(passwordEntrySource.indexOf("persistPassword === 'after-open'"));
-  expect(afterOpenSlice.indexOf('try {')).toBeGreaterThan(-1);
-  expect(afterOpenSlice.indexOf('try {')).toBeLessThan(afterOpenSlice.indexOf('await onOpen(seed);'));
-  expect(afterOpenSlice.indexOf('await onOpen(seed);')).toBeLessThan(afterOpenSlice.indexOf('catch'));
-  expect(afterOpenSlice.indexOf('getXLN().then(')).toBeLessThan(afterOpenSlice.indexOf('removeVault('));
-  expect(afterOpenSlice).toContain('runtime lock rollback failed');
-  expect(gateSource.slice(gateSource.indexOf('const importPhrase ='))).toContain(
+  expect(passwordEntrySource).toContain('PASSWORD_VAULT_SAVE_SKIPPED');
+  expect(gateSource).toContain('afterOpen: async () => {\n          await savePasswordVault(vaultId, result.mnemonic, secret);');
+  const importPhraseSlice = gateSource.slice(gateSource.indexOf('const importPhrase ='));
+  expect(importPhraseSlice).toContain(
     "if (backupEnabled || (restore && restoreSource === 'tower')) normalizeTowerUrl(towerUrl);",
   );
+  expect(importPhraseSlice).toContain('...(afterOpen ? { afterOpen } : {})');
 });
 
 test('React blind backup tower receipt rejects missing, stale-height, or mismatched-hash receipts', () => {
