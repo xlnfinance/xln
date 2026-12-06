@@ -52,6 +52,7 @@ const buildActiveDisputeSweepFixture = async (opts: {
   towerWallet: Wallet;
   appointmentSequence: number;
   minSequenceOnChain?: bigint;
+  pairMinSequenceOnChain?: bigint;
   submitThrows?: Error;
 }) => {
   const dir = mkdtempSync(join(tmpdir(), 'xln-wt-harden-'));
@@ -171,8 +172,13 @@ const buildActiveDisputeSweepFixture = async (opts: {
         timestamp: Number(disputeStartTimestamp) + (Number(n) === 50 ? 100 : Number(n)),
       }),
       getLogs: async () => [{ topics: disputeStartedEvent.topics, data: disputeStartedEvent.data }],
-      call: async ({ data }: { to: string; data: string }) =>
-        abiCoder.encode(['uint256'], [opts.minSequenceOnChain ?? 0n]),
+      call: async ({ data }: { to: string; data: string }) => {
+        const pairSelector = REGISTRY_IFACE.getFunction('watchtowerPairMinSequence')!.selector;
+        const val = data.startsWith(pairSelector)
+          ? (opts.pairMinSequenceOnChain ?? 0n)
+          : (opts.minSequenceOnChain ?? 0n);
+        return abiCoder.encode(['uint256'], [val]);
+      },
     }),
     contractFactory: async () => ({
       entityRegistry: async () => REGISTRY,
@@ -370,5 +376,121 @@ describe('Watchtower hardening', () => {
     expect(notifications[0]?.token).toBe('tok-watched');
     expect(notifications[0]?.data['kind']).toBe('board_activated_wake');
     expect(notifications[0]?.data['boardEpoch']).toBe('3');
+  });
+
+  test('pre-flight watchtowerPairMinSequence skips pair-revoked appointments without sending a tx', async () => {
+    const towerWallet = Wallet.createRandom();
+    const fixture = await buildActiveDisputeSweepFixture({
+      towerWallet,
+      appointmentSequence: 4,
+      minSequenceOnChain: 1n,
+      pairMinSequenceOnChain: 5n,
+    });
+    try {
+      const result = await runWatchtowerSweep(fixture.store, {
+        towerPrivateKey: towerWallet.privateKey,
+        providerFactory: fixture.providerFactory as never,
+        contractFactory: fixture.contractFactory as never,
+        now: () => 1_700_000_200_000,
+      });
+      expect(result).toEqual({ scanned: 1, submitted: 0, skipped: 1, errors: 0 });
+      expect(fixture.getSubmitCalls()).toBe(0);
+      const receipts = await fixture.store.listActionReceipts(fixture.lookupKey);
+      expect(receipts[0]?.error).toBe('WATCHTOWER_APPOINTMENT_REVOKED');
+    } finally {
+      await fixture.store.close();
+      rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  });
+
+  test('boardExpiryStarts submits watchtowerStartDispute inside expiry window and skips outside window', async () => {
+    const towerWallet = Wallet.createRandom();
+    const dir = mkdtempSync(join(tmpdir(), 'xln-wt-expiry-'));
+    const store: WatchtowerStore = createWatchtowerStore({
+      dbPath: join(dir, 'tower.level'),
+      towerPrivateKey: towerWallet.privateKey,
+    });
+    const retiredBoardHash = `0x${'33'.repeat(32)}`;
+    const validUntil = 1_700_001_000n;
+    const proofBody = makeProofBody(WATCH_SEED);
+    const bodyHash = encodeBodyHash(proofBody);
+    const sentCalls: Array<{ entityId: string; encodedInitialProof: string; retiredBoardHash: string; expiryWindowSeconds: number; appointmentSequence: number }> = [];
+    let currentTimestamp = 1_700_000_200; // 800s left -> outside 300s expiryWindowSeconds
+
+    const providerFactory = () => ({
+      getBlockNumber: async () => 10,
+      getBlock: async () => ({ timestamp: currentTimestamp }),
+      call: async ({ data }: { to: string; data: string }) => {
+        const validUntilSel = REGISTRY_IFACE.getFunction('retiredBoardValidUntil')!.selector;
+        if (data.startsWith(validUntilSel)) return abiCoder.encode(['uint256'], [validUntil]);
+        return abiCoder.encode(['uint256'], [0n]);
+      },
+    });
+    const contractFactory = async () => ({
+      entityRegistry: async () => REGISTRY,
+      _accounts: async () => { throw new Error('UNEXPECTED_ACCOUNT_READ'); },
+      watchtowerCounterDispute: async () => { throw new Error('UNEXPECTED_COUNTER_DISPUTE'); },
+      watchtowerStartDispute: async (
+        entityId: string,
+        encodedInitialProof: string,
+        retired: string,
+        expiryWindowSeconds: number,
+        appointmentSequence: number,
+      ) => {
+        sentCalls.push({ entityId, encodedInitialProof, retiredBoardHash: retired, expiryWindowSeconds, appointmentSequence });
+        return { hash: `0x${'77'.repeat(32)}`, wait: async () => ({ blockNumber: 11 }) };
+      },
+    });
+
+    const boardExpiryStarts = [{
+      rpcUrl: 'http://127.0.0.1:8545',
+      chainId: 31337,
+      depositoryAddress: DEPOSITORY,
+      watchedEntityId: WATCHED,
+      counterentity: COUNTER,
+      retiredBoardHash,
+      expiryWindowSeconds: 300,
+      appointmentSequence: 1,
+      ownerAuthorizationHanko: '0xbeef',
+      initialProof: {
+        counterentity: COUNTER,
+        nonce: 2,
+        proposerIsLeft: false,
+        proofbodyHash: bodyHash,
+        initialProofbody: proofBody as never,
+        watchSeed: WATCH_SEED,
+        sig: '0xcafe',
+        starterInitialArguments: '0x',
+        starterCounterArguments: '0x',
+        starterCounterProofCommitment: ZeroHash,
+      },
+    }];
+
+    try {
+      const early = await runWatchtowerSweep(store, {
+        towerPrivateKey: towerWallet.privateKey,
+        providerFactory: providerFactory as never,
+        contractFactory: contractFactory as never,
+        boardExpiryStarts,
+      });
+      expect(early).toEqual({ scanned: 1, submitted: 0, skipped: 1, errors: 0 });
+      expect(sentCalls).toHaveLength(0);
+
+      currentTimestamp = 1_700_000_800; // 200s left -> inside 300s window
+      const inWindow = await runWatchtowerSweep(store, {
+        towerPrivateKey: towerWallet.privateKey,
+        providerFactory: providerFactory as never,
+        contractFactory: contractFactory as never,
+        boardExpiryStarts,
+      });
+      expect(inWindow).toEqual({ scanned: 1, submitted: 1, skipped: 0, errors: 0 });
+      expect(sentCalls).toHaveLength(1);
+      expect(sentCalls[0]?.entityId).toBe(WATCHED);
+      expect(sentCalls[0]?.retiredBoardHash).toBe(retiredBoardHash);
+      expect(sentCalls[0]?.encodedInitialProof.startsWith('0x')).toBe(true);
+    } finally {
+      await store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

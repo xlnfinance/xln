@@ -1,5 +1,8 @@
+import { createRequire } from "node:module";
 import { expect } from "chai";
 import hre from "hardhat";
+const require = createRequire(import.meta.url);
+const { resolveInitialFoundationBoard } = require("../../scripts/foundation-hanko.cjs");
 const { ethers } = await hre.network.getOrCreate("hardhat");
 const FOUNDATION_PRIVATE_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 const FOUNDATION_ID = ethers.zeroPadValue(ethers.toBeHex(1), 32);
@@ -54,7 +57,7 @@ describe("EntityRegistry with Automatic Governance", function () {
 
     // Deploy EntityRegistry
     const EntityRegistry = await entityRegistryFactory();
-    entityRegistry = await EntityRegistry.deploy(owner.address);
+    entityRegistry = await EntityRegistry.deploy(owner.address, singleSignerBoard(owner.address));
     await entityRegistry.waitForDeployment();
 
     foundationEntityId = await entityRegistry.FOUNDATION_ENTITY();
@@ -69,7 +72,12 @@ describe("EntityRegistry with Automatic Governance", function () {
   describe("Foundation Setup", function () {
     it("rejects a zero foundation recipient", async function () {
       const EntityRegistry = await entityRegistryFactory();
-      await expect(EntityRegistry.deploy(ethers.ZeroAddress)).to.be.revertedWith("Invalid foundation recipient");
+      await expect(
+        EntityRegistry.deploy(ethers.ZeroAddress, singleSignerBoard(owner.address)),
+      ).to.be.revertedWith("Invalid foundation recipient");
+      await expect(
+        EntityRegistry.deploy(owner.address, "0x"),
+      ).to.be.revertedWithCustomError(EntityRegistry, "InvalidBoard");
     });
 
     it("Should deploy with foundation entity #1 with governance", async function () {
@@ -391,6 +399,98 @@ describe("EntityRegistry with Automatic Governance", function () {
         const [recoveredEntityId, valid] = await entityRegistry.verifyHankoSignature(hanko, testHash);
         expect(valid).to.equal(true);
         expect(recoveredEntityId).to.equal(entityId);
+    });
+  });
+
+  describe("3A Simulated 2-of-3 Foundation Genesis", function () {
+    it("deploys with a 2-of-3 Foundation board using a hot gas-only deployer and enforces 2-of-3 quorum", async function () {
+      const [hotDeployer, founder1, founder2, founder3] = await ethers.getSigners();
+      const founderPks = [
+        "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d", // alice (#1)
+        "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a", // bob (#2)
+        "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6", // carol (#3)
+      ];
+      const previousEnv = process.env.XLN_FOUNDATION_BOARD_JSON;
+      process.env.XLN_FOUNDATION_BOARD_JSON = JSON.stringify({
+        votingThreshold: 2,
+        entityIds: [founder1.address, founder2.address, founder3.address],
+        votingPowers: [1, 1, 1],
+        boardChangeDelay: 0,
+        controlChangeDelay: 0,
+        dividendChangeDelay: 0,
+      });
+      let initialBoard;
+      try {
+        initialBoard = resolveInitialFoundationBoard(ethers, hotDeployer.address);
+      } finally {
+        if (previousEnv === undefined) delete process.env.XLN_FOUNDATION_BOARD_JSON;
+        else process.env.XLN_FOUNDATION_BOARD_JSON = previousEnv;
+      }
+
+      const EntityRegistry = await entityRegistryFactory();
+      const registry = await EntityRegistry.connect(hotDeployer).deploy(hotDeployer.address, initialBoard);
+      await registry.waitForDeployment();
+      expect((await registry.entities(FOUNDATION_ID)).currentBoardHash).to.equal(ethers.keccak256(initialBoard));
+
+      const targetBoard = singleSignerBoard(hotDeployer.address);
+      const customArticles = { controlDelay: 3, dividendDelay: 5, foundationDelay: 7 };
+      const argumentsHash = ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(
+        ["bytes32", "tuple(uint32 controlDelay,uint32 dividendDelay,uint32 foundationDelay)"],
+        [ethers.keccak256(targetBoard), customArticles],
+      ));
+      const actionNonce = (await registry.entityActionNonces(FOUNDATION_ID)) + 1n;
+      const actionHash = await registry.computeFoundationActionHash(
+        await registry.FOUNDATION_REGISTER_ENTITY(),
+        argumentsHash,
+        actionNonce,
+      );
+
+      // Hot gas-only deployer cannot act unilaterally.
+      await expect(
+        registry.connect(hotDeployer).foundationRegisterEntity(
+          targetBoard,
+          customArticles,
+          singleSignerHanko(actionHash, FOUNDATION_PRIVATE_KEY),
+          actionNonce,
+        ),
+      ).to.be.revertedWithCustomError(registry, "InvalidFoundationAuthorization");
+
+      // 1-of-3 Foundation signature fails threshold.
+      const packMulti = (pks) => {
+        const sigs = pks.map((pk) => new ethers.SigningKey(pk).sign(actionHash));
+        const bits = new Uint8Array(Math.ceil(sigs.length / 8));
+        sigs.forEach((s, i) => {
+          if (s.v === 28) bits[Math.floor(i / 8)] |= 1 << (i % 8);
+        });
+        return ethers.concat([...sigs.flatMap((s) => [s.r, s.s]), ethers.hexlify(bits)]);
+      };
+      const oneOfThree = ethers.AbiCoder.defaultAbiCoder().encode(
+        ["tuple(bytes32[],bytes,tuple(bytes32,uint256[],uint256[],uint256,uint32,uint32,uint32)[],bytes[])"],
+        [[
+          [ethers.zeroPadValue(founder2.address, 32), ethers.zeroPadValue(founder3.address, 32)],
+          packMulti([founderPks[0]]),
+          [[FOUNDATION_ID, [2, 0, 1], [1, 1, 1], 2, 0, 0, 0]],
+          [],
+        ]],
+      );
+      await expect(
+        registry.connect(hotDeployer).foundationRegisterEntity(targetBoard, customArticles, oneOfThree, actionNonce),
+      ).to.be.revertedWithCustomError(registry, "InvalidFoundationAuthorization");
+
+      // 2-of-3 Foundation signatures succeed even when broadcast by hotDeployer.
+      const twoOfThree = ethers.AbiCoder.defaultAbiCoder().encode(
+        ["tuple(bytes32[],bytes,tuple(bytes32,uint256[],uint256[],uint256,uint32,uint32,uint32)[],bytes[])"],
+        [[
+          [ethers.zeroPadValue(founder2.address, 32)],
+          packMulti([founderPks[0], founderPks[2]]),
+          [[FOUNDATION_ID, [1, 0, 2], [1, 1, 1], 2, 0, 0, 0]],
+          [],
+        ]],
+      );
+      await expect(
+        registry.connect(hotDeployer).foundationRegisterEntity(targetBoard, customArticles, twoOfThree, actionNonce),
+      ).to.emit(registry, "EntityRegistered");
+      expect(await registry.nextNumber()).to.equal(3n);
     });
   });
 

@@ -63,6 +63,7 @@ export interface EntityRegistryInterface extends Interface {
       | "cancelBoardProposal"
       | "cancelEntityRegistryAction"
       | "commitBoard"
+      | "committedBoardChangeDelay"
       | "committedBoards"
       | "computeBoardProposalCancelHash"
       | "computeBoardProposalHash"
@@ -71,6 +72,7 @@ export interface EntityRegistryInterface extends Interface {
       | "computeFoundationActionHash"
       | "computeReleaseControlSharesHankoHash"
       | "computeWatchtowerMinSequenceHankoHash"
+      | "computeWatchtowerPairMinSequenceHankoHash"
       | "controlActionNonces"
       | "depositoryControlBalanceAt"
       | "dividendBalanceAt"
@@ -98,10 +100,12 @@ export interface EntityRegistryInterface extends Interface {
       | "registerNumberedEntityWithDelay"
       | "releaseControlShares"
       | "releaseControlSharesByControl"
+      | "retiredBoardValidUntil"
       | "safeBatchTransferFrom"
       | "safeTransferFrom"
       | "setApprovalForAll"
       | "setWatchtowerMinSequence"
+      | "setWatchtowerPairMinSequence"
       | "shareDepositories"
       | "shareDepository"
       | "supportsInterface"
@@ -110,6 +114,7 @@ export interface EntityRegistryInterface extends Interface {
       | "verifyCurrentHankoSignature"
       | "verifyHankoSignature"
       | "watchtowerMinSequence"
+      | "watchtowerPairMinSequence"
   ): FunctionFragment;
 
   getEvent(
@@ -237,6 +242,10 @@ export interface EntityRegistryInterface extends Interface {
     values: [BytesLike]
   ): string;
   encodeFunctionData(
+    functionFragment: "committedBoardChangeDelay",
+    values: [BytesLike]
+  ): string;
+  encodeFunctionData(
     functionFragment: "committedBoards",
     values: [BytesLike]
   ): string;
@@ -280,6 +289,10 @@ export interface EntityRegistryInterface extends Interface {
   encodeFunctionData(
     functionFragment: "computeWatchtowerMinSequenceHankoHash",
     values: [BigNumberish, BigNumberish, BigNumberish]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "computeWatchtowerPairMinSequenceHankoHash",
+    values: [BigNumberish, BytesLike, BigNumberish, BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "controlActionNonces",
@@ -422,6 +435,10 @@ export interface EntityRegistryInterface extends Interface {
     ]
   ): string;
   encodeFunctionData(
+    functionFragment: "retiredBoardValidUntil",
+    values: [BytesLike, BytesLike]
+  ): string;
+  encodeFunctionData(
     functionFragment: "safeBatchTransferFrom",
     values: [
       AddressLike,
@@ -442,6 +459,10 @@ export interface EntityRegistryInterface extends Interface {
   encodeFunctionData(
     functionFragment: "setWatchtowerMinSequence",
     values: [BigNumberish, BigNumberish, BytesLike]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "setWatchtowerPairMinSequence",
+    values: [BigNumberish, BytesLike, BigNumberish, BytesLike]
   ): string;
   encodeFunctionData(
     functionFragment: "shareDepositories",
@@ -471,6 +492,10 @@ export interface EntityRegistryInterface extends Interface {
   encodeFunctionData(
     functionFragment: "watchtowerMinSequence",
     values: [BytesLike]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "watchtowerPairMinSequence",
+    values: [BytesLike, BytesLike]
   ): string;
 
   decodeFunctionResult(
@@ -571,6 +596,10 @@ export interface EntityRegistryInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "committedBoardChangeDelay",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "committedBoards",
     data: BytesLike
   ): Result;
@@ -600,6 +629,10 @@ export interface EntityRegistryInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "computeWatchtowerMinSequenceHankoHash",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "computeWatchtowerPairMinSequenceHankoHash",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -705,6 +738,10 @@ export interface EntityRegistryInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "retiredBoardValidUntil",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "safeBatchTransferFrom",
     data: BytesLike
   ): Result;
@@ -718,6 +755,10 @@ export interface EntityRegistryInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "setWatchtowerMinSequence",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "setWatchtowerPairMinSequence",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -747,6 +788,10 @@ export interface EntityRegistryInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "watchtowerMinSequence",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "watchtowerPairMinSequence",
     data: BytesLike
   ): Result;
 }
@@ -1361,6 +1406,12 @@ export interface EntityRegistry extends BaseContract {
     "nonpayable"
   >;
 
+  committedBoardChangeDelay: TypedContractMethod<
+    [arg0: BytesLike],
+    [bigint],
+    "view"
+  >;
+
   committedBoards: TypedContractMethod<[arg0: BytesLike], [boolean], "view">;
 
   computeBoardProposalCancelHash: TypedContractMethod<
@@ -1435,6 +1486,17 @@ export interface EntityRegistry extends BaseContract {
   computeWatchtowerMinSequenceHankoHash: TypedContractMethod<
     [
       entityNumber: BigNumberish,
+      newMinimum: BigNumberish,
+      actionNonce: BigNumberish
+    ],
+    [string],
+    "view"
+  >;
+
+  computeWatchtowerPairMinSequenceHankoHash: TypedContractMethod<
+    [
+      entityNumber: BigNumberish,
+      counterentity: BytesLike,
       newMinimum: BigNumberish,
       actionNonce: BigNumberish
     ],
@@ -1694,6 +1756,12 @@ export interface EntityRegistry extends BaseContract {
     "nonpayable"
   >;
 
+  retiredBoardValidUntil: TypedContractMethod<
+    [entityId: BytesLike, boardHash: BytesLike],
+    [bigint],
+    "view"
+  >;
+
   safeBatchTransferFrom: TypedContractMethod<
     [
       from: AddressLike,
@@ -1734,6 +1802,17 @@ export interface EntityRegistry extends BaseContract {
     "nonpayable"
   >;
 
+  setWatchtowerPairMinSequence: TypedContractMethod<
+    [
+      entityNumber: BigNumberish,
+      counterentity: BytesLike,
+      newMinimum: BigNumberish,
+      hankoData: BytesLike
+    ],
+    [void],
+    "nonpayable"
+  >;
+
   shareDepositories: TypedContractMethod<[], [string[]], "view">;
 
   shareDepository: TypedContractMethod<[], [string], "view">;
@@ -1766,6 +1845,12 @@ export interface EntityRegistry extends BaseContract {
 
   watchtowerMinSequence: TypedContractMethod<
     [arg0: BytesLike],
+    [bigint],
+    "view"
+  >;
+
+  watchtowerPairMinSequence: TypedContractMethod<
+    [arg0: BytesLike, arg1: BytesLike],
     [bigint],
     "view"
   >;
@@ -1875,6 +1960,9 @@ export interface EntityRegistry extends BaseContract {
     nameOrSignature: "commitBoard"
   ): TypedContractMethod<[encodedBoard: BytesLike], [string], "nonpayable">;
   getFunction(
+    nameOrSignature: "committedBoardChangeDelay"
+  ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
+  getFunction(
     nameOrSignature: "committedBoards"
   ): TypedContractMethod<[arg0: BytesLike], [boolean], "view">;
   getFunction(
@@ -1957,6 +2045,18 @@ export interface EntityRegistry extends BaseContract {
   ): TypedContractMethod<
     [
       entityNumber: BigNumberish,
+      newMinimum: BigNumberish,
+      actionNonce: BigNumberish
+    ],
+    [string],
+    "view"
+  >;
+  getFunction(
+    nameOrSignature: "computeWatchtowerPairMinSequenceHankoHash"
+  ): TypedContractMethod<
+    [
+      entityNumber: BigNumberish,
+      counterentity: BytesLike,
       newMinimum: BigNumberish,
       actionNonce: BigNumberish
     ],
@@ -2235,6 +2335,13 @@ export interface EntityRegistry extends BaseContract {
     "nonpayable"
   >;
   getFunction(
+    nameOrSignature: "retiredBoardValidUntil"
+  ): TypedContractMethod<
+    [entityId: BytesLike, boardHash: BytesLike],
+    [bigint],
+    "view"
+  >;
+  getFunction(
     nameOrSignature: "safeBatchTransferFrom"
   ): TypedContractMethod<
     [
@@ -2279,6 +2386,18 @@ export interface EntityRegistry extends BaseContract {
     "nonpayable"
   >;
   getFunction(
+    nameOrSignature: "setWatchtowerPairMinSequence"
+  ): TypedContractMethod<
+    [
+      entityNumber: BigNumberish,
+      counterentity: BytesLike,
+      newMinimum: BigNumberish,
+      hankoData: BytesLike
+    ],
+    [void],
+    "nonpayable"
+  >;
+  getFunction(
     nameOrSignature: "shareDepositories"
   ): TypedContractMethod<[], [string[]], "view">;
   getFunction(
@@ -2314,6 +2433,9 @@ export interface EntityRegistry extends BaseContract {
   getFunction(
     nameOrSignature: "watchtowerMinSequence"
   ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
+  getFunction(
+    nameOrSignature: "watchtowerPairMinSequence"
+  ): TypedContractMethod<[arg0: BytesLike, arg1: BytesLike], [bigint], "view">;
 
   getEvent(
     key: "ApprovalForAll"

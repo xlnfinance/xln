@@ -57,7 +57,7 @@ contract EntityRegistry is ERC1155 {
   error InvalidFoundationDelay();
   error EntityDoesNotExist();
 
-  enum EntityRegistryActionKind { ENTITY_TRANSFER, RELEASE_CONTROL_SHARES, WATCHTOWER_MIN_SEQUENCE }
+  enum EntityRegistryActionKind { ENTITY_TRANSFER, RELEASE_CONTROL_SHARES, WATCHTOWER_MIN_SEQUENCE, WATCHTOWER_PAIR_MIN_SEQUENCE }
 
   // Core entity storage - single mapping for all entities
   mapping(bytes32 => Entity) public entities;
@@ -116,6 +116,10 @@ contract EntityRegistry is ERC1155 {
   // Registered internal Depository tokenId per (entityId, depository) for DIVIDEND reserves.
   // Appended strictly after existing storage so anchored slots remain unchanged.
   mapping(bytes32 => mapping(address => uint256)) private dividendReserveTokenIds;
+  // Self-rotation boardChangeDelay recorded when a Board preimage is validated.
+  mapping(bytes32 => uint32) public committedBoardChangeDelay;
+  // Per-counterparty watchtower appointment fence.
+  mapping(bytes32 => mapping(bytes32 => uint256)) public watchtowerPairMinSequence;
 
   // Fixed token supplies for all entities (immutable and fair)
   uint256 public constant TOTAL_CONTROL_SUPPLY = 100_000_000_000;
@@ -211,12 +215,16 @@ contract EntityRegistry is ERC1155 {
     string purpose
   );
 
-  constructor(address foundationRecipient) ERC1155("https://xln.com/entity/{id}.json") {
+  constructor(
+    address foundationRecipient,
+    bytes memory initialFoundationBoard
+  ) ERC1155("https://xln.com/entity/{id}.json") {
     require(foundationRecipient != address(0), "Invalid foundation recipient");
     foundationDeployer = foundationRecipient;
+    if (initialFoundationBoard.length == 0) revert InvalidBoard();
 
-    // Create foundation entity #1 with governance
-    bytes32 foundationQuorum = HankoVerifier.singleSignerEntityId(foundationRecipient);
+    // Create foundation entity #1 with validated multi-sig genesis board.
+    bytes32 foundationQuorum = _validatedBoardHash(initialFoundationBoard);
     bytes32 foundationId = bytes32(FOUNDATION_ENTITY);
 
     entities[foundationId] = Entity({
@@ -235,7 +243,6 @@ contract EntityRegistry is ERC1155 {
         foundationDelay: 0 // Foundation can't replace itself
       })
     });
-    committedBoards[foundationQuorum] = true;
     // Foundation shares live in the Foundation treasury like every other
     // entity's, so releaseControlShares/entityTransferTokens work for #1 too.
     (uint256 controlTokenId, uint256 dividendTokenId) = getTokenIds(FOUNDATION_ENTITY);
@@ -347,12 +354,13 @@ contract EntityRegistry is ERC1155 {
     boardHash = _validatedBoardHash(encodedBoard);
   }
 
-  function _validatedBoardHash(bytes calldata encodedBoard) private returns (bytes32 boardHash) {
+  function _validatedBoardHash(bytes memory encodedBoard) private returns (bytes32 boardHash) {
     Board memory board = abi.decode(encodedBoard, (Board));
     _validateBoard(board);
     boardHash = keccak256(abi.encode(board));
     if (!committedBoards[boardHash]) {
       committedBoards[boardHash] = true;
+      committedBoardChangeDelay[boardHash] = board.boardChangeDelay;
       emit BoardCommitted(boardHash);
     }
   }
@@ -645,7 +653,12 @@ contract EntityRegistry is ERC1155 {
     bytes32 proposalHash = computeBoardProposalHash(entityId, newBoardHash, proposerType, actionNonce);
     _requireBoardAuthority(entityId, proposerType, proposalHash, authorizations, snapshotTs);
 
-    uint256 activateAt = block.timestamp + _authorityDelay(articles, proposerType);
+    uint32 delay = _authorityDelay(articles, proposerType);
+    if (proposerType == ProposerType.BOARD) {
+      uint32 boardDelay = committedBoardChangeDelay[entity.currentBoardHash];
+      if (boardDelay > delay) delay = boardDelay;
+    }
+    uint256 activateAt = block.timestamp + delay;
 
     if (isControlLane) {
       controlActionNonces[entityId] = actionNonce;
@@ -1520,6 +1533,16 @@ contract EntityRegistry is ERC1155 {
     ));
   }
 
+  /// @notice Unix expiry timestamp of a retired board still in its grace window (0 if absent or expired).
+  function retiredBoardValidUntil(bytes32 entityId, bytes32 boardHash) external view returns (uint256) {
+    if (boardHash == bytes32(0)) return 0;
+    Entity storage entity = entities[entityId];
+    uint256 validUntil = boardHash == entity.previousBoardHash
+      ? entity.previousBoardValidUntil
+      : (boardHash == entity.previousBoardHash2 ? entity.previousBoardValidUntil2 : 0);
+    return validUntil > block.timestamp ? validUntil : 0;
+  }
+
   /// @notice Raise the minimum accepted watchtower appointment sequence.
   /// @dev Monotonic. Uses the entity action nonce lane like every other
   ///      current-board entity action.
@@ -1541,6 +1564,46 @@ contract EntityRegistry is ERC1155 {
       actionNonce,
       actionHash,
       EntityRegistryActionKind.WATCHTOWER_MIN_SEQUENCE
+    );
+  }
+
+  function computeWatchtowerPairMinSequenceHankoHash(
+    uint256 entityNumber,
+    bytes32 counterentity,
+    uint256 newMinimum,
+    uint256 actionNonce
+  ) public view returns (bytes32) {
+    return keccak256(HankoEncoding.encodeWatchtowerPairMinSequence(
+      block.chainid,
+      address(this),
+      entityNumber,
+      boardEpochs[bytes32(entityNumber)],
+      counterentity,
+      newMinimum,
+      actionNonce
+    ));
+  }
+
+  /// @notice Raise the minimum accepted watchtower appointment sequence for one counterparty pair.
+  function setWatchtowerPairMinSequence(
+    uint256 entityNumber,
+    bytes32 counterentity,
+    uint256 newMinimum,
+    bytes calldata hankoData
+  ) external {
+    bytes32 entityId = bytes32(entityNumber);
+    if (newMinimum <= watchtowerPairMinSequence[entityId][counterentity]) revert InvalidAuthorityAuthorization();
+    uint256 actionNonce = entityActionNonces[entityId] + 1;
+    bytes32 actionHash = computeWatchtowerPairMinSequenceHankoHash(entityNumber, counterentity, newMinimum, actionNonce);
+    (bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, actionHash);
+    require(valid && recoveredEntityId == entityId, "Invalid entity signature");
+    entityActionNonces[entityId] = actionNonce;
+    watchtowerPairMinSequence[entityId][counterentity] = newMinimum;
+    emit EntityRegistryActionExecuted(
+      entityId,
+      actionNonce,
+      actionHash,
+      EntityRegistryActionKind.WATCHTOWER_PAIR_MIN_SEQUENCE
     );
   }
 

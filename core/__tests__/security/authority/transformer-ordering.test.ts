@@ -83,8 +83,10 @@ function applyClauseEvaluatorStyleSwaps(
   for (const swap of swaps) {
     const fillRatio = (swap.flags & 1) !== 0 ? rightFillRatios[rightIndex++] ?? 0 : leftFillRatios[leftIndex++] ?? 0;
     const ratio = BigInt(fillRatio);
-    deltas[swap.addDeltaIndex] += (swap.addAmount * ratio) / MAX_FILL_RATIO;
-    deltas[swap.subDeltaIndex] -= (swap.subAmount * ratio) / MAX_FILL_RATIO;
+    const give = (swap.addAmount * ratio) / MAX_FILL_RATIO;
+    const want = give === 0n ? 0n : (swap.subAmount * ratio + MAX_FILL_RATIO - 1n) / MAX_FILL_RATIO;
+    deltas[swap.addDeltaIndex] += give;
+    deltas[swap.subDeltaIndex] -= want;
   }
 
   return deltas;
@@ -163,8 +165,10 @@ describe('transformer ordering', () => {
       const ratio = BigInt(fillRatiosByOfferId.get(asOfferId(offerId)) ?? 0);
       const addDeltaIndex = offer.giveTokenId - 1;
       const subDeltaIndex = offer.wantTokenId - 1;
-      expectedByOffer[addDeltaIndex] += (offer.giveAmount * ratio) / MAX_FILL_RATIO;
-      expectedByOffer[subDeltaIndex] -= (offer.wantAmount * ratio) / MAX_FILL_RATIO;
+      const give = (offer.giveAmount * ratio) / MAX_FILL_RATIO;
+      const want = give === 0n ? 0n : (offer.wantAmount * ratio + MAX_FILL_RATIO - 1n) / MAX_FILL_RATIO;
+      expectedByOffer[addDeltaIndex] += give;
+      expectedByOffer[subDeltaIndex] -= want;
     }
 
     expect(contractStyleDeltas).toEqual(expectedByOffer);

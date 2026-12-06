@@ -791,4 +791,167 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     vm.expectRevert(EntityRegistry.InvalidBoard.selector);
     ep.registerNumberedEntity(abi.encode(badBoard));
   }
+
+  /// @notice 1A: Board with 30-day boardChangeDelay cannot shorten its own rotation delay,
+  ///         while retiredBoardValidUntil and setWatchtowerPairMinSequence isolate pairs accurately.
+  function test_1ACommittedBoardChangeDelayAndPairMinSequence() public {
+    uint32 thirtyDays = 30 days;
+    bytes32[] memory members = new bytes32[](1);
+    members[0] = bytes32(uint256(uint160(boardSigner)));
+    uint16[] memory powers = new uint16[](1);
+    powers[0] = 1;
+    bytes memory longBoard = abi.encode(Board({
+      votingThreshold: 1,
+      entityIds: members,
+      votingPowers: powers,
+      boardChangeDelay: thirtyDays,
+      controlChangeDelay: 0,
+      dividendChangeDelay: 0
+    }));
+    bytes32 longHash = keccak256(longBoard);
+    uint256 entityNum = ep.registerNumberedEntity(longBoard);
+    bytes32 entityId = bytes32(entityNum);
+
+    uint256 pNonce = ep.boardActionNonces(entityId) + 1;
+    bytes32 pDigest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.BOARD, pNonce);
+    uint256 proposeTs = block.timestamp;
+    (uint8 v, bytes32 r, bytes32 s) = vm.sign(BOARD_PK, pDigest);
+    uint256[] memory indexes = new uint256[](1);
+    uint256[] memory weights = new uint256[](1);
+    weights[0] = 1;
+    HankoVerifier.HankoClaim[] memory claims = new HankoVerifier.HankoClaim[](1);
+    claims[0] = HankoVerifier.HankoClaim({
+      entityId: entityId,
+      entityIndexes: indexes,
+      weights: weights,
+      threshold: 1,
+      boardChangeDelay: thirtyDays,
+      controlChangeDelay: 0,
+      dividendChangeDelay: 0
+    });
+    bytes memory longBoardHanko = abi.encode(HankoVerifier.HankoBytes({
+      placeholders: new bytes32[](0),
+      packedSignatures: XlnHanko.packSignature(v, r, s),
+      claims: claims,
+      memberSignatures: new bytes[](0)
+    }));
+    ep.proposeBoard(entityId, newBoardHash, ProposerType.BOARD, _sortedSingle(longBoardHanko));
+    (, , , , uint256 activateAt, , , , , ) = ep.entities(entityId);
+    assertEq(activateAt, proposeTs + thirtyDays);
+
+    vm.warp(proposeTs + thirtyDays);
+    ep.activateBoard(entityId);
+    uint256 validUntil = ep.retiredBoardValidUntil(entityId, longHash);
+    assertEq(validUntil, block.timestamp + 7 days);
+
+    // Pair min sequence revokes only the named counterparty pair.
+    uint256 sNonce = ep.entityActionNonces(entityId) + 1;
+    bytes32 seqHash = ep.computeWatchtowerPairMinSequenceHankoHash(entityNum, entity[0], 9, sNonce);
+    ep.setWatchtowerPairMinSequence(entityNum, entity[0], 9, _signHanko(entityId, NEW_BOARD_PK, seqHash));
+    assertEq(ep.watchtowerPairMinSequence(entityId, entity[0]), 9);
+    assertEq(ep.watchtowerPairMinSequence(entityId, entity[1]), 0);
+
+    vm.warp(validUntil);
+    assertEq(ep.retiredBoardValidUntil(entityId, longHash), 0);
+  }
+
+  /// @notice 2A: Delegated watchtower dispute start rescues bilateral proof before counterparty's
+  ///         retired board expires, and fails closed once expired or when current-board valid.
+  function test_2AWatchtowerStartDisputeHappyPathAndExpiryGate() public {
+    uint256 ownerNum = ep.registerNumberedEntity(_singleBoard(signer[0]));
+    bytes32 ownerId = bytes32(ownerNum);
+    bytes memory counterOldBoard = _singleBoard(boardSigner);
+    bytes32 counterOldHash = keccak256(counterOldBoard);
+    uint256 counterNum = ep.registerNumberedEntity(counterOldBoard);
+    bytes32 counterId = bytes32(counterNum);
+
+    // Counterparty rotates BOARD_PK -> NEW_BOARD_PK.
+    uint256 pNonce = ep.boardActionNonces(counterId) + 1;
+    bytes32 pDigest = ep.computeBoardProposalHash(counterId, newBoardHash, ProposerType.BOARD, pNonce);
+    ep.proposeBoard(counterId, newBoardHash, ProposerType.BOARD, _sortedSingle(_signHanko(counterId, BOARD_PK, pDigest)));
+    vm.warp(block.timestamp + 1 days);
+    ep.activateBoard(counterId);
+    uint256 validUntil = ep.retiredBoardValidUntil(counterId, counterOldHash);
+    assertGt(validUntil, 0);
+
+    bytes32 watchSeed = keccak256("2a.foundry.watch");
+    ProofBody memory body = ProofBody({
+      watchSeed: watchSeed,
+      leftResponseSeconds: 2,
+      rightResponseSeconds: 3,
+      offdeltas: new Int512[](0),
+      tokenIds: new uint256[](0),
+      transformers: new TransformerClause[](0)
+    });
+    bytes32 bodyHash = keccak256(abi.encode(body));
+    bytes memory acctKey = ownerId < counterId ? abi.encodePacked(ownerId, counterId) : abi.encodePacked(counterId, ownerId);
+    bool proposerIsLeft = counterId < ownerId;
+    bytes32 proofDigest = keccak256(abi.encode(
+      MessageType.DisputeProof,
+      block.chainid,
+      address(dep),
+      acctKey,
+      uint256(5),
+      proposerIsLeft,
+      bodyHash,
+      watchSeed
+    ));
+    InitialDisputeProof memory initProof = InitialDisputeProof({
+      counterentity: counterId,
+      nonce: 5,
+      proposerIsLeft: proposerIsLeft,
+      proofbodyHash: bodyHash,
+      initialProofbody: body,
+      watchSeed: watchSeed,
+      sig: _signHanko(counterId, BOARD_PK, proofDigest),
+      starterInitialArguments: "",
+      starterCounterArguments: "",
+      starterCounterProofCommitment: bytes32(0)
+    });
+    bytes memory encodedProof = abi.encode(initProof);
+
+    address tower = signer[2];
+    bytes32 authHash = keccak256(HankoEncoding.encodeWatchtowerStartDispute(
+      dep.WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR(),
+      block.chainid,
+      address(dep),
+      tower,
+      ownerId,
+      counterId,
+      5,
+      bodyHash,
+      keccak256(""),
+      300,
+      1
+    ));
+    bytes memory authHanko = _signHanko(ownerId, pk[0], authHash);
+
+    vm.warp(validUntil - 60);
+    vm.prank(tower);
+    assertTrue(dep.watchtowerStartDispute(ownerId, encodedProof, counterOldHash, 300, 1, authHanko));
+
+    // Advance past validUntil and timeout; owner unilaterally finalizes even after retired board expires.
+    vm.warp(validUntil + 10);
+    assertEq(ep.retiredBoardValidUntil(counterId, counterOldHash), 0);
+
+    Batch memory finBatch = XlnHanko.emptyBatch();
+    finBatch.disputeFinalizations = new FinalDisputeProof[](1);
+    finBatch.disputeFinalizations[0] = FinalDisputeProof({
+      counterentity: counterId,
+      initialNonce: 5,
+      finalNonce: 5,
+      proposerIsLeft: proposerIsLeft,
+      initialProofbodyHash: bodyHash,
+      finalProofbody: body,
+      starterArguments: "",
+      otherArguments: "",
+      sig: "",
+      startedByLeft: ownerId < counterId,
+      cooperative: false
+    });
+    bytes memory encFin = abi.encode(finBatch);
+    uint256 bNonce = dep.entityNonces(ownerId) + 1;
+    bytes32 bHash = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), ownerId, encFin, bNonce);
+    dep.processBatch(ownerId, encFin, _signHanko(ownerId, pk[0], bHash), bNonce);
+  }
 }

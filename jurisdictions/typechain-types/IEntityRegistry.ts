@@ -22,11 +22,17 @@ import type {
 export interface IEntityRegistryInterface extends Interface {
   getFunction(
     nameOrSignature:
+      | "retiredBoardValidUntil"
       | "verifyCurrentHankoSignature"
       | "verifyHankoSignature"
       | "watchtowerMinSequence"
+      | "watchtowerPairMinSequence"
   ): FunctionFragment;
 
+  encodeFunctionData(
+    functionFragment: "retiredBoardValidUntil",
+    values: [BytesLike, BytesLike]
+  ): string;
   encodeFunctionData(
     functionFragment: "verifyCurrentHankoSignature",
     values: [BytesLike, BytesLike]
@@ -39,7 +45,15 @@ export interface IEntityRegistryInterface extends Interface {
     functionFragment: "watchtowerMinSequence",
     values: [BytesLike]
   ): string;
+  encodeFunctionData(
+    functionFragment: "watchtowerPairMinSequence",
+    values: [BytesLike, BytesLike]
+  ): string;
 
+  decodeFunctionResult(
+    functionFragment: "retiredBoardValidUntil",
+    data: BytesLike
+  ): Result;
   decodeFunctionResult(
     functionFragment: "verifyCurrentHankoSignature",
     data: BytesLike
@@ -50,6 +64,10 @@ export interface IEntityRegistryInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "watchtowerMinSequence",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "watchtowerPairMinSequence",
     data: BytesLike
   ): Result;
 }
@@ -97,6 +115,12 @@ export interface IEntityRegistry extends BaseContract {
     event?: TCEvent
   ): Promise<this>;
 
+  retiredBoardValidUntil: TypedContractMethod<
+    [entityId: BytesLike, boardHash: BytesLike],
+    [bigint],
+    "view"
+  >;
+
   verifyCurrentHankoSignature: TypedContractMethod<
     [hankoData: BytesLike, hash: BytesLike],
     [[string, boolean] & { entityId: string; success: boolean }],
@@ -115,10 +139,23 @@ export interface IEntityRegistry extends BaseContract {
     "view"
   >;
 
+  watchtowerPairMinSequence: TypedContractMethod<
+    [entityId: BytesLike, counterentity: BytesLike],
+    [bigint],
+    "view"
+  >;
+
   getFunction<T extends ContractMethod = ContractMethod>(
     key: string | FunctionFragment
   ): T;
 
+  getFunction(
+    nameOrSignature: "retiredBoardValidUntil"
+  ): TypedContractMethod<
+    [entityId: BytesLike, boardHash: BytesLike],
+    [bigint],
+    "view"
+  >;
   getFunction(
     nameOrSignature: "verifyCurrentHankoSignature"
   ): TypedContractMethod<
@@ -136,6 +173,13 @@ export interface IEntityRegistry extends BaseContract {
   getFunction(
     nameOrSignature: "watchtowerMinSequence"
   ): TypedContractMethod<[entityId: BytesLike], [bigint], "view">;
+  getFunction(
+    nameOrSignature: "watchtowerPairMinSequence"
+  ): TypedContractMethod<
+    [entityId: BytesLike, counterentity: BytesLike],
+    [bigint],
+    "view"
+  >;
 
   filters: {};
 }

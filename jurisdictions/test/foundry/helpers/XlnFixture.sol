@@ -34,10 +34,16 @@ abstract contract XlnFixture is Test {
   uint256 internal constant FOUNDATION_PK = uint256(keccak256("xln.foundation"));
 
   function _deployXln() internal {
-    ep = new EntityRegistry(vm.addr(FOUNDATION_PK));
+    address foundationAddr = vm.addr(FOUNDATION_PK);
+    bytes32[] memory entityIds = new bytes32[](1);
+    entityIds[0] = bytes32(uint256(uint160(foundationAddr)));
+    uint16[] memory powers = new uint16[](1);
+    powers[0] = 1;
+    bytes memory foundationBoard = abi.encode(Board(1, entityIds, powers, 0, 0, 0));
+    ep = new EntityRegistry(foundationAddr, foundationBoard);
     clauseEvaluator = new ClauseEvaluator();
     dep = new Depository(address(ep), address(clauseEvaluator));
-    vm.prank(vm.addr(FOUNDATION_PK));
+    vm.prank(foundationAddr);
     ep.bindShareDepository(address(dep));
 
     // registerExternalToken requires a non-zero totalSupply and is callable

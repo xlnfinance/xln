@@ -71,6 +71,32 @@ const buildFoundationTokenListing = (ethers, {
   };
 };
 
+const FOUNDATION_BOARD_ABI = ['tuple(uint16,bytes32[],uint16[],uint32,uint32,uint32)'];
+
+const encodeSingleSignerFoundationBoard = (ethers, recipientAddress) =>
+  ethers.AbiCoder.defaultAbiCoder().encode(FOUNDATION_BOARD_ABI, [[
+    1,
+    [ethers.zeroPadValue(ethers.getAddress(recipientAddress), 32)],
+    [1],
+    0,
+    0,
+    0,
+  ]]);
+
+const resolveInitialFoundationBoard = (ethers, fallbackRecipient) => {
+  const raw = String(process.env.XLN_FOUNDATION_BOARD_JSON || '').trim();
+  if (!raw) return encodeSingleSignerFoundationBoard(ethers, fallbackRecipient);
+  const parsed = JSON.parse(raw);
+  return ethers.AbiCoder.defaultAbiCoder().encode(FOUNDATION_BOARD_ABI, [[
+    Number(parsed.votingThreshold),
+    parsed.entityIds.map((id) => ethers.zeroPadValue(id, 32)),
+    parsed.votingPowers.map((power) => Number(power)),
+    Number(parsed.boardChangeDelay || 0),
+    Number(parsed.controlChangeDelay || 0),
+    Number(parsed.dividendChangeDelay || 0),
+  ]]);
+};
+
 module.exports = {
   foundationEntityId,
   foundationActionDomain,
@@ -78,4 +104,6 @@ module.exports = {
   computeFoundationActionHash,
   tokenListingArgumentsHash,
   buildFoundationTokenListing,
+  encodeSingleSignerFoundationBoard,
+  resolveInitialFoundationBoard,
 };

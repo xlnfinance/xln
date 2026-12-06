@@ -14,4 +14,10 @@ interface IEntityRegistry {
 
   /// @notice Minimum watchtower appointment sequence an entity still honours.
   function watchtowerMinSequence(bytes32 entityId) external view returns (uint256);
+
+  /// @notice Per-counterparty watchtower appointment sequence fence.
+  function watchtowerPairMinSequence(bytes32 entityId, bytes32 counterentity) external view returns (uint256);
+
+  /// @notice Unix expiry timestamp of a retired board still in its grace window (0 if not retired).
+  function retiredBoardValidUntil(bytes32 entityId, bytes32 boardHash) external view returns (uint256);
 }

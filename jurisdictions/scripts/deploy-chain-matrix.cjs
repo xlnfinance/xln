@@ -4,7 +4,11 @@ const { spawnSync } = require('node:child_process');
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 
-const { buildFoundationTokenListing, foundationEntityId } = require('./foundation-hanko.cjs');
+const {
+  buildFoundationTokenListing,
+  foundationEntityId,
+  resolveInitialFoundationBoard,
+} = require('./foundation-hanko.cjs');
 const { broadcastTronTransaction } = require('../../core/jurisdiction/adapter/operations/tron-broadcast.ts');
 
 const repoRoot = path.resolve(__dirname, '..');
@@ -467,7 +471,16 @@ const deployTron = async (chain, options) => {
       ),
     );
   const foundationRecipient = tronWeb.defaultAddress.base58;
-  const entityRegistry = await deploy('EntityRegistry', [foundationRecipient], { HankoVerifier: hankoVerifier });
+  const { ethers: tronBoardEthers } = require('ethers');
+  const initialFoundationBoard = resolveInitialFoundationBoard(
+    tronBoardEthers,
+    tronAddressInfo(tronWeb, foundationRecipient).evm,
+  );
+  const entityRegistry = await deploy(
+    'EntityRegistry',
+    [foundationRecipient, initialFoundationBoard],
+    { HankoVerifier: hankoVerifier },
+  );
   const depository = await deploy('Depository', [entityRegistry.base58, clauseEvaluator.base58], {
     Court: account,
     DepositoryBounds: depositoryBounds,

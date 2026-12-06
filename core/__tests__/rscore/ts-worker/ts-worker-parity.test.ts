@@ -1356,6 +1356,67 @@ describe('TS Account worker engine parity with canonical sequential transitions'
     expect(digest(clean.effects)).toBe(digest(baseline.outbound.effects));
   });
 
+  test('S2-3: abandoned root-preserving enqueue-only attempt across different frameIds restores cleanly without double proposal', async () => {
+    const accountId = `0x321${'c'.repeat(61)}`;
+    const coordinator = await TsAccountWorkerCoordinator.create({
+      ownerEntityId: OWNER,
+      workerCount: 2,
+      logicalShardToWorker: Array.from({ length: 4096 }, (_, shardId) => shardId % 2),
+      accounts: new Map([[accountId, parityAccount(accountId)]]),
+      jReplicas: new Map([[PARITY_JURISDICTION.name, PARITY_JURISDICTION]]),
+    });
+    const parentRoot = coordinator.accountsRoot;
+    await coordinator.applyAccountInputs({
+      frameId: 'enqueue-view-1',
+      expectedAccountsRoot: parentRoot,
+      entityTimestamp: 1_000,
+      finalizedJHeight: 0,
+      owningEntityIsHub: false,
+      inputs: [],
+    });
+    const abandoned = await coordinator.proposeAccountFrames({
+      frameId: 'enqueue-view-1',
+      timestamp: 1_000,
+      jHeight: 0,
+      envelopeUpdates: [],
+      txs: [{ accountId, txs: [paymentTx(accountId, 1n)] }],
+      proposals: [],
+    });
+    expect(abandoned.accountsRoot).toBe(parentRoot);
+
+    // Next attempt arrives under a different frameId without explicit discardAccountFrame.
+    await coordinator.applyAccountInputs({
+      frameId: 'enqueue-view-2',
+      expectedAccountsRoot: parentRoot,
+      entityTimestamp: 1_000,
+      finalizedJHeight: 0,
+      owningEntityIsHub: false,
+      inputs: [],
+    });
+    const retried = await coordinator.proposeAccountFrames({
+      frameId: 'enqueue-view-2',
+      timestamp: 1_000,
+      jHeight: 0,
+      envelopeUpdates: [],
+      txs: [{ accountId, txs: [paymentTx(accountId, 2n)] }],
+      proposals: [{ accountId }],
+    });
+    const baseline = await runCoordinator([accountId], [[paymentTx(accountId, 2n)]], [], 1);
+    expect(retried.accountsRoot).toBe(baseline.outbound.accountsRoot);
+    expect(digest(retried.effects)).toBe(digest(baseline.outbound.effects));
+
+    // Zero-Hanko commit clears the pending base so subsequent frames start cleanly.
+    await coordinator.installCommittedAccountHankos({ entityHeight: 1, rows: [] });
+    await coordinator.applyAccountInputs({
+      frameId: 'post-zero-hanko-commit',
+      expectedAccountsRoot: retried.accountsRoot ?? parentRoot,
+      entityTimestamp: 2_000,
+      finalizedJHeight: 0,
+      owningEntityIsHub: false,
+      inputs: [],
+    });
+  });
+
   test('S3-5: inbound genesis creation retries cleanly after uncommitted attempt rollback', async () => {
     const input = (await fixtureInboundInputs())[0];
     if (!input) throw new Error('PARITY_GENESIS_INPUT_MISSING');

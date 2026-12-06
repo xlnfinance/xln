@@ -253,6 +253,21 @@ contract WideMathTest is Test {
     assertEq(WideMath.fill(amount, ratio), Math.mulDiv(amount, uint256(ratio), 65535));
   }
 
+  function test_fillUpUint256MaxAndDustNonOverflow() public pure {
+    assertEq(WideMath.fillUp(MAX, 0), 0);
+    assertEq(WideMath.fillUp(MAX, type(uint16).max), MAX);
+    assertEq(WideMath.fillUp(0, 32768), 0);
+    assertEq(WideMath.fillUp(1, 1), 1);
+    assertEq(WideMath.fillUp(100, 1), 1);
+    assertEq(WideMath.fillUp(65535, 1), 1);
+    assertEq(WideMath.fillUp(65536, 1), 2);
+    assertEq(WideMath.fillUp(MAX, 1), Math.mulDiv(MAX, 1, 65535, Math.Rounding.Ceil));
+  }
+
+  function test_fillUpMatchesIndependentCeilOracle(uint256 amount, uint16 ratio) public pure {
+    assertEq(WideMath.fillUp(amount, ratio), Math.mulDiv(amount, uint256(ratio), 65535, Math.Rounding.Ceil));
+  }
+
   // Self-call boundaries only expose production library reverts to expectRevert.
   function addUnsigned512(Uint512 memory a, Uint512 memory b) external pure returns (Uint512 memory) {
     return WideMath.add(a, b);

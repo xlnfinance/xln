@@ -211,4 +211,12 @@ library WideMath {
     uint256 denominator = type(uint16).max;
     return (amount / denominator) * ratio + ((amount % denominator) * ratio) / denominator;
   }
+
+  /// ceil(amount * ratio / 65535), without overflowing the multiplication.
+  function fillUp(uint256 amount, uint16 ratio) internal pure returns (uint256) {
+    if (amount == 0 || ratio == 0) return 0;
+    uint256 denominator = type(uint16).max;
+    uint256 rem = (amount % denominator) * ratio;
+    return (amount / denominator) * ratio + rem / denominator + (rem % denominator != 0 ? 1 : 0);
+  }
 }

@@ -26,6 +26,7 @@ import { requireUsableContractAddress } from '../../machine/contract-address';
 import { DEV_CHAIN_IDS } from '../chain-ids';
 import type { RpcChainIo } from './rpc-chain-io';
 import { rpcLog } from '../rpc-public';
+import { encodeSingleSignerFoundationBoardPayload } from '../../../hanko/onchain-domain';
 import { linkArtifactBytecode } from '../rpc-utils';
 import { assertDepositoryEntityRegistryBinding } from '../operations/stack-binding';
 import type { JAdapterAddresses, JAdapterConfig } from '../types';
@@ -96,7 +97,10 @@ const deployEntityRegistry = async (
   });
   const factory = new ethers.ContractFactory(EntityRegistry__factory.abi, bytecode, signer);
   const foundationRecipient = await signer.getAddress();
-  const deployedContract = await factory.deploy(foundationRecipient);
+  const deployedContract = await factory.deploy(
+    foundationRecipient,
+    encodeSingleSignerFoundationBoardPayload(foundationRecipient),
+  );
   await deployedContract.waitForDeployment();
   const receipt = await deployedContract.deploymentTransaction()?.wait();
   if (!receipt || !Number.isSafeInteger(receipt.blockNumber)) {

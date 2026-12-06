@@ -2,6 +2,10 @@ import { assertWatchtowerSubmissionSupported, createWatchtowerSigner } from './s
 import { JsonRpcProvider, Wallet, ethers } from 'ethers';
 import { Depository__factory, EntityRegistry__factory } from '../../../jurisdictions/typechain-types/index.ts';
 import {
+  hashWatchtowerStartDisputeHankoPayload,
+  type WatchtowerStartDisputeAuthorization,
+} from '../../hanko/onchain-domain';
+import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
 } from '../../protocol/boundary-validation';
@@ -22,11 +26,27 @@ const DEPOSITORY_INTERFACE = Depository__factory.createInterface();
 const ENTITY_REGISTRY_INTERFACE = EntityRegistry__factory.createInterface();
 const ABI_CODER = ethers.AbiCoder.defaultAbiCoder();
 const PROOF_BODY_PARAM = ethers.ParamType.from(PROOF_BODY_ABI);
+const INITIAL_DISPUTE_PROOF_PARAM = ethers.ParamType.from({
+  type: 'tuple',
+  name: 'initialDisputeProof',
+  components: [
+    { name: 'counterentity', type: 'bytes32' },
+    { name: 'nonce', type: 'uint256' },
+    { name: 'proposerIsLeft', type: 'bool' },
+    { name: 'proofbodyHash', type: 'bytes32' },
+    { ...PROOF_BODY_ABI, name: 'initialProofbody' },
+    { name: 'watchSeed', type: 'bytes32' },
+    { name: 'sig', type: 'bytes' },
+    { name: 'starterInitialArguments', type: 'bytes' },
+    { name: 'starterCounterArguments', type: 'bytes' },
+    { name: 'starterCounterProofCommitment', type: 'bytes32' },
+  ],
+});
 const ZERO_HASH = ethers.ZeroHash.toLowerCase();
 const MAX_BLOCK_ANCHORS_PER_TARGET = 64;
 const WATCHTOWER_TERMINAL_REVERT_PREFIX = 'WATCHTOWER_TERMINAL_REVERT:';
 
-export type BlockTimestampAnchor = { blockNumber: number; timestamp: bigint };
+type BlockTimestampAnchor = { blockNumber: number; timestamp: bigint };
 export type BlockAnchorCache = Map<string, BlockTimestampAnchor[]>;
 
 const recordBlockTimestampAnchor = (
@@ -377,6 +397,30 @@ const assertLastResortPayloadBasics = (appointment: LastResortTowerAppointment):
   }
 };
 
+type BoardExpiryDisputeStartRequest = {
+  rpcUrl: string;
+  chainId: number;
+  depositoryAddress: string;
+  watchedEntityId: string;
+  counterentity: string;
+  retiredBoardHash: string;
+  expiryWindowSeconds: number;
+  appointmentSequence: number;
+  ownerAuthorizationHanko: string;
+  initialProof: {
+    counterentity: string;
+    nonce: number;
+    proposerIsLeft: boolean;
+    proofbodyHash: string;
+    initialProofbody: TowerFinalDisputeProof['finalProofbody'];
+    watchSeed: string;
+    sig: string;
+    starterInitialArguments: string;
+    starterCounterArguments: string;
+    starterCounterProofCommitment: string;
+  };
+};
+
 type WatchtowerSweepOptions = {
   lookupKey?: string;
   towerPrivateKey?: string;
@@ -388,6 +432,7 @@ type WatchtowerSweepOptions = {
   now?: () => number;
   txWaitTimeoutMs?: number;
   rpcTimeoutMs?: number;
+  boardExpiryStarts?: readonly BoardExpiryDisputeStartRequest[];
   providerFactory?: (rpcUrl: string, chainId: number) => {
     getBlockNumber: () => Promise<number>;
     getBlock?: (blockTag: string | number) => Promise<{ timestamp: number | bigint } | null>;
@@ -435,6 +480,14 @@ type WatchtowerDepositoryContract = {
       cooperative: false;
     },
     lastResortWindowSeconds: number,
+    appointmentSequence: number,
+    ownerAuthorizationHanko: string,
+  ) => Promise<{ hash?: string; wait?: () => Promise<{ blockNumber?: number } | null> }>;
+  watchtowerStartDispute?: (
+    entityId: string,
+    encodedInitialProof: string,
+    retiredBoardHash: string,
+    expiryWindowSeconds: number,
     appointmentSequence: number,
     ownerAuthorizationHanko: string,
   ) => Promise<{ hash?: string; wait?: () => Promise<{ blockNumber?: number } | null> }>;
@@ -1031,12 +1084,12 @@ const hasTerminalRevertReceipt = async (
   ));
 };
 
-const readWatchtowerMinSequence = async (
+const resolveWatchtowerEntityRegistry = async (
   provider: WatchtowerSweepProvider | JsonRpcProvider,
   depository: unknown,
-  watch: TowerLastResortWatchV1,
+  depositoryAddress: string,
   rpcTimeoutMs: number,
-): Promise<bigint | null> => {
+): Promise<string | null> => {
   const sender = provider as WatchtowerRpcSender & {
     call?: (tx: { to: string; data: string }) => Promise<string>;
   };
@@ -1051,7 +1104,7 @@ const readWatchtowerMinSequence = async (
     if (isHexLike(rawAddr, 42)) entityRegistryAddress = rawAddr.toLowerCase();
   } else if (typeof sender.call === 'function') {
     const raw = await withWatchtowerRpcTimeout(
-      sender.call({ to: watch.depositoryAddress, data: DEPOSITORY_INTERFACE.encodeFunctionData('entityRegistry') }),
+      sender.call({ to: depositoryAddress, data: DEPOSITORY_INTERFACE.encodeFunctionData('entityRegistry') }),
       'WATCHTOWER_ENTITY_REGISTRY_READ',
       rpcTimeoutMs,
     );
@@ -1060,26 +1113,194 @@ const readWatchtowerMinSequence = async (
     }
   }
   if (!entityRegistryAddress || entityRegistryAddress === ethers.ZeroAddress.toLowerCase()) return null;
-  const callData = ENTITY_REGISTRY_INTERFACE.encodeFunctionData('watchtowerMinSequence', [watch.watchedEntityId]);
+  return entityRegistryAddress;
+};
+
+const callEntityRegistryRead = async (
+  sender: WatchtowerRpcSender & { call?: (tx: { to: string; data: string }) => Promise<string> },
+  entityRegistryAddress: string,
+  callData: string,
+  label: string,
+  rpcTimeoutMs: number,
+): Promise<string | null> => {
   if (typeof sender.call === 'function') {
     const raw = await withWatchtowerRpcTimeout(
       sender.call({ to: entityRegistryAddress, data: callData }),
-      'WATCHTOWER_MIN_SEQUENCE_READ',
+      label,
       rpcTimeoutMs,
     );
-    return BigInt(ENTITY_REGISTRY_INTERFACE.decodeFunctionResult('watchtowerMinSequence', raw)[0]);
+    return isHexLike(raw) && raw !== '0x' ? raw : null;
   }
   if (typeof sender.send === 'function') {
     const raw = await withWatchtowerRpcTimeout(
       sender.send('eth_call', [{ to: entityRegistryAddress, data: callData }, 'latest']),
-      'WATCHTOWER_MIN_SEQUENCE_READ',
+      label,
       rpcTimeoutMs,
     );
-    if (typeof raw === 'string' && raw.startsWith('0x')) {
-      return BigInt(ENTITY_REGISTRY_INTERFACE.decodeFunctionResult('watchtowerMinSequence', raw)[0]);
-    }
+    return typeof raw === 'string' && raw.startsWith('0x') && raw !== '0x' ? raw : null;
   }
   return null;
+};
+
+const readWatchtowerMinSequence = async (
+  provider: WatchtowerSweepProvider | JsonRpcProvider,
+  depository: unknown,
+  watch: TowerLastResortWatchV1,
+  rpcTimeoutMs: number,
+): Promise<bigint | null> => {
+  const entityRegistryAddress = await resolveWatchtowerEntityRegistry(
+    provider,
+    depository,
+    watch.depositoryAddress,
+    rpcTimeoutMs,
+  );
+  if (!entityRegistryAddress) return null;
+  const sender = provider as WatchtowerRpcSender & {
+    call?: (tx: { to: string; data: string }) => Promise<string>;
+  };
+  const rawGlobal = await callEntityRegistryRead(
+    sender,
+    entityRegistryAddress,
+    ENTITY_REGISTRY_INTERFACE.encodeFunctionData('watchtowerMinSequence', [watch.watchedEntityId]),
+    'WATCHTOWER_MIN_SEQUENCE_READ',
+    rpcTimeoutMs,
+  );
+  if (rawGlobal === null) return null;
+  const globalMin = BigInt(ENTITY_REGISTRY_INTERFACE.decodeFunctionResult('watchtowerMinSequence', rawGlobal)[0]);
+  const rawPair = await callEntityRegistryRead(
+    sender,
+    entityRegistryAddress,
+    ENTITY_REGISTRY_INTERFACE.encodeFunctionData('watchtowerPairMinSequence', [
+      watch.watchedEntityId,
+      watch.counterentity,
+    ]),
+    'WATCHTOWER_PAIR_MIN_SEQUENCE_READ',
+    rpcTimeoutMs,
+  );
+  const pairMin = rawPair === null
+    ? 0n
+    : BigInt(ENTITY_REGISTRY_INTERFACE.decodeFunctionResult('watchtowerPairMinSequence', rawPair)[0]);
+  return globalMin > pairMin ? globalMin : pairMin;
+};
+
+const encodeInitialDisputeProofAbi = (proof: BoardExpiryDisputeStartRequest['initialProof']): string =>
+  ABI_CODER.encode([INITIAL_DISPUTE_PROOF_PARAM], [{
+    counterentity: normalizeHex32(proof.counterentity, 'START_COUNTERENTITY'),
+    nonce: BigInt(proof.nonce),
+    proposerIsLeft: Boolean(proof.proposerIsLeft),
+    proofbodyHash: normalizeHex32(proof.proofbodyHash, 'START_PROOFBODY_HASH'),
+    initialProofbody: towerProofBodyForAbi(proof.initialProofbody),
+    watchSeed: normalizeHex32(proof.watchSeed, 'START_WATCH_SEED'),
+    sig: proof.sig,
+    starterInitialArguments: proof.starterInitialArguments,
+    starterCounterArguments: proof.starterCounterArguments,
+    starterCounterProofCommitment: normalizeHex32(
+      proof.starterCounterProofCommitment,
+      'START_COUNTER_COMMITMENT',
+    ),
+  }]);
+
+const buildWatchtowerStartDisputeAuthorization = (
+  request: BoardExpiryDisputeStartRequest,
+  towerAddress: string,
+): { authorization: WatchtowerStartDisputeAuthorization; ownerHash: string } => {
+  const authorization: WatchtowerStartDisputeAuthorization = {
+    towerAddress: towerAddress.toLowerCase(),
+    entityId: normalizeHex32(request.watchedEntityId, 'WATCH_ENTITY'),
+    counterentity: normalizeHex32(request.counterentity, 'WATCH_COUNTERENTITY'),
+    nonce: request.initialProof.nonce,
+    proofbodyHash: normalizeHex32(request.initialProof.proofbodyHash, 'START_PROOFBODY_HASH'),
+    starterInitialArgumentsHash: ethers.keccak256(request.initialProof.starterInitialArguments),
+    expiryWindowSeconds: request.expiryWindowSeconds,
+    appointmentSequence: request.appointmentSequence,
+  };
+  const ownerHash = hashWatchtowerStartDisputeHankoPayload(
+    { chainId: request.chainId, depositoryAddress: request.depositoryAddress },
+    authorization,
+  );
+  return { authorization, ownerHash };
+};
+
+const processBoardExpiryDisputeStart = async (
+  context: WatchtowerSweepContext,
+  request: BoardExpiryDisputeStartRequest,
+): Promise<'submitted' | 'skipped'> => {
+  const rpcUrl = context.customProviderFactory
+    ? normalizeRpcUrl(request.rpcUrl)
+    : assertWatchtowerRpcUrlAllowed(request.rpcUrl, context.allowedRpcUrls);
+  const depositoryAddress = assertWatchtowerDepositoryAllowed(
+    request.chainId,
+    request.depositoryAddress,
+    context.allowedDepositories,
+  );
+  const watchedEntityId = normalizeHex32(request.watchedEntityId, 'WATCH_ENTITY');
+  const counterentity = normalizeHex32(request.counterentity, 'WATCH_COUNTERENTITY');
+  const watch: TowerLastResortWatchV1 = {
+    rpcUrl,
+    chainId: request.chainId,
+    depositoryAddress,
+    watchedEntityId,
+    counterentity,
+  };
+  const provider = context.providerFactory(rpcUrl, request.chainId);
+  const depository = await context.contractFactory(watch, context.towerWallet, provider);
+  if (typeof depository.watchtowerStartDispute !== 'function') {
+    throw new Error('WATCHTOWER_START_DISPUTE_CONTRACT_METHOD_MISSING');
+  }
+  const minSeq = await readWatchtowerMinSequence(provider, depository, watch, context.rpcTimeoutMs);
+  if (minSeq !== null && BigInt(request.appointmentSequence) < minSeq) return 'skipped';
+
+  const entityRegistryAddress = await resolveWatchtowerEntityRegistry(
+    provider,
+    depository,
+    depositoryAddress,
+    context.rpcTimeoutMs,
+  );
+  if (!entityRegistryAddress) return 'skipped';
+  const sender = provider as WatchtowerRpcSender & {
+    call?: (tx: { to: string; data: string }) => Promise<string>;
+  };
+  const validUntilRaw = await callEntityRegistryRead(
+    sender,
+    entityRegistryAddress,
+    ENTITY_REGISTRY_INTERFACE.encodeFunctionData('retiredBoardValidUntil', [
+      counterentity,
+      normalizeHex32(request.retiredBoardHash, 'RETIRED_BOARD_HASH'),
+    ]),
+    'WATCHTOWER_RETIRED_BOARD_VALID_UNTIL',
+    context.rpcTimeoutMs,
+  );
+  if (validUntilRaw === null) return 'skipped';
+  const validUntil = BigInt(ENTITY_REGISTRY_INTERFACE.decodeFunctionResult('retiredBoardValidUntil', validUntilRaw)[0]);
+  const currentBlockNumber = await readProviderBlockNumber(provider, context.rpcTimeoutMs);
+  const currentTimestamp = await readProviderBlockTimestamp(provider, currentBlockNumber, context.rpcTimeoutMs);
+  if (
+    validUntil === 0n
+    || currentTimestamp >= validUntil
+    || currentTimestamp + BigInt(request.expiryWindowSeconds) < validUntil
+  ) {
+    return 'skipped';
+  }
+  if (!isHexLike(request.ownerAuthorizationHanko) || request.ownerAuthorizationHanko === '0x') {
+    throw new Error('WATCHTOWER_START_DISPUTE_AUTH_EMPTY');
+  }
+  const { ownerHash } = buildWatchtowerStartDisputeAuthorization(request, context.towerWallet.address);
+  if (!isHexLike(ownerHash, 66)) throw new Error('WATCHTOWER_START_DISPUTE_HASH_INVALID');
+  const encodedInitialProof = encodeInitialDisputeProofAbi(request.initialProof);
+  const tx = await withWatchtowerRpcTimeout(
+    depository.watchtowerStartDispute(
+      watchedEntityId,
+      encodedInitialProof,
+      normalizeHex32(request.retiredBoardHash, 'RETIRED_BOARD_HASH'),
+      request.expiryWindowSeconds,
+      request.appointmentSequence,
+      request.ownerAuthorizationHanko,
+    ),
+    'WATCHTOWER_START_DISPUTE_SEND',
+    context.txSendTimeoutMs,
+  );
+  await waitForReceiptWithTimeout(tx, context.txWaitTimeoutMs);
+  return 'submitted';
 };
 
 const formatSweepError = (error: unknown): string => {
@@ -1346,8 +1567,18 @@ export const runWatchtowerSweep = async (
     }
   }));
 
+  for (const request of options?.boardExpiryStarts ?? []) {
+    try {
+      const result = await processBoardExpiryDisputeStart(context, request);
+      if (result === 'submitted') submitted += 1;
+      else skipped += 1;
+    } catch {
+      errors += 1;
+    }
+  }
+
   return {
-    scanned: lastResortAppointments.length,
+    scanned: lastResortAppointments.length + (options?.boardExpiryStarts?.length ?? 0),
     submitted,
     skipped,
     errors,

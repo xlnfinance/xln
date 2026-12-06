@@ -370,7 +370,7 @@ contract ClauseEvaluator {
     // cannot block finalization of unrelated claims in the same account.
     if ((swap.flags & 2) != 0 && fillRatio != type(uint16).max) return;
     uint256 give = WideMath.fill(swap.addAmount, fillRatio);
-    uint256 want = WideMath.fill(swap.subAmount, fillRatio);
+    uint256 want = give == 0 ? 0 : WideMath.fillUp(swap.subAmount, fillRatio);
     // Delta is LEFT's allocation. A left maker gives the give token (negative)
     // and receives the want token (positive); a right maker is the inverse.
     if ((swap.flags & 1) != 0) {

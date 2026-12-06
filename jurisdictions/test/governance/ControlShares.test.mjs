@@ -49,7 +49,11 @@ describe("Entity Control-Shares System", function () {
 
     // Deploy EntityRegistry
     const EntityRegistryFactory = await entityRegistryFactory();
-    entityRegistry = await EntityRegistryFactory.deploy(owner.address);
+    const initialBoard = ethers.AbiCoder.defaultAbiCoder().encode(
+      ["tuple(uint16,bytes32[],uint16[],uint32,uint32,uint32)"],
+      [[1, [ethers.zeroPadValue(owner.address, 32)], [1], 0, 0, 0]],
+    );
+    entityRegistry = await EntityRegistryFactory.deploy(owner.address, initialBoard);
     await entityRegistry.waitForDeployment();
 
     // Deploy the exact production library graph. A reduced test-only graph can

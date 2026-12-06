@@ -165,10 +165,12 @@ function applyExpectedSwapBatch(
     const ownerIsLeft = swap.flags !== undefined ? (swap.flags & 1) !== 0 : Boolean(swap.ownerIsLeft);
     const fillRatio = ownerIsLeft ? rightFillRatios[rightIndex++] : leftFillRatios[leftIndex++];
     const ratio = BigInt(fillRatio || 0);
+    const give = (swap.addAmount * ratio) / MAX_FILL_RATIO;
+    const want = give === 0n ? 0n : (swap.subAmount * ratio + MAX_FILL_RATIO - 1n) / MAX_FILL_RATIO;
     const change = deriveSwapOffdeltaChanges(
       ownerIsLeft,
-      (swap.addAmount * ratio) / MAX_FILL_RATIO,
-      (swap.subAmount * ratio) / MAX_FILL_RATIO,
+      give,
+      want,
     );
     deltas[swap.addDeltaIndex] += change.give;
     deltas[swap.subDeltaIndex] += change.want;
@@ -282,7 +284,7 @@ describe("ClauseEvaluator", function () {
     const result = await applyCanonical(transformer, [0, 0], encodedBatch, "0x", rightArguments);
 
     expect(result[0]).to.equal(-499);
-    expect(result[1]).to.equal(999);
+    expect(result[1]).to.equal(1000);
   });
 
   it("enforces Fill-or-Kill swaps strictly (partial fillRatio becomes 0, only 65535 fills)", async function () {
@@ -739,7 +741,9 @@ describe("ClauseEvaluator", function () {
       const fillRatio = ownerIsLeft ? rightFillRatios[rightIndex++] : leftFillRatios[leftIndex++];
       const ratio = BigInt(fillRatio);
       const addAmount = (BigInt(swap.addAmount) * ratio) / MAX_FILL_RATIO;
-      const subAmount = (BigInt(swap.subAmount) * ratio) / MAX_FILL_RATIO;
+      const subAmount = addAmount === 0n
+        ? 0n
+        : (BigInt(swap.subAmount) * ratio + MAX_FILL_RATIO - 1n) / MAX_FILL_RATIO;
       const change = deriveSwapOffdeltaChanges(ownerIsLeft, addAmount, subAmount);
       if (swap.addDeltaIndex === 0) expected0 += change.give;
       if (swap.addDeltaIndex === 1) expected1 += change.give;
@@ -1179,6 +1183,47 @@ describe("ClauseEvaluator", function () {
       expect(t3.reservePaid.leftToRight).to.equal(2_000n);
       expect(t3.newDebt.leftToRight).to.equal(-solDeltas[2]! - 2_000n);
     }
+  });
+
+  it("5A: rounds maker want UP when give > 0 and zeroes want when give == 0 under dust fills", async function () {
+    const { transformer } = await loadFixture(deployFixture);
+
+    // 1) Dust ratio = 1 on addAmount=131070 (give=2 > 0) and subAmount=100 (exact=0.0015 -> ceil=1).
+    // 2) Zero give: addAmount=100, ratio=1 => give=0 => want MUST stay 0 (never charge taker for nothing).
+    const encodedBatch = await transformer.encodeBatch({
+      payment: [],
+      swap: [
+        {
+          flags: 1, // ownerIsLeft: left gives token 0, wants token 1
+          addDeltaIndex: 0,
+          addAmount: 131_070n,
+          subDeltaIndex: 1,
+          subAmount: 100n,
+        },
+        {
+          flags: 0, // !ownerIsLeft: right gives token 1, wants token 0
+          addDeltaIndex: 1,
+          addAmount: 100n,
+          subDeltaIndex: 0,
+          subAmount: 500n,
+        },
+      ],
+      pull: [],
+      loans: [],
+    });
+
+    const solDeltas = await applyCanonical(
+      transformer,
+      [0, 0],
+      encodedBatch,
+      encodeTransformerArguments([1]), // right fills left-owned swap[0] at ratio 1
+      encodeTransformerArguments([1]), // left fills right-owned swap[1] at ratio 1
+    );
+
+    // swap[0] (ownerIsLeft): give = floor(131070*1/65535) = 2 (delta[0] -= 2), want = ceil(100*1/65535) = 1 (delta[1] += 1).
+    // swap[1] (!ownerIsLeft): give = floor(100*1/65535) = 0 => want = 0 (not ceil(500/65535)=1).
+    expect(solDeltas[0]).to.equal(-2n);
+    expect(solDeltas[1]).to.equal(1n);
   });
 
 });

@@ -513,7 +513,7 @@ export class TsAccountWorkerCoordinator {
       expectedAccountsRoot === this.#candidateBaseRoot
       && this.#candidateBaseSnapshot !== null
       && (
-        this.#candidateFrameId === frameId
+        this.#candidateFrameId !== null
         || expectedAccountsRoot !== this.#rootTree.root
       )
     ) {

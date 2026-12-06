@@ -341,6 +341,8 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   bytes32 public constant DOMAIN_SEPARATOR = keccak256("XLN_DEPOSITORY_HANKO_V1");
   bytes32 public constant WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR =
     keccak256("XLN_WATCHTOWER_COUNTER_DISPUTE_V1");
+  bytes32 public constant WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR =
+    keccak256("XLN_WATCHTOWER_START_DISPUTE_V1");
 
   event HankoBatchProcessed(bytes32 indexed entityId, bytes32 indexed batchHash, uint256 nonce);
   event WatchtowerCounterDisputeExecuted(
@@ -348,6 +350,14 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     bytes32 indexed entityId,
     bytes32 indexed counterentity,
     uint256 finalNonce,
+    uint256 appointmentSequence
+  );
+  event WatchtowerBoardExpiryDisputeStarted(
+    address indexed tower,
+    bytes32 indexed entityId,
+    bytes32 indexed counterentity,
+    uint256 nonce,
+    bytes32 retiredBoardHash,
     uint256 appointmentSequence
   );
 
@@ -456,6 +466,39 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       entityId,
       params.counterentity,
       params.finalNonce,
+      appointmentSequence
+    );
+    return true;
+  }
+
+  /// @notice Delegated watchtower dispute start before counterparty's retired board expires.
+  function watchtowerStartDispute(
+    bytes32 entityId,
+    bytes calldata encodedInitialProof,
+    bytes32 retiredBoardHash,
+    uint256 expiryWindowSeconds,
+    uint256 appointmentSequence,
+    bytes calldata ownerAuthorizationHanko
+  ) external nonReentrant returns (bool) {
+    if (msg.data.length > MAX_ENCODED_BATCH_BYTES) revert E10();
+    (bytes32 counterentity, uint256 nonce) = DepositoryBounds.verifyWatchtowerStartDispute(
+      WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR,
+      msg.sender,
+      entityId,
+      encodedInitialProof,
+      retiredBoardHash,
+      expiryWindowSeconds,
+      appointmentSequence,
+      ownerAuthorizationHanko,
+      entityRegistry
+    );
+    Court.startDisputeEncoded(_accounts, entityId, encodedInitialProof, entityRegistry);
+    emit WatchtowerBoardExpiryDisputeStarted(
+      msg.sender,
+      entityId,
+      counterentity,
+      nonce,
+      retiredBoardHash,
       appointmentSequence
     );
     return true;
@@ -863,50 +906,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     uint256 nextEpoch = ((settledNonce >> ACCOUNT_NONCE_EPOCH_BITS) + 1) << ACCOUNT_NONCE_EPOCH_BITS;
     account.nonce = uint64(nextEpoch < JS_SAFE_NONCE_MAX ? nextEpoch : JS_SAFE_NONCE_MAX);
 
-    _emitDisputeFinalized(entityId, params, eventInitialNonce, finalProofbodyHash, bodyEmitted);
-  }
-
-  function _emitDisputeFinalized(
-    bytes32 entityId,
-    FinalDisputeProof memory params,
-    uint256 eventInitialNonce,
-    bytes32 finalProofbodyHash,
-    bool bodyEmitted
-  ) private {
-    bytes32 initialProofbodyHash = params.initialProofbodyHash;
-    uint256 finalNonce = params.finalNonce;
-    bool proposerIsLeft = params.proposerIsLeft;
-    bool startedByLeft = params.startedByLeft;
-    bytes32 starterArgumentsHash = keccak256(params.starterArguments);
-    bytes32 otherArgumentsHash = keccak256(params.otherArguments);
-    bytes32 sigHash = keccak256(params.sig);
-    bytes32 finalizationEvidenceHash;
-    // Exactly abi.encode of seven static words, written directly so finality
-    // authentication does not add a second generic encoder to runtime bytecode.
-    assembly ("memory-safe") {
-      let ptr := mload(0x40)
-      mstore(ptr, initialProofbodyHash)
-      mstore(add(ptr, 0x20), finalNonce)
-      mstore(add(ptr, 0x40), proposerIsLeft)
-      mstore(add(ptr, 0x60), startedByLeft)
-      mstore(add(ptr, 0x80), starterArgumentsHash)
-      mstore(add(ptr, 0xa0), otherArgumentsHash)
-      mstore(add(ptr, 0xc0), sigHash)
-      finalizationEvidenceHash := keccak256(ptr, 0xe0)
-    }
-
-    bytes memory proofbody = bodyEmitted ? bytes("") : abi.encode(params.finalProofbody);
-    emit DisputeFinalized(
-      entityId,
-      params.counterentity,
-      eventInitialNonce,
-      finalProofbodyHash,
-      finalizationEvidenceHash,
-      proofbody,
-      DisputeFinalizationData(params.initialProofbodyHash, params.finalNonce,
-        params.proposerIsLeft, params.startedByLeft,
-        starterArgumentsHash, params.otherArguments, params.sig)
-    );
+    DepositoryBounds.emitDisputeFinalized(entityId, params, eventInitialNonce, finalProofbodyHash, bodyEmitted);
   }
 
   /// @notice Finalize account - applies deltas and clears collateral

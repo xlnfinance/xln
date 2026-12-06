@@ -355,7 +355,16 @@ export const assertCanonicalRpcContractStack = async (
     ),
     readRpcCodeAt(rpcUrl, nftCustodyAddress, `${context}_NFT_CUSTODY`, timeoutMs),
   ]);
-  if (depositoryBoundsCode.toLowerCase() !== artifacts.depositoryBounds.deployedBytecode.toLowerCase()) {
+  const expectedDepositoryBoundsCode = materializeImmutableReferences(
+    'depositoryBounds',
+    artifacts.depositoryBounds,
+    artifacts.depositoryBounds.deployedBytecode,
+    depositoryBoundsCode,
+    contracts,
+    context,
+    depositoryBoundsAddress,
+  );
+  if (depositoryBoundsCode.toLowerCase() !== expectedDepositoryBoundsCode.toLowerCase()) {
     throw new Error(`${context}_CODE_MISMATCH:depositoryBounds`);
   }
   const expectedHashLadderRegistryCode = materializeImmutableReferences(

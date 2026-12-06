@@ -52,6 +52,7 @@ test('portable contract artifacts carry bounded immutable metadata without build
   // immutable. Readiness must materialize it from actual code, not compare the
   // zero placeholder or trust an extra configuration field.
   expect(immutableGroupCounts.get('HashLadderRegistry')).toBe(1);
+  expect(immutableGroupCounts.get('DepositoryBounds')).toBe(1);
 });
 
 test('contract readiness checks every required address in one bounded RPC batch', async () => {
@@ -125,7 +126,7 @@ test('assertCanonicalRpcContractStack resolves canonical Court/EntityRegistry/Cl
     [String(addresses.depository).toLowerCase(), materialize('Depository')],
     [String(addresses.entityRegistry).toLowerCase(), materialize('EntityRegistry')],
     [String(addresses.clauseEvaluator).toLowerCase(), materialize('ClauseEvaluator')],
-    [String(libAddresses.DepositoryBounds).toLowerCase(), materialize('DepositoryBounds')],
+    [String(libAddresses.DepositoryBounds).toLowerCase(), materialize('DepositoryBounds', libAddresses.DepositoryBounds)],
     [String(libAddresses.HankoVerifier).toLowerCase(), materialize('HankoVerifier')],
     [String(libAddresses.HashLadderRegistry).toLowerCase(), materialize('HashLadderRegistry', libAddresses.HashLadderRegistry)],
     [String(libAddresses.NftCustody).toLowerCase(), materialize('NftCustody', libAddresses.NftCustody)],

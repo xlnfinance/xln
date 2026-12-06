@@ -475,7 +475,6 @@ export class TsAccountWorkerAuthority {
       });
       return hankos.length === 0 ? [] : [{ accountId, hankos }];
     });
-    if (rows.length === 0) return;
     await coordinator.installCommittedAccountHankos({
       entityHeight: request.entityHeight,
       rows,

@@ -8,6 +8,7 @@ import type {
   FunctionFragment,
   Result,
   Interface,
+  EventFragment,
   AddressLike,
   ContractRunner,
   ContractMethod,
@@ -17,9 +18,38 @@ import type {
   TypedContractEvent,
   TypedDeferredTopicFilter,
   TypedEventLog,
+  TypedLogDescription,
   TypedListener,
   TypedContractMethod,
 } from "./common";
+
+export type DisputeFinalizationDataStruct = {
+  initialProofbodyHash: BytesLike;
+  finalNonce: BigNumberish;
+  proposerIsLeft: boolean;
+  startedByLeft: boolean;
+  starterArgumentsHash: BytesLike;
+  otherArguments: BytesLike;
+  sig: BytesLike;
+};
+
+export type DisputeFinalizationDataStructOutput = [
+  initialProofbodyHash: string,
+  finalNonce: bigint,
+  proposerIsLeft: boolean,
+  startedByLeft: boolean,
+  starterArgumentsHash: string,
+  otherArguments: string,
+  sig: string
+] & {
+  initialProofbodyHash: string;
+  finalNonce: bigint;
+  proposerIsLeft: boolean;
+  startedByLeft: boolean;
+  starterArgumentsHash: string;
+  otherArguments: string;
+  sig: string;
+};
 
 export type ReserveToReserveStruct = {
   receivingEntity: BytesLike;
@@ -443,8 +473,13 @@ export type BatchStructOutput = [
 
 export interface DepositoryBoundsInterface extends Interface {
   getFunction(
-    nameOrSignature: "assertBatch" | "computeBatchHankoHash"
+    nameOrSignature:
+      | "assertBatch"
+      | "computeBatchHankoHash"
+      | "verifyWatchtowerStartDispute"
   ): FunctionFragment;
+
+  getEvent(nameOrSignatureOrTopic: "DisputeFinalized"): EventFragment;
 
   encodeFunctionData(
     functionFragment: "assertBatch",
@@ -454,6 +489,20 @@ export interface DepositoryBoundsInterface extends Interface {
     functionFragment: "computeBatchHankoHash",
     values: [BytesLike, BytesLike, BytesLike, BigNumberish]
   ): string;
+  encodeFunctionData(
+    functionFragment: "verifyWatchtowerStartDispute",
+    values: [
+      BytesLike,
+      AddressLike,
+      BytesLike,
+      BytesLike,
+      BytesLike,
+      BigNumberish,
+      BigNumberish,
+      BytesLike,
+      AddressLike
+    ]
+  ): string;
 
   decodeFunctionResult(
     functionFragment: "assertBatch",
@@ -463,6 +512,44 @@ export interface DepositoryBoundsInterface extends Interface {
     functionFragment: "computeBatchHankoHash",
     data: BytesLike
   ): Result;
+  decodeFunctionResult(
+    functionFragment: "verifyWatchtowerStartDispute",
+    data: BytesLike
+  ): Result;
+}
+
+export namespace DisputeFinalizedEvent {
+  export type InputTuple = [
+    sender: BytesLike,
+    counterentity: BytesLike,
+    nonce: BigNumberish,
+    finalProofbodyHash: BytesLike,
+    finalizationEvidenceHash: BytesLike,
+    proofbody: BytesLike,
+    finalization: DisputeFinalizationDataStruct
+  ];
+  export type OutputTuple = [
+    sender: string,
+    counterentity: string,
+    nonce: bigint,
+    finalProofbodyHash: string,
+    finalizationEvidenceHash: string,
+    proofbody: string,
+    finalization: DisputeFinalizationDataStructOutput
+  ];
+  export interface OutputObject {
+    sender: string;
+    counterentity: string;
+    nonce: bigint;
+    finalProofbodyHash: string;
+    finalizationEvidenceHash: string;
+    proofbody: string;
+    finalization: DisputeFinalizationDataStructOutput;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
 }
 
 export interface DepositoryBounds extends BaseContract {
@@ -521,6 +608,22 @@ export interface DepositoryBounds extends BaseContract {
     "view"
   >;
 
+  verifyWatchtowerStartDispute: TypedContractMethod<
+    [
+      domainSep: BytesLike,
+      tower: AddressLike,
+      entityId: BytesLike,
+      encodedInitialProof: BytesLike,
+      retiredBoardHash: BytesLike,
+      expiryWindowSeconds: BigNumberish,
+      appointmentSequence: BigNumberish,
+      ownerAuthorizationHanko: BytesLike,
+      entityRegistry: AddressLike
+    ],
+    [[string, bigint] & { counterentity: string; nonce: bigint }],
+    "view"
+  >;
+
   getFunction<T extends ContractMethod = ContractMethod>(
     key: string | FunctionFragment
   ): T;
@@ -540,6 +643,42 @@ export interface DepositoryBounds extends BaseContract {
     [string],
     "view"
   >;
+  getFunction(
+    nameOrSignature: "verifyWatchtowerStartDispute"
+  ): TypedContractMethod<
+    [
+      domainSep: BytesLike,
+      tower: AddressLike,
+      entityId: BytesLike,
+      encodedInitialProof: BytesLike,
+      retiredBoardHash: BytesLike,
+      expiryWindowSeconds: BigNumberish,
+      appointmentSequence: BigNumberish,
+      ownerAuthorizationHanko: BytesLike,
+      entityRegistry: AddressLike
+    ],
+    [[string, bigint] & { counterentity: string; nonce: bigint }],
+    "view"
+  >;
 
-  filters: {};
+  getEvent(
+    key: "DisputeFinalized"
+  ): TypedContractEvent<
+    DisputeFinalizedEvent.InputTuple,
+    DisputeFinalizedEvent.OutputTuple,
+    DisputeFinalizedEvent.OutputObject
+  >;
+
+  filters: {
+    "DisputeFinalized(bytes32,bytes32,uint256,bytes32,bytes32,bytes,tuple)": TypedContractEvent<
+      DisputeFinalizedEvent.InputTuple,
+      DisputeFinalizedEvent.OutputTuple,
+      DisputeFinalizedEvent.OutputObject
+    >;
+    DisputeFinalized: TypedContractEvent<
+      DisputeFinalizedEvent.InputTuple,
+      DisputeFinalizedEvent.OutputTuple,
+      DisputeFinalizedEvent.OutputObject
+    >;
+  };
 }

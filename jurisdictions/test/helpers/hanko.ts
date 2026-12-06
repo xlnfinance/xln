@@ -45,14 +45,17 @@ export const singleSignerLazyEntityId = (address: string): string => {
 export const deriveHardhatPrivateKey = (index: number): string =>
   ethers.HDNodeWallet.fromPhrase(DEFAULT_HARDHAT_MNEMONIC, undefined, `m/44'/60'/0'/0/${index}`).privateKey;
 
-export const deployEntityRegistry = async (foundationRecipient: string) => {
+export const deployEntityRegistry = async (
+  foundationRecipient: string,
+  initialFoundationBoard = encodeSingleSignerBoard(foundationRecipient),
+) => {
   const HankoVerifier = await ethers.getContractFactory('HankoVerifier');
   const hankoVerifier = await HankoVerifier.deploy();
   await hankoVerifier.waitForDeployment();
   const EntityRegistry = await ethers.getContractFactory('EntityRegistry', {
     libraries: { HankoVerifier: await hankoVerifier.getAddress() },
   });
-  const entityRegistry = await EntityRegistry.deploy(foundationRecipient);
+  const entityRegistry = await EntityRegistry.deploy(foundationRecipient, initialFoundationBoard);
   await entityRegistry.waitForDeployment();
   return entityRegistry;
 };

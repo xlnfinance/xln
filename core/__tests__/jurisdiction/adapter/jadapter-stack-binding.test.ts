@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ethers } from 'ethers';
 
+import { encodeSingleSignerFoundationBoardPayload } from '../../../hanko/onchain-domain';
 import {
   EntityRegistry__factory,
   HankoVerifier__factory,
@@ -37,11 +38,12 @@ const deployEntityRegistry = async (signer: ethers.Signer) => {
   const bytecode = EntityRegistry__factory.linkBytecode({
     'project/solidity/HankoVerifier.sol:HankoVerifier': await verifier.getAddress(),
   });
+  const recipient = await signer.getAddress();
   const provider = await new ethers.ContractFactory(
     EntityRegistry__factory.abi,
     bytecode,
     signer,
-  ).deploy(await signer.getAddress(), { gasLimit: 15_000_000n });
+  ).deploy(recipient, encodeSingleSignerFoundationBoardPayload(recipient), { gasLimit: 15_000_000n });
   await provider.waitForDeployment();
   return provider;
 };

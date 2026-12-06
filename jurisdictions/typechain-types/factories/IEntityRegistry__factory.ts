@@ -12,6 +12,30 @@ const _abi = [
   {
     inputs: [
       {
+        internalType: "bytes32",
+        name: "entityId",
+        type: "bytes32",
+      },
+      {
+        internalType: "bytes32",
+        name: "boardHash",
+        type: "bytes32",
+      },
+    ],
+    name: "retiredBoardValidUntil",
+    outputs: [
+      {
+        internalType: "uint256",
+        name: "",
+        type: "uint256",
+      },
+    ],
+    stateMutability: "view",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
         internalType: "bytes",
         name: "hankoData",
         type: "bytes",
@@ -76,6 +100,30 @@ const _abi = [
       },
     ],
     name: "watchtowerMinSequence",
+    outputs: [
+      {
+        internalType: "uint256",
+        name: "",
+        type: "uint256",
+      },
+    ],
+    stateMutability: "view",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
+        internalType: "bytes32",
+        name: "entityId",
+        type: "bytes32",
+      },
+      {
+        internalType: "bytes32",
+        name: "counterentity",
+        type: "bytes32",
+      },
+    ],
+    name: "watchtowerPairMinSequence",
     outputs: [
       {
         internalType: "uint256",

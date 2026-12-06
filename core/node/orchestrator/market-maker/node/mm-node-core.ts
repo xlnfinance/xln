@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { keccak256, toUtf8Bytes } from 'ethers';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../../account/crypto';
-import { importEntity } from '../../../../runtime/registration/entity-creation';
+import { canonicalEntitySeed, importEntity } from '../../../../runtime/registration/entity-creation';
 import {
   buildDefaultEntitySwapPairs,
   getSwapPairOrientation,
@@ -635,7 +635,7 @@ export const createMarketMakerEntityContext = async (
             profileName,
             position,
           },
-          entitySeed: resolvedArgs.seed,
+          entitySeed: canonicalEntitySeed(`xln:entity-encryption:${resolvedArgs.seed}`),
         }),
       ],
       entityInputs: [],

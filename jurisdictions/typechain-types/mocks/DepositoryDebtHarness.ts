@@ -279,6 +279,7 @@ export interface DepositoryDebtHarnessInterface extends Interface {
     nameOrSignature:
       | "DOMAIN_SEPARATOR"
       | "WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR"
+      | "WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR"
       | "_accounts"
       | "_collaterals"
       | "_debtIndex"
@@ -310,6 +311,7 @@ export interface DepositoryDebtHarnessInterface extends Interface {
       | "reserveBalanceAt"
       | "secretReveals"
       | "watchtowerCounterDispute"
+      | "watchtowerStartDispute"
   ): FunctionFragment;
 
   getEvent(
@@ -328,6 +330,7 @@ export interface DepositoryDebtHarnessInterface extends Interface {
       | "SecretRevealed"
       | "TokenRegistered"
       | "TransformerDeltaClamped"
+      | "WatchtowerBoardExpiryDisputeStarted"
       | "WatchtowerCounterDisputeExecuted"
   ): EventFragment;
 
@@ -337,6 +340,10 @@ export interface DepositoryDebtHarnessInterface extends Interface {
   ): string;
   encodeFunctionData(
     functionFragment: "WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR",
     values?: undefined
   ): string;
   encodeFunctionData(
@@ -471,6 +478,17 @@ export interface DepositoryDebtHarnessInterface extends Interface {
       BytesLike
     ]
   ): string;
+  encodeFunctionData(
+    functionFragment: "watchtowerStartDispute",
+    values: [
+      BytesLike,
+      BytesLike,
+      BytesLike,
+      BigNumberish,
+      BigNumberish,
+      BytesLike
+    ]
+  ): string;
 
   decodeFunctionResult(
     functionFragment: "DOMAIN_SEPARATOR",
@@ -478,6 +496,10 @@ export interface DepositoryDebtHarnessInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR",
     data: BytesLike
   ): Result;
   decodeFunctionResult(functionFragment: "_accounts", data: BytesLike): Result;
@@ -581,6 +603,10 @@ export interface DepositoryDebtHarnessInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "watchtowerCounterDispute",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "watchtowerStartDispute",
     data: BytesLike
   ): Result;
 }
@@ -988,6 +1014,37 @@ export namespace TransformerDeltaClampedEvent {
   export type LogDescription = TypedLogDescription<Event>;
 }
 
+export namespace WatchtowerBoardExpiryDisputeStartedEvent {
+  export type InputTuple = [
+    tower: AddressLike,
+    entityId: BytesLike,
+    counterentity: BytesLike,
+    nonce: BigNumberish,
+    retiredBoardHash: BytesLike,
+    appointmentSequence: BigNumberish
+  ];
+  export type OutputTuple = [
+    tower: string,
+    entityId: string,
+    counterentity: string,
+    nonce: bigint,
+    retiredBoardHash: string,
+    appointmentSequence: bigint
+  ];
+  export interface OutputObject {
+    tower: string;
+    entityId: string;
+    counterentity: string;
+    nonce: bigint;
+    retiredBoardHash: string;
+    appointmentSequence: bigint;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
 export namespace WatchtowerCounterDisputeExecutedEvent {
   export type InputTuple = [
     tower: AddressLike,
@@ -1062,6 +1119,12 @@ export interface DepositoryDebtHarness extends BaseContract {
   DOMAIN_SEPARATOR: TypedContractMethod<[], [string], "view">;
 
   WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR: TypedContractMethod<
+    [],
+    [string],
+    "view"
+  >;
+
+  WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR: TypedContractMethod<
     [],
     [string],
     "view"
@@ -1323,6 +1386,19 @@ export interface DepositoryDebtHarness extends BaseContract {
     "nonpayable"
   >;
 
+  watchtowerStartDispute: TypedContractMethod<
+    [
+      entityId: BytesLike,
+      encodedInitialProof: BytesLike,
+      retiredBoardHash: BytesLike,
+      expiryWindowSeconds: BigNumberish,
+      appointmentSequence: BigNumberish,
+      ownerAuthorizationHanko: BytesLike
+    ],
+    [boolean],
+    "nonpayable"
+  >;
+
   getFunction<T extends ContractMethod = ContractMethod>(
     key: string | FunctionFragment
   ): T;
@@ -1332,6 +1408,9 @@ export interface DepositoryDebtHarness extends BaseContract {
   ): TypedContractMethod<[], [string], "view">;
   getFunction(
     nameOrSignature: "WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR"
+  ): TypedContractMethod<[], [string], "view">;
+  getFunction(
+    nameOrSignature: "WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR"
   ): TypedContractMethod<[], [string], "view">;
   getFunction(
     nameOrSignature: "_accounts"
@@ -1616,6 +1695,20 @@ export interface DepositoryDebtHarness extends BaseContract {
     [boolean],
     "nonpayable"
   >;
+  getFunction(
+    nameOrSignature: "watchtowerStartDispute"
+  ): TypedContractMethod<
+    [
+      entityId: BytesLike,
+      encodedInitialProof: BytesLike,
+      retiredBoardHash: BytesLike,
+      expiryWindowSeconds: BigNumberish,
+      appointmentSequence: BigNumberish,
+      ownerAuthorizationHanko: BytesLike
+    ],
+    [boolean],
+    "nonpayable"
+  >;
 
   getEvent(
     key: "AccountSettled"
@@ -1714,6 +1807,13 @@ export interface DepositoryDebtHarness extends BaseContract {
     TransformerDeltaClampedEvent.InputTuple,
     TransformerDeltaClampedEvent.OutputTuple,
     TransformerDeltaClampedEvent.OutputObject
+  >;
+  getEvent(
+    key: "WatchtowerBoardExpiryDisputeStarted"
+  ): TypedContractEvent<
+    WatchtowerBoardExpiryDisputeStartedEvent.InputTuple,
+    WatchtowerBoardExpiryDisputeStartedEvent.OutputTuple,
+    WatchtowerBoardExpiryDisputeStartedEvent.OutputObject
   >;
   getEvent(
     key: "WatchtowerCounterDisputeExecuted"
@@ -1876,6 +1976,17 @@ export interface DepositoryDebtHarness extends BaseContract {
       TransformerDeltaClampedEvent.InputTuple,
       TransformerDeltaClampedEvent.OutputTuple,
       TransformerDeltaClampedEvent.OutputObject
+    >;
+
+    "WatchtowerBoardExpiryDisputeStarted(address,bytes32,bytes32,uint256,bytes32,uint256)": TypedContractEvent<
+      WatchtowerBoardExpiryDisputeStartedEvent.InputTuple,
+      WatchtowerBoardExpiryDisputeStartedEvent.OutputTuple,
+      WatchtowerBoardExpiryDisputeStartedEvent.OutputObject
+    >;
+    WatchtowerBoardExpiryDisputeStarted: TypedContractEvent<
+      WatchtowerBoardExpiryDisputeStartedEvent.InputTuple,
+      WatchtowerBoardExpiryDisputeStartedEvent.OutputTuple,
+      WatchtowerBoardExpiryDisputeStartedEvent.OutputObject
     >;
 
     "WatchtowerCounterDisputeExecuted(address,bytes32,bytes32,uint256,uint256)": TypedContractEvent<

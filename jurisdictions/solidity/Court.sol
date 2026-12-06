@@ -1316,6 +1316,19 @@ library Court {
     }
   }
 
+  function _requireWatchtowerSequence(
+    address entityRegistry,
+    bytes32 entityId,
+    bytes32 counterentity,
+    uint256 appointmentSequence
+  ) private view {
+    IEntityRegistry reg = IEntityRegistry(entityRegistry);
+    if (
+      appointmentSequence < reg.watchtowerMinSequence(entityId) ||
+      appointmentSequence < reg.watchtowerPairMinSequence(entityId, counterentity)
+    ) revert E2();
+  }
+
   /// @dev Compact tower adapter kept in the linked library so Depository stays
   /// below EIP-170. Returns false at/after T, when Depository must execute the
   /// already-selected proof instead of registering it.
@@ -1341,9 +1354,8 @@ library Court {
     ) revert E2();
     bool ownerIsNonstarter = account.disputeStartedByLeft != (entityId < params.counterentity);
     if (!ownerIsNonstarter) revert E2();
-    // Revocation fence: the entity raises watchtowerMinSequence with one
-    // current-board action; every older appointment stops working at once.
-    if (appointmentSequence < IEntityRegistry(entityRegistry).watchtowerMinSequence(entityId)) revert E2();
+    // Revocation fence: global or per-pair sequence overrides older tower appointments.
+    _requireWatchtowerSequence(entityRegistry, entityId, params.counterentity, appointmentSequence);
     if (
       params.finalNonce < account.nonce ||
       (
@@ -1383,6 +1395,16 @@ library Court {
       entityRegistry
     );
     return true;
+  }
+
+  /// @dev Compact entrypoint so Depository can delegate encoded InitialDisputeProof after validation.
+  function startDisputeEncoded(
+    mapping(bytes => AccountInfo) storage _accounts,
+    bytes32 entityId,
+    bytes calldata encodedInitialProof,
+    address entityRegistry
+  ) external {
+    _disputeStart(_accounts, entityId, abi.decode(encodedInitialProof, (InitialDisputeProof)), entityRegistry);
   }
 
   function _registerCounterDispute(

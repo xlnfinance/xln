@@ -114,6 +114,7 @@ assertFunctionAllowlist(depository, depositoryPath, [
   'registerTargetHashLadderReveal',
   'reserveBalanceAt',
   'watchtowerCounterDispute',
+  'watchtowerStartDispute',
 ]);
 
 assertFunctionAllowlist(clauseEvaluator, clauseEvaluatorPath, [
@@ -136,7 +137,10 @@ assertFunctionAllowlist(entityRegistry, entityRegistryPath, [
   'shareDepositories',
   'shareDepository',
   'computeWatchtowerMinSequenceHankoHash',
+  'computeWatchtowerPairMinSequenceHankoHash',
   'setWatchtowerMinSequence',
+  'setWatchtowerPairMinSequence',
+  'retiredBoardValidUntil',
   'cancelEntityRegistryAction',
   'computeBoardProposalCancelHash',
   'computeBoardProposalHash',
@@ -178,6 +182,7 @@ assertIncludes(depository, 'block.chainid != SECONDARY_LOCAL_DEV_CHAIN_ID', depo
 assertFunctionHeaderIncludes(depository, depositoryPath, 'processBatch', 'external nonReentrant');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'registerTargetHashLadderReveal', 'external nonReentrant');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'watchtowerCounterDispute', 'external nonReentrant');
+assertFunctionHeaderIncludes(depository, depositoryPath, 'watchtowerStartDispute', 'external nonReentrant');
 const targetReveal = getFunctionBody(depository, 'registerTargetHashLadderReveal', depositoryPath);
 assertIncludes(targetReveal, 'if (!registration.targetRole) revert E1();', `${depositoryPath}:registerTargetHashLadderReveal`);
 assertIncludes(
@@ -245,6 +250,9 @@ assertIncludes(
   'if (!valid || recoveredEntity != entityId) revert E4();',
   `${accountPath}:registerWatchtowerCounterDispute`,
 );
+const watchtowerStartEntry = getFunctionBody(depository, 'watchtowerStartDispute', depositoryPath);
+assertIncludes(watchtowerStartEntry, 'DepositoryBounds.verifyWatchtowerStartDispute(', `${depositoryPath}:watchtowerStartDispute`);
+assertIncludes(watchtowerStartEntry, 'Court.startDisputeEncoded(', `${depositoryPath}:watchtowerStartDispute`);
 
 // Historical board authority exists only for bilateral dispute evidence. Every
 // direct money/governance action must keep using the current-board verifier.
@@ -272,6 +280,7 @@ for (const [name, requiredText] of [
   ['cancelBoardProposal', '_requireBoardAuthority(entityId, proposerType, cancelHash, authorizations, snapshotTs);'],
   ['entityTransferTokens', '(bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, transferHash);'],
   ['releaseControlShares', '(bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, releaseHash);'],
+  ['setWatchtowerPairMinSequence', '(bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, actionHash);'],
   ['releaseControlSharesByControl', '_requireReserveControlMajority(entityId, digest, controlHankos, uint48(block.timestamp - 1));'],
   ['extendFoundationDelay', '_requireReserveControlMajority(entityId, digest, controlHankos, uint48(block.timestamp - 1));'],
   ['cancelEntityRegistryAction', '(bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, cancelHash);'],

@@ -1,4 +1,9 @@
-import { hashCooperativeUpdateHankoPayload, type CooperativeUpdateDiff } from '../../../core/hanko/onchain-domain.ts';
+import {
+  hashCooperativeUpdateHankoPayload,
+  hashWatchtowerStartDisputeHankoPayload,
+  type CooperativeUpdateDiff,
+} from '../../../core/hanko/onchain-domain.ts';
+import { DepositoryBounds__factory } from '../../typechain-types/factories/DepositoryBounds__factory.js';
 import { PROOF_BODY_ABI } from '../../../core/protocol/dispute/proof-body.ts';
 import { expect } from 'chai';
 import hre from 'hardhat';
@@ -689,5 +694,317 @@ describe('EntityRegistry board rotation grace', function () {
       buildSingleSignerHanko(entityId, towerHash, deriveHardhatPrivateKey(2)),
     )).to.emit(depository, 'WatchtowerCounterDisputeExecuted')
       .withArgs(newSigner.address, entityId, counterentity, finalNonce, 1n);
+  });
+
+  it('1A: enforces committedBoardChangeDelay ratchet, exposes retiredBoardValidUntil, and isolates watchtowerPairMinSequence', async function () {
+    const [foundation, oldSigner, newSigner, altSigner] = await ethers.getSigners();
+    const provider = await deployEntityRegistry(foundation.address);
+    const { depository } = await deployDepositoryStack(await provider.getAddress());
+
+    // Entity #2 registers with a 30-day boardChangeDelay (2_592_000s) and controlDelay=1 day.
+    const thirtyDays = 30 * 24 * 60 * 60;
+    const longDelayBoard = encodeBoard(1, [ethers.zeroPadValue(oldSigner.address, 32)], [1], [thirtyDays, 0, 0]);
+    const oldBoardHash = boardHashOf(longDelayBoard);
+    await provider.registerNumberedEntity(longDelayBoard);
+    const entityId = ethers.zeroPadValue(ethers.toBeHex(2), 32);
+
+    const newBoard = encodeSingleSignerBoard(newSigner.address);
+    const newBoardHash = boardHashOf(newBoard);
+    await provider.commitBoard(newBoard);
+
+    // Proposing via ProposerType.BOARD must honor committedBoardChangeDelay (30 days), not controlDelay (1 day).
+    const signLongBoard = (digest: string) =>
+      buildClaimsHanko(digest, [deriveHardhatPrivateKey(1)], [], [[entityId, [0], [1], 1, [thirtyDays, 0, 0]]]);
+    const pNonce = (await provider.boardActionNonces(entityId)) + 1n;
+    const pDigest = await provider.computeBoardProposalHash(entityId, newBoardHash, 0, pNonce);
+    const propTx = await provider.proposeBoard(
+      entityId,
+      newBoardHash,
+      0,
+      [signLongBoard(pDigest)],
+    );
+    const propReceipt = await propTx.wait();
+    const propBlock = await ethers.provider.getBlock(propReceipt!.blockNumber);
+    const infoAfterPropose = await provider.entities(entityId);
+    expect(infoAfterPropose.activateAt).to.equal(BigInt(propBlock!.timestamp + thirtyDays));
+
+    // ProposerType.CONTROL still uses controlDelay (1 day) when backed by circulating CONTROL majority.
+    const cNonce0 = (await provider.entityActionNonces(entityId)) + 1n;
+    const relHash = await provider.computeReleaseControlSharesHankoHash(2n, await depository.getAddress(), 1_000n, 0n, 'ctrl', cNonce0);
+    await provider.releaseControlShares(2n, await depository.getAddress(), 1_000n, 0n, 'ctrl', signLongBoard(relHash));
+    const depAddr = await depository.getAddress();
+    const ctrlTokenId = await provider.syncControlReserveToken.staticCall(entityId, depAddr);
+    await (await provider.syncControlReserveToken(entityId, depAddr)).wait();
+    // Transfer control shares in Depository to altSigner's lazy entity so altSigner holds 100% circulating control.
+    const altEntityId = singleSignerLazyEntityId(altSigner.address);
+    const r2rBatch = encodeBatch(emptyBatch({
+      reserveToReserve: [{ receivingEntity: altEntityId, tokenId: ctrlTokenId, amount: 1_000n }],
+    }));
+    const r2rNonce = (await depository.entityNonces(entityId)) + 1n;
+    const r2rHash = await computeDepositoryBatchHash(depository, entityId, r2rBatch, r2rNonce);
+    await depository.processBatch(entityId, r2rBatch, signLongBoard(r2rHash), r2rNonce);
+    await time.increase(2);
+
+    const ctrlPropNonce = (await provider.controlActionNonces(entityId)) + 1n;
+    const ctrlPropDigest = await provider.computeBoardProposalHash(entityId, newBoardHash, 1, ctrlPropNonce);
+    const ctrlPropTx = await provider.proposeBoard(
+      entityId,
+      newBoardHash,
+      1,
+      [buildSingleSignerHanko(altEntityId, ctrlPropDigest, deriveHardhatPrivateKey(3))],
+    );
+    const ctrlReceipt = await ctrlPropTx.wait();
+    const ctrlBlock = await ethers.provider.getBlock(ctrlReceipt!.blockNumber);
+    expect((await provider.entities(entityId)).activateAt).to.equal(BigInt(ctrlBlock!.timestamp + DEFAULT_ARTICLES.controlDelay));
+
+    // Activate new board -> retiredBoardValidUntil matches exact 7-day grace; wrong hash returns 0; expires to 0.
+    await time.increase(DEFAULT_ARTICLES.controlDelay);
+    const actTx = await provider.activateBoard(entityId);
+    const actReceipt = await actTx.wait();
+    const actBlock = await ethers.provider.getBlock(actReceipt!.blockNumber);
+    const expectedValidUntil = BigInt(actBlock!.timestamp + BOARD_GRACE_SECONDS);
+    expect(await provider.retiredBoardValidUntil(entityId, oldBoardHash)).to.equal(expectedValidUntil);
+    expect(await provider.retiredBoardValidUntil(entityId, newBoardHash)).to.equal(0n);
+
+    // Pair revocation fence isolates (entityId, counterpartyA) from (entityId, counterpartyB).
+    const pairA = singleSignerLazyEntityId(oldSigner.address);
+    const pairB = singleSignerLazyEntityId(altSigner.address);
+    const seqNonce = (await provider.entityActionNonces(entityId)) + 1n;
+    const pairHash = await provider.computeWatchtowerPairMinSequenceHankoHash(2n, pairA, 7n, seqNonce);
+    await provider.setWatchtowerPairMinSequence(
+      2n,
+      pairA,
+      7n,
+      buildSingleSignerHanko(entityId, pairHash, deriveHardhatPrivateKey(2)),
+    );
+    expect(await provider.watchtowerPairMinSequence(entityId, pairA)).to.equal(7n);
+    expect(await provider.watchtowerPairMinSequence(entityId, pairB)).to.equal(0n);
+
+    await time.setNextBlockTimestamp(Number(expectedValidUntil));
+    await mine(1);
+    expect(await provider.retiredBoardValidUntil(entityId, oldBoardHash)).to.equal(0n);
+  });
+
+  it('2A: watchtowerStartDispute starts dispute before retired board expires, allows owner unilateral close after expiry, and blocks every abuse gate', async function () {
+    const [foundation, ownerSigner, counterOldSigner, counterNewSigner, towerSigner, outsiderSigner] = await ethers.getSigners();
+    const provider = await deployEntityRegistry(foundation.address);
+    const { depository } = await deployDepositoryStack(await provider.getAddress());
+    const depositoryAddress = await depository.getAddress();
+    const chainId = (await ethers.provider.getNetwork()).chainId;
+
+    // #2 = owner (actor index 1), #3 = counterparty old signer (index 2 -> rotates to index 3)
+    await provider.registerNumberedEntity(encodeSingleSignerBoard(ownerSigner.address));
+    const ownerId = ethers.zeroPadValue(ethers.toBeHex(2), 32);
+    const counterOldBoard = encodeSingleSignerBoard(counterOldSigner.address);
+    const counterOldBoardHash = boardHashOf(counterOldBoard);
+    await provider.registerNumberedEntity(counterOldBoard);
+    const counterId = ethers.zeroPadValue(ethers.toBeHex(3), 32);
+
+    const counterNewBoard = encodeSingleSignerBoard(counterNewSigner.address);
+    const counterNewBoardHash = boardHashOf(counterNewBoard);
+    await provider.commitBoard(counterNewBoard);
+
+    // Counterparty #3 rotates from counterOldSigner (pk[2]) -> counterNewSigner (pk[3]).
+    const propNonce = (await provider.boardActionNonces(counterId)) + 1n;
+    const propDigest = await provider.computeBoardProposalHash(counterId, counterNewBoardHash, 0, propNonce);
+    await provider.proposeBoard(
+      counterId,
+      counterNewBoardHash,
+      0,
+      [buildSingleSignerHanko(counterId, propDigest, deriveHardhatPrivateKey(2))],
+    );
+    await time.increase(DEFAULT_ARTICLES.controlDelay);
+    await provider.activateBoard(counterId);
+    const validUntil = await provider.retiredBoardValidUntil(counterId, counterOldBoardHash);
+    expect(validUntil).to.be.gt(0n);
+
+    // Owner #2 holds a bilateral InitialDisputeProof signed by #3's retired board (pk[2]).
+    const accountKey = canonicalAccountKey(ownerId, counterId);
+    const initialBody = emptyProofBody();
+    const bodyHash = proofBodyHash(initialBody);
+    const initialNonce = 5n;
+    const proposerIsLeft = BigInt(counterId) < BigInt(ownerId);
+    const proofHash = await disputeProofHash(depository, accountKey, initialNonce, bodyHash, proposerIsLeft);
+    const retiredSig = buildSingleSignerHanko(counterId, proofHash, deriveHardhatPrivateKey(2));
+    const currentSig = buildSingleSignerHanko(counterId, proofHash, deriveHardhatPrivateKey(3));
+
+    const assertBatchFn = DepositoryBounds__factory.createInterface().getFunction('assertBatch')!;
+    const disputeStartParam = assertBatchFn.inputs[0]!.components!.find((c) => c.name === 'disputeStarts')!.arrayChildren!;
+    const encodeInitial = (overrides: Record<string, unknown> = {}) =>
+      ethers.AbiCoder.defaultAbiCoder().encode([disputeStartParam], [{
+        counterentity: counterId,
+        nonce: initialNonce,
+        proposerIsLeft,
+        proofbodyHash: bodyHash,
+        initialProofbody: initialBody,
+        watchSeed: WATCH_SEED,
+        sig: retiredSig,
+        starterInitialArguments: '0x',
+        starterCounterArguments: '0x',
+        starterCounterProofCommitment: ethers.ZeroHash,
+        ...overrides,
+      }]);
+    const validEncodedInitial = encodeInitial();
+
+    const expiryWindowSeconds = 300n;
+    const appointmentSequence = 3n;
+    const authDigest = hashWatchtowerStartDisputeHankoPayload(
+      { chainId, depositoryAddress },
+      {
+        towerAddress: towerSigner.address,
+        entityId: ownerId,
+        counterentity: counterId,
+        nonce: initialNonce,
+        proofbodyHash: bodyHash,
+        starterInitialArgumentsHash: ethers.keccak256('0x'),
+        expiryWindowSeconds,
+        appointmentSequence,
+      },
+    );
+    const ownerAuthHanko = buildSingleSignerHanko(ownerId, authDigest, deriveHardhatPrivateKey(1));
+
+    // Negative 1: Too early (outside expiryWindowSeconds) -> E2
+    await expect(
+      depository.connect(towerSigner).watchtowerStartDispute(
+        ownerId, validEncodedInitial, counterOldBoardHash, expiryWindowSeconds, appointmentSequence, ownerAuthHanko,
+      ),
+    ).to.be.revertedWithCustomError(depository, 'E2');
+
+    // Negative 2: Zero or >7d expiryWindowSeconds -> E2
+    await expect(
+      depository.connect(towerSigner).watchtowerStartDispute(
+        ownerId, validEncodedInitial, counterOldBoardHash, 0n, appointmentSequence, ownerAuthHanko,
+      ),
+    ).to.be.revertedWithCustomError(depository, 'E2');
+    await expect(
+      depository.connect(towerSigner).watchtowerStartDispute(
+        ownerId, validEncodedInitial, counterOldBoardHash, BigInt(7 * 24 * 60 * 60 + 1), appointmentSequence, ownerAuthHanko,
+      ),
+    ).to.be.revertedWithCustomError(depository, 'E2');
+
+    // Move inside [validUntil - expiryWindowSeconds, validUntil - 1]
+    await time.setNextBlockTimestamp(Number(validUntil - 60n));
+    await mine(1);
+
+    // Negative 3: Non-empty starterCounterArguments or starterCounterProofCommitment -> E2
+    await expect(
+      depository.connect(towerSigner).watchtowerStartDispute(
+        ownerId, encodeInitial({ starterCounterArguments: '0x01' }), counterOldBoardHash, expiryWindowSeconds, appointmentSequence, ownerAuthHanko,
+      ),
+    ).to.be.revertedWithCustomError(depository, 'E2');
+    await expect(
+      depository.connect(towerSigner).watchtowerStartDispute(
+        ownerId, encodeInitial({ starterCounterProofCommitment: bodyHash }), counterOldBoardHash, expiryWindowSeconds, appointmentSequence, ownerAuthHanko,
+      ),
+    ).to.be.revertedWithCustomError(depository, 'E2');
+
+    // Negative 4: Counterparty proof valid under CURRENT board -> E2
+    await expect(
+      depository.connect(towerSigner).watchtowerStartDispute(
+        ownerId, encodeInitial({ sig: currentSig }), counterOldBoardHash, expiryWindowSeconds, appointmentSequence, ownerAuthHanko,
+      ),
+    ).to.be.revertedWithCustomError(depository, 'E2');
+
+    // Negative 5: Wrong tower or wrong owner signature -> E4
+    await expect(
+      depository.connect(outsiderSigner).watchtowerStartDispute(
+        ownerId, validEncodedInitial, counterOldBoardHash, expiryWindowSeconds, appointmentSequence, ownerAuthHanko,
+      ),
+    ).to.be.revertedWithCustomError(depository, 'E4');
+    await expect(
+      depository.connect(towerSigner).watchtowerStartDispute(
+        ownerId, encodeInitial({ nonce: initialNonce + 1n }), counterOldBoardHash, expiryWindowSeconds, appointmentSequence, ownerAuthHanko,
+      ),
+    ).to.be.revertedWithCustomError(depository, 'E4');
+
+    // Negative 6: Pair sequence fence blocks revoked sequence, while higher sequence still works
+    const setPairNonce = (await provider.entityActionNonces(ownerId)) + 1n;
+    const setPairHash = await provider.computeWatchtowerPairMinSequenceHankoHash(2n, counterId, 4n, setPairNonce);
+    await provider.setWatchtowerPairMinSequence(
+      2n, counterId, 4n, buildSingleSignerHanko(ownerId, setPairHash, deriveHardhatPrivateKey(1)),
+    );
+    await expect(
+      depository.connect(towerSigner).watchtowerStartDispute(
+        ownerId, validEncodedInitial, counterOldBoardHash, expiryWindowSeconds, appointmentSequence, ownerAuthHanko,
+      ),
+    ).to.be.revertedWithCustomError(depository, 'E2');
+
+    // Re-authorize at sequence 4 and execute right before retired board expiry (validUntil - 2).
+    const seq4 = 4n;
+    const authDigest4 = hashWatchtowerStartDisputeHankoPayload(
+      { chainId, depositoryAddress },
+      {
+        towerAddress: towerSigner.address,
+        entityId: ownerId,
+        counterentity: counterId,
+        nonce: initialNonce,
+        proofbodyHash: bodyHash,
+        starterInitialArgumentsHash: ethers.keccak256('0x'),
+        expiryWindowSeconds,
+        appointmentSequence: seq4,
+      },
+    );
+    const ownerAuth4 = buildSingleSignerHanko(ownerId, authDigest4, deriveHardhatPrivateKey(1));
+    await expect(
+      depository.connect(towerSigner).watchtowerStartDispute(
+        ownerId, validEncodedInitial, counterOldBoardHash, expiryWindowSeconds, seq4, ownerAuth4,
+      ),
+    ).to.emit(depository, 'DisputeStarted')
+      .and.to.emit(depository, 'WatchtowerBoardExpiryDisputeStarted')
+      .withArgs(towerSigner.address, ownerId, counterId, initialNonce, counterOldBoardHash, seq4);
+
+    // Advance PAST retired board expiry AND disputeTimeout; retired board now returns 0,
+    // yet owner #2 can finalize unilaterally via processBatch (sig = '0x')!
+    const timeout = (await depository._accounts(accountKey)).disputeTimeout;
+    const finalizeAt = timeout > validUntil ? Number(timeout) + 5 : Number(validUntil) + 5;
+    await time.setNextBlockTimestamp(finalizeAt);
+    await mine(1);
+    expect(await provider.retiredBoardValidUntil(counterId, counterOldBoardHash)).to.equal(0n);
+
+    const finalizeBatch = encodeBatch(emptyBatch({
+      disputeFinalizations: [{
+        counterentity: counterId,
+        initialNonce,
+        finalNonce: initialNonce,
+        proposerIsLeft,
+        initialProofbodyHash: bodyHash,
+        finalProofbody: initialBody,
+        starterArguments: '0x',
+        otherArguments: '0x',
+        sig: '0x',
+        startedByLeft: BigInt(ownerId) < BigInt(counterId),
+        cooperative: false,
+      }],
+    }));
+    const finNonce = (await depository.entityNonces(ownerId)) + 1n;
+    const finHash = await computeDepositoryBatchHash(depository, ownerId, finalizeBatch, finNonce);
+    await expect(
+      depository.processBatch(ownerId, finalizeBatch, buildSingleSignerHanko(ownerId, finHash, deriveHardhatPrivateKey(1)), finNonce),
+    ).to.emit(depository, 'DisputeFinalized');
+
+    // Negative 7: At/after validUntil on a fresh dispute, watchtowerStartDispute reverts E2.
+    const freshAuth = hashWatchtowerStartDisputeHankoPayload(
+      { chainId, depositoryAddress },
+      {
+        towerAddress: towerSigner.address,
+        entityId: ownerId,
+        counterentity: counterId,
+        nonce: initialNonce,
+        proofbodyHash: bodyHash,
+        starterInitialArgumentsHash: ethers.keccak256('0x'),
+        expiryWindowSeconds,
+        appointmentSequence: 5n,
+      },
+    );
+    await expect(
+      depository.connect(towerSigner).watchtowerStartDispute(
+        ownerId,
+        validEncodedInitial,
+        counterOldBoardHash,
+        expiryWindowSeconds,
+        5n,
+        buildSingleSignerHanko(ownerId, freshAuth, deriveHardhatPrivateKey(1)),
+      ),
+    ).to.be.revertedWithCustomError(depository, 'E2');
   });
 });

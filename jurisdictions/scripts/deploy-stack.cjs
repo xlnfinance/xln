@@ -5,7 +5,11 @@
 
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { dirname } = require('node:path');
-const { buildFoundationTokenListing, foundationEntityId } = require('./foundation-hanko.cjs');
+const {
+  buildFoundationTokenListing,
+  foundationEntityId,
+  resolveInitialFoundationBoard,
+} = require('./foundation-hanko.cjs');
 
 const DEFAULT_HARDHAT_MNEMONIC = 'test test test test test test test test test test test junk';
 
@@ -109,7 +113,12 @@ async function main() {
   const EntityRegistry = await ethers.getContractFactory('EntityRegistry', {
     libraries: { HankoVerifier: hankoVerifierAddr },
   });
-  const entityRegistry = await EntityRegistry.deploy(foundationRecipient, await transactionFees());
+  const initialFoundationBoard = resolveInitialFoundationBoard(ethers, foundationRecipient);
+  const entityRegistry = await EntityRegistry.deploy(
+    foundationRecipient,
+    initialFoundationBoard,
+    await transactionFees(),
+  );
   await entityRegistry.waitForDeployment();
   const entityRegistryAddr = await entityRegistry.getAddress();
   const entityRegistryDeployment = await deploymentEvidence(entityRegistry, entityRegistryAddr, 'ENTITY_REGISTRY');

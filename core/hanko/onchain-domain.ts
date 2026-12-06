@@ -32,6 +32,17 @@ export type WatchtowerCounterDisputeAuthorization = Readonly<{
   appointmentSequence: number | bigint;
 }>;
 
+export type WatchtowerStartDisputeAuthorization = Readonly<{
+  towerAddress: string;
+  entityId: string;
+  counterentity: string;
+  nonce: number | bigint;
+  proofbodyHash: string;
+  starterInitialArgumentsHash: string;
+  expiryWindowSeconds: number | bigint;
+  appointmentSequence: number | bigint;
+}>;
+
 export type EntityTransferAuthorization = Readonly<{
   entityNumber: number | bigint;
   to: string;
@@ -75,6 +86,9 @@ const DEPOSITORY_BATCH_HANKO_DOMAIN = ethers.keccak256(ethers.toUtf8Bytes('XLN_D
 const WATCHTOWER_COUNTER_DISPUTE_HANKO_DOMAIN = ethers.keccak256(
   ethers.toUtf8Bytes('XLN_WATCHTOWER_COUNTER_DISPUTE_V1'),
 );
+const WATCHTOWER_START_DISPUTE_HANKO_DOMAIN = ethers.keccak256(
+  ethers.toUtf8Bytes('XLN_WATCHTOWER_START_DISPUTE_V1'),
+);
 const ENTITY_TRANSFER_HANKO_LABEL = 'ENTITY_TRANSFER';
 const RELEASE_CONTROL_SHARES_HANKO_LABEL = 'RELEASE_CONTROL_SHARES';
 const CANCEL_ENTITY_PROVIDER_ACTION_HANKO_LABEL = 'CANCEL_ENTITY_PROVIDER_ACTION';
@@ -82,13 +96,20 @@ const BOARD_PROPOSAL_HANKO_DOMAIN = ethers.keccak256(ethers.toUtf8Bytes('XLN_ENT
 const BOARD_PROPOSAL_CANCEL_HANKO_DOMAIN = ethers.keccak256(
   ethers.toUtf8Bytes('XLN_ENTITY_PROVIDER_BOARD_PROPOSAL_CANCEL_V1'),
 );
-// EntityRegistry.EntityRegistryActionKind. All three share one entity action nonce lane.
+// EntityRegistry.EntityRegistryActionKind. All four share one entity action nonce lane.
 export const ENTITY_REGISTRY_ACTION_KIND = Object.freeze({
   entityTransfer: 0,
   releaseControlShares: 1,
   watchtowerMinSequence: 2,
+  watchtowerPairMinSequence: 3,
 } as const);
-const MAX_ENTITY_REGISTRY_ACTION_KIND = BigInt(ENTITY_REGISTRY_ACTION_KIND.watchtowerMinSequence);
+const MAX_ENTITY_REGISTRY_ACTION_KIND = BigInt(ENTITY_REGISTRY_ACTION_KIND.watchtowerPairMinSequence);
+
+export const encodeSingleSignerFoundationBoardPayload = (recipientAddress: string): string =>
+  ethers.AbiCoder.defaultAbiCoder().encode(
+    ['tuple(uint16,bytes32[],uint16[],uint32,uint32,uint32)'],
+    [[1, [ethers.zeroPadValue(requireAddress(recipientAddress, 'FOUNDATION_RECIPIENT'), 32)], [1], 0, 0, 0]],
+  );
 
 const ABI_CODER = ethers.AbiCoder.defaultAbiCoder();
 // Flat parameter lists go through the direct encoder (byte-identical to
@@ -301,6 +322,29 @@ export const encodeWatchtowerCounterDisputeHankoPayload = (
   );
 };
 
+const encodeWatchtowerStartDisputeHankoPayload = (
+  domain: DepositoryHankoDomain,
+  authorization: WatchtowerStartDisputeAuthorization,
+): string => {
+  const [chainId, depositoryAddress] = requireDepositoryDomain(domain);
+  return encodeParams(
+    ['bytes32', 'uint256', 'address', 'address', 'bytes32', 'bytes32', 'uint256', 'bytes32', 'bytes32', 'uint256', 'uint256'],
+    [
+      WATCHTOWER_START_DISPUTE_HANKO_DOMAIN,
+      chainId,
+      depositoryAddress,
+      requireAddress(authorization.towerAddress, 'TOWER_ADDRESS'),
+      authorization.entityId,
+      authorization.counterentity,
+      requireUint(authorization.nonce, 'NONCE'),
+      authorization.proofbodyHash,
+      authorization.starterInitialArgumentsHash,
+      requireUint(authorization.expiryWindowSeconds, 'EXPIRY_WINDOW'),
+      requireUint(authorization.appointmentSequence, 'APPOINTMENT_SEQUENCE'),
+    ],
+  );
+};
+
 export const encodeEntityTransferHankoPayload = (
   domain: EntityRegistryHankoDomain,
   authorization: EntityTransferAuthorization,
@@ -437,6 +481,10 @@ export const hashDepositoryBatchHankoPayload = (
 export const hashWatchtowerCounterDisputeHankoPayload = (
   ...args: Parameters<typeof encodeWatchtowerCounterDisputeHankoPayload>
 ): string => keccakHexHash(encodeWatchtowerCounterDisputeHankoPayload(...args));
+
+export const hashWatchtowerStartDisputeHankoPayload = (
+  ...args: Parameters<typeof encodeWatchtowerStartDisputeHankoPayload>
+): string => keccakHexHash(encodeWatchtowerStartDisputeHankoPayload(...args));
 
 export const hashEntityTransferHankoPayload = (...args: Parameters<typeof encodeEntityTransferHankoPayload>): string =>
   keccakHexHash(encodeEntityTransferHankoPayload(...args));

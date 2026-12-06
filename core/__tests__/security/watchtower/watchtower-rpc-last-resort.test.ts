@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { Contract, ContractFactory, HDNodeWallet, JsonRpcProvider, Wallet, ethers } from 'ethers';
 
 import { buildSingleSignerHanko } from '../../../hanko/batch';
+import { encodeSingleSignerFoundationBoardPayload } from '../../../hanko/onchain-domain';
 import { decodeInt512, encodeInt512 } from '../../../protocol/crypto/abi-money';
 import { safeStringify } from '../../../protocol/serialization';
 import { computeBatchHankoHash, createEmptyBatch, encodeJBatch, type JBatch } from '../../../jurisdiction/machine/batch';
@@ -206,7 +207,7 @@ const deployWatchtowerContracts = async (
     linkArtifactBytecode(entityRegistryArtifact.bytecode, {
       'project/solidity/HankoVerifier.sol:HankoVerifier': await hankoVerifier.getAddress(),
     }),
-    [deployer.address],
+    [deployer.address, encodeSingleSignerFoundationBoardPayload(deployer.address)],
   );
   const depository = await new ContractFactory(
     depositoryArtifact.abi,

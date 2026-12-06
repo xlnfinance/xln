@@ -48,6 +48,7 @@ import { buildExternalTokenToReserveBatch, computeAccountKey } from '../events/c
 import { buildSingleSignerHanko, prepareSignedBatch } from '../../../hanko/batch';
 import { assertChainHankoShape, chainHankoTargetEntityId } from '../../../hanko/short';
 import {
+  encodeSingleSignerFoundationBoardPayload,
   hashCooperativeUpdateHankoPayload,
 } from '../../../hanko/onchain-domain';
 import { TOKEN_REGISTRATION_AMOUNT, defaultTokensForJurisdiction, getDefaultTokenSupply } from '../../machine/config/default-tokens';
@@ -487,9 +488,10 @@ export class BrowserVMProvider {
     const linkedBytecode = EntityRegistry__factory.linkBytecode({
       'project/solidity/HankoVerifier.sol:HankoVerifier': this.hankoVerifierAddress.toString(),
     });
+    const deployerAddress = this.deployerAddress.toString();
     const constructorArgs = ethers.AbiCoder.defaultAbiCoder().encode(
-      ['address'],
-      [this.deployerAddress.toString()]
+      ['address', 'bytes'],
+      [deployerAddress, encodeSingleSignerFoundationBoardPayload(deployerAddress)],
     );
     const deployData = `${linkedBytecode}${constructorArgs.slice(2)}`;
 
