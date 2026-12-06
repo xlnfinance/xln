@@ -51,11 +51,13 @@ export type StoredPushRegistration = {
 };
 
 export type DisputeWakeEvent = {
+  kind?: 'dispute_started' | 'board_activated';
   chainId: number;
   depositoryAddress: string;
-  sender: string; // dispute starter entityId
-  counterentity: string; // victim entityId
-  nonce: number;
+  entityRegistryAddress?: string;
+  sender: string; // dispute starter entityId (or rotated entityId for board_activated)
+  counterentity: string; // victim entityId (or '*' for board_activated)
+  nonce: number; // dispute nonce (or boardEpoch for board_activated)
   blockNumber: number;
   txHash?: string;
 };

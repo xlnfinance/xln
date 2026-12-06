@@ -1233,4 +1233,55 @@ describe('audit entity consensus and leadership regressions', () => {
     expect(rejected.outcome).toEqual({ kind: 'rejected', code: 'PROPOSAL_FRAME_INPUT_REJECTED' });
     expect(rejected.workingReplica.state.height).toBe(0);
   });
+
+  test('already-committed local bftMessage noop retires its pendingNetworkOutputs slot instead of looping', async () => {
+    const three = createEntityProposalFixture('bft-noop-retire', 2n, ['1', '2', '3']);
+    const v1 = three.createValidator('1');
+    const v2 = three.createValidator('2');
+    const runtimeId = v2.signerId;
+    const env = createEmptyEnv('bft-noop-retire-rt');
+    env.scenarioMode = true;
+    env.quietRuntimeLogs = true;
+    env.runtimeId = runtimeId;
+    registerTestSigner(env, runtimeId, '2');
+    v2.replica.state.height = 1;
+    v2.replica.state.prevFrameHash = `0x${'ab'.repeat(32)}`;
+    env.state.eReplicas.set(`${three.entityId}:${v2.signerId}`, v2.replica);
+
+    const boardHash = computeAuthorityBoardHash(v1.env, v2.replica.state.config);
+    const voteBody = buildEntityBftVoteBody(
+      'prepare',
+      three.entityId,
+      boardHash,
+      'genesis',
+      1,
+      0,
+      v2.replica.state.prevFrameHash,
+    );
+    const qc = buildEntityBftQC(
+      voteBody,
+      new Map([
+        [v1.signerId, (await signEntityBftVote(v1.env, v1.signerId, voteBody)).signature],
+        [v2.signerId, (await signEntityBftVote(v2.env, v2.signerId, voteBody)).signature],
+      ]),
+    );
+    const bftMessage = { kind: 'qc' as const, qc };
+    env.pendingNetworkOutputs = [{
+      entityId: three.entityId,
+      signerId: v2.signerId,
+      runtimeId,
+      bftMessage,
+    }];
+
+    await applyRuntimeInput(env, {
+      runtimeTxs: [],
+      entityInputs: [{
+        entityId: three.entityId,
+        signerId: v2.signerId,
+        bftMessage,
+      }],
+    });
+
+    expect(env.pendingNetworkOutputs).toEqual([]);
+  });
 });

@@ -9,7 +9,7 @@
  * chain beyond read-only getLogs.
  */
 
-import { Depository__factory } from '../../../jurisdictions/typechain-types';
+import { Depository__factory, EntityRegistry__factory } from '../../../jurisdictions/typechain-types';
 import { createXlnJsonRpcProvider } from '../../jurisdiction/adapter';
 import { assertWatchtowerRpcUrlAllowed } from './action';
 import { buildDisputeWakeNotification, disputeWakeCollapseKey, selectWakeTargets } from './push/dispute-wake';
@@ -25,6 +25,10 @@ import type {
 
 const DISPUTE_INTERFACE = Depository__factory.createInterface();
 const DISPUTE_STARTED_TOPIC = DISPUTE_INTERFACE.getEvent('DisputeStarted')!.topicHash;
+const ENTITY_REGISTRY_INTERFACE = EntityRegistry__factory.createInterface();
+const BOARD_ACTIVATED_EVENT = ENTITY_REGISTRY_INTERFACE.getEvent('BoardActivated');
+if (!BOARD_ACTIVATED_EVENT) throw new Error('WATCHTOWER_BOARD_ACTIVATED_EVENT_MISSING');
+const BOARD_ACTIVATED_TOPIC = BOARD_ACTIVATED_EVENT.topicHash;
 
 const DEFAULT_MAX_BLOCK_RANGE = 5_000;
 const DEFAULT_MAX_BACKFILL_BLOCKS = 50_000;
@@ -56,7 +60,12 @@ type WatchProvider = {
   }) => Promise<readonly WatchLog[]>;
 };
 
-type WatchTarget = { chainId: number; depositoryAddress: string; rpcUrls: string[] };
+type WatchTarget = {
+  chainId: number;
+  depositoryAddress: string;
+  entityRegistryAddress?: string;
+  rpcUrls: string[];
+};
 
 export interface DisputeWatchStore {
   listWatchTargets(): Promise<WatchTarget[]>;
@@ -114,6 +123,34 @@ const parseDisputeStarted = (
   } catch (error) {
     const location = `${chainId}:${depositoryAddress.toLowerCase()}:${Number(log.blockNumber || 0)}`;
     throw new Error(`WATCHTOWER_DISPUTE_MATCHING_LOG_INVALID:${location}:${errorMessage(error)}`, { cause: error });
+  }
+};
+
+const parseBoardActivated = (
+  log: WatchLog,
+  chainId: number,
+  depositoryAddress: string,
+  entityRegistryAddress: string,
+): DisputeWakeEvent | null => {
+  const topic0 = String(log.topics?.[0] || '').toLowerCase();
+  if (topic0 !== BOARD_ACTIVATED_TOPIC.toLowerCase()) return null;
+  try {
+    const parsed = ENTITY_REGISTRY_INTERFACE.parseLog({ topics: [...(log.topics || [])], data: String(log.data || '0x') });
+    if (!parsed || parsed.name !== 'BoardActivated') return null;
+    return {
+      kind: 'board_activated',
+      chainId,
+      depositoryAddress: depositoryAddress.toLowerCase(),
+      entityRegistryAddress: entityRegistryAddress.toLowerCase(),
+      sender: String(parsed.args[0]).toLowerCase(),
+      counterentity: '*',
+      nonce: uint256ToSafeNumber(parsed.args[4], 'BOARD_EPOCH'),
+      blockNumber: Number(log.blockNumber || 0),
+      ...(log.transactionHash ? { txHash: String(log.transactionHash) } : {}),
+    };
+  } catch (error) {
+    const location = `${chainId}:${entityRegistryAddress.toLowerCase()}:${Number(log.blockNumber || 0)}`;
+    throw new Error(`WATCHTOWER_BOARD_ACTIVATED_LOG_INVALID:${location}:${errorMessage(error)}`, { cause: error });
   }
 };
 
@@ -309,6 +346,23 @@ export const runDisputeWatchSweep = async (
           if (!event) continue;
           counts.eventsObserved += 1;
           await wakeVictims(context, event, registrations, pendingKeys);
+        }
+        if (target.entityRegistryAddress) {
+          const boardLogs = await withTimeout(provider.getLogs({
+            fromBlock: start,
+            toBlock: end,
+            address: target.entityRegistryAddress,
+            topics: [BOARD_ACTIVATED_TOPIC],
+          }), rpcTimeoutMs, 'WATCHTOWER_BOARD_LOGS');
+          if (boardLogs.length > maxLogsPerChunk) {
+            throw new Error(`WATCHTOWER_DISPUTE_LOG_LIMIT:${boardLogs.length}:${maxLogsPerChunk}`);
+          }
+          for (const log of boardLogs) {
+            const event = parseBoardActivated(log, target.chainId, target.depositoryAddress, target.entityRegistryAddress);
+            if (!event) continue;
+            counts.eventsObserved += 1;
+            await wakeVictims(context, event, registrations, pendingKeys);
+          }
         }
         // Every wake of this chunk is delivered or durably pending.
         await store.setCursor(target.chainId, target.depositoryAddress, end);

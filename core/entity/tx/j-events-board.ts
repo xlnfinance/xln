@@ -16,6 +16,30 @@ import {
 import type { FinalizedJEventContext } from './j-events';
 
 export const COUNTERPARTY_BOARD_HANKO_REFRESH_DEADLINE_MS = 24 * 60 * 60 * 1_000;
+export const ENTITY_REGISTRY_BOARD_GRACE_PERIOD_MS = 7 * 24 * 60 * 60 * 1_000;
+
+export const resolveCounterpartyBoardHankoRefreshDeadlineMs = (
+  localTimestampMs: number,
+  previousBoardValidUntilSeconds: string,
+): number => {
+  const localDeadlineMs = localTimestampMs + COUNTERPARTY_BOARD_HANKO_REFRESH_DEADLINE_MS;
+  const trimmed = previousBoardValidUntilSeconds.trim();
+  if (!trimmed) {
+    throw new Error(`COUNTERPARTY_BOARD_VALID_UNTIL_INVALID:${previousBoardValidUntilSeconds}`);
+  }
+  if (trimmed === '0') return localDeadlineMs;
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`COUNTERPARTY_BOARD_VALID_UNTIL_INVALID:${previousBoardValidUntilSeconds}`);
+  }
+  const validUntilSeconds = BigInt(trimmed);
+  const validUntilMs = Number(validUntilSeconds * 1_000n);
+  if (!Number.isSafeInteger(validUntilMs)) {
+    throw new Error(`COUNTERPARTY_BOARD_VALID_UNTIL_INVALID:${previousBoardValidUntilSeconds}`);
+  }
+  const onchainDeadlineMs =
+    validUntilMs - ENTITY_REGISTRY_BOARD_GRACE_PERIOD_MS + COUNTERPARTY_BOARD_HANKO_REFRESH_DEADLINE_MS;
+  return Math.max(localTimestampMs, Math.min(localDeadlineMs, validUntilMs, onchainDeadlineMs));
+};
 
 export const counterpartyBoardHankoRefreshDeadlineHookId = (
   counterpartyId: string,
@@ -91,7 +115,10 @@ export const applyCertifiedBoardJEvent = (
         counterpartyId,
         boardHankoRefresh.activation.boardEpoch,
       ),
-      triggerAt: newState.timestamp + COUNTERPARTY_BOARD_HANKO_REFRESH_DEADLINE_MS,
+      triggerAt: resolveCounterpartyBoardHankoRefreshDeadlineMs(
+        newState.timestamp,
+        event.data.previousBoardValidUntil,
+      ),
       type: 'counterparty_board_hanko_refresh_deadline',
       data: {
         accountId: counterpartyId,

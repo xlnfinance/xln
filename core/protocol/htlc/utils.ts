@@ -5,7 +5,7 @@ import { paymentRevealHeightDeltaBlocks } from '../../types/finance/payment';
  */
 
 import { ethers } from 'ethers';
-import { HTLC } from '../../config/constants';
+import { resolveHtlcTimingProfile } from '../../config/constants';
 
 /**
  * Minimal inbound amount whose forward, after `baseFee + floor(in * ppm / 1e6)`,
@@ -73,13 +73,15 @@ export function hashHtlcSecret(secret: string): string {
 export function calculateHopTimelock(
   baseTimelock: bigint,
   hopIndex: number,  // 0 = Alice (first), 1 = Hub, 2 = Bob
+  chainId?: number,
 ): bigint {
   if (!Number.isSafeInteger(hopIndex) || hopIndex < 0) {
     throw new Error(`HTLC_HOP_INDEX_INVALID:${hopIndex}`);
   }
+  const { minTimelockDeltaMs } = resolveHtlcTimingProfile(chainId);
   // Source owns the full window. Each actual forward applies exactly one
   // delta; pre-reducing by the route tail here would charge every hop twice.
-  const reduction = BigInt(hopIndex) * BigInt(HTLC.MIN_TIMELOCK_DELTA_MS);
+  const reduction = BigInt(hopIndex) * BigInt(minTimelockDeltaMs);
   return baseTimelock - reduction;
 }
 
@@ -96,7 +98,8 @@ export function calculateHopRevealHeight(
   hopIndex: number,  // 0 = Alice, 1 = Hub, 2 = Bob
   totalHops: number,
   blockTimeMs: number | undefined,
+  chainId?: number,
 ): number {
   return baseHeight
-    + (totalHops - hopIndex) * paymentRevealHeightDeltaBlocks(blockTimeMs);
+    + (totalHops - hopIndex) * paymentRevealHeightDeltaBlocks(blockTimeMs, chainId);
 }

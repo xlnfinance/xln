@@ -1,4 +1,4 @@
-import { HTLC_ENFORCEMENT_RESERVE_MS } from '../../config/constants';
+import { resolveHtlcTimingProfile } from '../../config/constants';
 import { inboundPaymentTimeoutError } from '../../books/pay/lifecycle';
 /**
  * Per-payment deadlines are not crontab hooks. Every HTLC lock already
@@ -45,10 +45,11 @@ export const compareDeadlines = (
 ): number => left.triggerAt - right.triggerAt || compareStableText(left.id, right.id);
 
 /** A peer withholding ACK cannot consume the signed lock's enforcement reserve. */
-const secretAckTriggerAt = (account: AccountReplica, entry: SecretAckPendingPayment): number => {
+const secretAckTriggerAt = (state: EntityState, account: AccountReplica, entry: SecretAckPendingPayment): number => {
   const lock = account.state.locks.get(entry.hashlock);
   if (!lock) return entry.secretAckDeadlineAt;
-  const enforcementAt = lock.timelock - BigInt(HTLC_ENFORCEMENT_RESERVE_MS);
+  const enforcementReserveMs = resolveHtlcTimingProfile(state.config.jurisdiction?.chainId).enforcementReserveMs;
+  const enforcementAt = lock.timelock - BigInt(enforcementReserveMs);
   const ackAt = BigInt(entry.secretAckDeadlineAt);
   const startedAt = BigInt(entry.secretAckStartedAt);
   return Number(enforcementAt < startedAt ? startedAt : enforcementAt < ackAt ? enforcementAt : ackAt);
@@ -103,7 +104,7 @@ export const collectDerivedDeadlines = (state: EntityState, now?: number): Deriv
     if (!isSecretAckPendingPayment(entry)) continue;
     const account = actionableSecretAckAccount(state, entry);
     if (!account) continue;
-    const triggerAt = secretAckTriggerAt(account, entry);
+    const triggerAt = secretAckTriggerAt(state, account, entry);
     if (now !== undefined && triggerAt > now) continue;
     due.push({
       id: `htlc-secret-ack:${entry.hashlock}`,
@@ -145,7 +146,7 @@ export const earliestDerivedDeadline = (state: EntityState): number | null => {
   for (const entry of state.paybook.entries.values()) {
     if (isSecretAckPendingPayment(entry)) {
       const account = actionableSecretAckAccount(state, entry);
-      if (account) earliest = Math.min(earliest, secretAckTriggerAt(account, entry));
+      if (account) earliest = Math.min(earliest, secretAckTriggerAt(state, account, entry));
     }
   }
   for (const loan of state.lending?.loans.values() ?? []) {

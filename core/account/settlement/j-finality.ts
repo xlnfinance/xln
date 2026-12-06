@@ -1,4 +1,5 @@
 import type { AccountFinality, AccountReplica } from '../../types/account';
+import { rotatePostDisputeWatchSeed } from '../../protocol/identity/account-watch-seed';
 import {
   freezeAccountForDispute,
   isDisputeStartedByLeft,
@@ -186,7 +187,11 @@ export const applyAccountDisputeFinality = (
   ).length;
   account.mempool = account.mempool.filter(tx => tx.type !== 'settle_transition');
 
+  const shouldRotateWatchSeed = hadActiveDispute || account.state.jNonce < finalizedJNonce;
   account.state.jNonce = finalizedJNonce;
+  if (shouldRotateWatchSeed) {
+    account.state.watchSeed = rotatePostDisputeWatchSeed(account.state.watchSeed, finalizedJNonce);
+  }
   delete account.activeDispute;
   if (account.proofHeader.nextProofNonce <= finalizedJNonce) {
     account.proofHeader.nextProofNonce = finalizedJNonce + 1;

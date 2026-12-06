@@ -1,4 +1,4 @@
-import { HTLC_ENFORCEMENT_RESERVE_MS } from '../../config/constants';
+import { resolveHtlcTimingProfile } from '../../config/constants';
 const PAYMENT_DELIVERY_MODES = ['direct', 'instant', 'async', 'trusted'] as const;
 
 export type PaymentDeliveryMode = (typeof PAYMENT_DELIVERY_MODES)[number];
@@ -11,5 +11,7 @@ export function paymentExpiryBlocks(expiryMs: number, blockTimeMs: number | unde
   return Math.ceil(expiryMs / blockTimeMs);
 }
 
-export const paymentRevealHeightDeltaBlocks = (blockTimeMs: number | undefined): number =>
-  paymentExpiryBlocks(HTLC_ENFORCEMENT_RESERVE_MS, blockTimeMs);
+export const paymentRevealHeightDeltaBlocks = (
+  blockTimeMs: number | undefined,
+  chainId?: number,
+): number => paymentExpiryBlocks(resolveHtlcTimingProfile(chainId).enforcementReserveMs, blockTimeMs);

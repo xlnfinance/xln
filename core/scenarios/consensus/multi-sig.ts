@@ -115,7 +115,7 @@ const submitCollectiveProposal = async (
   proposer: string,
   txs: EntityTx[],
   offlineSigners: Set<string>,
-  convergenceCycles = 20,
+  convergenceCycles = 40,
 ): Promise<string> => {
   const before = new Set(requireReplica(env, entityId, proposer).state.proposals.keys());
   const expectedAction = buildEntityTransactionProposalAction(txs);
@@ -148,7 +148,7 @@ const submitGovernanceVote = async (
   proposalId: string,
   choice: 'yes' | 'no',
   offlineSigners: Set<string>,
-  convergenceCycles = 20,
+  convergenceCycles = 40,
 ): Promise<void> => {
   const voterReplica = requireReplica(env, entityId, voter);
   const leader = getEntityLeaderState(voterReplica.state).activeValidatorId;
@@ -351,7 +351,7 @@ export async function multiSig(env: RuntimeReplica): Promise<void> {
     // any Entity wake so every fresh signer backfills from the same trusted tip
     // and no validator can propose against a stale local J view.
     await processJEvents(env);
-    await convergeWithOffline(env, offlineSigners, 20, 'post-import-j-history');
+    await convergeWithOffline(env, offlineSigners, 40, 'post-import-j-history');
 
     console.log('  ✅ Alice: 3-of-4 validators (1, 2, 3, 4)');
     console.log(`  ✅ Registered: ${registered.id.slice(-8)} with 3-of-4 validators (6, 7, 8, 9)`);
@@ -586,7 +586,7 @@ export async function multiSig(env: RuntimeReplica): Promise<void> {
     // drain so this phase also proves deterministic catch-up from the committed
     // 3-of-4 frame.
     offlineSigners.delete(offlineAliceSigner);
-    await convergeWithOffline(env, offlineSigners, 20, 'rejoin-before-j-history');
+    await convergeWithOffline(env, offlineSigners, 40, 'rejoin-before-j-history');
     await syncChain(env, 5);
     assertReserve(
       env,
@@ -612,7 +612,7 @@ export async function multiSig(env: RuntimeReplica): Promise<void> {
     console.log('═══════════════════════════════════════════════════════════════\n');
 
     console.log('🔄 Draining any remaining entity work...');
-    await convergeWithOffline(env, offlineSigners, 20);
+    await convergeWithOffline(env, offlineSigners, 40);
 
     const [, aliceRep3] = findReplica(env, alice.id);
     const finalHeight = aliceRep3.state.height;

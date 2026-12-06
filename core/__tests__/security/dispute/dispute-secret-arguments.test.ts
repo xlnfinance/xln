@@ -302,4 +302,95 @@ describe('audit dispute and HTLC regressions', () => {
     expect(r2c.newState.jBatchState?.batch.reserveToCollateral ?? []).toHaveLength(0);
     expect(readEntityFrameEvents(r2c.newState).some(evt => evt.message.includes('disputed'))).toBe(true);
   });
+
+  test('non-starter defers pre-timeout finalization when clause-free counter-proof matches initialProofbodyHash', async () => {
+    const env = createEmptyEnv('non-starter-defer-same-body');
+    env.quietRuntimeLogs = true;
+    installJurisdictions(env, auditJurisdiction);
+    const replica = env.state.jReplicas.get(auditJurisdiction.name);
+    if (!replica) throw new Error('TEST_J_REPLICA_MISSING');
+    replica.contracts.clauseEvaluator = auditTransformerAddress;
+
+    const state = makeState(auditHubId, auditSignerId, auditJurisdiction, auditPeerId);
+    state.timestamp = 900_000;
+    state.crontabState = initCrontab();
+    const account = openWritableEntityAccounts(state).getForWrite(auditPeerId);
+    if (!account) throw new Error('TEST_ACCOUNT_MISSING');
+    const proof = buildAccountProofBody(account, auditTransformerAddress);
+    account.status = 'disputed';
+    account.counterpartyDisputeProofNonce = 2;
+    account.counterpartyDisputeProofProposerIsLeft = false;
+    account.counterpartyDisputeProofBodyHash = proof.proofBodyHash;
+    account.counterpartyDisputeProofHanko = '0x01';
+    account.activeDispute = {
+      startedByLeft: false,
+      initialProofbodyHash: proof.proofBodyHash,
+      initialNonce: 1,
+      initialProposerIsLeft: false,
+      disputeTimeout: 2_000,
+      disputeStartTimestamp: 500,
+      observedOnChain: true,
+      observedBlockNumber: 1,
+      starterInitialArguments: '0x',
+      starterCounterArguments: '0x',
+      starterCounterProofCommitment: ethers.ZeroHash,
+    };
+    scheduleHook(state.crontabState, {
+      id: `dispute-deadline:${auditPeerId}`,
+      triggerAt: 900_000,
+      type: 'dispute_deadline',
+      data: { accountId: auditPeerId },
+    });
+
+    const outputs = await executeCrontab(env, { entityId: state.entityId, state }, state.crontabState, {
+      manualBroadcastInInput: false,
+    });
+    expect(outputs).toEqual([]);
+  });
+
+  test('non-starter still finalizes immediately before timeout when counter-proof changes proofbodyHash', async () => {
+    const env = createEmptyEnv('non-starter-immediate-stale-body');
+    env.quietRuntimeLogs = true;
+    installJurisdictions(env, auditJurisdiction);
+    const replica = env.state.jReplicas.get(auditJurisdiction.name);
+    if (!replica) throw new Error('TEST_J_REPLICA_MISSING');
+    replica.contracts.clauseEvaluator = auditTransformerAddress;
+
+    const state = makeState(auditHubId, auditSignerId, auditJurisdiction, auditPeerId);
+    state.timestamp = 900_000;
+    state.crontabState = initCrontab();
+    const account = openWritableEntityAccounts(state).getForWrite(auditPeerId);
+    if (!account) throw new Error('TEST_ACCOUNT_MISSING');
+    const proof = buildAccountProofBody(account, auditTransformerAddress);
+    account.status = 'disputed';
+    account.counterpartyDisputeProofNonce = 2;
+    account.counterpartyDisputeProofProposerIsLeft = false;
+    account.counterpartyDisputeProofBodyHash = proof.proofBodyHash;
+    account.counterpartyDisputeProofHanko = '0x01';
+    account.activeDispute = {
+      startedByLeft: false,
+      initialProofbodyHash: entity('aa'),
+      initialNonce: 1,
+      initialProposerIsLeft: false,
+      disputeTimeout: 2_000,
+      disputeStartTimestamp: 500,
+      observedOnChain: true,
+      observedBlockNumber: 1,
+      starterInitialArguments: '0x',
+      starterCounterArguments: '0x',
+      starterCounterProofCommitment: ethers.ZeroHash,
+    };
+    scheduleHook(state.crontabState, {
+      id: `dispute-deadline:${auditPeerId}`,
+      triggerAt: 900_000,
+      type: 'dispute_deadline',
+      data: { accountId: auditPeerId },
+    });
+
+    const outputs = await executeCrontab(env, { entityId: state.entityId, state }, state.crontabState, {
+      manualBroadcastInInput: false,
+    });
+    const txTypes = outputs.flatMap(output => (output.entityTxs ?? []).map(tx => tx.type));
+    expect(txTypes).toEqual(['disputeFinalize', 'j_broadcast']);
+  });
 });

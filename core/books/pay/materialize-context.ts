@@ -1,6 +1,6 @@
 import { hashHtlcSecret } from '../../protocol/htlc/utils';
 import { paymentRevealHeightDeltaBlocks } from '../../types/finance/payment';
-import { MAX_HTLC_HORIZON_MS } from '../../account/htlc-deadline';
+import { maxHtlcHorizonMs } from '../../account/htlc-deadline';
 
 import { MalformedEntityFrameInputError } from '../../entity/tx/processing/invariant-errors';
 import { deriveDelta } from '../../account/utils';
@@ -25,7 +25,7 @@ import {
 import { encryptedHtlcLayer, hashEncryptedHtlcLayer } from '../../protocol/htlc/codec/onion-layer';
 import type { EntityState } from '../../entity/types';
 import { findAccountKey } from '../../entity/tx/account-key';
-import { HTLC_ENFORCEMENT_RESERVE_MS, HTLC } from '../../config/constants';
+import { resolveHtlcTimingProfile } from '../../config/constants';
 import { calculateDirectionalFeePPM, calculateHopFee, sanitizeBaseFee, sanitizeFeePPM } from '../../pathfinding/fees';
 import type { Profile } from '../../entity/profile';
 import { assertOriginatedHtlcPayments, materializeOriginatedHtlcPayments } from './payment-admission';
@@ -256,11 +256,13 @@ const materializeForwardOutcome = (
     sanitizeBaseFee(config?.baseFee ?? 0n),
   );
   if (binding.amount - forwardAmount < requiredFee) return reject(binding, 'fee_below_policy');
+  const jurisdiction = input.state.config.jurisdiction;
+  const timingProfile = resolveHtlcTimingProfile(jurisdiction?.chainId);
   if (
-    binding.timelock > BigInt(input.state.timestamp) + BigInt(MAX_HTLC_HORIZON_MS)
-    || binding.timelock - BigInt(HTLC.MIN_TIMELOCK_DELTA_MS)
-      <= BigInt(input.state.timestamp) + BigInt(HTLC_ENFORCEMENT_RESERVE_MS)
-    || binding.revealBeforeHeight - paymentRevealHeightDeltaBlocks(input.state.config.jurisdiction?.blockTimeMs)
+    binding.timelock > BigInt(input.state.timestamp) + BigInt(maxHtlcHorizonMs(jurisdiction?.chainId))
+    || binding.timelock - BigInt(timingProfile.minTimelockDeltaMs)
+      <= BigInt(input.state.timestamp) + BigInt(timingProfile.enforcementReserveMs)
+    || binding.revealBeforeHeight - paymentRevealHeightDeltaBlocks(jurisdiction?.blockTimeMs, jurisdiction?.chainId)
       <= input.state.lastFinalizedJHeight
   ) return reject(binding, 'deadline_unsafe');
   return {

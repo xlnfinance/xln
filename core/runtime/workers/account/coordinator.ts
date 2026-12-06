@@ -86,6 +86,7 @@ type CoordinatorAttemptContext = Readonly<{
   entityTimestamp: number;
   finalizedJHeight: number;
   owningEntityIsHub: boolean;
+  chainId?: number | undefined;
   localBoardAuthority?: NonNullable<TsApplyAccountInputsRequest['localBoardAuthority']>;
 }>;
 
@@ -276,6 +277,7 @@ export class TsAccountWorkerCoordinator {
           entityTimestamp: context.entityTimestamp,
           finalizedJHeight: context.finalizedJHeight,
           owningEntityIsHub: context.owningEntityIsHub,
+          ...(context.chainId !== undefined ? { chainId: context.chainId } : {}),
           ...(context.localBoardAuthority
             ? { localBoardAuthority: context.localBoardAuthority }
             : {}),
@@ -572,6 +574,7 @@ export class TsAccountWorkerCoordinator {
             entityTimestamp: input.entityTimestamp,
             finalizedJHeight: input.finalizedJHeight,
             owningEntityIsHub: input.owningEntityIsHub,
+            ...(input.chainId !== undefined ? { chainId: input.chainId } : {}),
             ...(input.localBoardAuthority ? { localBoardAuthority: input.localBoardAuthority } : {}),
             ...(input.extraCertifiedBoards?.length ? { extraCertifiedBoards: input.extraCertifiedBoards } : {}),
             inputs,
@@ -585,6 +588,7 @@ export class TsAccountWorkerCoordinator {
       entityTimestamp: input.entityTimestamp,
       finalizedJHeight: input.finalizedJHeight,
       owningEntityIsHub: input.owningEntityIsHub,
+      ...(input.chainId !== undefined ? { chainId: input.chainId } : {}),
       ...(input.localBoardAuthority ? { localBoardAuthority: input.localBoardAuthority } : {}),
     };
     return result;

@@ -210,15 +210,23 @@ export const materializeOriginatedHtlcPayments = async (
         throw error;
       }
       if (quote.senderLockAmount > candidate.data.maxSenderDebit) rejectHtlcPayment('HTLC_PAYMENT_MAX_SENDER_DEBIT_EXCEEDED');
+      const jurisdiction = input.state.config.jurisdiction;
       const window = resolvePaymentDeadlineWindow({
-        blockTimeMs: input.state.config.jurisdiction?.blockTimeMs,
+        blockTimeMs: jurisdiction?.blockTimeMs,
+        chainId: jurisdiction?.chainId,
         mode: candidate.data.deliveryMode,
         runtimeJHeight: toJHeight(jHeight),
         timestamp: toUnixMs(startedAtMs),
         totalHops: route.length - 1,
       });
-      const timelock = calculateHopTimelock(window.baseTimelock, 0);
-      const revealBeforeHeight = calculateHopRevealHeight(window.baseHeight, 0, route.length - 1, input.state.config.jurisdiction?.blockTimeMs);
+      const timelock = calculateHopTimelock(window.baseTimelock, 0, jurisdiction?.chainId);
+      const revealBeforeHeight = calculateHopRevealHeight(
+        window.baseHeight,
+        0,
+        route.length - 1,
+        jurisdiction?.blockTimeMs,
+        jurisdiction?.chainId,
+      );
       const sourceProfile = uniqueProfile(profileIndex, source);
       if (sourceProfile.entityEncryptionPublicKey !== input.state.entityEncryptionPublicKey) {
         rejectHtlcPayment('HTLC_PAYMENT_SOURCE_PROFILE_KEY_MISMATCH');
@@ -238,7 +246,15 @@ export const materializeOriginatedHtlcPayments = async (
       const envelope = await createOnionEnvelopes(
         route, secret, publicKeys, domains,
         quote.hopForwardAmounts, candidate.data.description, startedAtMs,
-        { blockTimeMs: input.state.config.jurisdiction?.blockTimeMs, hashlock, tokenId: candidate.data.tokenId, senderLockAmount: quote.senderLockAmount, timelock, revealBeforeHeight },
+        {
+          blockTimeMs: jurisdiction?.blockTimeMs,
+          chainId: jurisdiction?.chainId,
+          hashlock,
+          tokenId: candidate.data.tokenId,
+          senderLockAmount: quote.senderLockAmount,
+          timelock,
+          revealBeforeHeight,
+        },
         (() => {
           let keyIndex = 0;
           return () => generateHtlcEphemeralPrivateKey(
@@ -313,8 +329,10 @@ const assertOriginEconomics = (
   if (!Number.isSafeInteger(startedAtMs) || startedAtMs !== input.state.timestamp) rejectHtlcPayment('HTLC_PAYMENT_STARTED_AT_INVALID');
   const quote = quoteHtlcPaymentRouteWithIndex(profileIndex, [...origin.route], tx.data.tokenId, tx.data.amount);
   if (quote.senderLockAmount > tx.data.maxSenderDebit) rejectHtlcPayment('HTLC_PAYMENT_MAX_SENDER_DEBIT_EXCEEDED');
+  const jurisdiction = input.state.config.jurisdiction;
   const window = resolvePaymentDeadlineWindow({
-    blockTimeMs: input.state.config.jurisdiction?.blockTimeMs,
+    blockTimeMs: jurisdiction?.blockTimeMs,
+    chainId: jurisdiction?.chainId,
     mode: tx.data.deliveryMode,
     runtimeJHeight: toJHeight(jHeight),
     timestamp: toUnixMs(startedAtMs),
@@ -325,8 +343,14 @@ const assertOriginEconomics = (
     recipientAmount: tx.data.amount, description: tx.data.description ?? '', deliveryMode: tx.data.deliveryMode,
     startedAtMs, senderLockAmount: quote.senderLockAmount, maxSenderDebit: tx.data.maxSenderDebit,
     totalFee: quote.senderLockAmount - tx.data.amount,
-    timelock: calculateHopTimelock(window.baseTimelock, 0),
-    revealBeforeHeight: calculateHopRevealHeight(window.baseHeight, 0, origin.route.length - 1, input.state.config.jurisdiction?.blockTimeMs),
+    timelock: calculateHopTimelock(window.baseTimelock, 0, jurisdiction?.chainId),
+    revealBeforeHeight: calculateHopRevealHeight(
+      window.baseHeight,
+      0,
+      origin.route.length - 1,
+      jurisdiction?.blockTimeMs,
+      jurisdiction?.chainId,
+    ),
     nextHopEntityId: origin.route[1]!,
   };
   if (tx.data.hashlock !== undefined && tx.data.hashlock !== origin.hashlock) {

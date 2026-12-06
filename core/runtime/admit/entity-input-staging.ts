@@ -256,6 +256,8 @@ export const collectStagedEntityInput = (
     } else if (input.hashPrecommitFrame && input.hashPrecommits) {
       retireAppliedLocalOutputs(env, [{ entityId: input.entityId, signerId,
         hashPrecommitFrame: input.hashPrecommitFrame, hashPrecommits: input.hashPrecommits }]);
+    } else if (input.bftMessage) {
+      retireAppliedLocalOutputs(env, [{ entityId: input.entityId, signerId, bftMessage: input.bftMessage }]);
     }
   }
   collectCommittedEntityResult(env, replicaKey, result, context);

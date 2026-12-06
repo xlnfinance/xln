@@ -412,6 +412,7 @@ const pendingNetworkLane = (output: RoutedEntityInput): string => {
   if (output.proposedFrame) return output.proposedFrame.collectedSigs?.size
     ? 'entity-frame-commit'
     : 'entity-frame-proposal';
+  if (output.bftMessage) return `bft:${output.bftMessage.kind}`;
   if (output.hashPrecommits?.size) return 'hash-precommit';
   if (output.jPrefixAttestations?.size) return 'j-prefix-attestation';
   const txTypes = [...new Set((output.entityTxs ?? []).map(tx => boundedDiagnosticText(tx.type)))].slice(0, 4);

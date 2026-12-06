@@ -23,7 +23,7 @@ import type { AccountTxTarget } from './orderbook/queue';
 import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
 import type { EntityInfraContext } from '../../../../types/entity/infra-context';
 import { preparedHtlcBindingKey, type PreparedHtlcEntry } from '../../../../types/entity/htlc-infra-context';
-import { HTLC } from '../../../../config/constants';
+import { resolveHtlcTimingProfile } from '../../../../config/constants';
 import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { hasInboundPayment } from '../../../../books/pay/views';
 import { countOp } from '../../../../support/performance/op-counters';
@@ -155,8 +155,11 @@ const applyPreparedHtlcOutcome = (
   ctx.accountTxs.push({ accountId: prepared.outcome.nextHopEntityId, tx: { type: 'htlc_lock', data: {
     lockId: lock.hashlock, hashlock: lock.hashlock, tokenId: lock.tokenId,
     amount: prepared.outcome.forwardAmount,
-    timelock: lock.timelock - BigInt(HTLC.MIN_TIMELOCK_DELTA_MS),
-    revealBeforeHeight: lock.revealBeforeHeight - paymentRevealHeightDeltaBlocks(ctx.newState.config.jurisdiction?.blockTimeMs),
+    timelock: lock.timelock - BigInt(resolveHtlcTimingProfile(ctx.newState.config.jurisdiction?.chainId).minTimelockDeltaMs),
+    revealBeforeHeight: lock.revealBeforeHeight - paymentRevealHeightDeltaBlocks(
+      ctx.newState.config.jurisdiction?.blockTimeMs,
+      ctx.newState.config.jurisdiction?.chainId,
+    ),
     envelope: prepared.outcome.innerEnvelope,
   } } });
   countOp('htlc.inbound.forward');

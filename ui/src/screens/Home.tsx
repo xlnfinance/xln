@@ -71,7 +71,7 @@ export function Home() {
               data-testid="mode-pro"
               onClick={() => setProMode(true)}
             >
-              Pro · X-Ray
+              Pro
             </button>
           </div>
           <button

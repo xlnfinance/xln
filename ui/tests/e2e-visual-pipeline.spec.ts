@@ -161,7 +161,7 @@ test('entry-to-exit visual audit captures all screens in light, dark, and mobile
   await assertScreenAndCapture(page, auditDir, shots, { id: '05-home-funded-light', title: 'Home Funded', route: '/', theme: 'light', viewport: desktop });
 
   await page.getByTestId('mode-pro').click();
-  await assertScreenAndCapture(page, auditDir, shots, { id: '06-home-pro-light', title: 'Home Pro X-Ray', route: '/', theme: 'light', viewport: desktop });
+  await assertScreenAndCapture(page, auditDir, shots, { id: '06-home-pro-light', title: 'Home Pro', route: '/', theme: 'light', viewport: desktop });
   await assertScreenAndCapture(page, auditDir, shots, { id: '07-home-dark', title: 'Home Dark Pro', route: '/', theme: 'dark', viewport: desktop });
   await assertScreenAndCapture(page, auditDir, shots, { id: '08-home-mobile', title: 'Home Mobile', route: '/', theme: 'light', viewport: mobile, fullPage: false });
 

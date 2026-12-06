@@ -260,6 +260,9 @@ export const prepareAccountConsensusRun = (
       entityTimestamp: state.timestamp,
       finalizedJHeight: state.lastFinalizedJHeight ?? 0,
       owningEntityIsHub: Boolean(state.hubRebalanceConfig),
+      ...(state.config.jurisdiction?.chainId !== undefined
+        ? { chainId: state.config.jurisdiction.chainId }
+        : {}),
       verifyHanko: (hanko, hash, expectedEntityId, authority) =>
       verifyHankoForHash(hanko, hash, expectedEntityId, env, {
         ...authority,

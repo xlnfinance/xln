@@ -586,6 +586,9 @@ export class TsAccountWorkerAuthority {
       entityTimestamp: batch.requests[0]?.entityTimestamp ?? batch.entityState.timestamp,
       finalizedJHeight: batch.requests[0]?.finalizedJHeight ?? batch.entityState.lastFinalizedJHeight,
       owningEntityIsHub: Boolean(batch.entityState.hubRebalanceConfig),
+      ...(batch.entityState.config.jurisdiction?.chainId !== undefined
+        ? { chainId: batch.entityState.config.jurisdiction.chainId }
+        : {}),
       ...(localBoardAuthority ? { localBoardAuthority } : {}),
       ...(extraCertifiedBoards.length > 0 ? { extraCertifiedBoards } : {}),
       inputs: batch.requests.map(request => {

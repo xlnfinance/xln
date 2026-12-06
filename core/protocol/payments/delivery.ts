@@ -1,5 +1,5 @@
 
-import { HTLC_ENFORCEMENT_RESERVE_MS, HTLC } from '../../config/constants';
+import { resolveHtlcTimingProfile } from '../../config/constants';
 import { rejectFailure } from '../errors/failure-taxonomy';
 import {
   paymentExpiryBlocks,
@@ -16,8 +16,10 @@ export const resolvePaymentDeadlineWindow = (input: {
   timestamp: UnixMs;
   totalHops: number;
   blockTimeMs: number | undefined;
+  chainId?: number | undefined;
 }): { baseTimelock: bigint; baseHeight: JHeight } => {
-  const minExpiryMs = input.totalHops * HTLC.MIN_TIMELOCK_DELTA_MS + HTLC_ENFORCEMENT_RESERVE_MS + HTLC.MIN_TIMELOCK_DELTA_MS;
+  const { minTimelockDeltaMs, enforcementReserveMs } = resolveHtlcTimingProfile(input.chainId);
+  const minExpiryMs = input.totalHops * minTimelockDeltaMs + enforcementReserveMs + minTimelockDeltaMs;
   const expiryMs = input.mode === 'async'
     ? Math.max(ASYNC_PAYMENT_EXPIRY_MS, minExpiryMs)
     : Math.max(120_000, minExpiryMs);

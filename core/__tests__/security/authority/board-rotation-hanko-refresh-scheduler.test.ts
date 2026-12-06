@@ -20,6 +20,8 @@ import { handleScheduledWakeEntityTx } from '../../../entity/tx/handlers/system/
 import {
   COUNTERPARTY_BOARD_HANKO_REFRESH_DEADLINE_MS,
   counterpartyBoardHankoRefreshDeadlineHookId,
+  ENTITY_REGISTRY_BOARD_GRACE_PERIOD_MS,
+  resolveCounterpartyBoardHankoRefreshDeadlineMs,
 } from '../../../entity/tx/j-events-board';
 import { safeStringify } from '../../../protocol/serialization';
 import { J_BATCH_CONTRACT_LIMITS } from '../../../jurisdiction/machine/batch';
@@ -599,4 +601,41 @@ test('stale height counterparty refresh does not disarm deadline watchdog after 
       description: 'counterparty-board-hanko-refresh-deadline-expired',
     },
   }]);
+});
+
+test('S2-4: counterparty refresh deadline is anchored to BoardActivated previousBoardValidUntil, never unbounded local clock', () => {
+  const activatedAtMs = 1_700_000_000_000;
+  const previousBoardValidUntilSec = String((activatedAtMs + ENTITY_REGISTRY_BOARD_GRACE_PERIOD_MS) / 1_000);
+
+  // Ingesting 12 hours after on-chain activation keeps the original +24h deadline (not +36h).
+  const ingestedLate12hMs = activatedAtMs + 12 * 60 * 60 * 1_000;
+  expect(
+    resolveCounterpartyBoardHankoRefreshDeadlineMs(ingestedLate12hMs, previousBoardValidUntilSec),
+  ).toBe(activatedAtMs + COUNTERPARTY_BOARD_HANKO_REFRESH_DEADLINE_MS);
+
+  // Ingesting 5 days late wakes immediately rather than extending into or past the 7-day grace cutoff.
+  const ingestedLate5dMs = activatedAtMs + 5 * 24 * 60 * 60 * 1_000;
+  expect(
+    resolveCounterpartyBoardHankoRefreshDeadlineMs(ingestedLate5dMs, previousBoardValidUntilSec),
+  ).toBe(ingestedLate5dMs);
+
+  // If validUntil itself is already past or unset (0), clamp to local clock or 24h ceiling safely.
+  expect(resolveCounterpartyBoardHankoRefreshDeadlineMs(ingestedLate12hMs, '0')).toBe(
+    ingestedLate12hMs + COUNTERPARTY_BOARD_HANKO_REFRESH_DEADLINE_MS,
+  );
+  const expiredGraceMs = activatedAtMs + ENTITY_REGISTRY_BOARD_GRACE_PERIOD_MS + 10_000;
+  expect(
+    resolveCounterpartyBoardHankoRefreshDeadlineMs(expiredGraceMs, previousBoardValidUntilSec),
+  ).toBe(expiredGraceMs);
+
+  // Malformed or negative validUntil fails loudly instead of silently degrading to local clock.
+  expect(() => resolveCounterpartyBoardHankoRefreshDeadlineMs(ingestedLate12hMs, 'not-a-number')).toThrow(
+    'COUNTERPARTY_BOARD_VALID_UNTIL_INVALID',
+  );
+  expect(() => resolveCounterpartyBoardHankoRefreshDeadlineMs(ingestedLate12hMs, '-5')).toThrow(
+    'COUNTERPARTY_BOARD_VALID_UNTIL_INVALID',
+  );
+  expect(() => resolveCounterpartyBoardHankoRefreshDeadlineMs(ingestedLate12hMs, '')).toThrow(
+    'COUNTERPARTY_BOARD_VALID_UNTIL_INVALID',
+  );
 });

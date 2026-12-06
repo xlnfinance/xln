@@ -554,8 +554,12 @@ export class RuntimeP2P {
           if (this.closing || this.closed || !this.clients.includes(client)) return;
           this.requestSeedGossip('full');
           this.announceLocalProfiles();
+          const notifiedRelayPeers = new Set<string>();
           for (const route of this.verifiedProfileRoutes.values()) {
-            for (const listener of this.readinessListeners) listener(route.runtimeId, this.canDeliver(route.runtimeId));
+            if (notifiedRelayPeers.has(route.runtimeId) || this.hasDirectPeerEndpoint(route.runtimeId)) continue;
+            notifiedRelayPeers.add(route.runtimeId);
+            const deliverable = this.canDeliver(route.runtimeId);
+            for (const listener of this.readinessListeners) listener(route.runtimeId, deliverable);
           }
         },
         signEnvelope: (to, envelope) => signRuntimeEntityInputsEnvelope(this.env, to, envelope),
@@ -731,6 +735,8 @@ export class RuntimeP2P {
     }
     const existing = this.verifiedProfileRoutes.get(key);
     if (existing && existing.lastUpdated >= profile.lastUpdated) return;
+    const wasDeliverable = this.canDeliver(runtimeId);
+    const routeBindingChanged = !existing || existing.runtimeId !== runtimeId;
     this.verifiedProfileRoutes.set(key, {
       runtimeId,
       runtimeSignerId,
@@ -739,7 +745,10 @@ export class RuntimeP2P {
     });
     if (!this.env.infrastructure) this.env.infrastructure = {};
     this.env.infrastructure.verifiedProfileRoutes = this.verifiedProfileRoutes;
-    for (const listener of this.readinessListeners) listener(runtimeId, this.canDeliver(runtimeId));
+    const isDeliverable = this.canDeliver(runtimeId);
+    if (isDeliverable !== wasDeliverable || (routeBindingChanged && isDeliverable)) {
+      for (const listener of this.readinessListeners) listener(runtimeId, isDeliverable);
+    }
   }
 
   getReconnectState(): { attempt: number; nextAt: number } | null {

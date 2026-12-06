@@ -234,7 +234,7 @@ if (mode === 'originate' || mode === 'demand-originate') {
     assert(signed.accountTxs.some(tx => tx.type === 'lending_close_request'));
     // Deliver the signed request after maturity through the real Runtime inbox.
     // The bank must preserve the Account quote even though its own clock is later.
-    env.state.timestamp = maturity + 60_000;
+    env.state.timestamp = maturity + 10_000;
     for (let round = 0; round < 40 && book(env).pool.status === 'open'; round++) await processRuntime(env);
     assert.equal(book(env).pool.status, 'queued');
     assert.equal(book(env).pool.updatedAt, signed.timestamp);

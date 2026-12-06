@@ -122,10 +122,11 @@ test('fixpay-9 direct payment without capacity emits PaymentFailed before queuin
 });
 
 test('fixpay-5 height-expired lock retains the timelock-based 70s ACK enforcement deadline', () => {
-  const state = makeState(self, entity('55'), j, peer);
+  const devJ = makeJurisdiction('anvil', 31_337, '33', '44');
+  const state = makeState(self, entity('55'), devJ, peer);
   state.timestamp = 50_000;
   state.lastFinalizedJHeight = 101;
-  const account = makeAccount(self, peer, j);
+  const account = makeAccount(self, peer, devJ);
   account.state.locks = PersistentAccountStateMap.fromEntries('locks', [[hashlock, lock]]);
   openWritableEntityAccounts(state).set(peer, account);
   state.paybook.entries.set(hashlock, { hashlock, tokenId: 1, amount: 99n, inboundEntity: peer,
@@ -136,4 +137,19 @@ test('fixpay-5 height-expired lock retains the timelock-based 70s ACK enforcemen
       data: { hashlock, counterpartyEntityId: peer } },
   ]);
   expect(collectDerivedDeadlines(state, 50_000).filter(d => d.type === 'htlc_secret_ack_timeout')).toEqual([]);
+
+  // Mainnet TRON reserves 600_000ms before lock timelock.
+  const mainnetState = makeState(self, entity('55'), j, peer);
+  mainnetState.timestamp = 50_000;
+  mainnetState.lastFinalizedJHeight = 101;
+  const mainnetAccount = makeAccount(self, peer, j);
+  mainnetAccount.state.locks = PersistentAccountStateMap.fromEntries('locks', [[hashlock, { ...lock, timelock: 700_000n }]]);
+  openWritableEntityAccounts(mainnetState).set(peer, mainnetAccount);
+  mainnetState.paybook.entries.set(hashlock, { hashlock, tokenId: 1, amount: 99n, inboundEntity: peer,
+    createdTimestamp: 100, secret, secretAckPending: true, secretAckStartedAt: 100,
+    secretAckDeadlineAt: 770_000 });
+  expect(collectDerivedDeadlines(mainnetState).filter(d => d.type === 'htlc_secret_ack_timeout')).toEqual([
+    { id: `htlc-secret-ack:${hashlock}`, triggerAt: 100_000, type: 'htlc_secret_ack_timeout',
+      data: { hashlock, counterpartyEntityId: peer } },
+  ]);
 });

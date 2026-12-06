@@ -9,6 +9,7 @@
  */
 
 import { readPositiveIntegerEnv } from './environment';
+import { DEV_CHAIN_IDS, VALUELESS_CHAIN_IDS } from '../jurisdiction/adapter/chain-ids';
 import { MAX_TOKEN_ID } from '../protocol/units';
 
 // ═══════════════════════════════════════════════════════════════
@@ -153,15 +154,58 @@ export const FINANCIAL = {
 // ═══════════════════════════════════════════════════════════════
 
 export const HTLC_ENFORCEMENT_RESERVE_MS = 30_000;
+export const MAINNET_HTLC_ENFORCEMENT_RESERVE_MS = 600_000;
 
 export const HTLC = {
   /** Minimum timelock delta per hop (simnet-optimized for speed) */
   MIN_TIMELOCK_DELTA_MS: 10_000, // 10 seconds per hop
 
+  /** Minimum timelock delta per hop on public / mainnet jurisdictions */
+  MAINNET_MIN_TIMELOCK_DELTA_MS: 300_000, // 5 minutes per hop
+
   /** Maximum hops for HTLC routing (prevents loops) */
   MAX_HOPS: 100,
 
 } as const;
+
+export type HtlcTimingProfile = Readonly<{
+  minTimelockDeltaMs: number;
+  enforcementReserveMs: number;
+}>;
+
+/**
+ * Resolves canonical deterministic HTLC timing margins by jurisdiction chainId.
+ * Local dev chains (31337/31338) and unit fixtures without chainId keep fast
+ * 10s/30s simnet bounds; public/mainnet jurisdictions enforce 300s/600s so
+ * watch/reveal margins clear L1/Polygon finality and clock drift.
+ */
+export const resolveHtlcTimingProfile = (chainId?: number): HtlcTimingProfile => {
+  if (chainId === undefined || DEV_CHAIN_IDS.has(chainId)) {
+    return {
+      minTimelockDeltaMs: HTLC.MIN_TIMELOCK_DELTA_MS,
+      enforcementReserveMs: HTLC_ENFORCEMENT_RESERVE_MS,
+    };
+  }
+  return {
+    minTimelockDeltaMs: HTLC.MAINNET_MIN_TIMELOCK_DELTA_MS,
+    enforcementReserveMs: MAINNET_HTLC_ENFORCEMENT_RESERVE_MS,
+  };
+};
+
+export const assertSafeMainnetHtlcTiming = (
+  chainId: number,
+  minTimelockDeltaMs: number,
+  enforcementReserveMs: number,
+): void => {
+  if (
+    !VALUELESS_CHAIN_IDS.has(chainId)
+    && (minTimelockDeltaMs < 120_000 || enforcementReserveMs < 300_000)
+  ) {
+    throw new Error(
+      `HTLC_MAINNET_TIMING_UNSAFE:chainId=${chainId}:delta=${minTimelockDeltaMs}:reserve=${enforcementReserveMs}`,
+    );
+  }
+};
 
 // ═══════════════════════════════════════════════════════════════
 // SWAP / ORDERBOOK

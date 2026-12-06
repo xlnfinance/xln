@@ -204,7 +204,7 @@ assertOrder(accountCommitTransition, accountCommitTransitionPath, [
   '() => beginAccountTransition(account)',
   'const draft = accountTransitionView(owner);',
   'for (const tx of frame.accountTxs) {',
-  'const result = await applyAccountTx(',
+  'result = await applyAccountTx(',
   'const committed = timePerfPhase(',
   "() => commitAccountTransition(owner, 'frameCommit')",
   'publishAccountOverlay(account, committed.account);',

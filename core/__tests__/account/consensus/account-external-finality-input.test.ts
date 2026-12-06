@@ -4,6 +4,7 @@ import {
   applyAccountDisputeFinality,
   applyAccountDisputeStarted,
 } from '../../../account/settlement/j-finality';
+import { rotatePostDisputeWatchSeed } from '../../../protocol/identity/account-watch-seed';
 import {
   createAccountDisputeFinalityInput,
   createAccountDisputeStartedInput,
@@ -67,6 +68,7 @@ test('authenticated J finality retires the Account dispute epoch', () => {
   account.counterpartyDisputeProofBodyHash = `0x${'55'.repeat(32)}`;
   account.counterpartyDisputeHash = `0x${'66'.repeat(32)}`;
 
+  const initialWatchSeed = account.state.watchSeed;
   const input = createAccountDisputeFinalityInput(
     account.state,
     leftEntity,
@@ -88,6 +90,8 @@ test('authenticated J finality retires the Account dispute epoch', () => {
   expect(account.mempool).toEqual([]);
   expect(account.currentHeight).toBe(0);
   expect(account.state.jNonce).toBe(4);
+  expect(account.state.watchSeed).toBe(rotatePostDisputeWatchSeed(initialWatchSeed, 4));
+  expect(account.state.watchSeed).not.toBe(initialWatchSeed);
   expect(account.status).toBe('disputed');
   expect(account.state.deltas.get(1)).toMatchObject({
     collateral: 0n,

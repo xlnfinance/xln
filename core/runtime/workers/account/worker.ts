@@ -166,6 +166,7 @@ const applyInbound = async (
       entityTimestamp: input.entityTimestamp,
       finalizedJHeight: input.finalizedJHeight,
       owningEntityIsHub: input.owningEntityIsHub,
+      ...(input.chainId !== undefined ? { chainId: input.chainId } : {}),
       verifyHanko: context.verifyHanko,
       ...(item.counterpartyBoardAuthority
         ? {

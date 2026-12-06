@@ -1,5 +1,10 @@
 import { ASYNC_PAYMENT_EXPIRY_MS } from '../types/finance/payment';
-import { HTLC, HTLC_ENFORCEMENT_RESERVE_MS } from '../config/constants';
+import { HTLC, HTLC_ENFORCEMENT_RESERVE_MS, resolveHtlcTimingProfile } from '../config/constants';
+
+export const maxHtlcHorizonMs = (chainId?: number): number => {
+  const { minTimelockDeltaMs, enforcementReserveMs } = resolveHtlcTimingProfile(chainId);
+  return ASYNC_PAYMENT_EXPIRY_MS + HTLC.MAX_HOPS * minTimelockDeltaMs + enforcementReserveMs + minTimelockDeltaMs;
+};
 
 // One day plus the full routing ladder and recipient enforcement/transit reserve.
 export const MAX_HTLC_HORIZON_MS = ASYNC_PAYMENT_EXPIRY_MS + HTLC.MAX_HOPS * HTLC.MIN_TIMELOCK_DELTA_MS + HTLC_ENFORCEMENT_RESERVE_MS + HTLC.MIN_TIMELOCK_DELTA_MS;

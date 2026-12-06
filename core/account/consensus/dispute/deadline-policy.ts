@@ -2,7 +2,7 @@ import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import type { AccountFrame, AccountState, AccountTx, HtlcLock } from '../../../types/account';
 import type { HankoString } from '../../../types/hanko';
 import { isHtlcDeadlineExpired, isHtlcTimelockExpired } from '../../htlc-deadline';
-import { HTLC_ENFORCEMENT_RESERVE_MS } from '../../../config/constants';
+import { resolveHtlcTimingProfile } from '../../../config/constants';
 import { ACCOUNT_NETWORK_ALLOWANCE_MS } from '../constants';
 import { announcedRebalancePolicy, DEFAULT_TERM_NOTICE_SECONDS, validTermNoticeSeconds } from '../../config/term-notice';
 import type { RebalanceFeePolicySnapshot } from '../../../types/finance/rebalance';
@@ -12,6 +12,7 @@ export type AccountInputSecurityContext = {
   entityTimestamp: number;
   finalizedJHeight: number;
   owningEntityIsHub: boolean;
+  chainId?: number | undefined;
   /** Exact counterparty authority from the consuming Entity's finalized registry. */
   counterpartyCertifiedBoard?: {
     boardHash: string;
@@ -38,8 +39,9 @@ export function isHtlcSecretEnforcementWindowClosed(
 ): boolean {
   // Match `ClauseEvaluator.applyPayment`: on-chain reveal enforcement depends
   // strictly on the unix timestamp deadline, not J-block height.
+  const { enforcementReserveMs } = resolveHtlcTimingProfile(securityContext.chainId);
   return isHtlcTimelockExpired(
-    securityContext.entityTimestamp + HTLC_ENFORCEMENT_RESERVE_MS,
+    securityContext.entityTimestamp + enforcementReserveMs,
     lock.timelock,
   );
 }
@@ -108,10 +110,11 @@ const inspectHtlcDeadline = (
   scan: DeadlineScan,
   tx: AccountFrameTx,
 ): IncomingDeadlineViolation | undefined => {
+  const { enforcementReserveMs } = resolveHtlcTimingProfile(scan.context.chainId);
   if (tx.type === 'htlc_lock') {
     if (scan.locks.has(tx.data.lockId)) return undefined;
     const localTimestampUnsafe =
-      tx.data.timelock <= BigInt(scan.context.entityTimestamp + HTLC_ENFORCEMENT_RESERVE_MS);
+      tx.data.timelock <= BigInt(scan.context.entityTimestamp + enforcementReserveMs);
     const localHeightUnsafe = tx.data.revealBeforeHeight <= scan.context.finalizedJHeight;
     const frameTimestampUnsafe = isHtlcTimelockExpired(scan.frame.timestamp, tx.data.timelock);
     const frameHeightUnsafe = tx.data.revealBeforeHeight <= scan.frame.jHeight;
@@ -148,7 +151,7 @@ const inspectHtlcDeadline = (
     const verifiedSecret = validHtlcSecret(lock, rawSecret);
     if (verifiedSecret && isHtlcSecretEnforcementWindowClosed(lock, scan.context)) {
       return {
-        reason: `HTLC_SECRET_ENFORCEMENT_WINDOW_TOO_SHORT: lock=${tx.data.lockId} reserve=${HTLC_ENFORCEMENT_RESERVE_MS}ms localTimestamp=${scan.context.entityTimestamp}`,
+        reason: `HTLC_SECRET_ENFORCEMENT_WINDOW_TOO_SHORT: lock=${tx.data.lockId} reserve=${enforcementReserveMs}ms localTimestamp=${scan.context.entityTimestamp}`,
         disposition: 'dispute',
         evidenceSecrets: rawSecret ? [{ hashlock: lock.hashlock, secret: rawSecret }] : [],
       };

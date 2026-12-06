@@ -37,3 +37,26 @@ export const deriveAccountWatchSeed = (params: {
     String(params.counterpartyId || '').toLowerCase(),
   ].join('|'))).toLowerCase();
 };
+
+const POST_DISPUTE_WATCH_SEED_EPOCH_TAG = 'XLN_WATCH_SEED_EPOCH';
+const POST_DISPUTE_ABI = ethers.AbiCoder.defaultAbiCoder();
+
+/**
+ * Advances the bilateral watchSeed deterministically after on-chain DisputeFinalized
+ * so the revealed DisputeStarted seed is never reused in any post-dispute epoch.
+ */
+export const rotatePostDisputeWatchSeed = (
+  previousWatchSeed: string,
+  finalizedJNonce: number,
+): string => {
+  if (!Number.isSafeInteger(finalizedJNonce) || finalizedJNonce < 0) {
+    throw new Error(`ROTATE_WATCH_SEED_NONCE_INVALID:${String(finalizedJNonce)}`);
+  }
+  const normalizedPrevious = normalizeAccountWatchSeed(previousWatchSeed, 'ROTATE_WATCH_SEED');
+  return ethers.keccak256(
+    POST_DISPUTE_ABI.encode(
+      ['bytes32', 'uint256', 'string'],
+      [normalizedPrevious, BigInt(finalizedJNonce), POST_DISPUTE_WATCH_SEED_EPOCH_TAG],
+    ),
+  ).toLowerCase();
+};

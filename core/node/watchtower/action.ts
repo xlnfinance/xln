@@ -1,6 +1,6 @@
 import { assertWatchtowerSubmissionSupported, createWatchtowerSigner } from './submission-support';
 import { JsonRpcProvider, Wallet, ethers } from 'ethers';
-import { Depository__factory } from '../../../jurisdictions/typechain-types/index.ts';
+import { Depository__factory, EntityRegistry__factory } from '../../../jurisdictions/typechain-types/index.ts';
 import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
@@ -19,9 +19,60 @@ import { decryptTowerPayloadWithWatchSeed } from '../storage/recovery/bundle/cry
 import type { LastResortTowerAppointment, WatchtowerStore, StoredTowerActionReceipt } from './store';
 
 const DEPOSITORY_INTERFACE = Depository__factory.createInterface();
+const ENTITY_REGISTRY_INTERFACE = EntityRegistry__factory.createInterface();
 const ABI_CODER = ethers.AbiCoder.defaultAbiCoder();
 const PROOF_BODY_PARAM = ethers.ParamType.from(PROOF_BODY_ABI);
 const ZERO_HASH = ethers.ZeroHash.toLowerCase();
+const MAX_BLOCK_ANCHORS_PER_TARGET = 64;
+const WATCHTOWER_TERMINAL_REVERT_PREFIX = 'WATCHTOWER_TERMINAL_REVERT:';
+
+export type BlockTimestampAnchor = { blockNumber: number; timestamp: bigint };
+export type BlockAnchorCache = Map<string, BlockTimestampAnchor[]>;
+
+const recordBlockTimestampAnchor = (
+  anchorCache: BlockAnchorCache | undefined,
+  anchorCacheKey: string | undefined,
+  blockNumber: number,
+  timestamp: bigint,
+): void => {
+  if (!anchorCache || !anchorCacheKey || !Number.isSafeInteger(blockNumber) || blockNumber < 0) return;
+  const entries = anchorCache.get(anchorCacheKey) ?? [];
+  const existingIndex = entries.findIndex((entry) => entry.blockNumber === blockNumber);
+  if (existingIndex >= 0) {
+    entries[existingIndex] = { blockNumber, timestamp };
+  } else {
+    entries.push({ blockNumber, timestamp });
+    entries.sort((left, right) => left.blockNumber - right.blockNumber);
+    if (entries.length > MAX_BLOCK_ANCHORS_PER_TARGET) {
+      entries.splice(0, entries.length - MAX_BLOCK_ANCHORS_PER_TARGET);
+    }
+  }
+  anchorCache.set(anchorCacheKey, entries);
+};
+
+const resolveCachedBlockSearchBounds = (
+  anchorCache: BlockAnchorCache | undefined,
+  anchorCacheKey: string | undefined,
+  latestBlock: number,
+  targetTimestamp: bigint,
+  minBlockHint = 0,
+): { low: number; high: number } => {
+  let low = Math.max(0, Math.min(latestBlock, Math.floor(minBlockHint)));
+  let high = latestBlock;
+  if (!anchorCache || !anchorCacheKey) return { low, high };
+  const anchors = anchorCache.get(anchorCacheKey);
+  if (!anchors || anchors.length === 0) return { low, high };
+  for (const anchor of anchors) {
+    if (anchor.blockNumber > latestBlock) continue;
+    if (anchor.timestamp < targetTimestamp) {
+      low = Math.max(low, Math.min(latestBlock, anchor.blockNumber + 1));
+    } else {
+      high = Math.min(high, anchor.blockNumber);
+    }
+  }
+  if (low > high) low = high;
+  return { low, high };
+};
 
 type WatchtowerLog = { topics: readonly string[]; data: string };
 type WatchtowerSweepProvider = {
@@ -490,6 +541,8 @@ const readProviderBlockTimestamp = async (
   blockNumber: number,
   timeoutMs: number,
   label = 'WATCHTOWER_BLOCK_TIMESTAMP',
+  anchorCache?: BlockAnchorCache,
+  anchorCacheKey?: string,
 ): Promise<bigint> => {
   // Prefer raw eth_getBlockByNumber so reused JsonRpcProvider clients cannot
   // serve a cached getBlock('latest') after anvil time jumps / mines.
@@ -501,15 +554,22 @@ const readProviderBlockTimestamp = async (
     ]), label, timeoutMs) as { timestamp?: string } | null;
     const hex = raw?.timestamp;
     if (typeof hex === 'string' && hex.startsWith('0x')) {
-      return BigInt(hex);
+      const ts = BigInt(hex);
+      recordBlockTimestampAnchor(anchorCache, anchorCacheKey, blockNumber, ts);
+      return ts;
     }
   }
   if (typeof provider.getBlock === 'function') {
     const block = await withWatchtowerRpcTimeout(provider.getBlock(blockNumber), label, timeoutMs);
     const rawTimestamp = block?.timestamp;
-    if (typeof rawTimestamp === 'bigint' && rawTimestamp >= 0n) return rawTimestamp;
+    if (typeof rawTimestamp === 'bigint' && rawTimestamp >= 0n) {
+      recordBlockTimestampAnchor(anchorCache, anchorCacheKey, blockNumber, rawTimestamp);
+      return rawTimestamp;
+    }
     if (typeof rawTimestamp === 'number' && Number.isFinite(rawTimestamp) && rawTimestamp >= 0) {
-      return BigInt(Math.trunc(rawTimestamp));
+      const ts = BigInt(Math.trunc(rawTimestamp));
+      recordBlockTimestampAnchor(anchorCache, anchorCacheKey, blockNumber, ts);
+      return ts;
     }
   }
   throw new Error('WATCHTOWER_PROVIDER_BLOCK_TIMESTAMP_INVALID');
@@ -607,16 +667,18 @@ const encodeDisputeHash = (
   ),
 );
 
-const findFirstBlockAtOrAfterTimestamp = async (
+export const findFirstBlockAtOrAfterTimestamp = async (
   provider: WatchtowerSweepProvider | JsonRpcProvider,
   latestBlock: number,
   timestamp: bigint,
   timeoutMs: number,
+  minBlockHint = 0,
+  anchorCache?: BlockAnchorCache,
+  anchorCacheKey?: string,
 ): Promise<number> => {
   // Use raw eth_getBlockByNumber via readProviderBlockTimestamp so native TRON
   // nodes (which emit stateRoot="0x") never trip ethers full-block formatting.
-  let low = 0;
-  let high = latestBlock;
+  let { low, high } = resolveCachedBlockSearchBounds(anchorCache, anchorCacheKey, latestBlock, timestamp, minBlockHint);
   while (low < high) {
     const middle = low + Math.floor((high - low) / 2);
     const blockTimestamp = await readProviderBlockTimestamp(
@@ -624,6 +686,8 @@ const findFirstBlockAtOrAfterTimestamp = async (
       middle,
       timeoutMs,
       `WATCHTOWER_BLOCK_SEARCH:${middle}`,
+      anchorCache,
+      anchorCacheKey,
     );
     if (blockTimestamp < timestamp) low = middle + 1;
     else high = middle;
@@ -637,6 +701,8 @@ const findActiveDisputeContext = async (
   account: OnchainDisputeAccount,
   currentBlock: bigint,
   timeoutMs: number,
+  anchorCache?: BlockAnchorCache,
+  anchorCacheKey?: string,
 ): Promise<ActiveDisputeContext> => {
   if (typeof provider.getLogs !== 'function') {
     throw new Error('WATCHTOWER_PROVIDER_GET_LOGS_UNAVAILABLE');
@@ -658,6 +724,9 @@ const findActiveDisputeContext = async (
     latestBlock,
     account.disputeStartTimestamp,
     timeoutMs,
+    0,
+    anchorCache,
+    anchorCacheKey,
   );
   const topic0 = DEPOSITORY_INTERFACE.getEvent('DisputeStarted')!.topicHash;
   const watchedTopic = ethers.zeroPadValue(watch.watchedEntityId, 32).toLowerCase();
@@ -862,6 +931,7 @@ type WatchtowerSweepContext = {
   allowedDepositories?: Readonly<Record<number, string>>;
   providerFactory: SweepProviderFactory;
   contractFactory: SweepContractFactory;
+  blockAnchorCache: BlockAnchorCache;
 };
 
 const appendAppointmentReceipt = (
@@ -947,82 +1017,88 @@ const hasPendingSubmission = async (
   return false;
 };
 
-const processLastResortAppointment = async (
+const hasTerminalRevertReceipt = async (
   context: WatchtowerSweepContext,
   appointment: LastResortTowerAppointment,
-  createdAt: number,
-): Promise<'submitted' | 'skipped'> => {
-  assertLastResortPayloadBasics(appointment);
-  const watch = normalizeWatch(appointment.lastResortPayload.watch);
-  const rpcUrl = context.customProviderFactory
-    ? watch.rpcUrl
-    : assertWatchtowerRpcUrlAllowed(watch.rpcUrl, context.allowedRpcUrls);
-  assertWatchtowerDepositoryAllowed(watch.chainId, watch.depositoryAddress, context.allowedDepositories);
-  const provider = context.providerFactory(rpcUrl, watch.chainId);
-  const depository = await context.contractFactory(watch, context.towerWallet, provider);
-  const acctKey = computeAccountKey(watch.watchedEntityId, watch.counterentity);
-  const { rpcTimeoutMs } = context;
-  const account = await withWatchtowerRpcTimeout(depository._accounts(acctKey), 'WATCHTOWER_ACCOUNT_READ', rpcTimeoutMs);
-  const currentBlockNumber = await readProviderBlockNumber(provider, rpcTimeoutMs);
-  const currentBlock = BigInt(currentBlockNumber);
-  // Resolve timestamp by concrete block number. JsonRpcProvider can cache
-  // getBlock('latest') across mines/time jumps on a reused provider instance.
-  const currentTimestamp = await readProviderBlockTimestamp(provider, currentBlockNumber, rpcTimeoutMs);
-  // Matches Depository.watchtowerCounterDispute: lastResortWindowSeconds is seconds
-  // on the same clock as absolute unix disputeTimeout.
-  const disputeTimeout = BigInt(account.disputeTimeout || 0n);
-  const activeDispute = String(account.disputeHash || '').toLowerCase() !== ZERO_HASH;
-  const finalNonce = BigInt(appointment.lastResortPayload.proofNonce);
-  const withinLastResort =
-    currentTimestamp + BigInt(appointment.lastResortPayload.lastResortWindowSeconds) >= disputeTimeout;
-  if (!activeDispute || !withinLastResort) {
-    await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
-    return 'skipped';
-  }
+): Promise<boolean> => {
+  const receipts = await context.store.listActionReceipts(appointment.lookupKey);
+  return receipts.some((entry) => (
+    entry.status === 'error'
+    && entry.appointmentSequence === appointment.lastResortPayload.appointmentSequence
+    && entry.triggerHint === appointment.lastResortPayload.triggerHint
+    && typeof entry.error === 'string'
+    && entry.error.startsWith(WATCHTOWER_TERMINAL_REVERT_PREFIX)
+  ));
+};
 
-  const disputeContext = await findActiveDisputeContext(
-    provider,
-    watch,
-    account,
-    currentBlock,
-    rpcTimeoutMs,
-  );
-  const remedy = await decodeTowerCounterDisputeRemedy(
-    appointment.lastResortPayload.encryptedRemedy,
-    disputeContext.watchSeed,
-  );
-  assertAppointmentMatchesRemedy(appointment, watch, remedy);
-  assertDisputeContextMatchesRemedy(disputeContext, remedy);
-  const accountNonce = BigInt(account.nonce || 0n);
-  const equalNonceLeftOverride =
-    finalNonce === accountNonce
-    && remedy.latestProof.proposerIsLeft
-    && !account.disputeInitialProposerIsLeft;
-  // Mirror Account._registerCounterDispute exactly: a higher nonce wins, and
-  // at equal nonce the signed LEFT branch beats an active RIGHT branch. The
-  // old >= shortcut silently skipped the one equal-nonce remedy that matters.
-  if (finalNonce < accountNonce || (finalNonce === accountNonce && !equalNonceLeftOverride)) {
-    await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
-    return 'skipped';
-  }
-  if (remedy.towerAddress.toLowerCase() !== context.towerWallet.address.toLowerCase()) {
-    throw new Error(
-      `WATCHTOWER_ADDRESS_MISMATCH:${remedy.towerAddress}:${context.towerWallet.address.toLowerCase()}`,
+const readWatchtowerMinSequence = async (
+  provider: WatchtowerSweepProvider | JsonRpcProvider,
+  depository: unknown,
+  watch: TowerLastResortWatchV1,
+  rpcTimeoutMs: number,
+): Promise<bigint | null> => {
+  const sender = provider as WatchtowerRpcSender & {
+    call?: (tx: { to: string; data: string }) => Promise<string>;
+  };
+  let entityRegistryAddress = '';
+  const maybeDepository = depository as { entityRegistry?: () => Promise<string> };
+  if (typeof maybeDepository.entityRegistry === 'function') {
+    const rawAddr = await withWatchtowerRpcTimeout(
+      maybeDepository.entityRegistry(),
+      'WATCHTOWER_ENTITY_REGISTRY_READ',
+      rpcTimeoutMs,
     );
+    if (isHexLike(rawAddr, 42)) entityRegistryAddress = rawAddr.toLowerCase();
+  } else if (typeof sender.call === 'function') {
+    const raw = await withWatchtowerRpcTimeout(
+      sender.call({ to: watch.depositoryAddress, data: DEPOSITORY_INTERFACE.encodeFunctionData('entityRegistry') }),
+      'WATCHTOWER_ENTITY_REGISTRY_READ',
+      rpcTimeoutMs,
+    );
+    if (isHexLike(raw) && raw !== '0x') {
+      entityRegistryAddress = String(DEPOSITORY_INTERFACE.decodeFunctionResult('entityRegistry', raw)[0]).toLowerCase();
+    }
   }
-  if (counterSubmissionIsMoot(account, {
-    nonce: finalNonce,
-    proposerIsLeft: remedy.latestProof.proposerIsLeft,
-    bodyHash: computeProofBodyHash(remedy.latestProof.finalProofbody),
-  }, currentTimestamp >= disputeTimeout)) {
-    await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
-    return 'skipped';
+  if (!entityRegistryAddress || entityRegistryAddress === ethers.ZeroAddress.toLowerCase()) return null;
+  const callData = ENTITY_REGISTRY_INTERFACE.encodeFunctionData('watchtowerMinSequence', [watch.watchedEntityId]);
+  if (typeof sender.call === 'function') {
+    const raw = await withWatchtowerRpcTimeout(
+      sender.call({ to: entityRegistryAddress, data: callData }),
+      'WATCHTOWER_MIN_SEQUENCE_READ',
+      rpcTimeoutMs,
+    );
+    return BigInt(ENTITY_REGISTRY_INTERFACE.decodeFunctionResult('watchtowerMinSequence', raw)[0]);
   }
-  if (await hasPendingSubmission(context, provider, appointment)) {
-    await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
-    return 'skipped';
+  if (typeof sender.send === 'function') {
+    const raw = await withWatchtowerRpcTimeout(
+      sender.send('eth_call', [{ to: entityRegistryAddress, data: callData }, 'latest']),
+      'WATCHTOWER_MIN_SEQUENCE_READ',
+      rpcTimeoutMs,
+    );
+    if (typeof raw === 'string' && raw.startsWith('0x')) {
+      return BigInt(ENTITY_REGISTRY_INTERFACE.decodeFunctionResult('watchtowerMinSequence', raw)[0]);
+    }
   }
+  return null;
+};
 
+const formatSweepError = (error: unknown): string => {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message.startsWith(WATCHTOWER_TERMINAL_REVERT_PREFIX)) return message;
+  const code = typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : '';
+  const isTerminal = code === 'CALL_EXCEPTION'
+    || /WATCHTOWER_TERMINAL_REVERT:|execution reverted.*\bE[245]\b|\bE[245]\(\)/i.test(message);
+  return isTerminal ? `${WATCHTOWER_TERMINAL_REVERT_PREFIX}${message}` : message;
+};
+
+const submitCounterDisputeTx = async (
+  context: WatchtowerSweepContext,
+  depository: Awaited<ReturnType<SweepContractFactory>>,
+  disputeContext: ActiveDisputeContext,
+  remedy: TowerCounterDisputeRemedy,
+  appointment: LastResortTowerAppointment,
+  createdAt: number,
+): Promise<'submitted'> => {
   // Solidity binds the counter-dispute to the side recorded in
   // DisputeStarted. The appointment stores the watched/finalizer side only,
   // so the event—not a locally guessed left/right role—selects peer arguments.
@@ -1078,7 +1154,118 @@ const processLastResortAppointment = async (
   return 'submitted';
 };
 
+const processLastResortAppointment = async (
+  context: WatchtowerSweepContext,
+  appointment: LastResortTowerAppointment,
+  createdAt: number,
+): Promise<'submitted' | 'skipped'> => {
+  assertLastResortPayloadBasics(appointment);
+  if (await hasTerminalRevertReceipt(context, appointment)) {
+    await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
+    return 'skipped';
+  }
+  const watch = normalizeWatch(appointment.lastResortPayload.watch);
+  const rpcUrl = context.customProviderFactory
+    ? watch.rpcUrl
+    : assertWatchtowerRpcUrlAllowed(watch.rpcUrl, context.allowedRpcUrls);
+  assertWatchtowerDepositoryAllowed(watch.chainId, watch.depositoryAddress, context.allowedDepositories);
+  const provider = context.providerFactory(rpcUrl, watch.chainId);
+  const depository = await context.contractFactory(watch, context.towerWallet, provider);
+  const acctKey = computeAccountKey(watch.watchedEntityId, watch.counterentity);
+  const { rpcTimeoutMs } = context;
+  const anchorCacheKey = `${watch.chainId}:${rpcUrl}:${watch.depositoryAddress.toLowerCase()}`;
+  const account = await withWatchtowerRpcTimeout(depository._accounts(acctKey), 'WATCHTOWER_ACCOUNT_READ', rpcTimeoutMs);
+  const currentBlockNumber = await readProviderBlockNumber(provider, rpcTimeoutMs);
+  const currentBlock = BigInt(currentBlockNumber);
+  // Resolve timestamp by concrete block number. JsonRpcProvider can cache
+  // getBlock('latest') across mines/time jumps on a reused provider instance.
+  const currentTimestamp = await readProviderBlockTimestamp(
+    provider,
+    currentBlockNumber,
+    rpcTimeoutMs,
+    'WATCHTOWER_BLOCK_TIMESTAMP',
+    context.blockAnchorCache,
+    anchorCacheKey,
+  );
+  // Matches Depository.watchtowerCounterDispute: lastResortWindowSeconds is seconds
+  // on the same clock as absolute unix disputeTimeout.
+  const disputeTimeout = BigInt(account.disputeTimeout || 0n);
+  const activeDispute = String(account.disputeHash || '').toLowerCase() !== ZERO_HASH;
+  const finalNonce = BigInt(appointment.lastResortPayload.proofNonce);
+  const withinLastResort =
+    currentTimestamp + BigInt(appointment.lastResortPayload.lastResortWindowSeconds) >= disputeTimeout;
+  if (!activeDispute || !withinLastResort) {
+    await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
+    return 'skipped';
+  }
+
+  const disputeContext = await findActiveDisputeContext(
+    provider,
+    watch,
+    account,
+    currentBlock,
+    rpcTimeoutMs,
+    context.blockAnchorCache,
+    anchorCacheKey,
+  );
+  const remedy = await decodeTowerCounterDisputeRemedy(
+    appointment.lastResortPayload.encryptedRemedy,
+    disputeContext.watchSeed,
+  );
+  assertAppointmentMatchesRemedy(appointment, watch, remedy);
+  assertDisputeContextMatchesRemedy(disputeContext, remedy);
+  const minSeq = await readWatchtowerMinSequence(provider, depository, watch, rpcTimeoutMs);
+  if (minSeq !== null && BigInt(remedy.appointmentSequence) < minSeq) {
+    await appendAppointmentReceipt(context, appointment, createdAt, 'skipped', 'WATCHTOWER_APPOINTMENT_REVOKED');
+    return 'skipped';
+  }
+  const accountNonce = BigInt(account.nonce || 0n);
+  const equalNonceLeftOverride =
+    finalNonce === accountNonce
+    && remedy.latestProof.proposerIsLeft
+    && !account.disputeInitialProposerIsLeft;
+  // Mirror Account._registerCounterDispute exactly: a higher nonce wins, and
+  // at equal nonce the signed LEFT branch beats an active RIGHT branch. The
+  // old >= shortcut silently skipped the one equal-nonce remedy that matters.
+  if (finalNonce < accountNonce || (finalNonce === accountNonce && !equalNonceLeftOverride)) {
+    await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
+    return 'skipped';
+  }
+  if (remedy.towerAddress.toLowerCase() !== context.towerWallet.address.toLowerCase()) {
+    throw new Error(
+      `WATCHTOWER_ADDRESS_MISMATCH:${remedy.towerAddress}:${context.towerWallet.address.toLowerCase()}`,
+    );
+  }
+  if (counterSubmissionIsMoot(account, {
+    nonce: finalNonce,
+    proposerIsLeft: remedy.latestProof.proposerIsLeft,
+    bodyHash: computeProofBodyHash(remedy.latestProof.finalProofbody),
+  }, currentTimestamp >= disputeTimeout)) {
+    await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
+    return 'skipped';
+  }
+  if (await hasPendingSubmission(context, provider, appointment)) {
+    await appendAppointmentReceipt(context, appointment, createdAt, 'skipped');
+    return 'skipped';
+  }
+  return submitCounterDisputeTx(context, depository, disputeContext, remedy, appointment, createdAt);
+};
+
 export type WatchtowerSweepResult = { scanned: number; submitted: number; skipped: number; errors: number };
+
+const groupAppointmentsByChain = (
+  appointments: readonly LastResortTowerAppointment[],
+): LastResortTowerAppointment[][] => {
+  const byChain = new Map<string, LastResortTowerAppointment[]>();
+  for (const appointment of appointments) {
+    const rawChain = appointment?.lastResortPayload?.watch?.chainId;
+    const key = Number.isSafeInteger(rawChain) ? String(rawChain) : 'invalid';
+    const bucket = byChain.get(key) ?? [];
+    bucket.push(appointment);
+    byChain.set(key, bucket);
+  }
+  return [...byChain.values()];
+};
 
 export const runWatchtowerSweep = async (
   store: WatchtowerStore,
@@ -1136,25 +1323,28 @@ export const runWatchtowerSweep = async (
     ...(options?.allowedDepositories ? { allowedDepositories: options.allowedDepositories } : {}),
     providerFactory,
     contractFactory,
+    blockAnchorCache: new Map(),
   };
 
-  for (const appointment of lastResortAppointments) {
-    const createdAt = now();
-    try {
-      const result = await processLastResortAppointment(context, appointment, createdAt);
-      if (result === 'submitted') submitted += 1;
-      else skipped += 1;
-    } catch (error) {
-      await appendAppointmentReceipt(
-        context,
-        appointment,
-        createdAt,
-        'error',
-        error instanceof Error ? error.message : String(error),
-      );
-      errors += 1;
+  await Promise.all(groupAppointmentsByChain(lastResortAppointments).map(async (chainGroup) => {
+    for (const appointment of chainGroup) {
+      const createdAt = now();
+      try {
+        const result = await processLastResortAppointment(context, appointment, createdAt);
+        if (result === 'submitted') submitted += 1;
+        else skipped += 1;
+      } catch (error) {
+        await appendAppointmentReceipt(
+          context,
+          appointment,
+          createdAt,
+          'error',
+          formatSweepError(error),
+        );
+        errors += 1;
+      }
     }
-  }
+  }));
 
   return {
     scanned: lastResortAppointments.length,

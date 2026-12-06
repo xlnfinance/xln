@@ -137,7 +137,18 @@ const evaluatePreTimeoutDisputeAction = (
   const selection = selectFinalProof(replica.state, replica.state, visible, accountId, env);
   const hasPulls = Boolean(activeDispute.crossJurisdictionRecovery)
     || (selection ? proofBodyPullDeadline(selection.finalProofbody, clauseEvaluator) !== undefined : false);
-  if (!weAreStarter && !hasPulls && (selection?.shouldUseCounterProof || knownSecrets.length > 0)) {
+  // Authority: the non-starter entity. When the starter opened with our latest
+  // clause-free proposal (2h-1) and our ACK (2h) has the exact same proofbodyHash
+  // and no active transformers or HTLC secrets, settling at disputeTimeout gives
+  // the identical outcome while preventing immediate L1 gas-griefing.
+  const counterProofChangesState = Boolean(
+    selection?.shouldUseCounterProof
+    && (
+      selection.finalProofbodyHash.toLowerCase() !== activeDispute.initialProofbodyHash.toLowerCase()
+      || selection.finalProofbody.transformers.length > 0
+    ),
+  );
+  if (!weAreStarter && !hasPulls && (counterProofChangesState || knownSecrets.length > 0)) {
     return true;
   }
   if (knownSecrets.length > 0) {

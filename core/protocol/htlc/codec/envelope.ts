@@ -19,7 +19,7 @@ import { paymentRevealHeightDeltaBlocks } from '../../../types/finance/payment';
 
 import { keccakBytesHash } from '../../crypto/keccak-text';
 import { hexToBytes } from '../../../support/bytes/hex-bytes';
-import { HTLC, LIMITS } from '../../../config/constants';
+import { HTLC, LIMITS, resolveHtlcTimingProfile } from '../../../config/constants';
 import { safeStringify } from '../../serialization';
 import { encryptOpaqueHtlcBytes, type OpaqueHtlcCiphertext } from '../multi-recipient';
 import { decodeOnionLayer, encodeOnionLayer, type DecodedOnionLayer } from './onion';
@@ -31,6 +31,7 @@ export type HtlcEnvelopeBinding = Readonly<{
   tokenId: number;
   senderLockAmount: bigint;
   blockTimeMs: number | undefined;
+  chainId?: number | undefined;
   timelock: bigint;
   revealBeforeHeight: number;
 }>;
@@ -121,9 +122,9 @@ const contextAt = (
   hashlock: binding.hashlock,
   tokenId: binding.tokenId,
   amount: inboundAmountAt(route, hopIndex, binding.senderLockAmount, hopForwardAmounts),
-  timelock: binding.timelock - BigInt(hopIndex - 1) * BigInt(HTLC.MIN_TIMELOCK_DELTA_MS),
+  timelock: binding.timelock - BigInt(hopIndex - 1) * BigInt(resolveHtlcTimingProfile(binding.chainId).minTimelockDeltaMs),
   revealBeforeHeight: binding.revealBeforeHeight
-    - (hopIndex - 1) * paymentRevealHeightDeltaBlocks(binding.blockTimeMs),
+    - (hopIndex - 1) * paymentRevealHeightDeltaBlocks(binding.blockTimeMs, binding.chainId),
 });
 
 /**

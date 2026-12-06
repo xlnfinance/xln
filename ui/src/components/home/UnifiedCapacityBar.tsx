@@ -123,10 +123,10 @@ export function UnifiedCapacityBar({
         {proMode ? (
           <span
             className="rcpan-tag"
-            title="Protocol X-Ray: bilateral RCPAN state-channel capacity scale (−L_left ≤ Δ ≤ C + L_right)"
+            title="Bilateral RCPAN state-channel capacity scale (−L_left ≤ Δ ≤ C + L_right)"
             data-testid="rcpan-xray-tag"
           >
-            X-Ray · RCPAN · Δ
+            RCPAN · Δ
           </span>
         ) : (
           <span className="rcpan-tag simple" title="Instant send and receive balance capacity">

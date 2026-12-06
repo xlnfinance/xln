@@ -175,6 +175,9 @@ const decodeInboundPayload = (
   if (localBoardAuthority && localBoardAuthority.entityId !== worker.ownerEntityId) {
     throw new Error('TS_ACCOUNT_WORKER_INBOUND_LOCAL_BOARD_ENTITY');
   }
+  const chainId = input['chainId'] === undefined
+    ? undefined
+    : requireInteger(input['chainId'], 'TS_ACCOUNT_WORKER_INBOUND_CHAIN_ID', 0);
   return {
     phase: 'inbound',
     needShardRoot: requireBoolean(
@@ -186,6 +189,7 @@ const decodeInboundPayload = (
       'TS_ACCOUNT_WORKER_INBOUND_OWNING_ENTITY_IS_HUB',
     ),
     frameId, restorePrevious, entityTimestamp, finalizedJHeight, inputs,
+    ...(chainId !== undefined ? { chainId } : {}),
     ...(localBoardAuthority ? { localBoardAuthority } : {}),
     ...(extraCertifiedBoards.length > 0 ? { extraCertifiedBoards } : {}),
   };

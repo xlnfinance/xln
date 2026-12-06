@@ -49,6 +49,7 @@ export type TsApplyAccountInputsRequest = Readonly<{
   finalizedJHeight: number;
   /** Mirrors the sequential Account transition's hub-role policy exactly. */
   owningEntityIsHub: boolean;
+  chainId?: number | undefined;
   localBoardAuthority?: TsAccountWorkerCertifiedBoard;
   extraCertifiedBoards?: readonly TsAccountWorkerCertifiedBoard[];
   inputs: readonly Readonly<{
@@ -199,6 +200,7 @@ export type TsAccountWorkerInboundPayload = Readonly<{
   entityTimestamp: number;
   finalizedJHeight: number;
   owningEntityIsHub: boolean;
+  chainId?: number | undefined;
   localBoardAuthority?: TsAccountWorkerCertifiedBoard;
   extraCertifiedBoards?: readonly TsAccountWorkerCertifiedBoard[];
   inputs: readonly Readonly<{

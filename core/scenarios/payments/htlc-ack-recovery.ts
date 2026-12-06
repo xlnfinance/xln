@@ -222,14 +222,14 @@ export async function htlcAckRecovery(runtimeReplica: RuntimeReplica): Promise<R
     await pinScenarioJurisdictionUnix(restored, adapter, Math.floor(wakeAt / 1_000));
     await pumpRecoveryActors(
       [hub, bob],
-      () => recoveryReplica(hub).state.jBatchState?.batch.disputeStarts.length === 1,
-      'draft upstream dispute',
+      () => recoveryReplica(hub).state.accounts.get(alice.id)?.status === 'disputed',
+      'auto-broadcast upstream dispute',
     );
-    const draft = recoveryReplica(hub).state.jBatchState?.batch.disputeStarts;
-    assert(draft?.length === 1, 'deadline must draft exactly one real dispute', restored);
-    await processRuntime(restored, [
-      { entityId: hub.id, signerId: hub.signer, entityTxs: [{ type: 'j_broadcast', data: {} }] },
-    ]);
+    assert(
+      (recoveryReplica(hub).state.jBatchState?.batch.disputeStarts.length ?? 0) === 0,
+      'S1-3 deadline must auto-broadcast the drafted dispute without leaving an unsent draft',
+      restored,
+    );
     for (let i = 0; i < 25; i++) {
       await adapter.pollNow();
       await processRuntime(restored);

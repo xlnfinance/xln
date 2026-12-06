@@ -221,3 +221,80 @@ test('authenticated user-to-user relay delivers only the destination-bound signe
     relay.close();
   }
 });
+
+test('heartbeat profile refresh does not re-fire readiness for an unchanged deliverable peer route', async () => {
+  const sourceSeed = 'p2p-heartbeat-source';
+  const targetSeed = 'p2p-heartbeat-target';
+  const migratedSeed = 'p2p-heartbeat-migrated';
+  const source = createEmptyEnv(sourceSeed, 1);
+  const targetRuntimeId = deriveSignerAddressSync(targetSeed, '1').toLowerCase();
+  const migratedRuntimeId = deriveSignerAddressSync(migratedSeed, '1').toLowerCase();
+  source.runtimeId = deriveSignerAddressSync(sourceSeed, '1').toLowerCase();
+  const entityId = deriveSingleSignerFixtureEntityId(targetSeed);
+  const relay = startStandaloneRelayServer({ host: '127.0.0.1', port: 0, serverId: 'heartbeat-readiness-test' });
+  const p2p = new RuntimeP2P({
+    env: source,
+    runtimeId: source.runtimeId,
+    relayUrls: [`ws://127.0.0.1:${relay.server.port}`],
+    onEntityInputs: () => {},
+    onGossipProfiles: () => {},
+  });
+  const changes: Array<{ runtimeId: string; ready: boolean }> = [];
+  p2p.onDeliveryReadyChange((runtimeId, ready) => {
+    changes.push({ runtimeId, ready });
+  });
+  try {
+    p2p.connect();
+    await waitFor(() => p2p.isConnected());
+    const initial = certifySingleSignerProfileFixture(
+      buildCryptographicProfileFixture({
+        entityId,
+        signingSeed: targetSeed,
+        name: 'endpointless peer',
+        isHub: false,
+        runtimeId: targetRuntimeId,
+        runtimeEncPubKey: pubKeyToHex(deriveEncryptionKeyPair(targetSeed).publicKey),
+        lastUpdated: 1_000,
+      }),
+      targetSeed,
+    );
+    await p2p.admitSharedProfiles([initial]);
+    expect(changes).toEqual([{ runtimeId: targetRuntimeId, ready: true }]);
+
+    const heartbeat = certifySingleSignerProfileFixture(
+      buildCryptographicProfileFixture({
+        entityId,
+        signingSeed: targetSeed,
+        name: 'endpointless peer',
+        isHub: false,
+        runtimeId: targetRuntimeId,
+        runtimeEncPubKey: pubKeyToHex(deriveEncryptionKeyPair(targetSeed).publicKey),
+        lastUpdated: 2_000,
+      }),
+      targetSeed,
+    );
+    await p2p.admitSharedProfiles([heartbeat]);
+    expect(changes).toEqual([{ runtimeId: targetRuntimeId, ready: true }]);
+
+    const migrated = certifySingleSignerProfileFixture(
+      buildCryptographicProfileFixture({
+        entityId,
+        signingSeed: targetSeed,
+        name: 'endpointless peer',
+        isHub: false,
+        runtimeId: migratedRuntimeId,
+        runtimeEncPubKey: pubKeyToHex(deriveEncryptionKeyPair(migratedSeed).publicKey),
+        lastUpdated: 3_000,
+      }),
+      targetSeed,
+    );
+    await p2p.admitSharedProfiles([migrated]);
+    expect(changes).toEqual([
+      { runtimeId: targetRuntimeId, ready: true },
+      { runtimeId: migratedRuntimeId, ready: true },
+    ]);
+  } finally {
+    await p2p.closeAndWait();
+    relay.close();
+  }
+});

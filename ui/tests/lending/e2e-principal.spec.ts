@@ -66,6 +66,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await expect(page.getByTestId('lend-submit')).toBeEnabled();
     await page.getByTestId('lend-submit').click();
     await expect.poll(async () => (await readPools(page, lenderIds)).map(pool => pool.principal)).toEqual(['5000000']);
+    await expect(page.getByTestId('tour')).toHaveAttribute('data-step', 'borrow');
     await home(page);
     await expect(page.getByTestId('home-total')).toContainText('100.00');
     // Exhaust the saver's incoming capacity without changing the bank's debt.
