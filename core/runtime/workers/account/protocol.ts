@@ -273,6 +273,7 @@ export type TsAccountWorkerCommittedHankoRow = Readonly<{
 
 export type TsAccountWorkerInstallHankosPayload = Readonly<{
   entityHeight: number;
+  expectedAccountsRoot?: string;
   rows: readonly TsAccountWorkerCommittedHankoRow[];
 }>;
 

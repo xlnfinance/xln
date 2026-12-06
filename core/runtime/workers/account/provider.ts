@@ -422,6 +422,8 @@ export class TsAccountWorkerAuthority {
       executeEntityBooksBatch: input => this.#executeBooks(input),
       executeAccountOutboundBatch: batch => this.#executeOutbound(batch),
       installCommittedAccountHankos: request => this.#installCommittedAccountHankos(request),
+      hasMatchingAccountsRoot: (ownerEntityId, ownerSignerId, expectedAccountsRoot) =>
+        this.#hasMatchingAccountsRoot(ownerEntityId, ownerSignerId, expectedAccountsRoot),
     };
   }
 
@@ -451,6 +453,18 @@ export class TsAccountWorkerAuthority {
     await coordinator.applyBookIntents(input.request.entityState, input.request.slots);
   }
 
+  async #hasMatchingAccountsRoot(
+    ownerEntityId: string,
+    ownerSignerId: string,
+    expectedAccountsRoot: string,
+  ): Promise<boolean> {
+    const ownerReplicaKey = entityReplicaKey(ownerEntityId, ownerSignerId);
+    const coordinatorPromise = this.#coordinators.get(ownerReplicaKey);
+    if (coordinatorPromise === undefined) return true;
+    const coordinator = await coordinatorPromise;
+    return coordinator.currentAccountsRoot() === expectedAccountsRoot.trim().toLowerCase();
+  }
+
   async #installCommittedAccountHankos(
     request: import('../../../entity/runtime-context').AccountAuthorityCommittedHankosRequest
       & Readonly<{ ownerSignerId: string }>,
@@ -477,6 +491,7 @@ export class TsAccountWorkerAuthority {
     });
     await coordinator.installCommittedAccountHankos({
       entityHeight: request.entityHeight,
+      expectedAccountsRoot: request.entityState.accounts.rootHash(),
       rows,
     });
   }

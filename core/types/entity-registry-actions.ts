@@ -29,7 +29,7 @@ export type EntityRegistryActionPayload =
       kind: 'cancelPendingAction';
       cancel: {
         cancelledActionHash: string;
-        cancelledActionKind: 0 | 1 | 2;
+        cancelledActionKind: 0 | 1 | 2 | 3;
       };
     }>;
 
@@ -126,13 +126,13 @@ export type EntityRegistryActionExecutedData = {
   entityId: string;
   actionNonce: string | bigint;
   actionHash: string;
-  actionKind: 0 | 1 | 2;
+  actionKind: 0 | 1 | 2 | 3;
 };
 
 export type EntityRegistryActionCancelledData = {
   entityId: string;
   actionNonce: string | bigint;
   cancelledActionHash: string;
-  cancelledActionKind: 0 | 1 | 2;
+  cancelledActionKind: 0 | 1 | 2 | 3;
   cancelHash: string;
 };

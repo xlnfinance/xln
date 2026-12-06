@@ -77,6 +77,8 @@ export interface AccountAuthorityEntityStageCapability extends AccountAuthorityE
   recordAccountEnvelopeUpdate(accountId: string, update: AccountEnvelopeUpdate): void;
   prepareEntityAccountOutbound(request: AccountAuthorityFrameOutboundRequest): Promise<void>;
   finishEntityAccountFrame(): void;
+  discardFinishedAttempt?(): Promise<void>;
+  hasMatchingAccountsRoot?(expectedAccountsRoot: string): Promise<boolean>;
   installCommittedAccountHankos(request: AccountAuthorityCommittedHankosRequest): Promise<void>;
 }
 

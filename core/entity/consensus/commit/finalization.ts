@@ -32,6 +32,7 @@ import {
   attachHankoWitnessesToState,
 } from '../input/hanko-witness';
 import { touchedAccountIdsForHankoAttachment } from '../account/touched-accounts';
+import { replayCommitFrame } from './catch-up';
 import {
   commitEntityConsensusInput,
   rejectEntityConsensusInput,
@@ -294,8 +295,22 @@ export const finalizeCommitNotification = async (
     options.localCommitHankos,
   );
   if (!proof.accepted) return proof.result;
-  await attachCommitProofsAndOutputs(context, frame, execution, proof.hankos);
-  installCommittedState(context, frame, execution, proof.hankos);
+  let committedExecution = execution;
+  const stage = env.accountAuthorityEntityStage;
+  const expectedAccountsRoot = execution.state.accounts.rootHash();
+  if (stage?.hasMatchingAccountsRoot && !(await stage.hasMatchingAccountsRoot(expectedAccountsRoot))) {
+    const resolved = await replayCommitFrame(context, frame);
+    if (resolved.kind === 'result') return resolved.result;
+    const replayedAccountsRoot = resolved.execution.state.accounts.rootHash();
+    if (replayedAccountsRoot !== expectedAccountsRoot) {
+      throw new Error(
+        `ENTITY_COMMIT_WORKER_REPLAY_ROOT_MISMATCH:${expectedAccountsRoot}:${replayedAccountsRoot}`,
+      );
+    }
+    committedExecution = resolved.execution;
+  }
+  await attachCommitProofsAndOutputs(context, frame, committedExecution, proof.hankos);
+  installCommittedState(context, frame, committedExecution, proof.hankos);
   // Runtime persists the exact proposer-observed context committed by this
   // frame. A validator must never reconstruct it from its own live gossip.
   // Our own frame's context is already exclusively ours; no clone.

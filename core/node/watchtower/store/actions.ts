@@ -11,15 +11,20 @@ import {
 } from './db';
 import {
   decodeStoredActionReceipt,
+  decodeStoredBoardExpiryStartRecord,
   decodeStoredLookupDoc,
   decodeWatchtowerStoredValue,
 } from './decode';
 import type {
+  StoredBoardExpiryStartRecord,
   StoredTowerActionReceipt,
   StoredTowerMetaStats,
   WatchtowerStoreContext,
   WatchtowerStoreStats,
 } from './types';
+
+const BOARD_EXPIRY_PREFIX = 'board_expiry:';
+const boardExpiryKey = (lookupKey: string): string => `${BOARD_EXPIRY_PREFIX}${normalizeLookupKey(lookupKey)}`;
 
 const complaintKey = (context: WatchtowerStoreContext): string => `complaint:${context.now()}:${randomUUID()}`;
 
@@ -111,6 +116,83 @@ export const listActionReceipts = async (
   return receipts;
 };
 
+export const upsertBoardExpiryStart = async (
+  context: WatchtowerStoreContext,
+  record: StoredBoardExpiryStartRecord,
+): Promise<StoredBoardExpiryStartRecord> => {
+  await ensureWatchtowerStoreOpen(context);
+  const normalizedKey = normalizeLookupKey(record.lookupKey);
+  const dbKey = boardExpiryKey(normalizedKey);
+  try {
+    const rawExisting = await context.db.get(dbKey);
+    if (rawExisting) {
+      const existing = decodeWatchtowerStoredValue(
+        'board-expiry',
+        dbKey,
+        rawExisting,
+        value => decodeStoredBoardExpiryStartRecord(value, normalizedKey),
+      );
+      if (
+        record.appointmentSequence < existing.appointmentSequence
+        || (
+          record.appointmentSequence === existing.appointmentSequence
+          && record.ownerSignedAt < existing.ownerSignedAt
+        )
+      ) {
+        throw new Error(
+          `TOWER_BOARD_EXPIRY_STALE:${record.appointmentSequence}:${existing.appointmentSequence}`,
+        );
+      }
+    }
+  } catch (error) {
+    const isNotFound = (error as { code?: string })?.code === 'LEVEL_NOT_FOUND';
+    if (!isNotFound) throw error;
+  }
+  const stored: StoredBoardExpiryStartRecord = {
+    ...record,
+    lookupKey: normalizedKey,
+    runtimeId: record.runtimeId.trim().toLowerCase(),
+    depositoryAddress: record.depositoryAddress.trim().toLowerCase(),
+    watchedEntityId: record.watchedEntityId.trim().toLowerCase(),
+    counterentity: record.counterentity.trim().toLowerCase(),
+    retiredBoardHash: record.retiredBoardHash.trim().toLowerCase(),
+    updatedAt: context.now(),
+  };
+  await context.db.put(dbKey, serializeTaggedJson(stored));
+  invalidateWatchtowerStats(context);
+  return stored;
+};
+
+export const listBoardExpiryStarts = async (
+  context: WatchtowerStoreContext,
+  lookupKey?: string,
+): Promise<StoredBoardExpiryStartRecord[]> => {
+  await ensureWatchtowerStoreOpen(context);
+  if (lookupKey !== undefined) {
+    const normalizedKey = normalizeLookupKey(lookupKey);
+    const dbKey = boardExpiryKey(normalizedKey);
+    try {
+      const raw = await context.db.get(dbKey);
+      return raw
+        ? [decodeWatchtowerStoredValue('board-expiry', dbKey, raw, value => decodeStoredBoardExpiryStartRecord(value, normalizedKey))]
+        : [];
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'LEVEL_NOT_FOUND') return [];
+      throw error;
+    }
+  }
+  const records: StoredBoardExpiryStartRecord[] = [];
+  for await (const [key, raw] of context.db.iterator({
+    gte: BOARD_EXPIRY_PREFIX,
+    lte: `${BOARD_EXPIRY_PREFIX}\xff`,
+  })) {
+    records.push(
+      decodeWatchtowerStoredValue('board-expiry', String(key), String(raw), decodeStoredBoardExpiryStartRecord),
+    );
+  }
+  return records;
+};
+
 export const getStats = async (context: WatchtowerStoreContext): Promise<WatchtowerStoreStats> => {
   await ensureWatchtowerStoreOpen(context);
   const currentTime = context.now();
@@ -138,7 +220,12 @@ export const getStats = async (context: WatchtowerStoreContext): Promise<Watchto
 
 const collectExpiredKeys = async (context: WatchtowerStoreContext, cutoff: number): Promise<string[]> => {
   const keys: string[] = [];
-  for await (const [key] of context.db.iterator()) {
+  for await (const [key, raw] of context.db.iterator()) {
+    if (key.startsWith(BOARD_EXPIRY_PREFIX)) {
+      const record = decodeWatchtowerStoredValue('board-expiry', String(key), String(raw), decodeStoredBoardExpiryStartRecord);
+      if (record.updatedAt < cutoff) keys.push(key);
+      continue;
+    }
     const parts = String(key).split(':');
     const timestamp = key.startsWith('action:')
       ? Number(parts[2] || 0)

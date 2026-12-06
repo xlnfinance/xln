@@ -240,6 +240,10 @@ export class TsAccountWorkerCoordinator {
     return this.#rootTree.root;
   }
 
+  currentAccountsRoot(): string {
+    return this.#rootTree.root;
+  }
+
   /** Roll back a recoverably rejected Entity fitting attempt to its exact Account parent. */
   async discardAccountFrame(frameIdInput: string): Promise<void> {
     const frameId = requireWorkerFrameId(frameIdInput);
@@ -309,6 +313,12 @@ export class TsAccountWorkerCoordinator {
     this.#assertUsable();
     if (this.#openFrameId !== null) {
       throw new Error(`TS_ACCOUNT_WORKER_HANKO_FRAME_OPEN:${this.#openFrameId}`);
+    }
+    if (input.expectedAccountsRoot !== undefined) {
+      const expected = input.expectedAccountsRoot.trim().toLowerCase();
+      if (this.#rootTree.root !== expected) {
+        throw new Error(`TS_ACCOUNT_WORKER_HANKO_ROOT_MISMATCH:${expected}:${this.#rootTree.root}`);
+      }
     }
     this.#candidateFrameId = null;
     this.#lastAttemptContext = null;

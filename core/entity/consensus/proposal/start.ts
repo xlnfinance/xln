@@ -505,7 +505,10 @@ const fitAndApplyEntityProposal = async (
     throw error;
   });
   profile.checkpoint('frameApply');
-  if (!shouldKeepPreparedEntityFrame(selection, applied.accountsToProposeFramesCount)) return null;
+  if (!shouldKeepPreparedEntityFrame(selection, applied.accountsToProposeFramesCount)) {
+    await env.accountAuthorityEntityStage?.discardFinishedAttempt?.();
+    return null;
+  }
   return {
     txs: selection.proposalTxs,
     entityContext: fitted.entityContext,

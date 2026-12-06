@@ -88,6 +88,11 @@ export type AccountAuthorityEntityStageProvider = Readonly<{
   installCommittedAccountHankos?(
     input: AccountAuthorityCommittedHankosRequest & Readonly<{ ownerSignerId: string }>,
   ): Promise<void>;
+  hasMatchingAccountsRoot?(
+    ownerEntityId: string,
+    ownerSignerId: string,
+    expectedAccountsRoot: string,
+  ): Promise<boolean>;
 }>;
 
 type AccountAuthorityPreparedOutbound = Readonly<{
@@ -260,6 +265,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
   private applyAccountInputCount = 0;
   private proposeAccountFrameCount = 0;
   private frameOpened = false;
+  private frameFinished = false;
   private frameOutboundPrepared = false;
   private frameBooksExecuted = false;
   private inboundRequests: AccountAuthorityInboundBatchRequest[] = [];
@@ -286,6 +292,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
       occurrence: this.occurrence,
     });
     this.frameOpened = false;
+    this.frameFinished = false;
   }
 
   constructor(options: AccountAuthorityEntityStageOptions) {
@@ -320,6 +327,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
 
   private resetFrameQueues(): void {
     this.frameOpened = true;
+    this.frameFinished = false;
     this.frameOutboundPrepared = false;
     this.frameBooksExecuted = false;
     this.inboundRequests = [];
@@ -569,6 +577,26 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
       );
     }
     this.frameOpened = false;
+    this.frameFinished = true;
+  }
+
+  async discardFinishedAttempt(): Promise<void> {
+    if (!this.frameFinished) return;
+    await this.options.provider.discardEntityFrameAttempt({
+      ownerEntityId: this.ownerEntityId,
+      ownerSignerId: this.ownerSignerId,
+      occurrence: this.occurrence,
+    });
+    this.frameFinished = false;
+  }
+
+  async hasMatchingAccountsRoot(expectedAccountsRoot: string): Promise<boolean> {
+    if (!this.options.provider.hasMatchingAccountsRoot) return true;
+    return this.options.provider.hasMatchingAccountsRoot(
+      this.ownerEntityId,
+      this.ownerSignerId,
+      expectedAccountsRoot,
+    );
   }
 
   async installCommittedAccountHankos(request: AccountAuthorityCommittedHankosRequest): Promise<void> {
@@ -577,6 +605,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
         `ACCOUNT_AUTHORITY_COMMITTED_HANKO_OWNER_MISMATCH:${this.ownerEntityId}:${request.ownerEntityId}`,
       );
     }
+    this.frameFinished = false;
     await this.options.provider.installCommittedAccountHankos?.({
       ...request,
       ownerSignerId: this.ownerSignerId,

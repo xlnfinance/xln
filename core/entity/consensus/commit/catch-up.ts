@@ -128,7 +128,7 @@ const validateReplayedCommitments = (
   return { kind: 'valid', authorityRoot, replayedHash, stateRoot };
 };
 
-const replayCommitFrame = async (
+export const replayCommitFrame = async (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
 ): Promise<CommitExecutionResolution> => {
@@ -172,6 +172,7 @@ const replayCommitFrame = async (
     accountJClaimNodeChanges,
   } = applied;
   if (!entityFrameEventsEqual(events, frame.events)) {
+    await env.accountAuthorityEntityStage?.discardFinishedAttempt?.();
     return {
       kind: 'result',
       result: rejectEntityConsensusInput(context, 'COMMIT_FRAME_EVENTS_MISMATCH'),
@@ -187,7 +188,10 @@ const replayCommitFrame = async (
       expectedCommittedLeaderState(workingReplica.state, frame),
   };
   const commitments = validateReplayedCommitments(context, frame, state);
-  if (commitments.kind === 'result') return commitments;
+  if (commitments.kind === 'result') {
+    await env.accountAuthorityEntityStage?.discardFinishedAttempt?.();
+    return commitments;
+  }
   const { replayedHash } = commitments;
   const hashesToSign = buildEntityHashesToSign(
     workingReplica.state.entityId,

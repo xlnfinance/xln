@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { expect } from "chai";
 import hre from "hardhat";
 const require = createRequire(import.meta.url);
-const { resolveInitialFoundationBoard } = require("../../scripts/foundation-hanko.cjs");
+const { buildFoundationTokenListing, parseFoundationBoardSpec, resolveInitialFoundationBoard } = require("../../scripts/foundation-hanko.cjs");
 const { ethers } = await hre.network.getOrCreate("hardhat");
 const FOUNDATION_PRIVATE_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 const FOUNDATION_ID = ethers.zeroPadValue(ethers.toBeHex(1), 32);
@@ -411,6 +411,7 @@ describe("EntityRegistry with Automatic Governance", function () {
         "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6", // carol (#3)
       ];
       const previousEnv = process.env.XLN_FOUNDATION_BOARD_JSON;
+      const previousSignerKeys = process.env.XLN_FOUNDATION_SIGNER_KEYS;
       process.env.XLN_FOUNDATION_BOARD_JSON = JSON.stringify({
         votingThreshold: 2,
         entityIds: [founder1.address, founder2.address, founder3.address],
@@ -420,8 +421,10 @@ describe("EntityRegistry with Automatic Governance", function () {
         dividendChangeDelay: 0,
       });
       let initialBoard;
+      let boardSpec;
       try {
         initialBoard = resolveInitialFoundationBoard(ethers, hotDeployer.address);
+        boardSpec = parseFoundationBoardSpec(ethers, hotDeployer.address);
       } finally {
         if (previousEnv === undefined) delete process.env.XLN_FOUNDATION_BOARD_JSON;
         else process.env.XLN_FOUNDATION_BOARD_JSON = previousEnv;
@@ -491,6 +494,68 @@ describe("EntityRegistry with Automatic Governance", function () {
         registry.connect(hotDeployer).foundationRegisterEntity(targetBoard, customArticles, twoOfThree, actionNonce),
       ).to.emit(registry, "EntityRegistered");
       expect(await registry.nextNumber()).to.equal(3n);
+
+      // Deploy Depository + ERC20Mock and verify 2-of-3 Foundation USDT listing via buildFoundationTokenListing.
+      const Court = await ethers.getContractFactory("Court");
+      const DepositoryBounds = await ethers.getContractFactory("DepositoryBounds");
+      const HashLadderRegistry = await ethers.getContractFactory("HashLadderRegistry");
+      const NftCustody = await ethers.getContractFactory("NftCustody");
+      const ClauseEvaluator = await ethers.getContractFactory("ClauseEvaluator");
+      const courtLib = await (await Court.deploy()).waitForDeployment();
+      const boundsLib = await (await DepositoryBounds.deploy()).waitForDeployment();
+      const ladderLib = await (await HashLadderRegistry.deploy()).waitForDeployment();
+      const nftLib = await (await NftCustody.deploy()).waitForDeployment();
+      const evalContract = await (await ClauseEvaluator.deploy()).waitForDeployment();
+      const Depository = await ethers.getContractFactory("Depository", {
+        libraries: {
+          Court: await courtLib.getAddress(),
+          DepositoryBounds: await boundsLib.getAddress(),
+          HashLadderRegistry: await ladderLib.getAddress(),
+          NftCustody: await nftLib.getAddress(),
+        },
+      });
+      const depository = await (await Depository.connect(hotDeployer).deploy(
+        await registry.getAddress(),
+        await evalContract.getAddress(),
+      )).waitForDeployment();
+      const ERC20Mock = await ethers.getContractFactory("ERC20Mock");
+      const usdt = await (await ERC20Mock.deploy("Tether USD", "USDT", 6, 1_000_000n)).waitForDeployment();
+      const chainId = (await ethers.provider.getNetwork()).chainId;
+      const depositoryAddr = await depository.getAddress();
+      const usdtAddr = await usdt.getAddress();
+      const registryAddr = await registry.getAddress();
+      const listingNonce = await registry.entityActionNonces(FOUNDATION_ID);
+
+      process.env.XLN_FOUNDATION_SIGNER_KEYS = `${founderPks[0]},${founderPks[2]}`;
+      let multiListing;
+      try {
+        multiListing = buildFoundationTokenListing(ethers, {
+          chainId,
+          entityRegistryAddress: registryAddr,
+          foundationNonce: listingNonce,
+          depository: depositoryAddr,
+          tokenType: 0,
+          contractAddress: usdtAddr,
+          externalTokenId: 0,
+          board: boardSpec,
+        });
+      } finally {
+        if (previousSignerKeys === undefined) delete process.env.XLN_FOUNDATION_SIGNER_KEYS;
+        else process.env.XLN_FOUNDATION_SIGNER_KEYS = previousSignerKeys;
+      }
+
+      await expect(
+        registry.connect(hotDeployer).foundationRegisterExternalToken(
+          depositoryAddr,
+          0,
+          usdtAddr,
+          0,
+          multiListing.hankoData,
+          multiListing.actionNonce,
+        ),
+      ).to.emit(depository, "TokenRegistered");
+      expect(await depository.getTokensLength()).to.equal(2n);
+      expect((await depository._tokens(1n)).contractAddress).to.equal(usdtAddr);
     });
   });
 

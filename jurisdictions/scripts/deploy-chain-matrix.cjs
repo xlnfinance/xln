@@ -7,6 +7,7 @@ const path = require('node:path');
 const {
   buildFoundationTokenListing,
   foundationEntityId,
+  parseFoundationBoardSpec,
   resolveInitialFoundationBoard,
 } = require('./foundation-hanko.cjs');
 const { broadcastTronTransaction } = require('../../core/jurisdiction/adapter/operations/tron-broadcast.ts');
@@ -472,6 +473,10 @@ const deployTron = async (chain, options) => {
     );
   const foundationRecipient = tronWeb.defaultAddress.base58;
   const { ethers: tronBoardEthers } = require('ethers');
+  const tronBoardSpec = parseFoundationBoardSpec(
+    tronBoardEthers,
+    tronAddressInfo(tronWeb, foundationRecipient).evm,
+  );
   const initialFoundationBoard = resolveInitialFoundationBoard(
     tronBoardEthers,
     tronAddressInfo(tronWeb, foundationRecipient).evm,
@@ -528,6 +533,7 @@ const deployTron = async (chain, options) => {
       contractAddress: address.evm,
       externalTokenId: 0,
       privateKey,
+      board: tronBoardSpec,
     });
     const actionHash = await entityRegistryContract
       .computeFoundationActionHash(

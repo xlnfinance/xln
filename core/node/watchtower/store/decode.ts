@@ -6,6 +6,7 @@ import type {
   TowerReceiptV1,
 } from '../../storage/recovery/bundle/types';
 import type {
+  StoredBoardExpiryStartRecord,
   StoredLookupDoc,
   StoredTowerActionReceipt,
   StoredTowerMetaStats,
@@ -15,7 +16,7 @@ import {
   requireExactBoundaryKeys,
 } from '../../../protocol/boundary-validation';
 
-export type WatchtowerStoredSchema = 'lookup' | 'action-receipt' | 'meta-stats';
+export type WatchtowerStoredSchema = 'lookup' | 'action-receipt' | 'meta-stats' | 'board-expiry';
 
 /**
  * LevelDB corruption must identify both the physical key and the schema that
@@ -228,7 +229,7 @@ export const decodeStoredActionReceipt = (raw: string): StoredTowerActionReceipt
       'status',
       'createdAt',
     ],
-    ['txHash', 'blockNumber', 'error'],
+    ['payloadDigest', 'txHash', 'blockNumber', 'error'],
     'TOWER_STORED_ACTION_FIELDS_INVALID',
   );
   const towerMode = normalizeTowerModeV1(receipt['towerMode']);
@@ -236,7 +237,8 @@ export const decodeStoredActionReceipt = (raw: string): StoredTowerActionReceipt
   if (status !== 'pending' && status !== 'submitted' && status !== 'skipped' && status !== 'error') {
     throw new Error('TOWER_STORED_ACTION_STATUS_INVALID');
   }
-  if (receipt['actionKind'] !== 'counter_dispute_only') {
+  const actionKind = receipt['actionKind'];
+  if (actionKind !== 'counter_dispute_only' && actionKind !== 'board_expiry_start') {
     throw new Error('TOWER_STORED_ACTION_KIND_INVALID');
   }
   for (const field of ['id', 'lookupKey', 'runtimeId', 'triggerHint'] as const) {
@@ -245,8 +247,10 @@ export const decodeStoredActionReceipt = (raw: string): StoredTowerActionReceipt
   safeInt(receipt['appointmentSequence'], 'TOWER_STORED_ACTION_SEQUENCE_INVALID');
   safeInt(receipt['createdAt'], 'TOWER_STORED_ACTION_CREATED_AT_INVALID');
   optionalSafeInt(receipt['blockNumber'], 'TOWER_STORED_ACTION_BLOCK_INVALID');
+  const payloadDigest = receipt['payloadDigest'];
   const txHash = receipt['txHash'];
   const error = receipt['error'];
+  if (payloadDigest !== undefined) text(payloadDigest, 'TOWER_STORED_ACTION_PAYLOAD_DIGEST_INVALID');
   if (txHash !== undefined) text(txHash, 'TOWER_STORED_ACTION_TX_HASH_INVALID');
   if (error !== undefined && typeof error !== 'string') {
     throw new Error('TOWER_STORED_ACTION_ERROR_INVALID');
@@ -256,9 +260,10 @@ export const decodeStoredActionReceipt = (raw: string): StoredTowerActionReceipt
     lookupKey: String(receipt['lookupKey']),
     runtimeId: String(receipt['runtimeId']),
     towerMode,
-    actionKind: 'counter_dispute_only',
+    actionKind,
     triggerHint: String(receipt['triggerHint']),
     appointmentSequence: Number(receipt['appointmentSequence']),
+    ...(payloadDigest === undefined ? {} : { payloadDigest: String(payloadDigest) }),
     status,
     createdAt: Number(receipt['createdAt']),
     ...(txHash === undefined ? {} : { txHash: String(txHash) }),
@@ -266,5 +271,128 @@ export const decodeStoredActionReceipt = (raw: string): StoredTowerActionReceipt
       ? {}
       : { blockNumber: Number(receipt['blockNumber']) }),
     ...(error === undefined ? {} : { error }),
+  };
+};
+
+const bytes32Lower = (value: unknown, code: string): string => {
+  const normalized = text(value, code).trim().toLowerCase();
+  if (!/^0x[0-9a-f]{64}$/.test(normalized)) throw new Error(code);
+  return normalized;
+};
+
+export const decodeStoredBoardExpiryStartRecord = (
+  raw: string,
+  expectedLookupKey?: string,
+): StoredBoardExpiryStartRecord => {
+  const doc = requireBoundaryRecord(deserializeTaggedJson(raw), 'TOWER_STORED_BOARD_EXPIRY_INVALID');
+  requireExactBoundaryKeys(
+    doc,
+    [
+      'lookupKey',
+      'runtimeId',
+      'ownerSignedAt',
+      'rpcUrl',
+      'chainId',
+      'depositoryAddress',
+      'watchedEntityId',
+      'counterentity',
+      'retiredBoardHash',
+      'expiryWindowSeconds',
+      'appointmentSequence',
+      'ownerAuthorizationHanko',
+      'initialProof',
+      'updatedAt',
+    ],
+    [],
+    'TOWER_STORED_BOARD_EXPIRY_FIELDS_INVALID',
+  );
+  const lookupKey = bytes32Lower(doc['lookupKey'], 'TOWER_STORED_BOARD_EXPIRY_LOOKUP_INVALID');
+  if (expectedLookupKey && lookupKey !== expectedLookupKey.toLowerCase()) {
+    throw new Error('TOWER_STORED_BOARD_EXPIRY_LOOKUP_MISMATCH');
+  }
+  const runtimeId = text(doc['runtimeId'], 'TOWER_STORED_BOARD_EXPIRY_RUNTIME_INVALID').trim().toLowerCase();
+  if (!/^0x[0-9a-f]{40}$/.test(runtimeId)) throw new Error('TOWER_STORED_BOARD_EXPIRY_RUNTIME_INVALID');
+  const ownerSignedAt = safeInt(doc['ownerSignedAt'], 'TOWER_STORED_BOARD_EXPIRY_SIGNED_AT_INVALID');
+  const rpcUrl = text(doc['rpcUrl'], 'TOWER_STORED_BOARD_EXPIRY_RPC_INVALID');
+  const chainId = safeInt(doc['chainId'], 'TOWER_STORED_BOARD_EXPIRY_CHAIN_INVALID');
+  if (chainId < 1) throw new Error('TOWER_STORED_BOARD_EXPIRY_CHAIN_INVALID');
+  const depositoryAddress = text(doc['depositoryAddress'], 'TOWER_STORED_BOARD_EXPIRY_DEPOSITORY_INVALID').trim().toLowerCase();
+  if (!/^0x[0-9a-f]{40}$/.test(depositoryAddress)) {
+    throw new Error('TOWER_STORED_BOARD_EXPIRY_DEPOSITORY_INVALID');
+  }
+  const watchedEntityId = bytes32Lower(doc['watchedEntityId'], 'TOWER_STORED_BOARD_EXPIRY_ENTITY_INVALID');
+  const counterentity = bytes32Lower(doc['counterentity'], 'TOWER_STORED_BOARD_EXPIRY_COUNTERENTITY_INVALID');
+  const retiredBoardHash = bytes32Lower(doc['retiredBoardHash'], 'TOWER_STORED_BOARD_EXPIRY_BOARD_INVALID');
+  const expiryWindowSeconds = safeInt(doc['expiryWindowSeconds'], 'TOWER_STORED_BOARD_EXPIRY_WINDOW_INVALID');
+  if (expiryWindowSeconds < 1 || expiryWindowSeconds > 7 * 86_400) {
+    throw new Error('TOWER_STORED_BOARD_EXPIRY_WINDOW_INVALID');
+  }
+  const appointmentSequence = safeInt(doc['appointmentSequence'], 'TOWER_STORED_BOARD_EXPIRY_SEQ_INVALID');
+  if (appointmentSequence < 1) throw new Error('TOWER_STORED_BOARD_EXPIRY_SEQ_INVALID');
+  const ownerAuthorizationHanko = text(doc['ownerAuthorizationHanko'], 'TOWER_STORED_BOARD_EXPIRY_HANKO_INVALID');
+  const updatedAt = safeInt(doc['updatedAt'], 'TOWER_STORED_BOARD_EXPIRY_UPDATED_AT_INVALID');
+
+  const proof = requireBoundaryRecord(doc['initialProof'], 'TOWER_STORED_BOARD_EXPIRY_PROOF_INVALID');
+  requireExactBoundaryKeys(
+    proof,
+    [
+      'counterentity',
+      'nonce',
+      'proposerIsLeft',
+      'proofbodyHash',
+      'initialProofbody',
+      'watchSeed',
+      'sig',
+      'starterInitialArguments',
+      'starterCounterArguments',
+      'starterCounterProofCommitment',
+    ],
+    [],
+    'TOWER_STORED_BOARD_EXPIRY_PROOF_FIELDS_INVALID',
+  );
+  const proofCounterentity = bytes32Lower(proof['counterentity'], 'TOWER_STORED_BOARD_EXPIRY_PROOF_COUNTER_INVALID');
+  if (proofCounterentity !== counterentity) {
+    throw new Error('TOWER_STORED_BOARD_EXPIRY_PROOF_COUNTER_MISMATCH');
+  }
+  const nonce = safeInt(proof['nonce'], 'TOWER_STORED_BOARD_EXPIRY_PROOF_NONCE_INVALID');
+  if (typeof proof['proposerIsLeft'] !== 'boolean') {
+    throw new Error('TOWER_STORED_BOARD_EXPIRY_PROOF_LEFT_INVALID');
+  }
+  const proofbodyHash = bytes32Lower(proof['proofbodyHash'], 'TOWER_STORED_BOARD_EXPIRY_PROOF_HASH_INVALID');
+  const initialProofbody = requireBoundaryRecord(proof['initialProofbody'], 'TOWER_STORED_BOARD_EXPIRY_PROOF_BODY_INVALID');
+  const watchSeed = bytes32Lower(proof['watchSeed'], 'TOWER_STORED_BOARD_EXPIRY_PROOF_SEED_INVALID');
+  const sig = text(proof['sig'], 'TOWER_STORED_BOARD_EXPIRY_PROOF_SIG_INVALID');
+  const starterInitialArguments = text(proof['starterInitialArguments'], 'TOWER_STORED_BOARD_EXPIRY_PROOF_ARGS_INVALID');
+  const starterCounterArguments = text(proof['starterCounterArguments'], 'TOWER_STORED_BOARD_EXPIRY_PROOF_CARGS_INVALID');
+  const starterCounterProofCommitment = bytes32Lower(
+    proof['starterCounterProofCommitment'],
+    'TOWER_STORED_BOARD_EXPIRY_PROOF_COMMIT_INVALID',
+  );
+  return {
+    lookupKey,
+    runtimeId,
+    ownerSignedAt,
+    rpcUrl,
+    chainId,
+    depositoryAddress,
+    watchedEntityId,
+    counterentity,
+    retiredBoardHash,
+    expiryWindowSeconds,
+    appointmentSequence,
+    ownerAuthorizationHanko,
+    initialProof: {
+      counterentity: proofCounterentity,
+      nonce,
+      proposerIsLeft: proof['proposerIsLeft'],
+      proofbodyHash,
+      initialProofbody,
+      watchSeed,
+      sig,
+      starterInitialArguments,
+      starterCounterArguments,
+      starterCounterProofCommitment,
+    },
+    updatedAt,
   };
 };

@@ -11,6 +11,7 @@ import {
   handleRecoveryDiscover,
   handleRecoveryState,
   handleTowerAppointment,
+  handleTowerBoardExpiry,
   handleTowerReceipt,
   handleTowerRestore,
   handleWatchtowerActions,
@@ -230,6 +231,12 @@ const handlePublicTowerRoute = async (
     const { enableLastResortAgent, allowedRpcUrls } = context.options;
     // A sweeping tower refuses an RPC it would refuse on every later sweep.
     return withCors(await handleTowerAppointment(request, store, enableLastResortAgent === true
+      ? rpcUrl => { assertWatchtowerRpcUrlAllowed(rpcUrl, allowedRpcUrls); }
+      : undefined));
+  }
+  if (pathname === '/api/tower/board-expiry' && request.method === 'PUT') {
+    const { enableLastResortAgent, allowedRpcUrls } = context.options;
+    return withCors(await handleTowerBoardExpiry(request, store, enableLastResortAgent === true
       ? rpcUrl => { assertWatchtowerRpcUrlAllowed(rpcUrl, allowedRpcUrls); }
       : undefined));
   }

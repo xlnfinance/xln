@@ -32,14 +32,43 @@ export type StoredTowerActionReceipt = {
   lookupKey: string;
   runtimeId: string;
   towerMode: TowerModeV1;
-  actionKind: 'counter_dispute_only';
+  actionKind: 'counter_dispute_only' | 'board_expiry_start';
   triggerHint: string;
   appointmentSequence: number;
+  payloadDigest?: string;
   txHash?: string;
   status: 'pending' | 'submitted' | 'skipped' | 'error';
   blockNumber?: number;
   error?: string;
   createdAt: number;
+};
+
+export type StoredBoardExpiryStartRecord = {
+  lookupKey: string;
+  runtimeId: string;
+  ownerSignedAt: number;
+  rpcUrl: string;
+  chainId: number;
+  depositoryAddress: string;
+  watchedEntityId: string;
+  counterentity: string;
+  retiredBoardHash: string;
+  expiryWindowSeconds: number;
+  appointmentSequence: number;
+  ownerAuthorizationHanko: string;
+  initialProof: {
+    counterentity: string;
+    nonce: number;
+    proposerIsLeft: boolean;
+    proofbodyHash: string;
+    initialProofbody: Record<string, unknown>;
+    watchSeed: string;
+    sig: string;
+    starterInitialArguments: string;
+    starterCounterArguments: string;
+    starterCounterProofCommitment: string;
+  };
+  updatedAt: number;
 };
 
 export type LastResortTowerAppointment = {

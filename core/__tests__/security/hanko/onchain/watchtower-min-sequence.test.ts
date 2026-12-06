@@ -13,8 +13,9 @@ const DOMAIN = {
 } as const;
 
 describe('watchtower appointment fence (EntityRegistry.setWatchtowerMinSequence)', () => {
-  test('action kind 2 is cancellable on the shared entity action lane', () => {
+  test('action kinds 2 and 3 are cancellable on the shared entity action lane', () => {
     expect(ENTITY_REGISTRY_ACTION_KIND.watchtowerMinSequence).toBe(2);
+    expect(ENTITY_REGISTRY_ACTION_KIND.watchtowerPairMinSequence).toBe(3);
     const cancelledActionHash = `0x${'ab'.repeat(32)}`;
     expect(() => encodeCancelEntityRegistryActionHankoPayload(DOMAIN, {
       entityNumber: 42,
@@ -27,7 +28,13 @@ describe('watchtower appointment fence (EntityRegistry.setWatchtowerMinSequence)
       actionNonce: 4,
       cancelledActionHash,
       cancelledActionKind: 3,
-    })).toThrow('INVALID_HANKO_CANCELLED_ACTION_KIND:3');
+    })).not.toThrow();
+    expect(() => encodeCancelEntityRegistryActionHankoPayload(DOMAIN, {
+      entityNumber: 42,
+      actionNonce: 4,
+      cancelledActionHash,
+      cancelledActionKind: 4,
+    })).toThrow('INVALID_HANKO_CANCELLED_ACTION_KIND:4');
   });
 
   test('revoking minimum is one above the highest stored appointment sequence', () => {

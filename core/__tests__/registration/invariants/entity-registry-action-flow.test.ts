@@ -29,6 +29,7 @@ import {
   applyEntityRegistryActionCancelled,
   applyEntityRegistryActionExecuted,
 } from '../../../entity/tx/j-events-entity-registry-action';
+import { rawEventToJEvents } from '../../../jurisdiction/adapter/events/j-event-payloads';
 import { encodeBoard, hashBoard } from '../../../entity/factory';
 import { provisionTestEntityEncryptionKey } from '../../helpers/cross-j';
 import { buildQuorumHanko, verifyHankoForHash } from '../../../hanko/signing';
@@ -697,13 +698,49 @@ describe('EntityRegistry action flow', () => {
       actionHash: `0x${'33'.repeat(32)}`,
       actionKind: 2,
     }, 13);
-    expect(fixture.state.entityRegistryActionState?.confirmedNonce).toBe(3n);
+    applyEntityRegistryActionExecuted(fixture.state, {
+      entityId: fixture.state.entityId,
+      actionNonce: 4n,
+      actionHash: `0x${'44'.repeat(32)}`,
+      actionKind: 3,
+    }, 14);
+    expect(fixture.state.entityRegistryActionState?.confirmedNonce).toBe(4n);
     expect(() => applyEntityRegistryActionExecuted(fixture.state, {
       entityId: fixture.state.entityId,
-      actionNonce: 5n,
-      actionHash: `0x${'55'.repeat(32)}`,
+      actionNonce: 6n,
+      actionHash: `0x${'66'.repeat(32)}`,
       actionKind: 0,
-    }, 15)).toThrow('ENTITY_REGISTRY_ACTION_EVENT_NONCE_MISMATCH');
+    }, 16)).toThrow('ENTITY_REGISTRY_ACTION_EVENT_NONCE_MISMATCH');
+  });
+
+  test('decodes raw EntityRegistryActionExecuted with actionKind 3 and advances confirmedNonce', () => {
+    const fixture = setup('pair-min-sequence-event');
+    const hash3 = `0x${'33'.repeat(32)}`;
+    const hash4 = `0x${'44'.repeat(32)}`;
+    const normalized = rawEventToJEvents({
+      name: 'EntityRegistryActionExecuted',
+      blockNumber: 14,
+      args: {
+        entityId: fixture.state.entityId,
+        actionNonce: '1',
+        actionHash: hash3,
+        actionKind: 3,
+      },
+    }, fixture.state.entityId);
+    expect(normalized).toHaveLength(1);
+    const decoded = normalized[0];
+    if (decoded?.type !== 'EntityRegistryActionExecuted') {
+      throw new Error(`EXPECTED_EXECUTED_EVENT:${String(decoded?.type)}`);
+    }
+    expect(decoded.data.actionKind).toBe(3);
+    applyEntityRegistryActionExecuted(fixture.state, decoded.data, 14);
+    applyEntityRegistryActionExecuted(fixture.state, {
+      entityId: fixture.state.entityId,
+      actionNonce: 2n,
+      actionHash: hash4,
+      actionKind: 0,
+    }, 15);
+    expect(fixture.state.entityRegistryActionState?.confirmedNonce).toBe(2n);
   });
 
   test('materializes only a quorum-witnessed action as a durable post-commit attempt', async () => {

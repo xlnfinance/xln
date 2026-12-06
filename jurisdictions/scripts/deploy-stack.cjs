@@ -8,6 +8,7 @@ const { dirname } = require('node:path');
 const {
   buildFoundationTokenListing,
   foundationEntityId,
+  parseFoundationBoardSpec,
   resolveInitialFoundationBoard,
 } = require('./foundation-hanko.cjs');
 
@@ -43,7 +44,7 @@ const deploymentEvidence = async (contract, address, label) => {
   };
 };
 
-const registerFoundationToken = async (ethers, entityRegistry, depository, token, privateKey, fees) => {
+const registerFoundationToken = async (ethers, entityRegistry, depository, token, privateKey, board, fees) => {
   const listing = buildFoundationTokenListing(ethers, {
     chainId: (await entityRegistry.runner.provider.getNetwork()).chainId,
     entityRegistryAddress: await entityRegistry.getAddress(),
@@ -53,6 +54,7 @@ const registerFoundationToken = async (ethers, entityRegistry, depository, token
     contractAddress: token,
     externalTokenId: 0,
     privateKey,
+    board,
   });
   const actionHash = await entityRegistry.computeFoundationActionHash(
     await entityRegistry.FOUNDATION_REGISTER_TOKEN(),
@@ -221,14 +223,20 @@ async function main() {
   }
   // Depository.registerExternalToken is callable only by the EntityRegistry.
   // Listing goes through EntityRegistry.foundationRegisterExternalToken under a
-  // Foundation Hanko; at genesis the Foundation board is the 1-of-1
-  // foundationRecipient EOA, which must be this deployer to sign here.
-  if (foundationRecipient.toLowerCase() !== deployer.address.toLowerCase()) {
+  // Foundation Hanko matching either the 1-of-1 genesis EOA or the configured
+  // M-of-N Foundation board (XLN_FOUNDATION_SIGNER_KEYS / pre-signed Hankos).
+  const initialBoardSpec = parseFoundationBoardSpec(ethers, foundationRecipient);
+  const hasExternalFoundationAuth =
+    Boolean(String(process.env.XLN_FOUNDATION_SIGNER_KEYS || '').trim()) ||
+    Boolean(String(process.env.XLN_FOUNDATION_TOKEN_LISTING_HANKO_JSON || '').trim());
+  if (!initialBoardSpec.isCustom && !hasExternalFoundationAuth && foundationRecipient.toLowerCase() !== deployer.address.toLowerCase()) {
     throw new Error(
       `FOUNDATION_LISTING_SIGNER_MISMATCH:foundation=${foundationRecipient}:deployer=${deployer.address}`,
     );
   }
-  const foundationSignerKey = resolveFoundationSignerKey(ethers, deployer.address);
+  const foundationSignerKey = (!initialBoardSpec.isCustom && !hasExternalFoundationAuth)
+    ? resolveFoundationSignerKey(ethers, deployer.address)
+    : undefined;
   const foundationNonce = await entityRegistry.entityActionNonces(foundationEntityId(ethers));
   const stablecoinRegistration = await registerFoundationToken(
     ethers,
@@ -236,6 +244,7 @@ async function main() {
     depositoryAddr,
     stablecoinAddress,
     foundationSignerKey,
+    initialBoardSpec,
     await transactionFees(),
   );
   const stablecoinTokenId = (await depository.getTokensLength()) - 1n;
@@ -262,6 +271,7 @@ async function main() {
       depositoryAddr,
       address,
       foundationSignerKey,
+      initialBoardSpec,
       await transactionFees(),
     );
     const tokenId = (await depository.getTokensLength()) - 1n;

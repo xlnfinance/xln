@@ -1,11 +1,20 @@
 import type { TowerAppointmentV1 } from '../../storage/recovery/bundle/types';
 import { closeWatchtowerStore, createWatchtowerStoreContext } from './db';
 import { getLatest, getLatestReceipt, listLatestLastResortAppointments, upsertAppointment, upsertRecoveryArchive } from './appointments';
-import { appendActionReceipt, appendComplaint, getStats, listActionReceipts, pruneExpired } from './actions';
-import type { StoredTowerActionReceipt, WatchtowerStoreOptions } from './types';
+import {
+  appendActionReceipt,
+  appendComplaint,
+  getStats,
+  listActionReceipts,
+  listBoardExpiryStarts,
+  pruneExpired,
+  upsertBoardExpiryStart,
+} from './actions';
+import type { StoredBoardExpiryStartRecord, StoredTowerActionReceipt, WatchtowerStoreOptions } from './types';
 
 export type {
   LastResortTowerAppointment,
+  StoredBoardExpiryStartRecord,
   StoredTowerActionReceipt,
   WatchtowerStoreOptions,
 } from './types';
@@ -27,6 +36,8 @@ export const createWatchtowerStore = (options: WatchtowerStoreOptions = {}) => {
     listLatestLastResortAppointments: () => listLatestLastResortAppointments(context),
     appendActionReceipt: (receipt: StoredTowerActionReceipt) => appendActionReceipt(context, receipt),
     listActionReceipts: (lookupKey: string) => listActionReceipts(context, lookupKey),
+    upsertBoardExpiryStart: (record: StoredBoardExpiryStartRecord) => upsertBoardExpiryStart(context, record),
+    listBoardExpiryStarts: (lookupKey?: string) => listBoardExpiryStarts(context, lookupKey),
     appendComplaint: (payload: Record<string, unknown>) => appendComplaint(context, payload),
     getStats: () => getStats(context),
     pruneExpired: () => pruneExpired(context),

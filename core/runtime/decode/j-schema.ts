@@ -115,7 +115,8 @@ const validateEntityRegistryPayload = (value: unknown, code: string): void => {
     if (
       cancel['cancelledActionKind'] !== 0 &&
       cancel['cancelledActionKind'] !== 1 &&
-      cancel['cancelledActionKind'] !== 2
+      cancel['cancelledActionKind'] !== 2 &&
+      cancel['cancelledActionKind'] !== 3
     ) throw new Error(`${code}_CANCEL_KIND`);
   } else throw new Error(`${code}_KIND`);
 };

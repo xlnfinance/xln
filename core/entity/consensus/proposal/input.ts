@@ -213,6 +213,7 @@ const signAndPrepareProposal = async (
   if (!replay.accepted) return replay.result;
   const { execution } = replay;
   if (isSingleSignerBoard(execution.state.config)) {
+    await env.accountAuthorityEntityStage?.discardFinishedAttempt?.();
     return rejectEntityConsensusInput(context, 'PROPOSAL_SINGLE_SIGNER_REQUIRES_COMMIT');
   }
   await assertEntityConfigBoardAuthority(
@@ -223,10 +224,12 @@ const signAndPrepareProposal = async (
   );
   const localSigner = workingReplica.signerId.trim().toLowerCase();
   if (!execution.state.config.validators.some(v => v.trim().toLowerCase() === localSigner)) {
+    await env.accountAuthorityEntityStage?.discardFinishedAttempt?.();
     return noopEntityConsensusInput(context, 'PROPOSAL_LOCAL_SIGNER_RETIRED');
   }
   const view = effectiveProposalView(frame);
   if (!recordLocalBftVote(workingReplica, 'prepare', frame.height, view, frame.hash)) {
+    await env.accountAuthorityEntityStage?.discardFinishedAttempt?.();
     return rejectEntityConsensusInput(context, 'PROPOSAL_PREPARE_EQUIVOCATION');
   }
   const boardHash = computeAuthorityBoardHash(env, execution.state.config);

@@ -205,6 +205,7 @@ export const replayProposedEntityFrame = async (
     accountJClaimNodeChanges,
   } = applied;
   if (!entityFrameEventsEqual(events, frame.events)) {
+    await context.env.accountAuthorityEntityStage?.discardFinishedAttempt?.();
     return rejectProposal(context, 'PROPOSAL_FRAME_EVENTS_MISMATCH');
   }
   const state = {
@@ -215,15 +216,24 @@ export const replayProposedEntityFrame = async (
     leaderState: resolveProposalReplayLeaderState(context.env, context.workingReplica.state, frame),
   };
   const rootFailure = verifyProposalRoots(context, frame, state);
-  if (rootFailure) return rootFailure;
+  if (rootFailure) {
+    await context.env.accountAuthorityEntityStage?.discardFinishedAttempt?.();
+    return rootFailure;
+  }
   const hashFailure = verifyProposalFrameHash(context, frame, state);
-  if (hashFailure) return hashFailure;
+  if (hashFailure) {
+    await context.env.accountAuthorityEntityStage?.discardFinishedAttempt?.();
+    return hashFailure;
+  }
   const hashesToSign = buildVerifiedProposalHashes(
     context,
     frame,
     collectedHashes,
   );
-  if (!Array.isArray(hashesToSign)) return hashesToSign;
+  if (!Array.isArray(hashesToSign)) {
+    await context.env.accountAuthorityEntityStage?.discardFinishedAttempt?.();
+    return hashesToSign;
+  }
 
   entityLog.debug('proposal.hash_verified', { frame: shortHash(frame.hash) });
   return {

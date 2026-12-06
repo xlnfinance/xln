@@ -19,7 +19,10 @@ import type {
   TowerFinalDisputeProof,
   TowerLastResortWatchV1,
 } from '../storage/recovery/bundle/types';
-import { decryptTowerPayloadWithWatchSeed } from '../storage/recovery/bundle/crypto';
+import {
+  computeTowerLastResortPayloadDigest,
+  decryptTowerPayloadWithWatchSeed,
+} from '../storage/recovery/bundle/crypto';
 import type { LastResortTowerAppointment, WatchtowerStore, StoredTowerActionReceipt } from './store';
 
 const DEPOSITORY_INTERFACE = Depository__factory.createInterface();
@@ -398,6 +401,8 @@ const assertLastResortPayloadBasics = (appointment: LastResortTowerAppointment):
 };
 
 type BoardExpiryDisputeStartRequest = {
+  lookupKey?: string;
+  runtimeId?: string;
   rpcUrl: string;
   chainId: number;
   depositoryAddress: string;
@@ -412,7 +417,7 @@ type BoardExpiryDisputeStartRequest = {
     nonce: number;
     proposerIsLeft: boolean;
     proofbodyHash: string;
-    initialProofbody: TowerFinalDisputeProof['finalProofbody'];
+    initialProofbody: TowerFinalDisputeProof['finalProofbody'] | Record<string, unknown>;
     watchSeed: string;
     sig: string;
     starterInitialArguments: string;
@@ -955,14 +960,17 @@ const buildActionReceipt = (
   error?: string,
   txHash?: string,
   blockNumber?: number,
+  actionKind: StoredTowerActionReceipt['actionKind'] = 'counter_dispute_only',
+  payloadDigest?: string,
 ): StoredTowerActionReceipt => ({
   id: `${lookupKey}:${appointmentSequence}:${now}:${status}`,
   lookupKey,
   runtimeId,
   towerMode: 'delayed_last_resort',
-  actionKind: 'counter_dispute_only',
+  actionKind,
   triggerHint,
   appointmentSequence,
+  ...(payloadDigest ? { payloadDigest } : {}),
   ...(txHash ? { txHash } : {}),
   ...(blockNumber !== undefined ? { blockNumber } : {}),
   ...(error ? { error } : {}),
@@ -1005,6 +1013,8 @@ const appendAppointmentReceipt = (
   error,
   txHash,
   blockNumber,
+  'counter_dispute_only',
+  computeTowerLastResortPayloadDigest(appointment.lastResortPayload),
 ));
 
 /**
@@ -1074,11 +1084,14 @@ const hasTerminalRevertReceipt = async (
   context: WatchtowerSweepContext,
   appointment: LastResortTowerAppointment,
 ): Promise<boolean> => {
+  const payloadDigest = computeTowerLastResortPayloadDigest(appointment.lastResortPayload);
   const receipts = await context.store.listActionReceipts(appointment.lookupKey);
   return receipts.some((entry) => (
     entry.status === 'error'
+    && entry.actionKind === 'counter_dispute_only'
     && entry.appointmentSequence === appointment.lastResortPayload.appointmentSequence
     && entry.triggerHint === appointment.lastResortPayload.triggerHint
+    && entry.payloadDigest === payloadDigest
     && typeof entry.error === 'string'
     && entry.error.startsWith(WATCHTOWER_TERMINAL_REVERT_PREFIX)
   ));
@@ -1167,19 +1180,25 @@ const readWatchtowerMinSequence = async (
   );
   if (rawGlobal === null) return null;
   const globalMin = BigInt(ENTITY_REGISTRY_INTERFACE.decodeFunctionResult('watchtowerMinSequence', rawGlobal)[0]);
-  const rawPair = await callEntityRegistryRead(
-    sender,
-    entityRegistryAddress,
-    ENTITY_REGISTRY_INTERFACE.encodeFunctionData('watchtowerPairMinSequence', [
-      watch.watchedEntityId,
-      watch.counterentity,
-    ]),
-    'WATCHTOWER_PAIR_MIN_SEQUENCE_READ',
-    rpcTimeoutMs,
-  );
-  const pairMin = rawPair === null
-    ? 0n
-    : BigInt(ENTITY_REGISTRY_INTERFACE.decodeFunctionResult('watchtowerPairMinSequence', rawPair)[0]);
+  let pairMin = 0n;
+  try {
+    const rawPair = await callEntityRegistryRead(
+      sender,
+      entityRegistryAddress,
+      ENTITY_REGISTRY_INTERFACE.encodeFunctionData('watchtowerPairMinSequence', [
+        watch.watchedEntityId,
+        watch.counterentity,
+      ]),
+      'WATCHTOWER_PAIR_MIN_SEQUENCE_READ',
+      rpcTimeoutMs,
+    );
+    if (rawPair !== null) {
+      pairMin = BigInt(ENTITY_REGISTRY_INTERFACE.decodeFunctionResult('watchtowerPairMinSequence', rawPair)[0]);
+    }
+  } catch {
+    // Deployed registries predating watchtowerPairMinSequence revert on eth_call; retain global floor.
+    pairMin = 0n;
+  }
   return globalMin > pairMin ? globalMin : pairMin;
 };
 
@@ -1189,7 +1208,7 @@ const encodeInitialDisputeProofAbi = (proof: BoardExpiryDisputeStartRequest['ini
     nonce: BigInt(proof.nonce),
     proposerIsLeft: Boolean(proof.proposerIsLeft),
     proofbodyHash: normalizeHex32(proof.proofbodyHash, 'START_PROOFBODY_HASH'),
-    initialProofbody: towerProofBodyForAbi(proof.initialProofbody),
+    initialProofbody: towerProofBodyForAbi(normalizeFinalProofbody(proof.initialProofbody)),
     watchSeed: normalizeHex32(proof.watchSeed, 'START_WATCH_SEED'),
     sig: proof.sig,
     starterInitialArguments: proof.starterInitialArguments,
@@ -1199,6 +1218,60 @@ const encodeInitialDisputeProofAbi = (proof: BoardExpiryDisputeStartRequest['ini
       'START_COUNTER_COMMITMENT',
     ),
   }]);
+
+const resolveBoardExpiryMeta = (request: BoardExpiryDisputeStartRequest) => {
+  const watchedEntityId = normalizeHex32(request.watchedEntityId, 'WATCH_ENTITY');
+  const counterentity = normalizeHex32(request.counterentity, 'WATCH_COUNTERENTITY');
+  const retiredBoardHash = normalizeHex32(request.retiredBoardHash, 'RETIRED_BOARD_HASH');
+  const lookupKey = request.lookupKey && isHexLike(request.lookupKey, 66)
+    ? request.lookupKey.toLowerCase()
+    : ethers.keccak256(ethers.toUtf8Bytes(`board_expiry:${watchedEntityId}:${counterentity}`));
+  const runtimeId = request.runtimeId && isHexLike(request.runtimeId, 42)
+    ? request.runtimeId.toLowerCase()
+    : ethers.ZeroAddress;
+  return {
+    lookupKey,
+    runtimeId,
+    watchedEntityId,
+    counterentity,
+    retiredBoardHash,
+    triggerHint: `board_expiry:${retiredBoardHash}`,
+    payloadDigest: ethers.keccak256(ethers.toUtf8Bytes(serializeTaggedJson(request))),
+  };
+};
+
+const hasActiveBoardExpirySubmission = async (
+  context: WatchtowerSweepContext,
+  provider: WatchtowerSweepProvider | JsonRpcProvider,
+  lookupKey: string,
+  triggerHint: string,
+  appointmentSequence: number,
+): Promise<boolean> => {
+  const receipts = await context.store.listActionReceipts(lookupKey);
+  const sender = provider as WatchtowerRpcSender;
+  for (const entry of receipts) {
+    if (
+      entry.actionKind !== 'board_expiry_start'
+      || entry.triggerHint !== triggerHint
+      || entry.appointmentSequence !== appointmentSequence
+    ) continue;
+    if (entry.status === 'submitted') return true;
+    if (entry.status !== 'pending' || !entry.txHash || typeof sender.send !== 'function') continue;
+    const mined = await withWatchtowerRpcTimeout(
+      sender.send('eth_getTransactionReceipt', [entry.txHash]),
+      'WATCHTOWER_TX_RECEIPT_READ',
+      context.rpcTimeoutMs,
+    ) as { blockNumber?: string } | null;
+    if (mined?.blockNumber) return true;
+    const pending = await withWatchtowerRpcTimeout(
+      sender.send('eth_getTransactionByHash', [entry.txHash]),
+      'WATCHTOWER_TX_PENDING_READ',
+      context.rpcTimeoutMs,
+    );
+    if (pending !== null && pending !== undefined) return true;
+  }
+  return false;
+};
 
 const buildWatchtowerStartDisputeAuthorization = (
   request: BoardExpiryDisputeStartRequest,
@@ -1221,9 +1294,12 @@ const buildWatchtowerStartDisputeAuthorization = (
   return { authorization, ownerHash };
 };
 
+const MAX_BOARD_EXPIRY_WINDOW_SECONDS = 7 * 86_400;
+
 const processBoardExpiryDisputeStart = async (
   context: WatchtowerSweepContext,
   request: BoardExpiryDisputeStartRequest,
+  createdAt: number,
 ): Promise<'submitted' | 'skipped'> => {
   const rpcUrl = context.customProviderFactory
     ? normalizeRpcUrl(request.rpcUrl)
@@ -1233,8 +1309,18 @@ const processBoardExpiryDisputeStart = async (
     request.depositoryAddress,
     context.allowedDepositories,
   );
-  const watchedEntityId = normalizeHex32(request.watchedEntityId, 'WATCH_ENTITY');
-  const counterentity = normalizeHex32(request.counterentity, 'WATCH_COUNTERENTITY');
+  const meta = resolveBoardExpiryMeta(request);
+  const { lookupKey, runtimeId, watchedEntityId, counterentity, retiredBoardHash, triggerHint, payloadDigest } = meta;
+  if (normalizeHex32(request.initialProof.counterentity, 'START_COUNTERENTITY') !== counterentity) {
+    throw new Error('WATCHTOWER_START_DISPUTE_COUNTERENTITY_MISMATCH');
+  }
+  if (
+    !Number.isSafeInteger(request.expiryWindowSeconds)
+    || request.expiryWindowSeconds <= 0
+    || request.expiryWindowSeconds > MAX_BOARD_EXPIRY_WINDOW_SECONDS
+  ) {
+    throw new Error('WATCHTOWER_START_DISPUTE_WINDOW_INVALID');
+  }
   const watch: TowerLastResortWatchV1 = {
     rpcUrl,
     chainId: request.chainId,
@@ -1247,8 +1333,17 @@ const processBoardExpiryDisputeStart = async (
   if (typeof depository.watchtowerStartDispute !== 'function') {
     throw new Error('WATCHTOWER_START_DISPUTE_CONTRACT_METHOD_MISSING');
   }
+  if (await hasActiveBoardExpirySubmission(context, provider, lookupKey, triggerHint, request.appointmentSequence)) {
+    return 'skipped';
+  }
   const minSeq = await readWatchtowerMinSequence(provider, depository, watch, context.rpcTimeoutMs);
-  if (minSeq !== null && BigInt(request.appointmentSequence) < minSeq) return 'skipped';
+  if (minSeq !== null && BigInt(request.appointmentSequence) < minSeq) {
+    await context.store.appendActionReceipt(buildActionReceipt(
+      lookupKey, runtimeId, triggerHint, request.appointmentSequence,
+      'skipped', createdAt, 'WATCHTOWER_APPOINTMENT_REVOKED', undefined, undefined, 'board_expiry_start', payloadDigest,
+    ));
+    return 'skipped';
+  }
 
   const entityRegistryAddress = await resolveWatchtowerEntityRegistry(
     provider,
@@ -1263,10 +1358,7 @@ const processBoardExpiryDisputeStart = async (
   const validUntilRaw = await callEntityRegistryRead(
     sender,
     entityRegistryAddress,
-    ENTITY_REGISTRY_INTERFACE.encodeFunctionData('retiredBoardValidUntil', [
-      counterentity,
-      normalizeHex32(request.retiredBoardHash, 'RETIRED_BOARD_HASH'),
-    ]),
+    ENTITY_REGISTRY_INTERFACE.encodeFunctionData('retiredBoardValidUntil', [counterentity, retiredBoardHash]),
     'WATCHTOWER_RETIRED_BOARD_VALID_UNTIL',
     context.rpcTimeoutMs,
   );
@@ -1274,11 +1366,22 @@ const processBoardExpiryDisputeStart = async (
   const validUntil = BigInt(ENTITY_REGISTRY_INTERFACE.decodeFunctionResult('retiredBoardValidUntil', validUntilRaw)[0]);
   const currentBlockNumber = await readProviderBlockNumber(provider, context.rpcTimeoutMs);
   const currentTimestamp = await readProviderBlockTimestamp(provider, currentBlockNumber, context.rpcTimeoutMs);
+  if (validUntil === 0n || currentTimestamp >= validUntil || currentTimestamp + BigInt(request.expiryWindowSeconds) < validUntil) {
+    return 'skipped';
+  }
+  const account = await withWatchtowerRpcTimeout(
+    depository._accounts(computeAccountKey(watchedEntityId, counterentity)),
+    'WATCHTOWER_ACCOUNT_READ',
+    context.rpcTimeoutMs,
+  );
   if (
-    validUntil === 0n
-    || currentTimestamp >= validUntil
-    || currentTimestamp + BigInt(request.expiryWindowSeconds) < validUntil
+    String(account.disputeHash || '').toLowerCase() !== ZERO_HASH
+    || BigInt(account.nonce || 0n) >= BigInt(request.initialProof.nonce)
   ) {
+    await context.store.appendActionReceipt(buildActionReceipt(
+      lookupKey, runtimeId, triggerHint, request.appointmentSequence,
+      'skipped', createdAt, 'WATCHTOWER_BOARD_EXPIRY_DISPUTE_ALREADY_ACTIVE', undefined, undefined, 'board_expiry_start', payloadDigest,
+    ));
     return 'skipped';
   }
   if (!isHexLike(request.ownerAuthorizationHanko) || request.ownerAuthorizationHanko === '0x') {
@@ -1286,12 +1389,11 @@ const processBoardExpiryDisputeStart = async (
   }
   const { ownerHash } = buildWatchtowerStartDisputeAuthorization(request, context.towerWallet.address);
   if (!isHexLike(ownerHash, 66)) throw new Error('WATCHTOWER_START_DISPUTE_HASH_INVALID');
-  const encodedInitialProof = encodeInitialDisputeProofAbi(request.initialProof);
   const tx = await withWatchtowerRpcTimeout(
     depository.watchtowerStartDispute(
       watchedEntityId,
-      encodedInitialProof,
-      normalizeHex32(request.retiredBoardHash, 'RETIRED_BOARD_HASH'),
+      encodeInitialDisputeProofAbi(request.initialProof),
+      retiredBoardHash,
       request.expiryWindowSeconds,
       request.appointmentSequence,
       request.ownerAuthorizationHanko,
@@ -1299,16 +1401,27 @@ const processBoardExpiryDisputeStart = async (
     'WATCHTOWER_START_DISPUTE_SEND',
     context.txSendTimeoutMs,
   );
-  await waitForReceiptWithTimeout(tx, context.txWaitTimeoutMs);
+  const txHash = String(tx.hash || '');
+  if (txHash) {
+    await context.store.appendActionReceipt(buildActionReceipt(
+      lookupKey, runtimeId, triggerHint, request.appointmentSequence,
+      'pending', createdAt, undefined, txHash, 0, 'board_expiry_start', payloadDigest,
+    ));
+  }
+  const receipt = await waitForReceiptWithTimeout(tx, context.txWaitTimeoutMs);
+  await context.store.appendActionReceipt(buildActionReceipt(
+    lookupKey, runtimeId, triggerHint, request.appointmentSequence,
+    'submitted', createdAt, undefined, txHash || undefined, receipt?.blockNumber ? Number(receipt.blockNumber) : 0, 'board_expiry_start', payloadDigest,
+  ));
   return 'submitted';
 };
 
 const formatSweepError = (error: unknown): string => {
   const message = error instanceof Error ? error.message : String(error);
   if (message.startsWith(WATCHTOWER_TERMINAL_REVERT_PREFIX)) return message;
-  const code = typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : '';
-  const isTerminal = code === 'CALL_EXCEPTION'
-    || /WATCHTOWER_TERMINAL_REVERT:|execution reverted.*\bE[245]\b|\bE[245]\(\)/i.test(message);
+  // Only permanent sequence-revocation reverts (E5) latch terminal skip;
+  // auth/board-rotation reverts (E4) and transient CALL_EXCEPTIONs retry cleanly when refreshed or resolved.
+  const isTerminal = /WATCHTOWER_TERMINAL_REVERT:|execution reverted.*\bE5(?:\(\))?\b|\bE5\(\)/i.test(message);
   return isTerminal ? `${WATCHTOWER_TERMINAL_REVERT_PREFIX}${message}` : message;
 };
 
@@ -1567,18 +1680,43 @@ export const runWatchtowerSweep = async (
     }
   }));
 
+  const persistedBoardExpiryStarts = await store.listBoardExpiryStarts(options?.lookupKey);
+  const boardExpiryByKey = new Map<string, BoardExpiryDisputeStartRequest>();
+  for (const persisted of persistedBoardExpiryStarts) {
+    boardExpiryByKey.set(persisted.lookupKey, persisted);
+  }
   for (const request of options?.boardExpiryStarts ?? []) {
+    boardExpiryByKey.set(resolveBoardExpiryMeta(request).lookupKey, request);
+  }
+  const boardExpiryStarts = [...boardExpiryByKey.values()];
+
+  for (const request of boardExpiryStarts) {
+    const createdAt = now();
     try {
-      const result = await processBoardExpiryDisputeStart(context, request);
+      const result = await processBoardExpiryDisputeStart(context, request, createdAt);
       if (result === 'submitted') submitted += 1;
       else skipped += 1;
-    } catch {
+    } catch (error) {
+      const meta = resolveBoardExpiryMeta(request);
+      await context.store.appendActionReceipt(buildActionReceipt(
+        meta.lookupKey,
+        meta.runtimeId,
+        meta.triggerHint,
+        request.appointmentSequence,
+        'error',
+        createdAt,
+        formatSweepError(error),
+        undefined,
+        undefined,
+        'board_expiry_start',
+        meta.payloadDigest,
+      ));
       errors += 1;
     }
   }
 
   return {
-    scanned: lastResortAppointments.length + (options?.boardExpiryStarts?.length ?? 0),
+    scanned: lastResortAppointments.length + boardExpiryStarts.length,
     submitted,
     skipped,
     errors,

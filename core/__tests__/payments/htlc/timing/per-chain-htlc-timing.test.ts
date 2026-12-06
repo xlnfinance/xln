@@ -7,9 +7,13 @@ import {
   resolveHtlcTimingProfile,
 } from '../../../../config/constants';
 import { getIncomingAccountDeadlineViolation } from '../../../../account/consensus/dispute/deadline-policy';
+import { maxHtlcHorizonMs } from '../../../../account/htlc-deadline';
+import { applyAccountTx } from '../../../../account/tx/apply';
 import { resolveRpcFinalityDepth } from '../../../../jurisdiction/adapter/rpc/rpc-finality';
 import { entity, makeAccount, makeJurisdiction } from '../../../helpers/cross-j';
-import type { AccountFrame, HtlcLock } from '../../../../types/account';
+import { beginAccountStateDraft } from '../../../../account/state/account-state-draft';
+import { createDefaultDelta } from '../../../../account/state/delta';
+import type { AccountFrame, AccountTx, HtlcLock } from '../../../../types/account';
 
 describe('per-chain HTLC timing and finality bounds (S2-5)', () => {
   test('retains fast 10s/30s timings on dev chains and undefined unit fixtures', () => {
@@ -95,5 +99,74 @@ describe('per-chain HTLC timing and finality bounds (S2-5)', () => {
     const mainnetViolation = getIncomingAccountDeadlineViolation(account, frame, true, { ...baseContext, chainId: 1 });
     expect(mainnetViolation?.disposition).toBe('reject');
     expect(mainnetViolation?.reason).toContain('HTLC_LOCK_ENFORCEMENT_WINDOW_TOO_SHORT');
+  });
+
+  test('htlc_lock enforces chain-specific maxHtlcHorizonMs (mainnet allows mainnet hop ladder, simnet rejects it)', async () => {
+    const left = entity('11');
+    const right = entity('22');
+    const makeFundedAccount = (chainId: number) => {
+      const account = makeAccount(left, right, makeJurisdiction(`chain-${chainId}`, chainId, '33', '44'));
+      account.state.deltas = account.state.deltas.updated(1, {
+        ...createDefaultDelta(1),
+        collateral: 1_000n,
+        leftCreditLimit: 1_000n,
+        rightCreditLimit: 1_000n,
+      });
+      return beginAccountStateDraft(account).draft;
+    };
+    const nowMs = 1_000_000;
+    const lockId = `0x${'cd'.repeat(32)}`;
+    const makeLockTx = (timelock: bigint): AccountTx => ({
+      type: 'htlc_lock',
+      data: {
+        lockId,
+        hashlock: lockId,
+        tokenId: 1,
+        amount: 50n,
+        timelock,
+        revealBeforeHeight: 100,
+      },
+    });
+    const simnetMax = BigInt(nowMs + maxHtlcHorizonMs(31_337));
+    const mainnetMax = BigInt(nowMs + maxHtlcHorizonMs(1));
+    expect(mainnetMax).toBeGreaterThan(simnetMax);
+
+    // Midpoint timelock between simnet max and mainnet max succeeds on mainnet, rejects on simnet.
+    const midpointTimelock = simnetMax + 1_000n;
+    expect(midpointTimelock).toBeLessThanOrEqual(mainnetMax);
+
+    const mainnetAccepted = await applyAccountTx(
+      makeFundedAccount(1),
+      makeLockTx(midpointTimelock),
+      true,
+      nowMs,
+      10,
+    );
+    expect(mainnetAccepted.ok).toBe(true);
+
+    const simnetRejected = await applyAccountTx(
+      makeFundedAccount(31_337),
+      makeLockTx(midpointTimelock),
+      true,
+      nowMs,
+      10,
+    );
+    expect(simnetRejected.ok).toBe(false);
+    if (!simnetRejected.ok) {
+      expect(simnetRejected.rejection.message).toContain(`exceeds maximum ${simnetMax}`);
+    }
+
+    // Beyond mainnet max also rejects on mainnet.
+    const mainnetOverflow = await applyAccountTx(
+      makeFundedAccount(1),
+      makeLockTx(mainnetMax + 1n),
+      true,
+      nowMs,
+      10,
+    );
+    expect(mainnetOverflow.ok).toBe(false);
+    if (!mainnetOverflow.ok) {
+      expect(mainnetOverflow.rejection.message).toContain(`exceeds maximum ${mainnetMax}`);
+    }
   });
 });

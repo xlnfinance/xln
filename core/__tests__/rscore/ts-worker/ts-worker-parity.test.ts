@@ -19,7 +19,7 @@ import {
   tsAccountWorkerThreadSlot,
 } from '../../../runtime/workers/account/coordinator/pool';
 import { createWorkerConsensusContext, type TsAccountWorkerState } from '../../../runtime/workers/account/worker-state';
-import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
+import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey, signAccountFrame } from '../../../account/crypto';
 import { encodeBoard, hashBoard } from '../../../entity/factory';
 import { signEntityHashes } from '../../../hanko/signing';
 import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
@@ -1468,6 +1468,272 @@ describe('TS Account worker engine parity with canonical sequential transitions'
     });
     expect(retriedInbound.effects).toHaveLength(1);
     expect(retriedOutbound.accountsRoot).toBe(abandoned.accountsRoot);
+  });
+
+  test('Leg3-P1: rejected higher-view proposal cleans worker state so prior P1 commits and H+1 advances without root mismatch', async () => {
+    const { applyEntityInput } = await import('../../../entity/consensus');
+    const { runAccountAuthorityEntityStage } = await import('../../../entity/consensus/account/execution-stage');
+    const { buildEntityLeaderCertificate, buildEntityLeaderVoteBody, hashEntityLeaderVoteBody } =
+      await import('../../../entity/consensus/leader');
+    const { createEntityFrameHashFromStateRoot } = await import('../../../entity/consensus/frame');
+    const { buildEntityBftQC, buildEntityBftVoteBody, computeAuthorityBoardHash, signEntityBftVote } =
+      await import('../../../entity/consensus/leader/bft-votes');
+    const { createEntityProposalFixture } = await import('../../helpers/entity-proposal-fixture');
+    const { createJReplica } = await import('../../../scenarios/harness/boot');
+    const {
+      applyCertifiedBoardRegistryEvent,
+      cacheCertifiedBoardNodes,
+      getCertifiedBoardNodeStore,
+    } = await import('../../../jurisdiction/machine/board-registry');
+    const four = createEntityProposalFixture('ts-worker-leg3-p1', 3n, ['1', '2', '3', '4']);
+    const seedNodes = ['1', '2', '3', '4'].map(label => four.createValidator(label));
+    const jurisdiction = makeJurisdiction('leg3-p1', 31_337, '77', '88');
+    const counterparty = `0x${'ab'.repeat(32)}`;
+    const newTarget = `0x${'cd'.repeat(32)}`;
+    const makeSeedAccount = () => {
+      const account = makeAccount(four.entityId, counterparty, jurisdiction);
+      account.state.deltas = account.state.deltas.updated(1, {
+        ...createDefaultDelta(1),
+        collateral: 1_000n,
+        leftCreditLimit: 1_000n,
+        rightCreditLimit: 1_000n,
+      });
+      account.currentFrame.accountStateRoot = computeAccountStateRoot(account.state);
+      return account;
+    };
+
+    for (const node of seedNodes) {
+      node.replica.state.config.jurisdiction = {
+        name: jurisdiction.name,
+        address: jurisdiction.depositoryAddress,
+        chainId: jurisdiction.chainId,
+        depositoryAddress: jurisdiction.depositoryAddress,
+        entityRegistryAddress: jurisdiction.entityRegistryAddress,
+      };
+      const boardHash = hashBoard(encodeBoard(node.replica.state.config, node.env));
+      for (const boardEvent of [
+        {
+          type: 'FoundationBootstrapped' as const,
+          data: { recipient: node.signerId, boardHash, controlTokenId: '2', dividendTokenId: '3' },
+          blockNumber: 1,
+          blockHash: `0x${'11'.repeat(32)}`,
+          transactionHash: `0x${'21'.repeat(32)}`,
+          logIndex: 0,
+        },
+        {
+          type: 'EntityRegistered' as const,
+          data: { entityId: four.entityId, entityNumber: BigInt(four.entityId).toString(), boardHash },
+          blockNumber: 2,
+          blockHash: `0x${'12'.repeat(32)}`,
+          transactionHash: `0x${'22'.repeat(32)}`,
+          logIndex: 0,
+        },
+      ]) {
+        const regApplied = applyCertifiedBoardRegistryEvent(
+          node.replica.state.certifiedBoardState,
+          getCertifiedBoardNodeStore(node.env),
+          node.replica.state.config.jurisdiction,
+          boardEvent,
+        );
+        cacheCertifiedBoardNodes(node.env, regApplied.newNodes);
+        node.replica.state.certifiedBoardState = regApplied.state;
+      }
+      openWritableEntityAccounts(node.replica.state).set(counterparty, makeSeedAccount());
+      const jRep = createJReplica(node.env, jurisdiction.name, jurisdiction.depositoryAddress);
+      jRep.chainId = jurisdiction.chainId;
+      node.env.state.jReplicas.set(jurisdiction.name, jRep);
+    }
+    const [p, valB, v3, v4] = seedNodes as [
+      typeof seedNodes[number],
+      typeof seedNodes[number],
+      typeof seedNodes[number],
+      typeof seedNodes[number],
+    ];
+    p.env.scenarioMode = true;
+    valB.env.scenarioMode = true;
+    const authority = new TsAccountWorkerAuthority(valB.env, 2);
+    valB.env.accountAuthorityEntityStageProvider = authority.provider;
+    valB.env.accountAuthorityExecutionMode = 'cutover';
+
+    let occurrenceIndex = 0;
+    const runValidatorTwo = (input: Parameters<typeof applyEntityInput>[2]) =>
+      runAccountAuthorityEntityStage(
+        valB.env,
+        {
+          ownerEntityId: four.entityId,
+          ownerSignerId: valB.signerId,
+          provider: authority.provider,
+          occurrence: { kind: 'runtime-input', inputIndex: occurrenceIndex++ },
+          deferProposal: false,
+        },
+        () => applyEntityInput(valB.env, valB.replica, input),
+      );
+
+    try {
+      // Proposer (1) prepares view=0 proposal P1 opening a new Account (accountsRoot changes and account is absent in view=1).
+      const p1Res = await applyEntityInput(p.env, p.replica, {
+        entityId: four.entityId,
+        signerId: p.signerId,
+        entityTxs: [{
+          type: 'openAccount',
+          data: {
+            targetEntityId: newTarget,
+            disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 20 },
+            accountDomain: { chainId: jurisdiction.chainId, depositoryAddress: jurisdiction.depositoryAddress },
+            watchSeed: `0x${'55'.repeat(32)}`,
+            creditAmount: 5n,
+            tokenId: 1,
+          },
+        }],
+      });
+      const p1 = p1Res.workingReplica.proposal;
+      if (!p1) throw new Error('LEG3_P1_PROPOSAL_MISSING');
+
+      // Validator 2 accepts un-locked P1 (threshold=3, only 2 prepare votes so no lockedQC yet).
+      const valBAfterP1 = await runValidatorTwo({
+        entityId: four.entityId,
+        signerId: valB.signerId,
+        proposedFrame: structuredClone(p1),
+      });
+      valB.replica = valBAfterP1.workingReplica;
+      expect(valB.replica.proposal?.hash).toBe(p1.hash);
+      expect(valB.replica.lockedQC).toBeUndefined();
+      const rootP1 = valB.replica.candidate?.state.accounts.rootHash();
+      if (!rootP1) throw new Error('LEG3_P1_ROOT_MISSING');
+      expect(await authority.provider.hasMatchingAccountsRoot?.(four.entityId, valB.signerId, rootP1)).toBe(true);
+
+      // Build a certified higher-view timeout (view 0 -> 1) electing valB (validators[1]),
+      // then feed tampered proposal at view=1 with bad stateRoot (so replayProposedEntityFrame rejects AFTER applyEntityFrame).
+      const timeoutVotesMap = new Map(
+        [p, valB, v3].map(node => {
+          const body = buildEntityLeaderVoteBody(node.replica.state, {
+            activeValidatorId: p.signerId,
+            view: 0,
+            changedAtHeight: 0,
+          });
+          const vote = { ...body, voterId: node.signerId, signature: '' };
+          vote.signature = signAccountFrame(node.env, node.signerId, hashEntityLeaderVoteBody(vote));
+          return [node.signerId, vote] as const;
+        }),
+      );
+      const firstTimeoutVote = timeoutVotesMap.get(p.signerId);
+      if (!firstTimeoutVote) throw new Error('LEG3_P1_TIMEOUT_BODY_MISSING');
+      const cert = buildEntityLeaderCertificate(firstTimeoutVote, timeoutVotesMap);
+      const boardHash = computeAuthorityBoardHash(v3.env, v3.replica.state.config);
+      const tamperedHigherView = structuredClone(p1);
+      tamperedHigherView.txs = [];
+      tamperedHigherView.events = [];
+      tamperedHigherView.stateRoot = `0x${'99'.repeat(32)}`;
+      tamperedHigherView.entityContext = {
+        ...tamperedHigherView.entityContext,
+        proposerReplicaId: `${four.entityId}:${cert.nextLeaderId}`,
+        proposerSignerId: cert.nextLeaderId,
+      };
+      tamperedHigherView.hash = createEntityFrameHashFromStateRoot(
+        tamperedHigherView.parentFrameHash,
+        tamperedHigherView.height,
+        tamperedHigherView.timestamp,
+        tamperedHigherView.txs,
+        tamperedHigherView.events,
+        four.entityId,
+        tamperedHigherView.stateRoot,
+        tamperedHigherView.authorityRoot,
+        tamperedHigherView.entityContext,
+        tamperedHigherView.jPrefixCertificate,
+      );
+      const firstHashEntry = tamperedHigherView.hashesToSign?.[0];
+      if (!firstHashEntry) throw new Error('LEG3_P1_HASH_MANIFEST_MISSING');
+      tamperedHigherView.hashesToSign = [{ ...firstHashEntry, hash: tamperedHigherView.hash }];
+      const prepareVoteTimeout = await signEntityBftVote(
+        valB.env,
+        valB.signerId,
+        buildEntityBftVoteBody(
+          'prepare',
+          four.entityId,
+          boardHash,
+          tamperedHigherView.parentFrameHash,
+          tamperedHigherView.height,
+          cert.toView,
+          tamperedHigherView.hash,
+        ),
+      );
+      tamperedHigherView.leader = {
+        proposerSignerId: cert.nextLeaderId,
+        view: cert.toView,
+        certificate: cert,
+        prepareSignature: prepareVoteTimeout.signature,
+      };
+      const valBAfterBadView = await runValidatorTwo({
+        entityId: four.entityId,
+        signerId: valB.signerId,
+        proposedFrame: tamperedHigherView,
+      });
+      expect(valBAfterBadView.outcome).toEqual({ kind: 'rejected', code: 'PROPOSAL_STATE_ROOT_MISMATCH' });
+      valB.replica = valBAfterBadView.workingReplica;
+      expect(valB.replica.proposal?.hash).toBe(p1.hash);
+
+      // Now quorum commits P1 directly via commitNotification (commitQC + collectedSigs) on valB's preserved
+      // candidate execution: valB must re-materialize P1 onto workers cleanly and advance to H=1!
+      const commitVotesMap = new Map(
+        await Promise.all(
+          [p, v3, v4].map(async (node) => {
+            const body = buildEntityBftVoteBody('commit', four.entityId, boardHash, p1.parentFrameHash, 1, 0, p1.hash);
+            const signed = await signEntityBftVote(node.env, node.signerId, body);
+            return [node.signerId, signed.signature] as const;
+          }),
+        ),
+      );
+      const commitQC = buildEntityBftQC(
+        buildEntityBftVoteBody('commit', four.entityId, boardHash, p1.parentFrameHash, 1, 0, p1.hash),
+        commitVotesMap,
+      );
+      const p1Precommits = new Map(
+        [p, valB, v3].map(node => [
+          node.signerId,
+          (p1.hashesToSign ?? []).map(entry => signAccountFrame(node.env, node.signerId, entry.hash)),
+        ] as const),
+      );
+      const committedP1Frame = {
+        ...structuredClone(p1),
+        commitQC,
+        collectedSigs: p1Precommits,
+      };
+      const valBCommitted = await runValidatorTwo({
+        entityId: four.entityId,
+        signerId: valB.signerId,
+        proposedFrame: committedP1Frame,
+      });
+      expect(valBCommitted.outcome).toEqual({ kind: 'committed' });
+      valB.replica = valBCommitted.workingReplica;
+      expect(valB.replica.state.height).toBe(1);
+      expect(await authority.provider.hasMatchingAccountsRoot?.(four.entityId, valB.signerId, rootP1)).toBe(true);
+      expect(valB.replica.state.accounts.rootHash()).toBe(rootP1);
+
+      // Height 1 -> 2 with another transaction succeeds on both proposer and worker-backed validator.
+      p.replica = (await applyEntityInput(p.env, p.replica, {
+        entityId: four.entityId,
+        signerId: p.signerId,
+        proposedFrame: structuredClone(committedP1Frame),
+      })).workingReplica;
+      const pH2Res = await applyEntityInput(p.env, p.replica, {
+        entityId: four.entityId,
+        signerId: p.signerId,
+        entityTxs: [{ type: 'chat', data: { from: p.signerId, message: 'height 2' } }],
+      });
+      const h2Frame = pH2Res.workingReplica.proposal;
+      if (!h2Frame) throw new Error('LEG3_P1_H2_MISSING');
+      const valBH2 = await runValidatorTwo({
+        entityId: four.entityId,
+        signerId: valB.signerId,
+        proposedFrame: structuredClone(h2Frame),
+      });
+      expect(valBH2.outcome.kind).toBe('committed');
+      expect(valBH2.workingReplica.candidate?.state.accounts.rootHash()).toBe(
+        pH2Res.workingReplica.candidate?.state.accounts.rootHash(),
+      );
+    } finally {
+      await authority.close();
+    }
   });
 });
 

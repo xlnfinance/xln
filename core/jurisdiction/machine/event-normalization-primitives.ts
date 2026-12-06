@@ -111,8 +111,8 @@ export const normalizeMetadata = (
 export const isPositiveUint256 = (value: string | null): value is string =>
   value !== null && BigInt(value) >= 1n && BigInt(value) <= (1n << 256n) - 1n;
 
-export const isActionKind = (value: number | null): value is 0 | 1 | 2 =>
-  value === 0 || value === 1 || value === 2;
+export const isActionKind = (value: number | null): value is 0 | 1 | 2 | 3 =>
+  value === 0 || value === 1 || value === 2 || value === 3;
 
 export const normalizeString = (value: unknown): string | null =>
   typeof value === 'string' ? value : null;

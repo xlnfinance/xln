@@ -1,6 +1,6 @@
 import { assertWatchtowerSubmissionSupported } from './submission-support';
 import { ethers } from 'ethers';
-import { serializeTaggedJson } from '../../protocol/serialization';
+import { deserializeTaggedJson, serializeTaggedJson } from '../../protocol/serialization';
 import {
   requireBoundaryInteger,
   requireBoundaryRecord,
@@ -18,6 +18,7 @@ import {
 } from '../storage/recovery/bundle/crypto';
 import type { WatchtowerStore } from './store';
 import { normalizeLookupKey, WatchtowerGlobalQuotaError } from './store/db';
+import type { StoredBoardExpiryStartRecord } from './store/types';
 import { assertEncryptedLastResortPayload } from './store/appointments';
 import { assertWatchtowerDepositoryAllowed, type WatchtowerSweepResult } from './action';
 import { PushRegistrationQuotaError, type PushStore } from './push/store';
@@ -76,12 +77,16 @@ const readCappedRequestBody = async (request: Request, maxBytes: number): Promis
 };
 
 /** HTTP bytes are untrusted until the endpoint-specific decoder accepts them. */
-const parseJsonBody = async (request: Request, maxBytes = DEFAULT_MAX_JSON_BODY_BYTES): Promise<unknown> => {
+const parseJsonBody = async (
+  request: Request,
+  maxBytes = DEFAULT_MAX_JSON_BODY_BYTES,
+  tagged = false,
+): Promise<unknown> => {
   const raw = await readCappedRequestBody(request, maxBytes);
   if (!raw.trim()) {
     throw new Error('TOWER_BODY_EMPTY');
   }
-  return JSON.parse(raw) as unknown;
+  return tagged ? deserializeTaggedJson(raw) : (JSON.parse(raw) as unknown);
 };
 
 const decodeTowerRestoreRequest = (value: unknown): TowerRestoreRequestV1 => {
@@ -342,6 +347,181 @@ export const handleTowerAppointment = async (
     return new Response(serializeTaggedJson({ ok: true, receipt }), {
       headers: { 'content-type': 'application/json' },
     });
+  } catch (error) {
+    return errorResponse(error);
+  }
+};
+
+export const buildBoardExpiryOwnerMessage = (payload: {
+  runtimeId: string;
+  lookupKey: string;
+  chainId: number;
+  depositoryAddress: string;
+  watchedEntityId: string;
+  counterentity: string;
+  retiredBoardHash: string;
+  expiryWindowSeconds: number;
+  appointmentSequence: number;
+  ownerSignedAt: number;
+  ownerAuthorizationHanko: string;
+  initialProof: Record<string, unknown>;
+}): string => {
+  const hankoHash = ethers.keccak256(String(payload.ownerAuthorizationHanko));
+  const proofHash = ethers.keccak256(ethers.toUtf8Bytes(serializeTaggedJson(payload.initialProof)));
+  return [
+    'xln:tower:board-expiry:v1',
+    payload.runtimeId.toLowerCase(),
+    payload.lookupKey.toLowerCase(),
+    String(payload.chainId),
+    payload.depositoryAddress.toLowerCase(),
+    payload.watchedEntityId.toLowerCase(),
+    payload.counterentity.toLowerCase(),
+    payload.retiredBoardHash.toLowerCase(),
+    String(payload.expiryWindowSeconds),
+    String(payload.appointmentSequence),
+    String(payload.ownerSignedAt),
+    hankoHash.toLowerCase(),
+    proofHash.toLowerCase(),
+  ].join('|');
+};
+
+const MAX_BOARD_EXPIRY_WINDOW_SECONDS = 7 * 86_400;
+
+const verifyTowerBoardExpiry = (
+  input: unknown,
+  assertActionRpcUrl: TowerActionRpcPolicy | undefined,
+): StoredBoardExpiryStartRecord => {
+  const body = decodeTowerRecord(input, 'TOWER_BOARD_EXPIRY_INVALID');
+  requireExactBoundaryKeys(
+    body,
+    [
+      'type', 'version', 'lookupKey', 'ownerProof', 'rpcUrl', 'chainId',
+      'depositoryAddress', 'watchedEntityId', 'counterentity', 'retiredBoardHash',
+      'expiryWindowSeconds', 'appointmentSequence', 'ownerAuthorizationHanko', 'initialProof',
+    ],
+    [],
+    'TOWER_BOARD_EXPIRY_FIELDS_INVALID',
+  );
+  if (body['type'] !== 'tower_board_expiry' || body['version'] !== 1) {
+    throw new Error('TOWER_BOARD_EXPIRY_INVALID');
+  }
+  const lookupKey = normalizeLookupKey(body['lookupKey']);
+  const ownerProof = decodeTowerRecord(body['ownerProof'], 'TOWER_BOARD_EXPIRY_OWNER_PROOF_INVALID');
+  requireExactBoundaryKeys(ownerProof, ['runtimeId', 'signedAt', 'signature'], [], 'TOWER_BOARD_EXPIRY_OWNER_PROOF_FIELDS_INVALID');
+  const runtimeId = String(ownerProof['runtimeId'] || '').trim().toLowerCase();
+  if (!/^0x[0-9a-f]{40}$/.test(runtimeId)) throw new Error('TOWER_BOARD_EXPIRY_RUNTIME_ID_INVALID');
+  const ownerSignedAt = requireTowerInteger(ownerProof['signedAt'], 'BOARD_EXPIRY_SIGNED_AT', 1);
+  if (Math.abs(Date.now() - ownerSignedAt) > TOWER_APPOINTMENT_MAX_CLOCK_SKEW_MS) {
+    throw new Error('TOWER_BOARD_EXPIRY_STALE');
+  }
+  const rpcUrl = String(body['rpcUrl'] || '').trim();
+  if (!rpcUrl || rpcUrl.length > 512 || !/^https?:\/\//i.test(rpcUrl)) {
+    throw new Error('TOWER_BOARD_EXPIRY_RPC_INVALID');
+  }
+  assertActionRpcUrl?.(rpcUrl);
+  const chainId = requireTowerInteger(body['chainId'], 'BOARD_EXPIRY_CHAIN_ID', 1);
+  assertWatchtowerSubmissionSupported(chainId);
+  const rawDepository = String(body['depositoryAddress'] || '').trim();
+  if (!ethers.isAddress(rawDepository)) throw new Error('TOWER_BOARD_EXPIRY_DEPOSITORY_INVALID');
+  const depositoryAddress = assertWatchtowerDepositoryAllowed(chainId, rawDepository);
+  const watchedEntityId = normalizeBytes32(body['watchedEntityId'], 'BOARD_EXPIRY_ENTITY');
+  const counterentity = normalizeBytes32(body['counterentity'], 'BOARD_EXPIRY_COUNTERENTITY');
+  const retiredBoardHash = normalizeBytes32(body['retiredBoardHash'], 'BOARD_EXPIRY_BOARD');
+  const expiryWindowSeconds = requireTowerInteger(body['expiryWindowSeconds'], 'BOARD_EXPIRY_WINDOW', 1);
+  if (expiryWindowSeconds > MAX_BOARD_EXPIRY_WINDOW_SECONDS) {
+    throw new Error(`TOWER_BOARD_EXPIRY_WINDOW_TOO_LARGE:${expiryWindowSeconds}`);
+  }
+  const appointmentSequence = requireTowerInteger(body['appointmentSequence'], 'BOARD_EXPIRY_SEQUENCE', 1);
+  const ownerAuthorizationHanko = normalizeHexBytes(body['ownerAuthorizationHanko'], 'BOARD_EXPIRY_HANKO');
+  if (ownerAuthorizationHanko.length <= 2) throw new Error('TOWER_BOARD_EXPIRY_HANKO_EMPTY');
+  const proof = decodeTowerRecord(body['initialProof'], 'TOWER_BOARD_EXPIRY_PROOF_INVALID');
+  requireExactBoundaryKeys(
+    proof,
+    [
+      'counterentity', 'nonce', 'proposerIsLeft', 'proofbodyHash', 'initialProofbody',
+      'watchSeed', 'sig', 'starterInitialArguments', 'starterCounterArguments', 'starterCounterProofCommitment',
+    ],
+    [],
+    'TOWER_BOARD_EXPIRY_PROOF_FIELDS_INVALID',
+  );
+  const proofCounterentity = normalizeBytes32(proof['counterentity'], 'BOARD_EXPIRY_PROOF_COUNTERENTITY');
+  if (proofCounterentity !== counterentity) throw new Error('TOWER_BOARD_EXPIRY_PROOF_COUNTER_MISMATCH');
+  const nonce = requireTowerInteger(proof['nonce'], 'BOARD_EXPIRY_PROOF_NONCE', 0);
+  if (typeof proof['proposerIsLeft'] !== 'boolean') throw new Error('TOWER_BOARD_EXPIRY_PROOF_LEFT_INVALID');
+  const proofbodyHash = normalizeBytes32(proof['proofbodyHash'], 'BOARD_EXPIRY_PROOF_BODY_HASH');
+  const initialProofbody = decodeTowerRecord(proof['initialProofbody'], 'TOWER_BOARD_EXPIRY_PROOF_BODY_INVALID');
+  const watchSeed = normalizeBytes32(proof['watchSeed'], 'BOARD_EXPIRY_PROOF_WATCH_SEED');
+  const sig = normalizeHexBytes(proof['sig'], 'BOARD_EXPIRY_PROOF_SIG');
+  if (sig.length <= 2) throw new Error('TOWER_BOARD_EXPIRY_PROOF_SIG_EMPTY');
+  const starterInitialArguments = normalizeHexBytes(proof['starterInitialArguments'], 'BOARD_EXPIRY_PROOF_ARGS');
+  const starterCounterArguments = normalizeHexBytes(proof['starterCounterArguments'], 'BOARD_EXPIRY_PROOF_CARGS');
+  const starterCounterProofCommitment = normalizeBytes32(
+    proof['starterCounterProofCommitment'],
+    'BOARD_EXPIRY_PROOF_COMMITMENT',
+  );
+  const initialProof = {
+    counterentity: proofCounterentity,
+    nonce,
+    proposerIsLeft: proof['proposerIsLeft'],
+    proofbodyHash,
+    initialProofbody,
+    watchSeed,
+    sig,
+    starterInitialArguments,
+    starterCounterArguments,
+    starterCounterProofCommitment,
+  };
+  const message = buildBoardExpiryOwnerMessage({
+    runtimeId,
+    lookupKey,
+    chainId,
+    depositoryAddress,
+    watchedEntityId,
+    counterentity,
+    retiredBoardHash,
+    expiryWindowSeconds,
+    appointmentSequence,
+    ownerSignedAt,
+    ownerAuthorizationHanko,
+    initialProof,
+  });
+  const recovered = ethers.verifyMessage(message, String(ownerProof['signature'] || '')).toLowerCase();
+  if (recovered !== runtimeId) {
+    throw new Error(`TOWER_BOARD_EXPIRY_SIGNATURE_INVALID: recovered=${recovered} expected=${runtimeId}`);
+  }
+  return {
+    lookupKey,
+    runtimeId,
+    ownerSignedAt,
+    rpcUrl,
+    chainId,
+    depositoryAddress,
+    watchedEntityId,
+    counterentity,
+    retiredBoardHash,
+    expiryWindowSeconds,
+    appointmentSequence,
+    ownerAuthorizationHanko,
+    initialProof,
+    updatedAt: ownerSignedAt,
+  };
+};
+
+export const handleTowerBoardExpiry = async (
+  req: Request,
+  store: WatchtowerStore,
+  assertActionRpcUrl?: TowerActionRpcPolicy,
+): Promise<Response> => {
+  try {
+    const body = await parseJsonBody(req, DEFAULT_MAX_JSON_BODY_BYTES, true);
+    const verified = verifyTowerBoardExpiry(body, assertActionRpcUrl);
+    const stored = await store.upsertBoardExpiryStart(verified);
+    return new Response(serializeTaggedJson({
+      ok: true,
+      lookupKey: stored.lookupKey,
+      appointmentSequence: stored.appointmentSequence,
+      updatedAt: stored.updatedAt,
+    }), { headers: { 'content-type': 'application/json' } });
   } catch (error) {
     return errorResponse(error);
   }

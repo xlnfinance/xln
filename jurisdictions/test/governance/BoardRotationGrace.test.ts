@@ -911,9 +911,16 @@ describe('EntityRegistry board rotation grace', function () {
         ownerId, validEncodedInitial, counterOldBoardHash, expiryWindowSeconds, appointmentSequence, ownerAuthHanko,
       ),
     ).to.be.revertedWithCustomError(depository, 'E4');
+    const nextNonceProofHash = await disputeProofHash(depository, accountKey, initialNonce + 1n, bodyHash, proposerIsLeft);
+    const nextNonceRetiredSig = buildSingleSignerHanko(counterId, nextNonceProofHash, deriveHardhatPrivateKey(2));
     await expect(
       depository.connect(towerSigner).watchtowerStartDispute(
-        ownerId, encodeInitial({ nonce: initialNonce + 1n }), counterOldBoardHash, expiryWindowSeconds, appointmentSequence, ownerAuthHanko,
+        ownerId,
+        encodeInitial({ nonce: initialNonce + 1n, sig: nextNonceRetiredSig }),
+        counterOldBoardHash,
+        expiryWindowSeconds,
+        appointmentSequence,
+        ownerAuthHanko,
       ),
     ).to.be.revertedWithCustomError(depository, 'E4');
 
@@ -1006,5 +1013,180 @@ describe('EntityRegistry board rotation grace', function () {
         buildSingleSignerHanko(ownerId, freshAuth, deriveHardhatPrivateKey(1)),
       ),
     ).to.be.revertedWithCustomError(depository, 'E2');
+  });
+
+  it('2A-bis: binds watchtowerStartDispute expiry strictly to the signed board slot and supports nested entity rotation', async function () {
+    const [foundation, ownerSigner, c0Signer, c1Signer, c2Signer, towerSigner, memberOldSigner, memberNewSigner, placeholderSigner] =
+      await ethers.getSigners();
+    const provider = await deployEntityRegistry(foundation.address);
+    const { depository } = await deployDepositoryStack(await provider.getAddress());
+    const depositoryAddress = await depository.getAddress();
+    const chainId = (await ethers.provider.getNetwork()).chainId;
+
+    await provider.registerNumberedEntity(encodeSingleSignerBoard(ownerSigner.address)); // #2
+    const ownerId = ethers.zeroPadValue(ethers.toBeHex(2), 32);
+
+    // #3 rotates B0 -> B1, then B1 -> B2 so both B0 (T0) and B1 (T1 > T0) occupy retired slots.
+    const b0 = encodeSingleSignerBoard(c0Signer.address);
+    const b0Hash = boardHashOf(b0);
+    await provider.registerNumberedEntity(b0);
+    const counterId = ethers.zeroPadValue(ethers.toBeHex(3), 32);
+    const b1 = encodeSingleSignerBoard(c1Signer.address);
+    const b1Hash = boardHashOf(b1);
+    const b2 = encodeSingleSignerBoard(c2Signer.address);
+    const b2Hash = boardHashOf(b2);
+    await provider.commitBoard(b1);
+    await provider.commitBoard(b2);
+
+    const pNonce0 = (await provider.boardActionNonces(counterId)) + 1n;
+    const pDigest0 = await provider.computeBoardProposalHash(counterId, b1Hash, 0, pNonce0);
+    await provider.proposeBoard(counterId, b1Hash, 0, [buildSingleSignerHanko(counterId, pDigest0, deriveHardhatPrivateKey(2))]);
+    await time.increase(DEFAULT_ARTICLES.controlDelay);
+    await provider.activateBoard(counterId);
+    const t0 = await provider.retiredBoardValidUntil(counterId, b0Hash);
+
+    await time.increase(24 * 60 * 60);
+    const pNonce1 = (await provider.boardActionNonces(counterId)) + 1n;
+    const pDigest1 = await provider.computeBoardProposalHash(counterId, b2Hash, 0, pNonce1);
+    await provider.proposeBoard(counterId, b2Hash, 0, [buildSingleSignerHanko(counterId, pDigest1, deriveHardhatPrivateKey(3))]);
+    await time.increase(DEFAULT_ARTICLES.controlDelay);
+    await provider.activateBoard(counterId);
+    const t1 = await provider.retiredBoardValidUntil(counterId, b1Hash);
+    expect(t0).to.be.gt(0n);
+    expect(t1).to.be.gt(t0 + 20_000n);
+
+    const acctKey = canonicalAccountKey(ownerId, counterId);
+    const emptyBody = emptyProofBody();
+    const emptyBodyHash = proofBodyHash(emptyBody);
+    const proposerIsLeft = BigInt(counterId) < BigInt(ownerId);
+    const b1ProofHash = await disputeProofHash(depository, acctKey, 1n, emptyBodyHash, proposerIsLeft);
+    const b1Sig = buildSingleSignerHanko(counterId, b1ProofHash, deriveHardhatPrivateKey(3));
+    const assertBatchFn = DepositoryBounds__factory.createInterface().getFunction('assertBatch')!;
+    const disputeStartParam = assertBatchFn.inputs[0]!.components!.find((c) => c.name === 'disputeStarts')!.arrayChildren!;
+    const encodedB1Initial = ethers.AbiCoder.defaultAbiCoder().encode([disputeStartParam], [{
+      counterentity: counterId,
+      nonce: 1n,
+      proposerIsLeft,
+      proofbodyHash: emptyBodyHash,
+      initialProofbody: emptyBody,
+      watchSeed: WATCH_SEED,
+      sig: b1Sig,
+      starterInitialArguments: '0x',
+      starterCounterArguments: '0x',
+      starterCounterProofCommitment: ethers.ZeroHash,
+    }]);
+
+    const expiryWindowSeconds = 300n;
+    const ownerAuth = buildSingleSignerHanko(
+      ownerId,
+      hashWatchtowerStartDisputeHankoPayload(
+        { chainId, depositoryAddress },
+        {
+          towerAddress: towerSigner.address,
+          entityId: ownerId,
+          counterentity: counterId,
+          nonce: 1n,
+          proofbodyHash: emptyBodyHash,
+          starterInitialArgumentsHash: ethers.keccak256('0x'),
+          expiryWindowSeconds,
+          appointmentSequence: 1n,
+        },
+      ),
+      deriveHardhatPrivateKey(1),
+    );
+
+    // Move right before B0's expiry T0: B1 still has ~2 days left, so passing retiredBoardHash=B0
+    // with a proof signed by B1 MUST revert E2 (cannot hijack another retired slot's window).
+    await time.setNextBlockTimestamp(Number(t0 - 60n));
+    await mine(1);
+    await expect(
+      depository.connect(towerSigner).watchtowerStartDispute(
+        ownerId, encodedB1Initial, b0Hash, expiryWindowSeconds, 1n, ownerAuth,
+      ),
+    ).to.be.revertedWithCustomError(depository, 'E2');
+
+    // Inside B1's own expiry window [T1 - 300, T1 - 1], retiredBoardHash=B1 succeeds!
+    await time.setNextBlockTimestamp(Number(t1 - 60n));
+    await mine(1);
+    await expect(
+      depository.connect(towerSigner).watchtowerStartDispute(
+        ownerId, encodedB1Initial, b1Hash, expiryWindowSeconds, 1n, ownerAuth,
+      ),
+    ).to.emit(depository, 'WatchtowerBoardExpiryDisputeStarted');
+
+    // Nested entity board rotation: #4 = M (mOld -> mNew), #5 = parent [placeholder(w=1), M(w=2)] th=2
+    const mOldBoard = encodeSingleSignerBoard(memberOldSigner.address);
+    const mOldHash = boardHashOf(mOldBoard);
+    await provider.registerNumberedEntity(mOldBoard); // #4
+    const memberId = ethers.zeroPadValue(ethers.toBeHex(4), 32);
+    const parentBoard = encodeBoard(2, [ethers.zeroPadValue(placeholderSigner.address, 32), memberId], [1, 2]);
+    await provider.registerNumberedEntity(parentBoard); // #5
+    const parentId = ethers.zeroPadValue(ethers.toBeHex(5), 32);
+
+    const mNewBoard = encodeSingleSignerBoard(memberNewSigner.address);
+    const mNewHash = boardHashOf(mNewBoard);
+    await provider.commitBoard(mNewBoard);
+    const mPropNonce = (await provider.boardActionNonces(memberId)) + 1n;
+    const mPropDigest = await provider.computeBoardProposalHash(memberId, mNewHash, 0, mPropNonce);
+    await provider.proposeBoard(
+      memberId,
+      mNewHash,
+      0,
+      [buildSingleSignerHanko(memberId, mPropDigest, deriveHardhatPrivateKey(6))],
+    );
+    await time.increase(DEFAULT_ARTICLES.controlDelay);
+    await provider.activateBoard(memberId);
+    const mValidUntil = await provider.retiredBoardValidUntil(memberId, mOldHash);
+    expect(mValidUntil).to.be.gt(0n);
+
+    const nestedAcctKey = canonicalAccountKey(ownerId, parentId);
+    const nestedProposerIsLeft = BigInt(parentId) < BigInt(ownerId);
+    const nestedProofHash = await disputeProofHash(depository, nestedAcctKey, 1n, emptyBodyHash, nestedProposerIsLeft);
+    // claim 0: memberId signed by memberOldSigner (index 1 after placeholder 0); claim 1: parentId [placeholderSigner (idx 0), memberId (idx 2)]
+    const recursiveSig = buildClaimsHanko(
+      nestedProofHash,
+      [deriveHardhatPrivateKey(6)],
+      [ethers.zeroPadValue(placeholderSigner.address, 32)],
+      [
+        [memberId, [1], [1], 1],
+        [parentId, [0, 2], [1, 2], 2],
+      ],
+    );
+    const encodedNestedInitial = ethers.AbiCoder.defaultAbiCoder().encode([disputeStartParam], [{
+      counterentity: parentId,
+      nonce: 1n,
+      proposerIsLeft: nestedProposerIsLeft,
+      proofbodyHash: emptyBodyHash,
+      initialProofbody: emptyBody,
+      watchSeed: WATCH_SEED,
+      sig: recursiveSig,
+      starterInitialArguments: '0x',
+      starterCounterArguments: '0x',
+      starterCounterProofCommitment: ethers.ZeroHash,
+    }]);
+    const nestedOwnerAuth = buildSingleSignerHanko(
+      ownerId,
+      hashWatchtowerStartDisputeHankoPayload(
+        { chainId, depositoryAddress },
+        {
+          towerAddress: towerSigner.address,
+          entityId: ownerId,
+          counterentity: parentId,
+          nonce: 1n,
+          proofbodyHash: emptyBodyHash,
+          starterInitialArgumentsHash: ethers.keccak256('0x'),
+          expiryWindowSeconds,
+          appointmentSequence: 1n,
+        },
+      ),
+      deriveHardhatPrivateKey(1),
+    );
+    await time.setNextBlockTimestamp(Number(mValidUntil - 60n));
+    await mine(1);
+    await expect(
+      depository.connect(towerSigner).watchtowerStartDispute(
+        ownerId, encodedNestedInitial, mOldHash, expiryWindowSeconds, 1n, nestedOwnerAuth,
+      ),
+    ).to.emit(depository, 'WatchtowerBoardExpiryDisputeStarted');
   });
 });
