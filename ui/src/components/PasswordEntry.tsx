@@ -39,16 +39,16 @@ export function PasswordEntry({ status, id, name, seed, persistPassword = 'befor
         await onOpen(resolvedSeed);
       } else if (persistPassword === 'after-open') {
         const hadReactVault = useApp.getState().vaults.some(v => v.id === id);
-        await onOpen(seed);
         try {
+          await onOpen(seed);
           await savePasswordVault(id, seed, secret);
-        } catch (saveError) {
-          await lockEmbeddedRuntime();
+        } catch (openOrSaveError) {
+          await lockEmbeddedRuntime().catch(() => undefined);
           (await getXLN()).clearSignerKeys(seed);
           if (!hadReactVault) {
             await useApp.getState().removeVault(id, { preservePasswordVault: true }).catch(() => undefined);
           }
-          throw saveError;
+          throw openOrSaveError;
         }
       } else {
         const hadPasswordBefore = hasPasswordVault(id);

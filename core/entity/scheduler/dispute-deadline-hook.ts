@@ -7,7 +7,7 @@ import { createStructuredLogger, shortId } from '../../support/logger';
 import { getEntityAccountForWrite } from '../state/persistent-account-map';
 import { scheduleHook } from './hook-state';
 import type { DueHookPlan } from './due-hook-types';
-import { toUnixMs, unixMsToUnixSFloor } from '../../protocol/units';
+import { toUnixMs, toUnixS, unixMsToUnixSFloor, unixSToUnixMs } from '../../protocol/units';
 import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
 import {
   batchAddRevealSecret,
@@ -61,16 +61,23 @@ const findQueuedDisputeFinalizations = (
   const sent = replica.state.jBatchState?.sentBatch?.batch?.disputeFinalizations || [];
   const recovered = (replica.state.jBatchState?.recoveryBatches ?? [])
     .flatMap(batch => batch.disputeFinalizations);
-  const draftHasFinalize = draft.some(
+  const matchingDraft = draft.filter(
     entry => String(entry?.counterentity || '').toLowerCase() === accountIdNorm,
   );
+  const matchingRecovered = recovered.filter(
+    entry => String(entry?.counterentity || '').toLowerCase() === accountIdNorm,
+  );
+  const draftHasFinalize = matchingDraft.length > 0;
   const sentHasFinalize = sent.some(
     entry => String(entry?.counterentity || '').toLowerCase() === accountIdNorm,
   );
-  const recoveryHasFinalize = recovered.some(
-    entry => String(entry?.counterentity || '').toLowerCase() === accountIdNorm,
-  );
-  return { draftHasFinalize, sentHasFinalize, recoveryHasFinalize };
+  const recoveryHasFinalize = matchingRecovered.length > 0;
+  const readyCandidates = [...matchingDraft, ...matchingRecovered].map((entry) => {
+    const readyAt = Number(entry?.submitNotBeforeTimestamp ?? 0);
+    return readyAt > 0 ? readyAt : 0;
+  });
+  const queuedReadyAtSec = readyCandidates.length === 0 ? undefined : Math.min(...readyCandidates);
+  return { draftHasFinalize, sentHasFinalize, recoveryHasFinalize, queuedReadyAtSec };
 };
 
 const queueKnownDisputeSecretsForEarlyReveal = (
@@ -164,6 +171,53 @@ const shouldDeferBeforeDisputeTimeout = (
   return true;
 };
 
+const tryHandleQueuedDisputeFinalization = (
+  env: EntityRuntimeContext,
+  hook: ScheduledHook & { type: 'dispute_deadline' },
+  replica: EntityTransitionContext,
+  context: CrontabExecutionContext,
+  accountId: string,
+  account: AccountReplica,
+  nowMs: number,
+  nowSec: number,
+  plan: DueHookPlan,
+): boolean => {
+  const { draftHasFinalize, sentHasFinalize, recoveryHasFinalize, queuedReadyAtSec } =
+    findQueuedDisputeFinalizations(replica, accountId);
+  if (!account.activeDispute) throw new Error(`DISPUTE_DEADLINE_WRITE_ACCOUNT_MISSING:${accountId}`);
+  if (sentHasFinalize || replica.state.jBatchState?.sentBatch) {
+    setDisputeFinalizeQueued(
+      env,
+      accountId,
+      account,
+      sentHasFinalize || (account.activeDispute.finalizeQueued ?? false),
+    );
+    context.accountChanges.add(accountId);
+    retryDisputeDeadline(replica, hook, 1000);
+    crontabLog.debug('dispute.deferred_sent_batch', {
+      account: shortId(accountId),
+      retryMs: 1000,
+    });
+    return true;
+  }
+  if (!draftHasFinalize && !recoveryHasFinalize) return false;
+  if (queuedReadyAtSec !== undefined && queuedReadyAtSec > nowSec) {
+    const retryMs = Math.max(1, unixSToUnixMs(toUnixS(queuedReadyAtSec)) - nowMs);
+    retryDisputeDeadline(replica, hook, retryMs);
+    crontabLog.debug('dispute.wait_queued_ready', {
+      account: shortId(accountId),
+      nowSec,
+      readyAtSec: queuedReadyAtSec,
+      retryMs,
+    });
+    return true;
+  }
+  setDisputeFinalizeQueued(env, accountId, account, true);
+  context.accountChanges.add(accountId);
+  plan.shouldBroadcastQueuedDisputeFinalizations = true;
+  return true;
+};
+
 export const processDisputeDeadlineHook = (
   env: EntityRuntimeContext,
   hook: ScheduledHook & { type: 'dispute_deadline' },
@@ -183,7 +237,8 @@ export const processDisputeDeadlineHook = (
   const weAreLeft = visible.state.leftEntity === replica.state.entityId;
   const weAreStarter = weAreLeft === visible.activeDispute.startedByLeft;
   const timeoutSec = Number(visible.activeDispute.disputeTimeout || 0);
-  const nowSec = unixMsToUnixSFloor(toUnixMs(Number(replica.state.timestamp || 0)));
+  const nowMs = toUnixMs(Number(replica.state.timestamp || 0));
+  const nowSec = unixMsToUnixSFloor(nowMs);
   if (visible.activeDispute.observedOnChain !== true) {
     retryDisputeDeadline(replica, hook, 5000);
     crontabLog.debug('dispute.wait_onchain_start', {
@@ -210,29 +265,9 @@ export const processDisputeDeadlineHook = (
   ) {
     return;
   }
-  const { draftHasFinalize, sentHasFinalize, recoveryHasFinalize } =
-    findQueuedDisputeFinalizations(replica, accountId);
   const account = getEntityAccountForWrite(replica.state.accounts, accountId);
   if (!account?.activeDispute) throw new Error(`DISPUTE_DEADLINE_WRITE_ACCOUNT_MISSING:${accountId}`);
-  if (sentHasFinalize || replica.state.jBatchState?.sentBatch) {
-    setDisputeFinalizeQueued(
-      env,
-      accountId,
-      account,
-      sentHasFinalize || (account.activeDispute.finalizeQueued ?? false),
-    );
-    context.accountChanges.add(accountId);
-    retryDisputeDeadline(replica, hook, 1000);
-    crontabLog.debug('dispute.deferred_sent_batch', {
-      account: shortId(accountId),
-      retryMs: 1000,
-    });
-    return;
-  }
-  if (draftHasFinalize || recoveryHasFinalize) {
-    setDisputeFinalizeQueued(env, accountId, account, true);
-    context.accountChanges.add(accountId);
-    plan.shouldBroadcastQueuedDisputeFinalizations = true;
+  if (tryHandleQueuedDisputeFinalization(env, hook, replica, context, accountId, account, nowMs, nowSec, plan)) {
     return;
   }
   if (account.activeDispute.finalizeQueued) {

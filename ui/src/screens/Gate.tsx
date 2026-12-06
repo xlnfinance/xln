@@ -257,6 +257,7 @@ export function Gate() {
 
   const importPhrase = (): void => {
     void run(async () => {
+      if (backupEnabled || (restore && restoreSource === 'tower')) normalizeTowerUrl(towerUrl);
       const seed = phrase.trim().toLowerCase().replace(/\s+/g, ' ');
       if (!isValidMnemonic(seed)) throw new Error('That is not a valid BIP39 phrase');
       const vaultId = runtimeIdForSeed(seed).toLowerCase();

@@ -273,11 +273,16 @@ export function assertBackupTowerReceipt(
     throw new Error('TOWER_RECEIPT_MISSING');
   }
   const receipt = raw as Record<string, unknown>;
-  if (Number(receipt['height']) !== expected.height) {
-    throw new Error(`TOWER_RECEIPT_HEIGHT_MISMATCH:expected=${expected.height}:received=${String(receipt['height'])}`);
+  const receivedHeight = receipt['height'];
+  if (typeof receivedHeight !== 'number' || !Number.isSafeInteger(receivedHeight) || receivedHeight !== expected.height) {
+    throw new Error(`TOWER_RECEIPT_HEIGHT_MISMATCH:expected=${expected.height}:received=${String(receivedHeight)}`);
   }
   const expectedHash = expected.bundleHash.trim().toLowerCase();
-  const receiptHash = String(receipt['bundleHash'] || '').trim().toLowerCase();
+  const rawHash = receipt['bundleHash'];
+  if (typeof rawHash !== 'string') {
+    throw new Error(`TOWER_RECEIPT_HASH_MISMATCH:expected=${expectedHash}:received=non-string`);
+  }
+  const receiptHash = rawHash.trim().toLowerCase();
   if (!expectedHash || !receiptHash || receiptHash !== expectedHash) {
     throw new Error(`TOWER_RECEIPT_HASH_MISMATCH:expected=${expectedHash}:received=${receiptHash || 'missing'}`);
   }

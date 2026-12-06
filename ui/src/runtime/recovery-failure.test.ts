@@ -65,6 +65,13 @@ test('saved vault unlock fails closed on evicted local state and failed creation
   expect(gateSource.indexOf('await bootHostedVault(result.mnemonic')).toBeLessThan(
     gateSource.indexOf('await savePasswordVault(vaultId, result.mnemonic, secret)'),
   );
+  const afterOpenSlice = passwordEntrySource.slice(passwordEntrySource.indexOf("persistPassword === 'after-open'"));
+  expect(afterOpenSlice.indexOf('try {')).toBeGreaterThan(-1);
+  expect(afterOpenSlice.indexOf('try {')).toBeLessThan(afterOpenSlice.indexOf('await onOpen(seed);'));
+  expect(afterOpenSlice.indexOf('await onOpen(seed);')).toBeLessThan(afterOpenSlice.indexOf('catch'));
+  expect(gateSource.slice(gateSource.indexOf('const importPhrase ='))).toContain(
+    "if (backupEnabled || (restore && restoreSource === 'tower')) normalizeTowerUrl(towerUrl);",
+  );
 });
 
 test('React blind backup tower receipt rejects missing, stale-height, or mismatched-hash receipts', () => {
@@ -73,6 +80,12 @@ test('React blind backup tower receipt rejects missing, stale-height, or mismatc
   expect(() => assertBackupTowerReceipt({ height: 9, bundleHash: hash }, { height: 10, bundleHash: hash })).toThrow(
     'TOWER_RECEIPT_HEIGHT_MISMATCH',
   );
+  expect(() => assertBackupTowerReceipt({ height: '10', bundleHash: hash }, { height: 10, bundleHash: hash })).toThrow(
+    'TOWER_RECEIPT_HEIGHT_MISMATCH',
+  );
+  expect(() =>
+    assertBackupTowerReceipt({ height: 10, bundleHash: [hash] }, { height: 10, bundleHash: hash }),
+  ).toThrow('TOWER_RECEIPT_HASH_MISMATCH');
   expect(() =>
     assertBackupTowerReceipt({ height: 10, bundleHash: `0x${'cd'.repeat(32)}` }, { height: 10, bundleHash: hash }),
   ).toThrow('TOWER_RECEIPT_HASH_MISMATCH');

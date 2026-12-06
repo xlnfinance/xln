@@ -7,6 +7,7 @@ import {
   registerSignerKey,
 } from '../../../../account/crypto';
 import { handleScheduledWakeEntityTx } from '../../../../entity/tx/handlers/system/scheduled-wake';
+import { handleJBroadcast } from '../../../../entity/tx/handlers/j-batch/j-broadcast';
 import { handleDisputeFinalize, handleDisputeStart } from '../../../../entity/tx/handlers/dispute/index';
 import { initCrontab, scheduleHook } from '../../../../entity/scheduler';
 import { generateLazyEntityId } from '../../../../entity/factory';
@@ -226,6 +227,7 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
     const exitEnv = envAt(1);
     const exitSigner = registerTestSigner(exitEnv, 'pull-exit-starter');
     const exitState = makeState(entityId, exitSigner, jurisdiction, counterpartyId);
+    exitState.crontabState = initCrontab();
     exitState.lastFinalizedJHeight = 0;
     addReplica(exitEnv, exitState, exitSigner);
     const exitAccount = openWritableEntityAccounts(exitState).getForWrite(counterpartyId)!;
@@ -287,6 +289,55 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
     );
     expect(exitResult.newState.jBatchState?.batch.disputeFinalizations[0])
       .toMatchObject({ finalNonce: 1, submitNotBeforeTimestamp: 181 });
+
+    // Queued Pull exit must defer from disputeTimeout (120s) to submitNotBeforeTimestamp (181s) and broadcast at 181s.
+    const exitHook = exitResult.newState.crontabState!.hooks.get(`dispute-deadline:${counterpartyId}`)!;
+    expect(exitHook).toBeDefined();
+    exitResult.newState.timestamp = 120_000;
+    const wakeEarly = await handleScheduledWakeEntityTx(
+      exitEnv,
+      createEntityFrameCandidateState(exitResult.newState),
+      {
+        type: 'scheduledWake',
+        data: {
+          version: 1,
+          proposerSignerId: exitSigner,
+          dueAt: 120_000,
+          jobs: [{ kind: 'hook', id: exitHook.id, dueAt: 120_000 }],
+        },
+      },
+      false,
+    );
+    expect((wakeEarly.approvedEntityTxs ?? []).filter(tx => tx.type === 'j_broadcast')).toHaveLength(0);
+    const rearmedHook = wakeEarly.newState.crontabState!.hooks.get(exitHook.id)!;
+    expect(rearmedHook.triggerAt).toBe(181_000);
+
+    wakeEarly.newState.timestamp = 181_000;
+    const wakeReady = await handleScheduledWakeEntityTx(
+      exitEnv,
+      createEntityFrameCandidateState(wakeEarly.newState),
+      {
+        type: 'scheduledWake',
+        data: {
+          version: 1,
+          proposerSignerId: exitSigner,
+          dueAt: 181_000,
+          jobs: [{ kind: 'hook', id: rearmedHook.id, dueAt: 181_000 }],
+        },
+      },
+      false,
+    );
+    const exitBroadcastTx = wakeReady.approvedEntityTxs?.find(tx => tx.type === 'j_broadcast');
+    expect(exitBroadcastTx).toBeDefined();
+    if (!exitBroadcastTx || exitBroadcastTx.type !== 'j_broadcast') {
+      throw new Error('EXPECTED_EXIT_J_BROADCAST');
+    }
+    const broadcastResult = await handleJBroadcast(
+      createEntityFrameCandidateState(wakeReady.newState),
+      exitBroadcastTx,
+      exitEnv,
+    );
+    expect(broadcastResult.jOutputs).toHaveLength(1);
   });
 
   test('scheduled dispute wake is independent of validator-local scan height', async () => {
