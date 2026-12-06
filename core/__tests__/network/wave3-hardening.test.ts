@@ -343,6 +343,19 @@ describe('Wave 3 networking hardening regressions', () => {
     await Promise.allSettled(pending);
     expect(overflowClosed.some(entry => entry.code === 4008 && entry.reason === 'inbound-queue-overflow')).toBe(true);
 
+    // A single large frame (> 32 MiB) on an idle queue is NOT rejected as queue overflow.
+    const singleLargeClosed: Array<{ code?: number; reason?: string }> = [];
+    const singleLargeWs = {
+      readyState: 1,
+      send: () => true,
+      close: (code?: number, reason?: string) => {
+        singleLargeWs.readyState = 3;
+        singleLargeClosed.push({ code, reason });
+      },
+    };
+    await route.websocket.message(singleLargeWs, Buffer.alloc(33 * 1024 * 1024, 0x42)).catch(() => undefined);
+    expect(singleLargeClosed.some(entry => entry.code === 4008 && entry.reason === 'inbound-queue-overflow')).toBe(false);
+
     const byteClosed: Array<{ code?: number; reason?: string }> = [];
     const byteWs = {
       readyState: 1,
@@ -434,9 +447,10 @@ describe('Wave 3 networking hardening regressions', () => {
       publisherInFlight: false,
       tradeObservations: new Map(),
       inFlightFetches: new Map(),
+      snapshotRequestsInFlight: new Set(),
     };
-    const subA = { followsConnectedHubs: true, hubIds: new Set([hubEntityId]), pairIds: new Set(['2/1', '1/2']), depth: 10, seq: 0, snapshotRequestInFlight: false };
-    const subB = { followsConnectedHubs: true, hubIds: new Set([hubEntityId]), pairIds: new Set(['1/2', '2/1']), depth: 10, seq: 0, snapshotRequestInFlight: false };
+    const subA = { followsConnectedHubs: true, hubIds: new Set([hubEntityId]), pairIds: new Set(['2/1', '1/2']), depth: 10, seq: 0 };
+    const subB = { followsConnectedHubs: true, hubIds: new Set([hubEntityId]), pairIds: new Set(['1/2', '2/1']), depth: 10, seq: 0 };
     const tickCache = new Map();
     await sendSnapshot(context, wsA, subA, tickCache);
     await sendSnapshot(context, wsA, subB, tickCache);
@@ -504,11 +518,25 @@ describe('Wave 3 networking hardening regressions', () => {
     const reqOne = stack.handleMessage(wsOne, { type: 'market_snapshot_request', id: 'r1' });
     const reqTwo = stack.handleMessage(wsTwo, { type: 'market_snapshot_request', id: 'r2' });
     const reqDup = stack.handleMessage(wsOne, { type: 'market_snapshot_request', id: 'r1-dup' });
+    const subOverlap = stack.handleMessage(wsOne, { type: 'market_subscribe', id: 's1-replace', replace: true, pairs: ['1/2'], depth: 10 });
     await Bun.sleep(5);
     expect(fetchCount).toBe(1);
-    expect(sentOne.some(msg => msg.includes('"E_RATE_LIMITED"'))).toBe(true);
+    expect(sentOne.filter(msg => msg.includes('"E_RATE_LIMITED"')).length).toBe(2);
     releaseFetch();
-    await Promise.all([reqOne, reqTwo, reqDup]);
+    await Promise.all([reqOne, reqTwo, reqDup, subOverlap]);
+
+    // Completing the request clears the per-socket in-flight set cleanly without permanent lockup.
+    const sentBeforeRetry = sentOne.length;
+    const postSub = stack.handleMessage(wsOne, { type: 'market_subscribe', id: 's1-after', replace: true, pairs: ['1/2'], depth: 10 });
+    await Bun.sleep(5);
+    releaseFetch();
+    await postSub;
+    const postReq = stack.handleMessage(wsOne, { type: 'market_snapshot_request', id: 'r1-after' });
+    await Bun.sleep(5);
+    releaseFetch();
+    await postReq;
+    expect(sentOne.slice(sentBeforeRetry).some(msg => msg.includes('"E_RATE_LIMITED"'))).toBe(false);
+    expect(sentOne.slice(sentBeforeRetry).some(msg => msg.includes('"market_snapshot_sent"'))).toBe(true);
     stack.clear();
 
     // Authenticated malformed relay wire frame writes at most one incident and closes socket with 1008.

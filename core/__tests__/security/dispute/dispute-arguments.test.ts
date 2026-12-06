@@ -454,4 +454,40 @@ describe('frozen AccountState dispute arguments', () => {
     const args = buildDisputeArgumentsFromState(account, { secretsSide: 'left' }, []);
     expect(args.leftArguments).toBe('0x');
   });
+
+  test('clamps price-improved executionWantAmount to signed offer wantAmount in unilateral dispute arguments', () => {
+    const askOffer: SwapOffer = {
+      offerId: 'sell-improved',
+      giveTokenId: 2,
+      giveAmount: 3_000n,
+      wantTokenId: 1,
+      wantAmount: 8_700n,
+      makerIsLeft: true,
+      createdHeight: 1,
+      quantizedGive: 3_000n,
+      quantizedWant: 8_700n,
+    };
+    const account = accountWithSwaps([['sell-improved', askOffer]]);
+    account.mempool = [
+      {
+        type: 'swap_resolve',
+        data: {
+          offerId: 'sell-improved',
+          fillRatio: 65_535,
+          executionGiveAmount: 3_000n,
+          executionWantAmount: 9_000n,
+          cancelRemainder: true,
+        },
+      },
+    ];
+    const args = buildDisputeArgumentsFromState(account, { secretsSide: 'right' }, []);
+    const abi = ethers.AbiCoder.defaultAbiCoder();
+    const [wrapped] = abi.decode(['bytes[]'], args.rightArguments) as unknown as [string[]];
+    const [decoded] = abi.decode(['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'], wrapped[0]!) as unknown as [
+      { swapFills: ReadonlyArray<{ give: bigint; want: bigint }> },
+    ];
+    expect(decoded.swapFills.map(fill => ({ give: BigInt(fill.give), want: BigInt(fill.want) }))).toEqual([
+      { give: 3_000n, want: 8_700n },
+    ]);
+  });
 });

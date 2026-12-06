@@ -11,7 +11,7 @@ import { handleScheduledWakeEntityTx } from '../../../entity/tx/handlers/system/
 import { getJEventJurisdictionRef } from '../../../jurisdiction/machine/event-observation';
 import { BATCH_ABI } from '../../../protocol/dispute/proof-body';
 import { encodeClauseEvaluatorArgs, wrapTransformerArgs } from '../../../protocol/dispute/arguments';
-import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';
+import { buildAccountProofBody, hashProofBodyStruct } from '../../../protocol/dispute/proof-builder';
 import { encodeInt512 } from '../../../protocol/crypto/abi-money';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { exclusiveUnixMsBigIntToUnixS } from '../../../protocol/units';
@@ -400,5 +400,89 @@ describe('audit dispute and HTLC regressions', () => {
     });
     const txTypes = outputs.flatMap(output => (output.entityTxs ?? []).map(tx => tx.type));
     expect(txTypes).toEqual(['disputeFinalize', 'j_broadcast']);
+  });
+
+  test('CounterDisputeRegistered decodes starterCounterArguments against counterProofbody transformer slots', async () => {
+    const env = createEmptyEnv('counter-dispute-secret-slot');
+    env.quietRuntimeLogs = true;
+    const signerId = registerTestSigner(env, 'counter-dispute-secret-slot-seed', '1').toLowerCase();
+    installJurisdictions(env, auditJurisdiction);
+    const replica = env.state.jReplicas.get(auditJurisdiction.name);
+    if (!replica) throw new Error('TEST_J_REPLICA_MISSING');
+    replica.contracts.clauseEvaluator = auditTransformerAddress;
+
+    const state = makeState(auditHubId, signerId, auditJurisdiction, auditPeerId);
+    state.timestamp = 120_000;
+    const preimage = secret('71');
+    const hashlock = hashHtlcSecret(preimage);
+    state.paybook.entries.set(hashlock, {
+      hashlock,
+      tokenId: 1,
+      amount: 10n,
+      inboundEntity: auditPeerId,
+      createdTimestamp: 1_000,
+    });
+    const account = openWritableEntityAccounts(state).getForWrite(auditPeerId);
+    if (!account) throw new Error('TEST_ACCOUNT_MISSING');
+    const initialProof = buildAccountProofBody(account, auditTransformerAddress);
+    const encodedSlot1 = encodeClauseEvaluatorArgs([], [preimage]);
+    const starterCounterArguments = ethers.AbiCoder.defaultAbiCoder().encode(['bytes[]'], [['0x', encodedSlot1]]);
+    const started = await applyJEventRange(state, {
+      from: getEntityLeaderState(state).activeValidatorId,
+      jurisdictionRef: getJEventJurisdictionRef(auditJurisdiction),
+      event: {
+        type: 'DisputeStarted',
+        blockNumber: 1,
+        data: {
+          sender: auditPeerId,
+          counterentity: auditHubId,
+          nonce: '1',
+          proposerIsLeft: false,
+          proofbodyHash: initialProof.proofBodyHash,
+          watchSeed: initialProof.proofBodyStruct.watchSeed,
+          initialProofbody: initialProof.proofBodyStruct,
+          starterInitialArguments: '0x',
+          starterCounterArguments,
+          starterCounterProofCommitment: ethers.ZeroHash,
+          disputeTimeout: '140',
+          disputeStartTimestamp: '120',
+          leftResponseSeconds: '10',
+          rightResponseSeconds: '10',
+        },
+      },
+      observedAt: 120_000,
+      blockNumber: 1,
+      blockHash: entity('91'),
+    }, env);
+    expect(started.newState.paybook.entries.get(hashlock)?.secret).toBeUndefined();
+
+    const subcontract = addr('aa');
+    const counterProofbody = {
+      ...structuredClone(initialProof.proofBodyStruct),
+      transformers: [
+        { transformerAddress: subcontract, encodedBatch: '0x', allowances: [] },
+        { transformerAddress: auditTransformerAddress, encodedBatch: '0x', allowances: [] },
+      ],
+    };
+    const registered = await applyJEventRange(started.newState, {
+      from: getEntityLeaderState(started.newState).activeValidatorId,
+      jurisdictionRef: getJEventJurisdictionRef(auditJurisdiction),
+      event: {
+        type: 'CounterDisputeRegistered',
+        blockNumber: 2,
+        data: {
+          sender: auditPeerId,
+          counterentity: auditHubId,
+          nonce: '2',
+          proposerIsLeft: true,
+          proofbodyHash: hashProofBodyStruct(counterProofbody),
+          counterProofbody,
+        },
+      },
+      observedAt: 121_000,
+      blockNumber: 2,
+      blockHash: entity('92'),
+    }, env);
+    expect(registered.newState.paybook.entries.get(hashlock)?.secret).toBe(preimage.toLowerCase());
   });
 });

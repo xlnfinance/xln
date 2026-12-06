@@ -25,7 +25,6 @@ import { accountInputAck, accountInputProposal } from '../../../account/consensu
 
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
 import { requireAccountClauseEvaluatorAddress } from '../../../account/consensus/helpers';
-import { hashProofBodyStruct } from '../../../protocol/dispute/proof-builder';
 
 import {
   processOrderbookCancels,
@@ -136,7 +135,11 @@ import {
 import { cloneJBatch, createEmptyBatch, initJBatch } from '../../../jurisdiction/machine/batch';
 import { applyHankoBatchProcessedEvent } from '../../../entity/tx/j-events-batch';
 
-import { buildAccountProofBody, createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
+import {
+  buildAccountProofBody,
+  createDisputeProofHashWithNonce,
+  hashProofBodyStruct,
+} from '../../../protocol/dispute/proof-builder';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 
 import {

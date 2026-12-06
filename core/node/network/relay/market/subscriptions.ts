@@ -31,6 +31,7 @@ export const createMarketSubscriptionStack = <WS extends MarketSocket>(
     publisherInFlight: false,
     tradeObservations: new Map(),
     inFlightFetches: new Map(),
+    snapshotRequestsInFlight: new Set(),
   };
   return {
     cleanup: ws => cleanupSubscription(context, ws),

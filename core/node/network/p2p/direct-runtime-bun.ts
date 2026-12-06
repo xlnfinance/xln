@@ -1071,7 +1071,7 @@ const enqueueDirectMessage = (
   const frameBytes = typeof raw === 'string' ? Buffer.byteLength(raw) : raw.byteLength;
   if (
     session.pendingInboundCount >= MAX_PENDING_INBOUND_FRAMES
-    || session.pendingInboundBytes + frameBytes > MAX_PENDING_INBOUND_BYTES
+    || (session.pendingInboundCount > 0 && session.pendingInboundBytes + frameBytes > MAX_PENDING_INBOUND_BYTES)
   ) {
     directWsLog.error('wire_message.inbound_queue_overflow', {
       runtimeId: session.runtimeId ?? null,

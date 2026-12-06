@@ -912,7 +912,7 @@ const initializeStartedDispute = async (
 
 const applyDisputeArgumentSecrets = (
   context: FinalizedJEventContext,
-  source: 'DisputeStarted' | 'DisputeFinalized',
+  source: 'DisputeStarted' | 'CounterDisputeRegistered' | 'DisputeFinalized',
   leftOrInitialArgs: unknown,
   rightOrCounterArgs: unknown,
   proofbody: ProofBodyStruct,
@@ -1192,11 +1192,20 @@ const applyCounterDisputeRegisteredJEvent = (context: FinalizedJEventContext): v
     nonce,
     proofbodyHash,
   );
+  const canonicalClauseEvaluatorAddress = requireAccountClauseEvaluatorAddress(context.env.state, selected.account.state);
+  applyDisputeArgumentSecrets(
+    context,
+    'CounterDisputeRegistered',
+    selected.account.activeDispute?.starterCounterArguments,
+    '0x',
+    selected.proofbody,
+    canonicalClauseEvaluatorAddress,
+  );
   queueSourceHubClaimRegistration(
     context,
     resolved.counterpartyId,
     selected.proofbody,
-    requireAccountClauseEvaluatorAddress(context.env.state, selected.account.state),
+    canonicalClauseEvaluatorAddress,
   );
   const removedQueued = retireObservedCounterDisputeOperations(
     context,

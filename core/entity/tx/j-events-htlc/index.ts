@@ -875,7 +875,7 @@ export function applyKnownHtlcSecret(
   hashlockRaw: string,
   secretRaw: string,
   blockNumber: number,
-  source: 'SecretRevealed' | 'DisputeStarted' | 'DisputeFinalized',
+  source: 'SecretRevealed' | 'DisputeStarted' | 'CounterDisputeRegistered' | 'DisputeFinalized',
   bookIntentSlot?: BookIntentSlotWriter,
 ): boolean {
   const hashlock = String(hashlockRaw).toLowerCase();

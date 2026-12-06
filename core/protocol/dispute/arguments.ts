@@ -85,19 +85,23 @@ const buildPendingSwapFills = (account: AccountReplica, plan: DisputeArgumentPla
     if (tx.type !== 'swap_resolve') continue;
     const offerId = asOfferId(tx.data.offerId);
     if (!planned.has(offerId) || fills.has(offerId)) continue;
+    const offer = account.state.swapOffers.get(offerId) ?? account.state.swapOffers.get(tx.data.offerId);
+    if (!offer) continue;
+    const maxGive = offer.quantizedGive ?? offer.giveAmount;
+    const maxWant = offer.quantizedWant ?? offer.wantAmount;
     const { executionGiveAmount, executionWantAmount, fillRatio } = tx.data;
     if (executionGiveAmount !== undefined && executionWantAmount !== undefined) {
-      if (executionGiveAmount <= 0n || executionWantAmount <= 0n) continue;
-      // Intentional unilateral-dispute conservatism: submit gross executionWantAmount
-      // instead of expanding the 5-word Swap ABI for taker feeAmounts, so the Hub
-      // forfeits unacknowledged taker fees in dispute rather than overcharging the user.
-      fills.set(offerId, { give: executionGiveAmount, want: executionWantAmount });
+      if (executionGiveAmount <= 0n || executionWantAmount <= 0n || executionGiveAmount > maxGive) continue;
+      // Intentional unilateral-dispute bounds: submit gross executionWantAmount
+      // (Hub forfeits unacknowledged taker fees rather than expanding the 5-word
+      // Swap ABI) and clamp want to signed maxWant (swap.subAmount) so price-improved
+      // fills execute up to the maker's signed allowance instead of degrading to 0%.
+      const clampedWant = executionWantAmount > maxWant ? maxWant : executionWantAmount;
+      fills.set(offerId, { give: executionGiveAmount, want: clampedWant });
       continue;
     }
     if (!Number.isSafeInteger(fillRatio) || fillRatio <= 0 || fillRatio > MAX_FILL_RATIO) continue;
-    const offer = account.state.swapOffers.get(offerId) ?? account.state.swapOffers.get(tx.data.offerId);
-    if (!offer) continue;
-    const derived = fillForRatio(offer.quantizedGive ?? offer.giveAmount, offer.quantizedWant ?? offer.wantAmount, fillRatio);
+    const derived = fillForRatio(maxGive, maxWant, fillRatio);
     if (derived.give > 0n && derived.want > 0n) fills.set(offerId, derived);
   }
   return fills;

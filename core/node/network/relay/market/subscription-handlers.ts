@@ -70,7 +70,6 @@ const buildSubscription = (
     pairIds: pairSet,
     depth,
     seq: existing?.seq ?? 0,
-    snapshotRequestInFlight: existing?.snapshotRequestInFlight ?? false,
   };
 };
 
@@ -116,6 +115,10 @@ const handleSubscribe = async <WS extends MarketSocket>(
   }
 
   const existing = subscriptions.get(ws);
+  if (context.snapshotRequestsInFlight.has(ws)) {
+    sendError(ws, message.id, 'Market snapshot request already in flight', 'E_RATE_LIMITED');
+    return;
+  }
   const admission = existing ? { ok: true as const } : limiter.canOpen(options.getClientIp(ws));
   if (!admission.ok) {
     sendError(ws, message.id, admission.error, admission.code);
@@ -145,11 +148,14 @@ const handleSubscribe = async <WS extends MarketSocket>(
   subscriptions.set(ws, subscription);
   ensurePublisher(context);
   sendSubscriptionAck(ws, message.id, subscription);
+  context.snapshotRequestsInFlight.add(ws);
   try {
     const sentAny = await sendSnapshot(context, ws, subscription);
     if (!sentAny) sendNoMarketStatus(ws, subscription, message.id);
   } catch (error) {
     handleSnapshotFailure(context, ws, message, message.id, error);
+  } finally {
+    context.snapshotRequestsInFlight.delete(ws);
   }
 };
 
@@ -194,11 +200,11 @@ const handleSnapshotRequest = async <WS extends MarketSocket>(
     sendError(ws, message.id, 'No active market subscription');
     return;
   }
-  if (existing.snapshotRequestInFlight) {
+  if (context.snapshotRequestsInFlight.has(ws)) {
     sendError(ws, message.id, 'Market snapshot request already in flight', 'E_RATE_LIMITED');
     return;
   }
-  existing.snapshotRequestInFlight = true;
+  context.snapshotRequestsInFlight.add(ws);
   try {
     const sentAny = await sendSnapshot(context, ws, existing);
     if (!sentAny) sendNoMarketStatus(ws, existing, message.id);
@@ -210,7 +216,7 @@ const handleSnapshotRequest = async <WS extends MarketSocket>(
   } catch (error) {
     handleSnapshotFailure(context, ws, message, message.id, error);
   } finally {
-    existing.snapshotRequestInFlight = false;
+    context.snapshotRequestsInFlight.delete(ws);
   }
 };
 
