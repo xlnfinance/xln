@@ -12,10 +12,8 @@ import {
 } from '../j-submit/j-submit-state';
 import { refreshScheduledWakeIndex } from '../mempool/scheduled-wake';
 import type { FrameExecutionState } from './intake/execution-state';
-import {
-  ACCOUNT_CAUSAL_TRACE,
-  type RuntimeProcessProfile,
-} from './process-profile';
+import type { RuntimeFrameObservation } from '../../support/performance/runtime-flags';
+import type { RuntimeProcessProfile } from './process-profile';
 import { assertCrossJLocalCohorts } from '../delivery/topology/cross-j-topology';
 import { ENV_APPLY_ALLOWED_KEY, writeRuntimeMetadata } from '../replica/environment';
 import type { EntityInfraContext } from '../../types/entity/infra-context';
@@ -33,7 +31,11 @@ export type RuntimeInputApplyResult = {
 };
 
 export type RuntimeFrameApplyDeps = {
-  applyRuntimeInput(env: RuntimeReplica, input: RuntimeInput): Promise<RuntimeInputApplyResult>;
+  applyRuntimeInput(
+    env: RuntimeReplica,
+    input: RuntimeInput,
+    observation?: RuntimeFrameObservation,
+  ): Promise<RuntimeInputApplyResult>;
   setApplyAllowed?(env: RuntimeReplica, allowed: boolean): void;
 };
 
@@ -64,7 +66,7 @@ const recordApplyEgress = (
   profile: RuntimeProcessProfile,
   entityOutbox: RoutedEntityInput[],
 ): void => {
-  if (!ACCOUNT_CAUSAL_TRACE) return;
+  if (!profile.observation.causalTrace) return;
   const egress = summarizeRuntimeAccountCausality(entityOutbox);
   if (!causalTraceContainsWork(egress)) return;
   profile.metrics.accountCausality = {
@@ -105,7 +107,7 @@ export const applyPreparedRuntimeFrame = async (
     try {
       setApplyAllowed(env, true);
       const reducerStartedAt = profile.enabled ? getPerfMs() : 0;
-      const result = await deps.applyRuntimeInput(env, input);
+      const result = await deps.applyRuntimeInput(env, input, profile.observation);
       // A Runtime frame may create/import both siblings together, never leave
       // a live half-cohort that would only be discovered after restart.
       assertCrossJLocalCohorts(env);

@@ -74,7 +74,7 @@ const rejectedInputEvidence = (
  * Deterministic local cleanup, never a transport retry — no envelope is resent
  * and none is silently accepted.
  */
-const evictRejectedProposalTx = (
+export const evictRejectedProposalTx = (
   env: RuntimeReplica,
   input: RoutedEntityInput,
   error: unknown,

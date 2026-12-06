@@ -102,6 +102,15 @@ export const rejectFailFast = (): boolean => {
   if (raw !== undefined && raw.trim() !== '') return !['0', 'false', 'off', 'no'].includes(raw.trim().toLowerCase());
   return !isProductionRuntime;
 };
+
+/**
+ * Call-time reject mode (`NODE_ENV` / `XLN_REJECT_FAIL_FAST`).
+ * The one frame call is `rejectedIngressPolicy` in
+ * `core/runtime/frame/intake/discard.ts`. That hit is the
+ * `INTENTIONAL_POLICY_BOUNDARY` debt row.
+ */
+export const ingressRejectMode = (): 'surface' | 'drop' =>
+  rejectFailFast() ? 'surface' : 'drop';
 export const nodeProcess = !runtimeIsBrowser && typeof globalThis.process !== 'undefined'
   ? globalThis.process
   : undefined;
