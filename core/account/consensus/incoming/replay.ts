@@ -25,6 +25,7 @@ import {
   rejectAccountInputEvidenceError,
 } from '../result';
 import type { AccountInputSecurityContext } from '../dispute/deadline-policy';
+import { AccountInputEvidenceError } from '../../input/input-rejection';
 import { computeFrameHash } from '../frame/hash';
 import { immediatePredecessorAckError } from './ack-commit';
 import { validateCounterpartyDisputeHanko } from '../dispute/hanko';
@@ -203,7 +204,10 @@ const requireVerifiedDuplicateAckHanko = async (
     !verified.valid
     || verified.entityId?.toLowerCase() !== ownEntityId.toLowerCase()
   ) {
-    throw new Error(`DUPLICATE_ACK_${source}_HANKO_INVALID:height=${receivedHeight}`);
+    throw new AccountInputEvidenceError(
+      'ACCOUNT_INPUT_FRAME_HANKO_INVALID',
+      `DUPLICATE_ACK_${source}_HANKO_INVALID:height=${receivedHeight}`,
+    );
   }
   return hanko;
 };
@@ -470,33 +474,37 @@ export const buildDuplicateCommittedAckFrame = async (
       return rejectAccountInput('ACCOUNT_INPUT_ACK_CERTIFICATE_INVALID', predecessorError, events);
     }
   }
-  const pendingAck = await reusePendingDuplicateAck(
-    account,
-    input,
-    receivedHeight,
-    events,
-    securityContext,
-  );
-  if (pendingAck) return pendingAck;
-  const cachedAck = await reuseLastOutboundDuplicateAck(
-    account,
-    input,
-    receivedHeight,
-    events,
-    securityContext,
-  );
-  if (cachedAck) return cachedAck;
-  if (!account.currentFrame?.stateHash || !account.proofHeader.fromEntity) {
-    throw new Error(`DUPLICATE_ACK_CURRENT_FRAME_BINDING_MISSING:height=${receivedHeight}`);
+  try {
+    const pendingAck = await reusePendingDuplicateAck(
+      account,
+      input,
+      receivedHeight,
+      events,
+      securityContext,
+    );
+    if (pendingAck) return pendingAck;
+    const cachedAck = await reuseLastOutboundDuplicateAck(
+      account,
+      input,
+      receivedHeight,
+      events,
+      securityContext,
+    );
+    if (cachedAck) return cachedAck;
+    if (!account.currentFrame?.stateHash || !account.proofHeader.fromEntity) {
+      throw new Error(`DUPLICATE_ACK_CURRENT_FRAME_BINDING_MISSING:height=${receivedHeight}`);
+    }
+    return await rebuildDuplicateCommittedAckFrame(
+      account,
+      input,
+      account.currentFrame.stateHash,
+      receivedHeight,
+      events,
+      securityContext,
+    );
+  } catch (error) {
+    return rejectAccountInputEvidenceError(error, events);
   }
-  return rebuildDuplicateCommittedAckFrame(
-    account,
-    input,
-    account.currentFrame.stateHash,
-    receivedHeight,
-    events,
-    securityContext,
-  );
 };
 
 export const handleReplayOrObsoleteAccountInput = async (

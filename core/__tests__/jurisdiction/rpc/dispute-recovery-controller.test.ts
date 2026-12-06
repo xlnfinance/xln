@@ -10,6 +10,7 @@ import { rewindValidatorJHistory } from '../../../jurisdiction/machine/local-his
 import { createEntityProposalFixture } from '../../helpers/entity-proposal-fixture';
 import { createTestJReplica } from '../../helpers/j-replica';
 import { createJurisdictionConfig } from '../../../scenarios/harness/boot';
+import { safeStringify } from '../../../protocol/serialization';
 
 const hash = (n: number) => ethers.zeroPadValue(ethers.toBeHex(n), 32);
 const depositoryAddress = `0x${'aa'.repeat(20)}`;
@@ -170,4 +171,34 @@ test('canonical unfinalized suffix is reauthenticated before its lost cache can 
     expect(f.watcher.blockNumber).toBe(41n);
     expect(f.env.runtimeMempool?.runtimeTxs.some(tx => tx.type === 'advanceJWatcherCursor') ?? false).toBe(false);
   } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }
+});
+
+test('S4-3: rpc watcher debug payloads strip credentials, path, and query tokens from rpcUrl', async () => {
+  const f = setup(41);
+  const events: Array<Record<string, unknown>> = [];
+  f.env.infrastructure = {
+    ...f.env.infrastructure,
+    p2p: {
+      sendDebugEvent: payload => events.push(payload),
+    } as never,
+  };
+  const controller = createRpcWatcherController({
+    ...f.services,
+    rpcUrl: 'https://user:secret-pass@rpc.example.com:8545/rpc/api-key-123?token=abc',
+    readCurrentBlockNumber: async () => { throw new Error('ECONNREFUSED'); },
+    isTransientRpcUnavailable: () => true,
+  });
+  try {
+    controller.startWatching(f.env);
+    await controller.pollNow();
+    const transient = events.find(event => event['event'] === 'j_watch_transient_rpc_unavailable');
+    expect(transient).toBeDefined();
+    expect(transient?.['rpcUrl']).toBe('https://rpc.example.com:8545');
+    expect(safeStringify(events)).not.toContain('secret-pass');
+    expect(safeStringify(events)).not.toContain('api-key-123');
+    expect(safeStringify(events)).not.toContain('token=abc');
+  } finally {
+    await controller.stopWatchingAndWait();
+    await f.provider.destroy();
+  }
 });

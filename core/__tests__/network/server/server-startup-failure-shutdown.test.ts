@@ -37,6 +37,7 @@ test('startup failure closes the already-bound HTTP listener and exits nonzero',
     env: {
       ...process.env,
       NODE_ENV: 'production',
+      USE_ANVIL: 'true',
       XLN_RUNTIME_SEED: 'startup-failure-listener-regression',
       XLN_DB_PATH: `/tmp/xln-startup-failure-${process.pid}-${port}`,
       XLN_STORAGE_FORCE_RESTORE: '1',

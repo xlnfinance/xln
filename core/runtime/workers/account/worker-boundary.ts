@@ -126,16 +126,20 @@ const decodeInboundPayload = (
   const inputs = requireArray(input['inputs'], 'TS_ACCOUNT_WORKER_INBOUND_INPUTS').map((entry, index) => {
     const row = requireRecord(entry, `TS_ACCOUNT_WORKER_INBOUND_${index}`);
     const rawInitialAccount = row['initialAccount'];
+    const existingAccounts = restorePrevious && worker.candidateBaseAccounts !== null
+      ? worker.candidateBaseAccounts
+      : worker.accounts;
     const accountId = rawInitialAccount === undefined
       ? requireWorkerAccount(
           worker,
           requireString(row['accountId'], `TS_ACCOUNT_WORKER_INBOUND_${index}_ACCOUNT`),
+          existingAccounts,
         )
       : requireWorkerOwnedAccountId(
           worker,
           requireString(row['accountId'], `TS_ACCOUNT_WORKER_INBOUND_${index}_ACCOUNT`),
         );
-    if (rawInitialAccount !== undefined && worker.accounts.has(accountId)) {
+    if (rawInitialAccount !== undefined && existingAccounts.has(accountId)) {
       throw new Error(`TS_ACCOUNT_WORKER_INBOUND_GENESIS_EXISTS:${accountId}`);
     }
     const accountInput = decodeAccountInput(row['input'], `TS_ACCOUNT_WORKER_INBOUND_${index}_INPUT`);

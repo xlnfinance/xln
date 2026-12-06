@@ -235,4 +235,34 @@ describe('Entity proposal Runtime isolation', () => {
     expect(after.mempool).toEqual([]);
     expect(await readPersistedFrameJournal(env, 2)).toBeNull();
   }, 30_000);
+
+  test('S4-2: non-scenario P2P ingress ignores untrusted sourceRuntimeTimestamp', async () => {
+    const { env, signerId } = await installPersistedProposalValidator();
+    env.scenarioMode = false;
+    const replicaKey = `${durableProposalFixture.entityId}:${signerId}`;
+    const replica = env.state.eReplicas.get(replicaKey)!;
+    const remoteEnv = createEmptyEnv('s4-2-clock-shift-remote');
+    const voterId = durableProposalFixture.validators[0]!;
+    const voteBody = buildEntityLeaderVoteBody(replica.state);
+    const vote = {
+      ...voteBody,
+      voterId,
+      signature: signAccountFrame(env, voterId, hashEntityLeaderVoteBody(voteBody)),
+    };
+    const forgedFutureTimestamp = 9_999_999_000_000;
+    const enqueued = handleInboundP2PEntityInputs(env, remoteEnv.runtimeId!, signRuntimeEntityInputsEnvelope(remoteEnv, env.runtimeId!, {
+      sourceRuntimeId: remoteEnv.runtimeId!,
+      sourceRuntimeHeight: 2,
+      sourceRuntimeTimestamp: forgedFutureTimestamp,
+      entityInputs: [{
+        entityId: durableProposalFixture.entityId,
+        signerId,
+        runtimeId: env.runtimeId!,
+        leaderTimeoutVote: vote,
+      }],
+    }));
+    expect(enqueued.kind).toBe('queued');
+    await processRuntime(env, []);
+    expect(env.state.timestamp).toBeLessThan(forgedFutureTimestamp);
+  }, 30_000);
 });

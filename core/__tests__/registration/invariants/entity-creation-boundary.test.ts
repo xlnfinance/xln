@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createEmptyEnv } from '../../../runtime';
 import { canonicalEntitySeed, importEntity } from '../../../runtime/registration/entity-creation';
+import { deriveManagedEntityIdentity } from '../../../node/orchestrator/daemon-control';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { deriveMnemonicCustodySeed } from '../../../runtime/registration/entity-creation/mnemonic-seed';
 import { deriveMeshChildSeed } from '../../../node/orchestrator/mesh/mesh-seeds';
@@ -196,5 +197,16 @@ describe('Entity creation custody boundary', () => {
     restoreEntityKeysFromAuthoritativeSnapshot(restored);
     expect(requireEntityEncryptionPrivateKey(restored, ENTITY_ID))
       .toBe(requireEntityEncryptionPrivateKey(source, ENTITY_ID));
+  });
+
+  test('S4-1: deriveManagedEntityIdentity domain-separates raw signing seed instead of copying it verbatim into entitySeed', () => {
+    const rawSeed = `0x${'ab'.repeat(64)}`;
+    const identity = deriveManagedEntityIdentity({
+      name: 's4-1-managed',
+      seed: rawSeed,
+      signerLabel: '1',
+    });
+    expect(identity.entitySeed).toBe(canonicalEntitySeed(`xln:entity-encryption:${rawSeed}`));
+    expect(identity.entitySeed).not.toBe(rawSeed);
   });
 });

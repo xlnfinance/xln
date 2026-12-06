@@ -59,6 +59,13 @@ import {
 } from '../../../entity/consensus/index';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
 import { provisionTestEntityEncryptionKey } from '../../../qa/entity-creation-fixture';
+import {
+  buildEntityBftQC,
+  buildEntityBftVoteBody,
+  computeAuthorityBoardHash,
+  hashEntityBftVoteBody,
+  signEntityBftVote,
+} from '../../../entity/consensus/leader/bft-votes';
 
 import { createEntityFrameHash } from '../../../entity/consensus/frame';
 
@@ -630,8 +637,30 @@ describe('audit fail-fast regressions', () => {
     expect(forgedProposalResult.outputs).toEqual([]);
     expect(forgedProposalResult.workingReplica.lockedFrame).toBeUndefined();
 
-    const proposerFrameSignatures = localManifest.map(({ hash }) =>
-      signAccountFrame(env, first.signerId, hash),
+    const boardHash = computeAuthorityBoardHash(env, baseState.config);
+    const prepareVote = await signEntityBftVote(
+      env,
+      first.signerId,
+      buildEntityBftVoteBody('prepare', entityId, boardHash, 'genesis', 1, 0, frameHash),
+    );
+    const firstCommitVote = await signEntityBftVote(
+      env,
+      first.signerId,
+      buildEntityBftVoteBody('commit', entityId, boardHash, 'genesis', 1, 0, frameHash),
+    );
+    const commitQC = buildEntityBftQC(
+      buildEntityBftVoteBody('commit', entityId, boardHash, 'genesis', 1, 0, frameHash),
+      new Map([
+        [first.signerId, firstCommitVote.signature],
+        [
+          second.signerId,
+          (await signEntityBftVote(
+            env,
+            second.signerId,
+            buildEntityBftVoteBody('commit', entityId, boardHash, 'genesis', 1, 0, frameHash),
+          )).signature,
+        ],
+      ]),
     );
     const honestProposal = {
       height: 1,
@@ -643,14 +672,20 @@ describe('audit fail-fast regressions', () => {
       entityContext,
       events,
       hash: frameHash,
-      leader: { proposerSignerId: first.signerId, view: 0 },
+      leader: { proposerSignerId: first.signerId, view: 0, prepareSignature: prepareVote.signature },
       hashesToSign: localManifest,
-      collectedSigs: new Map([[first.signerId, proposerFrameSignatures]]),
+      collectedSigs: new Map<string, string[]>(),
     };
-    const precommitResult = await applyEntityInput(env, validatorReplica, {
+    const prepareResult = await applyEntityInput(env, validatorReplica, {
       entityId,
       signerId: second.signerId,
       proposedFrame: honestProposal,
+    });
+    expect(prepareResult.outcome).toEqual({ kind: 'committed' });
+    const precommitResult = await applyEntityInput(env, prepareResult.workingReplica, {
+      entityId,
+      signerId: second.signerId,
+      bftMessage: { kind: 'vote', vote: firstCommitVote },
     });
     expect(precommitResult.outcome).toEqual({ kind: 'committed' });
     expect(precommitResult.outputs.some(
@@ -660,7 +695,7 @@ describe('audit fail-fast regressions', () => {
       signAccountFrame(env, second.signerId, hash),
     );
     const precommitReplica: EntityReplica = {
-      ...validatorReplica,
+      ...precommitResult.workingReplica,
       lockedFrame: {
         ...honestProposal,
         hashesToSign: localManifest,
@@ -680,6 +715,7 @@ describe('audit fail-fast regressions', () => {
       signerId: second.signerId,
       proposedFrame: {
         ...honestProposal,
+        commitQC,
         hashesToSign: relabeledManifest,
         collectedSigs: signaturesBySigner,
       },

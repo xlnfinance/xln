@@ -48,6 +48,7 @@ const buildProfile = (
 const makeP2P = (profiles: Profile[]): RuntimeP2P => new RuntimeP2P({
   env: {
     runtimeSeed: 'p2p-direct-policy-local',
+    state: { eReplicas: new Map() },
     gossip: {
       getProfiles: () => profiles,
       getProfile: (entityId: string) => profiles.find(profile => profile.entityId === entityId),

@@ -111,7 +111,7 @@ describe('e2e demo user helper', () => {
 
     const body = helper.slice(gotoStart, gotoEnd);
     expect(body).toContain("current.origin !== origin || !current.pathname.startsWith('/ui/')");
-    expect(body).toContain('await page.goto(`${origin}/app`');
+    expect(body).toContain('await page.goto(`${origin}/ui/`');
     expect(body).toContain('await expect(page).toHaveURL');
     expect(body).not.toContain('installPageBindings');
   });

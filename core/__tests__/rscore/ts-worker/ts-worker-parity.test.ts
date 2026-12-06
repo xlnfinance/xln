@@ -1305,6 +1305,109 @@ describe('TS Account worker engine parity with canonical sequential transitions'
     expect(idle.postAccounts).toEqual([]);
     expect(idle.accountsRoot).toBe(normal.accountsRoot);
   });
+
+  test('S2-3: enqueue-only outbound attempt rolled back after finishAccountFrames does not propose twice', async () => {
+    const accountId = `0x321${'b'.repeat(61)}`;
+    const coordinator = await TsAccountWorkerCoordinator.create({
+      ownerEntityId: OWNER,
+      workerCount: 2,
+      logicalShardToWorker: Array.from({ length: 4096 }, (_, shardId) => shardId % 2),
+      accounts: new Map([[accountId, parityAccount(accountId)]]),
+      jReplicas: new Map([[PARITY_JURISDICTION.name, PARITY_JURISDICTION]]),
+    });
+    const parentRoot = coordinator.accountsRoot;
+    await coordinator.applyAccountInputs({
+      frameId: 'enqueue-only-abandoned',
+      expectedAccountsRoot: parentRoot,
+      entityTimestamp: 1_000,
+      finalizedJHeight: 0,
+      owningEntityIsHub: false,
+      inputs: [],
+    });
+    const enqueueOnly = await coordinator.proposeAccountFrames({
+      frameId: 'enqueue-only-abandoned',
+      timestamp: 1_000,
+      jHeight: 0,
+      envelopeUpdates: [],
+      txs: [{ accountId, txs: [paymentTx(accountId, 1n)] }],
+      proposals: [],
+    });
+    expect(enqueueOnly.accountsRoot).toBe(parentRoot);
+
+    await coordinator.discardAccountFrame('enqueue-only-abandoned');
+    await coordinator.applyAccountInputs({
+      frameId: 'enqueue-only-clean',
+      expectedAccountsRoot: parentRoot,
+      entityTimestamp: 1_000,
+      finalizedJHeight: 0,
+      owningEntityIsHub: false,
+      inputs: [],
+    });
+    const clean = await coordinator.proposeAccountFrames({
+      frameId: 'enqueue-only-clean',
+      timestamp: 1_000,
+      jHeight: 0,
+      envelopeUpdates: [],
+      txs: [{ accountId, txs: [paymentTx(accountId, 2n)] }],
+      proposals: [{ accountId }],
+    });
+    const baseline = await runCoordinator([accountId], [[paymentTx(accountId, 2n)]], [], 1);
+    expect(clean.accountsRoot).toBe(baseline.outbound.accountsRoot);
+    expect(digest(clean.effects)).toBe(digest(baseline.outbound.effects));
+  });
+
+  test('S3-5: inbound genesis creation retries cleanly after uncommitted attempt rollback', async () => {
+    const input = (await fixtureInboundInputs())[0];
+    if (!input) throw new Error('PARITY_GENESIS_INPUT_MISSING');
+    const accountId = input.fromEntityId;
+    const initialAccount = projectPortableAccountDoc(parityAccount(accountId, true));
+    const coordinator = await TsAccountWorkerCoordinator.create({
+      ownerEntityId: OWNER,
+      workerCount: 2,
+      logicalShardToWorker: Array.from({ length: 4096 }, (_, shardId) => shardId % 2),
+      accounts: new Map(),
+      jReplicas: new Map([[PARITY_JURISDICTION.name, PARITY_JURISDICTION]]),
+    });
+    const parentRoot = coordinator.accountsRoot;
+    await coordinator.applyAccountInputs({
+      frameId: 'genesis-abandoned',
+      expectedAccountsRoot: parentRoot,
+      entityTimestamp: 1_000,
+      finalizedJHeight: 0,
+      owningEntityIsHub: false,
+      inputs: [{ accountId, input, initialAccount }],
+    });
+    const abandoned = await coordinator.proposeAccountFrames({
+      frameId: 'genesis-abandoned',
+      timestamp: 1_000,
+      jHeight: 0,
+      envelopeUpdates: [],
+      txs: [],
+      proposals: [],
+    });
+    expect(abandoned.accountsRoot).not.toBe(parentRoot);
+
+    // Retry directly from parentRoot without explicit discardAccountFrame:
+    // decodeInboundPayload must validate initialAccount against candidateBaseAccounts.
+    const retriedInbound = await coordinator.applyAccountInputs({
+      frameId: 'genesis-retry',
+      expectedAccountsRoot: parentRoot,
+      entityTimestamp: 1_000,
+      finalizedJHeight: 0,
+      owningEntityIsHub: false,
+      inputs: [{ accountId, input, initialAccount }],
+    });
+    const retriedOutbound = await coordinator.proposeAccountFrames({
+      frameId: 'genesis-retry',
+      timestamp: 1_000,
+      jHeight: 0,
+      envelopeUpdates: [],
+      txs: [],
+      proposals: [],
+    });
+    expect(retriedInbound.effects).toHaveLength(1);
+    expect(retriedOutbound.accountsRoot).toBe(abandoned.accountsRoot);
+  });
 });
 
 const safeText = (result: { ok: boolean; error?: string }): string =>

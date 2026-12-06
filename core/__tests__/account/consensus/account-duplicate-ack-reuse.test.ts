@@ -234,25 +234,66 @@ describe('duplicate committed Account ACK Hanko reuse', () => {
         ack: { height: 10, frameHash: FRAME_HASH, frameHanko: ACK_HANKO },
       },
     };
-    await expect(buildDuplicateCommittedAckFrame(
+    const corruptCachedResult = await buildDuplicateCommittedAckFrame(
       corruptCached,
       duplicateInput(corruptCached),
       [],
       10,
       corruptCached.currentFrame,
       verifier(ACK_HANKO, { count: 0 }, false),
-    )).rejects.toThrow('DUPLICATE_ACK_CACHED_HANKO_INVALID:height=10');
+    );
+    expect(corruptCachedResult?.ok).toBe(false);
+    expect(accountInputPeerRejectionCode(corruptCachedResult!)).toBe('ACCOUNT_INPUT_FRAME_HANKO_INVALID');
+    expect(accountInputFailureMessage(corruptCachedResult!)).toBe('DUPLICATE_ACK_CACHED_HANKO_INVALID:height=10');
+    expect(countDraftSignerCalls(corruptCachedResult)).toBe(0);
 
     const corruptCurrent = account();
     corruptCurrent.currentFrameHanko = ACK_HANKO;
-    await expect(buildDuplicateCommittedAckFrame(
+    const corruptCurrentResult = await buildDuplicateCommittedAckFrame(
       corruptCurrent,
       duplicateInput(corruptCurrent),
       [],
       10,
       corruptCurrent.currentFrame,
       verifier(ACK_HANKO, { count: 0 }, false),
-    )).rejects.toThrow('DUPLICATE_ACK_CURRENT_FRAME_HANKO_INVALID:height=10');
+    );
+    expect(corruptCurrentResult?.ok).toBe(false);
+    expect(accountInputPeerRejectionCode(corruptCurrentResult!)).toBe('ACCOUNT_INPUT_FRAME_HANKO_INVALID');
+    expect(accountInputFailureMessage(corruptCurrentResult!)).toBe('DUPLICATE_ACK_CURRENT_FRAME_HANKO_INVALID:height=10');
+    expect(countDraftSignerCalls(corruptCurrentResult)).toBe(0);
+  });
+
+  test('S3-6: duplicate committed proposal past board-rotation grace rejects cleanly without halting', async () => {
+    const expiredGraceTimestamp = 1_700_700_000_000;
+    const graceCutoffSeconds = 1_700_604_800;
+    const current = account();
+    current.currentFrameHanko = ACK_HANKO;
+    const before = safeStringify(current);
+    const input = duplicateInput(current);
+    const result = await applyAccountInput(
+      createAccountConsensusContext(createEmptyEnv('duplicate-ack-expired-grace')),
+      current,
+      input,
+      {
+        entityTimestamp: expiredGraceTimestamp,
+        finalizedJHeight: 0,
+        owningEntityIsHub: false,
+        verifyHanko: async (_hanko, _hash, entityId, authority) => {
+          if (entityId.toLowerCase() === LEFT.toLowerCase()) {
+            const insideGrace = authority?.allowPreviousBoard === true
+              && Math.floor(expiredGraceTimestamp / 1_000) < graceCutoffSeconds;
+            return insideGrace ? { valid: true, entityId } : { valid: false, entityId: null };
+          }
+          return { valid: true, entityId };
+        },
+      },
+    );
+
+    expect(result.ok).toBe(false);
+    expect(accountInputPeerRejectionCode(result)).toBe('ACCOUNT_INPUT_FRAME_HANKO_INVALID');
+    expect(accountInputFailureMessage(result)).toBe('DUPLICATE_ACK_CURRENT_FRAME_HANKO_INVALID:height=10');
+    expect(safeStringify(current)).toBe(before);
+    expect(countDraftSignerCalls(result)).toBe(0);
   });
 
   test('current-frame retry requires the exact stored counterparty Hanko', async () => {

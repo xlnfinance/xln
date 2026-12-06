@@ -45,7 +45,7 @@ test('rpc jadapter startup and watcher lifecycle logs stay structured', () => {
     'Using existing contracts',
     'Deploying stack',
     'Depository pre-funded',
-    'TokenRegistry:',
+    ' TokenRegistry:',
     'Stack deployed',
     'watcher already running',
     'starting event watcher',

@@ -122,12 +122,12 @@ describe('Mainnet audit epoch-4 security regressions (Lending, Relay, Watchtower
       const wallet = Wallet.createRandom();
       const runtimeId = wallet.address.toLowerCase();
       const lookupKey = `0x${'ab'.repeat(32)}`;
-      const makeAppointment = async (proofNonce: number, seq: number, signedAt: number) => {
+      const makeAppointment = async (proofNonce: number, seq: number, signedAt: number, height = proofNonce) => {
         const bundle = {
           version: 1 as const,
           lookupKey,
           runtimeId,
-          height: proofNonce,
+          height,
           createdAt: signedAt,
           kind: 'snapshot' as const,
           bundleHash: `0x${'ee'.repeat(32)}`,
@@ -185,8 +185,8 @@ describe('Mainnet audit epoch-4 security regressions (Lending, Relay, Watchtower
       ).not.toBe(store.signerAddress);
       // Action-only lookup key must NOT be returned as a blind_backup restore snapshot.
       expect(await store.getLatest(lookupKey)).toBeNull();
-      // Restored older replica signing proofNonce=9 at a newer timestamp must NEVER overwrite proofNonce=10.
-      await expect(store.upsertAppointment(await makeAppointment(9, 15, 2000))).rejects.toThrow('TOWER_APPOINTMENT_PROOF_STALE');
+      // Restored older replica signing proofNonce=9 at the same bundle height and newer timestamp must NEVER overwrite proofNonce=10.
+      await expect(store.upsertAppointment(await makeAppointment(9, 15, 2000, 10))).rejects.toThrow('TOWER_APPOINTMENT_PROOF_STALE');
     } finally {
       await store.close();
       rmSync(dir, { recursive: true, force: true });

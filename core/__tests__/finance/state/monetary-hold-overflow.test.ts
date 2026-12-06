@@ -38,6 +38,13 @@ const atHoldMaximum = async (senderIsLeft: boolean) => {
     leftCreditLimit: senderIsLeft ? UINT256_MAX : 0n,
     rightCreditLimit: senderIsLeft ? 0n : UINT256_MAX,
   });
+  putTestAccountDelta(account, {
+    ...createDefaultDelta(2),
+    collateral: 1n,
+    ondelta: senderIsLeft ? 0n : 1n,
+    leftCreditLimit: senderIsLeft ? 0n : UINT256_MAX,
+    rightCreditLimit: senderIsLeft ? UINT256_MAX : 0n,
+  });
   const owner = beginAccountTransition(account);
   const draft = accountTransitionView(owner);
   expect((await handleSwapOffer(draft, swapTx('full-hold', UINT256_MAX), senderIsLeft, 1)).ok).toBe(true);

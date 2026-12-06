@@ -37,7 +37,18 @@ import {
 
 const addr = (byte: string): string => `0x${byte.repeat(20)}`;
 const servers: StandaloneWatchtowerServer[] = [];
+const rpcServers: Array<ReturnType<typeof Bun.serve>> = [];
 const tempRoots: string[] = [];
+
+const startZeroMinSequenceRpc = (): string => {
+  const rpcServer = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: () => Response.json({ jsonrpc: '2.0', id: 1, result: `0x${'0'.repeat(64)}` }),
+  });
+  rpcServers.push(rpcServer);
+  return `http://127.0.0.1:${rpcServer.port}`;
+};
 const resetRuntimeStorage = async (env: ReturnType<typeof xln.createEmptyEnv>): Promise<void> => {
   const paths = [
     resolveDbPath(env),
@@ -73,6 +84,9 @@ afterEach(async () => {
   while (servers.length > 0) {
     const server = servers.pop();
     if (server) await server.close();
+  }
+  while (rpcServers.length > 0) {
+    rpcServers.pop()?.stop(true);
   }
   while (tempRoots.length > 0) {
     const root = tempRoots.pop();
@@ -419,7 +433,7 @@ describe('watchtower recovery full flow', () => {
     env.runtimeId = signerAddress;
     env.dbNamespace = `${signerAddress}-${Date.now()}-active-builder`;
     env.quietRuntimeLogs = true;
-    const jurisdiction = installJurisdiction(env, 'ActiveBuilder');
+    const jurisdiction = installJurisdiction(env, 'ActiveBuilder', [startZeroMinSequenceRpc()]);
 
     xln.enqueueRuntimeInput(env, {
       runtimeTxs: [xln.importEntity({
@@ -534,7 +548,7 @@ describe('watchtower recovery full flow', () => {
     env.runtimeId = signerAddress;
     env.dbNamespace = `${signerAddress}-${Date.now()}-last-resort-flow`;
     env.quietRuntimeLogs = true;
-    const jurisdiction = installJurisdiction(env, 'LastResortFlow');
+    const jurisdiction = installJurisdiction(env, 'LastResortFlow', [startZeroMinSequenceRpc()]);
 
     xln.enqueueRuntimeInput(env, {
       runtimeTxs: [xln.importEntity({

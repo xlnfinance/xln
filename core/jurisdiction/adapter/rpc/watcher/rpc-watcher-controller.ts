@@ -90,6 +90,16 @@ const createWatcherSession = (
   return session;
 };
 
+const redactRpcUrl = (rawUrl?: string): string => {
+  if (!rawUrl) return '';
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return '[redacted]';
+  }
+};
+
 const buildFailurePayload = (
   services: RpcWatcherServices,
   session: RpcWatcherSession,
@@ -100,7 +110,7 @@ const buildFailurePayload = (
   event: 'j_watch_error',
   message,
   chainId: services.chainId,
-  rpcUrl: services.rpcUrl,
+  rpcUrl: redactRpcUrl(services.rpcUrl),
   step: trace.step,
   fromBlock: trace.fromBlock,
   toBlock: trace.toBlock,
@@ -123,7 +133,7 @@ const handleTransientFailure = (
     event: 'j_watch_transient_rpc_unavailable',
     message,
     chainId: services.chainId,
-    rpcUrl: services.rpcUrl,
+    rpcUrl: redactRpcUrl(services.rpcUrl),
     step: trace.step,
     fromBlock: trace.fromBlock,
     toBlock: trace.toBlock,
@@ -152,7 +162,7 @@ const handlePollFailure = (
       event: 'j_watch_shutdown_poll_aborted',
       message,
       chainId: services.chainId,
-      rpcUrl: services.rpcUrl,
+      rpcUrl: redactRpcUrl(services.rpcUrl),
       step: trace.step,
       fromBlock: trace.fromBlock,
       toBlock: trace.toBlock,

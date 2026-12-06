@@ -16,6 +16,7 @@ import {
   computeAuthorityBoardHash,
   computeBoardConsensusBounds,
   hashEntityBftVoteBody,
+  signEntityBftVote,
 } from '../../../../entity/consensus/leader/bft-votes';
 import { createEntityProposalFixture, deliverBftOutputs } from '../../../helpers/entity-proposal-fixture';
 import { computeEntityAccountValueHash } from '../../../../entity/consensus/state-root';
@@ -23,6 +24,8 @@ import { encodeBoard, hashBoard } from '../../../../entity/factory';
 import { PersistentEntityAccountMap } from '../../../../entity/state/persistent-account-map';
 import { createEntityFrameCandidateState } from '../../../../entity/state-clone';
 import { applyJAnchor, buildJAnchorTx } from '../../../../entity/tx/j-anchor/j-anchor-finality';
+import { createEntityFrameHashFromStateRoot } from '../../../../entity/consensus/frame';
+import { buildEntityHashesToSign } from '../../../../entity/consensus/input/hanko-witness';
 import type { ConsensusConfig, EntityReplica, EntityState } from '../../../../entity/types';
 import { encodeBuffer, decodeBuffer } from '../../../../node/storage/codec/codec';
 import { areStorageCheckpointReplicasQuiescent } from '../../../../node/storage/replica/replicas';
@@ -1058,5 +1061,176 @@ describe('audit entity consensus and leadership regressions', () => {
     expect(relayedOut?.leader.relayCertificate?.toView).toBe(1);
     expect(relayRecoveredRes.workingReplica.proposal?.hash).toBe(relayedOut?.hash);
     expect(relayRecoveredRes.workingReplica.lockedFrame?.hash).toBe(f0.hash);
+  });
+
+  test('N1: validator holding stale prepared candidate accepts legitimate view-changed CommitQC without mismatch throw', async () => {
+    const four = createEntityProposalFixture('n1-view-change-commit', 3n, ['1', '2', '3', '4']);
+    const [v1, v2, v3, v4] = ['1', '2', '3', '4'].map(id => four.createValidator(id)) as [
+      ReturnType<typeof four.createValidator>,
+      ReturnType<typeof four.createValidator>,
+      ReturnType<typeof four.createValidator>,
+      ReturnType<typeof four.createValidator>,
+    ];
+    const allValidators = [v1, v2, v3, v4];
+    const boardHash = computeAuthorityBoardHash(v1.env, v1.replica.state.config);
+    const txF0 = signedEntityCommandTx(buildSignedEntityCommand(v1.env, v1.replica.state, v1.signerId, [{
+      type: 'chat',
+      data: { from: v1.signerId, message: 'frame-f0' },
+    }]));
+    const resF0 = await applyEntityInput(v1.env, v1.replica, {
+      entityId: four.entityId,
+      signerId: v1.signerId,
+      entityTxs: [txF0],
+    });
+    const f0 = structuredClone(resF0.outputs.find(out => Boolean(out.proposedFrame))!.proposedFrame!);
+    // Certify view change from v1 (view 0) to view 1 nextLeader.
+    const tvBody1 = buildEntityLeaderVoteBody(v4.replica.state, {
+      activeValidatorId: v1.signerId,
+      view: 0,
+      changedAtHeight: 0,
+    });
+    const nextLeader = allValidators.find(v => v.signerId === tvBody1.nextLeaderId)!;
+    const staleWatcher = allValidators.find(v => v.signerId !== v1.signerId && v.signerId !== nextLeader.signerId)!;
+    const tvVotesMap = new Map(
+      [v1, v2, v3].map(voter => {
+        const body = { ...tvBody1, voterId: voter.signerId };
+        return [
+          voter.signerId,
+          { ...body, signature: signAccountFrame(voter.env, voter.signerId, hashEntityLeaderVoteBody(body)) },
+        ] as const;
+      }),
+    );
+    const cert1 = buildEntityLeaderCertificate(tvBody1, tvVotesMap);
+
+    // staleWatcher executes and caches candidate for view-0 frame F0.
+    const watcherPreparedF0 = await applyEntityInput(staleWatcher.env, staleWatcher.replica, {
+      entityId: four.entityId,
+      signerId: staleWatcher.signerId,
+      proposedFrame: f0,
+    });
+    expect(watcherPreparedF0.workingReplica.candidate?.frameHash).toBe(f0.hash);
+
+    // View-1 leader proposes distinct frame F1 (without preparing F0) and achieves CommitQC.
+    const txF1 = signedEntityCommandTx(buildSignedEntityCommand(nextLeader.env, nextLeader.replica.state, nextLeader.signerId, [{
+      type: 'chat',
+      data: { from: nextLeader.signerId, message: 'frame-f1' },
+    }]));
+    const f1LeaderReplica: EntityReplica = {
+      ...nextLeader.replica,
+      isProposer: true,
+      pendingLeaderCertificate: cert1,
+    };
+    const resF1 = await applyEntityInput(nextLeader.env, f1LeaderReplica, {
+      entityId: four.entityId,
+      signerId: nextLeader.signerId,
+      entityTxs: [txF1],
+    });
+    const f1 = structuredClone(resF1.outputs.find(out => Boolean(out.proposedFrame))!.proposedFrame!);
+    expect(f1.hash).not.toBe(f0.hash);
+    const prepareDigest1 = hashEntityBftVoteBody(
+      buildEntityBftVoteBody('prepare', four.entityId, boardHash, 'genesis', 1, 1, f1.hash),
+    );
+    const prepareQC1 = buildEntityBftQC(
+      buildEntityBftVoteBody('prepare', four.entityId, boardHash, 'genesis', 1, 1, f1.hash),
+      new Map([
+        [v1.signerId, signAccountFrame(v1.env, v1.signerId, prepareDigest1)],
+        [v2.signerId, signAccountFrame(v2.env, v2.signerId, prepareDigest1)],
+        [v3.signerId, signAccountFrame(v3.env, v3.signerId, prepareDigest1)],
+      ]),
+    );
+    const commitDigest1 = hashEntityBftVoteBody(
+      buildEntityBftVoteBody('commit', four.entityId, boardHash, 'genesis', 1, 1, f1.hash),
+    );
+    const commitQC1 = buildEntityBftQC(
+      buildEntityBftVoteBody('commit', four.entityId, boardHash, 'genesis', 1, 1, f1.hash),
+      new Map([
+        [v1.signerId, signAccountFrame(v1.env, v1.signerId, commitDigest1)],
+        [v2.signerId, signAccountFrame(v2.env, v2.signerId, commitDigest1)],
+        [v3.signerId, signAccountFrame(v3.env, v3.signerId, commitDigest1)],
+      ]),
+    );
+    const f1Precommits = new Map(
+      [v1, v2, v3].map(v => [
+        v.signerId,
+        (f1.hashesToSign ?? []).map(({ hash }) => signAccountFrame(v.env, v.signerId, hash)),
+      ]),
+    );
+    const f1WithSigsAndCommitQC = {
+      ...structuredClone(f1),
+      collectedSigs: f1Precommits,
+      commitQC: commitQC1,
+    };
+
+    const commitRes = await applyEntityInput(staleWatcher.env, watcherPreparedF0.workingReplica, {
+      entityId: four.entityId,
+      signerId: staleWatcher.signerId,
+      proposedFrame: f1WithSigsAndCommitQC,
+    });
+    expect(commitRes.outcome).toEqual({ kind: 'committed' });
+    expect(commitRes.workingReplica.state.height).toBe(1);
+    expect(commitRes.workingReplica.state.prevFrameHash).toBe(f1.hash);
+  });
+
+  test('S3-7: remote proposal carrying j_anchor on multi-signer board rejects cleanly without halting', async () => {
+    const four = createEntityProposalFixture('s3-7-remote-anchor', 3n, ['1', '2', '3', '4']);
+    const v1 = four.createValidator('1');
+    const v3 = four.createValidator('3');
+    const jurisdiction = {
+      name: 's3-7-remote-anchor',
+      chainId: 31_337,
+      address: `0x${'a1'.repeat(20)}`,
+      depositoryAddress: `0x${'a2'.repeat(20)}`,
+      entityRegistryAddress: `0x${'a3'.repeat(20)}`,
+    };
+    v1.replica.state.config.jurisdiction = jurisdiction;
+    v3.replica.state.config.jurisdiction = jurisdiction;
+    const baseState = v1.replica.state;
+    const honestRes = await applyEntityInput(v1.env, v1.replica, {
+      entityId: four.entityId,
+      signerId: v1.signerId,
+      entityTxs: [signedEntityCommandTx(buildSignedEntityCommand(v1.env, baseState, v1.signerId, [{
+        type: 'chat',
+        data: { from: v1.signerId, message: 'ordinary-frame' },
+      }]))],
+    });
+    const forged = structuredClone(honestRes.outputs.find(out => Boolean(out.proposedFrame))!.proposedFrame!);
+    forged.txs = [buildJAnchorTx(v1.env, baseState, v1.signerId, {
+      anchorHeight: 9_000_000_000,
+      anchorBlockHash: `0x${'de'.repeat(32)}`,
+      stateRoot: `0x${'be'.repeat(32)}`,
+    }, {
+      tokenCount: 10n,
+      boardRecords: [],
+      reserves: new Map([[1, 1_000_000_000_000n]]),
+      batchNonce: 777n,
+      actionNonce: 0n,
+    })];
+    forged.hash = createEntityFrameHashFromStateRoot(
+      forged.parentFrameHash,
+      forged.height,
+      forged.timestamp,
+      forged.txs,
+      forged.events,
+      four.entityId,
+      forged.stateRoot,
+      forged.authorityRoot,
+      forged.entityContext,
+      forged.jPrefixCertificate,
+    );
+    forged.hashesToSign = buildEntityHashesToSign(four.entityId, forged.height, forged.hash);
+    const boardHash = computeAuthorityBoardHash(v1.env, baseState.config);
+    forged.leader.prepareSignature = (await signEntityBftVote(
+      v1.env,
+      v1.signerId,
+      buildEntityBftVoteBody('prepare', four.entityId, boardHash, forged.parentFrameHash, forged.height, forged.leader.view, forged.hash),
+    )).signature;
+
+    const rejected = await applyEntityInput(v3.env, v3.replica, {
+      entityId: four.entityId,
+      signerId: v3.signerId,
+      proposedFrame: forged,
+    });
+    expect(rejected.outcome).toEqual({ kind: 'rejected', code: 'PROPOSAL_FRAME_INPUT_REJECTED' });
+    expect(rejected.workingReplica.state.height).toBe(0);
   });
 });

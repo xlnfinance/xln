@@ -82,6 +82,13 @@ const expectedPhaseEffects = (
   return slots as ExpectedWorkerEffect[];
 };
 
+type CoordinatorAttemptContext = Readonly<{
+  entityTimestamp: number;
+  finalizedJHeight: number;
+  owningEntityIsHub: boolean;
+  localBoardAuthority?: NonNullable<TsApplyAccountInputsRequest['localBoardAuthority']>;
+}>;
+
 /**
  * Resident Account coordinator for one owner Entity replica. Its logical
  * workers are residents on the process-wide pool (`coordinator/pool.ts`):
@@ -98,15 +105,12 @@ export class TsAccountWorkerCoordinator {
   readonly #candidateWorkerIndexes = new Set<number>();
   #candidateBaseRoot: string | null = null;
   #candidateBaseSnapshot: ReturnType<TsAccountCanonicalRoot['snapshot']> | null = null;
+  #candidateFrameId: string | null = null;
   #fatal: Error | null = null;
   #inFlight = false;
   #openFrameId: string | null = null;
-  #openFrameContext: Readonly<{
-    entityTimestamp: number;
-    finalizedJHeight: number;
-    owningEntityIsHub: boolean;
-    localBoardAuthority?: NonNullable<TsApplyAccountInputsRequest['localBoardAuthority']>;
-  }> | null = null;
+  #openFrameContext: CoordinatorAttemptContext | null = null;
+  #lastAttemptContext: CoordinatorAttemptContext | null = null;
   readonly #initialization: TsAccountWorkerInitialization;
 
   private constructor(
@@ -239,15 +243,28 @@ export class TsAccountWorkerCoordinator {
   async discardAccountFrame(frameIdInput: string): Promise<void> {
     const frameId = requireWorkerFrameId(frameIdInput);
     this.#assertUsable();
-    if (this.#openFrameId === null) return;
-    if (this.#openFrameId !== frameId || this.#openFrameContext === null) {
-      throw new Error(`TS_ACCOUNT_WORKER_DISCARD_FRAME_MISMATCH:${frameId}:${this.#openFrameId}`);
+    let rollbackWorkers: ReadonlySet<number>;
+    let context: CoordinatorAttemptContext;
+    if (this.#openFrameId !== null) {
+      if (this.#openFrameId !== frameId || this.#openFrameContext === null) {
+        throw new Error(`TS_ACCOUNT_WORKER_DISCARD_FRAME_MISMATCH:${frameId}:${this.#openFrameId}`);
+      }
+      rollbackWorkers = this.#attemptTouchedWorkerIndexes;
+      context = this.#openFrameContext;
+    } else if (
+      this.#candidateFrameId === frameId
+      && this.#candidateWorkerIndexes.size > 0
+      && this.#lastAttemptContext !== null
+    ) {
+      rollbackWorkers = this.#candidateWorkerIndexes;
+      context = this.#lastAttemptContext;
+    } else {
+      return;
     }
     if (this.#candidateBaseSnapshot === null || this.#candidateBaseRoot === null) {
       throw new Error(`TS_ACCOUNT_WORKER_DISCARD_BASE_MISSING:${frameId}`);
     }
-    const context = this.#openFrameContext;
-    const dispatches: PhaseDispatch[] = [...this.#attemptTouchedWorkerIndexes]
+    const dispatches: PhaseDispatch[] = [...rollbackWorkers]
       .sort((left, right) => left - right)
       .map(workerIndex => ({
         workerIndex,
@@ -276,6 +293,8 @@ export class TsAccountWorkerCoordinator {
     this.#candidateWorkerIndexes.clear();
     this.#candidateBaseRoot = null;
     this.#candidateBaseSnapshot = null;
+    this.#candidateFrameId = null;
+    this.#lastAttemptContext = null;
     this.#openFrameId = null;
     this.#openFrameContext = null;
   }
@@ -289,6 +308,8 @@ export class TsAccountWorkerCoordinator {
     if (this.#openFrameId !== null) {
       throw new Error(`TS_ACCOUNT_WORKER_HANKO_FRAME_OPEN:${this.#openFrameId}`);
     }
+    this.#candidateFrameId = null;
+    this.#lastAttemptContext = null;
     const buckets = Array.from(
       { length: this.#workerCount },
       () => [] as TsAccountWorkerCommittedHankoRow[],
@@ -486,16 +507,24 @@ export class TsAccountWorkerCoordinator {
       throw new Error(`TS_ACCOUNT_WORKER_FRAME_ALREADY_OPEN:${this.#openFrameId}`);
     }
     let restorePrevious = false;
-    if (expectedAccountsRoot === this.#rootTree.root) {
-      this.#candidateBaseRoot = expectedAccountsRoot;
-      this.#candidateBaseSnapshot = this.#rootTree.snapshot();
-      this.#candidateWorkerIndexes.clear();
-    } else if (
+    if (
       expectedAccountsRoot === this.#candidateBaseRoot
       && this.#candidateBaseSnapshot !== null
+      && (
+        this.#candidateFrameId === frameId
+        || expectedAccountsRoot !== this.#rootTree.root
+      )
     ) {
       restorePrevious = true;
       this.#rootTree.restore(this.#candidateBaseSnapshot);
+      this.#candidateFrameId = null;
+      this.#lastAttemptContext = null;
+    } else if (expectedAccountsRoot === this.#rootTree.root) {
+      this.#candidateBaseRoot = expectedAccountsRoot;
+      this.#candidateBaseSnapshot = this.#rootTree.snapshot();
+      this.#candidateWorkerIndexes.clear();
+      this.#candidateFrameId = null;
+      this.#lastAttemptContext = null;
     } else {
       throw new Error(`TS_ACCOUNT_WORKER_EXPECTED_ROOT_MISMATCH:${expectedAccountsRoot}:${this.#rootTree.root}`);
     }
@@ -777,6 +806,8 @@ export class TsAccountWorkerCoordinator {
       this.#candidateWorkerIndexes.add(workerIndex);
     }
     this.#attemptTouchedWorkerIndexes.clear();
+    this.#candidateFrameId = this.#candidateWorkerIndexes.size > 0 ? frameId : null;
+    this.#lastAttemptContext = this.#candidateWorkerIndexes.size > 0 ? this.#openFrameContext : null;
     this.#openFrameId = null;
     this.#openFrameContext = null;
     return result;

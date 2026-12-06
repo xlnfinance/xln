@@ -62,13 +62,14 @@ export const workerHeapUsedBytes = (): number => {
 export const requireWorkerAccount = (
   worker: TsAccountWorkerState,
   accountIdInput: string,
+  accounts: PersistentEntityAccountMap = worker.accounts,
 ): string => {
   const accountId = normalizeTsWorkerAccountId(accountIdInput);
   const shardId = tsAccountLogicalShard(accountId);
   if (!worker.ownedShardIds.has(shardId)) {
     throw new Error(`TS_ACCOUNT_WORKER_OWNERSHIP_MISMATCH:${worker.workerIndex}:${accountId}`);
   }
-  if (!worker.accounts.has(accountId)) throw new Error(`TS_ACCOUNT_WORKER_ACCOUNT_MISSING:${accountId}`);
+  if (!accounts.has(accountId)) throw new Error(`TS_ACCOUNT_WORKER_ACCOUNT_MISSING:${accountId}`);
   return accountId;
 };
 

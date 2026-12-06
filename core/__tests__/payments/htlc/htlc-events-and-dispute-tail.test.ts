@@ -10,6 +10,7 @@ import { installCommittedAccountFrameHead } from '../../../account/consensus/fra
 import { buildHtlcFinalizedEventPayload, buildHtlcReceivedEventPayload } from '../../../protocol/htlc/events';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { applyCommittedAccountFrameFollowups } from '../../../entity/tx/handlers/account/index';
+import { applyKnownHtlcSecret } from '../../../entity/tx/j-events-htlc';
 import { applyHtlcSecretFollowups } from '../../../entity/tx/handlers/account/committed-htlc-followups';
 import { handleResolveHtlcLockEntityTx } from '../../../entity/tx/handlers/htlc/direct';
 import { applyBookIntentProgram, createBookIntentProgram } from '../../../entity/books/book-intents';
@@ -486,6 +487,10 @@ describe('htlc event contract and dispute tail', () => {
           description: 'auto-prepare-dispute-after-secret-ack-timeout',
         },
       },
+      {
+        type: 'j_broadcast',
+        data: {},
+      },
     ]);
   });
 
@@ -901,4 +906,83 @@ describe('htlc event contract and dispute tail', () => {
       expect(account.mempool).toEqual(beforeMempool);
     });
   }
+
+  test('S2-6: learning secret via J-event on inbound paybook arms secretAckPending timeout and triggers dispute after expiry', async () => {
+    const entityId = `0x${'11'.repeat(32)}`;
+    const counterpartyId = `0x${'22'.repeat(32)}`;
+    const secret = `0x${'77'.repeat(32)}`;
+    const hashlock = hashHtlcSecret(secret);
+    const replica = makeReplica(entityId, counterpartyId);
+    const account = getEntityAccountForWrite(replica.state.accounts, counterpartyId)!;
+    account.state.locks = requirePersistentAccountStateMap(account.state.locks, 'locks').updated(hashlock, {
+      lockId: hashlock,
+      hashlock,
+      tokenId: 1,
+      amount: 10n,
+      timelock: 100000n,
+      revealBeforeHeight: 10,
+      senderIsLeft: true,
+      createdHeight: 1,
+      createdTimestamp: replica.state.timestamp - 100,
+    });
+    replica.state.paybook.entries.set(hashlock, {
+      hashlock,
+      tokenId: 1,
+      amount: 10n,
+      inboundEntity: counterpartyId,
+      createdTimestamp: replica.state.timestamp - 100,
+    });
+
+    const program = createBookIntentProgram();
+    const nextState = createEntityFrameCandidateState(replica.state);
+    const accountTxs: Array<{ accountId: string; tx: unknown }> = [];
+    const outputs: unknown[] = [];
+    const applied = applyKnownHtlcSecret(
+      nextState,
+      accountTxs as never,
+      outputs as never,
+      hashlock,
+      secret,
+      42,
+      'SecretRevealed',
+      program.openSlot(),
+    );
+    applyBookIntentProgram(nextState, program);
+
+    expect(applied).toBe(true);
+    expect(accountTxs).toHaveLength(1);
+    const route = nextState.paybook.entries.get(hashlock);
+    expect(route?.secret).toBe(secret);
+    expect(route?.secretAckPending).toBe(true);
+    expect(route?.secretAckDeadlineAt).toBeDefined();
+
+    // Advance past secretAckDeadlineAt and verify crontab triggers prepareDispute + j_broadcast.
+    nextState.timestamp = route!.secretAckDeadlineAt!;
+    const env = createEmptyEnv('s2-6-j-event-secret-timeout');
+    env.quietRuntimeLogs = true;
+    const dueOutputs = await executeCrontab(
+      env,
+      { ...replica, state: nextState },
+      nextState.crontabState!,
+      {
+        manualBroadcastInInput: false,
+        accountChanges: new Set(),
+        bookIntentSlot: createBookIntentProgram().openSlot(),
+      },
+    );
+    expect(dueOutputs).toHaveLength(1);
+    expect(dueOutputs[0]?.entityTxs).toEqual([
+      {
+        type: 'prepareDispute',
+        data: {
+          counterpartyEntityId: counterpartyId,
+          description: 'auto-prepare-dispute-after-secret-ack-timeout',
+        },
+      },
+      {
+        type: 'j_broadcast',
+        data: {},
+      },
+    ]);
+  });
 });

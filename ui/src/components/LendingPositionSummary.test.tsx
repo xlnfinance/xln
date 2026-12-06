@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
-import { renderToStaticMarkup } from '../../../../ui/node_modules/react-dom/server';
-import { LendingPositionSummary } from '../../../../ui/src/components/LendingPositionSummary';
-import type { LendingState } from '../../../../ui/src/runtime/financial/lending';
-import { asTokenDecimals } from '../../../account/tx/units';
-import { asTokenId } from '../../../protocol/units';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { LendingPositionSummary } from './LendingPositionSummary';
+import type { LendingState } from '../runtime/financial/lending';
+import { asTokenDecimals } from '../../../core/account/tx/units';
+import { asTokenId } from '../../../core/protocol/units';
 
 const hub = `0x${'22'.repeat(32)}`;
 const state: LendingState = {

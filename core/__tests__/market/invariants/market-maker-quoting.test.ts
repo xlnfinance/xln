@@ -212,7 +212,7 @@ describe('market maker quote planning', () => {
 
 describe('market maker operator limits', () => {
   const importCoreWith = (environment: Record<string, string>) => {
-    const modulePath = new URL('../../../orchestrator/market-maker/node/mm-node-core.ts', import.meta.url).pathname;
+    const modulePath = new URL('../../../node/orchestrator/market-maker/node/mm-node-core.ts', import.meta.url).pathname;
     return Bun.spawnSync({
       cmd: [
         process.execPath,

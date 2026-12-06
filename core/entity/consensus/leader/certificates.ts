@@ -328,6 +328,13 @@ export const getValidatorExecutionForFrame = (
   frame: EntityFrame,
 ): EntityCandidate | undefined => {
   const execution = replica.candidate;
-  if (!execution) return undefined;
+  if (
+    !execution ||
+    execution.frameHash !== frame.hash ||
+    execution.height !== frame.height ||
+    execution.state.height !== frame.height
+  ) {
+    return undefined;
+  }
   return bindEntityCandidateToFrame(execution, frame).candidate;
 };

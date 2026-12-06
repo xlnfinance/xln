@@ -360,7 +360,7 @@ export const deriveManagedEntityIdentity = (config: ManagedEntityConfig): Manage
     entityId: hashBoard(encodeBoard(consensusConfig)),
     signerId,
     privateKeyHex: ethers.hexlify(signerPrivateKey).toLowerCase(),
-    entitySeed: canonicalEntitySeed(config.seed),
+    entitySeed: canonicalEntitySeed(`xln:entity-encryption:${config.seed}`),
     consensusConfig,
     position: config.position ?? { x: 0, y: 0, z: 0 },
     name: config.name,

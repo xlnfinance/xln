@@ -79,7 +79,7 @@ export const approvalOrderingProxy = (rpc: string) => {
       return reply;
     }
     const tx = request.params[0] as { data?: string } | undefined;
-    if (!deposit && approval && request.method === 'eth_estimateGas' && tx?.data?.startsWith('0x7a4ef025')) {
+    if (!deposit && approval && request.method === 'eth_estimateGas' && tx?.data?.startsWith('0x28d4bf9e')) {
       const [oldEstimate, confirmedEstimate, actual] = await Promise.all([
         call('eth_estimateGas', [tx, approval.cachedHead]),
         call('eth_estimateGas', [tx, approval.receiptBlock]),

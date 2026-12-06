@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { classifyRuntimeRecoveryDiscoveryFailure, recoveryFailureErrorText } from '@xln/core/node/storage/recovery/discovery/failures';
 import { finalizeHostedBoot, rollbackFailedBoot } from './boot-transaction';
+import { savePasswordVault } from '../../../frontend/src/lib/security/passwordVault';
 import { assertBackupTowerReceipt } from './recovery';
 import { recoveryDiscoveryError } from './recovery-failure';
 
@@ -46,14 +47,16 @@ test('missing discovery evidence is never reported as a missing backup', () => {
 });
 
 test('saved vault unlock fails closed on evicted local state and failed creation rolls back vault/password state', () => {
-  const root = process.cwd();
-  const hostedSource = readFileSync(join(root, 'ui/src/runtime/hosted.ts'), 'utf8');
-  const gateSource = readFileSync(join(root, 'ui/src/screens/Gate.tsx'), 'utf8');
-  const passwordEntrySource = readFileSync(join(root, 'ui/src/components/PasswordEntry.tsx'), 'utf8');
+  const hostedSource = readFileSync(join(import.meta.dir, 'hosted.ts'), 'utf8');
+  const gateSource = readFileSync(join(import.meta.dir, '../screens/Gate.tsx'), 'utf8');
+  const passwordEntrySource = readFileSync(join(import.meta.dir, '../components/PasswordEntry.tsx'), 'utf8');
 
-  const bootTxSource = readFileSync(join(root, 'ui/src/runtime/boot-transaction.ts'), 'utf8');
+  const bootTxSource = readFileSync(join(import.meta.dir, 'boot-transaction.ts'), 'utf8');
 
-  const passwordVaultSource = readFileSync(join(root, 'frontend/src/lib/security/passwordVault.ts'), 'utf8');
+  const passwordVaultSource = readFileSync(
+    join(import.meta.dir, '../../../frontend/src/lib/security/passwordVault.ts'),
+    'utf8',
+  );
 
   expect(hostedSource).toContain('if (options.requireExistingLocalState && !options.recovery && !stack?.preflight?.resetPerformed)');
   expect(hostedSource).toContain("WALLET_LOCAL_STATE_MISSING: Local wallet state was cleared on this browser.");
@@ -191,4 +194,31 @@ test('finalizeHostedBoot rethrows afterOpen error for rollbackFailedBoot while s
     }),
   ).rejects.toThrow('QUOTA_EXCEEDED');
   expect(events).toEqual(['afterOpen-fail']);
+});
+
+test('savePasswordVault fails closed when session ownership is lost before localStorage write', async () => {
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const backing = new Map<string, string>();
+  let setCalls = 0;
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => backing.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        setCalls += 1;
+        backing.set(key, value);
+      },
+      removeItem: (key: string) => backing.delete(key),
+    },
+  });
+  try {
+    await expect(
+      savePasswordVault('demo-vault', 'test seed phrase', 'pw', () => false),
+    ).rejects.toThrow('WALLET_OPEN_IN_OTHER_TAB');
+    expect(setCalls).toBe(0);
+    expect(backing.size).toBe(0);
+  } finally {
+    if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
 });

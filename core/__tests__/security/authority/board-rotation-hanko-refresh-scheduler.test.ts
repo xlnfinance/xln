@@ -465,13 +465,19 @@ test('missing counterparty board Hanko refresh starts canonical dispute preparat
   );
 
   expect(result.outputs).toEqual([]);
-  expect(result.approvedEntityTxs).toEqual([{
-    type: 'prepareDispute',
-    data: {
-      counterpartyEntityId: counterpartyId,
-      description: 'counterparty-board-hanko-refresh-deadline-expired',
+  expect(result.approvedEntityTxs).toEqual([
+    {
+      type: 'prepareDispute',
+      data: {
+        counterpartyEntityId: counterpartyId,
+        description: 'counterparty-board-hanko-refresh-deadline-expired',
+      },
     },
-  }]);
+    {
+      type: 'j_broadcast',
+      data: {},
+    },
+  ]);
   expect(result.newState.crontabState?.hooks.has(hookId)).toBe(false);
 });
 

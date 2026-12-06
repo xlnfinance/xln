@@ -1235,7 +1235,7 @@ describe('production startup wiring', () => {
     expect(systemRunner).toContain("process.env[TEST_ARTIFACT_CLEANUP_DONE_ENV] = '1'");
     expect(systemRunner).toContain('env: sanitizeChildProcessEnv(process.env)');
     expect(systemRunner).toContain('env: sanitizeChildProcessEnv({');
-    expect(soakRunner).toContain("import { sanitizeChildProcessEnv } from '../../api/server/child-process-env';");
+    expect(soakRunner).toContain("import { sanitizeChildProcessEnv } from '../../node/api/server/child-process-env';");
     expect(soakRunner).toContain('env: sanitizeChildProcessEnv(process.env)');
     expect(cleanupHelper).toContain('export const DEFAULT_TEST_WORKSPACE_MAX_BYTES = 50 * 1024 * 1024 * 1024;');
     expect(cleanupHelper).toContain('const estimatedWorkspaceBytes = estimateWorkspaceBytes(cwd);');
@@ -1462,7 +1462,7 @@ describe('production startup wiring', () => {
     expect(readyStart).toBeGreaterThan(ensureStart);
 
     const ensureConnectivity = mmNode.slice(ensureStart, readyStart);
-    expect(mmNode).toContain("import { deriveAccountWatchSeed } from '../../../protocol/identity/account-watch-seed';");
+    expect(mmNode).toContain("import { deriveAccountWatchSeed } from '../../../../protocol/identity/account-watch-seed';");
     expect(ensureConnectivity).toContain(
       'const deriveMarketMakerAccountWatchSeed = (counterpartyId: string): string =>',
     );
@@ -1515,7 +1515,7 @@ describe('production startup wiring', () => {
 
   test('hub support-peer provisioning uses full jurisdiction token sets', () => {
     const hubNode = readHubNodeSource();
-    expect(hubNode).toContain("import { getTokenIdsForJurisdiction } from '../../../account/utils';");
+    expect(hubNode).toContain("import { getTokenIdsForJurisdiction } from '../../../../account/utils';");
     expect(hubNode).toContain('const tokenIdsForHubJurisdiction = (');
     expect(hubNode).toContain('const tokenCatalogForHubJurisdiction = (');
 

@@ -744,6 +744,15 @@ const submitOneJTx = async (
       tx => deps.enqueueRuntimeInputs(env, undefined, [tx], undefined, env.state.timestamp), finish, replacement ?? undefined);
     return;
   }
+  if ((env.infrastructure?.jPreparationTasks?.size ?? 0) > 0) {
+    jSubmitLog.debug('tx.deferred_for_in_flight_preparation', {
+      type: jTx.type,
+      entityId: shortId(jTx.entityId),
+      jurisdictionName,
+      inFlightCount: env.infrastructure?.jPreparationTasks?.size ?? 0,
+    });
+    return;
+  }
     result = await submitJTxToAdapter(env, adapter, jTx);
   } catch (error) {
     const failure = error instanceof EvmFeeReadError
@@ -788,7 +797,10 @@ const submitJInput = async (
     activeJTxs,
     authenticatedJInputs,
   );
-  for (const jTx of submitJTxs) {
+  for (const jTx of [
+    ...submitJTxs.filter(isMaintenanceJTx),
+    ...submitJTxs.filter(tx => !isMaintenanceJTx(tx)),
+  ]) {
     await submitOneJTx(env, deps, jInput.jurisdictionName, context.adapter, jTx);
   }
 
@@ -812,5 +824,7 @@ export async function submitRuntimeJOutbox(
   if (jOutbox.length === 0) return;
   const totalJTxs = jOutbox.reduce((count, input) => count + input.jTxs.length, 0);
   jSubmitLog.debug('outbox.submit_start', { jTxs: totalJTxs, jInputs: jOutbox.length });
-  for (const jInput of jOutbox) await submitJInput(env, deps, jInput);
+  const maintenanceOnly = jOutbox.filter(input => input.jTxs.every(isMaintenanceJTx));
+  const otherInputs = jOutbox.filter(input => input.jTxs.some(tx => !isMaintenanceJTx(tx)));
+  for (const jInput of [...maintenanceOnly, ...otherInputs]) await submitJInput(env, deps, jInput);
 }

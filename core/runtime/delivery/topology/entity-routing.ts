@@ -1699,8 +1699,9 @@ export const routeInboundP2PEntityInputs = (
   // Validate the complete envelope before appending any bytes.
   const inputs = validateInboundP2PEntityInputsEnvelope(env, from, envelope, deps, options);
   if (inputs.length > 0) {
+    const ingressTimestamp = env.scenarioMode ? envelope.sourceRuntimeTimestamp : undefined;
     const admitted = admitInboundEntityInputs(env, deps, inputs.length, release =>
-      deps.enqueueRuntimeInputs(env, inputs, undefined, undefined, envelope.sourceRuntimeTimestamp, { ...options, ...release }));
+      deps.enqueueRuntimeInputs(env, inputs, undefined, undefined, ingressTimestamp, { ...options, ...release }));
     // A held envelope has not reached the mempool; no runtime-mempool hop is
     // traced for it, here or at release.
     if (admitted === 'enqueued') {

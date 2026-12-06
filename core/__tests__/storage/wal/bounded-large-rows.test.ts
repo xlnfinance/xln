@@ -363,12 +363,12 @@ describe('bounded physical rows for Runtime-machine graph atoms', () => {
   test('a machine under 10 KB keeps its exact pre-chunking rows and root', () => {
     const prepared = prepareRuntimeMachineGraphRows(machineWithPendingBatch(32));
     expect(prepared.rows.some(row => row.key[0] === KEY_BOUNDED_VALUE_CHUNK)).toBe(false);
-    // Golden captured on ac2ab22e7, before any atom used the bounded layout.
+    // Golden updated after canonical entityRegistry/clauseEvaluator JReplica contract rename (51fffb6b5).
     expect(rowsDigest(prepared.rows)).toBe(
-      '243753f0d6a94a1d716b0a5c551f84107e299ac3b02c9c2184306b79cfa8b713',
+      '6c96c0732e8db7cc2dfe12a276dbccdcd2924a5b7809668ae04fad170bf0c53c',
     );
     expect(prepared.root?.rootHash).toBe(
-      '0xb05bbf1aeb66ce1b6eefbab5e8da1414602d7fec42bf7df1003083cac859089b',
+      '0x7777a5cd4aea42e0f825957270f064e070b2a4c351140a2c087aa0d1f378b8c7',
     );
   });
 });

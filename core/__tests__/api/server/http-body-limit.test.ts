@@ -39,7 +39,7 @@ test('a malformed server timeout env fails startup instead of becoming NaN', () 
   // TOKEN_CATALOG_TIMEOUT_MS / XLN_STARTUP_STEP_TIMEOUT_MS used Number(raw):
   // a typo became NaN and every startup step timed out immediately.
   const child = Bun.spawnSync({
-    cmd: [process.execPath, '-e', `await import('${import.meta.dir}/../../../api/server/catalog/tokens.ts')`],
+    cmd: [process.execPath, '-e', `await import('${import.meta.dir}/../../../node/api/server/catalog/tokens.ts')`],
     env: { ...process.env, TOKEN_CATALOG_TIMEOUT_MS: '6s' },
     stdout: 'pipe',
     stderr: 'pipe',

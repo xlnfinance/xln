@@ -784,3 +784,61 @@ test('q61: remote authorization control validates exact current-attempt request 
   for (const changed of [{ ...action, ceilingWei: '01' }, { ...action, entityId: payer.address },
     { ...action, signature: '0x' }, { ...action, transactionHash: '' }]) expect(() => request(changed)).toThrow();
 });
+
+test('S3-4: serialized EOA preparation never deadlocks behind-or-after maintenance debtEnforcement', async () => {
+  const { env, batch, attempt, raw } = await canonicalAttempt();
+  delete attempt.rawTransaction;
+  delete attempt.evmFeeLimits;
+  const adapter = env.infrastructure!.liveJAdapters!.get(jurisdictionName)!;
+  const callOrder: string[] = [];
+  let eoaQueue = Promise.resolve();
+  const runSerialized = <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = eoaQueue.then(fn);
+    eoaQueue = next.then(() => undefined, () => undefined);
+    return next;
+  };
+  Object.assign(adapter, {
+    submitTx: async (tx: import('../../../../types/jurisdiction-runtime').JTx, options?: Parameters<JAdapter['submitTx']>[1]) =>
+      runSerialized(async () => {
+        callOrder.push(tx.type);
+        if (options?.prepareOnly) {
+          const decision = await options.prepareOnly({
+            rawTransaction: raw,
+            transactionHash: ethers.keccak256(raw),
+            transactionNonce: 7,
+          });
+          return { success: decision === 'accepted', txHash: ethers.keccak256(raw) };
+        }
+        return { success: true, txHash: `0x${'89'.repeat(32)}` };
+      }),
+  });
+  const queued: RuntimeTx[] = [];
+  const deps = {
+    enqueueRuntimeInputs: (_env: unknown, _inputs: unknown, runtimeTxs?: RuntimeTx[]) => {
+      if (runtimeTxs) queued.push(...runtimeTxs);
+    },
+  };
+  const debtTx: import('../../../../types/jurisdiction-runtime').JTx = {
+    type: 'debtEnforcement',
+    entityId: batch.entityId,
+    data: { tokenId: 1, maxIterations: 10n },
+    timestamp: 1_000,
+  };
+  await submitRuntimeJOutbox(env, [
+    { jurisdictionName, jTxs: [batch] },
+    { jurisdictionName, jTxs: [debtTx] },
+  ], deps as never);
+  // While batch holds the EOA lock awaiting next-frame WAL commit, follow-up maintenance
+  // defers instead of blocking post-commit in the EOA queue.
+  await submitRuntimeJOutbox(env, [{ jurisdictionName, jTxs: [debtTx] }], deps as never);
+  expect(callOrder).toEqual(['debtEnforcement', 'batch']);
+  expect(env.infrastructure?.halted ?? false).toBe(false);
+  expect(env.infrastructure?.jPreparationTasks?.size).toBe(1);
+  expect(queued).toHaveLength(1);
+  // Finish the in-flight preparation cleanly so background callbacks settle.
+  await applyRuntimeTx(env, queued[0]!, { isReplay: true });
+  for (const callback of env.infrastructure!.runtimeFrameCommitCallbacks!) {
+    callback({ height: 1, runtimeInput: { runtimeTxs: [queued[0]!], entityInputs: [] } });
+  }
+  await Promise.all(env.infrastructure!.jPreparationTasks!.values());
+});
