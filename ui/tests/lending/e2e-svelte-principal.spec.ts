@@ -25,7 +25,7 @@ test('Svelte signed savings and loan preserve exact money without leaving /app',
   await expect(page.getByTestId('lending-offer-submit')).toBeEnabled();
   await page.getByTestId('lending-offer-submit').click();
   await expect.poll(async () => (await accountMoney(page)).owned).toBe(95_000_000n);
-  await expect(panel.getByText(/5 USDC · open/)).toBeVisible();
+  await expect(panel.getByText(/5 USDC \(#1\) · open/)).toBeVisible();
   await panel.getByLabel('Action', { exact: true }).selectOption('borrow');
   await panel.getByLabel('Amount', { exact: true }).fill('2');
   await panel.getByLabel('Maximum rate (basis points)', { exact: true }).fill('100');

@@ -37,6 +37,26 @@ const normalizeOptionalExternalTokenId = (value: unknown): string | undefined =>
   return tokenId.toString();
 };
 
+function parseStrictTokenDecimals(value: unknown, context: string): number {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 255) return value;
+  if (typeof value === 'bigint' && value >= 0n && value <= 255n) return Number(value);
+  if (typeof value === 'string' && /^(?:0|[1-9]\d*)$/.test(value)) {
+    const parsed = Number(value);
+    if (Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= 255) return parsed;
+  }
+  throw new Error(`TOKEN_CATALOG_DECIMALS_INVALID:${context}:${String(value)}`);
+}
+
+function parseStrictPositiveTokenId(value: unknown, context: string): number {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 1) return value;
+  if (typeof value === 'bigint' && value >= 1n && value <= BigInt(Number.MAX_SAFE_INTEGER)) return Number(value);
+  if (typeof value === 'string' && /^[1-9]\d*$/.test(value)) {
+    const parsed = Number(value);
+    if (Number.isSafeInteger(parsed) && parsed >= 1) return parsed;
+  }
+  throw new Error(`TOKEN_CATALOG_TOKEN_ID_INVALID:${context}:${String(value)}`);
+}
+
 function cloneTokenCatalog(tokens: ExternalToken[]): ExternalToken[] {
   return tokens.map(token => ({ ...token, balance: 0n }));
 }
@@ -135,11 +155,13 @@ export async function loadEntityTokenCatalog(input: {
       throw new Error(`TOKEN_CATALOG_ADAPTER_UNAVAILABLE:${input.entityId}`);
     }
     const registry = await jadapter.getTokenRegistry();
-    return registry.map(token => ({
-      tokenId: Number(token.tokenId),
-      symbol: token.symbol,
-      decimals: Number(token.decimals),
-    }));
+    return registry.map((token, index) => {
+      const tokenId = parseStrictPositiveTokenId(token.tokenId, String(index));
+      const symbol = typeof token.symbol === 'string' ? token.symbol.trim() : '';
+      if (!symbol) throw new Error(`TOKEN_CATALOG_SYMBOL_INVALID:${tokenId}`);
+      const decimals = parseStrictTokenDecimals(token.decimals, String(tokenId));
+      return { tokenId, symbol, decimals };
+    });
   }
   const base = typeof input.apiBase === 'function' ? input.apiBase() : input.apiBase;
   const tokens = await fetchExternalTokenCatalog(base, input.entityId);
@@ -173,16 +195,15 @@ export async function fetchExternalTokenCatalog(apiBase: string, entityId?: stri
     const token = value;
     const symbol = typeof token['symbol'] === 'string' ? token['symbol'].trim() : '';
     const address = typeof token['address'] === 'string' ? token['address'].trim() : '';
-    const decimals = Number(token['decimals']);
     const tokenId = normalizeOptionalTokenId(token['tokenId']);
     const tokenType = normalizeOptionalTokenType(token['tokenType']);
     const externalTokenId = normalizeOptionalExternalTokenId(token['externalTokenId']);
     if (!symbol) throw new Error(`TOKEN_CATALOG_SYMBOL_INVALID:${index}`);
     if (!isAddress(address) || address === ZeroAddress) throw new Error(`TOKEN_CATALOG_ADDRESS_INVALID:${index}`);
-    if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > 255) {
-      throw new Error(`TOKEN_CATALOG_DECIMALS_INVALID:${String(tokenId)}:${String(token['decimals'])}`);
+    if (tokenId === undefined || !Number.isSafeInteger(tokenId) || tokenId < 1) {
+      throw new Error(`TOKEN_CATALOG_TOKEN_ID_INVALID:${index}`);
     }
-    if (tokenId === undefined || tokenId < 1) throw new Error(`TOKEN_CATALOG_TOKEN_ID_INVALID:${index}`);
+    const decimals = parseStrictTokenDecimals(token['decimals'], String(tokenId));
     if (tokenType === undefined || externalTokenId === undefined) {
       throw new Error(`TOKEN_CATALOG_ASSET_CLASS_MISSING:${tokenId}`);
     }

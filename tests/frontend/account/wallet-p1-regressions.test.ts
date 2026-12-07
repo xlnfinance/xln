@@ -5,7 +5,7 @@ import { asTokenId } from '../../../core/protocol/units';
 import { describeSettlementOp, formatSettlementAmount, unverifiedSettlementTokenIds } from '../../../ui/src/runtime/financial/manage';
 import { formatExactMoney } from '../../../ui/src/runtime/format';
 import { tokenCatalogMeta } from '../../../ui/src/runtime/financial/swap-assets/metadata';
-import { loadEntityTokenCatalog } from '../../../frontend/src/lib/components/Entity/external-wallet-reader';
+import { fetchExternalTokenCatalog, loadEntityTokenCatalog } from '../../../frontend/src/lib/components/Entity/external-wallet-reader';
 import { buildRemoteRuntimeRecoveryPeerSources } from '../../../frontend/src/lib/utils/onboarding/remoteRuntimeRecovery';
 
 describe('wallet P1 regressions', () => {
@@ -164,6 +164,66 @@ describe('wallet P1 regressions', () => {
     }
   });
 
+  test('fetchExternalTokenCatalog and loadEntityTokenCatalog reject null/empty/boolean/fractional decimals and bad tokenId', async () => {
+    const validAddress = '0x1111111111111111111111111111111111111111';
+    const originalFetch = globalThis.fetch;
+    try {
+      for (const badDecimals of [null, '', false, true, '  ', 1.5, -1, 256]) {
+        globalThis.fetch = (() =>
+          Promise.resolve(
+            new Response(
+              JSON.stringify({
+                tokens: [{ tokenId: 1, symbol: 'USDC', address: validAddress, decimals: badDecimals, tokenType: 1, externalTokenId: '0' }],
+              }),
+              { status: 200 },
+            ),
+          )) as typeof fetch;
+        await expect(fetchExternalTokenCatalog('http://127.0.0.1:8080')).rejects.toThrow('TOKEN_CATALOG_DECIMALS_INVALID:1:');
+      }
+
+      globalThis.fetch = (() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              tokens: [{ tokenId: 1, symbol: 'ZERO', address: validAddress, decimals: 0, tokenType: 1, externalTokenId: '0' }],
+            }),
+            { status: 200 },
+          ),
+        )) as typeof fetch;
+      const validZero = await fetchExternalTokenCatalog('http://127.0.0.1:8080');
+      expect(validZero[0]).toMatchObject({ tokenId: 1, symbol: 'ZERO', decimals: 0 });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    const entityId = `0x${'11'.repeat(32)}`;
+    await expect(
+      loadEntityTokenCatalog({
+        env: {} as never,
+        xln: {
+          getEntityJAdapter: () => ({
+            getTokenRegistry: async () => [{ tokenId: 1, symbol: 'USDC', decimals: null as never }],
+          }),
+        },
+        entityId,
+        apiBase: 'http://127.0.0.1:8080',
+      }),
+    ).rejects.toThrow('TOKEN_CATALOG_DECIMALS_INVALID:1:null');
+
+    await expect(
+      loadEntityTokenCatalog({
+        env: {} as never,
+        xln: {
+          getEntityJAdapter: () => ({
+            getTokenRegistry: async () => [{ tokenId: 0, symbol: 'USDC', decimals: 6 }],
+          }),
+        },
+        entityId,
+        apiBase: 'http://127.0.0.1:8080',
+      }),
+    ).rejects.toThrow('TOKEN_CATALOG_TOKEN_ID_INVALID:0:0');
+  });
+
   test('CreditForm, LendingPanel, SettlementCard, Lending, LendingRepay, and ManageSheet preserve verified financial boundaries', () => {
     const creditForm = readFileSync('frontend/src/lib/components/Entity/account/ui/CreditForm.svelte', 'utf8');
     const lendingPanel = readFileSync('frontend/src/lib/components/Entity/lending/LendingPanel.svelte', 'utf8');
@@ -174,11 +234,16 @@ describe('wallet P1 regressions', () => {
 
     expect(creditForm).toContain("mode === 'extend' ? signedCredit.peerCreditLimit : signedCredit.ownCreditLimit");
     expect(creditForm).toContain('loadEntityTokenCatalog');
+    expect(creditForm).toContain('{token.symbol} (#{token.id})');
+    expect(creditForm).toContain('${selectedCatalogToken.symbol} (#${selectedCatalogToken.tokenId})');
     expect(lendingPanel).toContain('loadEntityTokenCatalog');
     expect(lendingPanel).not.toContain('getTokenInfo(');
     expect(lendingPanel).toContain('accountId: selected.hubId');
-    expect(lendingPanel).toContain('inFlightRefreshKey !== key');
+    expect(lendingPanel).toContain('inFlightRefreshKey !== `${key}|${catalogKey}`');
     expect(lendingPanel).toContain('const { savingsInterestBps, loanLateMs } = terms;');
+    expect(lendingPanel).toContain('(#${forTokenId})');
+    expect(lendingPanel).toContain('catalogPromise');
+    expect(lendingPanel).toContain('catalogError = catalogResult.error');
     expect(settlementCard).toContain('!metadataVerified');
     expect(settlementCard).toContain('formatExactMoney');
     expect(reactLending).toContain('getTokenMeta(tokenId, tokenCatalog)');

@@ -178,7 +178,7 @@ import { formatUnits } from 'ethers';
   {/if}
   <p class="credit-explanation" data-testid="credit-current-signed-limit">
     Current signed limit{mode === 'extend' ? ' you extend' : ' they extend'}:
-    {currentSignedLimit !== null && selectedCatalogToken ? `${formatUnits(currentSignedLimit, selectedTokenDecimals)} ${selectedCatalogToken.symbol}` : 'Not available'}
+    {currentSignedLimit !== null && selectedCatalogToken ? `${formatUnits(currentSignedLimit, selectedTokenDecimals)} ${selectedCatalogToken.symbol} (#${selectedCatalogToken.tokenId})` : 'Not available'}
   </p>
   <div class="action-form">
     {#if counterpartyId === null}
@@ -186,7 +186,7 @@ import { formatUnits } from 'ethers';
     {/if}
     <select bind:value={selectedTokenId} class="form-select" disabled={submitting || !creditTokenReady}>
       {#each tokenList as token}
-        <option value={token.id}>{token.symbol}</option>
+        <option value={token.id}>{token.symbol} (#{token.id})</option>
       {/each}
     </select>
     <BigIntInput

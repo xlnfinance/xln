@@ -32,6 +32,7 @@
   let maxRate = '250';
   let busy = false;
   let error = '';
+  let catalogError = '';
   let notice = '';
   let requestId: string | undefined;
   let repayAmounts: Record<string, string> = {};
@@ -42,6 +43,7 @@
   let refreshVersion = 0;
   let inFlightRefreshKey: string | null = null;
   let lastKey = '';
+  let lastCatalogKey = '';
   let actionContext: { key: string; entityId: string; signerId: string; config: ReturnType<typeof getRuntimeControllerConfig> } | null = null;
   $: if (side === 'borrow' && termId === 'demand') termId = '1d';
   $: key = `${entityId}:${hubId}:${tokenId}`;
@@ -64,7 +66,18 @@
   $: receivePlan = account && quote?.ok && $xlnFunctions ? $xlnFunctions.planReceiveCapacity({ account: account.state, ownerEntityId: entityId, counterpartyEntityId: hubId, tokenId, requiredInboundAmount: quote.principal, collateralPercent: 0, creditBufferBps: 0, allowOpenAccount: false }) : null;
   $: needsCapacity = side === 'borrow' && quote?.ok === true && quote.principal > capacity;
   $: ready = isLive && !!replica?.signerId && !!submitRuntimeInput && !!terms && !!meta && !!account && !account.activeDispute;
-  $: if (key !== lastKey) { lastKey = key; requestId = undefined; snapshot = null; void refresh(); }
+  $: if (key !== lastKey) {
+    lastKey = key;
+    lastCatalogKey = catalogKey;
+    requestId = undefined;
+    snapshot = null;
+    catalogError = '';
+    void refresh();
+  } else if (catalogKey !== lastCatalogKey) {
+    lastCatalogKey = catalogKey;
+    catalogError = '';
+    void refresh();
+  }
 
   function apiBase() {
     const config = getRuntimeControllerConfig();
@@ -87,19 +100,24 @@
     const version = ++refreshVersion;
     if (!isLive || !entityId || !hubId) return;
     const selected = { key, catalogKey, hubId, entityId, tokenId, requestId, signerId: replica?.signerId ?? null, config: getRuntimeControllerConfig() };
-    inFlightRefreshKey = selected.key;
+    const refreshKey = `${selected.key}|${selected.catalogKey}`;
+    inFlightRefreshKey = refreshKey;
     try {
       const url = new URL('/api/lending/state', apiBase());
       for (const [name, value] of Object.entries({ hubEntityId: hubId, userEntityId: entityId, tokenId: String(tokenId), ...(requestId ? { requestId } : {}) })) url.searchParams.set(name, value);
-      const [response, verifiedTokens] = await Promise.all([
+      const catalogPromise = loadEntityTokenCatalog({
+        env: actionRuntimeEnv,
+        xln: get(xlnInstance),
+        entityId: selected.entityId,
+        signerId: selected.signerId,
+        apiBase,
+      }).then(
+        tokens => ({ ok: true as const, tokens }),
+        cause => ({ ok: false as const, error: cause instanceof Error ? cause.message : String(cause) }),
+      );
+      const [response, catalogResult] = await Promise.all([
         fetch(url, { cache: 'no-store' }),
-        loadEntityTokenCatalog({
-          env: actionRuntimeEnv,
-          xln: get(xlnInstance),
-          entityId: selected.entityId,
-          signerId: selected.signerId,
-          apiBase,
-        }),
+        catalogPromise,
       ]);
       const result = requireUnknownRecord(await response.json(), 'LENDING_RESPONSE_INVALID');
       if (!response.ok || result['success'] !== true) throw new Error(String(result['error'] ?? `Lending HTTP ${response.status}`));
@@ -113,16 +131,22 @@
       const doc = frame.activeEntity?.accounts.items.find(value => value.state.leftEntity === selected.hubId || value.state.rightEntity === selected.hubId);
       if (!doc || frame.activeEntity?.summary.entityId !== selected.entityId) throw new Error('LENDING_ACCOUNT_VIEW_MISSING');
       if (version !== refreshVersion || key !== selected.key || catalogKey !== selected.catalogKey || !selected.config || !isRuntimeControllerConfigCurrent(selected.config)) return;
-      catalogSnapshot = { key: selected.catalogKey, tokens: verifiedTokens };
       accountSnapshot = { key, doc };
       snapshot = { key, state: decoded };
       error = '';
+      if (catalogResult.ok) {
+        catalogSnapshot = { key: selected.catalogKey, tokens: catalogResult.tokens };
+        catalogError = '';
+      } else {
+        catalogSnapshot = null;
+        catalogError = catalogResult.error;
+      }
     } catch (cause) { if (version === refreshVersion && key === selected.key) error = cause instanceof Error ? cause.message : String(cause); }
     finally { if (version === refreshVersion) inFlightRefreshKey = null; }
   }
   onMount(() => {
     void refresh();
-    const timer = setInterval(() => { if (!busy && inFlightRefreshKey !== key) void refresh(); }, 2000);
+    const timer = setInterval(() => { if (!busy && inFlightRefreshKey !== `${key}|${catalogKey}`) void refresh(); }, 2000);
     return () => { clearInterval(timer); refreshVersion++; inFlightRefreshKey = null; actionContext = null; };
   });
   async function sendAll(txs: EntityTx[]) {
@@ -177,11 +201,16 @@
     await send(buildLendingRepayTx(loan, entityId, value ? parseAmount(value, asTokenDecimals(loanMeta.decimals)) : undefined));
     repayAmounts = { ...repayAmounts, [loan.loanId]: '' };
   }
-  function money(value: bigint, forTokenId = tokenId) {
+  function formatTokenOption(tokens: VerifiedTokenMeta[] | null, id: number): string {
+    const token = tokens?.find(item => item.tokenId === id);
+    return token ? `${token.symbol} (#${id})` : `Token #${id}`;
+  }
+  $: formatMoney = (value: bigint, forTokenId = tokenId) => {
     const tokenMeta = catalogTokens?.find(token => token.tokenId === forTokenId) ?? null;
     if (!tokenMeta) return `${value.toString()} base units (token #${forTokenId})`;
-    return `${formatAmount(value, asTokenDecimals(tokenMeta.decimals))} ${tokenMeta.symbol}`;
-  }
+    const tokenDecimals = asTokenDecimals(tokenMeta.decimals);
+    return `${formatAmount(value, tokenDecimals, tokenDecimals)} ${tokenMeta.symbol} (#${forTokenId})`;
+  };
   async function authorizeCapacity() {
     if (!receivePlan || receivePlan.status !== 'credit') throw new Error('LENDING_RECEIVE_PLAN_CHANGED');
     await sendAll([...receivePlan.setupTxs]);
@@ -196,7 +225,7 @@
   <h2>Lending</h2>
   <p>Savings are claims against the bank. Only collateral secures recovery. Review the signed terms and maximum exposure before submitting.</p>
   <label for="lending-bank">Bank</label><select id="lending-bank" bind:value={hubId} disabled={busy}>{#each accountIds as id}<option value={id}>{entityNames.get(id) ?? id}</option>{/each}</select>
-  <label for="lending-token">Token</label><select id="lending-token" bind:value={tokenId} disabled={busy}>{#each Array.from(account?.state.deltas.keys() ?? []) as id}<option value={id}>{catalogTokens?.find(token => token.tokenId === id)?.symbol ?? `Token #${id}`}</option>{/each}</select>
+  <label for="lending-token">Token</label><select id="lending-token" bind:value={tokenId} disabled={busy}>{#each Array.from(account?.state.deltas.keys() ?? []) as id}<option value={id}>{formatTokenOption(catalogTokens, id)}</option>{/each}</select>
   <label for="lending-action">Action</label><select id="lending-action" bind:value={side} disabled={busy}><option value="lend">Lend</option><option value="borrow">Borrow</option></select>
   <label for="lending-term">Term</label><select id="lending-term" bind:value={termId} disabled={busy}>{#each LENDING_TERMS.filter(term => side === 'lend' || term.id !== 'demand') as term}<option value={term.id}>{term.label}</option>{/each}</select>
   {#if !terms}<p role="status">This bank has no current signed offer for this token and term.</p>{/if}
@@ -204,30 +233,31 @@
   <form on:submit|preventDefault={() => action(submit)} data-testid={side === 'lend' ? 'lending-offer-form' : 'lending-borrow-form'}>
     <label>Amount <input placeholder="Amount" inputmode="decimal" bind:value={amount} disabled={busy} /></label>
     {#if side === 'borrow'}<label>Maximum rate (basis points) <input type="number" min="0" step="1" bind:value={maxRate} disabled={busy} /></label>{/if}
-    {#if quote?.ok}<p data-testid="lending-borrow-preview">Principal: {money(quote.principal)}. Maximum repayment: {money(quote.maximum)}.</p>{:else if quote}<p role="alert">{quote.error}</p>{/if}
+    {#if quote?.ok}<p data-testid="lending-borrow-preview">Principal: {formatMoney(quote.principal)}. Maximum repayment: {formatMoney(quote.maximum)}.</p>{:else if quote}<p role="alert">{quote.error}</p>{/if}
     {#if needsRisk && risk?.ok}
-      <p>Current maximum unsecured risk: {money(risk.currentLimit)}. This deposit requires {money(risk.requiredLimit)} across all Account obligations.</p>
+      <p>Current maximum unsecured risk: {formatMoney(risk.currentLimit)}. This deposit requires {formatMoney(risk.requiredLimit)} across all Account obligations.</p>
       <button type="button" disabled={!ready || busy} on:click={() => action(authorizeRisk)}>Authorize this maximum risk</button>
     {/if}
     {#if needsCapacity}<p>Receiving this loan requires capacity. Accepting it as credit exposes you to the bank up to the displayed limit; collateral is the secured option.</p>
-      {#if receivePlan?.status === 'credit'}<button type="button" disabled={!ready || busy} on:click={() => action(authorizeCapacity)}>Accept as credit: maximum {money(receivePlan.requiredPeerCreditLimit)}</button>{/if}
+      {#if receivePlan?.status === 'credit'}<button type="button" disabled={!ready || busy} on:click={() => action(authorizeCapacity)}>Accept as credit: maximum {formatMoney(receivePlan.requiredPeerCreditLimit)}</button>{/if}
     {/if}
     <button type="submit" data-testid={side === 'lend' ? 'lending-offer-submit' : 'lending-borrow-submit'} disabled={!ready || busy || !quote?.ok || needsRisk || needsCapacity}>{side === 'lend' ? 'Lend' : 'Borrow'}</button>
   </form>
   {#if error}<p role="alert" data-testid="lending-error">{error}</p>{/if}
+  {#if catalogError}<p role="alert" data-testid="lending-catalog-error">Depository token metadata unavailable: {catalogError}</p>{/if}
   {#if notice}<p role="status">{notice}</p>{/if}
   <button type="button" on:click={() => refresh()} disabled={busy}>Refresh lending state</button>
   <h3>Savings</h3>
   {#each state?.savings.filter(pool => pool.lenderEntityId === entityId) ?? [] as pool (pool.positionId)}
-    <article><p>{money(pool.principalAmount, pool.tokenId)} · {pool.status} · withdrawal {money(pool.closeAmount, pool.tokenId)}</p>
+    <article><p>{formatMoney(pool.principalAmount, pool.tokenId)} · {pool.status} · withdrawal {formatMoney(pool.closeAmount, pool.tokenId)}</p>
       {#if pool.status === 'queued'}<p>Withdrawal queued until the bank can pay. The claim remains owed.</p>{/if}
       <button disabled={!isLive || busy || pool.status !== 'open'} on:click={() => action(() => send({ type: 'lendingClosePosition', data: { hubEntityId: hubId, positionId: pool.positionId } }))}>Withdraw</button>
     </article>
   {/each}
   <h3>Loans</h3>
   {#each state?.loans.filter(loan => loan.borrowerEntityId === entityId) ?? [] as loan (loan.loanId)}
-    <article data-testid="lending-loan-row"><p>{money(loan.principalAmount, loan.tokenId)} · {loan.status} · due {new Date(loan.dueAt).toLocaleString()}</p>
-      <p>Repaid {money(loan.repaidAmount, loan.tokenId)} of {money(loan.repaymentAmount, loan.tokenId)}.</p>
+    <article data-testid="lending-loan-row"><p>{formatMoney(loan.principalAmount, loan.tokenId)} · {loan.status} · due {new Date(loan.dueAt).toLocaleString()}</p>
+      <p>Repaid {formatMoney(loan.repaidAmount, loan.tokenId)} of {formatMoney(loan.repaymentAmount, loan.tokenId)}.</p>
       <label>Repayment amount (blank for full repayment) <input data-testid="lending-repay-amount" inputmode="decimal" bind:value={repayAmounts[loan.loanId]} disabled={busy || !isLendingLoanRepayable(loan)} /></label>
       <button data-testid="lending-repay-submit" disabled={!isLive || busy || !isLendingLoanRepayable(loan) || !catalogTokens?.some(token => token.tokenId === loan.tokenId)} on:click={() => action(() => repay(loan))}>Repay</button>
     </article>
