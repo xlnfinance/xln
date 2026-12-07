@@ -139,6 +139,7 @@ export function Lending() {
 				side === 'lend'
 					? buildLendingOfferTx({ hubEntityId: hubId, tokenId, amount, termId, interestBps: bps })
 					: buildLendingBorrowTx({ hubEntityId: hubId, tokenId, amount, termId, maxInterestBps: bps, maxLateMs: bankTerms.loanLateMs });
+			let latestCommittedState = state;
 			if (tx.type === 'lendingBorrow') {
 				setCreditDecision('Checking borrowing facility…');
 				const approved = state?.facilities.some(facility => facility.borrowerEntityId === wallet.entityId
@@ -149,12 +150,23 @@ export function Lending() {
 						tokenId, amount, termId }, setCreditDecision, { getJson, postJson });
 					if (submitted) await waitFor(async () => {
 						const committed = await fetchLendingState({ hubEntityId: hubId, userEntityId: wallet.entityId, tokenId });
+						latestCommittedState = committed;
 						return committed.facilities.some(facility => facility.borrowerEntityId === wallet.entityId
 							&& facility.tokenId === tokenId && facility.termId === termId && facility.maxPrincipal >= amount
 							&& facility.expiresAt > Date.now() && facility.jNonce === hub?.doc.state.jNonce);
 					}, 'bank facility commitment', 25_000, 250);
 				}
 				setCreditDecision(approved ? 'Using committed bank approval.' : 'Facility check complete. Submitting the ordinary loan request.');
+			}
+			const liveMeta = getTokenMeta(tokenId, useApp.getState().tokenCatalog);
+			if (liveMeta.verified !== true || liveMeta.decimals !== meta.decimals) {
+				throw new Error('Token metadata unavailable from Depository');
+			}
+			if (tx.type === 'lendingBorrow' && hub && latestCommittedState) {
+				const liveOffer = bankOfferFor(latestCommittedState.terms, hub.doc.state.domain, tokenId, termId, Date.now());
+				if (liveOffer.kind !== 'active' || liveOffer.terms.loanLateMs !== bankTerms.loanLateMs) {
+					throw new Error('Bank lending terms changed before submission');
+				}
 			}
 			await sendEntityTxs(wallet.entityId, wallet.signerId, [tx]);
 			if (tx.type === 'lendingBorrow') setSubmittedRequest({ id: tx.data.requestId, owner: wallet.entityId, hub: hubId, token: tokenId });

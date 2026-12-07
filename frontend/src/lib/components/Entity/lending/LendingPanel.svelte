@@ -37,6 +37,7 @@
   let requestId: string | undefined;
   let repayAmounts: Record<string, string> = {};
   type AccountDoc = NonNullable<RuntimeAdapterViewFrame['activeEntity']>['accounts']['items'][number];
+  type CatalogRefreshResult = { ok: true; tokens: VerifiedTokenMeta[] } | { ok: false; error: string };
   let accountSnapshot: { key: string; doc: AccountDoc } | null = null;
   let snapshot: { key: string; state: LendingState } | null = null;
   let catalogSnapshot: { key: string; tokens: VerifiedTokenMeta[] } | null = null;
@@ -96,16 +97,31 @@
     if (!response.ok || result['success'] !== true) throw new Error(String(result['error'] ?? `Lending HTTP ${response.status}`));
     return result;
   }
+  function applyCatalogResult(
+    selected: { catalogKey: string; config: ReturnType<typeof getRuntimeControllerConfig> },
+    result: CatalogRefreshResult,
+  ) {
+    if (catalogKey !== selected.catalogKey || !selected.config || !isRuntimeControllerConfigCurrent(selected.config)) return;
+    if (result.ok) {
+      catalogSnapshot = { key: selected.catalogKey, tokens: result.tokens };
+      catalogError = '';
+    } else {
+      catalogSnapshot = null;
+      catalogError = result.error;
+    }
+  }
   async function refresh() {
     const version = ++refreshVersion;
     if (!isLive || !entityId || !hubId) return;
     const selected = { key, catalogKey, hubId, entityId, tokenId, requestId, signerId: replica?.signerId ?? null, config: getRuntimeControllerConfig() };
     const refreshKey = `${selected.key}|${selected.catalogKey}`;
     inFlightRefreshKey = refreshKey;
+    let catalogPromise: Promise<CatalogRefreshResult> | null = null;
+    let catalogResult: CatalogRefreshResult | null = null;
     try {
       const url = new URL('/api/lending/state', apiBase());
       for (const [name, value] of Object.entries({ hubEntityId: hubId, userEntityId: entityId, tokenId: String(tokenId), ...(requestId ? { requestId } : {}) })) url.searchParams.set(name, value);
-      const catalogPromise = loadEntityTokenCatalog({
+      catalogPromise = loadEntityTokenCatalog({
         env: actionRuntimeEnv,
         xln: get(xlnInstance),
         entityId: selected.entityId,
@@ -115,10 +131,11 @@
         tokens => ({ ok: true as const, tokens }),
         cause => ({ ok: false as const, error: cause instanceof Error ? cause.message : String(cause) }),
       );
-      const [response, catalogResult] = await Promise.all([
+      const [response, resolvedCatalog] = await Promise.all([
         fetch(url, { cache: 'no-store' }),
         catalogPromise,
       ]);
+      catalogResult = resolvedCatalog;
       const result = requireUnknownRecord(await response.json(), 'LENDING_RESPONSE_INVALID');
       if (!response.ok || result['success'] !== true) throw new Error(String(result['error'] ?? `Lending HTTP ${response.status}`));
       const decoded = decodeLendingState(result, { hubEntityId: selected.hubId, ...(selected.requestId ? { requestId: selected.requestId } : {}) });
@@ -134,14 +151,15 @@
       accountSnapshot = { key, doc };
       snapshot = { key, state: decoded };
       error = '';
-      if (catalogResult.ok) {
-        catalogSnapshot = { key: selected.catalogKey, tokens: catalogResult.tokens };
-        catalogError = '';
-      } else {
-        catalogSnapshot = null;
-        catalogError = catalogResult.error;
+      applyCatalogResult(selected, resolvedCatalog);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      const settledCatalog = catalogResult ?? (catalogPromise ? await catalogPromise : { ok: false as const, error: message });
+      if (version === refreshVersion && key === selected.key) {
+        error = message;
+        applyCatalogResult(selected, settledCatalog);
       }
-    } catch (cause) { if (version === refreshVersion && key === selected.key) error = cause instanceof Error ? cause.message : String(cause); }
+    }
     finally { if (version === refreshVersion) inFlightRefreshKey = null; }
   }
   onMount(() => {
@@ -181,6 +199,7 @@
       if (key !== selectedKey) throw new Error('LENDING_SELECTION_CHANGED');
       await refresh();
       if (error) throw new Error(error);
+      if (catalogError || !meta || decimals === null) throw new Error(catalogError || `LENDING_TOKEN_METADATA_REQUIRED:${tokenId}`);
       if (hasFacility(principal, term)) return;
       await new Promise(resolve => setTimeout(resolve, 250));
     }
@@ -189,9 +208,12 @@
   async function submit() {
     if (!ready || !terms || !meta || decimals === null || needsRisk || needsCapacity || !quote?.ok) throw new Error('LENDING_TERMS_NOT_READY');
     const { savingsInterestBps, loanLateMs } = terms;
-    const principal = parseAmount(amount, decimals);
+    const submittedDecimals = decimals;
+    const principal = parseAmount(amount, submittedDecimals);
     if (side === 'lend') return send(buildLendingOfferTx({ hubEntityId: hubId, tokenId, amount: principal, termId, interestBps: savingsInterestBps }));
     if (termId !== 'demand') await ensureFacility(principal, termId);
+    if (!ready || !terms || !meta || decimals === null || catalogError) throw new Error(catalogError || 'LENDING_TERMS_NOT_READY');
+    if (decimals !== submittedDecimals || terms.loanLateMs !== loanLateMs) throw new Error('LENDING_TERMS_CHANGED');
     await send(buildLendingBorrowTx({ hubEntityId: hubId, tokenId, amount: principal, termId, maxInterestBps: Number(maxRate), maxLateMs: loanLateMs }));
   }
   async function repay(loan: LendingLoan) {

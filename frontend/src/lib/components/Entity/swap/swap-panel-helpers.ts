@@ -1,5 +1,8 @@
 import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
 import { formatEntityId } from '#lib/utils/format.ts';
+import { runtimeHttpOriginFromWsUrl } from '#lib/utils/runtime/wsUrl.ts';
+import type { VerifiedTokenMeta } from '../external-wallet-reader';
+import { requireTokenDecimals } from '../token-metadata';
 
 import type {
   BookState,
@@ -389,4 +392,56 @@ export function buildCrossSwapSetupSteps(input: {
   }
 
   return steps;
+}
+
+export function resolveSwapCatalogApiBase(
+  config: { mode?: string; wsUrl?: string } | null | undefined,
+  resolveBase: (origin: string) => string,
+): string {
+  if (config?.mode === 'remote' && config.wsUrl) return runtimeHttpOriginFromWsUrl(config.wsUrl);
+  return resolveBase(typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:8080');
+}
+
+export function findCatalogTokenDecimals(
+  catalog: readonly VerifiedTokenMeta[] | null,
+  tokenIdValue: number,
+): number | null {
+  const token = catalog?.find((entry) => entry.tokenId === tokenIdValue);
+  return token ? requireTokenDecimals(token.decimals, `depository-token:${tokenIdValue}`) : null;
+}
+
+export function resolveSwapPanelDecimals(input: {
+  sourceCatalog: readonly VerifiedTokenMeta[] | null;
+  targetCatalog: readonly VerifiedTokenMeta[] | null;
+  sourceError: string;
+  targetError: string;
+  isLive: boolean;
+  isCross: boolean;
+  sourceIsBase: boolean | null;
+  giveToken: number;
+  wantToken: number;
+  baseTokenId: number;
+  quoteTokenId: number;
+  previewDecimals: (tokenIdValue: number) => number;
+}) {
+  const verifiedGive = findCatalogTokenDecimals(input.sourceCatalog, input.giveToken);
+  const verifiedWant = findCatalogTokenDecimals(input.isCross ? input.targetCatalog : input.sourceCatalog, input.wantToken);
+  const catalogReady =
+    !input.isLive ||
+    (verifiedGive !== null && verifiedWant !== null && !input.sourceError && (!input.isCross || !input.targetError));
+  const give = verifiedGive ?? input.previewDecimals(input.giveToken);
+  const want = verifiedWant ?? input.previewDecimals(input.wantToken);
+  const base =
+    input.isCross && input.sourceIsBase !== null
+      ? input.sourceIsBase
+        ? give
+        : want
+      : (findCatalogTokenDecimals(input.sourceCatalog, input.baseTokenId) ?? input.previewDecimals(input.baseTokenId));
+  const quote =
+    input.isCross && input.sourceIsBase !== null
+      ? input.sourceIsBase
+        ? want
+        : give
+      : (findCatalogTokenDecimals(input.sourceCatalog, input.quoteTokenId) ?? input.previewDecimals(input.quoteTokenId));
+  return { verifiedGive, verifiedWant, catalogReady, give, want, base, quote };
 }

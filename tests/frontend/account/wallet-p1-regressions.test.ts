@@ -3,9 +3,10 @@ import { readFileSync } from 'node:fs';
 import { asTokenDecimals } from '../../../core/account/tx/units';
 import { asTokenId } from '../../../core/protocol/units';
 import { describeSettlementOp, formatSettlementAmount, unverifiedSettlementTokenIds } from '../../../ui/src/runtime/financial/manage';
-import { formatExactMoney } from '../../../ui/src/runtime/format';
+import { formatAmount, formatExactMoney } from '../../../ui/src/runtime/format';
 import { tokenCatalogMeta } from '../../../ui/src/runtime/financial/swap-assets/metadata';
 import { fetchExternalTokenCatalog, loadEntityTokenCatalog } from '../../../frontend/src/lib/components/Entity/external-wallet-reader';
+import { findCatalogTokenDecimals, resolveSwapPanelDecimals } from '../../../frontend/src/lib/components/Entity/swap/swap-panel-helpers';
 import { buildRemoteRuntimeRecoveryPeerSources } from '../../../frontend/src/lib/utils/onboarding/remoteRuntimeRecovery';
 
 describe('wallet P1 regressions', () => {
@@ -236,6 +237,8 @@ describe('wallet P1 regressions', () => {
     expect(creditForm).toContain('loadEntityTokenCatalog');
     expect(creditForm).toContain('{token.symbol} (#{token.id})');
     expect(creditForm).toContain('${selectedCatalogToken.symbol} (#${selectedCatalogToken.tokenId})');
+    expect(creditForm).toContain('formatAmount(currentSignedLimit');
+    expect(creditForm).not.toContain('formatUnits');
     expect(lendingPanel).toContain('loadEntityTokenCatalog');
     expect(lendingPanel).not.toContain('getTokenInfo(');
     expect(lendingPanel).toContain('accountId: selected.hubId');
@@ -243,13 +246,109 @@ describe('wallet P1 regressions', () => {
     expect(lendingPanel).toContain('const { savingsInterestBps, loanLateMs } = terms;');
     expect(lendingPanel).toContain('(#${forTokenId})');
     expect(lendingPanel).toContain('catalogPromise');
-    expect(lendingPanel).toContain('catalogError = catalogResult.error');
+    expect(lendingPanel).toContain('catalogError = result.error');
+    expect(lendingPanel).toContain('applyCatalogResult(selected, settledCatalog)');
+    expect(lendingPanel).toContain("decimals !== submittedDecimals || terms.loanLateMs !== loanLateMs");
     expect(settlementCard).toContain('!metadataVerified');
     expect(settlementCard).toContain('formatExactMoney');
     expect(reactLending).toContain('getTokenMeta(tokenId, tokenCatalog)');
     expect(reactLending).toContain('meta.verified === true');
+    expect(reactLending).toContain('useApp.getState().tokenCatalog');
+    expect(reactLending).toContain('Bank lending terms changed before submission');
     expect(reactLendingRepay).toContain('getTokenMeta(loan.tokenId, tokenCatalog)');
     expect(reactLendingRepay).toContain('meta.verified === true');
     expect(manageSheet).not.toContain('up to 1,000');
+  });
+
+  test('fetchExternalTokenCatalog rejects fractional tokenId, whitespace, hex, and BigInt-tagged decimals while local JAdapter accepts bigint decimals', async () => {
+    const validAddress = '0x1111111111111111111111111111111111111111';
+    const originalFetch = globalThis.fetch;
+    try {
+      for (const badTokenId of ['1.0000000000000001', '0x1', '1e0', ' 1 ', { __xlnType: 'BigInt', value: '1' }]) {
+        globalThis.fetch = (() =>
+          Promise.resolve(
+            new Response(
+              JSON.stringify({
+                tokens: [{ tokenId: badTokenId, symbol: 'USDC', address: validAddress, decimals: 6, tokenType: 1, externalTokenId: '0' }],
+              }),
+              { status: 200 },
+            ),
+          )) as typeof fetch;
+        await expect(fetchExternalTokenCatalog('http://127.0.0.1:8080')).rejects.toThrow('TOKEN_CATALOG_TOKEN_ID_INVALID:0:');
+      }
+
+      for (const badDecimals of [
+        { __xlnType: 'BigInt', value: '' },
+        { __xlnType: 'BigInt', value: '6' },
+      ]) {
+        globalThis.fetch = (() =>
+          Promise.resolve(
+            new Response(
+              JSON.stringify({
+                tokens: [{ tokenId: 1, symbol: 'USDC', address: validAddress, decimals: badDecimals, tokenType: 1, externalTokenId: '0' }],
+              }),
+              { status: 200 },
+            ),
+          )) as typeof fetch;
+        await expect(fetchExternalTokenCatalog('http://127.0.0.1:8080')).rejects.toThrow('TOKEN_CATALOG_DECIMALS_INVALID:1:');
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    const tokens = await loadEntityTokenCatalog({
+      env: {} as never,
+      xln: {
+        getEntityJAdapter: () => ({
+          getTokenRegistry: async () => [{ tokenId: 2n, symbol: 'WTRX', decimals: 6n as unknown as number }],
+        }),
+      },
+      entityId: `0x${'11'.repeat(32)}`,
+      apiBase: 'http://127.0.0.1:8080',
+    });
+    expect(tokens).toEqual([{ tokenId: 2, symbol: 'WTRX', decimals: 6 }]);
+  });
+
+  test('formatAmount handles valid uint8 decimals 81..255 without ethers FixedNumber overflow', () => {
+    expect(formatAmount(0n, asTokenDecimals(100), 100)).toBe('0');
+    expect(formatAmount(0n, asTokenDecimals(255), 255)).toBe('0');
+    expect(formatAmount(10n ** 255n, asTokenDecimals(255), 255)).toBe('1');
+  });
+
+  test('SwapPanel cross-swap resolves per-jurisdiction Depository decimals for same slot IDs and gates submission on verified metadata', () => {
+    const evmCatalog = [{ tokenId: 2, symbol: 'WETH', decimals: 18 }];
+    const tronCatalog = [{ tokenId: 2, symbol: 'WTRX', decimals: 6 }];
+    expect(findCatalogTokenDecimals(evmCatalog, 2)).toBe(18);
+    expect(findCatalogTokenDecimals(tronCatalog, 2)).toBe(6);
+
+    const resolved = resolveSwapPanelDecimals({
+      sourceCatalog: evmCatalog,
+      targetCatalog: tronCatalog,
+      sourceError: '',
+      targetError: '',
+      isLive: true,
+      isCross: true,
+      sourceIsBase: true,
+      giveToken: 2,
+      wantToken: 2,
+      baseTokenId: 2,
+      quoteTokenId: 2,
+      previewDecimals: () => 18,
+    });
+    expect(resolved).toEqual({
+      verifiedGive: 18,
+      verifiedWant: 6,
+      catalogReady: true,
+      give: 18,
+      want: 6,
+      base: 18,
+      quote: 6,
+    });
+
+    const swapPanel = readFileSync('frontend/src/lib/components/Entity/swap/SwapPanel.svelte', 'utf8');
+    expect(swapPanel).toContain('loadEntityTokenCatalog');
+    expect(swapPanel).toContain('verifiedGiveDecimals');
+    expect(swapPanel).toContain('verifiedWantDecimals');
+    expect(swapPanel).toContain('formatAmount={formatTargetAmount}');
   });
 });

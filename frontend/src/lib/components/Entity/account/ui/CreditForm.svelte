@@ -1,8 +1,9 @@
 <script lang="ts">
-import { formatUnits } from 'ethers';
   import { get } from 'svelte/store';
+  import { asTokenDecimals } from '@xln/core/account/tx/units';
   import type { AccountReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
   import type { RuntimeReplica, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
+  import { formatAmount } from '../../../../../../../ui/src/runtime/format';
   import { xlnFunctions, xlnInstance, error, resolveConfiguredApiBase } from '../../../../stores/xlnStore';
   import { errorLog } from '../../../../stores/errorLogStore';
   import { runtimeControllerHandle, getRuntimeControllerConfig } from '../../../../stores/runtimeControllerStore';
@@ -178,7 +179,7 @@ import { formatUnits } from 'ethers';
   {/if}
   <p class="credit-explanation" data-testid="credit-current-signed-limit">
     Current signed limit{mode === 'extend' ? ' you extend' : ' they extend'}:
-    {currentSignedLimit !== null && selectedCatalogToken ? `${formatUnits(currentSignedLimit, selectedTokenDecimals)} ${selectedCatalogToken.symbol} (#${selectedCatalogToken.tokenId})` : 'Not available'}
+    {currentSignedLimit !== null && selectedCatalogToken ? `${formatAmount(currentSignedLimit, asTokenDecimals(selectedTokenDecimals), selectedTokenDecimals)} ${selectedCatalogToken.symbol} (#${selectedCatalogToken.tokenId})` : 'Not available'}
   </p>
   <div class="action-form">
     {#if counterpartyId === null}
