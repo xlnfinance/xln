@@ -596,10 +596,10 @@ const sendEntityInputsDelivery = (
       });
     }
   } else {
-    const signedFallbackEnvelope = envelope.sourceSignature
+    const signedUnkeyedEnvelope = envelope.sourceSignature
       ? envelope
       : context.options.signEnvelope?.(target.targetKey, envelope);
-    if (!signedFallbackEnvelope?.sourceSignature) {
+    if (!signedUnkeyedEnvelope?.sourceSignature) {
       return deliveryFailure({
         category: 'Contradiction',
         code: 'ROUTE_DIRECT_SEND_FAILED',
@@ -608,9 +608,9 @@ const sendEntityInputsDelivery = (
       });
     }
     try {
-      encryptedPayload = encryptPayload(signedFallbackEnvelope, hexToPubKey(peerKey));
+      encryptedPayload = encryptPayload(signedUnkeyedEnvelope, hexToPubKey(peerKey));
     } catch (error) {
-      // Unkeyed fallback relies on the peer-supplied X25519 key. A low-order or
+      // Unkeyed session encryption relies on the peer-supplied X25519 key. A low-order or
       // malformed key belongs to that peer session: close and retain outbox rather
       // than halting the Hub.
       directWsLog.warn('entity_inputs.peer_encryption_key_invalid', {

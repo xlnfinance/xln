@@ -58,14 +58,15 @@ export function Lending() {
 	const [creditDecision, setCreditDecision] = useState('');
 	const [submittedRequest, setSubmittedRequest] = useState<{ id: string; owner: string; hub: string; token: number } | null>(null);
 	const requestId = submittedRequest?.owner === wallet.entityId && submittedRequest.hub === hubId && submittedRequest.token === tokenId ? submittedRequest.id : undefined;
-	const meta = getTokenMeta(tokenId);
+	const meta = getTokenMeta(tokenId, tokenCatalog);
+	const tokenMetadataVerified = meta.verified === true;
 	const hub = hubs.find(account => account.counterpartyId === hubId) ?? null;
 	const bankOffer = hub && state ? bankOfferFor(state.terms, hub.doc.state.domain, tokenId, termId, Date.now()) : { kind: 'none' as const };
 	const bankTerms = bankOffer.kind === 'active' ? bankOffer.terms : undefined;
 	const quotedRate = side === 'lend' ? (bankTerms ? String(bankTerms.savingsInterestBps) : '') : rateText;
 	const bankOfferUnavailable = !bankTerms;
-	const borrowPreview = side === 'borrow' ? previewLendingTerms(amountText, rateText, meta.decimals, { termMs: LENDING_TERM_MS[termId], lateMs: bankTerms?.loanLateMs ?? 0 }) : null;
-	const savingsRisk = side === 'lend' && hub && bankTerms ? previewSavingsRisk(hub, tokenId, amountText, quotedRate, meta.decimals) : null;
+	const borrowPreview = side === 'borrow' && tokenMetadataVerified ? previewLendingTerms(amountText, rateText, meta.decimals, { termMs: LENDING_TERM_MS[termId], lateMs: bankTerms?.loanLateMs ?? 0 }) : null;
+	const savingsRisk = side === 'lend' && hub && bankTerms && tokenMetadataVerified ? previewSavingsRisk(hub, tokenId, amountText, quotedRate, meta.decimals) : null;
 	const needsRiskConsent = savingsRisk?.ok === true && savingsRisk.requiredLimit > savingsRisk.currentLimit;
 	const quoteError = borrowPreview?.ok === false || savingsRisk?.ok === false;
 	const needsReceiveCapacity = borrowPreview?.ok === true && borrowPreview.principal > (hub?.tokens.find(token => token.tokenId === tokenId)?.derived.inCapacity ?? 0n);
@@ -123,6 +124,10 @@ export function Lending() {
 	}, [refresh]);
 
 	const submit = async (): Promise<void> => {
+		if (!tokenMetadataVerified) {
+			toast('Token metadata unavailable from Depository', 'danger');
+			return;
+		}
 		if (!bankTerms || bankOfferUnavailable || needsRiskConsent || needsReceiveCapacity || quoteError) return;
 		if (!wallet.signerId || !hubId) return;
 		setBusy(true);
@@ -293,7 +298,8 @@ export function Lending() {
 								currentLimit={savingsRisk.currentLimit} requiredLimit={savingsRisk.requiredLimit}
 								disabled={busy || !wallet.signerId || Boolean(hub?.disputed)}
 							/>}
-							<button type="button" className="btn primary" disabled={bankOfferUnavailable || busy || !commandReady || !amountText.trim() || !hubId || quoteError || needsRiskConsent || needsReceiveCapacity} onClick={() => void submit()} data-testid="lend-submit">
+							{!tokenMetadataVerified && <p className="note" role="alert">Token metadata unavailable from Depository for token #{tokenId}.</p>}
+							<button type="button" className="btn primary" disabled={!tokenMetadataVerified || bankOfferUnavailable || busy || !commandReady || !amountText.trim() || !hubId || quoteError || needsRiskConsent || needsReceiveCapacity} onClick={() => void submit()} data-testid="lend-submit">
 								{busy ? 'Sending…' : side === 'lend' ? 'Save with this bank' : 'Request the loan'}
 							</button>
 							{creditDecision && <p role="status" data-testid="credit-officer-decision">{creditDecision}</p>}

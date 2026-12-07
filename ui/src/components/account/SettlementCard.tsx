@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Icon } from '../Icons';
 import { useApp } from '../../runtime/store';
 import { sendEntityTxs } from '../../runtime/tx';
-import { formatMoney } from '../../runtime/format';
+import { formatExactMoney } from '../../runtime/format';
 import type { AccountView, WalletView } from '../../runtime/views';
 import {
 	buildSettleApproveTx,
@@ -28,7 +28,7 @@ export function SettlementCard({ account, wallet }: { account: AccountView; wall
 	const unverifiedTokens = unverifiedSettlementTokenIds(view.ops, tokenCatalog);
 	const metadataVerified = unverifiedTokens.length === 0;
 	const moneyOf = (tokenId: number, amount: bigint): string =>
-		formatSettlementAmount(tokenId, amount, tokenCatalog, formatMoney);
+		formatSettlementAmount(tokenId, amount, tokenCatalog, formatExactMoney);
 
 	const sign = async (): Promise<void> => {
 		if (!wallet.signerId) return;

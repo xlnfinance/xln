@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { asTokenDecimals } from '../../../core/account/tx/units';
 import { asTokenId } from '../../../core/protocol/units';
 import { describeSettlementOp, formatSettlementAmount, unverifiedSettlementTokenIds } from '../../../ui/src/runtime/financial/manage';
-import { formatMoney } from '../../../ui/src/runtime/format';
+import { formatExactMoney } from '../../../ui/src/runtime/format';
 import { tokenCatalogMeta } from '../../../ui/src/runtime/financial/swap-assets/metadata';
 import { loadEntityTokenCatalog } from '../../../frontend/src/lib/components/Entity/external-wallet-reader';
 import { buildRemoteRuntimeRecoveryPeerSources } from '../../../frontend/src/lib/utils/onboarding/remoteRuntimeRecovery';
@@ -90,7 +90,7 @@ describe('wallet P1 regressions', () => {
     expect(events).toEqual(['connect', 'read:start', 'read:done', 'disconnect']);
   });
 
-  test('SettlementCard preview fails closed on unverified token decimals instead of formatting -0.00 ?', () => {
+  test('SettlementCard preview fails closed on unverified decimals, preserves sub-unit precision, and distinguishes duplicate symbols by tokenId', () => {
     const rawDiffOp = {
       type: 'rawDiff' as const,
       tokenId: 5,
@@ -103,25 +103,30 @@ describe('wallet P1 regressions', () => {
     expect(unverifiedSettlementTokenIds([rawDiffOp], [])).toEqual([5]);
     const unverifiedPreview = describeSettlementOp(
       rawDiffOp,
-      (tokenId, amount) => formatSettlementAmount(tokenId, amount, [], formatMoney),
+      (tokenId, amount) => formatSettlementAmount(tokenId, amount, [], formatExactMoney),
       true,
       true,
     );
     expect(unverifiedPreview).toContain('your reserve -100000000 base units (token #5, unverified decimals)');
     expect(unverifiedPreview).not.toContain('−0.00 ?');
 
-    const verifiedCatalog = [{ tokenId: asTokenId(5), symbol: 'USDC', name: 'USD Coin', decimals: asTokenDecimals(6) }];
+    const verifiedCatalog = [
+      { tokenId: asTokenId(5), symbol: 'WBTC', name: 'Wrapped BTC A', decimals: asTokenDecimals(8) },
+      { tokenId: asTokenId(9), symbol: 'WBTC', name: 'Wrapped BTC B', decimals: asTokenDecimals(8) },
+    ];
     expect(unverifiedSettlementTokenIds([rawDiffOp], verifiedCatalog)).toEqual([]);
-    const verifiedPreview = describeSettlementOp(
-      rawDiffOp,
-      (tokenId, amount) => formatSettlementAmount(tokenId, amount, verifiedCatalog, formatMoney),
-      true,
-      true,
-    );
-    expect(verifiedPreview).toContain('your reserve −100.00 USDC');
+    const exact1 = formatSettlementAmount(5, -100_000_000n, verifiedCatalog, formatExactMoney);
+    const exact2 = formatSettlementAmount(5, -100_490_000n, verifiedCatalog, formatExactMoney);
+    expect(exact1).toBe('−1.00 WBTC (#5)');
+    expect(exact2).toBe('−1.0049 WBTC (#5)');
+    expect(exact1).not.toBe(exact2);
+
+    const dupToken9 = formatSettlementAmount(9, -100_000_000n, verifiedCatalog, formatExactMoney);
+    expect(dupToken9).toBe('−1.00 WBTC (#9)');
+    expect(dupToken9).not.toBe(exact1);
   });
 
-  test('loadEntityTokenCatalog uses local embedded JAdapter without querying hub HTTP /api/tokens', async () => {
+  test('loadEntityTokenCatalog uses local embedded JAdapter and fails closed when local reader is missing', async () => {
     let fetchCalled = false;
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (() => {
@@ -129,6 +134,7 @@ describe('wallet P1 regressions', () => {
       return Promise.reject(new Error('unexpected HTTP /api/tokens fetch'));
     }) as typeof fetch;
     try {
+      const entityId = `0x${'11'.repeat(32)}`;
       const tokens = await loadEntityTokenCatalog({
         env: {} as never,
         xln: {
@@ -136,21 +142,34 @@ describe('wallet P1 regressions', () => {
             getTokenRegistry: async () => [{ tokenId: 5, symbol: 'USDC', decimals: 6 }],
           }),
         },
-        entityId: `0x${'11'.repeat(32)}`,
+        entityId,
         signerId: `0x${'22'.repeat(20)}`,
         apiBase: 'http://127.0.0.1:8080',
       });
       expect(fetchCalled).toBe(false);
       expect(tokens).toEqual([{ tokenId: 5, symbol: 'USDC', decimals: 6 }]);
+
+      await expect(
+        loadEntityTokenCatalog({
+          env: {} as never,
+          xln: {},
+          entityId,
+          signerId: `0x${'22'.repeat(20)}`,
+          apiBase: 'http://127.0.0.1:8080',
+        }),
+      ).rejects.toThrow(`TOKEN_CATALOG_LOCAL_READER_UNAVAILABLE:${entityId}`);
+      expect(fetchCalled).toBe(false);
     } finally {
       globalThis.fetch = originalFetch;
     }
   });
 
-  test('CreditForm, LendingPanel, SettlementCard, and ManageSheet preserve verified financial boundaries', () => {
+  test('CreditForm, LendingPanel, SettlementCard, Lending, LendingRepay, and ManageSheet preserve verified financial boundaries', () => {
     const creditForm = readFileSync('frontend/src/lib/components/Entity/account/ui/CreditForm.svelte', 'utf8');
     const lendingPanel = readFileSync('frontend/src/lib/components/Entity/lending/LendingPanel.svelte', 'utf8');
     const settlementCard = readFileSync('ui/src/components/account/SettlementCard.tsx', 'utf8');
+    const reactLending = readFileSync('ui/src/screens/Lending.tsx', 'utf8');
+    const reactLendingRepay = readFileSync('ui/src/components/LendingRepay.tsx', 'utf8');
     const manageSheet = readFileSync('ui/src/components/account/ManageSheet.tsx', 'utf8');
 
     expect(creditForm).toContain("mode === 'extend' ? signedCredit.peerCreditLimit : signedCredit.ownCreditLimit");
@@ -158,8 +177,14 @@ describe('wallet P1 regressions', () => {
     expect(lendingPanel).toContain('loadEntityTokenCatalog');
     expect(lendingPanel).not.toContain('getTokenInfo(');
     expect(lendingPanel).toContain('accountId: selected.hubId');
+    expect(lendingPanel).toContain('inFlightRefreshKey !== key');
     expect(lendingPanel).toContain('const { savingsInterestBps, loanLateMs } = terms;');
     expect(settlementCard).toContain('!metadataVerified');
+    expect(settlementCard).toContain('formatExactMoney');
+    expect(reactLending).toContain('getTokenMeta(tokenId, tokenCatalog)');
+    expect(reactLending).toContain('meta.verified === true');
+    expect(reactLendingRepay).toContain('getTokenMeta(loan.tokenId, tokenCatalog)');
+    expect(reactLendingRepay).toContain('meta.verified === true');
     expect(manageSheet).not.toContain('up to 1,000');
   });
 });

@@ -190,7 +190,7 @@ export function formatSettlementAmount(
 	if (meta.verified !== true) {
 		return `${amount.toString()} base units (token #${tokenId}, unverified decimals)`;
 	}
-	return `${formatMoneyFn(amount, meta.decimals)} ${meta.symbol}`;
+	return `${formatMoneyFn(amount, meta.decimals)} ${meta.symbol} (#${tokenId})`;
 }
 
 export function describeSettlementOp(op: SettlementOp, money: (tokenId: number, amount: bigint) => string, proposedByUs: boolean, isLeft?: boolean): string {

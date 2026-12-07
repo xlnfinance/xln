@@ -19,11 +19,13 @@ export function LendingRepay({
   const [busy, setBusy] = useState(false);
   const toast = useApp(s => s.toast);
   const commandReady = useApp(s => s.commandReady);
+  const tokenCatalog = useApp(s => s.tokenCatalog);
   if (!isLendingLoanRepayable(loan)) return null;
-  const meta = getTokenMeta(loan.tokenId);
-  const disabled = busy || !wallet.signerId || !commandReady;
+  const meta = getTokenMeta(loan.tokenId, tokenCatalog);
+  const tokenMetadataVerified = meta.verified === true;
+  const disabled = busy || !wallet.signerId || !commandReady || !tokenMetadataVerified;
   const repay = async () => {
-    if (disabled) return;
+    if (disabled || !tokenMetadataVerified) return;
     setBusy(true);
     try {
       const maximum = amount.trim() ? parseAmount(amount, meta.decimals) : undefined;
@@ -52,6 +54,7 @@ export function LendingRepay({
         />
       </label>
       <p className="note">Interest first, then principal. Leave blank to repay the full balance.</p>
+      {!tokenMetadataVerified && <p className="note" role="alert">Token metadata unavailable from Depository for token #{loan.tokenId}.</p>}
       <button
         type="button"
         className="btn ghost sm"

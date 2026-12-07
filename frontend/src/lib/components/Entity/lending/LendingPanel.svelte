@@ -40,6 +40,7 @@
   let snapshot: { key: string; state: LendingState } | null = null;
   let catalogSnapshot: { key: string; tokens: VerifiedTokenMeta[] } | null = null;
   let refreshVersion = 0;
+  let inFlightRefreshKey: string | null = null;
   let lastKey = '';
   let actionContext: { key: string; entityId: string; signerId: string; config: ReturnType<typeof getRuntimeControllerConfig> } | null = null;
   $: if (side === 'borrow' && termId === 'demand') termId = '1d';
@@ -86,6 +87,7 @@
     const version = ++refreshVersion;
     if (!isLive || !entityId || !hubId) return;
     const selected = { key, catalogKey, hubId, entityId, tokenId, requestId, signerId: replica?.signerId ?? null, config: getRuntimeControllerConfig() };
+    inFlightRefreshKey = selected.key;
     try {
       const url = new URL('/api/lending/state', apiBase());
       for (const [name, value] of Object.entries({ hubEntityId: hubId, userEntityId: entityId, tokenId: String(tokenId), ...(requestId ? { requestId } : {}) })) url.searchParams.set(name, value);
@@ -116,11 +118,12 @@
       snapshot = { key, state: decoded };
       error = '';
     } catch (cause) { if (version === refreshVersion && key === selected.key) error = cause instanceof Error ? cause.message : String(cause); }
+    finally { if (version === refreshVersion) inFlightRefreshKey = null; }
   }
   onMount(() => {
     void refresh();
-    const timer = setInterval(() => { if (!busy) void refresh(); }, 2000);
-    return () => { clearInterval(timer); refreshVersion++; actionContext = null; };
+    const timer = setInterval(() => { if (!busy && inFlightRefreshKey !== key) void refresh(); }, 2000);
+    return () => { clearInterval(timer); refreshVersion++; inFlightRefreshKey = null; actionContext = null; };
   });
   async function sendAll(txs: EntityTx[]) {
     if (!isLive || !replica?.signerId || !submitRuntimeInput) throw new Error('LENDING_SIGNER_UNAVAILABLE');

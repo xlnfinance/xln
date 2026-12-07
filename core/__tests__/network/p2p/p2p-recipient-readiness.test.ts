@@ -360,3 +360,50 @@ test('bootstrapEntityRoutes prefetches non-hub user profiles missing from local 
     relay.close();
   }
 });
+
+test('bootstrapEntityRoutes chunks 1001 missing peer ids within the relay 1000-id gossip request limit', async () => {
+  const { decodeGossipProfileBatchRequest } = await import('../../../node/network/p2p/gossip/profile-batch');
+  const sourceSeed = 'bootstrap-chunk-source';
+  const source = createEmptyEnv(sourceSeed, 1);
+  source.runtimeId = deriveSignerAddressSync(sourceSeed, '1').toLowerCase();
+  const sender = new RuntimeP2P({
+    env: source,
+    runtimeId: source.runtimeId,
+    relayUrls: [],
+    onEntityInputs: () => {},
+    onGossipProfiles: () => {},
+  });
+  const sentRequests: Array<{ ids?: string[] }> = [];
+  const p2pInternals = sender as unknown as {
+    clients: Array<{
+      isOpen: () => boolean;
+      sendGossipRequest: (_to: string, payload: { ids?: string[] }) => boolean;
+      close: () => void;
+      closeAndWait: () => Promise<void>;
+    }>;
+  };
+  p2pInternals.clients = [
+    {
+      isOpen: () => true,
+      sendGossipRequest: (_to, payload) => {
+        const decoded = decodeGossipProfileBatchRequest(payload);
+        sentRequests.push(decoded);
+        return true;
+      },
+      close: () => {},
+      closeAndWait: async () => {},
+    },
+  ];
+  const ids = Array.from({ length: 1001 }, (_, index) => `0x${(index + 1).toString(16).padStart(64, '0')}`);
+  try {
+    expect(await sender.bootstrapEntityRoutes(ids, 80)).toBe(false);
+    expect(sentRequests.length).toBeGreaterThanOrEqual(2);
+    expect(sentRequests[0]?.ids).toHaveLength(1000);
+    expect(sentRequests[1]?.ids).toHaveLength(1);
+    for (const req of sentRequests) {
+      expect(req.ids?.length ?? 0).toBeLessThanOrEqual(1000);
+    }
+  } finally {
+    await sender.closeAndWait();
+  }
+});

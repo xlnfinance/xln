@@ -126,7 +126,10 @@ export async function loadEntityTokenCatalog(input: {
   signerId?: string | null;
   apiBase: string | (() => string);
 }): Promise<VerifiedTokenMeta[]> {
-  if (input.env && input.xln?.getEntityJAdapter) {
+  if (input.env) {
+    if (!input.xln?.getEntityJAdapter) {
+      throw new Error(`TOKEN_CATALOG_LOCAL_READER_UNAVAILABLE:${input.entityId}`);
+    }
     const jadapter = input.xln.getEntityJAdapter(input.env, input.entityId, input.signerId || undefined);
     if (!jadapter) {
       throw new Error(`TOKEN_CATALOG_ADAPTER_UNAVAILABLE:${input.entityId}`);

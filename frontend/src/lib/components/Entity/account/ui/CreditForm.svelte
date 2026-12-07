@@ -66,8 +66,8 @@ import { formatUnits } from 'ethers';
     return tokens;
   }
 
-  $: catalogLoadKey = isLive && entityId
-    ? `${entityId}|${signerId ?? ''}|${activeEnv ? 'local' : 'remote'}|${Boolean($xlnInstance)}`
+  $: catalogLoadKey = isLive && entityId && (!activeEnv || Boolean($xlnInstance))
+    ? `${entityId}|${signerId ?? ''}|${activeEnv ? 'local' : 'remote'}`
     : '';
   $: if (catalogLoadKey && catalogLoadKey !== catalogEntityKey) {
     const nextLoadKey = catalogLoadKey;

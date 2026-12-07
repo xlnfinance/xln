@@ -1473,10 +1473,14 @@ export class RuntimeP2P {
       const client = this.getActiveClient();
       if (!client) return false;
       if (missingEntityIds.length > 0) {
-        client.sendGossipRequest(this.runtimeId, {
-          ids: missingEntityIds,
-          ...(depth > 1 ? { depth } : {}),
-        } satisfies GossipProfileBatchRequest);
+        const stillMissing = missingEntityIds.filter(entityId => !this.hasProfileForEntity(entityId));
+        if (stillMissing.length === 0) return true;
+        for (let offset = 0; offset < stillMissing.length; offset += DEFAULT_GOSSIP_BATCH_LIMIT) {
+          client.sendGossipRequest(this.runtimeId, {
+            ids: stillMissing.slice(offset, offset + DEFAULT_GOSSIP_BATCH_LIMIT),
+            ...(depth > 1 ? { depth } : {}),
+          } satisfies GossipProfileBatchRequest);
+        }
       } else {
         this.requestSeedGossip('full');
       }
@@ -1484,8 +1488,10 @@ export class RuntimeP2P {
       const profiles = this.env.gossip?.getProfiles?.() || [];
       const hasAllMissing =
         missingEntityIds.length > 0 && missingEntityIds.every(entityId => this.hasProfileForEntity(entityId));
-      if (profiles.length > startCount || hasAllMissing) {
-        return missingEntityIds.length === 0 ? profiles.length > startCount : hasAllMissing;
+      if (missingEntityIds.length > 0) {
+        if (hasAllMissing) return true;
+      } else if (profiles.length > startCount) {
+        return true;
       }
     }
     if (missingEntityIds.length === 0) return false;
