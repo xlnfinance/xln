@@ -356,6 +356,12 @@ describe('wallet P1 regressions', () => {
     expect(swapPanel).toContain('formatSwapTokenAmountForInput(nextGiveAmount, wantTokenDecimals)');
     expect(swapPanel).toContain('{formatCrossAmount}');
     expect(swapPanel).toContain('{crossTokenSymbol}');
+    expect(swapPanel).toContain('submitted.giveAmount');
+    expect(swapPanel).toContain('Order parameters changed while verifying token metadata');
+    expect(swapPanel).toContain('if (activeIsLive && !swapCatalogReady) return;');
+    expect(swapPanel).toContain('failedJurisdictionCatalogUntil');
+    expect(swapPanel).toContain('${amount.toString()} base units');
+    expect(swapPanel).toContain('`Token #${tokenIdValue}`');
     expect(swapPanel).not.toContain('sourceTokenCatalog ?? await loadSwapCatalog');
     expect(swapPanel).not.toContain('targetTokenCatalog ?? await loadSwapCatalog');
   });
@@ -366,6 +372,7 @@ describe('wallet P1 regressions', () => {
     try {
       for (const rawBody of [
         `{"tokens":[{"tokenId":1.0000000000000001,"symbol":"USDC","address":"${validAddress}","decimals":6,"tokenType":1,"externalTokenId":"0"}]}`,
+        `{"tokens":[{"token\\u0049d":1.0000000000000001,"symbol":"USDC","address":"${validAddress}","decimals":6,"tokenType":1,"externalTokenId":"0"}]}`,
         `{"tokens":[{"tokenId":1e0,"symbol":"USDC","address":"${validAddress}","decimals":6,"tokenType":1,"externalTokenId":"0"}]}`,
       ]) {
         globalThis.fetch = (() => Promise.resolve(new Response(rawBody, { status: 200 }))) as typeof fetch;
@@ -374,6 +381,7 @@ describe('wallet P1 regressions', () => {
 
       for (const rawBody of [
         `{"tokens":[{"tokenId":1,"symbol":"USDC","address":"${validAddress}","decimals":6.0000000000000001,"tokenType":1,"externalTokenId":"0"}]}`,
+        `{"tokens":[{"tokenId":1,"symbol":"USDC","address":"${validAddress}","deci\\u006dals":6e0,"tokenType":1,"externalTokenId":"0"}]}`,
         `{"tokens":[{"tokenId":1,"symbol":"USDC","address":"${validAddress}","decimals":6e0,"tokenType":1,"externalTokenId":"0"}]}`,
       ]) {
         globalThis.fetch = (() => Promise.resolve(new Response(rawBody, { status: 200 }))) as typeof fetch;

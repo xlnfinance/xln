@@ -69,7 +69,13 @@ function assertRawJsonIntegerFields(raw: string): void {
     while (keyEnd < raw.length && raw[keyEnd] !== '"') {
       keyEnd += raw[keyEnd] === '\\' ? 2 : 1;
     }
-    const key = raw.slice(keyStart, keyEnd);
+    let key = '';
+    try {
+      const decodedKey: unknown = JSON.parse(raw.slice(index, keyEnd + 1));
+      if (typeof decodedKey === 'string') key = decodedKey;
+    } catch {
+      key = '';
+    }
     index = keyEnd + 1;
     if (key !== 'tokenId' && key !== 'decimals') continue;
     let cursor = index;
