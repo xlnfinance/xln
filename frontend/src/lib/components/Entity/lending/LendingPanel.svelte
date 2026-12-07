@@ -193,7 +193,13 @@
     if (hasFacility(principal, term)) return;
     const selectedKey = key;
     const requested = await requestCreditFacility({ hubEntityId: hubId, borrowerEntityId: entityId, tokenId, amount: principal, termId: term }, text => { notice = text; }, { getJson: (path, params) => readApi(path, params), postJson: (path, body) => readApi(path, {}, body) });
-    if (!requested) return;
+    if (!requested) {
+      if (key !== selectedKey) throw new Error('LENDING_SELECTION_CHANGED');
+      await refresh();
+      if (error) throw new Error(error);
+      if (catalogError || !meta || decimals === null) throw new Error(catalogError || `LENDING_TOKEN_METADATA_REQUIRED:${tokenId}`);
+      return;
+    }
     const deadline = Date.now() + 25000;
     while (Date.now() < deadline) {
       if (key !== selectedKey) throw new Error('LENDING_SELECTION_CHANGED');

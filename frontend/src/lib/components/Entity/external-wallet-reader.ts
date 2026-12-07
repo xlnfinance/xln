@@ -57,6 +57,40 @@ function parseStrictPositiveTokenId(value: unknown, context: string, allowBigInt
   throw new Error(`TOKEN_CATALOG_TOKEN_ID_INVALID:${context}:${String(value)}`);
 }
 
+function assertRawJsonIntegerFields(raw: string): void {
+  let index = 0;
+  while (index < raw.length) {
+    if (raw[index] !== '"') {
+      index += 1;
+      continue;
+    }
+    const keyStart = index + 1;
+    let keyEnd = keyStart;
+    while (keyEnd < raw.length && raw[keyEnd] !== '"') {
+      keyEnd += raw[keyEnd] === '\\' ? 2 : 1;
+    }
+    const key = raw.slice(keyStart, keyEnd);
+    index = keyEnd + 1;
+    if (key !== 'tokenId' && key !== 'decimals') continue;
+    let cursor = index;
+    while (cursor < raw.length && /\s/.test(raw[cursor] ?? '')) cursor += 1;
+    if (raw[cursor] !== ':') continue;
+    cursor += 1;
+    while (cursor < raw.length && /\s/.test(raw[cursor] ?? '')) cursor += 1;
+    const ch = raw[cursor] ?? '';
+    if (ch !== '-' && (ch < '0' || ch > '9')) continue;
+    let end = cursor;
+    while (end < raw.length && !/[\s,}\]]/.test(raw[end] ?? '')) end += 1;
+    const lexeme = raw.slice(cursor, end);
+    if (!/^(?:0|[1-9]\d*)$/.test(lexeme)) {
+      throw new Error(
+        key === 'tokenId' ? `TOKEN_CATALOG_TOKEN_ID_INVALID:raw:${lexeme}` : `TOKEN_CATALOG_DECIMALS_INVALID:raw:${lexeme}`,
+      );
+    }
+    index = end;
+  }
+}
+
 function cloneTokenCatalog(tokens: ExternalToken[]): ExternalToken[] {
   return tokens.map(token => ({ ...token, balance: 0n }));
 }
@@ -179,6 +213,7 @@ export async function fetchExternalTokenCatalog(apiBase: string, entityId?: stri
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   const raw = await response.text();
+  assertRawJsonIntegerFields(raw);
   const decoded = safeParse(raw);
   if (!isUnknownRecord(decoded)) {
     throw new Error('TOKEN_CATALOG_RESPONSE_INVALID:expected-object');

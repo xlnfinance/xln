@@ -5,10 +5,7 @@ import { tick } from 'svelte';
 import { explainWalletError } from '#lib/utils/ui/walletError.ts';
 import type { Tab } from '#lib/types/ui.ts';
 import type { BookState, CrossJurisdictionSwapRoute, Profile, RuntimeReplica, SwapBookEntry } from '@xln/core/node/api/public/runtime-module';
-import {
-  prepareSwapOrderForDimensions,
-  requantizeRemainingSwapAtPriceForDimensions,
-} from '@xln/core/books/swap/types';
+import { prepareSwapOrderForDimensions } from '@xln/core/books/swap/types';
 import {
   deriveCanonicalCrossJurisdictionBookOwnerForLegs,
   deriveCanonicalCrossJurisdictionMarketForLegs,
@@ -34,6 +31,7 @@ import {
   buildCrossSwapSetupSteps,
   crossOrderbookPairLabel,
   findCatalogTokenDecimals,
+  findCatalogTokenSymbol,
   firstAvailableHubId,
   formatEntityNetworkLabel,
   normalizeJurisdictionDisplayName,
@@ -276,15 +274,22 @@ let sourceCatalogError = '';
 let targetTokenCatalog: VerifiedTokenMeta[] | null = null;
 let targetCatalogKey = '';
 let targetCatalogError = '';
+let catalogByJurisdiction = new Map<string, VerifiedTokenMeta[]>();
+const pendingJurisdictionCatalogs = new Set<string>();
+function cacheJurisdictionCatalog(jurisdictionRef: string, tokens: VerifiedTokenMeta[]) {
+  if (!jurisdictionRef) return;
+  catalogByJurisdiction = new Map(catalogByJurisdiction).set(jurisdictionRef, tokens);
+}
 function loadSwapCatalog(targetEntityId: string, signerIdValue?: string | null): Promise<VerifiedTokenMeta[]> {
   return loadEntityTokenCatalog({ env: runtimeEnv, xln: $xlnInstance, entityId: targetEntityId, signerId: signerIdValue ?? null, apiBase: () => resolveSwapCatalogApiBase(getRuntimeControllerConfig(), resolveConfiguredApiBase) });
 }
-function syncSwapCatalog(isTarget: boolean, nextKey: string, entityIdValue: string, signerIdValue: string) {
+function syncSwapCatalog(isTarget: boolean, nextKey: string, entityIdValue: string, signerIdValue: string, jurisdictionRef: string) {
   if (isTarget) { targetCatalogKey = nextKey; targetTokenCatalog = null; targetCatalogError = ''; }
   else { sourceCatalogKey = nextKey; sourceTokenCatalog = null; sourceCatalogError = ''; }
   if (!nextKey) return;
   void loadSwapCatalog(entityIdValue, signerIdValue).then(
     (tokens) => {
+      cacheJurisdictionCatalog(jurisdictionRef, tokens);
       if (isTarget && nextKey === targetCatalogKey) { targetTokenCatalog = tokens; targetCatalogError = ''; }
       else if (!isTarget && nextKey === sourceCatalogKey) { sourceTokenCatalog = tokens; sourceCatalogError = ''; }
     },
@@ -333,9 +338,9 @@ $: sourceSignerIdValue = String(currentReplica?.signerId || tab.signerId || '')
   .trim()
   .toLowerCase();
 $: nextSourceCatalogKey = activeIsLive && sourceEntityIdValue && (!runtimeEnv || Boolean($xlnInstance)) ? `${sourceEntityIdValue}|${sourceSignerIdValue}|${runtimeEnv ? 'local' : 'remote'}` : '';
-$: if (nextSourceCatalogKey !== sourceCatalogKey) syncSwapCatalog(false, nextSourceCatalogKey, sourceEntityIdValue, sourceSignerIdValue);
+$: if (nextSourceCatalogKey !== sourceCatalogKey) syncSwapCatalog(false, nextSourceCatalogKey, sourceEntityIdValue, sourceSignerIdValue, getReplicaJurisdictionRef(currentReplica));
 $: nextTargetCatalogKey = activeIsLive && swapRouteMode === 'cross' && selectedCrossTarget?.targetEntityId && (!runtimeEnv || Boolean($xlnInstance)) ? `${selectedCrossTarget.targetEntityId}|${selectedCrossTarget.targetSignerId}|${runtimeEnv ? 'local' : 'remote'}` : '';
-$: if (nextTargetCatalogKey !== targetCatalogKey) syncSwapCatalog(true, nextTargetCatalogKey, selectedCrossTarget?.targetEntityId || '', selectedCrossTarget?.targetSignerId || '');
+$: if (nextTargetCatalogKey !== targetCatalogKey) syncSwapCatalog(true, nextTargetCatalogKey, selectedCrossTarget?.targetEntityId || '', selectedCrossTarget?.targetSignerId || '', selectedCrossTarget?.targetJurisdictionRef || '');
 
 async function refreshDetailedSourceReplica(key: string, entityId: string): Promise<void> {
   const requestId = ++sourceProjectionRequestId;
@@ -1434,7 +1439,7 @@ function flipSwapTokens(): void {
   const nextGiveToken = wantToken;
   const nextWantToken = giveToken;
   const nextGiveAmount = computeCurrentReceiveAmountForFlip();
-  const nextAmountInput = nextGiveAmount > 0n ? formatAmountForInput(nextGiveAmount, nextGiveToken) : '';
+  const nextAmountInput = nextGiveAmount > 0n ? formatSwapTokenAmountForInput(nextGiveAmount, wantTokenDecimals) : '';
   const isCrossReverse = swapRouteMode === 'cross';
   const currentPriceTicks =
     selectedOrderLevel?.inputPriceTicks && selectedOrderLevel.inputPriceTicks > 0n
@@ -1612,8 +1617,10 @@ function isInboundCapacityValidationError(reason: string): boolean {
   if (!reason) return false;
   return reason.startsWith('Inbound token is not active in this account.') || reason.startsWith('Insufficient inbound capacity');
 }
-$: giveTokenSymbol = selectedTokenSymbol(giveToken, giveTokenId, giveTokenOptions);
-$: wantTokenSymbol = selectedTokenSymbol(wantToken, wantTokenId, wantTokenOptions);
+$: giveTokenSymbol = findCatalogTokenSymbol(sourceTokenCatalog, giveToken) ?? selectedTokenSymbol(giveToken, giveTokenId, giveTokenOptions);
+$: wantTokenSymbol =
+  findCatalogTokenSymbol(swapRouteMode === 'cross' ? targetTokenCatalog : sourceTokenCatalog, wantToken) ??
+  selectedTokenSymbol(wantToken, wantTokenId, wantTokenOptions);
 $: {
   currentReplica;
   availableGiveCapacity = readOutCapacity(activeOrderAccountId, giveToken);
@@ -1666,7 +1673,7 @@ $: formattedAvailableGiveAmount =
   Number.isFinite(giveToken) && giveToken > 0 ? formatSwapTokenAmount(availableGiveCapacity, giveTokenDecimals) : availableGiveCapacity.toString();
 $: formattedAvailableGive = Number.isFinite(giveToken) && giveToken > 0 ? `${formattedAvailableGiveAmount} ${giveTokenSymbol}` : formattedAvailableGiveAmount;
 $: {
-  const nextAutoAmountContextSignature = [sourceEntityIdValue, activeOrderAccountId, giveToken].join('::');
+  const nextAutoAmountContextSignature = [sourceEntityIdValue, activeOrderAccountId, giveToken, giveTokenDecimals].join('::');
   if (nextAutoAmountContextSignature !== lastAutoAmountContextSignature) {
     lastAutoAmountContextSignature = nextAutoAmountContextSignature;
     lastAutoAmountCapacity = -1n;
@@ -1828,7 +1835,9 @@ function buildSwapValidationInput(
     availableWantInCapacity: liveAvailableWantInCapacity,
     formattedAvailableGive: liveFormattedAvailableGive,
     formattedAvailableWantIn: liveFormattedAvailableWantIn,
-    notionalUsd: computeOrderNotionalUsd(orderMode, candidateGiveToken, candidateWantToken, candidateGiveAmount, candidateWantAmount),
+    notionalUsd: computeOrderNotionalUsd(orderMode, candidateGiveToken, candidateWantToken, candidateGiveAmount, candidateWantAmount, {
+      giveDecimals: giveTokenDecimals, wantDecimals: wantTokenDecimals, giveSymbol: giveTokenSymbol, wantSymbol: wantTokenSymbol,
+    }),
     referencePriceTicks: resolveReferencePriceTicks(),
   };
 }
@@ -1858,8 +1867,8 @@ $: swapActionDisabledReason =
 $: autoCapacityNote = (() => {
   if (swapRouteMode !== 'same') return '';
   if (!canAutoPrepareInboundCapacity) return '';
-  const targetLabel = formatAmount(autoInboundCreditTarget ?? 0n, wantToken);
-  const increaseLabel = formatAmount(autoInboundCreditIncrease, wantToken);
+  const targetLabel = formatSwapTokenAmount(autoInboundCreditTarget ?? 0n, wantTokenDecimals);
+  const increaseLabel = formatSwapTokenAmount(autoInboundCreditIncrease, wantTokenDecimals);
   return `Placing this swap will auto-activate ${wantTokenSymbol} and set inbound capacity to ${targetLabel} ${wantTokenSymbol} (+${increaseLabel}).`;
 })();
 $: capacityWarning = (() => {
@@ -1908,14 +1917,11 @@ function computeOrderAmountSelection(percent: number): {
   const levelWantTokenId = selectedOrderLevel.side === 'ask' ? selectedOrderLevel.baseTokenId : selectedOrderLevel.quoteTokenId;
   const crossSide =
     swapRouteMode === 'cross' && activeCrossMarket ? ((activeCrossMarket.sourceIsBase ? 1 : 0) as 0 | 1) : undefined;
-  const requantized =
-    crossSide !== undefined
-      ? requantizeRemainingSwapAtPriceForDimensions(levelGiveTokenId, levelWantTokenId, rawGive, explicitPriceTicks, {
-          giveTokenDecimals: levelGiveTokenId === giveToken ? giveTokenDecimals : wantTokenDecimals,
-          wantTokenDecimals: levelWantTokenId === wantToken ? wantTokenDecimals : giveTokenDecimals,
-          side: crossSide,
-        })
-      : requantizeAtLimitPrice(levelGiveTokenId, levelWantTokenId, rawGive, explicitPriceTicks);
+  const requantized = requantizeAtLimitPrice(levelGiveTokenId, levelWantTokenId, rawGive, explicitPriceTicks, {
+    giveTokenDecimals: levelGiveTokenId === giveToken ? giveTokenDecimals : wantTokenDecimals,
+    wantTokenDecimals: levelWantTokenId === wantToken ? wantTokenDecimals : giveTokenDecimals,
+    ...(crossSide !== undefined ? { side: crossSide } : {}),
+  });
   const fillGive = requantized?.effectiveGive ?? 0n;
   return {
     amountInput: formatAmountForInput(fillGive, levelGiveTokenId),
@@ -2161,40 +2167,13 @@ function prepareCanonicalOrder(rawGiveAmount: bigint, rawWantAmount: bigint): Pr
   if (rawGiveAmount <= 0n || rawWantAmount <= 0n) return null;
   const explicitPriceTicks =
     selectedOrderLevel?.inputPriceTicks && selectedOrderLevel.inputPriceTicks > 0n ? selectedOrderLevel.inputPriceTicks : limitPriceTicks;
-  const crossSide =
-    swapRouteMode === 'cross' && activeCrossMarket ? ((activeCrossMarket.sourceIsBase ? 1 : 0) as 0 | 1) : undefined;
-  if (crossSide !== undefined) {
-    const dimensions = {
-      giveTokenDecimals,
-      wantTokenDecimals,
-      side: crossSide,
-    };
-    if (explicitPriceTicks && explicitPriceTicks > 0n) {
-      const requantized = requantizeRemainingSwapAtPriceForDimensions(
-        giveToken,
-        wantToken,
-        rawGiveAmount,
-        explicitPriceTicks,
-        dimensions,
-      );
-      if (requantized && requantized.effectiveGive > 0n && requantized.effectiveWant > 0n) {
-        return {
-          priceTicks: explicitPriceTicks,
-          effectiveGive: requantized.effectiveGive,
-          effectiveWant: requantized.effectiveWant,
-          unspentGiveAmount: requantized.releasedGiveDust,
-        };
-      }
-    }
-    return prepareSwapOrderForDimensions(giveToken, wantToken, rawGiveAmount, rawWantAmount, dimensions);
-  }
+  const crossSide = swapRouteMode === 'cross' && activeCrossMarket ? ((activeCrossMarket.sourceIsBase ? 1 : 0) as 0 | 1) : undefined;
+  const dimensions = { giveTokenDecimals, wantTokenDecimals, ...(crossSide !== undefined ? { side: crossSide } : {}) };
   if (explicitPriceTicks && explicitPriceTicks > 0n) {
-    const requantized = requantizeAtLimitPrice(giveToken, wantToken, rawGiveAmount, explicitPriceTicks);
-    if (requantized && requantized.effectiveGive > 0n && requantized.effectiveWant > 0n) {
-      return requantized;
-    }
+    const requantized = requantizeAtLimitPrice(giveToken, wantToken, rawGiveAmount, explicitPriceTicks, dimensions);
+    if (requantized && requantized.effectiveGive > 0n && requantized.effectiveWant > 0n) return requantized;
   }
-  return activeXlnFunctions.prepareSwapOrder(giveToken, wantToken, rawGiveAmount, rawWantAmount);
+  return prepareSwapOrderForDimensions(giveToken, wantToken, rawGiveAmount, rawWantAmount, dimensions);
 }
 $: activeCrossMarket = (() => {
   if (swapRouteMode !== 'cross' || !selectedCrossTarget) return null;
@@ -2350,6 +2329,19 @@ $: routeFilteredOpenOffers = (Array.isArray(activeOffers) ? activeOffers : []).f
 $: crossOrders = [...(currentReplica?.state.crossJurisdictionSwaps?.values() ?? [])].filter(route =>
   route.source.entityId.toLowerCase() === sourceEntityIdValue || route.target.counterpartyEntityId.toLowerCase() === sourceEntityIdValue,
 );
+$: if (activeIsLive && (!runtimeEnv || Boolean($xlnInstance))) {
+  for (const route of crossOrders) {
+    for (const [jRef, entId] of [[route.source.jurisdiction, route.source.entityId], [route.target.jurisdiction, route.target.counterpartyEntityId || route.target.entityId]] as const) {
+      if (!jRef || !entId || catalogByJurisdiction.has(jRef) || pendingJurisdictionCatalogs.has(jRef)) continue;
+      pendingJurisdictionCatalogs.add(jRef);
+      void loadSwapCatalog(entId).then(tokens => cacheJurisdictionCatalog(jRef, tokens), () => {}).finally(() => pendingJurisdictionCatalogs.delete(jRef));
+    }
+  }
+}
+$: formatCrossAmount = (amount: bigint, tokenIdValue: number, jurisdiction: string): string =>
+  formatSwapTokenAmount(amount, findCatalogTokenDecimals(catalogByJurisdiction.get(jurisdiction) ?? null, tokenIdValue) ?? getTokenDecimals(tokenIdValue));
+$: crossTokenSymbol = (tokenIdValue: number, jurisdiction: string): string =>
+  findCatalogTokenSymbol(catalogByJurisdiction.get(jurisdiction) ?? null, tokenIdValue) ?? tokenSymbol(tokenIdValue);
 function crossNetworkLabel(stackId: string): string {
   const candidate = swapRuntimeView.localReplicas.find(entry => getReplicaJurisdictionRef(entry).toLowerCase() === stackId.toLowerCase());
   return candidate ? getReplicaJurisdictionName(candidate) : normalizeJurisdictionDisplayName(stackId);
@@ -2486,11 +2478,9 @@ async function placeSwapOffer() {
     const previewedCreditLimit = placementMode === 'cross' ? crossAutoInboundCreditTarget : autoInboundCreditTarget;
     const previewGiveDecimals = giveTokenDecimals;
     const previewWantDecimals = wantTokenDecimals;
+    const previewGiveSymbol = giveTokenSymbol;
+    const previewWantSymbol = wantTokenSymbol;
     const previewCatalogReady = swapCatalogReady;
-    // Submission is a financial boundary. Re-read the committed source
-    // replica instead of trusting the asynchronously rendered workspace
-    // projection: a route/identity switch can briefly leave that projection
-    // one Runtime frame behind while the source Account is already final.
     const committedSourceReplicaPromise = readCommittedEntityReplica(sourceEntityId);
     const giveToken = Number.parseInt(giveTokenId, 10);
     const wantToken = Number.parseInt(wantTokenId, 10);
@@ -2498,44 +2488,35 @@ async function placeSwapOffer() {
     if (!Number.isFinite(wantToken) || !allowedSwapTokenIds.has(wantToken)) throw new Error('Invalid want token');
     if (giveToken === wantToken && placementMode === 'same') throw new Error('Give token and want token must be different');
     if (placementMode === 'cross' && !targetRoute) throw new Error('Select target jurisdiction account.');
-    const sourceCatalog = sourceTokenCatalog ?? await loadSwapCatalog(sourceEntityId, signerId);
-    const targetCatalog = placementMode === 'cross' && targetRoute
-      ? (targetTokenCatalog ?? await loadSwapCatalog(targetRoute.targetEntityId, targetRoute.targetSignerId))
-      : sourceCatalog;
+    const [sourceCatalog, targetCatalog] = await Promise.all([
+      loadSwapCatalog(sourceEntityId, signerId),
+      placementMode === 'cross' && targetRoute ? loadSwapCatalog(targetRoute.targetEntityId, targetRoute.targetSignerId) : Promise.resolve(null),
+    ]);
     const verifiedGiveDecimals = findCatalogTokenDecimals(sourceCatalog, giveToken);
-    const verifiedWantDecimals = findCatalogTokenDecimals(targetCatalog, wantToken);
+    const resolvedTargetCatalog = placementMode === 'cross' ? targetCatalog : sourceCatalog;
+    const verifiedWantDecimals = findCatalogTokenDecimals(resolvedTargetCatalog, wantToken);
+    const verifiedGiveSymbol = findCatalogTokenSymbol(sourceCatalog, giveToken) ?? previewGiveSymbol;
+    const verifiedWantSymbol = findCatalogTokenSymbol(resolvedTargetCatalog, wantToken) ?? previewWantSymbol;
     if (verifiedGiveDecimals === null || verifiedWantDecimals === null) {
       throw new Error(`TOKEN_METADATA_UNAVAILABLE:${giveToken}:${wantToken}`);
     }
-    if (!previewCatalogReady || verifiedGiveDecimals !== previewGiveDecimals || verifiedWantDecimals !== previewWantDecimals) {
+    if (!previewCatalogReady || verifiedGiveDecimals !== previewGiveDecimals || verifiedWantDecimals !== previewWantDecimals || verifiedGiveSymbol !== previewGiveSymbol || verifiedWantSymbol !== previewWantSymbol) {
       sourceTokenCatalog = sourceCatalog;
-      if (placementMode === 'cross') targetTokenCatalog = targetCatalog;
+      cacheJurisdictionCatalog(getReplicaJurisdictionRef(currentReplica), sourceCatalog);
+      if (placementMode === 'cross' && targetCatalog) {
+        targetTokenCatalog = targetCatalog;
+        if (targetRoute) cacheJurisdictionCatalog(targetRoute.targetJurisdictionRef, targetCatalog);
+      }
       throw new Error('Depository token metadata updated. Review the quote and credit limit before confirming.');
     }
-    if (giveAmount <= 0n || wantAmount <= 0n) {
-      throw new Error('Enter amount and limit price');
-    }
-    const crossSubmitSide =
-      placementMode === 'cross' && activeCrossMarket ? ((activeCrossMarket.sourceIsBase ? 1 : 0) as 0 | 1) : undefined;
+    if (giveAmount <= 0n || wantAmount <= 0n) throw new Error('Enter amount and limit price');
+    const crossSubmitSide = placementMode === 'cross' && activeCrossMarket ? ((activeCrossMarket.sourceIsBase ? 1 : 0) as 0 | 1) : undefined;
     const clickedPrepared = selectedOrderLevel
-      ? crossSubmitSide !== undefined
-        ? (() => {
-            const tickPrice = selectedOrderLevel.inputPriceTicks || selectedOrderLevel.priceTicks;
-            const q = requantizeRemainingSwapAtPriceForDimensions(giveToken, wantToken, giveAmount, tickPrice, {
-              giveTokenDecimals: verifiedGiveDecimals,
-              wantTokenDecimals: verifiedWantDecimals,
-              side: crossSubmitSide,
-            });
-            return q
-              ? {
-                  priceTicks: tickPrice,
-                  effectiveGive: q.effectiveGive,
-                  effectiveWant: q.effectiveWant,
-                  unspentGiveAmount: q.releasedGiveDust,
-                }
-              : null;
-          })()
-        : requantizeAtLimitPrice(giveToken, wantToken, giveAmount, selectedOrderLevel.inputPriceTicks || selectedOrderLevel.priceTicks)
+      ? requantizeAtLimitPrice(giveToken, wantToken, giveAmount, selectedOrderLevel.inputPriceTicks || selectedOrderLevel.priceTicks, {
+          giveTokenDecimals: verifiedGiveDecimals,
+          wantTokenDecimals: verifiedWantDecimals,
+          ...(crossSubmitSide !== undefined ? { side: crossSubmitSide } : {}),
+        })
       : null;
     const prepared = clickedPrepared ?? prepareCanonicalOrder(giveAmount, wantAmount);
     if (!prepared) throw new Error('Order does not fit canonical lot/tick constraints');
@@ -2969,6 +2950,8 @@ function useMarketPrice(): void {
     remainingOfferUsd={getRemainingOfferUsdForPanel}
     {formatPriceTicks}
     {formatAmount}
+    {formatCrossAmount}
+    {crossTokenSymbol}
     {formatPriceImprovement}
     {formatCloseComment}
     {formatOrderTime}

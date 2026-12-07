@@ -155,6 +155,9 @@ export function Lending() {
 							&& facility.tokenId === tokenId && facility.termId === termId && facility.maxPrincipal >= amount
 							&& facility.expiresAt > Date.now() && facility.jNonce === hub?.doc.state.jNonce);
 					}, 'bank facility commitment', 25_000, 250);
+					else {
+						latestCommittedState = await fetchLendingState({ hubEntityId: hubId, userEntityId: wallet.entityId, tokenId });
+					}
 				}
 				setCreditDecision(approved ? 'Using committed bank approval.' : 'Facility check complete. Submitting the ordinary loan request.');
 			}

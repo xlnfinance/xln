@@ -1,4 +1,5 @@
 import { getSwapPairOrientation as resolvePairOrientation, isLiquidSwapToken as isLiquidToken } from '@xln/core/account/utils';
+import { requantizeRemainingSwapAtPriceForDimensions, type SwapTokenDimensions } from '@xln/core/books/swap/types';
 import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
 
 import type { FrontendXlnFunctions } from '#lib/stores/xlnStore.ts';
@@ -304,12 +305,13 @@ export const createSwapPanelCore = (deps: SwapPanelCoreDeps) => {
     wantTokenValue: number,
     effectiveGiveAmount: bigint,
     effectiveWantAmount: bigint,
+    overrides?: { giveDecimals?: number; wantDecimals?: number; giveSymbol?: string; wantSymbol?: string },
   ): number {
     if (mode === 'sell-base') {
-      return amountToUsd(effectiveWantAmount, getTokenDecimals(wantTokenValue), tokenSymbol(wantTokenValue));
+      return amountToUsd(effectiveWantAmount, overrides?.wantDecimals ?? getTokenDecimals(wantTokenValue), overrides?.wantSymbol ?? tokenSymbol(wantTokenValue));
     }
     if (mode === 'buy-base') {
-      return amountToUsd(effectiveGiveAmount, getTokenDecimals(giveTokenValue), tokenSymbol(giveTokenValue));
+      return amountToUsd(effectiveGiveAmount, overrides?.giveDecimals ?? getTokenDecimals(giveTokenValue), overrides?.giveSymbol ?? tokenSymbol(giveTokenValue));
     }
     return 0;
   }
@@ -331,15 +333,13 @@ export const createSwapPanelCore = (deps: SwapPanelCoreDeps) => {
     activeWantTokenId: number,
     remainingGiveAmount: bigint,
     priceTicks: bigint,
+    dimensions?: SwapTokenDimensions,
   ): PreparedSwapOrderLike | null {
     const runtime = deps.getRuntime();
     if (!runtime?.isReady) return null;
-    const quantized = runtime.requantizeRemainingSwapAtPrice(
-      activeGiveTokenId,
-      activeWantTokenId,
-      remainingGiveAmount,
-      priceTicks,
-    );
+    const quantized = dimensions
+      ? requantizeRemainingSwapAtPriceForDimensions(activeGiveTokenId, activeWantTokenId, remainingGiveAmount, priceTicks, dimensions)
+      : runtime.requantizeRemainingSwapAtPrice(activeGiveTokenId, activeWantTokenId, remainingGiveAmount, priceTicks);
     return quantized
       ? {
           priceTicks,

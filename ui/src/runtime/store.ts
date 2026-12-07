@@ -62,6 +62,20 @@ function sameExternalWallet(a: ExternalWallet | null, b: ExternalWallet | null):
       return false;
     }
   }
+  for (let i = 0; i < a.catalog.length; i += 1) {
+    const left = a.catalog[i];
+    const right = b.catalog[i];
+    if (
+      !left ||
+      !right ||
+      left.tokenId !== right.tokenId ||
+      left.symbol !== right.symbol ||
+      left.name !== right.name ||
+      left.decimals !== right.decimals
+    ) {
+      return false;
+    }
+  }
   return true;
 }
 

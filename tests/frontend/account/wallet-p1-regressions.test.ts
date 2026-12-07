@@ -6,7 +6,8 @@ import { describeSettlementOp, formatSettlementAmount, unverifiedSettlementToken
 import { formatAmount, formatExactMoney } from '../../../ui/src/runtime/format';
 import { tokenCatalogMeta } from '../../../ui/src/runtime/financial/swap-assets/metadata';
 import { fetchExternalTokenCatalog, loadEntityTokenCatalog } from '../../../frontend/src/lib/components/Entity/external-wallet-reader';
-import { findCatalogTokenDecimals, resolveSwapPanelDecimals } from '../../../frontend/src/lib/components/Entity/swap/swap-panel-helpers';
+import { createSwapPanelCore } from '../../../frontend/src/lib/components/Entity/swap-panel-core';
+import { findCatalogTokenDecimals, findCatalogTokenSymbol, resolveSwapPanelDecimals } from '../../../frontend/src/lib/components/Entity/swap/swap-panel-helpers';
 import { buildRemoteRuntimeRecoveryPeerSources } from '../../../frontend/src/lib/utils/onboarding/remoteRuntimeRecovery';
 
 describe('wallet P1 regressions', () => {
@@ -179,7 +180,7 @@ describe('wallet P1 regressions', () => {
               { status: 200 },
             ),
           )) as typeof fetch;
-        await expect(fetchExternalTokenCatalog('http://127.0.0.1:8080')).rejects.toThrow('TOKEN_CATALOG_DECIMALS_INVALID:1:');
+        await expect(fetchExternalTokenCatalog('http://127.0.0.1:8080')).rejects.toThrow('TOKEN_CATALOG_DECIMALS_INVALID:');
       }
 
       globalThis.fetch = (() =>
@@ -249,12 +250,14 @@ describe('wallet P1 regressions', () => {
     expect(lendingPanel).toContain('catalogError = result.error');
     expect(lendingPanel).toContain('applyCatalogResult(selected, settledCatalog)');
     expect(lendingPanel).toContain("decimals !== submittedDecimals || terms.loanLateMs !== loanLateMs");
+    expect(lendingPanel).toContain("if (!requested) {\n      if (key !== selectedKey) throw new Error('LENDING_SELECTION_CHANGED');");
     expect(settlementCard).toContain('!metadataVerified');
     expect(settlementCard).toContain('formatExactMoney');
     expect(reactLending).toContain('getTokenMeta(tokenId, tokenCatalog)');
     expect(reactLending).toContain('meta.verified === true');
     expect(reactLending).toContain('useApp.getState().tokenCatalog');
     expect(reactLending).toContain('Bank lending terms changed before submission');
+    expect(reactLending).toContain('latestCommittedState = await fetchLendingState(');
     expect(reactLendingRepay).toContain('getTokenMeta(loan.tokenId, tokenCatalog)');
     expect(reactLendingRepay).toContain('meta.verified === true');
     expect(manageSheet).not.toContain('up to 1,000');
@@ -290,7 +293,7 @@ describe('wallet P1 regressions', () => {
               { status: 200 },
             ),
           )) as typeof fetch;
-        await expect(fetchExternalTokenCatalog('http://127.0.0.1:8080')).rejects.toThrow('TOKEN_CATALOG_DECIMALS_INVALID:1:');
+        await expect(fetchExternalTokenCatalog('http://127.0.0.1:8080')).rejects.toThrow('TOKEN_CATALOG_DECIMALS_INVALID:');
       }
     } finally {
       globalThis.fetch = originalFetch;
@@ -350,5 +353,116 @@ describe('wallet P1 regressions', () => {
     expect(swapPanel).toContain('verifiedGiveDecimals');
     expect(swapPanel).toContain('verifiedWantDecimals');
     expect(swapPanel).toContain('formatAmount={formatTargetAmount}');
+    expect(swapPanel).toContain('formatSwapTokenAmountForInput(nextGiveAmount, wantTokenDecimals)');
+    expect(swapPanel).toContain('{formatCrossAmount}');
+    expect(swapPanel).toContain('{crossTokenSymbol}');
+    expect(swapPanel).not.toContain('sourceTokenCatalog ?? await loadSwapCatalog');
+    expect(swapPanel).not.toContain('targetTokenCatalog ?? await loadSwapCatalog');
+  });
+
+  test('fetchExternalTokenCatalog rejects raw unquoted float and scientific JSON literals for tokenId and decimals', async () => {
+    const validAddress = '0x1111111111111111111111111111111111111111';
+    const originalFetch = globalThis.fetch;
+    try {
+      for (const rawBody of [
+        `{"tokens":[{"tokenId":1.0000000000000001,"symbol":"USDC","address":"${validAddress}","decimals":6,"tokenType":1,"externalTokenId":"0"}]}`,
+        `{"tokens":[{"tokenId":1e0,"symbol":"USDC","address":"${validAddress}","decimals":6,"tokenType":1,"externalTokenId":"0"}]}`,
+      ]) {
+        globalThis.fetch = (() => Promise.resolve(new Response(rawBody, { status: 200 }))) as typeof fetch;
+        await expect(fetchExternalTokenCatalog('http://127.0.0.1:8080')).rejects.toThrow('TOKEN_CATALOG_TOKEN_ID_INVALID:raw:');
+      }
+
+      for (const rawBody of [
+        `{"tokens":[{"tokenId":1,"symbol":"USDC","address":"${validAddress}","decimals":6.0000000000000001,"tokenType":1,"externalTokenId":"0"}]}`,
+        `{"tokens":[{"tokenId":1,"symbol":"USDC","address":"${validAddress}","decimals":6e0,"tokenType":1,"externalTokenId":"0"}]}`,
+      ]) {
+        globalThis.fetch = (() => Promise.resolve(new Response(rawBody, { status: 200 }))) as typeof fetch;
+        await expect(fetchExternalTokenCatalog('http://127.0.0.1:8080')).rejects.toThrow('TOKEN_CATALOG_DECIMALS_INVALID:raw:');
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('swap-panel-core uses Depository decimals/symbols for same-J and cross-J requantization and USD notional checks', () => {
+    const core = createSwapPanelCore({
+      getRuntime: () =>
+        ({
+          isReady: true,
+          requantizeRemainingSwapAtPrice: () => {
+            throw new Error('global decimals path must not be called');
+          },
+        }) as never,
+      getCurrentReplica: () => null,
+      tokenSymbol: () => 'WETH',
+      getTokenDecimals: () => 18,
+    });
+
+    // Slot #2 in target TRON Depository (e.g. 6 decimals USDT/stable) must use overrides instead of global slot #2 (WETH 18 decimals).
+    const usdtOnSlot2Usd = core.computeOrderNotionalUsd('sell-base', 1, 2, 100_000_000n, 100_000_000n, {
+      giveDecimals: 6,
+      wantDecimals: 6,
+      giveSymbol: 'WTRX',
+      wantSymbol: 'USDT',
+    });
+    expect(usdtOnSlot2Usd).toBe(100);
+    expect(findCatalogTokenSymbol([{ tokenId: 2, symbol: 'WTRX', decimals: 6 }], 2)).toBe('WTRX');
+
+    // TRON WTRX (slot #2, 6 decimals): amount < 10^12 would fail under 18 decimals but quantizes cleanly at 6 decimals (ORDERBOOK_PRICE_SCALE 10_000n = 1.0).
+    const quantized = core.requantizeAtLimitPrice(1, 2, 50_000_000n, 10_000n, {
+      giveTokenDecimals: 6,
+      wantTokenDecimals: 6,
+    });
+    expect(quantized).toEqual({
+      priceTicks: 10_000n,
+      effectiveGive: 50_000_000n,
+      effectiveWant: 50_000_000n,
+      unspentGiveAmount: 0n,
+    });
+  });
+
+  test('ui store setExternalWallet updates tokenCatalog when only token decimals change', async () => {
+    const storageMap = new Map<string, string>([['xln-ui-theme', 'dark']]);
+    const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+    const prevDocument = (globalThis as { document?: Document }).document;
+    if (!prevStorage) {
+      (globalThis as { localStorage?: Storage }).localStorage = {
+        get length() { return storageMap.size; },
+        clear() { storageMap.clear(); },
+        getItem(k: string) { return storageMap.get(k) ?? null; },
+        key(i: number) { return [...storageMap.keys()][i] ?? null; },
+        removeItem(k: string) { storageMap.delete(k); },
+        setItem(k: string, v: string) { storageMap.set(k, v); },
+      } as Storage;
+    }
+    if (!prevDocument) {
+      (globalThis as { document?: unknown }).document = {
+        documentElement: { dataset: {}, style: { setProperty() {}, removeProperty() {} } },
+        head: { appendChild() {} },
+        getElementById: () => null,
+        createElement: () => ({ id: '', rel: '', href: '' }),
+      };
+    }
+    try {
+      const { useApp } = await import('../../../ui/src/runtime/store');
+      const baseWallet = {
+        owner: `0x${'11'.repeat(20)}`,
+        depository: `0x${'22'.repeat(20)}`,
+        native: 0n,
+        rows: [{ tokenId: asTokenId(2), balance: 100n, allowance: 0n }],
+        catalog: [{ tokenId: asTokenId(2), symbol: 'WETH', name: 'Wrapped Ether', decimals: asTokenDecimals(18) }],
+      };
+      useApp.getState().setExternalWallet(baseWallet as never);
+      expect(useApp.getState().tokenCatalog[0]?.decimals).toBe(18);
+
+      useApp.getState().setExternalWallet({
+        ...baseWallet,
+        catalog: [{ tokenId: asTokenId(2), symbol: 'WTRX', name: 'Wrapped TRX', decimals: asTokenDecimals(6) }],
+      } as never);
+      expect(useApp.getState().tokenCatalog[0]).toMatchObject({ tokenId: 2, symbol: 'WTRX', decimals: 6 });
+    } finally {
+      if (!prevStorage) delete (globalThis as { localStorage?: Storage }).localStorage;
+      if (!prevDocument) delete (globalThis as { document?: Document }).document;
+    }
   });
 });

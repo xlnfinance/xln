@@ -410,6 +410,14 @@ export function findCatalogTokenDecimals(
   return token ? requireTokenDecimals(token.decimals, `depository-token:${tokenIdValue}`) : null;
 }
 
+export function findCatalogTokenSymbol(
+  catalog: readonly VerifiedTokenMeta[] | null,
+  tokenIdValue: number,
+): string | null {
+  const symbol = catalog?.find((entry) => entry.tokenId === tokenIdValue)?.symbol.trim();
+  return symbol || null;
+}
+
 export function resolveSwapPanelDecimals(input: {
   sourceCatalog: readonly VerifiedTokenMeta[] | null;
   targetCatalog: readonly VerifiedTokenMeta[] | null;
