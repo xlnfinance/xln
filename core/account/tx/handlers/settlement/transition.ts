@@ -141,13 +141,27 @@ export const createSettlementWorkspaceHash = (
   canonicalWorkspaceBody(account, workspace),
 );
 
+class SettlementWorkspaceCorruptionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SettlementWorkspaceCorruptionError';
+  }
+}
+
 export const assertCanonicalSettlementWorkspace = (
   account: Pick<AccountState, 'leftEntity' | 'rightEntity'>,
   workspace: SettlementWorkspace,
 ): string => {
-  const stored = assertWorkspaceHash(workspace.workspaceHash, 'SETTLEMENT_WORKSPACE_HASH_INVALID');
+  let stored: string;
+  try {
+    stored = assertWorkspaceHash(workspace.workspaceHash, 'SETTLEMENT_WORKSPACE_HASH_INVALID');
+  } catch (error) {
+    throw new SettlementWorkspaceCorruptionError(error instanceof Error ? error.message : String(error));
+  }
   const expected = createSettlementWorkspaceHash(account, workspace).toLowerCase();
-  if (stored !== expected) throw new Error(`SETTLEMENT_WORKSPACE_HASH_CORRUPTION:${stored}:${expected}`);
+  if (stored !== expected) {
+    throw new SettlementWorkspaceCorruptionError(`SETTLEMENT_WORKSPACE_HASH_CORRUPTION:${stored}:${expected}`);
+  }
   return expected;
 };
 
@@ -753,6 +767,7 @@ export async function handleSettleTransition(
     delete account.state.settlementWorkspace;
     return accountTxApplied([`Settlement workspace v${workspace.revision} cleared`]);
   } catch (error) {
+    if (error instanceof SettlementWorkspaceCorruptionError) throw error;
     const message = error instanceof Error ? error.message : String(error);
     transitionLog.warn('workspace.transition_rejected', { kind: tx.data.kind, error: message });
     return accountTxRejected(

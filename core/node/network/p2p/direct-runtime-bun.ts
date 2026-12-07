@@ -429,7 +429,12 @@ const publishReadiness = (context: DirectRuntimeWsContext, session: DirectWsSess
     to: sessionRuntimeId(session),
     payload: context.localReady,
   }));
-  if (!attempt.sent) throw new Error(`DIRECT_READINESS_SEND_FAILED:${sessionRuntimeId(session)}:${attempt.error ?? 'dropped'}`);
+  if (attempt.sent) return;
+  directWsLog.warn('readiness.send_failed', {
+    runtimeId: sessionRuntimeId(session),
+    error: attempt.error ?? 'dropped',
+  });
+  forgetIfDisconnected(context, session.ws);
 };
 
 const rememberRuntimeSession = (
@@ -564,15 +569,55 @@ const sendEntityInputsDelivery = (
     });
   }
   let msg: RuntimeWsMessage;
+  const sessionKeys = target.session.sessionKeys;
+  // The counter advances only after the socket accepted the frame: a
+  // dropped send must not leave a gap the strict receiver would reject.
+  const encSeq = sessionKeys ? target.session.outboundEncSeq + 1 : undefined;
+  let encryptedPayload: Uint8Array;
+  if (sessionKeys && encSeq !== undefined) {
+    try {
+      encryptedPayload = timeOp('socket.directServer.out.encrypt', () =>
+        encryptSessionPayload(envelope, sessionKeys.s2c, encSeq),
+      );
+    } catch (error) {
+      return deliveryFailure({
+        category: 'Contradiction',
+        code: 'ROUTE_DIRECT_SEND_FAILED',
+        message: error instanceof Error ? error.message : String(error),
+        terminal: true,
+      });
+    }
+  } else {
+    const signedFallbackEnvelope = envelope.sourceSignature
+      ? envelope
+      : context.options.signEnvelope?.(target.targetKey, envelope);
+    if (!signedFallbackEnvelope?.sourceSignature) {
+      return deliveryFailure({
+        category: 'Contradiction',
+        code: 'ROUTE_DIRECT_SEND_FAILED',
+        message: 'DIRECT_UNKEYED_ENVELOPE_UNSIGNED',
+        terminal: true,
+      });
+    }
+    try {
+      encryptedPayload = encryptPayload(signedFallbackEnvelope, hexToPubKey(peerKey));
+    } catch (error) {
+      // Unkeyed fallback relies on the peer-supplied X25519 key. A low-order or
+      // malformed key belongs to that peer session: close and retain outbox rather
+      // than halting the Hub.
+      directWsLog.warn('entity_inputs.peer_encryption_key_invalid', {
+        targetRuntimeId: target.targetKey,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      closePeerSession(context, target.session, 4003, 'invalid-encryption-pubkey');
+      return deliveryDeferred({ outcome: 'deferred', code: 'ROUTE_DIRECT_PEER_KEY_INVALID' });
+    }
+  }
   try {
     countEntityInputEnvelopeKinds('socket.directServer.out', envelope, {
       fromRuntimeId: context.serverRuntimeId,
       toRuntimeId: target.targetKey,
     });
-    const sessionKeys = target.session.sessionKeys;
-    // The counter advances only after the socket accepted the frame: a
-    // dropped send must not leave a gap the strict receiver would reject.
-    const encSeq = sessionKeys ? target.session.outboundEncSeq + 1 : undefined;
     msg = {
       type: 'entity_inputs',
       id: makeMessageId(),
@@ -582,18 +627,7 @@ const sendEntityInputsDelivery = (
       timestamp: typeof ingressTimestamp === 'number' && Number.isFinite(ingressTimestamp)
         ? ingressTimestamp
         : Date.now(),
-      payload: sessionKeys && encSeq !== undefined
-        ? timeOp('socket.directServer.out.encrypt', () => encryptSessionPayload(envelope, sessionKeys.s2c, encSeq))
-        : encryptPayload(
-            envelope.sourceSignature
-              ? envelope
-              : (() => {
-                  const signed = context.options.signEnvelope?.(target.targetKey, envelope);
-                  if (!signed?.sourceSignature) throw new Error('DIRECT_UNKEYED_ENVELOPE_UNSIGNED');
-                  return signed;
-                })(),
-            hexToPubKey(peerKey),
-          ),
+      payload: encryptedPayload,
       ...(encSeq !== undefined ? { encSeq } : {}),
       encrypted: true,
       ...(envelope.entityInputs.length === 1 && envelope.entityInputs[0]
@@ -655,9 +689,17 @@ const handleHandshake = async (
     return true;
   }
   const peerKey = normalizeEncryptionPubKey(msg.fromEncryptionPubKey);
-  if (!peerKey) {
-    send(ws, { type: 'error', error: 'Missing or invalid fromEncryptionPubKey' });
-    ws.close();
+  let validPeerKey = Boolean(peerKey);
+  if (peerKey) {
+    try {
+      x25519SharedSecret(context.keyPair.privateKey, hexToPubKey(peerKey));
+    } catch {
+      validPeerKey = false;
+    }
+  }
+  if (!peerKey || !validPeerKey) {
+    trySend(ws, { type: 'error', error: 'Invalid fromEncryptionPubKey' });
+    closePeerSession(context, session, 4003, 'invalid-encryption-pubkey');
     return true;
   }
   const binding = context.helloChallenges.consume(ws, {
@@ -1150,7 +1192,7 @@ export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
       if (typeof ready !== 'boolean') throw new Error('DIRECT_READINESS_INVALID');
       if (context.localReady === ready) return;
       context.localReady = ready;
-      for (const session of context.sessionsByRuntime.values()) publishReadiness(context, session);
+      for (const session of [...context.sessionsByRuntime.values()]) publishReadiness(context, session);
     },
     canDeliver: (runtimeId: string): boolean => {
       const session = context.sessionsByRuntime.get(normalizeRuntimeId(runtimeId));

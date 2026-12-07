@@ -32,7 +32,7 @@ type ScopeStorage = { run<T>(scopes: OpScopes, run: () => T): T; getStore(): OpS
 const counters = new Map<string, OpCounter>();
 /**
  * Ops attributed to an async task scope. The runtime frame runs inside
- * `runWithOpScope('frame', ...)`, so a phase's op delta can be read for the
+ * `runWithOpScopes(['frame', ...])`, so a phase's op delta can be read for the
  * frame alone even while ingress handlers interleave on the same event loop
  * during the frame's awaits (that interleaving is exactly what makes wall-clock
  * phase timings lie).
@@ -48,9 +48,6 @@ export const runWithOpScopes = <T>(scopes: OpScopes, run: () => T): T => {
   const merged = [...new Set([...parent, ...scopes])];
   return scopeStorage.run(merged, run);
 };
-
-export const runWithOpScope = <T>(scope: string, run: () => T): T =>
-  runWithOpScopes([scope], run);
 const callSites = new Map<string, Map<string, { samples: number; bytes: number }>>();
 const opEvents: OpEvent[] = [];
 const OP_EVENT_MAX = 4_096;
@@ -182,7 +179,7 @@ export const diffOpCounters = (previous: OpCounterSnapshot, scope?: string): OpC
 };
 
 /** Opt-in sampled (1/16) call sites with bytes seen on sampled calls. */
-export const snapshotOpCallSites = (): Record<string, Array<{ site: string; samples: number; bytes: number }>> => {
+const snapshotOpCallSites = (): Record<string, Array<{ site: string; samples: number; bytes: number }>> => {
   const out: Record<string, Array<{ site: string; samples: number; bytes: number }>> = {};
   for (const [name, sites] of callSites) {
     out[name] = [...sites.entries()]

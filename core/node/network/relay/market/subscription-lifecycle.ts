@@ -130,6 +130,7 @@ export const sendSnapshot = async <WS extends MarketSocket>(
       return shared;
     }),
   )).flat();
+  if (context.subscriptions.get(ws) !== subscription) return false;
   const observedAt = Date.now();
   for (const pairId of pairIds) {
     const pairSnapshots = snapshots.filter(snapshot => snapshot.pairId === pairId);

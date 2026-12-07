@@ -2891,4 +2891,50 @@ describe('atomic settlement Account transition', () => {
     expect(rightAccount.currentDisputeProofNonce).toBe(25);
     expect(rightAccount.proofHeader.nextProofNonce).toBe(26);
   });
+
+  test('fails closed on corrupted persisted workspaceHash while rejecting stale command hashes', async () => {
+    const account = makeAccount(LEFT, RIGHT);
+    const created = await upsert(account, {
+      revision: 1,
+      ops: [{ type: 'r2r', tokenId: 1, amount: 4n }],
+      executorIsLeft: true,
+    });
+    expect(created.ok).toBe(true);
+    const workspaceHash = account.state.settlementWorkspace!.workspaceHash;
+
+    // Peer/command stale hash -> typed validation rejection, does not throw.
+    const staleClear = await applyAccountTxToMutableReplica(
+      account,
+      transition({
+        kind: 'clear',
+        revision: 1,
+        workspaceHash: '0x' + '11'.repeat(32),
+      }),
+      true,
+      2_000,
+    );
+    expect(staleClear.ok).toBe(false);
+    if (!staleClear.ok) {
+      expect(staleClear.rejection.message).toContain('SETTLEMENT_WORKSPACE_TARGET_HASH_MISMATCH');
+    }
+    expect(account.state.settlementWorkspace?.workspaceHash).toBe(workspaceHash);
+
+    // Corrupted persisted workspaceHash -> must fail loudly, never swallow as tx validation reject.
+    account.state.settlementWorkspace = {
+      ...account.state.settlementWorkspace!,
+      workspaceHash: '0x' + '00'.repeat(32),
+    };
+    await expect(
+      applyAccountTxToMutableReplica(
+        account,
+        transition({
+          kind: 'clear',
+          revision: 1,
+          workspaceHash: '0x' + '00'.repeat(32),
+        }),
+        true,
+        3_000,
+      ),
+    ).rejects.toThrow('SETTLEMENT_WORKSPACE_HASH_CORRUPTION');
+  });
 });

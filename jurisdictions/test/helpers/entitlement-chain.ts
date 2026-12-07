@@ -39,16 +39,16 @@ const { ethers, networkHelpers } = await hre.network.getOrCreate('hardhat');
 const abi = ethers.AbiCoder.defaultAbiCoder();
 
 const OPS_PER_BATCH = 50; // DepositoryBounds.MAX_BATCH_TOTAL_OPS
-const WATCH_SEED = ethers.keccak256(ethers.toUtf8Bytes('xln:entitlement-watch-seed'));
-const THIRD_CREDITOR = ethers.keccak256(ethers.toUtf8Bytes('xln:entitlement-third-creditor'));
+export const WATCH_SEED = ethers.keccak256(ethers.toUtf8Bytes('xln:entitlement-watch-seed'));
+export const THIRD_CREDITOR = ethers.keccak256(ethers.toUtf8Bytes('xln:entitlement-third-creditor'));
 const NO_ARGUMENTS = abi.encode(['bytes[]'], [[]]);
 
 type Target = Pick<
   Depository,
   'processBatch' | 'interface' | 'mintToReserve' | 'getTokensLength' | 'entityRegistry' | '_reserves' | 'debtOutstanding' | '_collaterals' | '_accounts' | 'getAddress'
 >;
-type Actor = { entityId: string; privateKey: string; nonce: bigint };
-export type Stand = Readonly<{ target: Target; harness: DepositoryDebtHarness | null; domain: DepositoryHankoDomain; funder: Actor; seed: bigint }>;
+export type Actor = { entityId: string; privateKey: string; nonce: bigint };
+export type Stand = Readonly<{ target: Target; harness: DepositoryDebtHarness | null; domain: DepositoryHankoDomain; funder: Actor; seed: bigint; clauseEvaluatorAddress: string }>;
 export type Pair = Readonly<{ left: Actor; right: Actor; accountKey: string }>;
 export type ChainCase = Readonly<{ state: EntitlementCase; tokenId: number }>;
 export type Outcome = Readonly<Record<
@@ -68,7 +68,7 @@ export const pairFor = (stand: Stand, group: number): Pair => {
   return { left, right, accountKey: canonicalAccountKey(left.entityId, right.entityId) };
 };
 
-const submit = async (stand: Stand, actor: Actor, batch: Record<string, unknown>) => {
+export const submit = async (stand: Stand, actor: Actor, batch: Record<string, unknown>) => {
   const encoded = encodeBatch(batch);
   actor.nonce += 1n;
   const hash = hashDepositoryBatchHankoPayload(stand.domain, actor.entityId, encoded, actor.nonce);
@@ -102,7 +102,7 @@ export const deployStand = async (seed: bigint, withHarness: boolean): Promise<S
   const harness = withHarness ? await deployHarness(stack, await entityRegistry.getAddress()) : null;
   const target: Target = harness ?? Depository__factory.connect(await stack.depository.getAddress(), deployer);
   const domain = { chainId: (await ethers.provider.getNetwork()).chainId, depositoryAddress: await target.getAddress() };
-  return { target, harness, domain, funder: actorFor(seed, withHarness ? 'harness-funder' : 'funder', 0), seed };
+  return { target, harness, domain, funder: actorFor(seed, withHarness ? 'harness-funder' : 'funder', 0), seed, clauseEvaluatorAddress: await stack.clauseEvaluator.getAddress() };
 };
 
 const seedPriorDebt = async (stand: Stand, pair: Pair, item: ChainCase): Promise<void> => {

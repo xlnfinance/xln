@@ -1,4 +1,4 @@
-import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
+import { FailureDispositionError, retryFailure } from '../../../protocol/errors/failure-taxonomy';
 /**
  * P2P is a dumb encrypted transport. Replay protection and tx validity belong
  * to entity/account consensus; this layer only authenticates runtime sockets,
@@ -1563,7 +1563,10 @@ export class RuntimeP2P {
     const changed = profiles.filter(profile => published.get(normalizeId(profile.entityId)) !== profile);
     if (changed.length === 0) return;
     if (!client.sendGossipAnnounce(targetRuntimeId, { profiles: changed, jurisdictions: [] } satisfies GossipResponsePayload)) {
-      throw new Error(`P2P_DIRECT_PROFILE_ANNOUNCE_NOT_SENT:${targetRuntimeId}`);
+      throw retryFailure(
+        'P2P_DIRECT_PROFILE_ANNOUNCE_NOT_SENT',
+        `P2P_DIRECT_PROFILE_ANNOUNCE_NOT_SENT:${targetRuntimeId}`,
+      );
     }
     for (const profile of changed) published.set(normalizeId(profile.entityId), profile);
     this.directPublishedProfiles.set(client, published);

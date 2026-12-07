@@ -68,7 +68,7 @@ const batchSignerPrivateKey = (context: RpcWriteContext): string => {
   throw new Error('[JAdapter:rpc] processBatch requires a signer private key for Hanko signing');
 };
 
-export const processRpcSignedBatch = async (
+const processRpcSignedBatch = async (
   context: RpcWriteContext,
   entityId: string,
   batch: JBatch,

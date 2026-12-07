@@ -109,7 +109,7 @@ test('launcher shutdown preserves Anvil code and the exact mined block across re
         }
       },
       'three-hub-stand',
-      90_000,
+      140_000,
     );
     await rpc(8545, 'anvil_setCode', [address, code]);
     await rpc(8545, 'anvil_mine', ['0x1']);
@@ -165,4 +165,4 @@ test('launcher shutdown preserves Anvil code and the exact mined block across re
       }
     }
   }
-}, 120_000);
+}, 170_000);

@@ -1461,7 +1461,7 @@ const configureServerRelayRouter = (
   };
 };
 
-export async function startXlnServer(opts: Partial<XlnServerOptions> = {}): Promise<void> {
+async function startXlnServer(opts: Partial<XlnServerOptions> = {}): Promise<void> {
   const options = { ...DEFAULT_OPTIONS, ...opts };
   const bound = bindServerSession(options);
   let env: RuntimeReplica | null = null;

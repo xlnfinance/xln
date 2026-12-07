@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
+import { ethers } from 'ethers';
 import { TronWeb } from 'tronweb';
 
 const require = createRequire(import.meta.url);
@@ -28,7 +29,12 @@ const { prepareTronContract } = require('../../../../jurisdictions/scripts/deplo
     header: Header,
   ): Promise<Prepared>;
 };
+const { resolveInitialFoundationBoard } = require('../../../../jurisdictions/scripts/foundation-hanko.cjs') as {
+  resolveInitialFoundationBoard(ethersLib: typeof ethers, defaultRecipient: string): string;
+};
 const owner = 'TSbKEPV1778MRVRuJdRfgW79H6ABB2KVbC';
+const ownerEvm = `0x${TronWeb.address.toHex(owner).slice(2)}`;
+const initialFoundationBoard = resolveInitialFoundationBoard(ethers, ownerEvm);
 const header: Header = {
   ref_block_bytes: '0001',
   ref_block_hash: '1122334455667788',
@@ -73,20 +79,26 @@ describe('canonical unsigned TRON deployment', () => {
     const transaction = await prepareTronContract(
       client,
       'EntityRegistry',
-      [owner],
+      [owner, initialFoundationBoard],
       { HankoVerifier: { evm } },
       header,
     );
     const code = transaction.raw_data.contract[0].parameter.value.new_contract.bytecode;
+    const encodedArgs = ethers.AbiCoder.defaultAbiCoder()
+      .encode(['address', 'bytes'], [ownerEvm, initialFoundationBoard])
+      .slice(2)
+      .toLowerCase();
     expect(code).toMatch(/^[0-9a-f]+$/i);
     expect(code.toLowerCase()).toContain(evm.slice(2));
-    expect(code.endsWith(TronWeb.address.toHex(owner).slice(2).padStart(64, '0'))).toBe(true);
+    expect(code.toLowerCase().endsWith(encodedArgs)).toBe(true);
     expect(transaction.signature).toBeUndefined();
   });
 
   test('rejects missing links and constructor arguments before any deployment exists', async () => {
     const client = publicClient();
-    await expect(prepareTronContract(client, 'EntityRegistry', [owner], {}, header)).rejects.toThrow(
+    await expect(
+      prepareTronContract(client, 'EntityRegistry', [owner, initialFoundationBoard], {}, header),
+    ).rejects.toThrow(
       'unresolved library link placeholders',
     );
     const library = await prepareTronContract(client, 'HankoVerifier', [], {}, header);
@@ -98,6 +110,6 @@ describe('canonical unsigned TRON deployment', () => {
         { HankoVerifier: { evm: `0x${library.contract_address.slice(2)}` } },
         header,
       ),
-    ).rejects.toThrow('constructor needs 1 but 0 provided');
+    ).rejects.toThrow('constructor needs 2 but 0 provided');
   });
 });

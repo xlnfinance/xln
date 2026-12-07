@@ -378,6 +378,24 @@ describe('Wave 3 networking hardening regressions', () => {
     expect(largeDebugFrame.byteLength).toBeGreaterThan(32 * 1024 * 1024);
     await route.websocket.message(goodWs, largeDebugFrame);
     expect(goodClosed).toEqual([]);
+    // Prove largeDebugFrame actually decoded, authenticated, and advanced lastAuthTimestamp to largeTs:
+    // a follow-up frame at largeTs must now fail replay check with 4003 session-auth-invalid.
+    const replayPing: RuntimeWsMessage = {
+      type: 'ping',
+      id: 'replay-check',
+      from: clientRuntimeId,
+      fromEncryptionPubKey: clientPubHex,
+      timestamp: largeTs,
+    };
+    await route.websocket.message(goodWs, serializeWsMessage({
+      ...replayPing,
+      auth: {
+        nonce: goodChallenge.challenge,
+        timestamp: largeTs,
+        signature: signDigest(clientSeed, '1', hashRuntimeWsFrame(replayPing, goodChallenge.audience, goodChallenge.challenge, largeTs)),
+      },
+    }));
+    expect(goodClosed).toEqual([{ code: 4003, reason: 'session-auth-invalid' }]);
 
     // Authenticated queue backlog >32 MiB closes cleanly with 4008 inbound-queue-overflow.
     const byteClientSeed = 'wave3-direct-client-bytecap';
@@ -652,5 +670,150 @@ describe('Wave 3 networking hardening regressions', () => {
       { code: 1008, reason: 'invalid-relay-message' },
       { code: 1008, reason: 'invalid-relay-message' },
     ]);
+  });
+
+  test('Codex P1 runtime hardening: low-order encryption keys, setReady dropped sockets, and gossip announce retry defer', async () => {
+    const serverSeed = 'wave3-p1-direct-server';
+    const goodSeed = 'wave3-p1-good-client';
+    const badKeySeed = 'wave3-p1-badkey-client';
+    const serverRuntimeId = deriveSignerAddressSync(serverSeed, '1').toLowerCase();
+    const goodRuntimeId = deriveSignerAddressSync(goodSeed, '1').toLowerCase();
+    const badKeyRuntimeId = deriveSignerAddressSync(badKeySeed, '1').toLowerCase();
+    const goodPubHex = pubKeyToHex(deriveEncryptionKeyPair(goodSeed).publicKey);
+    const route = createDirectRuntimeWsRoute({
+      runtimeId: serverRuntimeId,
+      runtimeSeed: serverSeed,
+      onEntityInputs: () => undefined,
+    });
+
+    // 1. Low-order all-zero fromEncryptionPubKey rejects at hello with 4003 invalid-encryption-pubkey
+    const lowOrderKey = `0x${'00'.repeat(32)}`;
+    const badKeyChallenge = { challenge: '', audience: '' };
+    const badKeyClosed: Array<{ code?: number; reason?: string }> = [];
+    const badKeyWs = {
+      readyState: 1,
+      send: (raw: string | Uint8Array) => {
+        const msg = deserializeWsMessage(raw);
+        if (msg.type === 'hello_challenge') {
+          badKeyChallenge.challenge = msg.challenge ?? '';
+          badKeyChallenge.audience = msg.audience ?? '';
+        }
+        return true;
+      },
+      close: (code?: number, reason?: string) => {
+        badKeyWs.readyState = 3;
+        badKeyClosed.push({ code, reason });
+      },
+    };
+    route.websocket.open(badKeyWs);
+    const lowOrderTs = Date.now();
+    await route.websocket.message(badKeyWs, serializeWsMessage({
+      type: 'hello',
+      from: badKeyRuntimeId,
+      fromEncryptionPubKey: lowOrderKey,
+      timestamp: lowOrderTs,
+      audience: badKeyChallenge.audience,
+      auth: {
+        nonce: badKeyChallenge.challenge,
+        timestamp: lowOrderTs,
+        signature: signDigest(badKeySeed, '1', hashHelloMessage(badKeyRuntimeId, lowOrderKey, lowOrderTs, badKeyChallenge.challenge, badKeyChallenge.audience)),
+      },
+    }));
+    expect(badKeyClosed).toEqual([{ code: 4003, reason: 'invalid-encryption-pubkey' }]);
+
+    // 2. setReady iterates healthy peers cleanly even if one peer socket drops mid-send
+    const droppedChallenge = { challenge: '', audience: '' };
+    let dropReadiness = false;
+    const droppedWs = {
+      readyState: 1,
+      send: (raw: string | Uint8Array) => {
+        const msg = deserializeWsMessage(raw);
+        if (msg.type === 'hello_challenge') {
+          droppedChallenge.challenge = msg.challenge ?? '';
+          droppedChallenge.audience = msg.audience ?? '';
+          return true;
+        }
+        return dropReadiness ? 0 : true;
+      },
+      close: () => { droppedWs.readyState = 3; },
+    };
+    route.websocket.open(droppedWs);
+    const droppedTs = Date.now();
+    await route.websocket.message(droppedWs, serializeWsMessage({
+      type: 'hello',
+      from: goodRuntimeId,
+      fromEncryptionPubKey: goodPubHex,
+      timestamp: droppedTs,
+      audience: droppedChallenge.audience,
+      auth: {
+        nonce: droppedChallenge.challenge,
+        timestamp: droppedTs,
+        signature: signDigest(goodSeed, '1', hashHelloMessage(goodRuntimeId, goodPubHex, droppedTs, droppedChallenge.challenge, droppedChallenge.audience)),
+      },
+    }));
+    dropReadiness = true;
+    droppedWs.readyState = 3;
+    expect(() => route.setReady(true)).not.toThrow();
+
+    // 3. p2p direct gossip announce dropped returns deferred retryable DeliveryResult instead of fatal throw
+    const env = createEmptyEnv('wave3-p2p-profile-announce-defer');
+    const localSeed = 'wave3-p2p-announce-seed';
+    const localId = deriveSignerAddressSync(localSeed, '1').toLowerCase();
+    const targetId = `0x${'33'.repeat(20)}`;
+    const entityProfile = certifySingleSignerProfileFixture(
+      buildCryptographicProfileFixture({
+        entityId: deriveSingleSignerFixtureEntityId(localSeed, '1'),
+        signingSeed: localSeed,
+        name: 'Profile Direct Defer',
+        lastUpdated: 10,
+      }),
+      localSeed,
+    );
+    const p2p = new RuntimeP2P({
+      env,
+      runtimeId: localId,
+      onEntityInputs: () => undefined,
+      onGossipProfiles: () => undefined,
+      getLocalProfiles: async () => [entityProfile],
+    });
+    const fakeInternals = p2p as unknown as {
+      getDirectPeerEndpoint: (id: string) => string | null;
+      directClientUrls: Map<string, string>;
+      signedLocalProfiles: Map<string, { profile: typeof entityProfile }>;
+      directClients: Map<string, { isOpen: () => boolean; canDeliver: () => boolean; retryInitialConnect: () => void; sendGossipAnnounce: () => boolean; sendEntityInputsRaw: () => boolean; close: () => void }>;
+    };
+    fakeInternals.getDirectPeerEndpoint = () => 'ws://127.0.0.1:9123/ws';
+    fakeInternals.signedLocalProfiles.set(entityProfile.entityId.toLowerCase(), { profile: entityProfile });
+    fakeInternals.directClientUrls.set(targetId, 'ws://127.0.0.1:9123/ws');
+    fakeInternals.directClients.set(targetId, {
+      isOpen: () => true,
+      canDeliver: () => true,
+      retryInitialConnect: () => {},
+      sendGossipAnnounce: () => false,
+      sendEntityInputsRaw: () => false,
+      close: () => {},
+    });
+    const res = p2p.enqueueEntityInputsDelivery(targetId, {
+      sourceRuntimeId: localId,
+      sourceRuntimeHeight: 1,
+      sourceRuntimeTimestamp: 1000,
+      entityInputs: [{
+        entityId: `0x${'44'.repeat(32)}`,
+        runtimeId: targetId,
+        signerId: targetId,
+        entityTxs: [{
+          type: 'runtimeOutput',
+          data: {
+            sourceEntityId: entityProfile.entityId,
+            targetEntityId: `0x${'44'.repeat(32)}`,
+            entityTxs: [{ type: 'jFlush' }],
+          } as never,
+        }],
+      }],
+    });
+    expect(res.outcome).toBe('deferred');
+    expect(res.retryable).toBe(true);
+    expect(res.fatal).toBe(false);
+    expect(res.code).toBe('P2P_DIRECT_PROFILE_ANNOUNCE_NOT_SENT');
   });
 });

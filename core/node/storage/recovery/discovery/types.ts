@@ -89,14 +89,6 @@ export type TowerRestorePayload = {
   error?: string;
 };
 
-export type TowerDiscoverPayload = {
-  ok: boolean;
-  lookupKey?: string;
-  available?: boolean;
-  latestReceipt?: TowerReceiptV1 | null;
-  error?: string;
-};
-
 /**
  * The two seed-bound operations discovery performs. A wallet that already holds
  * a loaded Runtime module passes it here so the browser does not instantiate a
