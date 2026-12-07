@@ -1,5 +1,5 @@
 import { isAddress, ZeroAddress } from 'ethers';
-import type { JAdapter } from '@xln/core/node/api/public/runtime-module';
+import type { JAdapter, RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 import { safeParse } from '@xln/core/protocol/serialization';
 import { WalletSnapshotSourceAdvancedError } from '@xln/core/jurisdiction/adapter/rpc/wallet/snapshot-source';
 import { isUnknownRecord, requireBigInt } from '#lib/utils/boundary/index.ts';
@@ -98,6 +98,53 @@ export function buildOnchainReserves(
     if (!Number.isNaN(numericId)) next.set(numericId, amount);
   }
   return next;
+}
+
+export type VerifiedTokenMeta = Readonly<{
+  tokenId: number;
+  symbol: string;
+  decimals: number;
+}>;
+
+export type EntityTokenCatalogReader = {
+  getEntityJAdapter?: (
+    env: RuntimeReplica,
+    entityId: string,
+    signerId?: string,
+  ) => { getTokenRegistry: () => Promise<Array<{ tokenId: number | bigint; symbol: string; decimals: number }>> } | null;
+};
+
+/**
+ * Loads Depository-verified token decimals/symbols using the local embedded
+ * JAdapter when a local RuntimeReplica exists, falling back to the remote hub
+ * `/api/tokens` catalog only when no embedded RuntimeReplica is attached.
+ */
+export async function loadEntityTokenCatalog(input: {
+  env: RuntimeReplica | null | undefined;
+  xln: EntityTokenCatalogReader | null | undefined;
+  entityId: string;
+  signerId?: string | null;
+  apiBase: string | (() => string);
+}): Promise<VerifiedTokenMeta[]> {
+  if (input.env && input.xln?.getEntityJAdapter) {
+    const jadapter = input.xln.getEntityJAdapter(input.env, input.entityId, input.signerId || undefined);
+    if (!jadapter) {
+      throw new Error(`TOKEN_CATALOG_ADAPTER_UNAVAILABLE:${input.entityId}`);
+    }
+    const registry = await jadapter.getTokenRegistry();
+    return registry.map(token => ({
+      tokenId: Number(token.tokenId),
+      symbol: token.symbol,
+      decimals: Number(token.decimals),
+    }));
+  }
+  const base = typeof input.apiBase === 'function' ? input.apiBase() : input.apiBase;
+  const tokens = await fetchExternalTokenCatalog(base, input.entityId);
+  return tokens.flatMap(token =>
+    typeof token.tokenId === 'number'
+      ? [{ tokenId: token.tokenId, symbol: token.symbol, decimals: token.decimals }]
+      : [],
+  );
 }
 
 export async function fetchExternalTokenCatalog(apiBase: string, entityId?: string): Promise<ExternalToken[]> {

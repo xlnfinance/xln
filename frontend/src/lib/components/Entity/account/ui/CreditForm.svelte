@@ -3,13 +3,12 @@ import { formatUnits } from 'ethers';
   import { get } from 'svelte/store';
   import type { AccountReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
   import type { RuntimeReplica, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
-  import { xlnFunctions, error, resolveConfiguredApiBase } from '../../../../stores/xlnStore';
+  import { xlnFunctions, xlnInstance, error, resolveConfiguredApiBase } from '../../../../stores/xlnStore';
   import { errorLog } from '../../../../stores/errorLogStore';
   import { runtimeControllerHandle, getRuntimeControllerConfig } from '../../../../stores/runtimeControllerStore';
   import { requireSignerIdForEntity } from '#lib/utils/identity/entityReplica.ts';
   import { runtimeHttpOriginFromWsUrl } from '#lib/utils/runtime/wsUrl.ts';
-  import { fetchExternalTokenCatalog } from '../../external-wallet-reader';
-  import type { ExternalToken } from '../../assets/entity-asset-catalog';
+  import { loadEntityTokenCatalog, type VerifiedTokenMeta } from '../../external-wallet-reader';
   import BigIntInput from '../../../Common/BigIntInput.svelte';
   import EntitySelect from '../../workspace/shell/EntitySelect.svelte';
   import { requireTokenDecimals } from '../../token-metadata';
@@ -33,7 +32,7 @@ import { formatUnits } from 'ethers';
   let selectedTokenId = 1;
   let creditAmountBigInt = 0n;
   let submitting = false;
-  let catalogTokens: ExternalToken[] | null = null;
+  let catalogTokens: VerifiedTokenMeta[] | null = null;
   let catalogError = '';
   let catalogEntityKey = '';
 
@@ -45,9 +44,18 @@ import { formatUnits } from 'ethers';
     return resolveConfiguredApiBase(typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:8080');
   }
 
-  async function loadCreditCatalog(targetEntityId: string): Promise<ExternalToken[]> {
-    const tokens = await fetchExternalTokenCatalog(resolveCreditApiBase(), targetEntityId);
-    if (targetEntityId === entityId) {
+  async function loadCreditCatalog(
+    targetEntityId: string,
+    expectedLoadKey = catalogLoadKey,
+  ): Promise<VerifiedTokenMeta[]> {
+    const tokens = await loadEntityTokenCatalog({
+      env: activeEnv,
+      xln: $xlnInstance,
+      entityId: targetEntityId,
+      signerId,
+      apiBase: resolveCreditApiBase,
+    });
+    if (expectedLoadKey === catalogLoadKey && targetEntityId === entityId) {
       catalogTokens = tokens;
       catalogError = '';
       const firstTokenId = tokens.find(token => typeof token.tokenId === 'number')?.tokenId;
@@ -58,12 +66,16 @@ import { formatUnits } from 'ethers';
     return tokens;
   }
 
-  $: if (isLive && entityId && entityId !== catalogEntityKey) {
-    catalogEntityKey = entityId;
+  $: catalogLoadKey = isLive && entityId
+    ? `${entityId}|${signerId ?? ''}|${activeEnv ? 'local' : 'remote'}|${Boolean($xlnInstance)}`
+    : '';
+  $: if (catalogLoadKey && catalogLoadKey !== catalogEntityKey) {
+    const nextLoadKey = catalogLoadKey;
+    catalogEntityKey = nextLoadKey;
     catalogTokens = null;
     catalogError = '';
-    void loadCreditCatalog(entityId).catch(cause => {
-      if (entityId === catalogEntityKey) {
+    void loadCreditCatalog(entityId, nextLoadKey).catch(cause => {
+      if (catalogLoadKey === nextLoadKey && catalogEntityKey === nextLoadKey) {
         catalogTokens = null;
         catalogError = cause instanceof Error ? cause.message : String(cause);
       }

@@ -74,9 +74,7 @@ const EXTERNAL_RUNTIME_CONSUMERS: Readonly<Record<string, readonly ExternalRunti
   }],
 };
 
-// This exact declaration lives in owner-frozen protocol source. Removing its
-// export requires an explicit frozen-core cutover; no broader file allowance
-// is permitted, and the stale check below forces deletion after that cutover.
+// Owner-frozen protocol surface exemptions (currently empty).
 const FROZEN_CORE_SURFACE = new Set<string>([]);
 
 type NamedBinding = { localName: string; reexport: boolean };

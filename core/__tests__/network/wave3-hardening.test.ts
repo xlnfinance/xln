@@ -754,6 +754,59 @@ describe('Wave 3 networking hardening regressions', () => {
     dropReadiness = true;
     droppedWs.readyState = 3;
     expect(() => route.setReady(true)).not.toThrow();
+    expect(route.hasOpenSession(goodRuntimeId)).toBe(false);
+
+    // 2b. Open-socket dropped delivery_ready is retried on drain and on repeat setReady
+    const openChallenge = { challenge: '', audience: '' };
+    let dropOpenReadiness = false;
+    const openReadinessPayloads: boolean[] = [];
+    const openWs = {
+      readyState: 1,
+      send: (raw: string | Uint8Array) => {
+        const msg = deserializeWsMessage(raw);
+        if (msg.type === 'hello_challenge') {
+          openChallenge.challenge = msg.challenge ?? '';
+          openChallenge.audience = msg.audience ?? '';
+          return true;
+        }
+        if (dropOpenReadiness) return 0;
+        if (msg.type === 'delivery_ready' && typeof msg.payload === 'boolean') {
+          openReadinessPayloads.push(msg.payload);
+        }
+        return true;
+      },
+      close: () => { openWs.readyState = 3; },
+    };
+    route.websocket.open(openWs);
+    const openTs = Date.now();
+    await route.websocket.message(openWs, serializeWsMessage({
+      type: 'hello',
+      from: goodRuntimeId,
+      fromEncryptionPubKey: goodPubHex,
+      timestamp: openTs,
+      audience: openChallenge.audience,
+      auth: {
+        nonce: openChallenge.challenge,
+        timestamp: openTs,
+        signature: signDigest(goodSeed, '1', hashHelloMessage(goodRuntimeId, goodPubHex, openTs, openChallenge.challenge, openChallenge.audience)),
+      },
+    }));
+    openReadinessPayloads.length = 0;
+    dropOpenReadiness = true;
+    expect(() => route.setReady(false)).not.toThrow();
+    expect(route.hasOpenSession(goodRuntimeId)).toBe(true);
+    expect(openReadinessPayloads).toEqual([]);
+    dropOpenReadiness = false;
+    route.websocket.drain(openWs);
+    expect(openReadinessPayloads).toEqual([false]);
+
+    openReadinessPayloads.length = 0;
+    dropOpenReadiness = true;
+    expect(() => route.setReady(true)).not.toThrow();
+    expect(openReadinessPayloads).toEqual([]);
+    dropOpenReadiness = false;
+    expect(() => route.setReady(true)).not.toThrow();
+    expect(openReadinessPayloads).toEqual([true]);
 
     // 3. p2p direct gossip announce dropped returns deferred retryable DeliveryResult instead of fatal throw
     const env = createEmptyEnv('wave3-p2p-profile-announce-defer');

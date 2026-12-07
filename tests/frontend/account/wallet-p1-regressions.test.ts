@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { asTokenDecimals } from '../../core/account/tx/units';
-import { asTokenId } from '../../core/protocol/units';
-import { describeSettlementOp } from '../../ui/src/runtime/financial/manage';
-import { tokenCatalogMeta } from '../../ui/src/runtime/financial/swap-assets/metadata';
-import { buildRemoteRuntimeRecoveryPeerSources } from '../../frontend/src/lib/utils/onboarding/remoteRuntimeRecovery';
+import { asTokenDecimals } from '../../../core/account/tx/units';
+import { asTokenId } from '../../../core/protocol/units';
+import { describeSettlementOp, formatSettlementAmount, unverifiedSettlementTokenIds } from '../../../ui/src/runtime/financial/manage';
+import { formatMoney } from '../../../ui/src/runtime/format';
+import { tokenCatalogMeta } from '../../../ui/src/runtime/financial/swap-assets/metadata';
+import { loadEntityTokenCatalog } from '../../../frontend/src/lib/components/Entity/external-wallet-reader';
+import { buildRemoteRuntimeRecoveryPeerSources } from '../../../frontend/src/lib/utils/onboarding/remoteRuntimeRecovery';
 
 describe('wallet P1 regressions', () => {
   test('describeSettlementOp renders all four signed rawDiff deltas from signer perspective', () => {
@@ -82,19 +84,82 @@ describe('wallet P1 regressions', () => {
       }) as never,
     });
 
-    await source!.fetchBundles({ runtimeId, lookupKey: 'k' });
+    expect(source).toBeDefined();
+    if (!source) throw new Error('expected recovery source');
+    await source.fetchBundles({ runtimeId, lookupKey: 'k' });
     expect(events).toEqual(['connect', 'read:start', 'read:done', 'disconnect']);
   });
 
-  test('CreditForm, LendingPanel, and ManageSheet preserve verified financial boundaries', () => {
+  test('SettlementCard preview fails closed on unverified token decimals instead of formatting -0.00 ?', () => {
+    const rawDiffOp = {
+      type: 'rawDiff' as const,
+      tokenId: 5,
+      leftDiff: -100_000_000n,
+      rightDiff: 100_000_000n,
+      collateralDiff: 0n,
+      ondeltaDiff: 0n,
+    };
+
+    expect(unverifiedSettlementTokenIds([rawDiffOp], [])).toEqual([5]);
+    const unverifiedPreview = describeSettlementOp(
+      rawDiffOp,
+      (tokenId, amount) => formatSettlementAmount(tokenId, amount, [], formatMoney),
+      true,
+      true,
+    );
+    expect(unverifiedPreview).toContain('your reserve -100000000 base units (token #5, unverified decimals)');
+    expect(unverifiedPreview).not.toContain('−0.00 ?');
+
+    const verifiedCatalog = [{ tokenId: asTokenId(5), symbol: 'USDC', name: 'USD Coin', decimals: asTokenDecimals(6) }];
+    expect(unverifiedSettlementTokenIds([rawDiffOp], verifiedCatalog)).toEqual([]);
+    const verifiedPreview = describeSettlementOp(
+      rawDiffOp,
+      (tokenId, amount) => formatSettlementAmount(tokenId, amount, verifiedCatalog, formatMoney),
+      true,
+      true,
+    );
+    expect(verifiedPreview).toContain('your reserve −100.00 USDC');
+  });
+
+  test('loadEntityTokenCatalog uses local embedded JAdapter without querying hub HTTP /api/tokens', async () => {
+    let fetchCalled = false;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (() => {
+      fetchCalled = true;
+      return Promise.reject(new Error('unexpected HTTP /api/tokens fetch'));
+    }) as typeof fetch;
+    try {
+      const tokens = await loadEntityTokenCatalog({
+        env: {} as never,
+        xln: {
+          getEntityJAdapter: (_env, _entityId, _signerId) => ({
+            getTokenRegistry: async () => [{ tokenId: 5, symbol: 'USDC', decimals: 6 }],
+          }),
+        },
+        entityId: `0x${'11'.repeat(32)}`,
+        signerId: `0x${'22'.repeat(20)}`,
+        apiBase: 'http://127.0.0.1:8080',
+      });
+      expect(fetchCalled).toBe(false);
+      expect(tokens).toEqual([{ tokenId: 5, symbol: 'USDC', decimals: 6 }]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('CreditForm, LendingPanel, SettlementCard, and ManageSheet preserve verified financial boundaries', () => {
     const creditForm = readFileSync('frontend/src/lib/components/Entity/account/ui/CreditForm.svelte', 'utf8');
     const lendingPanel = readFileSync('frontend/src/lib/components/Entity/lending/LendingPanel.svelte', 'utf8');
+    const settlementCard = readFileSync('ui/src/components/account/SettlementCard.tsx', 'utf8');
     const manageSheet = readFileSync('ui/src/components/account/ManageSheet.tsx', 'utf8');
 
     expect(creditForm).toContain("mode === 'extend' ? signedCredit.peerCreditLimit : signedCredit.ownCreditLimit");
-    expect(creditForm).toContain('fetchExternalTokenCatalog');
+    expect(creditForm).toContain('loadEntityTokenCatalog');
+    expect(lendingPanel).toContain('loadEntityTokenCatalog');
+    expect(lendingPanel).not.toContain('getTokenInfo(');
     expect(lendingPanel).toContain('accountId: selected.hubId');
     expect(lendingPanel).toContain('const { savingsInterestBps, loanLateMs } = terms;');
+    expect(settlementCard).toContain('!metadataVerified');
     expect(manageSheet).not.toContain('up to 1,000');
   });
 });

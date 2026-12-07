@@ -4,10 +4,13 @@
  * signature, credit request). Pure helpers over the account document the
  * view-frame already carries; nothing here reads the env.
  */
+import type { TokenDecimals } from '@xln/core/account/tx/units';
 import type { EntityTx, JBatch, RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import type { SettlementOp } from '@xln/core/types/account';
 import { effectiveRebalanceTerms } from '@xln/core/account/config/term-notice';
 import type { BilateralRebalanceFeePolicy } from '@xln/core/types/finance/rebalance';
+import type { TokenCatalogEntry } from '../token-meta';
+import { tokenCatalogMeta } from './swap-assets/metadata';
 
 /** One account as the view-frame carries it (native maps instead of persistent collections). */
 export type AccountDoc = NonNullable<RuntimeAdapterViewFrame['activeEntity']>['accounts']['items'][number];
@@ -162,6 +165,32 @@ export function settlementView(doc: AccountDoc | null | undefined, isLeft: boole
 		signedByThem,
 		revision: Number(workspace.revision || 0),
 	};
+}
+
+export function unverifiedSettlementTokenIds(
+	ops: readonly SettlementOp[],
+	catalog: readonly TokenCatalogEntry[],
+): number[] {
+	const missing = new Set<number>();
+	for (const op of ops) {
+		if (tokenCatalogMeta(catalog, op.tokenId).verified !== true) {
+			missing.add(op.tokenId);
+		}
+	}
+	return [...missing].sort((left, right) => left - right);
+}
+
+export function formatSettlementAmount(
+	tokenId: number,
+	amount: bigint,
+	catalog: readonly TokenCatalogEntry[],
+	formatMoneyFn: (amount: bigint, decimals: TokenDecimals) => string,
+): string {
+	const meta = tokenCatalogMeta(catalog, tokenId);
+	if (meta.verified !== true) {
+		return `${amount.toString()} base units (token #${tokenId}, unverified decimals)`;
+	}
+	return `${formatMoneyFn(amount, meta.decimals)} ${meta.symbol}`;
 }
 
 export function describeSettlementOp(op: SettlementOp, money: (tokenId: number, amount: bigint) => string, proposedByUs: boolean, isLeft?: boolean): string {

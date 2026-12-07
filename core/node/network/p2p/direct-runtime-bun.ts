@@ -127,6 +127,7 @@ type DirectWsSession = {
   ws: DirectWebSocket;
   handshakeDone: boolean;
   peerReady: boolean;
+  pendingReadiness: boolean;
   peerEncryptionPubKey: string | null;
   authAudience: string | null;
   authNonce: string | null;
@@ -358,6 +359,7 @@ const ensureSession = (context: DirectRuntimeWsContext, ws: DirectWebSocket): Di
     ws,
     handshakeDone: false,
     peerReady: false,
+    pendingReadiness: false,
     peerEncryptionPubKey: null,
     authAudience: null,
     authNonce: null,
@@ -429,12 +431,18 @@ const publishReadiness = (context: DirectRuntimeWsContext, session: DirectWsSess
     to: sessionRuntimeId(session),
     payload: context.localReady,
   }));
-  if (attempt.sent) return;
+  if (attempt.sent) {
+    session.pendingReadiness = false;
+    return;
+  }
   directWsLog.warn('readiness.send_failed', {
     runtimeId: sessionRuntimeId(session),
     error: attempt.error ?? 'dropped',
   });
   forgetIfDisconnected(context, session.ws);
+  if (isSocketOpen(session.ws) && context.sessions.get(session.ws) === session) {
+    session.pendingReadiness = true;
+  }
 };
 
 const rememberRuntimeSession = (
@@ -1190,9 +1198,11 @@ export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
     path: context.routePath,
     setReady: (ready: boolean): void => {
       if (typeof ready !== 'boolean') throw new Error('DIRECT_READINESS_INVALID');
-      if (context.localReady === ready) return;
+      const changed = context.localReady !== ready;
       context.localReady = ready;
-      for (const session of [...context.sessionsByRuntime.values()]) publishReadiness(context, session);
+      for (const session of [...context.sessionsByRuntime.values()]) {
+        if (changed || session.pendingReadiness) publishReadiness(context, session);
+      }
     },
     canDeliver: (runtimeId: string): boolean => {
       const session = context.sessionsByRuntime.get(normalizeRuntimeId(runtimeId));
@@ -1255,7 +1265,11 @@ export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
         enqueueDirectMessage(context, ws, raw),
       drain(ws: DirectWebSocket): void {
         const session = context.sessions.get(ws);
-        if (session) resetBackpressure(session);
+        if (!session) return;
+        resetBackpressure(session);
+        if (session.pendingReadiness && session.handshakeDone && isSocketOpen(ws)) {
+          publishReadiness(context, session);
+        }
       },
       close(ws: DirectWebSocket, code = 0, reasonRaw: string | Buffer = ''): void {
         const session = context.sessions.get(ws);

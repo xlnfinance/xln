@@ -298,3 +298,65 @@ test('heartbeat profile refresh does not re-fire readiness for an unchanged deli
     relay.close();
   }
 });
+
+test('bootstrapEntityRoutes prefetches non-hub user profiles missing from local RAM after reload', async () => {
+  const sourceSeed = 'bootstrap-prefetch-source';
+  const targetSeed = 'bootstrap-prefetch-target';
+  const source = createEmptyEnv(sourceSeed, 1);
+  const target = createEmptyEnv(targetSeed, 1);
+  source.runtimeId = deriveSignerAddressSync(sourceSeed, '1').toLowerCase();
+  target.runtimeId = deriveSignerAddressSync(targetSeed, '1').toLowerCase();
+  const profile = certifySingleSignerProfileFixture(
+    buildCryptographicProfileFixture({
+      entityId: deriveSingleSignerFixtureEntityId(targetSeed),
+      signingSeed: targetSeed,
+      name: 'reloaded non-hub peer',
+      isHub: false,
+      runtimeId: target.runtimeId,
+      runtimeEncPubKey: pubKeyToHex(deriveEncryptionKeyPair(targetSeed).publicKey),
+    }),
+    targetSeed,
+  );
+  const relay = startStandaloneRelayServer({ host: '127.0.0.1', port: 0, serverId: 'bootstrap-prefetch-test' });
+  const relayUrl = `ws://127.0.0.1:${relay.server.port}/`;
+  const targetSignerId = '1';
+  const recipientClient = new RuntimeWsClient({
+    url: relayUrl,
+    helloAudience: canonicalizeRuntimeWsAudience(relayUrl),
+    runtimeId: target.runtimeId,
+    signerId: targetSignerId,
+    seed: targetSeed,
+    encryptionKeyPair: deriveEncryptionKeyPair(targetSeed),
+    onError: error => {
+      throw error;
+    },
+  });
+  const sender = new RuntimeP2P({
+    env: source,
+    runtimeId: source.runtimeId,
+    relayUrls: [`ws://127.0.0.1:${relay.server.port}`],
+    onEntityInputs: () => {},
+    onGossipProfiles: () => {},
+  });
+  try {
+    await recipientClient.connect();
+    await waitFor(() => recipientClient.isOpen());
+    expect(
+      recipientClient.sendGossipAnnounce(target.runtimeId, {
+        profiles: [profile],
+        jurisdictions: [],
+      }),
+    ).toBe(true);
+    await waitFor(() => relay.store.gossipProfiles.has(profile.entityId.toLowerCase()));
+
+    sender.connect();
+    await waitFor(() => sender.isConnected());
+    expect(source.gossip.getProfile(profile.entityId)).toBeUndefined();
+    expect(await sender.bootstrapEntityRoutes([profile.entityId], 2000)).toBe(true);
+    expect(source.gossip.getProfile(profile.entityId)?.entityId.toLowerCase()).toBe(profile.entityId.toLowerCase());
+    expect(sender.canDeliver(target.runtimeId)).toBe(true);
+  } finally {
+    await Promise.all([sender.closeAndWait(), recipientClient.closeAndWait()]);
+    relay.close();
+  }
+});

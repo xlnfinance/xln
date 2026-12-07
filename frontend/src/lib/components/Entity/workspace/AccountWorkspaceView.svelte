@@ -370,7 +370,7 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
     />
 
   {:else if accountWorkspaceTab === 'lending'}
-    <LendingPanel entityId={replica?.entityId || tab.entityId} {replica} accountIds={workspaceAccountIds} {entityNames} isLive={activeIsLive} {submitRuntimeInput} />
+    <LendingPanel entityId={replica?.entityId || tab.entityId} {replica} actionRuntimeEnv={liveRuntimeEnv} accountIds={workspaceAccountIds} {entityNames} isLive={activeIsLive} {submitRuntimeInput} />
   {:else if accountWorkspaceTab === 'history'}
     <SettlementPanel
       entityId={replica?.state?.entityId || tab.entityId}

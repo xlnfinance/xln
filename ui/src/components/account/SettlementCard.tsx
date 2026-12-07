@@ -3,13 +3,14 @@ import { Icon } from '../Icons';
 import { useApp } from '../../runtime/store';
 import { sendEntityTxs } from '../../runtime/tx';
 import { formatMoney } from '../../runtime/format';
-import { getTokenMeta } from '../../runtime/token-meta';
 import type { AccountView, WalletView } from '../../runtime/views';
-import { buildSettleApproveTx, describeSettlementOp, settlementView } from '../../runtime/financial/manage';
-const moneyOf = (tokenId: number, amount: bigint): string => {
-	const meta = getTokenMeta(tokenId);
-	return `${formatMoney(amount, meta.decimals)} ${meta.symbol}`;
-};
+import {
+	buildSettleApproveTx,
+	describeSettlementOp,
+	formatSettlementAmount,
+	settlementView,
+	unverifiedSettlementTokenIds,
+} from '../../runtime/financial/manage';
 
 /**
  * Settlement workspace on this account: who proposed, who signed, and the one
@@ -19,12 +20,22 @@ const moneyOf = (tokenId: number, amount: bigint): string => {
 export function SettlementCard({ account, wallet }: { account: AccountView; wallet: WalletView }) {
 	const toast = useApp(s => s.toast);
 	const commandReady = useApp(s => s.commandReady);
+	const tokenCatalog = useApp(s => s.tokenCatalog);
 	const [busy, setBusy] = useState(false);
 	const view = settlementView(account.doc, account.isLeft);
 	if (!view) return null;
 
+	const unverifiedTokens = unverifiedSettlementTokenIds(view.ops, tokenCatalog);
+	const metadataVerified = unverifiedTokens.length === 0;
+	const moneyOf = (tokenId: number, amount: bigint): string =>
+		formatSettlementAmount(tokenId, amount, tokenCatalog, formatMoney);
+
 	const sign = async (): Promise<void> => {
 		if (!wallet.signerId) return;
+		if (!metadataVerified) {
+			toast(`Token metadata unavailable from Depository for token(s): ${unverifiedTokens.join(', ')}`, 'danger');
+			return;
+		}
 		setBusy(true);
 		try {
 			await sendEntityTxs(wallet.entityId, wallet.signerId, [buildSettleApproveTx(account.counterpartyId, view.workspaceHash)]);
@@ -69,8 +80,13 @@ export function SettlementCard({ account, wallet }: { account: AccountView; wall
 					{view.memo}
 				</p>
 			) : null}
+			{!metadataVerified ? (
+				<p className="note" role="alert" style={{ marginTop: 8 }}>
+					Token metadata unavailable from Depository for token(s): {unverifiedTokens.join(', ')}. Signing is disabled until token decimals are verified.
+				</p>
+			) : null}
 			{view.phase === 'awaiting_you' ? (
-				<button type="button" className="btn primary" style={{ marginTop: 12 }} disabled={busy || !wallet.signerId || !commandReady} onClick={() => void sign()} data-testid="settlement-sign">
+				<button type="button" className="btn primary" style={{ marginTop: 12 }} disabled={busy || !wallet.signerId || !commandReady || !metadataVerified} onClick={() => void sign()} data-testid="settlement-sign">
 					<Icon name="check" size={15} />
 					{busy ? 'Signing…' : 'Sign settlement'}
 				</button>

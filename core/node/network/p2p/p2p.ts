@@ -1256,13 +1256,23 @@ export class RuntimeP2P {
     return this.fetchProfilesWithRetry([]);
   }
 
-  /** Wait locally for the relay-open seed page; never emits a retry request. */
-  async waitForSeedProfiles(entityIds: readonly string[], timeoutMs: number): Promise<boolean> {
+  /** Wait locally for the relay-open seed page; when routing outputs, trigger bounded prefetch for missing peers. */
+  async waitForSeedProfiles(
+    entityIds: readonly string[],
+    timeoutMs: number,
+    prefetchMissing = false,
+  ): Promise<boolean> {
     const required = uniqueTransportValues(entityIds.map(normalizeId)).filter(Boolean);
     if (required.length === 0) return true;
     const deadline = Date.now() + timeoutMs;
+    let prefetchTriggered = false;
     while (Date.now() < deadline) {
-      if (required.every(entityId => this.hasProfileForEntity(entityId))) return true;
+      const missing = required.filter(entityId => !this.hasProfileForEntity(entityId));
+      if (missing.length === 0) return true;
+      if (prefetchMissing && !prefetchTriggered && this.getActiveClient()) {
+        prefetchTriggered = true;
+        this.scheduleProfilePrefetch(missing);
+      }
       if (!(await this.waitForActiveDelay(Math.min(20, Math.max(1, deadline - Date.now()))))) return false;
     }
     return required.every(entityId => this.hasProfileForEntity(entityId));
@@ -1291,7 +1301,7 @@ export class RuntimeP2P {
   async bootstrapEntityRoutes(entityIds: readonly string[], timeoutMs: number): Promise<boolean> {
     const normalized = uniqueTransportValues(entityIds.map(normalizeId)).filter(Boolean);
     const deadline = Date.now() + timeoutMs;
-    if (!(await this.waitForSeedProfiles(normalized, Math.max(1, deadline - Date.now())))) return false;
+    if (!(await this.waitForSeedProfiles(normalized, Math.max(1, deadline - Date.now()), true))) return false;
     this.prepareEntityRoutes(normalized);
     while (Date.now() < deadline) {
       if (this.prepareEntityRoutes(normalized)) return true;
