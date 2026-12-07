@@ -17,6 +17,7 @@ import {
   getCrossJurisdictionPrivateSeed,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../core/extensions/cross-j';
+import { CROSS_J_LEG_MARGIN } from '../../../core/extensions/cross-j/deadlines';
 import { getStaticSwapTokenDimensions } from '../../../core/books/swap/types';
 import { appendDefaultProposerCrossJMaterializations } from '../../../core/entity/transition/cross-j-proposer-materialization';
 import {
@@ -365,7 +366,7 @@ export const executeCrossJEntityKindsGroupD = async () => {
     status: 'resting',
     expiresAt: NOW - 1,
     sourcePull: { ...resting.sourcePull!, deadline: Math.floor((NOW - 1) / 1000) },
-    targetPull: { ...resting.targetPull!, deadline: Math.floor((NOW - 1) / 1000) + 233 },
+    targetPull: { ...resting.targetPull!, deadline: Math.floor((NOW - 1) / 1000) + CROSS_J_LEG_MARGIN },
   });
   const sweepState = state(SOURCE_HUB, SOURCE_HUB_SIGNER, SOURCE_USER, expiredRoute);
   addPull(sweepState, SOURCE_USER, expiredRoute, 'source');

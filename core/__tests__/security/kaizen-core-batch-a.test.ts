@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { asTokenId } from '../../protocol/units';
 import { BLOCKCHAIN, TIMING } from '../../config/constants';
@@ -243,9 +244,10 @@ describe('kaizen core batch A (800+/1000 regressions)', () => {
   });
 
   test('TS and Rust share identical cross-j deadline margin and zero credit request cap constants', () => {
-    const rustCrossJ = readFileSync('rscore/crates/engine/src/cross_j_route.rs', 'utf8');
-    const rustTokens = readFileSync('rscore/crates/protocol/src/tokens.rs', 'utf8');
-    const rustCreditRequest = readFileSync('rscore/crates/entity-kernel/src/account/credit_request.rs', 'utf8');
+    const repoRoot = join(import.meta.dir, '../../..');
+    const rustCrossJ = readFileSync(join(repoRoot, 'rscore/crates/engine/src/cross_j_route.rs'), 'utf8');
+    const rustTokens = readFileSync(join(repoRoot, 'rscore/crates/protocol/src/tokens.rs'), 'utf8');
+    const rustCreditRequest = readFileSync(join(repoRoot, 'rscore/crates/entity-kernel/src/account/credit_request.rs'), 'utf8');
 
     expect(CROSS_J_LEG_MARGIN).toBe(3600);
     expect(rustCrossJ).toContain('pub const CROSS_J_LEG_MARGIN: u64 = 3600;');

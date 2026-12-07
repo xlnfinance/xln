@@ -113,7 +113,7 @@ const STATE_TYPES: readonly StateType[] = [
     deferred: false,
     tests: [
       'waits the signed window for a newer Pull proof and settles only registry evidence',
-      'settles pulls only from role-windowed records of this dispute',
+      'settles pulls only from evidence within signed absolute deadlines',
     ],
   },
   {

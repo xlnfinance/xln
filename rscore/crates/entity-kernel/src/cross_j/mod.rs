@@ -5724,7 +5724,7 @@ mod tests {
         set(
             &mut target,
             "deadline",
-            number(61 + 232, kind, "DEADLINE").unwrap(),
+            number(61 + 3599, kind, "DEADLINE").unwrap(),
         )
         .unwrap();
         set(&mut prepared, "targetPull", target).unwrap();
@@ -5931,7 +5931,7 @@ mod tests {
                     ("pullId", string("target-pull")),
                     (
                         "deadline",
-                        number(294, EntityTxKind::PrepareCrossJurisdictionSwap, "DEADLINE")
+                        number(3661, EntityTxKind::PrepareCrossJurisdictionSwap, "DEADLINE")
                             .unwrap(),
                     ),
                 ]),

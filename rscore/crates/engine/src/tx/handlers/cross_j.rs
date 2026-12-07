@@ -890,7 +890,7 @@ mod tests {
         ]);
         let target_pull = object(vec![
             ("pullId", text("pull-2")),
-            ("deadline", number(353).expect("deadline")),
+            ("deadline", number(3720).expect("deadline")),
             ("tokenId", number(2).expect("number")),
             ("amount", CanonicalValue::BigInt(20.into())),
             ("signedAmount", CanonicalValue::BigInt((-20).into())),
