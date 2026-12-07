@@ -3,6 +3,8 @@ import { formatEntityId } from '#lib/utils/format.ts';
 import { runtimeHttpOriginFromWsUrl } from '#lib/utils/runtime/wsUrl.ts';
 import type { VerifiedTokenMeta } from '../external-wallet-reader';
 import { requireTokenDecimals } from '../token-metadata';
+import type { PreparedSwapOrderLike } from './swap-order-math';
+import { prepareSwapOrderForDimensions, type SwapTokenDimensions } from '@xln/core/books/swap/types';
 
 import type {
   BookState,
@@ -330,8 +332,9 @@ export function crossOrderbookPairLabel(
   quoteTokenIdValue: number,
   quoteJurisdiction: string,
   tokenSymbol: TokenSymbolFormatter,
+  quoteTokenSymbol: TokenSymbolFormatter = tokenSymbol,
 ): string {
-  return `${tokenNetworkLabel(baseTokenIdValue, baseJurisdiction, tokenSymbol)} - ${tokenNetworkLabel(quoteTokenIdValue, quoteJurisdiction, tokenSymbol)}`;
+  return `${tokenNetworkLabel(baseTokenIdValue, baseJurisdiction, tokenSymbol)} - ${tokenNetworkLabel(quoteTokenIdValue, quoteJurisdiction, quoteTokenSymbol)}`;
 }
 
 export function entityInitials(entityIdValue: string, suppliedLabel = ''): string {
@@ -452,4 +455,86 @@ export function resolveSwapPanelDecimals(input: {
         : give
       : (findCatalogTokenDecimals(input.sourceCatalog, input.quoteTokenId) ?? input.previewDecimals(input.quoteTokenId));
   return { verifiedGive, verifiedWant, catalogReady, give, want, base, quote };
+}
+
+export function catalogTokenSymbol(
+  catalog: readonly VerifiedTokenMeta[] | null,
+  tokenIdValue: number,
+  isLive: boolean,
+  defaultSymbol: TokenSymbolFormatter,
+): string {
+  if (!Number.isFinite(tokenIdValue) || tokenIdValue <= 0) return defaultSymbol(tokenIdValue);
+  if (isLive) return findCatalogTokenSymbol(catalog, tokenIdValue) ?? `Token #${tokenIdValue}`;
+  return defaultSymbol(tokenIdValue);
+}
+
+export function catalogTokenAmount(
+  catalog: readonly VerifiedTokenMeta[] | null,
+  amount: bigint,
+  tokenIdValue: number,
+  isLive: boolean,
+  defaultDecimals: (tokenIdValue: number) => number,
+  formatFn: (amount: bigint, decimals: number) => string,
+): string {
+  if (isLive) {
+    const verified = findCatalogTokenDecimals(catalog, tokenIdValue);
+    return verified !== null ? formatFn(amount, verified) : `${amount.toString()} base units`;
+  }
+  const decimals = findCatalogTokenDecimals(catalog, tokenIdValue) ?? defaultDecimals(tokenIdValue);
+  return formatFn(amount, decimals);
+}
+
+export function prepareSwapOrderFromSnapshot(input: {
+  giveToken: number;
+  wantToken: number;
+  giveAmount: bigint;
+  wantAmount: bigint;
+  giveTokenDecimals: number;
+  wantTokenDecimals: number;
+  explicitPriceTicks: bigint | null;
+  crossSide?: 0 | 1 | undefined;
+  requantizeAtLimitPrice: (
+    giveToken: number,
+    wantToken: number,
+    giveAmount: bigint,
+    priceTicks: bigint,
+    dimensions: SwapTokenDimensions,
+  ) => PreparedSwapOrderLike | null;
+}): PreparedSwapOrderLike | null {
+  if (!Number.isFinite(input.giveToken) || !Number.isFinite(input.wantToken) || input.giveToken <= 0 || input.wantToken <= 0) return null;
+  if (input.giveAmount <= 0n || input.wantAmount <= 0n) return null;
+  const dimensions: SwapTokenDimensions = {
+    giveTokenDecimals: input.giveTokenDecimals,
+    wantTokenDecimals: input.wantTokenDecimals,
+    ...(input.crossSide !== undefined ? { side: input.crossSide } : {}),
+  };
+  if (input.explicitPriceTicks && input.explicitPriceTicks > 0n) {
+    const requantized = input.requantizeAtLimitPrice(
+      input.giveToken,
+      input.wantToken,
+      input.giveAmount,
+      input.explicitPriceTicks,
+      dimensions,
+    );
+    if (requantized && requantized.effectiveGive > 0n && requantized.effectiveWant > 0n) return requantized;
+  }
+  return prepareSwapOrderForDimensions(input.giveToken, input.wantToken, input.giveAmount, input.wantAmount, dimensions);
+}
+
+type SetupInputLike = {
+  entityInputs?: readonly { entityTxs?: readonly { type?: string; data?: unknown }[] | undefined }[] | undefined;
+} | null | undefined;
+
+export function assertPlannedCreditLimitWithinPreview(setupInput: SetupInputLike, previewedCreditLimit: bigint | null): void {
+  let maxPlanned: bigint | null = null;
+  for (const entry of setupInput?.entityInputs ?? []) {
+    for (const tx of entry.entityTxs ?? []) {
+      const data = (tx.data && typeof tx.data === 'object' ? tx.data : null) as { amount?: unknown; creditAmount?: unknown } | null;
+      const limit = tx.type === 'extendCredit' ? data?.amount : tx.type === 'openAccount' ? data?.creditAmount : null;
+      if (typeof limit === 'bigint' && (maxPlanned === null || limit > maxPlanned)) maxPlanned = limit;
+    }
+  }
+  if (maxPlanned !== null && maxPlanned > 0n && (previewedCreditLimit === null || maxPlanned > previewedCreditLimit)) {
+    throw new Error('Account capacity changed while preparing order. Review the updated credit limit before confirming.');
+  }
 }

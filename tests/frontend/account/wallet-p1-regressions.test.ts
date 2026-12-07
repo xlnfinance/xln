@@ -7,7 +7,17 @@ import { formatAmount, formatExactMoney } from '../../../ui/src/runtime/format';
 import { tokenCatalogMeta } from '../../../ui/src/runtime/financial/swap-assets/metadata';
 import { fetchExternalTokenCatalog, loadEntityTokenCatalog } from '../../../frontend/src/lib/components/Entity/external-wallet-reader';
 import { createSwapPanelCore } from '../../../frontend/src/lib/components/Entity/swap-panel-core';
-import { findCatalogTokenDecimals, findCatalogTokenSymbol, resolveSwapPanelDecimals } from '../../../frontend/src/lib/components/Entity/swap/swap-panel-helpers';
+import { getAssetUsdMicros } from '../../../frontend/src/lib/utils/assetPricing';
+import { validateSwapForm } from '../../../frontend/src/lib/components/Entity/swap/swap-order-math';
+import {
+  assertPlannedCreditLimitWithinPreview,
+  catalogTokenAmount,
+  catalogTokenSymbol,
+  findCatalogTokenDecimals,
+  findCatalogTokenSymbol,
+  prepareSwapOrderFromSnapshot,
+  resolveSwapPanelDecimals,
+} from '../../../frontend/src/lib/components/Entity/swap/swap-panel-helpers';
 import { buildRemoteRuntimeRecoveryPeerSources } from '../../../frontend/src/lib/utils/onboarding/remoteRuntimeRecovery';
 
 describe('wallet P1 regressions', () => {
@@ -360,8 +370,11 @@ describe('wallet P1 regressions', () => {
     expect(swapPanel).toContain('Order parameters changed while verifying token metadata');
     expect(swapPanel).toContain('if (activeIsLive && !swapCatalogReady) return;');
     expect(swapPanel).toContain('failedJurisdictionCatalogUntil');
-    expect(swapPanel).toContain('${amount.toString()} base units');
-    expect(swapPanel).toContain('`Token #${tokenIdValue}`');
+    const swapHelpers = readFileSync('frontend/src/lib/components/Entity/swap/swap-panel-helpers.ts', 'utf8');
+    expect(swapHelpers).toContain('${amount.toString()} base units');
+    expect(swapHelpers).toContain('`Token #${tokenIdValue}`');
+    expect(swapPanel).toContain('catalogTokenAmount');
+    expect(swapPanel).toContain('catalogTokenSymbol');
     expect(swapPanel).not.toContain('sourceTokenCatalog ?? await loadSwapCatalog');
     expect(swapPanel).not.toContain('targetTokenCatalog ?? await loadSwapCatalog');
   });
@@ -472,5 +485,120 @@ describe('wallet P1 regressions', () => {
       if (!prevStorage) delete (globalThis as { localStorage?: Storage }).localStorage;
       if (!prevDocument) delete (globalThis as { document?: Document }).document;
     }
+  });
+
+  test('LendingRepay and LendingPanel keep blank full repayment available without Depository metadata while blocking partial amounts', () => {
+    const reactLendingRepay = readFileSync('ui/src/components/LendingRepay.tsx', 'utf8');
+    expect(reactLendingRepay).toContain('const isPartial = amount.trim().length > 0;');
+    expect(reactLendingRepay).toContain('const inputDisabled = baseDisabled || (!tokenMetadataVerified && !isPartial);');
+    expect(reactLendingRepay).toContain('const buttonDisabled = baseDisabled || (isPartial && !tokenMetadataVerified);');
+    expect(reactLendingRepay).toContain('const maximum = isPartial ? parseAmount(amount, meta.decimals) : undefined;');
+
+    const svelteLendingPanel = readFileSync('frontend/src/lib/components/Entity/lending/LendingPanel.svelte', 'utf8');
+    expect(svelteLendingPanel).toContain('const loanMeta = value ? catalogTokens?.find(token => token.tokenId === loan.tokenId) ?? null : null;');
+    expect(svelteLendingPanel).toContain('if (value && !loanMeta) throw new Error(`LENDING_TOKEN_METADATA_REQUIRED:${loan.tokenId}`);');
+    expect(svelteLendingPanel).toContain('disabled={busy || !isLendingLoanRepayable(loan) || (!catalogTokens?.some(token => token.tokenId === loan.tokenId) && !repayAmounts[loan.loanId]?.trim())}');
+    expect(svelteLendingPanel).toContain('disabled={!isLive || busy || !isLendingLoanRepayable(loan) || (Boolean(repayAmounts[loan.loanId]?.trim()) && !catalogTokens?.some(token => token.tokenId === loan.tokenId))}');
+  });
+
+  test('assetPricing maps WTRX to TRX and swap-order-math treats unpriced token pairs as null instead of zero USD', () => {
+    expect(getAssetUsdMicros('WTRX')).toBe(getAssetUsdMicros('TRX'));
+    expect(getAssetUsdMicros('WTRX')).toBeGreaterThan(0n);
+    expect(getAssetUsdMicros('UNKNOWN_ASSET')).toBe(0n);
+
+    const core = createSwapPanelCore({
+      getRuntime: () => null,
+      getActiveOffers: () => [],
+      getTokenDecimals: () => 6,
+      tokenSymbol: (id) => (id === 2 ? 'WTRX' : `UNK${id}`),
+    });
+    expect(core.computeOrderNotionalUsd('sell-base', 2, 99, 10_000_000n, 5_000_000n, {
+      giveDecimals: 6,
+      wantDecimals: 6,
+      giveSymbol: 'WTRX',
+      wantSymbol: 'UNK99',
+    })).toBeGreaterThan(0);
+    expect(core.computeOrderNotionalUsd('sell-base', 98, 99, 10_000_000n, 5_000_000n, {
+      giveDecimals: 6,
+      wantDecimals: 6,
+      giveSymbol: 'UNK98',
+      wantSymbol: 'UNK99',
+    })).toBeNull();
+
+    const baseValidationInput = {
+      isLive: true,
+      entityId: '0x1111111111111111111111111111111111111111',
+      counterpartyId: '0x2222222222222222222222222222222222222222',
+      accountIds: ['0x2222222222222222222222222222222222222222'],
+      giveToken: 98,
+      wantToken: 99,
+      giveAmount: 1_000_000n,
+      limitPriceTicks: 10_000n,
+      wantAmount: 1_000_000n,
+      wantTokenPresentInAccount: true,
+      availableGiveCapacity: 10_000_000n,
+      availableWantInCapacity: 10_000_000n,
+      formattedAvailableGive: '10 UNK98',
+      formattedAvailableWantIn: '10 UNK99',
+      referencePriceTicks: null,
+    };
+    expect(validateSwapForm({ ...baseValidationInput, notionalUsd: null })).toBe('');
+    expect(validateSwapForm({ ...baseValidationInput, notionalUsd: 0.0001 })).toContain('minimum is $');
+  });
+
+  test('swap-panel-helpers and SwapPanel fail closed unverified live renders and enforce double snapshot drift checks', () => {
+    const catalog = [{ tokenId: asTokenId(1), symbol: 'USDC', name: 'USD Coin', decimals: asTokenDecimals(6) }];
+    expect(catalogTokenSymbol(catalog, 1, true, () => 'SIM')).toBe('USDC');
+    expect(catalogTokenSymbol(catalog, 7, true, () => 'SIM')).toBe('Token #7');
+    expect(catalogTokenSymbol(null, 7, false, () => 'SIM7')).toBe('SIM7');
+
+    const fmt = (amount: bigint, decimals: number) => `${amount.toString()}d${decimals}`;
+    expect(catalogTokenAmount(catalog, 1_000n, 1, true, () => 18, fmt)).toBe('1000d6');
+    expect(catalogTokenAmount(catalog, 1_000n, 7, true, () => 18, fmt)).toBe('1000 base units');
+    expect(catalogTokenAmount(null, 1_000n, 7, false, () => 18, fmt)).toBe('1000d18');
+
+    const prepared = prepareSwapOrderFromSnapshot({
+      giveToken: 1,
+      wantToken: 2,
+      giveAmount: 1_000_000n,
+      wantAmount: 1_000_000_000_000_000_000n,
+      giveTokenDecimals: 6,
+      wantTokenDecimals: 18,
+      explicitPriceTicks: 10_000n,
+      requantizeAtLimitPrice: (_g, _w, giveAmount, priceTicks) => ({
+        priceTicks,
+        effectiveGive: giveAmount,
+        effectiveWant: 1_000_000_000_000_000_000n,
+        unspentGiveAmount: 0n,
+      }),
+    });
+    expect(prepared).toMatchObject({ priceTicks: 10_000n, effectiveGive: 1_000_000n });
+    expect(prepareSwapOrderFromSnapshot({
+      giveToken: 1,
+      wantToken: 2,
+      giveAmount: 0n,
+      wantAmount: 1n,
+      giveTokenDecimals: 6,
+      wantTokenDecimals: 18,
+      explicitPriceTicks: 10_000n,
+      requantizeAtLimitPrice: () => null,
+    })).toBeNull();
+
+    expect(() => assertPlannedCreditLimitWithinPreview({
+      entityInputs: [{ entityTxs: [{ type: 'extendCredit', data: { amount: 200n } }] }],
+    }, 100n)).toThrow('Account capacity changed while preparing order.');
+    expect(() => assertPlannedCreditLimitWithinPreview({
+      entityInputs: [{ entityTxs: [{ type: 'openAccount', data: { creditAmount: 100n } }] }],
+    }, 100n)).not.toThrow();
+
+    const swapPanel = readFileSync('frontend/src/lib/components/Entity/swap/SwapPanel.svelte', 'utf8');
+    expect(swapPanel).toContain('activeIsLive && !swapCatalogReady ? 0n : parseDecimalAmountToBigInt');
+    expect(swapPanel).toContain('if (activeIsLive && swapDecimals.verifiedWant === null) return \'\';');
+    expect(swapPanel).toContain('(!activeIsLive || swapDecimals.verifiedGive !== null)');
+    expect(swapPanel).toContain('function applyOrderPercent(percent: number, markUserEdit = true) {\n  if (activeIsLive && !swapCatalogReady) return;');
+    expect(swapPanel).toContain('cacheJurisdictionCatalog(submitted.sourceJurisdictionRef, sourceCatalog);');
+    expect(swapPanel.split('assertSnapshotCurrent();').length).toBe(3);
+    expect(swapPanel).toContain('tokenSymbol={liveTokenSymbol}');
+    expect(swapPanel).toContain('formatAmount={formatSourceAmount}');
   });
 });

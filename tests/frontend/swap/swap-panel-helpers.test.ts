@@ -386,12 +386,12 @@ describe('swap panel helpers', () => {
     expect(resolverSlice).toContain('resolveProjectedSignerId(entityId)');
     expect(resolverSlice).not.toContain("throw new Error('XLN environment not ready')");
     expect(placeSlice).toContain('resolveSwapLogicalClock(committedSourceReplica)');
-    expect(placeSlice).toContain('readCommittedEntityReplica(sourceEntityId)');
+    expect(placeSlice).toContain('readCommittedEntityReplica(submitted.sourceEntityId)');
     expect(placeSlice).toContain('activeXlnFunctions.planSwapCommand({');
     expect(placeSlice).toContain('await submitRuntimeInput(commandPlan.targetSetupInput)');
     expect(placeSlice).toContain('await submitActiveCrossJurisdictionIntent(commandPlan.crossJurisdictionIntent, {');
     expect(placeSlice).toContain('waitForTargetReady: commandPlan.targetSetupInput !== null');
-    expect(placeSlice).toContain('await prewarmCounterpartyProfiles(runtimeEnv, [targetRoute.targetHubEntityId])');
+    expect(placeSlice).toContain('await prewarmCounterpartyProfiles(runtimeEnv, [submitted.targetRoute.targetHubEntityId])');
     expect(placeSlice).not.toContain("throw new Error('XLN environment not ready')");
     expect(placeSlice).not.toContain('env.timestamp');
     expect(placeSlice).not.toContain('env.height');
@@ -409,7 +409,7 @@ describe('swap panel helpers', () => {
       Bun.file('frontend/src/lib/components/Entity/swap/SwapTicket.svelte').text(),
     ]);
 
-    expect(panel).toContain('$: giveAmount = parseDecimalAmountToBigInt(orderAmountInput, giveTokenDecimals);');
+    expect(panel).toContain('parseDecimalAmountToBigInt(orderAmountInput, giveTokenDecimals)');
     expect(panel).toContain('function handleOrderAmountInput(value: string): void');
     expect(panel).toContain('orderAmountInput = autoSelection.amountInput;');
     expect(panel).toContain('function computeOrderAmountSelection(percent: number)');

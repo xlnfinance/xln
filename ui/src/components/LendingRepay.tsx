@@ -23,12 +23,15 @@ export function LendingRepay({
   if (!isLendingLoanRepayable(loan)) return null;
   const meta = getTokenMeta(loan.tokenId, tokenCatalog);
   const tokenMetadataVerified = meta.verified === true;
-  const disabled = busy || !wallet.signerId || !commandReady || !tokenMetadataVerified;
+  const isPartial = amount.trim().length > 0;
+  const baseDisabled = busy || !wallet.signerId || !commandReady;
+  const inputDisabled = baseDisabled || (!tokenMetadataVerified && !isPartial);
+  const buttonDisabled = baseDisabled || (isPartial && !tokenMetadataVerified);
   const repay = async () => {
-    if (disabled || !tokenMetadataVerified) return;
+    if (buttonDisabled) return;
     setBusy(true);
     try {
-      const maximum = amount.trim() ? parseAmount(amount, meta.decimals) : undefined;
+      const maximum = isPartial ? parseAmount(amount, meta.decimals) : undefined;
       await sendEntityTxs(wallet.entityId, wallet.signerId, [buildLendingRepayTx(loan, wallet.entityId, maximum)]);
       setAmount('');
       toast('Repayment sent');
@@ -48,17 +51,17 @@ export function LendingRepay({
           inputMode="decimal"
           placeholder="Full balance"
           value={amount}
-          disabled={disabled}
+          disabled={inputDisabled}
           onChange={event => setAmount(event.target.value)}
           data-testid="lending-repay-amount"
         />
       </label>
       <p className="note">Interest first, then principal. Leave blank to repay the full balance.</p>
-      {!tokenMetadataVerified && <p className="note" role="alert">Token metadata unavailable from Depository for token #{loan.tokenId}.</p>}
+      {!tokenMetadataVerified && <p className="note" role="alert">Token metadata unavailable from Depository for token #{loan.tokenId}. Blank amount repays full loan using committed terms.</p>}
       <button
         type="button"
         className="btn ghost sm"
-        disabled={disabled}
+        disabled={buttonDisabled}
         onClick={() => void repay()}
         data-testid="lending-repay"
       >

@@ -3,7 +3,7 @@ import { requantizeRemainingSwapAtPriceForDimensions, type SwapTokenDimensions }
 import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
 
 import type { FrontendXlnFunctions } from '#lib/stores/xlnStore.ts';
-import { amountToUsd } from '#lib/utils/assetPricing.ts';
+import { amountToUsd, getAssetUsdMicros } from '#lib/utils/assetPricing.ts';
 import type { AccountCapacityView, ReceiveCapacityPlan } from '@xln/core/node/api/public/runtime-module';
 import {
   defaultAccountDisputeConfigForRoleEvidence,
@@ -306,14 +306,28 @@ export const createSwapPanelCore = (deps: SwapPanelCoreDeps) => {
     effectiveGiveAmount: bigint,
     effectiveWantAmount: bigint,
     overrides?: { giveDecimals?: number; wantDecimals?: number; giveSymbol?: string; wantSymbol?: string },
-  ): number {
-    if (mode === 'sell-base') {
-      return amountToUsd(effectiveWantAmount, overrides?.wantDecimals ?? getTokenDecimals(wantTokenValue), overrides?.wantSymbol ?? tokenSymbol(wantTokenValue));
+  ): number | null {
+    if (mode === 'none') return null;
+    const giveSymbol = overrides?.giveSymbol ?? tokenSymbol(giveTokenValue);
+    const wantSymbol = overrides?.wantSymbol ?? tokenSymbol(wantTokenValue);
+    const giveDecimals = overrides?.giveDecimals ?? getTokenDecimals(giveTokenValue);
+    const wantDecimals = overrides?.wantDecimals ?? getTokenDecimals(wantTokenValue);
+    const legs =
+      mode === 'sell-base'
+        ? [
+            { amount: effectiveWantAmount, decimals: wantDecimals, symbol: wantSymbol },
+            { amount: effectiveGiveAmount, decimals: giveDecimals, symbol: giveSymbol },
+          ]
+        : [
+            { amount: effectiveGiveAmount, decimals: giveDecimals, symbol: giveSymbol },
+            { amount: effectiveWantAmount, decimals: wantDecimals, symbol: wantSymbol },
+          ];
+    for (const leg of legs) {
+      if (getAssetUsdMicros(leg.symbol) > 0n) {
+        return amountToUsd(leg.amount, leg.decimals, leg.symbol);
+      }
     }
-    if (mode === 'buy-base') {
-      return amountToUsd(effectiveGiveAmount, overrides?.giveDecimals ?? getTokenDecimals(giveTokenValue), overrides?.giveSymbol ?? tokenSymbol(giveTokenValue));
-    }
-    return 0;
+    return null;
   }
 
   function computeSwapPriceTicksSafe(

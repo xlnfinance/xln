@@ -223,10 +223,10 @@
     await send(buildLendingBorrowTx({ hubEntityId: hubId, tokenId, amount: principal, termId, maxInterestBps: Number(maxRate), maxLateMs: loanLateMs }));
   }
   async function repay(loan: LendingLoan) {
-    const loanMeta = catalogTokens?.find(token => token.tokenId === loan.tokenId) ?? null;
-    if (!loanMeta) throw new Error(`LENDING_TOKEN_METADATA_REQUIRED:${loan.tokenId}`);
     const value = repayAmounts[loan.loanId]?.trim();
-    await send(buildLendingRepayTx(loan, entityId, value ? parseAmount(value, asTokenDecimals(loanMeta.decimals)) : undefined));
+    const loanMeta = value ? catalogTokens?.find(token => token.tokenId === loan.tokenId) ?? null : null;
+    if (value && !loanMeta) throw new Error(`LENDING_TOKEN_METADATA_REQUIRED:${loan.tokenId}`);
+    await send(buildLendingRepayTx(loan, entityId, value ? parseAmount(value, asTokenDecimals(loanMeta!.decimals)) : undefined));
     repayAmounts = { ...repayAmounts, [loan.loanId]: '' };
   }
   function formatTokenOption(tokens: VerifiedTokenMeta[] | null, id: number): string {
@@ -286,8 +286,8 @@
   {#each state?.loans.filter(loan => loan.borrowerEntityId === entityId) ?? [] as loan (loan.loanId)}
     <article data-testid="lending-loan-row"><p>{formatMoney(loan.principalAmount, loan.tokenId)} · {loan.status} · due {new Date(loan.dueAt).toLocaleString()}</p>
       <p>Repaid {formatMoney(loan.repaidAmount, loan.tokenId)} of {formatMoney(loan.repaymentAmount, loan.tokenId)}.</p>
-      <label>Repayment amount (blank for full repayment) <input data-testid="lending-repay-amount" inputmode="decimal" bind:value={repayAmounts[loan.loanId]} disabled={busy || !isLendingLoanRepayable(loan)} /></label>
-      <button data-testid="lending-repay-submit" disabled={!isLive || busy || !isLendingLoanRepayable(loan) || !catalogTokens?.some(token => token.tokenId === loan.tokenId)} on:click={() => action(() => repay(loan))}>Repay</button>
+      <label>Repayment amount (blank for full repayment) <input data-testid="lending-repay-amount" inputmode="decimal" bind:value={repayAmounts[loan.loanId]} disabled={busy || !isLendingLoanRepayable(loan) || (!catalogTokens?.some(token => token.tokenId === loan.tokenId) && !repayAmounts[loan.loanId]?.trim())} /></label>
+      <button data-testid="lending-repay-submit" disabled={!isLive || busy || !isLendingLoanRepayable(loan) || (Boolean(repayAmounts[loan.loanId]?.trim()) && !catalogTokens?.some(token => token.tokenId === loan.tokenId))} on:click={() => action(() => repay(loan))}>Repay</button>
     </article>
   {/each}
 </section>

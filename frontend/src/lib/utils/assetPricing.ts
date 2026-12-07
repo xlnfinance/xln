@@ -6,7 +6,7 @@ import { CATALOG_TOKENS } from '@xln/core/jurisdiction/machine/config/default-to
 // swap look like it grew the balance. Native ETH is valued as WETH.
 export function getAssetUsdMicros(symbol: string): bigint {
   const normalized = String(symbol || '').trim().toUpperCase();
-  const lookup = normalized === 'ETH' ? 'WETH' : normalized;
+  const lookup = normalized === 'ETH' ? 'WETH' : normalized === 'WTRX' ? 'TRX' : normalized;
   return CATALOG_TOKENS.find(token => token.symbol === lookup)?.usdMicros ?? 0n;
 }
 
