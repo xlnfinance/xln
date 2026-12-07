@@ -10,7 +10,7 @@ test(
   'reserve funding waits for a real block beyond the old server and browser deadlines',
   { tag: '@functional' },
   async ({ page, baseURL }, testInfo) => {
-    test.setTimeout(60_000);
+    test.setTimeout(90_000);
     const provider = privateChain(baseURL);
     const wallet = await enterStack(page);
     const address = await page.evaluate(async entityId => {

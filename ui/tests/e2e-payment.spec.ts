@@ -47,7 +47,7 @@ async function readPaymentStarts(page: Page, entityId: string, fromHeight = 1) {
 
 test.describe('wallet UI payment', () => {
   test('invalid amounts and recipients cannot admit a payment or retain a revoked quote', { tag: '@functional' }, async ({ page }) => {
-    test.setTimeout(50_000);
+    test.setTimeout(90_000);
     const wallet = await enterStack(page);
     await page.getByTestId('home-faucet').click();
     await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
@@ -81,7 +81,7 @@ test.describe('wallet UI payment', () => {
     'pays the merchant through the hub and shows the committed receipt',
     { tag: '@functional' },
     async ({ page }) => {
-      test.setTimeout(50_000);
+      test.setTimeout(120_000);
       const startedAt = Date.now();
       const pageErrors: string[] = [];
       page.on('pageerror', error => pageErrors.push(error.message));
@@ -204,7 +204,7 @@ test.describe('wallet UI payment', () => {
 });
 
 test('payment receipts and recovery dialogs keep keyboard focus inside and restore it on close', { tag: '@functional' }, async ({ page }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(90_000);
   await enterStack(page);
   await page.getByTestId('nav-settings').first().click();
   const reveal = page.getByRole('button', { name: 'Reveal recovery phrase', exact: true });

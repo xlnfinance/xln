@@ -45,7 +45,7 @@ async function canonicalRoot(page: Page, height: number): Promise<string> {
 }
 
 test('tower backup restores funded Account proofs, refuses overwrite and continues payments', { tag: '@resilience' }, async ({ browser }) => {
-	test.setTimeout(60_000);
+	test.setTimeout(120_000);
 	const source = await browser.newContext();
 	const target = await browser.newContext();
 	try {

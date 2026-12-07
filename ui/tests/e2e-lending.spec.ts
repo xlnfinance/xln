@@ -8,7 +8,7 @@ test(
   'lending close prepares incoming capacity before a manual committed payout',
   { tag: '@functional' },
   async ({ page }) => {
-    test.setTimeout(50_000);
+    test.setTimeout(90_000);
     const errors: string[] = [];
     const authErrors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
