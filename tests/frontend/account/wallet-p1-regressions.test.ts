@@ -889,6 +889,15 @@ describe('wallet P1 regressions', () => {
     const xlnStore = readFileSync('frontend/src/lib/stores/xlnStore.ts', 'utf8');
     expect(xlnStore).toContain('assertExpectedRuntimeSession');
     expect(xlnStore).toContain("throw new Error('RUNTIME_SESSION_CHANGED');");
+    expect(xlnStore).toContain('return routeRuntimeInput(xln, env, input, commandOptions, session);');
+    expect(xlnStore).toContain('const expectedSendAdapter = session.expectedAdapter !== undefined ? session.expectedAdapter : adapter;');
+    expect(xlnStore).toContain('await runtimeAdapterSend(input, { commandId: receipt.commandId }, expectedSendAdapter);');
+    expect(xlnStore).toContain('if (currentLiveEnv && currentLiveEnv !== runtimeEnv) {\n        throw new Error(\'RUNTIME_SESSION_CHANGED\');');
+
+    const creditRequest = readFileSync('ui/src/runtime/credit-officer/request.ts', 'utf8');
+    const prePostIdx = creditRequest.indexOf("await transport.postJson('/api/credit-officer/approve', proof)");
+    expect(prePostIdx).toBeGreaterThan(0);
+    expect(creditRequest.slice(0, prePostIdx)).toContain('transport.assertCurrent?.();');
 
     const bankPolicy = readFileSync('ui/src/components/BankLendingPolicy.tsx', 'utf8');
     expect(bankPolicy).toContain('getTokenMeta(tokenId, tokenCatalog)');
@@ -1013,6 +1022,46 @@ describe('wallet P1 regressions', () => {
     } finally {
       if (!prevStorage) delete (globalThis as { localStorage?: Storage }).localStorage;
       if (!prevDocument) delete (globalThis as { document?: Document }).document;
+    }
+  });
+
+  test('runtimeAdapterSend rejects when active Runtime adapter changes before dispatch', async () => {
+    const {
+      connectRuntimeAdapter,
+      disconnectRuntimeAdapter,
+      runtimeAdapterSend,
+    } = await import('../../../frontend/src/lib/stores/runtimeControllerStore');
+    const sendsA: unknown[] = [];
+    const sendsB: unknown[] = [];
+    const makeStubAdapter = (runtimeId: string, log: unknown[]) => ({
+      mode: 'embedded' as const,
+      runtimeId,
+      status: 'connected' as const,
+      authLevel: 'admin' as const,
+      currentHeight: 1,
+      commandReady: true,
+      commandReadyReason: null,
+      connect: async () => {},
+      disconnect: () => {},
+      onStatus: () => () => {},
+      onChange: () => () => {},
+      send: async (input: unknown) => {
+        log.push(input);
+        return { accepted: true, height: 1, commandId: 'c1', commandSequence: 1 };
+      },
+    });
+    const adapterA = makeStubAdapter('rt-a', sendsA);
+    const adapterB = makeStubAdapter('rt-b', sendsB);
+    try {
+      await connectRuntimeAdapter({ mode: 'embedded' } as never, { createEmbeddedAdapter: async () => adapterA as never });
+      await connectRuntimeAdapter({ mode: 'embedded' } as never, { createEmbeddedAdapter: async () => adapterB as never });
+      await expect(
+        runtimeAdapterSend({ runtimeTxs: [], entityInputs: [] }, {}, adapterA as never),
+      ).rejects.toThrow('RUNTIME_SESSION_CHANGED');
+      expect(sendsA).toHaveLength(0);
+      expect(sendsB).toHaveLength(0);
+    } finally {
+      disconnectRuntimeAdapter();
     }
   });
 });

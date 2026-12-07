@@ -3,12 +3,13 @@ import { asTokenDecimals } from '@xln/core/account/tx/units';
 import type { AccountState } from '@xln/core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '@xln/core/node/api/runtime-adapter/types';
 import type { LendingBankTerms } from '@xln/core/types/finance/lending';
+import { requestCreditFacility } from '../credit-officer/request';
 import { submitLendingOrder, type LendingAppSnapshot, type LendingSubmitDeps, type LendingSubmitParams } from './lending-submit';
 
 const SHARED_DEPOSITORY = '0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0';
-const ENTITY_ID = '0x0000000000000000000000000000000000000001';
+const ENTITY_ID = '0x0000000000000000000000000000000000000000000000000000000000000001';
 const SIGNER_ID = '0x1111111111111111111111111111111111111111';
-const HUB_ID = '0x0000000000000000000000000000000000000002';
+const HUB_ID = '0x0000000000000000000000000000000000000000000000000000000000000002';
 
 function makeFixture(chainId = 31337) {
   const adapterA = { runtimeId: 'runtime-a' } as unknown as RuntimeAdapter;
@@ -192,6 +193,89 @@ describe('submitLendingOrder cross-runtime and domain guards', () => {
     fx.setAdapter(fx.adapterB);
 
     await expect(submission).rejects.toThrow('Runtime session changed before submission');
+    expect(fx.sendCalls).toHaveLength(0);
+  });
+
+  test('aborts before POST /api/credit-officer/approve when Runtime switches during proof-of-work', async () => {
+    const fx = makeFixture(31337);
+    const enteredSolve = Promise.withResolvers<void>();
+    const proofGate = Promise.withResolvers<Parameters<NonNullable<LendingSubmitDeps['solveProof']>>[0]>();
+    let postCalls = 0;
+
+    fx.deps.requestCreditFacility = requestCreditFacility;
+    fx.deps.getJson = async (path: string) => {
+      if (path === '/api/credit-officer/status') return { success: true, enabled: true };
+      if (path === '/api/credit-officer/challenge') return { success: true, day: '2026-12-07', bits: 4 };
+      throw new Error(`UNEXPECTED_GET:${path}`);
+    };
+    fx.deps.solveProof = async () => {
+      enteredSolve.resolve();
+      return proofGate.promise;
+    };
+    fx.deps.postJson = async () => {
+      postCalls += 1;
+      return { success: true, approved: true };
+    };
+
+    const submission = submitLendingOrder(fx.params, fx.deps);
+    await enteredSolve.promise;
+    fx.setAdapter(fx.adapterB);
+    proofGate.resolve({
+      hubEntityId: HUB_ID,
+      borrowerEntityId: ENTITY_ID,
+      tokenId: 1,
+      amount: '5000000',
+      termId: '1d',
+      day: '2026-12-07',
+      nonce: '1',
+    });
+
+    await expect(submission).rejects.toThrow('Runtime session changed before submission');
+    expect(postCalls).toBe(0);
+    expect(fx.counts()).toEqual({ fetchCount: 0, readAccountCount: 0 });
+    expect(fx.sendCalls).toHaveLength(0);
+  });
+
+  test('aborts before borrow dispatch if Runtime switches during waitFor facility commitment after approval', async () => {
+    const fx = makeFixture(31337);
+    const enteredWait = Promise.withResolvers<void>();
+    const waitGate = Promise.withResolvers<void>();
+    let postCalls = 0;
+
+    fx.deps.requestCreditFacility = requestCreditFacility;
+    fx.deps.getJson = async (path: string) => {
+      if (path === '/api/credit-officer/status') return { success: true, enabled: true };
+      if (path === '/api/credit-officer/challenge') return { success: true, day: '2026-12-07', bits: 4 };
+      throw new Error(`UNEXPECTED_GET:${path}`);
+    };
+    fx.deps.solveProof = async request => request;
+    fx.deps.postJson = async path => {
+      postCalls += 1;
+      expect(path).toBe('/api/credit-officer/approve');
+      return { success: true, approved: true };
+    };
+    fx.deps.fetchLendingState = async () => {
+      enteredWait.resolve();
+      await waitGate.promise;
+      return {
+        hubEntityId: HUB_ID,
+        savings: [],
+        requestId: null,
+        loans: [],
+        terms: [fx.params.bankTerms],
+        facilities: [],
+        requestStatus: null,
+        totals: { savingsPrincipal: 0n, loanPrincipal: 0n, activePrincipal: 0n },
+      };
+    };
+
+    const submission = submitLendingOrder(fx.params, fx.deps);
+    await enteredWait.promise;
+    fx.setAdapter(fx.adapterB);
+    waitGate.resolve();
+
+    await expect(submission).rejects.toThrow('Runtime session changed before submission');
+    expect(postCalls).toBe(1);
     expect(fx.sendCalls).toHaveLength(0);
   });
 

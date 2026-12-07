@@ -14,7 +14,7 @@ import {
 } from '@xln/core/node/api/public/runtime-module';
 import type { AccountRoleEvidence } from '@xln/core/account/config/dispute-config';
 import { resolveConfiguredApiBase, submitActiveCrossJurisdictionIntent, submitEntityInputs, submitRuntimeInput, xlnFunctions, xlnInstance } from '../../../stores/xlnStore';
-import { getRuntimeControllerAdapter, getRuntimeControllerConfig } from '../../../stores/runtimeControllerStore';
+import { getRuntimeControllerAdapter, getRuntimeControllerConfig, runtimeControllerHandle } from '../../../stores/runtimeControllerStore';
 import { loadEntityTokenCatalog, type VerifiedTokenMeta } from '../external-wallet-reader';
 import { readRuntimeEntityProjectionFrame, readRuntimeSwapHistory } from '../../../stores/runtimeViewStore';
 import { toasts } from '../../../stores/ui/toastStore';
@@ -2471,7 +2471,7 @@ async function placeSwapOffer() {
       throw new Error('Select counterparty from your account list');
     }
     const capturedAdapter = getRuntimeControllerAdapter();
-    const capturedRuntimeId = String(capturedAdapter?.runtimeId || runtimeEnv?.runtimeId || '').trim().toLowerCase();
+    const capturedRuntimeId = String(capturedAdapter?.runtimeId || $runtimeControllerHandle.runtimeId || $runtimeControllerHandle.id || '').trim().toLowerCase();
     const submitted = {
       sourceEntityId, signerId, resolvedCounterparty, activeOrderAccountId, placementMode: swapRouteMode, liveSelectedRouteValue,
       targetRoute: selectedCrossTarget, sourceJurisdictionRef: getReplicaJurisdictionRef(currentReplica),
@@ -2489,7 +2489,7 @@ async function placeSwapOffer() {
     }
     const assertSnapshotCurrent = () => {
       const liveAdapter = getRuntimeControllerAdapter();
-      const liveRuntimeId = String(liveAdapter?.runtimeId || runtimeEnv?.runtimeId || '').trim().toLowerCase();
+      const liveRuntimeId = String(liveAdapter?.runtimeId || $runtimeControllerHandle.runtimeId || $runtimeControllerHandle.id || '').trim().toLowerCase();
       if (
         liveAdapter !== submitted.capturedAdapter ||
         (submitted.capturedRuntimeId && liveRuntimeId !== submitted.capturedRuntimeId)

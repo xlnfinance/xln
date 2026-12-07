@@ -1439,10 +1439,14 @@ const observeRemoteRuntimeCommand = async (
   await progress.observed(projectedHeight);
 };
 
+type RuntimeSessionExpectation = Pick<SubmitRuntimeInputOptions, 'expectedAdapter' | 'expectedRuntimeId'>;
+
 const routeRemoteRuntimeInput = async (
   input: RuntimeInput,
   commandOptions: RuntimeCommandExecutionOptions = {},
+  session: RuntimeSessionExpectation = {},
 ): Promise<null> => {
+  assertExpectedRuntimeSession(session);
   const adapter = getRuntimeControllerAdapter();
   const handle = get(runtimeControllerHandle);
   if (!adapter || adapter.mode !== 'remote' || handle.mode !== 'remote') {
@@ -1457,6 +1461,7 @@ const routeRemoteRuntimeInput = async (
     if (getRuntimeControllerAdapter() !== adapter) {
       throw new Error('RUNTIME_SESSION_CHANGED');
     }
+    assertExpectedRuntimeSession(session);
     if (adapter.commandLaneKind !== 'owner') {
       throw new Error(`REMOTE_COMMAND_OWNER_LANE_REQUIRED:${runtimeId}`);
     }
@@ -1471,6 +1476,8 @@ const routeRemoteRuntimeInput = async (
     initialHeight: Number(handle.height || 0),
     ...commandOptions,
   }, async (progress, receipt) => {
+    if (getRuntimeControllerAdapter() !== adapter) throw new Error('RUNTIME_SESSION_CHANGED');
+    assertExpectedRuntimeSession(session);
     if (receipt.commandSequence === null) throw new Error('RUNTIME_COMMAND_RECEIPT_SEQUENCE_MISSING');
     await observeRemoteRuntimeCommand(adapter, input, {
       commandId: receipt.commandId,
@@ -1505,7 +1512,9 @@ const routeRuntimeInput = async (
   env: RuntimeReplica,
   input: RuntimeInput,
   commandOptions: RuntimeCommandExecutionOptions = {},
+  session: RuntimeSessionExpectation = {},
 ): Promise<RuntimeReplica | null> => {
+  assertExpectedRuntimeSession(session);
   const runtimeEnv = unwrapLiveRuntimeEnv(env) ?? env;
   const adapter = getRuntimeControllerAdapter();
   const handle = get(runtimeControllerHandle);
@@ -1531,6 +1540,10 @@ const routeRuntimeInput = async (
   if (usesRemoteAdapter && remoteJournalUnlocked) {
     if (!remoteAdapter) throw new Error('RuntimeController remote adapter is not connected');
     await remoteAdapter.ensureOwnerCommandLane();
+    if (getRuntimeControllerAdapter() !== remoteAdapter) {
+      throw new Error('RUNTIME_SESSION_CHANGED');
+    }
+    assertExpectedRuntimeSession(session);
     if (remoteAdapter.commandLaneKind !== 'owner') {
       throw new Error(`REMOTE_COMMAND_OWNER_LANE_REQUIRED:${runtimeId}`);
     }
@@ -1547,6 +1560,8 @@ const routeRuntimeInput = async (
   }, async (progress, receipt) => {
     if (usesRemoteAdapter) {
       if (!remoteAdapter) throw new Error('RuntimeController remote adapter is not connected');
+      if (getRuntimeControllerAdapter() !== remoteAdapter) throw new Error('RUNTIME_SESSION_CHANGED');
+      assertExpectedRuntimeSession(session);
       if (receipt.commandSequence === null) throw new Error('RUNTIME_COMMAND_RECEIPT_SEQUENCE_MISSING');
       await observeRemoteRuntimeCommand(remoteAdapter, input, {
         commandId: receipt.commandId,
@@ -1561,11 +1576,23 @@ const routeRuntimeInput = async (
         throw new Error('OPEN_ACCOUNT_COUNTERPARTY_PROFILE_NOT_READY: counterparty jurisdiction profile is not ready');
       }
     }
+    assertExpectedRuntimeSession(session);
+    if (getRuntimeControllerAdapter() !== adapter) {
+      throw new Error('RUNTIME_SESSION_CHANGED');
+    }
+    if (session.expectedAdapter !== undefined || session.expectedRuntimeId) {
+      const currentSelectedEnv = get(activeEnv) ?? get(xlnEnvironment);
+      const currentLiveEnv = currentSelectedEnv ? (unwrapLiveRuntimeEnv(currentSelectedEnv) ?? currentSelectedEnv) : null;
+      if (currentLiveEnv && currentLiveEnv !== runtimeEnv) {
+        throw new Error('RUNTIME_SESSION_CHANGED');
+      }
+    }
     assertLocalRuntimeInputIngressOpen(runtimeEnv);
     let submittedRuntimeEnv = runtimeEnv;
     const submittedAfterHeight = Math.max(0, Math.floor(Number(runtimeEnv.state.height || 0)));
     if (adapter?.mode === 'embedded' && embeddedAdapterTargetsRuntimeEnv(runtimeEnv)) {
-      const accepted = await runtimeAdapterSend(input, { commandId: receipt.commandId });
+      const expectedSendAdapter = session.expectedAdapter !== undefined ? session.expectedAdapter : adapter;
+      const accepted = await runtimeAdapterSend(input, { commandId: receipt.commandId }, expectedSendAdapter);
       await progress.accepted(accepted.height);
       const currentEnv = getEnv();
       submittedRuntimeEnv = currentEnv ? (unwrapLiveRuntimeEnv(currentEnv) ?? currentEnv) : runtimeEnv;
@@ -1661,19 +1688,20 @@ export async function submitActiveRuntimeInput(
   options: SubmitRuntimeInputOptions = {},
 ): Promise<RuntimeReplica | null> {
   const { expectedAdapter, expectedRuntimeId, ...commandOptions } = options;
+  const session: RuntimeSessionExpectation = { expectedAdapter, expectedRuntimeId };
   assertRuntimeViewIsLive(get(runtimeView));
   assertNetworkMachineIsLive(get(networkMachineRuntime));
-  assertExpectedRuntimeSession({ expectedAdapter, expectedRuntimeId });
+  assertExpectedRuntimeSession(session);
   const adapter = getRuntimeControllerAdapter();
   const handle = get(runtimeControllerHandle);
   if (adapter?.mode === 'remote' && handle.mode === 'remote') {
-    return routeRemoteRuntimeInput(input, commandOptions);
+    return routeRemoteRuntimeInput(input, commandOptions, session);
   }
   vaultOperations.assertRuntimeAuthority(handle.runtimeId);
   const xln = await getXLN();
   const env = await resolveActiveRuntimeCommandEnv(xln);
-  assertExpectedRuntimeSession({ expectedAdapter, expectedRuntimeId });
-  return routeRuntimeInput(xln, env, input, commandOptions);
+  assertExpectedRuntimeSession(session);
+  return routeRuntimeInput(xln, env, input, commandOptions, session);
 }
 
 async function waitForActiveRuntimeDrained(timeoutMs = 1_000): Promise<boolean> {

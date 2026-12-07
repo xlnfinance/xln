@@ -194,8 +194,12 @@ export const disconnectRuntimeAdapter = (): void => {
 export const runtimeAdapterSend = async (
   input: RuntimeInput,
   options: RuntimeAdapterSendOptions = {},
+  expectedAdapter?: RuntimeAdapter | null,
 ): Promise<RuntimeAdapterSendResult> => {
   const adapter = activeAdapter;
+  if (expectedAdapter !== undefined && adapter !== expectedAdapter) {
+    throw new Error('RUNTIME_SESSION_CHANGED');
+  }
   if (!adapter) throw new Error('Runtime adapter is not connected');
   return adapter.send(input, options);
 };

@@ -42,21 +42,27 @@ export async function requestCreditFacility(
   transport: {
     getJson: (path: string, params: Record<string, string>) => Promise<Record<string, unknown>>;
     postJson: (path: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    assertCurrent?: (() => void) | undefined;
+    solveProof?: ((request: CreditRequest, bits: number) => Promise<CreditRequest>) | undefined;
   },
 ): Promise<boolean> {
   const status = await transport.getJson('/api/credit-officer/status', {});
+  transport.assertCurrent?.();
   if (status['enabled'] === false) return false;
   const params = { ...input, amount: input.amount.toString(), tokenId: String(input.tokenId) };
   const challenge = await transport.getJson('/api/credit-officer/challenge', params);
+  transport.assertCurrent?.();
   if (typeof challenge['day'] !== 'string' || typeof challenge['bits'] !== 'number')
     throw new Error('Invalid credit challenge');
   notice('Computing proof of work for this borrowing request…');
-  const proof = await solve(
+  const proof = await (transport.solveProof ?? solve)(
     decodeCreditRequest({ ...input, amount: input.amount.toString(), day: challenge['day'], nonce: '0' }),
     challenge['bits'],
   );
+  transport.assertCurrent?.();
   notice('Credit officer is checking committed account history…');
   const decision = await transport.postJson('/api/credit-officer/approve', proof);
+  transport.assertCurrent?.();
   if (decision['approved'] !== true) throw new Error(`Credit officer denied: ${String(decision['reason'])}`);
   notice('Credit officer submitted approval. Waiting for bank commitment…');
   return true;

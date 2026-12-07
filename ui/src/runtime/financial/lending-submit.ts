@@ -1,4 +1,5 @@
 import type { AccountState, EntityTx } from '@xln/core/node/api/public/runtime-module';
+import type { CreditRequest } from '@xln/core/node/orchestrator/credit-officer/proof';
 import type { RuntimeAdapter } from '@xln/core/node/api/runtime-adapter/types';
 import type { LendingBankTerms } from '@xln/core/types/finance/lending';
 import type { requestCreditFacility } from '../credit-officer/request';
@@ -50,6 +51,7 @@ export type LendingSubmitDeps = {
   sendEntityTxs: typeof sendEntityTxs;
   getJson: typeof getJson;
   postJson: typeof postJson;
+  solveProof?: ((request: CreditRequest, bits: number) => Promise<CreditRequest>) | undefined;
   now: () => number;
 };
 
@@ -110,6 +112,10 @@ async function ensureCreditFacility(
       {
         getJson: (path, query) => deps.getJson(path, query, capturedApiBase),
         postJson: (path, body) => deps.postJson(path, body, 20_000, capturedApiBase),
+        assertCurrent: () => {
+          assertSessionCurrent(deps, capturedAdapter, capturedApiBase, capturedEntityId);
+        },
+        ...(deps.solveProof ? { solveProof: deps.solveProof } : {}),
       },
     );
     assertSessionCurrent(deps, capturedAdapter, capturedApiBase, capturedEntityId);
