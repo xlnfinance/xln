@@ -222,6 +222,98 @@ test('terminal remote intent does not head-of-line block the next replay', async
   expect(completed).toBe(1);
 });
 
+test('fresh un-dispatched RUNTIME_SESSION_CHANGED settles its pending remote intent', async () => {
+  clearRuntimeCommandReceipts();
+  const input: RuntimeInput = {
+    runtimeTxs: [],
+    entityInputs: [],
+    jInputs: [],
+  };
+
+  await expect(submitRuntimeCommand({
+    input,
+    runtimeId: 'runtime-fresh-session-abort',
+    mode: 'remote',
+    serverFingerprint: SIGNED_SERVER_FINGERPRINT,
+    initialHeight: 1,
+  }, async () => {
+    throw new Error('RUNTIME_SESSION_CHANGED');
+  })).rejects.toThrow('RUNTIME_SESSION_CHANGED');
+
+  expect(
+    await listUnresolvedRemoteRuntimeCommandIntents('runtime-fresh-session-abort', SIGNED_SERVER_FINGERPRINT),
+  ).toEqual([]);
+});
+
+test('resumed and accepted remote intents survive RUNTIME_SESSION_CHANGED and replay aborts instead of skipping', async () => {
+  clearRuntimeCommandReceipts();
+  const input: RuntimeInput = {
+    runtimeTxs: [],
+    entityInputs: [],
+    jInputs: [],
+  };
+
+  await expect(submitRuntimeCommand({
+    input,
+    runtimeId: 'runtime-resumed-session-abort',
+    mode: 'remote',
+    serverFingerprint: SIGNED_SERVER_FINGERPRINT,
+    initialHeight: 1,
+  }, async () => {
+    throw new Error('fetch failed: ECONNREFUSED');
+  })).rejects.toThrow('fetch failed');
+
+  const unresolvedBefore = await listUnresolvedRemoteRuntimeCommandIntents(
+    'runtime-resumed-session-abort',
+    SIGNED_SERVER_FINGERPRINT,
+  );
+  expect(unresolvedBefore).toHaveLength(1);
+  const intent = unresolvedBefore[0]!;
+
+  await expect(submitRuntimeCommand({
+    input,
+    runtimeId: 'runtime-resumed-session-abort',
+    mode: 'remote',
+    serverFingerprint: SIGNED_SERVER_FINGERPRINT,
+    commandId: intent.commandId,
+    commandSequence: intent.commandSequence,
+    initialHeight: 1,
+  }, async () => {
+    throw new Error('RUNTIME_SESSION_CHANGED');
+  })).rejects.toThrow('RUNTIME_SESSION_CHANGED');
+
+  const unresolvedAfter = await listUnresolvedRemoteRuntimeCommandIntents(
+    'runtime-resumed-session-abort',
+    SIGNED_SERVER_FINGERPRINT,
+  );
+  expect(unresolvedAfter.map((entry) => entry.commandId)).toEqual([intent.commandId]);
+
+  await expect(submitRuntimeCommand({
+    input,
+    runtimeId: 'runtime-accepted-session-abort',
+    mode: 'remote',
+    serverFingerprint: SIGNED_SERVER_FINGERPRINT,
+    initialHeight: 1,
+  }, async (progress) => {
+    await progress.accepted(2);
+    throw new Error('RUNTIME_SESSION_CHANGED');
+  })).rejects.toThrow('RUNTIME_SESSION_CHANGED');
+
+  const acceptedUnresolved = await listUnresolvedRemoteRuntimeCommandIntents(
+    'runtime-accepted-session-abort',
+    SIGNED_SERVER_FINGERPRINT,
+  );
+  expect(acceptedUnresolved).toHaveLength(1);
+  expect(acceptedUnresolved[0]?.status).toBe('accepted');
+
+  const attempted: string[] = [];
+  await expect(replayRuntimeCommandIntentsInOrder(['first', 'second'], async (item) => {
+    attempted.push(item);
+    if (item === 'first') throw new Error('RUNTIME_SESSION_CHANGED');
+  })).rejects.toThrow('RUNTIME_SESSION_CHANGED');
+  expect(attempted).toEqual(['first']);
+});
+
 test('remote command IDs identify UI intents, not identical payloads', async () => {
   clearRuntimeCommandReceipts();
   const input: RuntimeInput = {

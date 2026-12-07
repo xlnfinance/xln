@@ -180,17 +180,23 @@ export const submitRuntimeCommand = async <T>(
     }
     return { receipt, result };
   } catch (error) {
+    const wasPending = receipt.status === 'pending';
     const failure = classifyRuntimeFailure(error);
+    const freshUndispatchedSessionAbort =
+      options.commandId === undefined &&
+      wasPending &&
+      failure.message === 'RUNTIME_SESSION_CHANGED';
     receipt = updateReceipt(receipt, {
       status: 'error',
       error: failure.message,
       failureKind: failure.kind,
       failureRetryable: options.remoteJournalMode === 'one-shot' ? false : failure.retryable,
     });
-    // Only an explicit terminal rejection may erase retry identity. A generic
-    // E_INTERNAL can happen after the server enqueued the command but before
-    // its response; deleting here would turn the next user attempt into a new ID.
-    if (durableRemoteIntent && failure.kind === 'drop') {
+    // Only an explicit terminal rejection, or a brand-new un-dispatched command
+    // aborted by a session switch before send, may erase retry identity. Resumed
+    // intents (commandId provided) and already-sent commands keep their journal
+    // entry so reconnect replay preserves commandSequence order without gaps.
+    if (durableRemoteIntent && (failure.kind === 'drop' || freshUndispatchedSessionAbort)) {
       try {
         await settleRemoteRuntimeCommandIntent(receipt.commandId);
       } catch (journalError) {

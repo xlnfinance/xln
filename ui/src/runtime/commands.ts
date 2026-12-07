@@ -61,6 +61,7 @@ export async function sendRuntimeInput(
     ...(!journalUnlocked ? { remoteJournalMode: 'one-shot' as const } : {}),
     ...commandOptions,
   }, async (progress, receipt) => {
+    if (getAdapter() !== adapter) throw new Error('RUNTIME_SESSION_CHANGED');
     if (receipt.commandSequence === null) throw new Error('RUNTIME_COMMAND_RECEIPT_SEQUENCE_MISSING');
     const observed = await waitForObservedRemoteCommand({
       adapter, input,

@@ -59,7 +59,7 @@ export function classifyRuntimeFailure(error: unknown): RuntimeFailureClassifica
     return { kind: 'fatal', retryable: false, message };
   }
 
-  if (/\b(stale|duplicate|already processed|forbidden|unauthorized|bad request|malformed|invalid input|invalid runtime input|rejected|runtime_session_changed)\b/.test(lower)) {
+  if (/\b(stale|duplicate|already processed|forbidden|unauthorized|bad request|malformed|invalid input|invalid runtime input|rejected)\b/.test(lower)) {
     return { kind: 'drop', retryable: false, message };
   }
 

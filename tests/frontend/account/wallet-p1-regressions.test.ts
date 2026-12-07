@@ -1065,13 +1065,24 @@ describe('wallet P1 regressions', () => {
     }
   });
 
-  test('classifyRuntimeFailure drops un-dispatched RUNTIME_SESSION_CHANGED without dropping remote observation mismatches, and LendingPanel pins session/apiBase', async () => {
+  test('classifyRuntimeFailure keeps RUNTIME_SESSION_CHANGED non-drop, sendRuntimeInput guards adapter before wait, and LendingPanel pins session/apiBase', async () => {
     const { classifyRuntimeFailure } = await import('../../../frontend/src/lib/utils/runtime/runtimeFailure');
     expect(classifyRuntimeFailure(new Error('RUNTIME_SESSION_CHANGED'))).toMatchObject({
-      kind: 'drop',
+      kind: 'fatal',
       retryable: false,
     });
     expect(classifyRuntimeFailure(new Error('REMOTE_RUNTIME_COMMAND_OBSERVATION_SUPERSEDED')).kind).not.toBe('drop');
+
+    const commandsSource = readFileSync('ui/src/runtime/commands.ts', 'utf8');
+    const submitStart = commandsSource.indexOf('submitRuntimeCommand(');
+    const guardIndex = commandsSource.indexOf(
+      "if (getAdapter() !== adapter) throw new Error('RUNTIME_SESSION_CHANGED');",
+      submitStart,
+    );
+    const waitIndex = commandsSource.indexOf('waitForObservedRemoteCommand(', submitStart);
+    expect(submitStart).toBeGreaterThan(0);
+    expect(guardIndex).toBeGreaterThan(submitStart);
+    expect(waitIndex).toBeGreaterThan(guardIndex);
 
     const svelteLending = readFileSync('frontend/src/lib/components/Entity/lending/LendingPanel.svelte', 'utf8');
     expect(svelteLending).toContain('assertCurrent: () => assertActionSessionCurrent(selectedKey)');
