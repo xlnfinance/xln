@@ -13,8 +13,8 @@ pub const USD_MICROS_PER_DOLLAR: u64 = 1_000_000;
 pub const REBALANCE_BASE_FEE_USD_MICROS: u64 = 100_000;
 /// TS `DEFAULT_REBALANCE_POLICY_USD`: soft limit, hard limit, max fee in whole USD.
 pub const DEFAULT_REBALANCE_POLICY_USD: (u64, u64, u64) = (500, 10_000, 15);
-/// TS `CREDIT_REQUEST_CAP_USD`: largest automatic hub grant per `credit_request`.
-pub const CREDIT_REQUEST_CAP_USD: u64 = 1_000;
+/// TS `CREDIT_REQUEST_CAP_USD`: fail-closed `$0` default disables automatic hub credit grants.
+pub const CREDIT_REQUEST_CAP_USD: u64 = 0;
 
 fn catalog(token_id: u32) -> Option<(u32, &'static str, u64)> {
     match token_id {
@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn usd_amounts_convert_through_the_reference_rate() {
-        // $0.10 base fee, $1,000 credit cap: USDC unchanged, WETH at $2,500.
+        // $0.10 base fee, $0 default credit cap ($1,000 helper conversion still exact for WETH at $2,500).
         assert_eq!(
             usd_micros_to_token_amount(1, &BigInt::from(100_000)),
             Ok(BigInt::from(100_000))
@@ -112,6 +112,10 @@ mod tests {
         );
         assert_eq!(
             whole_usd_to_token_amount(2, &BigInt::from(CREDIT_REQUEST_CAP_USD)),
+            Ok(BigInt::from(0))
+        );
+        assert_eq!(
+            whole_usd_to_token_amount(2, &BigInt::from(1_000_u64)),
             Ok(BigInt::from(400_000_000_000_000_000_u64))
         );
         assert_eq!(rebalance_base_fee(4), Ok(BigInt::from(833_333)));

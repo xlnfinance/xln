@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 
+import { asTokenId } from '../../protocol/units';
 import { BLOCKCHAIN, TIMING } from '../../config/constants';
+import { getCreditRequestCapForToken } from '../../account/config/defaults';
 import { CROSS_J_LEG_MARGIN } from '../../extensions/cross-j/deadlines';
 import { buildCrossJurisdictionFillInstruction } from '../../extensions/cross-j/orderbook';
 import { applyCommand, createBook, crossJurisdictionExecutableQtyLotsForDimensions, ORDERBOOK_PRICE_SCALE } from '../../books/swap';
@@ -237,5 +240,17 @@ describe('kaizen core batch A (800+/1000 regressions)', () => {
     discardAccountTransition(t2);
     expect(refundRes.ok).toBe(false);
     if (!refundRes.ok) expect(refundRes.rejection.message).toContain('no prepaid fee to refund');
+  });
+
+  test('TS and Rust share identical cross-j deadline margin and zero credit request cap constants', () => {
+    const rustCrossJ = readFileSync('rscore/crates/engine/src/cross_j_route.rs', 'utf8');
+    const rustTokens = readFileSync('rscore/crates/protocol/src/tokens.rs', 'utf8');
+    const rustCreditRequest = readFileSync('rscore/crates/entity-kernel/src/account/credit_request.rs', 'utf8');
+
+    expect(CROSS_J_LEG_MARGIN).toBe(3600);
+    expect(rustCrossJ).toContain('pub const CROSS_J_LEG_MARGIN: u64 = 3600;');
+    expect(getCreditRequestCapForToken(asTokenId(1))).toBe(0n);
+    expect(rustTokens).toContain('pub const CREDIT_REQUEST_CAP_USD: u64 = 0;');
+    expect(rustCreditRequest).toContain('if cap <= BigInt::from(0)');
   });
 });

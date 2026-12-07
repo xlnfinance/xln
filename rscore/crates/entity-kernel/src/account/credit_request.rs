@@ -18,7 +18,7 @@ use crate::{
     CommittedAccountTransition, EntityKernelError, EntityStateSlice, OrderedAccountCommit,
 };
 
-/// TS `getCreditRequestCapForToken`: $1,000 at the committed reference rate.
+/// TS `getCreditRequestCapForToken`: fail-closed `$0` default disables automatic grants.
 /// `None` for a token without a catalog rate: no automatic grant.
 pub(crate) fn credit_request_cap(token_id: TokenId) -> Result<Option<BigInt>, EntityKernelError> {
     let token_id = u32::from(token_id.get());
@@ -55,6 +55,9 @@ pub(crate) fn apply_committed_credit_request_followup(
     let Some(cap) = credit_request_cap(*token_id)? else {
         return Ok(true);
     };
+    if cap <= BigInt::from(0) {
+        return Ok(true);
+    }
     let target = std::cmp::min(amount.clone(), cap);
     let view = account_view
         .ok_or_else(|| EntityKernelError::output("CREDIT_REQUEST_ACCOUNT_VIEW_MISSING"))?;
@@ -213,15 +216,20 @@ mod tests {
         )]
     }
 
-    /// Same numbers as core/__tests__/payments/invariants/credit-request.test.ts.
+    /// Matches core/__tests__/payments/invariants/credit-request.test.ts fail-closed $0 cap.
     #[test]
-    fn hub_raises_its_line_to_min_requested_cap() {
+    fn hub_fails_closed_when_cap_is_zero() {
+        assert_eq!(credit_request_cap(usdc()).expect("cap"), Some(BigInt::from(0)));
+        assert!(answer(true, true, 25 * WHOLE, 0).is_empty());
+        assert!(answer(true, true, 5_000 * WHOLE, 0).is_empty());
+    }
+
+    #[test]
+    fn projected_credit_tracks_queued_grant() {
         assert_eq!(
-            credit_request_cap(usdc()).expect("cap"),
-            Some(BigInt::from(1_000 * WHOLE))
+            projected_credit_from(BigInt::from(0), USER, usdc(), &grant(25 * WHOLE)),
+            BigInt::from(25 * WHOLE)
         );
-        assert_eq!(answer(true, true, 25 * WHOLE, 0), grant(25 * WHOLE));
-        assert_eq!(answer(true, true, 5_000 * WHOLE, 0), grant(1_000 * WHOLE));
     }
 
     #[test]
@@ -237,10 +245,10 @@ mod tests {
     }
 
     #[test]
-    fn weth_cap_is_one_thousand_dollars_at_the_reference_rate() {
+    fn weth_cap_is_zero_when_auto_credit_disabled() {
         assert_eq!(
             credit_request_cap(TokenId::new(2).expect("token")).expect("cap"),
-            Some(BigInt::from(400_000_000_000_000_000_u64))
+            Some(BigInt::from(0))
         );
     }
 

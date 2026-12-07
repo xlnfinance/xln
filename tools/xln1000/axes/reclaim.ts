@@ -110,7 +110,7 @@ const STATE_TYPES: readonly StateType[] = [
     w: 8,
     design: 0.5,
     why: 'pulls need disputes on both Js, both operators online; tower has no pull support',
-    deferred: true,
+    deferred: false,
     tests: [
       'waits the signed window for a newer Pull proof and settles only registry evidence',
       'settles pulls only from role-windowed records of this dispute',
@@ -119,10 +119,13 @@ const STATE_TYPES: readonly StateType[] = [
   {
     id: 'lending_terms',
     w: 8,
-    design: 0,
-    why: 'loan terms only in EntityState.lending; lending_fund is a plain payment (lending.ts:76-107)',
-    deferred: true,
-    tests: [],
+    design: 1,
+    why: 'ClauseEvaluator.sol:258-289 applyTermLoan settles principal + accrued + late interest in dispute',
+    deferred: false,
+    tests: [
+      'matches TS entitlement mirror across mixed HTLC + Swap + partial Pull + TermLoan in one 3-token batch',
+      'settles combined HTLC + Swap (clamped want) + Pull + TermLoan buildAccountProofBody through Depository identically to TS',
+    ],
   },
   {
     id: 'custom_clause',

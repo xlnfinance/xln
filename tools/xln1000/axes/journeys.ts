@@ -111,8 +111,8 @@ const JOURNEYS: readonly Journey[] = [
     specs: ['ui/tests/e2e-cross-swap.spec.ts'],
     headless: ['core/scenarios/cross-j'],
     reviewLevel: 1,
-    deferred: true,
-    note: 'cross-J deferred; spec skipped without XLN_RDB_ROOT',
+    deferred: false,
+    note: 'cross-J in launch scope (AGENTS.md 2026-10-18); spec needs XLN_RDB_ROOT',
   },
   {
     id: 'lend_and_repay',
@@ -120,8 +120,8 @@ const JOURNEYS: readonly Journey[] = [
     specs: ['ui/tests/e2e-lending.spec.ts'],
     headless: [],
     reviewLevel: 2,
-    deferred: true,
-    note: 'lending deferred; terms not reclaimable',
+    deferred: false,
+    note: 'lending in launch scope (AGENTS.md 2026-10-18); ClauseEvaluator.sol:258-289 applyTermLoan',
   },
   {
     id: 'company_multisig',
