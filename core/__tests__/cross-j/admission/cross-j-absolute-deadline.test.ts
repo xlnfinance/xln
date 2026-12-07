@@ -5,6 +5,8 @@ import {
 } from '../../../extensions/cross-j';
 import { entity, getTestAccountForWrite, jref, makeJurisdiction, makeState } from '../../helpers/cross-j';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
+import { validatePreparedCrossJurisdictionRoute } from '../../../extensions/cross-j/prepared-route';
+import { CROSS_J_LEG_MARGIN } from '../../../extensions/cross-j/deadlines';
 
 const ids = {
   'source-user': entity('11'),
@@ -46,12 +48,9 @@ test('admission rejects missing absolute deadline authority', () => {
 
 test('admission rejects source deadline plus margin greater than target deadline', () => {
   const route = buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed: 'deadline-vector', now: 1000 });
-  route.targetPull!.deadline = route.sourcePull!.deadline + 232;
+  route.targetPull!.deadline = route.sourcePull!.deadline + CROSS_J_LEG_MARGIN - 1;
   expect(() => withCanonicalCrossJurisdictionRouteHash(route)).toThrow();
 });
-
-import { validatePreparedCrossJurisdictionRoute } from '../../../extensions/cross-j/prepared-route';
-import { CROSS_J_LEG_MARGIN } from '../../../extensions/cross-j/deadlines';
 
 for (const role of ['source-user', 'source-hub', 'target-hub', 'target-user'] as const) {
   test(`${role} rejects an insufficient signed deadline margin before Pull admission`, () => {

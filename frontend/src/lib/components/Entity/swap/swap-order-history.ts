@@ -333,7 +333,7 @@ export function remainingOfferUsd(offer: SwapBookEntry, getTokenInfo: TokenInfoR
   const giveAmountValue = toBigIntSafe(offer.giveAmount) ?? 0n;
   if (!Number.isFinite(giveToken) || giveToken <= 0 || giveAmountValue <= 0n) return 0;
   const info = getTokenInfo(giveToken);
-  if (!info || info.decimals === undefined || info.decimals === null) return 0;
+  if (!info) return 0;
   const decimals = requireTokenDecimals(info.decimals, `token:${giveToken}`);
   const symbol = String(info.symbol || '');
   return amountToUsd(giveAmountValue, decimals, symbol);

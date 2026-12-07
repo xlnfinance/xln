@@ -111,6 +111,48 @@ const recordWalletGateQaRun = (repoRoot: string, tests: readonly string[], start
   }
 };
 
+const stripAnsi = (value: string): string => value.split(`${String.fromCharCode(27)}[`).map((part, i) => (i === 0 ? part : part.replace(/^[0-9;]*m/, ''))).join('');
+
+type PwSuite = { file?: string; title?: string; suites?: PwSuite[]; specs?: PwSpec[] };
+type PwSpec = { file?: string; title?: string; tests?: Array<{ results?: Array<{ status?: string; error?: { message?: string }; errors?: Array<{ message?: string }> }> }> };
+
+const findFailedSpecDetail = (suites: readonly PwSuite[] | undefined): string => {
+  for (const suite of suites ?? []) {
+    for (const spec of suite.specs ?? []) {
+      for (const testItem of spec.tests ?? []) {
+        const bad = testItem.results?.find(r => (r.status && r.status !== 'expected' && r.status !== 'passed' && r.status !== 'skipped') || r.error?.message || r.errors?.length);
+        const msg = bad?.error?.message ?? bad?.errors?.[0]?.message;
+        if (bad || msg) {
+          const clean = stripAnsi(String(msg ?? bad?.status ?? 'failed')).replace(/\s+/g, ' ').trim().slice(0, 280);
+          return `${spec.file ?? suite.file ?? 'spec'}:${spec.title ?? 'test'} :: ${clean}`;
+        }
+      }
+    }
+    const nested = findFailedSpecDetail(suite.suites);
+    if (nested) return nested;
+  }
+  return '';
+};
+
+const summarizeBrowserFailure = (reportPath: string, logPath: string): string => {
+  try {
+    if (existsSync(reportPath)) {
+      const parsed = JSON.parse(readFileSync(reportPath, 'utf8')) as { suites?: PwSuite[]; errors?: Array<{ message?: string }> };
+      const specDetail = findFailedSpecDetail(parsed.suites);
+      if (specDetail) return specDetail;
+      const topErr = parsed.errors?.[0]?.message;
+      if (topErr) return stripAnsi(topErr).replace(/\s+/g, ' ').trim().slice(0, 280);
+    }
+  } catch { /* ignore report parse errors during failure reporting */ }
+  try {
+    if (existsSync(logPath)) {
+      const tail = stripAnsi(readFileSync(logPath, 'utf8')).split('\n').map(l => l.trim()).filter(Boolean).slice(-12).join(' | ');
+      if (tail) return tail.slice(-400);
+    }
+  } catch { /* ignore log read errors during failure reporting */ }
+  return '';
+};
+
 const assertBrowserReport = (path: string, repoRoot: string, tests: readonly string[], startedAt: number): void => {
   const raw: unknown = JSON.parse(readFileSync(path, 'utf8'));
   const report = requireBoundaryRecord(raw, 'WALLET_REPORT_INVALID');
@@ -262,27 +304,33 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<void> => 
   }
   const gateStartedAt = Date.now();
   await waitForRuntimeImportManifest(join(input.workDir, 'prod-mesh', 'runtime-import-manifest.json'));
-  await waitForGateProcess(
-    input.start(
-      'wallet-browser',
-      process.execPath,
-      [
-        join(input.repoRoot, 'ui/node_modules/playwright/cli.js'),
-        'test',
-        '--config',
-        'ui/playwright.config.ts',
-        '--project=chromium',
-        '--max-failures=1',
-        '--reporter=list,json',
-        ...(trace === 'on' ? ['--trace=on'] : []),
-        ...(grep === undefined ? [] : ['--grep', grep.replaceAll('.', '[.]')]),
-        '--output',
-        join(input.workDir, 'wallet-artifacts'),
-        ...tests.map(test => `ui/tests/${test}`),
-      ],
-      env,
-    ),
-    'browser',
-  );
+  try {
+    await waitForGateProcess(
+      input.start(
+        'wallet-browser',
+        process.execPath,
+        [
+          join(input.repoRoot, 'ui/node_modules/playwright/cli.js'),
+          'test',
+          '--config',
+          'ui/playwright.config.ts',
+          '--project=chromium',
+          '--max-failures=1',
+          '--reporter=list,json',
+          ...(trace === 'on' ? ['--trace=on'] : []),
+          ...(grep === undefined ? [] : ['--grep', grep.replaceAll('.', '[.]')]),
+          '--output',
+          join(input.workDir, 'wallet-artifacts'),
+          ...tests.map(test => `ui/tests/${test}`),
+        ],
+        env,
+      ),
+      'browser',
+    );
+  } catch (error) {
+    const detail = summarizeBrowserFailure(report, join(input.workDir, 'wallet-browser.log'));
+    if (detail) throw new Error(`${error instanceof Error ? error.message : String(error)} :: ${detail}`, { cause: error });
+    throw error;
+  }
   assertBrowserReport(report, input.repoRoot, tests, gateStartedAt);
 };
