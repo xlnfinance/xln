@@ -46,12 +46,6 @@ export const optionalBoolean = (value: unknown, code: string): boolean | undefin
   return value;
 };
 
-export const optionalFiniteNumber = (value: unknown, code: string): number | undefined => {
-  if (value === undefined) return undefined;
-  if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(code);
-  return value;
-};
-
 export const requireString = (value: unknown, code: string): string => {
   if (typeof value !== 'string') throw new Error(code);
   return value;

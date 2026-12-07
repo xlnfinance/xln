@@ -90,7 +90,10 @@
       const decoded = decodeLendingState(result, { hubEntityId: selected.hubId, ...(selected.requestId ? { requestId: selected.requestId } : {}) });
       const adapter = get(runtimeAdapter);
       if (!adapter) throw new Error('LENDING_RUNTIME_ADAPTER_MISSING');
-      const frame = await adapter.read<RuntimeAdapterViewFrame>('view-frame', { entityId: selected.entityId });
+      const frame = await adapter.read<RuntimeAdapterViewFrame>('view-frame', {
+        entityId: selected.entityId,
+        accountId: selected.hubId,
+      });
       const doc = frame.activeEntity?.accounts.items.find(value => value.state.leftEntity === selected.hubId || value.state.rightEntity === selected.hubId);
       if (!doc || frame.activeEntity?.summary.entityId !== selected.entityId) throw new Error('LENDING_ACCOUNT_VIEW_MISSING');
       if (version !== refreshVersion || key !== selected.key || !selected.config || !isRuntimeControllerConfigCurrent(selected.config)) return;
@@ -143,10 +146,11 @@
   }
   async function submit() {
     if (!ready || !terms || !meta || decimals === null || needsRisk || needsCapacity || !quote?.ok) throw new Error('LENDING_TERMS_NOT_READY');
+    const { savingsInterestBps, loanLateMs } = terms;
     const principal = parseAmount(amount, decimals);
-    if (side === 'lend') return send(buildLendingOfferTx({ hubEntityId: hubId, tokenId, amount: principal, termId, interestBps: terms.savingsInterestBps }));
+    if (side === 'lend') return send(buildLendingOfferTx({ hubEntityId: hubId, tokenId, amount: principal, termId, interestBps: savingsInterestBps }));
     if (termId !== 'demand') await ensureFacility(principal, termId);
-    await send(buildLendingBorrowTx({ hubEntityId: hubId, tokenId, amount: principal, termId, maxInterestBps: Number(maxRate), maxLateMs: terms.loanLateMs }));
+    await send(buildLendingBorrowTx({ hubEntityId: hubId, tokenId, amount: principal, termId, maxInterestBps: Number(maxRate), maxLateMs: loanLateMs }));
   }
   async function repay(loan: LendingLoan) {
     if (decimals === null) throw new Error('LENDING_TOKEN_METADATA_REQUIRED');

@@ -1,11 +1,15 @@
 <script lang="ts">
+import { formatUnits } from 'ethers';
   import { get } from 'svelte/store';
   import type { AccountReadView } from '#lib/components/Entity/core/entity-panel-types.ts';
   import type { RuntimeReplica, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
-  import { xlnFunctions, error } from '../../../../stores/xlnStore';
+  import { xlnFunctions, error, resolveConfiguredApiBase } from '../../../../stores/xlnStore';
   import { errorLog } from '../../../../stores/errorLogStore';
-  import { runtimeControllerHandle } from '../../../../stores/runtimeControllerStore';
+  import { runtimeControllerHandle, getRuntimeControllerConfig } from '../../../../stores/runtimeControllerStore';
   import { requireSignerIdForEntity } from '#lib/utils/identity/entityReplica.ts';
+  import { runtimeHttpOriginFromWsUrl } from '#lib/utils/runtime/wsUrl.ts';
+  import { fetchExternalTokenCatalog } from '../../external-wallet-reader';
+  import type { ExternalToken } from '../../assets/entity-asset-catalog';
   import BigIntInput from '../../../Common/BigIntInput.svelte';
   import EntitySelect from '../../workspace/shell/EntitySelect.svelte';
   import { requireTokenDecimals } from '../../token-metadata';
@@ -29,6 +33,42 @@
   let selectedTokenId = 1;
   let creditAmountBigInt = 0n;
   let submitting = false;
+  let catalogTokens: ExternalToken[] | null = null;
+  let catalogError = '';
+  let catalogEntityKey = '';
+
+  function resolveCreditApiBase(): string {
+    const config = getRuntimeControllerConfig();
+    if (config?.mode === 'remote' && config.wsUrl) {
+      return runtimeHttpOriginFromWsUrl(config.wsUrl);
+    }
+    return resolveConfiguredApiBase(typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:8080');
+  }
+
+  async function loadCreditCatalog(targetEntityId: string): Promise<ExternalToken[]> {
+    const tokens = await fetchExternalTokenCatalog(resolveCreditApiBase(), targetEntityId);
+    if (targetEntityId === entityId) {
+      catalogTokens = tokens;
+      catalogError = '';
+      const firstTokenId = tokens.find(token => typeof token.tokenId === 'number')?.tokenId;
+      if (firstTokenId !== undefined && !tokens.some(token => token.tokenId === selectedTokenId)) {
+        selectedTokenId = firstTokenId;
+      }
+    }
+    return tokens;
+  }
+
+  $: if (isLive && entityId && entityId !== catalogEntityKey) {
+    catalogEntityKey = entityId;
+    catalogTokens = null;
+    catalogError = '';
+    void loadCreditCatalog(entityId).catch(cause => {
+      if (entityId === catalogEntityKey) {
+        catalogTokens = null;
+        catalogError = cause instanceof Error ? cause.message : String(cause);
+      }
+    });
+  }
 
   $: effectiveCounterparty = counterpartyId || selectedCounterparty;
   $: signedDelta = accountOverride && accountOverride.currentFrame.height > 0
@@ -37,17 +77,15 @@
   $: signedCredit = signedDelta && activeXlnFunctions
     ? activeXlnFunctions.deriveDelta(signedDelta, entityId.toLowerCase() < effectiveCounterparty.toLowerCase())
     : null;
-  $: currentSignedLimit = signedCredit ? (mode === 'extend' ? signedCredit.ownCreditLimit : signedCredit.peerCreditLimit) : null;
-  $: tokenList = activeXlnFunctions
-    ? [1, 2, 3].map((id) => ({ id, symbol: activeXlnFunctions.getTokenInfo(id).symbol }))
+  $: currentSignedLimit = signedCredit ? (mode === 'extend' ? signedCredit.peerCreditLimit : signedCredit.ownCreditLimit) : null;
+  $: tokenList = catalogTokens
+    ? catalogTokens.flatMap((token) => (typeof token.tokenId === 'number' ? [{ id: token.tokenId, symbol: token.symbol }] : []))
     : [];
-  $: selectedTokenDecimals = (() => {
-    if (!activeXlnFunctions) return 0;
-    return requireTokenDecimals(
-      activeXlnFunctions.getTokenInfo(selectedTokenId).decimals,
-      `token:${selectedTokenId}`,
-    );
-  })();
+  $: selectedCatalogToken = catalogTokens?.find((token) => token.tokenId === selectedTokenId) ?? null;
+  $: creditTokenReady = Boolean(selectedCatalogToken) && !catalogError;
+  $: selectedTokenDecimals = selectedCatalogToken
+    ? requireTokenDecimals(selectedCatalogToken.decimals, `depository-token:${selectedTokenId}`)
+    : 0;
 
   type CreditEntityTx =
     | { type: 'extendCredit'; data: { counterpartyEntityId: string; tokenId: number; amount: bigint } }
@@ -88,6 +126,12 @@
         || (env ? requireSignerIdForEntity(env, entityId, 'credit-form') : '');
       if (!resolvedSigner) throw new Error('Signer is required for credit command');
       if (!submitRuntimeInput) throw new Error('Credit command path is not connected');
+      const verifiedTokens = catalogTokens ?? await loadCreditCatalog(entityId);
+      const tokenMeta = verifiedTokens.find((token) => token.tokenId === selectedTokenId);
+      if (!tokenMeta) throw new Error(`TOKEN_METADATA_UNAVAILABLE:${selectedTokenId}`);
+      requireTokenDecimals(tokenMeta.decimals, `depository-token:${selectedTokenId}`);
+      if (mode === 'request' && creditAmountBigInt <= 0n) throw new Error('CREDIT_REQUEST_AMOUNT_POSITIVE_REQUIRED');
+      if (creditAmountBigInt < 0n) throw new Error('CREDIT_LIMIT_NEGATIVE_FORBIDDEN');
       const entityTxs = [buildCreditTx(counterpartyEntityId)];
       await submitRuntimeInput({ runtimeTxs: [], entityInputs: [{ entityId, signerId: resolvedSigner, entityTxs }], jInputs: [] });
       creditAmountBigInt = 0n;
@@ -113,17 +157,22 @@
 <div class="action-card">
   <h4>{mode === 'request' ? 'Request Credit' : 'Extend Credit'}</h4>
   {#if mode === 'extend'}
-    <p class="credit-explanation">Set the new total that this counterparty may owe you, not an amount to add. For example, replacing 100 with 200 sets the limit to 200. This changes your unsecured exposure, not your balance.</p>
+    <p class="credit-explanation">Set the new total that this counterparty may owe you (0 revokes future credit), not an amount to add. For example, replacing 100 with 200 sets the limit to 200. This changes your unsecured exposure, not your balance.</p>
+  {/if}
+  {#if catalogError}
+    <p class="credit-explanation" role="alert">Depository token metadata unavailable: {catalogError}</p>
+  {:else if isLive && !creditTokenReady}
+    <p class="credit-explanation">Loading active Depository token metadata…</p>
   {/if}
   <p class="credit-explanation" data-testid="credit-current-signed-limit">
     Current signed limit{mode === 'extend' ? ' you extend' : ' they extend'}:
-    {currentSignedLimit !== null && activeXlnFunctions ? activeXlnFunctions.formatTokenAmount(selectedTokenId, currentSignedLimit) : 'Not available'}
+    {currentSignedLimit !== null && selectedCatalogToken ? `${formatUnits(currentSignedLimit, selectedTokenDecimals)} ${selectedCatalogToken.symbol}` : 'Not available'}
   </p>
   <div class="action-form">
     {#if counterpartyId === null}
       <EntitySelect bind:value={selectedCounterparty} options={accountIds} {entityNames} placeholder="Select account" />
     {/if}
-    <select bind:value={selectedTokenId} class="form-select" disabled={submitting}>
+    <select bind:value={selectedTokenId} class="form-select" disabled={submitting || !creditTokenReady}>
       {#each tokenList as token}
         <option value={token.id}>{token.symbol}</option>
       {/each}
@@ -132,15 +181,15 @@
       bind:value={creditAmountBigInt}
       decimals={selectedTokenDecimals}
       placeholder={mode === 'extend' ? 'New total credit limit' : 'Requested credit limit'}
-      disabled={submitting}
+      disabled={submitting || !creditTokenReady}
     />
     <div class="button-row">
       {#if mode === 'request'}
-        <button class="action-button tertiary" on:click={submit} disabled={submitting || !effectiveCounterparty || creditAmountBigInt <= 0n}>
+        <button class="action-button tertiary" on:click={submit} disabled={submitting || !effectiveCounterparty || !creditTokenReady || creditAmountBigInt <= 0n}>
           {submitting ? 'Submitting…' : 'Request Credit'}
         </button>
       {:else}
-        <button class="action-button secondary" on:click={submit} disabled={submitting || !effectiveCounterparty || creditAmountBigInt <= 0n}>
+        <button class="action-button secondary" on:click={submit} disabled={submitting || !effectiveCounterparty || !creditTokenReady || creditAmountBigInt < 0n}>
           {submitting ? 'Submitting…' : 'Extend Credit'}
         </button>
       {/if}

@@ -388,6 +388,29 @@ export function Swap() {
   const receivingOwnerId = mode === 'cross' ? targetEntity?.entityId : wallet.entityId;
   const receivingHubId = mode === 'cross' ? targetHub?.entityId : hub?.counterpartyId;
   const receivingHubLabel = mode === 'cross' ? targetHub?.label : hub?.label;
+  const inboundCreditPreview = useMemo(() => {
+    if (!xln || !prepared || prepared.effectiveWant <= 0n || !receivingOwnerId || !receivingHubId) return null;
+    if (!receivingAccount) {
+      return mode === 'cross' ? { currentLimit: 0n, requiredLimit: prepared.effectiveWant } : null;
+    }
+    try {
+      const plan = xln.planReceiveCapacity({
+        account: receivingAccount,
+        ownerEntityId: receivingOwnerId,
+        counterpartyEntityId: receivingHubId,
+        tokenId: wantTokenId,
+        requiredInboundAmount: prepared.effectiveWant,
+        collateralPercent: 0,
+        creditBufferBps: 0,
+        allowOpenAccount: false,
+      });
+      return plan.requiredPeerCreditLimit !== null && plan.requiredPeerCreditLimit > plan.currentPeerCreditLimit
+        ? { currentLimit: plan.currentPeerCreditLimit, requiredLimit: plan.requiredPeerCreditLimit }
+        : null;
+    } catch {
+      return null;
+    }
+  }, [xln, prepared, receivingOwnerId, receivingHubId, receivingAccount, mode, wantTokenId]);
   const receivingFeePolicy =
     receivingAccount && receivingOwnerId && receivingHubId && xln
       ? counterpartyFeePolicy(
@@ -940,8 +963,9 @@ export function Swap() {
           ) : null}
           {!inboundReady && receiveRequired > 0n ? (
             <p className="note">
-              Placing this order also prepares incoming capacity with {receivingHubLabel}. The hub may owe you the
-              received amount until it is collateralized.
+              {inboundCreditPreview
+                ? `Placing this order also prepares incoming capacity with ${receivingHubLabel}. Raising your permanent credit limit from ${formatMoney(inboundCreditPreview.currentLimit, wantMeta.decimals, 6)} to ${formatMoney(inboundCreditPreview.requiredLimit, wantMeta.decimals, 6)} ${wantMeta.symbol}; the hub may owe you this amount until collateralized.`
+                : `Placing this order also prepares incoming capacity with ${receivingHubLabel}. The hub may owe you the received amount until it is collateralized.`}
             </p>
           ) : null}
           {mode === 'cross' && targetAccount && inboundReady && targetEntity && targetHub && (

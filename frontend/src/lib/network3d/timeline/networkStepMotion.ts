@@ -255,16 +255,3 @@ export const deriveNetworkStepMotion = (input: NetworkStepMotionInput): NetworkS
     jFinalized: jFinalized + jBlocksBetween(input.previous, input.current),
   };
 };
-
-/** Every entity the step touched — what the camera and focus should keep lit. */
-export const networkStepMotionEntityIds = (motion: NetworkStepMotion | null): Set<string> => {
-  const ids = new Set<string>();
-  if (!motion) return ids;
-  for (const flow of motion.flows) {
-    ids.add(flow.fromEntityId);
-    ids.add(flow.toEntityId);
-  }
-  for (const pulse of motion.pulses) ids.add(pulse.entityId);
-  for (const entityId of motion.jSubmissions) ids.add(entityId);
-  return ids;
-};

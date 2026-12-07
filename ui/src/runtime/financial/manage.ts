@@ -177,8 +177,16 @@ export function describeSettlementOp(op: SettlementOp, money: (tokenId: number, 
 			const debtorSide = isLeft === undefined ? (op.leftIsDebtor ? 'left' : 'right') : op.leftIsDebtor === isLeft ? 'your' : 'their';
 			return `forgive ${debtorSide} debt #${op.debtIndex} (seq ${op.createdSeq}) in token ${op.tokenId}`;
 		}
-		case 'rawDiff':
-			return `raw diff · collateral ${money(op.tokenId, op.collateralDiff)}`;
+		case 'rawDiff': {
+			const signedDelta = (value: bigint): string => `${value > 0n ? '+' : ''}${money(op.tokenId, value)}`;
+			if (isLeft === undefined) {
+				return `raw diff · left reserve ${signedDelta(op.leftDiff)} · right reserve ${signedDelta(op.rightDiff)} · collateral ${signedDelta(op.collateralDiff)} · left share ${signedDelta(op.ondeltaDiff)}`;
+			}
+			const yourReserve = isLeft ? op.leftDiff : op.rightDiff;
+			const theirReserve = isLeft ? op.rightDiff : op.leftDiff;
+			const yourShare = isLeft ? op.ondeltaDiff : op.collateralDiff - op.ondeltaDiff;
+			return `raw diff · your reserve ${signedDelta(yourReserve)} · their reserve ${signedDelta(theirReserve)} · collateral ${signedDelta(op.collateralDiff)} · your share ${signedDelta(yourShare)}`;
+		}
 		default:
 			return 'settlement operation';
 	}

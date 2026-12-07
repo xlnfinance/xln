@@ -2443,6 +2443,7 @@ async function placeSwapOffer() {
     }
     const placementMode = swapRouteMode;
     const targetRoute = selectedCrossTarget;
+    const previewedCreditLimit = placementMode === 'cross' ? crossAutoInboundCreditTarget : autoInboundCreditTarget;
     // Submission is a financial boundary. Re-read the committed source
     // replica instead of trusting the asynchronously rendered workspace
     // projection: a route/identity switch can briefly leave that projection
@@ -2599,6 +2600,29 @@ async function placeSwapOffer() {
           expiresInMs: 24 * 60 * 60 * 1_000,
         });
     const offerId = commandPlan.offerId;
+    const setupInput = commandPlan.mode === 'cross' ? commandPlan.targetSetupInput : commandPlan.runtimeInput;
+    const plannedLimits = (setupInput?.entityInputs ?? []).flatMap(entry =>
+      (entry.entityTxs ?? []).flatMap(tx =>
+        tx.type === 'extendCredit' && typeof tx.data.amount === 'bigint'
+          ? [tx.data.amount]
+          : tx.type === 'openAccount' && typeof tx.data.creditAmount === 'bigint'
+            ? [tx.data.creditAmount]
+            : [],
+      ),
+    );
+    let maxPlannedCreditLimit: bigint | null = null;
+    for (const limit of plannedLimits) {
+      if (maxPlannedCreditLimit === null || limit > maxPlannedCreditLimit) {
+        maxPlannedCreditLimit = limit;
+      }
+    }
+    if (
+      maxPlannedCreditLimit !== null &&
+      maxPlannedCreditLimit > 0n &&
+      (previewedCreditLimit === null || maxPlannedCreditLimit > previewedCreditLimit)
+    ) {
+      throw new Error('Account capacity changed while preparing order. Review the updated credit limit before confirming.');
+    }
     effectiveGiveAmount = commandPlan.preparedOrder.effectiveGive;
     effectiveWantAmount = commandPlan.preparedOrder.effectiveWant;
     canonicalPriceTicks = commandPlan.preparedOrder.priceTicks;

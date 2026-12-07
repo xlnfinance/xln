@@ -130,33 +130,6 @@ export function applyUiStyleToDocument(uiStyleInput: Partial<UIStyleSettings> | 
   root.setAttribute('data-ui-typography', uiStyle.typography);
 }
 
-export function exportUiSettings(settings: Settings): UiSettingsExport {
-  return {
-    version: 1,
-    theme: settings.theme,
-    uiStyle: normalizeUiStyle(settings.uiStyle),
-    liteMode: !!settings.liteMode,
-    compactNumbers: !!settings.compactNumbers,
-    showTokenIcons: !!settings.showTokenIcons,
-    showTimeMachine: !!settings.showTimeMachine,
-    showXlnMascot: !!settings.showXlnMascot,
-    xlnMascotDock: normalizeXlnMascotDock(settings.xlnMascotDock),
-    tokenPrecision: clampNumber(settings.tokenPrecision, 4, 2, 18),
-    accountDeltaViewMode: settings.accountDeltaViewMode,
-    portfolioScale: clampNumber(settings.portfolioScale, 5000, 1000, 10000),
-    barColorMode: settings.barColorMode,
-    barLayout: settings.barLayout,
-    accountBarUsdPerPx: clampNumber(settings.accountBarUsdPerPx, 20, 0.1, 100),
-    verboseLogging: !!settings.verboseLogging,
-    barCreditGradient: !!settings.barCreditGradient,
-    barAnimTransition: !!settings.barAnimTransition,
-    barAnimSweep: !!settings.barAnimSweep,
-    barAnimGlow: !!settings.barAnimGlow,
-    barAnimDeltaFlash: !!settings.barAnimDeltaFlash,
-    barAnimRipple: !!settings.barAnimRipple,
-  };
-}
-
 export function normalizeImportedUiSettings(input: unknown): Partial<Settings> {
   if (!input || typeof input !== 'object') {
     throw new Error('Expected a JSON object');

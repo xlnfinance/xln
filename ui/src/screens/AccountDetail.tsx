@@ -60,7 +60,7 @@ export function AccountDetail() {
 			return 0n;
 		}
 	}, [creditText, meta.decimals]);
-	const activePreview: AccountManagePreview | null = extending && parsedExtendCredit > 0n
+	const activePreview: AccountManagePreview | null = extending && meta.verified === true && creditText.trim()
 		? { tokenId: activeCreditTokenId, kind: 'extend-credit', amount: parsedExtendCredit }
 		: managePreview;
 
@@ -68,8 +68,10 @@ export function AccountDetail() {
 		if (!wallet.entityId || !wallet.signerId) return;
 		setSubmitting(true);
 		try {
+			if (meta.verified !== true) throw new Error('Token metadata unavailable from Depository');
+			if (!creditText.trim()) throw new Error('Enter a credit limit (0 revokes future credit)');
 			const amount = parseAmount(creditText, meta.decimals);
-			if (amount <= 0n) throw new Error('Enter a positive amount');
+			if (amount < 0n) throw new Error('Enter a non-negative amount');
 			await sendEntityTxs(wallet.entityId, wallet.signerId, [
 				{ type: 'extendCredit', data: { counterpartyEntityId: counterpartyId.toLowerCase(), tokenId: activeCreditTokenId, amount } },
 			]);
@@ -264,9 +266,14 @@ export function AccountDetail() {
 								<span className="field-label">Credit line · {meta.symbol}</span>
 								<details className="ux-help">
 									<summary>?</summary>
-									<p className="note">Caps how much {label} can owe you. Widens what you can receive and route.</p>
+									<p className="note">Caps how much {label} can owe you (0 revokes future credit). Widens what you can receive and route.</p>
 								</details>
 							</div>
+							{meta.verified !== true ? (
+								<p className="note" role="alert" style={{ color: 'var(--debt)' }}>
+									Token metadata unavailable from active Depository. Reload assets before signing.
+								</p>
+							) : null}
 							<div className="field-row">
 								<input className="input big" placeholder="0.00" inputMode="decimal" value={creditText} onChange={event => setCreditText(event.target.value)} autoFocus />
 								<span className="muted">{meta.symbol}</span>
@@ -283,7 +290,7 @@ export function AccountDetail() {
 							<span className="k">Settlement</span>
 							<span className="v st-settled">Instant · $0 fee</span>
 						</div>
-						<button type="button" className="btn primary" style={{ width: '100%' }} disabled={account.disputed || submitting || !commandReady || !creditText.trim()} onClick={() => void extendCredit()}>
+						<button type="button" className="btn primary" style={{ width: '100%' }} disabled={account.disputed || submitting || !commandReady || meta.verified !== true || !creditText.trim()} onClick={() => void extendCredit()}>
 							{submitting ? 'Extending…' : 'Extend credit'}
 						</button>
 					</section>

@@ -195,25 +195,6 @@ export function readExternalWalletState(
   };
 }
 
-export function readObservedExternalAllowance(
-  externalWallet: ExternalWalletState,
-  owner: string,
-  tokenAddress: string,
-  spender: string,
-): bigint | null {
-  const ownerKey = String(owner || '')
-    .trim()
-    .toLowerCase();
-  const tokenKey = String(tokenAddress || '')
-    .trim()
-    .toLowerCase();
-  const spenderKey = String(spender || '')
-    .trim()
-    .toLowerCase();
-  if (!externalWallet || !ownerKey || !tokenKey || !spenderKey) return null;
-  return externalWallet.allowances?.get?.(ownerKey)?.get?.(`${tokenKey}:${spenderKey}`)?.allowance ?? null;
-}
-
 export function isExternalWalletSnapshotTransportFailure(message: string): boolean {
   const normalized = message.toLowerCase();
   return ['failed to fetch', 'load failed', 'networkerror', 'network error', 'timeout'].some(fragment =>

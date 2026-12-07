@@ -21,6 +21,7 @@ export function RecoveryCoverageCard({
   const navigate = useNavigate();
   const activeVaultId = useApp(s => s.activeVaultId);
   const sessionSeeds = useApp(s => s.sessionSeeds);
+  const runtimeHeight = useApp(s => s.height);
   const seed = activeVaultId ? sessionSeeds[activeVaultId] : undefined;
   const [coverage, setCoverage] = useState<TowerCoverage[]>([]);
   const [towers, setTowers] = useState<string[]>(() => readRecovery(activeVaultId).towers);
@@ -63,8 +64,10 @@ export function RecoveryCoverageCard({
   const protecting = coverage.filter(row => row.protecting && !row.error);
   const failed = coverage.filter(row => Boolean(row.error));
   const latest = protecting.sort((a, b) => b.height - a.height)[0];
+  const latestHeight = latest?.height ?? 0;
+  const staleReceipt = Boolean(latest && runtimeHeight > 0 && latestHeight < runtimeHeight);
   const stateTone =
-    failed.length > 0 || disputedCount > 0 ? 'danger' : protecting.length > 0 ? 'protected' : 'warn';
+    failed.length > 0 || disputedCount > 0 ? 'danger' : protecting.length > 0 && !staleReceipt ? 'protected' : 'warn';
 
   return (
     <section
@@ -81,7 +84,9 @@ export function RecoveryCoverageCard({
             : disputedCount > 0
               ? `${disputedCount} active dispute`
               : protecting.length > 0
-                ? `Watchtower · ${protecting.length} live`
+                ? staleReceipt
+                  ? `Backup behind · #${latestHeight}`
+                  : `Watchtower · ${protecting.length} live`
                 : 'Local backup only'}
         </span>
         <button
@@ -102,10 +107,12 @@ export function RecoveryCoverageCard({
             </strong>
           </div>
           <div>
-            <span className="sec-k">{protecting.length > 0 ? 'Accounts covered' : 'Tower coverage'}</span>
+            <span className="sec-k">{protecting.length > 0 && !staleReceipt ? 'Accounts covered' : 'Tower coverage'}</span>
             <strong className="sec-v num">
               {protecting.length > 0
-                ? `${accountCount} ${accountCount === 1 ? 'account' : 'accounts'}`
+                ? staleReceipt
+                  ? `Up to #${latestHeight} / #${runtimeHeight}`
+                  : `${accountCount} ${accountCount === 1 ? 'account' : 'accounts'}`
                 : accountCount > 0
                   ? `0 / ${accountCount} backed up`
                   : 'None (local only)'}
@@ -113,7 +120,11 @@ export function RecoveryCoverageCard({
           </div>
         </div>
         {latest?.storedAt ? (
-          <p className="note security-foot">Backup synced {timeAgo(latest.storedAt)} · configure dispute defense in Security</p>
+          <p className="note security-foot">
+            {staleReceipt
+              ? `Last backup #${latest.height} (${timeAgo(latest.storedAt)}) trails runtime #${runtimeHeight}; newer accounts/state are unbacked`
+              : `Backup synced ${timeAgo(latest.storedAt)} · configure dispute defense in Security`}
+          </p>
         ) : (
           <p className="note security-foot">
             {towers.length === 0

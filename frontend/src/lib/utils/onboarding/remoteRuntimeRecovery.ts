@@ -189,7 +189,7 @@ export const buildRemoteRuntimeRecoveryPeerSources = (
           }
           const connectedRuntimeId = normalizeRuntimeId(adapter.runtimeId || audience || runtimeId);
           const queryClient = new RuntimeQueryClient(() => adapter, connectedRuntimeId);
-          return queryClient.readRecoveryBundles(request.lookupKey);
+          return await queryClient.readRecoveryBundles(request.lookupKey);
         } finally {
           adapter.disconnect();
         }

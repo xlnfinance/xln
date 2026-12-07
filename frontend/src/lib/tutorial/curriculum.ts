@@ -235,4 +235,3 @@ export const WALLET_LESSONS = [
       'Last exercise, on a disposable test account: fund gas and collateral, open Dispute, review the timeout, submit the batch and wait. Verify finalization and reserve receipt. Keep the wallet online or verify tower coverage.',
   },
 ] as const;
-export type WalletLessonId = (typeof WALLET_LESSONS)[number]['id'];

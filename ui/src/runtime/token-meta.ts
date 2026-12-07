@@ -3,8 +3,8 @@ import type { TokenId } from '@xln/core/protocol/units';
 import { useApp } from './store';
 import { tokenCatalogMeta } from './financial/swap-assets/metadata';
 
-export type TokenMeta = { symbol: string; name: string; decimals: TokenDecimals; color: string };
-export type TokenCatalogEntry = Omit<TokenMeta, 'color'> & { tokenId: TokenId };
+export type TokenMeta = { symbol: string; name: string; decimals: TokenDecimals; color: string; verified?: boolean };
+export type TokenCatalogEntry = Omit<TokenMeta, 'color' | 'verified'> & { tokenId: TokenId };
 
 /** Token ids belong to a Depository, so the active chain owns their metadata. */
 function activeTokens() {

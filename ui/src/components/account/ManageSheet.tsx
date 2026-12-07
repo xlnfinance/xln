@@ -259,8 +259,9 @@ export function ManageSheet({
             type="button"
             className="btn primary"
             style={{ width: '100%' }}
-            disabled={account.disputed || busy || !commandReady || !policy || amount <= 0n || net <= 0n}
+            disabled={account.disputed || busy || !commandReady || meta.verified !== true || !policy || amount <= 0n || net <= 0n}
             onClick={() => {
+              if (meta.verified !== true) return;
               if (!policy) return;
               void run(`Collateral request sent to ${account.label}`, async () => {
                 await send([buildRequestCollateralTx(counterpartyId, tokenId, amount, policy)]);
@@ -280,7 +281,7 @@ export function ManageSheet({
               <span className="field-label">Token</span>
               <details className="ux-help">
                 <summary>?</summary>
-                <p className="note">Ask {account.label} for a credit line in {meta.symbol} (up to 1,000 {meta.symbol} per request).</p>
+                <p className="note">Send a signed credit request in {meta.symbol} to {account.label}. Unsecured credit requires manual approval (default automatic cap: 0).</p>
               </details>
             </div>
             <div className="mode-grid">
@@ -315,9 +316,10 @@ export function ManageSheet({
             type="button"
             className="btn primary"
             style={{ width: '100%' }}
-            disabled={account.disputed || busy || !commandReady || !creditText.trim()}
+            disabled={account.disputed || busy || !commandReady || meta.verified !== true || !creditText.trim()}
             onClick={() =>
               void run('Credit requested from the hub', async () => {
+                if (meta.verified !== true) throw new Error('Token metadata unavailable from Depository');
                 const value = parseAmount(creditText, meta.decimals);
                 if (value <= 0n) throw new Error('Enter a positive amount');
                 if (!wallet.signerId) throw new Error('No signer for this entity');
