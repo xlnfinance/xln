@@ -185,6 +185,16 @@ describe('submitLendingOrder cross-runtime and domain guards', () => {
     expect(fx.sendCalls).toHaveLength(0);
   });
 
+  test('captures adapter synchronously before any await so an immediate switch aborts dispatch', async () => {
+    const fx = makeFixture(31337);
+    const submission = submitLendingOrder(fx.params, fx.deps);
+    // Flip adapter synchronously on the next statement before any microtask runs.
+    fx.setAdapter(fx.adapterB);
+
+    await expect(submission).rejects.toThrow('Runtime session changed before submission');
+    expect(fx.sendCalls).toHaveLength(0);
+  });
+
   test('dispatches borrow with captured expectedAdapter when session, domain, catalog and offer remain current', async () => {
     const fx = makeFixture(31337);
     const result = await submitLendingOrder(fx.params, fx.deps);

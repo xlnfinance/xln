@@ -32,7 +32,7 @@ export async function readCreditEvidence(adapter: RuntimeAdapter, r: CreditReque
   );
   if (!terms || terms.expiresAt <= now) throw new Error('BANK_TERMS_UNAVAILABLE');
   const facts = creditFacts(account, book, committedFrames, now, r, firstSeenAt);
-  return { signerId, atHeight, accountRoot: account.currentFrame.accountStateRoot, firstSeenAt, facts, terms };
+  return { signerId, atHeight, jNonce: account.state.jNonce, accountRoot: account.currentFrame.accountStateRoot, firstSeenAt, facts, terms };
 }
 
 function creditFacts(

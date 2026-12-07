@@ -76,6 +76,7 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
     required: {
       borrowerEntityId: 'string', tokenId: 'integer', termId: 'string', maxPrincipal: 'bigint', expiresAt: 'integer',
     },
+    optional: { expectedJNonce: 'integer' },
     literals: { termId: ['1h', '1d', '1m'] },
   },
   lendingBorrow: {

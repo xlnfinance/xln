@@ -9,11 +9,16 @@ import { LendingRiskConsent } from '../components/LendingRiskConsent';
 import { BankLendingPolicy } from '../components/BankLendingPolicy';
 import { ReceiveCapacity } from '../components/ReceiveCapacity';
 import { walletHelp } from '@xln/frontend/lib/utils/ui/walletHelp';
+import { getAdapter } from '../runtime/adapter';
+import { requestCreditFacility } from '../runtime/credit-officer/request';
+import { getJson, postJson, resolveApiBase } from '../runtime/http';
 import { useApp } from '../runtime/store';
 import { fetchLendingState } from '../runtime/financial/lending-http';
-import { submitLendingOrder } from '../runtime/financial/lending-submit';
+import { submitLendingOrder, type LendingSubmitDeps } from '../runtime/financial/lending-submit';
+import { readAccountState } from '../runtime/financial/swap';
 import { formatAmount, formatMoney } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
+import { sendEntityTxs, waitFor } from '../runtime/tx';
 import { useWallet } from '../runtime/views';
 import {
 	LENDING_TERMS,
@@ -25,6 +30,20 @@ import {
 } from '../runtime/financial/lending';
 
 const rate = (bps: number): string => `${(bps / 100).toFixed(2)}%`;
+
+const BROWSER_LENDING_SUBMIT_DEPS: LendingSubmitDeps = {
+	getAdapter,
+	getAppState: () => useApp.getState(),
+	resolveApiBase,
+	readAccountState,
+	requestCreditFacility,
+	fetchLendingState,
+	waitFor,
+	sendEntityTxs,
+	getJson,
+	postJson,
+	now: () => Date.now(),
+};
 
 export function Lending() {
 	const externalWallet = useApp(s => s.externalWallet);
@@ -149,7 +168,7 @@ export function Lending() {
 				bankTerms,
 				state,
 				onCreditDecision: setCreditDecision,
-			});
+			}, BROWSER_LENDING_SUBMIT_DEPS);
 			if (tx.type === 'lendingBorrow') setSubmittedRequest({ id: tx.data.requestId, owner: wallet.entityId, hub: hubId, token: tokenId });
 			toast(side === 'lend' ? `Offered ${formatMoney(amount, meta.decimals)} ${meta.symbol} to ${hub.label}` : `Borrow request for ${formatMoney(amount, meta.decimals)} ${meta.symbol} sent`);
 			setAmountText('');

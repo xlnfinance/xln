@@ -14,7 +14,7 @@ import {
 } from '@xln/core/node/api/public/runtime-module';
 import type { AccountRoleEvidence } from '@xln/core/account/config/dispute-config';
 import { resolveConfiguredApiBase, submitActiveCrossJurisdictionIntent, submitEntityInputs, submitRuntimeInput, xlnFunctions, xlnInstance } from '../../../stores/xlnStore';
-import { getRuntimeControllerConfig } from '../../../stores/runtimeControllerStore';
+import { getRuntimeControllerAdapter, getRuntimeControllerConfig } from '../../../stores/runtimeControllerStore';
 import { loadEntityTokenCatalog, type VerifiedTokenMeta } from '../external-wallet-reader';
 import { readRuntimeEntityProjectionFrame, readRuntimeSwapHistory } from '../../../stores/runtimeViewStore';
 import { toasts } from '../../../stores/ui/toastStore';
@@ -2470,9 +2470,12 @@ async function placeSwapOffer() {
     if (!resolvedCounterparty) {
       throw new Error('Select counterparty from your account list');
     }
+    const capturedAdapter = getRuntimeControllerAdapter();
+    const capturedRuntimeId = String(capturedAdapter?.runtimeId || runtimeEnv?.runtimeId || '').trim().toLowerCase();
     const submitted = {
       sourceEntityId, signerId, resolvedCounterparty, activeOrderAccountId, placementMode: swapRouteMode, liveSelectedRouteValue,
       targetRoute: selectedCrossTarget, sourceJurisdictionRef: getReplicaJurisdictionRef(currentReplica),
+      capturedAdapter, capturedRuntimeId,
       orderAmountInput, priceRatioInput, giveAmount, wantAmount, selectedOrderLevel, activeCrossMarket, giveTokenId, wantTokenId,
       previewedCreditLimit: swapRouteMode === 'cross' ? crossAutoInboundCreditTarget : autoInboundCreditTarget,
       displayedNetAuth: displayedSwapNetAuthorization,
@@ -2485,6 +2488,14 @@ async function placeSwapOffer() {
       throw new Error('Hub swap fee policy is not available. Review the quote before confirming.');
     }
     const assertSnapshotCurrent = () => {
+      const liveAdapter = getRuntimeControllerAdapter();
+      const liveRuntimeId = String(liveAdapter?.runtimeId || runtimeEnv?.runtimeId || '').trim().toLowerCase();
+      if (
+        liveAdapter !== submitted.capturedAdapter ||
+        (submitted.capturedRuntimeId && liveRuntimeId !== submitted.capturedRuntimeId)
+      ) {
+        throw new Error('Runtime session changed while preparing order. Review and confirm again.');
+      }
       if (
         sourceEntityIdValue !== submitted.sourceEntityId || activeOrderAccountId !== submitted.activeOrderAccountId ||
         orderAmountInput !== submitted.orderAmountInput || priceRatioInput !== submitted.priceRatioInput ||
@@ -2642,7 +2653,12 @@ async function placeSwapOffer() {
           start: prewarmStartedAt,
           end: performance.now(),
         });
+        assertSnapshotCurrent();
       }
+      const sessionOptions = {
+        expectedAdapter: submitted.capturedAdapter,
+        ...(submitted.capturedRuntimeId ? { expectedRuntimeId: submitted.capturedRuntimeId } : {}),
+      };
       const runtimeSubmitStartedAt = performance.now();
       if (commandPlan.targetSetupInput) {
         // The command bus resolves only after the setup RuntimeInput reaches
@@ -2650,10 +2666,11 @@ async function placeSwapOffer() {
         // authoritative committed state before it transports the intent.
         // Polling a UI projection here was both redundant and wrong: a focused
         // projection intentionally omits sibling Entity Account details.
-        await submitRuntimeInput(commandPlan.targetSetupInput);
+        await submitRuntimeInput(commandPlan.targetSetupInput, sessionOptions);
       }
       await submitActiveCrossJurisdictionIntent(commandPlan.crossJurisdictionIntent, {
         waitForTargetReady: commandPlan.targetSetupInput !== null,
+        ...sessionOptions,
       });
       performance.measure('xln.cross_j.runtime_submit', {
         start: runtimeSubmitStartedAt,
@@ -2664,7 +2681,10 @@ async function placeSwapOffer() {
         end: performance.now(),
       });
     } else {
-      await submitRuntimeInput(commandPlan.runtimeInput);
+      await submitRuntimeInput(commandPlan.runtimeInput, {
+        expectedAdapter: submitted.capturedAdapter,
+        ...(submitted.capturedRuntimeId ? { expectedRuntimeId: submitted.capturedRuntimeId } : {}),
+      });
     }
     orderbookRefreshNonce += 1;
     if (crossJurisdiction) {

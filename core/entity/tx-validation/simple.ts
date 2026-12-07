@@ -68,6 +68,9 @@ export const validateSimpleEntityTxData = (
     if (typeof borrower !== 'string' || !/^0x[0-9a-f]{64}$/.test(borrower)) throw new Error('LENDING_FACILITY_BORROWER_INVALID');
     requireBoundaryInteger(data['tokenId'], 'LENDING_POLICY_TOKEN_INVALID', 1);
     requireBoundaryInteger(data['expiresAt'], 'LENDING_POLICY_EXPIRY_INVALID', 0);
+    if (data['expectedJNonce'] !== undefined) {
+      requireBoundaryInteger(data['expectedJNonce'], 'LENDING_FACILITY_NONCE_INVALID', 0);
+    }
   }
   if (type === 'directPayment') {
     const data = value as Record<string, unknown>;

@@ -58,6 +58,10 @@ const cases: Array<{ tx: PolicyTx; rejection: string }> = [
     tx: { type: 'lendingApprove', data: { ...facility, expiresAt: -1 } },
     rejection: 'LENDING_POLICY_INPUT_DATA_EXPIRESAT:-1',
   },
+  {
+    tx: { type: 'lendingApprove', data: { ...facility, expectedJNonce: -1 } },
+    rejection: 'LENDING_POLICY_INPUT_DATA_EXPECTEDJNONCE:-1',
+  },
 ];
 
 for (const { tx, rejection } of cases)
@@ -74,3 +78,26 @@ for (const { tx, rejection } of cases)
       expect(error).toMatchObject({ disposition: 'reject', rejection });
     }
   });
+
+test('lendingApprove enforces expectedJNonce when provided across finality bumps', () => {
+  const state = makeState(BANK, addr('33'), jurisdiction, BORROWER);
+  state.profile = { ...state.profile, isHub: true };
+  const account = state.accounts.get(BORROWER)!;
+
+  const ok = handleLendingPolicy(
+    state,
+    { type: 'lendingApprove', data: { ...facility, expectedJNonce: account.state.jNonce } },
+    true,
+  );
+  expect(ok.newState.lending?.facilities?.size).toBe(1);
+
+  state.accounts.set(BORROWER, {
+    ...account,
+    state: { ...account.state, jNonce: account.state.jNonce + 1 },
+  });
+  const beforeMismatch = safeStringify(state);
+  expect(() =>
+    handleLendingPolicy(state, { type: 'lendingApprove', data: { ...facility, expectedJNonce: 0 } }, true),
+  ).toThrow('LENDING_FACILITY_EPOCH_MISMATCH');
+  expect(safeStringify(state)).toBe(beforeMismatch);
+});

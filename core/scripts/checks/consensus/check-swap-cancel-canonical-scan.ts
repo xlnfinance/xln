@@ -62,7 +62,7 @@ const frontendPath = 'frontend/src/lib/components/Entity/swap/SwapPanel.svelte';
 const frontend = readText(frontendPath);
 assertIncludes(frontend, "type: 'proposeCancelSwap'", frontendPath);
 assertIncludes(frontend, 'activeXlnFunctions.planSwapCommand({', frontendPath);
-assertIncludes(frontend, 'await submitRuntimeInput(commandPlan.runtimeInput);', frontendPath);
+assertIncludes(frontend, 'await submitRuntimeInput(commandPlan.runtimeInput, {', frontendPath);
 assertIncludes(frontend, 'await submitActiveCrossJurisdictionIntent(commandPlan.crossJurisdictionIntent, {', frontendPath);
 assertNotIncludes(frontend, 'waitForCrossTargetCapacity', frontendPath);
 assertNotIncludes(frontend, 'SWAP_CROSS_TARGET_SETUP_COMMIT_TIMEOUT', frontendPath);

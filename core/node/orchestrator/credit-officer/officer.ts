@@ -49,6 +49,7 @@ export class CreditOfficer {
         termId: request.termId,
         maxPrincipal: BigInt(request.amount),
         expiresAt,
+        expectedJNonce: evidence.jNonce,
       };
       const commandId = `credit-${Buffer.from(proofDigest(request)).toString('hex')}`;
       await adapter.send(

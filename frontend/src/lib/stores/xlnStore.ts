@@ -1454,6 +1454,9 @@ const routeRemoteRuntimeInput = async (
   const journalUnlocked = isRuntimeCommandJournalUnlocked(runtimeId);
   if (journalUnlocked) {
     await adapter.ensureOwnerCommandLane();
+    if (getRuntimeControllerAdapter() !== adapter) {
+      throw new Error('RUNTIME_SESSION_CHANGED');
+    }
     if (adapter.commandLaneKind !== 'owner') {
       throw new Error(`REMOTE_COMMAND_OWNER_LANE_REQUIRED:${runtimeId}`);
     }
@@ -1631,12 +1634,36 @@ export const registerActiveNumberedEntities = async (
   return adapter.registerNumberedEntities(input);
 };
 
+export type SubmitRuntimeInputOptions = RuntimeCommandExecutionOptions & {
+  expectedAdapter?: RuntimeAdapter | null | undefined;
+  expectedRuntimeId?: string | undefined;
+};
+
+function assertExpectedRuntimeSession(
+  options: Pick<SubmitRuntimeInputOptions, 'expectedAdapter' | 'expectedRuntimeId'>,
+): void {
+  const adapter = getRuntimeControllerAdapter();
+  if (options.expectedAdapter !== undefined && adapter !== options.expectedAdapter) {
+    throw new Error('RUNTIME_SESSION_CHANGED');
+  }
+  const expectedId = normalizeRuntimeIdentifier(options.expectedRuntimeId);
+  if (expectedId) {
+    const handle = get(runtimeControllerHandle);
+    const activeId = normalizeRuntimeIdentifier(adapter?.runtimeId || handle.runtimeId || handle.id);
+    if (!activeId || activeId !== expectedId) {
+      throw new Error('RUNTIME_SESSION_CHANGED');
+    }
+  }
+}
+
 export async function submitActiveRuntimeInput(
   input: RuntimeInput,
-  commandOptions: RuntimeCommandExecutionOptions = {},
+  options: SubmitRuntimeInputOptions = {},
 ): Promise<RuntimeReplica | null> {
+  const { expectedAdapter, expectedRuntimeId, ...commandOptions } = options;
   assertRuntimeViewIsLive(get(runtimeView));
   assertNetworkMachineIsLive(get(networkMachineRuntime));
+  assertExpectedRuntimeSession({ expectedAdapter, expectedRuntimeId });
   const adapter = getRuntimeControllerAdapter();
   const handle = get(runtimeControllerHandle);
   if (adapter?.mode === 'remote' && handle.mode === 'remote') {
@@ -1645,6 +1672,7 @@ export async function submitActiveRuntimeInput(
   vaultOperations.assertRuntimeAuthority(handle.runtimeId);
   const xln = await getXLN();
   const env = await resolveActiveRuntimeCommandEnv(xln);
+  assertExpectedRuntimeSession({ expectedAdapter, expectedRuntimeId });
   return routeRuntimeInput(xln, env, input, commandOptions);
 }
 
@@ -1711,17 +1739,22 @@ export async function submitActiveEntityInputs(inputs: RoutedEntityInput[] = [])
 
 export async function submitRuntimeInput(
   input: RuntimeInput,
-  commandOptions: RuntimeCommandExecutionOptions = {},
+  commandOptions: SubmitRuntimeInputOptions = {},
 ): Promise<RuntimeReplica | null> {
   return submitActiveRuntimeInput(input, commandOptions);
 }
 
 export async function submitActiveCrossJurisdictionIntent(
   route: CrossJurisdictionSwapRoute,
-  options: Readonly<{ waitForTargetReady?: boolean }> = {},
+  options: Readonly<{
+    waitForTargetReady?: boolean;
+    expectedAdapter?: RuntimeAdapter | null | undefined;
+    expectedRuntimeId?: string | undefined;
+  }> = {},
 ): Promise<void> {
   assertRuntimeViewIsLive(get(runtimeView));
   assertNetworkMachineIsLive(get(networkMachineRuntime));
+  assertExpectedRuntimeSession(options);
   const adapter = getRuntimeControllerAdapter();
   const handle = get(runtimeControllerHandle);
   if (adapter?.mode !== 'remote' || handle.mode !== 'remote') {
@@ -1732,6 +1765,7 @@ export async function submitActiveCrossJurisdictionIntent(
   }
   const deadline = Date.now() + 20_000;
   while (true) {
+    assertExpectedRuntimeSession(options);
     try {
       await adapter.submitCrossJurisdictionIntent(route);
       return;

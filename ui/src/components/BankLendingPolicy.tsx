@@ -93,7 +93,9 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
       const tx: EntityTx = action === 'terms' ? { type: 'lendingSetTerms', data: {
         ...account.doc.state.domain, tokenId, termId, expiresAt,
         loanLateMs, savingsInterestBps: normalizeInterestBps(saverRate), loanInterestBps: termId === 'demand' ? 0 : normalizeInterestBps(loanRate),
-      } } : { type: 'lendingApprove', data: { borrowerEntityId: borrowerId, tokenId, termId, maxPrincipal, expiresAt } };
+      } } : { type: 'lendingApprove', data: {
+        borrowerEntityId: borrowerId, tokenId, termId, maxPrincipal, expiresAt, expectedJNonce: account.doc.state.jNonce,
+      } };
       await sendEntityTxs(wallet.entityId, wallet.signerId, [tx], { expectedAdapter: capturedAdapter });
       setNotice('Command sent. The committed bank policy appears below.');
       void refresh();

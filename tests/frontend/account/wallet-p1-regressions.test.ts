@@ -610,7 +610,7 @@ describe('wallet P1 regressions', () => {
     expect(swapPanel).toContain('tokenSymbol: liveTokenSymbol');
     expect(swapPanel).toContain('formatAmount: formatSourceAmount');
     expect(swapPanel).toContain('cacheJurisdictionCatalog(submitted.sourceJurisdictionRef, sourceCatalog);');
-    expect(swapPanel.split('assertSnapshotCurrent();').length).toBe(3);
+    expect(swapPanel.split('assertSnapshotCurrent();').length).toBe(4);
     expect(swapPanel).toContain('tokenSymbol={liveTokenSymbol}');
     expect(swapPanel).toContain('formatAmount={formatSourceAmount}');
   });
@@ -882,11 +882,19 @@ describe('wallet P1 regressions', () => {
     expect(swapPanel).toContain('$: displayedSwapNetAuthorization = (() => {\n  swapRuntimeView;');
     expect(swapPanel).toContain('formatAmount: formatTargetAmount');
     expect(swapPanel).toContain('targetTokenSymbol: liveTargetTokenSymbol');
+    expect(swapPanel).toContain('const capturedAdapter = getRuntimeControllerAdapter();');
+    expect(swapPanel).toContain('liveAdapter !== submitted.capturedAdapter');
+    expect(swapPanel).toContain('await submitRuntimeInput(commandPlan.runtimeInput, {');
+
+    const xlnStore = readFileSync('frontend/src/lib/stores/xlnStore.ts', 'utf8');
+    expect(xlnStore).toContain('assertExpectedRuntimeSession');
+    expect(xlnStore).toContain("throw new Error('RUNTIME_SESSION_CHANGED');");
 
     const bankPolicy = readFileSync('ui/src/components/BankLendingPolicy.tsx', 'utf8');
     expect(bankPolicy).toContain('getTokenMeta(tokenId, tokenCatalog)');
     expect(bankPolicy).toContain('catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress, chainId)');
     expect(bankPolicy).toContain('expectedAdapter: capturedAdapter');
+    expect(bankPolicy).toContain('expectedJNonce: account.doc.state.jNonce');
 
     const receiveCapacity = readFileSync('ui/src/components/ReceiveCapacity.tsx', 'utf8');
     expect(receiveCapacity).toContain('getTokenMeta(props.tokenId, tokenCatalog)');
@@ -913,9 +921,13 @@ describe('wallet P1 regressions', () => {
 
     const lendingScreen = readFileSync('ui/src/screens/Lending.tsx', 'utf8');
     expect(lendingScreen).toContain('submitLendingOrder({');
+    expect(lendingScreen).toContain('BROWSER_LENDING_SUBMIT_DEPS');
     expect(lendingScreen).toContain('<TokenIcon tokenId={pool.tokenId} catalog={tokenCatalog} />');
     expect(lendingScreen).toContain('<TokenIcon tokenId={loan.tokenId} catalog={tokenCatalog} />');
     expect(lendingScreen).toContain('formatPoolTotal(state.totals.savingsPrincipal)');
+
+    const lendingSubmitSrc = readFileSync('ui/src/runtime/financial/lending-submit.ts', 'utf8');
+    expect(lendingSubmitSrc).not.toContain('resolveDefaultDeps');
   });
 
   test('reconnect and Depository switch clear stale tokenCatalog and scope /lend metadata to active Depository', async () => {

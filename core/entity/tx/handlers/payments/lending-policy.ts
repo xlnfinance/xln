@@ -41,13 +41,17 @@ export const handleLendingPolicy = (
   if (!account || account.status !== 'active' || !account.state.deltas.has(tx.data.tokenId)) {
     throw new MalformedEntityFrameInputError(tx.type, 'LENDING_FACILITY_ACCOUNT_UNAVAILABLE');
   }
+  if (tx.data.expectedJNonce !== undefined && tx.data.expectedJNonce !== account.state.jNonce) {
+    throw new MalformedEntityFrameInputError(tx.type, 'LENDING_FACILITY_EPOCH_MISMATCH');
+  }
   // Bank governance is the authority; the borrower cannot grant itself a
   // facility. Bind this approval to the existing Account domain and J epoch.
   // Accepting a demand-loan/negative facility here used to commit data that
   // the same canonical decoder rejected during WAL recovery.
+  const { expectedJNonce: _expectedJNonce, ...facilityInput } = tx.data;
   const facility = decodePolicyInput(tx.type, () =>
     decodeLendingFacility({
-      ...tx.data,
+      ...facilityInput,
       ...account.state.domain,
       jNonce: account.state.jNonce,
     }),

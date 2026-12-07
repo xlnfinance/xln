@@ -53,31 +53,6 @@ export type LendingSubmitDeps = {
   now: () => number;
 };
 
-async function resolveDefaultDeps(): Promise<LendingSubmitDeps> {
-  const [adapterMod, requestMod, httpMod, storeMod, txMod, lendingHttpMod, swapMod] = await Promise.all([
-    import('../adapter'),
-    import('../credit-officer/request'),
-    import('../http'),
-    import('../store'),
-    import('../tx'),
-    import('./lending-http'),
-    import('./swap'),
-  ]);
-  return {
-    getAdapter: adapterMod.getAdapter,
-    getAppState: () => storeMod.useApp.getState(),
-    resolveApiBase: httpMod.resolveApiBase,
-    readAccountState: swapMod.readAccountState,
-    requestCreditFacility: requestMod.requestCreditFacility,
-    fetchLendingState: lendingHttpMod.fetchLendingState,
-    waitFor: txMod.waitFor,
-    sendEntityTxs: txMod.sendEntityTxs,
-    getJson: httpMod.getJson,
-    postJson: httpMod.postJson,
-    now: () => Date.now(),
-  };
-}
-
 const normId = (value: unknown): string => String(value ?? '').trim().toLowerCase();
 
 function assertSessionCurrent(
@@ -212,12 +187,11 @@ function verifyLiveAccountAndMetadata(
   }
 }
 
-/** Captures the owning adapter/domain before awaits so a Runtime switch never misroutes a loan or deposit. */
+/** Captures the owning adapter/domain synchronously before awaits so a Runtime switch never misroutes a loan or deposit. */
 export async function submitLendingOrder(
   params: LendingSubmitParams,
-  explicitDeps?: LendingSubmitDeps,
+  deps: LendingSubmitDeps,
 ): Promise<{ tx: EntityTx; amount: bigint }> {
-  const deps = explicitDeps ?? (await resolveDefaultDeps());
   const capturedAdapter = deps.getAdapter();
   if (!capturedAdapter) throw new Error('Wallet is not connected');
   const capturedApiBase = deps.resolveApiBase();

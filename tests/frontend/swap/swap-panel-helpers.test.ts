@@ -324,7 +324,7 @@ describe('swap panel helpers', () => {
     return source.text().then(text => {
       expect(text).toContain('activeXlnFunctions.planSwapCommand');
       expect(text).toContain('if (commandPlan.targetSetupInput)');
-      expect(text).toContain('await submitRuntimeInput(commandPlan.targetSetupInput)');
+      expect(text).toContain('await submitRuntimeInput(commandPlan.targetSetupInput, sessionOptions)');
       expect(text).toContain('await submitActiveCrossJurisdictionIntent(commandPlan.crossJurisdictionIntent, {');
       expect(text).toContain('waitForTargetReady: commandPlan.targetSetupInput !== null');
       expect(text).not.toContain('activeXlnFunctions.deriveDelta');
@@ -388,7 +388,7 @@ describe('swap panel helpers', () => {
     expect(placeSlice).toContain('resolveSwapLogicalClock(committedSourceReplica)');
     expect(placeSlice).toContain('readCommittedEntityReplica(submitted.sourceEntityId)');
     expect(placeSlice).toContain('activeXlnFunctions.planSwapCommand({');
-    expect(placeSlice).toContain('await submitRuntimeInput(commandPlan.targetSetupInput)');
+    expect(placeSlice).toContain('await submitRuntimeInput(commandPlan.targetSetupInput, sessionOptions)');
     expect(placeSlice).toContain('await submitActiveCrossJurisdictionIntent(commandPlan.crossJurisdictionIntent, {');
     expect(placeSlice).toContain('waitForTargetReady: commandPlan.targetSetupInput !== null');
     expect(placeSlice).toContain('await prewarmCounterpartyProfiles(runtimeEnv, [submitted.targetRoute.targetHubEntityId])');

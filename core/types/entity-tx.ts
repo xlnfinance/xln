@@ -611,6 +611,7 @@ type EntityTxPayload =
         termId: LendingTermId;
         maxPrincipal: bigint;
         expiresAt: number;
+        expectedJNonce?: number;
       };
     }
   | {
