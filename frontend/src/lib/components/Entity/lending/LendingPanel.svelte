@@ -6,8 +6,8 @@
   import { LENDING_TERM_MS } from '@xln/core/books/lend/state';
   import { deriveDelta } from '@xln/core/account/utils';
   import type { EntityReadView } from '../core/entity-panel-types';
-  import { runtimeAdapter, getRuntimeControllerConfig, isRuntimeControllerConfigCurrent } from '#lib/stores/runtimeControllerStore.ts';
-  import { resolveConfiguredApiBase, xlnFunctions, xlnInstance } from '#lib/stores/xlnStore.ts';
+  import { getRuntimeControllerAdapter, runtimeAdapter, getRuntimeControllerConfig, isRuntimeControllerConfigCurrent, runtimeControllerHandle } from '#lib/stores/runtimeControllerStore.ts';
+  import { resolveConfiguredApiBase, xlnFunctions, xlnInstance, type SubmitRuntimeInputOptions } from '#lib/stores/xlnStore.ts';
   import { runtimeHttpOriginFromWsUrl } from '#lib/utils/runtime/wsUrl.ts';
   import { requireUnknownRecord } from '#lib/utils/boundary/index.ts';
   import { loadEntityTokenCatalog, type VerifiedTokenMeta } from '../external-wallet-reader';
@@ -23,7 +23,7 @@
   export let accountIds: string[] = [];
   export let entityNames: Map<string, string> = new Map();
   export let isLive = false;
-  export let submitRuntimeInput: ((input: RuntimeInput) => Promise<unknown> | unknown) | null = null;
+  export let submitRuntimeInput: ((input: RuntimeInput, options?: SubmitRuntimeInputOptions) => Promise<unknown> | unknown) | null = null;
   let hubId = '';
   let tokenId = 1;
   let termId: TermId = 'demand';
@@ -45,7 +45,15 @@
   let inFlightRefreshKey: string | null = null;
   let lastKey = '';
   let lastCatalogKey = '';
-  let actionContext: { key: string; entityId: string; signerId: string; config: ReturnType<typeof getRuntimeControllerConfig> } | null = null;
+  let actionContext: {
+    key: string;
+    entityId: string;
+    signerId: string;
+    config: ReturnType<typeof getRuntimeControllerConfig>;
+    adapter: ReturnType<typeof getRuntimeControllerAdapter>;
+    runtimeId: string;
+    apiBase: string;
+  } | null = null;
   $: if (side === 'borrow' && termId === 'demand') termId = '1d';
   $: key = `${entityId}:${hubId}:${tokenId}`;
   $: catalogKey = `${entityId}:${replica?.signerId ?? ''}:${actionRuntimeEnv ? 'local' : 'remote'}`;
@@ -89,8 +97,31 @@
     }
     return resolveConfiguredApiBase(window.location.origin);
   }
-  async function readApi(path: string, params: Record<string, string>, body?: Record<string, unknown>) {
-    const url = new URL(path, apiBase());
+  function activeRuntimeId() {
+    const live = getRuntimeControllerAdapter();
+    return String(live?.runtimeId || $runtimeControllerHandle.runtimeId || $runtimeControllerHandle.id || '').trim().toLowerCase();
+  }
+  function assertActionSessionCurrent(expectedKey?: string) {
+    const liveAdapter = getRuntimeControllerAdapter();
+    const liveRuntimeId = activeRuntimeId();
+    if (
+      !actionContext ||
+      actionContext.key !== key ||
+      (expectedKey !== undefined && key !== expectedKey) ||
+      actionContext.entityId !== entityId ||
+      replica?.entityId !== entityId ||
+      actionContext.signerId !== replica?.signerId ||
+      !actionContext.config ||
+      !isRuntimeControllerConfigCurrent(actionContext.config) ||
+      liveAdapter !== actionContext.adapter ||
+      (actionContext.runtimeId && liveRuntimeId !== actionContext.runtimeId) ||
+      apiBase() !== actionContext.apiBase
+    ) {
+      throw new Error('LENDING_SELECTION_CHANGED');
+    }
+  }
+  async function readApi(path: string, params: Record<string, string>, body?: Record<string, unknown>, explicitBase?: string) {
+    const url = new URL(path, explicitBase ?? apiBase());
     for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
     const response = await fetch(url, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) } : { cache: 'no-store', signal: AbortSignal.timeout(20000) });
     const result = requireUnknownRecord(await response.json(), 'LENDING_RESPONSE_INVALID');
@@ -172,8 +203,11 @@
     // The selected Entity signer authorizes the request through ordinary Runtime admission.
     // A read-only or different Entity selection must never borrow or debit this wallet.
     if (replica.entityId !== entityId) throw new Error('LENDING_SIGNER_ENTITY_MISMATCH');
-    if (!actionContext || actionContext.key !== key || actionContext.entityId !== entityId || actionContext.signerId !== replica.signerId || !actionContext.config || !isRuntimeControllerConfigCurrent(actionContext.config)) throw new Error('LENDING_SELECTION_CHANGED');
-    await submitRuntimeInput({ runtimeTxs: [], entityInputs: [{ entityId, signerId: replica.signerId, entityTxs: txs }], jInputs: [] });
+    assertActionSessionCurrent();
+    await submitRuntimeInput({ runtimeTxs: [], entityInputs: [{ entityId, signerId: replica.signerId, entityTxs: txs }], jInputs: [] }, {
+      expectedAdapter: actionContext!.adapter,
+      ...(actionContext!.runtimeId ? { expectedRuntimeId: actionContext!.runtimeId } : {}),
+    });
     for (const tx of txs) if (tx.type === 'lendingBorrow') requestId = tx.data.requestId;
     notice = 'Request submitted. Only the committed position and balance confirm completion.';
     await refresh();
@@ -181,7 +215,15 @@
   const send = (tx: EntityTx) => sendAll([tx]);
   async function action(run: () => Promise<void>) {
     if (busy) return;
-    actionContext = { key, entityId, signerId: replica?.signerId ?? '', config: getRuntimeControllerConfig() };
+    actionContext = {
+      key,
+      entityId,
+      signerId: replica?.signerId ?? '',
+      config: getRuntimeControllerConfig(),
+      adapter: getRuntimeControllerAdapter(),
+      runtimeId: activeRuntimeId(),
+      apiBase: apiBase(),
+    };
     busy = true; error = ''; notice = '';
     try { await run(); } catch (cause) { error = cause instanceof Error ? cause.message : String(cause); }
     finally { busy = false; actionContext = null; }
@@ -192,10 +234,21 @@
   async function ensureFacility(principal: bigint, term: Exclude<TermId, 'demand'>) {
     if (hasFacility(principal, term)) return;
     const selectedKey = key;
-    const requested = await requestCreditFacility({ hubEntityId: hubId, borrowerEntityId: entityId, tokenId, amount: principal, termId: term }, text => { notice = text; }, { getJson: (path, params) => readApi(path, params), postJson: (path, body) => readApi(path, {}, body) });
+    const pinnedBase = actionContext?.apiBase ?? apiBase();
+    const requested = await requestCreditFacility(
+      { hubEntityId: hubId, borrowerEntityId: entityId, tokenId, amount: principal, termId: term },
+      text => { notice = text; },
+      {
+        getJson: (path, params) => readApi(path, params, undefined, pinnedBase),
+        postJson: (path, body) => readApi(path, {}, body, pinnedBase),
+        assertCurrent: () => assertActionSessionCurrent(selectedKey),
+      },
+    );
     if (!requested) {
       if (key !== selectedKey) throw new Error('LENDING_SELECTION_CHANGED');
+      assertActionSessionCurrent(selectedKey);
       await refresh();
+      assertActionSessionCurrent(selectedKey);
       if (error) throw new Error(error);
       if (catalogError || !meta || decimals === null) throw new Error(catalogError || `LENDING_TOKEN_METADATA_REQUIRED:${tokenId}`);
       return;
@@ -203,7 +256,9 @@
     const deadline = Date.now() + 25000;
     while (Date.now() < deadline) {
       if (key !== selectedKey) throw new Error('LENDING_SELECTION_CHANGED');
+      assertActionSessionCurrent(selectedKey);
       await refresh();
+      assertActionSessionCurrent(selectedKey);
       if (error) throw new Error(error);
       if (catalogError || !meta || decimals === null) throw new Error(catalogError || `LENDING_TOKEN_METADATA_REQUIRED:${tokenId}`);
       if (hasFacility(principal, term)) return;

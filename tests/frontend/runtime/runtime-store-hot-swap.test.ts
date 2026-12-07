@@ -50,7 +50,7 @@ test('runtime controller is the single adapter lifecycle owner', () => {
   expect(existsSync('frontend/src/lib/stores/runtimeAdapterStore.ts')).toBe(false);
   expect(xlnStoreSource).toContain('getRuntimeControllerAdapter');
   expect(xlnStoreSource).toContain('getRuntimeControllerConfig');
-  expect(xlnStoreSource).toContain('runtimeAdapterSend(input, { commandId: receipt.commandId })');
+  expect(xlnStoreSource).toContain('runtimeAdapterSend(input, { commandId: receipt.commandId }, expectedSendAdapter)');
   expect(xlnStoreSource).not.toContain('remoteAdapter.send(input)');
   expect(xlnStoreSource).not.toContain('adapter.send(input)');
   expect(xlnStoreSource).not.toContain('activeRuntimeAdapterConfig');
@@ -89,7 +89,7 @@ test('embedded RuntimeInput ingress rechecks the quiesce fence after every async
   expect(source).toContain('LOCAL_RUNTIME_INPUT_INGRESS_QUIESCING');
   expect(routeSource.match(/assertLocalRuntimeInputIngressOpen\(runtimeEnv\)/g)).toHaveLength(3);
   expect(routeSource.lastIndexOf('assertLocalRuntimeInputIngressOpen(runtimeEnv)'))
-    .toBeLessThan(routeSource.indexOf('runtimeAdapterSend(input, { commandId: receipt.commandId })'));
+    .toBeLessThan(routeSource.indexOf('runtimeAdapterSend(input, { commandId: receipt.commandId }, expectedSendAdapter)'));
   expect(dispatchSource.match(/assertLocalRuntimeInputIngressOpen\(runtimeEnv\)/g)).toHaveLength(3);
   expect(dispatchSource.lastIndexOf('assertLocalRuntimeInputIngressOpen(runtimeEnv)'))
     .toBeLessThan(dispatchSource.indexOf('xln.enqueueRuntimeInput(runtimeEnv, input)'));

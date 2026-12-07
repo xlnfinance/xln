@@ -21,6 +21,7 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
   import ReceivePanel from '../payments/ReceivePanel.svelte';
   import SettlementPanel from '../payments/SettlementPanel.svelte';
   import SwapPanel from '../swap/SwapPanel.svelte';
+  import type { SubmitRuntimeInputOptions } from '../../../stores/xlnStore';
   import type { SwapPanelRuntimeView } from '../swap/swap-panel-helpers';
   import type { DisputedAccountView } from '../account/account-dispute-view';
   import type { EntityActivityAccountOption, EntityActivityRow } from '../activity/entity-activity';
@@ -184,7 +185,7 @@ import type { EntityReadView } from '#lib/components/Entity/core/entity-panel-ty
   export let addTokenToAccount: () => void | Promise<void>;
   export let handleOpenAccountTargetChange: (event: CustomEvent<{ value?: string }>) => void;
   export let openAccountWithFullId: (targetEntityId: string) => void | Promise<void>;
-  export let submitRuntimeInput: (input: RuntimeInput) => Promise<unknown> | unknown;
+  export let submitRuntimeInput: (input: RuntimeInput, options?: SubmitRuntimeInputOptions) => Promise<unknown> | unknown;
   export let openDisputedAccount: (counterpartyEntityId: string) => void;
   export let resolveSelfEntityId: () => string;
   export let formatAmount: (amount: bigint, decimals: number) => string;

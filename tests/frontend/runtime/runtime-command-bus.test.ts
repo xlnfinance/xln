@@ -480,7 +480,7 @@ test('xlnStore routes RuntimeInput mutations through RuntimeCommandBus', () => {
 	  expect(source).toContain('waitForObservedRemoteCommand({ adapter, input, command, isCurrent, accepted: progress.accepted })');
 	  expect(source).toContain('progress.observed');
 	  expect(routeSource).toContain('progress.committed');
-	  expect(routeSource).toContain("runtimeAdapterSend(input, { commandId: receipt.commandId })");
+	  expect(routeSource).toContain('runtimeAdapterSend(input, { commandId: receipt.commandId }, expectedSendAdapter)');
 	  expect(routeSource).toContain('const usesRemoteAdapter = Boolean');
 	  expect(routeSource).toContain('REMOTE_RUNTIME_ENV_MISMATCH');
 	  expect(routeSource).toContain('!targetRuntimeId || !handleRuntimeId || targetRuntimeId === handleRuntimeId');
@@ -507,7 +507,7 @@ test('remote command authority does not depend on a local vault Runtime', () => 
   const submitStart = source.indexOf('export async function submitActiveRuntimeInput');
   const submitEnd = source.indexOf('async function waitForActiveRuntimeDrained', submitStart);
   const submitSource = source.slice(submitStart, submitEnd);
-  const remoteReturn = submitSource.indexOf('return routeRemoteRuntimeInput(input, commandOptions);');
+  const remoteReturn = submitSource.indexOf('return routeRemoteRuntimeInput(input, commandOptions, session);');
   const localAuthority = submitSource.indexOf('vaultOperations.assertRuntimeAuthority(handle.runtimeId);');
 
   expect(remoteReturn).toBeGreaterThan(0);
@@ -647,7 +647,7 @@ test('public mutation exports no longer accept caller-owned RuntimeReplica', () 
 
   const submitRuntimeSource = source.slice(submitRuntimeIndex, submitEntityIndex);
   expect(submitRuntimeSource).toContain('export async function submitRuntimeInput(');
-  expect(submitRuntimeSource).toContain('commandOptions: RuntimeCommandExecutionOptions = {}');
+  expect(submitRuntimeSource).toContain('commandOptions: SubmitRuntimeInputOptions = {}');
   expect(submitRuntimeSource).toContain('return submitActiveRuntimeInput(input, commandOptions);');
   expect(submitRuntimeSource).not.toContain('env: RuntimeReplica');
   expect(submitRuntimeSource).not.toContain('assertSubmittedEnvMatchesActiveRuntime');
@@ -725,9 +725,11 @@ test('both wallets submit lending through signed Runtime admission', () => {
   expect(svelte).toContain('await submitRuntimeInput({');
   expect(svelte).toContain('LENDING_SIGNER_ENTITY_MISMATCH');
   const screen = readFileSync('ui/src/screens/Lending.tsx', 'utf8');
+  const lendingSubmit = readFileSync('ui/src/runtime/financial/lending-submit.ts', 'utf8');
   const repay = readFileSync('ui/src/components/LendingRepay.tsx', 'utf8');
   const commands = readFileSync('ui/src/runtime/financial/lending.ts', 'utf8');
-  expect(screen).toContain('await sendEntityTxs(wallet.entityId, wallet.signerId, [tx])');
+  expect(screen).toContain('submitLendingOrder({');
+  expect(lendingSubmit).toContain('await deps.sendEntityTxs(params.entityId, params.signerId, [tx], { expectedAdapter: capturedAdapter })');
   expect(repay).toContain('await sendEntityTxs(wallet.entityId, wallet.signerId, [buildLendingRepayTx(');
   for (const kind of ['lendingOffer', 'lendingBorrow', 'lendingRepay']) {
     expect(commands).toContain(`type: '${kind}'`);

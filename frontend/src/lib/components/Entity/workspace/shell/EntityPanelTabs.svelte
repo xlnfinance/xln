@@ -16,7 +16,7 @@ import { getXLN, xlnInstance, resolveConfiguredApiBase } from "../../../../store
 import { settings } from "../../../../stores/settingsStore";
 import { runtimes } from "../../../../stores/runtimeStore";
 import { activeRuntime } from "#lib/stores/vault/vaultStore.ts";
-import { submitEntityInputs, submitRuntimeInput, xlnFunctions } from "../../../../stores/xlnStore";
+import { submitEntityInputs, submitRuntimeInput, xlnFunctions, type SubmitRuntimeInputOptions } from "../../../../stores/xlnStore";
 import { runtimeControllerHandle } from "../../../../stores/runtimeControllerStore";
 import { toasts } from "../../../../stores/ui/toastStore";
 import { errorLog } from "../../../../stores/errorLogStore";
@@ -701,11 +701,11 @@ $: openAccountPermissionError = getHubOpenAccountPermissionError({
   adapterMode: $runtimeControllerHandle.mode,
   authLevel: $runtimeControllerHandle.authLevel,
 });
-async function submitPanelRuntimeInput(input: RuntimeInput): Promise<RuntimeReplica | null> {
+async function submitPanelRuntimeInput(input: RuntimeInput, options?: SubmitRuntimeInputOptions): Promise<RuntimeReplica | null> {
   if (!getRuntimeEnv(actionRuntimeEnv) && $runtimeControllerHandle.mode !== "remote") {
     requireRuntimeEnv(actionRuntimeEnv, "runtime-input-submit");
   }
-  return submitRuntimeInput(input);
+  return submitRuntimeInput(input, options);
 }
 function resolveEntitySigner(entityId: string, reason: string): string {
   const env = getRuntimeEnv(actionRuntimeEnv);
