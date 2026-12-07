@@ -96,8 +96,9 @@ export function disconnectAdapter(): void {
   currentAdapter = null;
   currentEnv = null;
   remoteAdmin = null;
-  // Entity selection belongs to this connection; a new adapter must not inherit its authority context.
+  // Entity selection and external catalog belong to this connection; a new adapter must not inherit them.
   useApp.getState().setActiveEntityId(null);
+  useApp.getState().setExternalWallet(null);
   useApp.getState().setChainSync(null);
   useApp.getState().setAdapterState({
     status: 'disconnected',

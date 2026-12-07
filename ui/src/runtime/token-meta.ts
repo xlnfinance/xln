@@ -11,6 +11,17 @@ function activeTokens() {
   return useApp.getState().tokenCatalog;
 }
 
+export function catalogForDepository(
+  externalWallet: { depository?: string } | null,
+  tokenCatalog: readonly TokenCatalogEntry[],
+  depositoryAddress?: string | null,
+): readonly TokenCatalogEntry[] {
+  const expected = String(depositoryAddress ?? '').trim().toLowerCase();
+  const actual = String(externalWallet?.depository ?? '').trim().toLowerCase();
+  if (!expected || !actual || actual !== expected) return [];
+  return tokenCatalog;
+}
+
 export function getTokenMeta(tokenId: number, catalog: readonly TokenCatalogEntry[] = activeTokens()): TokenMeta {
   return tokenCatalogMeta(catalog, tokenId);
 }

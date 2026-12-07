@@ -4,7 +4,7 @@ import type { WalletView } from '../runtime/views';
 import { sendEntityTxs } from '../runtime/tx';
 import { useApp } from '../runtime/store';
 import { amountInputText, formatMoney } from '../runtime/format';
-import { getTokenMeta } from '../runtime/token-meta';
+import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { counterpartyFeePolicy } from '../runtime/financial/manage';
 import { ReceiveCapacity } from './ReceiveCapacity';
 
@@ -21,7 +21,8 @@ export function LendingClose({
   const [busy, setBusy] = useState(false);
   const toast = useApp(s => s.toast);
   const commandReady = useApp(s => s.commandReady);
-  const tokenCatalog = useApp(s => s.tokenCatalog);
+  const externalWallet = useApp(s => s.externalWallet);
+  const rawCatalog = useApp(s => s.tokenCatalog);
   const account = wallet.accounts.find(entry => entry.counterpartyId === pool.hubEntityId.toLowerCase());
   if (
     (pool.status !== 'open' && pool.status !== 'queued') ||
@@ -31,6 +32,7 @@ export function LendingClose({
     return null;
   const available = account.tokens.find(token => token.tokenId === pool.tokenId)?.derived.inCapacity ?? 0n;
   const queued = pool.status === 'queued';
+  const tokenCatalog = catalogForDepository(externalWallet, rawCatalog, account.doc.state.domain.depositoryAddress);
   const meta = getTokenMeta(pool.tokenId, tokenCatalog);
   const tokenMetadataVerified = meta.verified === true;
   const formatTariffAmount = (value: bigint) =>

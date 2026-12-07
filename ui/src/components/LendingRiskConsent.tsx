@@ -2,17 +2,19 @@ import { useState } from 'react';
 import { useApp } from '../runtime/store';
 import { sendEntityTxs } from '../runtime/tx';
 import { formatAmount } from '../runtime/format';
-import { getTokenMeta } from '../runtime/token-meta';
+import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 
 /** The saver authorizes a maximum exposure; opening an Account never does. */
-export function LendingRiskConsent({ entityId, signerId, hubId, tokenId, currentLimit, requiredLimit, disabled }: {
-  entityId: string; signerId: string; hubId: string; tokenId: number;
+export function LendingRiskConsent({ entityId, signerId, hubId, tokenId, depositoryAddress, currentLimit, requiredLimit, disabled }: {
+  entityId: string; signerId: string; hubId: string; tokenId: number; depositoryAddress?: string | undefined;
   currentLimit: bigint; requiredLimit: bigint; disabled: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const commandReady = useApp(s => s.commandReady);
-  const tokenCatalog = useApp(s => s.tokenCatalog);
+  const externalWallet = useApp(s => s.externalWallet);
+  const rawCatalog = useApp(s => s.tokenCatalog);
   const [error, setError] = useState('');
+  const tokenCatalog = catalogForDepository(externalWallet, rawCatalog, depositoryAddress);
   const meta = getTokenMeta(tokenId, tokenCatalog);
   const tokenMetadataVerified = meta.verified === true;
   const money = (value: bigint) =>
@@ -22,7 +24,8 @@ export function LendingRiskConsent({ entityId, signerId, hubId, tokenId, current
     setBusy(true);
     setError('');
     try {
-      const latestMeta = getTokenMeta(tokenId, useApp.getState().tokenCatalog);
+      const liveState = useApp.getState();
+      const latestMeta = getTokenMeta(tokenId, catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress));
       if (!latestMeta.verified || latestMeta.decimals !== meta.decimals || latestMeta.symbol !== meta.symbol) {
         throw new Error('Token metadata changed while authorizing risk limit. Review the updated limit before confirming.');
       }

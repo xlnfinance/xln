@@ -179,7 +179,7 @@ async function readRemoteExternalWallet(
   });
   return {
     owner: normalize(signerId),
-    depository,
+    depository: normDepository,
     headBlockNumber,
     native: snapshot.nativeBalance,
     rows,
@@ -267,13 +267,16 @@ export function requestExternalWalletRefresh(): void {
 
 export function useExternalWalletSync(entityId: string, signerId: string, knownDepository?: string) {
   const setExternalWallet = useApp(s => s.setExternalWallet);
+  const scopeKey = entityId && signerId ? `${entityId}:${signerId}:${normalize(knownDepository ?? '')}` : '';
   const [snapshot, setSnapshot] = useState<{
-    entityId: string;
+    scopeKey: string;
     error: string;
     sourceAdvance: WalletSnapshotSourceAdvance | null;
-  }>({ entityId: '', error: '', sourceAdvance: null });
+  }>({ scopeKey: '', error: '', sourceAdvance: null });
   useEffect(() => {
-    if (!entityId || !signerId) return;
+    setExternalWallet(null);
+    setSnapshot({ scopeKey: '', error: '', sourceAdvance: null });
+    if (!scopeKey) return;
     let cancelled = false;
     let reading = false;
     let requested = false;
@@ -293,19 +296,19 @@ export function useExternalWalletSync(entityId: string, signerId: string, knownD
       requested = false;
       try {
         const wallet = await readExternalWallet(entityId, signerId, knownDepository);
-        if (!cancelled) {
+        if (!cancelled && useApp.getState().activeEntityId === entityId) {
           setExternalWallet(wallet);
           setSnapshot(prev =>
-            prev.entityId === entityId && prev.error === '' && prev.sourceAdvance === null
+            prev.scopeKey === scopeKey && prev.error === '' && prev.sourceAdvance === null
               ? prev
-              : { entityId, error: '', sourceAdvance: null },
+              : { scopeKey, error: '', sourceAdvance: null },
           );
         }
       } catch (error) {
         if (!cancelled) {
           setExternalWallet(null);
           setSnapshot({
-            entityId: '',
+            scopeKey: '',
             error: error instanceof Error ? error.message : String(error),
             sourceAdvance: walletSnapshotSourceAdvance(error),
           });
@@ -335,9 +338,9 @@ export function useExternalWalletSync(entityId: string, signerId: string, knownD
       window.removeEventListener(EXTERNAL_WALLET_REFRESH, request);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [entityId, signerId, knownDepository, setExternalWallet]);
+  }, [entityId, signerId, knownDepository, scopeKey, setExternalWallet]);
   return {
-    ready: Boolean(entityId) && snapshot.entityId === entityId,
+    ready: Boolean(scopeKey) && snapshot.scopeKey === scopeKey,
     error: snapshot.error,
     sourceAdvance: snapshot.sourceAdvance,
     retry: requestExternalWalletRefresh,

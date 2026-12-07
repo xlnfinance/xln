@@ -6,14 +6,15 @@ import type { EntityTx } from '@xln/core/types/entity-tx';
 import type { WalletView } from '../runtime/views';
 import { LENDING_TERMS, type LendingState, type TermId } from '../runtime/financial/lending';
 import { formatAmount, parseAmount } from '../runtime/format';
-import { getTokenMeta } from '../runtime/token-meta';
+import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { sendEntityTxs } from '../runtime/tx';
 
 /** These controls submit ordinary authenticated bank Entity commands. */
 export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
   const [borrowerId, setBorrowerId] = useState('');
   const commandReady = useApp(s => s.commandReady);
-  const tokenCatalog = useApp(s => s.tokenCatalog);
+  const externalWallet = useApp(s => s.externalWallet);
+  const rawCatalog = useApp(s => s.tokenCatalog);
   const [tokenId, setTokenId] = useState(1);
   const [termId, setTermId] = useState<TermId>('1d');
   const [saverRate, setSaverRate] = useState('100');
@@ -26,6 +27,8 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const account = wallet.accounts.find(value => value.counterpartyId === borrowerId);
+  const depositoryAddress = account?.doc.state.domain.depositoryAddress ?? wallet.frame?.activeEntity?.core?.config.jurisdiction?.depositoryAddress;
+  const tokenCatalog = catalogForDepository(externalWallet, rawCatalog, depositoryAddress);
   const meta = getTokenMeta(tokenId, tokenCatalog);
   const tokenMetadataVerified = meta.verified === true;
   const canSubmit = Boolean(account && !account.disputed && account.doc.state.deltas.has(tokenId) && wallet.signerId);
@@ -72,7 +75,8 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
       if (termId !== 'demand' && (!lateHours.trim() || !Number.isSafeInteger(loanLateMs) || loanLateMs < 0)) throw new Error('Enter a nonnegative late-interest duration');
       if (action === 'approve') {
         if (!tokenMetadataVerified) throw new Error(`LENDING_TOKEN_METADATA_REQUIRED:${tokenId}`);
-        const latestMeta = getTokenMeta(tokenId, useApp.getState().tokenCatalog);
+        const liveState = useApp.getState();
+        const latestMeta = getTokenMeta(tokenId, catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress));
         if (!latestMeta.verified || latestMeta.decimals !== meta.decimals || latestMeta.symbol !== meta.symbol) {
           throw new Error('Token metadata changed while approving facility. Review the updated cap before confirming.');
         }

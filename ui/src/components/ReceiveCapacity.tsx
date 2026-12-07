@@ -5,7 +5,7 @@ import { peekXLN } from '../runtime/xln-loader';
 import { readAccountState } from '../runtime/financial/swap';
 import { sendEntityTxs } from '../runtime/tx';
 import { formatMoney } from '../runtime/format';
-import { getTokenMeta } from '../runtime/token-meta';
+import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 
 type Props = {
   account: NonNullable<AccountCapacityViewInput['account']>;
@@ -15,6 +15,7 @@ type Props = {
   accountLabel: string;
   jurisdiction: string;
   tokenId: number;
+  depositoryAddress?: string | undefined;
   requiredAmount: bigint;
   disabled?: boolean;
 };
@@ -34,12 +35,15 @@ function ReceiveCapacityIntent(props: Props) {
   // Collateral for a future receipt is not offered yet, so the working choice (credit) is the default.
   const [creditPercent, setCreditPercent] = useState(100);
   const commandReady = useApp(s => s.commandReady);
-  const tokenCatalog = useApp(s => s.tokenCatalog);
+  const externalWallet = useApp(s => s.externalWallet);
+  const rawCatalog = useApp(s => s.tokenCatalog);
   const [buffer, setBuffer] = useState(true);
   const [busy, setBusy] = useState(false);
   const [pendingLimit, setPendingLimit] = useState<bigint | null>(null);
   const [error, setError] = useState('');
   const xln = peekXLN();
+  const depositoryAddress = props.depositoryAddress ?? (props.account as { domain?: { depositoryAddress?: string } }).domain?.depositoryAddress;
+  const tokenCatalog = catalogForDepository(externalWallet, rawCatalog, depositoryAddress);
   const meta = getTokenMeta(props.tokenId, tokenCatalog);
   const tokenMetadataVerified = meta.verified === true;
   const input = {
@@ -76,7 +80,8 @@ function ReceiveCapacityIntent(props: Props) {
     setError('');
     try {
       const account = await readAccountState(props.ownerEntityId, props.counterpartyEntityId);
-      const latestMeta = getTokenMeta(props.tokenId, useApp.getState().tokenCatalog);
+      const liveState = useApp.getState();
+      const latestMeta = getTokenMeta(props.tokenId, catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress));
       if (!latestMeta.verified || latestMeta.decimals !== meta.decimals || latestMeta.symbol !== meta.symbol) {
         throw new Error('Token metadata changed while preparing credit limit. Review the updated limit before confirming.');
       }

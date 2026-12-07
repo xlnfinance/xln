@@ -437,7 +437,12 @@ export const useApp = create<AppState>((set, get) => ({
     }),
 
   activeEntityId: null,
-  setActiveEntityId: entityId => set({ activeEntityId: entityId }),
+  setActiveEntityId: entityId =>
+    set(prev =>
+      prev.activeEntityId === entityId
+        ? prev
+        : { activeEntityId: entityId, externalWallet: null, tokenCatalog: [] },
+    ),
 
   externalWallet: null,
   tokenCatalog: [],

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { buildLendingRepayTx, isLendingLoanRepayable, type LendingLoan } from '../runtime/financial/lending';
 import type { WalletView } from '../runtime/views';
 import { parseAmount } from '../runtime/format';
-import { getTokenMeta } from '../runtime/token-meta';
+import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { sendEntityTxs } from '../runtime/tx';
 import { useApp } from '../runtime/store';
 
@@ -19,8 +19,12 @@ export function LendingRepay({
   const [busy, setBusy] = useState(false);
   const toast = useApp(s => s.toast);
   const commandReady = useApp(s => s.commandReady);
-  const tokenCatalog = useApp(s => s.tokenCatalog);
+  const externalWallet = useApp(s => s.externalWallet);
+  const rawCatalog = useApp(s => s.tokenCatalog);
   if (!isLendingLoanRepayable(loan)) return null;
+  const account = wallet.accounts.find(entry => entry.counterpartyId === loan.hubEntityId.toLowerCase());
+  const depositoryAddress = account?.doc.state.domain.depositoryAddress ?? wallet.frame?.activeEntity?.core?.config.jurisdiction?.depositoryAddress;
+  const tokenCatalog = catalogForDepository(externalWallet, rawCatalog, depositoryAddress);
   const meta = getTokenMeta(loan.tokenId, tokenCatalog);
   const tokenMetadataVerified = meta.verified === true;
   const isPartial = amount.trim().length > 0;

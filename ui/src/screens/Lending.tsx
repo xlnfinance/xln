@@ -15,7 +15,7 @@ import { getJson, postJson } from '../runtime/http';
 import { fetchLendingState } from '../runtime/financial/lending-http';
 import { requestCreditFacility } from '../runtime/credit-officer/request';
 import { formatAmount, formatMoney, parseAmount } from '../runtime/format';
-import { getTokenMeta } from '../runtime/token-meta';
+import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { useWallet } from '../runtime/views';
 import {
 	LENDING_TERMS,
@@ -31,7 +31,8 @@ import {
 const rate = (bps: number): string => `${(bps / 100).toFixed(2)}%`;
 
 export function Lending() {
-	const tokenCatalog = useApp(s => s.tokenCatalog);
+	const externalWallet = useApp(s => s.externalWallet);
+	const rawCatalog = useApp(s => s.tokenCatalog);
 	const entityId = useApp(s => s.activeEntityId);
 	const selectedTokenId = useApp(s => s.selectedTokenId);
 	const toast = useApp(s => s.toast);
@@ -58,11 +59,13 @@ export function Lending() {
 	const [creditDecision, setCreditDecision] = useState('');
 	const [submittedRequest, setSubmittedRequest] = useState<{ id: string; owner: string; hub: string; token: number } | null>(null);
 	const requestId = submittedRequest?.owner === wallet.entityId && submittedRequest.hub === hubId && submittedRequest.token === tokenId ? submittedRequest.id : undefined;
+	const hub = hubs.find(account => account.counterpartyId === hubId) ?? null;
+	const depositoryAddress = hub?.doc.state.domain.depositoryAddress ?? wallet.frame?.activeEntity?.core?.config.jurisdiction?.depositoryAddress;
+	const tokenCatalog = catalogForDepository(externalWallet, rawCatalog, depositoryAddress);
 	const meta = getTokenMeta(tokenId, tokenCatalog);
 	const tokenMetadataVerified = meta.verified === true;
 	const displaySymbol = tokenMetadataVerified ? meta.symbol : `Token #${tokenId}`;
 	const formatPoolTotal = (value: bigint) => tokenMetadataVerified ? formatMoney(value, meta.decimals) : `${value.toString()} base units`;
-	const hub = hubs.find(account => account.counterpartyId === hubId) ?? null;
 	const bankOffer = hub && state ? bankOfferFor(state.terms, hub.doc.state.domain, tokenId, termId, Date.now()) : { kind: 'none' as const };
 	const bankTerms = bankOffer.kind === 'active' ? bankOffer.terms : undefined;
 	const quotedRate = side === 'lend' ? (bankTerms ? String(bankTerms.savingsInterestBps) : '') : rateText;
@@ -163,7 +166,8 @@ export function Lending() {
 				}
 				setCreditDecision(approved ? 'Using committed bank approval.' : 'Facility check complete. Submitting the ordinary loan request.');
 			}
-			const liveMeta = getTokenMeta(tokenId, useApp.getState().tokenCatalog);
+			const liveState = useApp.getState();
+			const liveMeta = getTokenMeta(tokenId, catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress));
 			if (liveMeta.verified !== true || liveMeta.decimals !== meta.decimals) {
 				throw new Error('Token metadata unavailable from Depository');
 			}
@@ -315,6 +319,7 @@ export function Lending() {
 							/>}
 							{needsRiskConsent && savingsRisk?.ok && <LendingRiskConsent
 								entityId={wallet.entityId} signerId={wallet.signerId} hubId={hubId} tokenId={tokenId}
+								depositoryAddress={hub?.doc.state.domain.depositoryAddress}
 								currentLimit={savingsRisk.currentLimit} requiredLimit={savingsRisk.requiredLimit}
 								disabled={busy || !wallet.signerId || Boolean(hub?.disputed)}
 							/>}

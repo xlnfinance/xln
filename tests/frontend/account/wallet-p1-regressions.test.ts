@@ -268,7 +268,8 @@ describe('wallet P1 regressions', () => {
     expect(settlementCard).toContain('formatExactMoney');
     expect(reactLending).toContain('getTokenMeta(tokenId, tokenCatalog)');
     expect(reactLending).toContain('meta.verified === true');
-    expect(reactLending).toContain('useApp.getState().tokenCatalog');
+    expect(reactLending).toContain('liveState.tokenCatalog');
+    expect(reactLending).toContain('catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress)');
     expect(reactLending).toContain('Bank lending terms changed before submission');
     expect(reactLending).toContain('latestCommittedState = await fetchLendingState(');
     expect(reactLendingRepay).toContain('getTokenMeta(loan.tokenId, tokenCatalog)');
@@ -881,25 +882,106 @@ describe('wallet P1 regressions', () => {
 
     const bankPolicy = readFileSync('ui/src/components/BankLendingPolicy.tsx', 'utf8');
     expect(bankPolicy).toContain('getTokenMeta(tokenId, tokenCatalog)');
-    expect(bankPolicy).toContain('const latestMeta = getTokenMeta(tokenId, useApp.getState().tokenCatalog);');
+    expect(bankPolicy).toContain('catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress)');
 
     const receiveCapacity = readFileSync('ui/src/components/ReceiveCapacity.tsx', 'utf8');
     expect(receiveCapacity).toContain('getTokenMeta(props.tokenId, tokenCatalog)');
-    expect(receiveCapacity).toContain('const latestMeta = getTokenMeta(props.tokenId, useApp.getState().tokenCatalog);');
+    expect(receiveCapacity).toContain('catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress)');
     expect(receiveCapacity).toContain("if (!tokenMetadataVerified) return `${value.toString()} base units (Token #${props.tokenId})`;");
     expect(receiveCapacity).toContain('!tokenMetadataVerified');
 
     const lendingClose = readFileSync('ui/src/components/LendingClose.tsx', 'utf8');
     expect(lendingClose).toContain('getTokenMeta(pool.tokenId, tokenCatalog)');
+    expect(lendingClose).toContain('catalogForDepository(externalWallet, rawCatalog, account.doc.state.domain.depositoryAddress)');
     expect(lendingClose).toContain('base units (Token #${pool.tokenId})');
 
     const lendingRisk = readFileSync('ui/src/components/LendingRiskConsent.tsx', 'utf8');
     expect(lendingRisk).toContain('getTokenMeta(tokenId, tokenCatalog)');
-    expect(lendingRisk).toContain('const latestMeta = getTokenMeta(tokenId, useApp.getState().tokenCatalog);');
+    expect(lendingRisk).toContain('catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress)');
     expect(lendingRisk).toContain('!tokenMetadataVerified');
 
     const lendingScreen = readFileSync('ui/src/screens/Lending.tsx', 'utf8');
     expect(lendingScreen).toContain("side === 'lend' && hub && tokenMetadataVerified");
     expect(lendingScreen).toContain('formatPoolTotal(state.totals.savingsPrincipal)');
+  });
+
+  test('reconnect and Depository switch clear stale tokenCatalog and scope /lend metadata to active Depository', async () => {
+    const storageMap = new Map<string, string>();
+    const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+    const prevDocument = (globalThis as { document?: Document }).document;
+    if (!prevStorage) {
+      (globalThis as { localStorage?: Storage }).localStorage = {
+        get length() { return storageMap.size; },
+        clear() { storageMap.clear(); },
+        getItem(k: string) { return storageMap.get(k) ?? null; },
+        key(i: number) { return [...storageMap.keys()][i] ?? null; },
+        removeItem(k: string) { storageMap.delete(k); },
+        setItem(k: string, v: string) { storageMap.set(k, v); },
+      } as Storage;
+    }
+    if (!prevDocument) {
+      (globalThis as { document?: unknown }).document = {
+        documentElement: { dataset: {}, style: { setProperty() {}, removeProperty() {} } },
+        head: { appendChild() {} },
+        getElementById: () => null,
+        createElement: () => ({ id: '', rel: '', href: '' }),
+      };
+    }
+    try {
+      const { useApp } = await import('../../../ui/src/runtime/store');
+      const { catalogForDepository, getTokenMeta } = await import('../../../ui/src/runtime/token-meta');
+      const depositoryA = `0x${'aa'.repeat(20)}`;
+      const depositoryB = `0x${'bb'.repeat(20)}`;
+      const entityA = `0x${'11'.repeat(32)}`;
+      const entityB = `0x${'22'.repeat(32)}`;
+      const walletA = {
+        owner: `0x${'33'.repeat(20)}`,
+        depository: depositoryA,
+        headBlockNumber: 1,
+        native: 0n,
+        rows: [],
+        catalog: [{ tokenId: asTokenId(2), symbol: 'WETH', name: 'Ether', decimals: asTokenDecimals(18) }],
+      };
+      const walletB = {
+        ...walletA,
+        depository: depositoryB,
+        catalog: [{ tokenId: asTokenId(2), symbol: 'WTRX', name: 'WTRX', decimals: asTokenDecimals(6) }],
+      };
+
+      useApp.getState().setActiveEntityId(entityA);
+      useApp.getState().setExternalWallet(walletA as never);
+      expect(getTokenMeta(2, catalogForDepository(useApp.getState().externalWallet, useApp.getState().tokenCatalog, depositoryA))).toMatchObject({
+        symbol: 'WETH',
+        decimals: 18,
+        verified: true,
+      });
+
+      // Mismatching Depository never reuses previous Depository decimals (18 -> 6).
+      expect(catalogForDepository(walletA, walletA.catalog, depositoryB)).toEqual([]);
+      expect(getTokenMeta(2, catalogForDepository(walletA, walletA.catalog, depositoryB)).verified).toBe(false);
+
+      // Disconnect + reconnect to another Runtime clears externalWallet & tokenCatalog before delayed snapshot arrives.
+      useApp.getState().setActiveEntityId(null);
+      expect(useApp.getState().externalWallet).toBeNull();
+      expect(useApp.getState().tokenCatalog).toEqual([]);
+      useApp.getState().setActiveEntityId(entityB);
+      expect(getTokenMeta(2, catalogForDepository(useApp.getState().externalWallet, useApp.getState().tokenCatalog, depositoryB)).verified).toBe(false);
+
+      useApp.getState().setExternalWallet(walletB as never);
+      expect(getTokenMeta(2, catalogForDepository(useApp.getState().externalWallet, useApp.getState().tokenCatalog, depositoryB))).toMatchObject({
+        symbol: 'WTRX',
+        decimals: 6,
+        verified: true,
+      });
+
+      const adapterSource = readFileSync('ui/src/runtime/adapter.ts', 'utf8');
+      expect(adapterSource).toContain('useApp.getState().setExternalWallet(null);');
+      const externalSource = readFileSync('ui/src/runtime/financial/external.ts', 'utf8');
+      expect(externalSource).toContain('depository: normDepository,');
+      expect(externalSource).toContain('setExternalWallet(null);\n    setSnapshot({ scopeKey: \'\'');
+    } finally {
+      if (!prevStorage) delete (globalThis as { localStorage?: Storage }).localStorage;
+      if (!prevDocument) delete (globalThis as { document?: Document }).document;
+    }
   });
 });
