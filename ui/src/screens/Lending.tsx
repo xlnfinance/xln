@@ -10,19 +10,15 @@ import { BankLendingPolicy } from '../components/BankLendingPolicy';
 import { ReceiveCapacity } from '../components/ReceiveCapacity';
 import { walletHelp } from '@xln/frontend/lib/utils/ui/walletHelp';
 import { useApp } from '../runtime/store';
-import { sendEntityTxs, waitFor } from '../runtime/tx';
-import { getJson, postJson } from '../runtime/http';
 import { fetchLendingState } from '../runtime/financial/lending-http';
-import { requestCreditFacility } from '../runtime/credit-officer/request';
-import { formatAmount, formatMoney, parseAmount } from '../runtime/format';
+import { submitLendingOrder } from '../runtime/financial/lending-submit';
+import { formatAmount, formatMoney } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { useWallet } from '../runtime/views';
 import {
 	LENDING_TERMS,
 	previewLendingTerms,
 	previewSavingsRisk,
-	buildLendingBorrowTx,
-	buildLendingOfferTx,
 	bankOfferFor,
 	type LendingState,
 	type TermId,
@@ -61,7 +57,8 @@ export function Lending() {
 	const requestId = submittedRequest?.owner === wallet.entityId && submittedRequest.hub === hubId && submittedRequest.token === tokenId ? submittedRequest.id : undefined;
 	const hub = hubs.find(account => account.counterpartyId === hubId) ?? null;
 	const depositoryAddress = hub?.doc.state.domain.depositoryAddress ?? wallet.frame?.activeEntity?.core?.config.jurisdiction?.depositoryAddress;
-	const tokenCatalog = catalogForDepository(externalWallet, rawCatalog, depositoryAddress);
+	const chainId = hub?.doc.state.domain.chainId ?? wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId;
+	const tokenCatalog = catalogForDepository(externalWallet, rawCatalog, depositoryAddress, chainId);
 	const meta = getTokenMeta(tokenId, tokenCatalog);
 	const tokenMetadataVerified = meta.verified === true;
 	const displaySymbol = tokenMetadataVerified ? meta.symbol : `Token #${tokenId}`;
@@ -134,52 +131,27 @@ export function Lending() {
 			return;
 		}
 		if (!bankTerms || bankOfferUnavailable || needsRiskConsent || needsReceiveCapacity || quoteError) return;
-		if (!wallet.signerId || !hubId) return;
+		if (!wallet.signerId || !hubId || !hub) return;
 		setBusy(true);
 		try {
-			const amount = parseAmount(amountText, meta.decimals);
-			if (amount <= 0n) throw new Error('Enter a positive amount');
-			const bps = Math.max(0, Math.floor(Number(quotedRate) || 0));
-			const tx =
-				side === 'lend'
-					? buildLendingOfferTx({ hubEntityId: hubId, tokenId, amount, termId, interestBps: bps })
-					: buildLendingBorrowTx({ hubEntityId: hubId, tokenId, amount, termId, maxInterestBps: bps, maxLateMs: bankTerms.loanLateMs });
-			let latestCommittedState = state;
-			if (tx.type === 'lendingBorrow') {
-				setCreditDecision('Checking borrowing facility…');
-				const approved = state?.facilities.some(facility => facility.borrowerEntityId === wallet.entityId
-					&& facility.tokenId === tokenId && facility.termId === termId && facility.maxPrincipal >= amount
-					&& facility.expiresAt > Date.now() && facility.jNonce === hub?.doc.state.jNonce);
-				if (!approved && termId !== 'demand') {
-					const submitted = await requestCreditFacility({ hubEntityId: hubId, borrowerEntityId: wallet.entityId,
-						tokenId, amount, termId }, setCreditDecision, { getJson, postJson });
-					if (submitted) await waitFor(async () => {
-						const committed = await fetchLendingState({ hubEntityId: hubId, userEntityId: wallet.entityId, tokenId });
-						latestCommittedState = committed;
-						return committed.facilities.some(facility => facility.borrowerEntityId === wallet.entityId
-							&& facility.tokenId === tokenId && facility.termId === termId && facility.maxPrincipal >= amount
-							&& facility.expiresAt > Date.now() && facility.jNonce === hub?.doc.state.jNonce);
-					}, 'bank facility commitment', 25_000, 250);
-					else {
-						latestCommittedState = await fetchLendingState({ hubEntityId: hubId, userEntityId: wallet.entityId, tokenId });
-					}
-				}
-				setCreditDecision(approved ? 'Using committed bank approval.' : 'Facility check complete. Submitting the ordinary loan request.');
-			}
-			const liveState = useApp.getState();
-			const liveMeta = getTokenMeta(tokenId, catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress));
-			if (liveMeta.verified !== true || liveMeta.decimals !== meta.decimals) {
-				throw new Error('Token metadata unavailable from Depository');
-			}
-			if (tx.type === 'lendingBorrow' && hub && latestCommittedState) {
-				const liveOffer = bankOfferFor(latestCommittedState.terms, hub.doc.state.domain, tokenId, termId, Date.now());
-				if (liveOffer.kind !== 'active' || liveOffer.terms.loanLateMs !== bankTerms.loanLateMs) {
-					throw new Error('Bank lending terms changed before submission');
-				}
-			}
-			await sendEntityTxs(wallet.entityId, wallet.signerId, [tx]);
+			const { tx, amount } = await submitLendingOrder({
+				side,
+				entityId: wallet.entityId,
+				signerId: wallet.signerId,
+				hubId,
+				hubDomain: hub.doc.state.domain,
+				hubJNonce: hub.doc.state.jNonce,
+				tokenId,
+				termId,
+				amountText,
+				quotedRate,
+				meta,
+				bankTerms,
+				state,
+				onCreditDecision: setCreditDecision,
+			});
 			if (tx.type === 'lendingBorrow') setSubmittedRequest({ id: tx.data.requestId, owner: wallet.entityId, hub: hubId, token: tokenId });
-			toast(side === 'lend' ? `Offered ${formatMoney(amount, meta.decimals)} ${meta.symbol} to ${hub?.label ?? 'the hub'}` : `Borrow request for ${formatMoney(amount, meta.decimals)} ${meta.symbol} sent`);
+			toast(side === 'lend' ? `Offered ${formatMoney(amount, meta.decimals)} ${meta.symbol} to ${hub.label}` : `Borrow request for ${formatMoney(amount, meta.decimals)} ${meta.symbol} sent`);
 			setAmountText('');
 			if (tx.type !== 'lendingBorrow') void refresh();
 		} catch (error) {
@@ -320,6 +292,7 @@ export function Lending() {
 							{needsRiskConsent && savingsRisk?.ok && <LendingRiskConsent
 								entityId={wallet.entityId} signerId={wallet.signerId} hubId={hubId} tokenId={tokenId}
 								depositoryAddress={hub?.doc.state.domain.depositoryAddress}
+								chainId={hub?.doc.state.domain.chainId}
 								currentLimit={savingsRisk.currentLimit} requiredLimit={savingsRisk.requiredLimit}
 								disabled={busy || !wallet.signerId || Boolean(hub?.disputed)}
 							/>}
@@ -395,7 +368,7 @@ export function Lending() {
 								<div key={pool.positionId}>
 								<div className={`row${index === 0 ? ' first' : ''}`}>
 									<span className="rt">
-										<TokenIcon tokenId={pool.tokenId} />
+										<TokenIcon tokenId={pool.tokenId} catalog={tokenCatalog} />
 										<LendingPositionSummary row={pool} catalog={tokenCatalog} />
 									</span>
 								</div>
@@ -411,7 +384,7 @@ export function Lending() {
 							{myLoans.map((loan, index) => (
 								<div key={loan.loanId} className={`row${index === 0 ? ' first' : ''}`}>
 									<span className="rt">
-										<TokenIcon tokenId={loan.tokenId} />
+										<TokenIcon tokenId={loan.tokenId} catalog={tokenCatalog} />
 										<LendingPositionSummary row={loan} catalog={tokenCatalog} />
 									</span>
 									<LendingRepay loan={loan} wallet={wallet} onSubmitted={() => void refresh()} />

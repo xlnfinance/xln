@@ -6,13 +6,14 @@ export async function fetchLendingState(input: {
   userEntityId: string;
   tokenId: number;
   requestId?: string;
+  apiBase?: string | undefined;
 }): Promise<LendingState> {
   const result = await getJson('/api/lending/state', {
     hubEntityId: input.hubEntityId,
     userEntityId: input.userEntityId,
     tokenId: String(input.tokenId),
     ...(input.requestId ? { requestId: input.requestId } : {}),
-  });
+  }, input.apiBase);
   return decodeLendingState(result, input);
 }
 

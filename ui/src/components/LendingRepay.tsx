@@ -4,6 +4,7 @@ import type { WalletView } from '../runtime/views';
 import { parseAmount } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { sendEntityTxs } from '../runtime/tx';
+import { getAdapter } from '../runtime/adapter';
 import { useApp } from '../runtime/store';
 
 export function LendingRepay({
@@ -24,7 +25,8 @@ export function LendingRepay({
   if (!isLendingLoanRepayable(loan)) return null;
   const account = wallet.accounts.find(entry => entry.counterpartyId === loan.hubEntityId.toLowerCase());
   const depositoryAddress = account?.doc.state.domain.depositoryAddress ?? wallet.frame?.activeEntity?.core?.config.jurisdiction?.depositoryAddress;
-  const tokenCatalog = catalogForDepository(externalWallet, rawCatalog, depositoryAddress);
+  const chainId = account?.doc.state.domain.chainId ?? wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId;
+  const tokenCatalog = catalogForDepository(externalWallet, rawCatalog, depositoryAddress, chainId);
   const meta = getTokenMeta(loan.tokenId, tokenCatalog);
   const tokenMetadataVerified = meta.verified === true;
   const isPartial = amount.trim().length > 0;
@@ -33,10 +35,27 @@ export function LendingRepay({
   const buttonDisabled = baseDisabled || (isPartial && !tokenMetadataVerified);
   const repay = async () => {
     if (buttonDisabled) return;
+    const capturedAdapter = getAdapter();
+    if (!capturedAdapter) return;
     setBusy(true);
     try {
+      const liveState = useApp.getState();
+      if (String(liveState.activeEntityId ?? '').trim().toLowerCase() !== wallet.entityId.toLowerCase()) {
+        throw new Error('Active entity changed before repayment. Review and retry.');
+      }
+      if (isPartial) {
+        const latestMeta = getTokenMeta(
+          loan.tokenId,
+          catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress, chainId),
+        );
+        if (!latestMeta.verified || latestMeta.decimals !== meta.decimals || latestMeta.symbol !== meta.symbol) {
+          throw new Error('Token metadata changed while preparing repayment. Review the updated amount before confirming.');
+        }
+      }
       const maximum = isPartial ? parseAmount(amount, meta.decimals) : undefined;
-      await sendEntityTxs(wallet.entityId, wallet.signerId, [buildLendingRepayTx(loan, wallet.entityId, maximum)]);
+      await sendEntityTxs(wallet.entityId, wallet.signerId, [buildLendingRepayTx(loan, wallet.entityId, maximum)], {
+        expectedAdapter: capturedAdapter,
+      });
       setAmount('');
       toast('Repayment sent');
       onSubmitted();

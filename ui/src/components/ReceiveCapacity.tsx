@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react';
+import { getAdapter } from '../runtime/adapter';
 import { useApp } from '../runtime/store';
 import type { AccountCapacityViewInput } from '@xln/core/account/capacity-plan';
 import { peekXLN } from '../runtime/xln-loader';
@@ -42,8 +43,10 @@ function ReceiveCapacityIntent(props: Props) {
   const [pendingLimit, setPendingLimit] = useState<bigint | null>(null);
   const [error, setError] = useState('');
   const xln = peekXLN();
-  const depositoryAddress = props.depositoryAddress ?? (props.account as { domain?: { depositoryAddress?: string } }).domain?.depositoryAddress;
-  const tokenCatalog = catalogForDepository(externalWallet, rawCatalog, depositoryAddress);
+  const accountDomain = (props.account as { domain?: { chainId?: number; depositoryAddress?: string } }).domain;
+  const depositoryAddress = props.depositoryAddress ?? accountDomain?.depositoryAddress;
+  const chainId = accountDomain?.chainId;
+  const tokenCatalog = catalogForDepository(externalWallet, rawCatalog, depositoryAddress, chainId);
   const meta = getTokenMeta(props.tokenId, tokenCatalog);
   const tokenMetadataVerified = meta.verified === true;
   const input = {
@@ -76,12 +79,31 @@ function ReceiveCapacityIntent(props: Props) {
   };
   const prepare = async () => {
     if (busy || pendingLimit !== null || props.disabled || !props.signerId || !tokenMetadataVerified || plan.status !== 'credit') return;
+    const capturedAdapter = getAdapter();
+    if (!capturedAdapter) return;
     setBusy(true);
     setError('');
     try {
-      const account = await readAccountState(props.ownerEntityId, props.counterpartyEntityId);
+      const account = await readAccountState(props.ownerEntityId, props.counterpartyEntityId, capturedAdapter);
       const liveState = useApp.getState();
-      const latestMeta = getTokenMeta(props.tokenId, catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress));
+      if (getAdapter() !== capturedAdapter) {
+        throw new Error('Runtime session changed while preparing credit limit. Review and retry.');
+      }
+      if (String(liveState.activeEntityId ?? '').trim().toLowerCase() !== props.ownerEntityId.toLowerCase()) {
+        throw new Error('Active entity changed while preparing credit limit. Review and retry.');
+      }
+      if (
+        chainId !== undefined &&
+        account?.domain &&
+        (account.domain.chainId !== chainId ||
+          account.domain.depositoryAddress.toLowerCase() !== String(depositoryAddress ?? '').toLowerCase())
+      ) {
+        throw new Error('Account domain changed while preparing credit limit. Review and retry.');
+      }
+      const latestMeta = getTokenMeta(
+        props.tokenId,
+        catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress, chainId),
+      );
       if (!latestMeta.verified || latestMeta.decimals !== meta.decimals || latestMeta.symbol !== meta.symbol) {
         throw new Error('Token metadata changed while preparing credit limit. Review the updated limit before confirming.');
       }
@@ -89,7 +111,9 @@ function ReceiveCapacityIntent(props: Props) {
       if (fresh.status === 'ready') return;
       if (fresh.status !== 'credit' || fresh.requiredPeerCreditLimit !== plan.requiredPeerCreditLimit)
         throw new Error('Account capacity changed. Review the updated limit before confirming.');
-      await sendEntityTxs(props.ownerEntityId, props.signerId, [...fresh.setupTxs]);
+      await sendEntityTxs(props.ownerEntityId, props.signerId, [...fresh.setupTxs], {
+        expectedAdapter: capturedAdapter,
+      });
       setPendingLimit(fresh.requiredPeerCreditLimit);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));

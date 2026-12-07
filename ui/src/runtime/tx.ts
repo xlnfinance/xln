@@ -1,4 +1,4 @@
-import { sendRuntimeInput } from './commands';
+import { sendRuntimeInput, type SendRuntimeInputOptions } from './commands';
 import type { EntityTx, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
 import type { RuntimeAdapterSendResult } from '@xln/core/node/api/runtime-adapter/types';
 import { getEmbeddedEnv } from './adapter';
@@ -14,8 +14,9 @@ export async function sendEntityTxs(
 	entityId: string,
 	signerId: string,
 	entityTxs: EntityTx[],
+	options?: SendRuntimeInputOptions,
 ): Promise<RuntimeAdapterSendResult> {
-	return sendRuntimeInput(buildEntityInput(entityId, signerId, entityTxs));
+	return sendRuntimeInput(buildEntityInput(entityId, signerId, entityTxs), options);
 }
 
 export async function waitFor(

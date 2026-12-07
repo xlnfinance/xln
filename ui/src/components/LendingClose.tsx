@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { LendingSavings } from '../runtime/financial/lending';
 import type { WalletView } from '../runtime/views';
 import { sendEntityTxs } from '../runtime/tx';
+import { getAdapter } from '../runtime/adapter';
 import { useApp } from '../runtime/store';
 import { amountInputText, formatMoney } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
@@ -32,7 +33,12 @@ export function LendingClose({
     return null;
   const available = account.tokens.find(token => token.tokenId === pool.tokenId)?.derived.inCapacity ?? 0n;
   const queued = pool.status === 'queued';
-  const tokenCatalog = catalogForDepository(externalWallet, rawCatalog, account.doc.state.domain.depositoryAddress);
+  const tokenCatalog = catalogForDepository(
+    externalWallet,
+    rawCatalog,
+    account.doc.state.domain.depositoryAddress,
+    account.doc.state.domain.chainId,
+  );
   const meta = getTokenMeta(pool.tokenId, tokenCatalog);
   const tokenMetadataVerified = meta.verified === true;
   const formatTariffAmount = (value: bigint) =>
@@ -42,11 +48,16 @@ export function LendingClose({
   const tariff = counterpartyFeePolicy(account.doc, account.isLeft, pool.tokenId);
   const close = async () => {
     if (queued || busy || account.disputed || !wallet.signerId || !commandReady) return;
+    const capturedAdapter = getAdapter();
+    if (!capturedAdapter) return;
     setBusy(true);
     try {
+      if (String(useApp.getState().activeEntityId ?? '').trim().toLowerCase() !== wallet.entityId.toLowerCase()) {
+        throw new Error('Active entity changed before withdrawal. Review and retry.');
+      }
       await sendEntityTxs(wallet.entityId, wallet.signerId, [
         { type: 'lendingClosePosition', data: { hubEntityId: pool.hubEntityId, positionId: pool.positionId } },
-      ]);
+      ], { expectedAdapter: capturedAdapter });
       toast('Withdrawal requested. Your claim stays queued until the bank can pay it.');
       onSubmitted();
     } catch (error) {

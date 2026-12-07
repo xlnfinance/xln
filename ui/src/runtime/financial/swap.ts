@@ -1,4 +1,5 @@
 import { sendRuntimeInput } from '../commands';
+import type { RuntimeAdapter } from '@xln/core/node/api/runtime-adapter/types';
 import type {
 	AccountReplica,
 	AccountState,
@@ -43,9 +44,13 @@ export function compatibleSwapHubs(sourceHubId: string, targetHubId: string, sum
 	return Boolean(sourceRuntime && sourceRuntime === targetRuntime);
 }
 
-export async function readAccountState(entityId: string, counterpartyId: string): Promise<AccountState | null> {
+export async function readAccountState(
+	entityId: string,
+	counterpartyId: string,
+	adapter: RuntimeAdapter = requireAdapter(),
+): Promise<AccountState | null> {
 	try {
-		const doc = await requireAdapter().read<AccountReplica>(
+		const doc = await adapter.read<AccountReplica>(
 			`entity/${encodeURIComponent(normalizeId(entityId))}/account/${encodeURIComponent(normalizeId(counterpartyId))}`,
 		);
 		if (doc && (doc.status !== 'active' || doc.activeDispute)) {

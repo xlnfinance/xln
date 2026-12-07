@@ -1,37 +1,43 @@
 import { useState } from 'react';
+import { getAdapter } from '../runtime/adapter';
 import { useApp } from '../runtime/store';
 import { sendEntityTxs } from '../runtime/tx';
 import { formatAmount } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 
 /** The saver authorizes a maximum exposure; opening an Account never does. */
-export function LendingRiskConsent({ entityId, signerId, hubId, tokenId, depositoryAddress, currentLimit, requiredLimit, disabled }: {
+export function LendingRiskConsent({ entityId, signerId, hubId, tokenId, depositoryAddress, chainId, currentLimit, requiredLimit, disabled }: {
   entityId: string; signerId: string; hubId: string; tokenId: number; depositoryAddress?: string | undefined;
-  currentLimit: bigint; requiredLimit: bigint; disabled: boolean;
+  chainId?: number | undefined; currentLimit: bigint; requiredLimit: bigint; disabled: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const commandReady = useApp(s => s.commandReady);
   const externalWallet = useApp(s => s.externalWallet);
   const rawCatalog = useApp(s => s.tokenCatalog);
   const [error, setError] = useState('');
-  const tokenCatalog = catalogForDepository(externalWallet, rawCatalog, depositoryAddress);
+  const tokenCatalog = catalogForDepository(externalWallet, rawCatalog, depositoryAddress, chainId);
   const meta = getTokenMeta(tokenId, tokenCatalog);
   const tokenMetadataVerified = meta.verified === true;
   const money = (value: bigint) =>
     tokenMetadataVerified ? `${formatAmount(value, meta.decimals, meta.decimals)} ${meta.symbol}` : `${value.toString()} base units (Token #${tokenId})`;
   const authorize = async () => {
     if (disabled || busy || !tokenMetadataVerified) return;
+    const capturedAdapter = getAdapter();
+    if (!capturedAdapter) return;
     setBusy(true);
     setError('');
     try {
       const liveState = useApp.getState();
-      const latestMeta = getTokenMeta(tokenId, catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress));
+      if (String(liveState.activeEntityId ?? '').trim().toLowerCase() !== entityId.toLowerCase()) {
+        throw new Error('Active entity changed while authorizing risk limit. Review and retry.');
+      }
+      const latestMeta = getTokenMeta(tokenId, catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress, chainId));
       if (!latestMeta.verified || latestMeta.decimals !== meta.decimals || latestMeta.symbol !== meta.symbol) {
         throw new Error('Token metadata changed while authorizing risk limit. Review the updated limit before confirming.');
       }
       await sendEntityTxs(entityId, signerId, [{
         type: 'extendCredit', data: { counterpartyEntityId: hubId, tokenId, amount: requiredLimit },
-      }]);
+      }], { expectedAdapter: capturedAdapter });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {

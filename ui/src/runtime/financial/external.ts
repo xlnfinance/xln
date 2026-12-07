@@ -14,7 +14,7 @@ import { postJson, resolveApiBase } from '../http';
 import { useApp } from '../store';
 import type { TokenCatalogEntry } from '../token-meta';
 import { hostedJAdapter } from './move';
-import { requireAdapter } from '../adapter';
+import { getAdapter, requireAdapter } from '../adapter';
 import {
   walletSnapshotSourceAdvance,
   type WalletSnapshotSourceAdvance,
@@ -41,6 +41,7 @@ export type ExternalWalletRow = {
 export type ExternalWallet = {
   owner: string;
   depository: string;
+  chainId?: number | undefined;
   headBlockNumber: number;
   native: bigint | null;
   rows: ExternalWalletRow[];
@@ -57,8 +58,9 @@ export async function readExternalWallet(
   entityId: string,
   signerId: string,
   knownDepository?: string,
+  knownChainId?: number,
 ): Promise<ExternalWallet> {
-  if (requireAdapter().mode === 'remote') return readRemoteExternalWallet(entityId, signerId, knownDepository);
+  if (requireAdapter().mode === 'remote') return readRemoteExternalWallet(entityId, signerId, knownDepository, knownChainId);
   const jadapter = await hostedJAdapter(entityId, signerId);
   const depository = normalize(jadapter.addresses.depository);
   const [registry, rawBlock] = await Promise.all([
@@ -103,6 +105,7 @@ export async function readExternalWallet(
   return {
     owner: normalize(signerId),
     depository,
+    ...(Number.isSafeInteger(jadapter.chainId) ? { chainId: jadapter.chainId } : {}),
     headBlockNumber,
     native: snapshot.nativeBalance,
     rows,
@@ -120,15 +123,19 @@ async function readRemoteExternalWallet(
   entityId: string,
   signerId: string,
   knownDepository?: string,
+  knownChainId?: number,
 ): Promise<ExternalWallet> {
   let depository = String(knownDepository || '');
-  if (!isAddress(depository)) {
+  let chainId = typeof knownChainId === 'number' && Number.isSafeInteger(knownChainId) ? knownChainId : undefined;
+  if (!isAddress(depository) || chainId === undefined) {
     const frame = await requireAdapter().read<RuntimeAdapterViewFrame>('view-frame', {
       entityId,
       accountsLimit: 1,
       booksLimit: 1,
     });
-    depository = String(frame.activeEntity?.core?.config.jurisdiction?.depositoryAddress || '');
+    if (!isAddress(depository)) depository = String(frame.activeEntity?.core?.config.jurisdiction?.depositoryAddress || '');
+    const frameChainId = frame.activeEntity?.core?.config.jurisdiction?.chainId;
+    if (chainId === undefined && typeof frameChainId === 'number' && Number.isSafeInteger(frameChainId)) chainId = frameChainId;
   }
   if (!isAddress(depository)) throw new Error('JURISDICTION_DEPOSITORY_UNAVAILABLE');
   const apiBase = resolveApiBase();
@@ -180,6 +187,7 @@ async function readRemoteExternalWallet(
   return {
     owner: normalize(signerId),
     depository: normDepository,
+    ...(chainId !== undefined ? { chainId } : {}),
     headBlockNumber,
     native: snapshot.nativeBalance,
     rows,
@@ -265,9 +273,9 @@ export function requestExternalWalletRefresh(): void {
   window.dispatchEvent(new Event(EXTERNAL_WALLET_REFRESH));
 }
 
-export function useExternalWalletSync(entityId: string, signerId: string, knownDepository?: string) {
+export function useExternalWalletSync(entityId: string, signerId: string, knownDepository?: string, knownChainId?: number) {
   const setExternalWallet = useApp(s => s.setExternalWallet);
-  const scopeKey = entityId && signerId ? `${entityId}:${signerId}:${normalize(knownDepository ?? '')}` : '';
+  const scopeKey = entityId && signerId ? `${entityId}:${signerId}:${normalize(knownDepository ?? '')}:${knownChainId ?? ''}` : '';
   const [snapshot, setSnapshot] = useState<{
     scopeKey: string;
     error: string;
@@ -294,9 +302,15 @@ export function useExternalWalletSync(entityId: string, signerId: string, knownD
       clearTimeout(timer);
       reading = true;
       requested = false;
+      const startedAdapter = getAdapter();
       try {
-        const wallet = await readExternalWallet(entityId, signerId, knownDepository);
-        if (!cancelled && useApp.getState().activeEntityId === entityId) {
+        const wallet = await readExternalWallet(entityId, signerId, knownDepository, knownChainId);
+        if (
+          !cancelled &&
+          startedAdapter !== null &&
+          getAdapter() === startedAdapter &&
+          normalize(useApp.getState().activeEntityId) === normalize(entityId)
+        ) {
           setExternalWallet(wallet);
           setSnapshot(prev =>
             prev.scopeKey === scopeKey && prev.error === '' && prev.sourceAdvance === null
@@ -338,7 +352,7 @@ export function useExternalWalletSync(entityId: string, signerId: string, knownD
       window.removeEventListener(EXTERNAL_WALLET_REFRESH, request);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [entityId, signerId, knownDepository, scopeKey, setExternalWallet]);
+  }, [entityId, signerId, knownDepository, knownChainId, scopeKey, setExternalWallet]);
   return {
     ready: Boolean(scopeKey) && snapshot.scopeKey === scopeKey,
     error: snapshot.error,

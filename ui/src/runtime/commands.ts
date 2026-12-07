@@ -1,5 +1,5 @@
 import type { RuntimeInput } from '@xln/core/node/api/public/runtime-module';
-import type { RuntimeAdapterSendResult } from '@xln/core/node/api/runtime-adapter/types';
+import type { RuntimeAdapter, RuntimeAdapterSendResult } from '@xln/core/node/api/runtime-adapter/types';
 import {
   submitRuntimeCommand,
   type RuntimeCommandExecutionOptions,
@@ -29,12 +29,16 @@ export class WalletCommandsPausedError extends Error {
   }
 }
 
+export type SendRuntimeInputOptions = RuntimeCommandExecutionOptions & { expectedAdapter?: RuntimeAdapter | undefined };
+
 /** Both wallet shells use the same command identity, journal and observed frontier. */
 export async function sendRuntimeInput(
   input: RuntimeInput,
-  options: RuntimeCommandExecutionOptions = {},
+  options: SendRuntimeInputOptions = {},
 ): Promise<RuntimeAdapterSendResult> {
+  const { expectedAdapter, ...commandOptions } = options;
   const adapter = requireAdapter();
+  if (expectedAdapter && adapter !== expectedAdapter) throw new Error('RUNTIME_SESSION_CHANGED');
   // One guard for every caller (buttons, Enter submits, future flows).
   // The Runtime admits bootstrap imports only during the J catch-up, never under a halt or other fence.
   if (!adapter.commandReady && !(adapter.commandReadyReason === 'j-catchup' && isBootstrapOnlyInput(input))) {
@@ -47,6 +51,7 @@ export async function sendRuntimeInput(
   const journalUnlocked = isRuntimeCommandJournalUnlocked(runtimeId);
   if (journalUnlocked) {
     await adapter.ensureOwnerCommandLane();
+    if (getAdapter() !== adapter) throw new Error('RUNTIME_SESSION_CHANGED');
     if (adapter.commandLaneKind !== 'owner') throw new Error(`REMOTE_COMMAND_OWNER_LANE_REQUIRED:${runtimeId}`);
   }
   const submitted = await submitRuntimeCommand({
@@ -54,7 +59,7 @@ export async function sendRuntimeInput(
     nextCommandSequence: adapter.nextCommandSequence,
     initialHeight: adapter.currentHeight,
     ...(!journalUnlocked ? { remoteJournalMode: 'one-shot' as const } : {}),
-    ...options,
+    ...commandOptions,
   }, async (progress, receipt) => {
     if (receipt.commandSequence === null) throw new Error('RUNTIME_COMMAND_RECEIPT_SEQUENCE_MISSING');
     const observed = await waitForObservedRemoteCommand({

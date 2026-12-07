@@ -7,6 +7,7 @@ import type { WalletView } from '../runtime/views';
 import { LENDING_TERMS, type LendingState, type TermId } from '../runtime/financial/lending';
 import { formatAmount, parseAmount } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
+import { getAdapter } from '../runtime/adapter';
 import { sendEntityTxs } from '../runtime/tx';
 
 /** These controls submit ordinary authenticated bank Entity commands. */
@@ -28,7 +29,8 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
   const [busy, setBusy] = useState(false);
   const account = wallet.accounts.find(value => value.counterpartyId === borrowerId);
   const depositoryAddress = account?.doc.state.domain.depositoryAddress ?? wallet.frame?.activeEntity?.core?.config.jurisdiction?.depositoryAddress;
-  const tokenCatalog = catalogForDepository(externalWallet, rawCatalog, depositoryAddress);
+  const chainId = account?.doc.state.domain.chainId ?? wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId;
+  const tokenCatalog = catalogForDepository(externalWallet, rawCatalog, depositoryAddress, chainId);
   const meta = getTokenMeta(tokenId, tokenCatalog);
   const tokenMetadataVerified = meta.verified === true;
   const canSubmit = Boolean(account && !account.disputed && account.doc.state.deltas.has(tokenId) && wallet.signerId);
@@ -46,15 +48,21 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
 
   const submit = async (action: 'terms' | 'withdraw' | 'approve' | 'revoke') => {
     if (!account || !canSubmit) return;
+    const capturedAdapter = getAdapter();
+    if (!capturedAdapter) return;
     setBusy(true);
     setError('');
     try {
+      const liveState = useApp.getState();
+      if (String(liveState.activeEntityId ?? '').trim().toLowerCase() !== wallet.entityId.toLowerCase()) {
+        throw new Error('Active entity changed before submitting policy. Review and retry.');
+      }
       if (action === 'withdraw') {
         // Expire committed policy independently of unfinished form edits.
         await sendEntityTxs(wallet.entityId, wallet.signerId, [{ type: 'lendingSetTerms', data: {
           ...(terms ?? { ...account.doc.state.domain, tokenId, termId,
             savingsInterestBps: 0, loanInterestBps: 0, loanLateMs: 0 }), expiresAt: 0,
-        } }]);
+        } }], { expectedAdapter: capturedAdapter });
         setNotice('Command sent. The committed bank policy appears below.');
         void refresh();
         return;
@@ -63,7 +71,7 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
         // Revoke new draws independently of unfinished rate or duration edits.
         await sendEntityTxs(wallet.entityId, wallet.signerId, [{ type: 'lendingApprove', data: {
           borrowerEntityId: borrowerId, tokenId, termId, maxPrincipal: 0n, expiresAt: 0,
-        } }]);
+        } }], { expectedAdapter: capturedAdapter });
         setNotice('Command sent. The committed bank policy appears below.');
         void refresh();
         return;
@@ -75,8 +83,7 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
       if (termId !== 'demand' && (!lateHours.trim() || !Number.isSafeInteger(loanLateMs) || loanLateMs < 0)) throw new Error('Enter a nonnegative late-interest duration');
       if (action === 'approve') {
         if (!tokenMetadataVerified) throw new Error(`LENDING_TOKEN_METADATA_REQUIRED:${tokenId}`);
-        const liveState = useApp.getState();
-        const latestMeta = getTokenMeta(tokenId, catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress));
+        const latestMeta = getTokenMeta(tokenId, catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress, chainId));
         if (!latestMeta.verified || latestMeta.decimals !== meta.decimals || latestMeta.symbol !== meta.symbol) {
           throw new Error('Token metadata changed while approving facility. Review the updated cap before confirming.');
         }
@@ -87,7 +94,7 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
         ...account.doc.state.domain, tokenId, termId, expiresAt,
         loanLateMs, savingsInterestBps: normalizeInterestBps(saverRate), loanInterestBps: termId === 'demand' ? 0 : normalizeInterestBps(loanRate),
       } } : { type: 'lendingApprove', data: { borrowerEntityId: borrowerId, tokenId, termId, maxPrincipal, expiresAt } };
-      await sendEntityTxs(wallet.entityId, wallet.signerId, [tx]);
+      await sendEntityTxs(wallet.entityId, wallet.signerId, [tx], { expectedAdapter: capturedAdapter });
       setNotice('Command sent. The committed bank policy appears below.');
       void refresh();
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }

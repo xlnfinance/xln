@@ -266,12 +266,15 @@ describe('wallet P1 regressions', () => {
     expect(lendingPanel).toContain("if (!requested) {\n      if (key !== selectedKey) throw new Error('LENDING_SELECTION_CHANGED');");
     expect(settlementCard).toContain('!metadataVerified');
     expect(settlementCard).toContain('formatExactMoney');
+    const lendingSubmit = readFileSync('ui/src/runtime/financial/lending-submit.ts', 'utf8');
     expect(reactLending).toContain('getTokenMeta(tokenId, tokenCatalog)');
     expect(reactLending).toContain('meta.verified === true');
-    expect(reactLending).toContain('liveState.tokenCatalog');
-    expect(reactLending).toContain('catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress)');
-    expect(reactLending).toContain('Bank lending terms changed before submission');
-    expect(reactLending).toContain('latestCommittedState = await fetchLendingState(');
+    expect(reactLending).toContain('submitLendingOrder({');
+    expect(lendingSubmit).toContain('liveState.tokenCatalog');
+    expect(lendingSubmit).toContain('liveAccount.domain.depositoryAddress,\n      liveAccount.domain.chainId');
+    expect(lendingSubmit).toContain('Bank lending terms changed before submission');
+    expect(lendingSubmit).toContain('latestCommittedState = await deps.fetchLendingState(');
+    expect(lendingSubmit).toContain('expectedAdapter: capturedAdapter');
     expect(reactLendingRepay).toContain('getTokenMeta(loan.tokenId, tokenCatalog)');
     expect(reactLendingRepay).toContain('meta.verified === true');
     expect(manageSheet).not.toContain('up to 1,000');
@@ -882,26 +885,36 @@ describe('wallet P1 regressions', () => {
 
     const bankPolicy = readFileSync('ui/src/components/BankLendingPolicy.tsx', 'utf8');
     expect(bankPolicy).toContain('getTokenMeta(tokenId, tokenCatalog)');
-    expect(bankPolicy).toContain('catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress)');
+    expect(bankPolicy).toContain('catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress, chainId)');
+    expect(bankPolicy).toContain('expectedAdapter: capturedAdapter');
 
     const receiveCapacity = readFileSync('ui/src/components/ReceiveCapacity.tsx', 'utf8');
     expect(receiveCapacity).toContain('getTokenMeta(props.tokenId, tokenCatalog)');
-    expect(receiveCapacity).toContain('catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress)');
+    expect(receiveCapacity).toContain('catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress, chainId)');
+    expect(receiveCapacity).toContain('expectedAdapter: capturedAdapter');
     expect(receiveCapacity).toContain("if (!tokenMetadataVerified) return `${value.toString()} base units (Token #${props.tokenId})`;");
     expect(receiveCapacity).toContain('!tokenMetadataVerified');
 
     const lendingClose = readFileSync('ui/src/components/LendingClose.tsx', 'utf8');
     expect(lendingClose).toContain('getTokenMeta(pool.tokenId, tokenCatalog)');
-    expect(lendingClose).toContain('catalogForDepository(externalWallet, rawCatalog, account.doc.state.domain.depositoryAddress)');
+    expect(lendingClose).toContain('catalogForDepository(\n    externalWallet,\n    rawCatalog,\n    account.doc.state.domain.depositoryAddress,\n    account.doc.state.domain.chainId,');
+    expect(lendingClose).toContain('expectedAdapter: capturedAdapter');
     expect(lendingClose).toContain('base units (Token #${pool.tokenId})');
 
     const lendingRisk = readFileSync('ui/src/components/LendingRiskConsent.tsx', 'utf8');
     expect(lendingRisk).toContain('getTokenMeta(tokenId, tokenCatalog)');
-    expect(lendingRisk).toContain('catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress)');
+    expect(lendingRisk).toContain('catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress, chainId)');
+    expect(lendingRisk).toContain('expectedAdapter: capturedAdapter');
     expect(lendingRisk).toContain('!tokenMetadataVerified');
 
+    const lendingRepay = readFileSync('ui/src/components/LendingRepay.tsx', 'utf8');
+    expect(lendingRepay).toContain('catalogForDepository(liveState.externalWallet, liveState.tokenCatalog, depositoryAddress, chainId)');
+    expect(lendingRepay).toContain('expectedAdapter: capturedAdapter');
+
     const lendingScreen = readFileSync('ui/src/screens/Lending.tsx', 'utf8');
-    expect(lendingScreen).toContain("side === 'lend' && hub && tokenMetadataVerified");
+    expect(lendingScreen).toContain('submitLendingOrder({');
+    expect(lendingScreen).toContain('<TokenIcon tokenId={pool.tokenId} catalog={tokenCatalog} />');
+    expect(lendingScreen).toContain('<TokenIcon tokenId={loan.tokenId} catalog={tokenCatalog} />');
     expect(lendingScreen).toContain('formatPoolTotal(state.totals.savingsPrincipal)');
   });
 
@@ -955,6 +968,12 @@ describe('wallet P1 regressions', () => {
         decimals: 18,
         verified: true,
       });
+
+      // Same Depository on a different chainId (or without chainId on snapshot) fails closed.
+      const sharedDepositoryWallet = { ...walletA, chainId: 31337 };
+      expect(catalogForDepository(sharedDepositoryWallet, walletA.catalog, depositoryA, 31337)).toEqual(walletA.catalog);
+      expect(catalogForDepository(sharedDepositoryWallet, walletA.catalog, depositoryA, 31338)).toEqual([]);
+      expect(catalogForDepository(walletA, walletA.catalog, depositoryA, 31337)).toEqual([]);
 
       // Mismatching Depository never reuses previous Depository decimals (18 -> 6).
       expect(catalogForDepository(walletA, walletA.catalog, depositoryB)).toEqual([]);

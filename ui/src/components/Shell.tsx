@@ -64,6 +64,7 @@ export function Shell({ children }: { children: ReactNode }) {
     wallet.entityId,
     wallet.signerId,
     wallet.frame?.activeEntity?.core?.config.jurisdiction?.depositoryAddress,
+    wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId,
   );
   const showContent = assets.ready || pathname.startsWith('/lend');
   const [contentMounted, setContentMounted] = useState(false);

@@ -17,6 +17,7 @@ mock.module('./commands', () => ({
   },
 }));
 mock.module('./adapter', () => ({
+  getAdapter: () => null,
   getEmbeddedEnv: () => null,
   requireAdapter: () => ({ read: async () => [] }),
   connectEmbedded: async () => {},
