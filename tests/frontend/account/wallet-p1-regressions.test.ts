@@ -11,6 +11,7 @@ import { getAssetUsdMicros } from '../../../frontend/src/lib/utils/assetPricing'
 import { validateSwapForm } from '../../../frontend/src/lib/components/Entity/swap/swap-order-math';
 import { planSameJSwapCommand } from '../../../frontend/src/lib/components/Entity/swap/commands/same-j-swap-command';
 import { computeOfferExecutionSummary, remainingOfferUsd } from '../../../frontend/src/lib/components/Entity/swap/swap-order-history';
+import { buildRoutedRouteCandidates, estimateRoutedHopOutput } from '../../../frontend/src/lib/components/Entity/routed-swap-planner';
 import {
   assertPlannedCreditLimitWithinPreview,
   catalogTokenAmount,
@@ -669,11 +670,26 @@ describe('wallet P1 regressions', () => {
     const duplicateCatalog = [
       { tokenId: asTokenId(1), symbol: 'USDC', name: 'USD Coin A', decimals: asTokenDecimals(6) },
       { tokenId: asTokenId(2), symbol: 'USDC', name: 'USD Coin B', decimals: asTokenDecimals(18) },
+      { tokenId: asTokenId(3), symbol: 'USDC (#1)', name: 'Spoofed Suffix', decimals: asTokenDecimals(6) },
+      { tokenId: asTokenId(4), symbol: 'USDT', name: 'Tether USD', decimals: asTokenDecimals(6) },
+    ];
+    expect(catalogTokenSymbol(duplicateCatalog, 1, true, () => 'SIM')).toBe('#1 USDC');
+    expect(catalogTokenSymbol(duplicateCatalog, 2, true, () => 'SIM')).toBe('#2 USDC');
+    expect(catalogTokenSymbol(duplicateCatalog, 3, true, () => 'SIM')).toBe('#3 USDC (#1)');
+    expect(catalogTokenSymbol(duplicateCatalog, 4, true, () => 'SIM')).toBe('#4 USDT');
+
+    const spoofCatalog = [
+      { tokenId: asTokenId(1), symbol: 'Token #2', name: 'Spoof A', decimals: asTokenDecimals(6) },
+      { tokenId: asTokenId(2), symbol: '#1 USDC', name: 'Spoof B', decimals: asTokenDecimals(6) },
+    ];
+    expect(catalogTokenSymbol(spoofCatalog, 1, true, () => 'SIM')).toBe('#1 Token #2');
+    expect(catalogTokenSymbol(spoofCatalog, 2, true, () => 'SIM')).toBe('#2 #1 USDC');
+
+    const uniqueCatalog = [
+      { tokenId: asTokenId(1), symbol: 'USDC', name: 'USD Coin', decimals: asTokenDecimals(6) },
       { tokenId: asTokenId(3), symbol: 'USDT', name: 'Tether USD', decimals: asTokenDecimals(6) },
     ];
-    expect(catalogTokenSymbol(duplicateCatalog, 1, true, () => 'SIM')).toBe('USDC (#1)');
-    expect(catalogTokenSymbol(duplicateCatalog, 2, true, () => 'SIM')).toBe('USDC (#2)');
-    expect(catalogTokenSymbol(duplicateCatalog, 3, true, () => 'SIM')).toBe('USDT');
+    expect(catalogTokenSymbol(uniqueCatalog, 3, true, () => 'SIM')).toBe('USDT');
 
     const shell = readFileSync('ui/src/components/Shell.tsx', 'utf8');
     expect(shell).toContain("const showContent = assets.ready || pathname.startsWith('/lend');");
@@ -730,5 +746,134 @@ describe('wallet P1 regressions', () => {
         () => undefined,
       ),
     ).toBe(0);
+  });
+
+  test('routed-swap-planner resolves per-jurisdiction decimals, target formatting, and unverified /lend guards', () => {
+    const srcRef = 'stack:11155111:0x1111111111111111111111111111111111111111';
+    const dstRef = 'stack:2414086651:0x2222222222222222222222222222222222222222';
+    const srcHub = `0x${'aa'.repeat(32)}`;
+    const dstHub = `0x${'bb'.repeat(32)}`;
+    const hop = {
+      id: 'bridge-cross',
+      label: 'Bridge',
+      fromLabel: 'USDC (Sepolia)',
+      toLabel: 'USDC (TRON)',
+      fromTokenId: 1,
+      toTokenId: 1,
+      pairId: 'cross:1',
+      bookHubId: srcHub,
+      sourceHubId: srcHub,
+      targetHubId: dstHub,
+      sourceJurisdictionRef: srcRef,
+      targetJurisdictionRef: dstRef,
+      baseTokenId: 1,
+      quoteTokenId: 1,
+      kind: 'cross' as const,
+      sourceIsBase: true,
+    };
+
+    const quote = estimateRoutedHopOutput({
+      hop,
+      inputAmount: 1n,
+      readCachedOrderbookSnapshot: () => ({
+        pairId: 'cross:1',
+        hubIds: [srcHub],
+        bids: [{ price: 10_000n, size: 10n, total: 10n }],
+        asks: [],
+        spread: null,
+        spreadPercent: '',
+        sourceCount: 1,
+        sourceStatus: 'ready',
+        updatedAt: Date.now(),
+      }),
+      readPairBook: () => null,
+      getBestBid: () => null,
+      getBestAsk: () => null,
+      quoteFromBase: (baseAmount, priceTicks, baseDecimals, quoteDecimals) =>
+        (baseAmount * priceTicks * 10n ** BigInt(quoteDecimals)) / (10_000n * 10n ** BigInt(baseDecimals)),
+      baseFromQuote: () => 0n,
+      getTokenDecimals: (_tokenId, jurisdictionRef) => (jurisdictionRef === dstRef ? 6 : 0),
+      tokenSymbol: () => 'USDC',
+      accountLabel: (id) => id.slice(0, 6),
+    });
+    expect(quote).toEqual({
+      inputAmount: 1n,
+      outputAmount: 1_000_000n,
+      priceTicks: 10_000n,
+      hasLiquidity: true,
+      reason: '',
+    });
+
+    const unverifiedQuote = estimateRoutedHopOutput({
+      hop,
+      inputAmount: 1n,
+      readCachedOrderbookSnapshot: () => ({
+        pairId: 'cross:1',
+        hubIds: [srcHub],
+        bids: [{ price: 10_000n, size: 10n, total: 10n }],
+        asks: [],
+        spread: null,
+        spreadPercent: '',
+        sourceCount: 1,
+        sourceStatus: 'ready',
+        updatedAt: Date.now(),
+      }),
+      readPairBook: () => null,
+      getBestBid: () => null,
+      getBestAsk: () => null,
+      quoteFromBase: () => 0n,
+      baseFromQuote: () => 0n,
+      getTokenDecimals: () => null,
+      tokenSymbol: () => 'USDC',
+      accountLabel: (id) => id.slice(0, 6),
+    });
+    expect(unverifiedQuote.hasLiquidity).toBe(false);
+
+    const candidates = buildRoutedRouteCandidates({
+      mode: 'cross',
+      target: { targetHubEntityId: dstHub, targetJurisdiction: 'TRON', targetJurisdictionRef: dstRef },
+      sourceHubId: srcHub,
+      sourceJurisdictionRef: srcRef,
+      sourceJurisdiction: 'Sepolia',
+      sourceToken: 1,
+      targetToken: 1,
+      quoteInputAmount: 1n,
+      allowedSwapTokenIds: [1],
+      resolvePairOrientation: (a, b) => ({ baseTokenId: a, quoteTokenId: b, pairId: `${a}/${b}` }),
+      tradingPairsForHub: () => [],
+      isLiquidToken: () => true,
+      tokenSymbol: () => 'USDC-SRC',
+      targetTokenSymbol: () => 'USDC-DST',
+      compareStableText: (a, b) => a.localeCompare(b),
+      formatAmount: (amt) => `${Number(amt) / 1_000_000}`,
+      estimateHopOutput: () => quote,
+    });
+    expect(candidates[0]?.estimatedOutLabel).toBe('1 USDC-DST (TRON)');
+
+    const swapPanel = readFileSync('frontend/src/lib/components/Entity/swap/SwapPanel.svelte', 'utf8');
+    expect(swapPanel).toContain('$: displayedSwapNetAuthorization = (() => {\n  swapRuntimeView;');
+    expect(swapPanel).toContain('formatAmount: formatTargetAmount');
+    expect(swapPanel).toContain('targetTokenSymbol: liveTargetTokenSymbol');
+
+    const bankPolicy = readFileSync('ui/src/components/BankLendingPolicy.tsx', 'utf8');
+    expect(bankPolicy).toContain('getTokenMeta(tokenId, tokenCatalog)');
+    expect(bankPolicy).toContain("action === 'approve' && !tokenMetadataVerified");
+
+    const receiveCapacity = readFileSync('ui/src/components/ReceiveCapacity.tsx', 'utf8');
+    expect(receiveCapacity).toContain('getTokenMeta(props.tokenId, tokenCatalog)');
+    expect(receiveCapacity).toContain("if (!tokenMetadataVerified) return `${value.toString()} base units (Token #${props.tokenId})`;");
+    expect(receiveCapacity).toContain('!tokenMetadataVerified');
+
+    const lendingClose = readFileSync('ui/src/components/LendingClose.tsx', 'utf8');
+    expect(lendingClose).toContain('getTokenMeta(pool.tokenId, tokenCatalog)');
+    expect(lendingClose).toContain('base units (Token #${pool.tokenId})');
+
+    const lendingRisk = readFileSync('ui/src/components/LendingRiskConsent.tsx', 'utf8');
+    expect(lendingRisk).toContain('getTokenMeta(tokenId, tokenCatalog)');
+    expect(lendingRisk).toContain('!tokenMetadataVerified');
+
+    const lendingScreen = readFileSync('ui/src/screens/Lending.tsx', 'utf8');
+    expect(lendingScreen).toContain("side === 'lend' && hub && tokenMetadataVerified");
+    expect(lendingScreen).toContain('formatPoolTotal(state.totals.savingsPrincipal)');
   });
 });

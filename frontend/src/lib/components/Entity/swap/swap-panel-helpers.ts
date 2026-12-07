@@ -457,6 +457,18 @@ export function resolveSwapPanelDecimals(input: {
   return { verifiedGive, verifiedWant, catalogReady, give, want, base, quote };
 }
 
+function catalogNeedsIdPrefix(catalog: readonly VerifiedTokenMeta[] | null): boolean {
+  if (!catalog || catalog.length === 0) return false;
+  const seen = new Set<string>();
+  for (const entry of catalog) {
+    const trimmed = entry.symbol.trim();
+    const normalized = trimmed.toUpperCase();
+    if (seen.has(normalized) || trimmed.startsWith('#') || /^token\s*#/i.test(trimmed)) return true;
+    seen.add(normalized);
+  }
+  return false;
+}
+
 export function catalogTokenSymbol(
   catalog: readonly VerifiedTokenMeta[] | null,
   tokenIdValue: number,
@@ -467,11 +479,7 @@ export function catalogTokenSymbol(
   if (!isLive) return defaultSymbol(tokenIdValue);
   const symbol = findCatalogTokenSymbol(catalog, tokenIdValue);
   if (!symbol) return `Token #${tokenIdValue}`;
-  const normalized = symbol.toUpperCase();
-  const matchingIds = new Set(
-    (catalog ?? []).filter((entry) => entry.symbol.trim().toUpperCase() === normalized).map((entry) => entry.tokenId),
-  );
-  return matchingIds.size > 1 ? `${symbol} (#${tokenIdValue})` : symbol;
+  return catalogNeedsIdPrefix(catalog) ? `#${tokenIdValue} ${symbol}` : symbol;
 }
 
 export function catalogTokenAmount(

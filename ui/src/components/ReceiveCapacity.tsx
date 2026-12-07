@@ -34,12 +34,14 @@ function ReceiveCapacityIntent(props: Props) {
   // Collateral for a future receipt is not offered yet, so the working choice (credit) is the default.
   const [creditPercent, setCreditPercent] = useState(100);
   const commandReady = useApp(s => s.commandReady);
+  const tokenCatalog = useApp(s => s.tokenCatalog);
   const [buffer, setBuffer] = useState(true);
   const [busy, setBusy] = useState(false);
   const [pendingLimit, setPendingLimit] = useState<bigint | null>(null);
   const [error, setError] = useState('');
   const xln = peekXLN();
-  const meta = getTokenMeta(props.tokenId);
+  const meta = getTokenMeta(props.tokenId, tokenCatalog);
+  const tokenMetadataVerified = meta.verified === true;
   const input = {
     account: props.account,
     ownerEntityId: props.ownerEntityId,
@@ -57,6 +59,7 @@ function ReceiveCapacityIntent(props: Props) {
   if (!xln || !plan || plan.shortfall === 0n) return null;
   // Six places are plenty to read; 18-decimal coins otherwise print a wall of zeros.
   const money = (value: bigint) => {
+    if (!tokenMetadataVerified) return `${value.toString()} base units (Token #${props.tokenId})`;
     const text = formatMoney(value, meta.decimals, Math.min(meta.decimals, 6));
     // "0.007998" not "0.007998000000000000"; "20.00" keeps its cents.
     const trimmed = text.includes('.')
@@ -68,7 +71,7 @@ function ReceiveCapacityIntent(props: Props) {
     return `${trimmed} ${meta.symbol}`;
   };
   const prepare = async () => {
-    if (busy || pendingLimit !== null || props.disabled || !props.signerId || plan.status !== 'credit') return;
+    if (busy || pendingLimit !== null || props.disabled || !props.signerId || !tokenMetadataVerified || plan.status !== 'credit') return;
     setBusy(true);
     setError('');
     try {
@@ -176,12 +179,17 @@ function ReceiveCapacityIntent(props: Props) {
           receive amount.
         </p>
       ) : null}
+      {!tokenMetadataVerified ? (
+        <p className="note" role="alert">
+          Token metadata unavailable from Depository for token #{props.tokenId}. Extending credit limits requires verified decimals.
+        </p>
+      ) : null}
       {plan.status === 'collateral-unavailable' && !busy && pendingLimit === null ? (
         // The hub cannot lock collateral for a future receipt yet; the one working choice is a tap away.
         <button
           type="button"
           className="btn primary"
-          disabled={props.disabled || !props.signerId}
+          disabled={props.disabled || !props.signerId || !tokenMetadataVerified}
           onClick={() => setCreditPercent(100)}
           data-testid="receive-spectrum-confirm"
         >
@@ -191,7 +199,7 @@ function ReceiveCapacityIntent(props: Props) {
         <button
           type="button"
           className="btn primary"
-          disabled={plan.status !== 'credit' || busy || pendingLimit !== null || props.disabled || !props.signerId || !commandReady}
+          disabled={plan.status !== 'credit' || busy || pendingLimit !== null || props.disabled || !props.signerId || !commandReady || !tokenMetadataVerified}
           onClick={() => void prepare()}
           data-testid="receive-spectrum-confirm"
         >

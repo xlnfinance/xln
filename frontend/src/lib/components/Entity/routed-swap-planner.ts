@@ -228,7 +228,7 @@ export function estimateRoutedHopOutput(input: {
   getBestAsk: (book: BookState) => bigint | null;
   quoteFromBase: (baseAmount: bigint, priceTicks: bigint, baseDecimals: number, quoteDecimals: number) => bigint;
   baseFromQuote: (quoteAmount: bigint, priceTicks: bigint, baseDecimals: number, quoteDecimals: number) => bigint;
-  getTokenDecimals: (tokenId: number) => number;
+  getTokenDecimals: (tokenId: number, jurisdictionRef?: string) => number | null;
   tokenSymbol: (tokenId: number) => string;
   accountLabel: (entityId: string) => string;
 }): RouteQuote {
@@ -269,19 +269,22 @@ export function estimateRoutedHopOutput(input: {
       reason: `${marketReason} for ${input.tokenSymbol(hop.fromTokenId)} -> ${input.tokenSymbol(hop.toTokenId)} on ${input.accountLabel(hop.bookHubId)}.`,
     };
   }
+  const baseJurisdictionRef = hop.kind === 'cross' && !hop.sourceIsBase ? hop.targetJurisdictionRef : hop.sourceJurisdictionRef;
+  const quoteJurisdictionRef = hop.kind === 'cross' && hop.sourceIsBase ? hop.targetJurisdictionRef : hop.sourceJurisdictionRef;
+  const baseDecimals = input.getTokenDecimals(hop.baseTokenId, baseJurisdictionRef);
+  const quoteDecimals = input.getTokenDecimals(hop.quoteTokenId, quoteJurisdictionRef);
+  if (baseDecimals === null || quoteDecimals === null) {
+    return {
+      inputAmount,
+      outputAmount: 0n,
+      priceTicks,
+      hasLiquidity: false,
+      reason: 'Token metadata unavailable for this hop.',
+    };
+  }
   const outputAmount = hop.sourceIsBase
-    ? input.quoteFromBase(
-        inputAmount,
-        priceTicks,
-        input.getTokenDecimals(hop.baseTokenId),
-        input.getTokenDecimals(hop.quoteTokenId),
-      )
-    : input.baseFromQuote(
-        inputAmount,
-        priceTicks,
-        input.getTokenDecimals(hop.baseTokenId),
-        input.getTokenDecimals(hop.quoteTokenId),
-      );
+    ? input.quoteFromBase(inputAmount, priceTicks, baseDecimals, quoteDecimals)
+    : input.baseFromQuote(inputAmount, priceTicks, baseDecimals, quoteDecimals);
   if (outputAmount <= 0n) {
     return {
       inputAmount,
@@ -451,6 +454,7 @@ type RoutedRouteInput = {
   tradingPairsForHub: (hubId: string) => PairOrientation[];
   isLiquidToken: (tokenId: number) => boolean;
   tokenSymbol: (tokenId: number) => string;
+  targetTokenSymbol?: ((tokenId: number) => string) | undefined;
   compareStableText: (left: string, right: string) => number;
 };
 
@@ -568,7 +572,7 @@ export function buildRoutedRoutePaths(input: RoutedRouteInput): RoutedRoutePath[
         fromToken: bridgeToken,
         toToken: input.targetToken,
         resolvePairOrientation: input.resolvePairOrientation,
-        tokenSymbol: input.tokenSymbol,
+        tokenSymbol: input.targetTokenSymbol ?? input.tokenSymbol,
       });
       if (!targetHop) continue;
       hops.push(targetHop);
@@ -594,7 +598,8 @@ export function buildRoutedRouteCandidates(
   if (!input.target) return [];
   const paths = buildRoutedRoutePaths(input);
   if (paths.length === 0) return [];
-  const targetLabel = tokenNetworkLabel(input.targetToken, input.target.targetJurisdiction, input.tokenSymbol);
+  const targetSym = input.targetTokenSymbol ?? input.tokenSymbol;
+  const targetLabel = tokenNetworkLabel(input.targetToken, input.target.targetJurisdiction, targetSym);
   return paths
     .map(path =>
       evaluateRoutedCandidate({
@@ -604,7 +609,7 @@ export function buildRoutedRouteCandidates(
         inputAmount: input.quoteInputAmount,
         estimateHopOutput: input.estimateHopOutput,
         formatAmount: input.formatAmount,
-        tokenSymbol: input.tokenSymbol,
+        tokenSymbol: targetSym,
         isLiquidToken: input.isLiquidToken,
       }),
     )

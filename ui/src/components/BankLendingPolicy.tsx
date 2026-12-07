@@ -13,6 +13,7 @@ import { sendEntityTxs } from '../runtime/tx';
 export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
   const [borrowerId, setBorrowerId] = useState('');
   const commandReady = useApp(s => s.commandReady);
+  const tokenCatalog = useApp(s => s.tokenCatalog);
   const [tokenId, setTokenId] = useState(1);
   const [termId, setTermId] = useState<TermId>('1d');
   const [saverRate, setSaverRate] = useState('100');
@@ -25,7 +26,8 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const account = wallet.accounts.find(value => value.counterpartyId === borrowerId);
-  const meta = getTokenMeta(tokenId);
+  const meta = getTokenMeta(tokenId, tokenCatalog);
+  const tokenMetadataVerified = meta.verified === true;
   const canSubmit = Boolean(account && !account.disputed && account.doc.state.deltas.has(tokenId) && wallet.signerId);
   const terms = account ? state?.terms.find(value => value.tokenId === tokenId && value.termId === termId
     && value.chainId === account.doc.state.domain.chainId && value.depositoryAddress === account.doc.state.domain.depositoryAddress) : undefined;
@@ -68,6 +70,7 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
       if (!Number.isFinite(hours) || hours <= 0 || !Number.isSafeInteger(expiresAt)) throw new Error('Enter a valid approval duration');
       const loanLateMs = termId === 'demand' ? 0 : Number(lateHours) * 3_600_000;
       if (termId !== 'demand' && (!lateHours.trim() || !Number.isSafeInteger(loanLateMs) || loanLateMs < 0)) throw new Error('Enter a nonnegative late-interest duration');
+      if (action === 'approve' && !tokenMetadataVerified) throw new Error(`LENDING_TOKEN_METADATA_REQUIRED:${tokenId}`);
       const maxPrincipal = action === 'approve' ? parseAmount(principal, meta.decimals) : 0n;
       if (action === 'approve' && maxPrincipal <= 0n) throw new Error('Enter a positive facility principal cap');
       const tx: EntityTx = action === 'terms' ? { type: 'lendingSetTerms', data: {
@@ -92,7 +95,10 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
     </label>
     <label className="field"><span className="field-label">Asset</span>
       <select className="input" value={tokenId} onChange={event => { setTokenId(Number(event.target.value)); setState(null); }} data-testid="bank-token">
-        {account?.tokens.map(value => <option key={value.tokenId} value={value.tokenId}>{getTokenMeta(value.tokenId).symbol}</option>)}
+        {account?.tokens.map(value => {
+          const tokenMeta = getTokenMeta(value.tokenId, tokenCatalog);
+          return <option key={value.tokenId} value={value.tokenId}>{tokenMeta.verified ? tokenMeta.symbol : `Token #${value.tokenId}`}</option>;
+        })}
       </select>
     </label>
     <p className="note">{account ? `Jurisdiction ${account.doc.state.domain.chainId} · ${account.doc.state.domain.depositoryAddress}` : 'Select the Account whose asset and jurisdiction you want to configure.'}</p>
@@ -112,12 +118,13 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
     {termId === 'demand' && <p className="note">Prospective annual rate. Existing earnings never change. Online Accounts renew before their signed coverage ends, within accepted risk; queued withdrawals retain their current rate.</p>}
     {terms && <p className="note" data-testid="bank-committed-rates">Committed rates: savings {(terms.savingsInterestBps / 100).toFixed(2)}% {termId === 'demand' ? 'per year.' : `· loans ${(terms.loanInterestBps / 100).toFixed(2)}% per term. Late interest ends ${terms.loanLateMs / 3_600_000} hours after maturity.`} {terms.expiresAt <= Date.now() ? 'Not lending: withdrawn or expired.' : `Valid until ${new Date(terms.expiresAt).toLocaleString()}`}</p>}
     {termId !== 'demand' && <>
-    <label className="field"><span className="field-label">Facility principal cap · {meta.symbol}</span><input className="input" value={principal} onChange={event => setPrincipal(event.target.value)} data-testid="bank-facility-principal" /></label>
+    <label className="field"><span className="field-label">Facility principal cap · {tokenMetadataVerified ? meta.symbol : `Token #${tokenId}`}</span><input className="input" value={principal} disabled={busy || !tokenMetadataVerified} onChange={event => setPrincipal(event.target.value)} data-testid="bank-facility-principal" /></label>
+    {!tokenMetadataVerified && <p className="note" role="alert">Token metadata unavailable from Depository for token #{tokenId}. Approving a facility requires verified decimals.</p>}
     <div className="field-row">
-      <button type="button" className="btn primary" disabled={!canSubmit || busy || !principal.trim() || !commandReady} onClick={() => void submit('approve')} data-testid="bank-approve">Approve facility</button>
+      <button type="button" className="btn primary" disabled={!canSubmit || busy || !principal.trim() || !commandReady || !tokenMetadataVerified} onClick={() => void submit('approve')} data-testid="bank-approve">Approve facility</button>
       <button type="button" className="btn" disabled={!canSubmit || busy || !commandReady} onClick={() => void submit('revoke')} data-testid="bank-revoke">Revoke new draws</button>
     </div>
-    {facility && <p className="note" data-testid="bank-committed-facility">Principal cap: {formatAmount(facility.maxPrincipal, meta.decimals, meta.decimals)} {meta.symbol}. {facility.maxPrincipal === 0n ? 'New draws revoked.' : facility.expiresAt <= Date.now() || facility.jNonce !== account?.doc.state.jNonce ? 'Approval expired.' : `Valid until ${new Date(facility.expiresAt).toLocaleString()}`}</p>}
+    {facility && <p className="note" data-testid="bank-committed-facility">Principal cap: {tokenMetadataVerified ? `${formatAmount(facility.maxPrincipal, meta.decimals, meta.decimals)} ${meta.symbol}` : `${facility.maxPrincipal.toString()} base units (Token #${tokenId})`}. {facility.maxPrincipal === 0n ? 'New draws revoked.' : facility.expiresAt <= Date.now() || facility.jNonce !== account?.doc.state.jNonce ? 'Approval expired.' : `Valid until ${new Date(facility.expiresAt).toLocaleString()}`}</p>}
     </>}
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert">{error}</p>}

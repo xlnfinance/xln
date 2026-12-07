@@ -366,7 +366,7 @@ describe('swap panel helpers', () => {
     const placeStart = panel.indexOf('async function placeSwapOffer()');
     const cancelStart = panel.indexOf('async function cancelSwapOffer(');
     const clearStart = panel.indexOf('async function requestCrossClear(');
-    const formatStart = panel.indexOf('function formatAmount(');
+    const formatStart = panel.indexOf('function formatAmountForInput(');
     expect(placeStart).toBeGreaterThan(0);
     expect(cancelStart).toBeGreaterThan(placeStart);
     expect(clearStart).toBeGreaterThan(cancelStart);

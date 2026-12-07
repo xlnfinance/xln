@@ -21,6 +21,7 @@ export function LendingClose({
   const [busy, setBusy] = useState(false);
   const toast = useApp(s => s.toast);
   const commandReady = useApp(s => s.commandReady);
+  const tokenCatalog = useApp(s => s.tokenCatalog);
   const account = wallet.accounts.find(entry => entry.counterpartyId === pool.hubEntityId.toLowerCase());
   if (
     (pool.status !== 'open' && pool.status !== 'queued') ||
@@ -30,7 +31,12 @@ export function LendingClose({
     return null;
   const available = account.tokens.find(token => token.tokenId === pool.tokenId)?.derived.inCapacity ?? 0n;
   const queued = pool.status === 'queued';
-  const meta = getTokenMeta(pool.tokenId);
+  const meta = getTokenMeta(pool.tokenId, tokenCatalog);
+  const tokenMetadataVerified = meta.verified === true;
+  const formatTariffAmount = (value: bigint) =>
+    tokenMetadataVerified ? `${amountInputText(value, meta.decimals)} ${meta.symbol}` : `${value.toString()} base units (Token #${pool.tokenId})`;
+  const formatCloseAmount = (value: bigint) =>
+    tokenMetadataVerified ? `${formatMoney(value, meta.decimals)} ${meta.symbol}` : `${value.toString()} base units (Token #${pool.tokenId})`;
   const tariff = counterpartyFeePolicy(account.doc, account.isLeft, pool.tokenId);
   const close = async () => {
     if (queued || busy || account.disputed || !wallet.signerId || !commandReady) return;
@@ -77,7 +83,7 @@ export function LendingClose({
         data-bps={tariff?.liquidityFeeBps.toString()}
       >
         {tariff
-          ? `${account.label} collateral tariff: ${amountInputText(tariff.baseFee, meta.decimals)} ${meta.symbol} base + ${amountInputText(tariff.gasFee, meta.decimals)} ${meta.symbol} gas + ${tariff.liquidityFeeBps} bps.`
+          ? `${account.label} collateral tariff: ${formatTariffAmount(tariff.baseFee)} base + ${formatTariffAmount(tariff.gasFee)} gas + ${tariff.liquidityFeeBps} bps.`
           : 'Collateral tariff unavailable; this does not mean zero fees.'}{' '}
         Applies if your account automatically requests collateral after the payout; deducted from your balance.
       </p>
@@ -93,8 +99,8 @@ export function LendingClose({
           {busy
             ? 'Requesting…'
             : available < pool.closeAmount
-              ? `Request withdrawal of ${formatMoney(pool.closeAmount, meta.decimals)} ${meta.symbol}`
-              : `Close & receive ${formatMoney(pool.closeAmount, meta.decimals)} ${meta.symbol}`}
+              ? `Request withdrawal of ${formatCloseAmount(pool.closeAmount)}`
+              : `Close & receive ${formatCloseAmount(pool.closeAmount)}`}
         </button>
       ) : null}
     </div>

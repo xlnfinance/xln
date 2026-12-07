@@ -60,6 +60,8 @@ export function Lending() {
 	const requestId = submittedRequest?.owner === wallet.entityId && submittedRequest.hub === hubId && submittedRequest.token === tokenId ? submittedRequest.id : undefined;
 	const meta = getTokenMeta(tokenId, tokenCatalog);
 	const tokenMetadataVerified = meta.verified === true;
+	const displaySymbol = tokenMetadataVerified ? meta.symbol : `Token #${tokenId}`;
+	const formatPoolTotal = (value: bigint) => tokenMetadataVerified ? formatMoney(value, meta.decimals) : `${value.toString()} base units`;
 	const hub = hubs.find(account => account.counterpartyId === hubId) ?? null;
 	const bankOffer = hub && state ? bankOfferFor(state.terms, hub.doc.state.domain, tokenId, termId, Date.now()) : { kind: 'none' as const };
 	const bankTerms = bankOffer.kind === 'active' ? bankOffer.terms : undefined;
@@ -220,12 +222,15 @@ export function Lending() {
 							<div className="field">
 								<span className="field-label">Token</span>
 								<div className="mode-grid compact">
-									{(hub?.tokens ?? []).map(token => (
+									{(hub?.tokens ?? []).map(token => {
+										const tokenMeta = getTokenMeta(token.tokenId, tokenCatalog);
+										return (
 										<button key={token.tokenId} type="button" className={`mode-card${tokenId === token.tokenId ? ' active' : ''}`} onClick={() => setTokenId(token.tokenId)}>
-											<span className="t">{getTokenMeta(token.tokenId).symbol}</span>
-											<span className="s">{getTokenMeta(token.tokenId).name}</span>
+											<span className="t">{tokenMeta.verified ? tokenMeta.symbol : `Token #${token.tokenId}`}</span>
+											<span className="s">{tokenMeta.verified ? tokenMeta.name : 'Metadata unavailable'}</span>
 										</button>
-									))}
+										);
+									})}
 								</div>
 							</div>
 							<div className="segc" style={{ marginBottom: 14 }} role="tablist">
@@ -239,7 +244,7 @@ export function Lending() {
 							<div className="field">
 								<div className="field-head">
 									<span className="field-label">{side === 'lend' ? 'Amount to lend' : 'Amount to borrow'}</span>
-									{side === 'lend' && hub ? (() => {
+									{side === 'lend' && hub && tokenMetadataVerified ? (() => {
 										const lendSpendable = hub.tokens.find(token => token.tokenId === tokenId)?.derived.outCapacity ?? 0n;
 										return lendSpendable > 0n ? (
 											<button
@@ -256,7 +261,7 @@ export function Lending() {
 								</div>
 								<div className="field-row">
 									<input className="input big" placeholder="0.00" inputMode="decimal" value={amountText} onChange={event => setAmountText(event.target.value)} data-testid="lend-amount" />
-									<span className="muted">{meta.symbol}</span>
+									<span className="muted">{displaySymbol}</span>
 								</div>
 							</div>
 							<div className="field">
@@ -292,7 +297,7 @@ export function Lending() {
 								) : null}
 							</div>
 							{bankOfferUnavailable && <p className="note" data-testid="lending-bank-terms">{bankOffer.kind === 'not-lending'
-								? side === 'lend' ? `This bank does not take ${meta.symbol} savings for this term.` : `This bank does not lend ${meta.symbol} for this term.`
+								? side === 'lend' ? `This bank does not take ${displaySymbol} savings for this term.` : `This bank does not lend ${displaySymbol} for this term.`
 								: 'This bank has not published an offer for this asset and term yet.'}</p>}
 							{side === 'borrow' && state && !state.facilities.some(facility => facility.borrowerEntityId.toLowerCase() === wallet.entityId && facility.tokenId === tokenId && facility.termId === termId && facility.maxPrincipal > 0n && facility.expiresAt > Date.now()) && <p className="note" data-testid="lending-no-facility">No approved facility for this borrower, token and term.</p>}
 							{side === 'borrow' && <p className="note" data-testid="lending-bank-approval">{bankTerms ? `Bank loan rate: ${rate(bankTerms.loanInterestBps)} per term. ` : ''}The bank must approve your facility before it can fund a request.</p>}
@@ -361,15 +366,15 @@ export function Lending() {
 							<>
 								<div className="kv">
 									<span className="k">Savings principal</span>
-									<span className="v num">{formatMoney(state.totals.savingsPrincipal, meta.decimals)}</span>
+									<span className="v num">{formatPoolTotal(state.totals.savingsPrincipal)}</span>
 								</div>
 								<div className="kv">
 									<span className="k">Outstanding loan principal</span>
-									<span className="v num">{formatMoney(state.totals.loanPrincipal, meta.decimals)}</span>
+									<span className="v num">{formatPoolTotal(state.totals.loanPrincipal)}</span>
 								</div>
 								<div className="kv">
 									<span className="k">Active principal</span>
-									<span className="v num">{formatMoney(state.totals.activePrincipal, meta.decimals)}</span>
+									<span className="v num">{formatPoolTotal(state.totals.activePrincipal)}</span>
 								</div>
 							</>
 						) : stateError ? null : (

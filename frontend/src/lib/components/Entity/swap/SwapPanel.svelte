@@ -621,16 +621,20 @@ $: {
     }
   }
 }
-$: routedRouteRecommendations = buildPanelRoutedRouteCandidates(
-  swapRouteMode,
-  selectedCrossTarget,
-  activeOrderAccountId,
-  currentReplica,
-  sourceJurisdictionLabel,
-  giveToken,
-  wantToken,
-  giveAmount,
-  orderbookQuoteNonce,
+$: routedRouteRecommendations = (
+  sourceTokenCatalog,
+  targetTokenCatalog,
+  buildPanelRoutedRouteCandidates(
+    swapRouteMode,
+    selectedCrossTarget,
+    activeOrderAccountId,
+    currentReplica,
+    sourceJurisdictionLabel,
+    giveToken,
+    wantToken,
+    giveAmount,
+    orderbookQuoteNonce,
+  )
 )
   .filter((candidate) => candidate.hops.length > 1 && candidate.id !== 'direct-cross')
   .slice(0, 3);
@@ -1102,6 +1106,18 @@ function readCachedOrderbookSnapshot(hubEntityId: string, pairIdValue: string): 
   if (Date.now() - updatedAt > ORDERBOOK_SNAPSHOT_FRESH_MS) return null;
   return snapshot;
 }
+function resolveHopTokenDecimals(tokenIdValue: number, jurisdictionRef?: string): number | null {
+  if (!activeIsLive) return getTokenDecimals(tokenIdValue);
+  const ref = String(jurisdictionRef || '').trim().toLowerCase();
+  const sourceRef = getReplicaJurisdictionRef(currentReplica).trim().toLowerCase();
+  const targetRef = String(selectedCrossTarget?.targetJurisdictionRef || '').trim().toLowerCase();
+  if (!ref || ref === sourceRef) return findCatalogTokenDecimals(sourceTokenCatalog, tokenIdValue);
+  if (targetRef && ref === targetRef) return findCatalogTokenDecimals(targetTokenCatalog, tokenIdValue);
+  for (const [key, cat] of catalogByJurisdiction.entries()) {
+    if (key.trim().toLowerCase() === ref) return findCatalogTokenDecimals(cat, tokenIdValue);
+  }
+  return null;
+}
 function estimateHopOutput(hop: RoutedSwapHop, inputAmount: bigint): RouteQuote {
   return estimateRoutedHopOutput({
     hop,
@@ -1112,8 +1128,8 @@ function estimateHopOutput(hop: RoutedSwapHop, inputAmount: bigint): RouteQuote 
     getBestAsk,
     quoteFromBase,
     baseFromQuote,
-    getTokenDecimals,
-    tokenSymbol,
+    getTokenDecimals: resolveHopTokenDecimals,
+    tokenSymbol: liveTokenSymbol,
     accountLabel,
   });
 }
@@ -1144,9 +1160,10 @@ function buildPanelRoutedRouteCandidates(
     resolvePairOrientation,
     tradingPairsForHub,
     isLiquidToken,
-    tokenSymbol,
+    tokenSymbol: liveTokenSymbol,
+    targetTokenSymbol: liveTargetTokenSymbol,
     compareStableText,
-    formatAmount,
+    formatAmount: formatTargetAmount,
     estimateHopOutput,
   });
 }
@@ -2280,6 +2297,7 @@ $: canonicalPriceTicks = preparedOrder?.priceTicks ?? limitPriceTicks;
 $: canonicalGiveAmount = preparedOrder?.effectiveGive ?? 0n;
 $: canonicalWantAmount = preparedOrder?.effectiveWant ?? 0n;
 $: displayedSwapNetAuthorization = (() => {
+  swapRuntimeView;
   if (canonicalWantAmount <= 0n) return null;
   if (swapRouteMode === 'cross') return { maxFee: 0n, minNetReceive: canonicalWantAmount };
   const profile = getHubProfile(activeOrderAccountId);
@@ -2725,9 +2743,6 @@ async function requestCrossClear(offerId: string, cancelRemainder = false) {
     submitError = `Failed to clear cross-j swap: ${message}`;
     toasts.error(`Clear failed: ${message}`);
   }
-}
-function formatAmount(amount: bigint, tokenIdValue: number): string {
-  return catalogTokenAmount(sourceTokenCatalog, amount, tokenIdValue, activeIsLive, getTokenDecimals, formatSwapTokenAmount);
 }
 function formatAmountForInput(amount: bigint, tokenIdValue: number): string {
   return formatSwapTokenAmountForInput(amount, findCatalogTokenDecimals(sourceTokenCatalog, tokenIdValue) ?? getTokenDecimals(tokenIdValue));
