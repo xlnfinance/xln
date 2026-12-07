@@ -1668,7 +1668,7 @@ $: formattedAvailableGiveAmount =
     : availableGiveCapacity.toString();
 $: formattedAvailableGive = Number.isFinite(giveToken) && giveToken > 0 ? `${formattedAvailableGiveAmount} ${giveTokenSymbol}` : formattedAvailableGiveAmount;
 $: {
-  const nextAutoAmountContextSignature = [sourceEntityIdValue, activeOrderAccountId, giveToken, giveTokenDecimals, swapDecimals.verifiedGive].join('::');
+  const nextAutoAmountContextSignature = [sourceEntityIdValue, activeOrderAccountId, giveToken, giveTokenDecimals, swapDecimals.verifiedGive, swapCatalogReady].join('::');
   if (nextAutoAmountContextSignature !== lastAutoAmountContextSignature) {
     lastAutoAmountContextSignature = nextAutoAmountContextSignature;
     lastAutoAmountCapacity = -1n;
@@ -1682,7 +1682,7 @@ $: {
     // replace it with a derived 100% amount. This also prevents an async auto
     // value from landing between the clear and insert events of one edit.
   }
-  if (!amountEditedByUser && (!activeIsLive || swapDecimals.verifiedGive !== null) && activeOrderAccountId && Number.isFinite(giveToken) && giveToken > 0 && availableGiveCapacity !== lastAutoAmountCapacity) {
+  if (!amountEditedByUser && (!activeIsLive || swapCatalogReady) && activeOrderAccountId && Number.isFinite(giveToken) && giveToken > 0 && availableGiveCapacity !== lastAutoAmountCapacity) {
     lastAutoAmountCapacity = availableGiveCapacity;
     const autoSelection = computeOrderAmountSelection(100);
     orderAmountInput = autoSelection.amountInput;
@@ -1726,10 +1726,8 @@ $: marketPriceLabel = marketPriceTicks && marketPriceTicks > 0n ? `${formatPrice
 $: autoInboundCreditIncrease =
   autoInboundCreditTarget && autoInboundCreditTarget > currentPeerCreditLimit ? autoInboundCreditTarget - currentPeerCreditLimit : 0n;
 $: canAutoPrepareInboundCapacity = autoInboundCreditTarget !== null && autoInboundCreditIncrease > 0n;
-function formatPriceImprovement(amount: bigint, tokenIdValue: number | null): string {
-  if (!tokenIdValue || amount <= 0n) return '—';
-  return `${formatAmount(amount, tokenIdValue)} ${tokenSymbol(tokenIdValue)}`;
-}
+$: formatPriceImprovement = (amount: bigint, tokenIdValue: number | null): string =>
+  !tokenIdValue || amount <= 0n ? '—' : `${formatSourceAmount(amount, tokenIdValue)} ${liveTokenSymbol(tokenIdValue)}`;
 
 function resolveReferencePriceTicks(): bigint | null {
   const activeMode = orderMode !== 'none' ? orderMode : tradeSide;
@@ -1817,6 +1815,8 @@ function buildSwapValidationInput(
   const liveFormattedAvailableWantIn = Number.isFinite(candidateWantToken) && candidateWantToken > 0
     ? `${catalogTokenAmount(activeTargetCatalog, liveAvailableWantInCapacity, candidateWantToken, activeIsLive, getTokenDecimals, formatSwapTokenAmount)} ${overrides?.wantSymbol ?? catalogTokenSymbol(activeTargetCatalog, candidateWantToken, activeIsLive, tokenSymbol)}`
     : liveAvailableWantInCapacity.toString();
+  const usdGiveSymbol = findCatalogTokenSymbol(activeSourceCatalog, candidateGiveToken) ?? (activeIsLive ? '' : tokenSymbol(candidateGiveToken));
+  const usdWantSymbol = findCatalogTokenSymbol(activeTargetCatalog, candidateWantToken) ?? (activeIsLive ? '' : tokenSymbol(candidateWantToken));
   return {
     isLive: activeIsLive, entityId: sourceEntityIdValue, counterpartyId: String(candidateCounterpartyId || ''), accountIds,
     giveToken: candidateGiveToken, wantToken: candidateWantToken, giveAmount: candidateGiveAmount, limitPriceTicks: candidateLimitPriceTicks, wantAmount: candidateWantAmount,
@@ -1824,7 +1824,7 @@ function buildSwapValidationInput(
     formattedAvailableGive: liveFormattedAvailableGive, formattedAvailableWantIn: liveFormattedAvailableWantIn,
     notionalUsd: computeOrderNotionalUsd(orderMode, candidateGiveToken, candidateWantToken, candidateGiveAmount, candidateWantAmount, {
       giveDecimals: overrides?.giveDecimals ?? giveTokenDecimals, wantDecimals: overrides?.wantDecimals ?? wantTokenDecimals,
-      giveSymbol: overrides?.giveSymbol ?? giveTokenSymbol, wantSymbol: overrides?.wantSymbol ?? wantTokenSymbol,
+      giveSymbol: usdGiveSymbol, wantSymbol: usdWantSymbol,
     }),
     referencePriceTicks: resolveReferencePriceTicks(),
   };
@@ -1876,6 +1876,7 @@ function computeOrderAmountSelection(percent: number): {
   amountInput: string;
   priceInput: string | null;
 } {
+  if (activeIsLive && !swapCatalogReady) return { amountInput: '', priceInput: null };
   const clamped = Math.max(0, Math.min(100, Math.round(percent)));
   const currentGiveCapacity = readOutCapacity(activeOrderAccountId, giveToken);
   if (!selectedOrderLevel) {
@@ -2053,6 +2054,7 @@ function handleOrderbookLevelClick(event: CustomEvent<SwapOrderbookLevelClickDet
     return;
   }
   const side = event.detail?.side;
+  if (activeIsLive && !swapCatalogReady) return;
   const rawSize = toBigIntSafe(event.detail?.size);
   const parsedPriceTicks = toBigIntSafe(event.detail?.priceTicks);
   if ((side !== 'ask' && side !== 'bid') || parsedPriceTicks === null || parsedPriceTicks <= 0n || rawSize === null || rawSize <= 0n) {
@@ -2285,25 +2287,13 @@ $: displayedSwapNetAuthorization = (() => {
   if (!activeXlnFunctions?.deriveSwapNetAuthorization || !Number.isSafeInteger(bps)) return null;
   return activeXlnFunctions.deriveSwapNetAuthorization(canonicalWantAmount, Number(bps));
 })();
-function orderHistoryDeps() {
-  return {
-    resolvePairOrientation,
-    getTokenDecimals,
-    quoteFromBase,
-  };
-}
-function getOfferSideLabelForPanel(offer: OfferLike): 'Ask' | 'Bid' {
-  return offerSideLabel(offer, resolvePairOrientation);
-}
-function getOfferPriceTicksForPanel(offer: OfferLike): bigint {
-  return offerPriceTicks(offer, computeSwapPriceTicksSafe);
-}
-function getRemainingOfferUsdForPanel(offer: SwapOfferLike): number {
-  return remainingOfferUsd(offer, (tokenIdValue) => activeXlnFunctions?.getTokenInfo?.(tokenIdValue));
-}
-function isDustOpenOfferForPanel(offer: SwapOfferLike): boolean {
-  return isDustOpenOffer(offer, MIN_ORDER_NOTIONAL_USD, (tokenIdValue) => activeXlnFunctions?.getTokenInfo?.(tokenIdValue));
-}
+$: historyTokenDecimals = (tokenIdValue: number): number | null =>
+  activeIsLive ? findCatalogTokenDecimals(sourceTokenCatalog, tokenIdValue) : getTokenDecimals(tokenIdValue);
+$: historyDeps = { resolvePairOrientation, getTokenDecimals: historyTokenDecimals, quoteFromBase };
+$: liveTokenInfo = (tokenIdValue: number) =>
+  activeIsLive ? sourceTokenCatalog?.find((entry) => entry.tokenId === tokenIdValue) : activeXlnFunctions?.getTokenInfo?.(tokenIdValue);
+$: getRemainingOfferUsdForPanel = (offer: SwapOfferLike): number => remainingOfferUsd(offer, liveTokenInfo);
+$: isDustOpenOfferForPanel = (offer: SwapOfferLike): boolean => isDustOpenOffer(offer, MIN_ORDER_NOTIONAL_USD, liveTokenInfo);
 $: routeFilteredOpenOffers = (Array.isArray(activeOffers) ? activeOffers : []).filter((offer: SwapOfferLike) => {
   // Cross orders are Entity-owned routes; the committed route projection below owns their lifecycle display.
   return !offer.crossJurisdiction;
@@ -2356,9 +2346,15 @@ $: {
   offerLifecycles = swapHistoryItems;
   closedOfferLifecycles = offerLifecycles.filter((lifecycle) => lifecycle.closed);
 }
+function getOfferSideLabelForPanel(offer: OfferLike): 'Ask' | 'Bid' {
+  return offerSideLabel(offer, resolvePairOrientation);
+}
+function getOfferPriceTicksForPanel(offer: OfferLike): bigint {
+  return offerPriceTicks(offer, computeSwapPriceTicksSafe);
+}
 $: closedOrderViews = buildClosedOrderViews(closedOfferLifecycles, {
-  ...orderHistoryDeps(),
-  tokenSymbol,
+  ...historyDeps,
+  tokenSymbol: liveTokenSymbol,
   filledDisplayPpmThreshold: FILLED_DISPLAY_PPM_THRESHOLD,
 });
 $: filteredClosedOrderViews =
@@ -2367,11 +2363,11 @@ $: filteredClosedOrderViews =
       ? closedOrderViews
       : []
     : (Array.isArray(closedOrderViews) ? closedOrderViews : []).filter((order) => order.status === closedOrderStatusFilter);
-$: offerPriceImprovementByKey = buildOfferPriceImprovementByKey(offerLifecycles, orderHistoryDeps());
+$: offerPriceImprovementByKey = buildOfferPriceImprovementByKey(offerLifecycles, historyDeps);
 $: totalPriceImprovementSummary = buildTotalPriceImprovementSummary(offerLifecycles, {
-  ...orderHistoryDeps(),
-  formatAmount,
-  tokenSymbol,
+  ...historyDeps,
+  formatAmount: formatSourceAmount,
+  tokenSymbol: liveTokenSymbol,
 });
 $: if (pendingSwapFeedbackOfferId) {
   if (pendingSwapFeedback && pendingSwapFeedback.entityId === sourceEntityIdValue) {
@@ -2386,7 +2382,7 @@ $: if (pendingSwapFeedbackOfferId) {
   }
   const observedClosed = pendingSwapFeedback?.lifecycle.closed && hasCompleteSwapCompletion(pendingSwapFeedback.lifecycle)
     ? buildClosedOrderViews([pendingSwapFeedback.lifecycle], {
-        ...orderHistoryDeps(), tokenSymbol, filledDisplayPpmThreshold: FILLED_DISPLAY_PPM_THRESHOLD,
+        ...historyDeps, tokenSymbol: liveTokenSymbol, filledDisplayPpmThreshold: FILLED_DISPLAY_PPM_THRESHOLD,
       })
     : [];
   const closed = [...closedOrderViews, ...observedClosed].find((order) => order.offerId === pendingSwapFeedbackOfferId);
@@ -2461,10 +2457,15 @@ async function placeSwapOffer() {
       targetRoute: selectedCrossTarget, sourceJurisdictionRef: getReplicaJurisdictionRef(currentReplica),
       orderAmountInput, priceRatioInput, giveAmount, wantAmount, selectedOrderLevel, activeCrossMarket, giveTokenId, wantTokenId,
       previewedCreditLimit: swapRouteMode === 'cross' ? crossAutoInboundCreditTarget : autoInboundCreditTarget,
+      displayedNetAuth: displayedSwapNetAuthorization,
+      sourceHubFeeBps: swapRouteMode === 'same' ? (getHubProfile(resolvedCounterparty)?.metadata?.swapTakerFeeBps ?? null) : null,
       previewGiveDecimals: giveTokenDecimals, previewWantDecimals: wantTokenDecimals,
       previewGiveSymbol: giveTokenSymbol, previewWantSymbol: wantTokenSymbol, previewCatalogReady: swapCatalogReady,
       canAutoPrepareInboundCapacity, canAutoPrepareCrossInboundCapacity,
     } as const;
+    if (submitted.placementMode === 'same' && (!submitted.displayedNetAuth || !Number.isSafeInteger(submitted.sourceHubFeeBps))) {
+      throw new Error('Hub swap fee policy is not available. Review the quote before confirming.');
+    }
     const assertSnapshotCurrent = () => {
       if (
         sourceEntityIdValue !== submitted.sourceEntityId || activeOrderAccountId !== submitted.activeOrderAccountId ||
@@ -2473,6 +2474,12 @@ async function placeSwapOffer() {
         swapRouteMode !== submitted.placementMode || selectedCrossTarget?.value !== submitted.targetRoute?.value
       ) {
         throw new Error('Order parameters changed while verifying token metadata. Review and confirm again.');
+      }
+      if (
+        submitted.placementMode === 'same' &&
+        (getHubProfile(submitted.resolvedCounterparty)?.metadata?.swapTakerFeeBps ?? null) !== submitted.sourceHubFeeBps
+      ) {
+        throw new Error('Hub swap fee policy changed while preparing order. Review the updated fee and minimum receive before confirming.');
       }
     };
     const committedSourceReplicaPromise = readCommittedEntityReplica(submitted.sourceEntityId);
@@ -2492,12 +2499,12 @@ async function placeSwapOffer() {
     const verifiedGiveDecimals = findCatalogTokenDecimals(sourceCatalog, giveToken);
     const resolvedTargetCatalog = submitted.placementMode === 'cross' ? targetCatalog : sourceCatalog;
     const verifiedWantDecimals = findCatalogTokenDecimals(resolvedTargetCatalog, wantToken);
-    const verifiedGiveSymbol = findCatalogTokenSymbol(sourceCatalog, giveToken) ?? submitted.previewGiveSymbol;
-    const verifiedWantSymbol = findCatalogTokenSymbol(resolvedTargetCatalog, wantToken) ?? submitted.previewWantSymbol;
+    const verifiedGiveDisplay = catalogTokenSymbol(sourceCatalog, giveToken, true, tokenSymbol);
+    const verifiedWantDisplay = catalogTokenSymbol(resolvedTargetCatalog, wantToken, true, tokenSymbol);
     if (verifiedGiveDecimals === null || verifiedWantDecimals === null) throw new Error(`TOKEN_METADATA_UNAVAILABLE:${giveToken}:${wantToken}`);
     if (
       !submitted.previewCatalogReady || verifiedGiveDecimals !== submitted.previewGiveDecimals || verifiedWantDecimals !== submitted.previewWantDecimals ||
-      verifiedGiveSymbol !== submitted.previewGiveSymbol || verifiedWantSymbol !== submitted.previewWantSymbol
+      verifiedGiveDisplay !== submitted.previewGiveSymbol || verifiedWantDisplay !== submitted.previewWantSymbol
     ) {
       sourceTokenCatalog = sourceCatalog;
       cacheJurisdictionCatalog(submitted.sourceJurisdictionRef, sourceCatalog);
@@ -2529,7 +2536,7 @@ async function placeSwapOffer() {
     const targetAccountExists = Boolean(submitted.targetRoute && hasReplicaAccount(targetReplica, submitted.targetRoute.targetHubEntityId));
     const liveValidation = {
       ...buildSwapValidationInput(submitted.resolvedCounterparty, giveToken, wantToken, effectiveGiveAmount, effectiveWantAmount, canonicalPriceTicks, {
-        giveDecimals: verifiedGiveDecimals, wantDecimals: verifiedWantDecimals, giveSymbol: verifiedGiveSymbol, wantSymbol: verifiedWantSymbol,
+        giveDecimals: verifiedGiveDecimals, wantDecimals: verifiedWantDecimals, giveSymbol: verifiedGiveDisplay, wantSymbol: verifiedWantDisplay,
         sourceCatalog, targetCatalog: resolvedTargetCatalog, routeMode: submitted.placementMode,
       }),
       entityId: submitted.sourceEntityId,
@@ -2569,7 +2576,9 @@ async function placeSwapOffer() {
           roles: { entityRoleEvidence: sourcePartyRoles.entityRoleEvidence, hubRoleEvidence: sourcePartyRoles.hubRoleEvidence },
           tokens: { giveTokenId: giveToken, giveTokenDecimals: verifiedGiveDecimals, wantTokenId: wantToken, wantTokenDecimals: verifiedWantDecimals },
           giveAmount: submitted.giveAmount, priceTicks: canonicalPriceTicks, routeValue: submitted.liveSelectedRouteValue,
-          expectedWantAmount: effectiveWantAmount, logicalClock: { logicalTimestamp: logicalNow, logicalHeight }, runtimeFunctions: activeXlnFunctions,
+          expectedWantAmount: effectiveWantAmount, logicalClock: { logicalTimestamp: logicalNow, logicalHeight },
+          ...(submitted.displayedNetAuth ? { expectedNetAuthorization: submitted.displayedNetAuth } : {}),
+          runtimeFunctions: activeXlnFunctions,
         })
       : activeXlnFunctions.planSwapCommand({
           mode: 'cross', logicalTimestamp: logicalNow, logicalHeight, routeValue: submitted.liveSelectedRouteValue,

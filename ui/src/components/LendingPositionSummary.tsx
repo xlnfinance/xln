@@ -6,6 +6,16 @@ import type { TokenCatalogEntry } from '../runtime/token-meta';
 
 const rate = (bps: number): string => `${(bps / 100).toFixed(2)}%`;
 
+const formatPositionAmount = (
+  amount: bigint,
+  tokenId: number,
+  meta: ReturnType<typeof tokenCatalogMeta>,
+  exact = false,
+): string =>
+  meta.verified
+    ? `${exact ? formatAmount(amount, meta.decimals, meta.decimals) : formatMoney(amount, meta.decimals)} ${meta.symbol}`
+    : `${amount.toString()} base units (Token #${tokenId})`;
+
 export function LendingPositionSummary({ row, catalog }: {
   row: LendingLoan | LendingSavings; catalog: readonly TokenCatalogEntry[];
 }) {
@@ -15,11 +25,11 @@ export function LendingPositionSummary({ row, catalog }: {
     const loan = row;
     return (
       <span className="tx">
-        <span className="t">{formatMoney(loan.principalAmount, meta.decimals)} {meta.symbol}</span>
+        <span className="t">{formatPositionAmount(loan.principalAmount, loan.tokenId, meta)}</span>
         <span className="s">
           {loan.termId} · {rate(loan.interestBps)} · {loan.status} · due {loan.dueAt ? new Date(loan.dueAt).toLocaleString() : '—'} · repaid{' '}
-          {formatMoney(loan.repaidAmount, meta.decimals)} of {formatMoney(loan.repaymentAmount, meta.decimals)}
-        {isLendingLoanRepayable(loan) && <> · Repay authorizes up to {formatAmount(lendingLoanMaximumAmount(loan), meta.decimals, meta.decimals)} {meta.symbol}; only the amount due at confirmation is debited.</>}
+          {formatPositionAmount(loan.repaidAmount, loan.tokenId, meta)} of {formatPositionAmount(loan.repaymentAmount, loan.tokenId, meta)}
+          {isLendingLoanRepayable(loan) && <> · Repay authorizes up to {formatPositionAmount(lendingLoanMaximumAmount(loan), loan.tokenId, meta, true)}; only the amount due at confirmation is debited.</>}
         </span>
       </span>
     );
@@ -27,9 +37,9 @@ export function LendingPositionSummary({ row, catalog }: {
   const pool = row;
   return (
       <span className="tx">
-        <span className="t">{formatMoney(pool.principalAmount, meta.decimals)} {meta.symbol}</span>
+        <span className="t">{formatPositionAmount(pool.principalAmount, pool.tokenId, meta)}</span>
         <span className="s">
-          {pool.termId === 'demand' ? 'On demand' : pool.termId} · {rate(pool.interestBps)}{pool.termId === 'demand' ? ' per year' : ''} · {pool.status} · {formatMoney(pool.closeAmount, meta.decimals)} claim
+          {pool.termId === 'demand' ? 'On demand' : pool.termId} · {rate(pool.interestBps)}{pool.termId === 'demand' ? ' per year' : ''} · {pool.status} · {formatPositionAmount(pool.closeAmount, pool.tokenId, meta)} claim
         </span>
       </span>
   );

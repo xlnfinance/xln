@@ -9,6 +9,8 @@ import { fetchExternalTokenCatalog, loadEntityTokenCatalog } from '../../../fron
 import { createSwapPanelCore } from '../../../frontend/src/lib/components/Entity/swap-panel-core';
 import { getAssetUsdMicros } from '../../../frontend/src/lib/utils/assetPricing';
 import { validateSwapForm } from '../../../frontend/src/lib/components/Entity/swap/swap-order-math';
+import { planSameJSwapCommand } from '../../../frontend/src/lib/components/Entity/swap/commands/same-j-swap-command';
+import { computeOfferExecutionSummary, remainingOfferUsd } from '../../../frontend/src/lib/components/Entity/swap/swap-order-history';
 import {
   assertPlannedCreditLimitWithinPreview,
   catalogTokenAmount,
@@ -508,7 +510,7 @@ describe('wallet P1 regressions', () => {
 
     const core = createSwapPanelCore({
       getRuntime: () => null,
-      getActiveOffers: () => [],
+      getCurrentReplica: () => null,
       getTokenDecimals: () => 6,
       tokenSymbol: (id) => (id === 2 ? 'WTRX' : `UNK${id}`),
     });
@@ -594,11 +596,139 @@ describe('wallet P1 regressions', () => {
     const swapPanel = readFileSync('frontend/src/lib/components/Entity/swap/SwapPanel.svelte', 'utf8');
     expect(swapPanel).toContain('activeIsLive && !swapCatalogReady ? 0n : parseDecimalAmountToBigInt');
     expect(swapPanel).toContain('if (activeIsLive && swapDecimals.verifiedWant === null) return \'\';');
-    expect(swapPanel).toContain('(!activeIsLive || swapDecimals.verifiedGive !== null)');
+    expect(swapPanel).toContain('(!activeIsLive || swapCatalogReady)');
+    expect(swapPanel).toContain('if (activeIsLive && !swapCatalogReady) return { amountInput: \'\', priceInput: null };');
     expect(swapPanel).toContain('function applyOrderPercent(percent: number, markUserEdit = true) {\n  if (activeIsLive && !swapCatalogReady) return;');
+    expect(swapPanel).toContain('$: formatPriceImprovement =');
+    expect(swapPanel).toContain('$: historyDeps =');
+    expect(swapPanel).toContain('$: liveTokenInfo =');
+    expect(swapPanel).toContain('tokenSymbol: liveTokenSymbol');
+    expect(swapPanel).toContain('formatAmount: formatSourceAmount');
     expect(swapPanel).toContain('cacheJurisdictionCatalog(submitted.sourceJurisdictionRef, sourceCatalog);');
     expect(swapPanel.split('assertSnapshotCurrent();').length).toBe(3);
     expect(swapPanel).toContain('tokenSymbol={liveTokenSymbol}');
     expect(swapPanel).toContain('formatAmount={formatSourceAmount}');
+  });
+
+  test('planSameJSwapCommand rejects hub swap fee increases and SwapPanel snapshots net auth + feeBps across awaits', () => {
+    const entityId = `0x${'11'.repeat(32)}`;
+    const hubEntityId = `0x${'22'.repeat(32)}`;
+    const committedSourceReplica = {
+      state: { accounts: new Map([[hubEntityId, { state: null }]]) },
+    } as unknown as Parameters<typeof planSameJSwapCommand>[0]['committedSourceReplica'];
+    const baseInput: Omit<Parameters<typeof planSameJSwapCommand>[0], 'hub'> = {
+      committedSourceReplica,
+      runtimeView: { committedRoles: new Map([[entityId, false], [hubEntityId, true]]) },
+      source: { entityId, signerId: `0x${'33'.repeat(20)}`, jurisdiction: 'stack:11155111:0x1' },
+      roles: {
+        entityRoleEvidence: { entityId, isHub: false, source: 'committed-profile' },
+        hubRoleEvidence: { entityId: hubEntityId, isHub: true, source: 'committed-profile' },
+      },
+      tokens: { giveTokenId: 1, giveTokenDecimals: 6, wantTokenId: 2, wantTokenDecimals: 6 },
+      giveAmount: 100_000_000n,
+      priceTicks: 10_000n,
+      routeValue: 'same',
+      expectedWantAmount: 100_000_000n,
+      logicalClock: { logicalTimestamp: 1_000, logicalHeight: 1 },
+      expectedNetAuthorization: { maxFee: 0n, minNetReceive: 100_000_000n },
+      runtimeFunctions: {
+        deriveSwapNetAuthorization: (wantAmount: bigint, feeBps: number) => {
+          const maxFee = (wantAmount * BigInt(feeBps)) / 10_000n;
+          return { maxFee, minNetReceive: wantAmount - maxFee };
+        },
+        planSwapCommand: ((cmd: { maxFee?: bigint; minNetReceive?: bigint }) => ({
+          mode: 'same' as const,
+          offerId: 'offer-1',
+          preparedOrder: { effectiveGive: 100_000_000n, effectiveWant: 100_000_000n, priceTicks: 10_000n, unspentGiveAmount: 0n },
+          sourceOutCapacity: 100_000_000n,
+          runtimeInput: { entityInputs: [{ entityTxs: [] }] },
+          targetSetupInput: null,
+          crossJurisdictionIntent: null,
+          maxFee: cmd.maxFee,
+          minNetReceive: cmd.minNetReceive,
+        })) as unknown as Parameters<typeof planSameJSwapCommand>[0]['runtimeFunctions']['planSwapCommand'],
+      },
+    };
+    const makeProfile = (swapTakerFeeBps: number) =>
+      ({ metadata: { isHub: true, swapTakerFeeBps } }) as unknown as Parameters<typeof planSameJSwapCommand>[0]['hub']['profile'];
+
+    expect(() =>
+      planSameJSwapCommand({ ...baseInput, hub: { entityId: hubEntityId, signerId: `0x${'44'.repeat(20)}`, profile: makeProfile(500) } }),
+    ).toThrow('Hub swap fee policy changed while preparing order.');
+    expect(
+      planSameJSwapCommand({ ...baseInput, hub: { entityId: hubEntityId, signerId: `0x${'44'.repeat(20)}`, profile: makeProfile(0) } }),
+    ).toMatchObject({ mode: 'same', maxFee: 0n, minNetReceive: 100_000_000n });
+
+    const swapPanel = readFileSync('frontend/src/lib/components/Entity/swap/SwapPanel.svelte', 'utf8');
+    expect(swapPanel).toContain('displayedNetAuth: displayedSwapNetAuthorization');
+    expect(swapPanel).toContain('sourceHubFeeBps:');
+    expect(swapPanel).toContain('expectedNetAuthorization: submitted.displayedNetAuth');
+  });
+
+  test('catalogTokenSymbol disambiguates duplicate Depository symbols and Shell keeps /lend interactive during catalog failures', () => {
+    const duplicateCatalog = [
+      { tokenId: asTokenId(1), symbol: 'USDC', name: 'USD Coin A', decimals: asTokenDecimals(6) },
+      { tokenId: asTokenId(2), symbol: 'USDC', name: 'USD Coin B', decimals: asTokenDecimals(18) },
+      { tokenId: asTokenId(3), symbol: 'USDT', name: 'Tether USD', decimals: asTokenDecimals(6) },
+    ];
+    expect(catalogTokenSymbol(duplicateCatalog, 1, true, () => 'SIM')).toBe('USDC (#1)');
+    expect(catalogTokenSymbol(duplicateCatalog, 2, true, () => 'SIM')).toBe('USDC (#2)');
+    expect(catalogTokenSymbol(duplicateCatalog, 3, true, () => 'SIM')).toBe('USDT');
+
+    const shell = readFileSync('ui/src/components/Shell.tsx', 'utf8');
+    expect(shell).toContain("const showContent = assets.ready || pathname.startsWith('/lend');");
+    expect(shell).toContain('<div hidden={!showContent} inert={!showContent}');
+
+    const repay = readFileSync('ui/src/components/LendingRepay.tsx', 'utf8');
+    expect(repay).toContain("tokenMetadataVerified ? meta.symbol : `Token #${loan.tokenId}`");
+  });
+
+  test('swap-order-history avoids unverified throws on missing Depository metadata', () => {
+    const summary = computeOfferExecutionSummary(
+      {
+        key: 'hub:offer-99',
+        offerId: 'offer-99',
+        accountId: '0x22',
+        giveTokenId: 99,
+        wantTokenId: 100,
+        giveAmount: 1_000n,
+        wantAmount: 2_000n,
+        priceTicks: 20_000n,
+        createdAt: 1,
+        lastUpdatedAt: 2,
+        closed: true,
+        cancelRequested: false,
+        resolves: [
+          {
+            fillRatio: 1,
+            fillNumerator: 1n,
+            fillDenominator: 1n,
+            cancelRemainder: false,
+            height: 2,
+            executionGiveAmount: 1_000n,
+            executionWantAmount: 2_500n,
+            feeTokenId: null,
+            feeAmount: 0n,
+            comment: '',
+          },
+        ],
+      },
+      {
+        resolvePairOrientation: (a, b) => ({ baseTokenId: a, quoteTokenId: b }),
+        getTokenDecimals: () => null,
+        quoteFromBase: () => 2_000n,
+      },
+    );
+    expect(summary.priceImprovementAmount).toBe(0n);
+    expect(summary.priceImprovementTokenId).toBeNull();
+    expect(summary.filledGiveAmount).toBe(1_000n);
+    expect(summary.filledWantAmount).toBe(2_500n);
+
+    expect(
+      remainingOfferUsd(
+        { giveTokenId: 99, wantTokenId: 100, giveAmount: 1_000n, wantAmount: 2_000n } as never,
+        () => undefined,
+      ),
+    ).toBe(0);
   });
 });

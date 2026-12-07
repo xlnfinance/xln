@@ -464,8 +464,14 @@ export function catalogTokenSymbol(
   defaultSymbol: TokenSymbolFormatter,
 ): string {
   if (!Number.isFinite(tokenIdValue) || tokenIdValue <= 0) return defaultSymbol(tokenIdValue);
-  if (isLive) return findCatalogTokenSymbol(catalog, tokenIdValue) ?? `Token #${tokenIdValue}`;
-  return defaultSymbol(tokenIdValue);
+  if (!isLive) return defaultSymbol(tokenIdValue);
+  const symbol = findCatalogTokenSymbol(catalog, tokenIdValue);
+  if (!symbol) return `Token #${tokenIdValue}`;
+  const normalized = symbol.toUpperCase();
+  const matchingIds = new Set(
+    (catalog ?? []).filter((entry) => entry.symbol.trim().toUpperCase() === normalized).map((entry) => entry.tokenId),
+  );
+  return matchingIds.size > 1 ? `${symbol} (#${tokenIdValue})` : symbol;
 }
 
 export function catalogTokenAmount(

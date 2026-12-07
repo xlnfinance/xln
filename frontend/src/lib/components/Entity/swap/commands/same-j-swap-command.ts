@@ -69,6 +69,10 @@ export type SameJSwapCommandInput = Readonly<{
     logicalTimestamp: number;
     logicalHeight: number;
   }>;
+  expectedNetAuthorization?: Readonly<{
+    maxFee: bigint;
+    minNetReceive: bigint;
+  }> | undefined;
   runtimeFunctions: SameJSwapRuntimeFunctions;
 }>;
 
@@ -76,7 +80,15 @@ const requireNetAuthorization = (input: SameJSwapCommandInput) => {
   const derive = input.runtimeFunctions.deriveSwapNetAuthorization;
   const feeBps = input.hub.profile?.metadata?.swapTakerFeeBps;
   if (!derive || !Number.isSafeInteger(feeBps)) throw new Error('SWAP_FEE_POLICY_UNAVAILABLE');
-  return derive(input.expectedWantAmount, Number(feeBps));
+  const authorization = derive(input.expectedWantAmount, Number(feeBps));
+  if (
+    input.expectedNetAuthorization &&
+    (authorization.maxFee > input.expectedNetAuthorization.maxFee ||
+      authorization.minNetReceive < input.expectedNetAuthorization.minNetReceive)
+  ) {
+    throw new Error('Hub swap fee policy changed while preparing order. Review the updated fee and minimum receive before confirming.');
+  }
+  return authorization;
 };
 
 export const planSameJSwapCommand = (

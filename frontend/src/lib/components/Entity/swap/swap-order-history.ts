@@ -147,7 +147,7 @@ export type PairOrientation = {
 
 export type OrderHistoryDeps = {
   resolvePairOrientation: (tokenA: number, tokenB: number) => PairOrientation;
-  getTokenDecimals: (tokenId: number) => number;
+  getTokenDecimals: (tokenId: number) => number | null;
   quoteFromBase: (baseAmount: bigint, priceTicks: bigint, baseDecimals: number, quoteDecimals: number) => bigint;
 };
 
@@ -333,8 +333,9 @@ export function remainingOfferUsd(offer: SwapBookEntry, getTokenInfo: TokenInfoR
   const giveAmountValue = toBigIntSafe(offer.giveAmount) ?? 0n;
   if (!Number.isFinite(giveToken) || giveToken <= 0 || giveAmountValue <= 0n) return 0;
   const info = getTokenInfo(giveToken);
-  const decimals = requireTokenDecimals(info?.decimals, `token:${giveToken}`);
-  const symbol = String(info?.symbol || '');
+  if (!info || info.decimals === undefined || info.decimals === null) return 0;
+  const decimals = requireTokenDecimals(info.decimals, `token:${giveToken}`);
+  const symbol = String(info.symbol || '');
   return amountToUsd(giveAmountValue, decimals, symbol);
 }
 
@@ -389,18 +390,20 @@ export function computeOfferExecutionSummary(
     const actualQuoteThisStep = isBuy ? executionGiveAmount : executionWantAmount;
     filledBaseAmount += filledBaseThisStep;
 
-    const limitQuoteThisStep = deps.quoteFromBase(
-      filledBaseThisStep,
-      lifecycle.priceTicks,
-      baseDecimals,
-      quoteDecimals,
-    );
-    if (isBuy) {
-      const saved = limitQuoteThisStep - actualQuoteThisStep;
-      if (saved > 0n) priceImprovementAmount += saved;
-    } else {
-      const gained = actualQuoteThisStep - limitQuoteThisStep;
-      if (gained > 0n) priceImprovementAmount += gained;
+    if (baseDecimals !== null && quoteDecimals !== null) {
+      const limitQuoteThisStep = deps.quoteFromBase(
+        filledBaseThisStep,
+        lifecycle.priceTicks,
+        baseDecimals,
+        quoteDecimals,
+      );
+      if (isBuy) {
+        const saved = limitQuoteThisStep - actualQuoteThisStep;
+        if (saved > 0n) priceImprovementAmount += saved;
+      } else {
+        const gained = actualQuoteThisStep - limitQuoteThisStep;
+        if (gained > 0n) priceImprovementAmount += gained;
+      }
     }
 
     if ((resolve.feeAmount ?? 0n) > 0n) {

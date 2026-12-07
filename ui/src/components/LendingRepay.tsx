@@ -45,7 +45,7 @@ export function LendingRepay({
   return (
     <div className="stack">
       <label className="field">
-        <span className="field-label">Repayment amount · {meta.symbol}</span>
+        <span className="field-label">Repayment amount · {tokenMetadataVerified ? meta.symbol : `Token #${loan.tokenId}`}</span>
         <input
           className="input"
           inputMode="decimal"

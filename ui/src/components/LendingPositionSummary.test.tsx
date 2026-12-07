@@ -31,3 +31,26 @@ for (const row of [...state.savings, ...state.loans]) test(`token switch preserv
   expect(render(1)).toContain('100.00 USDC');
   expect(render(2)).toContain('100.00 USDC');
 });
+
+test('unverified token metadata renders exact base units with tokenId instead of 18-decimal scaling', () => {
+  const activeLoan = {
+    ...state.loans[0]!,
+    tokenId: 2,
+    principalAmount: 100_000_000n,
+    repaymentAmount: 100_000_000n,
+    repaidAmount: 0n,
+    status: 'active' as const,
+  };
+  const html = renderToStaticMarkup(<LendingPositionSummary row={activeLoan} catalog={[]} />);
+  expect(html).toContain('100000000 base units (Token #2)');
+  expect(html).not.toContain('0.0000000001');
+  expect(html).not.toContain('?');
+
+  const savingsHtml = renderToStaticMarkup(<LendingPositionSummary row={state.savings[0]!} catalog={[]} />);
+  expect(savingsHtml).toContain('100000000 base units (Token #1)');
+  expect(savingsHtml).not.toContain('?');
+
+  const verifiedHtml = renderToStaticMarkup(<LendingPositionSummary row={{ ...activeLoan, tokenId: 1 }} catalog={catalog} />);
+  expect(verifiedHtml).toContain('100.00 USDC');
+  expect(verifiedHtml).toContain('Repay authorizes up to 101 USDC');
+});

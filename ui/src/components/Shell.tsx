@@ -65,10 +65,11 @@ export function Shell({ children }: { children: ReactNode }) {
     wallet.signerId,
     wallet.frame?.activeEntity?.core?.config.jurisdiction?.depositoryAddress,
   );
+  const showContent = assets.ready || pathname.startsWith('/lend');
   const [contentMounted, setContentMounted] = useState(false);
   useEffect(() => {
-    if (assets.ready) setContentMounted(true);
-  }, [assets.ready]);
+    if (showContent) setContentMounted(true);
+  }, [showContent]);
   const batches = wallet.frame?.activeEntity?.core?.jBatchState;
   useEffect(() => {
     observeFundingBatches(wallet.entityId, [
@@ -128,8 +129,8 @@ export function Shell({ children }: { children: ReactNode }) {
         <Tour />
         {/* Preserve a flow's draft during refresh/entity changes without showing
             stale balances or allowing commands before the new snapshot is ready. */}
-        <div hidden={!assets.ready} inert={!assets.ready} style={{ display: assets.ready ? 'contents' : 'none' }}>
-          {contentMounted || assets.ready ? children : null}
+        <div hidden={!showContent} inert={!showContent} style={{ display: showContent ? 'contents' : 'none' }}>
+          {contentMounted || showContent ? children : null}
         </div>
         {!assets.ready ? (
           <section
