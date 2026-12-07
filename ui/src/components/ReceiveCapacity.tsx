@@ -76,6 +76,10 @@ function ReceiveCapacityIntent(props: Props) {
     setError('');
     try {
       const account = await readAccountState(props.ownerEntityId, props.counterpartyEntityId);
+      const latestMeta = getTokenMeta(props.tokenId, useApp.getState().tokenCatalog);
+      if (!latestMeta.verified || latestMeta.decimals !== meta.decimals || latestMeta.symbol !== meta.symbol) {
+        throw new Error('Token metadata changed while preparing credit limit. Review the updated limit before confirming.');
+      }
       const fresh = xln.planReceiveCapacity({ ...input, account });
       if (fresh.status === 'ready') return;
       if (fresh.status !== 'credit' || fresh.requiredPeerCreditLimit !== plan.requiredPeerCreditLimit)

@@ -171,6 +171,7 @@ export function buildCrossJurisdictionHop(input: {
   targetHubId: string;
   tokenId: number;
   tokenSymbol: (tokenId: number) => string;
+  targetTokenSymbol?: ((tokenId: number) => string) | undefined;
 }): RoutedSwapHop | null {
   const sourceHubId = String(input.sourceHubId || '')
     .trim()
@@ -203,7 +204,7 @@ export function buildCrossJurisdictionHop(input: {
     id: input.id,
     label: input.label,
     fromLabel: tokenNetworkLabel(input.tokenId, input.sourceJurisdiction, input.tokenSymbol),
-    toLabel: tokenNetworkLabel(input.tokenId, input.targetJurisdiction, input.tokenSymbol),
+    toLabel: tokenNetworkLabel(input.tokenId, input.targetJurisdiction, input.targetTokenSymbol ?? input.tokenSymbol),
     fromTokenId: input.tokenId,
     toTokenId: input.tokenId,
     pairId: market.venueId,
@@ -251,7 +252,7 @@ export function estimateRoutedHopOutput(input: {
       outputAmount: 0n,
       priceTicks: null,
       hasLiquidity: false,
-      reason: `No live ${input.tokenSymbol(hop.fromTokenId)} -> ${input.tokenSymbol(hop.toTokenId)} liquidity on ${input.accountLabel(hop.bookHubId)}.`,
+      reason: `No live ${hop.fromLabel} -> ${hop.toLabel} liquidity on ${input.accountLabel(hop.bookHubId)}.`,
     };
   }
   const priceTicks = snapshot
@@ -266,7 +267,7 @@ export function estimateRoutedHopOutput(input: {
       outputAmount: 0n,
       priceTicks: null,
       hasLiquidity: false,
-      reason: `${marketReason} for ${input.tokenSymbol(hop.fromTokenId)} -> ${input.tokenSymbol(hop.toTokenId)} on ${input.accountLabel(hop.bookHubId)}.`,
+      reason: `${marketReason} for ${hop.fromLabel} -> ${hop.toLabel} on ${input.accountLabel(hop.bookHubId)}.`,
     };
   }
   const baseJurisdictionRef = hop.kind === 'cross' && !hop.sourceIsBase ? hop.targetJurisdictionRef : hop.sourceJurisdictionRef;
@@ -291,7 +292,7 @@ export function estimateRoutedHopOutput(input: {
       outputAmount: 0n,
       priceTicks,
       hasLiquidity: false,
-      reason: `Quoted ${input.tokenSymbol(hop.fromTokenId)} size is below ${input.tokenSymbol(hop.toTokenId)} lot precision.`,
+      reason: `Quoted ${hop.fromLabel} size is below ${hop.toLabel} lot precision.`,
     };
   }
   return { inputAmount, outputAmount, priceTicks, hasLiquidity: true, reason: '' };
@@ -497,6 +498,7 @@ export function buildRoutedRoutePaths(input: RoutedRouteInput): RoutedRoutePath[
     });
   };
 
+  const targetSym = input.targetTokenSymbol ?? input.tokenSymbol;
   if (input.sourceToken === input.targetToken) {
     const directHop = buildCrossJurisdictionHop({
       id: 'direct-cross',
@@ -509,6 +511,7 @@ export function buildRoutedRoutePaths(input: RoutedRouteInput): RoutedRoutePath[
       targetHubId,
       tokenId: input.sourceToken,
       tokenSymbol: input.tokenSymbol,
+      targetTokenSymbol: targetSym,
     });
     if (directHop) {
       addCandidate(
@@ -559,6 +562,7 @@ export function buildRoutedRoutePaths(input: RoutedRouteInput): RoutedRoutePath[
       targetHubId,
       tokenId: bridgeToken,
       tokenSymbol: input.tokenSymbol,
+      targetTokenSymbol: targetSym,
     });
     if (!crossHop) continue;
     hops.push(crossHop);
@@ -572,16 +576,19 @@ export function buildRoutedRoutePaths(input: RoutedRouteInput): RoutedRoutePath[
         fromToken: bridgeToken,
         toToken: input.targetToken,
         resolvePairOrientation: input.resolvePairOrientation,
-        tokenSymbol: input.targetTokenSymbol ?? input.tokenSymbol,
+        tokenSymbol: targetSym,
       });
       if (!targetHop) continue;
       hops.push(targetHop);
     }
+    const srcBridge = input.tokenSymbol(bridgeToken);
+    const dstBridge = targetSym(bridgeToken);
+    const bridgeLabel = srcBridge === dstBridge ? srcBridge : `${srcBridge}/${dstBridge}`;
     addCandidate(
       bridgeToken,
       hops,
       routePathLabel(hops),
-      `${input.sourceJurisdiction} -> ${input.tokenSymbol(bridgeToken)} bridge -> ${target.targetJurisdiction}`,
+      `${input.sourceJurisdiction} -> ${bridgeLabel} bridge -> ${target.targetJurisdiction}`,
     );
   }
 

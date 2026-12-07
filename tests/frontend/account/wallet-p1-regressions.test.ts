@@ -848,7 +848,31 @@ describe('wallet P1 regressions', () => {
       formatAmount: (amt) => `${Number(amt) / 1_000_000}`,
       estimateHopOutput: () => quote,
     });
+    expect(candidates[0]?.label).toBe('USDC-SRC (Sepolia) -> USDC-DST (TRON)');
     expect(candidates[0]?.estimatedOutLabel).toBe('1 USDC-DST (TRON)');
+
+    const bridged = buildRoutedRouteCandidates({
+      mode: 'cross',
+      target: { targetHubEntityId: dstHub, targetJurisdiction: 'TRON', targetJurisdictionRef: dstRef },
+      sourceHubId: srcHub,
+      sourceJurisdictionRef: srcRef,
+      sourceJurisdiction: 'Sepolia',
+      sourceToken: 2,
+      targetToken: 1,
+      quoteInputAmount: 1n,
+      allowedSwapTokenIds: [1, 2],
+      resolvePairOrientation: (a, b) => (a <= b ? { baseTokenId: a, quoteTokenId: b, pairId: `${a}/${b}` } : { baseTokenId: b, quoteTokenId: a, pairId: `${b}/${a}` }),
+      tradingPairsForHub: (hubId) => (hubId === srcHub ? [{ baseTokenId: 1, quoteTokenId: 2, pairId: '1/2' }] : []),
+      isLiquidToken: () => true,
+      tokenSymbol: (id) => (id === 2 ? 'WETH' : 'USDC'),
+      targetTokenSymbol: (id) => (id === 1 ? 'USDT' : id === 3 ? 'USDC' : `Token #${id}`),
+      compareStableText: (a, b) => a.localeCompare(b),
+      formatAmount: (amt) => `${Number(amt) / 1_000_000}`,
+      estimateHopOutput: () => quote,
+    });
+    expect(bridged[0]?.label).toBe('WETH (Sepolia) -> USDC (Sepolia) -> USDT (TRON)');
+    expect(bridged[0]?.summary).toBe('Sepolia -> USDC/USDT bridge -> TRON');
+    expect(bridged[0]?.estimatedOutLabel).toBe('1 USDT (TRON)');
 
     const swapPanel = readFileSync('frontend/src/lib/components/Entity/swap/SwapPanel.svelte', 'utf8');
     expect(swapPanel).toContain('$: displayedSwapNetAuthorization = (() => {\n  swapRuntimeView;');
@@ -857,10 +881,11 @@ describe('wallet P1 regressions', () => {
 
     const bankPolicy = readFileSync('ui/src/components/BankLendingPolicy.tsx', 'utf8');
     expect(bankPolicy).toContain('getTokenMeta(tokenId, tokenCatalog)');
-    expect(bankPolicy).toContain("action === 'approve' && !tokenMetadataVerified");
+    expect(bankPolicy).toContain('const latestMeta = getTokenMeta(tokenId, useApp.getState().tokenCatalog);');
 
     const receiveCapacity = readFileSync('ui/src/components/ReceiveCapacity.tsx', 'utf8');
     expect(receiveCapacity).toContain('getTokenMeta(props.tokenId, tokenCatalog)');
+    expect(receiveCapacity).toContain('const latestMeta = getTokenMeta(props.tokenId, useApp.getState().tokenCatalog);');
     expect(receiveCapacity).toContain("if (!tokenMetadataVerified) return `${value.toString()} base units (Token #${props.tokenId})`;");
     expect(receiveCapacity).toContain('!tokenMetadataVerified');
 
@@ -870,6 +895,7 @@ describe('wallet P1 regressions', () => {
 
     const lendingRisk = readFileSync('ui/src/components/LendingRiskConsent.tsx', 'utf8');
     expect(lendingRisk).toContain('getTokenMeta(tokenId, tokenCatalog)');
+    expect(lendingRisk).toContain('const latestMeta = getTokenMeta(tokenId, useApp.getState().tokenCatalog);');
     expect(lendingRisk).toContain('!tokenMetadataVerified');
 
     const lendingScreen = readFileSync('ui/src/screens/Lending.tsx', 'utf8');

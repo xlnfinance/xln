@@ -22,6 +22,10 @@ export function LendingRiskConsent({ entityId, signerId, hubId, tokenId, current
     setBusy(true);
     setError('');
     try {
+      const latestMeta = getTokenMeta(tokenId, useApp.getState().tokenCatalog);
+      if (!latestMeta.verified || latestMeta.decimals !== meta.decimals || latestMeta.symbol !== meta.symbol) {
+        throw new Error('Token metadata changed while authorizing risk limit. Review the updated limit before confirming.');
+      }
       await sendEntityTxs(entityId, signerId, [{
         type: 'extendCredit', data: { counterpartyEntityId: hubId, tokenId, amount: requiredLimit },
       }]);

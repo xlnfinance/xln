@@ -70,7 +70,13 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
       if (!Number.isFinite(hours) || hours <= 0 || !Number.isSafeInteger(expiresAt)) throw new Error('Enter a valid approval duration');
       const loanLateMs = termId === 'demand' ? 0 : Number(lateHours) * 3_600_000;
       if (termId !== 'demand' && (!lateHours.trim() || !Number.isSafeInteger(loanLateMs) || loanLateMs < 0)) throw new Error('Enter a nonnegative late-interest duration');
-      if (action === 'approve' && !tokenMetadataVerified) throw new Error(`LENDING_TOKEN_METADATA_REQUIRED:${tokenId}`);
+      if (action === 'approve') {
+        if (!tokenMetadataVerified) throw new Error(`LENDING_TOKEN_METADATA_REQUIRED:${tokenId}`);
+        const latestMeta = getTokenMeta(tokenId, useApp.getState().tokenCatalog);
+        if (!latestMeta.verified || latestMeta.decimals !== meta.decimals || latestMeta.symbol !== meta.symbol) {
+          throw new Error('Token metadata changed while approving facility. Review the updated cap before confirming.');
+        }
+      }
       const maxPrincipal = action === 'approve' ? parseAmount(principal, meta.decimals) : 0n;
       if (action === 'approve' && maxPrincipal <= 0n) throw new Error('Enter a positive facility principal cap');
       const tx: EntityTx = action === 'terms' ? { type: 'lendingSetTerms', data: {
