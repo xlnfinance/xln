@@ -357,4 +357,18 @@ contract TransformerAllowanceInvariants is XlnFixture {
     console.log("-- debt repairs     ", handler.debtRepairs());
     console.log("-- minted t1 / t3  ", handler.ghostMinted(1), handler.ghostMinted(3));
   }
+
+  /// @notice Deterministic rehearsal proving transformed disputes start and finalize non-vacuously.
+  function test_rehearsalSequenceExercisesTransformedDisputeCycle() public {
+    handler.mint(0, 0, 1e18);
+    handler.mint(1, 0, 1e18);
+    handler.seedCollateral(0, 1, 0, 5e17);
+    handler.startTransformedDispute(0, 1, 0, 0, 0, 1e16, 1, 1e17, 1e17);
+    handler.advancePastDisputeDelay(0);
+    handler.finalizeTransformed(0, 0);
+    assertGt(handler.disputesStarted(), 0, "rehearsal dispute did not start");
+    assertGt(handler.acceptedFinalizes(), 0, "rehearsal dispute did not finalize");
+    this.invariant_allowancedChangesAreExactlyClamped();
+    this.invariant_finalizeConservesValue();
+  }
 }

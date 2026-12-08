@@ -197,4 +197,19 @@ contract HashLadderInvariants is XlnFixture {
     console.log("-- invalid witness   ", handler.invalidWitnessAttempts());
     console.log("-- closed-dispute src", handler.closedDisputeSourceAttempts());
   }
+
+  /// @notice Deterministic rehearsal proving both roles record and reject conflicting retries non-vacuously.
+  function test_rehearsalHashLadderReveal() public {
+    handler.openDispute(0, 1, 42);
+    handler.registerReveal(0, 1, 1, 100, 0, 1);
+    handler.registerReveal(1, 0, 0, 100, 0, 1);
+    handler.registerReveal(1, 0, 0, 200, 0, 1);
+    assertGt(handler.disputesStarted(), 0, "rehearsal failed to open dispute");
+    assertGt(handler.sourceWrites(), 0, "rehearsal failed to write source role");
+    assertGt(handler.targetWrites(), 0, "rehearsal failed to write target role");
+    assertGt(handler.registrationsRejected(), 0, "rehearsal failed to reject conflicting retry");
+    this.invariant_orderedPairSlotsAreIsolated();
+    this.invariant_sourceRevealsAreSticky();
+    this.invariant_targetRevealsAreSticky();
+  }
 }

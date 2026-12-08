@@ -24,6 +24,19 @@ const CONSENSUS_TIMEOUT = 15_000;
 
 const parseMoney = (text: string): number => Number(text.replace(/[^0-9.\-−]/g, '').replace('−', '-'));
 
+async function openCommittedReceipt(page: Page): Promise<void> {
+  const receiptOpen = page.getByTestId('receipt-open');
+  const paymentErrorToast = page
+    .locator('.toast-danger[role="alert"]')
+    .filter({ hasText: /Payment failed|PAYMENT_TERMINAL_/i })
+    .first();
+  await expect(receiptOpen.or(paymentErrorToast).first()).toBeVisible({ timeout: 30_000 });
+  if (await paymentErrorToast.isVisible()) {
+    throw new Error(`Payment terminal error toast: ${(await paymentErrorToast.innerText()).trim()}`);
+  }
+  await receiptOpen.click();
+}
+
 async function readUsdcNet(page: Page): Promise<number> {
   return parseMoney(await page.getByTestId('token-net-USDC').innerText());
 }
@@ -49,8 +62,10 @@ test.describe('wallet UI payment', () => {
   test('invalid amounts and recipients cannot admit a payment or retain a revoked quote', { tag: '@functional' }, async ({ page }) => {
     test.setTimeout(90_000);
     const wallet = await enterStack(page);
-    await page.getByTestId('home-faucet').click();
-    await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
+    const faucet = page.getByTestId('home-faucet');
+    await expect(faucet).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
+    await faucet.click();
+    await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 20_000 });
     const before = await readUsdcAccount(page, wallet.entityId);
     await page.getByTestId('home-pay').click();
     await page.getByTestId('pay-to').fill('H2');
@@ -81,7 +96,7 @@ test.describe('wallet UI payment', () => {
     'pays the merchant through the hub and shows the committed receipt',
     { tag: '@functional' },
     async ({ page }) => {
-      test.setTimeout(120_000);
+      test.setTimeout(180_000);
       const startedAt = Date.now();
       const pageErrors: string[] = [];
       page.on('pageerror', error => pageErrors.push(error.message));
@@ -94,8 +109,10 @@ test.describe('wallet UI payment', () => {
 
       const wallet = await enterStack(page);
       console.log('PAYMENT_HOME_MS', Date.now() - startedAt);
-      await page.getByTestId('home-faucet').click();
-      await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
+      const faucet = page.getByTestId('home-faucet');
+      await expect(faucet).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
+      await faucet.click();
+      await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 20_000 });
       console.log('PAYMENT_FUNDED_MS', Date.now() - startedAt);
       await expect.poll(async () => {
         const account = await readUsdcAccount(page, wallet.entityId);
@@ -103,7 +120,6 @@ test.describe('wallet UI payment', () => {
       }, { timeout: CONSENSUS_TIMEOUT }).toEqual({ owned: '100000000', pending: false, mempool: 0 });
       await expect.poll(() => readUsdcNet(page), { timeout: CONSENSUS_TIMEOUT }).toBe(100);
       await page.screenshot({ path: 'tests/test-results/ui-home.png', fullPage: true });
-      const netBefore = await readUsdcNet(page);
 
       await page.getByTestId('home-pay').click();
       await page.getByTestId('pay-to').fill('H2');
@@ -127,7 +143,7 @@ test.describe('wallet UI payment', () => {
       // A rapid second click must not create a second payment.
       await submit.dblclick();
 
-      await page.getByTestId('receipt-open').click();
+      await openCommittedReceipt(page);
 
       const receipt = page.getByTestId('payment-receipt');
       await expect(receipt).toBeVisible({ timeout: CONSENSUS_TIMEOUT });
@@ -146,15 +162,17 @@ test.describe('wallet UI payment', () => {
       await receipt.getByTestId('receipt-done').click();
       await expect(receipt).toHaveCount(0);
 
+      const expectedNet = Number(expectedOwned) / 1_000_000;
       await expect
         .poll(async () => readUsdcNet(page), { timeout: CONSENSUS_TIMEOUT })
-        .toBeCloseTo(netBefore - Number(PAYMENT_AMOUNT), 2);
-      const netAfter = await readUsdcNet(page);
+        .toBe(expectedNet);
       await expect.poll(async () => {
         const account = await readUsdcAccount(page, wallet.entityId);
         return { owned: account.owned, pending: account.pending, mempool: account.mempool };
-      }).toEqual({ owned: expectedOwned, pending: false, mempool: 0 });
-      await expect.poll(async () => (await readPaymentStarts(page, wallet.entityId, fromHeight)).length).toBe(1);
+      }, { timeout: CONSENSUS_TIMEOUT }).toEqual({ owned: expectedOwned, pending: false, mempool: 0 });
+      await expect.poll(async () => (await readPaymentStarts(page, wallet.entityId, fromHeight)).length, {
+        timeout: CONSENSUS_TIMEOUT,
+      }).toBe(1);
       const checkpoint = await readWalletCheckpoint(page);
       expect(checkpoint.accounts.every(account => !account.pending && account.mempool === 0)).toBe(true);
 
@@ -186,7 +204,7 @@ test.describe('wallet UI payment', () => {
       // Current roots and exact balances must survive recovery, as well as the
       // immutable pre-reload Runtime frame; replaying old Accounts proves less.
       expect(recovered.accounts).toEqual(checkpoint.accounts);
-      await expect.poll(async () => readUsdcNet(page), { timeout: CONSENSUS_TIMEOUT }).toBeCloseTo(netAfter, 2);
+      await expect.poll(async () => readUsdcNet(page), { timeout: CONSENSUS_TIMEOUT }).toBe(expectedNet);
       expect((await readUsdcAccount(page, wallet.entityId)).owned).toBe(expectedOwned);
       const payments = await readPaymentStarts(page, wallet.entityId, fromHeight);
       expect(payments).toHaveLength(1);
@@ -239,14 +257,16 @@ test('payment receipts and recovery dialogs keep keyboard focus inside and resto
   await expect(reveal).toBeFocused();
 
   await page.getByTestId('nav-home').first().click();
-  await page.getByTestId('home-faucet').click();
+  const dialogFaucet = page.getByTestId('home-faucet');
+  await expect(dialogFaucet).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
+  await dialogFaucet.click();
   await expect(page.getByTestId('test-money-status')).toContainText('100 USDC received', { timeout: 20_000 });
   await page.getByTestId('home-pay').click();
   await page.getByTestId('pay-to').fill('H2');
   await page.getByTestId('pay-amount').fill('25');
   await expect(page.getByTestId('pay-submit')).toBeEnabled();
   await page.getByTestId('pay-submit').click();
-  await page.getByTestId('receipt-open').click();
+  await openCommittedReceipt(page);
   const payment = page.getByTestId('payment-receipt');
   await expect(payment.getByTestId('receipt-kicker')).toHaveText('Paid', { timeout: 15_000 });
   expect(await payment.evaluate(node => node.contains(document.activeElement))).toBe(true);

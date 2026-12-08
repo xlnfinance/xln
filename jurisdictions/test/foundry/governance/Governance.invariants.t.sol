@@ -140,4 +140,17 @@ contract GovernanceInvariants is XlnFixture {
   function invariant_foundationDelayStrictlyMonotonic() public view {
     assertEq(handler.delayShortened(), 0, "Foundation rescue delay shortened or re-enabled");
   }
+
+  /// @notice Deterministic rehearsal proving release, distribution, and conservation execute non-vacuously.
+  function test_rehearsalExercisesGovernanceFlow() public {
+    handler.releaseTreasuryControl(1_000_000, false);
+    handler.distributeFromOwnReserve(0, 500_000);
+    handler.transferBetweenActors(0, 1, 100_000, false);
+    assertGt(handler.totalControlReleasesAccepted(), 0, "rehearsal failed to release control");
+    assertGt(handler.totalTransfersAccepted(), 0, "rehearsal failed to transfer control");
+    assertEq(dep._reserves(handler.actorEntity(0), handler.internalControlTokenId()), 400_000, "actor0 control balance mismatch");
+    assertEq(dep._reserves(handler.actorEntity(1), handler.internalControlTokenId()), 100_000, "actor1 control balance mismatch");
+    this.invariant_controlSupplyConservation();
+    this.invariant_checkpointsExactAtCurrentTimestamp();
+  }
 }

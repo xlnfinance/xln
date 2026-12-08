@@ -19,6 +19,7 @@ export default defineConfig({
 	use: {
 		baseURL: BASE_URL,
 		headless: process.env['HEADED'] !== 'true',
+		actionTimeout: 20_000,
 		viewport: { width: 1280, height: 860 },
 		deviceScaleFactor: 1,
 		colorScheme: 'dark',

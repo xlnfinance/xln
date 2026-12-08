@@ -443,4 +443,23 @@ contract DebtLifecycleInvariants is XlnFixture {
     console.log("-- flow: repaid     ", handler.ghostDebtRepaid());
     console.log("-- flow: forgiven   ", handler.ghostDebtForgiven());
   }
+
+  /// @notice Deterministic rehearsal proving debt creation, enforcement, and conservation run non-vacuously.
+  function test_rehearsalSequenceCreatesAndEnforcesDebt() public {
+    uint256 leftA = entity[0] < entity[1] ? 0 : 1;
+    uint256 rightA = 1 - leftA;
+    handler.openDebtDispute(0, 1, 0, 1e18, 0, 1);
+    handler.finalizeDebtDispute(0, 0);
+    uint256 debtBefore = handler.ghostLiveDebt(1);
+    assertGt(handler.debtsCreated(), 0, "rehearsal failed to create debt");
+    assertGt(debtBefore, 0, "rehearsal live debt must be positive");
+    this.invariant_debtBooksMirrorGhost();
+    this.invariant_debtLifecycleFlowsBalance();
+    handler.mint(leftA, 0, debtBefore + 1e18);
+    handler.enforceDebt(leftA, 0, 0);
+    assertEq(handler.ghostLiveDebt(1), 0, "rehearsal enforceDebt did not clear debt");
+    assertEq(dep._reserves(entity[rightA], 1), debtBefore, "rehearsal creditor did not receive repaid debt");
+    this.invariant_valuePoolIsConserved();
+    this.invariant_debtBooksMirrorGhost();
+  }
 }

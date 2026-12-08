@@ -311,7 +311,7 @@ contract HankoThresholdHandler is CommonBase, StdCheats, StdUtils {
 
     // claim 1: outer lazy board [sig2 FIRST, claim0?]
     {
-      uint256 n = useNested ? 2 : 1;
+      uint256 n = (useNested || variant == 3) ? 2 : 1;
       uint256[] memory indexes = new uint256[](n);
       uint256[] memory weights = new uint256[](n);
       bytes32[] memory memberIds = new bytes32[](n);

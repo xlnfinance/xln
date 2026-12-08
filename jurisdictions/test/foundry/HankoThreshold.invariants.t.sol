@@ -186,4 +186,19 @@ contract HankoThresholdInvariants is XlnFixture {
     console.log("-- reverted        ", handler.revertedProbes());
     console.log("-- nested accepts  ", handler.nestedQuorumAccepts());
   }
+
+  /// @notice Deterministic rehearsal proving probe/probeCanonical exercise both valid and rejected paths.
+  function test_rehearsalAcceptsAndRejectsHanko() public {
+    for (uint256 i = 0; i < 16; i++) {
+      handler.probe(i);
+      handler.probeCanonical(i);
+    }
+    assertGt(handler.accepted(), 0, "rehearsal never accepted a Hanko proof");
+    assertGt(handler.rejectedProbes(), 0, "rehearsal never rejected an invalid Hanko proof");
+    assertGt(handler.nestedQuorumAccepts(), 0, "rehearsal never exercised canonical nested quorum accept");
+    this.invariant_quorumNeverBelowThreshold();
+    this.invariant_firstMemberIsAlwaysEoaSignature();
+    this.invariant_unsatisfiableProofsAreRejected();
+    this.invariant_validProofsAreAccepted();
+  }
 }

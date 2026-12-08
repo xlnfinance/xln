@@ -76,7 +76,12 @@ contract HalmosLemmas is Test {
   function test_allowanceGate_halmos(int256 ondelta, int256 offdelta, int256 value, uint8 modeSel)
     external
   {
-    _lemma_allowanceGate(ondelta, offdelta, value, modeSel);
+    _lemma_allowanceGate(
+      bound(ondelta, -BOUND, BOUND),
+      bound(offdelta, -BOUND, BOUND),
+      bound(value, -BOUND, BOUND),
+      uint8(bound(uint256(modeSel), 0, 1))
+    );
   }
 
   function check_allowanceGate(int256 ondelta, int256 offdelta, int256 value, uint8 modeSel)
@@ -132,7 +137,14 @@ contract HalmosLemmas is Test {
     uint256 leftAllowance,
     uint8 modeSel
   ) external {
-    _lemma_clampExact(ondelta, offdelta, value, rightAllowance, leftAllowance, modeSel);
+    _lemma_clampExact(
+      bound(ondelta, -BOUND, BOUND),
+      bound(offdelta, -BOUND, BOUND),
+      bound(value, -BOUND, BOUND),
+      bound(rightAllowance, 0, uint256(BOUND)),
+      bound(leftAllowance, 0, uint256(BOUND)),
+      uint8(bound(uint256(modeSel), 0, 1))
+    );
   }
 
   function check_clampExact(
@@ -213,7 +225,7 @@ contract HalmosLemmas is Test {
   }
 
   function test_rootRoundTrip_halmos(bytes32 base, uint8 digit) external pure {
-    _lemma_rootRoundTrip(base, digit);
+    _lemma_rootRoundTrip(base, uint8(bound(uint256(digit), 0, 15)));
   }
 
   function check_rootRoundTrip(bytes32 base, uint8 digit) external pure {

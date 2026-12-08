@@ -114,7 +114,13 @@ const recordWalletGateQaRun = (repoRoot: string, tests: readonly string[], start
 const stripAnsi = (value: string): string => value.split(`${String.fromCharCode(27)}[`).map((part, i) => (i === 0 ? part : part.replace(/^[0-9;]*m/, ''))).join('');
 
 type PwSuite = { file?: string; title?: string; suites?: PwSuite[]; specs?: PwSpec[] };
-type PwSpec = { file?: string; title?: string; tests?: Array<{ results?: Array<{ status?: string; error?: { message?: string }; errors?: Array<{ message?: string }> }> }> };
+type PwResult = {
+  status?: string;
+  error?: { message?: string };
+  errors?: Array<{ message?: string }>;
+  stdout?: Array<{ text?: string }>;
+};
+type PwSpec = { file?: string; title?: string; tests?: Array<{ results?: PwResult[] }> };
 
 const findFailedSpecDetail = (suites: readonly PwSuite[] | undefined): string => {
   for (const suite of suites ?? []) {
@@ -123,8 +129,15 @@ const findFailedSpecDetail = (suites: readonly PwSuite[] | undefined): string =>
         const bad = testItem.results?.find(r => (r.status && r.status !== 'expected' && r.status !== 'passed' && r.status !== 'skipped') || r.error?.message || r.errors?.length);
         const msg = bad?.error?.message ?? bad?.errors?.[0]?.message;
         if (bad || msg) {
-          const clean = stripAnsi(String(msg ?? bad?.status ?? 'failed')).replace(/\s+/g, ' ').trim().slice(0, 280);
-          return `${spec.file ?? suite.file ?? 'spec'}:${spec.title ?? 'test'} :: ${clean}`;
+          const clean = stripAnsi(String(msg ?? bad?.status ?? 'failed')).replace(/\s+/g, ' ').trim().slice(0, 220);
+          const stdoutTail = (bad?.stdout ?? [])
+            .map(entry => stripAnsi(entry.text ?? '').replace(/\s+/g, ' ').trim())
+            .filter(Boolean)
+            .slice(-3)
+            .join(' | ')
+            .slice(0, 140);
+          const suffix = stdoutTail ? ` [stdout: ${stdoutTail}]` : '';
+          return `${spec.file ?? suite.file ?? 'spec'}:${spec.title ?? 'test'} :: ${clean}${suffix}`;
         }
       }
     }

@@ -177,4 +177,19 @@ contract DepositoryConservationInvariants is XlnFixture {
     console.log("-- replay attempts  ", handler.replayAttempts());
     console.log("-- minted t1/t2/t3  ", handler.ghostMinted(1), handler.ghostMinted(3));
   }
+
+  /// @notice Deterministic rehearsal proving non-zero mixedBatch transfer & replay protection execute non-vacuously.
+  function test_rehearsalMixedBatchExercisesConservation() public {
+    handler.mint(0, 0, 1e18);
+    handler.mixedBatch(0, 0, 0, 2, 3e17, 0, 1, 1);
+    assertGt(handler.acceptedBatches(), 0, "rehearsal mixedBatch did not accept");
+    assertEq(dep._reserves(entity[0], 1), 7e17, "rehearsal sender reserve did not decrease by R2C collateral");
+    (uint256 col,) = dep._collaterals(XlnHanko.accountKey(entity[0], entity[2]), 1);
+    assertEq(col, 3e17, "rehearsal R2C collateral did not increase");
+    handler.replayLast(0);
+    assertGt(handler.replayAttempts(), 0, "rehearsal did not exercise replay rejection");
+    this.invariant_valuePoolIsConserved();
+    this.invariant_everyBatchConservesValue();
+    this.invariant_replayedBatchIsRejected();
+  }
 }

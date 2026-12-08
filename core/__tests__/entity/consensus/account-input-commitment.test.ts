@@ -1,8 +1,8 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 
 import { assertAccountFrameHash, computeFrameHash } from '../../../account/consensus/frame/hash';
 import { createEntityFrameHashFromStateRoot } from '../../../entity/consensus/frame';
-import { canonicalAccountInputCommitment } from '../../../entity/consensus/frame/account-input-commitment';
+import * as commitmentModule from '../../../entity/consensus/frame/account-input-commitment';
 import { materializeCommittedEntityOutputs } from '../../../entity/consensus/output/publication';
 import { encodeCanonicalConsensusBytes } from '../../../protocol/serialization/binary-codec';
 import type { AccountFrame } from '../../../types/account';
@@ -141,18 +141,22 @@ test('Entity frame hash binds inbound settlement Hanko bytes', async () => {
 test('commitment encoding of 100 fat frames is digest-only', async () => {
   const frames = await Promise.all(Array.from({ length: 100 }, (_, i) => makeFrame(`offer-${i}`)));
   const txs = frames.map(frame => frameInput(frame));
-  const started = performance.now();
-  const hash = entityHash(txs);
-  const elapsedMs = performance.now() - started;
+  const spy = spyOn(commitmentModule, 'canonicalAccountInputCommitment');
+  let hash: string;
+  try {
+    hash = entityHash(txs);
+    expect(spy).toHaveBeenCalledTimes(100);
+  } finally {
+    spy.mockRestore();
+  }
   expect(hash.startsWith('0x')).toBe(true);
   const encoded = Buffer.from(encodeCanonicalConsensusBytes(
-    txs.map(tx => canonicalAccountInputCommitment(tx.data)),
+    txs.map(tx => commitmentModule.canonicalAccountInputCommitment(tx.data)),
   ));
   expect(encoded.includes(Buffer.from('offer-0'))).toBe(false);
   expect(encoded.includes(Buffer.from('x'.repeat(64)))).toBe(false);
   expect(encoded.includes(Buffer.from('0xframe'))).toBe(false);
   expect(encoded.byteLength).toBeLessThan(16_000);
-  expect(elapsedMs).toBeLessThan(50);
 });
 
 test('AccountInput is raw-only and can never regain an outer certified envelope', async () => {

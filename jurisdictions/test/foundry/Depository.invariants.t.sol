@@ -342,4 +342,22 @@ contract DepositoryInvariants is XlnFixture {
     console.log("-- finalizes by counterpty ", handler.counterpartyTimeoutFinalizes());
     console.log("-- rejected early attempts ", handler.starterEarlyFinalizeAttempts());
   }
+
+  /// @notice Deterministic rehearsal proving settle and full dispute cycles execute non-vacuously.
+  function test_rehearsalSequenceExercisesAllPaths() public {
+    handler.mint(0, 0, 1e18);
+    handler.mint(1, 0, 1e18);
+    handler.reserveToCollateral(0, 1, 0, 5e17);
+    handler.settle(0, 1, 0, -1e17, 0, false);
+    uint256 expectedAfterSettle0 = entity[0] < entity[1] ? 4e17 : 6e17;
+    assertEq(dep._reserves(entity[0], 1), expectedAfterSettle0, "rehearsal settle delta mismatch on actor 0");
+    handler.disputeFullCycle(0, 1, 0, 1e17, 42);
+    assertGt(handler.callCount("settle"), 0, "rehearsal settle did not execute");
+    assertGt(handler.callCount("disputeFullCycle"), 0, "rehearsal disputeFullCycle did not execute");
+    (uint256 acctNonce,,,,, bytes32 activeDisputeHash,,,,,,,,,) = dep._accounts(XlnHanko.accountKey(entity[0], entity[1]));
+    assertEq(acctNonce, 1 << 40, "rehearsal dispute finalization must step nonce to wideOffset (2^40)");
+    assertEq(activeDisputeHash, bytes32(0), "rehearsal dispute hash must clear after finalization");
+    this.invariant_valueConservation();
+    this.invariant_reservesPlusCollateralPlusDebtNotInflated();
+  }
 }
