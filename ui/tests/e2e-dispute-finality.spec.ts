@@ -24,8 +24,16 @@ type DebugWindow = Window & { __xln?: { adapter: () => RuntimeAdapter | null } }
 // so this needs a stand nobody else shares: its own anvil on a leased local
 // port with the wallet served two ports above it. The local production smoke
 // wallet gate provides both endpoints and owns the chain for the entire test.
+const missingDisputeStandEnv =
+  !process.env['XLN_UI_DISPUTE_PRIVATE_RPC'] || !process.env['XLN_UI_DISPUTE_PRIVATE_ORIGIN'];
+const isCi = Boolean(process.env['CI']) && process.env['CI'] !== '0' && process.env['CI'] !== 'false';
+test.beforeAll(() => {
+  if (isCi && missingDisputeStandEnv) {
+    throw new Error('CI_STRICT_STAND_ENV_REQUIRED: XLN_UI_DISPUTE_PRIVATE_RPC and XLN_UI_DISPUTE_PRIVATE_ORIGIN');
+  }
+});
 test.skip(
-  !process.env['XLN_UI_DISPUTE_PRIVATE_RPC'] || !process.env['XLN_UI_DISPUTE_PRIVATE_ORIGIN'],
+  !isCi && missingDisputeStandEnv,
   'needs a private dispute stand: XLN_UI_DISPUTE_PRIVATE_RPC and XLN_UI_DISPUTE_PRIVATE_ORIGIN',
 );
 

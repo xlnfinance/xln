@@ -37,7 +37,7 @@ export const commitRuntimeInput = async (env: RuntimeReplica, runtimeInput: Runt
   return runtime.processRuntime(env);
 };
 
-export { checkSolvency } from './solvency-check';
+export { checkAccountConservation, checkSolvency } from './solvency-check';
 
 const normalizeRuntimeSeed = (value: string | null | undefined): string | null => {
   if (value === undefined || value === null) return null;
@@ -922,7 +922,6 @@ export function snap(
     why?: string;
     tradfiParallel?: string;
     keyMetrics?: string[];
-    expectedSolvency?: bigint;
     description?: string;
     phase?: string;
   } = {}
@@ -936,7 +935,6 @@ export function snap(
       ...(opts.tradfiParallel ? { tradfiParallel: opts.tradfiParallel } : {}),
       ...(opts.keyMetrics ? { keyMetrics: opts.keyMetrics } : {}),
     },
-    ...(opts.expectedSolvency !== undefined ? { expectedSolvency: opts.expectedSolvency } : {}),
     ...(opts.description ? { description: opts.description } : {}),
   };
 }

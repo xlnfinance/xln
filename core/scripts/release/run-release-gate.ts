@@ -183,6 +183,8 @@ const reactWalletE2eSteps: GateStep[] = (
       'lending',
     ],
     ['React onboarding and ownership E2E', 'e2e-demo-sync.spec.ts,e2e-tutorial-company.spec.ts', 'ownership'],
+    ['React home faucet and move E2E', 'e2e-home-faucet.spec.ts,e2e-move.spec.ts', 'faucet-move'],
+    ['React tutorial guide E2E', 'e2e-tour.spec.ts', 'tour'],
   ] as const
 )
   .map<GateStep>(([name, tests, directory]) => ({

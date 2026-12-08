@@ -23,6 +23,7 @@ import {
   converge,
   findReplica,
   processJEvents,
+  checkAccountConservation,
   enableStrictScenario,
 } from '../harness/helpers';
 import { formatRuntime } from '../../qa/runtime-ascii';
@@ -967,5 +968,6 @@ export async function runRebalanceScenario(env: RuntimeReplica): Promise<Runtime
   // Cleanup
   await jadapter.close();
   restoreStrict();
+  checkAccountConservation(env, 'rebalance');
   return env;
 }

@@ -16,6 +16,7 @@ import type { SettlementDiff, SettlementOp } from '../../types/account';
 import { compileOps } from '../../protocol/settlement/operations';
 import {
   snap,
+  checkAccountConservation,
   enableStrictScenario,
   advanceScenarioTime,
   ensureSignerKeysFromSeed,
@@ -1074,6 +1075,7 @@ export async function runSettleScenario(existingEnv?: RuntimeReplica): Promise<R
     console.log('                    ✅ ALL SETTLEMENT TESTS PASSED                              ');
     console.log('═══════════════════════════════════════════════════════════════════════════════\n');
 
+    checkAccountConservation(env, 'settle');
     return env;
   } finally {
     cleanupStrictMode();

@@ -19,6 +19,7 @@ import {
   assert,
   findReplica,
   usd,
+  checkAccountConservation,
   enableStrictScenario,
   pinScenarioJurisdictionUnix,
   readScenarioJurisdictionUnix,
@@ -457,6 +458,7 @@ export async function runDisputeLifecycle(runtimeReplica: RuntimeReplica): Promi
     );
 
     console.log('✅ dispute-lifecycle passed');
+    checkAccountConservation(env, 'dispute-lifecycle');
     return env;
   } finally {
     restoreStrict();

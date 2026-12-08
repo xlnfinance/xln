@@ -18,9 +18,9 @@ test('an incoming WETH payment does not complete the swap exercise', { tag: '@fu
   await expect(page.getByTestId('tour')).toHaveAttribute('data-step', 'trade');
   await fundFromHubUi(page, expect, '0.001', 'WETH');
   await expect(page.getByTestId('token-net-WETH')).toHaveText('0.001', { timeout: 20_000 });
-  // Observe several actual guide ticks after the financial credit committed.
+  // Observe several actual animation frames after the financial credit committed.
   for (let tick = 0; tick < 3; tick++) {
-    await page.waitForTimeout(200);
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
     await expect(page.getByTestId('tour')).toHaveAttribute('data-step', 'trade');
   }
 });

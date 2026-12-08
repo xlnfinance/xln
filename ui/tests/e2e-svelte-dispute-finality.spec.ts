@@ -25,7 +25,14 @@ async function state(page: Page) {
       challengeSeconds: account.state.disputeConfig.leftResponseSeconds + account.state.disputeConfig.rightResponseSeconds };
   }, owner);
 }
-test.skip(!process.env['XLN_UI_DISPUTE_PRIVATE_RPC'], 'requires the isolated production wallet stand');
+const missingDisputeRpc = !process.env['XLN_UI_DISPUTE_PRIVATE_RPC'];
+const isCi = Boolean(process.env['CI']) && process.env['CI'] !== '0' && process.env['CI'] !== 'false';
+test.beforeAll(() => {
+  if (isCi && missingDisputeRpc) {
+    throw new Error('CI_STRICT_STAND_ENV_REQUIRED: XLN_UI_DISPUTE_PRIVATE_RPC');
+  }
+});
+test.skip(!isCi && missingDisputeRpc, 'requires the isolated production wallet stand');
 test('Svelte dispute returns collateral to reserve and permanently removes dispute actions', { tag: '@functional' }, async ({ page, baseURL }, info) => {
   test.setTimeout(60_000);
   const provider = privateChain(baseURL);

@@ -8,7 +8,7 @@ import type { RuntimeReplica } from '../../runtime/types';
 import type { EntityTx } from '../../types/entity-tx';
 import { safeStringify } from '../../protocol/serialization';
 import { bootScenario, registerEntities, type RegisteredEntity } from '../harness/boot';
-import { assertRuntimeIdle, converge, findReplica, readScenarioJurisdictionUnix } from '../harness/helpers';
+import { assertRuntimeIdle, checkAccountConservation, converge, findReplica, readScenarioJurisdictionUnix } from '../harness/helpers';
 import { assertLendingEvidence, lendingAccount, lendingBalance } from './evidence';
 
 const TERM_MS = 3_600_000;
@@ -228,6 +228,7 @@ export async function lendingLifecycle(
     }
   await assertLendingEvidence(env, bank, [saver, borrower]);
   assertRuntimeIdle(env, 'lending-lifecycle');
+  checkAccountConservation(env, 'lending-lifecycle');
   console.log(`LENDING_LIFECYCLE_GREEN:repayment=2540:savings=5050:deadline=${dueAt}:offset=${deadlineOffset}`);
   return env;
 }

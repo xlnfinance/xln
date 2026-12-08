@@ -8,7 +8,14 @@ import { AMOUNT, WAIT, fundCollateral, readState } from './dispute-wallet';
 import { signedDisputePage, startStaleDispute } from './dispute-stale';
 import { enterStack, fundFromHub, reopenStack } from './stack';
 
-test.skip(!process.env['XLN_UI_DISPUTE_PRIVATE_RPC'], 'requires the private dispute stand');
+const missingDisputeRpc = !process.env['XLN_UI_DISPUTE_PRIVATE_RPC'];
+const isCi = Boolean(process.env['CI']) && process.env['CI'] !== '0' && process.env['CI'] !== 'false';
+test.beforeAll(() => {
+  if (isCi && missingDisputeRpc) {
+    throw new Error('CI_STRICT_STAND_ENV_REQUIRED: XLN_UI_DISPUTE_PRIVATE_RPC');
+  }
+});
+test.skip(!isCi && missingDisputeRpc, 'requires the private dispute stand');
 
 test(
   'P6 appointed tower counters a stale signed state while the React wallet is offline and finalizes its full collateral',

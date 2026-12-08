@@ -18,7 +18,7 @@
 import type { RuntimeReplica } from '../../runtime/types';
 import { defaultAccountDisputeConfigForParties } from '../../account/config/dispute-config';
 import type { JAdapter } from '../../jurisdiction/adapter/types';
-import { getProcess, usd, assertRuntimeIdle, enableStrictScenario, ensureSignerKeysFromSeed, requireRuntimeSeed, findReplica, assert, assertBilateralSync, getOffdelta, processJEvents, converge, syncChain, commitRuntimeInput, setScenarioStorageEnabled } from '../harness/helpers';
+import { checkAccountConservation, getProcess, usd, assertRuntimeIdle, enableStrictScenario, ensureSignerKeysFromSeed, requireRuntimeSeed, findReplica, assert, assertBilateralSync, getOffdelta, processJEvents, converge, syncChain, commitRuntimeInput, setScenarioStorageEnabled } from '../harness/helpers';
 import { bindScenarioJReplica, ensureJAdapter, registerEntities, createJReplica, createJurisdictionConfig, DEMO_JURISDICTION_NAME, getScenarioJAdapter, isScenarioJAdapterMissingError, resolveScenarioBoardSigner } from '../harness/boot';
 import { formatRuntime } from '../../qa/runtime-ascii';
 import { isLeftEntity } from '../../account/utils';
@@ -1324,6 +1324,7 @@ export async function lockAhb(env: RuntimeReplica): Promise<void> {
     console.log(`[AHB] Runtime frames: ${env.state.height}`);
     await converge(env, htlcRouteConvergenceCycleBudget(2));
     assertRuntimeIdle(env, 'HTLC AHB');
+    checkAccountConservation(env, 'lock-ahb');
   } finally {
     restoreStrict();
     env.scenarioMode = false; // ALWAYS re-enable live mode, even on error

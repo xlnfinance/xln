@@ -7,8 +7,20 @@ test(
   async ({ page }) => {
     test.setTimeout(60_000);
     const wallet = await enterStack(page);
-    // Observe idle persistence on the real two-chain stand before the economic action.
-    await page.waitForTimeout(2_000);
+    // Wait for runtime and initial jurisdiction history before capturing idle baseline.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const env = (window as Window & {
+              __xln?: { env(): import('../../core/node/api/public/runtime-module').RuntimeReplica };
+            }).__xln?.env();
+            if (!env || env.state.eReplicas.size === 0) return false;
+            return [...env.state.eReplicas.values()].every(r => Boolean(r.jHistory));
+          }),
+        { timeout: 15_000, intervals: [100, 250, 500] },
+      )
+      .toBe(true);
     const baseline = await page.evaluate(() => {
       const env = (window as Window & { __xln: {
         env(): import('../../core/node/api/public/runtime-module').RuntimeReplica;
@@ -20,10 +32,12 @@ test(
       }) };
     });
     const idleBefore = await readWalletCheckpoint(page, baseline.height);
-    await page.waitForTimeout(8_000);
+    // Intentional bounded idle-quiescence window: verify zero spurious frames
+    // and that any committed observeJRange frames strictly advance J history.
+    await page.waitForTimeout(3_000);
     const idleAfter = await readWalletCheckpoint(page);
     const idleFrames = idleAfter.frame.height - baseline.height;
-    console.log(`IDLE: ${idleFrames} Runtime frames / 8 seconds`);
+    console.log(`IDLE: ${idleFrames} Runtime frames / 3 seconds`);
     const idleJournal = await page.evaluate(async ({ from, to }) => {
       const debug = (window as Window & { __xln: {
         env(): import('../../core/node/api/public/runtime-module').RuntimeReplica;

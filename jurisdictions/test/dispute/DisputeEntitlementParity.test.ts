@@ -414,6 +414,252 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
     });
   });
 
+  it('matches TS entitlement mirror across 20 seeded multi-token multi-clause states', async function () {
+    this.timeout(120_000);
+    const stand = await deployStand(SEED ^ 0xc1a05en, false);
+    const rng = createRng(SEED ^ 0x5ea100n);
+
+    for (let index = 0; index < 20; index++) {
+      const pair = pairFor(stand, index);
+      const nowSec = await networkHelpers.time.latest();
+      const baseToken1: EntitlementCase = {
+        regime: 'left-debt',
+        collateral: 40n + rng.below(300n),
+        ondelta: rng.below(40n),
+        offdelta: BigInt(rng.below(120n)) - 60n,
+        leftCreditLimit: 2_000n,
+        rightCreditLimit: 2_000n,
+        leftReserve: rng.below(400n),
+        rightReserve: rng.below(400n),
+        priorDebt: null,
+      };
+      const baseToken2: EntitlementCase = {
+        regime: 'inside',
+        collateral: 40n + rng.below(300n),
+        ondelta: rng.below(40n),
+        offdelta: BigInt(rng.below(120n)) - 60n,
+        leftCreditLimit: 2_000n,
+        rightCreditLimit: 2_000n,
+        leftReserve: rng.below(400n),
+        rightReserve: rng.below(400n),
+        priorDebt: null,
+      };
+      await fundGroup(stand, pair, [
+        { tokenId: 1, state: baseToken1 },
+        { tokenId: 2, state: baseToken2 },
+      ]);
+
+      const secret = ethers.encodeBytes32String(`fuzz-secret-${index}`);
+      const hashlock = hashHtlcSecret(secret);
+      const revealHtlc = rng.chance(1, 2);
+      const htlcSenderIsLeft = rng.chance(1, 2);
+      const htlcAmount = 10n + rng.below(50n);
+
+      const makerIsLeft = rng.chance(1, 2);
+      const giveAmount = 60n + rng.below(80n);
+      const wantAmount = 80n + rng.below(120n);
+      const clampedWant = rng.chance(1, 2);
+      const execWant = clampedWant ? wantAmount + 50n : wantAmount;
+
+      const creditorIsLeft = rng.chance(1, 2);
+      const pastTermDeadline = index % 2 === 1;
+      const covenantId = `loan-00000000000000${String(index + 10)}`;
+      const termMs = pastTermDeadline ? 30_000 : 120_000;
+      const covenant = {
+        kind: 'loan' as const,
+        tokenId: 1,
+        creditorIsLeft,
+        principal: 40n + rng.below(160n),
+        interestBps: 500 + Number(rng.below(2_000n)),
+        openedAt: nowSec * 1000,
+        accruedAt: nowSec * 1000,
+        accruedInterest: 0n,
+        interestRemainder: 0n,
+        termMs,
+        lateMs: 10_000,
+      };
+      const htlc: HtlcLock = {
+        lockId: hashlock,
+        hashlock,
+        timelock: BigInt(nowSec + 1200) * 1000n,
+        revealBeforeHeight: 100,
+        amount: htlcAmount,
+        tokenId: 1,
+        senderIsLeft: htlcSenderIsLeft,
+        createdHeight: 1,
+        createdTimestamp: nowSec * 1000,
+      };
+
+      const account: AccountReplica = {
+        state: {
+          leftEntity: pair.left.entityId,
+          rightEntity: pair.right.entityId,
+          domain: { chainId: Number(stand.domain.chainId), depositoryAddress: stand.domain.depositoryAddress },
+          watchSeed: WATCH_SEED,
+          deltas: new Map([
+            [1, { ...createDefaultDelta(1), collateral: baseToken1.collateral, ondelta: baseToken1.ondelta, offdelta: baseToken1.offdelta }],
+            [2, { ...createDefaultDelta(2), collateral: baseToken2.collateral, ondelta: baseToken2.ondelta, offdelta: baseToken2.offdelta }],
+          ]),
+          locks: new Map([[htlc.lockId, htlc]]),
+          swapOffers: new Map([[
+            `swap-${index}`,
+            {
+              offerId: `swap-${index}`,
+              giveTokenId: 2,
+              giveAmount,
+              wantTokenId: 1,
+              wantAmount,
+              makerIsLeft,
+              createdHeight: 1,
+              quantizedGive: giveAmount,
+              quantizedWant: wantAmount,
+            },
+          ]]),
+          pulls: new Map(),
+          subcontracts: new Map([[covenantId, covenant]]),
+          lendingIntents: new Map([[`disburse:${covenantId}`, 'disburse']]),
+          requestedRebalance: new Map(),
+          requestedRebalanceFeeState: new Map(),
+          leftPendingJClaims: createEmptyAccountJClaimAccumulator(),
+          rightPendingJClaims: createEmptyAccountJClaimAccumulator(),
+          lastFinalizedJHeight: 0,
+          disputeConfig: { leftResponseSeconds: 50, rightResponseSeconds: 50 },
+          jNonce: 0,
+        },
+        status: 'active',
+        mempool: [{
+          type: 'swap_resolve',
+          data: {
+            offerId: `swap-${index}`,
+            fillRatio: 65_535,
+            executionGiveAmount: giveAmount,
+            executionWantAmount: execWant,
+          },
+        }],
+        currentFrame: {
+          height: 1,
+          timestamp: nowSec * 1000,
+          jHeight: 1,
+          accountTxs: [],
+          prevFrameHash: '',
+          deltas: [],
+          stateHash: '',
+          byLeft: true,
+        },
+        currentHeight: 1,
+        pendingSignatures: [],
+        rollbackCount: 0,
+        proofHeader: { fromEntity: pair.left.entityId, toEntity: pair.right.entityId, nextProofNonce: 2 },
+        proofBody: { tokenIds: [], deltas: [] },
+        pendingWithdrawals: new Map(),
+        shadow: { rebalance: { policy: new Map(), submittedAtByToken: new Map() } },
+      };
+
+      const revealer = htlcSenderIsLeft ? pair.right : pair.left;
+      const secretsSide = htlcSenderIsLeft ? 'right' : 'left';
+      if (revealHtlc) {
+        await submit(stand, revealer, emptyBatch({
+          revealSecrets: [{ transformer: stand.clauseEvaluatorAddress, secret }],
+        }));
+      }
+
+      const proof = buildAccountProofBody(account, stand.clauseEvaluatorAddress);
+      const args = buildDisputeArgumentsFromState(account, { secretsSide }, revealHtlc ? [secret] : []);
+      const startHash = hashDisputeProofHankoPayload(stand.domain, pair.accountKey, 1n, false, proof.proofBodyHash, WATCH_SEED);
+      const startReceipt = await submit(stand, pair.left, emptyBatch({
+        disputeStarts: [{
+          counterentity: pair.right.entityId,
+          nonce: 1n,
+          proposerIsLeft: false,
+          proofbodyHash: proof.proofBodyHash,
+          initialProofbody: proof.proofBodyStruct,
+          watchSeed: WATCH_SEED,
+          sig: buildSingleSignerHanko(pair.right.entityId, startHash, pair.right.privateKey),
+          starterInitialArguments: args.leftArguments,
+          starterCounterArguments: '0x',
+          starterCounterProofCommitment: ethers.ZeroHash,
+        }],
+      }));
+
+      const startBlock = await ethers.provider.getBlock(startReceipt.blockNumber);
+      const disputeStartMs = Number(startBlock!.timestamp) * 1000;
+      const timeout = (await stand.target._accounts(pair.accountKey)).disputeTimeout;
+      await networkHelpers.time.increaseTo(Number(timeout + 1n));
+
+      const finalizeReceipt = await submit(stand, pair.right, emptyBatch({
+        disputeFinalizations: [{
+          counterentity: pair.left.entityId,
+          initialNonce: 1n,
+          finalNonce: 1n,
+          proposerIsLeft: false,
+          initialProofbodyHash: proof.proofBodyHash,
+          finalProofbody: proof.proofBodyStruct,
+          starterArguments: args.leftArguments,
+          otherArguments: args.rightArguments,
+          sig: '0x',
+          startedByLeft: true,
+          cooperative: false,
+        }],
+      }));
+
+      const htlcDelta = revealHtlc ? (htlcSenderIsLeft ? -htlcAmount : htlcAmount) : 0n;
+      const swapDiff = deriveSwapOffdeltaChanges(makerIsLeft, giveAmount, wantAmount);
+      const loanRaw = lendingExitAmount(covenant, disputeStartMs);
+      const loanDelta = creditorIsLeft ? loanRaw : -loanRaw;
+      const tsToken1 = deriveDisputeTokenFinalization({
+        tokenId: 1,
+        collateral: baseToken1.collateral,
+        ondelta: baseToken1.ondelta,
+        offdelta: baseToken1.offdelta + htlcDelta + swapDiff.want + loanDelta,
+        leftReserve: baseToken1.leftReserve,
+        rightReserve: baseToken1.rightReserve,
+      });
+      const tsToken2 = deriveDisputeTokenFinalization({
+        tokenId: 2,
+        collateral: baseToken2.collateral,
+        ondelta: baseToken2.ondelta,
+        offdelta: baseToken2.offdelta + swapDiff.give,
+        leftReserve: baseToken2.leftReserve,
+        rightReserve: baseToken2.rightReserve,
+      });
+
+      const debtRows = createdDebtRows(stand, finalizeReceipt);
+      const actual1 = await readOutcome(stand, pair, { tokenId: 1, state: baseToken1 }, debtRows);
+      const actual2 = await readOutcome(stand, pair, { tokenId: 2, state: baseToken2 }, debtRows);
+      const row1 = tsToken1.newDebt.leftToRight > 0n
+        ? `0:${pair.right.entityId}:${tsToken1.newDebt.leftToRight}`
+        : tsToken1.newDebt.rightToLeft > 0n
+          ? `0:${pair.left.entityId}:${tsToken1.newDebt.rightToLeft}`
+          : 'none';
+      const row2 = tsToken2.newDebt.leftToRight > 0n
+        ? `0:${pair.right.entityId}:${tsToken2.newDebt.leftToRight}`
+        : tsToken2.newDebt.rightToLeft > 0n
+          ? `0:${pair.left.entityId}:${tsToken2.newDebt.rightToLeft}`
+          : 'none';
+
+      expect(actual1, `seed ${index} token1`).to.deep.equal({
+        leftReserve: tsToken1.after.reserves.left.toString(),
+        rightReserve: tsToken1.after.reserves.right.toString(),
+        leftDebtOutstanding: tsToken1.after.debtOutstanding.left.toString(),
+        rightDebtOutstanding: tsToken1.after.debtOutstanding.right.toString(),
+        collateral: tsToken1.after.collateral.toString(),
+        ondelta: tsToken1.after.ondelta.toString(),
+        newDebtRow: row1,
+        thirdReserve: '0',
+      });
+      expect(actual2, `seed ${index} token2`).to.deep.equal({
+        leftReserve: tsToken2.after.reserves.left.toString(),
+        rightReserve: tsToken2.after.reserves.right.toString(),
+        leftDebtOutstanding: tsToken2.after.debtOutstanding.left.toString(),
+        rightDebtOutstanding: tsToken2.after.debtOutstanding.right.toString(),
+        collateral: tsToken2.after.collateral.toString(),
+        ondelta: tsToken2.after.ondelta.toString(),
+        newDebtRow: row2,
+        thirdReserve: '0',
+      });
+    }
+  });
+
   it('matches sparse FIFO debt sweep with non-head forgiveDebt holes across the 32-slot chunk boundary', async function () {
     this.timeout(60_000);
     const stand = await deployStand(SEED ^ 0xf04917en, true);

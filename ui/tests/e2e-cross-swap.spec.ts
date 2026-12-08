@@ -192,8 +192,16 @@ const readCrossRecoveryProof = (page: Page, parties: CrossParties, orderId: stri
   );
 
 // Observe the real maker through its authenticated runtime import manifest.
+const missingCrossSwapManifest =
+  !process.env['XLN_RDB_ROOT'] && !process.env['XLN_RUNTIME_IMPORT_MANIFEST_PATH'];
+const isCi = Boolean(process.env['CI']) && process.env['CI'] !== '0' && process.env['CI'] !== 'false';
+test.beforeAll(() => {
+  if (isCi && missingCrossSwapManifest) {
+    throw new Error('CI_STRICT_STAND_ENV_REQUIRED: XLN_RDB_ROOT or XLN_RUNTIME_IMPORT_MANIFEST_PATH');
+  }
+});
 test.skip(
-  !process.env['XLN_RDB_ROOT'] && !process.env['XLN_RUNTIME_IMPORT_MANIFEST_PATH'],
+  !isCi && missingCrossSwapManifest,
   'requires the running stand runtime import manifest',
 );
 

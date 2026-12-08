@@ -828,7 +828,6 @@ export interface RuntimeReplica {
       tradfiParallel?: string;
       keyMetrics?: string[];
     };
-    expectedSolvency?: bigint;
     description?: string;
   } | undefined;
 

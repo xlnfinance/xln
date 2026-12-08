@@ -38,6 +38,7 @@ import type { JAdapter } from '../../jurisdiction/adapter/types';
 import { formatRuntime } from '../../qa/runtime-ascii';
 import {
   advanceScenarioPastDisputeTimeout,
+  checkAccountConservation,
   enableStrictScenario,
   processUntil,
   ensureSignerKeysFromSeed,
@@ -1682,6 +1683,7 @@ export async function runSwapScenario(env: RuntimeReplica): Promise<RuntimeRepli
   await multiPartyTrading(env);
   console.log('✅ PHASE 3 COMPLETE!');
   console.log('✅ ALL SWAP PHASES COMPLETE!');
+  checkAccountConservation(env, 'swap');
   return env;
 }
 

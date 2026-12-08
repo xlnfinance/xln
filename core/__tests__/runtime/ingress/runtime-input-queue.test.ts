@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { enqueueRuntimeInputsWithDeps } from '../../../runtime/mempool/input-queue';
-import { LIMITS } from '../../../config/constants';
+import { LIMITS, TIMING } from '../../../config/constants';
 import { safeStringify } from '../../../protocol/serialization';
 import type { RuntimeReplica } from '../../../runtime/types';
 
@@ -169,4 +169,59 @@ test('a malformed queued input never escapes ingress priming as an uncaught exce
   });
   expect(child.stdout.toString()).toContain('PRIMING_ALIVE');
   expect(child.exitCode).toBe(0);
+});
+
+const queueDeps = {
+  ensureRuntimeInfrastructure: (targetEnv: RuntimeReplica) => {
+    targetEnv.infrastructure ??= {};
+    return targetEnv.infrastructure;
+  },
+  requestRuntimeLoopWake: () => {},
+};
+
+const dummyEntityInput = [{
+  entityId: 'entity-a',
+  signerId: 'signer-a',
+  entityTxs: [{ type: 'j_broadcast' } as never],
+}];
+
+test('live idle receiver without explicit timestamp advances queuedAt to local wall clock', () => {
+  const env = makeEnv();
+  env.scenarioMode = false;
+  const beforeNow = Date.now();
+  env.state.timestamp = beforeNow - 60_000;
+
+  enqueueRuntimeInputsWithDeps(env, queueDeps, dummyEntityInput);
+
+  expect(env.runtimeMempool.queuedAt).toBeGreaterThanOrEqual(beforeNow);
+});
+
+test('deterministic scenario mode without explicit timestamp preserves env.state.timestamp', () => {
+  const env = makeEnv();
+  env.scenarioMode = true;
+  env.state.timestamp = 1_000;
+
+  enqueueRuntimeInputsWithDeps(env, queueDeps, dummyEntityInput);
+
+  expect(env.runtimeMempool.queuedAt).toBe(1_000);
+});
+
+test('adversarial future explicit timestamp is clamped to local wall clock plus drift', () => {
+  const env = makeEnv();
+  env.scenarioMode = false;
+  const now = Date.now();
+  env.state.timestamp = now - 5_000;
+
+  enqueueRuntimeInputsWithDeps(
+    env,
+    queueDeps,
+    dummyEntityInput,
+    undefined,
+    undefined,
+    now + 300_000,
+  );
+  const afterNow = Date.now();
+
+  expect(env.runtimeMempool.queuedAt).toBeLessThanOrEqual(afterNow + TIMING.TIMESTAMP_DRIFT_MS);
+  expect(env.runtimeMempool.queuedAt).toBeGreaterThanOrEqual(now - 5_000);
 });

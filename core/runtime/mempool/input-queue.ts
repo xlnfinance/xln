@@ -52,15 +52,20 @@ export const requireRuntimeMempool = (env: RuntimeReplica): RuntimeInput => {
   return env.runtimeMempool;
 };
 
+// Live ingress without a caller timestamp uses receiver-local wall clock
+// (monotone with env.state.timestamp) so an idle hub does not evaluate
+// fresh peer proposals against a stale >30s frame clock, while peers still
+// cannot advance receiver time beyond local wall clock + drift.
 const normalizeIngressTimestamp = (env: RuntimeReplica, explicitTimestamp?: number): number => {
+  const logicalNow = env.state.timestamp ?? 0;
   if (typeof explicitTimestamp === 'number' && Number.isFinite(explicitTimestamp) && explicitTimestamp > 0) {
     const sanitizedTimestamp = Math.floor(explicitTimestamp);
     if (env.scenarioMode) return sanitizedTimestamp;
-    const logicalNow = env.state.timestamp ?? 0;
     const maxAcceptedTimestamp = Math.max(logicalNow, getWallClockMs() + TIMING.TIMESTAMP_DRIFT_MS);
     return Math.max(logicalNow, Math.min(sanitizedTimestamp, maxAcceptedTimestamp));
   }
-  return env.state.timestamp ?? 0;
+  if (env.scenarioMode) return logicalNow;
+  return Math.max(logicalNow, getWallClockMs());
 };
 
 /** Backpressure, not corruption: the caller may retry once frames drain the mempool. */

@@ -1,45 +1,65 @@
 /**
- * Solvency Check Utility
- * Verifies total reserves + collateral equals expected value
+ * Solvency and Bilateral Account Conservation Checks
  */
 
 import type { RuntimeReplica } from '../../runtime/types';
 import { isLeftEntity } from '../../entity/id';
 
-export function checkSolvency(env: RuntimeReplica, expected: bigint, label: string, optional: boolean = false): void {
+/** Verify non-negative balances/limits and paired bilateral delta equality across all local replicas. */
+export function checkAccountConservation(env: RuntimeReplica, label: string): void {
+  for (const [replicaKey, replica] of env.state.eReplicas) {
+    for (const [tokenId, amount] of replica.state.reserves) {
+      if (amount < 0n) throw new Error(`CONSERVATION_NEGATIVE_RESERVE:${label}:${replicaKey}:${tokenId}:${amount}`);
+    }
+    for (const [counterpartyId, account] of replica.state.accounts) {
+      const peerKey = Array.from(env.state.eReplicas.keys()).find(
+        key => env.state.eReplicas.get(key)?.state.entityId.toLowerCase() === counterpartyId.toLowerCase(),
+      );
+      const peerAccount = peerKey ? env.state.eReplicas.get(peerKey)?.state.accounts.get(replica.state.entityId) : undefined;
+      const settledPair = Boolean(peerAccount) && !account.pendingFrame && !peerAccount?.pendingFrame;
+      for (const [tokenId, delta] of account.state.deltas) {
+        if (delta.collateral < 0n || delta.leftCreditLimit < 0n || delta.rightCreditLimit < 0n || delta.leftHold < 0n || delta.rightHold < 0n) {
+          throw new Error(`CONSERVATION_NEGATIVE_ACCOUNT_FIELD:${label}:${replicaKey}:${counterpartyId}:${tokenId}`);
+        }
+      }
+      if (settledPair && peerAccount && isLeftEntity(replica.state.entityId, counterpartyId)) {
+        const allTokens = new Set<number>([...account.state.deltas.keys(), ...peerAccount.state.deltas.keys()]);
+        for (const tokenId of allTokens) {
+          const leftDelta = account.state.deltas.get(tokenId);
+          const rightDelta = peerAccount.state.deltas.get(tokenId);
+          const lCol = leftDelta?.collateral ?? 0n;
+          const rCol = rightDelta?.collateral ?? 0n;
+          const lOn = leftDelta?.ondelta ?? 0n;
+          const rOn = rightDelta?.ondelta ?? 0n;
+          const lOff = leftDelta?.offdelta ?? 0n;
+          const rOff = rightDelta?.offdelta ?? 0n;
+          if (lCol !== rCol || lOn !== rOn || lOff !== rOff) {
+            throw new Error(
+              `CONSERVATION_BILATERAL_MISMATCH:${label}:${replica.state.entityId.slice(0, 10)}:${counterpartyId.slice(0, 10)}:${tokenId}`,
+            );
+          }
+        }
+      }
+    }
+  }
+}
+
+export function checkSolvency(env: RuntimeReplica, expected: bigint, label: string): void {
+  checkAccountConservation(env, label);
   let reserves = 0n;
   let collateral = 0n;
 
-  console.log(`[SOLVENCY ${label}] Checking ${env.state.eReplicas.size} replicas...`);
-
-  for (const [replicaKey, replica] of env.state.eReplicas) {
-    let replicaReserves = 0n;
-    for (const [, amount] of replica.state.reserves) {
-      replicaReserves += amount;
-      reserves += amount;
-    }
-    console.log(`  [${replicaKey.slice(0,20)}] reserves=${replicaReserves / 10n**18n}M`);
-
+  for (const [, replica] of env.state.eReplicas) {
+    for (const [, amount] of replica.state.reserves) reserves += amount;
     for (const [counterpartyId, account] of replica.state.accounts) {
       if (isLeftEntity(replica.state.entityId, counterpartyId)) {
-        for (const [, delta] of account.state.deltas) {
-          collateral += delta.collateral;
-        }
+        for (const [, delta] of account.state.deltas) collateral += delta.collateral;
       }
     }
   }
 
   const total = reserves + collateral;
-  console.log(`[SOLVENCY ${label}] Total: reserves=${reserves / 10n**18n}M, collateral=${collateral / 10n**18n}M, sum=${total / 10n**18n}M`);
-
   if (total !== expected) {
-    if (!optional || env.strictScenario) {
-      console.error(`❌ [${label}] SOLVENCY FAIL: ${total} !== ${expected}`);
-      throw new Error(`SOLVENCY VIOLATION at "${label}": got ${total}, expected ${expected}`);
-    }
-    console.warn(`⚠️  [${label}] SOLVENCY MISMATCH (optional): ${total} !== ${expected} - continuing`);
-    return;
+    throw new Error(`SOLVENCY VIOLATION at "${label}": got ${total}, expected ${expected}`);
   }
-
-  console.log(`✅ [${label}] Solvency OK`);
 }
