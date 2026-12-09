@@ -144,10 +144,19 @@ export const validateConsensusConfig = (
  */
 export const isSingleSignerBoard = (config: ConsensusConfig): boolean => {
   const signer = config.validators.length === 1 ? config.validators[0] : undefined;
-  const share = signer === undefined ? undefined : config.shares[signer];
+  if (typeof signer !== 'string') return false;
+  const normalizedSigner = signer.trim().toLowerCase();
+  if (!normalizedSigner) return false;
+  const share =
+    config.shares[signer] ??
+    Object.entries(config.shares).find(
+      ([shareSigner]) => shareSigner.trim().toLowerCase() === normalizedSigner,
+    )?.[1];
   if (share === undefined) return false;
   try {
-    return BigInt(share) >= BigInt(config.threshold ?? 0);
+    const shareBigInt = BigInt(share);
+    const thresholdBigInt = BigInt(config.threshold ?? 0);
+    return thresholdBigInt > 0n && shareBigInt > 0n && shareBigInt >= thresholdBigInt;
   } catch {
     return false;
   }
