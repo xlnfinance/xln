@@ -8,6 +8,14 @@ import {
 import { validateAccountStateCollection } from './collection-validation';
 
 const POLICY_SIDES = new Set(['left', 'right']);
+const FEE_STATE_FIELDS = new Set([
+  'feeTokenId',
+  'feePaidUpfront',
+  'requestedAmount',
+  'policyVersion',
+  'requestedAt',
+  'requestedByLeft',
+]);
 const POLICY_FIELDS = new Set([
   'policyVersion',
   'baseFee',
@@ -29,8 +37,17 @@ const assertExactFields = (value: Record<string, unknown>, allowed: ReadonlySet<
 export const validateRequestedRebalanceAmounts = (value: unknown, context: string): void => {
   const amounts = validateAccountStateCollection(value, context);
   for (const [tokenId, amount] of amounts) {
+    if (!Number.isSafeInteger(tokenId) || Number(tokenId) <= 0 || Number(tokenId) > TOKENS.MAX_TOKEN_ID) {
+      throw new FinancialDataCorruptionError(`${context} contains invalid tokenId ${String(tokenId)}`);
+    }
     if (typeof amount !== 'bigint') {
       throw new FinancialDataCorruptionError(`${context}[${String(tokenId)}] must be bigint`, {
+        key: String(tokenId),
+        value: amount,
+      });
+    }
+    if (amount < 0n) {
+      throw new FinancialDataCorruptionError(`${context}[${String(tokenId)}] must be non-negative`, {
         key: String(tokenId),
         value: amount,
       });
@@ -41,17 +58,34 @@ export const validateRequestedRebalanceAmounts = (value: unknown, context: strin
 export const validateRequestedRebalanceFeeState = (value: unknown, context: string): void => {
   const states = validateAccountStateCollection(value, context);
   for (const [tokenId, rawState] of states) {
+    if (!Number.isSafeInteger(tokenId) || Number(tokenId) <= 0 || Number(tokenId) > TOKENS.MAX_TOKEN_ID) {
+      throw new FinancialDataCorruptionError(`${context} contains invalid tokenId ${String(tokenId)}`);
+    }
     const item = `${context}[${String(tokenId)}]`;
     const state = validateObject(rawState, item);
+    assertExactFields(state, FEE_STATE_FIELDS, item);
     validateNumber(state['feeTokenId'], `${item}.feeTokenId`);
-    if (typeof state['feePaidUpfront'] !== 'bigint') {
-      throw new FinancialDataCorruptionError(`${item}.feePaidUpfront must be bigint`);
+    if (
+      !Number.isSafeInteger(state['feeTokenId']) ||
+      Number(state['feeTokenId']) <= 0 ||
+      Number(state['feeTokenId']) > TOKENS.MAX_TOKEN_ID
+    ) {
+      throw new FinancialDataCorruptionError(`${item}.feeTokenId is invalid`);
     }
-    if (typeof state['requestedAmount'] !== 'bigint') {
-      throw new FinancialDataCorruptionError(`${item}.requestedAmount must be bigint`);
+    if (typeof state['feePaidUpfront'] !== 'bigint' || state['feePaidUpfront'] < 0n) {
+      throw new FinancialDataCorruptionError(`${item}.feePaidUpfront must be non-negative bigint`);
+    }
+    if (typeof state['requestedAmount'] !== 'bigint' || state['requestedAmount'] < 0n) {
+      throw new FinancialDataCorruptionError(`${item}.requestedAmount must be non-negative bigint`);
     }
     validateNumber(state['policyVersion'], `${item}.policyVersion`);
+    if (!Number.isSafeInteger(state['policyVersion']) || Number(state['policyVersion']) <= 0) {
+      throw new FinancialDataCorruptionError(`${item}.policyVersion is invalid`);
+    }
     validateNumber(state['requestedAt'], `${item}.requestedAt`);
+    if (!Number.isSafeInteger(state['requestedAt']) || Number(state['requestedAt']) < 0) {
+      throw new FinancialDataCorruptionError(`${item}.requestedAt is invalid`);
+    }
     if (typeof state['requestedByLeft'] !== 'boolean') {
       throw new FinancialDataCorruptionError(`${item}.requestedByLeft must be boolean`);
     }
