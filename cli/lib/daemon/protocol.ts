@@ -56,9 +56,13 @@ export type DaemonResponse = {
   error?: string;
 };
 
+const MAX_DAEMON_FRAME_BYTES = 1_048_576;
+
 export const encodeMessage = (value: unknown): Buffer => {
-  const body = Buffer.from(JSON.stringify(value), 'utf8');
-  if (body.length > 1_048_576) throw new Error(`DAEMON_FRAME_TOO_LARGE:${body.length}`);
+  const serialized = JSON.stringify(value);
+  if (typeof serialized !== 'string') throw new Error('DAEMON_FRAME_UNSERIALIZABLE');
+  const body = Buffer.from(serialized, 'utf8');
+  if (body.length > MAX_DAEMON_FRAME_BYTES) throw new Error(`DAEMON_FRAME_TOO_LARGE:${body.length}`);
   const header = Buffer.alloc(4);
   header.writeUInt32BE(body.length, 0);
   return Buffer.concat([header, body]);
@@ -72,10 +76,18 @@ export const createFrameDecoder = () => {
       const messages: unknown[] = [];
       while (buffer.length >= 4) {
         const size = buffer.readUInt32BE(0);
-        if (size > 1_048_576) throw new Error(`DAEMON_FRAME_TOO_LARGE:${size}`);
+        if (size === 0) {
+          buffer = Buffer.alloc(0);
+          throw new Error('DAEMON_FRAME_EMPTY');
+        }
+        if (size > MAX_DAEMON_FRAME_BYTES) {
+          buffer = Buffer.alloc(0);
+          throw new Error(`DAEMON_FRAME_TOO_LARGE:${size}`);
+        }
         if (buffer.length < 4 + size) break;
         const body = buffer.subarray(4, 4 + size);
-        buffer = buffer.subarray(4 + size);
+        const remaining = buffer.subarray(4 + size);
+        buffer = remaining.length === 0 ? Buffer.alloc(0) : Buffer.from(remaining);
         messages.push(JSON.parse(body.toString('utf8')));
       }
       return messages;
