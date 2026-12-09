@@ -13,10 +13,29 @@ import {
 
 type RebalancePolicyTx = Extract<AccountTx, { type: 'rebalance_policy' }>;
 
-const sameTerms = (current: RebalanceFeePolicySnapshot, next: RebalancePolicyTx['data']): boolean =>
+const formatSafe = (value: unknown): string => {
+  if (typeof value === 'symbol') return value.toString();
+  if (
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'bigint' ||
+    typeof value === 'boolean' ||
+    value === null ||
+    value === undefined
+  ) {
+    return String(value);
+  }
+  return Object.prototype.toString.call(value);
+};
+
+const sameTerms = (
+  current: RebalanceFeePolicySnapshot,
+  next: RebalancePolicyTx['data'],
+  noticePeriodSeconds: number,
+): boolean =>
   current.baseFee === next.baseFee &&
   current.liquidityFeeBps === next.liquidityFeeBps &&
-  current.noticePeriodSeconds === (next.noticePeriodSeconds ?? DEFAULT_TERM_NOTICE_SECONDS) &&
+  current.noticePeriodSeconds === noticePeriodSeconds &&
   current.gasFee === next.gasFee;
 
 export const handleRebalancePolicy = (
@@ -25,22 +44,45 @@ export const handleRebalancePolicy = (
   byLeft: boolean,
   committedTimestamp: number,
 ): ApplyAccountTxResult => {
-  const { tokenId, policyVersion, baseFee, liquidityFeeBps, gasFee } = tx.data;
-  const noticePeriodSeconds = tx.data.noticePeriodSeconds ?? DEFAULT_TERM_NOTICE_SECONDS;
+  if (typeof byLeft !== 'boolean') {
+    return accountTxValidationRejected(
+      `rebalance_policy: invalid byLeft ${formatSafe(byLeft)}`,
+      [],
+    );
+  }
+  const rawData = tx && typeof tx === 'object' ? (tx as { data?: unknown }).data : undefined;
+  if (typeof rawData !== 'object' || rawData === null || Array.isArray(rawData)) {
+    return accountTxValidationRejected('rebalance_policy: invalid tx data', []);
+  }
+  const data = rawData as RebalancePolicyTx['data'];
+  const { tokenId, policyVersion, baseFee, liquidityFeeBps, gasFee } = data;
+  const noticePeriodSeconds =
+    data.noticePeriodSeconds === undefined
+      ? DEFAULT_TERM_NOTICE_SECONDS
+      : data.noticePeriodSeconds;
   if (!validTermNoticeSeconds(noticePeriodSeconds)) {
     return accountTxValidationRejected('rebalance_policy: invalid notice period', []);
   }
   if (!Number.isSafeInteger(tokenId) || tokenId <= 0 || tokenId > TOKENS.MAX_TOKEN_ID) {
-    return accountTxValidationRejected(`rebalance_policy: invalid tokenId ${tokenId}`, []);
+    return accountTxValidationRejected(
+      `rebalance_policy: invalid tokenId ${formatSafe(tokenId)}`,
+      [],
+    );
   }
   if (!Number.isSafeInteger(policyVersion) || policyVersion <= 0) {
-    return accountTxValidationRejected(`rebalance_policy: invalid policyVersion ${policyVersion}`, []);
+    return accountTxValidationRejected(
+      `rebalance_policy: invalid policyVersion ${formatSafe(policyVersion)}`,
+      [],
+    );
   }
   if (typeof baseFee !== 'bigint' || typeof liquidityFeeBps !== 'bigint' || typeof gasFee !== 'bigint') {
     return accountTxValidationRejected(`rebalance_policy: invalid fee types for token ${tokenId}`, []);
   }
   if (!Number.isSafeInteger(committedTimestamp) || committedTimestamp <= 0) {
-    return accountTxValidationRejected(`rebalance_policy: invalid committed timestamp ${committedTimestamp}`, []);
+    return accountTxValidationRejected(
+      `rebalance_policy: invalid committed timestamp ${formatSafe(committedTimestamp)}`,
+      [],
+    );
   }
   // The peer chooses both fees. Unbounded bigints committed here reached the
   // Account leaf encoder as ACCOUNT_STATE_LEAF_TOO_LARGE and halted the commit;
@@ -65,9 +107,9 @@ export const handleRebalancePolicy = (
     return accountTxApplied([`rebalance_policy: stale v${policyVersion} ignored`]);
   }
   if (current && policyVersion === current.policyVersion) {
-    if (!sameTerms(current, tx.data)) {
+    if (!sameTerms(current, data, noticePeriodSeconds)) {
       return accountTxValidationRejected(
-        `REBALANCE_POLICY_EQUIVOCATION: side=${side} token=${tokenId} version=${policyVersion}`,
+        `REBALANCE_POLICY_EQUIVOCATION: side=${side} token=[REDACTED] version=${policyVersion}`,
         [],
       );
     }
