@@ -47,7 +47,18 @@ export function assertLendingCovenant(value: unknown): asserts value is AccountL
 /** Exit accelerates principal and earned simple interest. Freeze the quote at
  * dispute start so delaying finalization cannot increase the claim. An early
  * cooperative cancellation may bilaterally waive earned interest. */
+const safeReceiptIdLabel = (id: unknown): string => {
+  if (typeof id === 'string') return id.length > 128 ? `${id.slice(0, 128)}...` : id;
+  if (typeof id === 'symbol') return '[symbol]';
+  if (id === null || id === undefined) return String(id);
+  if (typeof id === 'number' || typeof id === 'boolean' || typeof id === 'bigint') return String(id);
+  return '[object]';
+};
+
 const accrueLendingInterest = (claim: LendingClock, timestampMs: number) => {
+  if (!Number.isSafeInteger(timestampMs) || timestampMs < 0) {
+    throw new Error('LENDING_COVENANT_TIMESTAMP');
+  }
   const accruedAt = Math.max(claim.accruedAt, Math.min(timestampMs, claim.openedAt + claim.termMs + claim.lateMs));
   const denominator = 10_000n * BigInt(claim.termMs);
   const numerator = claim.principal * BigInt(claim.interestBps) * BigInt(accruedAt - claim.accruedAt) + claim.interestRemainder;
@@ -64,7 +75,7 @@ export const lendingMaximumAmount = (claim: LendingClock): bigint =>
  * fractional numerator so repeated small payments cannot erase accrued debt.
  * The original maturity and rate never reset; unpaid interest never compounds. */
 export const settleLendingPayment = (claim: LendingClock, maximum: bigint, timestampMs: number) => {
-  if (maximum <= 0n) throw new Error('LENDING_PAYMENT_AMOUNT');
+  if (typeof maximum !== 'bigint' || maximum <= 0n) throw new Error('LENDING_PAYMENT_AMOUNT');
   const accrued = accrueLendingInterest(claim, timestampMs);
   const owed = claim.principal + accrued.accruedInterest;
   const amount = maximum < owed ? maximum : owed;
@@ -80,7 +91,7 @@ export const settleLendingPayment = (claim: LendingClock, maximum: bigint, times
  * Offline expiry earns no invented interest before the next signed window. */
 export const renewDemandSavings = (claim: AccountLendingCovenant, interestBps: number, timestamp: number):
   { ok: true; claim: AccountLendingCovenant } | { ok: false; reason: string } => {
-  if (claim.kind !== 'demand' || !Number.isSafeInteger(timestamp + LENDING_YEAR_MS) || timestamp <= claim.accruedAt ||
+  if (!claim || typeof claim !== 'object' || claim.kind !== 'demand' || !Number.isSafeInteger(timestamp) || timestamp < 0 || !Number.isSafeInteger(timestamp + LENDING_YEAR_MS) || timestamp <= claim.accruedAt ||
     !Number.isSafeInteger(interestBps) || interestBps < 0 || interestBps > 10_000) {
     return { ok: false, reason: 'LENDING_RATE_CLOCK_OR_PRODUCT' };
   }
@@ -128,7 +139,7 @@ export const assertAccountLendingCovenants = (state: LendingStateView): void => 
   }
   for (const [id, kind] of intents ?? []) {
     if (kind === 'dispute-close') {
-      if (typeof id !== 'string' || !/^dispute:(lend|loan)-[0-9a-f]{16}$/.test(id)) throw new Error('LENDING_DISPUTE_RECEIPT_ID:' + id);
+      if (typeof id !== 'string' || !/^dispute:(lend|loan)-[0-9a-f]{16}$/.test(id)) throw new Error('LENDING_DISPUTE_RECEIPT_ID:' + safeReceiptIdLabel(id));
       const claimId = id.slice('dispute:'.length);
       const keys = receiptKeys(claimId);
       if (intents?.get(keys.open + ':' + claimId) !== keys.open || intents.has(keys.close + ':' + claimId) || state.subcontracts?.has(claimId)) {
