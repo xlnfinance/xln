@@ -21,22 +21,26 @@ export const SWAP_OFFER_ID_REJECTION =
   `Invalid offerId: expected 1-${LIMITS.MAX_SWAP_OFFER_ID_LENGTH} characters of [A-Za-z0-9._-]`;
 
 export const isCanonicalOfferId = (offerId: string): boolean =>
-  offerId.length <= LIMITS.MAX_SWAP_OFFER_ID_LENGTH && CANONICAL_OFFER_ID.test(offerId);
+  typeof offerId === 'string'
+  && offerId.length > 0
+  && offerId.length <= LIMITS.MAX_SWAP_OFFER_ID_LENGTH
+  && CANONICAL_OFFER_ID.test(offerId);
 
 export function asOfferId(value: string): OfferId {
-  const normalized = String(value);
-  if (
-    normalized.length === 0
-    || normalized.length > LIMITS.MAX_SWAP_OFFER_ID_LENGTH
-    || normalized.includes(':')
-  ) {
-    throw new Error(`SWAP_OFFER_ID_INVALID:${normalized.length}`);
+  if (typeof value !== 'string') {
+    throw new Error(`SWAP_OFFER_ID_INVALID:type:${typeof value}`);
   }
-  return normalized as OfferId;
+  if (!isCanonicalOfferId(value)) {
+    throw new Error(`SWAP_OFFER_ID_INVALID:${value.length}`);
+  }
+  return value as OfferId;
 }
 
 export function swapKey(accountId: string, offerId: string): SwapKey {
-  const account = toEntityId(String(accountId));
+  if (typeof accountId !== 'string') {
+    throw new Error(`SWAP_KEY_ACCOUNT_INVALID:type:${typeof accountId}`);
+  }
+  const account = toEntityId(accountId);
   return `${account}:${asOfferId(offerId)}` as SwapKey;
 }
 
