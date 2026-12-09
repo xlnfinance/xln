@@ -51,21 +51,22 @@ const CONTEXT_DOMAIN = new TextEncoder().encode('xln:htlc-envelope-context:binar
 const CONTEXT_PREIMAGE_BYTES = CONTEXT_DOMAIN.length + 32 + 32 + 8 + 20 + 32 + 8 + 32 + 32 + 8;
 
 const writeHex = (out: Uint8Array, offset: number, hex: string, length: number, code: string): number => {
+  if (typeof hex !== 'string') throw new Error(`${code}:non-string`);
   const normalized = hex.startsWith('0x') || hex.startsWith('0X') ? hex.slice(2) : hex;
-  if (normalized.length !== length * 2) throw new Error(`${code}:${hex}`);
+  if (normalized.length !== length * 2 || !/^[0-9a-fA-F]+$/.test(normalized)) throw new Error(`${code}:${hex}`);
   const bytes = hexToBytes(`0x${normalized}`);
   out.set(bytes, offset);
   return offset + length;
 };
 
 const writeUint64 = (out: Uint8Array, offset: number, value: number, code: string): number => {
-  if (!Number.isSafeInteger(value) || value < 0) throw new Error(`${code}:${String(value)}`);
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error(`${code}:${typeof value === 'symbol' ? value.toString() : String(value)}`);
   new DataView(out.buffer, out.byteOffset).setBigUint64(offset, BigInt(value));
   return offset + 8;
 };
 
 const writeUint256 = (out: Uint8Array, offset: number, value: bigint, code: string): number => {
-  if (value < 0n || value >= 1n << 256n) throw new Error(`${code}:${String(value)}`);
+  if (typeof value !== 'bigint' || value < 0n || value >= 1n << 256n) throw new Error(`${code}:${typeof value === 'symbol' ? value.toString() : String(value)}`);
   let remaining = value;
   for (let index = 31; index >= 0; index -= 1) {
     out[offset + index] = Number(remaining & 0xffn);
@@ -80,14 +81,20 @@ const writeUint256 = (out: Uint8Array, offset: number, value: bigint, code: stri
  * rendered on every materialization of every inbound lock.
  */
 export const computeHtlcEnvelopeContextHash = (context: HtlcEnvelopeContext): string => {
+  if (typeof context !== 'object' || context === null || Array.isArray(context)) {
+    throw new Error('HTLC_CONTEXT_INVALID');
+  }
+  if (typeof context.domain !== 'object' || context.domain === null || Array.isArray(context.domain)) {
+    throw new Error('HTLC_CONTEXT_DOMAIN_INVALID');
+  }
   const out = new Uint8Array(CONTEXT_PREIMAGE_BYTES);
   out.set(CONTEXT_DOMAIN, 0);
   let offset = CONTEXT_DOMAIN.length;
-  offset = writeHex(out, offset, context.fromEntityId.toLowerCase(), 32, 'HTLC_CONTEXT_FROM_INVALID');
-  offset = writeHex(out, offset, context.toEntityId.toLowerCase(), 32, 'HTLC_CONTEXT_TO_INVALID');
+  offset = writeHex(out, offset, typeof context.fromEntityId === 'string' ? context.fromEntityId.toLowerCase() : (context.fromEntityId as string), 32, 'HTLC_CONTEXT_FROM_INVALID');
+  offset = writeHex(out, offset, typeof context.toEntityId === 'string' ? context.toEntityId.toLowerCase() : (context.toEntityId as string), 32, 'HTLC_CONTEXT_TO_INVALID');
   offset = writeUint64(out, offset, context.domain.chainId, 'HTLC_CONTEXT_CHAIN_INVALID');
-  offset = writeHex(out, offset, context.domain.depositoryAddress.toLowerCase(), 20, 'HTLC_CONTEXT_DEPOSITORY_INVALID');
-  offset = writeHex(out, offset, context.hashlock.toLowerCase(), 32, 'HTLC_CONTEXT_HASHLOCK_INVALID');
+  offset = writeHex(out, offset, typeof context.domain.depositoryAddress === 'string' ? context.domain.depositoryAddress.toLowerCase() : (context.domain.depositoryAddress as string), 20, 'HTLC_CONTEXT_DEPOSITORY_INVALID');
+  offset = writeHex(out, offset, typeof context.hashlock === 'string' ? context.hashlock.toLowerCase() : (context.hashlock as string), 32, 'HTLC_CONTEXT_HASHLOCK_INVALID');
   offset = writeUint64(out, offset, context.tokenId, 'HTLC_CONTEXT_TOKEN_INVALID');
   offset = writeUint256(out, offset, context.amount, 'HTLC_CONTEXT_AMOUNT_INVALID');
   offset = writeUint256(out, offset, context.timelock, 'HTLC_CONTEXT_TIMELOCK_INVALID');
@@ -282,46 +289,52 @@ export function unwrapEnvelope(encoded: Uint8Array): DecodedOnionLayer {
  * @returns true if valid, throws if invalid
  */
 export function validateEnvelope(envelope: DecodedOnionLayer): boolean {
+  if (typeof envelope !== 'object' || envelope === null || Array.isArray(envelope)) {
+    throw new Error('Envelope must be an object');
+  }
   const serialized = safeStringify(envelope);
   if (new TextEncoder().encode(serialized).byteLength > MAX_ENVELOPE_SERIALIZED_BYTES) {
     throw new Error(`Envelope exceeds ${MAX_ENVELOPE_SERIALIZED_BYTES} bytes`);
   }
-  if ('finalRecipient' in envelope) {
-    if (!/^0x[0-9a-f]{64}$/.test(envelope.secret)) throw new Error('Final recipient envelope must have secret');
-    if (envelope.description !== undefined && typeof envelope.description !== 'string') {
+  if (Object.prototype.hasOwnProperty.call(envelope, 'finalRecipient')) {
+    if ((envelope as { finalRecipient: unknown }).finalRecipient !== true) {
+      throw new Error('Final recipient envelope must set finalRecipient=true');
+    }
+    const finalEnv = envelope as Extract<DecodedOnionLayer, { finalRecipient: true }>;
+    if (typeof finalEnv.secret !== 'string' || !/^0x[0-9a-f]{64}$/.test(finalEnv.secret)) {
+      throw new Error('Final recipient envelope must have secret');
+    }
+    if (finalEnv.description !== undefined && typeof finalEnv.description !== 'string') {
       throw new Error('Final recipient envelope description must be string');
     }
     // UTF-8 bytes, the unit the prepared Entity context and Rust (String::len)
     // enforce. Counting UTF-16 units admitted 256 "€" (768 bytes) here and
     // then halted the recipient when its own prepared context failed validation.
     if (
-      envelope.description !== undefined
-      && new TextEncoder().encode(envelope.description).byteLength > LIMITS.MAX_ENTITY_HTLC_NOTE_LENGTH
+      finalEnv.description !== undefined
+      && new TextEncoder().encode(finalEnv.description).byteLength > LIMITS.MAX_ENTITY_HTLC_NOTE_LENGTH
     ) {
       throw new Error(`Envelope description exceeds ${LIMITS.MAX_ENTITY_HTLC_NOTE_LENGTH} UTF-8 bytes`);
     }
-    if (envelope.startedAtMs !== undefined) {
-      if (!Number.isFinite(envelope.startedAtMs) || envelope.startedAtMs <= 0) {
-        throw new Error('Final recipient envelope startedAtMs must be positive number');
+    if (finalEnv.startedAtMs !== undefined) {
+      if (typeof finalEnv.startedAtMs !== 'number' || !Number.isSafeInteger(finalEnv.startedAtMs) || finalEnv.startedAtMs <= 0) {
+        throw new Error('Final recipient envelope startedAtMs must be positive safe integer');
       }
     }
   } else {
-    if (!envelope.nextHop) {
+    const interEnv = envelope as Extract<DecodedOnionLayer, { nextHop: string }>;
+    if (typeof interEnv.nextHop !== 'string' || interEnv.nextHop.trim().length === 0) {
       throw new Error('Intermediary envelope must have nextHop');
     }
-    if (!envelope.innerEnvelope) {
+    if (typeof interEnv.innerEnvelope !== 'object' || interEnv.innerEnvelope === null || Array.isArray(interEnv.innerEnvelope)) {
       throw new Error('Intermediary envelope must have innerEnvelope');
     }
-    if (typeof envelope.forwardAmount !== 'string' || envelope.forwardAmount.length === 0) {
-      throw new Error('Intermediary envelope must have forwardAmount');
+    if (typeof interEnv.forwardAmount !== 'string' || !/^[1-9][0-9]{0,77}$/.test(interEnv.forwardAmount)) {
+      throw new Error('Intermediary envelope forwardAmount must be a canonical positive decimal uint256 string');
     }
-    try {
-      const forwardAmount = BigInt(envelope.forwardAmount);
-      if (forwardAmount <= 0n) {
-        throw new Error('Intermediary envelope forwardAmount must be > 0');
-      }
-    } catch {
-      throw new Error('Intermediary envelope forwardAmount must be a valid bigint string');
+    const forwardAmount = BigInt(interEnv.forwardAmount);
+    if (forwardAmount <= 0n || forwardAmount >= 1n << 256n) {
+      throw new Error('Intermediary envelope forwardAmount must be a canonical positive decimal uint256 string');
     }
     if ('secret' in envelope) {
       throw new Error('Intermediary envelope must not have secret (privacy leak!)');
