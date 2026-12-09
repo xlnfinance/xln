@@ -67,6 +67,7 @@ export const getDisputeHankoShapeError = (
     const normalized = hankoHex.startsWith('0x') ? hankoHex.slice(2) : hankoHex;
     if (normalized.length === 0) return 'Invalid dispute hanko (empty)';
     if (normalized.length % 2 !== 0) return 'Invalid dispute hanko (odd length)';
+    if (!/^[0-9a-f]+$/.test(normalized)) return 'Invalid dispute hanko (non-hex)';
   }
   return undefined;
 };
