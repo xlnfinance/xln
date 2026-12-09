@@ -69,7 +69,15 @@ export const withinEvmFeeLimits = (
   fees.maxPriorityFeePerGas <= BigInt(limits.maxPriorityFeePerGasWei);
 
 export const signedEvmFeeLimits = (raw: string): EvmFeeLimits => {
-  const tx = ethers.Transaction.from(raw);
+  if (typeof raw !== 'string' || !/^0x[0-9a-fA-F]+$/.test(raw) || raw.length % 2 !== 0) {
+    throw new Error('EVM_FEE_LIMIT_WIRE');
+  }
+  let tx: ethers.Transaction;
+  try {
+    tx = ethers.Transaction.from(raw);
+  } catch {
+    throw new Error('EVM_FEE_LIMIT_WIRE');
+  }
   if (!tx.isSigned() || tx.type !== 2 || tx.maxFeePerGas === null || tx.maxPriorityFeePerGas === null)
     throw new Error('EVM_FEE_LIMIT_WIRE');
   return validateEvmFeeLimits({
@@ -85,13 +93,19 @@ export const authorizedEvmFeeLimits = (
   auth?: EvmFeeAuthorization,
 ): EvmFeeLimits => {
   const signed = signedEvmFeeLimits(raw);
-  if (!auth) return signed;
+  if (auth === undefined) return signed;
   const { signature, ...limits } = validateEvmFeeAuthorization(auth);
   const payer = ethers.Transaction.from(raw).from;
-  if (
-    ethers.verifyMessage(ethers.getBytes(evmFeeAuthorizationMessage(jurisdiction, id, raw, limits)), signature) !==
-    payer
-  )
+  let recovered: string;
+  try {
+    recovered = ethers.verifyMessage(
+      ethers.getBytes(evmFeeAuthorizationMessage(jurisdiction, id, raw, limits)),
+      signature,
+    );
+  } catch {
+    throw new Error('EVM_FEE_AUTHORIZATION_PAYER');
+  }
+  if (!payer || recovered.toLowerCase() !== payer.toLowerCase())
     throw new Error('EVM_FEE_AUTHORIZATION_PAYER');
   if (
     BigInt(limits.maxFeePerGasWei) < BigInt(signed.maxFeePerGasWei) ||
@@ -127,7 +141,16 @@ export const authorizeEvmFeeLimits = async (
 export const initialEvmFeeLimits = (raw: string, ceilingWei?: string): EvmFeeLimits => {
   const wire = signedEvmFeeLimits(raw);
   const maxFee = BigInt(wire.maxFeePerGasWei);
-  const configured = BigInt(ceilingWei ?? maxFee * 4n);
+  const maxUint256 = (1n << 256n) - 1n;
+  let configured: bigint;
+  if (ceilingWei === undefined) {
+    configured = maxFee * 4n > maxUint256 ? maxUint256 : maxFee * 4n;
+  } else {
+    if (typeof ceilingWei !== 'string' || !/^(0|[1-9][0-9]{0,77})$/.test(ceilingWei) || BigInt(ceilingWei) >= 1n << 256n) {
+      throw new Error('EVM_FEE_LIMIT_INVALID');
+    }
+    configured = BigInt(ceilingWei);
+  }
   const ceiling = String(configured < maxFee ? maxFee : configured);
   return validateEvmFeeLimits({ maxFeePerGasWei: ceiling, maxPriorityFeePerGasWei: ceiling });
 };
