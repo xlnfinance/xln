@@ -16,13 +16,24 @@ type BoardAuthorityState = Pick<EntityState, 'entityId' | 'height' | 'config'>;
 
 const canonicalSigner = (value: string): string => value.trim().toLowerCase();
 
+const safeErrorDetail = (error: unknown): string => {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  if (typeof error === 'number' || typeof error === 'boolean' || typeof error === 'bigint') {
+    return String(error);
+  }
+  return 'UNKNOWN_ERROR';
+};
+
 const rejectBoardHandover = (code: string, detail?: string): never => {
   throw rejectFailure(code, detail ? `${code}:${detail}` : code);
 };
 
 const requireFirstValidator = (config: ConsensusConfig): string => {
-  const validator = config.validators[0];
-  if (!validator) return rejectBoardHandover('BOARD_HANDOVER_VALIDATOR_MISSING');
+  const validator = Array.isArray(config?.validators) ? config.validators[0] : undefined;
+  if (!validator || typeof validator !== 'string') {
+    return rejectBoardHandover('BOARD_HANDOVER_VALIDATOR_MISSING');
+  }
   return validator;
 };
 
@@ -30,6 +41,9 @@ const assertCanonicalConfig = (
   state: BoardAuthorityState,
   rawBoard: BoardHandoverTx['data']['board'],
 ): ConsensusConfig => {
+  if (!rawBoard || typeof rawBoard !== 'object' || Array.isArray(rawBoard)) {
+    return rejectBoardHandover('BOARD_HANDOVER_CONFIG_INVALID', 'missing board payload');
+  }
   let config: ConsensusConfig;
   try {
     config = validateConsensusConfig({
@@ -42,7 +56,7 @@ const assertCanonicalConfig = (
     if (error instanceof FailureDispositionError) throw error;
     return rejectBoardHandover(
       'BOARD_HANDOVER_CONFIG_INVALID',
-      error instanceof Error ? error.message : String(error),
+      safeErrorDetail(error),
     );
   }
   if (config.mode !== state.config.mode) {
@@ -77,7 +91,7 @@ const handoverBoardHash = (config: ConsensusConfig, env: EntityRuntimeContext): 
     if (error instanceof FailureDispositionError) throw error;
     return rejectBoardHandover(
       'BOARD_HANDOVER_CONFIG_INVALID',
-      error instanceof Error ? error.message : String(error),
+      safeErrorDetail(error),
     );
   }
 };
@@ -86,29 +100,77 @@ const selfBoardActivations = (
   state: BoardAuthorityState,
   tx: JEventTx,
 ): BoardActivatedEvent[] => {
+  if (typeof state?.entityId !== 'string') return [];
+  const blocks = tx?.data?.blocks;
+  if (!Array.isArray(blocks)) return [];
   const entityId = state.entityId.toLowerCase();
-  return tx.data.blocks.flatMap(block => block.events).filter(
-    (event): event is BoardActivatedEvent =>
-      event.type === 'BoardActivated' && event.data.entityId.toLowerCase() === entityId,
-  );
+  const matched: BoardActivatedEvent[] = [];
+  for (let i = 0; i < blocks.length; i++) {
+    if (!Object.prototype.hasOwnProperty.call(blocks, i)) continue;
+    const block = blocks[i];
+    if (!block || typeof block !== 'object' || !Array.isArray(block.events)) continue;
+    for (let j = 0; j < block.events.length; j++) {
+      if (!Object.prototype.hasOwnProperty.call(block.events, j)) continue;
+      const event = block.events[j];
+      if (
+        event &&
+        typeof event === 'object' &&
+        event.type === 'BoardActivated' &&
+        typeof event.data?.entityId === 'string' &&
+        event.data.entityId.toLowerCase() === entityId
+      ) {
+        matched.push(event);
+      }
+    }
+  }
+  return matched;
+};
+
+const describeTxTypes = (txs: readonly EntityTx[]): string => {
+  const types: string[] = [];
+  for (let i = 0; i < txs.length; i++) {
+    if (!Object.prototype.hasOwnProperty.call(txs, i)) {
+      types.push('empty');
+      continue;
+    }
+    const tx = txs[i];
+    types.push(tx && typeof tx === 'object' && typeof tx.type === 'string' ? tx.type : 'invalid');
+  }
+  return types.join(',');
 };
 
 const singleHandoverTx = (txs: readonly EntityTx[]): BoardHandoverTx | null => {
-  const [handover, ...extra] = txs.filter((tx): tx is BoardHandoverTx => tx.type === 'boardHandover');
-  if (!handover) return null;
-  if (extra.length > 0) {
-    return rejectBoardHandover('BOARD_HANDOVER_COUNT_INVALID', String(extra.length + 1));
+  if (!Array.isArray(txs)) {
+    return rejectBoardHandover('BOARD_HANDOVER_FRAME_SHAPE_INVALID', 'non-array');
   }
-  return handover;
+  const handovers: BoardHandoverTx[] = [];
+  for (let i = 0; i < txs.length; i++) {
+    if (!Object.prototype.hasOwnProperty.call(txs, i)) continue;
+    const tx = txs[i];
+    if (tx && typeof tx === 'object' && tx.type === 'boardHandover') {
+      handovers.push(tx);
+    }
+  }
+  if (handovers.length === 0) return null;
+  if (handovers.length > 1) {
+    return rejectBoardHandover('BOARD_HANDOVER_COUNT_INVALID', String(handovers.length));
+  }
+  return handovers[0]!;
 };
 
 const requireSingleHandoverTx = (txs: readonly EntityTx[]): BoardHandoverTx | null => {
   const handover = singleHandoverTx(txs);
   if (!handover) return null;
-  if (txs.length !== 2 || txs[0]?.type !== 'j_event' || txs[1]?.type !== 'boardHandover') {
+  if (
+    txs.length !== 2 ||
+    !Object.prototype.hasOwnProperty.call(txs, 0) ||
+    !Object.prototype.hasOwnProperty.call(txs, 1) ||
+    txs[0]?.type !== 'j_event' ||
+    txs[1]?.type !== 'boardHandover'
+  ) {
     return rejectBoardHandover(
       'BOARD_HANDOVER_FRAME_SHAPE_INVALID',
-      txs.map(tx => tx.type).join(','),
+      describeTxTypes(txs),
     );
   }
   return handover;
@@ -125,13 +187,22 @@ export const getBoardHandoverFrameConfig = (
 ): ConsensusConfig | null => {
   const handover = requireSingleHandoverTx(txs);
   if (!handover) return null;
-  const config = assertCanonicalConfig(state, handover.data.board);
+  const rawBoard = handover.data && typeof handover.data === 'object'
+    ? handover.data.board
+    : (undefined as unknown as BoardHandoverTx['data']['board']);
+  const config = assertCanonicalConfig(state, rawBoard);
   const activations = selfBoardActivations(state, txs[0] as JEventTx);
   if (activations.length === 0) {
     return rejectBoardHandover('BOARD_HANDOVER_ACTIVATION_MISSING');
   }
   let expectedPrevious = hashBoard(encodeBoard(state.config, env)).toLowerCase();
   for (const activation of activations) {
+    if (
+      typeof activation.data?.previousBoardHash !== 'string' ||
+      typeof activation.data?.newBoardHash !== 'string'
+    ) {
+      return rejectBoardHandover('BOARD_HANDOVER_ACTIVATION_CHAIN_INVALID', 'missing-board-hash');
+    }
     const receivedPrevious = activation.data.previousBoardHash.toLowerCase();
     if (receivedPrevious !== expectedPrevious) {
       return rejectBoardHandover(
@@ -181,7 +252,11 @@ export const getPendingBoardHandoverConfig = (
   txs: readonly EntityTx[],
 ): ConsensusConfig | null => {
   const handover = singleHandoverTx(txs);
-  return handover ? assertCanonicalConfig(state, handover.data.board) : null;
+  if (!handover) return null;
+  const rawBoard = handover.data && typeof handover.data === 'object'
+    ? handover.data.board
+    : (undefined as unknown as BoardHandoverTx['data']['board']);
+  return assertCanonicalConfig(state, rawBoard);
 };
 
 export const withBoardAuthority = (
