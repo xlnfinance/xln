@@ -16,4 +16,22 @@ describe('canonical protocol Base64', () => {
       expect(() => decodeBase64Bytes(malformed)).toThrow('PROTOCOL_BASE64_INVALID');
     }
   });
+
+  test('rejects non-canonical trailing padding bits identically in Buffer and browser paths', () => {
+    const nonCanonical = ['AB==', 'AZ==', 'AAB=', 'AAD=', 'AAECf4D='];
+    for (const bad of nonCanonical) {
+      expect(() => decodeBase64Bytes(bad)).toThrow('PROTOCOL_BASE64_INVALID');
+    }
+    const origBuffer = globalThis.Buffer;
+    (globalThis as unknown as { Buffer: unknown }).Buffer = undefined;
+    try {
+      for (const bad of nonCanonical) {
+        expect(() => decodeBase64Bytes(bad)).toThrow('PROTOCOL_BASE64_INVALID');
+      }
+      expect(decodeBase64Bytes('AA==')).toEqual(Uint8Array.from([0]));
+      expect(decodeBase64Bytes('AAA=')).toEqual(Uint8Array.from([0, 0]));
+    } finally {
+      (globalThis as unknown as { Buffer: unknown }).Buffer = origBuffer;
+    }
+  });
 });
