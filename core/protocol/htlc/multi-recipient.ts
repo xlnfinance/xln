@@ -99,6 +99,25 @@ const deriveNonce = (ephemeralPublicKey: Uint8Array, recipientPublicKey: Uint8Ar
   return sha256(material).slice(0, 12);
 };
 
+const formatSafeVersionPreview = (value: unknown): string => {
+  if (value === undefined || value === null) return '';
+  if (typeof value === 'symbol') return (value.description !== undefined ? `Symbol(${value.description})` : 'Symbol()').slice(0, 40);
+  if (typeof value === 'string') return value.slice(0, 40);
+  try {
+    return String(value).slice(0, 40);
+  } catch {
+    return '[Unstringifiable]';
+  }
+};
+
+const formatBoundedKeys = (keys: string[]): string => {
+  const maxKeys = 8;
+  const maxKeyLen = 32;
+  const sorted = keys.sort();
+  const shown = sorted.slice(0, maxKeys).map(k => (k.length > maxKeyLen ? `${k.slice(0, maxKeyLen)}...` : k));
+  return sorted.length > maxKeys ? `${shown.join(',')},+${sorted.length - maxKeys}` : shown.join(',');
+};
+
 const opaqueHtlcCiphertextShape = (value: unknown): string => {
   if (value === null) return 'null';
   if (Array.isArray(value)) return 'array';
@@ -107,8 +126,8 @@ const opaqueHtlcCiphertextShape = (value: unknown): string => {
   const record = value as Record<string, unknown>;
   const ciphertext = record['ciphertext'];
   return [
-    `keys=${Object.keys(record).sort().join(',')}`,
-    `version=${typeof record['version']}:${String(record['version'] ?? '').slice(0, 40)}`,
+    `keys=${formatBoundedKeys(Object.keys(record))}`,
+    `version=${typeof record['version']}:${formatSafeVersionPreview(record['version'])}`,
     `ciphertext=${typeof ciphertext}:${typeof ciphertext === 'string' ? ciphertext.length : -1}`,
   ].join(':');
 };
