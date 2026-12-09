@@ -58,8 +58,9 @@ const decodeDisputeHanko = (value: unknown, code: string): AccountDisputeHanko =
     ['hanko'],
     `${code}_FIELDS`,
   );
-  const hanko = disputeHanko['hanko'];
-  if (hanko !== undefined && typeof hanko !== 'string') throw new Error(`${code}_HANKO`);
+  const hanko = disputeHanko['hanko'] === undefined
+    ? undefined
+    : requireString(disputeHanko['hanko'], `${code}_HANKO`);
   return {
     ...(hanko === undefined ? {} : { hanko }),
     hash: requireString(disputeHanko['hash'], `${code}_HASH`),
@@ -77,8 +78,9 @@ const decodeAckFrame = (value: unknown, code: string): AccountAckFrame => {
     ['frameHanko', 'disputeHanko'],
     `${code}_FIELDS`,
   );
-  const frameHanko = ack['frameHanko'];
-  if (frameHanko !== undefined && typeof frameHanko !== 'string') throw new Error(`${code}_FRAME_HANKO`);
+  const frameHanko = ack['frameHanko'] === undefined
+    ? undefined
+    : requireString(ack['frameHanko'], `${code}_FRAME_HANKO`);
   return {
     height: requireBoundaryInteger(ack['height'], `${code}_HEIGHT`),
     frameHash: requireString(ack['frameHash'], `${code}_FRAME_HASH`),
@@ -97,10 +99,9 @@ const decodeFrameProposal = (value: unknown, code: string): AccountFrameProposal
     ['frameHanko', 'disputeHanko'],
     `${code}_FIELDS`,
   );
-  const frameHanko = proposal['frameHanko'];
-  if (frameHanko !== undefined && typeof frameHanko !== 'string') {
-    throw new Error(`${code}_FRAME_HANKO`);
-  }
+  const frameHanko = proposal['frameHanko'] === undefined
+    ? undefined
+    : requireString(proposal['frameHanko'], `${code}_FRAME_HANKO`);
   return {
     frame: decodeAccountFrame(proposal['frame'], `${code}_FRAME`),
     ...(frameHanko === undefined ? {} : { frameHanko }),
@@ -151,10 +152,12 @@ export const decodeAccountInput = (value: unknown, code: string): AccountInput =
   const optionalBaseKeys = ['watchSeed'] as const;
   const fromEntityId = requireString(input['fromEntityId'], `${code}_FROM_ENTITY_ID`);
   const toEntityId = requireString(input['toEntityId'], `${code}_TO_ENTITY_ID`);
+  if (fromEntityId === toEntityId) throw new Error(`${code}_SELF_ENTITY`);
   const domain = decodeAccountDomain(input['domain'], `${code}_DOMAIN`);
   const disputeConfig = decodeAccountDisputeConfig(input['disputeConfig'], `${code}_DISPUTE_CONFIG`);
-  const watchSeed = input['watchSeed'];
-  if (watchSeed !== undefined && typeof watchSeed !== 'string') throw new Error(`${code}_WATCH_SEED`);
+  const watchSeed = input['watchSeed'] === undefined
+    ? undefined
+    : requireString(input['watchSeed'], `${code}_WATCH_SEED`);
   const base = {
     fromEntityId,
     toEntityId,
