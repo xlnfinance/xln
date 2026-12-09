@@ -14,7 +14,8 @@ const validateCommandNonces = (value: unknown, context: string): void => {
   const state = validateObject(value, `${context}.entityCommandNonces`);
   if (
     state['version'] !== 1 ||
-    !/^0x[0-9a-f]{64}$/.test(String(state['boardHash'] ?? '')) ||
+    typeof state['boardHash'] !== 'string' ||
+    !/^0x[0-9a-f]{64}$/.test(state['boardHash']) ||
     !Number.isSafeInteger(state['boardEpoch']) ||
     Number(state['boardEpoch']) < 0
   ) {
@@ -31,24 +32,32 @@ const validateCommandNonces = (value: unknown, context: string): void => {
       `${context}.entityCommandNonces exceeds bounded signer slots`,
     );
   }
+  const seenSigners = new Set<string>();
   for (const [rawSignerId, rawRecord] of bySigner) {
-    const signerId =
-      typeof rawSignerId === 'string' ? rawSignerId.trim().toLowerCase() : '';
+    const isCanonicalSigner =
+      typeof rawSignerId === 'string' &&
+      rawSignerId.length > 0 &&
+      rawSignerId === rawSignerId.trim().toLowerCase() &&
+      !seenSigners.has(rawSignerId);
     const record =
-      rawRecord && typeof rawRecord === 'object'
+      rawRecord && typeof rawRecord === 'object' && !Array.isArray(rawRecord)
         ? (rawRecord as { nonce?: unknown; commandHash?: unknown })
         : null;
     if (
-      !signerId ||
-      Object.keys(record ?? {}).sort().join(',') !== 'commandHash,nonce' ||
-      typeof record?.nonce !== 'bigint' ||
+      !isCanonicalSigner ||
+      !record ||
+      Object.keys(record).sort().join(',') !== 'commandHash,nonce' ||
+      typeof record.nonce !== 'bigint' ||
       record.nonce < 1n ||
-      !/^0x[0-9a-f]{64}$/.test(String(record.commandHash ?? ''))
+      record.nonce > MAX_UINT256 ||
+      typeof record.commandHash !== 'string' ||
+      !/^0x[0-9a-f]{64}$/.test(record.commandHash)
     ) {
       throw new FinancialDataCorruptionError(
         `${context}.entityCommandNonces contains invalid signer, nonce, or command hash`,
       );
     }
+    seenSigners.add(rawSignerId);
   }
 };
 
@@ -86,6 +95,7 @@ export const validateEntityCommandState = (
   );
   if (
     typeof pending['actionNonce'] !== 'bigint' ||
+    pending['actionNonce'] > MAX_UINT256 ||
     pending['actionNonce'] !== state['confirmedNonce'] + 1n ||
     pending['generation'] !== state['generation']
   ) {
@@ -104,7 +114,14 @@ export const validateEntityCommandState = (
         chainId: jurisdiction.chainId,
         entityRegistryAddress: jurisdiction.entityRegistryAddress,
         depositoryAddress: jurisdiction.depositoryAddress,
-        entityId: String(entity['entityId']),
+        entityId: (() => {
+          if (typeof entity['entityId'] !== 'string' || !entity['entityId']) {
+            throw new FinancialDataCorruptionError(
+              `${context}.entityRegistryActionState entityId invalid`,
+            );
+          }
+          return entity['entityId'];
+        })(),
     });
   } catch (error) {
     throw new FinancialDataCorruptionError(

@@ -1,1 +1,0 @@
-declare module '*.js?url&no-inline' { const url: string; export default url; }

@@ -1,9 +1,0 @@
-{
-  "name": "@xln/sdk",
-  "version": "0.1.0",
-  "private": true,
-  "type": "module",
-  "description": "Lightweight TypeScript SDK for XLN instant zero-gas clearing, invoices, cross-J swaps, and AI agent M2M payments.",
-  "main": "./index.ts",
-  "types": "./index.ts"
-}

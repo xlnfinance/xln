@@ -1,8 +1,0 @@
-{
-  "name": "brainvault-site",
-  "private": true,
-  "scripts": {
-    "check": "bun test language.test.ts && bun check.ts",
-    "check:live": "bun check.ts --live"
-  }
-}
