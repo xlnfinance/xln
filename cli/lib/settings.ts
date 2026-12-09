@@ -15,6 +15,37 @@ export type CliSettings = {
 
 const DEFAULT_API_BASE = process.env['XLN_API_BASE']?.trim() || 'https://xln.finance';
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const readOwnNonEmptyString = (obj: Record<string, unknown>, key: string): string | undefined => {
+  if (!Object.prototype.hasOwnProperty.call(obj, key)) return undefined;
+  const value = obj[key];
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const normalizeApiBase = (raw: string | undefined, fallback: string): string => {
+  const candidate = raw ?? fallback;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return fallback.replace(/\/+$/, '');
+    }
+    return candidate.replace(/\/+$/, '');
+  } catch {
+    return fallback.replace(/\/+$/, '');
+  }
+};
+
+const normalizeProfileName = (raw: string | undefined, fallback: string): string => {
+  if (!raw || raw === '.' || raw === '..' || /[/\\\x00-\x1f]/.test(raw)) {
+    return fallback;
+  }
+  return raw;
+};
+
 export const resolveCliHome = (): string =>
   process.env['XLN_HOME']?.trim() || join(homedir(), '.xln');
 
@@ -36,16 +67,19 @@ export const loadSettings = async (): Promise<CliSettings> => {
   const defaults = defaultSettings();
   try {
     const raw = await readFile(settingsPath(defaults.homeDir), 'utf8');
-    const parsed = JSON.parse(raw) as Partial<CliSettings>;
-    const barStyle = parsed.barStyle === 'twin' ? 'twin' : 'closed';
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPlainObject(parsed)) {
+      return defaults;
+    }
+    const rawBarStyle = readOwnNonEmptyString(parsed, 'barStyle');
+    const barStyle: BarStyle = rawBarStyle === 'twin' ? 'twin' : 'closed';
     return {
-      ...defaults,
-      ...parsed,
       barStyle,
-      apiBase: String(parsed.apiBase || defaults.apiBase).replace(/\/$/, ''),
-      dbPath: String(parsed.dbPath || defaults.dbPath),
+      apiBase: normalizeApiBase(readOwnNonEmptyString(parsed, 'apiBase'), defaults.apiBase),
+      dbPath: readOwnNonEmptyString(parsed, 'dbPath') ?? defaults.dbPath,
       homeDir: defaults.homeDir,
-      socketPath: String(parsed.socketPath || defaults.socketPath),
+      socketPath: readOwnNonEmptyString(parsed, 'socketPath') ?? defaults.socketPath,
+      profileName: normalizeProfileName(readOwnNonEmptyString(parsed, 'profileName'), defaults.profileName),
     };
   } catch {
     return defaults;
