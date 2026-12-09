@@ -33,6 +33,24 @@ export const applySwapResolveFinancials = (
   resolve: ValidatedSwapResolve,
   events: string[],
 ): AppliedSwapResolve | SwapResolveFailure => {
+  if (typeof resolve?.offer?.makerIsLeft !== 'boolean') {
+    return failure(events, 'Invalid swap offer: makerIsLeft must be boolean');
+  }
+  if (resolve.offer.giveTokenId === resolve.offer.wantTokenId) {
+    return failure(events, `Invalid swap offer: identical give/want token ${resolve.offer.giveTokenId}`);
+  }
+  if (
+    typeof resolve.filledGive !== 'bigint' ||
+    typeof resolve.filledWant !== 'bigint' ||
+    typeof resolve.feeAmount !== 'bigint' ||
+    typeof resolve.canonicalQuantizedGive !== 'bigint' ||
+    resolve.filledGive < 0n ||
+    resolve.filledWant < 0n ||
+    resolve.feeAmount < 0n ||
+    resolve.canonicalQuantizedGive < 0n
+  ) {
+    return failure(events, 'Invalid swap resolve amounts: must be non-negative bigints');
+  }
   const giveDelta = createDeltaDraft(account, resolve.offer.giveTokenId);
   const wantDelta = createDeltaDraft(account, resolve.offer.wantTokenId);
   const capacityFailure = validateCounterpartyCapacity(account, resolve, events);
