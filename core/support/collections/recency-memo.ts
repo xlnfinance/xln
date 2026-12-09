@@ -9,33 +9,47 @@
  * is touched at least once per `generationSize` insertions, so objects that
  * left the live state are released within two generations.
  */
+const formatInvalidGeneration = (value: unknown): string => {
+  if (typeof value === 'symbol') return value.toString();
+  try {
+    return String(value);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+};
+
 export class RecencyMemo<K, V> {
   #fresh = new Map<K, V>();
   #stale = new Map<K, V>();
   readonly #generationSize: number;
 
   constructor(generationSize: number) {
-    if (!Number.isSafeInteger(generationSize) || generationSize <= 0) {
-      throw new Error(`RECENCY_MEMO_GENERATION_INVALID:${String(generationSize)}`);
+    if (typeof generationSize !== 'number' || !Number.isSafeInteger(generationSize) || generationSize <= 0) {
+      throw new Error(`RECENCY_MEMO_GENERATION_INVALID:${formatInvalidGeneration(generationSize)}`);
     }
     this.#generationSize = generationSize;
   }
 
   get(key: K): V | undefined {
-    const hit = this.#fresh.get(key);
-    if (hit !== undefined) return hit;
-    const promoted = this.#stale.get(key);
-    if (promoted === undefined) return undefined;
+    if (this.#fresh.has(key)) return this.#fresh.get(key);
+    if (!this.#stale.has(key)) return undefined;
+    const promoted = this.#stale.get(key) as V;
     this.#stale.delete(key);
     this.set(key, promoted);
     return promoted;
   }
 
   has(key: K): boolean {
-    return this.get(key) !== undefined;
+    if (this.#fresh.has(key)) return true;
+    if (!this.#stale.has(key)) return false;
+    const promoted = this.#stale.get(key) as V;
+    this.#stale.delete(key);
+    this.set(key, promoted);
+    return true;
   }
 
   set(key: K, value: V): void {
+    this.#stale.delete(key);
     if (!this.#fresh.has(key) && this.#fresh.size >= this.#generationSize) {
       this.#stale = this.#fresh;
       this.#fresh = new Map();
