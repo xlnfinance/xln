@@ -62,8 +62,16 @@ function fail(path: string, detail: string): never {
   throw new Error(`DISPUTE_FINALIZATION_INVALID: ${path} ${detail}`);
 }
 
-function requireTokenId(value: number): void {
-  if (!Number.isSafeInteger(value) || value < 0) fail('tokenId', 'must be a non-negative safe integer');
+const UINT16_MAX = 0xffff;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function requireTokenId(value: unknown): void {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > UINT16_MAX) {
+    fail('tokenId', 'must be a uint16 safe integer');
+  }
 }
 
 function requireUint256(value: unknown, path: string): asserts value is bigint {
@@ -98,10 +106,14 @@ function custodyTotal(leftReserve: bigint, rightReserve: bigint, collateral: big
 }
 
 function resolveDebt(input: DisputeTokenFinalizationInput): DisputeSideAmounts {
-  const debt = input.existingDebtOutstanding ?? { left: 0n, right: 0n };
-  requireDebtAggregate(debt.left, 'existingDebtOutstanding.left');
-  requireDebtAggregate(debt.right, 'existingDebtOutstanding.right');
-  return { left: debt.left, right: debt.right };
+  if (input.existingDebtOutstanding === undefined) return { left: 0n, right: 0n };
+  if (!isPlainObject(input.existingDebtOutstanding)) {
+    fail('existingDebtOutstanding', 'must be an object');
+  }
+  const debt = input.existingDebtOutstanding;
+  requireDebtAggregate(debt['left'], 'existingDebtOutstanding.left');
+  requireDebtAggregate(debt['right'], 'existingDebtOutstanding.right');
+  return { left: debt['left'], right: debt['right'] };
 }
 
 function spendableReserve(reserve: bigint, debtOutstanding: bigint): bigint {
@@ -147,6 +159,7 @@ function derivePostReserves(
 }
 
 function validateInput(input: DisputeTokenFinalizationInput): void {
+  if (!isPlainObject(input)) fail('input', 'must be an object');
   requireTokenId(input.tokenId);
   requireUint256(input.leftReserve, 'leftReserve');
   requireUint256(input.rightReserve, 'rightReserve');
