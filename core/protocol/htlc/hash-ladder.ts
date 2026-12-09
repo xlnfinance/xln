@@ -118,7 +118,10 @@ export function encodeHashLadderPartialBinary(fillRatio: number, reveals: readon
 }
 
 export function decodeHashLadderBinary(binary?: string): DecodedHashLadderBinary {
-  const value = String(binary || '0x').toLowerCase();
+  if (binary !== undefined && typeof binary !== 'string') {
+    throw new Error('HASHLADDER_BINARY_INVALID_HEX');
+  }
+  const value = (binary === undefined || binary === '' ? '0x' : binary).toLowerCase();
   if (value === '0x') return { fillRatio: 0 };
   if (!value.startsWith('0x') || value.length % 2 !== 0) {
     throw new Error('HASHLADDER_BINARY_INVALID_HEX');
@@ -131,7 +134,11 @@ export function decodeHashLadderBinary(binary?: string): DecodedHashLadderBinary
   if (byteLength !== 130) {
     throw new Error(`HASHLADDER_BINARY_INVALID_LENGTH:${byteLength}`);
   }
-  const fillRatio = Number.parseInt(value.slice(2, 6), 16);
+  const ratioHex = value.slice(2, 6);
+  if (!/^[0-9a-f]{4}$/.test(ratioHex)) {
+    throw new Error('HASHLADDER_BINARY_INVALID_HEX');
+  }
+  const fillRatio = Number.parseInt(ratioHex, 16);
   if (!Number.isInteger(fillRatio) || fillRatio <= 0 || fillRatio >= HASHLADDER_MAX_FILL_RATIO) {
     throw new Error(`HASHLADDER_PARTIAL_BINARY_RATIO_INVALID:${fillRatio}`);
   }
