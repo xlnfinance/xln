@@ -32,11 +32,26 @@ const isHookType = (value: unknown): value is ScheduledHookType =>
 
 const validateTask = (value: unknown, context: string): CrontabTaskState => {
   const task = validateObject(value, context);
+  rejectUnexpectedKeys(
+    task,
+    ['method', 'intervalMs', 'lastRun', 'enabled', 'params'],
+    context,
+  );
   if (!isTaskMethod(task['method'])) {
     throw new FinancialDataCorruptionError(`${context}.method is unknown`);
   }
-  validateNumber(task['intervalMs'], `${context}.intervalMs`);
-  validateNumber(task['lastRun'], `${context}.lastRun`);
+  const intervalMs = validateNumber(task['intervalMs'], `${context}.intervalMs`);
+  if (!Number.isSafeInteger(intervalMs) || intervalMs <= 0) {
+    throw new FinancialDataCorruptionError(
+      `${context}.intervalMs must be a positive safe integer`,
+    );
+  }
+  const lastRun = validateNumber(task['lastRun'], `${context}.lastRun`);
+  if (!Number.isSafeInteger(lastRun) || lastRun < 0) {
+    throw new FinancialDataCorruptionError(
+      `${context}.lastRun must be a non-negative safe integer`,
+    );
+  }
   if (typeof task['enabled'] !== 'boolean') {
     throw new FinancialDataCorruptionError(`${context}.enabled must be boolean`);
   }
@@ -51,11 +66,16 @@ const validateTask = (value: unknown, context: string): CrontabTaskState => {
         `${context}.params.${key} must be scalar`,
       );
     }
+    if (typeof parameter === 'number' && !Number.isFinite(parameter)) {
+      throw new FinancialDataCorruptionError(
+        `${context}.params.${key} must be a finite number`,
+      );
+    }
   }
   return {
     method: task['method'],
-    intervalMs: task['intervalMs'] as number,
-    lastRun: task['lastRun'] as number,
+    intervalMs,
+    lastRun,
     enabled: task['enabled'],
     params: params as CrontabTaskState['params'],
   };
@@ -147,8 +167,14 @@ const validateHookData = (
 
 const validateHook = (value: unknown, context: string): ScheduledHook => {
   const hook = validateObject(value, context);
+  rejectUnexpectedKeys(hook, ['id', 'triggerAt', 'type', 'data'], context);
   const id = validateString(hook['id'], `${context}.id`);
   const triggerAt = validateNumber(hook['triggerAt'], `${context}.triggerAt`);
+  if (!Number.isSafeInteger(triggerAt) || triggerAt < 0) {
+    throw new FinancialDataCorruptionError(
+      `${context}.triggerAt must be a non-negative safe integer`,
+    );
+  }
   const type = hook['type'];
   if (!isHookType(type)) {
     throw new FinancialDataCorruptionError(`${context}.type is unknown`);
@@ -165,6 +191,7 @@ function assertCrontabState(
   state: Record<string, unknown>,
   context: string,
 ): asserts state is Record<string, unknown> & CrontabState {
+  rejectUnexpectedKeys(state, ['tasks', 'hooks'], context);
   const tasks = validateMapInstance(state['tasks'], `${context}.tasks`);
   const hooks = state['hooks'];
   if (
