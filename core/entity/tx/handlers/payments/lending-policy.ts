@@ -9,11 +9,21 @@ import { validateEntityTx } from '../../../tx-validation';
 
 /** Only input decoding is a sender rejection. State preparation and commitment
  * stay outside this boundary so an invariant/storage failure remains fail-stop. */
+const formatPolicyError = (error: unknown): string => {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'symbol') return error.toString();
+  try {
+    return String(error);
+  } catch {
+    return 'UNKNOWN_POLICY_ERROR';
+  }
+};
+
 const decodePolicyInput = <T>(txType: string, decode: () => T): T => {
   try {
     return decode();
   } catch (error) {
-    throw new MalformedEntityFrameInputError(txType, error instanceof Error ? error.message : String(error));
+    throw new MalformedEntityFrameInputError(txType, formatPolicyError(error));
   }
 };
 
@@ -24,7 +34,10 @@ export const handleLendingPolicy = (
   tx: Extract<EntityTx, { type: 'lendingSetTerms' | 'lendingApprove' }>,
   mutableFrameState = false,
 ) => {
-  if (state.profile?.isHub !== true) throw new MalformedEntityFrameInputError(tx.type, 'LENDING_POLICY_BANK_REQUIRED');
+  const txType = typeof tx?.type === 'string' && tx.type.length > 0 ? tx.type : 'lendingPolicy';
+  if (!state || typeof state !== 'object' || state.profile?.isHub !== true) {
+    throw new MalformedEntityFrameInputError(txType, 'LENDING_POLICY_BANK_REQUIRED');
+  }
   // Validate the exact raw command before binding derived Account authority.
   // Otherwise injected domain/nonce fields can be silently overwritten here
   // while the signed command itself becomes unreplayable in the WAL decoder.
@@ -37,8 +50,13 @@ export const handleLendingPolicy = (
     addMessage(next, `Bank terms set: token=${tx.data.tokenId} term=${tx.data.termId}`);
     return { newState: next, outputs: [] };
   }
-  const account = state.accounts.get(tx.data.borrowerEntityId);
-  if (!account || account.status !== 'active' || !account.state.deltas.has(tx.data.tokenId)) {
+  const account = state.accounts instanceof Map ? state.accounts.get(tx.data.borrowerEntityId) : undefined;
+  if (
+    !account ||
+    account.status !== 'active' ||
+    !(account.state?.deltas instanceof Map) ||
+    !account.state.deltas.has(tx.data.tokenId)
+  ) {
     throw new MalformedEntityFrameInputError(tx.type, 'LENDING_FACILITY_ACCOUNT_UNAVAILABLE');
   }
   if (tx.data.expectedJNonce !== undefined && tx.data.expectedJNonce !== account.state.jNonce) {
