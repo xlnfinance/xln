@@ -5,31 +5,44 @@ import {
   validateObject,
 } from '../../protocol/boundary/validation-primitives';
 
+const requireNonEmptyString = (value: unknown, message: string): string => {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new FinancialDataCorruptionError(message);
+  }
+  return value;
+};
+
+const requireNonNegativeSafeInt = (value: unknown, context: string): number => {
+  const n = validateNumber(value, context);
+  if (!Number.isSafeInteger(n) || n < 0) {
+    throw new FinancialDataCorruptionError(`${context} must be a non-negative safe integer`);
+  }
+  return n;
+};
+
 const validateBalances = (value: unknown, context: string): void => {
   const balancesByOwner = validateMapInstance(value, context);
   for (const [owner, rawBalances] of balancesByOwner) {
-    if (typeof owner !== 'string') {
-      throw new FinancialDataCorruptionError(`${context} owner must be string`, {
+    if (typeof owner !== 'string' || owner.trim().length === 0) {
+      throw new FinancialDataCorruptionError(`${context} owner must be non-empty string`, {
         owner,
       });
     }
     const balances = validateMapInstance(rawBalances, `${context}[${owner}]`);
     for (const [tokenKey, rawRecord] of balances) {
-      if (typeof tokenKey !== 'string') {
+      if (typeof tokenKey !== 'string' || tokenKey.trim().length === 0) {
         throw new FinancialDataCorruptionError(
-          `${context} token key must be string`,
+          `${context} token key must be non-empty string`,
           { tokenKey },
         );
       }
       const item = `${context}[${owner}][${tokenKey}]`;
       const record = validateObject(rawRecord, item);
-      if (typeof record['tokenAddress'] !== 'string') {
-        throw new FinancialDataCorruptionError(`${item}.tokenAddress must be string`);
+      requireNonEmptyString(record['tokenAddress'], `${item}.tokenAddress must be non-empty string`);
+      if (typeof record['balance'] !== 'bigint' || record['balance'] < 0n) {
+        throw new FinancialDataCorruptionError(`${item}.balance must be non-negative bigint`);
       }
-      if (typeof record['balance'] !== 'bigint') {
-        throw new FinancialDataCorruptionError(`${item}.balance must be bigint`);
-      }
-      validateNumber(record['jHeight'], `${item}.jHeight`);
+      requireNonNegativeSafeInt(record['jHeight'], `${item}.jHeight`);
     }
   }
 };
@@ -37,31 +50,27 @@ const validateBalances = (value: unknown, context: string): void => {
 const validateAllowances = (value: unknown, context: string): void => {
   const allowancesByOwner = validateMapInstance(value, context);
   for (const [owner, rawAllowances] of allowancesByOwner) {
-    if (typeof owner !== 'string') {
-      throw new FinancialDataCorruptionError(`${context} owner must be string`, {
+    if (typeof owner !== 'string' || owner.trim().length === 0) {
+      throw new FinancialDataCorruptionError(`${context} owner must be non-empty string`, {
         owner,
       });
     }
     const allowances = validateMapInstance(rawAllowances, `${context}[${owner}]`);
     for (const [allowanceKey, rawRecord] of allowances) {
-      if (typeof allowanceKey !== 'string') {
+      if (typeof allowanceKey !== 'string' || allowanceKey.trim().length === 0) {
         throw new FinancialDataCorruptionError(
-          `${context} key must be string`,
+          `${context} key must be non-empty string`,
           { allowanceKey },
         );
       }
       const item = `${context}[${owner}][${allowanceKey}]`;
       const record = validateObject(rawRecord, item);
-      if (
-        typeof record['tokenAddress'] !== 'string' ||
-        typeof record['spender'] !== 'string'
-      ) {
-        throw new FinancialDataCorruptionError(`${item} addresses must be strings`);
+      requireNonEmptyString(record['tokenAddress'], `${item} addresses must be non-empty strings`);
+      requireNonEmptyString(record['spender'], `${item} addresses must be non-empty strings`);
+      if (typeof record['allowance'] !== 'bigint' || record['allowance'] < 0n) {
+        throw new FinancialDataCorruptionError(`${item}.allowance must be non-negative bigint`);
       }
-      if (typeof record['allowance'] !== 'bigint') {
-        throw new FinancialDataCorruptionError(`${item}.allowance must be bigint`);
-      }
-      validateNumber(record['jHeight'], `${item}.jHeight`);
+      requireNonNegativeSafeInt(record['jHeight'], `${item}.jHeight`);
     }
   }
 };
