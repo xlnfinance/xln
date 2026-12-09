@@ -86,3 +86,32 @@ describe('routing profile index', () => {
     )).toThrow(`HTLC_PAYMENT_PROFILE_MATCH_COUNT:${BOB}:0`);
   });
 });
+
+
+test('quoteHtlcPaymentRoute matches mixed-case hex entity IDs in route and rejects invalid route or amount', () => {
+  const mixedAlice = '0x' + 'Aa'.repeat(16);
+  const mixedHub = '0x' + 'Bb'.repeat(16);
+  const mixedBob = '0x' + 'Cc'.repeat(16);
+  const profiles = [
+    userProfile(mixedAlice.toLowerCase(), mixedHub.toLowerCase()),
+    {
+      entityId: mixedHub.toLowerCase(),
+      entityEncryptionPublicKey: id('8'),
+      metadata: { routingFeePPM: 100, baseFee: 1n },
+      accounts: [{
+        counterpartyId: mixedBob.toLowerCase(),
+        domain,
+        tokenCapacities: { 1: { inCapacity: 1_000n, outCapacity: 1_000n } },
+      }],
+    },
+    userProfile(mixedBob.toLowerCase(), mixedHub.toLowerCase()),
+  ];
+
+  const quoted = quoteHtlcPaymentRoute(profiles, [mixedAlice, mixedHub, mixedBob], 1, 100n);
+  expect(quoted.hopForwardAmounts.get(mixedHub)).toBe(100n);
+  expect(quoted.senderLockAmount).toBeGreaterThan(100n);
+
+  expect(() => quoteHtlcPaymentRoute(profiles, [mixedAlice], 1, 100n)).toThrow('HTLC_PAYMENT_ROUTE_INVALID');
+  expect(() => quoteHtlcPaymentRoute(profiles, [mixedAlice, mixedBob], 1, 0n)).toThrow('HTLC_PAYMENT_AMOUNT_INVALID');
+  expect(() => quoteHtlcPaymentRoute(profiles, [mixedAlice, mixedBob], 1, -5n)).toThrow('HTLC_PAYMENT_AMOUNT_INVALID');
+});
