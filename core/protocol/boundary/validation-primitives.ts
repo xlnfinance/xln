@@ -14,12 +14,30 @@ export class FinancialDataCorruptionError extends Error {
   }
 }
 
+const MAX_ERROR_PREVIEW_CHARS = 128;
+
+const formatBoundedPreview = (value: unknown, maxChars = MAX_ERROR_PREVIEW_CHARS): string => {
+  let rendered: string;
+  if (typeof value === 'symbol') {
+    rendered = value.description !== undefined ? `Symbol(${value.description})` : 'Symbol()';
+  } else if (typeof value === 'string') {
+    rendered = value;
+  } else {
+    try {
+      rendered = String(value);
+    } catch {
+      rendered = '[Unstringifiable]';
+    }
+  }
+  return rendered.length > maxChars ? `${rendered.slice(0, maxChars)}...` : rendered;
+};
+
 export class TypeSafetyViolationError extends Error {
   constructor(message: string, value?: unknown) {
     super(`🛡️ TYPE-SAFETY VIOLATION: ${message}`);
     this.name = 'TypeSafetyViolationError';
     if (value !== undefined) {
-      this.message += `\nReceived: ${typeof value} = ${String(value)}`;
+      this.message += `\nReceived: ${typeof value} = ${formatBoundedPreview(value)}`;
     }
   }
 }
@@ -72,7 +90,9 @@ export const rejectUnexpectedKeys = (
 ): void => {
   for (const key of Object.keys(value)) {
     if (!allowed.includes(key)) {
-      throw new FinancialDataCorruptionError(`${context} has unexpected key "${key}"`);
+      throw new FinancialDataCorruptionError(
+        `${context} has unexpected key "${formatBoundedPreview(key, 64)}"`,
+      );
     }
   }
 };
