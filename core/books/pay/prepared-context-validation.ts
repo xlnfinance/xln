@@ -5,13 +5,17 @@ import { LIMITS, TOKENS } from '../../config/constants';
 import { normalizeAccountStateDomain } from '../../account/commitment/state-root';
 
 const bytes32 = (value: unknown, code: string): string => {
-  const normalized = String(value || '').trim().toLowerCase();
+  if (typeof value !== 'string') throw new Error(code);
+  const normalized = value.trim().toLowerCase();
   if (!/^0x[0-9a-f]{64}$/.test(normalized)) throw new Error(code);
   if (value !== normalized) throw new Error(`${code}_NON_CANONICAL`);
   return normalized;
 };
 
 export const validatePreparedHtlcBinding = (binding: PreparedHtlcEntry['binding']): string => {
+  if (!binding || typeof binding !== 'object' || Array.isArray(binding)) {
+    throw new Error('HTLC_PREPARED_BINDING_FIELDS_INVALID');
+  }
   if (
     Object.keys(binding).sort().join(',') !==
     [
@@ -31,8 +35,11 @@ export const validatePreparedHtlcBinding = (binding: PreparedHtlcEntry['binding'
       .join(',')
   )
     throw new Error('HTLC_PREPARED_BINDING_FIELDS_INVALID');
-  bytes32(binding.fromEntityId, 'HTLC_PREPARED_FROM_ENTITY_INVALID');
-  bytes32(binding.toEntityId, 'HTLC_PREPARED_TO_ENTITY_INVALID');
+  const fromEntityId = bytes32(binding.fromEntityId, 'HTLC_PREPARED_FROM_ENTITY_INVALID');
+  const toEntityId = bytes32(binding.toEntityId, 'HTLC_PREPARED_TO_ENTITY_INVALID');
+  if (fromEntityId === toEntityId) {
+    throw new Error('HTLC_PREPARED_SELF_BINDING_INVALID');
+  }
   bytes32(binding.accountFrameHash, 'HTLC_PREPARED_ACCOUNT_FRAME_INVALID');
   bytes32(binding.envelopeHash, 'HTLC_PREPARED_ENVELOPE_HASH_INVALID');
   bytes32(binding.hashlock, 'HTLC_PREPARED_HASHLOCK_INVALID');
@@ -57,7 +64,7 @@ export const validatePreparedHtlcBinding = (binding: PreparedHtlcEntry['binding'
 const validatePreparedEntries = (context: HtlcPreparedInfraContext): void => {
   let previousKey = '';
   for (const entry of context.entries) {
-    if (!entry || typeof entry !== 'object' || !entry.binding || !entry.outcome) throw new Error('HTLC_PREPARED_ENTRY_INVALID');
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || !entry.binding || !entry.outcome || typeof entry.outcome !== 'object' || Array.isArray(entry.outcome)) throw new Error('HTLC_PREPARED_ENTRY_INVALID');
     if (Object.keys(entry).sort().join(',') !== 'binding,outcome') {
       throw new Error('HTLC_PREPARED_ENTRY_FIELDS_INVALID');
     }
@@ -100,7 +107,10 @@ const validateOriginRoute = (origin: HtlcPreparedInfraContext['originated'][numb
   if (!Array.isArray(origin.route) || origin.route.length < 2 || origin.route.length > 101) {
     throw new Error('HTLC_PREPARED_ORIGIN_ROUTE_INVALID');
   }
-  origin.route.forEach((routeEntityId: string) => bytes32(routeEntityId, 'HTLC_PREPARED_ORIGIN_ROUTE_ENTITY_INVALID'));
+  for (let i = 0; i < origin.route.length; i += 1) {
+    if (!(i in origin.route)) throw new Error('HTLC_PREPARED_ORIGIN_ROUTE_ENTITY_INVALID');
+    bytes32(origin.route[i], 'HTLC_PREPARED_ORIGIN_ROUTE_ENTITY_INVALID');
+  }
   if (origin.route[0] === origin.route.at(-1)) {
     const intermediates = origin.route.slice(1, -1);
     if (intermediates.length < 2 || new Set(intermediates).size !== intermediates.length || intermediates.includes(origin.route[0]!)) {
@@ -140,7 +150,7 @@ const validatePreparedOrigins = (context: HtlcPreparedInfraContext): void => {
     'timelock', 'tokenId', 'totalFee', 'txHash',
   ].sort().join(',');
   for (const origin of context.originated) {
-    if (!origin || typeof origin !== 'object' || Object.keys(origin).sort().join(',') !== originatedKeys) {
+    if (!origin || typeof origin !== 'object' || Array.isArray(origin) || Object.keys(origin).sort().join(',') !== originatedKeys) {
       throw new Error('HTLC_PREPARED_ORIGIN_FIELDS_INVALID');
     }
     bytes32(origin.txHash, 'HTLC_PREPARED_ORIGIN_TX_HASH_INVALID');
