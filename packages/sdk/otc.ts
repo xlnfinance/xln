@@ -287,6 +287,7 @@ export const signOtcAccept = async (params: {
   const clientOrderId = requireId(params.clientOrderId, ORDER_ID_RE, 'XLN_SDK_OTC_CLIENT_ORDER_ID_INVALID');
   const minReceiveMinor = requirePositiveBigInt(params.minReceiveMinor, 'XLN_SDK_OTC_MIN_RECEIVE_INVALID');
   const acceptedAtMs = requirePositiveInt(params.acceptedAtMs, 'XLN_SDK_OTC_ACCEPTED_AT_INVALID');
+  if (acceptedAtMs < params.quote.issuedAtMs) throw new Error('XLN_SDK_OTC_ACCEPTED_BEFORE_ISSUE');
   if (acceptedAtMs > params.quote.expiresAtMs) throw new Error('XLN_SDK_OTC_QUOTE_EXPIRED');
   if (minReceiveMinor > params.quote.buyAmountMinor) {
     throw new Error('XLN_SDK_OTC_MIN_RECEIVE_EXCEEDS_QUOTE');
@@ -321,6 +322,8 @@ export const verifyOtcAccept = async (params: {
   accept: OtcSignedAccept;
   verify: OtcMessageVerifier;
 }): Promise<void> => {
+  requireId(params.accept.clientOrderId, ORDER_ID_RE, 'XLN_SDK_OTC_CLIENT_ORDER_ID_INVALID');
+  const acceptedAtMs = requirePositiveInt(params.accept.acceptedAtMs, 'XLN_SDK_OTC_ACCEPTED_AT_INVALID');
   const expectedDigest = await sha256Hex(buildCanonicalQuoteString(params.quote));
   if (!HEX_SHA256_RE.test(params.accept.quoteDigest) || params.accept.quoteDigest !== expectedDigest) {
     throw new Error('XLN_SDK_OTC_QUOTE_DIGEST_MISMATCH');
@@ -328,9 +331,17 @@ export const verifyOtcAccept = async (params: {
   if (params.accept.quoteId !== params.quote.quoteId) throw new Error('XLN_SDK_OTC_QUOTE_ID_MISMATCH');
   if (params.accept.takerEntityId !== params.quote.takerEntityId) throw new Error('XLN_SDK_OTC_TAKER_MISMATCH');
   if (params.accept.makerEntityId !== params.quote.makerEntityId) throw new Error('XLN_SDK_OTC_MAKER_MISMATCH');
-  if (params.accept.acceptedAtMs > params.quote.expiresAtMs) throw new Error('XLN_SDK_OTC_QUOTE_EXPIRED');
-  if (params.accept.minReceiveMinor <= 0n || params.accept.minReceiveMinor > params.quote.buyAmountMinor) {
+  if (acceptedAtMs < params.quote.issuedAtMs) throw new Error('XLN_SDK_OTC_ACCEPTED_BEFORE_ISSUE');
+  if (acceptedAtMs > params.quote.expiresAtMs) throw new Error('XLN_SDK_OTC_QUOTE_EXPIRED');
+  if (
+    typeof params.accept.minReceiveMinor !== 'bigint'
+    || params.accept.minReceiveMinor <= 0n
+    || params.accept.minReceiveMinor > params.quote.buyAmountMinor
+  ) {
     throw new Error('XLN_SDK_OTC_MIN_RECEIVE_EXCEEDS_QUOTE');
+  }
+  if (typeof params.accept.signature !== 'string' || !params.accept.signature.trim()) {
+    throw new Error('XLN_SDK_OTC_SIGNATURE_EMPTY');
   }
   const expectedMessage = buildOtcAcceptMessage(params.accept);
   if (params.accept.message !== expectedMessage) throw new Error('XLN_SDK_OTC_ACCEPT_MESSAGE_TAMPERED');
