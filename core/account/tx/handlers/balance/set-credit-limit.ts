@@ -8,6 +8,7 @@
 
 import type { AccountTx } from '../../../../types/account';
 import type { AccountDraftState } from '../../../state/account-state-draft';
+import { TOKENS } from '../../../../config/constants';
 import { UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
 import { commitDeltaDraft, createDeltaDraft } from '../../delta-utils';
 import type { ApplyAccountTxResult } from '../../apply-types';
@@ -21,6 +22,12 @@ export function handleSetCreditLimit(
   const { tokenId, amount } = accountTx.data;
   const events: string[] = [];
 
+  if (!Number.isSafeInteger(tokenId) || tokenId < 0 || tokenId > TOKENS.MAX_TOKEN_ID) {
+    return accountTxValidationRejected(`Invalid tokenId for credit limit: ${String(tokenId)}`, events);
+  }
+  if (typeof amount !== 'bigint') {
+    return accountTxValidationRejected(`Credit limit must be a bigint: ${String(amount)}`, events);
+  }
   if (amount < 0n) {
     return accountTxValidationRejected(`Credit limit cannot be negative: ${amount}`, events);
   }
