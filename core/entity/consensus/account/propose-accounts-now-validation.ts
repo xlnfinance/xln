@@ -31,15 +31,29 @@ const MAX_COUNTERPARTY_ID_LENGTH = 256;
  * An adversarial peer that forges the list can therefore only ask for retained
  * proposals it was already owed; it can neither mint nor alter one.
  */
+const safeLabel = (value: unknown): string => {
+  if (typeof value === 'string') return value;
+  if (value === null) return 'null';
+  return typeof value;
+};
+
 export const assertProposeAccountsNowMatchesState = (
   state: EntityState,
   tx: ProposeAccountsNowTx,
 ): void => {
+  if (!tx || typeof tx !== 'object' || !tx.data || typeof tx.data !== 'object' || Array.isArray(tx.data)) {
+    throw new Error('PROPOSE_ACCOUNTS_NOW_INVALID_PAYLOAD:data');
+  }
   const proposerSignerId = getEntityLeaderState(state).activeValidatorId;
-  if (!proposerSignerId || proposerSignerId.toLowerCase() !== tx.data.proposerSignerId.toLowerCase()) {
+  const rawProposerSignerId = (tx.data as { proposerSignerId?: unknown }).proposerSignerId;
+  if (
+    !proposerSignerId ||
+    typeof rawProposerSignerId !== 'string' ||
+    proposerSignerId.toLowerCase() !== rawProposerSignerId.toLowerCase()
+  ) {
     throw new Error('PROPOSE_ACCOUNTS_NOW_PROPOSER_MISMATCH');
   }
-  const { version, counterparties } = tx.data;
+  const { version, counterparties } = tx.data as { version?: unknown; counterparties?: unknown };
   if (
     version !== 1 ||
     !Array.isArray(counterparties) ||
@@ -51,14 +65,19 @@ export const assertProposeAccountsNowMatchesState = (
     );
   }
   let previous = '';
-  for (const counterparty of counterparties) {
+  for (let i = 0; i < counterparties.length; i++) {
+    if (!(i in counterparties)) {
+      throw new Error(`PROPOSE_ACCOUNTS_NOW_COUNTERPARTY_INVALID:hole:${i}`);
+    }
+    const counterparty: unknown = counterparties[i];
     if (
       typeof counterparty !== 'string' ||
       counterparty.length === 0 ||
       counterparty.length > MAX_COUNTERPARTY_ID_LENGTH ||
+      counterparty !== counterparty.trim() ||
       counterparty !== counterparty.toLowerCase()
     ) {
-      throw new Error(`PROPOSE_ACCOUNTS_NOW_COUNTERPARTY_INVALID:${String(counterparty)}`);
+      throw new Error(`PROPOSE_ACCOUNTS_NOW_COUNTERPARTY_INVALID:${safeLabel(counterparty)}`);
     }
     if (previous !== '' && compareStableText(previous, counterparty) >= 0) {
       throw new Error(`PROPOSE_ACCOUNTS_NOW_ORDER_INVALID:${previous}:${counterparty}`);
