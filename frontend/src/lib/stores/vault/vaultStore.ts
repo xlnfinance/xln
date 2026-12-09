@@ -1067,19 +1067,15 @@ async function buildOrRestoreRuntimeEnv(runtime: Runtime, xln: XLNModule): Promi
   }
 
   if (env && (!env.state.jReplicas || env.state.jReplicas.size === 0)) {
-    if (!restoredFromTower) {
-      throw new Error(
-        `[VaultStore] Strict restore failed for ${runtime.id.slice(0, 12)}: restored env missing jReplicas`,
-      );
-    }
-    errorLog.log('Restored env missing J-replicas; retrying tower restore before local re-import', 'Runtime Restore', {
-      runtimeId: runtime.id,
-    });
-    env = null;
-    if (!restoredFromTower) {
-      await restoreFromTower('invalid_local_env');
-      persistRuntimeMetadataIfChanged();
-    }
+    const source = restoredFromTower ? 'tower-restored' : 'restored';
+    errorLog.log(
+      `[VaultStore] Strict restore failed for ${runtime.id.slice(0, 12)}: ${source} env missing jReplicas`,
+      'Runtime Restore',
+      { runtimeId: runtime.id, restoredFromTower },
+    );
+    throw new Error(
+      `[VaultStore] Strict restore failed for ${runtime.id.slice(0, 12)}: ${source} env missing jReplicas`,
+    );
   }
 
   const hasLiveJAdapter = (targetEnv: RuntimeReplica | null): boolean => {
