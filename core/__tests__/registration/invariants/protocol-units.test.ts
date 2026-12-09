@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { toEntityId, isValidEntityId } from '../../../protocol/identity';
-import { asTokenId , toUnixMs, toUnixS, unixMsToUnixSFloor, unixSToUnixMs } from '../../../protocol/units';
+import { asTokenId, exclusiveUnixMsBigIntToUnixS, toUnixMs, toUnixS, toUsdMarketCapTicks, toUsdPriceTicks, unixMsToUnixSFloor, unixSToUnixMs } from '../../../protocol/units';
 import { crossJDeadlines } from '../../../extensions/cross-j/deadlines';
 
 test('EntityId boundary refuses aliases and noncanonical case before branding', () => {
@@ -28,4 +28,17 @@ test('Unix unit conversion preserves floor semantics and rejects overflow', () =
 test('TokenId boundary has the same uint16 range as Rust', () => {
   for (const id of [0, 1, 65535]) expect(asTokenId(id)).toBe(id);
   expect(() => asTokenId(65536)).toThrow('ACCOUNT_TX_TOKEN_ID_INVALID');
+});
+
+test('BigInt USD tick and exclusiveUnixMs boundaries reject non-bigint values', () => {
+  for (const invalid of [undefined, null, NaN, 1, '1', 0n, -5n]) {
+    expect(() => toUsdPriceTicks(invalid as unknown as bigint)).toThrow('PROTOCOL_USD_PRICE_TICKS_INVALID:');
+    expect(() => toUsdMarketCapTicks(invalid as unknown as bigint)).toThrow('PROTOCOL_USD_MARKET_CAP_TICKS_INVALID:');
+  }
+  expect(toUsdPriceTicks(1n)).toBe(1n);
+  expect(toUsdMarketCapTicks(1n)).toBe(1n);
+  for (const invalid of [undefined, null, 2000, '2000', 0n, 1000n]) {
+    expect(() => exclusiveUnixMsBigIntToUnixS(invalid as unknown as bigint, 'DEADLINE_INVALID')).toThrow('DEADLINE_INVALID');
+  }
+  expect(exclusiveUnixMsBigIntToUnixS(2001n, 'DEADLINE_INVALID')).toBe(2);
 });
