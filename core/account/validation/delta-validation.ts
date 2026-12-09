@@ -91,7 +91,14 @@ export const validateAccountDeltas = (deltas: unknown, source = 'unknown'): Map<
           tokenId,
         );
       }
-      result.set(tokenId, validateDelta(delta, `${source}.Map[${tokenId}]`));
+      const validated = validateDelta(delta, `${source}.Map[${tokenId}]`);
+      if (validated.tokenId !== tokenId) {
+        throw new TypeSafetyViolationError(
+          `ACCOUNT_DELTAS_TOKEN_ID_MISMATCH: ${source}.Map[${tokenId}] delta.tokenId (${validated.tokenId}) does not match key (${tokenId})`,
+          delta,
+        );
+      }
+      result.set(tokenId, validated);
     }
     return result;
   }
@@ -111,7 +118,14 @@ export const validateAccountDeltas = (deltas: unknown, source = 'unknown'): Map<
         tokenIdText,
       );
     }
-    result.set(tokenId, validateDelta(delta, `${source}.Object[${tokenId}]`));
+    const validated = validateDelta(delta, `${source}.Object[${tokenId}]`);
+    if (validated.tokenId !== tokenId) {
+      throw new TypeSafetyViolationError(
+        `ACCOUNT_DELTAS_TOKEN_ID_MISMATCH: ${source}.Object[${tokenId}] delta.tokenId (${validated.tokenId}) does not match key (${tokenId})`,
+        delta,
+      );
+    }
+    result.set(tokenId, validated);
   }
   return result;
 };
