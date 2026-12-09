@@ -15,6 +15,9 @@ export function formatTokenAmount(tokenId: number, amount: bigint | null | undef
   if (amount === null || amount === undefined) {
     throw haltRuntimeFailure('TOKEN_AMOUNT_MISSING', `TOKEN_AMOUNT_MISSING:${tokenId}`);
   }
+  if (typeof amount !== 'bigint') {
+    throw haltRuntimeFailure('TOKEN_AMOUNT_INVALID', `TOKEN_AMOUNT_INVALID:${tokenId}`);
+  }
 
   const tokenInfo = getTokenInfo(tokenId);
   const formattedAmount = formatUnits(amount, tokenInfo.decimals);
@@ -26,6 +29,9 @@ export function formatTokenAmount(tokenId: number, amount: bigint | null | undef
  * Converts human-readable amounts to BigInt base units
  */
 export function parseTokenAmount(tokenId: number, humanAmount: string): bigint {
+  if (typeof humanAmount !== 'string' || humanAmount.trim().length === 0) {
+    throw haltRuntimeFailure('TOKEN_AMOUNT_INVALID', `TOKEN_AMOUNT_INVALID:${tokenId}`);
+  }
   const tokenInfo = getTokenInfo(tokenId);
-  return parseUnits(humanAmount, tokenInfo.decimals);
+  return parseUnits(humanAmount.trim(), tokenInfo.decimals);
 }
