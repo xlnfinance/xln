@@ -66,12 +66,16 @@ export const toAccountHeight = (value: number): AccountHeight =>
   requireCoordinate(value, 'PROTOCOL_ACCOUNT_HEIGHT_INVALID') as AccountHeight;
 
 export const toUsdPriceTicks = (value: bigint): UsdPriceTicks => {
-  if (value <= 0n) throw new Error(`PROTOCOL_USD_PRICE_TICKS_INVALID:${value}`);
+  if (typeof value !== 'bigint' || value <= 0n) {
+    throw new Error(`PROTOCOL_USD_PRICE_TICKS_INVALID:${String(value)}`);
+  }
   return value as UsdPriceTicks;
 };
 
 export const toUsdMarketCapTicks = (value: bigint): UsdMarketCapTicks => {
-  if (value <= 0n) throw new Error(`PROTOCOL_USD_MARKET_CAP_TICKS_INVALID:${value}`);
+  if (typeof value !== 'bigint' || value <= 0n) {
+    throw new Error(`PROTOCOL_USD_MARKET_CAP_TICKS_INVALID:${String(value)}`);
+  }
   return value as UsdMarketCapTicks;
 };
 
@@ -94,6 +98,9 @@ export const exclusiveUnixMsBigIntToUnixS = (
   value: bigint,
   invalidCode: string,
 ): UnixS => {
+  if (typeof value !== 'bigint') {
+    throw new Error(invalidCode);
+  }
   const seconds = (value - 1n) / 1_000n;
   if (seconds <= 0n || seconds > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new Error(invalidCode);
