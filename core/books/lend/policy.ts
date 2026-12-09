@@ -109,6 +109,7 @@ const bankTermsForAccount = (state: EntityState, account: AccountReplica, tokenI
 export const bankSavingsAdmissionError = (state: EntityState, account: AccountReplica, tx: AccountTx, now: number): string | undefined => {
   if (tx.type !== 'lending_fund' || tx.data.hubEntityId !== state.entityId) return undefined;
   if (state.lending?.savings.has(tx.data.positionId)) return 'LENDING_POSITION_ALREADY_EXISTS';
+  if (!Number.isFinite(now) || now < 0) return 'LENDING_BANK_TERMS_UNAVAILABLE';
   const terms = bankTermsForAccount(state, account, tx.data.tokenId, tx.data.termId);
   if (!terms || terms.expiresAt <= now) return 'LENDING_BANK_TERMS_UNAVAILABLE';
   if (terms.savingsInterestBps !== tx.data.interestBps) return 'LENDING_SAVINGS_RATE_NOT_APPROVED';
@@ -120,10 +121,12 @@ export const approvedLendingDraw = (
   request: Extract<AccountTx, { type: 'lending_borrow_request' }>['data'], now: number,
 ): { ok: true; approval: LendingFacility; interestBps: number; lateMs: number } | { ok: false; reason: string } => {
   if (request.termId === 'demand') return { ok: false, reason: 'loan requires a fixed term' };
+  if (!Number.isFinite(now) || now < 0) return { ok: false, reason: 'bank clock invalid' };
+  if (typeof request.amount !== 'bigint' || request.amount <= 0n) return { ok: false, reason: 'loan amount must be positive' };
   const terms = bankTermsForAccount(state, account, request.tokenId, request.termId);
   if (!terms || terms.expiresAt <= now) return { ok: false, reason: 'bank terms unavailable' };
-  if (terms.loanInterestBps > request.maxInterestBps) return { ok: false, reason: 'bank rate exceeds requested maximum' };
-  if (terms.loanLateMs > request.maxLateMs) return { ok: false, reason: 'bank late-interest window exceeds requested maximum' };
+  if (!Number.isFinite(request.maxInterestBps) || terms.loanInterestBps > request.maxInterestBps) return { ok: false, reason: 'bank rate exceeds requested maximum' };
+  if (!Number.isFinite(request.maxLateMs) || terms.loanLateMs > request.maxLateMs) return { ok: false, reason: 'bank late-interest window exceeds requested maximum' };
   const approval = state.lending?.facilities?.get(lendingFacilityKey(borrower, request.tokenId, request.termId));
   if (!approval || approval.expiresAt <= now || approval.maxPrincipal === 0n) return { ok: false, reason: 'no active bank approval' };
   const domain = account.state.domain;
