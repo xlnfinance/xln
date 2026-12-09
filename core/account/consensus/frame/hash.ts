@@ -34,12 +34,16 @@ export function getAccountFrameStructuralError(
   frame: AccountFrame,
   currentTimestamp?: number,
 ): string {
+  if (!frame || typeof frame !== 'object') return 'frame is invalid';
   if (!Number.isSafeInteger(frame.height) || frame.height < 0) return `height ${frame.height} is invalid`;
   if (!Number.isSafeInteger(frame.jHeight) || frame.jHeight < 0) {
     return `jHeight ${String(frame.jHeight)} is invalid`;
   }
   if (!Number.isSafeInteger(frame.timestamp) || frame.timestamp < 0) {
     return `timestamp ${String(frame.timestamp)} is invalid`;
+  }
+  if (!Array.isArray(frame.accountTxs)) {
+    return 'accountTxs is not an array';
   }
   if (frame.accountTxs.length > MAX_ACCOUNT_FRAME_TXS) {
     return `tx count ${frame.accountTxs.length} > ${MAX_ACCOUNT_FRAME_TXS}`;
