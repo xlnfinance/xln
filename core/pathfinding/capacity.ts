@@ -1,5 +1,7 @@
 /** Read already-canonical BigInt capacities from a parsed gossip profile. */
 
+const MAX_TOKEN_ID = 0xffff;
+
 type TokenCapacityLike = {
   inCapacity: bigint;
   outCapacity: bigint;
@@ -11,19 +13,44 @@ type TokenCapContainer =
   | null
   | undefined;
 
+const isValidTokenId = (tokenId: unknown): tokenId is number =>
+  typeof tokenId === 'number' &&
+  Number.isSafeInteger(tokenId) &&
+  tokenId >= 0 &&
+  tokenId <= MAX_TOKEN_ID;
+
+const isValidCapacity = (
+  value: unknown,
+): value is { inCapacity: bigint; outCapacity: bigint } => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate['inCapacity'] === 'bigint' &&
+    typeof candidate['outCapacity'] === 'bigint' &&
+    candidate['inCapacity'] >= 0n &&
+    candidate['outCapacity'] >= 0n
+  );
+};
+
 export const getTokenCapacity = (
   tokenCapacities: TokenCapContainer,
   tokenId: number
 ): { inCapacity: bigint; outCapacity: bigint } | null => {
-  if (!tokenCapacities) return null;
+  if (!tokenCapacities || typeof tokenCapacities !== 'object' || Array.isArray(tokenCapacities)) {
+    return null;
+  }
+  if (!isValidTokenId(tokenId)) return null;
 
-  let raw: TokenCapacityLike;
+  const key = String(tokenId);
+  let raw: unknown;
   if (tokenCapacities instanceof Map) {
-    raw = tokenCapacities.get(tokenId) ?? tokenCapacities.get(String(tokenId));
+    raw = tokenCapacities.get(tokenId) ?? tokenCapacities.get(key);
   } else {
-    raw = tokenCapacities[String(tokenId)] ?? tokenCapacities[tokenId];
+    raw = Object.prototype.hasOwnProperty.call(tokenCapacities, key)
+      ? tokenCapacities[key]
+      : undefined;
   }
 
-  if (!raw) return null;
-  return raw;
+  if (!isValidCapacity(raw)) return null;
+  return { inCapacity: raw.inCapacity, outCapacity: raw.outCapacity };
 };
