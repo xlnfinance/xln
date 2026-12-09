@@ -22,9 +22,9 @@ export function calculateRequiredInboundForDesiredForward(
   baseFee: bigint,
 ): bigint {
   if (
-    desiredForwardAmount <= 0n
+    typeof desiredForwardAmount !== 'bigint' || desiredForwardAmount <= 0n
     || !Number.isSafeInteger(feePPM) || feePPM < 0 || feePPM >= 1_000_000
-    || baseFee < 0n
+    || typeof baseFee !== 'bigint' || baseFee < 0n
   ) {
     throw new Error('HTLC_QUOTE_FEE_INVALID');
   }
@@ -75,6 +75,9 @@ export function calculateHopTimelock(
   hopIndex: number,  // 0 = Alice (first), 1 = Hub, 2 = Bob
   chainId?: number,
 ): bigint {
+  if (typeof baseTimelock !== 'bigint' || baseTimelock < 0n) {
+    throw new Error('HTLC_BASE_TIMELOCK_INVALID');
+  }
   if (!Number.isSafeInteger(hopIndex) || hopIndex < 0) {
     throw new Error(`HTLC_HOP_INDEX_INVALID:${hopIndex}`);
   }
@@ -82,6 +85,9 @@ export function calculateHopTimelock(
   // Source owns the full window. Each actual forward applies exactly one
   // delta; pre-reducing by the route tail here would charge every hop twice.
   const reduction = BigInt(hopIndex) * BigInt(minTimelockDeltaMs);
+  if (reduction > baseTimelock) {
+    throw new Error(`HTLC_TIMELOCK_UNDERFLOW:${baseTimelock}:${reduction}`);
+  }
   return baseTimelock - reduction;
 }
 
@@ -100,6 +106,14 @@ export function calculateHopRevealHeight(
   blockTimeMs: number | undefined,
   chainId?: number,
 ): number {
+  if (
+    !Number.isSafeInteger(baseHeight) || baseHeight < 0
+    || !Number.isSafeInteger(hopIndex) || hopIndex < 0
+    || !Number.isSafeInteger(totalHops) || totalHops < 0
+    || hopIndex > totalHops
+  ) {
+    throw new Error(`HTLC_REVEAL_HEIGHT_INVALID:${baseHeight}:${hopIndex}:${totalHops}`);
+  }
   return baseHeight
     + (totalHops - hopIndex) * paymentRevealHeightDeltaBlocks(blockTimeMs, chainId);
 }
