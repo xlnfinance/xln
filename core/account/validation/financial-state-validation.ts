@@ -90,8 +90,18 @@ const validatePullBinding = (value: unknown, context: string): void => {
   for (const name of ['cumulativeFillRatio', 'fillSeq', 'claimedRatio']) {
     if (binding[name] !== undefined) requireBoundaryInteger(binding[name], `${context}.${name}`);
   }
-  for (const name of ['fillNumerator', 'fillDenominator', 'filledSourceAmount', 'filledTargetAmount', 'sourceClaimed', 'targetClaimed']) {
+  if (binding['fillDenominator'] !== undefined) {
+    requireAmount(binding['fillDenominator'], `${context}.fillDenominator`, false);
+  }
+  for (const name of ['fillNumerator', 'filledSourceAmount', 'filledTargetAmount', 'sourceClaimed', 'targetClaimed']) {
     if (binding[name] !== undefined) requireAmount(binding[name], `${context}.${name}`, true);
+  }
+  if (
+    typeof binding['fillNumerator'] === 'bigint' &&
+    typeof binding['fillDenominator'] === 'bigint' &&
+    binding['fillNumerator'] > binding['fillDenominator']
+  ) {
+    corrupt(context, 'fillNumerator exceeds fillDenominator');
   }
 };
 
@@ -131,7 +141,12 @@ const validateWithdrawal = (key: unknown, value: unknown, context: string): void
   requireAssetAmount(withdrawal['amount'], `${context}.amount`);
   requireBoundaryInteger(withdrawal['requestedAt'], `${context}.requestedAt`);
   if (withdrawal['direction'] !== 'outgoing' && withdrawal['direction'] !== 'incoming') corrupt(context, 'direction is invalid');
-  if (!['pending', 'approved', 'rejected', 'timed_out'].includes(String(withdrawal['status']))) corrupt(context, 'status is invalid');
+  if (
+    typeof withdrawal['status'] !== 'string' ||
+    !['pending', 'approved', 'rejected', 'timed_out'].includes(withdrawal['status'])
+  ) {
+    corrupt(context, 'status is invalid');
+  }
   if (withdrawal['signature'] !== undefined) validateString(withdrawal['signature'], `${context}.signature`);
 };
 
