@@ -49,12 +49,20 @@ export const assertInt512 = (value: bigint, label: string): bigint =>
 const tupleValues = (value: unknown, names: readonly string[], label: string): unknown[] => {
   if (Array.isArray(value)) {
     if (value.length !== names.length) throw new Error(`ABI_MONEY_TUPLE_LENGTH:${label}`);
-    if (Object.keys(value).some((key, index) => key !== String(index))) {
+    const keys = Object.keys(value);
+    if (
+      keys.length !== names.length ||
+      keys.some((key, index) => key !== String(index)) ||
+      Object.getOwnPropertySymbols(value).length > 0
+    ) {
       throw new Error(`ABI_MONEY_TUPLE_FIELDS:${label}`);
     }
     return value;
   }
   const tuple = requireBoundaryRecord(value, `ABI_MONEY_TUPLE:${label}`);
+  if (Object.getOwnPropertySymbols(tuple).length > 0) {
+    throw new Error(`ABI_MONEY_TUPLE_FIELDS:${label}`);
+  }
   requireExactBoundaryKeys(tuple, names, [], `ABI_MONEY_TUPLE_FIELDS:${label}`);
   return names.map(name => tuple[name]);
 };
