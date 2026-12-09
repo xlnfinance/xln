@@ -50,3 +50,13 @@ test('validateAccountDeltas rejects omitted hold fields instead of restoring cap
     'rightHold cannot be null/undefined',
   );
 });
+
+test('validateAccountDeltas rejects Map or object entries whose key disagrees with delta.tokenId', () => {
+  expect(() =>
+    validateAccountDeltas(new Map([[1, createDefaultDelta(2)]]), 'map-mismatch-test'),
+  ).toThrow('ACCOUNT_DELTAS_TOKEN_ID_MISMATCH');
+
+  expect(() =>
+    validateAccountDeltas({ 1: createDefaultDelta(2) }, 'object-mismatch-test'),
+  ).toThrow('ACCOUNT_DELTAS_TOKEN_ID_MISMATCH');
+});
