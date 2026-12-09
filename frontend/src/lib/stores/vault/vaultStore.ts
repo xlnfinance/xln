@@ -1,3 +1,4 @@
+import { planSignerEntityReconciliation } from './signerReconcile';
 import { assertDemoNetwork } from '#lib/config/demo-accounts.ts';
 import { closeRuntimeSession, suspendRuntimeActivity } from '#lib/security/runtimeSession.ts';
 import { hasPasswordVault, removePasswordVault } from '#lib/security/passwordVault.ts';
@@ -1023,18 +1024,6 @@ async function buildOrRestoreRuntimeEnv(runtime: Runtime, xln: XLNModule): Promi
     }
   };
 
-  for (const signer of runtime.signers || []) {
-    if (!signer?.address) continue;
-    const canonicalEntityId = String(xln.generateLazyEntityId([signer.address], 1n)).toLowerCase();
-    if (normalizeEntityId(signer.entityId) === canonicalEntityId) continue;
-    signer.entityId = canonicalEntityId;
-    signerMetadataChanged = true;
-    errorLog.log(
-      `[VaultStore] Canonical signer/entity mismatch detected for ${signer.address.slice(0, 10)}; forcing lazy entity ${canonicalEntityId.slice(0, 12)} without deleting persisted runtime`,
-      'Runtime Restore',
-      { runtimeId: runtime.id, signerAddress: signer.address, canonicalEntityId },
-    );
-  }
 
   try {
     if (xln.loadEnvFromDB) {
@@ -1059,8 +1048,6 @@ async function buildOrRestoreRuntimeEnv(runtime: Runtime, xln: XLNModule): Promi
   if (!env) {
     await restoreFromTower('missing_local_env');
   }
-
-  persistRuntimeMetadataIfChanged();
 
   if (!env) {
     throw new Error(`[VaultStore] Strict restore failed for ${runtime.id.slice(0, 12)}: persisted env missing`);
@@ -1100,27 +1087,45 @@ async function buildOrRestoreRuntimeEnv(runtime: Runtime, xln: XLNModule): Promi
     return false;
   };
 
-  if (env && !restoredFromTower) {
-    for (const signer of runtime.signers || []) {
-      if (!signer?.entityId) continue;
-      if (!hasEntityReplica(signer.entityId)) {
-        const restoredEntityKeys = env.state.eReplicas ? Array.from(env.state.eReplicas.keys()).map(key => String(key)) : [];
-        errorLog.log(
-          `[VaultStore] Strict restore failed for ${runtime.id.slice(0, 12)}: missing restored entity ${signer.entityId.slice(0, 12)}`,
-          'Runtime Restore',
-          {
-            runtimeId: runtime.id,
-            signerEntityId: signer.entityId,
-            restoredEntityKeys,
-            replayMeta: getReplayMeta(env),
-          },
-        );
-        throw new Error(
-          `[VaultStore] Strict restore failed for ${runtime.id.slice(0, 12)}: missing restored entity ${signer.entityId.slice(0, 12)}`,
-        );
-      }
-    }
+  const signers = runtime.signers || [];
+  const plan = planSignerEntityReconciliation(
+    signers,
+    address => String(xln.generateLazyEntityId([address], 1n)).toLowerCase(),
+    hasEntityReplica,
+    { strictCheck: Boolean(env && !restoredFromTower) },
+  );
+
+  if (plan.missing.length > 0) {
+    const firstMissing = plan.missing[0]!;
+    const restoredEntityKeys = env?.state.eReplicas ? Array.from(env.state.eReplicas.keys()).map(key => String(key)) : [];
+    errorLog.log(
+      `[VaultStore] Strict restore failed for ${runtime.id.slice(0, 12)}: missing restored entity ${firstMissing.entityId.slice(0, 12)}`,
+      'Runtime Restore',
+      {
+        runtimeId: runtime.id,
+        signerEntityId: firstMissing.entityId,
+        restoredEntityKeys,
+        replayMeta: env ? getReplayMeta(env) : undefined,
+      },
+    );
+    throw new Error(
+      `[VaultStore] Strict restore failed for ${runtime.id.slice(0, 12)}: missing restored entity ${firstMissing.entityId.slice(0, 12)}`,
+    );
   }
+
+  for (const update of plan.updates) {
+    const signer = signers[update.index];
+    if (!signer) continue;
+    signer.entityId = update.nextEntityId;
+    signerMetadataChanged = true;
+    errorLog.log(
+      `[VaultStore] Canonical signer/entity mismatch detected for ${update.address.slice(0, 10)}; switching to lazy entity ${update.nextEntityId.slice(0, 12)} after verifying restored replica`,
+      'Runtime Restore',
+      { runtimeId: runtime.id, signerAddress: update.address, canonicalEntityId: update.nextEntityId },
+    );
+  }
+
+  persistRuntimeMetadataIfChanged();
 
   const baseOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://xln.finance';
   const jurisdictions = await fetchJurisdictions(baseOrigin);
