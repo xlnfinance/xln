@@ -85,4 +85,48 @@ describe('routing profile index', () => {
       10n,
     )).toThrow(`HTLC_PAYMENT_PROFILE_MATCH_COUNT:${BOB}:0`);
   });
+
+  test('hop capacity lookup is case-insensitive for mixed-case route IDs (mirror and own lanes)', () => {
+    const aliceHex = `0x${'ab'.repeat(32)}`;
+    const hubHex = `0x${'cd'.repeat(32)}`;
+    const bobHex = `0x${'ef'.repeat(32)}`;
+    const mirrorProfiles = [
+      userProfile(aliceHex, hubHex),
+      { ...hubProfile(), entityId: hubHex },
+      userProfile(bobHex, hubHex),
+    ];
+    const mirrorQuote = quoteHtlcPaymentRoute(
+      mirrorProfiles,
+      [aliceHex.toUpperCase(), hubHex.toUpperCase(), bobHex.toUpperCase()],
+      1,
+      100n,
+    );
+    const lowerMirrorQuote = quoteHtlcPaymentRoute(mirrorProfiles, [aliceHex, hubHex, bobHex], 1, 100n);
+    expect(mirrorQuote.senderLockAmount).toBe(lowerMirrorQuote.senderLockAmount);
+    expect(mirrorQuote.hopForwardAmounts.get(hubHex.toUpperCase())).toBe(100n);
+
+    const ownHub = {
+      ...hubProfile(),
+      entityId: hubHex,
+      accounts: [{
+        counterpartyId: bobHex,
+        domain,
+        tokenCapacities: { 1: { inCapacity: 1_000n, outCapacity: 1_000n } },
+      }],
+    };
+    const ownProfiles = [
+      userProfile(aliceHex, hubHex),
+      ownHub,
+      { ...userProfile(bobHex, hubHex), accounts: [] },
+    ];
+    const ownQuote = quoteHtlcPaymentRoute(
+      ownProfiles,
+      [aliceHex, hubHex.toUpperCase(), bobHex.toUpperCase()],
+      1,
+      100n,
+    );
+    const lowerOwnQuote = quoteHtlcPaymentRoute(ownProfiles, [aliceHex, hubHex, bobHex], 1, 100n);
+    expect(ownQuote.senderLockAmount).toBe(lowerOwnQuote.senderLockAmount);
+    expect(ownQuote.hopForwardAmounts.get(hubHex.toUpperCase())).toBe(100n);
+  });
 });

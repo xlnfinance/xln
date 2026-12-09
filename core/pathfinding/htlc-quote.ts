@@ -48,15 +48,17 @@ const hopCapacity = (
   to: string,
   tokenId: number,
 ): { outCapacity: bigint; inCapacity: bigint } => {
+  const fromLower = from.toLowerCase();
+  const toLower = to.toLowerCase();
   const own = lookupUniqueRoutingProfile(index, from).accounts
-    .find(candidate => candidate.counterpartyId.toLowerCase() === to);
+    .find(candidate => candidate.counterpartyId.toLowerCase() === toLower);
   if (own) {
     const capacity = getTokenCapacity(own.tokenCapacities, tokenId);
     if (!capacity) throw new Error(`HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED:${from}:${to}:${tokenId}`);
     return { outCapacity: capacity.outCapacity, inCapacity: capacity.inCapacity };
   }
   const mirror = lookupUniqueRoutingProfile(index, to).accounts
-    .find(candidate => candidate.counterpartyId.toLowerCase() === from);
+    .find(candidate => candidate.counterpartyId.toLowerCase() === fromLower);
   if (!mirror) throw new Error(`HTLC_PAYMENT_PROFILE_ACCOUNT_MISSING:${from}:${to}`);
   const capacity = getTokenCapacity(mirror.tokenCapacities, tokenId);
   if (!capacity) throw new Error(`HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED:${from}:${to}:${tokenId}`);
