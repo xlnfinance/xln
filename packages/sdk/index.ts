@@ -119,6 +119,9 @@ export const parseInvoiceLink = (invoiceUrl: string): XlnParsedInvoice => {
     queryPart = parsed.search.startsWith('?') ? parsed.search.slice(1) : parsed.search;
   } else {
     const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error(`XLN_SDK_ORIGIN_PROTOCOL_INVALID:${parsed.protocol}`);
+    }
     const fragment = parsed.hash.startsWith('#') ? parsed.hash.slice(1) : parsed.hash;
     if (!fragment.toLowerCase().startsWith('pay/')) {
       throw new Error('XLN_SDK_INVOICE_FRAGMENT_INVALID');
@@ -159,14 +162,14 @@ export const parseInvoiceLink = (invoiceUrl: string): XlnParsedInvoice => {
   }
   const description = query.get('desc')?.trim();
   const jurisdictionId = query.get('jId')?.trim();
-  if (jurisdictionId && jurisdictionId.length > 64) {
+  if (jurisdictionId && (jurisdictionId.length > 64 || /[\r\n\t]/.test(jurisdictionId))) {
     throw new Error(`XLN_SDK_JURISDICTION_ID_INVALID:${jurisdictionId}`);
   }
   const recipientUserId = query.get('u')?.trim();
   if (recipientUserId && !USER_ID_RE.test(recipientUserId)) {
     throw new Error(`XLN_SDK_RECIPIENT_USER_INVALID:${recipientUserId}`);
   }
-  if (recipientUserId && description && /(^|[ |])uid:/.test(description)) {
+  if (recipientUserId && description && /(^|[\s|])uid:/.test(description)) {
     throw new Error('XLN_SDK_DESCRIPTION_CONTAINS_UID');
   }
   return {
