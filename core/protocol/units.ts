@@ -32,17 +32,26 @@ export type UsdMarketCapTicks = bigint & { readonly [UsdMarketCapTicksBrand]: ty
 
 // Token zero is representable in the uint16 protocol domain; individual actions
 // may require a positive asset id. Range validation belongs to this constructor.
+const formatUnitValue = (value: unknown): string => {
+  if (typeof value === 'symbol') return value.toString();
+  try {
+    return String(value);
+  } catch {
+    return '[unprintable]';
+  }
+};
+
 const isTokenId = (value: unknown): value is TokenId =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= MAX_TOKEN_ID;
 
 export const asTokenId = (value: unknown, code = 'ACCOUNT_TX_TOKEN_ID_INVALID'): TokenId => {
-  if (!isTokenId(value)) throw new Error(`${code}:${String(value)}`);
+  if (!isTokenId(value)) throw new Error(`${code}:${formatUnitValue(value)}`);
   return value;
 };
 
 const requireCoordinate = (value: number, code: string): number => {
   if (!Number.isSafeInteger(value) || value < 0) {
-    throw new Error(`${code}:${String(value)}`);
+    throw new Error(`${code}:${formatUnitValue(value)}`);
   }
   return value;
 };
@@ -66,12 +75,12 @@ export const toAccountHeight = (value: number): AccountHeight =>
   requireCoordinate(value, 'PROTOCOL_ACCOUNT_HEIGHT_INVALID') as AccountHeight;
 
 export const toUsdPriceTicks = (value: bigint): UsdPriceTicks => {
-  if (value <= 0n) throw new Error(`PROTOCOL_USD_PRICE_TICKS_INVALID:${value}`);
+  if (typeof value !== 'bigint' || value <= 0n) throw new Error(`PROTOCOL_USD_PRICE_TICKS_INVALID:${formatUnitValue(value)}`);
   return value as UsdPriceTicks;
 };
 
 export const toUsdMarketCapTicks = (value: bigint): UsdMarketCapTicks => {
-  if (value <= 0n) throw new Error(`PROTOCOL_USD_MARKET_CAP_TICKS_INVALID:${value}`);
+  if (typeof value !== 'bigint' || value <= 0n) throw new Error(`PROTOCOL_USD_MARKET_CAP_TICKS_INVALID:${formatUnitValue(value)}`);
   return value as UsdMarketCapTicks;
 };
 
@@ -82,8 +91,10 @@ export const unixMsToUnixSFloor = (value: UnixMs): UnixS =>
 export const unixSToUnixMs = (value: UnixS): UnixMs =>
   toUnixMs(value * 1_000);
 
-export const unixSToUnixMsClamped = (value: UnixS): UnixMs =>
-  value > MAX_SAFE_UNIX_S_FOR_MS ? toUnixMs(MAX_SAFE_UNIX_MS) : unixSToUnixMs(value);
+export const unixSToUnixMsClamped = (value: UnixS): UnixMs => {
+  const valid = toUnixS(value);
+  return valid > MAX_SAFE_UNIX_S_FOR_MS ? toUnixMs(MAX_SAFE_UNIX_MS) : unixSToUnixMs(valid);
+};
 
 /**
  * Convert an exclusive bigint unix-ms deadline to the greatest representable
@@ -94,6 +105,7 @@ export const exclusiveUnixMsBigIntToUnixS = (
   value: bigint,
   invalidCode: string,
 ): UnixS => {
+  if (typeof value !== 'bigint') throw new Error(invalidCode);
   const seconds = (value - 1n) / 1_000n;
   if (seconds <= 0n || seconds > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new Error(invalidCode);
