@@ -14,6 +14,7 @@
 
 const WORD = 64; // hex chars per 32-byte word
 const HEX_WORD_RE = /^[0-9a-f]{64}$/;
+const HEX_BYTES_RE = /^(?:[0-9a-f]{2})*$/;
 
 export type HankoAbiClaim = readonly [
   entityId: string,
@@ -118,13 +119,15 @@ export const encodeHankoAbi = (envelope: HankoAbiEnvelope): string => {
 class HankoAbiReader {
   constructor(private readonly hex: string) {}
 
-  /** Read the 32-byte word at byte offset `offset`; throws when out of range. */
+  /** Read the 32-byte word at byte offset `offset`; throws when out of range or non-hex. */
   word(offset: number): string {
     const start = offset * 2;
     if (!Number.isSafeInteger(offset) || offset < 0 || start + WORD > this.hex.length) {
       throw new Error(`HANKO_ABI_OUT_OF_BOUNDS:${offset}`);
     }
-    return this.hex.slice(start, start + WORD);
+    const raw = this.hex.slice(start, start + WORD);
+    if (!HEX_WORD_RE.test(raw)) throw new Error(`HANKO_ABI_WORD_INVALID:${offset}`);
+    return raw;
   }
 
   uint(offset: number): bigint {
@@ -138,14 +141,22 @@ class HankoAbiReader {
     return Number(value);
   }
 
+  /** Read a word-array element count and verify all `count` 32-byte words fit in the buffer. */
+  wordCount(offset: number): number {
+    const count = this.size(offset);
+    const byteLength = this.hex.length / 2;
+    if (offset + 32 + count * 32 > byteLength) {
+      throw new Error(`HANKO_ABI_OUT_OF_BOUNDS:${offset}`);
+    }
+    return count;
+  }
+
   bytes32(offset: number): string {
-    const word = this.word(offset);
-    if (!HEX_WORD_RE.test(word)) throw new Error(`HANKO_ABI_WORD_INVALID:${offset}`);
-    return `0x${word}`;
+    return `0x${this.word(offset)}`;
   }
 
   uintArray(offset: number): bigint[] {
-    const length = this.size(offset);
+    const length = this.wordCount(offset);
     const values: bigint[] = new Array(length);
     for (let index = 0; index < length; index += 1) values[index] = this.uint(offset + 32 * (1 + index));
     return values;
@@ -161,7 +172,9 @@ class HankoAbiReader {
     const start = (offset + 32) * 2;
     const end = start + length * 2;
     if (end > this.hex.length) throw new Error(`HANKO_ABI_OUT_OF_BOUNDS:${offset}`);
-    return `0x${this.hex.slice(start, end)}`;
+    const payload = this.hex.slice(start, end);
+    if (!HEX_BYTES_RE.test(payload)) throw new Error(`HANKO_ABI_BYTES_INVALID:${offset}`);
+    return `0x${payload}`;
   }
 }
 
@@ -173,6 +186,9 @@ class HankoAbiReader {
  * non-canonical layout.
  */
 export const decodeHankoAbi = (encoded: string): HankoAbiEnvelope => {
+  if (typeof encoded !== 'string' || !encoded.startsWith('0x') || encoded.length % 2 !== 0) {
+    throw new Error('HANKO_ABI_HEX_INVALID');
+  }
   const hex = encoded.slice(2);
   const reader = new HankoAbiReader(hex);
   const tuple = reader.size(0);
@@ -181,14 +197,14 @@ export const decodeHankoAbi = (encoded: string): HankoAbiEnvelope => {
   const claimsAt = tuple + reader.size(tuple + 64);
   const membersAt = tuple + reader.size(tuple + 96);
 
-  const placeholderCount = reader.size(placeholdersAt);
+  const placeholderCount = reader.wordCount(placeholdersAt);
   const placeholders: string[] = new Array(placeholderCount);
   for (let index = 0; index < placeholderCount; index += 1) {
     placeholders[index] = reader.bytes32(placeholdersAt + 32 * (1 + index));
   }
   const packed = reader.bytes(packedAt);
 
-  const claimCount = reader.size(claimsAt);
+  const claimCount = reader.wordCount(claimsAt);
   const claimsBase = claimsAt + 32;
   const claims: HankoAbiClaim[] = new Array(claimCount);
   for (let index = 0; index < claimCount; index += 1) {
@@ -204,7 +220,7 @@ export const decodeHankoAbi = (encoded: string): HankoAbiEnvelope => {
     ];
   }
 
-  const memberCount = reader.size(membersAt);
+  const memberCount = reader.wordCount(membersAt);
   const membersBase = membersAt + 32;
   const memberSignatures: string[] = new Array(memberCount);
   for (let index = 0; index < memberCount; index += 1) {
