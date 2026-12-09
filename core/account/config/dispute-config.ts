@@ -15,12 +15,22 @@ const HUB_RESPONSE_SECONDS = 60 * 60;
 const USER_RESPONSE_SECONDS = 24 * 60 * 60;
 const MAX_ACCOUNT_DISPUTE_SECONDS = 365 * 24 * 60 * 60;
 
-const requireResponseSeconds = (value: unknown, side: 'left' | 'right'): number => {
-  const seconds = Number(value);
-  if (!Number.isSafeInteger(seconds) || seconds < 0 || seconds > 0xffff_ffff) {
-    throw new Error(`ACCOUNT_DISPUTE_${side.toUpperCase()}_RESPONSE_SECONDS_INVALID:${String(value)}`);
+const safeDescribe = (value: unknown): string => {
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (typeof value === 'symbol') return value.toString();
+  try {
+    return String(value);
+  } catch {
+    return `[unprintable ${typeof value}]`;
   }
-  return seconds;
+};
+
+const requireResponseSeconds = (value: unknown, side: 'left' | 'right'): number => {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > 0xffff_ffff) {
+    throw new Error(`ACCOUNT_DISPUTE_${side.toUpperCase()}_RESPONSE_SECONDS_INVALID:${safeDescribe(value)}`);
+  }
+  return value;
 };
 
 /**
@@ -32,8 +42,8 @@ const requireResponseSeconds = (value: unknown, side: 'left' | 'right'): number 
  * more than one year; there is deliberately no jurisdiction-wide substitute.
  */
 export const canonicalAccountDisputeConfig = (value: AccountDisputeConfig): AccountDisputeConfig => {
-  if (!value || typeof value !== 'object') {
-    throw new Error(`ACCOUNT_DISPUTE_CONFIG_INVALID:${String(value)}`);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`ACCOUNT_DISPUTE_CONFIG_INVALID:${safeDescribe(value)}`);
   }
   const leftResponseSeconds = requireResponseSeconds(value.leftResponseSeconds, 'left');
   const rightResponseSeconds = requireResponseSeconds(value.rightResponseSeconds, 'right');
@@ -53,16 +63,15 @@ export const canonicalAccountDisputeConfig = (value: AccountDisputeConfig): Acco
  * window leaves no block in which to counter a stale-proof dispute.
  */
 export const canonicalAccountDisputeFloorSeconds = (value: unknown): number => {
-  const seconds = Number(value);
   if (
     typeof value !== 'number'
-    || !Number.isSafeInteger(seconds)
-    || seconds < 1
-    || seconds > MAX_ACCOUNT_DISPUTE_SECONDS
+    || !Number.isSafeInteger(value)
+    || value < 1
+    || value > MAX_ACCOUNT_DISPUTE_SECONDS
   ) {
-    throw new Error(`ACCOUNT_DISPUTE_FLOOR_SECONDS_INVALID:${String(value)}`);
+    throw new Error(`ACCOUNT_DISPUTE_FLOOR_SECONDS_INVALID:${safeDescribe(value)}`);
   }
-  return seconds;
+  return value;
 };
 
 export const accountDisputeOwnFloorSeconds = (
@@ -87,8 +96,11 @@ export const defaultAccountDisputeConfigForParties = (
   secondEntityId: string,
   secondIsHub: boolean,
 ): AccountDisputeConfig => {
-  const first = String(firstEntityId).trim().toLowerCase();
-  const second = String(secondEntityId).trim().toLowerCase();
+  if (typeof firstEntityId !== 'string' || typeof secondEntityId !== 'string') {
+    throw new Error('ACCOUNT_DISPUTE_PARTIES_INVALID');
+  }
+  const first = firstEntityId.trim().toLowerCase();
+  const second = secondEntityId.trim().toLowerCase();
   if (!first || !second || first === second) throw new Error('ACCOUNT_DISPUTE_PARTIES_INVALID');
   return first < second
     ? defaultAccountDisputeConfig(firstIsHub, secondIsHub)
