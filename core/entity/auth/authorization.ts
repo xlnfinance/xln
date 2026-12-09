@@ -16,13 +16,24 @@ import {
 
 const ENTITY_PROPOSAL_ACTION_DOMAIN = 'xln:entity-proposal-action:v1' as const;
 
+const safeFormatBoardValue = (value: unknown): string => {
+  if (typeof value === 'symbol') return value.toString();
+  if (typeof value === 'bigint') return `${value}n`;
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  try {
+    return String(value).slice(0, 64);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+};
+
 export const canonicalEntityBoardSignerId = (
   value: unknown,
   missingCode = 'ENTITY_BOARD_SIGNER_ID_REQUIRED',
 ): string => {
-  const signerId = String(value ?? '')
-    .trim()
-    .toLowerCase();
+  if (typeof value !== 'string') throw new Error(missingCode);
+  const signerId = value.trim().toLowerCase();
   if (!signerId) throw new Error(missingCode);
   return signerId;
 };
@@ -36,23 +47,35 @@ export const canonicalEntityBoardSignerId = (
 export const resolveCanonicalEntityBoardShares = (
   config: ConsensusConfig,
 ): Readonly<{ bySigner: ReadonlyMap<string, bigint>; total: bigint }> => {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error('ENTITY_BOARD_CONFIG_INVALID');
+  }
+  if (!Array.isArray(config.validators)) {
+    throw new Error('ENTITY_BOARD_SIZE_INVALID:not-array');
+  }
   if (config.validators.length < 1 || config.validators.length > LIMITS.MAX_VALIDATORS) {
     throw new Error(`ENTITY_BOARD_SIZE_INVALID:${config.validators.length}`);
   }
   const validators = new Set<string>();
-  for (const rawSignerId of config.validators) {
-    const signerId = canonicalEntityBoardSignerId(rawSignerId);
+  for (let index = 0; index < config.validators.length; index += 1) {
+    if (!(index in config.validators)) {
+      throw new Error('ENTITY_BOARD_SIGNER_ID_REQUIRED');
+    }
+    const signerId = canonicalEntityBoardSignerId(config.validators[index]);
     if (validators.has(signerId)) throw new Error(`ENTITY_BOARD_DUPLICATE_VALIDATOR:${signerId}`);
     validators.add(signerId);
   }
 
+  if (!config.shares || typeof config.shares !== 'object' || Array.isArray(config.shares)) {
+    throw new Error('ENTITY_BOARD_SHARES_INVALID');
+  }
   const bySigner = new Map<string, bigint>();
   for (const [rawSignerId, share] of Object.entries(config.shares)) {
     const signerId = canonicalEntityBoardSignerId(rawSignerId);
     if (bySigner.has(signerId)) throw new Error(`ENTITY_BOARD_DUPLICATE_SHARE:${signerId}`);
     if (!validators.has(signerId)) throw new Error(`ENTITY_BOARD_UNKNOWN_SHARE:${signerId}`);
     if (typeof share !== 'bigint' || share <= 0n) {
-      throw new Error(`ENTITY_BOARD_SHARE_INVALID:${signerId}:${String(share)}`);
+      throw new Error(`ENTITY_BOARD_SHARE_INVALID:${signerId}:${safeFormatBoardValue(share)}`);
     }
     bySigner.set(signerId, share);
   }
@@ -61,7 +84,7 @@ export const resolveCanonicalEntityBoardShares = (
   }
   const total = Array.from(bySigner.values()).reduce((sum, share) => sum + share, 0n);
   if (typeof config.threshold !== 'bigint' || config.threshold <= 0n || config.threshold > total) {
-    throw new Error(`ENTITY_BOARD_THRESHOLD_INVALID:${String(config.threshold)}:${total.toString()}`);
+    throw new Error(`ENTITY_BOARD_THRESHOLD_INVALID:${safeFormatBoardValue(config.threshold)}:${total.toString()}`);
   }
   return { bySigner, total };
 };
@@ -123,22 +146,30 @@ export const isSelfRuntimeContinuationOutput = (
 ): boolean => {
   const source = normalizeEntityRef(sourceEntityId);
   const target = normalizeEntityRef(targetEntityId);
-  return Boolean(
-    source &&
-    source === target &&
-    txs &&
-    txs.length > 0 &&
-    txs.every(tx => selfRuntimeContinuationTxTypes.has(tx.type)),
-  );
+  if (!source || source !== target || !Array.isArray(txs) || txs.length === 0) {
+    return false;
+  }
+  for (let index = 0; index < txs.length; index += 1) {
+    if (!(index in txs)) return false;
+    const tx = txs[index];
+    if (!tx || typeof tx !== 'object' || typeof tx.type !== 'string') return false;
+    if (!selfRuntimeContinuationTxTypes.has(tx.type)) return false;
+  }
+  return true;
 };
 
-export const isEntityProtocolTx = (tx: EntityTx): boolean => protocolTxTypes.has(tx.type);
+const hasTxType = (tx: unknown): tx is EntityTx =>
+  Boolean(tx && typeof tx === 'object' && typeof (tx as { type?: unknown }).type === 'string');
+
+export const isEntityProtocolTx = (tx: EntityTx): boolean =>
+  hasTxType(tx) && protocolTxTypes.has(tx.type);
 
 /** Security allowlist: new EntityTx variants are collective until explicitly reviewed. */
-export const isIndividualEntityCommandTx = (tx: EntityTx): boolean => individualTxTypes.has(tx.type);
+export const isIndividualEntityCommandTx = (tx: EntityTx): boolean =>
+  hasTxType(tx) && individualTxTypes.has(tx.type);
 
 export const isCollectiveEntityActionTx = (tx: EntityTx): boolean =>
-  !isEntityProtocolTx(tx) && !isIndividualEntityCommandTx(tx);
+  hasTxType(tx) && !protocolTxTypes.has(tx.type) && !individualTxTypes.has(tx.type);
 
 const assertTxBatchStructure: (txs: unknown, code: string) => asserts txs is EntityTx[] = (txs, code) => {
   if (!Array.isArray(txs) || txs.length === 0 || txs.length > LIMITS.MEMPOOL_SIZE) {
@@ -269,9 +300,7 @@ export const buildCollectiveEntityProposalTx = (proposer: string, txs: EntityTx[
 });
 
 const normalizeEntityRef = (value: unknown): string =>
-  String(value ?? '')
-    .trim()
-    .toLowerCase();
+  typeof value === 'string' ? value.trim().toLowerCase() : '';
 
 /**
  * A cross-J Runtime output that fails its route/role binding. Who caused it
