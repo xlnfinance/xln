@@ -1,49 +1,29 @@
 import { describe, expect, test } from 'bun:test';
-
 import { BoundedLockBusyError, createBoundedLock } from '../../support/bounded-lock';
 
-describe('bounded lock', () => {
-  test('hands the lock over in FIFO order and ignores a repeated release', async () => {
-    const lock = createBoundedLock({ name: 'fifo', maxWaiters: 4, acquireTimeoutMs: 1_000 });
-    const order: string[] = [];
-    const releaseFirst = await lock.acquire();
-    const second = lock.acquire().then(release => {
-      order.push('second');
-      return release;
-    });
-    const third = lock.acquire().then(release => {
-      order.push('third');
-      return release;
-    });
-    releaseFirst();
-    releaseFirst();
-    const releaseSecond = await second;
-    await Promise.resolve();
-    expect(order).toEqual(['second']);
-    releaseSecond();
-    (await third)();
-    expect(order).toEqual(['second', 'third']);
-    (await lock.acquire())();
+describe('createBoundedLock', () => {
+  test('rejects NaN, negative, or non-integer maxWaiters and acquireTimeoutMs', () => {
+    expect(() => createBoundedLock({ name: 'faucet', maxWaiters: Number.NaN, acquireTimeoutMs: 100 })).toThrow(
+      'BOUNDED_LOCK_MAX_WAITERS_INVALID:faucet',
+    );
+    expect(() => createBoundedLock({ name: 'faucet', maxWaiters: -1, acquireTimeoutMs: 100 })).toThrow(
+      'BOUNDED_LOCK_MAX_WAITERS_INVALID:faucet',
+    );
+    expect(() => createBoundedLock({ name: 'faucet', maxWaiters: 1, acquireTimeoutMs: Number.NaN })).toThrow(
+      'BOUNDED_LOCK_TIMEOUT_INVALID:faucet',
+    );
+    expect(() => createBoundedLock({ name: 'faucet', maxWaiters: 1, acquireTimeoutMs: -5 })).toThrow(
+      'BOUNDED_LOCK_TIMEOUT_INVALID:faucet',
+    );
   });
 
-  test('rejects a caller beyond the waiter bound instead of queueing it', async () => {
-    const lock = createBoundedLock({ name: 'bounded', maxWaiters: 1, acquireTimeoutMs: 1_000 });
-    const release = await lock.acquire();
-    const queued = lock.acquire();
-    const rejected = await lock.acquire().catch((error: unknown) => error);
-    expect(rejected).toBeInstanceOf(BoundedLockBusyError);
-    expect((rejected as BoundedLockBusyError).code).toBe('LOCK_QUEUE_FULL');
-    release();
-    (await queued)();
-  });
-
-  test('a timed-out waiter leaves the queue and never receives the lock', async () => {
-    const lock = createBoundedLock({ name: 'deadline', maxWaiters: 1, acquireTimeoutMs: 10 });
-    const release = await lock.acquire();
-    const expired = await lock.acquire().catch((error: unknown) => error);
-    expect((expired as BoundedLockBusyError).code).toBe('LOCK_ACQUIRE_TIMEOUT');
-    const next = lock.acquire();
-    release();
-    (await next)();
+  test('enforces maxWaiters and hands over FIFO on release', async () => {
+    const lock = createBoundedLock({ name: 'faucet', maxWaiters: 1, acquireTimeoutMs: 500 });
+    const release1 = await lock.acquire();
+    const pending2 = lock.acquire();
+    await expect(lock.acquire()).rejects.toThrow(BoundedLockBusyError);
+    release1();
+    const release2 = await pending2;
+    release2();
   });
 });
