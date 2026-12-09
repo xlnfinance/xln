@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { parseArgs, flagNumber, flagString } from '../lib/args';
+import { parseArgs, flagBool, flagNumber, flagString } from '../lib/args';
 import { parseHumanAmount } from '../lib/presentation/format';
 import { assertNoSecretArgv } from '../commands/index';
 
@@ -15,6 +15,28 @@ describe('cli args', () => {
   test('bare xln has null command', () => {
     expect(parseArgs(['bun', 'xln']).command).toBeNull();
   });
+
+  test('flagNumber rejects empty and whitespace-only strings', () => {
+    const empty = parseArgs(['bun', 'xln', 'pay', '--token', '']);
+    const spaces = parseArgs(['bun', 'xln', 'pay', '--port', '   ']);
+    expect(() => flagNumber(empty.flags, 'token', 1)).toThrow('Invalid --token:');
+    expect(() => flagNumber(spaces.flags, 'port', 8080)).toThrow('Invalid --port:');
+    expect(flagNumber({ token: '0' }, 'token', 1)).toBe(0);
+  });
+
+  test('parseArgs uses null-prototype flags and ignores prototype-polluting keys', () => {
+    const parsed = parseArgs(['bun', 'xln', 'pay', '--__proto__', 'polluted', '--constructor', 'bad', '--prototype', 'bad', '--mode', 'fast']);
+    expect(Object.getPrototypeOf(parsed.flags)).toBeNull();
+    expect(flagString(parsed.flags, '__proto__')).toBeUndefined();
+    expect(flagString(parsed.flags, 'constructor')).toBeUndefined();
+    expect(flagString(parsed.flags, 'prototype')).toBeUndefined();
+    expect(flagString(parsed.flags, 'mode')).toBe('fast');
+    const plain: Record<string, string | boolean> = {};
+    expect(flagString(plain, 'toString', 'fallback')).toBe('fallback');
+    expect(flagBool(plain, 'toString')).toBe(false);
+    expect(flagNumber(plain, 'toString', 7)).toBe(7);
+  });
+
 
   test('rejects every retired secret argv form before parsing', () => {
     for (const arg of ['--passphrase', '--passphrase=secret', '-p', '-p=secret', '--mnemonic', '--mnemonic=words', '--bv-pass=secret']) {
