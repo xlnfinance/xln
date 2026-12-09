@@ -7,7 +7,8 @@ test(
   async ({ page }) => {
     test.setTimeout(60_000);
     const wallet = await enterStack(page);
-    // Wait for runtime and initial jurisdiction history before capturing idle baseline.
+    // Wait for onboarding, initial jurisdiction history, and empty mempools before capturing idle baseline.
+    await expect(page.getByTestId('home-faucet')).toBeEnabled({ timeout: 20_000 });
     await expect
       .poll(
         () =>
@@ -16,9 +17,16 @@ test(
               __xln?: { env(): import('../../core/node/api/public/runtime-module').RuntimeReplica };
             }).__xln?.env();
             if (!env || env.state.eReplicas.size === 0) return false;
-            return [...env.state.eReplicas.values()].every(r => Boolean(r.jHistory));
+            if ((env.runtimeMempool?.entityInputs.length ?? 0) !== 0) return false;
+            if ((env.runtimeMempool?.runtimeTxs.length ?? 0) !== 0) return false;
+            return [...env.state.eReplicas.values()].every(
+              r =>
+                Boolean(r.jHistory) &&
+                r.mempool.length === 0 &&
+                [...r.state.accounts.values()].every(a => !a.pendingFrame && a.mempool.length === 0),
+            );
           }),
-        { timeout: 15_000, intervals: [100, 250, 500] },
+        { timeout: 20_000, intervals: [100, 250, 500] },
       )
       .toBe(true);
     const baseline = await page.evaluate(() => {

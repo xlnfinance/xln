@@ -465,14 +465,15 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
       const pastTermDeadline = index % 2 === 1;
       const covenantId = `loan-00000000000000${String(index + 10)}`;
       const termMs = pastTermDeadline ? 30_000 : 120_000;
+      const openedAt = pastTermDeadline ? (nowSec - 60) * 1000 : nowSec * 1000;
       const covenant = {
         kind: 'loan' as const,
         tokenId: 1,
         creditorIsLeft,
         principal: 40n + rng.below(160n),
         interestBps: 500 + Number(rng.below(2_000n)),
-        openedAt: nowSec * 1000,
-        accruedAt: nowSec * 1000,
+        openedAt,
+        accruedAt: openedAt,
         accruedInterest: 0n,
         interestRemainder: 0n,
         termMs,
@@ -583,8 +584,14 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
 
       const startBlock = await ethers.provider.getBlock(startReceipt.blockNumber);
       const disputeStartMs = Number(startBlock!.timestamp) * 1000;
+      if (pastTermDeadline) {
+        expect(disputeStartMs).to.be.greaterThan(covenant.openedAt + covenant.termMs + covenant.lateMs);
+      } else {
+        expect(disputeStartMs).to.be.lessThan(covenant.openedAt + covenant.termMs);
+      }
       const timeout = (await stand.target._accounts(pair.accountKey)).disputeTimeout;
-      await networkHelpers.time.increaseTo(Number(timeout + 1n));
+      const finalizeAt = index % 2 === 0 ? timeout : timeout + 1n;
+      await networkHelpers.time.setNextBlockTimestamp(Number(finalizeAt));
 
       const finalizeReceipt = await submit(stand, pair.right, emptyBatch({
         disputeFinalizations: [{
@@ -601,6 +608,8 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
           cooperative: false,
         }],
       }));
+      const finalizeBlock = await ethers.provider.getBlock(finalizeReceipt.blockNumber);
+      expect(Number(finalizeBlock!.timestamp)).to.equal(Number(finalizeAt));
 
       const htlcDelta = revealHtlc ? (htlcSenderIsLeft ? -htlcAmount : htlcAmount) : 0n;
       const swapDiff = deriveSwapOffdeltaChanges(makerIsLeft, giveAmount, wantAmount);
