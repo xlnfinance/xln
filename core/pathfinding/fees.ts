@@ -10,15 +10,38 @@ export const MAX_ROUTING_FEE_PPM = 999_999;
 const DIRECTIONAL_UTIL_STEP_PPM = 50_000n; // 5% utilization buckets
 const DIRECTIONAL_UTIL_CAP_PPM = 500_000n; // cap uplift at +50% (1.5x base fee)
 
-const clampNonNegative = (value: bigint): bigint => (value < 0n ? 0n : value);
+const clampNonNegative = (value: unknown): bigint => {
+  if (typeof value !== 'bigint' || value < 0n) return 0n;
+  return value;
+};
 
-export const sanitizeFeePPM = (raw: unknown, defaultValue: number = 1): number => {
-  const n = Number(raw);
-  if (!Number.isFinite(n)) return defaultValue;
+const clampPpmNumber = (n: number): number => {
   const v = Math.floor(n);
   if (v < 0) return 0;
   if (v > MAX_ROUTING_FEE_PPM) return MAX_ROUTING_FEE_PPM;
   return v;
+};
+
+const parseNumericPpm = (raw: unknown): number | null => {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? raw : null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+};
+
+export const sanitizeFeePPM = (raw: unknown, defaultValue: number = 1): number => {
+  const safeDefault = typeof defaultValue === 'number' && Number.isFinite(defaultValue)
+    ? clampPpmNumber(defaultValue)
+    : 1;
+  const parsed = parseNumericPpm(raw);
+  if (parsed === null) return safeDefault;
+  return clampPpmNumber(parsed);
 };
 
 export const sanitizeBaseFee = (raw: bigint): bigint => clampNonNegative(raw);
