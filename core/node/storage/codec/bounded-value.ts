@@ -20,22 +20,34 @@ type BoundedValueManifest = Readonly<{
 
 export type BoundedStorageRow = Readonly<{ key: Buffer; value: Buffer }>;
 
+const formatInvalidValue = (value: unknown): string => {
+  if (typeof value === 'symbol') return value.toString();
+  if (typeof value === 'object' && value !== null) return Object.prototype.toString.call(value);
+  return String(value);
+};
+
 const validateManifest = (value: unknown): BoundedValueManifest => {
   const manifest = record(value, 'STORAGE_BOUNDED_MANIFEST_REQUIRED');
   exactKeys(manifest, ['kind', 'version', 'byteLength', 'chunkCount', 'digest'], 'STORAGE_BOUNDED_MANIFEST');
   if (manifest['kind'] !== 'boundedValue' || manifest['version'] !== 1) {
     throw new Error('STORAGE_BOUNDED_MANIFEST_VERSION_INVALID');
   }
-  const byteLength = Number(manifest['byteLength']);
-  const chunkCount = Number(manifest['chunkCount']);
-  if (!Number.isSafeInteger(byteLength) || byteLength < MAX_PHYSICAL_STORAGE_VALUE_BYTES) {
-    throw new Error(`STORAGE_BOUNDED_MANIFEST_BYTE_LENGTH_INVALID:${String(manifest['byteLength'])}`);
+  const rawByteLength = manifest['byteLength'];
+  if (typeof rawByteLength !== 'number' || !Number.isSafeInteger(rawByteLength) || rawByteLength < MAX_PHYSICAL_STORAGE_VALUE_BYTES) {
+    throw new Error(`STORAGE_BOUNDED_MANIFEST_BYTE_LENGTH_INVALID:${formatInvalidValue(rawByteLength)}`);
   }
+  const byteLength = rawByteLength;
   const expectedChunks = Math.ceil(byteLength / BOUNDED_VALUE_CHUNK_PAYLOAD_BYTES);
-  if (!Number.isSafeInteger(chunkCount) || chunkCount !== expectedChunks) {
-    throw new Error(`STORAGE_BOUNDED_MANIFEST_CHUNK_COUNT_INVALID:${chunkCount}:${expectedChunks}`);
+  const rawChunkCount = manifest['chunkCount'];
+  if (typeof rawChunkCount !== 'number' || !Number.isSafeInteger(rawChunkCount) || rawChunkCount !== expectedChunks) {
+    throw new Error(`STORAGE_BOUNDED_MANIFEST_CHUNK_COUNT_INVALID:${formatInvalidValue(rawChunkCount)}:${expectedChunks}`);
   }
-  const digest = String(manifest['digest'] || '').toLowerCase();
+  const chunkCount = rawChunkCount;
+  const rawDigest = manifest['digest'];
+  if (typeof rawDigest !== 'string') {
+    throw new Error(`STORAGE_BOUNDED_MANIFEST_DIGEST_INVALID:${formatInvalidValue(rawDigest)}`);
+  }
+  const digest = rawDigest.toLowerCase();
   if (!/^0x[0-9a-f]{64}$/.test(digest)) {
     throw new Error(`STORAGE_BOUNDED_MANIFEST_DIGEST_INVALID:${digest}`);
   }
@@ -43,7 +55,11 @@ const validateManifest = (value: unknown): BoundedValueManifest => {
 };
 
 const maybeManifest = (value: unknown): BoundedValueManifest | null => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value) || value instanceof Map) return null;
+  if (
+    typeof value !== 'object' || value === null || Array.isArray(value) ||
+    value instanceof Map || value instanceof Set || value instanceof Uint8Array
+  ) return null;
+  if (!Object.prototype.hasOwnProperty.call(value, 'kind')) return null;
   if ((value as Record<string, unknown>)['kind'] !== 'boundedValue') return null;
   return validateManifest(value);
 };
@@ -62,6 +78,12 @@ const assertPhysicalBudget = (value: Buffer, label: string): void => {
  * one canonical size-based layout.
  */
 export const prepareBoundedStorageValueRows = (ownerKey: Buffer, encodedValue: Buffer): BoundedStorageRow[] => {
+  if (!Buffer.isBuffer(ownerKey) || ownerKey.byteLength < 1 || ownerKey.byteLength > 0xffff) {
+    throw new Error('STORAGE_BOUNDED_OWNER_KEY_BYTES_INVALID');
+  }
+  if (!Buffer.isBuffer(encodedValue)) {
+    throw new Error('STORAGE_BOUNDED_VALUE_BUFFER_REQUIRED');
+  }
   if (encodedValue.byteLength < MAX_PHYSICAL_STORAGE_VALUE_BYTES) {
     return [{ key: ownerKey, value: encodedValue }];
   }
@@ -230,6 +252,14 @@ export const deleteBoundedStorageValues = async (
   ownerKeys: readonly Buffer[],
   onCommitted?: () => void | Promise<void>,
 ): Promise<{ removedBytes: number; removedKeys: number }> => {
+  if (!Array.isArray(ownerKeys)) {
+    throw new Error('STORAGE_BOUNDED_OWNER_KEYS_ARRAY_REQUIRED');
+  }
+  for (let i = 0; i < ownerKeys.length; i += 1) {
+    if (!(i in ownerKeys) || !Buffer.isBuffer(ownerKeys[i])) {
+      throw new Error(`STORAGE_BOUNDED_OWNER_KEY_INVALID:${i}`);
+    }
+  }
   let removedBytes = 0;
   let removedKeys = 0;
   for (let offset = 0; offset < ownerKeys.length; offset += BOUNDED_STORAGE_DELETE_BATCH_SIZE) {
