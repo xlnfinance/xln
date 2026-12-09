@@ -188,6 +188,7 @@ export const connectAgent = (config: AgentClientConfig) => {
   const now = config.nowMs ?? (() => Date.now());
 
   let spentMinor = 0n;
+  let reservedMinor = 0n;
   const records: AgentReceiptRecord[] = [];
 
   const payInvoice = async (invoice: XlnParsedInvoice, resource: string): Promise<string> => {
@@ -202,14 +203,22 @@ export const connectAgent = (config: AgentClientConfig) => {
     if (amountMinor > maxPerCallMinor) {
       throw new Error(`XLN_AGENT_PER_CALL_CAP_EXCEEDED:${invoice.amount}:${config.maxPerCall}`);
     }
-    if (spentMinor + amountMinor > sessionBudgetMinor) {
-      throw new Error(`XLN_AGENT_SESSION_BUDGET_EXCEEDED:${formatDecimalMicro(spentMinor + amountMinor)}:${config.sessionBudget}`);
+    if (spentMinor + reservedMinor + amountMinor > sessionBudgetMinor) {
+      throw new Error(
+        `XLN_AGENT_SESSION_BUDGET_EXCEEDED:${formatDecimalMicro(spentMinor + reservedMinor + amountMinor)}:${config.sessionBudget}`,
+      );
     }
-    const receiptId = await config.pay(invoice, {
-      payerEntityId: config.entityId,
-      amountMinor,
-      resource,
-    });
+    reservedMinor += amountMinor;
+    let receiptId: string;
+    try {
+      receiptId = await config.pay(invoice, {
+        payerEntityId: config.entityId,
+        amountMinor,
+        resource,
+      });
+    } finally {
+      reservedMinor -= amountMinor;
+    }
     spentMinor += amountMinor;
     records.push({
       receiptId,
@@ -268,7 +277,7 @@ export const connectAgent = (config: AgentClientConfig) => {
     pay,
     callTool,
     spentMinor: () => spentMinor,
-    remainingBudgetMinor: () => sessionBudgetMinor - spentMinor,
+    remainingBudgetMinor: () => sessionBudgetMinor - spentMinor - reservedMinor,
     history: (): readonly AgentReceiptRecord[] => [...records],
   };
 };
