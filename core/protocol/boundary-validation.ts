@@ -12,6 +12,18 @@ export const requireBoundaryRecord = (
 
 const MAX_LISTED_KEYS = 8;
 const MAX_LISTED_KEY_CHARS = 64;
+const MAX_VALUE_CHARS = 64;
+
+const formatBoundaryValue = (value: unknown): string => {
+  if (typeof value === 'symbol') return value.toString();
+  let text: string;
+  try {
+    text = String(value);
+  } catch {
+    text = '[unprintable]';
+  }
+  return text.length > MAX_VALUE_CHARS ? `${text.slice(0, MAX_VALUE_CHARS)}...` : text;
+};
 
 // Extra key names are attacker-sized; an unbounded list made the error text
 // itself oversized wherever it was logged or recorded.
@@ -42,8 +54,8 @@ export const requireBoundaryInteger = (
   code: string,
   minimum = 0,
 ): number => {
-  if (!Number.isSafeInteger(value) || Number(value) < minimum) {
-    throw new Error(`${code}:${String(value)}`);
+  if (!Number.isFinite(minimum) || !Number.isSafeInteger(value) || Number(value) < minimum) {
+    throw new Error(`${code}:${formatBoundaryValue(value)}`);
   }
   return Number(value);
 };
@@ -69,10 +81,10 @@ export const requireBoundaryUint = (
       throw new Error(code);
     }
   } catch {
-    throw new Error(`${code}:${String(value)}`);
+    throw new Error(`${code}:${formatBoundaryValue(value)}`);
   }
   if (integer < 0n || integer > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new Error(`${code}:${String(value)}`);
+    throw new Error(`${code}:${formatBoundaryValue(value)}`);
   }
   return Number(integer);
 };

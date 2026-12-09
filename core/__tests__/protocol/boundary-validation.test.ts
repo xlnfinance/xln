@@ -22,3 +22,23 @@ test('boundary key errors bound attacker-sized key names', () => {
   expect(() => requireExactBoundaryKeys({ a: 1, b: 2 }, ['a'], [], 'SMALL'))
     .toThrow('SMALL:missing=none:extra=b');
 });
+
+import { requireBoundaryInteger, requireBoundaryUint } from '../../protocol/boundary-validation';
+
+test('boundary integer and uint helpers safely format Symbol, null-proto, oversized values, and reject NaN minimum', () => {
+  expect(() => requireBoundaryInteger(Symbol('s'), 'INT_ERR')).toThrow('INT_ERR:Symbol(s)');
+  expect(() => requireBoundaryInteger(Object.create(null), 'INT_ERR')).toThrow('INT_ERR:[unprintable]');
+  expect(() => requireBoundaryInteger(-5, 'INT_ERR', Number.NaN)).toThrow('INT_ERR:-5');
+
+  expect(() => requireBoundaryUint(Symbol('u'), 'UINT_ERR')).toThrow('UINT_ERR:Symbol(u)');
+  expect(() => requireBoundaryUint(Object.create(null), 'UINT_ERR')).toThrow('UINT_ERR:[unprintable]');
+
+  let hugeMsg = '';
+  try {
+    requireBoundaryUint('9'.repeat(5_000), 'UINT_ERR');
+  } catch (err) {
+    hugeMsg = err instanceof Error ? err.message : String(err);
+  }
+  expect(hugeMsg).toStartWith('UINT_ERR:');
+  expect(hugeMsg.length).toBeLessThan(128);
+});
