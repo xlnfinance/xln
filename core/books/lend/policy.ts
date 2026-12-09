@@ -108,6 +108,7 @@ const bankTermsForAccount = (state: EntityState, account: AccountReplica, tokenI
  * Already committed or already-signed local proposals retain their authority. */
 export const bankSavingsAdmissionError = (state: EntityState, account: AccountReplica, tx: AccountTx, now: number): string | undefined => {
   if (tx.type !== 'lending_fund' || tx.data.hubEntityId !== state.entityId) return undefined;
+  if (!Number.isFinite(now) || now < 0) return 'LENDING_BANK_TERMS_UNAVAILABLE';
   if (state.lending?.savings.has(tx.data.positionId)) return 'LENDING_POSITION_ALREADY_EXISTS';
   const terms = bankTermsForAccount(state, account, tx.data.tokenId, tx.data.termId);
   if (!terms || terms.expiresAt <= now) return 'LENDING_BANK_TERMS_UNAVAILABLE';
@@ -119,6 +120,10 @@ export const approvedLendingDraw = (
   state: EntityState, account: AccountReplica, borrower: string,
   request: Extract<AccountTx, { type: 'lending_borrow_request' }>['data'], now: number,
 ): { ok: true; approval: LendingFacility; interestBps: number; lateMs: number } | { ok: false; reason: string } => {
+  if (!Number.isFinite(now) || now < 0) return { ok: false, reason: 'invalid lending clock' };
+  if (typeof request.amount !== 'bigint' || request.amount <= 0n) return { ok: false, reason: 'loan amount must be positive' };
+  if (!Number.isFinite(request.maxInterestBps)) return { ok: false, reason: 'invalid maximum interest rate' };
+  if (!Number.isFinite(request.maxLateMs)) return { ok: false, reason: 'invalid maximum late-interest window' };
   if (request.termId === 'demand') return { ok: false, reason: 'loan requires a fixed term' };
   const terms = bankTermsForAccount(state, account, request.tokenId, request.termId);
   if (!terms || terms.expiresAt <= now) return { ok: false, reason: 'bank terms unavailable' };
