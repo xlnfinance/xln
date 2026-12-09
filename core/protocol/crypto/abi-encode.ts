@@ -56,11 +56,29 @@ export const abiSchemaFromFragment = (fragment: ParamFragment): AbiSchema => {
   if (type === 'bytes') return { kind: 'bytes' };
   if (type === 'string') return { kind: 'string' };
   const uint = /^uint(\d+)?$/.exec(type);
-  if (uint) return { kind: 'uint', bits: uint[1] ? Number(uint[1]) : 256 };
+  if (uint) {
+    const bits = uint[1] ? Number(uint[1]) : 256;
+    if (!Number.isSafeInteger(bits) || bits < 8 || bits > 256 || bits % 8 !== 0) {
+      throw new Error(`ABI_ENCODE_UNSUPPORTED_TYPE:${type}`);
+    }
+    return { kind: 'uint', bits };
+  }
   const int = /^int(\d+)?$/.exec(type);
-  if (int) return { kind: 'int', bits: int[1] ? Number(int[1]) : 256 };
+  if (int) {
+    const bits = int[1] ? Number(int[1]) : 256;
+    if (!Number.isSafeInteger(bits) || bits < 8 || bits > 256 || bits % 8 !== 0) {
+      throw new Error(`ABI_ENCODE_UNSUPPORTED_TYPE:${type}`);
+    }
+    return { kind: 'int', bits };
+  }
   const bytesN = /^bytes(\d+)$/.exec(type);
-  if (bytesN) return { kind: 'bytesN', bytes: Number(bytesN[1]) };
+  if (bytesN) {
+    const bytes = Number(bytesN[1]);
+    if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > 32) {
+      throw new Error(`ABI_ENCODE_UNSUPPORTED_TYPE:${type}`);
+    }
+    return { kind: 'bytesN', bytes };
+  }
   throw new Error(`ABI_ENCODE_UNSUPPORTED_TYPE:${type}`);
 };
 
@@ -82,7 +100,10 @@ const toBigInt = (value: unknown, path: string): bigint => {
     if (!Number.isSafeInteger(value)) invalid(path, 'number');
     return BigInt(value);
   }
-  if (typeof value === 'string' && /^-?(?:0x[0-9a-fA-F]+|\d+)$/.test(value)) return BigInt(value);
+  if (typeof value === 'string' && /^-?(?:0x[0-9a-fA-F]+|\d+)$/.test(value)) {
+    if (value.startsWith('-0x')) return -BigInt(value.slice(1));
+    return BigInt(value);
+  }
   return invalid(path, 'integer');
 };
 
@@ -161,6 +182,9 @@ const encodeValue = (schema: AbiSchema, value: unknown, path: string): string =>
     case 'array': {
       if (!Array.isArray(value)) invalid(path, 'array');
       const items = value as unknown[];
+      for (let i = 0; i < items.length; i += 1) {
+        if (!(i in items)) invalid(`${path}[${i}]`, 'sparse-array');
+      }
       return uintWord(BigInt(items.length)) + encodeSequence(
         items.map(() => schema.item),
         items,
@@ -187,12 +211,15 @@ const tupleValues = (
 ): unknown[] => {
   if (Array.isArray(value)) {
     if (value.length !== schema.fields.length) invalid(path, 'tuple-length');
+    for (let i = 0; i < value.length; i += 1) {
+      if (!(i in value)) invalid(`${path}[${i}]`, 'sparse-tuple');
+    }
     return value as unknown[];
   }
   if (typeof value !== 'object' || value === null) return invalid(path, 'tuple');
   const record = value as Record<string, unknown>;
   return schema.fields.map((field) => {
-    if (!(field.name in record)) invalid(`${path}.${field.name}`, 'tuple-field-missing');
+    if (!Object.prototype.hasOwnProperty.call(record, field.name)) invalid(`${path}.${field.name}`, 'tuple-field-missing');
     return record[field.name];
   });
 };
