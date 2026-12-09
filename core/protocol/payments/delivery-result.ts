@@ -43,9 +43,11 @@ const hasValidOptionalFailure = (value: unknown): boolean => {
 export const isDeliveryResult = (value: unknown): value is DeliveryResult =>
   typeof value === 'object' &&
   value !== null &&
+  !Array.isArray(value) &&
   hasValidOptionalFailure(value) &&
   isDeliveryOutcome((value as DeliveryResult).outcome) &&
   typeof (value as DeliveryResult).code === 'string' &&
+  (value as DeliveryResult).code.trim().length > 0 &&
   typeof (value as DeliveryResult).retryable === 'boolean' &&
   typeof (value as DeliveryResult).fatal === 'boolean' &&
   typeof (value as DeliveryResult).terminal === 'boolean';
