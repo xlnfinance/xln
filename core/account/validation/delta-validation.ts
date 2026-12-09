@@ -26,13 +26,22 @@ const UNSIGNED_FIELDS = [
   'rightHold',
 ] as const;
 
+const safeFormatValue = (value: unknown): string => {
+  if (typeof value === 'symbol') return value.toString();
+  try {
+    return String(value);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+};
+
 /** Decode one complete financial Delta. Missing capacity fields are corruption. */
 export const validateDelta = (delta: unknown, source = 'unknown'): Delta => {
   const value = validateObject(delta, `Delta from ${source}`);
   const errors: string[] = [];
   const tokenId = value['tokenId'];
   if (typeof tokenId !== 'number' || !Number.isInteger(tokenId) || tokenId < 0 || tokenId > TOKENS.MAX_TOKEN_ID) {
-    errors.push(`tokenId must be integer in [0, ${TOKENS.MAX_TOKEN_ID}], got: ${String(tokenId)}`);
+    errors.push(`tokenId must be integer in [0, ${TOKENS.MAX_TOKEN_ID}], got: ${safeFormatValue(tokenId)}`);
   }
   for (const field of BIGINT_FIELDS) {
     const fieldValue = value[field];
@@ -43,7 +52,7 @@ export const validateDelta = (delta: unknown, source = 'unknown'): Delta => {
     // No numeric-string coercion: every decoder hands over real bigints, and
     // converting here rewrote the caller's (possibly committed) Delta in place.
     if (typeof fieldValue === 'bigint') continue;
-    errors.push(`${field} must be BigInt, got: ${typeof fieldValue} (${fieldValue})`);
+    errors.push(`${field} must be BigInt, got: ${typeof fieldValue} (${safeFormatValue(fieldValue)})`);
   }
   for (const field of UNSIGNED_FIELDS) {
     const fieldValue = value[field];
@@ -85,13 +94,20 @@ export const validateAccountDeltas = (deltas: unknown, source = 'unknown'): Map<
   if (deltas instanceof Map) {
     assertAccountDeltaCapacity(deltas.size, source);
     for (const [tokenId, delta] of deltas.entries()) {
-      if (!Number.isSafeInteger(tokenId) || tokenId < 0 || tokenId > TOKENS.MAX_TOKEN_ID) {
+      if (typeof tokenId !== 'number' || !Number.isSafeInteger(tokenId) || Object.is(tokenId, -0) || tokenId < 0 || tokenId > TOKENS.MAX_TOKEN_ID) {
         throw new TypeSafetyViolationError(
           `ACCOUNT_DELTAS_INVALID_TOKEN_ID: ${source}.Map key must be in [0, ${TOKENS.MAX_TOKEN_ID}]`,
           tokenId,
         );
       }
-      result.set(tokenId, validateDelta(delta, `${source}.Map[${tokenId}]`));
+      const validated = validateDelta(delta, `${source}.Map[${tokenId}]`);
+      if (validated.tokenId !== tokenId) {
+        throw new TypeSafetyViolationError(
+          `ACCOUNT_DELTAS_TOKEN_ID_MISMATCH: ${source}.Map key ${tokenId} does not match delta.tokenId ${validated.tokenId}`,
+          delta,
+        );
+      }
+      result.set(tokenId, validated);
     }
     return result;
   }
@@ -111,7 +127,14 @@ export const validateAccountDeltas = (deltas: unknown, source = 'unknown'): Map<
         tokenIdText,
       );
     }
-    result.set(tokenId, validateDelta(delta, `${source}.Object[${tokenId}]`));
+    const validated = validateDelta(delta, `${source}.Object[${tokenId}]`);
+    if (validated.tokenId !== tokenId) {
+      throw new TypeSafetyViolationError(
+        `ACCOUNT_DELTAS_TOKEN_ID_MISMATCH: ${source}.Object key ${tokenId} does not match delta.tokenId ${validated.tokenId}`,
+        delta,
+      );
+    }
+    result.set(tokenId, validated);
   }
   return result;
 };
