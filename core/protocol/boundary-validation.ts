@@ -37,13 +37,23 @@ export const requireExactBoundaryKeys = (
   }
 };
 
+const formatBoundaryValue = (value: unknown): string => {
+  let text: string;
+  try {
+    text = String(value);
+  } catch {
+    return `[${typeof value}]`;
+  }
+  return text.length > MAX_LISTED_KEY_CHARS ? `${text.slice(0, MAX_LISTED_KEY_CHARS)}...` : text;
+};
+
 export const requireBoundaryInteger = (
   value: unknown,
   code: string,
   minimum = 0,
 ): number => {
   if (!Number.isSafeInteger(value) || Number(value) < minimum) {
-    throw new Error(`${code}:${String(value)}`);
+    throw new Error(`${code}:${formatBoundaryValue(value)}`);
   }
   return Number(value);
 };
@@ -69,10 +79,10 @@ export const requireBoundaryUint = (
       throw new Error(code);
     }
   } catch {
-    throw new Error(`${code}:${String(value)}`);
+    throw new Error(`${code}:${formatBoundaryValue(value)}`);
   }
   if (integer < 0n || integer > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new Error(`${code}:${String(value)}`);
+    throw new Error(`${code}:${formatBoundaryValue(value)}`);
   }
   return Number(integer);
 };
