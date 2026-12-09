@@ -31,6 +31,11 @@ import {
 import { warmXLN } from '../runtime/xln-loader';
 import { settleStackDiscovery } from '../runtime/stack-discovery';
 import {
+  isDeployVersionMismatchError,
+  RESET_CONFIRMATION_PHRASE,
+  resetLocalRuntimeStorage,
+} from '../runtime/retired-testnet-reset';
+import {
   FACTOR_PRESETS,
   customWork,
   deriveBrainvaultMnemonic,
@@ -57,6 +62,9 @@ export function Gate() {
   const [stack, setStack] = useState<Stack | null | undefined>(undefined);
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const [discoveryAttempt, setDiscoveryAttempt] = useState(0);
+  const [resetArmed, setResetArmed] = useState(false);
+  const [resetInput, setResetInput] = useState('');
+  const [resettingStorage, setResettingStorage] = useState(false);
   const discoveryPromiseRef = useRef<Promise<{ stack: Stack | null; error: string | null }> | null>(null);
   useEffect(() => {
     let alive = true;
@@ -517,10 +525,57 @@ export function Gate() {
 
         {discoveryError ? (
           <div className="gate-error" role="alert">
-            <p>{discoveryError}</p>
-            <button type="button" className="btn" onClick={() => setDiscoveryAttempt(attempt => attempt + 1)}>
-              Retry
-            </button>
+            <p style={{ overflowWrap: 'anywhere' }}>{discoveryError}</p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn" onClick={() => { setResetArmed(false); setResetInput(''); setDiscoveryAttempt(attempt => attempt + 1); }}>
+                Retry
+              </button>
+              {isDeployVersionMismatchError(discoveryError) && !resetArmed ? (
+                <button type="button" className="btn quiet" data-testid="gate-reset-arm" onClick={() => { setResetInput(''); setResetArmed(true); }}>
+                  Reset local data
+                </button>
+              ) : null}
+            </div>
+            {isDeployVersionMismatchError(discoveryError) && resetArmed ? (
+              <div style={{ marginTop: 10, display: 'grid', gap: 8 }} data-testid="gate-reset-confirm-box">
+                <p className="note" style={{ margin: 0 }}>
+                  Deletes local runtime state, signed account frames, and dispute evidence on this device (saved vault entries remain). Export a backup or confirm watchtower coverage before resetting any real-funds deployment. Type <code>{RESET_CONFIRMATION_PHRASE}</code> to confirm.
+                </p>
+                <input
+                  type="text"
+                  className="input mono"
+                  value={resetInput}
+                  onChange={event => setResetInput(event.target.value)}
+                  placeholder={RESET_CONFIRMATION_PHRASE}
+                  aria-label="Type DELETE XLN DATA to confirm reset"
+                  data-testid="gate-reset-input"
+                />
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn danger"
+                    data-testid="gate-reset-confirm"
+                    disabled={resettingStorage || resetInput.trim() !== RESET_CONFIRMATION_PHRASE}
+                    onClick={() => {
+                      setResettingStorage(true);
+                      void resetLocalRuntimeStorage({ confirmPhrase: resetInput.trim() })
+                        .then(() => {
+                          setResetArmed(false);
+                          setResetInput('');
+                          setDiscoveryAttempt(attempt => attempt + 1);
+                        })
+                        .catch(cause => setDiscoveryError(cause instanceof Error ? cause.message : String(cause)))
+                        .finally(() => setResettingStorage(false));
+                    }}
+                  >
+                    {resettingStorage ? 'Resetting…' : 'Confirm reset'}
+                  </button>
+                  <button type="button" className="btn quiet" data-testid="gate-reset-cancel" disabled={resettingStorage} onClick={() => { setResetArmed(false); setResetInput(''); }}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </div>
         ) : null}
 

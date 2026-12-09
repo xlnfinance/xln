@@ -1,8 +1,8 @@
 import { Credential, Method, type Store } from 'mppx';
 import type { RuntimeAdapter } from '../runtime-adapter/types';
-import { prepareAgentPayment, sendAgentPayment } from './agent';
+import { prepareAgentPayment } from './agent';
+import { waitForAgentPaymentSettlement } from './agent-status';
 import { decodePreparedAgentPayment, type PreparedAgentPayment } from './agent-intent';
-import { readAgentPaymentStatus } from './agent-status';
 import { requireXlnMppCurrency, xlnMppCommandId, xlnMppMethod } from './mpp-method';
 
 type StoredMppPayment = { currency: string; payment: PreparedAgentPayment };
@@ -18,18 +18,6 @@ type XlnMppClientOptions = {
   maxDebit: string;
   /** Durable and atomic in production. Serialize use of the Runtime owner's command lane. */
   intents: Store.AtomicStore<Record<string, StoredMppPayment>>;
-};
-
-const waitForPayment = async (adapter: RuntimeAdapter, payment: PreparedAgentPayment): Promise<string> => {
-  const deadline = performance.now() + 30_000;
-  await sendAgentPayment(adapter, payment);
-  while (performance.now() < deadline) {
-    const status = await readAgentPaymentStatus(adapter, payment);
-    if (status.status === 'settled' && status.hashlock) return status.hashlock;
-    if (status.status === 'failed') throw new Error(`MPP_XLN_PAYMENT_FAILED:${status.reason ?? 'unknown'}`);
-    await new Promise(resolve => setTimeout(resolve, 250));
-  }
-  throw new Error('MPP_XLN_PAYMENT_UNRESOLVED:retry the same order; do not create a new payment');
 };
 
 /** Register with Mppx.create({ methods: [xlnMppClient(options)], polyfill: false }). */
@@ -73,7 +61,10 @@ export const xlnMppClient = (options: XlnMppClientOptions) =>
       ) {
         throw new Error('MPP_XLN_SAVED_ORDER_MISMATCH');
       }
-      const hashlock = await waitForPayment(options.adapter, payment);
+      const { hashlock } = await waitForAgentPaymentSettlement(options.adapter, payment, {
+        pollIntervalMs: 250,
+        errorPrefix: 'MPP_XLN_PAYMENT',
+      });
       return Credential.serialize({ challenge, payload: { hashlock } });
     },
   });

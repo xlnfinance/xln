@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  isDeployVersionMismatchError,
   reconcileRetiredTestnetBeforeConnect,
   reconcileRetiredTestnetPayload,
+  RESET_CONFIRMATION_PHRASE,
+  resetLocalRuntimeStorage,
 } from './retired-testnet-reset';
 
 const makeMemoryStorage = (initial: Record<string, string> = {}) => {
@@ -10,6 +13,7 @@ const makeMemoryStorage = (initial: Record<string, string> = {}) => {
     data,
     getItem: (key: string) => data.get(key) ?? null,
     setItem: (key: string, value: string) => { data.set(key, value); },
+    removeItem: (key: string) => { data.delete(key); },
   };
 };
 
@@ -67,5 +71,38 @@ describe('React wallet retired-testnet reset parity', () => {
     expect(cleared).toBe(0);
     expect(storage.getItem('xln-deploy-version')).toBe('mainnet-v1');
     expect(storage.getItem('xln-deploy-ephemeral')).toBe('0');
+  });
+
+  test('detects deploy mismatch errors and clears stored deploy markers during manual reset', async () => {
+    expect(RESET_CONFIRMATION_PHRASE).toBe('DELETE XLN DATA');
+    expect(isDeployVersionMismatchError('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY: Deploy version changed')).toBe(true);
+    expect(isDeployVersionMismatchError('Network timeout')).toBe(false);
+    expect(isDeployVersionMismatchError(null)).toBe(false);
+
+    const storage = makeMemoryStorage({
+      'xln-deploy-version': 'v1-old',
+      'xln-deploy-ephemeral': '0',
+      'xln-ui-vaults': '[{"id":"v1"}]',
+    });
+    let cleared = 0;
+    await expect(
+      resetLocalRuntimeStorage({
+        confirmPhrase: 'wrong',
+        storage,
+        clearRetiredState: async () => { cleared += 1; },
+      }),
+    ).rejects.toThrow('RESET_CONFIRMATION_REQUIRED');
+    expect(cleared).toBe(0);
+    expect(storage.getItem('xln-deploy-version')).toBe('v1-old');
+
+    await resetLocalRuntimeStorage({
+      confirmPhrase: RESET_CONFIRMATION_PHRASE,
+      storage,
+      clearRetiredState: async () => { cleared += 1; },
+    });
+    expect(cleared).toBe(1);
+    expect(storage.getItem('xln-deploy-version')).toBeNull();
+    expect(storage.getItem('xln-deploy-ephemeral')).toBeNull();
+    expect(storage.getItem('xln-ui-vaults')).toBe('[{"id":"v1"}]');
   });
 });

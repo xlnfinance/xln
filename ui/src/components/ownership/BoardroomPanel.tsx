@@ -22,6 +22,7 @@ type BoardroomPanelProps = {
 	signerId: string;
 	core: BoardCoreView | undefined;
 	numbered: boolean;
+	boardReady: boolean;
 	commandReady: boolean;
 	busy: string | null;
 	onRun: (key: string, label: string, work: () => Promise<void>) => Promise<void>;
@@ -43,6 +44,7 @@ export function BoardroomPanel({
 	signerId,
 	core,
 	numbered,
+	boardReady,
 	commandReady,
 	busy,
 	onRun,
@@ -94,6 +96,10 @@ export function BoardroomPanel({
 				<p className="note" style={{ marginTop: 8 }} data-testid="boardroom-observer-note">
 					Your active signer is not on this board. You have full read-only visibility into books, reserves, and live board resolutions, without voting authority.
 				</p>
+			) : !boardReady ? (
+				<p className="note" style={{ marginTop: 8 }} data-testid="boardroom-syncing-note">
+					Syncing registered board on-chain. Governance actions unlock once board certification commits.
+				</p>
 			) : (
 				<div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, marginTop: 10 }}>
 					<input
@@ -109,7 +115,7 @@ export function BoardroomPanel({
 					<button
 						type="button"
 						className="btn"
-						disabled={!commandReady || busy !== null || !resolutionText.trim()}
+						disabled={!commandReady || !boardReady || busy !== null || !resolutionText.trim()}
 						data-testid="boardroom-propose-resolution"
 						onClick={() =>
 							void onRun('propose-resolution', 'Board resolution submitted to consensus', async () => {
@@ -164,9 +170,9 @@ export function BoardroomPanel({
 										style={{ padding: '6px 9px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
 									/>
 									<div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-										<button type="button" className="btn" disabled={!commandReady || busy !== null} onClick={() => castVote(proposal.id, 'yes')} data-testid="vote-yes">Approve (Yes)</button>
-										<button type="button" className="btn danger" disabled={!commandReady || busy !== null} onClick={() => castVote(proposal.id, 'no')} data-testid="vote-no">Reject (No)</button>
-										<button type="button" className="btn ghost" disabled={!commandReady || busy !== null} onClick={() => castVote(proposal.id, 'abstain')} data-testid="vote-abstain">Abstain</button>
+										<button type="button" className="btn" disabled={!commandReady || !boardReady || busy !== null} onClick={() => castVote(proposal.id, 'yes')} data-testid="vote-yes">Approve (Yes)</button>
+										<button type="button" className="btn danger" disabled={!commandReady || !boardReady || busy !== null} onClick={() => castVote(proposal.id, 'no')} data-testid="vote-no">Reject (No)</button>
+										<button type="button" className="btn ghost" disabled={!commandReady || !boardReady || busy !== null} onClick={() => castVote(proposal.id, 'abstain')} data-testid="vote-abstain">Abstain</button>
 									</div>
 								</div>
 							) : proposal.myVote ? (
@@ -179,17 +185,17 @@ export function BoardroomPanel({
 
 			{numbered && isDirector && config ? (
 				<div style={{ marginTop: 10 }}>
-					<button type="button" className="btn ghost" onClick={() => setRotationOpen(open => !open)} data-testid="boardroom-toggle-rotation">
-						{rotationOpen ? 'Hide board rotation editor' : 'Rotate board (1–15 directors)'}
+					<button type="button" className="btn ghost" disabled={!boardReady} onClick={() => setRotationOpen(open => !open)} data-testid="boardroom-toggle-rotation">
+						{!boardReady ? 'Syncing registered board…' : rotationOpen ? 'Hide board rotation editor' : 'Rotate board (1–15 directors)'}
 					</button>
-					{rotationOpen ? (
+					{rotationOpen && boardReady ? (
 						<BoardDraftEditor
 							title="Board self-rotation (BOARD authority)"
 							submitLabel={busy === 'rotate-board' ? 'Proposing rotation…' : 'Propose new board'}
 							submitTestId="boardroom-rotate-board"
 							directors={directors}
 							thresholdText={thresholdText}
-							disabled={!commandReady || busy !== null}
+							disabled={!commandReady || !boardReady || busy !== null}
 							onDirectorsChange={setDirectors}
 							onThresholdChange={setThresholdText}
 							onSubmit={() =>

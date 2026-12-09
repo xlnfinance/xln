@@ -102,6 +102,28 @@ export async function reconcileRetiredTestnetPayload(
   return applyDeployVersionState(current, storage, deps.clearRetiredState ?? clearRetiredTestnetState);
 }
 
+export const RESET_CONFIRMATION_PHRASE = 'DELETE XLN DATA';
+
+export const isDeployVersionMismatchError = (message: string | null | undefined): boolean =>
+  Boolean(message && message.includes('DEPLOY_VERSION_CHANGED_REQUIRES_RECOVERY'));
+
+type ResetStorageDeps = Readonly<{
+  confirmPhrase: string;
+  clearRetiredState?: () => Promise<void>;
+  storage?: Pick<Storage, 'removeItem'>;
+}>;
+
+/** Clear local runtime IndexedDB stores and deploy markers once confirmed, preserving saved vault entries. */
+export async function resetLocalRuntimeStorage(deps: ResetStorageDeps): Promise<void> {
+  if (deps.confirmPhrase !== RESET_CONFIRMATION_PHRASE) {
+    throw new Error('RESET_CONFIRMATION_REQUIRED');
+  }
+  const storage = deps.storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+  await (deps.clearRetiredState ?? clearRetiredTestnetState)();
+  storage?.removeItem(DEPLOY_VERSION_KEY);
+  storage?.removeItem(DEPLOY_EPHEMERAL_KEY);
+}
+
 /**
  * Mirror Svelte's keys-preserving reset for retired valueless testnets (owner 2026-11-14).
  * Real-funds chains (`ephemeralTestnet === false`) never auto-reset and throw loudly

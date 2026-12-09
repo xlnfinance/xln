@@ -123,6 +123,7 @@ export function Ownership() {
 	const depository = String(core?.config?.jurisdiction?.depositoryAddress || '').toLowerCase();
 	// A numbered Entity cannot authorize commands until its registration is certified locally.
 	const boardReady = Number(core?.height ?? 0) > 0;
+	const canActOnBoard = !numbered || boardReady;
 	const [shares, setShares] = useState<readonly EntityShareTokenProjection[]>([]);
 	const [passport, setPassport] = useState<CorporatePassport | null>(null);
 	const [sharesError, setSharesError] = useState('');
@@ -260,6 +261,7 @@ export function Ownership() {
 						signerId={wallet.signerId}
 						core={core}
 						numbered={numbered}
+						boardReady={canActOnBoard}
 						commandReady={commandReady}
 						busy={busy}
 						onRun={run}
@@ -399,13 +401,13 @@ export function Ownership() {
 									<button
 										type="button"
 										className="btn"
-										disabled={!targetId || busy !== null || !commandReady || !canInitiateCampaign}
+										disabled={!targetId || busy !== null || !commandReady || !canActOnBoard || !canInitiateCampaign}
 										onClick={() => void run('propose', 'CONTROL board proposal submitted', () => proposeTakeover(wallet.entityId, wallet.signerId, targetId))}
 										data-testid="takeover-propose"
 									>
-										{busy === 'propose' ? 'Proposing…' : 'Propose a board with only me'}
+										{!canActOnBoard ? 'Syncing registered board…' : busy === 'propose' ? 'Proposing…' : 'Propose a board with only me'}
 									</button>
-									<button type="button" className="btn danger" disabled={!targetId || busy !== null || !commandReady || !activationReady} onClick={() => void run('activate', 'Board activation and handover submitted', () => activateTakeover(wallet.entityId, wallet.signerId, targetId))} data-testid="takeover-activate">
+									<button type="button" className="btn danger" disabled={!targetId || busy !== null || !commandReady || !canActOnBoard || !activationReady} onClick={() => void run('activate', 'Board activation and handover submitted', () => activateTakeover(wallet.entityId, wallet.signerId, targetId))} data-testid="takeover-activate">
 										{busy === 'activate' ? 'Activating…' : 'Activate after the delay'}
 									</button>
 									<button type="button" className="btn ghost" disabled={!targetId} onClick={() => setCustomTakeoverOpen(open => !open)}>
@@ -419,7 +421,7 @@ export function Ownership() {
 										submitTestId="takeover-propose-custom"
 										directors={takeoverDirectors}
 										thresholdText={takeoverThreshold}
-										disabled={!commandReady || busy !== null || !canInitiateCampaign}
+										disabled={!commandReady || !canActOnBoard || busy !== null || !canInitiateCampaign}
 										onDirectorsChange={setTakeoverDirectors}
 										onThresholdChange={setTakeoverThreshold}
 										onSubmit={() =>
