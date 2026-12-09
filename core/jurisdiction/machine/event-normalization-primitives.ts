@@ -64,7 +64,7 @@ export const normalizeBigNumberish = (value: unknown): string | null => {
 
 export const normalizeInt = (value: unknown): number | null => {
   if (typeof value === 'number') {
-    return Number.isFinite(value) && Number.isInteger(value) ? value : null;
+    return Number.isSafeInteger(value) ? (value === 0 ? 0 : value) : null;
   }
   const integer = normalizeBigNumberish(value);
   if (integer === null) return null;
@@ -93,7 +93,7 @@ export const normalizeMetadata = (
   const blockNumber = normalizeInt(raw['blockNumber']);
   const logIndex = normalizeInt(raw['logIndex']);
   const eventIndex = normalizeInt(raw['eventIndex']);
-  if (blockNumber !== null) metadata.blockNumber = blockNumber;
+  if (blockNumber !== null && blockNumber >= 0) metadata.blockNumber = blockNumber;
   if (typeof raw['blockHash'] === 'string' && raw['blockHash'].trim()) {
     metadata.blockHash = raw['blockHash'];
   }
@@ -109,7 +109,10 @@ export const normalizeMetadata = (
 };
 
 export const isPositiveUint256 = (value: string | null): value is string =>
-  value !== null && BigInt(value) >= 1n && BigInt(value) <= (1n << 256n) - 1n;
+  typeof value === 'string' &&
+  /^\d+$/.test(value) &&
+  BigInt(value) >= 1n &&
+  BigInt(value) <= (1n << 256n) - 1n;
 
 export const isActionKind = (value: number | null): value is 0 | 1 | 2 | 3 =>
   value === 0 || value === 1 || value === 2 || value === 3;
