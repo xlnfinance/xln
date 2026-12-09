@@ -6,7 +6,7 @@
  * cannot disagree through their different Buffer/atob permissiveness.
  */
 
-const CANONICAL_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u;
+const CANONICAL_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/u;
 
 export const encodeBase64Bytes = (bytes: Uint8Array): string => {
   if (typeof Buffer !== 'undefined') return Buffer.from(bytes).toString('base64');
@@ -22,7 +22,7 @@ export const decodeBase64Bytes = (
   value: string,
   errorCode = 'PROTOCOL_BASE64_INVALID',
 ): Uint8Array => {
-  if (value.length % 4 !== 0) throw new Error(errorCode);
+  if (typeof value !== 'string' || value.length % 4 !== 0) throw new Error(errorCode);
   if (typeof Buffer !== 'undefined') {
     // The unicode regex over multi-megabyte envelopes was 6% of a Hub's CPU.
     // Two native passes (decode, re-encode) prove canonical padded RFC 4648
