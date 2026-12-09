@@ -25,7 +25,7 @@ test('recipient evidence binds by canonical hashlock and owner, never equal amou
   expect(() => originatedRecipient([...events, { ...events[0]!, counterpartyId: 'mallory' }], 'owner', 'alice-hash')).toThrow('PAYMENT_RECIPIENT_EVIDENCE_CONFLICT');
 });
 
-test('formats instant settlement durations in ms and resolves bounded submit-to-commit fallback', () => {
+test('formats instant settlement durations in ms and resolves bounded client-observed submit-to-commit latency', () => {
   expect(formatSettlementDuration(123)).toBe('123ms');
   expect(formatSettlementDuration(1425)).toBe('1.43s');
   expect(formatSettlementDuration(9_999)).toBe('10.0s');

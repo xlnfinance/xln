@@ -23,7 +23,7 @@ export function originatedRecipient(events: readonly RuntimeActivityEvent[], ent
 
 const MAX_CLIENT_SETTLEMENT_MS = 60_000;
 
-/** Canonical adjacent-hop submission key used to bind client fallback latency without ambiguity. */
+/** Canonical adjacent-hop submission key used to bind client-observed latency without ambiguity. */
 export function paymentSubmissionKey(
   fromEntity: string,
   toEntity: string,
@@ -54,7 +54,7 @@ export function formatSettlementDuration(ms: number | null): string | null {
   return `${Math.floor(tenths / 10)}.${tenths % 10}s`;
 }
 
-/** Prefer runtime finalizedInMs/elapsedMs; fall back to bounded submit->commit delta for matching sent receipts. */
+/** Prefer runtime finalizedInMs/elapsedMs; otherwise use bounded submit->commit delta for matching sent receipts. */
 export function resolveSettlementElapsedMs(
   data: Record<string, unknown>,
   submittedAtMs: number | null,

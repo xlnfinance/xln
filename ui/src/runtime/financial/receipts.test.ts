@@ -33,7 +33,7 @@ test('owner switch clears both the notification and an explicitly opened receipt
   expect(useReceipts.getState().opened).toBeNull();
 });
 
-test('binds client fallback latency per payment key, rejects ambiguous concurrent tuples, and clears failed submits', () => {
+test('binds client-observed latency per payment key, rejects ambiguous concurrent tuples, and clears failed submits', () => {
   const realNow = Date.now;
   let clock = 100_000;
   Date.now = () => clock;
