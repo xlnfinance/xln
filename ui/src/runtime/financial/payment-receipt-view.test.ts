@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { paymentReceiptFacts } from './payment-receipt-view';
+import { formatSettlementDuration, paymentReceiptFacts, resolveSettlementElapsedMs } from './payment-receipt-view';
 
 test('same amount for different payments never invents a final recipient from local intent', () => {
   const event = { toEntity: 'Hub', tokenId: 1, amount: '25', description: 'invoice' };
@@ -23,4 +23,24 @@ test('recipient evidence binds by canonical hashlock and owner, never equal amou
   expect(originatedRecipient(events, 'owner', 'bob-hash')).toBe('bob');
   expect(originatedRecipient(events, 'other-owner', 'alice-hash')).toBeNull();
   expect(() => originatedRecipient([...events, { ...events[0]!, counterpartyId: 'mallory' }], 'owner', 'alice-hash')).toThrow('PAYMENT_RECIPIENT_EVIDENCE_CONFLICT');
+});
+
+test('formats instant settlement durations in ms and resolves bounded submit-to-commit fallback', () => {
+  expect(formatSettlementDuration(123)).toBe('123ms');
+  expect(formatSettlementDuration(1425)).toBe('1.43s');
+  expect(formatSettlementDuration(9_999)).toBe('10.0s');
+  expect(formatSettlementDuration(12_340)).toBe('12.3s');
+  expect(formatSettlementDuration(null)).toBeNull();
+  expect(formatSettlementDuration(0)).toBeNull();
+
+  expect(resolveSettlementElapsedMs({ finalizedInMs: 88 }, 1000, 1500, 'HtlcFinalized')).toBe(88);
+  expect(resolveSettlementElapsedMs({ elapsedMs: true }, 1000, 1500, 'HtlcFinalized')).toBe(500);
+  expect(resolveSettlementElapsedMs({ elapsedMs: true }, null, 1500, 'HtlcFinalized')).toBeNull();
+  expect(resolveSettlementElapsedMs({ finalizedInMs: 0 }, 1000, 1500, 'HtlcFinalized')).toBe(500);
+  expect(resolveSettlementElapsedMs({}, 1000, 1000, 'HtlcFinalized')).toBeNull();
+  expect(resolveSettlementElapsedMs({}, 1000, 1123, 'HtlcFinalized')).toBe(123);
+  expect(resolveSettlementElapsedMs({}, 1000, 61_000, 'HtlcFinalized')).toBe(60_000);
+  expect(resolveSettlementElapsedMs({}, 1000, 61_001, 'HtlcFinalized')).toBeNull();
+  expect(resolveSettlementElapsedMs({}, 1000, 1123, 'HtlcReceived')).toBeNull();
+  expect(resolveSettlementElapsedMs({ finalizedInMs: 88 }, 1000, 1123, 'HtlcFailed')).toBeNull();
 });

@@ -1,4 +1,6 @@
 import { sendRuntimeInput } from '../commands';
+import { paymentSubmissionKey } from './payment-receipt-view';
+import { useReceipts } from './receipt-state';
 import type { PaymentDeliveryMode } from '@xln/core/node/api/public/runtime-module';
 import type { RuntimeAdapterPaymentRoutesResponse, RuntimeAdapterSendResult } from '@xln/core/node/api/runtime-adapter/types';
 import { buildPaymentRuntimeInput } from '@xln/core/node/api/payments/command';
@@ -99,5 +101,14 @@ export async function submitPayment(input: {
 	description: string;
 	route: PaymentRouteQuote;
 }): Promise<RuntimeAdapterSendResult> {
-	return sendRuntimeInput(buildPaymentRuntimeInput(input));
+	const runtimeInput = buildPaymentRuntimeInput(input);
+	const firstHop = input.route.path[1] ?? input.targetEntityId;
+	const key = paymentSubmissionKey(input.entityId, firstHop, input.tokenId, input.route.recipientAmount.toString());
+	const submissionId = useReceipts.getState().markSubmitted(key);
+	try {
+		return await sendRuntimeInput(runtimeInput);
+	} catch (error) {
+		useReceipts.getState().clearSubmitted(key, submissionId);
+		throw error;
+	}
 }

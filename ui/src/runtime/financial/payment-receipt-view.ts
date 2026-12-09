@@ -20,3 +20,54 @@ export function originatedRecipient(events: readonly RuntimeActivityEvent[], ent
   if (recipients.size > 1) throw new Error('PAYMENT_RECIPIENT_EVIDENCE_CONFLICT');
   return recipients.values().next().value ?? null;
 }
+
+const MAX_CLIENT_SETTLEMENT_MS = 60_000;
+
+/** Canonical adjacent-hop submission key used to bind client fallback latency without ambiguity. */
+export function paymentSubmissionKey(
+  fromEntity: string,
+  toEntity: string,
+  tokenId: number | null,
+  amount: string,
+): string {
+  return `${fromEntity.trim().toLowerCase()}|${toEntity.trim().toLowerCase()}|${tokenId ?? ''}|${amount.trim()}`;
+}
+
+const positiveFiniteMs = (value: unknown): number | null => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null;
+  const rounded = Math.round(value);
+  return rounded > 0 ? rounded : null;
+};
+
+/** Format off-chain settlement duration for instant PromptPay-style confirmation badges. */
+export function formatSettlementDuration(ms: number | null): string | null {
+  if (ms === null || typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return null;
+  const rounded = Math.round(ms);
+  if (rounded <= 0) return null;
+  if (rounded < 1_000) return `${rounded}ms`;
+  if (rounded < 10_000) {
+    const hundredths = Math.round(rounded / 10);
+    if (hundredths >= 1_000) return `${(hundredths / 100).toFixed(1)}s`;
+    return `${Math.floor(hundredths / 100)}.${String(hundredths % 100).padStart(2, '0')}s`;
+  }
+  const tenths = Math.round(rounded / 100);
+  return `${Math.floor(tenths / 10)}.${tenths % 10}s`;
+}
+
+/** Prefer runtime finalizedInMs/elapsedMs; fall back to bounded submit->commit delta for matching sent receipts. */
+export function resolveSettlementElapsedMs(
+  data: Record<string, unknown>,
+  submittedAtMs: number | null,
+  observedAtMs: number,
+  eventName: string,
+): number | null {
+  if (eventName === 'HtlcFailed') return null;
+  const runtimeMs = positiveFiniteMs(data['finalizedInMs']) ?? positiveFiniteMs(data['elapsedMs']);
+  if (runtimeMs !== null) return runtimeMs;
+  if (eventName !== 'HtlcFinalized' || submittedAtMs === null || typeof submittedAtMs !== 'number' || !Number.isFinite(submittedAtMs)) {
+    return null;
+  }
+  const delta = Math.floor(observedAtMs - submittedAtMs);
+  if (delta <= 0 || delta > MAX_CLIENT_SETTLEMENT_MS) return null;
+  return delta;
+}

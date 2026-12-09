@@ -70,6 +70,7 @@ export function Pay() {
 	const [sending, setSending] = useState(false);
 	const [largeArmed, setLargeArmed] = useState(false);
 	const [scanning, setScanning] = useState(false);
+	const [invoiceViaScan, setInvoiceViaScan] = useState(false);
 	const quoteSeq = useRef(0);
 	const submissionStarted = useRef(false);
 
@@ -86,6 +87,7 @@ export function Pay() {
 	const clearInvoice = useCallback(() => {
 		++invoiceSeq.current;
 		setInvoice(null);
+		setInvoiceViaScan(false);
 		setDescription(manualDescription.current);
 		setNoteOpen(Boolean(manualDescription.current));
 		setInvoiceError(null);
@@ -93,7 +95,7 @@ export function Pay() {
 
 	useEffect(() => { ++invoiceSeq.current; }, [wallet.entityId, wallet.jurisdiction, invoiceIdentity]);
 
-	const applyInvoice = useCallback(async (raw: string): Promise<boolean> => {
+	const applyInvoice = useCallback(async (raw: string, viaScan = false): Promise<boolean> => {
 		const seq = ++invoiceSeq.current;
 		try {
 			const parsed = parseXlnInvoice(raw);
@@ -102,6 +104,7 @@ export function Pay() {
 			assertInvoiceJurisdiction(parsed, accepted);
 			const note = invoiceNote(parsed);
 			setInvoice(parsed);
+			setInvoiceViaScan(viaScan);
 			setInvoiceError(null);
 			if (parsed.targetEntityId) {
 				setToText(parsed.targetEntityId);
@@ -421,6 +424,23 @@ export function Pay() {
 								</div>
 							);
 						})() : null}
+						{invoice && validTarget ? (
+							<div className="pay-qr-banner fade-in" data-testid="pay-invoice-banner">
+								<span className="pay-qr-tag">
+									<Icon name="qr" size={13} />
+									{invoiceViaScan ? 'QR invoice checkout' : 'Invoice checkout'}
+								</span>
+								<span className="pay-qr-meta">
+									{parsedAmount ? `${formatExactMoney(parsedAmount, meta.decimals)} ${meta.symbol}` : 'Custom amount'}
+									{' · '}
+									{chosen
+										? chosen.totalFee === 0n
+											? 'Zero fee'
+											: `Fee ${formatExactMoney(chosen.totalFee, meta.decimals)} ${meta.symbol}`
+										: 'Zero L1 gas'}
+								</span>
+							</div>
+						) : null}
 						{invoice?.recurringInterval ? (
 							<div className="note" style={{ marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 6 }} data-testid="pay-recurring-preview">
 								<span className="chip">Every {invoice.recurringInterval}</span>
@@ -698,7 +718,7 @@ export function Pay() {
 					onClose={() => setScanning(false)}
 					onDecode={value => {
 						setScanning(false);
-						void applyInvoice(value).then(applied => {
+						void applyInvoice(value, true).then(applied => {
 							if (!applied) toast('That QR is not an xln invoice', 'danger');
 						});
 					}}

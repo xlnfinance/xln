@@ -128,6 +128,9 @@ export function ScanSheet({ onDecode, onClose }: { onDecode: (value: string) => 
 		<Sheet title="Scan invoice" onClose={onClose}>
 			<div className="scanner">
 				<video ref={videoRef} muted playsInline />
+				<div className="scanner-reticle" aria-hidden="true">
+					<span className="scanner-sweep" />
+				</div>
 			</div>
 			{status ? <p className="note">{status}</p> : null}
 			{error ? (
