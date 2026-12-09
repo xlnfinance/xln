@@ -1,6 +1,7 @@
 /** Exact untrusted-bytes decoder for the canonical cross-j route. */
 
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
+import { TOKENS } from '../../config/constants';
 import {
   requireArray,
   requireBigInt,
@@ -42,6 +43,24 @@ const bigintFields = [
   'executionSourceAmount', 'executionTargetAmount',
 ] as const;
 
+const MAX_FILL_RATIO = 0xffff;
+const ratioFields = new Set<string>([
+  'cumulativeFillRatio',
+  'claimedRatio',
+  'sourceRegistryFillRatio',
+  'targetRegistryFillRatio',
+]);
+
+const requireFillRatio = (value: unknown, code: string): void => {
+  const ratio = requireBoundaryInteger(value, code, 0);
+  if (ratio > MAX_FILL_RATIO) throw new Error(code);
+};
+
+const requireTokenId = (value: unknown, code: string): void => {
+  const tokenId = requireBoundaryInteger(value, code, 1);
+  if (tokenId > TOKENS.MAX_TOKEN_ID) throw new Error(code);
+};
+
 const requireLiteral = (value: unknown, allowed: readonly string[], code: string): void => {
   if (typeof value !== 'string' || !allowed.includes(value)) throw new Error(code);
 };
@@ -57,7 +76,7 @@ const validateLeg = (value: unknown, code: string): void => {
   requireString(leg['jurisdiction'], `${code}_JURISDICTION`);
   requireString(leg['entityId'], `${code}_ENTITY`);
   requireString(leg['counterpartyEntityId'], `${code}_COUNTERPARTY`);
-  requireBoundaryInteger(leg['tokenId'], `${code}_TOKEN`, 1);
+  requireTokenId(leg['tokenId'], `${code}_TOKEN`);
   requireBigInt(leg['amount'], `${code}_AMOUNT`, 1n);
 };
 
@@ -78,7 +97,7 @@ const validatePull = (value: unknown, code: string): void => {
   );
   for (const field of ['pullId', 'fullHash', 'partialRoot']) requireString(pull[field], `${code}_${field}`);
   requireBoundaryInteger(pull['deadline'], `${code}_DEADLINE`, 1);
-  requireBoundaryInteger(pull['tokenId'], `${code}_TOKEN`, 1);
+  requireTokenId(pull['tokenId'], `${code}_TOKEN`);
   requireBigInt(pull['amount'], `${code}_AMOUNT`, 0n);
   requireBigInt(pull['signedAmount'], `${code}_SIGNED_AMOUNT`);
 };
@@ -92,7 +111,7 @@ const validateCloseProof = (value: unknown, code: string): void => {
   for (const field of ['orderId', 'routeHash', 'sourcePullId', 'targetPullId', 'binaryHash']) {
     requireString(proof[field], `${code}_${field}`);
   }
-  requireBoundaryInteger(proof['fillRatio'], `${code}_RATIO`, 0);
+  requireFillRatio(proof['fillRatio'], `${code}_RATIO`);
   requireBigInt(proof['cumulativeSourceAmount'], `${code}_SOURCE`, 0n);
   requireBigInt(proof['cumulativeTargetAmount'], `${code}_TARGET`, 0n);
   requireLiteral(proof['closeMode'], ['full', 'partial_cancel_remainder', 'pure_cancel'], `${code}_MODE`);
@@ -128,14 +147,14 @@ const validateTimePolicy = (value: unknown, code: string): void => {
 const validateRegistryRecord = (value: unknown, code: string): void => {
   const record = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(record, ['fillRatio', 'revealedAt'], [], `${code}_FIELDS`);
-  requireBoundaryInteger(record['fillRatio'], `${code}_RATIO`, 0);
+  requireFillRatio(record['fillRatio'], `${code}_RATIO`);
   requireBoundaryInteger(record['revealedAt'], `${code}_REVEALED_AT`, 0);
 };
 
 const validatePendingReveal = (value: unknown, code: string): void => {
   const reveal = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(reveal, ['fillRatio', 'fullSecret', 'reveals'], [], `${code}_FIELDS`);
-  requireBoundaryInteger(reveal['fillRatio'], `${code}_RATIO`, 0);
+  requireFillRatio(reveal['fillRatio'], `${code}_RATIO`);
   requireString(reveal['fullSecret'], `${code}_SECRET`);
   const reveals = requireArray(reveal['reveals'], `${code}_REVEALS`);
   if (reveals.length !== 4) throw new Error(`${code}_REVEALS_LENGTH`);
@@ -149,8 +168,17 @@ export function assertCrossJurisdictionSwapRoute(
   const route = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(route, REQUIRED, OPTIONAL, `${code}_FIELDS`);
   for (const field of stringFields) if (route[field] !== undefined) requireString(route[field], `${code}_${field}`);
-  for (const field of integerFields) if (route[field] !== undefined) requireBoundaryInteger(route[field], `${code}_${field}`, 0);
-  for (const field of bigintFields) if (route[field] !== undefined) requireBigInt(route[field], `${code}_${field}`);
+  for (const field of integerFields) {
+    if (route[field] !== undefined) {
+      if (ratioFields.has(field)) requireFillRatio(route[field], `${code}_${field}`);
+      else requireBoundaryInteger(route[field], `${code}_${field}`, 0);
+    }
+  }
+  for (const field of bigintFields) {
+    if (route[field] !== undefined) {
+      requireBigInt(route[field], `${code}_${field}`, field === 'fillDenominator' ? 1n : 0n);
+    }
+  }
   validateLeg(route['source'], `${code}_SOURCE`);
   validateLeg(route['target'], `${code}_TARGET`);
   validateDisputeConfig(route['sourceDisputeConfig'], `${code}_SOURCE_DISPUTE`);
