@@ -6,31 +6,31 @@ export const ACCOUNT_TX_LENDING_SCHEMAS = {
   lending_fund: {
     required: {
       positionId: 'string', hubEntityId: 'entityId', lenderEntityId: 'entityId',
-      tokenId: 'integer', amount: 'bigint', termId: 'string', interestBps: 'integer',
+      tokenId: 'tokenId', amount: 'bigint', termId: 'string', interestBps: 'integer',
     },
     literals: { termId: [...TERM_IDS, 'demand'] },
   },
   lending_rate: {
     required: { positionId: 'string', hubEntityId: 'entityId', lenderEntityId: 'entityId',
-      tokenId: 'integer', claimHash: 'string', interestBps: 'integer' },
+      tokenId: 'tokenId', claimHash: 'string', interestBps: 'integer' },
   },
   lending_borrow_request: {
     required: {
       requestId: 'string', hubEntityId: 'entityId', borrowerEntityId: 'entityId',
-      tokenId: 'integer', amount: 'bigint', termId: 'string', maxInterestBps: 'integer', maxLateMs: 'integer', expiresAt: 'integer',
+      tokenId: 'tokenId', amount: 'bigint', termId: 'string', maxInterestBps: 'integer', maxLateMs: 'integer', expiresAt: 'integer',
     },
     literals: { termId: TERM_IDS },
   },
   lending_repay: {
     required: {
       loanId: 'string', hubEntityId: 'entityId', borrowerEntityId: 'entityId',
-      tokenId: 'integer', amount: 'bigint', claimHash: 'string',
+      tokenId: 'tokenId', amount: 'bigint', claimHash: 'string',
     },
   },
   lending_disburse: {
     required: {
       loanId: 'string', hubEntityId: 'entityId', requestId: 'string', maxInterestBps: 'integer', maxLateMs: 'integer', lateMs: 'integer', expiresAt: 'integer',
-      borrowerEntityId: 'entityId', tokenId: 'integer', amount: 'bigint',
+      borrowerEntityId: 'entityId', tokenId: 'tokenId', amount: 'bigint',
       termId: 'string', interestBps: 'integer',
     },
     literals: { termId: TERM_IDS },
@@ -39,12 +39,12 @@ export const ACCOUNT_TX_LENDING_SCHEMAS = {
     required: { positionId: 'string', hubEntityId: 'entityId', lenderEntityId: 'entityId' },
   },
   credit_request: {
-    required: { requestId: 'string', requesterEntityId: 'string', tokenId: 'integer', amount: 'bigint' },
+    required: { requestId: 'string', requesterEntityId: 'entityId', tokenId: 'tokenId', amount: 'bigint' },
   },
   lending_close_payout: {
     required: {
       positionId: 'string', hubEntityId: 'entityId', lenderEntityId: 'entityId',
-      tokenId: 'integer', amount: 'bigint',
+      tokenId: 'tokenId', amount: 'bigint',
     },
   },
 } as const satisfies Readonly<Record<string, AccountTxDataSchema>>;
