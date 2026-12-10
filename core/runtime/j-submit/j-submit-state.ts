@@ -33,7 +33,7 @@ type DurableAttempt =
   | NonNullable<ActionJTx['data']['runtimeSubmitAttempt']>
   | NonNullable<GovernanceJTx['data']['runtimeSubmitAttempt']>;
 
-const LOCAL_J_SUBMIT_RUNTIME_TX = Symbol.for('xln.runtime.j-submit.local');
+const LOCAL_J_SUBMIT_RUNTIME_TX = Symbol('xln.runtime.j-submit.local');
 
 type JSubmitAttemptIdentity = {
   jurisdictionName: string;
@@ -252,8 +252,15 @@ export const markLocalJSubmitRuntimeTx = <T extends RetryJSubmitTx | RecordJSubm
 };
 
 export const assertJSubmitRuntimeTxAuthorized = (runtimeTx: RuntimeTx, replay: boolean): void => {
+  if (!runtimeTx || typeof runtimeTx !== 'object') {
+    throw new Error('J_SUBMIT_RUNTIME_TX_EXTERNAL_INGRESS_REJECTED');
+  }
   if (runtimeTx.type !== 'retryJSubmit' && runtimeTx.type !== 'recordJSubmitResult' && runtimeTx.type !== 'recordJPreparedTransaction' && runtimeTx.type !== 'replaceJPreparedTransaction') return;
-  if (replay || (runtimeTx as RuntimeTx & { [LOCAL_J_SUBMIT_RUNTIME_TX]?: boolean })[LOCAL_J_SUBMIT_RUNTIME_TX]) return;
+  const isReplay = typeof replay === 'boolean' && replay === true;
+  const hasLocalMarker =
+    Object.prototype.hasOwnProperty.call(runtimeTx, LOCAL_J_SUBMIT_RUNTIME_TX) &&
+    (runtimeTx as RuntimeTx & { [LOCAL_J_SUBMIT_RUNTIME_TX]?: unknown })[LOCAL_J_SUBMIT_RUNTIME_TX] === true;
+  if (isReplay || hasLocalMarker) return;
   throw new Error('J_SUBMIT_RUNTIME_TX_EXTERNAL_INGRESS_REJECTED');
 };
 
