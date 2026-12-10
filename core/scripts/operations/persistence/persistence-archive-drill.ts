@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { safeStringify } from '../../../protocol/serialization';
 import { childSecretFdEnv } from '../../../support/process/child-secrets';
 import type { PersistenceInspectionSummary } from '../../../node/storage/read/persistence-inspect';
 
@@ -22,7 +23,7 @@ export function assertArchivedWalReplay(
       'run', 'debug:persistence', '--runtime-id', runtimeId, '--strict', '--json', ...(secret ? ['--verify'] : []),
     ], {
       env: secret ? { ...env, ...childSecretFdEnv() } : env,
-      input: secret ? JSON.stringify({ runtimeSeed: secret }) : '',
+      input: secret ? safeStringify({ runtimeSeed: secret }) : '',
       encoding: 'utf8',
       timeout: 15_000,
     });
