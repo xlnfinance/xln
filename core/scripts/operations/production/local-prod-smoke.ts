@@ -1359,7 +1359,7 @@ const waitForHealth = async (): Promise<HealthPayload> => {
           }
           throw new Error(
             `LOCAL_PROD_SMOKE_NO_CAUSAL_PROGRESS msSinceProgress=${msSinceProgress} ` +
-            `noProgressFatalMs=${bootstrapNoProgressFatalMs} ${evidence} last=${JSON.stringify(last)}`,
+            `noProgressFatalMs=${bootstrapNoProgressFatalMs} ${evidence} last=${safeStringify(last)}`,
           );
         }
         const marketMakerPhase = String(stageHealth.marketMaker?.startupPhase || '');
