@@ -6,10 +6,12 @@ const errorMessage = (error: unknown): string =>
   error instanceof Error && error.message ? error.message : String(error);
 
 export const loadJurisdictionTokenRegistry = async <T>(
-  reader: TokenRegistryReader<T>,
+  reader: TokenRegistryReader<T> | null | undefined,
+  frameRegistry?: T[],
 ): Promise<T[]> => {
+  if (!reader && frameRegistry === undefined) throw new Error('JURISDICTION_TOKEN_REGISTRY_ADAPTER_UNAVAILABLE');
   try {
-    const tokens = await reader.getTokenRegistry();
+    const tokens = reader ? await reader.getTokenRegistry() : frameRegistry;
     if (!Array.isArray(tokens)) throw new Error('TOKEN_REGISTRY_RESPONSE_INVALID');
     return tokens;
   } catch (error) {

@@ -310,29 +310,18 @@
   });
 
   $effect(() => {
-    const xln = $xlnInstance;
-    if (!xln?.getActiveJAdapter) {
-      tokenRegistryRequestId += 1;
-      browserVmTokens = [];
-      tokenRegistryError = null;
-      return;
-    }
-    const env = $runtimeFrameEnv;
-    if (!env) {
-      tokenRegistryRequestId += 1;
-      browserVmTokens = [];
-      tokenRegistryError = null;
-      return;
-    }
-    const jadapter = xln.getActiveJAdapter(env);
-    if (!jadapter?.getTokenRegistry) {
-      tokenRegistryRequestId += 1;
-      browserVmTokens = [];
-      tokenRegistryError = 'JURISDICTION_TOKEN_REGISTRY_ADAPTER_UNAVAILABLE';
-      return;
-    }
     const requestId = ++tokenRegistryRequestId;
-    void loadJurisdictionTokenRegistry(jadapter).then(
+    const jurisdiction = selectedJurisdictionData;
+    const env = $runtimeFrameEnv;
+    if (!jurisdiction) {
+      browserVmTokens = [];
+      tokenRegistryError = null;
+      return;
+    }
+    const reader = isLive && env?.activeJurisdiction === jurisdiction.name
+      ? $xlnInstance?.getActiveJAdapter(env)
+      : null;
+    void loadJurisdictionTokenRegistry(reader, jurisdiction.tokenRegistry).then(
       (tokens) => {
         if (requestId !== tokenRegistryRequestId) return;
         try {
@@ -804,7 +793,7 @@
   <!-- Content -->
   <div class="content">
     {#if !selectedJurisdictionData}
-      <div class="empty">No jurisdiction selected</div>
+      <div class="empty">{jurisdictions.length ? 'No jurisdiction selected' : 'No jurisdictions in this runtime frame.'}</div>
     {:else if activeTab === 'overview'}
       <!-- Overview tab -->
       <div class="section">
