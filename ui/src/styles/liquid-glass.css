@@ -697,6 +697,10 @@ select.wallet-asset-select {
 	box-shadow: var(--shadow-sheet);
 }
 
+.picker-menu.entity-switcher-menu {
+	background: var(--surface);
+}
+
 .recipient-stamp,
 .cross-conduit {
 	border-radius: 16px;

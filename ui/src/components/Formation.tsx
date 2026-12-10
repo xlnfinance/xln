@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { explainWalletError } from '@xln/frontend/lib/utils/ui/walletError';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { useApp } from '../runtime/store';
@@ -51,7 +52,7 @@ export function Formation() {
         <button className="btn primary" disabled={!wallet.signerId || (kind === 'numbered' && !commandReady)} data-testid="formation-submit">{busy ? 'Creating…' : kind === 'numbered' ? 'Register on-chain' : 'Create entity'}</button>
       </fieldset>
     </form>}
-    {error && <p className="note" role="alert" style={{ color: 'var(--dispute)', overflowWrap: 'anywhere', wordBreak: 'break-word', maxHeight: 140, overflowY: 'auto' }}>{explainWalletError(error)}</p>}
+    {error && <p className="note" role="alert" style={{ color: 'var(--dispute)', overflowWrap: 'anywhere', wordBreak: 'break-word', maxHeight: 140, overflowY: 'auto' }}>{/estimateGas|missing revert data|insufficient funds/i.test(error) ? <>Not enough ETH for registration gas. Fund your signer first in <Link to="/assets">Manage → Assets</Link>. ({explainWalletError(error)})</> : explainWalletError(error)}</p>}
     {result && <div role="status" data-testid="formation-result" data-entity-id={result.entityId}><p>{result.imported ? 'Entity created. Select it in your entity switcher.' : 'Board registered. Its members can import the configuration.'}</p><CopyId value={result.entityId} label="Created entity id" />{result.transactionHash && <p><CopyId value={result.transactionHash} label="Registration transaction" /></p>}</div>}
   </details>;
 }
