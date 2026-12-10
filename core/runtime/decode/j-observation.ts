@@ -58,11 +58,21 @@ const validateBlock = (value: unknown, code: string): void => {
   requireBoundaryInteger(block['jHeight'], `${code}_HEIGHT`, 1);
   requireString(block['jBlockHash'], `${code}_BLOCK_HASH`);
   requireString(block['eventsHash'], `${code}_EVENTS_HASH`);
-  requireArray(block['events'], `${code}_EVENTS`).forEach((event, index) =>
-    validateEvent(event, `${code}_EVENT_${index}`));
+  const events = requireArray(block['events'], `${code}_EVENTS`);
+  for (let index = 0; index < events.length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(events, index)) {
+      throw new Error(`${code}_EVENT_${index}`);
+    }
+    validateEvent(events[index], `${code}_EVENT_${index}`);
+  }
   if (block['disputeFinalizationEvidence'] !== undefined) {
-    requireArray(block['disputeFinalizationEvidence'], `${code}_EVIDENCE`).forEach((entry, index) =>
-      validateDisputeEvidence(entry, `${code}_EVIDENCE_${index}`));
+    const evidence = requireArray(block['disputeFinalizationEvidence'], `${code}_EVIDENCE`);
+    for (let index = 0; index < evidence.length; index += 1) {
+      if (!Object.prototype.hasOwnProperty.call(evidence, index)) {
+        throw new Error(`${code}_EVIDENCE_${index}`);
+      }
+      validateDisputeEvidence(evidence[index], `${code}_EVIDENCE_${index}`);
+    }
   }
   if (block['disputeFinalizationEvidenceHash'] !== undefined) {
     requireString(block['disputeFinalizationEvidenceHash'], `${code}_EVIDENCE_HASH`);
@@ -79,15 +89,24 @@ function assertJObservationData(value: unknown, code: string): asserts value is 
   }
   requireBoundaryInteger(data['scannedThroughHeight'], `${code}_SCANNED_HEIGHT`, 1);
   if (data['headers'] !== undefined) {
-    requireArray(data['headers'], `${code}_HEADERS`).forEach((raw, index) => {
-      const header = requireBoundaryRecord(raw, `${code}_HEADER_${index}`);
+    const headers = requireArray(data['headers'], `${code}_HEADERS`);
+    for (let index = 0; index < headers.length; index += 1) {
+      if (!Object.prototype.hasOwnProperty.call(headers, index)) {
+        throw new Error(`${code}_HEADER_${index}`);
+      }
+      const header = requireBoundaryRecord(headers[index], `${code}_HEADER_${index}`);
       requireExactBoundaryKeys(header, ['jHeight', 'jBlockHash'], [], `${code}_HEADER_${index}_FIELDS`);
       requireBoundaryInteger(header['jHeight'], `${code}_HEADER_${index}_HEIGHT`, 1);
       requireString(header['jBlockHash'], `${code}_HEADER_${index}_HASH`);
-    });
+    }
   }
-  requireArray(data['blocks'], `${code}_BLOCKS`).forEach((block, index) =>
-    validateBlock(block, `${code}_BLOCK_${index}`));
+  const blocks = requireArray(data['blocks'], `${code}_BLOCKS`);
+  for (let index = 0; index < blocks.length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(blocks, index)) {
+      throw new Error(`${code}_BLOCK_${index}`);
+    }
+    validateBlock(blocks[index], `${code}_BLOCK_${index}`);
+  }
 }
 
 export const validateJObservationData = (value: unknown, code: string): void => {
