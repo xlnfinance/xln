@@ -1,7 +1,11 @@
 import type { JBatch } from '../../jurisdiction/machine/batch';
 import { hashProofBodyStruct } from '../../protocol/dispute/proof-builder';
 
-const normalizeCounterpartyId = (value: unknown): string => String(value || '').trim().toLowerCase();
+const normalizeCounterpartyId = (value: unknown): string =>
+  typeof value === 'string' ? value.trim().toLowerCase() : '';
+
+const normalizeHash = (value: unknown): string =>
+  typeof value === 'string' ? value.trim().toLowerCase() : '';
 
 export function scrubDisputeFinalizationsForCounterparty(
   batch: JBatch | null | undefined,
@@ -29,12 +33,12 @@ export function scrubDisputeStartsForCounterparty(
   batch: JBatch | null | undefined,
   counterpartyEntityId: unknown,
 ): number {
-  if (!batch) return 0;
+  if (!batch || !Array.isArray(batch.disputeStarts) || batch.disputeStarts.length === 0) return 0;
   const counterpartyId = normalizeCounterpartyId(counterpartyEntityId);
   if (!counterpartyId) return 0;
   const startsBefore = batch.disputeStarts.length;
   batch.disputeStarts = batch.disputeStarts.filter(
-    start => normalizeCounterpartyId(start.counterentity) !== counterpartyId,
+    start => normalizeCounterpartyId(start?.counterentity) !== counterpartyId,
   );
   return startsBefore - batch.disputeStarts.length;
 }
@@ -45,13 +49,14 @@ export function scrubCounterDisputesForActiveStart(
   counterpartyEntityId: unknown,
   activeInitialProofbodyHash: unknown,
 ): number {
-  if (!batch) return 0;
+  if (!batch || !Array.isArray(batch.counterDisputes) || batch.counterDisputes.length === 0) return 0;
   const counterpartyId = normalizeCounterpartyId(counterpartyEntityId);
-  const initialHash = String(activeInitialProofbodyHash || '').toLowerCase();
+  if (!counterpartyId) return 0;
+  const initialHash = normalizeHash(activeInitialProofbodyHash);
   const before = batch.counterDisputes.length;
   batch.counterDisputes = batch.counterDisputes.filter(item => !(
-    normalizeCounterpartyId(item.counterentity) === counterpartyId
-    && item.initialProofbodyHash.toLowerCase() !== initialHash
+    normalizeCounterpartyId(item?.counterentity) === counterpartyId
+    && normalizeHash(item?.initialProofbodyHash) !== initialHash
   ));
   return before - batch.counterDisputes.length;
 }
@@ -60,11 +65,12 @@ export function scrubCounterDisputesForCounterparty(
   batch: JBatch | null | undefined,
   counterpartyEntityId: unknown,
 ): number {
-  if (!batch) return 0;
+  if (!batch || !Array.isArray(batch.counterDisputes) || batch.counterDisputes.length === 0) return 0;
   const counterpartyId = normalizeCounterpartyId(counterpartyEntityId);
+  if (!counterpartyId) return 0;
   const before = batch.counterDisputes.length;
   batch.counterDisputes = batch.counterDisputes.filter(
-    item => normalizeCounterpartyId(item.counterentity) !== counterpartyId,
+    item => normalizeCounterpartyId(item?.counterentity) !== counterpartyId,
   );
   return before - batch.counterDisputes.length;
 }
@@ -83,17 +89,29 @@ export function scrubCounterDisputesSupersededByObserved(
   observedProofbodyHash: string,
   preserveExact: boolean,
 ): number {
-  if (!batch) return 0;
+  if (!batch || !Array.isArray(batch.counterDisputes) || batch.counterDisputes.length === 0) return 0;
   const counterpartyId = normalizeCounterpartyId(counterpartyEntityId);
-  const observedHash = observedProofbodyHash.toLowerCase();
+  if (!counterpartyId) return 0;
+  if (
+    typeof observedNonce !== 'number' ||
+    !Number.isSafeInteger(observedNonce) ||
+    observedNonce < 0 ||
+    typeof observedProposerIsLeft !== 'boolean' ||
+    typeof preserveExact !== 'boolean'
+  ) {
+    return 0;
+  }
+  const observedHash = normalizeHash(observedProofbodyHash);
   const before = batch.counterDisputes.length;
   batch.counterDisputes = batch.counterDisputes.filter(item => {
-    if (normalizeCounterpartyId(item.counterentity) !== counterpartyId) return true;
+    if (normalizeCounterpartyId(item?.counterentity) !== counterpartyId) return true;
+    if (typeof item?.counterNonce !== 'number' || !Number.isSafeInteger(item.counterNonce)) return true;
     if (item.counterNonce > observedNonce) return true;
     if (item.counterNonce < observedNonce) return false;
     if (item.proposerIsLeft !== observedProposerIsLeft) {
-      return item.proposerIsLeft && !observedProposerIsLeft;
+      return Boolean(item.proposerIsLeft) && !observedProposerIsLeft;
     }
+    if (!observedHash || !item.counterProofbody) return false;
     const exact = hashProofBodyStruct(item.counterProofbody).toLowerCase() === observedHash;
     return preserveExact && exact;
   });
@@ -111,14 +129,16 @@ export function scrubSourceHashLadderRegistrationsForCounterparty(
   batch: JBatch | null | undefined,
   counterpartyEntityId: unknown,
 ): number {
-  if (!batch) return 0;
+  if (!batch || !Array.isArray(batch.hashLadderRegistrations) || batch.hashLadderRegistrations.length === 0) {
+    return 0;
+  }
   const counterpartyId = normalizeCounterpartyId(counterpartyEntityId);
   if (!counterpartyId) return 0;
   const before = batch.hashLadderRegistrations.length;
   batch.hashLadderRegistrations = batch.hashLadderRegistrations.filter(
     registration => !(
-      registration.targetRole === false
-      && normalizeCounterpartyId(registration.counterpartyEntity) === counterpartyId
+      registration?.targetRole === false
+      && normalizeCounterpartyId(registration?.counterpartyEntity) === counterpartyId
     ),
   );
   return before - batch.hashLadderRegistrations.length;
