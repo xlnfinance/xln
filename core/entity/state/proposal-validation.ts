@@ -28,10 +28,12 @@ export const validateEntityProposals = (
       !/^prop_[0-9a-f]{64}$/.test(id) ||
       proposal['id'] !== id ||
       !proposer ||
-      !/^0x[0-9a-f]{64}$/.test(String(proposal['boardHash'] ?? '').toLowerCase()) ||
+      typeof proposal['boardHash'] !== 'string' ||
+      !/^0x[0-9a-f]{64}$/.test(proposal['boardHash'].toLowerCase()) ||
       !Number.isSafeInteger(proposal['boardEpoch']) ||
       Number(proposal['boardEpoch']) < 0 ||
-      !/^0x[0-9a-f]{64}$/.test(String(proposal['actionHash'] ?? '').toLowerCase()) ||
+      typeof proposal['actionHash'] !== 'string' ||
+      !/^0x[0-9a-f]{64}$/.test(proposal['actionHash'].toLowerCase()) ||
       !(proposal['votes'] instanceof Map) ||
       proposal['votes'].size > LIMITS.MAX_VALIDATORS ||
       !Number.isSafeInteger(proposal['created']) ||
