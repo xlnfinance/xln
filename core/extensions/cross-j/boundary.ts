@@ -31,17 +31,39 @@ const CROSS_J_INTRA_RUNTIME_ENTITY_TX_TYPES = new Set<string>([
   'crossJurisdictionBookOrderRemoved',
 ]);
 
-export const isCrossJurisdictionIntraRuntimeTx = (tx: EntityTx | { type?: unknown } | null | undefined): boolean =>
-  CROSS_J_INTRA_RUNTIME_ENTITY_TX_TYPES.has(String(tx?.type || ''));
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+export const isCrossJurisdictionIntraRuntimeTx = (tx: EntityTx | { type?: unknown } | null | undefined): boolean => {
+  if (!isRecord(tx) || !Object.hasOwn(tx, 'type')) return false;
+  const txType = tx['type'];
+  return typeof txType === 'string' && CROSS_J_INTRA_RUNTIME_ENTITY_TX_TYPES.has(txType);
+};
 
 export const entityInputHasCrossJurisdictionIntraRuntimeTx = (
   input: Pick<EntityInput, 'entityTxs'> | null | undefined,
-): boolean => input ? (
-  (input.entityTxs ?? []).some(tx => tx.type === 'runtimeOutput' && tx.data.protocol === 'cross-j') ||
-  getEffectiveEntityInputTxs(input).some(isCrossJurisdictionIntraRuntimeTx)
-) : false;
+): boolean => {
+  if (!isRecord(input)) return false;
+  const txs = Array.isArray(input.entityTxs) ? input.entityTxs : [];
+  const hasRuntimeOutputCrossJ = txs.some(
+    (tx) =>
+      isRecord(tx) &&
+      Object.hasOwn(tx, 'type') &&
+      tx['type'] === 'runtimeOutput' &&
+      isRecord(tx['data']) &&
+      Object.hasOwn(tx['data'], 'protocol') &&
+      tx['data']['protocol'] === 'cross-j',
+  );
+  if (hasRuntimeOutputCrossJ) return true;
+  const safeTxs = txs.filter(
+    (tx): tx is EntityTx =>
+      isRecord(tx) && (tx['type'] !== 'runtimeOutput' || isRecord(tx['data'])),
+  );
+  return getEffectiveEntityInputTxs({ entityTxs: safeTxs }).some(isCrossJurisdictionIntraRuntimeTx);
+};
 
-const normalizeRuntimeRef = (value: unknown): string => String(value || '').trim().toLowerCase();
+const normalizeRuntimeRef = (value: unknown): string =>
+  typeof value === 'string' ? value.trim().toLowerCase() : '';
 
 export type CrossJurisdictionRouteRuntimeResolver = (
   entityId: string,
@@ -60,35 +82,48 @@ export type CrossJurisdictionRuntimeTopology = {
 export const extractCrossJurisdictionRouteFromTx = (
   tx: EntityTx | { data?: unknown } | null | undefined,
 ): CrossJurisdictionSwapRoute | null => {
-  const data = (tx as { data?: unknown } | null | undefined)?.data;
-  if (!data || typeof data !== 'object') return null;
-  const route = (data as { route?: unknown }).route;
-  return route && typeof route === 'object' ? route as CrossJurisdictionSwapRoute : null;
+  if (!isRecord(tx) || !Object.hasOwn(tx, 'data')) return null;
+  const data = tx['data'];
+  if (!isRecord(data) || !Object.hasOwn(data, 'route')) return null;
+  const route = data['route'];
+  return isRecord(route) ? (route as unknown as CrossJurisdictionSwapRoute) : null;
 };
 
 /** Exact signed Profile owners needed to prove the two sibling Runtime cohorts. */
 export const crossJurisdictionRouteProfileEntityIds = (
   route: CrossJurisdictionSwapRoute,
-): string[] => [...new Set([
-  normalizeEntityRef(route.source?.entityId),
-  normalizeEntityRef(route.target?.counterpartyEntityId),
-  normalizeEntityRef(route.source?.counterpartyEntityId),
-  normalizeEntityRef(route.target?.entityId),
-].filter(Boolean))];
+): string[] => {
+  if (!isRecord(route)) return [];
+  const source = isRecord(route.source) ? route.source : null;
+  const target = isRecord(route.target) ? route.target : null;
+  return [...new Set([
+    normalizeEntityRef(source?.['entityId']),
+    normalizeEntityRef(target?.['counterpartyEntityId']),
+    normalizeEntityRef(source?.['counterpartyEntityId']),
+    normalizeEntityRef(target?.['entityId']),
+  ].filter(Boolean))];
+};
 
 /** Board signer committed by the route for one exact cross-j Entity owner. */
 export const crossJurisdictionRouteSigner = (
   route: CrossJurisdictionSwapRoute,
   entityId: string,
 ): string | null => {
-  const target = normalizeEntityRef(entityId);
-  if (!target) return null;
-  if (normalizeEntityRef(route.source.entityId) === target) return normalizeEntityRef(route.sourceSignerId) || null;
-  if (normalizeEntityRef(route.source.counterpartyEntityId) === target) {
+  if (!isRecord(route)) return null;
+  const source = isRecord(route.source) ? route.source : null;
+  const target = isRecord(route.target) ? route.target : null;
+  const targetEntity = normalizeEntityRef(entityId);
+  if (!targetEntity) return null;
+  if (normalizeEntityRef(source?.['entityId']) === targetEntity) {
+    return normalizeEntityRef(route.sourceSignerId) || null;
+  }
+  if (normalizeEntityRef(source?.['counterpartyEntityId']) === targetEntity) {
     return normalizeEntityRef(route.sourceHubSignerId) || null;
   }
-  if (normalizeEntityRef(route.target.entityId) === target) return normalizeEntityRef(route.targetHubSignerId) || null;
-  if (normalizeEntityRef(route.target.counterpartyEntityId) === target) {
+  if (normalizeEntityRef(target?.['entityId']) === targetEntity) {
+    return normalizeEntityRef(route.targetHubSignerId) || null;
+  }
+  if (normalizeEntityRef(target?.['counterpartyEntityId']) === targetEntity) {
     return normalizeEntityRef(route.targetSignerId) || null;
   }
   return null;
@@ -99,13 +134,16 @@ export const isCrossJurisdictionSiblingPair = (
   sourceEntityId: string,
   targetEntityId: string,
 ): boolean => {
+  if (!isRecord(route)) return false;
   const source = normalizeEntityRef(sourceEntityId);
   const target = normalizeEntityRef(targetEntityId);
   if (!source || !target || source === target) return false;
-  const sourceUser = normalizeEntityRef(route.source?.entityId);
-  const targetUser = normalizeEntityRef(route.target?.counterpartyEntityId);
-  const sourceHub = normalizeEntityRef(route.source?.counterpartyEntityId);
-  const targetHub = normalizeEntityRef(route.target?.entityId);
+  const routeSource = isRecord(route.source) ? route.source : null;
+  const routeTarget = isRecord(route.target) ? route.target : null;
+  const sourceUser = normalizeEntityRef(routeSource?.['entityId']);
+  const targetUser = normalizeEntityRef(routeTarget?.['counterpartyEntityId']);
+  const sourceHub = normalizeEntityRef(routeSource?.['counterpartyEntityId']);
+  const targetHub = normalizeEntityRef(routeTarget?.['entityId']);
   return (
     (source === sourceUser && target === targetUser) ||
     (source === targetUser && target === sourceUser) ||
@@ -118,12 +156,15 @@ export const isCrossJurisdictionRouteParticipant = (
   route: CrossJurisdictionSwapRoute,
   entityId: string,
 ): boolean => {
+  if (!isRecord(route)) return false;
   const participant = normalizeEntityRef(entityId);
+  const source = isRecord(route.source) ? route.source : null;
+  const target = isRecord(route.target) ? route.target : null;
   return Boolean(participant) && [
-    route.source.entityId,
-    route.source.counterpartyEntityId,
-    route.target.entityId,
-    route.target.counterpartyEntityId,
+    source?.['entityId'],
+    source?.['counterpartyEntityId'],
+    target?.['entityId'],
+    target?.['counterpartyEntityId'],
     route.bookOwnerEntityId,
     route.hubEntityId,
   ].some(candidate => normalizeEntityRef(candidate) === participant);
@@ -133,10 +174,13 @@ export const resolveCrossJurisdictionRuntimeTopology = (
   route: CrossJurisdictionSwapRoute,
   resolveRuntimeId: CrossJurisdictionRouteRuntimeResolver,
 ): CrossJurisdictionRuntimeTopology | null => {
-  const sourceUserId = normalizeEntityRef(route.source?.entityId);
-  const targetUserId = normalizeEntityRef(route.target?.counterpartyEntityId);
-  const sourceHubId = normalizeEntityRef(route.source?.counterpartyEntityId);
-  const targetHubId = normalizeEntityRef(route.target?.entityId);
+  if (!isRecord(route) || typeof resolveRuntimeId !== 'function') return null;
+  const source = isRecord(route.source) ? route.source : null;
+  const target = isRecord(route.target) ? route.target : null;
+  const sourceUserId = normalizeEntityRef(source?.['entityId']);
+  const targetUserId = normalizeEntityRef(target?.['counterpartyEntityId']);
+  const sourceHubId = normalizeEntityRef(source?.['counterpartyEntityId']);
+  const targetHubId = normalizeEntityRef(target?.['entityId']);
   const sourceUserSignerId = normalizeEntityRef(route.sourceSignerId);
   const targetUserSignerId = normalizeEntityRef(route.targetSignerId);
   const sourceHubSignerId = normalizeEntityRef(route.sourceHubSignerId);
@@ -156,7 +200,7 @@ export const resolveCrossJurisdictionRuntimeTopology = (
   if (sourceHubRuntimeId !== targetHubRuntimeId) return null;
   if (sourceUserRuntimeId === sourceHubRuntimeId) return null;
 
-  const bookOwnerId = normalizeEntityRef(route.bookOwnerEntityId || route.source?.counterpartyEntityId || route.hubEntityId);
+  const bookOwnerId = normalizeEntityRef(route.bookOwnerEntityId || source?.['counterpartyEntityId'] || route.hubEntityId);
   if (bookOwnerId) {
     const bookOwnerSignerId = bookOwnerId === sourceHubId
       ? sourceHubSignerId
