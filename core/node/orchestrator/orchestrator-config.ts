@@ -6,8 +6,6 @@ import { HUB_NAMES } from '../../config/constants';
 import type { Args } from './orchestrator-types';
 import { relayAudienceFromWebUrl } from './mesh/relay-audience';
 
-const argsRaw = process.argv.slice(2);
-
 export const STARTUP_TIMEOUT_MS = readPositiveIntegerEnv('XLN_ORCHESTRATOR_STARTUP_TIMEOUT_MS', 180_000);
 export const CHILD_HEALTH_TIMEOUT_MS = Math.max(
   1_500,
@@ -52,11 +50,6 @@ export { HUB_COUNT, HUB_NAMES } from '../../config/constants';
 export const HUB_REQUIRED_TOKEN_COUNT = 3;
 const RPC_PROXY_INDEXES = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
-const getArg = (name: string, defaultValue = ''): string =>
-  readCliOption(argsRaw, name, defaultValue);
-
-const hasFlag = (name: string): boolean => hasCliFlag(argsRaw, name);
-
 const normalizeWsBaseUrl = (raw: string, defaultHost: string, defaultPort: number): string => {
   const defaultValue = `ws://${defaultHost}:${defaultPort}`;
   const value = String(raw || '').trim() || defaultValue;
@@ -84,7 +77,28 @@ const normalizeWsUrl = (raw: string, defaultValue: string, label: string): strin
   return parsed.toString();
 };
 
-export const parseArgs = (): Args => {
+export const parseArgs = (argv: readonly string[] = process.argv.slice(2)): Args => {
+  // Consume original positions so stripping one option cannot join another option to the wrong value.
+  const consumed = new Set<number>();
+  const consume = (name: string, takesValue: boolean): void => {
+    const index = argv.findIndex(arg => arg === name || arg.startsWith(`${name}=`));
+    if (index < 0) return;
+    consumed.add(index);
+    if (takesValue && argv[index] === name) {
+      if (argv[index + 1]?.startsWith('-')) throw new Error(`CLI_OPTION_VALUE_AMBIGUOUS:${name}`);
+      consumed.add(index + 1);
+    }
+  };
+  const getArg = (name: string, defaultValue = ''): string => {
+    const value = readCliOption(argv, name, defaultValue);
+    consume(name, true);
+    return value;
+  };
+  const hasFlag = (name: string): boolean => {
+    const value = hasCliFlag(argv, name);
+    consume(name, false);
+    return value;
+  };
   const port = Number(getArg('--port', '20002'));
   if (!Number.isFinite(port) || port <= 0) {
     throw new Error(`Invalid --port: ${String(port)}`);
@@ -123,7 +137,7 @@ export const parseArgs = (): Args => {
   if (manualDisputeHub && !HUB_NAMES.includes(manualDisputeHub)) {
     throw new Error(`MANUAL_DISPUTE_HUB_UNKNOWN:${manualDisputeHub}`);
   }
-  return {
+  const args = {
     host,
     port,
     relayUrl: normalizeWsUrl(getArg('--relay-url', process.env['RELAY_URL'] || ''), defaultRelayUrl.toString(), '--relay-url'),
@@ -146,4 +160,7 @@ export const parseArgs = (): Args => {
     walletUrl: getArg('--wallet-url', `https://localhost:${port + 4}/app`),
     manualDisputeHub,
   };
+  const unexpected = argv.findIndex((_, index) => !consumed.has(index));
+  if (unexpected !== -1) throw new Error(`CLI_ARGUMENT_UNEXPECTED_AT:${unexpected + 1}`);
+  return args;
 };
