@@ -124,6 +124,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      events: fileURLToPath(new URL('./node_modules/events/events.js', import.meta.url)),
       '@xln/core': fileURLToPath(new URL('../core', import.meta.url)),
       '@xln/brainvault': fileURLToPath(new URL('../brainvault/src', import.meta.url)),
       '../jurisdictions/typechain-types/index.ts': TYPECHAIN_INDEX,
