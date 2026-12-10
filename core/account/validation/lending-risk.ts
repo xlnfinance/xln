@@ -1,3 +1,4 @@
+import { TOKENS } from '../../config/constants';
 import type { AccountReplica, AccountState, Delta } from '../../types/account';
 import { deriveTransferOffdeltaChange } from '../../protocol/transform/delta-movement';
 import { compileOps } from '../../protocol/settlement/operations';
@@ -50,13 +51,33 @@ export const accountLendingRisk = (account: AccountReplica): LendingRisk => {
 };
 
 export const lendingRiskAdmissionError = (before: LendingRisk, after: LendingRisk): string | undefined => {
-  for (const [tokenId, risk] of after) for (const side of ['left', 'right'] as const) {
-    const previous = before.get(tokenId)?.[side] ?? 0n;
-    const limit = side === 'left' ? risk.leftLimit : risk.rightLimit;
-    // Lowering a limit is prospective. Repayment, netting and completing
-    // already-reserved work must stay possible even above the reduced limit.
-    if (risk[side] > limit && risk[side] > previous) {
-      return `LENDING_CREDIT_EXPOSURE_EXCEEDED:token=${tokenId}:side=${side}:risk=${risk[side]}:limit=${limit}`;
+  if (!(before instanceof Map) || !(after instanceof Map)) {
+    return 'LENDING_RISK_MAP_INVALID';
+  }
+  for (const [tokenId, risk] of after) {
+    if (typeof tokenId !== 'number' || !Number.isSafeInteger(tokenId) || tokenId < 0 || tokenId > TOKENS.MAX_TOKEN_ID) {
+      return `LENDING_RISK_TOKEN_INVALID:token=${String(tokenId)}`;
+    }
+    if (!risk || typeof risk !== 'object') {
+      return `LENDING_RISK_INVALID:token=${tokenId}`;
+    }
+    const priorEntry = before.get(tokenId);
+    for (const side of ['left', 'right'] as const) {
+      const current = risk[side];
+      const limit = side === 'left' ? risk.leftLimit : risk.rightLimit;
+      const previous = priorEntry === undefined ? 0n : priorEntry?.[side];
+      if (
+        typeof current !== 'bigint' || current < 0n
+        || typeof limit !== 'bigint' || limit < 0n
+        || typeof previous !== 'bigint' || previous < 0n
+      ) {
+        return `LENDING_RISK_INVALID:token=${tokenId}:side=${side}`;
+      }
+      // Lowering a limit is prospective. Repayment, netting and completing
+      // already-reserved work must stay possible even above the reduced limit.
+      if (current > limit && current > previous) {
+        return `LENDING_CREDIT_EXPOSURE_EXCEEDED:token=${tokenId}:side=${side}:risk=${current}:limit=${limit}`;
+      }
     }
   }
   return undefined;
