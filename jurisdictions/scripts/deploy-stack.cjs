@@ -113,16 +113,15 @@ async function main() {
   const [deployer] = await ethers.getSigners();
   const foundationRecipient = ethers.getAddress(process.env.XLN_FOUNDATION_ADDRESS || deployer.address);
   if (foundationRecipient === ethers.ZeroAddress) throw new Error('FOUNDATION_RECIPIENT_ZERO');
+  // bindShareDepository is sent by this deployer and requires the genesis recipient as msg.sender.
+  if (foundationRecipient !== ethers.getAddress(deployer.address)) {
+    throw new Error(`FOUNDATION_BINDING_SIGNER_MISMATCH:foundation=${foundationRecipient}:deployer=${deployer.address}`);
+  }
   const { stablecoinAddress: configuredStablecoin, wrappedNative } = await preflightTokens(ethers, network.chainId);
   const initialBoardSpec = parseFoundationBoardSpec(ethers, foundationRecipient);
   const hasExternalFoundationAuth =
     Boolean(String(process.env.XLN_FOUNDATION_SIGNER_KEYS || '').trim()) ||
     Boolean(String(process.env.XLN_FOUNDATION_TOKEN_LISTING_HANKO_JSON || '').trim());
-  if (!initialBoardSpec.isCustom && !hasExternalFoundationAuth && foundationRecipient.toLowerCase() !== deployer.address.toLowerCase()) {
-    throw new Error(
-      `FOUNDATION_LISTING_SIGNER_MISMATCH:foundation=${foundationRecipient}:deployer=${deployer.address}`,
-    );
-  }
   const foundationSignerKey = (!initialBoardSpec.isCustom && !hasExternalFoundationAuth)
     ? resolveFoundationSignerKey(ethers, deployer.address)
     : undefined;

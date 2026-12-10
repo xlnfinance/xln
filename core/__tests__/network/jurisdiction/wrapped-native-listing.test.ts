@@ -63,6 +63,10 @@ test('stack-manager CLI rejects invalid genesis inputs before consuming a nonce 
     const cosigner = Wallet.createRandom();
     const other = cosigner.address;
     const board = safeStringify({ entityIds: [wallet.address, other], votingPowers: [1, 1], votingThreshold: 2 });
+    const quorum = {
+      XLN_FOUNDATION_BOARD_JSON: board,
+      XLN_FOUNDATION_SIGNER_KEYS: [wallet.privateKey, cosigner.privateKey].join(','),
+    };
     const cases: Array<[Record<string, string>, string]> = [
       [{ XLN_STABLECOIN_ADDRESS: '' }, 'XLN_STABLECOIN_ADDRESS_REQUIRED'],
       [{ XLN_STABLECOIN_ADDRESS: '', XLN_DEPLOY_TEST_STABLECOIN: '1' }, 'XLN_STABLECOIN_ADDRESS_REQUIRED'],
@@ -72,7 +76,8 @@ test('stack-manager CLI rejects invalid genesis inputs before consuming a nonce 
       [{ XLN_WRAPPED_NATIVE_ADDRESS: other }, 'WRAPPED_NATIVE_CODE_MISSING'],
       [{ XLN_WRAPPED_NATIVE_ADDRESS: await otherUsd.getAddress() }, 'WRAPPED_NATIVE_DECIMALS_MISMATCH'],
       [{ XLN_FOUNDATION_BOARD_JSON: '{}' }, 'FOUNDATION_BOARD_ENTITY_IDS_REQUIRED'],
-      [{ XLN_FOUNDATION_ADDRESS: other }, 'FOUNDATION_LISTING_SIGNER_MISMATCH'],
+      [{ XLN_FOUNDATION_ADDRESS: other }, 'FOUNDATION_BINDING_SIGNER_MISMATCH'],
+      [{ ...quorum, XLN_FOUNDATION_ADDRESS: other }, 'FOUNDATION_BINDING_SIGNER_MISMATCH'],
       [{ XLN_FOUNDATION_BOARD_JSON: board }, 'FOUNDATION_SIGNER_KEYS_REQUIRED'],
       [{ XLN_FOUNDATION_BOARD_JSON: board, XLN_FOUNDATION_SIGNER_KEYS: wallet.privateKey }, 'FOUNDATION_SIGNER_QUORUM_NOT_MET'],
       [{ XLN_FOUNDATION_TOKEN_LISTING_HANKO_JSON: safeStringify({ [stablecoin.toLowerCase()]: '0x01' }) },
@@ -91,8 +96,7 @@ test('stack-manager CLI rejects invalid genesis inputs before consuming a nonce 
     }
     const valid = await deployStack(rpc, 1, wallet.privateKey, {
       XLN_STABLECOIN_ADDRESS: stablecoin,
-      XLN_FOUNDATION_BOARD_JSON: board,
-      XLN_FOUNDATION_SIGNER_KEYS: [wallet.privateKey, cosigner.privateKey].join(','),
+      ...quorum,
       XLN_DEPLOY_OUTPUT: output,
     });
     if (valid.code !== 0) throw new Error(`CONFIGURED_STACK_DEPLOY_FAILED:${valid.stderr}`);
