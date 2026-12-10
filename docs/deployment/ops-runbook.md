@@ -340,6 +340,21 @@ base units and recorded 50 as debt. Actual fees are the sum of each receipt's `g
 - The BrainVault provisioning package (`public.json`, `release.json`, exporter) is design only: no exporter exists
   in the tree.
 
+Record the public identities alongside the approval packet so the operator can check each signature.
+
+| Role | What to compare |
+| --- | --- |
+| Ethereum deployment owner | Match the hardware wallet's public EOA to `--from` and verify the chain ID and nonce for each deployment or binding. |
+| Native TRON deployment owner | Match the Base58Check address (or its `41`-prefixed hex equivalent) to the packet's `deployer`. This address receives genesis Foundation authority on that chain. |
+| Foundation board | Compare the genesis board hash, weights and threshold to the reviewed packet. Check each listing Hanko against its token listing digest. |
+| H1 runtime operator | Compare the independently approved H1 runtime address to the identity restored on the release host. Mesh provisioning resolves the H1 override or derives the `runtime:H1` child. The read-only H1 plan records chain configuration only. |
+| Native TRON runtime operator | Compare the approved native owner address to the Base58Check address derived by the configured TRON signer. Record this separately from the deployment owner and H1 identity. |
+| Official jurisdiction announcement | When publishing with `scope=official`, the recovered signer must match the announcement's deployer, Foundation recipient and trusted official signer ID. This signature authenticates the announcement. |
+
+The runtime resolves these identities in [mesh provisioning](../../core/node/orchestrator/mesh/mesh-seeds.ts),
+the [TRON signer](../../core/jurisdiction/adapter/operations/tron-signer.ts) and the
+[announcement verifier](../../core/jurisdiction/gossip/announcement.ts).
+
 ### 4. SHA and bytecode proof
 
 A candidate is one clean, pushed SHA. Run on the release host, not a laptop with other work in the tree:
