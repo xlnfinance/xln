@@ -29,11 +29,22 @@ export class OrchestratorResetRejectedError extends Error {
   }
 }
 
-const normalizeHostName = (host: string): string => {
-  const raw = String(host || '').trim().toLowerCase();
+const normalizeHostName = (host: unknown): string => {
+  if (typeof host !== 'string') return '';
+  const raw = host.trim().toLowerCase();
   if (!raw) return '';
-  if (raw.startsWith('[')) return raw.slice(1, raw.indexOf(']') > 0 ? raw.indexOf(']') : undefined);
-  return raw.split(':')[0] || '';
+  if (raw.startsWith('[')) {
+    const closeIdx = raw.indexOf(']');
+    if (closeIdx <= 1) return '';
+    return raw.slice(1, closeIdx);
+  }
+  const firstColon = raw.indexOf(':');
+  const lastColon = raw.lastIndexOf(':');
+  if (firstColon !== -1 && firstColon !== lastColon) {
+    // Unbracketed IPv6 literal (e.g. '::1')
+    return raw;
+  }
+  return firstColon === -1 ? raw : raw.slice(0, firstColon);
 };
 
 const isLoopbackBindHost = (host: string): boolean => {
@@ -56,10 +67,13 @@ export const assertOrchestratorResetAllowed = (
   body: OrchestratorResetBody | null,
   config: OrchestratorResetGuardConfig,
 ): void => {
-  if (!config.operatorAuthorized) {
+  if (!config || typeof config !== 'object') {
     throw new OrchestratorResetRejectedError('RESET_OPERATOR_AUTH_REQUIRED', 403);
   }
-  if (!config.resetAllowed) {
+  if (config.operatorAuthorized !== true) {
+    throw new OrchestratorResetRejectedError('RESET_OPERATOR_AUTH_REQUIRED', 403);
+  }
+  if (config.resetAllowed !== true) {
     throw new OrchestratorResetRejectedError('RESET_DISABLED', 403);
   }
 
@@ -67,7 +81,10 @@ export const assertOrchestratorResetAllowed = (
     throw new OrchestratorResetRejectedError('RESET_CONFIRMATION_REQUIRED', 428);
   }
 
-  const expectedToken = String(config.resetToken || '').trim();
+  if (config.resetToken !== undefined && typeof config.resetToken !== 'string') {
+    throw new OrchestratorResetRejectedError('RESET_TOKEN_INVALID', 401);
+  }
+  const expectedToken = typeof config.resetToken === 'string' ? config.resetToken.trim() : '';
   if (expectedToken) {
     if (!hasResetToken(request, expectedToken)) {
       throw new OrchestratorResetRejectedError('RESET_TOKEN_INVALID', 401);
