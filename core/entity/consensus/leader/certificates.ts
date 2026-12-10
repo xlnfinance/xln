@@ -28,25 +28,57 @@ import {
   verifyEntityBftQC,
 } from './bft-votes';
 
+const safeFormatSigner = (value: unknown): string => {
+  if (typeof value === 'symbol') return value.toString();
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  try {
+    return String(value).slice(0, 64);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+};
+
 export const normalizePrecommitBundles = (
   config: ConsensusConfig,
   bundles: Map<string, string[]>,
   context: string,
 ): Map<string, string[]> => {
-  const validators = new Map(config.validators.map(validator => [validator.toLowerCase(), validator]));
+  if (!config || !Array.isArray(config.validators)) {
+    throw new Error(`${context}:VALIDATORS_INVALID`);
+  }
+  if (!(bundles instanceof Map)) {
+    throw new Error(`${context}:BUNDLES_NOT_MAP`);
+  }
+  const validators = new Map<string, string>();
+  for (let i = 0; i < config.validators.length; i += 1) {
+    const validator = config.validators[i];
+    if (typeof validator !== 'string' || !validator.trim()) continue;
+    validators.set(validator.trim().toLowerCase(), validator);
+  }
   const normalized = new Map<string, string[]>();
   for (const [rawSignerId, signatures] of bundles) {
+    if (typeof rawSignerId !== 'string') {
+      throw new Error(`${context}:UNKNOWN_SIGNER:${safeFormatSigner(rawSignerId)}`);
+    }
     const signerId = rawSignerId.trim().toLowerCase();
-    if (!validators.has(signerId)) {
-      throw new Error(`${context}:UNKNOWN_SIGNER:${rawSignerId}`);
+    if (!signerId || !validators.has(signerId)) {
+      throw new Error(`${context}:UNKNOWN_SIGNER:${safeFormatSigner(rawSignerId)}`);
     }
     if (normalized.has(signerId)) {
-      throw new Error(`${context}:DUPLICATE_SIGNER:${rawSignerId}`);
+      throw new Error(`${context}:DUPLICATE_SIGNER:${safeFormatSigner(rawSignerId)}`);
     }
     if (!Array.isArray(signatures)) {
-      throw new Error(`${context}:SIGNATURE_BUNDLE_NOT_ARRAY:${rawSignerId}`);
+      throw new Error(`${context}:SIGNATURE_BUNDLE_NOT_ARRAY:${safeFormatSigner(rawSignerId)}`);
     }
-    normalized.set(signerId, [...signatures]);
+    const copy: string[] = [];
+    for (let i = 0; i < signatures.length; i += 1) {
+      if (!(i in signatures) || typeof signatures[i] !== 'string' || signatures[i]!.trim().length === 0) {
+        throw new Error(`${context}:SIGNATURE_ENTRY_INVALID:${safeFormatSigner(rawSignerId)}:${i}`);
+      }
+      copy.push(signatures[i]!);
+    }
+    normalized.set(signerId, copy);
   }
   return normalized;
 };
@@ -58,19 +90,26 @@ export const verifyHashPrecommitSignatures = (
   sigs: string[],
   context: string,
 ): boolean => {
-  if (hashesToSign.length === 0) {
+  if (!Array.isArray(hashesToSign) || hashesToSign.length === 0) {
     throw new Error(`${context}:EMPTY_HASH_MANIFEST`);
   }
-  if (sigs.length !== hashesToSign.length) {
+  if (typeof signerId !== 'string' || signerId.trim().length === 0) {
+    return false;
+  }
+  if (!Array.isArray(sigs) || sigs.length !== hashesToSign.length) {
     log.error(
-      `❌ ${context}: signature count mismatch from ${signerId}: got ${sigs.length}, expected ${hashesToSign.length}`,
+      `❌ ${context}: signature count mismatch from ${signerId}: got ${Array.isArray(sigs) ? sigs.length : 'not-array'}, expected ${hashesToSign.length}`,
     );
     return false;
   }
   for (let i = 0; i < hashesToSign.length; i++) {
+    if (!(i in hashesToSign) || !(i in sigs)) {
+      log.error(`❌ ${context}: missing signature[${i}] from ${signerId}`);
+      return false;
+    }
     const hashInfo = hashesToSign[i];
     const sig = sigs[i];
-    if (!hashInfo || !sig) {
+    if (!hashInfo || typeof hashInfo.hash !== 'string' || hashInfo.hash.length === 0 || typeof sig !== 'string' || sig.trim().length === 0) {
       log.error(`❌ ${context}: missing signature[${i}] from ${signerId}`);
       return false;
     }
