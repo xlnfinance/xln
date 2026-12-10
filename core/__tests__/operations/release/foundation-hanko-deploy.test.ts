@@ -27,8 +27,11 @@ test('deployment Foundation token listing uses the canonical four-field Hanko en
   ));
 });
 
-test('native deployment rejects invalid Foundation authority before requesting any transaction', async () => {
+test('native deployment checks node identity and Foundation authority before requesting any transaction', async () => {
   const requests: string[] = [];
+  const hash = '0000000000000001' + '12'.repeat(24);
+  const nativeBlock = { blockID: hash, block_header: { raw_data: { number: 1, timestamp: 10_000 } } };
+  let mismatchedRpc = false;
   const node = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -38,6 +41,13 @@ test('native deployment rejects invalid Foundation authority before requesting a
       if (url.pathname === '/jsonrpc') {
         const call = await request.json();
         if (call.method === 'eth_chainId') return Response.json({ jsonrpc: '2.0', id: call.id, result: '0xcd8690dc' });
+        if (call.method === 'eth_getBlockByNumber' && call.params[0] === '0x1' && call.params[1] === false) {
+          const result = { number: '0x1', timestamp: '0xa', hash: '0x' + (mismatchedRpc ? 'ff'.repeat(32) : hash) };
+          return Response.json({ jsonrpc: '2.0', id: call.id, result });
+        }
+      }
+      if (url.pathname === '/walletsolidity/getnowblock' || url.pathname === '/wallet/getblockbynum') {
+        return Response.json(nativeBlock);
       }
       if (url.pathname === '/wallet/getcontract') {
         const address = url.searchParams.get('value') ?? (await request.json()).value;
@@ -55,18 +65,20 @@ test('native deployment rejects invalid Foundation authority before requesting a
   `;
   const board = { entityIds: ['0x2000000000000000000000000000000000000002'], votingPowers: [1], votingThreshold: 1 };
   try {
-    for (const [config, reason] of [
-      [JSON.stringify({ ...board, votingThreshold: 2 }), 'FOUNDATION_BOARD_THRESHOLD_UNREACHABLE'],
-      [JSON.stringify(board), 'FOUNDATION_SIGNER_QUORUM_NOT_MET'],
+    for (const [mismatch, config, reason] of [
+      [true, board, 'TRON_NATIVE_RPC_HEADER_MISMATCH'],
+      [false, { ...board, votingThreshold: 2 }, 'FOUNDATION_BOARD_THRESHOLD_UNREACHABLE'],
+      [false, board, 'FOUNDATION_SIGNER_QUORUM_NOT_MET'],
     ] as const) {
       requests.length = 0;
+      mismatchedRpc = mismatch;
       const child = Bun.spawn([process.execPath, '-e', entry], {
         env: {
           PATH: process.env.PATH,
           TRON_NILE_RPC: node.url.origin,
           TRON_NILE_FULL_HOST: node.url.origin,
           DEPLOYER_PRIVATE_KEY: '11'.repeat(32),
-          XLN_FOUNDATION_BOARD_JSON: config,
+          XLN_FOUNDATION_BOARD_JSON: JSON.stringify(config),
         },
         stdout: 'ignore',
         stderr: 'pipe',
@@ -74,8 +86,9 @@ test('native deployment rejects invalid Foundation authority before requesting a
       const [status, error] = await Promise.all([child.exited, new Response(child.stderr).text()]);
       expect(status).not.toBe(0);
       expect(error).toContain(reason);
-      expect(requests).toEqual(['/jsonrpc', '/wallet/getcontract', '/wallet/triggerconstantcontract',
-        '/wallet/getcontract', '/wallet/triggerconstantcontract']);
+      const headerRequests = ['/jsonrpc', '/walletsolidity/getnowblock', '/wallet/getblockbynum', '/jsonrpc'];
+      expect(requests).toEqual(mismatch ? headerRequests : [...headerRequests,
+        '/wallet/getcontract', '/wallet/triggerconstantcontract', '/wallet/getcontract', '/wallet/triggerconstantcontract']);
     }
   } finally {
     node.stop(true);

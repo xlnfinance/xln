@@ -12,6 +12,7 @@ const {
   resolveInitialFoundationBoard,
 } = require('./foundation-hanko.cjs');
 const { broadcastTronTransaction } = require('../../core/jurisdiction/adapter/operations/tron-broadcast.ts');
+const { readBoundTronSolidHeader } = require('../../core/jurisdiction/adapter/operations/tron-authority.ts');
 
 const repoRoot = path.resolve(__dirname, '..');
 const deploymentsDir = path.join(repoRoot, 'deployments');
@@ -433,6 +434,9 @@ const deployTron = async (chain, options) => {
   const readOnlyTronWeb = new TronWeb({
     ...tronWebConnection(chain),
   });
+  preflight.solidifiedBlock = await readBoundTronSolidHeader(readOnlyTronWeb, {
+    send: (method, params) => rpc(preflight.url, method, params, tronGridHeaders()),
+  });
 
   const rawUsdtAddress = chain.usdtAddress || (chain.usdtEnv ? process.env[chain.usdtEnv] : undefined);
   if (!rawUsdtAddress) throw new Error(`${chain.usdtEnv || `${chain.id} USDT address`} is required`);
@@ -744,6 +748,7 @@ const main = async () => {
             id: result.chain.id,
             chainId: result.preflight.chainId,
             rpc: result.preflight.url,
+            ...(result.preflight.solidifiedBlock ? { solidifiedBlock: result.preflight.solidifiedBlock } : {}),
           })),
         },
         null,
