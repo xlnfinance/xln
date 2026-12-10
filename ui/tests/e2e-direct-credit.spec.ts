@@ -6,23 +6,24 @@
  * 4. Both sides verify exact bilateral balances (-20 USDC / +20 USDC), Desk MML exposure ($10.00 = 0.5 * $20 unsecured), and survive reload.
  */
 import { expect, test, type Page } from '@playwright/test';
-import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/public/runtime-module';
+import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
-import { enterStack, reopenStack } from './stack';
+import { enterStack, reopenStack, type StackWallet } from './stack';
 
 const WAIT = { timeout: 20_000 };
 
-async function directAccountBalance(page: Page, ownerId: string, peerId: string) {
+type CreditAccount = NonNullable<RuntimeAdapterViewFrame['activeEntity']>['accounts']['items'][number];
+type WalletDebug = {
+  adapter(): RuntimeAdapter | null;
+  xln(): Promise<XLNModule>;
+  env(): RuntimeReplica | null;
+  store: { getState(): { activeEntityId: string | null; activeVaultId: string | null } };
+};
+
+async function directAccountProbe(page: Page, ownerId: string, peerId: string) {
   return page.evaluate(
     async ({ owner, peer }) => {
-      const debug = (
-        window as Window & {
-          __xln?: {
-            adapter(): RuntimeAdapter | null;
-            xln(): Promise<XLNModule>;
-          };
-        }
-      ).__xln;
+      const debug = (window as Window & { __xln?: WalletDebug }).__xln;
       const adapter = debug?.adapter();
       if (!debug || !adapter) throw new Error('Wallet adapter unavailable');
       const view = await adapter.read<RuntimeAdapterViewFrame>('view-frame', { entityId: owner });
@@ -32,21 +33,80 @@ async function directAccountBalance(page: Page, ownerId: string, peerId: string)
         return (left === owner && right === peer) || (left === peer && right === owner);
       });
       const delta = account?.state.deltas.get(1);
-      if (!account || !delta) return null;
-      const derived = (await debug.xln()).deriveDelta(delta, account.state.leftEntity.toLowerCase() === owner);
+      const derived = account && delta
+        ? (await debug.xln()).deriveDelta(delta, account.state.leftEntity.toLowerCase() === owner)
+        : null;
       return {
-        signed: String(derived.outCollateral + derived.outPeerCredit - derived.inOwnCredit),
-        ownCreditLimit: String(derived.ownCreditLimit),
-        peerCreditLimit: String(derived.peerCreditLimit),
-        inCapacity: String(derived.inCapacity),
-        outCapacity: String(derived.outCapacity),
-        pending: Boolean(account.pendingFrame),
-        mempool: account.mempoolCount,
+        signerId: view.activeEntity?.summary.signerId ?? null,
+        runtimeHeight: view.height,
+        entityHeight: view.activeEntity?.summary.height ?? null,
+        accountHeight: account?.currentHeight ?? null,
+        accountRoot: account?.currentFrame.accountStateRoot ?? null,
+        balance: account && derived ? {
+          signed: String(derived.outCollateral + derived.outPeerCredit - derived.inOwnCredit),
+          ownCreditLimit: String(derived.ownCreditLimit),
+          peerCreditLimit: String(derived.peerCreditLimit),
+          inCapacity: String(derived.inCapacity),
+          outCapacity: String(derived.outCapacity),
+          pending: Boolean(account.pendingFrame),
+          mempool: account.mempoolCount,
+        } : null,
       };
     },
     { owner: ownerId.toLowerCase(), peer: peerId.toLowerCase() },
   );
 }
+
+type CreditProbe = Awaited<ReturnType<typeof directAccountProbe>>;
+
+async function recoveryEvidence(page: Page, wallet: StackWallet, peer: string, before: CreditProbe, lastPoll?: CreditProbe) {
+  const immediate = await page.evaluate(() => {
+    const env = (window as Window & { __xln?: WalletDebug }).__xln?.env();
+    return {
+      visibility: document.visibilityState,
+      writerActive: Boolean(env?.infrastructure?.processingPromise),
+      queuedWriters: env?.infrastructure?.queuedFrameWriters ?? 0,
+      activeReaders: env?.infrastructure?.activeCommittedReaders ?? 0,
+      outbox: env?.pendingNetworkOutputs?.length ?? 0,
+    };
+  });
+  const after = lastPoll ?? await directAccountProbe(page, wallet.entityId, peer);
+  const { signerId: beforeSigner, ...beforeView } = before;
+  const { signerId: afterSigner, ...afterView } = after;
+  const storage = await page.evaluate(async ({ owner, peer, vault, runtime }) => {
+    const debug = (window as Window & { __xln?: WalletDebug }).__xln;
+    const env = debug?.env();
+    const adapter = debug?.adapter();
+    if (!debug || !env || !adapter) return { available: false };
+    const xln = await debug.xln();
+    const path = `entity/${owner}/account/${peer}`;
+    const [head, point, history] = await Promise.allSettled([
+      xln.readPersistedStorageHead(env),
+      adapter.read<CreditAccount>(path),
+      adapter.read<CreditAccount['currentFrame'][]>(path + '/frames', { limit: 5 }),
+    ]);
+    const state = debug.store.getState();
+    const account = point.status === 'fulfilled' ? point.value : null;
+    const delta = account?.state.deltas.get(1);
+    return {
+      selectedEntityMatches: state.activeEntityId === owner,
+      selectedVaultMatches: state.activeVaultId === vault,
+      selectedRuntimeMatches: adapter.runtimeId === runtime,
+      persistedHeight: head.status === 'fulfilled' ? head.value?.latestHeight ?? null : 'read failed',
+      materializedHeight: head.status === 'fulfilled' ? head.value?.latestMaterializedHeight ?? null : 'read failed',
+      pendingNetworkOutputs: env.pendingNetworkOutputs?.length ?? 0,
+      point: account ? { height: account.currentHeight, root: account.currentFrame.accountStateRoot,
+        usdcOffdelta: delta?.offdelta.toString() ?? null } : 'read failed',
+      persistedFrames: history.status === 'fulfilled'
+        ? history.value.map(frame => ({ height: frame.height, root: frame.accountStateRoot }))
+        : 'read failed',
+    };
+  }, { owner: wallet.entityId, peer, vault: wallet.vaultId, runtime: wallet.runtimeId });
+  return { before: beforeView, after: afterView, immediate, observedAt: lastPoll ? 'last assertion read' : 'after peer failure', sameSigner: beforeSigner !== null && beforeSigner === afterSigner, storage };
+}
+
+const directAccountBalance = async (page: Page, owner: string, peer: string) =>
+  (await directAccountProbe(page, owner, peer)).balance;
 
 test(
   'two unaffiliated wallets open a direct credit account through the UI and settle a commercial payment',
@@ -145,10 +205,13 @@ test(
         pending: false,
         mempool: 0,
       };
-      await expect.poll(() => directAccountBalance(a, alice.entityId, bob.entityId), {
+      // Capture the same reads used by the assertions without another storage read before reload.
+      let beforeAlice!: CreditProbe;
+      let beforeBob!: CreditProbe;
+      await expect.poll(async () => (beforeAlice = await directAccountProbe(a, alice.entityId, bob.entityId)).balance, {
         ...WAIT, message: 'Alice sees the settled 20 USDC balance after payment',
       }).toEqual(aliceAfterPayment);
-      await expect.poll(() => directAccountBalance(b, bob.entityId, alice.entityId), {
+      await expect.poll(async () => (beforeBob = await directAccountProbe(b, bob.entityId, alice.entityId)).balance, {
         ...WAIT, message: 'Bob sees the settled 20 USDC balance after payment',
       }).toEqual(bobAfterPayment);
 
@@ -161,12 +224,38 @@ test(
       // Reload both wallets and confirm the direct commercial obligation persists.
       await Promise.all([a.reload(), b.reload()]);
       await Promise.all([reopenStack(a, alice), reopenStack(b, bob)]);
-      await expect.poll(() => directAccountBalance(a, alice.entityId, bob.entityId), {
-        ...WAIT, message: 'Alice sees the settled 20 USDC balance after reopening the wallet',
-      }).toEqual(aliceAfterPayment);
-      await expect.poll(() => directAccountBalance(b, bob.entityId, alice.entityId), {
-        ...WAIT, message: 'Bob sees the settled 20 USDC balance after reopening the wallet',
-      }).toEqual(bobAfterPayment);
+      let lastAlice: CreditProbe | undefined;
+      let lastBob: CreditProbe | undefined;
+      try {
+        await expect.poll(async () => (lastAlice = await directAccountProbe(a, alice.entityId, bob.entityId)).balance, {
+          ...WAIT, message: 'Alice sees the settled 20 USDC balance after reopening the wallet',
+        }).toEqual(aliceAfterPayment);
+        await expect.poll(async () => (lastBob = await directAccountProbe(b, bob.entityId, alice.entityId)).balance, {
+          ...WAIT, message: 'Bob sees the settled 20 USDC balance after reopening the wallet',
+        }).toEqual(bobAfterPayment);
+      } catch (error) {
+        // Diagnostics must not consume the remaining test budget if a durable read is blocked.
+        const unavailable = new Promise<null>(resolve => {
+          setTimeout(() => resolve(null), 5_000).unref();
+        });
+        const evidenceReads = await Promise.race([unavailable, Promise.allSettled([
+          recoveryEvidence(a, alice, bob.entityId, beforeAlice, lastAlice),
+          recoveryEvidence(b, bob, alice.entityId, beforeBob, lastBob),
+        ])]);
+        const report = {
+          alice: evidenceReads?.[0].status === 'fulfilled' ? evidenceReads[0].value : null,
+          bob: evidenceReads?.[1].status === 'fulfilled' ? evidenceReads[1].value : null,
+        };
+        const numbers = (probe?: Pick<CreditProbe, 'accountHeight' | 'balance'>) =>
+          `${probe?.balance?.signed ?? '?'}/${probe?.accountHeight ?? '?'}/${probe?.balance ? Number(probe.balance.pending) : '?'}`;
+        const side = (before: CreditProbe, last: CreditProbe | undefined, read: typeof report.alice) =>
+          `${numbers(before)}>${numbers(last ?? read?.after)}${last ? '' : '*'}`;
+        console.log(`CREDIT_REOPEN A=${side(beforeAlice, lastAlice, report.alice)} B=${side(beforeBob, lastBob, report.bob)}`);
+        const evidence = JSON.stringify(report);
+        await test.info().attach('direct-credit-reopen-evidence.json', { contentType: 'application/json', body: evidence });
+        console.error('DIRECT_CREDIT_REOPEN_EVIDENCE', evidence);
+        throw error;
+      }
       expect(errors).toEqual([]);
     } finally {
       await Promise.all([aliceContext.close(), bobContext.close()]);

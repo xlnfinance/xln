@@ -416,6 +416,18 @@ jobs:
         env:
           CI: true
 
+      - name: Report direct-credit recovery numbers
+        if: failure() && hashFiles('.logs/gates/react-direct-credit/wallet-results.json') != ''
+        run: |
+          report=.logs/gates/react-direct-credit/wallet-results.json
+          fields='(-?[0-9]{1,78}|[?])/([0-9]{1,15}|[?])/([01]|[?])'
+          line=$(jq -r '.. | objects | .stdout? // empty | .[] | .text? // empty' "$report" |
+            grep -E "^CREDIT_REOPEN A=${fields}>${fields}[*]? B=${fields}>${fields}[*]?$" | tail -1 || true)
+          if [[ -n "$line" ]]; then
+            printf '::error file=ui/tests/e2e-direct-credit.spec.ts,title=Direct credit after reload::%s (USDC base units/Account height/pending; * sampled after failure)\n' "$line"
+            printf '%s\n' "$line (USDC base units/Account height/pending; * sampled after failure)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Print logs on failure
         if: failure()
         run: |
