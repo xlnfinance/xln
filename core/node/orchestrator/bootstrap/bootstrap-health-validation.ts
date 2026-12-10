@@ -10,9 +10,15 @@ const recordAt = (value: unknown, path: string): Record<string, unknown> => {
   return value as Record<string, unknown>;
 };
 
+const ownProp = (record: Record<string, unknown>, key: string): unknown =>
+  Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+
 const optionalArray = (value: unknown, path: string): unknown[] => {
   if (value === undefined) return [];
   if (!Array.isArray(value)) invalid(path, 'array');
+  for (let index = 0; index < value.length; index += 1) {
+    if (!(index in value)) invalid(`${path}[${index}]`, 'dense-element');
+  }
   return value as unknown[];
 };
 
@@ -22,26 +28,26 @@ const optionalField = (
   type: 'boolean' | 'number' | 'string',
   path: string,
 ): void => {
-  const value = record[key];
+  const value = ownProp(record, key);
   if (value !== undefined && typeof value !== type) invalid(`${path}.${key}`, type);
 };
 
 const optionalSafeInteger = (record: Record<string, unknown>, key: string, path: string): void => {
-  const value = record[key];
+  const value = ownProp(record, key);
   if (value !== undefined && (!Number.isSafeInteger(value) || Number(value) < 0)) {
     invalid(`${path}.${key}`, 'nonnegative-safe-integer');
   }
 };
 
 const requiredSafeInteger = (record: Record<string, unknown>, key: string, path: string): void => {
-  const value = record[key];
+  const value = ownProp(record, key);
   if (!Number.isSafeInteger(value) || Number(value) < 0) {
     invalid(`${path}.${key}`, 'nonnegative-safe-integer');
   }
 };
 
 const requiredNullableSafeInteger = (record: Record<string, unknown>, key: string, path: string): void => {
-  const value = record[key];
+  const value = ownProp(record, key);
   if (value !== null && (!Number.isSafeInteger(value) || Number(value) < 0)) {
     invalid(`${path}.${key}`, 'null-or-nonnegative-safe-integer');
   }
@@ -53,11 +59,11 @@ const requiredField = (
   type: 'boolean' | 'string',
   path: string,
 ): void => {
-  if (typeof record[key] !== type) invalid(`${path}.${key}`, type);
+  if (typeof ownProp(record, key) !== type) invalid(`${path}.${key}`, type);
 };
 
 const requiredNullableString = (record: Record<string, unknown>, key: string, path: string): void => {
-  const value = record[key];
+  const value = ownProp(record, key);
   if (value !== null && typeof value !== 'string') invalid(`${path}.${key}`, 'null-or-string');
 };
 
@@ -99,15 +105,17 @@ const validateReserves = (value: unknown): void => {
   const reserves = recordAt(value, 'bootstrapReserves');
   optionalField(reserves, 'ok', 'boolean', 'bootstrapReserves');
   optionalField(reserves, 'targetMet', 'boolean', 'bootstrapReserves');
-  optionalArray(reserves['tokens'], 'bootstrapReserves.tokens')
-    .forEach((token, index) => validateToken(token, `bootstrapReserves.tokens[${index}]`));
-  for (const [index, valueAtIndex] of optionalArray(reserves['entities'], 'bootstrapReserves.entities').entries()) {
+  for (const [index, token] of optionalArray(ownProp(reserves, 'tokens'), 'bootstrapReserves.tokens').entries()) {
+    validateToken(token, `bootstrapReserves.tokens[${index}]`);
+  }
+  for (const [index, valueAtIndex] of optionalArray(ownProp(reserves, 'entities'), 'bootstrapReserves.entities').entries()) {
     const path = `bootstrapReserves.entities[${index}]`;
     const entity = recordAt(valueAtIndex, path);
     for (const key of ['entityId', 'jurisdictionName'] as const) optionalField(entity, key, 'string', path);
     for (const key of ['primary', 'ready', 'targetMet'] as const) optionalField(entity, key, 'boolean', path);
-    optionalArray(entity['tokens'], `${path}.tokens`)
-      .forEach((token, tokenIndex) => validateToken(token, `${path}.tokens[${tokenIndex}]`));
+    for (const [tokenIndex, token] of optionalArray(ownProp(entity, 'tokens'), `${path}.tokens`).entries()) {
+      validateToken(token, `${path}.tokens[${tokenIndex}]`);
+    }
   }
 };
 
@@ -118,7 +126,7 @@ const validateTimings = (value: unknown): void => {
     const path = `timings.${key}`;
     const stage = recordAt(stageValue, path);
     for (const field of ['startedAt', 'completedAt', 'ms'] as const) {
-      const entry = stage[field];
+      const entry = ownProp(stage, field);
       if (entry !== null && entry !== undefined && (!Number.isFinite(entry) || Number(entry) < 0)) {
         invalid(`${path}.${field}`, 'null-or-nonnegative-number');
       }
@@ -172,15 +180,39 @@ export const validateHubInfoPayload = (value: unknown): HubInfoPayload => {
 
 export const requireHubBootstrapOwners = (child: HubChild) => {
   const inventory = child.lastInfo?.hubEntities;
-  if (child.engine === 'rust' && inventory?.some(owner => typeof owner.isHub !== 'boolean')) {
-    throw new Error(`RUST_HUB_BOOTSTRAP_OWNER_ROLE:${child.name}`);
+  if (!Array.isArray(inventory) || inventory.length === 0) {
+    throw new Error(`RUST_HUB_BOOTSTRAP_INVENTORY_MISSING:${child.name}`);
   }
-  const owners = child.engine === 'rust' ? inventory?.filter(owner => owner.isHub === true) : inventory;
-  if (!owners?.length) throw new Error(`RUST_HUB_BOOTSTRAP_INVENTORY_MISSING:${child.name}`);
+  const owners: Array<Record<string, unknown>> = [];
+  for (let index = 0; index < inventory.length; index += 1) {
+    if (!(index in inventory)) {
+      throw new Error(`RUST_HUB_BOOTSTRAP_OWNER_AUTHORITY:${child.name}`);
+    }
+    const rawOwner = inventory[index];
+    if (!rawOwner || typeof rawOwner !== 'object' || Array.isArray(rawOwner)) {
+      throw new Error(`RUST_HUB_BOOTSTRAP_OWNER_AUTHORITY:${child.name}`);
+    }
+    const owner = rawOwner as Record<string, unknown>;
+    if (child.engine === 'rust') {
+      const isHub = ownProp(owner, 'isHub');
+      if (typeof isHub !== 'boolean') {
+        throw new Error(`RUST_HUB_BOOTSTRAP_OWNER_ROLE:${child.name}`);
+      }
+      if (!isHub) continue;
+    }
+    owners.push(owner);
+  }
+  if (owners.length === 0) throw new Error(`RUST_HUB_BOOTSTRAP_INVENTORY_MISSING:${child.name}`);
   return owners.map(owner => {
-    const entityId = String(owner.entityId || '').trim().toLowerCase();
-    const signerId = String(owner.signerId || '').trim().toLowerCase();
-    const jurisdictionName = String(owner.jurisdictionName || '').trim();
+    const rawEntityId = ownProp(owner, 'entityId');
+    const rawSignerId = ownProp(owner, 'signerId');
+    const rawJurisdiction = ownProp(owner, 'jurisdictionName');
+    if (typeof rawEntityId !== 'string' || typeof rawSignerId !== 'string' || typeof rawJurisdiction !== 'string') {
+      throw new Error(`RUST_HUB_BOOTSTRAP_OWNER_AUTHORITY:${child.name}`);
+    }
+    const entityId = rawEntityId.trim().toLowerCase();
+    const signerId = rawSignerId.trim().toLowerCase();
+    const jurisdictionName = rawJurisdiction.trim();
     if (!/^0x[0-9a-f]{64}$/.test(entityId) || !/^0x[0-9a-f]{40}$/.test(signerId) || !jurisdictionName) {
       throw new Error(`RUST_HUB_BOOTSTRAP_OWNER_AUTHORITY:${child.name}`);
     }
