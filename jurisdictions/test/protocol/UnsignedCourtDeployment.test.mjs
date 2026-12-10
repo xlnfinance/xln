@@ -133,7 +133,8 @@ describe('unsigned EVM deployment through the Foundation registry', function () 
 describe('unsigned full EVM graph matches the ordinary deployment CLI', function () {
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const cli = join(root, 'scripts/deployment/prepare-court-deployment.cjs');
-  const hardhat = join(root, '../node_modules/.bin/hardhat');
+  const hardhatManifest = new URL(import.meta.resolve('hardhat/package.json'));
+  const hardhat = fileURLToPath(new URL(JSON.parse(readFileSync(hardhatManifest, 'utf8')).bin.hardhat, hardhatManifest));
 
   for (const testStable of [false, true]) {
     it(`matches mined CREATEs, binding and listings with ${testStable ? 'a new test stablecoin' : 'two existing assets'}`, async function () {
