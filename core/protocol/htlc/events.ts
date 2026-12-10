@@ -1,5 +1,10 @@
 const buildHtlcReceivedTimingFields = (startedAtMs: number | undefined, receivedAtMs: number) => {
-  if (!startedAtMs) {
+  if (
+    typeof startedAtMs !== 'number' ||
+    !Number.isFinite(startedAtMs) ||
+    typeof receivedAtMs !== 'number' ||
+    !Number.isFinite(receivedAtMs)
+  ) {
     return { receivedAtMs };
   }
   const elapsedMs = Math.max(1, receivedAtMs - startedAtMs);
@@ -11,7 +16,12 @@ const buildHtlcReceivedTimingFields = (startedAtMs: number | undefined, received
 };
 
 const buildHtlcFinalizedTimingFields = (startedAtMs: number | undefined, finalizedAtMs: number) => {
-  if (!startedAtMs) {
+  if (
+    typeof startedAtMs !== 'number' ||
+    !Number.isFinite(startedAtMs) ||
+    typeof finalizedAtMs !== 'number' ||
+    !Number.isFinite(finalizedAtMs)
+  ) {
     return { finalizedAtMs };
   }
   const elapsedMs = Math.max(1, finalizedAtMs - startedAtMs);
@@ -44,8 +54,8 @@ export const buildHtlcReceivedEventPayload = (
   ...(args.toEntity ? { toEntity: args.toEntity } : {}),
   hashlock: args.hashlock,
   ...(args.lockId ? { lockId: args.lockId } : {}),
-  ...(args.amount !== undefined ? { amount: args.amount.toString() } : {}),
-  ...(args.tokenId !== undefined ? { tokenId: args.tokenId } : {}),
+  ...(args.amount !== undefined && args.amount !== null ? { amount: args.amount.toString() } : {}),
+  ...(typeof args.tokenId === 'number' && Number.isFinite(args.tokenId) ? { tokenId: args.tokenId } : {}),
   ...(args.jurisdictionId ? { jurisdictionId: args.jurisdictionId } : {}),
   ...(args.description ? { description: args.description } : {}),
   ...buildHtlcReceivedTimingFields(args.startedAtMs, args.receivedAtMs),
@@ -60,8 +70,8 @@ export const buildHtlcFinalizedEventPayload = (
   hashlock: args.hashlock,
   ...(args.secret ? { secret: args.secret } : {}),
   ...(args.lockId ? { lockId: args.lockId } : {}),
-  ...(args.amount !== undefined ? { amount: args.amount.toString() } : {}),
-  ...(args.tokenId !== undefined ? { tokenId: args.tokenId } : {}),
+  ...(args.amount !== undefined && args.amount !== null ? { amount: args.amount.toString() } : {}),
+  ...(typeof args.tokenId === 'number' && Number.isFinite(args.tokenId) ? { tokenId: args.tokenId } : {}),
   ...(args.jurisdictionId ? { jurisdictionId: args.jurisdictionId } : {}),
   ...(args.description ? { description: args.description } : {}),
   ...buildHtlcFinalizedTimingFields(args.startedAtMs, args.finalizedAtMs),
