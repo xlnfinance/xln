@@ -11,7 +11,7 @@ import type { RuntimeReplica, RuntimeTx } from '../types';
 export type GovernanceJTx = Extract<JTx, { type: 'entityRegistryProposeControlBoard' | 'hashLadderReveal' }>;
 type GovernanceResultTx = Extract<RuntimeTx, { type: 'recordGovernanceJSubmitResult' }>;
 
-const LOCAL_GOVERNANCE_RESULT = Symbol.for('xln.runtime.governance-submit-result.local');
+const LOCAL_GOVERNANCE_RESULT = Symbol('xln.runtime.governance-submit-result.local');
 
 export const isGovernanceJTx = (jTx: JTx): jTx is GovernanceJTx =>
   jTx.type === 'entityRegistryProposeControlBoard' || jTx.type === 'hashLadderReveal';
@@ -233,10 +233,14 @@ export const markLocalGovernanceResultRuntimeTx = <T extends GovernanceResultTx>
 };
 
 export const assertGovernanceResultRuntimeTxAuthorized = (tx: RuntimeTx, replay: boolean): void => {
+  if (!tx || typeof tx !== 'object') {
+    throw new Error('GOVERNANCE_SUBMIT_RESULT_EXTERNAL_INGRESS_REJECTED');
+  }
   if (tx.type !== 'recordGovernanceJSubmitResult') return;
-  if (
-    replay ||
-    (tx as RuntimeTx & { [LOCAL_GOVERNANCE_RESULT]?: boolean })[LOCAL_GOVERNANCE_RESULT]
-  ) return;
+  const isReplay = typeof replay === 'boolean' && replay === true;
+  const hasLocalMarker =
+    Object.prototype.hasOwnProperty.call(tx, LOCAL_GOVERNANCE_RESULT) &&
+    (tx as RuntimeTx & { [LOCAL_GOVERNANCE_RESULT]?: unknown })[LOCAL_GOVERNANCE_RESULT] === true;
+  if (isReplay || hasLocalMarker) return;
   throw new Error('GOVERNANCE_SUBMIT_RESULT_EXTERNAL_INGRESS_REJECTED');
 };
