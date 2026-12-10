@@ -35,7 +35,11 @@ const isDisputeEvidenceAccountTx = (tx: AccountTx): boolean =>
 /** Frozen Accounts accept only Entity-owned finality, never peer AccountInput. */
 export const acceptsExternalAccountInput = (
   account: Pick<AccountReplica, 'status'>,
-): boolean => (account.status ?? 'active') === 'active';
+): boolean => {
+  if (!account || typeof account !== 'object') return false;
+  const status = account.status === undefined ? 'active' : account.status;
+  return status === 'active';
+};
 
 export const freezeAccountForDispute = (
   account: AccountReplica,
@@ -73,15 +77,21 @@ export const freezeAccountForDispute = (
   delete account.lastRollbackFrameHash;
 };
 
+const normalizeDisputePartyId = (value: unknown): string => {
+  if (typeof value !== 'string') return '';
+  return value.trim().toLowerCase();
+};
+
 export const isDisputeStartedByLeft = (
   starterEntityId: string,
   leftEntityId: string,
   rightEntityId: string,
 ): boolean => {
-  const starter = String(starterEntityId || '').toLowerCase();
-  const left = String(leftEntityId || '').toLowerCase();
-  const right = String(rightEntityId || '').toLowerCase();
+  const starter = normalizeDisputePartyId(starterEntityId);
+  const left = normalizeDisputePartyId(leftEntityId);
+  const right = normalizeDisputePartyId(rightEntityId);
   if (!starter || !left || !right) throw haltRuntimeFailure("DISPUTE_PARTY_ID_MISSING", 'DISPUTE_PARTY_ID_MISSING');
+  if (left === right) throw haltRuntimeFailure("DISPUTE_PARTY_ID_DUPLICATE", 'DISPUTE_PARTY_ID_DUPLICATE');
   if (starter === left) return true;
   if (starter === right) return false;
   // Depository disputes are bilateral. Inferring a side for a third-party id
@@ -92,7 +102,7 @@ export const isDisputeStartedByLeft = (
 export const canProcessAccountTxForDisputeStatus = (
   status: string | undefined,
 ): boolean => {
-  const normalized = status ?? 'active';
+  const normalized = status === undefined ? 'active' : status;
   if (normalized === 'active') return true;
   // Local preparation has no peer ACK path. J claims remain durable in the
   // Account mempool and become proposable only if preparation returns active.
