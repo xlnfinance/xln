@@ -272,6 +272,22 @@ base units and recorded 50 as debt. Actual fees are the sum of each receipt's `g
   Each `listings` entry reserves the next EOA nonce and identifies the expected token ID, Foundation
   action nonce and chain-bound action digest. Obtain the configured board's Hanko for each digest
   before building the listing calldata. The packet contains no signatures.
+- Before broadcasting owner-signed EVM drafts, fill each `gasQuote` with the exact quoted
+  `gasLimit`, `maxFeePerGas` and `maxPriorityFeePerGas` as integer strings (gas units, wei/gas, wei/gas).
+  The owner reviews the complete final file and records its SHA-256 in the approved release record.
+  Obtain `APPROVED_SHA256` independently from that record. A fee change needs a new review and digest.
+  Export the owner's signed type-2 transaction bytes as a JSON array of hex strings in draft order.
+  Keep this file private until broadcast. From `jurisdictions/`, verify it offline:
+
+  ```bash
+  bun scripts/deployment/verify-signed-evm.cjs --packet reviewed-evm.json --approved-sha256 "$APPROVED_SHA256" --signed signed-evm.json
+  ```
+
+  A successful check reports the hash of each verified signed transaction and the count of pending
+  Foundation listings. Use those same signed bytes for the owner's separate broadcast and compare their
+  hashes with the receipts. The command accepts the Court, first-three and full-stack EVM drafts.
+  Full-stack listing intents still need board Hankos and a separately reviewed transaction packet.
+  The live Hardhat matrix recompiles and signs independently of this offline workflow.
 - For a native TRON packet, run `bun run contracts:tron:compile` with the pinned compiler and capture a recent solid
   block from a trusted node (`walletsolidity/getnowblock`). Save the JSON-RPC `eth_chainId` and
   `eth_getBlockByNumber` responses from the same network, using that block's height. Assemble the public
