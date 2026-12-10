@@ -11,6 +11,9 @@ const validateShares = (
 ): Record<string, bigint> => {
   const shares = validateObject(value, context);
   for (const [signer, power] of Object.entries(shares)) {
+    if (signer.trim().length === 0 || signer !== signer.trim()) {
+      throw new FinancialDataCorruptionError(`${context} signer key must be a trimmed non-empty string`);
+    }
     if (typeof power !== 'bigint') {
       throw new FinancialDataCorruptionError(`${context}.${signer} must be bigint`);
     }
@@ -143,25 +146,61 @@ export const validateConsensusConfig = (
  * reaches quorum and `{A,B}` needs a second signature, so neither is.
  */
 export const isSingleSignerBoard = (config: ConsensusConfig): boolean => {
-  const signer = config.validators.length === 1 ? config.validators[0] : undefined;
-  const share = signer === undefined ? undefined : config.shares[signer];
-  if (share === undefined) return false;
-  try {
-    return BigInt(share) >= BigInt(config.threshold ?? 0);
-  } catch {
+  if (
+    !config ||
+    typeof config !== 'object' ||
+    !Array.isArray(config.validators) ||
+    config.validators.length !== 1 ||
+    !(0 in config.validators) ||
+    !config.shares ||
+    typeof config.shares !== 'object'
+  ) {
     return false;
   }
+  const signer = config.validators[0];
+  if (typeof signer !== 'string' || signer.trim().length === 0) return false;
+  if (!Object.prototype.hasOwnProperty.call(config.shares, signer)) return false;
+  const share = config.shares[signer];
+  const threshold = config.threshold;
+  if (typeof share !== 'bigint' || share <= 0n) return false;
+  if (typeof threshold !== 'bigint' || threshold <= 0n) return false;
+  return share >= threshold;
 };
 
 export const calculateQuorumPower = (config: ConsensusConfig, signers: string[]): bigint => {
+  if (!Array.isArray(signers)) {
+    throw new Error('ENTITY_QUORUM_INVALID_SIGNERS_ARRAY');
+  }
+  if (!config || typeof config !== 'object' || !Array.isArray(config.validators) || !config.shares || typeof config.shares !== 'object') {
+    throw new Error('ENTITY_QUORUM_INVALID_CONFIG');
+  }
+  const validatorSet = new Set<string>();
+  for (let i = 0; i < config.validators.length; i += 1) {
+    if (!(i in config.validators)) {
+      throw new Error(`ENTITY_QUORUM_SPARSE_VALIDATORS:${i}`);
+    }
+    const validator = config.validators[i];
+    if (typeof validator !== 'string' || validator.trim().length === 0) {
+      throw new Error(`ENTITY_QUORUM_INVALID_VALIDATOR:${i}`);
+    }
+    validatorSet.add(validator.trim().toLowerCase());
+  }
   const uniqueSigners = new Set<string>();
-  return signers.reduce((total, rawSignerId) => {
+  let total = 0n;
+  for (let i = 0; i < signers.length; i += 1) {
+    if (!(i in signers)) {
+      throw new Error(`ENTITY_QUORUM_SPARSE_SIGNER:${i}`);
+    }
+    const rawSignerId = signers[i];
+    if (typeof rawSignerId !== 'string' || rawSignerId.trim().length === 0) {
+      throw new Error(`ENTITY_QUORUM_INVALID_SIGNER:${i}`);
+    }
     const signerId = rawSignerId.trim().toLowerCase();
     if (uniqueSigners.has(signerId)) {
       throw new Error(`ENTITY_QUORUM_DUPLICATE_SIGNER:${rawSignerId}`);
     }
     uniqueSigners.add(signerId);
-    if (!config.validators.some(validator => validator.trim().toLowerCase() === signerId)) {
+    if (!validatorSet.has(signerId)) {
       throw new Error(`ENTITY_QUORUM_UNKNOWN_SIGNER:${rawSignerId}`);
     }
     const shares = Object.entries(config.shares).find(
@@ -170,6 +209,7 @@ export const calculateQuorumPower = (config: ConsensusConfig, signers: string[])
     if (typeof shares !== 'bigint' || shares <= 0n) {
       throw new Error(`ENTITY_QUORUM_INVALID_SHARES:${rawSignerId}`);
     }
-    return total + shares;
-  }, 0n);
+    total += shares;
+  }
+  return total;
 };
