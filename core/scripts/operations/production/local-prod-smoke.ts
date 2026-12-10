@@ -16,7 +16,12 @@ import {
   tailLog,
 } from '../../e2e/harness/e2e-fatal-log-monitor';
 import { stopProcessGroup } from '../../e2e/runners/process-group';
-import { getHubMeshBudgetElapsedMs } from '../bootstrap/bootstrap-stage-budget';
+import {
+  getHubMeshBudgetElapsedMs,
+  hubMeshPhaseOffsets,
+  orchestratorReadyStages,
+  type HubMeshPhaseTimings,
+} from '../bootstrap/bootstrap-stage-budget';
 import {
   evaluateMmHealthProbeFailure,
   trackCausalProgress,
@@ -110,9 +115,7 @@ type HealthPayload = {
     startedAt?: number | null;
     completedAt?: number | null;
   };
-  timings?: {
-    reset_spawn_h1?: { startedAt?: number | null };
-  };
+  timings?: HubMeshPhaseTimings;
   degraded?: string[];
   bootstrap?: BootstrapHashInfo;
 };
@@ -1241,19 +1244,28 @@ const requireStageBudget = (
   throw new Error(fatalStageBudgetError);
 };
 
+/** Strict hub-mesh budget from H1 spawn to the first orchestrator-health observation of a ready mesh. */
+const enforceHubMeshStageBudget = (health: HealthPayload, snapshot: Record<string, unknown>): void => {
+  if (!enforceStageBudgets) return;
+  const hubMeshReadyAt = stageElapsed('hubMesh:ready');
+  const spawnH1StartedAt = health.timings?.reset_spawn_h1?.startedAt;
+  const hubMeshBudgetElapsedMs = getHubMeshBudgetElapsedMs({
+    nowMs: Date.now(),
+    resetStartedAt: health.reset?.startedAt,
+    spawnH1StartedAt,
+    readyAt: hubMeshReadyAt === null ? null : smokeStartedAt + hubMeshReadyAt,
+  });
+  if (hubMeshBudgetElapsedMs === null || typeof spawnH1StartedAt !== 'number') return;
+  requireStageBudget('hubMesh', hubMeshBudgetElapsedMs, stageBudgetsMs.hubMesh, {
+    ...snapshot,
+    hubMeshPhases: hubMeshPhaseOffsets(spawnH1StartedAt, health.timings),
+  });
+};
+
 const enforceBootstrapStageBudgets = (health: HealthPayload, snapshot: Record<string, unknown>): void => {
   if (!enforceStageBudgets) return;
   const nowElapsedMs = Date.now() - smokeStartedAt;
-  const hubMeshReadyAt = stageElapsed('hubMesh:ready');
-  const hubMeshBudgetElapsedMs = getHubMeshBudgetElapsedMs({
-    nowMs: smokeStartedAt + nowElapsedMs,
-    resetStartedAt: health.reset?.startedAt,
-    spawnH1StartedAt: health.timings?.reset_spawn_h1?.startedAt,
-    readyAt: hubMeshReadyAt === null ? null : smokeStartedAt + hubMeshReadyAt,
-  });
-  if (hubMeshBudgetElapsedMs !== null) {
-    requireStageBudget('hubMesh', hubMeshBudgetElapsedMs, stageBudgetsMs.hubMesh, snapshot);
-  }
+  enforceHubMeshStageBudget(health, snapshot);
 
   const sameStartedAt = stageElapsed('marketMaker:bootstrap-same-chain');
   const crossStartedAt = stageElapsed('marketMaker:bootstrap-cross');
@@ -1294,7 +1306,10 @@ const waitForHealth = async (): Promise<HealthPayload> => {
       emitDebugEvent('health-snapshot', { stage: 'health-poll', snapshot: last });
       const nowMs = Date.now();
       causalProgress = trackCausalProgress(causalProgress, JSON.stringify(last), nowMs);
+      // Orchestrator-attested stages and the hub-mesh budget never wait for the market-maker probe.
+      for (const stage of orchestratorReadyStages(health)) recordStageOnce(stage, last);
       if (marketMakerProbe.transientError !== null) {
+        enforceHubMeshStageBudget(stageHealth, last as Record<string, unknown>);
         // Stale MM view: never counts as ready and never advances stages.
         // Continue only while the rest of bootstrap still shows causal progress.
         const decision = evaluateMmHealthProbeFailure({
@@ -1332,9 +1347,6 @@ const waitForHealth = async (): Promise<HealthPayload> => {
           lastMarketMakerPhase = marketMakerPhase;
           recordStage(`marketMaker:${marketMakerPhase}`, last);
         }
-        if (health.custody?.ok === true) recordStageOnce('custody:ready', last);
-        if (health.bootstrapReserves?.ok === true) recordStageOnce('bootstrap-reserves:ready', last);
-        if (health.hubMesh?.ok === true) recordStageOnce('hubMesh:ready', last);
         if (
           stageHealth.marketMaker?.cross?.ok === true &&
           Number(stageHealth.marketMaker?.cross?.expectedRoutes || 0) > 0

@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 
-import { getHubMeshBudgetElapsedMs } from '../../../scripts/operations/bootstrap/bootstrap-stage-budget';
+import { readFileSync } from 'node:fs';
+import {
+  getHubMeshBudgetElapsedMs,
+  hubMeshPhaseOffsets,
+  orchestratorReadyStages,
+} from '../../../scripts/operations/bootstrap/bootstrap-stage-budget';
 
 describe('local production bootstrap stage budgets', () => {
   test('does not charge jurisdiction deployment time to the hub mesh budget', () => {
@@ -58,5 +63,40 @@ describe('local production bootstrap stage budgets', () => {
       readyAt: 59_000,
     }))
       .toThrow('HUB_MESH_TIMING_MISSING');
+  });
+
+  test('names which orchestrator phase consumed the hub-mesh budget, relative to the H1 spawn', () => {
+    const offsets = hubMeshPhaseOffsets(50_000, {
+      reset_spawn_h1: { startedAt: 50_000, completedAt: 52_000 },
+      reset_wait_h1: { startedAt: 52_000, completedAt: 58_500 },
+      reset_spawn_h23: { startedAt: 50_001, completedAt: 53_000 },
+      reset_wait_hubs: { startedAt: 58_500, completedAt: null },
+    });
+    expect(offsets.reset_spawn_h1).toEqual({ startMs: 0, endMs: 2_000 });
+    expect(offsets.reset_wait_h1).toEqual({ startMs: 2_000, endMs: 8_500 });
+    expect(offsets.reset_wait_hubs).toEqual({ startMs: 8_500, endMs: null });
+    // A timestamp from before the budget origin is stale, never a negative duration.
+    expect(hubMeshPhaseOffsets(50_000, { reset_wait_h1: { startedAt: 49_000, completedAt: 49_500 } }).reset_wait_h1)
+      .toEqual({ startMs: null, endMs: null });
+    expect(() => hubMeshPhaseOffsets(Number.NaN, {})).toThrow('HUB_MESH_TIMING_STARTED_AT_INVALID');
+  });
+
+  test('orchestrator-attested stages are stamped from the orchestrator alone', () => {
+    expect(orchestratorReadyStages({ hubMesh: { ok: true }, custody: { ok: false }, bootstrapReserves: { ok: true } }))
+      .toEqual(['bootstrap-reserves:ready', 'hubMesh:ready']);
+    expect(orchestratorReadyStages({})).toEqual([]);
+  });
+
+  test('the strict 20 s hub-mesh budget is unchanged and a failing market-maker probe cannot delay its clock', () => {
+    const smoke = readFileSync('core/scripts/operations/production/local-prod-smoke.ts', 'utf8');
+    expect(smoke).toContain("process.env['XLN_LOCAL_PROD_SMOKE_HUB_MESH_BUDGET_MS'] || '20000'");
+    const stamp = smoke.indexOf('for (const stage of orchestratorReadyStages(health)) recordStageOnce(stage, last);');
+    const transient = smoke.indexOf('if (marketMakerProbe.transientError !== null) {');
+    expect(stamp).toBeGreaterThan(0);
+    expect(stamp).toBeLessThan(transient);
+    // The transient branch still enforces the hub-mesh budget before it can `continue` polling.
+    const transientBody = smoke.slice(transient, smoke.indexOf('evaluateMmHealthProbeFailure', transient));
+    expect(transientBody).toContain('enforceHubMeshStageBudget(stageHealth');
+    expect(smoke).not.toContain("if (health.hubMesh?.ok === true) recordStageOnce('hubMesh:ready', last);");
   });
 });
