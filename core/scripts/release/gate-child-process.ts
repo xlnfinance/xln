@@ -1,4 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { stopProcessGroup } from '../e2e/runners/process-group';
 import { XLN_RELEASE_PATHS } from '../../../tools/release-snapshot/scope';
 
@@ -94,7 +95,15 @@ const git = (args: string[]): string => {
 };
 
 /** The committed SHA under test and any uncommitted release-path source. */
-export const readGateSource = (): { head: string; dirty: string } => ({
-  head: git(['rev-parse', 'HEAD']),
-  dirty: git(['status', '--short', '--untracked-files=all', '--', ...XLN_RELEASE_PATHS]),
-});
+export const readGateSource = (generatedOutputs: readonly string[] = []): { head: string; tree: string; dirty: string } => {
+  const head = git(['rev-parse', 'HEAD']);
+  // Only the exact newly generated report files are exempt from the next source check.
+  const outputPaths = generatedOutputs.map(path => relative(process.cwd(), resolve(path)))
+    .filter(path => path && !isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep))
+    .map(path => ':(top,exclude,literal)' + path.split(sep).join('/'));
+  return {
+    head,
+    tree: git(['rev-parse', head + '^{tree}']),
+    dirty: git(['status', '--short', '--untracked-files=all', '--', ...XLN_RELEASE_PATHS, ...outputPaths]),
+  };
+};

@@ -7,6 +7,7 @@ import { MAINNET_GATE } from '../../../scripts/release/mainnet-gate-constants';
 
 import {
   buildMainnetPreflightSteps,
+  completedMainnetPreflightVerdict,
   parseMainnetPreflightArgs,
 } from '../../../scripts/release/run-mainnet-preflight-gate';
 
@@ -59,13 +60,17 @@ test('mainnet preflight builds money, recovery, health, and full e2e evidence by
 test('mainnet preflight runs the native TRON four flows on one never-used TVM ledger', () => {
   const native = buildMainnetPreflightSteps({ includeSoak: false, includeScale: false })
     .find(step => step.category === 'native')!.command.split(' && ');
-  expect(native[0]).toStartWith('export XLN_TRON_STAND_PATH="$PWD/db/native-tron-preflight-');
-  expect(native[1]).toBe('test ! -e "$XLN_TRON_STAND_PATH"');
+  expect(native.slice(0, 2)).toEqual(['test -d "$XLN_TRON_STAND_PATH"', 'test ! -e "$XLN_TRON_STAND_PATH/config.conf"']);
   const phases = native.slice(2).map(command => command.split('native-stand.ts ')[1]);
   expect(phases).toEqual(['--deploy-graph', '--economic', '--runtime-import', '--cross-network', '--cross-swap', '--same-j', '--same-j-restore']);
   for (const command of native.slice(2)) expect(command).toContain('bun run stand:run --reason preflight-native-');
   expect(native.filter(command => command.startsWith('XLN_TS_ACCOUNT_WORKERS=0 '))).toHaveLength(2);
   expect(native.filter(command => command.includes('XLN_TRON_SAME_J_CASE=preflight '))).toHaveLength(2);
+});
+
+test('a completed dirty diagnostic cannot certify the committed candidate', () => {
+  expect(completedMainnetPreflightVerdict(true)).toBe('MAINNET_PREFLIGHT_DIAGNOSTIC_ONLY');
+  expect(completedMainnetPreflightVerdict(false)).toBe('MAINNET_PREFLIGHT_PASS');
 });
 
 test('canonical mainnet package gate always includes soak and scale evidence', () => {

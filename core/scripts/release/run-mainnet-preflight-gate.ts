@@ -1,8 +1,12 @@
 #!/usr/bin/env bun
 
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { readGateSource, runGateSteps } from './gate-child-process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { readGateSource, runGateSteps, type GateStepResult } from './gate-child-process';
+import {
+  assertNativeTronSource, reserveNativeTronStand, sealNativeTronEvidence, verifyNativeTronEvidence,
+  type NativeTronEvidence,
+} from './native-tron-evidence';
 
 import { assertMinDiskFree, getMinDiskFreeBytes } from '../../support/storage-monitor';
 import { MAINNET_GATE } from './mainnet-gate-constants';
@@ -87,8 +91,8 @@ export const parseMainnetPreflightArgs = (argv = process.argv.slice(2)): Mainnet
 // consumes the ledger the previous one left, so the run needs a never-used stand path.
 const NATIVE_TRON_PHASES = ['deploy-graph', 'economic', 'runtime-import', 'cross-network', 'cross-swap', 'same-j', 'same-j-restore'];
 const NATIVE_TRON_FOUR_FLOWS = [
-  'export XLN_TRON_STAND_PATH="$PWD/db/native-tron-preflight-$(date -u +%Y%m%dT%H%M%SZ)"',
-  'test ! -e "$XLN_TRON_STAND_PATH"',
+  // The native runner otherwise falls back to its historical financial stand.
+  'test -d "$XLN_TRON_STAND_PATH" && test ! -e "$XLN_TRON_STAND_PATH/config.conf"',
   // Same-J replay evidence requires inline Account execution (scripts/tron/flows/same-j-steps.ts)
   // and an explicit case name (scripts/tron/native-stand.ts).
   ...NATIVE_TRON_PHASES.map(
@@ -145,6 +149,9 @@ export const buildMainnetPreflightSteps = (
   return steps;
 };
 
+export const completedMainnetPreflightVerdict = (releasePathsDirty: boolean) =>
+  releasePathsDirty ? 'MAINNET_PREFLIGHT_DIAGNOSTIC_ONLY' : 'MAINNET_PREFLIGHT_PASS';
+
 const writeReport = (path: string, payload: unknown): void => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, `${JSON.stringify(payload, null, 2)}\n`);
@@ -164,7 +171,10 @@ const printPlan = (steps: MainnetPreflightStep[]): void => {
 
 const main = async (): Promise<void> => {
   const args = parseMainnetPreflightArgs();
-  const { head: gitHead, dirty } = readGateSource();
+  const source = readGateSource();
+  const { head: gitHead, tree: gitTree, dirty } = source;
+  const generatedOutputs: string[] = existsSync(args.outPath) ? [] : [args.outPath];
+  const checkSource = () => assertNativeTronSource(source, readGateSource(generatedOutputs));
   if (dirty && !args.allowDirty) throw new Error(`MAINNET_PREFLIGHT_DIRTY_WORKTREE:\n${dirty}`);
 
   if (!args.dryRun) {
@@ -181,6 +191,7 @@ const main = async (): Promise<void> => {
     verdict: args.dryRun ? 'DRY_RUN' : 'RUNNING',
     startedAt: new Date().toISOString(),
     gitHead,
+    gitTree,
     dirty: Boolean(dirty),
     gitStatus: dirty,
     thresholds: {
@@ -201,23 +212,53 @@ const main = async (): Promise<void> => {
   console.log(`report=${args.outPath}`);
   if (args.dryRun) return;
 
-  const { results, firstRed } = await runGateSteps(steps, {
-    label: step => `mainnet:${step.category}:${step.name}`,
-    env: withoutTestArtifactCleanupDoneEnv,
-    afterStep: done => writeReport(args.outPath, { ...report, verdict: 'RUNNING', results: done }),
-  });
-  if (firstRed) {
-    writeReport(args.outPath, { ...report, verdict: 'MAINNET_PREFLIGHT_FAIL', results, finishedAt: new Date().toISOString() });
-    process.exit(firstRed.code ?? 1);
+  let stand = '';
+  let evidence: NativeTronEvidence | undefined;
+  let results: readonly GateStepResult<MainnetPreflightStep>[] = [];
+  let childEnv: NodeJS.ProcessEnv;
+  try {
+    const { firstRed } = await runGateSteps(steps, {
+      label: step => `mainnet:${step.category}:${step.name}`,
+      beforeStep: step => {
+        childEnv = withoutTestArtifactCleanupDoneEnv();
+        if (step.category === 'native') {
+          checkSource();
+          stand = reserveNativeTronStand('db');
+          childEnv['XLN_TRON_STAND_PATH'] = stand;
+        }
+      },
+      env: () => childEnv,
+      afterStep: done => {
+        results = done;
+        const step = done.at(-1);
+        if (step?.category === 'native' && step.status === 'pass') {
+          checkSource();
+          const output = join(dirname(args.outPath), basename(stand) + '.manifest.json');
+          evidence = sealNativeTronEvidence(stand, output, source);
+          generatedOutputs.push(output);
+        }
+        writeReport(args.outPath, { ...report, results, nativeEvidence: evidence });
+      },
+    });
+    if (firstRed) {
+      writeReport(args.outPath, { ...report, verdict: 'MAINNET_PREFLIGHT_FAIL', results, nativeEvidence: evidence, finishedAt: new Date().toISOString() });
+      process.exit(firstRed.code ?? 1);
+    }
+    if (!evidence) throw new Error('NATIVE_TRON_EVIDENCE_MISSING');
+    checkSource();
+    verifyNativeTronEvidence(stand, evidence, source);
+  } catch (error) {
+    writeReport(args.outPath, {
+      ...report, verdict: 'MAINNET_PREFLIGHT_FAIL', results, nativeEvidence: evidence,
+      error: error instanceof Error ? error.message : String(error), finishedAt: new Date().toISOString(),
+    });
+    throw error;
   }
-
+  const verdict = completedMainnetPreflightVerdict(report.dirty);
   writeReport(args.outPath, {
-    ...report,
-    verdict: 'MAINNET_PREFLIGHT_PASS',
-    finishedAt: new Date().toISOString(),
-    results,
+    ...report, verdict, results, nativeEvidence: evidence, finishedAt: new Date().toISOString(),
   });
-  console.log('MAINNET_PREFLIGHT_PASS');
+  console.log(verdict);
 };
 
 if (import.meta.main) {
