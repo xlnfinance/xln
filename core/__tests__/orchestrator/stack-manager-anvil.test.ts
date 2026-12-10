@@ -138,11 +138,11 @@ describe('Stack Manager real Anvil deployment', () => {
         expect(contract.runtimeCodeHash).toBe(keccak256(await provider.getCode(contract.address, contract.deploymentBlock)));
       }
       expect(proof.observedBlock.hash).toBe((await provider.getBlock(proof.observedBlock.number))?.hash);
-      const originalManifest = JSON.stringify(manifest);
+      const originalManifest = safeStringify(manifest);
       const originalRecipient = manifest.foundationRecipient;
       // A wrong Foundation recipient changes only a constructor immutable.
       manifest.foundationRecipient = wrappedAddress;
-      await writeFile(path, JSON.stringify(manifest));
+      await writeFile(path, safeStringify(manifest));
       const bad = await verify();
       expect(bad.code).not.toBe(0);
       expect(bad.stderr).toContain('STACK_MANAGER_BYTECODE_MISMATCH:entityRegistry:');
@@ -157,7 +157,7 @@ describe('Stack Manager real Anvil deployment', () => {
       manifest.evmContracts.hankoVerifier = {
         address: manifest.contracts.hankoVerifier, deploymentBlock: receipt!.blockNumber, transactionHash: receipt!.hash,
       };
-      await writeFile(path, JSON.stringify(manifest));
+      await writeFile(path, safeStringify(manifest));
       const mislinked = await verify();
       expect(mislinked.code).not.toBe(0);
       expect(mislinked.stderr).toContain('STACK_MANAGER_BYTECODE_MISMATCH:entityRegistry:');
