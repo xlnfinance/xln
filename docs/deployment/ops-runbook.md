@@ -181,7 +181,7 @@ node) and Nile, never from `31337/31338`. **[open]** No mainnet or native-TRON-m
 
   ```bash
   cd jurisdictions
-  bun scripts/prepare-court-deployment.cjs --chain-id "$CHAIN_ID" --from "$PUBLIC_DEPLOYER" --nonce "$NONCE" > court-draft.json
+  bun scripts/deployment/prepare-court-deployment.cjs --chain-id "$CHAIN_ID" --from "$PUBLIC_DEPLOYER" --nonce "$NONCE" > court-draft.json
   shasum -a 256 court-draft.json
   ```
 

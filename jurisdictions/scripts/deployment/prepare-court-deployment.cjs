@@ -25,7 +25,7 @@ const prepareCourtDeployment = async ({ chainId, from, nonce }) => {
   if (sequence >= (1n << 64n) - 1n) throw new Error('COURT_DEPLOYMENT_NONCE_INVALID');
   if (sender === ZeroAddress) throw new Error('COURT_DEPLOYMENT_SENDER_REQUIRED');
   const [sourceName, contractName] = COURT_ARTIFACT.split(':');
-  const artifact = readFileSync(join(__dirname, '../artifacts', sourceName, contractName + '.json'));
+  const artifact = readFileSync(join(__dirname, '../../artifacts', sourceName, contractName + '.json'));
   const factory = courtFactory(JSON.parse(artifact.toString('utf8')));
   const { data } = await factory.getDeployTransaction();
   const transaction = Object.freeze({
@@ -49,7 +49,7 @@ if (require.main === module) {
       'chain-id': { type: 'string' }, from: { type: 'string' }, nonce: { type: 'string' },
     } });
     if (!values['chain-id'] || !values.from || !values.nonce) {
-      throw new Error('Usage: bun scripts/prepare-court-deployment.cjs --chain-id <id> --from <public-address> --nonce <nonce>');
+      throw new Error('Usage: bun scripts/deployment/prepare-court-deployment.cjs --chain-id <id> --from <public-address> --nonce <nonce>');
     }
     const draft = await prepareCourtDeployment({ chainId: values['chain-id'], from: values.from, nonce: values.nonce });
     console.log(JSON.stringify(draft, null, 2));

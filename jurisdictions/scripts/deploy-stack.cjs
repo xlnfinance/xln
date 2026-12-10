@@ -5,7 +5,7 @@
 
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { dirname } = require('node:path');
-const { COURT_ARTIFACT, courtFactory } = require('./prepare-court-deployment.cjs');
+const { COURT_ARTIFACT, courtFactory } = require('./deployment/prepare-court-deployment.cjs');
 const {
   buildFoundationTokenListing,
   foundationEntityId,

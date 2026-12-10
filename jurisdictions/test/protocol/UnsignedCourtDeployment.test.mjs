@@ -3,7 +3,7 @@ import { rejects } from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import hre from 'hardhat';
-import deployment from '../../scripts/prepare-court-deployment.cjs';
+import deployment from '../../scripts/deployment/prepare-court-deployment.cjs';
 
 const { ethers } = await hre.network.getOrCreate('hardhat');
 const sender = '0x1000000000000000000000000000000000000001';
