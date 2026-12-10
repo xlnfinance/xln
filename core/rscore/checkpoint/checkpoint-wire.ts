@@ -26,19 +26,35 @@ export type RscoreExactCheckpoint = Readonly<{
   accounts: RscoreWireValue[][];
 }>;
 
+const isDenseArray = (value: unknown): value is unknown[] => {
+  if (!Array.isArray(value)) return false;
+  for (let index = 0; index < value.length; index += 1) {
+    if (!(index in value)) return false;
+  }
+  return true;
+};
+
+const toByteView = (bytes: Uint8Array): Buffer =>
+  Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
 export const rscoreCheckpointTuple = (
   value: unknown,
   arity: number,
   field: string,
 ): RscoreWireValue[] => {
-  if (!Array.isArray(value) || value.length !== arity) {
+  if (
+    !Number.isSafeInteger(arity) ||
+    arity < 0 ||
+    !isDenseArray(value) ||
+    value.length !== arity
+  ) {
     throw new Error(`RSCORE_CHECKPOINT_${field}_ARITY`);
   }
   return value as RscoreWireValue[];
 };
 
 export const rscoreCheckpointList = (value: unknown, field: string): RscoreWireValue[] => {
-  if (!Array.isArray(value)) throw new Error(`RSCORE_CHECKPOINT_${field}_LIST`);
+  if (!isDenseArray(value)) throw new Error(`RSCORE_CHECKPOINT_${field}_LIST`);
   return value as RscoreWireValue[];
 };
 
@@ -47,14 +63,21 @@ export const rscoreCheckpointBytes = (
   length: number,
   field: string,
 ): Uint8Array => {
-  if (!(value instanceof Uint8Array) || value.byteLength !== length) {
+  if (
+    !Number.isSafeInteger(length) ||
+    length < 0 ||
+    !(value instanceof Uint8Array) ||
+    value.byteLength !== length
+  ) {
     throw new Error(`RSCORE_CHECKPOINT_${field}_BYTES`);
   }
   return value;
 };
 
 const checkpointUnsigned = (value: unknown, field: string): number | bigint => {
-  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+    return value === 0 ? 0 : value;
+  }
   if (typeof value === 'bigint' && value >= 0n && value <= 0xffff_ffff_ffff_ffffn) return value;
   throw new Error(`RSCORE_CHECKPOINT_${field}_INTEGER`);
 };
@@ -82,8 +105,8 @@ const sameRscoreCheckpointTokenBody = (
   right: RscoreCheckpointToken,
 ): boolean =>
   BigInt(left[1]) === BigInt(right[1]) &&
-  buffersEqual(Buffer.from(left[2]), Buffer.from(right[2])) &&
-  buffersEqual(Buffer.from(left[3]), Buffer.from(right[3])) &&
+  buffersEqual(toByteView(left[2]), toByteView(right[2])) &&
+  buffersEqual(toByteView(left[3]), toByteView(right[3])) &&
   left[4] === right[4];
 
 export const decodeRscoreCheckpointChanges = (value: unknown): RscoreCheckpointChanges => {
@@ -97,18 +120,31 @@ export const decodeRscoreCheckpointChanges = (value: unknown): RscoreCheckpointC
   ) {
     throw new Error('RSCORE_CHECKPOINT_TOKEN_RELATION');
   }
+  const accountKeys = new Set<string>();
   const accounts = rscoreCheckpointList(tuple[2], 'ACCOUNTS')
     .map((account, index) => {
       const row = rscoreCheckpointTuple(account, 15, `ACCOUNT_${index}`);
-      rscoreCheckpointBytes(row[0], 32, `ACCOUNT_${index}_ID`);
+      const accountId = rscoreCheckpointBytes(row[0], 32, `ACCOUNT_${index}_ID`);
       rscoreCheckpointBytes(row[1], 32, `ACCOUNT_${index}_LEAF`);
+      const key = toByteView(accountId).toString('hex');
+      if (accountKeys.has(key)) {
+        throw new Error('RSCORE_CHECKPOINT_ACCOUNT_DUPLICATE');
+      }
+      accountKeys.add(key);
       return row;
     });
   const removed = rscoreCheckpointList(tuple[3], 'REMOVED')
     .map((accountId, index) => rscoreCheckpointBytes(accountId, 32, `REMOVED_${index}`));
-  const removedKeys = removed.map(accountId => Buffer.from(accountId).toString('hex'));
-  if (new Set(removedKeys).size !== removedKeys.length) {
-    throw new Error('RSCORE_CHECKPOINT_REMOVED_DUPLICATE');
+  const removedKeys = new Set<string>();
+  for (const accountId of removed) {
+    const key = toByteView(accountId).toString('hex');
+    if (removedKeys.has(key)) {
+      throw new Error('RSCORE_CHECKPOINT_REMOVED_DUPLICATE');
+    }
+    if (accountKeys.has(key)) {
+      throw new Error('RSCORE_CHECKPOINT_ACCOUNT_REMOVED_CONFLICT');
+    }
+    removedKeys.add(key);
   }
   return { commitToken, restoreToken, accounts, removed };
 };
