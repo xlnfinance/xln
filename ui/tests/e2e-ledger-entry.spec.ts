@@ -1,4 +1,4 @@
-import { expect, test, type WebSocket } from '@playwright/test';
+import { expect, test, type Page, type WebSocket } from '@playwright/test';
 
 test('Ledger opens a signed hub account and starts a payment', { tag: '@functional' }, async ({ page }) => {
   const liveRelays = new Set<WebSocket>();
@@ -37,5 +37,62 @@ test('Ledger opens a signed hub account and starts a payment', { tag: '@function
   for (const row of await rows.all()) {
     await expect(row).toHaveJSProperty('open', true);
     await expect(row.getByText(/^RPC /)).toBeVisible();
+  }
+});
+
+async function openDemoReceive(page: Page): Promise<string> {
+  await page.goto('/ui2/');
+  await page.getByRole('button', { name: 'Create Demo Runtime' }).click();
+  const capacity = page.getByRole('region', { name: 'Payment capacity' });
+  await expect(capacity.getByRole('button', { name: 'Pay' })).toBeEnabled({ timeout: 30_000 });
+  await capacity.getByRole('link', { name: 'Receive' }).click();
+  const id = page.getByRole('button', { name: /^0x[0-9a-f]{64}$/i });
+  await expect(id).toBeVisible();
+  return (await id.innerText()).trim();
+}
+
+test('React grants direct credit and Ledger reopens both sides of the payment', { tag: '@functional' }, async ({ browser, page: sender, baseURL }) => {
+  const recipientContext = await browser.newContext({ baseURL });
+  try {
+    const recipient = await recipientContext.newPage();
+    const senderId = await openDemoReceive(sender);
+    const recipientId = await openDemoReceive(recipient);
+    expect(senderId).not.toBe(recipientId);
+
+    await test.step('Recipient grants the sender 50 USDC of credit in React', async () => {
+      await recipient.getByTestId('shell-switch-react').click();
+      await expect(recipient).toHaveURL(/\/ui\/$/);
+      await recipient.getByTestId('home-open-account').click();
+      await recipient.getByTestId('open-account-target').fill(senderId);
+      await recipient.getByTestId('open-account-credit').fill('50');
+      await recipient.getByTestId('open-account-submit').click();
+    });
+
+    await test.step('Sender pays 20 USDC with zero fee and receives a paid receipt', async () => {
+      await sender.getByRole('link', { name: 'Overview' }).click();
+      await sender.getByRole('region', { name: 'Payment capacity' }).getByRole('button', { name: 'Pay' }).click();
+      await sender.getByTestId('pay-to').fill(recipientId);
+      await sender.getByTestId('pay-amount').fill('20');
+      const quote = sender.getByTestId('pay-quote');
+      await expect(quote).toHaveAttribute('data-route-path', new RegExp('^' + senderId + ',' + recipientId + '$', 'i'), { timeout: 25_000 });
+      await expect(quote).toHaveAttribute('data-fee-amount', '0');
+      await expect(quote).toHaveAttribute('data-sender-amount', '20000000');
+      await sender.getByTestId('pay-submit').click();
+      await sender.getByTestId('receipt-open').click();
+      await expect(sender.getByTestId('receipt-kicker')).toHaveText('Paid', { timeout: 20_000 });
+      await sender.getByTestId('receipt-done').click();
+    });
+
+    await test.step('Fresh documents show opposite signed amounts in the two journals', async () => {
+      await Promise.all([sender.goto('/ui2/'), recipient.goto('/ui2/')]);
+      const sent = sender.getByRole('region', { name: 'Transaction journal' });
+      await sent.getByRole('button', { name: 'Sent', exact: true }).click();
+      await expect(sent.getByText('−20 USDC', { exact: true })).toBeVisible({ timeout: 15_000 });
+      const received = recipient.getByRole('region', { name: 'Transaction journal' });
+      await received.getByRole('button', { name: 'Received', exact: true }).click();
+      await expect(received.getByText('+20 USDC', { exact: true })).toBeVisible({ timeout: 15_000 });
+    });
+  } finally {
+    await recipientContext.close();
   }
 });
