@@ -179,7 +179,7 @@
     "native:extension": "bun scripts/native/build-platforms.ts extension",
     "deploy": "./scripts/deployment/deploy-platform.sh",
     "deploy:chains:testnet": "cd jurisdictions && bun scripts/deploy-chain-matrix.cjs --profile=testnet --write-jurisdictions",
-    "deploy:chains:mainnet": "cd jurisdictions && bun scripts/deploy-chain-matrix.cjs --profile=mainnet --yes --write-jurisdictions",
+    "deploy:chains:mainnet": "cd jurisdictions && bun scripts/deploy-chain-matrix.cjs --profile=mainnet --write-jurisdictions",
     "deploy:mainnets": "bun run deploy:chains:mainnet",
     "deploy:frontend": "./scripts/deployment/deploy-platform.sh --frontend",
     "deploy:full": "./scripts/deployment/deploy-platform.sh --frontend",

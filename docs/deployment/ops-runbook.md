@@ -181,8 +181,13 @@ including display names, timing and defaults. H1 activation also requires the op
   [deployment.md](deployment.md) is **[open]**.
 - `deploy:prod`, `deploy:prod:full`, `deploy:prod:fresh`, `deploy:prod:runtime`, `deploy:fresh` reset testnet
   state. Never use them with real funds.
-- Contracts: `bun run deploy:chains:mainnet` (`deploy-chain-matrix.cjs --profile=mainnet --yes --write-jurisdictions`).
-  Without `--dry-run` the mainnet profile refuses to run unless `--yes` is present. **[code]**
+- The bare `bun run deploy:chains:mainnet` exits before checking RPCs or broadcasting.
+  Once the owner has reviewed the exact artifacts and transactions, the explicit manual invocation is
+  `bun run deploy:chains:mainnet --yes`. The Ethereum path recompiles before deploying. The CLI has no
+  approved-packet input, so the owner must independently verify the bytes being signed against the review.
+  After each chain completes it records local deployment evidence. After all selected chains succeed,
+  `--write-jurisdictions` merges the profile's records into the local registry and updates its version.
+  Newly deployed entries are pending. **[code]**
 - Free, key-less preflight (checks `eth_chainId` equals the profile, USDT/wrapped-native code and decimals (6 for USDT/WTRX, 18 for WETH)):
 
   ```bash
