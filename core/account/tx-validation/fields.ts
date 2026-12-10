@@ -24,6 +24,22 @@ export type AccountTxDataSchema = Readonly<{
   literals?: Readonly<Record<string, readonly unknown[]>>;
 }>;
 
+const isDenseArray = (value: unknown): value is readonly unknown[] => {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i++) {
+    if (!(i in value)) return false;
+  }
+  return true;
+};
+
+const isDenseStringArray = (value: unknown): boolean => {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i++) {
+    if (!(i in value) || typeof value[i] !== 'string') return false;
+  }
+  return true;
+};
+
 const validateField = (value: unknown, kind: AccountTxFieldKind, code: string): void => {
   // Identity must have one spelling before bank policy and Account authorization.
   if (kind === 'entityId') {
@@ -32,7 +48,7 @@ const validateField = (value: unknown, kind: AccountTxFieldKind, code: string): 
     }
     return;
   }
-  if (kind === 'array' && Array.isArray(value)) return;
+  if (kind === 'array' && isDenseArray(value)) return;
   if (kind === 'bigint' && typeof value === 'bigint') return;
   if (kind === 'boolean' && typeof value === 'boolean') return;
   if (kind === 'integer') {
@@ -55,11 +71,7 @@ const validateField = (value: unknown, kind: AccountTxFieldKind, code: string): 
     return;
   }
   if (kind === 'string' && typeof value === 'string') return;
-  if (
-    kind === 'stringArray' &&
-    Array.isArray(value) &&
-    value.every(entry => typeof entry === 'string')
-  ) return;
+  if (kind === 'stringArray' && isDenseStringArray(value)) return;
   throw new Error(code);
 };
 
@@ -69,6 +81,9 @@ export const validateAccountTxDataFields = (
   code: string,
 ): Record<string, unknown> => {
   const data = requireBoundaryRecord(value, code);
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
+    throw new Error(`${code}_SCHEMA`);
+  }
   const required = schema.required ?? {};
   const optional = schema.optional ?? {};
   requireExactBoundaryKeys(data, Object.keys(required), Object.keys(optional), `${code}_FIELDS`);
@@ -76,10 +91,15 @@ export const validateAccountTxDataFields = (
     validateField(data[field], kind, `${code}_${field.toUpperCase()}`);
   }
   for (const [field, kind] of Object.entries(optional)) {
-    if (data[field] !== undefined) validateField(data[field], kind, `${code}_${field.toUpperCase()}`);
+    if (Object.hasOwn(data, field) && data[field] !== undefined) {
+      validateField(data[field], kind, `${code}_${field.toUpperCase()}`);
+    }
   }
   for (const [field, allowed] of Object.entries(schema.literals ?? {})) {
-    if (data[field] !== undefined && !allowed.includes(data[field])) {
+    if (!isDenseArray(allowed)) {
+      throw new Error(`${code}_${field.toUpperCase()}_LITERALS`);
+    }
+    if (Object.hasOwn(data, field) && data[field] !== undefined && !allowed.includes(data[field])) {
       throw new Error(`${code}_${field.toUpperCase()}_VALUE`);
     }
   }
