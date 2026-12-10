@@ -19,6 +19,7 @@ import {
   resolveAppointmentBodyLimit,
 } from './http';
 import { assertWatchtowerRpcUrlAllowed, runWatchtowerSweep } from './action';
+import { parseWatchtowerTronChainIds } from './submission-support';
 import { runDisputeWatchSweep } from './dispute-watch';
 import { createWatchtowerStore, type WatchtowerStore } from './store';
 import { createPushStore, type PushStore } from './push/store';
@@ -108,6 +109,8 @@ const startLastResortSweep = (
   if (!towerPrivateKey) {
     throw new Error('WATCHTOWER_LAST_RESORT_AGENT_PRIVATE_KEY_REQUIRED');
   }
+  // Fail at startup, not at the first dispute, on a malformed trusted TVM chain list.
+  parseWatchtowerTronChainIds(process.env['XLN_WATCHTOWER_TRON_CHAIN_IDS']);
   return startIntervalSweep({
     intervalMs,
     lock,

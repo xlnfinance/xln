@@ -19,10 +19,32 @@ export type WatchtowerSignerParams = Readonly<{
   rpcUrl: string;
   provider: JsonRpcProvider;
   towerWallet: Wallet;
+  /** Operator-trusted TVM chain ids (self-hosted private chains); never taken from an appointment. */
+  tronChainIds?: readonly number[];
   tronFullHost?: string;
   tronSolidityHost?: string;
   tronApiKey?: string;
 }>;
+
+/**
+ * Operator configuration, not appointment data: a client-supplied `watch.chainId`
+ * must never choose the signing scheme. Public TRON networks are built in; a
+ * self-hosted TVM chain is declared by the tower operator. A malformed list is
+ * a loud startup/sweep error because a wrong scheme would sign an EVM
+ * transaction for a TVM node and silently fail to defend an offline wallet.
+ */
+export const parseWatchtowerTronChainIds = (raw: string | undefined): readonly number[] =>
+  String(raw ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .map((value) => {
+      const chainId = Number(value);
+      if (!/^\d+$/.test(value) || !Number.isSafeInteger(chainId) || chainId <= 0) {
+        throw new Error(`WATCHTOWER_TRON_CHAIN_ID_INVALID:${value}`);
+      }
+      return chainId;
+    });
 
 /**
  * Build the chain-appropriate signer for `Depository.watchtowerCounterDispute`.
@@ -34,7 +56,9 @@ export const createWatchtowerSigner = async (
   params: WatchtowerSignerParams,
 ): Promise<Signer> => {
   assertWatchtowerSubmissionSupported(params.chainId);
-  if (!isTronChainId(params.chainId)) {
+  const trustedTronChainIds = params.tronChainIds
+    ?? parseWatchtowerTronChainIds(process.env['XLN_WATCHTOWER_TRON_CHAIN_IDS']);
+  if (!isTronChainId(params.chainId) && !trustedTronChainIds.includes(params.chainId)) {
     return params.towerWallet.connect(params.provider);
   }
   const fullHost = params.tronFullHost ?? process.env['XLN_WATCHTOWER_TRON_FULL_HOST'];

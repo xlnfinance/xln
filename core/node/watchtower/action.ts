@@ -433,6 +433,7 @@ type WatchtowerSweepOptions = {
   towerPrivateKey?: string;
   allowedRpcUrls?: string[];
   allowedDepositories?: Readonly<Record<number, string>>;
+  tronChainIds?: readonly number[];
   tronFullHost?: string;
   tronSolidityHost?: string;
   tronApiKey?: string;
@@ -1685,6 +1686,7 @@ export const runWatchtowerSweep = async (
       rpcUrl: target.rpcUrl,
       provider,
       towerWallet: wallet,
+      ...(options?.tronChainIds ? { tronChainIds: options.tronChainIds } : {}),
       ...(options?.tronFullHost ? { tronFullHost: options.tronFullHost } : {}),
       ...(options?.tronSolidityHost ? { tronSolidityHost: options.tronSolidityHost } : {}),
       ...(options?.tronApiKey ? { tronApiKey: options.tronApiKey } : {}),

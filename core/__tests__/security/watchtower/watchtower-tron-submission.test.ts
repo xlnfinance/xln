@@ -9,6 +9,7 @@ import { TronSigner } from '../../../jurisdiction/adapter/operations/tron-signer
 import {
   assertWatchtowerSubmissionSupported,
   createWatchtowerSigner,
+  parseWatchtowerTronChainIds,
 } from '../../../node/watchtower/submission-support';
 import { encodeTowerCounterDisputeRemedy, runWatchtowerSweep } from '../../../node/watchtower/action';
 import { createWatchtowerStore } from '../../../node/watchtower/store';
@@ -27,6 +28,8 @@ import type {
 
 const TRON_NILE_CHAIN_ID = 3448148188;
 const TRON_MAINNET_CHAIN_ID = 728126428;
+// Native java-tron private chain used by scripts/tron/native-stand.ts (genesis block hash 0x8fe409fb).
+const SELF_HOSTED_TVM_CHAIN_ID = 2414086651;
 const DEPOSITORY_INTERFACE = Depository__factory.createInterface();
 const ABI_CODER = ethers.AbiCoder.defaultAbiCoder();
 const PROOF_BODY_PARAM = ethers.ParamType.from(PROOF_BODY_ABI);
@@ -199,6 +202,30 @@ describe('native TRON watchtower submission', () => {
       expect((await evmSigner.getAddress()).toLowerCase()).toBe(towerWallet.address.toLowerCase());
     } finally {
       provider.destroy();
+    }
+  });
+
+  test('a self-hosted TVM chain signs with TronSigner only when the operator declares it', async () => {
+    const towerWallet = new Wallet(TOWER_KEY);
+    const provider = new JsonRpcProvider('http://127.0.0.1:18545/jsonrpc', SELF_HOSTED_TVM_CHAIN_ID, { staticNetwork: true });
+    const params = { chainId: SELF_HOSTED_TVM_CHAIN_ID, rpcUrl: 'http://127.0.0.1:18545/jsonrpc', provider, towerWallet };
+    try {
+      const declared = await createWatchtowerSigner({ ...params, tronChainIds: [SELF_HOSTED_TVM_CHAIN_ID] });
+      expect(declared).toBeInstanceOf(TronSigner);
+      expect((await declared.getAddress()).toLowerCase()).toBe(towerWallet.address.toLowerCase());
+      // Adversarial: an appointment naming this chain id cannot opt a tower into TVM signing.
+      expect(await createWatchtowerSigner({ ...params, tronChainIds: [] })).toBeInstanceOf(Wallet);
+      expect(await createWatchtowerSigner({ ...params, tronChainIds: [TRON_NILE_CHAIN_ID] })).toBeInstanceOf(Wallet);
+    } finally {
+      provider.destroy();
+    }
+  });
+
+  test('operator TVM chain list is parsed strictly', () => {
+    expect(parseWatchtowerTronChainIds(undefined)).toEqual([]);
+    expect(parseWatchtowerTronChainIds(' 2414086651 , 31338 ')).toEqual([2414086651, 31338]);
+    for (const bad of ['abc', '0', '-5', '1.5', '1e3', '99999999999999999999']) {
+      expect(() => parseWatchtowerTronChainIds(bad)).toThrow('WATCHTOWER_TRON_CHAIN_ID_INVALID');
     }
   });
 
