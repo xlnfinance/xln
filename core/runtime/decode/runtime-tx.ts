@@ -27,6 +27,15 @@ import {
 const SUBMIT_OUTCOMES = new Set(['submitted', 'eventBarrier', 'transientFailure', 'terminalFailure', 'reconciled']);
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const BYTES32 = /^0x[0-9a-fA-F]{64}$/;
+const UNSIGNED_DECIMAL = /^(0|[1-9][0-9]*)$/;
+const CANONICAL_RAW_TX_HEX = /^0x(?:[0-9a-f]{2})+$/;
+const MAX_RAW_TX_HEX_LENGTH = 524_290;
+
+const requireUnsignedDecimalString = (value: unknown, code: string): string => {
+  const text = requireString(value, code);
+  if (!UNSIGNED_DECIMAL.test(text)) throw new Error(code);
+  return text;
+};
 
 const requireAddress = (value: unknown, code: string): string => {
   const address = requireString(value, code);
@@ -59,9 +68,9 @@ const validateFeeOverrides = (value: unknown, code: string): void => {
     `${code}_FIELDS`,
   );
   if (fees['gasBumpBps'] !== undefined) requireBoundaryInteger(fees['gasBumpBps'], `${code}_BUMP`);
-  if (fees['maxFeePerGasWei'] !== undefined) requireString(fees['maxFeePerGasWei'], `${code}_MAX_FEE`);
+  if (fees['maxFeePerGasWei'] !== undefined) requireUnsignedDecimalString(fees['maxFeePerGasWei'], `${code}_MAX_FEE`);
   if (fees['maxPriorityFeePerGasWei'] !== undefined) {
-    requireString(fees['maxPriorityFeePerGasWei'], `${code}_PRIORITY_FEE`);
+    requireUnsignedDecimalString(fees['maxPriorityFeePerGasWei'], `${code}_PRIORITY_FEE`);
   }
 };
 
@@ -77,8 +86,12 @@ const validateNumberedResolution = (value: unknown, code: string): void => {
     for (const field of ['intentId', 'requestHash', 'transactionHash']) {
       requireString(data[field], `${code}_${field.toUpperCase()}`);
     }
-    requireArray(data['results'], `${code}_RESULTS`).forEach((raw, index) => {
-      const result = requireBoundaryRecord(raw, `${code}_RESULT_${index}`);
+    const results = requireArray(data['results'], `${code}_RESULTS`);
+    for (let index = 0; index < results.length; index += 1) {
+      if (!Object.prototype.hasOwnProperty.call(results, index)) {
+        throw new Error(`${code}_RESULT_${index}`);
+      }
+      const result = requireBoundaryRecord(results[index], `${code}_RESULT_${index}`);
       requireExactBoundaryKeys(
         result,
         ['entityNumber', 'entityId', 'registrationBlock', 'evidenceHash'],
@@ -89,7 +102,7 @@ const validateNumberedResolution = (value: unknown, code: string): void => {
       requireString(result['entityId'], `${code}_RESULT_${index}_ENTITY`);
       requireBoundaryInteger(result['registrationBlock'], `${code}_RESULT_${index}_BLOCK`, 1);
       requireString(result['evidenceHash'], `${code}_RESULT_${index}_EVIDENCE`);
-    });
+    }
     return;
   }
   if (data['kind'] === 'quarantined') {
@@ -154,7 +167,7 @@ const validateJSubmit = (value: unknown, code: string, result: boolean): void =>
   requireString(data['attemptId'], `${code}_ATTEMPT_ID`);
   requireBoundaryInteger(data['attemptNumber'], `${code}_ATTEMPT_NUMBER`, 1);
   requireBoundaryInteger(data['attemptedAt'], `${code}_ATTEMPTED_AT`);
-  if (!SUBMIT_OUTCOMES.has(String(data['outcome']))) throw new Error(`${code}_OUTCOME`);
+  if (typeof data['outcome'] !== 'string' || !SUBMIT_OUTCOMES.has(data['outcome'])) throw new Error(`${code}_OUTCOME`);
   if (data['message'] !== undefined) requireString(data['message'], `${code}_MESSAGE`);
   if (data['adapterFailure'] !== undefined) validateAdapterFailure(data['adapterFailure'], `${code}_ADAPTER_FAILURE`);
   if (data['txHash'] !== undefined) requireString(data['txHash'], `${code}_TX_HASH`);
@@ -179,7 +192,7 @@ const validateEntityRegistrySubmit = (value: unknown, code: string, result: bool
   requireString(data['attemptId'], `${code}_ATTEMPT_ID`);
   requireBoundaryInteger(data['attemptNumber'], `${code}_ATTEMPT_NUMBER`, 1);
   requireBoundaryInteger(data['attemptedAt'], `${code}_ATTEMPTED_AT`);
-  if (!SUBMIT_OUTCOMES.has(String(data['outcome']))) throw new Error(`${code}_OUTCOME`);
+  if (typeof data['outcome'] !== 'string' || !SUBMIT_OUTCOMES.has(data['outcome'])) throw new Error(`${code}_OUTCOME`);
   if (data['message'] !== undefined) requireString(data['message'], `${code}_MESSAGE`);
   if (data['adapterFailure'] !== undefined) validateAdapterFailure(data['adapterFailure'], `${code}_ADAPTER_FAILURE`);
   if (data['txHash'] !== undefined) requireString(data['txHash'], `${code}_TX_HASH`);
@@ -199,7 +212,7 @@ const validateGovernanceSubmitResult = (value: unknown, code: string): void => {
   requireBytes32(data['attemptId'], `${code}_ATTEMPT_ID`);
   requireBoundaryInteger(data['attemptNumber'], `${code}_ATTEMPT_NUMBER`, 1);
   requireBoundaryInteger(data['attemptedAt'], `${code}_ATTEMPTED_AT`);
-  if (!['submitted', 'transientFailure', 'terminalFailure', 'reconciled'].includes(String(data['outcome']))) {
+  if (typeof data['outcome'] !== 'string' || !['submitted', 'transientFailure', 'terminalFailure', 'reconciled'].includes(data['outcome'])) {
     throw new Error(`${code}_OUTCOME`);
   }
   if (data['message'] !== undefined) requireString(data['message'], `${code}_MESSAGE`);
@@ -319,7 +332,11 @@ const validateRuntimeTxData = (type: string, value: unknown, code: string): void
     const data = requireBoundaryRecord(value, code);
     requireExactBoundaryKeys(data, ['jurisdictionName', 'attemptId', 'rawTransaction'], ['feeAuthorization'], `${code}_FIELDS`);
     if (data['feeAuthorization'] !== undefined) validateEvmFeeAuthorization(data['feeAuthorization']);
-    for (const field of ['jurisdictionName', 'attemptId', 'rawTransaction']) requireString(data[field], `${code}_${field}`);
+    for (const field of ['jurisdictionName', 'attemptId']) requireString(data[field], `${code}_${field}`);
+    const raw = requireString(data['rawTransaction'], `${code}_rawTransaction`);
+    if (!CANONICAL_RAW_TX_HEX.test(raw) || raw.length > MAX_RAW_TX_HEX_LENGTH) {
+      throw new Error(`${code}_rawTransaction`);
+    }
   }
   else if (type === 'recordJSubmitResult') validateJSubmit(value, code, true);
   else if (type === 'retryEntityRegistryAction') validateEntityRegistrySubmit(value, code, false);
