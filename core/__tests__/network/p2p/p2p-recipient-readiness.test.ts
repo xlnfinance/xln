@@ -1,9 +1,11 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { RuntimeP2P } from '../../../node/network/p2p/p2p';
 import { decodeRuntimeEntityInputsEnvelope } from '../../../node/network/p2p/auth/entity-input-envelope';
 import { startStandaloneRelayServer } from '../../../node/network/relay/standalone-server';
-import { createEmptyEnv } from '../../../runtime';
+import {
+  closeInfraDb, createEmptyEnv, startP2P, startRuntimeLoop, stopP2PAndWait, stopRuntimeLoopAndWait,
+} from '../../../runtime';
 import { RuntimeWsClient } from '../../../node/network/p2p/ws-client';
 import { canonicalizeRuntimeWsAudience } from '../../../node/network/p2p/ws-protocol';
 import { deriveEncryptionKeyPair, pubKeyToHex } from '../../../protocol/crypto/p2p-crypto';
@@ -299,7 +301,7 @@ test('heartbeat profile refresh does not re-fire readiness for an unchanged deli
   }
 });
 
-const profileRouteScenarios = ['await-bootstrap', 'live-outbox', 'restored-outbox'] as const;
+const profileRouteScenarios = ['await-bootstrap', 'live-outbox', 'restored-outbox', 'late-profile'] as const;
 
 test.each(profileRouteScenarios)('a missing non-hub profile can be resolved after reload (%s)', async mode => {
   const sourceSeed = 'bootstrap-prefetch-source';
@@ -322,6 +324,7 @@ test.each(profileRouteScenarios)('a missing non-hub profile can be resolved afte
   const relay = startStandaloneRelayServer({ host: '127.0.0.1', port: 0, serverId: 'bootstrap-prefetch-test' });
   const relayUrl = `ws://127.0.0.1:${relay.server.port}/`;
   const targetSignerId = '1';
+  const received: RuntimeEntityInputsEnvelope[] = [];
   const recipientClient = new RuntimeWsClient({
     url: relayUrl,
     helloAudience: canonicalizeRuntimeWsAudience(relayUrl),
@@ -329,20 +332,12 @@ test.each(profileRouteScenarios)('a missing non-hub profile can be resolved afte
     signerId: targetSignerId,
     seed: targetSeed,
     encryptionKeyPair: deriveEncryptionKeyPair(targetSeed),
+    onEntityInputs: (_from, envelope) => { received.push(envelope); },
     onError: error => {
       throw error;
     },
   });
-  const sender = new RuntimeP2P({
-    env: source,
-    runtimeId: source.runtimeId,
-    relayUrls: [`ws://127.0.0.1:${relay.server.port}`],
-    onEntityInputs: () => {},
-    onGossipProfiles: () => {},
-  });
-  try {
-    await recipientClient.connect();
-    await waitFor(() => recipientClient.isOpen());
+  const announce = async () => {
     expect(
       recipientClient.sendGossipAnnounce(target.runtimeId, {
         profiles: [profile],
@@ -350,16 +345,48 @@ test.each(profileRouteScenarios)('a missing non-hub profile can be resolved afte
       }),
     ).toBe(true);
     await waitFor(() => relay.store.gossipProfiles.has(profile.entityId.toLowerCase()));
-
+  };
+  try {
+    await recipientClient.connect();
+    await waitFor(() => recipientClient.isOpen());
+    if (mode !== 'late-profile') await announce();
     expect(source.gossip.getProfile(profile.entityId)).toBeUndefined();
-    if (mode === 'restored-outbox') {
+    if (mode === 'restored-outbox' || mode === 'late-profile') {
+      source.state.height = 1;
+      source.state.timestamp = 1;
       source.pendingNetworkOutputs = [{
         entityId: profile.entityId, signerId: deriveSignerAddressSync(targetSeed, targetSignerId),
         runtimeId: target.runtimeId, entityTxs: [], sourceRuntimeFrame: { height: 1, timestamp: 1 },
       }];
     }
-    sender.connect();
+    const sender = startP2P(source, { relayUrls: [relayUrl], signerId: '1', gossipPollMs: 250 });
+    if (!sender) throw new Error('TEST_P2P_MISSING');
+    const fetches = mode === 'late-profile' ? spyOn(sender, 'ensureProfiles') : undefined;
     await waitFor(() => sender.isConnected());
+    if (fetches) {
+      startRuntimeLoop(source);
+      await waitFor(() => fetches.mock.results.length > 0);
+      expect(await fetches.mock.results[0]!.value).toBe(false);
+      expect(source.pendingNetworkOutputs).toHaveLength(1);
+      expect(received).toEqual([]);
+      // The relay is pull-only. Only its existing directory reconciliation
+      // observes this new non-hub profile after the original lookup finished.
+      const requests = () => relay.store.debugEvents.filter(e => e.event === 'gossip_request' && e.from === source.runtimeId);
+      const directoryReads = requests().filter(e => e.details?.set === 'hubs').length;
+      const idReads = () => requests().filter(e => e.details?.idCount === 1).length;
+      const before = idReads();
+      await waitFor(() => requests().filter(e => e.details?.set === 'hubs').length >= directoryReads + 2);
+      expect(idReads()).toBe(before);
+      await announce();
+      await waitFor(() => received.length === 1 && source.pendingNetworkOutputs?.length === 0);
+      expect(idReads()).toBe(before + 1);
+      expect(received[0]).toMatchObject({
+        sourceRuntimeId: source.runtimeId, sourceRuntimeHeight: 1, sourceRuntimeTimestamp: 1,
+        entityInputs: [{ entityId: profile.entityId, runtimeId: target.runtimeId }],
+      });
+      expect(source.state.height).toBe(1);
+      expect(source.runtimeMempool).toMatchObject({ runtimeTxs: [], entityInputs: [] });
+    }
     if (mode === 'await-bootstrap') {
       expect(await sender.bootstrapEntityRoutes([profile.entityId], 2000)).toBe(true);
     } else if (mode === 'live-outbox') {
@@ -369,7 +396,9 @@ test.each(profileRouteScenarios)('a missing non-hub profile can be resolved afte
     expect(source.gossip.getProfile(profile.entityId)?.entityId.toLowerCase()).toBe(profile.entityId.toLowerCase());
     expect(sender.canDeliver(target.runtimeId)).toBe(true);
   } finally {
-    await Promise.all([sender.closeAndWait(), recipientClient.closeAndWait()]);
+    await stopRuntimeLoopAndWait(source, 1_000);
+    await Promise.all([stopP2PAndWait(source), recipientClient.closeAndWait()]);
+    await closeInfraDb(source);
     relay.close();
   }
 });

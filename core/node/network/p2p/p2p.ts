@@ -555,11 +555,7 @@ export class RuntimeP2P {
           this.requestSeedGossip('full');
           // A restored outbox can precede relay authentication. Targeted non-hub
           // profiles need not be in the full seed page.
-          if (!this.env.infrastructure?.directEntityInputsDispatch) {
-            this.scheduleProfilePrefetch((this.env.pendingNetworkOutputs ?? [])
-              .filter(output => output.runtimeId && normalizeRuntimeId(output.runtimeId) !== this.runtimeId)
-              .map(output => output.entityId));
-          }
+          this.scheduleProfilePrefetch(this.missingCommittedPeerProfiles());
           this.announceLocalProfiles();
           const notifiedRelayPeers = new Set<string>();
           for (const route of this.verifiedProfileRoutes.values()) {
@@ -1076,6 +1072,23 @@ export class RuntimeP2P {
     };
   }
 
+  private missingCommittedPeerProfiles(): string[] {
+    if (this.backgroundIoPaused || this.env.infrastructure?.directEntityInputsDispatch) return [];
+    const ids = (this.env.pendingNetworkOutputs ?? [])
+      .filter(output => output.runtimeId && normalizeRuntimeId(output.runtimeId) !== this.runtimeId)
+      .map(output => normalizeId(output.entityId));
+    return uniqueTransportValues(ids).filter(id => !this.verifiedProfileRoutes.has(id));
+  }
+
+  private requestProfileIds(client: RuntimeWsClient, ids: string[], depth = 1): void {
+    for (let offset = 0; offset < ids.length; offset += DEFAULT_GOSSIP_BATCH_LIMIT) {
+      client.sendGossipRequest(this.runtimeId, {
+        ids: ids.slice(offset, offset + DEFAULT_GOSSIP_BATCH_LIMIT),
+        ...(depth > 1 ? { depth } : {}),
+      } satisfies GossipProfileBatchRequest);
+    }
+  }
+
   private requestSeedGossip(mode: GossipRefreshMode = 'incremental') {
     const client = this.getActiveClient();
     if (!client) return;
@@ -1482,12 +1495,7 @@ export class RuntimeP2P {
       if (missingEntityIds.length > 0) {
         const stillMissing = missingEntityIds.filter(entityId => !this.hasProfileForEntity(entityId));
         if (stillMissing.length === 0) return true;
-        for (let offset = 0; offset < stillMissing.length; offset += DEFAULT_GOSSIP_BATCH_LIMIT) {
-          client.sendGossipRequest(this.runtimeId, {
-            ids: stillMissing.slice(offset, offset + DEFAULT_GOSSIP_BATCH_LIMIT),
-            ...(depth > 1 ? { depth } : {}),
-          } satisfies GossipProfileBatchRequest);
-        }
+        this.requestProfileIds(client, stillMissing, depth);
       } else {
         this.requestSeedGossip('full');
       }
@@ -1867,8 +1875,14 @@ export class RuntimeP2P {
         // The cursor belongs to this relay session, not to the Runtime. A relay
         // restart or an explicit full refresh may legitimately rewind it; a
         // monotonic client watermark would then skip every new profile forever.
+        const directoryChanged = decoded.cursor !== (client.gossipCursor ?? 0);
         client.gossipCursor = decoded.cursor;
         if (decoded.hasMore === true) this.requestSeedGossip('incremental');
+        else if (directoryChanged) {
+          // A hubs-only page omits ordinary peers but carries the whole directory's cursor.
+          // Ask this relay once for committed recipients still missing at this revision.
+          this.requestProfileIds(client, this.missingCommittedPeerProfiles());
+        }
       })
       .catch(err => {
         this.env.warn('network', 'P2P_APPLY_PROFILES_ERROR', { error: err.message });
