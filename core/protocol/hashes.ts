@@ -21,8 +21,28 @@ export type RuntimeMachineRootHash = string & {
   readonly [RuntimeMachineRootHashBrand]: typeof RuntimeMachineRootHashBrand;
 };
 
+const MAX_ERROR_VALUE_LENGTH = 128;
+
+const formatInvalidHashValue = (value: unknown): string => {
+  if (typeof value === 'string') {
+    return value.length <= MAX_ERROR_VALUE_LENGTH
+      ? value
+      : `${value.slice(0, MAX_ERROR_VALUE_LENGTH)}...(len=${value.length})`;
+  }
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (typeof value === 'symbol') return Symbol.prototype.toString.call(value);
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+    return String(value);
+  }
+  if (Array.isArray(value)) return `[Array(length=${value.length})]`;
+  return `[${typeof value}]`;
+};
+
 const requireBytes32 = (value: string, code: string): string => {
-  if (!/^0x[0-9a-fA-F]{64}$/.test(value)) throw new Error(`${code}:${value}`);
+  if (typeof value !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(value)) {
+    throw new Error(`${code}:${formatInvalidHashValue(value)}`);
+  }
   return value;
 };
 
