@@ -1,5 +1,4 @@
 import type { AccountDisputeHanko, AccountReplica } from '../../../types/account';
-import { hasNonEmptyString } from '../../../support/boundary-guards';
 
 export type LocalCertifiedDisputeProof = AccountReplica & {
   currentDisputeHash: string;
@@ -9,16 +8,25 @@ export type LocalCertifiedDisputeProof = AccountReplica & {
   currentDisputeProofHanko: string;
 };
 
-const hasNonce = (value: number | undefined): value is number =>
+const hasTrimmedNonEmptyString = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim().length > 0;
+
+const hasNonce = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+
+const hasNonNegativeNonce = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
 export const hasLocalCertifiedDisputeProof = (
   account: AccountReplica,
-): account is LocalCertifiedDisputeProof => hasNonEmptyString(account.currentDisputeHash)
-  && hasNonEmptyString(account.currentDisputeProofBodyHash)
-  && hasNonce(account.currentDisputeProofNonce)
-  && typeof account.currentDisputeProofProposerIsLeft === 'boolean'
-  && hasNonEmptyString(account.currentDisputeProofHanko);
+): account is LocalCertifiedDisputeProof =>
+  typeof account === 'object' &&
+  account !== null &&
+  hasTrimmedNonEmptyString(account.currentDisputeHash) &&
+  hasTrimmedNonEmptyString(account.currentDisputeProofBodyHash) &&
+  hasNonce(account.currentDisputeProofNonce) &&
+  typeof account.currentDisputeProofProposerIsLeft === 'boolean' &&
+  hasTrimmedNonEmptyString(account.currentDisputeProofHanko);
 
 export const reuseCertifiedDisputeHanko = (
   account: AccountReplica,
@@ -28,6 +36,9 @@ export const reuseCertifiedDisputeHanko = (
 ): AccountDisputeHanko | undefined => {
   if (
     !hasLocalCertifiedDisputeProof(account) ||
+    !hasTrimmedNonEmptyString(proofBodyHash) ||
+    typeof proposerIsLeft !== 'boolean' ||
+    !hasNonNegativeNonce(jNonce) ||
     account.currentDisputeProofBodyHash.toLowerCase() !== proofBodyHash.toLowerCase() ||
     account.currentDisputeProofProposerIsLeft !== proposerIsLeft ||
     account.currentDisputeProofNonce <= jNonce
