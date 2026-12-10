@@ -8,6 +8,9 @@ import { assertGovernanceResultRuntimeTxAuthorized } from '../registration/gover
 import { assertCheckpointBarrierRuntimeTxAuthorized } from '../checkpoint/barrier';
 import type { RuntimeInput, RuntimeTx } from '../types';
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
 /**
  * Internal Runtime transactions carry process-local capabilities at admission.
  * A durable pending input may recover those capabilities only because this
@@ -19,6 +22,12 @@ export const assertRuntimeTxCapabilitiesAuthorized = (
   tx: RuntimeTx,
   replay = false,
 ): void => {
+  if (typeof replay !== 'boolean') {
+    throw new Error('RUNTIME_TX_CAPABILITY_REPLAY_FLAG_INVALID');
+  }
+  if (!isRecord(tx) || typeof tx.type !== 'string' || tx.type.trim().length === 0) {
+    throw new Error('RUNTIME_TX_CAPABILITY_TX_INVALID');
+  }
   assertCheckpointBarrierRuntimeTxAuthorized(tx, replay);
   assertJSubmitRuntimeTxAuthorized(tx, replay);
   assertJAuthorityRuntimeTxAuthorized(tx, replay);
@@ -33,5 +42,16 @@ export const assertRuntimeInputCapabilitiesAuthorized = (
   input: RuntimeInput,
   replay = false,
 ): void => {
-  for (const tx of input.runtimeTxs) assertRuntimeTxCapabilitiesAuthorized(tx, replay);
+  if (typeof replay !== 'boolean') {
+    throw new Error('RUNTIME_TX_CAPABILITY_REPLAY_FLAG_INVALID');
+  }
+  if (!isRecord(input) || !Array.isArray(input.runtimeTxs)) {
+    throw new Error('RUNTIME_INPUT_CAPABILITY_TXS_INVALID');
+  }
+  for (let i = 0; i < input.runtimeTxs.length; i += 1) {
+    if (!(i in input.runtimeTxs)) {
+      throw new Error('RUNTIME_TX_CAPABILITY_TX_INVALID');
+    }
+    assertRuntimeTxCapabilitiesAuthorized(input.runtimeTxs[i]!, replay);
+  }
 };
