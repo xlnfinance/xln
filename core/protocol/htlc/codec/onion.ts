@@ -70,26 +70,43 @@ const decodeOpaqueCiphertext = (encoded: Uint8Array): OpaqueHtlcCiphertext => {
 };
 
 export const encodeOnionLayer = (layer: DecodedOnionLayer): Uint8Array => {
+  if (typeof layer !== 'object' || layer === null || Array.isArray(layer)) {
+    throw new Error('HTLC_ONION_LAYER_INVALID');
+  }
   const writer = new BinaryWriter(MAX_HTLC_BINARY_LAYER_BYTES, 'HTLC_ONION_LAYER_TOO_LARGE');
   writer.raw(ONION_MAGIC);
   writer.u8(ONION_CODEC_VERSION);
-  if ('finalRecipient' in layer) {
+  if (Object.prototype.hasOwnProperty.call(layer, 'finalRecipient')) {
+    if ((layer as { finalRecipient: unknown }).finalRecipient !== true) {
+      throw new Error('HTLC_ONION_LAYER_INVALID');
+    }
+    const finalLayer = layer as Extract<DecodedOnionLayer, { finalRecipient: true }>;
     writer.u8(FINAL_LAYER);
-    writer.raw(hexToRawBytes(layer.secret, 'HTLC_ONION_FINAL_SECRET_INVALID', 32));
-    const flags = (layer.description !== undefined ? 1 : 0) | (layer.startedAtMs !== undefined ? 2 : 0);
+    writer.raw(hexToRawBytes(finalLayer.secret, 'HTLC_ONION_FINAL_SECRET_INVALID', 32));
+    const flags = (finalLayer.description !== undefined ? 1 : 0) | (finalLayer.startedAtMs !== undefined ? 2 : 0);
     writer.u8(flags);
-    if (layer.description !== undefined) writer.text(layer.description);
-    if (layer.startedAtMs !== undefined) {
-      if (!Number.isSafeInteger(layer.startedAtMs) || layer.startedAtMs <= 0) {
+    if (finalLayer.description !== undefined) {
+      if (typeof finalLayer.description !== 'string') throw new Error('HTLC_ONION_DESCRIPTION_INVALID');
+      writer.text(finalLayer.description);
+    }
+    if (finalLayer.startedAtMs !== undefined) {
+      if (typeof finalLayer.startedAtMs !== 'number' || !Number.isSafeInteger(finalLayer.startedAtMs) || finalLayer.startedAtMs <= 0) {
         throw new Error('HTLC_ONION_STARTED_AT_INVALID');
       }
-      writer.u64(BigInt(layer.startedAtMs));
+      writer.u64(BigInt(finalLayer.startedAtMs));
     }
   } else {
+    const forwardLayer = layer as Extract<DecodedOnionLayer, { nextHop: string }>;
+    if (typeof forwardLayer.nextHop !== 'string' || forwardLayer.nextHop.trim().length === 0) {
+      throw new Error('HTLC_ONION_NEXT_HOP_INVALID');
+    }
+    if (typeof forwardLayer.forwardAmount !== 'string' || !/^[1-9][0-9]{0,77}$/.test(forwardLayer.forwardAmount)) {
+      throw new Error('HTLC_ONION_FORWARD_AMOUNT_INVALID');
+    }
     writer.u8(FORWARD_LAYER);
-    writer.text(layer.nextHop);
-    writer.raw(uint256Bytes(BigInt(layer.forwardAmount), 'HTLC_ONION_FORWARD_AMOUNT_INVALID'));
-    writer.sized(encodeOpaqueCiphertext(layer.innerEnvelope));
+    writer.text(forwardLayer.nextHop);
+    writer.raw(uint256Bytes(BigInt(forwardLayer.forwardAmount), 'HTLC_ONION_FORWARD_AMOUNT_INVALID'));
+    writer.sized(encodeOpaqueCiphertext(forwardLayer.innerEnvelope));
   }
   return writer.finish();
 };
@@ -106,7 +123,7 @@ export const decodeOnionLayer = (encoded: Uint8Array): DecodedOnionLayer => {
     if ((flags & ~3) !== 0) throw new Error(code);
     const description = (flags & 1) !== 0 ? reader.text() : undefined;
     const rawStartedAt = (flags & 2) !== 0 ? reader.u64() : undefined;
-    if (rawStartedAt !== undefined && rawStartedAt > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error(code);
+    if (rawStartedAt !== undefined && (rawStartedAt <= 0n || rawStartedAt > BigInt(Number.MAX_SAFE_INTEGER))) throw new Error(code);
     reader.done();
     return {
       finalRecipient: true,
@@ -117,6 +134,7 @@ export const decodeOnionLayer = (encoded: Uint8Array): DecodedOnionLayer => {
   }
   if (kind !== FORWARD_LAYER) throw new Error(code);
   const nextHop = reader.text();
+  if (nextHop.trim().length === 0) throw new Error(code);
   const amount = bytesToUint256(reader.raw(32));
   if (amount <= 0n) throw new Error(code);
   const innerEnvelope = decodeOpaqueCiphertext(reader.sized());
