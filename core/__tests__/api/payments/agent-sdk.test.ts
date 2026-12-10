@@ -210,11 +210,12 @@ describe('agent-sdk A2A and paid Qwen inference parity', () => {
     const { payerMock } = createLinkedPair();
     // Disable mock commandId dedup so only SDK status pre-check can prevent a second adapter.send().
     payerMock.disableDedup = true;
+    const intents = Store.memory<Record<string, StoredAgentIntent>>();
     const rawPayer = createAgentPayer({
       adapter: makeAdapter(payerMock),
       entityId: payerEntity,
       signerId,
-      intents: Store.memory<Record<string, StoredAgentIntent>>(),
+      intents,
     });
     const req = {
       commandId: 'a2a-order-00000001',
@@ -229,6 +230,14 @@ describe('agent-sdk A2A and paid Qwen inference parity', () => {
     expect(first.status).toBe('settled');
     expect(first.senderAmount).toBe('1010');
     expect(payerMock.sent).toHaveLength(1);
+
+    const saved = await intents.get(req.commandId);
+    expect(saved).toBeDefined();
+    if (!saved) throw new Error('expected saved intent');
+    const verifiedStatus = await rawPayer.readPaymentStatus(saved.payment);
+    expect(verifiedStatus.status).toBe('settled');
+    expect(verifiedStatus.hashlock).toBe(first.hashlock);
+    expect(verifiedStatus.senderAmount).toBe('1010');
 
     const retry = await rawPayer.payAgent(req);
     expect(retry.hashlock).toBe(first.hashlock);

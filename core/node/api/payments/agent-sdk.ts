@@ -7,14 +7,17 @@ import { TOKENS } from '../../../config/constants';
 import type { RuntimeAdapterEntityCoreDoc } from '../runtime-adapter/read/context';
 import type { RuntimeAdapter } from '../runtime-adapter/types';
 import { prepareAgentPayment } from './agent';
-import { waitForAgentPaymentSettlement, type AgentSettlementReceipt } from './agent-status';
+import {
+  readAgentPaymentStatus,
+  waitForAgentPaymentSettlement,
+  type AgentPaymentStatus,
+  type AgentSettlementReceipt,
+} from './agent-status';
 import { agentPaymentAmount, decodePreparedAgentPayment, type PreparedAgentPayment } from './agent-intent';
 import { xlnMppClient } from './mpp-client';
 import { xlnMppMethod, type XlnMppRequest } from './mpp-method';
 import { xlnMppServer } from './mpp-server';
 import { xlnX402Client, xlnX402Server } from './x402';
-
-export { waitForAgentPaymentSettlement, type AgentSettlementReceipt };
 
 export type StoredAgentIntent = Readonly<{
   currency: string;
@@ -152,7 +155,10 @@ export function createAgentPayer(options: AgentPayerOptions) {
     return mppx.fetch(url, paid.init);
   };
 
-  return { payAgent, fetchPaid };
+  const readPaymentStatus = (payment: PreparedAgentPayment): Promise<AgentPaymentStatus> =>
+    readAgentPaymentStatus(adapter, payment);
+
+  return { payAgent, fetchPaid, readPaymentStatus };
 }
 
 export type PaidServiceOptions = Readonly<{
