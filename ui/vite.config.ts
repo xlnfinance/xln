@@ -1,6 +1,7 @@
 import { defineConfig, type Plugin, type ViteDevServer } from 'vite';
 import react from '@vitejs/plugin-react';
 import { ledgerDevEntry } from './tools/ledger-dev.ts';
+import { hostedWalletPreview } from './tools/hosted-wallet-preview.ts';
 import { createReadStream, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,6 +49,7 @@ function sharedRuntimeBundle(dir: string, base: string): Plugin {
 }
 
 const sharedBundleDir = process.env['XLN_UI_RUNTIME_BUNDLE_DIR'];
+const walletArtifactDir = process.env['XLN_LOCAL_PROD_SMOKE_WALLET_ARTIFACT_DIR'];
 
 /** Path prefix the hosted build lives under (xln.finance/ui/). The dev gateway sets the same prefix; standalone test stands may set their own base. */
 const configuredBase = process.env['XLN_UI_BASE'];
@@ -76,7 +78,7 @@ export default defineConfig(({ mode }) => {
 			__XLN_STACK_ORIGIN__: JSON.stringify(stackOrigin),
 			'process.env.NODE_ENV': JSON.stringify(process.env['NODE_ENV'] ?? 'development'),
 		},
-		plugins: [react(), ...(mode === 'ui2' || mode === 'ios' ? [] : [ledgerDevEntry()]), ...(runtimeDir ? [sharedRuntimeBundle(runtimeDir, base)] : [])],
+		plugins: [react(), ...(walletArtifactDir ? [hostedWalletPreview(walletArtifactDir)] : []), ...(mode === 'ui2' || mode === 'ios' ? [] : [ledgerDevEntry()]), ...(runtimeDir ? [sharedRuntimeBundle(runtimeDir, base)] : [])],
 		server: {
 			port: 5183,
 			strictPort: true,

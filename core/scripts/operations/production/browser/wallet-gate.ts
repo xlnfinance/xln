@@ -315,10 +315,16 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<void> => 
   if (artifactDir !== undefined) {
     const hash = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
     const prefix = tests[0] === 'e2e-ledger-entry.spec.ts' ? 'ui2/' : '';
+    const routes = ['index.html', 'runtime.js', 'account-worker.js'].map(file => ({
+      path: prefix + file, file: prefix + file,
+    }));
+    if (prefix) routes.push(
+      { path: 'ui2/settings', file: 'ui2/index.html' },
+      { path: 'ui/manage', file: 'index.html' },
+    );
     const files = await Promise.all(
-      ['index.html', 'runtime.js', 'account-worker.js'].map(async file => {
-        const path = prefix + file;
-        const artifact = readFileSync(join(artifactDir, path));
+      routes.map(async ({ path, file }) => {
+        const artifact = readFileSync(join(artifactDir, file));
         const response = await fetch(`${origin}/${path}`, { signal: AbortSignal.timeout(10_000) });
         const servedHash = hash(new Uint8Array(await response.arrayBuffer()));
         const sha256 = hash(artifact);
