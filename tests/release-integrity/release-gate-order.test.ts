@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { XLN_RELEASE_PATHS } from '../../tools/release-snapshot/scope.ts';
 
@@ -93,6 +95,41 @@ describe('release gate ordering', () => {
     expect(workflow).toContain('pull_request:\n    branches: [main]');
     expect(workflow).toContain('workflow_dispatch:');
     expect(workflow).toContain('.logs/gates/svelte-*/wallet-results.json');
+  });
+
+  test('CI publishes only the bounded recovery line from Playwright text or buffered stdout', () => {
+    const workflow = Bun.YAML.parse(readFileSync('.github/workflows/build-and-test.yml', 'utf8')) as {
+      jobs: { 'e2e-tests': { steps: { name?: string; run?: string }[] } };
+    };
+    const run = workflow.jobs['e2e-tests'].steps.find(step => step.name === 'Report direct-credit recovery numbers')?.run;
+    if (!run) throw new Error('Missing direct-credit reporting step');
+    const dir = mkdtempSync(join(tmpdir(), 'xln-credit-report-'));
+    const reports = join(dir, '.logs/gates/react-direct-credit');
+    const summary = join(dir, 'summary');
+    const marker = 'CREDIT_REOPEN A=-20000000/7/0>0/6/0 B=20000000/7/0>?/?/?*';
+    const buffer = (text: string) => ({ buffer: Buffer.from(text).toString('base64') });
+    try {
+      mkdirSync(reports, { recursive: true });
+      for (const [stdout, expected] of [
+        [[{ text: marker + '\n' }], marker],
+        [[buffer('noise\0\n' + marker.slice(0, 20)), buffer(marker.slice(20) + '\n')], marker],
+        [[buffer(marker + ' unapproved suffix\n')], ''],
+      ] as const) {
+        writeFileSync(join(reports, 'wallet-results.json'), JSON.stringify({ tests: [{ results: [{ stdout }] }] }));
+        writeFileSync(summary, '');
+        const step = Bun.spawnSync(['bash', '-eo', 'pipefail', '-c', run], {
+          cwd: dir, env: { ...process.env, GITHUB_STEP_SUMMARY: summary },
+        });
+        expect(step.exitCode).toBe(0);
+        const line = readFileSync(summary, 'utf8').split(' (')[0];
+        expect(line).toBe(expected);
+        const output = step.stdout.toString();
+        expect(output.startsWith('::error ')).toBe(Boolean(expected));
+        expect(output).not.toContain('unapproved suffix');
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('deploy-platform refuses destructive reset flags in --mainnet mode', () => {

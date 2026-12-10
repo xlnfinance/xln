@@ -241,7 +241,16 @@ test(
         // A pending browser read may still settle after expect.poll has timed out.
         const aliceAtFailure = lastAlice;
         const bobAtFailure = lastBob;
-        // Diagnostics must not consume the remaining test budget if a durable read is blocked.
+        type Sample = Partial<Pick<CreditProbe, 'accountHeight' | 'balance'>> | null;
+        const numbers = (probe?: Sample) =>
+          `${probe?.balance?.signed ?? '?'}/${probe?.accountHeight ?? '?'}/${probe?.balance ? Number(probe.balance.pending) : '?'}`;
+        const side = (before: CreditProbe, last: CreditProbe | undefined, sampled?: Sample) =>
+          `${numbers(before)}>${numbers(last ?? sampled)}${last ? '' : '*'}`;
+        const recoveryLine = (aliceSample?: Sample, bobSample?: Sample) =>
+          `CREDIT_REOPEN A=${side(beforeAlice, aliceAtFailure, aliceSample)} B=${side(beforeBob, bobAtFailure, bobSample)}`;
+        // The overall test deadline may expire while the optional storage reads are in flight.
+        const immediateLine = recoveryLine();
+        process.stdout.write(immediateLine + '\n');
         const unavailable = new Promise<null>(resolve => {
           setTimeout(() => resolve(null), 5_000).unref();
         });
@@ -265,11 +274,8 @@ test(
           observe(b, bob, alice.entityId, beforeBob, bobAtFailure),
         ]);
         const report = { alice: aliceReport, bob: bobReport };
-        const numbers = (probe?: Partial<Pick<CreditProbe, 'accountHeight' | 'balance'>> | null) =>
-          `${probe?.balance?.signed ?? '?'}/${probe?.accountHeight ?? '?'}/${probe?.balance ? Number(probe.balance.pending) : '?'}`;
-        const side = (before: CreditProbe, last: CreditProbe | undefined, read: typeof report.alice) =>
-          `${numbers(before)}>${numbers(last ?? read?.after)}${last ? '' : '*'}`;
-        console.log(`CREDIT_REOPEN A=${side(beforeAlice, aliceAtFailure, report.alice)} B=${side(beforeBob, bobAtFailure, report.bob)}`);
+        const sampledLine = recoveryLine(report.alice.after, report.bob.after);
+        if (sampledLine !== immediateLine) process.stdout.write(sampledLine + '\n');
         const evidence = JSON.stringify(report);
         await test.info().attach('direct-credit-reopen-evidence.json', { contentType: 'application/json', body: evidence });
         console.error('DIRECT_CREDIT_REOPEN_EVIDENCE', evidence);
