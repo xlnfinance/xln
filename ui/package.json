@@ -7,7 +7,7 @@
     "runtime:bundle": "XLN_RUNTIME_BUNDLE_OUT=ui/public/runtime.js bash ../scripts/build-runtime.sh",
     "dev": "bun run runtime:bundle && vite",
     "build": "bun run runtime:bundle && vite build",
-    "dev:ui2": "bun run runtime:bundle && vite --mode ui2 --port 5185",
+    "dev:ui2": "bun run runtime:bundle && XLN_UI_BASE=/ui/ vite --port 5185 --open /ui2/",
     "build:ui2": "bun run runtime:bundle && vite build --mode ui2",
     "build:hosted": "XLN_UI_BASE=/ui/ bun run build && XLN_UI_BASE=/ui2/ vite build --mode ui2",
     "preview": "vite preview",

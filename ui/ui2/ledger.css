@@ -35,7 +35,7 @@ html[data-wallet-shell="ledger"] body { background: var(--ledger-paper); color: 
 .ledger-access h2 { margin:0; font-size:clamp(35px,3.5vw,58px); line-height:1.05; }
 .ledger-access .gate { min-height:0; height:auto; background:none; padding:22px 0 0; display:block; }
 .ledger-access .gate-sheet { backdrop-filter:none; padding:0; max-width:none; width:100%; border:0; border-radius:0; background:none; box-shadow:none; }
-.ledger-access .gate-mark,.ledger-access .gate-title,.ledger-access .gate-shell-foot .shell-switcher { display:none; }
+.ledger-access .gate-mark,.ledger-access .gate-title { display:none; }
 .ledger-access .gate-stack { margin:0 0 18px; }
 .ledger-access .gate-cards { margin:0; }
 .ledger-access .gate-entry-actions { display:grid; grid-template-columns:1fr; gap:0; border-top:1px solid var(--ledger-line); }
@@ -43,7 +43,8 @@ html[data-wallet-shell="ledger"] body { background: var(--ledger-paper); color: 
 .ledger-access .gate-entry-action strong,.ledger-access .gate-entry-action small { display:block; }
 .ledger-access .gate-entry-action small { margin-top:4px; color:var(--ledger-muted); }
 .ledger-access .gate-start .btn { width:100%; justify-content:space-between; background:#274d39; color:white; border-radius:4px; }
-.ledger-access .gate-shell-foot { justify-content:flex-start; }
+.ledger-access .gate-shell-foot { flex-wrap:wrap; }
+.ledger-shell-choice { margin-top:24px; display:flex; justify-content:flex-end; }
 .ledger-content { max-width:1440px; padding:20px clamp(22px,5vw,88px) 64px; margin:auto; }
 .ledger-context { justify-content:space-between; gap:12px; }
 .ledger-context>span { color:var(--ledger-muted); font-size:13px; }

@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, BookOpen, ChevronRight, LockKeyhole, SlidersHorizontal } from 'lucide-react';
 import { VALUELESS_CHAIN_IDS } from '@xln/core/jurisdiction/adapter/chain-ids';
+import { ShellSwitcher } from '../src/components/ShellSwitcher';
 import { EntitySwitcher } from '../src/components/EntitySwitcher';
 import { TestMoney } from '../src/components/home/TestMoney';
 import { ActivityHead, ActivityRow } from '../src/components/history/ActivityRow';
@@ -52,6 +53,7 @@ export function LedgerLayout({ children, wallet }: WalletLayoutProps) {
     <main id="wallet-content" tabIndex={-1} className="ledger-content">
       <div className="ledger-context"><EntitySwitcher name={wallet.name} status={null} /><span>{wallet.jurisdiction || 'Network pending'}</span></div>
       {children}
+      <footer className="ledger-shell-choice"><ShellSwitcher current="ledger" compact /></footer>
     </main>
   </div>;
 }

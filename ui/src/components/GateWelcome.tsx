@@ -96,7 +96,7 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork }: Props) {
         <button type="button" className="btn quiet" onClick={() => onMode('remote')}>
           Connect a remote runtime
         </button>
-        <ShellSwitcher current="react" compact />
+        <ShellSwitcher compact />
       </div>
     </div>
   );

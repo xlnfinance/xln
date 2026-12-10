@@ -28,6 +28,7 @@ test('shared runtime bridge pins one canonical runtime, worker, and all four lau
   expect(WALLET_SHELLS.map(shell => [shell.id, shell.path, shell.role])).toEqual([
     ['react', '/ui/', 'flagship'],
     ['svelte', '/app', 'competing'],
+    ['ledger', '/ui2/', 'competing'],
   ]);
 });
 
@@ -36,6 +37,9 @@ test('shell preference persists valid selections and ignores corrupt values', ()
   expect(readPreferredWalletShell(storage)).toBe(DEFAULT_WALLET_SHELL_ID);
   expect(savePreferredWalletShell('svelte', storage).path).toBe('/app');
   expect(readPreferredWalletShell(storage)).toBe('svelte');
+  expect(savePreferredWalletShell('ledger', storage).framework).toBe('React');
+  expect(readPreferredWalletShell(storage)).toBe('ledger');
+  expect(resolveWalletShellUrl('ledger', 'http://localhost:8080')).toBe('http://localhost:8080/ui2/');
   storage.setItem(WALLET_SHELL_PREF_KEY, 'unknown-shell');
   expect(isWalletShellId('unknown-shell')).toBe(false);
   expect(readPreferredWalletShell(storage)).toBe('react');

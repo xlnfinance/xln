@@ -11,14 +11,15 @@ import {
  * running over the exact same canonical browser Runtime, watcher, and storage.
  */
 export function ShellSwitcher({
-  current = 'react',
+  current,
   compact = false,
 }: {
   current?: WalletShellId;
   compact?: boolean;
 }) {
+  const activeShell = current ?? document.documentElement.dataset['walletShell'] ?? 'react';
   const switchShell = (targetId: WalletShellId): void => {
-    if (targetId === current) return;
+    if (targetId === activeShell) return;
     savePreferredWalletShell(targetId);
     const url = resolveWalletShellUrl(targetId, window.location.origin);
     window.location.assign(url);
@@ -35,7 +36,7 @@ export function ShellSwitcher({
       {!compact ? <span className="shell-switcher-meta">Shared Runtime · Switch UI</span> : null}
       <div className="shell-switcher-pills">
         {WALLET_SHELLS.map(shell => {
-          const active = shell.id === current;
+          const active = shell.id === activeShell;
           return (
             <button
               key={shell.id}
@@ -46,7 +47,7 @@ export function ShellSwitcher({
               data-testid={`shell-switch-${shell.id}`}
               onClick={() => switchShell(shell.id)}
             >
-              {shell.framework}
+              {shell.switchLabel}
             </button>
           );
         })}

@@ -5,7 +5,7 @@
   import { appState } from '#lib/stores/appStateStore.ts';
   import {
     WALLET_RUNTIME_BRIDGE,
-    resolveWalletShellUrl,
+    WALLET_SHELLS,
     savePreferredWalletShell,
   } from '#lib/wallet-shells/registry.ts';
 
@@ -35,11 +35,6 @@
     }
   }
 
-  function openFlagshipReact(event: MouseEvent): void {
-    event.preventDefault();
-    savePreferredWalletShell('react');
-    window.location.assign(resolveWalletShellUrl('react', window.location.origin));
-  }
 </script>
 
 {#if !embedMode}
@@ -56,7 +51,9 @@
     <a class="svelte-shell-home" href="/">xln</a>
     <span class="svelte-shell-meta">Shared Runtime · Classic Shell (Svelte)</span>
     <div class="svelte-shell-actions">
-      <a class="svelte-shell-link primary" href="/ui/" onclick={openFlagshipReact} data-testid="shell-switch-react">Flagship UI (React) ↗</a>
+      {#each WALLET_SHELLS.filter(shell => shell.framework === 'React') as shell (shell.id)}
+        <a class="svelte-shell-link" href={shell.path} data-sveltekit-reload onclick={() => savePreferredWalletShell(shell.id)} data-testid={`shell-switch-${shell.id}`}>{shell.name} ↗</a>
+      {/each}
       <span class="svelte-shell-pill active" aria-current="page">Svelte</span>
     </div>
   </nav>

@@ -68,7 +68,7 @@ const response = await client.fetch(invoiceUrl);`;
             </li>
           {/each}
           <li>
-            <span class="step-number">03</span>
+            <span class="step-number">0{WALLET_SHELLS.length + 1}</span>
             <div>
               <strong>One Runtime · One Watcher · One Storage</strong>
               <p>Switch shells anytime without migrating keys, balances, or Watchtower coverage.</p>
