@@ -173,10 +173,21 @@ node) and Nile, never from `31337/31338`. **[open]** No mainnet or native-TRON-m
   artifact digests ([deployment.md](deployment.md)). [AGENTS.md](../../AGENTS.md) delegates preparation (unsigned
   packet, cost); real-funds signing stays with the owner.
 - What the code can do **[code]**: `deploy-chain-matrix.cjs` and `jurisdictions/hardhat.config.ts` read the deployer
-  as a raw 32-byte hex key from `DEPLOYER_PRIVATE_KEY`. EVM has no hardware-wallet, KMS or unsigned-packet export
-  path. TRON has an offline builder (`prepareTronContract`, optional TAPOS header), but no CLI flag exposes it.
-  So "owner signs locally" today means the owner runs the script on their own machine with the key in that one
-  process environment. A packet exporter is **[open]**.
+  as a raw 32-byte hex key from `DEPLOYER_PRIVATE_KEY`. The offline draft below covers the first EVM CREATE,
+  the Court library. Full-graph unsigned EVM export, hardware signing and KMS integration are **[open]**.
+  TRON has an offline builder (`prepareTronContract`, optional TAPOS header), but no CLI flag exposes it.
+- Prepare the first EVM transaction using the compiled Hardhat Court artifact. Supply the intended chain ID,
+  the owner's public EOA and its reserved transaction nonce. The command prints JSON to stdout and works offline.
+
+  ```bash
+  cd jurisdictions
+  bun scripts/prepare-court-deployment.cjs --chain-id "$CHAIN_ID" --from "$PUBLIC_DEPLOYER" --nonce "$NONCE" > court-draft.json
+  shasum -a 256 court-draft.json
+  ```
+
+  Review the artifact SHA-256, init-code Keccak-256 and predicted CREATE address. Court has no constructor
+  arguments or allocation of Foundation authority. The draft carries zero value and `gasQuote: null`.
+  Gas limit, max fee and priority fee need a fresh quote before signing. The full deploy script starts at Court.
 - Enter the key without argv, history or files in the repo, and drop it afterwards:
 
   ```bash
@@ -266,7 +277,7 @@ real-clock disputes on controlled EVM and native TRON chains (todo.md blockers 1
 
 | Item | State |
 |---|---|
-| Unsigned deployment packet / hardware signing for EVM | **[open]** no code |
+| Unsigned deployment packet / hardware signing for EVM | Court draft available; full graph and hardware signing **[open]** |
 | Foundation board hardening after genesis (M-of-N, TRON) | **[open]** |
 | EVM on-chain bytecode comparison without the `ERC20Mock` target | **[open]** `verify-public-stack.ts` |
 | Root-free service secret loading, preparation/activation permission split | **[open]** ([deployment.md](deployment.md)) |

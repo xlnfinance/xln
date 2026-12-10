@@ -5,6 +5,7 @@
 
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { dirname } = require('node:path');
+const { COURT_ARTIFACT, courtFactory } = require('./prepare-court-deployment.cjs');
 const {
   buildFoundationTokenListing,
   foundationEntityId,
@@ -79,7 +80,7 @@ const registerFoundationToken = async (ethers, entityRegistry, depository, token
 };
 
 async function main() {
-  const { network: networkManager } = await import('hardhat');
+  const { artifacts, network: networkManager } = await import('hardhat');
   const connection = await networkManager.create();
   const { ethers } = connection;
   console.log('🚀 Deploying XLN Contract Stack...\n');
@@ -98,7 +99,7 @@ async function main() {
 
   // 1. Deploy Account library
   console.log('1️⃣ Deploying Account library...');
-  const Account = await ethers.getContractFactory('Court');
+  const Account = courtFactory(await artifacts.readArtifact(COURT_ARTIFACT), deployer);
   const account = await Account.deploy(await transactionFees());
   await account.waitForDeployment();
   const accountAddr = await account.getAddress();
