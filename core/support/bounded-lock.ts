@@ -1,11 +1,3 @@
-/**
- * FIFO mutex with a bounded waiter queue and an acquire deadline.
- *
- * HTTP routes that hold a lock across chain waits (faucets) must not let
- * callers pile up: an unbounded queue grew one pending request per caller and
- * each waited behind every earlier holder. A full queue or an expired wait is
- * a typed rejection the route answers as retryable 429/503.
- */
 export type BoundedLockRejection = 'LOCK_QUEUE_FULL' | 'LOCK_ACQUIRE_TIMEOUT';
 
 export class BoundedLockBusyError extends Error {
@@ -30,6 +22,17 @@ export const createBoundedLock = (options: Readonly<{
   maxWaiters: number;
   acquireTimeoutMs: number;
 }>): BoundedLock => {
+  if (typeof options.maxWaiters !== 'number' || !Number.isSafeInteger(options.maxWaiters) || options.maxWaiters < 0) {
+    throw new Error(`BOUNDED_LOCK_MAX_WAITERS_INVALID:${options.name}`);
+  }
+  if (
+    typeof options.acquireTimeoutMs !== 'number' ||
+    !Number.isSafeInteger(options.acquireTimeoutMs) ||
+    options.acquireTimeoutMs < 0
+  ) {
+    throw new Error(`BOUNDED_LOCK_TIMEOUT_INVALID:${options.name}`);
+  }
+
   let held = false;
   const waiters: Waiter[] = [];
 
@@ -63,7 +66,8 @@ export const createBoundedLock = (options: Readonly<{
     return new Promise((resolve, reject) => {
       const waiter: Waiter = { grant: () => resolve(releaseOnce()), timer: null };
       waiter.timer = setTimeout(() => {
-        waiters.splice(waiters.indexOf(waiter), 1);
+        const index = waiters.indexOf(waiter);
+        if (index !== -1) waiters.splice(index, 1);
         reject(new BoundedLockBusyError(options.name, 'LOCK_ACQUIRE_TIMEOUT'));
       }, options.acquireTimeoutMs);
       waiters.push(waiter);
