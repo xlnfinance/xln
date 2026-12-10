@@ -1,5 +1,17 @@
 import { ethers } from 'ethers';
 
+export type NativeTronHeader = {
+  blockNumber: number;
+  blockHash: string;
+  /** Native chain timestamp in milliseconds. */
+  timestamp: number;
+};
+
+export const tronTaposFromNativeHeader = (header: NativeTronHeader, expiration = header.timestamp + 60_000) => ({
+  ref_block_bytes: ethers.toBeHex(header.blockNumber, 8).slice(-4),
+  ref_block_hash: header.blockHash.slice(18, 34), timestamp: header.timestamp, expiration,
+});
+
 type Field = { wire: 0; value: bigint } | { wire: 2; value: Uint8Array };
 
 const fields = (input: Uint8Array, allowed: number[]): Map<number, Field> => {

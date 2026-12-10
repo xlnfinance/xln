@@ -2,17 +2,10 @@ import { ethers } from 'ethers';
 import type { TronWeb } from 'tronweb';
 import { record } from '../../../support/boundary-guards';
 import type { JAdapterConfig } from '../types';
-import { decodeSignedTronTransaction } from './tron-transaction';
+import { decodeSignedTronTransaction, tronTaposFromNativeHeader, type NativeTronHeader } from './tron-transaction';
 
-export type TronExpiryEvidence = {
-  oldTransactionHash: string;
-  blockNumber: number;
-  blockHash: string;
-  /** Native chain timestamp in milliseconds, not browser wall time. */
-  timestamp: number;
-};
-type NativeHeader = { blockNumber: number; blockHash: string; timestamp: number };
-export const parseNativeTronHeader = (value: unknown): NativeHeader => {
+export type TronExpiryEvidence = NativeTronHeader & { oldTransactionHash: string };
+export const parseNativeTronHeader = (value: unknown): NativeTronHeader => {
   const block = record(value, 'TRON_AUTHORITY_RECORD_INVALID');
   const header = record(
     record(block['block_header'], 'TRON_AUTHORITY_RECORD_INVALID')['raw_data'],
@@ -27,14 +20,14 @@ export const parseNativeTronHeader = (value: unknown): NativeHeader => {
     || BigInt(`0x${hash.slice(0, 16)}`) !== BigInt(blockNumber)) throw new Error('TRON_AUTHORITY_HEADER_INVALID');
   return { blockNumber, blockHash: `0x${hash.toLowerCase()}`, timestamp };
 };
-export const assertTronRpcHeaderBinding = (native: NativeHeader, value: unknown): void => {
+export const assertTronRpcHeaderBinding = (native: NativeTronHeader, value: unknown): void => {
   const rpc = record(value, 'TRON_AUTHORITY_RECORD_INVALID');
   if (rpc['hash'] !== native.blockHash || BigInt(String(rpc['number'])) !== BigInt(native.blockNumber)
     || BigInt(String(rpc['timestamp'])) !== BigInt(Math.floor(native.timestamp / 1000))) {
     throw new Error('TRON_NATIVE_RPC_HEADER_MISMATCH');
   }
 };
-const bindRpc = async (provider: ethers.JsonRpcProvider, header: NativeHeader): Promise<void> => {
+const bindRpc = async (provider: ethers.JsonRpcProvider, header: NativeTronHeader): Promise<void> => {
   assertTronRpcHeaderBinding(header, await provider.send('eth_getBlockByNumber', [ethers.toQuantity(header.blockNumber), false]));
 };
 export const createNativeTronClient = async (config: JAdapterConfig): Promise<TronWeb> => {
@@ -46,11 +39,6 @@ export const createNativeTronClient = async (config: JAdapterConfig): Promise<Tr
     ...(apiKey ? { headers: { 'TRON-PRO-API-KEY': apiKey } } : {}) });
 };
 
-export const tronTaposFromNativeHeader = (header: NativeHeader, expiration = header.timestamp + 60_000) => ({
-  ref_block_bytes: ethers.toBeHex(header.blockNumber, 8).slice(-4),
-  ref_block_hash: header.blockHash.slice(18, 34), timestamp: header.timestamp, expiration,
-});
-
 /** Bind the native TAPOS source to the already chain-verified configured JSON RPC. */
 export const readBoundTronBlockHeader = async (client: TronWeb, provider: ethers.JsonRpcProvider) => {
   const header = parseNativeTronHeader(await client.trx.getCurrentBlock());
@@ -61,7 +49,7 @@ export const readBoundTronBlockHeader = async (client: TronWeb, provider: ethers
 /** Check the SolidityNode's finalized header against the FullNode and JSON-RPC at the same height. */
 export const readBoundTronSolidHeader = async (
   client: Pick<TronWeb, 'solidityNode' | 'fullNode'>, provider: ethers.JsonRpcProvider,
-): Promise<NativeHeader> => {
+): Promise<NativeTronHeader> => {
   const header = parseNativeTronHeader(await client.solidityNode.request('walletsolidity/getnowblock', {}, 'post'));
   const full = parseNativeTronHeader(await client.fullNode.request('wallet/getblockbynum', { num: header.blockNumber }, 'post'));
   if (full.blockHash !== header.blockHash || full.timestamp !== header.timestamp) throw new Error('TRON_SOLID_FULL_HEADER_MISMATCH');

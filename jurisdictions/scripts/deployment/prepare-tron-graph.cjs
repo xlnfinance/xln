@@ -1,7 +1,7 @@
 const { ethers } = require('ethers');
 const { TronWeb, providers } = require('tronweb');
-const { parseNativeTronHeader, assertTronRpcHeaderBinding, tronTaposFromNativeHeader } = require('../../../core/jurisdiction/adapter/operations/tron-authority.ts');
-const { TRON_MAX_FEE_LIMIT_SUN } = require('../../../core/jurisdiction/adapter/operations/tron-transaction.ts');
+const { parseNativeTronHeader, assertTronRpcHeaderBinding } = require('../../../core/jurisdiction/adapter/operations/tron-authority.ts');
+const { TRON_MAX_FEE_LIMIT_SUN, tronTaposFromNativeHeader } = require('../../../core/jurisdiction/adapter/operations/tron-transaction.ts');
 const { parseFoundationBoardSpec, resolveInitialFoundationBoard } = require('../foundation-hanko.cjs');
 
 const onlyFields = (object, fields, error) => {
