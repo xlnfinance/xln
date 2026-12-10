@@ -82,7 +82,8 @@ Options:
   --runtime-only        Skip frontend build; production requires an artifact.
   --rpc-proxy-only      Validate/reload only production RPC proxy settings.
   --production          Enable production state paths and health gates.
-  --mainnet             Real-funds rollout: forces --production --code-only and refuses --reset-mesh / --fresh.
+  --mainnet             Real-funds rollout: forces --production --code-only, refuses --reset-mesh / --fresh,
+                        and refuses unless the mainnet deployment record holds only real-funds chains.
   --code-only           Preserve production mesh state.
   --reset-mesh          Explicitly reset production mesh state.
   -h, --help            Print this help without changing state.
@@ -1141,6 +1142,17 @@ fi
 run_local_deploy() {
   xln_require_pinned_bun "$REPO_ROOT"
 
+  if [ "$MAINNET" = "1" ]; then
+    # Read-only topology proof first: only a record of real-funds chains may proceed.
+    bun core/scripts/operations/production/assert-mainnet-profile.ts \
+      "${XLN_MAINNET_PROFILE:-jurisdictions/deployments/mainnet.json}" || exit 1
+    # The runtime stack below (start-anvil.sh, start-server.sh USE_ANVIL=true, public faucet) is the
+    # local-chain testnet topology. Real-funds operator keys and chain wiring need owner approval
+    # (todo.md blocker 5), so a passing profile still does not start it.
+    echo "DEPLOY_MAINNET_RUNTIME_TOPOLOGY_NOT_WIRED: refusing to start the Anvil testnet stack as mainnet" >&2
+    exit 1
+  fi
+
   if [ "$FRESH" = "1" ]; then
     if [ "$PRODUCTION" != "1" ]; then
       echo "[deploy] removing local runtime state"
@@ -1345,6 +1357,11 @@ $(cat "$SCRIPT_DIR/prepare-remote-main.sh")
     remote_cmd="$remote_cmd test -s frontend/build/index.html; test -s ui/dist/index.html; echo '[deploy] web artifact installed without runtime restart';"
   else
     remote_cmd="$remote_cmd XLN_DEPLOY_USE_COMMITTED_CONTRACTS=1 ./scripts/deployment/deploy-platform.sh --runtime-only"
+    if [ "$MAINNET" = "1" ]; then
+      # The remote checkout must enforce the real-funds topology gate itself; a dropped flag
+      # would silently roll the Anvil testnet stack out under the mainnet command.
+      remote_cmd="$remote_cmd --mainnet"
+    fi
     if [ "$FRESH" = "1" ]; then
       remote_cmd="$remote_cmd --fresh"
     fi
