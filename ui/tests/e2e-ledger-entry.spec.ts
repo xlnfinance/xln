@@ -28,4 +28,14 @@ test('Ledger opens a signed hub account and starts a payment', { tag: '@function
   await capacity.getByRole('button', { name: 'Pay', exact: true }).click();
   await expect(page).toHaveURL(/\/ui2\/pay$/);
   await expect(page.getByTestId('pay-to')).toBeEditable();
+
+  await page.goto('/ui2/settings#networks');
+  const networks = page.getByTestId('settings-networks');
+  await expect(networks.locator('summary').first()).toBeFocused();
+  const rows = networks.locator('details[data-chain-id]');
+  await expect(rows.first()).toBeVisible();
+  for (const row of await rows.all()) {
+    await expect(row).toHaveJSProperty('open', true);
+    await expect(row.getByText(/^RPC /)).toBeVisible();
+  }
 });

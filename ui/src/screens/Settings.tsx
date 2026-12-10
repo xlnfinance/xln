@@ -8,12 +8,15 @@ import { Vault } from '../components/settings/Vault';
 import { Consensus } from '../components/settings/Consensus';
 import { StackManager } from '../components/settings/StackManager';
 import { useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { peekXLN } from '../runtime/xln-loader';
 import { getAdapter, getEmbeddedEnv } from '../runtime/adapter';
 import { useApp } from '../runtime/store';
 
 export function SettingsScreen() {
-  const [section, setSection] = useState<'general' | 'consensus'>('general');
+  const { hash } = useLocation();
+  const navigate = useNavigate();
+  const section = hash === '#consensus' ? 'consensus' : 'general';
   const height = useApp(s => s.height);
   const usdPerPx = useApp(s => s.usdPerPx);
   const adapter = getAdapter();
@@ -60,7 +63,7 @@ export function SettingsScreen() {
           type="button"
           className={section === 'general' ? 'active' : ''}
           aria-pressed={section === 'general'}
-          onClick={() => setSection('general')}
+          onClick={() => navigate({ hash: '' }, { replace: true })}
         >
           General
         </button>
@@ -69,7 +72,7 @@ export function SettingsScreen() {
           className={section === 'consensus' ? 'active' : ''}
           data-testid="settings-consensus-tab"
           aria-pressed={section === 'consensus'}
-          onClick={() => setSection('consensus')}
+          onClick={() => navigate({ hash: '#consensus' }, { replace: true })}
         >
           Consensus
         </button>

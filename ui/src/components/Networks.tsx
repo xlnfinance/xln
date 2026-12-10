@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { getJurisdictionIdentityRef } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { CONTRACT_FIELDS, connectNetwork, replaceNetworkRpc, type NetworkDraft } from '../runtime/network';
@@ -93,6 +94,18 @@ export function NetworkRpc({
 }
 
 export function Networks() {
+  const location = useLocation();
+  const reviewRpcs = location.hash === '#networks';
+  const panel = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (!reviewRpcs || !panel.current) return;
+    panel.current.open = true;
+    for (const row of panel.current.querySelectorAll<HTMLDetailsElement>('details[data-chain-id]')) {
+      row.open = true;
+    }
+    panel.current.querySelector('summary')?.focus();
+    panel.current.scrollIntoView({ block: 'start' });
+  }, [reviewRpcs, location.key]);
   useApp(state => state.height);
   const [draft, setDraft] = useState(INITIAL);
   const [busy, setBusy] = useState(false);
@@ -115,14 +128,21 @@ export function Networks() {
     }
   };
   return (
-    <details className="card" data-testid="settings-networks">
+    <details id="networks" ref={panel} className="card" data-testid="settings-networks">
       <summary className="caps">Networks</summary>
       {!env ? (
         <p className="note">Manage networks on the device hosting this runtime.</p>
       ) : (
         <>
           {[...env.state.jReplicas.entries()].map(([name, network]) => (
-            <details key={name} className="setting" style={{ display: 'block' }} data-testid={`network-row-${name}`}>
+            <details
+              key={name}
+              data-chain-id={network.chainId}
+              open={reviewRpcs || undefined}
+              className="setting"
+              style={{ display: 'block' }}
+              data-testid={`network-row-${name}`}
+            >
               <summary>
                 {name} · chain {network.chainId}
               </summary>

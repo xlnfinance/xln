@@ -53,7 +53,7 @@ export function RuntimeCommandGate() {
     <aside className="runtime-command-gate" data-testid="runtime-command-gate" role="status">
       <strong>Runtime paused · financial actions disabled</strong>
       <span data-testid="runtime-command-gate-reason">{reason || 'readiness unavailable'}</span>
-      {reason === 'j-catchup' && <Link to="/settings">Review RPCs for every network</Link>}
+      {reason === 'j-catchup' && <Link to="/settings#networks">Review RPCs for every network</Link>}
       {runtimeId && <IncidentEvidence key={`${runtimeId}|${reason}`} runtimeId={runtimeId} />}
     </aside>
   );
