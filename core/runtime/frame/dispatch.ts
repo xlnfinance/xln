@@ -46,8 +46,6 @@ export type CommittedEntityOutputPlan = {
   preparedOutputGraph: PreparedOutputGraph;
 };
 
-const OUTPUT_CONNECT_TIMEOUT_MS = 10_000;
-
 export const dispatchCommittedEntityOutputs = async (
   env: RuntimeReplica,
   changedEntityIds: ReadonlySet<string>,
@@ -83,7 +81,9 @@ export const dispatchCommittedEntityOutputs = async (
     ));
     let transportReady: boolean;
     try {
-      transportReady = await p2p.bootstrapEntityRoutes(targetEntityIds, OUTPUT_CONNECT_TIMEOUT_MS);
+      // A cold peer must not hold the frame writer while handshaking.
+      // Its authenticated readiness edge wakes this writer to retry the durable outbox.
+      transportReady = p2p.prepareEntityRoutes(targetEntityIds, { prefetchMissing: true });
     } catch (error) {
       env.error('network', 'OUTPUT_CONNECT_FAILED', {
         targetEntityIds,

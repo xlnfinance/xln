@@ -553,6 +553,13 @@ export class RuntimeP2P {
         onOpen: () => {
           if (this.closing || this.closed || !this.clients.includes(client)) return;
           this.requestSeedGossip('full');
+          // A restored outbox can precede relay authentication. Targeted non-hub
+          // profiles need not be in the full seed page.
+          if (!this.env.infrastructure?.directEntityInputsDispatch) {
+            this.scheduleProfilePrefetch((this.env.pendingNetworkOutputs ?? [])
+              .filter(output => output.runtimeId && normalizeRuntimeId(output.runtimeId) !== this.runtimeId)
+              .map(output => output.entityId));
+          }
           this.announceLocalProfiles();
           const notifiedRelayPeers = new Set<string>();
           for (const route of this.verifiedProfileRoutes.values()) {
@@ -1034,15 +1041,15 @@ export class RuntimeP2P {
     return () => { this.readinessListeners.delete(listener); };
   }
 
-  prepareEntityRoutes(entityIds: readonly string[]): boolean {
+  prepareEntityRoutes(entityIds: readonly string[], options?: { prefetchMissing: boolean }): boolean {
     const normalizedEntityIds = uniqueTransportValues(entityIds.map(normalizeId));
     const resolvedRuntimeIds = normalizedEntityIds.map(entityId =>
       normalizeRuntimeId(this.verifiedProfileRoutes.get(entityId)?.runtimeId),
     );
-    if (resolvedRuntimeIds.some(runtimeId => runtimeId.length === 0)) return false;
+    if (options?.prefetchMissing && this.getActiveClient()) this.scheduleProfilePrefetch(normalizedEntityIds);
     const runtimeIds = uniqueTransportValues(resolvedRuntimeIds);
     this.prepareDirectRoutes(runtimeIds);
-    return runtimeIds.every(runtimeId => this.canDeliver(runtimeId));
+    return resolvedRuntimeIds.every(Boolean) && runtimeIds.every(runtimeId => this.canDeliver(runtimeId));
   }
 
   hasDirectPeerEndpoint(runtimeId: string): boolean {

@@ -6,7 +6,8 @@ import { validateDeliverableEntityInput } from '../../../runtime/delivery/topolo
 import { dispatchEntityOutputs } from '../../../runtime/delivery/dispatch';
 import { groupAtomicCrossJAdmissionOutputs } from '../../../runtime/delivery/pending';
 
-import { createEmptyEnv } from '../../../runtime.ts';
+import { createEmptyEnv, processRuntime } from '../../../runtime.ts';
+import { resolveRuntimeAdapterRead } from '../../../node/api/runtime-adapter/resolve';
 import { createPreparedOutputGraph } from '../../../runtime/delivery/prepared-output';
 import { dispatchCommittedEntityOutputs } from '../../../runtime/frame/dispatch';
 import { notifyRuntimeStateChanged } from '../../../runtime/frame/notifications';
@@ -46,7 +47,7 @@ describe('committed Runtime output dispatch', () => {
     env.infrastructure!.entityInputsReady = true;
     let attempts = 0;
     env.infrastructure!.p2p = {
-      bootstrapEntityRoutes: async () => true,
+      prepareEntityRoutes: () => true,
       enqueueEntityInputsDelivery: () => {
         attempts += 1;
         return deliveryAccepted();
@@ -64,7 +65,7 @@ describe('committed Runtime output dispatch', () => {
     let ready = false;
     let attempts = 0;
     env.infrastructure!.p2p = {
-      bootstrapEntityRoutes: async () => ready,
+      prepareEntityRoutes: () => ready,
       enqueueEntityInputsDelivery: () => {
         attempts += 1;
         return ready
@@ -90,12 +91,53 @@ describe('committed Runtime output dispatch', () => {
     expect(env.pendingNetworkOutputs).toEqual([]);
   });
 
+  test('a cold outbox leaves committed reads available and sends once after peer readiness', async () => {
+    const env = createEmptyEnv('committed-reader-cold-peer');
+    const pending = output();
+    env.pendingNetworkOutputs = [pending];
+    const preparation = Promise.withResolvers<void>();
+    const handshake = Promise.withResolvers<void>();
+    const delivered: RoutedEntityInput[][] = [];
+    let ready = false;
+    env.infrastructure!.p2p = {
+      prepareEntityRoutes: () => { preparation.resolve(); return ready; },
+      bootstrapEntityRoutes: async () => { preparation.resolve(); await handshake.promise; return ready; },
+      canDeliver: () => ready,
+      enqueueEntityInputsDelivery: (_target: string, envelope: { entityInputs: RoutedEntityInput[] }) => {
+        if (!ready) return deliveryDeferred({ outcome: 'deferred', code: 'P2P_DIRECT_RECIPIENT_NOT_READY' });
+        delivered.push(envelope.entityInputs);
+        return deliveryAccepted();
+      },
+    } as never;
+    const initialHeight = env.state.height;
+    const flush = processRuntime(env);
+    try {
+      await preparation.promise;
+      // Only the event-loop turn advances. The peer remains offline throughout the read.
+      const read = resolveRuntimeAdapterRead({ env }, 'head').then(() => true);
+      expect(await Promise.race([read, new Promise<boolean>(resolve => setImmediate(() => resolve(false)))])).toBe(true);
+      await flush;
+      expect(env.pendingNetworkOutputs).toEqual([pending]);
+      expect(delivered).toHaveLength(0);
+    } finally {
+      ready = true;
+      handshake.resolve();
+      await flush;
+    }
+    await processRuntime(env);
+    await processRuntime(env);
+    const { sourceRuntimeFrame: _frame, ...input } = pending;
+    expect(delivered).toEqual([[input]]);
+    expect(env.pendingNetworkOutputs).toEqual([]);
+    expect(env.state.height).toBe(initialHeight);
+  });
+
   test('propagates lazy route bootstrap errors and retains the forensic outbox', async () => {
     const env = createEmptyEnv('committed-output-bootstrap-error');
     const pending = output();
     env.pendingNetworkOutputs = [pending];
     env.infrastructure!.p2p = {
-      bootstrapEntityRoutes: async () => {
+      prepareEntityRoutes: () => {
         throw new Error('TEST_ROUTE_BOOTSTRAP_FAILED');
       },
     } as never;

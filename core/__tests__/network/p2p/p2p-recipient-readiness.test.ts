@@ -299,7 +299,9 @@ test('heartbeat profile refresh does not re-fire readiness for an unchanged deli
   }
 });
 
-test('bootstrapEntityRoutes prefetches non-hub user profiles missing from local RAM after reload', async () => {
+const profileRouteScenarios = ['await-bootstrap', 'live-outbox', 'restored-outbox'] as const;
+
+test.each(profileRouteScenarios)('a missing non-hub profile can be resolved after reload (%s)', async mode => {
   const sourceSeed = 'bootstrap-prefetch-source';
   const targetSeed = 'bootstrap-prefetch-target';
   const source = createEmptyEnv(sourceSeed, 1);
@@ -349,10 +351,21 @@ test('bootstrapEntityRoutes prefetches non-hub user profiles missing from local 
     ).toBe(true);
     await waitFor(() => relay.store.gossipProfiles.has(profile.entityId.toLowerCase()));
 
+    expect(source.gossip.getProfile(profile.entityId)).toBeUndefined();
+    if (mode === 'restored-outbox') {
+      source.pendingNetworkOutputs = [{
+        entityId: profile.entityId, signerId: deriveSignerAddressSync(targetSeed, targetSignerId),
+        runtimeId: target.runtimeId, entityTxs: [], sourceRuntimeFrame: { height: 1, timestamp: 1 },
+      }];
+    }
     sender.connect();
     await waitFor(() => sender.isConnected());
-    expect(source.gossip.getProfile(profile.entityId)).toBeUndefined();
-    expect(await sender.bootstrapEntityRoutes([profile.entityId], 2000)).toBe(true);
+    if (mode === 'await-bootstrap') {
+      expect(await sender.bootstrapEntityRoutes([profile.entityId], 2000)).toBe(true);
+    } else if (mode === 'live-outbox') {
+      expect(sender.prepareEntityRoutes([profile.entityId], { prefetchMissing: true })).toBe(false);
+    }
+    await waitFor(() => source.gossip.getProfile(profile.entityId) !== undefined);
     expect(source.gossip.getProfile(profile.entityId)?.entityId.toLowerCase()).toBe(profile.entityId.toLowerCase());
     expect(sender.canDeliver(target.runtimeId)).toBe(true);
   } finally {
