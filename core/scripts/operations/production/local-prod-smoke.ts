@@ -24,6 +24,8 @@ import {
 } from '../bootstrap/bootstrap-stage-budget';
 import {
   evaluateMmHealthProbeFailure,
+  formatMarketMakerStall,
+  type MarketMakerStallInfo,
   trackCausalProgress,
   type CausalProgressState,
 } from '../bootstrap/bootstrap-progress';
@@ -1337,9 +1339,27 @@ const waitForHealth = async (): Promise<HealthPayload> => {
       } else {
         const msSinceProgress = nowMs - causalProgress.lastProgressAtMs;
         if (msSinceProgress > bootstrapNoProgressFatalMs) {
+          // Ordinary health/info are cached. Sample the operator's live read once after the watchdog expires.
+          let live: MarketMakerStallInfo | null = null;
+          try {
+            live = fetchJsonWithCurl<MarketMakerStallInfo>(
+              `http://127.0.0.1:${marketMakerApiPort}/api/info?crossDebug=1`, healthPollMaxMs, 'MM_STALL',
+            );
+          } catch {
+            // Preserve the original failure if the worker cannot answer.
+          }
+          const evidence = formatMarketMakerStall(stageHealth.marketMaker, live);
+          const summary = process.env['GITHUB_STEP_SUMMARY'];
+          if (summary) {
+            try {
+              appendFileSync(summary, `\nProduction stand stalled after ${msSinceProgress} ms.\n\n\`${evidence}\`\n`);
+            } catch {
+              // The thrown error also carries the measurements when no summary can be written.
+            }
+          }
           throw new Error(
             `LOCAL_PROD_SMOKE_NO_CAUSAL_PROGRESS msSinceProgress=${msSinceProgress} ` +
-            `noProgressFatalMs=${bootstrapNoProgressFatalMs} last=${JSON.stringify(last)}`,
+            `noProgressFatalMs=${bootstrapNoProgressFatalMs} ${evidence} last=${JSON.stringify(last)}`,
           );
         }
         const marketMakerPhase = String(stageHealth.marketMaker?.startupPhase || '');

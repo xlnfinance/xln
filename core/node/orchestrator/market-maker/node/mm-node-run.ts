@@ -472,6 +472,15 @@ const buildMarketMakerInfoResponseJson = (input: MarketMakerInfoProjection, incl
       : null,
     ...(includeCrossDebug
       ? {
+          liveWork: {
+            height: input.env.state.height,
+            inbox: input.env.networkInbox?.length ?? 0,
+            outputs: input.env.pendingOutputs?.length ?? 0,
+            outbox: input.env.pendingNetworkOutputs?.length ?? 0,
+            jurisdictionMempool: [...input.env.state.jReplicas.values()].reduce(
+              (total, replica) => total + (replica.mempool?.length ?? 0), 0,
+            ),
+          },
           crossDebug: buildMarketMakerCrossDebugSummary(
             input.env,
             [...input.contexts],

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 
 import {
   evaluateMmHealthProbeFailure,
+  formatMarketMakerStall,
   trackCausalProgress,
   type CausalProgressState,
 } from '../../../scripts/operations/bootstrap/bootstrap-progress';
@@ -92,5 +93,38 @@ describe('evaluateMmHealthProbeFailure', () => {
       lastProgressAtMs: 1_000,
       noProgressFatalMs: 60_000,
     })).toThrow('MM_HEALTH_PROBE_CLOCK_REGRESSION');
+  });
+});
+
+describe('market-maker stall evidence', () => {
+  const market = {
+    startupPhase: 'bootstrap-same-chain',
+    expectedOffersPerHub: 60,
+    hubs: [{ depthReady: true, offers: 60 }, { depthReady: false, offers: 9 }, { depthReady: false, offers: 0,
+      blockers: [{ reason: 'missing-account', entityId: 'PRIVATE_SENTINEL' }] }],
+    cross: { routes: [{ depthReady: false }], expectedRoutes: 6 },
+  };
+
+  it('puts the observed depth, fresh phase and distinct pending queues in a single bounded annotation', () => {
+    const live = {
+      startupPhase: 'bootstrap-cross',
+      runtimeBacklog: { processing: false, runtimeTxs: 0, entityInputs: 0, inFlightEntityInputs: 0, jInputs: 0,
+        queuedEntityInputs: [{ entityId: 'PRIVATE_SENTINEL' }] },
+      liveWork: { height: 187, inbox: 0, outputs: 0, outbox: 2, jurisdictionMempool: 0 },
+      crossDebug: { private: 'PRIVATE_SENTINEL' },
+    };
+    const message = formatMarketMakerStall(market, live);
+    expect(message).toBe('mmPhase=bootstrap-same-chain cachedSameDepth=1/3 cachedCrossDepth=0/6 ' +
+      'sameOffers=60,9,0/60 firstBlocker=missing-account livePhase=bootstrap-cross height=187 writer=0 runtimeTx=0 entityIn=0 inFlight=0 jIn=0 ' +
+      'inbox=0 outputs=0 outbox=2 jMempool=0');
+    expect(message.length).toBeLessThan(320);
+  });
+
+  it('preserves unavailable readings and omits arbitrary labels', () => {
+    expect(formatMarketMakerStall(market, null)).toEndWith('liveWork=unavailable');
+    const missing = formatMarketMakerStall({ startupPhase: 'PRIVATE_SENTINEL' }, { startupPhase: 'import-replica-PRIVATE_SENTINEL' });
+    expect(missing).toContain('mmPhase=? cachedSameDepth=?/? cachedCrossDepth=?/? sameOffers=?/? firstBlocker=? livePhase=import-replica-secondary');
+    expect(missing).toContain('height=? writer=?');
+    expect(missing).not.toContain('PRIVATE_SENTINEL');
   });
 });
