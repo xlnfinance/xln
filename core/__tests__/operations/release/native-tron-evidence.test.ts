@@ -1,3 +1,4 @@
+import { safeStringify } from '../../../protocol/serialization';
 import { afterEach, expect, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +18,7 @@ const fixture = () => {
   for (const name of nativeTronArtifacts) {
     const file = join(stand, name);
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ fixture: name }));
+    writeFileSync(file, safeStringify({ fixture: name }));
   }
   return { root, stand, output: join(root, 'manifest.json') };
 };

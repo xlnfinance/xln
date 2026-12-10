@@ -1,3 +1,4 @@
+import { safeStringify } from '../../protocol/serialization';
 import { createHash } from 'node:crypto';
 import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -36,14 +37,14 @@ const manifestBytes = (stand: string, source: GateSource): string => {
     if (!bytes.length) throw new Error(`NATIVE_TRON_EVIDENCE_EMPTY_FILE:${path}`);
     return { path, bytes: bytes.length, sha256: sha256(bytes) };
   });
-  return JSON.stringify({
+  return safeStringify({
     schema: 'xln-native-tron-preflight-v1',
     run: basename(resolve(stand)),
     gitHead: source.head,
     gitTree: source.tree,
     releasePathsDirty: Boolean(source.dirty),
     artifacts,
-  }, null, 2) + '\n';
+  }, 2) + '\n';
 };
 
 export type NativeTronEvidence = { manifest: string; sha256: string };
