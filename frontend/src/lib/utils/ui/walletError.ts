@@ -9,6 +9,8 @@ const explanations: Array<[string, string]> = [
   ['FAUCET_WALLET_ETH_UNDERFUNDED', 'The test-money service has run out of gas on this network. Its operator must refill it before this request can succeed.'],
   ['FAUCET_WALLET_TOKEN_UNDERFUNDED', 'The test-money service does not have enough of this token. Its operator must refill it before this request can succeed.'],
   ['PUSH_TOKEN_PROVIDER_UNAVAILABLE', 'This browser cannot register push notifications. Keep the wallet online or use a supported device.'],
+  ['RECOVERY_BACKUP_FILE_JSON_INVALID', 'This file could not be read as JSON. Choose the original encrypted backup file or export a new copy from your wallet.'],
+  ['RECOVERY_BACKUP_FILE_EMPTY', 'This file contains no encrypted wallet backup. Choose another backup exported from your wallet.'],
   ['TOWER_BUNDLE_NOT_FOUND', 'No encrypted backup was found on this tower. Check the tower address or import your saved backup.'],
   ['WALLET_OPEN_IN_OTHER_TAB', 'This wallet is open in another tab. Click Continue to switch it here.'],
   ['EMBEDDED_ENV_MISSING', 'The local runtime was interrupted during startup. Retry or create a fresh demo runtime.'],

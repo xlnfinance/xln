@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { chooseFile, completeRestore } from './file-restore-ui';
 import { HDNodeWallet } from 'ethers';
 import { importStackPhraseUi, LOCAL_PASSWORD } from './wallet-ui';
 
@@ -35,6 +36,7 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
   let page: Page;
   const errors: string[] = [];
   const faucets: string[] = [];
+  let phrase: string;
   let entityId = '';
   let hub = '';
   let secondHub = '';
@@ -42,7 +44,7 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
   let expectedBalance = '';
   let proofTitle: string | null = null;
 
-  const openSecondAccount = async () => {
+  const openSecondAccount = async (page: Page) => {
     await home(page);
     await page.locator(`[data-testid="account-row"][data-counterparty-id="${secondHub}"]`).click();
     await expect(page.getByTestId('account-status')).toHaveText('Open', WAIT);
@@ -72,7 +74,7 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
 
   test('imports identity and finds the default hub Account', { tag: '@functional' }, async () => {
     test.setTimeout(FUNCTION_TIMEOUT);
-    const phrase = HDNodeWallet.createRandom().mnemonic?.phrase;
+    phrase = HDNodeWallet.createRandom().mnemonic?.phrase ?? '';
     if (!phrase) throw new Error('TEST_WALLET_MNEMONIC_MISSING');
     await page.goto('./');
     await importStackPhraseUi(page, phrase);
@@ -174,7 +176,7 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
     await expect(sheet.getByTestId('open-account-submit')).toBeEnabled(WAIT);
     await sheet.getByTestId('open-account-submit').click();
     await expect(sheet).toBeHidden(WAIT);
-    await openSecondAccount();
+    await openSecondAccount(page);
     await page.getByTestId('account-tab-frames').click();
     await expect(page.getByTestId('account-frame-row').first()).toBeVisible(WAIT);
     await expect(page.getByTestId('account-frame-row').first().locator('button.hash').first()).toHaveAttribute(
@@ -193,12 +195,42 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
     await assets(page);
     await expect(page.getByTestId('faucet-account-balance')).toHaveText(expectedBalance, WAIT);
     await expect(page.getByTestId('faucet-reserve-balance')).toHaveText('0.00 USDC', WAIT);
-    await openSecondAccount();
+    await openSecondAccount(page);
     expect(faucets).toEqual(['/api/faucet/gas', '/api/faucet/reserve']);
     expect(errors).toEqual([]);
     await test.info().attach('public-wallet-evidence', {
       body: `entity=${entityId}\nhub=${hub}\npaid=25.00 USDC\nfeeUnits=${fee}\naccount=${expectedBalance}\nreserve=0.00 USDC\nproof=${proofTitle}\nreload=identity-and-balances-preserved`,
       contentType: 'text/plain',
     });
+  });
+
+  test('an encrypted file restores both signed Accounts and the post-payment balance on a fresh device', { tag: '@resilience' }, async ({ browser }, info) => {
+    test.setTimeout(FUNCTION_TIMEOUT);
+    await home(page);
+    await page.getByTestId('home-sovereignty').click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('evidence-export').click(),
+    ]);
+    const path = info.outputPath('encrypted-recovery.json');
+    await download.saveAs(path);
+    await context.close();
+
+    const device = await browser.newContext();
+    try {
+      const restored = await device.newPage();
+      await restored.goto('./');
+      await chooseFile(restored, phrase);
+      await completeRestore(restored, path);
+      expect(await entityIdentity(restored)).toBe(entityId);
+      await assets(restored);
+      await expect(restored.getByTestId('faucet-account-balance')).toHaveText(expectedBalance, WAIT);
+      await expect(restored.getByTestId('faucet-reserve-balance')).toHaveText('0.00 USDC', WAIT);
+      await home(restored);
+      await expect(restored.locator(`[data-testid="account-row"][data-counterparty-id="${hub}"]`)).toBeVisible(WAIT);
+      await openSecondAccount(restored);
+    } finally {
+      await device.close();
+    }
   });
 });

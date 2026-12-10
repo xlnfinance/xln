@@ -1,8 +1,9 @@
 import { expect, test as base, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { ZeroHash } from 'ethers';
+import { HDNodeWallet, ZeroHash } from 'ethers';
 import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
-import { enterStack, LOCAL_PASSWORD, readWalletCheckpoint, reopenStack, type StackWallet } from './stack';
+import { chooseFile, completeRestore } from './file-restore-ui';
+import { enterStack, readWalletCheckpoint, reopenStack, type StackWallet } from './stack';
 import { AMOUNT, WAIT, broadcast, finishSubmission, fundCollateral, manageDispute, readState } from './dispute-wallet';
 import { chainMoney, privateChain } from './dispute-chain';
 
@@ -64,26 +65,6 @@ const test = base.extend<{ fundedBackup: FundedBackup }>({
 
 test.describe.configure({ timeout: 60_000 });
 
-async function chooseFile(restored: Page, wallet: StackWallet) {
-  await expect(restored.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online');
-  await restored.getByRole('button', { name: /Restore a wallet/ }).click();
-  await restored.locator('textarea').fill(wallet.phrase);
-  await restored.getByTestId('restore-from-tower').check();
-  await restored.getByTestId('restore-source').selectOption('file');
-}
-
-async function completeRestore(restored: Page, path: string) {
-  await restored.getByTestId('restore-file').setInputFiles(path);
-  await restored.getByRole('button', { name: 'Restore wallet', exact: true }).click();
-  await restored.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-  await restored.getByLabel('Confirm password', { exact: true }).fill(LOCAL_PASSWORD);
-  await restored.getByRole('button', { name: 'Save and open', exact: true }).click();
-  await expect(restored.locator('[data-testid="nav-home"]:visible, .gate-error').first()).toBeVisible({
-    timeout: 25_000,
-  });
-  await expect(restored.locator('.gate-error')).toHaveCount(0);
-}
-
 async function assertRestoredCheckpoint({ restored, before, funded, hubId }: FundedBackup) {
   const after = await readWalletCheckpoint(restored, before.frame.height);
   expect(after.runtimeId).toBe(before.runtimeId);
@@ -100,13 +81,60 @@ async function assertRestoredCheckpoint({ restored, before, funded, hubId }: Fun
 }
 
 test(
+  'a rejected file import preserves existing wallet records even without a saved vault',
+  { tag: '@resilience' },
+  async ({ page, context, baseURL }) => {
+    const partial = HDNodeWallet.createRandom();
+    const other = HDNodeWallet.createRandom();
+    const origin = new URL('/', baseURL).origin;
+    const store = `db-${partial.address.toLowerCase()}-infra`;
+    const database = {
+      name: `level-js-${store}`, version: 1,
+      stores: [{ name: store, autoIncrement: false, indexes: [], records: [{ key: 'unfinished', value: 'keep' }] }],
+    };
+    // A partial browser profile can have a durable record and no vault entry or Runtime head.
+    const profile = { cookies: [], origins: [{ origin, localStorage: [], indexedDB: [database] }] };
+    await context.setStorageState(profile);
+    await page.goto('/');
+    await chooseFile(page, other.mnemonic!.phrase);
+    const submitFile = async (name: string, contents: string) => {
+      await page.getByTestId('restore-file').setInputFiles({
+        name, mimeType: 'application/json', buffer: Buffer.from(contents),
+      });
+      await page.getByRole('button', { name: 'Restore wallet', exact: true }).click();
+    };
+    const alert = page.getByRole('alert');
+    await submitFile('incomplete.json', '{');
+    await expect(alert).toContainText('Choose the original encrypted backup file');
+    await expect(alert).toContainText('RECOVERY_BACKUP_FILE_JSON_INVALID');
+
+    await submitFile('empty.json', '{"bundles":[]}');
+    await expect(alert).toContainText('This file contains no encrypted wallet backup.');
+    await expect(alert).toContainText('Choose another backup');
+    await expect(alert).toContainText('RECOVERY_BACKUP_FILE_EMPTY');
+
+    await page.getByLabel('Recovery phrase').fill(partial.mnemonic!.phrase);
+    await submitFile('incomplete.json', '{');
+    await expect(alert).toContainText('already has data for this wallet');
+    await expect(alert).toContainText('The import preserved your existing records.');
+    await expect(alert).toContainText('new browser profile or on another device');
+    await expect(page.getByRole('heading', { name: 'Set a local password' })).toHaveCount(0);
+    await page.reload();
+    const saved = await context.storageState({ indexedDB: true });
+    expect(saved.origins.find(entry => entry.origin === origin)).toMatchObject({
+      indexedDB: expect.arrayContaining([database]),
+    });
+  },
+);
+
+test(
   'a downloaded backup rejects corruption and refuses to overwrite restored signed Accounts',
   { tag: '@resilience' },
   async ({ fundedBackup }) => {
     const { restored, wallet, path, contents } = fundedBackup;
     const damaged = JSON.parse(contents);
     damaged.bundles[0].ciphertext = (damaged.bundles[0].ciphertext[0] === 'A' ? 'B' : 'A') + damaged.bundles[0].ciphertext.slice(1);
-    await chooseFile(restored, wallet);
+    await chooseFile(restored, wallet.phrase);
     await restored
       .getByTestId('restore-file')
       .setInputFiles({
@@ -120,7 +148,7 @@ test(
     await completeRestore(restored, path);
     await assertRestoredCheckpoint(fundedBackup);
     await restored.reload();
-    await chooseFile(restored, wallet);
+    await chooseFile(restored, wallet.phrase);
     await restored.getByTestId('restore-file').setInputFiles(path);
     await restored.getByRole('button', { name: 'Restore wallet', exact: true }).click();
     await expect(restored.getByRole('alert')).toContainText('already has data');
@@ -135,7 +163,7 @@ test(
   { tag: '@resilience' },
   async ({ fundedBackup }, info) => {
     const { restored, wallet, hubId, path, funded, before, provider } = fundedBackup;
-    await chooseFile(restored, wallet);
+    await chooseFile(restored, wallet.phrase);
     await completeRestore(restored, path);
     const after = await assertRestoredCheckpoint(fundedBackup);
     await restored.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();

@@ -32,7 +32,7 @@ export async function discoverTowerRestore(seed: string, address: string, signal
 /** Any existing record blocks recovery, including incomplete local data. */
 async function requireFreshDevice(runtimeId: string): Promise<void> {
 	if (await hasLocalWalletData(runtimeId)) {
-		throw new Error('This device already has data for this wallet. Unlock it normally; restore on a clean browser profile or device.');
+		throw new Error('This browser profile already has data for this wallet. The import preserved your existing records. Restore the backup in a new browser profile or on another device with no local data for this wallet.');
 	}
 }
 
