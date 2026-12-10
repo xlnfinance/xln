@@ -12,14 +12,28 @@ import { assertUint256, assertSignedAmount, decodeInt512, encodeInt512 } from '.
 
 type FieldValidator = (value: unknown, code: string) => unknown;
 
+const hasOwn = (obj: object, key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(obj, key);
+
+const requireDenseArray = (value: unknown, code: string): unknown[] => {
+  const arr = requireArray(value, code);
+  for (let index = 0; index < arr.length; index += 1) {
+    if (!hasOwn(arr, String(index))) {
+      throw new Error(`${code}_SPARSE_${index}`);
+    }
+  }
+  return arr;
+};
+
 const validateRecordArray = (
   value: unknown,
   code: string,
   fields: Record<string, FieldValidator>,
   optionalFields: Record<string, FieldValidator> = {},
 ): unknown[] => {
-  const records = requireArray(value, code);
-  for (const [index, raw] of records.entries()) {
+  const records = requireDenseArray(value, code);
+  for (let index = 0; index < records.length; index += 1) {
+    const raw = records[index];
     const itemCode = `${code}_${index}`;
     const item = requireBoundaryRecord(raw, itemCode);
     const keys = Object.keys(fields);
@@ -29,7 +43,7 @@ const validateRecordArray = (
       item[key] = fields[key]!(item[key], `${itemCode}_${key.toUpperCase()}`);
     }
     for (const key of optionalKeys) {
-      if (item[key] !== undefined) {
+      if (hasOwn(item, key) && item[key] !== undefined) {
         item[key] = optionalFields[key]!(item[key], `${itemCode}_${key.toUpperCase()}`);
       }
     }
@@ -44,7 +58,7 @@ const integer: FieldValidator = (value, code) => {
     }
     return Number(value);
   }
-  return requireBoundaryInteger(value, code);
+  return requireBoundaryInteger(value, code, 0);
 };
 const bigint: FieldValidator = (value, code) => requireBigInt(value, code);
 // Runtime amounts are scalar bigints; ABI custody and movement magnitudes are uint256.
@@ -71,10 +85,10 @@ export const validateProofBody = (value: unknown, code: string): unknown => {
   requireString(proof['watchSeed'], `${code}_WATCH_SEED`);
   proof['leftResponseSeconds'] = integer(proof['leftResponseSeconds'], `${code}_LEFT_RESPONSE_SECONDS`);
   proof['rightResponseSeconds'] = integer(proof['rightResponseSeconds'], `${code}_RIGHT_RESPONSE_SECONDS`);
-  proof['offdeltas'] = requireArray(proof['offdeltas'], `${code}_OFFDELTAS`).map(entry =>
+  proof['offdeltas'] = requireDenseArray(proof['offdeltas'], `${code}_OFFDELTAS`).map(entry =>
     encodeInt512(decodeInt512(entry)),
   );
-  proof['tokenIds'] = requireArray(proof['tokenIds'], `${code}_TOKEN_IDS`).map((entry, index) =>
+  proof['tokenIds'] = requireDenseArray(proof['tokenIds'], `${code}_TOKEN_IDS`).map((entry, index) =>
     requireBigInt(entry, `${code}_TOKEN_IDS_${index}`, 0n),
   );
   proof['transformers'] = validateRecordArray(proof['transformers'], `${code}_TRANSFORMERS`, {
@@ -213,7 +227,7 @@ export function validateJBatch(value: unknown, code: string): asserts value is J
       requireExactBoundaryKeys(record, ['fillRatio', 'fullSecret', 'reveals'], [], `${witnessCode}_FIELDS`);
       record['fillRatio'] = integer(record['fillRatio'], `${witnessCode}_FILL_RATIO`);
       requireString(record['fullSecret'], `${witnessCode}_FULL_SECRET`);
-      const reveals = requireArray(record['reveals'], `${witnessCode}_REVEALS`);
+      const reveals = requireDenseArray(record['reveals'], `${witnessCode}_REVEALS`);
       if (reveals.length !== 4) throw new Error(`${witnessCode}_REVEALS_LENGTH:${reveals.length}`);
       record['reveals'] = reveals.map((reveal, index) => requireString(reveal, `${witnessCode}_REVEALS_${index}`));
       return record;
