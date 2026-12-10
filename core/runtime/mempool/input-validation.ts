@@ -26,21 +26,45 @@ export type RuntimeInputLimitOptions = {
   frameLimits?: boolean;
 };
 
-const jInputBytes = (input: JInput): number => new TextEncoder().encode(safeStringify(input)).byteLength;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const isDenseArray = (value: unknown): value is unknown[] => {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(value, i)) return false;
+  }
+  return true;
+};
+
+const safeStringifyBytes = (input: unknown): number => {
+  try {
+    const encoded = safeStringify(input);
+    return typeof encoded === 'string' ? new TextEncoder().encode(encoded).byteLength : 0;
+  } catch {
+    return MAX_RUNTIME_J_INPUT_BYTES + 1;
+  }
+};
+
+const jInputBytes = (input: JInput): number => safeStringifyBytes(input);
 
 /**
  * Longest jInput prefix within the per-frame J limits. A single jInput above
  * them is still taken, so validation names it instead of deferring forever.
  */
 export const runtimeJInputFramePrefixLength = (jInputs: readonly JInput[]): number => {
+  if (!Array.isArray(jInputs)) return 0;
   let totalTxs = 0;
   let totalBytes = 0;
   const txsByJurisdiction = new Map<string, number>();
-  for (const [index, input] of jInputs.entries()) {
+  for (let index = 0; index < jInputs.length; index += 1) {
+    const input = Object.prototype.hasOwnProperty.call(jInputs, index) ? jInputs[index] : undefined;
     // Frame selection runs before validation; a malformed jInput weighs 0
     // here and is rejected by name when its frame validates.
-    const jurisdictionName = String(input?.jurisdictionName || '');
-    const txs = Array.isArray(input?.jTxs) ? input.jTxs.length : 0;
+    const jurisdictionName = isRecord(input) && typeof input['jurisdictionName'] === 'string'
+      ? input['jurisdictionName']
+      : '';
+    const txs = isRecord(input) && Array.isArray(input['jTxs']) ? input['jTxs'].length : 0;
     const nextTxs = totalTxs + txs;
     const nextJurisdictionTxs = (txsByJurisdiction.get(jurisdictionName) ?? 0) + txs;
     const nextBytes = totalBytes + jInputBytes(input);
@@ -66,8 +90,8 @@ const validateRuntimeJIngressLimits = (
   frameLimits: boolean,
 ): void => {
   if (runtimeInput.jInputs === undefined) return;
-  if (!Array.isArray(runtimeInput.jInputs)) {
-    reject(`Invalid jInputs: expected array, got ${typeof runtimeInput.jInputs}`);
+  if (!isDenseArray(runtimeInput.jInputs)) {
+    reject(`Invalid jInputs: expected dense array, got ${typeof runtimeInput.jInputs}`);
   }
   if (frameLimits && runtimeInput.jInputs.length > MAX_RUNTIME_J_INPUTS) {
     reject(`Too many J inputs: ${runtimeInput.jInputs.length} > ${MAX_RUNTIME_J_INPUTS}`);
@@ -76,9 +100,13 @@ const validateRuntimeJIngressLimits = (
   let totalTxs = 0;
   let totalBytes = 0;
   const txsByJurisdiction = new Map<string, number>();
-  for (const [index, input] of runtimeInput.jInputs.entries()) {
-    if (!input || !Array.isArray(input.jTxs)) reject(`Invalid J input at index ${index}`);
-    const jurisdictionName = String(input.jurisdictionName || '');
+  for (let index = 0; index < runtimeInput.jInputs.length; index += 1) {
+    const input = runtimeInput.jInputs[index];
+    if (!isRecord(input) || !isDenseArray(input['jTxs'])) reject(`Invalid J input at index ${index}`);
+    if (typeof input['jurisdictionName'] !== 'string' || input['jurisdictionName'].length === 0) {
+      reject(`Invalid J jurisdiction at index ${index}`);
+    }
+    const jurisdictionName = input['jurisdictionName'];
     if (!env.state.jReplicas.has(jurisdictionName)) {
       reject(`Unknown J jurisdiction: ${jurisdictionName}`);
     }
@@ -113,15 +141,17 @@ export const validateRuntimeInputShapeAndLimits = (
   reject: RejectRuntimeInput,
   options: RuntimeInputLimitOptions = {},
 ): void => {
-  const frameLimits = options.frameLimits !== false;
-  if (!runtimeInput) reject('Null runtime input provided');
-  if (!Array.isArray(runtimeInput.runtimeTxs)) {
-    reject(`Invalid runtimeTxs: expected array, got ${typeof runtimeInput.runtimeTxs}`);
+  const frameLimits = options?.frameLimits !== false;
+  if (!isRecord(runtimeInput)) reject('Null runtime input provided');
+  if (!isDenseArray(runtimeInput.runtimeTxs)) {
+    reject(`Invalid runtimeTxs: expected dense array, got ${typeof runtimeInput.runtimeTxs}`);
   }
-  if (!Array.isArray(runtimeInput.entityInputs)) {
-    reject(`Invalid entityInputs: expected array, got ${typeof runtimeInput.entityInputs}`);
+  if (!isDenseArray(runtimeInput.entityInputs)) {
+    reject(`Invalid entityInputs: expected dense array, got ${typeof runtimeInput.entityInputs}`);
   }
-  const checkpointBarriers = runtimeInput.runtimeTxs.filter(isCheckpointBarrierRuntimeTx);
+  const checkpointBarriers = runtimeInput.runtimeTxs.filter(
+    tx => isRecord(tx) && isCheckpointBarrierRuntimeTx(tx as never),
+  );
   if (
     checkpointBarriers.length > 0 &&
     (
@@ -167,6 +197,21 @@ const OUTBOX_BACKPRESSURE_EXEMPT_TXS = new Set<EntityTx['type']>([
 
 export const runtimeInputRequiresOutboxCapacity = (
   entityInputs: readonly RoutedEntityInput[],
-): boolean => entityInputs.some(input =>
-  !input.from &&
-  (input.entityTxs ?? []).some(tx => !OUTBOX_BACKPRESSURE_EXEMPT_TXS.has(tx.type)));
+): boolean => {
+  if (!isDenseArray(entityInputs)) return true;
+  for (let i = 0; i < entityInputs.length; i += 1) {
+    const input = entityInputs[i];
+    if (!isRecord(input)) return true;
+    const hasRemoteFrom = typeof input['from'] === 'string' && input['from'].trim().length > 0;
+    if (hasRemoteFrom) continue;
+    const entityTxs = input['entityTxs'];
+    if (entityTxs === undefined) continue;
+    if (!isDenseArray(entityTxs)) return true;
+    for (let j = 0; j < entityTxs.length; j += 1) {
+      const tx = entityTxs[j];
+      if (!isRecord(tx) || typeof tx['type'] !== 'string') return true;
+      if (!OUTBOX_BACKPRESSURE_EXEMPT_TXS.has(tx['type'] as EntityTx['type'])) return true;
+    }
+  }
+  return false;
+};
