@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { safeStringify } from '../../../protocol/serialization';
 import { ensureNativeContractArtifacts } from '../../fixtures/jurisdiction/native-contract-artifacts';
 import {
   deployRpc2JurisdictionStack, provisionPrimaryRpcJurisdictionStack,
@@ -186,7 +187,7 @@ test('attach-existing verifies both operator graphs without provisioning, resett
   const primary = { status: 'active', mode: 'rpc', chainId: 1, entityRegistryDeploymentBlock: 123, contracts: addresses };
   const secondary = { status: 'active', mode: 'tron', chainId: 728126428, tronFullHost: 'https://unused.invalid',
     entityRegistryDeploymentBlock: 456, contracts: nativeContracts };
-  const record = JSON.stringify({ jurisdictions: { 'ethereum-mainnet': primary, 'tron-mainnet': secondary } });
+  const record = safeStringify({ jurisdictions: { 'ethereum-mainnet': primary, 'tron-mainnet': secondary } });
   writeFileSync(config.shardJurisdictionsPath, record);
   try {
     expect(readShardJurisdictions(config)).toBe(record);
@@ -213,7 +214,7 @@ test('attach-existing verifies both operator graphs without provisioning, resett
       expect([...fixture.methods].sort()).toEqual(['eth_call', 'eth_chainId', 'eth_getCode']);
     }
     expect(readFileSync(config.shardJurisdictionsPath, 'utf8')).toBe(record);
-    writeFileSync(config.shardJurisdictionsPath, JSON.stringify({ jurisdictions: {
+    writeFileSync(config.shardJurisdictionsPath, safeStringify({ jurisdictions: {
       'ethereum-mainnet': primary, 'tron-mainnet': { ...secondary, status: 'pending' },
     } }));
     await expect(provisionPrimaryRpcJurisdictionStack(config)).rejects.toThrow('ATTACH_EXISTING_JURISDICTION_PAIR_INVALID');
