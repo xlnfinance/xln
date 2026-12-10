@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { readGateSource } from './gate-child-process';
+import { assertNativeWatchtowerEvidence, NATIVE_WATCHTOWER_FILES } from './native-watchtower-evidence';
 
 type GateSource = ReturnType<typeof readGateSource>;
 export const nativeTronArtifacts = [
@@ -13,6 +14,8 @@ export const nativeTronArtifacts = [
   'cross-swap.json',
   'same-j/preflight/same-j.json',
   'same-j/preflight/same-j-restore.json',
+  NATIVE_WATCHTOWER_FILES.drill,
+  NATIVE_WATCHTOWER_FILES.restore,
 ] as const;
 
 export const reserveNativeTronStand = (root: string): string => {
@@ -50,6 +53,7 @@ const manifestBytes = (stand: string, source: GateSource): string => {
 export type NativeTronEvidence = { manifest: string; sha256: string };
 
 export const sealNativeTronEvidence = (stand: string, output: string, source: GateSource): NativeTronEvidence => {
+  assertNativeWatchtowerEvidence(realpathSync(stand), source.head);
   const bytes = manifestBytes(stand, source);
   // Publish only a fully written file, without replacing an earlier run's manifest.
   const temp = mkdtempSync(join(dirname(output), '.native-evidence-'));

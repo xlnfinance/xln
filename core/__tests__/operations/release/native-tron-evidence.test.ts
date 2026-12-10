@@ -3,6 +3,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { buildWatchtowerEvidence, NATIVE_WATCHTOWER_FILES } from '../../../scripts/release/native-watchtower-evidence';
 import {
   assertNativeTronSource, nativeTronArtifacts, reserveNativeTronStand, sealNativeTronEvidence, verifyNativeTronEvidence,
 } from '../../../scripts/release/native-tron-evidence';
@@ -20,10 +21,17 @@ const fixture = () => {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, safeStringify({ fixture: name }));
   }
+  for (const phase of ['drill', 'restore'] as const) {
+    writeFileSync(join(stand, NATIVE_WATCHTOWER_FILES[phase]), safeStringify(buildWatchtowerEvidence({
+      phase, gitHead: source.head, chainId: 2414086651, accountKey: `0x${'ab'.repeat(64)}`, lookupKey: `0x${'77'.repeat(32)}`,
+      receipts: [{ txid: 'aa'.repeat(32), blockNumber: 40, energyUsageTotal: 1 }, { txid: 'bb'.repeat(32), blockNumber: 44, energyUsageTotal: 1 }],
+      state: { nonce: 1n << 40n, disputeHash: `0x${'0'.repeat(64)}`, watchedReserve: 1000n, counterpartyReserve: 0n, collateral: 0n },
+    })));
+  }
   return { root, stand, output: join(root, 'manifest.json') };
 };
 
-test('native evidence pins seven allowlisted artifacts to a fresh stand and a specific Git tree', () => {
+test('native evidence pins nine allowlisted artifacts to a fresh stand and a specific Git tree', () => {
   const { root, stand, output } = fixture();
   expect(reserveNativeTronStand(root)).not.toBe(stand);
   writeFileSync(join(stand, 'node.stdout.log'), 'private diagnostic');
@@ -33,7 +41,7 @@ test('native evidence pins seven allowlisted artifacts to a fresh stand and a sp
   const manifest = JSON.parse(bytes.toString());
   expect(manifest).toMatchObject({ gitHead: source.head, gitTree: source.tree, releasePathsDirty: false });
   expect(manifest.artifacts.map((a: { path: string }) => a.path)).toEqual([...nativeTronArtifacts]);
-  expect(manifest.artifacts).toHaveLength(7);
+  expect(manifest.artifacts).toHaveLength(9);
   expect(bytes.toString()).not.toContain('node.stdout.log');
   expect(bytes.toString()).not.toContain('private diagnostic');
   expect(() => verifyNativeTronEvidence(stand, evidence, source)).not.toThrow();
@@ -68,4 +76,16 @@ test('a missing result or linked directory cannot add external files to native e
   writeFileSync(join(external, 'preflight/same-j.json'), '{}');
   symlinkSync(external, subdir, 'dir');
   expect(() => sealNativeTronEvidence(stand, output, source)).toThrow('NATIVE_TRON_EVIDENCE_INVALID_FILE');
+});
+
+test('the manifest refuses watchtower evidence of another SHA or with extra fields', () => {
+  const { stand, output } = fixture();
+  const file = join(stand, NATIVE_WATCHTOWER_FILES.restore);
+  const original = readFileSync(file, 'utf8');
+  writeFileSync(file, safeStringify({ ...JSON.parse(original), gitHead: 'ef'.repeat(20) }));
+  expect(() => sealNativeTronEvidence(stand, output, source)).toThrow('NATIVE_WATCHTOWER_EVIDENCE_SHA:restore');
+  writeFileSync(file, safeStringify({ ...JSON.parse(original), privateKey: 'x' }));
+  expect(() => sealNativeTronEvidence(stand, output, source)).toThrow('NATIVE_WATCHTOWER_EVIDENCE_KEYS');
+  writeFileSync(file, original);
+  expect(() => sealNativeTronEvidence(stand, output, source)).not.toThrow();
 });

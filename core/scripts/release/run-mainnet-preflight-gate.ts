@@ -89,7 +89,7 @@ export const parseMainnetPreflightArgs = (argv = process.argv.slice(2)): Mainnet
 
 // Pay, same-J Swap and Lending (--same-j) plus Cross-swap on genuine TVM. Each phase
 // consumes the ledger the previous one left, so the run needs a never-used stand path.
-const NATIVE_TRON_PHASES = ['deploy-graph', 'economic', 'runtime-import', 'cross-network', 'cross-swap', 'same-j', 'same-j-restore'];
+const NATIVE_TRON_PHASES = ['deploy-graph', 'economic', 'runtime-import', 'cross-network', 'cross-swap', 'same-j', 'same-j-restore', 'watchtower', 'watchtower-restore'];
 const NATIVE_TRON_FOUR_FLOWS = [
   // The native runner otherwise falls back to its historical financial stand.
   'test -d "$XLN_TRON_STAND_PATH" && test ! -e "$XLN_TRON_STAND_PATH/config.conf"',
