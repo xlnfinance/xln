@@ -7,8 +7,23 @@ import {
   requireExactBoundaryKeys,
   requireFiniteNumber,
   requireString,
-  requireStringArray,
 } from '../../protocol/boundary/boundary-primitives';
+
+const hasOwn = (record: Record<string, unknown>, key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(record, key);
+
+const requireDenseArray = (value: unknown, code: string): unknown[] => {
+  const arr = requireArray(value, code);
+  for (let i = 0; i < arr.length; i += 1) {
+    if (!(i in arr)) throw new Error(`${code}_${i}`);
+  }
+  return arr;
+};
+
+const requireDenseStringArray = (value: unknown, code: string): string[] => {
+  const arr = requireDenseArray(value, code);
+  return arr.map((entry, index) => requireString(entry, `${code}_${index}`));
+};
 
 const validateJurisdictionConfig = (value: unknown, code: string): void => {
   const jurisdiction = requireBoundaryRecord(value, code);
@@ -31,7 +46,12 @@ const validateJurisdictionConfig = (value: unknown, code: string): void => {
     const policy = requireBoundaryRecord(jurisdiction['rebalancePolicyUsd'], `${code}_REBALANCE`);
     requireExactBoundaryKeys(policy, ['r2cRequestSoftLimit', 'hardLimit', 'maxFee'], [], `${code}_REBALANCE_FIELDS`);
     for (const field of ['r2cRequestSoftLimit', 'hardLimit', 'maxFee']) {
-      if (typeof policy[field] !== 'number' || !Number.isFinite(policy[field])) throw new Error(`${code}_REBALANCE_${field}`);
+      if (typeof policy[field] !== 'number' || !Number.isFinite(policy[field]) || (policy[field] as number) < 0) {
+        throw new Error(`${code}_REBALANCE_${field}`);
+      }
+    }
+    if ((policy['r2cRequestSoftLimit'] as number) > (policy['hardLimit'] as number)) {
+      throw new Error(`${code}_REBALANCE_SOFT_EXCEEDS_HARD`);
     }
   }
 };
@@ -41,7 +61,9 @@ export const validateConsensusConfig = (value: unknown, code: string): void => {
   requireExactBoundaryKeys(config, ['mode', 'threshold', 'validators', 'shares'], ['jurisdiction'], `${code}_FIELDS`);
   if (config['mode'] !== 'proposer-based' && config['mode'] !== 'gossip-based') throw new Error(`${code}_MODE`);
   requireBigInt(config['threshold'], `${code}_THRESHOLD`, 1n);
-  requireStringArray(config['validators'], `${code}_VALIDATORS`);
+  const validators = requireDenseStringArray(config['validators'], `${code}_VALIDATORS`);
+  if (validators.length === 0) throw new Error(`${code}_VALIDATORS_EMPTY`);
+  if (new Set(validators).size !== validators.length) throw new Error(`${code}_VALIDATORS_DUPLICATE`);
   const shares = requireBoundaryRecord(config['shares'], `${code}_SHARES`);
   for (const [validator, share] of Object.entries(shares)) {
     requireString(validator, `${code}_SHARE_VALIDATOR`);
@@ -65,7 +87,7 @@ export const validateJurisdictionImportRequest = (value: unknown, code: string):
   requireString(request['name'], `${code}_NAME`);
   requireBoundaryInteger(request['chainId'], `${code}_CHAIN_ID`);
   requireString(request['ticker'], `${code}_TICKER`);
-  requireStringArray(request['rpcs'], `${code}_RPCS`);
+  requireDenseStringArray(request['rpcs'], `${code}_RPCS`);
   for (const field of ['entityRegistryDeploymentBlock', 'blockTimeMs']) {
     if (request[field] !== undefined) requireBoundaryInteger(request[field], `${code}_${field.toUpperCase()}`);
   }
@@ -82,7 +104,7 @@ export const validateJurisdictionImportRequest = (value: unknown, code: string):
     for (const [key, address] of Object.entries(contracts)) requireString(address, `${code}_CONTRACT_${key}`);
   }
   if (request['tokens'] !== undefined) {
-    for (const [index, raw] of requireArray(request['tokens'], `${code}_TOKENS`).entries()) {
+    for (const [index, raw] of requireDenseArray(request['tokens'], `${code}_TOKENS`).entries()) {
       const token = requireBoundaryRecord(raw, `${code}_TOKEN_${index}`);
       requireExactBoundaryKeys(token, ['symbol', 'decimals'], ['initialSupply'], `${code}_TOKEN_${index}_FIELDS`);
       requireString(token['symbol'], `${code}_TOKEN_${index}_SYMBOL`);
@@ -114,7 +136,7 @@ export const validateNumberedRecord = (value: unknown, code: string): void => {
     for (const field of ['intentId', 'stackKey', 'payerSignerId', 'entityRegistryAddress']) {
       requireString(request[field], `${code}_REQUEST_${field.toUpperCase()}`);
     }
-    for (const [index, raw] of requireArray(request['entities'], `${code}_REQUEST_ENTITIES`).entries()) {
+    for (const [index, raw] of requireDenseArray(request['entities'], `${code}_REQUEST_ENTITIES`).entries()) {
       const entity = requireBoundaryRecord(raw, `${code}_REQUEST_ENTITY_${index}`);
       requireExactBoundaryKeys(
         entity,
@@ -144,7 +166,7 @@ export const validateNumberedRecord = (value: unknown, code: string): void => {
   } else if (record['status'] === 'completed') {
     requireExactBoundaryKeys(record, ['status', 'intentId', 'requestHash', 'transactionHash', 'results'], [], `${code}_FIELDS`);
     for (const field of ['intentId', 'requestHash', 'transactionHash']) requireString(record[field], `${code}_${field.toUpperCase()}`);
-    for (const [index, raw] of requireArray(record['results'], `${code}_RESULTS`).entries()) {
+    for (const [index, raw] of requireDenseArray(record['results'], `${code}_RESULTS`).entries()) {
       const result = requireBoundaryRecord(raw, `${code}_RESULT_${index}`);
       requireExactBoundaryKeys(result, ['entityNumber', 'entityId', 'registrationBlock', 'evidenceHash'], [], `${code}_RESULT_${index}_FIELDS`);
       requireBoundaryInteger(result['entityNumber'], `${code}_RESULT_${index}_NUMBER`);
@@ -157,12 +179,13 @@ export const validateNumberedRecord = (value: unknown, code: string): void => {
 
 export const validateRegistrationEvidence = (value: unknown, code: string): void => {
   const evidence = requireBoundaryRecord(value, code);
+  const isTronAttested = hasOwn(evidence, 'receiptKind') && evidence['receiptKind'] === 'tron-rpc-attested';
   requireExactBoundaryKeys(evidence, [
     'version', 'source', 'stackKey', 'entityId', 'boardHash', 'activationHeight', 'blockHash',
     'transactionHash', 'transactionIndex', 'logIndex', 'emitter', 'topics', 'data', 'rawLogDigest',
     'receiptLogIndex', 'observedThroughHeight',
     'observedTipBlockHash', 'observedHeadHeight', 'confirmationDepth', 'witnessRuntimeId', 'witnessSignature',
-    ...(evidence['receiptKind'] === 'tron-rpc-attested'
+    ...(isTronAttested
       ? ['receiptKind', 'chainId', 'rpcEndpointHash', 'finality']
       : ['receiptsRoot', 'encodedReceipt', 'receiptProofNodes']),
   ], [], `${code}_FIELDS`);
@@ -176,14 +199,14 @@ export const validateRegistrationEvidence = (value: unknown, code: string): void
     'activationHeight', 'transactionIndex', 'logIndex', 'receiptLogIndex', 'observedThroughHeight',
     'observedHeadHeight', 'confirmationDepth',
   ]) requireBoundaryInteger(evidence[field], `${code}_${field.toUpperCase()}`);
-  requireStringArray(evidence['topics'], `${code}_TOPICS`);
-  if (evidence['receiptKind'] === 'tron-rpc-attested') {
+  requireDenseStringArray(evidence['topics'], `${code}_TOPICS`);
+  if (isTronAttested) {
     requireBoundaryInteger(evidence['chainId'], `${code}_CHAIN_ID`, 1);
     requireString(evidence['rpcEndpointHash'], `${code}_RPC_ENDPOINT_HASH`);
     if (evidence['finality'] !== 'tron-solidified') throw new Error(`${code}_NATIVE_FINALITY`);
   } else {
     requireString(evidence['receiptsRoot'], `${code}_RECEIPTSROOT`);
     requireString(evidence['encodedReceipt'], `${code}_ENCODEDRECEIPT`);
-    requireStringArray(evidence['receiptProofNodes'], `${code}_PROOF_NODES`);
+    requireDenseStringArray(evidence['receiptProofNodes'], `${code}_PROOF_NODES`);
   }
 };
