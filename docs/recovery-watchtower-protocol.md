@@ -652,6 +652,25 @@ Open Wallet -> BrainVault unlock -> Restoring accounts... -> Wallet ready
 
 Advanced details belong in settings, not onboarding.
 
+### Network history conflict
+
+Ordinary catch-up shows the current and target blocks. If the wallet reports that the connected
+network disagrees with its finalized history, it has seen a different block hash at a height it
+already confirmed. The notice names each affected network and block. Payments pause while your
+signed accounts and transaction history stay readable.
+
+1. Select **Review RPCs for every network** in the paused-wallet notice. Under **Settings → Runtime
+   & Network → Networks**, compare the chain ID, Depository and EntityRegistry with the operator's
+   deployment record. Compare the block hash at the reported height with an independent node or
+   block explorer for that chain.
+2. For an EVM network, enter a trusted endpoint under **Use another RPC for this chain**, then
+   choose **Verify and use**. The wallet checks the network and its contracts and rechecks the
+   saved history. Pay becomes available when all required networks have caught up. For native TRON,
+   ask the operator to verify the FullNode, SolidityNode and JSON-RPC endpoints together.
+3. If the operator replaced a test chain, keep the saved wallet and recovery material. Ask which
+   endpoint still serves the original history and how to access the replacement deployment.
+   Keep using the original record to review old signed accounts and receipts.
+
 ## Market and PMF Impact
 
 This solves the biggest consumer objection to self-custodial credit-channel wallets: "What happens if I lose my phone or laptop?"
