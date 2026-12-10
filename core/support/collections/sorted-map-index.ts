@@ -22,7 +22,10 @@ export const sortedStringMapStartIndex = (
   pageIndex: number,
   limit: number,
 ): number => {
-  if (Number.isInteger(pageIndex) && pageIndex >= 0) return Math.min(keys.length, pageIndex * limit);
+  if (Number.isSafeInteger(pageIndex) && pageIndex >= 0) {
+    if (!Number.isSafeInteger(limit) || limit <= 0) return 0;
+    return Math.min(keys.length, pageIndex * limit);
+  }
   if (!cursor) return 0;
   const found = binarySearch(keys, cursor);
   return Math.min(keys.length, found.index + (found.found ? 1 : 0));
