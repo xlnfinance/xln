@@ -35,8 +35,19 @@ const RECEIPT_HEADER = 'x-xln-receipt';
 const RECEIPT_ID_RE = /^[a-zA-Z0-9:._-]{8,160}$/;
 
 /** Keep only Fetch-safe printable ASCII (excluding quotes/backslashes) to prevent header injection and TypeErrors. */
-const sanitizeHeaderParam = (raw: string): string =>
-  raw.replace(/[^\x20-\x21\x23-\x5b\x5d-\x7e]+/g, '').trim().slice(0, 64) || 'xln-api';
+const sanitizeHeaderParam = (raw: unknown): string => {
+  if (typeof raw !== 'string') return 'xln-api';
+  return raw.replace(/[^\x20-\x21\x23-\x5b\x5d-\x7e]+/g, '').trim().slice(0, 64) || 'xln-api';
+};
+
+const safePathname = (rawUrl: string): string => {
+  try {
+    return new URL(rawUrl).pathname;
+  } catch {
+    const clean = rawUrl.split(/[?#]/, 1)[0] ?? '/';
+    return clean.startsWith('/') ? clean : `/${clean}`;
+  }
+};
 
 /** Build a deterministic HTTP 402 Payment Required challenge for AI agents and API clients. */
 export const buildHttp402Challenge = (
@@ -89,10 +100,10 @@ export const withXlnHttp402 = (
     const receipt = request.headers.get(RECEIPT_HEADER)?.trim() ?? '';
     if (receipt && RECEIPT_ID_RE.test(receipt)) {
       const ok = await config.verifyReceipt(receipt, request);
-      if (ok) return handler(request);
+      if (ok === true) return handler(request);
     }
-    const url = new URL(request.url);
-    const challenge = buildHttp402Challenge(config, `${request.method} ${url.pathname}`.slice(0, 140));
+    const pathname = safePathname(request.url);
+    const challenge = buildHttp402Challenge(config, `${request.method} ${pathname}`.slice(0, 140));
     return new Response(JSON.stringify(challenge.body), {
       status: 402,
       headers: challenge.headers,
