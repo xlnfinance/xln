@@ -2,7 +2,7 @@ import { decodeRuntimeManifestEntries } from '../../hlt/boundary/worker-boundary
 import { spawnSync, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { JsonRpcProvider, Wallet, parseEther } from 'ethers';
 import { requireBoundaryInteger, requireBoundaryRecord } from '../../../../protocol/boundary-validation';
@@ -114,15 +114,25 @@ const recordWalletGateQaRun = (repoRoot: string, tests: readonly string[], start
 const stripAnsi = (value: string): string => value.split(`${String.fromCharCode(27)}[`).map((part, i) => (i === 0 ? part : part.replace(/^[0-9;]*m/, ''))).join('');
 
 type PwSuite = { file?: string; title?: string; suites?: PwSuite[]; specs?: PwSpec[] };
+type PwErrorLocation = { file?: string; line?: number };
 type PwResult = {
   status?: string;
   error?: { message?: string };
-  errors?: Array<{ message?: string }>;
+  errors?: Array<{ message?: string; location?: PwErrorLocation }>;
   stdout?: Array<{ text?: string }>;
 };
 type PwSpec = { file?: string; title?: string; tests?: Array<{ results?: PwResult[] }> };
 
-const findFailedSpecDetail = (suites: readonly PwSuite[] | undefined): string => {
+const uiTestLocation = (location: PwErrorLocation | undefined, repoRoot: string): string | undefined => {
+  if (typeof location?.file !== 'string' || !isAbsolute(location.file)) return;
+  const line = location.line;
+  if (typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1) return;
+  const path = relative(join(repoRoot, 'ui/tests'), location.file).split(sep).join('/');
+  if (!/^(?:[\w-]+\/)*[\w.-]+\.[cm]?[jt]sx?$/.test(path) || !existsSync(location.file)) return;
+  return `ui/tests/${path}:${line}`;
+};
+
+const findFailedSpecDetail = (suites: readonly PwSuite[] | undefined, repoRoot: string): string => {
   for (const suite of suites ?? []) {
     for (const spec of suite.specs ?? []) {
       for (const testItem of spec.tests ?? []) {
@@ -137,21 +147,22 @@ const findFailedSpecDetail = (suites: readonly PwSuite[] | undefined): string =>
             .join(' | ')
             .slice(0, 140);
           const suffix = stdoutTail ? ` [stdout: ${stdoutTail}]` : '';
-          return `${spec.file ?? suite.file ?? 'spec'}:${spec.title ?? 'test'} :: ${clean}${suffix}`;
+          const file = uiTestLocation(bad?.errors?.[0]?.location, repoRoot) ?? spec.file ?? suite.file ?? 'spec';
+          return `${file}:${spec.title ?? 'test'} :: ${clean}${suffix}`;
         }
       }
     }
-    const nested = findFailedSpecDetail(suite.suites);
+    const nested = findFailedSpecDetail(suite.suites, repoRoot);
     if (nested) return nested;
   }
   return '';
 };
 
-const summarizeBrowserFailure = (reportPath: string, logPath: string): string => {
+const summarizeBrowserFailure = (reportPath: string, logPath: string, repoRoot: string): string => {
   try {
     if (existsSync(reportPath)) {
       const parsed = JSON.parse(readFileSync(reportPath, 'utf8')) as { suites?: PwSuite[]; errors?: Array<{ message?: string }> };
-      const specDetail = findFailedSpecDetail(parsed.suites);
+      const specDetail = findFailedSpecDetail(parsed.suites, repoRoot);
       if (specDetail) return specDetail;
       const topErr = parsed.errors?.[0]?.message;
       if (topErr) return stripAnsi(topErr).replace(/\s+/g, ' ').trim().slice(0, 280);
@@ -344,7 +355,7 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<void> => 
       'browser',
     );
   } catch (error) {
-    const detail = summarizeBrowserFailure(report, join(input.workDir, 'wallet-browser.log'));
+    const detail = summarizeBrowserFailure(report, join(input.workDir, 'wallet-browser.log'), input.repoRoot);
     if (detail) throw new Error(`${error instanceof Error ? error.message : String(error)} :: ${detail}`, { cause: error });
     throw error;
   }

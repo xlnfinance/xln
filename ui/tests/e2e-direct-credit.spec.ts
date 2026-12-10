@@ -83,7 +83,7 @@ test(
               },
               { self: bob.entityId, target: alice.entityId.toLowerCase() },
             ),
-          WAIT,
+          { ...WAIT, message: 'Bob discovers Alice before opening their direct account' },
         )
         .toBe(true);
 
@@ -91,7 +91,7 @@ test(
 
       // Both sides converge on the direct bilateral Account with 50 USDC credit from Bob to Alice.
       await expect
-        .poll(() => directAccountBalance(b, bob.entityId, alice.entityId), WAIT)
+        .poll(() => directAccountBalance(b, bob.entityId, alice.entityId), { ...WAIT, message: 'Bob sees the 50 USDC credit line after opening' })
         .toEqual({
           signed: '0',
           ownCreditLimit: '0',
@@ -102,7 +102,7 @@ test(
           mempool: 0,
         });
       await expect
-        .poll(() => directAccountBalance(a, alice.entityId, bob.entityId), WAIT)
+        .poll(() => directAccountBalance(a, alice.entityId, bob.entityId), { ...WAIT, message: 'Alice sees the 50 USDC credit line after opening' })
         .toEqual({
           signed: '0',
           ownCreditLimit: '50000000',
@@ -145,8 +145,12 @@ test(
         pending: false,
         mempool: 0,
       };
-      await expect.poll(() => directAccountBalance(a, alice.entityId, bob.entityId), WAIT).toEqual(aliceAfterPayment);
-      await expect.poll(() => directAccountBalance(b, bob.entityId, alice.entityId), WAIT).toEqual(bobAfterPayment);
+      await expect.poll(() => directAccountBalance(a, alice.entityId, bob.entityId), {
+        ...WAIT, message: 'Alice sees the settled 20 USDC balance after payment',
+      }).toEqual(aliceAfterPayment);
+      await expect.poll(() => directAccountBalance(b, bob.entityId, alice.entityId), {
+        ...WAIT, message: 'Bob sees the settled 20 USDC balance after payment',
+      }).toEqual(bobAfterPayment);
 
       // Check Desk MML exposure ($10.00 = 0.5 * $20 unsecured commercial obligation).
       await b.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
@@ -157,8 +161,12 @@ test(
       // Reload both wallets and confirm the direct commercial obligation persists.
       await Promise.all([a.reload(), b.reload()]);
       await Promise.all([reopenStack(a, alice), reopenStack(b, bob)]);
-      await expect.poll(() => directAccountBalance(a, alice.entityId, bob.entityId), WAIT).toEqual(aliceAfterPayment);
-      await expect.poll(() => directAccountBalance(b, bob.entityId, alice.entityId), WAIT).toEqual(bobAfterPayment);
+      await expect.poll(() => directAccountBalance(a, alice.entityId, bob.entityId), {
+        ...WAIT, message: 'Alice sees the settled 20 USDC balance after reopening the wallet',
+      }).toEqual(aliceAfterPayment);
+      await expect.poll(() => directAccountBalance(b, bob.entityId, alice.entityId), {
+        ...WAIT, message: 'Bob sees the settled 20 USDC balance after reopening the wallet',
+      }).toEqual(bobAfterPayment);
       expect(errors).toEqual([]);
     } finally {
       await Promise.all([aliceContext.close(), bobContext.close()]);
