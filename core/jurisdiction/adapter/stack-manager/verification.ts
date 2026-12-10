@@ -4,10 +4,10 @@
  * outside those compiler-declared slots rejects the deployment. [99/100]
  */
 
-import { Interface, JsonRpcProvider } from 'ethers';
+import { Interface, JsonRpcProvider, keccak256 } from 'ethers';
 import { readFile } from 'node:fs/promises';
 import { isRecord } from '../../../support/boundary-guards';
-import type { JurisdictionStackManifest, StackContractName } from './types';
+import type { JurisdictionStackManifest, StackContractName, StackProtocolManifest } from './types';
 import { bindCompilerImmutables, readCompilerBytecodeEvidence } from './compiler-bytecode';
 
 type LinkReference = Readonly<{ start: number; length: number }>;
@@ -120,7 +120,7 @@ const readArtifact = async (name: StackContractName): Promise<Artifact> => {
 
 const linkExpectedBytecode = (
   artifact: Artifact,
-  manifest: JurisdictionStackManifest,
+  manifest: StackProtocolManifest,
   name: StackContractName,
 ): string => {
   let linked = artifact.deployedBytecode.toLowerCase();
@@ -146,11 +146,13 @@ const describeBytecodeMismatch = (actual: string, expected: string): string => {
   return `nibble=${offset}:actualLength=${actual.length}:expectedLength=${expected.length}`;
 };
 
-export const verifyJurisdictionStack = async (
+export const verifyStackProtocolBytecode = async (
   provider: JsonRpcProvider,
-  manifest: JurisdictionStackManifest,
+  manifest: StackProtocolManifest,
   confirmations: number,
-): Promise<void> => {
+) => {
+  if (!Number.isSafeInteger(confirmations) || confirmations < 1) throw new Error('STACK_MANAGER_CONFIRMATIONS_INVALID');
+  const results = [];
   const network = await provider.getNetwork();
   if (Number(network.chainId) !== manifest.chainId) throw new Error('STACK_MANAGER_MANIFEST_CHAIN_ID_MISMATCH');
   const names = Object.keys(STACK_ARTIFACTS) as StackContractName[];
@@ -196,7 +198,17 @@ export const verifyJurisdictionStack = async (
     if (code !== expected) {
       throw new Error(`STACK_MANAGER_BYTECODE_MISMATCH:${name}:${describeBytecodeMismatch(code, expected)}`);
     }
+    results.push({ name, ...deployment, runtimeCodeHash: keccak256(code) });
   }
+  return results;
+};
+
+export const verifyJurisdictionStack = async (
+  provider: JsonRpcProvider,
+  manifest: JurisdictionStackManifest,
+  confirmations: number,
+): Promise<void> => {
+  await verifyStackProtocolBytecode(provider, manifest, confirmations);
   const registration = manifest.evmContracts.stablecoinRegistration;
   const registrationTransaction = await provider.getTransaction(registration.transactionHash);
   if (!registrationTransaction) throw new Error('STACK_MANAGER_STABLECOIN_REGISTRATION_TX_MISSING');

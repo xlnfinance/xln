@@ -359,15 +359,24 @@ On-chain identity after deployment:
 
 - TRON: the deploy script records `runtimeCodeHash` = keccak256 of `getContractInfo().runtimecode` per contract
   and refuses a prepared-transaction mismatch (`TRON_PREPARED_DEPLOYMENT_MISMATCH`). **[code]**
-- EVM: Runtime attach (`rpc-contract-attachment.ts`) only requires non-empty code and the EntityRegistry
-  deployment origin. It does **not** compare code with repository artifacts, so bytecode proof is an operator step.
-  **[code]**
-- `bun jurisdictions/scripts/verify/verify-public-stack.ts --deployment=<file> --rpc=<url>` submits Court,
-  HankoVerifier, EntityRegistry, Depository and ClauseEvaluator to Sourcify and requires `exact_match` (network
-  call; Sepolia default). Its target list also contains the `ERC20Mock` stablecoin. A mainnet deployment lists
-  real USDT and has no `evmContracts.stablecoin`, so the script verifies the five protocol contracts and then
-  throws `VERIFY_DEPLOYMENT_EVIDENCE_MISSING:stablecoin` without a summary. **[code]** Fix or run per-contract
-  until changed; **[open]**.
+- For Ethereum, run the read-only comparison against the per-chain manifest emitted by `deploy-stack.cjs`.
+  Use the clean candidate’s compiled Hardhat artifacts and an RPC serving historical code at the deployment blocks.
+  Supply the release’s required confirmation depth as a positive integer.
+
+  ```bash
+  bun jurisdictions/scripts/verify/verify-public-stack.ts --bytecode-only \
+    --deployment=jurisdictions/deployments/ethereum-mainnet.json \
+    --rpc="$ETH_MAINNET_RPC" --confirmations="$REQUIRED_CONFIRMATIONS"
+  ```
+
+  The command checks the chain ID, eight successful CREATE receipts, their addresses and confirmation depth.
+  It compares complete runtime bytes at deployment with the Solidity artifacts, binding library links and
+  compiler-declared immutable values. It checks those bytes again at one confirmed observation block. The JSON
+  contains the block hash, addresses, transaction hashes, deployment blocks and runtime code hashes.
+  USDT and WETH are independently listed assets. Their issuer code and listing transactions are outside this
+  protocol bytecode proof. Runtime attach still checks non-empty code and the EntityRegistry deployment origin.
+  The separate Sourcify submission mode expects a faucet-token deployment record and the older combined compiler
+  build-info layout.
 - Evidence record (public data only) under `docs/evidence/<name>/`: SHA, clean-tree proof, artifact digests,
   chainId, deploy transaction hashes, addresses, `runtimeCodeHash` or Sourcify result, approving owner message
   reference. No keys, tokens, secret RPC URLs.
@@ -413,7 +422,7 @@ real-clock disputes on controlled EVM and native TRON chains (todo.md blockers 1
 |---|---|
 | Unsigned deployment packet / hardware signing for EVM | All stack CREATEs, binding and listing digests available. Signed Foundation Hankos and hardware signing **[open]** |
 | Foundation board hardening after genesis (M-of-N, TRON) | **[open]** |
-| EVM on-chain bytecode comparison without the `ERC20Mock` target | **[open]** `verify-public-stack.ts` |
+| EVM on-chain bytecode comparison | **[code]** Read-only protocol verification above. Mainnet receipts and comparison output are pending deployment. |
 | Root-free service secret loading, preparation/activation permission split | **[open]** ([deployment.md](deployment.md)) |
 | Store restore drill on mainnet-format data, monitoring thresholds for mainnet, rollback target | **[open]** |
 | Production activation | **[open]** Public RPC preflight passed. Signing, deployment and canary receipts are pending. |

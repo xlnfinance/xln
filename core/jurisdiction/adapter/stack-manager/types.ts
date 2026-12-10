@@ -63,6 +63,11 @@ export type JurisdictionStackManifest = Readonly<{
   }>;
 }>;
 
+/** CREATE receipts and constructor inputs for the eight protocol contracts. External assets are listed separately. */
+export type StackProtocolManifest = Pick<JurisdictionStackManifest,
+  'chainId' | 'deployer' | 'foundationRecipient' | 'contracts' | 'entityRegistryDeploymentBlock'
+> & { evmContracts: Readonly<Record<StackContractName, StackContractDeployment>> };
+
 type StackPublicationResult =
   | Readonly<{ status: 'not_requested'; scope: 'local' }>
   | Readonly<{

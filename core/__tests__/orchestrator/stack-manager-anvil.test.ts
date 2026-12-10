@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { JsonRpcProvider, Wallet, getBytes } from 'ethers';
+import { ContractFactory, JsonRpcProvider, Wallet, getBytes, keccak256 } from 'ethers';
 import { copyFile, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { deployJurisdictionStack } from '../../jurisdiction/adapter/stack-manager/deploy';
+import { buildStackManagerChildEnv, deployJurisdictionStack } from '../../jurisdiction/adapter/stack-manager/deploy';
 import { decodeDeployJurisdictionStackRequest } from '../../jurisdiction/adapter/stack-manager/validation';
 import { validateJurisdictionsDataValue } from '../../jurisdiction/adapter/kernel/jurisdiction-loader';
 import { readCompilerBytecodeEvidence } from '../../jurisdiction/adapter/stack-manager/compiler-bytecode';
@@ -17,6 +17,7 @@ const reservePort = async (): Promise<number> => {
   const reservation = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('reserved') });
   const port = reservation.port;
   await reservation.stop(true);
+  if (port === undefined) throw new Error('ANVIL_TEST_PORT_MISSING');
   return port;
 };
 
@@ -35,6 +36,20 @@ const waitForAnvil = async (rpcUrl: string): Promise<void> => {
     await Bun.sleep(25);
   }
   throw new Error('STACK_MANAGER_ANVIL_START_TIMEOUT');
+};
+
+const startAnvil = async () => {
+  const anvil = Bun.which('anvil');
+  if (!anvil) throw new Error('ANVIL_BINARY_REQUIRED');
+  const port = await reservePort();
+  const rpcUrl = `http://127.0.0.1:${port}`;
+  const child = Bun.spawn([
+    anvil, '--host', '127.0.0.1', '--port', String(port), '--chain-id', '31337',
+    '--block-gas-limit', '60000000', '--code-size-limit', '65536', '--silent',
+  ], { stdout: 'ignore', stderr: 'pipe' });
+  anvilProcesses.push(child);
+  await waitForAnvil(rpcUrl);
+  return { port, rpcUrl };
 };
 
 afterEach(async () => {
@@ -68,17 +83,100 @@ describe('Stack Manager real Anvil deployment', () => {
     }
   });
 
+  test('release CLI matches all protocol bytes with two pre-existing external token contracts', async () => {
+    const { rpcUrl } = await startAnvil();
+    const directory = await mkdtemp(join(tmpdir(), 'xln-release-bytecode-'));
+    const path = join(directory, 'deployment.json');
+    const provider = new JsonRpcProvider(rpcUrl);
+    try {
+      const signer = await provider.getSigner();
+      // Two independent external EVM deployments. Their token bytecode is outside the protocol proof.
+      const stableArtifact = JSON.parse(await readFile(new URL(
+        '../../../jurisdictions/artifacts/solidity/ERC20Mock.sol/ERC20Mock.json', import.meta.url,
+      ), 'utf8'));
+      const stable = await new ContractFactory(stableArtifact.abi, stableArtifact.bytecode, signer)
+        .deploy('Existing test USDT', 'USDT', 6, 1000n);
+      await stable.waitForDeployment();
+      const stablecoinAddress = await stable.getAddress();
+      const wrappedArtifact = JSON.parse(await readFile(new URL('../../../jurisdictions/external/weth9.json', import.meta.url), 'utf8'));
+      const wrapped = await new ContractFactory(wrappedArtifact.abi, wrappedArtifact.bytecode, signer).deploy();
+      await wrapped.waitForDeployment();
+      const wrappedAddress = await wrapped.getAddress();
+      await (await signer.sendTransaction({ to: wrappedAddress, value: 1n })).wait();
+      const deploy = Bun.spawn(['bunx', 'hardhat', 'run', '--no-compile', 'scripts/deploy-stack.cjs', '--network', 'stack-manager'], {
+        cwd: new URL('../../../jurisdictions', import.meta.url).pathname,
+        env: {
+          ...buildStackManagerChildEnv({
+            rpcUrl, chainId: 31337, signerPrivateKeyHex: ANVIL_PRIVATE_KEY,
+            foundationRecipient: signer.address, stablecoinAddress, deployTestStablecoin: false, outputPath: path,
+          }),
+          XLN_WRAPPED_NATIVE_ADDRESS: wrappedAddress,
+        },
+        stdout: 'ignore', stderr: 'inherit',
+      });
+      expect(await deploy.exited).toBe(0);
+      const manifest = JSON.parse(await readFile(path, 'utf8'));
+      expect(manifest.evmContracts.stablecoin).toBeUndefined();
+      expect(manifest.registeredTokens.WETH.address).toBe(wrappedAddress);
+      const verify = async () => {
+        const child = Bun.spawn([process.execPath, 'jurisdictions/scripts/verify/verify-public-stack.ts',
+          '--bytecode-only', '--confirmations=1', `--deployment=${path}`, `--rpc=${rpcUrl}`], {
+          cwd: new URL('../../../', import.meta.url).pathname, stdout: 'pipe', stderr: 'pipe',
+        });
+        const [code, stdout, stderr] = await Promise.all([
+          child.exited, new Response(child.stdout).text(), new Response(child.stderr).text(),
+        ]);
+        return { code, stdout, stderr };
+      };
+      const success = await verify();
+      expect(success.stderr).toBe('');
+      expect(success.code).toBe(0);
+      const proof = JSON.parse(success.stdout);
+      expect(proof.kind).toBe('EVM_PROTOCOL_DEPLOYMENT_BYTECODE');
+      expect(proof.contracts).toHaveLength(8);
+      for (const contract of proof.contracts) {
+        expect(contract.runtimeCodeHash).toBe(keccak256(await provider.getCode(contract.address, contract.deploymentBlock)));
+      }
+      expect(proof.observedBlock.hash).toBe((await provider.getBlock(proof.observedBlock.number))?.hash);
+      const originalManifest = JSON.stringify(manifest);
+      const originalRecipient = manifest.foundationRecipient;
+      // A wrong Foundation recipient changes only a constructor immutable.
+      manifest.foundationRecipient = wrappedAddress;
+      await writeFile(path, JSON.stringify(manifest));
+      const bad = await verify();
+      expect(bad.code).not.toBe(0);
+      expect(bad.stderr).toContain('STACK_MANAGER_BYTECODE_MISMATCH:entityRegistry:');
+      // An authentic second copy passes its own bytecode check. The Registry still links the original HankoVerifier.
+      manifest.foundationRecipient = originalRecipient;
+      const library = JSON.parse(await readFile(new URL(
+        '../../../jurisdictions/artifacts/solidity/HankoVerifier.sol/HankoVerifier.json', import.meta.url,
+      ), 'utf8'));
+      const replacement = await new ContractFactory(library.abi, library.bytecode, signer).deploy();
+      const receipt = await replacement.deploymentTransaction()!.wait();
+      manifest.contracts.hankoVerifier = await replacement.getAddress();
+      manifest.evmContracts.hankoVerifier = {
+        address: manifest.contracts.hankoVerifier, deploymentBlock: receipt!.blockNumber, transactionHash: receipt!.hash,
+      };
+      await writeFile(path, JSON.stringify(manifest));
+      const mislinked = await verify();
+      expect(mislinked.code).not.toBe(0);
+      expect(mislinked.stderr).toContain('STACK_MANAGER_BYTECODE_MISMATCH:entityRegistry:');
+
+      // The deployment block still matches if bytes change later on this isolated test node.
+      await writeFile(path, originalManifest);
+      await provider.send('anvil_setCode', [manifest.contracts.depository, '0x00']);
+      await provider.send('evm_mine', []);
+      const changed = await verify();
+      expect(changed.code).not.toBe(0);
+      expect(changed.stderr).toContain('VERIFY_OBSERVED_BYTECODE_MISMATCH:depository');
+    } finally {
+      provider.destroy();
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 180_000);
+
   test('deploys, verifies, and persists the canonical V1 stack', async () => {
-    const anvil = Bun.which('anvil');
-    if (!anvil) throw new Error('ANVIL_BINARY_REQUIRED');
-    const port = await reservePort();
-    const rpcUrl = `http://127.0.0.1:${port}`;
-    const child = Bun.spawn([
-      anvil, '--host', '127.0.0.1', '--port', String(port), '--chain-id', '31337',
-      '--block-gas-limit', '60000000', '--code-size-limit', '65536', '--silent',
-    ], { stdout: 'ignore', stderr: 'pipe' });
-    anvilProcesses.push(child);
-    await waitForAnvil(rpcUrl);
+    const { port, rpcUrl } = await startAnvil();
 
     const directory = await mkdtemp(join(tmpdir(), 'xln-stack-manager-anvil-'));
     const path = join(directory, 'jurisdictions.json');
