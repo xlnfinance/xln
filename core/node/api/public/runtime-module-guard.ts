@@ -1,5 +1,7 @@
 import type { XLNModule } from './runtime-module';
 
+const hasOwn = Object.prototype.hasOwnProperty;
+
 const REQUIRED_BOOTSTRAP_FUNCTIONS = [
   'main',
   'processRuntime',
@@ -12,10 +14,14 @@ const REQUIRED_BOOTSTRAP_FUNCTIONS = [
 ] as const satisfies readonly (keyof XLNModule)[];
 
 export function isXLNModuleLoaded(module: unknown): module is XLNModule {
-  if (typeof module !== 'object' || module === null) return false;
+  if (typeof module !== 'object' || module === null || Array.isArray(module)) return false;
 
   const candidate = module as Record<string, unknown>;
-  return REQUIRED_BOOTSTRAP_FUNCTIONS.every(
-    (exportName) => typeof candidate[exportName] === 'function',
-  );
+  try {
+    return REQUIRED_BOOTSTRAP_FUNCTIONS.every(
+      (exportName) => hasOwn.call(candidate, exportName) && typeof candidate[exportName] === 'function',
+    );
+  } catch {
+    return false;
+  }
 }
