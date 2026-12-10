@@ -183,6 +183,7 @@ const assertBrowserReport = (path: string, repoRoot: string, tests: readonly str
 // not dev fail-fast) run against the exact built release bytes.
 const ARTIFACT_TESTS = new Set([
   'e2e-production-wallet.spec.ts',
+  'e2e-ledger-entry.spec.ts',
   'e2e-hub-outage-exit.spec.ts',
   'e2e-hub-outage-payout.spec.ts',
 ]);
@@ -302,8 +303,10 @@ export const runWalletBrowserGate = async (input: WalletGate): Promise<void> => 
   await waitForService(server, `${origin}/api/jurisdictions`);
   if (artifactDir !== undefined) {
     const hash = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+    const prefix = tests[0] === 'e2e-ledger-entry.spec.ts' ? 'ui2/' : '';
     const files = await Promise.all(
-      ['index.html', 'runtime.js', 'account-worker.js'].map(async path => {
+      ['index.html', 'runtime.js', 'account-worker.js'].map(async file => {
+        const path = prefix + file;
         const artifact = readFileSync(join(artifactDir, path));
         const response = await fetch(`${origin}/${path}`, { signal: AbortSignal.timeout(10_000) });
         const servedHash = hash(new Uint8Array(await response.arrayBuffer()));

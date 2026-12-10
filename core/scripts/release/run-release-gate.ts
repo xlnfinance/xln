@@ -212,6 +212,11 @@ const reactWalletE2eSteps: GateStep[] = (
         'bun run stand:run --reason react-production --timeout-ms 240000 -- bun run prod:smoke:local',
       timeoutMs: 300_000,
     },
+    {
+      name: 'Ledger release archive E2E',
+      command: 'bun run stand:run --reason ledger-release-archive --timeout-ms 240000 -- bash scripts/deployment/test-ledger-archive.sh',
+      timeoutMs: 300_000,
+    },
   ]);
 
 const svelteWalletE2eSteps: GateStep[] = (
