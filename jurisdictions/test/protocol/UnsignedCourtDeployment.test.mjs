@@ -1,7 +1,11 @@
 import { expect } from 'chai';
 import { rejects } from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import hre from 'hardhat';
 import deployment from '../../scripts/deployment/prepare-court-deployment.cjs';
 
@@ -43,5 +47,84 @@ describe('unsigned first CREATE of the canonical EVM stack', function () {
     for (const change of [{ chainId: '0' }, { nonce: '-1' }, { from: ethers.ZeroAddress }]) {
       await rejects(deployment.prepareCourtDeployment({ ...inputs, ...change }));
     }
+  });
+});
+
+describe('unsigned EVM deployment through the Foundation registry', function () {
+  const cli = fileURLToPath(new URL('../../scripts/deployment/prepare-court-deployment.cjs', import.meta.url));
+  for (const custom of [false, true]) {
+    it(`matches three actual CREATEs and the installed ${custom ? 'weighted' : 'default'} Foundation board`, async () => {
+      const [deployer, recipient, secondMember] = await ethers.getSigners();
+      const from = deployer.address;
+      const nonce = await deployer.getNonce();
+      const board = custom
+        ? { entityIds: [recipient.address, secondMember.address], votingThreshold: 3,
+            votingPowers: [2, 1], boardChangeDelay: 7, controlChangeDelay: 11, dividendChangeDelay: 13 }
+        : { entityIds: [recipient.address], votingThreshold: 1,
+            votingPowers: [1], boardChangeDelay: 0, controlChangeDelay: 0, dividendChangeDelay: 0 };
+      const dir = mkdtempSync(join(tmpdir(), 'xln-unsigned-board-'));
+      let packet;
+      try {
+        const args = [cli, '--chain-id', '31337', '--from', from, '--nonce', String(nonce), '--foundation', recipient.address];
+        if (custom) {
+          const boardFile = join(dir, 'board.json');
+          writeFileSync(boardFile, JSON.stringify(board));
+          args.push('--foundation-board', boardFile);
+        }
+        // No node URL or signing key; even an ambient deployment board cannot override the draft.
+        packet = JSON.parse(execFileSync(process.execPath, args, {
+          env: { XLN_FOUNDATION_BOARD_JSON: 'invalid ambient board' }, encoding: 'utf8',
+        }));
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+      const boardBytes = ethers.AbiCoder.defaultAbiCoder().encode(
+        ['tuple(uint16,bytes32[],uint16[],uint32,uint32,uint32)'], [[
+          board.votingThreshold, board.entityIds.map(id => ethers.zeroPadValue(id, 32)), board.votingPowers,
+          board.boardChangeDelay, board.controlChangeDelay, board.dividendChangeDelay,
+        ]]);
+      const hash = ethers.keccak256(boardBytes);
+      expect(packet.scope).to.equal('first_three_evm_creates');
+      expect(packet.genesis.foundationRecipient).to.equal(recipient.address);
+      expect(packet.genesis.boardHash).to.equal(hash);
+      expect(packet.drafts).to.have.length(3);
+      const court = await (await ethers.getContractFactory('Court', deployer)).deploy();
+      await court.waitForDeployment();
+      const verifier = await (await ethers.getContractFactory('HankoVerifier', deployer)).deploy();
+      await verifier.waitForDeployment();
+      const factory = await ethers.getContractFactory('EntityRegistry', {
+        libraries: { HankoVerifier: await verifier.getAddress() }, signer: deployer,
+      });
+      const registry = await factory.deploy(recipient.address, boardBytes);
+      await registry.waitForDeployment();
+
+      for (const [index, contract] of [court, verifier, registry].entries()) {
+        const draft = packet.drafts[index];
+        const tx = contract.deploymentTransaction();
+        expect(draft.transaction).to.deep.equal({
+          type: '0x2', chainId: ethers.toQuantity(tx.chainId), nonce: ethers.toQuantity(nonce + index),
+          from: tx.from, to: tx.to, value: ethers.toQuantity(tx.value), data: tx.data,
+        });
+        expect(tx.nonce).to.equal(nonce + index);
+        expect(draft.initCodeKeccak256).to.equal(ethers.keccak256(tx.data));
+        expect(draft.predictedAddress).to.equal(await contract.getAddress());
+        expect(await ethers.provider.getCode(draft.predictedAddress)).not.to.equal('0x');
+        expect(draft.gasQuote).to.equal(null);
+      }
+      const foundationId = ethers.toBeHex(await registry.FOUNDATION_ENTITY(), 32);
+      expect(await registry.foundationDeployer()).to.equal(recipient.address);
+      expect((await registry.getEntityInfo(foundationId)).currentBoardHash).to.equal(hash);
+      expect(await registry.committedBoards(hash)).to.equal(true);
+      expect(await registry.committedBoardChangeDelay(hash)).to.equal(BigInt(board.boardChangeDelay));
+      expect(await registry.shareDepository()).to.equal(ethers.ZeroAddress);
+    });
+  }
+
+  it('refuses unusable genesis authority and overflow of the third CREATE nonce', async () => {
+    const inputs = { chainId: 31337, from: sender, nonce: 0, foundation: sender };
+    for (const change of [
+      { foundation: ethers.ZeroAddress }, { boardJson: '' }, { nonce: (1n << 64n) - 3n },
+      { boardJson: JSON.stringify({ entityIds: [sender], votingPowers: [1], votingThreshold: 2 }) },
+    ]) await rejects(deployment.prepareFoundationDeployments({ ...inputs, ...change }));
   });
 });

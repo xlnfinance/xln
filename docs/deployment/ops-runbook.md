@@ -190,8 +190,8 @@ Run this command on its own. It exits before the orchestrator starts its runtime
   artifact digests ([deployment.md](deployment.md)). [AGENTS.md](../../AGENTS.md) delegates preparation (unsigned
   packet, cost); real-funds signing stays with the owner.
 - What the code can do **[code]**: `deploy-chain-matrix.cjs` and `jurisdictions/hardhat.config.ts` read the deployer
-  as a raw 32-byte hex key from `DEPLOYER_PRIVATE_KEY`. The offline draft below covers the first EVM CREATE,
-  the Court library. Full-graph unsigned EVM export, hardware signing and KMS integration are **[open]**.
+  as a raw 32-byte hex key from `DEPLOYER_PRIVATE_KEY`. The offline draft covers the first three EVM CREATEs through
+  EntityRegistry. Full-graph unsigned EVM export, hardware signing and KMS integration are **[open]**.
   TRON has an offline builder (`prepareTronContract`, optional TAPOS header), but no CLI flag exposes it.
 - Prepare the first EVM transaction using the compiled Hardhat Court artifact. Supply the intended chain ID,
   the owner's public EOA and its reserved transaction nonce. The command prints JSON to stdout and works offline.
@@ -205,6 +205,14 @@ Run this command on its own. It exits before the orchestrator starts its runtime
   Review the artifact SHA-256, init-code Keccak-256 and predicted CREATE address. Court has no constructor
   arguments or allocation of Foundation authority. The draft carries zero value and `gasQuote: null`.
   Gas limit, max fee and priority fee need a fresh quote before signing. The full deploy script starts at Court.
+- To prepare the three consecutive CREATEs (Court, HankoVerifier, EntityRegistry), add
+  `--foundation "$PUBLIC_FOUNDATION"` to the same command and reserve all three consecutive nonces. Optionally supply
+  `--foundation-board /path/to/public-board.json` with the same fields as `XLN_FOUNDATION_BOARD_JSON`.
+  Without that flag the draft encodes the recipient's 1-of-1 board. Review the public recipient,
+  board members, weights, threshold, delays, board hash, library address and all three init-code hashes.
+  The recipient also holds the one-time authority to bind the first share Depository. The current live
+  script sends that binding from the deployer. A distinct recipient requires its own binding step.
+  This packet ends before ClauseEvaluator, Depository libraries, Depository, binding and token listings.
 - Enter the key without argv, history or files in the repo, and drop it afterwards:
 
   ```bash

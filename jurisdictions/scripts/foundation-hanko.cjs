@@ -60,8 +60,8 @@ const normalizeBoardMemberId = (ethers, rawId) => {
   return padded;
 };
 
-const parseFoundationBoardSpec = (ethers, defaultRecipient) => {
-  const raw = String(process.env.XLN_FOUNDATION_BOARD_JSON || '').trim();
+const parseFoundationBoardSpec = (ethers, defaultRecipient, boardJson = process.env.XLN_FOUNDATION_BOARD_JSON) => {
+  const raw = String(boardJson || '').trim();
   if (!raw) {
     return {
       votingThreshold: 1,
