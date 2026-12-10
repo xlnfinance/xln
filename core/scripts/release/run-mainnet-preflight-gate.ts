@@ -10,6 +10,7 @@ import {
 
 import { assertMinDiskFree, getMinDiskFreeBytes } from '../../support/storage-monitor';
 import { MAINNET_GATE } from './mainnet-gate-constants';
+import { bindHealthToCandidate } from './candidate-health-binding';
 import {
   cleanupTestArtifactsBeforeRun,
   TEST_ARTIFACT_CLEANUP_DONE_ENV,
@@ -186,7 +187,10 @@ const main = async (): Promise<void> => {
     assertMinDiskFree();
   }
 
-  const steps = buildMainnetPreflightSteps(args);
+  // The live health step must describe this exact committed candidate, not merely a healthy stack.
+  const steps = buildMainnetPreflightSteps(args).map(step =>
+    step.category === 'health' ? { ...step, command: bindHealthToCandidate(step.command, gitHead) } : step,
+  );
   const report = {
     verdict: args.dryRun ? 'DRY_RUN' : 'RUNNING',
     startedAt: new Date().toISOString(),

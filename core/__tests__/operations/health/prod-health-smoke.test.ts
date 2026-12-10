@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { bindHealthToCandidate } from '../../../scripts/release/candidate-health-binding';
 import { isOperatorRequest } from '../../../node/orchestrator/hub/operator-access';
 
 import {
@@ -195,3 +196,68 @@ test('health capability file is read without creating, changing or accepting mal
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+const candidateSha = 'a'.repeat(40);
+const smokeAgainst = async (source: Record<string, unknown>, expectedSha: string): Promise<string> => {
+  const server = Bun.serve({
+    port: 0,
+    fetch: request => {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/api/debug/incidents') return Response.json({ ok: true, incidents: [] });
+      if (pathname === '/api/health') return Response.json({ coreOk: false, systemOk: false, source });
+      return new Response('', { status: 200 });
+    },
+  });
+  try {
+    const run = Bun.spawn(
+      ['sh', '-c', bindHealthToCandidate(`bun core/scripts/operations/production/prod-health-smoke.ts --url=http://127.0.0.1:${server.port}`, expectedSha)],
+      { cwd: process.cwd(), stdout: 'pipe', stderr: 'pipe' },
+    );
+    const [out, err] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
+    return `${out}${err}`;
+  } finally {
+    await server.stop(true);
+  }
+};
+
+test('the mainnet preflight health command carries the exact candidate SHA and refuses a malformed one', () => {
+  const command = bindHealthToCandidate('bun run prod:health:capped-testnet', candidateSha);
+  expect(command).toBe(
+    `XLN_EXPECTED_GIT_HEAD=${candidateSha} XLN_EXPECTED_CODE_HASH=${candidateSha} XLN_REQUIRE_SOURCE_MATCH=1 XLN_REQUIRE_CLEAN_SOURCE=1 bun run prod:health:capped-testnet`,
+  );
+  for (const bad of ['', 'main', 'abc123', `${candidateSha}0`, candidateSha.toUpperCase()]) {
+    expect(() => bindHealthToCandidate('x', bad)).toThrow('MAINNET_PREFLIGHT_CANDIDATE_SHA_INVALID');
+  }
+});
+
+test('the preflight plan binds its health step to the checked-out candidate commit', async () => {
+  const head = Bun.spawnSync(['git', 'rev-parse', 'HEAD']).stdout.toString().trim();
+  const dir = mkdtempSync(join(tmpdir(), 'xln-preflight-plan-'));
+  try {
+    const plan = Bun.spawn(
+      ['bun', 'core/scripts/release/run-mainnet-preflight-gate.ts', '--dry-run', '--allow-dirty', '--out', join(dir, 'plan.json')],
+      { cwd: process.cwd(), stdout: 'pipe', stderr: 'pipe' },
+    );
+    const [out] = await Promise.all([new Response(plan.stdout).text(), plan.exited]);
+    const health = out.split('\n').find(line => line.includes('prod:health:capped-testnet')) ?? '';
+    expect(health).toContain(`XLN_EXPECTED_GIT_HEAD=${head}`);
+    expect(health).toContain(`XLN_EXPECTED_CODE_HASH=${head}`);
+    expect(health).toContain('XLN_REQUIRE_CLEAN_SOURCE=1');
+    expect(health).toContain('XLN_REQUIRE_SOURCE_MATCH=1');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test('a healthy-looking stack on another or dirty checkout is refused by the bound health command', async () => {
+  const stale = await smokeAgainst({ gitHead: 'b'.repeat(40), codeHash: 'b'.repeat(40), dirty: false }, candidateSha);
+  expect(stale).toContain(`DEPLOYED_GIT_HEAD_MISMATCH:expected=${candidateSha}:actual=${'b'.repeat(40)}`);
+  expect(stale).toContain('DEPLOYED_CODE_HASH_MISMATCH');
+  const dirty = await smokeAgainst({ gitHead: candidateSha, codeHash: `${candidateSha}-dirty`, dirty: true }, candidateSha);
+  expect(dirty).toContain('DEPLOYED_SOURCE_DIRTY:true');
+  expect(dirty).toContain('DEPLOYED_CODE_HASH_MISMATCH');
+  // The exact clean candidate passes the source stage and is then judged on health itself.
+  const exact = await smokeAgainst({ gitHead: candidateSha, codeHash: candidateSha, dirty: false }, candidateSha);
+  expect(exact).not.toContain('DEPLOYED_');
+  expect(exact).toContain('health.coreOk is not true');
+}, 60_000);
