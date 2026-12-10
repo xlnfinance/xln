@@ -39,8 +39,16 @@ export const batchOpCount = (batch: JBatch): number =>
   batch.revealSecrets.length +
   batch.hashLadderRegistrations.length;
 
+const assertNonNegativeSafeInt = (value: unknown, label: string): number => {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`J_BATCH_LIMIT_INVALID: ${label} must be a non-negative safe integer`);
+  }
+  return value;
+};
+
 export const requireBatchRoom = (batch: JBatch, operation: string, addedOps = 1): void => {
-  const nextSize = batchOpCount(batch) + Math.max(0, addedOps);
+  const validatedAdded = assertNonNegativeSafeInt(addedOps, `${operation}.addedOps`);
+  const nextSize = batchOpCount(batch) + validatedAdded;
   if (nextSize <= J_BATCH_CONTRACT_LIMITS.maxTotalOps) return;
   throw new Error(
     `J_BATCH_LIMIT_EXCEEDED: ${operation} would exceed total ops ` +
@@ -49,8 +57,11 @@ export const requireBatchRoom = (batch: JBatch, operation: string, addedOps = 1)
 };
 
 export const requireArrayRoom = (name: string, current: number, added: number, max: number): void => {
-  const next = current + Math.max(0, added);
-  if (next > max) throw new Error(`J_BATCH_LIMIT_EXCEEDED: ${name} ${next}/${max}`);
+  const validatedCurrent = assertNonNegativeSafeInt(current, `${name}.current`);
+  const validatedAdded = assertNonNegativeSafeInt(added, `${name}.added`);
+  const validatedMax = assertNonNegativeSafeInt(max, `${name}.max`);
+  const next = validatedCurrent + validatedAdded;
+  if (next > validatedMax) throw new Error(`J_BATCH_LIMIT_EXCEEDED: ${name} ${next}/${validatedMax}`);
 };
 
 const getTopLevelLimitIssue = (batch: JBatch): string | null => {
@@ -68,19 +79,35 @@ const getTopLevelLimitIssue = (batch: JBatch): string | null => {
 };
 
 const getCollateralLimitIssue = (batch: JBatch): string | null => {
-  for (const [index, operation] of batch.reserveToCollateral.entries()) {
-    if (operation.tokenId <= 0 || !Number.isSafeInteger(operation.tokenId)) {
+  let count = 0;
+  for (let index = 0; index < batch.reserveToCollateral.length; index += 1) {
+    if (!(index in batch.reserveToCollateral)) {
+      return `reserveToCollateral[${index}] must not be sparse`;
+    }
+    const operation = batch.reserveToCollateral[index];
+    if (!operation || typeof operation !== 'object') {
+      return `reserveToCollateral[${index}] must be an object`;
+    }
+    if (typeof operation.tokenId !== 'number' || !Number.isSafeInteger(operation.tokenId) || operation.tokenId <= 0) {
       return `reserveToCollateral[${index}].tokenId must be a positive safe integer`;
     }
-    if (operation.pairs.length === 0) return `reserveToCollateral[${index}].pairs must not be empty`;
-    if (operation.pairs.some(pair => pair.amount <= 0n)) {
-      return `reserveToCollateral[${index}].pairs amounts must be positive`;
+    if (!Array.isArray(operation.pairs) || operation.pairs.length === 0) {
+      return `reserveToCollateral[${index}].pairs must not be empty`;
     }
     if (operation.pairs.length > J_BATCH_CONTRACT_LIMITS.maxReserveToCollateralPairs) {
       return `reserveToCollateral[${index}].pairs ${operation.pairs.length}/${J_BATCH_CONTRACT_LIMITS.maxReserveToCollateralPairs}`;
     }
+    for (let pairIndex = 0; pairIndex < operation.pairs.length; pairIndex += 1) {
+      if (!(pairIndex in operation.pairs)) {
+        return `reserveToCollateral[${index}].pairs[${pairIndex}] must not be sparse`;
+      }
+      const pair = operation.pairs[pairIndex];
+      if (!pair || typeof pair !== 'object' || typeof pair.amount !== 'bigint' || pair.amount <= 0n) {
+        return `reserveToCollateral[${index}].pairs amounts must be positive`;
+      }
+    }
+    count += operation.pairs.length;
   }
-  const count = batch.reserveToCollateral.reduce((sum, operation) => sum + operation.pairs.length, 0);
   return count > J_BATCH_CONTRACT_LIMITS.maxReserveToCollateralPairsTotal
     ? `reserveToCollateral.pairs total ${count}/${J_BATCH_CONTRACT_LIMITS.maxReserveToCollateralPairsTotal}`
     : null;
@@ -108,19 +135,42 @@ export const assertJBatchWithinContractLimits = (batch: JBatch, context = 'jBatc
 };
 
 export const encodedHexBytes = (value: string, label: string): number => {
-  if (!/^0x(?:[0-9a-fA-F]{2})*$/.test(value)) throw new Error(`J_DISPUTE_HEX_INVALID:${label}`);
+  if (typeof value !== 'string' || !/^0x(?:[0-9a-fA-F]{2})*$/.test(value)) {
+    throw new Error(`J_DISPUTE_HEX_INVALID:${label}`);
+  }
   return (value.length - 2) / 2;
 };
 
 const PROOF_BODY_PARAM = ethers.ParamType.from(PROOF_BODY_ABI);
 
-const assertOrderedProofTokens = (proofbody: ProofBodyStruct, context: string): void => {
-  for (let index = 1; index < proofbody.tokenIds.length; index += 1) {
-    const previous = proofbody.tokenIds[index - 1];
-    const current = proofbody.tokenIds[index];
-    if (previous === undefined || current === undefined || BigInt(previous) >= BigInt(current)) {
+const parseStrictTokenId = (raw: unknown, context: string, index: number): bigint => {
+  if (typeof raw === 'bigint') {
+    if (raw < 0n) throw new Error(`J_DISPUTE_PROOFBODY_TOKEN_ORDER_INVALID:${context}:${index}`);
+    return raw;
+  }
+  if (typeof raw === 'number') {
+    if (!Number.isSafeInteger(raw) || raw < 0) {
       throw new Error(`J_DISPUTE_PROOFBODY_TOKEN_ORDER_INVALID:${context}:${index}`);
     }
+    return BigInt(raw);
+  }
+  if (typeof raw === 'string' && /^(?:0|[1-9][0-9]*)$/.test(raw)) {
+    return BigInt(raw);
+  }
+  throw new Error(`J_DISPUTE_PROOFBODY_TOKEN_ORDER_INVALID:${context}:${index}`);
+};
+
+const assertOrderedProofTokens = (proofbody: ProofBodyStruct, context: string): void => {
+  let previous: bigint | undefined;
+  for (let index = 0; index < proofbody.tokenIds.length; index += 1) {
+    if (!(index in proofbody.tokenIds)) {
+      throw new Error(`J_DISPUTE_PROOFBODY_TOKEN_ORDER_INVALID:${context}:${index}`);
+    }
+    const current = parseStrictTokenId(proofbody.tokenIds[index], context, index);
+    if (previous !== undefined && previous >= current) {
+      throw new Error(`J_DISPUTE_PROOFBODY_TOKEN_ORDER_INVALID:${context}:${index}`);
+    }
+    previous = current;
   }
 };
 
@@ -150,10 +200,16 @@ export const assertDisputeArgumentsWithinContractLimits = (
   argumentsHex: readonly string[],
   context: string,
 ): void => {
-  const total = argumentsHex.reduce(
-    (sum, value, index) => sum + encodedHexBytes(value, `${context}[${index}]`),
-    0,
-  );
+  if (!Array.isArray(argumentsHex)) {
+    throw new Error(`J_DISPUTE_HEX_INVALID:${context}`);
+  }
+  let total = 0;
+  for (let index = 0; index < argumentsHex.length; index += 1) {
+    if (!(index in argumentsHex)) {
+      throw new Error(`J_DISPUTE_HEX_INVALID:${context}[${index}]`);
+    }
+    total += encodedHexBytes(argumentsHex[index] as string, `${context}[${index}]`);
+  }
   if (total > J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes) {
     throw new Error(`J_DISPUTE_ARGUMENT_BYTES_EXCEEDED:${context}:${total}/${J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes}`);
   }
