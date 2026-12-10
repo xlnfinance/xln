@@ -386,3 +386,54 @@ describe('swap net authorization', () => {
     });
   });
 });
+
+describe('swap-net-authorization runtime guards', () => {
+  test('rejects non-bigint wantAmount, non-boolean closesRemainder, null offer, and non-bigint remainder amounts', () => {
+    expect(() => deriveSwapNetAuthorization('100' as unknown as bigint, 100)).toThrow(
+      'SWAP_NET_AUTH_WANT_INVALID',
+    );
+    expect(() =>
+      deriveSwapFillPolicyFee(
+        null as unknown as { giveAmount: bigint; wantAmount: bigint },
+        10n,
+        10n,
+        100,
+        false,
+      ),
+    ).toThrow('SWAP_NET_AUTH_OFFER_AMOUNT_INVALID');
+    expect(() =>
+      deriveSwapFillPolicyFee(
+        { giveAmount: 100n, wantAmount: 100n },
+        50n,
+        100n,
+        100,
+        'false' as unknown as boolean,
+      ),
+    ).toThrow('SWAP_NET_AUTH_CLOSES_REMAINDER_INVALID');
+    expect(() =>
+      assertSwapNetAuthorization(
+        { giveAmount: 100n, wantAmount: 100n, maxFee: 10n, minNetReceive: 90n },
+        50n,
+        100n,
+        10n,
+        'false' as unknown as boolean,
+      ),
+    ).toThrow('SWAP_NET_AUTH_CLOSES_REMAINDER_INVALID');
+    expect(() =>
+      assertSwapNetAuthorization(
+        null as unknown as { giveAmount: bigint; wantAmount: bigint; maxFee: bigint; minNetReceive: bigint },
+        10n,
+        10n,
+        1n,
+        false,
+      ),
+    ).toThrow('SWAP_NET_AUTH_OFFER_AMOUNT_INVALID');
+    expect(() =>
+      requantizeSwapNetAuthorization(
+        { giveAmount: 100n, wantAmount: 100n, maxFee: 10n, minNetReceive: 90n },
+        '50' as unknown as bigint,
+        50n,
+      ),
+    ).toThrow('SWAP_NET_AUTH_REMAINDER_INVALID');
+  });
+});

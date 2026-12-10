@@ -36,6 +36,9 @@ const ceilDivide = (numerator: bigint, denominator: bigint): bigint =>
   (numerator + denominator - 1n) / denominator;
 
 const assertOfferAuthorization = (offer: SwapNetAuthorizedOffer): void => {
+  if (!offer || typeof offer !== 'object') {
+    rejectSwapNetAuthorization('SWAP_NET_AUTH_OFFER_AMOUNT_INVALID');
+  }
   if (
     typeof offer.giveAmount !== 'bigint' ||
     typeof offer.wantAmount !== 'bigint' ||
@@ -60,7 +63,9 @@ export const deriveSwapNetAuthorization = (
   wantAmount: bigint,
   bps: number,
 ): SwapNetAuthorization => {
-  if (wantAmount <= 0n) rejectSwapNetAuthorization('SWAP_NET_AUTH_WANT_INVALID');
+  if (typeof wantAmount !== 'bigint' || wantAmount <= 0n) {
+    rejectSwapNetAuthorization('SWAP_NET_AUTH_WANT_INVALID');
+  }
   if (!Number.isSafeInteger(bps) || bps < 0 || bps > 10_000) {
     rejectSwapNetAuthorization('SWAP_NET_AUTH_BPS_INVALID');
   }
@@ -109,6 +114,12 @@ export const deriveSwapFillPolicyFee = (
   bps: number,
   closesRemainder: boolean,
 ): bigint => {
+  if (!offer || typeof offer !== 'object') {
+    rejectSwapNetAuthorization('SWAP_NET_AUTH_OFFER_AMOUNT_INVALID');
+  }
+  if (typeof closesRemainder !== 'boolean') {
+    rejectSwapNetAuthorization('SWAP_NET_AUTH_CLOSES_REMAINDER_INVALID');
+  }
   const policy = deriveSwapNetAuthorization(offer.wantAmount, bps);
   const authorizedPolicy = { ...offer, ...policy };
   assertOfferAuthorization(authorizedPolicy);
@@ -129,6 +140,9 @@ export const assertSwapNetAuthorization = (
   closesRemainder: boolean,
 ): void => {
   assertOfferAuthorization(offer);
+  if (typeof closesRemainder !== 'boolean') {
+    rejectSwapNetAuthorization('SWAP_NET_AUTH_CLOSES_REMAINDER_INVALID');
+  }
   if (typeof filledGive !== 'bigint' || filledGive < 0n || filledGive > offer.giveAmount) {
     rejectSwapNetAuthorization('SWAP_NET_AUTH_FILL_GIVE_INVALID');
   }
@@ -155,7 +169,13 @@ export const requantizeSwapNetAuthorization = (
   nextWantAmount: bigint,
 ): SwapNetAuthorization => {
   assertOfferAuthorization(offer);
-  if (nextGiveAmount <= 0n || nextGiveAmount > offer.giveAmount || nextWantAmount <= 0n) {
+  if (
+    typeof nextGiveAmount !== 'bigint' ||
+    typeof nextWantAmount !== 'bigint' ||
+    nextGiveAmount <= 0n ||
+    nextGiveAmount > offer.giveAmount ||
+    nextWantAmount <= 0n
+  ) {
     rejectSwapNetAuthorization('SWAP_NET_AUTH_REMAINDER_INVALID');
   }
   const removed = proRataAuthorization(offer, offer.giveAmount - nextGiveAmount);
