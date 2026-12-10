@@ -1,11 +1,15 @@
 # Night Work Plan (Single Handoff)
 
-- **Current SHA:** `359d59ba0` (`main`, `origin/main` pushed; clean release candidate ready for `xln.finance` public-testnet rollout)
-- **Last Green Command:** `bun run check && bun run frozen-core:check && bun test ./tests/frontend/{runtime,lending,swap,account,assets} && (cd ui && bun run check && bun test src) && bun run test:lending:fast && bun run test:dispute:fast && bun run test:recovery:fast && bun run test:notifications:fast && bun run test:cli && bun run security:audit-pack && bun run test:persistence:cli && bun run test:watchtower:smoke && bun run test:rpc-settlement` (`bun run check` 45/45, `frozen-core:check` UNCHANGED `0x4eccf449...`, frontend/ui units `269/269` + `232/232`, Playwright E2E `11/11` across `svelte-cross-lending`, `svelte-pay-swap`, `react-lending`, `test:lending:fast` `79/79`, `test:dispute:fast` `29/29`, `test:recovery:fast` `60/60`, `test:notifications:fast` `16/16`, `test:cli` `27/27`, `security:audit-pack` PASS, `test:persistence:cli` PASS, `test:watchtower:smoke` PASS, `test:rpc-settlement` PASS, `DisputeEntitlementParity.test.ts` `5/5` (`3072+168` states, `0` mismatches); `2/2` active audits `APPROVED`: Claude `claude-opus-5-5` + Gemini Pro, `0` P0/P1; Codex quota exhausted until Dec 12, 2026)
-- **First Red Command / Blocker:** `none` in xln core/wallets (`bun run check:brainvault` `78/81` on 18-core laptop: all 4 xln runtime/custody/reconnect files pass, 3 failures only in standalone `brainvault/tests/core.test.ts` assuming 32-core M3 Ultra / worker exit)
-- **Artifact Path:** [docs/night-work-plan.md](file:///Users/ra/xln/docs/night-work-plan.md)
-- **Next Single Command:** Deploy clean main checkout to `root@xln.finance` (`./scripts/deployment/deploy-platform.sh --remote root@xln.finance --frontend --fresh --production --reset-mesh`) and verify `prod:health:capped-testnet` + `prod:health:release`
-- **Remaining Final Gates:**
-  1. Off-laptop Mac Studio certification of `bun run gate:mainnet --include-soak --include-scale` (`test:e2e:full` `160/160`, native TRON 7-phase, 1h uninterrupted soak, `bench:radapter:hub100k:hot10k`) with durable evidence under `docs/evidence/`
-  2. `xln.finance` VPS upgrade (`8 vCPU / 32 GB NVMe`), mainnet rollout + ops runbook drill, and 3 real-clock live disputes (including offline-wallet watchtower defense) on controlled EVM + native TRON chains
-  3. Complete runtime exception taxonomy closure (`todo.md` #6), expanded `TS = Solidity` differential harness + Hanko/governance packets (#8), and 10 consecutive green GH Actions CI runs on `main` (#7)
+The release queue is [todo.md](../todo.md); this file carries only the six fields below.
+
+- **Current SHA:** `ba8c7614d` (`main`, 2026-12-10). The working tree is shared and dirty, so no clean-tree or release-candidate claim exists for this SHA. The previous handoff SHA `359d59ba0` is 16 commits behind.
+- **Last Green Command:** none on `ba8c7614d`. Last recorded results: `bun run check` 45/45, `frozen-core:check` unchanged (`0x4eccf449...`), fast lending/dispute/recovery/notification/CLI suites, `security:audit-pack`, `test:watchtower:smoke`, `test:rpc-settlement` at `359d59ba0`; `gate:release` 43/43, `check` 45/45, `security:audit-pack` and `DisputeGasAdmissionTest` 43/43 at `0e20b6cf7` (92 commits earlier, per todo.md). Neither set was re-run on this SHA.
+- **First Red Command / Blocker:** not measured on `ba8c7614d`. Last recorded: `bun run check:brainvault` 78/81 on the 18-core laptop (three failures only in standalone `brainvault/tests/core.test.ts`, which assumes 32 cores).
+- **Artifact Path:** [docs/deployment/ops-runbook.md](deployment/ops-runbook.md#mainnet-operations-real-funds) (network classes, signing authority, SHA/bytecode proof, recovery drill, open items).
+- **Next Single Command:** on the Mac Studio, from a clean checkout of the final pushed SHA: `bun run stand:status && bun run gate:mainnet` (the script already adds `--include-soak --include-scale`; never run it on the laptop). `deploy:prod*` resets public-testnet state and is not a mainnet step; the real-funds path is `deploy:mainnet` (non-destructive).
+- **Remaining Final Gates (todo.md numbers; it has no item 3):**
+  - #1 Off-laptop certification of `gate:mainnet` stages 5-10 with durable evidence under `docs/evidence/`.
+  - #2 Controlled EVM and native TRON testnets on the production server: three real-clock disputes and secured/unsecured exits on current bytecode.
+  - #4 `xln.finance` upgrade to 8 vCPU / 32 GB NVMe, deploy of the final green SHA, post-deploy `bun run prod:health:capped-testnet`.
+  - #5 Mainnet operations runbook drilled (open items listed in the runbook).
+  - #6, #7, #8 Runtime exception taxonomy closure, 10 consecutive green `main` CI runs, wider `TS = Solidity` differential harness plus Hanko/governance packets.</Content>

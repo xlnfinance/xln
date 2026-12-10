@@ -1,6 +1,10 @@
 # XLN Ops Runbook
 
-This runbook covers the production orchestrator surface exposed by `core/orchestrator/orchestrator.ts`.
+This runbook covers the production orchestrator surface exposed by `core/node/orchestrator/orchestrator.ts`.
+
+Scope: every section is public-testnet operations except [Mainnet operations](#mainnet-operations-real-funds),
+which is the only part that applies to real funds. `deploy:prod*` resets state and must never touch a funded
+network. Revision audited against code: `ba8c7614d` (static read; no deploy, transaction or drill was run).
 
 ## Health Endpoints
 
@@ -32,8 +36,8 @@ A missing/wrong capability remains an authorization failure, not permission to s
 
 Start `xln-server` with PM2 `--no-treekill --kill-timeout 60000`, as the canonical
 platform deploy does. The orchestrator owns child quiesce and termination; PM2's
-default tree signal races that sequence and its default1.6s grace preempts it.
-The current normal shutdown hierarchy requires up to50.15s. Existing parent-liveness
+default tree signal races that sequence and its default 1.6 s grace preempts it.
+The current normal shutdown hierarchy requires up to 50.15 s. Existing parent-liveness
 watches still close managed children when their exact parent disappears.
 
 [Actual normal and parent-crash drills](../evidence/pm2-runtime-shutdown-20261017/readme.md)
@@ -86,7 +90,7 @@ This is not a backend rollback procedure or authorization for mainnet activation
 
 ## Regenerating obsolete testnet stores
 
-The owner-authorized October17 recovery is recorded in
+The owner-authorized October 17 recovery is recorded in
 [public testnet evidence](../evidence/public-testnet-regeneration-20261017/readme.md).
 Its archived commands identify the exact namespaces and preservation guards; do not
 reuse a reset list against a different host without resolving its current owners.
@@ -111,6 +115,163 @@ reuse a reset list against a different host without resolving its current owners
 
 These steps regenerate obsolete testnet data. They are not the current-format
 checkpoint/WAL recovery drill or a rollback proof, and do not authorize a mainnet reset.
+
+## Mainnet operations (real funds)
+
+Evidence legend: **[code]** read in code at `ba8c7614d`; **[open]** no code path or no executed evidence.
+The release queue is [todo.md](../../todo.md) (blocker 5 is this drill); testnet evidence never authorizes
+real-funds activation.
+
+### 1. Network classes: 31337/31338 are not testnets
+
+| Class | chainId | Source |
+|---|---|---|
+| Local dev EVM | `31337` primary (Anvil/BrowserVM), `31338` second local EVM (second J in cross-J stands) | `DEV_CHAIN_IDS` in `core/jurisdiction/adapter/chain-ids.ts` |
+| Valueless public testnet | `11155111` Sepolia, `84532` Base Sepolia, `3448148188` TRON Nile | `VALUELESS_CHAIN_IDS` (same file) |
+| Real mainnet | Ethereum `1`, native TRON `728126428` | `profiles.mainnet` in `jurisdictions/scripts/deploy-chain-matrix.cjs` |
+
+Tempo Moderato (`42431`) has a finality row and a deployment file but is not in `VALUELESS_CHAIN_IDS`; code
+treats it as value-bearing (the conservative direction).
+
+| Behavior **[code]** | 31337 / 31338 | Sepolia / Base Sepolia / Nile | Ethereum 1 / TRON 728126428 |
+|---|---|---|---|
+| Confirmation depth (`rpc-finality.ts`) | 0 | 2 (EVM); TRON solidified head | 12 (EVM); TRON solidified head, non-zero depth rejected |
+| HTLC min timelock / enforcement reserve (`resolveHtlcTimingProfile`) | 10 s / 30 s | 300 s / 600 s | 300 s / 600 s; `assertSafeMainnetHtlcTiming` floors 120 s / 300 s apply only outside `VALUELESS_CHAIN_IDS` |
+| `Depository.mintToReserve`, `adminRegisterExternalToken` (`onlyLocalDevAdmin`) | allowed | revert `E2` | revert `E2`; tokens enter only through `EntityRegistry.foundationRegisterExternalToken` under a Foundation Hanko |
+| `debugFundReserves*`, `ERC20Mock` default tokens, `anvil_reset` | allowed | refused | refused (`LOCAL_ANVIL_RESET_CHAIN_FORBIDDEN` for reset) |
+| Public development key sponsors gas | yes (`sponsorsWithPublicDevKey`) | no | no |
+| Native server jurisdiction path | `SERVER_DEV_CHAIN_REQUIRES_EXPLICIT_LOCAL_MODE` | needs `entityRegistryDeploymentBlock` | needs `entityRegistryDeploymentBlock` |
+
+`31338` is an EVM simulator. Its unnamed catalog gets the TRON-flavoured token list, which is not evidence for
+the Tron Virtual Machine. Native TRON proof comes from `scripts/tron/native-stand.ts` (a real local java-tron
+node) and Nile, never from `31337/31338`. **[open]** No mainnet or native-TRON-mainnet transaction exists.
+
+### 2. Deploy surfaces
+
+- `bun run deploy:mainnet` = `deploy-platform.sh --remote root@xln.finance --push --frontend --mainnet --code-only`.
+  `--mainnet` (or `XLN_MAINNET=1`) forces production and code-only and exits with
+  `DEPLOY_MAINNET_RESET_FORBIDDEN` if `--fresh` or `--reset-mesh` is present. **[code]** It ships code and web
+  roots only; it deploys no contracts. It still uses root SSH, so the preparation/activation split described in
+  [deployment.md](deployment.md) is **[open]**.
+- `deploy:prod`, `deploy:prod:full`, `deploy:prod:fresh`, `deploy:prod:runtime`, `deploy:fresh` reset testnet
+  state. Never use them with real funds.
+- Contracts: `bun run deploy:chains:mainnet` (`deploy-chain-matrix.cjs --profile=mainnet --yes --write-jurisdictions`).
+  Without `--dry-run` the mainnet profile refuses to run unless `--yes` is present. **[code]**
+- Free, key-less preflight (checks `eth_chainId` equals the profile, USDT/wrapped-native code and decimals (6 for USDT/WTRX, 18 for WETH)):
+
+  ```bash
+  export ETH_MAINNET_RPC=https://<ethereum-rpc>      # slot name only; use your own endpoint
+  export TRON_MAINNET_RPC=https://<tron-jsonrpc>
+  cd jurisdictions && bun scripts/deploy-chain-matrix.cjs --profile=mainnet --dry-run
+  ```
+
+  **[open]** Not executed against real RPCs for this revision.
+
+### 3. Signing authority
+
+- Owner decision (2026-10-10): the owner signs Ethereum/TRON deployment transactions and approves exact
+  artifact digests ([deployment.md](deployment.md)). [AGENTS.md](../../AGENTS.md) delegates preparation (unsigned
+  packet, cost); real-funds signing stays with the owner.
+- What the code can do **[code]**: `deploy-chain-matrix.cjs` and `jurisdictions/hardhat.config.ts` read the deployer
+  as a raw 32-byte hex key from `DEPLOYER_PRIVATE_KEY`. EVM has no hardware-wallet, KMS or unsigned-packet export
+  path. TRON has an offline builder (`prepareTronContract`, optional TAPOS header), but no CLI flag exposes it.
+  So "owner signs locally" today means the owner runs the script on their own machine with the key in that one
+  process environment. A packet exporter is **[open]**.
+- Enter the key without argv, history or files in the repo, and drop it afterwards:
+
+  ```bash
+  read -rs DEPLOYER_PRIVATE_KEY && export DEPLOYER_PRIVATE_KEY
+  # ... run the reviewed deploy command ...
+  unset DEPLOYER_PRIVATE_KEY
+  ```
+
+- Foundation Entity #1 starts with `foundationRecipient = XLN_FOUNDATION_ADDRESS || deployer`
+  (`deploy-stack.cjs`), so by default the deployer EOA holds genesis Foundation authority (token listing).
+  Review the recipient or board (`XLN_FOUNDATION_SIGNER_KEYS`, `XLN_FOUNDATION_TOKEN_LISTING_HANKO_JSON`) before
+  signing. TRON signs listings with the deployer key as 1-of-1 board; M-of-N on TRON is **[open]**.
+- Runtime policy is the signing boundary; an HSM is optional custody, not a gate ([mainnet.md](../mainnet.md)).
+  Tower uses its own funded `XLN_WATCHTOWER_PRIVATE_KEY`, never a wallet mnemonic
+  ([watchtower-services.md](../watchtower-services.md)). Hub/MM keys derive from `XLN_MESH_ROOT_SEED`, which the orchestrator requires at startup (`requireMeshRootSeed`), so root-free production secret loading is **[open]**.
+- The BrainVault provisioning package (`public.json`, `release.json`, exporter) is design only: no exporter exists
+  in the tree.
+
+### 4. SHA and bytecode proof
+
+A candidate is one clean, pushed SHA. Run on the release host, not a laptop with other work in the tree:
+
+```bash
+git fetch origin && test -z "$(git status --porcelain)" && git rev-parse HEAD origin/main
+bun run stand:status
+bun run check
+bun run frozen-core:check            # read-only; never run frozen-core:approve
+bun run check:contract-artifact-drift
+bun run check:contract-artifact-reproducibility   # two independent checkouts; takes the stand lock
+bun run contracts:tron:compile && shasum -a 256 jurisdictions/build-tron/contracts/*.json
+find jurisdictions/artifacts/build-info -name '*.json' -print0 | sort -z | xargs -0 shasum -a 256
+```
+
+On-chain identity after deployment:
+
+- TRON: the deploy script records `runtimeCodeHash` = keccak256 of `getContractInfo().runtimecode` per contract
+  and refuses a prepared-transaction mismatch (`TRON_PREPARED_DEPLOYMENT_MISMATCH`). **[code]**
+- EVM: Runtime attach (`rpc-contract-attachment.ts`) only requires non-empty code and the EntityRegistry
+  deployment origin. It does **not** compare code with repository artifacts, so bytecode proof is an operator step.
+  **[code]**
+- `bun jurisdictions/scripts/verify/verify-public-stack.ts --deployment=<file> --rpc=<url>` submits Court,
+  HankoVerifier, EntityRegistry, Depository and ClauseEvaluator to Sourcify and requires `exact_match` (network
+  call; Sepolia default). Its target list also contains the `ERC20Mock` stablecoin. A mainnet deployment lists
+  real USDT and has no `evmContracts.stablecoin`, so the script verifies the five protocol contracts and then
+  throws `VERIFY_DEPLOYMENT_EVIDENCE_MISSING:stablecoin` without a summary. **[code]** Fix or run per-contract
+  until changed; **[open]**.
+- Evidence record (public data only) under `docs/evidence/<name>/`: SHA, clean-tree proof, artifact digests,
+  chainId, deploy transaction hashes, addresses, `runtimeCodeHash` or Sourcify result, approving owner message
+  reference. No keys, tokens, secret RPC URLs.
+
+### 5. Recovery rehearsal
+
+Recovery order: local encrypted backup, independent tower restore, optional peer refresh, then explicit on-chain
+dispute/exit; never a silent fresh wallet ([recovery-watchtower-protocol.md](../recovery-watchtower-protocol.md)).
+Seed recovery restores keys, not the latest balances.
+
+Executable today (stand or local chain `31337`; none of it certifies mainnet bytes):
+
+```bash
+bun run stand:status
+bun run test:persistence:cli       # checkpoint + WAL smoke
+bun run test:recovery:fast
+bun run test:watchtower:smoke
+bun run test:recovery:e2e          # wiped-browser tower restore, React + Svelte
+bun run test:dispute:fast
+bun run test:rpc-settlement
+```
+
+Public-chain exit rehearsal (valueless Sepolia only; funded test signer in `PUBLIC_CHAIN_PRIVATE_KEY`):
+`bun jurisdictions/scripts/public-proof-smoke.ts --jurisdiction=ethereum-sepolia` ([deployment.md](deployment.md)).
+
+Store drill on the candidate (assemble; no single script exists, **[open]**):
+
+1. Stop the owning service as in [Orchestrator shutdown ownership](#orchestrator-shutdown-ownership); copy `*-wal`,
+   `*-history-views`, `*-storage-current` and `*-storage-previous` to storage outside the host's failure domain; hash
+   every file.
+2. Restore into a scratch directory on a second host with the same SHA and pinned Bun version.
+3. Verify: `bun run debug:persistence -- --runtime-id <runtime-id> --verify --strict --json` (replays frames from
+   the latest checkpoint; pass the id, never `--runtime-seed`, so no secret enters argv).
+4. Compare Runtime/Entity/Account roots and balances with the live host before reopening traffic. Missing state is
+   a loud failure, not permission to bootstrap.
+
+Not yet executed for this revision: restore drill on a real production-format store, an off-laptop run, three
+real-clock disputes on controlled EVM and native TRON chains (todo.md blockers 1, 2, 5).
+
+### 6. Open items
+
+| Item | State |
+|---|---|
+| Unsigned deployment packet / hardware signing for EVM | **[open]** no code |
+| Foundation board hardening after genesis (M-of-N, TRON) | **[open]** |
+| EVM on-chain bytecode comparison without the `ERC20Mock` target | **[open]** `verify-public-stack.ts` |
+| Root-free service secret loading, preparation/activation permission split | **[open]** ([deployment.md](deployment.md)) |
+| Store restore drill on mainnet-format data, monitoring thresholds for mainnet, rollback target | **[open]** |
+| `deploy:mainnet` and `deploy:chains:mainnet` against real RPCs | **[open]** not executed |
 
 ## Alert Rules
 

@@ -70,7 +70,8 @@ manual owner onboarding flow. The owner's seed stays local. Service operating
 keys remain separate from the owner's signing authority, and preparing a release
 does not authorize its activation.
 
-Launch jurisdictions are Ethereum, TRON and XLNC. A jurisdiction is the network
+Launch jurisdictions are Ethereum and native TRON; XLNC was removed from launch scope by the 2026-10-18 and
+2026-12-02 release scope in [AGENTS.md](../../AGENTS.md) and [todo.md](../../todo.md). A jurisdiction is the network
 execution field, not an individual stack. Each launch stack has its own EP,
 Depository, Foundation Entity #1 and onchain shares. Ordinary companies are
 multisig Entities in the existing EP, with onchain shares. See
