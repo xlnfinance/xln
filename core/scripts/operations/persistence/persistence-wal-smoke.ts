@@ -1,5 +1,6 @@
 import { mkdirSync, rmSync } from 'fs';
 import { join } from 'path';
+import { assertArchivedWalReplay } from './persistence-archive-drill';
 import {
   closeInfraDb,
   createEmptyEnv,
@@ -174,6 +175,8 @@ async function main() {
     verifyFromGenesis.expectedStateHash === verifyFromGenesis.actualStateHash,
     'genesis replay state hash matches latest persisted frame',
   );
+
+  assertArchivedWalReplay(dbRoot, runtimeId, seed, latestHeight, verifyFromGenesis.expectedStateHash);
 
   console.log('✅ persistence-wal-smoke passed');
   console.log(JSON.stringify({

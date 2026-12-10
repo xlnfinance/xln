@@ -298,6 +298,24 @@ const inspectTowerReceipt = async (
   }
 };
 
+const inspectStoredFrames = async (env: RuntimeReplica, tail: number) => {
+  try {
+    const [storage, checkpointHeights] = await Promise.all([
+      inspectStorageDb(env),
+      listPersistedCheckpointHeights(env),
+    ]);
+    const latestHeight = Math.max(
+      0,
+      Math.floor(Number(await getPersistedLatestHeight(env).catch(() => storage?.head?.latestHeight ?? 0))),
+    );
+    const walTail = await buildWalTail(env, latestHeight, tail);
+    return { storage, checkpointHeights, latestHeight, walTail };
+  } finally {
+    await closeRuntimeDb(env);
+    await closeInfraDb(env);
+  }
+};
+
 export const buildPersistenceInspection = async (options: {
   runtimeId?: string;
   runtimeSeed?: string;
@@ -309,56 +327,50 @@ export const buildPersistenceInspection = async (options: {
 }): Promise<PersistenceInspectionSummary> => {
   const env = createEmptyEnv(options.runtimeSeed ?? null);
   if (options.runtimeId) {
+    if (options.runtimeSeed && env.runtimeId !== options.runtimeId.toLowerCase()) {
+      throw new Error('PERSISTENCE_INSPECT_RUNTIME_ID_MISMATCH');
+    }
     env.runtimeId = options.runtimeId.toLowerCase();
     env.dbNamespace = env.runtimeId;
   }
   const runtimeId = String(env.runtimeId || '').toLowerCase();
   if (!runtimeId) throw new Error('PERSISTENCE_INSPECT_RUNTIME_ID_REQUIRED');
 
-  try {
-    const [storage, checkpointHeights] = await Promise.all([
-      inspectStorageDb(env),
-      listPersistedCheckpointHeights(env),
-    ]);
-    const latestHeight = Math.max(
-      0,
-      Math.floor(Number(await getPersistedLatestHeight(env).catch(() => storage?.head?.latestHeight ?? 0))),
-    );
-    const walTail = await buildWalTail(env, latestHeight, Math.max(1, Math.floor(Number(options.tail || 32))));
-    const bundle = inspectRecoveryBundleFile(options.bundlePath);
-    const derivedLookupKey =
-      options.lookupKey
-      || (options.runtimeSeed ? deriveRuntimeRecoveryLookupKey(runtimeId, options.runtimeSeed) : '');
-    const tower = await inspectTowerReceipt(options.towerUrl, derivedLookupKey);
-    const verification = options.verify
-      ? await verifyRuntimeChain(runtimeId, options.runtimeSeed ?? null, {
-          fromSnapshotHeight: checkpointHeights.at(-1) || 1,
-        })
-      : undefined;
-    const issues = buildPersistenceIssues({
-      latestHeight,
-      checkpointHeights,
-      walTail,
-      bundle,
-      tower,
-      ...(verification ? { verification } : {}),
-    });
-    return {
-      runtimeId,
-      dbNamespace: env.dbNamespace || runtimeId,
-      latestHeight,
-      checkpointHeights,
-      storage,
-      walTail,
-      bundle,
-      tower,
-      ...(verification ? { verification } : {}),
-      status: statusFor(issues),
-      issues,
-      repairPlan: repairPlanFor(issues),
-    };
-  } finally {
-    await closeRuntimeDb(env);
-    await closeInfraDb(env);
-  }
+  // Chain verification opens its own LevelDB handles. Release the inspection reader before replay.
+  const { storage, checkpointHeights, latestHeight, walTail } = await inspectStoredFrames(
+    env, Math.max(1, Math.floor(Number(options.tail || 32))),
+  );
+  const bundle = inspectRecoveryBundleFile(options.bundlePath);
+  const derivedLookupKey =
+    options.lookupKey
+    || (options.runtimeSeed ? deriveRuntimeRecoveryLookupKey(runtimeId, options.runtimeSeed) : '');
+  const tower = await inspectTowerReceipt(options.towerUrl, derivedLookupKey);
+  const verification = options.verify && latestHeight > 0
+    ? await verifyRuntimeChain(runtimeId, options.runtimeSeed ?? null, {
+        fromSnapshotHeight: checkpointHeights.at(-1) || 1,
+      })
+    : undefined;
+  const issues = buildPersistenceIssues({
+    latestHeight,
+    checkpointHeights,
+    walTail,
+    bundle,
+    tower,
+    ...(verification ? { verification } : {}),
+  });
+  return {
+    runtimeId,
+    dbNamespace: env.dbNamespace || runtimeId,
+    latestHeight,
+    checkpointHeights,
+    storage,
+    walTail,
+    bundle,
+    tower,
+    ...(verification ? { verification } : {}),
+    status: statusFor(issues),
+    issues,
+    repairPlan: repairPlanFor(issues),
+  };
+
 };

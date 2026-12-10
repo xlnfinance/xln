@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { buildPersistenceInspection, type PersistenceInspectionSummary } from '../../../node/storage/read/persistence-inspect';
+import { readInheritedChildSecrets, resolveChildSecret } from '../../../support/process/child-secrets';
 import { safeStringify } from '../../../protocol/serialization';
 
 type Args = {
@@ -30,7 +31,8 @@ const usage = (code = 1): never => {
     '  --strict               Exit 2 on critical status, 1 on warning status',
     '  --help                 Show this help',
     '',
-    'This command is inspect-only. It never mutates local persistence.',
+    'Use a disposable extracted copy for verification. Opening LevelDB can update its files.',
+    'For private replay identity, give --runtime-id and pipe the managed runtimeSeed envelope on XLN_CHILD_SECRET_FD=0.',
   ].join('\n'));
   process.exit(code);
 };
@@ -175,9 +177,22 @@ const strictExitCode = (summary: PersistenceInspectionSummary): number => {
 
 async function main() {
   const args = parseArgs();
+  if (args.json) {
+    process.env['XLN_LOG_LEVEL'] = 'warn';
+    process.env['XLN_LOG_WARN_STDOUT'] = '0';
+  }
+  let inherited: ReturnType<typeof readInheritedChildSecrets>;
+  try {
+    inherited = readInheritedChildSecrets();
+  } catch {
+    throw new Error('PERSISTENCE_INSPECT_PRIVATE_INPUT_INVALID');
+  }
+  const runtimeSeed = inherited['runtimeSeed']
+    ? resolveChildSecret(inherited, 'runtimeSeed', args.runtimeSeed ?? '')
+    : args.runtimeSeed;
   const summary = await buildPersistenceInspection({
     ...(args.runtimeId ? { runtimeId: args.runtimeId } : {}),
-    ...(args.runtimeSeed ? { runtimeSeed: args.runtimeSeed } : {}),
+    ...(runtimeSeed ? { runtimeSeed } : {}),
     tail: args.tail,
     verify: args.verify,
     ...(args.bundlePath ? { bundlePath: args.bundlePath } : {}),

@@ -391,7 +391,7 @@ Executable today (stand or local chain `31337`; none of it certifies mainnet byt
 
 ```bash
 bun run stand:status
-bun run test:persistence:cli       # checkpoint + WAL smoke
+bun run test:persistence:cli       # signed checkpoint/WAL fixture, cold archive extraction and strict replay
 bun run test:recovery:fast
 bun run test:watchtower:smoke
 bun run test:recovery:e2e          # wiped-browser tower restore, React + Svelte
@@ -405,13 +405,24 @@ Public-chain exit rehearsal (valueless Sepolia only; funded test signer in `PUBL
 Store drill on the candidate (assemble; no single script exists, **[open]**):
 
 1. Stop the owning service as in [Orchestrator shutdown ownership](#orchestrator-shutdown-ownership); copy `*-wal`,
-   `*-history-views`, `*-storage-current` and `*-storage-previous` to storage outside the host's failure domain; hash
-   every file.
+   `*-history-views`, `*-storage-current` and `*-storage-previous` when present to protected storage outside the host's
+   failure domain; hash every archived file and verify the hashes after extraction.
 2. Restore into a scratch directory on a second host with the same SHA and pinned Bun version.
-3. Verify: `bun run debug:persistence -- --runtime-id <runtime-id> --verify --strict --json` (replays frames from
-   the latest checkpoint; pass the id, never `--runtime-seed`, so no secret enters argv).
-4. Compare Runtime/Entity/Account roots and balances with the live host before reopening traffic. Missing state is
-   a loud failure, not permission to bootstrap.
+3. Point `XLN_DB_PATH` at the absolute directory in a disposable extraction that contains `<runtime-id>-wal`.
+   Keep the sealed archive unchanged. Opening LevelDB can update manifests and logs in the extraction. For a
+   metadata-only check, run `XLN_DB_PATH="$scratch_db_root" bun run debug:persistence --runtime-id "$runtime_id" --strict --json`.
+4. Verify replay from the latest checkpoint. Owner-authored WAL inputs may need H1's runtime identity.
+   Have the owner's secret manager deliver the existing managed-child `runtimeSeed` JSON envelope on private
+   stdin. The file redirection below accepts a protected file or pipe supplied by the owner.
+
+   ```sh
+   XLN_DB_PATH="$scratch_db_root" XLN_CHILD_SECRET_FD=0 bun run debug:persistence \
+     --runtime-id "$runtime_id" --verify --strict --json < "$private_envelope_path"
+   ```
+
+5. Require exit zero, `verification.ok`, the captured source height and its recorded state hash.
+   Compare Runtime/Entity/Account roots and balances with the source before reopening traffic. Missing state
+   or an identity mismatch stops recovery.
 
 Not yet executed for this revision: restore drill on a real production-format store, an off-laptop run, three
 real-clock disputes on controlled EVM and native TRON chains (todo.md blockers 1, 2, 5).
