@@ -12,9 +12,25 @@ export type AccountPerspective = {
  * orientation from the committed AccountState.
  */
 export const getAccountPerspective = (account: AccountState, myEntityId: string): AccountPerspective => {
-  const iAmLeft = myEntityId === account.leftEntity;
-  return {
-    iAmLeft,
-    counterparty: iAmLeft ? account.rightEntity : account.leftEntity,
-  };
+  if (
+    !account ||
+    typeof account !== 'object' ||
+    typeof account.leftEntity !== 'string' ||
+    typeof account.rightEntity !== 'string' ||
+    account.leftEntity.length === 0 ||
+    account.rightEntity.length === 0 ||
+    account.leftEntity === account.rightEntity
+  ) {
+    throw new Error('ACCOUNT_PERSPECTIVE_ENDPOINTS_INVALID');
+  }
+  if (typeof myEntityId !== 'string' || myEntityId.length === 0) {
+    throw new Error('ACCOUNT_PERSPECTIVE_ENTITY_INVALID');
+  }
+  if (myEntityId === account.leftEntity) {
+    return { iAmLeft: true, counterparty: account.rightEntity };
+  }
+  if (myEntityId === account.rightEntity) {
+    return { iAmLeft: false, counterparty: account.leftEntity };
+  }
+  throw new Error('ACCOUNT_PERSPECTIVE_ENTITY_MISMATCH');
 };
