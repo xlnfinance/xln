@@ -62,16 +62,23 @@ export const validateEntityInfraContext = (value: unknown): DecodedEntityInfraCo
   ], 'ENTITY_INFRA_CONTEXT_INVALID');
   if (raw['version'] !== 1) throw new Error('ENTITY_INFRA_CONTEXT_VERSION_INVALID');
   const entityId = toEntityId(bytes32(raw['entityId'], 'ENTITY_INFRA_ENTITY_ID_INVALID'));
-  const rawProposerSignerId = String(raw['proposerSignerId'] ?? '');
-  if (!rawProposerSignerId || rawProposerSignerId !== rawProposerSignerId.trim().toLowerCase()) {
+  const rawProposerSignerId = raw['proposerSignerId'];
+  if (
+    typeof rawProposerSignerId !== 'string' ||
+    !rawProposerSignerId ||
+    rawProposerSignerId !== rawProposerSignerId.trim().toLowerCase()
+  ) {
     throw new Error('ENTITY_INFRA_PROPOSER_SIGNER_ID_INVALID');
   }
   const proposerSignerId = toSignerId(rawProposerSignerId);
-  const proposerReplicaId = String(raw['proposerReplicaId'] ?? '');
-  if (proposerReplicaId !== `${entityId}:${proposerSignerId}`) {
+  const proposerReplicaId = raw['proposerReplicaId'];
+  if (typeof proposerReplicaId !== 'string' || proposerReplicaId !== `${entityId}:${proposerSignerId}`) {
     throw new Error('ENTITY_INFRA_PROPOSER_REPLICA_ID_INVALID');
   }
-  const rawParentFrameHash = String(raw['parentFrameHash'] ?? '');
+  const rawParentFrameHash = raw['parentFrameHash'];
+  if (typeof rawParentFrameHash !== 'string') {
+    throw new Error('ENTITY_INFRA_PARENT_HASH_INVALID');
+  }
   const parentFrameHash = rawParentFrameHash === 'genesis'
     ? 'genesis'
     : toFrameHash(bytes32(rawParentFrameHash, 'ENTITY_INFRA_PARENT_HASH_INVALID'));
@@ -79,26 +86,33 @@ export const validateEntityInfraContext = (value: unknown): DecodedEntityInfraCo
   if (!Number.isSafeInteger(height) || Number(height) < 1) throw new Error('ENTITY_INFRA_HEIGHT_INVALID');
   const entityHeight = toEntityHeight(Number(height));
   if (!Array.isArray(raw['gossipProfiles'])) throw new Error('ENTITY_INFRA_PROFILES_INVALID');
-  const gossipProfiles = raw['gossipProfiles'].map(canonicalProfile);
+  const rawProfiles = raw['gossipProfiles'];
+  const gossipProfiles: DecodedProfile[] = [];
   let previousProfileId = '';
-  for (const profile of gossipProfiles) {
+  for (let i = 0; i < rawProfiles.length; i++) {
+    if (!(i in rawProfiles)) throw new Error('ENTITY_INFRA_PROFILES_INVALID');
+    const profile = canonicalProfile(rawProfiles[i]);
     if (profile.entityId !== profile.entityId.toLowerCase() || profile.entityId <= previousProfileId) {
       throw new Error('ENTITY_INFRA_PROFILES_NONCANONICAL');
     }
     previousProfileId = profile.entityId;
+    gossipProfiles.push(profile);
   }
   if (!Array.isArray(raw['peerAssertions'])) throw new Error('ENTITY_INFRA_PEER_ASSERTIONS_INVALID');
   const profileIds = new Set<string>(gossipProfiles.map(profile => profile.entityId));
+  const rawPeers = raw['peerAssertions'];
   let previousPeerId = '';
-  const peerAssertions = raw['peerAssertions'].map((value, index) => {
-    const peer = exactKeys(value, ['entityId', 'online'], `ENTITY_INFRA_PEER_ASSERTION_INVALID:${index}`);
+  const peerAssertions: Array<Readonly<{ entityId: EntityId; online: boolean }>> = [];
+  for (let index = 0; index < rawPeers.length; index++) {
+    if (!(index in rawPeers)) throw new Error(`ENTITY_INFRA_PEER_ASSERTION_INVALID:${index}`);
+    const peer = exactKeys(rawPeers[index], ['entityId', 'online'], `ENTITY_INFRA_PEER_ASSERTION_INVALID:${index}`);
     const peerEntityId = toEntityId(bytes32(peer['entityId'], `ENTITY_INFRA_PEER_ENTITY_ID_INVALID:${index}`));
     if (peerEntityId <= previousPeerId || typeof peer['online'] !== 'boolean') {
       throw new Error(`ENTITY_INFRA_PEER_ASSERTION_NONCANONICAL:${index}`);
     }
     previousPeerId = peerEntityId;
-    return { entityId: peerEntityId, online: peer['online'] };
-  });
+    peerAssertions.push({ entityId: peerEntityId, online: peer['online'] });
+  }
   const htlc = timePerfPhase('entity.infraValidate.htlc', () => validateHtlcPreparedInfraContext(raw['htlc']));
   // Profiles are consumed only by originated-payment replay (fee quotes,
   // hop encryption keys, account domains). Forward entries and peer
