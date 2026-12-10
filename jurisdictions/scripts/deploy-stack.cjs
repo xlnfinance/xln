@@ -10,6 +10,7 @@ const {
   buildFoundationTokenListing,
   foundationEntityId,
   parseFoundationBoardSpec,
+  preflightFoundationListingAuth,
   resolveInitialFoundationBoard,
 } = require('./foundation-hanko.cjs');
 
@@ -79,6 +80,30 @@ const registerFoundationToken = async (ethers, entityRegistry, depository, token
   return { transactionHash: registration.hash, blockNumber: receipt.blockNumber };
 };
 
+const checkTokenDecimals = async (ethers, address, expected, label) => {
+  if (await ethers.provider.getCode(address) === '0x') throw new Error(`${label}_CODE_MISSING`);
+  const token = new ethers.Contract(address, ['function decimals() view returns (uint8)'], ethers.provider);
+  const decimals = Number(await token.decimals());
+  if (decimals !== expected) throw new Error(`${label}_DECIMALS_MISMATCH:expected=${expected}:actual=${decimals}`);
+  return decimals;
+};
+
+const preflightTokens = async (ethers, chainId) => {
+  const stablecoin = String(process.env.XLN_STABLECOIN_ADDRESS || '').trim();
+  const stablecoinAddress = stablecoin ? ethers.getAddress(stablecoin) : '';
+  if (!stablecoinAddress && (chainId === 1n || process.env.XLN_DEPLOY_TEST_STABLECOIN !== '1')) {
+    throw new Error('XLN_STABLECOIN_ADDRESS_REQUIRED');
+  }
+  if (stablecoinAddress) await checkTokenDecimals(ethers, stablecoinAddress, 6, 'STABLECOIN');
+  const wrapped = String(process.env.XLN_WRAPPED_NATIVE_ADDRESS || '').trim();
+  const wrappedNative = wrapped ? ethers.getAddress(wrapped) : '';
+  if (wrappedNative) {
+    if (wrappedNative === stablecoinAddress) throw new Error('WRAPPED_NATIVE_DUPLICATES_USDT');
+    await checkTokenDecimals(ethers, wrappedNative, 18, 'WRAPPED_NATIVE');
+  }
+  return { stablecoinAddress, wrappedNative };
+};
+
 async function main() {
   const { artifacts, network: networkManager } = await import('hardhat');
   const connection = await networkManager.create();
@@ -87,6 +112,29 @@ async function main() {
   const network = await ethers.provider.getNetwork();
   const [deployer] = await ethers.getSigners();
   const foundationRecipient = ethers.getAddress(process.env.XLN_FOUNDATION_ADDRESS || deployer.address);
+  if (foundationRecipient === ethers.ZeroAddress) throw new Error('FOUNDATION_RECIPIENT_ZERO');
+  const { stablecoinAddress: configuredStablecoin, wrappedNative } = await preflightTokens(ethers, network.chainId);
+  const initialBoardSpec = parseFoundationBoardSpec(ethers, foundationRecipient);
+  const hasExternalFoundationAuth =
+    Boolean(String(process.env.XLN_FOUNDATION_SIGNER_KEYS || '').trim()) ||
+    Boolean(String(process.env.XLN_FOUNDATION_TOKEN_LISTING_HANKO_JSON || '').trim());
+  if (!initialBoardSpec.isCustom && !hasExternalFoundationAuth && foundationRecipient.toLowerCase() !== deployer.address.toLowerCase()) {
+    throw new Error(
+      `FOUNDATION_LISTING_SIGNER_MISMATCH:foundation=${foundationRecipient}:deployer=${deployer.address}`,
+    );
+  }
+  const foundationSignerKey = (!initialBoardSpec.isCustom && !hasExternalFoundationAuth)
+    ? resolveFoundationSignerKey(ethers, deployer.address)
+    : undefined;
+  const initialFoundationBoard = resolveInitialFoundationBoard(ethers, foundationRecipient, initialBoardSpec);
+  // A presigned listing for a faucet token is scoped to its CREATE address.
+  // Eight stack CREATEs and bindShareDepository precede that token.
+  let listingToken = configuredStablecoin;
+  if (!listingToken && process.env.XLN_FOUNDATION_TOKEN_LISTING_HANKO_JSON?.trim()) {
+    listingToken = ethers.getCreateAddress({ from: deployer.address, nonce: (await deployer.getNonce('pending')) + 9 });
+  }
+  const listingTokens = wrappedNative ? [listingToken, wrappedNative] : [listingToken];
+  preflightFoundationListingAuth(ethers, network.chainId, listingTokens, initialBoardSpec, foundationSignerKey);
   // Hardhat's last-block median can greatly exceed the RPC's current quote.
   // Supply fresh fees before gas estimation, which is capped by signer funds.
   const transactionFees = async () => {
@@ -116,7 +164,6 @@ async function main() {
   const EntityRegistry = await ethers.getContractFactory('EntityRegistry', {
     libraries: { HankoVerifier: hankoVerifierAddr },
   });
-  const initialFoundationBoard = resolveInitialFoundationBoard(ethers, foundationRecipient);
   const entityRegistry = await EntityRegistry.deploy(
     foundationRecipient,
     initialFoundationBoard,
@@ -193,12 +240,9 @@ async function main() {
   // 5. Register the canonical external stablecoin as tokenId 1. Public
   // testnets deploy an explicit faucet token when no address is configured;
   // mainnet callers must provide the real token address.
-  let stablecoinAddress = String(process.env.XLN_STABLECOIN_ADDRESS || '').trim();
+  let stablecoinAddress = configuredStablecoin;
   let stablecoinDeployment;
   if (!stablecoinAddress) {
-    if (process.env.XLN_DEPLOY_TEST_STABLECOIN !== '1') {
-      throw new Error('XLN_STABLECOIN_ADDRESS_REQUIRED');
-    }
     const ERC20Mock = await ethers.getContractFactory('ERC20Mock');
     const stablecoin = await ERC20Mock.deploy(
       'Tether USD Test',
@@ -210,34 +254,12 @@ async function main() {
     await stablecoin.waitForDeployment();
     stablecoinAddress = await stablecoin.getAddress();
     stablecoinDeployment = await deploymentEvidence(stablecoin, stablecoinAddress, 'TEST_STABLECOIN');
-  } else {
-    stablecoinAddress = ethers.getAddress(stablecoinAddress);
   }
-  const stablecoin = new ethers.Contract(
-    stablecoinAddress,
-    ['function decimals() external view returns (uint8)'],
-    deployer,
-  );
-  const stablecoinDecimals = Number(await stablecoin.decimals());
-  if (stablecoinDecimals !== 6) {
-    throw new Error(`STABLECOIN_DECIMALS_MISMATCH:expected=6:actual=${stablecoinDecimals}`);
-  }
+  const stablecoinDecimals = await checkTokenDecimals(ethers, stablecoinAddress, 6, 'STABLECOIN');
   // Depository.registerExternalToken is callable only by the EntityRegistry.
   // Listing goes through EntityRegistry.foundationRegisterExternalToken under a
   // Foundation Hanko matching either the 1-of-1 genesis EOA or the configured
   // M-of-N Foundation board (XLN_FOUNDATION_SIGNER_KEYS / pre-signed Hankos).
-  const initialBoardSpec = parseFoundationBoardSpec(ethers, foundationRecipient);
-  const hasExternalFoundationAuth =
-    Boolean(String(process.env.XLN_FOUNDATION_SIGNER_KEYS || '').trim()) ||
-    Boolean(String(process.env.XLN_FOUNDATION_TOKEN_LISTING_HANKO_JSON || '').trim());
-  if (!initialBoardSpec.isCustom && !hasExternalFoundationAuth && foundationRecipient.toLowerCase() !== deployer.address.toLowerCase()) {
-    throw new Error(
-      `FOUNDATION_LISTING_SIGNER_MISMATCH:foundation=${foundationRecipient}:deployer=${deployer.address}`,
-    );
-  }
-  const foundationSignerKey = (!initialBoardSpec.isCustom && !hasExternalFoundationAuth)
-    ? resolveFoundationSignerKey(ethers, deployer.address)
-    : undefined;
   const foundationNonce = await entityRegistry.entityActionNonces(foundationEntityId(ethers));
   const stablecoinRegistration = await registerFoundationToken(
     ethers,
@@ -257,27 +279,22 @@ async function main() {
     USDT: { address: stablecoinAddress, tokenId: Number(stablecoinTokenId), decimals: stablecoinDecimals },
   };
   let wrappedNativeRegistration;
-  const wrappedNative = String(process.env.XLN_WRAPPED_NATIVE_ADDRESS || '').trim();
   if (wrappedNative) {
-    const address = ethers.getAddress(wrappedNative);
-    if (address.toLowerCase() === stablecoinAddress.toLowerCase()) throw new Error('WRAPPED_NATIVE_DUPLICATES_USDT');
-    const token = new ethers.Contract(address, ['function decimals() view returns (uint8)'], deployer);
-    const decimals = Number(await token.decimals());
-    if (decimals !== 18) throw new Error(`WRAPPED_NATIVE_DECIMALS_MISMATCH:expected=18:actual=${decimals}`);
+    const decimals = await checkTokenDecimals(ethers, wrappedNative, 18, 'WRAPPED_NATIVE');
     // The second listing uses the committed Foundation nonce after USDT. Its
     // Hanko cannot be replayed for a different asset, Depository or chain.
     wrappedNativeRegistration = await registerFoundationToken(
       ethers,
       entityRegistry,
       depositoryAddr,
-      address,
+      wrappedNative,
       foundationSignerKey,
       initialBoardSpec,
       await transactionFees(),
     );
     const tokenId = (await depository.getTokensLength()) - 1n;
     if (tokenId !== 2n) throw new Error(`WRAPPED_NATIVE_TOKEN_ID_MISMATCH:expected=2:actual=${tokenId}`);
-    registeredTokens.WETH = { address, tokenId: Number(tokenId), decimals };
+    registeredTokens.WETH = { address: wrappedNative, tokenId: Number(tokenId), decimals };
   }
   const expectedNonce = foundationNonce + BigInt(Object.keys(registeredTokens).length);
   if ((await entityRegistry.entityActionNonces(foundationEntityId(ethers))) !== expectedNonce) {

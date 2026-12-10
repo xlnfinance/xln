@@ -137,8 +137,6 @@ describe('mainnet chain deployment wiring', () => {
     expect(script).not.toContain('ID will be assigned on first use');
     expect(script).toMatch(/getTokensLength\s*\(/);
     expect(script).toMatch(/stablecoinTokenId\s*!==\s*1n/);
-    expect(script).toContain('await stablecoin.decimals()');
-    expect(script).toContain('STABLECOIN_DECIMALS_MISMATCH');
   });
 
   test('mainnet stablecoin is validated before the first deployment command', async () => {

@@ -65,7 +65,7 @@ const parseFoundationBoardSpec = (ethers, defaultRecipient) => {
   if (!raw) {
     return {
       votingThreshold: 1,
-      entityIds: [ethers.zeroPadValue(ethers.getAddress(defaultRecipient), 32)],
+      entityIds: [normalizeBoardMemberId(ethers, ethers.getAddress(defaultRecipient))],
       votingPowers: [1],
       boardChangeDelay: 0,
       controlChangeDelay: 0,
@@ -84,6 +84,9 @@ const parseFoundationBoardSpec = (ethers, defaultRecipient) => {
     throw new Error('FOUNDATION_BOARD_VOTING_POWERS_MISMATCH');
   }
   const entityIds = parsed.entityIds.map((id) => normalizeBoardMemberId(ethers, id));
+  if (entityIds.length > 255 || BigInt(entityIds[0]) >= 1n << 160n) {
+    throw new Error('FOUNDATION_BOARD_MEMBERS_INVALID');
+  }
   if (new Set(entityIds).size !== entityIds.length) {
     throw new Error('FOUNDATION_BOARD_DUPLICATE_MEMBER');
   }
@@ -110,8 +113,7 @@ const parseFoundationBoardSpec = (ethers, defaultRecipient) => {
   };
 };
 
-const resolveInitialFoundationBoard = (ethers, defaultRecipient) => {
-  const spec = parseFoundationBoardSpec(ethers, defaultRecipient);
+const resolveInitialFoundationBoard = (ethers, defaultRecipient, spec = parseFoundationBoardSpec(ethers, defaultRecipient)) => {
   return ethers.AbiCoder.defaultAbiCoder().encode(FOUNDATION_BOARD_ABI, [[
     spec.votingThreshold,
     spec.entityIds,
@@ -122,7 +124,7 @@ const resolveInitialFoundationBoard = (ethers, defaultRecipient) => {
   ]]);
 };
 
-const encodeFoundationBoardHanko = (ethers, { actionHash, board, privateKeys }) => {
+const foundationBoardSigningKeys = (ethers, board, privateKeys) => {
   const keysByMemberId = new Map();
   for (const rawKey of privateKeys) {
     const pk = normalizePrivateKey(rawKey);
@@ -132,11 +134,20 @@ const encodeFoundationBoardHanko = (ethers, { actionHash, board, privateKeys }) 
     if (!keysByMemberId.has(memberId)) keysByMemberId.set(memberId, signingKey);
   }
 
+  const signedPower = board.entityIds.reduce((power, id, i) =>
+    power + (keysByMemberId.has(id.toLowerCase()) ? Number(board.votingPowers[i]) : 0), 0);
+  if (signedPower < Number(board.votingThreshold)) {
+    throw new Error(`FOUNDATION_SIGNER_QUORUM_NOT_MET:signed=${signedPower}:threshold=${board.votingThreshold}`);
+  }
+  return keysByMemberId;
+};
+
+const encodeFoundationBoardHanko = (ethers, { actionHash, board, privateKeys }) => {
+  const keysByMemberId = foundationBoardSigningKeys(ethers, board, privateKeys);
   const placeholders = [];
   const signatures = [];
   const placeholderIndexByMember = new Map();
   const signatureIndexByMember = new Map();
-  let signedPower = 0;
 
   for (let i = 0; i < board.entityIds.length; i++) {
     const memberId = String(board.entityIds[i]).toLowerCase();
@@ -144,17 +155,10 @@ const encodeFoundationBoardHanko = (ethers, { actionHash, board, privateKeys }) 
     if (signingKey) {
       signatureIndexByMember.set(memberId, signatures.length);
       signatures.push(signingKey.sign(actionHash));
-      signedPower += Number(board.votingPowers[i]);
     } else {
       placeholderIndexByMember.set(memberId, placeholders.length);
       placeholders.push(memberId);
     }
-  }
-
-  if (signedPower < Number(board.votingThreshold)) {
-    throw new Error(
-      `FOUNDATION_SIGNER_QUORUM_NOT_MET:signed=${signedPower}:threshold=${board.votingThreshold}`,
-    );
   }
 
   const entityIndexes = board.entityIds.map((rawId) => {
@@ -189,7 +193,7 @@ const encodeFoundationBoardHanko = (ethers, { actionHash, board, privateKeys }) 
   ]]);
 };
 
-const readPresignedTokenListingHanko = (chainId, contractAddress) => {
+const readPresignedTokenListingHanko = (ethers, chainId, contractAddress) => {
   const raw = String(process.env.XLN_FOUNDATION_TOKEN_LISTING_HANKO_JSON || '').trim();
   if (!raw) return null;
   const parsed = JSON.parse(raw);
@@ -197,7 +201,14 @@ const readPresignedTokenListingHanko = (chainId, contractAddress) => {
   const scopedKey = `${BigInt(chainId).toString()}:${lowerAddr}`;
   const entry = parsed[scopedKey] ?? parsed[lowerAddr];
   if (!entry) return null;
-  return typeof entry === 'string' ? entry : String(entry.hankoData || '');
+  const data = typeof entry === 'string' ? entry : String(entry.hankoData || '');
+  if (!data) return null;
+  try {
+    ethers.AbiCoder.defaultAbiCoder().decode(HANKO_BYTES_ABI, data);
+  } catch {
+    throw new Error(`FOUNDATION_TOKEN_LISTING_HANKO_INVALID:${scopedKey}`);
+  }
+  return data;
 };
 
 const resolveSignerKeys = (privateKey, privateKeys) => {
@@ -209,6 +220,11 @@ const resolveSignerKeys = (privateKey, privateKeys) => {
   if (envKeys.length > 0) return envKeys;
   if (privateKey) return [privateKey];
   throw new Error('FOUNDATION_SIGNER_KEYS_REQUIRED');
+};
+
+const preflightFoundationListingAuth = (ethers, chainId, tokens, board, privateKey) => {
+  const needsKeys = tokens.map(address => readPresignedTokenListingHanko(ethers, chainId, address)).some(hanko => !hanko);
+  if (needsKeys) foundationBoardSigningKeys(ethers, board, resolveSignerKeys(privateKey));
 };
 
 /**
@@ -237,7 +253,7 @@ const buildFoundationTokenListing = (ethers, {
     argumentsHash,
     actionNonce,
   });
-  const presigned = readPresignedTokenListingHanko(chainId, contractAddress);
+  const presigned = readPresignedTokenListingHanko(ethers, chainId, contractAddress);
   if (presigned) {
     return { actionNonce, argumentsHash, actionHash, hankoData: presigned };
   }
@@ -266,6 +282,7 @@ module.exports = {
   tokenListingArgumentsHash,
   parseFoundationBoardSpec,
   encodeFoundationBoardHanko,
+  preflightFoundationListingAuth,
   resolveInitialFoundationBoard,
   buildFoundationTokenListing,
 };
