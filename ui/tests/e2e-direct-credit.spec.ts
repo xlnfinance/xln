@@ -59,17 +59,21 @@ async function directAccountProbe(page: Page, ownerId: string, peerId: string) {
 
 type CreditProbe = Awaited<ReturnType<typeof directAccountProbe>>;
 
-async function recoveryEvidence(page: Page, wallet: StackWallet, peer: string, before: CreditProbe, lastPoll?: CreditProbe) {
-  const immediate = await page.evaluate(() => {
+async function readRuntimePhase(page: Page) {
+  return page.evaluate(() => {
     const env = (window as Window & { __xln?: WalletDebug }).__xln?.env();
     return {
       visibility: document.visibilityState,
+      runtimeFramePhase: env?.infrastructure?.runtimeFramePhase ?? null,
       writerActive: Boolean(env?.infrastructure?.processingPromise),
       queuedWriters: env?.infrastructure?.queuedFrameWriters ?? 0,
       activeReaders: env?.infrastructure?.activeCommittedReaders ?? 0,
       outbox: env?.pendingNetworkOutputs?.length ?? 0,
     };
   });
+}
+
+async function recoveryEvidence(page: Page, wallet: StackWallet, peer: string, before: CreditProbe, lastPoll?: CreditProbe) {
   const after = lastPoll ?? await directAccountProbe(page, wallet.entityId, peer);
   const { signerId: beforeSigner, ...beforeView } = before;
   const { signerId: afterSigner, ...afterView } = after;
@@ -102,7 +106,7 @@ async function recoveryEvidence(page: Page, wallet: StackWallet, peer: string, b
         : 'read failed',
     };
   }, { owner: wallet.entityId, peer, vault: wallet.vaultId, runtime: wallet.runtimeId });
-  return { before: beforeView, after: afterView, immediate, observedAt: lastPoll ? 'last assertion read' : 'after peer failure', sameSigner: beforeSigner !== null && beforeSigner === afterSigner, storage };
+  return { before: beforeView, after: afterView, observedAt: lastPoll ? 'last assertion read' : 'after peer failure', sameSigner: beforeSigner !== null && beforeSigner === afterSigner, storage };
 }
 
 const directAccountBalance = async (page: Page, owner: string, peer: string) =>
@@ -234,23 +238,38 @@ test(
           ...WAIT, message: 'Bob sees the settled 20 USDC balance after reopening the wallet',
         }).toEqual(bobAfterPayment);
       } catch (error) {
+        // A pending browser read may still settle after expect.poll has timed out.
+        const aliceAtFailure = lastAlice;
+        const bobAtFailure = lastBob;
         // Diagnostics must not consume the remaining test budget if a durable read is blocked.
         const unavailable = new Promise<null>(resolve => {
           setTimeout(() => resolve(null), 5_000).unref();
         });
-        const evidenceReads = await Promise.race([unavailable, Promise.allSettled([
-          recoveryEvidence(a, alice, bob.entityId, beforeAlice, lastAlice),
-          recoveryEvidence(b, bob, alice.entityId, beforeBob, lastBob),
-        ])]);
-        const report = {
-          alice: evidenceReads?.[0].status === 'fulfilled' ? evidenceReads[0].value : null,
-          bob: evidenceReads?.[1].status === 'fulfilled' ? evidenceReads[1].value : null,
+        const observe = async (page: Page, wallet: StackWallet, peer: string, before: CreditProbe, atFailure?: CreditProbe) => {
+          const [phase, detail] = await Promise.allSettled([
+            Promise.race([unavailable, readRuntimePhase(page)]),
+            Promise.race([unavailable, recoveryEvidence(page, wallet, peer, before, atFailure)]),
+          ]);
+          const data = detail.status === 'fulfilled' ? detail.value : null;
+          const { signerId: _signer, ...beforeView } = before;
+          const { signerId: _afterSigner, ...lastView } = atFailure ?? {};
+          return {
+            before: beforeView, after: atFailure ? lastView : null,
+            ...data,
+            completedByFailure: Boolean(atFailure),
+            immediate: phase.status === 'fulfilled' ? phase.value : null,
+          };
         };
-        const numbers = (probe?: Pick<CreditProbe, 'accountHeight' | 'balance'>) =>
+        const [aliceReport, bobReport] = await Promise.all([
+          observe(a, alice, bob.entityId, beforeAlice, aliceAtFailure),
+          observe(b, bob, alice.entityId, beforeBob, bobAtFailure),
+        ]);
+        const report = { alice: aliceReport, bob: bobReport };
+        const numbers = (probe?: Partial<Pick<CreditProbe, 'accountHeight' | 'balance'>> | null) =>
           `${probe?.balance?.signed ?? '?'}/${probe?.accountHeight ?? '?'}/${probe?.balance ? Number(probe.balance.pending) : '?'}`;
         const side = (before: CreditProbe, last: CreditProbe | undefined, read: typeof report.alice) =>
           `${numbers(before)}>${numbers(last ?? read?.after)}${last ? '' : '*'}`;
-        console.log(`CREDIT_REOPEN A=${side(beforeAlice, lastAlice, report.alice)} B=${side(beforeBob, lastBob, report.bob)}`);
+        console.log(`CREDIT_REOPEN A=${side(beforeAlice, aliceAtFailure, report.alice)} B=${side(beforeBob, bobAtFailure, report.bob)}`);
         const evidence = JSON.stringify(report);
         await test.info().attach('direct-credit-reopen-evidence.json', { contentType: 'application/json', body: evidence });
         console.error('DIRECT_CREDIT_REOPEN_EVIDENCE', evidence);
