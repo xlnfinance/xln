@@ -32,20 +32,40 @@ export const defaultSettings = (): CliSettings => {
 
 const settingsPath = (homeDir: string): string => join(homeDir, 'settings.json');
 
+const nonEmptyString = (value: unknown, fallback: string): string => {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : fallback;
+};
+
+const safeApiBase = (value: unknown, fallback: string): string => {
+  const candidate = nonEmptyString(value, fallback).replace(/\/+$/, '');
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return fallback.replace(/\/+$/, '');
+    return candidate;
+  } catch {
+    return fallback.replace(/\/+$/, '');
+  }
+};
+
 export const loadSettings = async (): Promise<CliSettings> => {
   const defaults = defaultSettings();
   try {
     const raw = await readFile(settingsPath(defaults.homeDir), 'utf8');
-    const parsed = JSON.parse(raw) as Partial<CliSettings>;
-    const barStyle = parsed.barStyle === 'twin' ? 'twin' : 'closed';
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return defaults;
+    }
+    const record = parsed as Record<string, unknown>;
+    const barStyle: BarStyle = record['barStyle'] === 'twin' ? 'twin' : 'closed';
     return {
-      ...defaults,
-      ...parsed,
       barStyle,
-      apiBase: String(parsed.apiBase || defaults.apiBase).replace(/\/$/, ''),
-      dbPath: String(parsed.dbPath || defaults.dbPath),
+      apiBase: safeApiBase(record['apiBase'], defaults.apiBase),
+      dbPath: nonEmptyString(record['dbPath'], defaults.dbPath),
       homeDir: defaults.homeDir,
-      socketPath: String(parsed.socketPath || defaults.socketPath),
+      socketPath: nonEmptyString(record['socketPath'], defaults.socketPath),
+      profileName: nonEmptyString(record['profileName'], defaults.profileName),
     };
   } catch {
     return defaults;
