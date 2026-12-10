@@ -14,13 +14,34 @@ export type AccountRoleEvidence = {
 const HUB_RESPONSE_SECONDS = 60 * 60;
 const USER_RESPONSE_SECONDS = 24 * 60 * 60;
 const MAX_ACCOUNT_DISPUTE_SECONDS = 365 * 24 * 60 * 60;
+const MAX_ERROR_VALUE_CHARS = 64;
+
+const formatErrorValue = (value: unknown): string => {
+  let text: string;
+  if (typeof value === 'string') {
+    text = value;
+  } else if (typeof value === 'symbol') {
+    text = value.toString();
+  } else if (value === null || value === undefined || typeof value !== 'object') {
+    text = String(value);
+  } else {
+    try {
+      text = String(value);
+    } catch {
+      text = '[unstringifiable]';
+    }
+  }
+  return text.length > MAX_ERROR_VALUE_CHARS ? `${text.slice(0, MAX_ERROR_VALUE_CHARS)}...` : text;
+};
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 const requireResponseSeconds = (value: unknown, side: 'left' | 'right'): number => {
-  const seconds = Number(value);
-  if (!Number.isSafeInteger(seconds) || seconds < 0 || seconds > 0xffff_ffff) {
-    throw new Error(`ACCOUNT_DISPUTE_${side.toUpperCase()}_RESPONSE_SECONDS_INVALID:${String(value)}`);
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > 0xffff_ffff) {
+    throw new Error(`ACCOUNT_DISPUTE_${side.toUpperCase()}_RESPONSE_SECONDS_INVALID:${formatErrorValue(value)}`);
   }
-  return seconds;
+  return value;
 };
 
 /**
@@ -32,8 +53,11 @@ const requireResponseSeconds = (value: unknown, side: 'left' | 'right'): number 
  * more than one year; there is deliberately no jurisdiction-wide substitute.
  */
 export const canonicalAccountDisputeConfig = (value: AccountDisputeConfig): AccountDisputeConfig => {
-  if (!value || typeof value !== 'object') {
-    throw new Error(`ACCOUNT_DISPUTE_CONFIG_INVALID:${String(value)}`);
+  if (!isPlainObject(value)) {
+    throw new Error(`ACCOUNT_DISPUTE_CONFIG_INVALID:${formatErrorValue(value)}`);
+  }
+  if (!Object.hasOwn(value, 'leftResponseSeconds') || !Object.hasOwn(value, 'rightResponseSeconds')) {
+    throw new Error('ACCOUNT_DISPUTE_CONFIG_INVALID:missing_own_fields');
   }
   const leftResponseSeconds = requireResponseSeconds(value.leftResponseSeconds, 'left');
   const rightResponseSeconds = requireResponseSeconds(value.rightResponseSeconds, 'right');
@@ -53,24 +77,28 @@ export const canonicalAccountDisputeConfig = (value: AccountDisputeConfig): Acco
  * window leaves no block in which to counter a stale-proof dispute.
  */
 export const canonicalAccountDisputeFloorSeconds = (value: unknown): number => {
-  const seconds = Number(value);
   if (
     typeof value !== 'number'
-    || !Number.isSafeInteger(seconds)
-    || seconds < 1
-    || seconds > MAX_ACCOUNT_DISPUTE_SECONDS
+    || !Number.isSafeInteger(value)
+    || value < 1
+    || value > MAX_ACCOUNT_DISPUTE_SECONDS
   ) {
-    throw new Error(`ACCOUNT_DISPUTE_FLOOR_SECONDS_INVALID:${String(value)}`);
+    throw new Error(`ACCOUNT_DISPUTE_FLOOR_SECONDS_INVALID:${formatErrorValue(value)}`);
   }
-  return seconds;
+  return value;
 };
 
 export const accountDisputeOwnFloorSeconds = (
   isHub: boolean,
   configuredFloorSeconds: number | undefined,
-): number => configuredFloorSeconds === undefined
-  ? (isHub ? HUB_RESPONSE_SECONDS : USER_RESPONSE_SECONDS)
-  : canonicalAccountDisputeFloorSeconds(configuredFloorSeconds);
+): number => {
+  if (typeof isHub !== 'boolean') {
+    throw new Error(`ACCOUNT_DISPUTE_ROLE_INVALID:${formatErrorValue(isHub)}`);
+  }
+  return configuredFloorSeconds === undefined
+    ? (isHub ? HUB_RESPONSE_SECONDS : USER_RESPONSE_SECONDS)
+    : canonicalAccountDisputeFloorSeconds(configuredFloorSeconds);
+};
 
 /** Defaults are materialized once at account creation and then signed. */
 const defaultAccountDisputeConfig = (
@@ -87,8 +115,14 @@ export const defaultAccountDisputeConfigForParties = (
   secondEntityId: string,
   secondIsHub: boolean,
 ): AccountDisputeConfig => {
-  const first = String(firstEntityId).trim().toLowerCase();
-  const second = String(secondEntityId).trim().toLowerCase();
+  if (typeof firstEntityId !== 'string' || typeof secondEntityId !== 'string') {
+    throw new Error('ACCOUNT_DISPUTE_PARTIES_INVALID');
+  }
+  if (typeof firstIsHub !== 'boolean' || typeof secondIsHub !== 'boolean') {
+    throw new Error('ACCOUNT_DISPUTE_PARTY_ROLE_INVALID');
+  }
+  const first = firstEntityId.trim().toLowerCase();
+  const second = secondEntityId.trim().toLowerCase();
   if (!first || !second || first === second) throw new Error('ACCOUNT_DISPUTE_PARTIES_INVALID');
   return first < second
     ? defaultAccountDisputeConfig(firstIsHub, secondIsHub)
@@ -106,25 +140,37 @@ export const canonicalAccountRoleEvidence = (
   expectedEntityId: string,
   committedIsHub?: boolean,
 ): AccountRoleEvidence => {
-  const entityId = String(evidence?.entityId || '').trim().toLowerCase();
-  const expected = String(expectedEntityId || '').trim().toLowerCase();
-  if (!entityId || entityId !== expected || typeof evidence?.isHub !== 'boolean') {
-    throw new Error(`ACCOUNT_ROLE_EVIDENCE_INVALID:${expected || String(expectedEntityId)}`);
+  if (!isPlainObject(evidence)) {
+    throw new Error(`ACCOUNT_ROLE_EVIDENCE_INVALID:${formatErrorValue(expectedEntityId)}`);
+  }
+  if (typeof expectedEntityId !== 'string') {
+    throw new Error(`ACCOUNT_ROLE_EVIDENCE_INVALID:${formatErrorValue(expectedEntityId)}`);
+  }
+  const expected = expectedEntityId.trim().toLowerCase();
+  const rawEntityId = Object.hasOwn(evidence, 'entityId') ? evidence.entityId : undefined;
+  const rawIsHub = Object.hasOwn(evidence, 'isHub') ? evidence.isHub : undefined;
+  const rawSource = Object.hasOwn(evidence, 'source') ? evidence.source : undefined;
+  const entityId = typeof rawEntityId === 'string' ? rawEntityId.trim().toLowerCase() : '';
+  if (!entityId || entityId !== expected || typeof rawIsHub !== 'boolean') {
+    throw new Error(`ACCOUNT_ROLE_EVIDENCE_INVALID:${expected || formatErrorValue(expectedEntityId)}`);
   }
   if (
-    evidence.source !== 'committed-profile'
-    && evidence.source !== 'verified-gossip-profile'
-    && evidence.source !== 'operator-config'
+    rawSource !== 'committed-profile'
+    && rawSource !== 'verified-gossip-profile'
+    && rawSource !== 'operator-config'
   ) {
-    throw new Error(`ACCOUNT_ROLE_EVIDENCE_SOURCE_INVALID:${String(evidence.source)}`);
+    throw new Error(`ACCOUNT_ROLE_EVIDENCE_SOURCE_INVALID:${formatErrorValue(rawSource)}`);
   }
-  if (typeof committedIsHub === 'boolean' && committedIsHub !== evidence.isHub) {
+  if (committedIsHub !== undefined && typeof committedIsHub !== 'boolean') {
+    throw new Error(`ACCOUNT_ROLE_EVIDENCE_COMMITTED_INVALID:${entityId}`);
+  }
+  if (typeof committedIsHub === 'boolean' && committedIsHub !== rawIsHub) {
     throw new Error(`ACCOUNT_ROLE_EVIDENCE_COMMITTED_CONFLICT:${entityId}`);
   }
-  if (evidence.source === 'committed-profile' && typeof committedIsHub !== 'boolean') {
+  if (rawSource === 'committed-profile' && typeof committedIsHub !== 'boolean') {
     throw new Error(`ACCOUNT_ROLE_EVIDENCE_COMMITTED_MISSING:${entityId}`);
   }
-  return { entityId, isHub: evidence.isHub, source: evidence.source };
+  return { entityId, isHub: rawIsHub, source: rawSource };
 };
 
 export const defaultAccountDisputeConfigForRoleEvidence = (
@@ -132,8 +178,17 @@ export const defaultAccountDisputeConfigForRoleEvidence = (
   second: AccountRoleEvidence,
   committedRoles?: ReadonlyMap<string, boolean>,
 ): AccountDisputeConfig => {
-  const firstEntityId = String(first?.entityId || '').trim().toLowerCase();
-  const secondEntityId = String(second?.entityId || '').trim().toLowerCase();
+  if (committedRoles !== undefined && !(committedRoles instanceof Map)) {
+    throw new Error('ACCOUNT_ROLE_EVIDENCE_COMMITTED_ROLES_INVALID');
+  }
+  const firstEntityId =
+    isPlainObject(first) && Object.hasOwn(first, 'entityId') && typeof first.entityId === 'string'
+      ? first.entityId.trim().toLowerCase()
+      : '';
+  const secondEntityId =
+    isPlainObject(second) && Object.hasOwn(second, 'entityId') && typeof second.entityId === 'string'
+      ? second.entityId.trim().toLowerCase()
+      : '';
   const canonicalFirst = canonicalAccountRoleEvidence(
     first,
     firstEntityId,
