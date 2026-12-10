@@ -12,9 +12,15 @@ type FrameQueueLimits = Readonly<{
   maxBufferedBytes: number;
 }>;
 
-const DEFAULT_LIMITS: FrameQueueLimits = {
+const DEFAULT_LIMITS: FrameQueueLimits = Object.freeze({
   maxFrameBytes: RSCORE_MAX_RESPONSE_FRAME_BYTES,
   maxBufferedBytes: RSCORE_MAX_BUFFERED_RESPONSE_BYTES,
+});
+
+const safeFormatValue = (value: unknown): string => {
+  if (typeof value === 'symbol') return value.toString();
+  if (value === null || value === undefined || typeof value !== 'object') return String(value);
+  return Object.prototype.toString.call(value);
 };
 
 /**
@@ -34,21 +40,28 @@ export class RscoreResponseFrameQueue {
   readonly #limits: FrameQueueLimits;
 
   constructor(limits: FrameQueueLimits = DEFAULT_LIMITS) {
+    if (!limits || typeof limits !== 'object' || Array.isArray(limits)) {
+      throw new Error(`RSCORE_CLIENT_FRAME_LIMIT_INVALID:${safeFormatValue(limits)}`);
+    }
+    const maxFrameBytes = Object.hasOwn(limits, 'maxFrameBytes') ? limits.maxFrameBytes : undefined;
+    const maxBufferedBytes = Object.hasOwn(limits, 'maxBufferedBytes') ? limits.maxBufferedBytes : undefined;
     if (
-      !Number.isSafeInteger(limits.maxFrameBytes) ||
-      limits.maxFrameBytes <= 0 ||
-      limits.maxFrameBytes > 0xffff_ffff
+      typeof maxFrameBytes !== 'number' ||
+      !Number.isSafeInteger(maxFrameBytes) ||
+      maxFrameBytes <= 0 ||
+      maxFrameBytes > 0xffff_ffff
     ) {
-      throw new Error(`RSCORE_CLIENT_FRAME_LIMIT_INVALID:${limits.maxFrameBytes}`);
+      throw new Error(`RSCORE_CLIENT_FRAME_LIMIT_INVALID:${safeFormatValue(maxFrameBytes)}`);
     }
     if (
-      !Number.isSafeInteger(limits.maxBufferedBytes) ||
-      limits.maxBufferedBytes < 4 ||
-      limits.maxBufferedBytes > limits.maxFrameBytes + 4
+      typeof maxBufferedBytes !== 'number' ||
+      !Number.isSafeInteger(maxBufferedBytes) ||
+      maxBufferedBytes < 4 ||
+      maxBufferedBytes > maxFrameBytes + 4
     ) {
-      throw new Error(`RSCORE_CLIENT_BUFFER_LIMIT_INVALID:${limits.maxBufferedBytes}`);
+      throw new Error(`RSCORE_CLIENT_BUFFER_LIMIT_INVALID:${safeFormatValue(maxBufferedBytes)}`);
     }
-    this.#limits = limits;
+    this.#limits = Object.freeze({ maxFrameBytes, maxBufferedBytes });
   }
 
   reset(): void {
@@ -61,6 +74,9 @@ export class RscoreResponseFrameQueue {
 
   /** Append bytes and return the sole complete response, or null if partial. */
   push(chunk: Buffer): Buffer | null {
+    if (!Buffer.isBuffer(chunk)) {
+      throw new Error(`RSCORE_CLIENT_CHUNK_INVALID:${safeFormatValue(chunk)}`);
+    }
     if (chunk.length === 0) return null;
     const nextBufferedBytes = this.#bufferedBytes + chunk.length;
     if (nextBufferedBytes > this.#limits.maxBufferedBytes) {
