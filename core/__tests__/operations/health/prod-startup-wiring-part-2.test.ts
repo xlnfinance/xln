@@ -878,7 +878,9 @@ describe('production startup wiring', () => {
     expect(smoke).toContain("process.env['XLN_LOCAL_PROD_SMOKE_ENFORCE_STAGE_BUDGETS'] === '1'");
     expect(smoke).toContain("process.env['XLN_LOCAL_PROD_SMOKE_HUB_MESH_BUDGET_MS'] || '20000'");
     expect(smoke).toContain('LOCAL_PROD_SMOKE_STAGE_BUDGET_EXCEEDED');
-    expect(smoke).toContain('spawnH1StartedAt: health.timings?.reset_spawn_h1?.startedAt');
+    expect(smoke).toContain('const spawnH1StartedAt = health.timings?.reset_spawn_h1?.startedAt;');
+    expect(smoke).toMatch(/getHubMeshBudgetElapsedMs\(\{[^}]*\bspawnH1StartedAt,/);
+    expect(smoke).toContain('hubMeshPhaseOffsets(spawnH1StartedAt, health.timings)');
     expect(orchestrator).toContain('spawnHub(h1).finally(() => finishTiming');
     expect(orchestrator).toContain('Promise.all(h23.map(child => spawnHub(child)))');
     expect(orchestrator).toContain('await Promise.all(hubChildren.map(child => waitForHubSelfReady(child)));');
