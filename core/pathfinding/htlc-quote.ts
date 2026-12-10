@@ -48,15 +48,17 @@ const hopCapacity = (
   to: string,
   tokenId: number,
 ): { outCapacity: bigint; inCapacity: bigint } => {
+  const fromLower = from.toLowerCase();
+  const toLower = to.toLowerCase();
   const own = lookupUniqueRoutingProfile(index, from).accounts
-    .find(candidate => candidate.counterpartyId.toLowerCase() === to);
+    .find(candidate => candidate.counterpartyId.toLowerCase() === toLower);
   if (own) {
     const capacity = getTokenCapacity(own.tokenCapacities, tokenId);
     if (!capacity) throw new Error(`HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED:${from}:${to}:${tokenId}`);
     return { outCapacity: capacity.outCapacity, inCapacity: capacity.inCapacity };
   }
   const mirror = lookupUniqueRoutingProfile(index, to).accounts
-    .find(candidate => candidate.counterpartyId.toLowerCase() === from);
+    .find(candidate => candidate.counterpartyId.toLowerCase() === fromLower);
   if (!mirror) throw new Error(`HTLC_PAYMENT_PROFILE_ACCOUNT_MISSING:${from}:${to}`);
   const capacity = getTokenCapacity(mirror.tokenCapacities, tokenId);
   if (!capacity) throw new Error(`HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED:${from}:${to}:${tokenId}`);
@@ -87,6 +89,12 @@ export const quoteHtlcPaymentRouteWithIndex = (
   tokenId: number,
   recipientAmount: bigint,
 ): { senderLockAmount: bigint; hopForwardAmounts: Map<string, bigint> } => {
+  if (!Array.isArray(route) || route.length < 2) {
+    throw new Error('HTLC_PAYMENT_ROUTE_INVALID');
+  }
+  if (typeof recipientAmount !== 'bigint' || recipientAmount <= 0n) {
+    throw new Error('HTLC_PAYMENT_AMOUNT_INVALID');
+  }
   let inbound = recipientAmount;
   const hopForwardAmounts = new Map<string, bigint>();
   for (let index2 = route.length - 2; index2 >= 1; index2 -= 1) {
