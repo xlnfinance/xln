@@ -6,6 +6,8 @@ export interface RebalancePolicyUsd {
   maxFee: number;
 }
 
+const ALLOWED_KEYS = new Set(['r2cRequestSoftLimit', 'hardLimit', 'maxFee']);
+
 const requireUsdInt = (value: unknown, field: string): number => {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
     throw rejectFailure('REBALANCE_POLICY_USD_INVALID', `REBALANCE_POLICY_USD_INVALID:${field}`);
@@ -19,6 +21,11 @@ export const parseRebalancePolicyUsd = (value: unknown): RebalancePolicyUsd | un
     throw rejectFailure('REBALANCE_POLICY_USD_INVALID');
   }
   const raw = value as Record<string, unknown>;
+  for (const key of Object.keys(raw)) {
+    if (!ALLOWED_KEYS.has(key)) {
+      throw rejectFailure('REBALANCE_POLICY_USD_INVALID', `REBALANCE_POLICY_USD_INVALID:unknown_key:${key}`);
+    }
+  }
   const r2cRequestSoftLimit = requireUsdInt(raw['r2cRequestSoftLimit'], 'r2cRequestSoftLimit');
   const hardLimit = requireUsdInt(raw['hardLimit'], 'hardLimit');
   const maxFee = requireUsdInt(raw['maxFee'], 'maxFee');
