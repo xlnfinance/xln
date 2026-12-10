@@ -1,10 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { safeStringify } from '../../../../protocol/serialization';
 import { sanitizeChildProcessEnv } from '../../../api/server/child-process-env';
 import { writeInheritedChildSecrets } from '../../../../support/process/child-secrets';
 import type { ManagedPeerIdentity } from '../../market-maker/identity-resolver';
+import { buildAttachedHubJurisdictionPlan, type AttachedHubRecord, type AttachedHubPlan } from '../../j-select/operator-pair';
 import type { Args, HubChild, ManagedRuntimeSpec } from '../../orchestrator-types';
 import { buildPublicDirectWsUrl } from '../../replica-import/runtime-import-manifest';
 import {
@@ -29,6 +30,7 @@ export type HubSpawnerDeps = {
   args: Pick<Args, 'host' | 'publicWsBaseUrl' | 'rpcUrl' | 'rpcUrls' | 'manualDisputeHub'>;
   relayUrl: string;
   shardJurisdictionsPath: string;
+  attached?: AttachedHubRecord;
   orchestratorOwnerId: string;
   startupTimeoutMs: number;
   getHubIdentities(): ManagedPeerIdentity[];
@@ -51,8 +53,15 @@ type HubInvocation = {
   processArgs: readonly string[];
 };
 
-const buildHubInvocation = (child: HubChild, deps: HubSpawnerDeps): HubInvocation => {
-  const engineArgs = buildHubEngineArgs(child.name);
+type HubLaunchChild = Pick<HubChild, 'name' | 'region' | 'signerLabel' | 'apiPort' | 'publicPort' | 'dbPath' | 'deployTokens'>;
+type HubLaunchDeps = Pick<HubSpawnerDeps, 'args' | 'relayUrl' | 'attached' | 'shardJurisdictionsPath' |
+  'orchestratorOwnerId' | 'startupTimeoutMs' | 'getHubIdentities' | 'getMarketMakerIdentities' |
+  'buildSecondaryRpcArgs' | 'buildRpcChildEnv'>;
+
+const buildHubInvocation = (
+  child: HubLaunchChild, deps: HubLaunchDeps, source: NodeJS.ProcessEnv, attached?: AttachedHubPlan,
+): HubInvocation => {
+  const engineArgs = buildHubEngineArgs(child.name, source);
   const processArgs = [
     ...engineArgs,
     'core/node/orchestrator/hub-node.ts',
@@ -70,19 +79,33 @@ const buildHubInvocation = (child: HubChild, deps: HubSpawnerDeps): HubInvocatio
     String(child.apiPort),
     '--direct-ws-url',
     buildPublicDirectWsUrl(deps.args.publicWsBaseUrl, child.publicPort),
-    '--rpc-url',
-    deps.args.rpcUrl,
-    ...deps.buildSecondaryRpcArgs(),
+    ...(attached?.argv ?? ['--rpc-url', deps.args.rpcUrl, ...deps.buildSecondaryRpcArgs()]),
     '--hub-identities-json',
     safeStringify(deps.getHubIdentities()),
     '--support-peer-identities-json',
     safeStringify(deps.getMarketMakerIdentities()),
     '--db-path',
     child.dbPath,
-    ...(child.deployTokens ? ['--deploy-tokens'] : []),
+    ...(child.deployTokens && !attached ? ['--deploy-tokens'] : []),
     ...(child.name === deps.args.manualDisputeHub ? ['--manual-dispute-finalize'] : []),
   ];
   return { executable: 'bun', processArgs };
+};
+
+export const prepareHubProcess = (child: HubLaunchChild, deps: HubLaunchDeps, source = process.env) => {
+  if (deps.attached && (child.name !== 'H1' || resolve(deps.shardJurisdictionsPath) !== resolve(deps.attached.recordPath))) {
+    throw new Error('ATTACHED_H1_LAUNCH_CONTEXT_MISMATCH');
+  }
+  const attached = deps.attached ? buildAttachedHubJurisdictionPlan(deps.attached, source) : undefined;
+  return {
+    ...buildHubInvocation(child, deps, source, attached),
+    env: sanitizeChildProcessEnv(buildHubChildProcessEnv({
+      hubName: child.name, dbPath: child.dbPath, brainvaultOwnerPath: join(child.dbPath, 'brainvault-owner.json'),
+      jurisdictionsPath: deps.shardJurisdictionsPath, rpcEnv: attached ? {} : deps.buildRpcChildEnv(),
+      ...(attached ? { attached } : {}), orchestratorPid: process.pid, orchestratorOwnerId: deps.orchestratorOwnerId,
+      startupTimeoutMs: deps.startupTimeoutMs, sourceEnv: source,
+    })),
+  };
 };
 
 const attachHubProcess = (
@@ -144,23 +167,12 @@ export const createHubSpawner =
     if (child.restartTimer) clearTimeout(child.restartTimer);
     child.restartTimer = null;
     const spec = deps.managedSpecForHub(child);
-    const invocation = buildHubInvocation(child, deps);
+    const invocation = prepareHubProcess(child, deps);
     deps.resetSupervisedChildForSpawn(child);
     const proc = spawn(invocation.executable, invocation.processArgs, {
       cwd: process.cwd(),
       stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
-      env: sanitizeChildProcessEnv(
-        buildHubChildProcessEnv({
-          hubName: child.name,
-          dbPath: child.dbPath,
-          brainvaultOwnerPath: join(child.dbPath, 'brainvault-owner.json'),
-          jurisdictionsPath: deps.shardJurisdictionsPath,
-          rpcEnv: deps.buildRpcChildEnv(),
-          orchestratorPid: process.pid,
-          orchestratorOwnerId: deps.orchestratorOwnerId,
-          startupTimeoutMs: deps.startupTimeoutMs,
-        }),
-      ),
+      env: invocation.env,
     });
     child.proc = proc;
     if (!proc.pid) throw new Error(`${child.name}_SPAWN_FAILED_NO_PID`);

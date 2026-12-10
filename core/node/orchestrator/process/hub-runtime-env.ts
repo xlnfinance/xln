@@ -3,6 +3,7 @@ import { buildManagedRuntimeChildSecretEnv } from '../../../support/process/chil
 import { buildRuntimeChildGcEnv } from '../../../support/process/runtime-gc-env';
 import { resolveRuntimeMinFrameDelayMs } from '../../../runtime/config/frame-cadence';
 import { canonicalHubEngine } from './hub-engine-plan';
+import type { AttachedHubPlan } from '../j-select/operator-pair';
 
 const RUNTIME_FRAME_DELAY_KEY = 'XLN_RUNTIME_MIN_FRAME_DELAY_MS';
 
@@ -58,6 +59,7 @@ type HubChildProcessEnvOptions = Readonly<{
   brainvaultOwnerPath: string;
   jurisdictionsPath: string;
   rpcEnv: Readonly<Record<string, string>>;
+  attached?: AttachedHubPlan;
   orchestratorPid: number;
   orchestratorOwnerId: string;
   startupTimeoutMs: number;
@@ -81,9 +83,9 @@ export const buildHubChildProcessEnv = (
     XLN_BRAINVAULT_CUSTODY_WORKER_PATH: resolve(source['XLN_BRAINVAULT_CUSTODY_WORKER_PATH'] ??
       resolve(import.meta.dir, '../../api/server/ownership/brainvault-native-worker.ts')),
     XLN_BRAINVAULT_BUN_PATH: process.execPath,
-    XLN_JURISDICTIONS_PATH: options.jurisdictionsPath,
-    ...options.rpcEnv,
-    USE_ANVIL: 'true',
+    ...(options.attached
+      ? options.attached.env
+      : { XLN_JURISDICTIONS_PATH: options.jurisdictionsPath, ...options.rpcEnv, USE_ANVIL: 'true' }),
     XLN_ORCHESTRATOR_PID: String(options.orchestratorPid),
     XLN_ORCHESTRATOR_OWNER_ID: options.orchestratorOwnerId,
     XLN_HUB_NAME: options.hubName.toUpperCase(),

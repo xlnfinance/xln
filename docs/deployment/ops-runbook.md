@@ -163,6 +163,15 @@ prints the input file's SHA-256, both checked bindings, the solidified header, a
 `activation: "not_started"`. The declared deployment heights are not historical proofs.
 Run this command on its own. It exits before the orchestrator starts its runtime services.
 
+Use the reported digest and the full runtime registry to preview H1's jurisdiction arguments and environment offline.
+
+```bash
+bun core/node/orchestrator/orchestrator.ts --plan-attached-h1 /path/to/operator-jurisdictions.json --record-sha256 "$PREFLIGHT_SHA256"
+```
+
+The preview prints the RPC origins and exact registry keys and chain IDs. It requires the Hub runtime registry schema,
+including display names, timing and defaults. H1 activation also requires the operator's runtime identity and signer setup.
+
 ### 2. Deploy surfaces
 
 - `bun run deploy:mainnet` = `deploy-platform.sh --remote root@xln.finance --push --frontend --mainnet --code-only`.

@@ -10,7 +10,7 @@
 import { resolveNativeTransportHost } from './native-host';
 import { isBrowser } from '../../../support/platform-crypto';
 import { errorMessage } from '../../../support/boundary-guards';
-import { resolveJurisdictionsJsonPath } from '../jurisdictions-path';
+import { readJurisdictionsText, resolveJurisdictionsJsonPath } from '../jurisdictions-path';
 import { createStructuredLogger } from '../../../support/logger';
 import {
   requireBoundaryInteger,
@@ -363,7 +363,7 @@ export function loadJurisdictions(): JurisdictionsData {
       );
     }
 
-    const jurisdictionsContent = fs.readFileSync(filePath, 'utf8');
+    const jurisdictionsContent = readJurisdictionsText(filePath);
     cachedJurisdictions = decodeJurisdictionsData(
       JSON.parse(jurisdictionsContent),
     );

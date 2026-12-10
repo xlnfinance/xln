@@ -1,4 +1,4 @@
-import { clearJurisdictionsCache, loadJurisdictions } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
+import { clearJurisdictionsCache, loadJurisdictions, type JurisdictionsData } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
 import { getJurisdictionIdentityRef } from '../../../jurisdiction/machine/jurisdiction-runtime';
 import { isLoopbackUrl, normalizeLoopbackUrl, toPublicRpcUrl } from '../../network/p2p/loopback-url';
 import { isRecord } from '../../../support/boundary-guards';
@@ -59,12 +59,29 @@ export const resetMeshJurisdictionsCache = (): void => {
   clearJurisdictionsCache();
 };
 
+const attachedJurisdiction = (map: JurisdictionsData['jurisdictions'], role: 'PRIMARY' | 'NATIVE') => {
+  if (process.env['XLN_JURISDICTIONS_SHA256'] === undefined) return undefined;
+  const key = process.env[`XLN_ATTACHED_${role}_KEY`];
+  const chainId = process.env[`XLN_ATTACHED_${role}_CHAIN_ID`];
+  const entry = key === undefined || !Object.hasOwn(map, key) ? undefined : map[key];
+  if (!hasRequiredContracts(entry) || entry.status !== 'active' || String(entry.chainId) !== chainId ||
+      entry.mode !== (role === 'PRIMARY' ? 'rpc' : 'tron')) {
+    throw new Error(`ATTACHED_HUB_${role}_BINDING_MISMATCH`);
+  }
+  return entry;
+};
+
 export const resolveMeshJurisdictionConfig = (
   rpcUrlOverride: string,
 ): ResolvedMeshJurisdictionConfig => {
   const data = loadJurisdictions();
   const map = data.jurisdictions ?? {};
   const requestedRpc = String(rpcUrlOverride || '').trim();
+  const attached = attachedJurisdiction(map, 'PRIMARY');
+  if (attached) {
+    if (requestedRpc !== attached.rpc) throw new Error('ATTACHED_HUB_PRIMARY_RPC_MISMATCH');
+    return attached;
+  }
   const entries: ResolvedMeshJurisdictionConfig[] = [];
   for (const entry of Object.values(map)) {
     if (hasRequiredContracts(entry)) entries.push(entry);
@@ -117,9 +134,14 @@ export const resolveSecondaryJurisdictions = (
   if (primaryOnly && primaryOnly !== '0' && primaryOnly !== '1') {
     throw new Error(`XLN_MESH_PRIMARY_JURISDICTION_ONLY_INVALID:${primaryOnly}`);
   }
-  if (primaryOnly === '1') return [];
+  if (primaryOnly === '1') {
+    if (process.env['XLN_JURISDICTIONS_SHA256'] !== undefined) throw new Error('ATTACHED_HUB_PRIMARY_ONLY_FORBIDDEN');
+    return [];
+  }
   resetMeshJurisdictionsCache();
   const data = loadJurisdictions();
+  const attached = attachedJurisdiction(data.jurisdictions, 'NATIVE');
+  if (attached) return [attached];
   const entries: ResolvedMeshJurisdictionConfig[] = [];
   for (const [key, jurisdiction] of Object.entries(data.jurisdictions ?? {})) {
     if (!isSecondaryJurisdictionConfig(key, jurisdiction, primaryRpc)) continue;

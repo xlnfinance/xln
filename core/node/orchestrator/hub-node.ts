@@ -30,7 +30,7 @@ import {
   normalizeJurisdictionKey,
   selectWritableJurisdictionKey,
 } from '../../jurisdiction/machine/config/jurisdiction-key';
-import { resolveJurisdictionsJsonPath } from '../../jurisdiction/adapter/jurisdictions-path';
+import { readJurisdictionsText, resolveJurisdictionsJsonPath } from '../../jurisdiction/adapter/jurisdictions-path';
 import { DEFAULT_SPREAD_DISTRIBUTION } from '../../books/swap';
 import { buildDefaultBankTermsTxs } from '../../books/lend/default-terms';
 import { accountStateDomainFromJurisdiction } from '../../account/commitment/state-root';
@@ -414,7 +414,7 @@ const readCurrentJurisdictionsFile = (): JurisdictionsFile | null => {
   for (const filePath of resolveJurisdictionPaths()) {
     try {
       const parsed = parseShardJurisdictions(
-        readFileSync(filePath, 'utf8'),
+        readJurisdictionsText(filePath),
         `JURISDICTIONS_FILE_INVALID:path=${filePath}`,
       );
       if (parsed) return parsed;
@@ -1420,7 +1420,11 @@ const run = async (): Promise<void> => {
   if (resolvedArgs.dbPath) {
     process.env['XLN_DB_PATH'] = resolvedArgs.dbPath;
   }
-  process.env['JADAPTER_DEV_PRIVATE_KEY'] = deriveAnvilDevPrivateKey(resolveHubSignerIndex(resolvedArgs.name));
+  if (process.env['XLN_JURISDICTIONS_SHA256'] === undefined) {
+    process.env['JADAPTER_DEV_PRIVATE_KEY'] = deriveAnvilDevPrivateKey(resolveHubSignerIndex(resolvedArgs.name));
+  } else if (resolvedArgs.deployTokens) {
+    throw new Error('ATTACHED_HUB_DEPLOY_TOKENS_FORBIDDEN');
+  }
 
   configureCryptoPoolEntry(new URL('../../protocol/crypto/crypto-pool.ts', import.meta.url));
   await startRuntimeSamplingProfiler(resolvedArgs.name);

@@ -170,10 +170,13 @@ import { createChildFailureRecords } from './process/supervisor/child-failure-re
 import { createOrchestratorRelaySocketHandlers } from './server/relay-socket';
 
 const cli = process.argv.slice(2);
-if (cli.some(arg => arg === '--preflight-jurisdictions' || arg.startsWith('--preflight-jurisdictions='))) {
+const jurisdictionAction = cli.find(arg => /^--(?:preflight-jurisdictions|plan-attached-h1)(?:=|$)/.test(arg));
+if (jurisdictionAction) {
   try {
     const { runJurisdictionPreflight } = await import('./j-select/preflight');
-    const report = await runJurisdictionPreflight(cli);
+    const report = jurisdictionAction.startsWith('--plan-attached-h1')
+      ? (await import('./j-select/operator-pair')).planAttachedH1(cli, process.env)
+      : await runJurisdictionPreflight(cli);
     console.log(safeStringify(report));
     process.exit(0);
   } catch (error) {
