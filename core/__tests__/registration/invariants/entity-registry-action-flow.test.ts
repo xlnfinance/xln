@@ -69,6 +69,9 @@ import {
 } from '../../../node/storage/wal/snapshot';
 import { hydrateEntityStateFromStorage } from '../../../node/storage/read/hydration';
 import { projectEntityCoreDoc } from '../../../node/storage/read/projections';
+import { keyLiveEntity } from '../../../node/storage/keys';
+import { prepareEntityStorageLayout, readEntityStorageLayout } from '../../../node/storage/schema/entity/layout';
+import { MemoryRuntimeDb } from '../../fixtures/storage/memory-runtime-db';
 import type { ConsensusConfig, EntityReplica, EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { attachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
@@ -375,7 +378,7 @@ describe('EntityRegistry action flow', () => {
     }, fixture.env)).rejects.toThrow('CONTROL_BOARD_PROPOSAL_BOARD_TARGET_MISMATCH');
   });
 
-  test('supports abstain votes with capped comments and early rejection when yes quorum is unreachable', async () => {
+  test('restores a pending vote with its comment, rejects a second vote and closes when quorum is unreachable', async () => {
     const fixture = setup('abstain-early-reject');
     const proposerId = deriveSignerAddressSync(fixture.env.runtimeSeed!, 'dir1').toLowerCase();
     const director2 = deriveSignerAddressSync(fixture.env.runtimeSeed!, 'dir2').toLowerCase();
@@ -421,8 +424,27 @@ describe('EntityRegistry action flow', () => {
       comment: 'conflict of interest',
     });
 
+    const db = new MemoryRuntimeDb();
+    const root = keyLiveEntity(boardState.entityId);
+    const snapshot = prepareEntityStorageLayout(boardState.entityId, root, commitEntityFrameCandidateState(afterAbstain.newState));
+    const batch = db.batch();
+    for (const row of snapshot.puts) batch.put(row.key, row.value);
+    await batch.write();
+    const saved = await readEntityStorageLayout(db, boardState.entityId, root);
+    if (!saved) throw new Error('TEST_VOTE_STORAGE_MISSING');
+    const restored = hydrateEntityStateFromStorage({ core: saved.doc, accounts: new Map(), books: new Map() });
+    const expectedVotes = new Map<string, unknown>([
+      [proposerId, 'yes'], [director2, { choice: 'abstain', comment: 'conflict of interest' }],
+    ]);
+    expect(restored.proposals.get(proposalId)?.votes).toEqual(expectedVotes);
+    const duplicate = await applyEntityTx(fixture.env, restored, {
+      type: 'vote', data: { proposalId, voter: '0x' + director2.slice(2).toUpperCase(), choice: 'yes' },
+    });
+    expect(duplicate.skippedError).toContain('ENTITY_PROPOSAL_DUPLICATE_VOTE');
+    expect(duplicate.newState.proposals.get(proposalId)?.votes).toEqual(expectedVotes);
+
     // When director3 votes no, yes(1) + unvoted(0) < threshold(2) -> proposal closes immediately.
-    const afterNo = await applyEntityTx(fixture.env, afterAbstain.newState, {
+    const afterNo = await applyEntityTx(fixture.env, duplicate.newState, {
       type: 'vote',
       data: { proposalId, voter: director3, choice: 'no' },
     });
