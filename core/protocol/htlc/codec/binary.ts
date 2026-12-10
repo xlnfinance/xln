@@ -9,8 +9,22 @@ const requireLength = (length: number, max: number, code: string): number => {
   return length;
 };
 
+const requireMaxBytes = (maxBytes: number, code: string): number => {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new Error(code);
+  return maxBytes;
+};
+
+const requireUint8Array = (bytes: unknown, code: string): Uint8Array => {
+  if (!(bytes instanceof Uint8Array)) throw new Error(code);
+  return bytes;
+};
+
 export const hexToRawBytes = (value: string, code: string, exactBytes?: number): Uint8Array => {
-  const normalized = String(value || '').trim();
+  if (typeof value !== 'string') throw new Error(code);
+  if (exactBytes !== undefined && (!Number.isSafeInteger(exactBytes) || exactBytes < 0)) {
+    throw new Error(code);
+  }
+  const normalized = value.trim();
   if (!/^0x(?:[0-9a-f]{2})*$/i.test(normalized)) throw new Error(code);
   const length = (normalized.length - 2) / 2;
   if (exactBytes !== undefined && length !== exactBytes) throw new Error(code);
@@ -19,36 +33,48 @@ export const hexToRawBytes = (value: string, code: string, exactBytes?: number):
 };
 
 export const rawBytesToHex = (bytes: Uint8Array): string => {
+  requireUint8Array(bytes, 'HTLC_BINARY_BYTES_INVALID');
   let hex = '0x';
   for (const byte of bytes) hex += byte.toString(16).padStart(2, '0');
   return hex;
 };
 
+export const rawBytesToBase64 = (bytes: Uint8Array): string => {
+  requireUint8Array(bytes, 'HTLC_BINARY_BYTES_INVALID');
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+};
+
 export const base64ToRawBytes = (value: string, code: string): Uint8Array => {
-  if (!value || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length % 4 !== 0 ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(value)
+  ) {
     throw new Error(code);
   }
   try {
     const binary = atob(value);
-    return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    if (rawBytesToBase64(bytes) !== value) throw new Error(code);
+    return bytes;
   } catch {
     throw new Error(code);
   }
-};
-
-export const rawBytesToBase64 = (bytes: Uint8Array): string => {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
 };
 
 export class BinaryWriter {
   private readonly chunks: Uint8Array[] = [];
   private length = 0;
 
-  constructor(private readonly maxBytes: number, private readonly code: string) {}
+  constructor(private readonly maxBytes: number, private readonly code: string) {
+    requireMaxBytes(maxBytes, code);
+  }
 
   raw(bytes: Uint8Array): void {
+    requireUint8Array(bytes, this.code);
     if (this.length + bytes.length > this.maxBytes) throw new Error(this.code);
     this.chunks.push(bytes);
     this.length += bytes.length;
@@ -74,18 +100,20 @@ export class BinaryWriter {
   }
 
   u64(value: bigint): void {
-    if (value < 0n || value > 0xffffffffffffffffn) throw new Error(this.code);
+    if (typeof value !== 'bigint' || value < 0n || value > 0xffffffffffffffffn) throw new Error(this.code);
     const bytes = new Uint8Array(8);
     new DataView(bytes.buffer).setBigUint64(0, value, false);
     this.raw(bytes);
   }
 
   sized(bytes: Uint8Array): void {
+    requireUint8Array(bytes, this.code);
     this.u32(bytes.length);
     this.raw(bytes);
   }
 
   text(value: string): void {
+    if (typeof value !== 'string') throw new Error(this.code);
     const bytes = new TextEncoder().encode(value);
     this.u16(bytes.length);
     this.raw(bytes);
@@ -110,6 +138,8 @@ export class BinaryReader {
     private readonly maxBytes: number,
     private readonly code: string,
   ) {
+    requireMaxBytes(maxBytes, code);
+    requireUint8Array(input, code);
     if (input.length > maxBytes) throw new Error(code);
   }
 
