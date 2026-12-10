@@ -1082,7 +1082,6 @@ describe('production startup wiring', () => {
     const runnerLockHelper = readFileSync(join(repoRoot, 'core/scripts/e2e/harness/e2e-runner-lock.ts'), 'utf8');
     const standaloneMonitor = readFileSync(join(repoRoot, 'core/scripts/e2e/harness/e2e-fail-fast-monitor.ts'), 'utf8');
     const releaseGate = readFileSync(join(repoRoot, 'core/scripts/release/run-release-gate.ts'), 'utf8');
-    const mainnetGate = readFileSync(join(repoRoot, 'core/scripts/release/run-mainnet-preflight-gate.ts'), 'utf8');
     const allTestsFast = readFileSync(join(repoRoot, 'core/scripts/e2e/runners/run-all-tests-fast.ts'), 'utf8');
     const unitTestsRunner = readFileSync(join(repoRoot, 'core/scripts/e2e/runners/run-unit-tests.ts'), 'utf8');
     const e2eFastRunner = readFileSync(join(repoRoot, 'core/scripts/e2e/runners/run-e2e-fast.ts'), 'utf8');
@@ -1199,7 +1198,6 @@ describe('production startup wiring', () => {
     expect(releaseGate).toContain('cleanupTestArtifactsBeforeRun({ reason: `release-gate:${profile}` })');
     expect(releaseGate).toContain("process.env[TEST_ARTIFACT_CLEANUP_DONE_ENV] = '1'");
     expect(releaseGate).toContain('env: withoutTestArtifactCleanupDoneEnv,');
-    expect(mainnetGate).toContain('env: withoutTestArtifactCleanupDoneEnv,');
     expect(cleanupHelper).toContain("import { sanitizeChildProcessEnv } from '../../../node/api/server/child-process-env';");
     expect(cleanupHelper).toContain('const next = sanitizeChildProcessEnv(env);');
     expect(unitTestsRunner).toContain('cleanupTestArtifactsBeforeRun({');

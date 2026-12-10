@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 import { MAINNET_GATE } from '../../../scripts/release/mainnet-gate-constants';
 
@@ -66,6 +67,43 @@ test('mainnet preflight runs the native TRON four flows on one never-used TVM le
   for (const command of native.slice(2)) expect(command).toContain('bun run stand:run --reason preflight-native-');
   expect(native.filter(command => command.startsWith('XLN_TS_ACCOUNT_WORKERS=0 '))).toHaveLength(2);
   expect(native.filter(command => command.includes('XLN_TRON_SAME_J_CASE=preflight '))).toHaveLength(2);
+});
+
+test('mainnet gate children get a fresh cleanup scope and the native child gets a private stand', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'xln-preflight-env-')));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null',
+      'commit', '--quiet', '--allow-empty', '-m', 'fixture'], { cwd: root });
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    for (const command of ['git', 'du']) symlinkSync(Bun.which(command)!, join(bin, command));
+    // Exercise the CLI and its real child-process boundary. The shell probe only observes env;
+    // it stops at the native step, before any release or ledger command can run.
+    writeFileSync(join(bin, 'sh'), [
+      '#!/bin/sh',
+      '[ -z "${XLN_TEST_ARTIFACT_CLEANUP_DONE+set}" ] && [ -n "$XLN_TEST_ARTIFACT_RUN_TOKEN" ] || exit 81',
+      'if [ "$XLN_TRON_STAND_PATH" != "parent-stand" ]; then',
+      '  printf "%s" "$XLN_TRON_STAND_PATH" > observed-stand',
+      '  exit 79',
+      'fi',
+    ].join('\n'), { mode: 0o700 });
+    const result = spawnSync(process.execPath, [
+      join(repoRoot, 'core/scripts/release/run-mainnet-preflight-gate.ts'), '--keep-test-artifacts', '--out', 'report.json',
+    ], { cwd: root, timeout: 10_000, encoding: 'utf8', env: {
+      PATH: bin, XLN_FOUNDRY_HOME: join(root, 'foundry'), XLN_MIN_DISK_FREE_BYTES: '1', XLN_TRON_STAND_PATH: 'parent-stand',
+    } });
+    expect(result.status, result.stderr).toBe(79);
+    const report = JSON.parse(readFileSync(join(root, 'report.json'), 'utf8'));
+    expect(report.results.at(-1)).toMatchObject({ category: 'native', code: 79 });
+    const observed = readFileSync(join(root, 'observed-stand'), 'utf8');
+    expect(dirname(observed)).toBe(join(root, 'db'));
+    expect(basename(observed)).toStartWith('native-tron-preflight-');
+    expect(statSync(observed).mode & 0o077).toBe(0);
+    expect(readdirSync(observed)).toEqual([]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('a completed dirty diagnostic cannot certify the committed candidate', () => {
