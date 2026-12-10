@@ -5,6 +5,40 @@ import type { CustodyStore } from './store';
 const ENTITY_ID_PATTERN = /^0x[0-9a-f]{64}$/;
 const HASHLOCK_PATTERN = /^0x[0-9a-f]{64}$/;
 const WITHDRAWAL_DESCRIPTION_PREFIX = 'custody-withdrawal:';
+const UNSIGNED_DECIMAL_PATTERN = /^(?:0|[1-9]\d*)$/;
+
+const parseTokenId = (value: unknown): number => {
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new Error('CUSTODY_WITHDRAWAL_INITIATION_TOKEN_ID_INVALID');
+    }
+    return value;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!UNSIGNED_DECIMAL_PATTERN.test(trimmed)) {
+      throw new Error('CUSTODY_WITHDRAWAL_INITIATION_TOKEN_ID_INVALID');
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isSafeInteger(parsed) || parsed < 0) {
+      throw new Error('CUSTODY_WITHDRAWAL_INITIATION_TOKEN_ID_INVALID');
+    }
+    return parsed;
+  }
+  throw new Error('CUSTODY_WITHDRAWAL_INITIATION_TOKEN_ID_INVALID');
+};
+
+const parseAmountMinor = (value: unknown): bigint => {
+  if (typeof value === 'bigint') {
+    if (value < 0n) throw new Error('CUSTODY_WITHDRAWAL_INITIATION_AMOUNT_INVALID');
+    return value;
+  }
+  const raw = requiredString(value, 'AMOUNT');
+  if (!UNSIGNED_DECIMAL_PATTERN.test(raw)) {
+    throw new Error('CUSTODY_WITHDRAWAL_INITIATION_AMOUNT_INVALID');
+  }
+  return BigInt(raw);
+};
 
 const logData = (log: DaemonFrameLog): Record<string, unknown> =>
   log.data && typeof log.data === 'object' && !Array.isArray(log.data) ? log.data : {};
@@ -61,8 +95,8 @@ export const bindCustodyWithdrawalInitiation = (
   const withdrawal = store.getWithdrawalById(withdrawalId);
   if (!withdrawal) throw new Error(`CUSTODY_WITHDRAWAL_INITIATION_UNKNOWN:${withdrawalId}`);
   const targetEntityId = requiredString(data['toEntity'], 'TARGET').toLowerCase();
-  const tokenId = Number(data['tokenId']);
-  const amountMinor = BigInt(requiredString(data['amount'], 'AMOUNT'));
+  const tokenId = parseTokenId(data['tokenId']);
+  const amountMinor = parseAmountMinor(data['amount']);
   const hashlock = requiredString(data['hashlock'], 'HASHLOCK').toLowerCase();
   const route = parseRoute(data['route']);
   const storedRoute = deserializeTaggedJson(withdrawal.routeJson ?? 'null');
