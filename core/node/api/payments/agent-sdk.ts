@@ -1,6 +1,6 @@
 import type { Store } from 'mppx';
-import { Mppx as MppClient } from 'mppx/client';
-import { Mppx as MppServer } from 'mppx/server';
+import * as mppxClient from 'mppx/client';
+import * as mppxServer from 'mppx/server';
 import { wrapFetchWithPaymentFromConfig } from '@x402/fetch';
 import type { Network } from '@x402/core/types';
 import { TOKENS } from '../../../config/constants';
@@ -147,7 +147,7 @@ export function createAgentPayer(options: AgentPayerOptions) {
       });
       return payFetch(url, { ...paid.init, headers });
     }
-    const mppx = MppClient.create({
+    const mppx = mppxClient.Mppx.create({
       methods: [xlnMppClient(shared)],
       polyfill: false,
       ...(paid.fetchImpl ? { fetch: paid.fetchImpl } : {}),
@@ -171,7 +171,7 @@ export type PaidServiceOptions = Readonly<{
 
 /** Merchant gateway serving HTTP endpoints behind verified bilateral XLN settlement (MPP + x402). */
 export function createPaidService(options: PaidServiceOptions) {
-  const mpp = MppServer.create({
+  const mpp = mppxServer.Mppx.create({
     realm: options.realm,
     secretKey: options.secretKey,
     methods: [xlnMppServer({ adapter: options.adapter, recipient: options.recipient, currency: options.currency })],
