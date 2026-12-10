@@ -1,6 +1,7 @@
 import type { AccountLendingCovenant } from '../../types/account';
 import { requireBoundaryRecord, requireBoundaryInteger, requireExactBoundaryKeys } from '../boundary-validation';
 import { UINT256_MAX } from '../boundary/integer-ranges';
+import { MAX_TOKEN_ID } from '../units';
 import { keccakTextHash } from '../crypto/keccak-text';
 import { safeStringify } from '../serialization';
 
@@ -35,7 +36,8 @@ export function assertLendingCovenant(value: unknown): asserts value is AccountL
   const row = requireBoundaryRecord(value, 'LENDING_COVENANT');
   requireExactBoundaryKeys(row, LENDING_COVENANT_FIELDS, [], 'LENDING_COVENANT_FIELDS');
   if ((row['kind'] !== 'savings' && row['kind'] !== 'demand' && row['kind'] !== 'loan') || typeof row['creditorIsLeft'] !== 'boolean') throw new Error('LENDING_COVENANT_ROLE');
-  requireBoundaryInteger(row['tokenId'], 'LENDING_COVENANT_TOKEN', 1);
+  const tokenId = requireBoundaryInteger(row['tokenId'], 'LENDING_COVENANT_TOKEN', 1);
+  if (tokenId > MAX_TOKEN_ID) throw new Error('LENDING_COVENANT_TOKEN');
   assertLendingClock({ principal: row['principal'], interestBps: row['interestBps'], openedAt: row['openedAt'],
     accruedAt: row['accruedAt'], accruedInterest: row['accruedInterest'], interestRemainder: row['interestRemainder'],
     termMs: row['termMs'], lateMs: row['lateMs'] });
@@ -64,7 +66,10 @@ export const lendingMaximumAmount = (claim: LendingClock): bigint =>
  * fractional numerator so repeated small payments cannot erase accrued debt.
  * The original maturity and rate never reset; unpaid interest never compounds. */
 export const settleLendingPayment = (claim: LendingClock, maximum: bigint, timestampMs: number) => {
-  if (maximum <= 0n) throw new Error('LENDING_PAYMENT_AMOUNT');
+  if (typeof maximum !== 'bigint' || maximum <= 0n) throw new Error('LENDING_PAYMENT_AMOUNT');
+  if (typeof timestampMs !== 'number' || !Number.isSafeInteger(timestampMs) || timestampMs < 0) {
+    throw new Error('LENDING_PAYMENT_TIMESTAMP');
+  }
   const accrued = accrueLendingInterest(claim, timestampMs);
   const owed = claim.principal + accrued.accruedInterest;
   const amount = maximum < owed ? maximum : owed;
