@@ -308,7 +308,7 @@ export function Sovereignty() {
 								</span>
 								{entry.disputeTimeout > 0 ? (
 									<span className="note" style={{ display: 'block', marginTop: 6 }}>
-										Challenge window closes {new Date(entry.disputeTimeout * 1000).toLocaleString()}
+										Recorded challenge deadline · {new Date(entry.disputeTimeout * 1000).toLocaleString()}
 									</span>
 								) : null}
 							</button>

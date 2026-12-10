@@ -7,11 +7,13 @@ import type { AccountView, WalletView } from '../../runtime/views';
 import { sendEntityTxs } from '../../runtime/tx';
 import { useApp } from '../../runtime/store';
 import { HoldConfirmButton } from '../HoldConfirmButton';
+import { DisputeFinalization } from './DisputeFinalization';
 
 export function DisputeControls({ account, wallet, onClose }: { account: AccountView; wallet: WalletView; onClose: () => void }) {
 	const navigate = useNavigate();
 	const toast = useApp(s => s.toast);
 	const commandReady = useApp(s => s.commandReady);
+	const commandReadyReason = useApp(s => s.commandReadyReason);
 	const external = useApp(s => s.externalWallet);
 	const zeroGas = external !== null && external.native !== null && external.native <= 0n;
 	const [busy, setBusy] = useState(false);
@@ -35,13 +37,9 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 							<p className="state st-dispute" style={{ marginBottom: 10 }}>
 								Dispute {dispute.observedOnChain ? 'on-chain' : 'queued'} · started by {dispute.startedByUs ? 'you' : account.label}
 							</p>
-							<p className="note">
-								{dispute.timeout > 0 ? `Challenge window closes ${new Date(dispute.timeout * 1000).toLocaleString()}. ` : ''}
-								While this wallet is unlocked and online, it automatically submits finalization after the challenge window. If it locks, unlock it to resume. Your collateral-backed entitlement is paid to your reserve. Any excess is collected from the debtor’s available reserve; the unpaid remainder stays as debt. Gas is required.
-							</p>
-							<button type="button" className="btn primary danger" disabled={busy || dispute.finalizeQueued || !finalizationReady || !commandReady} onClick={() => void run('Dispute finalization queued', async () => { await send([buildDisputeFinalizeTx(counterpartyId)]); })} data-testid="dispute-finalize">
-								{dispute.finalizeQueued ? 'Finalize already queued' : !finalizationReady ? 'Waiting for challenge window' : busy ? 'Queuing…' : 'Queue dispute finalize'}
-							</button>
+							<DisputeFinalization dispute={dispute} finalizationReady={finalizationReady} commandReady={commandReady}
+								commandReadyReason={commandReadyReason} busy={busy}
+								onFinalize={() => void run('Dispute finalization queued', async () => { await send([buildDisputeFinalizeTx(counterpartyId)]); })} />
 						</>
 					) : dispute.phase === 'queued' ? (
 						<>
