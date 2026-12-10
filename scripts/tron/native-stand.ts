@@ -217,6 +217,19 @@ try {
     );
     if ((await child.exited) !== 0) throw new Error('NATIVE_SAME_J_FAILED');
   }
+  if (standArguments.includes('--watchtower') || standArguments.includes('--watchtower-restore')) {
+    // Needs the graph of a prior `--deploy-graph` on this same fresh stand path.
+    const child = Bun.spawn(
+      ['bun', 'scripts/tron/flows/watchtower.ts', ...(standArguments.includes('--watchtower-restore') ? ['--restore'] : [])],
+      {
+        cwd: root,
+        stdout: 'inherit',
+        stderr: 'inherit',
+        env: { ...process.env, XLN_TRON_STAND_PATH: data },
+      },
+    );
+    if ((await child.exited) !== 0) throw new Error('NATIVE_WATCHTOWER_FAILED');
+  }
   if (standArguments.includes('--wallet-move') || standArguments.includes('--wallet-restore')) {
     const child = Bun.spawn(
       ['bun', 'scripts/tron/wallet-move.ts', ...(standArguments.includes('--wallet-restore') ? ['--restore'] : [])],
