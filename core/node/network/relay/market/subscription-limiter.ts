@@ -14,17 +14,35 @@ export type MarketSubscriptionLimiterSnapshot = {
   maxCellsPerSubscription: number;
 };
 
-const normalizeIpKey = (ip: string): string => String(ip || '').trim() || 'unknown';
+const normalizeIpKey = (ip: unknown): string => {
+  if (typeof ip !== 'string') return 'unknown';
+  const trimmed = ip.trim().toLowerCase();
+  return trimmed || 'unknown';
+};
+
+const assertNonNegativeSafeInt = (value: unknown, label: string): number => {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new RangeError(`MARKET_SUBSCRIPTION_LIMIT_INVALID:${label}`);
+  }
+  return value;
+};
 
 export class MarketSubscriptionLimiter {
   private total = 0;
   private readonly byIp = new Map<string, number>();
+  private readonly maxTotal: number;
+  private readonly maxPerIp: number;
+  private readonly maxCellsPerSubscription: number;
 
   constructor(
-    private readonly maxTotal: number,
-    private readonly maxPerIp: number,
-    private readonly maxCellsPerSubscription: number,
-  ) {}
+    maxTotal: number,
+    maxPerIp: number,
+    maxCellsPerSubscription: number,
+  ) {
+    this.maxTotal = assertNonNegativeSafeInt(maxTotal, 'maxTotal');
+    this.maxPerIp = assertNonNegativeSafeInt(maxPerIp, 'maxPerIp');
+    this.maxCellsPerSubscription = assertNonNegativeSafeInt(maxCellsPerSubscription, 'maxCellsPerSubscription');
+  }
 
   canOpen(ip: string): MarketSubscriptionLimitDecision {
     const ipKey = normalizeIpKey(ip);
@@ -49,8 +67,10 @@ export class MarketSubscriptionLimiter {
 
   remove(ip: string): void {
     const ipKey = normalizeIpKey(ip);
+    const current = this.byIp.get(ipKey) ?? 0;
+    if (current <= 0) return;
     this.total = Math.max(0, this.total - 1);
-    const next = (this.byIp.get(ipKey) ?? 0) - 1;
+    const next = current - 1;
     if (next > 0) this.byIp.set(ipKey, next);
     else this.byIp.delete(ipKey);
   }
