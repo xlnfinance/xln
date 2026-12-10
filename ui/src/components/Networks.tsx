@@ -4,6 +4,7 @@ import { getJurisdictionIdentityRef } from '@xln/core/jurisdiction/machine/juris
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { CONTRACT_FIELDS, connectNetwork, replaceNetworkRpc, type NetworkDraft } from '../runtime/network';
 import { useApp } from '../runtime/store';
+import { NetworkRpcControls } from './NetworkRpcControls';
 import { CopyId } from './CopyId';
 
 const INITIAL: NetworkDraft = {
@@ -33,7 +34,6 @@ export function NetworkRpc({
   published: string;
   onReplaced?: () => void;
 }) {
-  const [rpc, setRpc] = useState('');
   const env = getEmbeddedEnv();
   const network = env?.state.jReplicas.get(name);
   const active =
@@ -41,55 +41,16 @@ export function NetworkRpc({
       ? (env.infrastructure?.trustedJurisdictionRpcUrls?.get(getJurisdictionIdentityRef(network).toLowerCase()) ??
         published)
       : published;
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ error: boolean; text: string } | null>(null);
-  const replace = async (): Promise<void> => {
-    setBusy(true);
-    setNotice(null);
-    try {
-      await replaceNetworkRpc(name, rpc);
-      setNotice({ error: false, text: `${name} RPC verified. Chain sync controls when new commands are ready.` });
-      setRpc('');
-      onReplaced?.();
-    } catch (error) {
-      setNotice({ error: true, text: error instanceof Error ? error.message : String(error) });
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
-    <form
-      onSubmit={event => {
-        event.preventDefault();
-        void replace();
+    <NetworkRpcControls
+      name={name}
+      active={active}
+      watcherReceiptCommitment={network?.watcherReceiptCommitment}
+      onReplace={async rpc => {
+        await replaceNetworkRpc(name, rpc);
+        onReplaced?.();
       }}
-    >
-      <p className="note">
-        RPC{' '}
-        <span className="mono" data-testid={`network-rpc-active-${name}`}>
-          {active || 'none'}
-        </span>
-      </p>
-      <label className="field">
-        Use another RPC for this chain
-        <input
-          className="input mono"
-          data-testid={`network-rpc-input-${name}`}
-          required
-          value={rpc}
-          disabled={busy}
-          onChange={event => setRpc(event.target.value)}
-        />
-      </label>
-      <button className="btn" data-testid={`network-rpc-replace-${name}`} disabled={busy}>
-        {busy ? 'Verifying RPC…' : 'Verify and use'}
-      </button>
-      {notice && (
-        <p className="note" data-testid={`network-rpc-notice-${name}`} role={notice.error ? 'alert' : 'status'}>
-          {notice.text}
-        </p>
-      )}
-    </form>
+    />
   );
 }
 
