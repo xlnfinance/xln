@@ -12,6 +12,35 @@ export const requireBoundaryRecord = (
 
 const MAX_LISTED_KEYS = 8;
 const MAX_LISTED_KEY_CHARS = 64;
+// Number.MAX_SAFE_INTEGER is 9007199254740991 (16 decimal digits).
+const MAX_SAFE_UINT_DIGITS = 16;
+
+const formatBoundaryValue = (value: unknown): string => {
+  let text: string;
+  if (typeof value === 'string') {
+    text = value;
+  } else if (typeof value === 'symbol') {
+    text = value.toString();
+  } else if (value === null || value === undefined || typeof value !== 'object') {
+    text = String(value);
+  } else {
+    try {
+      text = String(value);
+    } catch {
+      text = '[unstringifiable]';
+    }
+  }
+  return text.length > MAX_LISTED_KEY_CHARS ? `${text.slice(0, MAX_LISTED_KEY_CHARS)}...` : text;
+};
+
+const assertDenseStringArray = (value: readonly string[], code: string): void => {
+  if (!Array.isArray(value)) throw new Error(code);
+  for (let i = 0; i < value.length; i++) {
+    if (!(i in value) || typeof value[i] !== 'string') {
+      throw new Error(code);
+    }
+  }
+};
 
 // Extra key names are attacker-sized; an unbounded list made the error text
 // itself oversized wherever it was logged or recorded.
@@ -29,9 +58,12 @@ export const requireExactBoundaryKeys = (
   optional: readonly string[],
   code: string,
 ): void => {
+  const record = requireBoundaryRecord(value, code);
+  assertDenseStringArray(required, `${code}_REQUIRED_KEYS_INVALID`);
+  assertDenseStringArray(optional, `${code}_OPTIONAL_KEYS_INVALID`);
   const allowed = new Set([...required, ...optional]);
-  const missing = required.filter(key => !Object.hasOwn(value, key));
-  const extra = Object.keys(value).filter(key => !allowed.has(key));
+  const missing = required.filter(key => !Object.hasOwn(record, key));
+  const extra = Object.keys(record).filter(key => !allowed.has(key));
   if (missing.length > 0 || extra.length > 0) {
     throw new Error(`${code}:missing=${listKeys(missing)}:extra=${listKeys(extra)}`);
   }
@@ -42,8 +74,11 @@ export const requireBoundaryInteger = (
   code: string,
   minimum = 0,
 ): number => {
+  if (!Number.isSafeInteger(minimum)) {
+    throw new Error(`${code}_MINIMUM_INVALID:${formatBoundaryValue(minimum)}`);
+  }
   if (!Number.isSafeInteger(value) || Number(value) < minimum) {
-    throw new Error(`${code}:${String(value)}`);
+    throw new Error(`${code}:${formatBoundaryValue(value)}`);
   }
   return Number(value);
 };
@@ -63,16 +98,20 @@ export const requireBoundaryUint = (
       integer = value;
     } else if (typeof value === 'number' && Number.isSafeInteger(value)) {
       integer = BigInt(value);
-    } else if (typeof value === 'string' && /^(0|[1-9]\d*)$/.test(value)) {
+    } else if (
+      typeof value === 'string' &&
+      value.length <= MAX_SAFE_UINT_DIGITS &&
+      /^(0|[1-9]\d*)$/.test(value)
+    ) {
       integer = BigInt(value);
     } else {
       throw new Error(code);
     }
   } catch {
-    throw new Error(`${code}:${String(value)}`);
+    throw new Error(`${code}:${formatBoundaryValue(value)}`);
   }
   if (integer < 0n || integer > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new Error(`${code}:${String(value)}`);
+    throw new Error(`${code}:${formatBoundaryValue(value)}`);
   }
   return Number(integer);
 };
