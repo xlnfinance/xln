@@ -18,10 +18,25 @@ const hasWellFormedEntityTxs = (input: EntityInput): boolean => {
     log.error(`❌ Too many transactions: ${input.entityTxs.length} > ${LIMITS.MEMPOOL_SIZE}`);
     return false;
   }
-  const invalid = input.entityTxs.find(tx => !tx.type || !tx.data);
-  if (!invalid) return true;
-  log.error(`❌ Invalid transaction: ${safeStringify(invalid)}`);
-  return false;
+  for (let index = 0; index < input.entityTxs.length; index += 1) {
+    if (!(index in input.entityTxs)) {
+      log.error(`❌ Sparse transaction hole at index ${index}`);
+      return false;
+    }
+    const tx = input.entityTxs[index];
+    if (
+      !tx ||
+      typeof tx !== 'object' ||
+      typeof tx.type !== 'string' ||
+      tx.type.trim().length === 0 ||
+      !tx.data ||
+      typeof tx.data !== 'object'
+    ) {
+      log.error(`❌ Invalid transaction: ${safeStringify(tx)}`);
+      return false;
+    }
+  }
+  return true;
 };
 
 const hasWellFormedHashPrecommits = (input: EntityInput): boolean => {
@@ -75,7 +90,7 @@ const hasWellFormedProposedFrame = (input: EntityInput): boolean => {
   if (!input.proposedFrame) return true;
   const frame = input.proposedFrame;
   validateProposedEntityFrame(frame, 'EntityInput.proposedFrame');
-  if (typeof frame.height !== 'number' || frame.height < 0) {
+  if (!Number.isSafeInteger(frame.height) || frame.height < 0) {
     log.error(`❌ Invalid frame height: ${frame.height}`);
     return false;
   }
@@ -103,12 +118,19 @@ const hasWellFormedLeaderTimeoutVote = (input: EntityInput): boolean => {
   if (!input.leaderTimeoutVote) return true;
   const vote = input.leaderTimeoutVote;
   const valid =
+    Boolean(vote && typeof vote === 'object') &&
     typeof vote.entityId === 'string' &&
+    vote.entityId.trim().length > 0 &&
     typeof vote.voterId === 'string' &&
+    vote.voterId.trim().length > 0 &&
     typeof vote.signature === 'string' &&
+    vote.signature.trim().length > 0 &&
     Number.isSafeInteger(vote.targetHeight) &&
+    vote.targetHeight >= 0 &&
     Number.isSafeInteger(vote.fromView) &&
-    Number.isSafeInteger(vote.toView);
+    vote.fromView >= 0 &&
+    Number.isSafeInteger(vote.toView) &&
+    vote.toView > vote.fromView;
   if (!valid) log.error('❌ Invalid leader timeout vote');
   return valid;
 };
@@ -146,7 +168,14 @@ export const isEntityInputWellFormed = (input: EntityInput): boolean => {
 };
 
 const isCrossJurisdictionLocalRuntimeTx = (tx: EntityTx): boolean =>
-  tx.type === 'runtimeOutput' && tx.data.protocol === 'cross-j';
+  Boolean(
+    tx &&
+    typeof tx === 'object' &&
+    tx.type === 'runtimeOutput' &&
+    tx.data &&
+    typeof tx.data === 'object' &&
+    tx.data.protocol === 'cross-j',
+  );
 
 export { calculateQuorumPower, isSingleSignerBoard };
 
@@ -160,9 +189,14 @@ export const getEntityMempoolAdmissionError = (
 ): string | null => {
   if (!Array.isArray(input.entityTxs) || input.entityTxs.length === 0) return null;
   const incoming = input.entityTxs.length;
+  if (typeof trustedLocalCrossJurisdiction !== 'boolean') {
+    return 'trustedLocalCrossJurisdiction flag must be boolean';
+  }
   if (trustedLocalCrossJurisdiction) {
-    if (!input.entityTxs.every(isCrossJurisdictionLocalRuntimeTx)) {
-      return 'trusted local cross-j lane contains a non-cross-j runtime transaction';
+    for (let index = 0; index < input.entityTxs.length; index += 1) {
+      if (!(index in input.entityTxs) || !isCrossJurisdictionLocalRuntimeTx(input.entityTxs[index] as EntityTx)) {
+        return 'trusted local cross-j lane contains a non-cross-j runtime transaction';
+      }
     }
     return null;
   }
@@ -179,6 +213,10 @@ export const getEntityMempoolAdmissionError = (
 
 export const validateVotingPower = (power: bigint): boolean => {
   try {
+    if (typeof power !== 'bigint') {
+      log.error(`❌ Voting power must be bigint, got: ${typeof power}`);
+      return false;
+    }
     if (power < 0n) {
       log.error(`❌ Negative voting power: ${power}`);
       return false;
