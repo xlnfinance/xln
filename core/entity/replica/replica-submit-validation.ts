@@ -9,6 +9,8 @@ import { isRuntimeFailureSignal } from '../../protocol/errors/failure-taxonomy';
 
 const MAX_UINT256 = (1n << 256n) - 1n;
 const FINGERPRINT_LIMIT = 256;
+const hasOwn = (obj: Record<string, unknown>, key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(obj, key);
 const OUTCOMES = new Set([
   'submitted',
   'eventBarrier',
@@ -122,9 +124,14 @@ const validateResultJournal = (
         `${context}.resultFingerprints[${attemptId}]`,
       );
     }
-    order.forEach((value, index) => {
+    for (let index = 0; index < order.length; index += 1) {
+      if (!(index in order)) {
+        throw new FinancialDataCorruptionError(
+          `${context}.resultFingerprintOrder[${index}] must not be sparse`,
+        );
+      }
       const attemptId = validateNonEmptyString(
-        value,
+        order[index],
         `${context}.resultFingerprintOrder[${index}]`,
       );
       if (seen.has(attemptId)) {
@@ -132,13 +139,13 @@ const validateResultJournal = (
           `${context}.resultFingerprintOrder contains duplicate ${attemptId}`,
         );
       }
-      if (!(attemptId in fingerprints)) {
+      if (!hasOwn(fingerprints, attemptId)) {
         throw new FinancialDataCorruptionError(
           `${context}.resultFingerprintOrder contains unknown ${attemptId}`,
         );
       }
       seen.add(attemptId);
-    });
+    }
     if (seen.size !== Object.keys(fingerprints).length) {
       throw new FinancialDataCorruptionError(
         `${context}.resultFingerprintOrder is incomplete`,
@@ -157,7 +164,10 @@ const validateResultJournal = (
     `${context}.lastResultAttemptId`,
   );
   validateSafeInteger(state['lastResultAt'], `${context}.lastResultAt`, 0);
-  if (!OUTCOMES.has(String(state['lastResultOutcome'] ?? ''))) {
+  if (
+    typeof state['lastResultOutcome'] !== 'string' ||
+    !OUTCOMES.has(state['lastResultOutcome'])
+  ) {
     throw new FinancialDataCorruptionError(`${context}.lastResultOutcome invalid`);
   }
   const fingerprint = validateNonEmptyString(
@@ -167,7 +177,8 @@ const validateResultJournal = (
   const journal = state['resultFingerprints'];
   if (
     journal !== undefined &&
-    (journal as Record<string, unknown>)[attemptId] !== fingerprint
+    (!hasOwn(journal as Record<string, unknown>, attemptId) ||
+      (journal as Record<string, unknown>)[attemptId] !== fingerprint)
   ) {
     throw new FinancialDataCorruptionError(
       `${context}.last result must match fingerprint journal`,
