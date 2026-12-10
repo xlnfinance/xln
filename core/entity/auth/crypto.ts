@@ -3,7 +3,29 @@ import { x25519PublicKey } from '../../protocol/crypto/fast/fast-x25519';
 import { getBytes } from 'ethers';
 import type { EntityRuntimeContext } from '../runtime-context';
 
-const entityEncryptionKeyId = (entityId: string): string => entityId.toLowerCase();
+const formatLabel = (value: unknown): string => {
+  if (typeof value === 'symbol') return value.toString();
+  if (typeof value === 'object' && value !== null) return Object.prototype.toString.call(value);
+  return String(value);
+};
+
+const entityEncryptionKeyId = (entityId: string): string => {
+  if (typeof entityId !== 'string' || entityId.trim().length === 0) {
+    throw new Error(`ENTITY_ENCRYPTION_ENTITY_ID_INVALID:entity=${formatLabel(entityId)}`);
+  }
+  return entityId.trim().toLowerCase();
+};
+
+const normalizePrivateKey = (privateKey: string, entityId: string): string => {
+  if (typeof privateKey !== 'string') {
+    throw new Error(`ENTITY_ENCRYPTION_PRIVATE_KEY_INVALID:entity=${formatLabel(entityId)}`);
+  }
+  const normalized = privateKey.trim().toLowerCase();
+  if (!/^0x[0-9a-f]{64}$/.test(normalized) || /^0x0{64}$/.test(normalized)) {
+    throw new Error(`ENTITY_ENCRYPTION_PRIVATE_KEY_INVALID:entity=${formatLabel(entityId)}`);
+  }
+  return normalized;
+};
 
 /**
  * Resolve a validator-local encryption secret from Runtime infrastructure.
@@ -17,17 +39,19 @@ export const requireEntityEncryptionPrivateKey = (
   entityId: string,
 ): string => {
   const keyId = entityEncryptionKeyId(entityId);
-  const cached = env.infrastructure?.entityEncryptionPrivateKeys?.get(keyId);
-  if (cached) return cached;
-  throw new Error(`ENTITY_ENCRYPTION_PRIVATE_KEY_UNAVAILABLE:entity=${entityId}`);
+  if (typeof env !== 'object' || env === null) {
+    throw new Error(`ENTITY_ENCRYPTION_PRIVATE_KEY_UNAVAILABLE:entity=${keyId}`);
+  }
+  const keyMap = env.infrastructure?.entityEncryptionPrivateKeys;
+  const cached = keyMap instanceof Map ? keyMap.get(keyId) : undefined;
+  if (cached !== undefined) return normalizePrivateKey(cached, keyId);
+  throw new Error(`ENTITY_ENCRYPTION_PRIVATE_KEY_UNAVAILABLE:entity=${keyId}`);
 };
 
 /** Install owner-custodied Entity key material into process-local infrastructure. */
 export const deriveEntityEncryptionPublicKey = (privateKey: string, entityId: string): string => {
-  const normalizedPrivateKey = privateKey.trim().toLowerCase();
-  if (!/^0x[0-9a-f]{64}$/.test(normalizedPrivateKey)) {
-    throw new Error(`ENTITY_ENCRYPTION_PRIVATE_KEY_INVALID:entity=${entityId}`);
-  }
+  const keyId = entityEncryptionKeyId(entityId);
+  const normalizedPrivateKey = normalizePrivateKey(privateKey, keyId);
   return pubKeyToHex(x25519PublicKey(getBytes(normalizedPrivateKey))).toLowerCase();
 };
 
@@ -36,14 +60,19 @@ export const provisionEntityEncryptionKey = (
   entityId: string,
   privateKey: string,
 ): string => {
-  const normalizedPrivateKey = privateKey.trim().toLowerCase();
-  if (!/^0x[0-9a-f]{64}$/.test(normalizedPrivateKey)) {
-    throw new Error(`ENTITY_ENCRYPTION_PRIVATE_KEY_INVALID:entity=${entityId}`);
-  }
   const keyId = entityEncryptionKeyId(entityId);
-  const existing = env.infrastructure?.entityEncryptionPrivateKeys?.get(keyId);
-  if (existing && existing !== normalizedPrivateKey) {
-    throw new Error(`ENTITY_ENCRYPTION_KEY_CONFLICT:entity=${keyId}`);
+  if (typeof env !== 'object' || env === null) {
+    throw new Error(`ENTITY_ENCRYPTION_ENV_INVALID:entity=${keyId}`);
+  }
+  const normalizedPrivateKey = normalizePrivateKey(privateKey, keyId);
+  const existingRaw = env.infrastructure?.entityEncryptionPrivateKeys instanceof Map
+    ? env.infrastructure.entityEncryptionPrivateKeys.get(keyId)
+    : undefined;
+  if (existingRaw !== undefined) {
+    const existing = normalizePrivateKey(existingRaw, keyId);
+    if (existing !== normalizedPrivateKey) {
+      throw new Error(`ENTITY_ENCRYPTION_KEY_CONFLICT:entity=${keyId}`);
+    }
   }
   const publicKey = deriveEntityEncryptionPublicKey(normalizedPrivateKey, entityId);
   env.infrastructure ??= {};
