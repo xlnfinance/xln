@@ -1,5 +1,19 @@
 import { safeStringify } from '../serialization';
 
+const safeFormatValue = (value: unknown): string => {
+  if (typeof value === 'symbol') return value.toString();
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+    return String(value);
+  }
+  try {
+    return String(value);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+};
+
 export class FinancialDataCorruptionError extends Error {
   constructor(message: string, context?: Record<string, unknown>) {
     super(`🚨 FINANCIAL-SAFETY VIOLATION: ${message}`);
@@ -8,7 +22,7 @@ export class FinancialDataCorruptionError extends Error {
     try {
       this.message += `\nContext: ${safeStringify(context)}`;
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
+      const detail = error instanceof Error ? error.message : safeFormatValue(error);
       this.message += `\nContext: [Unserializable: ${detail}]`;
     }
   }
@@ -19,7 +33,7 @@ export class TypeSafetyViolationError extends Error {
     super(`🛡️ TYPE-SAFETY VIOLATION: ${message}`);
     this.name = 'TypeSafetyViolationError';
     if (value !== undefined) {
-      this.message += `\nReceived: ${typeof value} = ${String(value)}`;
+      this.message += `\nReceived: ${typeof value} = ${safeFormatValue(value)}`;
     }
   }
 }
@@ -52,6 +66,11 @@ export const validateArray = <T>(value: unknown, fieldName: string): T[] => {
   if (!Array.isArray(value)) {
     throw new TypeSafetyViolationError(`${fieldName} must be an array`, value);
   }
+  for (let i = 0; i < value.length; i++) {
+    if (!Object.hasOwn(value, i)) {
+      throw new TypeSafetyViolationError(`${fieldName} must be a dense array (hole at index ${i})`);
+    }
+  }
   return value;
 };
 
@@ -70,8 +89,20 @@ export const rejectUnexpectedKeys = (
   allowed: readonly string[],
   context: string,
 ): void => {
-  for (const key of Object.keys(value)) {
-    if (!allowed.includes(key)) {
+  const record = validateObject(value, context);
+  const allowedList = validateArray<string>(allowed, `${context}.allowedKeys`);
+  const allowedSet = new Set<string>();
+  for (const key of allowedList) {
+    if (typeof key !== 'string') {
+      throw new TypeSafetyViolationError(`${context}.allowedKeys must contain only strings`, key);
+    }
+    allowedSet.add(key);
+  }
+  for (const sym of Object.getOwnPropertySymbols(record)) {
+    throw new FinancialDataCorruptionError(`${context} has unexpected symbol key "${sym.toString()}"`);
+  }
+  for (const key of Object.keys(record)) {
+    if (!allowedSet.has(key)) {
       throw new FinancialDataCorruptionError(`${context} has unexpected key "${key}"`);
     }
   }
