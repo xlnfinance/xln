@@ -693,7 +693,7 @@ describe('runtime ingress timestamp', () => {
     ]);
 
     expect(env.state.timestamp).toBeGreaterThanOrEqual(before);
-    expect(env.state.timestamp).toBeLessThanOrEqual(Date.now() + TIMING.TIMESTAMP_DRIFT_MS);
+    expect(env.state.timestamp).toBeLessThanOrEqual(getWallClockMs() + TIMING.TIMESTAMP_DRIFT_MS);
   });
 
   test('explicit live ingress timestamp controls delayed R-frame timestamp', async () => {
@@ -826,7 +826,7 @@ describe('runtime ingress timestamp', () => {
     }
 
     expect(env.state.timestamp).toBeGreaterThanOrEqual(10_000);
-    expect(env.state.timestamp).toBeLessThanOrEqual(Date.now() + TIMING.TIMESTAMP_DRIFT_MS);
+    expect(env.state.timestamp).toBeLessThanOrEqual(getWallClockMs() + TIMING.TIMESTAMP_DRIFT_MS);
     const updatedReplica = env.state.eReplicas.get(`${entityId}:${signerId}`);
     expect(updatedReplica?.state.crontabState?.hooks?.has('watchdog:due-after-empty-ingress')).toBe(false);
     expect(committedScheduledWake).toBe(true);

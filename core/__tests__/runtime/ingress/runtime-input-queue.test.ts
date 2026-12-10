@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { enqueueRuntimeInputsWithDeps } from '../../../runtime/mempool/input-queue';
 import { LIMITS, TIMING } from '../../../config/constants';
 import { safeStringify } from '../../../protocol/serialization';
+import { getWallClockMs } from '../../../support/time';
 import type { RuntimeReplica } from '../../../runtime/types';
 
 const makeEnv = (): RuntimeReplica => ({
@@ -188,12 +189,14 @@ const dummyEntityInput = [{
 test('live idle receiver without explicit timestamp advances queuedAt to local wall clock', () => {
   const env = makeEnv();
   env.scenarioMode = false;
-  const beforeNow = Date.now();
-  env.state.timestamp = beforeNow - 60_000;
+  const beforeWall = getWallClockMs();
+  env.state.timestamp = beforeWall - 60_000;
 
   enqueueRuntimeInputsWithDeps(env, queueDeps, dummyEntityInput);
+  const afterWall = getWallClockMs();
 
-  expect(env.runtimeMempool.queuedAt).toBeGreaterThanOrEqual(beforeNow);
+  expect(env.runtimeMempool.queuedAt).toBeGreaterThanOrEqual(beforeWall);
+  expect(env.runtimeMempool.queuedAt).toBeLessThanOrEqual(afterWall);
 });
 
 test('deterministic scenario mode without explicit timestamp preserves env.state.timestamp', () => {
@@ -209,8 +212,8 @@ test('deterministic scenario mode without explicit timestamp preserves env.state
 test('adversarial future explicit timestamp is clamped to local wall clock plus drift', () => {
   const env = makeEnv();
   env.scenarioMode = false;
-  const now = Date.now();
-  env.state.timestamp = now - 5_000;
+  const beforeWall = getWallClockMs();
+  env.state.timestamp = beforeWall - 5_000;
 
   enqueueRuntimeInputsWithDeps(
     env,
@@ -218,10 +221,11 @@ test('adversarial future explicit timestamp is clamped to local wall clock plus 
     dummyEntityInput,
     undefined,
     undefined,
-    now + 300_000,
+    beforeWall + 300_000,
   );
-  const afterNow = Date.now();
+  const afterWall = getWallClockMs();
 
-  expect(env.runtimeMempool.queuedAt).toBeLessThanOrEqual(afterNow + TIMING.TIMESTAMP_DRIFT_MS);
-  expect(env.runtimeMempool.queuedAt).toBeGreaterThanOrEqual(now - 5_000);
+  expect(env.runtimeMempool.queuedAt).toBeGreaterThanOrEqual(beforeWall + TIMING.TIMESTAMP_DRIFT_MS);
+  expect(env.runtimeMempool.queuedAt).toBeLessThanOrEqual(afterWall + TIMING.TIMESTAMP_DRIFT_MS);
+  expect(env.runtimeMempool.queuedAt).toBeLessThan(beforeWall + 300_000);
 });
