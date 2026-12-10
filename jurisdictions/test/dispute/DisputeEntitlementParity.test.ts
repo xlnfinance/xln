@@ -32,6 +32,7 @@ import {
   buildSingleSignerHanko,
   emptyBatch,
 } from '../helpers/hanko.ts';
+import { batchAddCounterDispute, initJBatch } from '../../../core/jurisdiction/machine/batch/index.ts';
 import { hashDisputeProofHankoPayload } from '../../../core/hanko/onchain-domain.ts';
 import type { AccountReplica, HtlcLock } from '../../../core/types/account.ts';
 import {
@@ -731,12 +732,17 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
     expect((await stand.target._reserves(THIRD_CREDITOR, tokenId)).toString()).to.equal(paidThird.toString());
   });
 
-  it('selects equal-nonce LEFT counter-dispute over RIGHT starter proof', async function () {
-    this.timeout(60_000);
+  it('selects equal-nonce LEFT counter-dispute over RIGHT starter proof',
+    () => finalizeSelectedCounter(1, 60n)).timeout(60_000);
+
+  it('selects the same counter-proof in TS and EVM after nonce advances, LEFT ties and replay',
+    () => finalizeSelectedCounter(2, 35n)).timeout(60_000);
+
+  async function finalizeSelectedCounter(finalNonce: 1 | 2, finalOffdelta: bigint): Promise<void> {
     const stand = await deployStand(SEED ^ 0x1ef7n, false);
     const pair = pairFor(stand, 2);
     const state: EntitlementCase = {
-      regime: 'inside', collateral: 100n, ondelta: 20n, offdelta: 60n,
+      regime: 'inside', collateral: 100n, ondelta: 20n, offdelta: finalOffdelta,
       leftCreditLimit: 0n, rightCreditLimit: 0n, leftReserve: 0n, rightReserve: 0n, priorDebt: null,
     };
     await fundGroup(stand, pair, [{ tokenId: 1, state }]);
@@ -749,18 +755,12 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
       tokenIds: [1n],
       transformers: [],
     };
-    const leftProof = {
-      watchSeed: WATCH_SEED,
-      leftResponseSeconds: 50,
-      rightResponseSeconds: 50,
-      offdeltas: [encodeInt512(60n)],
-      tokenIds: [1n],
-      transformers: [],
-    };
-    const rightProofHash = ethers.keccak256(abi.encode([ethers.ParamType.from(PROOF_BODY_ABI)], [rightProof]));
-    const leftProofHash = ethers.keccak256(abi.encode([ethers.ParamType.from(PROOF_BODY_ABI)], [leftProof]));
+    const leftProof = { ...rightProof, offdeltas: [encodeInt512(60n)] };
+    const finalProof = { ...leftProof, offdeltas: [encodeInt512(finalOffdelta)] };
+    const hashBody = (body: typeof rightProof) => ethers.keccak256(abi.encode([PROOF_BODY_ABI], [body]));
+    const rightProofHash = hashBody(rightProof);
+    const finalProofHash = hashBody(finalProof);
     const rightStartDigest = hashDisputeProofHankoPayload(stand.domain, pair.accountKey, 1n, false, rightProofHash, WATCH_SEED);
-    const leftCounterDigest = hashDisputeProofHankoPayload(stand.domain, pair.accountKey, 1n, true, leftProofHash, WATCH_SEED);
 
     await submit(stand, pair.right, emptyBatch({
       disputeStarts: [{
@@ -776,17 +776,48 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
         starterCounterProofCommitment: ethers.ZeroHash,
       }],
     }));
-    await submit(stand, pair.left, emptyBatch({
-      counterDisputes: [{
-        counterentity: pair.right.entityId,
-        initialNonce: 1n,
-        initialProofbodyHash: rightProofHash,
-        counterNonce: 1n,
-        proposerIsLeft: true,
-        counterProofbody: leftProof,
-        sig: buildSingleSignerHanko(pair.right.entityId, leftCounterDigest, pair.right.privateKey),
-      }],
-    }));
+    const batch = initJBatch();
+    const eventTopic = stand.target.interface.getEvent('CounterDisputeRegistered')!.topicHash;
+    const sequence = [
+      [1, true, leftProof, true],    // LEFT wins the initial tie.
+      [2, false, rightProof, true],  // A higher nonce wins from either side.
+      [2, true, finalProof, true],   // A different LEFT body wins the new tie.
+      [2, true, finalProof, false],  // Exact replay preserves the selection.
+    ] as const;
+    const steps = sequence.filter(([nonce]) => nonce <= finalNonce).map(([nonce, proposerIsLeft, body, emitted]) => {
+      const bodyHash = hashBody(body);
+      const digest = hashDisputeProofHankoPayload(stand.domain, pair.accountKey, BigInt(nonce), proposerIsLeft, bodyHash, WATCH_SEED);
+      const counter = {
+        counterentity: pair.right.entityId, initialNonce: 1, initialProofbodyHash: rightProofHash,
+        counterNonce: nonce, proposerIsLeft, counterProofbody: body,
+        sig: buildSingleSignerHanko(pair.right.entityId, digest, pair.right.privateKey),
+      };
+      return { counter, bodyHash, emitted };
+    });
+    const assertSelection = async (nonce: number, proposerIsLeft: boolean, bodyHash: string) => {
+      const expected = [BigInt(nonce), proposerIsLeft, bodyHash];
+      expect(batch.batch.counterDisputes).to.have.length(1);
+      const queued = batch.batch.counterDisputes[0]!;
+      const queuedHash = ethers.keccak256(abi.encode([PROOF_BODY_ABI], [queued.counterProofbody]));
+      expect([BigInt(queued.counterNonce), queued.proposerIsLeft, queuedHash]).to.deep.equal(expected);
+      const chain = await stand.target._accounts(pair.accountKey);
+      expect([chain.disputeCounterNonce, chain.disputeCounterProposerIsLeft, chain.disputeCounterProofbodyHash]).to.deep.equal(expected);
+    };
+    for (const { counter, bodyHash, emitted } of steps) {
+      batchAddCounterDispute(batch, counter);
+      const receipt = await submit(stand, pair.left, emptyBatch({ counterDisputes: [counter] }));
+      await assertSelection(counter.counterNonce, counter.proposerIsLeft, bodyHash);
+      expect(receipt.logs.filter(log => log.topics[0] === eventTopic)).to.have.length(emitted ? 1 : 0);
+    }
+
+    if (finalNonce === 2) {
+      // Re-submit the original signed counter through an actor copy; the rejected outer batch consumes no entity nonce.
+      const stale = steps[0]!.counter;
+      expect(() => batchAddCounterDispute(batch, stale)).to.throw('J_COUNTER_DISPUTE_NONCE_REGRESSION');
+      await expect(submit(stand, { ...pair.left }, emptyBatch({ counterDisputes: [stale] })))
+        .to.be.revertedWithCustomError(stand.target, 'E2');
+      await assertSelection(2, true, finalProofHash);
+    }
 
     const timeout = (await stand.target._accounts(pair.accountKey)).disputeTimeout;
     await networkHelpers.time.increaseTo(Number(timeout + 1n));
@@ -795,10 +826,10 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
       disputeFinalizations: [{
         counterentity: pair.right.entityId,
         initialNonce: 1n,
-        finalNonce: 1n,
+        finalNonce: BigInt(finalNonce),
         proposerIsLeft: true,
         initialProofbodyHash: rightProofHash,
-        finalProofbody: leftProof,
+        finalProofbody: finalProof,
         starterArguments: '0x',
         otherArguments: abi.encode(['bytes[]'], [[]]),
         sig: '0x',
@@ -806,6 +837,12 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
         cooperative: false,
       }],
     }));
+    const events = finalizeReceipt.logs.map(log => stand.target.interface.parseLog(log))
+      .filter(event => event?.name === 'DisputeFinalized');
+    expect(events).to.have.length(1);
+    const finalized = events[0]!.args;
+    expect([finalized.nonce, finalized.finalization.finalNonce, finalized.finalization.proposerIsLeft, finalized.finalProofbodyHash])
+      .to.deep.equal([1n, BigInt(finalNonce), true, finalProofHash]);
     const mirror = deriveDisputeTokenFinalization({
       tokenId: 1,
       collateral: state.collateral,
@@ -815,6 +852,7 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
       rightReserve: state.rightReserve,
     });
     const actual = await readOutcome(stand, pair, { tokenId: 1, state }, createdDebtRows(stand, finalizeReceipt));
+    expect([actual.leftReserve, actual.rightReserve]).to.deep.equal(finalNonce === 1 ? ['80', '20'] : ['55', '45']);
     expect(actual).to.deep.equal({
       leftReserve: mirror.after.reserves.left.toString(),
       rightReserve: mirror.after.reserves.right.toString(),
@@ -825,5 +863,5 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
       newDebtRow: 'none',
       thirdReserve: '0',
     });
-  });
+  }
 });
