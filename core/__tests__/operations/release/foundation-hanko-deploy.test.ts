@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { createRequire } from 'node:module';
 import { ethers } from 'ethers';
 import { buildSingleSignerHanko } from '../../../hanko/batch';
+import { safeStringify } from '../../../protocol/serialization';
 
 const { buildFoundationTokenListing } = createRequire(import.meta.url)(
   '../../../../jurisdictions/scripts/foundation-hanko.cjs',
@@ -78,7 +79,7 @@ test('native deployment checks node identity and Foundation authority before req
           TRON_NILE_RPC: node.url.origin,
           TRON_NILE_FULL_HOST: node.url.origin,
           DEPLOYER_PRIVATE_KEY: '11'.repeat(32),
-          XLN_FOUNDATION_BOARD_JSON: JSON.stringify(config),
+          XLN_FOUNDATION_BOARD_JSON: safeStringify(config),
         },
         stdout: 'ignore',
         stderr: 'pipe',
