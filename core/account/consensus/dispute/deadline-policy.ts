@@ -33,10 +33,16 @@ export type IncomingDeadlineViolation = {
   evidenceSecrets: Array<{ hashlock: string; secret: string }>;
 };
 
+const isValidNonNegativeSafeInt = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
 export function isHtlcSecretEnforcementWindowClosed(
   lock: Pick<HtlcLock, 'timelock' | 'revealBeforeHeight'>,
   securityContext: AccountInputSecurityContext,
 ): boolean {
+  if (!isValidNonNegativeSafeInt(securityContext?.entityTimestamp) || typeof lock?.timelock !== 'bigint') {
+    return true;
+  }
   // Match `ClauseEvaluator.applyPayment`: on-chain reveal enforcement depends
   // strictly on the unix timestamp deadline, not J-block height.
   const { enforcementReserveMs } = resolveHtlcTimingProfile(securityContext.chainId);
@@ -113,6 +119,20 @@ const inspectHtlcDeadline = (
   const { enforcementReserveMs } = resolveHtlcTimingProfile(scan.context.chainId);
   if (tx.type === 'htlc_lock') {
     if (scan.locks.has(tx.data.lockId)) return undefined;
+    if (
+      !isValidNonNegativeSafeInt(scan.context.entityTimestamp)
+      || !isValidNonNegativeSafeInt(scan.context.finalizedJHeight)
+      || !isValidNonNegativeSafeInt(scan.frame.timestamp)
+      || !isValidNonNegativeSafeInt(scan.frame.jHeight)
+      || !isValidNonNegativeSafeInt(tx.data.revealBeforeHeight)
+      || typeof tx.data.timelock !== 'bigint'
+    ) {
+      return rejectedDeadline(
+        `HTLC_LOCK_ENFORCEMENT_WINDOW_TOO_SHORT: lock=${tx.data.lockId} `
+        + `localTimestamp=${scan.context.entityTimestamp} localJHeight=${scan.context.finalizedJHeight} `
+        + `frameTimestamp=${scan.frame.timestamp} frameJHeight=${scan.frame.jHeight}`,
+      );
+    }
     const localTimestampUnsafe =
       tx.data.timelock <= BigInt(scan.context.entityTimestamp + enforcementReserveMs);
     const localHeightUnsafe = tx.data.revealBeforeHeight <= scan.context.finalizedJHeight;
@@ -213,6 +233,15 @@ const inspectClockPricedTx = (
   previousFrameTimestamp: number | undefined,
 ): IncomingDeadlineViolation | undefined => {
   if (!isClockPricedAccountTx(tx)) return undefined;
+  if (
+    !isValidNonNegativeSafeInt(frame.timestamp)
+    || !isValidNonNegativeSafeInt(context.entityTimestamp)
+    || (previousFrameTimestamp !== undefined && !isValidNonNegativeSafeInt(previousFrameTimestamp))
+  ) {
+    return rejectedDeadline(
+      `ACCOUNT_CLOCK_INVALID_FOR_TERMS: type=${tx.type} frame=${frame.timestamp} receiver=${context.entityTimestamp}`,
+    );
+  }
   // Backdated peer timestamps cannot set lending openedAt/accruedAt in the past
   // (instant-maturity coupon drain or zero-interest repay) or select superseded
   // collateral fee policies. Certified duplicates bypass this new-frame guard.
@@ -228,7 +257,10 @@ const inspectClockPricedTx = (
   }
   // Borrower consent expiry must be enforced against receiver-local Entity time
   // before the first bilateral countersign, not only the bank's signed clock.
-  if (tx.type === 'lending_disburse' && context.entityTimestamp >= tx.data.expiresAt) {
+  if (
+    tx.type === 'lending_disburse'
+    && (!isValidNonNegativeSafeInt(tx.data.expiresAt) || context.entityTimestamp >= tx.data.expiresAt)
+  ) {
     return rejectedDeadline(
       `LENDING_BORROW_AUTHORIZATION_EXPIRED_AT_RECEIVER: receiver=${context.entityTimestamp} expiresAt=${tx.data.expiresAt}`,
     );
@@ -243,6 +275,11 @@ export function getIncomingAccountDeadlineViolation(
   context: AccountInputSecurityContext,
   previousFrameTimestamp?: number,
 ): IncomingDeadlineViolation | undefined {
+  if (!isValidNonNegativeSafeInt(frame?.timestamp) || !isValidNonNegativeSafeInt(context?.entityTimestamp)) {
+    return rejectedDeadline(
+      `ACCOUNT_DEADLINE_CLOCK_INVALID: frame=${frame?.timestamp} receiver=${context?.entityTimestamp}`,
+    );
+  }
   // A signed future clock must not activate either side's pending terms, even
   // on an unrelated frame: v3 could otherwise erase v1 as an "improvement" on
   // v2 before the customer's receiver clock has reached v2's notice deadline.
