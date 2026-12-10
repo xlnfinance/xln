@@ -1,0 +1,71 @@
+{
+  "verifiedCode": "3a40af42c",
+  "observedUtc": "2026-12-10T09:56:57.628408+00:00",
+  "operatorCommand": "bun jurisdictions/scripts/deploy-chain-matrix.cjs --profile=<network> --chain=<chain> --dry-run",
+  "signing": false,
+  "broadcasts": 0,
+  "ethereumMainnet": {
+    "id": "ethereum-mainnet",
+    "chainId": 1,
+    "rpc": "https://ethereum-rpc.publicnode.com"
+  },
+  "tronMainnet": {
+    "utc": "2026-12-10T09:54:09.227996+00:00",
+    "upstream": "https://api.trongrid.io",
+    "reads": [
+      [
+        "eth_chainId",
+        200
+      ],
+      [
+        "/walletsolidity/getnowblock",
+        200
+      ],
+      [
+        "/wallet/getblockbynum",
+        200
+      ],
+      [
+        "eth_getBlockByNumber",
+        200
+      ],
+      [
+        "/wallet/getcontract",
+        200
+      ],
+      [
+        "/wallet/triggerconstantcontract",
+        200
+      ],
+      [
+        "/wallet/getcontract",
+        200
+      ],
+      [
+        "/wallet/triggerconstantcontract",
+        200
+      ]
+    ],
+    "exitCode": 0,
+    "networkWrites": 0,
+    "minSpacingSeconds": 2.2,
+    "profile": "mainnet",
+    "dryRun": true,
+    "chainId": 728126428,
+    "solidifiedBlock": {
+      "blockNumber": 88740588,
+      "blockHash": "0x00000000054a12ec472fd610c5c36717d6862797a903933c5a0a9172461de631",
+      "timestamp": 1796896374000
+    }
+  },
+  "tronNile": {
+    "id": "tron-nile",
+    "chainId": 3448148188,
+    "rpc": "https://nile.trongrid.io/jsonrpc",
+    "solidifiedBlock": {
+      "blockNumber": 73449450,
+      "blockHash": "0x000000000460bfea3122fefb5f8a920325be9a66eef0ce6a7ab8d325c6c1651f",
+      "timestamp": 1796896302000
+    }
+  }
+}

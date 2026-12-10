@@ -1,0 +1,195 @@
+{
+  "source": {
+    "gatewaySpec": "161a5b046daad0fdc50ade253af1c81a9d5761be",
+    "isolatedProductionBuildBase": "b7aecc78b9e0e5030e1df0158d5fadf69e65523c",
+    "routePreparationPatchSha256": "3a4f07b4c31d92f9a587dfb13b27c4a9c847b5ba5589963f451b39049439c370",
+    "baselineRuntimeSha256": "27745e282886e94f0be568101a5d41fcd530c0d44ed9ba054c5aee71f54c1fd1",
+    "updatedRuntimeSha256": "014abedc11bfdc829363e92614e2f2b382688a71d7b9ac7ebf3972f5bd6c41bd"
+  },
+  "environment": "Chromium; production Vite; diagnostic API explicitly enabled for this E2E. Real local EVM chain 31337, two new wallet contexts per run. USD amounts below are USDC base units.",
+  "directReadBeforeFix": {
+    "source": "local dev gateway with production runtime, simultaneous reload",
+    "aliceBeforeReloadMs": 29,
+    "aliceAfterReloadMs": 20051,
+    "aliceFollowingReadMs": 49,
+    "timeoutMs": 20000,
+    "signedUsdcBaseUnits": "-20000000",
+    "accountHeight": 3,
+    "outstandingAccountFrame": false,
+    "accountMempoolEntries": 0
+  },
+  "priorBuild": [
+    {
+      "mode": "cold",
+      "passed": true,
+      "firstReadMs": {
+        "alice": 53,
+        "bob": 22
+      },
+      "accountRootConfirmedOnBoth": true,
+      "alice": "-20000000",
+      "bob": "20000000"
+    },
+    {
+      "mode": "reload",
+      "passed": true,
+      "firstReadMs": {
+        "alice": 58,
+        "bob": 9
+      },
+      "accountRootConfirmedOnBoth": true,
+      "alice": "-20000000",
+      "bob": "20000000"
+    },
+    {
+      "mode": "cold",
+      "passed": true,
+      "firstReadMs": {
+        "alice": 101,
+        "bob": 69
+      },
+      "accountRootConfirmedOnBoth": true,
+      "alice": "-20000000",
+      "bob": "20000000"
+    },
+    {
+      "mode": "reload",
+      "passed": true,
+      "firstReadMs": {
+        "alice": 63,
+        "bob": 80
+      },
+      "accountRootConfirmedOnBoth": true,
+      "alice": "-20000000",
+      "bob": "20000000"
+    },
+    {
+      "mode": "cold",
+      "passed": true,
+      "firstReadMs": {
+        "alice": 82,
+        "bob": 4
+      },
+      "accountRootConfirmedOnBoth": true,
+      "alice": "-20000000",
+      "bob": "20000000"
+    },
+    {
+      "mode": "reload",
+      "passed": false,
+      "firstReadMs": null,
+      "accountRootConfirmedOnBoth": null,
+      "alice": null,
+      "bob": null
+    }
+  ],
+  "withNonblockingRoutePreparation": [
+    {
+      "mode": "cold",
+      "passed": true,
+      "firstReadMs": {
+        "alice": 2,
+        "bob": 236
+      },
+      "accountRootConfirmedOnBoth": true,
+      "alice": "-20000000",
+      "bob": "20000000"
+    },
+    {
+      "mode": "reload",
+      "passed": true,
+      "firstReadMs": {
+        "alice": 95,
+        "bob": 80
+      },
+      "accountRootConfirmedOnBoth": true,
+      "alice": "-20000000",
+      "bob": "20000000"
+    },
+    {
+      "mode": "cold",
+      "passed": true,
+      "firstReadMs": {
+        "alice": 4,
+        "bob": 31
+      },
+      "accountRootConfirmedOnBoth": true,
+      "alice": "-20000000",
+      "bob": "20000000"
+    },
+    {
+      "mode": "reload",
+      "passed": true,
+      "firstReadMs": {
+        "alice": 266,
+        "bob": 3
+      },
+      "accountRootConfirmedOnBoth": true,
+      "alice": "-20000000",
+      "bob": "20000000"
+    },
+    {
+      "mode": "cold",
+      "passed": true,
+      "firstReadMs": {
+        "alice": 4,
+        "bob": 8
+      },
+      "accountRootConfirmedOnBoth": true,
+      "alice": "-20000000",
+      "bob": "20000000"
+    },
+    {
+      "mode": "reload",
+      "passed": true,
+      "firstReadMs": {
+        "alice": 15,
+        "bob": 104
+      },
+      "accountRootConfirmedOnBoth": true,
+      "alice": "-20000000",
+      "bob": "20000000"
+    },
+    {
+      "mode": "cold",
+      "passed": true,
+      "firstReadMs": {
+        "alice": 30,
+        "bob": 5
+      },
+      "accountRootConfirmedOnBoth": true,
+      "alice": "-20000000",
+      "bob": "20000000"
+    },
+    {
+      "mode": "reload",
+      "passed": true,
+      "firstReadMs": {
+        "alice": 48,
+        "bob": 2
+      },
+      "accountRootConfirmedOnBoth": true,
+      "alice": "-20000000",
+      "bob": "20000000"
+    }
+  ],
+  "developmentGatewayRetest": {
+    "localWorkingTree": true,
+    "runtimeSha256": "57fef96362bd9969c832dc6adecfdf8bf8c39f2b69f36c3df535f78958c3c3ee",
+    "command": "PW_SKIP_WEBSERVER=1 UI_E2E_BASE_URL=http://localhost:5183 bun x playwright test -c playwright.config.ts tests/e2e-direct-credit.spec.ts --workers=1 --repeat-each=3",
+    "passed": 3,
+    "durationsSeconds": [
+      8.6,
+      9.0,
+      8.5
+    ]
+  },
+  "deliveryFollowup": {
+    "observation": "One redundant account acknowledgement remained in the sender outbox for at least 66.5 seconds after both parties recovered signed frame 3. Its recipient had a relay profile but no verified local route.",
+    "measures": [
+      "pendingNetworkOutputs",
+      "verified route",
+      "canDeliver"
+    ]
+  }
+}

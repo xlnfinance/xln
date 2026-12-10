@@ -174,11 +174,10 @@ including display names, timing and defaults. H1 activation also requires the op
 
 ### 2. Deploy surfaces
 
-- `bun run deploy:mainnet` = `deploy-platform.sh --remote root@xln.finance --push --frontend --mainnet --code-only`.
-  `--mainnet` (or `XLN_MAINNET=1`) forces production and code-only and exits with
-  `DEPLOY_MAINNET_RESET_FORBIDDEN` if `--fresh` or `--reset-mesh` is present. **[code]** It ships code and web
-  roots only; it deploys no contracts. It still uses root SSH, so the preparation/activation split described in
-  [deployment.md](deployment.md) is **[open]**.
+- `bun run deploy:mainnet` and `bun run deploy:mainnet:frontend` validate the production profile.
+  A reset request exits with `DEPLOY_MAINNET_RESET_FORBIDDEN`. A valid profile exits with
+  `DEPLOY_MAINNET_RUNTIME_TOPOLOGY_NOT_WIRED` before the first local or remote rollout step.
+  H1, the gateway and the web roots still need a funded-network target and owner approval.
 - `deploy:prod`, `deploy:prod:full`, `deploy:prod:fresh`, `deploy:prod:runtime`, `deploy:fresh` reset testnet
   state. Never use them with real funds.
 - The bare `bun run deploy:chains:mainnet` exits before checking RPCs or broadcasting.
@@ -196,7 +195,12 @@ including display names, timing and defaults. H1 activation also requires the op
   cd jurisdictions && bun scripts/deploy-chain-matrix.cjs --profile=mainnet --dry-run
   ```
 
-  **[open]** Not executed against real RPCs for this revision.
+  **Observed on 2026-12-10.** The read-only deployment path verified USDT and the wrapped native token on
+  Ethereum mainnet and TRON mainnet. On TRON it matched the same solidified block across FullNode,
+  SolidityNode and JSON-RPC before the token reads. The public endpoint returned HTTP 429 on the first
+  attempts. All eight requests succeeded with 2.2 seconds between requests to that endpoint.
+  TRON mainnet matched at block 88,740,588 and Nile matched at block 73,449,450.
+  [RPC observations](../evidence/public-deployment-preflight-20261210.json)
 
 ### Local EVM gas measurements
 
@@ -362,7 +366,7 @@ real-clock disputes on controlled EVM and native TRON chains (todo.md blockers 1
 | EVM on-chain bytecode comparison without the `ERC20Mock` target | **[open]** `verify-public-stack.ts` |
 | Root-free service secret loading, preparation/activation permission split | **[open]** ([deployment.md](deployment.md)) |
 | Store restore drill on mainnet-format data, monitoring thresholds for mainnet, rollback target | **[open]** |
-| `deploy:mainnet` and `deploy:chains:mainnet` against real RPCs | **[open]** not executed |
+| Production activation | **[open]** Public RPC preflight passed. Signing, deployment and canary receipts are pending. |
 
 ## Alert Rules
 
