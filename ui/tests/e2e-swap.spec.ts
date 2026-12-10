@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type WebSocket } from '@playwright/test';
 import { formatUnits, parseUnits } from 'ethers';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { deriveSwapFillPolicyFee } from '../../core/account/swap/swap-net-authorization';
@@ -19,10 +19,17 @@ test(
     const started = Date.now();
     const pageErrors: string[] = [];
     const authErrors: string[] = [];
+    const marketHandshakeErrors: string[] = [];
+    const marketSockets: WebSocket[] = [];
+    page.on('websocket', socket => {
+      if (new URL(socket.url()).searchParams.get('protocol') === 'market') marketSockets.push(socket);
+    });
     page.on('pageerror', error => pageErrors.push(error.message));
     page.on('console', message => {
       if (message.type() !== 'error' && message.type() !== 'warning') return;
       console.log(`BROWSER_${message.type()}: ${message.text().slice(0, 500)}`);
+      if (/protocol=market/.test(message.text()) && /closed before the connection is established/i.test(message.text()))
+        marketHandshakeErrors.push(message.text());
       if (/MAC.*(?:INVALID|FAIL|MISMATCH)|(?:INVALID|FAIL|MISMATCH).*MAC|WS_MESSAGE_AUTH/i.test(message.text()))
         authErrors.push(message.text());
     });
@@ -172,6 +179,8 @@ test(
     );
     console.log('SWAP_HISTORY_MS', Date.now() - started, 'fee', String(fee));
     await page.getByTestId('nav-home').first().click();
+    expect(marketSockets.length).toBeGreaterThan(0);
+    await expect.poll(() => marketSockets.every(socket => socket.isClosed())).toBe(true);
     await expect(page.getByTestId('home-balance-asset')).toHaveValue('0');
     await page.getByTestId('home-balance-asset').selectOption('1');
     const headlineUnits = async (decimals: number) => parseUnits(
@@ -187,6 +196,7 @@ test(
     await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeVisible();
     expect(pageErrors).toEqual([]);
     expect(authErrors).toEqual([]);
+    expect(marketHandshakeErrors).toEqual([]);
     const evidence = {
       runtimeId: wallet.runtimeId,
       entityId: wallet.entityId,

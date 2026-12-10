@@ -89,6 +89,7 @@ function relayLevels(levels: MarketSideLevel[], ownEntityId: string, lotScale: b
 }
 
 const RELAY_STALE_MS = 15_000;
+const RELAY_HANDSHAKE_CLOSE_GRACE_MS = 1_000;
 
 /** One current relay subscription for the selected hub and pair. */
 function useRelayBook(input: {
@@ -140,6 +141,11 @@ function useRelayBook(input: {
     const socket = new WebSocket(resolution.url);
     awaitResponse(RELAY_STALE_MS);
     socket.onopen = () => {
+      if (cancelled) {
+        clearTimeout(deadline);
+        socket.close();
+        return;
+      }
       socket.send(
         encodeMarketWireMessage({
           type: 'market_subscribe',
@@ -184,11 +190,21 @@ function useRelayBook(input: {
       }
     };
     socket.onerror = () => unavailable('The market connection failed. Reopen Swap to reconnect.');
-    socket.onclose = () => unavailable('The market connection closed. Reopen Swap to reconnect.');
+    socket.onclose = () => {
+      clearTimeout(deadline);
+      unavailable('The market connection closed. Reopen Swap to reconnect.');
+    };
     return () => {
       cancelled = true;
       clearTimeout(deadline);
-      if (socket.readyState === WebSocket.OPEN) {
+      if (socket.readyState === WebSocket.CONNECTING) {
+        // A market switch or Strict Mode cleanup can precede the opening handshake.
+        // Let onopen close the unused socket, with a deadline if the relay never answers.
+        deadline = setTimeout(() => socket.close(), RELAY_HANDSHAKE_CLOSE_GRACE_MS);
+        return;
+      }
+      if (socket.readyState !== WebSocket.OPEN) return;
+      try {
         socket.send(
           encodeMarketWireMessage({
             type: 'market_unsubscribe',
@@ -196,8 +212,9 @@ function useRelayBook(input: {
             pairs: [input.pairId],
           }),
         );
+      } finally {
+        socket.close();
       }
-      socket.close();
     };
   }, [input.enabled, input.hubId, input.relayUrl, input.pageLocation, input.pairId, input.depth]);
 
