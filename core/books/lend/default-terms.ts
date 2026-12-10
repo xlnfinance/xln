@@ -6,11 +6,17 @@ import { LENDING_TERM_MS } from './state';
 
 type DefaultRates = Readonly<{ savingsInterestBps: number; loanInterestBps: number }>;
 
-/**
- * Default bank rates, in basis points per term (demand: per year). Roughly
- * 3-4% a year paid on savings and 7-9% charged on loans; a fixed term uses the
- * smallest whole basis point that keeps a loan non-free. Demand is savings-only.
- */
+const MAX_TOKEN_ID = 0xffff;
+
+const formatSafeValue = (value: unknown): string => {
+  if (typeof value === 'symbol') return value.toString();
+  try {
+    return String(value);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+};
+
 const DEFAULT_BANK_RATES: Readonly<Record<LendingTermId, DefaultRates>> = {
   demand: { savingsInterestBps: 300, loanInterestBps: 0 },
   '1h': { savingsInterestBps: 0, loanInterestBps: 1 },
@@ -19,18 +25,27 @@ const DEFAULT_BANK_RATES: Readonly<Record<LendingTermId, DefaultRates>> = {
 };
 const DEFAULT_TERM_IDS: readonly LendingTermId[] = ['demand', '1h', '1d', '1m'];
 
-/**
- * The `lendingSetTerms` commands a hub publishes once at bootstrap through its
- * own authenticated Entity governance. Terms carry rates only, never amounts;
- * borrowing still requires a separate per-borrower `lendingApprove`.
- * Each offer stays valid for one year from `now` (the Runtime clock).
- */
 export const buildDefaultBankTermsTxs = (
   domain: AccountStateDomain,
   tokenIds: readonly number[],
   now: number,
 ): EntityTx[] => {
-  if (!Number.isSafeInteger(now) || now <= 0) throw new Error(`DEFAULT_BANK_TERMS_CLOCK_INVALID:${now}`);
+  if (
+    typeof now !== 'number' ||
+    !Number.isSafeInteger(now) ||
+    now <= 0 ||
+    !Number.isSafeInteger(now + LENDING_YEAR_MS)
+  ) {
+    throw new Error(`DEFAULT_BANK_TERMS_CLOCK_INVALID:${formatSafeValue(now)}`);
+  }
+  if (!Array.isArray(tokenIds)) {
+    throw new Error('DEFAULT_BANK_TERMS_TOKEN_IDS_INVALID');
+  }
+  for (const tokenId of tokenIds) {
+    if (typeof tokenId !== 'number' || !Number.isSafeInteger(tokenId) || tokenId < 0 || tokenId > MAX_TOKEN_ID) {
+      throw new Error(`DEFAULT_BANK_TERMS_TOKEN_ID_INVALID:${formatSafeValue(tokenId)}`);
+    }
+  }
   const expiresAt = now + LENDING_YEAR_MS;
   return tokenIds.flatMap(tokenId => DEFAULT_TERM_IDS.map((termId): EntityTx => ({
     type: 'lendingSetTerms',
