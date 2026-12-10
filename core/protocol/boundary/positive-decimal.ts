@@ -15,6 +15,7 @@ export const parsePositiveDecimal = (value: unknown): PositiveDecimal | null => 
 
 /** Base units of a positive plain decimal, or null when it has more than `decimals` fraction digits. */
 export const parsePositiveDecimalUnits = (value: unknown, decimals: number): bigint | null => {
+  if (typeof decimals !== 'number' || !Number.isSafeInteger(decimals) || decimals < 0) return null;
   const amount = parsePositiveDecimal(value);
   if (!amount || amount.scale > decimals) return null;
   return amount.coefficient * 10n ** BigInt(decimals - amount.scale);
