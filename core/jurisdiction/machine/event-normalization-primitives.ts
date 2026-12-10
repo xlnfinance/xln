@@ -1,6 +1,8 @@
 import type { JurisdictionEvent } from '../../types/jurisdiction-events';
 
 const BIGINT_WRAPPER_RE = /^BigInt\((-?\d+)\)$/;
+const UNSIGNED_INT_RE = /^\d+$/;
+const UINT256_MAX = (1n << 256n) - 1n;
 
 export type UnknownRecord = Record<string, unknown>;
 type EventType = JurisdictionEvent['type'];
@@ -50,9 +52,7 @@ export const normalizeHexBytes = (value: unknown): string | null => {
 export const normalizeBigNumberish = (value: unknown): string | null => {
   if (typeof value === 'bigint') return value.toString();
   if (typeof value === 'number') {
-    return Number.isFinite(value) && Number.isInteger(value)
-      ? String(value)
-      : null;
+    return Number.isSafeInteger(value) ? String(value) : null;
   }
   if (typeof value !== 'string') return null;
   const text = value.trim();
@@ -64,7 +64,7 @@ export const normalizeBigNumberish = (value: unknown): string | null => {
 
 export const normalizeInt = (value: unknown): number | null => {
   if (typeof value === 'number') {
-    return Number.isFinite(value) && Number.isInteger(value) ? value : null;
+    return Number.isSafeInteger(value) ? value : null;
   }
   const integer = normalizeBigNumberish(value);
   if (integer === null) return null;
@@ -90,26 +90,31 @@ export const normalizeMetadata = (
     JurisdictionEvent,
     'blockNumber' | 'blockHash' | 'transactionHash' | 'logIndex' | 'eventIndex'
   > = {};
-  const blockNumber = normalizeInt(raw['blockNumber']);
-  const logIndex = normalizeInt(raw['logIndex']);
-  const eventIndex = normalizeInt(raw['eventIndex']);
-  if (blockNumber !== null) metadata.blockNumber = blockNumber;
-  if (typeof raw['blockHash'] === 'string' && raw['blockHash'].trim()) {
-    metadata.blockHash = raw['blockHash'];
+  const record = toRecord(raw);
+  if (!record) return metadata;
+  const blockNumber = normalizeInt(record['blockNumber']);
+  const logIndex = normalizeInt(record['logIndex']);
+  const eventIndex = normalizeInt(record['eventIndex']);
+  if (blockNumber !== null && blockNumber >= 0) metadata.blockNumber = blockNumber;
+  if (typeof record['blockHash'] === 'string' && record['blockHash'].trim()) {
+    metadata.blockHash = record['blockHash'];
   }
   if (
-    typeof raw['transactionHash'] === 'string' &&
-    raw['transactionHash'].trim()
+    typeof record['transactionHash'] === 'string' &&
+    record['transactionHash'].trim()
   ) {
-    metadata.transactionHash = raw['transactionHash'];
+    metadata.transactionHash = record['transactionHash'];
   }
   if (logIndex !== null && logIndex >= 0) metadata.logIndex = logIndex;
   if (eventIndex !== null && eventIndex >= 0) metadata.eventIndex = eventIndex;
   return metadata;
 };
 
-export const isPositiveUint256 = (value: string | null): value is string =>
-  value !== null && BigInt(value) >= 1n && BigInt(value) <= (1n << 256n) - 1n;
+export const isPositiveUint256 = (value: string | null): value is string => {
+  if (typeof value !== 'string' || !UNSIGNED_INT_RE.test(value)) return false;
+  const parsed = BigInt(value);
+  return parsed >= 1n && parsed <= UINT256_MAX;
+};
 
 export const isActionKind = (value: number | null): value is 0 | 1 | 2 | 3 =>
   value === 0 || value === 1 || value === 2 || value === 3;
@@ -121,9 +126,14 @@ export const decodeFields = <T extends FieldSchema>(
   data: UnknownRecord,
   schema: T,
 ): DecodedFields<T> | null => {
+  const record = toRecord(data);
+  if (!record) return null;
   const decoded: Record<string, unknown> = {};
   for (const key of Object.keys(schema)) {
-    const value = schema[key]!(data[key]);
+    const rawValue = Object.prototype.hasOwnProperty.call(record, key)
+      ? record[key]
+      : undefined;
+    const value = schema[key]!(rawValue);
     if (value === null) return null;
     decoded[key] = value;
   }
