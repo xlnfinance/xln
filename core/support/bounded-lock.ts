@@ -8,11 +8,23 @@
  */
 export type BoundedLockRejection = 'LOCK_QUEUE_FULL' | 'LOCK_ACQUIRE_TIMEOUT';
 
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+const formatLockName = (value: unknown): string => {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'symbol') return value.toString();
+  try {
+    return String(value);
+  } catch {
+    return '[unformattable]';
+  }
+};
+
 export class BoundedLockBusyError extends Error {
   readonly code: BoundedLockRejection;
 
   constructor(lockName: string, code: BoundedLockRejection) {
-    super(`${code}:${lockName}`);
+    super(`${code}:${formatLockName(lockName)}`);
     this.name = 'BoundedLockBusyError';
     this.code = code;
   }
@@ -23,24 +35,61 @@ export type BoundedLock = Readonly<{
   acquire: () => Promise<() => void>;
 }>;
 
-type Waiter = { grant: () => void; timer: ReturnType<typeof setTimeout> | null };
+type Waiter = {
+  grant: () => void;
+  timer: ReturnType<typeof setTimeout> | null;
+  settled: boolean;
+};
 
 export const createBoundedLock = (options: Readonly<{
   name: string;
   maxWaiters: number;
   acquireTimeoutMs: number;
 }>): BoundedLock => {
+  if (typeof options !== 'object' || options === null) {
+    throw new TypeError('BOUNDED_LOCK_OPTIONS_INVALID');
+  }
+  const name = Object.hasOwn(options, 'name') ? options.name : undefined;
+  const maxWaiters = Object.hasOwn(options, 'maxWaiters') ? options.maxWaiters : undefined;
+  const acquireTimeoutMs = Object.hasOwn(options, 'acquireTimeoutMs')
+    ? options.acquireTimeoutMs
+    : undefined;
+
+  if (typeof name !== 'string' || name.trim().length === 0) {
+    throw new RangeError('BOUNDED_LOCK_NAME_INVALID');
+  }
+  if (
+    typeof maxWaiters !== 'number' ||
+    !Number.isSafeInteger(maxWaiters) ||
+    maxWaiters < 0
+  ) {
+    throw new RangeError('BOUNDED_LOCK_MAX_WAITERS_INVALID');
+  }
+  if (
+    typeof acquireTimeoutMs !== 'number' ||
+    !Number.isSafeInteger(acquireTimeoutMs) ||
+    acquireTimeoutMs <= 0 ||
+    acquireTimeoutMs > MAX_TIMEOUT_MS
+  ) {
+    throw new RangeError('BOUNDED_LOCK_ACQUIRE_TIMEOUT_INVALID');
+  }
+
   let held = false;
   const waiters: Waiter[] = [];
 
   const handOver = (): void => {
-    const next = waiters.shift();
-    if (!next) {
-      held = false;
+    while (waiters.length > 0) {
+      const next = waiters.shift()!;
+      if (next.settled) continue;
+      next.settled = true;
+      if (next.timer) {
+        clearTimeout(next.timer);
+        next.timer = null;
+      }
+      next.grant();
       return;
     }
-    if (next.timer) clearTimeout(next.timer);
-    next.grant();
+    held = false;
   };
 
   const releaseOnce = (): (() => void) => {
@@ -57,15 +106,25 @@ export const createBoundedLock = (options: Readonly<{
       held = true;
       return Promise.resolve(releaseOnce());
     }
-    if (waiters.length >= options.maxWaiters) {
-      return Promise.reject(new BoundedLockBusyError(options.name, 'LOCK_QUEUE_FULL'));
+    if (waiters.length >= maxWaiters) {
+      return Promise.reject(new BoundedLockBusyError(name, 'LOCK_QUEUE_FULL'));
     }
     return new Promise((resolve, reject) => {
-      const waiter: Waiter = { grant: () => resolve(releaseOnce()), timer: null };
+      const waiter: Waiter = {
+        grant: () => resolve(releaseOnce()),
+        timer: null,
+        settled: false,
+      };
       waiter.timer = setTimeout(() => {
-        waiters.splice(waiters.indexOf(waiter), 1);
-        reject(new BoundedLockBusyError(options.name, 'LOCK_ACQUIRE_TIMEOUT'));
-      }, options.acquireTimeoutMs);
+        if (waiter.settled) return;
+        waiter.settled = true;
+        waiter.timer = null;
+        const idx = waiters.indexOf(waiter);
+        if (idx !== -1) {
+          waiters.splice(idx, 1);
+        }
+        reject(new BoundedLockBusyError(name, 'LOCK_ACQUIRE_TIMEOUT'));
+      }, acquireTimeoutMs);
       waiters.push(waiter);
     });
   };
