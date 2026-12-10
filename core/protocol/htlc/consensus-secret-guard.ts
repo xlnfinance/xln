@@ -5,17 +5,15 @@ const assertNoSecretFields = (value: unknown, stack: Set<unknown>): void => {
   if (stack.has(value)) throw new Error('HTLC_PAYMENT_CONSENSUS_TX_CYCLE');
   stack.add(value);
   try {
+    if ('secret' in value) throw new Error('HTLC_PAYMENT_SECRET_CONSENSUS_FORBIDDEN');
     if (value instanceof Map) {
       for (const [key, entry] of value.entries()) {
         if (key === 'secret') throw new Error('HTLC_PAYMENT_SECRET_CONSENSUS_FORBIDDEN');
         assertNoSecretFields(key, stack);
         assertNoSecretFields(entry, stack);
       }
-      return;
-    }
-    if (value instanceof Set) {
+    } else if (value instanceof Set) {
       for (const entry of value.values()) assertNoSecretFields(entry, stack);
-      return;
     }
     for (const key of Reflect.ownKeys(value)) {
       if (key === 'secret') throw new Error('HTLC_PAYMENT_SECRET_CONSENSUS_FORBIDDEN');
@@ -39,15 +37,23 @@ const assertTxBatch = (value: unknown, stack: Set<unknown>): void => {
       if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) continue;
       const tx = candidate as EntityTx;
       if (tx.type === 'htlcPayment') {
-        assertNoSecretFields(tx.data, stack);
+        assertNoSecretFields(tx, stack);
         continue;
       }
       if (tx.type === 'entityCommand') {
-        assertTxBatch(tx.data.txs, stack);
+        if (tx.data && typeof tx.data === 'object') {
+          assertTxBatch((tx.data as { txs?: unknown }).txs, stack);
+        }
         continue;
       }
-      if (tx.type === 'propose' && tx.data.action?.type === 'entity_transaction') {
-        assertTxBatch(tx.data.action.data.txs, stack);
+      if (tx.type === 'propose' && tx.data && typeof tx.data === 'object') {
+        const action = (tx.data as { action?: unknown }).action;
+        if (action && typeof action === 'object' && (action as { type?: unknown }).type === 'entity_transaction') {
+          const actionData = (action as { data?: unknown }).data;
+          if (actionData && typeof actionData === 'object') {
+            assertTxBatch((actionData as { txs?: unknown }).txs, stack);
+          }
+        }
       }
     }
   } finally {
