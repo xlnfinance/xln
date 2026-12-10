@@ -15,7 +15,7 @@ const readPositiveEnv = (name: string, defaultValue: number): number => {
   const raw = process.env[name]?.trim();
   if (!raw) return defaultValue;
   const value = Number(raw);
-  if (!Number.isInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer`);
+  if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer`);
   return value;
 };
 
@@ -41,18 +41,23 @@ export const readAssistantProxyConfig = (): AssistantProxyConfig => ({
 
 const LOOPBACK_CLIENTS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
+const safeTrimString = (value: unknown, fallback: string): string =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : fallback;
+
 export const resolveAssistantDirectClientIp = (server: unknown, request: Request): string => {
-  const requestIp = (server as { requestIP?: (value: Request) => { address?: string } | null }).requestIP;
+  if (!server || (typeof server !== 'object' && typeof server !== 'function')) return 'direct';
+  const requestIp = (server as { requestIP?: (value: Request) => { address?: unknown } | null }).requestIP;
   if (typeof requestIp !== 'function') return 'direct';
-  return String(requestIp.call(server, request)?.address || 'direct');
+  const address = requestIp.call(server, request)?.address;
+  return safeTrimString(address, 'direct');
 };
 
 export const resolveAssistantRateClientId = (request: Request, directClientIp: string): string => {
-  const direct = String(directClientIp || 'direct').trim();
+  const direct = safeTrimString(directClientIp, 'direct');
   // Forwarded headers are attacker-controlled on a public socket. Trust them
   // only when the TCP peer is our loopback reverse proxy; otherwise one caller
   // could rotate X-Forwarded-For values to evade the per-client budget.
-  if (!LOOPBACK_CLIENTS.has(direct)) return direct;
+  if (!LOOPBACK_CLIENTS.has(direct.toLowerCase())) return direct;
   const realIp = request.headers.get('x-real-ip')?.trim();
   if (realIp) return realIp;
   // nginx's $proxy_add_x_forwarded_for appends the actual peer after any
@@ -67,22 +72,26 @@ export const resolveAssistantRateClientId = (request: Request, directClientIp: s
 };
 
 export const normalizeAssistantClientId = (value: string): string =>
-  String(value || 'direct')
+  safeTrimString(value, 'direct')
     .replace(/[^a-zA-Z0-9:._-]/g, '')
     .slice(0, 96) || 'direct';
 
 export const isSameOriginAssistantRequest = (request: Request): boolean => {
-  const fetchSite = request.headers.get('sec-fetch-site');
+  const fetchSite = request.headers.get('sec-fetch-site')?.trim().toLowerCase();
   if (fetchSite === 'cross-site') return false;
   // Browsers own Sec-Fetch-Site. Trust its same-origin verdict even when a dev or
   // production reverse proxy rewrites Host before the request reaches Bun.
   if (fetchSite === 'same-origin') return true;
-  const origin = request.headers.get('origin');
+  const origin = request.headers.get('origin')?.trim();
   if (!origin) return true;
   try {
     const originUrl = new URL(origin);
     const requestUrl = new URL(request.url);
-    return (originUrl.protocol === 'http:' || originUrl.protocol === 'https:') && originUrl.host === requestUrl.host;
+    return (
+      (originUrl.protocol === 'http:' || originUrl.protocol === 'https:') &&
+      originUrl.protocol === requestUrl.protocol &&
+      originUrl.host === requestUrl.host
+    );
   } catch {
     return false;
   }
