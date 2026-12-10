@@ -232,7 +232,7 @@ base units and recorded 50 as debt. Actual fees are the sum of each receipt's `g
   as a raw 32-byte hex key from `DEPLOYER_PRIVATE_KEY`. The offline draft covers all eight EVM stack CREATEs, the Registry binding, and
   public Foundation listing digests. Completing the listings needs the Foundation board's Hankos.
   Hardware signing and KMS integration are **[open]**.
-  TRON has an offline builder (`prepareTronContract`, optional TAPOS header), but no CLI flag exposes it.
+  The native TRON matrix CLI prepares eight unsigned CREATE transactions from a public TAPOS capture as described below.
 - Prepare the first EVM transaction using the compiled Hardhat Court artifact. Supply the intended chain ID,
   the owner's public EOA and its reserved transaction nonce. The command prints JSON to stdout and works offline.
 
@@ -272,6 +272,38 @@ base units and recorded 50 as debt. Actual fees are the sum of each receipt's `g
   Each `listings` entry reserves the next EOA nonce and identifies the expected token ID, Foundation
   action nonce and chain-bound action digest. Obtain the configured board's Hanko for each digest
   before building the listing calldata. The packet contains no signatures.
+- For a native TRON packet, run `bun run contracts:tron:compile` with the pinned compiler and capture a recent solid
+  block from a trusted node (`walletsolidity/getnowblock`). Save the JSON-RPC `eth_chainId` and
+  `eth_getBlockByNumber` responses from the same network, using that block's height. Assemble the public
+  JSON from those captures. The following command expects the three saved JSON files in the current directory
+  and explicit numeric resource limits and lifetime in the environment.
+
+  ```sh
+  jq -n --slurpfile native solid-block.json --slurpfile rpc rpc-block.json --slurpfile chain chain-id.json \
+    --arg deployer "$PUBLIC_TRON_ADDRESS" --argjson lifetime "$LIFETIME_MS" --argjson fee "$FEE_LIMIT_SUN" \
+    --argjson user "$USER_FEE_PERCENTAGE" --argjson origin "$ORIGIN_ENERGY_LIMIT" \
+    '{chainId:$chain[0].result, deployer:$deployer, nativeBlock:$native[0], rpcBlock:$rpc[0].result,
+      expiration:($native[0].block_header.raw_data.timestamp + $lifetime),
+      resources:{feeLimit:$fee,userFeePercentage:$user,originEnergyLimit:$origin}}' > public-tron-input.json
+  bun jurisdictions/scripts/deploy-chain-matrix.cjs --profile=testnet --chain=tron --prepare-tron=public-tron-input.json > unsigned-tron.json
+  ```
+
+  Select `testnet` for Nile or `mainnet` for TRON mainnet. `deployer` accepts Base58Check or a 21-byte
+  TRON hex address with prefix 41. That account is the genesis Foundation recipient. Add the public
+  `board` object for an explicit weighted board, using the EVM-form member IDs accepted by
+  `XLN_FOUNDATION_BOARD_JSON`. Omitting it installs the deployer's 1-of-1 board.
+  The CLI checks the declared chain ID and the native and JSON-RPC block hash, height and timestamp.
+  The native wire contains only the shortened TAPOS reference. Authenticating the source network
+  and confirming the reference is recent enough for all stages remain operator checks.
+
+  Set feeLimit to 1–15,000,000,000 SUN, userFeePercentage to 0–100, originEnergyLimit to 1–10,000,000,
+  and expiry within 24 hours of the captured block. Review each `raw_data_hex`, txID, predicted
+  contract address, init-code hash and the fee cap.
+  The first six contracts are independent. Link EntityRegistry after HankoVerifier and Depository
+  after its dependencies. Changing TAPOS or resources changes the txIDs and addresses. Regenerate
+  dependent drafts when predecessor addresses change. The packet carries unsigned CREATEs only.
+  Check their confirmed receipts and runtime code before binding the Registry and listing USDT and
+  WTRX under the approved Foundation board. The CLI writes its preparation result to stdout.
 - Enter the key without argv, history or files in the repo, and drop it afterwards:
 
   ```bash
@@ -283,7 +315,9 @@ base units and recorded 50 as debt. Actual fees are the sum of each receipt's `g
 - Foundation Entity #1 starts with `foundationRecipient = XLN_FOUNDATION_ADDRESS || deployer`
   (`deploy-stack.cjs`), so by default the deployer EOA holds genesis Foundation authority (token listing).
   Review the recipient or board (`XLN_FOUNDATION_SIGNER_KEYS`, `XLN_FOUNDATION_TOKEN_LISTING_HANKO_JSON`) before
-  signing. TRON signs listings with the deployer key as 1-of-1 board; M-of-N on TRON is **[open]**.
+  signing. Native TRON checks listing authority against the configured genesis board before the
+  first CREATE. Its default is the deployer as a 1-of-1 board. An operator-configured board must
+  authorize the actual listing digests.
 - Runtime policy is the signing boundary; an HSM is optional custody, not a gate ([mainnet.md](../mainnet.md)).
   Tower uses its own funded `XLN_WATCHTOWER_PRIVATE_KEY`, never a wallet mnemonic
   ([watchtower-services.md](../watchtower-services.md)). Hub/MM keys derive from `XLN_MESH_ROOT_SEED`, which the orchestrator requires at startup (`requireMeshRootSeed`), so root-free production secret loading is **[open]**.

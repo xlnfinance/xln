@@ -105,6 +105,7 @@ const parseArgs = () => {
     else if (arg === '--write-jurisdictions') out.writeJurisdictions = true;
     else if (arg === '--yes') out.yes = true;
     else if (arg === '--replace') out.replace = true;
+    else if (arg.startsWith('--prepare-tron=')) out.prepareTron = arg.slice('--prepare-tron='.length);
     else if (arg.startsWith('--profile=')) out.profile = arg.slice('--profile='.length);
     else if (arg.startsWith('--chain=')) out.chain = arg.slice('--chain='.length);
     else throw new Error(`Unknown argument: ${arg}`);
@@ -365,16 +366,20 @@ const linkBytecode = (artifact, libraries) => {
 // Build the exact deployment bytes without accessing a key or broadcasting.
 // A supplied TAPOS header also makes preparation offline and reproducible;
 // changing it changes the transaction id and every downstream linked address.
-const prepareTronContract = async (tronWeb, contractName, parameters = [], libraries = {}, blockHeader) => {
+const prepareTronContract = async (tronWeb, contractName, parameters = [], libraries = {}, blockHeader, resources = {
+  feeLimit: Number(process.env.TRON_FEE_LIMIT || '15000000000'),
+  userFeePercentage: Number(process.env.TRON_USER_FEE_PERCENTAGE || '100'),
+  originEnergyLimit: Number(process.env.TRON_ORIGIN_ENERGY_LIMIT || '10000000'),
+}) => {
   const artifact = loadTronArtifact(contractName);
   const bytecode = linkBytecode(artifact, libraries);
   const options = {
     abi: artifact.abi,
     bytecode,
-    feeLimit: Number(process.env.TRON_FEE_LIMIT || '15000000000'),
+    feeLimit: resources.feeLimit,
     callValue: 0,
-    userFeePercentage: Number(process.env.TRON_USER_FEE_PERCENTAGE || '100'),
-    originEnergyLimit: Number(process.env.TRON_ORIGIN_ENERGY_LIMIT || '10000000'),
+    userFeePercentage: resources.userFeePercentage,
+    originEnergyLimit: resources.originEnergyLimit,
     parameters,
   };
   return tronWeb.transactionBuilder.createSmartContract(
@@ -428,6 +433,30 @@ const deployTronContract = async (tronWeb, contractName, parameters = [], librar
   throw new Error(`TRON_DEPLOY_RECEIPT_TIMEOUT:${contractName}:${signed.txID}`);
 };
 
+// Both the receipt-driven deployer and the offline builder use this exact dependency graph.
+const createTronStack = async (deploy, foundationRecipient, initialFoundationBoard) => {
+  // Native TRON has no sender nonce. Resolve all six independent library/entry-point
+  // addresses before linking consumers. The live callback waits for confirmed receipts.
+  const [account, depositoryBounds, hashLadderRegistry, nftCustody, clauseEvaluator, hankoVerifier] =
+    await Promise.all(
+      ['Court', 'DepositoryBounds', 'HashLadderRegistry', 'NftCustody', 'ClauseEvaluator', 'HankoVerifier'].map(
+        name => deploy(name),
+      ),
+    );
+  const entityRegistry = await deploy(
+    'EntityRegistry',
+    [foundationRecipient, initialFoundationBoard],
+    { HankoVerifier: hankoVerifier },
+  );
+  const depository = await deploy('Depository', [entityRegistry.base58, clauseEvaluator.base58], {
+    Court: account,
+    DepositoryBounds: depositoryBounds,
+    HashLadderRegistry: hashLadderRegistry,
+    NftCustody: nftCustody,
+  });
+  return { account, depositoryBounds, hashLadderRegistry, nftCustody, clauseEvaluator, hankoVerifier, entityRegistry, depository };
+};
+
 const deployTron = async (chain, options) => {
   const preflight = await preflightChain(chain);
   const { TronWeb } = require('tronweb');
@@ -474,25 +503,8 @@ const deployTron = async (chain, options) => {
   const deploy = (name, parameters = [], libraries = {}) =>
     deployTronContract(tronWeb, name, parameters, libraries, options.preparedTransactions?.[name]);
 
-  // Native TRON has no sender nonce. These distinct bytecodes have no graph
-  // dependencies; wait for every solidified receipt before linking consumers.
-  const [account, depositoryBounds, hashLadderRegistry, nftCustody, clauseEvaluator, hankoVerifier] =
-    await Promise.all(
-      ['Court', 'DepositoryBounds', 'HashLadderRegistry', 'NftCustody', 'ClauseEvaluator', 'HankoVerifier'].map(
-        name => deploy(name),
-      ),
-    );
-  const entityRegistry = await deploy(
-    'EntityRegistry',
-    [foundationRecipient, initialFoundationBoard],
-    { HankoVerifier: hankoVerifier },
-  );
-  const depository = await deploy('Depository', [entityRegistry.base58, clauseEvaluator.base58], {
-    Court: account,
-    DepositoryBounds: depositoryBounds,
-    HashLadderRegistry: hashLadderRegistry,
-    NftCustody: nftCustody,
-  });
+  const { account, depositoryBounds, hashLadderRegistry, nftCustody, clauseEvaluator, hankoVerifier, entityRegistry, depository } =
+    await createTronStack(deploy, foundationRecipient, initialFoundationBoard);
   const entityRegistryArtifact = loadTronArtifact('EntityRegistry');
   const entityRegistryContract = await tronWeb.contract(entityRegistryArtifact.abi, entityRegistry.base58);
   const boundDepository = tronAddressInfo(tronWeb, await entityRegistryContract.shareDepository().call());
@@ -716,6 +728,17 @@ const main = async () => {
   const options = parseArgs();
   const profile = profiles[options.profile];
   if (!profile) throw new Error(`Unknown --profile=${options.profile}`);
+  if (options.prepareTron !== undefined) {
+    if (!options.prepareTron || options.chain !== 'tron' || options.yes || options.replace || options.dryRun ||
+        options.skipCompile || options.writeJurisdictions) throw new Error('TRON_OFFLINE_MODE_REQUIRES_ONLY_PROFILE_CHAIN_AND_INPUT');
+    const { prepareTronGraph } = require('./deployment/prepare-tron-graph.cjs');
+    const inputBytes = readFileSync(options.prepareTron);
+    const input = JSON.parse(inputBytes.toString('utf8'));
+    const packet = await prepareTronGraph(profile.tron, input, { createTronStack, prepareTronContract, tronAddressInfo });
+    const inputSha256 = require('node:crypto').createHash('sha256').update(inputBytes).digest('hex');
+    console.log(JSON.stringify({ inputSha256, ...packet }, null, 2));
+    return;
+  }
   if (options.profile === 'mainnet' && !options.dryRun && !options.yes) {
     throw new Error('Mainnet deployment requires --yes');
   }

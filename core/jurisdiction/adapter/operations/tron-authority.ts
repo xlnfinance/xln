@@ -46,12 +46,16 @@ export const createNativeTronClient = async (config: JAdapterConfig): Promise<Tr
     ...(apiKey ? { headers: { 'TRON-PRO-API-KEY': apiKey } } : {}) });
 };
 
+export const tronTaposFromNativeHeader = (header: NativeHeader, expiration = header.timestamp + 60_000) => ({
+  ref_block_bytes: ethers.toBeHex(header.blockNumber, 8).slice(-4),
+  ref_block_hash: header.blockHash.slice(18, 34), timestamp: header.timestamp, expiration,
+});
+
 /** Bind the native TAPOS source to the already chain-verified configured JSON RPC. */
 export const readBoundTronBlockHeader = async (client: TronWeb, provider: ethers.JsonRpcProvider) => {
   const header = parseNativeTronHeader(await client.trx.getCurrentBlock());
   await bindRpc(provider, header);
-  return { ref_block_bytes: ethers.toBeHex(header.blockNumber, 8).slice(-4),
-    ref_block_hash: header.blockHash.slice(18, 34), timestamp: header.timestamp, expiration: header.timestamp + 60_000 };
+  return tronTaposFromNativeHeader(header);
 };
 
 /** Check the SolidityNode's finalized header against the FullNode and JSON-RPC at the same height. */

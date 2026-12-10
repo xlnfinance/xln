@@ -353,8 +353,9 @@ describe('mainnet chain deployment wiring', () => {
     expect(preflightIndex).toBeLessThan(script.indexOf('if (options.dryRun)', preflightIndex));
     expect(preflightIndex).toBeLessThan(script.indexOf('const privateKey = requireHexPrivateKey()', preflightIndex));
     expect(preflightIndex).toBeLessThan(script.indexOf("run('bun', ['scripts/compile-tron.cjs'", preflightIndex));
-    const deploymentAfterPreflight = script.slice(preflightIndex).search(/await Promise\.all\(\s*\[\s*'Court'/);
-    expect(deploymentAfterPreflight).toBeGreaterThan(0);
+    const authorization = script.indexOf('preflightFoundationListingAuth(', preflightIndex);
+    expect(authorization).toBeGreaterThan(preflightIndex);
+    expect(script.indexOf('await createTronStack(deploy,', authorization)).toBeGreaterThan(authorization);
   });
 
   test('TRON compiler uses pinned standard-json solc artifacts outside git', () => {
