@@ -318,10 +318,14 @@ export function Assets() {
                   For deposits and settlement. Move these funds into an Account before making instant payments.
                 </p>
                 <div className="stack">
+                  {!wallet.jurisdiction && (
+                    <p id="faucet-network-pending" className="note" role="status">Waiting for the wallet network before requesting gas or on-chain tokens.</p>
+                  )}
                   <button
                     type="button"
                     className="btn"
-                    disabled={busy !== null || faucetRequired <= 0n}
+                    disabled={busy !== null || !wallet.jurisdiction || faucetRequired <= 0n}
+                    aria-describedby={!wallet.jurisdiction ? 'faucet-network-pending' : undefined}
                     onClick={() => void faucet('erc20')}
                     data-testid="faucet-erc20"
                   >
@@ -330,7 +334,8 @@ export function Assets() {
                   <button
                     type="button"
                     className="btn"
-                    disabled={busy !== null}
+                    disabled={busy !== null || !wallet.jurisdiction}
+                    aria-describedby={!wallet.jurisdiction ? 'faucet-network-pending' : undefined}
                     onClick={() => void faucet('gas')}
                     data-testid="faucet-gas"
                   >

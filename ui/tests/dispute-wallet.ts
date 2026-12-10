@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Page, type Request } from '@playwright/test';
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 
@@ -133,13 +133,35 @@ export const readDisputeJournal = (page: Page, afterHeight: number, hubId: strin
   );
 export async function faucet(page: Page, kind: 'gas' | 'reserve', amount: string): Promise<void> {
   await page.getByTestId('faucet-amount').fill(amount);
-  const response = page.waitForResponse(
-    res => new URL(res.url()).pathname === `/api/faucet/${kind}` && res.request().method() === 'POST',
-  );
-  await page.getByTestId(`faucet-${kind}`).click();
-  const result = await response;
-  expect(result.ok(), await result.text()).toBe(true);
-  await expect(page.getByTestId(`faucet-${kind}`)).toBeEnabled(WAIT);
+  const button = page.getByTestId(`faucet-${kind}`);
+  await expect(button, `Test ${kind} faucet must be available`).toBeEnabled(WAIT);
+  const matches = (request: Request) =>
+    new URL(request.url()).pathname === `/api/faucet/${kind}` && request.method() === 'POST';
+  let stage = 'before-request';
+  const onRequest = (request: Request) => { if (matches(request)) stage = 'request-sent'; };
+  const onFailure = (request: Request) => { if (matches(request)) stage = 'request-failed'; };
+  page.on('request', onRequest);
+  page.on('requestfailed', onFailure);
+  try {
+    const [result] = await Promise.all([
+      page.waitForResponse(response => matches(response.request())),
+      button.click(),
+    ]);
+    stage = `http-${result.status()}`;
+    const payload = await result.json() as { success?: boolean };
+    expect(result.ok() && payload.success === true, `Test ${kind} faucet request was not accepted`).toBe(true);
+    await expect(button).toBeEnabled(WAIT);
+  } catch (cause) {
+    const notice = page.getByTestId('faucet-status');
+    const role = await notice.getAttribute('role', { timeout: 250 }).catch(() => null);
+    const missingNetwork = role === 'alert' && (await notice.textContent({ timeout: 250 }).catch(() => '')) ===
+      'Select a network before requesting test funds.';
+    const reason = missingNetwork ? 'network-unselected' : role ?? 'none';
+    throw new Error(`WALLET_FAUCET_FAILED kind=${kind} stage=${stage} walletNotice=${reason}`, { cause });
+  } finally {
+    page.off('request', onRequest);
+    page.off('requestfailed', onFailure);
+  }
 }
 
 export async function fundCollateral(page: Page, hubId: string): Promise<void> {
