@@ -11,6 +11,9 @@ import type {
 
 const ENVELOPE_SIGNATURE_DOMAIN = 'xln.runtime.entity-inputs-envelope.v1';
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
 const unsignedEnvelope = (
   envelope: RuntimeEntityInputsEnvelope,
 ): UnsignedRuntimeEntityInputsEnvelope => {
@@ -32,6 +35,9 @@ const hashRuntimeEntityInputsEnvelope = (
 };
 
 const assertOwnedSource = (env: RuntimeReplica, body: UnsignedRuntimeEntityInputsEnvelope): string => {
+  if (!isRecord(env) || !isRecord(body)) {
+    throw new Error('RUNTIME_ENTITY_INPUTS_SOURCE_OWNER_MISMATCH');
+  }
   const sourceRuntimeId = normalizeRuntimeId(body.sourceRuntimeId);
   const ownerRuntimeId = normalizeRuntimeId(getSignerAddress(env, '1'));
   if (!sourceRuntimeId || sourceRuntimeId !== ownerRuntimeId || sourceRuntimeId !== normalizeRuntimeId(env.runtimeId)) {
@@ -74,6 +80,15 @@ export const assertRuntimeEntityInputsEnvelopeSource = (
   envelope: RuntimeEntityInputsEnvelope,
   sessionAuthenticated = false,
 ): { sourceRuntimeId: string; localRuntimeId: string } => {
+  if (typeof sessionAuthenticated !== 'boolean') {
+    throw new Error('INBOUND_ENTITY_INPUTS_SESSION_AUTH_INVALID');
+  }
+  if (!isRecord(envelope)) {
+    throw new Error('INBOUND_ENTITY_INPUTS_SOURCE_RUNTIME_MISMATCH');
+  }
+  if (!isRecord(env)) {
+    throw new Error('INBOUND_ENTITY_INPUTS_TARGET_RUNTIME_INVALID');
+  }
   const sourceRuntimeId = normalizeRuntimeId(envelope.sourceRuntimeId);
   const transportSource = normalizeRuntimeId(transportSourceRaw);
   const localRuntimeId = normalizeRuntimeId(env.runtimeId);
@@ -82,7 +97,7 @@ export const assertRuntimeEntityInputsEnvelopeSource = (
   }
   if (!localRuntimeId) throw new Error('INBOUND_ENTITY_INPUTS_TARGET_RUNTIME_INVALID');
   if (sessionAuthenticated) return { sourceRuntimeId, localRuntimeId };
-  if (!envelope.sourceSignature) {
+  if (typeof envelope.sourceSignature !== 'string' || envelope.sourceSignature.trim().length === 0) {
     throw new Error('INBOUND_ENTITY_INPUTS_SOURCE_SIGNATURE_MISSING');
   }
   if (!verifyAccountSignature(

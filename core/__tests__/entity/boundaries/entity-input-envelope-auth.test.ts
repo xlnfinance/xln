@@ -118,3 +118,41 @@ describe('Runtime entity-input envelope source authentication', () => {
     })).toThrow('INBOUND_ENTITY_INPUTS_SOURCE_SIGNATURE_INVALID');
   });
 });
+
+describe('entity-input-envelope-auth runtime guards', () => {
+  test('rejects non-boolean sessionAuthenticated coercion, null env/envelope, and blank/non-string sourceSignature', () => {
+    const env = { runtimeId: '0x1111111111111111111111111111111111111111' } as unknown as RuntimeReplica;
+    const sourceId = '0x2222222222222222222222222222222222222222';
+    const unsigned = { sourceRuntimeId: sourceId, entityInputs: [] } as unknown as RuntimeEntityInputsEnvelope;
+
+    expect(() =>
+      assertRuntimeEntityInputsEnvelopeSource(env, sourceId, unsigned, 'false' as unknown as boolean),
+    ).toThrow('INBOUND_ENTITY_INPUTS_SESSION_AUTH_INVALID');
+
+    expect(() =>
+      assertRuntimeEntityInputsEnvelopeSource(env, sourceId, null as unknown as RuntimeEntityInputsEnvelope, false),
+    ).toThrow('INBOUND_ENTITY_INPUTS_SOURCE_RUNTIME_MISMATCH');
+
+    expect(() =>
+      assertRuntimeEntityInputsEnvelopeSource(null as unknown as RuntimeReplica, sourceId, unsigned, false),
+    ).toThrow('INBOUND_ENTITY_INPUTS_TARGET_RUNTIME_INVALID');
+
+    expect(() =>
+      assertRuntimeEntityInputsEnvelopeSource(
+        env,
+        sourceId,
+        { ...unsigned, sourceSignature: '   ' } as unknown as RuntimeEntityInputsEnvelope,
+        false,
+      ),
+    ).toThrow('INBOUND_ENTITY_INPUTS_SOURCE_SIGNATURE_MISSING');
+
+    expect(() =>
+      assertRuntimeEntityInputsEnvelopeSource(
+        env,
+        sourceId,
+        { ...unsigned, sourceSignature: 123 as unknown as string } as unknown as RuntimeEntityInputsEnvelope,
+        false,
+      ),
+    ).toThrow('INBOUND_ENTITY_INPUTS_SOURCE_SIGNATURE_MISSING');
+  });
+});
