@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -75,18 +75,63 @@ test('the committed testnet record is refused as a mainnet profile and stays unc
   expect(readFileSync(testnet, 'utf8')).toBe(before);
 });
 
-test('deploy-platform forwards --mainnet to the remote and gates the local runtime before any Anvil step', () => {
-  const deploy = readFileSync(join(repoRoot, 'scripts/deployment/deploy-platform.sh'), 'utf8');
-  const remote = deploy.indexOf('--runtime-only"');
-  expect(deploy.slice(remote, remote + 420)).toContain('remote_cmd="$remote_cmd --mainnet"');
-  const local = deploy.slice(deploy.indexOf('run_local_deploy() {'));
-  const gate = local.indexOf('assert-mainnet-profile.ts');
-  expect(gate).toBeGreaterThan(0);
-  expect(gate).toBeLessThan(local.indexOf('bun install --frozen-lockfile'));
-  expect(gate).toBeLessThan(local.indexOf('start_production_anvil'));
-  expect(local).toContain('DEPLOY_MAINNET_RUNTIME_TOPOLOGY_NOT_WIRED');
-  // The test profile keeps its path: Anvil still starts when --mainnet is absent.
-  expect(local).toContain('start_production_anvil anvil scripts/operations/start-anvil.sh');
+test('deploy CLI checks mainnet profiles before any local or remote deployment action', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xln-mainnet-deploy-'));
+  try {
+    const calls = join(dir, 'calls');
+    const valid = join(dir, 'mainnet.json');
+    writeFileSync(valid, safeStringify({ jurisdictions: { ethereum, tron } }));
+    writeFileSync(calls, '');
+    // Only the real, read-only profile and Bun version checks may run in this PATH.
+    const stub = join(dir, 'refuse-deploy-command');
+    writeFileSync(stub, `#!/bin/sh
+case "\${0##*/}:$1" in
+  bun:-p|bun:--version|bun:${GUARD}) exec "$TEST_BUN" "$@" ;;
+esac
+printf '%s\\n' "\${0##*/}:$1" >> "$DEPLOY_CALLS"
+exit 97
+`, { mode: 0o755 });
+    for (const name of ['bun', 'git', 'ssh', 'scp', 'tar', 'mktemp', 'cp', 'mv', 'install', 'nginx', 'systemctl', 'pm2']) {
+      symlinkSync(stub, join(dir, name));
+    }
+    symlinkSync(Bun.which('dirname')!, join(dir, 'dirname'));
+    const run = (args: string[], profile: string, mainnetEnv = '0') => Bun.spawnSync({
+      cmd: ['/bin/bash', join(repoRoot, 'scripts/deployment/deploy-platform.sh'), ...args],
+      cwd: dir,
+      env: { PATH: dir, TEST_BUN: process.execPath, DEPLOY_CALLS: calls, XLN_MAINNET_PROFILE: profile, XLN_MAINNET: mainnetEnv },
+      stdout: 'pipe', stderr: 'pipe',
+    });
+    const remote = ['--remote', 'unused.invalid', '--push'];
+    const profiles = [
+      [join(dir, 'absent.json'), 'ENOENT'],
+      [join(repoRoot, 'jurisdictions/deployments/testnet.json'), 'DEPLOY_MAINNET_PROFILE_INVALID'],
+      [valid, 'DEPLOY_MAINNET_RUNTIME_TOPOLOGY_NOT_WIRED'],
+    ] as const;
+    for (const [profile, error] of profiles) {
+      for (const mode of [[], ['--frontend', '--code-only'], ['--runtime-only'], ['--frontend-only'], ['--rpc-proxy-only']]) {
+        for (const target of [remote, []]) {
+          const args = ['--mainnet', ...target, ...mode];
+          const result = run(args, profile);
+          expect(result.exitCode, args.join(' ')).toBe(1);
+          expect(result.stderr.toString(), args.join(' ')).toContain(error);
+          expect(readFileSync(calls, 'utf8'), args.join(' ')).toBe('');
+        }
+      }
+    }
+    const envMainnet = run([...remote, '--frontend-only'], valid, '1');
+    expect(envMainnet.exitCode).toBe(1);
+    expect(envMainnet.stderr.toString()).toContain('DEPLOY_MAINNET_RUNTIME_TOPOLOGY_NOT_WIRED');
+    expect(readFileSync(calls, 'utf8')).toBe('');
+
+    // An ordinary testnet runtime still reaches dependency installation, intercepted here.
+    expect(run(['--runtime-only'], valid).exitCode).toBe(97);
+    expect(readFileSync(calls, 'utf8')).toBe('bun:install\n');
+    writeFileSync(calls, '');
+    expect(run([...remote, '--production', '--frontend-only'], valid).exitCode).toBe(97);
+    expect(readFileSync(calls, 'utf8')).toContain('tools/release-snapshot/assert-clean.ts');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('the mainnet package command still carries --mainnet and never a reset', () => {

@@ -11,8 +11,8 @@
 # Canonical commands
 #   bun run deploy                    Build locally; restart PM2 when available.
 #   bun run deploy:fresh              Delete local db/log state, then rebuild.
-#   bun run deploy:mainnet            Non-destructive mainnet rollout (refuses any reset).
-#   bun run deploy:mainnet:frontend   Mainnet frontend rollout without restarting Runtime.
+#   bun run deploy:mainnet            Validate the profile; deployment awaits mainnet target wiring.
+#   bun run deploy:mainnet:frontend   Same gate applies to mainnet web artifacts and proxy settings.
 #   bun run deploy:prod               Full remote public-testnet reset/rollout.
 #   bun run deploy:prod:frontend      Upload frontend without restarting Runtime.
 #   bun run deploy:prod:runtime       Runtime-only public-testnet reset/rollout.
@@ -82,8 +82,8 @@ Options:
   --runtime-only        Skip frontend build; production requires an artifact.
   --rpc-proxy-only      Validate/reload only production RPC proxy settings.
   --production          Enable production state paths and health gates.
-  --mainnet             Real-funds rollout: forces --production --code-only, refuses --reset-mesh / --fresh,
-                        and refuses unless the mainnet deployment record holds only real-funds chains.
+  --mainnet             Validate the real-funds profile. All rollout modes remain blocked until
+                        a mainnet target is wired. Refuses --reset-mesh and --fresh.
   --code-only           Preserve production mesh state.
   --reset-mesh          Explicitly reset production mesh state.
   -h, --help            Print this help without changing state.
@@ -191,8 +191,13 @@ if [ "$MAINNET" = "1" ]; then
     echo "DEPLOY_MAINNET_RESET_FORBIDDEN: real-funds deployments must never pass --reset-mesh or --fresh" >&2
     exit 1
   fi
-  PRODUCTION=1
-  RESET_PRODUCTION_MESH=0
+  xln_require_pinned_bun "$REPO_ROOT"
+  bun core/scripts/operations/production/assert-mainnet-profile.ts \
+    "${XLN_MAINNET_PROFILE:-jurisdictions/deployments/mainnet.json}"
+  # The record identifies chains, not the target host, frontend or RPC proxy. Every target
+  # wired below still serves the Anvil testnet. Reject before local or remote dispatch.
+  echo "DEPLOY_MAINNET_RUNTIME_TOPOLOGY_NOT_WIRED: no mainnet deployment target is configured" >&2
+  exit 1
 fi
 
 if [ "$RPC_PROXY_ONLY" = "1" ]; then
@@ -1141,17 +1146,6 @@ fi
 
 run_local_deploy() {
   xln_require_pinned_bun "$REPO_ROOT"
-
-  if [ "$MAINNET" = "1" ]; then
-    # Read-only topology proof first: only a record of real-funds chains may proceed.
-    bun core/scripts/operations/production/assert-mainnet-profile.ts \
-      "${XLN_MAINNET_PROFILE:-jurisdictions/deployments/mainnet.json}" || exit 1
-    # The runtime stack below (start-anvil.sh, start-server.sh USE_ANVIL=true, public faucet) is the
-    # local-chain testnet topology. Real-funds operator keys and chain wiring need owner approval
-    # (todo.md blocker 5), so a passing profile still does not start it.
-    echo "DEPLOY_MAINNET_RUNTIME_TOPOLOGY_NOT_WIRED: refusing to start the Anvil testnet stack as mainnet" >&2
-    exit 1
-  fi
 
   if [ "$FRESH" = "1" ]; then
     if [ "$PRODUCTION" != "1" ]; then
