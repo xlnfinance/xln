@@ -201,6 +201,27 @@ const stalledSetup = () => {
   return { env, xln, target: { adapter: {}, targetBlock: 10 } as Target };
 };
 
+test('a halted watcher reports only confirmed conflicting blocks across attached chains and keeps payments paused', () => {
+  const { env, xln, target } = stalledSetup();
+  const watcher = (chainId: number, block: number | null) => ({
+    ...target,
+    adapter: { ...target.adapter, chainId, getFinalizedHistoryConflictHeight: () => block },
+  });
+  const views: Array<ChainSyncView | null> = [];
+  const probe = createChainCatchupProbe(
+    xln, env,
+    [watcher(31337, 1236), watcher(31338, 96), watcher(31337, 1236), watcher(1, null)],
+    id => id === 31337 ? 'Testnet' : 'Tron', view => views.push(view), () => true,
+  );
+  expect(probe()).toBe(false);
+  expect(probe()).toBe(false);
+  expect(views).toEqual([{ state: 'history-conflict', conflicts: [
+    { jurisdiction: 'Testnet', block: 1236 }, { jurisdiction: 'Tron', block: 96 },
+  ] }]);
+  expect(chainSyncText(views[0]!)).toContain('finalized history (Testnet at block 1,236, Tron at block 96)');
+  expect(env.infrastructure?.entityInputsReady).toBe(false);
+});
+
 test('a lock during a stalled catch-up ends the wait silently and keeps the fence closed', async () => {
   const { env, xln, target } = stalledSetup();
   let session = true;

@@ -94,7 +94,7 @@ export type RpcWatcherSession = {
 export type RpcWatcherControllerState = {
   session: RpcWatcherSession | null;
   inFlight: Promise<void> | null;
-  fatalError: string | null;
+  fatalError: { message: string; finalizedHistoryConflictHeight?: number } | null;
   generation: number;
   lastScanProgress: RpcWatcherScanProgress;
 };
@@ -106,6 +106,7 @@ export type RpcWatcherMethods = {
   stopWatching(): void;
   stopWatchingAndWait(): Promise<void>;
   getWatcherScanProgress(): RpcWatcherScanProgress;
+  getFinalizedHistoryConflictHeight(): number | null;
   /** Per-Entity proven-values roots (fold == storage) of the last canonical audit. Observation only. */
   getWatcherProvenValues(): EntityProvenValues[];
 };

@@ -36,6 +36,7 @@ import {
   findWatcherJurisdictionReplica,
 } from '../../watcher';
 import {
+  FinalizedHistoryConflict,
   assertFinalizedWatcherAnchors,
   collectTargetedWatcherRewinds,
   collectWatcherCanonicalAudit,
@@ -722,19 +723,17 @@ const assertAuthorityEvidenceHeaders = (
   for (const candidate of evidence) {
     const activationHash = canonicalHeaders.get(candidate.activationHeight);
     if (activationHash !== candidate.blockHash) {
-      throw new Error(
-        `J_AUTHORITY_FINALIZED_REORG:entity=${candidate.entityId}:` +
+      const message = `J_AUTHORITY_FINALIZED_REORG:entity=${candidate.entityId}:` +
         `height=${candidate.activationHeight}:expected=${candidate.blockHash}:` +
-        `canonical=${activationHash ?? 'missing'}`,
-      );
+        `canonical=${activationHash ?? 'missing'}`;
+      throw activationHash ? new FinalizedHistoryConflict(candidate.activationHeight, message) : new Error(message);
     }
     const tipHash = canonicalHeaders.get(candidate.observedThroughHeight);
     if (tipHash !== candidate.observedTipBlockHash) {
-      throw new Error(
-        `J_AUTHORITY_FINALITY_TIP_REORG:entity=${candidate.entityId}:` +
+      const message = `J_AUTHORITY_FINALITY_TIP_REORG:entity=${candidate.entityId}:` +
         `height=${candidate.observedThroughHeight}:` +
-        `expected=${candidate.observedTipBlockHash}:canonical=${tipHash ?? 'missing'}`,
-      );
+        `expected=${candidate.observedTipBlockHash}:canonical=${tipHash ?? 'missing'}`;
+      throw tipHash ? new FinalizedHistoryConflict(candidate.observedThroughHeight, message) : new Error(message);
     }
   }
   session.lastAuthorityAuditKey = auditKey;

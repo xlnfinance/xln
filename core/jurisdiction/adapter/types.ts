@@ -252,6 +252,8 @@ export interface JAdapter {
     scannedThroughHeight: number;
     replicaScannedThrough: Record<string, number>;
   };
+  /** Certified block whose hash disagreed with the RPC during this watcher's canonical audit. */
+  getFinalizedHistoryConflictHeight?(): number | null;
   /** Per-Entity proven-values roots (fold == storage) of the last canonical audit. Observation only. */
   getWatcherProvenValues?(): EntityProvenValues[];
 

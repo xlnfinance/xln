@@ -27,7 +27,7 @@ export function JurisdictionBanner({ wallet }: { wallet: WalletView }) {
       </div>
       {chainSync && (
         <p
-          className={`state ${chainSync.state === 'stalled' ? 'st-dispute' : 'st-inflight'}`}
+          className={`state ${chainSync.state === 'syncing' ? 'st-inflight' : 'st-dispute'}`}
           role="status"
           data-testid="chain-sync"
           data-state={chainSync.state}

@@ -13,6 +13,9 @@ export type ChainSyncView = {
   jurisdiction: string;
   through: number;
   target: number;
+} | {
+  state: 'history-conflict';
+  conflicts: { jurisdiction: string; block: number }[];
 };
 
 /** Catch-up polls only local in-memory state; 100ms keeps unlock snappy without burning CPU. */
@@ -80,6 +83,18 @@ export const createChainCatchupProbe = (
       show(null);
       return true;
     }
+    const conflicts = new Map<number, number>();
+    for (const { adapter } of targets) {
+      const block = adapter.getFinalizedHistoryConflictHeight?.();
+      if (block != null) conflicts.set(adapter.chainId, block);
+    }
+    if (conflicts.size > 0) {
+      show({
+        state: 'history-conflict',
+        conflicts: Array.from(conflicts, ([chainId, block]) => ({ jurisdiction: nameOf(chainId), block })),
+      });
+      return false;
+    }
     let stalled = false;
     try {
       progress = xln.observeJWatcherDrainProgress(
@@ -103,6 +118,12 @@ export const createChainCatchupProbe = (
 
 /** Pending finality or a durable cursor can block completion too, so a stall names no single cause. */
 export const chainSyncText = (view: ChainSyncView): string => {
+  if (view.state === 'history-conflict') {
+    const positions = view.conflicts.map(({ jurisdiction, block }) =>
+      `${jurisdiction} at block ${block.toLocaleString('en-US')}`,
+    ).join(', ');
+    return `The connected network disagrees with this wallet’s finalized history (${positions}). Payments are paused. Check the network and RPC in Settings. Your saved wallet data is preserved.`;
+  }
   const position = `${view.jurisdiction}: block ${view.through.toLocaleString('en-US')} of ${view.target.toLocaleString('en-US')}`;
   return view.state === 'stalled'
     ? `Chain sync is not progressing. ${position}. Payments stay paused.`

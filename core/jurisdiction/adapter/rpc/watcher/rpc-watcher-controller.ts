@@ -7,6 +7,7 @@ import {
   watcherPollWindowLimit,
 } from '../../watcher/observe/watcher-poll-policy';
 import { isDebugEventEmitter } from '../../rpc-utils';
+import { FinalizedHistoryConflict } from '../../watcher/observe/watcher-reconciliation';
 import { haltProcessForFatalWatcherError, watcherErrorDetails, watcherErrorMessage } from '../rpc-boundary';
 import { rpcLog } from '../../rpc-public';
 import { getMinimumScannedSignerJHeight, getWatcherStartBlock } from '../../watcher';
@@ -190,7 +191,9 @@ const handlePollFailure = (
   }
   const fatalPayload = buildFailurePayload(services, session, trace, message, error);
   emitWatcherDebug(session, fatalPayload);
-  state.fatalError = message;
+  state.fatalError = error instanceof FinalizedHistoryConflict
+    ? { message, finalizedHistoryConflictHeight: error.blockHeight }
+    : { message };
   if (session.interval) clearTimeout(session.interval);
   session.interval = null;
   state.lastScanProgress = session.scanProgress;
@@ -303,10 +306,10 @@ export const createRpcWatcherController = (services: RpcWatcherServices): RpcWat
       if (state.fatalError) {
         emitWatcherDebug(session, {
           event: 'j_watch_fatal_already_halted',
-          message: state.fatalError,
+          message: state.fatalError.message,
           lastSyncedBlock: session.lastSyncedBlock,
         });
-        rpcLog.error('watcher.already_halted', { error: state.fatalError });
+        rpcLog.error('watcher.already_halted', { error: state.fatalError.message });
         return;
       }
       rpcLog.info('watcher.start', {
@@ -354,6 +357,10 @@ export const createRpcWatcherController = (services: RpcWatcherServices): RpcWat
 
     getWatcherScanProgress() {
       return state.session?.scanProgress ?? state.lastScanProgress;
+    },
+
+    getFinalizedHistoryConflictHeight() {
+      return state.fatalError?.finalizedHistoryConflictHeight ?? null;
     },
 
     getWatcherProvenValues() {

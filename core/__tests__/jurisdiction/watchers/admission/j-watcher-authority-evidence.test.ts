@@ -82,12 +82,12 @@ describe('watcher authority evidence audit', () => {
     const activation = setup(1);
     activation.served.set(3, hashAt(999));
     await expect(audit(activation.session, activation.env, 100, activation.services))
-      .rejects.toThrow(`J_AUTHORITY_FINALIZED_REORG:entity=${hashAt(1)}:height=3:expected=${hashAt(3)}:canonical=${hashAt(999)}`);
+      .rejects.toMatchObject({ blockHeight: 3, message: `J_AUTHORITY_FINALIZED_REORG:entity=${hashAt(1)}:height=3:expected=${hashAt(3)}:canonical=${hashAt(999)}` });
     expect(activation.session.lastAuthorityAuditKey).toBe('');
     const tip = setup(1);
     tip.served.set(20, hashAt(998));
     await expect(audit(tip.session, tip.env, 100, tip.services))
-      .rejects.toThrow(`J_AUTHORITY_FINALITY_TIP_REORG:entity=${hashAt(1)}:height=20:expected=${hashAt(20)}:canonical=${hashAt(998)}`);
+      .rejects.toMatchObject({ blockHeight: 20, message: `J_AUTHORITY_FINALITY_TIP_REORG:entity=${hashAt(1)}:height=20:expected=${hashAt(20)}:canonical=${hashAt(998)}` });
     expect(tip.session.lastAuthorityAuditKey).toBe('');
   });
 });

@@ -90,6 +90,7 @@ test('controller restart reconciles 41/42 A-to-B, waits for rewind, then recover
     expect(exit).not.toHaveBeenCalled();
     expect(f.controller.isWatching()).toBe(true);
     expect(f.watcher.blockNumber).toBe(41n);
+    expect(f.controller.getFinalizedHistoryConflictHeight()).toBeNull();
     expect(f.env.runtimeMempool?.runtimeTxs.some(tx => tx.type === 'advanceJWatcherCursor')).toBe(false);
   } finally {
     await f.controller.stopWatchingAndWait();
@@ -107,6 +108,7 @@ test('controller restart rejects a changed certified 42 before any recovery or c
     expect(exit).toHaveBeenCalledTimes(1);
     expect(f.reads).toEqual(['canonical']);
     expect(f.controller.isWatching()).toBe(false);
+    expect(f.controller.getFinalizedHistoryConflictHeight()).toBe(42);
     expect(f.env.runtimeMempool?.runtimeTxs ?? []).toEqual([]);
   } finally {
     await f.controller.stopWatchingAndWait();

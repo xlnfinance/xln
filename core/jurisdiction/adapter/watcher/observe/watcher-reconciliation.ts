@@ -8,6 +8,12 @@ import { getJScanHistory } from '../../../../runtime/mempool/j-scan-carry';
 import type { JReplica } from '../../../../types/jurisdiction-runtime';
 import { isEntityReplicaRelevantToWatcher } from '..';
 
+export class FinalizedHistoryConflict extends Error {
+  constructor(readonly blockHeight: number, message: string) {
+    super(message);
+  }
+}
+
 type WatcherLocalFrontier = {
   replicaKey: string;
   replica: EntityReplica;
@@ -108,7 +114,8 @@ export const assertFinalizedWatcherAnchors = (
         )}`;
       })
       .join(',');
-    throw new Error(
+    throw new FinalizedHistoryConflict(
+      height,
       `J_HISTORY_FINALIZED_REORG:${height}:chain=${chainId}` +
         `:owners=${owners || 'unknown'}` +
         `:expected=${expectedHash}:canonical=${canonicalHash}`,
@@ -130,7 +137,8 @@ export const collectTargetedWatcherRewinds = (
     if (frontier.hash === canonicalHash) continue;
     const certifiedAnchor = getEntityCertifiedJAnchor(frontier.replica.state);
     if (certifiedAnchor?.height === frontier.height) {
-      throw new Error(
+      throw new FinalizedHistoryConflict(
+        frontier.height,
         `J_HISTORY_FINALIZED_REORG:${frontier.height}:chain=${chainId}` +
           `:expected=${certifiedAnchor.hash}:canonical=${canonicalHash}`,
       );
