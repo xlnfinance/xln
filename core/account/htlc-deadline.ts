@@ -17,8 +17,15 @@ type HtlcDeadline = Readonly<{
 }>;
 
 /** An HTLC is active only while the Entity timestamp is strictly before its timelock. */
-export const isHtlcTimelockExpired = (entityTimestamp: number, timelock: bigint): boolean =>
-  BigInt(entityTimestamp) >= timelock;
+export const isHtlcTimelockExpired = (entityTimestamp: number, timelock: bigint): boolean => {
+  if (typeof entityTimestamp !== 'number' || !Number.isSafeInteger(entityTimestamp) || entityTimestamp < 0) {
+    throw new Error('HTLC_INVALID_ENTITY_TIMESTAMP');
+  }
+  if (typeof timelock !== 'bigint' || timelock < 0n) {
+    throw new Error('HTLC_INVALID_TIMELOCK');
+  }
+  return BigInt(entityTimestamp) >= timelock;
+};
 
 /**
  * One canonical predicate for both speculative admission and Account mutation.
@@ -34,4 +41,12 @@ export const isHtlcTimelockExpired = (entityTimestamp: number, timelock: bigint)
 export const isHtlcDeadlineExpired = (
   deadline: HtlcDeadline,
   clock: HtlcEnforcementClock,
-): boolean => isHtlcTimelockExpired(clock.timestamp, deadline.timelock);
+): boolean => {
+  if (!deadline || typeof deadline !== 'object') {
+    throw new Error('HTLC_INVALID_DEADLINE');
+  }
+  if (!clock || typeof clock !== 'object') {
+    throw new Error('HTLC_INVALID_CLOCK');
+  }
+  return isHtlcTimelockExpired(clock.timestamp, deadline.timelock);
+};
