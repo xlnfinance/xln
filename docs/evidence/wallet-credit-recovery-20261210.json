@@ -190,6 +190,23 @@
       "pendingNetworkOutputs",
       "verified route",
       "canDeliver"
-    ]
+    ],
+    "verifiedRecovery": {
+      "setup": "Two independent browser wallets, real development relay and local EVM. A transport interruption retained an acknowledgement for signed account frame 3. The sender reopened the same durable wallet using the updated build.",
+      "routeVerifiedMsAfterNewDocument": 924,
+      "queueFinallyEmptyMsAfterNewDocument": 1140,
+      "encryptedFramesFromAliceToBobMsAfterAssetSwitch": [
+        1005,
+        1217
+      ],
+      "signedAccountHeightBoth": 3,
+      "senderUsdcBaseUnits": "-20000000",
+      "recipientUsdcBaseUnits": "20000000",
+      "laterProfilePublication": {
+        "cursorBefore": 1004,
+        "cursorAfter": 1005,
+        "timing": "The queue had already drained before this separate profile update."
+      }
+    }
   }
 }
