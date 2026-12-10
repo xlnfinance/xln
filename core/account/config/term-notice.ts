@@ -8,27 +8,85 @@ import { ACCOUNT_NETWORK_ALLOWANCE_MS } from '../consensus/constants';
 
 export const DEFAULT_TERM_NOTICE_SECONDS = 30 * 24 * 60 * 60;
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const assertValidFeeTerms = (terms: unknown, context: string): RebalanceFeeTerms => {
+  if (!isPlainObject(terms)) {
+    throw new Error(`TERM_NOTICE_${context}_INVALID`);
+  }
+  for (const field of ['baseFee', 'gasFee', 'liquidityFeeBps'] as const) {
+    if (!Object.hasOwn(terms, field) || typeof terms[field] !== 'bigint' || terms[field] < 0n) {
+      throw new Error(`TERM_NOTICE_${context}_${field.toUpperCase()}_INVALID`);
+    }
+  }
+  return terms as unknown as RebalanceFeeTerms;
+};
+
+const assertSafeNonNegativeTimestamp = (value: unknown, code: string): number => {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(code);
+  }
+  return value;
+};
+
 export const validTermNoticeSeconds = (value: number): boolean =>
-  Number.isSafeInteger(value) && value >= 1 && Number.isSafeInteger(value * 1000);
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && Number.isSafeInteger(value * 1000);
 
 /** Any increased component can hurt a customer, even if another fee falls. */
-export const worseRebalanceTerms = (previous: RebalanceFeeTerms, next: RebalanceFeeTerms): boolean =>
-  next.baseFee > previous.baseFee || next.gasFee > previous.gasFee || next.liquidityFeeBps > previous.liquidityFeeBps;
+export const worseRebalanceTerms = (previous: RebalanceFeeTerms, next: RebalanceFeeTerms): boolean => {
+  const safePrev = assertValidFeeTerms(previous, 'PREVIOUS');
+  const safeNext = assertValidFeeTerms(next, 'NEXT');
+  return (
+    safeNext.baseFee > safePrev.baseFee ||
+    safeNext.gasFee > safePrev.gasFee ||
+    safeNext.liquidityFeeBps > safePrev.liquidityFeeBps
+  );
+};
 
 /** Accepted signed frame time selects terms identically on both sides and after recovery. */
-export const effectiveRebalanceTerms = (policy: RebalanceFeePolicySnapshot, timestamp: number) =>
-  policy.previous && timestamp < policy.effectiveAt ? policy.previous : policy;
+export const effectiveRebalanceTerms = (policy: RebalanceFeePolicySnapshot, timestamp: number) => {
+  if (!isPlainObject(policy)) {
+    throw new Error('TERM_NOTICE_POLICY_INVALID');
+  }
+  const safeTimestamp = assertSafeNonNegativeTimestamp(timestamp, 'TERM_NOTICE_TIMESTAMP_INVALID');
+  const effectiveAt = Object.hasOwn(policy, 'effectiveAt')
+    ? assertSafeNonNegativeTimestamp(policy.effectiveAt, 'TERM_NOTICE_EFFECTIVE_AT_INVALID')
+    : assertSafeNonNegativeTimestamp(undefined, 'TERM_NOTICE_EFFECTIVE_AT_INVALID');
+  const previous = Object.hasOwn(policy, 'previous') ? policy.previous : undefined;
+  return previous !== undefined && safeTimestamp < effectiveAt ? previous : policy;
+};
 
 /** Shared by the transition and speculative receiver admission; never reads a local clock. */
 export const announcedRebalancePolicy = (
   current: RebalanceFeePolicySnapshot | undefined,
   terms: RebalanceFeeTerms & { noticePeriodSeconds: number },
 ): RebalanceFeePolicySnapshot => {
-  const active = current && effectiveRebalanceTerms(current, terms.updatedAt);
-  const worse = active && (worseRebalanceTerms(active, terms) || terms.noticePeriodSeconds < active.noticePeriodSeconds);
+  assertValidFeeTerms(terms, 'TERMS');
+  const updatedAt = Object.hasOwn(terms, 'updatedAt')
+    ? assertSafeNonNegativeTimestamp(terms.updatedAt, 'TERM_NOTICE_UPDATED_AT_INVALID')
+    : assertSafeNonNegativeTimestamp(undefined, 'TERM_NOTICE_UPDATED_AT_INVALID');
+  if (!Object.hasOwn(terms, 'noticePeriodSeconds') || !validTermNoticeSeconds(terms.noticePeriodSeconds)) {
+    throw new Error('TERM_NOTICE_PERIOD_INVALID');
+  }
+  const active = current === undefined ? undefined : effectiveRebalanceTerms(current, updatedAt);
+  if (active !== undefined) {
+    assertValidFeeTerms(active, 'ACTIVE');
+    if (!Object.hasOwn(active, 'noticePeriodSeconds') || !validTermNoticeSeconds(active.noticePeriodSeconds)) {
+      throw new Error('TERM_NOTICE_ACTIVE_PERIOD_INVALID');
+    }
+  }
+  const worse =
+    active !== undefined &&
+    (worseRebalanceTerms(active, terms) || terms.noticePeriodSeconds < active.noticePeriodSeconds);
+  const delayMs = worse ? active.noticePeriodSeconds * 1000 + ACCOUNT_NETWORK_ALLOWANCE_MS : 0;
+  const effectiveAt = updatedAt + delayMs;
+  if (!Number.isSafeInteger(effectiveAt)) {
+    throw new Error('TERM_NOTICE_EFFECTIVE_AT_OVERFLOW');
+  }
   return {
     ...terms,
-    effectiveAt: terms.updatedAt + (worse ? active.noticePeriodSeconds * 1000 + ACCOUNT_NETWORK_ALLOWANCE_MS : 0),
+    effectiveAt,
     ...(worse ? { previous: {
       policyVersion: active.policyVersion,
       baseFee: active.baseFee,
