@@ -80,6 +80,12 @@ for (const shortfall of [false, true])
         await manageDispute(page);
         await page.getByTestId('dispute-prepare').click();
         await page.getByTestId('dispute-prepare-confirm').click();
+        const tokenLanes = page.locator('[data-testid^="account-lane-"]');
+        await expect(page.getByRole('status').filter({ hasText: 'Dispute start queued' })).toHaveCount(1, WAIT);
+        const unusedLanes = page.getByTestId('account-unused-lanes');
+        if (await unusedLanes.isVisible() && await unusedLanes.getAttribute('data-open') === 'no') await unusedLanes.click();
+        await expect(page.getByTestId('account-lane-USDC')).toBeVisible();
+        await expect(tokenLanes.getByRole('status')).toHaveCount(0);
         await broadcast(page, 'Dispute start');
         await expect.poll(async () => (await readState(page, hubId)).dispute?.observedOnChain, WAIT).toBe(true);
         const started = await readState(page, hubId);
@@ -111,6 +117,9 @@ for (const shortfall of [false, true])
         expect(startedChain.reserve).toBe(fundedChain.reserve);
         await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
         await expect(page.getByTestId('account-dispute-state')).toContainText('on-chain', WAIT);
+        await expect(page.getByRole('status').filter({ hasText: 'Sending and receiving are paused' })).toHaveCount(1);
+        await expect(tokenLanes.getByRole('status')).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'Pay', exact: true })).toBeDisabled();
         await manageDispute(page);
         await expect(page.getByTestId('dispute-finalize')).toBeDisabled();
         await expect(page.getByTestId('dispute-finalize')).toHaveText('Waiting for challenge window');
@@ -281,6 +290,7 @@ for (const shortfall of [false, true])
         await expect(page.getByTestId('account-dispute-state')).toHaveText(
           'Dispute finalized. This account is permanently closed.',
         );
+        await expect(tokenLanes.getByRole('status')).toHaveCount(0);
         await expect(page.getByTestId('account-dispute')).toHaveCount(0);
         await manageDispute(page);
         await expect(page.getByTestId('dispute-closed')).toHaveText(

@@ -1,7 +1,9 @@
+import { writeSync } from 'node:fs';
 import {
   createEmptyEnv,
   enqueueRuntimeInput,
   getRuntimeStorageDb,
+  getRuntimeWalDb,
   persistRestoredEnvToDB,
   processRuntime,
   registerSignerKey,
@@ -25,7 +27,7 @@ import {
   computeEntityFrameAuthorityRoot,
 } from '../../../entity/consensus/state-root';
 import { materializeEntityInfraContext } from '../../../entity/consensus/proposal/infra-context';
-import type { StoragePersistenceBoundary } from '../../../node/storage';
+import { readStorageFrameRecord, type StoragePersistenceBoundary } from '../../../node/storage';
 import type { AccountReplica } from '../../../types/account';
 import type { CertifiedEntityFrameLink, JurisdictionConfig } from '../../../entity/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
@@ -34,7 +36,7 @@ import { createDefaultDelta } from '../../../account/state/delta';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 
-const [seed, requestedBoundary] = Bun.argv.slice(2);
+const [seed, requestedBoundary, importMode] = Bun.argv.slice(2);
 if (!seed || !requestedBoundary) throw new Error('seed and restore boundary are required');
 const boundary = requestedBoundary as StoragePersistenceBoundary;
 const runtimeId = deriveSignerAddressSync(seed, '1').toLowerCase();
@@ -232,8 +234,24 @@ env.state.height += 1;
 await commitEntityFrame();
 replica.lastConsensusProgressAt = 2_000;
 env.state.timestamp = 2_000;
+if (importMode === 'same-height') {
+  env.pendingNetworkOutputs = ['31', '32'].map(byte => ({
+    entityId: `0x${byte.repeat(32)}`,
+    signerId,
+    runtimeId: `0x${byte.repeat(20)}`,
+    entityTxs: [],
+    sourceRuntimeFrame: { height: 2, timestamp: 2_000 },
+  }));
+  await persistRestoredEnvToDB(env);
+  const frame = await readStorageFrameRecord(getRuntimeWalDb(env), env.state.height);
+  if (!frame || frame.runtimeOutputCount !== 2) throw new Error('Expected two committed outputs before the retry');
+  writeSync(1, `\nrestoreBaseline=${frame.frameHash}\n`);
+}
 await persistRestoredEnvToDB(env, {
   onPersistenceBoundary: (reached) => {
+    if (importMode === 'same-height' && reached === 'after-restore-authoritative-swap') {
+      throw new Error('An identical restore replaced the authoritative WAL');
+    }
     if (reached !== boundary) return;
     process.kill(process.pid, 'SIGKILL');
   },

@@ -1,21 +1,29 @@
 #!/usr/bin/env bash
-# One current web artifact: landing/observer plus the canonical hosted React wallet.
+# One web artifact for the observer and the hosted React wallets.
 set -euo pipefail
 
 mode="${1:?WEB_ARTIFACT_MODE_REQUIRED}"
 archive="${2:?WEB_ARTIFACT_ARCHIVE_REQUIRED}"
 
 validate_web_builds() {
-  local root="$1" file bundle links
-  for file in frontend/build/index.html ui/dist/index.html \
-    frontend/build/runtime.js frontend/build/account-worker.js \
-    ui/dist/runtime.js ui/dist/account-worker.js; do
+  local root="$1" file bundle links wallet
+  local wallets=(ui/dist)
+  # All new builds ship Ledger. An archive from before Ledger can still be restored.
+  if [ "$mode" = pack ] || [ -e "$root/ui/dist/ui2" ]; then
+    wallets+=(ui/dist/ui2)
+  fi
+  for file in frontend/build/index.html frontend/build/runtime.js frontend/build/account-worker.js; do
     [ -s "$root/$file" ] || { echo "WEB_ARTIFACT_MISSING:$file" >&2; return 1; }
   done
-  for bundle in runtime.js account-worker.js; do
-    cmp -s "$root/frontend/build/$bundle" "$root/ui/dist/$bundle" || {
-      echo "WEB_ARTIFACT_RUNTIME_MISMATCH:$bundle" >&2; return 1;
-    }
+  for wallet in "${wallets[@]}"; do
+    for file in index.html runtime.js account-worker.js; do
+      [ -s "$root/$wallet/$file" ] || { echo "WEB_ARTIFACT_MISSING:$wallet/$file" >&2; return 1; }
+    done
+    for bundle in runtime.js account-worker.js; do
+      cmp -s "$root/frontend/build/$bundle" "$root/$wallet/$bundle" || {
+        echo "WEB_ARTIFACT_RUNTIME_MISMATCH:$bundle:$wallet" >&2; return 1;
+      }
+    done
   done
   links="$(find "$root/frontend/build" "$root/ui/dist" -type l -print -quit)" || return 1
   [ -z "$links" ] || {

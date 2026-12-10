@@ -46,6 +46,8 @@ test(
     await page.screenshot({ path: info.outputPath('demand-savings.png'), fullPage: true, animations: 'disabled' });
     await page.getByTestId('lending-close').click();
     await expect.poll(async () => (await readPools(page, ids)).map(pool => pool.status)).toEqual(['closed']);
+    await expect(page.getByTestId('lending-withdrawal-settled')).toBeVisible();
+    expect(await page.getByText(/Withdrawal queued|claim stays queued|Withdrawal request submitted/i).count()).toBe(0);
     // The 60-second test at at most 5% APR on 5 USDC earns less than one
     // atomic unit. The covenant floors interest; any extra payout is wrong.
     await expect.poll(async () => (await readAccount(page, ids)).balance).toBe('100000000');

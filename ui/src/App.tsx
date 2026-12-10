@@ -1,7 +1,7 @@
 import { RuntimeCommandGate } from './components/RuntimeCommandGate';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { Shell } from './components/Shell';
+import { Shell, type WalletLayoutProps } from './components/Shell';
 import { Toasts } from './components/Toasts';
 import { PaymentReceiptSheet } from './components/PaymentReceipt';
 import { useApp } from './runtime/store';
@@ -49,16 +49,22 @@ function HomeOrDesk() {
   return density === 'desk' && wide ? <Desk /> : <Home />;
 }
 
-export default function App() {
+export type WalletPresentation = {
+  Dashboard: ComponentType;
+  Layout: ComponentType<WalletLayoutProps>;
+  Entrance: ComponentType<{ children: ReactNode }>;
+};
+
+export default function App({ presentation }: { presentation?: WalletPresentation } = {}) {
   return (
     <>
       <RuntimeCommandGate />
-      <WalletApp />
+      <WalletApp presentation={presentation} />
     </>
   );
 }
 
-function WalletApp() {
+function WalletApp({ presentation }: { presentation: WalletPresentation | undefined }) {
   const status = useApp(s => s.adapterStatus);
   const booting = useApp(s => s.booting);
   const activeEntityId = useApp(s => s.activeEntityId);
@@ -72,20 +78,22 @@ function WalletApp() {
     return startPaymentTerminal();
   }, [connected]);
 
+  const Dashboard = presentation?.Dashboard ?? HomeOrDesk;
+  const Entrance = presentation?.Entrance;
   if (!connected) {
     return (
       <>
-        <Gate />
+        {Entrance ? <Entrance><Gate /></Entrance> : <Gate />}
         <Toasts />
       </>
     );
   }
 
   return (
-    <Shell>
+    <Shell layout={presentation?.Layout}>
       <Suspense>
         <Routes>
-          <Route path="/" element={<HomeOrDesk />} />
+          <Route path="/" element={<Dashboard />} />
           <Route path="/manage/clauses" element={<ClauseLab />} />
           <Route path="/accounts/:counterpartyId" element={<AccountDetail />} />
           <Route path="/pay" element={<Pay />} />
@@ -100,7 +108,7 @@ function WalletApp() {
           <Route path="/ownership" element={<Ownership />} />
           <Route path="/activity" element={<ActivityScreen />} />
           <Route path="/settings" element={<SettingsScreen />} />
-          <Route path="*" element={<Home />} />
+          <Route path="*" element={presentation ? <Dashboard /> : <Home />} />
         </Routes>
       </Suspense>
       <PaymentReceiptSheet />

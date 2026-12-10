@@ -20,17 +20,17 @@ export function LendingClose({
   onSubmitted: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
   const toast = useApp(s => s.toast);
   const commandReady = useApp(s => s.commandReady);
   const externalWallet = useApp(s => s.externalWallet);
   const rawCatalog = useApp(s => s.tokenCatalog);
   const account = wallet.accounts.find(entry => entry.counterpartyId === pool.hubEntityId.toLowerCase());
-  if (
-    (pool.status !== 'open' && pool.status !== 'queued') ||
-    !account ||
-    pool.lenderEntityId.toLowerCase() !== wallet.entityId
-  )
-    return null;
+  if (!account || pool.lenderEntityId.toLowerCase() !== wallet.entityId) return null;
+  if (pool.status === 'closed') {
+    return <p className="note" role="status" data-testid="lending-withdrawal-settled">Withdrawal paid to your account.</p>;
+  }
+  if (pool.status !== 'open' && pool.status !== 'queued') return null;
   const available = account.tokens.find(token => token.tokenId === pool.tokenId)?.derived.inCapacity ?? 0n;
   const queued = pool.status === 'queued';
   const tokenCatalog = catalogForDepository(
@@ -51,6 +51,7 @@ export function LendingClose({
     const capturedAdapter = getAdapter();
     if (!capturedAdapter) return;
     setBusy(true);
+    setSubmitted(false);
     try {
       if (String(useApp.getState().activeEntityId ?? '').trim().toLowerCase() !== wallet.entityId.toLowerCase()) {
         throw new Error('Active entity changed before withdrawal. Review and retry.');
@@ -58,7 +59,7 @@ export function LendingClose({
       await sendEntityTxs(wallet.entityId, wallet.signerId, [
         { type: 'lendingClosePosition', data: { hubEntityId: pool.hubEntityId, positionId: pool.positionId } },
       ], { expectedAdapter: capturedAdapter });
-      toast('Withdrawal requested. Your claim stays queued until the bank can pay it.');
+      setSubmitted(true);
       onSubmitted();
     } catch (error) {
       toast(error instanceof Error ? error.message : String(error), 'danger');
@@ -69,10 +70,12 @@ export function LendingClose({
   return (
     <div className="stack" style={{ marginBottom: 12 }}>
       {queued ? (
-        <p className="note" data-testid="lending-withdrawal-queued">
+        <p className="note" role="status" data-testid="lending-withdrawal-queued">
           Withdrawal queued. The bank still owes this amount; payment resumes when this account has capacity.
           {pool.termId === 'demand' && ' Interest continues under the last signed rate until payment or its coverage end.'}
         </p>
+      ) : submitted ? (
+        <p className="note" role="status" data-testid="lending-withdrawal-submitted">Withdrawal request submitted.</p>
       ) : null}
       {pool.closeAmount > 0n ? (
         <ReceiveCapacity

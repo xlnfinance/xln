@@ -72,7 +72,10 @@ async function assertScreenAndCapture(
     expect(diagnostics.bodyText, `${spec.id}: forbidden text ${pattern}`).not.toMatch(pattern);
   }
   expect(diagnostics.overflow, `${spec.id}: horizontal overflow ${diagnostics.overflow}px`).toBeLessThanOrEqual(2);
-  expect(diagnostics.glassCount, `${spec.id}: expected Liquid Glass blur surface`).toBeGreaterThan(0);
+  for (const role of ['button', 'link'] as const) {
+    await expect(page.getByRole(role, { name: '', exact: true }),
+      `${spec.id}: every exposed ${role} needs an accessible name`).toHaveCount(0);
+  }
 
   const file = `${spec.id}.png`;
   await page.screenshot({ path: join(auditDir, file), fullPage: spec.fullPage ?? true });
@@ -105,7 +108,7 @@ function writeGallery(auditDir: string, shots: ShotRecord[], baseUrl: string): v
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>XLN Apple Liquid Glass — Visual Audit (${shots.length} screens)</title>
+<title>XLN wallet visual audit (${shots.length} screens)</title>
 <style>
   body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #0c1018; color: #eef3f8; padding: 28px; }
   header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 24px; gap: 16px; flex-wrap: wrap; }

@@ -9,13 +9,15 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 const build = () => {
   const root = mkdtempSync(join(tmpdir(), 'xln-static-gateway-')); roots.push(root);
   const observer = join(root, 'frontend'); const wallet = join(root, 'wallet');
-  mkdirSync(observer); mkdirSync(wallet);
+  const ledger = join(root, 'ledger');
+  mkdirSync(observer); mkdirSync(wallet); mkdirSync(ledger);
+  writeFileSync(join(ledger, 'index.html'), '<h1>Ledger wallet</h1>');
   writeFileSync(join(observer, 'index.html'), '<h1>Observer landing</h1>');
   writeFileSync(join(observer, 'app.html'), '<h1>Observer app</h1>');
   writeFileSync(join(wallet, 'index.html'), '<h1>React wallet</h1>');
   writeFileSync(join(wallet, 'runtime.js'), 'export const currentRuntime = true;');
   writeFileSync(join(observer, 'account-worker.js'), 'self.onmessage = () => {};');
-  return (path: string, method = 'GET') => serveStaticApp(new Request('http://localhost:8080' + path, { method }), path, observer, wallet);
+  return (path: string, method = 'GET') => serveStaticApp(new Request('http://localhost:8080' + path, { method }), path, observer, wallet, ledger);
 };
 test('mesh uses the canonical static handler before its 404', () => {
   const source = readFileSync('core/node/orchestrator/orchestrator.ts', 'utf8');
@@ -29,6 +31,9 @@ test('React owns prefix and deep reload while observer keeps its own pages', asy
   expect(await (await serve('/ui/'))?.text()).toContain('React wallet');
   expect(await (await serve('/ui/manage/assets'))?.text()).toContain('React wallet');
   expect(await (await serve('/app'))?.text()).toContain('Observer app');
+  expect((await serve('/ui2'))?.headers.get('location')).toBe('http://localhost:8080/ui2/');
+  expect(await (await serve('/ui2/activity'))?.text()).toContain('Ledger wallet');
+  expect((await serve('/ui2/assets/missing.js'))?.status).toBe(404);
 });
 test('current runtime and Account worker retain JavaScript MIME and exact bytes', async () => {
   const serve = build();

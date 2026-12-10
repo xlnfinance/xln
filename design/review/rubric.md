@@ -24,6 +24,8 @@ Parameters:
 9. consistency — same component looks and behaves the same across screens.
 10. trust — does it feel safe to move money here? Provability cues, state clarity, error prevention.
 
+Start each screen review by naming the task the wallet holder is trying to finish. For each visual issue, identify the amount, decision or action it makes harder to find. Recommend removing a repeated label, wrapper or status chip when its removal preserves the information a person needs. Keep network identity, fees, credit exposure and recovery warnings legible. Give busy indicators a real operation and an end state. A still image cannot establish that a payment settled or that an animation respects reduced motion. Request interaction evidence for those claims.
+
 Output format (strict, no prose outside it):
 
 ```json
@@ -32,6 +34,7 @@ Output format (strict, no prose outside it):
   "screens": [
     {
       "file": "<file name as given>",
+      "task": "<what the wallet holder is trying to finish on this screen>",
       "scores": {"hierarchy":0,"premium":0,"typography":0,"color":0,"data_legibility":0,"layout":0,"visceral_value":0,"responsive":0,"consistency":0,"trust":0},
       "total": 0,
       "top_issues": ["<specific, located issue: what, where, why it hurts>", "..."],

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
+import { buildRuntimeActivityEvents } from '@xln/core/node/api/public/activity-history';
 import { walletMovements } from './movement-projection';
 
 const swap = (type: 'swap' | 'cross_swap'): RuntimeActivityEvent => ({
@@ -61,4 +62,60 @@ test('chain liveness and account resend markers are not money movements', () => 
     { ...swap('swap'), type: 'account', rawType: 'proposeAccountsNow' },
   ];
   expect(walletMovements(events, 'self', [])).toEqual([]);
+});
+
+const htlcEvent = (event: Partial<RuntimeActivityEvent>): RuntimeActivityEvent => ({
+  id: 'receipt', height: 12, timestamp: 1200, kind: 'offchain', type: 'payment',
+  source: 'runtime_log', direction: 'in', rawType: 'HtlcReceived', status: 'received',
+  title: 'Payment received', subtitle: '', entityId: 'self', counterpartyId: 'hub',
+  hash: 'same-hashlock', amount: '10', tokenId: 1, ...event,
+});
+
+test('a committed receive log settles only its recipient when both entities share a runtime', () => {
+  const payer = `0x${'11'.repeat(32)}`;
+  const payee = `0x${'22'.repeat(32)}`;
+  const journal = {
+    height: 7, timestamp: 700, logs: [{
+      id: 1, timestamp: 700, level: 'info' as const, category: 'account' as const, message: 'HtlcReceived', entityId: payee,
+      data: { fromEntity: payer, toEntity: payee, hashlock: 'same-hashlock', tokenId: 1, amount: '10' },
+    }],
+  };
+  const view = (self: string, peer: string) =>
+    walletMovements(buildRuntimeActivityEvents(journal, { entityId: self }), self, [peer])[0];
+  expect(view(payee, payer)).toMatchObject({ direction: 'in', tone: 'settled', height: 7, timestamp: 700 });
+  expect(view(payer, payee)).toMatchObject({ direction: 'out', tone: 'inflight' });
+});
+
+test('incoming payment settles at its own committed receipt, even with a later account record', () => {
+  const lock = htlcEvent({ source: 'runtime_input', rawType: 'htlc_lock', status: 'locked', height: 15, timestamp: 1500 });
+  const receipt = htlcEvent({});
+  const rows = walletMovements([lock, receipt], 'SELF', ['hub']);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ direction: 'in', state: 'settled', tone: 'settled', height: 12, timestamp: 1200 });
+  for (const patch of [
+    { source: 'runtime_input' }, { direction: 'out' }, { entityId: 'other' }, { entityId: undefined },
+    { rawType: 'HtlcFinalized', status: 'finalized' }, { rawType: 'HtlcInitiated', status: 'started' },
+  ] as const) {
+    expect(walletMovements([lock, { ...receipt, ...patch }], 'self', ['hub'])[0]?.tone).toBe('inflight');
+  }
+});
+
+test('an inbound receipt cannot settle a forwarded payment or the sending leg of a self-cycle', () => {
+  const receive = htlcEvent({});
+  const incomingLock = htlcEvent({ source: 'runtime_input', rawType: 'htlc_lock', status: 'locked', height: 9 });
+  const outboundLock = { ...incomingLock, direction: 'out' as const, counterpartyId: 'next', height: 8 };
+  expect(walletMovements([incomingLock, outboundLock, receive], 'self', ['hub', 'next'])[0]?.tone).toBe('inflight');
+  const cycle = htlcEvent({ rawType: 'HtlcInitiated', status: 'started', direction: 'neutral', counterpartyId: 'self', height: 3 });
+  expect(walletMovements([incomingLock, cycle, receive], 'self', ['hub'])[0]).toMatchObject({ direction: 'out', tone: 'inflight' });
+  const finalized = htlcEvent({ rawType: 'HtlcFinalized', status: 'finalized', direction: 'out', height: 11, timestamp: 1100 });
+  expect(walletMovements([incomingLock, cycle, receive, finalized], 'self', ['hub'])[0]).toMatchObject({
+    direction: 'out', tone: 'settled', height: 11, timestamp: 1100,
+  });
+});
+
+test('failure supplies the state and evidence frame even in the presence of a terminal receipt', () => {
+  const failed = htlcEvent({ rawType: 'HtlcFailed', status: 'failed', subtitle: 'deadline', height: 8, timestamp: 800 });
+  expect(walletMovements([htlcEvent({}), failed], 'self', ['hub'])[0]).toMatchObject({
+    tone: 'failed', state: 'failed', detail: 'deadline', height: 8, timestamp: 800,
+  });
 });

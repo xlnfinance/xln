@@ -4,26 +4,25 @@
 
 This document is the strict release gate for the next public xln launch loop.
 Scope follows [AGENTS.md](../AGENTS.md) RELEASE SCOPE (owner decision 2026-10-18):
-Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON, served by the React
-wallet. Participation is open to everyone spending their own funds; there is no
+Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON through the React
+and Svelte wallets. Participation is open to everyone spending their own funds; there is no
 protocol funding ceiling. Testnet evidence precedes and never authorizes mainnet.
 Financial, signer-authority and recovery gates remain mandatory. Existing
 `capped-testnet` command names identify the operator gate; they no longer promise or
 require a monetary cap.
 
-External audit sign-off is optional (owner 2026-10-10); every bug and fix is confirmed
-by at least three different AIs per AGENTS.md, without claiming independent external
-assurance. No wording in this document downgrades the real-funds bar in
-[mainnet.md](mainnet.md).
+External audit sign-off is optional. The owner’s review policy of 2026-11-14 requires
+a green full verification of the candidate. See [AGENTS.md](../AGENTS.md#review-and-external-models)
+for external reviews and [mainnet.md](mainnet.md) for real-funds activation.
 
 ## Decision Snapshot
 
 | Item | Decision |
 |------|----------|
-| Launch scope | Pay, same-J Swap, Cross-swap, Lending; EVM and native TRON; React wallet |
+| Launch scope | Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON in both React and Svelte |
 | Value cap | None at protocol level; each creditor accepts its own bilateral risk |
 | Soak duration | 1 hour uninterrupted on the release candidate |
-| External audit | Optional; engineering/security gates and >=3-AI bug confirmation remain required |
+| External audit | Optional. The release candidate must pass its engineering and security gates. |
 | Topology | One official tower and three hubs |
 | Exception rule | P0/P1 never ship; P2 only with explicit owner sign-off; P3 with an issue |
 | Recovery SLA | Restore path completes in less than 60 seconds after seed entry or local backup upload |
@@ -130,7 +129,7 @@ Required scope:
 - same-account swaps
 - cross-j swaps
 - lending (bank/facility/term-loan/savings through canonical production admission)
-- every flow above on EVM and on native TRON (TVM); two EVM simulators do not count
+- exercise Pay, same-J Swap, Cross-swap and Lending in both React and Svelte on EVM and native TRON (TVM). Record each wallet, network identity and settlement receipt.
 - persistence/WAL restore
 - contracts and RPC settlement
 - relay/P2P/hub topology
@@ -148,6 +147,9 @@ Required evidence:
 8. Production-health output proving one tower and three hubs are healthy.
 9. Browser/F12 console evidence for landing, bootstrap, recovery, payment,
    swap, cross-swap, lending, dispute, and reload flows with zero uncaught errors.
+   For payment, match the displayed amount, asset and terminal status to the
+   same payment receipt. Check that pending or failed attempts stay distinguishable
+   at mobile and desktop widths. Record the screen and receipt reference when they disagree.
 10. Rollback drill evidence from the same deployment topology.
 
 Hard FAIL if any of these are true:

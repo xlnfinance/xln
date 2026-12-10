@@ -1,0 +1,34 @@
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { BrowserRouter } from 'react-router-dom';
+import App, { type WalletPresentation } from './App';
+import { installBrowserErrorTelemetry } from '@xln/frontend/lib/debug/browser-telemetry';
+import { getAdapter } from './runtime/adapter';
+import './styles/tokens.css';
+import './styles/base.css';
+import './styles/app.css';
+import './styles/wallet.css';
+import './styles/home.css';
+import './styles/fintech.css';
+import './styles/tour.css';
+import './styles/liquid-glass.css';
+
+export function mountWallet(shell: string, presentation?: WalletPresentation, basename = import.meta.env.BASE_URL): void {
+  document.documentElement.dataset['walletShell'] = shell;
+
+  installBrowserErrorTelemetry(() => {
+    const adapter = getAdapter();
+    return adapter?.mode === 'remote' && adapter.authLevel === 'admin';
+  });
+
+  const root = document.getElementById('root');
+  if (!root) throw new Error('UI_ROOT_MISSING');
+
+  createRoot(root).render(
+    <StrictMode>
+      <BrowserRouter basename={basename}>
+        <App {...(presentation ? { presentation } : {})} />
+      </BrowserRouter>
+    </StrictMode>,
+  );
+}

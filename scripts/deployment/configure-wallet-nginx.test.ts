@@ -31,7 +31,7 @@ test('adds exactly the canonical wallet include without changing TLS, API, relay
 });
 
 test('rejects a competing wallet or worker owner instead of adding duplicate locations', () => {
-  for (const route of ['location /ui/', 'location = /ui', 'location ^~ /ui/', 'location = /account-worker.js']) {
+  for (const route of ['location /ui/', 'location = /ui', 'location ^~ /ui/', 'location = /ui2', 'location ^~ /ui2/', 'location = /account-worker.js']) {
     const competing = site.replace('    location = /app', `    ${route} { return 404; }\n    location = /app`);
     expect(() => configureWalletNginx(competing, fragment)).toThrow('NGINX_WALLET_CONFLICTING_ROUTE');
   }

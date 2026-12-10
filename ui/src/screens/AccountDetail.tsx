@@ -165,26 +165,26 @@ export function AccountDetail() {
 
 			{!account && !wallet.loading && <p className="note">No account with this counterparty yet.</p>}
 			{dispute?.phase === 'closed' ? (
-				<p className="state" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
+				<p role="status" className="state" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
 					Dispute finalized. This account is permanently closed.
 				</p>
 			) : dispute?.phase === 'active' ? (
-				<p className="state st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
-					Dispute in progress{dispute.observedOnChain ? ' on-chain' : ''}. Payments through this account are paused.
+				<p role="status" className="state st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
+					Dispute in progress{dispute.observedOnChain ? ' on-chain' : ''}. Sending and receiving are paused.
 				</p>
 			) : dispute?.phase === 'queued' ? (
 				<div className="state st-dispute" style={{ marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }} data-testid="account-dispute-state">
-					<span>Dispute start queued in your on-chain batch.</span>
+					<span role="status">Dispute start queued in your on-chain batch. Sending and receiving are paused.</span>
 					<button type="button" className="btn sm" onClick={() => navigate('/manage')}>
 						Review &amp; sign batch →
 					</button>
 				</div>
 			) : dispute?.phase === 'sent' ? (
-				<p className="state st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
+				<p role="status" className="state st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
 					Dispute start sent to the chain. Waiting for on-chain dispute confirmation; the account stays frozen.
 				</p>
 			) : dispute?.phase === 'preparing' ? (
-				<p className="state st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
+				<p role="status" className="state st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
 					Dispute preparing. Traffic is frozen; the on-chain start joins your batch once orders are withdrawn.
 				</p>
 			) : null}
@@ -206,7 +206,6 @@ export function AccountDetail() {
 							key={token.tokenId}
 							token={token}
 							disputed={account?.disputed ?? false}
-							closed={account?.dispute === 'closed'}
 							preview={activePreview?.tokenId === token.tokenId ? activePreview : null}
 							onQuickAction={!account?.disputed ? (action, actionTokenId) => {
 								if (action === 'extend-credit') {
@@ -234,7 +233,6 @@ export function AccountDetail() {
 							key={token.tokenId}
 							token={token}
 							disputed={account?.disputed ?? false}
-							closed={account?.dispute === 'closed'}
 							preview={activePreview?.tokenId === token.tokenId ? activePreview : null}
 							onQuickAction={!account?.disputed ? (action, actionTokenId) => {
 								if (action === 'extend-credit') {

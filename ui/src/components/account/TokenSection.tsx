@@ -11,13 +11,11 @@ import type { AccountManagePreview } from './ManageSheet';
 export function TokenSection({
 	token,
 	disputed = false,
-	closed = false,
 	preview = null,
 	onQuickAction,
 }: {
 	token: AccountTokenView;
 	disputed?: boolean;
-	closed?: boolean;
 	preview?: AccountManagePreview | null;
 	onQuickAction?: ((action: 'extend-credit' | 'collateral' | 'credit', tokenId: number) => void) | undefined;
 }) {
@@ -82,9 +80,7 @@ export function TokenSection({
 					{previewHero.strip}
 				</div>
 			) : null}
-			{disputed
-				? <p role="status">{closed ? 'Account permanently closed after dispute. The settlement returned funds to your reserve.' : 'Account frozen by dispute. Sending and receiving are unavailable.'}</p>
-				: <DeltaCaption derived={d} format={value => formatLimit(value, meta.decimals)} />}
+			{!disputed && <DeltaCaption derived={d} format={value => formatLimit(value, meta.decimals)} />}
 			<div className="lane-legend"><Legend /></div>
 			{/* Preserve .kv/.v and exact line labels for E2E bilateral account assertions (e2e-collateral, e2e-production-wallet). */}
 			<div className="anatomy-grid" style={{ marginTop: 14, marginBottom: 4 }}>

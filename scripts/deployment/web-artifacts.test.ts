@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -42,7 +43,7 @@ beforeAll(() => {
   if (result.exitCode !== 0) throw new Error(result.stderr.toString());
 }, 20_000);
 
-test('one archive installs the real hosted wallet, observer and identical current runtime/worker', async () => {
+test('one archive installs both hosted wallets, their bundles, and the observer', async () => {
   const root = site();
   const installed = run(root, ['bash', script, 'install', archive]);
   expect(installed.stderr.toString()).toBe('');
@@ -55,8 +56,18 @@ test('one archive installs the real hosted wallet, observer and identical curren
     expect(response.status).toBe(200);
     expect(await response.text()).toContain('/ui/assets/');
   }
+  const ledgerRoute = '/ui2/activity';
+  const ledgerResponse = await serveStaticApp(new Request(`http://localhost:8080${ledgerRoute}`), ledgerRoute, landing, wallet);
+  expect(ledgerResponse?.status).toBe(200);
+  const entry = (await ledgerResponse!.text()).match(/<script[^>]+src="(\/ui2\/assets\/[^"]+\.js)"/)?.[1];
+  if (!entry) throw new Error('WEB_ARTIFACT_LEDGER_ENTRY_MISSING');
+  const asset = await serveStaticApp(new Request(`http://localhost:8080${entry}`), entry, landing, wallet);
+  expect(asset?.headers.get('content-type')).toContain('javascript');
+  expect(hash(new Uint8Array(await asset!.arrayBuffer()))).toBe(hash(readFileSync(join(project, 'ui/dist', entry.slice(1)))));
   for (const [path, source] of [
     ['/ui/runtime.js', 'runtime.js'],
+    ['/ui2/runtime.js', 'runtime.js'],
+    ['/ui2/account-worker.js', 'account-worker.js'],
     ['/account-worker.js', 'account-worker.js'],
   ]) {
     if (!path || !source) throw new Error('WEB_ARTIFACT_TEST_ASSET_MISSING');
@@ -70,6 +81,26 @@ test('one archive installs the real hosted wallet, observer and identical curren
   }
   expect(readFileSync(join(root, 'operator.env'), 'utf8')).toBe('preserve operator configuration\n');
 });
+
+test('a previous two-root web release still restores and removes the newer Ledger', () => {
+  const previous = join(temporary, 'previous.tar.gz');
+  expect(run(project, ['tar', '--exclude=ui/dist/ui2', '-czf', previous, 'frontend/build', 'ui/dist']).exitCode).toBe(0);
+  const root = site();
+  expect(run(root, ['bash', script, 'install', archive]).exitCode).toBe(0);
+  expect(existsSync(join(root, 'ui/dist/ui2/index.html'))).toBe(true);
+  expect(run(root, ['bash', script, 'install', previous]).exitCode).toBe(0);
+  expect(existsSync(join(root, 'ui/dist/ui2'))).toBe(false);
+  expect(readFileSync(join(root, 'ui/dist/index.html'))).toEqual(readFileSync(join(project, 'ui/dist/index.html')));
+}, 45_000);
+
+test('new web releases require a complete Ledger build', () => {
+  const root = site();
+  expect(run(root, ['bash', script, 'install', archive]).exitCode).toBe(0);
+  rmSync(join(root, 'ui/dist/ui2/account-worker.js'));
+  const result = run(root, ['bash', script, 'pack', join(temporary, 'missing-ledger-worker.tar.gz')]);
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr.toString()).toContain('WEB_ARTIFACT_MISSING:ui/dist/ui2/account-worker.js');
+}, 30_000);
 
 test('rejects the obsolete single-root deploy archive before changing either current build', () => {
   const old = join(temporary, 'obsolete.tar.gz');

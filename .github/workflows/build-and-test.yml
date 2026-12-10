@@ -193,6 +193,10 @@ jobs:
           cd ui
           bun run check
 
+      - name: Run React wallet unit tests
+        working-directory: ui
+        run: bun test --isolate ./src
+
   unit-tests:
     name: Unit Tests
     runs-on: ubuntu-latest
@@ -416,12 +420,26 @@ jobs:
             tail -n 120 "$log" || true
           done
 
+      - name: Collect bootstrap timelines on failure
+        if: failure()
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for events in .logs/bootstrap-soundcheck/*/*/bootstrap-events.jsonl; do
+            jq -Rc 'fromjson? | (.snapshot // .details // {}) as $state |
+              {at, event, stage, elapsedMs, maxMs, hubMesh: $state.hubMesh,
+               directOpen: $state.directOpen, marketMakerPhase: $state.marketMaker.startupPhase,
+               crossReady: $state.marketMaker.cross.ok, custody: $state.custody} |
+              with_entries(select(.value != null))' "$events" > "${events%.jsonl}-timeline.jsonl"
+          done
+
       - name: Upload E2E test results
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: e2e-test-results
           path: |
+            .logs/bootstrap-soundcheck/*/*/bootstrap-events-timeline.jsonl
             .logs/gates/*.log
             .logs/gates/react-*/wallet-browser.log
             .logs/gates/react-*/wallet-results.json

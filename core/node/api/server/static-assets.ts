@@ -25,25 +25,27 @@ const serveFile = async (root: string, relative: string, head: boolean): Promise
   } });
 };
 
-/** React owns /ui; Svelte owns landing and observer routes. No asset falls back to HTML. */
+/** React wallet shells own /ui and /ui2. Svelte owns landing and observer routes. */
 export const serveStaticApp = async (
   request: Request,
   pathname: string,
   staticDir: string,
   walletDir = resolve(process.env['XLN_UI_BUILD_DIR'] || 'ui/dist'),
+  ledgerDir = resolve(walletDir, 'ui2'),
 ): Promise<Response | null> => {
   if (request.method !== 'GET' && request.method !== 'HEAD') return null;
   let decoded: string;
   try { decoded = decodeURIComponent(pathname); } catch { return new Response('Invalid path', { status: 400 }); }
   if (decoded.includes('\\') || decoded.includes('\0') || decoded.split('/').some(part => part === '..' || part === '.'))
     return new Response('Forbidden', { status: 403 });
-  if (decoded === '/ui') {
-    const target = new URL(request.url); target.pathname = '/ui/';
+  if (decoded === '/ui' || decoded === '/ui2') {
+    const target = new URL(request.url); target.pathname = decoded + '/';
     return Response.redirect(target, 308);
   }
-  const wallet = decoded.startsWith('/ui/');
-  const root = wallet ? walletDir : staticDir;
-  const relative = wallet ? decoded.slice(4) : decoded.slice(1);
+  const prefix = decoded.startsWith('/ui2/') ? '/ui2/' : decoded.startsWith('/ui/') ? '/ui/' : '/';
+  const wallet = prefix !== '/';
+  const root = prefix === '/ui2/' ? ledgerDir : wallet ? walletDir : staticDir;
+  const relative = decoded.slice(prefix.length);
   const head = request.method === 'HEAD';
   const direct = await serveFile(root, relative || 'index.html', head);
   if (direct) return direct;

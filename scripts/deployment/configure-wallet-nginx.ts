@@ -15,7 +15,7 @@ export function configureWalletNginx(source: string, fragment: string): string {
   const appIndex = source.indexOf(app);
   if (appIndex < start || appIndex >= end) throw new Error('NGINX_WALLET_WRONG_SERVER');
   const site = source.slice(start, end);
-  if (/location\s+(?:(?:=|\^~)\s+)?\/(?:ui(?:\/|\s)|account-worker\.js\s)/.test(site)) {
+  if (/location\s+(?:(?:=|\^~)\s+)?\/(?:ui2?(?:\/|\s)|account-worker\.js\s)/.test(site)) {
     throw new Error('NGINX_WALLET_CONFLICTING_ROUTE');
   }
   if (source.includes(include)) {

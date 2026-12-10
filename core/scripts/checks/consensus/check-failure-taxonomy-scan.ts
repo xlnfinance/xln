@@ -161,8 +161,10 @@ const fatalIncidentRoutes = [
           "captureBrowserError('svelte_error', error);",
         ],
       ],
+      ['ui/src/main.tsx', ["import { mountWallet } from './bootstrap';", "mountWallet('react');"]],
+      ['ui/ui2/entry.tsx', ["import { mountWallet } from '../src/bootstrap';", "mountWallet('ledger',"]],
       [
-        'ui/src/main.tsx',
+        'ui/src/bootstrap.tsx',
         [
           'installBrowserErrorTelemetry(() => {',
           'const adapter = getAdapter();',

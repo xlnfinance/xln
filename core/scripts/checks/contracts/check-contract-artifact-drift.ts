@@ -11,7 +11,12 @@ try {
   const generation = Bun.spawnSync(['bun', 'run', 'contracts:sync'], { cwd: root, stdio: ['inherit', 'inherit', 'inherit'] });
   if (generation.exitCode !== 0) throw new Error(`CONTRACT_ARTIFACT_GENERATION_FAILED:${generation.exitCode}`);
   for (const [index, path] of paths.entries()) {
-    const comparison = Bun.spawnSync(['diff', '-qr', join(snapshot, String(index)), join(root, path)], { stdout: 'pipe', stderr: 'pipe' });
+    // A fresh checkout cannot contain TypeChain's empty intermediate directories.
+    // Compare the full publishable file tree, including new, removed and empty files.
+    const comparison = Bun.spawnSync([
+      'git', 'diff', '--no-index', '--no-ext-diff', '--exit-code', '--stat', '--',
+      join(snapshot, String(index)), join(root, path),
+    ], { stdout: 'pipe', stderr: 'pipe' });
     if (comparison.exitCode !== 0) throw new Error(`CONTRACT_ARTIFACT_DRIFT:${path}\n${comparison.stdout.toString()}${comparison.stderr.toString()}`);
   }
   console.log('CONTRACT_ARTIFACT_DRIFT_OK: regeneration exactly matches working artifacts');

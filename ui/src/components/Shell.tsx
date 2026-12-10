@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useApp } from '../runtime/store';
-import type { ReactNode } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import { Icon, type IconName } from './Icons';
 import { Toasts } from './Toasts';
 import { Palette } from './Palette';
@@ -11,7 +11,7 @@ import { getJurisdictionBadgeInfo } from '@xln/frontend/lib/utils/identity/juris
 import { Tour } from './Tour';
 import { Guide } from './guide/Guide';
 import { useExternalWalletSync } from '../runtime/financial/external';
-import { useWallet } from '../runtime/views';
+import { useWallet, type WalletView } from '../runtime/views';
 import { Logo } from './Logo';
 import { ShellSwitcher } from './ShellSwitcher';
 import { NetworkRpc } from './Networks';
@@ -55,7 +55,12 @@ const NAV: Array<{ to: string; label: string; icon: IconName; match: (pathname: 
 /** Screens with their own back control and one primary action; the tab bar would compete with them on a phone. */
 const FLOW_ROUTES = new Set(['/pay', '/receive', '/swap', '/move']);
 
-export function Shell({ children }: { children: ReactNode }) {
+export type WalletLayoutProps = { wallet: WalletView; children: ReactNode };
+
+export function Shell({ children, layout: Layout }: {
+  children: ReactNode;
+  layout?: ComponentType<WalletLayoutProps> | undefined;
+}) {
   const { pathname } = useLocation();
   const entityId = useApp(s => s.activeEntityId);
   const wallet = useWallet(entityId);
@@ -82,6 +87,55 @@ export function Shell({ children }: { children: ReactNode }) {
   const clearToasts = useApp(s => s.clearToasts);
   // A toast belongs to the screen that raised it.
   useEffect(() => clearToasts(), [pathname, clearToasts]);
+
+  const content = (
+    <>
+      <WebSecurityBanner />
+      <JurisdictionBanner wallet={wallet} />
+      {/* Asset refresh must not remount the guide and replay its chapter navigation. */}
+      <Tour />
+      {/* Preserve a flow's draft during refresh/entity changes without showing
+          stale balances or allowing commands before the new snapshot is ready. */}
+      <div hidden={!showContent} inert={!showContent} style={{ display: showContent ? 'contents' : 'none' }}>
+        {contentMounted || showContent ? children : null}
+      </div>
+      {!assets.ready ? (
+        <section
+          className="stack"
+          role={assets.error && !assets.sourceAdvance ? 'alert' : 'status'}
+          data-testid="asset-snapshot-status"
+        >
+          <p>
+            {assets.sourceAdvance
+              ? 'The chain advanced during the balance read. Waiting for a consistent snapshot…'
+              : assets.error
+                ? 'Could not load your assets.'
+                : 'Loading your assets…'}
+          </p>
+          {assets.error && (
+            <>
+              <p className="note">{assets.error}</p>
+              <button className="btn" onClick={assets.retry}>
+                Retry
+              </button>
+              <AssetRpcRecovery name={wallet.jurisdiction} onReplaced={assets.retry} />
+            </>
+          )}
+        </section>
+      ) : null}
+    </>
+  );
+
+  if (Layout) {
+    return (
+      <>
+        <Palette />
+        <Layout wallet={wallet}>{content}</Layout>
+        <Guide />
+        <Toasts />
+      </>
+    );
+  }
 
   return (
     <div
@@ -124,39 +178,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </nav>
 
       <main className="main" id="wallet-content" tabIndex={-1}>
-        <WebSecurityBanner />
-        <JurisdictionBanner wallet={wallet} />
-        {/* Asset refresh must not remount the guide and replay its chapter navigation. */}
-        <Tour />
-        {/* Preserve a flow's draft during refresh/entity changes without showing
-            stale balances or allowing commands before the new snapshot is ready. */}
-        <div hidden={!showContent} inert={!showContent} style={{ display: showContent ? 'contents' : 'none' }}>
-          {contentMounted || showContent ? children : null}
-        </div>
-        {!assets.ready ? (
-          <section
-            className="stack"
-            role={assets.error && !assets.sourceAdvance ? 'alert' : 'status'}
-            data-testid="asset-snapshot-status"
-          >
-            <p>
-              {assets.sourceAdvance
-                ? 'The chain advanced during the balance read. Waiting for a consistent snapshot…'
-                : assets.error
-                  ? 'Could not load your assets.'
-                  : 'Loading your assets…'}
-            </p>
-            {assets.error && (
-              <>
-                <p className="note">{assets.error}</p>
-                <button className="btn" onClick={assets.retry}>
-                  Retry
-                </button>
-                <AssetRpcRecovery name={wallet.jurisdiction} onReplaced={assets.retry} />
-              </>
-            )}
-          </section>
-        ) : null}
+        {content}
       </main>
 
       <nav className={`tabbar${FLOW_ROUTES.has(pathname) ? ' flow' : ''}`} aria-label="Primary">

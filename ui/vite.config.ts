@@ -1,7 +1,8 @@
 import { defineConfig, type Plugin, type ViteDevServer } from 'vite';
 import react from '@vitejs/plugin-react';
+import { ledgerDevEntry } from './tools/ledger-dev.ts';
 import { createReadStream, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** Bundles the wallet loads at runtime: the core API and the account worker. */
@@ -49,7 +50,7 @@ function sharedRuntimeBundle(dir: string, base: string): Plugin {
 const sharedBundleDir = process.env['XLN_UI_RUNTIME_BUNDLE_DIR'];
 
 /** Path prefix the hosted build lives under (xln.finance/ui/). The dev gateway sets the same prefix; standalone test stands may set their own base. */
-const base = process.env['XLN_UI_BASE'] ?? '/';
+const configuredBase = process.env['XLN_UI_BASE'];
 /**
  * Dev only: the stack this dev server resolves to, exactly like frontend/vite.config.ts.
  * `bun run dev` exports API_PORT (the local orchestrator); XLN_UI_STACK_ORIGIN overrides it
@@ -57,64 +58,73 @@ const base = process.env['XLN_UI_BASE'] ?? '/';
  */
 const stackOrigin = process.env['XLN_UI_STACK_ORIGIN'] ?? (process.env['API_PORT'] ? `http://127.0.0.1:${process.env['API_PORT']}` : '');
 
-export default defineConfig(({ mode }) => ({
-	...(mode === 'ios' ? { root: fileURLToPath(new URL('./native', import.meta.url)), publicDir: '../public' } : {}),
-	base,
-	// A TLS stack (xln.finance) cannot be WebSocket-proxied by this dev server; the wallet dials its relay directly.
-	// The wallet compiles ../core from source, so the browser process shim in
-	// core/support/process/runtime-process.ts needs the same build-time NODE_ENV
-	// that scripts/build-runtime.sh injects into the prebuilt runtime bundle the
-	// SvelteKit wallet loads. Without it the shim has no value to carry and the
-	// page boots with dev semantics.
-	define: {
-		__XLN_UI_DIAGNOSTICS__: JSON.stringify(process.env['XLN_UI_DIAGNOSTICS'] === '1'),
-		__XLN_STACK_ORIGIN__: JSON.stringify(stackOrigin),
-		'process.env.NODE_ENV': JSON.stringify(process.env['NODE_ENV'] ?? 'development'),
-	},
-	plugins: [react(), ...(sharedBundleDir ? [sharedRuntimeBundle(sharedBundleDir, base)] : [])],
-	server: {
-		port: 5183,
-		strictPort: true,
-		// Packaged iOS code has a stable custom origin. Keep Vite's loopback origins
-		// and permit this origin's preflight before the existing API/RPC proxy.
-		cors: { origin: [/^https?:\/\/(?:(?:[^:]+\.)?localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/, 'xln://localhost'] },
-		...(stackOrigin
-			? {
-					proxy: {
-						'/api': { target: stackOrigin, changeOrigin: true, secure: false },
-						'/rpc': { target: stackOrigin, changeOrigin: true, secure: false },
-						// The relay derives its hello audience from the request Host; keep the browser's own.
-						'/relay': { target: stackOrigin, ws: true, changeOrigin: false, secure: false },
-						'/ws': { target: stackOrigin, ws: true, changeOrigin: false, secure: false },
-					},
-				}
-			: {}),
-		fs: {
-			// brainvault workers, runtime types and shared frontend logic live one level up.
-			allow: ['..'],
+export default defineConfig(({ mode }) => {
+	const base = configuredBase ?? (mode === 'ui2' ? '/ui2/' : '/');
+	const runtimeDir = sharedBundleDir ?? (mode === 'ui2' ? fileURLToPath(new URL('./public', import.meta.url)) : undefined);
+	return {
+		...(mode === 'ui2' ? { root: fileURLToPath(new URL('./ui2', import.meta.url)), publicDir: '../public' } : {}),
+		...(mode === 'ios' ? { root: fileURLToPath(new URL('./native', import.meta.url)), publicDir: '../public' } : {}),
+		base,
+		// A TLS stack (xln.finance) cannot be WebSocket-proxied by this dev server; the wallet dials its relay directly.
+		// The wallet compiles ../core from source, so the browser process shim in
+		// core/support/process/runtime-process.ts needs the same build-time NODE_ENV
+		// that scripts/build-runtime.sh injects into the prebuilt runtime bundle the
+		// SvelteKit wallet loads. Without it the shim has no value to carry and the
+		// page boots with dev semantics.
+		define: {
+			__XLN_UI_DIAGNOSTICS__: JSON.stringify(process.env['XLN_UI_DIAGNOSTICS'] === '1'),
+			__XLN_STACK_ORIGIN__: JSON.stringify(stackOrigin),
+			'process.env.NODE_ENV': JSON.stringify(process.env['NODE_ENV'] ?? 'development'),
 		},
-	},
-	preview: {
-		port: 5184,
-		strictPort: true,
-	},
-	resolve: {
-		alias: {
-			// Browser LevelDB needs EventEmitter; resolve the declared wallet dependency,
-			// including when the importing core source lives above ui/node_modules.
-			events: fileURLToPath(new URL('./node_modules/events/events.js', import.meta.url)),
-			'@': fileURLToPath(new URL('./src', import.meta.url)),
-			// Types come from ../core source; runtime values load from /runtime.js at runtime.
-			'@xln/core': fileURLToPath(new URL('../core', import.meta.url)),
-			// Framework-free wallet logic shared with the SvelteKit frontend: invoices,
-			// route quoting, payment commands, swap math. One implementation, two shells.
-			'@xln/frontend': fileURLToPath(new URL('../frontend/src', import.meta.url)),
-			$lib: fileURLToPath(new URL('../frontend/src/lib', import.meta.url)),
+		plugins: [react(), ...(mode === 'ui2' || mode === 'ios' ? [] : [ledgerDevEntry()]), ...(runtimeDir ? [sharedRuntimeBundle(runtimeDir, base)] : [])],
+		server: {
+			port: 5183,
+			strictPort: true,
+			// Packaged iOS code has a stable custom origin. Keep Vite's loopback origins
+			// and permit this origin's preflight before the existing API/RPC proxy.
+			cors: { origin: [/^https?:\/\/(?:(?:[^:]+\.)?localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/, 'xln://localhost'] },
+			...(stackOrigin
+				? {
+						proxy: {
+							'/api': { target: stackOrigin, changeOrigin: true, secure: false },
+							'/rpc': { target: stackOrigin, changeOrigin: true, secure: false },
+							// The relay derives its hello audience from the request Host; keep the browser's own.
+							'/relay': { target: stackOrigin, ws: true, changeOrigin: false, secure: false },
+							'/ws': { target: stackOrigin, ws: true, changeOrigin: false, secure: false },
+						},
+					}
+				: {}),
+			fs: {
+				// brainvault workers, runtime types and shared frontend logic live one level up.
+				allow: ['..', ...(mode === 'ui2' ? [fileURLToPath(new URL('../frontend/static/img/dollar.jpg', import.meta.url))] : [])],
+			},
 		},
-	},
-	build: {
-		...(process.env['XLN_UI_BUILD_DIR'] ? { outDir: process.env['XLN_UI_BUILD_DIR'] } : {}),
-		target: 'es2022',
-		...(mode === 'ios' ? { outDir: '../native-dist', emptyOutDir: true } : {}),
-	},
-}));
+		preview: {
+			port: 5184,
+			strictPort: true,
+		},
+		resolve: {
+			alias: {
+				// Browser LevelDB needs EventEmitter; resolve the declared wallet dependency,
+				// including when the importing core source lives above ui/node_modules.
+				events: fileURLToPath(new URL('./node_modules/events/events.js', import.meta.url)),
+				'@': fileURLToPath(new URL('./src', import.meta.url)),
+				// Types come from ../core source; runtime values load from /runtime.js at runtime.
+				'@xln/core': fileURLToPath(new URL('../core', import.meta.url)),
+				// Framework-free wallet logic shared with the SvelteKit frontend: invoices,
+				// route quoting, payment commands, swap math. One implementation, two shells.
+				'@xln/frontend': fileURLToPath(new URL('../frontend/src', import.meta.url)),
+				$lib: fileURLToPath(new URL('../frontend/src/lib', import.meta.url)),
+			},
+		},
+		build: {
+			...(process.env['XLN_UI_BUILD_DIR'] ? { outDir: process.env['XLN_UI_BUILD_DIR'] } : {}),
+			...(mode === 'ui2' ? {
+				outDir: resolve(fileURLToPath(new URL('.', import.meta.url)), process.env['XLN_UI_BUILD_DIR'] || 'dist', 'ui2'),
+				emptyOutDir: true,
+			} : {}),
+			target: 'es2022',
+			...(mode === 'ios' ? { outDir: '../native-dist', emptyOutDir: true } : {}),
+		},
+	};
+});

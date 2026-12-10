@@ -81,6 +81,7 @@ const hmrConfig = ENABLE_HMR ? {
 } : false;
 
 const proxyConfig = {
+      '/ui2': { target: UI_PROXY_TARGET, ws: true, changeOrigin: false, configure: configureWsProxyLifecycle },
       '/ui': { target: UI_PROXY_TARGET, ws: true, changeOrigin: false, configure: configureWsProxyLifecycle },
 	'/api': {
 		target: API_PROXY_TARGET,

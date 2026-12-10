@@ -77,14 +77,14 @@ function kindOf(event: RuntimeActivityEvent): MovementKind | null {
 	return null;
 }
 
-function paymentTone(events: RuntimeActivityEvent[]): { tone: MovementTone; state: string; detail: string } {
-	const statuses = events.map(event => String(event.status || '').toLowerCase());
+function paymentTone(events: RuntimeActivityEvent[], settled: RuntimeActivityEvent | undefined):
+	{ tone: MovementTone; state: string; detail: string; evidence?: RuntimeActivityEvent } {
 	const failed = events.find(event => /fail|reject|error|timeout/.test(String(event.status || '').toLowerCase()));
 	if (failed) {
 		const reason = String(failed.subtitle || '').trim();
-		return { tone: 'failed', state: 'failed', detail: /^(htlc resolved|failed)$/i.test(reason) ? '' : reason };
+		return { tone: 'failed', state: 'failed', detail: /^(htlc resolved|failed)$/i.test(reason) ? '' : reason, evidence: failed };
 	}
-	if (statuses.some(status => /finalized|committed/.test(status))) return { tone: 'settled', state: 'settled', detail: '' };
+	if (settled) return { tone: 'settled', state: 'settled', detail: '', evidence: settled };
 	return { tone: 'inflight', state: 'in flight', detail: '' };
 }
 
@@ -115,16 +115,27 @@ function foldPayment(id: string, events: RuntimeActivityEvent[], self: string): 
 	if (!head) throw new Error(`MOVEMENT_GROUP_EMPTY:${id}`);
 	const authoritative =
 		ordered.find(event => event.source === 'runtime_input' && event.direction !== 'neutral') ?? ordered.find(event => event.direction !== 'neutral') ?? head;
-	const direction = authoritative.direction === 'in' || authoritative.direction === 'out' ? authoritative.direction : 'neutral';
+	const ownLogs = ordered.filter(event => self && event.source === 'runtime_log' && normalizeId(event.entityId) === self);
+	const senderFinal = ownLogs.find(event => event.rawType === 'HtlcFinalized' && event.status === 'finalized' && event.direction === 'out');
+	// A self-payment's initiation names this entity on both ends and projects as neutral.
+	const originated = ownLogs.some(event => event.rawType === 'HtlcInitiated' &&
+		(event.direction === 'out' || (event.direction === 'neutral' && normalizeId(event.counterpartyId) === self)));
+	const direction = originated || senderFinal ? 'out' : authoritative.direction;
 	// The runtime names the viewed entity itself as counterparty on some direct-payment entries; skip those.
 	const hop =
 		[authoritative, ...ordered].map(event => normalizeId(event.counterpartyId)).find(candidate => candidate && candidate !== self) ?? null;
 	const hash = normalizeId(ordered.find(event => event.hash)?.hash) || null;
 	const recipient = direction === 'out' ? originatedRecipient(ordered, self, hash ?? '') : null;
 	const withAmount = ordered.find(event => event.amount !== undefined && event.amount !== null && event.tokenId !== undefined);
-	const { tone, state, detail } = paymentTone(ordered);
-	// The receipt names the frame that finalized the payment; the row must name the same one.
-	const finalized = ordered.find(event => event.source === 'runtime_log' && String(event.status || '') === 'finalized');
+	// A forwarder can receive its inbound leg before its outbound payment settles.
+	const hasOutgoingLeg = ordered.some(event => event.direction === 'out' &&
+		((event.source === 'runtime_input' && event.rawType === 'htlc_lock') ||
+			(event.source === 'runtime_log' && event.rawType === 'HtlcReceived')));
+	const received = direction === 'in' && !hasOutgoingLeg
+		? ownLogs.find(event => event.rawType === 'HtlcReceived' && event.status === 'received' && event.direction === 'in')
+		: undefined;
+	const directCommit = ordered.find(event => event.source === 'runtime_input' && DIRECT_PAYMENT_TYPES.has(event.rawType) && event.status === 'committed');
+	const { tone, state, detail, evidence } = paymentTone(ordered, senderFinal ?? received ?? directCommit);
 	return {
 		id,
 		kind: 'payment',
@@ -138,8 +149,8 @@ function foldPayment(id: string, events: RuntimeActivityEvent[], self: string): 
 		tone,
 		state,
 		detail,
-		height: finalized?.height ?? head.height,
-		timestamp: finalized?.timestamp ?? Math.max(...ordered.map(event => event.timestamp)),
+		height: evidence?.height ?? head.height,
+		timestamp: evidence?.timestamp ?? Math.max(...ordered.map(event => event.timestamp)),
 		hash,
 		events: ordered,
 	};

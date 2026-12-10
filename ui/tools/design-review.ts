@@ -36,6 +36,7 @@ const REVIEW_TIMEOUT_MS = 15 * 60_000;
 
 type ScreenReview = {
 	file: string;
+	task?: string;
 	scores: Record<string, number>;
 	total: number;
 	top_issues: string[];
@@ -200,6 +201,7 @@ function summarize(results: Array<{ model: string; variant: string; review: Revi
 	for (const [key, entries] of [...byScreen.entries()].sort()) {
 		lines.push(`### ${key}`, '');
 		for (const { model, screen } of entries) {
+			if (screen.task) lines.push(`- (${model.split('/').pop()}) Task: ${screen.task}`);
 			for (const issue of screen.top_issues ?? []) lines.push(`- (${model.split('/').pop()}) ${issue}`);
 			for (const fix of screen.fixes ?? []) lines.push(`  - fix: ${fix}`);
 		}
