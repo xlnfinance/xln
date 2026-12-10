@@ -193,6 +193,10 @@ jobs:
           cd ui
           bun run check
 
+      - name: Install Chromium for the wallet discovery test
+        working-directory: ui
+        run: bunx playwright install --with-deps --only-shell chromium
+
       - name: Run React wallet unit tests
         working-directory: ui
         run: bun test --isolate ./src
