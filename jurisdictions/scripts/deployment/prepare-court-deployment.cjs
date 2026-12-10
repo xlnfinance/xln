@@ -5,7 +5,10 @@ const { parseArgs } = require('node:util');
 const ethers = require('ethers');
 const { ContractFactory, ZeroAddress, getAddress, getCreateAddress, getUint, keccak256, toQuantity } = ethers;
 const { linkBytecode } = require('solc/linker');
-const { parseFoundationBoardSpec, resolveInitialFoundationBoard } = require('../foundation-hanko.cjs');
+const {
+  computeFoundationActionHash, foundationEntityId, foundationRegisterTokenAction,
+  parseFoundationBoardSpec, resolveInitialFoundationBoard, tokenListingArgumentsHash,
+} = require('../foundation-hanko.cjs');
 
 const COURT_ARTIFACT = 'solidity/Court.sol:Court';
 const HANKO_ARTIFACT = 'solidity/HankoVerifier.sol:HankoVerifier';
@@ -22,7 +25,7 @@ const courtFactory = (artifact, signer = null) => {
   return factory;
 };
 
-const prepareCreate = async ({ chainId, from, nonce }, contract, makeFactory, args = []) => {
+const transactionEnvelope = ({ chainId, from, nonce }, contract) => {
   const chain = getUint(chainId, 'chainId');
   const sequence = getUint(nonce, 'nonce');
   const sender = getAddress(from);
@@ -31,26 +34,62 @@ const prepareCreate = async ({ chainId, from, nonce }, contract, makeFactory, ar
     throw new Error(contract === COURT_ARTIFACT ? 'COURT_DEPLOYMENT_NONCE_INVALID' : 'FOUNDATION_DEPLOYMENT_NONCE_INVALID');
   }
   if (sender === ZeroAddress) throw new Error('COURT_DEPLOYMENT_SENDER_REQUIRED');
+  return { type: '0x2', chainId: toQuantity(chain), nonce: toQuantity(sequence), from: sender };
+};
+
+const readArtifact = contract => {
   const [sourceName, contractName] = contract.split(':');
   const artifact = readFileSync(join(__dirname, '../../artifacts', sourceName, contractName + '.json'));
   const parsed = JSON.parse(artifact.toString('utf8'));
   if (parsed.sourceName !== sourceName || parsed.contractName !== contractName) throw new Error('DEPLOYMENT_ARTIFACT_ID_MISMATCH');
+  return { bytes: artifact, parsed };
+};
+
+const prepareCreate = async (inputs, contract, makeFactory, args = []) => {
+  const envelope = transactionEnvelope(inputs, contract);
+  const { bytes, parsed } = readArtifact(contract);
   const factory = makeFactory(parsed);
   const { data } = await factory.getDeployTransaction(...args);
   const transaction = Object.freeze({
-    type: '0x2', chainId: toQuantity(chain), nonce: toQuantity(sequence), from: sender, to: null, value: '0x0', data,
+    ...envelope, to: null, value: '0x0', data,
   });
   return Object.freeze({
     contract,
-    artifactSha256: createHash('sha256').update(artifact).digest('hex'),
+    artifactSha256: createHash('sha256').update(bytes).digest('hex'),
     initCodeKeccak256: keccak256(data),
-    predictedAddress: getCreateAddress({ from: sender, nonce: sequence }),
+    predictedAddress: getCreateAddress({ from: envelope.from, nonce: envelope.nonce }),
     gasQuote: null,
     transaction,
   });
 };
 
 const prepareCourtDeployment = inputs => prepareCreate(inputs, COURT_ARTIFACT, courtFactory);
+
+// Match Hardhat's compiler reference table, then check the actual linked slots before computing CREATE data.
+const linkedFactory = (artifact, addresses) => {
+  const libraries = {};
+  const unused = new Set(Object.keys(addresses));
+  const slots = [];
+  for (const [source, refs] of Object.entries(artifact.linkReferences)) {
+    libraries[source] = {};
+    for (const [name, ranges] of Object.entries(refs)) {
+      const id = source + ':' + name;
+      if (!unused.delete(id) || !ranges.length) throw new Error('DEPLOYMENT_LIBRARY_MISMATCH:' + id);
+      const address = addresses[id];
+      libraries[source][name] = address;
+      for (const ref of ranges) slots.push({ ...ref, address });
+    }
+  }
+  if (unused.size) throw new Error('DEPLOYMENT_LIBRARY_MISMATCH');
+  const linked = linkBytecode(artifact.bytecode, libraries);
+  if (slots.length && linked === artifact.bytecode) throw new Error('DEPLOYMENT_LIBRARY_MISMATCH');
+  for (const { start, length, address } of slots) {
+    if (length !== 20 || ethers.dataSlice(linked, start, start + length).toLowerCase() !== address.toLowerCase()) {
+      throw new Error('DEPLOYMENT_LIBRARY_SLOT_MISMATCH');
+    }
+  }
+  return new ContractFactory(artifact.abi, linked);
+};
 
 const prepareFoundationDeployments = async ({ chainId, from, nonce, foundation, boardJson }) => {
   const recipient = getAddress(foundation);
@@ -66,17 +105,8 @@ const prepareFoundationDeployments = async ({ chainId, from, nonce, foundation, 
   const court = await prepareCourtDeployment(inputs);
   const hanko = await prepareCreate({ ...inputs, nonce: start + 1n }, HANKO_ARTIFACT,
     artifact => new ContractFactory(artifact.abi, artifact.bytecode));
-  const registry = await prepareCreate({ ...inputs, nonce: start + 2n }, REGISTRY_ARTIFACT, artifact => {
-    // solc's hashed placeholder uses Hardhat's compiler source name, including its project/ prefix.
-    const source = 'project/solidity/HankoVerifier.sol';
-    const refs = artifact.linkReferences;
-    if (Object.keys(refs).length !== 1 || Object.keys(refs[source] ?? {}).length !== 1 || !refs[source]?.HankoVerifier?.length) {
-      throw new Error('ENTITY_REGISTRY_HANKO_LINK_REQUIRED');
-    }
-    const linked = linkBytecode(artifact.bytecode, { [source]: { HankoVerifier: hanko.predictedAddress } });
-    if (linked === artifact.bytecode) throw new Error('ENTITY_REGISTRY_HANKO_LINK_REQUIRED');
-    return new ContractFactory(artifact.abi, linked);
-  }, [recipient, encodedBoard]);
+  const registry = await prepareCreate({ ...inputs, nonce: start + 2n }, REGISTRY_ARTIFACT,
+    artifact => linkedFactory(artifact, { ['project/' + HANKO_ARTIFACT]: hanko.predictedAddress }), [recipient, encodedBoard]);
   return {
     scope: 'first_three_evm_creates',
     genesis: { foundationRecipient: recipient, board, boardHash: keccak256(encodedBoard) },
@@ -84,23 +114,98 @@ const prepareFoundationDeployments = async ({ chainId, from, nonce, foundation, 
   };
 };
 
-module.exports = { COURT_ARTIFACT, courtFactory, prepareCourtDeployment, prepareFoundationDeployments };
+const requireToken = (config, decimals, allowTestToken = false) => {
+  if (!config || config.decimals !== decimals) throw new Error('DEPLOYMENT_TOKEN_DECIMALS_INVALID');
+  if (allowTestToken && config.deployTestToken === true && Object.keys(config).every(k => ['decimals', 'deployTestToken'].includes(k))) {
+    return { decimals, deployTestToken: true };
+  }
+  if (!Object.keys(config).every(k => ['address', 'decimals'].includes(k))) throw new Error('DEPLOYMENT_TOKEN_FIELDS_INVALID');
+  const address = getAddress(config.address);
+  if (address === ZeroAddress) throw new Error('DEPLOYMENT_TOKEN_ADDRESS_INVALID');
+  return { decimals, address };
+};
+
+const prepareStackDeployment = async inputs => {
+  const { chainId, from, nonce, foundation, tokens } = inputs;
+  const sender = getAddress(from);
+  if (getAddress(foundation) !== sender) throw new Error('FOUNDATION_BINDING_SIGNER_MISMATCH');
+  if (!tokens || !Object.keys(tokens).every(k => k === 'stablecoin' || k === 'wrappedNative')) {
+    throw new Error('DEPLOYMENT_TOKEN_FIELDS_INVALID');
+  }
+  if (tokens.stablecoin?.deployTestToken === true && getUint(chainId) === 1n) throw new Error('XLN_STABLECOIN_ADDRESS_REQUIRED');
+  const stable = requireToken(tokens.stablecoin, 6, true);
+  const wrapped = tokens.wrappedNative === undefined ? undefined : requireToken(tokens.wrappedNative, 18);
+  const { genesis, drafts } = await prepareFoundationDeployments(inputs);
+  const start = getUint(nonce, 'nonce');
+  const next = (offset = 0) => ({ chainId, from: sender, nonce: start + BigInt(drafts.length + offset) });
+  const create = async (contract, addresses = {}, args = []) => {
+    const draft = await prepareCreate(next(), contract, artifact => linkedFactory(artifact, addresses), args);
+    drafts.push(draft);
+    return draft.predictedAddress;
+  };
+  const registry = drafts[2].predictedAddress;
+  const evaluator = await create('solidity/ClauseEvaluator.sol:ClauseEvaluator');
+  const libraries = { ['project/' + COURT_ARTIFACT]: drafts[0].predictedAddress };
+  for (const contract of [
+    'solidity/DepositoryBounds.sol:DepositoryBounds',
+    'solidity/HashLadderRegistry.sol:HashLadderRegistry',
+    'solidity/custody/NftCustody.sol:NftCustody',
+  ]) {
+    libraries['project/' + contract] = await create(contract);
+  }
+  const depository = await create('solidity/Depository.sol:Depository', libraries, [registry, evaluator]);
+  const iface = new ethers.Interface(readArtifact(REGISTRY_ARTIFACT).parsed.abi);
+  const data = iface.encodeFunctionData('bindShareDepository', [depository]);
+  drafts.push({
+    contract: REGISTRY_ARTIFACT, method: 'bindShareDepository', calldataKeccak256: keccak256(data), gasQuote: null,
+    transaction: { ...transactionEnvelope(next(), REGISTRY_ARTIFACT), to: registry, value: '0x0', data },
+  });
+  const stableAddress = stable.deployTestToken ? await create('solidity/ERC20Mock.sol:ERC20Mock', {},
+    ['Tether USD Test', 'USDT', 6, ethers.parseUnits('1000000', 6)]) : stable.address;
+  if (wrapped?.address === stableAddress) throw new Error('WRAPPED_NATIVE_DUPLICATES_USDT');
+  const created = drafts.filter(draft => draft.predictedAddress).map(draft => draft.predictedAddress);
+  if (created.includes(stable.address) || created.includes(wrapped?.address)) {
+    throw new Error('DEPLOYMENT_EXISTING_TOKEN_COLLIDES_WITH_CREATE');
+  }
+
+  // Fresh registry: entity #1 starts at action nonce zero. Binding consumes an EOA nonce only.
+  const listingAssets = [{ address: stableAddress, decimals: stable.decimals }, ...(wrapped ? [wrapped] : [])];
+  const listings = listingAssets.map(({ address, decimals }, i) => {
+    const actionNonce = BigInt(i + 1);
+    const actionType = foundationRegisterTokenAction(ethers);
+    const argumentsHash = tokenListingArgumentsHash(ethers, { depository, tokenType: 0, contractAddress: address, externalTokenId: 0 });
+    const actionHash = computeFoundationActionHash(ethers, { chainId, entityRegistryAddress: registry, actionType, argumentsHash, actionNonce });
+    return {
+      status: 'foundation_hanko_required', method: 'foundationRegisterExternalToken',
+      registry, depository, tokenType: 0, contractAddress: address, externalTokenId: '0',
+      expectedDecimals: decimals, expectedTokenId: i + 1, foundationEntityId: foundationEntityId(ethers),
+      actionType, actionNonce: actionNonce.toString(), argumentsHash, actionHash,
+      sender, reservedEoaNonce: transactionEnvelope(next(i), REGISTRY_ARTIFACT).nonce,
+    };
+  });
+  return { scope: 'evm_stack_and_binding', genesis, drafts, listings };
+};
+
+module.exports = { COURT_ARTIFACT, courtFactory, prepareCourtDeployment, prepareFoundationDeployments, prepareStackDeployment };
 
 if (require.main === module) {
   (async () => {
     const { values } = parseArgs({ options: {
       'chain-id': { type: 'string' }, from: { type: 'string' }, nonce: { type: 'string' },
-      foundation: { type: 'string' }, 'foundation-board': { type: 'string' },
+      foundation: { type: 'string' }, 'foundation-board': { type: 'string' }, 'full-stack': { type: 'string' },
     } });
     if (!values['chain-id'] || !values.from || !values.nonce) {
-      throw new Error('Usage: bun scripts/deployment/prepare-court-deployment.cjs --chain-id <id> --from <public-address> --nonce <nonce> [--foundation <public-address> [--foundation-board <file>]]');
+      throw new Error('Usage: bun scripts/deployment/prepare-court-deployment.cjs --chain-id <id> --from <public-address> --nonce <nonce> [--foundation <public-address> [--foundation-board <file>] [--full-stack <tokens.json>]]');
     }
     const inputs = { chainId: values['chain-id'], from: values.from, nonce: values.nonce };
     const boardFile = values['foundation-board'];
-    if (boardFile !== undefined && values.foundation === undefined) throw new Error('FOUNDATION_RECIPIENT_REQUIRED');
-    const draft = values.foundation === undefined ? await prepareCourtDeployment(inputs) : await prepareFoundationDeployments({
-      ...inputs, foundation: values.foundation, boardJson: boardFile === undefined ? undefined : readFileSync(boardFile, 'utf8'),
-    });
+    const graph = values['full-stack'];
+    if ((boardFile !== undefined || graph !== undefined) && values.foundation === undefined) throw new Error('FOUNDATION_RECIPIENT_REQUIRED');
+    const authority = { ...inputs, foundation: values.foundation, boardJson: boardFile === undefined ? undefined : readFileSync(boardFile, 'utf8') };
+    let draft;
+    if (graph !== undefined) draft = await prepareStackDeployment({ ...authority, tokens: JSON.parse(readFileSync(graph, 'utf8')) });
+    else if (values.foundation !== undefined) draft = await prepareFoundationDeployments(authority);
+    else draft = await prepareCourtDeployment(inputs);
     console.log(JSON.stringify(draft, null, 2));
   })().catch(error => { console.error(error.message); process.exitCode = 1; });
 }

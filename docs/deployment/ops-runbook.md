@@ -190,8 +190,9 @@ Run this command on its own. It exits before the orchestrator starts its runtime
   artifact digests ([deployment.md](deployment.md)). [AGENTS.md](../../AGENTS.md) delegates preparation (unsigned
   packet, cost); real-funds signing stays with the owner.
 - What the code can do **[code]**: `deploy-chain-matrix.cjs` and `jurisdictions/hardhat.config.ts` read the deployer
-  as a raw 32-byte hex key from `DEPLOYER_PRIVATE_KEY`. The offline draft covers the first three EVM CREATEs through
-  EntityRegistry. Full-graph unsigned EVM export, hardware signing and KMS integration are **[open]**.
+  as a raw 32-byte hex key from `DEPLOYER_PRIVATE_KEY`. The offline draft covers all eight EVM stack CREATEs, the Registry binding, and
+  public Foundation listing digests. Completing the listings needs the Foundation board's Hankos.
+  Hardware signing and KMS integration are **[open]**.
   TRON has an offline builder (`prepareTronContract`, optional TAPOS header), but no CLI flag exposes it.
 - Prepare the first EVM transaction using the compiled Hardhat Court artifact. Supply the intended chain ID,
   the owner's public EOA and its reserved transaction nonce. The command prints JSON to stdout and works offline.
@@ -213,6 +214,25 @@ Run this command on its own. It exits before the orchestrator starts its runtime
   The recipient also holds the one-time authority to bind the first share Depository. The current live
   script sends that binding from the deployer. A distinct recipient requires its own binding step.
   This packet ends before ClauseEvaluator, Depository libraries, Depository, binding and token listings.
+- To prepare the full EVM graph, supply the public deployer as both `--from` and `--foundation` and add
+  `--full-stack /path/to/tokens.json`. The live binding is sent by that EOA. Pass the same optional
+  `--foundation-board` used for genesis. Provide the canonical token addresses and expected decimals:
+
+  ```json
+  {
+    "stablecoin": { "address": "<public stablecoin address>", "decimals": 6 },
+    "wrappedNative": { "address": "<public wrapped-native address>", "decimals": 18 }
+  }
+  ```
+
+  Omit `wrappedNative` when the deployment lists only the stablecoin. The draft contains eight CREATEs
+  followed by `bindShareDepository`. On a test network the explicit stablecoin option
+  `{"deployTestToken":true,"decimals":6}` adds the test ERC20 CREATE after binding. Ethereum mainnet
+  requires an existing stablecoin address. The offline command cannot check on-chain code or decimals.
+  Check both external assets at the intended chain and quote gas before signing.
+  Each `listings` entry reserves the next EOA nonce and identifies the expected token ID, Foundation
+  action nonce and chain-bound action digest. Obtain the configured board's Hanko for each digest
+  before building the listing calldata. The packet contains no signatures.
 - Enter the key without argv, history or files in the repo, and drop it afterwards:
 
   ```bash
@@ -302,7 +322,7 @@ real-clock disputes on controlled EVM and native TRON chains (todo.md blockers 1
 
 | Item | State |
 |---|---|
-| Unsigned deployment packet / hardware signing for EVM | Court draft available; full graph and hardware signing **[open]** |
+| Unsigned deployment packet / hardware signing for EVM | All stack CREATEs, binding and listing digests available. Signed Foundation Hankos and hardware signing **[open]** |
 | Foundation board hardening after genesis (M-of-N, TRON) | **[open]** |
 | EVM on-chain bytecode comparison without the `ERC20Mock` target | **[open]** `verify-public-stack.ts` |
 | Root-free service secret loading, preparation/activation permission split | **[open]** ([deployment.md](deployment.md)) |

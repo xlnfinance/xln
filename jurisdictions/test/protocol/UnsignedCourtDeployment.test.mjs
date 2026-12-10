@@ -1,11 +1,12 @@
 import { expect } from 'chai';
 import { rejects } from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import hre from 'hardhat';
 import deployment from '../../scripts/deployment/prepare-court-deployment.cjs';
 
@@ -126,5 +127,130 @@ describe('unsigned EVM deployment through the Foundation registry', function () 
       { foundation: ethers.ZeroAddress }, { boardJson: '' }, { nonce: (1n << 64n) - 3n },
       { boardJson: JSON.stringify({ entityIds: [sender], votingPowers: [1], votingThreshold: 2 }) },
     ]) await rejects(deployment.prepareFoundationDeployments({ ...inputs, ...change }));
+  });
+});
+
+describe('unsigned full EVM graph matches the ordinary deployment CLI', function () {
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const cli = join(root, 'scripts/deployment/prepare-court-deployment.cjs');
+  const hardhat = join(root, '../node_modules/.bin/hardhat');
+
+  for (const testStable of [false, true]) {
+    it(`matches mined CREATEs, binding and listings with ${testStable ? 'a new test stablecoin' : 'two existing assets'}`, async function () {
+      this.timeout(45_000);
+      const dir = mkdtempSync(join(root, '.unsigned-graph-'));
+      const server = await hre.network.createServer('hardhat', '127.0.0.1', 0);
+      let provider;
+      try {
+        const { address, port } = await server.listen();
+        const url = `http://${address}:${port}`;
+        provider = new ethers.JsonRpcProvider(url, undefined, { cacheTimeout: -1 });
+        const signer = await provider.getSigner(0);
+        const from = await signer.getAddress();
+        const factory = (await ethers.getContractFactory('ERC20Mock')).connect(signer);
+        const deployToken = async (symbol, decimals) => {
+          const token = await factory.deploy(symbol, symbol, decimals, 1n);
+          await token.waitForDeployment();
+          return { address: await token.getAddress(), decimals };
+        };
+        const tokens = testStable
+          ? { stablecoin: { deployTestToken: true, decimals: 6 } }
+          : { stablecoin: await deployToken('USDT', 6), wrappedNative: await deployToken('WETH', 18) };
+        const start = await signer.getNonce();
+        const tokensFile = join(dir, 'tokens.json');
+        writeFileSync(tokensFile, JSON.stringify(tokens));
+        const packet = JSON.parse(execFileSync(process.execPath, [
+          cli, '--chain-id', '31337', '--from', from, '--nonce', String(start), '--foundation', from, '--full-stack', tokensFile,
+        ], { env: {}, encoding: 'utf8', maxBuffer: 1024 * 1024 }));
+        expect(packet.drafts).to.have.length(testStable ? 10 : 9);
+        expect(packet.listings).to.have.length(testStable ? 1 : 2);
+
+        // Use unlocked EDR accounts and an isolated port. Run the actual Hardhat entry point in a clean process.
+        const config = join(dir, 'hardhat.config.mjs');
+        writeFileSync(config, `import base from '../hardhat.config.ts';
+export default { ...base, paths: { artifacts: ${JSON.stringify(join(root, 'artifacts'))} }, networks: { parity: { type: 'http', url: ${JSON.stringify(url)} } } };
+`);
+        const record = join(dir, 'deployment.json');
+        const firstBlock = (await provider.getBlockNumber()) + 1;
+        await promisify(execFile)(process.execPath, [hardhat, '--config', config, '--network', 'parity', 'run',
+          '--no-compile', join(root, 'scripts/deploy-stack.cjs')], {
+          cwd: root, timeout: 30_000, env: {
+            PATH: process.env.PATH, HOME: dir, HARDHAT_DISABLE_TELEMETRY: '1', XLN_DEPLOY_OUTPUT: record,
+            ...(testStable ? { XLN_DEPLOY_TEST_STABLECOIN: '1' } : {
+              XLN_STABLECOIN_ADDRESS: tokens.stablecoin.address, XLN_WRAPPED_NATIVE_ADDRESS: tokens.wrappedNative.address,
+            }),
+          },
+        });
+        const result = JSON.parse(readFileSync(record, 'utf8'));
+        const txs = [];
+        const lastBlock = await provider.getBlockNumber();
+        for (let i = firstBlock; i <= lastBlock; i++) txs.push(...(await provider.getBlock(i, true)).prefetchedTransactions);
+        expect(txs.length).to.equal(packet.drafts.length + packet.listings.length);
+        for (const [i, draft] of packet.drafts.entries()) {
+          const tx = txs[i];
+          expect(draft.transaction).to.deep.equal({
+            type: ethers.toQuantity(tx.type), chainId: ethers.toQuantity(tx.chainId), nonce: ethers.toQuantity(tx.nonce),
+            from: tx.from, to: tx.to, value: ethers.toQuantity(tx.value), data: tx.data,
+          });
+          expect(tx.nonce).to.equal(start + i);
+          expect(draft.gasQuote).to.equal(null);
+          if (tx.to === null) {
+            const receipt = await provider.getTransactionReceipt(tx.hash);
+            expect(draft.predictedAddress).to.equal(receipt.contractAddress);
+            expect(draft.initCodeKeccak256).to.equal(ethers.keccak256(tx.data));
+            expect(await provider.getCode(draft.predictedAddress)).not.to.equal('0x');
+          } else {
+            expect(draft.method).to.equal('bindShareDepository');
+            expect(draft.calldataKeccak256).to.equal(ethers.keccak256(tx.data));
+          }
+        }
+        const registry = await ethers.getContractAt('EntityRegistry', result.contracts.entityRegistry, signer);
+        const depository = await ethers.getContractAt('Depository', result.contracts.depository, signer);
+        expect(await depository.entityRegistry()).to.equal(await registry.getAddress());
+        expect(await depository.clauseEvaluator()).to.equal(result.contracts.clauseEvaluator);
+        expect(await registry.shareDepository()).to.equal(await depository.getAddress());
+        const foundation = ethers.toBeHex(await registry.FOUNDATION_ENTITY(), 32);
+        expect((await registry.getEntityInfo(foundation)).currentBoardHash).to.equal(packet.genesis.boardHash);
+        expect(await registry.entityActionNonces(foundation)).to.equal(BigInt(packet.listings.length));
+        for (const [i, intent] of packet.listings.entries()) {
+          const tx = txs[packet.drafts.length + i];
+          expect(intent.status).to.equal('foundation_hanko_required');
+          expect(intent).not.to.have.property('transaction');
+          expect(intent.registry).to.equal(tx.to);
+          expect(intent.sender).to.equal(tx.from);
+          expect(intent.reservedEoaNonce).to.equal(ethers.toQuantity(tx.nonce));
+          expect(intent.foundationEntityId).to.equal(foundation);
+          expect(intent.actionType).to.equal(await registry.FOUNDATION_REGISTER_TOKEN());
+          const args = registry.interface.decodeFunctionData(intent.method, tx.data);
+          expect(registry.interface.encodeFunctionData(intent.method, [
+            intent.depository, intent.tokenType, intent.contractAddress, intent.externalTokenId, args[4], intent.actionNonce,
+          ])).to.equal(tx.data);
+          expect(await registry.computeFoundationActionHash(intent.actionType, intent.argumentsHash, intent.actionNonce)).to.equal(intent.actionHash);
+          expect(await registry.verifyCurrentHankoSignature(args[4], intent.actionHash)).to.deep.equal([foundation, true]);
+          const listed = result.registeredTokens[i === 0 ? 'USDT' : 'WETH'];
+          expect(listed).to.deep.equal({ address: intent.contractAddress, tokenId: intent.expectedTokenId, decimals: intent.expectedDecimals });
+          expect((await depository._tokens(listed.tokenId)).contractAddress).to.equal(intent.contractAddress);
+        }
+      } finally {
+        provider?.destroy();
+        await server.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+
+  it('refuses unusable binding, token policy and unreservable listing nonces', async () => {
+    const inputs = { chainId: 31337, from: sender, nonce: 0, foundation: sender, tokens: {
+      stablecoin: { address: sender, decimals: 6 }, wrappedNative: { address: ethers.getCreateAddress({ from: sender, nonce: 0 }), decimals: 18 },
+    } };
+    for (const [change, reason] of [
+      [{ foundation: ethers.ZeroAddress }, /BINDING_SIGNER_MISMATCH/],
+      [{ chainId: 1, tokens: { stablecoin: { deployTestToken: true, decimals: 6 } } }, /STABLECOIN_ADDRESS_REQUIRED/],
+      [{ tokens: { stablecoin: { address: sender, decimals: 18 } } }, /DECIMALS_INVALID/],
+      [{ tokens: { stablecoin: { decimals: 6, address: ethers.ZeroAddress } } }, /TOKEN_ADDRESS_INVALID/],
+      [{ tokens: { ...inputs.tokens, wrappedNative: { address: sender, decimals: 18 } } }, /DUPLICATES_USDT/],
+      [{}, /EXISTING_TOKEN_COLLIDES_WITH_CREATE/],
+      [{ nonce: (1n << 64n) - 11n }, /NONCE_INVALID/],
+    ]) await rejects(deployment.prepareStackDeployment({ ...inputs, ...change }), reason);
   });
 });
