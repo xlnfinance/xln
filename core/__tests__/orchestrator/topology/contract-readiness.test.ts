@@ -1,18 +1,24 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ensureNativeContractArtifacts } from '../../fixtures/jurisdiction/native-contract-artifacts';
+import {
+  deployRpc2JurisdictionStack, provisionPrimaryRpcJurisdictionStack,
+  readShardJurisdictions, resetLocalAnvilChains, seedShardJurisdictions, syncCanonicalJurisdictionsFromShard,
+} from '../../../node/orchestrator/j-select/jurisdictions';
 import {
   assertCanonicalRpcContractStack,
   findMissingRpcContractCode,
   type RpcContractAddresses,
 } from '../../../node/orchestrator/bootstrap/contract-readiness';
 
-const addresses: RpcContractAddresses = {
+const addresses = {
   account: `0x${'11'.repeat(20)}`,
   depository: `0x${'22'.repeat(20)}`,
   entityRegistry: `0x${'33'.repeat(20)}`,
   clauseEvaluator: `0x${'44'.repeat(20)}`,
-};
+} satisfies Required<RpcContractAddresses>;
 
 test('portable contract artifacts carry bounded immutable metadata without build-info', () => {
   const root = join(import.meta.dir, '..', '..', '..', '..');
@@ -87,17 +93,18 @@ test('contract readiness reports absent addresses without issuing invalid RPC ca
   ]);
 });
 
-test('assertCanonicalRpcContractStack resolves canonical Court/EntityRegistry/ClauseEvaluator bytecode and bindings', async () => {
+function canonicalRpcFixture(mode: 'rpc' | 'tron', chainId: number, graph: RpcContractAddresses) {
   const root = join(import.meta.dir, '..', '..', '..', '..');
+  const artifactDir = mode === 'rpc' ? 'frontend/static/contracts' : 'jurisdictions/build-tron/contracts';
   const libAddresses: Record<string, string> = {
-    Court: String(addresses.account),
+    Court: String(graph.account),
     DepositoryBounds: `0x${'55'.repeat(20)}`,
     HankoVerifier: `0x${'66'.repeat(20)}`,
     HashLadderRegistry: `0x${'77'.repeat(20)}`,
     NftCustody: `0x${'88'.repeat(20)}`,
   };
   const materialize = (name: string, selfAddress?: string): string => {
-    const artifact = JSON.parse(readFileSync(join(root, 'frontend', 'static', 'contracts', `${name}.json`), 'utf8')) as {
+    const artifact = JSON.parse(readFileSync(join(root, artifactDir, `${name}.json`), 'utf8')) as {
       deployedBytecode: string;
       deployedLinkReferences: Record<string, Record<string, Array<{ start: number; length: number }>>>;
       immutableReferences: Record<string, Array<{ start: number; length: number }>>;
@@ -122,39 +129,97 @@ test('assertCanonicalRpcContractStack resolves canonical Court/EntityRegistry/Cl
     return `0x${hex}`;
   };
   const codeByAddress = new Map<string, string>([
-    [String(addresses.account).toLowerCase(), materialize('Court', addresses.account)],
-    [String(addresses.depository).toLowerCase(), materialize('Depository')],
-    [String(addresses.entityRegistry).toLowerCase(), materialize('EntityRegistry')],
-    [String(addresses.clauseEvaluator).toLowerCase(), materialize('ClauseEvaluator')],
-    [String(libAddresses.DepositoryBounds).toLowerCase(), materialize('DepositoryBounds', libAddresses.DepositoryBounds)],
-    [String(libAddresses.HankoVerifier).toLowerCase(), materialize('HankoVerifier')],
-    [String(libAddresses.HashLadderRegistry).toLowerCase(), materialize('HashLadderRegistry', libAddresses.HashLadderRegistry)],
-    [String(libAddresses.NftCustody).toLowerCase(), materialize('NftCustody', libAddresses.NftCustody)],
+    [String(graph.account).toLowerCase(), materialize('Court', graph.account)],
+    [String(graph.depository).toLowerCase(), materialize('Depository')],
+    [String(graph.entityRegistry).toLowerCase(), materialize('EntityRegistry')],
+    [String(graph.clauseEvaluator).toLowerCase(), materialize('ClauseEvaluator')],
+    [String(libAddresses['DepositoryBounds']).toLowerCase(), materialize('DepositoryBounds', libAddresses['DepositoryBounds'])],
+    [String(libAddresses['HankoVerifier']).toLowerCase(), materialize('HankoVerifier')],
+    [String(libAddresses['HashLadderRegistry']).toLowerCase(), materialize('HashLadderRegistry', libAddresses['HashLadderRegistry'])],
+    [String(libAddresses['NftCustody']).toLowerCase(), materialize('NftCustody', libAddresses['NftCustody'])],
   ]);
   const callResults = new Map<string, string>([
-    ['0x0bb18d3f', `0x${'0'.repeat(24)}${String(addresses.entityRegistry).slice(2)}`],
-    ['0xa8b90116', `0x${'0'.repeat(24)}${String(addresses.clauseEvaluator).slice(2)}`],
+    ['0x0bb18d3f', `0x${'0'.repeat(24)}${String(graph.entityRegistry).slice(2)}`],
+    ['0xa8b90116', `0x${'0'.repeat(24)}${String(graph.clauseEvaluator).slice(2)}`],
   ]);
+  const methods = new Set<string>();
   const server = Bun.serve({
-    port: 0,
+    hostname: '127.0.0.1', port: 0,
     fetch: async (request) => {
-      const batch = await request.json() as Array<{ id: number; method: string; params: Array<string | { to?: string; data?: string }> }>;
-      return Response.json(batch.map((entry) => {
+      type RpcRequest = { id: number; method: string; params: Array<string | { data?: string }> };
+      const body = await request.json() as RpcRequest | RpcRequest[];
+      const answer = (entry: RpcRequest) => {
+        methods.add(entry.method);
+        if (entry.method === 'eth_chainId') return { jsonrpc: '2.0', id: entry.id, result: `0x${chainId.toString(16)}` };
         if (entry.method === 'eth_getCode') {
-          const target = String(entry.params[0] || '').toLowerCase();
-          return { jsonrpc: '2.0', id: entry.id, result: codeByAddress.get(target) ?? '0x' };
+          return { jsonrpc: '2.0', id: entry.id, result: codeByAddress.get(String(entry.params[0]).toLowerCase()) ?? '0x' };
         }
         if (entry.method === 'eth_call') {
           const call = entry.params[0] as { data?: string };
-          return { jsonrpc: '2.0', id: entry.id, result: callResults.get(String(call.data || '').toLowerCase()) ?? '0x' };
+          return { jsonrpc: '2.0', id: entry.id, result: callResults.get(String(call.data).toLowerCase()) ?? '0x' };
         }
         return { jsonrpc: '2.0', id: entry.id, error: { message: 'unsupported' } };
-      }));
+      };
+      return Response.json(Array.isArray(body) ? body.map(answer) : answer(body));
     },
   });
+  return { server, url: server.url.href, methods, codeByAddress, callResults };
+}
+
+test('assertCanonicalRpcContractStack resolves canonical Court/EntityRegistry/ClauseEvaluator bytecode and bindings', async () => {
+  const fixture = canonicalRpcFixture('rpc', 1, addresses);
   try {
-    await expect(assertCanonicalRpcContractStack(`http://127.0.0.1:${server.port}`, addresses, 'TEST_CANONICAL')).resolves.toBeUndefined();
+    await expect(assertCanonicalRpcContractStack(fixture.url, addresses, 'TEST_CANONICAL')).resolves.toBeUndefined();
   } finally {
-    await server.stop(true);
+    await fixture.server.stop(true);
   }
 });
+
+test('attach-existing verifies both operator graphs without provisioning, resetting or rewriting either record', async () => {
+  await ensureNativeContractArtifacts();
+  const nativeContracts = { ...addresses, depository: `0x${'aa'.repeat(20)}` };
+  const evm = canonicalRpcFixture('rpc', 1, addresses);
+  const native = canonicalRpcFixture('tron', 728126428, nativeContracts);
+  const dir = mkdtempSync(join(tmpdir(), 'xln-attach-existing-'));
+  const config = { shardJurisdictionsPath: join(dir, 'record.json'), rpcUrls: { 1: evm.url }, rpc2Url: native.url,
+    attachExisting: { primaryKey: 'ethereum-mainnet', nativeKey: 'tron-mainnet' } };
+  const primary = { status: 'active', mode: 'rpc', chainId: 1, entityRegistryDeploymentBlock: 123, contracts: addresses };
+  const secondary = { status: 'active', mode: 'tron', chainId: 728126428, tronFullHost: 'https://unused.invalid',
+    entityRegistryDeploymentBlock: 456, contracts: nativeContracts };
+  const record = JSON.stringify({ jurisdictions: { 'ethereum-mainnet': primary, 'tron-mainnet': secondary } });
+  writeFileSync(config.shardJurisdictionsPath, record);
+  try {
+    expect(readShardJurisdictions(config)).toBe(record);
+    await expect(resetLocalAnvilChains(config)).rejects.toThrow('ATTACH_EXISTING_RESET_FORBIDDEN');
+    expect(() => seedShardJurisdictions(config)).toThrow('ATTACH_EXISTING_SEED_FORBIDDEN');
+    expect(() => syncCanonicalJurisdictionsFromShard(config)).toThrow('ATTACH_EXISTING_SYNC_FORBIDDEN');
+    for (const [fixture, prepare, key, entry] of [
+      [evm, provisionPrimaryRpcJurisdictionStack, 'ethereum-mainnet', primary],
+      [native, deployRpc2JurisdictionStack, 'tron-mainnet', secondary],
+    ] as const) {
+      expect(await prepare(config)).toEqual({ key, chainId: entry.chainId, contracts: entry.contracts,
+        entityRegistryDeploymentBlock: entry.entityRegistryDeploymentBlock, deployed: false });
+      const reversed = { ...config, rpcUrls: { 1: native.url }, rpc2Url: evm.url };
+      await expect(prepare(reversed)).rejects.toThrow('ATTACH_EXISTING_CHAIN_ID_MISMATCH');
+      const verifier = `0x${'66'.repeat(20)}`;
+      const originalVerifierCode = fixture.codeByAddress.get(verifier)!;
+      fixture.codeByAddress.set(verifier, '0x6000');
+      await expect(prepare(config)).rejects.toThrow('ATTACH_EXISTING_CODE_MISMATCH:hankoVerifier');
+      fixture.codeByAddress.set(verifier, originalVerifierCode);
+      fixture.callResults.set('0x0bb18d3f', `0x${'aa'.repeat(32)}`);
+      await expect(prepare(config)).rejects.toThrow('BINDING_MISMATCH');
+      fixture.codeByAddress.clear();
+      await expect(prepare(config)).rejects.toThrow('RPC_CANONICAL_LIBRARY_VALUE_INVALID:HankoVerifier');
+      expect([...fixture.methods].sort()).toEqual(['eth_call', 'eth_chainId', 'eth_getCode']);
+    }
+    expect(readFileSync(config.shardJurisdictionsPath, 'utf8')).toBe(record);
+    writeFileSync(config.shardJurisdictionsPath, JSON.stringify({ jurisdictions: {
+      'ethereum-mainnet': primary, 'tron-mainnet': { ...secondary, status: 'pending' },
+    } }));
+    await expect(provisionPrimaryRpcJurisdictionStack(config)).rejects.toThrow('ATTACH_EXISTING_JURISDICTION_PAIR_INVALID');
+    await expect(deployRpc2JurisdictionStack(config)).rejects.toThrow('ATTACH_EXISTING_JURISDICTION_PAIR_INVALID');
+  } finally {
+    await Promise.all([evm.server.stop(true), native.server.stop(true)]);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 180_000);

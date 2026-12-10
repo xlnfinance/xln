@@ -1453,6 +1453,7 @@ const {
 });
 
 const runReset = async (options: OrchestratorResetOptions = configuredResetOptions): Promise<void> => {
+  if (jurisdictionsConfig.attachExisting) throw new Error('ATTACH_EXISTING_RESET_FORBIDDEN');
   if (options.enableMarketMaker && !configuredResetOptions.enableMarketMaker) {
     throw new Error('RESET_MARKET_MAKER_NOT_CONFIGURED');
   }
