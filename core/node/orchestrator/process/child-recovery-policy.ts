@@ -47,7 +47,10 @@ export const shouldCaptureUnexpectedChildExit = (
   controlledStop: boolean,
   orchestratorShuttingDown: boolean,
   isCurrentProcess: boolean,
-): boolean => isCurrentProcess && !controlledStop && !orchestratorShuttingDown;
+): boolean =>
+  isCurrentProcess === true &&
+  controlledStop === false &&
+  orchestratorShuttingDown === false;
 
 export const selectChildFailureReason = (
   recentStderr: readonly string[],
@@ -67,47 +70,77 @@ export const selectChildFailureReason = (
   // `_WARN__MESH_HUB_` instead of `${name}_UNEXPECTED_EXIT`.
   const isNoise = (line: string): boolean => /^\[(?:WARN|INFO|DEBUG)\]/i.test(line.trim());
   const isMeaningful = (line: string): boolean => !isNoise(line) && (hasStableCode(line) || hasCriticalMessage(line));
+  const toStringLines = (lines: readonly string[]): string[] => {
+    if (!Array.isArray(lines)) return [];
+    const out: string[] = [];
+    for (let i = 0; i < lines.length; i += 1) {
+      if (i in lines && typeof lines[i] === 'string') out.push(lines[i]!);
+    }
+    return out;
+  };
+  const stderrLines = toStringLines(recentStderr);
+  const stdoutLines = toStringLines(recentStdout);
   const lastNonNoise = (lines: readonly string[]): string | undefined =>
     [...lines].reverse().find(line => line.trim().length > 0 && !isNoise(line));
   // Ordinary stdout describes progress, not why a process exited. Keep its
   // explicit failure evidence above, but otherwise report the actual exit.
   return (
-    [...recentStderr].reverse().find(isMeaningful) ??
-    [...recentStdout].reverse().find(isMeaningful) ??
-    lastNonNoise(recentStderr) ??
+    [...stderrLines].reverse().find(isMeaningful) ??
+    [...stdoutLines].reverse().find(isMeaningful) ??
+    lastNonNoise(stderrLines) ??
     defaultValue
   );
 };
 
-const recentFailureHistory = (history: ChildFailureHistory, nowMs: number): Record<string, number[]> =>
-  Object.fromEntries(
-    Object.entries(history)
-      .map(
-        ([fingerprint, times]) =>
-          [fingerprint, times.filter(at => nowMs - at < IDENTICAL_CHILD_FAILURE_WINDOW_MS)] as const,
-      )
-      .filter(([, times]) => times.length > 0),
-  );
+const recentFailureHistory = (history: ChildFailureHistory, nowMs: number): Record<string, number[]> => {
+  const safeHistory = history && typeof history === 'object' && !Array.isArray(history) ? history : {};
+  const result: Record<string, number[]> = Object.create(null);
+  for (const [fingerprint, rawTimes] of Object.entries(safeHistory)) {
+    if (!Array.isArray(rawTimes)) continue;
+    const kept: number[] = [];
+    for (let i = 0; i < rawTimes.length; i += 1) {
+      if (!(i in rawTimes)) continue;
+      const at = rawTimes[i];
+      if (
+        typeof at === 'number' &&
+        Number.isFinite(at) &&
+        at <= nowMs &&
+        nowMs - at < IDENTICAL_CHILD_FAILURE_WINDOW_MS
+      ) {
+        kept.push(at);
+      }
+    }
+    if (kept.length > 0) result[fingerprint] = kept;
+  }
+  return result;
+};
 
 export const decideChildFailure = (
   counts: ChildFailureHistory,
   observation: ChildFailureObservation,
   nowMs: number = Date.now(),
 ): ChildFailureDecision => {
-  const reasonCode = stableReasonCode(observation.reason);
+  if (typeof nowMs !== 'number' || !Number.isFinite(nowMs) || nowMs < 0) {
+    throw new Error('CHILD_RECOVERY_INVALID_NOW_MS');
+  }
+  const safeReason = typeof observation?.reason === 'string' ? observation.reason : '';
+  const reasonCode = stableReasonCode(safeReason);
+  const safeCode = typeof observation?.code === 'number' && Number.isFinite(observation.code) ? String(observation.code) : 'null';
+  const safeSignal = typeof observation?.signal === 'string' ? observation.signal : 'null';
   const identity = [
-    observation.role,
-    observation.name,
-    `code=${String(observation.code)}`,
-    `signal=${String(observation.signal)}`,
+    typeof observation?.role === 'string' ? observation.role : 'unknown',
+    typeof observation?.name === 'string' ? observation.name : 'unknown',
+    `code=${safeCode}`,
+    `signal=${safeSignal}`,
     `reason=${reasonCode}`,
   ].join(':');
   const fingerprint = createHash('sha256').update(identity).digest('hex');
   const recent = recentFailureHistory(counts, nowMs);
-  const failureTimes = [...(recent[fingerprint] ?? []), nowMs];
+  const prior = Object.prototype.hasOwnProperty.call(recent, fingerprint) ? recent[fingerprint]! : [];
+  const failureTimes = [...prior, nowMs];
   const count = failureTimes.length;
   const terminalBootstrapFailure = isTerminalBootstrapFailureReasonCode(reasonCode);
-  const runtimeLoopFatal = isRuntimeLoopFatalReason(observation.reason);
+  const runtimeLoopFatal = isRuntimeLoopFatalReason(safeReason);
   return {
     // A Runtime fatal must exit the broken child, but the first occurrence is
     // not evidence that the durable checkpoint is poisoned. Recover it
