@@ -184,6 +184,27 @@ Run this command on its own. It exits before the orchestrator starts its runtime
 
   **[open]** Not executed against real RPCs for this revision.
 
+### Local EVM gas measurements
+
+The canonical deployment and timed exit fixtures produced these successful receipts on chain 31337
+at source `161a5b046daad0fdc50ade253af1c81a9d5761be` with synthetic assets and a 1-of-1 Foundation.
+Deployments used Hardhat 3.20.0 / EDR 0.23.0 (Osaka). Exits used Anvil 1.10.1 (Bpo1), one-second
+blocks and a ten-second dispute window. Each exit began on a fresh chain.
+
+| Measured operations | Transactions | Gas used |
+|---|---:|---:|
+| Eight CREATEs, Registry binding and two external-token listings | 11 | 23,276,017 |
+| Eight CREATEs, binding, test USDT CREATE and its listing | 11 | 23,668,787 |
+| Secured exit including approval, deposit, settlement and collateral funding | 7 | 1,134,910 |
+| Unsecured claim of 150 token base units, including the same preparation | 7 | 1,338,438 |
+| Secured dispute start, finalization and withdrawal alone | 3 | 552,062 |
+| Unsecured dispute start, finalization and withdrawal alone | 3 | 755,590 |
+
+The externally supplied tokens were created before measurement. The unsecured exit collected 100
+base units and recorded 50 as debt. Actual fees are the sum of each receipt's `gasUsed` times
+`effectiveGasPrice`. Quote each unsigned transaction on the intended chain before funding a signer.
+[Per-transaction gas, local fees and fixture settings](../evidence/local-evm-gas-161a5b046.json)
+
 ### 3. Signing authority
 
 - Owner decision (2026-10-10): the owner signs Ethereum/TRON deployment transactions and approves exact

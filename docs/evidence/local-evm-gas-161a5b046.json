@@ -1,0 +1,96 @@
+{
+  "sourceCommit": "161a5b046daad0fdc50ade253af1c81a9d5761be",
+  "capturedOn": "2026-12-10",
+  "chainId": 31337,
+  "funds": "synthetic",
+  "graphPatchSha256": "0106af56ccb2ddcc40db12984b710cf4b49002e353d587849425fdb755f80a42",
+  "observerPatchSha256": "7700eb342146639d34e137e2334c3e40bbeb28a3b0f1670dfb579888fad1ee92",
+  "software": {"hardhat":"3.20.0","edr":"0.23.0","anvil":"1.10.1-Homebrew","anvilCommit":"7c15a1dd0ca75f2b4d6d7961ac55aacbe5cf6378","node":"26.13.1","bun":"1.4.3","ethers":"6.17.0","solc":"0.8.37","evmVersion":"osaka","viaIR":true,"optimizerRuns":1,"appendCBOR":false},
+  "columns": ["step","blockNumber","transactionHash","gasUsed","effectiveGasPriceWei"],
+  "scenarios": {
+    "deploy-two-assets": {
+      "node": "Hardhat EDR",
+      "hardfork": "osaka",
+      "blockGasLimit": 300000000,
+      "receiptSum": {"gasUsed":23276017,"feeWei":"34120014145672950"},
+      "receipts": [
+        ["Court",3,"0x04a9f56569a0b692a471a47451d440545210497b8b3173b31d07fbcb6f06aa9c",5262464,"1670591395"],
+        ["HankoVerifier",4,"0xb316d1cb11dc12f02736bf957d5d3c9c0a14dbfc1dc52d3fa138544f97174605",1188251,"1589708274"],
+        ["EntityRegistry",5,"0x029fb1ae4c60f3dbc967483f73c9db533aa4636318e91f349aa525cc62764fc1",5721498,"1516578675"],
+        ["ClauseEvaluator",6,"0x14cf99a44b9643b621ab6896e54a628a490db5852c6b6981151e32acf479ead9",1929561,"1454469344"],
+        ["DepositoryBounds",7,"0xa2f943666db7c9d72f42c16a82420f32fbf1efd162000e29a93c9e164e7b7c5b",2187476,"1398391448"],
+        ["HashLadderRegistry",8,"0xaa010d0f0d51d97cd110ecf98e6fed31ebcffeedde388c35e3f67ccfeec98a6c",326764,"1349318744"],
+        ["NftCustody",9,"0xf522fbe92d47037374b1f9d2d5699c59a3976aa37d3525de433974ad6a4ecd1c",962957,"1305749022"],
+        ["Depository",10,"0x18fdf5f4248e524f5929e936b0ff90b6353a1766e77805dc12da968b3004c287",5321272,"1267775747"],
+        ["bindShareDepository",11,"0xb6f8f282d250de318c0824760f154e34c4c2abc43ba3baebd874e0a8fbb2f694",94904,"1235491202"],
+        ["list-USDT",12,"0xfd6bacb04f20a895d7d27bf8bfbddd48447d65f481fbe2b9caadbc0c501c393e",148991,"1206073426"],
+        ["list-WETH",13,"0x565bcb8556fa913fddc29863076218c56d816d0b94dbc5bb81ccc1a6067f5a25",131879,"1180339834"]
+      ]
+    },
+    "deploy-test-stable": {
+      "node": "Hardhat EDR",
+      "hardfork": "osaka",
+      "blockGasLimit": 300000000,
+      "receiptSum": {"gasUsed":23668787,"feeWei":"37923280336220240"},
+      "receipts": [
+        ["Court",1,"0xcbd5b9bf07562c006d3ef151b069b0b730239f1fed0c130bc8d17d024ff386e8",5262464,"1875000000"],
+        ["HankoVerifier",2,"0x9bfa1f0afaa9e8ebfedb73537698052f5372ae438c3f04396ff3bc9359b7a058",1188251,"1769462214"],
+        ["EntityRegistry",3,"0x592ac9b90da7b440f86579d0aa8903bd6801c5710501eb93f9b423bfaa5b2f65",5721498,"1674041366"],
+        ["ClauseEvaluator",4,"0xb48c754561f85425046675479be585bf9eb2e1a5c1b2e5ed6159abadd6e79518",1929561,"1592999968"],
+        ["DepositoryBounds",5,"0xd132a74dff114f60102c68119d113911ca13dac24fa6d020ec81ce40b6901785",2187476,"1519828497"],
+        ["HashLadderRegistry",6,"0xfa1baeb9d7bb90495a93cf2d8c9175d8d630fa2c1d2cf6223fda1041cf290673",326764,"1455797529"],
+        ["NftCustody",7,"0xaf82ff2382fcf20f25f2a7a9026c6fd1dbb705e8d600d5dd37efed7aba6a10d2",962957,"1398946954"],
+        ["Depository",8,"0xa2a486dfb915669df5847d5c7edd28999e30860df4983777241c31be622d1e72",5321224,"1349398726"],
+        ["bindShareDepository",9,"0x5130b86a9ba4348d2454151123bd25306f1bccbf1fffd16e08cb26025a35c6ac",94904,"1307273243"],
+        ["ERC20Mock",10,"0x8e4e3f9f22f7f352a72a715d7f8b2119340f33d0816f18d8fbb9509ce158e689",524721,"1268888389"],
+        ["list-USDT",11,"0xeedcf97a92af2deda384a145e6e0ce465a6add249704532c4bb4516c9c91f829",148967,"1235394917"]
+      ]
+    },
+    "exit-secured": {
+      "node": "Anvil",
+      "blockGasLimit": 30000000,
+      "collectedUnsecured": "0",
+      "counterpartyReserve": "100",
+      "finalCollateral": "0",
+      "fundedCollateral": "850",
+      "hardfork": "Bpo1",
+      "ownerReserve": "850",
+      "remainingDebt": "0",
+      "receiptSum": {"gasUsed":1134910,"feeWei":"1251590365897979"},
+      "exitOnlySteps": ["disputeStart","disputeFinalize","withdrawal"],
+      "exitOnlySum": {"gasUsed":552062,"feeWei":"566539764151733"},
+      "receipts": [
+        ["approve",12,"0x0a462bc457261d3e5a1c7a000c884ff06512a8cd7b0adaab011ba899bffd08a0",46269,"1287128963"],
+        ["deposit",13,"0xe3e7d4c8783b70d9b395a14142a9a2bf1d99b4ce90942c86bc5b3031d70ab138",181516,"1251348553"],
+        ["settlement",17,"0x03e9ddfa57c7ec169e301f6c46707900d7f5dfd82e152363604967daef814602",205484,"1147590612"],
+        ["collateralFunding",21,"0x81a5329b47352d4dc259b82fa9e1273d978d5103fdcd1e71174f42bb25a1bbbd",149579,"1086684217"],
+        ["disputeStart",25,"0x8b1c64fa54ce3574b0da2ecbf5b2a0147446a9622a5aa50a9fd5821de5ab1bd0",239355,"1050885085"],
+        ["disputeFinalize",38,"0x7871fd7ec9aa95f7ada792cde9a069477815b9187121677ba9a9bc67c81933a1",174575,"1008988438"],
+        ["withdrawal",42,"0xd00e28e98af81fb11c6b03d33487c6942e403ea4a8bda4e1c0d0c524200f8200",138132,"1005277619"]
+      ]
+    },
+    "exit-unsecured": {
+      "node": "Anvil",
+      "blockGasLimit": 30000000,
+      "collectedUnsecured": "100",
+      "counterpartyReserve": "0",
+      "finalCollateral": "0",
+      "fundedCollateral": "850",
+      "hardfork": "Bpo1",
+      "ownerReserve": "950",
+      "remainingDebt": "50",
+      "receiptSum": {"gasUsed":1338438,"feeWei":"1422238395097129"},
+      "exitOnlySteps": ["disputeStart","disputeFinalize","withdrawal"],
+      "exitOnlySum": {"gasUsed":755590,"feeWei":"766537492267992"},
+      "receipts": [
+        ["approve",12,"0x0a462bc457261d3e5a1c7a000c884ff06512a8cd7b0adaab011ba899bffd08a0",46269,"1287128963"],
+        ["deposit",16,"0xbd3050aefa52ca5241c82ce3c36a3ac144a64071c81f13dc6c0ebeb6cc9d081b",181516,"1168383894"],
+        ["settlement",20,"0x1028e52ceef946885313f7f11315ee55c838319e276e4aacb125448a100c5fd2",205484,"1098874180"],
+        ["collateralFunding",24,"0x60388c47c608b55819f12c394eda0975615466f6d129d6005a4f1bb2f9a9b30c",149579,"1058071654"],
+        ["disputeStart",28,"0x57c80bf23771aeeeb0cd964305fe4c096e157e7b1f0964a8443ce8507031839b",240139,"1034089032"],
+        ["disputeFinalize",41,"0xafdfa310c6ef7254e8f168f6db12715a8a19d0eed5fa5a2fdc311790c113d8c8",377319,"1006021596"],
+        ["withdrawal",45,"0xd9bb28e93e62e3e6f9664deb0b96e9e00339ee628768b72a98d8f1b2a9af80e7",138132,"1003542435"]
+      ]
+    }
+  }
+}
