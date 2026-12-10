@@ -28,8 +28,26 @@ const jRangeBody = (data: JRangeBody): JRangeBody => ({
   blocks: data.blocks,
 });
 
-const jRangeTxs = (txs: readonly EntityTx[]): Array<Extract<EntityTx, { type: 'j_event' }>> =>
-  txs.filter((tx): tx is Extract<EntityTx, { type: 'j_event' }> => tx.type === 'j_event');
+const safeErrorValue = (value: unknown): string => {
+  if (typeof value === 'symbol') return value.toString();
+  try {
+    return String(value);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+};
+
+const jRangeTxs = (txs: readonly EntityTx[]): Array<Extract<EntityTx, { type: 'j_event' }>> => {
+  if (!Array.isArray(txs)) throw new Error('J_RANGE_FRAME_TXS_INVALID');
+  const out: Array<Extract<EntityTx, { type: 'j_event' }>> = [];
+  for (let index = 0; index < txs.length; index += 1) {
+    if (!(index in txs)) throw new Error(`J_RANGE_FRAME_TX_SPARSE:${index}`);
+    const tx = txs[index];
+    if (!tx || typeof tx !== 'object') throw new Error(`J_RANGE_FRAME_TX_INVALID:${index}`);
+    if (tx.type === 'j_event') out.push(tx as Extract<EntityTx, { type: 'j_event' }>);
+  }
+  return out;
+};
 
 /** Body-only measurement is exposed for boundary tests and pre-sign analysis. */
 export const canonicalJRangeBodiesByteLength = (ranges: readonly JRangeBody[]): number =>
@@ -50,19 +68,28 @@ export const canonicalEntityFrameJRangePayloadByteLength = (txs: readonly Entity
   canonicalJEventDataPayloadByteLength(jRangeTxs(txs).map(tx => tx.data));
 
 const assertValidRangeSpan = (range: JRangeBody): void => {
-  const baseHeight = Number(range.baseHeight);
-  const scannedThroughHeight = Number(range.scannedThroughHeight);
-  if (!Number.isSafeInteger(baseHeight) || baseHeight < 0) {
-    throw new Error(`J_RANGE_FRAME_BASE_HEIGHT_INVALID:${String(range.baseHeight)}`);
+  if (!range || typeof range !== 'object') {
+    throw new Error('J_RANGE_FRAME_RANGE_INVALID');
   }
-  if (!Number.isSafeInteger(scannedThroughHeight) || scannedThroughHeight <= baseHeight) {
-    throw new Error(`J_RANGE_FRAME_SCANNED_HEIGHT_INVALID:${String(range.scannedThroughHeight)}`);
+  const baseHeight = range.baseHeight;
+  const scannedThroughHeight = range.scannedThroughHeight;
+  if (typeof baseHeight !== 'number' || !Number.isSafeInteger(baseHeight) || baseHeight < 0) {
+    throw new Error(`J_RANGE_FRAME_BASE_HEIGHT_INVALID:${safeErrorValue(baseHeight)}`);
+  }
+  if (
+    typeof scannedThroughHeight !== 'number' ||
+    !Number.isSafeInteger(scannedThroughHeight) ||
+    scannedThroughHeight <= baseHeight
+  ) {
+    throw new Error(`J_RANGE_FRAME_SCANNED_HEIGHT_INVALID:${safeErrorValue(scannedThroughHeight)}`);
   }
 };
 
 const assertValidRangeSpans = (ranges: readonly JRangeBody[]): void => {
-  for (const range of ranges) {
-    assertValidRangeSpan(range);
+  if (!Array.isArray(ranges)) throw new Error('J_RANGE_FRAME_RANGES_INVALID');
+  for (let index = 0; index < ranges.length; index += 1) {
+    if (!(index in ranges)) throw new Error(`J_RANGE_FRAME_RANGE_SPARSE:${index}`);
+    assertValidRangeSpan(ranges[index] as JRangeBody);
   }
 };
 
@@ -92,14 +119,30 @@ export const getJRangeClaimsProposableBudgetError = (
   proposerSignerIds: readonly string[],
 ): string | null => {
   assertValidRangeSpans(claims);
-  if (proposerSignerIds.length === 0) throw new Error('J_RANGE_FRAME_PROPOSER_SET_EMPTY');
+  if (!Array.isArray(proposerSignerIds) || proposerSignerIds.length === 0) {
+    throw new Error('J_RANGE_FRAME_PROPOSER_SET_EMPTY');
+  }
   // Only `from` varies by proposer. Select its largest exact canonical string
   // once; re-encoding a near-10-MiB body for every validator is avoidable DoS.
   const signerByteLength = (signerId: string): number =>
     encodeCanonicalConsensusBytes(signerId.trim().toLowerCase()).byteLength;
-  const longestSigner = proposerSignerIds.reduce((selected, candidate) =>
-    signerByteLength(candidate) > signerByteLength(selected) ? candidate : selected,
-  );
+  let longestSigner: string | undefined;
+  let longestSignerBytes = -1;
+  for (let index = 0; index < proposerSignerIds.length; index += 1) {
+    if (!(index in proposerSignerIds)) {
+      throw new Error(`J_RANGE_FRAME_PROPOSER_SPARSE:${index}`);
+    }
+    const candidate = proposerSignerIds[index];
+    if (typeof candidate !== 'string' || candidate.trim().length === 0) {
+      throw new Error(`J_RANGE_FRAME_PROPOSER_INVALID:${index}`);
+    }
+    const candidateBytes = signerByteLength(candidate);
+    if (candidateBytes > longestSignerBytes) {
+      longestSigner = candidate;
+      longestSignerBytes = candidateBytes;
+    }
+  }
+  if (longestSigner === undefined) throw new Error('J_RANGE_FRAME_PROPOSER_SET_EMPTY');
   const maxByteLength = canonicalJEventDataPayloadByteLength(
     claims.map(claim => signedRangeCandidate(claim, longestSigner)),
   );
@@ -135,7 +178,11 @@ export const selectEntityTxsWithinJRangeBudget = (txs: readonly EntityTx[]): JRa
   let deferTransactionSuffix = false;
   let deferredJRangeCount = 0;
 
-  for (const tx of txs) {
+  if (!Array.isArray(txs)) throw new Error('J_RANGE_FRAME_TXS_INVALID');
+  for (let index = 0; index < txs.length; index += 1) {
+    if (!(index in txs)) throw new Error(`J_RANGE_FRAME_TX_SPARSE:${index}`);
+    const tx = txs[index];
+    if (!tx || typeof tx !== 'object') throw new Error(`J_RANGE_FRAME_TX_INVALID:${index}`);
     if (deferTransactionSuffix) {
       if (tx.type === 'j_event') deferredJRangeCount += 1;
       continue;
