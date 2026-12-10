@@ -30,8 +30,19 @@ export type MmTwoSidedQuote = Readonly<{
   skewBps: bigint;
 }>;
 
+const formatInvalid = (value: unknown): string => {
+  if (typeof value === 'symbol') return value.toString();
+  try {
+    return String(value);
+  } catch {
+    return '[unprintable]';
+  }
+};
+
 const assertPositive = (value: bigint, code: string): void => {
-  if (value <= 0n) throw new Error(`${code}:${value.toString()}`);
+  if (typeof value !== 'bigint' || value <= 0n) {
+    throw new Error(`${code}:${formatInvalid(value)}`);
+  }
 };
 
 const clampBigInt = (value: bigint, min: bigint, max: bigint): bigint =>
@@ -42,14 +53,20 @@ const clampBigInt = (value: bigint, min: bigint, max: bigint): bigint =>
  * hard one-sided pause when inventory exceeds `maxInventoryMinor`.
  */
 export const computeTwoSidedQuote = (policy: MmQuotePolicy): MmTwoSidedQuote => {
+  if (!policy || typeof policy !== 'object') {
+    throw new Error('XLN_MM_POLICY_INVALID');
+  }
   assertPositive(policy.midPriceTicks, 'XLN_MM_MID_PRICE_INVALID');
   assertPositive(policy.maxInventoryMinor, 'XLN_MM_MAX_INVENTORY_INVALID');
   assertPositive(policy.quoteSizeMinor, 'XLN_MM_QUOTE_SIZE_INVALID');
-  if (policy.halfSpreadBps < 1n || policy.halfSpreadBps > 5_000n) {
-    throw new Error(`XLN_MM_HALF_SPREAD_INVALID:${policy.halfSpreadBps.toString()}`);
+  if (typeof policy.halfSpreadBps !== 'bigint' || policy.halfSpreadBps < 1n || policy.halfSpreadBps > 5_000n) {
+    throw new Error(`XLN_MM_HALF_SPREAD_INVALID:${formatInvalid(policy.halfSpreadBps)}`);
   }
-  if (policy.maxSkewBps < 0n || policy.maxSkewBps > 5_000n) {
-    throw new Error(`XLN_MM_MAX_SKEW_INVALID:${policy.maxSkewBps.toString()}`);
+  if (typeof policy.maxSkewBps !== 'bigint' || policy.maxSkewBps < 0n || policy.maxSkewBps > 5_000n) {
+    throw new Error(`XLN_MM_MAX_SKEW_INVALID:${formatInvalid(policy.maxSkewBps)}`);
+  }
+  if (typeof policy.inventoryMinor !== 'bigint') {
+    throw new Error(`XLN_MM_INVENTORY_INVALID:${formatInvalid(policy.inventoryMinor)}`);
   }
 
   const rawSkew = (policy.inventoryMinor * policy.maxSkewBps) / policy.maxInventoryMinor;
