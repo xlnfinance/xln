@@ -8,6 +8,7 @@ const {
   buildFoundationTokenListing,
   foundationEntityId,
   parseFoundationBoardSpec,
+  preflightFoundationListingAuth,
   resolveInitialFoundationBoard,
 } = require('./foundation-hanko.cjs');
 const { broadcastTronTransaction } = require('../../core/jurisdiction/adapter/operations/tron-broadcast.ts');
@@ -455,11 +456,17 @@ const deployTron = async (chain, options) => {
   }
 
   const privateKey = requireHexPrivateKey();
-  if (!options.skipCompile) run('bun', ['scripts/compile-tron.cjs', '--all', '--quiet']);
   const tronWeb = new TronWeb({
     ...tronWebConnection(chain),
     privateKey,
   });
+  const foundationRecipient = tronWeb.defaultAddress.base58;
+  const { ethers: tronBoardEthers } = require('ethers');
+  const recipientEvm = tronAddressInfo(tronWeb, foundationRecipient).evm;
+  const tronBoardSpec = parseFoundationBoardSpec(tronBoardEthers, recipientEvm);
+  const initialFoundationBoard = resolveInitialFoundationBoard(tronBoardEthers, recipientEvm, tronBoardSpec);
+  preflightFoundationListingAuth(tronBoardEthers, chain.chainId, [usdt.evm, wrapped.evm], tronBoardSpec, privateKey);
+  if (!options.skipCompile) run('bun', ['scripts/compile-tron.cjs', '--all', '--quiet']);
   const deploy = (name, parameters = [], libraries = {}) =>
     deployTronContract(tronWeb, name, parameters, libraries, options.preparedTransactions?.[name]);
 
@@ -471,16 +478,6 @@ const deployTron = async (chain, options) => {
         name => deploy(name),
       ),
     );
-  const foundationRecipient = tronWeb.defaultAddress.base58;
-  const { ethers: tronBoardEthers } = require('ethers');
-  const tronBoardSpec = parseFoundationBoardSpec(
-    tronBoardEthers,
-    tronAddressInfo(tronWeb, foundationRecipient).evm,
-  );
-  const initialFoundationBoard = resolveInitialFoundationBoard(
-    tronBoardEthers,
-    tronAddressInfo(tronWeb, foundationRecipient).evm,
-  );
   const entityRegistry = await deploy(
     'EntityRegistry',
     [foundationRecipient, initialFoundationBoard],

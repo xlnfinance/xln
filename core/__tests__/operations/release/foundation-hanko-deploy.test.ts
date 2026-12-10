@@ -26,3 +26,58 @@ test('deployment Foundation token listing uses the canonical four-field Hanko en
     ethers.zeroPadValue('0x01', 32), listing.actionHash, `0x${privateKey}`,
   ));
 });
+
+test('native deployment rejects invalid Foundation authority before requesting any transaction', async () => {
+  const requests: string[] = [];
+  const node = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const url = new URL(request.url);
+      requests.push(url.pathname);
+      if (url.pathname === '/jsonrpc') {
+        const call = await request.json();
+        if (call.method === 'eth_chainId') return Response.json({ jsonrpc: '2.0', id: call.id, result: '0xcd8690dc' });
+      }
+      if (url.pathname === '/wallet/getcontract') {
+        const address = url.searchParams.get('value') ?? (await request.json()).value;
+        return Response.json({ contract_address: address, bytecode: '6000' });
+      }
+      if (url.pathname === '/wallet/triggerconstantcontract') {
+        return Response.json({ result: { result: true }, constant_result: ['6'.padStart(64, '0')] });
+      }
+      return new Response('Unexpected native request', { status: 400 });
+    },
+  });
+  const entry = `
+    const matrix = require('./jurisdictions/scripts/deploy-chain-matrix.cjs');
+    await matrix.deployTron(matrix.profiles.testnet.tron, { skipCompile: true });
+  `;
+  const board = { entityIds: ['0x2000000000000000000000000000000000000002'], votingPowers: [1], votingThreshold: 1 };
+  try {
+    for (const [config, reason] of [
+      [JSON.stringify({ ...board, votingThreshold: 2 }), 'FOUNDATION_BOARD_THRESHOLD_UNREACHABLE'],
+      [JSON.stringify(board), 'FOUNDATION_SIGNER_QUORUM_NOT_MET'],
+    ] as const) {
+      requests.length = 0;
+      const child = Bun.spawn([process.execPath, '-e', entry], {
+        env: {
+          PATH: process.env.PATH,
+          TRON_NILE_RPC: node.url.origin,
+          TRON_NILE_FULL_HOST: node.url.origin,
+          DEPLOYER_PRIVATE_KEY: '11'.repeat(32),
+          XLN_FOUNDATION_BOARD_JSON: config,
+        },
+        stdout: 'ignore',
+        stderr: 'pipe',
+      });
+      const [status, error] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+      expect(status).not.toBe(0);
+      expect(error).toContain(reason);
+      expect(requests).toEqual(['/jsonrpc', '/wallet/getcontract', '/wallet/triggerconstantcontract',
+        '/wallet/getcontract', '/wallet/triggerconstantcontract']);
+    }
+  } finally {
+    node.stop(true);
+  }
+});
