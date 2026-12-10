@@ -8,9 +8,15 @@ import { Buffer } from '../../../support/platform-crypto';
  */
 export const KEY_BOUNDED_VALUE_CHUNK = 0x11;
 
+const formatInvalidValue = (value: unknown): string => {
+  if (typeof value === 'symbol') return value.toString();
+  if (typeof value === 'object' && value !== null) return Object.prototype.toString.call(value);
+  return String(value);
+};
+
 const boundedOwnerLengthBytes = (ownerKeyLength: number): Buffer => {
   if (!Number.isSafeInteger(ownerKeyLength) || ownerKeyLength < 1 || ownerKeyLength > 0xffff) {
-    throw new Error(`STORAGE_BOUNDED_OWNER_KEY_BYTES_INVALID:${ownerKeyLength}`);
+    throw new Error(`STORAGE_BOUNDED_OWNER_KEY_BYTES_INVALID:${formatInvalidValue(ownerKeyLength)}`);
   }
   const length = Buffer.allocUnsafe(2);
   length.writeUInt16BE(ownerKeyLength);
@@ -25,8 +31,11 @@ const keyBoundedValueChunkPrefix = (ownerKey: Buffer): Buffer =>
   ]);
 
 export const keyBoundedValueChunk = (ownerKey: Buffer, chunkIndex: number): Buffer => {
+  if (!Buffer.isBuffer(ownerKey)) {
+    throw new Error(`STORAGE_BOUNDED_OWNER_KEY_BYTES_INVALID:${formatInvalidValue(ownerKey)}`);
+  }
   if (!Number.isSafeInteger(chunkIndex) || chunkIndex < 0 || chunkIndex > 0xffff_ffff) {
-    throw new Error(`STORAGE_BOUNDED_CHUNK_INDEX_INVALID:${String(chunkIndex)}`);
+    throw new Error(`STORAGE_BOUNDED_CHUNK_INDEX_INVALID:${formatInvalidValue(chunkIndex)}`);
   }
   const index = Buffer.allocUnsafe(4);
   index.writeUInt32BE(chunkIndex);
@@ -36,6 +45,9 @@ export const keyBoundedValueChunk = (ownerKey: Buffer, chunkIndex: number): Buff
 export const parseBoundedValueChunkKey = (
   key: Buffer,
 ): Readonly<{ ownerKey: Buffer; chunkIndex: number }> => {
+  if (!Buffer.isBuffer(key)) {
+    throw new Error(`STORAGE_BOUNDED_CHUNK_KEY_INVALID:${formatInvalidValue(key)}`);
+  }
   const ownerKeyLength = key.byteLength >= 3 ? key.readUInt16BE(1) : 0;
   if (key[0] !== KEY_BOUNDED_VALUE_CHUNK || ownerKeyLength < 1 || key.byteLength !== ownerKeyLength + 7) {
     throw new Error(`STORAGE_BOUNDED_CHUNK_KEY_INVALID:${key.toString('hex')}`);
@@ -60,7 +72,7 @@ export const keyBoundedValueChunkOwnerRange = (
     !Number.isSafeInteger(firstOwnerTag) || !Number.isSafeInteger(lastOwnerTag) ||
     firstOwnerTag < 0 || lastOwnerTag < firstOwnerTag || lastOwnerTag >= 0xff
   ) {
-    throw new Error(`STORAGE_BOUNDED_OWNER_TAG_RANGE_INVALID:${firstOwnerTag}:${lastOwnerTag}`);
+    throw new Error(`STORAGE_BOUNDED_OWNER_TAG_RANGE_INVALID:${formatInvalidValue(firstOwnerTag)}:${formatInvalidValue(lastOwnerTag)}`);
   }
   const prefix = Buffer.concat([
     Buffer.from([KEY_BOUNDED_VALUE_CHUNK]),
