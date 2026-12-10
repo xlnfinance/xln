@@ -146,6 +146,23 @@ treats it as value-bearing (the conservative direction).
 the Tron Virtual Machine. Native TRON proof comes from `scripts/tron/native-stand.ts` (a real local java-tron
 node) and Nile, never from `31337/31338`. **[open]** No mainnet or native-TRON-mainnet transaction exists.
 
+### Operator jurisdiction preflight
+
+Run from a checkout with the canonical EVM and TVM build artifacts available:
+
+```bash
+bun core/node/orchestrator/orchestrator.ts --preflight-jurisdictions /path/to/operator-jurisdictions.json
+```
+
+Supply one active `mode: "rpc"` entry and one active `mode: "tron"` entry with their chain IDs,
+canonical contract addresses, declared registry deployment heights and absolute JSON-RPC URLs.
+The TRON record also needs explicit `tronFullHost` and `tronSolidityHost` REST URLs. Use HTTPS
+for external endpoints. The CLI reads each chain ID, contract code and Depository bindings. It
+checks the solidified TRON header against the FullNode and JSON-RPC at that height. On success it
+prints the input file's SHA-256, both checked bindings, the solidified header, and
+`activation: "not_started"`. The declared deployment heights are not historical proofs.
+Run this command on its own. It exits before the orchestrator starts its runtime services.
+
 ### 2. Deploy surfaces
 
 - `bun run deploy:mainnet` = `deploy-platform.sh --remote root@xln.finance --push --frontend --mainnet --code-only`.

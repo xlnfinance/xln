@@ -23,7 +23,12 @@ import {
   type PrimaryHubJurisdiction,
 } from './jurisdiction-select';
 
-type AttachExistingJurisdictions = Readonly<{ primaryKey: string; nativeKey: string }>;
+type AttachExistingJurisdictions = Readonly<{
+  primaryKey: string;
+  nativeKey: string;
+  /** Preflight binds both checks and the reported digest to these exact bytes. */
+  recordText?: string;
+}>;
 
 export type OrchestratorJurisdictionsConfig = {
   shardJurisdictionsPath: string;
@@ -484,7 +489,7 @@ async function attachExistingRpcStack(
   keys: AttachExistingJurisdictions,
   mode: 'rpc' | 'tron',
 ): Promise<PrimaryRpcProvisionResult> {
-  const raw = readFileSync(config.shardJurisdictionsPath, 'utf8');
+  const raw = keys.recordText ?? readFileSync(config.shardJurisdictionsPath, 'utf8');
   const records = parseShardJurisdictions(raw, 'ATTACH_EXISTING').jurisdictions;
   const primary = records?.[keys.primaryKey];
   const native = records?.[keys.nativeKey];

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { safeStringify } from '../../../protocol/serialization';
@@ -94,7 +95,8 @@ test('contract readiness reports absent addresses without issuing invalid RPC ca
   ]);
 });
 
-function canonicalRpcFixture(mode: 'rpc' | 'tron', chainId: number, graph: RpcContractAddresses) {
+function canonicalRpcFixture(mode: 'rpc' | 'tron', chainId: number, graph: RpcContractAddresses,
+  blockAt?: (height: string) => unknown) {
   const root = join(import.meta.dir, '..', '..', '..', '..');
   const artifactDir = mode === 'rpc' ? 'frontend/static/contracts' : 'jurisdictions/build-tron/contracts';
   const libAddresses: Record<string, string> = {
@@ -152,6 +154,9 @@ function canonicalRpcFixture(mode: 'rpc' | 'tron', chainId: number, graph: RpcCo
       const answer = (entry: RpcRequest) => {
         methods.add(entry.method);
         if (entry.method === 'eth_chainId') return { jsonrpc: '2.0', id: entry.id, result: `0x${chainId.toString(16)}` };
+        if (entry.method === 'eth_getBlockByNumber' && blockAt) {
+          return { jsonrpc: '2.0', id: entry.id, result: blockAt(String(entry.params[0])) };
+        }
         if (entry.method === 'eth_getCode') {
           return { jsonrpc: '2.0', id: entry.id, result: codeByAddress.get(String(entry.params[0]).toLowerCase()) ?? '0x' };
         }
@@ -221,6 +226,90 @@ test('attach-existing verifies both operator graphs without provisioning, resett
     await expect(deployRpc2JurisdictionStack(config)).rejects.toThrow('ATTACH_EXISTING_JURISDICTION_PAIR_INVALID');
   } finally {
     await Promise.all([evm.server.stop(true), native.server.stop(true)]);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 180_000);
+
+test('orchestrator preflight verifies the supplied pair and native REST authorities, then exits without activation', async () => {
+  await ensureNativeContractArtifacts();
+  const dir = mkdtempSync(join(tmpdir(), 'xln-jurisdiction-preflight-'));
+  const cli = join(import.meta.dir, '../../../node/orchestrator/orchestrator.ts');
+  const file = join(dir, 'record.json');
+  const block = { blockID: '000000000000002a' + 'ab'.repeat(24),
+    block_header: { raw_data: { number: 42, timestamp: 1_700_000_000_123 } } };
+  const otherHash = '000000000000002a' + 'cd'.repeat(24);
+  const rpcBlock = { number: '0x2a', hash: '0x' + block.blockID, timestamp: '0x6553f100' };
+  const evm = canonicalRpcFixture('rpc', 1, addresses);
+  const tvm = canonicalRpcFixture('tron', 728126428, addresses, height => height === '0x2a' ? rpcBlock : null);
+  const paths: string[] = [];
+  let fullHash = block.blockID;
+  const rest = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+    const path = new URL(req.url).pathname;
+    paths.push(path);
+    if (req.method === 'POST' && path === '/solid/walletsolidity/getnowblock') return Response.json(block);
+    if (req.method === 'POST' && path === '/full/wallet/getblockbynum' && (await req.json()).num === 42) {
+      return Response.json({ ...block, blockID: fullHash });
+    }
+    return new Response('unexpected request', { status: 400 });
+  } });
+  const primary = { mode: 'rpc', chainId: 1, status: 'active', rpc: evm.url,
+    entityRegistryDeploymentBlock: 11, contracts: addresses };
+  const native = { mode: 'tron', chainId: 728126428, status: 'active', rpc: tvm.url,
+    tronFullHost: new URL('full', rest.url).href, tronSolidityHost: new URL('solid', rest.url).href,
+    entityRegistryDeploymentBlock: 22, contracts: addresses };
+  const writeRecord = (solidityHost?: string) => {
+    const text = safeStringify({ jurisdictions: { eth: primary, trx: { ...native, tronSolidityHost: solidityHost } } });
+    writeFileSync(file, text);
+    return text;
+  };
+  const guard = join(dir, 'no-services.cjs');
+  writeFileSync(guard, `
+    const deny = () => process.exit(92);
+    for (const method of ['serve', 'spawn', 'spawnSync']) Bun[method] = deny;
+    const cp = require('node:child_process');
+    for (const method of ['exec', 'execSync', 'execFile', 'execFileSync', 'spawn', 'spawnSync', 'fork']) cp[method] = deny;
+    require('node:net').Server.prototype.listen = deny;
+  `);
+  const run = async (...args: string[]) => {
+    const child = Bun.spawn([process.execPath, '--preload', guard, cli, ...args], { cwd: dir, env: { PATH: '' },
+      stdout: 'pipe', stderr: 'pipe', timeout: 15_000 });
+    const [code, stdout, stderr] = await Promise.all([
+      child.exited, new Response(child.stdout).text(), new Response(child.stderr).text(),
+    ]);
+    return { code, stdout: stdout.trim(), stderr: stderr.trim() };
+  };
+  try {
+    const flag = '--preflight-jurisdictions';
+    writeRecord();
+    expect(await run(flag, file, '--reset')).toEqual({ code: 1, stdout: '', stderr: 'JURISDICTION_PREFLIGHT_EXPECTED_RECORD_PATH' });
+    expect(await run(flag, file)).toEqual({ code: 1, stdout: '', stderr: 'PREFLIGHT_TRON_SOLIDITY_HOST_REQUIRED' });
+    expect([evm.methods.size, tvm.methods.size, paths.length]).toEqual([0, 0, 0]);
+
+    const record = writeRecord(native.tronSolidityHost);
+    const success = await run(flag, file);
+    expect(success.stderr).toBe('');
+    expect(success.code).toBe(0);
+    expect(JSON.parse(success.stdout)).toEqual({
+      recordSha256: createHash('sha256').update(record).digest('hex'),
+      verifiedBindings: [
+        { mode: 'rpc', key: 'eth', chainId: 1, contracts: addresses, entityRegistryDeploymentBlock: 11, deployed: false },
+        { mode: 'tron', key: 'trx', chainId: 728126428, contracts: addresses, entityRegistryDeploymentBlock: 22, deployed: false,
+          solidifiedBlock: { blockNumber: 42, blockHash: '0x' + block.blockID, timestamp: 1_700_000_000_123 } },
+      ],
+      activation: 'not_started',
+    });
+    expect(paths).toEqual(['/solid/walletsolidity/getnowblock', '/full/wallet/getblockbynum']);
+    expect([...evm.methods].sort()).toEqual(['eth_call', 'eth_chainId', 'eth_getCode']);
+    expect([...tvm.methods].sort()).toEqual(['eth_call', 'eth_chainId', 'eth_getBlockByNumber', 'eth_getCode']);
+    fullHash = otherHash;
+    expect(await run(flag, file)).toEqual({ code: 1, stdout: '', stderr: 'TRON_SOLID_FULL_HEADER_MISMATCH' });
+    fullHash = block.blockID;
+    rpcBlock.hash = '0x' + otherHash;
+    expect(await run(flag, file)).toEqual({ code: 1, stdout: '', stderr: 'TRON_NATIVE_RPC_HEADER_MISMATCH' });
+    expect(readFileSync(file, 'utf8')).toBe(record);
+    expect(readdirSync(dir).sort()).toEqual(['no-services.cjs', 'record.json']);
+  } finally {
+    await Promise.all([evm.server.stop(true), tvm.server.stop(true), rest.stop(true)]);
     rmSync(dir, { recursive: true, force: true });
   }
 }, 180_000);

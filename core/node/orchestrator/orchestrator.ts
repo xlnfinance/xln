@@ -169,6 +169,21 @@ import { createReadinessWaits } from './bootstrap/readiness-waits';
 import { createChildFailureRecords } from './process/supervisor/child-failure-records';
 import { createOrchestratorRelaySocketHandlers } from './server/relay-socket';
 
+const cli = process.argv.slice(2);
+if (cli.some(arg => arg === '--preflight-jurisdictions' || arg.startsWith('--preflight-jurisdictions='))) {
+  try {
+    const { runJurisdictionPreflight } = await import('./j-select/preflight');
+    const report = await runJurisdictionPreflight(cli);
+    console.log(safeStringify(report));
+    process.exit(0);
+  } catch (error) {
+    // Upstream errors may contain RPC credentials or the complete request.
+    const code = error instanceof Error && /^([A-Z][A-Z0-9_]+)(?::|$)/.exec(error.message);
+    console.error(code ? code[1] : 'JURISDICTION_PREFLIGHT_READ_FAILED');
+    process.exit(1);
+  }
+}
+
 const args = parseArgs();
 await installGlobalOpCounters('orchestrator');
 const orchestratorOwnerId = `${process.pid}:${Date.now()}:${randomUUID()}`;

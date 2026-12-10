@@ -54,16 +54,24 @@ export const readBoundTronBlockHeader = async (client: TronWeb, provider: ethers
     ref_block_hash: header.blockHash.slice(18, 34), timestamp: header.timestamp, expiration: header.timestamp + 60_000 };
 };
 
+/** Check the SolidityNode's finalized header against the FullNode and JSON-RPC at the same height. */
+export const readBoundTronSolidHeader = async (
+  client: Pick<TronWeb, 'solidityNode' | 'fullNode'>, provider: ethers.JsonRpcProvider,
+): Promise<NativeHeader> => {
+  const header = parseNativeTronHeader(await client.solidityNode.request('walletsolidity/getnowblock', {}, 'post'));
+  const full = parseNativeTronHeader(await client.fullNode.request('wallet/getblockbynum', { num: header.blockNumber }, 'post'));
+  if (full.blockHash !== header.blockHash || full.timestamp !== header.timestamp) throw new Error('TRON_SOLID_FULL_HEADER_MISMATCH');
+  await bindRpc(provider, header);
+  return header;
+};
+
 /** Explicit RPC attestation, not a cryptographic proof of historical absence.
  * A finalized timestamp beyond expiry prevents future execution of the old wire. */
 export const readTronExpiryEvidence = async (
   client: TronWeb, provider: ethers.JsonRpcProvider, raw: string,
 ): Promise<TronExpiryEvidence | null> => {
   const transaction = decodeSignedTronTransaction(raw);
-  const header = parseNativeTronHeader(await client.solidityNode.request('walletsolidity/getnowblock', {}, 'post'));
-  const full = parseNativeTronHeader(await client.fullNode.request('wallet/getblockbynum', { num: header.blockNumber }, 'post'));
-  if (full.blockHash !== header.blockHash || full.timestamp !== header.timestamp) throw new Error('TRON_SOLID_FULL_HEADER_MISMATCH');
-  await bindRpc(provider, header);
+  const header = await readBoundTronSolidHeader(client, provider);
   if (BigInt(header.timestamp) <= transaction.expiration) return null;
   const value = transaction.hash.slice(2);
   const [nativeReceipt, solidReceipt, rpcReceipt] = await Promise.all([
