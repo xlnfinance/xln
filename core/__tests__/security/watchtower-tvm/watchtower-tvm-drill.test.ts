@@ -133,6 +133,6 @@ test('native-stand exposes the drill as official phases on a fresh path with a r
   expect(stand).toContain('NATIVE_WATCHTOWER_FAILED');
   const flow = await readFile(join(import.meta.dir, '../../../../scripts/tron/flows/watchtower.ts'), 'utf8');
   expect(flow).toContain('NATIVE_WATCHTOWER_ALREADY_RAN:use_a_fresh_stand_path');
-  expect(flow).toContain("process.env['XLN_WATCHTOWER_TRON_CHAIN_IDS'] = String(graph.chainId)");
+  expect(flow).toContain("process.env['XLN_WATCHTOWER_TRON_CHAIN_IDS'] = String(stand.chainId)");
   expect(flow).toContain('assertAccountNeverActivated');
 });
