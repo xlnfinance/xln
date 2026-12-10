@@ -1,0 +1,50 @@
+{
+  "source": "f41f4460eead399319bd9f0ab3b3f0096032f1d5",
+  "observedUtc": "2026-12-10T10:17:24.715298+00:00",
+  "chainId": 11155111,
+  "rpc": "https://ethereum-sepolia-rpc.publicnode.com",
+  "historicalDeployment": "jurisdictions/deployments/ethereum-sepolia.json",
+  "minimumConfirmations": 12,
+  "exitCode": 1,
+  "errors": [
+    "STACK_MANAGER_RECEIPT_INVALID:account"
+  ],
+  "broadcasts": 0,
+  "accountManifest": {
+    "address": "0x1a1C16E886385A4720952b0D2b3845A258d559a9",
+    "deploymentBlock": 11893357,
+    "transactionHash": "0x580533c5759001f5dcd69d36621c91113270ad1436eaa76065e13c4cef6c8fa7"
+  },
+  "providerComparison": [
+    {
+      "rpc": "https://ethereum-sepolia-rpc.publicnode.com",
+      "chainId": 11155111,
+      "receipt": null,
+      "recordedHeightBlockHash": "0x8f1c61e0a148f1371b7e784d23e258237e5a3a70970209d832b3fcc5afb82451",
+      "hashAppearsAtRecordedHeight": true,
+      "currentCodeBytes": 22791
+    },
+    {
+      "rpc": "https://rpc.sepolia.ethpandaops.io",
+      "chainId": 11155111,
+      "receipt": {
+        "transactionHash": "0x580533c5759001f5dcd69d36621c91113270ad1436eaa76065e13c4cef6c8fa7",
+        "blockHash": "0x8f1c61e0a148f1371b7e784d23e258237e5a3a70970209d832b3fcc5afb82451",
+        "blockNumber": "0xb57a6d",
+        "contractAddress": "0x1a1c16e886385a4720952b0d2b3845a258d559a9",
+        "status": "0x1"
+      },
+      "recordedHeightBlockHash": "0x8f1c61e0a148f1371b7e784d23e258237e5a3a70970209d832b3fcc5afb82451",
+      "hashAppearsAtRecordedHeight": true,
+      "currentCodeBytes": 22791
+    }
+  ],
+  "independentGate": {
+    "rpc": "https://rpc.sepolia.ethpandaops.io",
+    "exitCode": 1,
+    "errors": [
+      "STACK_MANAGER_BYTECODE_MISMATCH:account:nibble=5:actualLength=45584:expectedLength=48176"
+    ],
+    "elapsedSeconds": 1.45
+  }
+}
