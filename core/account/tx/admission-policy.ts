@@ -56,15 +56,18 @@ const isPolicyVersionInRange = (policyVersion: number): boolean =>
  * layer uses this narrower probe as its admission-bug tripwire, so it must
  * stay independent of transaction-specific financial validation.
  */
-export const policyVersionOutOfRangeError = (tx: AccountTx): AccountTxAdmissionError | undefined =>
-  tx.type === 'rebalance_policy' && !isPolicyVersionInRange(tx.data.policyVersion)
-    ? new AccountTxAdmissionError(ACCOUNT_TX_POLICY_VERSION_OUT_OF_RANGE, tx.type, tx.data.policyVersion)
-    : undefined;
+export const policyVersionOutOfRangeError = (tx: AccountTx): AccountTxAdmissionError | undefined => {
+  if (!tx || tx.type !== 'rebalance_policy') return undefined;
+  const policyVersion = tx.data?.policyVersion;
+  return typeof policyVersion === 'number' && isPolicyVersionInRange(policyVersion)
+    ? undefined
+    : new AccountTxAdmissionError(ACCOUNT_TX_POLICY_VERSION_OUT_OF_RANGE, tx.type, policyVersion);
+};
 
 const tokenIdOutOfRangeError = (tx: AccountTx): AccountTxAdmissionError | undefined => {
-  if (tx.type !== 'set_credit_limit') return undefined;
-  const tokenId = tx.data.tokenId;
-  return Number.isSafeInteger(tokenId) && tokenId >= 0 && tokenId <= TOKENS.MAX_TOKEN_ID
+  if (!tx || tx.type !== 'set_credit_limit') return undefined;
+  const tokenId = tx.data?.tokenId;
+  return typeof tokenId === 'number' && Number.isSafeInteger(tokenId) && tokenId >= 0 && tokenId <= TOKENS.MAX_TOKEN_ID
     ? undefined
     : new AccountTxAdmissionError(ACCOUNT_TX_TOKEN_ID_OUT_OF_RANGE, tx.type, undefined, tokenId);
 };
