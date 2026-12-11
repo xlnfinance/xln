@@ -4,7 +4,7 @@ import { RuntimeEntityInputApplyError } from '../../mempool/entity-inputs';
 import { ENV_REPLAY_MODE_KEY, readRuntimeMetadata } from '../../replica/environment.ts';
 import { safeStringify } from '../../../protocol/serialization';
 import { haltRuntimeFailure } from '../../../protocol/errors/failure-taxonomy';
-import { rejectFailFast } from '../../../support/process/runtime-process';
+import { ingressRejectMode } from '../../../support/process/runtime-process';
 
 const discardLog = createStructuredLogger('runtime.input_discard');
 
@@ -46,11 +46,11 @@ const rejectedIngressHalt = (evidence: RejectedEntityIngressEvidence, count: num
  * `surface` (fail-fast: tests, dev, CI) hands the typed rejection back to the
  * caller of the Runtime loop so a hostile peer or a Runtime bug cannot hide in
  * a log line. `drop` (production, `XLN_REJECT_FAIL_FAST=0`) keeps serving.
- * Nothing inside the R → E → A cascade may call this: the transition only
- * records the typed rejection, the loop decides what the frame does with it.
+ * Calling `ingressRejectMode` performs the env read (`NODE_ENV` /
+ * `XLN_REJECT_FAIL_FAST`). The function lives outside the cascade; this
+ * call site is the one frame use the scanner allowlists.
  */
-const rejectedIngressPolicy = (): 'surface' | 'drop' =>
-  rejectFailFast() ? 'surface' : 'drop';
+const rejectedIngressPolicy = (): 'surface' | 'drop' => ingressRejectMode();
 
 /**
  * The Runtime loop's reject-policy point for rejections decided inside an

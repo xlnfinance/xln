@@ -9,6 +9,7 @@ import { applyRuntimeTx } from '../../../runtime/tx/tx-handlers';
 import { prepareRuntimeFrameInput } from '../../../runtime/frame/lifecycle/prepare';
 import { createFrameExecutionState } from '../../../runtime/frame/intake/execution-state';
 import { createRuntimeProcessProfile } from '../../../runtime/frame/process-profile';
+import { RUNTIME_FRAME_OBSERVATION_OFF } from '../../../support/performance/runtime-flags';
 import { buildDurableRuntimeMachineSnapshot, restoreDurableRuntimeSnapshot } from '../../../node/storage/wal/snapshot';
 import { createEmptyEnv } from '../../../runtime';
 import type { RuntimeInput } from '../../../runtime/types';
@@ -82,7 +83,7 @@ test('one expired accepted marker cannot delete independent work batched into th
     liveMempool,
     1_500,
     createFrameExecutionState(),
-    createRuntimeProcessProfile(env, 'expired-command-isolation'),
+    createRuntimeProcessProfile(env, 'expired-command-isolation', RUNTIME_FRAME_OBSERVATION_OFF),
     {
       prioritizeJEventFrame: () => false,
       applyEntityTxFrameCap: () => false,

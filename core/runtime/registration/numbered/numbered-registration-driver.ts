@@ -1,4 +1,5 @@
 import { requireRuntimeJurisdictionConfigByName } from '../../../jurisdiction/machine/jurisdiction-runtime';
+import { createStructuredLogger, logContained } from '../../../support/logger';
 import { registrationEvidenceKey } from '../../../jurisdiction/machine/registration-evidence';
 import { enqueueRuntimeInput } from '../../mempool/input-queue';
 import { registerEnvChangeCallback, registerRuntimeFrameCommitCallback } from '../../replica/environment.ts';
@@ -28,6 +29,7 @@ export type {
 
 const WAIT_TIMEOUT_MS = 15 * 60 * 1_000;
 const WAIT_POLL_MS = 250;
+const registrationLog = createStructuredLogger('runtime.numbered_registration');
 
 export const assertNumberedRegistrationDriverActive = (
   env: RuntimeReplica,
@@ -169,6 +171,33 @@ const executeRequest = async (
   };
 };
 
+/**
+ * Detached bookkeeping for one registration task. The caller still receives
+ * `task`. A throwing logger cannot become an unhandled rejection of this chain.
+ */
+export const settleNumberedRegistrationInFlight = (
+  inFlight: Map<string, Promise<NumberedRegistrationCommandResult>>,
+  intentId: string,
+  task: Promise<NumberedRegistrationCommandResult>,
+): void => {
+  void task.finally(() => {
+    try {
+      if (inFlight.get(intentId) === task) inFlight.delete(intentId);
+    } catch (error) {
+      logContained(() => registrationLog.error('inflight_release_failed', {
+        intentId,
+        error: error instanceof Error ? error.message : String(error),
+      }));
+    }
+  }).catch(error => {
+    // `task` is returned to the caller. This only settles the detached finally-promise.
+    logContained(() => registrationLog.debug('detached_chain_settled', {
+      intentId,
+      error: error instanceof Error ? error.message : String(error),
+    }));
+  });
+};
+
 const enqueueRequest = (
   env: RuntimeReplica,
   request: NumberedRegistrationRequest,
@@ -178,9 +207,7 @@ const enqueueRequest = (
   if (existing) return existing;
   const task = executeRequest(env, request);
   driver.inFlight.set(request.intentId, task);
-  void task.finally(() => {
-    if (driver.inFlight.get(request.intentId) === task) driver.inFlight.delete(request.intentId);
-  }).catch(() => undefined);
+  settleNumberedRegistrationInFlight(driver.inFlight, request.intentId, task);
   return task;
 };
 

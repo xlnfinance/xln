@@ -7,6 +7,9 @@ import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope.ts';
 import { hasQueuedOrPendingAccountWork } from '../../entity/consensus/account/work-index';
 import { ACCOUNT_WORK_PENDING, ACCOUNT_WORK_QUEUED } from '../../entity/account/account-work-flags';
 import { sleep } from '../../support/boundary-guards';
+import { createStructuredLogger, logContained } from '../../support/logger';
+
+const drainLog = createStructuredLogger('runtime.drain');
 
 export type RuntimeDrainDeps = {
   processRuntime(env: RuntimeReplica): Promise<unknown>;
@@ -31,13 +34,19 @@ export const waitForPromiseBeforeTimeout = <T>(
     );
   });
 
-const waitForProcessingCycle = async (env: RuntimeReplica, remaining: number): Promise<void> => {
+export const waitForProcessingCycle = async (env: RuntimeReplica, remaining: number): Promise<void> => {
   const processing = env.infrastructure?.processingPromise;
   if (!processing) return;
   await Promise.race([
     processing.then(
       () => undefined,
-      () => undefined,
+      (error: unknown) => {
+        // The processing promise keeps its rejection for its own caller.
+        // This race only has to stop waiting.
+        logContained(() => drainLog.debug('processing_cycle_settled', {
+          error: error instanceof Error ? error.message : String(error),
+        }));
+      },
     ),
     sleep(Math.min(remaining, 250)),
   ]);

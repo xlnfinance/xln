@@ -42,10 +42,12 @@ Every such line in a test, scenario or stand run is a bug to investigate (fail-f
 it a halt). In production it is the audit trail of peers to inspect.
 
 ## Where it is enforced
-- TS `core/support/process/runtime-process.ts` `rejectFailFast()` — the only env read.
-- TS `core/runtime/frame/intake/discard.ts` `rejectedIngressPolicy()` wraps it; the
-  two callers are `discardRejectedEntityInput` (ingress rejected before mutation,
-  during the frame's own rollback) and `applyRejectedIngressPolicy`, which
+- TS `core/support/process/runtime-process.ts` `rejectFailFast()` — the only env read,
+  exposed to the frame as `ingressRejectMode()`.
+- TS `core/runtime/frame/intake/discard.ts` `rejectedIngressPolicy()` calls
+  `ingressRejectMode()`, and that call is the frame's env read. The two callers are
+  `discardRejectedEntityInput` (ingress rejected before mutation, during the
+  frame's own rollback) and `applyRejectedIngressPolicy`, which
   `core/runtime/frame/process.ts` calls once per frame **after commit** on the
   `rejectedIngress` list the reducer carried out of the transition.
 - TS `core/entity/tx/handlers/account/input-phases.ts` only *types* the rejection
@@ -58,3 +60,22 @@ it a halt). In production it is the audit trail of peers to inspect.
 Both engines evict exactly the rejected tx and keep the rest of the signer's queue: TS in
 `core/runtime/mempool/entity-inputs.ts`, Rust in `kernel.rs` and `resident.rs`. In fail-fast
 mode both halt.
+
+## Where this sits in the failure taxonomy
+
+Sender reject is class A in [runtime/exception-taxonomy.md](runtime/exception-taxonomy.md).
+Transport peer misbehavior (class B) closes that session and does not halt the
+Hub in production. Storage, WAL, and consensus invariant failures (class C)
+fail-stop the affected Runtime with the original error. Recoverable RPC and
+jurisdiction races (class D) are `retry`, never a sender reject.
+`bun run check:exception-taxonomy` rejects an empty `catch` (including
+`return undefined`), a silent `.catch` / `['catch']` / `.then` rejection
+handler, a `process.env`, `nodeProcess.env`, `globalThis.process`,
+`runtimeProcessEnv` (including `flags.runtimeProcessEnv['XLN_X']`), or a call
+to an exported function of `runtime-process.ts` or `runtime-flags.ts`
+discovered from that function's body or its call chain, inside an R/E/A
+transition, and `new Error(...)` or `Error(...)` in the Runtime reject
+handlers. `ingressRejectMode` is discovered and reported.
+`INTENTIONAL_POLICY_BOUNDARY` is the one debt row for
+`discard.ts::rejectedIngressPolicy`. Removing that call is `STALE_DEBT`.
+The frame receives `readRuntimeFrameObservation()` from `processRuntime`.

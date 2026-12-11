@@ -14,6 +14,7 @@ import {
 import { applyPreparedRuntimeFrame } from '../../../runtime/frame/apply';
 import { createFrameExecutionState } from '../../../runtime/frame/intake/execution-state';
 import { createRuntimeProcessProfile } from '../../../runtime/frame/process-profile';
+import { RUNTIME_FRAME_OBSERVATION_OFF } from '../../../support/performance/runtime-flags';
 import { createEmptyEnv } from '../../../runtime';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { EntityTx } from '../../../types/entity-tx';
@@ -251,7 +252,7 @@ describe('cross-j runtime boundary', () => {
       false,
       true,
       createFrameExecutionState(),
-      createRuntimeProcessProfile(env, 'cross-j-frame-cohort'),
+      createRuntimeProcessProfile(env, 'cross-j-frame-cohort', RUNTIME_FRAME_OBSERVATION_OFF),
       {
         setApplyAllowed: () => undefined,
         applyRuntimeInput: async () => ({

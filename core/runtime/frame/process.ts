@@ -35,6 +35,7 @@ import {
   createRuntimeFrameTransaction,
   publishRuntimeFrameTransaction,
 } from './transaction';
+import type { RuntimeFrameObservation } from '../../support/performance/runtime-flags';
 import { createRuntimeProcessProfile, type RuntimeProcessProfile } from './process-profile';
 import { restoreUndurableRuntimeInput } from './intake/recovery';
 import {
@@ -551,12 +552,13 @@ const applyAndCommitRuntimeFrame = async (
 
 export const createRuntimeProcessor = (deps: RuntimeProcessDeps) => (
   env: RuntimeReplica,
-  inputs?: EntityInput[],
+  inputs: EntityInput[] | undefined,
+  observation: RuntimeFrameObservation,
 ): Promise<RuntimeReplica> => {
   const runtimeScope = String(env.runtimeId ?? env.dbNamespace ?? 'unknown').trim().toLowerCase();
   return runWithOpScopes(
     ['frame', `runtime:${runtimeScope || 'unknown'}`],
-    () => processRuntimeFrameOnce(deps, env, inputs),
+    () => processRuntimeFrameOnce(deps, env, inputs, observation),
   );
 };
 
@@ -564,6 +566,7 @@ const processRuntimeFrameOnce = async (
   deps: RuntimeProcessDeps,
   env: RuntimeReplica,
   inputs: EntityInput[] | undefined,
+  observation: RuntimeFrameObservation,
 ): Promise<RuntimeReplica> => {
   const liveEnv = env;
   ensureRuntimeConfig(env);
@@ -576,7 +579,7 @@ const processRuntimeFrameOnce = async (
   }
   const releaseProcessLock = await acquireRuntimeFrameWriter(processState);
   processState.runtimeFramePhase = 'frame.start';
-  const profile = createRuntimeProcessProfile(liveEnv, deps.loop.getRuntimeWorkReason(env));
+  const profile = createRuntimeProcessProfile(liveEnv, deps.loop.getRuntimeWorkReason(env), observation);
   const frame = createFrameExecutionState();
   try {
     await flushCommittedNetworkOutputs(env, deps.getRuntimeOutputRoutingDeps());

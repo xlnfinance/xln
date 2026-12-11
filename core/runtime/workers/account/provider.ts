@@ -1,3 +1,4 @@
+import { createStructuredLogger, logContained } from '../../../support/logger';
 import { normalizeEntityRef } from '../../../support/boundary-guards';
 import { assertTypeScriptAccountExecution } from '../../config/account-execution';
 import type { HandleAccountInputResult, ProposeAccountFrameResult } from '../../../account/consensus/types';
@@ -144,6 +145,8 @@ const certifiedBoardFor = (
   };
 };
 
+const workerProviderLog = createStructuredLogger('runtime.account_worker_provider');
+
 const collectExtraCertifiedBoards = (
   env: RuntimeReplica,
   state: AccountAuthorityEntityBatchInbound['entityState'],
@@ -162,8 +165,11 @@ const collectExtraCertifiedBoards = (
         if (envelope.claims.length > 1) {
           for (const claim of envelope.claims) claimEntityIds.add(claim.entityId.toLowerCase());
         }
-      } catch {
+      } catch (error) {
         // Malformed Hanko bytes still reach worker verification and its typed rejection.
+        logContained(() => workerProviderLog.debug('hanko_prescan_skipped', {
+          error: error instanceof Error ? error.message : String(error),
+        }));
       }
       continue;
     }

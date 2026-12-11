@@ -21,6 +21,7 @@ import { runtimeInputHasQueuedWork } from './frame/transaction';
 import { admitAtomicCrossJAccountInputs } from './frame/cross-j/atomic-admission';
 import { createRuntimeInputReducer } from './frame/intake/reducer';
 import { createRuntimeProcessor } from './frame/process';
+import { readRuntimeFrameObservation } from '../support/performance/runtime-flags';
 import { clearRuntimeDatabases } from './envelope/storage-admin';
 import { restoreRuntimeFromRecording, type RecoveryArchiveImportOptions } from '../node/storage/recovery/bundle/import';
 import { loadLiveRuntimeFromDB, type RuntimeLoadOptions } from './recovery/live-restore';
@@ -34,7 +35,7 @@ let processRuntimeImpl: ReturnType<typeof createRuntimeProcessor> | undefined;
 
 export const processRuntime = async (env: RuntimeReplica, inputs?: EntityInput[]): Promise<RuntimeReplica> => {
   if (!processRuntimeImpl) throw new Error('RUNTIME_PROCESSOR_NOT_INITIALIZED');
-  return processRuntimeImpl(env, inputs);
+  return processRuntimeImpl(env, inputs, readRuntimeFrameObservation());
 };
 
 // Runtime execution state lives on RuntimeReplica. This module owns the canonical

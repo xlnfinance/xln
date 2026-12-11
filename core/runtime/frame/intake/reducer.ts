@@ -27,12 +27,13 @@ import type { RuntimeInputLimitOptions } from '../../mempool/input-validation';
 import type { RejectedEntityIngressEvidence } from './discard';
 import { advanceAppliedRuntimeFrame, buildAppliedRuntimeInput } from './finalize';
 import { safeStringify } from '../../../protocol/serialization';
-import { nodeProcess } from '../../../support/process/runtime-process';
+import {
+  RUNTIME_FRAME_OBSERVATION_OFF,
+  type RuntimeFrameObservation,
+} from '../../../support/performance/runtime-flags';
 import type { EntityInfraContext } from '../../../types/entity/infra-context';
 
 const runtimeLog = createStructuredLogger('runtime');
-const APPLY_PROFILE_ENABLED = nodeProcess?.env?.['XLN_RUNTIME_APPLY_PROFILE'] === '1';
-const APPLY_SLOW_MS = Math.max(0, Number(nodeProcess?.env?.['XLN_RUNTIME_APPLY_SLOW_MS'] || '500'));
 
 export type RuntimeInputReducerDeps = RuntimeInputAdmissionDeps & {
   assertApplyAllowed(env: RuntimeReplica): void;
@@ -58,7 +59,11 @@ type AppliedRuntimeInput = {
 };
 
 export type RuntimeInputReducer = {
-  (env: RuntimeReplica, runtimeInput: RuntimeInput): Promise<AppliedRuntimeInput>;
+  (
+    env: RuntimeReplica,
+    runtimeInput: RuntimeInput,
+    observation?: RuntimeFrameObservation,
+  ): Promise<AppliedRuntimeInput>;
   validate(env: RuntimeReplica, runtimeInput: RuntimeInput, options?: RuntimeInputLimitOptions): void;
 };
 
@@ -71,7 +76,7 @@ const markRuntimeApplyPhase = (env: RuntimeReplica, phase: string): void => {
   if (env.infrastructure) env.infrastructure.runtimeFramePhase = phase;
 };
 
-const createApplyProfiler = (): ApplyProfiler => {
+const createApplyProfiler = (observation: RuntimeFrameObservation): ApplyProfiler => {
   const start = getPerfMs();
   const marks: Record<string, number> = {};
   return {
@@ -80,7 +85,7 @@ const createApplyProfiler = (): ApplyProfiler => {
     },
     finish: (env, result, runtimeTxs) => {
       const elapsedMs = Math.round(getPerfMs() - start);
-      if (APPLY_PROFILE_ENABLED || elapsedMs >= APPLY_SLOW_MS) {
+      if (observation.applyProfile || elapsedMs >= observation.applySlowMs) {
         runtimeLog.info('apply.profile', {
           height: env.state.height,
           elapsedMs,
@@ -274,10 +279,10 @@ export const createRuntimeInputReducer = (
     return validateRuntimeInputIngress(env, runtimeInput, isReplay, deps);
   };
 
-  const reducer: RuntimeInputReducer = async (env, runtimeInput) => {
+  const reducer: RuntimeInputReducer = async (env, runtimeInput, observation = RUNTIME_FRAME_OBSERVATION_OFF) => {
     deps.assertApplyAllowed(env);
     if (!env.emit) attachEventEmitters(env);
-    const profile = createApplyProfiler();
+    const profile = createApplyProfiler(observation);
     const isReplay = deps.isReplay(env);
 
     try {
