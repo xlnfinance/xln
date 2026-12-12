@@ -339,9 +339,17 @@ for (const group of ['reserve-and-own-account', 'remote-and-external', 'round-tr
             for (const [side, place] of order) await page.getByTestId(`move-${side}-${place}`).click();
             await page.getByTestId('move-amount').fill(amount);
             if (from === 'account') await page.getByTestId('move-source-account').selectOption(h1);
+            if (remote && (to === 'account' || to === 'reserve')) {
+              const summary = page.getByTestId('move-recipient-summary');
+              await summary.click();
+              const recipientInput = page.getByRole('textbox', { name: /Recipient entity ID/ });
+              await recipientInput.fill(recipient.entityId);
+              await summary.click();
+              await expect(recipientInput).toBeHidden();
+              await expect(summary).toContainText('Recipient ·');
+            }
             if (to === 'account') {
               if (remote) {
-                await page.getByPlaceholder('0x… entity id', { exact: true }).fill(recipient.entityId);
                 await expect(page.getByTestId('move-target-hub')).toHaveValue('');
                 await expect(page.getByTestId('move-draft')).toBeDisabled();
               }
@@ -352,8 +360,6 @@ for (const group of ['reserve-and-own-account', 'remote-and-external', 'round-tr
               expect(choices, `recipient Account ${recipientHub} must be selectable`).toContain(recipientHub);
               await page.getByTestId('move-target-hub').selectOption(recipientHub);
             }
-            if (to === 'reserve' && remote)
-              await page.getByPlaceholder('0x… entity id', { exact: true }).fill(recipient.entityId);
             if (to === 'external') await page.getByTestId('move-external-recipient').fill(recipient.signerId);
             if (from === 'external' && to !== 'external') {
               expect(before.alice.allowance).toBe('0');

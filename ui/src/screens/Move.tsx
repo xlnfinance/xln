@@ -157,6 +157,7 @@ export function Move() {
 	const nowIssue = fundingRequest.error || (!fundingOwnerMatches ? 'Switch back to the entity that owns this payment.' : null)
 		|| (funding && hasSentBatch(wallet.frame) ? 'Wait for your on-chain batch to be confirmed.' : null) || check('now');
 	const needsAllowance = from === 'external' && !direct && amount > 0n && (externalRow?.allowance ?? 0n) < amount;
+	const destination = to === 'reserve' ? intent.reserveRecipientId : recipientId;
 	const steps = buildMoveRouteSteps(from, to, {
 		targetEntityLabel: intent.targetEntityId === wallet.entityId ? 'you' : displayEntityName(wallet.names, intent.targetEntityId),
 		targetHubLabel: displayEntityName(wallet.names, targetHubId),
@@ -339,24 +340,30 @@ export function Move() {
 									))}
 								</select>
 							</div>
-							{!funding ? (
-								<details className="disclosure" style={{ marginBottom: 10 }}>
-									<summary>Send to another entity ID (optional)</summary>
-									<div className="field" style={{ marginTop: 8 }}>
-										<span className="field-label">Recipient entity · leave empty for yourself</span>
-										<input className="input" placeholder="0x… entity id" value={targetEntityId} onChange={event => { setTargetEntityId(event.target.value); setTargetHubId(''); }} />
-									</div>
-								</details>
-							) : null}
 						</>
 					) : null}
-					{to === 'reserve' ? (
-						<details className="disclosure" style={{ marginBottom: 10 }}>
-							<summary>Credit another entity&apos;s reserve (optional)</summary>
-							<div className="field" style={{ marginTop: 8 }}>
-								<span className="field-label">Whose reserve · leave empty for yours</span>
-								<input className="input" placeholder="0x… entity id" value={reserveRecipientId} onChange={event => setReserveRecipientId(event.target.value)} />
-							</div>
+					{to === 'reserve' || (to === 'account' && !funding) ? (
+						<details key={to} className="disclosure" style={{ marginBottom: 10 }}>
+							<summary data-testid="move-recipient-summary">
+								{destination !== wallet.entityId
+									? `Recipient · ${displayEntityName(wallet.names, destination)}`
+									: to === 'reserve' ? "Credit another entity's reserve" : 'Send to another entity'}
+							</summary>
+							<label className="field" style={{ marginTop: 8 }}>
+								<span className="field-label">Recipient entity ID · leave empty for yourself</span>
+								<input
+									className="input"
+									placeholder="0x… entity id"
+									value={to === 'reserve' ? reserveRecipientId : targetEntityId}
+									onChange={event => {
+										if (to === 'reserve') setReserveRecipientId(event.target.value);
+										else {
+											setTargetEntityId(event.target.value);
+											setTargetHubId('');
+										}
+									}}
+								/>
+							</label>
 						</details>
 					) : null}
 					{to === 'external' ? (
