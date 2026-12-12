@@ -2710,15 +2710,9 @@ function handleEntitySelect(event: CustomEvent) {
   if (userModeHeader) return;
   tab = { ...tab, jurisdiction, signerId, entityId };
 }
-function handleHeaderAddEntity() {
-  dispatch("addEntity");
-}
-function handleHeaderAddJurisdiction() {
-  dispatch("addJurisdiction");
-}
-function handleHeaderAddRuntime() {
-  dispatch("addRuntime");
-}
+const handleHeaderAddEntity = () => void dispatch("addEntity");
+const handleHeaderAddJurisdiction = () => void dispatch("addJurisdiction");
+const handleHeaderAddRuntime = () => void dispatch("addRuntime");
 function applyAccountNavigationPatch(patch: AccountWorkspaceNavigationPatch): void {
   if (patch.activeTab) activeTab = patch.activeTab;
   if (patch.accountWorkspaceTab) accountWorkspaceTab = patch.accountWorkspaceTab;
@@ -2733,18 +2727,14 @@ function handleJurisdictionSelect(event: CustomEvent<{ selected: string | null }
   dispatch("jurisdictionSelect", next ? { name: next } : { name: null });
   if (next) selectedJurisdictionName = next;
 }
-function handleBackToAccounts() {
-  applyAccountNavigationPatch(returnToAccountsWorkspace({ selectedAccountId }, workspaceAccountIds, "activity"));
-}
+const returnToAccounts = (section: "activity" | "open") =>
+  applyAccountNavigationPatch(returnToAccountsWorkspace({ selectedAccountId }, workspaceAccountIds, section));
+const handleBackToAccounts = () => returnToAccounts("activity");
 function selectTopLevelTab(nextTab: ViewTab) {
   applyAccountNavigationPatch(selectTopLevelTabNavigation({ selectedAccountId }, workspaceAccountIds, nextTab));
 }
-function handleAccountPanelGoToOpenAccounts() {
-  applyAccountNavigationPatch(returnToAccountsWorkspace({ selectedAccountId }, workspaceAccountIds, "open"));
-}
-function openDisputedAccount(counterpartyEntityId: string) {
-  applyAccountNavigationPatch(openDisputedAccountNavigation(counterpartyEntityId));
-}
+const handleAccountPanelGoToOpenAccounts = () => returnToAccounts("open");
+const openDisputedAccount = (id: string) => applyAccountNavigationPatch(openDisputedAccountNavigation(id));
 function getPendingBatchLabelOptions() {
   return {
     activeEnv,
