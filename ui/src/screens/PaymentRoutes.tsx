@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useReducer } from 'react';
 import type { PaymentRouteQuote } from '@xln/core/node/api/payments/command';
+import type { TokenDecimals } from '@xln/core/account/tx/units';
 import { Icon } from '../components/Icons';
 import { getAdapter } from '../runtime/adapter';
 import { formatExactMoney } from '../runtime/format';
@@ -40,7 +41,7 @@ type Props = {
   manual: boolean;
   manualUnavailable: boolean;
   onSelect: (path: string | null) => void;
-  decimals: number;
+  decimals: TokenDecimals;
   self: string;
   nameOf: (entity: string) => string;
   instant: boolean;
