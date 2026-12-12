@@ -18,6 +18,7 @@ import {
 import { dirname, resolve } from 'node:path';
 
 import { safeStringify } from '../../../../protocol/serialization';
+import { record } from '../../../../support/boundary-guards';
 import { shellQuote } from '../e2e-failure-capsule';
 
 const LEDGER_VERSION = 1;
@@ -42,13 +43,6 @@ type SelectiveRerunLedger = Readonly<{
   unresolved: readonly SelectiveRerunEntry[];
 }>;
 
-const requireRecord = (value: unknown, label: string): Record<string, unknown> => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error(`${label}_RECORD_REQUIRED`);
-  }
-  return value as Record<string, unknown>;
-};
-
 const requireExactKeys = (
   record: Readonly<Record<string, unknown>>,
   expected: readonly string[],
@@ -70,28 +64,28 @@ const requireText = (value: unknown, label: string, maxLength: number): string =
 
 const decodeEntry = (value: unknown, index: number): SelectiveRerunEntry => {
   const label = `SELECTIVE_RERUN_ENTRY_${index}`;
-  const record = requireRecord(value, label);
-  requireExactKeys(record, ['kind', 'target', 'failedCodeHash', 'failedAt', 'reason'], label);
-  const kind = record['kind'];
+  const entry = record(value, `${label}_RECORD_REQUIRED`);
+  requireExactKeys(entry, ['kind', 'target', 'failedCodeHash', 'failedAt', 'reason'], label);
+  const kind = entry['kind'];
   if (kind !== 'scenario' && kind !== 'e2e') throw new Error(`${label}_KIND_INVALID`);
-  const target = requireText(record['target'], `${label}_TARGET`, 1000);
-  const failedCodeHash = requireText(record['failedCodeHash'], `${label}_CODE_HASH`, 64);
+  const target = requireText(entry['target'], `${label}_TARGET`, 1000);
+  const failedCodeHash = requireText(entry['failedCodeHash'], `${label}_CODE_HASH`, 64);
   if (!CODE_HASH_PATTERN.test(failedCodeHash)) throw new Error(`${label}_CODE_HASH_INVALID`);
   return {
     kind,
     target,
     failedCodeHash,
-    failedAt: requireText(record['failedAt'], `${label}_FAILED_AT`, 64),
-    reason: requireText(record['reason'], `${label}_REASON`, 500),
+    failedAt: requireText(entry['failedAt'], `${label}_FAILED_AT`, 64),
+    reason: requireText(entry['reason'], `${label}_REASON`, 500),
   };
 };
 
 const decodeLedger = (value: unknown): SelectiveRerunLedger => {
-  const record = requireRecord(value, 'SELECTIVE_RERUN_LEDGER');
-  requireExactKeys(record, ['version', 'unresolved'], 'SELECTIVE_RERUN_LEDGER');
-  if (record['version'] !== LEDGER_VERSION) throw new Error('SELECTIVE_RERUN_LEDGER_VERSION_INVALID');
-  if (!Array.isArray(record['unresolved'])) throw new Error('SELECTIVE_RERUN_LEDGER_UNRESOLVED_INVALID');
-  const unresolved = record['unresolved'].map(decodeEntry);
+  const ledger = record(value, 'SELECTIVE_RERUN_LEDGER_RECORD_REQUIRED');
+  requireExactKeys(ledger, ['version', 'unresolved'], 'SELECTIVE_RERUN_LEDGER');
+  if (ledger['version'] !== LEDGER_VERSION) throw new Error('SELECTIVE_RERUN_LEDGER_VERSION_INVALID');
+  if (!Array.isArray(ledger['unresolved'])) throw new Error('SELECTIVE_RERUN_LEDGER_UNRESOLVED_INVALID');
+  const unresolved = ledger['unresolved'].map(decodeEntry);
   const keys = new Set<string>();
   for (const entry of unresolved) {
     const key = `${entry.kind}\0${entry.target}`;

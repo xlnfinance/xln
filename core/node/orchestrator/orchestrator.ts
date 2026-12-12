@@ -8,7 +8,7 @@ import { scheduler } from 'node:timers/promises';
 import { safeStringify } from '../../protocol/serialization';
 import { REMOTE_RUNTIME } from '../../config/constants';
 import { readBooleanEnv, readNonNegativeIntegerEnv, readPositiveIntegerEnv } from '../../config/environment';
-import { errorMessage } from '../../support/boundary-guards';
+import { errorMessage, isRecord } from '../../support/boundary-guards';
 import { createStructuredLogger, registerStructuredLogSink } from '../../support/logger';
 import { createHubSpawner } from './process/spawn/hub';
 import { createMarketMakerSpawner } from './process/spawn/market-maker';
@@ -448,9 +448,6 @@ const finishTiming = (stage: keyof typeof timings, startedAt: number): void => {
 
 const meshLog = createStructuredLogger('mesh.orchestrator');
 const assistantProxy = createAssistantProxyFromEnv(meshLog);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
 
 const toFiniteNumber = (value: unknown): number | null => {
   const n = Number(value);

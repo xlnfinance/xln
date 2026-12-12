@@ -8,6 +8,7 @@ import { freemem, loadavg, totalmem } from 'node:os';
 import type { Readable } from 'node:stream';
 import { sanitizeChildProcessEnv } from '../../node/api/server/child-process-env';
 import { safeStringify } from '../../protocol/serialization';
+import { isRecord } from '../../support/boundary-guards';
 
 type SoakProfile = 'quick' | 'release' | 'swap' | 'mainnet';
 
@@ -319,9 +320,6 @@ const computeCodeFingerprint = (): SoakCodeFingerprint => {
     trackedBytes,
   };
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
 
 const numberOf = (record: Record<string, unknown>, key: string): number | undefined => {
   const value = record[key];

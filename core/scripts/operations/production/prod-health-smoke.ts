@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { readFileSync } from 'node:fs';
+import { isRecord } from '../../../support/boundary-guards';
 
 type HealthSmokeArgs = {
   baseUrl: string;
@@ -42,9 +43,6 @@ type PublicDebugIncident = {
   runtimeId: string | null;
   state: string;
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
 
 const publicHealthFailureSignal = (value: unknown): PublicHealthFailureSignal | null => {
   if (!isRecord(value)) return null;
