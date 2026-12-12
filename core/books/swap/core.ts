@@ -128,10 +128,14 @@ const pageOrder = (
 
 const pagesByDescendingPrice = function* (tree: BookPricePageTree): Generator<PageView> {
   let emittedPrice: bigint | undefined;
-  for (const [key] of tree.reverseEntries()) {
+  for (const [key, page] of tree.reverseEntries()) {
     if (key.priceTicks === emittedPrice) continue;
     emittedPrice = key.priceTicks;
-    yield* tree.entriesWithPrefix(encodeBookPricePrefix(key.priceTicks));
+    if (key.pageSequence === 0) {
+      yield [key, page];
+    } else {
+      yield* tree.entriesWithPrefix(encodeBookPricePrefix(key.priceTicks));
+    }
   }
 };
 
@@ -283,12 +287,12 @@ const matchPricePages = (
   const makerSide: Side = taker.side === 0 ? 1 : 0;
   for (const [key, sourcePage] of orderedPages(state, makerSide)) {
     if (remaining <= 0n || !crosses(taker.side, taker.priceTicks, key.priceTicks)) break;
-    const slots = [...sourcePage.slots];
+    let slots: (typeof sourcePage.slots[number])[] | null = null;
+    const writableSlots = (): (typeof sourcePage.slots[number])[] => (slots ??= [...sourcePage.slots]);
     let liveCount = sourcePage.liveCount;
     let totalQtyLots = sourcePage.totalQtyLots;
-    let pageChanged = false;
     for (let slot = sourcePage.headSlot; slot < sourcePage.nextSlot && remaining > 0n; slot += 1) {
-      const entry = slots[slot];
+      const entry = (slots ?? sourcePage.slots)[slot];
       if (!entry) continue;
       const maker = pageOrder(makerSide, key, sourcePage, slot);
       if (!maker) throw new Error('BOOK_PAGE_ORDER_MISSING');
@@ -296,16 +300,15 @@ const matchPricePages = (
       const disposition = options.makerDisposition?.(maker) ?? 'eligible';
       if (disposition === 'suspended') continue;
       if (disposition === 'cancel') {
-        slots[slot] = null;
+        writableSlots()[slot] = null;
         liveCount -= 1;
         totalQtyLots -= maker.qtyLots;
         state.orders.delete(maker.orderId);
         bumpHash(state, 5, maker.priceTicks, 0);
-        pageChanged = true;
         continue;
       }
       if (maker.ownerId === taker.ownerId && state.params.stpPolicy === 1) {
-        if (pageChanged) publishMatchedPage(state, makerSide, key, {
+        if (slots) publishMatchedPage(state, makerSide, key, {
           ...sourcePage, headSlot: liveCount === 0 ? 0 : nextLiveSlot(slots, sourcePage.headSlot),
           liveCount, totalQtyLots, slots,
         });
@@ -319,17 +322,16 @@ const matchPricePages = (
       const admission = options.admitMatch?.(maker, taker.orderId, fill.price, fill.qty) ?? 'fill';
       if (admission === 'cancel-maker') {
         capacityCancels.push({ maker, price: fill.price, qty: fill.qty });
-        slots[slot] = null;
+        writableSlots()[slot] = null;
         liveCount -= 1;
         totalQtyLots -= maker.qtyLots;
         state.orders.delete(maker.orderId);
         bumpHash(state, 5, maker.priceTicks, 0);
-        pageChanged = true;
         events.push({ type: 'CANCELED', orderId: maker.orderId, ownerId: maker.ownerId, reason: 'counterparty-capacity' });
         continue;
       }
       if (admission === 'cancel-taker') {
-        if (pageChanged) publishMatchedPage(state, makerSide, key, {
+        if (slots) publishMatchedPage(state, makerSide, key, {
           ...sourcePage, headSlot: liveCount === 0 ? 0 : nextLiveSlot(slots, sourcePage.headSlot),
           liveCount, totalQtyLots, slots,
         });
@@ -348,14 +350,13 @@ const matchPricePages = (
       });
       remaining -= fill.qty;
       totalQtyLots -= fill.qty;
-      pageChanged = true;
       if (fill.qty === maker.qtyLots) {
-        slots[slot] = null;
+        writableSlots()[slot] = null;
         liveCount -= 1;
         state.orders.delete(maker.orderId);
       } else {
         const nextQty = maker.qtyLots - fill.qty;
-        slots[slot] = { ...entry, qtyLots: nextQty };
+        writableSlots()[slot] = { ...entry, qtyLots: nextQty };
         const writable = getWritableBookOrder(state, maker.orderId);
         if (!writable) throw new Error(`BOOK_ORDER_INDEX_MISSING:${maker.orderId}`);
         writable.qtyLots = nextQty;
@@ -365,7 +366,7 @@ const matchPricePages = (
         // aborting FOK prematurely; if remaining === 0n both loops exit cleanly.
       }
     }
-    if (pageChanged) publishMatchedPage(state, makerSide, key, {
+    if (slots) publishMatchedPage(state, makerSide, key, {
         ...sourcePage,
         headSlot: liveCount === 0 ? 0 : nextLiveSlot(slots, sourcePage.headSlot),
         liveCount,
@@ -585,16 +586,21 @@ export function projectBookDepth(
 
 export function getBookSideLevels(state: BookState, side: Side, depth = 10): BookSideLevel[] {
   const levels: BookSideLevel[] = [];
+  let currentOwners = new Set<string>();
   for (const [key, page] of orderedPages(state, side)) {
     let level = levels.at(-1);
     if (!level || level.priceTicks !== key.priceTicks) {
       if (levels.length >= depth) break;
       level = { priceTicks: key.priceTicks, qtyLots: 0n, ownerIds: [], orderIds: [] };
       levels.push(level);
+      currentOwners = new Set<string>();
     }
     for (const order of pageOrders(side, key, page)) {
       level.qtyLots += order.qtyLots;
-      if (!level.ownerIds.includes(order.ownerId)) level.ownerIds.push(order.ownerId);
+      if (!currentOwners.has(order.ownerId)) {
+        currentOwners.add(order.ownerId);
+        level.ownerIds.push(order.ownerId);
+      }
       level.orderIds.push(order.orderId);
     }
   }

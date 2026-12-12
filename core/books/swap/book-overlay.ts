@@ -98,6 +98,7 @@ export class BookBranchMap<Value> implements Map<string, Value> {
     for (const [key, value] of this.entries()) callback.call(thisArg, value, key, this);
   }
   hasOwnValue(key: string): boolean { return this.#changes.has(key); }
+  hasChanges(): boolean { return this.#changes.size > 0 || this.#deleted.size > 0; }
   changedEntries(): MapIterator<[string, Value]> { return this.#changes.entries(); }
   deletedKeys(): SetIterator<string> { return this.#deleted.values(); }
   commitInto(target: BookBranchMap<Value>): void {
@@ -178,12 +179,17 @@ const sealOverlay = (overlay: BookOverlayState): BookState => {
   const ordersBase: PublishedBookOrderMap = overlay.base.orders instanceof PersistentRadixValueMap
     ? overlay.base.orders
     : PersistentRadixValueMap.fromMap(overlay.base.orders, bookOrderMapOptions);
-  const orders = ordersBase.foldMutations([
-    ...[...changes.deletedKeysView()].sort().map(key => ({ kind: 'delete' as const, key })),
-    ...[...changes.changedEntries()]
-      .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
-      .map(([key, value]) => ({ kind: 'put' as const, key, value })),
-  ]);
+  const orders = changes.hasChanges()
+    ? (() => {
+        const mutations: (
+          | { kind: 'delete'; key: string }
+          | { kind: 'put'; key: string; value: BookOrderState }
+        )[] = [];
+        for (const key of changes.deletedKeysView()) mutations.push({ kind: 'delete', key });
+        for (const [key, value] of changes.changedEntries()) mutations.push({ kind: 'put', key, value });
+        return ordersBase.foldMutations(mutations);
+      })()
+    : ordersBase;
   const sealed: BookState = {
     params: Object.freeze({ ...overlay.params }),
     orders,

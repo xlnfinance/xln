@@ -1,4 +1,4 @@
-import { isRecord } from '../../../support/boundary-guards';
+import { exactKeys, isRecord } from '../../../support/boundary-guards';
 import { computeIntegrityDigest } from '../../../support/bytes/integrity-checksum';
 import {
   PersistentRadixValueMap,
@@ -48,60 +48,76 @@ export type BookPricePageLocation = Readonly<{
 
 const UTF8 = new TextEncoder();
 
-const concat = (parts: readonly Uint8Array[]): Uint8Array => {
-  const output = new Uint8Array(parts.reduce((size, part) => size + part.byteLength, 0));
-  let offset = 0;
-  for (const part of parts) {
-    output.set(part, offset);
-    offset += part.byteLength;
+const writeUint16 = (out: Uint8Array, offset: number, value: number): number => {
+  out[offset] = value >>> 8;
+  out[offset + 1] = value & 0xff;
+  return offset + 2;
+};
+
+const positiveBigintLength = (value: bigint): number => {
+  if (value === 0n) return 1;
+  let bytes = 0;
+  for (let v = value; v > 0n; v >>= 8n) bytes += 1;
+  return bytes;
+};
+
+const writeFramedPositiveBigint = (out: Uint8Array, offset: number, value: bigint, length: number): number => {
+  let cursor = writeUint16(out, offset, length);
+  let v = value;
+  for (let i = cursor + length - 1; i >= cursor; i -= 1) {
+    out[i] = Number(v & 0xffn);
+    v >>= 8n;
   }
-  return output;
+  return cursor + length;
 };
 
-const uint16 = (value: number): Uint8Array => Uint8Array.of(value >>> 8, value);
-
-const framed = (bytes: Uint8Array): Uint8Array => concat([uint16(bytes.byteLength), bytes]);
-
-const positiveBigint = (value: bigint): Uint8Array => {
-  const hex = value.toString(16);
-  const normalized = hex.length % 2 === 0 ? hex : `0${hex}`;
-  return Uint8Array.from(normalized.match(/../g)?.map(byte => Number.parseInt(byte, 16)) ?? []);
+const writeFramedUtf8 = (out: Uint8Array, offset: number, text: string): number => {
+  const { written } = UTF8.encodeInto(text, out.subarray(offset + 2));
+  writeUint16(out, offset, written);
+  return offset + 2 + written;
 };
-
-const entryBytes = (entry: BookPricePageEntry | null): Uint8Array => entry === null
-  ? Uint8Array.of(0)
-  : concat([
-      Uint8Array.of(1),
-      framed(UTF8.encode(entry.orderId)),
-      framed(UTF8.encode(entry.ownerId)),
-      framed(positiveBigint(entry.qtyLots)),
-      framed(positiveBigint(BigInt(entry.seq))),
-    ]);
 
 const pageHash = (page: BookPricePage): string => {
-  return computeIntegrityDigest(concat([
-    uint16(page.headSlot),
-    uint16(page.nextSlot),
-    uint16(page.liveCount),
-    framed(positiveBigint(page.totalQtyLots)),
-    ...page.slots.map(entryBytes),
-  ]));
+  const totalQtyLen = positiveBigintLength(page.totalQtyLots);
+  let maxBytes = 8 + totalQtyLen;
+  for (const entry of page.slots) {
+    if (entry === null) {
+      maxBytes += 1;
+    } else {
+      maxBytes += 9
+        + entry.orderId.length * 3
+        + entry.ownerId.length * 3
+        + positiveBigintLength(entry.qtyLots)
+        + positiveBigintLength(BigInt(entry.seq));
+    }
+  }
+  const out = new Uint8Array(maxBytes);
+  let offset = writeUint16(out, 0, page.headSlot);
+  offset = writeUint16(out, offset, page.nextSlot);
+  offset = writeUint16(out, offset, page.liveCount);
+  offset = writeFramedPositiveBigint(out, offset, page.totalQtyLots, totalQtyLen);
+  for (const entry of page.slots) {
+    if (entry === null) {
+      out[offset] = 0;
+      offset += 1;
+      continue;
+    }
+    out[offset] = 1;
+    offset = writeFramedUtf8(out, offset + 1, entry.orderId);
+    offset = writeFramedUtf8(out, offset, entry.ownerId);
+    offset = writeFramedPositiveBigint(out, offset, entry.qtyLots, positiveBigintLength(entry.qtyLots));
+    const seq = BigInt(entry.seq);
+    offset = writeFramedPositiveBigint(out, offset, seq, positiveBigintLength(seq));
+  }
+  return computeIntegrityDigest(out.subarray(0, offset));
 };
 
 const sealEntry = (entry: BookPricePageEntry): BookPricePageEntry => Object.freeze({ ...entry });
 
-const requireExactKeys = (record: Record<string, unknown>, keys: readonly string[], code: string): void => {
-  const actual = Object.keys(record).sort();
-  const expected = [...keys].sort();
-  if (actual.length !== expected.length || actual.some((key, index) => key !== expected[index])) {
-    throw new Error(`${code}_FIELDS:${actual.join(',')}`);
-  }
-};
-
 const decodePageEntry = (value: unknown, slot: number): BookPricePageEntry | null => {
   if (value === null) return null;
   if (!isRecord(value)) throw new Error(`BOOK_PAGE_ENTRY_INVALID:${slot}`);
-  requireExactKeys(value, ['orderId', 'ownerId', 'qtyLots', 'seq'], `BOOK_PAGE_ENTRY_${slot}`);
+  exactKeys(value, ['orderId', 'ownerId', 'qtyLots', 'seq'], `BOOK_PAGE_ENTRY_${slot}`);
   const orderId = value['orderId'];
   const ownerId = value['ownerId'];
   const qtyLots = value['qtyLots'];
@@ -140,7 +156,7 @@ const validatePageAggregate = (page: BookPricePage): void => {
 
 export const decodeBookPricePage = (value: unknown): BookPricePage => {
   if (!isRecord(value)) throw new Error('BOOK_PAGE_INVALID');
-  requireExactKeys(value, ['headSlot', 'nextSlot', 'liveCount', 'totalQtyLots', 'slots'], 'BOOK_PAGE');
+  exactKeys(value, ['headSlot', 'nextSlot', 'liveCount', 'totalQtyLots', 'slots'], 'BOOK_PAGE');
   if (!Array.isArray(value['slots']) || value['slots'].length !== BOOK_PRICE_PAGE_CAPACITY) {
     throw new Error('BOOK_PAGE_SLOTS_INVALID');
   }
@@ -322,7 +338,10 @@ export const getBestBookPricePage = (
   tree: BookPricePageTree,
   direction: 'lowest' | 'highest',
 ): readonly [BookPricePageKey, BookPricePage] | undefined => {
-  const extreme = direction === 'lowest' ? tree.firstEntry() : tree.lastEntry();
-  if (!extreme) return undefined;
-  return tree.firstEntryWithPrefix(encodeBookPricePrefix(extreme[0].priceTicks));
+  if (direction === 'lowest') return tree.firstEntry();
+  const highest = tree.lastEntry();
+  if (!highest) return undefined;
+  return highest[0].pageSequence === 0
+    ? highest
+    : tree.firstEntryWithPrefix(encodeBookPricePrefix(highest[0].priceTicks));
 };
