@@ -44,9 +44,14 @@ export async function executeBookFill(
   hubId: string,
   side: 'ask' | 'bid',
   expectedCollateralRequests: 0 | 1,
+  hubName?: string,
 ) {
   await page.getByTestId('home-swap').click();
   const book = page.getByTestId('orderbook').locator('visible=true').first();
+  if (hubName) {
+    await page.getByRole('button', { name: hubName, exact: true }).click();
+    await expect(book.locator('.bk-head .caps')).toHaveText(`WETH/USDC · ${hubName}`);
+  }
   await expect(book).toHaveAttribute('data-status', 'live');
   const ask = side === 'ask' ? book.getByTestId('book-row-ask').last() : book.getByTestId('book-row-bid').first();
   await expect(ask).toBeVisible();
@@ -201,6 +206,11 @@ export async function executeBookFill(
     await page.getByTestId('back').click();
     await page.getByTestId('nav-activity').locator('visible=true').first().click();
     await page.getByRole('button', { name: 'Swaps', exact: true }).click();
+    if (hubName) {
+      const selected = page.getByRole('region', { name: 'Swap history' }).getByRole('combobox');
+      await selected.selectOption(hubId);
+      await expect(selected).toHaveValue(hubId);
+    }
     const historyRows = page.getByTestId('swap-history-order');
     await expect(historyRows).toHaveCount(orders.items.length);
     const history = historyRows.filter({ has: page.getByTitle(`${order.offerId} · tap to copy`, { exact: true }) });
