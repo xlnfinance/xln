@@ -4,7 +4,13 @@ import type { AccountState } from '@xln/core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '@xln/core/node/api/runtime-adapter/types';
 import type { LendingBankTerms } from '@xln/core/types/finance/lending';
 import { requestCreditFacility } from '../credit-officer/request';
-import { submitLendingOrder, type LendingAppSnapshot, type LendingSubmitDeps, type LendingSubmitParams } from './lending-submit';
+import {
+  hasBorrowingFacility,
+  submitLendingOrder,
+  type LendingAppSnapshot,
+  type LendingSubmitDeps,
+  type LendingSubmitParams,
+} from './lending-submit';
 
 const SHARED_DEPOSITORY = '0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0';
 const ENTITY_ID = '0x0000000000000000000000000000000000000000000000000000000000000001';
@@ -120,6 +126,27 @@ function makeFixture(chainId = 31337) {
     },
   };
 }
+
+test('the borrowing preview and submit use the same current limit, term and account revision', () => {
+  const { params } = makeFixture(31337);
+  if (!params.state) throw new Error('Missing lending fixture');
+  const facility = {
+    ...params.hubDomain,
+    borrowerEntityId: params.entityId,
+    tokenId: params.tokenId,
+    termId: params.termId,
+    jNonce: params.hubJNonce,
+    expiresAt: 10_000,
+    maxPrincipal: 5_000_000n,
+  };
+  const state = { ...params.state, facilities: [facility] };
+  expect(hasBorrowingFacility(state, params, 5_000_000n, 9_999)).toBe(true);
+  expect(hasBorrowingFacility(state, params, 5_000_001n, 9_999)).toBe(false);
+  expect(hasBorrowingFacility(state, params, 1n, 10_000)).toBe(false);
+  expect(hasBorrowingFacility(state, { ...params, hubJNonce: 1 }, 1n, 9_999)).toBe(false);
+  expect(hasBorrowingFacility(state, { ...params, termId: '1m' }, 1n, 9_999)).toBe(false);
+  expect(hasBorrowingFacility(params.state, params, 1n, 9_999)).toBe(false);
+});
 
 describe('submitLendingOrder cross-runtime and domain guards', () => {
   test('aborts borrow dispatch if Runtime switches across await even when Depository, tokenId and decimals match', async () => {

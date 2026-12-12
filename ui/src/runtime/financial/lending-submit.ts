@@ -74,6 +74,26 @@ function assertSessionCurrent(
   return liveState;
 }
 
+export function hasBorrowingFacility(
+  state: LendingState | null,
+  request: Pick<LendingSubmitParams, 'entityId' | 'tokenId' | 'termId' | 'hubJNonce'>,
+  amount: bigint,
+  now: number,
+): boolean {
+  const borrower = normId(request.entityId);
+  return Boolean(
+    state?.facilities.some(
+      facility =>
+        normId(facility.borrowerEntityId) === borrower &&
+        facility.tokenId === request.tokenId &&
+        facility.termId === request.termId &&
+        facility.maxPrincipal >= amount &&
+        facility.expiresAt > now &&
+        facility.jNonce === request.hubJNonce,
+    ),
+  );
+}
+
 async function ensureCreditFacility(
   params: LendingSubmitParams,
   amount: bigint,
@@ -83,19 +103,8 @@ async function ensureCreditFacility(
   deps: LendingSubmitDeps,
 ): Promise<LendingState | null> {
   params.onCreditDecision('Checking borrowing facility…');
-  const now = deps.now();
   const matchesFacility = (current: LendingState | null): boolean =>
-    Boolean(
-      current?.facilities.some(
-        facility =>
-          normId(facility.borrowerEntityId) === capturedEntityId &&
-          facility.tokenId === params.tokenId &&
-          facility.termId === params.termId &&
-          facility.maxPrincipal >= amount &&
-          facility.expiresAt > now &&
-          facility.jNonce === params.hubJNonce,
-      ),
-    );
+    hasBorrowingFacility(current, params, amount, deps.now());
 
   let latestCommittedState = params.state;
   const approved = matchesFacility(latestCommittedState);
@@ -130,15 +139,7 @@ async function ensureCreditFacility(
         });
         assertSessionCurrent(deps, capturedAdapter, capturedApiBase, capturedEntityId);
         latestCommittedState = committed;
-        return committed.facilities.some(
-          facility =>
-            normId(facility.borrowerEntityId) === capturedEntityId &&
-            facility.tokenId === params.tokenId &&
-            facility.termId === params.termId &&
-            facility.maxPrincipal >= amount &&
-            facility.expiresAt > deps.now() &&
-            facility.jNonce === params.hubJNonce,
-        );
+        return matchesFacility(committed);
       }, 'bank facility commitment', 25_000, 250);
     } else {
       latestCommittedState = await deps.fetchLendingState({
@@ -151,7 +152,9 @@ async function ensureCreditFacility(
     }
   }
   params.onCreditDecision(
-    approved ? 'Using committed bank approval.' : 'Facility check complete. Submitting the ordinary loan request.',
+    matchesFacility(latestCommittedState)
+      ? 'Using committed bank approval.'
+      : 'Facility check complete. Submitting the ordinary loan request.',
   );
   return latestCommittedState;
 }

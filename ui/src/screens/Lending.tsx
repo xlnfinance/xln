@@ -14,7 +14,7 @@ import { requestCreditFacility } from '../runtime/credit-officer/request';
 import { getJson, postJson, resolveApiBase } from '../runtime/http';
 import { useApp } from '../runtime/store';
 import { fetchLendingState } from '../runtime/financial/lending-http';
-import { submitLendingOrder, type LendingSubmitDeps } from '../runtime/financial/lending-submit';
+import { hasBorrowingFacility, submitLendingOrder, type LendingSubmitDeps } from '../runtime/financial/lending-submit';
 import { readAccountState } from '../runtime/financial/swap';
 import { formatAmount, formatMoney } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
@@ -183,6 +183,13 @@ export function Lending() {
 
 	const myLoans = state?.loans.filter(loan => loan.borrowerEntityId.toLowerCase() === wallet.entityId) ?? [];
 	const myPools = state?.savings.filter(pool => pool.lenderEntityId.toLowerCase() === wallet.entityId) ?? [];
+	const needsApproval = side === 'borrow' && state && hub && borrowPreview?.ok &&
+		!hasBorrowingFacility(
+			state,
+			{ entityId: wallet.entityId, tokenId, termId, hubJNonce: hub.doc.state.jNonce },
+			borrowPreview.principal,
+			Date.now(),
+		);
 
 	return (
 		<div className="screen fade-in">
@@ -294,7 +301,7 @@ export function Lending() {
 							{bankOfferUnavailable && <p className="note" data-testid="lending-bank-terms">{bankOffer.kind === 'not-lending'
 								? side === 'lend' ? `This bank does not take ${displaySymbol} savings for this term.` : `This bank does not lend ${displaySymbol} for this term.`
 								: 'This bank has not published an offer for this asset and term yet.'}</p>}
-							{side === 'borrow' && state && !state.facilities.some(facility => facility.borrowerEntityId.toLowerCase() === wallet.entityId && facility.tokenId === tokenId && facility.termId === termId && facility.maxPrincipal > 0n && facility.expiresAt > Date.now()) && <p className="note" data-testid="lending-no-facility">No approved facility for this borrower, token and term.</p>}
+							{needsApproval && <p className="note" data-testid="lending-no-facility">You can apply for this amount even though it exceeds your current approval.</p>}
 							{side === 'borrow' && <p className="note" data-testid="lending-bank-approval">{bankTerms ? `Bank loan rate: ${rate(bankTerms.loanInterestBps)} per term. ` : ''}The bank must approve your facility before it can fund a request.</p>}
 							{borrowPreview && <p className="note" data-testid="lending-borrow-preview">
 								{!borrowPreview.ok ? borrowPreview.error : <>
