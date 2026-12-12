@@ -81,7 +81,10 @@ const resolveFinalizeSubmitNotBefore = (
   env: EntityRuntimeContext,
   selection: FinalProofSelection,
 ): UnixS | null | undefined => {
-  const activeDispute = account.activeDispute!;
+  const activeDispute = account.activeDispute;
+  if (!activeDispute) {
+    throw haltRuntimeFailure('DISPUTE_FINALIZE_ACTIVE_MISSING', `DISPUTE_FINALIZE_ACTIVE_MISSING:${counterpartyId}`);
+  }
   const timeoutSec = toUnixS(Number(activeDispute.disputeTimeout || 0));
   const nowSec = unixMsToUnixSFloor(toUnixMs(Number(state.timestamp || 0)));
 
@@ -163,7 +166,11 @@ const queueDisputeFinalize = (
   registry: { secrets: string[]; transformerAddress: string },
   submitNotBeforeTimestamp: UnixS | null,
 ): void => {
-  const batch = state.jBatchState!.batch;
+  const jBatchState = state.jBatchState;
+  if (!jBatchState) {
+    throw haltRuntimeFailure('DISPUTE_FINALIZE_BATCH_STATE_MISSING', 'DISPUTE_FINALIZE_BATCH_STATE_MISSING');
+  }
+  const batch = jBatchState.batch;
   if (
     batch.disputeFinalizations.length >=
     J_BATCH_CONTRACT_LIMITS.maxDisputeFinalizations
@@ -183,7 +190,7 @@ const queueDisputeFinalize = (
     );
   }
   for (const secret of registry.secrets) {
-    batchAddRevealSecret(state.jBatchState!, registry.transformerAddress, secret);
+    batchAddRevealSecret(jBatchState, registry.transformerAddress, secret);
   }
   batch.disputeFinalizations.push({
     ...proof,
@@ -197,7 +204,10 @@ const selectedCrossJurisdictionRecoveryIsReady = (
   account: AccountReplica,
   counterpartyId: string,
 ): boolean => {
-  const active = account.activeDispute!;
+  const active = account.activeDispute;
+  if (!active) {
+    throw haltRuntimeFailure('DISPUTE_FINALIZE_ACTIVE_MISSING', `DISPUTE_FINALIZE_ACTIVE_MISSING:${counterpartyId}`);
+  }
   const current = active.crossJurisdictionRecovery;
   if (!current) return true;
   const plan = refreshCrossJurisdictionTargetRecovery(
@@ -261,7 +271,7 @@ const deferFinalizeForPendingReveals = (
     });
   }
   if (state.crontabState) {
-    const timeoutSec = toUnixS(Number(account.activeDispute!.disputeTimeout || 0));
+    const timeoutSec = toUnixS(Number(account.activeDispute?.disputeTimeout || 0));
     const nowMs = toUnixMs(Number(state.timestamp ?? 0));
     const timeoutMs = timeoutSec > 0
       ? unixSToUnixMsClamped(timeoutSec)
@@ -328,7 +338,7 @@ export const handleDisputeFinalize = async (
   disputeLog.debug('finalize.proof_selected', {
     counterparty: shortId(counterpartyId),
     mode: selection.shouldUseCounterProof ? 'counter' : 'unilateral',
-    timeout: account.activeDispute!.disputeTimeout,
+    timeout: account.activeDispute?.disputeTimeout,
     initialNonce: finalProof.initialNonce,
     finalNonce: finalProof.finalNonce,
     finalNonceSource: selection.finalNonceSource,

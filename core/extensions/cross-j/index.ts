@@ -291,23 +291,19 @@ const normalizeCrossJurisdictionRouteDomain = (
 ): CrossJurisdictionRouteDomain => {
   const sourceStackId = normalizeStackRef(route.domain?.sourceStackId || route.source.jurisdiction);
   const targetStackId = normalizeStackRef(route.domain?.targetStackId || route.target.jurisdiction);
+  const sourceEntityRegistryAddress = normalizeOptionalAddress(route.domain?.sourceEntityRegistryAddress);
+  const targetEntityRegistryAddress = normalizeOptionalAddress(route.domain?.targetEntityRegistryAddress);
+  const sourceClauseEvaluatorAddress = normalizeOptionalAddress(route.domain?.sourceClauseEvaluatorAddress);
+  const targetClauseEvaluatorAddress = normalizeOptionalAddress(route.domain?.targetClauseEvaluatorAddress);
   return {
     protocol: 'xln-cross-j',
     hashSchema: 'route-domain',
     sourceStackId,
     targetStackId,
-    ...(normalizeOptionalAddress(route.domain?.sourceEntityRegistryAddress)
-      ? { sourceEntityRegistryAddress: normalizeOptionalAddress(route.domain?.sourceEntityRegistryAddress)! }
-      : {}),
-    ...(normalizeOptionalAddress(route.domain?.targetEntityRegistryAddress)
-      ? { targetEntityRegistryAddress: normalizeOptionalAddress(route.domain?.targetEntityRegistryAddress)! }
-      : {}),
-    ...(normalizeOptionalAddress(route.domain?.sourceClauseEvaluatorAddress)
-      ? { sourceClauseEvaluatorAddress: normalizeOptionalAddress(route.domain?.sourceClauseEvaluatorAddress)! }
-      : {}),
-    ...(normalizeOptionalAddress(route.domain?.targetClauseEvaluatorAddress)
-      ? { targetClauseEvaluatorAddress: normalizeOptionalAddress(route.domain?.targetClauseEvaluatorAddress)! }
-      : {}),
+    ...(sourceEntityRegistryAddress ? { sourceEntityRegistryAddress } : {}),
+    ...(targetEntityRegistryAddress ? { targetEntityRegistryAddress } : {}),
+    ...(sourceClauseEvaluatorAddress ? { sourceClauseEvaluatorAddress } : {}),
+    ...(targetClauseEvaluatorAddress ? { targetClauseEvaluatorAddress } : {}),
     sourceAssetRef: String(route.domain?.sourceAssetRef || defaultAssetRef(route.source.jurisdiction, route.source.tokenId)).trim().toLowerCase(),
     targetAssetRef: String(route.domain?.targetAssetRef || defaultAssetRef(route.target.jurisdiction, route.target.tokenId)).trim().toLowerCase(),
   };
@@ -329,7 +325,12 @@ const normalizeCrossJurisdictionTimePolicy = (
   };
 };
 
-function withCrossJurisdictionPolicyDefaults(route: CrossJurisdictionSwapRoute): CrossJurisdictionSwapRoute {
+function withCrossJurisdictionPolicyDefaults(
+  route: CrossJurisdictionSwapRoute,
+): CrossJurisdictionSwapRoute & {
+  domain: CrossJurisdictionRouteDomain;
+  timePolicy: CrossJurisdictionTimePolicy;
+} {
   const sourceDisputeConfig = canonicalAccountDisputeConfig(route.sourceDisputeConfig);
   const targetDisputeConfig = canonicalAccountDisputeConfig(route.targetDisputeConfig);
   return {
@@ -887,8 +888,7 @@ const ROUTE_HASH_SCHEMAS = ROUTE_HASH_ABI_TYPES.map(abiSchemaFromType);
 
 export function deriveCrossJurisdictionRouteHash(route: CrossJurisdictionSwapRoute): string {
   const policyRoute = withCrossJurisdictionPolicyDefaults(route);
-  const domain = policyRoute.domain!;
-  const timePolicy = policyRoute.timePolicy!;
+  const { domain, timePolicy } = policyRoute;
   return ethers.keccak256(encodeAbiParams(
     ROUTE_HASH_SCHEMAS,
     [

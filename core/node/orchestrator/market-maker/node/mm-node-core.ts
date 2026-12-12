@@ -743,8 +743,9 @@ const assertMarketMakerJAdapterBinding = (
   jadapter: JAdapter,
   rpcUrl: string,
 ): void => {
-  const expectedRpc = replica.rpcs?.length === 1
-    ? new URL(replica.rpcs[0]!).toString()
+  const firstRpc = replica.rpcs?.length === 1 ? replica.rpcs[0] : undefined;
+  const expectedRpc = firstRpc
+    ? new URL(firstRpc).toString()
     : '';
   const actualRpc = new URL(rpcUrl).toString();
   const actualChainId = requireJurisdictionChainId(jadapter.chainId, 'MM_JADAPTER_CHAIN_ID_INVALID');
@@ -1227,9 +1228,9 @@ export const buildMarketMakerOfferSpecs = (
     );
     for (let level = 0; level < maxLevels; level += 1) {
       for (const entry of pairContexts) {
-        if (level >= entry.levelProfile.offsetsBps.length) continue;
-        const offsetBps = entry.levelProfile.offsetsBps[level]!;
-        const baseSize = entry.levelProfile.baseSizes[level]!;
+        const offsetBps = entry.levelProfile.offsetsBps[level];
+        const baseSize = entry.levelProfile.baseSizes[level];
+        if (offsetBps === undefined || baseSize === undefined) continue;
         const askRaw = (entry.midPriceTicks * BigInt(10_000 + offsetBps)) / 10_000n;
         const bidRaw = (entry.midPriceTicks * BigInt(Math.max(1, 10_000 - offsetBps))) / 10_000n;
         const askPriceTicks = snapPriceTicks(askRaw, entry.stepTicks, 'up');
@@ -1553,7 +1554,9 @@ export const buildMarketMakerCrossOfferSpecs = (
       const levelCount = Math.min(MARKET_MAKER_LEVELS_PER_SIDE, levelProfile.offsetsBps.length);
 
       for (let level = 0; level < levelCount; level += 1) {
-        const offsetBps = levelProfile.offsetsBps[level]!;
+        const offsetBps = levelProfile.offsetsBps[level];
+        const levelBaseSize = levelProfile.baseSizes[level];
+        if (offsetBps === undefined || levelBaseSize === undefined) continue;
         const { venueMidTicks: canonicalMidTicks, priceTicks } = deriveMarketMakerCrossLevelPriceTicks({
           policyMidTicks: pairPolicy.mmMidPriceTicks,
           canonicalBaseIsPolicyBase,
@@ -1566,7 +1569,7 @@ export const buildMarketMakerCrossOfferSpecs = (
           pair.sourceTokenId,
           oriented.baseTokenId,
           oriented.quoteTokenId,
-          levelProfile.baseSizes[level]!,
+          levelBaseSize,
           market.sourceIsBase,
           priceTicks,
         );
@@ -2098,16 +2101,19 @@ export const planMarketMakerQuoteEntityInputs = (
 export const mergeMarketMakerQuoteEntityInputs = (
   batches: readonly (readonly EntityInput[])[],
 ): EntityInput[] => {
-  const merged = new Map<string, EntityInput>();
+  const merged = new Map<string, EntityInput & { entityTxs: NonNullable<EntityInput['entityTxs']> }>();
   for (const input of batches.flat()) {
     const key = `${normalizeEntityRef(input.entityId)}:${normalizeEntityRef(String(input.signerId || ''))}`;
-    const target = merged.get(key) ?? {
-      entityId: input.entityId,
-      signerId: input.signerId,
-      entityTxs: [],
-    };
-    target.entityTxs!.push(...(input.entityTxs ?? []));
-    merged.set(key, target);
+    const existing = merged.get(key);
+    if (existing) {
+      existing.entityTxs.push(...(input.entityTxs ?? []));
+    } else {
+      merged.set(key, {
+        entityId: input.entityId,
+        signerId: input.signerId,
+        entityTxs: [...(input.entityTxs ?? [])],
+      });
+    }
   }
   return [...merged.values()].sort(
     (left, right) =>

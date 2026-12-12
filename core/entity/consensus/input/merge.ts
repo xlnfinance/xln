@@ -63,14 +63,15 @@ const mergeExactAccountInputReplays = (txs: EntityTx[]): EntityTx[] => {
 
 export const prioritizeScheduledWakeTransactions = (txs: EntityTx[]): EntityTx[] => {
   const wakes = txs.filter(tx => tx.type === 'scheduledWake');
-  if (wakes.length === 0) return txs;
-  const canonicalWake = safeStringify(wakes[0]);
+  const [firstWake] = wakes;
+  if (!firstWake) return txs;
+  const canonicalWake = safeStringify(firstWake);
   if (wakes.some(wake => safeStringify(wake) !== canonicalWake)) {
     throw new Error('SCHEDULED_WAKE_CONFLICTING_INPUTS');
   }
   // The wake was computed from frame-start state. Run it before user/network
   // txs so a tx that replaces the same hook cannot invalidate or consume it.
-  return [wakes[0]!, ...txs.filter(tx => tx.type !== 'scheduledWake')];
+  return [firstWake, ...txs.filter(tx => tx.type !== 'scheduledWake')];
 };
 
 type ConsensusInputOrder = Readonly<{
@@ -128,15 +129,16 @@ export const prioritizeEntityConsensusInputs = <T extends EntityConsensusInput>(
   for (const positions of positionsByRound.values()) {
     if (positions.length < 2) continue;
     const ordered = positions
-      .map((position, stableIndex) => ({
-        input: result[position]!,
-        stableIndex,
-        priority: consensusInputOrder(result[position]!, hasVerifiedCommit)!.priority,
-      }))
+      .flatMap((position, stableIndex) => {
+        const input = result[position];
+        const order = input ? consensusInputOrder(input, hasVerifiedCommit) : null;
+        return input && order ? [{ input, stableIndex, priority: order.priority }] : [];
+      })
       .sort((left, right) => left.priority - right.priority || left.stableIndex - right.stableIndex)
       .map(entry => entry.input);
     positions.forEach((position, index) => {
-      result[position] = ordered[index]!;
+      const nextInput = ordered[index];
+      if (nextInput !== undefined) result[position] = nextInput;
     });
   }
   return result;
@@ -312,8 +314,8 @@ export const mergeEntityInputs = (
     // idempotency across the batch. Ordinary lanes cannot merge across effects.
     if (isRuntimeOutput && !merged.has(key)) outputBoundary += 1;
 
-    if (merged.has(key)) {
-      const existing = merged.get(key)!;
+    const existing = merged.get(key);
+    if (existing) {
 
       if (!matchingConsensusEvidence(existing, input)) {
         // Unverified signatures remain separate inputs for the canonical verifier.

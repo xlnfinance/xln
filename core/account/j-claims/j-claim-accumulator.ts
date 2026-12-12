@@ -92,9 +92,11 @@ export const applyAccountJClaimInsert = (
     const insertionIndex = inspected.path.findIndex((entry) => entry.node.bit >= differingBit);
     const prefixLength = insertionIndex < 0 ? inspected.path.length : insertionIndex;
     replacedNodeHashes = Object.freeze(inspected.path.slice(0, prefixLength).map((entry) => entry.hash));
-    const subtreeHash = prefixLength < inspected.path.length
-      ? inspected.path[prefixLength]!.hash
-      : inspected.terminalHash!;
+    const pathSubtree = prefixLength < inspected.path.length
+      ? inspected.path[prefixLength]
+      : undefined;
+    const subtreeHash = pathSubtree ? pathSubtree.hash : inspected.terminalHash;
+    if (!subtreeHash) throw new Error('ACCOUNT_J_CLAIM_TERMINAL_HASH_MISSING');
     childHash = putNode(nodes, {
       version: 1,
       type: 'branch',
@@ -103,7 +105,8 @@ export const applyAccountJClaimInsert = (
       right: accountJClaimKeyBit(key, differingBit) === 1 ? childHash : subtreeHash,
     });
     for (let index = prefixLength - 1; index >= 0; index -= 1) {
-      const entry = inspected.path[index]!;
+      const entry = inspected.path[index];
+      if (!entry) throw new Error('ACCOUNT_J_CLAIM_PATH_ENTRY_MISSING');
       childHash = putNode(nodes, {
         ...entry.node,
         left: entry.direction === 0 ? childHash : entry.node.left,
@@ -130,7 +133,8 @@ export const applyAccountJClaimDelete = (
   const inspected = inspectAccountJClaimProof(state.root, record, proof);
   if (inspected.result.status !== 'member') throw new Error(`ACCOUNT_J_CLAIM_DELETE_ABSENT:${key}`);
   if (!sameRecord(inspected.result.record, record)) throw new Error(`ACCOUNT_J_CLAIM_EQUIVOCATION:${key}`);
-  const replaced = [inspected.terminalHash!, ...inspected.path.map((entry) => entry.hash)];
+  if (!inspected.terminalHash) throw new Error('ACCOUNT_J_CLAIM_TERMINAL_HASH_MISSING');
+  const replaced = [inspected.terminalHash, ...inspected.path.map((entry) => entry.hash)];
   if (state.count === 1n) {
     return Object.freeze({ status: 'deleted', state: createEmptyAccountJClaimAccumulator(), newNodes: Object.freeze([]), replacedNodeHashes: Object.freeze(replaced) });
   }
@@ -139,7 +143,8 @@ export const applyAccountJClaimDelete = (
   let childHash = parent.direction === 0 ? parent.node.right : parent.node.left;
   const nodes = new Map<string, AccountJClaimNode>();
   for (let index = inspected.path.length - 2; index >= 0; index -= 1) {
-    const entry = inspected.path[index]!;
+    const entry = inspected.path[index];
+    if (!entry) throw new Error('ACCOUNT_J_CLAIM_PATH_ENTRY_MISSING');
     childHash = putNode(nodes, {
       ...entry.node,
       left: entry.direction === 0 ? childHash : entry.node.left,
@@ -167,8 +172,8 @@ const collectTree = (
     previousBit: number;
     path: readonly { bit: number; direction: 0 | 1 }[];
   }> = [{ hash: state.root, previousBit: -1, path: [] }];
-  while (pending.length > 0) {
-    const { hash, previousBit, path } = pending.pop()!;
+  for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+    const { hash, previousBit, path } = current;
     if (nodes.has(hash)) continue;
     const raw = store.get(hash);
     if (!raw) throw new Error(`ACCOUNT_J_CLAIM_NODE_MISSING:${hash}`);

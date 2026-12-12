@@ -107,18 +107,19 @@ const deriveExecutionFill = (
   const filledWant = executionWantAmount ?? 0n;
   const exactFillRatio = deriveExactSwapFillRatio(offer.quantizedGive, filledGive);
   const canonicalFillRatio = executionProvided ? exactFillRatioToUint16(exactFillRatio) : fillRatio;
-  const exactRatioProvided = fillNumerator !== undefined || fillDenominator !== undefined;
-  if (exactRatioProvided && (fillNumerator === undefined || fillDenominator === undefined)) {
-    return failure(events, 'fillNumerator and fillDenominator must both be provided');
-  }
-  if (exactRatioProvided && (fillDenominator! <= 0n || fillNumerator! < 0n || fillNumerator! > fillDenominator!)) {
-    return failure(events, `Exact fill ratio out of range: ${fillNumerator}/${fillDenominator}`);
-  }
-  if (exactRatioProvided && fillNumerator! * offer.quantizedGive !== filledGive * fillDenominator!) {
-    return failure(
-      events,
-      `Exact fill ratio mismatch: ${fillNumerator}/${fillDenominator} ` + `!= ${filledGive}/${offer.quantizedGive}`,
-    );
+  if (fillNumerator !== undefined || fillDenominator !== undefined) {
+    if (fillNumerator === undefined || fillDenominator === undefined) {
+      return failure(events, 'fillNumerator and fillDenominator must both be provided');
+    }
+    if (fillDenominator <= 0n || fillNumerator < 0n || fillNumerator > fillDenominator) {
+      return failure(events, `Exact fill ratio out of range: ${fillNumerator}/${fillDenominator}`);
+    }
+    if (fillNumerator * offer.quantizedGive !== filledGive * fillDenominator) {
+      return failure(
+        events,
+        `Exact fill ratio mismatch: ${fillNumerator}/${fillDenominator} ` + `!= ${filledGive}/${offer.quantizedGive}`,
+      );
+    }
   }
   return {
     filledGive,
