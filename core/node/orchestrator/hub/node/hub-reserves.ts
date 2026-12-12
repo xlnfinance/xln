@@ -209,8 +209,12 @@ export const buildHubBootstrapReserveHealth = (
         }]
       : [];
   const entities = entries.map((entry) => {
-    const catalog = deps.tokenCatalogsByEntityId.get(toEntityId(entry.entityId)) ?? defaultCatalog;
-    const health = getReserveHealth(env, entry.entityId, catalog);
+    // HTTP starts before catalog loading. Only the primary entity owns the default catalog.
+    const catalog = deps.tokenCatalogsByEntityId.get(toEntityId(entry.entityId)) ??
+      (entry.primary ? defaultCatalog : undefined);
+    const health = catalog?.length
+      ? getReserveHealth(env, entry.entityId, catalog)
+      : { ok: false, targetMet: false, tokens: [] };
     return {
       entityId: entry.entityId,
       jurisdictionName: entry.jurisdictionName,
