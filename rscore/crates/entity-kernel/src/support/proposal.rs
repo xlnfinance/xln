@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use num_bigint::BigInt;
 use sha2::{Digest as _, Sha256};
 use sha3::Keccak256;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, encode_canonical_consensus_bytes};
 
 use crate::{EntityKernelError, LocalEntityTx};
@@ -50,17 +51,6 @@ pub type EntityProposals = BTreeMap<String, EntityProposal>;
 
 fn invalid(detail: impl Into<String>) -> EntityKernelError {
     EntityKernelError::local("proposal", detail)
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(2 + bytes.len() * 2);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(ALPHABET[usize::from(byte >> 4)] as char);
-        output.push(ALPHABET[usize::from(byte & 0x0f)] as char);
-    }
-    output
 }
 
 fn object(entries: Vec<(&str, CanonicalValue)>) -> CanonicalValue {

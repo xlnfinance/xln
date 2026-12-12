@@ -27,6 +27,7 @@ use ethabi::{ParamType, Token};
 use num_bigint::{BigInt, BigUint, Sign};
 use sha3::{Digest as _, Keccak256};
 use xln_rscore_engine::{AccountTx, HashLadderRevealRegisteredEvent};
+use xln_rscore_protocol::hex_util::encode_hex_lower as hex;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, encode_canonical_consensus_bytes};
 
 use crate::{
@@ -247,16 +248,6 @@ fn remove(value: &mut CanonicalValue, key: &str) -> Result<(), EntityKernelError
 
 fn string(value: impl Into<String>) -> CanonicalValue {
     CanonicalValue::String(value.into())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        encoded.push(DIGITS[usize::from(byte >> 4)] as char);
-        encoded.push(DIGITS[usize::from(byte & 0x0f)] as char);
-    }
-    encoded
 }
 
 fn number(

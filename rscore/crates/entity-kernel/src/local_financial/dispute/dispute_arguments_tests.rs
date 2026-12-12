@@ -3,16 +3,7 @@ use crate::local_financial::test_fixtures::{account_view, dispute_view};
 use ethabi::ethereum_types::U256;
 use num_bigint::BigInt;
 use sha3::{Digest, Keccak256};
-
-fn hex(bytes: &[u8]) -> String {
-    format!(
-        "0x{}",
-        bytes
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
-    )
-}
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 fn entry(secret: [u8; 32]) -> crate::PaybookEntry {
     crate::PaybookEntry {

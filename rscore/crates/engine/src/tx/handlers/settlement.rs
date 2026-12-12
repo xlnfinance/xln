@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use num_bigint::BigInt;
 use sha3::{Digest, Keccak256};
-use xln_rscore_protocol::hex_util::hex_nibble_ascii;
+use xln_rscore_protocol::hex_util::{encode_hex_prefixed as hex_bytes, hex_nibble_ascii};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, encode_account_state_value};
 
 use crate::tx::apply_types::MutationDecision;
@@ -1992,16 +1992,6 @@ fn hex32(value: &str, error: &str) -> Result<String, String> {
 }
 fn hex_hash(value: [u8; 32]) -> String {
     hex_bytes(&value)
-}
-fn hex_bytes(value: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(value.len().saturating_mul(2).saturating_add(2));
-    output.push_str("0x");
-    for byte in value {
-        output.push(HEX[(byte >> 4) as usize] as char);
-        output.push(HEX[(byte & 15) as usize] as char);
-    }
-    output
 }
 
 pub(crate) fn lending_risk_deltas(

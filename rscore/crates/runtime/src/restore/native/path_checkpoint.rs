@@ -505,6 +505,7 @@ pub fn restore_path_checkpoint(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
     use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
     fn text(value: impl Into<String>) -> CanonicalValue {
@@ -522,14 +523,6 @@ mod tests {
 
     fn number(value: u64) -> CanonicalValue {
         CanonicalValue::Number(CanonicalNumber::try_from_u64(value).expect("safe fixture number"))
-    }
-
-    fn hex(bytes: &[u8]) -> String {
-        let mut value = String::from("0x");
-        for byte in bytes {
-            value.push_str(&format!("{byte:02x}"));
-        }
-        value
     }
 
     fn encoded(value: &CanonicalValue) -> Vec<u8> {

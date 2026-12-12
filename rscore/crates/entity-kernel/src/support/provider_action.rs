@@ -1,5 +1,6 @@
 use ethabi::ethereum_types::U256;
 use sha3::{Digest, Keccak256};
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use crate::EntityKernelError;
@@ -100,17 +101,6 @@ fn bigint(value: U256) -> CanonicalValue {
         num_bigint::Sign::Plus,
         &bytes,
     ))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(2 + bytes.len() * 2);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(DIGITS[usize::from(byte >> 4)] as char);
-        output.push(DIGITS[usize::from(byte & 0x0f)] as char);
-    }
-    output
 }
 
 fn u256_word(value: U256) -> [u8; 32] {

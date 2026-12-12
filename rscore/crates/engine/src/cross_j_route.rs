@@ -6,6 +6,7 @@ use ethabi::Token;
 use ethabi::ethereum_types::U256;
 use num_bigint::{BigInt, BigUint, Sign};
 use sha3::{Digest as _, Keccak256};
+use xln_rscore_protocol::hex_util::encode_hex_lower as hex;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, UnixMs, UnixS};
 
 // TS cross-j/deadlines.ts: 1 hour (3600s) protocol safety margin covering
@@ -118,16 +119,6 @@ fn number(value: u64, name: &'static str) -> Result<CanonicalValue, String> {
 
 fn normalized(value: &str) -> String {
     value.trim().to_ascii_lowercase()
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        encoded.push(DIGITS[usize::from(byte >> 4)] as char);
-        encoded.push(DIGITS[usize::from(byte & 0x0f)] as char);
-    }
-    encoded
 }
 
 /// TS canonical liquid tokens (orderbook policy).

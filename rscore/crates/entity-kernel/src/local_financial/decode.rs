@@ -4,6 +4,7 @@ use xln_rscore_engine::{
     AccountDisputeConfig, AccountDomain, CanonicalValue, DeliveryMode, DepositoryAddress, TokenId,
     WatchSeed,
 };
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 use crate::{CanonicalEntityTx, EntityKernelError, EntityTxKind, OriginatedHtlcDeliveryMode};
 
@@ -220,17 +221,6 @@ fn optional_bigint(
     optional_field(entries, name)
         .map(|value| bigint(value, kind, detail))
         .transpose()
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut value = String::with_capacity(bytes.len() * 2 + 2);
-    value.push_str("0x");
-    for byte in bytes {
-        value.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        value.push(char::from(DIGITS[usize::from(byte & 15)]));
-    }
-    value
 }
 
 fn raw_tx_hash(tx: &CanonicalEntityTx) -> Result<String, EntityKernelError> {

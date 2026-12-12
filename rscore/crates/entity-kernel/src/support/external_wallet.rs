@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use num_bigint::BigInt;
 use sha2::{Digest as _, Sha256};
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use xln_rscore_protocol::{
     CanonicalNumber, CanonicalValue, PersistentRadixMap, encode_canonical_consensus_bytes,
 };
@@ -69,14 +70,6 @@ fn number(value: u64, field: &str) -> Result<CanonicalValue, EntityKernelError> 
     CanonicalNumber::try_from_u64(value)
         .map(CanonicalValue::Number)
         .map_err(|_| invalid(format!("{field}_UNSAFE:{value}")))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::from("0x"), |mut output, byte| {
-        let _ = write!(output, "{byte:02x}");
-        output
-    })
 }
 
 fn balance_key(owner: &[u8; 20], token: &[u8; 20]) -> Vec<u8> {

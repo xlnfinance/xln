@@ -2,6 +2,7 @@ use num_bigint::{BigInt, Sign};
 use sha2::{Digest as _, Sha256};
 use sha3::Keccak256;
 use xln_rscore_engine::JurisdictionEvent;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use xln_rscore_protocol::{
     CanonicalNumber, CanonicalValue, PersistentRadixMap, encode_canonical_consensus_bytes,
 };
@@ -151,14 +152,6 @@ pub fn certified_board_stack_key(
     encoded[76..96].copy_from_slice(&depository);
     encoded[108..128].copy_from_slice(&provider);
     Ok(Keccak256::digest(encoded).into())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::from("0x"), |mut output, byte| {
-        let _ = write!(output, "{byte:02x}");
-        output
-    })
 }
 
 fn number(value: u64) -> Result<CanonicalValue, EntityKernelError> {

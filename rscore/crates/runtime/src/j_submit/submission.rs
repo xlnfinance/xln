@@ -10,6 +10,7 @@ use xln_rscore_entity_kernel::{
 use xln_rscore_hanko::{
     claims::BoardAuthorityValidator, compact_hanko_for_chain, verify_canonical_hanko,
 };
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 use crate::j_watcher::JsonRpc;
 
@@ -147,10 +148,6 @@ pub struct JSubmitter<'a> {
 fn rpc_error(error: impl ToString) -> JSubmitError {
     JSubmitError::Rpc(error.to_string())
 }
-fn hex(bytes: &[u8]) -> String {
-    format!("0x{}", hex::encode(bytes))
-}
-
 fn quantity(value: &Value, field: &'static str) -> Result<U256, JSubmitError> {
     let text = value.as_str().ok_or(JSubmitError::Transaction(field))?;
     let raw = text

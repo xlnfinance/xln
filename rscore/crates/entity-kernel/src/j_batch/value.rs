@@ -1,5 +1,6 @@
 use ethabi::ethereum_types::U256;
 use num_bigint::{BigInt, Sign};
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, JS_MAX_SAFE_INTEGER};
 
 use super::*;
@@ -34,17 +35,6 @@ fn array<T>(
     Ok(CanonicalValue::Array(
         values.iter().map(project).collect::<Result<_, _>>()?,
     ))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(2 + bytes.len() * 2);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(char::from(DIGITS[(byte >> 4) as usize]));
-        output.push(char::from(DIGITS[(byte & 15) as usize]));
-    }
-    output
 }
 
 fn u256_big(value: &U256) -> CanonicalValue {
@@ -242,7 +232,10 @@ pub fn canonical_j_batch(value: &JBatch) -> Result<CanonicalValue, JBatchError> 
                                 ),
                                 (
                                     "debtIndex",
-                                    u256_number(&forgive.debt_index, "settlement.forgive.debtIndex")?,
+                                    u256_number(
+                                        &forgive.debt_index,
+                                        "settlement.forgive.debtIndex",
+                                    )?,
                                 ),
                                 ("createdSeq", u256_big(&forgive.created_seq)),
                             ]))

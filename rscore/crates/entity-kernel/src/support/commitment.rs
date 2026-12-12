@@ -9,6 +9,7 @@ use sha2::{Digest as _, Sha256};
 use std::sync::OnceLock;
 use std::time::Instant;
 use xln_rscore_engine::canonical_tx_digest;
+pub(crate) use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use xln_rscore_protocol::{
     CanonicalNumber, CanonicalValue, PersistentRadixMap, RlpWriter,
     encode_canonical_consensus_bytes, write_account_state_value,
@@ -167,17 +168,6 @@ pub fn decode_canonical_swap_trading_pairs(
         });
     }
     Ok(pairs)
-}
-
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(2 + bytes.len() * 2);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(char::from(DIGITS[(byte >> 4) as usize]));
-        output.push(char::from(DIGITS[(byte & 0x0f) as usize]));
-    }
-    output
 }
 
 fn digest(value: CanonicalValue) -> Result<String, EntityKernelError> {

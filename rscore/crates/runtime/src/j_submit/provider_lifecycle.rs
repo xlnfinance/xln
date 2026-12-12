@@ -5,6 +5,7 @@ use xln_rscore_entity_kernel::{
     EntityRegistryActionIntent, EntityRegistryActionPayload,
     canonical_entity_registry_action_intent, decode_canonical_entity_registry_action_intent,
 };
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 use crate::{RuntimeReplica, tagged_json_from_canonical_value};
 
@@ -80,10 +81,6 @@ pub struct EntityRegistryActionResultData {
     pub message: Option<String>,
     pub adapter_failure: Option<JAdapterFailure>,
     pub transaction_hash: Option<String>,
-}
-
-fn hex(bytes: &[u8]) -> String {
-    format!("0x{}", hex::encode(bytes))
 }
 
 fn fixed_hex<const N: usize>(value: &str, field: &str) -> Result<[u8; N], JSubmitLifecycleError> {

@@ -4,10 +4,7 @@ use super::governance_lifecycle::{
 use super::lifecycle::{JSubmitLifecycleError, error};
 use serde_json::{Value, json};
 use xln_rscore_entity_kernel::j_batch::{HashLadderRegistration, HashLadderWitness};
-
-fn hex(value: &[u8]) -> String {
-    format!("0x{}", hex::encode(value))
-}
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 pub(super) fn registration_value(value: &HashLadderRegistration) -> Value {
     json!({"counterpartyEntity":hex(&value.counterparty_entity), "targetRole":value.target_role,

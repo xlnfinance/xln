@@ -176,21 +176,7 @@ pub(crate) fn js_prefix(value: &str, limit: usize) -> String {
 }
 
 /// Table-driven `0x…` rendering.
-///
-/// The commitment path renders roughly fifteen 32-byte roots per account state
-/// root; going through `core::fmt` for each byte was the single largest cost in
-/// the engine profile (formatting outweighed SHA-256).
-const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
-
-pub(crate) fn render_hex(bytes: &[u8]) -> String {
-    let mut output = String::with_capacity(bytes.len() * 2 + 2);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(HEX_DIGITS[usize::from(byte >> 4)] as char);
-        output.push(HEX_DIGITS[usize::from(byte & 0x0f)] as char);
-    }
-    output
-}
+pub(crate) use xln_rscore_protocol::hex_util::encode_hex_prefixed as render_hex;
 
 const fn hex_digit(value: u8) -> Option<u8> {
     match value {

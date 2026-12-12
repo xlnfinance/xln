@@ -2,6 +2,7 @@ use ethabi::ethereum_types::U256;
 use serde_json::{Map, Number, Value, json};
 use sha3::{Digest, Keccak256};
 use xln_rscore_entity_kernel::{ControlBoardSupporterVote, EntityRegistryGovernanceIntent};
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 use crate::RuntimeReplica;
 
@@ -92,10 +93,6 @@ pub struct GovernanceResultData {
     pub message: Option<String>,
     pub adapter_failure: Option<JAdapterFailure>,
     pub transaction_hash: Option<String>,
-}
-
-fn hex(bytes: &[u8]) -> String {
-    format!("0x{}", hex::encode(bytes))
 }
 
 fn fixed_hex<const N: usize>(value: &str, field: &str) -> Result<[u8; N], JSubmitLifecycleError> {

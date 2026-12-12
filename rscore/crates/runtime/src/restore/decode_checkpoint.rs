@@ -7,6 +7,7 @@ use num_bigint::BigInt;
 use serde_json::{Map, Value};
 use thiserror::Error;
 use xln_rscore_engine::{BoardDelays, SwapMarketPolicy};
+use xln_rscore_protocol::hex_util::encode_hex_lower as hex_bytes;
 
 use crate::{RuntimeDurableEnvelope, RuntimeDurableEnvelopeError, RuntimeLimits};
 
@@ -80,15 +81,6 @@ pub enum ConcreteCheckpointDecodeError {
 
 fn invalid(detail: impl Into<String>) -> ConcreteCheckpointDecodeError {
     ConcreteCheckpointDecodeError::Invalid(detail.into())
-}
-
-fn hex_bytes(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-
-    bytes.iter().fold(String::new(), |mut output, byte| {
-        let _ = write!(output, "{byte:02x}");
-        output
-    })
 }
 
 #[path = "native/checkpoint_owners.rs"]

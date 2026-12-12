@@ -318,9 +318,7 @@ fn account_view_for(name: &str) -> LocalAccountFinancialView {
     view
 }
 
-fn hex(bytes: &[u8]) -> String {
-    format!("0x{}", hex::encode(bytes))
-}
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 #[test]
 fn same_j_financial_entity_projections_match_typescript() {

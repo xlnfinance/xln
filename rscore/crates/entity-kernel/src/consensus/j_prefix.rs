@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 use sha3::{Digest as _, Keccak256};
 use thiserror::Error;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex32;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, encode_canonical_consensus_bytes};
 
 use crate::{
@@ -205,15 +206,6 @@ fn hash_attestation(attestation: &JPrefixAttestation) -> Result<[u8; 32], JPrefi
     let bytes = encode_canonical_consensus_bytes(&attestation_unsigned_canonical(attestation)?)
         .map_err(|error| JPrefixError::Encoding(error.to_string()))?;
     Ok(Keccak256::digest(bytes).into())
-}
-
-fn hex32(bytes: &[u8; 32]) -> String {
-    let mut output = String::with_capacity(66);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push_str(&format!("{byte:02x}"));
-    }
-    output
 }
 
 fn object_field<'a>(value: &'a CanonicalValue, field: &str) -> Option<&'a CanonicalValue> {

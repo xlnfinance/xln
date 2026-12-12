@@ -16,6 +16,7 @@ use xln_rscore_entity_kernel::j_batch::JBatchFeeOverrides;
 use xln_rscore_entity_kernel::{
     SealedJBatch, canonical_j_batch, decode_canonical_j_batch, encode_j_batch,
 };
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 use crate::{
     RuntimeDurableEnvelope, RuntimeEntityReplica, RuntimeReplica, tagged_json_from_canonical_value,
@@ -127,10 +128,6 @@ fn safe_number(value: u64, field: &'static str) -> Result<Value, JSubmitLifecycl
         return Err(error(format!("{field}_UNSAFE")));
     }
     Ok(Value::Number(Number::from(value)))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    format!("0x{}", hex::encode(bytes))
 }
 
 fn fixed_hex<const N: usize>(

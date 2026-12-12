@@ -12,6 +12,7 @@ use xln_rscore_entity_kernel::{
     EntityHankoWitnessMap, EntityJOutput, EntityRegistryActionIntent,
     EntityRegistryGovernanceIntent, HashType,
 };
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 use super::{DurableGovernanceAttempt, RetryJSubmitData, prepare_governance_attempt};
 
@@ -55,10 +56,6 @@ pub struct JIntentError(String);
 
 fn error(code: impl Into<String>) -> JIntentError {
     JIntentError(code.into())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    format!("0x{}", hex::encode(bytes))
 }
 
 fn metadata_object(replica_metadata: &mut Value) -> Result<&mut Map<String, Value>, JIntentError> {
