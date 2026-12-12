@@ -36,6 +36,8 @@ async function walk(absPath: string): Promise<string[]> {
   for (const entry of entries) {
     const abs = path.join(absPath, entry.name);
     if (entry.isDirectory()) {
+      // Skip Hardhat output and the temporary TypeChain publish tree before descending.
+      if (toRel(absPath) === 'jurisdictions' && /^\.typechain-(?:hardhat|types-build-\d+)$/.test(entry.name)) continue;
       out.push(...(await walk(abs)));
       continue;
     }

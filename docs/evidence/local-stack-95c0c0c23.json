@@ -1,0 +1,249 @@
+{
+  "settlementMirror": [
+    {
+      "set": "production",
+      "seed": "0x6b31656e7469746c",
+      "cases": 3072,
+      "mismatches": 0
+    },
+    {
+      "set": "prior-debt",
+      "seed": "0x6b31656e7469746c",
+      "cases": 168,
+      "mismatches": 0
+    }
+  ],
+  "scope": "Local verification on isolated test networks. No production transaction or release certification.",
+  "commit": "95c0c0c23820491b7a405acdf8b45066e8fde2ea",
+  "tree": "cb9555e583636c6e3aa0dc50641f7611f53f245b",
+  "releaseBudget": {
+    "runtimeBytes": 24576,
+    "minimumMarginBytes": 500
+  },
+  "checks": {
+    "bun run check": "pass",
+    "hardhat": 311,
+    "foundry": 213,
+    "foundrySuites": 23,
+    "focusedTypescript": 90,
+    "custody": 97,
+    "rpcRecovery": 6,
+    "watchtower": 2
+  },
+  "mixedSignedBatch": {
+    "base": "9f5a30cb0",
+    "candidateContracts": "95c0c0c23",
+    "baseGas": 477777,
+    "candidateGas": 476134,
+    "deltaGas": -1643,
+    "orderedLogs": 13,
+    "calldataHash": "0xd228d828ef9d377ec504b323af8551e29ffba1e1f95951ce97574767137c0406",
+    "matched": [
+      "calldata",
+      "logs",
+      "balances",
+      "reserves",
+      "nonce",
+      "E1",
+      "E2"
+    ]
+  },
+  "components": {
+    "Court": {
+      "sizes": {
+        "EVM": {
+          "runtimeBytes": 23907,
+          "marginBytes": 669,
+          "unlinkedTemplateTextSha256": "670efa98467772f527a63c12cea2308ffd264ba862da8038c0fddb2f1291a21f"
+        },
+        "TVM": {
+          "runtimeBytes": 23907,
+          "marginBytes": 669,
+          "unlinkedTemplateTextSha256": "670efa98467772f527a63c12cea2308ffd264ba862da8038c0fddb2f1291a21f"
+        }
+      },
+      "tvm": {
+        "transactionHash": "bbf5ac94f8e2480bf108fb419425c9b0ea2802369c7a4f99d9cdb71a39d360b2",
+        "runtimeCodeHash": "0x232f2929094efa1c8a5173c9cc47bb0455c93c1bcaf04244c0832816b194b38b",
+        "deploymentBlock": 16
+      }
+    },
+    "DepositoryOps": {
+      "sizes": {
+        "EVM": {
+          "runtimeBytes": 7318,
+          "marginBytes": 17258,
+          "unlinkedTemplateTextSha256": "96e34abf9dee381eebc6f818bb80006bcb512eea32e6af3c03ec818547407d7f"
+        },
+        "TVM": {
+          "runtimeBytes": 7318,
+          "marginBytes": 17258,
+          "unlinkedTemplateTextSha256": "96e34abf9dee381eebc6f818bb80006bcb512eea32e6af3c03ec818547407d7f"
+        }
+      },
+      "tvm": {
+        "transactionHash": "86e8c17c5b359f1d0ad0274cebb4319ad365ec99ae2b941b21aa93ce493a6d55",
+        "runtimeCodeHash": "0x7742ee012bf28f7a98021954f2ee627abf52e31858fd1a5782cb5d0f31159e18",
+        "deploymentBlock": 16
+      }
+    },
+    "HashLadderRegistry": {
+      "sizes": {
+        "EVM": {
+          "runtimeBytes": 1266,
+          "marginBytes": 23310,
+          "unlinkedTemplateTextSha256": "87da128ca437b64ce2b13a4d2971adeb1af63c6d8b81556e0dff35c76186e17e"
+        },
+        "TVM": {
+          "runtimeBytes": 1266,
+          "marginBytes": 23310,
+          "unlinkedTemplateTextSha256": "87da128ca437b64ce2b13a4d2971adeb1af63c6d8b81556e0dff35c76186e17e"
+        }
+      },
+      "tvm": {
+        "transactionHash": "ebafffc947b0deb507d3255220d9d0ceea9951ee676cfeaa5c27214aa90ad602",
+        "runtimeCodeHash": "0xe887ac363ce785521a8fb3be61c192c61bec1392652bb134bbe3343aa69f0f11",
+        "deploymentBlock": 16
+      }
+    },
+    "HankoVerifier": {
+      "sizes": {
+        "EVM": {
+          "runtimeBytes": 8345,
+          "marginBytes": 16231,
+          "unlinkedTemplateTextSha256": "8999add0f1ff6ca04164bfe4197e9345ddffb6f28dd4a2c42e7e18db405e0a37"
+        },
+        "TVM": {
+          "runtimeBytes": 8345,
+          "marginBytes": 16231,
+          "unlinkedTemplateTextSha256": "8999add0f1ff6ca04164bfe4197e9345ddffb6f28dd4a2c42e7e18db405e0a37"
+        }
+      },
+      "tvm": {
+        "transactionHash": "b9652d8ca10aa80cf3f79d0465f725d4a9cdf14c4f66a81f136eb9e5ccf43e06",
+        "runtimeCodeHash": "0xc684433328102bc792ec20f07c03ee8aaa55c0fda39979c821d5959c266cfde8",
+        "deploymentBlock": 16
+      }
+    },
+    "EntityRegistry": {
+      "sizes": {
+        "EVM": {
+          "runtimeBytes": 24045,
+          "marginBytes": 531,
+          "unlinkedTemplateTextSha256": "b8aaad8cb475524f6645d92f321f6fffefba1107dd3edddcf18de0033e1eed23"
+        },
+        "TVM": {
+          "runtimeBytes": 24045,
+          "marginBytes": 531,
+          "unlinkedTemplateTextSha256": "ffedc17c4f775b8da7a103601c41b43b95ad1c52d28e7b8b42b2f6f05dddf49f"
+        }
+      },
+      "tvm": {
+        "transactionHash": "5dab6b116c96de6b99913d3325012b9b80191cb894d8c62efb5067ac14d202df",
+        "runtimeCodeHash": "0xdde91480fd921a9658e2e2ca2ef1ada20013dbd40e17e3ba1574ec6b719b1aff",
+        "deploymentBlock": 19
+      }
+    },
+    "Depository": {
+      "sizes": {
+        "EVM": {
+          "runtimeBytes": 23933,
+          "marginBytes": 643,
+          "unlinkedTemplateTextSha256": "3c05ae943ef556739830f3df53188fba42ad669b6cd24673b9f4f3504a35aebc"
+        },
+        "TVM": {
+          "runtimeBytes": 23933,
+          "marginBytes": 643,
+          "unlinkedTemplateTextSha256": "ab080301b35e1e7cff989e9a807901814c5dc721e057c7f0bbbe17a01937859e"
+        }
+      },
+      "tvm": {
+        "transactionHash": "f68ad49af101dd237278a262c752124cbe202aaa6e0d80f4dba0bb25045d9c88",
+        "runtimeCodeHash": "0xcf6a915dba829f7ea31007680ed367612b1d07431deab5411c29d9f2ff062e06",
+        "deploymentBlock": 22
+      }
+    },
+    "ClauseEvaluator": {
+      "sizes": {
+        "EVM": {
+          "runtimeBytes": 8287,
+          "marginBytes": 16289,
+          "unlinkedTemplateTextSha256": "4a8cde06159b9aee4827cbb9ef2288a5f580b53c22a70869ea12cabade295c54"
+        },
+        "TVM": {
+          "runtimeBytes": 8287,
+          "marginBytes": 16289,
+          "unlinkedTemplateTextSha256": "4a8cde06159b9aee4827cbb9ef2288a5f580b53c22a70869ea12cabade295c54"
+        }
+      },
+      "tvm": {
+        "transactionHash": "54427808907e59dd239d57a4bae2b158a69e48b2d9bc3887246a2e2f8b3c8c71",
+        "runtimeCodeHash": "0x29136e6adaef68e83497696a067fd3c91fbbe33448d3f83642b3489d0303d3c3",
+        "deploymentBlock": 16
+      }
+    }
+  },
+  "privateTvm": {
+    "node": "java-tron 4.8.2.1",
+    "chainId": 2414086651,
+    "registeredTokens": [
+      "USDT",
+      "WTRX"
+    ],
+    "depositAndWithdrawal": {
+      "before": {
+        "amount": "1000000",
+        "externalBefore": "1000000000000",
+        "nonceBefore": "0",
+        "reserveBefore": "0"
+      },
+      "deposit": {
+        "args": {
+          "entity": "0x0000000000000000000000000000000000000000000000000000000000000001",
+          "newBalance": "1000000",
+          "tokenId": "1"
+        },
+        "blockHash": "0x000000000000002349c4e608868ccbae3a3a886512da6fbf4666ac180dd94f3f",
+        "blockNumber": 35,
+        "logIndex": 1,
+        "name": "ReserveUpdated",
+        "transactionHash": "0xe6cdfa96dde946c1c3d66a402d4fba96ab8c5b0ac69f1b02315bb1628ff986c6"
+      },
+      "externalAfter": "1000000000000",
+      "nonceAfter": "2",
+      "reserveAfter": "0",
+      "reserveFunded": "1000000",
+      "stage": "complete",
+      "withdrawal": {
+        "blockNumber": 36,
+        "events": [
+          {
+            "args": {
+              "entity": "0x0000000000000000000000000000000000000000000000000000000000000001",
+              "newBalance": "0",
+              "tokenId": "1"
+            },
+            "blockHash": "0x000000000000002488c2b3f665daae79f7f717142ef2578e71efb59c097305ff",
+            "blockNumber": 36,
+            "logIndex": 0,
+            "name": "ReserveUpdated",
+            "transactionHash": "0x8f7192b8a77d236e6d44c6ffe6e236fb623eab9d32ae44b04b08ca53628394c9"
+          },
+          {
+            "args": {
+              "batchHash": "0xab9ae79dcf9f19793673a2503114cb5f926fa0e37a83f9728fad32577bf2c2f5",
+              "entityId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+              "nonce": "2"
+            },
+            "blockHash": "0x000000000000002488c2b3f665daae79f7f717142ef2578e71efb59c097305ff",
+            "blockNumber": 36,
+            "logIndex": 2,
+            "name": "HankoBatchProcessed",
+            "transactionHash": "0x8f7192b8a77d236e6d44c6ffe6e236fb623eab9d32ae44b04b08ca53628394c9"
+          }
+        ],
+        "txHash": "0x8f7192b8a77d236e6d44c6ffe6e236fb623eab9d32ae44b04b08ca53628394c9"
+      }
+    }
+  }
+}
