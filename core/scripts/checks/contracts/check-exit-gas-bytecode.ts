@@ -1,5 +1,5 @@
 import { keccak256 } from 'ethers';
-import { STACK_ARTIFACTS } from '../../../jurisdiction/adapter/stack-manager/verification';
+import { STACK_ARTIFACTS, checkRuntimeSize } from '../../../jurisdiction/adapter/stack-manager/artifacts';
 import { safeStringify } from '../../../protocol/serialization';
 
 const root = new URL('../../../../jurisdictions/', import.meta.url);
@@ -58,10 +58,10 @@ for (const descriptor of Object.values(STACK_ARTIFACTS)) {
   console.log(
     safeStringify({
       contract: descriptor.contractName,
-      bytes: (production.length - 2) / 2,
+      bytes: checkRuntimeSize(descriptor.contractName, production),
       linkedTemplateKeccak256: keccak256(production),
       librarySlots: productionLinks.length,
     }),
   );
 }
-console.log('EXIT_GAS_PRODUCTION_BYTECODE_OK contracts=8');
+console.log(`EXIT_GAS_PRODUCTION_BYTECODE_OK contracts=${Object.keys(STACK_ARTIFACTS).length}`);

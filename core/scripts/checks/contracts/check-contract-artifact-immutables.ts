@@ -1,3 +1,4 @@
+import { STACK_ARTIFACTS, checkRuntimeSize } from '../../../jurisdiction/adapter/stack-manager/artifacts';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -10,8 +11,9 @@ const buildInfos = readdirSync(buildInfoDir)
   .sort()
   .map(filename => JSON.parse(readFileSync(join(buildInfoDir, filename), 'utf8')));
 
-for (const contractName of ['Court', 'Depository', 'EntityRegistry', 'ClauseEvaluator']) {
+for (const { contractName } of Object.values(STACK_ARTIFACTS)) {
   const artifact = JSON.parse(readFileSync(join(staticDir, `${contractName}.json`), 'utf8'));
+  checkRuntimeSize(contractName, artifact.deployedBytecode);
   const matches = buildInfos.flatMap(buildInfo => {
     // Hardhat 3 prefixes locally-compiled sources with "project/" in build-info
     // output keys, but artifact.sourceName itself stays unprefixed.
@@ -36,4 +38,4 @@ for (const contractName of ['Court', 'Depository', 'EntityRegistry', 'ClauseEval
   }
 }
 
-console.log('CONTRACT_IMMUTABLE_METADATA_PARITY_OK contracts=4');
+console.log(`CONTRACT_IMMUTABLE_METADATA_PARITY_OK contracts=${Object.keys(STACK_ARTIFACTS).length}`);

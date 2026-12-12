@@ -44,13 +44,15 @@ transition rules and [BrainVault](brainvault/README.md) for key derivation.
 
 [ClauseEvaluator](jurisdictions/solidity/ClauseEvaluator.sol) evaluates conditional payments,
 swaps and loans during settlement. The Depository holds ERC-20, ERC-721 and
-ERC-1155 assets at one address. [Solidity sources](jurisdictions/solidity/)
+ERC-1155 assets at one address. Each EVM and TRON component must leave 500 bytes
+free within 24 KiB of deployed code. [Size checks](core/jurisdiction/adapter/stack-manager/artifacts.ts)
 
 ## Verify a change
 
 ```sh
 bun run contracts:sync     # regenerate contract artifacts and TypeChain after Solidity changes
 bun run test:contracts     # Hardhat
+bun run contracts:tron:compile  # check the separate TRON build
 bun run test:e2e:fast      # wallet flows
 bun run check              # repository checks
 ```

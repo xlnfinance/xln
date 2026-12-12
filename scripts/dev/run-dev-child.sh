@@ -131,7 +131,7 @@ run_anvil() {
   trap 'kill "$anvil_cache_pruner_pid" 2>/dev/null || true' EXIT
   local args=(
     anvil --silent --host 0.0.0.0 --port "$port" --chain-id "$chain_id"
-    --mixed-mining --block-time "$ANVIL_BLOCK_TIME" --block-gas-limit 60000000 --code-size-limit 65536
+    --mixed-mining --block-time "$ANVIL_BLOCK_TIME" --block-gas-limit 60000000
     --cache-path "$chain_tmp_dir"
     --state "$state_path" --state-interval "$ANVIL_STATE_INTERVAL_SECONDS"
     # Reload must equal the dump; see scripts/operations/start-anvil.sh.

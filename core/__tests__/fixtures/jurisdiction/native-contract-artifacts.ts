@@ -1,10 +1,11 @@
+import { STACK_ARTIFACTS } from '../../../jurisdiction/adapter/stack-manager/artifacts';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const repoRoot = resolve(import.meta.dir, '../../../..');
 export async function ensureNativeContractArtifacts(): Promise<void> {
-  const artifacts = ['Court', 'Depository', 'HankoVerifier', 'EntityRegistry', 'ClauseEvaluator', 'HashLadderRegistry', 'DepositoryOps'];
-  if (artifacts.every(name => existsSync(resolve(repoRoot, 'jurisdictions/build-tron/contracts', `${name}.json`)))) return;
+  const root = resolve(repoRoot, 'jurisdictions/build-tron/contracts');
+  if (Object.values(STACK_ARTIFACTS).every(({ contractName }) => existsSync(resolve(root, `${contractName}.json`)))) return;
   const child = Bun.spawn([
     'bun', 'run', 'stand:run', '--reason', 'native-contract-test-artifacts', '--timeout-ms', '180000', '--',
     'bun', 'jurisdictions/scripts/compile-tron.cjs', '--all', '--quiet',

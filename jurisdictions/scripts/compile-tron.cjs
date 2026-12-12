@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+const { STACK_ARTIFACTS, checkRuntimeSize } = require('../../core/jurisdiction/adapter/stack-manager/artifacts.ts');
 const { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
@@ -111,6 +112,12 @@ if (diagnostics.some(diagnostic => diagnostic.severity === 'error')) {
 const emittedNames = new Set(Object.values(output.contracts || {}).flatMap(contracts => Object.keys(contracts)));
 for (const name of selectedContracts) {
   if (name !== '*' && !emittedNames.has(name)) throw new Error(`TRON_SOLC_CONTRACT_NOT_FOUND:${name}`);
+}
+
+for (const { contractName, sourceName } of Object.values(STACK_ARTIFACTS)) {
+  if (!selectedContracts.includes('*') && !selectedContracts.includes(contractName)) continue;
+  const deployed = output.contracts[sourceName]?.[contractName]?.evm.deployedBytecode.object;
+  checkRuntimeSize(contractName, `0x${deployed}`);
 }
 
 rmSync(artifactsRoot, { recursive: true, force: true });

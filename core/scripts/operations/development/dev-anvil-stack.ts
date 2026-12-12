@@ -115,7 +115,6 @@ const main = async (): Promise<void> => {
       '--mixed-mining',
       '--block-time', String(args.blockTime),
       '--block-gas-limit', '60000000',
-      '--code-size-limit', '65536',
       '--prune-history', '256',
       '--disable-default-create2-deployer',
     ], {

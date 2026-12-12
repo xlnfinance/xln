@@ -100,7 +100,6 @@ exec anvil --host 0.0.0.0 --port "$ANVIL_PORT" \
       "${ANVIL_MINING_ARGS[@]}" \
       --block-time "$ANVIL_BLOCK_TIME" \
       --block-gas-limit 60000000 \
-      --code-size-limit 65536 \
       --prune-history "$ANVIL_PRUNE_HISTORY" \
       --cache-path "$ANVIL_TMPDIR" \
       --state "$ANVIL_STATE" \

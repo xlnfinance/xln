@@ -49,7 +49,7 @@ const rpcCall = async (rpcUrl: string, method: string, params: unknown[] = []): 
 const startAnvil = async (port: number, root: string): Promise<ManagedChildProcess> => {
   const child = spawn('anvil', [
     '--host', '127.0.0.1', '--port', String(port), '--chain-id', '31337', '--silent',
-    '--block-gas-limit', '60000000', '--code-size-limit', '65536', '--prune-history', '128',
+    '--block-gas-limit', '60000000', '--prune-history', '128',
     '--state', join(root, 'anvil-state.json'), '--state-interval', '60', NO_CREATE2_INJECTION,
   ], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, TMPDIR: root } }) as ManagedChildProcess;
   const rpcUrl = `http://127.0.0.1:${port}`;

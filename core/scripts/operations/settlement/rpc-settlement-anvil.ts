@@ -60,7 +60,6 @@ export const startAnvil = async (options: AnvilSpawnOptions): Promise<ManagedAnv
     '--mixed-mining',
     '--block-time', '1',
     '--block-gas-limit', '60000000',
-    '--code-size-limit', '65536',
     '--prune-history', '256',
     '--state', join(anvilTmpRoot, 'state.json'),
     '--disable-default-create2-deployer',

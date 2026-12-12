@@ -2,7 +2,7 @@ import { JsonRpcProvider, keccak256 } from 'ethers';
 import { decodeStackProtocolManifest } from '../../../jurisdiction/adapter/stack-manager/validation';
 import { verifyStackProtocolBytecode } from '../../../jurisdiction/adapter/stack-manager/verification';
 
-/** Read the canonical deployment receipts and the same eight contracts at one confirmed observation block. */
+/** Read the canonical deployment receipts and the same protocol contracts at one confirmed observation block. */
 export const verifyEvmDeploymentBytecode = async (deployment: unknown, rpcUrl: string, confirmations: number) => {
   const manifest = decodeStackProtocolManifest(deployment);
   const provider = new JsonRpcProvider(rpcUrl, undefined, { cacheTimeout: -1 });

@@ -152,7 +152,6 @@ const startAnvil = async (port: number, blockTimeSeconds = 0): Promise<{ child: 
     '--chain-id', '31337',
     ...(blockTimeSeconds > 0 ? ['--block-time', String(blockTimeSeconds)] : []),
     '--block-gas-limit', '60000000',
-    '--code-size-limit', '65536',
     '--prune-history', '256',
     '--state', join(anvilTmpRoot, 'state.json'),
   ], {

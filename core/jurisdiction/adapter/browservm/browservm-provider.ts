@@ -319,16 +319,9 @@ export class BrowserVMProvider {
     this.erc20Interface = new ethers.Interface(this.erc20Artifact.abi);
     console.log('[BrowserVM] Loaded all contract artifacts (including Account library and ClauseEvaluator)');
 
-    // Create VM with evmOpts to disable contract size limit
     const common = createCustomCommon({ chainId: this.configuredChainId }, Mainnet);
-    this.vm = await createVM({
-      common,
-      evmOpts: {
-        allowUnlimitedContractSize: true, // Disable EIP-170 24KB limit for simnet
-      },
-    });
+    this.vm = await createVM({ common });
     this.common = common;
-    console.log('[BrowserVM] Unlimited contract size enabled for simnet');
 
     // Fund deployer
     const deployerAccount = createAccount({

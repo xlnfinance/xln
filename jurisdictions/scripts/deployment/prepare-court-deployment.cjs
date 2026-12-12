@@ -1,3 +1,4 @@
+const { checkRuntimeSize } = require('../../../core/jurisdiction/adapter/stack-manager/artifacts.ts');
 const { createHash } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
@@ -42,6 +43,7 @@ const readArtifact = contract => {
   const artifact = readFileSync(join(__dirname, '../../artifacts', sourceName, contractName + '.json'));
   const parsed = JSON.parse(artifact.toString('utf8'));
   if (parsed.sourceName !== sourceName || parsed.contractName !== contractName) throw new Error('DEPLOYMENT_ARTIFACT_ID_MISMATCH');
+  checkRuntimeSize(contractName, parsed.deployedBytecode);
   return { bytes: artifact, parsed };
 };
 

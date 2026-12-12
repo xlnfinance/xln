@@ -45,7 +45,7 @@ const startAnvil = async () => {
   const rpcUrl = `http://127.0.0.1:${port}`;
   const child = Bun.spawn([
     anvil, '--host', '127.0.0.1', '--port', String(port), '--chain-id', '31337',
-    '--block-gas-limit', '60000000', '--code-size-limit', '65536', '--silent',
+    '--block-gas-limit', '60000000', '--silent',
   ], { stdout: 'ignore', stderr: 'pipe' });
   anvilProcesses.push(child);
   await waitForAnvil(rpcUrl);
@@ -60,6 +60,22 @@ afterEach(async () => {
 });
 
 describe('Stack Manager real Anvil deployment', () => {
+  test('enforces EIP-170 for the local production deployment', async () => {
+    const { rpcUrl } = await startAnvil();
+    // Read the native error because ethers normalizes CREATE size failures to CALL_EXCEPTION.
+    const create = async (length: number) => {
+      const data = '0x61' + length.toString(16) + '6000f3';
+      const response = await fetch(rpcUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: safeStringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ data }, 'latest'] }),
+      });
+      return await response.json() as { result?: string; error?: { message: string } };
+    };
+    expect((await create(24_576)).result).toHaveLength(24_576 * 2 + 2);
+    expect((await create(24_577)).error?.message).toMatch(/code size|contractsize|contractlimit/i);
+  });
+
   test('binds Hardhat compiler output to its input before trusting immutable slots', async () => {
     const source = new URL('../../../jurisdictions/artifacts/build-info/', import.meta.url);
     const directory = await mkdtemp(join(tmpdir(), 'xln-compiler-binding-'));

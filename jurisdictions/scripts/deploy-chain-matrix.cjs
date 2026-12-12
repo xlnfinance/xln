@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+const { STACK_ARTIFACTS, checkRuntimeSize } = require('../../core/jurisdiction/adapter/stack-manager/artifacts.ts');
 const { spawnSync } = require('node:child_process');
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
@@ -435,6 +436,9 @@ const deployTronContract = async (tronWeb, contractName, parameters = [], librar
 
 // Both the receipt-driven deployer and the offline builder use this exact dependency graph.
 const createTronStack = async (deploy, foundationRecipient, initialFoundationBoard) => {
+  for (const { contractName } of Object.values(STACK_ARTIFACTS)) {
+    checkRuntimeSize(contractName, loadTronArtifact(contractName).deployedBytecode);
+  }
   // Native TRON has no sender nonce. Resolve all five independent library/entry-point
   // addresses before linking consumers. The live callback waits for confirmed receipts.
   const [account, depositoryOps, hashLadderRegistry, clauseEvaluator, hankoVerifier] =

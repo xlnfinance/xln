@@ -174,8 +174,6 @@ function spawnAnvil(
       '31337',
       '--block-gas-limit',
       '60000000',
-      '--code-size-limit',
-      '65536',
       '--prune-history',
       '256',
       '--silent',

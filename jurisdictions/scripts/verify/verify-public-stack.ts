@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import { readFileSync } from 'node:fs';
-import { STACK_ARTIFACTS } from '../../../core/jurisdiction/adapter/stack-manager/verification';
+import { STACK_ARTIFACTS } from '../../../core/jurisdiction/adapter/stack-manager/artifacts';
 import { resolve } from 'node:path';
 import { verifyEvmDeploymentBytecode } from '../../../core/scripts/operations/production/verify-evm-deployment-bytecode';
 import { safeStringify } from '../../../core/protocol/serialization';

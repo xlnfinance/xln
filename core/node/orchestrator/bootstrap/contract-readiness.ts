@@ -1,3 +1,4 @@
+import { STACK_ARTIFACTS, checkRuntimeSize } from '../../../jurisdiction/adapter/stack-manager/artifacts';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -26,16 +27,7 @@ type ContractArtifact = {
 
 const ENTITY_REGISTRY_SELECTOR = '0x0bb18d3f';
 const CLAUSE_EVALUATOR_SELECTOR = '0xa8b90116';
-const CONTRACT_ARTIFACT_NAMES = {
-  account: 'Court',
-  depository: 'Depository',
-  depositoryOps: 'DepositoryOps',
-  entityRegistry: 'EntityRegistry',
-  clauseEvaluator: 'ClauseEvaluator',
-  hankoVerifier: 'HankoVerifier',
-  hashLadderRegistry: 'HashLadderRegistry',
-} as const;
-type CanonicalArtifactKey = keyof typeof CONTRACT_ARTIFACT_NAMES;
+type CanonicalArtifactKey = keyof typeof STACK_ARTIFACTS;
 
 const canonicalArtifacts = new Map<'rpc' | 'tron', Record<CanonicalArtifactKey, ContractArtifact>>();
 
@@ -48,10 +40,8 @@ const validateCanonicalArtifact = (
   }
   const artifact = value as Partial<ContractArtifact>;
   if (
-    typeof artifact.contractName !== 'string' ||
-    typeof artifact.sourceName !== 'string' ||
-    typeof artifact.deployedBytecode !== 'string' ||
-    !/^0x[0-9a-fA-F_$]+$/.test(artifact.deployedBytecode) ||
+    artifact.contractName !== STACK_ARTIFACTS[key].contractName ||
+    artifact.sourceName !== STACK_ARTIFACTS[key].sourceName ||
     !artifact.deployedLinkReferences ||
     typeof artifact.deployedLinkReferences !== 'object' ||
     !artifact.immutableReferences ||
@@ -60,7 +50,7 @@ const validateCanonicalArtifact = (
   ) {
     throw new Error(`RPC_CANONICAL_ARTIFACT_INVALID:${key}`);
   }
-  const deployedBytes = (artifact.deployedBytecode.length - 2) / 2;
+  const deployedBytes = checkRuntimeSize(artifact.contractName, artifact.deployedBytecode);
   const occupied = new Set<string>();
   for (const [groupId, references] of Object.entries(artifact.immutableReferences)) {
     if (!groupId || !Array.isArray(references) || references.length === 0) {
@@ -140,8 +130,8 @@ const readRpcContractCodes = async (
 const loadCanonicalArtifacts = (mode: 'rpc' | 'tron'): Record<CanonicalArtifactKey, ContractArtifact> => {
   const cached = canonicalArtifacts.get(mode);
   if (cached) return cached;
-  const artifacts = Object.fromEntries((Object.keys(CONTRACT_ARTIFACT_NAMES) as CanonicalArtifactKey[]).map((key) => {
-    const name = CONTRACT_ARTIFACT_NAMES[key];
+  const artifacts = Object.fromEntries((Object.keys(STACK_ARTIFACTS) as CanonicalArtifactKey[]).map((key) => {
+    const name = STACK_ARTIFACTS[key].contractName;
     const root = mode === 'tron' ? 'jurisdictions/build-tron/contracts' : 'frontend/static/contracts';
     const path = fileURLToPath(new URL(`../../../../${root}/${name}.json`, import.meta.url));
     const artifact = validateCanonicalArtifact(key, JSON.parse(readFileSync(path, 'utf8')));

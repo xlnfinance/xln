@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import { STACK_ARTIFACTS, checkRuntimeSize } from '../../../jurisdiction/adapter/stack-manager/artifacts';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -28,7 +29,6 @@ type SourceName = typeof SOURCE_NAMES[number];
 type BuildMap = Record<SourceName, BuildInfo>;
 
 const CONTRACT_ROOT = 'jurisdictions/solidity';
-const EIP_170_MAX_DEPLOYED_BYTES = 24_576;
 const SOURCE_NAMES = ['Court', 'Depository', 'DepositoryOps', 'EntityRegistry', 'HankoVerifier', 'HankoCodec', 'HankoEncoding'] as const;
 
 const fail = (message: string): never => {
@@ -207,13 +207,10 @@ export const checkOnchainHankoAst = (): void => {
     SOURCE_NAMES.map((name) => [name, findContract(builds[name], name)]),
   ) as Record<SourceName, AstNode>;
 
-  const sizes: string[] = [];
-  for (const name of ['Court', 'Depository', 'EntityRegistry', 'HankoVerifier']) {
-    const artifact = JSON.parse(readFileSync(artifactPath(name), 'utf8')) as { deployedBytecode: string };
-    const bytes = (artifact.deployedBytecode.length - 2) / 2;
-    if (bytes > EIP_170_MAX_DEPLOYED_BYTES) fail(`${name} deployed bytecode=${bytes}`);
-    sizes.push(`${name}=${bytes}`);
-  }
+  const sizes = Object.values(STACK_ARTIFACTS).map(({ contractName: name }) => {
+    const artifact = JSON.parse(readFileSync(artifactPath(name), 'utf8'));
+    return `${name}=${checkRuntimeSize(name, artifact.deployedBytecode)}`;
+  });
 
   const codecFunctions = functions(contracts.HankoCodec).filter((fn) => fn.kind === 'function');
   const codecNames = [

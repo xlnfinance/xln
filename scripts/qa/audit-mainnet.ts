@@ -14,7 +14,7 @@
 
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { STACK_ARTIFACTS } from '../../core/jurisdiction/adapter/stack-manager/verification';
+import { STACK_ARTIFACTS, EIP170_BYTES, MIN_RUNTIME_MARGIN, checkRuntimeSize } from '../../core/jurisdiction/adapter/stack-manager/artifacts';
 
 type PillarResult = Readonly<{
   id: string;
@@ -58,28 +58,27 @@ const contractSizes: Record<string, { runtimeBytes: number; marginBytes: number 
 // Pillar 1: EIP-170 Bytecode Margins
 {
   const res = await runCmd(['forge', 'build', '--sizes'], resolve(ROOT, 'jurisdictions'));
-  const minMargin = 500;
   let allOk = res.ok;
   const parts: string[] = [];
   // Forge omits some libraries from its human-readable table. Measure the
   // compiled runtime object for every entry in the deployment manifest.
   for (const { contractName: name } of Object.values(STACK_ARTIFACTS)) {
     const file = Bun.file(resolve(ROOT, 'jurisdictions/forge-out', name + '.sol', name + '.json'));
-    const code = await file.exists() ? (await file.json()).deployedBytecode?.object : undefined;
-    if (typeof code !== 'string' || !code.startsWith('0x') || code.length <= 2 || code.length % 2 !== 0) {
+    let runtimeBytes: number;
+    try {
+      runtimeBytes = checkRuntimeSize(name, (await file.json()).deployedBytecode?.object);
+    } catch (error) {
       allOk = false;
-      parts.push(`${name}=MISSING`);
+      parts.push(`${name}=${String(error)}`);
       continue;
     }
-    const runtimeBytes = (code.length - 2) / 2;
-    const marginBytes = 24_576 - runtimeBytes;
+    const marginBytes = EIP170_BYTES - runtimeBytes;
     contractSizes[name] = { runtimeBytes, marginBytes };
-    if (marginBytes < minMargin) allOk = false;
     parts.push(`${name}=${runtimeBytes}B(margin ${marginBytes})`);
   }
   results.push({
     id: 'eip170-margins',
-    label: 'EIP-170 Bytecode Margins (>=500B)',
+    label: `EIP-170 Bytecode Margins (>=${MIN_RUNTIME_MARGIN}B)`,
     ok: allOk,
     ms: res.ms,
     summary: parts.join(' '),

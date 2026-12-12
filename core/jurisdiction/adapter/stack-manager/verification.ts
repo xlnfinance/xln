@@ -6,6 +6,7 @@
 
 import { Interface, JsonRpcProvider, keccak256 } from 'ethers';
 import { readFile } from 'node:fs/promises';
+import { STACK_ARTIFACTS } from './artifacts';
 import { isRecord } from '../../../support/boundary-guards';
 import type { JurisdictionStackManifest, StackContractName, StackProtocolManifest } from './types';
 import { bindCompilerImmutables, readCompilerBytecodeEvidence } from './compiler-bytecode';
@@ -15,18 +16,6 @@ type Artifact = Readonly<{
   deployedBytecode: string;
   deployedLinkReferences: Readonly<Record<string, Readonly<Record<string, readonly LinkReference[]>>>>;
 }>;
-
-type ArtifactDescriptor = Readonly<{ path: string; sourceName: string; contractName: string }>;
-
-export const STACK_ARTIFACTS: Readonly<Record<StackContractName, ArtifactDescriptor>> = {
-  account: { path: 'solidity/Court.sol/Court.json', sourceName: 'solidity/Court.sol', contractName: 'Court' },
-  depositoryOps: { path: 'solidity/DepositoryOps.sol/DepositoryOps.json', sourceName: 'solidity/DepositoryOps.sol', contractName: 'DepositoryOps' },
-  hashLadderRegistry: { path: 'solidity/HashLadderRegistry.sol/HashLadderRegistry.json', sourceName: 'solidity/HashLadderRegistry.sol', contractName: 'HashLadderRegistry' },
-  hankoVerifier: { path: 'solidity/HankoVerifier.sol/HankoVerifier.json', sourceName: 'solidity/HankoVerifier.sol', contractName: 'HankoVerifier' },
-  entityRegistry: { path: 'solidity/EntityRegistry.sol/EntityRegistry.json', sourceName: 'solidity/EntityRegistry.sol', contractName: 'EntityRegistry' },
-  depository: { path: 'solidity/Depository.sol/Depository.json', sourceName: 'solidity/Depository.sol', contractName: 'Depository' },
-  clauseEvaluator: { path: 'solidity/ClauseEvaluator.sol/ClauseEvaluator.json', sourceName: 'solidity/ClauseEvaluator.sol', contractName: 'ClauseEvaluator' },
-};
 
 const LIBRARY_ADDRESSES: Readonly<Record<string, StackContractName>> = {
   Court: 'account',

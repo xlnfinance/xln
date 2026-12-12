@@ -3,6 +3,7 @@
  * Usage: bunx hardhat run scripts/deploy-stack.cjs --network localhost
  */
 
+const { STACK_ARTIFACTS, checkRuntimeSize } = require('../../core/jurisdiction/adapter/stack-manager/artifacts.ts');
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { dirname } = require('node:path');
 const { COURT_ARTIFACT, courtFactory } = require('./deployment/prepare-court-deployment.cjs');
@@ -106,6 +107,9 @@ const preflightTokens = async (ethers, chainId) => {
 
 async function main() {
   const { artifacts, network: networkManager } = await import('hardhat');
+  for (const { contractName } of Object.values(STACK_ARTIFACTS)) {
+    checkRuntimeSize(contractName, (await artifacts.readArtifact(contractName)).deployedBytecode);
+  }
   const connection = await networkManager.create();
   const { ethers } = connection;
   console.log('🚀 Deploying XLN Contract Stack...\n');

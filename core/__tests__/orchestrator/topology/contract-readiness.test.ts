@@ -4,6 +4,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { safeStringify } from '../../../protocol/serialization';
+import { STACK_ARTIFACTS, checkRuntimeSize } from '../../../jurisdiction/adapter/stack-manager/artifacts';
 import { ensureNativeContractArtifacts } from '../../fixtures/jurisdiction/native-contract-artifacts';
 import {
   deployRpc2JurisdictionStack, provisionPrimaryRpcJurisdictionStack,
@@ -26,21 +27,13 @@ test('portable contract artifacts carry bounded immutable metadata without build
   const root = join(import.meta.dir, '..', '..', '..', '..');
   const immutableGroupCounts = new Map<string, number>();
 
-  for (const contractName of [
-    'Court',
-    'Depository',
-    'DepositoryOps',
-    'EntityRegistry',
-    'HankoVerifier',
-    'HashLadderRegistry',
-    'ClauseEvaluator',
-  ]) {
+  for (const { contractName } of Object.values(STACK_ARTIFACTS)) {
     const artifact = JSON.parse(readFileSync(
       join(root, 'frontend', 'static', 'contracts', `${contractName}.json`),
       'utf8',
     ));
     expect(artifact.immutableReferences).toBeDefined();
-    const deployedBytes = (String(artifact.deployedBytecode).length - 2) / 2;
+    const deployedBytes = checkRuntimeSize(contractName, artifact.deployedBytecode);
     for (const references of Object.values(artifact.immutableReferences) as Array<
       Array<{ start: number; length: number }>
     >) {

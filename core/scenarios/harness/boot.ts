@@ -195,7 +195,6 @@ const startManagedAnvil = async (rpcUrl: string, chainId: number): Promise<void>
     // decaying base fee merely because one oracle run executes faster.
     '--block-base-fee-per-gas', '1',
     '--block-gas-limit', '60000000',
-    '--code-size-limit', '65536',
     '--prune-history', '256',
     '--disable-default-create2-deployer',
   ], {

@@ -76,13 +76,11 @@ const config = defineConfig({
     localhost: {
       type: 'http',
       url: 'http://127.0.0.1:8545',
-      allowUnlimitedContractSize: true,
     },
     hardhat: {
       type: 'edr-simulated',
       chainType: 'l1',
       chainId: 31337,
-      allowUnlimitedContractSize: true,
       blockGasLimit: 300_000_000,
     },
     // Tempo Networks
@@ -123,19 +121,16 @@ const config = defineConfig({
       type: 'http',
       url: 'http://127.0.0.1:8545',
       chainId: 31337,
-      allowUnlimitedContractSize: true,
     },
     polygon: {
       type: 'http',
       url: 'http://0.0.0.0:8546',
       chainId: 31337,
-      allowUnlimitedContractSize: true,
     },
     arbitrum: {
       type: 'http',
       url: 'http://0.0.0.0:8547',
       chainId: 31337,
-      allowUnlimitedContractSize: true,
     },
   },
 });

@@ -140,8 +140,7 @@ frontend/ios/App/CapApp-SPM/.build/
 design/review/**/*.jsonl
 
 # Generated UI evidence stays local; source checks must not decode recordings as text.
-/output/**/*.mp4
-/output/**/*.png
+/output/
 
 # Generated design review & screenshot outputs
 design/screenshots/
