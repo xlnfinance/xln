@@ -105,9 +105,8 @@ test('RuntimeP2P reconnect flushes locally queued jurisdiction discovery without
     entityRegistryDeploymentBlock: 1,
     contracts: {
       account: `0x${'01'.repeat(20)}`,
-      depositoryBounds: `0x${'02'.repeat(20)}`,
+      depositoryOps: `0x${'02'.repeat(20)}`,
       hashLadderRegistry: `0x${'03'.repeat(20)}`,
-      nftCustody: `0x${'04'.repeat(20)}`,
       hankoVerifier: `0x${'05'.repeat(20)}`,
       entityRegistry: `0x${'06'.repeat(20)}`,
       depository: `0x${'07'.repeat(20)}`,
@@ -154,9 +153,8 @@ test('RuntimeP2P accepts a reconnect batch above one authority-scope cap and rej
     entityRegistryDeploymentBlock: 1,
     contracts: {
       account: `0x${'11'.repeat(20)}`,
-      depositoryBounds: `0x${'12'.repeat(20)}`,
+      depositoryOps: `0x${'12'.repeat(20)}`,
       hashLadderRegistry: `0x${'13'.repeat(20)}`,
-      nftCustody: `0x${'14'.repeat(20)}`,
       hankoVerifier: `0x${'15'.repeat(20)}`,
       entityRegistry: `0x${'16'.repeat(20)}`,
       depository: `0x${'17'.repeat(20)}`,

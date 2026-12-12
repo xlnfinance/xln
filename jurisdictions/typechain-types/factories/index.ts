@@ -4,12 +4,11 @@
 export * as clauseEvaluatorSol from "./ClauseEvaluator.sol";
 export * as depositorySol from "./Depository.sol";
 export * as typesSol from "./Types.sol";
-export * as custody from "./custody";
 export * as interfaces from "./interfaces";
 export * as math from "./math";
 export * as mocks from "./mocks";
 export { Court__factory } from "./Court__factory";
-export { DepositoryBounds__factory } from "./DepositoryBounds__factory";
+export { DepositoryOps__factory } from "./DepositoryOps__factory";
 export { ERC1155Mock__factory } from "./ERC1155Mock__factory";
 export { ERC20Mock__factory } from "./ERC20Mock__factory";
 export { ERC721Mock__factory } from "./ERC721Mock__factory";

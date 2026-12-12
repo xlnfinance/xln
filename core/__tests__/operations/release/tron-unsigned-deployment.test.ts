@@ -125,7 +125,7 @@ const publicInput = {
 };
 type Draft = { contract: string; hex41: string; evm: string; initCodeKeccak256: string; transaction: Prepared };
 type Packet = {
-  inputSha256: string; network: string; chainId: number; drafts: Draft[]; blockHeader: Header;
+  scope: string; inputSha256: string; network: string; chainId: number; drafts: Draft[]; blockHeader: Header;
   genesis: { boardHash: string }; remaining: string[]; activation: string;
 };
 const prepareViaCli = (input: object, flags: string[] = []): Packet => {
@@ -143,12 +143,13 @@ const prepareViaCli = (input: object, flags: string[] = []): Packet => {
 };
 
 describe('native graph operator CLI', () => {
-  test('reconstructs all eight protobuf IDs, contract addresses, linked bytecodes and genesis constructor', () => {
+  test('reconstructs all seven protobuf IDs, contract addresses, linked bytecodes and genesis constructor', () => {
     const board = { entityIds: [ownerEvm, '0x3000000000000000000000000000000000000003'], votingPowers: [2, 1],
       votingThreshold: 3, boardChangeDelay: 5, controlChangeDelay: 8, dividendChangeDelay: 13 };
     const input = { ...publicInput, board };
     const packet = prepareViaCli(input);
     expect(prepareViaCli(input)).toEqual(packet);
+    expect(packet.scope).toBe('seven_unsigned_native_creates');
     expect(packet.inputSha256).toBe(ethers.sha256(ethers.toUtf8Bytes(safeStringify(input))).slice(2));
     expect(packet.network).toBe('tron-nile');
     expect(packet.chainId).toBe(3448148188);
@@ -156,7 +157,7 @@ describe('native graph operator CLI', () => {
     expect(packet.remaining).toEqual(['confirm_create_receipts_and_runtime', 'bind_share_depository', 'list_USDT_and_WTRX_with_foundation_hankos']);
     expect(packet.blockHeader).toEqual({ ...header, ref_block_bytes: '2345', expiration: input.expiration });
     expect(packet.drafts.map(d => d.contract)).toEqual([
-      'Court', 'DepositoryBounds', 'HashLadderRegistry', 'NftCustody', 'ClauseEvaluator', 'HankoVerifier', 'EntityRegistry', 'Depository',
+      'Court', 'DepositoryOps', 'HashLadderRegistry', 'ClauseEvaluator', 'HankoVerifier', 'EntityRegistry', 'Depository',
     ]);
     const coder = ethers.AbiCoder.defaultAbiCoder();
     const boardBytes = coder.encode(['tuple(uint16,bytes32[],uint16[],uint32,uint32,uint32)'], [[
@@ -205,9 +206,9 @@ describe('native graph operator CLI', () => {
     for (const [i, draft] of nextHeader.drafts.entries()) expect(draft.evm).not.toBe(packet.drafts[i]?.evm);
     const defaultBoard = prepareViaCli(publicInput);
     expect(defaultBoard.genesis.boardHash).toBe(ethers.keccak256(initialFoundationBoard));
-    expect(defaultBoard.drafts.slice(0, 6)).toEqual(packet.drafts.slice(0, 6));
+    expect(defaultBoard.drafts.slice(0, 5)).toEqual(packet.drafts.slice(0, 5));
+    expect(defaultBoard.drafts[5]?.evm).not.toBe(packet.drafts[5]?.evm);
     expect(defaultBoard.drafts[6]?.evm).not.toBe(packet.drafts[6]?.evm);
-    expect(defaultBoard.drafts[7]?.evm).not.toBe(packet.drafts[7]?.evm);
   });
 
   test('rejects inconsistent network and TAPOS evidence, invalid resources and mixed deployment flags', () => {

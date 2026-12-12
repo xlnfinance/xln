@@ -32,9 +32,8 @@ export type DeployJurisdictionStackRequest = Readonly<{
 
 export type StackContractName =
   | 'account'
-  | 'depositoryBounds'
+  | 'depositoryOps'
   | 'hashLadderRegistry'
-  | 'nftCustody'
   | 'hankoVerifier'
   | 'entityRegistry'
   | 'depository'
@@ -63,7 +62,7 @@ export type JurisdictionStackManifest = Readonly<{
   }>;
 }>;
 
-/** CREATE receipts and constructor inputs for the eight protocol contracts. External assets are listed separately. */
+/** CREATE receipts and constructor inputs for the seven protocol contracts. External assets are listed separately. */
 export type StackProtocolManifest = Pick<JurisdictionStackManifest,
   'chainId' | 'deployer' | 'foundationRecipient' | 'contracts' | 'entityRegistryDeploymentBlock'
 > & { evmContracts: Readonly<Record<StackContractName, StackContractDeployment>> };

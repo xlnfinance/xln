@@ -133,7 +133,7 @@ describe('Stack Manager real Anvil deployment', () => {
       expect(success.code).toBe(0);
       const proof = JSON.parse(success.stdout);
       expect(proof.kind).toBe('EVM_PROTOCOL_DEPLOYMENT_BYTECODE');
-      expect(proof.contracts).toHaveLength(8);
+      expect(proof.contracts).toHaveLength(7);
       for (const contract of proof.contracts) {
         expect(contract.runtimeCodeHash).toBe(keccak256(await provider.getCode(contract.address, contract.deploymentBlock)));
       }

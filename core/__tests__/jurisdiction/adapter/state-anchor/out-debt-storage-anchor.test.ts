@@ -764,7 +764,7 @@ test('a debtor batch finalizes one dispute; a collateral return between two shor
     await jAdapter.processBatch(creditor.entityId, signed.encodedBatch, signed.hankoData, signed.nextNonce);
   }
 
-  // One batch may finalize at most one dispute (DepositoryBounds, E10), so a
+  // One batch may finalize at most one dispute (DepositoryOps, E10), so a
   // single batch can never book, drain and rebook the same queue position.
   const combined = createEmptyBatch();
   for (const dispute of disputes) combined.disputeFinalizations.push(...dispute.accept.disputeFinalizations);

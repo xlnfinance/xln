@@ -38,7 +38,7 @@ import type { EntitlementCase } from './entitlement-cases.ts';
 const { ethers, networkHelpers } = await hre.network.getOrCreate('hardhat');
 const abi = ethers.AbiCoder.defaultAbiCoder();
 
-const OPS_PER_BATCH = 50; // DepositoryBounds.MAX_BATCH_TOTAL_OPS
+const OPS_PER_BATCH = 50; // DepositoryOps.MAX_BATCH_TOTAL_OPS
 export const WATCH_SEED = ethers.keccak256(ethers.toUtf8Bytes('xln:entitlement-watch-seed'));
 export const THIRD_CREDITOR = ethers.keccak256(ethers.toUtf8Bytes('xln:entitlement-third-creditor'));
 const NO_ARGUMENTS = abi.encode(['bytes[]'], [[]]);
@@ -85,9 +85,8 @@ const deployHarness = async (
 ): Promise<DepositoryDebtHarness> => {
   const factory = await ethers.getContractFactory('DepositoryDebtHarness', { libraries: {
     Court: await stack.account.getAddress(),
-    DepositoryBounds: await stack.depositoryBounds.getAddress(),
+    DepositoryOps: await stack.depositoryOps.getAddress(),
     HashLadderRegistry: await stack.hashLadderRegistry.getAddress(),
-    NftCustody: await stack.nftCustody.getAddress(),
   } });
   const deployed = await factory.deploy(entityRegistryAddress, await stack.clauseEvaluator.getAddress());
   await deployed.waitForDeployment();

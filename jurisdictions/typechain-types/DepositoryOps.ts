@@ -471,11 +471,13 @@ export type BatchStructOutput = [
   hashLadderRegistrations: HashLadderRegistrationStructOutput[];
 };
 
-export interface DepositoryBoundsInterface extends Interface {
+export interface DepositoryOpsInterface extends Interface {
   getFunction(
     nameOrSignature:
       | "assertBatch"
       | "computeBatchHankoHash"
+      | "govReserveBalanceAt"
+      | "isValidExternalToken"
       | "verifyWatchtowerStartDispute"
   ): FunctionFragment;
 
@@ -488,6 +490,14 @@ export interface DepositoryBoundsInterface extends Interface {
   encodeFunctionData(
     functionFragment: "computeBatchHankoHash",
     values: [BytesLike, BytesLike, BytesLike, BigNumberish]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "govReserveBalanceAt",
+    values: [BytesLike, BigNumberish, BigNumberish]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "isValidExternalToken",
+    values: [BigNumberish, AddressLike, BigNumberish, AddressLike]
   ): string;
   encodeFunctionData(
     functionFragment: "verifyWatchtowerStartDispute",
@@ -510,6 +520,14 @@ export interface DepositoryBoundsInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "computeBatchHankoHash",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "govReserveBalanceAt",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "isValidExternalToken",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -552,11 +570,11 @@ export namespace DisputeFinalizedEvent {
   export type LogDescription = TypedLogDescription<Event>;
 }
 
-export interface DepositoryBounds extends BaseContract {
-  connect(runner?: ContractRunner | null): DepositoryBounds;
+export interface DepositoryOps extends BaseContract {
+  connect(runner?: ContractRunner | null): DepositoryOps;
   waitForDeployment(): Promise<this>;
 
-  interface: DepositoryBoundsInterface;
+  interface: DepositoryOpsInterface;
 
   queryFilter<TCEvent extends TypedContractEvent>(
     event: TCEvent,
@@ -608,6 +626,23 @@ export interface DepositoryBounds extends BaseContract {
     "view"
   >;
 
+  govReserveBalanceAt: TypedContractMethod<
+    [entity: BytesLike, tokenId: BigNumberish, timestamp: BigNumberish],
+    [bigint],
+    "view"
+  >;
+
+  isValidExternalToken: TypedContractMethod<
+    [
+      tokenType: BigNumberish,
+      token: AddressLike,
+      externalTokenId: BigNumberish,
+      entityRegistry: AddressLike
+    ],
+    [boolean],
+    "view"
+  >;
+
   verifyWatchtowerStartDispute: TypedContractMethod<
     [
       domainSep: BytesLike,
@@ -641,6 +676,25 @@ export interface DepositoryBounds extends BaseContract {
       nonce: BigNumberish
     ],
     [string],
+    "view"
+  >;
+  getFunction(
+    nameOrSignature: "govReserveBalanceAt"
+  ): TypedContractMethod<
+    [entity: BytesLike, tokenId: BigNumberish, timestamp: BigNumberish],
+    [bigint],
+    "view"
+  >;
+  getFunction(
+    nameOrSignature: "isValidExternalToken"
+  ): TypedContractMethod<
+    [
+      tokenType: BigNumberish,
+      token: AddressLike,
+      externalTokenId: BigNumberish,
+      entityRegistry: AddressLike
+    ],
+    [boolean],
     "view"
   >;
   getFunction(

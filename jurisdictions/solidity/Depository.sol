@@ -7,9 +7,8 @@ import "./Types.sol";
 import "./Court.sol";
 import "./HankoEncoding.sol";
 import "./HashLadderRegistry.sol";
-import "./DepositoryBounds.sol";
+import {DepositoryOps} from "./DepositoryOps.sol";
 import "./custody/GovReserveCheckpoints.sol";
-import "./custody/NftCustody.sol";
 
 abstract contract ReentrancyGuardLite {
   error E0();
@@ -31,15 +30,8 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   // Account emits this shared tuple through DELEGATECALL, at this address.
   // Keep the event in Depository's public ABI for its canonical watcher.
   event AccountSettled(AccountSettlement[] settled);
-  struct ReserveMint {
-    bytes32 entity;
-    uint tokenId;
-    uint amount;
-  }
-
-
   // Shared E2..E10 / transformer errors: Types.sol.
-  // Depository-only codes stay here — not used by the Account library.
+  // Depository-only codes stay here — not used by the Court library.
   error E11(); // UnsupportedToken
   // Either namespace rejects a conflicting ratio; exact retries preserve
   // first-seen evidence, including before disputes and after Pull deadlines.
@@ -85,13 +77,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   // batch therefore leaves ~4.5M execution gas inside the protocol's 15M-gas
   // liveness envelope; transformer calls dynamically yield to that reserve.
   uint256 private constant MAX_ENCODED_BATCH_BYTES = 256 * 1024;
-  // One top-level R2C item can fan out to many bilateral accounts. Bounding
-  // only the outer and inner arrays independently admitted 50 * 64 cold
-  // collateral writes (~200M gas), so an otherwise valid signed batch could
-  // never be mined. 256 distinct pairs stays inside the 15M liveness envelope;
-  // larger transfers remain losslessly expressible across sequential nonces.
-  // Runtime permits up to 1,000 open swaps in one account proof. The canonical
-  // ClauseEvaluator path is regression-tested below this cap.
+
   event DebtCreated(bytes32 indexed debtor, bytes32 indexed creditor, uint256 indexed tokenId, Uint512 amount, uint256 debtIndex, uint256 debtSeq);
   event DebtEnforced(bytes32 indexed debtor, bytes32 indexed creditor, uint256 indexed tokenId, uint256 amountPaid, Uint512 remainingAmount, uint256 newDebtIndex);
   event DebtForgiven(bytes32 indexed debtor, bytes32 indexed creditor, uint256 indexed tokenId, Uint512 amountForgiven, uint256 debtIndex);
@@ -110,12 +96,10 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     _;
   }
 
+  // Share the immutable address load across both development entrypoints.
   function _requireAdmin() private view {
     if (msg.sender != admin) revert E2();
   }
-
-  // EntityScore tracking removed for size reduction
-  // Hub tracking removed for size reduction
 
   // Events related to disputes and cooperative closures
   event DisputeStarted(
@@ -146,30 +130,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   event CounterDisputeRegistered(bytes32 indexed sender, bytes32 indexed counterentity, uint256 indexed nonce, bool proposerIsLeft, bytes32 proofbodyHash, bytes proofbody);
   event CooperativeClose(bytes32 indexed sender, bytes32 indexed counterentity, uint indexed nonce);
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // CANONICAL J-EVENTS (Single Source of Truth - must match j-event-watcher.ts)
-  // ═══════════════════════════════════════════════════════════════════════════
-  //
-  // These events are the ONLY events that j-watcher processes for entity state.
-  // Each event type has exactly ONE purpose:
-  //
-  // ReserveUpdated  - Entity reserve balance changed (mint, R2R, settlement)
-  // AccountSettled  - Bilateral account state changed (in Account.sol)
-  //
-  // REMOVED (redundant):
-  // - ReserveMinted: redundant with ReserveUpdated (newBalance is sufficient)
-  // - ReserveTransferred: redundant with 2x ReserveUpdated (one per entity)
-  // - SettlementProcessed: duplicate of AccountSettled
-  // ═══════════════════════════════════════════════════════════════════════════
-
-  /**
-   * @notice Emitted whenever an entity's reserve balance changes.
-   * @dev This is THE canonical event for reserve state. Covers: mint, R2R, settlement.
-   *      j-watcher uses this to set entity.reserves[tokenId] = newBalance
-   * @param entity The entity whose reserve was updated.
-   * @param tokenId The internal ID of the token.
-   * @param newBalance The absolute new balance of the token for the entity.
-   */
+  /// @notice Absolute reserve balance after a mint, transfer or settlement.
   event ReserveUpdated(bytes32 indexed entity, uint indexed tokenId, uint newBalance);
   event SecretRevealed(bytes32 indexed hashlock, bytes32 indexed revealer, bytes32 secret);
   // The full reveal material rides the event so a sibling-chain watcher can
@@ -185,19 +146,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     uint256 revealedAt
   );
   event TokenRegistered(uint256 indexed tokenId, uint8 tokenType, address indexed contractAddress, uint256 externalTokenId);
-
-  //event ChannelUpdated(address indexed receiver, address indexed addr, uint tokenId);
-
-
-  uint8 constant TypeERC20 = 0;
-  uint8 constant TypeERC721 = 1;
-  uint8 constant TypeERC1155 = 2;
-
-  struct TokenMetadata {
-    address contractAddress;
-    uint256 externalTokenId;
-    uint8 tokenType;
-  }
 
   TokenMetadata[] public _tokens;
   
@@ -277,7 +225,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     bytes32 packedToken = _packTokenReference(tokenType, contractAddress, externalTokenId);
     tokenId = tokenToId[packedToken];
     if (tokenId != 0) return tokenId;
-    if (!NftCustody.isValidExternalToken(
+    if (!DepositoryOps.isValidExternalToken(
       tokenType,
       contractAddress,
       externalTokenId,
@@ -299,19 +247,18 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     emit TokenRegistered(tokenId, tokenType, contractAddress, externalTokenId);
   }
 
-  /// @notice Historical settled reserve balance of a Class A CONTROL governance share
+  /// @notice Historical settled reserve balance of a CONTROL or DIVIDEND share
   ///         at `timestamp` (unix seconds). Returns 0 for non-governance tokens.
   function reserveBalanceAt(bytes32 entity, uint256 tokenId, uint48 timestamp) external view returns (uint256) {
-    return NftCustody.govReserveBalanceAt(entity, tokenId, timestamp);
+    return DepositoryOps.govReserveBalanceAt(entity, tokenId, timestamp);
   }
 
-  /// @notice True when `tokenId` is a checkpointed Class A CONTROL share token.
+  /// @notice True when `tokenId` is a checkpointed CONTROL or DIVIDEND share token.
   function isGovShareToken(uint256 tokenId) external view returns (bool) {
     return GovReserveCheckpoints.isGovShareToken(tokenId);
   }
 
 
-  // Batch struct is in Types.sol
   // === HANKO INTEGRATION ===
 
   /// @notice Sequential nonce for each entity authorising batches via Hanko.
@@ -376,8 +323,8 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     if (nonce > JS_SAFE_NONCE_MAX) revert E10();
     if (encodedBatch.length > MAX_ENCODED_BATCH_BYTES) revert E10();
     Batch memory batch = abi.decode(encodedBatch, (Batch));
-    DepositoryBounds.assertBatch(batch);
-    bytes32 batchHash = DepositoryBounds.computeBatchHankoHash(DOMAIN_SEPARATOR, entityId, encodedBatch, nonce);
+    DepositoryOps.assertBatch(batch);
+    bytes32 batchHash = DepositoryOps.computeBatchHankoHash(DOMAIN_SEPARATOR, entityId, encodedBatch, nonce);
     (bytes32 verifiedEntityId, bool hankoValid) =
       EntityRegistry(entityRegistry).verifyCurrentHankoSignature(
         hankoData,
@@ -438,7 +385,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     bytes calldata ownerAuthorizationHanko
   ) external nonReentrant returns (bool) {
     if (msg.data.length > MAX_ENCODED_BATCH_BYTES) revert E10();
-    // Full delegated authorization and pre-T locking live in Account so this
+    // Full delegated authorization and pre-T locking live in Court so this
     // settlement entrypoint remains deployable under EIP-170.
     if (Court.registerWatchtowerCounterDispute(
       _accounts,
@@ -481,7 +428,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     bytes calldata ownerAuthorizationHanko
   ) external nonReentrant returns (bool) {
     if (msg.data.length > MAX_ENCODED_BATCH_BYTES) revert E10();
-    (bytes32 counterentity, uint256 nonce) = DepositoryBounds.verifyWatchtowerStartDispute(
+    (bytes32 counterentity, uint256 nonce) = DepositoryOps.verifyWatchtowerStartDispute(
       WATCHTOWER_START_DISPUTE_DOMAIN_SEPARATOR,
       msg.sender,
       entityId,
@@ -534,26 +481,21 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     // params.entity == 0 means "credit batch initiator"; otherwise the
     // signer explicitly authorises depositing into another entity reserve.
     for (uint i = 0; i < batch.externalTokenToReserve.length; i++) {
-      ExternalTokenToReserve memory params = batch.externalTokenToReserve[i];
-      if (params.entity == bytes32(0)) {
-        params.entity = entityId;
-      }
-      _externalTokenToReserve(params);
+      _externalTokenToReserve(batch.externalTokenToReserve[i], entityId);
     }
 
-    // Process reserveToReserve transfers (the core functionality we need)
     for (uint i = 0; i < batch.reserveToReserve.length; i++) {
-      if (!_reserveToReserve(entityId, batch.reserveToReserve[i])) revert E3();
+      _reserveToReserve(entityId, batch.reserveToReserve[i]);
     }
 
     // C2R shortcut: direct processing (no Settlement[] allocation)
     // Pure C2R = withdraw `amount` from my share of collateral to my reserve
-    // Account reverts E4/E3 itself; every rejected item aborts the batch.
+    // Court reverts E4/E3 itself; every rejected item aborts the batch.
     for (uint i = 0; i < batch.collateralToReserve.length; i++) {
       Court.processC2R(_reserves, _accounts, _collaterals, entityId, batch.collateralToReserve[i], entityRegistry);
     }
 
-    // Delegate settlement diffs to Account library, handle debt forgiveness in Depository
+    // Court settles the diffs. Depository owns the indexed debt queue.
     if (batch.settlements.length > 0) {
       _enforceSettlementOutflowDebts(batch.settlements);
       Court.processSettlements(
@@ -618,7 +560,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       );
     }
 
-    // Dispute finalizations stay in Depository (too many storage refs for Account)
+    // Dispute finalizations stay in Depository (too many storage refs for Court)
     for (uint i = 0; i < batch.disputeFinalizations.length; i++) {
       _disputeFinalizeInternal(entityId, batch.disputeFinalizations[i]);
     }
@@ -630,7 +572,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     // Process external token withdrawals (decreases reserves)
     // Security: batch initiator can only withdraw from their own reserves
     for (uint i = 0; i < batch.reserveToExternalToken.length; i++) {
-      if (!_reserveToExternalToken(entityId, batch.reserveToExternalToken[i])) revert E3();
+      _reserveToExternalToken(entityId, batch.reserveToExternalToken[i]);
     }
 
     // Every deficit the initiator opened must be repaid inside this batch.
@@ -642,15 +584,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     delete scratch.tokens;
     scratch.initiator = bytes32(0);
   }
-
-  // MessageType enum is in Types.sol
-
-  // ReserveToCollateral and EntityAmount (was AddrAmountPair) are in Types.sol
-
-
-  // Allowance, TransformerClause, ProofBody, InitialDisputeProof, FinalDisputeProof, Debt are in Types.sol
-
-  // DebtSnapshot moved to DepositoryView.sol
 
   function _addDebt(bytes32 debtor, uint256 tokenId, bytes32 creditor, Uint512 memory amount) internal {
     if (creditor == bytes32(0) || debtor == creditor) revert E2();
@@ -677,8 +610,8 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   }
 
   /// @dev Outflow gate incl. the initiator's implicit flash allowance.
-  function _canSpend(bytes32 entity, uint256 tokenId, uint256 amount) internal view returns (bool) {
-    return Court.canSpend(_reserves, debtOutstanding, entity, tokenId, amount);
+  function _requireSpendable(bytes32 entity, uint256 tokenId, uint256 amount) private view {
+    if (!Court.canSpend(_reserves, debtOutstanding, entity, tokenId, amount)) revert E3();
   }
 
   function _packTokenReference(uint8 tokenType, address contractAddress, uint256 externalTokenId) private pure returns (bytes32) {
@@ -696,9 +629,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     }
   }
 
-  // registerHub removed for size reduction
-
-  // ExternalTokenToReserve struct is in Types.sol
   // Local Anvil bootstrap helper. User deposits must go through processBatch().
   function adminRegisterExternalToken(ExternalTokenToReserve memory params) external onlyLocalDevAdmin nonReentrant {
     params.internalTokenId = _registerExternalToken(
@@ -706,67 +636,44 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       params.contractAddress,
       params.externalTokenId
     );
-    _externalTokenToReserve(params);
+    _externalTokenToReserve(params, bytes32(uint256(uint160(msg.sender))));
   }
 
   // Internal version for batch processing (already inside nonReentrant context)
-  function _externalTokenToReserve(ExternalTokenToReserve memory params) internal {
-    bytes32 targetEntity = params.entity == bytes32(0) ? bytes32(uint256(uint160(msg.sender))) : params.entity;
+  function _externalTokenToReserve(ExternalTokenToReserve memory params, bytes32 defaultEntity) private {
+    bytes32 targetEntity = params.entity == bytes32(0) ? defaultEntity : params.entity;
     if (params.amount == 0) revert E1();
 
-    bytes32 packedToken = _packTokenReference(params.tokenType, params.contractAddress, params.externalTokenId);
-
-    if (params.internalTokenId == 0) {
-      params.internalTokenId = tokenToId[packedToken];
-      if (params.internalTokenId == 0) revert E11();
-    } else {
-      TokenMetadata memory meta = _tokens[params.internalTokenId];
-      params.contractAddress = meta.contractAddress;
-      params.externalTokenId = meta.externalTokenId;
-      params.tokenType = meta.tokenType;
+    uint256 tokenId = params.internalTokenId;
+    if (tokenId == 0) {
+      tokenId = tokenToId[_packTokenReference(params.tokenType, params.contractAddress, params.externalTokenId)];
+      if (tokenId == 0) revert E11();
     }
-
-    params.amount = NftCustody.depositToken(
-      params.tokenType,
-      params.contractAddress,
-      params.externalTokenId,
-      params.amount
-    );
-
-    _increaseReserve(targetEntity, params.internalTokenId, params.amount);
+    uint256 received = DepositoryOps.moveToken(_tokens[tokenId], msg.sender, address(this), params.amount);
+    _increaseReserve(targetEntity, tokenId, received);
   }
 
-
-  // ReserveToExternalToken struct is in Types.sol
-  function _reserveToExternalToken(bytes32 entity, ReserveToExternalToken memory params) internal returns (bool) {
+  function _reserveToExternalToken(bytes32 entity, ReserveToExternalToken memory params) private {
     if (params.amount == 0) revert E1();
     _enforceDebts(entity, params.tokenId, DEBT_ENFORCEMENT_CHUNK);
 
-    TokenMetadata memory meta = _tokens[params.tokenId];
-    if (!_canSpend(entity, params.tokenId, params.amount)) return false;
+    TokenMetadata storage meta = _tokens[params.tokenId];
+    _requireSpendable(entity, params.tokenId, params.amount);
     if (params.receivingEntity == bytes32(0) || uint256(params.receivingEntity) > type(uint160).max) revert E2();
     address recipient = address(uint160(uint256(params.receivingEntity)));
     if (meta.tokenType == TypeERC721 && params.amount != 1) revert E1();
     _decreaseReserve(entity, params.tokenId, params.amount);
 
-    NftCustody.withdrawToken(
-      meta.tokenType,
-      meta.contractAddress,
-      meta.externalTokenId,
-      params.amount,
-      recipient
-    );
-    return true;
+    DepositoryOps.moveToken(meta, address(this), recipient, params.amount);
   }
-  // ReserveToReserve struct is in Types.sol
-  function _reserveToReserve(bytes32 entity, ReserveToReserve memory params) internal returns (bool) {
+
+  function _reserveToReserve(bytes32 entity, ReserveToReserve memory params) private {
     // Entity 0 can never sign; a transfer there burns reserves silently.
     if (params.receivingEntity == bytes32(0)) revert E7();
     _enforceDebts(entity, params.tokenId, DEBT_ENFORCEMENT_CHUNK);
-    if (!_canSpend(entity, params.tokenId, params.amount)) return false;
+    _requireSpendable(entity, params.tokenId, params.amount);
     _decreaseReserve(entity, params.tokenId, params.amount);
     _increaseReserve(params.receivingEntity, params.tokenId, params.amount);
-    return true;
   }
 
   // FIFO debt enforcement. `maxIterations == 0` drains without a slot cap.
@@ -789,12 +696,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       tokenId,
       maxIterations
     );
-  }
-
-
-
-  function _accountKey(bytes32 e1, bytes32 e2) private pure returns (bytes memory) {
-    return e1 < e2 ? abi.encodePacked(e1, e2) : abi.encodePacked(e2, e1);
   }
 
   function _reserveToCollateral(bytes32 entity, ReserveToCollateral memory params) internal returns (bool completeSuccess) {
@@ -853,7 +754,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
 
   /// @notice Internal dispute finalize with full storage access
   function _disputeFinalizeInternal(bytes32 entityId, FinalDisputeProof memory params) private {
-    bytes memory acct_key = _accountKey(entityId, params.counterentity);
+    bytes memory acct_key = orderedAccountKey(entityId, params.counterentity);
     AccountInfo storage account = _accounts[acct_key];
     bool initialProposerIsLeft = account.disputeInitialProposerIsLeft;
     bytes32 initialBodyHash = account.disputeInitialProofbodyHash;
@@ -906,7 +807,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     uint256 nextEpoch = ((settledNonce >> ACCOUNT_NONCE_EPOCH_BITS) + 1) << ACCOUNT_NONCE_EPOCH_BITS;
     account.nonce = uint64(nextEpoch < JS_SAFE_NONCE_MAX ? nextEpoch : JS_SAFE_NONCE_MAX);
 
-    DepositoryBounds.emitDisputeFinalized(entityId, params, eventInitialNonce, finalProofbodyHash, bodyEmitted);
+    DepositoryOps.emitDisputeFinalized(entityId, params, eventInitialNonce, finalProofbodyHash, bodyEmitted);
   }
 
   /// @notice Finalize account - applies deltas and clears collateral
@@ -925,7 +826,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   ) private {
     bytes32 leftAddr = entity1 < entity2 ? entity1 : entity2;
     bytes32 rightAddr = entity1 < entity2 ? entity2 : entity1;
-    bytes memory acct_key = _accountKey(leftAddr, rightAddr);
+    bytes memory acct_key = orderedAccountKey(leftAddr, rightAddr);
 
     // Account owns bilateral delta arithmetic and signed transformer execution;
     // Depository owns only the resulting custody, reserve, and debt effects.
@@ -1039,7 +940,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   ///      Batch receipt stays unsupported so one callback can never imply that an
   ///      arbitrary token set was registered or credited.
   ///      SECURITY INVARIANT (MED-1 zero-stranding): empty `data` is ONLY valid
-  ///      during Depository's own `NftCustody.depositToken` (`_status == _ENTERED`).
+  ///      during Depository's own `DepositoryOps.moveToken` (`_status == _ENTERED`).
   ///      Non-empty `data` is exclusively EntityRegistry's 32-byte `abi.encode(creditEntity)`
   ///      for treasury share releases; direct unsolicited transfers revert loudly.
   function onERC1155Received(address, address from, uint256 id, uint256 amount, bytes calldata data)

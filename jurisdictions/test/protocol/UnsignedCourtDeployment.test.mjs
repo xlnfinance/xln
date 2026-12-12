@@ -163,7 +163,9 @@ describe('unsigned full EVM graph matches the ordinary deployment CLI', function
         const packet = JSON.parse(execFileSync(process.execPath, [
           cli, '--chain-id', '31337', '--from', from, '--nonce', String(start), '--foundation', from, '--full-stack', tokensFile,
         ], { env: {}, encoding: 'utf8', maxBuffer: 1024 * 1024 }));
-        expect(packet.drafts).to.have.length(testStable ? 10 : 9);
+        expect(packet.drafts).to.have.length(testStable ? 9 : 8);
+        expect(packet.drafts[4].contract).to.equal('solidity/DepositoryOps.sol:DepositoryOps');
+        expect(packet.drafts[7].method).to.equal('bindShareDepository');
         expect(packet.listings).to.have.length(testStable ? 1 : 2);
 
         // Use unlocked EDR accounts and an isolated port. Run the actual Hardhat entry point in a clean process.
@@ -183,6 +185,10 @@ export default { ...base, paths: { artifacts: ${JSON.stringify(join(root, 'artif
           },
         });
         const result = JSON.parse(readFileSync(record, 'utf8'));
+        const stack = ['account', 'hankoVerifier', 'entityRegistry', 'clauseEvaluator', 'depositoryOps', 'hashLadderRegistry', 'depository'];
+        expect(result.contracts).to.deep.equal(
+          Object.fromEntries(stack.map((name, i) => [name, packet.drafts[i].predictedAddress])),
+        );
         const txs = [];
         const lastBlock = await provider.getBlockNumber();
         for (let i = firstBlock; i <= lastBlock; i++) txs.push(...(await provider.getBlock(i, true)).prefetchedTransactions);
@@ -251,7 +257,10 @@ export default { ...base, paths: { artifacts: ${JSON.stringify(join(root, 'artif
       [{ tokens: { stablecoin: { decimals: 6, address: ethers.ZeroAddress } } }, /TOKEN_ADDRESS_INVALID/],
       [{ tokens: { ...inputs.tokens, wrappedNative: { address: sender, decimals: 18 } } }, /DUPLICATES_USDT/],
       [{}, /EXISTING_TOKEN_COLLIDES_WITH_CREATE/],
-      [{ nonce: (1n << 64n) - 11n }, /NONCE_INVALID/],
+      [{ nonce: (1n << 64n) - 10n }, /NONCE_INVALID/],
     ]) await rejects(deployment.prepareStackDeployment({ ...inputs, ...change }), reason);
+    // Seven CREATEs, one binding and two listings consume ten consecutive nonces.
+    const edge = await deployment.prepareStackDeployment({ ...inputs, nonce: (1n << 64n) - 11n });
+    expect(BigInt(edge.listings[1].reservedEoaNonce)).to.equal((1n << 64n) - 2n);
   });
 });

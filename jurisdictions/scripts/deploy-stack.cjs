@@ -127,10 +127,10 @@ async function main() {
     : undefined;
   const initialFoundationBoard = resolveInitialFoundationBoard(ethers, foundationRecipient, initialBoardSpec);
   // A presigned listing for a faucet token is scoped to its CREATE address.
-  // Eight stack CREATEs and bindShareDepository precede that token.
+  // Seven stack CREATEs and bindShareDepository precede that token.
   let listingToken = configuredStablecoin;
   if (!listingToken && process.env.XLN_FOUNDATION_TOKEN_LISTING_HANKO_JSON?.trim()) {
-    listingToken = ethers.getCreateAddress({ from: deployer.address, nonce: (await deployer.getNonce('pending')) + 9 });
+    listingToken = ethers.getCreateAddress({ from: deployer.address, nonce: (await deployer.getNonce('pending')) + 8 });
   }
   const listingTokens = wrappedNative ? [listingToken, wrappedNative] : [listingToken];
   preflightFoundationListingAuth(ethers, network.chainId, listingTokens, initialBoardSpec, foundationSignerKey);
@@ -186,14 +186,14 @@ async function main() {
     clauseEvaluatorAddr,
     'CLAUSE_EVALUATOR',
   );
-  const DepositoryBounds = await ethers.getContractFactory('DepositoryBounds');
-  const depositoryBounds = await DepositoryBounds.deploy(await transactionFees());
-  await depositoryBounds.waitForDeployment();
-  const depositoryBoundsAddr = await depositoryBounds.getAddress();
-  const depositoryBoundsDeployment = await deploymentEvidence(
-    depositoryBounds,
-    depositoryBoundsAddr,
-    'DEPOSITORY_BOUNDS',
+  const DepositoryOps = await ethers.getContractFactory('DepositoryOps');
+  const depositoryOps = await DepositoryOps.deploy(await transactionFees());
+  await depositoryOps.waitForDeployment();
+  const depositoryOpsAddr = await depositoryOps.getAddress();
+  const depositoryOpsDeployment = await deploymentEvidence(
+    depositoryOps,
+    depositoryOpsAddr,
+    'DEPOSITORY_OPS',
   );
   const HashLadderRegistry = await ethers.getContractFactory('HashLadderRegistry');
   const hashLadderRegistry = await HashLadderRegistry.deploy(await transactionFees());
@@ -204,20 +204,14 @@ async function main() {
     hashLadderRegistryAddr,
     'HASH_LADDER_REGISTRY',
   );
-  const NftCustody = await ethers.getContractFactory('NftCustody');
-  const nftCustody = await NftCustody.deploy(await transactionFees());
-  await nftCustody.waitForDeployment();
-  const nftCustodyAddr = await nftCustody.getAddress();
-  const nftCustodyDeployment = await deploymentEvidence(nftCustody, nftCustodyAddr, 'NFT_CUSTODY');
 
   // 4. Deploy Depository with one immutable transformer and all linked logic.
   console.log('4️⃣ Deploying Depository...');
   const Depository = await ethers.getContractFactory('Depository', {
     libraries: {
       Court: accountAddr,
-      DepositoryBounds: depositoryBoundsAddr,
+      DepositoryOps: depositoryOpsAddr,
       HashLadderRegistry: hashLadderRegistryAddr,
-      NftCustody: nftCustodyAddr,
     },
   });
   const depository = await Depository.deploy(entityRegistryAddr, clauseEvaluatorAddr, await transactionFees());
@@ -319,9 +313,8 @@ async function main() {
     entityRegistryDeploymentBlock: entityRegistryDeployment.deploymentBlock,
     contracts: {
       account: accountAddr,
-      depositoryBounds: depositoryBoundsAddr,
+      depositoryOps: depositoryOpsAddr,
       hashLadderRegistry: hashLadderRegistryAddr,
-      nftCustody: nftCustodyAddr,
       hankoVerifier: hankoVerifierAddr,
       entityRegistry: entityRegistryAddr,
       depository: depositoryAddr,
@@ -329,9 +322,8 @@ async function main() {
     },
     evmContracts: {
       account: accountDeployment,
-      depositoryBounds: depositoryBoundsDeployment,
+      depositoryOps: depositoryOpsDeployment,
       hashLadderRegistry: hashLadderRegistryDeployment,
-      nftCustody: nftCustodyDeployment,
       hankoVerifier: hankoVerifierDeployment,
       entityRegistry: entityRegistryDeployment,
       depository: depositoryDeployment,

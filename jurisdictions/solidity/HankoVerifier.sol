@@ -3,6 +3,9 @@ pragma solidity ^0.8.24;
 
 import "./EntityTypes.sol";
 
+// Contract (ERC-1271) members per proof. Board admission uses the same limit.
+uint256 constant MAX_HANKO_MEMBER_SIGNATURES = 8;
+
 library HankoVerifier {
   error HankoProofTooLarge();
   error InvalidHankoWeight();
@@ -28,8 +31,6 @@ library HankoVerifier {
   uint256 internal constant MAX_HANKO_CLAIMS = 64;
   uint256 internal constant MAX_HANKO_MEMBERS_PER_CLAIM = 256;
   uint256 internal constant MAX_HANKO_TOTAL_MEMBERS = 1024;
-  // Contract (ERC-1271) members per proof. Each costs one capped STATICCALL.
-  uint256 internal constant MAX_HANKO_MEMBER_SIGNATURES = 8;
   // Enough for software P-256 today and precompile-backed schemes later; the
   // batch submitter pays it, and MAX_HANKO_MEMBER_SIGNATURES bounds the total.
   uint256 internal constant MEMBER_SIGNATURE_GAS_LIMIT = 1_000_000;
@@ -76,7 +77,7 @@ library HankoVerifier {
   ) external view returns (bytes32 entityId, bool success) {
     if (hankoData.length > MAX_HANKO_BYTES) revert HankoProofTooLarge();
     if (hankoData.length == 65) {
-      address signer = _recoverRaw(hash, hankoData);
+      address signer = recoverRaw(hash, hankoData);
       if (signer == address(0)) return (bytes32(0), false);
       entityId = singleSignerEntityId(signer);
       if (!_boardMatches(entities[entityId], entityId, entityId, currentOnly)) return (bytes32(0), false);
@@ -143,10 +144,15 @@ library HankoVerifier {
   }
 
   /// @dev 65-byte r||s||v (v = 27/28 or 0/1), low-s enforced, zero on failure.
-  function _recoverRaw(bytes32 hash, bytes calldata signature) private pure returns (address) {
-    bytes32 r = bytes32(signature[0:32]);
-    bytes32 s = bytes32(signature[32:64]);
-    uint8 v = uint8(signature[64]);
+  function recoverRaw(bytes32 hash, bytes calldata signature) internal pure returns (address) {
+    bytes32 r;
+    bytes32 s;
+    uint8 v;
+    assembly ("memory-safe") {
+      r := calldataload(signature.offset)
+      s := calldataload(add(signature.offset, 32))
+      v := byte(0, calldataload(add(signature.offset, 64)))
+    }
     if (v < 27) v += 27;
     if (v != 27 && v != 28) return address(0);
     if (uint256(s) > SECP256K1_HALF_ORDER) return address(0);
@@ -237,6 +243,22 @@ library HankoVerifier {
     return (memberValid, memberCount, true);
   }
 
+  /// @dev Both callers validate the packed length and padding before recovery.
+  function recoverPackedSigner(
+    bytes32 hash, bytes memory packed, uint256 count, uint256 i
+  ) internal pure returns (address) {
+    bytes32 r;
+    bytes32 s;
+    assembly ("memory-safe") {
+      let cursor := add(add(packed, 0x20), mul(i, 0x40))
+      r := mload(cursor)
+      s := mload(add(cursor, 0x20))
+    }
+    if (uint256(s) > SECP256K1_HALF_ORDER) return address(0);
+    uint8 recoveryByte = uint8(packed[count * 64 + i / 8]);
+    return ecrecover(hash, 27 + ((recoveryByte >> (i % 8)) & 1), r, s);
+  }
+
   function _recoverSigners(
     bytes32 hash,
     bytes32[] memory placeholders,
@@ -244,19 +266,8 @@ library HankoVerifier {
     uint256 count
   ) private pure returns (address[] memory signers) {
     signers = new address[](count);
-    uint256 recoveryOffset = count * 64;
     for (uint256 i = 0; i < count; i++) {
-      bytes32 r;
-      bytes32 s;
-      assembly ("memory-safe") {
-        let cursor := add(add(packed, 0x20), mul(i, 0x40))
-        r := mload(cursor)
-        s := mload(add(cursor, 0x20))
-      }
-      uint8 recoveryByte = uint8(packed[recoveryOffset + i / 8]);
-      uint8 v = ((recoveryByte >> (i % 8)) & 1) == 0 ? 27 : 28;
-      if (uint256(s) > SECP256K1_HALF_ORDER) return new address[](0);
-      address signer = ecrecover(hash, v, r, s);
+      address signer = recoverPackedSigner(hash, packed, count, i);
       if (signer == address(0)) return new address[](0);
       for (uint256 prior = 0; prior < i; prior++) {
         if (signers[prior] == signer) revert DuplicateHankoSigner();
@@ -330,7 +341,13 @@ library HankoVerifier {
       weights[i] = uint16(weight);
     }
     if (claim.threshold == 0 || claim.threshold > type(uint16).max) revert InvalidHankoThreshold();
-    boardHash = keccak256(abi.encode(Board({
+    boardHash = claimBoardHash(claim, memberIds, weights);
+  }
+
+  function claimBoardHash(
+    HankoClaim memory claim, bytes32[] memory memberIds, uint16[] memory weights
+  ) internal pure returns (bytes32) {
+    return keccak256(abi.encode(Board({
       votingThreshold: uint16(claim.threshold),
       entityIds: memberIds,
       votingPowers: weights,

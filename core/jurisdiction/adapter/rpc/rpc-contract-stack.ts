@@ -10,12 +10,11 @@ import {
   Court__factory,
   ClauseEvaluator__factory,
   Depository__factory,
-  DepositoryBounds__factory,
+  DepositoryOps__factory,
   ERC20Mock__factory,
   EntityRegistry__factory,
   HankoVerifier__factory,
   HashLadderRegistry__factory,
-  NftCustody__factory,
 } from '../../../../jurisdictions/typechain-types/index.ts';
 import {
   TOKEN_REGISTRATION_AMOUNT,
@@ -148,20 +147,17 @@ const deployDepository = async (
   addresses: JAdapterAddresses,
   state: RpcContractStackState,
 ): Promise<void> => {
-  const bounds = await new DepositoryBounds__factory(signer).deploy();
-  await bounds.waitForDeployment();
+  const ops = await new DepositoryOps__factory(signer).deploy();
+  await ops.waitForDeployment();
   const registry = await new HashLadderRegistry__factory(signer).deploy();
   await registry.waitForDeployment();
-  const nftCustody = await new NftCustody__factory(signer).deploy();
-  await nftCustody.waitForDeployment();
   const bytecode = linkArtifactBytecode(Depository__factory.bytecode, {
     // See the matching comment in deployEntityRegistry: Hardhat 3 prefixes
     // the project's own source paths with "project/" in fully-qualified
     // names used for link-reference placeholders.
     'project/solidity/Court.sol:Court': addresses.account,
-    'project/solidity/DepositoryBounds.sol:DepositoryBounds': await bounds.getAddress(),
+    'project/solidity/DepositoryOps.sol:DepositoryOps': await ops.getAddress(),
     'project/solidity/HashLadderRegistry.sol:HashLadderRegistry': await registry.getAddress(),
-    'project/solidity/custody/NftCustody.sol:NftCustody': await nftCustody.getAddress(),
   });
   const factory = new ethers.ContractFactory(
     Depository__factory.abi,

@@ -497,21 +497,18 @@ describe("EntityRegistry with Automatic Governance", function () {
 
       // Deploy Depository + ERC20Mock and verify 2-of-3 Foundation USDT listing via buildFoundationTokenListing.
       const Court = await ethers.getContractFactory("Court");
-      const DepositoryBounds = await ethers.getContractFactory("DepositoryBounds");
+      const DepositoryOps = await ethers.getContractFactory("DepositoryOps");
       const HashLadderRegistry = await ethers.getContractFactory("HashLadderRegistry");
-      const NftCustody = await ethers.getContractFactory("NftCustody");
       const ClauseEvaluator = await ethers.getContractFactory("ClauseEvaluator");
       const courtLib = await (await Court.deploy()).waitForDeployment();
-      const boundsLib = await (await DepositoryBounds.deploy()).waitForDeployment();
+      const depositoryOpsLib = await (await DepositoryOps.deploy()).waitForDeployment();
       const ladderLib = await (await HashLadderRegistry.deploy()).waitForDeployment();
-      const nftLib = await (await NftCustody.deploy()).waitForDeployment();
       const evalContract = await (await ClauseEvaluator.deploy()).waitForDeployment();
       const Depository = await ethers.getContractFactory("Depository", {
         libraries: {
           Court: await courtLib.getAddress(),
-          DepositoryBounds: await boundsLib.getAddress(),
+          DepositoryOps: await depositoryOpsLib.getAddress(),
           HashLadderRegistry: await ladderLib.getAddress(),
-          NftCustody: await nftLib.getAddress(),
         },
       });
       const depository = await (await Depository.connect(hotDeployer).deploy(

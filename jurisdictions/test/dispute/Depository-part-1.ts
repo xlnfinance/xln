@@ -206,20 +206,16 @@ describe('Depository', () => {
   let erc1155: Contract;
   async function deployFixture() {
     [user0, user1] = await ethers.getSigners();
-    // Deploy EntityRegistry
     entityRegistry = await deployEntityRegistry(user0.address);
     const stack = await deployDepositoryStack(await entityRegistry.getAddress());
     depository = stack.depository;
-    // Deploy ERC20 mock contract
     const ERC20Mock = await ethers.getContractFactory('ERC20Mock');
     erc20 = await ERC20Mock.deploy('ERC20Mock', 'ERC20', 18, 1_000_000);
     await erc20.waitForDeployment();
-    // Deploy ERC721 mock contract
     const ERC721Mock = await ethers.getContractFactory('ERC721Mock');
     erc721 = await ERC721Mock.deploy('ERC721Mock', 'ERC721');
     await erc721.waitForDeployment();
     await erc721.mint(user0.address, 1);
-    // Deploy ERC1155 mock contract
     const ERC1155Mock = await ethers.getContractFactory('ERC1155Mock');
     erc1155 = await ERC1155Mock.deploy();
     await erc1155.waitForDeployment();
@@ -344,55 +340,32 @@ describe('Depository', () => {
       .filter(log => log.topics[0] === fragment.topicHash)
       .map(log => depository.interface.decodeEventLog(fragment, log.data, log.topics));
   }
+  async function expectAdminDeposit(target: Depository, token: Contract, tokenType: number, externalTokenId: number, amount: number) {
+    await target.connect(user0).adminRegisterExternalToken({
+      entity: ethers.ZeroHash, contractAddress: await token.getAddress(), externalTokenId, tokenType, internalTokenId: 0, amount,
+    });
+    const tokenId = (await target.getTokensLength()) - 1n;
+    expect(await target._reserves(addressEntityId(user0.address), tokenId)).to.equal(amount);
+  }
   it('ERC20 deposit to reserve', async function () {
     const { depository, erc20 } = await loadFixture(deployFixture);
     await erc20.approve(await depository.getAddress(), 10_000);
     expect(await erc20.balanceOf(user0.address)).to.equal(1_000_000);
-    await depository.connect(user0).adminRegisterExternalToken({
-      entity: ethers.ZeroHash,
-      contractAddress: await erc20.getAddress(),
-      externalTokenId: 0,
-      tokenType: 0,
-      internalTokenId: 0,
-      amount: 10_000,
-    });
-    const erc20id = (await depository.getTokensLength()) - 1n;
-    const reserve = await depository._reserves(addressEntityId(user0.address), erc20id);
-    expect(reserve).to.equal(10_000);
+    await expectAdminDeposit(depository, erc20, 0, 0, 10_000);
     expect(await erc20.balanceOf(user0.address)).to.equal(990_000);
   });
   it('ERC721 deposit to reserve', async function () {
     const { depository, erc721 } = await loadFixture(deployFixture);
     await erc721.approve(await depository.getAddress(), 1);
     expect(await erc721.ownerOf(1)).to.equal(user0.address);
-    await depository.connect(user0).adminRegisterExternalToken({
-      entity: ethers.ZeroHash,
-      contractAddress: await erc721.getAddress(),
-      externalTokenId: 1,
-      tokenType: 1,
-      internalTokenId: 0,
-      amount: 1,
-    });
-    const erc721id = (await depository.getTokensLength()) - 1n;
-    const reserve = await depository._reserves(addressEntityId(user0.address), erc721id);
+    await expectAdminDeposit(depository, erc721, 1, 1, 1);
     expect(await erc721.ownerOf(1)).to.equal(await depository.getAddress());
-    expect(reserve).to.equal(1);
   });
   it('ERC1155 deposit to reserve', async function () {
     const { depository, erc1155 } = await loadFixture(deployFixture);
     await erc1155.setApprovalForAll(await depository.getAddress(), true);
     expect(await erc1155.balanceOf(user0.address, 0)).to.equal(100);
-    await depository.connect(user0).adminRegisterExternalToken({
-      entity: ethers.ZeroHash,
-      contractAddress: await erc1155.getAddress(),
-      externalTokenId: 0,
-      tokenType: 2,
-      internalTokenId: 0,
-      amount: 50,
-    });
-    const erc1155id = (await depository.getTokensLength()) - 1n;
-    const reserve = await depository._reserves(addressEntityId(user0.address), erc1155id);
-    expect(reserve).to.equal(50);
+    await expectAdminDeposit(depository, erc1155, 2, 0, 50);
     expect(await erc1155.balanceOf(user0.address, 0)).to.equal(50);
   });
   it('rejects ERC721 deposits when the registered token reports a successful no-op transfer', async function () {
@@ -572,6 +545,40 @@ describe('Depository', () => {
     expect(await erc1155.balanceOf(await depository.getAddress(), 0)).to.equal(0n);
     expect(await erc1155.balanceOf(user0.address, 0)).to.equal(100n);
   });
+  it('moves all three token standards in one signed batch and keeps each remaining reserve exact', async function () {
+    const { depository, erc20, erc721, erc1155, user0, user1 } = await loadFixture(deployFixture);
+    const actor = lazyActor(user0, 0);
+    const vault = await depository.getAddress();
+    const receivingEntity = addressEntityId(user1.address);
+    await erc20.approve(vault, 70n);
+    await erc721.approve(vault, 1n);
+    await erc1155.setApprovalForAll(vault, true);
+    const externalTokenToReserve = [];
+    const reserveToExternalToken = [];
+    for (const [tokenType, token, externalTokenId, amount, payout] of [
+      [0, erc20, 0, 70n, 25n], [1, erc721, 1, 1n, 1n], [2, erc1155, 0, 30n, 18n],
+    ] as const) {
+      const contractAddress = await token.getAddress();
+      await listExternalToken(depository, tokenType, contractAddress, externalTokenId);
+      const tokenId = (await depository.getTokensLength()) - 1n;
+      externalTokenToReserve.push({
+        entity: ethers.ZeroHash, tokenType, contractAddress, externalTokenId, internalTokenId: 0, amount,
+      });
+      reserveToExternalToken.push({ receivingEntity, tokenId, amount: payout });
+    }
+    const batch = emptyBatch({ externalTokenToReserve, reserveToExternalToken });
+    const signed = await signDepositoryBatch(depository, actor.entityId, actor.privateKey, batch);
+    await depository.connect(user0).processBatch(signed.entityId, signed.encodedBatch, signed.hankoData, signed.nonce);
+    expect(await erc20.balanceOf(user1.address)).to.equal(25n);
+    expect(await erc721.ownerOf(1)).to.equal(user1.address);
+    expect(await erc1155.balanceOf(user1.address, 0)).to.equal(18n);
+    expect(await erc20.balanceOf(vault)).to.equal(45n);
+    expect(await erc1155.balanceOf(vault, 0)).to.equal(12n);
+    for (const [i, payout] of reserveToExternalToken.entries()) {
+      expect(await depository._reserves(actor.entityId, payout.tokenId)).to.equal([45n, 0n, 12n][i]);
+    }
+  });
+
   it('processBatch deposits and withdraws external ERC20 reserves through the production path', async function () {
     const { depository, erc20 } = await loadFixture(deployFixture);
     const actor = lazyActor(user0, 0);

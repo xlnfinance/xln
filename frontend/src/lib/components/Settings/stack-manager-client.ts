@@ -31,9 +31,8 @@ export type StackManagerStatusResponse = Readonly<{
 export type StackManagerDeployRequest = DeployJurisdictionStackRequest;
 export type StackContractAddresses = Readonly<{
   account: string;
-  depositoryBounds: string;
+  depositoryOps: string;
   hashLadderRegistry: string;
-  nftCustody: string;
   hankoVerifier: string;
   entityRegistry: string;
   depository: string;
@@ -144,15 +143,16 @@ export const decodeStackManagerStatusResponse = (value: unknown): StackManagerSt
     ...(probe ? { probe } : {}),
   };
 };
+const STACK_CONTRACTS = [
+  'account', 'depositoryOps', 'hashLadderRegistry', 'hankoVerifier', 'entityRegistry', 'depository', 'clauseEvaluator',
+] as const;
 const decodeContracts = (value: unknown): StackContractAddresses => {
   const raw = record(value, 'STACK_MANAGER_CONTRACTS_INVALID');
-  const keys = ['account', 'depositoryBounds', 'hashLadderRegistry', 'nftCustody', 'hankoVerifier', 'entityRegistry', 'depository', 'clauseEvaluator'] as const;
-  exactKeys(raw, keys, [], 'STACK_MANAGER_CONTRACTS_KEYS_INVALID');
+  exactKeys(raw, STACK_CONTRACTS, [], 'STACK_MANAGER_CONTRACTS_KEYS_INVALID');
   return {
     account: address(raw['account'], 'STACK_MANAGER_ACCOUNT_INVALID'),
-    depositoryBounds: address(raw['depositoryBounds'], 'STACK_MANAGER_DEPOSITORY_BOUNDS_INVALID'),
+    depositoryOps: address(raw['depositoryOps'], 'STACK_MANAGER_DEPOSITORY_OPS_INVALID'),
     hashLadderRegistry: address(raw['hashLadderRegistry'], 'STACK_MANAGER_HASH_LADDER_REGISTRY_INVALID'),
-    nftCustody: address(raw['nftCustody'], 'STACK_MANAGER_NFT_CUSTODY_INVALID'),
     hankoVerifier: address(raw['hankoVerifier'], 'STACK_MANAGER_HANKO_VERIFIER_INVALID'),
     entityRegistry: address(raw['entityRegistry'], 'STACK_MANAGER_ENTITY_REGISTRY_INVALID'),
     depository: address(raw['depository'], 'STACK_MANAGER_DEPOSITORY_INVALID'),
@@ -161,9 +161,8 @@ const decodeContracts = (value: unknown): StackContractAddresses => {
 };
 const decodeEvmContracts = (value: unknown): void => {
   const raw = record(value, 'STACK_MANAGER_EVM_CONTRACTS_INVALID');
-  const deployments = ['account', 'depositoryBounds', 'hashLadderRegistry', 'nftCustody', 'hankoVerifier', 'entityRegistry', 'depository', 'clauseEvaluator'] as const;
-  exactKeys(raw, [...deployments, 'stablecoinRegistration'], ['stablecoin'], 'STACK_MANAGER_EVM_CONTRACTS_KEYS_INVALID');
-  for (const name of deployments) {
+  exactKeys(raw, [...STACK_CONTRACTS, 'stablecoinRegistration'], ['stablecoin'], 'STACK_MANAGER_EVM_CONTRACTS_KEYS_INVALID');
+  for (const name of STACK_CONTRACTS) {
     const deployment = record(raw[name], `STACK_MANAGER_${name.toUpperCase()}_DEPLOYMENT_INVALID`);
     exactKeys(deployment, ['address', 'deploymentBlock', 'transactionHash'], [], `STACK_MANAGER_${name.toUpperCase()}_DEPLOYMENT_KEYS_INVALID`);
     address(deployment['address'], `STACK_MANAGER_${name.toUpperCase()}_DEPLOYMENT_ADDRESS_INVALID`);

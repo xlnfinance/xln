@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.24;
 
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
+import {IERC1155} from "@openzeppelin/contracts/token/ERC1155/IERC1155.sol";
+import "./custody/GovReserveCheckpoints.sol";
 import "./Types.sol";
-import "./EntityTypes.sol";
+import "./HankoVerifier.sol";
 import "./HankoEncoding.sol";
 import "./IEntityRegistry.sol";
 
-/// @notice Gas/liveness bounds, proof-shape checks, and batch Hanko hashing for Depository.
-/// @dev Linked to keep Depository and Account well below EIP-170 while retaining
-///      fail-loud validation before the first financial mutation.
-library DepositoryBounds {
+/// @notice Batch admission, dispute evidence and token transfers for Depository.
+/// @dev Linked code runs in Depository's context and keeps it below EIP-170.
+library DepositoryOps {
   event DisputeFinalized(
     bytes32 indexed sender,
     bytes32 indexed counterentity,
@@ -30,9 +33,8 @@ library DepositoryBounds {
   uint256 private constant MAX_RESERVE_TO_COLLATERAL_PAIRS = 64;
   uint256 private constant MAX_BATCH_RESERVE_TO_COLLATERAL_PAIRS_TOTAL = 256;
 
-  // Dispute ProofBody and nonce bounds are enforced once inside Account so
-  // processBatch and watchtowerCounterDispute share a single validation pass.
-  function assertBatch(Batch memory batch) external pure {
+  /// @dev The TypeScript batch codec also reads this tuple from the public ABI.
+  function assertBatch(Batch calldata batch) external pure {
     if (
       batch.reserveToReserve.length +
       batch.reserveToCollateral.length +
@@ -79,26 +81,6 @@ library DepositoryBounds {
     ));
   }
 
-  uint256 private constant SECP256K1_HALF_ORDER =
-    0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0;
-
-  struct SigHankoClaim {
-    bytes32 entityId;
-    uint256[] entityIndexes;
-    uint256[] weights;
-    uint256 threshold;
-    uint32 boardChangeDelay;
-    uint32 controlChangeDelay;
-    uint32 dividendChangeDelay;
-  }
-
-  struct SigHankoBytes {
-    bytes32[] placeholders;
-    bytes packedSignatures;
-    SigHankoClaim[] claims;
-    bytes[] memberSignatures;
-  }
-
   function _recoverPackedSigners(
     bytes memory packed,
     bytes32 proofHash
@@ -109,19 +91,8 @@ library DepositoryBounds {
     uint256 usedBits = count % 8;
     if (usedBits != 0 && uint8(packed[packed.length - 1]) >> usedBits != 0) revert E4();
     signers = new address[](count);
-    uint256 recoveryOffset = count * 64;
     for (uint256 i = 0; i < count; i++) {
-      bytes32 r;
-      bytes32 s;
-      assembly ("memory-safe") {
-        let cursor := add(add(packed, 0x20), mul(i, 0x40))
-        r := mload(cursor)
-        s := mload(add(cursor, 0x20))
-      }
-      if (uint256(s) > SECP256K1_HALF_ORDER) revert E4();
-      uint8 recoveryByte = uint8(packed[recoveryOffset + i / 8]);
-      uint8 v = ((recoveryByte >> (i % 8)) & 1) == 0 ? 27 : 28;
-      address signer = ecrecover(proofHash, v, r, s);
+      address signer = HankoVerifier.recoverPackedSigner(proofHash, packed, count, i);
       if (signer == address(0)) revert E4();
       signers[i] = signer;
     }
@@ -135,13 +106,13 @@ library DepositoryBounds {
     bytes32 proofHash
   ) private view returns (bytes32 expiringBoardHash, uint256 minValidUntil) {
     if (sig.length <= 65) revert E2();
-    SigHankoBytes memory hanko = abi.decode(sig, (SigHankoBytes));
+    HankoVerifier.HankoBytes memory hanko = abi.decode(sig, (HankoVerifier.HankoBytes));
     if (hanko.claims.length == 0) revert E4();
     address[] memory signers = _recoverPackedSigners(hanko.packedSignatures, proofHash);
     uint256 placeholderCount = hanko.placeholders.length;
     uint256 signatureCount = signers.length;
     for (uint256 claimIndex = 0; claimIndex < hanko.claims.length; claimIndex++) {
-      SigHankoClaim memory claim = hanko.claims[claimIndex];
+      HankoVerifier.HankoClaim memory claim = hanko.claims[claimIndex];
       uint256 members = claim.entityIndexes.length;
       if (members == 0 || members != claim.weights.length) revert E4();
       bytes32[] memory memberIds = new bytes32[](members);
@@ -162,14 +133,7 @@ library DepositoryBounds {
         weights[i] = uint16(weight);
       }
       if (claim.threshold == 0 || claim.threshold > type(uint16).max) revert E4();
-      bytes32 boardHash = keccak256(abi.encode(Board({
-        votingThreshold: uint16(claim.threshold),
-        entityIds: memberIds,
-        votingPowers: weights,
-        boardChangeDelay: claim.boardChangeDelay,
-        controlChangeDelay: claim.controlChangeDelay,
-        dividendChangeDelay: claim.dividendChangeDelay
-      })));
+      bytes32 boardHash = HankoVerifier.claimBoardHash(claim, memberIds, weights);
       uint256 validUntil = reg.retiredBoardValidUntil(claim.entityId, boardHash);
       if (validUntil > 0 && (minValidUntil == 0 || validUntil < minValidUntil)) {
         minValidUntil = validUntil;
@@ -201,9 +165,7 @@ library DepositoryBounds {
       appointmentSequence < reg.watchtowerPairMinSequence(entityId, params.counterentity)
     ) revert E2();
 
-    bytes memory acctKey = entityId < params.counterentity
-      ? abi.encodePacked(entityId, params.counterentity)
-      : abi.encodePacked(params.counterentity, entityId);
+    bytes memory acctKey = orderedAccountKey(entityId, params.counterentity);
     bytes32 proofHash = keccak256(HankoEncoding.encodeDisputeProof(
       block.chainid,
       address(this),
@@ -250,27 +212,11 @@ library DepositoryBounds {
     bytes32 finalProofbodyHash,
     bool bodyEmitted
   ) external {
-    bytes32 initialProofbodyHash = params.initialProofbodyHash;
-    uint256 finalNonce = params.finalNonce;
-    bool proposerIsLeft = params.proposerIsLeft;
-    bool startedByLeft = params.startedByLeft;
     bytes32 starterArgumentsHash = keccak256(params.starterArguments);
-    bytes32 otherArgumentsHash = keccak256(params.otherArguments);
-    bytes32 sigHash = keccak256(params.sig);
-    bytes32 finalizationEvidenceHash;
-    // Exactly abi.encode of seven static words, written directly so finality
-    // authentication does not add a second generic encoder to runtime bytecode.
-    assembly ("memory-safe") {
-      let ptr := mload(0x40)
-      mstore(ptr, initialProofbodyHash)
-      mstore(add(ptr, 0x20), finalNonce)
-      mstore(add(ptr, 0x40), proposerIsLeft)
-      mstore(add(ptr, 0x60), startedByLeft)
-      mstore(add(ptr, 0x80), starterArgumentsHash)
-      mstore(add(ptr, 0xa0), otherArgumentsHash)
-      mstore(add(ptr, 0xc0), sigHash)
-      finalizationEvidenceHash := keccak256(ptr, 0xe0)
-    }
+    bytes32 finalizationEvidenceHash = keccak256(abi.encode(
+      params.initialProofbodyHash, params.finalNonce, params.proposerIsLeft, params.startedByLeft,
+      starterArgumentsHash, keccak256(params.otherArguments), keccak256(params.sig)
+    ));
 
     bytes memory proofbody = bodyEmitted ? bytes("") : abi.encode(params.finalProofbody);
     emit DisputeFinalized(
@@ -284,5 +230,83 @@ library DepositoryBounds {
         params.proposerIsLeft, params.startedByLeft,
         starterArgumentsHash, params.otherArguments, params.sig)
     );
+  }
+
+  // Registered assets share one transfer path in the Depository's storage context.
+  error E11();
+  uint256 private constant TOKEN_SUPPLY_GAS_LIMIT = 30_000;
+
+  /// @dev ERC-721 ownership is verified on transfer. Other listings require supply.
+  function isValidExternalToken(
+    uint8 tokenType,
+    address token,
+    uint256 externalTokenId,
+    address entityRegistry
+  ) external view returns (bool) {
+    if (tokenType > TypeERC1155) return false;
+    if (tokenType == TypeERC721) return true;
+    if (tokenType == TypeERC1155 && token == entityRegistry) {
+      // EntityRegistry Class A CONTROL (bit 255 == 0) and Class B DIVIDEND (bit 255 == 1)
+      // shares have immutable fixed supply of 100_000_000_000 for every registered entity
+      // (`1 <= entityNum < nextNumber`), even after 100% of shares leave `entityTreasury(N)`.
+      uint256 entityNum = externalTokenId & ~(uint256(1) << 255);
+      if (entityNum == 0) return false;
+      (bool ok, uint256 next) = readUint256(token, abi.encodeWithSignature("nextNumber()"), TOKEN_SUPPLY_GAS_LIMIT);
+      return ok && entityNum < next;
+    }
+    bytes memory query = tokenType == TypeERC20
+      ? abi.encodeWithSignature("totalSupply()")
+      : abi.encodeWithSignature("totalSupply(uint256)", externalTokenId);
+    (bool success, uint256 supply) = readUint256(token, query, TOKEN_SUPPLY_GAS_LIMIT);
+    return success && supply > 0;
+  }
+
+  function _balance(TokenMetadata storage meta, address owner) private view returns (uint256) {
+    if (meta.tokenType == TypeERC20) return IERC20(meta.contractAddress).balanceOf(owner);
+    return IERC1155(meta.contractAddress).balanceOf(owner, meta.externalTokenId);
+  }
+
+  /// @dev Deposits credit the quantity received. Withdrawals also require an
+  /// exact debit. An ERC-721 balance alone cannot identify the transferred id.
+  function moveToken(TokenMetadata storage meta, address from, address to, uint256 amount)
+    external returns (uint256)
+  {
+    address token = meta.contractAddress;
+    uint8 kind = meta.tokenType;
+    if (kind == TypeERC721) {
+      uint256 id = meta.externalTokenId;
+      if (from == to || IERC721(token).ownerOf(id) != from) revert E11();
+      IERC721(token).transferFrom(from, to, id);
+      if (IERC721(token).ownerOf(id) != to) revert E11();
+      return 1;
+    }
+    if (kind != TypeERC20 && kind != TypeERC1155) revert E11();
+
+    bool withdrawing = from == address(this);
+    uint256 debitBefore = withdrawing ? _balance(meta, from) : 0;
+    uint256 creditBefore = _balance(meta, to);
+    if (kind == TypeERC20) {
+      bytes memory request = withdrawing
+        ? abi.encodeCall(IERC20.transfer, (to, amount))
+        : abi.encodeCall(IERC20.transferFrom, (from, to, amount));
+      // Nile USDT may return false or no value. The exact balance change is authoritative.
+      (bool ok, bytes memory reply) = token.call(request);
+      if (!ok || (reply.length != 0 && reply.length != 32)) revert E3();
+    } else {
+      IERC1155(token).safeTransferFrom(from, to, meta.externalTokenId, amount, "");
+    }
+    uint256 debitAfter = withdrawing ? _balance(meta, from) : 0;
+    uint256 creditAfter = _balance(meta, to);
+    if (withdrawing && (debitBefore < amount || debitAfter != debitBefore - amount)) revert E11();
+    if (creditAfter < creditBefore || creditAfter - creditBefore != amount) {
+      if (!withdrawing && kind == TypeERC20) revert E3();
+      revert E11();
+    }
+    return amount;
+  }
+
+  /// @notice Historical settled reserve balance of a CONTROL or DIVIDEND share at `timestamp`.
+  function govReserveBalanceAt(bytes32 entity, uint256 tokenId, uint48 timestamp) external view returns (uint256) {
+    return GovReserveCheckpoints.balanceAt(entity, tokenId, timestamp);
   }
 }

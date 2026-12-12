@@ -83,8 +83,10 @@ Current release blockers belong in root `todo.md`; dated evidence stays dated.
 - Keep build/toolchain configuration, package manifest/lockfile, license/version
   and `AGENTS.md`: they have live consumers. `CLAUDE.md` points to agent workflow;
   root `todo.md` remains the single live checklist.
-- `hlt-runs.json` and `foundation-release-board.json` are operational data with
-  active readers/writers. Relocate them only with those consumers.
+- The [HLT throughput ledger](assets/hlt-throughput-ledger.html) preserves all 33
+  historical load runs through September 3, 2026, including commit IDs and notes.
+- Release signing and snapshot tools read `foundation-release-board.json`. Keep
+  the board file in sync with the release verifier.
 - `.DS_Store`, temporary logs, build output and test DBs need deliberate cleanup.
   Preserve recovery data and immutable failure evidence until their purpose ends.
 - Historical `docs/releases/` snapshots retain linked evidence. Future large

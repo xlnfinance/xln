@@ -29,12 +29,11 @@ const CLAUSE_EVALUATOR_SELECTOR = '0xa8b90116';
 const CONTRACT_ARTIFACT_NAMES = {
   account: 'Court',
   depository: 'Depository',
-  depositoryBounds: 'DepositoryBounds',
+  depositoryOps: 'DepositoryOps',
   entityRegistry: 'EntityRegistry',
   clauseEvaluator: 'ClauseEvaluator',
   hankoVerifier: 'HankoVerifier',
   hashLadderRegistry: 'HashLadderRegistry',
-  nftCustody: 'NftCustody',
 } as const;
 type CanonicalArtifactKey = keyof typeof CONTRACT_ARTIFACT_NAMES;
 
@@ -329,22 +328,21 @@ export const assertCanonicalRpcContractStack = async (
   // library is then independently code-pinned before it is allowed to
   // materialize the expected Depository bytecode below.
   const depositoryCode = String(codes.get('depository'));
-  const depositoryBoundsAddress = readLinkedLibraryAddress(
+  const depositoryOpsAddress = readLinkedLibraryAddress(
     artifacts.depository,
     depositoryCode,
-    'DepositoryBounds',
+    'DepositoryOps',
   );
   const hashLadderRegistryAddress = readLinkedLibraryAddress(
     artifacts.depository,
     depositoryCode,
     'HashLadderRegistry',
   );
-  const nftCustodyAddress = readLinkedLibraryAddress(artifacts.depository, depositoryCode, 'NftCustody');
-  const [depositoryBoundsCode, hashLadderRegistryCode, nftCustodyCode] = await Promise.all([
+  const [depositoryOpsCode, hashLadderRegistryCode] = await Promise.all([
     readRpcCodeAt(
       rpcUrl,
-      depositoryBoundsAddress,
-      `${context}_DEPOSITORY_BOUNDS`,
+      depositoryOpsAddress,
+      `${context}_DEPOSITORY_OPS`,
       timeoutMs,
     ),
     readRpcCodeAt(
@@ -353,19 +351,18 @@ export const assertCanonicalRpcContractStack = async (
       `${context}_HASH_LADDER_REGISTRY`,
       timeoutMs,
     ),
-    readRpcCodeAt(rpcUrl, nftCustodyAddress, `${context}_NFT_CUSTODY`, timeoutMs),
   ]);
-  const expectedDepositoryBoundsCode = materializeImmutableReferences(
-    'depositoryBounds',
-    artifacts.depositoryBounds,
-    artifacts.depositoryBounds.deployedBytecode,
-    depositoryBoundsCode,
+  const expectedDepositoryOpsCode = materializeImmutableReferences(
+    'depositoryOps',
+    artifacts.depositoryOps,
+    artifacts.depositoryOps.deployedBytecode,
+    depositoryOpsCode,
     contracts,
     context,
-    depositoryBoundsAddress,
+    depositoryOpsAddress,
   );
-  if (depositoryBoundsCode.toLowerCase() !== expectedDepositoryBoundsCode.toLowerCase()) {
-    throw new Error(`${context}_CODE_MISMATCH:depositoryBounds`);
+  if (depositoryOpsCode.toLowerCase() !== expectedDepositoryOpsCode.toLowerCase()) {
+    throw new Error(`${context}_CODE_MISMATCH:depositoryOps`);
   }
   const expectedHashLadderRegistryCode = materializeImmutableReferences(
     'hashLadderRegistry',
@@ -379,26 +376,13 @@ export const assertCanonicalRpcContractStack = async (
   if (hashLadderRegistryCode.toLowerCase() !== expectedHashLadderRegistryCode.toLowerCase()) {
     throw new Error(`${context}_CODE_MISMATCH:hashLadderRegistry`);
   }
-  const expectedNftCustodyCode = materializeImmutableReferences(
-    'nftCustody',
-    artifacts.nftCustody,
-    artifacts.nftCustody.deployedBytecode,
-    nftCustodyCode,
-    contracts,
-    context,
-    nftCustodyAddress,
-  );
-  if (nftCustodyCode.toLowerCase() !== expectedNftCustodyCode.toLowerCase()) {
-    throw new Error(`${context}_CODE_MISMATCH:nftCustody`);
-  }
   for (const key of REQUIRED_RPC_CONTRACT_KEYS) {
     const actual = String(codes.get(key)).toLowerCase();
     const linkedExpected = linkDeployedBytecode(artifacts[key], {
       Court: String(contracts.account),
-      DepositoryBounds: depositoryBoundsAddress,
+      DepositoryOps: depositoryOpsAddress,
       HankoVerifier: hankoVerifierAddress,
       HashLadderRegistry: hashLadderRegistryAddress,
-      NftCustody: nftCustodyAddress,
     });
     const expected = materializeImmutableReferences(key, artifacts[key], linkedExpected, actual, contracts, context);
     const normalizedExpected = expected.toLowerCase();

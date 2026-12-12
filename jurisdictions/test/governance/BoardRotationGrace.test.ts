@@ -3,7 +3,7 @@ import {
   hashWatchtowerStartDisputeHankoPayload,
   type CooperativeUpdateDiff,
 } from '../../../core/hanko/onchain-domain.ts';
-import { DepositoryBounds__factory } from '../../typechain-types/factories/DepositoryBounds__factory.js';
+import { DepositoryOps__factory } from '../../typechain-types/factories/DepositoryOps__factory.js';
 import { PROOF_BODY_ABI } from '../../../core/protocol/dispute/proof-body.ts';
 import { expect } from 'chai';
 import hre from 'hardhat';
@@ -828,7 +828,7 @@ describe('EntityRegistry board rotation grace', function () {
     const retiredSig = buildSingleSignerHanko(counterId, proofHash, deriveHardhatPrivateKey(2));
     const currentSig = buildSingleSignerHanko(counterId, proofHash, deriveHardhatPrivateKey(3));
 
-    const assertBatchFn = DepositoryBounds__factory.createInterface().getFunction('assertBatch')!;
+    const assertBatchFn = DepositoryOps__factory.createInterface().getFunction('assertBatch')!;
     const disputeStartParam = assertBatchFn.inputs[0]!.components!.find((c) => c.name === 'disputeStarts')!.arrayChildren!;
     const encodeInitial = (overrides: Record<string, unknown> = {}) =>
       ethers.AbiCoder.defaultAbiCoder().encode([disputeStartParam], [{
@@ -1061,7 +1061,7 @@ describe('EntityRegistry board rotation grace', function () {
     const proposerIsLeft = BigInt(counterId) < BigInt(ownerId);
     const b1ProofHash = await disputeProofHash(depository, acctKey, 1n, emptyBodyHash, proposerIsLeft);
     const b1Sig = buildSingleSignerHanko(counterId, b1ProofHash, deriveHardhatPrivateKey(3));
-    const assertBatchFn = DepositoryBounds__factory.createInterface().getFunction('assertBatch')!;
+    const assertBatchFn = DepositoryOps__factory.createInterface().getFunction('assertBatch')!;
     const disputeStartParam = assertBatchFn.inputs[0]!.components!.find((c) => c.name === 'disputeStarts')!.arrayChildren!;
     const encodedB1Initial = ethers.AbiCoder.defaultAbiCoder().encode([disputeStartParam], [{
       counterentity: counterId,

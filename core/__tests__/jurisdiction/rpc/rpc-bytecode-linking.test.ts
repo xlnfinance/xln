@@ -7,15 +7,15 @@ const placeholderFor = (name: string): string => `__$${ethers.id(name).slice(2, 
 
 describe('RPC artifact bytecode linking', () => {
   test('links each solc placeholder to its own library address', () => {
-    const accountName = 'contracts/Court.sol:Court';
-    const boundsName = 'contracts/DepositoryBounds.sol:DepositoryBounds';
+    const accountName = 'project/solidity/Court.sol:Court';
+    const opsName = 'project/solidity/DepositoryOps.sol:DepositoryOps';
     const accountAddress = `0x${'11'.repeat(20)}`;
-    const boundsAddress = `0x${'22'.repeat(20)}`;
-    const bytecode = `0x60${placeholderFor(accountName)}61${placeholderFor(boundsName)}62${placeholderFor(accountName)}`;
+    const opsAddress = `0x${'22'.repeat(20)}`;
+    const bytecode = `0x60${placeholderFor(accountName)}61${placeholderFor(opsName)}62${placeholderFor(accountName)}`;
 
     expect(linkArtifactBytecode(bytecode, {
       [accountName]: accountAddress,
-      [boundsName]: boundsAddress,
+      [opsName]: opsAddress,
     })).toBe(`0x60${'11'.repeat(20)}61${'22'.repeat(20)}62${'11'.repeat(20)}`);
   });
 

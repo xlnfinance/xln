@@ -37,11 +37,10 @@ const fromStatic = (...parts) => resolve(STATIC_DIR, ...parts);
 const files = [
   { src: '../jurisdictions/artifacts/solidity/Court.sol/Court.json', dest: 'static/contracts/Court.json' },
   { src: '../jurisdictions/artifacts/solidity/Depository.sol/Depository.json', dest: 'static/contracts/Depository.json' },
-  { src: '../jurisdictions/artifacts/solidity/DepositoryBounds.sol/DepositoryBounds.json', dest: 'static/contracts/DepositoryBounds.json' },
+  { src: '../jurisdictions/artifacts/solidity/DepositoryOps.sol/DepositoryOps.json', dest: 'static/contracts/DepositoryOps.json' },
   { src: '../jurisdictions/artifacts/solidity/EntityRegistry.sol/EntityRegistry.json', dest: 'static/contracts/EntityRegistry.json' },
   { src: '../jurisdictions/artifacts/solidity/HankoVerifier.sol/HankoVerifier.json', dest: 'static/contracts/HankoVerifier.json' },
   { src: '../jurisdictions/artifacts/solidity/HashLadderRegistry.sol/HashLadderRegistry.json', dest: 'static/contracts/HashLadderRegistry.json' },
-  { src: '../jurisdictions/artifacts/solidity/custody/NftCustody.sol/NftCustody.json', dest: 'static/contracts/NftCustody.json' },
   { src: '../jurisdictions/artifacts/solidity/ClauseEvaluator.sol/ClauseEvaluator.json', dest: 'static/contracts/ClauseEvaluator.json' },
   { src: '../jurisdictions/artifacts/solidity/ERC20Mock.sol/ERC20Mock.json', dest: 'static/contracts/ERC20Mock.json' },
 ];

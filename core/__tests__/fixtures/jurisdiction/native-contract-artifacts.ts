@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 
 const repoRoot = resolve(import.meta.dir, '../../../..');
 export async function ensureNativeContractArtifacts(): Promise<void> {
-  const artifacts = ['Court', 'Depository', 'HankoVerifier', 'EntityRegistry', 'ClauseEvaluator', 'HashLadderRegistry', 'DepositoryBounds', 'NftCustody'];
+  const artifacts = ['Court', 'Depository', 'HankoVerifier', 'EntityRegistry', 'ClauseEvaluator', 'HashLadderRegistry', 'DepositoryOps'];
   if (artifacts.every(name => existsSync(resolve(repoRoot, 'jurisdictions/build-tron/contracts', `${name}.json`)))) return;
   const child = Bun.spawn([
     'bun', 'run', 'stand:run', '--reason', 'native-contract-test-artifacts', '--timeout-ms', '180000', '--',

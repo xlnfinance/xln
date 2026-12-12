@@ -345,10 +345,6 @@ library Court {
 
   // ========== PURE HELPERS ==========
 
-  function _accountKey(bytes32 e1, bytes32 e2) internal pure returns (bytes memory) {
-    return e1 < e2 ? abi.encodePacked(e1, e2) : abi.encodePacked(e2, e1);
-  }
-
   function encodeDisputeHash(
     uint nonce, bool startedByLeft,
     bool initialProposerIsLeft,
@@ -603,7 +599,7 @@ library Court {
       params.starterArguments.length > MAX_DISPUTE_STARTER_ARGUMENT_BYTES ||
       params.otherArguments.length > MAX_DISPUTE_STARTER_ARGUMENT_BYTES
     ) revert E10();
-    bytes memory acct_key = _accountKey(entityId, params.counterentity);
+    bytes memory acct_key = orderedAccountKey(entityId, params.counterentity);
     AccountInfo storage account = _accounts[acct_key];
     uint256 starterArgumentsTimestamp = block.timestamp;
     eventInitialNonce = params.initialNonce;
@@ -1168,7 +1164,7 @@ library Court {
       bytes32 counterentity = params.pairs[i].entity;
       uint amount = params.pairs[i].amount;
 
-      bytes memory acct_key = _accountKey(receivingEntity, counterentity);
+      bytes memory acct_key = orderedAccountKey(receivingEntity, counterentity);
       AccountInfo storage info = _accounts[acct_key];
       // Block R2C while a dispute is active so new collateral cannot land in a
       // token absent from the frozen ProofBody and become stranded after close.
@@ -1223,7 +1219,7 @@ library Court {
     bool isLeft = entityId < c2r.counterparty;
     bytes32 leftEntity = isLeft ? entityId : c2r.counterparty;
     bytes32 rightEntity = isLeft ? c2r.counterparty : entityId;
-    bytes memory acct_key = _accountKey(leftEntity, rightEntity);
+    bytes memory acct_key = orderedAccountKey(leftEntity, rightEntity);
 
     if (_accounts[acct_key].disputeHash != bytes32(0)) revert IDepositoryDelegateErrorAbi.E6();
 
@@ -1343,7 +1339,7 @@ library Court {
     bytes memory ownerAuthorizationHanko,
     address entityRegistry
   ) external returns (bool) {
-    bytes memory acctKey = _accountKey(entityId, params.counterentity);
+    bytes memory acctKey = orderedAccountKey(entityId, params.counterentity);
     AccountInfo storage account = _accounts[acctKey];
     if (account.disputeHash == bytes32(0)) revert IDepositoryDelegateErrorAbi.E5();
     if (params.cooperative || params.sig.length == 0) revert E2();
@@ -1416,7 +1412,7 @@ library Court {
     _requireLiveAccountNonce(params.initialNonce);
     _requireLiveAccountNonce(params.counterNonce);
     bytes32 bodyHash = _validateProofBody(params.counterProofbody);
-    bytes memory acctKey = _accountKey(entityId, params.counterentity);
+    bytes memory acctKey = orderedAccountKey(entityId, params.counterentity);
     AccountInfo storage account = _accounts[acctKey];
     if (account.disputeHash == bytes32(0)) revert IDepositoryDelegateErrorAbi.E5();
     if (block.timestamp >= account.disputeTimeout) revert E2();
@@ -1509,7 +1505,7 @@ library Court {
     if (leftEntity >= rightEntity) revert E2();
     if (initiator != leftEntity && initiator != rightEntity) revert E7();
 
-    bytes memory acct_key = _accountKey(leftEntity, rightEntity);
+    bytes memory acct_key = orderedAccountKey(leftEntity, rightEntity);
     bytes32 counterparty = (initiator == leftEntity) ? rightEntity : leftEntity;
 
     if (_accounts[acct_key].disputeHash != bytes32(0)) revert IDepositoryDelegateErrorAbi.E6();
@@ -1695,7 +1691,7 @@ library Court {
     // keeps the mutation boundary auditable and prevents hash-only gas bombs.
     _requireLiveAccountNonce(params.nonce);
     _validateInitialDisputeProof(params);
-    bytes memory acct_key = _accountKey(entityId, params.counterentity);
+    bytes memory acct_key = orderedAccountKey(entityId, params.counterentity);
 
     // Intentionally no explicit self-dispute reject here.
     // If an entity signs a dispute against itself, that is treated as a

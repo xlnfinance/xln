@@ -9,23 +9,9 @@ struct GovCheckpoint {
   uint208 value;
 }
 
-/// @notice Namespaced storage for historical settled reserves of Class A CONTROL shares.
-/// @dev ARCHITECTURAL INVARIANT (Zero-Tax Anti-Flash-Loan Checkpointing):
-///      1. Lives at a fixed EIP-7201-style slot inside Depository storage, reachable
-///         from both Depository and the linked Account library (DELEGATECALL) without
-///         shifting any earlier Depository storage slot (`DEPOSITORY_SLOTS` 0..13 stay
-///         byte-for-byte intact for `eth_getProof` state anchors).
-///      2. Populated EXCLUSIVELY for EntityRegistry Class A CONTROL share tokens
-///         (`isGovShareToken[tokenId] == true`). Ordinary settlement assets (USDC,
-///         USDT, WETH, ERC721, DIVIDEND) incur ZERO extra SSTORE writes.
-///      3. Because every reserve mutation in XLN (E2R, R2E, R2R, R2C, C2R,
-///         settlements, FIFO debt enforcement, mint, onERC1155Received, and dispute
-///         finalization) funnels through `Account._increaseReserve` and
-///         `Account._decreaseReserve`, no reserve transition can ever bypass the
-///         checkpoint trace.
-///      4. Querying `balanceAt(entity, tokenId, snapshotTs)` with `snapshotTs < block.timestamp`
-///         makes same-block or single-transaction flash-loan CONTROL capture
-///         mathematically impossible (voting power = 0).
+/// @notice Historical CONTROL and DIVIDEND reserves in Depository storage.
+/// @dev Depository and Court share this fixed slot. Ordinary token movements
+/// skip checkpoint writes. Voting reads the last checkpoint before the vote.
 struct GovReserveCheckpointStore {
   // Fast 256-bit presence mask for tokenId < 256: avoids keccak256 + mapping
   // SLOAD on every non-governance reserve mutation (USDC/USDT/WETH/etc.),
@@ -46,16 +32,17 @@ library GovReserveCheckpoints {
     }
   }
 
-  /// @notice Mark an internal Depository tokenId as a checkpointed Class A CONTROL share.
+  /// @notice Mark an internal Depository tokenId as a checkpointed CONTROL or DIVIDEND share.
   function markGovShareToken(uint256 tokenId) internal {
     GovReserveCheckpointStore storage s = _store();
     if (tokenId < 256) {
       s.govShareMask |= (uint256(1) << tokenId);
+    } else {
+      s.isGovShareToken[tokenId] = true;
     }
-    s.isGovShareToken[tokenId] = true;
   }
 
-  /// @notice True when `tokenId` is a checkpointed Class A CONTROL share token.
+  /// @notice True when `tokenId` is a checkpointed CONTROL or DIVIDEND share token.
   function isGovShareToken(uint256 tokenId) internal view returns (bool) {
     GovReserveCheckpointStore storage s = _store();
     if (tokenId < 256) {
@@ -65,17 +52,12 @@ library GovReserveCheckpoints {
   }
 
   /// @notice Append or overwrite-in-place the checkpoint at `block.timestamp` when
-  ///         `tokenId` is a Class A CONTROL share.
+  ///         `tokenId` is a CONTROL or DIVIDEND share.
   /// @dev No-op for all non-governance tokens (single warm bitmask SLOAD, zero SSTORE).
   function record(bytes32 entity, uint256 tokenId, uint256 newBalance) internal {
-    GovReserveCheckpointStore storage s = _store();
-    if (tokenId < 256) {
-      if ((s.govShareMask & (uint256(1) << tokenId)) == 0) return;
-    } else if (!s.isGovShareToken[tokenId]) {
-      return;
-    }
+    if (!isGovShareToken(tokenId)) return;
     if (newBalance > type(uint208).max) revert E3();
-    GovCheckpoint[] storage arr = s.traces[entity][tokenId];
+    GovCheckpoint[] storage arr = _store().traces[entity][tokenId];
     uint256 len = arr.length;
     uint48 nowTs = uint48(block.timestamp);
     if (len > 0 && arr[len - 1].ts == nowTs) {

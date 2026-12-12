@@ -141,24 +141,20 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     const AccountFactory = await ethers.getContractFactory('Court');
     const accountLib = await AccountFactory.deploy();
     await accountLib.waitForDeployment();
-    const BoundsFactory = await ethers.getContractFactory('DepositoryBounds');
-    const boundsLib = await BoundsFactory.deploy();
-    await boundsLib.waitForDeployment();
+    const DepositoryOpsFactory = await ethers.getContractFactory('DepositoryOps');
+    const depositoryOpsLib = await DepositoryOpsFactory.deploy();
+    await depositoryOpsLib.waitForDeployment();
     const RegistryFactory = await ethers.getContractFactory('HashLadderRegistry');
     const registryLib = await RegistryFactory.deploy();
     await registryLib.waitForDeployment();
-    const NftCustodyFactory = await ethers.getContractFactory('NftCustody');
-    const nftCustodyLib = await NftCustodyFactory.deploy();
-    await nftCustodyLib.waitForDeployment();
     const TransformerFactory = await ethers.getContractFactory('ClauseEvaluator');
     const transformer = await TransformerFactory.deploy();
     await transformer.waitForDeployment();
     const DepositoryFactory = await ethers.getContractFactory('Depository', {
       libraries: {
         Court: await accountLib.getAddress(),
-        DepositoryBounds: await boundsLib.getAddress(),
+        DepositoryOps: await depositoryOpsLib.getAddress(),
         HashLadderRegistry: await registryLib.getAddress(),
-        NftCustody: await nftCustodyLib.getAddress(),
       },
     });
     const depository = (await DepositoryFactory.deploy(

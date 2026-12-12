@@ -30,22 +30,6 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.Court__factory>;
     getContractFactory(
-      name: "ICustodyERC20",
-      signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.ICustodyERC20__factory>;
-    getContractFactory(
-      name: "INftCustodyERC1155",
-      signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.INftCustodyERC1155__factory>;
-    getContractFactory(
-      name: "INftCustodyERC721",
-      signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.INftCustodyERC721__factory>;
-    getContractFactory(
-      name: "NftCustody",
-      signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.NftCustody__factory>;
-    getContractFactory(
       name: "Depository",
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.Depository__factory>;
@@ -54,9 +38,9 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.ReentrancyGuardLite__factory>;
     getContractFactory(
-      name: "DepositoryBounds",
+      name: "DepositoryOps",
       signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.DepositoryBounds__factory>;
+    ): Promise<Contracts.DepositoryOps__factory>;
     getContractFactory(
       name: "EntityRegistry",
       signerOrOptions?: ethers.Signer | FactoryOptions
@@ -187,26 +171,6 @@ declare module "hardhat/types/runtime" {
       signer?: ethers.Signer
     ): Promise<Contracts.Court>;
     getContractAt(
-      name: "ICustodyERC20",
-      address: string | ethers.Addressable,
-      signer?: ethers.Signer
-    ): Promise<Contracts.ICustodyERC20>;
-    getContractAt(
-      name: "INftCustodyERC1155",
-      address: string | ethers.Addressable,
-      signer?: ethers.Signer
-    ): Promise<Contracts.INftCustodyERC1155>;
-    getContractAt(
-      name: "INftCustodyERC721",
-      address: string | ethers.Addressable,
-      signer?: ethers.Signer
-    ): Promise<Contracts.INftCustodyERC721>;
-    getContractAt(
-      name: "NftCustody",
-      address: string | ethers.Addressable,
-      signer?: ethers.Signer
-    ): Promise<Contracts.NftCustody>;
-    getContractAt(
       name: "Depository",
       address: string | ethers.Addressable,
       signer?: ethers.Signer
@@ -217,10 +181,10 @@ declare module "hardhat/types/runtime" {
       signer?: ethers.Signer
     ): Promise<Contracts.ReentrancyGuardLite>;
     getContractAt(
-      name: "DepositoryBounds",
+      name: "DepositoryOps",
       address: string | ethers.Addressable,
       signer?: ethers.Signer
-    ): Promise<Contracts.DepositoryBounds>;
+    ): Promise<Contracts.DepositoryOps>;
     getContractAt(
       name: "EntityRegistry",
       address: string | ethers.Addressable,
@@ -374,22 +338,6 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.Court>;
     deployContract(
-      name: "ICustodyERC20",
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.ICustodyERC20>;
-    deployContract(
-      name: "INftCustodyERC1155",
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.INftCustodyERC1155>;
-    deployContract(
-      name: "INftCustodyERC721",
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.INftCustodyERC721>;
-    deployContract(
-      name: "NftCustody",
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.NftCustody>;
-    deployContract(
       name: "Depository",
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.Depository>;
@@ -398,9 +346,9 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.ReentrancyGuardLite>;
     deployContract(
-      name: "DepositoryBounds",
+      name: "DepositoryOps",
       signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.DepositoryBounds>;
+    ): Promise<Contracts.DepositoryOps>;
     deployContract(
       name: "EntityRegistry",
       signerOrOptions?: ethers.Signer | DeployContractOptions
@@ -531,26 +479,6 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.Court>;
     deployContract(
-      name: "ICustodyERC20",
-      args: any[],
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.ICustodyERC20>;
-    deployContract(
-      name: "INftCustodyERC1155",
-      args: any[],
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.INftCustodyERC1155>;
-    deployContract(
-      name: "INftCustodyERC721",
-      args: any[],
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.INftCustodyERC721>;
-    deployContract(
-      name: "NftCustody",
-      args: any[],
-      signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.NftCustody>;
-    deployContract(
       name: "Depository",
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
@@ -561,10 +489,10 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.ReentrancyGuardLite>;
     deployContract(
-      name: "DepositoryBounds",
+      name: "DepositoryOps",
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.DepositoryBounds>;
+    ): Promise<Contracts.DepositoryOps>;
     deployContract(
       name: "EntityRegistry",
       args: any[],

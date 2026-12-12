@@ -38,26 +38,23 @@ const orderedActors = (first: Actor, second: Actor): [Actor, Actor] =>
 const deployFixture = async () => {
   const [signer0, signer1] = await ethers.getSigners();
   const entityRegistry = await deployEntityRegistry(signer0.address);
-  const [account, bounds, registry, nftCustody, transformer] = await Promise.all([
+  const [account, depositoryOps, registry, transformer] = await Promise.all([
     ethers.deployContract('Court'),
-    ethers.deployContract('DepositoryBounds'),
+    ethers.deployContract('DepositoryOps'),
     ethers.deployContract('HashLadderRegistry'),
-    ethers.deployContract('NftCustody'),
     ethers.deployContract('ClauseEvaluator'),
   ]);
   await Promise.all([
     account.waitForDeployment(),
-    bounds.waitForDeployment(),
+    depositoryOps.waitForDeployment(),
     registry.waitForDeployment(),
-    nftCustody.waitForDeployment(),
     transformer.waitForDeployment(),
   ]);
   const Harness = await ethers.getContractFactory('DepositoryDebtHarness', {
     libraries: {
       Court: await account.getAddress(),
-      DepositoryBounds: await bounds.getAddress(),
+      DepositoryOps: await depositoryOps.getAddress(),
       HashLadderRegistry: await registry.getAddress(),
-      NftCustody: await nftCustody.getAddress(),
     },
   });
   const depository = await Harness.deploy(

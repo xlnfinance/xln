@@ -1,4 +1,4 @@
-import { DepositoryBounds__factory } from '../../typechain-types/factories/DepositoryBounds__factory.js';
+import { DepositoryOps__factory } from '../../typechain-types/factories/DepositoryOps__factory.js';
 import { EntityRegistry__factory } from '../../typechain-types/factories/EntityRegistry__factory.js';
 import { encodeCooperativeUpdateDiff } from '../../../core/hanko/onchain-domain.ts';
 import { requireBoundaryRecord, requireBigInt } from '../../../core/protocol/boundary/boundary-primitives.ts';
@@ -8,7 +8,7 @@ const { ethers } = await hre.network.getOrCreate("hardhat");
 
 export const DEFAULT_HARDHAT_MNEMONIC = "test test test test test test test test test test test junk";
 
-const batchMethod = DepositoryBounds__factory.createInterface().getFunction('assertBatch');
+const batchMethod = DepositoryOps__factory.createInterface().getFunction('assertBatch');
 if (!batchMethod) throw new Error('TEST_BATCH_ABI_MISSING');
 export const BATCH_ABI = [batchMethod.inputs[0]!];
 
@@ -78,17 +78,13 @@ export const deployDepositoryStack = async (
   const account = await AccountFactory.deploy();
   await account.waitForDeployment();
 
-  const DepositoryBoundsFactory = await ethers.getContractFactory('DepositoryBounds');
-  const depositoryBounds = await DepositoryBoundsFactory.deploy();
-  await depositoryBounds.waitForDeployment();
+  const DepositoryOpsFactory = await ethers.getContractFactory('DepositoryOps');
+  const depositoryOps = await DepositoryOpsFactory.deploy();
+  await depositoryOps.waitForDeployment();
 
   const HashLadderRegistryFactory = await ethers.getContractFactory('HashLadderRegistry');
   const hashLadderRegistry = await HashLadderRegistryFactory.deploy();
   await hashLadderRegistry.waitForDeployment();
-
-  const NftCustodyFactory = await ethers.getContractFactory('NftCustody');
-  const nftCustody = await NftCustodyFactory.deploy();
-  await nftCustody.waitForDeployment();
 
   const ClauseEvaluatorFactory = await ethers.getContractFactory('ClauseEvaluator');
   const clauseEvaluator = await ClauseEvaluatorFactory.deploy();
@@ -97,9 +93,8 @@ export const deployDepositoryStack = async (
   const DepositoryFactory = await ethers.getContractFactory('Depository', {
     libraries: {
       Court: await account.getAddress(),
-      DepositoryBounds: await depositoryBounds.getAddress(),
+      DepositoryOps: await depositoryOps.getAddress(),
       HashLadderRegistry: await hashLadderRegistry.getAddress(),
-      NftCustody: await nftCustody.getAddress(),
     },
   });
   const depository = await DepositoryFactory.deploy(
@@ -112,7 +107,7 @@ export const deployDepositoryStack = async (
     await (await entityRegistry.bindShareDepository(await depository.getAddress())).wait();
   }
 
-  return { account, depositoryBounds, hashLadderRegistry, nftCustody, clauseEvaluator, depository };
+  return { account, depositoryOps, hashLadderRegistry, clauseEvaluator, depository };
 };
 
 export const encodeBatch = (value: unknown): string => {

@@ -18,9 +18,8 @@ const SIGNER = new Wallet(SIGNER_KEY).address.toLowerCase();
 const TX_HASH = `0x${'a'.repeat(64)}`;
 const DEPLOYMENTS = [
   'account',
-  'depositoryBounds',
+  'depositoryOps',
   'hashLadderRegistry',
-  'nftCustody',
   'hankoVerifier',
   'entityRegistry',
   'depository',
@@ -86,6 +85,7 @@ describe('Stack Manager browser boundary', () => {
   test('decodes canonical V1 deployment evidence and publication state', () => {
     const decoded = decodeStackManagerDeployResponse(deploymentResponse());
     expect(decoded.result.manifest.stackVersion).toBe('V1');
+    expect(decoded.result.manifest.contracts.depositoryOps).toBe(ADDRESS);
     expect(decoded.result.manifest.contracts.entityRegistry).toBe(ADDRESS);
     expect(decoded.result.publication).toEqual({ status: 'not_requested', scope: 'local' });
 
@@ -123,6 +123,15 @@ describe('Stack Manager browser boundary', () => {
       },
     });
     expect(decodedOfficial.result.publication.scope).toBe('official');
+  });
+
+  test('requires the operations library address and exactly seven protocol receipts', () => {
+    const missing = deploymentResponse();
+    delete missing.result.manifest.contracts['depositoryOps'];
+    expect(() => decodeStackManagerDeployResponse(missing)).toThrow('STACK_MANAGER_CONTRACTS_KEYS_INVALID');
+    const extra = deploymentResponse();
+    Object.assign(extra.result.manifest.evmContracts, { unexpectedLibrary: {} });
+    expect(() => decodeStackManagerDeployResponse(extra)).toThrow('STACK_MANAGER_EVM_CONTRACTS_KEYS_INVALID');
   });
 
   test('uses encoded probe query and keeps admin capability out of deployment JSON', async () => {

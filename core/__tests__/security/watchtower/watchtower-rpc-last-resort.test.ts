@@ -177,9 +177,8 @@ const deployWatchtowerContracts = async (
   const artifact = async (contractPath: string): Promise<{ abi: unknown[]; bytecode: string }> =>
     loadArtifact(join(process.cwd(), `jurisdictions/artifacts/solidity/${contractPath}`));
   const accountArtifact = await artifact('Court.sol/Court.json');
-  const boundsArtifact = await artifact('DepositoryBounds.sol/DepositoryBounds.json');
+  const opsArtifact = await artifact('DepositoryOps.sol/DepositoryOps.json');
   const registryArtifact = await artifact('HashLadderRegistry.sol/HashLadderRegistry.json');
-  const nftCustodyArtifact = await artifact('custody/NftCustody.sol/NftCustody.json');
   const transformerArtifact = await artifact('ClauseEvaluator.sol/ClauseEvaluator.json');
   const hankoVerifierArtifact = await artifact('HankoVerifier.sol/HankoVerifier.json');
   const entityRegistryArtifact = await artifact('EntityRegistry.sol/EntityRegistry.json');
@@ -197,9 +196,8 @@ const deployWatchtowerContracts = async (
   };
 
   const account = await deploy(accountArtifact, accountArtifact.bytecode);
-  const bounds = await deploy(boundsArtifact, boundsArtifact.bytecode);
+  const ops = await deploy(opsArtifact, opsArtifact.bytecode);
   const registry = await deploy(registryArtifact, registryArtifact.bytecode);
-  const nftCustody = await deploy(nftCustodyArtifact, nftCustodyArtifact.bytecode);
   const transformer = await deploy(transformerArtifact, transformerArtifact.bytecode);
   const hankoVerifier = await deploy(hankoVerifierArtifact, hankoVerifierArtifact.bytecode);
   const entityRegistry = await deploy(
@@ -213,9 +211,8 @@ const deployWatchtowerContracts = async (
     depositoryArtifact.abi,
     linkArtifactBytecode(depositoryArtifact.bytecode, {
       'project/solidity/Court.sol:Court': await account.getAddress(),
-      'project/solidity/DepositoryBounds.sol:DepositoryBounds': await bounds.getAddress(),
+      'project/solidity/DepositoryOps.sol:DepositoryOps': await ops.getAddress(),
       'project/solidity/HashLadderRegistry.sol:HashLadderRegistry': await registry.getAddress(),
-      'project/solidity/custody/NftCustody.sol:NftCustody': await nftCustody.getAddress(),
     }),
     deployer,
   ).deploy(await entityRegistry.getAddress(), await transformer.getAddress(), {

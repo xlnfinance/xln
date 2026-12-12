@@ -14,6 +14,7 @@
 
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { STACK_ARTIFACTS } from '../../core/jurisdiction/adapter/stack-manager/verification';
 
 type PillarResult = Readonly<{
   id: string;
@@ -57,23 +58,24 @@ const contractSizes: Record<string, { runtimeBytes: number; marginBytes: number 
 // Pillar 1: EIP-170 Bytecode Margins
 {
   const res = await runCmd(['forge', 'build', '--sizes'], resolve(ROOT, 'jurisdictions'));
-  const targets = ['Account', 'Depository', 'DepositoryBounds', 'EntityRegistry', 'NftCustody', 'ClauseEvaluator'];
   const minMargin = 500;
   let allOk = res.ok;
   const parts: string[] = [];
-  for (const name of targets) {
-    const re = new RegExp(`\\|\\s*${name}\\s*\\|\\s*([\\d,]+)\\s*\\|\\s*[\\d,]+\\s*\\|\\s*(-?[\\d,]+)\\s*\\|`);
-    const m = res.stdout.match(re);
-    if (!m) {
+  // Forge omits some libraries from its human-readable table. Measure the
+  // compiled runtime object for every entry in the deployment manifest.
+  for (const { contractName: name } of Object.values(STACK_ARTIFACTS)) {
+    const file = Bun.file(resolve(ROOT, 'jurisdictions/forge-out', name + '.sol', name + '.json'));
+    const code = await file.exists() ? (await file.json()).deployedBytecode?.object : undefined;
+    if (typeof code !== 'string' || !code.startsWith('0x') || code.length <= 2 || code.length % 2 !== 0) {
       allOk = false;
       parts.push(`${name}=MISSING`);
       continue;
     }
-    const runtimeBytes = Number(m[1]!.replace(/,/g, ''));
-    const marginBytes = Number(m[2]!.replace(/,/g, ''));
+    const runtimeBytes = (code.length - 2) / 2;
+    const marginBytes = 24_576 - runtimeBytes;
     contractSizes[name] = { runtimeBytes, marginBytes };
     if (marginBytes < minMargin) allOk = false;
-    parts.push(`${name}=${runtimeBytes}B(+${marginBytes})`);
+    parts.push(`${name}=${runtimeBytes}B(margin ${marginBytes})`);
   }
   results.push({
     id: 'eip170-margins',

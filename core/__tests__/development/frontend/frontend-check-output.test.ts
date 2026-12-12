@@ -56,11 +56,10 @@ describe('frontend check output', () => {
       for (const contract of [
         'Court',
         'Depository',
-        'DepositoryBounds',
+        'DepositoryOps',
         'EntityRegistry',
         'HankoVerifier',
         'HashLadderRegistry',
-        'NftCustody',
         'ClauseEvaluator',
         'ERC20Mock',
       ]) {

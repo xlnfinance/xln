@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ethers } from 'ethers';
-import { DepositoryBounds__factory } from '../../../../jurisdictions/typechain-types/factories/DepositoryBounds__factory';
+import { DepositoryOps__factory } from '../../../../jurisdictions/typechain-types/factories/DepositoryOps__factory';
 import { UINT256_MAX } from '../../../protocol/boundary/integer-ranges';
 import { createEmptyBatch, encodeJBatch, decodeJBatch } from '../../../jurisdiction/machine/batch';
 import { validateJBatch } from '../../../jurisdiction/machine/batch-validation';
@@ -11,7 +11,7 @@ const LEFT = `0x${'11'.repeat(32)}`;
 const RIGHT = `0x${'22'.repeat(32)}`;
 const DOMAIN = { chainId: 31337, depositoryAddress: '0x1111111111111111111111111111111111111111' };
 const CODER = ethers.AbiCoder.defaultAbiCoder();
-const batchParam = DepositoryBounds__factory.createInterface().getFunction('assertBatch')?.inputs[0];
+const batchParam = DepositoryOps__factory.createInterface().getFunction('assertBatch')?.inputs[0];
 if (!batchParam) throw new Error('CONTRACT_BATCH_ABI_MISSING');
 const diffsParam = batchParam.components
   ?.find(field => field.name === 'settlements')

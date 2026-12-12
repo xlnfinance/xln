@@ -29,7 +29,7 @@ type BuildMap = Record<SourceName, BuildInfo>;
 
 const CONTRACT_ROOT = 'jurisdictions/solidity';
 const EIP_170_MAX_DEPLOYED_BYTES = 24_576;
-const SOURCE_NAMES = ['Court', 'Depository', 'DepositoryBounds', 'EntityRegistry', 'HankoVerifier', 'HankoCodec', 'HankoEncoding'] as const;
+const SOURCE_NAMES = ['Court', 'Depository', 'DepositoryOps', 'EntityRegistry', 'HankoVerifier', 'HankoCodec', 'HankoEncoding'] as const;
 
 const fail = (message: string): never => {
   throw new Error(`ONCHAIN_HANKO_AST_VIOLATION: ${message}`);
@@ -262,18 +262,18 @@ export const checkOnchainHankoAst = (): void => {
     'Account.registerWatchtowerCounterDispute encoding calls',
   );
 
-  const towerStart = namedFunction(contracts.DepositoryBounds, 'verifyWatchtowerStartDispute');
+  const towerStart = namedFunction(contracts.DepositoryOps, 'verifyWatchtowerStartDispute');
   if (!hasChainId(towerStart) || !hasAddressThis(towerStart)) {
-    fail('DepositoryBounds.verifyWatchtowerStartDispute must derive local domain');
+    fail('DepositoryOps.verifyWatchtowerStartDispute must derive local domain');
   }
   assertExact(
     hankoEncodingCalls(towerStart),
     ['encodeDisputeProof', 'encodeWatchtowerStartDispute'],
-    'DepositoryBounds.verifyWatchtowerStartDispute encoding calls',
+    'DepositoryOps.verifyWatchtowerStartDispute encoding calls',
   );
 
   for (const [contractName, functionName, encodingName] of [
-    ['DepositoryBounds', 'computeBatchHankoHash', 'encodeBatch'],
+    ['DepositoryOps', 'computeBatchHankoHash', 'encodeBatch'],
     ['Depository', 'computeWatchtowerCounterDisputeHash', 'encodeWatchtowerCounterDispute'],
     ['EntityRegistry', 'encodeBoardProposalHankoPayload', 'encodeBoardProposal'],
     ['EntityRegistry', 'encodeBoardProposalCancelHankoPayload', 'encodeBoardProposalCancel'],
@@ -287,13 +287,13 @@ export const checkOnchainHankoAst = (): void => {
     assertExact(hankoEncodingCalls(fn), [encodingName], `${contractName}.${functionName} encoding calls`);
   }
 
-  const productionInventory = (['Court', 'Depository', 'DepositoryBounds', 'EntityRegistry'] as const).flatMap((contractName) =>
+  const productionInventory = (['Court', 'Depository', 'DepositoryOps', 'EntityRegistry'] as const).flatMap((contractName) =>
     functions(contracts[contractName]!).flatMap((fn) => hankoEncodingCalls(fn).map((call) =>
       `${contractName}.${String(fn.name)}:${call}`)));
   assertExact(productionInventory, [
-    'DepositoryBounds.computeBatchHankoHash:encodeBatch',
-    'DepositoryBounds.verifyWatchtowerStartDispute:encodeDisputeProof',
-    'DepositoryBounds.verifyWatchtowerStartDispute:encodeWatchtowerStartDispute',
+    'DepositoryOps.computeBatchHankoHash:encodeBatch',
+    'DepositoryOps.verifyWatchtowerStartDispute:encodeDisputeProof',
+    'DepositoryOps.verifyWatchtowerStartDispute:encodeWatchtowerStartDispute',
     'Court._encodeCooperativeUpdateHankoPayload:encodeCooperativeUpdate',
     'Court._encodeDisputeProofHankoPayload:encodeDisputeProof',
     'Court.registerWatchtowerCounterDispute:encodeWatchtowerCounterDispute',
@@ -309,7 +309,7 @@ export const checkOnchainHankoAst = (): void => {
 
   for (const [contractName, functionNames] of [
     ['Court', Object.keys(localEncoders)],
-    ['DepositoryBounds', ['computeBatchHankoHash', 'verifyWatchtowerStartDispute']],
+    ['DepositoryOps', ['computeBatchHankoHash', 'verifyWatchtowerStartDispute']],
     ['Depository', ['processBatch', 'computeWatchtowerCounterDisputeHash', 'watchtowerCounterDispute', 'watchtowerStartDispute']],
     ['EntityRegistry', ['entityTransferTokens', 'releaseControlShares', 'setWatchtowerPairMinSequence', 'cancelEntityRegistryAction']],
   ] as const) {
@@ -339,7 +339,7 @@ export const checkOnchainHankoAst = (): void => {
     ['cancelEntityRegistryAction', 'computeCancelEntityRegistryActionHankoHash'],
   ]) {
     const calls = calledNames(namedFunction(contracts.EntityRegistry, consumer!));
-    if (!calls.includes(hashCall!) || !calls.includes('_verifyCurrentHankoSignature')) {
+    if (!calls.includes(hashCall!) || !calls.includes('_requireCurrentEntityHanko')) {
       fail(`${consumer} hash/canonical-Hanko wiring drift`);
     }
   }
@@ -384,11 +384,18 @@ export const checkOnchainHankoAst = (): void => {
     // with a current-board Hanko (EOAs use a raw 65-byte signature).
     '_requireDividendShareMajority',
     '_authorizeFoundation',
+    '_requireCurrentEntityHanko',
+  ], 'EntityRegistry current-only Hanko verifier consumers');
+
+  const entityAuthorizations = functions(contracts.EntityRegistry)
+    .filter((fn) => calledNames(fn).includes('_requireCurrentEntityHanko'))
+    .map((fn) => String(fn.name));
+  assertExact(entityAuthorizations, [
     'entityTransferTokens', 'cancelEntityRegistryAction', 'releaseControlShares',
     // Watchtower appointment fence is a current-board entity action.
     'setWatchtowerMinSequence',
     'setWatchtowerPairMinSequence',
-  ], 'EntityRegistry current-only Hanko verifier consumers');
+  ], 'EntityRegistry authorized entity actions');
 
   const verifyConsumers = (['Court', 'Depository', 'EntityRegistry'] as const).flatMap((contractName) =>
     functions(contracts[contractName]!).filter((fn) => calledNames(fn).includes('verifyHankoSignature'))
@@ -398,12 +405,12 @@ export const checkOnchainHankoAst = (): void => {
     'Court._disputeStart',
   ], 'verifyHankoSignature consumers');
 
-  const currentInterfaceVerifyConsumers = (['Court', 'Depository', 'DepositoryBounds', 'EntityRegistry'] as const).flatMap((contractName) =>
+  const currentInterfaceVerifyConsumers = (['Court', 'Depository', 'DepositoryOps', 'EntityRegistry'] as const).flatMap((contractName) =>
     functions(contracts[contractName]!).filter((fn) => calledNames(fn).includes('verifyCurrentHankoSignature'))
       .map((fn) => `${contractName}.${String(fn.name)}`));
   assertExact(currentInterfaceVerifyConsumers, [
     'Court.processC2R', 'Court._settleDiffs', 'Court.registerWatchtowerCounterDispute',
-    'DepositoryBounds.verifyWatchtowerStartDispute',
+    'DepositoryOps.verifyWatchtowerStartDispute',
     'Depository.processBatch', 'Depository.registerTargetHashLadderReveal',
   ], 'verifyCurrentHankoSignature consumers');
 

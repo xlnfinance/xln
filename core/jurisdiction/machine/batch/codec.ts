@@ -1,5 +1,5 @@
 import { ethers } from 'ethers';
-import { DepositoryBounds__factory } from '../../../../jurisdictions/typechain-types/factories/DepositoryBounds__factory';
+import { DepositoryOps__factory } from '../../../../jurisdictions/typechain-types/factories/DepositoryOps__factory';
 import { decodeSignedAmount } from '../../../protocol/crypto/abi-money';
 import { requireArray, requireBoundaryRecord } from '../../../protocol/boundary/boundary-primitives';
 import {
@@ -12,7 +12,7 @@ import { encodedHexBytes, J_BATCH_CONTRACT_LIMITS } from './limits';
 import type { JBatch } from './types';
 
 const getDepositoryBatchParam = (): ethers.ParamType => {
-  const method = DepositoryBounds__factory.createInterface().getFunction('assertBatch');
+  const method = DepositoryOps__factory.createInterface().getFunction('assertBatch');
   const batch = method?.inputs[0];
   if (!batch || batch.baseType !== 'tuple') throw new Error('J_BATCH_ABI_SCHEMA_MISSING');
   return batch;

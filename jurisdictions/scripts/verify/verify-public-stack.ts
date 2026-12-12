@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { STACK_ARTIFACTS } from '../../../core/jurisdiction/adapter/stack-manager/verification';
 import { resolve } from 'node:path';
 import { verifyEvmDeploymentBytecode } from '../../../core/scripts/operations/production/verify-evm-deployment-bytecode';
 import { safeStringify } from '../../../core/protocol/serialization';
@@ -8,8 +9,8 @@ import { verifyEntityRegistryGovernanceDomains } from './entity-registry-domains
 
 type BuildInfo = Readonly<{
   solcLongVersion: string;
-  input: Record<string, unknown>;
-  output: { contracts?: Record<string, Record<string, unknown>> };
+  id: string;
+  input: { sources: Record<string, unknown> };
 }>;
 
 type DeploymentEvidence = Readonly<{
@@ -48,36 +49,31 @@ const entityRegistryAddress = deployment.evmContracts['entityRegistry']?.address
 if (!entityRegistryAddress) throw new Error('VERIFY_ENTITY_REGISTRY_ADDRESS_MISSING');
 await verifyEntityRegistryGovernanceDomains(rpcUrl, entityRegistryAddress);
 
-const targets = [
-  ['account', 'solidity/Court.sol:Court'],
-  ['hankoVerifier', 'solidity/HankoVerifier.sol:HankoVerifier'],
-  ['entityRegistry', 'solidity/EntityRegistry.sol:EntityRegistry'],
-  ['depository', 'solidity/Depository.sol:Depository'],
-  ['clauseEvaluator', 'solidity/ClauseEvaluator.sol:ClauseEvaluator'],
-  ['stablecoin', 'solidity/ERC20Mock.sol:ERC20Mock'],
-] as const;
-
-const buildInfos = readdirSync(buildInfoDirectory)
-  .filter(name => name.endsWith('.json'))
-  .map(name => JSON.parse(readFileSync(resolve(buildInfoDirectory, name), 'utf8')) as BuildInfo)
-  .filter(info => info.solcLongVersion.startsWith('0.8.37+commit.'));
-if (buildInfos.length === 0) throw new Error('VERIFY_SOLC_0836_BUILD_INFO_MISSING');
-
-const buildInfoFor = (identifier: string): BuildInfo => {
-  const separator = identifier.lastIndexOf(':');
-  const sourceName = identifier.slice(0, separator);
-  const contractName = identifier.slice(separator + 1);
-  const match = buildInfos.find((info) => Boolean(info.output.contracts?.[sourceName]?.[contractName]));
-  if (!match) throw new Error(`VERIFY_BUILD_INFO_MISSING:${identifier}`);
-  return match;
+// Hardhat stores compiler input and output separately. Resolve the exact
+// input selected by each artifact, including linked libraries.
+const targets = {
+  ...STACK_ARTIFACTS,
+  ...(deployment.evmContracts['stablecoin'] ? {
+    stablecoin: { path: 'solidity/ERC20Mock.sol/ERC20Mock.json', contractName: 'ERC20Mock' },
+  } : {}),
+};
+const buildInfoFor = ({ path, contractName }: { path: string; contractName: string }) => {
+  const artifact = JSON.parse(readFileSync(resolve(buildInfoDirectory, '..', path), 'utf8'));
+  const identifier = `${artifact.inputSourceName}:${contractName}`;
+  const info = JSON.parse(readFileSync(resolve(buildInfoDirectory, `${artifact.buildInfoId}.json`), 'utf8')) as BuildInfo;
+  if (artifact.contractName !== contractName || info.id !== artifact.buildInfoId ||
+      !info.solcLongVersion.startsWith('0.8.37+commit.') || !Object.hasOwn(info.input.sources, artifact.inputSourceName)) {
+    throw new Error(`VERIFY_BUILD_INFO_MISMATCH:${identifier}`);
+  }
+  return { identifier, info };
 };
 
 const postVerification = async (
   address: string,
   identifier: string,
   transactionHash: string,
+  buildInfo: BuildInfo,
 ): Promise<Record<string, unknown>> => {
-  const buildInfo = buildInfoFor(identifier);
   const response = await fetch(
     `https://sourcify.dev/server/v2/verify/${deployment.chainId}/${address}`,
     {
@@ -139,14 +135,15 @@ const readExistingVerification = async (
 };
 
 const results: Array<Record<string, unknown>> = [];
-for (const [deploymentKey, identifier] of targets) {
+const builds = Object.entries(targets).map(([key, target]) => ({ key, ...buildInfoFor(target) }));
+for (const { key: deploymentKey, identifier, info } of builds) {
   const contract = deployment.evmContracts[deploymentKey];
   const address = contract?.address || deployment.contracts[deploymentKey];
   if (!contract?.transactionHash || !address) {
     throw new Error(`VERIFY_DEPLOYMENT_EVIDENCE_MISSING:${deploymentKey}`);
   }
   const existing = await readExistingVerification(address);
-  const submitted = existing ?? await postVerification(address, identifier, contract.transactionHash);
+  const submitted = existing ?? await postVerification(address, identifier, contract.transactionHash, info);
   const verificationId = String(submitted['verificationId'] || '');
   const completed = existing ?? (
     verificationId ? await waitForVerification(verificationId, identifier) : submitted
@@ -163,6 +160,6 @@ for (const [deploymentKey, identifier] of targets) {
 console.log(safeStringify({
   kind: 'PUBLIC_SOURCE_VERIFICATION',
   chainId: deployment.chainId,
-  compiler: buildInfos[0]?.solcLongVersion,
+  compiler: builds[0]?.info.solcLongVersion,
   contracts: results,
 }));

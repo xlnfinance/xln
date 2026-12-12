@@ -435,11 +435,11 @@ const deployTronContract = async (tronWeb, contractName, parameters = [], librar
 
 // Both the receipt-driven deployer and the offline builder use this exact dependency graph.
 const createTronStack = async (deploy, foundationRecipient, initialFoundationBoard) => {
-  // Native TRON has no sender nonce. Resolve all six independent library/entry-point
+  // Native TRON has no sender nonce. Resolve all five independent library/entry-point
   // addresses before linking consumers. The live callback waits for confirmed receipts.
-  const [account, depositoryBounds, hashLadderRegistry, nftCustody, clauseEvaluator, hankoVerifier] =
+  const [account, depositoryOps, hashLadderRegistry, clauseEvaluator, hankoVerifier] =
     await Promise.all(
-      ['Court', 'DepositoryBounds', 'HashLadderRegistry', 'NftCustody', 'ClauseEvaluator', 'HankoVerifier'].map(
+      ['Court', 'DepositoryOps', 'HashLadderRegistry', 'ClauseEvaluator', 'HankoVerifier'].map(
         name => deploy(name),
       ),
     );
@@ -450,11 +450,10 @@ const createTronStack = async (deploy, foundationRecipient, initialFoundationBoa
   );
   const depository = await deploy('Depository', [entityRegistry.base58, clauseEvaluator.base58], {
     Court: account,
-    DepositoryBounds: depositoryBounds,
+    DepositoryOps: depositoryOps,
     HashLadderRegistry: hashLadderRegistry,
-    NftCustody: nftCustody,
   });
-  return { account, depositoryBounds, hashLadderRegistry, nftCustody, clauseEvaluator, hankoVerifier, entityRegistry, depository };
+  return { account, depositoryOps, hashLadderRegistry, clauseEvaluator, hankoVerifier, entityRegistry, depository };
 };
 
 const deployTron = async (chain, options) => {
@@ -503,7 +502,7 @@ const deployTron = async (chain, options) => {
   const deploy = (name, parameters = [], libraries = {}) =>
     deployTronContract(tronWeb, name, parameters, libraries, options.preparedTransactions?.[name]);
 
-  const { account, depositoryBounds, hashLadderRegistry, nftCustody, clauseEvaluator, hankoVerifier, entityRegistry, depository } =
+  const { account, depositoryOps, hashLadderRegistry, clauseEvaluator, hankoVerifier, entityRegistry, depository } =
     await createTronStack(deploy, foundationRecipient, initialFoundationBoard);
   const entityRegistryArtifact = loadTronArtifact('EntityRegistry');
   const entityRegistryContract = await tronWeb.contract(entityRegistryArtifact.abi, entityRegistry.base58);
@@ -605,9 +604,8 @@ const deployTron = async (chain, options) => {
     entityRegistryDeploymentBlock: entityRegistry.deploymentBlock,
     contracts: {
       account: account.evm,
-      depositoryBounds: depositoryBounds.evm,
+      depositoryOps: depositoryOps.evm,
       hashLadderRegistry: hashLadderRegistry.evm,
-      nftCustody: nftCustody.evm,
       hankoVerifier: hankoVerifier.evm,
       entityRegistry: entityRegistry.evm,
       depository: depository.evm,
@@ -615,9 +613,8 @@ const deployTron = async (chain, options) => {
     },
     tronContracts: {
       account,
-      depositoryBounds,
+      depositoryOps,
       hashLadderRegistry,
-      nftCustody,
       hankoVerifier,
       entityRegistry,
       depository,

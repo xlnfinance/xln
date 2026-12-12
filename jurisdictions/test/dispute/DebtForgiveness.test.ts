@@ -21,27 +21,23 @@ describe('Depository indexed debt forgiveness', () => {
     const entityRegistry = await deployEntityRegistry(owner!.address);
     const Account = await ethers.getContractFactory('Court');
     const account = await Account.deploy();
-    const Bounds = await ethers.getContractFactory('DepositoryBounds');
-    const bounds = await Bounds.deploy();
+    const DepositoryOps = await ethers.getContractFactory('DepositoryOps');
+    const depositoryOps = await DepositoryOps.deploy();
     const Registry = await ethers.getContractFactory('HashLadderRegistry');
     const registry = await Registry.deploy();
-    const NftCustody = await ethers.getContractFactory('NftCustody');
-    const nftCustody = await NftCustody.deploy();
     const Transformer = await ethers.getContractFactory('ClauseEvaluator');
     const transformer = await Transformer.deploy();
     await Promise.all([
       account.waitForDeployment(),
-      bounds.waitForDeployment(),
+      depositoryOps.waitForDeployment(),
       registry.waitForDeployment(),
-      nftCustody.waitForDeployment(),
       transformer.waitForDeployment(),
     ]);
     const Harness = await ethers.getContractFactory('DepositoryDebtHarness', {
       libraries: {
         Court: await account.getAddress(),
-        DepositoryBounds: await bounds.getAddress(),
+        DepositoryOps: await depositoryOps.getAddress(),
         HashLadderRegistry: await registry.getAddress(),
-        NftCustody: await nftCustody.getAddress(),
       },
     });
     const harness = await Harness.deploy(
@@ -113,27 +109,23 @@ describe('Depository indexed debt forgiveness', () => {
     const entityRegistry = await deployEntityRegistry(owner!.address);
     const Account = await ethers.getContractFactory('Court');
     const account = await Account.deploy();
-    const Bounds = await ethers.getContractFactory('DepositoryBounds');
-    const bounds = await Bounds.deploy();
+    const DepositoryOps = await ethers.getContractFactory('DepositoryOps');
+    const depositoryOps = await DepositoryOps.deploy();
     const Registry = await ethers.getContractFactory('HashLadderRegistry');
     const registry = await Registry.deploy();
-    const NftCustody = await ethers.getContractFactory('NftCustody');
-    const nftCustody = await NftCustody.deploy();
     const Transformer = await ethers.getContractFactory('ClauseEvaluator');
     const transformer = await Transformer.deploy();
     await Promise.all([
       account.waitForDeployment(),
-      bounds.waitForDeployment(),
+      depositoryOps.waitForDeployment(),
       registry.waitForDeployment(),
-      nftCustody.waitForDeployment(),
       transformer.waitForDeployment(),
     ]);
     const Harness = await ethers.getContractFactory('DepositoryDebtHarness', {
       libraries: {
         Court: await account.getAddress(),
-        DepositoryBounds: await bounds.getAddress(),
+        DepositoryOps: await depositoryOps.getAddress(),
         HashLadderRegistry: await registry.getAddress(),
-        NftCustody: await nftCustody.getAddress(),
       },
     });
     const harness = await Harness.deploy(

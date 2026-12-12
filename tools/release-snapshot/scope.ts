@@ -8,7 +8,6 @@
  */
 export const XLN_RELEASE_PATHS = [
   '.github',
-  '.eslintrc',
   '.prettierrc',
   'AGENTS.md',
   'CHANGELOG.md',
@@ -20,6 +19,7 @@ export const XLN_RELEASE_PATHS = [
   'core',
   'custody',
   'docs',
+  'eslint.config.js',
   'foundation-release-board.json',
   'frontend',
   'frozen-core.json',

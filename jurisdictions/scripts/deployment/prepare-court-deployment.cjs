@@ -147,9 +147,8 @@ const prepareStackDeployment = async inputs => {
   const evaluator = await create('solidity/ClauseEvaluator.sol:ClauseEvaluator');
   const libraries = { ['project/' + COURT_ARTIFACT]: drafts[0].predictedAddress };
   for (const contract of [
-    'solidity/DepositoryBounds.sol:DepositoryBounds',
+    'solidity/DepositoryOps.sol:DepositoryOps',
     'solidity/HashLadderRegistry.sol:HashLadderRegistry',
-    'solidity/custody/NftCustody.sol:NftCustody',
   ]) {
     libraries['project/' + contract] = await create(contract);
   }

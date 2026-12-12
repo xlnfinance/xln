@@ -27,9 +27,8 @@ import {
   ClauseEvaluator__factory,
   ERC20Mock__factory,
   Depository__factory,
-  DepositoryBounds__factory,
+  DepositoryOps__factory,
   HashLadderRegistry__factory,
-  NftCustody__factory,
 } from '../../../../jurisdictions/typechain-types/index';
 import { safeStringify } from '../../../protocol/serialization/index.js';
 import { decodeInt512, decodeUint512, decodeUint768 } from '../../../protocol/crypto/abi-money';
@@ -221,9 +220,8 @@ export class BrowserVMProvider {
   private hankoVerifierAddress: Address | null = null;
   private entityRegistryDeploymentBlock = 0;
   private clauseEvaluatorAddress: Address | null = null;
-  private depositoryBoundsAddress: Address | null = null;
+  private depositoryOpsAddress: Address | null = null;
   private hashLadderRegistryAddress: Address | null = null;
-  private nftCustodyAddress: Address | null = null;
   private deployerPrivKey: Uint8Array;
   private deployerAddress: Address;
   private nonce = 0n;
@@ -345,9 +343,8 @@ export class BrowserVMProvider {
     await this.deployHankoVerifier();
     await this.deployEntityRegistry();
     await this.deployClauseEvaluator();
-    await this.deployDepositoryBounds();
+    await this.deployDepositoryOps();
     await this.deployHashLadderRegistry();
-    await this.deployNftCustody();
     await this.deployDepository();
     await this.bindShareDepository();
     await this.deployDefaultTokens();
@@ -366,9 +363,8 @@ export class BrowserVMProvider {
     this.hankoVerifierAddress = null;
     this.entityRegistryDeploymentBlock = 0;
     this.clauseEvaluatorAddress = null;
-    this.depositoryBoundsAddress = null;
+    this.depositoryOpsAddress = null;
     this.hashLadderRegistryAddress = null;
-    this.nftCustodyAddress = null;
     this.nonce = 0n;
     this.blockHeight = 0;
     this.blockHash = '0x0000000000000000000000000000000000000000000000000000000000000000';
@@ -416,14 +412,13 @@ export class BrowserVMProvider {
     if (!this.entityRegistryAddress) {
       throw new Error('EntityRegistry must be deployed before Depository');
     }
-    if (!this.clauseEvaluatorAddress || !this.depositoryBoundsAddress || !this.hashLadderRegistryAddress || !this.nftCustodyAddress) {
+    if (!this.clauseEvaluatorAddress || !this.depositoryOpsAddress || !this.hashLadderRegistryAddress) {
       throw new Error('Depository dependencies must be deployed first');
     }
     const linkedBytecode = Depository__factory.linkBytecode({
       'project/solidity/Court.sol:Court': this.accountAddress.toString(),
-      'project/solidity/DepositoryBounds.sol:DepositoryBounds': this.depositoryBoundsAddress.toString(),
+      'project/solidity/DepositoryOps.sol:DepositoryOps': this.depositoryOpsAddress.toString(),
       'project/solidity/HashLadderRegistry.sol:HashLadderRegistry': this.hashLadderRegistryAddress.toString(),
-      'project/solidity/custody/NftCustody.sol:NftCustody': this.nftCustodyAddress.toString(),
     });
     const constructorArgs = ethers.AbiCoder.defaultAbiCoder().encode(
       ['address', 'address'],
@@ -570,10 +565,10 @@ export class BrowserVMProvider {
     return result.createdAddress;
   }
 
-  private async deployDepositoryBounds(): Promise<void> {
-    this.depositoryBoundsAddress = await this.deployLibrary(
-      'DepositoryBounds',
-      DepositoryBounds__factory.bytecode,
+  private async deployDepositoryOps(): Promise<void> {
+    this.depositoryOpsAddress = await this.deployLibrary(
+      'DepositoryOps',
+      DepositoryOps__factory.bytecode,
     );
   }
 
@@ -582,10 +577,6 @@ export class BrowserVMProvider {
       'HashLadderRegistry',
       HashLadderRegistry__factory.bytecode,
     );
-  }
-
-  private async deployNftCustody(): Promise<void> {
-    this.nftCustodyAddress = await this.deployLibrary('NftCustody', NftCustody__factory.bytecode);
   }
 
   /** Get ClauseEvaluator contract address */

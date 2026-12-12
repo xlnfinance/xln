@@ -750,31 +750,6 @@ contract EntityRegistry is ERC1155 {
     emit ProposalCancelled(entityId, proposedBoardHash, proposedBy, proposerType, actionNonce);
   }
 
-  /**
-   * @notice Recover signer from signature
-   */
-  function _recoverSigner(bytes32 _hash, bytes memory _signature) internal pure returns (address) {
-    if (_signature.length != 65) return address(0);
-    
-    bytes32 r;
-    bytes32 s;
-    uint8 v;
-    
-    assembly {
-      r := mload(add(_signature, 32))
-      s := mload(add(_signature, 64))
-      v := byte(0, mload(add(_signature, 96)))
-    }
-    
-    if (v < 27) v += 27;
-    if (v != 27 && v != 28) return address(0);
-    if (uint256(s) > 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0) {
-      return address(0);
-    }
-    
-    return ecrecover(_hash, v, r, s);
-  }
-
   // Utility functions
   function getEntityInfo(bytes32 entityId) external view returns (
     bool exists,
@@ -894,6 +869,18 @@ contract EntityRegistry is ERC1155 {
     emit GovernanceEnabled(entityId, controlTokenId, dividendTokenId);
   }
 
+  function _depositoryIdle(address depository) private view returns (bool) {
+    (bool ok, uint256 status) = readUint256(depository, abi.encodeCall(IEntityShareDepository._status, ()), gasleft());
+    return ok && status != 2;
+  }
+
+  function _reserveAt(address depository, bytes32 entityId, uint256 tokenId, uint48 snapshotTs)
+    private view returns (bool, uint256)
+  {
+    return readUint256(depository,
+      abi.encodeCall(IEntityShareDepository.reserveBalanceAt, (entityId, tokenId, snapshotTs)), gasleft());
+  }
+
   /// @dev DIVIDEND lane. Each authorization is either a 65-byte EOA signature
   ///      over `digest` or a current-board Hanko of a NUMBERED entity (companies
   ///      hold dividend shares in their treasuries). The voter address is the
@@ -913,23 +900,18 @@ contract EntityRegistry is ERC1155 {
       address depository = _shareDepositories[d];
       uint256 internalTokenId = dividendReserveTokenIds[entityId][depository];
       if (internalTokenId == 0) continue;
-      (bool statusOk, bytes memory statusData) =
-        depository.staticcall(abi.encodeWithSelector(IEntityShareDepository._status.selector));
-      if (!statusOk || statusData.length != 32 || abi.decode(statusData, (uint256)) == 2) continue;
+      if (!_depositoryIdle(depository)) continue;
       uint256 heldAtSnapshot = _dividendCheckpoints[dividendTokenId][depository].upperLookupRecent(snapshotTs);
       if (heldAtSnapshot == 0) continue;
-      (bool ownOk, bytes memory ownData) = depository.staticcall(
-        abi.encodeWithSelector(
-          IEntityShareDepository.reserveBalanceAt.selector,
-          entityId,
-          internalTokenId,
-          snapshotTs
-        )
-      );
-      if (!ownOk || ownData.length != 32) continue;
-      uint256 ownDep = abi.decode(ownData, (uint256));
+      (bool ownOk, uint256 ownDep) = _reserveAt(depository, entityId, internalTokenId, snapshotTs);
+      if (!ownOk) continue;
       ownReserve += ownDep < heldAtSnapshot ? ownDep : heldAtSnapshot;
     }
+  }
+
+  function _circulatingShares(uint256 supply, uint256 excluded) private pure returns (uint256) {
+    if (excluded >= supply) revert NoCirculatingShares();
+    return supply - excluded;
   }
 
   function _requireDividendShareMajority(
@@ -945,16 +927,13 @@ contract EntityRegistry is ERC1155 {
     (, uint256 tokenId) = getTokenIds(targetNumber);
     uint256 excluded = _dividendCheckpoints[tokenId][selfTreasury].upperLookupRecent(snapshotTs)
       + _dividendOwnReserveAtSnapshot(entityId, tokenId, snapshotTs);
-    uint256 circulating = TOTAL_DIVIDEND_SUPPLY > excluded
-      ? TOTAL_DIVIDEND_SUPPLY - excluded
-      : 0;
-    if (circulating == 0) revert NoCirculatingShares();
+    uint256 circulating = _circulatingShares(TOTAL_DIVIDEND_SUPPLY, excluded);
     uint256 totalSupport = 0;
     address previousVoter = address(0);
     for (uint256 i = 0; i < authorizations.length; i++) {
       address voter;
       if (authorizations[i].length == 65) {
-        voter = _recoverSigner(digest, authorizations[i]);
+        voter = HankoVerifier.recoverRaw(digest, authorizations[i]);
       } else {
         (bytes32 voterEntityId, bool valid) = _verifyCurrentHankoSignature(authorizations[i], digest);
         uint256 voterNumber = uint256(voterEntityId);
@@ -963,10 +942,8 @@ contract EntityRegistry is ERC1155 {
       }
       if (voter == address(0)) revert InvalidShareSupportSignature();
       if (voter == selfTreasury) revert TreasuryCannotVote();
-      if (i > 0) {
-        if (voter == previousVoter) revert DuplicateShareSupporter();
-        if (voter < previousVoter) revert ShareSupportersNotSorted();
-      }
+      if (voter == previousVoter) revert DuplicateShareSupporter();
+      if (voter < previousVoter) revert ShareSupportersNotSorted();
       uint256 balance = _dividendCheckpoints[tokenId][voter].upperLookupRecent(snapshotTs);
       if (balance == 0) revert ShareSupporterHasNoShares();
       totalSupport += balance;
@@ -1003,10 +980,8 @@ contract EntityRegistry is ERC1155 {
       (bytes32 shareholderEntityId, bool valid) = _verifyCurrentHankoSignature(hankos[i], digest);
       if (!valid || shareholderEntityId == bytes32(0)) revert InvalidShareSupportSignature();
       if (shareholderEntityId == targetEntityId) revert TreasuryCannotVote();
-      if (i > 0) {
-        if (shareholderEntityId == previousShareholder) revert DuplicateShareSupporter();
-        if (shareholderEntityId < previousShareholder) revert ShareSupportersNotSorted();
-      }
+      if (shareholderEntityId == previousShareholder) revert DuplicateShareSupporter();
+      if (shareholderEntityId < previousShareholder) revert ShareSupportersNotSorted();
       shareholders[i] = shareholderEntityId;
       previousShareholder = shareholderEntityId;
     }
@@ -1020,39 +995,21 @@ contract EntityRegistry is ERC1155 {
       anyRegistered = true;
       // The append-only Depository list cannot let one failed reader veto all CONTROL actions.
       // Unreadable or mid-batch reserves contribute no weight; a strict majority is still required.
-      (bool statusOk, bytes memory statusData) =
-        depository.staticcall(abi.encodeWithSelector(IEntityShareDepository._status.selector));
-      if (!statusOk || statusData.length != 32 || abi.decode(statusData, (uint256)) == 2) continue;
+      if (!_depositoryIdle(depository)) continue;
       // CRIT-1 + Overflow-Safe Custody Cap: compute historical custody ceiling
       // `heldAtSnapshot` and `ownDep` FIRST, then saturate per-voter additions against
       // `remainingHeld` so one buggy Depository can never overflow and DoS other Depositories.
       uint256 heldAtSnapshot = _depositoryControlCheckpoints[controlTokenId][depository].upperLookupRecent(snapshotTs);
       if (heldAtSnapshot == 0) continue;
-      (bool ownOk, bytes memory ownData) = depository.staticcall(
-        abi.encodeWithSelector(
-          IEntityShareDepository.reserveBalanceAt.selector,
-          targetEntityId,
-          internalTokenId,
-          snapshotTs
-        )
-      );
-      if (!ownOk || ownData.length != 32) continue;
-      uint256 ownDep = abi.decode(ownData, (uint256));
+      (bool ownOk, uint256 ownDep) = _reserveAt(depository, targetEntityId, internalTokenId, snapshotTs);
+      if (!ownOk) continue;
       if (ownDep > heldAtSnapshot) ownDep = heldAtSnapshot;
       uint256 remainingHeld = heldAtSnapshot - ownDep;
       uint256 depositorySupport = 0;
       bool readOk = true;
       for (uint256 i = 0; i < shareholders.length && depositorySupport < remainingHeld; i++) {
-        (bool ok, bytes memory data) = depository.staticcall(
-          abi.encodeWithSelector(
-            IEntityShareDepository.reserveBalanceAt.selector,
-            shareholders[i],
-            internalTokenId,
-            snapshotTs
-          )
-        );
-        if (!ok || data.length != 32) { readOk = false; break; }
-        uint256 bal = abi.decode(data, (uint256));
+        (bool ok, uint256 bal) = _reserveAt(depository, shareholders[i], internalTokenId, snapshotTs);
+        if (!ok) { readOk = false; break; }
         uint256 room = remainingHeld - depositorySupport;
         depositorySupport += bal < room ? bal : room;
       }
@@ -1063,8 +1020,7 @@ contract EntityRegistry is ERC1155 {
     if (!anyRegistered) revert ShareDepositoryRequired();
     uint256 treasuryAtSnapshot = _controlTreasuryCheckpoints[controlTokenId].upperLookupRecent(snapshotTs);
     uint256 excluded = treasuryAtSnapshot + ownReserveAtSnapshot;
-    uint256 circulating = TOTAL_CONTROL_SUPPLY > excluded ? TOTAL_CONTROL_SUPPLY - excluded : 0;
-    if (circulating == 0) revert NoCirculatingShares();
+    uint256 circulating = _circulatingShares(TOTAL_CONTROL_SUPPLY, excluded);
     if (totalSupport == 0) revert ShareSupporterHasNoShares();
     if (totalSupport <= circulating / 2) revert InsufficientShareSupport();
   }
@@ -1083,16 +1039,8 @@ contract EntityRegistry is ERC1155 {
         address depository = _shareDepositories[d];
         uint256 internalTokenId = controlReserveTokenIds[entityId][depository];
         if (internalTokenId == 0) continue;
-        (bool ok, bytes memory data) = depository.staticcall(
-          abi.encodeWithSelector(
-            IEntityShareDepository.reserveBalanceAt.selector,
-            entityId,
-            internalTokenId,
-            snapshotTs
-          )
-        );
-        if (ok && data.length == 32) {
-          uint256 ownRes = abi.decode(data, (uint256));
+        (bool ok, uint256 ownRes) = _reserveAt(depository, entityId, internalTokenId, snapshotTs);
+        if (ok) {
           uint256 cap = _depositoryControlCheckpoints[entityNumber][depository].upperLookupRecent(snapshotTs);
           heldInternally += ownRes < cap ? ownRes : cap;
         }

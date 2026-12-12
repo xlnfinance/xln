@@ -51,9 +51,8 @@ export type JurisdictionGossipAnnouncement = Readonly<{
   entityRegistryDeploymentBlock: number;
   contracts: Readonly<{
     account: string;
-    depositoryBounds: string;
+    depositoryOps: string;
     hashLadderRegistry: string;
-    nftCustody: string;
     hankoVerifier: string;
     entityRegistry: string;
     depository: string;
@@ -72,7 +71,7 @@ const ROOT_KEYS = [
   'entityRegistryDeploymentBlock', 'contracts', 'stablecoin', 'signerId', 'signature',
 ] as const;
 const CONTRACT_KEYS = [
-  'account', 'depositoryBounds', 'hashLadderRegistry', 'nftCustody',
+  'account', 'depositoryOps', 'hashLadderRegistry',
   'hankoVerifier', 'entityRegistry', 'depository', 'clauseEvaluator',
 ] as const;
 

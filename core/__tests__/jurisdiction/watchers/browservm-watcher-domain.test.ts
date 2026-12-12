@@ -8,8 +8,12 @@ test('BrowserVM stack does not reuse the fresh-Anvil watcher domain', async () =
   const adapter = await createJAdapter({ mode: 'browservm', chainId: 31_337 });
   try {
     const deployer = new ethers.Wallet(DEFAULT_PRIVATE_KEY).address;
-    const freshAnvilDepository = ethers.getCreateAddress({ from: deployer, nonce: 2 });
+    // Court, HankoVerifier, EntityRegistry, ClauseEvaluator, DepositoryOps and HashLadderRegistry precede Depository.
+    const depositoryIndex = 6;
+    const freshAnvilDepository = ethers.getCreateAddress({ from: deployer, nonce: depositoryIndex });
+    const freshBrowserDepository = ethers.getCreateAddress({ from: deployer, nonce: 1_024 + depositoryIndex });
     expect(adapter.chainId).toBe(31_337);
+    expect(adapter.addresses.depository.toLowerCase()).toBe(freshBrowserDepository.toLowerCase());
     expect(adapter.addresses.depository.toLowerCase()).not.toBe(freshAnvilDepository.toLowerCase());
   } finally {
     await adapter.close();

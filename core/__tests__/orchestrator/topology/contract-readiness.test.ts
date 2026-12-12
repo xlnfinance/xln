@@ -29,7 +29,7 @@ test('portable contract artifacts carry bounded immutable metadata without build
   for (const contractName of [
     'Court',
     'Depository',
-    'DepositoryBounds',
+    'DepositoryOps',
     'EntityRegistry',
     'HankoVerifier',
     'HashLadderRegistry',
@@ -60,7 +60,7 @@ test('portable contract artifacts carry bounded immutable metadata without build
   // immutable. Readiness must materialize it from actual code, not compare the
   // zero placeholder or trust an extra configuration field.
   expect(immutableGroupCounts.get('HashLadderRegistry')).toBe(1);
-  expect(immutableGroupCounts.get('DepositoryBounds')).toBe(1);
+  expect(immutableGroupCounts.get('DepositoryOps')).toBe(1);
 });
 
 test('contract readiness checks every required address in one bounded RPC batch', async () => {
@@ -101,10 +101,9 @@ function canonicalRpcFixture(mode: 'rpc' | 'tron', chainId: number, graph: RpcCo
   const artifactDir = mode === 'rpc' ? 'frontend/static/contracts' : 'jurisdictions/build-tron/contracts';
   const libAddresses: Record<string, string> = {
     Court: String(graph.account),
-    DepositoryBounds: `0x${'55'.repeat(20)}`,
+    DepositoryOps: `0x${'55'.repeat(20)}`,
     HankoVerifier: `0x${'66'.repeat(20)}`,
     HashLadderRegistry: `0x${'77'.repeat(20)}`,
-    NftCustody: `0x${'88'.repeat(20)}`,
   };
   const materialize = (name: string, selfAddress?: string): string => {
     const artifact = JSON.parse(readFileSync(join(root, artifactDir, `${name}.json`), 'utf8')) as {
@@ -136,10 +135,9 @@ function canonicalRpcFixture(mode: 'rpc' | 'tron', chainId: number, graph: RpcCo
     [String(graph.depository).toLowerCase(), materialize('Depository')],
     [String(graph.entityRegistry).toLowerCase(), materialize('EntityRegistry')],
     [String(graph.clauseEvaluator).toLowerCase(), materialize('ClauseEvaluator')],
-    [String(libAddresses['DepositoryBounds']).toLowerCase(), materialize('DepositoryBounds', libAddresses['DepositoryBounds'])],
+    [String(libAddresses['DepositoryOps']).toLowerCase(), materialize('DepositoryOps', libAddresses['DepositoryOps'])],
     [String(libAddresses['HankoVerifier']).toLowerCase(), materialize('HankoVerifier')],
     [String(libAddresses['HashLadderRegistry']).toLowerCase(), materialize('HashLadderRegistry', libAddresses['HashLadderRegistry'])],
-    [String(libAddresses['NftCustody']).toLowerCase(), materialize('NftCustody', libAddresses['NftCustody'])],
   ]);
   const callResults = new Map<string, string>([
     ['0x0bb18d3f', `0x${'0'.repeat(24)}${String(graph.entityRegistry).slice(2)}`],
@@ -207,11 +205,15 @@ test('attach-existing verifies both operator graphs without provisioning, resett
         entityRegistryDeploymentBlock: entry.entityRegistryDeploymentBlock, deployed: false });
       const reversed = { ...config, rpcUrls: { 1: native.url }, rpc2Url: evm.url };
       await expect(prepare(reversed)).rejects.toThrow('ATTACH_EXISTING_CHAIN_ID_MISMATCH');
-      const verifier = `0x${'66'.repeat(20)}`;
-      const originalVerifierCode = fixture.codeByAddress.get(verifier)!;
-      fixture.codeByAddress.set(verifier, '0x6000');
-      await expect(prepare(config)).rejects.toThrow('ATTACH_EXISTING_CODE_MISMATCH:hankoVerifier');
-      fixture.codeByAddress.set(verifier, originalVerifierCode);
+      for (const [library, byte] of [
+        ['hankoVerifier', '66'], ['depositoryOps', '55'], ['hashLadderRegistry', '77'],
+      ] as const) {
+        const address = `0x${byte.repeat(20)}`;
+        const originalCode = fixture.codeByAddress.get(address)!;
+        fixture.codeByAddress.set(address, '0x6000');
+        await expect(prepare(config)).rejects.toThrow(`ATTACH_EXISTING_CODE_MISMATCH:${library}`);
+        fixture.codeByAddress.set(address, originalCode);
+      }
       fixture.callResults.set('0x0bb18d3f', `0x${'aa'.repeat(32)}`);
       await expect(prepare(config)).rejects.toThrow('BINDING_MISMATCH');
       fixture.codeByAddress.clear();

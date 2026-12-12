@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { TronWeb } from 'tronweb';
-import { DepositoryBounds__factory } from '../../../../../jurisdictions/typechain-types/factories/DepositoryBounds__factory';
+import { DepositoryOps__factory } from '../../../../../jurisdictions/typechain-types/factories/DepositoryOps__factory';
 import { encodeSignedTronTransaction } from '../../../../jurisdiction/adapter/operations/tron-broadcast';
 import { safeStringify } from '../../../../protocol/serialization';
 
@@ -11,7 +11,7 @@ const blockHeader = {
 };
 
 const signedDeployment = async () => tron.trx.sign(await tron.transactionBuilder.createSmartContract({
-  abi: safeStringify(DepositoryBounds__factory.abi), bytecode: DepositoryBounds__factory.bytecode,
+  abi: safeStringify(DepositoryOps__factory.abi), bytecode: DepositoryOps__factory.bytecode,
   feeLimit: 15_000_000_000, blockHeader,
 }));
 

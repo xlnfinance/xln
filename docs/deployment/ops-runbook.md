@@ -229,10 +229,10 @@ base units and recorded 50 as debt. Actual fees are the sum of each receipt's `g
   artifact digests ([deployment.md](deployment.md)). [AGENTS.md](../../AGENTS.md) delegates preparation (unsigned
   packet, cost); real-funds signing stays with the owner.
 - What the code can do **[code]**: `deploy-chain-matrix.cjs` and `jurisdictions/hardhat.config.ts` read the deployer
-  as a raw 32-byte hex key from `DEPLOYER_PRIVATE_KEY`. The offline draft covers all eight EVM stack CREATEs, the Registry binding, and
+  as a raw 32-byte hex key from `DEPLOYER_PRIVATE_KEY`. The offline draft covers all seven EVM stack CREATEs, the Registry binding, and
   public Foundation listing digests. Completing the listings needs the Foundation board's Hankos.
   Hardware signing and KMS integration are **[open]**.
-  The native TRON matrix CLI prepares eight unsigned CREATE transactions from a public TAPOS capture as described below.
+  The native TRON matrix CLI prepares seven unsigned CREATE transactions from a public TAPOS capture as described below.
 - Prepare the first EVM transaction using the compiled Hardhat Court artifact. Supply the intended chain ID,
   the owner's public EOA and its reserved transaction nonce. The command prints JSON to stdout and works offline.
 
@@ -264,7 +264,7 @@ base units and recorded 50 as debt. Actual fees are the sum of each receipt's `g
   }
   ```
 
-  Omit `wrappedNative` when the deployment lists only the stablecoin. The draft contains eight CREATEs
+  Omit `wrappedNative` when the deployment lists only the stablecoin. The draft contains seven CREATEs
   followed by `bindShareDepository`. On a test network the explicit stablecoin option
   `{"deployTestToken":true,"decimals":6}` adds the test ERC20 CREATE after binding. Ethereum mainnet
   requires an existing stablecoin address. The offline command cannot check on-chain code or decimals.
@@ -384,7 +384,7 @@ On-chain identity after deployment:
     --rpc="$ETH_MAINNET_RPC" --confirmations="$REQUIRED_CONFIRMATIONS"
   ```
 
-  The command checks the chain ID, eight successful CREATE receipts, their addresses and confirmation depth.
+  The command checks the chain ID, seven successful CREATE receipts, their addresses and confirmation depth.
   It compares complete runtime bytes at deployment with the Solidity artifacts, binding library links and
   compiler-declared immutable values. It checks those bytes again at one confirmed observation block. The JSON
   contains the block hash, addresses, transaction hashes, deployment blocks and runtime code hashes.

@@ -222,7 +222,7 @@ assertIncludes(
 assertNotIncludes(clauseEvaluator, 'mapping(', clauseEvaluatorPath);
 assertNotIncludes(clauseEvaluator, 'revealSecret(', clauseEvaluatorPath);
 assertIncludes(depository, 'mapping (bytes32 => uint256) public secretReveals;', depositoryPath);
-assertIncludes(depository, 'DepositoryBounds.computeBatchHankoHash(DOMAIN_SEPARATOR, entityId, encodedBatch, nonce)', depositoryPath);
+assertIncludes(depository, 'DepositoryOps.computeBatchHankoHash(DOMAIN_SEPARATOR, entityId, encodedBatch, nonce)', depositoryPath);
 assertIncludes(depository, 'if (nonce != entityNonces[entityId] + 1) revert E2();', depositoryPath);
 assertIncludes(depository, 'entityNonces[entityId] = nonce;', depositoryPath);
 const watchtowerRegistration = getFunctionBody(account, 'registerWatchtowerCounterDispute', accountPath);
@@ -251,7 +251,7 @@ assertIncludes(
   `${accountPath}:registerWatchtowerCounterDispute`,
 );
 const watchtowerStartEntry = getFunctionBody(depository, 'watchtowerStartDispute', depositoryPath);
-assertIncludes(watchtowerStartEntry, 'DepositoryBounds.verifyWatchtowerStartDispute(', `${depositoryPath}:watchtowerStartDispute`);
+assertIncludes(watchtowerStartEntry, 'DepositoryOps.verifyWatchtowerStartDispute(', `${depositoryPath}:watchtowerStartDispute`);
 assertIncludes(watchtowerStartEntry, 'Court.startDisputeEncoded(', `${depositoryPath}:watchtowerStartDispute`);
 
 // Historical board authority exists only for bilateral dispute evidence. Every
@@ -278,14 +278,17 @@ for (const name of [
 for (const [name, requiredText] of [
   ['proposeBoard', '_requireBoardAuthority(entityId, proposerType, proposalHash, authorizations, snapshotTs);'],
   ['cancelBoardProposal', '_requireBoardAuthority(entityId, proposerType, cancelHash, authorizations, snapshotTs);'],
-  ['entityTransferTokens', '(bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, transferHash);'],
-  ['releaseControlShares', '(bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, releaseHash);'],
-  ['setWatchtowerPairMinSequence', '(bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, actionHash);'],
+  ['_requireCurrentEntityHanko', '(bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, digest);'],
+  ['_requireCurrentEntityHanko', 'require(valid && recoveredEntityId == entityId, "Invalid entity signature");'],
+  ['entityTransferTokens', '_requireCurrentEntityHanko(entityId, hankoData, transferHash);'],
+  ['releaseControlShares', '_requireCurrentEntityHanko(entityId, hankoData, releaseHash);'],
+  ['setWatchtowerMinSequence', '_requireCurrentEntityHanko(entityId, hankoData, actionHash);'],
+  ['setWatchtowerPairMinSequence', '_requireCurrentEntityHanko(entityId, hankoData, actionHash);'],
   ['releaseControlSharesByControl', '_requireReserveControlMajority(entityId, digest, controlHankos, uint48(block.timestamp - 1));'],
   ['extendFoundationDelay', '_requireReserveControlMajority(entityId, digest, controlHankos, uint48(block.timestamp - 1));'],
-  ['cancelEntityRegistryAction', '(bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, cancelHash);'],
+  ['cancelEntityRegistryAction', '_requireCurrentEntityHanko(entityId, hankoData, cancelHash);'],
 ] as const) {
-  assertIncludes(entityRegistry, requiredText, `${entityRegistryPath}:${name}`);
+  assertIncludes(getFunctionBody(entityRegistry, name, entityRegistryPath), requiredText, `${entityRegistryPath}:${name}`);
 }
 assertIncludes(
   getFunctionBody(entityRegistry, 'activateBoard', entityRegistryPath),

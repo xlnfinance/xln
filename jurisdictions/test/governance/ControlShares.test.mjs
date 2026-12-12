@@ -62,29 +62,24 @@ describe("Entity Control-Shares System", function () {
     const account = await AccountFactory.deploy();
     await account.waitForDeployment();
 
-    const BoundsFactory = await ethers.getContractFactory("DepositoryBounds");
-    const bounds = await BoundsFactory.deploy();
-    await bounds.waitForDeployment();
+    const DepositoryOpsFactory = await ethers.getContractFactory("DepositoryOps");
+    const depositoryOps = await DepositoryOpsFactory.deploy();
+    await depositoryOps.waitForDeployment();
 
     const RegistryFactory = await ethers.getContractFactory("HashLadderRegistry");
     const registry = await RegistryFactory.deploy();
     await registry.waitForDeployment();
 
-    const NftCustodyFactory = await ethers.getContractFactory("NftCustody");
-    const nftCustody = await NftCustodyFactory.deploy();
-    await nftCustody.waitForDeployment();
-
     const TransformerFactory = await ethers.getContractFactory("ClauseEvaluator");
     const transformer = await TransformerFactory.deploy();
     await transformer.waitForDeployment();
 
-    // Deploy Depository with Account library linked
+    // Link the production Depository libraries
     const DepositoryFactory = await ethers.getContractFactory("Depository", {
       libraries: {
         Court: await account.getAddress(),
-        DepositoryBounds: await bounds.getAddress(),
-        HashLadderRegistry: await registry.getAddress(),
-        NftCustody: await nftCustody.getAddress()
+        DepositoryOps: await depositoryOps.getAddress(),
+        HashLadderRegistry: await registry.getAddress()
       }
     });
     depository = await DepositoryFactory.deploy(

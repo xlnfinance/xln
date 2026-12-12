@@ -20,9 +20,8 @@ type ArtifactDescriptor = Readonly<{ path: string; sourceName: string; contractN
 
 export const STACK_ARTIFACTS: Readonly<Record<StackContractName, ArtifactDescriptor>> = {
   account: { path: 'solidity/Court.sol/Court.json', sourceName: 'solidity/Court.sol', contractName: 'Court' },
-  depositoryBounds: { path: 'solidity/DepositoryBounds.sol/DepositoryBounds.json', sourceName: 'solidity/DepositoryBounds.sol', contractName: 'DepositoryBounds' },
+  depositoryOps: { path: 'solidity/DepositoryOps.sol/DepositoryOps.json', sourceName: 'solidity/DepositoryOps.sol', contractName: 'DepositoryOps' },
   hashLadderRegistry: { path: 'solidity/HashLadderRegistry.sol/HashLadderRegistry.json', sourceName: 'solidity/HashLadderRegistry.sol', contractName: 'HashLadderRegistry' },
-  nftCustody: { path: 'solidity/custody/NftCustody.sol/NftCustody.json', sourceName: 'solidity/custody/NftCustody.sol', contractName: 'NftCustody' },
   hankoVerifier: { path: 'solidity/HankoVerifier.sol/HankoVerifier.json', sourceName: 'solidity/HankoVerifier.sol', contractName: 'HankoVerifier' },
   entityRegistry: { path: 'solidity/EntityRegistry.sol/EntityRegistry.json', sourceName: 'solidity/EntityRegistry.sol', contractName: 'EntityRegistry' },
   depository: { path: 'solidity/Depository.sol/Depository.json', sourceName: 'solidity/Depository.sol', contractName: 'Depository' },
@@ -31,14 +30,13 @@ export const STACK_ARTIFACTS: Readonly<Record<StackContractName, ArtifactDescrip
 
 const LIBRARY_ADDRESSES: Readonly<Record<string, StackContractName>> = {
   Court: 'account',
-  DepositoryBounds: 'depositoryBounds',
+  DepositoryOps: 'depositoryOps',
   HashLadderRegistry: 'hashLadderRegistry',
-  NftCustody: 'nftCustody',
   HankoVerifier: 'hankoVerifier',
 };
 
 const SOLIDITY_LIBRARY_NAMES = new Set<StackContractName>([
-  'account', 'depositoryBounds', 'hashLadderRegistry', 'nftCustody', 'hankoVerifier',
+  'account', 'depositoryOps', 'hashLadderRegistry', 'hankoVerifier',
 ]);
 
 /**

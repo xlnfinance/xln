@@ -18,9 +18,8 @@ import {
 
 const CONTRACT_NAMES = [
   'account',
-  'depositoryBounds',
+  'depositoryOps',
   'hashLadderRegistry',
-  'nftCustody',
   'hankoVerifier',
   'entityRegistry',
   'depository',

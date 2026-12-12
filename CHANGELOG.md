@@ -1,8 +1,7 @@
 # Changelog
 
-All notable xln changes are documented here. The current release identity is
-defined by [VERSION](VERSION); signed immutable release history is indexed by
-[docs/releases/manifest.json](docs/releases/manifest.json).
+This historical log ends at v0.1.7. See [VERSION](VERSION) for the current
+version and the [release manifest](docs/releases/manifest.json) for release history.
 
 ## [0.1.7] - 2026-07-11
 

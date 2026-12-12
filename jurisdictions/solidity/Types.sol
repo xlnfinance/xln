@@ -55,7 +55,34 @@ interface IDepositoryDelegateErrorAbi {
   error TransformerExecutionFailed();
 }
 
+/// @dev Only a successful, single ABI word is a valid numeric reply.
+/// Copy only the first word into scratch space. The request remains intact.
+function readUint256(address target, bytes memory request, uint256 gasLimit)
+  view returns (bool ok, uint256 value)
+{
+  assembly ("memory-safe") {
+    ok := staticcall(gasLimit, target, add(request, 0x20), mload(request), 0, 0x20)
+    ok := and(ok, eq(returndatasize(), 0x20))
+    value := mload(0)
+  }
+}
+
+uint8 constant TypeERC20 = 0;
+uint8 constant TypeERC721 = 1;
+uint8 constant TypeERC1155 = 2;
+
+struct TokenMetadata {
+  address contractAddress;
+  uint256 externalTokenId;
+  uint8 tokenType;
+}
+
 // ========== ACCOUNT STATE ==========
+
+/// @dev Storage and signed dispute proofs use the same lower-id-first key.
+function orderedAccountKey(bytes32 a, bytes32 b) pure returns (bytes memory) {
+  return a < b ? abi.encodePacked(a, b) : abi.encodePacked(b, a);
+}
 
 struct AccountInfo {
   // Slot 0 (256 bits exact): packed so processR2C checks active dispute and
