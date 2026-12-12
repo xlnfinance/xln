@@ -5,7 +5,7 @@ use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 use xln_rscore_entity_kernel::{CertifiedEntityFrameLink, EntityFrame, EntityFrameEvent, HashType};
 
-use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
+use xln_rscore_protocol::hex_util::{decode_canonical_hex_bytes, encode_hex_prefixed as hex};
 
 use crate::{RuntimeApplyResult, RuntimeEntityKey, StorageReplicaMetaEntry};
 
@@ -419,14 +419,10 @@ fn safe_number(field: &'static str, value: u64) -> Result<Value, ReplicaMetaProj
 }
 
 fn parse_hex(value: &str, bytes: usize) -> Result<Vec<u8>, ReplicaMetaProjectionError> {
-    let normalized = normalize_hex(value, bytes)
-        .ok_or_else(|| ReplicaMetaProjectionError::Digest(value.into()))?;
-    (0..bytes)
-        .map(|index| {
-            u8::from_str_radix(&normalized[2 + index * 2..4 + index * 2], 16)
-                .map_err(|_| ReplicaMetaProjectionError::Digest(value.into()))
-        })
-        .collect()
+    let normalized = value.trim().to_ascii_lowercase();
+    decode_canonical_hex_bytes(&normalized)
+        .filter(|decoded| decoded.len() == bytes)
+        .ok_or_else(|| ReplicaMetaProjectionError::Digest(value.into()))
 }
 
 fn normalize_hex(value: &str, bytes: usize) -> Option<String> {

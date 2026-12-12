@@ -5,7 +5,7 @@ use num_bigint::BigUint;
 use rlp::RlpStream;
 use serde_json::Value;
 use triehash::ordered_trie_root;
-use xln_rscore_protocol::hex_util::hex_nibble_ascii as hex_nibble;
+use xln_rscore_protocol::hex_util::{decode_hex_array_ascii, decode_hex_bytes_ascii};
 
 use super::types::{JWatcherError, MAX_SAFE_INTEGER, RpcBlock, RpcLog, RpcReceipt};
 
@@ -48,31 +48,16 @@ pub(crate) fn parse_hex(
     bytes: Option<usize>,
     field: &'static str,
 ) -> Result<Vec<u8>, JWatcherError> {
-    let payload = value
-        .strip_prefix("0x")
-        .filter(|payload| payload.len().is_multiple_of(2))
-        .ok_or(JWatcherError::Hex(field))?;
-    if bytes.is_some_and(|expected| payload.len() != expected * 2) {
-        return Err(JWatcherError::Hex(field));
-    }
-    payload
-        .as_bytes()
-        .chunks_exact(2)
-        .map(|digits| {
-            let high = hex_nibble(digits[0]).ok_or(JWatcherError::Hex(field))?;
-            let low = hex_nibble(digits[1]).ok_or(JWatcherError::Hex(field))?;
-            Ok((high << 4) | low)
-        })
-        .collect()
+    decode_hex_bytes_ascii(value)
+        .filter(|decoded| bytes.is_none_or(|expected| decoded.len() == expected))
+        .ok_or(JWatcherError::Hex(field))
 }
 
 pub(crate) fn fixed_hex<const N: usize>(
     value: &str,
     field: &'static str,
 ) -> Result<[u8; N], JWatcherError> {
-    parse_hex(value, Some(N), field)?
-        .try_into()
-        .map_err(|_| JWatcherError::Hex(field))
+    decode_hex_array_ascii(value).ok_or(JWatcherError::Hex(field))
 }
 
 pub(crate) fn block_height(block: &RpcBlock) -> Result<u64, JWatcherError> {

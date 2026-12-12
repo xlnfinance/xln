@@ -1,6 +1,7 @@
 use ethabi::{Token, ethereum_types::U256};
 use num_bigint::{BigInt, Sign};
 use sha3::{Digest, Keccak256};
+use xln_rscore_protocol::hex_util::{decode_canonical_hex_bytes, decode_hex_array_ascii};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, JS_MAX_SAFE_INTEGER};
 
 use crate::j_batch::{
@@ -262,42 +263,13 @@ fn fixed_hex<const N: usize>(
     kind: &'static str,
     name: &str,
 ) -> Result<[u8; N], EntityKernelError> {
-    let raw = value
-        .strip_prefix("0x")
-        .ok_or_else(|| invalid(kind, format!("{name}:HEX")))?;
-    if raw.len() != N * 2 || !raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(invalid(kind, format!("{name}:HEX")));
-    }
-    let bytes = (0..raw.len())
-        .step_by(2)
-        .map(|index| {
-            u8::from_str_radix(&raw[index..index + 2], 16)
-                .map_err(|_| invalid(kind, format!("{name}:HEX")))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    bytes
-        .try_into()
-        .map_err(|_| invalid(kind, format!("{name}:HEX")))
+    decode_hex_array_ascii(value).ok_or_else(|| invalid(kind, format!("{name}:HEX")))
 }
 
 fn hex_bytes(value: &str, kind: &'static str, name: &str) -> Result<Vec<u8>, EntityKernelError> {
-    let raw = value
-        .strip_prefix("0x")
-        .ok_or_else(|| invalid(kind, format!("{name}:HEX")))?;
-    if raw.is_empty()
-        || raw.len() % 2 != 0
-        || !raw.bytes().all(|byte| byte.is_ascii_hexdigit())
-        || value.to_ascii_lowercase() != value
-    {
-        return Err(invalid(kind, format!("{name}:HEX")));
-    }
-    (0..raw.len())
-        .step_by(2)
-        .map(|index| {
-            u8::from_str_radix(&raw[index..index + 2], 16)
-                .map_err(|_| invalid(kind, format!("{name}:HEX")))
-        })
-        .collect()
+    decode_canonical_hex_bytes(value)
+        .filter(|bytes| !bytes.is_empty())
+        .ok_or_else(|| invalid(kind, format!("{name}:HEX")))
 }
 
 fn render_hex(bytes: &[u8]) -> String {

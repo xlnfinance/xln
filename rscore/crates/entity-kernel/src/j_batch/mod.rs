@@ -11,6 +11,7 @@ mod value;
 use ethabi::ethereum_types::U256;
 use num_bigint::Sign;
 use thiserror::Error;
+use xln_rscore_protocol::hex_util::{decode_hex_array_ascii, decode_hex_bytes_ascii};
 
 pub use decode::{decode_final_dispute_token, decode_j_batch, decode_proof_body};
 pub(crate) use encode::MAX_DISPUTE_STARTS;
@@ -86,47 +87,11 @@ pub fn proof_body_from_engine(
 }
 
 fn fixed_hex<const N: usize>(value: &str, field: &'static str) -> Result<[u8; N], JBatchError> {
-    let payload = value
-        .strip_prefix("0x")
-        .filter(|payload| payload.len() == N * 2)
-        .ok_or_else(|| JBatchError::Abi(format!("{field}:hex")))?;
-    let bytes = payload.as_bytes();
-    let mut output = [0_u8; N];
-    for (index, pair) in bytes.chunks_exact(2).enumerate() {
-        let nibble = |byte: u8| match byte {
-            b'0'..=b'9' => Some(byte - b'0'),
-            b'a'..=b'f' => Some(byte - b'a' + 10),
-            b'A'..=b'F' => Some(byte - b'A' + 10),
-            _ => None,
-        };
-        output[index] =
-            (nibble(pair[0]).ok_or_else(|| JBatchError::Abi(format!("{field}:hex")))? << 4)
-                | nibble(pair[1]).ok_or_else(|| JBatchError::Abi(format!("{field}:hex")))?;
-    }
-    Ok(output)
+    decode_hex_array_ascii(value).ok_or_else(|| JBatchError::Abi(format!("{field}:hex")))
 }
 
 fn hex_bytes(value: &str, field: &'static str) -> Result<Vec<u8>, JBatchError> {
-    let payload = value
-        .strip_prefix("0x")
-        .filter(|payload| payload.len() % 2 == 0)
-        .ok_or_else(|| JBatchError::Abi(format!("{field}:hex")))?;
-    payload
-        .as_bytes()
-        .chunks_exact(2)
-        .map(|pair| {
-            let nibble = |byte: u8| match byte {
-                b'0'..=b'9' => Some(byte - b'0'),
-                b'a'..=b'f' => Some(byte - b'a' + 10),
-                b'A'..=b'F' => Some(byte - b'A' + 10),
-                _ => None,
-            };
-            Ok(
-                (nibble(pair[0]).ok_or_else(|| JBatchError::Abi(format!("{field}:hex")))? << 4)
-                    | nibble(pair[1]).ok_or_else(|| JBatchError::Abi(format!("{field}:hex")))?,
-            )
-        })
-        .collect()
+    decode_hex_bytes_ascii(value).ok_or_else(|| JBatchError::Abi(format!("{field}:hex")))
 }
 
 /// Canonical watcher/replay projection of the same Depository `ProofBody`.

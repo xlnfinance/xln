@@ -16,7 +16,9 @@ use xln_rscore_entity_kernel::j_batch::JBatchFeeOverrides;
 use xln_rscore_entity_kernel::{
     SealedJBatch, canonical_j_batch, decode_canonical_j_batch, encode_j_batch,
 };
-use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
+use xln_rscore_protocol::hex_util::{
+    decode_canonical_hex_array, decode_canonical_hex_bytes, encode_hex_prefixed as hex,
+};
 
 use crate::{
     RuntimeDurableEnvelope, RuntimeEntityReplica, RuntimeReplica, tagged_json_from_canonical_value,
@@ -123,26 +125,22 @@ pub(super) fn normalize(value: &str) -> String {
     value.trim().to_ascii_lowercase()
 }
 
-fn safe_number(value: u64, field: &'static str) -> Result<Value, JSubmitLifecycleError> {
+pub(super) fn safe_number(value: u64, field: &str) -> Result<Value, JSubmitLifecycleError> {
     if value > 9_007_199_254_740_991 {
         return Err(error(format!("{field}_UNSAFE")));
     }
     Ok(Value::Number(Number::from(value)))
 }
 
-fn fixed_hex<const N: usize>(
+pub(super) fn fixed_hex<const N: usize>(
     value: &str,
-    field: &'static str,
+    field: &str,
 ) -> Result<[u8; N], JSubmitLifecycleError> {
-    let value = normalize(value);
-    let bytes = hex::decode(value.strip_prefix("0x").ok_or_else(|| error(field))?)
-        .map_err(|_| error(field))?;
-    bytes.try_into().map_err(|_| error(field))
+    decode_canonical_hex_array(&normalize(value)).ok_or_else(|| error(field))
 }
 
 fn bytes_hex(value: &str, field: &'static str) -> Result<Vec<u8>, JSubmitLifecycleError> {
-    let value = normalize(value);
-    hex::decode(value.strip_prefix("0x").ok_or_else(|| error(field))?).map_err(|_| error(field))
+    decode_canonical_hex_bytes(&normalize(value)).ok_or_else(|| error(field))
 }
 
 /// TS `safeStringify` sorts object keys recursively. `serde_json::Map` uses a

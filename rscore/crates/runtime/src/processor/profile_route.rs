@@ -4,6 +4,7 @@ use thiserror::Error;
 use xln_rscore_engine::CertifiedBoardAuthority;
 use xln_rscore_hanko::verify_canonical_hanko;
 use xln_rscore_protocol::encode_canonical_consensus_bytes;
+use xln_rscore_protocol::hex_util::{decode_hex_bytes_ascii, encode_hex_prefixed as render_hex};
 
 const ENTITY_ID_BYTES: usize = 32;
 const RUNTIME_ID_BYTES: usize = 20;
@@ -304,14 +305,7 @@ fn hex_bytes(value: &str, field: &'static str) -> Result<Vec<u8>, ProfileRouteEr
 }
 
 fn parse_hex(value: &str, width: usize) -> Option<Vec<u8>> {
-    let body = value
-        .strip_prefix("0x")
-        .filter(|body| body.len() == width * 2)?;
-    hex::decode(body).ok()
-}
-
-fn render_hex(value: &[u8]) -> String {
-    format!("0x{}", hex::encode(value))
+    decode_hex_bytes_ascii(value).filter(|bytes| bytes.len() == width)
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 use ethabi::ethereum_types::U256;
 use sha3::{Digest, Keccak256};
-use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
+use xln_rscore_protocol::hex_util::{decode_hex_array_ascii, encode_hex_prefixed as hex};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use crate::EntityKernelError;
@@ -320,16 +320,7 @@ fn fixed_hex<const N: usize>(
     value: &CanonicalValue,
     code: &str,
 ) -> Result<[u8; N], EntityKernelError> {
-    let value = text(value, code)?;
-    let raw = value.strip_prefix("0x").ok_or_else(|| invalid(code))?;
-    if raw.len() != N * 2 || !raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(invalid(code));
-    }
-    let bytes = (0..raw.len())
-        .step_by(2)
-        .map(|index| u8::from_str_radix(&raw[index..index + 2], 16).map_err(|_| invalid(code)))
-        .collect::<Result<Vec<_>, _>>()?;
-    bytes.try_into().map_err(|_| invalid(code))
+    decode_hex_array_ascii(text(value, code)?).ok_or_else(|| invalid(code))
 }
 
 fn decode_payload(

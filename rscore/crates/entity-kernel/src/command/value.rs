@@ -1,4 +1,5 @@
 use num_bigint::BigInt;
+use xln_rscore_protocol::hex_util::decode_canonical_hex_array;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use super::{EntityCommandError, invalid};
@@ -66,17 +67,8 @@ pub(super) fn fixed_hex<const N: usize>(
     value: &str,
     code: &str,
 ) -> Result<[u8; N], EntityCommandError> {
-    let normalized = value.trim().to_lowercase();
-    let payload = normalized
-        .strip_prefix("0x")
-        .filter(|payload| payload.len() == N * 2)
-        .ok_or_else(|| invalid(format!("{code}:{normalized}")))?;
-    let mut output = [0_u8; N];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&payload[index * 2..index * 2 + 2], 16)
-            .map_err(|_| invalid(format!("{code}:{normalized}")))?;
-    }
-    Ok(output)
+    let normalized = value.trim().to_ascii_lowercase();
+    decode_canonical_hex_array(&normalized).ok_or_else(|| invalid(format!("{code}:{normalized}")))
 }
 
 pub(super) fn canonical_hex<const N: usize>(

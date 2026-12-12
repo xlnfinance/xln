@@ -1,5 +1,5 @@
 use ethabi::ethereum_types::U256;
-use serde_json::{Map, Number, Value, json};
+use serde_json::{Map, Value, json};
 use sha3::{Digest, Keccak256};
 use xln_rscore_entity_kernel::{ControlBoardSupporterVote, EntityRegistryGovernanceIntent};
 use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
@@ -7,8 +7,8 @@ use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use crate::RuntimeReplica;
 
 use super::lifecycle::{
-    JAdapterFailure, JSubmitLifecycleError, error, infrastructure_pending_mut, normalize,
-    pending_tx_type, stable_json,
+    JAdapterFailure, JSubmitLifecycleError, error, fixed_hex, infrastructure_pending_mut,
+    normalize, pending_tx_type, safe_number, stable_json,
 };
 
 const RETRY_MS: u64 = 60_000;
@@ -93,21 +93,6 @@ pub struct GovernanceResultData {
     pub message: Option<String>,
     pub adapter_failure: Option<JAdapterFailure>,
     pub transaction_hash: Option<String>,
-}
-
-fn fixed_hex<const N: usize>(value: &str, field: &str) -> Result<[u8; N], JSubmitLifecycleError> {
-    let normalized = normalize(value);
-    hex::decode(normalized.strip_prefix("0x").ok_or_else(|| error(field))?)
-        .map_err(|_| error(field))?
-        .try_into()
-        .map_err(|_| error(field))
-}
-
-fn safe_number(value: u64, field: &str) -> Result<Value, JSubmitLifecycleError> {
-    if value > MAX_SAFE_INTEGER {
-        return Err(error(format!("{field}_UNSAFE")));
-    }
-    Ok(Value::Number(Number::from(value)))
 }
 
 fn bigint(value: U256) -> Value {

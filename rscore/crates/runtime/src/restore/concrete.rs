@@ -14,7 +14,7 @@ use xln_rscore_entity_kernel::{
     compute_entity_consensus_root, compute_entity_owned_sections,
     project_entity_consensus_sections, restore_entity_state,
 };
-use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
+use xln_rscore_protocol::hex_util::{decode_hex_array_ascii, encode_hex_prefixed as hex};
 
 use crate::{
     RuntimeDurableEnvelope, RuntimeEntityKey, RuntimeInput, RuntimeLimits, RuntimeMachineError,
@@ -139,16 +139,8 @@ pub enum ConcreteRestoreError {
 }
 
 fn parse_hex(value: &str) -> Result<[u8; 32], ConcreteRestoreError> {
-    let payload = value
-        .strip_prefix("0x")
-        .filter(|payload| payload.len() == 64)
-        .ok_or_else(|| ConcreteRestoreError::EntityManifest(value.to_string()))?;
-    let mut output = [0_u8; 32];
-    for (index, byte) in output.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&payload[index * 2..index * 2 + 2], 16)
-            .map_err(|_| ConcreteRestoreError::EntityManifest(value.to_string()))?;
-    }
-    Ok(output)
+    decode_hex_array_ascii::<32>(value)
+        .ok_or_else(|| ConcreteRestoreError::EntityManifest(value.to_string()))
 }
 
 fn generation(stored: &StoredRscoreCheckpoint, height: u64) -> EngineGeneration {

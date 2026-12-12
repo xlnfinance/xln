@@ -6,6 +6,7 @@ use thiserror::Error;
 use xln_rscore_batch::AccountInputKind;
 use xln_rscore_engine::AccountTx;
 use xln_rscore_entity_kernel::{LocalEntityOutput, LocalEntityOutputTx};
+use xln_rscore_protocol::hex_util::decode_canonical_hex_bytes;
 
 use crate::storage::native::{
     CanonicalRuntimeFrameDraft, CanonicalStateCommitment, CheckpointGraph, EncodedRuntimeFrame,
@@ -1432,21 +1433,10 @@ fn parse_digest(value: &str) -> Result<[u8; 32], RuntimeFrameProjectionError> {
 }
 
 fn parse_hex(value: &str, bytes: usize) -> Result<Vec<u8>, RuntimeFrameProjectionError> {
-    let normalized = normalize_hex(value, bytes)
-        .ok_or_else(|| RuntimeFrameProjectionError::Digest(value.into()))?;
-    (0..bytes)
-        .map(|index| {
-            u8::from_str_radix(&normalized[2 + index * 2..4 + index * 2], 16)
-                .map_err(|_| RuntimeFrameProjectionError::Digest(value.into()))
-        })
-        .collect()
-}
-
-fn normalize_hex(value: &str, bytes: usize) -> Option<String> {
     let normalized = value.trim().to_ascii_lowercase();
-    let body = normalized.strip_prefix("0x")?;
-    (body.len() == bytes * 2 && body.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .then_some(normalized)
+    decode_canonical_hex_bytes(&normalized)
+        .filter(|decoded| decoded.len() == bytes)
+        .ok_or_else(|| RuntimeFrameProjectionError::Digest(value.into()))
 }
 
 fn object<const N: usize>(entries: [(&str, Value); N]) -> Value {
