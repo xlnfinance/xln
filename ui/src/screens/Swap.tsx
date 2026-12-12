@@ -51,7 +51,7 @@ const normalizeId = (value: unknown): string =>
     .toLowerCase();
 
 export function Swap() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const entityId = useApp(s => s.activeEntityId);
   const toast = useApp(s => s.toast);
   const commandReady = useApp(s => s.commandReady);
@@ -59,7 +59,7 @@ export function Swap() {
   const xln = peekXLN();
 
   const hubs = useMemo(() => wallet.accounts.filter(account => account.isHub && !account.disputed), [wallet.accounts]);
-  const [mode, setMode] = useState<Mode>('same');
+  const mode: Mode = params.get('mode') === 'cross' ? 'cross' : 'same';
   const [hubId, setHubId] = useState(params.get('hub')?.toLowerCase() ?? '');
   const hub = hubs.find(account => account.counterpartyId === hubId) ?? hubs[0] ?? null;
 
@@ -72,6 +72,15 @@ export function Swap() {
   const setWantText = (text: string): void => {
     setPickedPriceTicks(null);
     setWantTextState(text);
+  };
+  const switchMode = (next: Mode) => {
+    if (next === mode) return;
+    // A Desk quote belongs to the original book. Keep the hub, but drop that quote.
+    setWantText('');
+    const search = new URLSearchParams();
+    if (hubId) search.set('hub', hubId);
+    if (next === 'cross') search.set('mode', 'cross');
+    setParams(search, { replace: true });
   };
   const [submitting, setSubmitting] = useState(false);
   const lastCrossSubmitAt = useRef<number | null>(null);
@@ -240,7 +249,7 @@ export function Swap() {
   // once, so it can never fight what the person types afterwards.
   const deskPick = useRef(false);
   useEffect(() => {
-    if (deskPick.current || !hub || !assetsReady) return;
+    if (mode !== 'same' || deskPick.current || !hub || !assetsReady) return;
     const side = params.get('side');
     const price = params.get('price');
     const size = params.get('size');
@@ -260,7 +269,7 @@ export function Swap() {
     }
     pickLevel(side, { priceTicks: BigInt(price), size: BigInt(size) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hub, params, assetsReady]);
+  }, [hub, params, assetsReady, mode]);
 
   const giveToken = hub?.tokens.find(token => token.tokenId === giveTokenId) ?? null;
   const giveSpendable = giveToken?.derived.outCapacity ?? 0n;
@@ -662,10 +671,8 @@ export function Swap() {
             <button
               type="button"
               className={mode === 'same' ? 'active' : ''}
-              onClick={() => {
-                if (mode !== 'same') setWantText('');
-                setMode('same');
-              }}
+              aria-pressed={mode === 'same'}
+              onClick={() => switchMode('same')}
             >
               Same network
             </button>
@@ -674,10 +681,7 @@ export function Swap() {
               className={mode === 'cross' ? 'active' : ''}
               data-testid="swap-cross-mode"
               aria-pressed={mode === 'cross'}
-              onClick={() => {
-                if (mode !== 'cross') setWantText('');
-                setMode('cross');
-              }}
+              onClick={() => switchMode('cross')}
               disabled={otherEntities.length === 0}
             >
               Across networks

@@ -281,3 +281,20 @@ test(
     }
   },
 );
+
+test('Home opens each swap in the requested network mode', { tag: '@functional' }, async ({ page }) => {
+  await enterStack(page);
+  await page.getByTestId('mode-pro').click();
+  await page.getByRole('button', { name: 'Cross-Chain Swap', exact: true }).click();
+  const screen = page.getByTestId('swap-screen');
+  await expect(screen).toHaveAttribute('data-route-mode', 'cross');
+  await expect(page.getByTestId('swap-cross-mode')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('Your other account', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Same network', exact: true }).click();
+  await expect(screen).toHaveAttribute('data-route-mode', 'same');
+  await expect(page.getByText('Your other account', { exact: true })).toBeHidden();
+  await page.getByTestId('back').click();
+  await page.getByTestId('home-swap').click();
+  await expect(screen).toHaveAttribute('data-route-mode', 'same');
+});

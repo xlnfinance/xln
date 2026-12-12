@@ -117,7 +117,7 @@ export function Home() {
               <button type="button" className="pro-flow-chip" onClick={() => navigate('/lend')}>
                 <Icon name="bank" size={14} /> Lending &amp; Savings
               </button>
-              <button type="button" className="pro-flow-chip" onClick={() => navigate('/swap')}>
+              <button type="button" className="pro-flow-chip" onClick={() => navigate('/swap?mode=cross')}>
                 <Icon name="swap" size={14} /> Cross-Chain Swap
               </button>
               <button type="button" className="pro-flow-chip" onClick={() => navigate('/sovereignty')}>
