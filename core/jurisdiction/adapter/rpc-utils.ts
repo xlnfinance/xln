@@ -1,6 +1,6 @@
 import { ethers } from 'ethers';
 import { firstUsableContractAddress } from '../machine/contract-address';
-import { RpcTransportUnavailableError, TRANSIENT_RPC_HTTP_STATUSES } from './kernel/failure';
+import { RpcTransportUnavailableError, TRANSIENT_RPC_HTTP_STATUSES } from '../../protocol/errors/j-adapter-failure';
 
 export type RpcBatchCall = {
   method: string;

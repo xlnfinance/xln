@@ -83,7 +83,7 @@ for (const shortfall of [false, true])
         const tokenLanes = page.locator('[data-testid^="account-lane-"]');
         await expect(page.getByRole('status').filter({ hasText: 'Dispute start queued' })).toHaveCount(1, WAIT);
         const unusedLanes = page.getByTestId('account-unused-lanes');
-        if (await unusedLanes.isVisible() && await unusedLanes.getAttribute('data-open') === 'no') await unusedLanes.click();
+        if (await unusedLanes.isVisible()) await unusedLanes.click();
         await expect(page.getByTestId('account-lane-USDC')).toBeVisible();
         await expect(tokenLanes.getByRole('status')).toHaveCount(0);
         await broadcast(page, 'Dispute start');

@@ -11,7 +11,9 @@ import { join, normalize, resolve } from 'node:path';
 export const FILM = resolve(import.meta.dirname, '..');
 export const REPO = resolve(FILM, '../..');
 
-const SERVED = ['/design/film/', '/docs/ru/xln-core-manual/fonts/'];
+const SERVED = ['/design/film/'];
+/** macOS's own serif, read in place: New York is not exposed to Chromium by name. */
+const SYSTEM_FONTS = { '/system-fonts/NewYork.ttf': '/System/Library/Fonts/NewYork.ttf', '/system-fonts/NewYorkItalic.ttf': '/System/Library/Fonts/NewYorkItalic.ttf' };
 const PAGE = '/design/film/film.html?lang=en';
 const PREVIEW_PORT = 4780;
 
@@ -23,6 +25,7 @@ export const serve = (port = 0) =>
     fetch: request => {
       const path = normalize(decodeURIComponent(new URL(request.url).pathname));
       if (path === '/') return Response.redirect(PAGE, 302);
+      if (SYSTEM_FONTS[path]) return new Response(Bun.file(SYSTEM_FONTS[path]), { headers: { 'cache-control': 'no-store' } });
       const file = join(REPO, path);
       if (!SERVED.some(prefix => path.startsWith(prefix)) || !existsSync(file)) return new Response('not found', { status: 404 });
       return new Response(Bun.file(file), { headers: { 'cache-control': 'no-store' } });

@@ -284,7 +284,10 @@ let completed = 0;
 
 await new Promise<void>((resolve, reject) => {
   let settled = false;
-  const terminate = (): Promise<void> => Promise.all(pool.map(worker => worker.terminate())).then(() => undefined);
+  const terminate = (): Promise<void> => Promise.all(pool.map(worker => {
+    try { worker.postMessage({ type: 'wipe' }); } catch {}
+    return worker.terminate();
+  })).then(() => undefined);
   const fail = (error: unknown): void => {
     if (settled) return;
     settled = true;
@@ -297,8 +300,6 @@ await new Promise<void>((resolve, reject) => {
     if (nextShard >= shardCount) return;
     worker.postMessage({
       specId: BRAINVAULT_V1_SPEC_ID,
-      name,
-      passphrase,
       shardIndex: nextShard++,
       shardCount,
       shardMemoryKb,
@@ -306,8 +307,15 @@ await new Promise<void>((resolve, reject) => {
     });
   };
 
+  const workerData = {
+    specId: BRAINVAULT_V1_SPEC_ID,
+    name,
+    passphrase,
+    shardMemoryKb,
+    algId: kdfAlgId,
+  };
   for (let index = 0; index < workers; index += 1) {
-    const worker = new Worker(workerPath);
+    const worker = new Worker(workerPath, { workerData });
     pool.push(worker);
     worker.on('error', fail);
     worker.on('exit', code => {

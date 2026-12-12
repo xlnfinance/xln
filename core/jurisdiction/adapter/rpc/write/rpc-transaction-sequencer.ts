@@ -1,6 +1,6 @@
 import { Transaction, type Provider, type Signer } from 'ethers';
 import { rpcLog } from '../../rpc-public';
-import { JBroadcastReceiptError } from '../../kernel/failure';
+import { JBroadcastReceiptError } from '../../../../protocol/errors/j-adapter-failure';
 import { isNonceSyncError, type FeeOverrides, type RpcReceipt } from '../rpc-boundary';
 
 type TransactionSequencerConfig = {

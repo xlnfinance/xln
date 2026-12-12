@@ -2,6 +2,7 @@
   import WalletPasswordForm from './WalletPasswordForm.svelte';
   import { explainWalletError } from '#lib/utils/ui/walletError.ts';
   import { hasPasswordVault, removePasswordVault, savePasswordVault } from '#lib/security/passwordVault.ts';
+  import { hashToAvatar } from '@xln/core/presentation/identity-display';
   let passwordSetupRuntimeId: string | null = null;
   let pendingPasswordOpen: (() => Promise<boolean>) | null = null;
   let temporaryPasswordVaultRuntimeId: string | null = null;
@@ -25,17 +26,18 @@
   import { writeRuntimeRecoveryDiscoveryStatus } from '#lib/utils/recovery/recoveryDiscoveryStatus.ts';
   import { buildRemoteRuntimeRecoveryPeerSources } from '#lib/utils/onboarding/remoteRuntimeRecovery.ts';
   import {
+    BRAINVAULT_DEFAULT_SHARDS,
     BRAINVAULT_V1,
+    BRAINVAULT_V1_CUSTOM_ALG_ID,
     BRAINVAULT_V1_SPEC_ID,
-    bytesToHex,
-    combineShards,
+    combineShardsWithParams,
     deriveEthereumAddress,
     deriveKey,
     entropyToMnemonic,
     factorForShardCount,
-    getShardCount,
-    hexToBytes,
   } from '@xln/brainvault/core';
+  import { shardRequestFingerprint } from '@xln/brainvault/core/primitives/spec';
+  import { acceptShard, createShardSlots, finalizeShards } from '@xln/brainvault/native/shard-collector';
   import { assertDemoNetwork, DEMO_ACCOUNTS } from '#lib/config/demo-accounts.ts';
   import { fetchJurisdictions } from '#lib/stores/vault/vault-bootstrap.ts';
   import { listDefaultJurisdictionImports } from '#lib/stores/vault/vault-helpers.ts';
@@ -58,7 +60,7 @@
     formatMemoryLabel,
     formatRuntimeDurationRounded,
     countMnemonicWords,
-    generateBase58Secret,
+    generateRandomBase58Secret,
     hasSupportedMnemonicWordCount,
     normalizeMnemonicPhrase,
     normalizeBrainVaultShardTimeSample,
@@ -88,11 +90,10 @@
   }
 
   function suggestPassphrase(): void {
-    // Generate 10 Base58 chars = ~58.5 bits of entropy (log2(58^10))
-    const buf = new Uint8Array(10);
-    crypto.getRandomValues(buf);
-    passphrase = generateBase58Secret(buf);
-    showPassphrase = true; // Auto-show since it's random/public anyway
+    // 12 unbiased Base58 chars (~70.3 bits) — short enough to type comfortably,
+    // while memory-hard BrainVault Argon2id shards carry the offline brute-force cost.
+    passphrase = generateRandomBase58Secret(12);
+    showPassphrase = true; // Auto-show so the user can record or memorize their newly generated secret
   }
 
   function disableTextareaAutocorrect(node: HTMLTextAreaElement): void {
@@ -123,6 +124,9 @@
     passphrase: string;
     shardCount: number;
     factor: number;
+    multiplier: number;
+    shardMemoryKb: number;
+    algId: string;
   }>;
 
   let inputMode: InputMode = 'brainvault';
@@ -193,7 +197,9 @@
   let passphrase = '';
   let mnemonicInput = ''; // For mnemonic mode
   let showPassphrase = false;
-  let shardInput = 3; // Can be 1-5 (factor) or 6+ (custom shards)
+  let selectedShards: number = BRAINVAULT_DEFAULT_SHARDS;
+  let customShardMode = false;
+  let multiplier = 1;
   let rehearsalEnabled = false;
   let rehearsalMode: RecoveryRehearsalMode | null = null;
   let rehearsalExpectedAddress = '';
@@ -209,11 +215,17 @@
     ? `Native node · ${$runtimeControllerHandle.endpoint}`
     : 'This browser · WebAssembly';
 
-  // Compute actual shard count and factor from input (must match cli.ts derive() logic)
-  $: isValidShardInput = Number.isSafeInteger(shardInput) && shardInput >= 1 && shardInput <= 100_000;
-  $: isPreset = isValidShardInput && shardInput >= 1 && shardInput <= 5;
-  $: actualShardCount = !isValidShardInput ? 0 : isPreset ? getShardCount(shardInput) : shardInput;
-  $: factor = actualShardCount > 0 ? (isPreset ? shardInput : factorForShardCount(actualShardCount)) : 0;
+  // Exact V1 shard counts (1..1,000,000) and optional memory multiplier (1..7 browser, 1..64 node).
+  $: maxMultiplier = derivesBrainVaultOnNode ? 64 : 7;
+  $: isValidMultiplier = Number.isSafeInteger(multiplier) && multiplier >= 1 && multiplier <= maxMultiplier;
+  $: isValidShardInput =
+    Number.isSafeInteger(selectedShards) && selectedShards >= 1 && selectedShards <= 1_000_000 && isValidMultiplier;
+  $: activePreset = !customShardMode ? FACTOR_INFO.find((info) => info.shards === selectedShards) ?? null : null;
+  $: isPreset = activePreset !== null && multiplier === 1;
+  $: actualShardCount = isValidShardInput ? selectedShards : 0;
+  $: factor = actualShardCount > 0 ? factorForShardCount(actualShardCount) : 0;
+  $: effectiveMultiplier = isValidMultiplier ? multiplier : 1;
+  $: shardMemoryMb = (BRAINVAULT_V1.SHARD_MEMORY_KB * effectiveMultiplier) / 1024;
 
   type NavigatorWithDeviceMemory = Navigator & { deviceMemory?: number };
   const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '';
@@ -263,10 +275,10 @@
     localStorage.setItem(BRAINVAULT_WORKER_CAP_STORAGE_KEY, String(Math.max(1, Math.floor(cap))));
   }
 
-  const computeMaxWorkers = () => computeBrainVaultWorkerCap({
+  const computeMaxWorkers = (memoryMb = SHARD_MEMORY_MB) => computeBrainVaultWorkerCap({
     hardwareConcurrency: hardwareCores,
     deviceMemoryGB,
-    shardMemoryMB: SHARD_MEMORY_MB,
+    shardMemoryMB: memoryMb,
     isWebKit: isIOSFamilyWebKit,
     storedCap: readPersistedWorkerCap(),
   });
@@ -302,10 +314,10 @@
   }
 
   // Show actual active worker memory, not an optimistic target.
-  $: allocatedMemoryMB = activeWorkerCount * 256;
+  $: allocatedMemoryMB = activeWorkerCount * shardMemoryMb;
   let shardCount = 0;
   let shardsCompleted = 0;
-  let shardResults: Map<number, Uint8Array> = new Map();
+  let shardSlots: Array<Uint8Array | undefined> = [];
   const persistedShardTimeMs = readPersistedShardTime();
   let estimatedShardTimeMs = persistedShardTimeMs ?? 3000;
   let shardTimeMeasured = persistedShardTimeMs !== null;
@@ -314,7 +326,6 @@
 
   // Result state
   let mnemonic24 = '';
-  let devicePassphrase = '';
   let ethereumAddress = '';
   let entityId = ''; // bytes32 entity ID derived from address
   let creatingRuntime = false;
@@ -512,7 +523,6 @@
         const runtime = await vaultOperations.createRuntime(label, mnemonic24, {
           loginType: createLoginType,
           requiresOnboarding: createLoginType !== 'demo',
-          devicePassphrase: devicePassphrase || undefined,
           recoveryCandidate: options.recoveryCandidate,
           skipRecoveryRestore: !options.recoveryCandidate,
           unlockDurationMs: createLoginType === 'demo' ? null : unlockDurationMs,
@@ -540,8 +550,12 @@
 
   async function continuePasswordOpen(): Promise<void> {
     const open = pendingPasswordOpen;
+    const setupId = passwordSetupRuntimeId;
     pendingPasswordOpen = null;
     passwordSetupRuntimeId = null;
+    if (setupId && hasPasswordVault(setupId)) {
+      temporaryPasswordVaultRuntimeId = setupId;
+    }
     if (open) await open();
   }
 
@@ -602,18 +616,20 @@
   // ============================================================================
 
   // Compute work from measured device time, never from guessed password entropy.
-  $: factorInfo = isPreset
-    ? FACTOR_INFO[shardInput - 1]!
+  $: factorInfo = activePreset && multiplier === 1
+    ? activePreset
     : {
-        factor: 0,
+        id: 'custom',
+        factor,
         shards: actualShardCount,
-        tier: 'Custom',
+        tier: multiplier > 1 ? `Custom ×${multiplier}` : 'Custom',
+        doNotFund: actualShardCount <= 100,
       };
   $: workEstimate = actualShardCount > 0
     ? estimateBrainVaultWork(
         actualShardCount,
-        SHARD_MEMORY_MB,
-        estimatedShardTimeMs,
+        shardMemoryMb,
+        estimatedShardTimeMs * effectiveMultiplier,
         Math.max(1, Math.min(effectiveTargetWorkerCount, actualShardCount)),
       )
     : { recoveryMs: 0, totalMemoryWorkMb: 0 };
@@ -660,6 +676,9 @@
       workers.splice(index, 1);
     }
     detachWorkerHandlers(worker);
+    try {
+      worker.postMessage({ type: 'wipe', id: -1, data: {} });
+    } catch {}
     worker.terminate();
     syncWorkerCounts();
   }
@@ -698,7 +717,7 @@
   }
 
   function requeueShard(shardIndex: number, message: string): boolean {
-    if (shardResults.has(shardIndex)) return true;
+    if (shardSlots[shardIndex] !== undefined) return true;
     const attempts = (shardRetryCounts.get(shardIndex) ?? 0) + 1;
     shardRetryCounts.set(shardIndex, attempts);
     if (attempts > 3) {
@@ -729,15 +748,13 @@
   }
 
   function wipeShardResults(): void {
-    for (const shard of shardResults.values()) shard.fill(0);
-    shardResults.clear();
-    shardResults = new Map();
+    for (const shard of shardSlots) shard?.fill(0);
+    shardSlots = [];
   }
 
   function clearDerivedWalletMaterial(): void {
     derivationRun = null;
     mnemonic24 = '';
-    devicePassphrase = '';
     ethereumAddress = '';
     entityId = '';
     wipeShardResults();
@@ -798,13 +815,15 @@
     derivationError = '';
   }
 
-  function selectPresetFactor(nextFactor: number): void {
-    shardInput = nextFactor;
+  function selectPresetShards(nextShards: number): void {
+    customShardMode = false;
+    selectedShards = nextShards;
+    multiplier = 1;
     showAdvanced = false;
   }
 
   function selectCustomFactor(): void {
-    if (isPreset) shardInput = 6;
+    customShardMode = true;
   }
 
   function handleWorkerFailure(worker: Worker, err: unknown): void {
@@ -861,7 +880,7 @@
           logRuntimeCreationDiagnostic('BrainVault worker returned invalid probe timing', data?.estimatedShardTimeMs);
         }
       } else if (type === 'shard_complete') {
-        void handleShardComplete(worker, data?.shardIndex, data?.resultHex, data?.elapsedMs)
+        void handleShardComplete(worker, data)
           .catch((err) => failDerivation(workerErrorMessage(err)));
       } else if (type === 'error') {
         const error = data?.message ?? 'Worker failed';
@@ -920,18 +939,25 @@
 
     // === BRAINVAULT MODE: Full argon2 derivation ===
     if (!isValidShardInput || actualShardCount < 1 || factor < 1) {
-      derivationError = 'Choose a whole shard count between 1 and 100,000.';
+      derivationError = `Choose a whole shard count between 1 and 1,000,000 and multiplier 1–${maxMultiplier}.`;
       return;
     }
+    const runMultiplier = effectiveMultiplier;
+    const shardMemoryKb = BRAINVAULT_V1.SHARD_MEMORY_KB * runMultiplier;
+    const algId = runMultiplier === 1 ? BRAINVAULT_V1.ALG_ID : BRAINVAULT_V1_CUSTOM_ALG_ID;
     const run = Object.freeze({
       name,
       passphrase,
       shardCount: actualShardCount,
       factor,
+      multiplier: runMultiplier,
+      shardMemoryKb,
+      algId,
     }) satisfies BrainVaultDerivationRun;
     derivationRun = run;
     nodeDerivationResult = null;
     shardCount = run.shardCount;
+    maxWorkers = computeMaxWorkers(shardMemoryKb / 1024);
     const initialUsableCap = Math.max(1, Math.min(maxWorkers, shardCount));
     let initialWorkers = Math.min(effectiveTargetWorkerCount, initialUsableCap);
     activeWorkerCount = initialWorkers;
@@ -943,6 +969,7 @@
     shardRetryCounts.clear();
     shardsCompleted = 0;
     wipeShardResults();
+    shardSlots = createShardSlots(run.shardCount);
 
     if (derivesBrainVaultOnNode) {
       await startNodeDerivation(run);
@@ -977,7 +1004,17 @@
             });
           });
 
-          worker.postMessage({ type: 'init', id: i });
+          worker.postMessage({
+            type: 'init',
+            id: i,
+            data: {
+              name: run.name,
+              passphrase: run.passphrase,
+              shardCount: run.shardCount,
+              shardMemoryKb: run.shardMemoryKb,
+              algId: run.algId,
+            },
+          });
           workerPromises.push(initPromise);
         }
 
@@ -1051,7 +1088,9 @@
         specId: BRAINVAULT_V1_SPEC_ID,
         name: run.name,
         passphrase: run.passphrase,
-        shardInput,
+        shardInput: run.shardCount >= 6 ? run.shardCount : run.factor,
+        shardCount: run.shardCount,
+        ...(run.multiplier > 1 ? { multiplier: run.multiplier } : {}),
         // Ask for the node maximum; the node clamps this against its own CPU
         // and RAM. Browser hardwareConcurrency must not throttle a remote host.
         workers: 256,
@@ -1122,10 +1161,10 @@
     const run = derivationRun;
     if (!run) throw new Error('BRAINVAULT_DERIVATION_RUN_MISSING');
     if (isWorkerDraining(worker)) return;
-    while (nextShardToDispatch < shardCount && shardResults.has(nextShardToDispatch)) {
+    while (nextShardToDispatch < shardCount && shardSlots[nextShardToDispatch] !== undefined) {
       nextShardToDispatch++;
     }
-    while (retryShardQueue.length > 0 && shardResults.has(retryShardQueue[0]!)) {
+    while (retryShardQueue.length > 0 && shardSlots[retryShardQueue[0]!] !== undefined) {
       retryShardQueue.shift();
     }
     if (retryShardQueue.length === 0 && nextShardToDispatch >= shardCount) return;
@@ -1137,42 +1176,43 @@
     worker.postMessage({
       type: 'derive_shard',
       id: shardIndex,
-      data: {
-        name: run.name,
-        passphrase: run.passphrase,
-        shardIndex,
-        shardCount: run.shardCount,
-      }
+      data: { shardIndex },
     });
   }
 
-  async function handleShardComplete(worker: Worker, shardIndex: unknown, resultHex: unknown, elapsedMs: unknown) {
+  async function handleShardComplete(worker: Worker, payload: Record<string, unknown> | undefined) {
+    const run = derivationRun;
+    if (!run) throw new Error('BRAINVAULT_DERIVATION_RUN_MISSING');
+    const shardIndex = payload?.['shardIndex'];
+    const elapsedMs = payload?.['elapsedMs'];
     const activeShard = workerActiveShard.get(worker);
-    if (!Number.isSafeInteger(shardIndex) || Number(shardIndex) < 0 || Number(shardIndex) >= shardCount) {
-      throw new Error(`BRAINVAULT_WORKER_SHARD_INDEX_INVALID:${String(shardIndex)}`);
-    }
     if (activeShard !== shardIndex) {
       throw new Error(`BRAINVAULT_WORKER_SHARD_MISMATCH:${String(activeShard)}:${String(shardIndex)}`);
     }
-    if (typeof resultHex !== 'string' || resultHex.length !== BRAINVAULT_V1.SHARD_OUTPUT_BYTES * 2) {
-      throw new Error(`BRAINVAULT_WORKER_RESULT_INVALID:${typeof resultHex === 'string' ? resultHex.length : typeof resultHex}`);
-    }
-    const measuredShardTimeMs = normalizeBrainVaultShardTimeSample(elapsedMs);
-    const validatedShardIndex = Number(shardIndex);
+    acceptShard(
+      shardSlots,
+      {
+        specId: payload?.['specId'],
+        shardIndex,
+        requestId: payload?.['requestId'],
+        result: payload?.['resultHex'],
+      },
+      BRAINVAULT_V1_SPEC_ID,
+      BRAINVAULT_V1.SHARD_OUTPUT_BYTES,
+      (index) => shardRequestFingerprint(index, run.shardCount, run.algId, run.shardMemoryKb),
+    );
+    const measuredShardTimeMs = normalizeBrainVaultShardTimeSample(
+      typeof elapsedMs === 'number' && run.multiplier > 1 ? elapsedMs / run.multiplier : elapsedMs,
+    );
     clearWorkerShardWatchdog(worker);
     workerActiveShard.delete(worker);
-    if (shardResults.has(validatedShardIndex)) {
-      throw new Error(`BRAINVAULT_WORKER_DUPLICATE_SHARD:${validatedShardIndex}`);
-    }
-
-    shardResults.set(validatedShardIndex, hexToBytes(resultHex));
-    shardsCompleted = shardResults.size;
+    shardsCompleted += 1;
 
     // Timing is telemetry: invalid or extreme samples must never discard valid Argon2 output.
     if (measuredShardTimeMs === null) {
       logRuntimeCreationDiagnostic('BrainVault worker returned invalid shard timing', { shardIndex, elapsedMs });
     } else {
-      if (measuredShardTimeMs !== elapsedMs) {
+      if (measuredShardTimeMs !== elapsedMs && run.multiplier === 1) {
         logRuntimeCreationDiagnostic('BrainVault worker shard timing was clamped', {
           shardIndex,
           elapsedMs,
@@ -1189,7 +1229,7 @@
     }
 
     // Check if all done
-    if (!finalizeInProgress && shardResults.size >= shardCount) {
+    if (!finalizeInProgress && shardsCompleted >= shardCount) {
       finalizeInProgress = true;
       try {
         await finalizeDeriv();
@@ -1203,28 +1243,24 @@
   async function finalizeDeriv() {
     const run = derivationRun;
     if (!run) throw new Error('BRAINVAULT_DERIVATION_RUN_MISSING');
-    const runShardResults = shardResults;
+    const runShardSlots = shardSlots;
     const isCurrentRun = (): boolean => isCurrentDerivationRun(run);
     const wipeRunShards = (): void => {
-      for (const shard of runShardResults.values()) shard.fill(0);
-      runShardResults.clear();
-      if (shardResults === runShardResults) shardResults = new Map();
+      for (const shard of runShardSlots) shard?.fill(0);
+      runShardSlots.fill(undefined);
+      if (shardSlots === runShardSlots) shardSlots = [];
     };
     terminateWorkers();
 
-    // Collect results in order
-    const orderedResults: Uint8Array[] = [];
-    for (let i = 0; i < run.shardCount; i++) {
-      const shard = runShardResults.get(i);
-      if (!shard) throw new Error(`Missing shard ${i}`);
-      orderedResults.push(shard);
-    }
+    const orderedResults = finalizeShards(runShardSlots);
 
     let masterKey: Uint8Array | null = null;
     let entropy: Uint8Array | null = null;
-    let deviceKey: Uint8Array | null = null;
     try {
-      masterKey = await combineShards(orderedResults, run.factor);
+      masterKey = await combineShardsWithParams(orderedResults, run.factor, {
+        algId: run.algId,
+        shardMemoryKb: run.shardMemoryKb,
+      });
       if (!isCurrentRun()) return;
       wipeRunShards();
 
@@ -1233,13 +1269,13 @@
       const nextMnemonic24 = await entropyToMnemonic(entropy);
       if (!isCurrentRun()) return;
 
-      deviceKey = await deriveKey(masterKey, 'bip39/passphrase/v1.0', 32);
-      if (!isCurrentRun()) return;
-      const nextDevicePassphrase = bytesToHex(deviceKey);
-
       const nextEthereumAddress = await deriveEthereumAddress(nextMnemonic24);
       if (!isCurrentRun()) return;
       const nextEntityId = generateLazyEntityIdPreview([nextEthereumAddress], 1n);
+
+      // Intentional owner design: public addresses are protected globally by full BrainVault
+      // shards, while this trusted device caches the wallet under Argon2id (64 MiB, t=3)
+      // for fast daily unlock without tying sovereignty to centralized passkey providers.
       let enrolledPasswordHere = false;
       const shouldSavePassword = !unlockRuntimeId || nextEthereumAddress.toLowerCase() === unlockRuntimeId.toLowerCase();
       if (shouldSavePassword && !hasPasswordVault(nextEthereumAddress)) {
@@ -1256,7 +1292,6 @@
       // while a WebCrypto promise is pending; partial global writes here would
       // otherwise resurrect the cancelled wallet or erase the new one.
       mnemonic24 = nextMnemonic24;
-      devicePassphrase = nextDevicePassphrase;
       ethereumAddress = nextEthereumAddress;
       entityId = nextEntityId;
       temporaryPasswordVaultRuntimeId = enrolledPasswordHere ? nextEthereumAddress : null;
@@ -1287,7 +1322,6 @@
     } finally {
       masterKey?.fill(0);
       entropy?.fill(0);
-      deviceKey?.fill(0);
       for (const shard of orderedResults) shard.fill(0);
       wipeRunShards();
       if (derivationRun === run) {
@@ -1301,6 +1335,9 @@
     for (const worker of workers) {
       clearWorkerShardWatchdog(worker);
       detachWorkerHandlers(worker);
+      try {
+        worker?.postMessage({ type: 'wipe', id: -1, data: {} });
+      } catch {}
       worker?.terminate();
     }
     workers = [];
@@ -1312,7 +1349,8 @@
 
   // Dynamic worker scaling based on user slider
   async function adjustWorkers() {
-    if (phase !== 'deriving') return;
+    const run = derivationRun;
+    if (phase !== 'deriving' || !run) return;
 
     const currentCount = activeWorkerCount;
     const target = Math.min(effectiveTargetWorkerCount, usableWorkerCap);
@@ -1340,7 +1378,17 @@
           },
         });
 
-        worker.postMessage({ type: 'init', id: currentTotal + i });
+        worker.postMessage({
+          type: 'init',
+          id: currentTotal + i,
+          data: {
+            name: run.name,
+            passphrase: run.passphrase,
+            shardCount: run.shardCount,
+            shardMemoryKb: run.shardMemoryKb,
+            algId: run.algId,
+          },
+        });
       }
     }
     syncWorkerCounts();
@@ -1658,10 +1706,10 @@
                 <button
                   type="button"
                   class="factor-btn"
-                  class:selected={shardInput === info.factor}
-                  on:click={() => selectPresetFactor(info.factor)}
+                  class:selected={!customShardMode && selectedShards === info.shards && multiplier === 1}
+                  on:click={() => selectPresetShards(info.shards)}
                 >
-                  <span class="factor-num">{info.factor}</span>
+                  <span class="factor-num">{info.shards.toLocaleString()}</span>
                   <span class="factor-tier">{info.tier}</span>
                 </button>
               {/each}
@@ -1676,17 +1724,33 @@
               </button>
             </div>
 
-            {#if !isPreset}
+            {#if factorInfo.doNotFund}
+              <p class="warning-text" role="note">
+                Testing work factor ({actualShardCount.toLocaleString()} {actualShardCount === 1 ? 'shard' : 'shards'}) — DO NOT FUND with real value. Use Standard (10,000 shards) or higher.
+              </p>
+            {/if}
+
+            {#if customShardMode || !isPreset}
               <div class="custom-shard-input">
                 <input
                   type="number"
                   id="shards"
-                  min="6"
-                  max="100000"
-                  bind:value={shardInput}
-                  placeholder="6"
+                  min="1"
+                  max="1000000"
+                  bind:value={selectedShards}
+                  placeholder="10000"
                 />
                 <span class="custom-label">shards</span>
+                <input
+                  type="number"
+                  id="multiplier"
+                  min="1"
+                  max={maxMultiplier}
+                  bind:value={multiplier}
+                  placeholder="1"
+                  aria-label="Memory multiplier"
+                />
+                <span class="custom-label">×256 MiB</span>
               </div>
             {/if}
 
@@ -1700,7 +1764,7 @@
                 </div>
                 <div>
                   <span>Every password guess</span>
-                  <strong>{actualShardCount.toLocaleString()} × {SHARD_MEMORY_MB} MB</strong>
+                  <strong>{actualShardCount.toLocaleString()} × {shardMemoryMb} MB</strong>
                   <small>{formatMemoryLabel(workEstimate.totalMemoryWorkMb)} total memory-work</small>
                 </div>
               </div>
@@ -1949,10 +2013,19 @@
     {#if phase === 'node-ready' && nodeDerivationResult}
       <div class="glass-card input-section node-ready-card" data-testid="brainvault-node-ready">
         <div class="wallet-create-title">
-          <div>
-            <span class="section-eyebrow">Installed on trusted node</span>
-            <h2>BrainVault signer is ready</h2>
-            <p>The node owns the key. This browser currently holds only the public receipt.</p>
+          <div style="display: flex; align-items: center; gap: 12px;">
+            <img
+              src={hashToAvatar(nodeDerivationResult.ethereumAddress, 44)}
+              alt=""
+              width="44"
+              height="44"
+              style="border-radius: 10px; flex-shrink: 0;"
+            />
+            <div>
+              <span class="section-eyebrow">Installed on trusted node</span>
+              <h2>BrainVault signer is ready</h2>
+              <p>The node owns the key. This browser currently holds only the public receipt.</p>
+            </div>
           </div>
         </div>
 
@@ -1985,9 +2058,20 @@
     {#if phase === 'recovery'}
       <div class="glass-card input-section recovery-decision-card">
         <div class="wallet-create-title">
-          <div>
-            <h2>Restore wallet</h2>
-            <p>Seed resolved for {shortRuntimeId(recoveryRuntimeId)}. Checking encrypted backups before any new runtime is created.</p>
+          <div style="display: flex; align-items: center; gap: 12px;">
+            {#if recoveryRuntimeId}
+              <img
+                src={hashToAvatar(recoveryRuntimeId, 44)}
+                alt=""
+                width="44"
+                height="44"
+                style="border-radius: 10px; flex-shrink: 0;"
+              />
+            {/if}
+            <div>
+              <h2>Restore wallet</h2>
+              <p>Seed resolved for {shortRuntimeId(recoveryRuntimeId)}. Checking encrypted backups before any new runtime is created.</p>
+            </div>
           </div>
           <button
             type="button"

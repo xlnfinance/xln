@@ -3,7 +3,7 @@ import {
   requireBoundaryInteger,
   requireBoundaryRecord,
   requireExactBoundaryKeys,
-} from '../../../../protocol/boundary/boundary-primitives';
+} from '../../../../protocol/boundary-validation';
 import { serializeTaggedJson } from '../../../../protocol/serialization';
 import { getControlBodyErrorStatus } from './auth';
 import type { parseTaggedControlBody } from './auth';

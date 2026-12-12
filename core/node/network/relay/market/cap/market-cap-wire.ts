@@ -1,3 +1,4 @@
+import { CodedError } from '../../../../../protocol/errors/coded-error';
 import {
   requireBoundaryInteger,
   requireBoundaryRecord,
@@ -110,9 +111,12 @@ export const decodeMarketCapTokens = (value: unknown): MarketCapToken[] => {
 };
 
 export const decodeMarketCapQuery = (params: URLSearchParams): MarketCapQuery => {
+  const invalidQuery = (message: string): never => {
+    throw new CodedError('MARKET_CAP_QUERY_INVALID', message);
+  };
   const allowedKeys = new Set(['status', 'role', 'jurisdiction', 'kind', 'sector', 'sort', 'direction', 'limit', 'q']);
   for (const key of params.keys()) {
-    if (!allowedKeys.has(key) || params.getAll(key).length !== 1) throw new Error('MARKET_CAP_QUERY_FIELDS_INVALID');
+    if (!allowedKeys.has(key) || params.getAll(key).length !== 1) invalidQuery('MARKET_CAP_QUERY_FIELDS_INVALID');
   }
   const statusRaw = params.get('status') ?? 'all';
   const roleRaw = params.get('role') ?? 'all';
@@ -121,25 +125,28 @@ export const decodeMarketCapQuery = (params: URLSearchParams): MarketCapQuery =>
   const sectorRaw = params.get('sector') ?? 'all';
   const sortRaw = params.get('sort') ?? 'valuation';
   const directionRaw = params.get('direction') ?? 'desc';
-  if (!['all', 'fresh', 'stale', 'no-price'].includes(statusRaw)) throw new Error('MARKET_CAP_QUERY_STATUS_INVALID');
-  if (!['all', 'hub', 'non-hub'].includes(roleRaw)) throw new Error('MARKET_CAP_QUERY_ROLE_INVALID');
+  if (!['all', 'fresh', 'stale', 'no-price'].includes(statusRaw)) invalidQuery('MARKET_CAP_QUERY_STATUS_INVALID');
+  if (!['all', 'hub', 'non-hub'].includes(roleRaw)) invalidQuery('MARKET_CAP_QUERY_ROLE_INVALID');
   if (jurisdictionRaw !== 'all' && (!isJurisdictionStackRef(jurisdictionRaw) || jurisdictionRaw.toLowerCase() !== jurisdictionRaw)) {
-    throw new Error('MARKET_CAP_QUERY_JURISDICTION_INVALID');
+    invalidQuery('MARKET_CAP_QUERY_JURISDICTION_INVALID');
   }
   if (!['all', 'unclassified', ...PROFILE_ENTITY_KINDS].includes(kindRaw as ProfileEntityKind)) {
-    throw new Error('MARKET_CAP_QUERY_KIND_INVALID');
+    invalidQuery('MARKET_CAP_QUERY_KIND_INVALID');
   }
   if (!['all', 'unclassified', ...PROFILE_ENTITY_SECTORS].includes(sectorRaw as ProfileEntitySector)) {
-    throw new Error('MARKET_CAP_QUERY_SECTOR_INVALID');
+    invalidQuery('MARKET_CAP_QUERY_SECTOR_INVALID');
   }
-  if (!['valuation', 'control', 'dividend', 'number', 'name', 'recent'].includes(sortRaw)) throw new Error('MARKET_CAP_QUERY_SORT_INVALID');
-  if (directionRaw !== 'asc' && directionRaw !== 'desc') throw new Error('MARKET_CAP_QUERY_DIRECTION_INVALID');
+  if (!['valuation', 'control', 'dividend', 'number', 'name', 'recent'].includes(sortRaw)) invalidQuery('MARKET_CAP_QUERY_SORT_INVALID');
+  const direction: MarketCapDirection =
+    directionRaw === 'asc' || directionRaw === 'desc'
+      ? directionRaw
+      : invalidQuery('MARKET_CAP_QUERY_DIRECTION_INVALID');
   const limitRaw = params.get('limit') ?? '100';
-  if (!/^[1-9]\d*$/.test(limitRaw)) throw new Error('MARKET_CAP_QUERY_LIMIT_INVALID');
+  if (!/^[1-9]\d*$/.test(limitRaw)) invalidQuery('MARKET_CAP_QUERY_LIMIT_INVALID');
   const limit = Number(limitRaw);
-  if (!Number.isSafeInteger(limit) || limit > 100) throw new Error('MARKET_CAP_QUERY_LIMIT_INVALID');
+  if (!Number.isSafeInteger(limit) || limit > 100) invalidQuery('MARKET_CAP_QUERY_LIMIT_INVALID');
   const query = (params.get('q') ?? '').trim().toLowerCase();
-  if (query.length > 100) throw new Error('MARKET_CAP_QUERY_TEXT_INVALID');
+  if (query.length > 100) invalidQuery('MARKET_CAP_QUERY_TEXT_INVALID');
   return {
     status: statusRaw as MarketCapQuery['status'],
     role: roleRaw as MarketCapRole,
@@ -147,7 +154,7 @@ export const decodeMarketCapQuery = (params: URLSearchParams): MarketCapQuery =>
     entityKind: kindRaw as MarketCapQuery['entityKind'],
     sector: sectorRaw as MarketCapQuery['sector'],
     sort: sortRaw as MarketCapSort,
-    direction: directionRaw,
+    direction,
     limit,
     query,
   };

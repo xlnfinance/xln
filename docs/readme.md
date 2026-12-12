@@ -1,94 +1,76 @@
 # xln documentation
 
-This is the canonical documentation index. Architecture, security evidence,
-and launch status are separate surfaces and should be assessed independently.
+Documentation index for Unified Financial Theory (UFT) and the xln state-machine implementation. Every entry below maps directly to a live catalog document; dated release receipts and byte-specific audit snapshots live separately in the evidence archive.
 
-## New to xln
+```mermaid
+flowchart LR
+  J["Jurisdiction (J)<br/>Depository · Court · EntityRegistry"] <-->|"Batched net rebalance and disputes"| E["Entity (E)<br/>Hanko quorums · Pay / Order / Lend Books"]
+  E <-->|"Off-chain bilateral frames (0 gas)"| A["Account (A)<br/>Locked collateral C + bounded credit L"]
+```
 
-1. [intro.md](intro.md) — J/E/A, the 2050 MML goal and three account protections
-2. [core/10_UFT.md](core/10_UFT.md) — Unified Financial Theory and its implementation
-3. [constraints.md](constraints.md) — design constraints behind provable finance
-4. [core/12_invariant.md](core/12_invariant.md) — the RCPAN invariant
-5. [core/rjea-architecture.md](core/rjea-architecture.md) — canonical Runtime → Entity → Account → Jurisdiction cascade
+---
 
-## Russian publications
+## Start here
 
-- [ru/readme.md](ru/readme.md) - Russian manuals and publication sources
-- [Core technical manual (PDF)](ru/output/pdf/xln-core-technical-manual.pdf) - 28 pages and 40 diagrams
+1. [intro.md](intro.md) — Five-minute overview of J / E / A, Reserve–Credit Accounts, and the 2050 MML goal
+2. [core/uft.md](core/uft.md) — Unified Financial Theory: J / E / A decomposition, mechanism tradeoffs, governance, and limits of proof
+3. [core/jea-machines.md](core/jea-machines.md) — Decomposition of central banks, RTGS (T2, Fedwire), CSDs (DTC), blockchains, hubs, and bilateral accounts
+4. [core/invariant.md](core/invariant.md) — Reserve–Credit Account invariant (RCPAN), unilateral `R2C`, wide-integer domains, and the Unilateral Exit Theorem
+5. [core/clauses-and-books.md](core/clauses-and-books.md) — Executable Clauses (`WideMath.fill`, `SwapFill`, `TermLoan`), Entity Books, dispute clocks, and taker optionality
+6. [core/rjea-architecture.md](core/rjea-architecture.md) — Deterministic `Runtime → Entity → Account → Jurisdiction` transition cascade
+7. [glossary.md](glossary.md) — Canonical term mapping (TradFi ↔ DeFi ↔ UFT) and RJEA replica/state vocabulary
+
+---
 
 ## Theory
 
-- [competitors.md](competitors.md) — architectural claims, limits and falsification
-- [research/provable-account-mechanisms.md](research/provable-account-mechanisms.md) — pinned Lightning, Raiden, Hydra, Interledger and generalized-account mechanisms compared with production xln
-- [research/btp-and-simplicity.md](research/btp-and-simplicity.md) — BTP versus the xln Account layer, and eight ranked simplicity/reliability ideas from Lightning, TigerBeetle, Mojaloop, Vector and Starlight
-- [research/channel-protocol-shapes.md](research/channel-protocol-shapes.md) — twelve channel and provable-account designs side by side with the xln Account, and the two protocol forks they suggest (one Hanko per frame, `account_reestablish`) with adversarial checks
-- [constraints.md](constraints.md)
-- [core/00_QA.md](core/00_QA.md)
-- [core/10_UFT.md](core/10_UFT.md)
-- [core/11_Jurisdiction_Machine.md](core/11_Jurisdiction_Machine.md)
-- [architecture/bilaterality.md](architecture/bilaterality.md)
-- [architecture/why-evm.md](architecture/why-evm.md)
+- [core/qa.md](core/qa.md) — Architectural questions and answers
+- [constraints.md](constraints.md) — Design constraints for local bilateral execution and programmable Jurisdictions
+- [competitors.md](competitors.md) — Mechanism comparison with rollups, validiums, payment channels, and Interledger
+- [architecture/bilaterality.md](architecture/bilaterality.md) — Independent bilateral state locality versus shared global ordering
+- [architecture/why-evm.md](architecture/why-evm.md) — Execution requirements for EVM and native TRON Jurisdictions
+- [research/provable-account-mechanisms.md](research/provable-account-mechanisms.md) — Byte-level comparison with Lightning, Raiden, Hydra, Sprites, Nitro, Perun, and Interledger
+- [research/btp-and-simplicity.md](research/btp-and-simplicity.md) — Interledger BTP comparison
+- [research/channel-protocol-shapes.md](research/channel-protocol-shapes.md) — Twelve channel protocol shapes compared with xln Accounts
+
+---
 
 ## Architecture
 
-- [core/rjea-architecture.md](core/rjea-architecture.md)
-- [architecture/contracts.md](architecture/contracts.md)
-- [architecture/hanko.md](architecture/hanko.md)
-- [architecture/reactive-network.html](architecture/reactive-network.html)
-- [merkle.md](merkle.md)
-- [protocol-codecs.md](protocol-codecs.md)
+- [architecture/contracts.md](architecture/contracts.md) — On-chain J-modules (`Depository`, `Court`, `EntityRegistry`, `ClauseEvaluator`, `DepositoryOps`, `BatchScratch`)
+- [architecture/hanko.md](architecture/hanko.md) — Recursive weighted Hanko quorum signatures and packed wire layout
+- [money-domain.md](money-domain.md) — `uint256`, `Int512`, and `Int768` wide-integer domain bounds
+- [merkle.md](merkle.md) — Incremental radix Merkle commitments over durable state rows
+- [protocol-codecs.md](protocol-codecs.md) — Deterministic wire and storage codecs
+- [parallel.md](parallel.md) — Logical Account sharding and worker-pool execution
+
+---
 
 ## Specifications
 
-- [implementation/payment-spec.md](implementation/payment-spec.md)
-- [consensus-invariants.md](consensus-invariants.md)
-- [custody.md](custody.md)
-- [rebalance.md](rebalance.md)
-- [lend.md](lend.md)
-- [recovery-watchtower-protocol.md](recovery-watchtower-protocol.md)
-- [watchtower-services.md](watchtower-services.md)
-- [fintech-type-safety-protocol.md](fintech-type-safety-protocol.md)
+- [implementation/payment-spec.md](implementation/payment-spec.md) — Routed Paybook transfers, HTLC locks, and onion envelopes
+- [hashladder-registry-spec.md](hashladder-registry-spec.md) — Single-shot base-16 `HashLadder` witness registry and `3,600 s` cross-Jurisdiction settlement
+- [rebalance.md](rebalance.md) — Bilateral `rebalance_policy`, prepaid `request_collateral` (`R → C`), `rebalance_refund`, and `C → R` settlement workspaces
+- [lend.md](lend.md) — Common-pool Lendbook savings, named credit facilities, and `TermLoan` integer interest accrual
+- [recovery-watchtower-protocol.md](recovery-watchtower-protocol.md) — BrainVault recovery bundles, blind encrypted backup, and non-custodial Watchtower rescue
+- [watchtower-services.md](watchtower-services.md) — Watchtower daemon surfaces, appointment sequence fences, and sweep/restore SLAs
+- [counterfactual-transformers.md](counterfactual-transformers.md) — `ClauseLab` compiler preview boundary and bounded dispute-gas admission
+
+---
 
 ## Runtime and client
 
-- [wallet-journey-plan.md](wallet-journey-plan.md) — new-UI walkthrough and existing-frontend financial E2E requirements
-- [radapter.md](radapter.md)
-- [runtime/jadapter.md](runtime/jadapter.md)
-- [debug.md](debug.md)
-- [debugging/consensus-debugging-guide.md](debugging/consensus-debugging-guide.md)
-- [e2e-debug-protocol.md](e2e-debug-protocol.md)
+- [runtime/overview.md](runtime/overview.md) and [runtime/jadapter.md](runtime/jadapter.md) — Runtime subsystem map and Jurisdiction observation/publication boundary
+- [wal.md](wal.md) — Normative storage graph, Patricia collections, authoritative Runtime WAL, and crash recovery
+- [radapter.md](radapter.md) and [external-wallet-state.md](external-wallet-state.md) — Wallet Runtime Bridge serving React (`/ui/`) and Svelte (`/app`)
 
-## Security
+---
 
-- [audit-protocol.md](audit-protocol.md) — canonical audit workflow
-- [security/](security/) — current security policy, required scans, and review briefs
-- [audit/advisor-scorecard.md](audit/advisor-scorecard.md) — evidence-based advisor history
+## Security, operations, and launch gates
 
-Security reports describe reviewed bytes and evidence freshness. Architecture
-claims require their own supporting arguments and evidence.
-
-## Operations
-
-- [deployment/deployment.md](deployment/deployment.md)
-- [deployment/ops-runbook.md](deployment/ops-runbook.md)
-- [testnet-flow-coverage.md](testnet-flow-coverage.md)
-
-## Release and launch status
-
-- [crisis-review-20261011.md](crisis-review-20261011.md) — six-month diagnosis, release blockers and development priorities
-- [improvement-loop.md](improvement-loop.md) — execution method and evidence coverage metric
-
-- [jea-continuation.md](jea-continuation.md) — September 30 implementation, verified E2E evidence and the next production boundary
-
-- [launch-design.md](launch-design.md#minimum-remaining-work--owner-alignment-2026-09-30) — minimum implementation tasks and accepted timing policy
-
-- [../todo.md](../todo.md) — active work and blockers
-- [status.md](status.md) — architectural context and historical operational status
-- [mainnet.md](mainnet.md) — real-user-fund release bar
-- [mainnet-acceptance-gate.md](mainnet-acceptance-gate.md) — executable acceptance loop
-- [releases/manifest.json](releases/manifest.json) — signed immutable release history
-
-Launch readiness is assessed separately from the architecture comparison in
-[competitors.md](competitors.md).
-
-**Last updated:** 2026-09-30
+- [consensus-invariants.md](consensus-invariants.md) — Normative bilateral consensus invariants (`byLeft`, asset admission, `HashLadder` authority, zero automatic credit)
+- [security/dispute-two-arguments-spec.md](security/dispute-two-arguments-spec.md) — Dual starter-argument dispute commitments and four-regime finalization floors
+- [security/frozen-core.md](security/frozen-core.md), [security/external-audit-brief.md](security/external-audit-brief.md), and [security-bounty.md](security-bounty.md) — Frozen-core verification, external audit brief, and Attack-the-Hub bounty scope
+- [fints.md](fints.md) and [fintech-type-safety-protocol.md](fintech-type-safety-protocol.md) — Normative TypeScript state-machine and boundary validation standards
+- [debug.md](debug.md) and [deployment/ops-runbook.md](deployment/ops-runbook.md) — Consensus frame diffing and production operations runbook
+- [status.md](status.md), [mainnet.md](mainnet.md), and [mainnet-acceptance-gate.md](mainnet-acceptance-gate.md) — Engineering status and binary mainnet acceptance criteria

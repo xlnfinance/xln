@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import { applyEntityTx } from '../../../entity/tx/apply';
 import { handleMintReserves } from '../../../entity/tx/handlers/j-batch/mint-reserves';
 import { handleR2R } from '../../../entity/tx/handlers/j-batch/r2r';
-import { cloneJBatch, initJBatch } from '../../../jurisdiction/machine/batch';
+import { getReserveCandidateIssue } from '../../../entity/tx/handlers/j-batch/j-batch-reserve-admission';
+import { cloneJBatch, initJBatch, simulateDraftBatchReserveAvailability } from '../../../jurisdiction/machine/batch';
+import { compactEntityCoreForRemote } from '../../../node/api/runtime-adapter/read/compact-view';
 import { createEmptyEnv } from '../../../runtime';
 import { hydrateEntityStateFromStorage } from '../../../node/storage/read/hydration';
 import { projectEntityCoreDoc } from '../../../node/storage/read/projections';
@@ -73,7 +75,7 @@ test('entity j-batch operation handler state transitions are unchanged', async (
   expect(readEntityFrameEventMessages(mintResult.newState).at(-1)).toContain('Jurisdiction unavailable for mint');
 });
 
-test('r2r admission treats open debt as senior to reserve', async () => {
+function makeDebtorState(): EntityState {
   const state = makeEntityState();
   const debt = {
     debtId: `${entityId}:1:0:1:0x01`,
@@ -96,6 +98,11 @@ test('r2r admission treats open debt as senior to reserve', async () => {
     lastEventType: 'DebtCreated',
   } satisfies DebtEntry;
   state.outDebtsByToken = new Map([[1, new Map([[debt.debtId, debt]])]]);
+  return state;
+}
+
+test('r2r admission treats open debt as senior to reserve', async () => {
+  const state = makeDebtorState();
   const tx = {
     type: 'r2r',
     data: { toEntityId: counterpartyId, tokenId: 1, amount: 60n },
@@ -104,6 +111,40 @@ test('r2r admission treats open debt as senior to reserve', async () => {
   await expect(handleR2R(state, tx)).rejects.toThrow(
     'Insufficient spendable reserve: have 50, need 60 token 1',
   );
+});
+
+test('restored draft admits a withdrawal after signed forgiveness and rejects an earlier R2R', () => {
+  const state = makeDebtorState();
+  state.jBatchState = initJBatch();
+  state.jBatchState.batch.settlements.push({
+    leftEntity: entityId, rightEntity: counterpartyId, diffs: [], nonce: 1, sig: '0x1234',
+    forgiveDebts: [{ leftIsDebtor: true, tokenId: 1, debtIndex: 0, createdSeq: 1n }],
+  });
+  const restored = hydrateEntityStateFromStorage({
+    core: projectEntityCoreDoc(state), accounts: new Map(), books: new Map(),
+  });
+  const candidate = { receivingEntity: counterpartyId, tokenId: 1, amount: 100n };
+  expect(getReserveCandidateIssue(restored, { ...candidate, type: 'reserveToExternalToken' })).toBeNull();
+  expect(getReserveCandidateIssue(restored, { ...candidate, type: 'reserveToReserve' }))
+    .toMatchObject({ opType: 'settlement', unresolvedDebtIndex: 0 });
+  expect(restored.outDebtsByToken).toEqual(state.outDebtsByToken);
+  expect(restored.jBatchState?.batch).toEqual(state.jBatchState.batch);
+});
+
+test('compact reserve preview retains all 51 and 64 collateral pairs through the contract limit', () => {
+  const state = makeEntityState();
+  state.jBatchState = initJBatch();
+  for (const count of [51, 64]) {
+    const pairs = Array.from({ length: count }, (_, i) => ({
+      entity: `0x${(i + 1).toString(16).padStart(64, '0')}`, amount: 1n,
+    }));
+    state.jBatchState.batch.reserveToCollateral = [{ receivingEntity: entityId, tokenId: 1, pairs }];
+    const compact = compactEntityCoreForRemote(projectEntityCoreDoc(state));
+    const batch = compact.jBatchState?.batch;
+    expect(batch?.reserveToCollateral[0]?.pairs).toEqual(pairs);
+    const projected = simulateDraftBatchReserveAvailability(entityId, state.reserves, batch, new Map());
+    expect(projected.reservesByToken.get(1)).toBe(100n - BigInt(count));
+  }
 });
 
 test('removed retired settlement commands cannot mutate the jurisdiction batch', async () => {

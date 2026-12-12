@@ -3,7 +3,6 @@ import type { AccountAnnotationContext } from '#lib/network3d/timeline/accountAn
 import type { Delta } from '@xln/core/node/api/public/runtime-module';
 import { createAccountBars } from '#lib/network3d/AccountBarRenderer.ts';
 import { toDerivedAccountData, type DerivedAccountData } from '#lib/network3d/derivedAccount.ts';
-import { getGraphThemeColors } from './graph3d-renderer';
 import type { GraphConnectionData, GraphEntityData, GraphEntityProfile, GraphXLNRuntime } from './graph3d-types';
 import { formatGraphMempoolTxLabel, type GraphAccountViewLike, type GraphReplicaLike } from './graph3d-helpers';
 
@@ -92,67 +91,11 @@ export function deriveGraphEntry(
   return toDerivedAccountData(runtime.deriveDelta(tokenDelta as never, isLeft));
 }
 
-function createMempoolBox(
-  borderColor: number,
-  mempoolTxs: unknown[],
-  pendingTxs: unknown[],
-  direction: THREE.Vector3,
-): THREE.Group {
-  const group = new THREE.Group();
-  const width = 1.6;
-  const height = 0.8;
-  const depth = 0.4;
-  const geometry = new THREE.BoxGeometry(width, height, depth);
-  group.add(
-    new THREE.Mesh(
-      geometry,
-      new THREE.MeshPhongMaterial({
-        color: borderColor,
-        emissive: new THREE.Color(borderColor).multiplyScalar(0.3),
-        transparent: true,
-        opacity: 0.2,
-        side: THREE.DoubleSide,
-        shininess: 60,
-        depthWrite: false,
-      }),
-    ),
-  );
-  group.add(
-    new THREE.LineSegments(
-      new THREE.EdgesGeometry(geometry),
-      new THREE.LineBasicMaterial({ color: borderColor, linewidth: 1, transparent: true, opacity: 0.6 }),
-    ),
-  );
-  const addTransactions = (transactions: unknown[], color: number, opacity: number, z: number) => {
-    transactions.slice(0, 2).forEach((_, index) => {
-      const cube = new THREE.Mesh(
-        new THREE.BoxGeometry(0.18, 0.18, 0.18),
-        new THREE.MeshLambertMaterial({
-          color,
-          transparent: true,
-          opacity,
-          emissive: color === 0x888888 ? 0x444444 : 0x0088cc,
-          emissiveIntensity: color === 0x888888 ? 0.3 : 0.7,
-        }),
-      );
-      cube.position.set(index === 0 ? -0.175 : 0.175, 0, z);
-      group.add(cube);
-    });
-  };
-  addTransactions(mempoolTxs, 0x888888, 0.7, -depth / 3);
-  addTransactions(pendingTxs, 0x00ccff, 0.95, depth / 6);
-  const quaternion = new THREE.Quaternion();
-  quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), direction);
-  group.quaternion.copy(quaternion);
-  return group;
-}
-
 /**
- * One box per OBSERVED account side. The merged graph projection materializes only the
- * policy-selected observation (see runtimeGraphRender), so an absent side means "not
- * observed" — never "not committed". Rendering a red box for it would fake a desync.
+ * Empty accounts carry no pending bilateral frames; suppressing idle wireframe boxes keeps
+ * bank spheres and capacity cylinders visually unobstructed.
  */
-export function createAccountMempoolBoxes(options: {
+export function createAccountMempoolBoxes(_options: {
   fromEntity: GraphEntityData;
   toEntity: GraphEntityData;
   leftAccount: GraphAccountViewLike | null | undefined;
@@ -160,26 +103,7 @@ export function createAccountMempoolBoxes(options: {
   runtime: GraphXLNRuntime | null | undefined;
   getEntitySize(entityId: string, tokenId: number): number;
 }): THREE.Group[] {
-  const direction = new THREE.Vector3().subVectors(options.toEntity.position, options.fromEntity.position).normalize();
-  const barRadiusAndGap = 0.4;
-  const halfBoxDepth = 0.2;
-  const sides = [
-    { account: options.leftAccount, isLeft: true, anchor: options.fromEntity, sign: 1 },
-    { account: options.rightAccount, isLeft: false, anchor: options.toEntity, sign: -1 },
-  ];
-  return sides.flatMap(({ account, isLeft, anchor, sign }) => {
-    if (!account) return [];
-    const state = options.runtime?.classifyBilateralState?.(account, 0, isLeft);
-    const box = createMempoolBox(
-      state && state.state !== 'committed' ? 0xff4444 : 0x00ff88,
-      account.mempool || [],
-      account.pendingFrame?.accountTxs || [],
-      direction,
-    );
-    const offset = sign * (options.getEntitySize(anchor.id, 1) + barRadiusAndGap - halfBoxDepth);
-    box.position.copy(anchor.position).add(direction.clone().multiplyScalar(offset));
-    return [box];
-  });
+  return [];
 }
 
 /** Above the sphere by default; below it when the bank's account lines rise toward a hub. */
@@ -205,32 +129,42 @@ export type EntityLabelContent = {
 
 const LABEL_FONT = "Inter, 'Helvetica Neue', Arial, sans-serif";
 
-/** Two lines for a presentation: the name, then "reserve 2.0M" with a coloured change chip. */
+/** Two lines for a presentation: crisp white bank name, then emerald "reserve 2.0M" + change. */
 function drawPresentationLabel(context: CanvasRenderingContext2D, content: EntityLabelContent & { detail: EntityLabelDetail }): void {
   const fit = (text: string, maxSize: number, weight: number): void => {
     context.font = `${weight} ${maxSize}px ${LABEL_FONT}`;
     const width = context.measureText(text).width;
-    if (width > 492) context.font = `${weight} ${Math.floor((maxSize * 492) / width)}px ${LABEL_FONT}`;
+    if (width > 480) context.font = `${weight} ${Math.floor((maxSize * 480) / width)}px ${LABEL_FONT}`;
   };
-  fit(content.labelText, 58, 800);
-  context.strokeText(content.labelText, 256, 40);
-  context.fillStyle = content.dimmed ? '#93a3b6' : '#00ff88';
-  context.fillText(content.labelText, 256, 40);
+  fit(content.labelText, 54, 750);
+  const nameWidth = context.measureText(content.labelText).width;
   const change = content.detail.change;
   const line = change ? `${content.detail.text}  ${change.text}` : content.detail.text;
-  fit(line, 40, 700);
+  fit(line, 36, 650);
   const detailWidth = context.measureText(content.detail.text).width;
   const lineWidth = context.measureText(line).width;
+  const pillW = Math.min(504, Math.max(nameWidth, lineWidth) + 42);
+  context.fillStyle = content.dimmed ? 'rgba(8, 13, 24, 0.45)' : 'rgba(10, 16, 28, 0.68)';
+  context.strokeStyle = content.dimmed ? 'rgba(255, 255, 255, 0.07)' : 'rgba(255, 255, 255, 0.16)';
+  context.lineWidth = 2;
+  context.beginPath();
+  context.roundRect(256 - pillW / 2, 8, pillW, 112, 22);
+  context.fill();
+  context.stroke();
+
+  fit(content.labelText, 54, 750);
+  context.fillStyle = content.dimmed ? '#94a3b8' : '#f8fafc';
+  context.fillText(content.labelText, 256, 42);
+
+  fit(line, 36, 650);
   const start = 256 - lineWidth / 2;
   context.textAlign = 'left';
-  context.strokeText(content.detail.text, start, 100);
-  context.fillStyle = content.dimmed ? '#7f8fa3' : '#e3f6ee';
-  context.fillText(content.detail.text, start, 100);
+  context.fillStyle = content.dimmed ? '#64748b' : '#4ade80';
+  context.fillText(content.detail.text, start, 94);
   if (change) {
     const changeStart = start + detailWidth + context.measureText('  ').width;
-    context.strokeText(change.text, changeStart, 100);
-    context.fillStyle = change.positive ? '#4ade80' : '#ff7a8a';
-    context.fillText(change.text, changeStart, 100);
+    context.fillStyle = change.positive ? '#86efac' : '#fca5a5';
+    context.fillText(change.text, changeStart, 94);
   }
   context.textAlign = 'center';
 }
@@ -248,29 +182,32 @@ export function createEntityLabel(
   context.clearRect(0, 0, canvas.width, canvas.height);
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.strokeStyle = '#000000';
-  context.lineWidth = 5;
-  // Long names shrink to the canvas instead of being clipped at its edges.
   const fitFont = (maxSize: number): string => {
-    context.font = `bold ${maxSize}px sans-serif`;
+    context.font = `700 ${maxSize}px ${LABEL_FONT}`;
     const width = context.measureText(content.labelText).width;
-    const size = width > 492 ? Math.floor((maxSize * 492) / width) : maxSize;
-    return `bold ${size}px sans-serif`;
+    const size = width > 480 ? Math.floor((maxSize * 480) / width) : maxSize;
+    return `700 ${size}px ${LABEL_FONT}`;
   };
   if (content.detail) {
     drawPresentationLabel(context, { ...content, detail: content.detail });
   } else if (content.flag) {
-    context.font = '56px sans-serif';
+    context.font = `52px ${LABEL_FONT}`;
     context.fillStyle = '#ffffff';
     context.fillText(content.flag, 256, 32);
     context.font = fitFont(32);
-    context.strokeText(content.labelText, 256, 90);
-    context.fillStyle = '#FFD700';
+    context.fillStyle = '#f8fafc';
     context.fillText(content.labelText, 256, 90);
   } else {
-    context.font = fitFont(64);
-    context.strokeText(content.labelText, 256, 64);
-    context.fillStyle = content.dimmed ? '#93a3b6' : '#00ff88';
+    context.font = fitFont(48);
+    const pillW = Math.min(504, context.measureText(content.labelText).width + 40);
+    context.fillStyle = content.dimmed ? 'rgba(8, 13, 24, 0.45)' : 'rgba(10, 16, 28, 0.68)';
+    context.strokeStyle = content.dimmed ? 'rgba(255, 255, 255, 0.07)' : 'rgba(255, 255, 255, 0.16)';
+    context.lineWidth = 2;
+    context.beginPath();
+    context.roundRect(256 - pillW / 2, 24, pillW, 80, 20);
+    context.fill();
+    context.stroke();
+    context.fillStyle = content.dimmed ? '#94a3b8' : '#f8fafc';
     context.fillText(content.labelText, 256, 64);
   }
   const texture = new THREE.CanvasTexture(canvas);
@@ -283,7 +220,6 @@ export function createEntityLabel(
   );
   sprite.userData['worldHeight'] = 2.2 * labelScale * (isVrActive ? 3 : 1);
   sprite.userData['contentKey'] = content.key;
-  // Focus dimming greys this label out by redrawing it; it must not also fade it.
   sprite.userData['focusKeepsOpacity'] = true;
   return sprite;
 }
@@ -348,14 +284,13 @@ export function buildGraphConnection(options: GraphConnectionOptions): GraphConn
   const fromReplica = findGraphReplica(options.replicas, options.fromId);
   const toReplica = findGraphReplica(options.replicas, options.toId);
   const isFedConnection = fromReplica?.signerId?.includes('_fed') || toReplica?.signerId?.includes('_fed');
-  const themeColors = getGraphThemeColors(options.theme);
   const material = new THREE.LineDashedMaterial({
-    color: isFedConnection ? 0xffd700 : Number.parseInt(themeColors.connectionColor.replace('#', '0x')),
-    opacity: isFedConnection ? 0.8 : 0.5,
+    color: isFedConnection ? 0xffd700 : 0x334155,
+    opacity: isFedConnection ? 0.75 : 0.28,
     transparent: true,
-    linewidth: isFedConnection ? 4 : 2,
-    dashSize: isFedConnection ? 1 : 0.3,
-    gapSize: isFedConnection ? 0.5 : 0.3,
+    linewidth: isFedConnection ? 3 : 1,
+    dashSize: isFedConnection ? 1 : 0.4,
+    gapSize: isFedConnection ? 0.5 : 0.5,
   });
   const line = new THREE.Line(geometry, material);
   line.computeLineDistances();
@@ -496,11 +431,11 @@ export function createGraphEntityNode(options: {
   })();
   const isFed = options.replica?.signerId?.includes('_fed') || false;
   const material = new THREE.MeshLambertMaterial({
-    color: isFed ? 0x8b7fb8 : 0x0077cc,
-    emissive: isFed ? 0x9a8ac4 : 0x003366,
-    emissiveIntensity: isFed ? 2 : options.isHub ? 1.5 : 0.3,
+    color: isFed ? 0x8b7fb8 : 0x22c55e,
+    emissive: isFed ? 0x9a8ac4 : 0x064e3b,
+    emissiveIntensity: isFed ? 1.5 : options.isHub ? 0.35 : 0.2,
     transparent: true,
-    opacity: isFed ? 1 : 0.9,
+    opacity: isFed ? 1 : 0.96,
   });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 32), material);
   mesh.position.set(position.x, position.y, position.z);
@@ -585,37 +520,42 @@ export function createGraphJMachine(
   const group = new THREE.Group();
   group.position.set(position.x, position.y, position.z);
   group.userData = { type: 'jMachine', jurisdictionName: name, position, labelPlacement };
-  const geometry = new THREE.BoxGeometry(size, size, size);
+  const slabGeo = new THREE.BoxGeometry(size * 1.15, size * 0.42, size * 1.15);
   group.add(
     new THREE.Mesh(
-      geometry,
-      new THREE.MeshPhongMaterial({
-        color: 0x4488aa,
-        emissive: 0x224455,
-        transparent: true,
-        opacity: 0.15,
-        side: THREE.DoubleSide,
-        shininess: 100,
-        depthWrite: false,
+      slabGeo,
+      new THREE.MeshStandardMaterial({
+        color: 0x0f172a,
+        roughness: 0.35,
+        metalness: 0.25,
+        emissive: 0x064e3b,
+        emissiveIntensity: 0.35,
       }),
     ),
   );
   group.add(
     new THREE.LineSegments(
-      new THREE.EdgesGeometry(geometry),
-      new THREE.LineBasicMaterial({ color: 0x66ccff, linewidth: 2 }),
+      new THREE.EdgesGeometry(slabGeo),
+      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 }),
     ),
   );
-  const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: createJMachineLabelTexture(name, jHeight, labelPlacement), transparent: true }));
+  const halo = new THREE.Mesh(
+    new THREE.TorusGeometry(size * 0.72, size * 0.045, 12, 48),
+    new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.65 }),
+  );
+  halo.rotation.x = Math.PI / 2;
+  group.add(halo);
+  const label = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: createJMachineLabelTexture(name, jHeight, labelPlacement), transparent: true, depthTest: false }),
+  );
+  label.renderOrder = 4;
   label.scale.set(size * 2, size * 0.5, 1);
   if (labelPlacement === 'right') {
-    // Larger, left-aligned text, sprite centred half its width past the box's right face.
-    // "Right" is the viewer's right, so keepJMachineLabelBeside re-aims it as the camera moves.
     label.scale.set(size * 3, size * 0.75, 1);
     group.userData['labelOffset'] = size * 0.7 + size * 1.5;
     label.position.set(size * 0.7 + size * 1.5, 0, 0);
   } else {
-    label.position.set(0, -size / 2 - size * 0.66, 0);
+    label.position.set(0, -size * 0.88, 0);
   }
   group.add(label);
   return group;

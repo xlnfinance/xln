@@ -1,8 +1,7 @@
 import { finalizedTargetReveal } from '../registration/target-reveal-finality';
 import { EvmFeeReadError, prepareEvmFeeReplacement } from './evm/evm-replacement';
 import { ethers } from 'ethers';
-import { parseReceiptLogsToJEvents, type JEventCarrier } from '../../jurisdiction/adapter/j-event-log-decoder';
-import { eventCarriers } from '../../jurisdiction/adapter/rpc/rpc-boundary';
+import { parseReceiptLogsToJEvents, eventCarriers, type JEventCarrier } from '../../jurisdiction/machine/events/log-decoder';
 import { beginJPreparation } from './preparation-driver';
 import { decodePreparedJTransaction } from './prepared-transaction';
 import { normalizeSubmitId } from '../command/submit-identity';
@@ -14,9 +13,8 @@ import type { JAdapter, JSubmitResult } from '../../jurisdiction/adapter/types';
 import { getLocalSignerPrivateKey } from '../../account/crypto';
 import { isBatchEmpty } from '../../jurisdiction/machine/batch';
 import { indexReserveUpdatedEvents } from '../../jurisdiction/machine/events/event-evidence';
-import { classifyJAdapterFailure, makeJAdapterFailureResult } from '../../jurisdiction/adapter/kernel/failure';
-import { ensureLiveJAdapterForReplica } from '../recovery/j-adapter-restore';
-import { getLiveJAdapter } from './live-jadapters';
+import { classifyJAdapterFailure, makeJAdapterFailureResult } from '../../protocol/errors/j-adapter-failure';
+import { ensureLiveJAdapterThroughPort, getLiveJAdapter } from './live-jadapters';
 import { createStructuredLogger, shortId } from '../../support/logger';
 import {
   completedJSubmitAttempt,
@@ -385,7 +383,7 @@ const resolveJSubmitAdapter = async (
 
   let adapter = getLiveJAdapter(env, jurisdictionName) ?? null;
   try {
-    adapter ??= await ensureLiveJAdapterForReplica(env, jurisdictionName, {
+    adapter ??= await ensureLiveJAdapterThroughPort(env, jurisdictionName, {
       allowBrowserVm: typeof window !== 'undefined',
       context: `j-submit:${jurisdictionName}`,
     });

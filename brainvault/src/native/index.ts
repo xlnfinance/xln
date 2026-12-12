@@ -24,7 +24,7 @@ import { hashRaw as argon2Native } from '@node-rs/argon2';
 import { Worker } from 'node:worker_threads';
 import { cpus, totalmem } from 'node:os';
 import {
-  combineShards,
+  combineShardsWithParams,
   deriveEthereumAddress,
   deriveKey,
   entropyToMnemonic,
@@ -36,6 +36,7 @@ import {
   assertBrainVaultPassphrase,
   BRAINVAULT_MAX_SHARD_COUNT,
   BRAINVAULT_V1,
+  BRAINVAULT_V1_CUSTOM_ALG_ID,
   BRAINVAULT_V1_SPEC_ID,
   createShardSalt,
   shardRequestFingerprint,
@@ -46,8 +47,12 @@ import { acceptShard, createShardSlots, finalizeShards, type ShardMessage } from
 type BrainVaultNativeInput = Readonly<{
   name: string;
   passphrase: string;
-  /** Presets 1..5 map to 10^(factor-1); values >=6 are literal shard counts. */
-  shardInput: number;
+  /** Legacy input: presets 1..5 map to 10^(factor-1); values >=6 are literal shard counts. */
+  shardInput?: number;
+  /** Explicit exact shard count (1..4294967295, including 2..5); overrides shardInput when set. */
+  shardCount?: number;
+  /** V1 memory multiplier (default 1 => 256 MiB/shard). */
+  multiplier?: number;
   workers: number;
 }>;
 
@@ -64,6 +69,7 @@ type BrainVaultNativeResult = Readonly<{
   backend: 'native-node';
   shardCount: number;
   factor: number;
+  multiplier: number;
   workers: number;
   derivationTimeMs: number;
   mnemonic24: string;
@@ -83,29 +89,54 @@ const requireNotAborted = (signal: AbortSignal | undefined): void => {
   if (signal?.aborted) throw abortError();
 };
 
-const validateInput = (input: BrainVaultNativeInput): { shardCount: number; factor: number; workers: number } => {
+const validateInput = (input: BrainVaultNativeInput): {
+  shardCount: number;
+  factor: number;
+  multiplier: number;
+  shardMemoryKb: number;
+  algId: string;
+  workers: number;
+} => {
   assertBrainVaultName(input.name);
   assertBrainVaultPassphrase(input.passphrase);
-  if (!Number.isSafeInteger(input.shardInput) || input.shardInput < 1
-    || input.shardInput > BRAINVAULT_MAX_SHARD_COUNT) {
-    throw new Error(`BRAINVAULT_SHARD_INPUT_INVALID:${String(input.shardInput)}`);
+  const multiplier = input.multiplier ?? 1;
+  if (!Number.isSafeInteger(multiplier) || multiplier < 1) {
+    throw new Error(`BRAINVAULT_MULTIPLIER_INVALID:${String(input.multiplier)}`);
+  }
+  const shardMemoryKb = BRAINVAULT_V1.SHARD_MEMORY_KB * multiplier;
+  if (!Number.isSafeInteger(shardMemoryKb) || shardMemoryKb > 0xffff_ffff) {
+    throw new Error(`BRAINVAULT_MULTIPLIER_OVERFLOW:${multiplier}`);
+  }
+  let shardCount: number;
+  let factor: number;
+  if (input.shardCount !== undefined) {
+    if (!Number.isSafeInteger(input.shardCount) || input.shardCount < 1
+      || input.shardCount > BRAINVAULT_MAX_SHARD_COUNT) {
+      throw new Error(`BRAINVAULT_SHARD_COUNT_INVALID:${String(input.shardCount)}`);
+    }
+    shardCount = input.shardCount;
+    factor = factorForShardCount(shardCount);
+  } else {
+    if (!Number.isSafeInteger(input.shardInput) || (input.shardInput as number) < 1
+      || (input.shardInput as number) > BRAINVAULT_MAX_SHARD_COUNT) {
+      throw new Error(`BRAINVAULT_SHARD_INPUT_INVALID:${String(input.shardInput)}`);
+    }
+    const raw = input.shardInput as number;
+    const preset = raw <= 5;
+    shardCount = preset ? getShardCount(raw) : raw;
+    factor = preset ? raw : factorForShardCount(shardCount);
   }
   if (!Number.isSafeInteger(input.workers) || input.workers < 1) {
     throw new Error(`BRAINVAULT_WORKER_COUNT_INVALID:${String(input.workers)}`);
   }
-  const preset = input.shardInput <= 5;
-  const shardCount = preset ? getShardCount(input.shardInput) : input.shardInput;
   const requestedWorkers = Math.min(input.workers, shardCount);
-  const ramWorkers = Math.floor((totalmem() * 0.8) / (BRAINVAULT_V1.SHARD_MEMORY_KB * 1024));
+  const ramWorkers = Math.floor((totalmem() * 0.8) / (shardMemoryKb * 1024));
   const safeWorkers = Math.max(1, Math.min(cpus().length, ramWorkers, shardCount));
   if (requestedWorkers > safeWorkers) {
     throw new Error(`BRAINVAULT_WORKERS_EXCEED_MEMORY_LIMIT:${requestedWorkers}:${safeWorkers}`);
   }
-  return {
-    shardCount,
-    factor: preset ? input.shardInput : factorForShardCount(shardCount),
-    workers: requestedWorkers,
-  };
+  const algId = multiplier === 1 ? BRAINVAULT_V1.ALG_ID : BRAINVAULT_V1_CUSTOM_ALG_ID;
+  return { shardCount, factor, multiplier, shardMemoryKb, algId, workers: requestedWorkers };
 };
 
 /** Native equivalent of kdf.ts; kept public so the CLI worker cannot drift. */
@@ -139,7 +170,7 @@ export const deriveBrainVaultNative = async (
   input: BrainVaultNativeInput,
   options: BrainVaultNativeOptions = {},
 ): Promise<BrainVaultNativeResult> => {
-  const { shardCount, factor, workers } = validateInput(input);
+  const { shardCount, factor, multiplier, shardMemoryKb, algId, workers } = validateInput(input);
   const startedAt = performance.now();
   const shards = createShardSlots(shardCount);
   let nextShard = 0;
@@ -152,7 +183,10 @@ export const deriveBrainVaultNative = async (
     requireNotAborted(options.signal);
     await new Promise<void>((resolve, reject) => {
       let settled = false;
-      const terminate = (): Promise<void> => Promise.all(pool.map(worker => worker.terminate())).then(() => undefined);
+      const terminate = (): Promise<void> => Promise.all(pool.map(worker => {
+        try { worker.postMessage({ type: 'wipe' }); } catch {}
+        return worker.terminate();
+      })).then(() => undefined);
       const cleanup = (): void => options.signal?.removeEventListener('abort', abort);
       const fail = (error: unknown): void => {
         if (settled) return;
@@ -171,17 +205,24 @@ export const deriveBrainVaultNative = async (
         assignedAt.set(worker, performance.now());
         worker.postMessage({
           specId: BRAINVAULT_V1_SPEC_ID,
-          name: input.name,
-          passphrase: input.passphrase,
           shardIndex,
           shardCount,
+          shardMemoryKb,
+          algId,
         });
       };
 
       options.signal?.addEventListener('abort', abort, { once: true });
       try {
+        const workerData = {
+          specId: BRAINVAULT_V1_SPEC_ID,
+          name: input.name,
+          passphrase: input.passphrase,
+          shardMemoryKb,
+          algId,
+        };
         for (let index = 0; index < workers; index += 1) {
-          const worker = new Worker(workerPath);
+          const worker = new Worker(workerPath, { workerData });
           pool.push(worker);
           worker.on('error', fail);
           worker.on('exit', code => {
@@ -195,7 +236,7 @@ export const deriveBrainVaultNative = async (
                 message,
                 BRAINVAULT_V1_SPEC_ID,
                 BRAINVAULT_V1.SHARD_OUTPUT_BYTES,
-                index => shardRequestFingerprint(index, shardCount, BRAINVAULT_V1.ALG_ID, BRAINVAULT_V1.SHARD_MEMORY_KB),
+                index => shardRequestFingerprint(index, shardCount, algId, shardMemoryKb),
               );
             } catch (error) {
               fail(error);
@@ -236,7 +277,7 @@ export const deriveBrainVaultNative = async (
   try {
     await deriveShards();
     requireNotAborted(options.signal);
-    const masterKey = await combineShards(finalizeShards(shards), factor);
+    const masterKey = await combineShardsWithParams(finalizeShards(shards), factor, { algId, shardMemoryKb });
     try {
       const entropy24 = await deriveKey(masterKey, 'bip39/entropy/v1.0', 32);
       try {
@@ -247,6 +288,7 @@ export const deriveBrainVaultNative = async (
           backend: 'native-node',
           shardCount,
           factor,
+          multiplier,
           workers,
           derivationTimeMs: Math.round(performance.now() - startedAt),
           mnemonic24,

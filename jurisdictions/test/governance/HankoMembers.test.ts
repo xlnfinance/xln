@@ -198,6 +198,14 @@ describe('HankoVerifier: ERC-1271 contract members (single 4-field envelope)', f
       buildMemberHanko(hash, [], ids, [[nineId, indexes, weights, 1]], Array(9).fill('0x01')),
       hash,
     )).to.be.revertedWithCustomError(provider, 'HankoProofTooLarge');
+
+    // A 9-of-9 contract board is un-provable on chain; reject at registration before bricking.
+    await expect(provider.registerNumberedEntity(encodeBoard(9, members, weights)))
+      .to.be.revertedWithCustomError(provider, 'InvalidBoard');
+    // 8-of-9 with the same 9 contract members stays reachable within the 8-signature cap.
+    const nextBefore = await provider.nextNumber();
+    await (await provider.registerNumberedEntity(encodeBoard(8, members, weights))).wait();
+    expect(await provider.nextNumber()).to.equal(nextBefore + 1n);
   });
 
   it('authorizes a registered entity action with a contract-member board', async function () {

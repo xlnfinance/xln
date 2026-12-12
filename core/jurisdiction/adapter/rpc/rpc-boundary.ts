@@ -1,7 +1,9 @@
 import { ethers } from 'ethers';
 import { nodeProcess, runtimeIsBrowser } from '../../../support/process/runtime-process';
 import { safeStringify } from '../../../protocol/serialization';
-import { parseReceiptLogsToJEvents } from '../j-event-log-decoder';
+import { eventCarriers, parseReceiptLogsToJEvents } from '../../machine/events/log-decoder';
+
+export { eventCarriers };
 
 export type RpcReceipt = Parameters<typeof parseReceiptLogsToJEvents>[0] & {
   gasUsed?: bigint;
@@ -55,14 +57,6 @@ export const haltProcessForFatalWatcherError = (fatalPayload: Record<string, unk
   }
   throw error;
 };
-
-export const eventCarriers = (
-  ...contracts: Array<{ interface: unknown; target: unknown }>
-): Parameters<typeof parseReceiptLogsToJEvents>[1] =>
-  contracts.map(contract => ({
-    address: String(contract.target),
-    interface: contract.interface as ethers.Interface,
-  }));
 
 /** Provider objects are foreign values; only a hash plus receipt waiter may cross this boundary. */
 export const asRpcTxResponse = (tx: unknown): RpcTxResponse => {

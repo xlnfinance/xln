@@ -18,10 +18,8 @@ import type {
   AccountAuthorityInboundPreState,
   EntityRuntimeContext,
 } from '../../runtime-context';
-import { accountInputProposal } from '../../../account/consensus/flush';
 import { accountInputApplied } from '../../../account/consensus/result';
-import { bankSavingsAdmissionError } from '../../../books/lend/policy';
-import { inboundPaymentTimeoutError } from '../../../books/pay/lifecycle';
+import { getInboundAccountProposalPreRejectError } from '../../account/inbound-pre-reject';
 import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { inboundArrivals } from '../../account/inbound-arrivals';
 import { safeStringify } from '../../../protocol/serialization';
@@ -34,23 +32,7 @@ const isPreRejectedInboundProposal = (
   entityState: AccountAuthorityFrameBeginRequest['entityState'],
   account: AccountAuthorityInputRequest['account'],
   input: AccountInput,
-): boolean => {
-  const incomingProposal = accountInputProposal(input);
-  if (!incomingProposal || incomingProposal.frame.height <= account.currentHeight) return false;
-  const proposerIsLeft = input.fromEntityId.toLowerCase() === account.state.leftEntity.toLowerCase();
-  const effectiveTime = Math.max(entityState.timestamp, incomingProposal.frame.timestamp);
-  for (const tx of incomingProposal.frame.accountTxs) {
-    if (tx.type === 'htlc_resolve' && tx.data.outcome === 'error') {
-      const lock = account.state.locks.get(tx.data.lockId);
-      if (lock && lock.senderIsLeft === proposerIsLeft
-        && inboundPaymentTimeoutError(entityState, input.fromEntityId, lock.hashlock)) {
-        return true;
-      }
-    }
-    if (bankSavingsAdmissionError(entityState, account, tx, effectiveTime)) return true;
-  }
-  return false;
-};
+): boolean => Boolean(getInboundAccountProposalPreRejectError(entityState, account, input));
 
 const countFrameApplyPhase = (name: string, startedAt: number): void => {
   if (!OP_COUNTERS_ENABLED) return;

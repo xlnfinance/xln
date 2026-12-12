@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { deriveSignerAddressSync } from '../../../account/crypto';
+import { CodedError } from '../../../protocol/errors/coded-error';
 import { reportDirectClientError, RuntimeP2P } from '../../../node/network/p2p/p2p';
 import { hexToPubKey } from '../../../protocol/crypto/p2p-crypto';
 import type { Profile } from '../../../entity/profile';
@@ -155,7 +156,7 @@ describe('RuntimeP2P direct transport policy', () => {
       env,
       'ws://127.0.0.1:9100/direct-runtime',
       runtimeIdFor('target'),
-      new Error('P2P_REMOTE_REJECTED:id=ack-h7:reason=target refused input'),
+      new CodedError('P2P_REMOTE_REJECTED', 'P2P_REMOTE_REJECTED:id=ack-h7:reason=target refused input'),
     );
 
     expect(env.infrastructure?.operatorStatus).toBe('HALTED_REQUIRES_OPERATOR');
@@ -263,5 +264,25 @@ describe('RuntimeP2P direct transport policy', () => {
     const claimed = buildProfile('77', victim, key('77'), true, 'ws://127.0.0.1:9107/direct-runtime');
     await p2p.admitGossipAnnouncement(announcer, { profiles: [own, claimed], jurisdictions: [] });
     expect(admitted).toEqual([[own]]);
+  });
+
+  test('a lazy entity signed by another key cannot hijack a victim Runtime encryption key', () => {
+    const victimRuntimeId = runtimeIdFor('victim-owner');
+    const attackerSignerId = runtimeIdFor('attacker-signer');
+    const p2p = makeP2P([]);
+    const internal = p2p as unknown as {
+      rememberVerifiedProfileRoute: (profile: Profile, runtimeSignerId: string) => void;
+      resolveTargetEncryptionKey: (runtimeId: string) => Uint8Array | null;
+    };
+    internal.rememberVerifiedProfileRoute(
+      buildProfile('88', victimRuntimeId, key('88'), false, null),
+      victimRuntimeId,
+    );
+    internal.rememberVerifiedProfileRoute(
+      { ...buildProfile('99', victimRuntimeId, key('99'), false, null), lastUpdated: 9_999_999_999 },
+      attackerSignerId,
+    );
+    expect(Buffer.from(internal.resolveTargetEncryptionKey(victimRuntimeId) ?? []).toString('hex'))
+      .toBe('88'.repeat(32));
   });
 });

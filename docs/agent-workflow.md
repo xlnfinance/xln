@@ -45,12 +45,23 @@ Handoffs contain only current SHA, last green command, first red command/error,
 artifact path, next single command and remaining final gates. Keep substantive
 design documents in `/docs`; do not generate a progress-file trail by default.
 
+## Harness discipline (owner 2026-12-11)
+
+- **Drop cost-only habits:** no `"double-check your work"` (+23% cost, 0 gain), no
+  per-tool-call reviewers (+89% cost, 0 gain), no forced specialist-subagent delegation
+  (+55% cost), no `"be extra careful"` / `IMPORTANT`/`MUST`/`CRITICAL` boosters (+11%
+  cost), and no tight token budgets that starve late steps (41% vs 100% resolved).
+- **Use what works:** state the goal, the why, clear completion criteria, and real
+  time/token limits; prefer general tools (shell, SQL) over narrow single-purpose
+  wrappers; steer depth via the model `effort` parameter; verify finished work once at
+  the end (`claude-api harness-audit` for periodic harness audits).
+
 ## Second opinion: one bounded question
 
 Budget and confirmation rules live in [AGENTS.md](../AGENTS.md) (REVIEW AND EXTERNAL
 MODELS): subscriptions first (Codex, Claude, Z.ai via pi `zai-coding-cn`), OpenRouter
-capped at USD 10 per rolling hour across all agents and attempts, and every bug plus
-fix confirmed by at least three different AIs. Unresolved calls retain their full
+capped at USD 10 per rolling hour across all agents and attempts, and external reviews
+run only on explicit owner request. Unresolved calls retain their full
 reservation; do not infer extra budget from an account balance or a new agent.
 
 Use an advisor to confirm a bug and its fix or to resolve a real uncertainty.

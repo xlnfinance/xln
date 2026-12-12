@@ -76,11 +76,11 @@ Historical Account frames do not become another live financial state surface.
 
 | Boundary                                                  | Source                                                                                                                                                                                                   |
 | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Signed proof selection, transformer execution, collateral | [Account.sol](../../jurisdictions/contracts/Account.sol), [Depository.sol](../../jurisdictions/contracts/Depository.sol)                                                                                 |
-| Conditions and first-public-reveal time                   | [DeltaTransformer.sol](../../jurisdictions/contracts/DeltaTransformer.sol)                                                                                                                               |
+| Signed proof selection, transformer execution, collateral | [Court.sol](../../jurisdictions/solidity/Court.sol), [Depository.sol](../../jurisdictions/solidity/Depository.sol)                                                                                       |
+| Conditions and first-public-reveal time                   | [ClauseEvaluator.sol](../../jurisdictions/solidity/ClauseEvaluator.sol)                                                                                                                                   |
 | Hold admission / recipient resolve authority              | [lock.ts](../../core/account/tx/handlers/htlc/lock.ts), [resolve.ts](../../core/account/tx/handlers/htlc/resolve.ts)                                                                                     |
 | Prepare proof and encode clauses                          | [proof-builder.ts](../../core/protocol/dispute/proof-builder.ts)                                                                                                                                         |
-| Routed payment / secret followups                         | [payment-admission.ts](../../core/entity/paybook/payment-admission.ts), [lifecycle.ts](../../core/entity/paybook/lifecycle.ts)                                                                           |
+| Routed payment / secret followups                         | [payment-admission.ts](../../core/books/pay/payment-admission.ts), [lifecycle.ts](../../core/books/pay/lifecycle.ts)                                                                                       |
 | Emergency scheduler / J evidence                          | [due-hooks.ts](../../core/entity/scheduler/due-hooks.ts), [start-evidence.ts](../../core/entity/tx/handlers/dispute/start-evidence.ts), [finalize.ts](../../core/entity/tx/handlers/dispute/finalize.ts) |
 | Encrypted route instructions                              | [onion.ts](../../core/protocol/htlc/codec/onion.ts), [envelope.ts](../../core/protocol/htlc/codec/envelope.ts)                                                                                           |
 | Present payment request format                            | [xlnInvoice.ts](../../frontend/src/lib/utils/xlnInvoice.ts), [native parser](../../ui/src/native/payment-request.ts)                                                                                     |
@@ -244,10 +244,10 @@ programmable J recourse and local economic activity in one canonical system.
 That is broader than token payments. Historical exclusivity and universal strict
 dominance have not been established by this bounded source study.
 
-[MML](../intro.md#mission) is accounts supporting 51% of world GDP made provable
-by 2050, including programmable J reserves and account claims. Measure backing
+[MML](../intro.md#mission) is making more than 51% of active bilateral financial
+accounts signed and disputable on programmable Jurisdictions by 2050. Measure backing
 and claims separately; avoid double-counting routed hops, swap legs or circular
-traffic. Annual GDP coverage is not balance stock or raw payment turnover.
+traffic. Raw account count or gross payment turnover never establishes coverage.
 The first persuasion artifact should show useful payment/finance, deliberately
 chosen credit, a stopped hub, retained evidence and actual secured recovery.
 

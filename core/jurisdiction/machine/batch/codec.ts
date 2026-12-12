@@ -1,7 +1,7 @@
 import { ethers } from 'ethers';
 import { DepositoryOps__factory } from '../../../../jurisdictions/typechain-types/factories/DepositoryOps__factory';
 import { decodeSignedAmount } from '../../../protocol/crypto/abi-money';
-import { requireArray, requireBoundaryRecord } from '../../../protocol/boundary/boundary-primitives';
+import { requireArray, requireBoundaryRecord } from '../../../protocol/boundary-validation';
 import {
   encodeCooperativeUpdateDiff,
   encodeCooperativeUpdateForgiveness,

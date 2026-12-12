@@ -1,4 +1,4 @@
-import { emptyDisputeReferences, rememberDisputeReference, type DisputeReferenceState } from './events/dispute/reference-state';
+import { emptyDisputeReferences, rememberDisputeReference, type DisputeReferenceState } from '../../protocol/dispute/reference-state';
 import { ethers } from 'ethers';
 import { resolveDisputeLogReferences, type ReadDisputeReferenceLogs } from './events/dispute/log-reference';
 import { isJEventDeliveredByWatcher, isJEventRelevantToWatcher } from './events/event-observation';
@@ -14,7 +14,7 @@ import {
 } from '../machine/registration-evidence';
 import type { JReplica } from '../../types/jurisdiction-runtime';
 import type { RuntimeReplica, RuntimeTx } from '../../runtime/types';
-import { decodeJEventLog } from './j-event-log-decoder';
+import { decodeJEventLog } from '../machine/events/log-decoder';
 import {
   shouldEmitExternalWalletAllowanceDelta,
   shouldEmitExternalWalletBalanceDelta,

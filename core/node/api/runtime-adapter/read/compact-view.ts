@@ -3,6 +3,7 @@ import { getBookSideLevels, projectBookDepth, type BookState } from '../../../..
 import { projectBookPricePageTree, type BookPricePage } from '../../../../books/swap/pages/page';
 import type { ExternalWalletState } from '../../../../entity/types';
 import type { JBatch, JBatchState, SentJBatch } from '../../../../jurisdiction/machine/batch';
+import { J_BATCH_CONTRACT_LIMITS } from '../../../../jurisdiction/machine/batch/limits';
 
 import type { StorageAccountDoc, StorageEntityCoreDoc } from '../../../storage/types';
 import { compareAscii } from '../../../../support/collections/sorted-map-index';
@@ -299,7 +300,7 @@ const compactHubProfileForView = (profile: StorageEntityCoreDoc['orderbookHubPro
     }
     : undefined;
 
-const BATCH_VIEW_OP_LIMIT = 50;
+const BATCH_VIEW_OP_LIMIT = J_BATCH_CONTRACT_LIMITS.maxTotalOps;
 
 const compactProofBodyForBatchView = (proofBody: unknown): unknown => {
   if (!proofBody || typeof proofBody !== 'object') return proofBody;
@@ -327,14 +328,14 @@ const compactJBatchForView = (batch: JBatch | undefined): JBatch | undefined => 
     reserveToReserve: compactArrayTail(batch.reserveToReserve, BATCH_VIEW_OP_LIMIT) ?? [],
     reserveToCollateral: (compactArrayTail(batch.reserveToCollateral, BATCH_VIEW_OP_LIMIT) ?? []).map((op) => ({
       ...op,
-      pairs: compactArrayTail(op.pairs, BATCH_VIEW_OP_LIMIT) ?? [],
+      pairs: compactArrayTail(op.pairs, J_BATCH_CONTRACT_LIMITS.maxReserveToCollateralPairs) ?? [],
     })),
     collateralToReserve: compactArrayTail(batch.collateralToReserve, BATCH_VIEW_OP_LIMIT) ?? [],
     settlements: (compactArrayTail(batch.settlements, BATCH_VIEW_OP_LIMIT) ?? []).map((op) => ({
       ...op,
       diffs: compactArrayTail(op.diffs, 100) ?? [],
       forgiveDebts: compactArrayTail(op.forgiveDebts, 100) ?? [],
-      sig: op.sig ? '[redacted]' : '',
+      sig: op.sig && op.sig !== '0x' ? '[redacted]' : '',
     })),
     disputeStarts: (compactArrayTail(batch.disputeStarts, BATCH_VIEW_OP_LIMIT) ?? []).map((op) => ({
       ...op,

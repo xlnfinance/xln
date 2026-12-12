@@ -39,9 +39,6 @@ for (const file of trackedFiles) {
   // replacement commit is staged. The source-language gate audits files that
   // exist in the candidate tree; a deleted path has no content to classify.
   if (!fs.existsSync(file)) continue;
-  // Owner-authorized Russian publications and their editable sources live here.
-  // Other documentation and implementation retain the English-only policy.
-  if (file.startsWith('docs/ru/')) continue;
   if (EXCLUDED_PREFIXES.some(prefix => file.startsWith(prefix))) continue;
   if (MULTILINGUAL_FILES.has(file)) continue;
   if (BUNDLED_ARTIFACT_FILES.has(file)) continue;

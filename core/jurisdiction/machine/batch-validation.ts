@@ -6,7 +6,7 @@ import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
   requireString,
-} from '../../protocol/boundary/boundary-primitives';
+} from '../../protocol/boundary-validation';
 import type { JBatch } from './batch';
 import { assertUint256, assertSignedAmount, decodeInt512, encodeInt512 } from '../../protocol/crypto/abi-money';
 

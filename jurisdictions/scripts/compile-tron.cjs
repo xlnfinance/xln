@@ -62,6 +62,7 @@ const input = {
     optimizer: { enabled: true, runs: 1 },
     viaIR: true,
     evmVersion: 'cancun',
+    metadata: { bytecodeHash: 'none', appendCBOR: false },
     outputSelection: {
       '*': Object.fromEntries(
         selectedContracts.map(name => [

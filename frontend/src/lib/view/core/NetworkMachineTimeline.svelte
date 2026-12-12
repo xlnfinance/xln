@@ -16,6 +16,10 @@
   import PresentationNarration from './PresentationNarration.svelte';
   import DepositoryLedger from './DepositoryLedger.svelte';
   import { depositoryLedger, presentationLegendKeys, presentationRcpanAccounts, type LegendKey } from '#lib/network3d/timeline/presentationStage.ts';
+  import { deriveStepStateMachineBadge, deriveTimelineBeatMarkers } from '#lib/network3d/timeline/stateMachineExplainer.ts';
+  import { deriveStepStateDiffs } from '../panels/graph3d/presentation/stepStateDiff';
+  import { runtimeGraphCanonicity } from '#lib/stores/network/runtimeGraphControlStore.ts';
+  import { mergeRuntimeGraphProjections, projectRuntimeGraphFrame } from '#lib/network3d/runtimeGraphProjection.ts';
 
   let playing = false;
   let playbackInterval: number | null = null;
@@ -62,10 +66,33 @@
   $: rcpanAccounts = $networkMachinePresentation && selected && $xlnFunctions.isReady
     ? presentationRcpanAccounts($networkMachineRuntime.frames, (delta, isLeft) => $xlnFunctions.deriveDelta(delta, isLeft))
     : [];
+  $: beatMarkers = deriveTimelineBeatMarkers(steps);
+  $: presentationDesyncCount = (() => {
+    if ($networkMachineRuntime.frames.size === 0) return 0;
+    const projections = Array.from($networkMachineRuntime.frames, ([runtimeId, frame]) => projectRuntimeGraphFrame(frame, { runtimeId, adapterKind: 'browser' }));
+    const merged = mergeRuntimeGraphProjections(projections, $runtimeGraphCanonicity);
+    return merged.nodes.filter((n) => n.desynchronized).length + merged.accounts.filter((a) => a.desynchronized).length;
+  })();
+  $: stateMachineBadge = deriveStepStateMachineBadge({
+    step: selected ?? null,
+    motion: $networkMachineRuntime.motion,
+    ledger: selected ? depositoryLedger($networkMachineRuntime.frames, $networkMachineRuntime.previousFrames) : null,
+    sourceCount: $networkMachineRuntime.indexes.length,
+    desyncCount: presentationDesyncCount,
+    labelFor: (entityId: string): string => labelByEntityId.get(entityId.toLowerCase()) ?? '',
+  });
   const tokenOf = (tokenId: number) => {
     const info = $xlnFunctions.getTokenInfo(tokenId);
     return { symbol: info.symbol, decimals: info.decimals };
   };
+  $: stepDiffs = $networkMachinePresentation && selected && $xlnFunctions.isReady
+    ? deriveStepStateDiffs(
+        $networkMachineRuntime.frames,
+        $networkMachineRuntime.previousFrames,
+        tokenOf,
+        (delta, isLeft) => $xlnFunctions.deriveDelta(delta, isLeft),
+      )
+    : [];
 
   const errorMessage = (error: unknown): string => error instanceof Error ? error.message : String(error || 'NetworkMachine failed');
 
@@ -138,6 +165,26 @@
     }
   }
 
+  function togglePresentationCollapse(): void {
+    const current = get(networkMachinePresentation);
+    if (!current) return;
+    networkMachinePresentation.set({ ...current, narrationCollapsed: !current.narrationCollapsed });
+  }
+
+  function togglePresentationRawFrames(): void {
+    const current = get(networkMachinePresentation);
+    if (!current) return;
+    stopPlayback();
+    const activeHeight = selected?.event.height ?? null;
+    networkMachinePresentation.set({ ...current, rawFrames: !current.rawFrames });
+    const recompiled = networkMachineRuntimeOperations.recompile();
+    if (recompiled.steps.length === 0) return;
+    const matchIdx = activeHeight !== null
+      ? recompiled.steps.findIndex((candidate) => candidate.event.height >= activeHeight)
+      : 0;
+    void selectStep(matchIdx >= 0 ? matchIdx : recompiled.steps.length - 1);
+  }
+
   function updateSpeed(event: Event): void {
     speed = Number((event.currentTarget as HTMLSelectElement).value);
     // The graph times its motion to the playback speed, so it reads the same value.
@@ -161,7 +208,8 @@
     return ts < 1_000_000_000_000 ? `t+${ts}ms` : new Date(ts).toISOString();
   };
 
-  // A recorded demo/presentation opens on its first step so the stage never looks blank.
+  // A recorded demo/presentation opens on its first populated network state so Studio never
+  // greets the user with an empty pre-deployment canvas (earlier frames remain scrubbable).
   let autoOpenedMachine: unknown = null;
   $: if (
     $networkMachineRuntime.machine &&
@@ -172,7 +220,10 @@
     ($networkMachinePresentation !== null || $runtimes.size === 0)
   ) {
     autoOpenedMachine = $networkMachineRuntime.machine;
-    void selectStep(0);
+    const condenseIdx = $networkMachinePresentation
+      ? 0
+      : steps.findIndex((candidate) => candidate.cues.some((cue) => cue.condensePrior === true));
+    void selectStep(condenseIdx >= 0 ? condenseIdx : 0);
   }
 
   function stepBy(offset: number): void {
@@ -235,20 +286,41 @@
     <span data-testid="network-machine-frame-badge">{selected ? `${selectedIndex + 1}/${steps.length}` : `LIVE/${steps.length}`}</span>
   </div>
 
-  <input
-    data-testid="network-machine-scrubber"
-    type="range"
-    min="0"
-    max={Math.max(0, steps.length - 1)}
-    value={Math.max(0, selectedIndex)}
-    disabled={steps.length === 0 || $networkMachineRuntime.loading}
-    style={`--xln-slider-progress:${progress}%`}
-    on:input={(event) => void selectStep(Number(event.currentTarget.value))}
-  />
+  <div class="studio-scrubber-wrap">
+    <div class="studio-beats" aria-hidden="true">
+      {#each beatMarkers as marker (marker.stepIndex)}
+        <button
+          type="button"
+          class={`s-beat ${marker.category}`}
+          style={`left:${marker.pct}%`}
+          tabindex="-1"
+          title={`Frame ${marker.stepIndex + 1}: ${marker.title}`}
+          on:click={() => { stopPlayback(); void selectStep(marker.stepIndex); }}
+        ></button>
+      {/each}
+    </div>
+    <input
+      data-testid="network-machine-scrubber"
+      type="range"
+      min="0"
+      max={Math.max(0, steps.length - 1)}
+      value={Math.max(0, selectedIndex)}
+      disabled={steps.length === 0 || $networkMachineRuntime.loading}
+      style={`--xln-slider-progress:${progress}%`}
+      on:input={(event) => void selectStep(Number(event.currentTarget.value))}
+    />
+  </div>
 
-  {#if selected}
-    <div class="event" data-testid="network-machine-selected-event" style={`--runtime-color:${selected.activeRuntimeColor}`}>
-      <span class="dot"></span><strong title={selected.activeRuntimeId}>{compactRuntimeId(selected.activeRuntimeId)}</strong><span>h{selected.event.height}</span>{#if formatEventTime(selected.event.timestamp)}<time>{formatEventTime(selected.event.timestamp)}</time>{/if}
+  {#if stateMachineBadge}
+    <div class="sm-inline" data-testid="network-machine-selected-event">
+      <span class="sm-chip" class:onchain={stateMachineBadge.chainMode === 'onchain'}>{stateMachineBadge.chainLabel}</span>
+      <span class="sm-desc">{stateMachineBadge.transitionLabel}</span>
+      {#if $networkMachineRuntime.indexes.length > 1 && selected}
+        <strong style={`color:${selected.activeRuntimeColor}`} title={selected.activeRuntimeId}>{compactRuntimeId(selected.activeRuntimeId)}</strong>
+      {/if}
+      {#if selected && formatEventTime(selected.event.timestamp) && $runtimes.size > 0}
+        <time>{formatEventTime(selected.event.timestamp)}</time>
+      {/if}
     </div>
   {/if}
 
@@ -282,23 +354,113 @@
     {speed}
     {legendKeys}
     {rcpanAccounts}
+    {beatMarkers}
+    {stateMachineBadge}
+    {stepDiffs}
+    collapsed={$networkMachinePresentation.narrationCollapsed === true}
+    rawFrames={$networkMachinePresentation.rawFrames === true}
     tokenOf={$xlnFunctions.isReady ? tokenOf : null}
     seek={(index) => { stopPlayback(); void selectStep(index); }}
     onPrev={() => stepBy(-1)}
     onNext={() => stepBy(1)}
     onTogglePlay={togglePlayback}
     onCycleSpeed={cycleSpeed}
+    onToggleCollapse={togglePresentationCollapse}
+    onToggleRawFrames={togglePresentationRawFrames}
   />
-  {#if ledger && $xlnFunctions.isReady}<DepositoryLedger {ledger} {tokenOf} stepIndex={selectedIndex} />{/if}
+  {#if ledger && $xlnFunctions.isReady}<DepositoryLedger {ledger} {tokenOf} stepIndex={selectedIndex} collapsed={$networkMachinePresentation.narrationCollapsed === true} />{/if}
 {:else}
   <FrameSubtitle subtitle={caption?.source === 'cue' ? caption : undefined} visible={selected !== null} />
 {/if}
 {#if localError || $networkMachineRuntime.error}<div class="network-error" role="alert">{localError || $networkMachineRuntime.error}</div>{/if}
 
 <style>
-  .network-machine{height:48px;box-sizing:border-box;display:flex;align-items:center;gap:9px;padding:7px 10px;background:#101317;color:#dce7ee;border-top:1px solid rgba(255,255,255,.08);font:11px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace}.navigation{display:flex;gap:2px}.navigation button,.refresh,.dock{display:grid;place-items:center;min-width:27px;height:27px;border:1px solid #293b47;border-radius:5px;background:#15212a;color:#cde7f6}.navigation .play{border-color:#236b8c;color:#5ed0ff}.identity{display:grid;gap:2px;min-width:120px}.identity strong{font-size:11px}.identity span{color:#62d88f}input[type=range]{min-width:120px;flex:1;accent-color:#51d889}.event{display:flex;align-items:center;gap:6px;white-space:nowrap}.event strong{color:var(--runtime-color)}.event time{color:#738897}.dot{width:7px;height:7px;border-radius:50%;background:var(--runtime-color);box-shadow:0 0 9px var(--runtime-color)}.cue{display:grid;max-width:340px;overflow:hidden}.cue .mechanic{color:#5f7d95;font-style:italic}.cue strong,.cue span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cue span{color:#879aa7}.cue em{margin-left:5px;font-style:normal;color:#62d88f}select{height:27px;border:1px solid #293b47;border-radius:5px;background:#101b23;color:#c7d9e4;font:inherit}.dock{padding:0 9px;color:#d2b8ff;border-color:#5c3f7a}.network-error{position:absolute;left:10px;right:10px;bottom:52px;z-index:40;padding:7px 9px;border:1px solid #713140;background:#230e14;color:#ff9aae;font:11px/1.3 ui-monospace,monospace}
-  /* Presentation: the narration card carries the step counter, progress and keys, so the
-     strip itself is not drawn (it stays mounted: it owns playback and the narration). */
-  .present{height:0;padding:0;border:0;gap:0}.present>*{display:none}
-  @media(max-width:900px){.cue,.event time,.identity strong{display:none}.identity{min-width:auto}}
+  .network-machine {
+    height: 54px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    background: linear-gradient(180deg, rgba(16, 23, 38, 0.86) 0%, rgba(7, 11, 20, 0.94) 100%);
+    color: #e4edf7;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    backdrop-filter: blur(28px) saturate(175%);
+    font: 600 11px/1.2 Inter, 'Helvetica Neue', Arial, sans-serif;
+  }
+  .navigation { display: flex; gap: 4px; }
+  .navigation button, .refresh, .dock {
+    display: grid;
+    place-items: center;
+    min-width: 30px;
+    height: 30px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    color: #dce7f4;
+    cursor: pointer;
+  }
+  .navigation button:hover:not(:disabled), .refresh:hover:not(:disabled), .dock:hover {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.28);
+    color: #ffffff;
+  }
+  .navigation .play {
+    min-width: 36px;
+    border-color: rgba(52, 211, 153, 0.6);
+    background: rgba(52, 211, 153, 0.2);
+    color: #ffffff;
+  }
+  .identity { display: grid; gap: 2px; min-width: 104px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .identity strong { font-size: 10.5px; color: #94a9c4; text-transform: uppercase; letter-spacing: 0.05em; }
+  .identity span { color: #34d399; font-size: 11.5px; font-weight: 700; }
+  .studio-scrubber-wrap { position: relative; flex: 1; min-width: 140px; height: 18px; display: flex; align-items: center; }
+  .studio-beats { position: absolute; left: 6px; right: 6px; top: 0; bottom: 0; pointer-events: none; }
+  .s-beat {
+    position: absolute; top: 50%; width: 6px; height: 6px; padding: 0; transform: translate(-50%, -50%);
+    border-radius: 50%; border: 1px solid rgba(3, 5, 10, 0.85); pointer-events: auto; cursor: pointer; z-index: 3;
+  }
+  .s-beat.collateral { background: #4ade80; }
+  .s-beat.payment { background: #38bdf8; }
+  .s-beat.dispute { background: #fbbf24; }
+  .s-beat.debt { background: #f87171; }
+  .s-beat.setup { background: #cbd5e1; }
+  input[type=range] {
+    position: relative; z-index: 2; width: 100%; height: 16px; margin: 0; appearance: none; cursor: pointer;
+    background: linear-gradient(90deg, #34d399 var(--xln-slider-progress), rgba(255, 255, 255, 0.16) var(--xln-slider-progress)) center / 100% 4px no-repeat;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    appearance: none; width: 13px; height: 13px; border-radius: 50%; background: #ffffff; border: 2px solid #34d399;
+    box-shadow: 0 0 10px rgba(52, 211, 153, 0.65);
+  }
+  .sm-inline { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+  .sm-chip {
+    padding: 3px 8px; border-radius: 999px; font: 700 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.32); color: #7dd3fc;
+  }
+  .sm-chip.onchain { background: rgba(34, 197, 94, 0.18); border-color: rgba(74, 222, 128, 0.45); color: #86efac; }
+  .sm-desc { color: #cbd9e8; font-size: 11.5px; }
+  .sm-inline time { color: #7d93ad; font-family: ui-monospace, monospace; font-size: 10.5px; }
+  .cue { display: grid; max-width: 280px; overflow: hidden; }
+  .cue .mechanic { color: #7d93ad; font-style: italic; font-size: 10.5px; }
+  .cue strong, .cue span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cue span { color: #94a9c4; }
+  .cue em { margin-left: 5px; font-style: normal; color: #34d399; }
+  select {
+    appearance: none; -webkit-appearance: none;
+    height: 30px; padding: 0 24px 0 10px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath fill='none' stroke='%2394a9c4' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' d='M1 1l4 4 4-4'/%3E%3C/svg%3E") right 8px center no-repeat;
+    color: #e4edf7; font: inherit; line-height: 28px; cursor: pointer;
+  }
+  .dock { padding: 0 12px; color: #dbe7f4; }
+  .network-error {
+    position: absolute; left: 12px; right: 12px; bottom: 60px; z-index: 40; padding: 8px 12px;
+    border-radius: 12px; border: 1px solid rgba(248, 113, 113, 0.45); background: rgba(40, 10, 16, 0.92);
+    color: #fecaca; font: 11px/1.3 ui-monospace, monospace;
+  }
+  .present { height: 0; padding: 0; border: 0; gap: 0; }
+  .present > * { display: none; }
+  @media (max-width: 900px) { .cue, .sm-inline, .identity strong { display: none; } .identity { min-width: auto; } }
 </style>

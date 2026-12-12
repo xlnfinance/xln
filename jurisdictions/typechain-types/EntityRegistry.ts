@@ -113,6 +113,7 @@ export interface EntityRegistryInterface extends Interface {
       | "uri"
       | "verifyCurrentHankoSignature"
       | "verifyHankoSignature"
+      | "verifyHankoWithExpiry"
       | "watchtowerMinSequence"
       | "watchtowerPairMinSequence"
   ): FunctionFragment;
@@ -490,6 +491,10 @@ export interface EntityRegistryInterface extends Interface {
     values: [BytesLike, BytesLike]
   ): string;
   encodeFunctionData(
+    functionFragment: "verifyHankoWithExpiry",
+    values: [BytesLike, BytesLike]
+  ): string;
+  encodeFunctionData(
     functionFragment: "watchtowerMinSequence",
     values: [BytesLike]
   ): string;
@@ -784,6 +789,10 @@ export interface EntityRegistryInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "verifyHankoSignature",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "verifyHankoWithExpiry",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -1843,6 +1852,19 @@ export interface EntityRegistry extends BaseContract {
     "view"
   >;
 
+  verifyHankoWithExpiry: TypedContractMethod<
+    [hankoData: BytesLike, hash: BytesLike],
+    [
+      [string, boolean, string, bigint] & {
+        entityId: string;
+        success: boolean;
+        expiringBoardHash: string;
+        minValidUntil: bigint;
+      }
+    ],
+    "view"
+  >;
+
   watchtowerMinSequence: TypedContractMethod<
     [arg0: BytesLike],
     [bigint],
@@ -2428,6 +2450,20 @@ export interface EntityRegistry extends BaseContract {
   ): TypedContractMethod<
     [hankoData: BytesLike, hash: BytesLike],
     [[string, boolean] & { entityId: string; success: boolean }],
+    "view"
+  >;
+  getFunction(
+    nameOrSignature: "verifyHankoWithExpiry"
+  ): TypedContractMethod<
+    [hankoData: BytesLike, hash: BytesLike],
+    [
+      [string, boolean, string, bigint] & {
+        entityId: string;
+        success: boolean;
+        expiringBoardHash: string;
+        minValidUntil: bigint;
+      }
+    ],
     "view"
   >;
   getFunction(

@@ -1,0 +1,235 @@
+{
+  "scope": "local RC only, no mainnet or public testnet deployment",
+  "gitHead": "2733cd36387cb15155aaba690b7eda622c76b718",
+  "cleanCheckout": true,
+  "browser": {
+    "runId": "20261212-163558-418",
+    "candidate": {
+      "candidateId": "8c34dbb04611e2eda4a56ec043e4af562cf25754a07ad9d12c60353833967a8b",
+      "gitHead": "2733cd36387cb15155aaba690b7eda622c76b718",
+      "codeHash": "da1ae60c98710bb95aa225ddb9adbed8d679368a5b1e2380b216004fdb5b2af3",
+      "gateConfigHash": "16ffc5571ca8f4413f5afe500b386d2fe653e7a1440e614f53ea6630edcf2e58"
+    },
+    "status": "passed",
+    "totalShards": 5,
+    "passedShards": 5,
+    "failedShards": 0,
+    "createdAt": 1797093359159,
+    "completedAt": 1797093665581,
+    "totalMs": 306413,
+    "shards": [
+      {
+        "target": "tests/e2e-custody.spec.ts",
+        "title": "separate custody daemon credits deposits and withdraws only from credited offchain balance",
+        "status": "passed",
+        "durationMs": 86317
+      },
+      {
+        "target": "tests/e2e/payments/e2e-three-hub-payment.spec.ts",
+        "title": "manual H1 H2 H3 payment settles every quoted hop and survives both wallet reloads",
+        "status": "passed",
+        "durationMs": 17548
+      },
+      {
+        "target": "tests/e2e/swap/e2e-three-hub-swap.spec.ts",
+        "title": "one wallet fills the H1 H2 and H3 books independently and restores all executions",
+        "status": "passed",
+        "durationMs": 40272
+      },
+      {
+        "target": "tests/e2e/payments/e2e-multiroute-load.spec.ts",
+        "title": "full mesh routing with diverse payment patterns",
+        "status": "passed",
+        "durationMs": 132249
+      },
+      {
+        "target": "tests/e2e-cross-j-swap.spec.ts",
+        "title": "real MM full fill auto-closes and partial fill closes manually on both legs",
+        "status": "passed",
+        "durationMs": 26281
+      }
+    ],
+    "browserHealth": {
+      "issueCount": 0,
+      "errorCount": 0,
+      "warningCount": 0,
+      "networkFailureCount": 0,
+      "httpErrorCount": 0,
+      "severity": "OK",
+      "reason": "Browser event stream is clean"
+    },
+    "workersPerShard": 1,
+    "activeLanes": 1,
+    "multirouteCasesPassed": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18
+    ],
+    "walletBalancesAfterReload": 6,
+    "localPaymentSubmissionBurst": {
+      "count": 10,
+      "eachUSDC": "2",
+      "totalMs": 4401,
+      "metric": "local submissions only"
+    },
+    "intentionallyRejected": "TC16 overspend"
+  },
+  "gates": {
+    "bun test ./custody core/__tests__/custody ui/src/screens/invoice-checkout.test.ts": {
+      "passed": 88,
+      "failed": 0,
+      "files": 16,
+      "assertions": 2083
+    },
+    "bunx tsc --noEmit -p custody/tsconfig.json": "passed",
+    "bun run check": "passed",
+    "Foundry within check": {
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0
+    }
+  },
+  "contractArtifactsSha256": {
+    "frontend/static/contracts/ClauseEvaluator.json": "fdd96ea88e9806f8a921eda9af025b4485dfe53779ca3931fb1922028b887348",
+    "frontend/static/contracts/Court.json": "49341f1a92117fe63582503efac8f1d901975aadf69c0cdc3b448e823f181e4f",
+    "frontend/static/contracts/Depository.json": "514e319696e4c15e00a41ca69efb8f5f132e46c9f17aae0790c3191228e1d047",
+    "frontend/static/contracts/DepositoryBounds.json": "b0ba565acdc9e1501223d7114d72dcbf605194e64a73f635543012910b03c546",
+    "frontend/static/contracts/ERC20Mock.json": "8683f40797bd101735e66e62a0542cacd470f1c5ff51d5fee61a8bf1877ef25e",
+    "frontend/static/contracts/EntityRegistry.json": "41483aca91e79ecf3448f3a5be4019a328cebb39b47b27e45514aeaae572205e",
+    "frontend/static/contracts/HankoVerifier.json": "5125c3b221706dc55cb38847939d3f22865f3c6acc468f97a232d27b5dd30f13",
+    "frontend/static/contracts/HashLadderRegistry.json": "26ce5f1c849dc6927541a282f78660ad959f3fc215399961d493f663b1950582",
+    "frontend/static/contracts/NftCustody.json": "6f5a56bbccd4985a88cec72fb8d251ada1be8a47b0aba44f46509773582ef49b",
+    "jurisdictions/typechain-types/factories/Depository.sol/Depository__factory.ts": "b35cab1b84a12163285cf0ffeff6da044d83f4b3c1f5514dceaa5cb2cc519011",
+    "jurisdictions/typechain-types/factories/EntityRegistry__factory.ts": "31f1ab7589053a53b9324eebdba2b98f4138269d4598b83d16d866f9851ba377",
+    "jurisdictions/typechain-types/factories/mocks/DepositoryDebtHarness__factory.ts": "5a626f429b0fc0069618606b39205059ffa646a38aa675f29f452abb57047390",
+    "jurisdictions/typechain-types/factories/mocks/EntityRegistrySupplyHarness__factory.ts": "75d102e6d69f32626dbb96198a0ec2380206df385f0f188991567efcaee4bf48"
+  },
+  "browserSolana": {
+    "runId": "20261212-163307-111",
+    "candidate": {
+      "candidateId": "3ad068b345acf0c71dc8f273c18067e8dbdb876179b95254a3f044594c21828d",
+      "gitHead": "2733cd36387cb15155aaba690b7eda622c76b718",
+      "codeHash": "da1ae60c98710bb95aa225ddb9adbed8d679368a5b1e2380b216004fdb5b2af3",
+      "gateConfigHash": "c543364760e05bc70b001bf92ccb71ae94d3474758bec3775bf4c2344b3bcf84"
+    },
+    "status": "passed",
+    "totalShards": 1,
+    "passedShards": 1,
+    "failedShards": 0,
+    "createdAt": 1797093196869,
+    "completedAt": 1797093290482,
+    "totalMs": 93610,
+    "shards": [
+      {
+        "target": "tests/e2e-custody.spec.ts",
+        "title": "separate custody daemon credits deposits and withdraws only from credited offchain balance",
+        "status": "passed",
+        "durationMs": 92425
+      }
+    ],
+    "browserHealth": {
+      "issueCount": 0,
+      "errorCount": 0,
+      "warningCount": 0,
+      "networkFailureCount": 0,
+      "httpErrorCount": 0,
+      "severity": "OK",
+      "reason": "Browser event stream is clean"
+    },
+    "activeLanes": 1,
+    "workersPerShard": 1
+  },
+  "totals": {
+    "browserRunsPassed": 6,
+    "browserRunsFailed": 0,
+    "distinctSpecs": 5,
+    "nativeGatewayTests": 2,
+    "multirouteCasesPassed": 18
+  },
+  "manual": {
+    "host": "local development stack, working tree",
+    "product": "2 × Iced matcha",
+    "total": "6.00 test USDC",
+    "verified": "invoice QR and link persisted across reload, no payment submitted"
+  },
+  "flows": {
+    "bitcoin": "Bitcoin Core regtest, six confirmations, funded independent maker account, filled 0.0001 BTC, checked recipient balance, replay and reconciliation",
+    "solana": "Local Solana validator, finalized 0.05 SOL, funded independent maker account, browser-verified fill, wallet credit, replay and reconciliation",
+    "fiat": "Local pre-funded test operator only. Real banks, cards and fiat settlement disabled.",
+    "invoice": "Daybreak Coffee, 2 oat lattes, 4 test USDC, paid from wallet. One simulated expired read followed by real settled receipt on the original order.",
+    "routing": "Funded routes by hop count, then fee, then path. No latency data.",
+    "crossJurisdiction": "Two local EVM networks. Complete and partial fills. No native TVM assertion."
+  },
+  "nodeTests": {
+    "Bitcoin Core regtest": "BTC regtest passed: 5 blocks = 0, 6 blocks = 1000001 sat, one payout = 100000 sat, balance = 900001 sat",
+    "Solana local validator": "Solana validator passed: 1000000001 lamports in, one payout of 100000000, ledger and node both 900000001"
+  },
+  "originalArtifactsSha256_0ffd78b75": {
+    "frontend/static/contracts/ClauseEvaluator.json": "d6003714a4a661a3ddcb4600581ea411e50f89925a1cd3586b956e4b42696e97",
+    "frontend/static/contracts/Court.json": "4558c51c4c104e09bd5567a7723c346e8b4be776ae14d54923120962c77ee5e9",
+    "frontend/static/contracts/Depository.json": "b25ee71955b521b32423ff08fdd81b6507d80e392561c74e1967a621d6a0845e",
+    "frontend/static/contracts/DepositoryBounds.json": "04d581f8fa93f3e1f0a02bfc9c0ef8d318e3db072089586c8719720a32409b34",
+    "frontend/static/contracts/ERC20Mock.json": "7798dd2ebc1f094e26c330744ff2d65784741148076045bc61b67c173c0d23e6",
+    "frontend/static/contracts/EntityRegistry.json": "1cdbc7da908c197213ef932863aafb3b0200c514a6e8ead250425c265a1f9ba4",
+    "frontend/static/contracts/HankoVerifier.json": "c6bc9c6ec1b6f2f4f44c0a2cd50e7cb2789a3f5b3de3dc56a46b8160f7a3e6bd",
+    "frontend/static/contracts/HashLadderRegistry.json": "735ee2820256501ada992f6db0c1c8a76e573b8ad4cf534be207716dbd2ce27a",
+    "frontend/static/contracts/NftCustody.json": "acef83c3d6a128c61003ac482ca7a2acfb2eda3041ebbe90850bd7bf42765f2c",
+    "jurisdictions/typechain-types/factories/Depository.sol/Depository__factory.ts": "d9773e6e4fdbfeba5bf1499df617e0dc0663bd522b78e425dcde434cac5d3e4f",
+    "jurisdictions/typechain-types/factories/EntityRegistry__factory.ts": "72b5f20eaf494a1c4c3cb3cd135a2b63d3782589e519a16319b2a125ba42d456",
+    "jurisdictions/typechain-types/factories/mocks/DepositoryDebtHarness__factory.ts": "c1ed25d3f7f003cbe5cc641ec36031bab1d58898f811c3c737e87bab5fcc464c",
+    "jurisdictions/typechain-types/factories/mocks/EntityRegistrySupplyHarness__factory.ts": "9dde7ed131eba6d24ac488c1a7a0b93121e7151d68b3d76b4a14190cbb157d00"
+  },
+  "patch": {
+    "filename": "bridge-shop-rc.patch",
+    "base": "0ffd78b75fe49941ed5236d579db47854c862eb4",
+    "result": "2733cd36387cb15155aaba690b7eda622c76b718",
+    "reproducedGitTree": "465dfd4b34314422eb72466cb2a7470006213ab4",
+    "commits": 8,
+    "scope": "single combined diff, already present in local main"
+  },
+  "receiptFilesSha256": {
+    "bitcoin-regtest-confirmations.json": "a351f17f690aa99ad0b3c54da13059b6426e82d75deb91cbd1b9376ab0c98731",
+    "bridge-reconciliation-custody.json": "52dc19f26371b960fde69ba47d2e34d4356f3b639d47c842aa5716c48581f007",
+    "bridge-reconciliation-simulation.json": "abc6447fab2d0eeeef4e68dd9a53cb166e9564745ecc9aa716bc84eb0cc0d93c",
+    "bridge-shop-rc.patch": "90ab6a691aabd920dc00a2902133272c39bd3e80dd38d574d5ee35e86d6708e7",
+    "confirmed-three-hub-path.json": "d230a1a5b4a29e605fd7c8cd72c82ea51aef7e82b713029d340f2cf6216e36a5",
+    "custody-financial-proof.json": "a31317ed851b2082efc2d9ef9b37e4a98964a0d0bcb857a1494cd79b919bfb3b",
+    "index.html": "14d20dda3d1fc0d67eff447ae0db54c3458d5e26ca36afaf3933a473e2f319b3",
+    "receive-BTC-finalized.png": "629153bddae8633310c88004868484339f9981c238f0a793c02cec5c564438a3",
+    "receive-BTC-quote.png": "9f7768f3315404cba8d9758fcda41d6e631f24bcd3960dac8a3f72be1b2f6f75",
+    "receive-SOL-finalized.png": "6b610ab2084742c7cbabd45e7cf7c52298954c608db53d02af33cb63de4ba31b",
+    "receive-SOL-quote.png": "5f64638c521d39d447f2fb8c8e0a9cf9e89b9f9d1134972966c90429e880b56f",
+    "receive-USD-bank-pending.png": "fdb981c940de46caf41ca025e61adc87a8578df0cfd07f200ec01d7dd31e0d45",
+    "receive-USD-finalized.png": "0e355a070cb226b34b2399b6dc5104a21e9aaea26a1379786af0290482cb26d2",
+    "receive-USD-quote.png": "016e2587f4725c79ff4184d3a321882418984408cb1b515ffd62b5d5861325be",
+    "receive-USDC-finalized.png": "bbaf04044536ef2a81f745f5208315b9058ecac62352f978a3ed4673ee514f2c",
+    "receive-USDC-quote.png": "d469bdf5e54e89a006c88dfc3693afa05e94088674e2c9ac95cebd549079f8fb",
+    "shop-menu-desktop.png": "424583586488801964bb9bfe15e5443e5e0ab6ebf97bee1d891c6cc9cbdf416c",
+    "shop-menu-mobile-390.png": "cf88c28e790ae83ee974ab9008349bd4efebed9d95882e6051fe1be824fc6438",
+    "shop-qr-desktop.png": "71d92edb7d80fea17685f3208e6b10fbf714df7ca2d98f5099f61584a3c21050",
+    "shop-qr-mobile-390.png": "dc74c9f9f8cc589dc8f5560e53703cada79ab9d7885ef89a10a834926769d760",
+    "shop-receipt-desktop.png": "96cf49135e025147d427813d638291700a48b90189160154ac37a922f4b57209",
+    "shop-receipt-mobile-390.png": "0869bcb3a0914072e0b2a9528d686ed23c6653e8f4e86004d8bd117e13398997",
+    "shop-wallet-confirmation.png": "007cf59c58b6247bca586fc95e2f7116a68031679c8160d06c4463050277e5d6",
+    "solana-bridge-reconciliation-custody.json": "222cdd4239bba6efeafb18ce269f5f669c90ff524f1dab9e82302da13875fc5d",
+    "solana-validator-finality.json": "d85c965c9e09bd87b6badbe8246cffea7c877ea68fa54f6574668b93ba2c9091",
+    "solana-wallet-delivery-balance.json": "1de4f8474207f55f936368025d7660e0ed649a6545a1dc129533e1d175d24e0f",
+    "three-book-signed-fills.json": "e3c0b6b1390d6840e1261e44ffe2ecfb73932e18d7f3807b633e5aafa5043be8",
+    "wallet-delivery-balance.json": "1c7cfba005445c937f0980e5520d6322379afcb02211d0bb081f27f903392baa"
+  }
+}

@@ -16,7 +16,7 @@ import {
   certifySingleSignerProfileFixture,
   deriveSingleSignerFixtureEntityId,
 } from '../../helpers/cryptographic-profile';
-import { createJurisdictionGossipAnnouncement } from '../../../jurisdiction/gossip/announcement';
+import { createJurisdictionGossipAnnouncement } from '../../../protocol/gossip-announcement';
 
 const SERVER_RUNTIME_ID = '0x9999999999999999999999999999999999999999';
 const SEED_A = 'relay-router-test-seed-a';

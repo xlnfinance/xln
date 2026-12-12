@@ -14,7 +14,7 @@ import { requireExactKeys as exactKeys, requireUnknownRecord as record } from '#
 import {
   decodeJurisdictionGossipAnnouncementStructure,
   type JurisdictionGossipAnnouncement,
-} from '@xln/core/jurisdiction/gossip/announcement';
+} from '@xln/core/protocol/gossip-announcement';
 export const STACK_VERSION = 'V1' as const;
 export type StackStablecoinKind = 'existing' | 'test';
 export const defaultStackStablecoinKind = (chainId: number): StackStablecoinKind =>

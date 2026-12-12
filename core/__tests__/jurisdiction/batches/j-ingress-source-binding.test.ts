@@ -13,7 +13,7 @@ import {
   applyJEventsToEnv,
   buildJEventsRuntimeInput,
 } from '../../../jurisdiction/adapter/events/manual-event-ingress';
-import { parseReceiptLogsToJEvents } from '../../../jurisdiction/adapter/j-event-log-decoder';
+import { parseReceiptLogsToJEvents } from '../../../jurisdiction/machine/events/log-decoder';
 import { bindLocalJEventIngressSource } from '../../../jurisdiction/adapter/events/local-ingress-source';
 import { setJHistoryRangeIngressTransform } from '../../../jurisdiction/adapter/watcher';
 import { resolveApprovalReceiptLogIndex } from '../../../jurisdiction/adapter/rpc-public';

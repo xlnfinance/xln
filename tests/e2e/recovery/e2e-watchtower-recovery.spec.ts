@@ -73,7 +73,11 @@ async function expectPersistedRuntimeSeedProtected(page: Page, runtimeId: string
   expect(saved.metadata).not.toMatch(/"(?:seed|mnemonic12|mnemonic)"\s*:/);
   expect(saved.encrypted).not.toBeNull();
   expect(JSON.parse(saved.encrypted ?? 'null')).toMatchObject({
-    version: 1,
+    version: 2,
+    kdf: 'argon2id',
+    m: 65_536,
+    t: 3,
+    p: 1,
     ciphertext: expect.any(String),
     salt: expect.any(String),
     iv: expect.any(String),

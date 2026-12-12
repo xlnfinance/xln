@@ -4,7 +4,7 @@
  * request, manifest, persistence record, logs, or publication result. [95/100]
  */
 
-import type { JurisdictionGossipAnnouncement } from '../../gossip/announcement';
+import type { JurisdictionGossipAnnouncement } from '../../../protocol/gossip-announcement';
 
 export const JURISDICTION_STACK_VERSION = 'V1' as const;
 

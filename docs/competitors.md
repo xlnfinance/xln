@@ -1,156 +1,71 @@
 # xln and shared financial state
 
-Start with [J/E/A](intro.md): jurisdictions, entities and bilateral accounts are
-existing finance. xln makes their state replicable and verifiable, and account
-obligations enforceable through programmable jurisdictions. RCPAN combines credit
-and collateral; Delta Transformers add signed programmable conditions.
+[← Index](readme.md) | [Unified Financial Theory](core/uft.md) | [Design Constraints](constraints.md)
 
-The mission is [accounts supporting 51% of world GDP made provable by 2050](intro.md#mission).
-This comparison concerns architecture, with implementation, adoption and release
-evidence assessed separately.
+**Role:** Architectural comparison of bilateral Account locality against shared-state rollups, validiums, full-reserve channels, and Interledger
 
-## The architectural claim
+---
 
-Ordinary account activity should be agreed and verified by the parties whose
-relationship changes, rather than published through one mandatory global pipeline.
-J provides common registration, collateral, net settlement and dispute enforcement.
+## 1. Where ordinary financial agreement lives
 
-That composition supports:
+The structural distinction across financial protocols is where routine agreement and evidence retention occur:
 
-1. independent financial relationships across independent machines;
-2. locally retainable account evidence, without global per-payment publication;
-3. inbound capacity using collateral or deliberately granted credit;
-4. programmable Entity authority and bilateral financial conditions; and
-5. adversarial enforcement of signed outcomes under explicit J/evidence/timing rules.
+```mermaid
+flowchart LR
+  subgraph Shared["Shared-state pipeline (L1s, Rollups, Validiums)"]
+    TX["Every user payment / swap"] --> SEQ["Shared sequencer / mempool"]
+    SEQ --> DA["O(N) global execution & DA blobs"]
+  end
 
-## Comparison by financial boundary
+  subgraph Local["Bilateral Account locality (UFT / xln)"]
+    U1["Counterparty E₁"] <-->|"1 RTT ack_frame (0 gas, O(1) in N)"| U2["Counterparty E₂"]
+    U1 -.->|"Net rebalance or dispute only"| JC["Jurisdiction (J)<br/>Depository · Court"]
+  end
+```
 
-| Model                                   | Ordinary activity and evidence                                                         | Credit/collateral and enforcement                                                                          |
-| --------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Traditional institutional accounts      | Bilateral records under institutional authority                                        | Credit and collateral policies; enforcement through the institution and its jurisdiction                   |
-| Shared-state rollups                    | Ordered execution plus shared transaction-data rules                                   | Financial contracts under the rollup's authority and settlement assumptions                                |
-| Validium / AnyTrust-style systems       | Shared execution with external data-retention assumptions                              | Correctness proofs do not themselves supply missing account or withdrawal evidence                         |
-| Fully collateralized bilateral accounts | Local updates, retained signed evidence                                                | Secured capacity limited by backing; underlying J enforces exit                                            |
-| Interledger connectors                  | Bilateral accounts and routed obligations                                              | Settlement delegated to external systems; routing alone does not supply the complete xln dispute primitive |
-| xln RCPAN                               | Local account agreement under Entity authority; parties/delegates retain usable proofs | Chosen credit and collateral, signed Delta Transformers, programmable J settlement and disputes            |
+Keeping routine updates bilateral between the participating Entities while reserving `J` for registration, net rebalancing, and dispute adjudication yields five properties (see the 9-system comparison matrix in [uft.md §3](core/uft.md#3-comparison-with-prior-designs)):
 
-The distinction is where ordinary financial agreement and evidence live, not
-whether a system calls itself a blockchain. A rollup can itself serve as an xln J;
-this does not route every xln account update through its shared execution layer.
+1. Independent financial relationships progress across independent machines without global per-transfer ordering.
+2. Counterparties and appointed Watchtowers retain their own signed `ProofBody` evidence without global per-payment data publication.
+3. Receivers obtain inbound payment capacity by granting bounded credit ($L_R > 0$) rather than requiring 1:1 pre-locked counterparty float.
+4. Entities authorize actions under weighted recursive `Hanko` quorums and bilateral `Clauses`.
+5. Either party can enforce the latest signed outcome on `J` under the timing and gas hypotheses of [invariant.md §4](core/invariant.md#4-the-unilateral-exit-theorem).
 
-## Closest prior work and the remaining contribution
+A rollup can itself serve as an xln Jurisdiction `J`; doing so uses the rollup for custody and disputes rather than routing every bilateral `AccountFrame` through the rollup sequencer.
 
-RCPAN generalizes secured bilateral balances by allowing a signed credit range,
-earmarked collateral and programmable financial terms in the same account.
-Zero credit is the secured special case. This is the precise account-level
-superset claim; it does not establish that every service, implementation or
-adoption outcome of another system is contained in xln.
+---
 
-Project activity and useful adoption are separate evidence. Checked 2026-09-30:
-[Lightning's LND](https://github.com/lightningnetwork/lnd/releases) and
-[Cardano Hydra](https://github.com/cardano-scaling/hydra/releases) publish recent
-releases; Interledger maintains [Open Payments](https://interledger.org/tech/open-payments/).
-These sources contradict a blanket claim that all are abandoned, but do not
-establish material economic adoption or prove their financial models superior.
-[Raiden's release history](https://github.com/raiden-network/raiden/releases)
-is a dated reference, not evidence of current usage. No live adoption counts
-were established by this review. Compare the financial primitive directly.
+## 2. Closest prior work and xln's specific contribution
 
-Interledger already describes bilateral credit, prefunding and conditional
-payments across heterogeneous ledgers. Its [Bilateral Transfer Protocol](https://interledger.org/developers/rfcs/bilateral-transfer-protocol/)
-leaves dispute resolution to additional subprotocols. xln's candidate contribution
-is a common signed account primitive combining credit, earmarked collateral,
-conditional terms and programmable J recourse, rather than bilateral routing alone.
+- **Full-reserve state channels (Lightning, Raiden, Sprites, Perun, Hydra):** Provide 2-of-2 collateral and local signed updates ($L_L = L_R = 0$), so receiving \$1 requires \$1 of counterparty collateral pre-locked in that channel or multi-party head.
+- **Interledger (`ILPv4` / `BTP`):** Combines bilateral credit lines with routed hash-locked packets across ledgers ([Interledger BTP RFC 0023](https://interledger.org/developers/rfcs/bilateral-transfer-protocol/)), while delegating collateral custody and dispute adjudication to external settlement subprotocols.
+- **Traditional clearing and BIS unified-ledger proposals:** The [BIS unified-ledger blueprint](https://www.bis.org/publications/aer-2023/chapter-iii) integrates central-bank reserves and tokenized assets on programmable platforms for chartered institutions, without defining an open off-chain bilateral credit-and-collateral account primitive.
+- **xln (`RCPAN`):** Unites dedicated `[0, C]` 2-of-2 collateral, directional credit limits ($L_L, L_R$), bounded conditional `Clauses` (`Payment`, `Pull`, `Swap`, `TermLoan`), unilateral `R2C` top-ups, and per-token FIFO shortfall enforcement inside one signed `Account` primitive. Setting $L_L = L_R = 0$ recovers the full-reserve channel special case.
 
-The [BIS 2025 financial-system blueprint](https://www.bis.org/publications/aer-2025/next-generation-monetary-financial-system)
-also seeks integration of existing money and assets, and considers centralized,
-layered and separate-ledger architectures. xln should demonstrate its local
-agreement and independently exercisable recourse rather than claim exclusive
-discovery of integration or portray all alternatives as one global ledger.
+---
 
-An AMM, auction or clearing service can be an Entity with bilateral accounts to
-its participants. Coordination then belongs to that service's authority domain;
-it need not impose a global pipeline on unrelated accounts. Comparing designs
-still requires equivalent pricing, capital, fairness and failure outcomes.
+## 3. Shared-state rollups vs. bilateral programmability
 
-## Rollups and bilateral programmability
+Shared-state rollups publish batch transaction data to a common availability layer (e.g., [Arbitrum Rollup](https://docs.arbitrum.io/how-arbitrum-works/inside-arbitrum-nitro) on Ethereum blobs, or AnyTrust via an external data-availability committee). Validiums that withhold state witnesses prevent users from independently constructing exit proofs.
 
-Rollups publish or otherwise arrange availability of the data needed by their
-shared execution domain. Arbitrum Rollup, for example, publishes batch data to
-Ethereum; AnyTrust uses an external committee with an explicit trust assumption.
-[Arbitrum's protocol explanation](https://docs.arbitrum.io/how-arbitrum-works/inside-arbitrum-nitro)
-describes this distinction.
+In xln, ordinary updates publish zero global calldata; a dispute publishes only the disputed `ProofBody` envelopes (the initial proof and any registered counter-proof, each $\le 176\text{ KiB}$) and Clause witnesses required by `Court.sol`. An AMM, dealer, or clearinghouse operates as an `Entity` running an `Orderbook` or `Lendbook` across bilateral `Accounts`—avoiding public mempool sandwiching while trading atomic shared-pool composability for hub liveness and resting-quote TTL management ([clauses-and-books.md §4.2](core/clauses-and-books.md#42-open-issues)).
 
-xln's ordinary account updates avoid that global per-payment obligation. Each
-party verifies its own financial relationship and retains enforceable evidence.
-A dispute publishes the material required for J execution. This is a structural
-advantage for independent financial activity; it is not merely cheaper batching.
+For the three user protections (Proof, Collateral, Clauses) and their exact solvency limits, see [intro.md §5](intro.md#5-three-mechanisms-and-their-boundaries).
 
-Shared-state execution is not a prerequisite for programmable finance. Bilateral
-conditions can express payments, swaps, lending and orders, with Entity-owned
-coordination where needed. xln's thesis is that this is a better foundation for
-existing account-based finance. Demonstrating a replacement for a particular
-shared-state product means showing the same economic rights and outcomes,
-including pricing, liquidity, coordination and failure behavior. A universal
-strict-dominance claim is not established by the account invariant alone.
+---
 
-## Three protections and their limits
+## 4. Physical limits and falsifiers
 
-- **Proof:** establishes the signed obligation and permits dispute without peer cooperation.
-- **Collateral:** backs the secured entitlement; grantors choose additional unsecured exposure.
-- **Delta Transformers:** enforce agreed conditions while value moves, bounded by signed allowances.
+Locality does not imply unbounded throughput or zero coordination cost:
 
-This composition makes bank-style credit provable rather than requiring every
-relationship to be fully collateralized. Receiving without equal pre-funding
-comes from accepting bounded counterparty debt. Proof cannot guarantee repayment
-of unsecured debt; settlement uses available collateral/reserves and books the
-remainder under J rules.
+- Every Runtime, hub Entity, multi-hop route, per-Entity batch (`1` dispute finalization per `processBatch`), and `J` block gas ceiling imposes a finite physical limit.
+- Parties or their delegated Watchtowers must retain their latest co-signed `ProofBody` bytes and achieve `J` inclusion before $T = S + W_L + W_R$.
 
-Parties or delegates must retain their usable evidence. Account consensus does
-not require unrelated parties' history; J verification still follows the chosen
-jurisdiction's consensus and data rules. A signed state cannot reconstruct bytes
-that nobody retained, and a local verifier cannot force J transaction inclusion.
+Concrete architectural falsifiers that must be tested on production candidates:
 
-## Scale and small devices
+1. **Dispute inclusion congestion:** Simultaneous mass exits against a defaulting hub exceeding `J` block gas across the challenge horizon $W_L + W_R$ ([uft.md §4](core/uft.md#4-isolating-run-dynamics-under-the-reservecredit-bound)).
+2. **Evidence loss:** Counterparty or Watchtower failure to retain the latest signed `ProofBody` or `HashLadder` witness before deadline expiry.
+3. **Credit underwriting loss:** Unsecured credit $(C, C + L_R]$ granted to an insolvent debtor that never replenishes same-token `Depository` reserves.
+4. **Hub availability vs. shared pools:** Multi-account coordination stalls if a single hub goes offline, requiring multi-hub routing redundancy.
 
-Independent accounts can add aggregate capacity without one global per-payment
-execution or publication ceiling. A hub, Runtime, Entity, route or J still has a
-finite resource budget. Shared operators and simultaneous disputes can concentrate
-load; extra graph edges alone do not prove extra TPS or economic isolation.
-
-**One billion TPS is an ambition, not a measured repository result.** Live TPS
-must count unique committed economic operations under the
-[production measurement contract](../AGENTS.md). Replay throughput and submitted
-traffic do not establish it.
-
-XLNC's selected direction is an ordinary stateful EVM J with roughly 10–20 times
-less block gas capacity, serving rebalances and disputes. Phone/laptop full nodes
-and five-minute catch-up of the last two days are measurement targets. Account
-execution and full J verification have separate resource budgets; measure CPU,
-memory, disk, bandwidth and energy with the selected conventional client.
-See [XLNC](xlnc-soft-mainnet.md) and the [provable-account research](research/provable-account-mechanisms.md).
-
-## What would falsify the architecture claim
-
-The claimed advantage fails if ordinary independent activity secretly requires a
-global xln sequencer, shared history scan or per-payment J publication; if a party
-cannot enforce a valid retained proof under the stated rules; or if account credit,
-collateral and conditional obligations diverge between runtime and J.
-
-A claim of superior aggregate scaling also needs routing, concentrated-hub and
-credible simultaneous-exit evidence. The comparison should name the financial
-workflow and trust assumptions, then compare useful completion, cost, capital,
-verification and recovery under failure. Self-scoring and author-awarded rankings
-provide none of that evidence.
-
-## References
-
-- [RCPAN invariant](core/12_invariant.md)
-- [Canonical implementation cascade](core/rjea-architecture.md)
-- [Delta Transformer direction](counterfactual-transformers.md)
-- [Ethereum data availability](https://ethereum.org/en/developers/docs/data-availability/)
-- [Interledger Architecture](https://interledger.org/developers/rfcs/interledger-architecture/)
-- [Perun bilateral/virtual accounts](https://eprint.iacr.org/2017/635)
-- [Sprites conditional account construction](https://arxiv.org/abs/1702.05812)
-
-Last reviewed: 2026-09-30.
+Architecture and release readiness remain separate: adoption is tracked via `MML edges` ([intro.md §3](intro.md#3-mission-mml)), and mainnet readiness is governed exclusively by [mainnet.md](mainnet.md).

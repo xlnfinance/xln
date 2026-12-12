@@ -199,6 +199,10 @@ export type RuntimeAdapterBrainVaultInput = Readonly<{
   name: string;
   passphrase: string;
   shardInput: number;
+  /** Optional explicit exact shard count (1..1,000,000); takes precedence over shardInput when provided. */
+  shardCount?: number;
+  /** Optional V1 memory multiplier (default 1 => 256 MiB/shard). */
+  multiplier?: number;
   workers: number;
 }>;
 

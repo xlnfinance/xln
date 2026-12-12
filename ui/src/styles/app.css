@@ -965,7 +965,7 @@ textarea.input.boxed {
 	top: calc(100% + 6px);
 	left: 0;
 	min-width: 100%;
-	background: var(--surface);
+	background: var(--surface-solid, var(--surface));
 	border-radius: 12px;
 	padding: 6px;
 	z-index: 40;
@@ -1328,13 +1328,13 @@ textarea.input.boxed {
 	color: inherit;
 	position: fixed;
 	z-index: 61;
-	background: var(--surface);
+	background: var(--surface-solid, var(--surface));
 	border: 1px solid var(--line-2);
 	box-shadow: var(--shadow-sheet);
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
-	--fade: var(--surface);
+	--fade: var(--surface-solid, var(--surface));
 }
 
 .sheet-grab {

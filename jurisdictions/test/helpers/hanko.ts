@@ -1,7 +1,7 @@
 import { DepositoryOps__factory } from '../../typechain-types/factories/DepositoryOps__factory.js';
 import { EntityRegistry__factory } from '../../typechain-types/factories/EntityRegistry__factory.js';
 import { encodeCooperativeUpdateDiff } from '../../../core/hanko/onchain-domain.ts';
-import { requireBoundaryRecord, requireBigInt } from '../../../core/protocol/boundary/boundary-primitives.ts';
+import { requireBoundaryRecord, requireBigInt } from '../../../core/protocol/boundary-validation.ts';
 import hre from "hardhat";
 
 const { ethers } = await hre.network.getOrCreate("hardhat");

@@ -1,7 +1,7 @@
 import type { AccountReplica, AccountTx } from '../../types/account';
 import type { LendingBankTerms, LendingFacility, LendingTermId } from '../../types/finance/lending';
 import type { EntityState } from '../../entity/types';
-import { requireBoundaryInteger, requireBoundaryRecord, requireExactBoundaryKeys, requireBigInt, requireMap } from '../../protocol/boundary/boundary-primitives';
+import { requireBoundaryInteger, requireBoundaryRecord, requireExactBoundaryKeys, requireBigInt, requireMap } from '../../protocol/boundary-validation';
 import { LENDING_TERM_MS } from './state';
 import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
 import { assertLendingClock } from '../../protocol/dispute/lending-covenant';

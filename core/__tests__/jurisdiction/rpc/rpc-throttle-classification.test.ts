@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { isTransientRpcUnavailableError } from '../../../jurisdiction/adapter/rpc-public';
 import { isRpcWatcherTransientError } from '../../../jurisdiction/adapter/rpc/rpc-adapter';
 import { ReceiptAvailabilityError } from '../../../jurisdiction/adapter/receipt-root';
-import { RpcTransportUnavailableError } from '../../../jurisdiction/adapter/kernel/failure';
+import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import { createRpcChainIo } from '../../../jurisdiction/adapter/rpc/rpc-chain-io';
 import type { JAdapterConfig } from '../../../jurisdiction/adapter/types';
 import { ethers } from 'ethers';

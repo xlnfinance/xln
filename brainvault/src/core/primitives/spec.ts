@@ -52,21 +52,49 @@ export const BRAINVAULT_V1 = Object.freeze({
   MAX_FACTOR: 9,
 } as const);
 
+export const BRAINVAULT_V1_CUSTOM_ALG_ID = 'brainvault/argon2id-sharded/v1.0|custom';
+
 /**
- * Frozen domain-separation tags for deriving post-quantum keygen seeds directly
- * from the 256-bit BrainVault V1 root (128-bit Grover margin). Strictly disjoint
- * from `bip39/*` and `site-password:*`, leaving V1 root and 24-word wallets
- * bit-identical forever.
+ * Closed NIST FIPS 203 / 204 / 205 post-quantum parameter sets and exact seed
+ * lengths (bytes) derived from the frozen 256-bit BrainVault V1 root via
+ * BLAKE3 derive_key mode. FN-DSA is deliberately omitted until FIPS 206
+ * finalizes and can be appended later without altering any existing bytes.
  */
-export const BRAINVAULT_PQ_DOMAINS = Object.freeze({
-  ML_KEM: 'pq/ml-kem/seed/v1.0',
-  ML_DSA: 'pq/ml-dsa/seed/v1.0',
-  FN_DSA: 'pq/fn-dsa/seed/v1.0',
-  SLH_DSA: 'pq/slh-dsa/seed/v1.0',
+export const BRAINVAULT_PQ_SUITES = Object.freeze({
+  'ml-kem-768': 64,
+  'ml-kem-1024': 64,
+  'ml-dsa-44': 32,
+  'ml-dsa-65': 32,
+  'ml-dsa-87': 32,
+  'slh-dsa-sha2-128s': 48,
+  'slh-dsa-sha2-128f': 48,
+  'slh-dsa-sha2-192s': 72,
+  'slh-dsa-sha2-192f': 72,
+  'slh-dsa-sha2-256s': 96,
+  'slh-dsa-sha2-256f': 96,
+  'slh-dsa-shake-128s': 48,
+  'slh-dsa-shake-128f': 48,
+  'slh-dsa-shake-192s': 72,
+  'slh-dsa-shake-192f': 72,
+  'slh-dsa-shake-256s': 96,
+  'slh-dsa-shake-256f': 96,
 } as const);
 
-/** Largest shard count representable by the frozen U32BE salt field. */
+export type BrainVaultPqSuite = keyof typeof BRAINVAULT_PQ_SUITES;
+
+/**
+ * Largest shard count representable by the frozen U32BE salt field.
+ * WHY no artificial cap on `factor`: users/callers may pass arbitrary positive
+ * factors; only the actual 4-byte `shardCount` salt encoding enforces U32BE.
+ */
 export const BRAINVAULT_MAX_SHARD_COUNT = 0xffff_ffff;
+
+/** Restrict algId to the two normative V1 values so saltInput stays injective. */
+export function assertBrainVaultAlgId(value: unknown): asserts value is string {
+  if (value !== BRAINVAULT_V1.ALG_ID && value !== BRAINVAULT_V1_CUSTOM_ALG_ID) {
+    throw new Error('BRAINVAULT_ALG_ID_INVALID');
+  }
+}
 
 /** Exact wallet inputs: whitespace is significant, but an empty string is not a wallet identity. */
 export function assertBrainVaultName(value: unknown): asserts value is string {
@@ -102,7 +130,7 @@ export function shardRequestFingerprint(
 ): string {
   if (!Number.isSafeInteger(shardCount) || shardCount < 1 || shardCount > BRAINVAULT_MAX_SHARD_COUNT
     || !Number.isSafeInteger(shardIndex) || shardIndex < 0 || shardIndex >= shardCount
-    || typeof algId !== 'string' || algId.length === 0) {
+    || (algId !== BRAINVAULT_V1.ALG_ID && algId !== BRAINVAULT_V1_CUSTOM_ALG_ID)) {
     throw new Error('BRAINVAULT_WORKER_REQUEST_INVALID');
   }
   for (const value of [shardMemoryKb, argonTimeCost, argonParallelism, shardOutputBytes]) {
@@ -134,9 +162,7 @@ export async function createShardSalt(
   if (!Number.isSafeInteger(shardIndex) || shardIndex < 0 || shardIndex >= shardCount) {
     throw new Error(`BRAINVAULT_SHARD_INDEX_INVALID:${shardIndex}`);
   }
-  if (typeof algId !== 'string' || algId.length === 0) {
-    throw new Error('BRAINVAULT_ALG_ID_INVALID');
-  }
+  assertBrainVaultAlgId(algId);
   const nameBytes = new TextEncoder().encode(name.normalize('NFKD'));
   const algIdBytes = new TextEncoder().encode(algId);
   const countBytes = new Uint8Array(4);

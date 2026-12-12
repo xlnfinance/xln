@@ -30,6 +30,7 @@
 	color-scheme: light;
 	--bg: #eef2f7;
 	--surface: rgba(255, 255, 255, 0.72);
+	--surface-solid: #ffffff;
 	--surface-2: rgba(244, 247, 252, 0.68);
 	--surface-3: rgba(232, 238, 247, 0.78);
 	--line: rgba(15, 23, 42, 0.08);
@@ -83,6 +84,7 @@
 	color-scheme: dark;
 	--bg: #070a10;
 	--surface: rgba(20, 26, 36, 0.68);
+	--surface-solid: #141a24;
 	--surface-2: rgba(28, 36, 49, 0.64);
 	--surface-3: rgba(38, 48, 66, 0.74);
 	--line: rgba(218, 230, 245, 0.095);
@@ -154,6 +156,7 @@
 :root[data-material='bank'][data-theme='light'] {
 	--bg: #f6f4ef;
 	--surface: #fffefb;
+	--surface-solid: var(--surface);
 	--surface-2: #eeebe4;
 	--surface-3: #e3dfd6;
 	--line: rgba(24, 28, 32, 0.09);
@@ -167,6 +170,7 @@
 :root[data-material='bank'][data-theme='dark'] {
 	--bg: #121415;
 	--surface: #191c1e;
+	--surface-solid: var(--surface);
 	--surface-2: #212528;
 	--surface-3: #2a2f33;
 	--line: rgba(236, 238, 240, 0.09);
@@ -182,6 +186,7 @@
 :root[data-material='terminal'][data-theme='light'] {
 	--bg: #eef2ef;
 	--surface: #f8faf8;
+	--surface-solid: var(--surface);
 	--surface-2: #e4eae6;
 	--surface-3: #d7dfda;
 	--line: rgba(10, 40, 24, 0.1);
@@ -201,6 +206,7 @@
 :root[data-material='terminal'][data-theme='dark'] {
 	--bg: #0b0d0c;
 	--surface: #111413;
+	--surface-solid: var(--surface);
 	--surface-2: #171b19;
 	--surface-3: #1f2522;
 	--line: rgba(200, 255, 220, 0.08);

@@ -12,6 +12,7 @@
   export let tokenOf: TokenLookup;
   /** Changes flash once per step; the step index keys the animation. */
   export let stepIndex: number;
+  export let collapsed = false;
 
   const amount = (row: LedgerRow): string => {
     const token = tokenOf(row.tokenId);
@@ -24,17 +25,17 @@
   $: empty = ledger.reserves.length === 0 && ledger.collateral.length === 0 && ledger.debts.length === 0;
 </script>
 
-<section class="ledger" data-testid="depository-ledger" aria-label="Depository ledger">
+<section class="ledger" class:narration-collapsed={collapsed} data-testid="depository-ledger" aria-label="Depository ledger">
   <h2>Depository <span>on-chain balances</span></h2>
   {#if empty}
     <p class="empty">No reserves or collateral: every position here is bilateral credit.</p>
   {/if}
-  {#each [{ title: 'Reserves', rows: ledger.reserves }, { title: 'Collateral', rows: ledger.collateral }, { title: 'Debts, first-come queue', rows: ledger.debts }] as group}
+  {#each [{ title: 'Reserves', rows: ledger.reserves, tone: 'reserve' }, { title: 'Collateral', rows: ledger.collateral, tone: 'collateral' }, { title: 'Debts, first-come queue', rows: ledger.debts, tone: 'debt' }] as group}
     {#if group.rows.length > 0}
-      <h3>{group.title}</h3>
+      <h3 class={group.tone}>{group.title}</h3>
       <ul>
         {#each group.rows as row (row.key)}
-          <li class:changed={row.change !== 0n} data-ledger-row={row.key}>
+          <li class={`${group.tone}${row.change !== 0n ? ' changed' : ''}`} data-ledger-row={row.key}>
             <span class="label">{row.label}</span>
             <span class="amount">{amount(row)}</span>
             {#if row.change !== 0n}
@@ -52,19 +53,27 @@
 <style>
   .ledger {
     position: fixed;
-    top: 22px;
-    left: calc(var(--xln-present-narration-width, 460px) + 24px);
+    top: 14px;
+    left: calc(var(--xln-present-narration-width, 400px) + 28px);
     z-index: 24;
-    min-width: 330px;
-    max-width: min(520px, 34vw);
-    padding: 14px 18px 12px;
-    border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background: rgba(5, 7, 11, 0.88);
-    backdrop-filter: blur(12px);
+    min-width: 310px;
+    max-width: min(470px, 32vw);
+    padding: 13px 17px 12px;
+    border-radius: 18px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: linear-gradient(160deg, rgba(18, 25, 42, 0.68) 0%, rgba(7, 11, 20, 0.76) 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 18px 44px rgba(0, 0, 0, 0.52);
+    backdrop-filter: blur(28px) saturate(175%);
+    -webkit-backdrop-filter: blur(28px) saturate(175%);
     color: #e8eef6;
     font-family: Inter, 'Helvetica Neue', Arial, sans-serif;
     pointer-events: none;
+    transition: left 180ms ease, top 180ms ease;
+  }
+
+  .ledger.narration-collapsed {
+    top: 56px;
+    left: 16px;
   }
 
   @media (max-width: 900px) {
@@ -101,13 +110,16 @@
   }
 
   h3 {
-    margin: 8px 0 2px;
+    margin: 7px 0 2px;
     color: #8fb1cf;
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.12em;
     text-transform: uppercase;
   }
+
+  h3.collateral { color: #4ade80; }
+  h3.debt { color: #f87171; }
 
   ul {
     margin: 0;
@@ -119,11 +131,14 @@
     display: grid;
     grid-template-columns: minmax(90px, auto) 1fr auto;
     align-items: baseline;
-    gap: 12px;
-    padding: 3px 0;
-    font-size: 17px;
+    gap: 10px;
+    padding: 2px 0;
+    font-size: 15px;
     line-height: 1.3;
   }
+
+  li.collateral .amount { color: #86efac; }
+  li.debt .amount { color: #fca5a5; }
 
   .label {
     color: #c9d6e4;

@@ -1,3 +1,4 @@
+import { CodedError } from '../protocol/errors/coded-error';
 import type { Profile } from '../entity/profile';
 import { getTokenCapacity } from './capacity';
 import { calculateDirectionalFeePPM, sanitizeBaseFee, sanitizeFeePPM } from './fees';
@@ -30,7 +31,9 @@ export const buildRoutingProfileIndex = (profiles: readonly RoutingProfile[]): R
 export const lookupUniqueRoutingProfile = (index: RoutingProfileIndex, entityId: string): RoutingProfile => {
   const id = entityId.toLowerCase();
   const matches = index.get(id) ?? [];
-  if (matches.length !== 1) throw new Error(`HTLC_PAYMENT_PROFILE_MATCH_COUNT:${id}:${matches.length}`);
+  if (matches.length !== 1) {
+    throw new CodedError('HTLC_PAYMENT_PROFILE_MATCH_COUNT', `HTLC_PAYMENT_PROFILE_MATCH_COUNT:${id}:${matches.length}`);
+  }
   return matches[0]!;
 };
 
@@ -52,14 +55,26 @@ const hopCapacity = (
     .find(candidate => candidate.counterpartyId.toLowerCase() === to);
   if (own) {
     const capacity = getTokenCapacity(own.tokenCapacities, tokenId);
-    if (!capacity) throw new Error(`HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED:${from}:${to}:${tokenId}`);
+    if (!capacity) {
+      throw new CodedError(
+        'HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED',
+        `HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED:${from}:${to}:${tokenId}`,
+      );
+    }
     return { outCapacity: capacity.outCapacity, inCapacity: capacity.inCapacity };
   }
   const mirror = lookupUniqueRoutingProfile(index, to).accounts
     .find(candidate => candidate.counterpartyId.toLowerCase() === from);
-  if (!mirror) throw new Error(`HTLC_PAYMENT_PROFILE_ACCOUNT_MISSING:${from}:${to}`);
+  if (!mirror) {
+    throw new CodedError('HTLC_PAYMENT_PROFILE_ACCOUNT_MISSING', `HTLC_PAYMENT_PROFILE_ACCOUNT_MISSING:${from}:${to}`);
+  }
   const capacity = getTokenCapacity(mirror.tokenCapacities, tokenId);
-  if (!capacity) throw new Error(`HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED:${from}:${to}:${tokenId}`);
+  if (!capacity) {
+    throw new CodedError(
+      'HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED',
+      `HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED:${from}:${to}:${tokenId}`,
+    );
+  }
   return { outCapacity: capacity.inCapacity, inCapacity: capacity.outCapacity };
 };
 

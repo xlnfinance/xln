@@ -40,6 +40,10 @@ export type NetworkMachinePresentation = {
   title: string;
   /** Set when the trail is a chapter of the presenter's story: its place and what follows. */
   chapter?: { index: number; count: number; next: { title: string; href: string } | null };
+  /** Collapses the left narration card in-place so the 3D stage fills the full viewport. */
+  narrationCollapsed?: boolean;
+  /** Shows every raw R-frame instead of condensing setup frames into Story beats. */
+  rawFrames?: boolean;
 };
 
 export const networkMachinePresentation = writable<NetworkMachinePresentation | null>(null);

@@ -227,8 +227,11 @@ const CORE_FILES = {
     'readme.md',                       // Docs map and current reading order
     'constraints.md',                  // Why bilateral provable-credit settlement is necessary
     'intro.md',                        // 5-minute overview
-    'core/12_invariant.md',            // RCPAN invariant
+    'core/uft.md',                     // Unified Financial Theory (flagship)
+    'core/invariant.md',               // RCPAN Reserve-Credit Bound
+    'core/clauses-and-books.md',       // Pure delta-matrix Clauses & Entity Books
     'core/rjea-architecture.md',       // Runtime -> Entity -> Account -> Jurisdiction model
+    'glossary.md',                     // Canonical UFT + RJEA glossary
     'status.md',                       // Canonical current blockers/workstreams
     'mainnet.md',                      // Release bar for real-user-fund launch
     'roadmap.md',                      // Strategic direction, distinct from status
@@ -238,7 +241,7 @@ const CORE_FILES = {
     'implementation/payment-spec.md',  // Payment and HTLC/onion system
     'recovery-watchtower-protocol.md', // Recovery and offline dispute safety
     'fintech-type-safety-protocol.md', // Type-safety rules for money-moving code
-    'core/11_Jurisdiction_Machine.md', // J-machine semantics and on-chain settlement role
+    'core/jea-machines.md',            // J-machine semantics and on-chain settlement role
     'security/dispute-two-arguments-spec.md', // Dispute/evidence proof model
     'security/external-audit-brief.md', // Audit brief and current security framing
   ],
@@ -416,7 +419,7 @@ const CROSS_FILES = {
     'consensus-invariants.md',
     'implementation/payment-spec.md',
     'core/rjea-architecture.md',
-    'core/11_Jurisdiction_Machine.md',
+    'core/jea-machines.md',
     'recovery-watchtower-protocol.md',
     'security/dispute-two-arguments-spec.md',
     'security/external-audit-brief.md',
@@ -1329,7 +1332,8 @@ salvage -> evidence -> dispute -> finalization path is tested.
 - docs/readme.md (2min) - live docs map
 - docs/constraints.md (8min) - why XLN exists
 - docs/intro.md (3min) - high-signal overview
-- docs/core/12_invariant.md (7min) - RCPAN derivation
+- docs/core/uft.md (10min) - Unified Financial Theory
+- docs/core/invariant.md (7min) - RCPAN derivation
 
 **Architecture + current state (read second, ~25min):**
 - docs/core/rjea-architecture.md (10min) - 4-layer model
@@ -1418,7 +1422,9 @@ xln/
     readme.md                           ${fileSizes['docs/readme.md'] || '?'} lines - Live docs index and reading path
     constraints.md                      ${fileSizes['docs/constraints.md'] || '?'} lines - Why bilateral provable-credit settlement is necessary
     intro.md                            ${fileSizes['docs/intro.md'] || '?'} lines - 5-minute overview
-    core/12_invariant.md                ${fileSizes['docs/core/12_invariant.md'] || '?'} lines - RCPAN invariant
+    core/uft.md                         ${fileSizes['docs/core/uft.md'] || '?'} lines - Unified Financial Theory
+    core/invariant.md                   ${fileSizes['docs/core/invariant.md'] || '?'} lines - RCPAN invariant
+    core/clauses-and-books.md           ${fileSizes['docs/core/clauses-and-books.md'] || '?'} lines - Pure delta-matrix Clauses & Books
     core/rjea-architecture.md           ${fileSizes['docs/core/rjea-architecture.md'] || '?'} lines - Runtime -> Entity -> Account -> Jurisdiction
     status.md                           ${fileSizes['docs/status.md'] || '?'} lines - Canonical current blockers/workstreams
     mainnet.md                          ${fileSizes['docs/mainnet.md'] || '?'} lines - Real-user-fund release bar
@@ -1429,7 +1435,7 @@ xln/
     implementation/payment-spec.md      ${fileSizes['docs/implementation/payment-spec.md'] || '?'} lines - Payments, HTLCs, onion routing
     recovery-watchtower-protocol.md     ${fileSizes['docs/recovery-watchtower-protocol.md'] || '?'} lines - Recovery and offline dispute safety
     fintech-type-safety-protocol.md     ${fileSizes['docs/fintech-type-safety-protocol.md'] || '?'} lines - Type-safety rules for money-moving code
-    core/11_Jurisdiction_Machine.md     ${fileSizes['docs/core/11_Jurisdiction_Machine.md'] || '?'} lines - J-machine semantics
+    core/jea-machines.md                ${fileSizes['docs/core/jea-machines.md'] || '?'} lines - J-machine semantics
     security/dispute-two-arguments-spec.md ${fileSizes['docs/security/dispute-two-arguments-spec.md'] || '?'} lines - Dispute evidence model
     security/external-audit-brief.md    ${fileSizes['docs/security/external-audit-brief.md'] || '?'} lines - External audit brief
 
@@ -1460,7 +1466,7 @@ ${includeFrontend ? `
 Reading Guide:
 1. Start with docs/readme.md, then docs/constraints.md and docs/intro.md
 2. Follow the token budget guide for efficient learning:
-   - Conceptual path (20min): readme.md -> constraints.md -> intro.md -> core/12_invariant.md
+   - Conceptual path (20min): readme.md -> intro.md -> core/uft.md -> core/invariant.md -> core/clauses-and-books.md
    - Architecture/current state (25min): core/rjea-architecture.md -> status.md -> mainnet.md -> consensus-invariants.md
    - Implementation (45min): Depository.sol -> types.ts -> entity/consensus/index.ts -> account/consensus/index.ts -> implementation/payment-spec.md -> merkle.md -> radapter.md -> recovery-watchtower-protocol.md
 3. Use status.md for "what is current" and mainnet.md for "what blocks launch"

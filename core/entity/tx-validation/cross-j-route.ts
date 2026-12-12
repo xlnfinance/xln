@@ -1,6 +1,6 @@
 /** Entity-transaction gate for the canonical cross-j route decoder. */
 
-import { requireBoundaryRecord } from '../../protocol/boundary/boundary-primitives';
+import { requireBoundaryRecord } from '../../protocol/boundary-validation';
 import { assertCrossJurisdictionSwapRoute } from '../../extensions/cross-j/route-shape';
 
 const REQUIRED_ROUTE_TX_TYPES = new Set([

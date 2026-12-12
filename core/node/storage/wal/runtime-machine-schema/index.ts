@@ -10,7 +10,7 @@ import {
   requireExactBoundaryKeys,
   requireFiniteNumber,
   requireString,
-} from '../../../../protocol/boundary/boundary-primitives';
+} from '../../../../protocol/boundary-validation';
 
 const validateStorageConfig = (value: unknown, code: string): void => {
   const storage = requireBoundaryRecord(value, code);

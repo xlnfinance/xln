@@ -1,4 +1,4 @@
-import { FACTOR_PRESETS, customWork, deriveBrainvaultMnemonic } from '../runtime/brainvault';
+import { WORK_PRESETS, customWork, deriveBrainvaultMnemonic } from '../runtime/brainvault';
 import { bootHostedVault, detectStack } from '../runtime/hosted';
 import { runtimeIdForSeed } from '../runtime/keys';
 import { discoverTowerRestore } from '../runtime/restore';
@@ -18,19 +18,26 @@ export function cancelNativeBrainvault(): boolean {
 }
 
 export async function openNativeBrainvault(command: Record<string, unknown>, publish: (value: unknown) => void) {
-  const { name, password, factor, shards } = command;
+  const { name, password, factor, shards, multiplier } = command;
   if (typeof name !== 'string' || typeof password !== 'string') throw new Error('Enter your BrainVault name and password.');
   const creating = command['intent'] === 'create';
   if (command['intent'] !== undefined && !creating) throw new Error('Unknown BrainVault action.');
   if (creating && command['confirmation'] !== password) throw new Error('Passwords do not match.');
   if (creating && command['backupConsent'] !== true) throw new Error('Allow sending an encrypted copy first.');
-  const work = typeof shards === 'number' ? customWork(shards) : FACTOR_PRESETS.find(item => item.factor === factor);
+  const mult = typeof multiplier === 'number' ? multiplier : 1;
+  const work = typeof shards === 'number'
+    ? customWork(shards, mult)
+    : (() => {
+        const preset = WORK_PRESETS.find(item => item.factor === factor);
+        return preset ? { ...preset, multiplier: mult } : undefined;
+      })();
   if (!work) throw new Error('Select your original BrainVault work settings.');
   const controller = new AbortController();
   derivation = controller;
   try {
     publish({ kind: 'progress', message: 'Deriving your BrainVault on this iPhone…' });
-    const result = await deriveBrainvaultMnemonic(name.trim(), password, work,
+    // BrainVault V1 spec §1: whitespace and case in name/password are significant; never trim.
+    const result = await deriveBrainvaultMnemonic(name, password, work,
       progress => publish({ kind: 'brainvaultProgress', completed: progress.completed, total: progress.total }), controller.signal);
     if (controller.signal.aborted) throw new Error('BRAINVAULT_ABORTED');
     const vaultId = runtimeIdForSeed(result.mnemonic).toLowerCase();
@@ -62,8 +69,9 @@ export async function openNativeBrainvault(command: Record<string, unknown>, pub
     // or claim rollback while the canonical boot continues writing.
     derivation = null;
     publish({ kind: 'brainvaultFinalizing' });
-    await bootHostedVault(result.mnemonic, { vaultId, vaultName: name.trim(), kind: 'brainvault',
-      selfLabel: name.trim(), stack,
+    const displayLabel = name.trim() || name;
+    await bootHostedVault(result.mnemonic, { vaultId, vaultName: displayLabel, kind: 'brainvault',
+      selfLabel: displayLabel, stack,
       ...(recovery ? { recovery } : {}), onStep: message => publish({ kind: 'progress', message }) });
     if (recovery) saveRecovery(vaultId, { mode: 'tower', towers: [address] });
     if (creating) {

@@ -1,7 +1,7 @@
 # Design constraints for provable finance
 
-xln's objective is [MML: accounts supporting 51% of world GDP made provable by
-2050](intro.md#mission). J/E/A describes existing finance; RCPAN makes bilateral
+xln's objective is [MML: more than 51% of active bilateral financial accounts
+signed and disputable by 2050](intro.md#3-mission-mml). J/E/A describes existing finance; RCPAN makes bilateral
 credit and collateral coexist with executable account proofs.
 
 This document explains design choices. Implementation evidence and launch status
@@ -31,7 +31,7 @@ RCPAN supports both through one signed account model:
 Credit is a policy choice, not a protocol mandate. The parties select risk and
 backing manually or through soft-limit policy. The runtime enforces exact agreed
 bounds before signing; the J enforces the resulting signed claims. See
-[the invariant](core/12_invariant.md) for orientation and grant direction.
+[the invariant](core/invariant.md) for orientation and grant direction.
 
 ## Organizational authority
 
@@ -50,10 +50,11 @@ availability, inclusion and timing rules.
 
 ## Programmable jurisdiction
 
-The current implementation uses EVM-compatible J-machines to verify Entity
-signatures, execute dispute conditions and atomically settle collateral/reserves.
-Ethereum, TRON and XLNC are the initial focus; compatible additional Js use the
-same financial path after their boundary is verified.
+The current implementation uses EVM/TVM-compatible J-machines to verify Entity
+signatures, execute dispute Clauses and atomically settle collateral/reserves.
+Ethereum and native TRON form the launch scope, with XLNC as the compact J
+research target and compatible additional Js using the same financial path after
+their boundary is verified.
 
 These are executable interface requirements, not a theorem that another virtual
 machine or institutional settlement system can never implement equivalent rules.
@@ -69,4 +70,4 @@ meaning of Entity or Account.
   with no repeated counting of hops, retries or later settlement.
 
 See [the architecture comparison](competitors.md) and
-[the launch acceptance journey](wallet-journey-plan.md).
+[the mainnet acceptance gate](mainnet-acceptance-gate.md).

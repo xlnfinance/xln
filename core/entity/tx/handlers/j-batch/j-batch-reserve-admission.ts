@@ -75,6 +75,7 @@ export function getReserveCandidateIssue(
     state.reserves,
     batch,
     getOpenOutgoingDebtTotals(state.outDebtsByToken),
+    state.outDebtsByToken,
   );
   const candidateIssue = simulation.issues.find((issue) =>
     issue.opType === candidate.type && issue.opIndex === operationIndex

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { isTransientJAdapterStartupError } from '../../../jurisdiction/adapter/kernel/retry';
-import { JBroadcastReceiptError, makeJAdapterFailureResult } from '../../../jurisdiction/adapter/kernel/failure';
+import { JBroadcastReceiptError, makeJAdapterFailureResult } from '../../../protocol/errors/j-adapter-failure';
 import {
   submitBoardActivation,
   type RpcEntityRegistrySubmitContext,

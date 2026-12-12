@@ -61,3 +61,24 @@ Statistics that may be said aloud:
   unsecured initial-margin threshold of up to EUR 50 million per counterparty group. The film says "After 2008,
   regulators made the big banks deal with each other this way: collateral posted, an agreed unsecured limit, the
   balance marked every day."
+
+## Added 24 November 2026 for the concept samples (re-open before a public release)
+
+- Silicon Valley Bank, Santa Clara, California: closed on Friday 10 March 2023 by the California Department of Financial
+  Protection and Innovation, which appointed the FDIC as receiver (FDIC press release of that day; from memory, re-check).
+  The film says "Friday. The bank is closed." and "by the state regulator, the next day".
+- Insured deposits behind the fund: derived, $161.1 bn / 1.48% = about $10.9 tn. The film draws the fund as 1.48% of the
+  tower's height and labels it "1.5¢ for every insured dollar".
+
+## Added 25 November 2026 for the remake (`concepts/remake`; from memory unless a link is given, re-open before a public release)
+
+- Deposit insurance limit: $250,000 per depositor, per insured bank, per ownership category (FDIC). The film says "only up to
+  two hundred and fifty thousand dollars" and shows "insured only up to $250,000 per depositor, per bank".
+- SVB: on Sunday 12 March 2023 the Treasury, the Federal Reserve and the FDIC announced a systemic risk exception covering all
+  depositors (joint statement of that day). The memo on screen is dated 12 March 2023 and reads "All depositors will be protected."
+- Bitcoin: first block mined 3 January 2009; a new block about every ten minutes on average; every transaction pays a fee to be
+  included. The slate reads "03 JAN 2009 / THE FIRST BLOCK" and "ONE PAGE ABOUT EVERY TEN MINUTES".
+- The wall cards (2.4 and 3.4) use only figures from the checked table at the top of this file; the tally "576 US bank failures,
+  2001–2026" is the FDIC figure above, shown on screen and not spoken.
+- Dispute window: 25 hours by default (docs/core/00_QA.md: "Current code sums signed hub/user windows, yielding 25 hours").
+- Example balances in parts 4 to 6 ($12,400; $8,000 locked; $4,400 signed credit) are illustrations, not data.

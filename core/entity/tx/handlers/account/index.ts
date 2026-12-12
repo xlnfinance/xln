@@ -16,6 +16,7 @@ import { resolveInboundAccount } from './inbound-account';
 import { rejectFrozenAccountInput } from './frozen-input';
 import type { CommittedAccountEffects } from './committed-input';
 import {
+  AccountFrameRejectionError,
   finishAccountConsensusInput,
   prepareAccountConsensusRun,
   type AccountInputPhaseContext,
@@ -219,8 +220,19 @@ const prepareAccountInputToEntity = (
   );
   const { account, counterpartyId, createdAccount } = resolution;
   checkpointProfile('accountResolve');
+  // In cutover mode the Account worker already decided against frame-start state
+  // which inbound frames it prepared. Throwing untyped Error here halts the Hub;
+  // evicting with AccountFrameRejectionError lets the peer cleanly retry.
+  const authorityScope = accountConsensusContext.accountAuthorityExecutionScope;
+  const stagePrepared = authorityScope?.hasPreparedAccountInput?.(input.fromEntityId, input) === true;
   if (rejectFrozenAccountInput(state, account, input, counterpartyId)) {
+    if (stagePrepared) {
+      throw new AccountFrameRejectionError(`ACCOUNT_AUTHORITY_PREPARED_INPUT_FROZEN:${counterpartyId}`);
+    }
     return { kind: 'terminal', result: buildAccountHandlerResult(state, effects) };
+  }
+  if (authorityScope !== undefined && !stagePrepared) {
+    throw new AccountFrameRejectionError(`ACCOUNT_AUTHORITY_INBOUND_NOT_PREPARED:${counterpartyId}`);
   }
 
   const context: AccountInputPhaseContext = {

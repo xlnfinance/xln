@@ -24,7 +24,7 @@ const MIN_CODE_PX = 17;
  * Runs in the page. Reports visible text that leaves the safe area, overlaps other text, or code
  * set too small to read. Shapes are not checked; look at the frame for those.
  */
-const lintFrame = ({ safe, minCode }) => {
+const lintFrame = ({ safe, minCode, frame }) => {
   const opacityOf = el => {
     let opacity = 1;
     for (let node = el; node && node.id !== 'film-root'; node = node.parentElement) {
@@ -36,7 +36,9 @@ const lintFrame = ({ safe, minCode }) => {
   };
   const items = [...document.querySelectorAll('.stage .t, .stage .code')]
     .filter(el => el.textContent.trim() && opacityOf(el) > 0.2)
-    .map(el => ({ el, box: el.getBoundingClientRect(), name: `"${el.textContent.trim().replace(/\s+/g, ' ').slice(0, 36)}"` }));
+    .map(el => ({ el, box: el.getBoundingClientRect(), name: `"${el.textContent.trim().replace(/\s+/g, ' ').slice(0, 36)}"` }))
+    // Text the camera has left entirely out of frame is not on screen; text cut by the frame edge still is.
+    .filter(({ box }) => box.right > 0 && box.left < frame.width && box.bottom > 0 && box.top < frame.height);
   const issues = [];
   items.forEach(({ el, box, name }) => {
     if (box.left < safe.left || box.right > safe.right || box.top < safe.top || box.bottom > safe.bottom)
@@ -83,6 +85,7 @@ const main = async () => {
   const chapters = new Set([...(chapter ? [chapter] : []), ...options('at').filter(spec => !spec.startsWith('t:')).map(spec => spec.split('.')[0])]);
   const stage = await openStage({
     lang: option('lang', 'en'),
+    cut: option('cut'),
     theme: option('theme'),
     captions: option('captions', '1') === '1',
     scale: Number(option('scale', '0.5')),
@@ -96,10 +99,11 @@ const main = async () => {
     const { name, t } = timeOf(film, spec);
     await renderAt(t);
     const path = join(out, `${name}.png`);
-    await page.screenshot({ path });
+    // A frame with a masked pattern over the whole screen can take a while to rasterise at full size.
+    await page.screenshot({ path, timeout: 180_000 });
     files.push(path);
     console.log(`${path}  t=${t.toFixed(2)}s`);
-    (await page.evaluate(lintFrame, { safe: SAFE, minCode: MIN_CODE_PX })).forEach(issue => console.log(`  LINT ${name}: ${issue}`));
+    (await page.evaluate(lintFrame, { safe: SAFE, minCode: MIN_CODE_PX, frame: { width: 1920, height: 1080 } })).forEach(issue => console.log(`  LINT ${name}: ${issue}`));
   }
   await stage.close();
   if (chapter) sheets(files, out, chapter).forEach(path => console.log(`${path}  (contact sheet, beats in order, left to right)`));

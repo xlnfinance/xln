@@ -10,6 +10,7 @@ import {
 } from './reserve-waits';
 import {
   runReserveFaucetRequest,
+  type ReserveJurisdictionTarget,
 } from './reserve-request';
 import type { TokenCatalogEntry } from './reserve-evidence';
 
@@ -26,6 +27,7 @@ export type ReserveFaucetInput = {
   relayStore: { activeHubEntityIds: string[] };
   getJAdapter: () => JAdapter | null;
   ensureTokenCatalog: () => Promise<TokenCatalogEntry[]>;
+  resolveJurisdiction?: (jurisdiction: string) => ReserveJurisdictionTarget | null;
   validateRuntimeInputAdmission: (env: RuntimeReplica, runtimeInput: RuntimeInput) => void;
   enqueueRuntimeInput: (env: RuntimeReplica, runtimeInput: RuntimeInput) => void;
 };
@@ -71,6 +73,7 @@ export const handleReserveFaucet = async (input: ReserveFaucetInput): Promise<Re
       headers: input.headers,
       activeHubEntityIds: input.relayStore.activeHubEntityIds,
       ensureTokenCatalog: input.ensureTokenCatalog,
+      ...(input.resolveJurisdiction ? { resolveJurisdiction: input.resolveJurisdiction } : {}),
       validateRuntimeInputAdmission: input.validateRuntimeInputAdmission,
       enqueueRuntimeInput: input.enqueueRuntimeInput,
     });

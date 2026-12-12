@@ -1,4 +1,4 @@
-import { haltRuntimeFailure } from '../../../protocol/errors/failure-taxonomy';
+import { FailureDispositionError, haltRuntimeFailure } from '../../../protocol/errors/failure-taxonomy';
 
 /**
  * Entity consensus: validator replicas agree on entity frames, then route
@@ -390,12 +390,84 @@ async function applyEntityTxsInOrder(context: ApplyEntityTxsInOrderContext): Pro
       // atomic eviction and turn an expected rejection into a Runtime halt.
       if (error instanceof MalformedEntityFrameInputError) {
         error.frameTx = entityTx;
+        throw error;
+      }
+      if (context.plainTxErrorPolicy === 'reject' && !(error instanceof FailureDispositionError)) {
+        const message = error instanceof Error ? error.message : String(error);
+        const rawCode = message.split(':')[0]?.trim() || 'ENTITY_TX_UNEXPECTED_ERROR';
+        entityLog.warn('tx.unexpected_error_downgraded_to_reject', {
+          entity: shortId(currentEntityState.entityId),
+          txType: entityTx.type,
+          code: rawCode,
+          message,
+        });
+        const downgraded = new MalformedEntityFrameInputError(String(entityTx.type), message);
+        downgraded.frameTx = entityTx;
+        throw downgraded;
       }
       throw error;
     }
   }
   return currentEntityState;
 }
+
+const createStagedContinuationContext = (
+  parent: ApplyEntityTxsInOrderContext,
+  stagedState: EntityState,
+  entityTxs: EntityTx[],
+): ApplyEntityTxsInOrderContext => ({
+  ...parent,
+  entityTxs,
+  currentEntityState: stagedState,
+  allOutputs: [],
+  allJOutputs: [],
+  collectedHashes: [],
+  collectedHashManifest: new Map(),
+  proposableAccounts: new Map<string, boolean>(),
+  forcedAccountInputs: new Map(),
+  allSwapOffersCreated: [],
+  allSwapCancelRequests: [],
+  allSwapOffersCancelled: [],
+  accountJClaimNewNodes: new Map(),
+  accountJClaimReplacedNodeHashes: new Set(),
+  candidateEffects: [],
+  storageChanges: [],
+  authorizedCommand: undefined,
+  authorizedCollective: true,
+  authorizedRuntimeOutput: undefined,
+});
+
+const commitStagedContinuationEffects = (
+  parent: ApplyEntityTxsInOrderContext,
+  staged: ApplyEntityTxsInOrderContext,
+): void => {
+  parent.storageChanges.push(...staged.storageChanges);
+  parent.candidateEffects.push(...staged.candidateEffects);
+  parent.allOutputs.push(...staged.allOutputs);
+  parent.allJOutputs.push(...staged.allJOutputs);
+  parent.allSwapOffersCreated.push(...staged.allSwapOffersCreated);
+  parent.allSwapCancelRequests.push(...staged.allSwapCancelRequests);
+  parent.allSwapOffersCancelled.push(...staged.allSwapOffersCancelled);
+  for (const [hash, node] of staged.accountJClaimNewNodes) {
+    parent.accountJClaimNewNodes.set(hash, node);
+    parent.accountJClaimReplacedNodeHashes.delete(hash);
+  }
+  for (const hash of staged.accountJClaimReplacedNodeHashes) {
+    if (!parent.accountJClaimNewNodes.delete(hash)) parent.accountJClaimReplacedNodeHashes.add(hash);
+  }
+  for (const [accountId, force] of staged.proposableAccounts) {
+    setProposableAccountForce(parent.proposableAccounts, accountId, force);
+  }
+  for (const [accountId, response] of staged.forcedAccountInputs) {
+    parent.forcedAccountInputs.set(accountId, response);
+  }
+  for (const hashInfo of staged.collectedHashes) {
+    const existing = parent.collectedHashManifest.get(hashInfo.hash);
+    if (existing?.type === hashInfo.type && existing.context === hashInfo.context) continue;
+    parent.collectedHashes.push(hashInfo);
+    if (!existing) parent.collectedHashManifest.set(hashInfo.hash, { type: hashInfo.type, context: hashInfo.context });
+  }
+};
 
 const materializeSettlementContinuation = async (
   context: ApplyEntityTxsInOrderContext,
@@ -412,19 +484,42 @@ const materializeSettlementContinuation = async (
     addMessages(state, [`Settlement continuation cleared: ${disposition.reason.replaceAll('_', ' ')}`]);
     return state;
   }
-  const nextState = await applyEntityTxsInOrder({
-    ...context,
-    entityTxs: disposition.txs,
-    currentEntityState: state,
-    authorizedCommand: undefined,
-    authorizedCollective: true,
-    authorizedRuntimeOutput: undefined,
-  });
-  // Delete only after every derived transaction succeeded. Multi-signer
-  // candidates discard the touched-state overlay on failure; single-signer
-  // Runtimes halt and reload their pre-frame WAL truth.
-  nextState.settlementContinuations?.delete(disposition.counterpartyId);
-  return nextState;
+  const manualBroadcastInInput = assertEntityJBroadcastOrder(disposition.txs);
+  const stagedState = createEntityFrameCandidateState(state);
+  const stagedContext = createStagedContinuationContext(context, stagedState, disposition.txs);
+  let draftState = stagedState;
+  for (const entityTx of disposition.txs) {
+    assertEntityTxAuthorization(stagedContext, entityTx);
+    const txProfileStartMs = getPerfMs();
+    const result = await applyEntityTx(stagedContext.env, draftState, entityTx, {
+      infraContext: stagedContext.entityContext,
+      preparedHtlcEntriesByBinding: stagedContext.preparedHtlcEntriesByBinding,
+      mutableFrameState: true,
+      manualBroadcastInInput,
+      accountJClaimNodeStore: stagedContext.accountJClaimNodeStore,
+      accountConsensusContext: stagedContext.accountConsensusContext,
+      bookIntentSlot: stagedContext.bookIntents.openSlot(),
+    });
+    if (result.skippedError) {
+      throw new MalformedEntityFrameInputError(String(entityTx.type), result.skippedError);
+    }
+    if (
+      (entityTx.type === 'settle_execute' && result.settlementQueued !== true) ||
+      (entityTx.type === 'r2c' && result.jBatchQueued !== true)
+    ) {
+      // Stale signatures or deferred dependent action: abort the whole
+      // continuation without publishing a partial batch or erasing the intent.
+      return state;
+    }
+    draftState = result.newState;
+    collectEntityTxResult(stagedContext, result);
+    await applyEntityTxReturnedEffects(stagedContext, draftState, entityTx, txProfileStartMs, {
+      ...(result.accountTxs ? { accountTxs: result.accountTxs } : {}),
+    });
+  }
+  commitStagedContinuationEffects(context, stagedContext);
+  draftState.settlementContinuations?.delete(disposition.counterpartyId);
+  return draftState;
 };
 
 type ProposePendingAccountFramesContext = {
@@ -1095,6 +1190,7 @@ const createEntityFrameApplyContext = (
   entityTxs: EntityTx[],
   currentEntityState: EntityState,
   authorizedBoardHandoverConfig: EntityState['config'] | undefined,
+  plainTxErrorPolicy: 'halt' | 'reject' = 'halt',
 ): ApplyEntityTxsInOrderContext => {
   const accountJClaimNewNodes = new Map<string, AccountJClaimNode>();
   const committedClaimNodes = getAccountJClaimNodeStore(env);
@@ -1130,6 +1226,7 @@ const createEntityFrameApplyContext = (
     candidateEffects: [],
     storageChanges: [],
     ...(authorizedBoardHandoverConfig ? { authorizedBoardHandoverConfig } : {}),
+    plainTxErrorPolicy,
   };
 };
 
@@ -1208,6 +1305,7 @@ const prepareEntityFrameWorkingSet = async (
   entityContext: import('../../../types/entity/infra-context').EntityInfraContext,
   entityTxs: EntityTx[],
   frameTimestamp: number | undefined,
+  plainTxErrorPolicy: 'halt' | 'reject' = 'halt',
 ): Promise<EntityFrameWorkingSet> => {
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare.validate');
   const shapeError = getEntityFrameShapeError(entityState, entityContext, entityTxs);
@@ -1238,6 +1336,7 @@ const prepareEntityFrameWorkingSet = async (
     entityTxs,
     currentEntityState,
     authorizedBoardHandoverConfig ?? undefined,
+    plainTxErrorPolicy,
   );
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare.authority-begin');
   await env.accountAuthorityEntityStage?.beginEntityAccountFrame({
@@ -1539,6 +1638,7 @@ const applyEntityFrameWithIsolation = async (
   entityTxs: EntityTx[],
   frameTimestamp: number | undefined,
   inProcessInfraValidated = false,
+  plainTxErrorPolicy: 'halt' | 'reject' = 'halt',
 ): Promise<EntityFrameResult> => {
   // Live proposal already ran validateEntityInfraContext in materialize.
   // Do not stamp that object — Entity frame/state hashing rejects symbol keys
@@ -1552,7 +1652,7 @@ const applyEntityFrameWithIsolation = async (
   const previousProfileHash = computeEntityProfileHash(entityState);
   const previousProfileHashMs = Math.round(getPerfMs() - profileHashStartedAt);
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare');
-  const working = await prepareEntityFrameWorkingSet(env, entityState, entityContext, entityTxs, frameTimestamp);
+  const working = await prepareEntityFrameWorkingSet(env, entityState, entityContext, entityTxs, frameTimestamp, plainTxErrorPolicy);
   markRuntimeEntityFramePhase(env, `apply.entity.frame.tx-loop:${entityTxs.map(tx => tx.type).join('+') || 'empty'}`);
   working.currentEntityState = await applyEntityTxsInOrder(working.context);
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.settlement');
@@ -1593,5 +1693,6 @@ export const applyEntityFrame = (
   entityTxs: EntityTx[],
   frameTimestamp?: number,
   inProcessInfraValidated = false,
+  plainTxErrorPolicy: 'halt' | 'reject' = 'halt',
 ): Promise<EntityFrameResult> =>
-  applyEntityFrameWithIsolation(env, entityState, entityContext, entityTxs, frameTimestamp, inProcessInfraValidated);
+  applyEntityFrameWithIsolation(env, entityState, entityContext, entityTxs, frameTimestamp, inProcessInfraValidated, plainTxErrorPolicy);

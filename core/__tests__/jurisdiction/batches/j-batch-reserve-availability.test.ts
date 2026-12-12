@@ -3,8 +3,122 @@ import { describe, expect, test } from 'bun:test';
 import {
   createEmptyBatch,
   getDraftBatchReserveDelta,
+  getOpenOutgoingDebtTotals,
   simulateDraftBatchReserveAvailability,
 } from '../../../jurisdiction/machine/batch';
+
+describe('settlement debt forgiveness', () => {
+  const debtor = `0x${'11'.repeat(32)}`;
+  const creditor = `0x${'22'.repeat(32)}`;
+  const other = `0x${'33'.repeat(32)}`;
+  const row = (currentDebtIndex: number, remainingAmount: bigint, owner = creditor) => ({
+    tokenId: 1, debtor, creditor: owner, currentDebtIndex, remainingAmount,
+    createdSeq: 10n + BigInt(currentDebtIndex), status: 'open' as const,
+  });
+  const ledger = (...rows: ReturnType<typeof row>[]) =>
+    new Map([[1, new Map(rows.map(debt => [String(debt.currentDebtIndex), debt]))]]);
+  const settlement = (debtIndex = 0) => ({
+    leftEntity: debtor, rightEntity: creditor, sig: '0x1234', nonce: 1,
+    diffs: [{ tokenId: 1, leftDiff: -50n, rightDiff: 50n, collateralDiff: 0n, ondeltaDiff: 0n }],
+    forgiveDebts: [{ leftIsDebtor: true, tokenId: 1, debtIndex, createdSeq: 10n + BigInt(debtIndex) }],
+  });
+  const simulate = (batch: ReturnType<typeof createEmptyBatch>, debts: ReturnType<typeof ledger>, amount = 500n) =>
+    simulateDraftBatchReserveAvailability(debtor, new Map([[1, amount]]), batch, getOpenOutgoingDebtTotals(debts), debts);
+
+  test('matches Lifecycle.t.sol: forgive 200 before the 50 outflow from 500', () => {
+    const batch = createEmptyBatch();
+    batch.settlements.push(settlement());
+    const debts = ledger(row(0, 200n));
+    const result = simulate(batch, debts);
+    expect(result.issues).toEqual([]);
+    expect(result.reservesByToken.get(1)).toBe(450n);
+    expect(result.outgoingDebtByToken.size).toBe(0);
+    expect(debts).toEqual(ledger(row(0, 200n)));
+  });
+
+  test('forgives a later non-head slot before any settlement sweep and preserves both other debts', () => {
+    const batch = createEmptyBatch();
+    batch.settlements.push(
+      { ...settlement(), rightEntity: other, forgiveDebts: [] },
+      { ...settlement(1), diffs: [] },
+    );
+    const result = simulate(batch, ledger(row(0, 75n), row(1, 200n), row(2, 25n, other)));
+    expect(result.issues).toEqual([]);
+    expect(result.reservesByToken.get(1)).toBe(350n);
+    expect(result.outgoingDebtByToken.size).toBe(0);
+  });
+
+  test('the initiator can be the right debtor, but forgiveness for the opposite side leaves its debt intact', () => {
+    const batch = createEmptyBatch();
+    const ref = settlement().forgiveDebts[0]!;
+    batch.settlements.push({
+      ...settlement(), leftEntity: creditor, rightEntity: debtor, diffs: [],
+      forgiveDebts: [{ ...ref, leftIsDebtor: false }, { ...ref, debtIndex: 1, createdSeq: 11n }],
+    });
+    const result = simulate(batch, ledger(row(0, 200n), row(1, 20n)));
+    expect(result.issues).toEqual([]);
+    expect(result.outgoingDebtByToken.get(1)).toBe(20n);
+    expect(result.reservesByToken.get(1)).toBe(500n);
+  });
+
+  test('a stale, mismatched or repeated reference reverts the whole draft without changing the ledger', () => {
+    const ref = settlement().forgiveDebts[0]!;
+    for (const change of [
+      { rightEntity: other },
+      { forgiveDebts: [{ ...ref, createdSeq: 9n }] },
+      { forgiveDebts: [ref, ref] },
+    ]) {
+      const batch = createEmptyBatch();
+      batch.settlements.push({ ...settlement(), ...change });
+      const debts = ledger(row(0, 200n));
+      const result = simulate(batch, debts);
+      expect(result.issues[0]).toMatchObject({ opType: 'settlement', unresolvedDebtIndex: 0 });
+      expect(result.reservesByToken.get(1)).toBe(500n);
+      expect(result.outgoingDebtByToken.get(1)).toBe(200n);
+      expect(result.deficitByToken.size).toBe(0);
+      expect(debts).toEqual(ledger(row(0, 200n)));
+    }
+  });
+
+  test('R2R first retires the referenced slot or rejects a transfer before forgiveness', () => {
+    const batch = createEmptyBatch();
+    batch.reserveToReserve.push({ receivingEntity: other, tokenId: 1, amount: 10n });
+    batch.settlements.push(settlement());
+    const debts = ledger(row(0, 200n));
+    const result = simulate(batch, debts);
+    expect(result.issues[0]).toMatchObject({ opType: 'settlement', unresolvedDebtIndex: 0 });
+    expect(result.reservesByToken.get(1)).toBe(500n);
+    expect(result.outgoingDebtByToken.get(1)).toBe(200n);
+    expect(simulate(batch, debts, 100n).issues[0]).toMatchObject({
+      opType: 'reserveToReserve', debtClaimPaid: 100n, remainingDebtAfterSweep: 100n,
+    });
+    expect(debts).toEqual(ledger(row(0, 200n)));
+  });
+
+  test('R2R only sweeps the first 32 FIFO slots, counting holes, and cannot spend the locked tail', () => {
+    const batch = createEmptyBatch();
+    batch.reserveToReserve.push({ receivingEntity: other, tokenId: 1, amount: 10n });
+    batch.settlements.push(settlement(32));
+    const debts = ledger(row(32, 200n), row(0, 20n));
+    const result = simulate(batch, debts);
+    expect(result.issues).toEqual([]);
+    expect(result.reservesByToken.get(1)).toBe(420n);
+    expect(result.reserveToReserveCaps?.get(1)).toBe(0n);
+    expect(simulate(batch, debts, 225n).issues[0]).toMatchObject({
+      opType: 'reserveToReserve', availableAfterDebt: 5n, remainingDebtAfterSweep: 200n,
+    });
+  });
+
+  test('an early R2R can use only the unlocked reserve before C2R when forgiveness lies beyond its sweep', () => {
+    const batch = createEmptyBatch();
+    batch.settlements.push(settlement(32));
+    batch.collateralToReserve.push({ tokenId: 1, counterparty: other, amount: 40n, sig: '0x1234', nonce: 1 });
+    const result = simulate(batch, ledger(row(32, 200n), row(0, 20n)));
+    expect(result.issues).toEqual([]);
+    expect(result.reserveToReserveCaps?.get(1)).toBe(280n);
+    expect(result.reservesByToken.get(1)).toBe(470n);
+  });
+});
 
 describe('j-batch draft reserve availability', () => {
   test('counts same-batch collateral-to-reserve as spendable by later reserve ops', () => {

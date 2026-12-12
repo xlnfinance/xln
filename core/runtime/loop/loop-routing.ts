@@ -14,7 +14,7 @@ import {
   type RuntimeInboundEntityInputOptions,
   type RuntimeEntityRoutingDeps,
 } from '../delivery/topology/entity-routing.ts';
-import { enqueueRuntimeInputs } from './loop-envelope.ts';
+import { clearRuntimeGossip, enqueueRuntimeInputs } from './loop-envelope.ts';
 import {
   ensureRuntimeGossipProfiles,
   getRuntimeP2P,
@@ -41,7 +41,6 @@ import {
   loadJurisdictions,
 } from '../../jurisdiction/adapter/kernel/jurisdiction-loader.ts';
 import type { RuntimeReplica, RoutedEntityInput, RuntimeEntityInputsEnvelope, RuntimeInput } from '../types.ts';
-import { clearRuntimeGossip } from '../envelope/gossip.ts';
 import { assertRuntimeInputCapabilitiesAuthorized } from '../tx/internal-tx-auth.ts';
 import {
   deriveRuntimeId,

@@ -532,6 +532,55 @@ describe('runDisputeWatchSweep', () => {
     }
   });
 
+  test('BoardActivated pending wakes persist kind and entityRegistryAddress across retry sweeps', async () => {
+    const store = createPushStore({ dbPath: join(await mkdtemp(join(tmpdir(), 'xln-push-board-wake-')), 'push.level') });
+    const registry = '0x000000000000000000000000000000000000beef';
+    await store.registerToken(makeRegistration({ entityId: entityId(3), token: 'board-tok', tokenHash: hashPushToken('board-tok') }));
+    const sent: string[] = [];
+    const { providerFactory } = movingChain([]);
+    try {
+      await store.savePendingWake({
+        dedupKey: `board:${entityId(2)}:1`,
+        tokenHash: hashPushToken('board-tok'),
+        event: {
+          kind: 'board_activated',
+          chainId: CHAIN_ID,
+          depositoryAddress: DEPOSITORY,
+          entityRegistryAddress: registry,
+          sender: entityId(2),
+          counterentity: '*',
+          nonce: 1,
+          blockNumber: 150,
+          txHash: `0x${'44'.repeat(32)}`,
+        },
+        attempts: 1,
+        firstFailedAt: 1_000,
+      });
+
+      const wakes = await store.listPendingWakes(CHAIN_ID, DEPOSITORY);
+      expect(wakes).toHaveLength(1);
+      expect(wakes[0]?.event.kind).toBe('board_activated');
+      expect(wakes[0]?.event.entityRegistryAddress).toBe(registry);
+
+      const sweep = await runDisputeWatchSweep(
+        store,
+        {
+          kind: 'retry-board',
+          send: async notification => {
+            sent.push(notification.token);
+            return { ok: true };
+          },
+        },
+        { providerFactory, maxBlockRange: 1000, confirmations: 0 },
+      );
+      expect(sweep).toMatchObject({ errors: 0, notificationsSent: 1 });
+      expect(sent).toEqual(['board-tok']);
+      expect(await store.listPendingWakes(CHAIN_ID, DEPOSITORY)).toHaveLength(0);
+    } finally {
+      await store.close();
+    }
+  });
+
   test('a token that always fails neither stops later disputes nor retries forever', async () => {
     const store = createPushStore({ dbPath: join(await mkdtemp(join(tmpdir(), 'xln-push-wedge-')), 'push.level') });
     await store.registerToken(makeRegistration({ entityId: entityId(2), token: 'rejected', tokenHash: hashPushToken('rejected') }));
@@ -746,6 +795,41 @@ describe('runDisputeWatchSweep', () => {
     expect(result.errors).toBe(0);
     expect(ranges.at(-1)?.toBlock).toBe(188);
     expect(cursors.get(`${CHAIN_ID}:${DEPOSITORY}`)).toBe(188);
+  });
+
+  test('fails closed by default on >maxBackfillBlocks gap and recovers cursor when advance-to-retained is set', async () => {
+    const { store, cursors } = buildFakeStore();
+    cursors.set(`${CHAIN_ID}:${DEPOSITORY}`, 1_000);
+    const scanned: Array<{ fromBlock: number; toBlock: number }> = [];
+    const providerFactory = () => ({
+      send: async () => chainIdHex,
+      getBlockNumber: async () => 100_000,
+      getLogs: async filter => {
+        scanned.push({ fromBlock: filter.fromBlock, toBlock: filter.toBlock });
+        return [];
+      },
+    });
+    const sender = { kind: 'unused', send: async () => ({ ok: true }) };
+    const failed = await runDisputeWatchSweep(store, sender, {
+      confirmations: 0,
+      maxBlockRange: 1000,
+      maxBackfillBlocks: 50_000,
+      providerFactory,
+    });
+    expect(failed.errors).toBe(1);
+    expect(cursors.get(`${CHAIN_ID}:${DEPOSITORY}`)).toBe(1_000);
+
+    const recovered = await runDisputeWatchSweep(store, sender, {
+      confirmations: 0,
+      maxBlockRange: 1000,
+      maxBackfillBlocks: 50_000,
+      backfillOverflowPolicy: 'advance-to-retained',
+      providerFactory,
+    });
+    expect(recovered.errors).toBe(0);
+    expect(recovered.backfillGapsSkipped).toBe(1);
+    expect(scanned[0]?.fromBlock).toBe(50_000);
+    expect(cursors.get(`${CHAIN_ID}:${DEPOSITORY}`)).toBe(100_000);
   });
 });
 

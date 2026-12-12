@@ -86,7 +86,7 @@ import { startParentLivenessWatch } from '../../../../support/process/parent-wat
 import {
   activateMarketMakerProcessArgs,
   type CrossQuoteJob,
-  type HubProfile,
+  type MarketMakerHubProfile,
   JSON_HEADERS,
   MARKET_MAKER_BOOTSTRAP_CONNECTIVITY_MAX_TXS_PER_TICK,
   MARKET_MAKER_BOOTSTRAP_EVENTS_JSONL,
@@ -173,7 +173,7 @@ type BootstrapStallCapsuleArgs = {
   lastProgressCheckpoint: unknown;
   currentCheckpoint: unknown;
   summarizedHealth: Record<string, unknown> | null;
-  visibleHubs: readonly HubProfile[];
+  visibleHubs: readonly MarketMakerHubProfile[];
   lastDirectEntityInput: DirectEntityInputDebug | null;
   lastDirectEntityInputError: DirectEntityInputDebug | null;
 };
@@ -308,8 +308,8 @@ const emitNodeBootstrapDebugEvent = (
 
 type MarketMakerHealthSnapshot = {
   health: MarketMakerHealth | null;
-  visibleHubs: HubProfile[];
-  allVisibleHubs: HubProfile[];
+  visibleHubs: MarketMakerHubProfile[];
+  allVisibleHubs: MarketMakerHubProfile[];
 };
 
 const computeMarketMakerHealthSnapshot = (
@@ -495,8 +495,8 @@ type MarketMakerHealthProjection = {
   env: RuntimeReplica;
   contexts: readonly MarketMakerEntityContext[];
   cachedHealth: MarketMakerHealth | null;
-  visibleHubs: readonly HubProfile[];
-  allVisibleHubs: readonly HubProfile[];
+  visibleHubs: readonly MarketMakerHubProfile[];
+  allVisibleHubs: readonly MarketMakerHubProfile[];
   activeEntityId: string | null;
   startupPhase: string;
   expectedHubCount: number;
@@ -616,8 +616,8 @@ type MarketMakerHealthControllerDeps = {
 
 const createMarketMakerHealthController = (deps: MarketMakerHealthControllerDeps) => {
   let currentHealth: MarketMakerHealth | null = null;
-  let visibleHubs: HubProfile[] = [];
-  let allVisibleHubs: HubProfile[] = [];
+  let visibleHubs: MarketMakerHubProfile[] = [];
+  let allVisibleHubs: MarketMakerHubProfile[] = [];
   let healthResponseJson: string | null = null;
   let infoResponseJson: string | null = null;
   const buildSnapshot = (
@@ -1026,9 +1026,9 @@ const initializeMarketMakerContexts = async (
 };
 
 const selectMarketMakerHubsForContext = (
-  visibleHubs: readonly HubProfile[],
+  visibleHubs: readonly MarketMakerHubProfile[],
   context: MarketMakerEntityContext,
-): HubProfile[] =>
+): MarketMakerHubProfile[] =>
   visibleHubs
     .filter(profile => sameJurisdiction(context, profile))
     .sort(
@@ -1040,7 +1040,7 @@ const selectMarketMakerHubsForContext = (
 const buildMarketMakerSameQuoteJobs = (
   contexts: readonly MarketMakerEntityContext[],
   tokenIdsByContext: ReadonlyMap<string, number[]>,
-  visibleHubs: readonly HubProfile[],
+  visibleHubs: readonly MarketMakerHubProfile[],
 ): SameQuoteJob[] =>
   contexts
     .flatMap(context => {
@@ -1057,7 +1057,7 @@ const buildMarketMakerSameQuoteJobs = (
 const hasMarketMakerCrossAccountBacklog = (
   env: RuntimeReplica,
   contexts: readonly MarketMakerEntityContext[],
-  visibleHubs: readonly HubProfile[],
+  visibleHubs: readonly MarketMakerHubProfile[],
 ): boolean => {
   const crossContexts = contexts.filter(context => context.samePairIndex === 0);
   for (const sourceContext of crossContexts) {
@@ -1100,7 +1100,7 @@ const describeMarketMakerSameQuoteProgress = (env: RuntimeReplica, job: SameQuot
 
 type BootstrapSameQuoteDriverDeps = {
   env: RuntimeReplica;
-  buildJobs: (visibleHubs: HubProfile[]) => SameQuoteJob[];
+  buildJobs: (visibleHubs: MarketMakerHubProfile[]) => SameQuoteJob[];
   emitProgress: (reason: string, jobs: SameQuoteJob[], selectedJob?: SameQuoteJob) => void;
   getCursor: () => number;
   setCursor: (cursor: number) => void;
@@ -1109,7 +1109,7 @@ type BootstrapSameQuoteDriverDeps = {
 const createBootstrapSameQuoteDriver =
   (deps: BootstrapSameQuoteDriverDeps) =>
   async (
-    visibleHubs: HubProfile[],
+    visibleHubs: MarketMakerHubProfile[],
     connectivityBudget: MarketMakerConnectivityBudget,
     shouldContinue: () => boolean,
   ): Promise<boolean | null> => {
@@ -1216,7 +1216,7 @@ const buildMarketMakerCrossQuoteJobs = async (
   contexts: readonly MarketMakerEntityContext[],
   tokenIdsByContext: ReadonlyMap<string, number[]>,
   mode: MarketMakerQuoteMode,
-  visibleHubs: readonly HubProfile[],
+  visibleHubs: readonly MarketMakerHubProfile[],
   shouldContinue: () => boolean,
 ): Promise<CrossQuoteJob[] | null> => {
   const jobs: CrossQuoteJob[] = [];
@@ -1514,8 +1514,8 @@ type MarketMakerBootstrapFinalizerDeps = {
   contexts: () => readonly MarketMakerEntityContext[];
   tokenIdsByContext: () => ReadonlyMap<string, number[]>;
   health: ReturnType<typeof createMarketMakerHealthController>;
-  buildSameQuoteJobs: (visibleHubs: HubProfile[]) => SameQuoteJob[];
-  allSameQuoteDepthReady: (visibleHubs: HubProfile[]) => boolean;
+  buildSameQuoteJobs: (visibleHubs: MarketMakerHubProfile[]) => SameQuoteJob[];
+  allSameQuoteDepthReady: (visibleHubs: MarketMakerHubProfile[]) => boolean;
   isReady: () => boolean;
   canCheckCompletion: () => boolean;
   publish: (finalization: MarketMakerBootstrapFinalization) => void;
@@ -1703,13 +1703,13 @@ const createMarketMakerQuoteReadModel = (deps: MarketMakerQuoteReadModelDeps) =>
   let lastProgressKey = '';
   let completionHealthHeight = -1;
   let completionHealth: MarketMakerHealth | null = null;
-  const buildSameJobs = (visibleHubs: HubProfile[]): SameQuoteJob[] =>
+  const buildSameJobs = (visibleHubs: MarketMakerHubProfile[]): SameQuoteJob[] =>
     buildMarketMakerSameQuoteJobs([...deps.contexts()], new Map(deps.tokenIdsByContext()), visibleHubs);
-  const allSameDepthReady = (visibleHubs: HubProfile[]): boolean => {
+  const allSameDepthReady = (visibleHubs: MarketMakerHubProfile[]): boolean => {
     const jobs = buildSameJobs(visibleHubs);
     return jobs.length > 0 && jobs.every(job => isSameQuoteJobDepthReady(deps.env, job));
   };
-  const hasCrossAccountBacklog = (visibleHubs: HubProfile[]): boolean =>
+  const hasCrossAccountBacklog = (visibleHubs: MarketMakerHubProfile[]): boolean =>
     hasMarketMakerCrossAccountBacklog(deps.env, [...deps.contexts()], visibleHubs);
   const emitSameProgress = (reason: string, jobs: SameQuoteJob[], selectedJob?: SameQuoteJob): void => {
     if (!MARKET_MAKER_BOOTSTRAP_EVENTS_JSONL) return;
@@ -1784,7 +1784,7 @@ type MarketMakerQuoteEngineDeps = {
   readModel: ReturnType<typeof createMarketMakerQuoteReadModel>;
   isShuttingDown: () => boolean;
   driveBootstrapSameQuotes: (
-    visibleHubs: HubProfile[],
+    visibleHubs: MarketMakerHubProfile[],
     budget: MarketMakerConnectivityBudget,
     shouldContinue: () => boolean,
   ) => Promise<boolean | null>;
@@ -1800,7 +1800,7 @@ type MarketMakerQuoteEngineDeps = {
 type SameContextQuoteInput = {
   deps: MarketMakerQuoteEngineDeps;
   mode: MarketMakerQuoteMode;
-  visibleHubs: HubProfile[];
+  visibleHubs: MarketMakerHubProfile[];
   connectivityBudget: MarketMakerConnectivityBudget;
   shouldContinue: () => boolean;
   context: MarketMakerEntityContext;

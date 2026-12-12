@@ -2,11 +2,11 @@ import { enqueueRuntimeInput, processRuntime, registerRuntimeFrameCommitCallback
 import { runtimeFrameContainsSubmittedInput } from '../../../../runtime/mempool/input-completion';
 import type { RuntimeInput, RuntimeReplica } from '../../../../runtime/types';
 import { requireJurisdictionBlockTimeMs } from '../../mesh/mesh-jurisdictions';
-import type { JurisdictionConfig } from './hub-node-types';
+import type { ResolvedMeshJurisdictionConfig } from '../../mesh/mesh-jurisdictions';
 
 export const importJurisdiction = async (
   env: RuntimeReplica,
-  jurisdiction: JurisdictionConfig,
+  jurisdiction: ResolvedMeshJurisdictionConfig,
 ): Promise<void> => {
   const submitted: RuntimeInput = {
     runtimeTxs: [{

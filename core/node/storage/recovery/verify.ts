@@ -4,7 +4,7 @@ import {
   buildStorageReplicaMetaCommitmentFromCheckpointPlan,
 } from '../replica/replicas';
 import { computeCanonicalStateHashFromEnv } from '../canonical-hash';
-import { buildRuntimeCheckpointHeadPlan } from '../replica/entity-head';
+import { buildRuntimeCheckpointHeadPlan } from '../../../entity/consensus/certified-head-plan';
 import { buildReplayVerifiableRuntimePostStateView } from '../wal/snapshot';
 import { computeRuntimePostStateComponentDigests } from '../hashes';
 import {

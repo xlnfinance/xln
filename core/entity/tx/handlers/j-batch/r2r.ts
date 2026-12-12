@@ -18,6 +18,7 @@ import { addMessage } from '../../../frame-events';
 import { initJBatch, batchAddReserveToReserve } from '../../../../jurisdiction/machine/batch';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
 import { getReserveCandidateIssue } from './j-batch-reserve-admission';
+import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
 
 const jBatchActionLog = createStructuredLogger('entity.jbatch');
 
@@ -46,7 +47,7 @@ export async function handleR2R(
       currentReserve: reserveIssue.availableAfterDebt.toString(),
       amount: amount.toString(),
     });
-    throw new Error(msg);
+    throw new MalformedEntityFrameInputError('r2r', msg);
   }
 
   // Initialize jBatch on first use

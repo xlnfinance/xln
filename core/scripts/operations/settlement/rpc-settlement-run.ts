@@ -16,7 +16,7 @@ import { prepareSignedBatch } from '../../../hanko/batch';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { canonicalJurisdictionEventsHash } from '../../../jurisdiction/machine/event-observation';
 import { rawEventToJEvents } from '../../../jurisdiction/adapter/events/j-event-payloads';
-import { parseReceiptLogsToJEvents } from '../../../jurisdiction/adapter/j-event-log-decoder';
+import { parseReceiptLogsToJEvents } from '../../../jurisdiction/machine/events/log-decoder';
 
 export type ParityRunOptions = {
   mode: string;

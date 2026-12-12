@@ -586,4 +586,23 @@ describe('Graph selection gesture', () => {
     expect(immersiveWalletActionAt(900, 520)).toBe('close');
     expect(immersiveWalletActionAt(10, 10)).toBeNull();
   });
+
+  test('an open on-chain dispute stays visible even when a silent peer shares the same height and timestamp', () => {
+    const silentHub = account('trail', 'b', 2, 1_000, true);
+    const disputingAlice: RuntimeGraphAccountState = {
+      ...account('trail', 'a', 2, 1_000, false),
+      account: {
+        ...account('trail', 'a', 2, 1_000, false).account,
+        activeDispute: { startedByLeft: true, disputeTimeout: 0, initialNonce: 1 },
+      },
+    };
+    const merged = mergeRuntimeGraphProjections([
+      projection('trail', [node('trail', 'a', 2, 1_000), node('trail', 'b', 8, 1_000, true)], [silentHub, disputingAlice]),
+    ], 'timestamp');
+    expect(merged.accounts[0]?.selected.account.activeDispute).toEqual({
+      startedByLeft: true,
+      disputeTimeout: 0,
+      initialNonce: 1,
+    });
+  });
 });

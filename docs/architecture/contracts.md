@@ -1,245 +1,100 @@
-# XLN Smart Contract Architecture
+# Jurisdiction J-Modules: On-Chain Architecture
 
-## Contract Structure
+[← Index](../readme.md) | [Unified Financial Theory](../core/uft.md) | [Hanko Signatures](hanko.md)
 
-### Current Architecture (Optimal)
-
-**EntityProvider.sol** (605 lines)
-- Entity registration & naming
-- Board/quorum management
-- Governance tokens (ERC1155)
-- Quorum replacement voting
-- Articles of incorporation
-
-**Depository.sol** (991 lines)
-- Multi-asset reserves
-- Channel collateral
-- Debt tracking
-- Token transfers (ERC20/721/1155)
-- Batch processing
-
-**Design Rationale:**
-- EntityProvider = Identity + Governance (logical pairing)
-- Depository = Assets + Channels (logical pairing)
-- Both contracts focused and manageable (< 1000 lines each)
-- Gas efficient governance operations (no cross-contract calls)
-- Proven pattern in DeFi (similar to Uniswap v3)
+**Role:** Canonical specification of the Solidity Jurisdiction contracts (`jurisdictions/solidity/`), batch ceilings, `BatchScratch` netting, and `BCD` governance
 
 ---
 
-## Integrated Governance System
+## 1. Module topology and bytecode ceilings
 
-XLN implements Meta/Alphabet-style dual-class governance with tradeable control and dividend tokens built into EntityProvider.
+On EVM and native TRON Jurisdictions, the J-machine is split into stateless linked libraries and two state-owning contracts so custody, wide-integer settlement, share governance, and dispute evaluation stay below EIP-170's `24,576`-byte deployed bytecode limit on EVM and within TVM contract-size and Energy ceilings on native TRON:
 
-### Token ID Scheme
-
+```mermaid
+flowchart LR
+  USER["Entity / Hub / Watchtower"] -->|"processBatch / reveals / watchtower / enforceDebts"| DEP["Depository.sol<br/>Reserves · Collaterals · FIFO Debts · Reveals"]
+  USER -->|"registerNumberedEntity / proposeBoard / activateBoard"| ER["EntityRegistry.sol<br/>ERC-1155 Control and Dividend Shares · Board Epochs"]
+  DEP -->|"DELEGATECALL"| CT["Court.sol<br/>R2C · C2R · Settlements · 2-Tx Disputes · enforceDebts"]
+  DEP -->|"Linked Library"| DB["DepositoryOps.sol<br/>Batch Limits · Token Transfers · Dispute Evidence"]
+  DEP -->|"verifyCurrentHankoSignature"| ER
+  CT -->|"verifyCurrentHankoSignature / verifyDisputeProofHanko"| ER
+  ER -->|"DELEGATECALL (Library)"| HV["HankoVerifier.sol<br/>65B EOA Shortcut · Packed R,S,V · ERC-1271 · DAG"]
+  DEP -->|"Library"| HLR["HashLadderRegistry.sol<br/>4-Nibble Fill-Ratio Witness Verifier"]
+  CT -->|"STATICCALL (gas-reserved)"| CE["ClauseEvaluator.sol<br/>Stateless Payment · Swap · Pull · TermLoan"]
+  CE -.->|"Read-only STATICCALL (reveals)"| DEP
 ```
-controlTokenId = entityNumber
-dividendTokenId = entityNumber | 0x8000000000000000000000000000000000000000000000000000000000000000
-```
 
-The first bit determines control vs dividend token. Integrators derive the
-entity number locally by clearing that bit; EntityProvider deliberately has no
-parallel on-chain reverse-lookup API.
+| Module (`jurisdictions/solidity/`) | Role |
+|---|---|
+| [`Depository.sol`](../../jurisdictions/solidity/Depository.sol) | Custody root holding `_reserves`, `_accounts`, `_collaterals`, FIFO `_debts`, `secretReveals`, and `hashLadderReveals` |
+| [`DepositoryOps.sol`](../../jurisdictions/solidity/DepositoryOps.sol) | Batch limits and signing digest, ERC-20/721/1155 transfers, governance reserve history and dispute evidence |
+| [`Court.sol`](../../jurisdictions/solidity/Court.sol) | Linked `DELEGATECALL` library for `R2C`, `C2R`, cooperative `Settlement`, 2-tx disputes, and `enforceDebts` |
+| [`EntityRegistry.sol`](../../jurisdictions/solidity/EntityRegistry.sol) | `ERC1155` contract for fixed-supply Control and Dividend shares, numbered Entity boards, and token listing |
+| [`ClauseEvaluator.sol`](../../jurisdictions/solidity/ClauseEvaluator.sol) | Stateless evaluator computing bounded `Int768[]` delta updates during dispute finalization |
+| [`HankoVerifier.sol`](../../jurisdictions/solidity/HankoVerifier.sol) | Unpacks `64N + ceil(N/8)` signature arrays (`HankoCodec`, `HankoEncoding`) and verifies `uint16`-weighted and nested board quorums |
+| [`HashLadderRegistry.sol`](../../jurisdictions/solidity/HashLadderRegistry.sol) | Verifies base-16 nibble preimage witnesses (`HashLadder.sol`) proving `uint16` cross-jurisdiction fill ratios |
+| [`math/WideMath.sol`](../../jurisdictions/solidity/math/WideMath.sol) | `SignedAmount`, `Int512`, `Uint512`, `Int768`, and `Uint768` arithmetic across the `uint256` token domain |
 
-### Foundation Entity (#1)
+Entry points on `Depository.sol`: `processBatch` (`encodedBatch <= 256 KiB`, `hanko <= 64 KiB`), `registerTargetHashLadderReveal`, `watchtowerStartDispute`, `watchtowerCounterDispute`, and `enforceDebts`. Local test helpers `mintToReserve` and `adminRegisterExternalToken` revert outside local test chain IDs `31337` and `31338`.
 
-- Created automatically on deployment
-- Has own control/dividend tokens
-- Can replace quorums with maximum delay (10,000 blocks)
-- `nextNumber` starts at 2 for user entities
+Per-batch ceilings in `DepositoryOps.sol`:
 
-### Articles of Incorporation
-
-Stored as `keccak256(abi.encode(articles))`:
-- Gas savings on storage updates
-- Immutable after creation
-- Brought in calldata for verification
+| Operation | Ceiling per `processBatch` |
+|---|---|
+| Total batch operation structs | `<= 50` (one `ReserveToCollateral` struct counts as `1` op) |
+| Cooperative `settlements` | `<= 32` |
+| `disputeStarts` / `counterDisputes` | `<= 8` each |
+| `disputeFinalizations` | `<= 1` |
+| `revealSecrets` / `hashLadderRegistrations` | `<= 32` each |
+| `R2C` pairs | `<= 64` per `ReserveToCollateral` struct (`<= 256` pairs total per batch) |
 
 ---
 
-## BCD Priority System
+## 2. Custody, `BatchScratch` netting, and storage anchors
 
-**Board-Control-Dividend hierarchy:**
+### 2.1 `processBatch` execution order
 
-| Proposer   | Can Override/Cancel         | Delay Source                |
-|------------|----------------------------|-----------------------------|
-| CONTROL    | BOARD, DIVIDEND proposals  | Board.controlChangeDelay    |
-| BOARD      | DIVIDEND proposals only    | Board.boardChangeDelay      |
-| DIVIDEND   | Cannot cancel anyone       | Board.dividendChangeDelay   |
+An Entity submits a `Batch` signed once by its current Hanko at `entityNonces[entityId] + 1`. Operations execute in fixed order:
 
-**TradFi-Style Transitions:**
-- Current board remains active during transition
-- Configurable delays prevent channel proof expiration
-- No dual power - only one active board hash per entity
+```text
+externalTokenToReserve → R2R → C2R → settlements → disputeStarts → counterDisputes
+  → revealSecrets → hashLadderRegistrations → disputeFinalizations → R2C → reserveToExternalToken
+```
+
+Because `C2R` and `settlements` run before `R2C`, hub rebalancing collects net-spender withdrawals before funding net-receiver collateral. When an earlier outflow (`R2R` or an initiator-debiting `Settlement`) runs ahead of a later inflow (`C2R`, `settlements`, or `disputeFinalizations`) in the same batch, `BatchScratch` (`Types.sol`) bridges that intra-batch timing gap:
+
+- If `debtOutstanding[initiator][tokenId] == 0`, the initiator may temporarily overdraw `_reserves[initiator][tokenId]` inside `processBatch`; tokens with unpaid debt cannot overdraw, preventing debtors from bypassing `enforceDebts`.
+- Temporary shortfalls accumulate in `scratch.deficit[tokenId]`; later inflows to `initiator` repay the deficit first, and the transaction reverts unless every touched token's deficit closes at zero before `processBatch` returns.
+
+```xln-sim
+kind: batch-scratch
+```
+
+### 2.2 Storage-slot stability and multi-Jurisdiction observation
+
+- **EVM (`eth_getProof`):** Light verifiers and watchers prove `Depository` and `EntityRegistry` state via Merkle-Patricia storage proofs against immutable anchored slots (`ENTITY_REGISTRY_SLOTS` and `Depository` primary mappings). Newer mappings (`inActiveDebts`, `secretReveals`, `debtSeq` in `Depository.sol`; `watchtowerMinSequence`, `watchtowerPairMinSequence`, `_controlTreasuryCheckpoints`, `controlActionNonces`, `_depositoryControlCheckpoints` in `EntityRegistry.sol`) are appended strictly after anchored slots so historical proof offsets never shift.
+- **Native TRON (`tron-rpc-attested`):** Watchers ingest events only from solidified TRON blocks (confirmed by `>= 19` of `27` Super Representatives, `~57 s` finality). Entity consensus certifies normalized `j_event_claim` hashes across its validator quorum; conflicting or unsolidified RPC observations fail closed before mutating `EntityState`.
 
 ---
 
-## Entity Creation Workflow
+## 3. Corporate governance (Board, Control, Dividend)
 
-### Step 1: Entity Registration
-```solidity
-registerNumberedEntity(encodedBoard) → entityNumber = 42   // abi.encode(Board); boardHash = keccak256(encodedBoard)
-```
+`EntityRegistry.sol` mints fixed supplies of Class A Control (`controlTokenId = entityNumber`) and Class B Dividend (`dividendTokenId = entityNumber | (1 << 255)`) at registration. Share transfers update voting checkpoints; cash distributions execute as Entity reserve operations. (`Entity.articles` in `EntityTypes.sol` stores `controlDelay`, `dividendDelay`, and `foundationDelay`, while `boardChangeDelay`, `controlChangeDelay`, and `dividendChangeDelay` are committed inside each `Board` hash.)
 
-### Step 2: Governance Setup
-```solidity
-setupGovernance(
-  entityNumber: 42,
-  holders: ['founder', 'public_investors', 'employees', 'vcs'],
-  controlAmounts: [510, 200, 150, 140],      // Total: 1000 (100%)
-  dividendAmounts: [100, 600, 200, 100],     // Total: 1000 (100%)
-  articles: {
-    controlChangeDelay: 1000,
-    boardChangeDelay: 500,
-    dividendChangeDelay: 3000,
-    controlThreshold: 510  // 51%
-  }
-)
-```
+| Authority tier | Nonce lane | Powers and preemption | Checkpoint rule |
+|---|---|---|---|
+| Control (Class A) | `controlActionNonces[entity]` | `> 50%` circulating supply proposes Board (`controlDelay`); cancels pending Control, Board, Dividend, or Foundation proposals | `Depository` reserve checkpoints at `t - 1`; excludes treasury and self-held reserves (reverts if `0`) |
+| Board (Executive) | `boardActionNonces[entity]` | Signs Hanko batches and Account proofs; proposes Board rotation (`max(controlDelay, boardChangeDelay)`); cancels Dividend or Foundation proposals | Pre-validated `committedBoards` hash rejects unreachable quorum thresholds |
+| Dividend (Class B) | `boardActionNonces[entity]` | Non-voting in normal course; when enabled, `> 50%` circulating supply proposes Board (`dividendDelay`), cancelling Foundation proposals | Holder checkpoints at `t - 1`; excludes treasury and self-held reserves |
+| Foundation (`#1`) | `boardActionNonces[entity]` | When `foundationDelay > 0`, proposes recovery Board (`foundationDelay`, lowest priority); lists external tokens (`entityActionNonces[1]`) | Any Control, Board, or Dividend proposal cancels it; Control can set `foundationDelay = 0` permanently |
 
-**Result:**
-- Creates tokens 42 (control) and 0x800...042 (dividend)
-- Mints according to initial distribution
-- Stores `articlesHash` in `entities[42]`
+### Two-slot historical board grace window and rate-limit tradeoff
 
-### Step 3: Trading (ERC1155)
-```solidity
-safeTransferFrom(founder, activist_investor, 42, 100, "")
-```
-- Activist receives 100 control tokens (10%)
-- `totalControlSupply` automatically tracked
+Once `block.timestamp >= activateAt` and `block.timestamp >= previousBoardValidUntil2`, `activateBoard(entityId)` is callable by anyone:
 
-### Step 4: Quorum Replacement Proposal
-```solidity
-proposeQuorumReplacement(
-  entityNumber: 42,
-  newQuorum: new_quorum_hash,
-  proposerType: CONTROL,
-  articles: {...}
-)
-```
-
-**Result:**
-- Proposal saved with delay = 1000 blocks (from articles)
-- Event: `QuorumReplacementProposed`
-
-### Step 5: Execution After Delay
-```solidity
-executeQuorumReplacement(
-  entityNumber: 42,
-  supporters: ['founder', 'activist_investor'],
-  articles: {...}
-)
-```
-
-**Result:**
-- Verification: delay passed + 51% control support
-- `entities[42].currentBoardHash = newQuorum`
-- Event: `QuorumReplaced`
-
----
-
-## Emergency Scenarios
-
-### 🚨 Hostile Takeover Prevention
-1. Hostile entity buys 40% control tokens
-2. Proposes quorum replacement (delay = 1000 blocks)
-3. During delay, incumbent holders can:
-   - Buy tokens back
-   - Organize defensive coalition
-   - Propose alternative quorum
-
-### 🚨 Dividend Shareholder Coordination
-1. Dividend holders dissatisfied with management
-2. Organize 51%+ coalition
-3. Propose new quorum (delay = 3000 blocks)
-4. Control holders can cancel and propose their own
-
-### 🚨 Foundation Emergency Intervention
-1. All shareholders unavailable/disappeared
-2. Entity paralyzed > 1 month
-3. Foundation proposes new quorum (delay = 10000 blocks)
-4. No one can cancel → executes
-
----
-
-## Key Contract Functions
-
-### Entity & Governance
-```solidity
-registerNumberedEntity(encodedBoard) → entityNumber
-setupGovernance(entityNumber, holders[], controlAmounts[], dividendAmounts[], articles)
-```
-
-### Token Operations (ERC1155)
-```solidity
-balanceOf(holder, tokenId) → amount
-safeTransferFrom(from, to, tokenId, amount, data)
-getTokenIds(entityNumber) → (controlTokenId, dividendTokenId)
-```
-
-### Quorum Replacement
-```solidity
-proposeQuorumReplacement(entityNumber, newQuorum, proposerType, articles)
-executeQuorumReplacement(entityNumber, supporters[], articles)
-```
-
----
-
-## Contract Size Analysis
-
-| Contract       | Current Lines | With Libraries | Target  | Status |
-|----------------|---------------|----------------|---------|--------|
-| EntityProvider | 605           | ~450           | < 800   | ✅     |
-| Depository     | 991           | 991            | < 1000  | ✅     |
-
-**Both within reasonable limits.**
-
----
-
-## Architecture Decision
-
-**Current two-contract split is optimal because:**
-
-1. **Simple & Effective** - 2 contracts easier to deploy/manage
-2. **Gas Efficient** - No cross-contract calls for governance operations
-3. **Maintainable** - Clear responsibilities, manageable size
-4. **Production Ready** - Less surface area for bugs, easier auditing
-
-**When to split:** Only if EntityProvider exceeds 1000 lines or governance becomes significantly more complex.
-
----
-
-## XLN vs Traditional DAOs
-
-### Traditional DAO Limitations
-- ❌ One token = control + economics
-- ❌ Can't sell economics separately
-- ❌ Whale governance inevitable
-- ❌ Expensive ERC20 transfers
-- ❌ No emergency coordination
-
-### XLN Advantages
-- ✅ Control/dividend separation (Meta/Alphabet style)
-- ✅ ERC1155 gas efficiency
-- ✅ Multi-layer emergency system
-- ✅ Priority-based proposal cancellation
-- ✅ Immutable articles of incorporation
-- ✅ Foundation fallback protection
-- ✅ Automatic token supply tracking
-
----
-
-## Deployment Checklist
-
-- ✅ EntityProvider inherits ERC1155
-- ✅ Foundation entity #1 created automatically
-- ✅ nextNumber starts at 2
-- ✅ Token ID scheme with first bit differentiation
-- ✅ Priority system for cancellation
-- ✅ Articles hash verification
-- ✅ Multi-delay system
-- ✅ Automatic supply tracking
-- ✅ Event emissions for indexing
-- ✅ Gas optimizations
+- Incrementing `boardEpochs[entityId]` revokes the displaced board on all `currentOnly == true` paths (`Depository.processBatch`, `C2R`, cooperative `Settlement`, `watchtower` authorization, `registerTargetHashLadderReveal`, and `EntityRegistry.proposeBoard`).
+- Displaced boards shift into `previousBoardHash` and `previousBoardHash2` (`validUntil = now + 7 days`) so `Court.verifyDisputeProofHanko` still accepts pre-rotation Account proofs. This is an explicit asymmetric design (`Court.sol:1728-1755`): disabling grace would let any hub repudiate 100% of user obligations in one rotation transaction, whereas retaining 7-day grace bounds exposure to a compromised retired quorum colluding with a funded counterparty inside the 7-day window.
+- **Three protocol and operational controls govern this 7-day window:**
+  1. **On-chain rotation rate-limit:** After two rotations within `7` days, `activateBoard` blocks a third rotation until `previousBoardValidUntil2` expires, and executive self-rotations enforce `max(controlDelay, boardChangeDelay)`.
+  2. **Operator suspect-quorum containment gate:** Because ECDSA signatures carry no timestamp and `J` stores no off-chain credit limits ($L_L, L_R$), a compromised retired quorum colluding with an existing counterparty or zero-cost lazy accomplice before `validUntil` could forge a near-max-nonce `ProofBody` with zero response windows—draining `[0, C]` collateral plus spendable reserves (`_settleShortfall`) and injecting unbounded same-token FIFO `_debts[entity][token]` against future `Depository` reserve inflows—or override an unfinalized dispute while `block.timestamp < min(T, validUntil)`. Note that cooperative `Settlement` clears deltas and collateral without advancing the `2^40` dispute epoch (`AccountInfo.nonce` advances to the next epoch only upon dispute **finalization**), and any dispute started before `validUntil` remains exposed until **finalization**. Before activating a rotation triggered by suspected signer compromise, institutional operators sweep unencumbered reserves (`reserveToExternalToken`), run `BoardActivated`-triggered bilateral signature refresh, monitor every active dispute through finalization past `validUntil`, and migrate fresh treasury inflows to a newly registered `Entity` whenever full retired-quorum key compromise cannot be ruled out.
+  3. **Counterparty & Watchtower protections:** An Entity revokes compromised Watchtower appointments in `O(1)` via `EntityRegistry.watchtowerMinSequence` / `watchtowerPairMinSequence` (and refreshes its own appointments upon self-rotation, since `ownerAuthorizationHanko` checks `verifyCurrentHankoSignature`), while honest offline counterparties of a rotating Entity that goes silent initiate dispute exit automatically before `validUntil` via `Depository.watchtowerStartDispute`, preserving their claim on-chain for post-timeout finalization ([recovery-watchtower-protocol.md §3.2](../recovery-watchtower-protocol.md#32-retired-board-expiry-rescue-depositorywatchtowerstartdispute)).

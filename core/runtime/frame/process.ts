@@ -47,7 +47,7 @@ import { startRuntimeFrame, type RuntimeFrameStart } from './lifecycle/start';
 import { prepareRuntimeFrameInput } from './lifecycle/prepare';
 import { applyPreparedRuntimeFrame } from './apply';
 import { planRuntimeFrameOutputs } from './plan';
-import { prepareRuntimeFrameCommit } from './snapshot';
+import { prepareRuntimeFrameCommit, type RuntimeTraceSnapshotBuilder } from './snapshot';
 import { handleRuntimeFrameStorageFailure } from './lifecycle/storage-failure';
 import { runCommittedRuntimeEffects } from './lifecycle/post-commit';
 import { finishRuntimeFrame, handleRuntimeFrameFailure } from './lifecycle/finish';
@@ -62,6 +62,7 @@ export type RuntimeProcessDeps = {
   storage: Pick<ReturnType<typeof createRuntimeStorageApi>, 'saveEnvToDB' | 'RuntimeFrameStorageError'>;
   applyRuntimeInput: RuntimeInputReducer;
   getRuntimeOutputRoutingDeps(): ReturnType<ReturnType<typeof createRuntimeLoopApi>['getRuntimeOutputRoutingDeps']>;
+  buildTraceSnapshot: RuntimeTraceSnapshotBuilder;
 };
 
 type RuntimeLifecycleState = NonNullable<RuntimeReplica['infrastructure']>;
@@ -515,6 +516,7 @@ const applyAndCommitRuntimeFrame = async (
     applied.appliedInput,
     frame,
     profile,
+    deps.buildTraceSnapshot,
   );
   candidate.state.runtimeFramePhase = 'commit.storage';
   const commit = await commitRuntimeFrame(env, liveEnv, frame, profile, {

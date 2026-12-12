@@ -1,9 +1,9 @@
-import { disputePair, earlierReferenceBytes, rememberDisputeReference, type DisputeReferenceState } from './reference-state';
+import { disputePair, earlierReferenceBytes, rememberDisputeReference, type DisputeReferenceState } from '../../../../protocol/dispute/reference-state';
 import { ethers } from 'ethers';
 import { Depository__factory } from '../../../../../jurisdictions/typechain-types';
-import { decodeDisputeLogBody, decodeDisputeFinalizationLog, extractCanonicalDepositoryEventArgs, validateDisputeFinalizationLog } from '../depository-event-codec';
+import { decodeDisputeLogBody, decodeDisputeFinalizationLog, extractCanonicalDepositoryEventArgs, validateDisputeFinalizationLog } from '../../../machine/events/depository-event-codec';
 import type { JEvent } from '../../types';
-import { DisputeEvidenceUnavailableError } from '../../kernel/failure';
+import { DisputeEvidenceUnavailableError } from '../../../../protocol/errors/j-adapter-failure';
 
 const iface = Depository__factory.createInterface();
 type DisputeReferenceLog = { topics: readonly string[]; data: string; blockNumber: number; index?: number; logIndex?: number };

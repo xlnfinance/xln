@@ -2,7 +2,6 @@ import type { JAdapter, JTokenInfo } from '../../../../jurisdiction/adapter/type
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { BootstrapProgress, BootstrapProgressHealth } from '../../bootstrap/bootstrap-progress-watchdog';
 import type { ShardJurisdictionsFile } from '../../j-select/jurisdictions';
-import type { ResolvedMeshJurisdictionConfig } from '../../mesh/mesh-jurisdictions';
 
 export type HubNodeArgs = {
   name: string;
@@ -63,7 +62,7 @@ export type BootstrapReserveEntityHealth = {
   tokens: BootstrapReserveTokenHealth[];
 };
 
-export type BootstrapReserveHealth = {
+export type HubBootstrapReserveHealth = {
   ok: boolean;
   targetMet?: boolean;
   tokens: BootstrapReserveTokenHealth[];
@@ -133,7 +132,7 @@ export type LocalHealthResponse = {
   gossip: { visibleHubNames: string[]; visibleHubIds: string[]; ready: boolean };
   mesh: { ready: boolean; pairs: HubPairHealth[] };
   bootstrapProgress: BootstrapProgressHealth;
-  bootstrapReserves: BootstrapReserveHealth;
+  bootstrapReserves: HubBootstrapReserveHealth;
   jurisdiction: JurisdictionImportDiagnostics | null;
   jadapter: {
     ready: boolean;
@@ -144,5 +143,4 @@ export type LocalHealthResponse = {
   timings: TimingMap;
 };
 
-export type JurisdictionConfig = ResolvedMeshJurisdictionConfig;
 export type JurisdictionsFile = ShardJurisdictionsFile;

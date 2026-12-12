@@ -30,6 +30,22 @@ bun design/film/tools/serve.mjs                             # watch it: space pl
 voice, no music and a small render, and sends nothing to ElevenLabs. Music cues are cached by
 prompt and length, so every change of timing costs a new score.
 
+## The remake (`concepts/remake/`)
+
+The current film, "Three clocks", is a self-contained cut: its script, scenes and sound cues live in
+`concepts/remake/` and build into `dist/remake-en/`. Order: three clocks (a bank run, the insurance fund, a
+silent hub at 3:12 a.m.), the three machines, their word (the wall, insurance to scale), the copied ledger,
+the account, what it does, three twelve (the dispute and the status, said once), the theory.
+
+```bash
+CUT=remake VERSION=remake STAGE=lint zsh design/film/tools/make.sh en   # free: silent build, every beat linted
+CUT=remake VERSION=remake zsh design/film/tools/make.sh en              # voice, effects, score, 4K master, verified
+bun design/film/tools/shot.mjs --cut remake --at 5.4 --out /tmp/shots     # one still
+```
+
+The script's `sound` array drives `tools/sfx.mjs` (synthesised hits, ticks, bells, risers; nothing is sent
+anywhere) and its `score` block drives `tools/score.mjs` (ElevenLabs Music, one cue per part).
+
 ## Scene contract
 
 ```js

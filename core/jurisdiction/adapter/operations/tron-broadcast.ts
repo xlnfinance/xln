@@ -1,4 +1,4 @@
-import { decodeSignedTronTransaction } from './tron-transaction';
+import { decodeSignedTronTransaction } from '../../../protocol/wire/tron-transaction';
 import type { TronWeb, Types } from 'tronweb';
 
 /** Broadcast the exact signed protobuf payload, including TAPOS and expiration.

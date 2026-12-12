@@ -505,6 +505,7 @@ const fitAndApplyEntityProposal = async (
     selection.proposalTxs,
     resolveEntityProposalTimestamp(env, workingReplica.state),
     !fitted.replayed,
+    'reject',
   ).catch((error: unknown) => {
     // The Runtime journals this context when the eviction leaves no frame:
     // live consumed it, so replay must find it instead of a missing key.

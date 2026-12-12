@@ -14,9 +14,12 @@ import type {
 	  NumberedRegistrationCommand,
 	  NumberedRegistrationCommandResult,
 	  RuntimeAdapterReadQuery,
+	  RuntimeAdapterSendOptions,
 	  RuntimeAdapterSendResult,
 	  RuntimeAdapterStatus,
 	} from './types';
+import { keccakTextHash } from '../../../protocol/crypto/keccak-text';
+import { safeStringify } from '../../../protocol/serialization';
 import { RuntimeAdapterError, requireRuntimeAdapterCommandReady } from './errors';
 import { resolveRuntimeAdapterRead } from './resolve';
 import type { RuntimeAdapterResolveContext } from './read/context';
@@ -58,6 +61,7 @@ export class EmbeddedRuntimeAdapter implements RuntimeAdapter {
   private publishedHeight = 0;
   private publishedCommandReady = false;
   private publishedCommandReadyReason: string | null = 'adapter-disconnected';
+  private seenCommands = new Map<string, { inputHash: string; result: RuntimeAdapterSendResult }>();
 
   constructor(private readonly deps: EmbeddedRuntimeAdapterDeps) {}
 
@@ -128,6 +132,7 @@ export class EmbeddedRuntimeAdapter implements RuntimeAdapter {
     this.publishedHeight = 0;
     this.publishedCommandReady = false;
     this.publishedCommandReadyReason = 'adapter-disconnected';
+    this.seenCommands.clear();
     this.setStatus('disconnected');
   }
 
@@ -141,10 +146,40 @@ export class EmbeddedRuntimeAdapter implements RuntimeAdapter {
     return resolveRuntimeAdapterRead<T>({ env, ...this.deps.buildReadContext?.(env) }, path, query);
   }
 
-  async send(input: RuntimeInput): Promise<RuntimeAdapterSendResult> {
+  async send(input: RuntimeInput, options?: RuntimeAdapterSendOptions): Promise<RuntimeAdapterSendResult> {
     const env = this.resolveEnv();
     if (!env) throw new RuntimeAdapterError('E_INTERNAL', 'embedded runtime env is not ready', true);
     requireRuntimeAdapterCommandReady(env, input);
+    const rawCommandId = options?.commandId;
+    if (rawCommandId !== undefined) {
+      const commandId = String(rawCommandId || '').trim();
+      if (!/^[A-Za-z0-9._:-]{16,128}$/.test(commandId)) {
+        throw new RuntimeAdapterError('E_BAD_QUERY', 'embedded runtime send requires a valid commandId');
+      }
+      const inputHash = keccakTextHash(safeStringify(input));
+      const existing = this.seenCommands.get(commandId);
+      if (existing) {
+        if (existing.inputHash !== inputHash) {
+          throw new RuntimeAdapterError(
+            'E_BAD_QUERY',
+            'runtime adapter commandId was reused with a different payload',
+          );
+        }
+        return { ...existing.result, status: 'observed' };
+      }
+      this.deps.validateRuntimeInputAdmission(env, input);
+      this.deps.enqueueRuntimeInput(env, input);
+      const result: RuntimeAdapterSendResult = {
+        height: Math.max(0, Math.floor(Number(env.state.height ?? 0))),
+        status: 'pending',
+      };
+      if (this.seenCommands.size >= 4096) {
+        const oldest = this.seenCommands.keys().next().value;
+        if (oldest !== undefined) this.seenCommands.delete(oldest);
+      }
+      this.seenCommands.set(commandId, { inputHash, result });
+      return result;
+    }
     this.deps.validateRuntimeInputAdmission(env, input);
     this.deps.enqueueRuntimeInput(env, input);
     return { height: Math.max(0, Math.floor(Number(env.state.height ?? 0))) };

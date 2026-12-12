@@ -3,7 +3,7 @@ import type { EntityState, EntityOutput, HashType, EntityCandidateEffect } from 
 import type { EntityRuntimeContext } from '../runtime-context';
 import type { JInput } from '../../jurisdiction/machine/input';
 import type { EntityTx } from '../../types/entity-tx';
-import type { AccountJClaimNodeStore , AccountJClaimNodeChanges } from '../../types/finance/account-j-claims';
+import type { AccountJClaimNodeStore, AccountJClaimNodeChanges } from '../../types/finance/account-j-claims';
 import type { AccountConsensusContext } from '../../account/consensus/context';
 import type { EntityInfraContext } from '../../types/entity/infra-context';
 import type { PreparedHtlcEntry } from '../../types/entity/htlc-infra-context';
@@ -122,6 +122,8 @@ export interface ApplyEntityTxResult {
   hashesToSign?: Array<{ hash: string; type: HashType; context: string }>;
   /** Exact action bytes released only by a real signed proposal quorum. */
   approvedEntityTxs?: EntityTx[];
+  settlementQueued?: boolean;
+  jBatchQueued?: boolean;
   skippedError?: string;
 }
 
@@ -153,26 +155,23 @@ export type EntityTxReducerResult = Omit<ApplyEntityTxResult, 'storageChanges' |
   candidateEffects?: EntityCandidateEffect[];
 };
 
-type EntityTxDispatcher = (
+type ReducibleEntityTx = Exclude<EntityTx, { type: 'entityCommand' | 'runtimeOutput' }>;
+
+type EntityTxDispatcherFor<TType extends ReducibleEntityTx['type']> = (
   env: EntityRuntimeContext,
   entityState: EntityState,
-  entityTx: EntityTx,
+  entityTx: Extract<ReducibleEntityTx, { type: TType }>,
   options: EntityTxExecutionOptions,
 ) => Promise<EntityTxReducerResult> | EntityTxReducerResult;
 
-type ReducibleEntityTx = Exclude<EntityTx, { type: 'entityCommand' | 'runtimeOutput' }>;
+type EntityTxDispatcherMap = {
+  readonly [TType in ReducibleEntityTx['type']]: EntityTxDispatcherFor<TType>;
+};
 
-const handleJEventEntityTx: EntityTxDispatcher = async (env, entityState, entityTx, options) => {
-  if (entityTx.type !== 'j_event') throw new Error(`ENTITY_TX_DISPATCH_MISMATCH: ${entityTx.type}`);
-  const jEventData = entityTx.data as {
-    blocks?: Array<{
-      blockNumber?: number;
-      events?: Array<{ type?: string; transactionHash?: string; data?: Record<string, unknown> }>;
-    }>;
-  };
+const handleJEventEntityTx: EntityTxDispatcherFor<'j_event'> = async (env, entityState, entityTx, options) => {
   const candidateEffects: EntityCandidateEffect[] = [];
   let emitted = false;
-  for (const block of jEventData.blocks ?? []) {
+  for (const block of entityTx.data.blocks ?? []) {
     for (const event of block.events ?? []) {
       candidateEffects.push({
         kind: 'runtimeEvent',
@@ -214,23 +213,10 @@ const handleJEventEntityTx: EntityTxDispatcher = async (env, entityState, entity
   };
 };
 
-const handleJAnchorEntityTx: EntityTxDispatcher = (env, entityState, entityTx, options) => {
-  if (entityTx.type !== 'j_anchor') throw new Error(`ENTITY_TX_DISPATCH_MISMATCH: ${entityTx.type}`);
-  const newState = applyJAnchor(entityState, entityTx.data, env, options?.mutableFrameState);
-  return { newState, outputs: [] };
-};
-
-const handleAccountInputEntityTx: EntityTxDispatcher = async (env, entityState, entityTx, options) => {
-  if (entityTx.type !== 'accountInput') throw new Error(`ENTITY_TX_DISPATCH_MISMATCH: ${entityTx.type}`);
-  const result = await applyAccountInputToEntity(
-    entityState,
-    entityTx.data,
-    env,
-    options.accountConsensusContext,
-    options,
-  );
-  return accountHandlerResultToEntityTxResult(result, entityTx.data.fromEntityId);
-};
+const handleJAnchorEntityTx: EntityTxDispatcherFor<'j_anchor'> = (env, entityState, entityTx, options) => ({
+  newState: applyJAnchor(entityState, entityTx.data, env, options?.mutableFrameState),
+  outputs: [],
+});
 
 const accountHandlerResultToEntityTxResult = (
   result: Awaited<ReturnType<typeof applyAccountInputToEntity>>,
@@ -261,8 +247,28 @@ const accountHandlerResultToEntityTxResult = (
   ...(result.hashesToSign && result.hashesToSign.length > 0 && { hashesToSign: result.hashesToSign }),
 });
 
-const handleSettleApproveEntityTx: EntityTxDispatcher = async (env, entityState, entityTx, options) => {
-  if (entityTx.type !== 'settle_approve') throw new Error(`ENTITY_TX_DISPATCH_MISMATCH: ${entityTx.type}`);
+const handleAccountInputEntityTx: EntityTxDispatcherFor<'accountInput'> = async (
+  env,
+  entityState,
+  entityTx,
+  options,
+) => {
+  const result = await applyAccountInputToEntity(
+    entityState,
+    entityTx.data,
+    env,
+    options.accountConsensusContext,
+    options,
+  );
+  return accountHandlerResultToEntityTxResult(result, entityTx.data.fromEntityId);
+};
+
+const handleSettleApproveEntityTx: EntityTxDispatcherFor<'settle_approve'> = async (
+  env,
+  entityState,
+  entityTx,
+  options,
+) => {
   const result = await handleSettleApprove(entityState, entityTx, env, options?.mutableFrameState);
   return {
     ...result,
@@ -270,8 +276,12 @@ const handleSettleApproveEntityTx: EntityTxDispatcher = async (env, entityState,
   };
 };
 
-const handleJBroadcastEntityTx: EntityTxDispatcher = async (env, entityState, entityTx, options) => {
-  if (entityTx.type !== 'j_broadcast') throw new Error(`ENTITY_TX_DISPATCH_MISMATCH: ${entityTx.type}`);
+const handleJBroadcastEntityTx: EntityTxDispatcherFor<'j_broadcast'> = async (
+  env,
+  entityState,
+  entityTx,
+  options,
+) => {
   const batch = entityState.jBatchState?.batch;
   entityTxLog.debug(
     'j_broadcast.apply',
@@ -290,55 +300,27 @@ const handleJBroadcastEntityTx: EntityTxDispatcher = async (env, entityState, en
   return handleJBroadcast(entityState, entityTx, env, options?.mutableFrameState);
 };
 
-// This table is intentionally boring: adding a new EntityTx should mean adding
-// one row here and keeping domain behavior inside core/entity/tx/handlers.
-const entityTxDispatchers = {
+// Exhaustive mapped dispatch table: adding an EntityTx variant requires one
+// typed row here while domain logic stays inside core/entity/tx/handlers.
+const entityTxDispatchers: EntityTxDispatcherMap = {
   scheduledWake: (env, state, tx, options) =>
-    handleScheduledWakeEntityTx(
-      env,
-      state,
-      tx as Extract<EntityTx, { type: 'scheduledWake' }>,
-      options?.manualBroadcastInInput === true,
-      options?.bookIntentSlot,
-    ),
-  proposeAccountsNow: (_env, state, tx) =>
-    handleProposeAccountsNowEntityTx(state, tx as Extract<EntityTx, { type: 'proposeAccountsNow' }>),
-  chat: (_env, state, tx, options) =>
-    handleChatEntityTx(state, tx as Extract<EntityTx, { type: 'chat' }>, options?.mutableFrameState),
-  chatMessage: (_env, state, tx, options) =>
-    handleChatMessageEntityTx(state, tx as Extract<EntityTx, { type: 'chatMessage' }>, options?.mutableFrameState),
-  propose: (env, state, tx, options) =>
-    handleProposeEntityTx(env, state, tx as Extract<EntityTx, { type: 'propose' }>, options?.mutableFrameState),
-  vote: (env, state, tx, options) =>
-    handleVoteEntityTx(env, state, tx as Extract<EntityTx, { type: 'vote' }>, options?.mutableFrameState),
-  'profile-update': (env, state, tx, options) =>
-    handleProfileUpdateEntityTx(
-      env,
-      state,
-      tx as Extract<EntityTx, { type: 'profile-update' }>,
-      options?.mutableFrameState,
-    ),
-  initOrderbookExt: (_env, state, tx, options) =>
-    handleInitOrderbookExtEntityTx(
-      state,
-      tx as Extract<EntityTx, { type: 'initOrderbookExt' }>,
-      options?.mutableFrameState,
-    ),
+    handleScheduledWakeEntityTx(env, state, tx, options?.manualBroadcastInInput === true, options?.bookIntentSlot),
+  proposeAccountsNow: (_env, state, tx) => handleProposeAccountsNowEntityTx(state, tx),
+  chat: (_env, state, tx, options) => handleChatEntityTx(state, tx, options?.mutableFrameState),
+  chatMessage: (_env, state, tx, options) => handleChatMessageEntityTx(state, tx, options?.mutableFrameState),
+  propose: (env, state, tx, options) => handleProposeEntityTx(env, state, tx, options?.mutableFrameState),
+  vote: (env, state, tx, options) => handleVoteEntityTx(env, state, tx, options?.mutableFrameState),
+  'profile-update': (env, state, tx, options) => handleProfileUpdateEntityTx(env, state, tx, options?.mutableFrameState),
+  initOrderbookExt: (_env, state, tx, options) => handleInitOrderbookExtEntityTx(state, tx, options?.mutableFrameState),
   j_event: handleJEventEntityTx,
   j_anchor: handleJAnchorEntityTx,
   boardHandover: (env, state, tx, options) =>
-    handleBoardHandoverEntityTx(
-      state,
-      tx as Extract<EntityTx, { type: 'boardHandover' }>,
-      env,
-      options?.mutableFrameState,
-      options.authorizedBoardHandoverConfig,
-    ),
+    handleBoardHandoverEntityTx(state, tx, env, options?.mutableFrameState, options.authorizedBoardHandoverConfig),
   accountInput: handleAccountInputEntityTx,
   openAccount: (_env, state, tx, options) =>
     handleOpenAccountEntityTx(
       state,
-      tx as Extract<EntityTx, { type: 'openAccount' }>,
+      tx,
       options.accountConsensusContext,
       options?.candidateEffects ?? [],
       options?.mutableFrameState,
@@ -346,7 +328,7 @@ const entityTxDispatchers = {
   htlcPayment: (env, state, tx, options) =>
     handleHtlcPayment(
       state,
-      tx as Extract<EntityTx, { type: 'htlcPayment' }>,
+      tx,
       env,
       options?.candidateEffects ?? [],
       options?.mutableFrameState,
@@ -354,244 +336,103 @@ const entityTxDispatchers = {
       options?.bookIntentSlot,
     ),
   resolveHtlcLock: (_env, state, tx, options) =>
-    handleResolveHtlcLockEntityTx(
-      state,
-      tx as Extract<EntityTx, { type: 'resolveHtlcLock' }>,
-      options?.mutableFrameState,
-      options?.bookIntentSlot,
-    ),
+    handleResolveHtlcLockEntityTx(state, tx, options?.mutableFrameState, options?.bookIntentSlot),
   processHtlcTimeouts: (_env, state, tx, options) =>
-    handleProcessHtlcTimeoutsEntityTx(
-      state,
-      tx as Extract<EntityTx, { type: 'processHtlcTimeouts' }>,
-      options?.mutableFrameState,
-    ),
+    handleProcessHtlcTimeoutsEntityTx(state, tx, options?.mutableFrameState),
   directPayment: (env, state, tx, options) =>
-    handleDirectPaymentEntityTx(
-      env,
-      state,
-      tx as Extract<EntityTx, { type: 'directPayment' }>,
-      options?.candidateEffects ?? [],
-      options?.mutableFrameState,
-    ),
-  r2c: (env, state, tx, options) =>
-    handleR2C(env, state, tx as Extract<EntityTx, { type: 'r2c' }>, options?.mutableFrameState),
-  e2r: (_env, state, tx, options) =>
-    handleE2R(state, tx as Extract<EntityTx, { type: 'e2r' }>, options?.mutableFrameState),
-  r2r: (_env, state, tx, options) =>
-    handleR2R(state, tx as Extract<EntityTx, { type: 'r2r' }>, options?.mutableFrameState),
+    handleDirectPaymentEntityTx(env, state, tx, options?.candidateEffects ?? [], options?.mutableFrameState),
+  r2c: (env, state, tx, options) => handleR2C(env, state, tx, options?.mutableFrameState),
+  e2r: (_env, state, tx, options) => handleE2R(state, tx, options?.mutableFrameState),
+  r2r: (_env, state, tx, options) => handleR2R(state, tx, options?.mutableFrameState),
   j_broadcast: handleJBroadcastEntityTx,
   entityRegistryTransfer: (env, state, tx, options) =>
-    handleEntityRegistryTransfer(
-      state,
-      tx as Extract<EntityTx, { type: 'entityRegistryTransfer' }>,
-      env,
-      options?.mutableFrameState,
-    ),
+    handleEntityRegistryTransfer(state, tx, env, options?.mutableFrameState),
   entityRegistryReleaseControlShares: (env, state, tx, options) =>
-    handleEntityRegistryReleaseControlShares(
-      state,
-      tx as Extract<EntityTx, { type: 'entityRegistryReleaseControlShares' }>,
-      env,
-      options?.mutableFrameState,
-    ),
+    handleEntityRegistryReleaseControlShares(state, tx, env, options?.mutableFrameState),
   entityRegistryCancelAction: (env, state, tx, options) =>
-    handleEntityRegistryCancelAction(
-      state,
-      tx as Extract<EntityTx, { type: 'entityRegistryCancelAction' }>,
-      env,
-      options?.mutableFrameState,
-    ),
+    handleEntityRegistryCancelAction(state, tx, env, options?.mutableFrameState),
   entityRegistryProposeControlBoard: (env, state, tx, options) =>
-    handleEntityRegistryProposeControlBoard(
-      state,
-      tx as Extract<EntityTx, { type: 'entityRegistryProposeControlBoard' }>,
-      env,
-      options?.mutableFrameState,
-    ),
+    handleEntityRegistryProposeControlBoard(state, tx, env, options?.mutableFrameState),
   entityRegistryActivateBoard: (env, state, tx, options) =>
-    handleEntityRegistryActivateBoard(
-      state,
-      tx as Extract<EntityTx, { type: 'entityRegistryActivateBoard' }>,
-      env,
-      options.mutableFrameState,
-    ),
-  j_rebroadcast: (env, state, tx, options) =>
-    handleJRebroadcast(state, tx as Extract<EntityTx, { type: 'j_rebroadcast' }>, env, options?.mutableFrameState),
-  j_abort_sent_batch: (env, state, tx, options) =>
-    handleJAbortSentBatch(
-      state,
-      tx as Extract<EntityTx, { type: 'j_abort_sent_batch' }>,
-      env,
-      options?.mutableFrameState,
-    ),
-  j_clear_batch: (env, state, tx, options) =>
-    handleJClearBatch(state, tx as Extract<EntityTx, { type: 'j_clear_batch' }>, env, options?.mutableFrameState),
-  mintReserves: (env, state, tx, options) =>
-    handleMintReserves(state, tx as Extract<EntityTx, { type: 'mintReserves' }>, env, options?.mutableFrameState),
-  settle_propose: (env, state, tx, options) =>
-    handleSettlePropose(state, tx as Extract<EntityTx, { type: 'settle_propose' }>, env, options?.mutableFrameState),
-  settle_update: (env, state, tx, options) =>
-    handleSettleUpdate(state, tx as Extract<EntityTx, { type: 'settle_update' }>, env, options?.mutableFrameState),
+    handleEntityRegistryActivateBoard(state, tx, env, options.mutableFrameState),
+  j_rebroadcast: (env, state, tx, options) => handleJRebroadcast(state, tx, env, options?.mutableFrameState),
+  j_abort_sent_batch: (env, state, tx, options) => handleJAbortSentBatch(state, tx, env, options?.mutableFrameState),
+  j_clear_batch: (env, state, tx, options) => handleJClearBatch(state, tx, env, options?.mutableFrameState),
+  mintReserves: (env, state, tx, options) => handleMintReserves(state, tx, env, options?.mutableFrameState),
+  settle_propose: (env, state, tx, options) => handleSettlePropose(state, tx, env, options?.mutableFrameState),
+  settle_update: (env, state, tx, options) => handleSettleUpdate(state, tx, env, options?.mutableFrameState),
   settle_approve: handleSettleApproveEntityTx,
-  settle_execute: (env, state, tx, options) =>
-    handleSettleExecute(state, tx as Extract<EntityTx, { type: 'settle_execute' }>, env, options?.mutableFrameState),
-  settle_reject: (env, state, tx, options) =>
-    handleSettleReject(state, tx as Extract<EntityTx, { type: 'settle_reject' }>, env, options?.mutableFrameState),
-  extendCredit: (_env, state, tx, options) =>
-    handleExtendCreditEntityTx(state, tx as Extract<EntityTx, { type: 'extendCredit' }>, options?.mutableFrameState),
-  requestCredit: (_env, state, tx, options) =>
-    handleRequestCreditEntityTx(state, tx as Extract<EntityTx, { type: 'requestCredit' }>, options?.mutableFrameState),
-  lendingOffer: (_env, state, tx, options) =>
-    handleLendingOfferEntityTx(state, tx as Extract<EntityTx, { type: 'lendingOffer' }>, options?.mutableFrameState),
-  lendingSetTerms: (_env, state, tx, options) =>
-    handleLendingPolicy(state, tx as Extract<EntityTx, { type: 'lendingSetTerms' }>, options?.mutableFrameState),
-  lendingApprove: (_env, state, tx, options) =>
-    handleLendingPolicy(state, tx as Extract<EntityTx, { type: 'lendingApprove' }>, options?.mutableFrameState),
-  lendingBorrow: (_env, state, tx, options) =>
-    handleLendingBorrowEntityTx(state, tx as Extract<EntityTx, { type: 'lendingBorrow' }>, options?.mutableFrameState),
-  lendingRepay: (_env, state, tx, options) =>
-    handleLendingRepayEntityTx(state, tx as Extract<EntityTx, { type: 'lendingRepay' }>, options?.mutableFrameState),
+  settle_execute: (env, state, tx, options) => handleSettleExecute(state, tx, env, options?.mutableFrameState),
+  settle_reject: (env, state, tx, options) => handleSettleReject(state, tx, env, options?.mutableFrameState),
+  extendCredit: (_env, state, tx, options) => handleExtendCreditEntityTx(state, tx, options?.mutableFrameState),
+  requestCredit: (_env, state, tx, options) => handleRequestCreditEntityTx(state, tx, options?.mutableFrameState),
+  lendingOffer: (_env, state, tx, options) => handleLendingOfferEntityTx(state, tx, options?.mutableFrameState),
+  lendingSetTerms: (_env, state, tx, options) => handleLendingPolicy(state, tx, options?.mutableFrameState),
+  lendingApprove: (_env, state, tx, options) => handleLendingPolicy(state, tx, options?.mutableFrameState),
+  lendingBorrow: (_env, state, tx, options) => handleLendingBorrowEntityTx(state, tx, options?.mutableFrameState),
+  lendingRepay: (_env, state, tx, options) => handleLendingRepayEntityTx(state, tx, options?.mutableFrameState),
   lendingClosePosition: (_env, state, tx, options) =>
-    handleLendingClosePositionEntityTx(
-      state,
-      tx as Extract<EntityTx, { type: 'lendingClosePosition' }>,
-      options?.mutableFrameState,
-    ),
-  setHubConfig: (env, state, tx, options) =>
-    handleSetHubConfigEntityTx(
-      env,
-      state,
-      tx as Extract<EntityTx, { type: 'setHubConfig' }>,
-      options?.mutableFrameState,
-    ),
+    handleLendingClosePositionEntityTx(state, tx, options?.mutableFrameState),
+  setHubConfig: (env, state, tx, options) => handleSetHubConfigEntityTx(env, state, tx, options?.mutableFrameState),
   setRebalancePolicy: (env, state, tx, options) =>
-    handleSetRebalancePolicyEntityTx(
-      env,
-      state,
-      tx as Extract<EntityTx, { type: 'setRebalancePolicy' }>,
-      options?.mutableFrameState,
-    ),
+    handleSetRebalancePolicyEntityTx(env, state, tx, options?.mutableFrameState),
   requestCollateral: (_env, state, tx, options) =>
-    handleRequestCollateralEntityTx(
-      state,
-      tx as Extract<EntityTx, { type: 'requestCollateral' }>,
-      options?.mutableFrameState,
-    ),
-  crossPullClose: (env, state, tx, options) =>
-    handleCrossPullCloseEntityTx(env, state, tx as Extract<EntityTx, { type: 'crossPullClose' }>, options),
+    handleRequestCollateralEntityTx(state, tx, options?.mutableFrameState),
+  crossPullClose: (env, state, tx, options) => handleCrossPullCloseEntityTx(env, state, tx, options),
   prepareCrossJurisdictionSwap: (env, state, tx, options) =>
-    handlePrepareCrossJurisdictionSwapEntityTx(
-      env,
-      state,
-      tx as Extract<EntityTx, { type: 'prepareCrossJurisdictionSwap' }>,
-      options,
-    ),
+    handlePrepareCrossJurisdictionSwapEntityTx(env, state, tx, options),
   materializeCrossJurisdictionSwap: (env, state, tx, options) =>
-    handleMaterializeCrossJurisdictionSwapEntityTx(
-      env,
-      state,
-      tx as Extract<EntityTx, { type: 'materializeCrossJurisdictionSwap' }>,
-      options,
-    ),
+    handleMaterializeCrossJurisdictionSwapEntityTx(env, state, tx, options),
   registerCrossJurisdictionSwap: (env, state, tx, options) =>
-    handleRegisterCrossJurisdictionSwapEntityTx(
-      env,
-      state,
-      tx as Extract<EntityTx, { type: 'registerCrossJurisdictionSwap' }>,
-      options,
-    ),
+    handleRegisterCrossJurisdictionSwapEntityTx(env, state, tx, options),
   crossJurisdictionFillNotice: (env, state, tx, options) =>
-    handleCrossJurisdictionFillNoticeEntityTx(
-      env,
-      state,
-      tx as Extract<EntityTx, { type: 'crossJurisdictionFillNotice' }>,
-      options?.storageChanges,
-      options?.mutableFrameState,
-    ),
+    handleCrossJurisdictionFillNoticeEntityTx(env, state, tx, options?.storageChanges, options?.mutableFrameState),
   materializeCrossJurisdictionClear: (env, state, tx, options) =>
-    handleMaterializeCrossJurisdictionClearEntityTx(
-      env,
-      state,
-      tx as Extract<EntityTx, { type: 'materializeCrossJurisdictionClear' }>,
-      options?.mutableFrameState,
-    ),
+    handleMaterializeCrossJurisdictionClearEntityTx(env, state, tx, options?.mutableFrameState),
   requestCrossJurisdictionClear: (env, state, tx, options) =>
-    handleRequestCrossJurisdictionClearEntityTx(
-      env,
-      state,
-      tx as Extract<EntityTx, { type: 'requestCrossJurisdictionClear' }>,
-      options?.storageChanges,
-      options?.mutableFrameState,
-    ),
+    handleRequestCrossJurisdictionClearEntityTx(env, state, tx, options?.storageChanges, options?.mutableFrameState),
   crossJurisdictionSalvage: (_env, state, tx, options) =>
-    handleCrossJurisdictionSalvageEntityTx(
-      state,
-      tx as Extract<EntityTx, { type: 'crossJurisdictionSalvage' }>,
-      options?.mutableFrameState,
-    ),
+    handleCrossJurisdictionSalvageEntityTx(state, tx, options?.mutableFrameState),
   crossJurisdictionForceSiblingDispute: (env, state, tx, options) =>
     handleCrossJurisdictionForceSiblingDisputeEntityTx(
       env,
       state,
-      tx as Extract<EntityTx, { type: 'crossJurisdictionForceSiblingDispute' }>,
+      tx,
       options?.storageChanges,
       options?.mutableFrameState,
     ),
   orderbookSweepCrossJurisdiction: (env, state, tx, options) =>
-    handleOrderbookSweepCrossJurisdictionEntityTx(
-      env,
-      state,
-      tx as Extract<EntityTx, { type: 'orderbookSweepCrossJurisdiction' }>,
-      options?.storageChanges,
-      options?.mutableFrameState,
-    ),
+    handleOrderbookSweepCrossJurisdictionEntityTx(env, state, tx, options?.storageChanges, options?.mutableFrameState),
   admitCrossJurisdictionBookOrder: (env, state, tx, options) =>
-    handleAdmitCrossJurisdictionBookOrderEntityTx(
-      env,
-      state,
-      tx as Extract<EntityTx, { type: 'admitCrossJurisdictionBookOrder' }>,
-      options,
-    ),
+    handleAdmitCrossJurisdictionBookOrderEntityTx(env, state, tx, options),
   removeCrossJurisdictionBookOrder: (env, state, tx, options) =>
-    handleRemoveCrossJurisdictionBookOrderEntityTx(
-      env,
-      state,
-      tx as Extract<EntityTx, { type: 'removeCrossJurisdictionBookOrder' }>,
-      options,
-    ),
+    handleRemoveCrossJurisdictionBookOrderEntityTx(env, state, tx, options),
   crossJurisdictionBookOrderRemoved: (env, state, tx, options) =>
-    handleCrossJurisdictionBookOrderRemovedEntityTx(
-      env,
-      state,
-      tx as Extract<EntityTx, { type: 'crossJurisdictionBookOrderRemoved' }>,
-      options,
-    ),
-  placeSwapOffer: (_env, state, tx, options) =>
-    handlePlaceSwapOfferRequest(state, tx as Extract<EntityTx, { type: 'placeSwapOffer' }>, options),
-  proposeCancelSwap: (_env, state, tx, options) =>
-    handleCancelSwapRequest(state, tx as Extract<EntityTx, { type: 'proposeCancelSwap' }>, options),
-  r2e: (_env, state, tx, options) =>
-    handleR2E(state, tx as Extract<EntityTx, { type: 'r2e' }>, options?.mutableFrameState),
+    handleCrossJurisdictionBookOrderRemovedEntityTx(env, state, tx, options),
+  placeSwapOffer: (_env, state, tx, options) => handlePlaceSwapOfferRequest(state, tx, options),
+  proposeCancelSwap: (_env, state, tx, options) => handleCancelSwapRequest(state, tx, options),
+  r2e: (_env, state, tx, options) => handleR2E(state, tx, options?.mutableFrameState),
   prepareDispute: (env, state, tx, options) =>
-    handlePrepareDispute(
-      state,
-      tx as Extract<EntityTx, { type: 'prepareDispute' }>,
-      env,
-      options?.storageChanges,
-      options?.mutableFrameState,
-    ),
+    handlePrepareDispute(state, tx, env, options?.storageChanges, options?.mutableFrameState),
   disputeStart: (env, state, tx, options) =>
-    handleDisputeStart(
-      state,
-      tx as Extract<EntityTx, { type: 'disputeStart' }>,
-      env,
-      options?.storageChanges,
-      options?.mutableFrameState,
-    ),
-  disputeFinalize: (env, state, tx, options) =>
-    handleDisputeFinalize(state, tx as Extract<EntityTx, { type: 'disputeFinalize' }>, env, options?.mutableFrameState),
-} satisfies Record<ReducibleEntityTx['type'], EntityTxDispatcher>;
+    handleDisputeStart(state, tx, env, options?.storageChanges, options?.mutableFrameState),
+  disputeFinalize: (env, state, tx, options) => handleDisputeFinalize(state, tx, env, options?.mutableFrameState),
+};
+
+const dispatchReducibleEntityTx = (
+  env: EntityRuntimeContext,
+  entityState: EntityState,
+  entityTx: ReducibleEntityTx,
+  options: EntityTxExecutionOptions,
+): Promise<EntityTxReducerResult> | EntityTxReducerResult => {
+  const dispatcher = entityTxDispatchers[entityTx.type] as (
+    env: EntityRuntimeContext,
+    entityState: EntityState,
+    entityTx: ReducibleEntityTx,
+    options: EntityTxExecutionOptions,
+  ) => Promise<EntityTxReducerResult> | EntityTxReducerResult;
+  return dispatcher(env, entityState, entityTx, options);
+};
 
 export const applyEntityTx = async (
   env: EntityRuntimeContext,
@@ -607,12 +448,9 @@ export const applyEntityTx = async (
   }
 
   try {
-    // Every reducible type has a dispatcher (`satisfies Record<…>` above);
-    // unknown type strings are rejected at both wire boundaries before here.
-    const dispatcher: EntityTxDispatcher = entityTxDispatchers[entityTx.type];
     const reducerStorageChanges: RuntimeOverlayRecord[] = [];
     const reducerCandidateEffects: EntityCandidateEffect[] = [];
-    const { accountChanges = [], ...result } = await dispatcher(env, entityState, entityTx, {
+    const { accountChanges = [], ...result } = await dispatchReducibleEntityTx(env, entityState, entityTx, {
       ...options,
       accountConsensusContext:
         options?.accountConsensusContext ?? createAccountConsensusContext(env, undefined, entityState),

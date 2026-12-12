@@ -7,7 +7,7 @@ import {
   requireExactBoundaryKeys,
   requireString,
   requireStringArray,
-} from '../../protocol/boundary/boundary-primitives';
+} from '../../protocol/boundary-validation';
 
 type EntityTxFieldKind =
   | 'array'

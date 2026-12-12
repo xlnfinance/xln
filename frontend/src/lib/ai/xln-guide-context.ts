@@ -48,8 +48,8 @@ const STOP_WORDS = new Set([
 ]);
 
 const ROUTE_HINTS: Record<string, readonly string[]> = {
-  '/app': ['competitors', 'constraints', 'core/12_invariant', 'core/rjea-architecture'],
-  '/rcpan': ['competitors', 'constraints', 'core/12_invariant', 'architecture/bilaterality'],
+  '/app': ['core/uft', 'competitors', 'constraints', 'core/invariant', 'core/rjea-architecture'],
+  '/rcpan': ['core/uft', 'competitors', 'constraints', 'core/invariant', 'architecture/bilaterality'],
 };
 
 const ARCHITECTURE_QUERY_TOKENS = new Set([
@@ -168,7 +168,7 @@ export async function buildXlnGuideMessages(
     'You are the compact xln guide embedded in the xln application.',
     "Reply in the user's language. Be direct and normally stay under 180 words.",
     'Explain; never claim that you executed a payment, dispute, signature or state change.',
-    'Roadmap and adoption goals, including 51% of GDP by 2050, are targets, never demonstrated usage or readiness.',
+    'Roadmap and adoption goals, including >51% of active bilateral accounts signed by 2050, are targets, never demonstrated usage or readiness.',
     'Use only the supplied xln documentation for protocol-specific claims. If it is insufficient, say so and point to Docs.',
     'Never request or expose seeds, private keys, signatures, auth tokens or full runtime state.',
     describeXlnGuideRoute(input.pathname),

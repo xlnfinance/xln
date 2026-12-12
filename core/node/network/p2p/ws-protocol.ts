@@ -68,6 +68,7 @@ type RuntimeWsMessageType =
   | 'hello_challenge'
   | 'hello_ack'
   | 'delivery_ready'
+  | 'peer_ready'
   | 'entity_inputs'
   | 'debug_event'
   | 'gossip_request'
@@ -181,6 +182,9 @@ const validateRuntimeWsEnvelope = (value: unknown): RuntimeWsEnvelope => {
       requiredFields(message, ['id', 'from', 'to', 'payload'], ['fromEncryptionPubKey']);
       if (typeof message['payload'] !== 'boolean') throw new Error('WS_MESSAGE_DELIVERY_READY_INVALID');
       break;
+    case 'peer_ready':
+      requiredFields(message, ['from', 'to'], ['id', 'timestamp']);
+      break;
     case 'entity_inputs':
       requiredFields(
         message,
@@ -259,6 +263,7 @@ const RUNTIME_WS_MESSAGE_TYPES = new Set<RuntimeWsMessageType>([
   'hello_challenge',
   'hello_ack',
   'delivery_ready',
+  'peer_ready',
   'entity_inputs',
   'debug_event',
   'gossip_request',

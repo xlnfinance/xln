@@ -117,9 +117,7 @@ type Args = {
 
 export type MarketMakerServerSocket = DirectWebSocket & RuntimeAdapterSocket & { data?: { type?: string } };
 
-export type JurisdictionConfig = ResolvedMeshJurisdictionConfig;
-
-export type HubProfile = {
+export type MarketMakerHubProfile = {
   name: string;
   hubName?: string;
   entityId: string;
@@ -165,8 +163,8 @@ export type MarketMakerTokenIdsByContext = ReadonlyMap<string, number[]>;
 export type CrossQuoteJob = {
   sourceContext: MarketMakerEntityContext;
   targetContext: MarketMakerEntityContext;
-  sourceHubs: HubProfile[];
-  targetHubs: HubProfile[];
+  sourceHubs: MarketMakerHubProfile[];
+  targetHubs: MarketMakerHubProfile[];
   sourceTokenIds: number[];
   targetTokenIds: number[];
   jurisdictionCount: number;
@@ -174,7 +172,7 @@ export type CrossQuoteJob = {
 
 export type SameQuoteJob = {
   context: MarketMakerEntityContext;
-  hub: HubProfile;
+  hub: MarketMakerHubProfile;
   tokenIds: number[];
 };
 
@@ -544,13 +542,13 @@ export const configureMarketMakerRuntimeLogging = (env: RuntimeReplica): void =>
   env.quietRuntimeLogs = true;
 };
 
-export const resolveJurisdictionConfig = (rpcUrlOverride: string): JurisdictionConfig =>
+export const resolveJurisdictionConfig = (rpcUrlOverride: string): ResolvedMeshJurisdictionConfig =>
   resolveMeshJurisdictionConfig(rpcUrlOverride);
 
-export const resolveImportedJurisdictionRpc = (jurisdiction: JurisdictionConfig): string =>
+export const resolveImportedJurisdictionRpc = (jurisdiction: ResolvedMeshJurisdictionConfig): string =>
   resolveLocalApiUrl(jurisdiction.rpc);
 
-const toEntityJurisdictionConfig = (jurisdiction: JurisdictionConfig): MarketMakerEntityJurisdictionConfig => ({
+const toEntityJurisdictionConfig = (jurisdiction: ResolvedMeshJurisdictionConfig): MarketMakerEntityJurisdictionConfig => ({
   name: jurisdiction.name,
   address: resolveImportedJurisdictionRpc(jurisdiction),
   entityRegistryAddress: jurisdiction.contracts.entityRegistry,
@@ -559,20 +557,20 @@ const toEntityJurisdictionConfig = (jurisdiction: JurisdictionConfig): MarketMak
   blockTimeMs: requireJurisdictionBlockTimeMs(jurisdiction),
 });
 
-const sameImportedJurisdiction = (target: JurisdictionConfig, replica: unknown): boolean => {
+const sameImportedJurisdiction = (target: ResolvedMeshJurisdictionConfig, replica: unknown): boolean => {
   const targetRef = getJurisdictionIdentityRef(target);
   const replicaRef = getJurisdictionIdentityRef(replica);
   return Boolean(targetRef && replicaRef && targetRef === replicaRef);
 };
 
-const hasJurisdictionReplica = (env: RuntimeReplica, jurisdiction: JurisdictionConfig): boolean => {
+const hasJurisdictionReplica = (env: RuntimeReplica, jurisdiction: ResolvedMeshJurisdictionConfig): boolean => {
   for (const replica of env.state.jReplicas?.values?.() || []) {
     if (sameImportedJurisdiction(jurisdiction, replica)) return true;
   }
   return false;
 };
 
-const hasLiveJurisdictionAdapter = (env: RuntimeReplica, jurisdiction: JurisdictionConfig): boolean => {
+const hasLiveJurisdictionAdapter = (env: RuntimeReplica, jurisdiction: ResolvedMeshJurisdictionConfig): boolean => {
   for (const [name, replica] of env.state.jReplicas?.entries?.() || []) {
     if (sameImportedJurisdiction(jurisdiction, replica)) {
       return Boolean(getLiveJAdapter(env, name));
@@ -583,7 +581,7 @@ const hasLiveJurisdictionAdapter = (env: RuntimeReplica, jurisdiction: Jurisdict
 
 export const importJurisdictionIfNeeded = async (
   env: RuntimeReplica,
-  jurisdiction: JurisdictionConfig,
+  jurisdiction: ResolvedMeshJurisdictionConfig,
   rounds = 35,
 ): Promise<void> => {
   if (hasJurisdictionReplica(env, jurisdiction) && hasLiveJurisdictionAdapter(env, jurisdiction)) return;
@@ -611,7 +609,7 @@ export const importJurisdictionIfNeeded = async (
 
 export const createMarketMakerEntityContext = async (
   env: RuntimeReplica,
-  jurisdiction: JurisdictionConfig,
+  jurisdiction: ResolvedMeshJurisdictionConfig,
   signerLabel: string,
   profileName: string,
   position: { x: number; y: number; z: number; jurisdiction?: string },
@@ -682,14 +680,14 @@ export const waitForTokenCatalog = async (jadapter: JAdapter, rounds = 80): Prom
   throw new Error('TOKEN_CATALOG_EMPTY');
 };
 
-const findJurisdictionAdapters = (env: RuntimeReplica, jurisdiction: JurisdictionConfig): JAdapter[] =>
+const findJurisdictionAdapters = (env: RuntimeReplica, jurisdiction: ResolvedMeshJurisdictionConfig): JAdapter[] =>
   getLiveJAdapterEntries(env)
     .filter(({ name }) => sameImportedJurisdiction(jurisdiction, env.state.jReplicas.get(name)))
     .map(({ adapter }) => adapter);
 
 export const waitForJurisdictionAdapter = async (
   env: RuntimeReplica,
-  jurisdiction: JurisdictionConfig,
+  jurisdiction: ResolvedMeshJurisdictionConfig,
   rounds = 1200,
 ): Promise<JAdapter> => {
   for (let i = 0; i < rounds; i += 1) {
@@ -781,7 +779,7 @@ const hubBaseName = (name: string): string =>
     .trim()
     .split(/\s+/)[0]
     ?.toLowerCase() || '';
-export const hubRoleName = (profile: Pick<HubProfile, 'name' | 'hubName'>): string =>
+export const hubRoleName = (profile: Pick<MarketMakerHubProfile, 'name' | 'hubName'>): string =>
   hubBaseName(profile.hubName || profile.name);
 
 /**
@@ -789,7 +787,7 @@ export const hubRoleName = (profile: Pick<HubProfile, 'name' | 'hubName'>): stri
  * opens Accounts, grants bootstrap credit and quotes only on the hub Entities
  * the orchestrator configured, under their configured name.
  */
-export const readVisibleHubProfiles = (env: RuntimeReplica): HubProfile[] => {
+export const readVisibleHubProfiles = (env: RuntimeReplica): MarketMakerHubProfile[] => {
   const configured = new Map(resolvedArgs.hubIdentities.map(identity => [identity.entityId, identity] as const));
   return (env.gossip?.getProfiles?.() || [])
     .filter(
@@ -1298,8 +1296,8 @@ export const buildMarketMakerOfferSpecs = (
 };
 
 export const sameJurisdiction = (
-  left: Pick<MarketMakerEntityContext | HubProfile, 'jurisdictionName' | 'chainId' | 'jurisdictionRef'>,
-  right: Pick<MarketMakerEntityContext | HubProfile, 'jurisdictionName' | 'chainId' | 'jurisdictionRef'>,
+  left: Pick<MarketMakerEntityContext | MarketMakerHubProfile, 'jurisdictionName' | 'chainId' | 'jurisdictionRef'>,
+  right: Pick<MarketMakerEntityContext | MarketMakerHubProfile, 'jurisdictionName' | 'chainId' | 'jurisdictionRef'>,
 ): boolean => {
   return Boolean(left.jurisdictionRef && right.jurisdictionRef && left.jurisdictionRef === right.jurisdictionRef);
 };
@@ -1396,8 +1394,8 @@ export const deriveMarketMakerCrossExpiryAt = (timestamp: number): number => {
 const buildMarketMakerCrossRouteBase = (
   sourceContext: MarketMakerEntityContext,
   targetContext: MarketMakerEntityContext,
-  sourceHub: HubProfile,
-  targetHub: HubProfile,
+  sourceHub: MarketMakerHubProfile,
+  targetHub: MarketMakerHubProfile,
   sourceJurisdictionRef: string,
   targetJurisdictionRef: string,
   createdAt: number,
@@ -1502,8 +1500,8 @@ export const buildMarketMakerCrossOfferSpecs = (
   env: RuntimeReplica,
   sourceContext: MarketMakerEntityContext,
   targetContext: MarketMakerEntityContext,
-  sourceHubs: HubProfile[],
-  targetHubs: HubProfile[],
+  sourceHubs: MarketMakerHubProfile[],
+  targetHubs: MarketMakerHubProfile[],
   sourceTokenIds: number[],
   targetTokenIds: number[],
   jurisdictionCount: number,

@@ -1,68 +1,36 @@
 # Runtime → Entity → Account → Jurisdiction
 
-**Role:** canonical architecture reference
-**Status:** live
-**Audience:** core protocol implementers and auditors
+[← Index](../readme.md) | [Prev: Clauses & Books](clauses-and-books.md) | [Next: Glossary →](../glossary.md)
 
-xln is a hierarchy of deterministic financial state machines. Every layer uses
-the same nouns and transition direction, but each layer has a different trust
-and commit boundary.
+**Role:** Canonical implementation cascade and code-ownership reference
+**Status:** Live
 
-The financial model is **Jurisdiction → Entity → Account (J/E/A)**: existing
-settlement authorities, people/organizations, and their bilateral relationships.
-Runtime hosts and coordinates E/A replicas; it is the implementation envelope.
-The [MML goal](../intro.md#mission) is provable accounts supporting 51% of world
-GDP by 2050. The implementation advances that goal through usable account proofs,
-chosen credit/collateral backing and enforceable Delta Transformers. Ordinary
-account activity need not be submitted individually to J to be covered.
+xln is a hierarchy of deterministic financial state machines. Every layer follows the same transition direction while owning a distinct consensus and commit boundary. The financial model is Jurisdiction → Entity → Account (`J / E / A`); Runtime (`R`) hosts and coordinates `E` and `A` replicas as the execution envelope ([intro.md](../intro.md)).
 
-## Canonical vocabulary
+## Vocabulary
 
 | Layer | Live replica | Committed state | Input | Transaction | Frame | Output |
-|---|---|---|---|---|---|
+|---|---|---|---|---|---|---|
 | Runtime | `RuntimeReplica` | `RuntimeState` | `RuntimeInput` | `RuntimeTx` | `RuntimeFrame` | `RuntimeOutput` |
 | Entity | `EntityReplica` | `EntityState` | `EntityInput` | `EntityTx` | `EntityFrame` | `EntityOutput` |
 | Account | `AccountReplica` | `AccountState` | `AccountInput` | `AccountTx` | `AccountFrame` | `AccountOutput` |
-| Jurisdiction | J adapter/replica | J state | `JInput` | `JTx` | J block | J event |
+| Jurisdiction | `JAdapter` | `JState` | `JInput` | `JTx` | J block | `JEvent` |
 
-The common shape is:
+The common transition shape is:
 
 ```text
 (replica, input) → { replica, outputs }
 ```
 
-- An input controls exactly one machine.
-- Transactions inside the input request that machine's state transitions.
+- An input controls one machine; transactions inside the input request that machine's state transitions.
 - Deterministic outputs bubble to the parent machine.
-- Only Runtime interprets committed outputs as external effects.
-- External effects run only after the Runtime frame is durable in WAL.
-
-Entity application outputs commit destination Entity plus payload, not
-validator topology. Runtime converts them to exact signer-addressed
-`EntityInput` values inside the Runtime candidate and publishes them only after
-the WAL commit. Validator-consensus messages that already target a specific
-replica keep that exact signer.
-
-The shared vocabulary does not imply a shared base class or generic reducer.
-Runtime, Entity and Account have different consensus and failure boundaries.
+- Only Runtime converts committed outputs into external effects, and only after the enclosing `RuntimeFrame` is durable in WAL.
+- Entity application outputs commit destination Entity plus payload rather than validator topology; Runtime maps them to signer-addressed `EntityInput` values inside the Runtime candidate before WAL commit.
+- The shared vocabulary never implies a shared base class or generic reducer across Runtime, Entity, and Account.
 
 ## State is not the machine
 
-`*State` is deterministic data committed by the corresponding frame.
-
-The replica envelope owns everything required to build, certify,
-deliver or retry the next frame:
-
-- mempool and in-flight input;
-- candidate execution;
-- proposal, precommits, certificate or bilateral ACK;
-- resend and reliable-delivery metadata;
-- transport, watchdog and retry state;
-- WAL, database and adapter handles.
-
-These envelope fields must not silently enter a state root.
-
-Target ownership:
+`*State` holds only deterministic data committed by its frame. `*Replica` is the live container holding committed `*State` plus transient coordination fields (mempools, candidates, precommits, bilateral ACK/resend state, watchdogs, and WAL/socket handles); `*Machine` names transition logic, never a state interface.
 
 ```text
 RuntimeReplica
@@ -86,114 +54,97 @@ AccountReplica
 ```text
 RuntimeInput
   ├─ RuntimeTx[]
-  └─ routed EntityInput[]
+  ├─ routed EntityInput[] (including certified j_event observations from J-watchers)
+  └─ optional JInput[] (jTxs queued toward local J simulator/machine)
 
 EntityInput
   ├─ EntityTx[]
   └─ Entity consensus evidence
 
 EntityTx
-  ├─ Entity-owned operation
+  ├─ Entity-owned operation (including certified j_event ingestion)
   ├─ accountInput
-  │    └─ exact child AccountInput
-  │         └─ frame | ack | ack_frame | dispute | board_hanko_refresh
+  │    └─ child AccountInput
+  │         └─ ack | ack_frame | dispute | board_hanko_refresh
+  ├─ J-event Account follow-up
+  │    ├─ AccountSettled → updates Entity J-reserve + queues bilateral j_event_claim
+  │    └─ DisputeStarted / DisputeFinalized → applies unilateral external_finality inside Account
   └─ financial intent
        └─ produces AccountTx[] locally for a future AccountFrame
 ```
 
-The Account wire entrypoint is one union:
+The Account wire entrypoint is one discriminated union (`ack_frame` with an optional `ack` is the sole proposal-carrying variant):
 
 ```typescript
 type AccountInput =
-  | { kind: 'frame' /* exact proposal */ }
-  | { kind: 'ack' /* exact acknowledgement */ }
-  | { kind: 'ack_frame' /* ACK first, then proposal */ }
-  | { kind: 'dispute' /* exact dispute Hanko */ }
-  | { kind: 'board_hanko_refresh' /* exact certified refresh */ };
+  | { kind: 'ack' /* acknowledgement (wire tag 1) */ }
+  | { kind: 'ack_frame' /* optional ACK first, then proposal (wire tag 0) */ }
+  | { kind: 'dispute' /* dispute Hanko */ }
+  | { kind: 'board_hanko_refresh' /* certified board refresh */ };
 ```
 
-Every branch enters `applyAccountInput`. Local `AccountTx[]` admission and
-jurisdiction finality use the same transition but are never serialized as an
-`EntityTx.accountInput`. `AccountInput` preserves the exact signed bilateral
-payload.
-
-`*Replica` names live data. `*Machine` names deterministic transition logic or
-its module; it is never a state interface.
+Every branch enters `applyAccountInput`. Local `AccountTx[]` admission and jurisdiction finality use the same transition without serializing as an `EntityTx.accountInput`.
 
 ## Commit models
 
 ### Runtime
 
-Runtime has one writer and no external proposer consensus. It snapshots one
-live mempool, applies one deterministic frame and commits at WAL.
+Runtime has one writer and no external proposer consensus. It snapshots one mempool, executes three ordered frame stages, and commits at WAL:
 
-```text
-take input → apply → WAL commit → install/publish → dispatch effects
+```mermaid
+flowchart LR
+  S1["Stage 1: Inbound AccountInputs<br/>Materialize committed AccountState<br/>into EntityCandidate"] --> S2["Stage 2: Entity Books<br/>Paybook · Orderbook · Lendbook<br/>by canonical shards"]
+  S2 --> S3["Stage 3: Local AccountTx[]<br/>+ Outbound Proposals across<br/>4,096 Shards (Input-Slot JOIN)"]
+  S3 --> WAL["WAL Commit<br/>Path-keyed durable checkpoint<br/>+ flat Outbox"]
+  WAL --> IO["External Effects<br/>P2P / Relay dispatch<br/>+ J RPC submission"]
 ```
 
-Before WAL, a failed mutation may only be discarded or followed by
-halt-and-reload. After WAL, delivery is retryable but the frame is committed.
+| Crash boundary (`core/node/storage/commit/commit.ts`) | Durable state | Recovery action |
+|---|---|---|
+| Before WAL commit | Candidate not durable | Discard candidate or halt/reload by error class; emit no network or J effects |
+| After WAL commit | Frame finalized | Restore durable head and republish outbox (Account duplicate detection suppresses re-apply) |
+| Ambiguous commit outcome | Indeterminate | Fail-stop with diagnostic evidence; inspect durable head before restart |
+
+Session MAC, encryption, and envelope signatures authenticate transport delivery only. They do not replace Hanko, `AccountState` roots, or bilateral ACK; `core/node/network/p2p/ws-protocol.ts` forbids transport receipts from closing a financial outbox.
 
 ### Entity
 
-The proposer executes a candidate without replacing committed `EntityState`.
-Validators replay the exact transactions and sign the exact frame and secondary
-hash manifest. The candidate installs only after certification.
-
-Single-signer Entity uses the same pipeline with an immediate local
-certificate. It is not a separate transition semantics.
+The proposer executes a candidate without replacing committed `EntityState`. Validators replay the transactions and sign the frame and secondary hash manifest; the candidate installs after certification. Single-signer Entity uses the same pipeline with a local certificate.
 
 ### Account
 
-Account is bilateral. A proposer builds an `AccountFrame` from local
-`AccountTx[]`; the peer independently replays and validates it. Committed
-`AccountState` changes only when the bilateral frame/ACK protocol allows it.
+Account is bilateral for off-chain proposals and cooperative `AccountSettled` claims: a proposer builds an `AccountFrame` from local `AccountTx[]`, and the counterparty replays and validates it (`AccountSettled` updates each Entity's J-reserve at once and activates `j_event_claim` when both observations match). For `DisputeStarted` and `DisputeFinalized` (`core/account/settlement/j-finality.ts`), Entity routes `external_finality` unilaterally into Account so a counterparty cannot stall an on-chain freeze or exit by withholding an ACK.
 
-An `AccountInput` may acknowledge one frame and propose the next frame in the
-same message. The ACK and proposal bind different state epochs and therefore
-retain separate commitments.
+An `AccountInput` may acknowledge one frame and propose the next frame in the same message; the ACK and proposal bind different state epochs and retain separate commitments.
 
 ## Determinism and performance
 
-The RJEA cascade is replayable:
-
 ```text
-(previous machine, exact input) → byte-identical next machine and outputs
+(previous machine, input) → byte-identical next machine and outputs
 ```
 
-- Use frame timestamps, never wall-clock time, inside state transitions.
-- Preserve input and transaction order exactly.
-- Canonicalize and sort only where the protocol explicitly requires it.
-- Never read live contracts or RPC as reducer authority; authenticated events
-  enter through inputs.
-- Clone only an isolated candidate or touched child state.
-- A Runtime frame touching one Entity/Account must not clone every unrelated
-  replica.
-- Performance work requires byte-identical differential roots plus measured
-  clone/apply/WAL counters.
+- Use controlled frame timestamps, never wall-clock time, inside state transitions.
+- Preserve input and transaction order; sort only where protocol rules require it (`Left < Right`, ascending token IDs).
+- Never read live contracts or RPC inside reducers; authenticated events enter through inputs.
+- Clone only touched candidate or child state; a frame touching one Account must not clone unrelated replicas.
+- Rejoin Stage-3 worker outputs across the `4,096` logical Account shards by original input-slot position, never worker completion time.
+- Bind `AccountState` to `(Left < Right)` and `(chainId, depositoryAddress)` rather than ticker strings; `core/account/commitment/state-root.ts` uses flat digests for small full-section checks and `keccak` Merkle trees where inclusion proofs are required.
+- Verify crash recovery via $\operatorname{recover}(\text{graph}[M], \text{acceptedInputs}[M+1 \dots H]) = \text{live}[H]$ across per-frame Runtime/Entity/Account roots and ordered event/effect/outbox digests.
 
-## Financial ontology (Account, Clause, J-modules, Books)
+## Financial terms
 
-Drop ambiguous "smart contract" phrasing from protocol design:
-
-| Concept | Canonical term | Role |
-|---|---|---|
-| Bilateral financial agreement | **`Account`** | The actual contract between two Entities (collateral, credit limits, signed frame history) |
-| Conditional `Δ` term inside an Account | **`Clause`** *(on-chain evaluator: `ClauseEvaluator.sol`)* | Payment (HTLC), Swap, Cross-J Pull, TermLoan — evaluated off-chain in `Account` every frame and on-chain in J only during dispute |
-| Entity-level financial aggregator | **`Book`** (`pay`, `swap`, `lend`) | Entity-owned orderbook, payment routing, and lending inventory that produces bilateral Clauses across Accounts |
-| On-chain Jurisdiction code | **`J-modules`** (`jurisdictions/solidity/`) | Settlement & dispute court modules (`Depository`, `Court`, `EntityRegistry`, `ClauseEvaluator`, `HankoVerifier`, `HashLadderRegistry`) |
-| Implementation host / OS | **`Runtime`** + host I/O | Coordinates E/A replicas, WAL, P2P/Relay, J-watchers and APIs; not a fourth financial institution |
+See [glossary.md](../glossary.md) for the canonical definitions of `Account`, `Clause`, `Book`, `J-modules`, and `Runtime`.
 
 ## Folder ownership
 
-- `core/runtime/`: Runtime machine, WAL boundary and output planning.
-- `core/entity/`: Entity transactions, candidate execution and validator consensus.
-- `core/account/`: Account transactions, bilateral consensus, Clauses and financial state roots.
+- `core/runtime/`: Runtime machine, WAL boundary, and output planning.
+- `core/entity/`: Entity transactions, candidate execution, and validator consensus.
+- `core/account/`: Account transactions, bilateral consensus, Clauses, and financial state roots.
 - `core/books/`: Financial books (`pay/`, `swap/`, `lend/`) shared by Entity coordination and Account Clause math.
 - `core/jurisdiction/machine/`: Pure Jurisdiction state machine and event normalization.
-- `core/node/`: Host I/O layer (`api/`, `network/`, `orchestrator/`, `storage/`, `watchtower/`), strictly outside deterministic state machine folders.
-- `jurisdictions/solidity/`: On-chain Jurisdiction settlement/court Solidity modules (`Depository`, `Court`, `EntityRegistry`, `ClauseEvaluator`, `HankoVerifier`, `HashLadderRegistry`).
-- UI (`ui/`, `frontend/`) and QA remain outside state machine folders.
+- `core/node/`: Host I/O layer (`api/`, `network/`, `orchestrator/`, `storage/`, `watchtower/`), outside state-machine transitions.
+- `jurisdictions/solidity/`: On-chain Jurisdiction Solidity modules.
+- `ui/` and `frontend/`: Wallet shells (`/ui/` React and `/app` Svelte).
+- `core/qa/`: Replay, harness, and diagnostic utilities outside state-machine folders.
 
-Money moves only through Account-owned transaction handlers. Entity authorizes
-and routes; Runtime orchestrates and persists.
+Bilateral Account value moves only through Account transaction handlers; direct J-reserve movements execute in `Depository.sol` via certified Entity J-batches. Entity authorizes and routes; Runtime orchestrates and persists.

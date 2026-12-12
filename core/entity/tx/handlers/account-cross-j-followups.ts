@@ -504,10 +504,15 @@ export const applySourceHubCrossJurisdictionFillProgress = (
   // Once the clear is requested the ladder reveal is the only remaining
   // authority: a late fill must never re-open or raise the ratio.
   if (route.status === 'clear_requested' || route.status === 'clearing') return false;
-  if (!Number.isSafeInteger(fill.fillSeq) || !Number.isSafeInteger(fill.cumulativeFillRatio)) {
+  if (
+    !Number.isSafeInteger(fill.fillSeq) ||
+    !Number.isSafeInteger(fill.cumulativeFillRatio) ||
+    fill.cumulativeFillRatio < 0 ||
+    fill.cumulativeFillRatio > CROSS_J_MAX_FILL_RATIO
+  ) {
     throw haltRuntimeFailure("CROSS_J_FILL_NOTICE_INVALID", `CROSS_J_FILL_NOTICE_INVALID: order=${fill.orderId} seq=${String(fill.fillSeq)} ratio=${String(fill.cumulativeFillRatio)}`);
   }
-  const ratio = Math.max(0, Math.min(CROSS_J_MAX_FILL_RATIO, fill.cumulativeFillRatio));
+  const ratio = fill.cumulativeFillRatio;
   const currentSeq = Math.max(0, Math.floor(Number(route.fillSeq ?? 0) || 0));
   const incomingSeq = fill.fillSeq;
   const isCancel = Boolean(fill.cancelRemainder) && incomingSeq === currentSeq;

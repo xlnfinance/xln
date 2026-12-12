@@ -1,4 +1,4 @@
-export { getLiveJAdapter, getLiveJAdapterEntries } from './j-submit/live-jadapters';
+export { getLiveJAdapter, getLiveJAdapterEntries, installJAdapterHostPorts } from './j-submit/live-jadapters';
 
 // The testnet exposes one canonical runtime contract. Breaking changes replace
 // v1 in place; there are no compatibility branches inside the state machine.
@@ -9,7 +9,11 @@ import type { EntityInput } from '../entity/types';
 import type { RuntimeReplica } from './types';
 import { createPersistenceQueries } from '../node/storage/queries';
 import { createRuntimeStorageApi } from '../node/storage/runtime-storage';
-import { rehydrateRestoredRuntimeInfra } from './recovery/j-adapter-restore';
+import { buildCanonicalEnvSnapshot } from '../node/storage/wal/snapshot';
+import { ensureLiveJAdapterForReplica, rehydrateRestoredRuntimeInfra } from './recovery/j-adapter-restore';
+import { createJAdapterWithRetry } from '../jurisdiction/adapter/kernel/retry';
+import { installJAdapterHostPorts } from './j-submit/live-jadapters';
+import { installTsAccountWorkerAuthority } from './workers/account/provider';
 import { createRuntimeLoopApi } from './loop/loop.ts';
 import { createRuntimeRecoveryApi } from '../node/storage/recovery/restore';
 import { createRuntimeStateApi } from './replica/state-create';
@@ -21,7 +25,7 @@ import { runtimeInputHasQueuedWork } from './frame/transaction';
 import { admitAtomicCrossJAccountInputs } from './frame/cross-j/atomic-admission';
 import { createRuntimeInputReducer } from './frame/intake/reducer';
 import { createRuntimeProcessor } from './frame/process';
-import { clearRuntimeDatabases } from './envelope/storage-admin';
+import { clearRuntimeDatabases } from '../node/storage/database/storage-admin';
 import { restoreRuntimeFromRecording, type RecoveryArchiveImportOptions } from '../node/storage/recovery/bundle/import';
 import { loadLiveRuntimeFromDB, type RuntimeLoadOptions } from './recovery/live-restore';
 import { bootstrapRuntime, type RuntimeCreationOptions, type RuntimeLocalSigner } from './replica/bootstrap';
@@ -106,7 +110,7 @@ const failfastAssert: (
   details?: Record<string, unknown>,
 ) => asserts condition = runtimeLoopApi.failfastAssert;
 
-export type RuntimeLoopConfig = NonNullable<Parameters<typeof startRuntimeLoop>[1]>;
+export type { RuntimeLoopConfig } from './loop/loop-lifecycle';
 
 export {
   findCommittedRuntimeInputHeight,
@@ -152,6 +156,11 @@ export {
   ensureGossipProfiles,
   clearGossip,
 };
+installJAdapterHostPorts({
+  ensureLiveJAdapter: ensureLiveJAdapterForReplica,
+  createJAdapter: createJAdapterWithRetry,
+});
+
 const applyRuntimeInput = createRuntimeInputReducer({
   assertApplyAllowed: env => {
     failfastAssert(
@@ -164,6 +173,7 @@ const applyRuntimeInput = createRuntimeInputReducer({
   isReplay: env => readRuntimeMetadata(env, ENV_REPLAY_MODE_KEY) === true,
   normalizeEntityInput: normalizeRuntimeEntityInput,
   getRoutingDeps: getRuntimeEntityRoutingDeps,
+  installAccountWorkerAuthority: installTsAccountWorkerAuthority,
 });
 
 export type { RuntimeCreationOptions, RuntimeLocalSigner };
@@ -239,6 +249,7 @@ processRuntimeImpl = createRuntimeProcessor({
   storage: runtimeStorageApi,
   applyRuntimeInput,
   getRuntimeOutputRoutingDeps,
+  buildTraceSnapshot: buildCanonicalEnvSnapshot,
 });
 
 export const waitForRuntimeProcessingIdle = runtimeStorageApi.waitForRuntimeProcessingIdle;

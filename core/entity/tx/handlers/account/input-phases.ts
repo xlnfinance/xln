@@ -1,4 +1,3 @@
-import { inboundPaymentTimeoutError } from '../../../../books/pay/lifecycle';
 import type { AccountInput, AccountReplica } from '../../../../types/account';
 import type { EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
@@ -18,7 +17,7 @@ import {
   accountInputProposal,
 } from '../../../../account/consensus/flush';
 import { addMessage } from '../../../frame-events';
-import { bankSavingsAdmissionError } from '../../../../books/lend/policy';
+import { getInboundAccountProposalPreRejectError } from '../../../account/inbound-pre-reject';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
 import {
   getCertifiedBoardNodeStore,
@@ -207,36 +206,24 @@ export const finishAccountConsensusInput = async (
   return assertNeverAccountResult(result);
 };
 
-const incomingPaymentTimeoutError = (
-  context: AccountInputPhaseContext,
-  tx: import('../../../../types/account').AccountTx,
-  locks: ReadonlyMap<string, import('../../../../types/account').HtlcLock>,
-): string | undefined => {
-  if (tx.type !== 'htlc_resolve' || tx.data.outcome !== 'error') return undefined;
-  const { state, account, input, options } = context;
-  const lock = locks.get(tx.data.lockId);
-  const proposerIsLeft = input.fromEntityId.toLowerCase() === account.state.leftEntity.toLowerCase();
-  if (!lock || lock.senderIsLeft !== proposerIsLeft) return undefined;
-  return inboundPaymentTimeoutError(state, input.fromEntityId, lock.hashlock, options?.bookIntentSlot);
-};
-
 export const prepareAccountConsensusRun = (
   context: AccountInputPhaseContext,
 ): PreparedAccountConsensusRun => {
-  const { env, state, input, account } = context;
+  const { env, state, input, account, options } = context;
   const incomingAck = accountInputAck(input);
   const incomingProposal = accountInputProposal(input);
   const preState = env.accountAuthorityEntityStage?.peekInboundPreState?.(input.fromEntityId, input);
   const preHeight = preState?.currentHeight ?? account.currentHeight;
   const preLocks = preState?.locks ?? account.state.locks;
-  if (incomingProposal && incomingProposal.frame.height > preHeight) {
-    for (const tx of incomingProposal.frame.accountTxs) {
-      const timeoutError = incomingPaymentTimeoutError(context, tx, preLocks);
-      if (timeoutError) throw new AccountFrameRejectionError(timeoutError);
-      const rejection = bankSavingsAdmissionError(state, account, tx, Math.max(state.timestamp, incomingProposal.frame.timestamp));
-      if (rejection) throw new AccountFrameRejectionError(rejection);
-    }
-  }
+  const preRejectError = getInboundAccountProposalPreRejectError(
+    state,
+    account,
+    input,
+    preLocks,
+    preHeight,
+    options?.bookIntentSlot,
+  );
+  if (preRejectError) throw new AccountFrameRejectionError(preRejectError);
   const hasConsensusInput =
     Boolean(incomingAck) ||
     Boolean(incomingProposal) ||

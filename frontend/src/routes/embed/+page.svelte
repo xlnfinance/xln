@@ -18,7 +18,6 @@
    */
 
   import { onMount } from 'svelte';
-  import { get } from 'svelte/store';
   import { page } from '$app/state';
   import View from '#lib/view/View.svelte';
   import { settingsOperations } from '#lib/stores/settingsStore.ts';
@@ -26,17 +25,24 @@
   import { networkMachineDemo, networkMachinePresentation } from '#lib/stores/network/networkMachineDemoStore.ts';
   import { decodeNetworkTrailFromHash, fetchDemoNetworkTrail } from '#lib/network3d/timeline/networkTimelineSource.ts';
   import { getXLN } from '#lib/stores/bootstrap/xlnRuntimeLoader.ts';
-  import { setXlnEnvironment, xlnEnvironment } from '#lib/stores/bootstrap/embeddedRuntimeStore.ts';
   import { demoChapterHref, demoChapterPosition } from '#lib/network3d/timeline/demoStory.ts';
+  import { isUnknownRecord } from '#lib/utils/boundary/index.ts';
 
   let embedMode = true;
   let scenarioError = $state('');
+  let isCompact = $state(false);
 
   let scenario = $derived(page.url.searchParams.get('scenario')?.trim() ?? '');
   let trailName = $derived(page.url.searchParams.get('trail')?.trim() ?? '');
+  let encodedHashTrail = $derived(new URLSearchParams(page.url.hash.replace(/^#/, '')).get('trail')?.trim() ?? '');
   let autoplay = $derived(page.url.searchParams.get('autoplay') === '1');
   let speed = $derived(Number(page.url.searchParams.get('speed') || 1) || 1);
-  let presentMode = $derived(page.url.searchParams.get('present') === '1');
+  // Unified canonical 3D player: any demo/scenario/trail opens the Liquid Glass stage unless ?present=0 is explicit.
+  let presentMode = $derived(
+    page.url.searchParams.get('present') === '0'
+      ? false
+      : page.url.searchParams.get('present') === '1' || Boolean(scenario || trailName || encodedHashTrail),
+  );
   let demoTitle = $derived(scenario || trailName);
 
   const trailFromHash = (hash: string): string =>
@@ -49,27 +55,57 @@
     };
     const encodedTrail = trailFromHash(page.url.hash);
 
-    // Interactive embed workspace (non-presentation): always boot a detached BrowserVM
-    // sandbox env so Architect scenarios and manual topology controls are ready immediately.
-    if (!presentMode) {
-      settingsOperations.setShowTimeMachine(true);
-      void getXLN()
-        .then((xln) => {
-          if (get(xlnEnvironment)) return;
-          const sandbox = xln.createEmptyEnv('xln-embed-sandbox');
-          sandbox.scenarioMode = true;
-          sandbox.scenarioJAdapterMode = 'browservm';
-          sandbox.runtimeSeed = sandbox.runtimeSeed || 'xln-embed-sandbox';
-          sandbox.runtimeConfig = {
-            ...sandbox.runtimeConfig,
-            storage: { ...sandbox.runtimeConfig?.storage, enabled: false },
-          };
-          setXlnEnvironment(sandbox);
-        })
-        .catch(fail);
-    }
+    const compactInit = page.url.searchParams.get('compact') === '1';
+    isCompact = compactInit;
 
-    if (!scenario && !trailName && !encodedTrail) return;
+    const applyPresentationForTrail = (slug: string, compactFlag: boolean): void => {
+      const pos = presentMode && slug ? demoChapterPosition(slug) : null;
+      networkMachinePresentation.set(
+        !presentMode
+          ? null
+          : pos
+            ? {
+                title: pos.chapter.title,
+                narrationCollapsed: compactFlag,
+                chapter: {
+                  index: pos.index,
+                  count: pos.count,
+                  next: pos.next ? { title: pos.next.title, href: demoChapterHref(pos.next.trail) } : null,
+                },
+              }
+            : { title: slug || demoTitle, narrationCollapsed: compactFlag },
+      );
+    };
+
+    const handleHostMessage = (event: MessageEvent): void => {
+      if (event.origin !== window.location.origin) return;
+      const data: unknown = event.data;
+      if (!isUnknownRecord(data)) return;
+      const rec = data;
+      if (rec['type'] === 'xln:embed-mode' && typeof rec['compact'] === 'boolean') {
+        const nextCompact = rec['compact'];
+        isCompact = nextCompact;
+        networkMachinePresentation.update((cur) =>
+          cur ? { ...cur, narrationCollapsed: nextCompact } : cur,
+        );
+      } else if (rec['type'] === 'xln:load-trail' && typeof rec['trail'] === 'string') {
+        const nextTrail = rec['trail'].trim();
+        if (!nextTrail) return;
+        const shouldPlay = rec['autoplay'] === true;
+        const nextCompact = typeof rec['compact'] === 'boolean' ? rec['compact'] : isCompact;
+        isCompact = nextCompact;
+        networkMachineDemo.set({ autoplay: shouldPlay, speed });
+        applyPresentationForTrail(nextTrail, nextCompact);
+        void fetchDemoNetworkTrail(nextTrail)
+          .then((trail) => networkMachineRuntimeOperations.loadTrail(trail))
+          .catch(fail);
+      }
+    };
+    window.addEventListener('message', handleHostMessage);
+
+    if (!scenario && !trailName && !encodedTrail) {
+      return () => window.removeEventListener('message', handleHostMessage);
+    }
 
     // The Time Machine is the narration in a demo, so it must be visible.
     settingsOperations.setShowTimeMachine(true);
@@ -77,14 +113,7 @@
 
     // A story chapter is named by the story and offers the next chapter at its last step.
     const position = presentMode && trailName ? demoChapterPosition(trailName) : null;
-    networkMachinePresentation.set(!presentMode ? null : position ? {
-      title: position.chapter.title,
-      chapter: {
-        index: position.index,
-        count: position.count,
-        next: position.next ? { title: position.next.title, href: demoChapterHref(position.next.trail) } : null,
-      },
-    } : { title: demoTitle });
+    applyPresentationForTrail(trailName, compactInit);
 
     // Outside the story the catalog names the scenario; an unknown trail keeps its slug.
     if (presentMode && !position) {
@@ -110,6 +139,7 @@
       return;
     }
     void networkMachineRuntimeOperations.loadScenario(scenario).catch(fail);
+    return () => window.removeEventListener('message', handleHostMessage);
   });
 </script>
 
@@ -121,12 +151,14 @@
   <div class="scenario-error" role="alert" data-testid="embed-scenario-error">{scenarioError}</div>
 {/if}
 
-<View
-  layout="default"
-  networkMode="simnet"
-  {embedMode}
-  {presentMode}
-/>
+<div class="embed-host" class:compact-embed={isCompact}>
+  <View
+    layout="default"
+    networkMode="simnet"
+    {embedMode}
+    {presentMode}
+  />
+</div>
 
 <style>
   :global(body) {
@@ -135,6 +167,14 @@
 
   /* Hide mode toggle in embed */
   :global(.mode-toggle) {
+    display: none !important;
+  }
+
+  .embed-host.compact-embed :global([data-testid='presentation-collapsed-pill']),
+  .embed-host.compact-embed :global(.top-left-hud),
+  .embed-host.compact-embed :global(.depository-ledger),
+  .embed-host.compact-embed :global(.scale-ruler),
+  .embed-host.compact-embed :global(.top-right-hud) {
     display: none !important;
   }
 

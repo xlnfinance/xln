@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { sendRpcBatch } from '../../../jurisdiction/adapter/rpc-utils';
 import { asRpcTxResponse } from '../../../jurisdiction/adapter/rpc/rpc-boundary';
-import { RpcTransportUnavailableError } from '../../../jurisdiction/adapter/kernel/failure';
+import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 
 describe('RPC batch transport timeouts', () => {
   test('preserves the provider transaction receiver when awaiting a receipt', async () => {

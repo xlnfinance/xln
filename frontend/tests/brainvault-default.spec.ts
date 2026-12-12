@@ -46,7 +46,7 @@ test.describe('BrainVault default flow', () => {
     await expect(page.getByRole('button', { name: /vault-test@example\.com/i }).first()).toBeVisible();
   });
 
-  test('derives a vault end-to-end (real worker, 2 factors)', { tag: '@functional' }, async ({ page }, testInfo) => {
+  test('derives a vault end-to-end (real worker, 10 custom shards)', { tag: '@functional' }, async ({ page }, testInfo) => {
     // Allow extra time for hash-wasm download + Argon2 computation
     test.setTimeout(5 * 60 * 1000);
 
@@ -56,7 +56,8 @@ test.describe('BrainVault default flow', () => {
     await page.getByLabel('Secret passphrase').fill('NotHardEnough!11');
 
     await page.getByRole('button', { name: /^Advanced\b/ }).click();
-    await page.getByRole('button', { name: /^2\s+Basic$/ }).click();
+    await page.getByRole('button', { name: /Custom$/ }).click();
+    await page.locator('#shards').fill('10');
 
     const deriveButton = page.getByRole('button', { name: 'Derive wallet', exact: true });
     await expect(deriveButton).toBeEnabled({ timeout: 10_000 });

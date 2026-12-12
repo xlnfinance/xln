@@ -2,9 +2,14 @@ import { ethers } from 'ethers';
 import type { TronWeb } from 'tronweb';
 import { record } from '../../../support/boundary-guards';
 import type { JAdapterConfig } from '../types';
-import { decodeSignedTronTransaction, tronTaposFromNativeHeader, type NativeTronHeader } from './tron-transaction';
+import {
+  decodeSignedTronTransaction,
+  tronTaposFromNativeHeader,
+  type NativeTronHeader,
+  type TronExpiryEvidence,
+} from '../../../protocol/wire/tron-transaction';
 
-export type TronExpiryEvidence = NativeTronHeader & { oldTransactionHash: string };
+export type { TronExpiryEvidence };
 export const parseNativeTronHeader = (value: unknown): NativeTronHeader => {
   const block = record(value, 'TRON_AUTHORITY_RECORD_INVALID');
   const header = record(

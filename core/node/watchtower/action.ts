@@ -9,6 +9,7 @@ import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
 } from '../../protocol/boundary-validation';
+import { BLOCKCHAIN } from '../../config/constants';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../protocol/serialization';
 import { createXlnJsonRpcProvider } from '../../jurisdiction/adapter';
 import { computeAccountKey } from '../../jurisdiction/adapter/events/contract-codec';
@@ -472,25 +473,46 @@ type WatchtowerDepositoryContract = {
     starterCounterProofCommitment: string;
     disputeStartedByLeft: boolean;
   }>;
-  watchtowerCounterDispute: (
-    entityId: string,
-    finalization: {
-      counterentity: string;
-      initialNonce: number;
-      finalNonce: number;
-      proposerIsLeft: boolean;
-      initialProofbodyHash: string;
-      finalProofbody: ReturnType<typeof towerProofBodyForAbi>;
-      starterArguments: string;
-      otherArguments: string;
-      sig: string;
-      startedByLeft: boolean;
-      cooperative: false;
-    },
-    lastResortWindowSeconds: number,
-    appointmentSequence: number,
-    ownerAuthorizationHanko: string,
-  ) => Promise<{ hash?: string; wait?: () => Promise<{ blockNumber?: number } | null> }>;
+  watchtowerCounterDispute:
+    & ((
+      entityId: string,
+      finalization: {
+        counterentity: string;
+        initialNonce: number;
+        finalNonce: number;
+        proposerIsLeft: boolean;
+        initialProofbodyHash: string;
+        finalProofbody: ReturnType<typeof towerProofBodyForAbi>;
+        starterArguments: string;
+        otherArguments: string;
+        sig: string;
+        startedByLeft: boolean;
+        cooperative: false;
+      },
+      lastResortWindowSeconds: number,
+      appointmentSequence: number,
+      ownerAuthorizationHanko: string,
+    ) => Promise<{ hash?: string; wait?: () => Promise<{ blockNumber?: number } | null> }>)
+    & ((
+      entityId: string,
+      finalization: {
+        counterentity: string;
+        initialNonce: number;
+        finalNonce: number;
+        proposerIsLeft: boolean;
+        initialProofbodyHash: string;
+        finalProofbody: ReturnType<typeof towerProofBodyForAbi>;
+        starterArguments: string;
+        otherArguments: string;
+        sig: string;
+        startedByLeft: boolean;
+        cooperative: false;
+      },
+      lastResortWindowSeconds: number,
+      appointmentSequence: number,
+      ownerAuthorizationHanko: string,
+      overrides: { gasLimit: bigint },
+    ) => Promise<{ hash?: string; wait?: () => Promise<{ blockNumber?: number } | null> }>);
   watchtowerStartDispute?: (
     entityId: string,
     encodedInitialProof: string,
@@ -636,11 +658,11 @@ const readProviderBlockTimestamp = async (
   throw new Error('WATCHTOWER_PROVIDER_BLOCK_TIMESTAMP_INVALID');
 };
 
-/** A broadcast tx that is not mined in time stays 'submitted' without a block. */
+/** A broadcast tx stays 'pending' until mined with a non-zero block and non-revert status. */
 const waitForReceiptWithTimeout = async (
-  tx: { wait?: () => Promise<{ blockNumber?: number } | null> },
+  tx: { wait?: () => Promise<{ blockNumber?: number; status?: number | null } | null> },
   timeoutMs: number,
-): Promise<{ blockNumber?: number } | null> => {
+): Promise<{ blockNumber?: number; status?: number | null } | null> => {
   if (typeof tx.wait !== 'function') return null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -1282,13 +1304,13 @@ const hasActiveBoardExpirySubmission = async (
       || entry.triggerHint !== triggerHint
       || entry.appointmentSequence !== appointmentSequence
     ) continue;
-    if (entry.status === 'submitted') return true;
     if (
       entry.status === 'skipped'
       && entry.error === 'WATCHTOWER_BOARD_EXPIRY_WINDOW_PASSED'
       && entry.payloadDigest === payloadDigest
     ) return true;
-    if (entry.status !== 'pending' || !entry.txHash || typeof sender.send !== 'function') continue;
+    if (entry.status === 'submitted' && (!entry.txHash || typeof sender.send !== 'function')) return true;
+    if ((entry.status !== 'pending' && entry.status !== 'submitted') || !entry.txHash || typeof sender.send !== 'function') continue;
     const mined = await withWatchtowerRpcTimeout(
       sender.send('eth_getTransactionReceipt', [entry.txHash]),
       'WATCHTOWER_TX_RECEIPT_READ',
@@ -1456,20 +1478,28 @@ const processBoardExpiryDisputeStart = async (
     ));
   }
   const receipt = await waitForReceiptWithTimeout(tx, context.txWaitTimeoutMs);
-  await context.store.appendActionReceipt(buildActionReceipt(
-    lookupKey, runtimeId, triggerHint, request.appointmentSequence,
-    'submitted', createdAt, undefined, txHash || undefined, receipt?.blockNumber ? Number(receipt.blockNumber) : 0, 'board_expiry_start', payloadDigest,
-  ));
+  if (receipt?.blockNumber) {
+    await context.store.appendActionReceipt(buildActionReceipt(
+      lookupKey, runtimeId, triggerHint, request.appointmentSequence,
+      receipt.status === 0 ? 'error' : 'submitted',
+      createdAt,
+      receipt.status === 0 ? 'WATCHTOWER_TX_REVERTED' : undefined,
+      txHash || undefined,
+      Number(receipt.blockNumber),
+      'board_expiry_start',
+      payloadDigest,
+    ));
+  }
   return 'submitted';
 };
 
 const formatSweepError = (error: unknown): string => {
   const message = error instanceof Error ? error.message : String(error);
   if (message.startsWith(WATCHTOWER_TERMINAL_REVERT_PREFIX)) return message;
-  // Only permanent sequence-revocation reverts (E5) latch terminal skip;
-  // auth/board-rotation reverts (E4) and transient CALL_EXCEPTIONs retry cleanly when refreshed or resolved.
-  const isTerminal = /WATCHTOWER_TERMINAL_REVERT:|execution reverted.*\bE5(?:\(\))?\b|\bE5\(\)/i.test(message);
-  return isTerminal ? `${WATCHTOWER_TERMINAL_REVERT_PREFIX}${message}` : message;
+  // In Court.sol, E5 is "no active dispute" (can change across blocks/reorgs),
+  // whereas revocation is enforced on chain by E2 via watchtower*MinSequence.
+  // Keep RPC reverts retryable unless explicitly prefixed as terminal.
+  return message;
 };
 
 const submitCounterDisputeTx = async (
@@ -1498,40 +1528,57 @@ const submitCounterDisputeTx = async (
     disputeContext.starterCounterProofCommitment.toLowerCase()
     ? disputeContext.starterCounterArguments
     : '0x';
-  const tx = await withWatchtowerRpcTimeout(depository.watchtowerCounterDispute(
-    remedy.watchedEntityId,
-    {
-      counterentity: remedy.latestProof.counterentity,
-      initialNonce: disputeContext.initialNonce,
-      finalNonce: remedy.latestProof.finalNonce,
-      proposerIsLeft: remedy.latestProof.proposerIsLeft,
-      initialProofbodyHash: disputeContext.initialProofbodyHash,
-      finalProofbody: towerProofBodyForAbi(remedy.latestProof.finalProofbody),
-      starterArguments,
-      otherArguments,
-      sig: remedy.latestProof.sig,
-      startedByLeft: disputeContext.startedByLeft,
-      cooperative: false,
-    },
-    remedy.lastResortWindowSeconds,
-    remedy.appointmentSequence,
-    remedy.ownerAuthorizationHanko,
-  ), 'WATCHTOWER_COUNTER_DISPUTE_SEND', context.txSendTimeoutMs);
+  const finalizationArg = {
+    counterentity: remedy.latestProof.counterentity,
+    initialNonce: disputeContext.initialNonce,
+    finalNonce: remedy.latestProof.finalNonce,
+    proposerIsLeft: remedy.latestProof.proposerIsLeft,
+    initialProofbodyHash: disputeContext.initialProofbodyHash,
+    finalProofbody: towerProofBodyForAbi(remedy.latestProof.finalProofbody),
+    starterArguments,
+    otherArguments,
+    sig: remedy.latestProof.sig,
+    startedByLeft: disputeContext.startedByLeft,
+    cooperative: false as const,
+  };
+  const sendCounterDispute = remedy.latestProof.finalProofbody.transformers.length > 0
+    ? depository.watchtowerCounterDispute(
+        remedy.watchedEntityId,
+        finalizationArg,
+        remedy.lastResortWindowSeconds,
+        remedy.appointmentSequence,
+        remedy.ownerAuthorizationHanko,
+        { gasLimit: BigInt(BLOCKCHAIN.PROCESS_BATCH_GAS_LIMIT) },
+      )
+    : depository.watchtowerCounterDispute(
+        remedy.watchedEntityId,
+        finalizationArg,
+        remedy.lastResortWindowSeconds,
+        remedy.appointmentSequence,
+        remedy.ownerAuthorizationHanko,
+      );
+  const tx = await withWatchtowerRpcTimeout(
+    sendCounterDispute,
+    'WATCHTOWER_COUNTER_DISPUTE_SEND',
+    context.txSendTimeoutMs,
+  );
   const txHash = String(tx.hash || '');
   // Persist the broadcast txHash as 'pending' BEFORE waiting for inclusion so a
   // crash during wait() cannot trigger a duplicate paid submission on restart,
   // then upgrade that exact record in-place to 'submitted' once mined.
   await appendAppointmentReceipt(context, appointment, createdAt, 'pending', undefined, txHash, 0);
   const receipt = await waitForReceiptWithTimeout(tx, context.txWaitTimeoutMs);
-  await appendAppointmentReceipt(
-    context,
-    appointment,
-    createdAt,
-    'submitted',
-    undefined,
-    txHash,
-    receipt?.blockNumber ? Number(receipt.blockNumber) : 0,
-  );
+  if (receipt?.blockNumber) {
+    await appendAppointmentReceipt(
+      context,
+      appointment,
+      createdAt,
+      receipt.status === 0 ? 'error' : 'submitted',
+      receipt.status === 0 ? 'WATCHTOWER_TX_REVERTED' : undefined,
+      txHash,
+      Number(receipt.blockNumber),
+    );
+  }
   return 'submitted';
 };
 

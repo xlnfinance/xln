@@ -6,7 +6,7 @@ import {
   assertSameEntityReplicaEndpointAtEqualHeight,
   buildCertifiedEntityHeadPlan,
   type CertifiedEntityHeadPlan,
-} from './entity-head';
+} from '../../../entity/consensus/certified-head-plan';
 import { computeStorageReplicaMetaDigest } from './replica-meta-digest';
 import { keyLiveReplicaMeta } from '../keys';
 import { encodeReplicaMeta, projectCommittedJPrefixRound, projectCommittedLockedQC } from '../read/projections';
@@ -81,6 +81,11 @@ export const areStorageCheckpointReplicasQuiescent = (env: RuntimeReplica): bool
       || replica.bftRound !== undefined
       || replica.lockedQC !== undefined
       || replica.commitQC !== undefined
+      || replica.localLeaderTimeoutView !== undefined
+      || replica.pendingLeaderCertificate !== undefined
+      || (replica.leaderVotes?.size ?? 0) > 0
+      || (replica.bftVotedViews !== undefined
+        && (replica.bftVotedViews.prepare.size > 0 || replica.bftVotedViews.commit.size > 0))
     ) return false;
   }
   return true;

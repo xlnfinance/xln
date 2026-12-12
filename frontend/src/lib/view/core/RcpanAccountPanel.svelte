@@ -152,9 +152,10 @@
     flex-direction: column;
     gap: 8px;
     padding: 10px 12px;
-    border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    background: rgba(255, 255, 255, 0.025);
+    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    background: rgba(255, 255, 255, 0.04);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
   }
   .rcpan-head {
     display: flex;
@@ -193,8 +194,8 @@
   .acc.disputed {
     padding: 8px;
     border-radius: 8px;
-    border: 1px solid rgba(242, 109, 109, 0.45);
-    background: rgba(242, 109, 109, 0.07);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    background: rgba(245, 158, 11, 0.08);
   }
   .acc-top {
     display: flex;
@@ -217,8 +218,8 @@
   .tag-dispute {
     padding: 2px 5px;
     border-radius: 4px;
-    background: rgba(242, 109, 109, 0.22);
-    color: #ff9494;
+    background: rgba(245, 158, 11, 0.22);
+    color: #fbbf24;
     font-style: normal;
   }
   .bar-wrap {
@@ -230,10 +231,10 @@
   .bar {
     display: flex;
     width: 100%;
-    height: 6px;
+    height: 4px;
     border-radius: 999px;
     overflow: hidden;
-    background: rgba(255, 255, 255, 0.07);
+    background: rgba(255, 255, 255, 0.08);
   }
   .seg {
     display: block;
@@ -302,7 +303,7 @@
     color: #4ade80;
   }
   dd.c-debt {
-    color: #c4b5fd;
+    color: #f87171;
   }
   .acc-tabs {
     display: flex;

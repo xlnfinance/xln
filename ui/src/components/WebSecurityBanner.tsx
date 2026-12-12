@@ -33,7 +33,7 @@ export function WebSecurityBanner() {
       <span>
         <strong>Web preview:</strong> browser wallets share attack surface with extensions and web origins. For real
         funds, use the native{' '}
-        <a href="/status#desktop" className="web-sec-link">
+        <a href="/install" className="web-sec-link">
           xln Desktop app (macOS / Windows / Linux)
         </a>
         .

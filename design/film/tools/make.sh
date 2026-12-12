@@ -6,6 +6,8 @@
 #   STAGE=lint zsh design/film/tools/make.sh ru  stop after the storyboard lint (free: no voice, no render)
 #   STAGE=sound zsh design/film/tools/make.sh ru stop after voice, lint and score
 #   DRAFT=1 zsh design/film/tools/make.sh ru     free draft: macOS voice, no music, 1280x720
+#   CUT=remake VERSION=remake zsh design/film/tools/make.sh en   a film from concepts/remake/ (its own script,
+#                                               synthesised effects under the score)
 #
 # Gates, in order:
 #   tools    bun, ffmpeg, ffprobe and a Playwright Chromium are installed
@@ -23,6 +25,10 @@ DRAFT=${DRAFT:-}
 typeset -A SAY
 SAY=(en 'Eddy (English (US))' ru Milena)
 STAGE=${STAGE:-all}
+# CUT=<name>: build concepts/<name>/ into dist/<name>-<lang>/ instead of the main script.
+CUT=${CUT:-}
+cut=()
+[[ -n $CUT ]] && cut=(--cut $CUT)
 typeset -A VOICE TEMPO STRINGS
 VOICE=(en EkK5I93UQWFDigLMpZcX ru gJEfHTTiifXEDmO687lC)
 TEMPO=(en 1.22 ru 1.18)
@@ -40,26 +46,27 @@ ls ~/Library/Caches/ms-playwright 2>/dev/null | grep -q chromium || gate tools "
 for lang in $@; do
   (( ${+VOICE[$lang]} )) || gate usage "unknown language $lang"
   out=output/film/$VERSION
+  dist=${CUT:+$CUT-}$lang
   mkdir -p $out
   strings=()
   [[ -n ${STRINGS[$lang]} ]] && strings=(--strings ${STRINGS[$lang]})
 
   if [[ $STAGE == lint ]]; then
     # A silent build is enough to place every beat; it replaces dist/<lang>, so the voiced build is redone later.
-    bun design/film/tools/build.mjs --lang $lang $strings --voice none >/dev/null
+    bun design/film/tools/build.mjs $cut --lang $lang $strings --voice none >/dev/null
   elif [[ -n $DRAFT ]]; then
-    env -u ELEVENLABS_API_KEY bun design/film/tools/build.mjs --lang $lang $strings --voice "say:${SAY[$lang]}:205"
+    env -u ELEVENLABS_API_KEY bun design/film/tools/build.mjs $cut --lang $lang $strings --voice "say:${SAY[$lang]}:205"
   else
     [[ -n ${ELEVENLABS_API_KEY:-} ]] || gate key "ELEVENLABS_API_KEY is not set (the owner adds it to ~/.zshenv)"
-    bun design/film/tools/build.mjs --lang $lang $strings --voice eleven:${VOICE[$lang]} --tempo ${TEMPO[$lang]}
+    bun design/film/tools/build.mjs $cut --lang $lang $strings --voice eleven:${VOICE[$lang]} --tempo ${TEMPO[$lang]}
   fi
 
   shots=$out/shots-$lang
   mkdir -p $shots
-  beats=($(bun -e "console.log(Object.keys((await Bun.file('design/film/dist/$lang/film.json').json()).beats).join(' '))"))
+  beats=($(bun -e "console.log(Object.keys((await Bun.file('design/film/dist/$dist/film.json').json()).beats).join(' '))"))
   ats=()
   for beat in $beats; do ats+=(--at $beat); done
-  bun design/film/tools/shot.mjs --lang $lang --captions 0 --out $shots $ats > $shots/lint.log
+  bun design/film/tools/shot.mjs $cut --lang $lang --captions 0 --out $shots $ats > $shots/lint.log
   if grep -q LINT $shots/lint.log; then grep LINT $shots/lint.log; gate lint "$lang: fix the lines above"; fi
   # Contact sheets of six frames, beats in order.
   n=1
@@ -79,18 +86,20 @@ for lang in $@; do
 
   if [[ -n $DRAFT ]]; then
     draft=$out/draft-$lang.mp4
-    bun design/film/tools/render.mjs --lang $lang --captions 0 --scale 0.6666666667 --workers 4 --out $draft
-    cp design/film/dist/$lang/captions.srt $out/draft-$lang.srt
+    bun design/film/tools/render.mjs $cut --lang $lang --captions 0 --scale 0.6666666667 --workers 4 --out $draft
+    cp design/film/dist/$dist/captions.srt $out/draft-$lang.srt
     print "$lang: draft (system voice, no music) -> $draft"
     continue
   fi
-  bun design/film/tools/score.mjs --lang $lang
-  [[ $STAGE == sound ]] && { print "$lang: voice and score ready -> design/film/dist/$lang/mix.wav"; continue }
+  # A cut's effects are synthesised here and laid in with the voice under the score.
+  [[ -n $CUT ]] && bun design/film/tools/sfx.mjs $cut --lang $lang --stem 1 --bed 0.45
+  bun design/film/tools/score.mjs $cut --lang $lang
+  [[ $STAGE == sound ]] && { print "$lang: voice and score ready -> design/film/dist/$dist/mix.wav"; continue }
   master=$out/xln-$VERSION-$lang-4k.mp4
-  bun design/film/tools/render.mjs --lang $lang --captions 0 --scale 2 --workers 4 --out $master
-  cp design/film/dist/$lang/captions.srt $out/xln-$VERSION-$lang.srt
+  bun design/film/tools/render.mjs $cut --lang $lang --captions 0 --scale 2 --workers 4 --out $master
+  cp design/film/dist/$dist/captions.srt $out/xln-$VERSION-$lang.srt
 
-  want=$(bun -e "console.log((await Bun.file('design/film/dist/$lang/film.json').json()).duration.toFixed(3))")
+  want=$(bun -e "console.log((await Bun.file('design/film/dist/$dist/film.json').json()).duration.toFixed(3))")
   have=$(ffprobe -v error -show_entries format=duration -of csv=p=0 $master)
   frames=$(ffprobe -v error -select_streams v:0 -count_packets -show_entries stream=nb_read_packets -of csv=p=0 $master)
   size=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 $master)

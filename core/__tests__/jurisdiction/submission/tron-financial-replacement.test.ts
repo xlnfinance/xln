@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import vector from '../../fixtures/jurisdiction/tron-financial-replacement.json';
-import { validateTronReplacement } from '../../../jurisdiction/adapter/operations/tron-replacement';
-import { decodeSignedTronTransaction } from '../../../jurisdiction/adapter/operations/tron-transaction';
+import { decodeSignedTronTransaction, validateTronReplacement } from '../../../protocol/wire/tron-transaction';
 import { validateRuntimeTx } from '../../../runtime/decode/runtime-tx';
 import { assertJSubmitRuntimeTxAuthorized } from '../../../runtime/j-submit/j-submit-state';
 import type { RuntimeTx } from '../../../runtime/types';

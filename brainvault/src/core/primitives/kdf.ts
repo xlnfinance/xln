@@ -14,7 +14,7 @@
  */
 
 import { argon2id } from 'hash-wasm';
-import { assertBrainVaultPassphrase, BRAINVAULT_V1 } from './spec.ts';
+import { assertBrainVaultAlgId, assertBrainVaultPassphrase, BRAINVAULT_V1 } from './spec.ts';
 import { copyAndWipe } from './encoding.ts';
 
 export interface BrainvaultKdfParams {
@@ -33,9 +33,7 @@ export function resolveKdfParams(params: BrainvaultKdfParams = {}) {
     argonParallelism: params.argonParallelism === undefined ? BRAINVAULT_V1.ARGON_PARALLELISM : params.argonParallelism,
     shardOutputBytes: params.shardOutputBytes === undefined ? BRAINVAULT_V1.SHARD_OUTPUT_BYTES : params.shardOutputBytes,
   };
-  if (typeof resolved.algId !== 'string' || resolved.algId.length === 0) {
-    throw new Error('BRAINVAULT_ALG_ID_INVALID');
-  }
+  assertBrainVaultAlgId(resolved.algId);
   for (const [name, value] of Object.entries(resolved).slice(1)) {
     if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > 0xffff_ffff) {
       throw new Error(`BRAINVAULT_KDF_PARAMETER_INVALID:${name}`);

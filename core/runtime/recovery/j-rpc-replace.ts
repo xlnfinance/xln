@@ -1,6 +1,8 @@
+import { ethers } from 'ethers';
 import type { RuntimeReplica } from '../types';
 import type { JAdapter } from '../../jurisdiction/adapter/types';
 import type { JReplica } from '../../types/jurisdiction-runtime';
+import { createNativeTronClient, readBoundTronSolidHeader } from '../../jurisdiction/adapter/operations/tron-authority';
 import { createStructuredLogger } from '../../support/logger';
 import { errorMessage } from '../../support/boundary-guards';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
@@ -71,19 +73,25 @@ export const replaceJurisdictionRpc = async (
   env: RuntimeReplica,
   jurisdictionName: string,
   rpcUrlInput: string,
-  options: { owns?: () => boolean } = {},
+  options: { owns?: () => boolean; tronFullHost?: string; tronSolidityHost?: string } = {},
 ): Promise<void> => {
   const jReplica = env.state.jReplicas.get(jurisdictionName);
   if (!jReplica) throw new Error(`J_RPC_REPLACE_JURISDICTION_MISSING:${jurisdictionName}`);
   if (!jReplica.rpcs?.some(rpc => !String(rpc).toLowerCase().startsWith('browservm:'))) {
     throw new Error(`J_RPC_REPLACE_NOT_RPC_BACKED:${jurisdictionName}`);
   }
-  // Native TRON also needs operator-published full/solidity hosts; an owner
-  // replacement for it is not supported yet and must not be implied.
-  if (jReplica.watcherReceiptCommitment === 'tron-rpc-attested') {
-    throw new Error(`J_RPC_REPLACE_TRON_UNSUPPORTED:${jurisdictionName}`);
-  }
   const rpcUrl = requireRpcUrl(rpcUrlInput);
+  const isTron = jReplica.watcherReceiptCommitment === 'tron-rpc-attested';
+  let tronHosts: { tronFullHost: string; tronSolidityHost: string } | undefined;
+  if (isTron) {
+    if (!options.tronFullHost || !options.tronSolidityHost) {
+      throw new Error(`J_RPC_REPLACE_TRON_HOSTS_REQUIRED:${jurisdictionName}`);
+    }
+    tronHosts = {
+      tronFullHost: requireRpcUrl(options.tronFullHost),
+      tronSolidityHost: requireRpcUrl(options.tronSolidityHost),
+    };
+  }
   assertReplacementOwner(env, jurisdictionName, options.owns);
   const ref = getJurisdictionIdentityRef(jReplica).toLowerCase();
   const claim = claimReplacement(env, ref);
@@ -97,10 +105,11 @@ export const replaceJurisdictionRpc = async (
       context: `rpc-replace:${jurisdictionName}`,
       attempts: 1,
       rpcUrl,
+      ...(tronHosts ?? {}),
       skipOperatorTransport: true,
     });
     if (!adapter) throw new Error(`J_RPC_REPLACE_ADAPTER_UNAVAILABLE:${jurisdictionName}`);
-    await assertEndpointServesReplica(adapter, jReplica, jurisdictionName);
+    await assertEndpointServesReplica(adapter, jReplica, jurisdictionName, rpcUrl, tronHosts);
     assertCurrent();
     // Newer *verified* owner choices win; a later failed endpoint must neither
     // erase another jurisdiction's binding nor cancel a valid older choice.
@@ -121,6 +130,11 @@ export const replaceJurisdictionRpc = async (
     next.set(ref, rpcUrl);
     attachLiveJAdapter(env, jurisdictionName, adapter);
     infrastructure.trustedJurisdictionRpcUrls = next;
+    if (tronHosts) {
+      const nextTron = new Map(infrastructure.trustedJurisdictionTronHosts ?? []);
+      nextTron.set(ref, tronHosts);
+      infrastructure.trustedJurisdictionTronHosts = nextTron;
+    }
     adapter = null; // The live registry now owns this verified capability.
   } catch (error) {
     if (adapter) {
@@ -136,7 +150,13 @@ export const replaceJurisdictionRpc = async (
   }
 };
 
-const assertEndpointServesReplica = async (adapter: JAdapter, jReplica: JReplica, name: string): Promise<void> => {
+const assertEndpointServesReplica = async (
+  adapter: JAdapter,
+  jReplica: JReplica,
+  name: string,
+  rpcUrl: string,
+  tronHosts?: Readonly<{ tronFullHost: string; tronSolidityHost: string }>,
+): Promise<void> => {
   const network = await adapter.provider.getNetwork();
   if (Number(network.chainId) !== Number(jReplica.chainId)) {
     throw new Error(`J_RPC_REPLACE_CHAIN_MISMATCH:${name}:${String(network.chainId)}:${String(jReplica.chainId)}`);
@@ -146,5 +166,18 @@ const assertEndpointServesReplica = async (adapter: JAdapter, jReplica: JReplica
     if ((await adapter.provider.getCode(String(address))) === '0x') {
       throw new Error(`J_RPC_REPLACE_CONTRACT_MISSING:${name}:${contract}`);
     }
+  }
+  if (tronHosts) {
+    if (!(adapter.provider instanceof ethers.JsonRpcProvider)) {
+      throw new Error(`J_RPC_REPLACE_PROVIDER_INVALID:${name}`);
+    }
+    const client = await createNativeTronClient({
+      mode: 'tron',
+      chainId: adapter.chainId,
+      rpcUrl,
+      tronFullHost: tronHosts.tronFullHost,
+      tronSolidityHost: tronHosts.tronSolidityHost,
+    });
+    await readBoundTronSolidHeader(client, adapter.provider);
   }
 };

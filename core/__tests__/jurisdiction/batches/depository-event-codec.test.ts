@@ -3,9 +3,9 @@ import { describe, expect, test } from 'bun:test';
 import { Depository__factory } from '../../../../jurisdictions/typechain-types/index.ts';
 import {
   parseKnownDepositoryLog,
-} from '../../../jurisdiction/adapter/events/depository-event-codec';
+} from '../../../jurisdiction/machine/events/depository-event-codec';
 import { ethers } from 'ethers';
-import { decodeJEventLog, parseReceiptLogsToJEvents } from '../../../jurisdiction/adapter/j-event-log-decoder';
+import { decodeJEventLog, parseReceiptLogsToJEvents } from '../../../jurisdiction/machine/events/log-decoder';
 
 const iface = Depository__factory.createInterface();
 const word = (suffix: string): string => `0x${suffix.padStart(64, '0')}`;

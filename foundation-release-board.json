@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "xln Foundation",
-  "providerCompatibility": "EntityProvider.HankoBytes.v1",
+  "providerCompatibility": "EntityRegistry.HankoBytes.v1",
   "threshold": 2,
   "members": [
     {

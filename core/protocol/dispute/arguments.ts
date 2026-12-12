@@ -165,12 +165,8 @@ export function buildDisputeArgumentsFromState(
     .map(batch => {
       const leftCount = batch.swaps.filter(swap => (swap.flags & 1) === 0).length;
       const rightCount = batch.swaps.length - leftCount;
-      const leftFills =
-        batch.payments.length > 0 ? leftSwapFills : leftSwapFills.slice(leftSwapIndex, leftSwapIndex + leftCount);
-      const rightFills =
-        batch.payments.length > 0
-          ? rightSwapFills
-          : rightSwapFills.slice(rightSwapIndex, rightSwapIndex + rightCount);
+      const leftFills = leftSwapFills.slice(leftSwapIndex, leftSwapIndex + leftCount);
+      const rightFills = rightSwapFills.slice(rightSwapIndex, rightSwapIndex + rightCount);
       leftSwapIndex += leftCount;
       rightSwapIndex += rightCount;
       return {

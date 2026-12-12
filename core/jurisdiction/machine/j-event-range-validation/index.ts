@@ -21,7 +21,7 @@ import {
 import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
-} from '../../../protocol/boundary/boundary-primitives';
+} from '../../../protocol/boundary-validation';
 
 export type JEventRangeSignatureVerifier = (
   signerId: string,

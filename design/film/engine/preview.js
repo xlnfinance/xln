@@ -1,10 +1,10 @@
 // Human preview only; the render tool never loads this. Space plays with the voice track,
 // arrows step one second, shift+arrows step one beat. The audio element is the clock while playing.
 
-export default async (film, lang) => {
+export default async (film, lang, dist = lang) => {
   // The mix (voice over the score) when it has been made, else the bare voice.
-  const mixed = (await fetch(`dist/${lang}/mix.wav`, { method: 'HEAD' })).ok;
-  const audio = new Audio(`dist/${lang}/${mixed ? 'mix' : 'voice'}.wav`);
+  const mixed = (await fetch(`dist/${dist}/mix.wav`, { method: 'HEAD' })).ok;
+  const audio = new Audio(`dist/${dist}/${mixed ? 'mix' : 'voice'}.wav`);
   const starts = Object.values(film.data.beats)
     .map(beat => beat.start)
     .sort((a, b) => a - b);
@@ -14,7 +14,7 @@ export default async (film, lang) => {
     now = Math.min(Math.max(t, 0), film.duration);
     audio.currentTime = now;
     film.renderAt(now);
-    history.replaceState(null, '', `?${new URLSearchParams({ lang, t: now.toFixed(2) })}`);
+    history.replaceState(null, '', `?${new URLSearchParams({ lang, ...(dist === lang ? {} : { cut: dist.slice(0, -lang.length - 1) }), t: now.toFixed(2) })}`);
   };
   const follow = () => {
     if (audio.paused) return;

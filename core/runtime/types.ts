@@ -315,7 +315,7 @@ export type RuntimeTx =
       /** Internal-only, WAL-replayable publication of an authenticated watcher cursor. */
       type: 'advanceJWatcherCursor';
       data: {
-        disputeReferences?: import('../jurisdiction/adapter/events/dispute/reference-state').DisputeReferenceState;
+        disputeReferences?: import('../protocol/dispute/reference-state').DisputeReferenceState;
         registeredTokens?: import('../jurisdiction/adapter/types').JTokenInfo[];
         depositoryAddress: string;
         chainId: number;
@@ -513,6 +513,8 @@ interface RuntimeInfrastructure {
   liveJAdapters?: Map<string, import('../jurisdiction/adapter/types').JAdapter>;
   /** Process-local transport overrides by jurisdiction identity; retained when adapters are recreated. */
   trustedJurisdictionRpcUrls?: ReadonlyMap<string, string>;
+  /** Process-local native TRON host overrides paired with trustedJurisdictionRpcUrls. */
+  trustedJurisdictionTronHosts?: ReadonlyMap<string, Readonly<{ tronFullHost: string; tronSolidityHost: string }>>;
   lifecyclePhase?: 'booting' | 'running' | 'quiescing' | 'stopped' | 'halted';
   /** Explicit operator-facing terminal status; never part of committed RuntimeState. */
   operatorStatus?: 'HALTED_REQUIRES_OPERATOR';

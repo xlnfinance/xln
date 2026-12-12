@@ -903,14 +903,15 @@ test('entity panel pure RuntimeInput mutations do not require embedded RuntimeRe
   expect(source).not.toContain("requireRuntimeEnv(actionRuntimeEnv, 'move-external-to-reserve-draft')");
   expect(source).not.toContain("requireRuntimeEnv(actionRuntimeEnv, 'debt-enforcement')");
   for (const context of [
-    'reserve-to-external',
+    'move-reserve-to-reserve-draft',
     'move-reserve-to-external-draft',
     'move-external-to-reserve-draft',
     'debt-enforcement',
-    'reserve-to-collateral',
+    'move-reserve-to-account-draft',
     'add-token-to-account',
   ]) {
     expect(source).toMatch(new RegExp(`resolveEntitySigner\\(entityId, ["']${context}["']\\)`));
+    expect(source).not.toMatch(new RegExp(`requireRuntimeEnv\\(actionRuntimeEnv, ["']${context}["']\\)`));
   }
   expect(source).toContain("getRuntimeId(actionRuntimeEnv)");
 });

@@ -15,7 +15,7 @@ import {
   requireBoundaryInteger,
   requireBoundaryRecord,
   requireString,
-} from '../../../protocol/boundary/boundary-primitives';
+} from '../../../protocol/boundary-validation';
 import type {
   TsAccountWorkerInboundPayload,
   TsAccountWorkerCertifiedBoard,

@@ -19,7 +19,7 @@ import { deserializeTaggedJson, serializeTaggedJson } from '../../../protocol/se
 import { createStructuredLogger } from '../../../support/logger';
 import { createSerialLock, type SerialLock } from '../sweep-health';
 import { decodeStoredPushRegistration } from './registration';
-import type { PendingDisputeWake, StoredPushRegistration } from './types';
+import type { DisputeWakeEvent, PendingDisputeWake, StoredPushRegistration } from './types';
 
 const DEFAULT_REGISTRATION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const DEFAULT_WAKE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -106,20 +106,38 @@ const requireText = (value: unknown, code: string): string => {
   return value;
 };
 
+const decodeWakeEventKind = (
+  rawKind: unknown,
+  code: string,
+): DisputeWakeEvent['kind'] | undefined => {
+  if (rawKind === undefined) return undefined;
+  if (rawKind === 'dispute_started' || rawKind === 'board_activated') return rawKind;
+  throw new Error(code);
+};
+
 const decodePendingWake = (raw: string, key: string): PendingDisputeWake => {
   const wake = requireBoundaryRecord(deserializeTaggedJson(raw), `PUSH_PENDING_WAKE_INVALID:key=${key}`);
   requireExactBoundaryKeys(wake, ['dedupKey', 'tokenHash', 'event', 'attempts', 'firstFailedAt'], [],
     `PUSH_PENDING_WAKE_FIELDS_INVALID:key=${key}`);
   const event = requireBoundaryRecord(wake['event'], `PUSH_PENDING_WAKE_EVENT_INVALID:key=${key}`);
-  requireExactBoundaryKeys(event, ['chainId', 'depositoryAddress', 'sender', 'counterentity', 'nonce', 'blockNumber'],
-    ['txHash'], `PUSH_PENDING_WAKE_EVENT_FIELDS_INVALID:key=${key}`);
+  requireExactBoundaryKeys(
+    event,
+    ['chainId', 'depositoryAddress', 'sender', 'counterentity', 'nonce', 'blockNumber'],
+    ['txHash', 'kind', 'entityRegistryAddress'],
+    `PUSH_PENDING_WAKE_EVENT_FIELDS_INVALID:key=${key}`,
+  );
   const code = `PUSH_PENDING_WAKE_INVALID:key=${key}`;
+  const kind = decodeWakeEventKind(event['kind'], code);
   return {
     dedupKey: requireText(wake['dedupKey'], code),
     tokenHash: requireText(wake['tokenHash'], code),
     event: {
+      ...(kind === undefined ? {} : { kind }),
       chainId: requireBoundaryInteger(event['chainId'], code, 1),
       depositoryAddress: requireText(event['depositoryAddress'], code),
+      ...(event['entityRegistryAddress'] === undefined
+        ? {}
+        : { entityRegistryAddress: requireText(event['entityRegistryAddress'], code) }),
       sender: requireText(event['sender'], code),
       counterentity: requireText(event['counterentity'], code),
       nonce: requireBoundaryInteger(event['nonce'], code),

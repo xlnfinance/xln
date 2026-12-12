@@ -115,6 +115,7 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
       | "uri"
       | "verifyCurrentHankoSignature"
       | "verifyHankoSignature"
+      | "verifyHankoWithExpiry"
       | "watchtowerMinSequence"
       | "watchtowerPairMinSequence"
   ): FunctionFragment;
@@ -500,6 +501,10 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     values: [BytesLike, BytesLike]
   ): string;
   encodeFunctionData(
+    functionFragment: "verifyHankoWithExpiry",
+    values: [BytesLike, BytesLike]
+  ): string;
+  encodeFunctionData(
     functionFragment: "watchtowerMinSequence",
     values: [BytesLike]
   ): string;
@@ -802,6 +807,10 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "verifyHankoSignature",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "verifyHankoWithExpiry",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -1873,6 +1882,19 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     "view"
   >;
 
+  verifyHankoWithExpiry: TypedContractMethod<
+    [hankoData: BytesLike, hash: BytesLike],
+    [
+      [string, boolean, string, bigint] & {
+        entityId: string;
+        success: boolean;
+        expiringBoardHash: string;
+        minValidUntil: bigint;
+      }
+    ],
+    "view"
+  >;
+
   watchtowerMinSequence: TypedContractMethod<
     [arg0: BytesLike],
     [bigint],
@@ -2472,6 +2494,20 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
   ): TypedContractMethod<
     [hankoData: BytesLike, hash: BytesLike],
     [[string, boolean] & { entityId: string; success: boolean }],
+    "view"
+  >;
+  getFunction(
+    nameOrSignature: "verifyHankoWithExpiry"
+  ): TypedContractMethod<
+    [hankoData: BytesLike, hash: BytesLike],
+    [
+      [string, boolean, string, bigint] & {
+        entityId: string;
+        success: boolean;
+        expiringBoardHash: string;
+        minValidUntil: bigint;
+      }
+    ],
     "view"
   >;
   getFunction(

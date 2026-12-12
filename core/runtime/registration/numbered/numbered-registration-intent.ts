@@ -176,7 +176,7 @@ export const prepareNumberedRegistrationIntent = async (
     return existing;
   }
   if (!adapter.isWatching()) throw new Error('NUMBERED_REGISTRATION_WATCHER_REQUIRED');
-  if (getTrustedRegistrationAdapter(env, request.entities[0]!.config.jurisdiction!) !== adapter) {
+  if (getTrustedRegistrationAdapter(env, requirePlannedJurisdiction(requirePlannedEntity(request, 0))) !== adapter) {
     throw new Error('NUMBERED_REGISTRATION_ADAPTER_IDENTITY_MISMATCH');
   }
   await adapter.prepareDurableTransaction(
@@ -301,6 +301,23 @@ const quarantineNumberedRegistrationIntent = async (
   if (acceptance !== 'accepted') throw new Error('NUMBERED_REGISTRATION_QUARANTINE_COMMIT_REJECTED');
 };
 
+const requirePlannedEntity = (
+  request: NumberedRegistrationRequest,
+  index: number,
+): NumberedRegistrationRequest['entities'][number] => {
+  const planned = request.entities[index];
+  if (!planned) throw new Error(`NUMBERED_REGISTRATION_PLANNED_ENTITY_MISSING:${index}`);
+  return planned;
+};
+
+const requirePlannedJurisdiction = (
+  planned: NumberedRegistrationRequest['entities'][number],
+): NonNullable<NumberedRegistrationRequest['entities'][number]['config']['jurisdiction']> => {
+  const jurisdiction = planned.config.jurisdiction;
+  if (!jurisdiction) throw new Error('NUMBERED_REGISTRATION_JURISDICTION_MISSING');
+  return jurisdiction;
+};
+
 const completedResolution = (
   env: RuntimeReplica,
   pending: PendingNumberedRegistration,
@@ -308,7 +325,7 @@ const completedResolution = (
 ): Extract<ResolveNumberedRegistrationData, { kind: 'completed' }> => {
   const { receipt, registrations } = submission;
   const results = registrations.map((registration, index) => {
-    const planned = pending.request.entities[index]!;
+    const planned = requirePlannedEntity(pending.request, index);
     const evidence = env.infrastructure?.certifiedRegistrationEvidence?.get(
       registrationEvidenceKey(pending.request.stackKey, registration.entityId),
     );
@@ -341,11 +358,14 @@ export const buildNumberedRegistrationCompletionRuntimeTxs = (
   pending: PendingNumberedRegistration,
   submission: Extract<RegistrationSubmission, { kind: 'receipt' }>,
 ): RuntimeTx[] => {
-  const adapter = getTrustedRegistrationAdapter(env, pending.request.entities[0]!.config.jurisdiction!);
+  const adapter = getTrustedRegistrationAdapter(
+    env,
+    requirePlannedJurisdiction(requirePlannedEntity(pending.request, 0)),
+  );
   const completion = completedResolution(env, pending, submission);
   return [
     ...completion.results.flatMap((result, index): RuntimeTx[] => {
-      const planned = pending.request.entities[index]!;
+      const planned = requirePlannedEntity(pending.request, index);
       if (planned.localSignerId === null) return [];
       getSignerPrivateKey(env, planned.localSignerId);
       const localBoardIndex = planned.config.validators.findIndex(
@@ -363,7 +383,7 @@ export const buildNumberedRegistrationCompletionRuntimeTxs = (
           config: {
             ...planned.config,
             jurisdiction: {
-              ...planned.config.jurisdiction!,
+              ...requirePlannedJurisdiction(planned),
               entityRegistryDeploymentBlock: adapter.entityRegistryDeploymentBlock,
               registrationBlock: result.registrationBlock,
             },
@@ -383,7 +403,7 @@ export const applyNumberedRegistrationResolution = (
 ): void => {
   const records = env.infrastructure?.numberedRegistrationIntents;
   const pending = records?.get(numberedRegistrationBytes32(resolution.intentId, 'INTENT_ID'));
-  if (!pending || pending.status !== 'pending') {
+  if (!records || !pending || pending.status !== 'pending') {
     if (pending?.status === 'completed' && resolution.kind === 'completed' && pending.requestHash === resolution.requestHash) return;
     throw new Error('NUMBERED_REGISTRATION_PENDING_INTENT_MISSING');
   }
@@ -391,12 +411,12 @@ export const applyNumberedRegistrationResolution = (
     throw new Error('NUMBERED_REGISTRATION_RESOLUTION_IDENTITY_MISMATCH');
   }
   if (resolution.kind === 'quarantined') {
-    records!.set(pending.request.intentId, { ...structuredClone(pending), status: 'quarantined', reason: resolution.reason });
+    records.set(pending.request.intentId, { ...structuredClone(pending), status: 'quarantined', reason: resolution.reason });
     return;
   }
   if (resolution.results.length !== pending.request.entities.length) throw new Error('NUMBERED_REGISTRATION_RESULT_COUNT_MISMATCH');
   for (const [index, result] of resolution.results.entries()) {
-    const planned = pending.request.entities[index]!;
+    const planned = requirePlannedEntity(pending.request, index);
     const evidence = env.infrastructure?.certifiedRegistrationEvidence?.get(
       registrationEvidenceKey(pending.request.stackKey, result.entityId),
     );
@@ -418,7 +438,7 @@ export const applyNumberedRegistrationResolution = (
   }
   const completed: CompletedNumberedRegistration = { status: 'completed', ...structuredClone(resolution) };
   delete (completed as CompletedNumberedRegistration & { kind?: string }).kind;
-  records!.set(pending.request.intentId, completed);
+  records.set(pending.request.intentId, completed);
 };
 
 export type NumberedRegistrationResult = {
@@ -432,7 +452,7 @@ const completedResults = (
   request: NumberedRegistrationRequest,
   completed: CompletedNumberedRegistration,
 ): NumberedRegistrationResult[] => completed.results.map((result, index) => {
-  const planned = request.entities[index]!;
+  const planned = requirePlannedEntity(request, index);
   const replica = planned.localSignerId !== null
     ? [...env.state.eReplicas.values()].find(candidate =>
         candidate.entityId.toLowerCase() === result.entityId &&
@@ -444,7 +464,7 @@ const completedResults = (
   const config = replica?.state.config ?? {
     ...planned.config,
     jurisdiction: {
-      ...planned.config.jurisdiction!,
+      ...requirePlannedJurisdiction(planned),
       registrationBlock: result.registrationBlock,
     },
   };

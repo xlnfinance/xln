@@ -149,14 +149,15 @@ const createSignerKeyStore = (): SignerKeyStore => ({
   numericKeys: new Map(),
 });
 
-const getSignerKeyStore = (scope: SignerKeyScope, create = false): SignerKeyStore | null => {
+const getSignerKeyStore = (scope: SignerKeyScope): SignerKeyStore | null => {
   const key = optionalScopeKey(scope);
-  if (!key) {
-    if (create) scopeKey(scope);
-    return null;
-  }
+  return key ? signerKeyStores.get(key) ?? null : null;
+};
+
+const ensureSignerKeyStore = (scope: SignerKeyScope): SignerKeyStore => {
+  const key = scopeKey(scope);
   const existing = signerKeyStores.get(key);
-  if (existing || !create) return existing ?? null;
+  if (existing) return existing;
   const created = createSignerKeyStore();
   signerKeyStores.set(key, created);
   return created;
@@ -191,7 +192,7 @@ const parseSignerIndex = (signerId: string): number | null => {
 
 const resolveMnemonic = (seed: Uint8Array | string): string => {
   ensureGlobalBuffer();
-  const store = getSignerKeyStore(seed, true)!;
+  const store = ensureSignerKeyStore(seed);
   const seedText = toSeedText(seed).trim();
   if (store.mnemonic) return store.mnemonic;
 
@@ -302,7 +303,7 @@ const getOrDeriveNumericSigner = (
   derivePrivateKey = () => deriveSignerKeySync(seed, signerId),
 ): NumericSignerKey => {
   const key = signerId.toLowerCase();
-  const store = getSignerKeyStore(seed, true)!;
+  const store = ensureSignerKeyStore(seed);
   const cached = store.numericKeys.get(key);
   if (cached) return cached;
   const privateKey = derivePrivateKey();
@@ -392,12 +393,12 @@ const getExactRegisteredSignerPrivateKey = (scope: SignerKeyScope, signerId: str
 const getExactRegisteredSignerPublicKey = (scope: SignerKeyScope, signerId: string): Uint8Array | null => {
   const key = signerId.toLowerCase();
   const store = getSignerKeyStore(scope);
-  const cachedPrivateKey = getExactRegisteredSignerPrivateKey(scope, key);
-  if (cachedPrivateKey) {
-    const cachedPublicKey = store?.publicKeys.get(key);
+  const cachedPrivateKey = store?.privateKeys.get(key);
+  if (store && cachedPrivateKey) {
+    const cachedPublicKey = store.publicKeys.get(key);
     if (cachedPublicKey) return cachedPublicKey;
     const publicKey = secp256k1.getPublicKey(cachedPrivateKey);
-    store!.publicKeys.set(key, publicKey);
+    store.publicKeys.set(key, publicKey);
     return publicKey;
   }
   return null;
@@ -406,12 +407,12 @@ const getExactRegisteredSignerPublicKey = (scope: SignerKeyScope, signerId: stri
 const getExactRegisteredSignerAddress = (scope: SignerKeyScope, signerId: string): string | null => {
   const key = signerId.toLowerCase();
   const store = getSignerKeyStore(scope);
-  const cachedPrivateKey = getExactRegisteredSignerPrivateKey(scope, key);
-  if (!cachedPrivateKey) return null;
-  const cachedAddress = store?.addresses.get(key);
+  const cachedPrivateKey = store?.privateKeys.get(key);
+  if (!store || !cachedPrivateKey) return null;
+  const cachedAddress = store.addresses.get(key);
   if (cachedAddress) return cachedAddress;
   const address = privateKeyToAddress(cachedPrivateKey);
-  store!.addresses.set(key, address);
+  store.addresses.set(key, address);
   return address;
 };
 
@@ -498,7 +499,7 @@ export function registerSignerKey(scope: SignerKeyScope, signerId: string, priva
     throw new Error(`SIGNER_ID_NOT_EOA: signerId=${key}`);
   }
   assertSignerKeyMatchesId(key, privateKey, 'registerSignerKey');
-  const store = getSignerKeyStore(scope, true)!;
+  const store = ensureSignerKeyStore(scope);
   const existing = store.privateKeys.get(key);
   if (existing && !equalBytes(existing, privateKey)) {
     const currentAddress = privateKeyToAddress(existing);
@@ -654,16 +655,19 @@ export function recoverDigestSignerAddress(digestHex: string, signatureHex: stri
     return null;
   }
   const bytes = Buffer.from(signatureHex.slice(2), 'hex');
+  const sHighByte = bytes[32];
+  if (sHighByte === undefined) return null;
   let recovery: number;
   if (bytes.length === 64) {
     // EIP-2098 compact form: yParity lives in the top bit of s.
-    recovery = bytes[32]! >> 7;
-    bytes[32]! &= 0x7f;
+    recovery = sHighByte >> 7;
+    bytes[32] = sHighByte & 0x7f;
   } else {
-    recovery = bytes[64]!;
-    if (recovery === 27 || recovery === 28) recovery -= 27;
+    const vByte = bytes[64];
+    if (vByte === undefined) return null;
+    recovery = vByte === 27 || vByte === 28 ? vByte - 27 : vByte;
     if (recovery !== 0 && recovery !== 1) return null;
-    if ((bytes[32]! & 0x80) !== 0) return null;
+    if ((sHighByte & 0x80) !== 0) return null;
   }
   return recoverAddressFromDigestSignature(Buffer.from(digestHex.slice(2), 'hex'), bytes.subarray(0, 64), recovery);
 }

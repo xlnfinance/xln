@@ -8,7 +8,7 @@ import { assertEntityRegistryActionJTxBinding } from '../../../entity/entity-reg
 import type { JTx } from '../../../types/jurisdiction-runtime';
 import type { BrowserVMProvider } from './browservm-provider';
 import type { JAdapter, JAdapterAddresses, JBatchReceipt, JEvent, JSubmitResult } from '../types';
-import { makeJAdapterFailureResult } from '../kernel/failure';
+import { makeJAdapterFailureResult } from '../../../protocol/errors/j-adapter-failure';
 import { submitDebtEnforcement, submitMint } from '../rpc/write/rpc-submit-basic';
 import { hashBoardProposalHankoPayload } from '../../../hanko/onchain-domain';
 

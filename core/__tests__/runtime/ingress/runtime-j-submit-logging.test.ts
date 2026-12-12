@@ -7,7 +7,7 @@ import { initialEvmFeeLimits } from '../../../runtime/j-submit/evm/evm-fee-autho
 import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-envelope';
 import { submitRuntimeJOutbox } from '../../../runtime/j-submit/j-submit';
 import { broadcastPreparedRpcTransaction } from '../../../jurisdiction/adapter/rpc/write/prepared/prepared-broadcast';
-import { makeJAdapterFailureResult } from '../../../jurisdiction/adapter/kernel/failure';
+import { makeJAdapterFailureResult } from '../../../protocol/errors/j-adapter-failure';
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import type { RuntimeTx } from '../../../runtime/types';
 import type { JTx } from '../../../types/jurisdiction-runtime';

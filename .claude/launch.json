@@ -50,6 +50,14 @@
         "127.0.0.1"
       ],
       "port": 8123
+    },
+    {
+      "name": "film",
+      "runtimeExecutable": "bun",
+      "runtimeArgs": [
+        "design/film/tools/serve.mjs"
+      ],
+      "port": 4780
     }
   ]
 }

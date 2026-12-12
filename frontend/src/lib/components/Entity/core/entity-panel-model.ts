@@ -151,6 +151,7 @@ function activeEntityProjectionReplica(activeEntity: RuntimeProjectionActiveEnti
     config: core.config,
     entityEncryptionPublicKey: core.entityEncryptionPublicKey,
     reserves: core.reserves,
+    debtTotals: core.debtTotals,
     accounts,
     lastFinalizedJHeight: core.lastFinalizedJHeight,
     profile: core.profile,

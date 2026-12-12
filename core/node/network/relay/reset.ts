@@ -42,4 +42,5 @@ export const closeRelayClientsForReset = (
       `RELAY_RESET_CLIENT_CLOSE_FAILED:${failures.map(({ runtimeId }) => runtimeId).join(',')}`,
     );
   }
+  store.missedRelayTargets.clear();
 };

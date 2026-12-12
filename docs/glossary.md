@@ -1,98 +1,59 @@
-# xln canonical glossary
+# xln and UFT glossary
 
-This is the single vocabulary index for xln. It defines names, not new safety
-rules. Normative TypeScript and state-machine safety remains in
-[fints.md](fints.md); production execution invariants remain in
-[runtime.md](runtime.md).
+[← Index](readme.md) | [Prev: RJEA Cascade](core/rjea-architecture.md)
 
-## Runtime → Entity → Account
+Vocabulary reference for Unified Financial Theory (UFT) and the xln engine. TypeScript safety rules live in [fints.md](fints.md); runtime invariants live in [runtime/overview.md](runtime/overview.md).
 
-| Layer | Live replica | Committed state | Input | Transaction | Frame |
-|---|---|---|---|---|---|
-| Runtime | `RuntimeReplica` | `RuntimeState` | `RuntimeInput` | `RuntimeTx` | `RuntimeFrame` |
-| Entity | `EntityReplica` | `EntityState` | `EntityInput` | `EntityTx` | `EntityFrame` |
-| Account | `AccountReplica` | `AccountState` | `AccountInput` | `AccountTx` | `AccountFrame` |
+---
 
-- **Replica** is the current live machine value. It includes committed state
-  plus transient execution data required by future inputs.
-- **State** is deterministic committed data owned by that layer.
-- **Input** controls one transition of that layer and may contain its
-  transactions and consensus evidence.
-- **Transaction** requests a state change inside its owning layer.
-- **Frame** is the committed result/boundary of a transition. `frame` is not a
-  generic synonym for an input, transaction, proposal, batch or network row.
-- **Output** returns from a child machine to its parent. Only Runtime converts a
-  WAL-committed ordered outbox into external effects.
+## Part I — Financial ontology (`J / E / A`)
 
-## Account consensus
+### Term mapping (`TradFi ↔ DeFi ↔ UFT`)
 
-- **Proposal** is a candidate `AccountFrame` sent to the counterparty for
-  bilateral acceptance. A proposal is not itself a frame input type.
-- **ACK** accepts the exact preceding proposal identified by its Account-frame
-  height and hash.
-- **`ack`** is an `AccountInput` carrying only an ACK.
-- **`ack_frame`** is the only proposal-carrying `AccountInput` and is the
-  superset form. When it carries an ACK, Account applies the ACK before the new
-  proposal in the same transition.
-- A standalone `AccountInput.kind = "frame"` is non-canonical and forbidden.
-- **Wire tag / discriminator** is an internal binary-codec value, not a product
-  concept or execution phase. The compact proposal/ACK wire has exactly two:
-  tag `0` is `ack_frame` with an optional ACK; tag `1` is `ack`.
-- **Hanko** is validator-quorum evidence over exact canonical bytes. It is not
-  transport acknowledgement, delivery metadata or a second state root.
-- **Account proposal work** is the final sharded Stage-3 row
-  `{ accountId, accountTxs, forceAck }`. `forceAck` is transient: accepted or
-  duplicate inbound proposals set it, the default is false, and it is never
-  stored or committed. The Account worker alone reconstructs the exact ACK
-  height/hash, frame Hanko and optional dispute proof from resident state.
+| Traditional finance | Crypto / DeFi | UFT term | Definition |
+|---|---|---|---|
+| Central bank + RTGS + CSD + court | L1 blockchain / rollup | Jurisdiction (J) | Asset registry, custody, net settlement, and dispute court (`Depository`, `Court`, `EntityRegistry`, `ClauseEvaluator`) |
+| Individual, firm, bank, broker, CCP | EOA, multisig, DAO, pool | Entity (E) | Economic principal with internal authority (Hanko), J-reserves, risk policy, and Books |
+| Corporate seal, board resolution | ECDSA signature, account abstraction | Hanko | Recursive weighted quorum witness proving an Entity authorized specific bytes ([hanko.md](architecture/hanko.md)) |
+| Directors / voting Class A / economic Class B | Governance token / LP share | Board / Control / Dividend | Executive quorum (`Board`), fixed-supply governance shares (`Control`), and fixed-supply economic shares (`Dividend`) ([contracts.md §3](architecture/contracts.md#3-corporate-governance-board-control-dividend)) |
+| Deposit, nostro/vostro, margin account | Payment/state channel, escrow | Account (A) | Bilateral signed contract between two Entities (`Left < Right`) governed by `−L_L ≤ Δ ≤ C + L_R` |
+| Central-bank reserve balance | Direct vault balance | J-Reserve | Direct asset balance in `Depository._reserves`, spendable net of `debtOutstanding` for that token |
+| Initial margin / two-party escrow | Locked channel collateral | Collateral ($C$) | Two-party custody locked in J backing the secured Account interval `[0, C]` |
+| Credit line, overdraft | *(absent in channels; opaque in CEXs)* | Credit Limit ($L_L, L_R$) | Maximum unsecured counterparty exposure accepted off-chain ($L_L$: Right lends to Left; $L_R$: Left lends to Right) |
+| Judgment lien / bankruptcy claim | *(socialized loss / slashing)* | Enforceable Debt | Unpaid same-token shortfall recorded in `Depository._debts` FIFO queue and swept before subsequent outflows |
+| Contract covenant, letter of credit, repo | "Smart contract", HTLC | Clause | Stateless conditional $\Delta$ term inside an Account, evaluated by `ClauseEvaluator.sol` only on dispute |
+| Core banking engine, matching book | Router, AMM pool, lending pool | Book | Entity-owned Paybook, Orderbook, or Lendbook coordinating Clauses across Accounts |
 
-## Entity financial sections
+### Financial primitives
 
-- **Paybook** is the only Entity-owned payment lifecycle, keyed by canonical
-  `hashlock`. `lockBook`, `htlcRoutes` and payment projections are not separate
-  canonical modules.
-- **Orderbook** is the only Entity-owned representation of resting offers,
-  price levels and matching state. One trading pair is one sequential
-  price-time domain.
-- **Crontab** owns deterministic scheduled work indexed by Runtime-frame time.
-  It never uses wall-clock time or a full per-frame scan.
-- **Account** remains the sole financial authority for bilateral balances,
-  credit, locks, pending proposals, committed history and disputes. Entity
-  sections emit `AccountTx`; they do not reproduce Account arithmetic.
+- RCPAN (Reserve–Credit Provable Account Network): bilateral Account protocol governed by the Reserve–Credit Bound $-L_L \le \Delta \le C + L_R$ ([invariant.md](core/invariant.md)).
+- `HashLadder`: single-shot base-16 nibble commitment (`fullHash` + `partialRoot`) used by cross-jurisdiction Pull Clauses to prove a `uint16` fill ratio across two Jurisdictions ([hashladder-registry-spec.md](hashladder-registry-spec.md)).
+- `R2C` (`ReserveToCollateral`) and `C2R` (`CollateralToReserve`): `Depository` transfers between an Entity's J-reserve and an Account's 2-of-2 collateral $C$ (`R2C` is unilateral; `C2R` is co-signed).
+- `BatchScratch`: per-token intra-batch netting ledger in `Depository.processBatch` allowing temporary intra-batch reserve deficits when `debtOutstanding == 0` provided net deficit closes at zero ([contracts.md §2.1](architecture/contracts.md#21-processbatch-execution-order)).
+- `ProofBody`: co-signed Account state payload (`nonce`, sorted `tokenIds`, `offdeltas`, `TransformerClause` groups, response windows) submitted to `Court.sol` during a dispute.
+- Watchtower: delegated service authorized to submit `watchtowerStartDispute` or `watchtowerCounterDispute` on J for an offline user without withdrawal custody ([recovery-watchtower-protocol.md](recovery-watchtower-protocol.md)).
+- MML (Roman numeral for 2050): the 2050 mission and `MML edges` value-weighted proxy defined in [intro.md §3](intro.md#3-mission-mml) and [xln1000.md](xln1000.md).
 
-## Execution and durability
+---
 
-- **Logical shard** is a canonical state partition independent of worker
-  count. **Worker** is a physical CPU execution lane assigned logical shards.
-- **Shared worker pool** is the one long-lived pool used across Account,
-  Paybook, Orderbook and Crontab stages. It is not an actor system.
-- **JOIN** is a dependency barrier between the three Runtime-frame stages; it
-  is not another protocol round.
-- **WAL** is Runtime's ordered durability authority together with the canonical
-  checkpoint/state database.
-- **Outbox** is the flat ordered external output of one sealed Runtime frame.
-  It is published only after that frame is durable.
+## Part II — Engine consensus, shards, and type rules
 
-## Mission and measurement
+For the `Runtime / Entity / Account / Jurisdiction` layer matrix (`*Replica`, `*State`, `*Input`, `*Tx`, `*Frame`, `*Output`) and nested input cascade, see [rjea-architecture.md](core/rjea-architecture.md#vocabulary).
 
-- **MML** is the mission: by 2050, make the accounts supporting 51% of world value
-  provable and capable of dispute on underlying programmable J-machines. The
-  canonical statement is [intro.md](intro.md#mission).
-- **MML counting rule:** only obligations between unaffiliated Entities count. A
-  hub-routed payment counts once, on the commercial edge; hub hops, operators,
-  market makers, affiliated transfers and test entities never count.
-- **MML is not** payment turnover, TPS, account count, deposits or credit limits.
-  The world-value attribution method is not yet specified.
-- **MML edges** is the XLN-1000 `M` axis, the current measurable proxy: USD-days
-  of outstanding |Δ| between unaffiliated Entities on a public J, secured ×1 and
-  unsecured ×0.5. Formula: [xln1000.md](xln1000.md); ledger:
-  [evidence/mml/unaffiliated-edges.json](evidence/mml/unaffiliated-edges.json).
+### Account wire and scheduling terms
 
-## Forbidden synonyms
+- Proposal: candidate `AccountFrame` sent to the counterparty for bilateral signing.
+- ACK: acceptance of the preceding proposal identified by Account-frame height and hash.
+- `ack`: `AccountInput` carrying only an ACK (wire tag `1`).
+- `ack_frame`: proposal-carrying `AccountInput` (wire tag `0`); applies an optional ACK first, then the new proposal.
+- Account proposal work: Stage-3 sharded worker request (`TsAccountWorkerBatchRequest.proposals` alongside `txs` in `core/runtime/workers/account/protocol.ts`).
+- Paybook / Orderbook / Lendbook: Entity engines in `core/books/{pay,swap,lend}/` coupling bilateral Clauses across Accounts ([clauses-and-books.md §3](core/clauses-and-books.md#3-entity-books)).
+- Crontab: deterministic scheduled work indexed by controlled Runtime-frame timestamp.
+- Logical shard: deterministic state partition (`4,096` Account shards) independent of CPU worker count; `Worker` is an execution thread in the shared pool; `JOIN` is the stage barrier ([parallel.md](parallel.md)).
+- WAL: ordered write-ahead log paired with the path-keyed checkpoint database ([wal.md](wal.md)).
 
-- Do not use `channel`, `wave`, `round`, `receipt`, `delivery sequence` or
-  `projection` as new names for canonical Runtime/Entity/Account values.
-- `peer` may describe a transport counterparty only. It is never part of the
-  canonical name `AccountInput`.
-- Directional words such as inbound/outbound may describe movement at a
-  boundary, but they never replace the canonical value name.
+### Forbidden type synonyms
+
+- Never introduce `channel`, `wave`, `round`, `receipt`, `delivery sequence`, or `projection` as names for Runtime, Entity, or Account state types.
+- Use `counterparty` for the other Entity in an Account; reserve `peer` for transport connections, and never place `peer` in `AccountInput` type or field names.
+- `inbound` and `outbound` may describe payment or message direction in prose, never replace Runtime, Entity, or Account type names.

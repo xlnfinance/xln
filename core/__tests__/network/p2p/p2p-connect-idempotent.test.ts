@@ -3,7 +3,7 @@ import { Wallet, getBytes } from 'ethers';
 
 import { RuntimeP2P } from '../../../node/network/p2p/p2p';
 import { createEmptyEnv } from '../../../runtime';
-import { createJurisdictionGossipAnnouncement } from '../../../jurisdiction/gossip/announcement';
+import { createJurisdictionGossipAnnouncement } from '../../../protocol/gossip-announcement';
 
 type FakeRelayClient = {
   isOpen: () => boolean;

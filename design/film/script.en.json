@@ -88,7 +88,7 @@
         {
           "id": "3.1",
           "onscreen": "",
-          "vo": "Now, nine pages. In October 2008 a paper proposed a book with no keeper. It launched in 2009 as Bitcoin. Thousands of computers check every line. It is the first replicated jurisdiction machine. But turn the picture around: it is still a jurisdiction machine."
+          "vo": "October 2008. A nine-page paper proposed a book with no keeper. It launched in 2009 as Bitcoin. Thousands of computers check every line. It is the first replicated jurisdiction machine. But turn the picture around: it is still a jurisdiction machine."
         },
         {
           "id": "3.2",
@@ -110,7 +110,7 @@
         {
           "id": "4.1",
           "onscreen": "",
-          "vo": "Now the man with the stick. Nine hundred years ago, England cut a debt as notches on a stick and split it lengthwise, a piece for each side. Shave your piece, and it no longer matches theirs. Both sides walked home holding the debt. In 2024, you walked home with a screenshot."
+          "vo": "Nine hundred years ago, England recorded a debt by cutting notches across a stick, then splitting it down the middle. The lender took one half, the debtor the other. Shave a notch off your half, and it no longer fits theirs. Neither side could rewrite the debt alone. In 2024, you walked home with a screenshot."
         },
         {
           "id": "4.2",
@@ -146,12 +146,12 @@
         {
           "id": "5.1",
           "onscreen": "",
-          "vo": "xln builds that machine. It runs today on a test network. Three moments, in one place. From the stick: two signatures under every number. From the nine pages: your twelve thousand, locked as collateral. From the bank: credit at each end, starting at zero. The parts are old. xln puts all three in one account."
+          "vo": "xln builds that machine. It runs today on a test network. Three ideas, in one place. From the stick: two signatures under every number. From the blockchain: your twelve thousand, locked as collateral. From the bank: credit at each end, starting at zero. The parts are old. xln puts all three in one account."
         },
         {
           "id": "5.2",
           "onscreen": "",
-          "vo": "Now the paycheck. Here you set the limit first: the exchange may owe you two thousand, not a dollar more. Your salary arrives. The payment reaches the edge, and keeps going, into credit. It lands. The exchange signed the debt."
+          "vo": "Payday again. Here you set the limit first: the exchange may owe you two thousand, not a dollar more. Your salary arrives. The payment reaches the edge, and keeps going, into credit. It lands. The exchange signed the debt."
         },
         {
           "id": "5.2b",
@@ -167,7 +167,7 @@
         {
           "id": "5.4",
           "onscreen": "",
-          "vo": "Now go back to the button. Once more, the exchange goes silent. Same button, same nothing. This time, by design, your app carries your signed copy to the blockchain. The exchange gets a fixed window to answer. Last time, you waited eight months. This time: a day. Silence. The contract settles, and your locked twelve thousand comes back."
+          "vo": "Back to the button. Once more, the exchange goes silent. Same button, same nothing. This time, by design, your app carries your signed copy to the blockchain. The exchange gets a fixed window to answer. Last time, you waited eight months. This time: a day. Silence. The contract settles, and your locked twelve thousand comes back."
         },
         {
           "id": "5.5",
@@ -183,7 +183,7 @@
         {
           "id": "6.2",
           "onscreen": "",
-          "vo": "The stick, the nine pages and the bank were never three stories. They were one account, waiting to be assembled. After FTX, exchanges began publishing proof of what they hold. The other half is proof of what they owe: a keeper who knows the number can sign it. One who will not sign has told you something too. That is how it spreads: one account at a time. Start with yours.",
+          "vo": "The stick, the blockchain and the bank were never three stories. They were one account, waiting to be assembled. After FTX, exchanges began publishing proof of what they hold. The other half is proof of what they owe: a keeper who knows the number can sign it. One who will not sign has told you something too. That is how it spreads: one account at a time. Start with yours.",
           "hold": 1.4
         },
         {

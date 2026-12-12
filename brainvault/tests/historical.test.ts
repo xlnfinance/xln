@@ -1,5 +1,14 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
+import {
+  bytesToHex,
+  combineShards,
+  createShardSalt,
+  deriveEthereumAddress,
+  deriveKey,
+  deriveShard,
+  entropyToMnemonic,
+} from '../src/core/index.ts';
 
 const PACKAGE_ROOT = join(import.meta.dir, '..');
 type History = Readonly<{
@@ -12,7 +21,7 @@ type History = Readonly<{
   }>;
 }>;
 
-test('every archived V1 package retains its immutable hash and frozen vectors', async () => {
+test('every archived V1 package retains its immutable hash and reproduces live V1 wallet bytes', async () => {
   const history = await Bun.file(`${PACKAGE_ROOT}/tests/data/historical-v1.json`).json() as History;
   expect(history.format).toBe('brainvault-historical-v1/1');
   for (const release of history.releases) {
@@ -28,6 +37,7 @@ test('every archived V1 package retains its immutable hash and frozen vectors', 
       expect(path.startsWith('/')).toBe(false);
       expect(path.split('/')).not.toContain('..');
     }
+    let archivedCoreTest = '';
     for (const [artifact, expected] of Object.entries(release.artifacts)) {
       expect(paths).toContain(artifact);
       const extracted = Bun.spawnSync({
@@ -36,6 +46,25 @@ test('every archived V1 package retains its immutable hash and frozen vectors', 
       expect(extracted.exitCode).toBe(0);
       const digest = new Bun.CryptoHasher('sha256').update(extracted.stdout).digest('hex');
       expect(digest).toBe(expected);
+      if (artifact === 'package/core.test.ts') archivedCoreTest = extracted.stdout.toString('utf8');
+    }
+    // Cross-check the archived 2.0.0 Alice wallet vector against the live V1 core.
+    const rootMatch = archivedCoreTest.match(/masterKey:\s*'([0-9a-f]{64})'/);
+    const addrMatch = archivedCoreTest.match(/ethAddr:\s*'(0x[0-9a-fA-F]{40})'/);
+    expect(rootMatch).not.toBeNull();
+    expect(addrMatch).not.toBeNull();
+    const salt = await createShardSalt('alice', 0, 1);
+    const shard = await deriveShard('secret123456', salt);
+    const liveRoot = await combineShards([shard], 1);
+    const liveEntropy = await deriveKey(liveRoot, 'bip39/entropy/v1.0', 32);
+    try {
+      expect(bytesToHex(liveRoot)).toBe(rootMatch![1]);
+      const liveMnemonic = await entropyToMnemonic(liveEntropy);
+      expect(await deriveEthereumAddress(liveMnemonic, '')).toBe(addrMatch![1]);
+    } finally {
+      shard.fill(0);
+      liveRoot.fill(0);
+      liveEntropy.fill(0);
     }
   }
 }, 28_000);

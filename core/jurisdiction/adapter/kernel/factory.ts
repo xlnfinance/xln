@@ -2,11 +2,12 @@ import { ethers } from 'ethers';
 
 import { normalizeLoopbackUrl } from '../../../support/net/loopback-url';
 import { createBrowserVMAdapter } from '../browservm/browservm';
-import { TRON_CHAIN_IDS, sponsorsWithPublicDevKey } from '../chain-ids';
+import { DEV_CHAIN_IDS, TRON_CHAIN_IDS, sponsorsWithPublicDevKey } from '../chain-ids';
 import { createRpcAdapter } from '../rpc/rpc-adapter';
 import type { JAdapter, JAdapterConfig } from '../types';
 
 const DEFAULT_RPC_POLLING_INTERVAL_MS = 1_000;
+const DEV_RPC_POLLING_INTERVAL_MS = 100;
 
 /** External RPC lifetime only; no observation becomes committed J state here. */
 class XlnJsonRpcProvider extends ethers.JsonRpcProvider {
@@ -74,10 +75,11 @@ const xlnJsonRpcProviderOptions = (network?: ethers.Networkish): ethers.JsonRpcA
 export const createXlnJsonRpcProvider = (rpcUrl: string, network?: ethers.Networkish): ethers.JsonRpcProvider =>
   new XlnJsonRpcProvider(rpcUrl, network, xlnJsonRpcProviderOptions(network));
 
-const configureRpcPolling = (provider: ethers.JsonRpcProvider): void => {
+const configureRpcPolling = (provider: ethers.JsonRpcProvider, chainId: number): void => {
   const configuredInterval =
     typeof process !== 'undefined' && process.env ? process.env['XLN_RPC_POLLING_INTERVAL_MS'] : undefined;
-  const rawInterval = Number(configuredInterval ?? DEFAULT_RPC_POLLING_INTERVAL_MS);
+  const defaultInterval = DEV_CHAIN_IDS.has(chainId) ? DEV_RPC_POLLING_INTERVAL_MS : DEFAULT_RPC_POLLING_INTERVAL_MS;
+  const rawInterval = Number(configuredInterval ?? defaultInterval);
   if (!Number.isFinite(rawInterval) || rawInterval <= 0) return;
   provider.pollingInterval = Math.floor(rawInterval);
 };
@@ -130,7 +132,7 @@ const createNetworkAdapter = async (config: JAdapterConfig, privateKey: string |
   // host here disconnects the observed receipt source from the committed J RPC.
   const rpcUrl = config.mode === 'tron' ? config.rpcUrl : normalizeLoopbackUrl(config.rpcUrl);
   const provider = createXlnJsonRpcProvider(rpcUrl, config.chainId);
-  configureRpcPolling(provider);
+  configureRpcPolling(provider, config.chainId);
   const tronApiKey = config.mode === 'tron' ? config.tronApiKey || process.env['TRONGRID_API_KEY'] : undefined;
   const signer =
     config.mode === 'tron' && privateKey

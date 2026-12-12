@@ -4,7 +4,7 @@ import { ethers } from 'ethers';
 
 import { prepareSignedBatch } from '../../../../hanko/batch';
 import { decodeJBatch, type JBatch } from '../../../machine/batch';
-import { parseReceiptLogsToJEvents } from '../../j-event-log-decoder';
+import { parseReceiptLogsToJEvents } from '../../../machine/events/log-decoder';
 import { DEV_CHAIN_IDS } from '../../chain-ids';
 import {
   resolveProcessBatchGasLimit,

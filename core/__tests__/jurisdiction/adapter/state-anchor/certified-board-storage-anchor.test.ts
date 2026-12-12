@@ -10,7 +10,7 @@ import { hashBoardProposalHankoPayload } from '../../../../hanko/onchain-domain'
 import { createJAdapter, createXlnJsonRpcProvider } from '../../../../jurisdiction/adapter';
 import type { JAdapter } from '../../../../jurisdiction/adapter/types';
 import { rawEventToJEvents } from '../../../../jurisdiction/adapter/events/j-event-payloads';
-import { decodeJEventLog } from '../../../../jurisdiction/adapter/j-event-log-decoder';
+import { decodeJEventLog } from '../../../../jurisdiction/machine/events/log-decoder';
 import {
   assertCertifiedBoardRegistryMatchesAnchor,
   readCertifiedBoardAnchor,

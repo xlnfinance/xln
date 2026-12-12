@@ -138,7 +138,8 @@ export const takeBroadcastBatch = (current: JBatch, nowSec: number): {
 };
 
 const prepareBroadcast = (
-  state: EntityState,
+  jBatchState: NonNullable<EntityState['jBatchState']>,
+  timestamp: number,
   batch: JBatch,
   entityTx: Extract<EntityTx, { type: 'j_broadcast' }>,
   entityId: string,
@@ -148,13 +149,13 @@ const prepareBroadcast = (
   const depositoryAddress = requireUsableContractAddress('depository', jurisdiction.depositoryAddress);
   requireUsableContractAddress('entity_registry', jurisdiction.entityRegistryAddress);
   const chainId = BigInt(jurisdiction.chainId ?? 0);
-  const nextNonce = BigInt(state.jBatchState!.entityNonce ?? 0) + 1n;
+  const nextNonce = BigInt(jBatchState.entityNonce ?? 0) + 1n;
   assertJBatchWithinContractLimits(batch, 'j_broadcast');
   const encodedBatch = encodeJBatch(batch);
   const batchHash = computeBatchHankoHash(chainId, depositoryAddress, entityId, encodedBatch, nextNonce);
   const batchSize = batchOpCount(batch);
   const opCount = batchSize;
-  const batchGeneration = state.jBatchState!.broadcastCount + 1;
+  const batchGeneration = jBatchState.broadcastCount + 1;
   const jTx: JTx = {
     type: 'batch',
     entityId,
@@ -168,7 +169,7 @@ const prepareBroadcast = (
       batchSize,
       signerId,
     },
-    timestamp: state.timestamp,
+    timestamp,
   };
   jBatchActionLog.debug('broadcast.submit', {
     entity: shortId(entityId),
@@ -182,14 +183,15 @@ const prepareBroadcast = (
 };
 
 const commitBroadcast = (
-  state: EntityState,
+  jBatchState: NonNullable<EntityState['jBatchState']>,
+  timestamp: number,
   entityTx: Extract<EntityTx, { type: 'j_broadcast' }>,
   prepared: PreparedBroadcast,
   selected: JBatch,
   remainder: JBatch,
   fromRecovery: boolean,
 ): void => {
-  state.jBatchState!.sentBatch = {
+  jBatchState.sentBatch = {
     batch: cloneJBatch(selected),
     batchHash: prepared.batchHash,
     encodedBatch: prepared.encodedBatch,
@@ -197,32 +199,32 @@ const commitBroadcast = (
       prepared.nextNonce,
       'J_BROADCAST_ENTITY_NONCE_INVALID',
     ),
-    firstSubmittedAt: state.timestamp,
+    firstSubmittedAt: timestamp,
     lastSubmittedAt: 0,
     submitAttempts: 0,
     ...(entityTx.data?.feeOverrides ? { feeOverrides: { ...entityTx.data.feeOverrides } } : {}),
   };
   if (fromRecovery) {
-    const queue = state.jBatchState!.recoveryBatches ?? [];
+    const queue = jBatchState.recoveryBatches ?? [];
     if (isBatchEmpty(remainder)) queue.shift();
     else queue[0] = remainder;
-    if (queue.length === 0) delete state.jBatchState!.recoveryBatches;
-    else state.jBatchState!.recoveryBatches = queue;
+    if (queue.length === 0) delete jBatchState.recoveryBatches;
+    else jBatchState.recoveryBatches = queue;
   } else {
-    state.jBatchState!.batch = remainder;
+    jBatchState.batch = remainder;
   }
   // Registration-priority submission may park any unrelated operation, not
   // only a finalization. The exact ACK must therefore continue whenever the
   // selected batch left a non-empty remainder; keying this latch to one op
   // class strands valid R2R/R2C/settlement work indefinitely.
-  if (hasJBatchWork(state.jBatchState!)) {
-    state.jBatchState!.autoBroadcastDraft = true;
+  if (hasJBatchWork(jBatchState)) {
+    jBatchState.autoBroadcastDraft = true;
   } else {
-    delete state.jBatchState!.autoBroadcastDraft;
+    delete jBatchState.autoBroadcastDraft;
   }
-  state.jBatchState!.broadcastCount = prepared.batchGeneration;
-  state.jBatchState!.lastBroadcast = state.timestamp;
-  state.jBatchState!.status = 'sent';
+  jBatchState.broadcastCount = prepared.batchGeneration;
+  jBatchState.lastBroadcast = timestamp;
+  jBatchState.status = 'sent';
 };
 
 const refreshBroadcastDisputeArguments = (
@@ -299,18 +301,16 @@ export async function handleJBroadcast(
     return { newState, outputs, jOutputs };
   }
 
-  const fromRecovery = Boolean(
-    newState.jBatchState.recoveryBatches?.[0]
-    && !isBatchEmpty(newState.jBatchState.recoveryBatches[0]),
-  );
-  const sourceBatch = fromRecovery
-    ? newState.jBatchState.recoveryBatches![0]!
-    : newState.jBatchState.batch;
+  const jBatchState = newState.jBatchState;
+  const recoveryHead = jBatchState.recoveryBatches?.[0];
+  const fromRecovery = Boolean(recoveryHead && !isBatchEmpty(recoveryHead));
+  const sourceBatch = recoveryHead && fromRecovery ? recoveryHead : jBatchState.batch;
   const { selected, remainder, disputePriority } = takeBroadcastBatch(sourceBatch, Math.floor(newState.timestamp / 1000));
   if (isBatchEmpty(selected)) return { newState, outputs, jOutputs };
   refreshBroadcastDisputeArguments(selected, newState, env);
   const prepared = prepareBroadcast(
-    newState,
+    jBatchState,
+    newState.timestamp,
     selected,
     entityTx,
     entityState.entityId,
@@ -318,7 +318,7 @@ export async function handleJBroadcast(
     signerId,
   );
   jOutputs.push({ jurisdictionName: jurisdiction.name, jTxs: [prepared.jTx] });
-  commitBroadcast(newState, entityTx, prepared, selected, remainder, fromRecovery);
+  commitBroadcast(jBatchState, newState.timestamp, entityTx, prepared, selected, remainder, fromRecovery);
   // IMPORTANT: do not advance entityNonce optimistically here.
   // If network submission fails, optimistic increment causes permanent nonce desync.
   // entityNonce is advanced only when HankoBatchProcessed is observed.

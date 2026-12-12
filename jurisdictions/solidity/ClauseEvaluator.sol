@@ -47,6 +47,7 @@ contract ClauseEvaluator {
   error PullRevealRegistryUnavailable(address caller);
   error InvalidPullAmount();
   error InvalidLendingCovenant();
+  error ArgumentDecodeGasBudgetUnavailable();
 
   struct Batch {
     Payment[] payment;
@@ -288,8 +289,8 @@ contract ClauseEvaluator {
       + (mulmod(claim.principal, factor, denominator) + claim.interestRemainder) / denominator;
   }
 
-  function decodeArgumentsStrict(bytes calldata encoded) external pure returns (Arguments memory) {
-    return abi.decode(encoded, (Arguments));
+  function validateArgumentsStrict(bytes calldata encoded) external pure {
+    abi.decode(encoded, (Arguments));
   }
 
   function _emptyArguments() private pure returns (Arguments memory args) {
@@ -303,13 +304,12 @@ contract ClauseEvaluator {
       return _emptyArguments();
     }
 
-    // Dispute arguments are not trusted. They may be supplied by the party who
-    // benefits from blocking finalization, so malformed evidence must degrade
-    // to "no evidence". We deliberately use an external self-call because a
-    // direct abi.decode revert cannot be caught inside Solidity. This keeps the
-    // contract strict for signed ProofBody data and soft for adversarial args.
-    try this.decodeArgumentsStrict(encoded) returns (Arguments memory decoded) {
-      return decoded;
+    // Reject gas-starved outer calls before the EIP-150 subcall so the catch
+    // below can only fire on genuinely malformed evidence, never on OOG.
+    uint256 decodeGas = 25_000 + encoded.length * 10;
+    if (gasleft() <= decodeGas + 50_000) revert ArgumentDecodeGasBudgetUnavailable();
+    try this.validateArgumentsStrict{gas: decodeGas}(encoded) {
+      return abi.decode(encoded, (Arguments));
     } catch {
       return _emptyArguments();
     }

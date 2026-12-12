@@ -32,7 +32,7 @@ const DEFAULT_ORDERBOOK_SUPPORTED_PAIRS = ['1/2', '1/3', '2/3'] as const;
 const DEFAULT_CUSTODY_CREDIT_WHOLE = 100_000_000_000n;
 const DEFAULT_CUSTODY_CREDIT_TOKEN_IDS = [1, 2, 3] as const;
 
-export type ControlEntitySummary = {
+export type DaemonControlEntitySummary = {
   entityId: string;
   signerId: string;
   name: string;
@@ -106,7 +106,7 @@ const decodeDirectRuntimeSession = (value: unknown): ControlDirectRuntimeSession
   };
 };
 
-const decodeControlEntitySummary = (value: unknown): ControlEntitySummary => {
+const decodeControlEntitySummary = (value: unknown): DaemonControlEntitySummary => {
   const summary = requireBoundaryRecord(value, 'CONTROL_ENTITY_SUMMARY_INVALID');
   requireExactBoundaryKeys(
     summary,
@@ -458,7 +458,7 @@ export class DaemonControlClient {
     return result;
   }
 
-  async listEntities(): Promise<ControlEntitySummary[]> {
+  async listEntities(): Promise<DaemonControlEntitySummary[]> {
     const raw = await this.get('/api/control/entities');
     const response = requireBoundaryRecord(raw, 'CONTROL_ENTITIES_RESPONSE_INVALID');
     requireExactBoundaryKeys(response, ['ok', 'runtimeId', 'entities'], [], 'CONTROL_ENTITIES_RESPONSE_FIELDS_INVALID');
@@ -699,7 +699,7 @@ export class DaemonControlClient {
     };
   }
 
-  async waitForEntity(entityId: string, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<ControlEntitySummary> {
+  async waitForEntity(entityId: string, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<DaemonControlEntitySummary> {
     const startedAt = Date.now();
     const target = entityId.toLowerCase();
     while (Date.now() - startedAt < timeoutMs) {

@@ -20,17 +20,34 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { HDNodeWallet } from 'ethers';
 import { BIP39_ENGLISH } from './bip39-english.ts';
 import { hexToBytes } from './primitives/encoding.ts';
-import { BRAINVAULT_PQ_DOMAINS, BRAINVAULT_V1 } from './primitives/spec.ts';
+import {
+  BRAINVAULT_PQ_SUITES,
+  BRAINVAULT_V1,
+  type BrainVaultPqSuite,
+} from './primitives/spec.ts';
 
 export { bytesToHex, hexToBytes } from './primitives/encoding.ts';
 export { deriveShard, deriveShardWithParams } from './primitives/kdf.ts';
 export type { BrainvaultKdfParams } from './primitives/kdf.ts';
 export {
-  BRAINVAULT_PQ_DOMAINS,
+  BRAINVAULT_PQ_SUITES,
   BRAINVAULT_V1,
+  BRAINVAULT_V1_CUSTOM_ALG_ID,
   BRAINVAULT_V1_SPEC_ID,
   createShardSalt,
+  type BrainVaultPqSuite,
 } from './primitives/spec.ts';
+export {
+  BRAINVAULT_DEFAULT_LEVEL,
+  BRAINVAULT_DEFAULT_SHARDS,
+  BRAINVAULT_LEVEL_NAMES,
+  BRAINVAULT_LEVEL_SHARDS,
+  BRAINVAULT_MIN_FUNDED_SHARDS,
+  BRAINVAULT_PRIMARY_LEVELS,
+  BRAINVAULT_WORK_PRESETS,
+  getShardCountForLevel,
+  type BrainVaultWorkPreset,
+} from './presets.ts';
 export { combineShards, combineShardsWithParams, factorForShardCount, rootDomain, rootFingerprint } from './canonical.ts';
 
 /**
@@ -87,12 +104,10 @@ export function validateInputs(name: string, passphrase: string, factor: number)
   if (passphrase.length < BRAINVAULT_V1.MIN_PASSPHRASE_LENGTH) {
     errors.push(`Passphrase must be at least ${BRAINVAULT_V1.MIN_PASSPHRASE_LENGTH} characters`);
   }
-  if (
-    !Number.isSafeInteger(factor)
-    || factor < BRAINVAULT_V1.MIN_FACTOR
-    || factor > BRAINVAULT_V1.MAX_FACTOR
-  ) {
-    errors.push(`Factor must be between ${BRAINVAULT_V1.MIN_FACTOR} and ${BRAINVAULT_V1.MAX_FACTOR}`);
+  // WHY no upper cap on factor: protocol only requires factor >= 1 here; the actual
+  // 4-byte U32BE bound is enforced on `shardCount` inside `createShardSalt()`.
+  if (!Number.isSafeInteger(factor) || factor < BRAINVAULT_V1.MIN_FACTOR) {
+    errors.push(`Factor must be at least ${BRAINVAULT_V1.MIN_FACTOR}`);
   }
 
   return { valid: errors.length === 0, errors };
@@ -120,47 +135,57 @@ export async function deriveKey(
   }
 }
 
-/**
- * Domain-separated post-quantum keygen seeds derived from the frozen 32-byte V1 root.
- * Call `wipe()` as soon as keypairs are materialized to zero secret bytes in RAM.
- */
-export interface BrainVaultPqSeeds {
-  /** 64 bytes (`d || z`) for FIPS 203 ML-KEM-768 / ML-KEM-1024. */
-  readonly mlKemSeed: Uint8Array;
-  /** 32 bytes (`xi`) for FIPS 204 ML-DSA-44 / ML-DSA-65 / ML-DSA-87. */
-  readonly mlDsaSeed: Uint8Array;
-  /** 48 bytes for Falcon / FN-DSA-512 (EIP-8052 & TRON PQ1). */
-  readonly fnDsaSeed: Uint8Array;
-  /** 96 bytes (`SK.seed || SK.prf || PK.seed`) for FIPS 205 SLH-DSA. */
-  readonly slhDsaSeed: Uint8Array;
-  wipe(): void;
-}
+export type BrainVaultPqSeedOptions = Readonly<{
+  suite: BrainVaultPqSuite;
+  account?: number;
+  epoch?: number;
+}>;
 
 /**
- * Derive post-quantum keygen seeds directly from the 256-bit BrainVault V1 root.
- * Preserves V1 recovery: the same (name + passphrase + shards) reproduces both
- * today's 24-word BIP-39 wallet and future PQ identities without a second secret.
+ * Derive one domain-separated post-quantum keygen seed directly from the frozen
+ * 256-bit BrainVault V1 root using BLAKE3 derive_key mode.
+ *
+ * WHY AND HOW THIS WORKS:
+ * - Output is raw keygen seed bytes (32B for ML-DSA xi, 64B for ML-KEM d||z,
+ *   48/72/96B for SLH-DSA). Users NEVER print or back up PQ seeds separately:
+ *   the same BrainVault name + passphrase + shards deterministically reproduce
+ *   both the 24-word classical wallet and every PQ identity.
+ * - Security boundary: PQ seeds derive from `root` (not `entropy24`), so exporting
+ *   the 24-word BIP-39 wallet to a classical third-party wallet never leaks PQ
+ *   identities. Future XLN PQ signing simply passes `root` into `derivePqSeed()`.
  */
-export async function derivePqSeeds(rootKey: Uint8Array): Promise<BrainVaultPqSeeds> {
+export async function derivePqSeed(
+  rootKey: Uint8Array,
+  options: BrainVaultPqSeedOptions,
+): Promise<Uint8Array> {
   if (!(rootKey instanceof Uint8Array) || rootKey.length !== 32) {
     throw new Error(`BRAINVAULT_ROOT_LENGTH_INVALID:${rootKey?.length ?? 'not-bytes'}`);
   }
-  const mlKemSeed = await deriveKey(rootKey, BRAINVAULT_PQ_DOMAINS.ML_KEM, 64);
-  const mlDsaSeed = await deriveKey(rootKey, BRAINVAULT_PQ_DOMAINS.ML_DSA, 32);
-  const fnDsaSeed = await deriveKey(rootKey, BRAINVAULT_PQ_DOMAINS.FN_DSA, 48);
-  const slhDsaSeed = await deriveKey(rootKey, BRAINVAULT_PQ_DOMAINS.SLH_DSA, 96);
-  return {
-    mlKemSeed,
-    mlDsaSeed,
-    fnDsaSeed,
-    slhDsaSeed,
-    wipe() {
-      mlKemSeed.fill(0);
-      mlDsaSeed.fill(0);
-      fnDsaSeed.fill(0);
-      slhDsaSeed.fill(0);
-    },
-  };
+  const suite = options?.suite;
+  if (typeof suite !== 'string' || !Object.prototype.hasOwnProperty.call(BRAINVAULT_PQ_SUITES, suite)) {
+    throw new Error(`BRAINVAULT_PQ_SUITE_INVALID:${String(suite)}`);
+  }
+  const account = options.account ?? 0;
+  const epoch = options.epoch ?? 0;
+  if (!Number.isSafeInteger(account) || account < 0 || account > 0xffff_ffff) {
+    throw new Error(`BRAINVAULT_PQ_ACCOUNT_INVALID:${String(account)}`);
+  }
+  if (!Number.isSafeInteger(epoch) || epoch < 0 || epoch > 0xffff_ffff) {
+    throw new Error(`BRAINVAULT_PQ_EPOCH_INVALID:${String(epoch)}`);
+  }
+  const seedLength = BRAINVAULT_PQ_SUITES[suite];
+  const context = new TextEncoder().encode(`brainvault/pq/v1.0|${suite}|len=${seedLength}`);
+  const material = new Uint8Array(40);
+  material.set(rootKey, 0);
+  const view = new DataView(material.buffer);
+  view.setUint32(32, account, false);
+  view.setUint32(36, epoch, false);
+  try {
+    return blake3(material, { context, dkLen: seedLength });
+  } finally {
+    material.fill(0);
+    context.fill(0);
+  }
 }
 
 /**
@@ -268,54 +293,87 @@ export async function deriveEthereumAddressMatrix(
   return { standard, ledgerLive };
 }
 
+const SITE_PASSWORD_LOWERS = 'abcdefghijklmnopqrstuvwxyz';
+const SITE_PASSWORD_UPPERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const SITE_PASSWORD_DIGITS = '0123456789';
+const SITE_PASSWORD_SPECIALS = '!@#$%^&*()-_=+[]{}:,./?';
+const SITE_PASSWORD_ALPHABET =
+  SITE_PASSWORD_LOWERS + SITE_PASSWORD_UPPERS + SITE_PASSWORD_DIGITS + SITE_PASSWORD_SPECIALS;
+const SITE_PASSWORD_REJECTION_LIMIT = Math.floor(256 / SITE_PASSWORD_ALPHABET.length) * SITE_PASSWORD_ALPHABET.length;
+const SITE_PASSWORD_CONTROL = /\p{Cc}/u;
+
 /**
- * Derive site-specific password for password manager
+ * Derive a deterministic, unbiased site-specific password from the 32-byte V1 root.
+ * Uses BLAKE3 derive_key mode with explicit length, rotation counter, and
+ * canonicalized domain, plus rejection sampling over uniform draws so there is
+ * zero modulo bias, zero positional bias, and zero XOF prefix overlap across lengths.
  */
 export async function deriveSitePassword(
   masterKeyInput: string | Uint8Array,
   domain: string,
-  length: number = 20
+  length: number = 20,
+  counter: number = 0,
 ): Promise<string> {
-  if (!Number.isSafeInteger(length) || length < 4) {
+  if (!Number.isSafeInteger(length) || length < 4 || length > 256) {
     throw new Error(`BRAINVAULT_SITE_PASSWORD_LENGTH_INVALID:${length}`);
+  }
+  if (!Number.isSafeInteger(counter) || counter < 0 || counter > 0xffff_ffff) {
+    throw new Error(`BRAINVAULT_SITE_PASSWORD_COUNTER_INVALID:${counter}`);
+  }
+  if (typeof domain !== 'string' || SITE_PASSWORD_CONTROL.test(domain)) {
+    throw new Error('BRAINVAULT_SITE_PASSWORD_DOMAIN_INVALID');
+  }
+  const canonicalDomain = domain.trim().toLowerCase();
+  if (canonicalDomain.length === 0) {
+    throw new Error('BRAINVAULT_SITE_PASSWORD_DOMAIN_INVALID');
   }
   const masterKey = typeof masterKeyInput === 'string'
     ? hexToBytes(masterKeyInput)
     : new Uint8Array(masterKeyInput);
-  let raw: Uint8Array | undefined;
+  if (masterKey.length !== 32) {
+    masterKey.fill(0);
+    throw new Error(`BRAINVAULT_ROOT_LENGTH_INVALID:${masterKey.length}`);
+  }
+  const context = new TextEncoder().encode(
+    `brainvault/site-password/v1.0|len=${length}|counter=${counter}|domain=${canonicalDomain}`,
+  );
+  const material = new Uint8Array(36);
+  material.set(masterKey, 0);
+  const view = new DataView(material.buffer);
+  const chunkLen = length * 2 + 32;
   try {
-    raw = await deriveKey(masterKey, `site-password:${domain}`, length * 2);
-
-  // Convert to password with all character classes
-  const lowers = 'abcdefghijklmnopqrstuvwxyz';
-  const uppers = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  const digits = '0123456789';
-  const specials = '!@#$%^&*()-_=+[]{}:,./?';
-  const all = lowers + uppers + digits + specials;
-
-  // Ensure at least one of each class
-  const password: string[] = [
-    lowers[raw[0]! % lowers.length]!,
-    uppers[raw[1]! % uppers.length]!,
-    digits[raw[2]! % digits.length]!,
-    specials[raw[3]! % specials.length]!,
-  ];
-
-  // Fill rest
-  for (let i = 4; i < length; i++) {
-    password.push(all[raw[i]! % all.length]!);
-  }
-
-  // Shuffle deterministically using remaining bytes
-  for (let i = password.length - 1; i > 0; i--) {
-    const j = raw[length + i]! % (i + 1);
-    [password[i], password[j]] = [password[j]!, password[i]!];
-  }
-
-    return password.join('');
+    for (let attempt = 0; attempt <= 0xffff_ffff; attempt += 1) {
+      view.setUint32(32, attempt, false);
+      const stream = blake3(material, { context, dkLen: chunkLen });
+      try {
+        const chars: string[] = [];
+        let hasLower = false;
+        let hasUpper = false;
+        let hasDigit = false;
+        let hasSpecial = false;
+        for (let offset = 0; offset < stream.length && chars.length < length; offset += 1) {
+          const byte = stream[offset]!;
+          if (byte >= SITE_PASSWORD_REJECTION_LIMIT) continue;
+          const index = byte % SITE_PASSWORD_ALPHABET.length;
+          const ch = SITE_PASSWORD_ALPHABET[index]!;
+          chars.push(ch);
+          if (index < 26) hasLower = true;
+          else if (index < 52) hasUpper = true;
+          else if (index < 62) hasDigit = true;
+          else hasSpecial = true;
+        }
+        if (chars.length === length && hasLower && hasUpper && hasDigit && hasSpecial) {
+          return chars.join('');
+        }
+      } finally {
+        stream.fill(0);
+      }
+    }
+    throw new Error('BRAINVAULT_SITE_PASSWORD_GENERATION_FAILED');
   } finally {
     masterKey.fill(0);
-    raw?.fill(0);
+    material.fill(0);
+    context.fill(0);
   }
 }
 function bytesToBits(bytes: Uint8Array): string {

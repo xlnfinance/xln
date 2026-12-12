@@ -34,6 +34,7 @@
 
 	// Landing page gets transparent topbar
 	let isLandingPage = $derived(page.url.pathname === '/');
+	let isEditorialRoute = $derived(page.url.pathname === '/' || page.url.pathname === '/docs' || page.url.pathname.startsWith('/docs/'));
 
 	type ChromeMode = 'site' | 'app' | 'hidden';
 
@@ -83,7 +84,7 @@
 {/if}
 
 {#if chromeMode === 'site'}
-	<main class:with-topbar={showTopbar}>
+	<main class:with-topbar={showTopbar} class:editorial-main={isEditorialRoute}>
 		{@render children?.()}
 	</main>
 {:else}
@@ -120,6 +121,12 @@
 
 	main.with-topbar {
 		min-height: calc(100dvh - 56px);
+	}
+
+	main.editorial-main {
+		background: #ffffff;
+		color: #0a0a0b;
+		min-height: calc(100dvh - 64px);
 	}
 
 	.build-badge {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { Interface, Wallet, getBytes } from 'ethers';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -15,6 +15,7 @@ import {
 import {
   buildStackManagerChildEnv,
   deployJurisdictionStack,
+  preserveFailedDeployManifest,
 } from '../../jurisdiction/adapter/stack-manager/deploy';
 import { assertCanonicalStablecoinRegistration } from '../../jurisdiction/adapter/stack-manager/verification';
 import { validateJurisdictionsDataValue } from '../../jurisdiction/adapter/kernel/jurisdiction-loader';
@@ -22,12 +23,13 @@ import {
   computeJurisdictionGossipHash,
   createJurisdictionGossipAnnouncement,
   decodeJurisdictionGossipAnnouncement,
-} from '../../jurisdiction/gossip/announcement';
+} from '../../protocol/gossip-announcement';
 import { createEntityProposalFixture } from '../helpers/entity-proposal-fixture';
 import { getLocalRuntimeSignerIds } from '../../runtime/loop/loop-identity';
 import { registerSignerKey } from '../../account/crypto';
 import { createStackManagerController } from '../../node/api/server/control/stack-manager';
 import { createEmptyEnv } from '../../runtime';
+import { safeStringify } from '../../protocol/serialization';
 
 const signer = new Wallet(`0x${'11'.repeat(32)}`).address;
 const foundation = new Wallet(`0x${'22'.repeat(32)}`).address;
@@ -314,6 +316,24 @@ describe('Stack Manager exact boundaries', () => {
       expect(env['XLN_STACK_MANAGER_RPC_URL']).toBe('http://127.0.0.1:8545');
     } finally {
       delete process.env['XLN_STACK_MANAGER_CANARY_SECRET'];
+    }
+  });
+
+  test('preserves a deploy manifest outside the ephemeral directory when post-deploy verification fails', async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), 'xln-stack-manager-ephemeral-'));
+    const sourcePath = join(tempDir, 'manifest.json');
+    const payload = safeStringify({ chainId: 1, deployer: signer });
+    let recoveryPath = '';
+    try {
+      await writeFile(sourcePath, payload, 'utf8');
+      await chmod(sourcePath, 0o600);
+      recoveryPath = await preserveFailedDeployManifest(sourcePath, 'eth-mainnet');
+      await rm(tempDir, { recursive: true, force: true });
+      expect(await readFile(recoveryPath, 'utf8')).toBe(payload);
+      expect((await stat(recoveryPath)).mode & 0o777).toBe(0o600);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+      if (recoveryPath) await rm(recoveryPath, { force: true });
     }
   });
 });

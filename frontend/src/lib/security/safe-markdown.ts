@@ -2,7 +2,7 @@ import { marked } from 'marked';
 
 const ALLOWED_TAGS = new Set([
   'A', 'BLOCKQUOTE', 'BR', 'CODE', 'DEL', 'DETAILS', 'EM', 'H1', 'H2', 'H3', 'H4',
-  'H5', 'H6', 'HR', 'IMG', 'LI', 'OL', 'P', 'PRE', 'STRONG', 'SUMMARY', 'TABLE', 'TBODY',
+  'H5', 'H6', 'HR', 'IMG', 'LI', 'OL', 'P', 'PRE', 'STRONG', 'SUB', 'SUMMARY', 'SUP', 'TABLE', 'TBODY',
   'TD', 'TH', 'THEAD', 'TR', 'UL',
 ]);
 const DROP_TAGS = new Set(['EMBED', 'IFRAME', 'MATH', 'OBJECT', 'SCRIPT', 'STYLE', 'SVG']);
@@ -36,7 +36,7 @@ export function sanitizeRenderedHtml(html: string): string {
           attribute.name === 'src' || attribute.name === 'alt' ||
           attribute.name === 'title' || attribute.name === 'loading'
         )) ||
-        (element.tagName === 'CODE' && attribute.name === 'class') ||
+        (element.tagName === 'CODE' && (attribute.name === 'class' || attribute.name === 'data-math')) ||
         ((element.tagName === 'TD' || element.tagName === 'TH') && attribute.name === 'align');
       if (!allowed) element.removeAttribute(attribute.name);
     }

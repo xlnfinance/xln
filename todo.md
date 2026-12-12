@@ -26,12 +26,17 @@ evidence never authorizes real-funds activation.
 5. Real mainnet operations runbook drilled: chain/RPC, operator keys, watchtower gas policy,
    backup/restore and last-resort dispute drills, monitoring thresholds, rollback
    (`bun run deploy:mainnet` fail-closed non-destructive guard active since `daf591940`).
-6. Runtime exception taxonomy closure: classify every runtime exception as `drop`, `defer`,
-   `debug-assert` or `fatal` with cited evidence.
+6. Runtime exception taxonomy closure: classify every remaining runtime exception as `drop`,
+   `defer`, `debug-assert` or `fatal` with cited evidence (`A1` pre-commit reject, `B12`
+   typed J-batch errors, `B5` coded error matching and `check-failure-taxonomy-scan.ts` active).
 7. Honest GitHub CI green on `main` for 10 consecutive runs (`push: [main]` enabled in `aaa0e1d64`).
 8. Expand `TS = Solidity` entitlement differential harness beyond HTLC timestamp and swap-dispute
    vectors (`a20d8e5ab`) and include consensus/Hanko + contract-governance manual-review packets
    for authorized reviewers.
+9. Optional pre-mainnet ABI polish (owner sign-off if doing one final contract redeploy): relax
+   `Court.sol` counter-dispute `ResponseSeconds` equality and drop dead ABI fields (`cooperative`,
+   `starterCounterArguments`; `DepositoryOps` double Hanko decode/ecrecover already closed via
+   `EntityRegistry.verifyHankoWithExpiry` while keeping `531 B` EIP-170 headroom).
 
 ## Post-launch v1.1 (not Mainnet v1 blockers)
 
@@ -39,7 +44,10 @@ evidence never authorizes real-funds activation.
   accelerator; TS is the sole v1 launch engine).
 - Valid 1,000-user live TPS certification run on dedicated hardware under AGENTS.md rules
   (latest local run on `64689e03f`: 20,000/20,000 payments, 0 pending ACKs, 25.46s vs 25.00s).
-- R2C guard runtime parity (mark done only with cited SHA/test).
+- Architecture type-tightening wave (post-v1.1 zero-hurry refactor): expand branded IDs (`B1`),
+  eliminate optional fields on `EntityState` (`B2`, state-root change) and schema-derived `AccountTx`/
+  `EntityTx` unified hashing (`A3`, consensus-hash change), split `RuntimeReplica` (`B3`), unify
+  `Result<T, E>` (`B4`), standardize entity naming/verbs (`A4/A5/C1/C5`).
 - Independent multi-operator topology: two external market makers and three independent hub
   operators proving H2 failure while H1-H3 stays executable ([launch design](docs/launch-design.md)).
 - Custom transformer clause on one Account with explicit counterparty acceptance (TS + Rust

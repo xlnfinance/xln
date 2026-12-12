@@ -33,7 +33,7 @@ import {
   applyCertifiedEntityHeadPlan,
   buildCertifiedEntityHeadPlan,
   buildRuntimeCheckpointHeadPlan,
-} from '../../../node/storage/replica/entity-head';
+} from '../../../entity/consensus/certified-head-plan';
 import {
   areStorageCheckpointReplicasConverged,
   areStorageCheckpointReplicasQuiescent,

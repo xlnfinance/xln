@@ -12,7 +12,7 @@ import {
   requireString,
   validateStorageSafeValue,
   validateStringMap,
-} from '../../../../protocol/boundary/boundary-primitives';
+} from '../../../../protocol/boundary-validation';
 
 export const validateDurableRuntimeState = (value: unknown, code: string): void => {
   const state = requireBoundaryRecord(value, code);

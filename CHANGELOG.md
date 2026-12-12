@@ -17,7 +17,7 @@ version and the [release manifest](docs/releases/manifest.json) for release hist
 
 ### Foundation Release Hanko
 
-- Added exact `EntityProvider.HankoBytes` release attestations with packed
+- Added exact `EntityRegistry.HankoBytes` release attestations with packed
   secp256k1 signatures, placeholders, board weights, and threshold claims.
 - Added an initial random 2-of-3 xln Foundation lazy entity board.
 - Bound every signed release to version, Git commit, full code snapshot root,

@@ -1,5 +1,5 @@
 import { normalizeEntityRef } from '../../../../support/boundary-guards';
-import { emptyDisputeReferences, referencesThrough } from '../../events/dispute/reference-state';
+import { emptyDisputeReferences, referencesThrough } from '../../../../protocol/dispute/reference-state';
 import type { EntityReplica } from '../../../../entity/types';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { EntityTx } from '../../../../types/entity-tx';

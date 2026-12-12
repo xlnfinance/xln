@@ -1,71 +1,43 @@
 # Why programmable EVM jurisdictions first
 
-J/E/A starts with existing finance. xln needs a programmable J boundary capable
-of enforcing retained signed financial account evidence. Ethereum, TRON and XLNC
-are the initial focus, with Base, Arbitrum and other compatible Js using the same
-financial model. This is a practical implementation strategy, not a claim that
-no other execution model can express equivalent financial rules.
+[← Index](../readme.md) | [J-Modules](contracts.md) | [J / E / A Machines](../core/jea-machines.md)
 
-## What the current boundary requires
+**Role:** Jurisdiction VM requirements, EVM/TVM launch boundary, and post-launch compact node parameters (`XLNC`)
 
-- Verification of Entity authority, Hanko signatures, nonces and signed proof bodies.
-- Custody/accounting for registered assets, reserves and account collateral.
-- Deterministic execution of signed Delta Transformer clauses within allowances.
-- Atomic settlement and bounded reserve/debt enforcement, with observable receipts.
-- Dispute clocks, reveal evidence, inclusion and finality behavior the runtime can verify.
+---
 
-These functions are implemented in the canonical
-[contracts](../../jurisdictions/contracts/Depository.sol) and imported through
-[the J adapter boundary](../runtime/jadapter.md). Credit underwriting belongs to
-the parties and operators; J enforces signed outcomes rather than a duplicate
-credit-policy engine.
+## 1. Required Jurisdiction interface
 
-## Why reuse the EVM boundary
+An executable xln Jurisdiction (`J`) must provide five deterministic capabilities:
 
-The current Solidity contracts, bytecode/artifact checks and runtime integration
-already target this interface. Compatible deployments can share the financial
-machinery. TRON's TVM supports Solidity with platform-specific execution and
-resource behavior, which still needs real receipt/finality verification.
-[TRON contract documentation](https://developers.tron.network/docs/smart-contract-development).
+1. Verify Entity registration, recursive `Hanko` witnesses, sequential nonces, and co-signed `ProofBody` envelopes.
+2. Hold multi-asset Entity `_reserves` and dedicated 2-of-2 Account `_collaterals`.
+3. Evaluate stateless `Clauses` (`Payment`, `Pull`, `Swap`, `TermLoan`) inside signed `Allowances` during disputed exits.
+4. Settle net diffs atomically (`BatchScratch`) and sweep per-token FIFO `_debts` before subsequent debtor outflows.
+5. Expose verifiable block timestamps, reveal registries (`secretReveals`, `hashLadderReveals`), and finality depth to Runtime watchers ([jadapter.md](../runtime/jadapter.md)).
 
-A compatible VM does not imply identical asset identity, consensus, authority,
-finality, data availability or withdrawal behavior. Each admitted J needs its
-own executable boundary evidence. No generic two-block default establishes that.
+Credit underwriting stays off-chain between counterparties; `J` enforces signed obligations rather than running an on-chain credit-policy engine.
 
-## Future central-bank jurisdictions
+---
 
-Central-bank programmable settlement is a plausible integration direction.
-[BIS/New York Fed Project Pine](https://www.bis.org/project/pine) demonstrated a
-research prototype for monetary-policy operations in tokenised wholesale markets.
-It is not a live Fedwire integration or evidence that every central bank will
-adopt EVM on a fixed timetable. xln can integrate compatible actual interfaces
-when available, while launching on existing programmable Js.
+## 2. EVM and native TRON at launch
 
-## Other execution models
+Ethereum and native TRON are the required v1 launch Jurisdictions ([contracts.md](contracts.md)). Compatible EVM networks can share the same Solidity `J-modules` and adapter boundary once their finality depth, storage-proof support, and withdrawal mechanics are independently verified.
 
-A port must preserve exact authority, account-proof and financial settlement
-semantics. UTXO transactions can update several inputs/outputs atomically; absence
-of mutable Solidity storage is not a proof that programmable finance is impossible.
-Similarly, parallel execution can serialize conflicting financial updates. A
-rewrite onto another VM requires concrete work and evidence, not blanket claims
-that its architecture cannot support debts or atomic financial transitions.
-See the primary descriptions of [Cardano transactions](https://developers.cardano.org/docs/developers/curriculum/fundamentals/core-concepts/transactions/)
-and [Solana's transaction pipeline](https://solana.com/docs/core/transactions/transaction-pipeline).
+Sharing Solidity bytecode does not imply identical chain physics: native TRON (`TVM`) uses distinct address encoding, energy/bandwidth metering, and solidified-block finality (`tron-rpc-attested` observation vs. Ethereum `eth_getProof` storage anchors; see [TRON smart contract documentation](https://developers.tron.network/docs/smart-contract-development)). Two EVM simulators never substitute for native TVM verification.
 
-Wrapped assets, external bridges and new issuers introduce their own financial
-claims and recovery conditions; a matching ticker does not establish identity.
-They do not change what a J, Entity or bilateral Account means.
+---
 
-## XLNC specialization
+## 3. Alternative VMs and institutional ledgers
 
-XLNC is xln's own compact programmable J, pronounced “excellence”. Its purpose
-is registration, capital, settlement and adjudication while ordinary payments
-and swaps remain in accounts. Expensive discretionary J operations encourage
-that separation. Small blocks and bounded execution/evidence/state costs establish
-its verification budget; gas price alone does not.
+Using Solidity first is an engineering scope choice, not a claim that other execution models cannot express `J`:
 
-The small-device objective targets ordinary stateful XLNC full nodes, not full
-Ethereum/TRON verification. XLNC reduces block gas capacity by roughly 10–20
-times and serves rebalances and disputes; it introduces no ZK or state-witness
-protocol. See [the XLNC proposal](../xlnc-soft-mainnet.md) for synchronization,
-consensus and emergency-dispute capacity measurements.
+- **Central-bank programmable ledgers:** Research prototypes such as [BIS / New York Fed Project Pine](https://www.bis.org/project/pine) explore tokenized wholesale reserve operations; if central banks expose programmable custody and signature verification, they fit the `J` layer without changing `Entity` or `Account` transitions.
+- **UTXO and parallel-execution VMs:** Multi-input UTXO transactions ([Cardano transactions](https://developers.cardano.org/docs/developers/curriculum/fundamentals/core-concepts/transactions/)) and account-locking parallel pipelines ([Solana transaction pipeline](https://solana.com/docs/core/transactions/transaction-pipeline)) can express atomic collateral splits and debt queues, but require dedicated contract implementations and formal equivalence proofs.
+- **Asset identity:** Wrapped tokens and bridged claims carry issuer and bridge risks distinct from native `J` assets; `AccountState` binds `(chainId, depositoryAddress, tokenId)`, never ticker labels.
+
+---
+
+## 4. Post-launch compact EVM target (`XLNC`)
+
+`XLNC` is a post-launch compact EVM Jurisdiction design dedicated to Entity registration, net rebalancing, and dispute adjudication while routine payments and swaps remain off-chain on `A`. Reducing block gas capacity (~`6M` vs. `60M` reference blocks) bounds stateful full-node verification cost on consumer hardware without introducing ZK circuits, while requiring tighter per-Account dispute-gas admission caps below compact block limits ([clauses-and-books.md §2](../core/clauses-and-books.md#2-sequential-group-allowances-and-dispute-gas-budget)).

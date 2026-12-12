@@ -43,6 +43,7 @@ export const ACCOUNT_TX_REJECTION_CODES = {
   deltaTokenInvalid: 'ACCOUNT_DELTA_TOKEN_INVALID',
   deltaRowLimitExceeded: 'ACCOUNT_DELTA_ROW_LIMIT_EXCEEDED',
   htlcLockCapacity: 'ACCOUNT_HTLC_LOCK_CAPACITY',
+  disputeGasBudgetExceeded: 'ACCOUNT_DISPUTE_GAS_BUDGET_EXCEEDED',
 } as const satisfies Record<string, string>;
 
 export type AccountTxRejection =
@@ -87,6 +88,11 @@ export type AccountTxRejection =
   | Readonly<{
       kind: 'delta_row_limit_exceeded';
       code: typeof ACCOUNT_TX_REJECTION_CODES.deltaRowLimitExceeded;
+      message: string;
+    }>
+  | Readonly<{
+      kind: 'dispute_gas_budget_exceeded';
+      code: typeof ACCOUNT_TX_REJECTION_CODES.disputeGasBudgetExceeded;
       message: string;
     }>;
 

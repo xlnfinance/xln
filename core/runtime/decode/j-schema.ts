@@ -1,5 +1,5 @@
 import { validateEvmFeeLimits } from '../j-submit/evm/evm-fee-authorization';
-import { validateDisputeReferences } from '../../jurisdiction/adapter/events/dispute/reference-state';
+import { validateDisputeReferences } from '../../protocol/dispute/reference-state';
 import { validateTargetRevealData } from './target-reveal';
 import type { JInput } from '../../jurisdiction/machine/input';
 import type { JReplica , JTx } from '../../types/jurisdiction-runtime';
@@ -28,7 +28,7 @@ import {
   requireFiniteNumber,
   requireString,
   requireStringArray,
-} from '../../protocol/boundary/boundary-primitives';
+} from '../../protocol/boundary-validation';
 
 const validateAttempt = (value: unknown, code: string): void => {
   const attempt = requireBoundaryRecord(value, code);

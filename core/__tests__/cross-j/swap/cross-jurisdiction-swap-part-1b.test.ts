@@ -63,7 +63,7 @@ import { getEntityAccountForWrite } from '../../../entity/state/persistent-accou
 import {
   applyCertifiedEntityHeadPlan,
   buildCertifiedEntityHeadPlan,
-} from '../../../node/storage/replica/entity-head';
+} from '../../../entity/consensus/certified-head-plan';
 import { resolveEntityProposerId } from '../../../runtime/delivery/entity-output-signer';
 import { forkEntityReplicaForInput } from '../../../entity/replica/replica-clone';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';

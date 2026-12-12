@@ -50,7 +50,7 @@ import { decodeAuthenticatedWatcherEvents } from '../../../jurisdiction/adapter/
 import { Depository__factory } from '../../../../jurisdictions/typechain-types';
 import { encodeInt512 } from '../../../protocol/crypto/abi-money';
 import { safeStringify } from '../../../protocol/serialization';
-import { RpcTransportUnavailableError } from '../../../jurisdiction/adapter/kernel/failure';
+import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import { isRpcWatcherTransientError } from '../../../jurisdiction/adapter/rpc/rpc-adapter';
 import { createWatchedErc20TokenReader } from '../../../jurisdiction/adapter/rpc-watcher-inputs';
 import {

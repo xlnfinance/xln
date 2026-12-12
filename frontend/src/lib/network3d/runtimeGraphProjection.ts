@@ -429,7 +429,13 @@ const compareState = (
   }
   const primary = policy === 'height' ? 'height' : 'timestamp';
   const secondary = primary === 'height' ? 'timestamp' : 'height';
-  return right[primary] - left[primary] || right[secondary] - left[secondary] || left.runtimeId.localeCompare(right.runtimeId);
+  const baseOrder = right[primary] - left[primary] || right[secondary] - left[secondary];
+  if (baseOrder) return baseOrder;
+  if ('observerEntityId' in left && 'observerEntityId' in right) {
+    const disputeOrder = Number(Boolean(right.account.activeDispute)) - Number(Boolean(left.account.activeDispute));
+    if (disputeOrder) return disputeOrder;
+  }
+  return left.runtimeId.localeCompare(right.runtimeId);
 };
 
 const stateVersion = (state: RuntimeGraphNodeState | RuntimeGraphAccountState): string =>
@@ -498,7 +504,12 @@ export const mergeRuntimeGraphProjections = (
   }).sort((left, right) => left.entityId.localeCompare(right.entityId));
   const accounts = Array.from(accountGroups, ([accountId, states]) => {
     const ordered = [...states].sort((left, right) => compareState(left, right, canonicity));
-    return { accountId, selected: ordered[0]!, states: ordered, provenance: sortedUnique(states.map((state) => state.runtimeId)), desynchronized: new Set(states.map(stateVersion)).size > 1 };
+    const top = ordered[0]!;
+    const peerDispute = top.account.activeDispute
+      ? undefined
+      : ordered.find((candidate) => candidate.height === top.height && Boolean(candidate.account.activeDispute))?.account.activeDispute;
+    const selected = peerDispute ? { ...top, account: { ...top.account, activeDispute: peerDispute } } : top;
+    return { accountId, selected, states: ordered, provenance: sortedUnique(states.map((state) => state.runtimeId)), desynchronized: new Set(states.map(stateVersion)).size > 1 };
   }).sort((left, right) => left.accountId.localeCompare(right.accountId));
   const jMachines = Array.from(jMachineGroups, ([jMachineId, states]) => {
     const ordered = [...states].sort((left, right) => compareState(left, right, canonicity));

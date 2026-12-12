@@ -22,7 +22,7 @@ type TestWindow = Window & {
 };
 
 const CASES = [
-  { name: 'vault alpha', passphrase: 'saffron-rain-42', shards: 6 },
+  { name: 'vault alpha', passphrase: 'saffron-rain-42', shards: 2 },
   { name: 'vault beta', passphrase: 'mango-river-77', shards: 7 },
   { name: 'vault gamma', passphrase: 'linen-fox-88', shards: 8 },
 ];
@@ -54,7 +54,11 @@ async function expectVaultMetadata(
   expect(saved.encrypted).not.toBeNull();
   const encrypted: unknown = JSON.parse(saved.encrypted ?? 'null');
   expect(encrypted).toMatchObject({
-    version: 1,
+    version: 2,
+    kdf: 'argon2id',
+    m: 65_536,
+    t: 3,
+    p: 1,
     ciphertext: expect.any(String),
     salt: expect.any(String),
     iv: expect.any(String),
@@ -69,7 +73,7 @@ async function deriveBrainvaultInUi(page: Page, name: string, passphrase: string
   await page.getByLabel('Vault name', { exact: true }).fill(name);
   await page.getByLabel('Passphrase', { exact: true }).fill(passphrase);
   if (shards === 1) await page.getByRole('button', { name: 'Test 1 shard', exact: true }).click();
-  else await page.getByPlaceholder('custom shards · 6+').fill(String(shards));
+  else await page.getByPlaceholder('custom shards · 1+').fill(String(shards));
   await page.getByRole('button', { name: 'Derive vault', exact: true }).click();
   await page.locator('[data-testid="nav-home"]:visible, [role="alert"]').first().waitFor({ timeout: 30_000 });
   const errors = await page.getByRole('alert').allTextContents();

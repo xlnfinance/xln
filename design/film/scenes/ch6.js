@@ -139,7 +139,7 @@ export default {
 
     // 5.2 · three objects become one signed account; the camera pulls back; the field turns.
     const shown = T.win('6.2', '6.3', 0.6, 0.5);
-    const three = m('6.2', 'The stick, the nine pages', 0.6);
+    const three = m('6.2', 'The stick, the blockchain', 0.6);
     const merged = glide(m('6.2', 'They were one account', 1.0));
     const pulled = glide(m('6.2', 'After FTX', 1.8));
     const turned = glide(T.p('6.2', T.frac('6.2', T.mark('6.2', 'That is how it spreads')), 4.4, 'linear'));
@@ -163,7 +163,7 @@ export default {
       tile.style.transform = signed > 0.5 ? 'none' : `translateX(${Math.sin(telling * 30 + rank) * 3 * telling * (1 - telling) * 4}px)`;
     });
     h.veil.style.opacity = String(shown * pulled);
-    const lines = [['never', 'The stick, the nine pages', 'They were one account'], ['one', 'They were one account', 'After FTX'], ['rival', 'After FTX', 'The other half'], ['proof', 'The other half', 'One who will not sign'], ['then', 'One who will not sign', 'That is how it spreads'], ['spread', 'That is how it spreads', 'Start with yours'], ['first', 'Start with yours', '']];
+    const lines = [['never', 'The stick, the blockchain', 'They were one account'], ['one', 'They were one account', 'After FTX'], ['rival', 'After FTX', 'The other half'], ['proof', 'The other half', 'One who will not sign'], ['then', 'One who will not sign', 'That is how it spreads'], ['spread', 'That is how it spreads', 'Start with yours'], ['first', 'Start with yours', '']];
     const now = lines.find(([, from, until]) => m('6.2', from, 0.01) > 0.5 && (until ? m('6.2', until, 0.01) : 0) < 0.5) ?? lines[0];
     h.held.textContent = T.s(now[0]);
     h.held.style.top = now[0] === 'never' || now[0] === 'one' ? '640px' : '700px';

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { ethers } from 'ethers';
 import { Depository__factory } from '../../../../jurisdictions/typechain-types';
-import { decodeJEventLog, parseReceiptLogsToJEvents } from '../../../jurisdiction/adapter/j-event-log-decoder';
+import { decodeJEventLog, parseReceiptLogsToJEvents } from '../../../jurisdiction/machine/events/log-decoder';
 import { resolveDisputeLogReferences } from '../../../jurisdiction/adapter/events/dispute/log-reference';
 import { PROOF_BODY_ABI } from '../../../protocol/dispute/proof-body';
 import { decodeAuthenticatedWatcherEvents } from '../../../jurisdiction/adapter/rpc-watcher-events';
@@ -291,7 +291,7 @@ test('observed dispute survives watcher checkpoint/restore and finalizes without
 
 test('actual bytecode-emitted dispute logs round-trip and resolve after checkpoint restore', async () => {
   const { logs } = await Bun.file('core/__tests__/fixtures/jurisdiction/dispute-emitted-logs.json').json();
-  const { emptyDisputeReferences, rememberDisputeReference } = await import('../../../jurisdiction/adapter/events/dispute/reference-state');
+  const { emptyDisputeReferences, rememberDisputeReference } = await import('../../../protocol/dispute/reference-state');
   let state = emptyDisputeReferences();
   const names = new Set<string>();
   for (const log of logs) {
@@ -308,7 +308,7 @@ test('actual bytecode-emitted dispute logs round-trip and resolve after checkpoi
 });
 
 test('cache miss queries bounded pages from recorded start, never genesis', async () => {
-  const { emptyDisputeReferences, disputePair } = await import('../../../jurisdiction/adapter/events/dispute/reference-state');
+  const { emptyDisputeReferences, disputePair } = await import('../../../protocol/dispute/reference-state');
   const event = { ...decode('DisputeFinalized', [...finalized.slice(0, 5), '0x', finalization]), blockNumber: 1000 };
   const state = emptyDisputeReferences(); state.startBlocks[disputePair(event.args)] = 700;
   const pages: Array<[number | undefined, number | undefined]> = [];
@@ -321,7 +321,7 @@ test('cache miss queries bounded pages from recorded start, never genesis', asyn
 });
 
 test('cursor state rejects future evidence and wrong hash bytes before checkpointing', async () => {
-  const { emptyDisputeReferences, rememberDisputeReference, validateDisputeReferences } = await import('../../../jurisdiction/adapter/events/dispute/reference-state');
+  const { emptyDisputeReferences, rememberDisputeReference, validateDisputeReferences } = await import('../../../protocol/dispute/reference-state');
   const state = emptyDisputeReferences(); rememberDisputeReference(state, decode('DisputeStarted', start));
   expect(() => validateDisputeReferences(state, 41)).toThrow('HEIGHT_INVALID');
   validateDisputeReferences(state, 42);

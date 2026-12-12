@@ -5,7 +5,7 @@
  */
 
 import { JsonRpcProvider, Wallet, hexlify } from 'ethers';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { chmod, copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { decodeJurisdictionStackManifest } from './validation';
@@ -15,7 +15,7 @@ import {
   persistVerifiedJurisdictionStack,
 } from './persistence';
 import { verifyJurisdictionStack } from './verification';
-import { createJurisdictionGossipAnnouncement, type JurisdictionGossipAnnouncement } from '../../gossip/announcement';
+import { createJurisdictionGossipAnnouncement, type JurisdictionGossipAnnouncement } from '../../../protocol/gossip-announcement';
 import type {
   DeployJurisdictionStackRequest,
   DeployJurisdictionStackResult,
@@ -31,6 +31,14 @@ export type StackDeploymentOptions = Readonly<{
 }>;
 
 const DEPLOY_TAIL_MAX_BYTES = 64 * 1024;
+
+export const preserveFailedDeployManifest = async (sourcePath: string, key: string): Promise<string> => {
+  const safeKey = key.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const recoveryPath = join(tmpdir(), `xln-stack-manager-recovery-${safeKey}-${Date.now()}.json`);
+  await copyFile(sourcePath, recoveryPath);
+  await chmod(recoveryPath, 0o600);
+  return recoveryPath;
+};
 
 const readBoundedTail = async (stream: ReadableStream<Uint8Array>): Promise<string> => {
   const reader = stream.getReader();
@@ -164,54 +172,65 @@ export const deployJurisdictionStack = async (
       const tail = sanitizeDeployTail(stderrTail || stdoutTail, signerPrivateKeyHex, request.rpcUrl);
       throw new Error(`STACK_MANAGER_HARDHAT_DEPLOY_FAILED:exit=${exitCode}${tail ? `:tail=${tail}` : ''}`);
     }
-    const manifest = decodeJurisdictionStackManifest(JSON.parse(await readFile(outputPath, 'utf8')));
-    if (manifest.chainId !== request.expectedChainId) throw new Error('STACK_MANAGER_DEPLOY_CHAIN_ID_MISMATCH');
-    if (manifest.deployer.toLowerCase() !== request.signerId.toLowerCase())
-      throw new Error('STACK_MANAGER_DEPLOYER_MISMATCH');
-    if (manifest.foundationRecipient.toLowerCase() !== request.foundationRecipient.toLowerCase()) {
-      throw new Error('STACK_MANAGER_FOUNDATION_RECIPIENT_MISMATCH');
+    try {
+      const manifest = decodeJurisdictionStackManifest(JSON.parse(await readFile(outputPath, 'utf8')));
+      if (manifest.chainId !== request.expectedChainId) throw new Error('STACK_MANAGER_DEPLOY_CHAIN_ID_MISMATCH');
+      if (manifest.deployer.toLowerCase() !== request.signerId.toLowerCase())
+        throw new Error('STACK_MANAGER_DEPLOYER_MISMATCH');
+      if (manifest.foundationRecipient.toLowerCase() !== request.foundationRecipient.toLowerCase()) {
+        throw new Error('STACK_MANAGER_FOUNDATION_RECIPIENT_MISMATCH');
+      }
+      options.onPhase?.('verifying');
+      await verifyJurisdictionStack(provider, manifest, request.confirmations);
+      const announcement =
+        request.publication === 'local'
+          ? undefined
+          : createJurisdictionGossipAnnouncement(
+              {
+                scope: request.publication,
+                key: request.key,
+                name: request.name,
+                rpcUrl: request.rpcUrl,
+                blockTimeMs: request.blockTimeMs,
+                currency: request.currency,
+                explorer: request.explorer,
+                ...(request.description ? { description: request.description } : {}),
+                chainId: manifest.chainId,
+                deployer: manifest.deployer,
+                foundationRecipient: manifest.foundationRecipient,
+                entityRegistryDeploymentBlock: manifest.entityRegistryDeploymentBlock,
+                contracts: manifest.contracts,
+                stablecoin: { symbol: 'USDT', ...manifest.registeredTokens.USDT },
+              },
+              options.signerPrivateKey,
+              officialFoundationSignerId,
+            );
+      options.onPhase?.('persisting');
+      const localJurisdiction = await persistVerifiedJurisdictionStack(
+        request,
+        manifest,
+        announcement,
+        officialFoundationSignerId,
+      );
+      const publication = !announcement
+        ? { status: 'not_requested' as const, scope: 'local' as const }
+        : {
+            status: options.publishJurisdiction?.(announcement) ? ('published' as const) : ('queued' as const),
+            scope: announcement.scope,
+            announcement,
+          };
+      options.onPhase?.('complete');
+      return { manifest, localJurisdiction, publication };
+    } catch (postDeployError) {
+      let recoveryPath = '';
+      try {
+        recoveryPath = await preserveFailedDeployManifest(outputPath, request.key);
+      } catch {
+        throw postDeployError;
+      }
+      const message = postDeployError instanceof Error ? postDeployError.message : String(postDeployError);
+      throw new Error(`${message}:recoveryManifest=${recoveryPath}`);
     }
-    options.onPhase?.('verifying');
-    await verifyJurisdictionStack(provider, manifest, request.confirmations);
-    const announcement =
-      request.publication === 'local'
-        ? undefined
-        : createJurisdictionGossipAnnouncement(
-            {
-              scope: request.publication,
-              key: request.key,
-              name: request.name,
-              rpcUrl: request.rpcUrl,
-              blockTimeMs: request.blockTimeMs,
-              currency: request.currency,
-              explorer: request.explorer,
-              ...(request.description ? { description: request.description } : {}),
-              chainId: manifest.chainId,
-              deployer: manifest.deployer,
-              foundationRecipient: manifest.foundationRecipient,
-              entityRegistryDeploymentBlock: manifest.entityRegistryDeploymentBlock,
-              contracts: manifest.contracts,
-              stablecoin: { symbol: 'USDT', ...manifest.registeredTokens.USDT },
-            },
-            options.signerPrivateKey,
-            officialFoundationSignerId,
-          );
-    options.onPhase?.('persisting');
-    const localJurisdiction = await persistVerifiedJurisdictionStack(
-      request,
-      manifest,
-      announcement,
-      officialFoundationSignerId,
-    );
-    const publication = !announcement
-      ? { status: 'not_requested' as const, scope: 'local' as const }
-      : {
-          status: options.publishJurisdiction?.(announcement) ? ('published' as const) : ('queued' as const),
-          scope: announcement.scope,
-          announcement,
-        };
-    options.onPhase?.('complete');
-    return { manifest, localJurisdiction, publication };
   } finally {
     if (temporaryDirectory) await rm(temporaryDirectory, { recursive: true, force: true });
     provider?.destroy();

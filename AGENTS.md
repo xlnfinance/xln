@@ -59,6 +59,7 @@ transitions, one canonical production path, no silent fallback.
 - Never invent a catalog, taxonomy, abstraction, audit campaign or intermediate gate that
   blocks an explicit production artifact, replay or TPS deliverable.
 - One implementer owns an area; a reviewer starts only after a stable diff.
+- Harness discipline (owner 2026-12-11): give goal, why, completion criteria and real time/token limits (never starve token room). Prefer general tools (shell, SQL) over narrow single-purpose wrappers, use the `effort` param instead of `IMPORTANT`/`MUST`/`CRITICAL`, "double-check" or "be extra careful" boosters, skip forced specialist-subagent delegation and per-tool-call reviewers, and verify finished work once.
 - `todo.md` is the single live queue. The single handoff,
   [docs/night-work-plan.md](docs/night-work-plan.md), holds only: current SHA, last green
   command, first red command/error, artifact path, next single command, remaining final gates.
@@ -169,10 +170,8 @@ transitions, one canonical production path, no silent fallback.
 
 ## FROZEN CORE
 
-- Never run `bun run frozen-core:approve`; only the owner approves interactively.
-- `FROZEN_CORE_VIOLATION` is a hard stop: report old/new hashes and wait.
-- Never edit `frozen-core.json` manually or bypass `frozen-core:check`.
-- Solidity changes require synchronized artifacts/typechain and explicit bytecode/hash review.
+- Disabled per owner decision (2026-12-12): direct edits to Solidity and core files are permitted (`frozen-core:check` removed from gates).
+- Solidity changes still require synchronized artifacts/TypeChain (`cd jurisdictions && bun run compile`).
 
 ## CONFIDENCE AND AUTHORITY
 

@@ -266,6 +266,7 @@ function extractDocMeta(content, docId) {
     if (!trimmed) return false;
     if (/^#/.test(trimmed)) return true;
     if (/^\*\*\[/.test(trimmed)) return true;
+    if (/^\[[^\]]+\]\([^)]+\)\s*\|/.test(trimmed)) return true;
     if (/^\*\*(Role|Status|Audience):\*\*/.test(trimmed)) return true;
     if (/^(Status|Scope|Audience):/.test(trimmed)) return true;
     if (/^\[pairing:/i.test(trimmed)) return true;

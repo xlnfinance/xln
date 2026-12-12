@@ -120,7 +120,7 @@ assertFunctionAllowlist(depository, depositoryPath, [
 assertFunctionAllowlist(clauseEvaluator, clauseEvaluatorPath, [
   'applyBatch',
   'maxPullDeadline',
-  'decodeArgumentsStrict',
+  'validateArgumentsStrict',
   'decodeTransformerArgumentListStrict',
   'encodeBatch',
 ]);
@@ -167,6 +167,7 @@ assertFunctionAllowlist(entityRegistry, entityRegistryPath, [
   'syncControlReserveToken',
   'verifyHankoSignature',
   'verifyCurrentHankoSignature',
+  'verifyHankoWithExpiry',
 ]);
 // Removed dead surface (zero production callers): resolveEntityId,
 // getGovernanceInfo, getEntityFromToken. Do not reintroduce without callers.

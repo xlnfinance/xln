@@ -347,4 +347,46 @@ contract TransformerFaultModes is Test {
     );
     assertTrue(reverted3, "codeless decoder must be fatal, never silently empty");
   }
+
+  /// @notice B1: EIP-150 gas starvation on a non-trivial SwapFill payload must revert rather than
+  ///         silently zeroing evidence, while genuinely malformed bytes still soft-decode to empty.
+  function test_starvedDecodeGasRevertsInsteadOfZeroingEvidence() public {
+    ClauseEvaluator.Batch memory b;
+    b.swap = new ClauseEvaluator.Swap[](1);
+    b.swap[0] = ClauseEvaluator.Swap(0, 0, 10_000, 1, 10_000);
+    ClauseEvaluator.Arguments memory a;
+    a.swapFills = new ClauseEvaluator.SwapFill[](600);
+    a.swapFills[0] = ClauseEvaluator.SwapFill(10_000, 10_000);
+    bytes memory starterArgs = abi.encode(a);
+
+    Int768[] memory deltas = new Int768[](2);
+    uint256[] memory tokenIds = new uint256[](2);
+    tokenIds[0] = 1;
+    tokenIds[1] = 2;
+    bytes memory encodedBatch = abi.encode(b);
+
+    uint256 revertedRuns = 0;
+    uint256 succeededRuns = 0;
+    for (uint256 gasLimit = 300_000; gasLimit <= 1_200_000; gasLimit += 150_000) {
+      try decoder.applyBatch{gas: gasLimit}(
+        deltas, tokenIds, encodedBatch, starterArgs, "", block.timestamp, block.timestamp,
+        bytes32(uint256(1)), bytes32(uint256(2)), block.timestamp, block.timestamp + 100, 600, 600
+      ) returns (Int768[] memory out) {
+        succeededRuns += 1;
+        assertEq(out[0].low, 10_000, "successful decode must apply exact swap output");
+        assertEq(out[1].high, -1, "successful decode must apply exact swap leg");
+      } catch {
+        revertedRuns += 1;
+      }
+    }
+    assertGt(revertedRuns, 0, "low gas budgets must revert");
+    assertGt(succeededRuns, 0, "sufficient gas budgets must succeed cleanly");
+
+    Int768[] memory malformedOut = decoder.applyBatch(
+      deltas, tokenIds, encodedBatch, hex"01", "", block.timestamp, block.timestamp,
+      bytes32(uint256(1)), bytes32(uint256(2)), block.timestamp, block.timestamp + 100, 600, 600
+    );
+    assertEq(malformedOut[0].low, 0, "malformed evidence remains soft empty");
+    assertEq(malformedOut[1].low, 0, "malformed evidence remains soft empty");
+  }
 }

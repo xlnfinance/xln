@@ -1,3 +1,4 @@
+import { CodedError, getErrorCode } from '../../protocol/errors/coded-error';
 import { assertWatchtowerSubmissionSupported } from './submission-support';
 import { ethers } from 'ethers';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../protocol/serialization';
@@ -50,7 +51,7 @@ const parseContentLength = (request: Request): number | null => {
 const readCappedRequestBody = async (request: Request, maxBytes: number): Promise<string> => {
   const contentLength = parseContentLength(request);
   if (contentLength !== null && contentLength > maxBytes) {
-    throw new Error(`TOWER_BODY_TOO_LARGE: bytes=${contentLength} max=${maxBytes}`);
+    throw new CodedError('TOWER_BODY_TOO_LARGE', `TOWER_BODY_TOO_LARGE: bytes=${contentLength} max=${maxBytes}`);
   }
   if (!request.body) return '';
 
@@ -63,7 +64,7 @@ const readCappedRequestBody = async (request: Request, maxBytes: number): Promis
     if (!value) continue;
     total += value.byteLength;
     if (total > maxBytes) {
-      throw new Error(`TOWER_BODY_TOO_LARGE: bytes=${total} max=${maxBytes}`);
+      throw new CodedError('TOWER_BODY_TOO_LARGE', `TOWER_BODY_TOO_LARGE: bytes=${total} max=${maxBytes}`);
     }
     chunks.push(value);
   }
@@ -179,11 +180,15 @@ const requireTowerInteger = (value: unknown, label: string, minimum = 0): number
 const optionalTowerInteger = (value: unknown, label: string): number | undefined =>
   value === undefined ? undefined : requireTowerInteger(value, label);
 
-const quotaExceededStatus = (error: unknown, message: string): number =>
-  error instanceof WatchtowerGlobalQuotaError ||
-  error instanceof PushRegistrationQuotaError ||
-  message.startsWith('TOWER_QUOTA_EXCEEDED') ||
-  message.startsWith('TOWER_BODY_TOO_LARGE') ? 413 : 400;
+const quotaExceededStatus = (error: unknown, _message: string): number => {
+  const code = getErrorCode(error);
+  return error instanceof WatchtowerGlobalQuotaError ||
+    error instanceof PushRegistrationQuotaError ||
+    code === 'TOWER_QUOTA_EXCEEDED' ||
+    code === 'TOWER_BODY_TOO_LARGE'
+    ? 413
+    : 400;
+};
 
 const verifyEncryptedBundleShape = (appointment: TowerAppointmentV1): void => {
   if (!appointment.bundle || appointment.bundle.version !== 1) {

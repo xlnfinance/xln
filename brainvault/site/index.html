@@ -77,14 +77,14 @@ brainvault</pre><button type="button" data-copy-target="#command-npm" data-i18n=
       <ol class="steps">
         <li><span>01</span><h3 data-i18n="remember">Remember</h3><p data-i18n="inputs">Username. Password. Shard count. Multiplier.</p></li>
         <li><span>02</span><h3 data-i18n="derive">Derive</h3><p data-i18n="wait">Wait on each recovery.</p></li>
-        <li><span>03</span><h3 data-i18n="recover">Recover</h3><p data-i18n="same">Same inputs. Same wallets.</p></li>
+        <li><span>03</span><h3 data-i18n="recover">Recover</h3><p data-i18n="same">Same inputs. Same wallet.</p></li>
       </ol>
       <details class="quiet-details"><summary data-i18n="watch">Watch</summary><div class="demo-frame"><video controls muted playsinline preload="none" poster="./assets/brainvault-terminal-demo-poster.png"><source src="./assets/brainvault-terminal-demo.mp4" type="video/mp4" /></video></div></details>
       <details class="quiet-details"><summary data-i18n="technical">Under the hood</summary><dl>
         <div><dt data-i18n="input">Input</dt><dd data-i18n="normalization">Unicode NFKD, then exact UTF-8</dd></div>
         <div><dt data-i18n="shard">Each shard</dt><dd>Argon2id v0x13 · 256 MiB · t=1 · p=1 · 32 bytes</dd></div>
         <div><dt data-i18n="combination">Combination</dt><dd data-i18n="order">Strict numeric shard order · domain-separated BLAKE3</dd></div>
-        <div><dt data-i18n="output">Output</dt><dd data-i18n="wallets">Separate PRIMARY/SECONDARY wallets. Import with an empty BIP-39 passphrase.</dd></div>
+        <div><dt data-i18n="output">Output</dt><dd data-i18n="wallets">24-word (256-bit) wallet. Import with an empty BIP-39 passphrase.</dd></div>
       </dl></details>
     </section>
 

@@ -1,4 +1,9 @@
-import { ethers } from 'ethers';
+import {
+  assertJStackAddressMatch,
+  canonicalJStackAddress,
+} from '../../../protocol/wire/tron-transaction';
+
+export { assertJStackAddressMatch };
 
 type DepositoryEntityRegistryReader = {
   entityRegistry(): Promise<string>;
@@ -7,29 +12,6 @@ type DepositoryEntityRegistryReader = {
 
 type EntityRegistryShareDepositoryReader = {
   shareDepository(): Promise<string>;
-};
-
-export const canonicalJStackAddress = (label: string, value: unknown): string => {
-  const raw = String(value ?? '').trim();
-  if (!ethers.isAddress(raw) || raw === ethers.ZeroAddress) {
-    throw new Error(`J_STACK_ADDRESS_INVALID:${label}:${raw || 'missing'}`);
-  }
-  return ethers.getAddress(raw);
-};
-
-export const assertJStackAddressMatch = (
-  context: string,
-  expected: unknown,
-  actual: unknown,
-): void => {
-  const canonicalExpected = canonicalJStackAddress(`${context}:expected`, expected);
-  const canonicalActual = canonicalJStackAddress(`${context}:actual`, actual);
-  if (canonicalExpected !== canonicalActual) {
-    throw new Error(
-      `J_STACK_CONNECTED_ADDRESS_MISMATCH:${context}` +
-      `:expected=${canonicalExpected}:actual=${canonicalActual}`,
-    );
-  }
 };
 
 /**

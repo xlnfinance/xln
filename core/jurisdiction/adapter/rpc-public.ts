@@ -27,9 +27,7 @@ export const PROCESS_BATCH_TRANSFORMER_GAS_LIMIT = BigInt(BLOCKCHAIN.PROCESS_BAT
 
 export const resolveProcessBatchGasLimit = (estimatedGasLimit: bigint, batch: JBatch, mode: JAdapterMode): bigint => {
   const transformerFinalizationCount =
-    mode === 'tron'
-      ? 0
-      : batch.disputeFinalizations.filter(finalization => finalization.finalProofbody.transformers.length > 0).length;
+    batch.disputeFinalizations.filter(finalization => finalization.finalProofbody.transformers.length > 0).length;
   if (transformerFinalizationCount > 1) {
     throw new Error('J_TRANSFORMER_FINALIZATION_BATCH_LIMIT');
   }

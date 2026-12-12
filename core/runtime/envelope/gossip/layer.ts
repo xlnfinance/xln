@@ -15,7 +15,7 @@ import {
   decodeJurisdictionGossipAnnouncement,
   jurisdictionGossipScopeIsFull,
   type JurisdictionGossipAnnouncement,
-} from '../../../jurisdiction/gossip/announcement';
+} from '../../../protocol/gossip-announcement';
 
 export interface GossipLayer {
   profiles: Map<string, Profile>;

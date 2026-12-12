@@ -1,0 +1,317 @@
+{
+  "scope": "Local only. Isolated disposable test funds. No public transfer or deployment.",
+  "gitHead": "9f5a30cb0e6a9d65655f20fd270f29c08656fd2f",
+  "cleanCheckout": true,
+  "patch": {
+    "base": "2733cd36387cb15155aaba690b7eda622c76b718",
+    "commits": 7,
+    "reconstructedTargetTree": "15331b0314654dc180e7693bc7640e21fcef06b2"
+  },
+  "gates": {
+    "bunTest": {
+      "files": 18,
+      "passed": 105,
+      "failed": 0,
+      "assertions": 2175
+    },
+    "custodyTypecheck": "passed",
+    "uiTypecheck": "passed",
+    "bun run check": "passed",
+    "foundryWithinCheck": 5
+  },
+  "browser": [
+    {
+      "runId": "20261212-180530-122",
+      "createdAt": 1797098730788,
+      "completedAt": 1797099079198,
+      "totalMs": 348402,
+      "candidate": {
+        "candidateId": "dc4fb5dfe8689145190a2f3aa039c58a78f8959a021ae6ca71a5158cfdd328d3",
+        "gitHead": "9f5a30cb0e6a9d65655f20fd270f29c08656fd2f",
+        "codeHash": "84cc9404d79d1fe207586a6ad14463f446270b3f9a27497dc02de75d3b20da24",
+        "gateConfigHash": "16ffc5571ca8f4413f5afe500b386d2fe653e7a1440e614f53ea6630edcf2e58"
+      },
+      "passedShards": 5,
+      "failedShards": 0,
+      "status": "passed",
+      "browserHealth": {
+        "issueCount": 0,
+        "errorCount": 0,
+        "warningCount": 0,
+        "networkFailureCount": 0,
+        "httpErrorCount": 0,
+        "reason": "Browser event stream is clean"
+      },
+      "cases": [
+        {
+          "title": "separate custody daemon credits deposits and withdraws only from credited offchain balance",
+          "target": "tests/e2e-custody.spec.ts",
+          "status": "passed",
+          "durationMs": 96938
+        },
+        {
+          "title": "manual H1 H2 H3 payment settles every quoted hop and survives both wallet reloads",
+          "target": "tests/e2e/payments/e2e-three-hub-payment.spec.ts",
+          "status": "passed",
+          "durationMs": 29508
+        },
+        {
+          "title": "one wallet fills the H1 H2 and H3 books independently and restores all executions",
+          "target": "tests/e2e/swap/e2e-three-hub-swap.spec.ts",
+          "status": "passed",
+          "durationMs": 40117
+        },
+        {
+          "title": "full mesh routing with diverse payment patterns",
+          "target": "tests/e2e/payments/e2e-multiroute-load.spec.ts",
+          "status": "passed",
+          "durationMs": 136811
+        },
+        {
+          "title": "real MM full fill auto-closes and partial fill closes manually on both legs",
+          "target": "tests/e2e-cross-j-swap.spec.ts",
+          "status": "passed",
+          "durationMs": 43275
+        }
+      ],
+      "network": "Bitcoin Core regtest",
+      "activeLanes": 1,
+      "workersPerShard": 1
+    },
+    {
+      "runId": "20261212-180319-925",
+      "createdAt": 1797098600548,
+      "completedAt": 1797098729572,
+      "totalMs": 129020,
+      "candidate": {
+        "candidateId": "ef5363c131f18fb0fb17fc0e0e8a6fd7bb928f9a192902bd286c0cbd064e5f2a",
+        "gitHead": "9f5a30cb0e6a9d65655f20fd270f29c08656fd2f",
+        "codeHash": "84cc9404d79d1fe207586a6ad14463f446270b3f9a27497dc02de75d3b20da24",
+        "gateConfigHash": "c543364760e05bc70b001bf92ccb71ae94d3474758bec3775bf4c2344b3bcf84"
+      },
+      "passedShards": 1,
+      "failedShards": 0,
+      "status": "passed",
+      "browserHealth": {
+        "issueCount": 0,
+        "errorCount": 0,
+        "warningCount": 0,
+        "networkFailureCount": 0,
+        "httpErrorCount": 0,
+        "reason": "Browser event stream is clean"
+      },
+      "cases": [
+        {
+          "title": "separate custody daemon credits deposits and withdraws only from credited offchain balance",
+          "target": "tests/e2e-custody.spec.ts",
+          "status": "passed",
+          "durationMs": 126498
+        }
+      ],
+      "network": "Solana test validator",
+      "activeLanes": 1,
+      "workersPerShard": 1
+    }
+  ],
+  "multirouteCasesPassed": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18
+  ],
+  "walletBalancesVerifiedAfterReload": 6,
+  "routeComparison": {
+    "unit": "ms",
+    "principal": "12340000",
+    "history": [
+      [
+        {
+          "path": "H1 H2 H3",
+          "ms": 435,
+          "samples": 1
+        },
+        {
+          "path": "H1 H3",
+          "ms": 0,
+          "samples": 0
+        }
+      ],
+      [
+        {
+          "path": "H1 H2 H3",
+          "ms": 435,
+          "samples": 1
+        },
+        {
+          "path": "H1 H3",
+          "ms": 386,
+          "samples": 1
+        }
+      ],
+      [
+        {
+          "path": "H1 H2 H3",
+          "ms": 427,
+          "samples": 2
+        },
+        {
+          "path": "H1 H3",
+          "ms": 386,
+          "samples": 1
+        }
+      ],
+      [
+        {
+          "path": "H1 H2 H3",
+          "ms": 427,
+          "samples": 2
+        },
+        {
+          "path": "H1 H3",
+          "ms": 389,
+          "samples": 2
+        }
+      ],
+      [
+        {
+          "path": "H1 H2 H3",
+          "ms": 418,
+          "samples": 3
+        },
+        {
+          "path": "H1 H3",
+          "ms": 389,
+          "samples": 2
+        }
+      ],
+      [
+        {
+          "path": "H1 H2 H3",
+          "ms": 418,
+          "samples": 3
+        },
+        {
+          "path": "H1 H3",
+          "ms": 386,
+          "samples": 3
+        }
+      ]
+    ],
+    "winner": {
+      "path": "H1 H3",
+      "ms": 386,
+      "samples": 3
+    },
+    "automaticSettled": true
+  },
+  "withdrawals": {
+    "BTC": {
+      "beforeMinor": "95494981",
+      "afterMinor": "90494976",
+      "walletDebitMinor": "5000005",
+      "depositMinor": "5000000",
+      "result": {
+        "address": "bcrt1qj9f7yl7qdxj6k8mv0wvmk3zvwwp3z0sdfkq7yh",
+        "amount": "0.0001",
+        "cost": "5",
+        "expiresAt": 1797098914408,
+        "fee": "0.0000001",
+        "id": "po_d563ac000d5e41e0a19e9d662d3ed8f2",
+        "maxCost": "5",
+        "net": "0.0000999",
+        "network": "Bitcoin regtest",
+        "orderId": "09c9a7be-b0c7-4ba7-a7c5-a2e6ca63aea1",
+        "price": "50000",
+        "spent": "5",
+        "status": "finalized",
+        "symbol": "BTC",
+        "transferId": "tr_698d3e49c94cc6be4cd9977548d62454",
+        "txId": "c74bf9bbfa8555b764f23db82d026b73ab9a24280e14db19284a65aeede187c7"
+      },
+      "receipt": {
+        "stage": "receipt",
+        "txId": "c74bf9bbfa8555b764f23db82d026b73ab9a24280e14db19284a65aeede187c7",
+        "destination": "bcrt1qj9f7yl7qdxj6k8mv0wvmk3zvwwp3z0sdfkq7yh",
+        "amount": "0.0000999",
+        "confirmations": 6,
+        "submissions": 1
+      }
+    },
+    "SOL": {
+      "beforeMinor": "95494981",
+      "afterMinor": "90494976",
+      "walletDebitMinor": "5000005",
+      "depositMinor": "5000000",
+      "result": {
+        "address": "Gxu7thtRptXmbAk1VV765eE49QQKZvoryc33zEZJH7bp",
+        "amount": "0.05",
+        "cost": "5",
+        "expiresAt": 1797098711828,
+        "fee": "0.00005",
+        "id": "po_d4a735624a7e47cdb63eca17534bbd63",
+        "maxCost": "5",
+        "net": "0.04995",
+        "network": "Solana test · HmFGtGRq",
+        "orderId": "5124dbb0-7a16-4e25-bf1c-406c603a4b82",
+        "price": "100",
+        "spent": "5",
+        "status": "finalized",
+        "symbol": "SOL",
+        "transferId": "tr_81c9182da7917f0b74692da25f60079f",
+        "txId": "4jbEfB5bZVReFC3En5pWwoTWkEyg5zBZxp2n7NzqmpMTY2gbJqyjBkiqrRNiiDrFkvcSpjy7KVdTuVNGrVR8iVHY"
+      },
+      "receipt": {
+        "stage": "receipt",
+        "txId": "4jbEfB5bZVReFC3En5pWwoTWkEyg5zBZxp2n7NzqmpMTY2gbJqyjBkiqrRNiiDrFkvcSpjy7KVdTuVNGrVR8iVHY",
+        "destination": "Gxu7thtRptXmbAk1VV765eE49QQKZvoryc33zEZJH7bp",
+        "amount": "0.04995",
+        "confirmations": 1,
+        "submissions": 1
+      }
+    }
+  },
+  "report": {
+    "offline": true,
+    "testedViewportWidths": [
+      390,
+      1440
+    ],
+    "tabs": 6
+  },
+  "files": {
+    "bridge-reconciliation-custody-BTC.json": "79f5338f7430a03da8b29cafe8b25b04999160786c369cd33817d803c5cf0d1c",
+    "bridge-reconciliation-custody-SOL.json": "adf37a4881177f8923fc67a06cf407b7bfa6901820f3941b37f02d34a2c97d12",
+    "confirmed-three-hub-path.json": "8d12964b9b70fc520b09b0f4f6ac3221ec6294c441caf9cf8edadf2c1da79203",
+    "fastest-route-wallet.png": "a8bf0675fcd663d9c48d18bdddc44c437521db2dff5e4998dcd1495a57f2f2e6",
+    "index.html": "a68a7a1f92c9439abfac30591e12f30d0475a8f6f613ca519ceaa44d846f0399",
+    "observed-route-latency.json": "02ae0c4b586c9426f581a34219e141af00728888c9c6556fcc35aff994f784ad",
+    "outbound-BTC.json": "b66091054246e4cc164a42a981fbae2d6243a3c77f8b74946acd5cec22c71694",
+    "outbound-SOL.json": "9d580d889c3af8a62bf8b0f0172c43f9af2ef5ff0ccb0b4b985c6c4dfac5e97e",
+    "payout-BTC-finalized.png": "cf6e1bdde808399031a35d8a1e500c62b371308743ca234d2e211eda4a669479",
+    "payout-BTC-mobile.png": "1e840713b362267f44b89d554aed25997388ba365aaf8f1c53c57697d0650743",
+    "payout-BTC-quote.png": "c93d390be097bb0f39d09fc3668c9b5707d33174b6ee2314fb259d9c74d3c084",
+    "payout-SOL-finalized.png": "c606324444a70583368638e292f7b4ad9399b6ed53842a7a22597bc9ad76f456",
+    "payout-SOL-mobile.png": "991beed880dd0808c604022a573ed4113ad2032863e26b596ef2c392c27163ba",
+    "payout-SOL-quote.png": "25d1889fd74e6c39672cf057b86219d7946fdbbd3c757585230f1f2f9cb4e70b",
+    "payout-route.patch": "0e573c7834a89708223c3f16e3a918d53138b29d16a5e34c8d98cf637f523f69",
+    "shop-wallet-confirmation-BTC.png": "66e2256a6b44929bbad61adf82d06ed286fc287867c240773bb963ece71b6423",
+    "shop-wallet-confirmation-SOL.png": "807ed1861b347770698521e0cb3422c8a7e60468cf372f4a8db4c35c27e4377f",
+    "three-book-signed-fills.json": "b4ebbfb00c3f0a167594dc7afb3f2a51ab6163be6205283886b3bdb0f61568ec",
+    "wallet-delivery-balance-BTC.json": "57eff10fa269ee6e0b3a61a7ae517b525ee1691fe73e43fc864db6828c704ff8",
+    "wallet-delivery-balance-SOL.json": "7a750d8962dbfa1f7c3f6fd444ae0b7e987442653138b5af543fc751fde051db"
+  }
+}

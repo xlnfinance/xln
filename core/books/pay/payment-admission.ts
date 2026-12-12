@@ -26,8 +26,15 @@ import { getDeterministicHtlcTestSecret } from '../../protocol/htlc/test-secret-
 import type { EntityInfraContext } from '../../types/entity/infra-context';
 import type { PreparedOriginatedHtlcPayment } from '../../types/entity/htlc-infra-context';
 import type { EntityTx } from '../../types/entity-tx';
+import { getErrorCode } from '../../protocol/errors/coded-error';
 import { FailureDispositionError, rejectFailure } from '../../protocol/errors/failure-taxonomy';
 import { toJHeight, toUnixMs } from '../../protocol/units';
+
+const HTLC_PROFILE_ERROR_CODES: ReadonlySet<string> = new Set([
+  'HTLC_PAYMENT_PROFILE_MATCH_COUNT',
+  'HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED',
+  'HTLC_PAYMENT_PROFILE_ACCOUNT_MISSING',
+]);
 import { compareStableText } from '../../protocol/serialization';
 import type { Profile } from '../../entity/profile';
 import type { EntityState } from '../../entity/types';
@@ -206,7 +213,10 @@ export const materializeOriginatedHtlcPayments = async (
       try {
         quote = quoteHtlcPaymentRouteWithIndex(profileIndex, route, candidate.data.tokenId, candidate.data.amount);
       } catch (error) {
-        if (error instanceof Error && error.message.startsWith('HTLC_PAYMENT_PROFILE_')) rejectHtlcPayment(error.message);
+        const code = getErrorCode(error);
+        if (code && HTLC_PROFILE_ERROR_CODES.has(code) && error instanceof Error) {
+          rejectHtlcPayment(error.message);
+        }
         throw error;
       }
       if (quote.senderLockAmount > candidate.data.maxSenderDebit) rejectHtlcPayment('HTLC_PAYMENT_MAX_SENDER_DEBIT_EXCEEDED');

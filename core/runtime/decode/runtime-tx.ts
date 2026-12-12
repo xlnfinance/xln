@@ -1,5 +1,5 @@
 import { validateEvmFeeAuthorization } from '../j-submit/evm/evm-fee-authorization';
-import { validateDisputeReferences } from '../../jurisdiction/adapter/events/dispute/reference-state';
+import { validateDisputeReferences } from '../../protocol/dispute/reference-state';
 import { validateRuntimeAdapterCommandMarker } from '../command/frontier';
 import { normalizeJurisdictionImportRequest } from '../j-submit/jurisdiction-import-request';
 import type { JurisdictionImportRequest, RuntimeTx } from '../types';
@@ -15,7 +15,7 @@ import {
   requireString,
   requireStringArray,
   validateStorageSafeValue,
-} from '../../protocol/boundary/boundary-primitives';
+} from '../../protocol/boundary-validation';
 import {
   validateConsensusConfig,
   validateEntityPosition,

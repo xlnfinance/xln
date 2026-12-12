@@ -10,7 +10,7 @@ import { buildNumberedRegistrationRequest, prepareNumberedRegistrationIntent, ge
   submitNumberedRegistrationIntent, buildNumberedRegistrationCompletionRuntimeTxs } from '../../../core/runtime/registration/numbered/numbered-registration-intent';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { replaceExpiredNumberedRegistrationIntent } from '../../../core/runtime/registration/numbered/numbered-registration-replacement';
-import { decodeSignedTronTransaction } from '../../../core/jurisdiction/adapter/operations/tron-transaction';
+import { decodeSignedTronTransaction } from '../../../core/protocol/wire/tron-transaction';
 
 const stand = process.env['XLN_TRON_STAND_PATH'];
 const seed = process.env['XLN_TRON_REGISTRATION_SEED'];

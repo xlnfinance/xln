@@ -4,7 +4,7 @@ import { cpSync } from 'node:fs';
 import { Level } from 'level';
 import { decodeBuffer } from '../../../core/node/storage/codec/codec';
 import { safeStringify } from '../../../core/protocol/serialization';
-import { decodeSignedTronTransaction } from '../../../core/jurisdiction/adapter/operations/tron-transaction';
+import { decodeSignedTronTransaction } from '../../../core/protocol/wire/tron-transaction';
 
 type Config = { data: string; fullHost: string; solidHost: string; rpc: string; stop(): Promise<void> };
 

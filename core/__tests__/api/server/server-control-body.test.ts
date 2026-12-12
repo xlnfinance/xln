@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
+  ControlBodyTooLargeError,
   DEFAULT_CONTROL_BODY_MAX_BYTES,
   getControlBodyErrorStatus,
   parseTaggedControlBody,
@@ -102,7 +103,7 @@ test('runtime input control rejects malformed Runtime transactions before enqueu
 });
 
 test('control body error status maps oversized bodies to 413 only', () => {
-  expect(getControlBodyErrorStatus(new Error(`CONTROL_BODY_TOO_LARGE: bytes=2 max=1`), 400)).toBe(413);
+  expect(getControlBodyErrorStatus(new ControlBodyTooLargeError(2, 1), 400)).toBe(413);
   expect(getControlBodyErrorStatus(new Error('bad json'), 400)).toBe(400);
 });
 

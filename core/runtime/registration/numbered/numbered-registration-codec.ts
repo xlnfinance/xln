@@ -1,4 +1,4 @@
-import { decodeSignedTronTransaction } from '../../../jurisdiction/adapter/operations/tron-transaction';
+import { decodeSignedTronTransaction } from '../../../protocol/wire/tron-transaction';
 import { encodeCanonicalConsensusBytes } from '../../../protocol/serialization/binary-codec';
 import { keccakBytesHash } from '../../../protocol/crypto/keccak-text';
 import { ethers } from 'ethers';

@@ -13,7 +13,7 @@ import { decodeDeployJurisdictionStackRequest } from '../../../../jurisdiction/a
 import type { StackManagerStatus } from '../../../../jurisdiction/adapter/stack-manager/types';
 import { getErrorMessage } from '../utils';
 import { getConfiguredOfficialFoundationSignerId } from '../../../../jurisdiction/adapter/kernel/jurisdiction-loader';
-import { decodeJurisdictionGossipAnnouncementStructure } from '../../../../jurisdiction/gossip/announcement';
+import { decodeJurisdictionGossipAnnouncementStructure } from '../../../../protocol/gossip-announcement';
 import { getLocalRuntimeSignerIds } from '../../../../runtime/loop/loop-identity';
 
 type StackManagerControllerDeps = Readonly<{

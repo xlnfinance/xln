@@ -1,6 +1,6 @@
 export function load() {
   return {
-    chrome: 'site' as const,
+    chrome: 'hidden' as const,
     skipDeployLabel: true,
   };
 }

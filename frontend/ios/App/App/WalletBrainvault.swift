@@ -9,7 +9,7 @@ struct WalletBrainvault: View {
     @State private var name = ""
     @State private var password = ""
     @State private var confirmation = ""
-    @State private var factor = 3
+    @State private var shards = 10_000
     @State private var customShards = ""
     @State private var showingSettings = false
     @State private var showingPassword = false
@@ -26,10 +26,10 @@ struct WalletBrainvault: View {
     private var fieldColor: Color { colorScheme == .dark ? .black.opacity(0.6) : Color(red: 0.973, green: 0.98, blue: 0.988) }
 
     private var validWork: Bool {
-        customShards.isEmpty || (Int(customShards).map { $0 >= 6 } ?? false)
+        customShards.isEmpty || (Int(customShards).map { $0 >= 1 } ?? false)
     }
     private var canContinue: Bool {
-        !model.busy && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty && validWork
+        !model.busy && !name.isEmpty && !password.isEmpty && validWork
     }
     private var canSubmit: Bool { canContinue && (!creating || password == confirmation) }
 
@@ -45,7 +45,7 @@ struct WalletBrainvault: View {
                         if !confirming { Button { focused = nil; showingSettings = true } label: {
                             HStack(spacing: 6) {
                                 Text("Recovery settings")
-                                if factor != 3 || !customShards.isEmpty {
+                                if shards != 10_000 || !customShards.isEmpty {
                                     Image(systemName: "circle.fill").font(.system(size: 5))
                                 }
                                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
@@ -192,13 +192,17 @@ struct WalletBrainvault: View {
             Form {
                 Section {
                     Text("Use the same work settings as when you created your BrainVault.")
-                    Picker("Work factor", selection: $factor) {
-                        Text("1 · Test").tag(1); Text("2 · Basic").tag(2); Text("3 · Standard").tag(3)
-                        Text("4 · Strong").tag(4); Text("5 · Maximum").tag(5)
+                    Picker("Work profile", selection: $shards) {
+                        Text("1 shard · Test (DO NOT FUND)").tag(1)
+                        Text("100 shards · Unsafe (DO NOT FUND)").tag(100)
+                        Text("1,000 shards · Quick").tag(1_000)
+                        Text("10,000 shards · Standard").tag(10_000)
+                        Text("100,000 shards · Hard").tag(100_000)
+                        Text("1,000,000 shards · Maximum").tag(1_000_000)
                     }.disabled(!customShards.isEmpty)
-                    TextField("Custom shards (optional)", text: $customShards).keyboardType(.numberPad)
+                    TextField("Exact shards (optional)", text: $customShards).keyboardType(.numberPad)
                         .accessibilityIdentifier("brainvault-shards")
-                    if !validWork { Text("Enter at least 6 shards.").foregroundStyle(.red) }
+                    if !validWork { Text("Enter at least 1 shard.").foregroundStyle(.red) }
                 }
             }.navigationTitle("Recovery settings").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingSettings = false }.disabled(!validWork) } }
@@ -218,6 +222,7 @@ struct WalletBrainvault: View {
         let enteredPassword = password
         let enteredConfirmation = confirmation
         password = ""; confirmation = ""; showingPassword = false
-        Task { await model.openBrainvault(name: name, password: enteredPassword, factor: factor, shards: Int(customShards), creating: creating, confirmation: enteredConfirmation) }
+        let selectedShards = Int(customShards) ?? shards
+        Task { await model.openBrainvault(name: name, password: enteredPassword, factor: 5, shards: selectedShards, creating: creating, confirmation: enteredConfirmation) }
     }
 }

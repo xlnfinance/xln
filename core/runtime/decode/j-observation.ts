@@ -8,7 +8,7 @@ import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
   requireString,
-} from '../../protocol/boundary/boundary-primitives';
+} from '../../protocol/boundary-validation';
 
 type ObservationData = Extract<RuntimeTx, { type: 'observeJRange' }>['data'];
 

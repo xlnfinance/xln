@@ -650,7 +650,7 @@ export async function handleSettleExecute(
   entityTx: Extract<EntityTx, { type: 'settle_execute' }>,
   env: EntityRuntimeContext,
   mutableFrameState = false,
-): Promise<{ newState: EntityState; outputs: EntityInput[]; accountTxs: AccountTxTarget[] }> {
+): Promise<{ newState: EntityState; outputs: EntityInput[]; accountTxs: AccountTxTarget[]; settlementQueued: boolean }> {
   const { counterpartyEntityId, disableC2RShortcut = false } = entityTx.data;
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
@@ -662,12 +662,12 @@ export async function handleSettleExecute(
   if (!account) {
     addMessage(newState, `⏭️ settle_execute skipped: no account with ${counterpartyEntityId.slice(-4)}`);
     settleLog.warn('execute.skip_no_account', { counterparty: shortId(counterpartyEntityId) });
-    return { newState, outputs, accountTxs };
+    return { newState, outputs, accountTxs, settlementQueued: false };
   }
   if (!account.state.settlementWorkspace) {
     addMessage(newState, `⏭️ settle_execute skipped: no workspace with ${counterpartyEntityId.slice(-4)}`);
     settleLog.warn('execute.skip_no_workspace', { counterparty: shortId(counterpartyEntityId) });
-    return { newState, outputs, accountTxs };
+    return { newState, outputs, accountTxs, settlementQueued: false };
   }
 
   const workspace = account.state.settlementWorkspace;
@@ -680,7 +680,7 @@ export async function handleSettleExecute(
   if (workspace.status === 'submitted') {
     addMessage(newState, `⏭️ settle_execute skipped: settlement already submitted`);
     settleLog.warn('execute.skip_already_submitted', { counterparty: shortId(counterpartyEntityId) });
-    return { newState, outputs, accountTxs };
+    return { newState, outputs, accountTxs, settlementQueued: false };
   }
 
   const { iAmLeft } = getAccountPerspective(account.state, entityState.entityId);
@@ -691,7 +691,7 @@ export async function handleSettleExecute(
   if (!counterpartyHanko) {
     addMessage(newState, `⏭️ settle_execute skipped: missing counterparty signature`);
     settleLog.warn('execute.skip_missing_counterparty_hanko', { counterparty: shortId(counterpartyEntityId), iAmLeft });
-    return { newState, outputs, accountTxs };
+    return { newState, outputs, accountTxs, settlementQueued: false };
   }
   const prepared = prepareSettlementExecution(
     env,
@@ -702,7 +702,7 @@ export async function handleSettleExecute(
   if (!(await areSettlementExecutionHankosCurrent(
     env, entityState, account, counterpartyEntityId, counterpartyHanko, prepared,
   ))) {
-    return { newState, outputs, accountTxs };
+    return { newState, outputs, accountTxs, settlementQueued: false };
   }
   if (
     !queueSettlementExecution(
@@ -713,7 +713,7 @@ export async function handleSettleExecute(
       prepared,
     )
   ) {
-    return { newState, outputs, accountTxs };
+    return { newState, outputs, accountTxs, settlementQueued: false };
   }
   settleLog.debug('execute.j_batch_added', { diffs: prepared.diffs.length });
 
@@ -733,7 +733,7 @@ export async function handleSettleExecute(
     `✅ Settlement submission queued (${prepared.diffs.length} diffs) - use j_broadcast to commit`,
   );
 
-  return { newState, outputs, accountTxs };
+  return { newState, outputs, accountTxs, settlementQueued: true };
 }
 
 /**

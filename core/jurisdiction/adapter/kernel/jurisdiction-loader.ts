@@ -20,11 +20,11 @@ import {
   requireFiniteNumber,
   requireString,
   validateStorageSafeValue,
-} from '../../../protocol/boundary/boundary-primitives';
+} from '../../../protocol/boundary-validation';
 import {
   decodeJurisdictionGossipAnnouncement,
   type JurisdictionGossipAnnouncement,
-} from '../../gossip/announcement';
+} from '../../../protocol/gossip-announcement';
 
 const jurisdictionLoaderLog = createStructuredLogger('runtime.jurisdiction_loader');
 
@@ -33,7 +33,7 @@ export type JurisdictionTransport =
   | { mode: 'rpc'; tronFullHost?: never; tronSolidityHost?: never }
   | { mode: 'tron'; tronFullHost: string; tronSolidityHost?: string };
 
-type JurisdictionConfig = {
+type LoadedJurisdictionConfig = {
   name: string;
   chainId: number;
   blockTimeMs: number;
@@ -61,7 +61,7 @@ export interface JurisdictionsData {
   version: string;
   lastUpdated: string;
   ephemeralTestnet?: boolean;
-  jurisdictions: Record<string, JurisdictionConfig>;
+  jurisdictions: Record<string, LoadedJurisdictionConfig>;
   defaults: {
     timeout: number;
     retryAttempts: number;
@@ -81,7 +81,7 @@ let cachedJurisdictions: JurisdictionsData | null = null;
 const decodePolicy = (
   value: unknown,
   code: string,
-): NonNullable<JurisdictionConfig['rebalancePolicyUsd']> => {
+): NonNullable<LoadedJurisdictionConfig['rebalancePolicyUsd']> => {
   const policy = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(
     policy,
@@ -139,7 +139,7 @@ export const decodeJurisdictionTransport = (value: Record<string, unknown>, code
 const decodeJurisdiction = (
   value: unknown,
   code: string,
-): JurisdictionConfig => {
+): LoadedJurisdictionConfig => {
   const entry = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(entry, [
     'name', 'chainId', 'blockTimeMs', 'rpc', 'contracts',
@@ -157,7 +157,7 @@ const decodeJurisdiction = (
     ['account', 'clauseEvaluator', 'hankoVerifier'],
     `${code}_CONTRACT_FIELDS`,
   );
-  const decodedContracts: JurisdictionConfig['contracts'] = {
+  const decodedContracts: LoadedJurisdictionConfig['contracts'] = {
     entityRegistry: requireString(
       contracts['entityRegistry'],
       `${code}_ENTITY_REGISTRY`,

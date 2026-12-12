@@ -1,103 +1,62 @@
 # xln in five minutes
 
-xln makes existing financial accounts provable. The parties agree on signed
-state, choose their credit and collateral policy, and can take a dispute to the
-underlying programmable jurisdiction. Ordinary payments and swaps update those
-accounts without submitting every operation to a shared settlement machine.
+[← Index](readme.md) | [Next: Unified Financial Theory →](core/uft.md)
 
-## J/E/A: the financial world in three machines
+**Role:** Five-minute overview of J / E / A, the 2050 MML mission, and Reserve–Credit Accounts
 
-- **Jurisdiction (J):** the authority that registers rights and enforces settlement.
-  Fedwire and central-bank settlement are existing examples in this model;
-  programmable EVM jurisdictions provide the current executable enforcement path.
-- **Entity (E):** a person, bank, business or other organization, with its own
-  authority rules, state and financial relationships.
-- **Account (A):** the bilateral relationship between two entities, recording
-  their balances, obligations and agreed conditions.
+xln implements bilateral financial accounts co-signed by both parties, backed by 2-of-2 on-chain collateral and bounded credit limits. Payments, swaps, and loans clear off-chain; on-chain transactions handle entity registration, funding, net rebalancing, and disputes.
 
-UFT is the financial model. RCPAN formalizes the account's credit/collateral
-bounds. xln implements replicated, verifiable E/A machines and connects their
-proofs to programmable J enforcement. Runtime hosts and coordinates E/A;
-it is an implementation layer, not a fourth financial institution.
+---
 
-## Mission
+## 1. Three state machines (`J / E / A`)
 
-**MML: by 2050, make the accounts supporting 51% of world value provable and
-capable of dispute on underlying programmable J-machines.**
+- Jurisdiction (J): the settlement court and depository that registers Entities, holds collateral, and resolves disputes. Central banks and RTGS serve this role in traditional finance; Ethereum (`eth_getProof` anchors) and native TRON (`tron-rpc-attested` solidified-block observation) form xln's launch Jurisdictions ([why-evm.md](architecture/why-evm.md)); release gates live in [mainnet.md](mainnet.md).
+- Entity (E): any economic principal acting in its own name (individual, merchant, bank, exchange, corporation, or fund). Authority is proved by recursive Hanko signatures ([hanko.md](architecture/hanko.md)), and multi-account markets run in Books ([clauses-and-books.md](core/clauses-and-books.md)).
+- Account (A): the bilateral contract between two Entities (`Left < Right`), holding net balances, collateral, credit limits, and conditional Clauses ([invariant.md](core/invariant.md)).
 
-The goal is coverage of existing economic value by enforceable account proofs.
-The financial scope includes reserves recorded in programmable J-machines and
-the signed account claims resting on them. Track reserve backing and account
-claims separately: their sum double-counts the same backing, and a stock of
-provable balances is not itself annual flow coverage.
-Activity need not be individually submitted to J to be covered. Payment turnover,
-assets deposited and technical TPS are separate measurements; dividing payment
-volume by world value does not establish coverage. The attribution method for
-world value coverage remains to be specified with the owner. Count only
-obligations between unaffiliated Entities: a hub-routed payment counts once, on
-the commercial edge; hub hops, market makers, affiliated transfers and test
-entities never count. Distinguish demonstrated coverage from adoption targets.
+Unified Financial Theory (UFT) is the state-machine model; the Reserve–Credit Provable Account Network (RCPAN) is the Account protocol; Runtime (R) hosts replicas, WAL durability, and networking with no financial authority ([rjea-architecture.md](core/rjea-architecture.md)).
 
-Owner clarification, 2026-10-11: broad adoption of disputable bilateral
-relationships is the mechanism; 51% of world value remains the economic outcome.
-Raw account counts cannot measure it: creating many empty accounts adds no
-economic coverage. A covered relationship must retain usable signed evidence
-and an executable dispute path, with secured value and unsecured risk explicit.
+---
 
-A feature advances MML when it makes a real financial relationship easier to
-adopt, verify or enforce. The first user journey is funding, payment, same-J and
-cross-J swaps, withdrawal, and recovery after operator failure.
+## 2. Cost and latency
 
-## Three protections
+| Operation | Execution path | Marginal J gas | Recovery and cost rule |
+|---|---|---|---|
+| Off-chain 2-hop payment | Two bilateral frames per hop (`htlc_lock` + `htlc_resolve`; `1` frame for trusted `direct_payment`) | 0 gas | Operator-set hub fee + amortized batch gas (rail only; excludes fiat ramps) |
+| Batched hub rebalance | Periodic `processBatch` ([contracts.md](architecture/contracts.md)) | Amortized over net flow | Intra-batch inflows offset outflows; `< 1%` fee drag when rebalanced at `~100×` tx fee |
+| Unilateral J dispute exit | Two txs on timeout (`start` → `finalize`; [uft.md §4](core/uft.md#4-isolating-run-dynamics-under-the-reservecredit-bound)) | Bounded pre-sign budget | `[0, C]` collateral paid 1:1; unsecured shortfall sweeps spendable reserve + FIFO debt |
 
-1. **Proof:** retained signed account evidence lets a party establish the agreed
-   obligation and dispute it without the counterparty's cooperation.
-2. **Collateral:** only the collateral-backed entitlement is secured. A credit
-   limit is the grantor's maximum accepted unsecured exposure, not a repayment
-   guarantee or additional collateral. Proof alone cannot turn unpaid debt into money.
-3. **Delta Transformers:** signed conditions govern value while it moves, such
-   as conditional payments and swaps. J enforces the agreed transformation within
-   signed allowances when cooperation fails.
+---
 
-This makes financial claims more verifiable and their secured portion enforceable.
-It can reduce and contain hub-run exposure; it does not eliminate maturity mismatch
-or insolvency on the unsecured portion.
+## 3. Mission (`MML`)
 
-For example, a claim of 100 with 70 of collateral allocated to the claimant
-contains 70 secured and 30 unsecured. A credit limit of 50 permits that 30 of
-exposure; it does not insure it. Exercising the secured entitlement still requires
-valid evidence and the jurisdiction's dispute, inclusion and finality rules.
+MML (Roman numeral for 2050): by 2050, make more than 51% of active bilateral financial accounts between unaffiliated Entities signed and disputable on programmable Jurisdictions.
 
-## The RCPAN bound
+- Counts once: a hub-routed payment counts once, on the commercial edge between unaffiliated Entities.
+- Excludes: empty accounts, self-transfers, market-maker wash loops, and internal hub routing hops.
+- No double-counting: J-reserves and the A-claims resting on them are never summed together.
+- Value-weighted proxy (`MML edges`): viewer-invariant USD-days of verified unaffiliated obligations on public Jurisdictions, weighting collateral-backed balances (`securedUsd`) at `1.0×` and unsecured credit claims (`unsecuredUsd`) at `0.5×` ([xln1000.md](xln1000.md)).
 
-    −leftCreditLimit ≤ Δ ≤ collateral + rightCreditLimit
+---
 
-Left is the lexicographically lower Entity ID. Δ is Left's allocation, including
-signed net changes, not a viewer-dependent “I owe you” balance. Credit is optional
-per relationship: zero credit gives a fully collateralized account. A recipient
-can deliberately extend credit to its hub to receive without equal pre-funding.
-See [the invariant](core/12_invariant.md) for exact direction and capacity semantics.
+## 4. Reserve–Credit Accounts
 
-## Jurisdictions and evidence
+Every credit-increasing transition on an Account satisfies $-L_L \le \Delta \le C + L_R$, combining locked 2-of-2 J-collateral $[0, C]$ with directional credit limits $L_L, L_R$ (full derivation and orientation rules in [invariant.md](core/invariant.md)):
 
-Initial focus: **Ethereum, TRON and XLNC**. Additional compatible EVM jurisdictions,
-including Base and Arbitrum, use the same financial model and canonical adapter
-path. Each still needs verified deployment, observations, finality and dispute/
-withdrawal behavior. XLNC is a development target, not a declaration of readiness.
-A future central-bank EVM jurisdiction can be integrated when its actual interface
-and authority rules meet those requirements.
+```xln-sim
+kind: reserve-credit
+```
 
-Ordinary account updates avoid global per-payment publication. Aggregate capacity
-can grow across independent accounts; one billion TPS requires measurements.
-The small-device full-node target is XLNC, pronounced “excellence”, not the full
-Ethereum/TRON machines. Owner direction: a conventional stateful EVM jurisdiction
-with roughly 10–20 times less block gas capacity, serving rebalances and disputes.
-Phone/laptop operation and five-minute catch-up are acceptance targets to measure.
+```xln-trail
+trail: ahb
+title: Routed Payments, Rebalancing, and Hub Failure
+caption: Step through Alice → Hub → Bob across collateral and credit legs in the 3D state machine.
+```
 
-## Read next
+---
 
-1. [Unified Financial Theory](core/10_UFT.md)
-2. [RCPAN invariant](core/12_invariant.md)
-3. [Runtime → Entity → Account → Jurisdiction](core/rjea-architecture.md)
-4. [Launch journey and acceptance](wallet-journey-plan.md)
-5. [Architecture comparison](competitors.md)
+## 5. Three mechanisms and their boundaries
+
+1. Proof: retained bilateral Hanko signatures prove the latest agreed state and permit unilateral J exit if a counterparty stops cooperating (after the response window on timeouts, or immediately at $S$ for direct Pull-free non-starter finalization without a registered counter-proof; [clauses-and-books.md §4.1](core/clauses-and-books.md#41-dispute-clock-and-nonce-epochs-courtsol)).
+2. Collateral ($C$): only balances inside `[0, C]` are backed 1:1 by locked on-chain collateral; unsecured shortfalls receive FIFO `createdSeq` priority at on-chain dispute finalization after senior `_debts` service ([uft.md §4](core/uft.md#4-isolating-run-dynamics-under-the-reservecredit-bound)).
+3. Clauses: stateless conditional terms (Payment, Pull, Swap, TermLoan) update off-chain at zero gas and evaluate on J (`ClauseEvaluator.sol`) within signed Allowances and a pre-sign gas budget only during dispute ([clauses-and-books.md](core/clauses-and-books.md)).

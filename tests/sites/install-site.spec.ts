@@ -28,7 +28,7 @@ const assertNoHorizontalOverflow = async (page: Page): Promise<void> => {
 };
 
 const assertInstallContent = async (page: Page): Promise<void> => {
-  await expect(page.getByRole('heading', { name: /Own the runtime\./ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Download xln/ })).toBeVisible();
   await expect(page.locator('[data-testid^="install-channel-"]')).toHaveCount(5);
   await expect(page.getByTestId('install-channel-web')).toContainText('fundamental');
   await expect(page.getByTestId('install-channel-cli')).toContainText('Recommended');

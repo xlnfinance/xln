@@ -26,7 +26,7 @@ import {
   radixMerklePathSlots,
   unpackRadixMerklePath,
 } from '../../../protocol/state/radix-merkle';
-import { validateStorageSafeValue } from '../../../protocol/boundary/boundary-primitives';
+import { validateStorageSafeValue } from '../../../protocol/boundary-validation';
 import { decodeBuffer, encodeBuffer } from '../codec/codec';
 import { prepareBoundedStorageValueRows, readBoundedDecodedValue } from '../codec/bounded-value';
 import { iterateKeys } from '../database/level';

@@ -1,4 +1,4 @@
-import { isRpcTransportUnavailable } from '../../../jurisdiction/adapter/kernel/failure';
+import { isRpcTransportUnavailable } from '../../../protocol/errors/j-adapter-failure';
 
 type MeshBootstrapErrorClassification = Readonly<{
   category: 'retryable-transport' | 'fatal';

@@ -81,12 +81,13 @@ describe('processBatch transformer gas limit', () => {
     expect(resolveProcessBatchGasLimit(1n, batch, 'rpc')).toBeLessThan(1n << 24n);
   });
 
-  test('the public resolver counts transformer clauses and excludes Tron', () => {
+  test('the public resolver counts transformer clauses across RPC and Tron', () => {
     const batch = createEmptyBatch();
     batch.disputeFinalizations.push(finalization());
     expect(resolveProcessBatchGasLimit(267_000n, batch, 'rpc'))
       .toBe(PROCESS_BATCH_TRANSFORMER_GAS_LIMIT);
-    expect(resolveProcessBatchGasLimit(267_000n, batch, 'tron')).toBe(267_000n);
+    expect(resolveProcessBatchGasLimit(267_000n, batch, 'tron'))
+      .toBe(PROCESS_BATCH_TRANSFORMER_GAS_LIMIT);
     batch.disputeFinalizations.push(finalization());
     expect(() => resolveProcessBatchGasLimit(267_000n, batch, 'rpc')).toThrow(
       'J_TRANSFORMER_FINALIZATION_BATCH_LIMIT',

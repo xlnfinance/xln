@@ -243,6 +243,7 @@ export async function requestFaucet(
           tokenId: input.tokenId,
           tokenSymbol: input.tokenSymbol,
           amount: input.amount,
+          ...(jurisdiction ? { jurisdiction } : {}),
         },
         90_000,
       );

@@ -479,10 +479,17 @@ export const restoreDurableRuntimeSnapshot = (
     snapshot['runtimeConfig'],
     'RUNTIME_SNAPSHOT_RUNTIME_CONFIG',
   );
+  const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+  const isSnapshotJReplica = (value: unknown): value is JReplica =>
+    isPlainRecord(value) && typeof value['name'] === 'string' && Array.isArray(value['mempool']);
   const retainedRuntimeState = { ...(env.infrastructure ?? {}) };
   for (const key of DURABLE_RUNTIME_STATE_KEYS) delete retainedRuntimeState[key];
-  const restoredRuntimeState = snapshot['infrastructure'] && typeof snapshot['infrastructure'] === 'object'
-    ? snapshot['infrastructure'] as NonNullable<RuntimeReplica['infrastructure']>
+  if (snapshot['infrastructure'] !== undefined && !isPlainRecord(snapshot['infrastructure'])) {
+    throw new Error('RUNTIME_SNAPSHOT_INFRASTRUCTURE_INVALID');
+  }
+  const restoredRuntimeState = snapshot['infrastructure']
+    ? (snapshot['infrastructure'] as NonNullable<RuntimeReplica['infrastructure']>)
     : {};
   env.infrastructure = { ...retainedRuntimeState, ...restoredRuntimeState };
   // Transport queues are replica-envelope RAM. Recovery republishes the
@@ -490,12 +497,21 @@ export const restoreDurableRuntimeSnapshot = (
   env.pendingOutputs = [];
   env.networkInbox = [];
   env.pendingNetworkOutputs = [];
-  if (Array.isArray(snapshot['jReplicas'])) {
+  if (snapshot['jReplicas'] !== undefined) {
+    if (!Array.isArray(snapshot['jReplicas'])) {
+      throw new Error('RUNTIME_MACHINE_J_REPLICAS_INVALID');
+    }
     env.state.jReplicas = new Map(snapshot['jReplicas'].map((entry) => {
-      if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== 'string') {
+      if (
+        !Array.isArray(entry) ||
+        entry.length !== 2 ||
+        typeof entry[0] !== 'string' ||
+        !entry[0] ||
+        !isSnapshotJReplica(entry[1])
+      ) {
         throw new Error('RUNTIME_MACHINE_J_REPLICA_ENTRY_INVALID');
       }
-      return [entry[0], entry[1] as JReplica];
+      return [entry[0], entry[1]];
     }));
   }
 };

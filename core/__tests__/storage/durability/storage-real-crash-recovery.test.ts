@@ -27,7 +27,7 @@ import {
 import type { CertifiedBoardPatriciaNode } from '../../../types/entity-board-registry';
 import { dbRootPath } from '../../../runtime/replica/platform';
 import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
-import { buildCertifiedEntityHeadPlan } from '../../../node/storage/replica/entity-head';
+import { buildCertifiedEntityHeadPlan } from '../../../entity/consensus/certified-head-plan';
 import {
   readStorageHead,
   resolveStorageRuntimeConfig,

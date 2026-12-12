@@ -8,7 +8,7 @@ import { computeCanonicalEntityConsensusStateHash } from '../../entity/consensus
 import { compareStableText } from '../../protocol/serialization';
 import type { EntityReplica } from '../../entity/types';
 import type { RuntimeReplica } from '../../runtime/types';
-import { buildCertifiedEntityHeadPlan } from './replica/entity-head';
+import { buildCertifiedEntityHeadPlan } from '../../entity/consensus/certified-head-plan';
 import { normalizeEntityRef } from '../../support/boundary-guards';
 
 export type CanonicalFrameEntityHash = {

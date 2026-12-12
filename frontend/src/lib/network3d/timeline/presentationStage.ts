@@ -117,7 +117,7 @@ export const reservesByEntity = (frames: ReadonlyMap<string, RuntimeAdapterGraph
     reserveEntries(entity).find(([candidate]) => candidate === tokenId)?.[1] ?? 0n,
   ]));
 
-export type LegendKey = 'collateral' | 'creditInUse' | 'creditRoom' | 'netPosition' | 'dispute';
+export type LegendKey = 'collateral' | 'creditInUse' | 'creditRoom' | 'netPosition' | 'dispute' | 'onchainDebt';
 
 type DeltaView = {
   collateral: bigint;
@@ -210,6 +210,10 @@ export const presentationLegendKeys = (
   derive: (delta: Delta, isLeft: boolean) => DeltaView,
 ): Set<LegendKey> => {
   const keys = new Set<LegendKey>();
+  for (const entity of entitiesOf(frames)) {
+    const debts = (entity.core as { debts?: TrailGraphDebt[] } | null)?.debts ?? [];
+    if (debts.some((debt) => BigInt(debt.remaining) > 0n)) keys.add('onchainDebt');
+  }
   for (const account of accountsOf(frames).values()) {
     if (account.activeDispute) keys.add('dispute');
     for (const delta of (account.deltas as Map<number, Delta>).values()) {

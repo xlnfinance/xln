@@ -24,6 +24,12 @@ import { withRuntimeCommittedRead } from '../../../../runtime/frame/lifecycle/wr
 const faucetLog = createStructuredLogger('server.faucet');
 const INVALID_AMOUNT_ERROR = 'Invalid amount: expected a positive decimal within the token precision';
 
+export type ReserveJurisdictionTarget = Readonly<{
+  adapter: JAdapter | null;
+  activeHubEntityIds: string[];
+  ensureTokenCatalog: () => Promise<TokenCatalogEntry[]>;
+}>;
+
 export type ReserveFaucetDependencies = {
   req: Request;
   env: RuntimeReplica;
@@ -31,12 +37,14 @@ export type ReserveFaucetDependencies = {
   headers: HeadersInit;
   activeHubEntityIds: string[];
   ensureTokenCatalog: () => Promise<TokenCatalogEntry[]>;
+  resolveJurisdiction?: (jurisdiction: string) => ReserveJurisdictionTarget | null;
   validateRuntimeInputAdmission: (env: RuntimeReplica, runtimeInput: RuntimeInput) => void;
   enqueueRuntimeInput: (env: RuntimeReplica, runtimeInput: RuntimeInput) => void;
 };
 
 type ReserveRequest = {
   userEntityId: string;
+  jurisdiction?: string;
   tokenId: number;
   tokenSymbol: string | undefined;
   amount: string;
@@ -44,6 +52,7 @@ type ReserveRequest = {
 };
 
 type AdmittedReserveRequest = ReserveRequest & {
+  adapter: JAdapter;
   amountWei: bigint;
   hubEntityId: string;
   hubSignerId: string;
@@ -84,12 +93,28 @@ const parseRequest = async (req: Request, headers: HeadersInit): Promise<Reserve
   if (typeof amount !== 'string' && typeof amount !== 'number') {
     return failure(headers, 400, 'FAUCET_AMOUNT_INVALID', INVALID_AMOUNT_ERROR);
   }
+  if (value['jurisdiction'] !== undefined && typeof value['jurisdiction'] !== 'string') {
+    return failure(headers, 400, 'FAUCET_JURISDICTION_INVALID', 'Invalid jurisdiction');
+  }
+  const jurisdiction = typeof value['jurisdiction'] === 'string' ? value['jurisdiction'].trim() : undefined;
+  if (value['jurisdiction'] !== undefined && !jurisdiction) {
+    return failure(headers, 400, 'FAUCET_JURISDICTION_INVALID', 'Invalid jurisdiction');
+  }
+  const idempotencyHeader = (
+    req.headers.get('idempotency-key') ??
+    req.headers.get('x-idempotency-key') ??
+    ''
+  ).trim();
+  if (idempotencyHeader && !/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyHeader)) {
+    return failure(headers, 400, 'FAUCET_IDEMPOTENCY_KEY_INVALID', 'Invalid idempotency-key header');
+  }
   return {
     userEntityId: value['userEntityId'],
+    ...(jurisdiction ? { jurisdiction } : {}),
     tokenId,
     tokenSymbol: typeof value['tokenSymbol'] === 'string' ? value['tokenSymbol'] : undefined,
     amount: String(amount).trim(),
-    requestId: globalThis.crypto.randomUUID(),
+    requestId: idempotencyHeader || globalThis.crypto.randomUUID(),
   };
 };
 
@@ -116,14 +141,33 @@ const resolveToken = (
   return { tokenId, amountWei };
 };
 
+const resolveTarget = (
+  deps: ReserveFaucetDependencies,
+  jurisdiction: string | undefined,
+): { adapter: JAdapter; activeHubEntityIds: string[]; ensureTokenCatalog: () => Promise<TokenCatalogEntry[]> } | Response => {
+  if (!jurisdiction || !deps.resolveJurisdiction) {
+    return { adapter: deps.adapter, activeHubEntityIds: deps.activeHubEntityIds, ensureTokenCatalog: deps.ensureTokenCatalog };
+  }
+  const target = deps.resolveJurisdiction(jurisdiction);
+  if (!target) {
+    return failure(deps.headers, 400, 'FAUCET_JURISDICTION_UNKNOWN', `Unknown jurisdiction: ${jurisdiction}`);
+  }
+  if (!target.adapter) {
+    return failure(deps.headers, 503, 'FAUCET_J_ADAPTER_NOT_INITIALIZED', `J-adapter not initialized for ${jurisdiction}`);
+  }
+  return { adapter: target.adapter, activeHubEntityIds: target.activeHubEntityIds, ensureTokenCatalog: target.ensureTokenCatalog };
+};
+
 const admitRequest = async (
   deps: ReserveFaucetDependencies,
   request: ReserveRequest,
 ): Promise<AdmittedReserveRequest | Response> => {
-  const token = resolveToken(request, await deps.ensureTokenCatalog(), deps.headers);
+  const resolved = resolveTarget(deps, request.jurisdiction);
+  if (resolved instanceof Response) return resolved;
+  const token = resolveToken(request, await resolved.ensureTokenCatalog(), deps.headers);
   if (token instanceof Response) return token;
   const localAdmission = await withRuntimeCommittedRead(deps.env, () => {
-    const hubs = getFaucetHubProfiles(deps.env, deps.activeHubEntityIds);
+    const hubs = getFaucetHubProfiles(deps.env, resolved.activeHubEntityIds);
     if (hubs.length === 0) {
       return failure(
         deps.headers,
@@ -132,7 +176,7 @@ const admitRequest = async (
         'No faucet hub available',
         {
           profiles: deps.env.gossip?.getProfiles?.()?.length || 0,
-          activeHubEntityIds: deps.activeHubEntityIds,
+          activeHubEntityIds: resolved.activeHubEntityIds,
         },
       );
     }
@@ -161,7 +205,7 @@ const admitRequest = async (
     return { hubEntityId, hubSignerId };
   });
   if (localAdmission instanceof Response) return localAdmission;
-  const previousUserReserve = await deps.adapter.getReserves(
+  const previousUserReserve = await resolved.adapter.getReserves(
     request.userEntityId,
     token.tokenId,
   );
@@ -169,6 +213,7 @@ const admitRequest = async (
     ...request,
     ...token,
     ...localAdmission,
+    adapter: resolved.adapter,
     previousUserReserve,
     startedAt: getPerfMs(),
   };
@@ -209,19 +254,19 @@ const dispatchReserveBatch = async (
       amount: request.amountWei,
     },
   }]));
-  if (!await waitForRuntimeIdle(deps.env, deps.adapter)) {
+  if (!await waitForRuntimeIdle(deps.env, request.adapter)) {
     faucetLog.warn('reserve.runtime_idle_timeout', { requestId: request.requestId });
   }
-  if (!await waitForEntityBroadcastWindow(deps.env, deps.adapter, request.hubEntityId)) {
+  if (!await waitForEntityBroadcastWindow(deps.env, request.adapter, request.hubEntityId)) {
     return failure(deps.headers, 504, 'FAUCET_SENT_BATCH_TIMEOUT', 'Hub sentBatch did not clear in time', {
       requestId: request.requestId,
     });
   }
   enqueueValidatedInput(deps, entityInput(request, [{ type: 'j_broadcast', data: {} }]));
-  if (!await waitForRuntimeIdle(deps.env, deps.adapter)) {
+  if (!await waitForRuntimeIdle(deps.env, request.adapter)) {
     faucetLog.warn('reserve.broadcast_idle_timeout', { requestId: request.requestId });
   }
-  if (!await waitForJBatchClear(deps.env, deps.adapter)) {
+  if (!await waitForJBatchClear(deps.env, request.adapter)) {
     return failure(deps.headers, 504, 'FAUCET_J_BATCH_TIMEOUT', 'J-batch did not broadcast in time', {
       requestId: request.requestId,
     });
@@ -238,7 +283,7 @@ const confirmReserve = async (
   // one bounded minute: ten seconds expired before an ordinary Sepolia block.
   const deadline = getPerfMs() + 60_000;
   const updated = await waitForReserveUpdate(
-    deps.adapter,
+    request.adapter,
     request.userEntityId,
     request.tokenId,
     expectedMin,

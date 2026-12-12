@@ -1,322 +1,232 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>xln Documentation</title>
-    <style>
-        :root {
-            --bg: #0a0a0a;
-            --fg: #e0e0e0;
-            --accent: #8b5cf6;
-            --border: #333;
-        }
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>xln Documentation</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --surface: #fafafa;
+      --fg: #0a0a0b;
+      --muted: #64748b;
+      --border: #e5e7eb;
+    }
 
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
 
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: var(--bg);
-            color: var(--fg);
-            line-height: 1.6;
-            padding: 2rem;
-        }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.6;
+      padding: 3.5rem 2rem;
+      -webkit-font-smoothing: antialiased;
+    }
 
-        .container {
-            max-width: 1200px;
-            margin: 0 auto;
-        }
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+    }
 
-        header {
-            border-bottom: 2px solid var(--accent);
-            padding-bottom: 2rem;
-            margin-bottom: 3rem;
-        }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 2rem;
+      margin-bottom: 3rem;
+    }
 
-        h1 {
-            font-size: 2.5rem;
-            margin-bottom: 0.5rem;
-            background: linear-gradient(135deg, var(--accent), #ec4899);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            background-clip: text;
-        }
+    .eyebrow {
+      font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+      font-size: 0.72rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 0.6rem;
+    }
 
-        .subtitle {
-            color: #999;
-            font-size: 1.1rem;
-        }
+    h1 {
+      font-family: Georgia, 'Times New Roman', serif;
+      font-size: 2.25rem;
+      font-weight: 400;
+      letter-spacing: -0.025em;
+      color: var(--fg);
+      margin-bottom: 0.4rem;
+    }
 
-        .section {
-            margin-bottom: 3rem;
-        }
+    .subtitle {
+      color: var(--muted);
+      font-size: 1rem;
+    }
 
-        .section h2 {
-            color: var(--accent);
-            margin-bottom: 1rem;
-            font-size: 1.5rem;
-        }
+    .section {
+      margin-bottom: 2.75rem;
+    }
 
-        .doc-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-            gap: 1rem;
-            margin-top: 1rem;
-        }
+    .section h2 {
+      font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+      color: var(--muted);
+      margin-bottom: 0.85rem;
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
 
-        .doc-card {
-            background: #1a1a1a;
-            border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 1.5rem;
-            transition: all 0.2s;
-        }
+    .doc-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      border-top: 1px solid var(--border);
+      border-left: 1px solid var(--border);
+    }
 
-        .doc-card:hover {
-            border-color: var(--accent);
-            transform: translateY(-2px);
-            box-shadow: 0 4px 12px rgba(139, 92, 246, 0.2);
-        }
+    .doc-card {
+      background: var(--bg);
+      border-right: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      padding: 1.25rem 1.4rem;
+      transition: background 0.12s ease;
+    }
 
-        .doc-card h3 {
-            margin-bottom: 0.5rem;
-            font-size: 1.1rem;
-        }
+    .doc-card:hover {
+      background: var(--surface);
+    }
 
-        .doc-card a {
-            color: var(--accent);
-            text-decoration: none;
-        }
+    .doc-card h3 {
+      font-size: 0.96rem;
+      font-weight: 600;
+      margin-bottom: 0.3rem;
+    }
 
-        .doc-card a:hover {
-            text-decoration: underline;
-        }
+    .doc-card a {
+      color: var(--fg);
+      text-decoration: none;
+    }
 
-        .doc-card p {
-            color: #999;
-            font-size: 0.9rem;
-            margin-top: 0.5rem;
-        }
+    .doc-card a:hover {
+      text-decoration: underline;
+    }
 
-        .badge {
-            display: inline-block;
-            padding: 0.2rem 0.6rem;
-            border-radius: 4px;
-            font-size: 0.75rem;
-            font-weight: 600;
-            margin-top: 0.5rem;
-        }
+    .doc-card p {
+      color: var(--muted);
+      font-size: 0.86rem;
+      line-height: 1.5;
+    }
 
-        .badge.production { background: #10b981; color: #000; }
-        .badge.wip { background: #f59e0b; color: #000; }
-        .badge.design { background: #6366f1; color: #fff; }
+    footer {
+      margin-top: 3.5rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.82rem;
+      display: flex;
+      justify-content: space-between;
+      gap: 1rem;
+    }
 
-        .quick-start {
-            background: linear-gradient(135deg, #1a1a1a, #2a1a2a);
-            border: 2px solid var(--accent);
-            border-radius: 12px;
-            padding: 2rem;
-            margin-bottom: 3rem;
-        }
+    footer a {
+      color: var(--fg);
+      text-decoration: none;
+    }
 
-        .quick-start h2 {
-            margin-top: 0;
-        }
-
-        .quick-start ol {
-            margin-left: 1.5rem;
-            margin-top: 1rem;
-        }
-
-        .quick-start li {
-            margin-bottom: 0.5rem;
-        }
-
-        .stats {
-            display: flex;
-            gap: 2rem;
-            margin-top: 2rem;
-            flex-wrap: wrap;
-        }
-
-        .stat {
-            text-align: center;
-        }
-
-        .stat-value {
-            font-size: 2rem;
-            font-weight: bold;
-            color: var(--accent);
-        }
-
-        .stat-label {
-            color: #999;
-            font-size: 0.9rem;
-        }
-    </style>
+    footer a:hover {
+      text-decoration: underline;
+    }
+  </style>
 </head>
 <body>
-    <div class="container">
-        <header>
-            <h1>xln Documentation</h1>
-            <p class="subtitle">Reserve-Credit Provable Account Network</p>
-            <div class="stats">
-                <div class="stat">
-                    <div class="stat-value">20</div>
-                    <div class="stat-label">Critical Docs</div>
-                </div>
-                <div class="stat">
-                    <div class="stat-value">5</div>
-                    <div class="stat-label">Core Specs</div>
-                </div>
-                <div class="stat">
-                    <div class="stat-value">81%</div>
-                    <div class="stat-label">Noise Removed</div>
-                </div>
-            </div>
-        </header>
+  <div class="container">
+    <header>
+      <div class="eyebrow">J / E / A State Machines · Canonical Index</div>
+      <h1>xln Documentation</h1>
+      <p class="subtitle">Unified Financial Theory, Reserve–Credit Bound, and deterministic Runtime architecture.</p>
+    </header>
 
-        <div class="quick-start">
-            <h2>🚀 Quick Start</h2>
-            <p><strong>New to xln?</strong> Start here:</p>
-            <ol>
-                <li><a href="constraints.md">constraints.md</a> - why bilateral finance is necessary</li>
-                <li><a href="intro.md">intro.md</a> - XLN in 5 minutes</li>
-                <li><a href="core/12_invariant.md">12_invariant.md</a> - the core math</li>
-                <li><a href="core/rjea-architecture.md">rjea-architecture.md</a> - the full system stack</li>
-                <li><a href="architecture/reactive-network.html">reactive-network.html</a> - the cascade visual</li>
-                <li><a href="runtimevisualglm.html">runtimevisualglm.html</a> - live hub runtime visualizer (shards · workers · WAL · outbox)</li>
-                <li><a href="status.md">status.md</a> - architectural assumptions and precedence</li>
-            </ol>
+    <div class="section">
+      <h2>Core Specifications</h2>
+      <div class="doc-grid">
+        <div class="doc-card">
+          <h3><a href="core/uft.md">uft.md</a></h3>
+          <p>Unified Financial Theory: J / E / A reduction and Provable Accounts</p>
         </div>
-
-        <div class="section">
-            <h2>📚 Core Protocol</h2>
-            <div class="doc-grid">
-                <div class="doc-card">
-                    <h3><a href="core/00_QA.md">00_QA.md</a></h3>
-                    <p>Egor Homakov intro + motivation</p>
-                    <span class="badge production">Start Here</span>
-                </div>
-                <div class="doc-card">
-                    <h3><a href="core/10_UFT.md">10_UFT.md</a></h3>
-                    <p>UFT - FCUAN/FRPAP/RCPAN</p>
-                    <span class="badge production">Flagship</span>
-                </div>
-                <div class="doc-card">
-                    <h3><a href="core/12_invariant.md">12_invariant.md</a></h3>
-                    <p>RCPAN invariant: −Lₗ ≤ Δ ≤ C + Lᵣ</p>
-                    <span class="badge production">Core Math</span>
-                </div>
-                <div class="doc-card">
-                    <h3><a href="core/rjea-architecture.md">RJEA Architecture</a></h3>
-                    <p>Runtime→Entity→Account→Jurisdiction (merged JEA+naming+tx-flow)</p>
-                    <span class="badge production">Dev Bible</span>
-                </div>
-            </div>
+        <div class="doc-card">
+          <h3><a href="core/jea-machines.md">jea-machines.md</a></h3>
+          <p>Jurisdiction, Entity, and Account automata across TradFi and DeFi</p>
         </div>
-
-        <div class="section">
-            <h2>🛠️ Implementation</h2>
-            <div class="doc-grid">
-                <div class="doc-card">
-                    <h3><a href="implementation/payment-spec.md">Payment Spec</a></h3>
-                    <p>Direct + HTLC payments, onion routing (940 lines)</p>
-                    <span class="badge production">Production</span>
-                </div>
-                <div class="doc-card">
-                    <h3><a href="radapter.md">Runtime Adapter</a></h3>
-                    <p>Minimal frontend/runtime contract for mainnet</p>
-                    <span class="badge production">Canonical</span>
-                </div>
-                <div class="doc-card">
-                    <h3><a href="merkle.md">Merkle Storage</a></h3>
-                    <p>Durable state layout and proof root design</p>
-                    <span class="badge production">Storage</span>
-                </div>
-                <div class="doc-card">
-                    <h3><a href="recovery-watchtower-protocol.md">Recovery + Watchtower</a></h3>
-                    <p>Peer refresh, recovery bundles, offline protection</p>
-                    <span class="badge wip">WIP</span>
-                </div>
-            </div>
+        <div class="doc-card">
+          <h3><a href="core/invariant.md">invariant.md</a></h3>
+          <p>Reserve–Credit Bound (−L_left ≤ Δ ≤ C + L_right) and Unilateral Exit Theorem</p>
         </div>
-
-        <div class="section">
-            <h2>🏗️ Architecture</h2>
-            <div class="doc-grid">
-                <div class="doc-card">
-                    <h3><a href="architecture/bilaterality.md">Bilaterality</a></h3>
-                    <p>Why bilateral consensus is the killer feature</p>
-                </div>
-                <div class="doc-card">
-                    <h3><a href="architecture/reactive-network.html">Reactive Network</a></h3>
-                    <p>Visual cascade of account, entity, runtime, and encrypted cross-runtime reactions</p>
-                    <span class="badge production">Visual</span>
-                </div>
-                <div class="doc-card">
-                    <h3><a href="architecture/hanko.md">Hanko Signatures</a></h3>
-                    <p>Hierarchical signature system</p>
-                </div>
-                <div class="doc-card">
-                    <h3><a href="architecture/why-evm.md">Why EVM</a></h3>
-                    <p>EVM vs UTXO/Solana + jurisdiction requirement</p>
-                </div>
-                <div class="doc-card">
-                    <h3><a href="architecture/contracts.md">Smart Contracts</a></h3>
-                    <p>Contract architecture overview</p>
-                </div>
-            </div>
+        <div class="doc-card">
+          <h3><a href="core/clauses-and-books.md">clauses-and-books.md</a></h3>
+          <p>WideMath.fill, SwapFill, Entity Books, and dispute timing</p>
         </div>
-
-        <div class="section">
-            <h2>🗺️ Status</h2>
-            <div class="doc-grid">
-                <div class="doc-card">
-                    <h3><a href="status.md">Current Status</a></h3>
-                    <p>Architectural assumptions and precedence; the live queue is todo.md</p>
-                </div>
-                <div class="doc-card">
-                    <h3><a href="mainnet.md">Mainnet Bar</a></h3>
-                    <p>What must be true before real-user-fund launch</p>
-                    <span class="badge wip">Release Gate</span>
-                </div>
-                <div class="doc-card">
-                    <h3><a href="roadmap.md">Roadmap</a></h3>
-                    <p>Phased rollout and longer-term direction</p>
-                </div>
-            </div>
+        <div class="doc-card">
+          <h3><a href="core/rjea-architecture.md">rjea-architecture.md</a></h3>
+          <p>Runtime → Entity → Account → Jurisdiction deterministic cascade</p>
         </div>
-
-        <div class="section">
-            <h2>🔧 Operations</h2>
-            <div class="doc-grid">
-                <div class="doc-card">
-                    <h3><a href="debug.md">Single Source Debugging</a></h3>
-                    <p>Canonical relay timeline + required event instrumentation contract</p>
-                </div>
-                <div class="doc-card">
-                    <h3><a href="debugging/consensus-debugging-guide.md">Consensus Debugging</a></h3>
-                    <p>How to debug consensus failures</p>
-                </div>
-                <div class="doc-card">
-                    <h3><a href="deployment/deployment.md">Deployment</a></h3>
-                    <p>Canonical prod/testnet deployment surface</p>
-                </div>
-                <div class="doc-card">
-                    <h3><a href="readme.md">Full Index</a></h3>
-                    <p>Detailed navigation</p>
-                </div>
-            </div>
+        <div class="doc-card">
+          <h3><a href="core/qa.md">qa.md</a></h3>
+          <p>Institutional rationale and architectural Q&amp;A</p>
         </div>
-
-        <footer style="margin-top: 4rem; padding-top: 2rem; border-top: 1px solid var(--border); color: #666; text-align: center;">
-            <p>95 → 18 files (81% noise removed) | <a href="https://github.com/xlnfinance/xln" style="color: var(--accent);">GitHub</a> | <a href="https://xln.finance" style="color: var(--accent);">xln.finance</a></p>
-        </footer>
+      </div>
     </div>
+
+    <div class="section">
+      <h2>Orientation &amp; Glossary</h2>
+      <div class="doc-grid">
+        <div class="doc-card">
+          <h3><a href="intro.md">intro.md</a></h3>
+          <p>Executive 5-minute walkthrough with worked numbers</p>
+        </div>
+        <div class="doc-card">
+          <h3><a href="glossary.md">glossary.md</a></h3>
+          <p>TradFi ↔ DeFi ↔ UFT terminology mapping</p>
+        </div>
+        <div class="doc-card">
+          <h3><a href="constraints.md">constraints.md</a></h3>
+          <p>Constraints driving bilateral state machines</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>Architecture &amp; Contracts</h2>
+      <div class="doc-grid">
+        <div class="doc-card">
+          <h3><a href="architecture/contracts.md">contracts.md</a></h3>
+          <p>Depository, ProofBody bounds, Clauses, and HashLadder settlement</p>
+        </div>
+        <div class="doc-card">
+          <h3><a href="architecture/hanko.md">hanko.md</a></h3>
+          <p>Recursive weighted B / C / D entity signatures and rotation</p>
+        </div>
+        <div class="doc-card">
+          <h3><a href="architecture/bilaterality.md">bilaterality.md</a></h3>
+          <p>Why bilateral consensus isolates counterparty risk</p>
+        </div>
+        <div class="doc-card">
+          <h3><a href="implementation/payment-spec.md">payment-spec.md</a></h3>
+          <p>Direct and onion-routed HTLC payments</p>
+        </div>
+        <div class="doc-card">
+          <h3><a href="recovery-watchtower-protocol.md">recovery-watchtower-protocol.md</a></h3>
+          <p>Watchtower defense, peer refresh, and offline recovery</p>
+        </div>
+        <div class="doc-card">
+          <h3><a href="mainnet-acceptance-gate.md">mainnet-acceptance-gate.md</a></h3>
+          <p>Binary verification and recovery evidence gate</p>
+        </div>
+      </div>
+    </div>
+
+    <footer>
+      <span>xln · AGPL-3.0</span>
+      <span><a href="readme.md">Full Index</a> · <a href="https://github.com/xlnfinance/xln">GitHub</a></span>
+    </footer>
+  </div>
 </body>
 </html>

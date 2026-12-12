@@ -11,9 +11,10 @@ import {
   formatRuntimeDurationRounded,
 } from '@xln/frontend/lib/components/Views/runtime-creation-model';
 import { getAdapter } from '../../runtime/adapter';
-import { FACTOR_PRESETS } from '../../runtime/brainvault';
+import { DEFAULT_BRAINVAULT_SHARDS, WORK_PRESETS } from '../../runtime/brainvault';
 import { switchActiveEntity } from '../../runtime/entities';
 import { useApp } from '../../runtime/store';
+import { hashToAvatar } from '@xln/core/presentation/identity-display';
 import { Sheet } from '../Sheet';
 
 /** The authenticated node owns derivation, key storage and signing; the browser receives only its public receipt. */
@@ -24,19 +25,20 @@ export function NodeVault() {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [passphrase, setPassphrase] = useState('');
-  const [factor, setFactor] = useState(3);
+  const [shardCount, setShardCount] = useState<number>(DEFAULT_BRAINVAULT_SHARDS);
+  const [multiplier, setMultiplier] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [progress, setProgress] = useState<RuntimeAdapterBrainVaultProgress | null>(null);
   const [result, setResult] = useState<RuntimeAdapterBrainVaultResult | null>(null);
   const abort = useRef<AbortController | null>(null);
   const navigate = useNavigate();
-  const work = FACTOR_PRESETS.find(preset => preset.factor === factor) ?? FACTOR_PRESETS[0];
-  if (!work) throw new Error('FACTOR_PRESETS_EMPTY');
+  const work = WORK_PRESETS.find(preset => preset.shardCount === shardCount) ?? WORK_PRESETS[0];
+  if (!work) throw new Error('WORK_PRESETS_EMPTY');
   const estimate = estimateBrainVaultWork(
     work.shardCount,
-    BRAINVAULT_V1.SHARD_MEMORY_KB / 1024,
-    3000,
+    (BRAINVAULT_V1.SHARD_MEMORY_KB * multiplier) / 1024,
+    3000 * multiplier,
     Math.max(1, Math.min((navigator.hardwareConcurrency || 2) - 1, work.shardCount, 4)),
   );
 
@@ -66,7 +68,15 @@ export function NodeVault() {
     setProgress(null);
     try {
       const receipt = await adapter.deriveBrainVault(
-        { specId: BRAINVAULT_V1_SPEC_ID, name, passphrase, shardInput: factor, workers: 256 },
+        {
+          specId: BRAINVAULT_V1_SPEC_ID,
+          name,
+          passphrase,
+          shardInput: work.shardCount >= 6 ? work.shardCount : work.factor,
+          shardCount: work.shardCount,
+          ...(multiplier > 1 ? { multiplier } : {}),
+          workers: 256,
+        },
         {
           signal: controller.signal,
           onProgress: sample => {
@@ -134,6 +144,23 @@ export function NodeVault() {
         <Sheet title="BrainVault on this node" onClose={close}>
           {result ? (
             <div data-testid="brainvault-node-ready" className="stack">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <img
+                  src={hashToAvatar(result.ethereumAddress, 40)}
+                  alt=""
+                  width={40}
+                  height={40}
+                  style={{ borderRadius: 10, flexShrink: 0 }}
+                />
+                <div style={{ minWidth: 0 }}>
+                  <div className="mono" style={{ fontSize: 13 }}>
+                    {result.ethereumAddress}
+                  </div>
+                  <div className="note" style={{ margin: 0 }}>
+                    Visual address fingerprint — verify you recognize it.
+                  </div>
+                </div>
+              </div>
               <p>
                 Wallet ready on the node. Recovery material stays in the owner-only node state and is never delivered to
                 this browser.
@@ -183,17 +210,31 @@ export function NodeVault() {
                 <select
                   id="node-vault-work"
                   className="input"
-                  value={factor}
-                  onChange={event => setFactor(Number(event.target.value))}
+                  value={shardCount}
+                  onChange={event => setShardCount(Number(event.target.value))}
                   disabled={busy}
                 >
-                  {FACTOR_PRESETS.map(preset => (
-                    <option key={preset.factor} value={preset.factor}>
-                      {preset.factor} {preset.tier}
+                  {WORK_PRESETS.map(preset => (
+                    <option key={preset.shardCount} value={preset.shardCount}>
+                      {preset.shardCount.toLocaleString('en-US')} {preset.shardCount === 1 ? 'shard' : 'shards'} ·{' '}
+                      {preset.tier}
+                      {preset.doNotFund ? ' (DO NOT FUND)' : ''}
                     </option>
                   ))}
                 </select>
               </div>
+              <label className="field">
+                <span className="field-label">Memory multiplier (1 = 256 MiB/shard)</span>
+                <input
+                  className="input"
+                  type="number"
+                  min={1}
+                  max={64}
+                  value={multiplier}
+                  onChange={event => setMultiplier(Math.max(1, Math.min(64, Math.floor(Number(event.target.value) || 1))))}
+                  disabled={busy}
+                />
+              </label>
               <p className="note" data-testid="brainvault-work-estimate">
                 Initial browser estimate: {formatRuntimeDurationRounded(estimate.recoveryMs)} (assumes 3 seconds per
                 shard; not measured on this device).
@@ -204,7 +245,7 @@ export function NodeVault() {
                   {progress.completed}/{progress.total} shards · {progress.workers} node workers
                 </p>
               )}
-              <button className="btn" type="submit" disabled={busy || !validateInputs(name, passphrase, factor).valid}>
+              <button className="btn" type="submit" disabled={busy || !validateInputs(name, passphrase, work.factor).valid}>
                 {busy ? 'Deriving on node…' : 'Derive on node'}
               </button>
             </form>

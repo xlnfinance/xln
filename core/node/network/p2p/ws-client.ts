@@ -1,3 +1,4 @@
+import { CodedError } from '../../../protocol/errors/coded-error';
 import { haltRuntimeFailure, retryFailure } from '../../../protocol/errors/failure-taxonomy';
 import type { RuntimeEntityInputsEnvelope } from '../../../runtime/types';
 import {
@@ -154,6 +155,7 @@ export type RuntimeWsClientOptions = {
   onRecoveryBundleRequest?: (from: string, lookupKey: string) => Promise<unknown> | unknown;
   onOpen?: () => void;
   onDeliveryReadyChange?: (ready: boolean) => void;
+  onPeerDeliveryReady?: (peerRuntimeId: string, ready: boolean) => void;
   onError?: (error: Error) => void;
   /**
    * The authenticated direct peer violated the session protocol (rejected an
@@ -234,8 +236,8 @@ export class RuntimeWsClient {
   private outboundEncSeq = 0;
   /** Last encSeq accepted from the direct peer; the next frame must carry exactly +1. */
   private inboundEncSeq = 0;
-  /** entity_inputs ids this client sent that a correlated peer `error` may still reject. */
-  private readonly outstandingEntityInputIds = new Set<string>();
+  /** entity_inputs ids this client sent (mapped to target runtimeId) that a correlated `error` may reject. */
+  private readonly outstandingEntityInputs = new Map<string, string>();
   private messageTimestamp = 0;
   private readonly encryptionPubKeyHex: string | null;
   private readonly pendingRecoveryBundleRequests = new Map<string, PendingRecoveryBundleRequest>();
@@ -279,7 +281,7 @@ export class RuntimeWsClient {
     this.sessionKeys = null;
     this.outboundEncSeq = 0;
     this.inboundEncSeq = 0;
-    this.outstandingEntityInputIds.clear();
+    this.outstandingEntityInputs.clear();
     this.suppressNextClose = false;
     const generation = ++this.lifecycleGeneration;
     const attempt = this.connectForGeneration(generation);
@@ -364,7 +366,7 @@ export class RuntimeWsClient {
     this.helloAcknowledged = false;
     this.sessionKeys = null;
     this.inboundEncSeq = 0;
-    this.outstandingEntityInputIds.clear();
+    this.outstandingEntityInputs.clear();
     if (!authenticated) {
       wsLog.warn('initial_connect.closed', { summary });
       return;
@@ -372,7 +374,7 @@ export class RuntimeWsClient {
     console.error(`[WS] ${summary}`);
     // Once authenticated, reconnecting can replace a socket while committed
     // Account ACK bytes are still in flight. Freeze the Runtime for audit.
-    this.options.onError?.(new Error(summary));
+    this.options.onError?.(new CodedError('WS_UNEXPECTED_CLOSE', summary));
   }
 
   private handleSocketError(generation: number, error: Error): void {
@@ -446,7 +448,7 @@ export class RuntimeWsClient {
     this.helloAcknowledged = false;
     this.sessionKeys = null;
     this.inboundEncSeq = 0;
-    this.outstandingEntityInputIds.clear();
+    this.outstandingEntityInputs.clear();
     this.updatePeerReady(false);
     this.rejectPendingRecoveryBundleRequests(new Error(code));
     const socket = this.ws;
@@ -457,12 +459,12 @@ export class RuntimeWsClient {
     this.options.onPeerSessionRejected?.(new Error(`${code}:${safeStringify(details)}`));
   }
 
-  private rememberOutstandingEntityInput(messageId: string): void {
-    this.outstandingEntityInputIds.add(messageId);
-    while (this.outstandingEntityInputIds.size > MAX_OUTSTANDING_ENTITY_INPUT_IDS) {
-      const oldest = this.outstandingEntityInputIds.values().next();
+  private rememberOutstandingEntityInput(messageId: string, targetRuntimeId: string): void {
+    this.outstandingEntityInputs.set(messageId, normalizeRuntimeId(targetRuntimeId));
+    while (this.outstandingEntityInputs.size > MAX_OUTSTANDING_ENTITY_INPUT_IDS) {
+      const oldest = this.outstandingEntityInputs.keys().next();
       if (oldest.done) break;
-      this.outstandingEntityInputIds.delete(oldest.value);
+      this.outstandingEntityInputs.delete(oldest.value);
     }
   }
 
@@ -841,11 +843,13 @@ export class RuntimeWsClient {
       // the complete plaintext envelope in its fatal dump below.
       error: reason.slice(0, 3_500),
     });
-    this.options.onError?.(new Error(
+    const rejectedError = new CodedError(
+      'P2P_INBOUND_ENTITY_INPUT_REJECTED',
       `${reason}:messageId=${String(msg.id || '')}:from=${String(msg.from || '')}:` +
       `negativeSignalSent=${rejectionSent}:envelope=${envelope ? safeStringify(envelope) : '<decode-failed>'}`,
-      { cause },
-    ));
+    );
+    rejectedError.cause = cause;
+    this.options.onError?.(rejectedError);
   }
 
   private async handleApplicationMessage(msg: RuntimeWsMessage): Promise<boolean> {
@@ -859,9 +863,17 @@ export class RuntimeWsClient {
       this.updatePeerReady(msg.payload === true);
       return true;
     }
+    if (msg.type === 'peer_ready') {
+      if (!this.isDirectPeerSession() && this.helloAcknowledged && normalizeRuntimeId(msg.to || '') === this.options.runtimeId) {
+        const peerRuntimeId = normalizeRuntimeId(msg.from || '');
+        if (peerRuntimeId) this.options.onPeerDeliveryReady?.(peerRuntimeId, true);
+      }
+      return true;
+    }
     if (msg.type === 'error' && typeof msg.inReplyTo === 'string') {
       const reason = typeof msg.error === 'string' ? msg.error : String(msg.error ?? 'unknown');
-      if (!this.isDirectPeerSession() && !this.outstandingEntityInputIds.has(msg.inReplyTo)) {
+      const trackedTarget = this.outstandingEntityInputs.get(msg.inReplyTo);
+      if (!this.isDirectPeerSession() && trackedTarget === undefined) {
         // Only this relay's own correlated rejection of an output we sent is
         // a financial transport error. Peer error frames are not forwarded.
         wsLog.warn('relay.error_frame', { url: this.options.url, inReplyTo: msg.inReplyTo, reason });
@@ -869,7 +881,7 @@ export class RuntimeWsClient {
       }
       // Only an output this client actually sent can be rejected by the peer.
       // Any other correlation id is a forged negative signal about nothing.
-      if (!this.outstandingEntityInputIds.delete(msg.inReplyTo)) {
+      if (trackedTarget === undefined || !this.outstandingEntityInputs.delete(msg.inReplyTo)) {
         this.rejectPeerSession('P2P_PEER_ERROR_UNCORRELATED', {
           messageId: String(msg.id || ''),
           from: msg.from,
@@ -877,6 +889,19 @@ export class RuntimeWsClient {
           reason,
         });
         return true;
+      }
+      if (
+        !this.isDirectPeerSession() &&
+        (reason === 'RELAY_RECIPIENT_UNAVAILABLE' || reason === 'RELAY_RECIPIENT_SEND_FAILED')
+      ) {
+        const peerRuntimeId = trackedTarget || normalizeRuntimeId(msg.to || '');
+        wsLog.warn('relay.recipient_unavailable', {
+          url: this.options.url,
+          inReplyTo: msg.inReplyTo,
+          targetRuntimeId: peerRuntimeId,
+          reason,
+        });
+        if (peerRuntimeId) this.options.onPeerDeliveryReady?.(peerRuntimeId, false);
       }
       // Negative result only, never a positive receipt: Account consensus
       // still owns completion. The owner applies the reject policy once.
@@ -886,7 +911,8 @@ export class RuntimeWsClient {
         message: reason,
         inReplyTo: msg.inReplyTo,
       });
-      this.options.onError?.(new Error(
+      this.options.onError?.(new CodedError(
+        'P2P_REMOTE_REJECTED',
         `P2P_REMOTE_REJECTED:id=${msg.inReplyTo}:to=${String(msg.from || msg.to || '')}:reason=${reason}`,
       ));
       return true;
@@ -969,7 +995,10 @@ export class RuntimeWsClient {
         // Isolate a single peer's mismatched encryption hint to that envelope;
         // never escalate peer-controlled key drift into WS_RELAY_FATAL.
         this.options.onError?.(
-          new Error(`P2P_INBOUND_ENTITY_INPUT_REJECTED:${error instanceof Error ? error.message : String(error)}`),
+          new CodedError(
+            'P2P_INBOUND_ENTITY_INPUT_REJECTED',
+            `P2P_INBOUND_ENTITY_INPUT_REJECTED:${error instanceof Error ? error.message : String(error)}`,
+          ),
         );
         return;
       }
@@ -1033,7 +1062,7 @@ export class RuntimeWsClient {
     }, envelope);
     if (sent) {
       if (encSeq !== undefined) this.outboundEncSeq = encSeq;
-      this.rememberOutstandingEntityInput(id);
+      this.rememberOutstandingEntityInput(id, to);
     }
     return sent;
   }

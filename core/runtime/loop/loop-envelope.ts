@@ -1,6 +1,7 @@
 import { Level } from 'level';
 import { reportFatalLoopError } from './loop-failure';
 import { createStructuredLogger } from '../../support/logger.ts';
+import { clearInfraGossipProfiles } from '../envelope/gossip-store.ts';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope.ts';
 import {
   getRuntimeWalDb,
@@ -153,4 +154,24 @@ export const drainInfraDbWrites = async (env: RuntimeReplica): Promise<void> => 
   while (state.infraDbPendingWrites && state.infraDbPendingWrites.size > 0) {
     await Promise.allSettled([...state.infraDbPendingWrites]);
   }
+};
+
+export const clearRuntimeGossip = async (
+  env: RuntimeReplica,
+  notifyEnvChange: (env: RuntimeReplica) => void,
+  options: { runtimeId?: string } = {},
+): Promise<void> => {
+  await drainInfraDbWrites(env);
+  await clearInfraGossipProfiles(env, infraGossipDbAccess, options);
+  const runtimeId = String(options.runtimeId || '').trim().toLowerCase();
+  if (!runtimeId) {
+    env.gossip?.profiles?.clear();
+  } else {
+    for (const [entityId, profile] of env.gossip?.profiles ?? []) {
+      if (String(profile.runtimeId || '').trim().toLowerCase() === runtimeId) {
+        env.gossip.profiles.delete(entityId);
+      }
+    }
+  }
+  notifyEnvChange(env);
 };

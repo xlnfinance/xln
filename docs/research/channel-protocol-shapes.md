@@ -51,8 +51,8 @@ Sizes are `wc -l` over non-test TypeScript or Solidity at `d6a0845fd`.
 | `core/account/consensus/dispute/hanko.ts`                            |    189 |     1 |
 | `core/account/tx/handlers` (21 AccountTx kinds)                      |  3,831 |    19 |
 | `core/network` + `core/runtime/delivery` (transport, outbox)         | 14,990 |     — |
-| `jurisdictions/contracts/Account.sol`                                |  1,826 |     1 |
-| `jurisdictions/contracts/Depository.sol`                             |  1,025 |     1 |
+| `jurisdictions/solidity/Court.sol`                                   |  1,815 |     1 |
+| `jurisdictions/solidity/Depository.sol`                              |  1,063 |     1 |
 | Rust files on the Account path (`rscore`, parity engine)             | 11,534 |     — |
 | Account test files under `core/__tests__`                            |      — |    70 |
 
@@ -335,4 +335,4 @@ exhaustive type-checked list (`tx/catalog.ts`), which is the right shape.
 - [Nitrolite state and ledger model](https://docs.yellow.org/nitrolite/protocol/state-and-ledger-model), [ERC-7824 thread](https://ethereum-magicians.org/t/erc-7824-state-channels-framework/22566)
 - [Hydra HeadLogic.hs](https://github.com/cardano-scaling/hydra/blob/master/hydra-node/src/Hydra/HeadLogic.hs)
 - [XRPL PaymentChannelClaim](https://xrpl.org/docs/references/protocol/transactions/types/paymentchannelclaim)
-- xln: [Account.sol](../../jurisdictions/contracts/Account.sol), [consensus/index.ts](../../core/account/consensus/index.ts), [incoming/replay.ts](../../core/account/consensus/incoming/replay.ts), [dispute/hanko.ts](../../core/account/consensus/dispute/hanko.ts), [proposal/admission.ts](../../core/account/consensus/proposal/admission.ts), [RCPAN invariant](../core/12_invariant.md), [consensus invariants](../consensus-invariants.md)
+- xln: [Court.sol](../../jurisdictions/solidity/Court.sol), [consensus/index.ts](../../core/account/consensus/index.ts), [incoming/replay.ts](../../core/account/consensus/incoming/replay.ts), [dispute/hanko.ts](../../core/account/consensus/dispute/hanko.ts), [proposal/admission.ts](../../core/account/consensus/proposal/admission.ts), [RCPAN invariant](../core/invariant.md), [consensus invariants](../consensus-invariants.md)

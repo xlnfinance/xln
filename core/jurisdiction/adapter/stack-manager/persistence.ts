@@ -20,7 +20,7 @@ import {
   decodeJurisdictionGossipAnnouncement,
   MAX_JURISDICTION_GOSSIP_RECORDS,
   type JurisdictionGossipAnnouncement,
-} from '../../gossip/announcement';
+} from '../../../protocol/gossip-announcement';
 
 const readRoot = async (path: string): Promise<Record<string, unknown>> => {
   try {

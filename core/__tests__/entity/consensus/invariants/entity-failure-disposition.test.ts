@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   classifyEntityInputApplyFailure,
   entityInputFailureDisposition,
+  MalformedEntityFrameInputError,
 } from '../../../../entity/tx/processing/invariant-errors';
 import {
   FailureDispositionError,
@@ -10,6 +11,44 @@ import {
   rejectFailure,
   retryFailure,
 } from '../../../../protocol/errors/failure-taxonomy';
+import { handleE2R } from '../../../../entity/tx/handlers/j-batch/e2r';
+import { handleR2E } from '../../../../entity/tx/handlers/j-batch/r2e';
+import { handleR2R } from '../../../../entity/tx/handlers/j-batch/r2r';
+import { applyEntityFrame } from '../../../../entity/consensus/frame/application';
+import { createEmptyEnv } from '../../../../runtime';
+import { materializeEntityInfraContext } from '../../../../entity/consensus/proposal/infra-context';
+import { createEntityFrameCandidateState } from '../../../../entity/state-clone';
+import { PersistentEntityAccountMap } from '../../../../entity/state/persistent-account-map';
+import { computeEntityAccountValueHash } from '../../../../entity/consensus/state-root';
+import { initCrontab } from '../../../../entity/scheduler';
+import type { ConsensusConfig, EntityState } from '../../../../entity/types';
+import { getInboundAccountProposalPreRejectError } from '../../../../entity/account/inbound-pre-reject';
+import type { AccountInput } from '../../../../types/account';
+import { makeAccount } from '../../../helpers/cross-j';
+import { toEntityId } from '../../../../protocol/identity';
+
+const makeTestEntityState = (entityId: string): EntityState => createEntityFrameCandidateState({
+  entityId,
+  height: 0,
+  timestamp: 1_000,
+  nonces: new Map(),
+  proposals: new Map(),
+  config: {
+    mode: 'proposer-based',
+    threshold: 1n,
+    validators: [entityId],
+    shares: { [entityId]: 1n },
+  } as ConsensusConfig,
+  reserves: new Map(),
+  accounts: PersistentEntityAccountMap.empty(entityId, computeEntityAccountValueHash),
+  deferredAccountProposals: new Map(),
+  lastFinalizedJHeight: 0,
+  profile: { name: 'Audit Entity', isHub: false, avatar: '', bio: '', website: '' },
+  entityEncryptionPublicKey: `0x${'00'.repeat(32)}`,
+  paybook: { entries: new Map(), feesEarned: 0n },
+  swapTradingPairs: [],
+  crontabState: initCrontab(),
+});
 
 describe('EntityInput typed failure dispositions', () => {
   test('branches on disposition even when every human message is identical', () => {
@@ -29,5 +68,103 @@ describe('EntityInput typed failure dispositions', () => {
     ]);
     expect(failures.map(error => entityInputFailureDisposition(classifyEntityInputApplyFailure(error))))
       .toEqual(['reject', 'retry', 'dispute', 'halt_runtime']);
+  });
+
+  test('B12: r2e, r2r, and e2r admission rejections emit typed MalformedEntityFrameInputError (reject, never halt)', async () => {
+    const entityId = `0x${'11'.repeat(32)}`;
+    const targetId = `0x${'22'.repeat(32)}`;
+    const state = makeTestEntityState(entityId);
+
+    const r2eErr = await handleR2E(state, {
+      type: 'r2e',
+      data: { receivingEntity: targetId, tokenId: 1, amount: 100n },
+    }).catch(e => e);
+    expect(r2eErr).toBeInstanceOf(MalformedEntityFrameInputError);
+    expect(entityInputFailureDisposition(classifyEntityInputApplyFailure(r2eErr))).toBe('reject');
+
+    const r2rErr = await handleR2R(state, {
+      type: 'r2r',
+      data: { toEntityId: targetId, tokenId: 1, amount: 100n },
+    }).catch(e => e);
+    expect(r2rErr).toBeInstanceOf(MalformedEntityFrameInputError);
+    expect(entityInputFailureDisposition(classifyEntityInputApplyFailure(r2rErr))).toBe('reject');
+
+    const e2rErr = await handleE2R(state, {
+      type: 'e2r',
+      data: { contractAddress: '0x0000000000000000000000000000000000000000', amount: 10n },
+    }).catch(e => e);
+    expect(e2rErr).toBeInstanceOf(MalformedEntityFrameInputError);
+    expect(entityInputFailureDisposition(classifyEntityInputApplyFailure(e2rErr))).toBe('reject');
+  });
+
+  test('A1: pre-commit proposal downgrades unexpected plain tx Error to reject while certified catch-up halts', async () => {
+    const env = createEmptyEnv('a1-origin-phase-policy');
+    env.quietRuntimeLogs = true;
+    const entityId = `0x${'33'.repeat(32)}`;
+    const state = makeTestEntityState(entityId);
+    const signerId = entityId;
+    const replica = { entityId, signerId, entityEncPubKey: '', state, mempool: [], isProposer: true };
+    const entityContext = await materializeEntityInfraContext(env, replica, [], { usePersistedReplayContext: true });
+    const badTx = {
+      type: 'r2c' as const,
+      data: null as never,
+    };
+    const wrappedCommand = {
+      type: 'runtimeOutput' as const,
+      data: {
+        protocol: 'unexpected-protocol' as never,
+        sourceEntityId: entityId,
+        sourceSignerId: signerId,
+        targetEntityId: entityId,
+        entityTxs: [badTx],
+      },
+    };
+    state.pendingSelfContinuations = [];
+    const rejectErr = await applyEntityFrame(env, state, entityContext, [wrappedCommand], 1000, false, 'reject').catch(e => e);
+    const haltErr = await applyEntityFrame(env, state, entityContext, [wrappedCommand], 1000, false, 'halt').catch(e => e);
+    expect(rejectErr).toBeInstanceOf(MalformedEntityFrameInputError);
+    expect(entityInputFailureDisposition(classifyEntityInputApplyFailure(rejectErr))).toBe('reject');
+    expect(haltErr).not.toBeInstanceOf(FailureDispositionError);
+    expect(entityInputFailureDisposition(classifyEntityInputApplyFailure(haltErr))).toBe('halt_runtime');
+  });
+
+  test('A2: shared inbound Account pre-reject helper flags bank savings admission uniformly', () => {
+    const entityId = `0x${'44'.repeat(32)}`;
+    const peerId = `0x${'55'.repeat(32)}`;
+    const state = makeTestEntityState(entityId);
+    const account = makeAccount(toEntityId(entityId), toEntityId(peerId));
+    const proposalInput: AccountInput = {
+      fromEntityId: peerId,
+      kind: 'ack_frame',
+      ack: {
+        height: 0,
+        stateHash: `0x${'00'.repeat(32)}`,
+        disputeHanko: '0x00',
+      },
+      proposal: {
+        frame: {
+          parentFrameHash: 'genesis',
+          height: 1,
+          timestamp: 1_500,
+          accountTxs: [{
+            type: 'lending_fund',
+            data: {
+              positionId: 'pos-1',
+              hubEntityId: entityId,
+              lenderEntityId: peerId,
+              tokenId: 1,
+              termId: '1d',
+              principal: 100n,
+              interestBps: 500,
+              maturityMs: 2_000,
+              nonce: 1,
+            },
+          }],
+        },
+        disputeHanko: '0x00',
+      },
+    } as unknown as AccountInput;
+    // lending is not enabled as bank on state, so bankSavingsAdmissionError must fire symmetrically.
+    expect(getInboundAccountProposalPreRejectError(state, account, proposalInput)).toBe('LENDING_BANK_TERMS_UNAVAILABLE');
   });
 });

@@ -15,7 +15,7 @@ import {
   isTransientRpcUnavailableError,
 } from '../rpc-public';
 import { ReceiptAvailabilityError } from '../receipt-root';
-import { DisputeEvidenceUnavailableError, isRpcTransportUnavailable } from '../kernel/failure';
+import { DisputeEvidenceUnavailableError, isRpcTransportUnavailable } from '../../../protocol/errors/j-adapter-failure';
 import { createRpcReadMethods } from './rpc-reads';
 import { createRpcReceiptReaders } from './rpc-receipts';
 import { createRpcSubmitTx } from './write/rpc-submission';

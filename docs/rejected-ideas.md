@@ -5,8 +5,8 @@ Owner decisions. Do not propose these again; argue only with new evidence that c
 | Idea | Why it is rejected |
 |---|---|
 | Hub proof-of-solvency / proof-of-reserves | Cannot prove a withdrawal guarantee. Users rely on collateral in their own Account; the shared hub reserve is visible only as hope. |
-| Batching or socializing mass exits so every user can dispute | A jurisdiction machine protects balances where dispute cost is rational (roughly 100x the dispute fee). Lowering safety to serve every balance drives security to zero. Below that threshold an Account works on credit, exactly like a bank deposit. |
-| "Only the rich are protected" framing | Wrong. The threshold is economic: a $100 dispute fee protects balances from about $10k, which is many users. Cheaper jurisdictions lower it. |
+| Batching or socializing mass exits so every user can dispute | Unilateral dispute already protects any secured claim exceeding the dispute fee (`claim - fee > 0`; only at `claim <= fee` is net recovery zero, while `~100x` fee is a `<1%`-drag rebalance ratio heuristic, not the protection floor). Lowering safety to socialize tiny exits drives security to zero; at or below the fee, an Account works on credit like a bank deposit. |
+| "Only the rich are protected" framing | Wrong. Any secured balance above the dispute fee nets `> 0` on unilateral exit, and routine rebalancing becomes `<1%` drag around `~100x` fee; cheaper jurisdictions push both down by orders of magnitude. |
 | Compliance as a delta transformer | Delta transformers are delta-change logic only. Compliance is a hub (bank) policy, copied from banking like credit and regulation. |
 | Multilateral netting as a new feature | Already built into routing and rebalancing. |
 | Framing xln as a better Lightning, Raiden or L2 | xln is a breakthrough in banking. Collateral-only channels are the degenerate credit = 0 case; rollups have a hard TPS cap and unproven data-availability trust. |

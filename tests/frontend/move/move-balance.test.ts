@@ -10,6 +10,7 @@ import {
 const reserveBalance = (tokenId: number) => tokenId === 1 ? 100n : 0n;
 const draftReserveDelta = (tokenId: number) => tokenId === 1 ? 25n : 0n;
 const outgoingDebt = (tokenId: number) => tokenId === 1 ? 40n : 0n;
+const reservePreview = { issue: null, reserveDelta: draftReserveDelta, outgoingDebt, reserveToReserveCaps: undefined };
 const accountSpendable = (sourceAccountId: string, tokenId: number) =>
   sourceAccountId === 'hub-a' && tokenId === 1 ? 70n
     : sourceAccountId === 'hub-b' && tokenId === 1 ? 120n
@@ -23,8 +24,8 @@ describe('move balance helpers', () => {
       externalToken: { balance: 50n },
       sourceAccountId: 'hub-a',
       reserveBalance,
-      draftReserveDelta,
-      outgoingDebt,
+      to: 'external',
+      reservePreview,
       accountSpendable,
     })).toBe(50n);
     expect(getMoveMaxAmountForEndpoint({
@@ -33,8 +34,8 @@ describe('move balance helpers', () => {
       externalToken: null,
       sourceAccountId: 'hub-a',
       reserveBalance,
-      draftReserveDelta,
-      outgoingDebt,
+      to: 'external',
+      reservePreview,
       accountSpendable,
     })).toBe(85n);
     expect(getMoveMaxAmountForEndpoint({
@@ -43,8 +44,8 @@ describe('move balance helpers', () => {
       externalToken: null,
       sourceAccountId: 'hub-b',
       reserveBalance,
-      draftReserveDelta,
-      outgoingDebt,
+      to: 'external',
+      reservePreview,
       accountSpendable,
     })).toBe(120n);
   });
@@ -80,8 +81,8 @@ describe('move balance helpers', () => {
       liveTransferToken: { tokenId: 1 },
       externalToken: null,
       reserveBalance,
-      draftReserveDelta,
-      outgoingDebt,
+      to: 'external',
+      reservePreview,
       sourceAccountId: 'hub-a',
       accountSpendable,
     })).toBe(65n);
@@ -91,8 +92,8 @@ describe('move balance helpers', () => {
       liveTransferToken: { tokenId: 1 },
       externalToken: null,
       reserveBalance,
-      draftReserveDelta,
-      outgoingDebt,
+      to: 'external',
+      reservePreview,
       sourceAccountId: 'hub-b',
       accountSpendable,
     })).toBe(120n);

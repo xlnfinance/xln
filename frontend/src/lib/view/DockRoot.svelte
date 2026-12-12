@@ -22,6 +22,7 @@
   import { panelBridge, type EntityOpenAction } from './utils/panelBridge';
   import { errorLog } from '#lib/stores/errorLogStore.ts';
   import { settings } from '#lib/stores/settingsStore.ts';
+  import { networkMachinePresentation } from '#lib/stores/network/networkMachineDemoStore.ts';
   import { refreshRuntimeView } from '#lib/stores/runtimeViewStore.ts';
   import { runtimeControllerHandle } from '#lib/stores/runtimeControllerStore.ts';
   import { appStateOperations } from '#lib/stores/appStateStore.ts';
@@ -47,7 +48,6 @@
   let workspaceReady = false;
   let pendingRequestedPanelId: string | null = null;
   let collapsed = false;
-  let showSidebarInEmbed = false;
   $: showDockTimeMachine = !embedMode || $settings.showTimeMachine;
 
   type EntityPanelSeed = { entityId: string; entityName: string; signerId: string; action?: EntityOpenAction };
@@ -177,15 +177,6 @@
       booksLimit: 1,
     });
     return view.frame ? seedFromViewFrame(entityId, view.frame, existing) : null;
-  }
-
-  function toggleEmbedSidebar() {
-    showSidebarInEmbed = !showSidebarInEmbed;
-    const graph3dApi = dockview?.getPanel('graph3d');
-    if (graph3dApi) {
-      const widthPercent = showSidebarInEmbed ? 0.70 : 1.0;
-      graph3dApi.api.setSize({ width: window.innerWidth * widthPercent });
-    }
   }
 
   onMount(() => {
@@ -438,9 +429,9 @@
       ensurePanel({ id: 'graph3d', component: 'graph3d', title: 'Graph3D' });
     };
 
-    if (presentMode) {
-      // A presentation is a fixed stage: the graph alone. The saved workspace layout is
-      // neither restored nor overwritten, so presenting never disturbs the operator's dock.
+    if (presentMode || embedMode) {
+      // Both presentation (`present=1`) and Studio (`/embed`) render the clean full-bleed
+      // Graph3D stage without spawning extra Architect or unconfigured J-Machine sub-panes.
       ensurePresentationPanels();
       markWorkspaceReady();
     } else if (shouldRestoreLayout && savedLayout) {
@@ -463,11 +454,10 @@
     }
 
     const graph3dApi = dockview.getPanel('graph3d');
-    if (graph3dApi && !presentMode) {
+    if (graph3dApi && !presentMode && !embedMode) {
       setTimeout(() => {
         if (mobileDockLayout) return;
-        const widthPercent = embedMode ? 1.0 : 0.50;
-        graph3dApi.api.setSize({ width: window.innerWidth * widthPercent });
+        graph3dApi.api.setSize({ width: window.innerWidth * 0.5 });
       }, 100);
     }
 
@@ -478,7 +468,7 @@
 
     dockview.onDidLayoutChange(() => {
       if (saveLayoutTimer) clearTimeout(saveLayoutTimer);
-      if (mobileDockLayout || presentMode) {
+      if (mobileDockLayout || presentMode || embedMode) {
         saveLayoutTimer = null;
         return;
       }
@@ -561,7 +551,12 @@
   });
 </script>
 
-<div class="view-wrapper" class:embed-mode={embedMode} class:present-mode={presentMode} class:sidebar-open={embedMode && showSidebarInEmbed}>
+<div
+  class="view-wrapper"
+  class:embed-mode={embedMode}
+  class:present-mode={presentMode}
+  class:narration-collapsed={$networkMachinePresentation?.narrationCollapsed === true}
+>
   {#if !embedMode}
     <button
       type="button"
@@ -594,17 +589,6 @@
         </button>
       {/if}
     </div>
-  {/if}
-
-  {#if embedMode && !presentMode}
-    <button
-      class="embed-sidebar-toggle"
-      class:sidebar-visible={showSidebarInEmbed}
-      on:click={toggleEmbedSidebar}
-      title={showSidebarInEmbed ? 'Hide panels' : 'Show panels'}
-    >
-      {showSidebarInEmbed ? '»' : '«'}
-    </button>
   {/if}
 </div>
 
@@ -665,37 +649,35 @@
   }
 
   .view-wrapper.embed-mode .view-container.with-timemachine {
-    height: calc(100dvh - 48px);
+    height: calc(100dvh - 54px);
   }
 
-  /* Dockview ships `dv-*` class names. The previous `dockview-*` selectors below matched
-     nothing, so embed mode never actually hid its tab strip. Verified against the rendered
-     DOM: .dv-tabs-and-actions-container / .dv-tab / .dv-active-tab / .dv-sash / .dv-groupview */
-  .view-wrapper.embed-mode:not(.sidebar-open) :global(.dv-tabs-and-actions-container) {
+  .view-wrapper.embed-mode :global(.dv-tabs-and-actions-container) {
     display: none !important;
   }
 
   .time-machine-bar.embed {
-    height: 48px;
+    height: 54px;
   }
 
-  /* Presentation stage: narration column on the left, the graph fills the rest. The column
-     itself is PresentationNarration (fixed), sized by this variable. */
+  /* Presentation stage: full-bleed 3D canvas underneath floating Apple Liquid Glass panels. */
   .view-wrapper.present-mode {
-    --xln-present-narration-width: clamp(380px, 31vw, 520px);
-    background: #000000;
+    --xln-present-narration-width: clamp(368px, 27.5vw, 416px);
+    background: #03050a;
   }
 
-  .view-wrapper.present-mode .view-container,
-  .view-wrapper.present-mode .time-machine-bar {
-    margin-left: var(--xln-present-narration-width);
-    width: calc(100% - var(--xln-present-narration-width));
+  .view-wrapper.present-mode.narration-collapsed {
+    --xln-present-narration-width: 0px;
   }
 
-  /* backdrop-filter would make the bar the containing block of the fixed narration card.
-     The bar draws nothing in a presentation (the narration card has the controls), so the
-     stage takes its height too. */
+  .view-wrapper.present-mode .view-container {
+    margin-left: 0;
+    width: 100%;
+  }
+
   .view-wrapper.present-mode .time-machine-bar {
+    margin-left: 0;
+    width: 100%;
     height: 0;
     border-top: 0;
     backdrop-filter: none;
@@ -713,9 +695,9 @@
 
     .view-wrapper.present-mode .view-container,
     .view-wrapper.present-mode .view-container.with-timemachine {
-      flex: 0 0 52dvh;
-      height: 52dvh;
-      max-height: 52dvh;
+      flex: 0 0 54dvh;
+      height: 54dvh;
+      max-height: 54dvh;
     }
   }
 
@@ -768,8 +750,7 @@
     overflow: hidden;
   }
 
-  .collapse-btn,
-  .embed-sidebar-toggle {
+  .collapse-btn {
     position: absolute;
     right: 8px;
     top: 50%;
@@ -781,18 +762,5 @@
     min-width: 28px;
     height: 28px;
     cursor: pointer;
-  }
-
-  .embed-sidebar-toggle {
-    top: 16px;
-    right: 16px;
-    transform: none;
-    z-index: 30;
-  }
-
-  .embed-sidebar-toggle.sidebar-visible {
-    background: rgba(251, 191, 36, 0.12);
-    border-color: rgba(251, 191, 36, 0.4);
-    color: #fbbf24;
   }
 </style>

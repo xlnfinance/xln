@@ -10,7 +10,6 @@ import { normalizeExternalRecipient } from "../../move/external-recipient";
 import { isTronChainId, type EntityTx, type RuntimeReplica, type EnvSnapshot, type JAdapter, type Profile, type RoutedEntityInput, type RuntimeAdapterViewFrame, type RuntimeInput, type XLNModule } from "@xln/core/node/api/public/runtime-module";
 import type { EntityReadView } from '../../core/entity-panel-types';
 import { buildDebtEnforcementRuntimeInputFromProjection } from "@xln/core/runtime/tx/debt-enforcement-input";
-import { getDraftBatchReserveDelta } from "@xln/core/jurisdiction/machine/batch";
 import type { Tab, EntityReplica } from "#lib/types/ui.ts";
 import { getXLN, xlnInstance, resolveConfiguredApiBase } from "../../../../stores/xlnStore";
 import { settings } from "../../../../stores/settingsStore";
@@ -78,11 +77,10 @@ import {
   type ReserveTransferAsset,
 } from "../../assets/entity-asset-catalog";
 import { requireTokenDecimals } from "../../token-metadata";
-import { buildOpenOutgoingDebtTotals, buildPendingBatchPreview, buildPendingBatchState, canBroadcastPendingBatch, formatBatchReserveIssue, getPendingBatchReserveIssue } from "../../payments/pending-batch-preview";
+import { buildOpenOutgoingDebtTotals, buildPendingBatchPreview, buildPendingBatchState, canBroadcastPendingBatch, formatBatchReserveIssue, projectPendingBatchReserves } from "../../payments/pending-batch-preview";
 import { createPendingBatchActionRunner, enqueuePendingBatchAction } from "../../payments/pending-batch-actions";
 import {
   buildAddTokenToAccountTx,
-  buildBroadcastTx,
   buildDisputeFinalizeTx,
   buildExternalToReserveTx,
   buildMoveSettlementContinuation,
@@ -329,25 +327,6 @@ function moveRouteSteps(from: MoveEndpoint, to: MoveEndpoint): string[] {
 function isMoveAwaitingCounterparty(): boolean {
   return (replica?.state?.settlementContinuations?.size ?? 0) > 0;
 }
-function getMoveDraftReserveDelta(tokenId: number): bigint {
-  const entityId = String(replica?.state?.entityId || tab.entityId || "")
-    .trim()
-    .toLowerCase();
-  const batch = replica?.state?.jBatchState?.batch;
-  if (!entityId || !batch) return 0n;
-  return getDraftBatchReserveDelta(entityId, batch, tokenId);
-}
-function getOpenOutgoingDebtForToken(tokenId: number): bigint {
-  const bucket = replica?.state?.outDebtsByToken?.get?.(tokenId);
-  if (!bucket) return 0n;
-  let total = 0n;
-  for (const debt of bucket.values()) {
-    if (debt.status === "open") {
-      total += BigInt(debt.remainingAmount || 0);
-    }
-  }
-  return total;
-}
 function getMoveMaxAmount(from: MoveEndpoint, reserveToken: ReserveTransferAsset | null, externalToken: ExternalToken | null, sourceAccountId: string): bigint | null {
   return getMoveMaxAmountForEndpoint({
     from,
@@ -355,8 +334,8 @@ function getMoveMaxAmount(from: MoveEndpoint, reserveToken: ReserveTransferAsset
     externalToken,
     sourceAccountId,
     reserveBalance: (tokenId) => onchainReserves.get(tokenId) ?? 0n,
-    draftReserveDelta: getMoveDraftReserveDelta,
-    outgoingDebt: getOpenOutgoingDebtForToken,
+    to: moveToEndpoint,
+    reservePreview: pendingBatchReservePreview,
     accountSpendable: getAccountSpendableCapacity,
   });
 }
@@ -573,8 +552,8 @@ function computeMoveSourceAvailableBalance(row: AssetLedgerRow | null, liveTrans
     liveTransferToken,
     externalToken: findPanelExternalToken(moveAssetSymbol),
     reserveBalance: (tokenId) => onchainReserves.get(tokenId) ?? 0n,
-    draftReserveDelta: getMoveDraftReserveDelta,
-    outgoingDebt: getOpenOutgoingDebtForToken,
+    to: moveToEndpoint,
+    reservePreview: pendingBatchReservePreview,
     sourceAccountId: getCurrentMoveSourceAccountId(),
     accountSpendable: getAccountSpendableCapacity,
   });
@@ -912,8 +891,6 @@ let assetFaucetSubmitting = false;
 let externalTokens: ExternalToken[] = [];
 let externalTokensLoading = true;
 let externalWalletSnapshotSource: ExternalWalletSnapshotSource | null = null;
-let depositingToken: string | null = null; // symbol of token being deposited
-let withdrawingExternalToken: string | null = null; // symbol of token being withdrawn back to EOA
 let faucetAssetSymbol = "USDC";
 let externalToReserveSymbol = "USDC";
 let reserveToCollateralSymbol = "USDC";
@@ -957,7 +934,6 @@ const moveVisualController = createMoveVisualController({
   setCommittedLineReady: (ready) => (moveCommittedLineReady = ready),
   bumpLayoutVersion: () => (moveNodeLayoutVersion += 1),
 });
-let reserveToExternalAmount = "";
 let transferableAssetOptions: ReserveTransferAsset[] = [];
 let assetLedgerRows: AssetLedgerRow[] = [];
 let moveUiState: MoveUiState = {
@@ -968,13 +944,6 @@ let moveUiState: MoveUiState = {
 };
 let lastMoveAmountContextKey = "";
 let accountBalancesByToken = new Map<number, bigint>();
-let pendingAssetBridgeSync: {
-  tokenId: number;
-  symbol: string;
-  direction: "deposit" | "withdraw";
-  baselineReserve: bigint;
-} | null = null;
-let resolvingAssetBridgeSync = false;
 let externalFetchInFlight: Promise<void> | null = null;
 let externalWalletStateSyncKey = "";
 let moveAssetOptions: Array<{ symbol: string }> = [];
@@ -1228,68 +1197,6 @@ async function resolveCurrentExternalAddress(): Promise<string> {
   if (!privKey) throw new Error(`No registered signer key for ${signerId}`);
   return new Wallet(hexlify(privKey)).address;
 }
-async function withdrawReserveToExternal(tokenId: number, amountOverride?: bigint, recipientEoaOverride?: string): Promise<void> {
-  const entityId = replica?.state?.entityId || tab.entityId;
-  if (!entityId) {
-    notifyUserActionError("reserve-to-external", "Active entity missing for reserve withdrawal");
-    return;
-  }
-  if (!activeIsLive) {
-    toasts.error("Withdraw requires LIVE mode");
-    return;
-  }
-  const info = resolveReserveTokenMeta(tokenId);
-  withdrawingExternalToken = info.symbol;
-  try {
-    const signerId = resolveEntitySigner(entityId, "reserve-to-external");
-    const amount = amountOverride ?? parsePositiveAssetAmount(reserveToExternalAmount, info, onchainReserves.get(tokenId) ?? 0n);
-    const externalAddress = normalizeMoveExternalRecipient(recipientEoaOverride || (await resolveCurrentExternalAddress()));
-    await submitEntityInputs([
-      {
-        entityId,
-        signerId,
-        entityTxs: [buildReserveToExternalEoaTx(externalAddress, tokenId, amount), buildBroadcastTx()],
-      },
-    ]);
-    pendingAssetBridgeSync = {
-      tokenId,
-      symbol: info.symbol,
-      direction: "withdraw",
-      baselineReserve: onchainReserves.get(tokenId) ?? 0n,
-    };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    logEntityPanelDiagnostic("Reserve withdraw failed", {
-      tokenId,
-      amountOverride: amountOverride?.toString() ?? null,
-      amountInput: reserveToExternalAmount,
-      error: message,
-    });
-    toasts.error(`Reserve withdraw failed: ${message}`);
-    withdrawingExternalToken = null;
-  } finally {
-  }
-}
-async function reserveToReserve(tokenId: number, amount: bigint, recipientEntityIdOverride?: string): Promise<void> {
-  const entityId = String(replica?.state?.entityId || tab.entityId || "")
-    .trim()
-    .toLowerCase();
-  if (!entityId) throw new Error("Active entity missing for reserve transfer");
-  if (!activeIsLive) throw new Error("Reserve transfer requires LIVE mode");
-  const recipientEntityId = String(recipientEntityIdOverride || moveReserveRecipientEntityId || "")
-    .trim()
-    .toLowerCase();
-  if (!recipientEntityId) throw new Error("Select recipient entity");
-  if (recipientEntityId === entityId) throw new Error("Recipient entity must be different from self");
-  const signerId = resolveEntitySigner(entityId, "reserve-to-reserve");
-  await submitEntityInputs([
-    {
-      entityId,
-      signerId,
-      entityTxs: [buildReserveToReserveTx(recipientEntityId, tokenId, amount), buildBroadcastTx()],
-    },
-  ]);
-}
 async function faucetReserves(tokenId: number = 1, symbolHint?: string) {
   const entityId = replica?.state?.entityId || tab.entityId;
   if (!entityId) {
@@ -1460,26 +1367,6 @@ $: {
   tab.signerId;
   onchainReserves = buildOnchainReserves(replica?.state.reserves, externalTokens);
 }
-$: {
-  if (pendingAssetBridgeSync && !resolvingAssetBridgeSync) {
-    const currentReserve = onchainReserves.get(pendingAssetBridgeSync.tokenId) ?? 0n;
-    const reserveMoved = pendingAssetBridgeSync.direction === "deposit" ? currentReserve > pendingAssetBridgeSync.baselineReserve : currentReserve < pendingAssetBridgeSync.baselineReserve;
-    if (reserveMoved) {
-      resolvingAssetBridgeSync = true;
-      const sync = pendingAssetBridgeSync;
-      void (async () => {
-        try {
-          await fetchExternalTokens();
-        } finally {
-          if (sync.direction === "deposit" && depositingToken === sync.symbol) depositingToken = null;
-          if (sync.direction === "withdraw" && withdrawingExternalToken === sync.symbol) withdrawingExternalToken = null;
-          pendingAssetBridgeSync = null;
-          resolvingAssetBridgeSync = false;
-        }
-      })();
-    }
-  }
-}
 $: transferableAssetOptions = externalTokens.filter(isReserveTransferToken);
 $: moveAssetOptions = assetLedgerRows
   .filter((row) => {
@@ -1520,6 +1407,8 @@ $: {
   envRevision;
   assetLedgerRows;
   moveFromEndpoint;
+  moveToEndpoint;
+  pendingBatchReservePreview;
   const symbol = String(moveAssetSymbol || "")
     .trim()
     .toUpperCase();
@@ -1548,6 +1437,8 @@ $: {
   if (!findReserveTransferTokenBySymbol(reserveToCollateralSymbol)) reserveToCollateralSymbol = choosePreferredAssetSymbol(transferableAssetOptions);
   if (!findReserveTransferTokenBySymbol(collateralToReserveSymbol)) collateralToReserveSymbol = choosePreferredAssetSymbol(transferableAssetOptions);
   if (!findReserveTransferTokenBySymbol(reserveToExternalSymbol)) reserveToExternalSymbol = choosePreferredAssetSymbol(transferableAssetOptions);
+  moveToEndpoint;
+  pendingBatchReservePreview;
   const movePreferred = selectPreferredMoveAssetSymbol();
   if (
     !moveAssetOptions.some(
@@ -1988,7 +1879,7 @@ async function queueReserveToCollateralDraft(tokenId: number, amount: bigint, co
     ]),
   ]);
 }
-async function queueExternalToReserveDraft(tokenAddress: string, amount: bigint, internalTokenId?: number): Promise<void> {
+async function queueExternalToReserveDraft(tokenAddress: string, amount: bigint, internalTokenId?: number, targetEntityId?: string): Promise<void> {
   const entityId = String(replica?.state?.entityId || tab.entityId || "")
     .trim()
     .toLowerCase();
@@ -1997,6 +1888,7 @@ async function queueExternalToReserveDraft(tokenAddress: string, amount: bigint,
   if (!isAddress(tokenAddress) || tokenAddress === ZeroAddress) {
     throw new Error("Select ERC20 asset first");
   }
+  const normalizedTarget = String(targetEntityId || "").trim().toLowerCase();
   setMoveProgress("Queuing external deposit into draft batch");
   const signerId = resolveEntitySigner(entityId, "move-external-to-reserve-draft");
   await submitEntityInputs([
@@ -2007,6 +1899,7 @@ async function queueExternalToReserveDraft(tokenAddress: string, amount: bigint,
         buildExternalToReserveTx({
           contractAddress: tokenAddress,
           amount,
+          ...(normalizedTarget && normalizedTarget !== entityId ? { targetEntityId: normalizedTarget } : {}),
           ...(typeof internalTokenId === "number" ? { internalTokenId } : {}),
         }),
       ],
@@ -2028,12 +1921,15 @@ async function addMoveToExistingBatch(skipValidation = false): Promise<void> {
   const externalToken = findPanelExternalToken(moveAssetSymbol);
   const reserveToken = findReserveTransferTokenBySymbol(moveAssetSymbol);
   const maxSourceAmount = moveUiState.sourceAvailableBalance;
+  const selfEntityId = resolveSelfEntityId();
+  const moveReserveRecipient = String(moveReserveRecipientEntityId || "").trim().toLowerCase();
+  const reserveRecipient = moveReserveRecipient && moveReserveRecipient !== selfEntityId ? moveReserveRecipient : undefined;
   if (routeKey === "external->reserve") {
     if (!externalToken || !isAddress(externalToken.address) || externalToken.address === ZeroAddress) {
       throw new Error("Select ERC20 asset first");
     }
     const amount = parsePositiveAssetAmount(moveAmount, externalToken, maxSourceAmount);
-    await queueExternalToReserveDraft(externalToken.address, amount, externalToken.tokenId);
+    await queueExternalToReserveDraft(externalToken.address, amount, externalToken.tokenId, reserveRecipient);
     moveAmount = "";
     toasts.success("Added to existing draft batch");
     return;
@@ -2076,7 +1972,13 @@ async function addMoveToExistingBatch(skipValidation = false): Promise<void> {
   }
   if (routeKey === "account->reserve") {
     const amount = parsePositiveAssetAmount(moveAmount, token, maxSourceAmount);
-    await collateralToReserve(token.tokenId, amount, moveSourceAccount, { type: "none" }, false);
+    await collateralToReserve(
+      token.tokenId,
+      amount,
+      moveSourceAccount,
+      reserveRecipient ? { type: "r2r", recipientEntityId: reserveRecipient } : { type: "none" },
+      false,
+    );
     moveAmount = "";
     toasts.info("Queued for counterparty signature, then added to draft batch");
     return;
@@ -2137,144 +2039,25 @@ async function submitMovePrimaryAction(): Promise<void> {
 async function executeMovePlan(): Promise<void> {
   const validationError = getMoveValidationError("broadcast");
   if (validationError) throw new Error(validationError);
-  const moveSourceAccount = getCurrentMoveSourceAccountId();
-  const moveTargetAccount = getCurrentMoveTargetHubId();
-  const moveTargetEntity = getCurrentMoveTargetEntityId();
-  const moveReserveRecipient = String(moveReserveRecipientEntityId || "")
-    .trim()
-    .toLowerCase();
+  if (getMoveRouteKey(moveFromEndpoint, moveToEndpoint) !== "external->external") {
+    throw new Error("Immediate move execution supports external->external only");
+  }
   moveExecuting = true;
   moveProgressLabel = "";
   try {
-    const routeKey = getMoveRouteKey(moveFromEndpoint, moveToEndpoint);
-    if (routeKey === "external->external") {
-      requirePanelExternalToken(moveAssetSymbol);
-      const recipient = normalizeMoveExternalRecipient(moveExternalRecipient);
-      setMoveProgress("Signing external transfer");
-      sendAssetSymbol = moveAssetSymbol;
-      sendAssetAmount = moveAmount;
-      sendAssetRecipient = recipient;
-      await sendExternalAsset();
-      moveAmount = "";
-      return;
-    }
-    const token = findReserveTransferTokenBySymbol(moveAssetSymbol);
-    if (!token) {
-      throw new Error("Select reserve-compatible asset first");
-    }
-    const maxAmount = moveUiState.sourceAvailableBalance;
-    const amount = parsePositiveAssetAmount(moveAmount, token, maxAmount ?? undefined);
-    const selfEntityId = resolveSelfEntityId();
-    const reserveRecipientIsSelf = !moveReserveRecipient || moveReserveRecipient === selfEntityId;
-    switch (routeKey) {
-      case "reserve->reserve":
-        setMoveProgress(`Transferring reserve balance to ${formatAddress(moveReserveRecipient)}`);
-        await reserveToReserve(token.tokenId, amount, moveReserveRecipient);
-        break;
-      case "reserve->account":
-        setMoveProgress(`Funding ${formatAddress(moveTargetEntity)} via hub ${formatAddress(moveTargetAccount)}`);
-        await reserveToCollateral(token.tokenId, amount, moveTargetAccount, moveTargetEntity);
-        break;
-      case "account->reserve":
-        setMoveProgress("Requesting hub proof and settling account back to your reserve");
-        await collateralToReserve(token.tokenId, amount, moveSourceAccount, reserveRecipientIsSelf ? { type: "none" } : { type: "r2r", recipientEntityId: moveReserveRecipient });
-        break;
-      case "reserve->external":
-        setMoveProgress("Withdrawing from your reserve to recipient EOA");
-        await withdrawReserveToExternal(token.tokenId, amount, moveExternalRecipient.trim());
-        break;
-      case "account->external":
-        setMoveProgress("Requesting hub proof and settling account back to your reserve");
-        await collateralToReserve(token.tokenId, amount, moveSourceAccount, { type: "r2e", recipientEoa: normalizeMoveExternalRecipient(moveExternalRecipient) });
-        break;
-      case "account->account":
-        setMoveProgress("Requesting hub proof and settling account back to your reserve");
-        await collateralToReserve(token.tokenId, amount, moveSourceAccount, {
-          type: "reserve_to_collateral",
-          targetEntityId: moveTargetEntity,
-          counterpartyEntityId: moveTargetAccount,
-        });
-        break;
-      default:
-        throw new Error("Route not implemented");
-    }
+    requirePanelExternalToken(moveAssetSymbol);
+    const recipient = normalizeMoveExternalRecipient(moveExternalRecipient);
+    setMoveProgress("Signing external transfer");
+    sendAssetSymbol = moveAssetSymbol;
+    sendAssetAmount = moveAmount;
+    sendAssetRecipient = recipient;
+    await sendExternalAsset();
     moveAmount = "";
-    moveProgressLabel = "";
-    toasts.success(`Queued ${MOVE_ENDPOINT_LABEL[moveFromEndpoint]} → ${MOVE_ENDPOINT_LABEL[moveToEndpoint]}`);
   } catch (err) {
     moveProgressLabel = "";
     throw err;
   } finally {
     moveExecuting = false;
-  }
-}
-// Reserve → Collateral (deposit reserves into selected bilateral account)
-async function reserveToCollateral(tokenId: number, amountOverride?: bigint, counterpartyEntityIdOverride?: string, receivingEntityIdOverride?: string) {
-  const entityId = replica?.state?.entityId || tab.entityId;
-  const signerId = resolveEntitySigner(entityId, "reserve-to-collateral");
-  const counterpartyEntityId = String(counterpartyEntityIdOverride || workspaceAccountId || selectedAccountId || "").trim();
-  const receivingEntityId = String(receivingEntityIdOverride || entityId || "")
-    .trim()
-    .toLowerCase();
-  if (!entityId) {
-    notifyUserActionError("reserve-to-collateral", "Active entity missing for account funding");
-    return;
-  }
-  if (!signerId) {
-    notifyUserActionError("reserve-to-collateral", "Active signer missing for account funding");
-    return;
-  }
-  if (!counterpartyEntityId) {
-    toasts.error("Select an account to deposit collateral");
-    return;
-  }
-  if (!activeIsLive) {
-    toasts.error("Deposit requires LIVE mode");
-    return;
-  }
-  const amount = amountOverride ?? onchainReserves.get(tokenId) ?? 0n;
-  if (amount <= 0n) {
-    toasts.error("No reserve balance for this token");
-    return;
-  }
-  const accounts = replica?.state?.accounts;
-  if (receivingEntityId === String(entityId).trim().toLowerCase()) {
-    const localAccount = accounts ? findLocalAccountByCounterparty(entityId, accounts, counterpartyEntityId) : null;
-    if (!localAccount) {
-      toasts.error("No account found for selected counterparty");
-      return;
-    }
-    if (localAccount.activeDispute) {
-      toasts.error("Cannot fund an account while a dispute is active");
-      return;
-    }
-    if (Number(localAccount.currentHeight ?? localAccount.currentFrame?.height ?? 0) < 1) {
-      toasts.error("Wait for the counterparty to sign this account before funding it");
-      return;
-    }
-  }
-  const info = getTokenInfo(tokenId);
-  try {
-    await submitEntityInputs([
-      buildEntityInput(entityId, signerId, [
-        buildReserveToCollateralTx({
-          counterpartyEntityId,
-          selfEntityId: entityId,
-          receivingEntityId,
-          tokenId,
-          amount,
-        }),
-        buildBroadcastTx(),
-      ]),
-    ]);
-    toasts.info(`R→C pending on-chain confirmation for ${info.symbol}.`);
-  } catch (err) {
-    logEntityPanelDiagnostic("Reserve → Collateral failed", {
-      tokenId,
-      counterpartyEntityId,
-      error: toErrorMessage(err, "Reserve to collateral failed"),
-    });
-    toasts.error(`Reserve → Collateral failed: ${(err as Error).message}`);
   }
 }
 async function openAccountWithFullId(targetEntityId: string) {
@@ -2745,12 +2528,14 @@ function getPendingBatchLabelOptions() {
 $: openOutgoingDebtSummary = buildOpenOutgoingDebtTotals({ replica, activeXlnFunctions });
 $: pendingBatchState = buildPendingBatchState(replica?.state?.jBatchState);
 $: hasSentBatch = pendingBatchState.hasSentBatch;
-$: pendingBatchReserveIssue = getPendingBatchReserveIssue({
+$: pendingBatchReservePreview = projectPendingBatchReserves({
   entityId: String(replica?.state?.entityId || tab.entityId || ""),
   batch: replica?.state?.jBatchState?.batch,
   onchainReserves,
   openDebtByToken: openOutgoingDebtSummary.byToken,
+  outDebtsByToken: replica?.state?.outDebtsByToken,
 });
+$: pendingBatchReserveIssue = pendingBatchReservePreview.issue;
 $: pendingBatchReserveIssueText = formatBatchReserveIssue(pendingBatchReserveIssue, getPendingBatchLabelOptions());
 $: pendingBatchCanBroadcast = !pendingBatchPreviewError && canBroadcastPendingBatch(pendingBatchState, pendingBatchReserveIssue);
 function enqueueCurrentPendingBatchAction(action: "clear" | "broadcast" | "rebroadcast", context: string): Promise<void> {

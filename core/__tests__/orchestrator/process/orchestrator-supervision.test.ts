@@ -181,7 +181,9 @@ test('relay reset force-terminates a socket when graceful close throws', () => {
     },
   });
 
+  store.missedRelayTargets.set('target', new Set(['runtime-a']));
   closeRelayClientsForReset(store, { warn: () => {} });
+  expect(store.missedRelayTargets.size).toBe(0);
   expect(terminated).toBe(1);
   expect(store.clients.size).toBe(0);
 });
@@ -199,7 +201,9 @@ test('relay reset retains and reports a socket that cannot be terminated', () =>
     },
   });
 
+  store.missedRelayTargets.set('target', new Set(['runtime-b']));
   expect(() => closeRelayClientsForReset(store, { warn: () => {} }))
     .toThrow('RELAY_RESET_CLIENT_CLOSE_FAILED:runtime-b');
+  expect(store.missedRelayTargets.get('target')).toEqual(new Set(['runtime-b']));
   expect(store.clients.has('runtime-b')).toBe(true);
 });

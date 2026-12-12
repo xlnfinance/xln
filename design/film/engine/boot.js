@@ -11,8 +11,14 @@ const lang = params.get('lang') ?? 'en';
 const withCaptions = params.get('captions') !== '0';
 /** `?only=3` mounts just that chapter's scene, so a still of one chapter never depends on the others. */
 const only = params.get('only');
+/** `?cut=a` plays a self-contained concept film: concepts/a/chN.js over dist/a-<lang>/. */
+const cut = params.get('cut');
+const dist = cut ? `${cut}-${lang}` : lang;
+const sceneDir = cut ? `../concepts/${cut}/` : '../scenes/';
 kit.theme(params.get('theme'));
 const root = document.getElementById('film-root');
+// A concept film is on paper throughout: the dip between two chapters fades through paper, not white.
+if (cut) root.style.background = '#F4F2EC';
 
 /** The chapter in which the wordmark first appears; a film without that chapter shows it throughout. */
 const WORDMARK_FROM = '5';
@@ -29,7 +35,7 @@ const fetchJson = async url => {
  */
 const loadScene = async chapterId => {
   if (params.has('animatic') || (only !== null && only !== chapterId)) return animatic;
-  const url = new URL(`../scenes/ch${chapterId}.js`, import.meta.url).href;
+  const url = new URL(`${sceneDir}ch${chapterId}.js`, import.meta.url).href;
   const probe = await fetch(url, { method: 'HEAD' });
   return probe.ok ? (await import(url)).default : animatic;
 };
@@ -74,13 +80,25 @@ const mountOverlay = film => {
   };
 };
 
+/** A concept sample carries no wordmark, progress bar or end card: only captions when asked. */
+const bareOverlay = film => {
+  const layer = document.createElement('div');
+  layer.className = 'overlay';
+  root.appendChild(layer);
+  const caption = kit.text(layer, { x: 960, y: 952, w: 1320, size: 30, lh: 1.36, color: 'rgba(21,20,15,0.78)', align: 'center' });
+  return t => {
+    const line = withCaptions ? film.captions.find(entry => t >= entry.start && t < entry.end) : undefined;
+    caption.set(line ? line.text : '').op(line ? 1 : 0);
+  };
+};
+
 const fit = () => {
   const scale = Math.min(innerWidth / W, innerHeight / H);
   root.style.transform = `scale(${scale})`;
 };
 
 const start = async () => {
-  const data = await fetchJson(`dist/${lang}/film.json`);
+  const data = await fetchJson(`dist/${dist}/film.json`);
   const film = {
     ...data,
     scenes: {},
@@ -92,7 +110,7 @@ const start = async () => {
   };
   const mounted = [];
   for (const chapter of film.chapters) mounted.push(await mountChapter(film, chapter));
-  const drawOverlay = mountOverlay(film);
+  const drawOverlay = film.bare ? bareOverlay(film) : mountOverlay(film);
   await document.fonts.ready;
 
   const renderAt = t => {
@@ -111,7 +129,7 @@ const start = async () => {
   addEventListener('resize', fit);
   renderAt(Number(params.get('t') ?? 0));
   window.film = { ready: true, duration: film.duration, data, renderAt };
-  if (!params.has('render')) (await import('./preview.js')).default(window.film, lang);
+  if (!params.has('render')) (await import('./preview.js')).default(window.film, lang, dist);
 };
 
 start().catch(error => {

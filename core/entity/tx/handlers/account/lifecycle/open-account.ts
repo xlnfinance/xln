@@ -202,7 +202,7 @@ export const handleOpenAccountEntityTx = async (
   }
 
   const counterpartyId = normalizeEntityRef(targetEntityId);
-  const isLeft = isLeftEntity(entityState.entityId, targetEntityId);
+  const isLeft = isLeftEntity(entityState.entityId, counterpartyId);
   if (entityTx.data.watchSeed === undefined) throw new Error('OPEN_ACCOUNT_WATCH_SEED_REQUIRED');
   const watchSeed = normalizeAccountWatchSeed(entityTx.data.watchSeed, 'OPEN_ACCOUNT');
   const disputeConfig = canonicalAccountDisputeConfig(entityTx.data.disputeConfig);

@@ -1,27 +1,27 @@
 @font-face {
   font-family: 'XLN Text';
   font-weight: 400;
-  src: url('/docs/ru/xln-core-manual/fonts/body.ttf');
+  src: url('/design/film/fonts/body.ttf');
 }
 @font-face {
   font-family: 'XLN Text';
   font-weight: 700;
-  src: url('/docs/ru/xln-core-manual/fonts/bold.ttf');
+  src: url('/design/film/fonts/bold.ttf');
 }
 @font-face {
   font-family: 'XLN Display';
   font-weight: 600;
-  src: url('/docs/ru/xln-core-manual/fonts/subheading.ttf');
+  src: url('/design/film/fonts/subheading.ttf');
 }
 @font-face {
   font-family: 'XLN Display';
   font-weight: 800;
-  src: url('/docs/ru/xln-core-manual/fonts/heading.ttf');
+  src: url('/design/film/fonts/heading.ttf');
 }
 @font-face {
   font-family: 'JetBrains Mono';
   font-weight: 400;
-  src: url('/docs/ru/xln-core-manual/fonts/mono.ttf');
+  src: url('/design/film/fonts/mono.ttf');
 }
 
 :root {

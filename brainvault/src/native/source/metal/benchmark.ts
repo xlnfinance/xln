@@ -58,7 +58,7 @@ const defaultGpuShards = Math.min(shardCount - 1, Math.round(shardCount * defaul
 const gpuShards = integerFlag('gpu-shards', Math.max(0, defaultGpuShards), 0, shardCount);
 
 const cpuExecutable = [
-  ...(cpus().some(cpu => cpu.model.toLowerCase().includes('apple m3'))
+  ...(cpus().some(cpu => /apple m[3-9]\b/i.test(cpu.model))
     ? [`${import.meta.dir}/../../prebuilds/darwin-arm64/brainvault-argon2-m3`]
     : []),
   `${import.meta.dir}/../../prebuilds/darwin-arm64/brainvault-argon2`,

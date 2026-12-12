@@ -955,6 +955,35 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     dep.processBatch(ownerId, encFin, _signHanko(ownerId, pk[0], bHash), bNonce);
   }
 
+  /// @notice B9: Rotating A -> B -> A within the 7-day grace window must immediately clear
+  ///         retiredBoardValidUntil(entityId, hashA) because A is the current active board again.
+  function test_boardRotationABAClearsRetiredValidUntilForReactivatedCurrentBoard() public {
+    bytes memory boardA = _singleBoard(signer[0]);
+    bytes32 hashA = ep.commitBoard(boardA);
+    bytes memory boardB = _singleBoard(signer[1]);
+    bytes32 hashB = ep.commitBoard(boardB);
+    uint256 entityNum = ep.registerNumberedEntity(boardA);
+    bytes32 entityId = bytes32(entityNum);
+
+    // Rotate A -> B.
+    uint256 pNonce1 = ep.boardActionNonces(entityId) + 1;
+    bytes32 pDigest1 = ep.computeBoardProposalHash(entityId, hashB, ProposerType.BOARD, pNonce1);
+    ep.proposeBoard(entityId, hashB, ProposerType.BOARD, _sortedSingle(_signHanko(entityId, pk[0], pDigest1)));
+    vm.warp(vm.getBlockTimestamp() + 1 days);
+    ep.activateBoard(entityId);
+    assertGt(ep.retiredBoardValidUntil(entityId, hashA), vm.getBlockTimestamp(), "A is retired after A->B");
+
+    // Rotate B -> A inside the 7-day window.
+    uint256 pNonce2 = ep.boardActionNonces(entityId) + 1;
+    bytes32 pDigest2 = ep.computeBoardProposalHash(entityId, hashA, ProposerType.BOARD, pNonce2);
+    ep.proposeBoard(entityId, hashA, ProposerType.BOARD, _sortedSingle(_signHanko(entityId, pk[1], pDigest2)));
+    vm.warp(vm.getBlockTimestamp() + 1 days);
+    ep.activateBoard(entityId);
+
+    assertEq(ep.retiredBoardValidUntil(entityId, hashA), 0, "reactivated board A is no longer retired");
+    assertGt(ep.retiredBoardValidUntil(entityId, hashB), vm.getBlockTimestamp(), "board B remains in grace window");
+  }
+
   /// @notice B10: Temporarily returning circulating CONTROL shares to own Depository reserve
   ///         within the same block must not bypass _hasExternalCirculatingControl anti-dilution.
   function test_antiDilutionBlocksSameBlockFlashLoanReturn() public {

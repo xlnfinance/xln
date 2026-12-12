@@ -223,9 +223,16 @@ export function buildMoveTxs(self: string, intent: MoveIntent, mode: MoveMode): 
 	const txs: EntityTx[] = [];
 	const target = normalizeId(intent.targetEntityId) || selfId;
 	switch (getMoveRouteKey(intent.from, intent.to)) {
-		case 'external->reserve':
-			txs.push(buildExternalToReserveTx({ contractAddress: intent.tokenAddress, amount: intent.amount, internalTokenId: intent.tokenId }));
+		case 'external->reserve': {
+			const reserveRecipient = normalizeId(intent.reserveRecipientId);
+			txs.push(buildExternalToReserveTx({
+				contractAddress: intent.tokenAddress,
+				amount: intent.amount,
+				...(reserveRecipient && reserveRecipient !== selfId ? { targetEntityId: reserveRecipient } : {}),
+				internalTokenId: intent.tokenId,
+			}));
 			break;
+		}
 		case 'external->account':
 			txs.push(buildExternalToReserveTx({ contractAddress: intent.tokenAddress, amount: intent.amount, internalTokenId: intent.tokenId }));
 			txs.push(buildReserveToCollateralTx({ counterpartyEntityId: normalizeId(intent.targetHubId), selfEntityId: selfId, receivingEntityId: target, tokenId: intent.tokenId, amount: intent.amount }));
@@ -317,7 +324,7 @@ export async function approveDepository(entityId: string, signerId: string, toke
 		const allowance = await jadapter.getErc20Allowance(tokenAddress, signerId, spender);
 		if (allowance >= amount) return allowance;
 		if (Date.now() > deadline) throw new Error('APPROVAL_NOT_CONFIRMED');
-		await new Promise(resolve => setTimeout(resolve, 250));
+		await new Promise(resolve => setTimeout(resolve, 50));
 	}
 }
 

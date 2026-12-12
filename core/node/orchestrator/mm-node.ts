@@ -7,7 +7,7 @@ export {
   hasFinalizedMarketMakerCrossOffer,
   readVisibleHubProfiles,
   waitForJurisdictionAdapter,
-  type HubProfile,
+  type MarketMakerHubProfile,
   type MarketMakerEntityContext,
   type MarketMakerHealth,
   type MarketMakerTokenIdsByContext,

@@ -1,6 +1,6 @@
 import type { JAdapter, JAdapterConfig } from '../types';
 import { createJAdapter } from './factory';
-import { classifyJAdapterFailure } from './failure';
+import { classifyJAdapterFailure } from '../../../protocol/errors/j-adapter-failure';
 import { resolveJurisdictionTransport } from './jurisdiction-loader';
 import { sleep } from '../../../support/boundary-guards';
 

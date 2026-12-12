@@ -19,7 +19,6 @@
 import type { EntityState, EntityInput } from '../../../types';
 import type { JInput } from '../../../../jurisdiction/machine/input';
 import type { EntityTx } from '../../../../types/entity-tx';
-import type { AccountTx } from '../../../../types/account';
 import { QUOTE_EXPIRY_MS } from '../../../../types/finance/rebalance';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
@@ -30,8 +29,6 @@ import { getReserveCandidateIssue } from './j-batch-reserve-admission';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
 
-type AccountTxTarget = { accountId: string; tx: AccountTx };
-
 const r2cLog = createStructuredLogger('entity.r2c');
 
 const collectRebalanceFee = (
@@ -40,7 +37,6 @@ const collectRebalanceFee = (
   state: EntityState,
   tx: Extract<EntityTx, { type: 'r2c' }>,
   localReceivingEntity: boolean,
-  accountTxs: AccountTxTarget[],
 ): boolean => {
   const {
     counterpartyId,
@@ -97,23 +93,6 @@ const collectRebalanceFee = (
     addMessage(state, `❌ Rebalance fee: tokenId mismatch (expected ${quote.feeTokenId}, got ${rebalanceFeeTokenId})`);
     return false;
   }
-  if (rebalanceFeeAmount > 0n && rebalanceFeeTokenId !== undefined) {
-    accountTxs.push({
-      accountId: counterpartyId,
-      tx: {
-        type: 'direct_payment',
-        data: {
-          fromEntityId: counterpartyId,
-          toEntityId: originalState.entityId,
-          tokenId: rebalanceFeeTokenId,
-          amount: rebalanceFeeAmount,
-          route: [originalState.entityId],
-          deliveryMode: 'direct',
-          description: `rebalance fee (quoteId: ${rebalanceQuoteId})`,
-        },
-      },
-    });
-  }
   const account = getEntityAccountForWrite(state.accounts, counterpartyId);
   if (!account) throw new Error(`R2C_QUOTE_WRITE_ACCOUNT_MISSING:${counterpartyId}`);
   applyEntityAccountEnvelopeUpdate(env, counterpartyId, account, {
@@ -125,7 +104,6 @@ const collectRebalanceFee = (
     feeTokenId: rebalanceFeeTokenId,
     feeAmount: formatAmount(rebalanceFeeAmount),
     rebalanceQuoteId,
-    accountTxs: accountTxs.length,
   });
   return true;
 };
@@ -191,7 +169,13 @@ export async function handleR2C(
   entityState: EntityState,
   entityTx: Extract<EntityTx, { type: 'r2c' }>,
   mutableFrameState = false,
-): Promise<{ newState: EntityState; outputs: EntityInput[]; jOutputs?: JInput[]; accountTxs?: AccountTxTarget[] }> {
+): Promise<{
+  newState: EntityState;
+  outputs: EntityInput[];
+  jOutputs?: JInput[];
+  accountTxs?: never[];
+  jBatchQueued?: boolean;
+}> {
   const { counterpartyId, receivingEntityId, tokenId, amount, rebalanceQuoteId } = entityTx.data;
   const receivingEntity = String(receivingEntityId || entityState.entityId || '').trim().toLowerCase();
   const isLocalReceivingEntity = receivingEntity === String(entityState.entityId || '').trim().toLowerCase();
@@ -205,12 +189,11 @@ export async function handleR2C(
   });
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
-  const accountTxs: AccountTxTarget[] = [];
 
   const admissionIssue = getR2CAdmissionIssue(receivingEntity, counterpartyId, tokenId, amount);
   if (admissionIssue) {
     addMessage(newState, admissionIssue);
-    return { newState, outputs };
+    return { newState, outputs, jBatchQueued: false };
   }
 
   // Validate: Do we have enough reserve?
@@ -231,14 +214,14 @@ export async function handleR2C(
     addMessage(newState,
       `❌ Insufficient spendable reserve for collateral deposit: have ${reserveIssue.availableAfterDebt}, need ${amount} token ${tokenId}`
     );
-    return { newState, outputs };
+    return { newState, outputs, jBatchQueued: false };
   }
 
   // Validate: Does account exist, stay active, and already commit this tokenId in signed deltas?
   const accountIssue = isLocalReceivingEntity ? validateLocalR2CAccount(entityState, counterpartyId, tokenId) : null;
   if (accountIssue) {
     addMessage(newState, accountIssue);
-    return { newState, outputs };
+    return { newState, outputs, jBatchQueued: false };
   }
 
   if (!collectRebalanceFee(
@@ -247,25 +230,11 @@ export async function handleR2C(
     newState,
     entityTx,
     isLocalReceivingEntity,
-    accountTxs,
-  )) return { newState, outputs };
+  )) return { newState, outputs, jBatchQueued: false };
 
-  // CRITICAL: Do NOT update state here - wait for SettlementProcessed event from j-watcher
-  // This is consensus-critical: both entities must update based on the on-chain event
-
-  // Initialize jBatch on first use
-  if (!newState.jBatchState) {
-    newState.jBatchState = initJBatch();
-  }
-
-  // Add to jBatch for on-chain submission
-  batchAddReserveToCollateral(
-    newState.jBatchState,
-    receivingEntity,
-    counterpartyId,
-    tokenId,
-    amount
-  );
+  // Both entities update balances only from the committed SettlementProcessed event.
+  newState.jBatchState ??= initJBatch();
+  batchAddReserveToCollateral(newState.jBatchState, receivingEntity, counterpartyId, tokenId, amount);
 
   addMessage(newState,
     `📦 Queued R→C: ${amount} token ${tokenId} to ${receivingEntity.slice(-4)}↔${counterpartyId.slice(-4)} (use j_broadcast to commit)`
@@ -279,5 +248,5 @@ export async function handleR2C(
     amount: formatAmount(amount),
   });
 
-  return { newState, outputs, accountTxs };
+  return { newState, outputs, accountTxs: [], jBatchQueued: true };
 }

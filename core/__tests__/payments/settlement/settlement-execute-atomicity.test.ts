@@ -5,10 +5,12 @@ import { executeFrame } from '../../../../rscore/fixtures/entity-resident-group-
 import { advanceEntityCommandNonce, buildSignedEntityCommand } from '../../../entity/command';
 import { signedEntityCommandTx } from '../../../entity/command/command-codec';
 import { buildCollectiveEntityProposalTx } from '../../../entity/auth/authorization';
+import { applyEntityInput } from '../../../entity/consensus';
 import { computeCanonicalEntityConsensusStateHash } from '../../../entity/consensus/state-root';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { getEntityAccountForWrite } from '../../../entity/state/persistent-account-map';
 import { handleSettleExecute } from '../../../entity/tx/handlers/payments/settle';
+import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
 
 test('initially ready settle_execute is idempotent within one and across two signed outer commands', async () => {
   await withReadySettlement(async (sameLeft, sameRight) => {
@@ -93,7 +95,89 @@ test('settle_execute skips a counterparty Hanko that no longer verifies, never a
       settlementWorkspace: { ...workspace, rightHanko: workspace.postSettlementDisputeProof!.rightHanko! },
     };
     const skipped = await handleSettleExecute(retired, tx, left.env);
+    expect(skipped.settlementQueued).toBe(false);
     expect(skipped.newState.jBatchState?.batch.settlements ?? []).toHaveLength(0);
     expect(skipped.accountTxs).toHaveLength(0);
+  });
+});
+
+test('stale-hanko settle_execute defers atomically without queuing dependent r2r or deleting continuation', async () => {
+  await withReadySettlement(async (left, right) => {
+    const baseReplica = [...left.env.state.eReplicas.values()].find(row => row.entityId === left.entityId)!;
+    const state = baseReplica.state;
+    const account = state.accounts.get(right.entityId)!;
+    const workspace = account.state.settlementWorkspace!;
+    const savedRightHanko = workspace.rightHanko!;
+    const workspaceHash = createSettlementWorkspaceHash(account.state, workspace);
+    const sovereignEnv = {
+      ...left.env,
+      accountAuthorityExecutionMode: undefined,
+      accountAuthorityEntityStageProvider: undefined,
+    };
+    const reservesWithFree = new Map(state.reserves);
+    // Give left enough free reserve so an unguarded dependent r2r WOULD otherwise queue on its own.
+    reservesWithFree.set(1, 500n);
+    const continuations = new Map([
+      [
+        right.entityId,
+        {
+          workspaceHash,
+          actions: [{ type: 'r2r' as const, toEntityId: right.entityId, tokenId: 1, amount: 100n }],
+          broadcast: false,
+        },
+      ],
+    ]);
+    // Retire counterparty settlement Hanko so settle_execute must defer.
+    const staleReplica = {
+      ...baseReplica,
+      state: {
+        ...state,
+        reserves: reservesWithFree,
+        settlementContinuations: continuations,
+        accounts: state.accounts.updated(right.entityId, {
+          ...account,
+          state: {
+            ...account.state,
+            settlementWorkspace: { ...workspace, rightHanko: workspace.postSettlementDisputeProof!.rightHanko! },
+          },
+        }),
+      },
+    };
+
+    const chatTx = [{ type: 'chat' as const, data: { from: left.signerId, message: 'wake' } }];
+    const deferred = await applyEntityInput(sovereignEnv, staleReplica, {
+      entityId: left.entityId,
+      signerId: left.signerId,
+      entityTxs: chatTx,
+    });
+    expect(deferred.outcome.kind).toBe('committed');
+    expect(deferred.workingReplica.state.jBatchState?.batch.settlements ?? []).toHaveLength(0);
+    expect(deferred.workingReplica.state.jBatchState?.batch.reserveToReserve ?? []).toHaveLength(0);
+    expect(deferred.workingReplica.state.settlementContinuations?.has(right.entityId)).toBe(true);
+
+    // Restore valid Hanko: both settlement and dependent r2r materialize atomically once.
+    const restoredAccount = deferred.workingReplica.state.accounts.get(right.entityId)!;
+    const restoredReplica = {
+      ...deferred.workingReplica,
+      state: {
+        ...deferred.workingReplica.state,
+        accounts: deferred.workingReplica.state.accounts.updated(right.entityId, {
+          ...restoredAccount,
+          state: {
+            ...restoredAccount.state,
+            settlementWorkspace: { ...restoredAccount.state.settlementWorkspace!, rightHanko: savedRightHanko },
+          },
+        }),
+      },
+    };
+    const applied = await applyEntityInput(sovereignEnv, restoredReplica, {
+      entityId: left.entityId,
+      signerId: left.signerId,
+      entityTxs: chatTx,
+    });
+    expect(applied.outcome.kind).toBe('committed');
+    expect(applied.workingReplica.state.jBatchState?.batch.settlements).toHaveLength(1);
+    expect(applied.workingReplica.state.jBatchState?.batch.reserveToReserve).toHaveLength(1);
+    expect(applied.workingReplica.state.settlementContinuations?.has(right.entityId)).toBe(false);
   });
 });

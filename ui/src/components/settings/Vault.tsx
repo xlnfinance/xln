@@ -5,6 +5,7 @@ import { useApp } from '../../runtime/store';
 import { lockEmbeddedRuntime } from '../../runtime/adapter';
 import { setManualGateFlag } from '../../runtime/hosted';
 import { hasPasswordVault } from '../../../../frontend/src/lib/security/passwordVault';
+import { hashToAvatar } from '@xln/core/presentation/identity-display';
 import { PasswordEntry } from '../PasswordEntry';
 import { NodeVault } from './NodeVault';
 
@@ -21,6 +22,7 @@ export function Vault() {
 
   const activeVault = vaults.find(v => v.id === activeVaultId) ?? null;
   const seed = activeVaultId ? sessionSeeds[activeVaultId] : undefined;
+  const activeAvatar = activeVault ? hashToAvatar(activeVault.id, 36) : '';
 
   const lock = (): void => {
     setManualGateFlag();
@@ -50,18 +52,34 @@ export function Vault() {
         <h3 className="caps">Vault</h3>
       </div>
       <div className="setting first">
-        <div>
-          <div className="t">{activeVault?.name ?? '—'}</div>
-          <div className="s">{activeVault?.kind ?? ''}</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          {activeAvatar && (
+            <img
+              src={activeAvatar}
+              alt=""
+              width={36}
+              height={36}
+              style={{ borderRadius: 8, flexShrink: 0 }}
+            />
+          )}
+          <div>
+            <div className="t">{activeVault?.name ?? '—'}</div>
+            <div className="s">
+              {activeVault ? `${activeVault.kind} · ${activeVault.id.slice(0, 10)}…${activeVault.id.slice(-6)}` : ''}
+            </div>
+          </div>
         </div>
       </div>
       <div style={{ display: 'flex', gap: 10, marginTop: 18, flexWrap: 'wrap' }}>
         <NodeVault />
-        {seed && activeVault && activeVault.kind !== 'sandbox' && !hasPasswordVault(activeVault.id) && (
-          <button type="button" className="btn ghost sm" onClick={() => setEnrolling(true)}>
-            <Icon name="lock" size={14} /> Set a local password
-          </button>
-        )}
+        {seed &&
+          activeVault &&
+          activeVault.kind !== 'sandbox' &&
+          !hasPasswordVault(activeVault.id) && (
+            <button type="button" className="btn ghost sm" onClick={() => setEnrolling(true)}>
+              <Icon name="lock" size={14} /> Set a local password
+            </button>
+          )}
         {seed && (
           <button type="button" className="btn ghost sm" onClick={() => setRevealing(true)}>
             <Icon name="eye" size={14} /> Reveal recovery phrase

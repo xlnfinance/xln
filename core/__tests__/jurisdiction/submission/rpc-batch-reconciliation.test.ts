@@ -13,7 +13,7 @@ import {
   selectCompetingFinalization,
 } from '../../../jurisdiction/adapter/rpc/write/rpc-submission';
 import { preflightProcessBatch, simulationFailure } from '../../../jurisdiction/adapter/rpc/write/rpc-batch-preflight';
-import { classifyJAdapterFailure } from '../../../jurisdiction/adapter/kernel/failure';
+import { classifyJAdapterFailure } from '../../../protocol/errors/j-adapter-failure';
 import { createRpcReceiptReaders } from '../../../jurisdiction/adapter/rpc/rpc-receipts';
 import { parseBlockTimestamp } from '../../../jurisdiction/adapter/rpc/rpc-chain-io';
 import type { RpcContractStack } from '../../../jurisdiction/adapter/rpc/rpc-contract-stack';

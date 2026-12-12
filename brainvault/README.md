@@ -48,32 +48,33 @@ Before funding, close BrainVault, start a fresh process, enter everything again,
 and compare the **complete first receiving address**. Same-process confirmation
 only authorizes disclosure; it is not a recovery test.
 
-## Auditor entrance: five files, 661 lines
+## Auditor entrance: six files, 794 lines
 
 Do not read the repository alphabetically. Read the ownership chain:
 
 ```text
 docs/spec-v1.md
         ↓
-src/core/primitives/spec.ts     frozen bytes, normalization, salts
+src/core/primitives/spec.ts     frozen bytes, normalization, salts, PQ suites
 src/core/primitives/kdf.ts      one explicit Argon2id shard
         ↓
 src/core/canonical.ts           indexed validation + ordered BLAKE3 fold
         ↓
-src/core/index.ts               24-word mnemonic, PQ seeds, keys, addresses
+src/core/presets.ts             canonical work presets shared across CLI & wallets
+src/core/index.ts               24-word mnemonic, PQ seeds, site passwords, addresses
 ```
 
-The executable root in `spec.ts + kdf.ts + canonical.ts` is **307 physical
-lines**. Adding strict encoding and all wallet projection code makes the complete
-portable wallet meaning **661 physical lines**. Neither number includes tests,
-blank-line discounts, or generated code.
+The executable root in `spec.ts + kdf.ts + canonical.ts` is **329 physical
+lines**. Adding strict encoding, canonical presets, and all wallet projection
+code makes the complete portable wallet meaning **794 physical lines**. Neither
+number includes tests, blank-line discounts, or generated code.
 
 | What you want to trust | Additional review | Physical lines | Useful skills |
 | --- | --- | ---: | --- |
-| Same 32-byte root | `src/core/primitives/spec.ts`, `kdf.ts`, `src/core/canonical.ts` | 307 | TypeScript, UTF-8/NFKD, Argon2id, BLAKE3 |
-| Same wallet, PQ seeds and addresses | add `encoding.ts`, `src/core/index.ts` | 661 total | BIP-39 (24w), BIP-32, PQ seed domains |
-| Terminal never reveals by accident | `src/cli/` | 2,269 | Bun, TTY/readline, Unix signals |
-| Scheduling cannot change the root | `src/native/` except `source/` and `prebuilds/` | 982 | workers, subprocesses, fail-closed validation |
+| Same 32-byte root | `src/core/primitives/spec.ts`, `kdf.ts`, `src/core/canonical.ts` | 329 | TypeScript, UTF-8/NFKD, Argon2id, BLAKE3 |
+| Same wallet, PQ seeds and addresses | add `encoding.ts`, `presets.ts`, `src/core/index.ts` | 794 total | BIP-39 (24w), BIP-32, BLAKE3 derive_key PQ |
+| Terminal never reveals by accident | `src/cli/` | 2,253 | Bun, TTY/readline, Unix signals |
+| Scheduling cannot change the root | `src/native/` except `source/` and `prebuilds/` | 1,198 | workers, subprocesses, fail-closed validation |
 | npm and binary integrity | `src/packaging/` | 137 | tar, SHA-256, Mach-O reproducibility |
 | M3 Ultra Metal work | `src/native/source/metal/` host + kernel | 1,358 | Objective-C, Metal, GPU memory model |
 | Apple C/NEON work | first-party C bridge | 192 | C11, process I/O, memory wiping |
@@ -133,7 +134,7 @@ recoverable with `--shards` or `--factor`.
 # Explicit recovery inputs other than secrets are allowed
 bunx brainvault --ask --shards 10000 --multiplier 1 --workers 32
 
-# Optional 10-character OS-CSPRNG suggestion (59.54 bits while undisclosed)
+# Optional 12-character OS-CSPRNG suggestion (71.45 bits while undisclosed)
 bunx brainvault --suggest-password
 
 # Explicitly unsafe convenience: visible typing may survive in recordings/logs
@@ -170,9 +171,11 @@ secondary wallet has been retired).
   optional **BIP-39 passphrase empty**. Never type the BrainVault Password into
   that wallet field.
 - Verify the complete first receiving address before funding.
-- For post-quantum identities (`ML-KEM`, `ML-DSA`, `FN-DSA`, `SLH-DSA`), use
-  `derivePqSeeds(root)` from the same frozen 256-bit V1 root without requiring
-  a second passphrase.
+- For post-quantum identities (`ML-KEM-768/1024`, `ML-DSA-44/65/87`,
+  `SLH-DSA-*`), use `derivePqSeed(root, { suite, account, epoch })` from the
+  same frozen 256-bit V1 root via BLAKE3 `derive_key` mode. Exporting the
+  24-word mnemonic recovers only the classical BIP-39 wallet; full BrainVault
+  recovery reproduces both classical and PQ identities.
 
 ## Apple Silicon acceleration
 
@@ -219,7 +222,7 @@ bun add --exact --ignore-scripts brainvault@2.2.0
 Nothing in BrainVault has run. Read `node_modules/brainvault/README.md`, then:
 
 1. Authenticate the exact source commit or signed release through another channel.
-2. Audit `docs/spec-v1.md`, `tests/data/vectors-v1.json`, and the 603-line path.
+2. Audit `docs/spec-v1.md`, `tests/data/vectors-v1.json`, and the 794-line path.
 3. Audit exact dependencies in `docs/dependency-lock.audit` and `package.json`.
 4. Run `bun run verify:source` in the package. On Apple Silicon it builds every
    native artifact twice from vendored source and requires byte equality with

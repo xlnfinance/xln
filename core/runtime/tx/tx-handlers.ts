@@ -42,7 +42,7 @@ import { createStructuredLogger } from '../../support/logger';
 import { encodeBoard, hashBoard } from '../../entity/factory';
 import { isNumberedEntity, toEntityId } from '../../protocol/identity';
 import { getCertifiedBoardStackKey } from '../../jurisdiction/machine/board-registry';
-import { buildRuntimeCheckpointHeadPlan } from '../../node/storage/replica/entity-head';
+import { buildRuntimeCheckpointHeadPlan } from '../../entity/consensus/certified-head-plan';
 import {
   assertCertifiedRegistrationEvidence,
   computeRegistrationEvidenceClaimHash,
@@ -53,7 +53,7 @@ import {
   applyCompleteImportJurisdiction,
   applyImportJurisdictionIntent,
 } from '../j-submit/jurisdiction-import';
-import { applyWatcherJurisdictionCursor } from '../../jurisdiction/adapter/watcher/observe/watcher-cursor';
+import { applyWatcherJurisdictionCursor } from '../../jurisdiction/machine/events/watcher-cursor';
 import {
   applyNumberedRegistrationIntent,
   applyNumberedRegistrationResolution,

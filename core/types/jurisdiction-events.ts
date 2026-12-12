@@ -29,6 +29,30 @@ export interface DisputeFinalizationEvidence {
 }
 
 /**
+ * One decoded jurisdiction log at the external-I/O boundary.
+ *
+ * BrowserVM, EVM RPC, and TRON all produce this envelope. Coordinates remain
+ * optional until the adapter has attached the canonical block and transaction
+ * evidence required by `JEvent`.
+ */
+export interface JEventIngress {
+  name: string;
+  args: Record<string, unknown>;
+  blockNumber?: number;
+  blockHash?: string;
+  transactionHash?: string;
+  logIndex?: number;
+  disputeFinalizationEvidence?: DisputeFinalizationEvidence;
+}
+
+/** A decoded jurisdiction log with the coordinates required for ingestion. */
+export type JEvent = JEventIngress & {
+  blockNumber: number;
+  blockHash: string;
+  transactionHash: string;
+};
+
+/**
  * Jurisdiction event types - discriminated union for type safety.
  * Each on-chain event has its own typed data structure.
  */

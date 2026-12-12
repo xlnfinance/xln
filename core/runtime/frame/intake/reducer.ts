@@ -2,7 +2,6 @@ import { hasVerifiedEntityCommitPrecertificate } from '../../../entity/consensus
 import { mergeEntityInputs } from '../../../entity/consensus';
 import { retireAppliedLocalOutputs } from '../../delivery/local-outbox';
 import { cumulativeMarksToPhases } from '../../../support/performance/profile';
-import { installTsAccountWorkerAuthority } from '../../workers/account/provider';
 import { createStructuredLogger } from '../../../support/logger';
 import type { RuntimeReplica, RoutedEntityInput, RuntimeInput, RuntimeTx } from '../../types';
 import type { JInput } from '../../../jurisdiction/machine/input';
@@ -38,6 +37,7 @@ export type RuntimeInputReducerDeps = RuntimeInputAdmissionDeps & {
   assertApplyAllowed(env: RuntimeReplica): void;
   isReplay(env: RuntimeReplica): boolean;
   getRoutingDeps(): RuntimeEntityRoutingDeps;
+  installAccountWorkerAuthority(env: RuntimeReplica): void;
 };
 
 type AppliedRuntimeInput = {
@@ -242,7 +242,7 @@ const applyRuntimeInputPhases = async (
   ingress: PreparedRuntimeIngress,
 ): Promise<{ result: AppliedRuntimeInput; profiledRuntimeTxs: RuntimeTx[] }> => {
   // Install the TS executor before any frame input is applied.
-  installTsAccountWorkerAuthority(env);
+  deps.installAccountWorkerAuthority(env);
   markRuntimeApplyPhase(env, 'apply.merge');
   const cohortIsolatedInputs = markPotentialAtomicCrossJInputPairs(ingress.entityInputs);
   const mergedInputs = mergeEntityInputs(cohortIsolatedInputs, input =>

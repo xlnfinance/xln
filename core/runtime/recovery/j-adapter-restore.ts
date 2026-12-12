@@ -112,6 +112,8 @@ const assertJAdapterMatchesReplica = async (name: string, jReplica: JReplica, ja
 type LiveJAdapterOptions = {
   /** A candidate transport is verified without publishing a live binding first. */
   rpcUrl?: string;
+  tronFullHost?: string;
+  tronSolidityHost?: string;
   allowBrowserVm?: boolean;
   context?: string;
   attempts?: number;
@@ -155,12 +157,18 @@ export const connectVerifiedJAdapter = async (
     ...(hasRpcs ? { watchOnly: true } : {}),
   };
 
-  const trustedRpcUrl = env.infrastructure?.trustedJurisdictionRpcUrls?.get(
-    getJurisdictionIdentityRef(jReplica).toLowerCase(),
-  );
+  const ref = getJurisdictionIdentityRef(jReplica).toLowerCase();
+  const trustedRpcUrl = env.infrastructure?.trustedJurisdictionRpcUrls?.get(ref);
+  const trustedTronHosts = env.infrastructure?.trustedJurisdictionTronHosts?.get(ref);
   if (hasRpcs) {
     if (!rpcUrl) return null;
     adapterConfig.rpcUrl = options.rpcUrl ?? trustedRpcUrl ?? rpcUrl;
+    if (adapterConfig.mode === 'tron') {
+      const tronFullHost = options.tronFullHost ?? trustedTronHosts?.tronFullHost;
+      const tronSolidityHost = options.tronSolidityHost ?? trustedTronHosts?.tronSolidityHost ?? tronFullHost;
+      if (tronFullHost) adapterConfig.tronFullHost = tronFullHost;
+      if (tronSolidityHost) adapterConfig.tronSolidityHost = tronSolidityHost;
+    }
     adapterConfig.fromReplica = jReplica;
     if (Number.isSafeInteger(jReplica.blockDelayMs) && jReplica.blockDelayMs > 0) {
       adapterConfig.watchPollMs = jReplica.blockDelayMs;

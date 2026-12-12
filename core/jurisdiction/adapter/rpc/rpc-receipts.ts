@@ -3,7 +3,7 @@ import { ethers } from 'ethers';
 
 import type { JEvent } from '../types';
 import type { RpcContractStack } from './rpc-contract-stack';
-import { extractCanonicalDepositoryEventArgs, validateDisputeFinalizationLog } from '../events/depository-event-codec';
+import { extractCanonicalDepositoryEventArgs, validateDisputeFinalizationLog } from '../../machine/events/depository-event-codec';
 type DisputeFinalizationReceipt = {
   blockNumber: number;
   transactionHash: string;

@@ -7,9 +7,9 @@ import {
 } from '../../../../entity/entity-registry-action';
 
 import type { JTx } from '../../../../types/jurisdiction-runtime';
-import { classifyJAdapterFailure, makeJAdapterFailureResult } from '../../kernel/failure';
+import { classifyJAdapterFailure, makeJAdapterFailureResult } from '../../../../protocol/errors/j-adapter-failure';
 import { simulationFailure } from './rpc-batch-preflight';
-import { parseReceiptLogsToJEvents } from '../../j-event-log-decoder';
+import { parseReceiptLogsToJEvents } from '../../../machine/events/log-decoder';
 import { eventCarriers, type FeeOverrides, type RpcReceipt } from '../rpc-boundary';
 import type { JEvent, JSubmitResult } from '../../types';
 import { hashBoardProposalHankoPayload } from '../../../../hanko/onchain-domain';

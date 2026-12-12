@@ -1,7 +1,7 @@
 import { normalizeJurisdictionImportRequest, normalizeJurisdictionImportAddress, normalizeJurisdictionImportContracts } from './jurisdiction-import-request';
 import { ethers } from 'ethers';
 
-import { createJAdapterWithRetry } from '../../jurisdiction/adapter/kernel/retry';
+import { createJAdapterThroughPort } from './live-jadapters';
 import { normalizeJurisdictionTokenRegistry } from '../../jurisdiction/machine/jurisdiction-runtime/token-registry';
 import { errorMessage } from '../../support/boundary-guards';
 import { createStructuredLogger } from '../../support/logger';
@@ -408,7 +408,7 @@ const prepareJurisdictionImportResult = async (
     mode: isBrowserVM ? 'browservm' : 'rpc',
   });
   const adapterConfig = buildJurisdictionImportAdapterConfig(request, isBrowserVM);
-  const adapter = await createJAdapterWithRetry(adapterConfig, {
+  const adapter = await createJAdapterThroughPort(adapterConfig, {
     context: `importJ:${request.name}`,
     attempts: typeof window !== 'undefined' ? 5 : 3,
     onRetry: (attempt, attempts, error) => {

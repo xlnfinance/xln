@@ -12,6 +12,7 @@ import { openWritableEntityAccounts, entity, makeAccount, makeJurisdiction, make
 import { createOnionEnvelopes } from '../../../../protocol/htlc/codec/envelope';
 import { hashHtlcSecret } from '../../../../protocol/htlc/utils';
 import type { EntityTx } from '../../../../types/entity-tx';
+import { LIMITS } from '../../../../config/constants';
 import { MalformedEntityFrameInputError } from '../../../../entity/tx/processing/invariant-errors';
 import {
   applyBookIntentProgram,
@@ -267,4 +268,104 @@ test('fixpay-3 final recovery evidence must hash to the committed lock before it
   }).then(() => null, (caught: unknown) => caught);
   expect(mismatch).toBeInstanceOf(MalformedEntityFrameInputError);
   expect((mismatch as MalformedEntityFrameInputError).rejection).toContain('HTLC_PREPARED_INBOUND_REPLAY_MISMATCH');
+});
+
+test('htlc forwarding rejects with next_hop_busy before Paybook mutation when next-hop mempool is full', async () => {
+  const source = entity('11');
+  const hub = entity('22');
+  const target = entity('33');
+  const jurisdiction = makeJurisdiction('next-hop-busy', 31_337, '44', '55');
+  const state = makeState(hub, entity('66'), jurisdiction, source);
+  const targetAccount = makeAccount(hub, target, jurisdiction);
+  targetAccount.mempool = Array.from(
+    { length: LIMITS.ACCOUNT_MEMPOOL_SIZE },
+    (_, index) => ({ type: 'add_delta', data: { tokenId: index + 1 } }),
+  );
+  openWritableEntityAccounts(state).set(target, targetAccount);
+
+  const hubPrivateKey = hexlify(deriveSignerKeySync(hub, 'entity-encryption'));
+  const sourcePrivateKey = secret('71');
+  const targetPrivateKey = secret('73');
+  const publicKeys = new Map([
+    [source, x25519Public(sourcePrivateKey)],
+    [hub, state.entityEncryptionPublicKey],
+    [target, x25519Public(targetPrivateKey)],
+  ]);
+  const preimage = secret('81');
+  const hashlock = hashHtlcSecret(preimage);
+  const domain = { chainId: jurisdiction.chainId, depositoryAddress: jurisdiction.depositoryAddress };
+  const envelope = await createOnionEnvelopes(
+    [source, hub, target],
+    preimage,
+    publicKeys,
+    [domain, domain],
+    new Map([[hub, 9n]]),
+    undefined,
+    state.timestamp,
+    { hashlock, tokenId: 1, senderLockAmount: 10n, timelock: 100_000n, revealBeforeHeight: 100, blockTimeMs: 1_000 },
+    () => sourcePrivateKey,
+  );
+  const lock = {
+    type: 'htlc_lock' as const,
+    data: { lockId: hashlock, hashlock, tokenId: 1, amount: 10n, timelock: 100_000n, revealBeforeHeight: 100, envelope },
+  };
+  const frame = {
+    height: 1, timestamp: state.timestamp, jHeight: 0, accountTxs: [lock],
+    prevFrameHash: '', accountStateRoot: secret('91'), stateHash: secret('92'),
+  };
+  const accountInput = {
+    type: 'accountInput',
+    data: {
+      kind: 'ack_frame', fromEntityId: source, toEntityId: hub, domain,
+      disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
+      proposal: { frame, frameHanko: secret('93') },
+    },
+  } satisfies EntityTx;
+  const prepared = await materializeHtlcPreparedInfraContext({
+    state,
+    proposalTxs: [accountInput],
+    entityEncryptionPublicKey: state.entityEncryptionPublicKey,
+    entityEncryptionPrivateKey: hubPrivateKey,
+    isEntityOnline: () => true,
+    profiles: [],
+    parentFrameHash: state.prevFrameHash,
+    height: state.height + 1,
+    resolveRoute: async () => { throw new Error('test route resolver must not run'); },
+  });
+  expect(prepared.entries).toHaveLength(1);
+  expect(prepared.entries[0]?.outcome.kind).toBe('forward');
+
+  const accountTxs: Array<{ accountId: string; tx: unknown }> = [];
+  const bookIntents = createBookIntentProgram();
+  await applyCommittedHtlcLockFollowup({
+    env: {},
+    state,
+    newState: state,
+    input: accountInput.data,
+    account: state.accounts.get(source)!,
+    outputs: [],
+    accountTxs,
+    candidateEffects: [],
+    bookIntentSlot: bookIntents.openSlot(),
+    infraContext: {
+      version: 1,
+      parentFrameHash: state.prevFrameHash,
+      height: state.height + 1,
+      gossipProfiles: [],
+      peerAssertions: [{ entityId: target, online: true }],
+      htlc: prepared,
+    },
+    preparedHtlcEntriesByBinding: new Map([[`${frame.stateHash}:${hashlock}`, prepared.entries[0]!]]),
+    consumedPreparedHtlcBindings: new Set(),
+  } as never, lock, frame, source < hub, true);
+  applyBookIntentProgram(state, bookIntents);
+
+  expect(accountTxs).toEqual([{
+    accountId: source,
+    tx: {
+      type: 'htlc_resolve',
+      data: { lockId: hashlock, outcome: 'error', reason: 'next_hop_busy' },
+    },
+  }]);
+  expect(state.paybook.entries.size).toBe(0);
 });

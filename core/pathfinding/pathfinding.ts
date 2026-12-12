@@ -5,6 +5,7 @@
 
 import type { NetworkGraph, AccountEdge } from './graph';
 import { getEdge } from './graph';
+import { HTLC } from '../config/constants';
 import { calculateRequiredInboundForDesiredForward } from '../protocol/htlc/utils';
 
 export interface PaymentRoute {
@@ -74,7 +75,8 @@ export class PathFinder {
         return 0;
       });
 
-      const current = queue.shift()!;
+      const current = queue.shift();
+      if (!current) break;
 
       // Found target - build route
       if (current.node === target && current.path.length > 1) {
@@ -84,6 +86,9 @@ export class PathFinder {
         }
         continue;
       }
+
+      // Respect the HTLC hop ceiling so pathfinding never emits un-admittable >MAX_HOPS routes.
+      if (current.path.length > HTLC.MAX_HOPS) continue;
 
       // Explore neighbors
       const edges = this.graph.edges.get(current.node) ?? []; // Explicit undefined handling
@@ -141,7 +146,10 @@ export class PathFinder {
     if (path.length < 2) return null;
     const edges: AccountEdge[] = [];
     for (let i = 0; i < path.length - 1; i++) {
-      const edge = getEdge(this.graph, path[i]!, path[i + 1]!, tokenId);
+      const fromNode = path[i];
+      const toNode = path[i + 1];
+      if (!fromNode || !toNode) return null;
+      const edge = getEdge(this.graph, fromNode, toNode, tokenId);
       if (!edge || !Number.isInteger(edge.feePPM) || edge.feePPM < 0 || edge.feePPM >= 1_000_000) return null;
       edges.push(edge);
     }
@@ -150,25 +158,28 @@ export class PathFinder {
     // The sender does not pay itself a routing fee; the last Account locks
     // exactly the recipient amount, with its hub's fee on the preceding Account.
     for (let i = edges.length - 1; i >= 1; i--) {
-      const edge = edges[i]!;
-      amounts[i - 1] = calculateRequiredInboundForDesiredForward(amounts[i]!, edge.feePPM, edge.baseFee);
+      const edge = edges[i];
+      const desiredForward = amounts[i];
+      if (!edge || desiredForward === undefined) return null;
+      amounts[i - 1] = calculateRequiredInboundForDesiredForward(desiredForward, edge.feePPM, edge.baseFee);
     }
     const hops = edges.map((edge, i) => ({
       from: edge.from,
       to: edge.to,
-      fee: i === 0 ? 0n : amounts[i - 1]! - amounts[i]!,
+      fee: i === 0 ? 0n : (amounts[i - 1] ?? 0n) - (amounts[i] ?? 0n),
       feePPM: edge.feePPM,
     }));
     const probability = edges.reduce(
       (value, edge, i) =>
-        edge.capacity > 0n ? value * Math.exp((-2 * Number(amounts[i]!)) / Number(edge.capacity)) : value,
+        edge.capacity > 0n ? value * Math.exp((-2 * Number(amounts[i] ?? 0n)) / Number(edge.capacity)) : value,
       1,
     );
+    const firstAmount = amounts[0] ?? amount;
     return {
       path,
       hops,
-      totalFee: amounts[0]! - amount,
-      totalAmount: amounts[0]!,
+      totalFee: firstAmount - amount,
+      totalAmount: firstAmount,
       probability: Math.max(0.01, Math.min(1, probability)),
     };
   }

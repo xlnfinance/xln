@@ -19,11 +19,11 @@ import { beginGraphGesture, emptyGraphGestureState, endGraphGesture, type GraphG
 import { ImmersiveWalletSurface } from "#lib/network3d/ImmersiveWalletSurface.ts";
 import { registerDebugSurface } from "#lib/utils/runtime/debugSurface.ts";
 import { networkMachineRuntime, networkMachineRuntimeOperations } from "#lib/stores/network/networkMachineRuntimeStore.ts";
-import { networkMachineDemo } from "#lib/stores/network/networkMachineDemoStore.ts";
+import { networkMachineDemo, networkMachinePresentation } from "#lib/stores/network/networkMachineDemoStore.ts";
 import { fetchDemoNetworkTrail } from "#lib/network3d/timeline/networkTimelineSource.ts";
 import { DEMO_STORY, demoChapterHref } from "#lib/network3d/timeline/demoStory.ts";
 import { activeNetworkMachineCue } from "#lib/network3d/networkMachine.ts";
-import { deriveNetworkStepMotion, type NetworkMotionFlow, type NetworkStepMotion } from "#lib/network3d/timeline/networkStepMotion.ts";
+import { deriveNetworkStepMotion, type NetworkStepMotion } from "#lib/network3d/timeline/networkStepMotion.ts";
 import { canonicalAccountId, resolveNetworkCueFocus, type NetworkCueFocus } from "#lib/network3d/timeline/networkCueFocus.ts";
 import { mergeRuntimeGraphProjections, requireActionableGraphNodeRuntimeId, type MergedRuntimeGraph, type RuntimeGraphCanonicity, type RuntimeGraphProjection } from "#lib/network3d/runtimeGraphProjection.ts";
 import { materializeRuntimeGraphReplicas } from "#lib/network3d/runtimeGraphRender.ts";
@@ -66,12 +66,14 @@ import {
   type EntityLabelContent,
 } from "./graph3d-visuals";
 import type { GraphConnectionData, GraphEntityData, GraphEntityProfile, GraphFrameActivity, GraphRendererMode, GraphXLNRuntime } from "./graph3d-types";
-import { advanceMotionEffect, createMotionBlock, createMotionPacket, createMotionRipple, MOTION_KIND_STYLE, motionEffectObjects, type MotionAnchor, type MotionEffect, type MotionEndpoint, type MotionStyle } from "./presentation/graph3d-motion";
+import { advanceMotionEffect, createMotionBlock, motionEffectObjects, type MotionAnchor, type MotionEffect, type MotionEndpoint } from "./presentation/graph3d-motion";
 import { advanceCameraTween, currentCameraShot, frameGraphPoints, presentationViewDirection, shotFromCameraCue, type CameraShot, type CameraTween } from "./presentation/graph3d-director";
+import { buildGraphDebtVisuals } from "./presentation/graph3d-debts";
+import { computeStageScaleRuler, interpolateGraphReplicas, type StageScaleRuler } from "./presentation/graph3d-tween";
 import { setGraphObjectDimmed } from "./graph3d-focus";
 import { buildRuntimeGraphProjections } from "./graph3d-runtime-projections";
 import { collectGraphTokenIds, getGraphEntitySizeForToken } from "./graph3d-actions";
-import { interactiveCapacityScale, presentationCapacityScale as presentationCapacityScaleFor, stageBarRadiusScale, stageLabelScale, stagePacketScale, stageUnit } from "./graph3d-stage";
+import { interactiveCapacityScale, presentationCapacityScale as presentationCapacityScaleFor, stageBarRadiusScale, stageLabelScale, stageUnit } from "./graph3d-stage";
 import type { AccountAnnotationContext } from "#lib/network3d/timeline/accountAnnotation.ts";
 import { formatStageAmount, formatStageChange, rcpanAccountsFromReplicas, reservesByEntity, type RcpanAccountView } from "#lib/network3d/timeline/presentationStage.ts";
 export let runtimeFrameEnv: Writable<RuntimeReplica | null>;
@@ -137,8 +139,14 @@ $: jurisdictionsData = mergedRuntimeGraph.jMachines.map((projection) => {
     },
   };
 });
+let stepTweenInterp: Map<string, GraphReplicaLike> | null = null;
+let stepTweenCommitted: Map<string, GraphReplicaLike> | null = null;
+let stepTweenFrom: Map<string, GraphReplicaLike> | null = null;
+let stepTweenStartMs = 0;
+let prevSelectedStepIdx = -1;
+let stageScaleRuler: StageScaleRuler | null = null;
 function getTimeAwareReplicas(): Map<string, GraphReplicaLike> {
-  return graphReplicaProjection;
+  return stepTweenInterp ?? graphReplicaProjection;
 }
 /** Replica keys are `entityId:signerId`. Single lookup used by every graph consumer. */
 function findReplicaForEntity(entityId: string, replicas: Map<string, GraphReplicaLike> = getTimeAwareReplicas()): GraphReplicaLike | null {
@@ -152,6 +160,11 @@ function detachConnectionVisuals(connection: GraphConnectionData): void {
   detachFromGraphWorld(connection.line);
   detachFromGraphWorld(connection.progressBars);
   for (const box of connection.mempoolBoxes) detachFromGraphWorld(box);
+}
+let debtVisuals: THREE.Group[] = [];
+function clearDebtVisuals(): void {
+  for (const group of debtVisuals) detachFromGraphWorld(group);
+  debtVisuals = [];
 }
 function detachEntityVisuals(entity: GraphEntityData): void {
   detachFromGraphWorld(entity.mesh); // label + rings are children of the mesh
@@ -313,8 +326,9 @@ let presentationCapacityScale: Map<number, number> | null = null;
 let forceLayoutEnabled: boolean = true;
 let gridSize: number = 2000;
 let gridDivisions: number = 3;
-// True OLED black stage for sharp contrast on MacBook Pro XDR/OLED and projectors.
-const PRESENTATION_BACKGROUND = 0x000000;
+// Deep obsidian stage so floating Liquid Glass cards refract subtle depth.
+const PRESENTATION_BACKGROUND = 0x03050a;
+let showGrid: boolean = false;
 let gridOpacity: number = presentMode ? 0.14 : 0.22;
 let gridColor: string = "#1e324a"; // Quiet hairline grid on OLED dark stage
 let autoRotate: boolean = false;
@@ -352,9 +366,8 @@ $: if (availableRoutes.length > 0 && selectedRouteIndex >= 0) {
 } else {
   clearRouteHighlight();
 }
-$: if (scene && settings.theme) {
-  const themeColors = getGraphThemeColors(settings.theme);
-  scene.background = new THREE.Color(presentMode ? PRESENTATION_BACKGROUND : themeColors.background);
+$: if (scene && (settings.theme || presentMode)) {
+  scene.background = new THREE.Color(PRESENTATION_BACKGROUND);
 }
 $: if (scene && jurisdictionsData) {
   const jurisdictionsArray = jurisdictionsData;
@@ -368,7 +381,7 @@ $: if (scene && jurisdictionsData) {
   jurisdictionsArray.forEach((jurisdiction) => {
     if (!jMachines.has(jurisdiction.name)) {
       // Presentation frames the network tightly; a smaller J-machine keeps the banks the subject.
-      const jMachineGroup = createGraphJMachine(presentMode ? 8 : 12, jurisdiction.jMachine.position, jurisdiction.name, jurisdiction.jMachine.jHeight, presentMode ? "right" : "below");
+      const jMachineGroup = createGraphJMachine(8, jurisdiction.jMachine.position, jurisdiction.name, jurisdiction.jMachine.jHeight, presentMode ? "right" : "below");
       jMachineGroup.scale.setScalar(stageScale);
       graphWorld.add(jMachineGroup);
       jMachines.set(jurisdiction.name, jMachineGroup);
@@ -486,14 +499,16 @@ onMount(() => {
     else if (key === "autoRotateSpeed") autoRotateSpeed = settingNumber(value, key);
     else if (key === "showFpsOverlay") showFpsOverlay = settingBoolean(value, key);
     if (["gridSize", "gridDivisions", "gridOpacity", "gridColor"].includes(key)) {
+      showGrid = gridOpacity > 0.01;
       recreateGrid();
     }
   };
   const handleSettingsReset = () => {
     gridSize = 2000;
     gridDivisions = 3;
-    gridOpacity = 0.4;
-    gridColor = "#ffffff";
+    gridOpacity = 0.22;
+    gridColor = "#1e324a";
+    showGrid = false;
     cameraTarget = { x: 0, y: 0, z: 0 };
     labelScale = 2.0;
     entitySizeMultiplier = 1.0;
@@ -612,15 +627,18 @@ onDestroy(() => {
   clearMotionEffects();
 });
 function createGrid() {
-  // On a projector the floor grid's horizon reads as stray lines across the J-machine.
-  if (!scene || presentMode) return;
+  // Floor grid lines read as stray diagonal artifacts across empty space unless explicitly requested.
+  if (!scene || presentMode || !showGrid) return;
   gridHelper = createGraphGrid(gridColor, gridOpacity, gridSize, gridDivisions);
   graphWorld.add(gridHelper);
 }
 function recreateGrid() {
   requestAnimationFrame(() => {
-    if (!scene || !gridHelper) return;
-    detachFromGraphWorld(gridHelper);
+    if (!scene) return;
+    if (gridHelper) {
+      detachFromGraphWorld(gridHelper);
+      gridHelper = null;
+    }
     createGrid();
   });
 }
@@ -642,17 +660,17 @@ async function initThreeJS() {
   graphWorld = new THREE.Group();
   graphWorld.name = "xln-graph-world";
   scene.add(graphWorld);
-  const themeColors = getGraphThemeColors(settings.theme);
-  scene.background = new THREE.Color(presentMode ? PRESENTATION_BACKGROUND : themeColors.background);
+  scene.background = new THREE.Color(PRESENTATION_BACKGROUND);
   createGrid();
   const containerWidth = container.clientWidth || window.innerWidth;
   const containerHeight = container.clientHeight || window.innerHeight;
   camera = new THREE.PerspectiveCamera(
-    presentMode ? 42 : 75, // A long lens keeps near and far banks the same size on a projector.
+    presentMode ? 42 : 52, // Long lens preserves linear dollar-bar proportions across the stage.
     containerWidth / containerHeight,
     0.01, // Near plane: zoom extremely close
     100000, // Far plane: see objects at extreme distances
   );
+  applyPresentationCameraOffset(containerWidth, containerHeight);
   camera.position.set(0.41, 572.94, 38.32); // AHB top-down view
   const quality = graphRenderQualityFor(presentMode);
   const createdRenderer = await createGraphRenderer(rendererMode, { antialias: quality.antialias });
@@ -698,7 +716,7 @@ async function initThreeJS() {
       cameraTween = null;
     });
     controls.target.set(cameraTarget.x, cameraTarget.y, cameraTarget.z);
-    if (savedSettings.camera && !presentMode) {
+    if (savedSettings.camera && !presentMode && !$networkMachineRuntime.selectedStep) {
       const cam = savedSettings.camera;
       camera.position.set(cam.position.x, cam.position.y, cam.position.z);
       controls.target.set(cam.target.x, cam.target.y, cam.target.z);
@@ -720,7 +738,7 @@ async function initThreeJS() {
   const directionalLight = new THREE.DirectionalLight(0xffffff, 1.0);
   directionalLight.position.set(200, 50, 50); // Position light above grid center
   scene.add(directionalLight);
-  const rimLight = new THREE.DirectionalLight(0x00ff88, 0.4);
+  const rimLight = new THREE.DirectionalLight(0x94a3b8, 0.45);
   rimLight.position.set(-200, 30, -50); // Opposite side
   scene.add(rimLight);
   renderer.domElement.addEventListener("mousedown", onMouseDown);
@@ -969,12 +987,14 @@ function fitCameraToEntities(preferredEntityIds: ReadonlySet<string> = new Set()
  */
 function placeFloatingJMachines(): void {
   if (entities.length === 0) return;
-  const box = new THREE.Box3().setFromPoints(entities.map((entity) => entity.position));
-  const center = box.getCenter(new THREE.Vector3());
-  // Clear the largest sphere and its label, so the J label never sits on a bank's name.
-  const clearance = Math.max(...entities.map((entity) => entity.mesh.scale.x)) + labelScale * 3 + 22;
+  const nodeJurisdiction = new Map(mergedRuntimeGraph.nodes.map((n) => [n.entityId, n.selected.jurisdiction]));
   for (const projection of mergedRuntimeGraph.jMachines) {
     if (projection.selected.position) continue;
+    const scoped = entities.filter((e) => nodeJurisdiction.get(e.id) === projection.selected.name);
+    const pool = scoped.length > 0 ? scoped : entities;
+    const box = new THREE.Box3().setFromPoints(pool.map((entity) => entity.position));
+    const center = box.getCenter(new THREE.Vector3());
+    const clearance = Math.max(...pool.map((entity) => entity.mesh.scale.x)) + labelScale * 3 + 22;
     jMachines.get(projection.selected.name)?.position.set(center.x, box.max.y + clearance, center.z);
   }
 }
@@ -997,6 +1017,13 @@ function updatePresentationCapacityScale(): void {
     for (const account of replica.state?.accounts?.values() ?? []) {
       for (const tokenId of account?.state?.deltas?.keys() ?? []) tokenIds.add(Number(tokenId));
     }
+    const rawDebts = (replica.state as { debts?: Array<{ tokenId?: number }> } | undefined)?.debts;
+    for (const debt of rawDebts ?? []) {
+      if (debt?.tokenId) tokenIds.add(Number(debt.tokenId));
+    }
+  }
+  if (tokenIds.size === 0 && selectedTokenId > 0) {
+    tokenIds.add(selectedTokenId);
   }
   if (tokenIds.size === 0) {
     presentationCapacityScale = null;
@@ -1009,14 +1036,18 @@ function updatePresentationCapacityScale(): void {
 }
 /** Presentation: what each account holds, in words, above its bars. */
 function presentationAnnotation(): AccountAnnotationContext | null {
-  if (!presentMode || !XLN?.deriveDelta) return null;
+  if ((!presentMode && !$networkMachineRuntime.selectedStep) || !XLN?.deriveDelta) return null;
   const derive = XLN.deriveDelta;
+  const networkCenter = entities.length > 0
+    ? entities.reduce((sum, entity) => sum.add(entity.position), new THREE.Vector3()).multiplyScalar(1 / entities.length)
+    : new THREE.Vector3();
   return {
     labelFor: (entityId) => String(mergedRuntimeGraph.nodes.find((node) => node.entityId === entityId)?.selected.label || getEntityShortName(entityId)),
     formatAmount: (tokenId, amount) => formatStageAmount(amount, getTokenDecimals(tokenId)),
     symbolOf: getTokenSymbol,
     derive: (delta, isLeft) => derive(delta, isLeft),
-    lineHeight: 0.62 * labelScale,
+    lineHeight: (presentMode ? 0.52 : 0.8) * labelScale,
+    networkCenter,
   };
 }
 /** Entity centres plus room for their labels, which are wider than the spheres. */
@@ -1044,14 +1075,28 @@ function framedPoints(entityIds: ReadonlySet<string>, includeJMachine: boolean):
   return points;
 }
 function focusShot(entityIds: ReadonlySet<string>): CameraShot | null {
-  return frameGraphPoints(framedPoints(entityIds, false), camera, { padding: 1.65, minDistance: 36 });
+  const includeJ = Boolean($networkMachineRuntime.selectedStep);
+  return frameGraphPoints(framedPoints(entityIds, includeJ), camera, { padding: includeJ ? 1.38 : 1.65, minDistance: 36 });
 }
 /** The whole network plus its J-machine: the presentation's establishing shot. */
 function overviewShot(): CameraShot | null {
   const points = framedPoints(new Set(), true);
   const current = camera && controls ? camera.position.clone().sub(controls.target) : null;
   const direction = presentationViewDirection(entities.map((entity) => entity.position), current);
-  return frameGraphPoints(points, camera, { padding: 1.08, minDistance: 50, direction });
+  return frameGraphPoints(points, camera, { padding: 1.32, minDistance: 56, direction });
+}
+function applyPresentationCameraOffset(widthPx: number, heightPx: number): void {
+  if (!camera) return;
+  if (!presentMode || widthPx <= 900 || heightPx <= 0) {
+    camera.clearViewOffset();
+    camera.updateProjectionMatrix();
+    return;
+  }
+  const collapsed = Boolean(get(networkMachinePresentation)?.narrationCollapsed);
+  const leftInset = collapsed ? 0 : Math.min(430, Math.max(382, Math.round(widthPx * 0.275) + 14));
+  const bottomInset = 92;
+  camera.setViewOffset(widthPx, heightPx, -Math.round(leftInset * 0.48), Math.round(bottomInset * 0.36), widthPx, heightPx);
+  camera.updateProjectionMatrix();
 }
 function updateNetworkData() {
   if (!scene) return;
@@ -1122,23 +1167,35 @@ function updateNetworkData() {
   placeFloatingJMachines();
   const graphSignature = [...mergedRuntimeGraph.sources.map((source) => source.runtimeId), ...mergedRuntimeGraph.nodes.map((node) => node.entityId), ...mergedRuntimeGraph.accounts.map((account) => account.accountId)].join("|");
   if (graphSignature && graphSignature !== autoFittedGraphSignature) {
-    // Presentation opens on the establishing shot, then lets directStep re-frame the current
-    // cue (or the overview) whenever the network grows. The dock keeps a saved camera.
     if (presentMode) {
       if (!autoFittedGraphSignature) fitCameraToEntities();
       directedCueId = null;
-    } else if (!savedSettings.camera) {
+    } else if (!savedSettings.camera || Boolean($networkMachineRuntime.selectedStep)) {
       fitCameraToEntities(connectedRuntimeGraphEntityIds(mergedRuntimeGraph));
     }
     autoFittedGraphSignature = graphSignature;
   }
-  if (connections.length > 0) {
+  if (connections.length > 0 || debtVisuals.length > 0) {
     connections.forEach(detachConnectionVisuals);
     connections = [];
+    clearDebtVisuals();
   }
   if (selectedGraphEntityId && !entities.some((entity) => entity.id === selectedGraphEntityId)) {
     selectedGraphEntityId = "";
   }
+  const nextStepIdx = $networkMachineRuntime.selectedStepIndex;
+  const stepDiff = Math.abs(nextStepIdx - prevSelectedStepIdx);
+  if (stepTweenCommitted && prevSelectedStepIdx >= 0 && stepDiff === 1 && graphReplicaProjection.size > 0) {
+    stepTweenFrom = stepTweenInterp ?? stepTweenCommitted;
+    stepTweenStartMs = performance.now();
+    stepTweenInterp = interpolateGraphReplicas(stepTweenFrom, graphReplicaProjection, 0);
+  } else {
+    stepTweenFrom = null;
+    stepTweenStartMs = 0;
+    stepTweenInterp = null;
+  }
+  stepTweenCommitted = graphReplicaProjection;
+  prevSelectedStepIdx = nextStepIdx;
   updateGraphSelectionVisual();
   updatePresentationCapacityScale();
   createConnections();
@@ -1159,15 +1216,18 @@ function removeRuntimeHighlight(parent: THREE.Object3D): void {
 }
 function applyNetworkMachineRuntimeHighlight(): void {
   const step = $networkMachineRuntime.selectedStep;
-  // Runtime shells tell runtimes apart while debugging a merged network; a presentation
-  // replays one network, where a shell on every node is only noise.
-  const activeRuntimeId = presentMode ? "" : step?.activeRuntimeId || "";
+  // Runtime halos tell runtimes apart only when merging multiple runtime sources;
+  // on a single-network replay a shell on every sphere is pure clutter.
+  const activeRuntimeId = presentMode || mergedRuntimeGraph.sources.length <= 1 ? "" : step?.activeRuntimeId || "";
   const activeColor = step?.activeRuntimeColor || "#ffffff";
   for (const entity of entities) {
     removeRuntimeHighlight(entity.mesh);
     const provenance = mergedRuntimeGraph.nodes.find((node) => node.entityId === entity.id)?.provenance ?? [];
     if (!activeRuntimeId || !provenance.includes(activeRuntimeId)) continue;
-    const shell = new THREE.Mesh(new THREE.SphereGeometry(1.28, 20, 20), new THREE.MeshBasicMaterial({ color: activeColor, wireframe: true, transparent: true, opacity: 0.78, depthWrite: false }));
+    const shell = new THREE.Mesh(
+      new THREE.RingGeometry(1.12, 1.18, 48),
+      new THREE.MeshBasicMaterial({ color: activeColor, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false }),
+    );
     shell.name = "network-machine-runtime-highlight";
     shell.userData["runtimeId"] = activeRuntimeId;
     entity.mesh.add(shell);
@@ -1177,7 +1237,7 @@ function applyNetworkMachineRuntimeHighlight(): void {
     const accountId = [connection.from, connection.to].sort().join(":");
     const provenance = mergedRuntimeGraph.accounts.find((account) => account.accountId === accountId)?.provenance ?? [];
     if (!activeRuntimeId || !provenance.includes(activeRuntimeId)) continue;
-    const glow = new THREE.Line(connection.line.geometry, new THREE.LineBasicMaterial({ color: activeColor, transparent: true, opacity: 0.9, depthTest: false }));
+    const glow = new THREE.Line(connection.line.geometry, new THREE.LineBasicMaterial({ color: activeColor, transparent: true, opacity: 0.65, depthTest: false }));
     glow.name = "network-machine-runtime-highlight";
     glow.userData["runtimeId"] = activeRuntimeId;
     connection.line.add(glow);
@@ -1188,13 +1248,15 @@ function clearNetwork() {
   entities = [];
   connections.forEach(detachConnectionVisuals);
   connections = [];
+  clearDebtVisuals();
   clearMotionEffects();
 }
 function applyForceDirectedLayout(profiles: GraphEntityProfile[], connectionMap: Map<string, Set<string>>) {
   if (!forceLayoutEnabled) {
     return applySimpleRadialLayout(profiles, connectionMap);
   }
-  forceLayoutCache = resolveRuntimeGraphLayout(mergedRuntimeGraph, graphPositionOverrides, forceLayoutCache);
+  const overrides = presentMode || Boolean($networkMachineRuntime.selectedStep) ? new Map() : graphPositionOverrides;
+  forceLayoutCache = resolveRuntimeGraphLayout(mergedRuntimeGraph, overrides, forceLayoutCache);
   return new Map(Array.from(forceLayoutCache.positions, ([entityId, node]) => [entityId, new THREE.Vector3(node.position.x, node.position.y, node.position.z)]));
 }
 function applySimpleRadialLayout(profiles: GraphEntityProfile[], connectionMap: Map<string, Set<string>>) {
@@ -1203,6 +1265,7 @@ function applySimpleRadialLayout(profiles: GraphEntityProfile[], connectionMap: 
 function createEntityNode(profile: GraphEntityProfile, index: number, total: number, forceLayoutPositions: Map<string, THREE.Vector3>, isHub: boolean, passedReplicas?: Map<string, GraphReplicaLike>) {
   const currentReplicas = passedReplicas || getTimeAwareReplicas();
   const replica = findReplicaForEntity(profile.entityId, currentReplicas);
+  const replayingScenario = presentMode || Boolean($networkMachineRuntime.selectedStep);
   const node = createGraphEntityNode({
     profile,
     index,
@@ -1211,8 +1274,8 @@ function createEntityNode(profile: GraphEntityProfile, index: number, total: num
     forceLayoutEnabled,
     isHub,
     replica,
-    userPosition: graphPositionOverrides.get(profile.entityId),
-    persistedPosition: $entityPositions.get(profile.entityId),
+    userPosition: replayingScenario ? undefined : graphPositionOverrides.get(profile.entityId),
+    persistedPosition: replayingScenario ? undefined : $entityPositions.get(profile.entityId),
     defaultJurisdiction: env && 'activeJurisdiction' in env ? env.activeJurisdiction || "default" : "default",
     resolveJMachinePosition: (jurisdictionName) => {
       const stored = env?.state.jReplicas?.get(jurisdictionName)?.position;
@@ -1230,6 +1293,7 @@ function createEntityNode(profile: GraphEntityProfile, index: number, total: num
   entities.push(node);
 }
 function createConnections() {
+  clearDebtVisuals();
   const processedConnections = new Set<string>();
   const currentReplicas = getTimeAwareReplicas();
   if (currentReplicas.size > 0) {
@@ -1252,12 +1316,23 @@ function createConnections() {
         }
       }
     }
+    const radiusScale = presentMode ? stageBarRadiusScale(stageScale) : Math.max(1.85, stageBarRadiusScale(stageScale) * 0.72);
+    debtVisuals = buildGraphDebtVisuals({
+      graphWorld,
+      entities,
+      replicas: currentReplicas,
+      barRadiusScale: radiusScale,
+      capacityScale: presentationCapacityScale,
+      portfolioScale: settings.portfolioScale || 5000,
+      getTokenDecimals,
+      annotation: presentationAnnotation(),
+    });
   }
 }
 // ---------------------------------------------------------------------------------------
-// Step motion: replay and live feed the same source; one function plays it.
+// Step motion: replay and live feed the same source; capacity bars glide |Δ| directly,
+// while Depository block finality rises quietly from the J-Machine.
 // ---------------------------------------------------------------------------------------
-const MOTION_FLOW_LIMIT = 24;
 /** Replay: the selected step's motion. Live: the change since the last projected network. */
 function currentStepMotion(): NetworkStepMotion | null {
   const state = $networkMachineRuntime;
@@ -1275,23 +1350,8 @@ function liveStepMotion(projections: RuntimeGraphProjection[]): NetworkStepMotio
   if (!baseline) return null;
   return deriveNetworkStepMotion({ key: `live:${signature}`, previous: baseline.projections, current: projections, activity: [] });
 }
-/** A packet should land before the next step starts, at any playback speed. */
 function motionDurationMs(): number {
-  return Math.min(1500, Math.max(320, 950 / $networkMachineDemo.speed));
-}
-function formatMotionAmount(tokenId: number | undefined, amount: bigint | undefined): string | null {
-  if (tokenId === undefined || amount === undefined) return null;
-  const unit = 10n ** BigInt(getTokenDecimals(tokenId));
-  const value = Number(amount / unit) + Number(amount % unit) / Number(unit);
-  return `${new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value)} ${getTokenSymbol(tokenId)}`;
-}
-function flowLabel(flow: NetworkMotionFlow): string | null {
-  if (flow.kind === "ack" || flow.kind === "frame" || flow.kind === "account" || flow.kind === "j_claim") return null;
-  // A swap is two amounts changing hands at once; one number would hide the other leg.
-  if (flow.swapLegs) return `${formatMotionAmount(flow.swapLegs.give.tokenId, flow.swapLegs.give.amount)} ⇄ ${formatMotionAmount(flow.swapLegs.want.tokenId, flow.swapLegs.want.amount)}`;
-  // An order without a fill moves nothing yet: name it, never its limit amounts.
-  if (flow.kind === "swap") return "Order";
-  return formatMotionAmount(flow.tokenId, flow.amount) ?? MOTION_KIND_STYLE[flow.kind].label;
+  return Math.min(1200, Math.max(300, 800 / $networkMachineDemo.speed));
 }
 function resolveMotionEndpoint(endpoint: MotionEndpoint): MotionAnchor | null {
   if (endpoint.kind === "jmachine") {
@@ -1300,31 +1360,6 @@ function resolveMotionEndpoint(endpoint: MotionEndpoint): MotionAnchor | null {
   }
   const entity = entities.find((candidate) => candidate.id === endpoint.entityId);
   return entity ? { position: entity.position, radius: entity.mesh.scale.x } : null;
-}
-function spawnPacket(from: MotionEndpoint, to: MotionEndpoint, style: MotionStyle, label: string | null, startMs: number, durationMs: number): void {
-  if (!resolveMotionEndpoint(from) || !resolveMotionEndpoint(to)) return;
-  // Presentation frames the whole network from further away; packets and their amounts
-  // must stay readable from the back of the room, so they follow the stage scale.
-  const scale = presentMode ? stagePacketScale(stageScale) : 1;
-  const { group, tail } = createMotionPacket({ ...style, radius: style.radius * scale }, label, 1.15 * labelScale);
-  graphWorld.add(group);
-  graphWorld.add(tail);
-  motionEffects.push({ type: "packet", group, tail, from, to, startMs, durationMs });
-}
-function spawnRipple(entityId: string, kind: "reserve" | "collateral" | "dispute", startMs: number, durationMs: number): void {
-  const entity = entities.find((candidate) => candidate.id === entityId);
-  if (!entity) return;
-  const mesh = createMotionRipple(kind);
-  graphWorld.add(mesh);
-  motionEffects.push({ type: "ripple", mesh, at: { kind: "entity", entityId }, startMs, durationMs, maxScale: entity.mesh.scale.x * 2.5 + 3 });
-}
-/** Finality spreads from the J-machine as a ring scaled to the network it settles. */
-function spawnFinalityRing(blocks: number, startMs: number, durationMs: number): void {
-  const box = new THREE.Box3().setFromPoints(entities.map((entity) => entity.position));
-  const span = box.getSize(new THREE.Vector3()).length();
-  const mesh = createMotionRipple("finality");
-  graphWorld.add(mesh);
-  motionEffects.push({ type: "ripple", mesh, at: { kind: "jmachine" }, startMs, durationMs: durationMs * (1.4 + Math.min(blocks, 4) * 0.15), maxScale: Math.max(12, span * 0.55) });
 }
 function resetFrameActivity(motion: NetworkStepMotion): void {
   currentFrameActivity = { activeEntities: new Set(), incomingFlows: new Map(), outgoingFlows: new Map() };
@@ -1338,36 +1373,19 @@ function resetFrameActivity(motion: NetworkStepMotion): void {
     triggerEntityActivity(flow.toEntityId);
   }
 }
-function playJMotion(motion: NetworkStepMotion, startMs: number, durationMs: number): void {
-  const jMachine = activeJMachine();
-  if (!jMachine) return;
-  for (const entityId of motion.jSubmissions) {
-    spawnPacket({ kind: "entity", entityId }, { kind: "jmachine" }, MOTION_KIND_STYLE.j_submit, MOTION_KIND_STYLE.j_submit.label, startMs, durationMs);
-  }
-  if (motion.jFinalized === 0 || !broadcastEnabled) return;
-  const group = createMotionBlock(motion.jFinalized > 1 ? `${motion.jFinalized} blocks final` : "Block final");
-  group.scale.setScalar(stageScale);
-  graphWorld.add(group);
-  motionEffects.push({ type: "block", group, startMs, durationMs: durationMs * 2, rise: 22 * stageScale });
-  spawnFinalityRing(motion.jFinalized, startMs, durationMs);
-  gridPulseIntensity = 1.0;
-  const landed = new Set(motion.pulses.filter((pulse) => pulse.kind !== "dispute").map((pulse) => pulse.entityId));
-  for (const entityId of landed) {
-    spawnPacket({ kind: "jmachine" }, { kind: "entity", entityId }, MOTION_KIND_STYLE.j_finality, null, startMs + durationMs * 0.35, durationMs);
-  }
-}
 function playStepMotion(motion: NetworkStepMotion | null): void {
   if (!motion || motion.key === lastPlayedMotionKey || !graphWorld) return;
   lastPlayedMotionKey = motion.key;
-  const startMs = performance.now();
-  const durationMs = motionDurationMs();
   resetFrameActivity(motion);
-  for (const flow of motion.flows.slice(0, MOTION_FLOW_LIMIT)) {
-    const isAck = flow.kind === "ack";
-    spawnPacket({ kind: "entity", entityId: flow.fromEntityId }, { kind: "entity", entityId: flow.toEntityId }, MOTION_KIND_STYLE[flow.kind], flowLabel(flow), startMs, isAck ? durationMs * 0.75 : durationMs);
+  if (motion.jFinalized > 0 && broadcastEnabled && activeJMachine()) {
+    const startMs = performance.now();
+    const durationMs = motionDurationMs();
+    const group = createMotionBlock(motion.jFinalized > 1 ? `${motion.jFinalized} blocks final` : "Block final");
+    group.scale.setScalar(stageScale);
+    graphWorld.add(group);
+    motionEffects.push({ type: "block", group, startMs, durationMs: durationMs * 1.6, rise: 16 * stageScale });
+    gridPulseIntensity = 0.6;
   }
-  for (const pulse of motion.pulses) spawnRipple(pulse.entityId, pulse.kind, startMs, durationMs * 1.4);
-  playJMotion(motion, startMs, durationMs);
 }
 function animateMotionEffects(nowMs: number): void {
   let removed = false;
@@ -1422,6 +1440,7 @@ function applyGraphFocus(): void {
       setGraphObjectDimmed(connection.progressBars, false);
       connection.mempoolBoxes.forEach((box) => setGraphObjectDimmed(box, false));
     });
+    debtVisuals.forEach((group) => setGraphObjectDimmed(group, false));
     clearRouteHighlight();
     if (availableRoutes.length > 0) highlightRoutePath(availableRoutes[selectedRouteIndex]);
     return;
@@ -1446,6 +1465,7 @@ function applyGraphFocus(): void {
     setGraphObjectDimmed(connection.progressBars, !lit);
     connection.mempoolBoxes.forEach((box) => setGraphObjectDimmed(box, !lit));
   }
+  for (const group of debtVisuals) setGraphObjectDimmed(group, false);
 }
 function updateConnectionsForEntity(entityId: string) {
   connections.forEach((conn) => {
@@ -1493,7 +1513,7 @@ function createConnectionLine(fromEntity: GraphEntityData, toEntity: GraphEntity
       theme: settings.theme,
       barsMode,
       portfolioScale: settings.portfolioScale || 5000,
-      barRadiusScale: presentMode ? stageBarRadiusScale(stageScale) : Math.max(3.0, stageBarRadiusScale(stageScale) * 0.62),
+      barRadiusScale: presentMode ? stageBarRadiusScale(stageScale) : Math.max(1.85, stageBarRadiusScale(stageScale) * 0.72),
       capacityScale: presentationCapacityScale,
       annotation: presentationAnnotation(),
       getEntitySize: getEntitySizeForToken,
@@ -1512,7 +1532,7 @@ function createAccountBarsForConnection(fromEntity: GraphEntityData, toEntity: G
     theme: settings.theme,
     barsMode,
     portfolioScale: settings.portfolioScale || 5000,
-    barRadiusScale: presentMode ? stageBarRadiusScale(stageScale) : Math.max(3.0, stageBarRadiusScale(stageScale) * 0.62),
+    barRadiusScale: presentMode ? stageBarRadiusScale(stageScale) : Math.max(1.85, stageBarRadiusScale(stageScale) * 0.72),
     capacityScale: presentationCapacityScale,
     annotation: presentationAnnotation(),
     getEntitySize: getEntitySizeForToken,
@@ -1566,6 +1586,12 @@ function presentationLabelContent(entityId: string, entityName: string, reserve:
   };
 }
 function updateMempoolIndicators() {
+  if (presentMode) {
+    entities.forEach((entity) => {
+      if (entity.mempoolIndicator) entity.mempoolIndicator.visible = false;
+    });
+    return;
+  }
   const currentReplicas = getTimeAwareReplicas();
   entities.forEach((entity) => {
     const replica = findReplicaForEntity(entity.id, currentReplicas);
@@ -1655,6 +1681,8 @@ function updateEntityLabels() {
     positionEntityLabel(entity.label, entity.mesh.scale.x, presentMode && entity.position.y < middleY - 1);
     const replica = findReplicaForEntity(entity.id, currentReplicas);
     const reserveAmount = graphReserveValue(replica?.state?.reserves, String(selectedTokenId));
+    const hasDebts = Array.isArray((replica?.state as { debts?: Array<{ remaining?: bigint }> } | undefined)?.debts)
+      && ((replica?.state as { debts?: Array<{ remaining?: bigint }> }).debts ?? []).some((d) => BigInt(d?.remaining ?? 0n) > 0n);
     if (forceRecreateLabels) {
       // Restore focus dimming first: the colours below are the base the next dim starts from.
       setGraphObjectDimmed(entity.mesh, false);
@@ -1663,15 +1691,18 @@ function updateEntityLabels() {
         material.transparent = false;
         material.opacity = 1.0;
         material.depthWrite = true;
-        if (reserveAmount <= 0n) {
-          material.color.setHex(0x666666);
-          material.emissive.setHex(0x333333);
-          material.emissiveIntensity = 0.1;
+        if (reserveAmount > 0n) {
+          material.color.setHex(0x22c55e);
+          material.emissive.setHex(0x064e3b);
+          material.emissiveIntensity = entity.isHub ? 0.32 : 0.2;
+        } else if (hasDebts) {
+          material.color.setHex(0x7f1d1d);
+          material.emissive.setHex(0x450a0a);
+          material.emissiveIntensity = 0.35;
         } else {
-          material.color.setHex(0x5cb85c); // Collateral green
-          const baseColor = new THREE.Color(0x5cb85c);
-          material.emissive.copy(baseColor.multiplyScalar(0.1));
-          material.emissiveIntensity = entity.isHub ? 0.2 : 0.1; // Subtle glow
+          material.color.setHex(0x475569);
+          material.emissive.setHex(0x1e293b);
+          material.emissiveIntensity = 0.16;
         }
       }
     }
@@ -1765,6 +1796,31 @@ function animate() {
   updateMempoolIndicators();
   applyGraphFocus();
   if (presentMode && camera) jMachines.forEach((group) => keepJMachineLabelBeside(group, camera));
+  if (stepTweenStartMs > 0 && stepTweenFrom) {
+    const dur = Math.min(620, Math.max(220, 520 / $networkMachineDemo.speed));
+    const rawT = (performance.now() - stepTweenStartMs) / dur;
+    if (rawT >= 1) {
+      stepTweenStartMs = 0;
+      stepTweenFrom = null;
+      stepTweenInterp = null;
+    } else {
+      stepTweenInterp = interpolateGraphReplicas(stepTweenFrom, graphReplicaProjection, rawT);
+    }
+    connections.forEach(detachConnectionVisuals);
+    connections = [];
+    createConnections();
+    appliedFocusKey = "";
+    applyGraphFocus();
+    lastLabelUpdateTimeIndex = Number.NaN;
+  }
+  if (camera && controls && container && presentationCapacityScale) {
+    const ch = container.clientHeight || window.innerHeight || 900;
+    const unitPerMinor = presentationCapacityScale.get(selectedTokenId) ?? presentationCapacityScale.values().next().value ?? 0;
+    const nextRuler = computeStageScaleRuler(camera, controls.target, ch, unitPerMinor, getTokenDecimals(selectedTokenId), getTokenSymbol(selectedTokenId));
+    if (nextRuler?.label !== stageScaleRuler?.label || nextRuler?.widthPx !== stageScaleRuler?.widthPx) {
+      stageScaleRuler = nextRuler;
+    }
+  }
   animateMotionEffects(performance.now());
   if (gridPulseIntensity > 0 && gridHelper) {
     gridPulseIntensity *= 0.95; // Exponential decay
@@ -1785,7 +1841,7 @@ function animate() {
 let lastConnectionRebuild = 0;
 let needsConnectionRebuild = false;
 function applyCollisionRepulsion() {
-  if (isDragging) return;
+  if (isDragging || presentMode || Boolean($networkMachineRuntime.selectedStep)) return;
   let anyMoved = false;
   for (let i = 0; i < entities.length; i++) {
     for (let j = i + 1; j < entities.length; j++) {
@@ -1831,12 +1887,10 @@ function applyCollisionRepulsion() {
   }
 }
 function animateEntityPulses() {
-  const currentTime = Date.now();
+  const currentReplicas = getTimeAwareReplicas();
   entities.forEach((entity) => {
     if (!entity.mesh) return;
     const entityId = entity.id;
-    const timeSinceActivity = currentTime - (entity.lastActivity || 0);
-    const isActive = timeSinceActivity < 2000;
     const material = entity.mesh.material as THREE.MeshLambertMaterial;
     if (!material?.emissive) {
       throw new Error("FINTECH-SAFETY: Entity material missing emissive property");
@@ -1845,82 +1899,36 @@ function animateEntityPulses() {
     if (entity.mesh.userData["isFed"]) {
       baseSize = baseSize * 3;
     }
-    if (isActive) {
-      const hasIncoming = currentFrameActivity.incomingFlows.has(entityId);
-      const hasOutgoing = currentFrameActivity.outgoingFlows.has(entityId);
-      const targetScale = baseSize;
-      const currentScale = entity.mesh.scale.x;
-      const lerpSpeed = 0.1; // Smooth but responsive
-      const newScale = currentScale + (targetScale - currentScale) * lerpSpeed;
-      entity.mesh.scale.setScalar(newScale);
-      const pulseIntensity = Math.max(0, 1 - timeSinceActivity / 2000);
-      let glowR = 0,
-        glowG = 0,
-        glowB = 0;
-      if (hasIncoming && hasOutgoing) {
-        glowR = 0;
-        glowG = 0.8;
-        glowB = 1;
-      } else if (hasIncoming) {
-        glowR = 0;
-        glowG = 0.4;
-        glowB = 1;
-      } else if (hasOutgoing) {
-        glowR = 1;
-        glowG = 0.6;
-        glowB = 0;
-      } else {
-        glowR = 0;
-        glowG = 1;
-        glowB = 0;
-      }
-      const glowIntensity = pulseIntensity * 0.6;
-      material.emissive.setRGB(glowR * glowIntensity, glowG * glowIntensity, glowB * glowIntensity);
-      if (!entity.activityRing) {
-        const ringGeometry = new THREE.TorusGeometry(0.4, 0.06, 16, 32);
-        const ringMaterial = new THREE.MeshLambertMaterial({
-          color: 0x00ff00,
-          transparent: true,
-          opacity: 0.6,
-          emissive: 0x00ff00,
-        });
-        entity.activityRing = new THREE.Mesh(ringGeometry, ringMaterial);
-        entity.activityRing.rotation.x = Math.PI / 2;
-        entity.mesh.add(entity.activityRing);
-      }
-      const ringMaterial = entity.activityRing.material as THREE.MeshLambertMaterial;
-      if (hasIncoming && hasOutgoing) {
-        ringMaterial.color.setHex(0x00ffff);
-        ringMaterial.emissive.setHex(0x00ffff);
-      } else if (hasIncoming) {
-        ringMaterial.color.setHex(0x0088ff);
-        ringMaterial.emissive.setHex(0x0088ff);
-      } else if (hasOutgoing) {
-        ringMaterial.color.setHex(0xff8800);
-        ringMaterial.emissive.setHex(0xff8800);
-      }
-      entity.activityRing.scale.setScalar(1);
-      ringMaterial.opacity = 0.6 * pulseIntensity;
-    } else {
-      const targetScale = baseSize;
-      const currentScale = entity.mesh.scale.x;
-      const lerpSpeed = 0.1;
-      const newScale = currentScale + (targetScale - currentScale) * lerpSpeed;
-      entity.mesh.scale.setScalar(newScale);
+    const currentScale = entity.mesh.scale.x;
+    const newScale = currentScale + (baseSize - currentScale) * 0.14;
+    entity.mesh.scale.setScalar(newScale);
+    if (!entity.mesh.userData["isFed"] && hoveredObject !== entity.mesh) {
+      const replica = findReplicaForEntity(entityId, currentReplicas);
       const hasReserves = checkEntityHasReserves(entityId);
-      if (hasReserves) {
-        material.color.setHex(0x00ff88); // Bright green - has funds
-        material.emissive.setRGB(0, 0.15, 0.05);
-      } else {
-        material.color.setHex(0xcccccc); // Light white/grey - empty (visible)
-        material.emissive.setRGB(0.1, 0.1, 0.1);
+      const hasDebts = Array.isArray((replica?.state as { debts?: Array<{ remaining?: bigint }> } | undefined)?.debts)
+        && ((replica?.state as { debts?: Array<{ remaining?: bigint }> }).debts ?? []).some((d) => BigInt(d?.remaining ?? 0n) > 0n);
+      const dimmed = litEntityIds !== null && !litEntityIds.has(entityId);
+      if (!dimmed) {
+        if (hasReserves) {
+          material.color.setHex(0x22c55e);
+          material.emissive.setHex(0x064e3b);
+          material.emissiveIntensity = entity.isHub ? 0.32 : 0.2;
+        } else if (hasDebts) {
+          material.color.setHex(0x7f1d1d);
+          material.emissive.setHex(0x450a0a);
+          material.emissiveIntensity = 0.35;
+        } else {
+          material.color.setHex(0x475569);
+          material.emissive.setHex(0x1e293b);
+          material.emissiveIntensity = 0.16;
+        }
       }
-      if (entity.activityRing) {
-        entity.mesh.remove(entity.activityRing);
-        entity.activityRing.geometry.dispose();
-        (entity.activityRing.material as THREE.Material).dispose();
-        entity.activityRing = null;
-      }
+    }
+    if (entity.activityRing) {
+      entity.mesh.remove(entity.activityRing);
+      entity.activityRing.geometry.dispose();
+      (entity.activityRing.material as THREE.Material).dispose();
+      entity.activityRing = null;
     }
   });
 }
@@ -2521,7 +2529,7 @@ function onWindowResize() {
   const containerWidth = container.clientWidth || window.innerWidth;
   const containerHeight = container.clientHeight || window.innerHeight;
   camera.aspect = containerWidth / containerHeight;
-  camera.updateProjectionMatrix();
+  applyPresentationCameraOffset(containerWidth, containerHeight);
   renderer.setSize(containerWidth, containerHeight);
 }
 function toggleBarsMode() {
@@ -2538,11 +2546,17 @@ function inspectorEntityLabel(entityId: string): string {
   return projected && projected.toLowerCase() !== entityId.toLowerCase() ? projected : getEntityShortName(entityId);
 }
 const inspectorTokenOf = (tokenId: number) => ({ symbol: getTokenSymbol(tokenId), decimals: getTokenDecimals(tokenId) });
+$: narrationCollapsed = Boolean($networkMachinePresentation?.narrationCollapsed);
+$: if (camera && container && presentMode) {
+  void narrationCollapsed;
+  applyPresentationCameraOffset(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+}
 $: deriveDeltaFn = XLN?.deriveDelta ?? null;
-$: allRcpanAccounts = (!presentMode && deriveDeltaFn)
+$: allowInspector = !presentMode || narrationCollapsed;
+$: allRcpanAccounts = (allowInspector && deriveDeltaFn)
   ? rcpanAccountsFromReplicas(graphReplicaProjection, (delta, isLeft) => deriveDeltaFn(delta, isLeft), inspectorEntityLabel)
   : [] as RcpanAccountView[];
-$: inspectorRcpanAccounts = (!presentMode && deriveDeltaFn && (selectedConnectionPair || selectedGraphEntityId || showAllRcpanInspector))
+$: inspectorRcpanAccounts = (allowInspector && deriveDeltaFn && (selectedConnectionPair || selectedGraphEntityId || showAllRcpanInspector))
   ? rcpanAccountsFromReplicas(
       graphReplicaProjection,
       (delta, isLeft) => deriveDeltaFn(delta, isLeft),
@@ -2552,7 +2566,7 @@ $: inspectorRcpanAccounts = (!presentMode && deriveDeltaFn && (selectedConnectio
         : { pair: selectedConnectionPair, entityId: selectedGraphEntityId || null },
     )
   : [] as RcpanAccountView[];
-$: inspectorOpen = !presentMode && Boolean(selectedConnectionPair || selectedGraphEntityId || showAllRcpanInspector);
+$: inspectorOpen = allowInspector && Boolean(selectedConnectionPair || selectedGraphEntityId || showAllRcpanInspector);
 $: inspectorTitle = showAllRcpanInspector
   ? `All RCPAN Accounts (${allRcpanAccounts.length})`
   : selectedConnectionPair
@@ -2587,9 +2601,11 @@ async function handleLoadDemoTrail(slug: string): Promise<void> {
     networkMachineRuntimeOperations.dispose();
     return;
   }
+  autoFittedGraphSignature = "";
   const trail = await fetchDemoNetworkTrail(slug);
-  await networkMachineRuntimeOperations.loadTrail(trail);
-  await networkMachineRuntimeOperations.selectStep(0);
+  const machine = await networkMachineRuntimeOperations.loadTrail(trail);
+  const condenseIdx = machine.steps.findIndex((step) => step.cues.some((cue) => cue.condensePrior === true));
+  await networkMachineRuntimeOperations.selectStep(condenseIdx >= 0 ? condenseIdx : 0);
 }
 function handleOpenPresentMode(): void {
   const slug = activeDemoTrail || new URLSearchParams(window.location.search).get("trail")?.trim() || DEMO_STORY[0]?.trail || "ahb";
@@ -2608,12 +2624,14 @@ function handleVrAutoRotateClick(): void {
   panelBridge.emit("settings:update", { key: "autoRotate", value: autoRotate });
 }
 </script>
+<div class="graph3d-host">
 <Graph3DViewport
   bind:container
   {showFpsOverlay}
   {renderFps} {frameTime}
   entityCount={entities.length} connectionCount={connections.length} particleCount={motionEffects.length} {presentMode}
   {barsMode} {isVRActive} {tooltip} {dualTooltip}
+  scaleRuler={stageScaleRuler}
   runtimeScope={$runtimeGraphScope} runtimeScopeOptions={graphRuntimeOptions} canonicity={$runtimeGraphCanonicity} sourceCount={mergedRuntimeGraph.sources.length}
   desyncCount={graphDesyncCount} projectionError={graphProjectionError} runtimeNodeLabels={mergedRuntimeGraph.nodes.map((node) => node.selected.label)} timelineRuntimeId={$networkMachineRuntime.selectedStep?.activeRuntimeId ?? ''}
   timelineRuntimeColor={$networkMachineRuntime.selectedStep?.activeRuntimeColor ?? ''} timelineHeight={$networkMachineRuntime.selectedStep?.event.height ?? 0} timelineTimestamp={$networkMachineRuntime.selectedStep?.event.timestamp ?? 0}
@@ -2636,3 +2654,13 @@ function handleVrAutoRotateClick(): void {
   onOpenPresentMode={handleOpenPresentMode}
   {toggleBarsMode} {handleVrPaymentClick} {handleVrAutoRotateClick} {exitVR}
 />
+</div>
+
+<style>
+  .graph3d-host {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+</style>

@@ -1,22 +1,18 @@
 <script lang="ts">
   /**
-   * Presenter lobby: the story's chapters as cards. Each opens its shipped trail in
-   * presentation mode; "Start the full story" opens the first chapter, and every chapter
-   * offers the next one at its last step. Step counts are read from the shipped trails, so the
-   * lobby can never advertise a different demo from the one that plays.
+   * Presenter lobby: six short demonstrations recorded from the real protocol,
+   * ordered from a first bilateral payment to an on-chain bank default and FIFO recovery.
    */
   import { onMount } from 'svelte';
   import { DEMO_STORY, demoChapterHref } from '#lib/network3d/timeline/demoStory.ts';
   import { fetchDemoNetworkTrail, type NetworkTrail } from '#lib/network3d/timeline/networkTimelineSource.ts';
   import { compileNetworkMachine, DEFAULT_NETWORK_MACHINE_CONFIG, presentationNetworkMachine } from '#lib/network3d/networkMachine.ts';
 
-  /** Presentation playback advances one step per second at 1×. */
   const STEP_MS_AT_1X = 1_000;
 
   let stepCounts = $state<Record<string, number>>({});
   let loadErrors = $state<Record<string, string>>({});
 
-  /** The steps a presentation of this trail plays: setup condensed, narrated beats included. */
   const presentationSteps = (trail: NetworkTrail): number =>
     presentationNetworkMachine(compileNetworkMachine([trail.index], { ...DEFAULT_NETWORK_MACHINE_CONFIG, cues: trail.cues ?? [] })).steps.length;
 
@@ -48,11 +44,13 @@
     <p class="intro">
       Every frame you will see was produced by the xln runtime settling on an EVM Depository contract on a local test chain,
       with a USDC test token as the settlement asset. Banks hold bilateral accounts backed by collateral, credit limits or both;
-      payments stay in the accounts, and only collateral moves and net settlements reach the chain.
+      payments move net ownership inside the accounts, and only collateral moves, disputes and net settlements reach the chain.
     </p>
-    <a class="start" href={demoChapterHref(DEMO_STORY[0]!.trail)} data-sveltekit-reload data-testid="demo-start-story">
-      Start the full story <span aria-hidden="true">→</span>
-    </a>
+    <div class="hero-actions">
+      <a class="start" href={demoChapterHref(DEMO_STORY[0]!.trail)} data-sveltekit-reload data-testid="demo-start-story">
+        Start the full story <span aria-hidden="true">→</span>
+      </a>
+    </div>
   </header>
 
   <ol class="chapters">
@@ -86,174 +84,55 @@
 </main>
 
 <style>
-  :global(body) {
-    margin: 0;
-    background: #060a13;
-  }
-
+  :global(body) { margin: 0; background: #030509; }
   .lobby {
-    min-height: 100vh;
-    box-sizing: border-box;
-    padding: 64px clamp(20px, 6vw, 96px) 40px;
-    display: flex;
-    flex-direction: column;
-    gap: 40px;
-    background:
-      radial-gradient(90% 60% at 0% 0%, rgba(56, 224, 184, 0.08), transparent 60%),
-      radial-gradient(70% 50% at 100% 0%, rgba(167, 139, 250, 0.07), transparent 60%),
-      #060a13;
-    color: #e8eef6;
+    min-height: 100vh; box-sizing: border-box; padding: 52px clamp(20px, 6vw, 88px) 36px;
+    display: flex; flex-direction: column; gap: 34px; color: #e8eef6;
     font-family: Inter, 'Helvetica Neue', Arial, sans-serif;
+    background:
+      radial-gradient(65% 50% at 15% 0%, rgba(34, 197, 94, 0.11), transparent 62%),
+      radial-gradient(60% 45% at 88% 8%, rgba(56, 189, 248, 0.09), transparent 60%),
+      radial-gradient(55% 50% at 50% 100%, rgba(239, 68, 68, 0.06), transparent 65%), #03050a;
   }
-
-  header {
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-    max-width: 900px;
-  }
-
-  .brand {
-    display: flex;
-    align-items: baseline;
-    gap: 14px;
-  }
-
-  .logo {
-    font-size: 28px;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-    color: #ffffff;
-  }
-
-  .tag {
-    color: #8da2bb;
-    font-size: 15px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-
-  h1 {
-    margin: 0;
-    font-size: clamp(30px, 3.4vw, 46px);
-    line-height: 1.12;
-    font-weight: 750;
-    letter-spacing: -0.02em;
-    color: #ffffff;
-  }
-
-  .intro {
-    margin: 0;
-    max-width: 760px;
-    color: #b9c7d8;
-    font-size: 18px;
-    line-height: 1.55;
-  }
-
+  header { display: flex; flex-direction: column; gap: 16px; max-width: 900px; }
+  .brand { display: flex; align-items: baseline; gap: 14px; }
+  .logo { font-size: 28px; font-weight: 800; letter-spacing: -0.02em; color: #ffffff; }
+  .tag { color: #94a9c4; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; }
+  h1 { margin: 0; font-size: clamp(28px, 3.2vw, 44px); line-height: 1.12; font-weight: 750; letter-spacing: -0.025em; color: #ffffff; }
+  .intro { margin: 0; max-width: 760px; color: #b9c7d8; font-size: 16.5px; line-height: 1.55; }
+  .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 4px; }
   .start {
-    align-self: flex-start;
-    margin-top: 6px;
-    padding: 14px 22px;
-    border-radius: 10px;
-    background: #38e0b8;
-    color: #04130f;
-    font-size: 17px;
-    font-weight: 700;
-    text-decoration: none;
+    padding: 13px 24px; border-radius: 999px;
+    background: linear-gradient(180deg, #34d399 0%, #10b981 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), 0 10px 28px rgba(16, 185, 129, 0.28);
+    color: #02180e; font-size: 15.5px; font-weight: 750; text-decoration: none;
   }
-
-  .start:hover {
-    background: #5eeacb;
-  }
-
-  .chapters {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    gap: 18px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
+  .start:hover { filter: brightness(1.06); }
+  .chapters { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 18px; margin: 0; padding: 0; list-style: none; }
   .card {
-    height: 100%;
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 22px 22px 20px;
-    border-radius: 14px;
-    border: 1px solid rgba(148, 196, 255, 0.12);
-    background: linear-gradient(180deg, rgba(18, 26, 42, 0.92), rgba(10, 16, 28, 0.92));
-    color: inherit;
-    text-decoration: none;
-    transition: border-color 160ms ease, transform 160ms ease;
+    height: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px;
+    padding: 22px 22px 20px; border-radius: 20px; border: 1px solid rgba(255, 255, 255, 0.13);
+    background: linear-gradient(160deg, rgba(22, 30, 48, 0.62) 0%, rgba(9, 14, 26, 0.72) 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 18px 40px rgba(0, 0, 0, 0.42);
+    backdrop-filter: blur(24px) saturate(165%);
+    color: inherit; text-decoration: none; transition: border-color 180ms ease, transform 180ms ease, background 180ms ease;
   }
-
   .card:hover {
-    border-color: rgba(56, 224, 184, 0.5);
-    transform: translateY(-2px);
+    border-color: rgba(74, 222, 128, 0.48);
+    background: linear-gradient(160deg, rgba(28, 40, 62, 0.74) 0%, rgba(12, 19, 34, 0.82) 100%);
+    transform: translateY(-3px);
   }
-
-  .part {
-    color: #38e0b8;
-    font: 700 13px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-
-  h2 {
-    margin: 0;
-    font-size: 22px;
-    line-height: 1.25;
-    font-weight: 700;
-    color: #ffffff;
-  }
-
-  .see {
-    margin: 0;
-    flex: 1;
-    color: #b3c2d4;
-    font-size: 15.5px;
-    line-height: 1.5;
-  }
-
-  .meta {
-    color: #7f95ad;
-    font: 600 13px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
-  }
-
-  .error {
-    color: #ff9aae;
-  }
-
-  .present {
-    margin-top: 4px;
-    color: #38e0b8;
-    font-weight: 700;
-    font-size: 15px;
-  }
-
-  footer {
-    margin-top: auto;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px 26px;
-    color: #6f86a3;
-    font-size: 14px;
-  }
-
+  .part { color: #4ade80; font: 700 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.1em; text-transform: uppercase; }
+  h2 { margin: 0; font-size: 22px; line-height: 1.25; font-weight: 700; color: #ffffff; }
+  .see { margin: 0; flex: 1; color: #b3c2d4; font-size: 15.5px; line-height: 1.5; }
+  .meta { color: #7f95ad; font: 600 13px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .error { color: #ff9aae; }
+  .present { margin-top: 4px; color: #38e0b8; font-weight: 700; font-size: 15px; }
+  footer { margin-top: auto; display: flex; flex-wrap: wrap; gap: 10px 26px; color: #6f86a3; font-size: 14px; }
   kbd {
-    display: inline-block;
-    min-width: 18px;
-    margin-right: 4px;
-    padding: 2px 6px;
-    border: 1px solid rgba(148, 196, 255, 0.25);
-    border-bottom-width: 2px;
-    border-radius: 5px;
-    background: rgba(148, 196, 255, 0.06);
-    color: #c7d6e6;
-    font: 600 12px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
-    text-align: center;
+    display: inline-block; min-width: 18px; margin-right: 4px; padding: 2px 6px;
+    border: 1px solid rgba(148, 196, 255, 0.25); border-bottom-width: 2px; border-radius: 5px;
+    background: rgba(148, 196, 255, 0.06); color: #c7d6e6;
+    font: 600 12px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; text-align: center;
   }
 </style>

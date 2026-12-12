@@ -1,6 +1,7 @@
 import { Icon } from './Icons';
 import { ShellSwitcher } from './ShellSwitcher';
 import { useApp, type VaultMeta } from '../runtime/store';
+import { hashToAvatar } from '@xln/core/presentation/identity-display';
 
 type Props = {
   onMode: (mode: 'create' | 'import' | 'remote') => void;
@@ -23,12 +24,21 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork }: Props) {
       {selected && (
         <section className="gate-resume">
           <div className="gate-resume-head">
-            <div className="gate-resume-meta">
-              <p className="caps muted">Saved runtime</p>
-              <h2>{selected.name}</h2>
-              <p className="muted mono" title={selected.id}>
-                Wallet · {selected.id.slice(-8)}
-              </p>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+              <img
+                src={hashToAvatar(selected.id, 40)}
+                alt=""
+                width={40}
+                height={40}
+                style={{ borderRadius: 10, flexShrink: 0 }}
+              />
+              <div className="gate-resume-meta">
+                <p className="caps muted">Saved runtime</p>
+                <h2>{selected.name}</h2>
+                <p className="muted mono" title={selected.id}>
+                  Wallet · {selected.id.slice(-8)}
+                </p>
+              </div>
             </div>
             {selectedIsTest && (
               <button
@@ -51,7 +61,16 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork }: Props) {
               <summary>Choose another wallet ({others.length})</summary>
               {others.map(vault => (
                 <button key={vault.id} type="button" className="gate-wallet-row" onClick={() => onUnlock(vault)}>
-                  <span>{identity(vault)}</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <img
+                      src={hashToAvatar(vault.id, 22)}
+                      alt=""
+                      width={22}
+                      height={22}
+                      style={{ borderRadius: 5, flexShrink: 0 }}
+                    />
+                    <span>{identity(vault)}</span>
+                  </span>
                   <Icon name="chevronRight" size={16} />
                 </button>
               ))}

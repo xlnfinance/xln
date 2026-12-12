@@ -4,7 +4,7 @@ import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
   requireString,
-} from '../../protocol/boundary/boundary-primitives';
+} from '../../protocol/boundary-validation';
 import type {
   AccountBoardHankoRefresh,
   AccountDisputeHanko,

@@ -311,7 +311,7 @@ describe('frozen AccountState dispute arguments', () => {
     expect(decodeSwapFills(args.rightArguments)).toEqual([{ give: 11n, want: 22n }]);
   });
 
-  test('aligns one argument tuple with both canonical payment and swap clauses', () => {
+  test('U8: isolates payment-only clauses from swap fills while keeping swap clause fills intact', () => {
     const account = accountWithSwaps([['right-owned', offer('right-owned', false, 2, 1)]]);
     account.state.locks.set('lock', {
       lockId: 'lock',
@@ -338,15 +338,18 @@ describe('frozen AccountState dispute arguments', () => {
       string[],
     ];
     expect(clauses).toHaveLength(2);
-    expect(clauses[0]).toBe(clauses[1]);
-    const [decoded] = ethers.AbiCoder.defaultAbiCoder().decode(
-      ['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'],
-      clauses[1]!,
-    ) as unknown as [{ swapFills: ReadonlyArray<{ give: bigint; want: bigint }>; secrets: string[] }];
-    expect(decoded.swapFills.map(fill => ({ give: BigInt(fill.give), want: BigInt(fill.want) }))).toEqual([
-      { give: 50n, want: 101n },
-    ]);
-    expect(decoded.secrets).toEqual([secret]);
+    const decodeSlot = (slot: string) => {
+      const [decoded] = ethers.AbiCoder.defaultAbiCoder().decode(
+        ['tuple(tuple(uint256 give, uint256 want)[] swapFills, bytes32[] secrets)'],
+        slot,
+      ) as unknown as [{ swapFills: ReadonlyArray<{ give: bigint; want: bigint }>; secrets: string[] }];
+      return {
+        swapFills: decoded.swapFills.map(fill => ({ give: BigInt(fill.give), want: BigInt(fill.want) })),
+        secrets: Array.from(decoded.secrets),
+      };
+    };
+    expect(decodeSlot(clauses[0]!)).toEqual({ swapFills: [], secrets: [secret] });
+    expect(decodeSlot(clauses[1]!)).toEqual({ swapFills: [{ give: 50n, want: 101n }], secrets: [secret] });
   });
 
   test('uses a late Account mempool fill omitted from the optimistic pending frame', () => {

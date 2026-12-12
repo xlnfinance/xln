@@ -130,7 +130,7 @@ export const createMarketMakerSpawner = (deps: MarketMakerSpawnerDeps) => async 
       XLN_DB_PATH: child.dbPath,
       XLN_JURISDICTIONS_PATH: deps.shardJurisdictionsPath,
       ...deps.buildRpcChildEnv(),
-      USE_ANVIL: 'true',
+      USE_ANVIL: process.env['USE_ANVIL'] ?? 'true',
       XLN_ORCHESTRATOR_PID: String(process.pid),
       XLN_ORCHESTRATOR_OWNER_ID: deps.orchestratorOwnerId,
       XLN_ORCHESTRATOR_STARTUP_TIMEOUT_MS: String(deps.startupTimeoutMs),
@@ -149,8 +149,8 @@ export const createMarketMakerSpawner = (deps: MarketMakerSpawnerDeps) => async 
   child.proc = proc;
   if (!proc.pid) throw new Error('MM_SPAWN_FAILED_NO_PID');
   attachManagedChildFatalIpc(proc, report => deps.persistManagedChildFatalReport(child, report));
-  await deps.managedRuntimeLeases.writeLease(spec, proc.pid, child.startedAt ?? Date.now());
   attachMarketMakerProcess(proc, spec, deps);
+  await deps.managedRuntimeLeases.writeLease(spec, proc.pid, child.startedAt ?? Date.now());
   await writeInheritedChildSecrets(proc, {
     runtimeSeed: child.seed,
     radapterAuthSeed: child.authSeed,

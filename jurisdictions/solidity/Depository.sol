@@ -401,12 +401,13 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       return true;
     }
 
-    // At/after T the exact selected identity is already authenticated by its
-    // pre-T counter registration. Account intentionally requires an empty
-    // repeated inner signature so either current-board outer caller can
-    // execute without impersonating the original counter-proof signer.
+    // At/after T, wipe sig only when a pre-T counter registration already
+    // authenticated the selected proofbody without needing an inner signature;
+    // post-T Pull-free rescue without pre-T counter still carries counterparty sig.
     FinalDisputeProof memory executable = params;
-    executable.sig = "";
+    if (_accounts[orderedAccountKey(entityId, params.counterentity)].disputeCounterProofbodyHash != bytes32(0)) {
+      executable.sig = "";
+    }
     _disputeFinalizeInternal(entityId, executable);
     emit WatchtowerCounterDisputeExecuted(
       msg.sender,
@@ -497,6 +498,17 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
 
     // Court settles the diffs. Depository owns the indexed debt queue.
     if (batch.settlements.length > 0) {
+      // Forgive counterparty-signed debts before outflow debt enforcement so
+      // forgiving debt and debiting reserve in the same token can settle atomically.
+      for (uint i = 0; i < batch.settlements.length; i++) {
+        Settlement memory s = batch.settlements[i];
+        for (uint j = 0; j < s.forgiveDebts.length; j++) {
+          DebtForgiveness memory f = s.forgiveDebts[j];
+          bytes32 debtor = f.leftIsDebtor ? s.leftEntity : s.rightEntity;
+          bytes32 creditor = f.leftIsDebtor ? s.rightEntity : s.leftEntity;
+          _forgiveDebt(debtor, creditor, f.tokenId, f.debtIndex, f.createdSeq);
+        }
+      }
       _enforceSettlementOutflowDebts(batch.settlements);
       Court.processSettlements(
         _reserves,
@@ -507,16 +519,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
         batch.settlements,
         entityRegistry
       );
-      // Handle indexed debt forgiveness (not in Account due to stack limits)
-      for (uint i = 0; i < batch.settlements.length; i++) {
-        Settlement memory s = batch.settlements[i];
-        for (uint j = 0; j < s.forgiveDebts.length; j++) {
-          DebtForgiveness memory f = s.forgiveDebts[j];
-          bytes32 debtor = f.leftIsDebtor ? s.leftEntity : s.rightEntity;
-          bytes32 creditor = f.leftIsDebtor ? s.rightEntity : s.leftEntity;
-          _forgiveDebt(debtor, creditor, f.tokenId, f.debtIndex, f.createdSeq);
-        }
-      }
     }
 
     if (batch.disputeStarts.length > 0) {

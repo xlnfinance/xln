@@ -1,7 +1,8 @@
-import { parentPort } from 'node:worker_threads';
+import { parentPort, workerData } from 'node:worker_threads';
 import { hashRawSync as argon2NativeSync } from '@node-rs/argon2';
 import { bytesToHex, copyAndWipe } from '../../core/primitives/encoding.ts';
 import {
+  assertBrainVaultAlgId,
   assertBrainVaultName,
   assertBrainVaultPassphrase,
   BRAINVAULT_V1,
@@ -10,18 +11,59 @@ import {
   shardRequestFingerprint,
 } from '../../core/primitives/spec.ts';
 
-parentPort?.on('message', async ({ specId, name, passphrase, shardIndex, shardCount, shardMemoryKb, algId }) => {
+type WorkerInit = Readonly<{
+  specId?: unknown;
+  name?: unknown;
+  passphrase?: unknown;
+  shardMemoryKb?: unknown;
+  algId?: unknown;
+}>;
+
+const init = (workerData && typeof workerData === 'object' ? workerData : null) as WorkerInit | null;
+let sessionName: string | undefined;
+let sessionPasswordBytes: Uint8Array | undefined;
+let sessionMemoryKb: number | undefined;
+let sessionAlgId: string | undefined;
+
+if (init !== null) {
+  if (init.specId !== BRAINVAULT_V1_SPEC_ID) throw new Error('BRAINVAULT_WORKER_SPEC_MISMATCH');
+  assertBrainVaultName(init.name);
+  assertBrainVaultPassphrase(init.passphrase);
+  sessionMemoryKb = init.shardMemoryKb === undefined ? BRAINVAULT_V1.SHARD_MEMORY_KB : Number(init.shardMemoryKb);
+  sessionAlgId = init.algId === undefined ? BRAINVAULT_V1.ALG_ID : String(init.algId);
+  assertBrainVaultAlgId(sessionAlgId);
+  sessionName = init.name;
+  sessionPasswordBytes = new TextEncoder().encode(init.passphrase.normalize('NFKD'));
+}
+
+parentPort?.on('message', async (message: Record<string, unknown>) => {
+  if (message['type'] === 'wipe') {
+    sessionPasswordBytes?.fill(0);
+    sessionPasswordBytes = undefined;
+    return;
+  }
+  const { specId, shardIndex, shardCount } = message;
   if (specId !== BRAINVAULT_V1_SPEC_ID) {
     throw new Error('BRAINVAULT_WORKER_SPEC_MISMATCH');
   }
+  const name = sessionName ?? message['name'];
+  const memoryKb = sessionMemoryKb ?? (message['shardMemoryKb'] === undefined ? BRAINVAULT_V1.SHARD_MEMORY_KB : Number(message['shardMemoryKb']));
+  const effectiveAlgId = sessionAlgId ?? (message['algId'] === undefined ? BRAINVAULT_V1.ALG_ID : String(message['algId']));
   assertBrainVaultName(name);
-  assertBrainVaultPassphrase(passphrase);
-  const memoryKb = shardMemoryKb === undefined ? BRAINVAULT_V1.SHARD_MEMORY_KB : shardMemoryKb;
-  const effectiveAlgId = algId === undefined ? BRAINVAULT_V1.ALG_ID : algId;
-  const password = new TextEncoder().encode(passphrase.normalize('NFKD'));
+  assertBrainVaultAlgId(effectiveAlgId);
+
+  let ephemeralPassword: Uint8Array | undefined;
+  let passwordBytes = sessionPasswordBytes;
+  if (passwordBytes === undefined) {
+    const passphrase = message['passphrase'];
+    assertBrainVaultPassphrase(passphrase);
+    ephemeralPassword = new TextEncoder().encode(passphrase.normalize('NFKD'));
+    passwordBytes = ephemeralPassword;
+  }
+
   try {
-    const result = copyAndWipe(argon2NativeSync(password, {
-      salt: Buffer.from(await createShardSalt(name, shardIndex, shardCount, effectiveAlgId)),
+    const result = copyAndWipe(argon2NativeSync(passwordBytes, {
+      salt: Buffer.from(await createShardSalt(name, Number(shardIndex), Number(shardCount), effectiveAlgId)),
       memoryCost: memoryKb,
       timeCost: BRAINVAULT_V1.ARGON_TIME_COST,
       parallelism: BRAINVAULT_V1.ARGON_PARALLELISM,
@@ -32,14 +74,14 @@ parentPort?.on('message', async ({ specId, name, passphrase, shardIndex, shardCo
     try {
       parentPort?.postMessage({
         specId: BRAINVAULT_V1_SPEC_ID,
-        requestId: shardRequestFingerprint(shardIndex, shardCount, effectiveAlgId, memoryKb),
-        shardIndex,
+        requestId: shardRequestFingerprint(Number(shardIndex), Number(shardCount), effectiveAlgId, memoryKb),
+        shardIndex: Number(shardIndex),
         result: bytesToHex(result),
       });
     } finally {
       result.fill(0);
     }
   } finally {
-    password.fill(0);
+    ephemeralPassword?.fill(0);
   }
 });

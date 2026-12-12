@@ -17,7 +17,11 @@ import {
   getFrameJPrefixValidationError,
   getReplicaJRangeValidationError,
 } from '../j-prefix/prefix-round';
+import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import { MalformedEntityFrameInputError } from '../../tx/processing/invariant-errors';
+import { assertHtlcPreparedInfraContext } from '../../../books/pay/materialize-context';
+import { requireEntityEncryptionPrivateKey } from '../../auth/crypto';
+import { assertEntityInfraContextAuthority } from '../frame/infra-context-validation';
 
 export type CommitExecutionResolution =
   | { kind: 'execution'; execution: EntityCandidate }
@@ -26,12 +30,14 @@ export type CommitExecutionResolution =
 const validateCatchUpJRange = (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
+  expectedProposerId: string,
 ): ApplyEntityInputResult | null => {
   const { env, workingReplica } = context;
   const rangeError = getReplicaJRangeValidationError(
     env,
     workingReplica,
     frame.txs,
+    expectedProposerId,
   );
   if (rangeError) {
     entityLog.error('commit.catch_up_j_range_rejected', { error: rangeError });
@@ -71,17 +77,32 @@ export const replayCommitFrame = async (
   options: { readonly skipJRangeCheck?: boolean } = {},
 ): Promise<CommitExecutionResolution> => {
   const { env, workingReplica } = context;
-  if (!options.skipJRangeCheck) {
-    const jValidationResult = validateCatchUpJRange(context, frame);
-    if (jValidationResult) return { kind: 'result', result: jValidationResult };
-  }
   const { replayBaseState, frameLeader } = resolveReplayLeaderBaseState(
     env,
     workingReplica.state,
     frame,
   );
+  if (!options.skipJRangeCheck) {
+    const jValidationResult = validateCatchUpJRange(context, frame, frameLeader.activeValidatorId);
+    if (jValidationResult) return { kind: 'result', result: jValidationResult };
+  }
   let applied: Awaited<ReturnType<typeof applyEntityFrame>>;
   try {
+    await assertEntityInfraContextAuthority(
+      env,
+      frame.entityContext,
+      workingReplica.state,
+      frame.txs,
+    );
+    await assertHtlcPreparedInfraContext({
+      state: { ...workingReplica.state, timestamp: frame.timestamp },
+      proposalTxs: frame.txs,
+      context: frame.entityContext,
+      entityEncryptionPrivateKey: requireEntityEncryptionPrivateKey(
+        env,
+        workingReplica.state.entityId,
+      ),
+    });
     applied = await applyEntityFrame(
       env,
       replayBaseState,
@@ -90,20 +111,34 @@ export const replayCommitFrame = async (
       frame.timestamp,
     );
   } catch (error) {
-    if (!(error instanceof MalformedEntityFrameInputError)) throw error;
-    entityLog.info('commit.execution_rejected', {
-      txType: error.txType,
-      rejection: error.rejection,
-    });
-    return {
-      kind: 'result',
-      result: rejectEntityConsensusInput(
-        context,
-        error.txType === 'entityCommand'
-          ? 'COMMIT_ENTITY_COMMAND_REJECTED'
-          : 'COMMIT_FRAME_INPUT_REJECTED',
-      ),
-    };
+    if (error instanceof MalformedEntityFrameInputError) {
+      entityLog.info('commit.execution_rejected', {
+        txType: error.txType,
+        rejection: error.rejection,
+      });
+      return {
+        kind: 'result',
+        result: rejectEntityConsensusInput(
+          context,
+          error.txType === 'entityCommand'
+            ? 'COMMIT_ENTITY_COMMAND_REJECTED'
+            : 'COMMIT_FRAME_INPUT_REJECTED',
+        ),
+      };
+    }
+    // A certified replay must propagate retry, dispute and halt to the runtime.
+    if (error instanceof FailureDispositionError && error.disposition === 'reject') {
+      entityLog.warn('commit.execution_invariant_rejected', {
+        code: error.code,
+        disposition: error.disposition,
+        error: error.message,
+      });
+      return {
+        kind: 'result',
+        result: rejectEntityConsensusInput(context, 'COMMIT_FRAME_INPUT_REJECTED'),
+      };
+    }
+    throw error;
   }
   let verifiedOk = false;
   try {

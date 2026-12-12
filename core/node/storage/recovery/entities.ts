@@ -17,7 +17,7 @@ import type { RuntimeReplica } from '../../../runtime/types';
 import {
   applyCertifiedEntityHeadPlan,
   buildCertifiedEntityHeadPlan,
-} from '../replica/entity-head';
+} from '../../../entity/consensus/certified-head-plan';
 import {
   hydrateAccountJClaimRootNodesFromStorage,
   hydrateCertifiedBoardRootNodesFromStorage,

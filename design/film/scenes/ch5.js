@@ -1,5 +1,5 @@
 // Part 4 · the whole account. Three moments arrive in one bar: from the stick, two signatures and a
-// copy each; from the nine pages, the lock; from the bank, credit. A week of ordinary payments moves
+// copy each; from the blockchain, the lock; from the bank, credit. A week of ordinary payments moves
 // one mark. Then the film goes back to the button, and this time the copy goes to the chain.
 
 import { clamp, lerp } from '../engine/core.js';
@@ -32,11 +32,11 @@ export default {
     bankTag: 'your bank',
     bankWord: 'credit',
     c0: 'xln builds that machine.',
-    cA: 'Three moments, in one place.',
+    cA: 'Three ideas, in one place.',
     c2: 'From the stick: two signatures, and a copy in each hand.',
-    c1: 'From the nine pages: money locked where no one moves it alone.',
+    c1: 'From the blockchain: money locked where no one moves it alone.',
     cC: 'From the bank: credit at each end. It starts at zero.',
-    c3: 'The parts are old. New: one account that holds all three.',
+    c3: 'The parts are old. xln puts all three in one account.',
     theory: 'Unified Financial Theory',
     range: '−Lₗ ≤ Δ ≤ C + Lᵣ',
     vocab: 'jurisdiction · entity · account',
@@ -157,9 +157,9 @@ export default {
     d.them({ op: T.p('5.1', 0.1, 0.5), name: T.s('exchange'), note: silent > 0.5 ? T.s('silent') : '', tone: silent > 0.5 ? 'mute' : 'ink' });
 
     // 4.1 · three moments fall into one bar.
-    const arrived = m('5.1', 'Three moments', 0.6);
+    const arrived = m('5.1', 'Three ideas', 0.6);
     const fromStick = glide(m('5.1', 'From the stick', 1.1));
-    const fromPages = glide(m('5.1', 'From the nine pages', 1.1));
+    const fromPages = glide(m('5.1', 'From the blockchain', 1.1));
     const fromBank = glide(m('5.1', 'From the bank', 1.1));
     h.origins.style.opacity = String(beat === '5.1' ? 1 : 0);
     const fade = p => (p < 0.7 ? 1 : 1 - (p - 0.7) / 0.3);
@@ -303,10 +303,10 @@ export default {
     rise(h.theoryName, m('5.3', 'We call it', 0.7), 30);
     const live = (id, next) => T.win(id, next, 0.01, 0.3);
     const line = pick([
-      [T.win('5.1', '5.2', 0.4, 0.3) * (1 - m('5.1', 'Three moments')), T.s('c0')],
-      [live('5.1', '5.2') * m('5.1', 'Three moments') * (1 - m('5.1', 'From the stick')), T.s('cA')],
-      [live('5.1', '5.2') * m('5.1', 'From the stick') * (1 - m('5.1', 'From the nine pages')), T.s('c2')],
-      [live('5.1', '5.2') * m('5.1', 'From the nine pages') * (1 - m('5.1', 'From the bank')), T.s('c1')],
+      [T.win('5.1', '5.2', 0.4, 0.3) * (1 - m('5.1', 'Three ideas')), T.s('c0')],
+      [live('5.1', '5.2') * m('5.1', 'Three ideas') * (1 - m('5.1', 'From the stick')), T.s('cA')],
+      [live('5.1', '5.2') * m('5.1', 'From the stick') * (1 - m('5.1', 'From the blockchain')), T.s('c2')],
+      [live('5.1', '5.2') * m('5.1', 'From the blockchain') * (1 - m('5.1', 'From the bank')), T.s('c1')],
       [live('5.1', '5.2') * m('5.1', 'From the bank') * (1 - m('5.1', 'The parts are old')), T.s('cC')],
       [live('5.1', '5.2') * m('5.1', 'The parts are old'), T.s('c3')],
       [live('5.2', '5.3') * m('5.2', 'The payment reaches') * (1 - m('5.2', 'The exchange signed')), T.s('c5')],

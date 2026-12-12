@@ -33,16 +33,19 @@ export const option = (name, fallback) => {
   return at < 0 ? fallback : process.argv[at + 1];
 };
 
+/** The dist folder of a build: `<cut>-<lang>` for a concept sample, else `<lang>`. */
+export const distName = (lang, cut) => (cut ? `${cut}-${lang}` : lang);
+
 export const options = name => process.argv.flatMap((arg, index) => (arg === `--${name}` ? [process.argv[index + 1]] : []));
 
 /**
  * @returns `open()` gives a page with the film mounted and `window.film.renderAt` ready; a scene
  * error fails the caller instead of producing a blank frame.
  */
-export const openStage = async ({ lang, captions, scale, animatic = false, only, theme }) => {
+export const openStage = async ({ lang, captions, scale, animatic = false, only, theme, cut }) => {
   const server = serve();
   const browser = await chromium.launch({ executablePath: browserPath() });
-  const url = `http://127.0.0.1:${server.port}/design/film/film.html?render=1&lang=${lang}&captions=${captions ? 1 : 0}${animatic ? '&animatic=1' : ''}${only === undefined ? '' : `&only=${only}`}${theme ? `&theme=${theme}` : ''}`;
+  const url = `http://127.0.0.1:${server.port}/design/film/film.html?render=1&lang=${lang}&captions=${captions ? 1 : 0}${cut ? `&cut=${cut}` : ''}${animatic ? '&animatic=1' : ''}${only === undefined ? '' : `&only=${only}`}${theme ? `&theme=${theme}` : ''}`;
   const open = async () => {
     const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: scale });
     const errors = [];

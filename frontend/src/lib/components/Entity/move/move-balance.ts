@@ -1,4 +1,5 @@
 import type { MoveEndpoint } from './../move-routes';
+import type { projectPendingBatchReserves } from '../payments/pending-batch-preview';
 
 export type MoveBalanceRow = {
   externalBalance: bigint;
@@ -9,25 +10,30 @@ export type MoveBalanceRow = {
 export type MoveReserveToken = { tokenId: number } | null;
 export type MoveExternalToken = { balance: bigint } | null;
 
-export function getMoveMaxAmountForEndpoint(input: {
+type MoveReserveSource = {
+  to: MoveEndpoint;
+  reserveBalance: (tokenId: number) => bigint;
+  reservePreview: ReturnType<typeof projectPendingBatchReserves>;
+};
+
+export function getMoveMaxAmountForEndpoint(input: MoveReserveSource & {
   from: MoveEndpoint;
   reserveToken: MoveReserveToken;
   externalToken: MoveExternalToken;
   sourceAccountId: string;
-  reserveBalance: (tokenId: number) => bigint;
-  draftReserveDelta: (tokenId: number) => bigint;
-  outgoingDebt: (tokenId: number) => bigint;
   accountSpendable: (sourceAccountId: string, tokenId: number) => bigint;
 }): bigint | null {
   switch (input.from) {
     case 'external':
       return input.externalToken?.balance ?? 0n;
     case 'reserve': {
-      if (!input.reserveToken) return 0n;
+      if (!input.reserveToken || input.reservePreview.issue) return 0n;
       const tokenId = input.reserveToken.tokenId;
-      const effective = input.reserveBalance(tokenId) + input.draftReserveDelta(tokenId);
-      const debt = input.outgoingDebt(tokenId);
-      return effective > debt ? effective - debt : 0n;
+      const { reserveDelta, outgoingDebt, reserveToReserveCaps } = input.reservePreview;
+      const net = input.reserveBalance(tokenId) + reserveDelta(tokenId) - outgoingDebt(tokenId);
+      if (net <= 0n) return 0n;
+      const cap = input.to === 'reserve' ? reserveToReserveCaps?.get(tokenId) : undefined;
+      return cap !== undefined && cap < net ? cap : net;
     }
     case 'account':
       return input.reserveToken && input.sourceAccountId
@@ -62,14 +68,11 @@ export function getPreferredMoveSourceAccountId(input: {
   );
 }
 
-export function computeMoveSourceAvailableBalanceForEndpoint(input: {
+export function computeMoveSourceAvailableBalanceForEndpoint(input: MoveReserveSource & {
   from: MoveEndpoint;
   row: MoveBalanceRow;
   liveTransferToken: MoveReserveToken;
   externalToken: MoveExternalToken;
-  reserveBalance: (tokenId: number) => bigint;
-  draftReserveDelta: (tokenId: number) => bigint;
-  outgoingDebt: (tokenId: number) => bigint;
   sourceAccountId: string;
   accountSpendable: (sourceAccountId: string, tokenId: number) => bigint;
 }): bigint {
@@ -77,6 +80,7 @@ export function computeMoveSourceAvailableBalanceForEndpoint(input: {
     case 'external':
       return input.row?.externalBalance ?? input.externalToken?.balance ?? 0n;
     case 'reserve': {
+      if (input.reservePreview.issue) return 0n;
       if (!input.liveTransferToken) return input.row?.reserveBalance ?? 0n;
       const tokenId = input.liveTransferToken.tokenId;
       const baseReserve = input.row?.reserveBalance ?? input.reserveBalance(tokenId);

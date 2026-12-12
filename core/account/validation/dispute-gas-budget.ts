@@ -1,5 +1,6 @@
 import { summarizeCanonicalProofFootprint } from '../../protocol/dispute/proof-builder';
 import { BLOCKCHAIN } from '../../config/constants';
+import type { AccountTxRejection } from '../tx/apply-types';
 import type { AccountState, AccountTx } from '../../types/account';
 
 /** Admission charge for the pinned stock proof program, not eth_estimateGas.
@@ -72,6 +73,6 @@ export const disputeGasAdmissionError = (
  * queued until other obligations resolve; dropping one leg loses the cohort.
  * No over-budget candidate is signed while waiting.
  */
-export const disputeGasOpeningDeferred = (tx: AccountTx, message: string): boolean =>
+export const disputeGasOpeningDeferred = (tx: AccountTx, rejection: AccountTxRejection): boolean =>
   (tx.type === 'cross_pull_lock' || (tx.type === 'swap_offer' && !!tx.data.crossJurisdiction)) &&
-  message.startsWith('ACCOUNT_DISPUTE_GAS_BUDGET_EXCEEDED:');
+  rejection.kind === 'dispute_gas_budget_exceeded';

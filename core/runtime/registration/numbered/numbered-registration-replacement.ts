@@ -1,6 +1,5 @@
-import { validateTronReplacement } from '../../../jurisdiction/adapter/operations/tron-replacement';
+import { decodeSignedTronTransaction, validateTronReplacement } from '../../../protocol/wire/tron-transaction';
 import { getSignerPrivateKey } from '../../../account/crypto';
-import { decodeSignedTronTransaction } from '../../../jurisdiction/adapter/operations/tron-transaction';
 import type { JAdapter, JPreparedTransactionAcceptance } from '../../../jurisdiction/adapter/types';
 import type { PendingNumberedRegistration, ReplaceNumberedRegistrationData, RuntimeReplica, RuntimeTx } from '../../types';
 import { getTrustedRegistrationAdapter } from './numbered-registration';

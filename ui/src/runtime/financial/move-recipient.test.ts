@@ -89,3 +89,46 @@ test('reserve->account funding is rejected until the counterparty signs the acco
 		targetAccountHasToken: true,
 	})).toBeNull();
 });
+
+test('external->reserve and account->reserve preserve a remote reserve recipient', () => {
+	const recipient = `0x${'33'.repeat(32)}`;
+	const hub = `0x${'22'.repeat(32)}`;
+	const extToRemote = buildMoveTxs(self, {
+		from: 'external',
+		to: 'reserve',
+		tokenId: 1,
+		amount: 25n,
+		sourceAccountId: '',
+		targetEntityId: '',
+		targetHubId: '',
+		reserveRecipientId: recipient,
+		externalRecipient: '',
+		tokenAddress: '0x0000000000000000000000000000000000000001',
+	}, 'draft');
+	expect(extToRemote).toEqual([{
+		type: 'e2r',
+		data: {
+			contractAddress: '0x0000000000000000000000000000000000000001',
+			targetEntityId: recipient,
+			amount: 25n,
+			internalTokenId: 1,
+		},
+	}]);
+
+	const acctToRemote = buildMoveTxs(self, {
+		from: 'account',
+		to: 'reserve',
+		tokenId: 1,
+		amount: 25n,
+		sourceAccountId: hub,
+		targetEntityId: '',
+		targetHubId: '',
+		reserveRecipientId: recipient,
+		externalRecipient: '',
+		tokenAddress: '',
+	}, 'draft');
+	expect(acctToRemote[0]?.type).toBe('settle_propose');
+	if (acctToRemote[0]?.type === 'settle_propose') {
+		expect(acctToRemote[0].data.continuation?.actions).toEqual([{ type: 'r2r', toEntityId: recipient, tokenId: 1, amount: 25n }]);
+	}
+});

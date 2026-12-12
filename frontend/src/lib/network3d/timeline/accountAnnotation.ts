@@ -27,9 +27,11 @@ export type AccountAnnotationContext = {
   derive(delta: Delta, isLeft: boolean): DeltaView;
   /** World height of one annotation line. */
   lineHeight: number;
+  /** Centroid of the network on stage, used to fan multi-spoke labels outward cleanly. */
+  networkCenter?: THREE.Vector3 | undefined;
 };
 
-export type AnnotationLine = { text: string; tone: 'collateral' | 'unsecured' };
+export type AnnotationLine = { text: string; tone: 'collateral' | 'unsecured' | 'debt' };
 
 /** A share below this fraction of the collateral (routing-fee dust) is not worth a label. */
 const SHARE_NOTE_BPS = 50n;
@@ -75,10 +77,52 @@ function tokenFacts(leftId: string, rightId: string, delta: Delta, context: Acco
   return facts;
 }
 
-const TONE_COLOR: Record<AnnotationLine['tone'], string> = { collateral: '#5ee69a', unsecured: '#c9b8ff' };
-const FONT_PX = 44;
-const LINE_PX = 58;
-const PAD_PX = 18;
+const TONE_COLOR: Record<AnnotationLine['tone'], string> = {
+  collateral: '#4ade80',
+  unsecured: '#f87171',
+  debt: '#fca5a5',
+};
+const FONT_PX = 38;
+const LINE_PX = 50;
+const PAD_PX = 20;
+
+/** Computes a collision-free world anchor for an edge's annotation card. */
+export function resolveAnnotationAnchor(
+  fromPos: THREE.Vector3,
+  toPos: THREE.Vector3,
+  barRadius: number,
+  lineHeight: number,
+  lineCount: number,
+  cardAspect: number,
+  networkCenter?: THREE.Vector3,
+): THREE.Vector3 {
+  const dx = toPos.x - fromPos.x;
+  const dy = toPos.y - fromPos.y;
+  const mid = fromPos.clone().lerp(toPos, 0.5);
+  const worldHeight = lineHeight * ((lineCount * LINE_PX + PAD_PX) / LINE_PX);
+  const halfWidth = (worldHeight * cardAspect) / 2;
+  if (Math.abs(dy) > Math.abs(dx) * 0.55) {
+    const cx = networkCenter?.x ?? 0;
+    const offsetFromCenter = mid.x - cx;
+    if (Math.abs(offsetFromCenter) > 3.5) {
+      const outSign = offsetFromCenter < 0 ? -1 : 1;
+      const upper = fromPos.y >= toPos.y ? fromPos : toPos;
+      const lower = fromPos.y >= toPos.y ? toPos : fromPos;
+      const spokePoint = upper.clone().lerp(lower, 0.52);
+      spokePoint.x += outSign * (barRadius * 2.2 + halfWidth * 0.62);
+      spokePoint.y += lineHeight * 1.15;
+      return spokePoint;
+    }
+    const upper = fromPos.y >= toPos.y ? fromPos : toPos;
+    const lower = fromPos.y >= toPos.y ? toPos : fromPos;
+    const centerSpoke = upper.clone().lerp(lower, 0.68);
+    centerSpoke.y -= lineHeight * 0.6;
+    return centerSpoke;
+  }
+  const anchor = mid.clone();
+  anchor.y -= barRadius * 2.4 + lineHeight * (lineCount * 0.58 + 0.55);
+  return anchor;
+}
 
 /** A camera-facing card with one line per fact, centred on `position`. */
 export function createAccountAnnotation(lines: readonly AnnotationLine[], position: THREE.Vector3, lineHeight: number): THREE.Sprite {
@@ -89,11 +133,14 @@ export function createAccountAnnotation(lines: readonly AnnotationLine[], positi
   const width = Math.ceil(Math.max(...lines.map((line) => context.measureText(line.text).width))) + PAD_PX * 2;
   canvas.width = width;
   canvas.height = lines.length * LINE_PX + PAD_PX;
-  context.fillStyle = 'rgba(6, 12, 22, 0.78)';
+  context.fillStyle = 'rgba(9, 14, 26, 0.72)';
+  context.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  context.lineWidth = 1.8;
   context.beginPath();
-  context.roundRect(0, 0, canvas.width, canvas.height, 16);
+  context.roundRect(1, 1, canvas.width - 2, canvas.height - 2, 18);
   context.fill();
-  context.font = `600 ${FONT_PX}px Inter, 'Helvetica Neue', Arial, sans-serif`;
+  context.stroke();
+  context.font = `550 ${FONT_PX}px Inter, 'Helvetica Neue', Arial, sans-serif`;
   context.textAlign = 'center';
   context.textBaseline = 'middle';
   lines.forEach((line, index) => {

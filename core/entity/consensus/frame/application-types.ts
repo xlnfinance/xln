@@ -48,4 +48,6 @@ export type ApplyEntityTxsInOrderContext = {
   authorizedRuntimeOutput?: true | undefined;
   /** Exact authority proven from this frame's contiguous BoardActivated chain. */
   authorizedBoardHandoverConfig?: EntityState['config'];
+  /** Origin/phase guard: pre-commit proposal downgrades unexpected plain Errors to tx reject; certified catch-up halts. */
+  plainTxErrorPolicy?: 'halt' | 'reject';
 };

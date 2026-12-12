@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Level } from 'level';
 import { Wallet, ethers } from 'ethers';
+import { CodedError } from '../../../protocol/errors/coded-error';
 import { serializeTaggedJson } from '../../../protocol/serialization';
 import type {
   StoredLookupDoc,
@@ -70,11 +71,15 @@ export const createWatchtowerStoreContext = (options: WatchtowerStoreOptions = {
     Math.floor(Number(options.maxTotalStoredBytes ?? DEFAULT_MAX_TOTAL_STORED_BYTES)),
   );
   const receiptTtlMs = Math.max(60_000, Math.floor(Number(options.receiptTtlMs ?? DEFAULT_RECEIPT_TTL_MS)));
-  const towerPrivateKey = String(
-    options.towerPrivateKey ||
-      process.env['XLN_WATCHTOWER_PRIVATE_KEY'] ||
-      ethers.keccak256(ethers.toUtf8Bytes(`xln:watchtower:${towerId}`)),
-  );
+  const allowDeterministicTestKey =
+    process.env['NODE_ENV'] === 'test' ||
+    process.env['XLN_LOCAL_SIMULATION'] === 'true' ||
+    process.env['USE_ANVIL'] === 'true';
+  const configuredPrivateKey = String(options.towerPrivateKey || process.env['XLN_WATCHTOWER_PRIVATE_KEY'] || '').trim();
+  if (!configuredPrivateKey && !allowDeterministicTestKey) {
+    throw new Error('WATCHTOWER_PRIVATE_KEY_REQUIRED');
+  }
+  const towerPrivateKey = configuredPrivateKey || ethers.keccak256(ethers.toUtf8Bytes(`xln:watchtower:${towerId}`));
   return {
     towerId,
     dbPath,
@@ -154,7 +159,10 @@ export const reserveWatchtowerQuota = async (
   storedBytes: number,
 ): Promise<void> => {
   if (storedBytes > context.maxStoredBytesPerLookupKey) {
-    throw new Error(`TOWER_QUOTA_EXCEEDED: bytes=${storedBytes} max=${context.maxStoredBytesPerLookupKey}`);
+    throw new CodedError(
+      'TOWER_QUOTA_EXCEEDED',
+      `TOWER_QUOTA_EXCEEDED: bytes=${storedBytes} max=${context.maxStoredBytesPerLookupKey}`,
+    );
   }
   const usage = await readLookupUsage(context);
   const previousBytes = usage.bytesByKey.get(storageKey) ?? 0;

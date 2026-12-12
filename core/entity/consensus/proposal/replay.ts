@@ -78,6 +78,8 @@ export const replayProposedEntityFrame = async (
       frame.entityContext,
       frame.txs,
       frame.timestamp,
+      false,
+      'reject',
     );
   } catch (error) {
     if (error instanceof MalformedEntityFrameInputError) {

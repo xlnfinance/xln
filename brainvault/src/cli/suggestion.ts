@@ -2,7 +2,10 @@ import { randomInt } from 'node:crypto';
 
 export const SUGGESTED_PASSWORD_ALPHABET =
   'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-export const SUGGESTED_PASSWORD_CHARACTERS = 10;
+// WHY 12 chars (~71.45 bits): comfortable for humans to type (suggestion is a
+// secondary convenience feature), while BrainVault's memory-hard Argon2id shards
+// carry the offline brute-force protection.
+export const SUGGESTED_PASSWORD_CHARACTERS = 12;
 export const SUGGESTED_PASSWORD_BITS = Math.log2(SUGGESTED_PASSWORD_ALPHABET.length)
   * SUGGESTED_PASSWORD_CHARACTERS;
 

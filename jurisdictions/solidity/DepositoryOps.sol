@@ -6,7 +6,6 @@ import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import {IERC1155} from "@openzeppelin/contracts/token/ERC1155/IERC1155.sol";
 import "./custody/GovReserveCheckpoints.sol";
 import "./Types.sol";
-import "./HankoVerifier.sol";
 import "./HankoEncoding.sol";
 import "./IEntityRegistry.sol";
 
@@ -81,67 +80,6 @@ library DepositoryOps {
     ));
   }
 
-  function _recoverPackedSigners(
-    bytes memory packed,
-    bytes32 proofHash
-  ) private pure returns (address[] memory signers) {
-    if (packed.length == 0) return new address[](0);
-    uint256 count = (packed.length * 8) / 513;
-    if (count == 0 || count * 64 + (count + 7) / 8 != packed.length) revert E4();
-    uint256 usedBits = count % 8;
-    if (usedBits != 0 && uint8(packed[packed.length - 1]) >> usedBits != 0) revert E4();
-    signers = new address[](count);
-    for (uint256 i = 0; i < count; i++) {
-      address signer = HankoVerifier.recoverPackedSigner(proofHash, packed, count, i);
-      if (signer == address(0)) revert E4();
-      signers[i] = signer;
-    }
-  }
-
-  /// @dev Derive the earliest-expiring retired board directly from the claims inside `sig`
-  ///      so watchtower dispute start timing cannot be spoofed across boards or nested entities.
-  function _deriveExpiringRetiredBoard(
-    IEntityRegistry reg,
-    bytes memory sig,
-    bytes32 proofHash
-  ) private view returns (bytes32 expiringBoardHash, uint256 minValidUntil) {
-    if (sig.length <= 65) revert E2();
-    HankoVerifier.HankoBytes memory hanko = abi.decode(sig, (HankoVerifier.HankoBytes));
-    if (hanko.claims.length == 0) revert E4();
-    address[] memory signers = _recoverPackedSigners(hanko.packedSignatures, proofHash);
-    uint256 placeholderCount = hanko.placeholders.length;
-    uint256 signatureCount = signers.length;
-    for (uint256 claimIndex = 0; claimIndex < hanko.claims.length; claimIndex++) {
-      HankoVerifier.HankoClaim memory claim = hanko.claims[claimIndex];
-      uint256 members = claim.entityIndexes.length;
-      if (members == 0 || members != claim.weights.length) revert E4();
-      bytes32[] memory memberIds = new bytes32[](members);
-      uint16[] memory weights = new uint16[](members);
-      for (uint256 i = 0; i < members; i++) {
-        uint256 index = claim.entityIndexes[i];
-        if (index < placeholderCount) {
-          memberIds[i] = hanko.placeholders[index];
-        } else if (index < placeholderCount + signatureCount) {
-          memberIds[i] = bytes32(uint256(uint160(signers[index - placeholderCount])));
-        } else {
-          uint256 nestedIndex = index - placeholderCount - signatureCount;
-          if (nestedIndex >= claimIndex) revert E4();
-          memberIds[i] = hanko.claims[nestedIndex].entityId;
-        }
-        uint256 weight = claim.weights[i];
-        if (weight == 0 || weight > type(uint16).max) revert E4();
-        weights[i] = uint16(weight);
-      }
-      if (claim.threshold == 0 || claim.threshold > type(uint16).max) revert E4();
-      bytes32 boardHash = HankoVerifier.claimBoardHash(claim, memberIds, weights);
-      uint256 validUntil = reg.retiredBoardValidUntil(claim.entityId, boardHash);
-      if (validUntil > 0 && (minValidUntil == 0 || validUntil < minValidUntil)) {
-        minValidUntil = validUntil;
-        expiringBoardHash = boardHash;
-      }
-    }
-  }
-
   /// @notice Verify delegated watchtower dispute start authorization and retired-board expiry window.
   function verifyWatchtowerStartDispute(
     bytes32 domainSep,
@@ -175,11 +113,15 @@ library DepositoryOps {
       params.proofbodyHash,
       params.initialProofbody.watchSeed
     ));
-    (bytes32 curEntity, bool curValid) = reg.verifyCurrentHankoSignature(params.sig, proofHash);
-    if (curValid && curEntity == params.counterentity) revert E2();
-
-    (bytes32 expiringBoardHash, uint256 validUntil) = _deriveExpiringRetiredBoard(reg, params.sig, proofHash);
-    if (validUntil == 0 || expiringBoardHash != retiredBoardHash || block.timestamp >= validUntil) revert E2();
+    (bytes32 sigEntity, bool sigValid, bytes32 expiringBoardHash, uint256 validUntil) =
+      reg.verifyHankoWithExpiry(params.sig, proofHash);
+    if (
+      !sigValid ||
+      sigEntity != params.counterentity ||
+      validUntil == 0 ||
+      expiringBoardHash != retiredBoardHash ||
+      block.timestamp >= validUntil
+    ) revert E2();
     if (
       expiryWindowSeconds == 0 ||
       expiryWindowSeconds > 7 days ||

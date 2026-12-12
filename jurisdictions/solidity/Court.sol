@@ -453,7 +453,9 @@ library Court {
       : _argumentCommitment("", account.disputeStartedByLeft, account.disputeStartTimestamp);
   }
 
-  function _validateProofBody(ProofBody memory proofbody) private pure returns (bytes32 bodyHash) {
+  function _validateProofBody(
+    ProofBody memory proofbody
+  ) private pure returns (bytes32 bodyHash, bytes memory encodedProofbody) {
     if (uint256(proofbody.leftResponseSeconds) + uint256(proofbody.rightResponseSeconds) > MAX_DISPUTE_SECONDS) {
       revert E10();
     }
@@ -463,13 +465,17 @@ library Court {
     for (uint256 i = 0; i < proofbody.tokenIds.length; i++) {
       if (i > 0 && proofbody.tokenIds[i - 1] >= proofbody.tokenIds[i]) revert E8();
     }
-    bytes memory encodedProofbody = abi.encode(proofbody);
+    encodedProofbody = abi.encode(proofbody);
     if (encodedProofbody.length > MAX_DISPUTE_PROOF_BODY_BYTES) revert E10();
     bodyHash = keccak256(encodedProofbody);
   }
 
-  function _validateInitialDisputeProof(InitialDisputeProof memory params) private pure {
-    if (_validateProofBody(params.initialProofbody) != params.proofbodyHash) revert IDepositoryDelegateErrorAbi.E9();
+  function _validateInitialDisputeProof(
+    InitialDisputeProof memory params
+  ) private pure returns (bytes memory encodedProofbody) {
+    bytes32 bodyHash;
+    (bodyHash, encodedProofbody) = _validateProofBody(params.initialProofbody);
+    if (bodyHash != params.proofbodyHash) revert IDepositoryDelegateErrorAbi.E9();
     if (params.initialProofbody.watchSeed != params.watchSeed) revert IDepositoryDelegateErrorAbi.E9();
     if (
       params.starterInitialArguments.length + params.starterCounterArguments.length
@@ -594,7 +600,7 @@ library Court {
   ) {
     _requireLiveAccountNonce(params.initialNonce);
     _requireLiveAccountNonce(params.finalNonce);
-    finalProofbodyHash = _validateProofBody(params.finalProofbody);
+    (finalProofbodyHash,) = _validateProofBody(params.finalProofbody);
     if (
       params.starterArguments.length > MAX_DISPUTE_STARTER_ARGUMENT_BYTES ||
       params.otherArguments.length > MAX_DISPUTE_STARTER_ARGUMENT_BYTES
@@ -1359,7 +1365,7 @@ library Court {
         (!params.proposerIsLeft || account.disputeInitialProposerIsLeft)
       )
     ) revert E2();
-    bytes32 finalProofbodyHash = keccak256(abi.encode(params.finalProofbody));
+    (bytes32 finalProofbodyHash, bytes memory encodedProofbody) = _validateProofBody(params.finalProofbody);
     bytes32 ownerHash = keccak256(HankoEncoding.encodeWatchtowerCounterDispute(
       watchtowerDomainSeparator,
       block.chainid,
@@ -1376,7 +1382,7 @@ library Court {
       IEntityRegistry(entityRegistry).verifyCurrentHankoSignature(ownerAuthorizationHanko, ownerHash);
     if (!valid || recoveredEntity != entityId) revert E4();
     if (block.timestamp >= account.disputeTimeout) return false;
-    _registerCounterDispute(
+    _registerCounterDisputeValidated(
       _accounts,
       entityId,
       CounterDisputeProof({
@@ -1388,7 +1394,9 @@ library Court {
         counterProofbody: params.finalProofbody,
         sig: params.sig
       }),
-      entityRegistry
+      entityRegistry,
+      finalProofbodyHash,
+      encodedProofbody
     );
     return true;
   }
@@ -1409,9 +1417,20 @@ library Court {
     CounterDisputeProof memory params,
     address entityRegistry
   ) private {
+    (bytes32 bodyHash, bytes memory encodedProofbody) = _validateProofBody(params.counterProofbody);
+    _registerCounterDisputeValidated(_accounts, entityId, params, entityRegistry, bodyHash, encodedProofbody);
+  }
+
+  function _registerCounterDisputeValidated(
+    mapping(bytes => AccountInfo) storage _accounts,
+    bytes32 entityId,
+    CounterDisputeProof memory params,
+    address entityRegistry,
+    bytes32 bodyHash,
+    bytes memory encodedProofbody
+  ) private {
     _requireLiveAccountNonce(params.initialNonce);
     _requireLiveAccountNonce(params.counterNonce);
-    bytes32 bodyHash = _validateProofBody(params.counterProofbody);
     bytes memory acctKey = orderedAccountKey(entityId, params.counterentity);
     AccountInfo storage account = _accounts[acctKey];
     if (account.disputeHash == bytes32(0)) revert IDepositoryDelegateErrorAbi.E5();
@@ -1485,7 +1504,7 @@ library Court {
       params.counterNonce,
       params.proposerIsLeft,
       bodyHash,
-      bodyEmitted ? bytes("") : abi.encode(params.counterProofbody)
+      bodyEmitted ? bytes("") : encodedProofbody
     );
   }
 
@@ -1690,7 +1709,7 @@ library Court {
     // or dispute storage. Reverts roll back anyway, but this ordering also
     // keeps the mutation boundary auditable and prevents hash-only gas bombs.
     _requireLiveAccountNonce(params.nonce);
-    _validateInitialDisputeProof(params);
+    bytes memory encodedProofbody = _validateInitialDisputeProof(params);
     bytes memory acct_key = orderedAccountKey(entityId, params.counterentity);
 
     // Intentionally no explicit self-dispute reject here.
@@ -1802,12 +1821,11 @@ library Court {
     // SET nonce = signedNonce (any settlement signed at ≤ this nonce is now dead)
     _accounts[acct_key].nonce = uint64(params.nonce);
 
-    _emitDisputeStarted(entityId, params, timeout, startTimestamp);
+    _emitDisputeStarted(entityId, params, timeout, startTimestamp, encodedProofbody);
   }
 
   function _emitDisputeStarted(bytes32 entityId, InitialDisputeProof memory params,
-    uint256 timeout, uint256 startTimestamp) private {
-    bytes memory proofbody = abi.encode(params.initialProofbody);
+    uint256 timeout, uint256 startTimestamp, bytes memory proofbody) private {
     emit DisputeStarted(
       entityId,
       params.counterentity,

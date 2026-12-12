@@ -116,6 +116,7 @@ import {
   resolveMeshJurisdictionConfig,
   resolveMeshJurisdictionRpcBindings,
   resolveSecondaryJurisdictions,
+  type ResolvedMeshJurisdictionConfig,
 } from './mesh/mesh-jurisdictions';
 import {
   createHubDirectRuntimeRoute,
@@ -129,7 +130,6 @@ import type {
   HubBootstrapEntry,
   HubNodeArgs,
   HubNodeLiveContext,
-  JurisdictionConfig,
   JurisdictionImportDiagnostics,
   JurisdictionsFile,
   LocalHealthResponse,
@@ -373,10 +373,10 @@ const startedAtFor = (stage: keyof typeof timings): number | null => {
   return timing.startedAt;
 };
 
-const resolveJurisdictionConfig = (rpcUrlOverride: string): JurisdictionConfig =>
+const resolveJurisdictionConfig = (rpcUrlOverride: string): ResolvedMeshJurisdictionConfig =>
   resolveMeshJurisdictionConfig(rpcUrlOverride);
 
-const prepareJurisdictionForImport = async (jurisdiction: JurisdictionConfig): Promise<JurisdictionConfig> => {
+const prepareJurisdictionForImport = async (jurisdiction: ResolvedMeshJurisdictionConfig): Promise<ResolvedMeshJurisdictionConfig> => {
   jurisdictionImportDiagnostics = {
     name: jurisdiction.name,
     rpc: jurisdiction.rpc,
@@ -656,7 +656,7 @@ type ImportedJurisdictionContracts = {
 const getImportedJurisdictionContracts = (
   env: RuntimeReplica,
   jurisdictionName: string,
-  configuredContracts?: JurisdictionConfig['contracts'],
+  configuredContracts?: ResolvedMeshJurisdictionConfig['contracts'],
 ): ImportedJurisdictionContracts => {
   const replica = env.state.jReplicas?.get(jurisdictionName);
   const depositoryAddress = String(replica?.contracts?.depository || configuredContracts?.depository || '').trim();
@@ -707,7 +707,7 @@ const bootstrapHubEntity = async (
 
 const bootstrapHubJurisdictions = async (
   env: RuntimeReplica,
-  primary: JurisdictionConfig,
+  primary: ResolvedMeshJurisdictionConfig,
 ): Promise<{
   primaryBootstrap: NonNullable<Awaited<ReturnType<typeof bootstrapHub>>>;
   entries: HubBootstrapEntry[];
@@ -897,7 +897,7 @@ type HubMeshBootstrapInput = {
   env: RuntimeReplica;
   bootstrap: { entityId: string; signerId: string };
   hubBootstraps: HubBootstrapEntry[];
-  jurisdiction: JurisdictionConfig;
+  jurisdiction: ResolvedMeshJurisdictionConfig;
   tokenCatalog: JTokenInfo[];
   milestones: MeshBootstrapMilestones;
   totalStartedAt: number;
@@ -1221,7 +1221,7 @@ const startHubHttpSurface = (
 type HubMeshBootstrapController = {
   pauseAndWait(): Promise<() => void>;
   start(
-    jurisdiction: JurisdictionConfig,
+    jurisdiction: ResolvedMeshJurisdictionConfig,
     tokenCatalog: JTokenInfo[],
     externalWalletApi: ReturnType<typeof createExternalWalletApi>,
   ): void;

@@ -20,7 +20,7 @@ import {
 } from '../../../jurisdiction/machine/registration-evidence';
 import { applyRuntimeTx } from '../../../runtime/tx/tx-handlers';
 import { createEmptyEnv, importEntity } from '../../../runtime';
-import { buildCertifiedEntityHeadPlan } from '../../../node/storage/replica/entity-head';
+import { buildCertifiedEntityHeadPlan } from '../../../entity/consensus/certified-head-plan';
 import type { EntityReplica, JurisdictionConfig } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';

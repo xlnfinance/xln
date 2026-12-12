@@ -27,7 +27,7 @@ import {
   storageRefsFromOverlay,
 } from './schema/overlay-docs';
 import { storageOverlayRecordKey } from '../../protocol/state/overlay';
-import { applyCertifiedEntityHeadPlan, buildRuntimeCheckpointHeadPlan } from './replica/entity-head';
+import { applyCertifiedEntityHeadPlan, buildRuntimeCheckpointHeadPlan } from '../../entity/consensus/certified-head-plan';
 import { readStorageFrameRecord, readStorageHead } from './read/read';
 import {
   KEY_HEAD,

@@ -34,6 +34,8 @@ import {
   verifyAccountSignature,
 } from '../../../../account/crypto';
 import { applyEntityInput } from '../../../../entity/consensus';
+import { applyEntityFrame } from '../../../../entity/consensus/frame/application';
+import { materializeEntityInfraContext } from '../../../../entity/consensus/proposal/infra-context';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../../helpers/entity-frame';
 import { buildSignedEntityCommand } from '../../../../entity/command';
 import { signedEntityCommandTx } from '../../../../entity/command/command-codec';
@@ -45,6 +47,7 @@ import {
   computeCanonicalEntityConsensusStateHash,
   computeEntityFrameAuthorityRoot,
 } from '../../../../entity/consensus/state-root';
+import { buildJEventRangeData } from '../../../helpers/j-history';
 import { encodeBoard, hashBoard } from '../../../../entity/factory';
 import { canonicalJurisdictionEventsHash } from '../../../../jurisdiction/machine/event-observation';
 import { EMPTY_J_HISTORY_ROOT } from '../../../../jurisdiction/machine/history-consensus';
@@ -1410,5 +1413,191 @@ describe('entity leader policy', () => {
     };
     const rejectF1 = await applyEntityInput(env, makeFreshReplica(v7), { entityId: base.entityId, signerId: v7, proposedFrame: forgedF1 });
     expect(rejectF1.outcome.kind).toBe('rejected');
+  });
+
+  test('catch-up accepts quorum j_event frame proposed by new leader after view-change and rejects uncertified entityContext', async () => {
+    const seed = 'b3-catchup-j-event-view-change';
+    const env = createEmptyEnv(seed);
+    env.scenarioMode = true;
+    env.quietRuntimeLogs = true;
+    env.state.timestamp = 2_000;
+    const registerNode = (label: string): string => {
+      const signerId = deriveSignerAddressSync(seed, label).toLowerCase();
+      registerSignerKey(env, signerId, deriveSignerKeySync(seed, label));
+      return signerId;
+    };
+    const v1 = registerNode('v1');
+    const v2 = registerNode('v2');
+    const v3 = registerNode('v3');
+    const v4 = registerNode('v4');
+    const validators = [v1, v2, v3, v4];
+    const config: ConsensusConfig = {
+      mode: 'proposer-based',
+      threshold: 3n,
+      validators,
+      shares: Object.fromEntries(validators.map(v => [v, 1n])),
+      jurisdiction: leaderTestJurisdiction,
+    };
+    const entityId = hashBoard(encodeBoard(config, env)).toLowerCase();
+    const jHeight = 1;
+    const jBlockHash = `0x${'11'.repeat(32)}`;
+    const jEvent: JurisdictionEvent = {
+      type: 'ReserveUpdated',
+      data: { entity: entityId, tokenId: 1, newBalance: '777' },
+    };
+    const base: EntityState = {
+      entityId,
+      entityEncryptionPublicKey: provisionTestEntityEncryptionKey(env, entityId),
+      height: 0,
+      timestamp: 1_000,
+      nonces: new Map(),
+      proposals: new Map(),
+      config,
+      reserves: new Map(),
+      accounts: PersistentEntityAccountMap.empty(entityId, computeEntityAccountValueHash),
+      lastFinalizedJHeight: 0,
+      profile: { name: '', isHub: false, avatar: '', bio: '', website: '' },
+      paybook: { entries: new Map(), feesEarned: 0n },
+    };
+    const jurisdictionRef = `stack:${config.jurisdiction.chainId}:${config.jurisdiction.depositoryAddress.toLowerCase()}`;
+    const jEventTx: EntityTx = {
+      type: 'j_event',
+      data: buildJEventRangeData(base, {
+        from: v2,
+        jurisdictionRef,
+        observedAt: 1_500,
+        blockNumber: jHeight,
+        blockHash: jBlockHash,
+        transactionHash: `0x${'22'.repeat(32)}`,
+        event: jEvent,
+      }, env),
+    };
+    const recordedBlock = jEventTx.data.blocks[0]!;
+    const history = (): ValidatorJHistory => recordValidatorJHistory(undefined, {
+      jurisdictionRef,
+      scannedThroughHeight: jHeight,
+      tipBlockHash: jBlockHash,
+      headers: [{ jHeight, jBlockHash }],
+      blocks: [{
+        jurisdictionRef,
+        jHeight,
+        jBlockHash,
+        eventsHash: recordedBlock.eventsHash,
+        events: recordedBlock.events,
+      }],
+    });
+    const stateInView1: EntityState = {
+      ...base,
+      leaderState: { activeValidatorId: v2, view: 1, changedAtHeight: 1 },
+    };
+    const v2Replica: EntityReplica = {
+      entityId,
+      signerId: v2,
+      entityEncPubKey: '',
+      state: stateInView1,
+      mempool: [],
+      isProposer: true,
+      jHistory: history(),
+    };
+    const replayedInfraContext = await materializeEntityInfraContext(env, v2Replica, [jEventTx], {
+      usePersistedReplayContext: true,
+    });
+    const replayedResult = await applyEntityFrame(env, stateInView1, replayedInfraContext, [jEventTx], 1_500);
+    const replayed = { ...replayedResult, entityContext: replayedInfraContext };
+    const frameState: EntityState = {
+      ...replayed.newState,
+      entityId,
+      height: 1,
+      timestamp: 1_500,
+      leaderState: { activeValidatorId: v2, view: 1, changedAtHeight: 1 },
+    };
+    const freshReplica = (signerId: string): EntityReplica => ({
+      entityId,
+      signerId,
+      entityEncPubKey: '',
+      state: createEntityFrameCandidateState(base),
+      mempool: [],
+      isProposer: signerId === v1,
+      jHistory: history(),
+    });
+    const jPrefixHeads = new Map(validators.map(signerId => {
+      const head = buildLocalJPrefixAttestation(env, freshReplica(signerId));
+      if (!head) throw new Error(`TEST_B3_J_PREFIX_HEAD_MISSING:${signerId}`);
+      return [signerId, head] as const;
+    }));
+    const jPrefixCertificate = buildJPrefixCertificate(stateInView1, jPrefixHeads);
+    if (!jPrefixCertificate) throw new Error('TEST_B3_J_PREFIX_CERT_MISSING');
+    const frameHash = await createEntityFrameHash(
+      'genesis',
+      1,
+      1_500,
+      [jEventTx],
+      frameState,
+      replayed.entityContext,
+      jPrefixCertificate,
+      replayed.events,
+    );
+    const body1 = buildEntityLeaderVoteBody(base);
+    expect(body1.nextLeaderId).toBe(v2);
+    const timeoutVotes = new Map([v2, v3, v4].map(signerId => {
+      const vote = { ...body1, voterId: signerId, signature: '' };
+      vote.signature = signAccountFrame(env, signerId, hashEntityLeaderVoteBody(vote));
+      return [signerId, vote] as const;
+    }));
+    const cert1 = buildEntityLeaderCertificate(body1, timeoutVotes);
+    const hashesToSign = buildEntityHashesToSign(entityId, 1, frameHash, replayed.collectedHashes);
+    const collectedSigs = new Map(
+      [v2, v3, v1].map(signerId => [
+        signerId,
+        hashesToSign.map(entry => signAccountFrame(env, signerId, entry.hash)),
+      ]),
+    );
+    const boardHash = computeAuthorityBoardHash(env, config);
+    const commitVoteBody = buildEntityBftVoteBody('commit', entityId, boardHash, 'genesis', 1, 1, frameHash);
+    const commitVoteDigest = hashEntityBftVoteBody(commitVoteBody);
+    const commitQC = buildEntityBftQC(
+      commitVoteBody,
+      new Map([v2, v3, v1].map(signerId => [signerId, signAccountFrame(env, signerId, commitVoteDigest)])),
+    );
+    const certifiedCommitFrame: EntityFrame = {
+      height: 1,
+      parentFrameHash: 'genesis',
+      stateRoot: computeCanonicalEntityConsensusStateHash(frameState),
+      authorityRoot: computeEntityFrameAuthorityRoot(buildEntityFrameAuthority(frameState)),
+      timestamp: 1_500,
+      txs: [jEventTx],
+      events: structuredClone(replayed.events),
+      entityContext: replayed.entityContext,
+      jPrefixCertificate,
+      hash: frameHash,
+      leader: { proposerSignerId: v2, view: 1, certificate: cert1 },
+      commitQC,
+      hashesToSign,
+      collectedSigs,
+    };
+
+    // Lagging v4 still has leaderState=view 0 (v1), yet accepts v2's quorum j_event commit in view 1.
+    const caughtUp = await applyEntityInput(env, freshReplica(v4), {
+      entityId,
+      signerId: v4,
+      proposedFrame: structuredClone(certifiedCommitFrame),
+    });
+    expect(caughtUp.outcome).toEqual({ kind: 'committed' });
+    expect(caughtUp.workingReplica.state.height).toBe(1);
+    expect(caughtUp.workingReplica.state.lastFinalizedJHeight).toBe(jHeight);
+    expect(caughtUp.workingReplica.state.reserves.get(1)).toBe(777n);
+
+    // Corrupted infra context on a catch-up frame must still be rejected.
+    const badContextFrame = structuredClone(certifiedCommitFrame);
+    badContextFrame.entityContext = {
+      ...replayed.entityContext,
+      peerAssertions: [{ entityId: v2, online: true }],
+    };
+    const badResult = await applyEntityInput(env, freshReplica(v4), {
+      entityId,
+      signerId: v4,
+      proposedFrame: badContextFrame,
+    });
+    expect(badResult.outcome.kind).toBe('rejected');
   });
 });

@@ -1333,6 +1333,56 @@ contract LifecycleTest is XlnFixture {
     assertEq(dep._reserves(entity[r2], 2), 300, "nonstarter kept collateral after window");
   }
 
+  /// @notice Cooperative forgiveness + debtor reserve outflow in the same settlement must forgive
+  ///         before enforcing active debts on outflows, instead of repaying & reverting E2.
+  function test_settlementWithDebtForgivenessAndOutflowDebtorSucceeds() public {
+    _bookDebt(0, 1, 200);
+    dep.mintToReserve(entity[0], T, 500);
+    (, , , uint192 seq0) = dep._debts(entity[0], T, 0);
+
+    (bytes32 left, bytes32 right) = entity[0] < entity[1]
+      ? (entity[0], entity[1])
+      : (entity[1], entity[0]);
+    bool leftIsDebtor = entity[0] < entity[1];
+
+    SettlementDiff[] memory diffs = new SettlementDiff[](1);
+    diffs[0] = SettlementDiff({
+      tokenId: T,
+      leftDiff: SignedAmount(leftIsDebtor, 50),
+      rightDiff: SignedAmount(!leftIsDebtor, 50),
+      collateralDiff: SignedAmount(false, 0),
+      ondeltaDiff: SignedAmount(false, 0)
+    });
+
+    DebtForgiveness[] memory forgives = new DebtForgiveness[](1);
+    forgives[0] = DebtForgiveness({
+      leftIsDebtor: leftIsDebtor,
+      tokenId: T,
+      debtIndex: 0,
+      createdSeq: seq0
+    });
+
+    uint256 nonce = _accountNonce(entity[0], entity[1]) + 1;
+    bytes32 h = XlnHanko.cooperativeUpdateHash(
+      address(dep), XlnHanko.accountKey(entity[0], entity[1]), nonce, diffs, forgives
+    );
+    Batch memory b = XlnHanko.emptyBatch();
+    b.settlements = new Settlement[](1);
+    b.settlements[0] = Settlement({
+      leftEntity: left,
+      rightEntity: right,
+      diffs: diffs,
+      forgiveDebts: forgives,
+      sig: _hanko(1, h),
+      nonce: nonce
+    });
+
+    assertTrue(_submit(0, b), "forgiveness with same-token debtor reserve outflow failed");
+    assertEq(dep.activeDebts(entity[0]), 0, "forgiven debt must be cleared");
+    assertEq(dep._reserves(entity[0], T), 450, "debtor paid only agreed 50 outflow");
+    assertEq(dep._reserves(entity[1], T), 50, "creditor received agreed 50 inflow");
+  }
+
   /// @notice B13: Reserve-to-external withdrawal to address(0) must revert instead of burning tokens.
   function test_r2eZeroRecipientReverts() public {
     dep.mintToReserve(entity[0], T, 100);

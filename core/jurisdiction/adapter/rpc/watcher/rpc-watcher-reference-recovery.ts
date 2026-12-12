@@ -1,9 +1,9 @@
 import { Depository__factory } from '../../../../../jurisdictions/typechain-types';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { JReplica } from '../../../../types/jurisdiction-runtime';
-import { decodeJEventLog } from '../../j-event-log-decoder';
+import { decodeJEventLog } from '../../../machine/events/log-decoder';
 import { isJEventRelevantToWatcher } from '../../events/event-observation';
-import { rememberDisputeReference, type DisputeReferenceState } from '../../events/dispute/reference-state';
+import { rememberDisputeReference, type DisputeReferenceState } from '../../../../protocol/dispute/reference-state';
 import { prepareAuthenticatedWatcherIngress } from '../../rpc-public';
 import type { AuthenticatedReceiptRange } from '../../receipt-root';
 

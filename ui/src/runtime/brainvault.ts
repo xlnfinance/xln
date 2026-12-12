@@ -1,36 +1,51 @@
 import {
+	BRAINVAULT_DEFAULT_SHARDS,
 	BRAINVAULT_V1,
+	BRAINVAULT_V1_CUSTOM_ALG_ID,
 	BRAINVAULT_V1_SPEC_ID,
-	combineShards,
+	BRAINVAULT_WORK_PRESETS,
+	combineShardsWithParams,
 	deriveKey,
 	entropyToMnemonic,
 	factorForShardCount,
-	getShardCount,
 	validateInputs,
 } from '../../../brainvault/src/core/index.ts';
-import { shardRequestFingerprint } from '../../../brainvault/src/core/primitives/spec.ts';
+import { BRAINVAULT_MAX_SHARD_COUNT, shardRequestFingerprint } from '../../../brainvault/src/core/primitives/spec.ts';
 import { acceptShard, createShardSlots, finalizeShards } from '../../../brainvault/src/native/shard-collector.ts';
 
 export type BrainvaultWork = {
 	factor: number;
 	shardCount: number;
+	multiplier?: number;
 	tier: string;
+	doNotFund?: boolean;
 };
 
-export const FACTOR_PRESETS: readonly BrainvaultWork[] = [
-	{ factor: 1, shardCount: 1, tier: 'Test' },
-	{ factor: 2, shardCount: 10, tier: 'Basic' },
-	{ factor: 3, shardCount: 100, tier: 'Standard' },
-	{ factor: 4, shardCount: 1000, tier: 'Strong' },
-	{ factor: 5, shardCount: 10000, tier: 'Maximum' },
-];
+/** Canonical V1 presets imported directly from BrainVault core (single source of truth). */
+export const WORK_PRESETS: readonly BrainvaultWork[] = BRAINVAULT_WORK_PRESETS.map(preset => ({
+	factor: preset.factor,
+	shardCount: preset.shardCount,
+	tier: preset.label,
+	doNotFund: preset.doNotFund,
+}));
 
-/** Custom shard counts (≥6) map to a factor exactly like the canonical CLI. */
-export function customWork(shardCount: number): BrainvaultWork {
-	if (!Number.isSafeInteger(shardCount) || shardCount < 6) {
-		throw new Error('Custom work needs at least 6 shards');
+export const DEFAULT_BRAINVAULT_SHARDS = BRAINVAULT_DEFAULT_SHARDS;
+
+/** Exact shard recovery (1..4,294,967,295) with optional V1 memory multiplier (1..7 in browser WASM). */
+export function customWork(shardCount: number, multiplier = 1): BrainvaultWork {
+	if (!Number.isSafeInteger(shardCount) || shardCount < 1 || shardCount > BRAINVAULT_MAX_SHARD_COUNT) {
+		throw new Error('Shard count must be a whole number of at least 1');
 	}
-	return { factor: factorForShardCount(shardCount), shardCount, tier: 'Custom' };
+	if (!Number.isSafeInteger(multiplier) || multiplier < 1 || multiplier > 7) {
+		throw new Error('Browser multiplier must be a whole number from 1 to 7');
+	}
+	return {
+		factor: factorForShardCount(shardCount),
+		shardCount,
+		multiplier,
+		tier: 'Custom',
+		doNotFund: shardCount <= 100,
+	};
 }
 
 export type BrainvaultProgress = {
@@ -45,6 +60,7 @@ export type BrainvaultResult = {
 	mnemonic: string;
 	factor: number;
 	shardCount: number;
+	multiplier: number;
 	derivationTimeMs: number;
 };
 
@@ -63,6 +79,7 @@ function createBrainvaultWorker(): Worker {
  *
  * Same shard/combine/`bip39/entropy/v1.0` pipeline the CLI and the native
  * node backend use — identical inputs recover the identical wallet anywhere.
+ * Passphrase is transferred once during worker init and wiped on shutdown.
  */
 export async function deriveBrainvaultMnemonic(
 	name: string,
@@ -72,12 +89,22 @@ export async function deriveBrainvaultMnemonic(
 	signal?: AbortSignal,
 ): Promise<BrainvaultResult> {
 	const { factor, shardCount } = work;
+	const multiplier = work.multiplier ?? 1;
+	if (!Number.isSafeInteger(multiplier) || multiplier < 1 || multiplier > 7) {
+		throw new Error(`BRAINVAULT_MULTIPLIER_INVALID:${multiplier}`);
+	}
 	const validation = validateInputs(name, passphrase, factor);
 	if (!validation.valid) throw new Error(validation.errors.join('; '));
-	if (work.tier !== 'Custom' && shardCount !== getShardCount(factor)) {
-		throw new Error(`BRAINVAULT_PRESET_SHARDS_MISMATCH:${factor}:${shardCount}`);
+	const expectedFactor = factorForShardCount(shardCount);
+	if (factor !== expectedFactor) {
+		throw new Error(`BRAINVAULT_FACTOR_SHARD_MISMATCH:${factor}:${expectedFactor}:${shardCount}`);
 	}
-	const workerCount = Math.max(1, Math.min(navigator.hardwareConcurrency ? navigator.hardwareConcurrency - 1 : 2, shardCount, 4));
+	const shardMemoryKb = BRAINVAULT_V1.SHARD_MEMORY_KB * multiplier;
+	const algId = multiplier === 1 ? BRAINVAULT_V1.ALG_ID : BRAINVAULT_V1_CUSTOM_ALG_ID;
+	const workerCount = Math.max(
+		1,
+		Math.min(navigator.hardwareConcurrency ? navigator.hardwareConcurrency - 1 : 2, shardCount, multiplier > 1 ? 2 : 4),
+	);
 	const startedAt = performance.now();
 
 	const shards = createShardSlots(shardCount);
@@ -87,7 +114,14 @@ export async function deriveBrainvaultMnemonic(
 
 	const workers: Worker[] = [];
 	const terminateAll = (): void => {
-		for (const worker of workers) worker.terminate();
+		for (const worker of workers) {
+			try {
+				worker.postMessage({ type: 'wipe', id: ++messageSeq, data: {} });
+			} catch {
+				// Worker may already be terminated.
+			}
+			worker.terminate();
+		}
 	};
 
 	try {
@@ -115,14 +149,15 @@ export async function deriveBrainvaultMnemonic(
 				worker.postMessage({
 					type: 'derive_shard',
 					id: ++messageSeq,
-					data: { name, passphrase, shardIndex, shardCount },
+					data: { shardIndex },
 				});
 			};
 
 			for (let i = 0; i < workerCount; i++) {
 				const worker = createBrainvaultWorker();
 				workers.push(worker);
-				worker.onerror = event => fail(new Error(event.message ? `BRAINVAULT_WORKER_ERROR: ${event.message}` : 'BRAINVAULT_WORKER_LOAD_FAILED'));
+				worker.onerror = event =>
+					fail(new Error(event.message ? `BRAINVAULT_WORKER_ERROR: ${event.message}` : 'BRAINVAULT_WORKER_LOAD_FAILED'));
 				worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
 					const message = event.data;
 					if (message.type === 'error') {
@@ -130,17 +165,23 @@ export async function deriveBrainvaultMnemonic(
 					}
 					if (message.type === 'ready') {
 						// A stale cached worker must fail loudly, never derive a different wallet.
-						if (message.data['specId'] !== BRAINVAULT_V1_SPEC_ID) return fail(new Error('BRAINVAULT_WORKER_SPEC_MISMATCH'));
+						if (message.data['specId'] !== BRAINVAULT_V1_SPEC_ID)
+							return fail(new Error('BRAINVAULT_WORKER_SPEC_MISMATCH'));
 						return dispatch(worker);
 					}
 					if (message.type === 'shard_complete') {
 						try {
 							acceptShard(
 								shards,
-								{ specId: message.data['specId'], shardIndex: message.data['shardIndex'], requestId: message.data['requestId'], result: message.data['resultHex'] },
+								{
+									specId: message.data['specId'],
+									shardIndex: message.data['shardIndex'],
+									requestId: message.data['requestId'],
+									result: message.data['resultHex'],
+								},
 								BRAINVAULT_V1_SPEC_ID,
 								BRAINVAULT_V1.SHARD_OUTPUT_BYTES,
-								index => shardRequestFingerprint(index, shardCount, BRAINVAULT_V1.ALG_ID, BRAINVAULT_V1.SHARD_MEMORY_KB),
+								index => shardRequestFingerprint(index, shardCount, algId, shardMemoryKb),
 							);
 						} catch (error) {
 							return fail(error instanceof Error ? error : new Error(String(error)));
@@ -157,15 +198,19 @@ export async function deriveBrainvaultMnemonic(
 						return dispatch(worker);
 					}
 				};
-				worker.postMessage({ type: 'init', id: ++messageSeq, data: {} });
+				worker.postMessage({
+					type: 'init',
+					id: ++messageSeq,
+					data: { name, passphrase, shardCount, shardMemoryKb, algId },
+				});
 			}
 		});
-		const masterKey = await combineShards(finalizeShards(shards), factor);
+		const masterKey = await combineShardsWithParams(finalizeShards(shards), factor, { algId, shardMemoryKb });
 		try {
 			const entropy = await deriveKey(masterKey, 'bip39/entropy/v1.0', 32);
 			try {
 				const mnemonic = await entropyToMnemonic(entropy);
-				return { mnemonic, factor, shardCount, derivationTimeMs: performance.now() - startedAt };
+				return { mnemonic, factor, shardCount, multiplier, derivationTimeMs: performance.now() - startedAt };
 			} finally {
 				entropy.fill(0);
 			}

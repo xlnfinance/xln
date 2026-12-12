@@ -449,3 +449,68 @@ test('bootstrapEntityRoutes chunks 1001 missing peer ids within the relay 1000-i
     await sender.closeAndWait();
   }
 });
+
+test('relay sends peer_ready when an unavailable recipient connects and redelivers cleanly', async () => {
+  const sourceSeed = 'relay-wakeup-source';
+  const targetSeed = 'relay-wakeup-target';
+  const source = createEmptyEnv(sourceSeed, 1);
+  const target = createEmptyEnv(targetSeed, 1);
+  source.runtimeId = deriveSignerAddressSync(sourceSeed, '1').toLowerCase();
+  target.runtimeId = deriveSignerAddressSync(targetSeed, '1').toLowerCase();
+  const sourceKey = deriveEncryptionKeyPair(sourceSeed);
+  const targetKey = deriveEncryptionKeyPair(targetSeed);
+  const relay = startStandaloneRelayServer({ host: '127.0.0.1', port: 0, serverId: 'relay-wakeup-test' });
+  const url = `ws://127.0.0.1:${relay.server.port}/`;
+  const received: RuntimeEntityInputsEnvelope[] = [];
+  const readiness: boolean[] = [];
+
+  const recipient = new RuntimeWsClient({
+    url,
+    helloAudience: canonicalizeRuntimeWsAudience(url),
+    runtimeId: target.runtimeId,
+    signerId: '1',
+    seed: targetSeed,
+    encryptionKeyPair: targetKey,
+    onEntityInputs: (from, envelope) => {
+      assertRuntimeEntityInputsEnvelopeSource(target, from, envelope);
+      received.push(envelope);
+    },
+  });
+  const sender = new RuntimeWsClient({
+    url,
+    helloAudience: canonicalizeRuntimeWsAudience(url),
+    runtimeId: source.runtimeId,
+    signerId: '1',
+    seed: sourceSeed,
+    encryptionKeyPair: sourceKey,
+    getTargetEncryptionKey: runtimeId => (runtimeId === target.runtimeId ? targetKey.publicKey : null),
+    signEnvelope: (to, envelope) => signRuntimeEntityInputsEnvelope(source, to, envelope),
+    onPeerDeliveryReady: (peerId, ready) => {
+      if (peerId === target.runtimeId) readiness.push(ready);
+    },
+  });
+  const envelope = decodeRuntimeEntityInputsEnvelope({
+    sourceRuntimeId: source.runtimeId,
+    sourceRuntimeHeight: 9,
+    sourceRuntimeTimestamp: 456,
+    entityInputs: [
+      { entityId: `0x${'41'.repeat(32)}`, runtimeId: target.runtimeId, signerId: target.runtimeId, entityTxs: [] },
+    ],
+  });
+  try {
+    await sender.connect();
+    await waitFor(() => sender.isOpen());
+    expect(sender.sendEntityInputsRaw(target.runtimeId, envelope)).toBe(true);
+    await waitFor(() => readiness.includes(false));
+
+    // Recipient connects for the first time / reconnects: relay pushes peer_ready to sender.
+    await recipient.connect();
+    await waitFor(() => recipient.isOpen() && readiness.includes(true));
+    expect(sender.sendEntityInputsRaw(target.runtimeId, envelope)).toBe(true);
+    await waitFor(() => received.length === 1);
+    expect(readiness).toEqual([false, true]);
+  } finally {
+    await Promise.all([sender.closeAndWait(), recipient.closeAndWait()]);
+    relay.close();
+  }
+});

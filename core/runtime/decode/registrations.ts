@@ -8,7 +8,7 @@ import {
   requireFiniteNumber,
   requireString,
   requireStringArray,
-} from '../../protocol/boundary/boundary-primitives';
+} from '../../protocol/boundary-validation';
 
 const validateJurisdictionConfig = (value: unknown, code: string): void => {
   const jurisdiction = requireBoundaryRecord(value, code);

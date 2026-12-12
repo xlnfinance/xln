@@ -21,7 +21,11 @@ import { commitDeltaDraft, createDeltaDraft, getOffdeltaRepresentationError } fr
 import { deriveTransferOffdeltaChange } from '../../../../protocol/transform/delta-movement';
 import { createDefaultDelta } from '../../../state/delta';
 import type { ApplyAccountTxResult } from '../../apply-types';
-import { accountTxApplied, accountTxValidationRejected } from '../../apply-result';
+import {
+  accountTxApplied,
+  accountTxDisputeGasBudgetRejected,
+  accountTxValidationRejected,
+} from '../../apply-result';
 import { crossJurisdictionPullBindingError } from '../../../../extensions/cross-j/pull-binding';
 
 type PullLockTx = Extract<AccountTx, { type: 'cross_pull_lock' }>;
@@ -206,9 +210,7 @@ const validatePullHashMaterial = (
   return null;
 };
 
-/** Non-mutating preflight shared by Entity and Account; reserve one new clause
- * for a pull before queueing. Account apply checks the actual resulting proof. */
-export const getPullLockAdmissionError = (account: AccountState, accountTx: PullLockTx): string | null => {
+const getPullLockCoreAdmissionError = (account: AccountState, accountTx: PullLockTx): string | null => {
   const { pullId, tokenId, amount, fullHash, partialRoot, crossJurisdiction } = accountTx.data;
   const routeError = validateCrossJurisdictionPullRoute(account, accountTx);
   if (routeError) return routeError;
@@ -228,12 +230,20 @@ export const getPullLockAdmissionError = (account: AccountState, accountTx: Pull
   const delta = account.deltas.get(tokenId) ?? createDefaultDelta(tokenId);
   const loserCapacity = deriveDelta(delta, amount < 0n).outCapacity;
   if (absAmount > loserCapacity) return `Insufficient pull capacity: need ${absAmount}, available ${loserCapacity}`;
-  return disputeGasAdmissionError(
+  return null;
+};
+
+const getPullLockDisputeGasError = (account: AccountState, accountTx: PullLockTx): string | null =>
+  disputeGasAdmissionError(
     undefined,
-    accountDisputeGasCharge(account, account.deltas.has(tokenId) ? 0 : 1, 1),
+    accountDisputeGasCharge(account, account.deltas.has(accountTx.data.tokenId) ? 0 : 1, 1),
     accountTx,
   ) ?? null;
-};
+
+/** Non-mutating preflight shared by Entity and Account; reserve one new clause
+ * for a pull before queueing. Account apply checks the actual resulting proof. */
+export const getPullLockAdmissionError = (account: AccountState, accountTx: PullLockTx): string | null =>
+  getPullLockCoreAdmissionError(account, accountTx) ?? getPullLockDisputeGasError(account, accountTx);
 
 export async function handlePullLock(
   account: AccountDraftState,
@@ -245,8 +255,10 @@ export async function handlePullLock(
   const { pullId, tokenId, amount, fullHash, partialRoot, crossJurisdiction } = accountTx.data;
   const events: string[] = [];
 
-  const admissionError = getPullLockAdmissionError(account, accountTx);
-  if (admissionError) return accountTxValidationRejected(admissionError, events);
+  const coreError = getPullLockCoreAdmissionError(account, accountTx);
+  if (coreError) return accountTxValidationRejected(coreError, events);
+  const gasBudgetError = getPullLockDisputeGasError(account, accountTx);
+  if (gasBudgetError) return accountTxDisputeGasBudgetRejected(gasBudgetError, events);
   const absAmount = absBigInt(amount);
 
   const beneficiaryIsLeft = amount > 0n;

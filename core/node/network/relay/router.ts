@@ -33,7 +33,7 @@ import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../../protoc
 import {
   MAX_JURISDICTION_GOSSIP_BATCH_RECORDS,
   type JurisdictionGossipAnnouncement,
-} from '../../../jurisdiction/gossip/announcement';
+} from '../../../protocol/gossip-announcement';
 import { decodeGossipProfileBatchRequest } from '../p2p/gossip/profile-batch';
 import { countOp } from '../../../support/performance/op-counters';
 import { classifyWebSocketSendResult } from '../websocket-send-result';
@@ -56,7 +56,47 @@ const GOSSIP_PROFILES_PER_WINDOW = 10_000;
 // Peer-to-peer frames the relay never forwards: receivers treat relay-session
 // frames as relay-authored, so forwarding them let any client forge a gossip
 // response or recovery error to another Runtime and kill its relay session.
-const PEER_ONLY_MESSAGE_TYPES = new Set(['gossip_response', 'recovery_bundle_request', 'recovery_bundle_response']);
+const PEER_ONLY_MESSAGE_TYPES = new Set([
+  'gossip_response',
+  'recovery_bundle_request',
+  'recovery_bundle_response',
+  'peer_ready',
+]);
+const MAX_MISSED_RELAY_TARGETS = 10_000;
+const MAX_MISSED_SENDERS_PER_TARGET = 256;
+
+const recordMissedRelayTarget = (store: RelayStore, targetKey: string, senderKey: string): void => {
+  if (!targetKey || !senderKey || targetKey === senderKey) return;
+  const byTarget = store.missedRelayTargets;
+  let senders = byTarget.get(targetKey);
+  if (!senders) {
+    if (byTarget.size >= MAX_MISSED_RELAY_TARGETS) {
+      const oldest = byTarget.keys().next().value;
+      if (oldest !== undefined) byTarget.delete(oldest);
+    }
+    senders = new Set();
+    byTarget.set(targetKey, senders);
+  }
+  if (senders.size >= MAX_MISSED_SENDERS_PER_TARGET && !senders.has(senderKey)) return;
+  senders.add(senderKey);
+};
+
+const notifyMissedRelayWaiters = (
+  store: RelayStore,
+  targetKey: string,
+  send: (ws: RelaySocketLike, message: Uint8Array) => RelaySendResult,
+): void => {
+  const waiters = store.missedRelayTargets.get(targetKey);
+  if (!waiters) return;
+  store.missedRelayTargets.delete(targetKey);
+  for (const senderKey of waiters) {
+    if (senderKey === targetKey) continue;
+    const waiter = store.clients.get(senderKey);
+    if (!waiter || waiter.ws.readyState !== 1) continue;
+    if (getRememberedSocketRuntimeId(waiter.ws) !== senderKey) continue;
+    send(waiter.ws, serializeWsMessage({ type: 'peer_ready', from: targetKey, to: senderKey }));
+  }
+};
 const relayRouterLog = createStructuredLogger('relay.router');
 const relayLog =
   process.env['RELAY_VERBOSE_LOGS'] === '1'
@@ -324,6 +364,7 @@ const handleHello = (context: RelayRouteContext): boolean => {
     details: { traceId },
   });
   send(ws, serializeWsMessage({ type: 'hello_ack', to: fromKey }));
+  notifyMissedRelayWaiters(store, fromKey, send);
   return true;
 };
 
@@ -668,6 +709,9 @@ const forwardEntityInputs = (context: RelayRouteContext): boolean => {
         ? 'RELAY_RECIPIENT_UNAVAILABLE'
         : null;
   if (error) {
+    if (error === 'RELAY_RECIPIENT_UNAVAILABLE') {
+      recordMissedRelayTarget(config.store, toKey, context.fromKey);
+    }
     config.send(
       ws,
       serializeWsMessage({ type: 'error', error, ...(id ? { inReplyTo: id } : {}), ...(to ? { to } : {}) }),
@@ -686,6 +730,7 @@ const forwardEntityInputs = (context: RelayRouteContext): boolean => {
     status: outcome === 'dropped' ? 'send-failed' : 'delivered',
   });
   if (outcome === 'dropped') {
+    recordMissedRelayTarget(config.store, toKey, context.fromKey);
     config.send(
       ws,
       serializeWsMessage({

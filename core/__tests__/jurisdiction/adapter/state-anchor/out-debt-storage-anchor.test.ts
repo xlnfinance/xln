@@ -13,7 +13,7 @@ import { createJAdapter, createXlnJsonRpcProvider } from '../../../../jurisdicti
 import type { JAdapter } from '../../../../jurisdiction/adapter/types';
 import { computeAccountKey } from '../../../../jurisdiction/adapter/events/contract-codec';
 import { rawEventToJEvents } from '../../../../jurisdiction/adapter/events/j-event-payloads';
-import { decodeJEventLog } from '../../../../jurisdiction/adapter/j-event-log-decoder';
+import { decodeJEventLog } from '../../../../jurisdiction/machine/events/log-decoder';
 import { createEmptyBatch } from '../../../../jurisdiction/machine/batch';
 import { createSettlementHashWithNonce } from '../../../../protocol/dispute/proof-builder';
 import {

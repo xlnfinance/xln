@@ -4,7 +4,7 @@ XLN scales across multiple sovereign jurisdictions without forcing a premature c
 
 ## 1. Multi-Jurisdiction Rollout
 
-- **Launch v1 (`ETH` + `TRON` + `Tempo`):** Deploy identical canonical contracts ([Depository.sol](file:///Users/ra/xln/jurisdictions/solidity/Depository.sol), [EntityRegistry.sol](file:///Users/ra/xln/jurisdictions/solidity/EntityRegistry.sol), [Court.sol](file:///Users/ra/xln/jurisdictions/solidity/Court.sol), [ClauseEvaluator.sol](file:///Users/ra/xln/jurisdictions/solidity/ClauseEvaluator.sol), [HankoVerifier.sol](file:///Users/ra/xln/jurisdictions/solidity/HankoVerifier.sol)) across Ethereum, native TRON, and Tempo (`chainId: 42431` Moderato demo). Hubs bridge capital via bilateral credit lines and hash-ladder swaps across jurisdictions without trusted cross-chain bridges.
+- **Launch v1 (`ETH` + `TRON` + `Tempo`):** Deploy identical canonical contracts ([Depository.sol](../jurisdictions/solidity/Depository.sol), [EntityRegistry.sol](../jurisdictions/solidity/EntityRegistry.sol), [Court.sol](../jurisdictions/solidity/Court.sol), [ClauseEvaluator.sol](../jurisdictions/solidity/ClauseEvaluator.sol), [HankoVerifier.sol](../jurisdictions/solidity/HankoVerifier.sol)) across Ethereum, native TRON, and Tempo (`chainId: 42431` Moderato demo). Hubs bridge capital via bilateral credit lines and hash-ladder swaps across jurisdictions without trusted cross-chain bridges.
 - **v2 Sovereign Jurisdiction (`XLNC`):** Fork **Paradigm Reth 2.0 + `evm2`** (Rust high-throughput execution + JIT EVM) as an XLN-native high-frequency clearing jurisdiction (`J_xln`), rather than competing with general-purpose L1s on day one.
 
 ## 2. Hybrid Post-Quantum Security (No Precompile Wait)
@@ -14,7 +14,7 @@ Pure on-chain `ML-DSA-65` (`~3.3 KB` sigs) or `SLH-DSA` (`8–17 KB`) burns mill
 | Layer | Phase 1 (v1 ETH / TRON / Tempo) | Phase 2 (XLNC Reth 2.0 + `evm2`) |
 |---|---|---|
 | **P2P Transport** | Hybrid `X25519 + ML-KEM-768` (FIPS 203) key exchange against harvest-now-decrypt-later | Same hybrid KEM + PQ-authenticated relay handshakes |
-| **Entity Governance** | Dormant `CREATE2` `ERC-1271` PQ Guardian slot inside `Entity` board via [HankoVerifier.sol](file:///Users/ra/xln/jurisdictions/solidity/HankoVerifier.sol) (`0` extra happy-path bytes/gas; opt-in activation if ECDSA breaks) | Native **EIP-7932** PQ signature precompiles (`ML-DSA-65` FIPS 204, `SLH-DSA` FIPS 205, **EIP-7885** NTT) |
+| **Entity Governance** | Dormant `CREATE2` `ERC-1271` PQ Guardian slot inside `Entity` board via [HankoVerifier.sol](../jurisdictions/solidity/HankoVerifier.sol) (`0` extra happy-path bytes/gas; opt-in activation if ECDSA breaks) | Native **EIP-7932** PQ signature precompiles (`ML-DSA-65` FIPS 204, `SLH-DSA` FIPS 205, **EIP-7885** NTT) |
 | **Jurisdiction Dispute** | Standard `65`-byte ECDSA `Hanko`; PQ guardian `STATICCALL` (`<=1M` gas) only on emergency rotation | Native `HankoVerify` precompile + enshrined stablecoin dispute gas (`\$0.01` exits) |
 | **Off-chain E/A Consensus** | Classical ECDSA + monotonic `height` ready for compact stateful hash signatures (`XMSS`/`WOTS+`) | Native hybrid + hash-based attestations inside `XLNC` validators |
 

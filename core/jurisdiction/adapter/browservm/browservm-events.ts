@@ -1,7 +1,7 @@
 import { ethers } from 'ethers';
 import { bytesToHex } from '@ethereumjs/util';
 import type { Address } from '@ethereumjs/util';
-import { decodeJEventLog } from '../j-event-log-decoder';
+import { decodeJEventLog } from '../../machine/events/log-decoder';
 import type { JEvent } from '../types';
 
 export type EthereumLog = [

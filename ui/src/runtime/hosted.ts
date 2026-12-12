@@ -48,7 +48,13 @@ export type StackJurisdiction = {
   entityRegistryDeploymentBlock: number;
   contracts: { account: string; depository: string; entityRegistry: string; clauseEvaluator: string };
 };
-export type StackHub = { entityId: string; name: string; online: boolean };
+export type StackHub = {
+  entityId: string;
+  name: string;
+  online: boolean;
+  jurisdictionName?: string;
+  chainId?: number;
+};
 /** `jurisdiction` is the primary (the entity's home chain); `jurisdictions` lists every active chain, primary first. */
 export type Stack = {
   apiBase: string;
@@ -228,11 +234,19 @@ export async function detectStack(apiBase: string = window.location.origin): Pro
   const hubs: StackHub[] = payload['hubs']
     .map(raw => asRecord(raw))
     .filter(hub => typeof hub['entityId'] === 'string')
-    .map(hub => ({
-      entityId: String(hub['entityId']).toLowerCase(),
-      name: String(hub['name'] || 'Hub'),
-      online: hub['online'] !== false,
-    }))
+    .map(hub => {
+      const meta = asRecord(hub['metadata']);
+      const jur = asRecord(meta['jurisdiction']);
+      const jurisdictionName = typeof jur['name'] === 'string' && jur['name'].trim() ? jur['name'].trim() : undefined;
+      const chainId = typeof jur['chainId'] === 'number' && Number.isSafeInteger(jur['chainId']) ? jur['chainId'] : undefined;
+      return {
+        entityId: String(hub['entityId']).toLowerCase(),
+        name: String(hub['name'] || 'Hub'),
+        online: hub['online'] !== false,
+        ...(jurisdictionName ? { jurisdictionName } : {}),
+        ...(chainId !== undefined ? { chainId } : {}),
+      };
+    })
     .sort((left, right) => Number(right.online) - Number(left.online));
   return { apiBase, relayUrl: relayUrlFor(socketOrigin(apiBase)), jurisdiction, jurisdictions, hubs, preflight };
 }
@@ -267,7 +281,22 @@ export async function openFirstHubAccount(
 ): Promise<void> {
   // importEntity initializes a new profile. Unlock/recovery must preserve the
   // committed profile, including an explicitly published name, bio and website.
-  const hub = stack.hubs.find(entry => entry.online) ?? stack.hubs[0];
+  const entityJurisdiction = env.state.eReplicas.get(`${entityId}:${signerId}`)?.state.config.jurisdiction;
+  const matchingHubs = entityJurisdiction
+    ? stack.hubs.filter(entry =>
+        entry.chainId !== undefined
+          ? entry.chainId === entityJurisdiction.chainId
+          : entry.jurisdictionName
+            ? entry.jurisdictionName.toLowerCase() === entityJurisdiction.name.toLowerCase()
+            : false,
+      )
+    : stack.hubs;
+  const hubPool = matchingHubs.length > 0
+    ? matchingHubs
+    : !entityJurisdiction || !stack.hubs.some(entry => entry.jurisdictionName || entry.chainId !== undefined)
+      ? stack.hubs
+      : [];
+  const hub = hubPool.find(entry => entry.online) ?? hubPool[0];
   if (hub && !accountReady(env, entityId, hub.entityId) && (await relayConnected(xln, env, owns))) {
     await prepareAccountRoutes(xln, env, [hub.entityId]);
     assertSessionOwned(owns);
@@ -374,9 +403,11 @@ export async function resumeWalletChainCatchup(env: RuntimeReplica, stack: Stack
     );
     if (!owns()) return;
     if (stack) {
-      const signerId = String(env.runtimeId);
-      const entityId = String(xln.generateLazyEntityId([signerId], 1n)).toLowerCase();
-      await openFirstHubAccount(xln, env, stack, entityId, signerId, owns);
+      await Promise.all(
+        [...env.state.eReplicas.values()].map(owner =>
+          openFirstHubAccount(xln, env, stack, owner.entityId, owner.signerId, owns),
+        ),
+      );
     }
   } catch (error) {
     if (isChainCatchupCancelled(error) || !owns()) return;

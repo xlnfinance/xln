@@ -49,10 +49,10 @@ A timeout ends an unexecuted request, but does not erase existing debt or the pa
 Withdrawal is permitted only for the genuinely free portion and via canonical settlement.
 
 For SEND, depositing the hub's money into the USER allocation does not by itself create debt:
-[Depository.sol:780](../jurisdictions/contracts/Depository.sol#L780) debits the sponsor's reserve
+[Depository.sol:780](../jurisdictions/solidity/Depository.sol#L780) debits the sponsor's reserve
 and allocates collateral to the recipient. The latter can spend it.
 Repayment does not follow automatically from the sponsor's identity;
-[Account.sol:1227](../jurisdictions/contracts/Account.sol#L1227) requires an agreed-upon
+[Court.sol:1170](../jurisdictions/solidity/Court.sol#L1170) requires an agreed-upon
 transition. Therefore the current SEND uses its own replenishment via Move.
 It cannot be implemented as a free rent-to-user R→C; a separate loan protocol
 is not part of this feature.

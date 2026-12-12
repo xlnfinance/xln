@@ -381,14 +381,28 @@ contract EntityRegistry is ERC1155 {
     uint256 first = uint256(board.entityIds[0]);
     if (first == 0 || first > type(uint160).max) revert InvalidBoard();
     uint256 total;
+    uint256[MAX_HANKO_MEMBER_SIGNATURES] memory topContractPowers;
     for (uint256 i = 0; i < members; i++) {
       bytes32 id = board.entityIds[i];
-      if (id == bytes32(0) || board.votingPowers[i] == 0) revert InvalidBoard();
+      uint256 power = board.votingPowers[i];
+      if (id == bytes32(0) || power == 0) revert InvalidBoard();
       for (uint256 j = 0; j < i; j++) {
         if (board.entityIds[j] == id) revert InvalidBoard();
       }
       if (i == 0 && first <= nextNumber) continue; // numbered entity (or about-to-be-assigned id) at slot 0 cannot sign
-      total += board.votingPowers[i];
+      uint256 raw = uint256(id);
+      if (raw <= type(uint160).max && address(uint160(raw)).code.length > 0) {
+        // HankoVerifier accepts at most MAX_HANKO_MEMBER_SIGNATURES contract signatures per proof.
+        // Insert into the descending list and discard any power below the top eight.
+        for (uint256 k = 0; k < topContractPowers.length; k++) {
+          if (power > topContractPowers[k]) (power, topContractPowers[k]) = (topContractPowers[k], power);
+        }
+      } else {
+        total += power;
+      }
+    }
+    for (uint256 k = 0; k < topContractPowers.length; k++) {
+      total += topContractPowers[k];
     }
     if (total < board.votingThreshold) revert InvalidBoard();
   }
@@ -632,9 +646,8 @@ contract EntityRegistry is ERC1155 {
     ProposerType proposerType,
     bytes[] calldata authorizations
   ) external {
-    require(entities[entityId].currentBoardHash != bytes32(0), "Entity doesn't exist");
-    require(newBoardHash != bytes32(0), "Invalid board hash");
-    require(newBoardHash != entities[entityId].currentBoardHash, "Board already active");
+    if (entities[entityId].currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
+    if (newBoardHash == bytes32(0) || newBoardHash == entities[entityId].currentBoardHash) revert InvalidBoard();
     Entity storage entity = entities[entityId];
     if (
       !committedBoards[newBoardHash] &&
@@ -679,7 +692,7 @@ contract EntityRegistry is ERC1155 {
    */
   function activateBoard(bytes32 entityId) external {
     Entity storage entity = entities[entityId];
-    require(entity.currentBoardHash != bytes32(0), "Entity doesn't exist");
+    if (entity.currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
     require(entity.proposedBoardHash != bytes32(0), "No proposed board");
     // Re-verify the proposing lane is still enabled (e.g. Foundation authority
     // may have been permanently renounced via `extendFoundationDelay(0)`).
@@ -723,7 +736,7 @@ contract EntityRegistry is ERC1155 {
     ProposerType proposerType,
     bytes[] calldata authorizations
   ) external {
-    require(entities[entityId].currentBoardHash != bytes32(0), "Entity doesn't exist");
+    if (entities[entityId].currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
     require(entities[entityId].proposedBoardHash != bytes32(0), "No proposed board");
     Entity storage entity = entities[entityId];
     EntityArticles memory articles = entity.articles;
@@ -817,6 +830,13 @@ contract EntityRegistry is ERC1155 {
     return HankoVerifier.verify(entities, hankoData, hash, true);
   }
 
+  function verifyHankoWithExpiry(
+    bytes calldata hankoData,
+    bytes32 hash
+  ) external view returns (bytes32 entityId, bool success, bytes32 expiringBoardHash, uint256 minValidUntil) {
+    return HankoVerifier.verifyWithExpiry(entities, hankoData, hash);
+  }
+
   function _verifyCurrentHankoSignature(
     bytes calldata hankoData,
     bytes32 hash
@@ -843,7 +863,7 @@ contract EntityRegistry is ERC1155 {
     bytes32 boardHash,
     EntityArticles memory articles
   ) internal returns (uint256 entityNumber) {
-    require(boardHash != bytes32(0), "Invalid board hash");
+    if (boardHash == bytes32(0)) revert InvalidBoard();
     entityNumber = nextNumber++;
     bytes32 entityId = bytes32(entityNumber);
 
@@ -1311,7 +1331,7 @@ contract EntityRegistry is ERC1155 {
     EntityRegistryActionKind cancelledActionKind,
     bytes calldata hankoData
   ) external {
-    require(cancelledActionHash != bytes32(0), "Invalid action hash");
+    if (cancelledActionHash == bytes32(0)) revert InvalidAuthorityAuthorization();
     bytes32 entityId = bytes32(entityNumber);
     uint256 actionNonce = entityActionNonces[entityId] + 1;
     bytes32 cancelHash = computeCancelEntityRegistryActionHankoHash(
@@ -1329,6 +1349,11 @@ contract EntityRegistry is ERC1155 {
       cancelledActionKind,
       cancelHash
     );
+  }
+
+  function _validateShareRelease(address recipient, uint256 controlAmount, uint256 dividendAmount) private view {
+    if (recipient == address(0) || !_isApprovedDepository[recipient]) revert ShareDepositoryRequired();
+    require(controlAmount > 0 || dividendAmount > 0, "Must release some tokens");
   }
 
   function _executeShareRelease(
@@ -1381,8 +1406,7 @@ contract EntityRegistry is ERC1155 {
     string calldata purpose,
     bytes calldata hankoData
   ) external {
-    if (recipient == address(0) || !_isApprovedDepository[recipient]) revert ShareDepositoryRequired();
-    require(controlAmount > 0 || dividendAmount > 0, "Must release some tokens");
+    _validateShareRelease(recipient, controlAmount, dividendAmount);
     
     bytes32 entityId = bytes32(entityNumber);
     require(entities[entityId].currentBoardHash != bytes32(0), "Entity doesn't exist");
@@ -1433,8 +1457,7 @@ contract EntityRegistry is ERC1155 {
     string calldata purpose,
     bytes[] calldata controlHankos
   ) external {
-    if (recipient == address(0) || !_isApprovedDepository[recipient]) revert ShareDepositoryRequired();
-    require(controlAmount > 0 || dividendAmount > 0, "Must release some tokens");
+    _validateShareRelease(recipient, controlAmount, dividendAmount);
     bytes32 entityId = bytes32(entityNumber);
     if (entities[entityId].currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
     if (beneficiaryEntity == bytes32(0) || beneficiaryEntity == entityId) revert InvalidAuthorityAuthorization();
@@ -1497,6 +1520,7 @@ contract EntityRegistry is ERC1155 {
   function retiredBoardValidUntil(bytes32 entityId, bytes32 boardHash) external view returns (uint256) {
     if (boardHash == bytes32(0)) return 0;
     Entity storage entity = entities[entityId];
+    if (boardHash == entity.currentBoardHash) return 0;
     uint256 validUntil = boardHash == entity.previousBoardHash
       ? entity.previousBoardValidUntil
       : (boardHash == entity.previousBoardHash2 ? entity.previousBoardValidUntil2 : 0);

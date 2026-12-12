@@ -2,7 +2,7 @@ import {
   JBroadcastReceiptError,
   RpcTransportUnavailableError,
   TRANSIENT_RPC_HTTP_STATUSES,
-} from '../kernel/failure';
+} from '../../../protocol/errors/j-adapter-failure';
 import type { Signer } from 'ethers';
 import { ethers } from 'ethers';
 import { normalizeReceiptHash, parseReceiptQuantity } from '../../machine/receipt-codec';

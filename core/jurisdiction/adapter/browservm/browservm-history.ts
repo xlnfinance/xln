@@ -21,7 +21,7 @@ import {
   markLocalJAuthorityRuntimeTx,
 } from '../../machine/registration-evidence';
 import { CANONICAL_J_EVENTS } from '../../machine/event-catalog';
-import { decodeJEventLog } from '../j-event-log-decoder';
+import { decodeJEventLog } from '../../machine/events/log-decoder';
 type BrowserVmHistoryOptions = {
   chainId: number;
   depositoryAddress: string;

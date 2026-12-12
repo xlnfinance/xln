@@ -75,13 +75,31 @@ library HankoVerifier {
     bytes32 hash,
     bool currentOnly
   ) external view returns (bytes32 entityId, bool success) {
+    (entityId, success,,) = _verify(entities, hankoData, hash, currentOnly);
+  }
+
+  /// @notice Verify a Hanko and also return the earliest-expiring retired board claim used.
+  function verifyWithExpiry(
+    mapping(bytes32 => Entity) storage entities,
+    bytes calldata hankoData,
+    bytes32 hash
+  ) external view returns (bytes32 entityId, bool success, bytes32 expiringBoardHash, uint256 minValidUntil) {
+    return _verify(entities, hankoData, hash, false);
+  }
+
+  function _verify(
+    mapping(bytes32 => Entity) storage entities,
+    bytes calldata hankoData,
+    bytes32 hash,
+    bool currentOnly
+  ) private view returns (bytes32 entityId, bool success, bytes32 expiringBoardHash, uint256 minValidUntil) {
     if (hankoData.length > MAX_HANKO_BYTES) revert HankoProofTooLarge();
     if (hankoData.length == 65) {
       address signer = recoverRaw(hash, hankoData);
-      if (signer == address(0)) return (bytes32(0), false);
+      if (signer == address(0)) return (bytes32(0), false, bytes32(0), 0);
       entityId = singleSignerEntityId(signer);
-      if (!_boardMatches(entities[entityId], entityId, entityId, currentOnly)) return (bytes32(0), false);
-      return (entityId, true);
+      if (!_boardMatches(entities[entityId], entityId, entityId, currentOnly)) return (bytes32(0), false, bytes32(0), 0);
+      return (entityId, true, bytes32(0), 0);
     }
     HankoBytes memory hanko = abi.decode(hankoData, (HankoBytes));
     bytes[] memory memberSignatures = hanko.memberSignatures;
@@ -91,15 +109,15 @@ library HankoVerifier {
     uint256 signatureCount = _signatureCount(hanko.packedSignatures);
     uint256 totalEntities = hanko.placeholders.length + signatureCount + hanko.claims.length;
     _assertShape(hanko, signatureCount, totalEntities);
-    if (hanko.claims.length == 0) return (bytes32(0), false);
+    if (hanko.claims.length == 0) return (bytes32(0), false, bytes32(0), 0);
 
     _assertUniquePlaceholders(hanko.placeholders);
     (bool[] memory memberValid, uint256 memberCount, bool membersOk) =
       _validateMemberSignatures(hash, hanko.placeholders, memberSignatures);
-    if (!membersOk) return (bytes32(0), false);
-    if (signatureCount == 0 && memberCount == 0) return (bytes32(0), false);
+    if (!membersOk) return (bytes32(0), false, bytes32(0), 0);
+    if (signatureCount == 0 && memberCount == 0) return (bytes32(0), false, bytes32(0), 0);
     address[] memory signers = _recoverSigners(hash, hanko.placeholders, hanko.packedSignatures, signatureCount);
-    if (signers.length != signatureCount) return (bytes32(0), false);
+    if (signers.length != signatureCount) return (bytes32(0), false, bytes32(0), 0);
     bool[] memory usedPlaceholders = new bool[](hanko.placeholders.length);
     bool[] memory usedSignatures = new bool[](signatureCount);
 
@@ -117,14 +135,24 @@ library HankoVerifier {
         usedPlaceholders,
         usedSignatures
       );
-      if (!_boardMatches(entities[claim.entityId], claim.entityId, boardHash, currentOnly)) {
-        return (bytes32(0), false);
+      Entity storage entity = entities[claim.entityId];
+      if (!_boardMatches(entity, claim.entityId, boardHash, currentOnly)) {
+        return (bytes32(0), false, bytes32(0), 0);
       }
-      if (votingPower < claim.threshold) return (bytes32(0), false);
+      if (votingPower < claim.threshold) return (bytes32(0), false, bytes32(0), 0);
+      if (!currentOnly && entity.currentBoardHash != bytes32(0) && boardHash != entity.currentBoardHash) {
+        uint256 validUntil = boardHash == entity.previousBoardHash
+          ? entity.previousBoardValidUntil
+          : (boardHash == entity.previousBoardHash2 ? entity.previousBoardValidUntil2 : 0);
+        if (validUntil > block.timestamp && (minValidUntil == 0 || validUntil < minValidUntil)) {
+          minValidUntil = validUntil;
+          expiringBoardHash = boardHash;
+        }
+      }
     }
 
     _assertMinimalProof(hanko, signatureCount, usedPlaceholders, usedSignatures);
-    return (hanko.claims[hanko.claims.length - 1].entityId, true);
+    return (hanko.claims[hanko.claims.length - 1].entityId, true, expiringBoardHash, minValidUntil);
   }
 
   /// @notice Lazy entity id of an EOA: keccak256 of its canonical 1-of-1 board.
@@ -243,10 +271,9 @@ library HankoVerifier {
     return (memberValid, memberCount, true);
   }
 
-  /// @dev Both callers validate the packed length and padding before recovery.
-  function recoverPackedSigner(
+  function _recoverPackedSigner(
     bytes32 hash, bytes memory packed, uint256 count, uint256 i
-  ) internal pure returns (address) {
+  ) private pure returns (address) {
     bytes32 r;
     bytes32 s;
     assembly ("memory-safe") {
@@ -267,7 +294,7 @@ library HankoVerifier {
   ) private pure returns (address[] memory signers) {
     signers = new address[](count);
     for (uint256 i = 0; i < count; i++) {
-      address signer = recoverPackedSigner(hash, packed, count, i);
+      address signer = _recoverPackedSigner(hash, packed, count, i);
       if (signer == address(0)) return new address[](0);
       for (uint256 prior = 0; prior < i; prior++) {
         if (signers[prior] == signer) revert DuplicateHankoSigner();
@@ -341,12 +368,12 @@ library HankoVerifier {
       weights[i] = uint16(weight);
     }
     if (claim.threshold == 0 || claim.threshold > type(uint16).max) revert InvalidHankoThreshold();
-    boardHash = claimBoardHash(claim, memberIds, weights);
+    boardHash = _claimBoardHash(claim, memberIds, weights);
   }
 
-  function claimBoardHash(
+  function _claimBoardHash(
     HankoClaim memory claim, bytes32[] memory memberIds, uint16[] memory weights
-  ) internal pure returns (bytes32) {
+  ) private pure returns (bytes32) {
     return keccak256(abi.encode(Board({
       votingThreshold: uint16(claim.threshold),
       entityIds: memberIds,

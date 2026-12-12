@@ -28,14 +28,15 @@ const checkFiles = (paths: readonly string[]) => {
 };
 
 describe('source language policy', () => {
-  test('permits Russian publications and build sources below docs/ru/', () => {
-    const result = checkFiles(['docs/ru/manual.md', 'docs/ru/nested/content.json', 'docs/ru/manual/build.py']);
-    expect(result.exitCode).toBe(0);
-    expect(result.output).toContain('ENGLISH_SOURCE_OK');
-  });
-
-  test.each(['docs/guide.md', 'docs/ru-extra/guide.md', 'docs/rust/guide.md', 'core/docs/ru/source.ts'])(
-    'rejects Cyrillic outside the authorized tree: %s',
+  test.each([
+    'docs/guide.md',
+    'docs/ru/manual.md',
+    'docs/ru/nested/content.json',
+    'docs/ru-extra/guide.md',
+    'docs/rust/guide.md',
+    'core/docs/ru/source.ts',
+  ])(
+    'rejects Cyrillic in repository docs and source files: %s',
     path => {
       const result = checkFiles([path]);
       expect(result.exitCode).toBe(1);

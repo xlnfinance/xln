@@ -179,15 +179,15 @@ describe('xln assistant boundaries', () => {
     const entries = [
       { id: 'intro', path: 'intro.md', title: 'xln in 5 minutes', summary: 'bilateral network', kind: 'live' },
       {
-        id: 'core/12_invariant',
-        path: 'core/12_invariant.md',
+        id: 'core/invariant',
+        path: 'core/invariant.md',
         title: 'RCPAN invariant',
         summary: 'collateral and credit',
         kind: 'live',
       },
       { id: 'archive', path: 'archive.md', title: 'Collateral', summary: 'old', kind: 'archive' },
     ];
-    expect(rankXlnGuideDocs('Why does collateral protect credit?', '/app', entries)[0]?.id).toBe('core/12_invariant');
+    expect(rankXlnGuideDocs('Why does collateral protect credit?', '/app', entries)[0]?.id).toBe('core/invariant');
     expect(rankXlnGuideDocs('network overview', '/app', entries).some(entry => entry.kind === 'archive')).toBe(false);
   });
 

@@ -6,7 +6,7 @@ import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
   requireString,
-} from '../../../../protocol/boundary/boundary-primitives';
+} from '../../../../protocol/boundary-validation';
 import { computeRuntimeRecoveryBundleHash, validateRuntimeRecoveryBundle } from './index';
 import type { RuntimeRecording, RuntimeRecoveryBundleV1 } from './types';
 

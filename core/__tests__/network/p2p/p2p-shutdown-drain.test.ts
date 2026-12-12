@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 
+import { CodedError } from '../../../protocol/errors/coded-error';
 import { reportDirectClientError, reportRelayClientError, RuntimeP2P } from '../../../node/network/p2p/p2p';
 import { RuntimeWsClient } from '../../../node/network/p2p/ws-client';
 import { deriveEncryptionKeyPair } from '../../../protocol/crypto/p2p-crypto';
@@ -30,7 +31,8 @@ test('offline target and ingress rejection are loud transport failures', () => {
   ]);
   expect(warnings).toEqual([]);
 
-  reportRelayClientError(env, 'ws://relay', new Error(
+  reportRelayClientError(env, 'ws://relay', new CodedError(
+    'P2P_INBOUND_ENTITY_INPUT_REJECTED',
     'P2P_INBOUND_ENTITY_INPUT_REJECTED:INBOUND_ENTITY_RUNTIME_QUIESCING: ' +
       'entity=0x11 signer=0x22 txTypes=accountInput',
   ));
@@ -112,7 +114,7 @@ test('authenticated direct peer outage retires its session without halting the R
     env,
     'ws://peer/ws',
     `0x${'22'.repeat(20)}`,
-    new Error('WS_UNEXPECTED_CLOSE:code=1006:helloAcknowledged=1'),
+    new CodedError('WS_UNEXPECTED_CLOSE', 'WS_UNEXPECTED_CLOSE:code=1006:helloAcknowledged=1'),
     () => { closed += 1; },
   );
   expect(closed).toBe(1);

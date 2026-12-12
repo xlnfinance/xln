@@ -12,6 +12,11 @@ interface IEntityRegistry {
     view
     returns (bytes32 entityId, bool success);
 
+  function verifyHankoWithExpiry(bytes calldata hankoData, bytes32 hash)
+    external
+    view
+    returns (bytes32 entityId, bool success, bytes32 expiringBoardHash, uint256 minValidUntil);
+
   /// @notice Minimum watchtower appointment sequence an entity still honours.
   function watchtowerMinSequence(bytes32 entityId) external view returns (uint256);
 

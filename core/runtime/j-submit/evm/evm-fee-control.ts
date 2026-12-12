@@ -4,7 +4,7 @@ import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
   requireString,
-} from '../../../protocol/boundary/boundary-primitives';
+} from '../../../protocol/boundary-validation';
 import { withRuntimeCommittedRead } from '../../frame/lifecycle/writer-lock';
 import { registerRuntimeFrameCommitCallback } from '../../replica/environment';
 import { authorizeEvmFeeLimits, validateEvmFeeLimits } from './evm-fee-authorization';

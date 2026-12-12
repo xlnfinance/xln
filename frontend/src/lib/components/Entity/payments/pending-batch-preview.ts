@@ -48,8 +48,8 @@ type PendingBatchSettlementLike = {
 };
 
 type OpenDebtTotalsOptions = {
-  replica: EntityReadView | null;
-  activeXlnFunctions: FrontendXlnFunctions | null;
+  replica: { state: Pick<EntityReadView['state'], 'outDebtsByToken' | 'debtTotals'> } | null;
+  activeXlnFunctions: { getTokenInfo(tokenId: number): { symbol: string; decimals: number } } | null;
 };
 
 export function countBatchOps(batch: JBatch | null | undefined): number {
@@ -293,24 +293,25 @@ export function buildOpenOutgoingDebtTotals(options: OpenDebtTotalsOptions): {
   usdTotal: number;
   byToken: Map<number, bigint>;
 } {
-  const byToken = new Map<number, bigint>();
+  // A projected page samples the individual debt rows but preserves the full totals.
+  const state = options.replica?.state;
+  const totals = state?.debtTotals?.outgoing;
+  const byToken = new Map(totals);
   let count = 0;
   let usdTotal = 0;
-  for (const [tokenId, bucket] of options.replica?.state?.outDebtsByToken?.entries?.() || []) {
+  for (const [tokenId, bucket] of state?.outDebtsByToken ?? []) {
     let tokenTotal = 0n;
     for (const debt of bucket.values()) {
       if (debt.status !== 'open') continue;
       count += 1;
       tokenTotal += BigInt(debt.remainingAmount || 0);
-      const tokenInfo = options.activeXlnFunctions?.getTokenInfo?.(tokenId);
-      if (!tokenInfo) throw new Error(`TOKEN_METADATA_READER_UNAVAILABLE:token:${tokenId}`);
-      usdTotal += amountToUsd(
-        BigInt(debt.remainingAmount || 0),
-        requireTokenDecimals(tokenInfo.decimals, `token:${tokenId}`),
-        String(tokenInfo.symbol),
-      );
     }
-    if (tokenTotal > 0n) byToken.set(tokenId, tokenTotal);
+    if (!totals && tokenTotal > 0n) byToken.set(tokenId, tokenTotal);
+  }
+  for (const [tokenId, amount] of byToken) {
+    const tokenInfo = options.activeXlnFunctions?.getTokenInfo?.(tokenId);
+    if (!tokenInfo) throw new Error(`TOKEN_METADATA_READER_UNAVAILABLE:token:${tokenId}`);
+    usdTotal += amountToUsd(amount, requireTokenDecimals(tokenInfo.decimals, `token:${tokenId}`), String(tokenInfo.symbol));
   }
   return { count, usdTotal, byToken };
 }
@@ -327,6 +328,9 @@ export function formatBatchReserveIssue(
   options: PendingBatchLabelOptions,
 ): string | null {
   if (!issue) return null;
+  if (issue.unresolvedDebtIndex !== undefined) {
+    return `Cannot verify forgiveness of debt #${issue.unresolvedDebtIndex} for token ${issue.tokenId}. Refresh the debt list and review earlier reserve transfers before signing.`;
+  }
   const tokenLabel = pendingBatchTokenAmountLabel(issue.tokenId, issue.requiredAmount, options).replace(/^[\d.,\s]+/, '').trim();
   const spendable = pendingBatchTokenAmountLabel(issue.tokenId, issue.availableAfterDebt, options);
   const debtClaim = pendingBatchTokenAmountLabel(issue.tokenId, issue.debtClaimPaid, options);
@@ -346,19 +350,35 @@ export function formatBatchReserveIssue(
   return `Reserve → Reserve will be skipped for ${tokenLabel}: debt sweep consumes ${debtClaim} first, leaving only ${spendable}.`;
 }
 
-export function getPendingBatchReserveIssue(options: {
+type PendingBatchReserveOptions = {
   entityId: string;
   batch: JBatch | null | undefined;
   onchainReserves: Map<number, bigint>;
   openDebtByToken: Map<number, bigint>;
-}): DraftBatchReserveIssue | null {
+  outDebtsByToken?: EntityReadView['state']['outDebtsByToken'];
+};
+
+/** Broadcast and Move share one projection, including debt already paid or forgiven by the draft. */
+export function projectPendingBatchReserves(options: PendingBatchReserveOptions) {
   const entityId = String(options.entityId || '').trim().toLowerCase();
-  if (!entityId || !options.batch) return null;
-  const simulation = simulateDraftBatchReserveAvailability(
+  const simulation = entityId && options.batch ? simulateDraftBatchReserveAvailability(
     entityId,
     options.onchainReserves,
     options.batch,
     options.openDebtByToken,
-  );
-  return simulation.issues[0] ?? null;
+    options.outDebtsByToken,
+  ) : null;
+  const outstanding = simulation?.outgoingDebtByToken ?? options.openDebtByToken;
+  return {
+    issue: simulation?.issues[0] ?? null,
+    reserveDelta: (tokenId: number) => simulation
+      ? (simulation.reservesByToken.get(tokenId) ?? 0n) - (options.onchainReserves.get(tokenId) ?? 0n)
+      : 0n,
+    outgoingDebt: (tokenId: number) => outstanding.get(tokenId) ?? 0n,
+    reserveToReserveCaps: simulation?.reserveToReserveCaps,
+  };
+}
+
+export function getPendingBatchReserveIssue(options: PendingBatchReserveOptions): DraftBatchReserveIssue | null {
+  return projectPendingBatchReserves(options).issue;
 }

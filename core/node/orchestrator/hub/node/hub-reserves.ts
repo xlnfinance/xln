@@ -7,7 +7,7 @@ import { getBootstrapTokenAmount, getEntityReplicaById, settleRuntimeFor } from 
 import { normalizeJurisdictionDisplayName } from '../hub-visible-profiles';
 import type {
   BootstrapReserveEntityHealth,
-  BootstrapReserveHealth,
+  HubBootstrapReserveHealth,
   HubBootstrapEntry,
   LocalHealthResponse,
 } from './hub-node-types';
@@ -181,9 +181,9 @@ const resolveEntityTokenCatalog = async (
 };
 
 const buildAggregateReserveHealth = (
-  primaryHealth: BootstrapReserveHealth | null,
+  primaryHealth: HubBootstrapReserveHealth | null,
   entities: BootstrapReserveEntityHealth[],
-): BootstrapReserveHealth => ({
+): HubBootstrapReserveHealth => ({
   ok: entities.length > 0 && entities.every(entity => entity.ready),
   targetMet: entities.length > 0 && entities.every(entity => entity.targetMet),
   tokens: primaryHealth?.tokens ?? entities[0]?.tokens ?? [],
@@ -196,7 +196,7 @@ export const buildHubBootstrapReserveHealth = (
   primaryEntityId: string | null,
   defaultCatalog: JTokenInfo[],
   hubEntities: HubBootstrapEntry[] = [],
-): BootstrapReserveHealth => {
+): HubBootstrapReserveHealth => {
   const entries = hubEntities.length > 0
     ? hubEntities
     : primaryEntityId
@@ -236,9 +236,9 @@ export const ensureHubBootstrapReserves = async (
   env: RuntimeReplica,
   hubEntities: HubBootstrapEntry[],
   reportProgress: (step: string) => void,
-): Promise<BootstrapReserveHealth> => {
+): Promise<HubBootstrapReserveHealth> => {
   const entities: BootstrapReserveEntityHealth[] = [];
-  let primaryHealth: BootstrapReserveHealth | null = null;
+  let primaryHealth: HubBootstrapReserveHealth | null = null;
 
   for (const entry of hubEntities) {
     reportProgress(`${entry.name}:catalog:start`);

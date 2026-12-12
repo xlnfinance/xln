@@ -34,7 +34,7 @@ import {
   decodeJurisdictionGossipAnnouncement,
   jurisdictionGossipScopeIsFull,
   type JurisdictionGossipAnnouncement,
-} from '../../../jurisdiction/gossip/announcement';
+} from '../../../protocol/gossip-announcement';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -104,6 +104,7 @@ export type RelayDeliveryResult = DeliveryResult;
 export type RelayStore = {
   serverId: string;
   clients: Map<string, RelayClient>;
+  missedRelayTargets: Map<string, Set<string>>;
   maxGossipProfiles: number;
   gossipProfiles: Map<string, { profile: Profile; timestamp: number; seq: number }>;
   /** Monotonic receipt sequence; every stored profile update takes the next value. */
@@ -182,6 +183,7 @@ export const createRelayStore = (serverId: string, options: RelayStoreOptions = 
   return {
     serverId,
     clients: new Map(),
+    missedRelayTargets: new Map(),
     maxGossipProfiles: Math.max(1, Math.floor(Number(options.maxGossipProfiles ?? MAX_GOSSIP_PROFILES))),
     gossipProfiles: new Map(),
     gossipSeq: 0,

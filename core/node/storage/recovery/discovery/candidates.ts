@@ -1,6 +1,7 @@
 import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { decryptRuntimeRecoveryBundle } from '../bundle/crypto';
-import { deriveRuntimeSignerAddress, normalizeRuntimeId } from '../bundle/seed-identity';
+import { deriveSignerAddressSync } from '../../../../account/crypto';
+import { normalizeRuntimeId } from '../bundle/seed-identity';
 import { isRecord } from '../../../../support/boundary-guards';
 import type { EncryptedRuntimeRecoveryBundleV1, RuntimeRecoveryBundleV1, TowerReceiptV1 } from '../bundle/types';
 import type {
@@ -62,7 +63,9 @@ export const sortRecoveryCandidatesByTip = (
 };
 
 export const requireRuntimeIdForSeed = (seed: string): string => {
-  const runtimeId = normalizeRuntimeId(deriveRuntimeSignerAddress(seed, 0));
+  const normalizedSeed = String(seed || '').trim();
+  if (!normalizedSeed) throw new Error('RECOVERY_RUNTIME_ID_INVALID');
+  const runtimeId = normalizeRuntimeId(deriveSignerAddressSync(normalizedSeed, '1'));
   if (!runtimeId) throw new Error('RECOVERY_RUNTIME_ID_INVALID');
   return runtimeId;
 };

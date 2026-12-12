@@ -3,7 +3,7 @@ import {
   requireBoolean,
   requireBoundaryRecord,
   requireExactBoundaryKeys,
-} from '../boundary/boundary-primitives';
+} from '../boundary-validation';
 import {
   UINT256_MAX,
   INT256_MIN,

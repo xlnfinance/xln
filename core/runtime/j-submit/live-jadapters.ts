@@ -1,6 +1,49 @@
-import type { JAdapter } from '../../jurisdiction/adapter/types';
+import type { JAdapter, JAdapterConfig } from '../../jurisdiction/adapter/types';
 import type { RuntimeReplica } from '../types';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
+
+export type JAdapterHostPorts = {
+  ensureLiveJAdapter(
+    env: RuntimeReplica,
+    jurisdictionName: string,
+    options?: { allowBrowserVm?: boolean; context?: string },
+  ): Promise<JAdapter | null>;
+  createJAdapter(
+    config: JAdapterConfig,
+    options?: {
+      attempts?: number;
+      context?: string;
+      onRetry?: (attempt: number, attempts: number, error: unknown) => void;
+    },
+  ): Promise<JAdapter>;
+};
+
+let hostPorts: JAdapterHostPorts | null = null;
+
+export const installJAdapterHostPorts = (ports: JAdapterHostPorts): void => {
+  hostPorts = ports;
+};
+
+export const ensureLiveJAdapterThroughPort = async (
+  env: RuntimeReplica,
+  jurisdictionName: string,
+  options?: { allowBrowserVm?: boolean; context?: string },
+): Promise<JAdapter | null> => {
+  if (!hostPorts) throw new Error('LIVE_JADAPTER_HOST_PORT_NOT_INSTALLED');
+  return hostPorts.ensureLiveJAdapter(env, jurisdictionName, options);
+};
+
+export const createJAdapterThroughPort = async (
+  config: JAdapterConfig,
+  options?: {
+    attempts?: number;
+    context?: string;
+    onRetry?: (attempt: number, attempts: number, error: unknown) => void;
+  },
+): Promise<JAdapter> => {
+  if (!hostPorts) throw new Error('LIVE_JADAPTER_HOST_PORT_NOT_INSTALLED');
+  return hostPorts.createJAdapter(config, options);
+};
 
 const requireJurisdiction = (replica: RuntimeReplica, name: string): void => {
   if (!replica.state.jReplicas.has(name)) {

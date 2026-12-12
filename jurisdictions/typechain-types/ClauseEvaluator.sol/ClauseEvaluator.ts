@@ -40,23 +40,6 @@ export type SignedAmountStructOutput = [
 ] & { negative: boolean; magnitude: bigint };
 
 export declare namespace ClauseEvaluator {
-  export type SwapFillStruct = { give: BigNumberish; want: BigNumberish };
-
-  export type SwapFillStructOutput = [give: bigint, want: bigint] & {
-    give: bigint;
-    want: bigint;
-  };
-
-  export type ArgumentsStruct = {
-    swapFills: ClauseEvaluator.SwapFillStruct[];
-    secrets: BytesLike[];
-  };
-
-  export type ArgumentsStructOutput = [
-    swapFills: ClauseEvaluator.SwapFillStructOutput[],
-    secrets: string[]
-  ] & { swapFills: ClauseEvaluator.SwapFillStructOutput[]; secrets: string[] };
-
   export type PaymentStruct = {
     deltaIndex: BigNumberish;
     amount: SignedAmountStruct;
@@ -187,10 +170,10 @@ export interface ClauseEvaluatorInterface extends Interface {
   getFunction(
     nameOrSignature:
       | "applyBatch"
-      | "decodeArgumentsStrict"
       | "decodeTransformerArgumentListStrict"
       | "encodeBatch"
       | "maxPullDeadline"
+      | "validateArgumentsStrict"
   ): FunctionFragment;
 
   encodeFunctionData(
@@ -212,10 +195,6 @@ export interface ClauseEvaluatorInterface extends Interface {
     ]
   ): string;
   encodeFunctionData(
-    functionFragment: "decodeArgumentsStrict",
-    values: [BytesLike]
-  ): string;
-  encodeFunctionData(
     functionFragment: "decodeTransformerArgumentListStrict",
     values: [BytesLike]
   ): string;
@@ -227,12 +206,12 @@ export interface ClauseEvaluatorInterface extends Interface {
     functionFragment: "maxPullDeadline",
     values: [BytesLike]
   ): string;
+  encodeFunctionData(
+    functionFragment: "validateArgumentsStrict",
+    values: [BytesLike]
+  ): string;
 
   decodeFunctionResult(functionFragment: "applyBatch", data: BytesLike): Result;
-  decodeFunctionResult(
-    functionFragment: "decodeArgumentsStrict",
-    data: BytesLike
-  ): Result;
   decodeFunctionResult(
     functionFragment: "decodeTransformerArgumentListStrict",
     data: BytesLike
@@ -243,6 +222,10 @@ export interface ClauseEvaluatorInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "maxPullDeadline",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "validateArgumentsStrict",
     data: BytesLike
   ): Result;
 }
@@ -310,12 +293,6 @@ export interface ClauseEvaluator extends BaseContract {
     "view"
   >;
 
-  decodeArgumentsStrict: TypedContractMethod<
-    [encoded: BytesLike],
-    [ClauseEvaluator.ArgumentsStructOutput],
-    "view"
-  >;
-
   decodeTransformerArgumentListStrict: TypedContractMethod<
     [encoded: BytesLike],
     [string[]],
@@ -331,6 +308,12 @@ export interface ClauseEvaluator extends BaseContract {
   maxPullDeadline: TypedContractMethod<
     [encodedBatch: BytesLike],
     [bigint],
+    "view"
+  >;
+
+  validateArgumentsStrict: TypedContractMethod<
+    [encoded: BytesLike],
+    [void],
     "view"
   >;
 
@@ -360,13 +343,6 @@ export interface ClauseEvaluator extends BaseContract {
     "view"
   >;
   getFunction(
-    nameOrSignature: "decodeArgumentsStrict"
-  ): TypedContractMethod<
-    [encoded: BytesLike],
-    [ClauseEvaluator.ArgumentsStructOutput],
-    "view"
-  >;
-  getFunction(
     nameOrSignature: "decodeTransformerArgumentListStrict"
   ): TypedContractMethod<[encoded: BytesLike], [string[]], "view">;
   getFunction(
@@ -375,6 +351,9 @@ export interface ClauseEvaluator extends BaseContract {
   getFunction(
     nameOrSignature: "maxPullDeadline"
   ): TypedContractMethod<[encodedBatch: BytesLike], [bigint], "view">;
+  getFunction(
+    nameOrSignature: "validateArgumentsStrict"
+  ): TypedContractMethod<[encoded: BytesLike], [void], "view">;
 
   filters: {};
 }

@@ -1,11 +1,13 @@
-import { validateDisputeReferences, emptyDisputeReferences, mergeDisputeReferences, referencesThrough, type DisputeReferenceState } from '../../events/dispute/reference-state';
+import { referencesThrough, type DisputeReferenceState } from '../../../../protocol/dispute/reference-state';
 import type { JTokenInfo } from '../../types';
 import type { RuntimeReplica, RuntimeTx } from '../../../../runtime/types';
 import { enqueueRuntimeInput } from '../../../../runtime/mempool/input-queue';
 import {
-  mergeJurisdictionTokenRegistry,
   normalizeJurisdictionTokenRegistry,
 } from '../../../machine/jurisdiction-runtime/token-registry';
+import { applyWatcherJurisdictionCursor } from '../../../machine/events/watcher-cursor';
+
+export { applyWatcherJurisdictionCursor };
 import {
   getEntityCertifiedJAnchor,
   getValidatorJContiguousThroughHeight,
@@ -89,36 +91,6 @@ export const updateWatcherJurisdictionCursor = (
     runtimeTxs: [markLocalJAuthorityRuntimeTx(cursorTx)],
     entityInputs: [],
   });
-};
-
-/** Apply the durable cursor transaction while constructing an R-frame. */
-export const applyWatcherJurisdictionCursor = (
-  env: RuntimeReplica,
-  data: Extract<RuntimeTx, { type: 'advanceJWatcherCursor' }>['data'],
-): void => {
-  if (!Number.isSafeInteger(data.blockNumber) || data.blockNumber < 0) {
-    throw new Error(`J_WATCHER_CURSOR_INVALID:${String(data.blockNumber)}`);
-  }
-  const replica = requireWatcherJurisdictionReplica(
-    env,
-    data.depositoryAddress,
-    data.chainId,
-    'cursor-apply',
-  );
-  const current = replica.blockNumber ?? 0n;
-  if (typeof current !== 'bigint' || current < 0n) {
-    throw new Error(`J_WATCHER_COMMITTED_CURSOR_INVALID:${String(current)}`);
-  }
-  if (data.disputeReferences) {
-    validateDisputeReferences(data.disputeReferences, data.blockNumber);
-    replica.disputeReferences = mergeDisputeReferences(replica.disputeReferences ?? emptyDisputeReferences(), data.disputeReferences);
-  }
-  if (data.registeredTokens) {
-    replica.tokenRegistry = mergeJurisdictionTokenRegistry(replica.tokenRegistry ?? [], data.registeredTokens);
-  }
-  replica.blockNumber = current > BigInt(data.blockNumber)
-    ? current
-    : BigInt(data.blockNumber);
 };
 
 /** Build a local-authority WAL tx authenticating one TokenRegistered log against Depository metadata. */

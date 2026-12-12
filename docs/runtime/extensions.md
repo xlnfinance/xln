@@ -7,9 +7,9 @@ Extensions add products above the bilateral core. They may submit typed account/
 ## Source
 
 - [`core/extensions/cross-j/`](../../core/extensions/cross-j) - cross-j route and fill coordination.
-- [`core/orderbook/`](../../core/orderbook) - deterministic same-j matching and book state.
+- [`core/books/swap/`](../../core/books/swap) - deterministic same-j and cross-j matching and book state.
 - [`core/pathfinding/`](../../core/pathfinding) - payment graph and route selection.
-- [`core/extensions/lending.ts`](../../core/extensions/lending.ts) - lending projection pending final folder migration.
+- [`core/books/lend/`](../../core/books/lend) - pooled bank savings and credit-facility servicing book.
 
 ## Main Methods
 

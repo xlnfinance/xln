@@ -3,7 +3,7 @@ import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
   requireString,
-} from '../../../../protocol/boundary/boundary-primitives';
+} from '../../../../protocol/boundary-validation';
 import { compareStableText, deserializeTaggedJson, serializeTaggedJson } from '../../../../protocol/serialization';
 import { XLN_PROTOCOL_VERSION, type XlnProtocolVersion } from '../../../../protocol/version';
 import { isJurisdictionStackRef } from '../../../../jurisdiction/machine/jurisdiction-stack';

@@ -1,3 +1,4 @@
+import { CodedError } from '../../../protocol/errors/coded-error';
 import { assertWatchtowerSubmissionSupported } from '../submission-support';
 import type {
   EncryptedRuntimeRecoveryBundleV1,
@@ -196,7 +197,10 @@ const prepareAppointment = async (
   };
   const storedBytes = computeStoredLookupBytes(nextDoc);
   if (storedBytes > context.maxStoredBytesPerLookupKey) {
-    throw new Error(`TOWER_QUOTA_EXCEEDED: bytes=${storedBytes} max=${context.maxStoredBytesPerLookupKey}`);
+    throw new CodedError(
+      'TOWER_QUOTA_EXCEEDED',
+      `TOWER_QUOTA_EXCEEDED: bytes=${storedBytes} max=${context.maxStoredBytesPerLookupKey}`,
+    );
   }
   const unsignedReceipt: TowerReceiptV1 = {
     type: 'tower_receipt',

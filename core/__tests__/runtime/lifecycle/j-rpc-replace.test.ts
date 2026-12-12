@@ -43,7 +43,7 @@ describe('replaceJurisdictionRpc', () => {
     );
   });
 
-  test('refuses a native TRON jurisdiction instead of implying protection', async () => {
+  test('native TRON replacement requires verified full and solidity hosts and rejects missing/invalid URLs', async () => {
     const env = envWith(['http://127.0.0.1:1/rpc']);
     env.state.jReplicas.set(
       'Tron',
@@ -55,9 +55,108 @@ describe('replaceJurisdictionRpc', () => {
         watcherReceiptCommitment: 'tron-rpc-attested',
       }),
     );
-    await expect(replaceJurisdictionRpc(env, 'Tron', 'http://127.0.0.1:2')).rejects.toThrow(
-      'J_RPC_REPLACE_TRON_UNSUPPORTED:Tron',
+    await expect(replaceJurisdictionRpc(env, 'Tron', 'http://127.0.0.1:2/jsonrpc')).rejects.toThrow(
+      'J_RPC_REPLACE_TRON_HOSTS_REQUIRED:Tron',
     );
+    await expect(
+      replaceJurisdictionRpc(env, 'Tron', 'http://127.0.0.1:2/jsonrpc', {
+        tronFullHost: 'http://user:pass@127.0.0.1:8090',
+        tronSolidityHost: 'http://127.0.0.1:8091',
+      }),
+    ).rejects.toThrow('J_RPC_REPLACE_URL_INVALID');
+    expect(env.infrastructure?.trustedJurisdictionTronHosts).toBeUndefined();
+  });
+
+  test('switches live native TRON endpoints when JSON-RPC and full/solidity headers match without changing committed state', async () => {
+    const blockNumber = 42;
+    const timestampMs = 1_700_000_042_000;
+    const blockHashHex = `${blockNumber.toString(16).padStart(16, '0')}${'ab'.repeat(24)}`;
+    let fullMismatch = false;
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        if (path === '/walletsolidity/getnowblock' || path === '/wallet/getblockbynum') {
+          const hash = path === '/wallet/getblockbynum' && fullMismatch
+            ? `${blockNumber.toString(16).padStart(16, '0')}${'cd'.repeat(24)}`
+            : blockHashHex;
+          return Response.json({ blockID: hash, block_header: { raw_data: { number: blockNumber, timestamp: timestampMs } } });
+        }
+        const body = await request.json() as { id: number; method: string; params?: Array<{ data?: string; to?: string }> } | Array<{ id: number; method: string; params?: Array<{ data?: string; to?: string }> }>;
+        const handle = (entry: { id: number; method: string; params?: Array<{ data?: string; to?: string }> }) => {
+          if (entry.method === 'eth_chainId') return { jsonrpc: '2.0', id: entry.id, result: '0x2b6653dc' };
+          if (entry.method === 'eth_blockNumber') return { jsonrpc: '2.0', id: entry.id, result: `0x${blockNumber.toString(16)}` };
+          if (entry.method === 'eth_getCode') return { jsonrpc: '2.0', id: entry.id, result: '0x6001' };
+          if (entry.method === 'eth_call') {
+            const call = entry.params?.[0];
+            const data = String(call?.data || '').toLowerCase();
+            if (data === '0x0bb18d3f') return { jsonrpc: '2.0', id: entry.id, result: `0x${'0'.repeat(24)}${contracts.entityRegistry.slice(2)}` };
+            if (data === '0xa8b90116') return { jsonrpc: '2.0', id: entry.id, result: `0x${'0'.repeat(24)}${contracts.clauseEvaluator.slice(2)}` };
+            if (call?.to?.toLowerCase() === contracts.entityRegistry) {
+              return { jsonrpc: '2.0', id: entry.id, result: `0x${'0'.repeat(24)}${contracts.depository.slice(2)}` };
+            }
+            return { jsonrpc: '2.0', id: entry.id, result: `0x${'0'.repeat(64)}` };
+          }
+          if (entry.method === 'eth_getBlockReceipts') {
+            return {
+              jsonrpc: '2.0',
+              id: entry.id,
+              result: [{ contractAddress: contracts.entityRegistry, blockNumber: '0x1', status: '0x1' }],
+            };
+          }
+          if (entry.method === 'eth_getBlockByNumber') {
+            return {
+              jsonrpc: '2.0',
+              id: entry.id,
+              result: {
+                hash: `0x${blockHashHex}`,
+                number: `0x${blockNumber.toString(16)}`,
+                timestamp: `0x${Math.floor(timestampMs / 1000).toString(16)}`,
+              },
+            };
+          }
+          return { jsonrpc: '2.0', id: entry.id, error: { message: 'unsupported' } };
+        };
+        return Response.json(Array.isArray(body) ? body.map(handle) : handle(body));
+      },
+    });
+    const env = createEmptyEnv('j-rpc-replace-tron');
+    env.quietRuntimeLogs = true;
+    env.state.jReplicas.set(
+      'Tron',
+      createTestJReplica({
+        name: 'Tron',
+        chainId: 728_126_428,
+        rpcs: ['http://127.0.0.1:1/jsonrpc'],
+        contracts,
+        entityRegistryDeploymentBlock: 1,
+        watcherReceiptCommitment: 'tron-rpc-attested',
+      }),
+    );
+    const rpcUrl = `${server.url.origin}/jsonrpc`;
+    const hostUrl = server.url.origin;
+    try {
+      fullMismatch = true;
+      await expect(
+        replaceJurisdictionRpc(env, 'Tron', rpcUrl, { tronFullHost: hostUrl, tronSolidityHost: hostUrl }),
+      ).rejects.toThrow('TRON_SOLID_FULL_HEADER_MISMATCH');
+      expect(getLiveJAdapter(env, 'Tron')).toBeUndefined();
+
+      fullMismatch = false;
+      await replaceJurisdictionRpc(env, 'Tron', rpcUrl, { tronFullHost: hostUrl, tronSolidityHost: hostUrl });
+      const live = getLiveJAdapter(env, 'Tron');
+      expect(live?.mode).toBe('tron');
+      expect(live?.chainId).toBe(728_126_428);
+      expect([...(env.infrastructure?.trustedJurisdictionRpcUrls?.values() ?? [])]).toEqual([rpcUrl]);
+      expect([...(env.infrastructure?.trustedJurisdictionTronHosts?.values() ?? [])]).toEqual([
+        { tronFullHost: `${hostUrl}/`, tronSolidityHost: `${hostUrl}/` },
+      ]);
+      expect(env.state.jReplicas.get('Tron')?.rpcs).toEqual(['http://127.0.0.1:1/jsonrpc']);
+      await live?.close();
+    } finally {
+      server.stop(true);
+    }
   });
 
   test('rejects non-HTTP and credential-bearing URLs before touching live bindings', async () => {

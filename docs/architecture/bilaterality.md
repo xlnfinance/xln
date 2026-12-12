@@ -25,7 +25,7 @@ no claim of infinite capacity, zero coordination or perfect economic isolation.
 A recipient can grant bounded credit to its hub, allowing the hub to owe it
 without equal pre-funding. Collateral can secure more of the relationship.
 The recipient chooses unsecured exposure; proof, collateral and Delta Transformers
-supply distinct protections. See [RCPAN](../core/12_invariant.md).
+supply distinct protections. See [RCPAN](../core/invariant.md).
 
 ## Live replica versus financial state
 
@@ -53,5 +53,5 @@ through that rollup: the shared layer sees the J operations needed for enforceme
 Failure of a shared hub or J can affect many relationships even though their
 account proofs remain separate.
 
-The mission is [provable accounts supporting 51% of world GDP by 2050](../intro.md#mission).
+The mission is [more than 51% of active bilateral financial accounts signed and disputable by 2050](../intro.md#3-mission-mml).
 Measure actual adoption, usable recovery and production throughput separately.

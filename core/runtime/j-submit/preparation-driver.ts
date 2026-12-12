@@ -1,7 +1,9 @@
 import { authorizeEvmFeeLimits, initialEvmFeeLimits } from './evm/evm-fee-authorization';
 import { evmPayerSigner } from './evm/evm-replacement';
-import type { TronExpiryEvidence } from '../../jurisdiction/adapter/operations/tron-authority';
-import { decodeSignedTronTransaction } from '../../jurisdiction/adapter/operations/tron-transaction';
+import {
+  decodeSignedTronTransaction,
+  type TronExpiryEvidence,
+} from '../../protocol/wire/tron-transaction';
 import type { RuntimeReplica, RuntimeTx } from '../types';
 import type { JAdapter, JPreparedTransactionAcceptance, JSubmitResult } from '../../jurisdiction/adapter/types';
 import type { JTx } from '../../types/jurisdiction-runtime';

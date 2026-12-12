@@ -3,9 +3,9 @@ import {
   requireBoundaryInteger,
   requireBoundaryRecord,
   requireExactBoundaryKeys,
+  validateStorageSafeValue,
 } from '../../../../protocol/boundary-validation';
 import { decodeLocalRuntimeInput } from '../../../../runtime/decode';
-import { validateStorageSafeValue } from '../../../../protocol/boundary/boundary-primitives';
 import { MAX_NUMBERED_REGISTRATION_ENTITIES } from '../../../../runtime/registration/numbered/numbered-registration-codec';
 import { LIMITS } from '../../../../config/constants';
 import type {
@@ -266,7 +266,7 @@ function assertRequest(
       requireExactBoundaryKeys(
         input,
         ['specId', 'name', 'passphrase', 'shardInput', 'workers'],
-        [],
+        ['shardCount', 'multiplier'],
         'RADAPTER_REQUEST_BRAINVAULT_INPUT_FIELDS_INVALID',
       );
       requireBoundedSecretString(input['specId'], 512, 'RADAPTER_REQUEST_BRAINVAULT_SPEC_ID_INVALID');
@@ -278,7 +278,23 @@ function assertRequest(
         1,
       );
       const workers = requireBoundaryInteger(input['workers'], 'RADAPTER_REQUEST_BRAINVAULT_WORKERS_INVALID', 1);
-      if (shardInput > 100_000) throw new Error('RADAPTER_REQUEST_BRAINVAULT_SHARD_INPUT_INVALID');
+      if (shardInput > 1_000_000) throw new Error('RADAPTER_REQUEST_BRAINVAULT_SHARD_INPUT_INVALID');
+      if (input['shardCount'] !== undefined) {
+        const shardCount = requireBoundaryInteger(
+          input['shardCount'],
+          'RADAPTER_REQUEST_BRAINVAULT_SHARD_COUNT_INVALID',
+          1,
+        );
+        if (shardCount > 1_000_000) throw new Error('RADAPTER_REQUEST_BRAINVAULT_SHARD_COUNT_INVALID');
+      }
+      if (input['multiplier'] !== undefined) {
+        const multiplier = requireBoundaryInteger(
+          input['multiplier'],
+          'RADAPTER_REQUEST_BRAINVAULT_MULTIPLIER_INVALID',
+          1,
+        );
+        if (multiplier > 64) throw new Error('RADAPTER_REQUEST_BRAINVAULT_MULTIPLIER_INVALID');
+      }
       if (workers > 256) throw new Error('RADAPTER_REQUEST_BRAINVAULT_WORKERS_INVALID');
       break;
     }

@@ -1,6 +1,6 @@
 import { toEntityId } from '../../../protocol/identity';
+import type { DebtEntry } from '../../../types/finance/debt';
 import type { JBatch } from './';
-
 
 type DraftBatchReserveOpType =
   | 'reserveToReserve'
@@ -13,6 +13,8 @@ export interface DraftBatchReserveIssue {
   opType: DraftBatchReserveOpType;
   opIndex: number;
   failureMode: 'batchRevert';
+  /** A signed forgiveness did not identify a live outgoing debt at settlement time. */
+  unresolvedDebtIndex?: number;
   requiredAmount: bigint;
   availableAfterDebt: bigint;
   debtClaimPaid: bigint;
@@ -29,6 +31,8 @@ export interface DraftBatchReserveSimulation {
   issues: DraftBatchReserveIssue[];
   reservesByToken: Map<number, bigint>;
   outgoingDebtByToken: Map<number, bigint>;
+  /** Extra R2R runs before C2R and forgiveness, so the final net balance alone may overstate MAX. */
+  reserveToReserveCaps?: ReadonlyMap<number, bigint>;
   /**
    * Implicit flash credit still open per token (Types.BatchScratch.deficit).
    * The batch initiator may spend a token it does not hold while it owes no
@@ -42,6 +46,13 @@ export type OpenOutgoingDebtLedger = ReadonlyMap<
   number,
   ReadonlyMap<string, { status: string; remainingAmount: bigint | string | number }>
 >;
+
+type OutgoingDebt = Pick<DebtEntry,
+  'tokenId' | 'debtor' | 'creditor' | 'currentDebtIndex' | 'createdSeq' | 'status' | 'remainingAmount'
+>;
+type OutgoingDebts = ReadonlyMap<number, ReadonlyMap<string, OutgoingDebt>>;
+type DebtQueue = { head: number; slots: Map<number, OutgoingDebt>; firstForgiveness: number };
+const DEBT_ENFORCEMENT_CHUNK = 32;
 
 type DebtSweep = {
   availableAfterDebt: bigint;
@@ -59,6 +70,7 @@ type DeficitOrigin = DebtSweep & {
 type Simulation = {
   state: DraftBatchReserveSimulation;
   deficitOrigins: Map<number, DeficitOrigin>;
+  forgivenessQueues: Map<number, DebtQueue>;
 };
 
 const readAmount = (source: Map<number, bigint> | null | undefined, tokenId: number): bigint =>
@@ -93,7 +105,7 @@ function debitInitiator(
   remainingDebt: bigint,
 ): DebitOutcome {
   const reserve = readAmount(state.reservesByToken, tokenId);
-  if (reserve >= amount) {
+  if (reserve >= amount + remainingDebt) {
     writeAmount(state.reservesByToken, tokenId, reserve - amount);
     return 'spent';
   }
@@ -125,19 +137,67 @@ function spendableReserve(
   return reserve > debt ? reserve - debt : 0n;
 }
 
+/** Only a signed forgiveness needs individual slots. A sampled ledger cannot prove a full FIFO. */
+function indexForgivenessQueues(
+  entityId: string,
+  settlements: JBatch['settlements'],
+  totals: Map<number, bigint>,
+  ledger: OutgoingDebts | undefined,
+): Map<number, DebtQueue> {
+  const firstReferences = new Map<number, number>();
+  for (const settlement of settlements) {
+    for (const ref of settlement.forgiveDebts) {
+      const debtor = ref.leftIsDebtor ? settlement.leftEntity : settlement.rightEntity;
+      if (toEntityId(debtor) !== entityId) continue;
+      firstReferences.set(ref.tokenId, Math.min(ref.debtIndex, firstReferences.get(ref.tokenId) ?? Infinity));
+    }
+  }
+  const queues = new Map<number, DebtQueue>();
+  for (const [tokenId, firstForgiveness] of firstReferences) {
+    const slots = new Map<number, OutgoingDebt>();
+    let head = Infinity;
+    let total = 0n;
+    for (const debt of ledger?.get(tokenId)?.values() ?? []) {
+      if (debt.status !== 'open' || debt.tokenId !== tokenId || debt.debtor !== entityId) continue;
+      if (slots.has(debt.currentDebtIndex) || debt.remainingAmount <= 0n) continue;
+      slots.set(debt.currentDebtIndex, debt);
+      head = Math.min(head, debt.currentDebtIndex);
+      total += debt.remainingAmount;
+    }
+    if (total === totals.get(tokenId)) queues.set(tokenId, { head, slots, firstForgiveness });
+  }
+  return queues;
+}
+
+// Court.enforceDebts consumes up to Depository.DEBT_ENFORCEMENT_CHUNK slots, including holes.
+function sweepQueue(queue: DebtQueue, reserve: bigint): bigint {
+  let paid = 0n;
+  for (let steps = 0; steps < DEBT_ENFORCEMENT_CHUNK && queue.slots.size; steps++, queue.head++) {
+    const debt = queue.slots.get(queue.head);
+    if (!debt) continue;
+    const available = reserve - paid;
+    if (!available) break;
+    if (available < debt.remainingAmount) {
+      queue.slots.set(queue.head, { ...debt, remainingAmount: debt.remainingAmount - available });
+      return reserve;
+    }
+    paid += debt.remainingAmount;
+    queue.slots.delete(queue.head);
+  }
+  return paid;
+}
+
 /** Depository._enforceDebts before every reserve outflow: FIFO debt is senior. */
-function sweepOutgoingDebt(
-  reservesByToken: Map<number, bigint>,
-  outgoingDebtByToken: Map<number, bigint>,
-  tokenId: number,
-): DebtSweep {
+function sweepOutgoingDebt(simulation: Simulation, tokenId: number): DebtSweep {
+  const { reservesByToken, outgoingDebtByToken } = simulation.state;
   const reserve = readAmount(reservesByToken, tokenId);
   const debt = readAmount(outgoingDebtByToken, tokenId);
-  const paid = reserve < debt ? reserve : debt;
+  const queue = simulation.forgivenessQueues.get(tokenId);
+  const paid = queue ? sweepQueue(queue, reserve) : reserve < debt ? reserve : debt;
   writeAmount(reservesByToken, tokenId, reserve - paid);
   writeAmount(outgoingDebtByToken, tokenId, debt - paid);
   return {
-    availableAfterDebt: reserve - paid,
+    availableAfterDebt: spendableReserve(reservesByToken, outgoingDebtByToken, tokenId),
     debtClaimPaid: paid,
     remainingDebtAfterSweep: debt - paid,
   };
@@ -171,13 +231,42 @@ function spendOrRecordRevert(
   opIndex: number,
 ): boolean {
   const { state } = simulation;
-  const sweep = sweepOutgoingDebt(state.reservesByToken, state.outgoingDebtByToken, tokenId);
+  const sweep = sweepOutgoingDebt(simulation, tokenId);
   const outcome = debitInitiator(state, tokenId, amount, sweep.remainingDebtAfterSweep);
   if (outcome === 'rejected') {
     pushRevertIssue(state.issues, sweep, tokenId, opType, opIndex, amount, 0n);
     return false;
   }
   if (outcome === 'deficit') recordDeficitOrigin(simulation, tokenId, sweep, opType, opIndex, amount);
+  return true;
+}
+
+function forgiveSettlementDebts(
+  simulation: Simulation,
+  entityId: string,
+  settlements: JBatch['settlements'],
+): boolean {
+  const { state, forgivenessQueues } = simulation;
+  for (const [opIndex, settlement] of settlements.entries()) {
+    for (const { leftIsDebtor, tokenId, debtIndex, createdSeq } of settlement.forgiveDebts) {
+      if (toEntityId(leftIsDebtor ? settlement.leftEntity : settlement.rightEntity) !== entityId) continue;
+      const creditor = leftIsDebtor ? settlement.rightEntity : settlement.leftEntity;
+      const queue = forgivenessQueues.get(tokenId);
+      const debt = queue?.slots.get(debtIndex);
+      const outstanding = readAmount(state.outgoingDebtByToken, tokenId);
+      if (!settlement.sig || settlement.sig === '0x' || !queue || !debt || debt.creditor !== creditor || debt.createdSeq !== createdSeq) {
+        state.issues.push({
+          tokenId, opIndex, opType: 'settlement', failureMode: 'batchRevert', unresolvedDebtIndex: debtIndex,
+          requiredAmount: 0n, debtClaimPaid: 0n, remainingDebtAfterSweep: outstanding, unrepaidDeficit: 0n,
+          availableAfterDebt: spendableReserve(state.reservesByToken, state.outgoingDebtByToken, tokenId),
+        });
+        return false;
+      }
+      queue.slots.delete(debtIndex);
+      if (queue.head === debtIndex) queue.head++;
+      writeAmount(state.outgoingDebtByToken, tokenId, outstanding - debt.remainingAmount);
+    }
+  }
   return true;
 }
 
@@ -261,6 +350,7 @@ export function simulateDraftBatchReserveAvailability(
   currentReserves: Map<number, bigint> | null | undefined,
   batch: JBatch | null | undefined,
   outgoingDebtInput: Map<number, bigint> | null | undefined,
+  outgoingDebts?: OutgoingDebts,
 ): DraftBatchReserveSimulation {
   const startingReserves = new Map(currentReserves ?? []);
   const startingDebts = new Map(outgoingDebtInput ?? []);
@@ -271,8 +361,14 @@ export function simulateDraftBatchReserveAvailability(
     deficitByToken: new Map(),
   };
   if (!batch) return state;
-  const simulation: Simulation = { state, deficitOrigins: new Map() };
+  const rollback = (): DraftBatchReserveSimulation => ({
+    issues: state.issues, reservesByToken: startingReserves, outgoingDebtByToken: startingDebts, deficitByToken: new Map(),
+  });
   const entityId = toEntityId(entityIdInput);
+  const simulation: Simulation = {
+    state, deficitOrigins: new Map(),
+    forgivenessQueues: indexForgivenessQueues(entityId, batch.settlements, startingDebts, outgoingDebts),
+  };
   const settlementDebtSweeps = new Map<number, DebtSweep>();
 
   for (const op of batch.externalTokenToReserve) {
@@ -283,17 +379,27 @@ export function simulateDraftBatchReserveAvailability(
     if (!spendOrRecordRevert(simulation, op.tokenId, op.amount, 'reserveToReserve', index)) continue;
     if (toEntityId(op.receivingEntity) === entityId) creditInitiator(state, op.tokenId, op.amount);
   }
+  if (simulation.forgivenessQueues.size) {
+    const caps = new Map<number, bigint>();
+    for (const [tokenId, queue] of simulation.forgivenessQueues) {
+      // An extra R2R either retires the signed slot or must leave all outstanding debt covered.
+      const retiresReference = queue.firstForgiveness < queue.head + DEBT_ENFORCEMENT_CHUNK;
+      caps.set(tokenId, retiresReference ? 0n : spendableReserve(state.reservesByToken, state.outgoingDebtByToken, tokenId));
+    }
+    state.reserveToReserveCaps = caps;
+  }
   for (const op of batch.collateralToReserve) creditInitiator(state, op.tokenId, op.amount);
 
-  // Depository._enforceSettlementOutflowDebts: every outflow token is swept
-  // once, before any settlement diff is applied.
+  // R2R can retire a referenced slot. All signed forgiveness then precedes
+  // every settlement outflow sweep, even when it appears in a later settlement.
+  if (!forgiveSettlementDebts(simulation, entityId, batch.settlements)) return rollback();
   for (const settlement of batch.settlements) {
     const isLeft = toEntityId(settlement.leftEntity) === entityId;
     const isRight = toEntityId(settlement.rightEntity) === entityId;
     for (const diff of settlement.diffs) {
       const ownDiff = isLeft ? diff.leftDiff : isRight ? diff.rightDiff : 0n;
       if (ownDiff >= 0n) continue;
-      const swept = sweepOutgoingDebt(state.reservesByToken, state.outgoingDebtByToken, diff.tokenId);
+      const swept = sweepOutgoingDebt(simulation, diff.tokenId);
       const prior = settlementDebtSweeps.get(diff.tokenId);
       settlementDebtSweeps.set(diff.tokenId, {
         availableAfterDebt: swept.availableAfterDebt,
@@ -313,10 +419,5 @@ export function simulateDraftBatchReserveAvailability(
     spendOrRecordRevert(simulation, op.tokenId, op.amount, 'reserveToExternalToken', index);
   }
   finalizeImplicitFlash(simulation);
-  if (state.issues.length > 0) {
-    state.reservesByToken = startingReserves;
-    state.outgoingDebtByToken = startingDebts;
-    state.deficitByToken = new Map();
-  }
-  return state;
+  return state.issues.length > 0 ? rollback() : state;
 }

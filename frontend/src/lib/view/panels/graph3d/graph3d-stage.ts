@@ -20,8 +20,8 @@ export function stageUnit(positions: readonly THREE.Vector3[]): number {
 /** Presentation entity label scale (the dock default is 2). */
 export const stageLabelScale = (unit: number): number => 3 * unit;
 
-/** Presentation bar thickness multiplier over the renderer's 0.2 base radius. */
-export const stageBarRadiusScale = (unit: number): number => 6.5 * unit;
+/** Presentation bar thickness multiplier over the renderer's 0.2 base radius (slim precision rods). */
+export const stageBarRadiusScale = (unit: number): number => 3.0 * unit;
 
 /** Presentation packet radius multiplier over the motion style radius. */
 export const stagePacketScale = (unit: number): number => 1.9 * unit;

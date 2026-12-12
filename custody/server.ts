@@ -914,11 +914,10 @@ const server = Bun.serve({
     try {
       if (payouts && (pathname === '/api/payout' || pathname === '/api/payout/quote')) {
         const input = await req.json();
-        return json(
-          pathname === '/api/payout/quote'
-            ? await payouts.quote(session.userId, input)
-            : payouts.confirm(session.userId, input?.id),
-        );
+        if (pathname === '/api/payout/quote') return json(await payouts.quote(session.userId, input));
+        const result = payouts.confirm(session.userId, input?.id);
+        if (result.status === 'reserved' && networkTimer) void syncNative();
+        return json(result);
       }
       if (!simulation && (pathname === '/api/delivery/quote' || pathname === '/api/delivery')) {
         const input = await req.json();

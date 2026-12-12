@@ -234,7 +234,7 @@ The earlier `0b25d54ca` checkpoint failed the English-source gate. At
 `1d39fe8e6`, `bun run check` passed, frozen core was unchanged, and the canonical
 Chromium catalog recorded 138/138 targets with zero skips through catalog runs
 and focused reruns. The final rebuilt ScenarioPlayer regression also passed.
-See [the implementation handoff](jea-continuation.md) and its committed evidence.
+See committed E2E evidence in [evidence/jea-20260930/e2e.json](evidence/jea-20260930/e2e.json).
 The earlier manual localhost `/app` `effect_orphan` observation remains a separate,
 untriaged development observation; it was not reported by those isolated builds.
 These results do not close the XLNC exit-capacity or device-resource gates.

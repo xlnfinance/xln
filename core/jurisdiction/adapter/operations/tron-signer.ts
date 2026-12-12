@@ -3,7 +3,7 @@ import { ethers } from 'ethers';
 import type { TronWeb, Types } from 'tronweb';
 import { safeStringify } from '../../../protocol/serialization';
 import { broadcastTronTransaction, encodeSignedTronTransaction } from './tron-broadcast';
-import { TRON_MAX_FEE_LIMIT_SUN } from './tron-transaction';
+import { TRON_MAX_FEE_LIMIT_SUN } from '../../../protocol/wire/tron-transaction';
 
 type TronWebConstructor = typeof import('tronweb')['TronWeb'];
 type TronTransferTransaction = Awaited<

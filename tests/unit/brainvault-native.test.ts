@@ -5,7 +5,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { deriveBrainVaultNative } from '../../brainvault/src/native/index';
-import { BRAINVAULT_V1_SPEC_ID } from '../../brainvault/src/core/primitives/spec';
+import {
+  BRAINVAULT_V1,
+  BRAINVAULT_V1_CUSTOM_ALG_ID,
+  BRAINVAULT_V1_SPEC_ID,
+  combineShardsWithParams,
+  createShardSalt,
+  deriveKey,
+  deriveShardWithParams,
+  entropyToMnemonic,
+  factorForShardCount,
+} from '../../brainvault/src/core/index';
 import { validateRuntimeAdapterWireMessage } from '../../core/node/api/runtime-adapter/wire-schema';
 import { createBrainVaultOwnerController } from '../../core/node/api/server/ownership/brainvault';
 import type { EntityReplica, RuntimeInput, RuntimeReplica } from '../../core/runtime/types';
@@ -45,6 +55,42 @@ test('isolated native workers reproduce the frozen multi-shard wallet', async ()
   expect(result.shardCount).toBe(10);
   expect(result.workers).toBe(2);
   expect(result.ethereumAddress).toBe('0xD42C021b40B4ab21Bffdb58837D76734dd9CC66D');
+}, 30_000);
+
+test('native backend supports exact 2-shard count and V1 custom memory multiplier with core parity', async () => {
+  const twoShardNative = await deriveBrainVaultNative({
+    name: 'alice',
+    passphrase: 'secret123456',
+    shardInput: 1,
+    shardCount: 2,
+    workers: 2,
+  });
+  expect(twoShardNative.shardCount).toBe(2);
+  const s0 = await deriveShardWithParams('secret123456', await createShardSalt('alice', 0, 2));
+  const s1 = await deriveShardWithParams('secret123456', await createShardSalt('alice', 1, 2));
+  const root2 = await combineShardsWithParams([s0, s1], factorForShardCount(2));
+  const oracle2 = await entropyToMnemonic(await deriveKey(root2, 'bip39/entropy/v1.0', 32));
+  expect(twoShardNative.mnemonic24).toBe(oracle2);
+
+  const multNative = await deriveBrainVaultNative({
+    name: 'alice',
+    passphrase: 'secret123456',
+    shardInput: 1,
+    shardCount: 1,
+    multiplier: 2,
+    workers: 1,
+  });
+  expect(multNative.shardCount).toBe(1);
+  expect(multNative.multiplier).toBe(2);
+  const shardMemoryKb = BRAINVAULT_V1.SHARD_MEMORY_KB * 2;
+  const sm = await deriveShardWithParams(
+    'secret123456',
+    await createShardSalt('alice', 0, 1, BRAINVAULT_V1_CUSTOM_ALG_ID),
+    { algId: BRAINVAULT_V1_CUSTOM_ALG_ID, shardMemoryKb },
+  );
+  const rootM = await combineShardsWithParams([sm], 1, { algId: BRAINVAULT_V1_CUSTOM_ALG_ID, shardMemoryKb });
+  const oracleM = await entropyToMnemonic(await deriveKey(rootM, 'bip39/entropy/v1.0', 32));
+  expect(multNative.mnemonic24).toBe(oracleM);
 }, 30_000);
 
 test('native derivation rejects a worker built for another BrainVault spec', async () => {
@@ -181,6 +227,58 @@ test('radapter accepts exact BrainVault messages and rejects secret-bearing drif
       },
     }),
   ).toThrow('RADAPTER_REQUEST_BRAINVAULT_PASSPHRASE_INVALID');
+
+  expect(
+    validateRuntimeAdapterWireMessage({
+      v: XLN_PROTOCOL_VERSION,
+      id: 'derive-million-custom',
+      op: 'brainvault-derive',
+      jobId: 'brainvault-4',
+      input: {
+        specId: BRAINVAULT_V1_SPEC_ID,
+        name: 'alice',
+        passphrase: 'secret123456',
+        shardInput: 1_000_000,
+        shardCount: 1_000_000,
+        multiplier: 64,
+        workers: 8,
+      },
+    }),
+  ).toMatchObject({ op: 'brainvault-derive' });
+
+  expect(() =>
+    validateRuntimeAdapterWireMessage({
+      v: XLN_PROTOCOL_VERSION,
+      id: 'derive-over-million',
+      op: 'brainvault-derive',
+      jobId: 'brainvault-5',
+      input: {
+        specId: BRAINVAULT_V1_SPEC_ID,
+        name: 'alice',
+        passphrase: 'secret123456',
+        shardInput: 1,
+        shardCount: 1_000_001,
+        workers: 1,
+      },
+    }),
+  ).toThrow('RADAPTER_REQUEST_BRAINVAULT_SHARD_COUNT_INVALID');
+
+  expect(() =>
+    validateRuntimeAdapterWireMessage({
+      v: XLN_PROTOCOL_VERSION,
+      id: 'derive-over-mult',
+      op: 'brainvault-derive',
+      jobId: 'brainvault-6',
+      input: {
+        specId: BRAINVAULT_V1_SPEC_ID,
+        name: 'alice',
+        passphrase: 'secret123456',
+        shardInput: 1,
+        multiplier: 65,
+        workers: 1,
+      },
+    }),
+  ).toThrow('RADAPTER_REQUEST_BRAINVAULT_MULTIPLIER_INVALID');
 });
 
 const makeOwnerEnv = (): RuntimeReplica =>

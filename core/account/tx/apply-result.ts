@@ -140,6 +140,15 @@ export const accountTxHtlcLockCapacityRejected = (
     events,
   );
 
+export const accountTxDisputeGasBudgetRejected = (
+  message: string,
+  events: readonly string[],
+): ApplyAccountTxRejected =>
+  accountTxRejected(
+    { kind: 'dispute_gas_budget_exceeded', code: ACCOUNT_TX_REJECTION_CODES.disputeGasBudgetExceeded, message },
+    events,
+  );
+
 export const withAccountTxCandidateEffects = (
   result: ApplyAccountTxResult,
   candidateEffects: AccountOutput[],

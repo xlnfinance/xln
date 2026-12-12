@@ -96,18 +96,33 @@ const sameSourceRuntimeFrame = (
     sourceFrame.timestamp === targetFrame.timestamp;
 };
 
+const requireIndexedInput = (
+  inputs: readonly RoutedEntityInput[],
+  index: number,
+): RoutedEntityInput => {
+  const input = inputs[index];
+  if (!input) throw new Error(`CROSS_J_INPUT_INDEX_OUT_OF_RANGE:${index}`);
+  return input;
+};
+
 const targetsDistinctSiblingEntities = (
   inputs: readonly RoutedEntityInput[],
   leftIndex: number,
   rightIndex: number,
-): boolean => normalizeEntityKey(inputs[leftIndex]!.entityId) !==
-  normalizeEntityKey(inputs[rightIndex]!.entityId);
+): boolean => normalizeEntityKey(requireIndexedInput(inputs, leftIndex).entityId) !==
+  normalizeEntityKey(requireIndexedInput(inputs, rightIndex).entityId);
+
+type CrossJPullWithBinding = Extract<AccountTx, { type: 'cross_pull_lock' }> & {
+  data: Extract<AccountTx, { type: 'cross_pull_lock' }>['data'] & {
+    crossJurisdiction: NonNullable<Extract<AccountTx, { type: 'cross_pull_lock' }>['data']['crossJurisdiction']>;
+  };
+};
 
 const crossPulls = (
   accountTxs: readonly AccountTx[],
   leg: 'source' | 'target',
-): Array<Extract<AccountTx, { type: 'cross_pull_lock' }>> =>
-  accountTxs.filter((tx): tx is Extract<AccountTx, { type: 'cross_pull_lock' }> =>
+): CrossJPullWithBinding[] =>
+  accountTxs.filter((tx): tx is CrossJPullWithBinding =>
     tx.type === 'cross_pull_lock' && tx.data.crossJurisdiction?.leg === leg);
 
 type CrossJCloseTx = Extract<AccountTx, { type: 'cross_pull_close' }>;
@@ -146,7 +161,7 @@ const sourceAdmissionResolved = (accountInput: AccountInput): boolean => {
   if (!proposal) return false;
   const pulls = crossPulls(proposal.frame.accountTxs, 'source');
   if (pulls.length === 0) return false;
-  const bindings = pulls.map(pull => pull.data.crossJurisdiction!);
+  const bindings = pulls.map(pull => pull.data.crossJurisdiction);
   const routeKeys = bindings.map(binding => admissionKey(binding.orderId, binding.routeHash));
   if (new Set(routeKeys).size !== routeKeys.length) return false;
   return bindings.every(binding => proposal.frame.accountTxs.some(tx =>
@@ -192,7 +207,7 @@ const targetProposalResolved = (accountInput: AccountInput): boolean => {
   if (!proposal) return false;
   const pulls = crossPulls(proposal.frame.accountTxs, 'target');
   if (pulls.length === 0) return false;
-  const bindings = pulls.map(pull => pull.data.crossJurisdiction!);
+  const bindings = pulls.map(pull => pull.data.crossJurisdiction);
   const routeKeys = bindings.map(binding => admissionKey(binding.orderId, binding.routeHash));
   return new Set(routeKeys).size === routeKeys.length;
 };
@@ -216,8 +231,8 @@ const pairedPullListsMatch = (
       const targetBinding = targetPull.data.crossJurisdiction;
       return targetBinding && admissionKey(targetBinding.orderId, targetBinding.routeHash) === key;
     });
-    if (matchingTargets.length !== 1) return false;
-    const targetPull = matchingTargets[0]!;
+    const [targetPull, ...extraTargets] = matchingTargets;
+    if (!targetPull || extraTargets.length > 0) return false;
     const targetBinding = targetPull.data.crossJurisdiction;
     const targetRoute = routeForCrossJPull(targetPull);
     if (!targetBinding || !targetRoute) return false;
@@ -243,8 +258,8 @@ const pairedCloseListsMatch = (
     const key = crossCloseKey(sourceClose);
     const matchingTargets = targetCloses.filter(targetClose =>
       crossCloseKey(targetClose) === key);
-    if (matchingTargets.length !== 1) return false;
-    const targetClose = matchingTargets[0]!;
+    const [targetClose, ...extraCloses] = matchingTargets;
+    if (!targetClose || extraCloses.length > 0) return false;
     if (
       sourceClose.data.pullId !== sourceClose.data.proof.sourcePullId ||
       targetClose.data.pullId !== targetClose.data.proof.targetPullId
@@ -372,8 +387,8 @@ const buildCrossJProposalFrameCandidate = (
   ) return null;
   const routeKeys = [
     ...[...sourcePulls, ...targetPulls].map(pull => `open\u0000${admissionKey(
-      pull.data.crossJurisdiction!.orderId,
-      pull.data.crossJurisdiction!.routeHash,
+      pull.data.crossJurisdiction.orderId,
+      pull.data.crossJurisdiction.routeHash,
     )}`),
     ...[...sourceCloses, ...targetCloses].map(crossCloseKey),
   ];
@@ -410,13 +425,15 @@ const buildCrossJAckFrameCandidate = (
   const ack = accountInputAck(accountInput);
   if (!ack) return null;
   const account = findReplicaAccount(env, input, accountInput.fromEntityId);
-  const frameMatchesAck = (frame: NonNullable<typeof account>['currentFrame'] | undefined): boolean =>
-    frame?.height === ack.height &&
+  if (!account) return null;
+  const frameMatchesAck = (frame: AccountFrame | undefined): frame is AccountFrame =>
+    frame !== undefined &&
+    frame.height === ack.height &&
     String(frame.stateHash || '').toLowerCase() === String(ack.frameHash || '').toLowerCase();
-  const frame = frameMatchesAck(account?.pendingFrame)
-    ? account!.pendingFrame!
-    : frameMatchesAck(account?.currentFrame)
-      ? account!.currentFrame
+  const frame = frameMatchesAck(account.pendingFrame)
+    ? account.pendingFrame
+    : frameMatchesAck(account.currentFrame)
+      ? account.currentFrame
       : null;
   if (!frame) return null;
   const sourcePulls = crossPulls(frame.accountTxs, 'source');
@@ -431,8 +448,8 @@ const buildCrossJAckFrameCandidate = (
   ) return null;
   const routeKeys = [
     ...[...sourcePulls, ...targetPulls].map(pull => `open\u0000${admissionKey(
-      pull.data.crossJurisdiction!.orderId,
-      pull.data.crossJurisdiction!.routeHash,
+      pull.data.crossJurisdiction.orderId,
+      pull.data.crossJurisdiction.routeHash,
     )}`),
     ...[...sourceCloses, ...targetCloses].map(crossCloseKey),
   ];
@@ -482,19 +499,23 @@ export const selectPotentialCrossJAccountInputPairs = (
     leftIndex: number,
     requireSameSourceRuntimeFrame: boolean,
   ): CrossJAdmissionFrameCandidate[] =>
-    candidates.filter((right, rightIndex) =>
-      rightIndex > leftIndex &&
-      right.inputIndex !== left.inputIndex &&
-      !pairedInputs.has(right.inputIndex) &&
-      targetsDistinctSiblingEntities(inputs, left.inputIndex, right.inputIndex) &&
-      normalizeRuntimeId(inputs[right.inputIndex]!.runtimeId) ===
-        normalizeRuntimeId(inputs[left.inputIndex]!.runtimeId) &&
+    candidates.filter((right, rightIndex) => {
+      if (
+        rightIndex <= leftIndex ||
+        right.inputIndex === left.inputIndex ||
+        pairedInputs.has(right.inputIndex) ||
+        !targetsDistinctSiblingEntities(inputs, left.inputIndex, right.inputIndex)
+      ) return false;
+      const leftInput = requireIndexedInput(inputs, left.inputIndex);
+      const rightInput = requireIndexedInput(inputs, right.inputIndex);
+      return normalizeRuntimeId(rightInput.runtimeId) === normalizeRuntimeId(leftInput.runtimeId) &&
         (requireSameSourceRuntimeFrame
-          ? sameSourceRuntimeFrame(inputs[right.inputIndex]!, inputs[left.inputIndex]!)
+          ? sameSourceRuntimeFrame(rightInput, leftInput)
           : options.allowDifferentSourceRuntimeFrames === true ||
-            sameSourceRuntimeFrame(inputs[right.inputIndex]!, inputs[left.inputIndex]!)) &&
-      admissionOriginKey(inputs[right.inputIndex]!) === admissionOriginKey(inputs[left.inputIndex]!) &&
-      admissionFramesMatch(left, right));
+            sameSourceRuntimeFrame(rightInput, leftInput)) &&
+        admissionOriginKey(rightInput) === admissionOriginKey(leftInput) &&
+        admissionFramesMatch(left, right);
+    });
 
   // Two passes, same-source-frame first.
   //
@@ -516,12 +537,10 @@ export const selectPotentialCrossJAccountInputPairs = (
   // are claimed, which is what keeps two sequential cohorts in separate
   // envelopes instead of cross-linking them under one misleading pairKey.
   for (const requireSameSourceRuntimeFrame of [true, false]) {
-    for (let leftIndex = 0; leftIndex < candidates.length; leftIndex += 1) {
-      const left = candidates[leftIndex]!;
+    for (const [leftIndex, left] of candidates.entries()) {
       if (pairedInputs.has(left.inputIndex)) continue;
-      const matches = matchesForLeft(left, leftIndex, requireSameSourceRuntimeFrame);
-      if (matches.length !== 1) continue;
-      const right = matches[0]!;
+      const [right, ...extraMatches] = matchesForLeft(left, leftIndex, requireSameSourceRuntimeFrame);
+      if (!right || extraMatches.length > 0) continue;
       pairedInputs.add(left.inputIndex);
       pairedInputs.add(right.inputIndex);
       pairs.push({
@@ -531,25 +550,30 @@ export const selectPotentialCrossJAccountInputPairs = (
       });
     }
   }
-  if (pairs.length === 0 && inputs.length === 2) {
-    const cohort = inputs[0]?.atomicCrossJurisdictionPair;
-    const sameAckCohort = cohort?.phase === 'ack' && inputs.every(input =>
+  const firstInput = inputs[0];
+  if (pairs.length === 0 && inputs.length === 2 && firstInput) {
+    const cohort = firstInput.atomicCrossJurisdictionPair;
+    if (cohort?.phase === 'ack' && inputs.every(input =>
       input.atomicCrossJurisdictionPair?.phase === 'ack' &&
       input.atomicCrossJurisdictionPair.pairKey === cohort.pairKey &&
-      sameSourceRuntimeFrame(inputs[0]!, input));
-    const ackIndexes = sameAckCohort ? inputs.flatMap((input, inputIndex) =>
-      effectiveAccountInputs(input).some(accountInput => Boolean(accountInputAck(accountInput)))
-        ? [inputIndex]
-        : []) : [];
-    if (
-      ackIndexes.length === 2 &&
-      targetsDistinctSiblingEntities(inputs, ackIndexes[0]!, ackIndexes[1]!)
-    ) {
-      pairs.push({
-        pairKey: cohort!.pairKey,
-        sourceInputIndex: ackIndexes[0]!,
-        targetInputIndex: ackIndexes[1]!,
-      });
+      sameSourceRuntimeFrame(firstInput, input))) {
+      const ackIndexes = inputs.flatMap((input, inputIndex) =>
+        effectiveAccountInputs(input).some(accountInput => Boolean(accountInputAck(accountInput)))
+          ? [inputIndex]
+          : []);
+      const [firstAckIndex, secondAckIndex, ...extraAcks] = ackIndexes;
+      if (
+        firstAckIndex !== undefined &&
+        secondAckIndex !== undefined &&
+        extraAcks.length === 0 &&
+        targetsDistinctSiblingEntities(inputs, firstAckIndex, secondAckIndex)
+      ) {
+        pairs.push({
+          pairKey: cohort.pairKey,
+          sourceInputIndex: firstAckIndex,
+          targetInputIndex: secondAckIndex,
+        });
+      }
     }
   }
   return pairs;
@@ -629,7 +653,7 @@ const groupUncommittedCrossJCandidates = (
   const byCohort = new Map<string, CrossJAdmissionFrameCandidate[]>();
   const counts = new Map<number, number>();
   for (const candidate of uncommitted) {
-    const input = inputs[candidate.inputIndex]!;
+    const input = requireIndexedInput(inputs, candidate.inputIndex);
     const key = crossJAdmissionCohortKey(input, candidate.phase, candidate.pairKey);
     const group = byCohort.get(key) ?? [];
     group.push(candidate);
@@ -858,8 +882,8 @@ const openingPairAuthorizationFailure = (
   const sharedHashFailure = openingSharedHashMaterialFailure(env, group);
   if (sharedHashFailure) return sharedHashFailure;
 
-  const left = group[0]!;
-  const right = group[1]!;
+  const [left, right] = group;
+  if (!left || !right) return `opening-cohort-size:${group.length}`;
   // Walk both orientations so dual-pull mirrored frames authorize every
   // sourcePull, not only those that happen to sit on a uni-directional leg.
   for (const [sourceCandidate, targetCandidate] of [
@@ -903,8 +927,8 @@ const pairMatchFailure = (
   source: CrossJAdmissionFrameCandidate,
   target: CrossJAdmissionFrameCandidate,
 ): string | null => {
-  const sourceInput = inputs[source.inputIndex]!;
-  const targetInput = inputs[target.inputIndex]!;
+  const sourceInput = requireIndexedInput(inputs, source.inputIndex);
+  const targetInput = requireIndexedInput(inputs, target.inputIndex);
   if (!targetsDistinctSiblingEntities(inputs, source.inputIndex, target.inputIndex)) {
     return 'legs-target-same-entity';
   }
@@ -941,31 +965,35 @@ const matchCrossJCandidateGroups = (
       continue;
     }
     const [source, target] = [...group].sort((left, right) => left.inputIndex - right.inputIndex);
-    const matchFailure = pairMatchFailure(env, group, inputs, source!, target!);
+    if (!source || !target) {
+      rejectGroup(groupIndexes, `cohort-size:${group.length}`);
+      continue;
+    }
+    const matchFailure = pairMatchFailure(env, group, inputs, source, target);
     if (matchFailure) {
       rejectGroup(groupIndexes, matchFailure);
       continue;
     }
-    const sourceInput = inputs[source!.inputIndex]!;
-    const targetInput = inputs[target!.inputIndex]!;
+    const sourceInput = requireIndexedInput(inputs, source.inputIndex);
+    const targetInput = requireIndexedInput(inputs, target.inputIndex);
     pairs.push({
-      pairKey: source!.pairKey,
-      phase: source!.phase,
-      sourceInputIndex: source!.inputIndex,
-      targetInputIndex: target!.inputIndex,
+      pairKey: source.pairKey,
+      phase: source.phase,
+      sourceInputIndex: source.inputIndex,
+      targetInputIndex: target.inputIndex,
       sourceAccountFrame: {
         entityId: sourceInput.entityId,
         signerId: sourceInput.signerId,
-        counterpartyEntityId: source!.accountInput.fromEntityId,
-        height: source!.frame.height,
-        stateHash: source!.frame.stateHash,
+        counterpartyEntityId: source.accountInput.fromEntityId,
+        height: source.frame.height,
+        stateHash: source.frame.stateHash,
       },
       targetAccountFrame: {
         entityId: targetInput.entityId,
         signerId: targetInput.signerId,
-        counterpartyEntityId: target!.accountInput.fromEntityId,
-        height: target!.frame.height,
-        stateHash: target!.frame.stateHash,
+        counterpartyEntityId: target.accountInput.fromEntityId,
+        height: target.frame.height,
+        stateHash: target.frame.stateHash,
       },
     });
   }
@@ -1250,7 +1278,8 @@ export const registerEntityRuntimeHintWithDeps = (
   const normalizedRuntimeId = normalizeRuntimeId(runtimeId);
   if (!normalizedRuntimeId) return;
   const state = deps.ensureRuntimeInfrastructure(env);
-  const hints = state.entityRuntimeHints!;
+  const hints = state.entityRuntimeHints ?? new Map();
+  state.entityRuntimeHints = hints;
   hints.set(normalizeEntityKey(entityId), {
     runtimeId: normalizedRuntimeId,
     seenAt: runtimeRoutingTimestamp(env),
@@ -1650,12 +1679,13 @@ const assertAtomicCrossJEnvelope = (
     }),
   );
   if (!hasCrossJProposal && !atomicPair) return;
-  const pairs = selectPotentialCrossJAccountInputPairs(inputs);
+  const [solePair, ...extraPairs] = selectPotentialCrossJAccountInputPairs(inputs);
   const exactPair = atomicPair !== undefined &&
     inputs.length === 2 &&
-    pairs.length === 1 &&
-    pairs[0]!.pairKey === atomicPair.pairKey &&
-    new Set([pairs[0]!.sourceInputIndex, pairs[0]!.targetInputIndex]).size === 2;
+    solePair !== undefined &&
+    extraPairs.length === 0 &&
+    solePair.pairKey === atomicPair.pairKey &&
+    new Set([solePair.sourceInputIndex, solePair.targetInputIndex]).size === 2;
   if (!exactPair) throw new Error('INBOUND_CROSS_J_ATOMIC_ENVELOPE_INVALID');
 };
 

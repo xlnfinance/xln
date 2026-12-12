@@ -2,6 +2,10 @@
 // Composes the underscore with ElevenLabs Music and mixes it under the narration.
 //
 //   bun design/film/tools/score.mjs --lang en      -> dist/<lang>/mix.wav
+//   bun design/film/tools/score.mjs --cut remake --lang en   -> dist/remake-en/mix.wav
+//
+// A script may carry its own `score`: { style, cues: [{ name, from, prompt, lift? }] }; each prompt is
+// prefixed by the style. When dist holds sfx.wav (tools/sfx.mjs --stem 1), it is laid in with the voice.
 //
 // render.mjs uses mix.wav when it exists; build.mjs deletes it whenever the narration changes, so a
 // mix can never play against a timeline it was not made for. Cues are cached by prompt and length:
@@ -106,24 +110,26 @@ const loudness = (inputs, filter) => {
 
 const main = async () => {
   const lang = option('lang', 'en');
-  const out = join(FILM, 'dist', lang);
+  const cut = option('cut');
+  const out = join(FILM, 'dist', cut ? `${cut}-${lang}` : lang);
   const film = JSON.parse(readFileSync(join(out, 'film.json'), 'utf8'));
+  const cueList = film.score ? film.score.cues.map(cue => ({ ...cue, prompt: `${film.score.style} ${cue.prompt}` })) : CUES;
   /** A cue starts at a chapter (`'3'`) or at one beat inside it (`'4.9'`). */
   const startOf = id => (film.chapters.find(chapter => chapter.id === id) ?? film.beats[id])?.start ?? fail(`no chapter or beat ${id}`);
   const dir = join(FILM, 'dist', 'score');
   mkdirSync(dir, { recursive: true });
 
   const cues = [];
-  for (const [index, act] of CUES.entries()) {
+  for (const [index, act] of cueList.entries()) {
     const start = index === 0 ? 0 : startOf(act.from) - OVERLAP / 2;
-    const end = index === CUES.length - 1 ? film.duration : startOf(CUES[index + 1].from) + OVERLAP / 2;
+    const end = index === cueList.length - 1 ? film.duration : startOf(cueList[index + 1].from) + OVERLAP / 2;
     const seconds = Math.ceil(end - start);
     // Neighbours cross-fade at equal power; the film itself opens quickly and lets the last chord ring.
     const fadeIn = index === 0 ? EDGE_FADE : OVERLAP;
-    const fadeOut = index === CUES.length - 1 ? EDGE_FADE : OVERLAP;
+    const fadeOut = index === cueList.length - 1 ? EDGE_FADE : OVERLAP;
     // A generated piece starts and ends softly. Only the film's own first and last seconds want
     // that: every other join is cut from the middle of the music, so no join dips to silence.
-    const skip = index === 0 ? 0 : index === CUES.length - 1 ? SPARE : SPARE / 2;
+    const skip = index === 0 ? 0 : index === cueList.length - 1 ? SPARE : SPARE / 2;
     const path = await compose(act, Math.ceil((seconds + SPARE) / LENGTH_STEP) * LENGTH_STEP, dir);
     // Every movement is brought to one loudness first: a sparse piano piece is quieter than an
     // arpeggio as generated, and would otherwise vanish under the narration.
@@ -147,14 +153,17 @@ const main = async () => {
   console.log(`narration ${voiceLufs} LUFS, score ${musicLufs} LUFS, score gain ${gain.toFixed(1)} dB`);
 
   const v = cues.length;
+  const sfx = join(out, 'sfx.wav');
+  const withSfx = existsSync(sfx);
   execFileSync(
     'ffmpeg',
-    ['-y', '-loglevel', 'error', ...cueInputs, '-i', voice, '-filter_complex',
+    ['-y', '-loglevel', 'error', ...cueInputs, '-i', voice, ...(withSfx ? ['-i', sfx] : []), '-filter_complex',
       `${bus},volume=${gain.toFixed(2)}dB[music];` +
         `[${v}:a]aformat=channel_layouts=stereo,asplit=2[say][key];` +
         // The score steps back while the narrator speaks and returns in the pauses.
         `[music][key]sidechaincompress=threshold=0.015:ratio=5:attack=30:release=600[ducked];` +
-        `[say][ducked]amix=inputs=2:normalize=0:duration=first,volume=${(TARGET_LUFS - voiceLufs).toFixed(2)}dB,alimiter=limit=0.84:level=false[out]`,
+        (withSfx ? `[${v + 1}:a]aformat=channel_layouts=stereo[fx];` : '') +
+        `[say][ducked]${withSfx ? '[fx]' : ''}amix=inputs=${withSfx ? 3 : 2}:normalize=0:duration=first,volume=${(TARGET_LUFS - voiceLufs).toFixed(2)}dB,alimiter=limit=0.84:level=false[out]`,
       '-map', '[out]', '-ar', '48000', join(out, 'mix.wav')],
     { stdio: 'inherit' },
   );

@@ -431,6 +431,7 @@ type EntityTxPayload =
       type: 'e2r';
       data: {
         contractAddress: string;
+        targetEntityId?: string;
         tokenType?: number;
         externalTokenId?: bigint;
         internalTokenId?: number;

@@ -83,6 +83,7 @@ export type DisputeWatchOptions = {
   allowedRpcUrls?: string[];
   maxBlockRange?: number;
   maxBackfillBlocks?: number;
+  backfillOverflowPolicy?: 'fail' | 'advance-to-retained';
   confirmations?: number;
   rpcTimeoutMs?: number;
   maxLogsPerChunk?: number;
@@ -99,6 +100,7 @@ export type DisputeWatchResult = {
   notificationsFailed: number;
   notificationsDropped: number;
   errors: number;
+  backfillGapsSkipped?: number;
 };
 
 const parseDisputeStarted = (
@@ -322,10 +324,20 @@ export const runDisputeWatchSweep = async (
       const requestedFrom = storedCursor !== null ? storedCursor + 1 : safeHead - maxBlockRange;
       const retainedFrom = Math.max(0, safeHead - maxBackfill);
       if (storedCursor !== null && requestedFrom < retainedFrom) {
-        throw new Error(
-          `WATCHTOWER_DISPUTE_BACKFILL_LIMIT_EXCEEDED:` +
-          `${target.chainId}:${target.depositoryAddress}:${requestedFrom}:${retainedFrom}`,
-        );
+        if (options?.backfillOverflowPolicy !== 'advance-to-retained') {
+          throw new Error(
+            `WATCHTOWER_DISPUTE_BACKFILL_LIMIT_EXCEEDED:` +
+            `${target.chainId}:${target.depositoryAddress}:${requestedFrom}:${retainedFrom}`,
+          );
+        }
+        counts.backfillGapsSkipped = (counts.backfillGapsSkipped ?? 0) + 1;
+        disputeWatchLog.warn('target.backfill_gap_skipped', {
+          chainId: target.chainId,
+          depositoryAddress: target.depositoryAddress,
+          skippedFromBlock: requestedFrom,
+          skippedToBlock: retainedFrom - 1,
+          safeHead,
+        });
       }
       const flooredFrom = Math.max(0, requestedFrom, retainedFrom);
       if (flooredFrom > safeHead) continue;

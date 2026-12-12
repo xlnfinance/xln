@@ -177,8 +177,8 @@ export const createHubSpawner =
     child.proc = proc;
     if (!proc.pid) throw new Error(`${child.name}_SPAWN_FAILED_NO_PID`);
     attachManagedChildFatalIpc(proc, report => deps.persistManagedChildFatalReport(child, report));
-    await deps.managedRuntimeLeases.writeLease(spec, proc.pid, child.startedAt ?? Date.now());
     attachHubProcess(child, proc, spec, deps);
+    await deps.managedRuntimeLeases.writeLease(spec, proc.pid, child.startedAt ?? Date.now());
     await writeInheritedChildSecrets(proc, {
       runtimeSeed: child.seed,
       radapterAuthSeed: child.authSeed,

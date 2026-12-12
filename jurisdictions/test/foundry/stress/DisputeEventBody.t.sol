@@ -142,4 +142,30 @@ contract DisputeEventBodyTest is XlnFixture {
     }
   }
 
+  function test_watchtowerCounterDisputePostTWithoutPreTCounterPreservesSig() public {
+    ProofBody memory initial = _body(0);
+    ProofBody memory newer = _body(1);
+    _start(initial);
+    bool proposer = entity[0] < entity[1];
+    bytes32 newerHash = keccak256(abi.encode(newer));
+    FinalDisputeProof memory params = FinalDisputeProof(
+      entity[0], 1, 3, proposer, keccak256(abi.encode(initial)), newer, "", "",
+      _hanko(0, XlnHanko.disputeProofHash(
+        address(dep), XlnHanko.accountKey(entity[0], entity[1]), 3, proposer, newerHash, newer.watchSeed
+      )),
+      entity[0] < entity[1], false
+    );
+    bytes memory owner = _hanko(1, dep.computeWatchtowerCounterDisputeHash(
+      address(this), entity[1], entity[0], 3, newerHash, 10, 1
+    ));
+
+    // Skip pre-T registration and arrive directly at T (disputeCounterProofbodyHash == 0):
+    // Depository must keep params.sig intact so post-T counter-dispute succeeds.
+    vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS);
+    assertTrue(dep.watchtowerCounterDispute(entity[1], params, 10, 1, owner));
+    // Active dispute is cleared: a repeat call reverts E5 (no active dispute).
+    vm.expectRevert(IDepositoryDelegateErrorAbi.E5.selector);
+    dep.watchtowerCounterDispute(entity[1], params, 10, 1, owner);
+  }
+
 }

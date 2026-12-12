@@ -26,6 +26,7 @@ import { safeStringify, serializeTaggedJson } from '../../../../protocol/seriali
 import {
   buildRuntimeRecoveryBundle,
   enqueueRuntimeInput,
+  getLiveJAdapter,
   validateRuntimeInputAdmission,
 } from '../../../../runtime';
 import { ensureRuntimeInfrastructure } from '../../../../runtime/envelope/replica-envelope';
@@ -491,6 +492,35 @@ export type HubHttpContext = {
   stackManagerController: StackManagerController;
 };
 
+const handleReserveFaucetPost = (
+  context: HubHttpContext,
+  request: Request,
+  primaryHubEntityId: string,
+  primaryAdapter: JAdapter,
+): Promise<Response> =>
+  handleReserveFaucet({
+    req: request,
+    env: context.env,
+    headers: JSON_HEADERS,
+    relayStore: { activeHubEntityIds: [primaryHubEntityId] },
+    getJAdapter: () => primaryAdapter,
+    ensureTokenCatalog: context.ensureTokenCatalog,
+    resolveJurisdiction: name => {
+      const entry = context.hubBootstraps.find(
+        candidate => candidate.jurisdictionName.toLowerCase() === name.toLowerCase(),
+      );
+      if (!entry) return null;
+      const targetAdapter = getLiveJAdapter(context.env, entry.jurisdictionName) ?? null;
+      return {
+        adapter: targetAdapter,
+        activeHubEntityIds: [entry.entityId],
+        ensureTokenCatalog: () => targetAdapter ? targetAdapter.getTokenRegistry() : Promise.resolve([]),
+      };
+    },
+    validateRuntimeInputAdmission,
+    enqueueRuntimeInput,
+  });
+
 export const handleHubHttpRequest = async (
   context: HubHttpContext,
   request: Request,
@@ -598,16 +628,7 @@ export const handleHubHttpRequest = async (
     return context.externalWalletApi.handleGasFaucet(request);
   }
   if (url.pathname === '/api/faucet/reserve' && request.method === 'POST') {
-    return handleReserveFaucet({
-      req: request,
-      env: context.env,
-      headers: JSON_HEADERS,
-      relayStore: { activeHubEntityIds: [bootstrap.entityId] },
-      getJAdapter: () => jadapter,
-      ensureTokenCatalog: context.ensureTokenCatalog,
-      validateRuntimeInputAdmission,
-      enqueueRuntimeInput,
-    });
+    return handleReserveFaucetPost(context, request, bootstrap.entityId, jadapter);
   }
   if (url.pathname === '/api/faucet/offchain' && request.method === 'POST') {
     context.faucetRelayStore.activeHubEntityIds =

@@ -50,8 +50,11 @@ const heapPush = (heap: DeadlineEntry[], entry: DeadlineEntry): void => {
   let index = heap.length - 1;
   while (index > 0) {
     const parent = Math.floor((index - 1) / 2);
-    if (compareDeadline(heap[parent]!, heap[index]!) <= 0) break;
-    [heap[parent], heap[index]] = [heap[index]!, heap[parent]!];
+    const parentEntry = heap[parent];
+    const currentEntry = heap[index];
+    if (!parentEntry || !currentEntry || compareDeadline(parentEntry, currentEntry) <= 0) break;
+    heap[parent] = currentEntry;
+    heap[index] = parentEntry;
     index = parent;
   }
 };
@@ -66,10 +69,21 @@ const heapPop = (heap: DeadlineEntry[]): DeadlineEntry | undefined => {
     const left = index * 2 + 1;
     const right = left + 1;
     let smallest = index;
-    if (left < heap.length && compareDeadline(heap[left]!, heap[smallest]!) < 0) smallest = left;
-    if (right < heap.length && compareDeadline(heap[right]!, heap[smallest]!) < 0) smallest = right;
-    if (smallest === index) break;
-    [heap[index], heap[smallest]] = [heap[smallest]!, heap[index]!];
+    let smallestEntry = heap[smallest];
+    const leftEntry = heap[left];
+    if (leftEntry && smallestEntry && compareDeadline(leftEntry, smallestEntry) < 0) {
+      smallest = left;
+      smallestEntry = leftEntry;
+    }
+    const rightEntry = heap[right];
+    if (rightEntry && smallestEntry && compareDeadline(rightEntry, smallestEntry) < 0) {
+      smallest = right;
+      smallestEntry = rightEntry;
+    }
+    const currentEntry = heap[index];
+    if (smallest === index || !smallestEntry || !currentEntry) break;
+    heap[index] = smallestEntry;
+    heap[smallest] = currentEntry;
     index = smallest;
   }
   return first;
@@ -196,8 +210,9 @@ export const refreshScheduledWakeIndex = (env: RuntimeReplica, entityIds?: Reado
 const peekValidDeadline = (env: RuntimeReplica): DeadlineEntry | null => {
   const index = getIndex(env);
   if (!index.initialized) rebuildScheduledWakeIndex(env);
-  while (index.heap.length > 0) {
-    const entry = index.heap[0]!;
+  while (true) {
+    const entry = index.heap[0];
+    if (!entry) break;
     const currentGeneration = index.generations.get(replicaKey(entry.entityId, entry.signerId));
     if (currentGeneration === entry.generation) return entry;
     heapPop(index.heap);
@@ -265,12 +280,14 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
     // Jobs are advisory diagnostics. Execution recomputes and drains the full
     // canonical due set from EntityState at frame timestamp.
     const jobs = dueJobs.slice(0, MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS);
+    const firstJob = jobs[0];
+    if (!firstJob) continue;
     const tx: ScheduledWakeTx = {
       type: 'scheduledWake',
       data: {
         version: 1,
         proposerSignerId: replica.signerId,
-        dueAt: jobs[0]!.dueAt,
+        dueAt: firstJob.dueAt,
         jobs,
       },
     };

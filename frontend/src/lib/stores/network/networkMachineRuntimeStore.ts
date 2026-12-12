@@ -95,10 +95,11 @@ export const assertNetworkMachineIsLive = (
   throw new Error(`RUNTIME_COMMAND_REQUIRES_LIVE_VIEW: network-machine=${event.runtimeId}:h${event.height}`);
 };
 
-/** A presentation plays only the story: from its setup summary to its closing cue. */
+/** A presentation plays the condensed story by default, or all raw R-frames when toggled in-place. */
 const compileCurrent = (indexes: RuntimeTimelineIndex[]): NetworkMachine => {
   const machine = compileNetworkMachine(indexes, get(networkMachineConfig));
-  return get(networkMachinePresentation) ? presentationNetworkMachine(machine) : machine;
+  const presentation = get(networkMachinePresentation);
+  return presentation && !presentation.rawFrames ? presentationNetworkMachine(machine) : machine;
 };
 
 let refreshRequestId = 0;

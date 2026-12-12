@@ -18,7 +18,20 @@
         "shard0": "d7057a04c5441e8246db71a98c94148b6306d810c5a5382ee5d3fd15655927b4",
         "root": "52b33367533012c26bf4660339e9373dca2adc2d4051dbbfff51566aa55f37cf",
         "mnemonic24": "milk click novel require across cousin good chair street mouse crash movie same daughter air quote total pride crop mention focus sick slice hole",
-        "ethereumAddress0": "0x93bAb14eD871462D414a7c0357BF1a76DE741397"
+        "ethereumAddress0": "0x93bAb14eD871462D414a7c0357BF1a76DE741397",
+        "pqSeeds": {
+          "ml-kem-768": "74b45491749746495169198d5cb785f3dc8878cdbb834e3992e70feb41d556330e7d7a81cdabc4e43b35300f6ab863c857a35b108dd62431742a03531fed1f3e",
+          "ml-kem-1024": "955c4f135527b40292b3bb7e3454470118c3de2254660b0841842e3bfebd4b00755b8eacd8ff46438ee27ff548863925a9062e25f57c9297f9dbd84568e531e0",
+          "ml-dsa-44": "6e410fe99080dd03da4a756b84c3155410dbd165ded8deb3d53b02ab9e3b8936",
+          "ml-dsa-65": "11d298e35f1ce957588d4d32b45bd4dc9e5b07572a3aca03152c4a7da3c0031b",
+          "ml-dsa-87": "c3a71eae4433e1fc5b481d4844568dd15d6465c16a4880a117b38db6a3ab9364",
+          "slh-dsa-sha2-128s": "a9d41d9c726edd182735a59577cd779edd55baff3ba4f5c0541a58ae48021f839497d03cd42befe26c100b60b28e8072",
+          "slh-dsa-sha2-256s": "f3c080f3652c35ba0b79852fc2c39e09cc2b09797384d6fe8716fd11566568a1f2f3276de9485403f5e3eb897da5e935af85a85b5ead22e8cc039132f1a68ce7b71f8159edc3dc535122191d012f545406e052948a771dbeff0f73765892a2c0",
+          "slh-dsa-shake-128f": "a580df651b4c43c302f97699a87f392f4bdcabea56bf849ac90925d3086d354331ef5262d1a4a674603b6845b775af70",
+          "slh-dsa-shake-256f": "03e6217e1e9fb1271ca765fa81de111371ae1be3bdab2c21a011e1ffda8a8a69dd4592bff7b3a70cea77945c590e980ec2dc3670b9f3c807f78d398ea6b6ea740f10f3f338801bd1639e926f76c5f636a1572add76c94a80df43c7a1ad196336",
+          "ml-dsa-65:a1:e0": "ba5a4262f528a0e6a5279927f8313601be15938d480ee3c34aa7b7e8c896c9a8",
+          "ml-dsa-65:a0:e1": "492875fcfd651cc0963a9b38771fedbffde75718e6cf69bbcd4d441bef27f423"
+        }
       }
     },
     {

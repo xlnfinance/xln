@@ -7,7 +7,7 @@ import * as runtime from '../../../core/runtime';
 import { createJAdapter } from '../../../core/jurisdiction/adapter';
 import { deriveSignerAddressSync } from '../../../core/account/crypto';
 import { getLiveJAdapter } from '../../../core/runtime/j-submit/live-jadapters';
-import { decodeSignedTronTransaction } from '../../../core/jurisdiction/adapter/operations/tron-transaction';
+import { decodeSignedTronTransaction } from '../../../core/protocol/wire/tron-transaction';
 import { createEmptyBatch } from '../../../core/jurisdiction/machine/batch';
 import { prepareSignedBatch } from '../../../core/hanko/batch';
 import { getNextJSubmitRetryTimestamp } from '../../../core/runtime/j-submit/j-submit-scheduler';

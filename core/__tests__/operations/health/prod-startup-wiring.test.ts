@@ -989,7 +989,7 @@ describe('production startup wiring', () => {
     expect(mmNode).toContain('localSigners: localSignerLabels.map(label => ({ label }))');
     expect(mmNode).not.toContain('prewarmSignerLabels');
     expect(mmNode).toContain(
-      'const hasLiveJurisdictionAdapter = (env: RuntimeReplica, jurisdiction: JurisdictionConfig): boolean => {',
+      'const hasLiveJurisdictionAdapter = (env: RuntimeReplica, jurisdiction: ResolvedMeshJurisdictionConfig): boolean => {',
     );
     expect(mmNode).toContain('const targetRef = getJurisdictionIdentityRef(target);');
     expect(mmNode).toContain('const replicaRef = getJurisdictionIdentityRef(replica);');
@@ -1136,15 +1136,15 @@ describe('production startup wiring', () => {
     );
     expect(mmNode).not.toContain('const isSameQuoteJobReady = (env: RuntimeReplica, job: SameQuoteJob): boolean => {');
     expect(mmNode).toContain('const buildMarketMakerSameQuoteJobs = (');
-    expect(mmNode).toContain('const buildSameJobs = (visibleHubs: HubProfile[]): SameQuoteJob[] =>');
+    expect(mmNode).toContain('const buildSameJobs = (visibleHubs: MarketMakerHubProfile[]): SameQuoteJob[] =>');
     expect(mmNode).toContain('let bootstrapSameCursor = 0;');
-    expect(mmNode).toContain('const allSameDepthReady = (visibleHubs: HubProfile[]): boolean => {');
+    expect(mmNode).toContain('const allSameDepthReady = (visibleHubs: MarketMakerHubProfile[]): boolean => {');
     expect(mmNode).toContain('compareStableText(left.context.jurisdictionRef, right.context.jurisdictionRef)');
     expect(mmNode).toContain("jurisdictionRef: String(context.jurisdictionRef || '').trim().toLowerCase()");
     expect(mmNode).not.toContain('compareStableText(left.context.jurisdictionName, right.context.jurisdictionName)');
     expect(mmNode).not.toContain("jurisdictionName: String(context.jurisdictionName || '').trim().toLowerCase()");
-    expect(mmNode).not.toContain('const isAllSameQuoteReady = (visibleHubs: HubProfile[]): boolean => {');
-    expect(mmNode).not.toContain('const isAllSameQuoteCovered = (visibleHubs: HubProfile[]): boolean => {');
+    expect(mmNode).not.toContain('const isAllSameQuoteReady = (visibleHubs: MarketMakerHubProfile[]): boolean => {');
+    expect(mmNode).not.toContain('const isAllSameQuoteCovered = (visibleHubs: MarketMakerHubProfile[]): boolean => {');
     expect(mmNode).toContain('const isBootstrapDepthComplete = (health: MarketMakerHealth | null): boolean =>');
     expect(mmNode).toContain('selectMarketMakerHubsForContext(input.visibleHubs, input.context)');
     expect(mmNode).toMatch(

@@ -72,7 +72,7 @@ const callReserveFaucet = async (options: {
     req: new Request('http://xln.local/api/faucet/reserve', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
+      body: safeStringify({
         userEntityId: options.userEntityId ?? USER,
         tokenId: options.tokenId ?? 1,
         amount: options.amount ?? '100',
@@ -252,5 +252,80 @@ describe('reserve faucet failures', () => {
     expect(body.code).toBe('FAUCET_RESERVE_UNHANDLED_ERROR');
     expect(body.error).toBe('RPC_READ_FAILED');
     expect(enqueued).toHaveLength(0);
+  });
+
+  test('routes reserve faucet by explicit jurisdiction and rejects an unknown jurisdiction', async () => {
+    const TRON_HUB = entity('aa');
+    const tronAdapter = { ...makeAdapter(), chainId: 728126428, getReserves: async () => 50_000_000n } as unknown as JAdapter;
+    const baseEnv = makeEnv();
+    baseEnv.state.eReplicas.set(`${TRON_HUB}:${HUB_SIGNER}`, {
+      entityId: TRON_HUB,
+      signerId: HUB_SIGNER,
+      entityEncPubKey: '',
+      isProposer: true,
+      mempool: [],
+      state: {
+        entityId: TRON_HUB,
+        reserves: new Map([[1, 10n]]),
+        accounts: new Map(),
+        config: { mode: 'proposer-based', threshold: 1n, validators: [HUB_SIGNER], shares: { [HUB_SIGNER]: 1n } },
+      },
+    } as never);
+    const profiles = baseEnv.gossip!.getProfiles!();
+    baseEnv.gossip!.getProfiles = () => [
+      ...profiles,
+      { entityId: TRON_HUB, metadata: { isHub: true, board: { validators: [{ signerId: HUB_SIGNER }] } } } as never,
+    ];
+    const callWithJurisdiction = async (jurisdiction: unknown) => {
+      const response = await handleReserveFaucet({
+        req: new Request('http://xln.local/api/faucet/reserve', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: safeStringify({ userEntityId: USER, tokenId: 1, amount: '100', jurisdiction }),
+        }),
+        env: baseEnv,
+        headers: { 'content-type': 'application/json' },
+        relayStore: { activeHubEntityIds: [HUB] },
+        getJAdapter: () => makeAdapter(),
+        ensureTokenCatalog: async () => [{ tokenId: 1, symbol: 'USDC', decimals: 6 }],
+        resolveJurisdiction: name => name.toLowerCase() === 'tron'
+          ? { adapter: tronAdapter, activeHubEntityIds: [TRON_HUB], ensureTokenCatalog: async () => [{ tokenId: 1, symbol: 'USDC', decimals: 6 }] }
+          : null,
+        validateRuntimeInputAdmission: () => undefined,
+        enqueueRuntimeInput: () => undefined,
+      });
+      return { response, body: await response.json() as Record<string, unknown> };
+    };
+
+    const unknown = await callWithJurisdiction('Sepolia');
+    expect(unknown.response.status).toBe(400);
+    expect(unknown.body.code).toBe('FAUCET_JURISDICTION_UNKNOWN');
+
+    const empty = await callWithJurisdiction('  ');
+    expect(empty.response.status).toBe(400);
+    expect(empty.body.code).toBe('FAUCET_JURISDICTION_INVALID');
+
+    const routed = await callWithJurisdiction('Tron');
+    expect(routed.response.status).toBe(409);
+    expect(routed.body.code).toBe('FAUCET_HUB_INSUFFICIENT_RESERVES');
+  });
+
+  test('honors a valid idempotency-key header and rejects malformed ones', async () => {
+    const bad = await handleReserveFaucet({
+      req: new Request('http://xln.local/api/faucet/reserve', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'idempotency-key': 'bad space key' },
+        body: safeStringify({ userEntityId: USER, tokenId: 1, amount: '10' }),
+      }),
+      env: makeEnv(),
+      headers: { 'content-type': 'application/json' },
+      relayStore: { activeHubEntityIds: [HUB] },
+      getJAdapter: () => makeAdapter(),
+      ensureTokenCatalog: async () => [{ tokenId: 1, symbol: 'USDC', decimals: 6 }],
+      validateRuntimeInputAdmission: () => undefined,
+      enqueueRuntimeInput: () => undefined,
+    });
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as { code: string }).code).toBe('FAUCET_IDEMPOTENCY_KEY_INVALID');
   });
 });

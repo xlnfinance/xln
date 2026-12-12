@@ -1,6 +1,6 @@
 import type { JTx } from '../../../../types/jurisdiction-runtime';
 import { createStructuredLogger } from '../../../../support/logger';
-import { makeJAdapterFailureResult } from '../../kernel/failure';
+import { makeJAdapterFailureResult } from '../../../../protocol/errors/j-adapter-failure';
 import type { JEvent, JSubmitResult } from '../../types';
 
 const submitLog = createStructuredLogger('jadapter.rpc');

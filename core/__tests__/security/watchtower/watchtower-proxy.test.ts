@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { handleWatchtowerProxy } from '../../../node/api/server/rpc/watchtower-proxy';
+import { safeStringify } from '../../../protocol/serialization';
 
 describe('watchtower same-origin proxy', () => {
   test('allows public recovery discovery and forwards the request', async () => {
@@ -8,7 +9,7 @@ describe('watchtower same-origin proxy', () => {
     const calls: Array<{ url: string; method?: string }> = [];
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       calls.push({ url: String(input), method: init?.method });
-      return new Response(JSON.stringify({
+      return new Response(safeStringify({
         ok: true,
         lookupKey: `0x${'11'.repeat(32)}`,
         available: false,
@@ -25,7 +26,7 @@ describe('watchtower same-origin proxy', () => {
         {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ lookupKey: `0x${'11'.repeat(32)}` }),
+          body: safeStringify({ lookupKey: `0x${'11'.repeat(32)}` }),
         },
       );
       const response = await handleWatchtowerProxy(request);
@@ -95,7 +96,7 @@ describe('watchtower same-origin proxy', () => {
     const calls: Array<{ url: string; method?: string }> = [];
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       calls.push({ url: String(input), method: init?.method });
-      return new Response(JSON.stringify({ ok: true, updatedAt: 123 }), {
+      return new Response(safeStringify({ ok: true, updatedAt: 123 }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       });
@@ -107,7 +108,7 @@ describe('watchtower same-origin proxy', () => {
         {
           method: 'PUT',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ type: 'push_registration' }),
+          body: safeStringify({ type: 'push_registration' }),
         },
       );
       const response = await handleWatchtowerProxy(request);
@@ -139,6 +140,37 @@ describe('watchtower same-origin proxy', () => {
 
       expect(response.status).toBe(503);
       expect(payload.details).toContain('RPC_PROXY_RESPONSE_TOO_LARGE');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('forwards /api/tower/board-expiry requests', async () => {
+    const originalFetch = globalThis.fetch;
+    const calls: Array<{ url: string; method?: string }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), method: init?.method });
+      return new Response(safeStringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    try {
+      const response = await handleWatchtowerProxy(new Request(
+        'https://localhost:8080/api/watchtower-proxy?target=http%3A%2F%2F127.0.0.1%3A9100&path=%2Fapi%2Ftower%2Fboard-expiry',
+        {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: safeStringify({ entityId: '0x' + '11'.repeat(32) }),
+        },
+      ));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true });
+      expect(calls).toEqual([{
+        url: 'http://127.0.0.1:9100/api/tower/board-expiry',
+        method: 'PUT',
+      }]);
     } finally {
       globalThis.fetch = originalFetch;
     }

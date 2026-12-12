@@ -1,7 +1,7 @@
 import { ethers } from 'ethers';
 import type { Depository } from '../../../../../jurisdictions/typechain-types/index.ts';
 import { safeStringify } from '../../../../protocol/serialization';
-import { classifyJAdapterFailure, makeJAdapterFailureResult } from '../../kernel/failure';
+import { classifyJAdapterFailure, makeJAdapterFailureResult } from '../../../../protocol/errors/j-adapter-failure';
 import { decodeStandardSolidityRevertData, rpcErrorText, rpcLog } from '../../rpc-public';
 import type { JSubmitResult } from '../../types';
 

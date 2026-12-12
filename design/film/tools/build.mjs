@@ -28,6 +28,8 @@ const CHAPTER_GAP = 1.0;
 /** The last picture holds this long after the last word; then the end card stands for END_CARD seconds. */
 const END_HOLD = 2.0;
 const END_CARD = 4;
+/** A bare cut (a concept sample) ends on its last picture: no end card. */
+const BARE_END_HOLD = 1.6;
 /** A chapter's picture is on screen this long before its narration starts. */
 const CHAPTER_PREROLL = 0.5;
 const MAX_EXCERPT_LINES = 24;
@@ -235,11 +237,13 @@ const srtTime = seconds => {
 const main = async () => {
   const lang = option('lang', 'en');
   const stringsPath = option('strings');
-  const english = readJson(join(FILM, 'script.en.json'));
+  // `--cut <name>` builds a self-contained film from concepts/<name>/ into dist/<name>-<lang>/.
+  const cut = option('cut');
+  const english = readJson(join(FILM, cut ? `concepts/${cut}/script.en.json` : 'script.en.json'));
   const strings = stringsPath ? readJson(resolve(REPO, stringsPath)) : undefined;
   if (strings?.pronounce) PRONOUNCE[lang] = strings.pronounce.map(([pattern, to]) => [new RegExp(pattern, 'g'), to]);
   const script = strings ? localize(english, strings) : english;
-  const out = join(FILM, 'dist', lang);
+  const out = join(FILM, 'dist', cut ? `${cut}-${lang}` : lang);
   const cacheDir = join(out, 'voice');
   mkdirSync(cacheDir, { recursive: true });
 
@@ -272,8 +276,9 @@ const main = async () => {
     captions.push(...captionsFor(beat.vo, start, end + 0.2));
     placed.push({ at: Math.round(start * RATE), samples: audio[index] });
   });
-  const endCard = cursor + END_HOLD;
-  const duration = endCard + END_CARD;
+  // The last beat's own hold counts too: it is how long the final picture stands in silence.
+  const endCard = cursor + (flat[flat.length - 1].hold ?? 0) + (script.bare ? BARE_END_HOLD : END_HOLD);
+  const duration = script.bare ? endCard : endCard + END_CARD;
 
   const chapters = script.chapters.map(chapter => ({
     id: chapter.id,
@@ -296,7 +301,7 @@ const main = async () => {
   );
   writeFileSync(
     join(out, 'film.json'),
-    `${JSON.stringify({ lang, title: script.title, duration, endCard, chapters, beats, captions, labels: strings?.labels ?? {} }, null, 1)}\n`,
+    `${JSON.stringify({ lang, cut: cut ?? null, bare: script.bare === true, sound: script.sound ?? [], score: script.score ?? null, title: script.title, duration, endCard, chapters, beats, captions, labels: strings?.labels ?? {} }, null, 1)}\n`,
   );
   const words = flat.reduce((sum, beat) => sum + beat.vo.split(/\s+/).length, 0);
   console.log(`${lang}: ${flat.length} beats, ${words} words, ${(duration / 60).toFixed(2)} min -> ${out}/film.json`);

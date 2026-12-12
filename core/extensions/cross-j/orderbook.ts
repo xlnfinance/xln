@@ -8,6 +8,7 @@ import {
   deriveCanonicalCrossJurisdictionMarket,
   getCrossJurisdictionCommittedFillAmounts,
   isCrossJurisdictionRouteExpired,
+  isCrossJurisdictionTerminalStatus,
   withCanonicalCrossJurisdictionRouteHash,
 } from './index';
 import {
@@ -132,12 +133,47 @@ const mergeAdmissionRoute = (
   if (!existing) return canonicalNext;
 
   const canonicalExisting = cloneCrossJurisdictionRoute(existing);
+  if (isCrossJurisdictionTerminalStatus(canonicalExisting.status)) {
+    return canonicalExisting;
+  }
   const merged: CrossJurisdictionSwapRoute = {
     ...canonicalExisting,
     ...canonicalNext,
   };
   if (compareCrossJurisdictionRouteStatus(canonicalExisting.status, canonicalNext.status) < 0) {
     merged.status = canonicalExisting.status;
+  }
+  if (
+    canonicalExisting.fillSeq !== undefined &&
+    (canonicalNext.fillSeq === undefined || canonicalExisting.fillSeq > canonicalNext.fillSeq)
+  ) {
+    merged.fillSeq = canonicalExisting.fillSeq;
+    if (canonicalExisting.cumulativeFillRatio !== undefined) {
+      merged.cumulativeFillRatio = canonicalExisting.cumulativeFillRatio;
+    }
+    if (canonicalExisting.fillNumerator !== undefined) merged.fillNumerator = canonicalExisting.fillNumerator;
+    if (canonicalExisting.fillDenominator !== undefined) merged.fillDenominator = canonicalExisting.fillDenominator;
+    if (canonicalExisting.filledSourceAmount !== undefined) {
+      merged.filledSourceAmount = canonicalExisting.filledSourceAmount;
+    }
+    if (canonicalExisting.filledTargetAmount !== undefined) {
+      merged.filledTargetAmount = canonicalExisting.filledTargetAmount;
+    }
+    if (canonicalExisting.executionSourceAmount !== undefined) {
+      merged.executionSourceAmount = canonicalExisting.executionSourceAmount;
+    }
+    if (canonicalExisting.executionTargetAmount !== undefined) {
+      merged.executionTargetAmount = canonicalExisting.executionTargetAmount;
+    }
+  }
+  if (canonicalExisting.sourceCloseProof && !merged.sourceCloseProof) {
+    merged.sourceCloseProof = canonicalExisting.sourceCloseProof;
+  }
+  if (canonicalExisting.targetCloseProof && !merged.targetCloseProof) {
+    merged.targetCloseProof = canonicalExisting.targetCloseProof;
+  }
+  if (canonicalExisting.settledAt !== undefined && merged.settledAt === undefined) {
+    merged.settledAt = canonicalExisting.settledAt;
   }
   if (canonicalExisting.sourcePull && !merged.sourcePull) merged.sourcePull = canonicalExisting.sourcePull;
   if (canonicalExisting.targetPull && !merged.targetPull) merged.targetPull = canonicalExisting.targetPull;

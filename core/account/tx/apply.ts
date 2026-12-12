@@ -17,6 +17,7 @@ import {
 import type { ApplyAccountTxResult } from './apply-types';
 import { applyAccountTxMutation } from './mutation';
 import {
+  accountTxDisputeGasBudgetRejected,
   accountTxRejected,
   accountTxValidationRejected,
   senderDeltaRejection,
@@ -74,7 +75,7 @@ export async function applyAccountTx(
     const riskError = previousLendingRisk && lendingRiskAdmissionError(previousLendingRisk, accountLendingRisk(account));
     if (riskError) return accountTxValidationRejected(riskError, [riskError]);
     const budgetError = disputeGasAdmissionError(previousDisputeGas, accountDisputeGasCharge(account.state), accountTx);
-    if (budgetError) return accountTxValidationRejected(budgetError, [budgetError]);
+    if (budgetError) return accountTxDisputeGasBudgetRejected(budgetError, [budgetError]);
     candidateEffects.push(...collectSameJurisdictionSwapOutputs(account, accountTx));
   }
   return withAccountTxCandidateEffects(result, candidateEffects);

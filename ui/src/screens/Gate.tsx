@@ -36,7 +36,8 @@ import {
   resetLocalRuntimeStorage,
 } from '../runtime/retired-testnet-reset';
 import {
-  FACTOR_PRESETS,
+  DEFAULT_BRAINVAULT_SHARDS,
+  WORK_PRESETS,
   customWork,
   deriveBrainvaultMnemonic,
   type BrainvaultProgress,
@@ -108,8 +109,9 @@ export function Gate() {
 
   const [name, setName] = useState('');
   const [passphrase, setPassphrase] = useState('');
-  const [factor, setFactor] = useState(3);
+  const [presetShards, setPresetShards] = useState<number>(DEFAULT_BRAINVAULT_SHARDS);
   const [customShards, setCustomShards] = useState('');
+  const [multiplierInput, setMultiplierInput] = useState('1');
   const [phrase, setPhrase] = useState('');
   const [restore, setRestore] = useState(false);
   const [restoreSource, setRestoreSource] = useState<'tower' | 'file'>('tower');
@@ -145,16 +147,19 @@ export function Gate() {
   }, []);
 
   const work: BrainvaultWork | null = useMemo(() => {
+    const mult = Number(multiplierInput.trim() || '1');
+    if (!Number.isSafeInteger(mult) || mult < 1 || mult > 7) return null;
     const custom = customShards.trim();
     if (custom) {
       try {
-        return customWork(Number(custom));
+        return customWork(Number(custom), mult);
       } catch {
         return null;
       }
     }
-    return FACTOR_PRESETS.find(p => p.factor === factor) ?? null;
-  }, [factor, customShards]);
+    const preset = WORK_PRESETS.find(p => p.shardCount === presetShards);
+    return preset ? { ...preset, multiplier: mult } : null;
+  }, [presetShards, customShards, multiplierInput]);
 
   const run = async (work: () => Promise<void>): Promise<void> => {
     setError(null);
@@ -242,6 +247,9 @@ export function Gate() {
       const activeStack = await resolveCurrentStack();
       if (!activeStack) throw new Error(NO_STACK);
       const recovery = await recoveryFor(result.mnemonic);
+      // Intentional owner UX: public addresses are protected globally by full BrainVault
+      // shards, while this trusted device caches the wallet under Argon2id (64 MiB, t=3)
+      // for fast daily unlock without tying sovereignty to centralized passkey providers.
       const secret = passphrase;
       setPassphrase('');
       await bootHostedVault(result.mnemonic, {
@@ -357,6 +365,11 @@ export function Gate() {
       });
       return;
     }
+    if (vault.kind === 'brainvault') {
+      setName(vault.name);
+      setMode('create');
+      return;
+    }
     if (vault.kind === 'test') {
       void run(async () => {
         if (discoveryError) throw new Error(discoveryError);
@@ -377,11 +390,6 @@ export function Gate() {
           onStep: setBusyStep,
         });
       });
-      return;
-    }
-    if (vault.kind === 'brainvault') {
-      setName(vault.name);
-      setMode('create');
       return;
     }
     setMode('import');
@@ -638,17 +646,17 @@ export function Gate() {
               passphrase.
             </p>
             <div className="field">
-              <span className="field-label">Security work factor</span>
+              <span className="field-label">Security work (shards)</span>
               <div className="gate-factors">
-                {FACTOR_PRESETS.map(preset => {
-                  const active = !customShards.trim() && preset.factor === factor;
+                {WORK_PRESETS.map(preset => {
+                  const active = !customShards.trim() && preset.shardCount === presetShards;
                   return (
                     <button
-                      key={preset.factor}
+                      key={preset.shardCount}
                       type="button"
                       className={`gate-factor${active ? ' active' : ''}`}
                       onClick={() => {
-                        setFactor(preset.factor);
+                        setPresetShards(preset.shardCount);
                         setCustomShards('');
                       }}
                     >
@@ -663,21 +671,36 @@ export function Gate() {
               <div className="field-row">
                 <input
                   className="input num"
-                  style={{ maxWidth: 200 }}
-                  placeholder="custom shards · 6+"
+                  style={{ maxWidth: 180 }}
+                  placeholder="custom shards · 1+"
                   inputMode="numeric"
                   value={customShards}
                   onChange={e => setCustomShards(e.target.value.replace(/[^\d]/g, ''))}
                 />
+                <input
+                  className="input num"
+                  style={{ maxWidth: 110 }}
+                  placeholder="multiplier 1"
+                  aria-label="Memory multiplier"
+                  inputMode="numeric"
+                  value={multiplierInput}
+                  onChange={e => setMultiplierInput(e.target.value.replace(/[^\d]/g, ''))}
+                />
                 <span className="faint" style={{ fontSize: 12 }}>
                   {work
-                    ? `${work.tier} · ${work.shardCount.toLocaleString('en-US')} ${work.shardCount === 1 ? 'shard' : 'shards'} · factor ${work.factor}`
-                    : 'At least 6 shards'}
+                    ? `${work.tier} · ${work.shardCount.toLocaleString('en-US')} ${work.shardCount === 1 ? 'shard' : 'shards'} · ${((work.multiplier ?? 1) * 256).toLocaleString('en-US')} MiB/shard`
+                    : 'Enter 1+ shards and multiplier 1–7'}
                 </span>
               </div>
+              {work?.doNotFund ? (
+                <span className="note" role="status">
+                  DO NOT FUND: {work.shardCount.toLocaleString('en-US')} {work.shardCount === 1 ? 'shard is' : 'shards are'} unsafe for real funds. Use Standard (10,000 shards) or higher.
+                </span>
+              ) : null}
               <span className="note">
-                Each shard is one unit of Argon2 memory-hard work. The same name, passphrase, and work reopen this vault
-                on any device.
+                Each shard is one unit of Argon2id memory-hard work. The exact same name, passphrase, shard count, and
+                multiplier reopen this vault on any device. No password copy is saved in browser storage; enable a
+                hardware passkey in Settings for fast local unlock.
               </span>
             </div>
             <details className="disclosure">

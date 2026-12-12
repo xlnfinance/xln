@@ -456,6 +456,43 @@ describe('audit entity consensus and leadership regressions', () => {
       votes: new Map([[v2.signerId, '0x01']]),
     };
     expect(areStorageCheckpointReplicasQuiescent(qEnv)).toBe(false);
+
+    const bftViewStates: Array<(replica: EntityReplica) => void> = [
+      replica => {
+        replica.localLeaderTimeoutView = {
+          entityId: four.entityId,
+          boardHash: computeAuthorityBoardHash(v2.env, v2.replica.state.config),
+          parentFrameHash: 'genesis',
+          targetHeight: 1,
+          toView: 1,
+          nextLeaderId: v2.signerId,
+        };
+      },
+      replica => {
+        replica.pendingLeaderCertificate = {
+          entityId: four.entityId,
+          boardHash: computeAuthorityBoardHash(v2.env, v2.replica.state.config),
+          parentFrameHash: 'genesis',
+          targetHeight: 1,
+          toView: 1,
+          nextLeaderId: v2.signerId,
+          votes: new Map(),
+        };
+      },
+      replica => {
+        replica.leaderVotes = new Map([['k', new Map()]]);
+      },
+      replica => {
+        replica.bftVotedViews = { height: 1, prepare: new Map([[0, f0.hash]]), commit: new Map() };
+      },
+    ];
+    for (const mutate of bftViewStates) {
+      const checkEnv = createEmptyEnv('bft-view-fence-quiescence');
+      const r: EntityReplica = { ...v2.replica };
+      mutate(r);
+      checkEnv.state.eReplicas.set(`${four.entityId}:${v2.signerId}`, r);
+      expect(areStorageCheckpointReplicasQuiescent(checkEnv)).toBe(false);
+    }
   });
 
   test('codex-4 & codex-5: Runtime WAL retains buffered out-of-order votes and re-emitted BFT outbox cleanly across replay', async () => {

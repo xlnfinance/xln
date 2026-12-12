@@ -65,12 +65,15 @@ export function buildReserveToCollateralTx(params: {
 export function buildExternalToReserveTx(params: {
   contractAddress: string;
   amount: bigint;
+  targetEntityId?: string;
   internalTokenId?: number;
 }): EntityTxOf<'e2r'> {
+  const targetEntityId = String(params.targetEntityId || '').trim().toLowerCase();
   return {
     type: 'e2r',
     data: {
       contractAddress: params.contractAddress,
+      ...(targetEntityId ? { targetEntityId } : {}),
       amount: params.amount,
       ...(typeof params.internalTokenId === 'number' ? { internalTokenId: params.internalTokenId } : {}),
     },

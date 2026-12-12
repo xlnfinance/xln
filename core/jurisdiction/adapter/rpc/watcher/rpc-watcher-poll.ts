@@ -1,4 +1,4 @@
-import { emptyDisputeReferences, referencesThrough } from '../../events/dispute/reference-state';
+import { emptyDisputeReferences, referencesThrough } from '../../../../protocol/dispute/reference-state';
 import { readAuthenticatedReceiptRange } from '../../receipt-root';
 import { rebuildWatcherDisputeReferences } from './rpc-watcher-reference-recovery';
 import { compareStableText } from '../../../../protocol/serialization';

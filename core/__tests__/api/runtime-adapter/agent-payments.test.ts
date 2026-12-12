@@ -9,6 +9,8 @@ import { applyAgentPaymentReceipts, type AgentPaymentStatus } from '../../../nod
 import type { RuntimeAdapterFrameReceipt } from '../../../node/api/runtime-adapter/types';
 import { buildHtlcFinalizedEventPayload } from '../../../protocol/htlc/events';
 import { safeStringify } from '../../../protocol/serialization';
+import { EmbeddedRuntimeAdapter } from '../../../node/api/runtime-adapter/embedded';
+import { createEmptyEnv } from '../../../runtime';
 
 const source = `0x${'11'.repeat(32)}`;
 const hub = `0x${'22'.repeat(32)}`;
@@ -143,5 +145,34 @@ describe('agent payment boundaries', () => {
     const state = unresolved();
     applyAgentPaymentReceipts(payment, state, [initiated, receipt(20, 'HtlcFailed', { hashlock, reason: 'timeout' })]);
     expect(state).toMatchObject({ status: 'failed', reason: 'timeout', terminalHeight: 20 });
+  });
+
+  test('EmbeddedRuntimeAdapter deduplicates retried commandId payloads and rejects payload mismatch', async () => {
+    const env = createEmptyEnv('embedded-idempotency-seed');
+    env.quietRuntimeLogs = true;
+    env.runtimeConfig = { ...env.runtimeConfig, storage: { ...env.runtimeConfig?.storage, enabled: false } };
+    env.infrastructure = { ...env.infrastructure, lifecyclePhase: 'running', loopActive: true };
+    const enqueued: unknown[] = [];
+    const adapter = new EmbeddedRuntimeAdapter({
+      getEnv: () => env,
+      enqueueRuntimeInput: (_env, input) => {
+        enqueued.push(input);
+      },
+      validateRuntimeInputAdmission: () => undefined,
+      submitCrossJurisdictionIntent: async () => ({ delivered: true }),
+      registerRuntimePublishedCallback: () => () => undefined,
+    });
+    await adapter.connect({ mode: 'embedded', runtimeId: env.runtimeId });
+    const input = agentPaymentInput(payment);
+    const first = await adapter.send(input, { commandId: payment.commandId });
+    const retry = await adapter.send(input, { commandId: payment.commandId });
+    expect(enqueued).toHaveLength(1);
+    expect(first.status).toBe('pending');
+    expect(retry.status).toBe('observed');
+    const changed = structuredClone(input);
+    changed.entityInputs[0]!.entityId = hub;
+    await expect(adapter.send(changed, { commandId: payment.commandId })).rejects.toThrow(
+      'runtime adapter commandId was reused with a different payload',
+    );
   });
 });

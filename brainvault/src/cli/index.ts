@@ -553,8 +553,8 @@ Flags:
   native-direct, native-sync, native, rust, rust-no-wipe, or wasm.
   native-direct is benchmark/smoke-only: wallet and site-password derivation
   refuse it because same-isolate corruption was observed.
-  On the measured M3 Ultra class, auto uses Metal V1 hybrid for 1,000+ shards at
-  multiplier 1; other Apple Silicon safely uses C/NEON or portable native.
+  On measured M3 Ultra and M5 Max systems, auto uses Metal V1 hybrid for 1,000+
+  shards at multiplier 1; other Apple Silicon safely uses C/NEON or portable native.
 - --lib=native
   Force the portable @node-rs/argon2 worker implementation.
 - --lib=neon
@@ -854,23 +854,41 @@ interface DeriveOptions {
   onNotice?: (message: string, warning: boolean) => void;
 }
 
+function isAppleM3OrNewer(): boolean {
+  return process.platform === 'darwin'
+    && process.arch === 'arm64'
+    && cpus().some(cpu => /apple m[3-9]\b/i.test(cpu.model));
+}
+
 function resolveNeonExecutable(): string | undefined {
   if (process.platform !== 'darwin' || process.arch !== 'arm64') return undefined;
-  const isAppleM3 = cpus().some(cpu => cpu.model.toLowerCase().includes('apple m3'));
+  // M3/M4/M5 share the ARMv8.6/M3+ tuning profile (faster on M5 Max than the M1 prebuild).
+  const useM3Build = isAppleM3OrNewer();
   const candidates = [
-    ...(isAppleM3 ? [`${PACKAGE_ROOT}/src/native/prebuilds/darwin-arm64/brainvault-argon2-m3`] : []),
+    ...(useM3Build ? [`${PACKAGE_ROOT}/src/native/prebuilds/darwin-arm64/brainvault-argon2-m3`] : []),
     `${PACKAGE_ROOT}/src/native/prebuilds/darwin-arm64/brainvault-argon2`,
     `${PACKAGE_ROOT}/src/native/source/c/brainvault-argon2`,
   ];
   return candidates.find(candidate => existsSync(candidate));
 }
 
-function isMeasuredM3Ultra(): boolean {
-  return process.platform === 'darwin'
-    && process.arch === 'arm64'
-    && totalmem() >= 500 * 1024 ** 3
+function measuredMetalProfile(): 'M3 Ultra' | 'M5 Max' | undefined {
+  if (process.platform !== 'darwin' || process.arch !== 'arm64') return undefined;
+  if (
+    totalmem() >= 500 * 1024 ** 3
     && cpus().length === 32
-    && cpus().some(cpu => cpu.model.toLowerCase().includes('apple m3'));
+    && cpus().some(cpu => cpu.model.toLowerCase().includes('apple m3'))
+  ) {
+    return 'M3 Ultra';
+  }
+  if (
+    totalmem() >= 60 * 1024 ** 3
+    && cpus().length === 18
+    && cpus().some(cpu => /apple m5\s+max/i.test(cpu.model))
+  ) {
+    return 'M5 Max';
+  }
+  return undefined;
 }
 
 function resolveRustExecutable(noWipe: boolean): string | undefined {
@@ -925,8 +943,9 @@ function getInteractiveEngineChoices(multiplier: number, shardCount: number): En
   const metalAvailable = multiplier === 1
     && resolveAcceleratorBundle('metal') !== undefined
     && neonAvailable;
+  const metalProfile = measuredMetalProfile();
   const measuredMetalDefault = metalAvailable
-    && isMeasuredM3Ultra()
+    && metalProfile !== undefined
     && shardCount >= 1_000;
   const cNeon: EngineChoice = {
     id: 'c-neon',
@@ -941,7 +960,7 @@ function getInteractiveEngineChoices(multiplier: number, shardCount: number): En
       {
         id: 'metal',
         label: measuredMetalDefault
-          ? 'Metal V1 + C/NEON hybrid (measured M3 Ultra default)'
+          ? `Metal V1 + C/NEON hybrid (measured ${metalProfile} default)`
           : 'Metal V1 + C/NEON hybrid (advanced; benchmark locally)',
         referenceRate: 365.81,
       },
@@ -1149,7 +1168,7 @@ async function derive(name: string, passphrase: string, work: WorkSpec, workers 
   const neonExecutable = resolveNeonExecutable();
   const metalBundle = resolveAcceleratorBundle('metal');
   const autoSelectedMetal = engine === 'auto'
-    && isMeasuredM3Ultra()
+    && measuredMetalProfile() !== undefined
     && shardMultiplier === 1
     && shardCount >= 1_000
     && neonExecutable !== undefined
@@ -1280,7 +1299,10 @@ async function derive(name: string, passphrase: string, work: WorkSpec, workers 
 
     try {
       await new Promise<void>((resolve, reject) => {
-        const terminatePool = () => Promise.all(pool.map(worker => worker.terminate())).then(() => undefined);
+        const terminatePool = () => Promise.all(pool.map(worker => {
+          try { worker.postMessage({ type: 'wipe' }); } catch {}
+          return worker.terminate();
+        })).then(() => undefined);
         const fail = (error: unknown) => {
           if (failed) return;
           failed = true;
@@ -1291,8 +1313,15 @@ async function derive(name: string, passphrase: string, work: WorkSpec, workers 
           );
         };
 
+        const workerData = {
+          specId: BRAINVAULT_V1_SPEC_ID,
+          name,
+          passphrase,
+          shardMemoryKb,
+          algId: kdfAlgId,
+        };
         for (let i = 0; i < actualWorkers; i++) {
-          const w = new Worker(workerPath);
+          const w = new Worker(workerPath, { workerData });
           pool.push(w);
 
           w.on('error', fail);
@@ -1320,8 +1349,6 @@ async function derive(name: string, passphrase: string, work: WorkSpec, workers 
               } else if (nextShard < shardCount) {
                 w.postMessage({
                   specId: BRAINVAULT_V1_SPEC_ID,
-                  name,
-                  passphrase,
                   shardIndex: nextShard++,
                   shardCount,
                   shardMemoryKb,
@@ -1336,8 +1363,6 @@ async function derive(name: string, passphrase: string, work: WorkSpec, workers 
           if (nextShard < shardCount) {
             w.postMessage({
               specId: BRAINVAULT_V1_SPEC_ID,
-              name,
-              passphrase,
               shardIndex: nextShard++,
               shardCount,
               shardMemoryKb,

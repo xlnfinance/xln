@@ -7,6 +7,7 @@ import {
 import type { RuntimeAdapterAuthLevel } from '../../runtime-adapter/types';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../../../protocol/serialization';
 import type { RuntimeReplica } from '../../../../runtime/types';
+import { getErrorCode } from '../../../../protocol/errors/coded-error';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 export const DEFAULT_CONTROL_BODY_MAX_BYTES = 256 * 1024;
@@ -52,7 +53,8 @@ export const requireDaemonControlAuth = (
   return new Response(serializeTaggedJson({ ok: false, error: 'Unauthorized' }), { status: 401, headers: JSON_HEADERS });
 };
 
-class ControlBodyTooLargeError extends Error {
+export class ControlBodyTooLargeError extends Error {
+  readonly code = 'CONTROL_BODY_TOO_LARGE';
   readonly status = 413;
 
   constructor(bytes: number, maxBytes: number) {
@@ -100,8 +102,7 @@ export const readCappedControlBytes = async (req: Request, maxBytes: number): Pr
 
 export const getControlBodyErrorStatus = (error: unknown, defaultStatus: number): number => {
   if (error instanceof ControlBodyTooLargeError) return error.status;
-  const message = error instanceof Error ? error.message : String(error);
-  return message.startsWith('CONTROL_BODY_TOO_LARGE') ? 413 : defaultStatus;
+  return getErrorCode(error) === 'CONTROL_BODY_TOO_LARGE' ? 413 : defaultStatus;
 };
 
 export const parseTaggedControlBody = async (

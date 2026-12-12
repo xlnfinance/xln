@@ -28,18 +28,13 @@ Review these surfaces first:
 - Hub lending pools, loan credit-limit effects, repayment followups, and
   no-liquidity terminal behavior.
 - Production deploy, health, and release-gate scripts.
-- User-facing Pay, same-account Swap, and Cross-j Swap coverage through the
-  shared frontend surfaces and their E2E tests.
-- User-facing Lending coverage through the shared frontend surface and E2E
-  tests.
+- User-facing Pay, same-J Swap, Cross-J Swap, and Lending coverage across EVM and native TRON through both shared-runtime web wallet shells (React `ui/` at `/ui/` and Svelte `frontend/` at `/app`) and their owning E2E tests.
 
 Out of scope unless a scoped issue depends on it:
 
-- Editorial product copy.
-- Non-production scenario-only demos.
-- BrowserVM simulator internals, except where they can affect server/RPC
-  runtime state.
-- Experimental side apps outside runtime, custody, native shell security, and frontend payment surfaces.
+- Editorial product copy and non-production scenario demos.
+- BrowserVM simulator internals, except where they could leak into production server/RPC Runtime state.
+- Post-launch / cancelled surfaces outside launch scope (`XLNC`, Companies/IPO, Base, Electron/iOS/extension shells, and standalone custody daemons).
 
 ## Main Invariants
 
@@ -121,9 +116,10 @@ operational evidence for restart/load stability, not unit-test substitutes.
 - `core/network/p2p/p2p.ts`
 - `core/network/p2p/direct-runtime-bun.ts`
 - `core/network/p2p/ws-client.ts`
-- `jurisdictions/contracts/Depository.sol`
-- `jurisdictions/contracts/EntityProvider.sol`
-- `jurisdictions/contracts/Account.sol`
+- `jurisdictions/solidity/Depository.sol`
+- `jurisdictions/solidity/EntityRegistry.sol`
+- `jurisdictions/solidity/Court.sol`
+- `jurisdictions/solidity/ClauseEvaluator.sol`
 
 ## Known Non-Goals
 

@@ -33,6 +33,14 @@ import type { EntityTx } from '../../../types/entity-tx';
 import { validateAccountReplica } from '../../../account/validation/state-validation';
 import { validateEntityState } from '../../../entity/state/state-validation';
 import { attachAccountDraftHankosAsEntity } from '../../../qa/account/draft';
+import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
+import { appendAccountMempoolTxs } from '../../../account/input/mempool';
+import { runAccountAuthorityEntityStage, type AccountAuthorityEntityStageProvider } from '../../../entity/consensus/account/execution-stage';
+import { AccountFrameRejectionError } from '../../../entity/tx/handlers/account/input-phases';
+import {
+  classifyEntityInputApplyFailure,
+  entityInputFailureDisposition,
+} from '../../../entity/tx/processing/invariant-errors';
 import {
   isProposedAccountFrame,
   proposeAccountFrameMessage,
@@ -566,4 +574,84 @@ test('the proposer evicts every rejected tx before an honest one instead of halt
   expect(result.workingReplica.state.height).toBe(1);
   expect(result.workingReplica.mempool).not.toContain(rejectedA);
   expect(result.workingReplica.mempool).not.toContain(rejectedB);
+});
+
+test('cutover inbound divergence throws AccountFrameRejectionError (reject) instead of halting', async () => {
+  const env = createEmptyEnv('entity-cutover-divergence-reject');
+  env.state.timestamp = 2_000;
+  const signerId = deriveSignerAddressSync(env.runtimeSeed!, 'validator').toLowerCase();
+  const state = makeState();
+  state.config = { ...state.config, validators: [signerId], shares: { [signerId]: 1n } };
+  state.entityId = hashBoard(encodeBoard(state.config)).toLowerCase();
+  const account = makeAccount();
+  account.state = {
+    ...account.state,
+    leftEntity: state.entityId < counterpartyId ? state.entityId : counterpartyId,
+    rightEntity: state.entityId < counterpartyId ? counterpartyId : state.entityId,
+  };
+  account.proofHeader = { fromEntity: state.entityId, toEntity: counterpartyId, nextProofNonce: 1 };
+  state.accounts.set(counterpartyId, account);
+
+  const provider: AccountAuthorityEntityStageProvider = {
+    executeAccountInboundBatch: async () => [],
+    executeAccountOutboundBatch: async () => ({ proposals: [], generatedAdmissions: [] }),
+    discardEntityFrameAttempt: async () => {},
+    executeEntityBooksBatch: async () => {},
+  };
+
+  let caught: unknown;
+  await runAccountAuthorityEntityStage(env, {
+    ownerEntityId: state.entityId,
+    ownerSignerId: signerId,
+    deferProposal: false,
+    occurrence: { kind: 'runtime-input', inputIndex: 0 },
+    provider,
+  }, async () => {
+    await env.accountAuthorityEntityStage!.beginEntityAccountFrame({
+      ownerEntityId: state.entityId,
+      ownerSignerId: signerId,
+      entityTimestamp: state.timestamp,
+      finalizedJHeight: state.lastFinalizedJHeight,
+      expectedAccountsRoot: state.accounts.rootHash(),
+      entityState: state,
+      entityContext: undefined as never,
+      entityTxs: [],
+      accountForWrite: id => state.accounts.get(id),
+      createInboundAccount: () => { throw new Error('unused'); },
+    });
+    try {
+      await applyAccountInputToEntity(state, {
+        kind: 'ack_frame',
+        fromEntityId: counterpartyId,
+        toEntityId: state.entityId,
+        domain: {
+          chainId: jurisdiction.chainId,
+          depositoryAddress: jurisdiction.depositoryAddress,
+        },
+        disputeConfig: { leftResponseSeconds: 576, rightResponseSeconds: 576 },
+      }, env, createAccountConsensusContext(env));
+    } catch (error) {
+      caught = error;
+    }
+  });
+
+  expect(caught).toBeInstanceOf(AccountFrameRejectionError);
+  expect((caught as AccountFrameRejectionError).rejection).toContain('ACCOUNT_AUTHORITY_INBOUND_NOT_PREPARED');
+  expect(entityInputFailureDisposition(classifyEntityInputApplyFailure(caught))).toBe('reject');
+});
+
+test('appendAccountMempoolTxs rejects mempool overflow with a typed FailureDispositionError', () => {
+  const account = makeAccount(
+    Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE }, (_, index) => memoTx(index)),
+  );
+  let caught: unknown;
+  try {
+    appendAccountMempoolTxs(account, [memoTx(0)], 'test:overflow');
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeInstanceOf(FailureDispositionError);
+  expect((caught as FailureDispositionError).disposition).toBe('reject');
+  expect((caught as FailureDispositionError).code).toBe('ACCOUNT_MEMPOOL_LIMIT_EXCEEDED');
+  expect(account.mempool).toHaveLength(LIMITS.ACCOUNT_MEMPOOL_SIZE);
 });

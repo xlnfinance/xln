@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { Wallet, ethers, verifyMessage } from 'ethers';
 
 import { handleLendingOfferEntityTx } from '../../entity/tx/handlers/payments/lending';
+import { CodedError } from '../../protocol/errors/coded-error';
 import { FailureDispositionError } from '../../protocol/errors/failure-taxonomy';
 import { reportRelayClientError } from '../../node/network/p2p/p2p';
 import { assertWatchtowerDepositoryAllowed } from '../../node/watchtower/action';
@@ -80,7 +81,7 @@ describe('Mainnet audit epoch-4 security regressions (Lending, Relay, Watchtower
       reportRelayClientError(
         env,
         'wss://xln.finance/relay',
-        new Error('P2P_INBOUND_ENTITY_INPUT_REJECTED:bad-ciphertext'),
+        new CodedError('P2P_INBOUND_ENTITY_INPUT_REJECTED', 'P2P_INBOUND_ENTITY_INPUT_REJECTED:bad-ciphertext'),
         () => { closedCount += 1; },
       );
       expect(closedCount).toBe(0);
@@ -88,7 +89,7 @@ describe('Mainnet audit epoch-4 security regressions (Lending, Relay, Watchtower
       reportRelayClientError(
         env,
         'wss://xln.finance/relay',
-        new Error('P2P_REMOTE_REJECTED:id=msg-1:to=0xpeer:reason=TARGET_OFFLINE'),
+        new CodedError('P2P_REMOTE_REJECTED', 'P2P_REMOTE_REJECTED:id=msg-1:to=0xpeer:reason=TARGET_OFFLINE'),
         () => { closedCount += 1; },
       );
       expect(closedCount).toBe(0);

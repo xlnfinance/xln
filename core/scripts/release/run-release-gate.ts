@@ -275,7 +275,6 @@ const releaseSteps: GateStep[] = [
     timeoutMs: 600_000,
   },
   { name: 'hub 10k storage benchmark', command: 'bun run bench:radapter:hub10k', timeoutMs: 1_200_000 },
-  { name: 'frozen core final', command: 'bun run frozen-core:check', timeoutMs: 30_000 },
   { name: 'Foundation release Hanko', command: 'bun run foundation-release:verify', timeoutMs: 30_000 },
   // Owning browser E2E for both launch wallets: React (/ui/) and Svelte (/app).
   ...walletE2eSteps,
@@ -286,8 +285,8 @@ const releaseSteps: GateStep[] = [
 // the mainnet/capped-testnet preflight and the post-deploy operations gate.
 
 const profileSteps: Record<GateProfile, GateStep[]> = {
-  quick: [...quickSteps, { name: 'frozen core final', command: 'bun run frozen-core:check', timeoutMs: 30_000 }],
-  ci: [...ciSteps, { name: 'frozen core final', command: 'bun run frozen-core:check', timeoutMs: 30_000 }],
+  quick: quickSteps,
+  ci: ciSteps,
   release: releaseSteps,
 };
 

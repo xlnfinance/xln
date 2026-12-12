@@ -29,7 +29,7 @@ buildMarketMakerBootstrapEntityStateHashFromCanonicalHashes
 } from './mm-bootstrap-progress';
 
 import {
-type HubProfile,
+type MarketMakerHubProfile,
 MARKET_MAKER_CONNECTIVITY_MAX_TXS_PER_TICK,
 MARKET_MAKER_LEVELS_PER_SIDE,
 MARKET_MAKER_MAX_NEW_OFFERS_PER_TICK,
@@ -169,7 +169,7 @@ export const describeMarketMakerSameHubBlocker = (
 const buildExpectedMarketMakerCrossRouteGroups = (
   env: RuntimeReplica,
   contexts: MarketMakerEntityContext[],
-  visibleHubs: HubProfile[],
+  visibleHubs: MarketMakerHubProfile[],
   tokenIdsByContext: MarketMakerTokenIdsByContext,
 ): Map<string, MarketMakerCrossHealthRouteGroup> => {
   const groups = new Map<string, MarketMakerCrossHealthRouteGroup>();
@@ -255,7 +255,7 @@ const buildExpectedMarketMakerCrossRouteGroups = (
 
 export const buildMarketMakerCrossPlanSummary = (
   contexts: MarketMakerEntityContext[],
-  visibleHubs: HubProfile[],
+  visibleHubs: MarketMakerHubProfile[],
   tokenIdsByContext: MarketMakerTokenIdsByContext,
 ): MarketMakerCrossPlanSummary => {
   let expectedJobs = 0;
@@ -315,7 +315,7 @@ export const buildMarketMakerCrossPlanSummary = (
 export const buildMarketMakerCrossHealth = (
   env: RuntimeReplica,
   contexts: MarketMakerEntityContext[],
-  visibleHubs: HubProfile[],
+  visibleHubs: MarketMakerHubProfile[],
   tokenIdsByContext: MarketMakerTokenIdsByContext,
 ): MarketMakerHealth['cross'] => {
   const routeGroups = buildExpectedMarketMakerCrossRouteGroups(env, contexts, visibleHubs, tokenIdsByContext);
@@ -430,7 +430,7 @@ const hasCrossBookOrder = (env: RuntimeReplica, route: CrossJurisdictionSwapRout
 export const buildMarketMakerCrossDebugSummary = (
   env: RuntimeReplica,
   contexts: MarketMakerEntityContext[],
-  visibleHubs: HubProfile[],
+  visibleHubs: MarketMakerHubProfile[],
   tokenIdsByContext: MarketMakerTokenIdsByContext,
 ) => Array.from(buildExpectedMarketMakerCrossRouteGroups(env, contexts, visibleHubs, tokenIdsByContext).values())
   .map((group) => {
@@ -520,8 +520,8 @@ type CrossQuoteMaintenanceContext = {
   env: RuntimeReplica;
   sourceContext: MarketMakerEntityContext;
   targetContext: MarketMakerEntityContext;
-  sourceHubs: HubProfile[];
-  targetHubs: HubProfile[];
+  sourceHubs: MarketMakerHubProfile[];
+  targetHubs: MarketMakerHubProfile[];
   sourceTokenIds: number[];
   targetTokenIds: number[];
   jurisdictionCount: number;
@@ -704,8 +704,8 @@ export const planMarketMakerBootstrapCrossQuoteRoutes = (
   env: RuntimeReplica,
   sourceContext: MarketMakerEntityContext,
   targetContext: MarketMakerEntityContext,
-  sourceHubs: HubProfile[],
-  targetHubs: HubProfile[],
+  sourceHubs: MarketMakerHubProfile[],
+  targetHubs: MarketMakerHubProfile[],
   sourceTokenIds: number[],
   targetTokenIds: number[],
   jurisdictionCount: number,
@@ -813,8 +813,8 @@ export const maintainMarketMakerCrossQuotes = async (
   env: RuntimeReplica,
   sourceContext: MarketMakerEntityContext,
   targetContext: MarketMakerEntityContext,
-  sourceHubs: HubProfile[],
-  targetHubs: HubProfile[],
+  sourceHubs: MarketMakerHubProfile[],
+  targetHubs: MarketMakerHubProfile[],
   sourceTokenIds: number[],
   targetTokenIds: number[],
   jurisdictionCount: number,
@@ -892,7 +892,7 @@ export const getMarketMakerHealth = (
   tokenIds: number[],
   crossOptions?: {
     contexts: MarketMakerEntityContext[];
-    visibleHubs: HubProfile[];
+    visibleHubs: MarketMakerHubProfile[];
     tokenIdsByContext: MarketMakerTokenIdsByContext;
   },
   crossOverride?: MarketMakerHealth['cross'],
@@ -1072,7 +1072,7 @@ export const isMarketMakerSameDepthComplete = (health: MarketMakerHealth | null)
   Boolean(health?.enabled && health.hubs.length > 0 && health.hubs.every((hub) => hub.depthReady));
 
 const canonicalJurisdictionRole = (
-  value: Pick<MarketMakerEntityContext | HubProfile, 'jurisdictionRef'>,
+  value: Pick<MarketMakerEntityContext | MarketMakerHubProfile, 'jurisdictionRef'>,
 ): string => {
   const ref = String(value.jurisdictionRef || '').trim().toLowerCase() || 'unknown';
   return `j:${ref}`;
@@ -1085,7 +1085,7 @@ const canonicalMarketMakerRole = (context: MarketMakerEntityContext): string =>
   // stable. Cross-j routes still use shard zero by construction.
   `mm:${canonicalJurisdictionRole(context)}:pair:${context.samePairIndex}`;
 
-const canonicalHubRole = (profile: HubProfile): string =>
+const canonicalHubRole = (profile: MarketMakerHubProfile): string =>
   `hub:${canonicalJurisdictionRole(profile)}:${hubRoleName(profile)}`;
 
 const buildUniqueRoleMap = <T>(
@@ -1186,7 +1186,7 @@ const collectCommittedMarketMakerOfferFingerprintsForHub = (
 const collectCommittedMarketMakerCrossOfferFingerprints = (
   env: RuntimeReplica,
   contexts: MarketMakerEntityContext[],
-  visibleHubs: HubProfile[],
+  visibleHubs: MarketMakerHubProfile[],
   contextRoles: Map<string, string>,
   hubRoles: Map<string, string>,
 ): Array<Record<string, unknown>> => {
@@ -1239,7 +1239,7 @@ const collectCommittedMarketMakerCrossOfferFingerprints = (
 export const buildMarketMakerBootstrapFingerprint = (
   env: RuntimeReplica,
   contexts: MarketMakerEntityContext[],
-  visibleHubs: HubProfile[],
+  visibleHubs: MarketMakerHubProfile[],
   tokenIdsByContext: MarketMakerTokenIdsByContext,
   health: MarketMakerHealth,
 ): { hash: string; payload: Record<string, unknown> } => {

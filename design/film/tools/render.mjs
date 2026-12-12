@@ -10,7 +10,7 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { FILM, REPO, openStage, option } from './stage.mjs';
+import { FILM, REPO, distName, openStage, option } from './stage.mjs';
 
 const CAPTURE_TIMEOUT_MS = 120_000;
 const CAPTURE_ATTEMPTS = 4;
@@ -60,8 +60,10 @@ const main = async () => {
   const lang = option('lang', 'en');
   const fps = Number(option('fps', '30'));
   const workers = Number(option('workers', '6'));
+  const cut = option('cut');
+  const dist = join(FILM, 'dist', distName(lang, cut));
   const out = option('out', join(REPO, 'output', 'film', `xln-${lang}.mp4`));
-  const temp = join(FILM, 'dist', lang, 'segments');
+  const temp = join(dist, 'segments');
   rmSync(temp, { recursive: true, force: true });
   mkdirSync(temp, { recursive: true });
   mkdirSync(dirname(out), { recursive: true });
@@ -69,6 +71,7 @@ const main = async () => {
   const stage = await openStage({
     theme: option('theme'),
     lang,
+    cut,
     captions: option('captions', '1') === '1',
     scale: Number(option('scale', '1')),
     animatic: option('animatic', '0') === '1',
@@ -103,8 +106,8 @@ const main = async () => {
   const list = join(temp, 'segments.txt');
   writeFileSync(list, segments.map(segment => `file '${segment.path}'\n`).join(''));
   // The narration with its underscore when score.mjs has made one, else the narration alone.
-  const mix = join(FILM, 'dist', lang, 'mix.wav');
-  const voice = existsSync(mix) ? mix : join(FILM, 'dist', lang, 'voice.wav');
+  const mix = join(dist, 'mix.wav');
+  const voice = existsSync(mix) ? mix : join(dist, 'voice.wav');
   const audio = existsSync(voice) ? ['-ss', String(from), '-t', String(to - from), '-i', voice, '-c:a', 'aac', '-b:a', '192k'] : [];
   execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, ...audio, '-c:v', 'copy', '-movflags', '+faststart', out], { stdio: 'inherit' });
   console.log(`${out}  ${(to - from).toFixed(1)}s  ${total} frames`);

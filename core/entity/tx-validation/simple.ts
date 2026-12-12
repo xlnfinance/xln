@@ -8,7 +8,7 @@ import { ENTITY_TX_OPERATION_SCHEMAS } from './operation-schemas';
 import { ENTITY_TX_PAYMENT_SCHEMAS } from './payment-schemas';
 import { decodeLendingBankTerms } from '../../books/lend/policy';
 import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
-import { requireBoundaryRecord, requireBigInt, requireBoundaryInteger } from '../../protocol/boundary/boundary-primitives';
+import { requireBoundaryRecord, requireBigInt, requireBoundaryInteger } from '../../protocol/boundary-validation';
 
 const ENTITY_TX_SIMPLE_SCHEMAS = {
   ...ENTITY_TX_PAYMENT_SCHEMAS,

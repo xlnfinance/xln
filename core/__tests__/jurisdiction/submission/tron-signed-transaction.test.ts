@@ -5,7 +5,7 @@ import { validatePreparedTransaction } from '../../../jurisdiction/adapter/rpc/w
 import { expect, test } from 'bun:test';
 import {
   decodeSignedTronTransaction,
-} from '../../../jurisdiction/adapter/operations/tron-transaction';
+} from '../../../protocol/wire/tron-transaction';
 import fixture from '../../../../rscore/fixtures/tron-signed-call-v1.json';
 
 test('native TRON prepared transaction verifies the TronWeb wire and recovered owner', () => {

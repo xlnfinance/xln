@@ -1,39 +1,90 @@
 export const FEATURED_DOC_IDS = [
   'readme',
+  'intro',
+  'core/uft',
+  'core/jea-machines',
+  'core/invariant',
+  'core/clauses-and-books',
+  'core/rjea-architecture',
   'constraints',
   'competitors',
-  'intro',
-  'core/12_invariant',
-  'core/rjea-architecture',
+  'glossary',
   'implementation/payment-spec',
   'recovery-watchtower-protocol',
 ];
+
+export const SHORT_NAV_LABELS = {
+  readme: 'Overview',
+  intro: 'Five-Minute Intro',
+  'core/uft': 'Unified Financial Theory',
+  'core/jea-machines': 'J / E / A Machines',
+  'core/invariant': 'RCPAN Invariant',
+  'core/clauses-and-books': 'Clauses & Books',
+  'core/rjea-architecture': 'R → E → A → J Cascade',
+  'core/qa': 'Questions & Answers',
+  glossary: 'Canonical Glossary',
+  constraints: 'Design Constraints',
+  competitors: 'Comparative Analysis',
+  'architecture/bilaterality': 'Bilaterality',
+  'architecture/why-evm': 'Why Programmable Js',
+  'architecture/contracts': 'On-Chain J-Modules',
+  'architecture/hanko': 'Hanko Signatures',
+  'money-domain': 'Money Domain',
+  merkle: 'Merkle Storage',
+  'protocol-codecs': 'Protocol Codecs',
+  parallel: 'Worker Sharding',
+  'implementation/payment-spec': 'Payment & HTLC Spec',
+  'counterfactual-transformers': 'Clause Lab Boundary',
+  'hashladder-registry-spec': 'HashLadder Registry',
+  rebalance: 'Collateral Rebalance',
+  lend: 'Lending & Facilities',
+  'recovery-watchtower-protocol': 'Recovery & Watchtower',
+  'watchtower-services': 'Watchtower Operations',
+  'consensus-invariants': 'Consensus Invariants',
+  'mainnet-engineering-principles': 'Engineering Principles',
+  'security/dispute-two-arguments-spec': 'Dispute Arguments',
+  'security/frozen-core': 'Frozen Core Policy',
+  'security/external-audit-brief': 'External Audit Brief',
+  'security-bounty': 'Security Bounty',
+  'audit-protocol': 'Audit Protocol',
+  fints: 'FinTS Safety Standard',
+  'fintech-type-safety-protocol': 'Type Safety Protocol',
+  'debugging/consensus-debugging-guide': 'Consensus Debugging',
+  'mainnet-acceptance-gate': 'Mainnet Acceptance Gate',
+  'testnet-flow-coverage': 'Testnet Flow Coverage',
+  'research/provable-account-mechanisms': 'Provable Account Mechanisms',
+  'research/btp-and-simplicity': 'BTP & Protocol Simplicity',
+  'research/channel-protocol-shapes': 'Channel Protocol Shapes',
+};
 
 export const READING_PATHS = [
   {
     id: 'new-to-xln',
     title: 'New to xln',
-    description: 'Constraints, comparison, invariant, then the implementation cascade.',
+    description: 'Overview, J/E/A decomposition, RCPAN invariant, Clauses, and the Runtime cascade.',
     items: [
       'readme',
+      'intro',
+      'core/uft',
+      'core/jea-machines',
+      'core/invariant',
+      'core/clauses-and-books',
+      'core/rjea-architecture',
       'constraints',
       'competitors',
-      'intro',
-      'core/12_invariant',
-      'core/rjea-architecture',
     ],
   },
   {
-    id: 'launch-and-risk',
-    title: 'Launch and risk',
-    description: 'Current blockers and release gates, separate from architecture scoring.',
+    id: 'release-readiness',
+    title: 'Release readiness',
+    description: 'Current launch blockers and binary acceptance gates, separate from architecture specs.',
     items: ['status', 'mainnet', 'mainnet-acceptance-gate', 'testnet-flow-coverage'],
   },
   {
     id: 'runtime-and-storage',
     title: 'Runtime and storage',
-    description: 'Deterministic execution, persistence, transport, and proofs.',
-    items: ['core/rjea-architecture', 'runtime/overview', 'merkle', 'wal', 'radapter'],
+    description: 'Deterministic execution, authoritative WAL recovery, Merkle roots, and remote adapters.',
+    items: ['core/rjea-architecture', 'runtime/overview', 'wal', 'merkle', 'radapter'],
   },
 ];
 
@@ -41,36 +92,47 @@ const SECTION_DEFS = [
   {
     id: 'start-here',
     title: 'Start here',
-    description: 'The shortest architecture-first path into xln.',
+    description: 'The canonical architecture-first reading sequence.',
     kind: 'live',
     order: 0,
-    items: ['readme', 'constraints', 'intro', 'core/12_invariant', 'core/rjea-architecture'],
+    items: [
+      'readme',
+      'intro',
+      'core/uft',
+      'core/jea-machines',
+      'core/invariant',
+      'core/clauses-and-books',
+      'core/rjea-architecture',
+      'glossary',
+    ],
   },
   {
     id: 'theory',
     title: 'Theory',
-    description: 'Economic constraints, RCPAN, bilaterality, and jurisdiction theory.',
+    description: 'Economic constraints, bilaterality, programmable Jurisdictions, and comparative research.',
     kind: 'live',
     order: 1,
     items: [
+      'core/qa',
+      'constraints',
       'competitors',
-      'core/00_QA',
-      'core/10_UFT',
-      'core/11_Jurisdiction_Machine',
       'architecture/bilaterality',
       'architecture/why-evm',
+      'research/provable-account-mechanisms',
+      'research/btp-and-simplicity',
+      'research/channel-protocol-shapes',
     ],
   },
   {
     id: 'architecture',
     title: 'Architecture',
-    description: 'The canonical cascade, authority, contracts, and durable commitments.',
+    description: 'On-chain J-modules, Hanko authority, numeric domains, state commitments, and worker sharding.',
     kind: 'live',
     order: 2,
     items: [
-      'architecture/runtime-reaj',
       'architecture/contracts',
       'architecture/hanko',
+      'money-domain',
       'merkle',
       'protocol-codecs',
       'parallel',
@@ -79,20 +141,17 @@ const SECTION_DEFS = [
   {
     id: 'specs',
     title: 'Specifications',
-    description: 'Mechanism-level financial and protocol specifications.',
+    description: 'Mechanism-level financial, rebalance, lending, and non-custodial recovery specifications.',
     kind: 'live',
     order: 3,
     items: [
       'implementation/payment-spec',
-      'counterfactual-transformers',
       'hashladder-registry-spec',
-      'custody',
       'rebalance',
       'lend',
       'recovery-watchtower-protocol',
       'watchtower-services',
-      'fintech-type-safety-protocol',
-      'fints',
+      'counterfactual-transformers',
     ],
   },
   {
@@ -125,24 +184,28 @@ const SECTION_DEFS = [
   {
     id: 'security',
     title: 'Security',
-    description: 'Current invariants and security policy, not dated audit evidence.',
+    description: 'Consensus invariants, dispute commitments, frozen-core rules, audit brief, and bounty scope.',
     kind: 'live',
     order: 5,
     items: [
       'consensus-invariants',
-      'mainnet-engineering-principles',
       'security/dispute-two-arguments-spec',
       'security/frozen-core',
+      'security/external-audit-brief',
+      'security-bounty',
+      'mainnet-engineering-principles',
       'audit-protocol',
     ],
   },
   {
     id: 'ops',
     title: 'Operations and QA',
-    description: 'Debugging, QA, deployment, and distribution surfaces.',
+    description: 'Type-safety standards, debugging, QA cockpit, and deployment runbooks.',
     kind: 'live',
     order: 6,
     items: [
+      'fints',
+      'fintech-type-safety-protocol',
       'debug',
       'debugging/consensus-debugging-guide',
       'e2e-debug-protocol',
@@ -157,7 +220,7 @@ const SECTION_DEFS = [
     description: 'Current launch state and release criteria; never an architecture score.',
     kind: 'live',
     order: 7,
-    items: ['status', 'mainnet', 'mainnet-acceptance-gate', 'testnet-flow-coverage', 'roadmap'],
+    items: ['status', 'mainnet', 'mainnet-acceptance-gate', 'improvement-loop', 'xln1000', 'testnet-flow-coverage', 'roadmap'],
   },
   {
     id: 'evidence',
@@ -165,7 +228,7 @@ const SECTION_DEFS = [
     description: 'Dated or byte-specific evidence excluded from live architecture grounding.',
     kind: 'archive',
     order: 20,
-    prefixes: ['audit/', 'releases/', 'security/'],
+    prefixes: ['audit/', 'releases/', 'evidence/', 'security/'],
   },
   {
     id: 'uncatalogued',
@@ -188,6 +251,7 @@ for (const section of SECTION_DEFS) {
   });
 }
 
+/** @param {string} value */
 export function normalizeDocId(value) {
   return String(value || '')
     .trim()
@@ -196,28 +260,35 @@ export function normalizeDocId(value) {
     .replace(/^docs\//, '');
 }
 
+/** @param {string} sectionId */
 export function getSectionMeta(sectionId) {
   return SECTION_BY_ID.get(sectionId) || null;
 }
 
+/** @param {string} sectionId */
 export function getSectionOrder(sectionId) {
   return getSectionMeta(sectionId)?.order ?? 999;
 }
 
+/** @param {string} sectionId */
 export function getSectionKind(sectionId) {
   return getSectionMeta(sectionId)?.kind || 'archive';
 }
 
+/** @param {string} docId */
 export function getDocOrder(docId) {
   return DOC_ORDER.get(docId) ?? 999;
 }
 
+/** @param {string} docId */
 export function isFeaturedDoc(docId) {
   return FEATURED_DOC_IDS.includes(docId);
 }
 
+/** @param {string} docId */
 const isDatedEvidence = docId => /(?:^|\/)[^/]*\d{4}-\d{2}(?:-\d{2})?(?:$|\/)/.test(docId);
 
+/** @param {string} docId */
 export function classifyDoc(docId) {
   const normalized = normalizeDocId(docId);
   if (DOC_TO_SECTION.has(normalized)) return DOC_TO_SECTION.get(normalized);

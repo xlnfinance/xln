@@ -1,92 +1,56 @@
 # Bilateral dispute argument commitments
 
-Status: implemented canonical protocol
+Status: canonical on-chain and Runtime dispute protocol (`Court.sol`, `Depository.sol`, `core/protocol/dispute/`).
 
-## Purpose
+---
 
-A signed `ProofBody` fixes executable transformer logic, but its dynamic
-arguments can become available only when a dispute is submitted. Positional
-arguments must still refer to the exact signed state being finalized. Building
-them from newer live Account state can shift swap, HTLC, or Pull positions and
-apply valid evidence to the wrong signed program.
+## 1. Problem and dual-blob commitment
 
-The protocol therefore commits two starter-owned argument blobs at dispute
-start:
+A co-signed `ProofBody` commits deterministic Clause bytecode and parameters (`ClauseEvaluator.sol`), while dynamic execution witnesses (HTLC preimages and 2D `SwapFill(give, want)` tuples) may become known only after that `ProofBody` is signed. Positional dynamic arguments must remain strictly bound to the exact `ProofBody` finalized; reconstructing arguments from newer live `AccountState` can shift Clause indices and apply valid witnesses to the wrong signed program.
 
-- `starterInitialArguments` belongs to the initial signed ProofBody;
-- `starterCounterArguments` belongs to one exact newer signed ProofBody
-  identity committed as `H(nonce, proposerIsLeft, proofbodyHash)`.
+At `startDispute`, `InitialDisputeProof` therefore commits the full `initialProofbody` (checking structural bounds and `ProofBody <= 176 KiB` byte ceilings on-chain, while Runtime `dispute-gas-budget.ts` enforces the 5,000,000-gas worst-case evaluation bound pre-sign) plus **two** starter-owned argument blobs:
 
-There is one production ABI. There are no V2 structs, deprecated aliases,
-block-based deadlines, or compatibility readers.
+1. `starterInitialArguments`: dynamic arguments bound to `initialProofbody` (`proofbodyHash`).
+2. `starterCounterArguments`: dynamic arguments bound to at most **one** exact newer `ProofBody` already co-signed by the starter, identified by `starterCounterProofCommitment = H(nonce, proposerIsLeft, proofbodyHash)`.
 
-## Canonical contract surface
+Every argument commitment hashes `(argumentsBytes, startedByLeft, disputeStartTimestamp)`, preventing role reflection or cross-dispute replay.
 
-`InitialDisputeProof` contains the full initial ProofBody, its hash and nonce,
-the counterparty Hanko, the shared watch seed, and both starter argument blobs.
-The full body is required at start so a signer cannot activate a body too large
-to finalize within the contract limits.
+---
 
-`FinalDisputeProof` contains the exact final ProofBody, `starterArguments`
-selected from the start commitment, `otherArguments` supplied by the finalizer,
-and the signed final nonce when applicable. The transformer receives explicit
-left/right arguments after the contract derives participant roles.
+## 2. Stored dispute state and finalization selection (`Court.sol`)
 
-The stored dispute hash commits:
+`AccountInfo` and `disputeHash` commit:
 
-- initial nonce and starter side;
-- absolute Unix-second start and timeout;
-- signed left/right response seconds;
-- initial ProofBody hash;
-- commitments to both starter argument blobs and the exact counter-proof
-  identity paired with the counter blob.
+- `nonce` (initial dispute nonce; every settlement signed at $\le \text{nonce}$ is permanently invalidated), `disputeStartedByLeft`, and `disputeInitialProposerIsLeft`;
+- Unix-second `disputeStartTimestamp` ($S$), `leftResponseSeconds` ($W_L$), `rightResponseSeconds` ($W_R$), and `disputeTimeout` ($T = S + W_L + W_R$);
+- `disputeInitialProofbodyHash`, both starter argument commitments, `starterCounterProofCommitment`, and any pre-locked counter-dispute tuple `(disputeCounterNonce, disputeCounterProofbodyHash, disputeCounterProposerIsLeft)`.
 
-Argument commitments include the starter side and dispute start timestamp.
-This prevents replaying a blob across another role or dispute clock.
+At finalization (`FinalDisputeProof`), `Court.sol` selects starter arguments deterministically:
 
-## Runtime invariant
+- Finalizing `initialProofbody` verifies `starterArguments` against `starterInitialArgumentsCommitment`.
+- Finalizing the exact `starterCounterProofCommitment` identity verifies `starterArguments` against `starterCounterArgumentsCommitment`.
+- Finalizing any other valid winning counter-proof (`finalNonce > nonce`, or equal-nonce `LEFT` overriding `RIGHT`) succeeds with empty starter-side arguments (`""`), preventing both stale-state vetoes and cross-program argument mispairing.
+- Malformed dynamic argument wrappers soft-decode to empty witnesses inside `ClauseEvaluator.sol`, whereas missing code, OOG, or reverting Clause batches revert finalization and leave the active dispute intact.
+- Cross-Jurisdiction `Pull` witnesses never travel in `starterArguments` or `otherArguments`; `ClauseEvaluator.applyPull` reads `HashLadderRegistry` directly.
 
-The Runtime builds arguments only from immutable snapshots indexed by exact
-`proofbodyHash`. It may commit no newer blob or exactly one newer blob already
-signed by the starter. Ambiguous or missing snapshots fail loudly; the Runtime
-never rebuilds historical arguments from current Account state.
+---
 
-At finalization:
+## 3. Response-window bounds and four-regime finalization floor
 
-- the initial proof selects `starterInitialArguments`;
-- the exact committed newer proof selects `starterCounterArguments`;
-- any other valid newer/equal-LEFT proof still wins, but receives empty
-  starter-side evidence; this prevents both stale-state veto and argument
-  pairing across different signed programs;
-- malformed dynamic argument wrappers soft-decode to empty evidence exactly as
-  the signed transformer specifies;
-- malformed, missing, reverting, or over-budget signed transformer programs
-  revert and leave the dispute active.
+All Jurisdiction clocks are Unix seconds; Runtime schedules in milliseconds and floors to seconds at the contract boundary.
 
-Pull evidence is not carried in either dynamic argument blob. Pull settlement
-reads the Account-scoped HashLadder registry for the signed Pull role and exact
-active dispute clock.
+- **Contract ABI ceiling vs. Runtime admission:** Raw `Court.sol` accepts $0 \le W_L + W_R \le 365\text{ days}$ (`uint64` overflow checked). Canonical Runtime Account admission configures strictly positive response windows (`W_hub = 3,600 s`, `W_user = 86,400 s`): the Unilateral Exit Theorem requires $W_{\text{own}} \ge 1\text{ s}$ (and $W_{\text{own}} > W_{\text{lastResort}}$ for Watchtower delegation).
+- **Four-regime `minFinalizeTime` (`Court.sol:710-802` & `ClauseEvaluator.sol:416-420`):** Let $D = \max_k D_k$ be `_proofBodyMaxPullDeadline(finalProofbody)` ($D = 0$ when `Pull`-free):
 
-## Time and finalization
+| Finalizing party & proof | `Pull`-free ($D = 0$) | `Pull`-bearing ($D > 0$) | Rationale |
+|---|---|---|---|
+| **Non-starter** on `Pull`-free / initial proof (no pre-locked counter-proof) | $S$ | $\max(T, D) + 1$ | At $\ge S$, non-starter may accept starter's initial proof or pass a higher-nonce `Pull`-free `FinalDisputeProof` directly; if $D > 0$, `applyPull` waits past $\max(T, D)$. |
+| **Non-starter** finalizing a registered counter-proof (`< T`) | $T = S + W_L + W_R$ | $\max(T, D) + 1$ | Counter-proof must be locked via `processCounterDisputes` before $T$ to prevent miner-ordering races at $T$. |
+| **Starter** finalizing own initial proof (no counter-proof) | $T = S + W_L + W_R$ | $\max(T, D) + 1 + W_{\text{nonStarter}}$ | `_starterMinFinalizeTime` grants the non-starter an exclusive response window after $\max(T, D) + 1$. |
+| **Starter** finalizing a registered counter-proof (`< T`) | $T + W_{\text{nonStarter}}$ | $\max(T, D) + 1 + W_{\text{nonStarter}}$ | `Court._starterMinFinalizeTime(..., true)` (`Court.sol:799`) adds $W_{\text{nonStarter}}$ so the non-starter can supply `otherArguments`. |
 
-All jurisdiction deadlines are Unix seconds. The Runtime uses milliseconds
-only for scheduling and floors to seconds at the contract boundary.
+---
 
-- A Pull-containing proof cannot finalize before
-  `S + leftResponseSeconds + rightResponseSeconds` for either party.
-- A Pull-free non-starter may finalize immediately because its fresh outer
-  Hanko is mutual acceptance of the exact state.
-- A Pull-free starter waits for the timeout; otherwise it could unilaterally
-  close an old signed state before the counterparty responds.
-- Zero response windows are valid bilateral policy. The sum may not exceed
-  365 days.
+## 4. Runtime snapshot and verification gates
 
-## Required gates
-
-- Contract/runtime dispute-hash parity for both argument commitments and the
-  exact second-based clock.
-- Initial, counter, missing, ambiguous, malformed, and oversized argument
-  regressions.
-- Starter/non-starter Pull-free finalization asymmetry and the unconditional
-  Pull timeout barrier.
-- Cross-j Source/Target registry role, reveal-window, race, and finality tests.
+Runtime constructs dispute arguments exclusively from immutable snapshots indexed by `proofbodyHash`—never from live `AccountState`—and fails closed on missing or ambiguous snapshots. Verification covers contract/Runtime `disputeHash` byte parity, starter/non-starter finalization asymmetry, `_starterMinFinalizeTime` post-`Pull` response windows, and `HashLadderRegistry` absolute deadline ($D$ vs. $D + 1$) settlement vectors.

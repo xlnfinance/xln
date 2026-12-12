@@ -8,10 +8,10 @@
 
 import type * as THREE from 'three';
 
-export const FOCUS_DIM_FACTOR = 0.3;
+export const FOCUS_DIM_FACTOR = 0.56;
 
 /** How far a dimmed material's colour moves toward its own grey: out of focus, not invisible. */
-export const FOCUS_DESATURATION = 0.75;
+export const FOCUS_DESATURATION = 0.28;
 
 type FocusMaterial = THREE.Material & {
   userData: Record<string, unknown>;

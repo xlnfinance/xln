@@ -9,7 +9,7 @@ import { computeCanonicalStateHashFromEnv } from '../../canonical-hash';
 import {
   applyCertifiedEntityHeadPlan,
   buildRuntimeCheckpointHeadPlan,
-} from '../../replica/entity-head';
+} from '../../../../entity/consensus/certified-head-plan';
 import {
   buildStorageLiveReplicaMetaCommitment,
   buildStorageReplicaMetaCommitmentFromCheckpointPlan,

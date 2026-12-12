@@ -79,6 +79,23 @@ export function acceleratorPlan(
     };
   }
 
+  // Measured on Apple M5 Max (18 CPU / 40 GPU / 64 GiB unified memory):
+  // 4 Metal processes × 32 arenas = 32 GiB GPU (+ 4.5 GiB CPU = 36.5 GiB <= 57% RAM),
+  // staying cleanly below the ~40 GiB swap cliff while saturating all 40 GPU cores.
+  // 768 GPU / 232 CPU on 1,000 shards = 6 exact 128-arena waves (2.73s / 365.9 shards/s,
+  // 4.8x faster than CPU-only c-neon).
+  if (engine !== 'opencl' && totalGiB >= 60 && cpuCount >= 16 && shardCount >= 100) {
+    const maxMetalProcesses = 4;
+    const acceleratorShards = Math.min(shardCount - 1, Math.round(shardCount * 0.768));
+    return {
+      cpuShards: shardCount - acceleratorShards,
+      cpuWorkers: boundedWorkers(requestedCpuWorkers, shardCount - acceleratorShards),
+      acceleratorShards,
+      acceleratorWorkers: Math.min(32, Math.ceil(acceleratorShards / maxMetalProcesses)),
+      acceleratorProcesses: maxMetalProcesses,
+    };
+  }
+
   // Keep a laptop below roughly 60% of physical RAM: the CPU and GPU share it.
   const memorySlots = Math.max(2, Math.floor((totalMemory * 0.58) / MEMORY_BYTES_PER_SHARD));
   const cpuWorkers = boundedWorkers(Math.min(requestedCpuWorkers, cpuCount, Math.max(1, Math.floor(memorySlots * 0.28))), shardCount - 1);

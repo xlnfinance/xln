@@ -1,14 +1,16 @@
 import { authorizedEvmFeeLimits, signedEvmFeeLimits, withinEvmFeeLimits } from './evm/evm-fee-authorization';
 import { validateEvmReplacement } from './evm/evm-fees';
-import { validateTronReplacement } from '../../jurisdiction/adapter/operations/tron-replacement';
+import {
+  decodeSignedTronTransaction,
+  validatePreparedTransaction,
+  validateTronReplacement,
+} from '../../protocol/wire/tron-transaction';
 import { completedJSubmitAttempt } from './j-submit-state';
 import { toEntityId } from '../../protocol/identity';
 import { ethers } from 'ethers';
 import { Depository__factory } from '../../../jurisdictions/typechain-types';
 import { compactHankoForChain } from '../../hanko/short';
 import { assertSealedJBatchBinding } from '../../jurisdiction/machine/batch/sealed-batch';
-import { decodeSignedTronTransaction } from '../../jurisdiction/adapter/operations/tron-transaction';
-import { validatePreparedTransaction } from '../../jurisdiction/adapter/rpc/write/prepared/durable-transaction';
 import type { RuntimeReplica, RuntimeTx } from '../types';
 import type { JInput } from '../../jurisdiction/machine/input';
 import type { JTx } from '../../types/jurisdiction-runtime';

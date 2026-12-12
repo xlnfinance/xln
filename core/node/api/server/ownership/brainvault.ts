@@ -146,8 +146,8 @@ const persistOwner = async (
   }
 };
 
-const nativeWorkerCap = (requested: number): number => {
-  const memoryWorkers = Math.max(1, Math.floor((totalmem() * 0.75) / (BRAINVAULT_V1.SHARD_MEMORY_KB * 1024)));
+const nativeWorkerCap = (requested: number, multiplier = 1): number => {
+  const memoryWorkers = Math.max(1, Math.floor((totalmem() * 0.75) / (BRAINVAULT_V1.SHARD_MEMORY_KB * multiplier * 1024)));
   return Math.max(1, Math.min(requested, availableParallelism(), memoryWorkers, 256));
 };
 
@@ -164,7 +164,7 @@ export const deriveStoredBrainVaultOwner = async (
   }
   const path = String(deps.path || '').trim();
   if (!path) throw new Error('BRAINVAULT_OWNER_PATH_NOT_CONFIGURED');
-  const workers = nativeWorkerCap(input.workers);
+  const workers = nativeWorkerCap(input.workers, input.multiplier ?? 1);
   const result = await deriveBrainVaultNative(
     { ...input, workers },
     { ...options, ...(deps.workerPath ? { workerPath: deps.workerPath } : {}) },

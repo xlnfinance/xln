@@ -257,7 +257,7 @@ describe('Watchtower hardening', () => {
     }
   });
 
-  test('terminal E5 revert is recorded once and skipped on subsequent sweeps for identical payloadDigest', async () => {
+  test('E5 (no active dispute) revert stays retryable instead of permanently latching skipped', async () => {
     const towerWallet = Wallet.createRandom();
     const callException = Object.assign(new Error('execution reverted: E5()'), { code: 'CALL_EXCEPTION' });
     const fixture = await buildActiveDisputeSweepFixture({
@@ -276,7 +276,7 @@ describe('Watchtower hardening', () => {
       expect(first).toEqual({ scanned: 1, submitted: 0, skipped: 0, errors: 1 });
       expect(fixture.getSubmitCalls()).toBe(1);
       const receipts: StoredTowerActionReceipt[] = await fixture.store.listActionReceipts(fixture.lookupKey);
-      expect(receipts[0]?.error).toContain('WATCHTOWER_TERMINAL_REVERT:');
+      expect(receipts[0]?.error).not.toContain('WATCHTOWER_TERMINAL_REVERT:');
 
       const second = await runWatchtowerSweep(fixture.store, {
         towerPrivateKey: towerWallet.privateKey,
@@ -284,8 +284,62 @@ describe('Watchtower hardening', () => {
         contractFactory: fixture.contractFactory as never,
         now: () => 1_700_000_215_000,
       });
-      expect(second).toEqual({ scanned: 1, submitted: 0, skipped: 1, errors: 0 });
-      expect(fixture.getSubmitCalls()).toBe(1);
+      expect(second).toEqual({ scanned: 1, submitted: 0, skipped: 0, errors: 1 });
+      expect(fixture.getSubmitCalls()).toBe(2);
+    } finally {
+      await fixture.store.close();
+      rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  });
+
+  test('receipt wait timeout keeps pending status so a dropped tx can retry on the next sweep', async () => {
+    const towerWallet = Wallet.createRandom();
+    const fixture = await buildActiveDisputeSweepFixture({
+      towerWallet,
+      appointmentSequence: 4,
+      minSequenceOnChain: 1n,
+    });
+    let attempts = 0;
+    const providerWithProbe = () => ({
+      ...fixture.providerFactory(),
+      send: async () => null,
+    });
+    const contractWithTimeout = async () => {
+      const base = await fixture.contractFactory();
+      return {
+        ...base,
+        watchtowerCounterDispute: async () => {
+          attempts += 1;
+          if (attempts === 1) {
+            return { hash: `0x${'aa'.repeat(32)}`, wait: async () => null };
+          }
+          return { hash: `0x${'bb'.repeat(32)}`, wait: async () => ({ blockNumber: 52, status: 1 }) };
+        },
+      };
+    };
+    try {
+      const first = await runWatchtowerSweep(fixture.store, {
+        towerPrivateKey: towerWallet.privateKey,
+        providerFactory: providerWithProbe as never,
+        contractFactory: contractWithTimeout as never,
+        now: () => 1_700_000_200_000,
+      });
+      expect(first).toEqual({ scanned: 1, submitted: 1, skipped: 0, errors: 0 });
+      const afterTimeout = await fixture.store.listActionReceipts(fixture.lookupKey);
+      expect(afterTimeout[0]?.status).toBe('pending');
+      expect(afterTimeout[0]?.blockNumber).toBe(0);
+
+      const second = await runWatchtowerSweep(fixture.store, {
+        towerPrivateKey: towerWallet.privateKey,
+        providerFactory: providerWithProbe as never,
+        contractFactory: contractWithTimeout as never,
+        now: () => 1_700_000_215_000,
+      });
+      expect(second).toEqual({ scanned: 1, submitted: 1, skipped: 0, errors: 0 });
+      expect(attempts).toBe(2);
+      const afterRetry = await fixture.store.listActionReceipts(fixture.lookupKey);
+      expect(afterRetry[0]?.status).toBe('submitted');
+      expect(afterRetry[0]?.blockNumber).toBe(52);
     } finally {
       await fixture.store.close();
       rmSync(fixture.dir, { recursive: true, force: true });

@@ -10,11 +10,12 @@ const ROWS = [300, 470, 640];
 
 export default {
   strings: {
-    tally: 'England · about 1100 · the tally stick',
-    yours: 'your piece',
-    theirs: 'their piece',
-    mismatch: 'shave your piece: it no longer matches theirs',
-    held: 'Both sides walked home holding the debt.',
+    tally: 'England · about 1100 · the tally stick · each notch is money owed',
+    yours: 'the lender’s half',
+    theirs: 'the debtor’s half',
+    mismatch: 'a notch shaved off: the halves no longer fit',
+    held: 'Neither side can rewrite the debt alone.',
+    both: 'One record of the debt, held by both sides.',
     shot: 'In 2024, you walked home with a screenshot.',
     cannot: 'A stick proves a debt.\nIt cannot pay one.',
     brand: 'Savings',
@@ -61,7 +62,7 @@ export default {
     const ring = el(old, { left: `${stick.notchX(STICK.shaved) - 30}px`, top: `${STICK.y - 14}px`, width: '70px', height: `${STICK.h + 28}px`, borderRadius: '22px', border: `4px solid ${TONE.red}` });
     const mismatch = chip(old, { x: stick.notchX(STICK.shaved) + 4, y: STICK.y + STICK.h + 40, words: T.s('mismatch'), tone: 'red', size: 24 });
     const labels = Object.fromEntries(['total', 'available', 'assets', 'withdraw', 'deposit'].map(key => [key, T.s(key)]));
-    const device = phone(old, { x: 960, y: 742, brand: T.s('brand'), balance: `$${T.num(12000, 2)}`, labels: { ...labels, busy: '', paused: T.s('paused'), disabled: T.s('disabled') } });
+    const device = phone(old, { x: 960, y: 742, brand: T.s('brand'), balance: `$${T.num(12000, 2)}`, rows: [['$', 'Savings', `$${T.num(12000, 2)}`, TONE.green], ['%', 'Interest', '$0.00', TONE.faint], ['▭', 'Card', '$0.00', TONE.faint]], labels: { ...labels, busy: '', paused: T.s('paused'), disabled: T.s('disabled') } });
     const cannot = el(stage, { left: '0', width: '1920px', top: '400px', textAlign: 'center', font: `800 96px ${DISPLAY}`, letterSpacing: '-0.05em', lineHeight: '1.12', whiteSpace: 'pre' }, T.s('cannot'));
 
     // The payment and the two pieces of the stick live inside the diagram, so the camera carries them.
@@ -93,11 +94,11 @@ export default {
 
     // 3.1 · the stick: cut, split, shaved, held by both.
     h.old.style.opacity = String(T.win('4.1', '4.2', 0.6, 0.5));
-    const split = glide(m('4.1', 'split it lengthwise', 0.9));
-    const shaved = m('4.1', 'Shave your piece') * (1 - m('4.1', 'Both sides walked', 0.4));
-    const refit = glide(m('4.1', 'no longer matches')) * (1 - m('4.1', 'Both sides walked', 0.4));
+    const split = glide(m('4.1', 'splitting it', 0.9));
+    const shaved = m('4.1', 'Shave a notch') * (1 - m('4.1', 'Neither side could', 0.4));
+    const refit = glide(m('4.1', 'no longer fits')) * (1 - m('4.1', 'Neither side could', 0.4));
     const apart = 56 * split * (1 - refit);
-    h.stick.update({ cut: m('4.1', 'cut a debt as notches', 1.6), apart, shave: shaved });
+    h.stick.update({ cut: m('4.1', 'cutting notches', 1.6), apart, shave: shaved });
     h.names.forEach((name, index) => {
       name.style.opacity = String(split);
       name.style.transform = `${index ? '' : 'translateX(-100%) '}translateY(${(index ? 1 : -1) * apart}px)`;
@@ -160,7 +161,8 @@ export default {
     h.pay.style.background = hit > 0.5 ? TONE.red : TONE.ink;
 
     const line = pick([
-      [T.win('4.1', '4.2', 0.01, 0.3) * m('4.1', 'Both sides walked') * (1 - m('4.1', 'In 2024')), T.s('held')],
+      [T.win('4.1', '4.2', 0.01, 0.3) * m('4.1', 'The lender took') * (1 - m('4.1', 'Shave a notch')), T.s('both')],
+      [T.win('4.1', '4.2', 0.01, 0.3) * m('4.1', 'Neither side could') * (1 - m('4.1', 'In 2024')), T.s('held')],
       [T.win('4.1', '4.2', 0.01, 0.3) * m('4.1', 'In 2024'), T.s('shot'), TONE.red],
       [T.win('4.3', '4.4', 0.4, 0.3), T.s('c1')],
       [T.win('4.4', '4.5', 0.4, 0.3), T.s('c2')],

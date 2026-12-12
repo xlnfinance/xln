@@ -236,7 +236,9 @@ test('published benchmark math and every audit-surface size cannot drift', () =>
   );
   const canonicalPaths = ['src/core/primitives/spec.ts', 'src/core/primitives/kdf.ts', 'src/core/canonical.ts'];
   const canonicalLines = countLines(canonicalPaths);
-  const walletLines = canonicalLines + countLines(['src/core/primitives/encoding.ts', 'src/core/index.ts']);
+  const walletLines = canonicalLines + countLines([
+    'src/core/primitives/encoding.ts', 'src/core/presets.ts', 'src/core/index.ts',
+  ]);
   const cliLines = countLines(['src/cli/index.ts', 'src/cli/policy.ts', 'src/cli/presets.ts', 'src/cli/suggestion.ts']);
   const nativeLines = countLines([
     'src/native/index.ts', 'src/native/hybrid.ts', 'src/native/shard-collector.ts',
@@ -287,7 +289,8 @@ test('first-party directories expose at most ten entries each', () => {
     'docs/evidence/audits', 'docs/evidence/releases', 'docs/evidence/benchmarks',
     'docs/evidence/benchmarks/cli', 'docs/evidence/benchmarks/baseline',
     'docs/evidence/benchmarks/c-neon', 'docs/evidence/benchmarks/node',
-    'docs/evidence/benchmarks/rust', 'docs/evidence/benchmarks/gpu', 'site', 'site/assets',
+    'docs/evidence/benchmarks/rust', 'docs/evidence/benchmarks/gpu',
+    'docs/evidence/benchmarks/gpu/advisors', 'site', 'site/assets',
   ];
   for (const directory of directories) {
     const path = join(PACKAGE_ROOT, directory);

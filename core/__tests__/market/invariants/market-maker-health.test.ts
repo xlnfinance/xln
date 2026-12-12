@@ -20,7 +20,7 @@ import {
   getMarketMakerHealth as getRuntimeMarketMakerHealth,
   hasFinalizedMarketMakerCrossOffer,
   readVisibleHubProfiles,
-  type HubProfile,
+  type MarketMakerHubProfile,
   type MarketMakerEntityContext,
   type MarketMakerHealth,
   type MarketMakerTokenIdsByContext,
@@ -369,7 +369,7 @@ const committedSameChainOffers = (hubEntityId: string, tokenIds: number[]): Map<
 const buildBootstrapTopology = (): {
   env: RuntimeReplica;
   contexts: MarketMakerEntityContext[];
-  visibleHubs: HubProfile[];
+  visibleHubs: MarketMakerHubProfile[];
   tokenIdsByContext: MarketMakerTokenIdsByContext;
 } => {
   const env = createEmptyEnv('market-maker-bootstrap-health');
@@ -399,7 +399,7 @@ const buildBootstrapTopology = (): {
       samePairIndex: 0,
     },
   ];
-  const visibleHubs: HubProfile[] = [
+  const visibleHubs: MarketMakerHubProfile[] = [
     {
       name: 'H1 Arrakis',
       entityId: entity('30'),
@@ -513,7 +513,7 @@ test('five-token jurisdiction keeps same-chain and cross depth inside one accoun
 
 const addThirdJurisdiction = (
   topology: ReturnType<typeof buildBootstrapTopology>,
-): { contexts: MarketMakerEntityContext[]; hubs: HubProfile[] } => {
+): { contexts: MarketMakerEntityContext[]; hubs: MarketMakerHubProfile[] } => {
   const { env, contexts, visibleHubs } = topology;
   const context: MarketMakerEntityContext = {
     entityId: entity('50'),
@@ -526,7 +526,7 @@ const addThirdJurisdiction = (
     samePairIndex: 0,
   };
   const hubRuntimeId = addr('91');
-  const hub: HubProfile = {
+  const hub: MarketMakerHubProfile = {
     name: 'H1 Third',
     entityId: entity('60'),
     signerId: addr('60'),
@@ -552,7 +552,7 @@ test('three-jurisdiction cross depth keeps every MM Account inside the cross-j p
   const topology = buildBootstrapTopology();
   const { contexts, hubs } = addThirdJurisdiction(topology);
   for (const context of contexts) addReplica(topology.env, context.entityId, context.signerId);
-  const hubFor = (context: MarketMakerEntityContext): HubProfile => {
+  const hubFor = (context: MarketMakerEntityContext): MarketMakerHubProfile => {
     const hub = hubs.find(candidate => candidate.jurisdictionRef === context.jurisdictionRef);
     if (!hub) throw new Error(`TEST_HUB_MISSING:${context.jurisdictionName}`);
     return hub;

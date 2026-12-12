@@ -368,7 +368,9 @@ export const useApp = create<AppState>((set, get) => ({
     set({ vaults });
   },
   finishPasswordEnrollment: async id => {
-    if (!hasPasswordVault(id)) throw new Error('Encrypted wallet must be saved before removing device access.');
+    if (!hasPasswordVault(id)) {
+      throw new Error('Encrypted wallet must be saved before removing device access.');
+    }
     const vault = get().vaults.find(v => v.id === id);
     if (!vault) throw new Error('Wallet is no longer saved on this device.');
     if (!vault.deviceProtection) return;
@@ -381,7 +383,9 @@ export const useApp = create<AppState>((set, get) => ({
   removeVault: async (id, options) => {
     const vault = get().vaults.find(v => v.id === id);
     if (vault?.deviceProtection) await deleteVaultDeviceKey(id, vault.deviceProtection);
-    if (!options?.preservePasswordVault) removePasswordVault(id);
+    if (!options?.preservePasswordVault) {
+      removePasswordVault(id);
+    }
     const vaults = get().vaults.filter(v => v.id !== id);
     persistVaults(vaults);
     const sessionSeeds = { ...get().sessionSeeds };

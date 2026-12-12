@@ -1,16 +1,21 @@
+import { BRAINVAULT_WORK_PRESETS } from '../../../../../brainvault/src/core/presets.ts';
+
 export type FactorInfo = {
+  id: string;
   factor: number;
   shards: number;
   tier: string;
+  doNotFund: boolean;
 };
 
-export const FACTOR_INFO: FactorInfo[] = [
-  { factor: 1, shards: 1, tier: 'Test' },
-  { factor: 2, shards: 10, tier: 'Basic' },
-  { factor: 3, shards: 100, tier: 'Standard' },
-  { factor: 4, shards: 1000, tier: 'Strong' },
-  { factor: 5, shards: 10000, tier: 'Maximum' },
-];
+/** Canonical BrainVault V1 presets (single source of truth shared with CLI and React UI). */
+export const FACTOR_INFO: readonly FactorInfo[] = BRAINVAULT_WORK_PRESETS.map((preset) => ({
+  id: preset.id,
+  factor: preset.factor,
+  shards: preset.shardCount,
+  tier: preset.label,
+  doNotFund: preset.doNotFund,
+}));
 
 export type WalletModeTradeoffs = {
   eyebrow: string;
@@ -97,9 +102,41 @@ export function estimateBrainVaultWork(
 }
 
 const BASE58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+const BASE58_UNBIASED_LIMIT = Math.floor(256 / BASE58.length) * BASE58.length; // 232 = 4 * 58
 
+/** Unbiased rejection-sampled Base58 characters from caller-provided random bytes. */
 export function generateBase58Secret(bytes: Uint8Array): string {
-  return Array.from(bytes, (byte) => BASE58[byte % BASE58.length]!).join('');
+  let out = '';
+  for (const byte of bytes) {
+    if (byte < BASE58_UNBIASED_LIMIT) out += BASE58[byte % BASE58.length]!;
+  }
+  return out;
+}
+
+/**
+ * Generate an unbiased CSPRNG Base58 passphrase (12 chars ≈ 70.3 bits).
+ * Intentionally 10–12 chars rather than 16+ so humans can type it comfortably;
+ * BrainVault's memory-hard Argon2id shards provide the offline cracking defense.
+ */
+export function generateRandomBase58Secret(length = 12): string {
+  if (!Number.isSafeInteger(length) || length < 1) {
+    throw new Error(`BRAINVAULT_SECRET_LENGTH_INVALID:${length}`);
+  }
+  let out = '';
+  const chunk = new Uint8Array(Math.max(32, length * 2));
+  try {
+    while (out.length < length) {
+      crypto.getRandomValues(chunk);
+      for (const byte of chunk) {
+        if (byte >= BASE58_UNBIASED_LIMIT) continue;
+        out += BASE58[byte % BASE58.length]!;
+        if (out.length === length) break;
+      }
+    }
+    return out;
+  } finally {
+    chunk.fill(0);
+  }
 }
 
 export function normalizeMnemonicPhrase(value: string): string {

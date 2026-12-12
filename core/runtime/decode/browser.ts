@@ -4,7 +4,7 @@ import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
   requireString,
-} from '../../protocol/boundary/boundary-primitives';
+} from '../../protocol/boundary-validation';
 
 const validateNumberStringTuple = (value: unknown, code: string): void => {
   for (const [index, entry] of requireArray(value, code).entries()) {

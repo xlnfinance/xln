@@ -10,7 +10,7 @@ import { selectRecoveryCandidate } from '../../node/storage/recovery/bundle/rest
 import { createPushStore } from '../../node/watchtower/push/store';
 import { hashPushToken } from '../../node/watchtower/push/registration';
 import { createRpcTransactionSequencer } from '../../jurisdiction/adapter/rpc/write/rpc-transaction-sequencer';
-import { JBroadcastReceiptError, classifyJAdapterFailure } from '../../jurisdiction/adapter/kernel/failure';
+import { JBroadcastReceiptError, classifyJAdapterFailure } from '../../protocol/errors/j-adapter-failure';
 import { applyBatchFeeOverrides } from '../../jurisdiction/adapter/rpc/write/rpc-batch-plan';
 import type { RuntimeRecoveryBundleV1 } from '../../node/storage/recovery/types';
 import type { RuntimeDbLike } from '../../node/storage/types';

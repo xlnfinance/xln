@@ -158,18 +158,16 @@ root = BLAKE3-256(shardBytes || UTF8(domain))
 Worker count, engine name, operating system, timing, and completion order MUST
 NOT enter the salt, domain, or root.
 
-## 7. Wallet projections
+## 7. Wallet, PQ, and site-password projections
 
 The following deterministic projections are part of BrainVault V1:
 
 ```text
 entropy24 = BLAKE3(root || UTF8("bip39/entropy/v1.0"), outputLength=32)
-entropy12 = BLAKE3(root || UTF8("bip39/entropy-128/v1.0"), outputLength=16)
-deviceKey = BLAKE3(root || UTF8("bip39/passphrase/v1.0"), outputLength=32)
 ```
 
-Convert `entropy24` and `entropy12` to BIP-39 English mnemonics using the exact
-2,048-word list whose newline-terminated SHA-256 is:
+Convert `entropy24` to the canonical 24-word (256-bit) BIP-39 English mnemonic
+using the exact 2,048-word list whose newline-terminated SHA-256 is:
 
 ```text
 2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda
@@ -184,18 +182,46 @@ standard[i]   = m/44'/60'/0'/0/i
 ledgerLive[i] = m/44'/60'/i'/0/0
 ```
 
-The canonical 24-word (256-bit) mnemonic uses these path families. The 12-word
-(128-bit) secondary wallet is retired to preserve a full 128-bit post-quantum
-Grover security margin.
+Only the 24-word (256-bit) wallet is supported, preserving a full 128-bit
+post-quantum Grover security margin.
 
 Post-quantum keygen seeds derive directly from the frozen 32-byte `root` via
-`BLAKE3(root || domain)`:
+standard BLAKE3 `derive_key` mode with closed NIST FIPS 203 / 204 / 205
+parameter-set suites and fixed-width `U32BE` account/epoch indices:
 
 ```text
-mlKemSeed  = BLAKE3(root || "pq/ml-kem/seed/v1.0",  dkLen=64)
-mlDsaSeed  = BLAKE3(root || "pq/ml-dsa/seed/v1.0",  dkLen=32)
-fnDsaSeed  = BLAKE3(root || "pq/fn-dsa/seed/v1.0",  dkLen=48)
-slhDsaSeed = BLAKE3(root || "pq/slh-dsa/seed/v1.0", dkLen=96)
+context  = UTF8("brainvault/pq/v1.0|" || suite || "|len=" || decimal(seedLen))
+material = root || U32BE(account) || U32BE(epoch)
+pqSeed   = BLAKE3-derive_key(context, material, outputLength=seedLen)
+```
+
+Supported suites and exact seed lengths:
+
+```text
+ml-kem-768, ml-kem-1024                           -> 64 bytes (d || z)
+ml-dsa-44, ml-dsa-65, ml-dsa-87                   -> 32 bytes (xi)
+slh-dsa-{sha2,shake}-128{s,f}                     -> 48 bytes (3 * 16)
+slh-dsa-{sha2,shake}-192{s,f}                     -> 72 bytes (3 * 24)
+slh-dsa-{sha2,shake}-256{s,f}                     -> 96 bytes (3 * 32)
+```
+
+FN-DSA is intentionally deferred until NIST FIPS 206 finalizes. PQ seeds are raw
+bytes (32–96 bytes) intended solely as deterministic keygen inputs for PQ
+libraries and future XLN PQ signers — users never print or back them up
+separately. Because PQ seeds and site passwords derive from `root` rather than
+`entropy24`, exporting the 24-word mnemonic to a classical third-party wallet
+never exposes PQ identities or site passwords; full BrainVault recovery
+reproduces all of them.
+
+Site passwords derive from `root` via BLAKE3 `derive_key` mode with canonical
+lowercased/trimmed domain, explicit `length` (`4..256`), and rotation `counter`
+(`0..4294967295`), using unbiased rejection sampling (`byte < 255`, alphabet of
+85 ASCII characters) over attempts `root || U32BE(attempt)` until all four
+character classes (lowercase, uppercase, digit, symbol) appear:
+
+```text
+context  = UTF8("brainvault/site-password/v1.0|len=" || decimal(length)
+        || "|counter=" || decimal(counter) || "|domain=" || canonicalDomain)
 ```
 
 ## 8. Failure behavior

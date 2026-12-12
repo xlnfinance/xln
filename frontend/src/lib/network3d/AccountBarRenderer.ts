@@ -13,7 +13,12 @@ import * as THREE from 'three';
 import { toDerivedAccountData, type DerivedAccountData } from './derivedAccount';
 import { requireTokenDecimals } from '#lib/components/Entity/token-metadata.ts';
 import type { Delta } from '@xln/core/node/api/public/runtime-module';
-import { accountAnnotationLines, createAccountAnnotation, type AccountAnnotationContext } from './timeline/accountAnnotation';
+import {
+  accountAnnotationLines,
+  createAccountAnnotation,
+  resolveAnnotationAnchor,
+  type AccountAnnotationContext,
+} from './timeline/accountAnnotation';
 
 /** Minimal endpoint shape the bars need. Structurally satisfied by GraphEntityData. */
 export interface BarEndpoint {
@@ -62,20 +67,25 @@ export interface AccountSegments {
 }
 
 /**
- * The wallet's position palette (ui/src/styles/tokens.css): collateral is green, credit in use
- * is violet exposure, credit room nobody has drawn on is a grey ghost.
+ * Canonical RCPAN bar palette:
+ * - secured: emerald green (collateral locked in Depository.sol)
+ * - unsecured: coral red (credit in use — counterparty risk)
+ * - availableCredit: cool slate (unused credit room)
  */
 export const BAR_COLORS = {
-  availableCredit: 0xb8c0ce,  // grey - credit room, granted but unused
-  secured: 0x22c55e,          // green - collateral
-  unsecured: 0xa78bfa         // violet - credit in use (exposure)
+  availableCredit: 0x64748b,
+  secured: 0x22c55e,
+  unsecured: 0xef4444,
 } as const;
 
-/** The delta marker: where the balance between the two parties currently sits. */
+/** The delta marker: where net ownership between the two parties currently sits. */
 export const DELTA_MARKER_COLOR = 0xffffff;
 
-/** The translucent sleeve around an account under dispute. */
-export const DISPUTE_SLEEVE_COLOR = 0xf26d6d;
+/** Amber contest sleeve around an account with an open on-chain dispute. */
+export const DISPUTE_SLEEVE_COLOR = 0xf59e0b;
+
+/** Deep crimson bar for unpaid obligations queued on-chain in Depository.sol. */
+export const ONCHAIN_DEBT_COLOR = 0xb91c1c;
 
 /**
  * Create account capacity bars for a bilateral account (multi-token parallel bars)
@@ -170,19 +180,24 @@ export function createAccountBars(
 
   // One dispute indicator per account: the dispute freezes the whole account, every token.
   if (settings.dispute) {
-    group.add(createDisputeIndicator(fromEntity, toEntity, settings.dispute.startedByLeft, fromIsLeft, adjustedRadius));
+    group.add(createDisputeIndicator(fromEntity, toEntity, adjustedRadius));
   }
 
   if (settings.annotation) {
     const [leftId, rightId] = fromIsLeft ? [fromEntity.id, toEntity.id] : [toEntity.id, fromEntity.id];
     const lines = accountAnnotationLines(leftId, rightId, deltas, settings.annotation);
     if (lines.length > 0) {
-      // Below the bars: bank names sit above their spheres, so the space under an account is
-      // free. On a sloped account, lean toward the higher bank, away from the lower bank's name.
-      const slope = toEntity.position.y - fromEntity.position.y;
-      const lean = Math.abs(slope) > 4 ? (slope > 0 ? 0.62 : 0.38) : 0.5;
-      const anchor = fromEntity.position.clone().lerp(toEntity.position, lean);
-      anchor.y -= adjustedRadius * 2.5 + settings.annotation.lineHeight * (lines.length * 0.6 + 0.5);
+      const maxChars = Math.max(...lines.map((line) => line.text.length));
+      const cardAspect = Math.max(2.5, (maxChars * 0.56) / lines.length);
+      const anchor = resolveAnnotationAnchor(
+        fromEntity.position,
+        toEntity.position,
+        adjustedRadius,
+        settings.annotation.lineHeight,
+        lines.length,
+        cardAspect,
+        settings.annotation.networkCenter,
+      );
       group.add(createAccountAnnotation(lines, anchor, settings.annotation.lineHeight));
     }
   }
@@ -200,7 +215,7 @@ function createTokenBars(
   normalizedDirection: THREE.Vector3,
   fromDerived: DerivedAccountData,
   toDerived: DerivedAccountData,
-  fromIsLeft: boolean,
+  _fromIsLeft: boolean,
   settings: AccountBarSettings,
   getEntitySize: (entityId: string, tokenId: number) => number,
   tokenId: number,
@@ -208,101 +223,29 @@ function createTokenBars(
   barRadius: number,
 ): THREE.Group {
   const tokenGroup = new THREE.Group();
-
-  // Scale bars based on token value (1px = $1 invariant), unless the stage supplies its own scale.
   const tokensToVisualUnits = 0.00001; // 1M tokens → 10 visual units
   const barScale = settings.capacityScale
     ? settings.capacityScale.get(tokenId) ?? 0
     : (tokensToVisualUnits / Math.pow(10, tokenDecimals)) * (settings.portfolioScale / 5000);
 
-  // Compute CREDIT DEBT segment (how much I borrowed from peer's CREDIT line)
-  // RED = using peer's credit (actual debt, risky)
-  // GREEN = backed by collateral (safe, secured)
-  const computeCreditDebtSegment = (derived: DerivedAccountData, isLeft: boolean): number => {
-    const delta = derived.delta;
-    const iOwe = isLeft ? (delta < 0) : (delta > 0);
-
-    if (!iOwe) return 0; // I don't owe peer
-
-    const debtAmount = Math.abs(delta);
-
-    // SIMPLE RULE: Check if ACCOUNT has collateral
-    // If collateral exists and covers the flow → GREEN (collateral-backed, no debt segment)
-    // If collateral = 0 or insufficient → RED (credit-backed, show debt)
-    if (derived.collateral > 0 && debtAmount <= derived.collateral) {
-      // Flow is fully backed by collateral in account → GREEN (no debt segment)
-      return 0;
-    }
-
-    // Flow uses credit (either no collateral or beyond collateral)
-    const creditDebt = Math.max(0, debtAmount - derived.collateral);
-
-    // Only show if peer actually extended credit
-    if (creditDebt > 0 && derived.peerCreditLimit > 0) {
-      return Math.min(creditDebt, derived.peerCreditLimit);
-    }
-
-    return 0;
-  };
-
-  const fromDebtSegment = computeCreditDebtSegment(fromDerived, fromIsLeft) * barScale;
-  const toDebtSegment = computeCreditDebtSegment(toDerived, !fromIsLeft) * barScale;
-
-  // When peer uses our credit, reduce our outOwnCredit (unused credit) accordingly
-  // Delta > 0 for LEFT means RIGHT owes → LEFT's credit is being used by RIGHT
-  // Delta < 0 for LEFT means LEFT owes → RIGHT's credit is being used by LEFT
-  const computeCreditUsedByPeer = (derived: DerivedAccountData, isLeft: boolean): number => {
-    const delta = derived.delta;
-    const peerOwes = isLeft ? (delta > 0) : (delta < 0);
-    if (peerOwes && derived.ownCreditLimit > 0) {
-      // Peer is using our credit. Amount = delta beyond collateral, capped by our credit limit
-      const amountBeyondCollateral = Math.max(0, Math.abs(delta) - derived.outCollateral);
-      return Math.min(amountBeyondCollateral, derived.ownCreditLimit);
-    }
-    return 0;
-  };
-
-  const fromCreditUsed = computeCreditUsedByPeer(fromDerived, fromIsLeft) * barScale;
-  const toCreditUsed = computeCreditUsedByPeer(toDerived, !fromIsLeft) * barScale;
-
-  // HYBRID MODEL (matches AccountPreview.svelte semantics):
-  // - Unused credit shows on BORROWER's side (who can use it)
-  // - Used credit shows on LENDER's side (who extended it)
-
-  // FROM entity segments (their perspective):
-  // LEFT side of FROM bars: what FROM can use
-  // - inPeerCredit: credit available FROM peer (unused, on borrower side)
-  // - inCollateral: FROM's collateral
-  // - inOwnCredit: debt FROM owes (using their credit)
-
+  // Canonical deriveDelta already nets drawn credit out of outOwnCredit / inPeerCredit,
+  // preserving totalLength === totalCapacity * barScale so only |Δ| slides along a stationary bar.
   const fromSegments: AccountSegments = {
-    // FROM's LEFT side (what FROM can use):
-    inPeerCredit: fromDerived.inPeerCredit * barScale,        // unused credit from peer
-    inCollateral: fromDerived.inCollateral * barScale,        // FROM's collateral
-    inOwnCredit: fromDebtSegment,                              // debt FROM owes
-
-    // FROM's RIGHT side (not used in spread mode for FROM's bars):
-    outOwnCredit: (fromDerived.outOwnCredit * barScale) - fromCreditUsed,
+    inPeerCredit: fromDerived.inPeerCredit * barScale,
+    inCollateral: fromDerived.inCollateral * barScale,
+    inOwnCredit: fromDerived.inOwnCredit * barScale,
+    outOwnCredit: fromDerived.outOwnCredit * barScale,
     outCollateral: fromDerived.outCollateral * barScale,
-    outPeerCredit: fromDerived.outPeerCredit * barScale
+    outPeerCredit: fromDerived.outPeerCredit * barScale,
   };
-
-  // TO entity segments (their perspective):
-  // LEFT side of TO bars: what TO can use
-  // - inPeerCredit: credit available FROM peer (unused, on borrower side)
-  // - inCollateral: TO's collateral
-  // - inOwnCredit: debt TO owes (using their credit)
 
   const toSegments: AccountSegments = {
-    // TO's LEFT side (what TO can use):
-    inPeerCredit: toDerived.inPeerCredit * barScale,          // unused credit from peer
-    inCollateral: toDerived.inCollateral * barScale,          // TO's collateral
-    inOwnCredit: toDebtSegment,                                // debt TO owes
-
-    // TO's RIGHT side (not used in spread mode for TO's bars):
-    outOwnCredit: (toDerived.outOwnCredit * barScale) - toCreditUsed,
+    inPeerCredit: toDerived.inPeerCredit * barScale,
+    inCollateral: toDerived.inCollateral * barScale,
+    inOwnCredit: toDerived.inOwnCredit * barScale,
+    outOwnCredit: toDerived.outOwnCredit * barScale,
     outCollateral: toDerived.outCollateral * barScale,
-    outPeerCredit: toDerived.outPeerCredit * barScale
+    outPeerCredit: toDerived.outPeerCredit * barScale,
   };
 
   // Get entity sizes to avoid collision
@@ -442,10 +385,11 @@ function renderCloseMode(
     { length: fromSegments.outPeerCredit, colorType: 'unsecured' as const }
   ];
 
+  // Mirror around |Δ|: [from unused][from collateral][from debt] |Δ| [to debt][to collateral][to unused]
   const toBarSegments = [
-    { length: toSegments.outOwnCredit, colorType: 'availableCredit' as const },
+    { length: toSegments.outPeerCredit, colorType: 'unsecured' as const },
     { length: toSegments.outCollateral, colorType: 'secured' as const },
-    { length: toSegments.outPeerCredit, colorType: 'unsecured' as const }
+    { length: toSegments.outOwnCredit, colorType: 'availableCredit' as const }
   ];
 
   // Calculate total length
@@ -464,21 +408,18 @@ function renderCloseMode(
   fromBarSegments.forEach((segment) => {
     if (segment.length > 0.01) {
       const bar = createBarCylinder(barRadius, segment.length, BAR_COLORS[segment.colorType], segment.colorType, 'left', settings.bilateralState);
-      const barCenter = startPos.clone().add(direction.clone().multiplyScalar(currentOffset + segment.length/2));
+      const barCenter = startPos.clone().add(direction.clone().multiplyScalar(currentOffset + segment.length / 2));
       bar.position.copy(barCenter);
-
-      const axis = new THREE.Vector3(0, 1, 0);
-      bar.quaternion.setFromUnitVectors(axis, direction.clone().normalize());
-
+      bar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.clone().normalize());
       group.add(bar);
     }
     currentOffset += segment.length;
   });
 
-  // Delta separator where the balance sits. A token lane with no capacity has no bar, and a
-  // marker floating on nothing would read as a second balance.
+  // Delta separator where the balance sits.
+  const deltaOffset = currentOffset;
   if (totalLength > barRadius) {
-    const separatorPos = startPos.clone().add(direction.clone().multiplyScalar(currentOffset));
+    const separatorPos = startPos.clone().add(direction.clone().multiplyScalar(deltaOffset));
     const separator = createDeltaSeparator(barRadius, direction);
     separator.position.copy(separatorPos);
     group.add(separator);
@@ -488,72 +429,52 @@ function renderCloseMode(
   toBarSegments.forEach((segment) => {
     if (segment.length > 0.01) {
       const bar = createBarCylinder(barRadius, segment.length, BAR_COLORS[segment.colorType], segment.colorType, 'right', settings.bilateralState);
-      const barCenter = startPos.clone().add(direction.clone().multiplyScalar(currentOffset + segment.length/2));
+      const barCenter = startPos.clone().add(direction.clone().multiplyScalar(currentOffset + segment.length / 2));
       bar.position.copy(barCenter);
-
-      const axis = new THREE.Vector3(0, 1, 0);
-      bar.quaternion.setFromUnitVectors(axis, direction.clone().normalize());
-
+      bar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.clone().normalize());
       group.add(bar);
     }
     currentOffset += segment.length;
   });
 }
 
-/**
- * Create a bar cylinder with proper material based on consensus state
- */
 function createBarCylinder(
   radius: number,
   length: number,
   color: number,
   colorType: keyof typeof BAR_COLORS,
   _barSide: 'left' | 'right',
-  _bilateralState: AccountBarVisual | null | undefined
+  _bilateralState: AccountBarVisual | null | undefined,
 ): THREE.Mesh {
-  const geometry = new THREE.CylinderGeometry(radius, radius, length, 24);
+  const geometry = new THREE.CylinderGeometry(radius, radius, length, 32);
   const isUnusedCredit = colorType === 'availableCredit';
-
-  // Unused credit is room, not value: a translucent solid reads at distance, a wireframe does not.
-  const material = new THREE.MeshLambertMaterial({
+  const emissiveGain = isUnusedCredit ? 0.22 : colorType === 'unsecured' ? 0.42 : 0.36;
+  const material = new THREE.MeshStandardMaterial({
     color,
-    transparent: true,
-    opacity: isUnusedCredit ? 0.45 : 1.0,
-    emissive: new THREE.Color(color).multiplyScalar(isUnusedCredit ? 0.25 : 0.35),
+    roughness: isUnusedCredit ? 0.36 : 0.22,
+    metalness: isUnusedCredit ? 0.08 : 0.16,
+    transparent: isUnusedCredit,
+    opacity: isUnusedCredit ? 0.26 : 1.0,
+    emissive: new THREE.Color(color).multiplyScalar(emissiveGain),
     depthWrite: !isUnusedCredit,
   });
-
-  const mesh = new THREE.Mesh(geometry, material);
-
-  // Pulsing animation removed - static glow conveys state, no animation needed
-  // bilateralState glow colors still used (yellow/blue/red = consensus state)
-
-  return mesh;
+  return new THREE.Mesh(geometry, material);
 }
 
-/**
- * The delta marker: a thin disk where the balance sits, sized to the bar it cuts.
- */
+/** The delta marker: a razor-thin luminous wafer where net ownership cuts the capacity bar. */
 function createDeltaSeparator(barRadius: number, direction: THREE.Vector3): THREE.Mesh {
-  const diskRadius = barRadius * 1.8;
-  const diskThickness = barRadius * 0.35; // Thin for a sharp knife appearance
-
+  const diskRadius = barRadius * 1.65;
+  const diskThickness = barRadius * 0.16;
   const geometry = new THREE.CylinderGeometry(diskRadius, diskRadius, diskThickness, 32);
   const material = new THREE.MeshLambertMaterial({
     color: DELTA_MARKER_COLOR,
     transparent: true,
-    opacity: 0.95,
+    opacity: 0.98,
     emissive: DELTA_MARKER_COLOR,
-    emissiveIntensity: 0.6
+    emissiveIntensity: 0.65,
   });
-
   const separator = new THREE.Mesh(geometry, material);
-
-  // Align cylinder axis (Y) with line direction so disk face is perpendicular
-  const axis = new THREE.Vector3(0, 1, 0);
-  const targetAxis = direction.clone().normalize();
-  separator.quaternion.setFromUnitVectors(axis, targetAxis);
-
+  separator.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.clone().normalize());
   return separator;
 }
 
@@ -575,108 +496,42 @@ function calculatePerpendicularVector(direction: THREE.Vector3): THREE.Vector3 {
 }
 
 /**
- * Create dispute indicator - pulsing red glow around the connection
- * Shows ⚔️ icon near the entity that started the dispute
+ * Translucent amber contest sleeve around an account frozen in an on-chain dispute.
+ * Keeps the underlying green collateral and red credit cylinders legible inside it.
  */
 function createDisputeIndicator(
   fromEntity: BarEndpoint,
   toEntity: BarEndpoint,
-  startedByLeft: boolean,
-  fromIsLeft: boolean,
-  barRadius: number
+  barRadius: number,
 ): THREE.Group {
   const group = new THREE.Group();
-
-  // Calculate midpoint and direction
   const midpoint = new THREE.Vector3().addVectors(fromEntity.position, toEntity.position).multiplyScalar(0.5);
   const direction = new THREE.Vector3().subVectors(toEntity.position, fromEntity.position);
-  const length = direction.length();
-
-  // Create subtle red outline around the connection (not a fat glow)
-  const glowGeometry = new THREE.CylinderGeometry(
-    barRadius * 1.6,  // Sleeve just outside the bar
-    barRadius * 1.6,
-    length * 0.9,     // Most of connection
-    24,
-    1,
-    true
-  );
-
-  // A translucent sleeve in the wallet's dispute red: the bar stays readable inside it.
-  const glowMaterial = new THREE.MeshBasicMaterial({
-    color: DISPUTE_SLEEVE_COLOR,
-    transparent: true,
-    opacity: 0.16,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-
-  const glowCylinder = new THREE.Mesh(glowGeometry, glowMaterial);
-  glowCylinder.position.copy(midpoint);
-
-  // Align cylinder with connection direction
-  const axis = new THREE.Vector3(0, 1, 0);
+  const sleeveLength = Math.max(2, direction.length() * 0.78);
+  const sleeveRadius = barRadius * 1.88;
   const targetAxis = direction.clone().normalize();
-  glowCylinder.quaternion.setFromUnitVectors(axis, targetAxis);
-
-  // Add pulsing animation data
-  glowCylinder.userData = {
-    isDisputeGlow: true,
-    pulsePhase: 0
-  };
-
-  group.add(glowCylinder);
-
-  // Create sword icon ⚔️ near the entity that started the dispute
-  const startedByFrom = (startedByLeft && fromIsLeft) || (!startedByLeft && !fromIsLeft);
-  const initiatorPos = startedByFrom ? fromEntity.position : toEntity.position;
-  const defenderPos = startedByFrom ? toEntity.position : fromEntity.position;
-
-  // Position sword 20% from initiator toward defender, slightly above
-  const swordPos = initiatorPos.clone().lerp(defenderPos, 0.2);
-  swordPos.y += barRadius * 4;
-
-  // Create sword sprite (small red triangle pointing at defender)
-  const swordGeometry = new THREE.ConeGeometry(barRadius * 0.8, barRadius * 2, 4);
-  const swordMaterial = new THREE.MeshBasicMaterial({
-    color: 0xff3333,
-    transparent: true,
-    opacity: 0.8
-  });
-  const sword = new THREE.Mesh(swordGeometry, swordMaterial);
-  sword.position.copy(swordPos);
-
-  // Point sword toward defender
-  const swordDirection = new THREE.Vector3().subVectors(defenderPos, initiatorPos).normalize();
-  sword.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), swordDirection);
-
-  // Add sword marker
-  sword.userData = {
-    isDisputeSword: true,
-    initiator: startedByFrom ? 'from' : 'to'
-  };
-
-  group.add(sword);
-
-  // Create shield near defender (optional - shows who is defending)
-  const shieldPos = defenderPos.clone().lerp(initiatorPos, 0.2);
-  shieldPos.y += barRadius * 4;
-
-  const shieldGeometry = new THREE.SphereGeometry(barRadius * 0.9, 16, 16);
-  const shieldMaterial = new THREE.MeshBasicMaterial({
-    color: 0x4488ff,
-    transparent: true,
-    opacity: 0.7
-  });
-  const shield = new THREE.Mesh(shieldGeometry, shieldMaterial);
-  shield.position.copy(shieldPos);
-
-  shield.userData = {
-    isDisputeShield: true,
-    defender: startedByFrom ? 'to' : 'from'
-  };
-
-  group.add(shield);
-
+  const sleeve = new THREE.Mesh(
+    new THREE.CylinderGeometry(sleeveRadius, sleeveRadius, sleeveLength, 32, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: DISPUTE_SLEEVE_COLOR,
+      transparent: true,
+      opacity: 0.19,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  sleeve.position.copy(midpoint);
+  sleeve.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), targetAxis);
+  sleeve.userData = { isDisputeGlow: true };
+  group.add(sleeve);
+  for (const sign of [-0.5, 0.5]) {
+    const collar = new THREE.Mesh(
+      new THREE.TorusGeometry(sleeveRadius, barRadius * 0.1, 12, 36),
+      new THREE.MeshBasicMaterial({ color: DISPUTE_SLEEVE_COLOR, transparent: true, opacity: 0.88 }),
+    );
+    collar.position.copy(midpoint).add(targetAxis.clone().multiplyScalar(sign * sleeveLength));
+    collar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), targetAxis);
+    group.add(collar);
+  }
   return group;
 }

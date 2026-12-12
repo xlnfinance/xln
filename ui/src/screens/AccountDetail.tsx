@@ -11,7 +11,6 @@ import { FrameHistory } from '../components/account/FrameHistory';
 import { useApp } from '../runtime/store';
 import { accountSafety, formatDuration } from '../runtime/financial/sovereignty';
 import { usdOf } from '../runtime/financial/prices';
-import { disputeView } from '../runtime/financial/manage';
 import { sendEntityTxs } from '../runtime/tx';
 import { formatMoney, formatUsd, parseAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
@@ -43,7 +42,8 @@ export function AccountDetail() {
 		return { active: tokens.filter(token => !isEmpty(token)), empty: tokens.filter(isEmpty) };
 	}, [account]);
 	const label = account?.label ?? 'Account';
-	const dispute = account ? disputeView(account.doc, account.isLeft, wallet.frame?.activeEntity?.core?.jBatchState?.batch ?? null) : null;
+	const disputePhase = account?.dispute ?? 'none';
+	const paymentsFrozen = disputePhase !== 'none';
 
 	const [extending, setExtending] = useState(false);
 	const [creditTokenId, setCreditTokenId] = useState<number | null>(null);
@@ -87,15 +87,15 @@ export function AccountDetail() {
 
 	const statusLabel = !account
 		? '—'
-		: dispute?.phase === 'closed'
+		: disputePhase === 'closed'
 			? 'Closed after dispute'
-		: dispute?.phase === 'active'
+		: disputePhase === 'active'
 			? 'Disputed'
-			: dispute?.phase === 'queued'
+			: disputePhase === 'queued'
 				? 'Dispute queued'
-			: dispute?.phase === 'sent'
+			: disputePhase === 'sent'
 				? 'Dispute sent'
-			: dispute?.phase === 'preparing'
+			: disputePhase === 'preparing'
 				? 'Dispute preparing'
 				: account.settlement === 'awaiting_you'
 					? 'Settlement needs your signature'
@@ -104,7 +104,7 @@ export function AccountDetail() {
 						: 'Open';
 
 	const statusTone =
-		dispute && dispute.phase !== 'none' ? 'st-dispute' : account?.settlement === 'awaiting_you' ? 'st-pending' : 'st-settled';
+		paymentsFrozen ? 'st-dispute' : account?.settlement === 'awaiting_you' ? 'st-pending' : 'st-settled';
 
 	return (
 		<div className="screen fade-in">
@@ -132,26 +132,26 @@ export function AccountDetail() {
 			<div className="two-col">
 			<div>
 			<div className="actions pills" style={{ margin: '0 0 18px' }}>
-				<button type="button" className="btn primary" disabled={account?.disputed} onClick={() => navigate(`/pay?to=${counterpartyId.toLowerCase()}`)}>
+				<button type="button" className="btn primary" disabled={paymentsFrozen} onClick={() => navigate(`/pay?to=${counterpartyId.toLowerCase()}`)}>
 					<Icon name="pay" size={18} />
 					Pay
 				</button>
-				<button type="button" className="btn" disabled={account?.disputed} onClick={() => { setManaging(false); setCreditTokenId(selectedTokenId); setExtending(true); }} data-testid="account-extend-credit">
+				<button type="button" className="btn" disabled={paymentsFrozen} onClick={() => { setManaging(false); setCreditTokenId(selectedTokenId); setExtending(true); }} data-testid="account-extend-credit">
 					<Icon name="plus" size={18} />
 					Extend credit
 				</button>
 				{account?.isHub ? (
-					<button type="button" className="btn" disabled={account.disputed} onClick={() => navigate(`/swap?hub=${counterpartyId.toLowerCase()}`)}>
+					<button type="button" className="btn" disabled={paymentsFrozen} onClick={() => navigate(`/swap?hub=${counterpartyId.toLowerCase()}`)}>
 						<Icon name="swap" size={18} />
 						Swap
 					</button>
 				) : (
-					<button type="button" className="btn" disabled={account?.disputed} onClick={() => navigate(`/receive`)}>
+					<button type="button" className="btn" disabled={paymentsFrozen} onClick={() => navigate(`/receive`)}>
 						<Icon name="receive" size={18} />
 						Receive
 					</button>
 				)}
-				<button type="button" className="btn" disabled={!account} onClick={() => { setExtending(false); setManageTokenId(selectedTokenId); setManaging(account?.disputed ? 'dispute' : 'collateral'); }} data-testid="account-manage">
+				<button type="button" className="btn" disabled={!account} onClick={() => { setExtending(false); setManageTokenId(selectedTokenId); setManaging(paymentsFrozen ? 'dispute' : 'collateral'); }} data-testid="account-manage">
 					<Icon name="settings" size={18} />
 					Manage
 				</button>
@@ -164,28 +164,28 @@ export function AccountDetail() {
 			</div>
 
 			{!account && !wallet.loading && <p className="note">No account with this counterparty yet.</p>}
-			{dispute?.phase === 'closed' ? (
+			{disputePhase === 'closed' ? (
 				<p role="status" className="state" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
 					Dispute finalized. This account is permanently closed.
 				</p>
-			) : dispute?.phase === 'active' ? (
+			) : disputePhase === 'active' ? (
 				<p role="status" className="state st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
-					Dispute in progress{dispute.observedOnChain ? ' on-chain' : ''}. Sending and receiving are paused.
+					Dispute in progress on-chain. Sending and receiving are paused.
 				</p>
-			) : dispute?.phase === 'queued' ? (
+			) : disputePhase === 'queued' ? (
 				<div className="state st-dispute" style={{ marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }} data-testid="account-dispute-state">
 					<span role="status">Dispute start queued in your on-chain batch. Sending and receiving are paused.</span>
 					<button type="button" className="btn sm" onClick={() => navigate('/manage')}>
 						Review &amp; sign batch →
 					</button>
 				</div>
-			) : dispute?.phase === 'sent' ? (
+			) : disputePhase === 'sent' ? (
 				<p role="status" className="state st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
-					Dispute start sent to the chain. Waiting for on-chain dispute confirmation; the account stays frozen.
+					Dispute start sent to the chain. Sending and receiving are paused while confirmation is pending.
 				</p>
-			) : dispute?.phase === 'preparing' ? (
+			) : disputePhase === 'preparing' ? (
 				<p role="status" className="state st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
-					Dispute preparing. Traffic is frozen; the on-chain start joins your batch once orders are withdrawn.
+					Sending and receiving are paused. The dispute start joins your batch once open orders are withdrawn.
 				</p>
 			) : null}
 			{account ? <SettlementCard account={account} wallet={wallet} /> : null}
@@ -205,9 +205,9 @@ export function AccountDetail() {
 						<TokenSection
 							key={token.tokenId}
 							token={token}
-							disputed={account?.disputed ?? false}
+							disputed={paymentsFrozen}
 							preview={activePreview?.tokenId === token.tokenId ? activePreview : null}
-							onQuickAction={!account?.disputed ? (action, actionTokenId) => {
+							onQuickAction={!paymentsFrozen ? (action, actionTokenId) => {
 								if (action === 'extend-credit') {
 									setManaging(false);
 									setCreditTokenId(actionTokenId);
@@ -232,9 +232,9 @@ export function AccountDetail() {
 						<TokenSection
 							key={token.tokenId}
 							token={token}
-							disputed={account?.disputed ?? false}
+							disputed={paymentsFrozen}
 							preview={activePreview?.tokenId === token.tokenId ? activePreview : null}
-							onQuickAction={!account?.disputed ? (action, actionTokenId) => {
+							onQuickAction={!paymentsFrozen ? (action, actionTokenId) => {
 								if (action === 'extend-credit') {
 									setManaging(false);
 									setCreditTokenId(actionTokenId);
@@ -288,7 +288,7 @@ export function AccountDetail() {
 							<span className="k">Settlement</span>
 							<span className="v st-settled">Instant · $0 fee</span>
 						</div>
-						<button type="button" className="btn primary" style={{ width: '100%' }} disabled={account.disputed || submitting || !commandReady || meta.verified !== true || !creditText.trim()} onClick={() => void extendCredit()}>
+						<button type="button" className="btn primary" style={{ width: '100%' }} disabled={paymentsFrozen || submitting || !commandReady || meta.verified !== true || !creditText.trim()} onClick={() => void extendCredit()}>
 							{submitting ? 'Extending…' : 'Extend credit'}
 						</button>
 					</section>

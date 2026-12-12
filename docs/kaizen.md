@@ -31,7 +31,7 @@ verification.
 
 | # | Surface ID | Scope |
 |---|---|---|
-| 1 | `contracts` | `jurisdictions/contracts/` (Solidity, EIP-170, dispute/debt/Hanko) |
+| 1 | `contracts` | `jurisdictions/solidity/` (Solidity, EIP-170, dispute/debt/Hanko) |
 | 2 | `consensus` | `core/account/consensus/`, `core/entity/consensus/`, `core/runtime/frame/` |
 | 3 | `exchange` | `core/swapbook/`, `core/entity/tx/handlers/account/orderbook/`, `core/extensions/cross-j/` |
 | 4 | `lending-rebalance` | `core/account/tx/handlers/balance/lending.ts`, `core/account/tx/handlers/rebalance/`, `core/lendbook/` |

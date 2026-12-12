@@ -5,7 +5,15 @@
   import { browser } from '$app/env';
   import { marked } from 'marked';
   import { sanitizeRenderedHtml } from '#lib/security/safe-markdown.ts';
-  import { BookOpen, ExternalLink, FileText, Menu, Search, Wrench, X } from 'lucide-svelte';
+  import { prepareInstitutionalMarkdown, type DocNavTarget } from '#lib/docs/markdown-prepare.ts';
+  import { enhanceMathElements } from '#lib/docs/math-renderer.ts';
+  import { enhanceMermaidDiagrams } from '#lib/docs/diagram-renderer.ts';
+  import { enhanceInteractiveWidgets } from '#lib/docs/interactive-widgets.ts';
+  import { bindMarginNotes, type MarginNote } from '#lib/docs/margin-notes.ts';
+  import DocsFloatingGraph from '#lib/docs/DocsFloatingGraph.svelte';
+  import '#lib/docs/docs-editorial.css';
+  import { SHORT_NAV_LABELS } from '../../../../docs-catalog.js';
+  import { ExternalLink, Menu, Search, X } from 'lucide-svelte';
   import { readJsonUnknown, requireBoolean, rejectExtraKeys, requireFiniteNumber, requireString, requireUnknownRecord } from '#lib/utils/boundary/index.ts';
 
   interface DocEntry {
@@ -118,9 +126,12 @@
   let currentDocId = $state('');
   let renderedHtml = $state('');
   let headings = $state<TocHeading[]>([]);
+  let prevNav = $state<{ label: string; docId: string } | null>(null);
+  let nextNav = $state<{ label: string; docId: string } | null>(null);
   let loadError = $state('');
   let articleElement = $state<HTMLElement | null>(null);
   let isNavOpen = $state(false);
+  let activeMarginNote = $state<MarginNote | null>(null);
 
   const requestedDocId = $derived(normalizeDocId(page.url.searchParams.get('doc') || 'readme'));
 
@@ -152,8 +163,12 @@
       .trim();
   }
 
-  function normalizeProse(value: string): string {
-    return stripMarkdown(value).replace(/\s+/g, ' ').toLocaleLowerCase();
+  const NAV_LABELS: Readonly<Record<string, string>> = SHORT_NAV_LABELS;
+
+  function sidebarLabel(doc: DocEntry): string {
+    const mapped = NAV_LABELS[doc.id];
+    if (mapped) return mapped;
+    return doc.title;
   }
 
   function errorMessage(error: unknown): string {
@@ -226,19 +241,27 @@
   }
 
   function extractHeadings(markdown: string): TocHeading[] {
-    return markdown
-      .split(/\r?\n/)
-      .map((line) => line.match(/^(#{2,4})\s+(.+)$/))
-      .filter((match): match is RegExpMatchArray => Boolean(match))
-      .map((match) => {
-        const level = match[1]?.length || 2;
-        const title = stripMarkdown(match[2] || '');
-        return {
-          level,
-          title,
-          id: slugify(title),
-        };
-      });
+    const found: TocHeading[] = [];
+    let inFence = false;
+    for (const line of markdown.split(/\r?\n/)) {
+      if (line.trim().startsWith('```')) {
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence) continue;
+      const match = line.match(/^(#{2,4})\s+(.+)$/);
+      if (!match) continue;
+      const level = match[1]?.length || 2;
+      const title = stripMarkdown(match[2] || '');
+      found.push({ level, title, id: slugify(title) });
+    }
+    return found;
+  }
+
+  function resolvePagerTarget(currentPath: string, nav: DocNavTarget | null): { label: string; docId: string } | null {
+    if (!nav) return null;
+    const resolved = resolveDocLink(currentPath, nav.href);
+    return resolved.type === 'internal-doc' ? { label: nav.label, docId: resolved.docId } : null;
   }
 
   async function renderMarkdown(doc: DocEntry, markdown: string): Promise<string> {
@@ -251,17 +274,6 @@
     const firstHeading = firstContentIndex >= 0 ? lines[firstContentIndex]?.match(/^#\s+(.+)$/) : null;
     if (firstHeading && stripMarkdown(firstHeading[1] || '').toLocaleLowerCase() === doc.title.toLocaleLowerCase()) {
       lines.splice(firstContentIndex, 1);
-    }
-    const firstParagraphIndex = lines.findIndex((line) => line.trim().length > 0);
-    if (doc.summary && firstParagraphIndex >= 0 && !/^\s*(?:#|[-*+] |\d+\. |```|>)/.test(lines[firstParagraphIndex] || '')) {
-      let paragraphEnd = firstParagraphIndex;
-      while (paragraphEnd < lines.length && lines[paragraphEnd]?.trim()) paragraphEnd += 1;
-      const firstParagraph = lines.slice(firstParagraphIndex, paragraphEnd).join(' ');
-      const normalizedParagraph = normalizeProse(firstParagraph);
-      const normalizedSummary = normalizeProse(doc.summary).replace(/(?:\.\.\.|…)$/, '');
-      if (normalizedParagraph === normalizedSummary || normalizedParagraph.startsWith(normalizedSummary)) {
-        lines.splice(firstParagraphIndex, paragraphEnd - firstParagraphIndex);
-      }
     }
     const articleMarkdown = lines.join('\n');
 
@@ -334,11 +346,20 @@
     try {
       const response = await fetch(`/docs-catalog/${doc.path}`, { cache: 'no-store' });
       if (!response.ok) throw new Error(`document request failed: ${response.status}`);
-      const markdown = await response.text();
+      const rawMarkdown = await response.text();
+      const firstFilteredLines = rawMarkdown.split(/\r?\n/);
+      const h1Idx = firstFilteredLines.findIndex((line) => line.trim().length > 0);
+      const h1Match = h1Idx >= 0 ? firstFilteredLines[h1Idx]?.match(/^#\s+(.+)$/) : null;
+      if (h1Match && stripMarkdown(h1Match[1] || '').toLocaleLowerCase() === doc.title.toLocaleLowerCase()) {
+        firstFilteredLines.splice(h1Idx, 1);
+      }
+      const prepared = prepareInstitutionalMarkdown(firstFilteredLines.join('\n'));
       currentDoc = doc;
       currentDocId = doc.id;
-      headings = extractHeadings(markdown);
-      renderedHtml = await renderMarkdown(doc, markdown);
+      prevNav = resolvePagerTarget(doc.path, prepared.prevLink);
+      nextNav = resolvePagerTarget(doc.path, prepared.nextLink);
+      headings = extractHeadings(prepared.markdown);
+      renderedHtml = await renderMarkdown(doc, prepared.markdown);
     } catch (error) {
       loadError = `Failed to load document: ${errorMessage(error)}`;
       renderedHtml = '';
@@ -427,6 +448,17 @@
       node.removeEventListener('click', handleArticleClick);
     };
   });
+
+  $effect(() => {
+    if (!articleElement || !renderedHtml) return;
+    activeMarginNote = null;
+    enhanceMathElements(articleElement);
+    enhanceMermaidDiagrams(articleElement);
+    enhanceInteractiveWidgets(articleElement);
+    return bindMarginNotes(articleElement, (note) => {
+      activeMarginNote = note;
+    });
+  });
 </script>
 
 <div class="docs-shell" data-testid="docs-shell">
@@ -439,41 +471,26 @@
   ></button>
 
   <aside class:open={isNavOpen} class="docs-sidebar">
-    <div class="sidebar-header">
-      <div class="header-row">
-        <div class="header-mark">
-          <BookOpen size={18} />
-          <span>xln docs</span>
-        </div>
-        <button class="mobile-close" type="button" aria-label="Close docs navigation" onclick={() => (isNavOpen = false)}>
-          <X size={16} />
-        </button>
-      </div>
-      <p class="header-copy">Canonical architecture, protocol, security, and operations.</p>
+    <div class="sidebar-top">
+      <label class="search-field" aria-label="Search docs">
+        <Search size={14} />
+        <input
+          data-testid="docs-search"
+          type="search"
+          bind:value={searchQuery}
+          placeholder="Search documentation..."
+        />
+      </label>
+      <button class="mobile-close" type="button" aria-label="Close docs navigation" onclick={() => (isNavOpen = false)}>
+        <X size={16} />
+      </button>
     </div>
-
-    <label class="search-field" aria-label="Search docs">
-      <Search size={16} />
-      <input
-        data-testid="docs-search"
-        type="search"
-        bind:value={searchQuery}
-        placeholder="Search docs"
-      />
-    </label>
 
     {#if manifest}
       <nav class="sidebar-nav">
         {#each visibleSections as section}
           <section class="sidebar-section" data-testid={`section-${section.id}`}>
-            <div class="section-label">
-              {#if section.id === 'ops'}
-                <Wrench size={14} />
-              {:else}
-                <FileText size={14} />
-              {/if}
-              <span>{section.title}</span>
-            </div>
+            <div class="section-label">{section.title}</div>
             <div class="doc-list">
               {#each section.items as doc}
                 <button
@@ -482,7 +499,7 @@
                   class:active={currentDocId === doc.id}
                   onclick={() => openDoc(doc.id)}
                 >
-                  <span class="doc-link-title">{doc.title}</span>
+                  <span class="doc-link-title">{sidebarLabel(doc)}</span>
                 </button>
               {/each}
             </div>
@@ -515,29 +532,12 @@
               {#if currentSection}
                 <span class="doc-section">{currentSection.title}</span>
               {/if}
-              <span class="doc-path">{currentDoc.id}</span>
               <a href={`/docs-catalog/${currentDoc.path}`} target="_blank" rel="noreferrer" class="raw-link">
-                <ExternalLink size={14} />
+                <ExternalLink size={12} />
                 <span>Markdown</span>
               </a>
             </div>
             <h1 class="doc-title">{currentDoc.title}</h1>
-            {#if currentDoc.summary}
-              <p class="doc-summary">{currentDoc.summary}</p>
-            {/if}
-            {#if currentDoc.role || currentDoc.status || currentDoc.audience}
-              <div class="doc-facts">
-                {#if currentDoc.role}
-                  <span><strong>Role:</strong> {currentDoc.role}</span>
-                {/if}
-                {#if currentDoc.status}
-                  <span><strong>Status:</strong> {currentDoc.status}</span>
-                {/if}
-                {#if currentDoc.audience}
-                  <span><strong>Audience:</strong> {currentDoc.audience}</span>
-                {/if}
-              </div>
-            {/if}
           </header>
 
           <div
@@ -547,15 +547,47 @@
           >
             {@html renderedHtml}
           </div>
+
+          {#if prevNav || nextNav}
+            <nav class="docs-chapter-pager" aria-label="Chapter pagination">
+              {#if prevNav}
+                <button type="button" class="docs-pager-card is-prev" onclick={() => prevNav && openDoc(prevNav.docId)}>
+                  <span class="docs-pager-dir">← Previous</span>
+                  <span class="docs-pager-label">{prevNav.label}</span>
+                </button>
+              {/if}
+              {#if nextNav}
+                <button type="button" class="docs-pager-card is-next" onclick={() => nextNav && openDoc(nextNav.docId)}>
+                  <span class="docs-pager-dir">Next →</span>
+                  <span class="docs-pager-label">{nextNav.label}</span>
+                </button>
+              {/if}
+            </nav>
+          {/if}
         </article>
 
         <aside class="toc-rail">
-          <div class="toc-card">
-            <div class="section-label">
-              <BookOpen size={14} />
-              <span>On this page</span>
+          {#if activeMarginNote}
+            <div class="margin-note-card" aria-live="polite">
+              <div class="margin-note-head">
+                <span class="margin-note-tag">{activeMarginNote.tag}</span>
+                <button
+                  type="button"
+                  class="margin-note-close"
+                  aria-label="Dismiss margin note"
+                  onclick={() => (activeMarginNote = null)}
+                >
+                  ×
+                </button>
+              </div>
+              <div class="margin-note-title">{activeMarginNote.title}</div>
+              <p class="margin-note-body">{activeMarginNote.body}</p>
             </div>
-            {#if headings.length > 0}
+          {/if}
+
+          {#if headings.length > 0}
+            <div class="toc-card">
+              <div class="toc-heading">On this page</div>
               <nav class="toc-list">
                 {#each headings as heading}
                   <a class={`toc-link level-${heading.level}`} href={`#${heading.id}`}>
@@ -563,88 +595,69 @@
                   </a>
                 {/each}
               </nav>
-            {:else}
-              <p class="toc-empty">No section headings in this document.</p>
-            {/if}
-          </div>
+            </div>
+          {/if}
         </aside>
       </div>
     {/if}
   </main>
+
+  <DocsFloatingGraph docId={currentDocId || requestedDocId} />
 </div>
 
 <style>
   .docs-shell {
     display: grid;
-    grid-template-columns: 320px minmax(0, 1fr);
-    min-height: calc(100dvh - 56px);
-    background:
-      radial-gradient(circle at top right, rgba(79, 209, 139, 0.1), transparent 32%),
-      linear-gradient(180deg, #09110c 0%, #080909 100%);
-    color: #e7ece9;
+    grid-template-columns: 268px minmax(0, 1fr);
+    min-height: calc(100dvh - 64px);
+    background: #ffffff;
+    color: #000000;
+    font-family: 'Geist', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
 
   .docs-sidebar {
     position: sticky;
-    top: 56px;
+    top: 64px;
     align-self: start;
-    height: calc(100dvh - 56px);
+    height: calc(100dvh - 64px);
     box-sizing: border-box;
     overflow-y: auto;
-    border-right: 1px solid rgba(255, 255, 255, 0.08);
-    background: rgba(7, 10, 8, 0.92);
-    padding: 20px 16px 28px;
+    border-right: 1px solid #eaeaea;
+    background: #fafafa;
+    padding: 20px 16px 36px;
   }
 
-  .sidebar-header {
-    margin-bottom: 18px;
-  }
-
-  .header-row {
+  .sidebar-top {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-  }
-
-  .header-mark {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    font-size: 0.95rem;
-    font-weight: 700;
-    color: #7fe0aa;
+    gap: 8px;
+    margin-bottom: 18px;
   }
 
   .mobile-close {
     display: none;
+    flex-shrink: 0;
     align-items: center;
     justify-content: center;
     width: 32px;
     height: 32px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 8px;
-    background: rgba(255, 255, 255, 0.04);
-    color: #dfe9e2;
-  }
-
-  .header-copy {
-    margin: 10px 0 0;
-    color: rgba(231, 236, 233, 0.66);
-    font-size: 0.88rem;
-    line-height: 1.5;
+    border: 1px solid #e5e5e5;
+    border-radius: 6px;
+    background: #ffffff;
+    color: #000000;
   }
 
   .search-field {
+    flex: 1;
     display: flex;
     align-items: center;
-    gap: 10px;
-    margin-bottom: 14px;
-    padding: 10px 12px;
-    border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    background: rgba(255, 255, 255, 0.03);
-    color: rgba(231, 236, 233, 0.62);
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid #e5e5e5;
+    background: #ffffff;
+    color: #737373;
   }
 
   .search-field input {
@@ -652,74 +665,66 @@
     border: none;
     outline: none;
     background: transparent;
-    color: #eef6f1;
-    font-size: 0.88rem;
+    color: #000000;
+    font-size: 0.8125rem;
   }
 
   .search-field input::placeholder {
-    color: rgba(231, 236, 233, 0.42);
+    color: #a3a3a3;
   }
 
   .sidebar-nav,
   .doc-list {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 1px;
   }
 
-  .sidebar-nav {
-    margin-top: 18px;
-  }
-
-  .sidebar-section {
-    margin-top: 18px;
+  .sidebar-section + .sidebar-section {
+    margin-top: 20px;
   }
 
   .section-label {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    color: rgba(231, 236, 233, 0.78);
-    font-size: 0.76rem;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: #000000;
+    margin-bottom: 6px;
+    padding: 0 10px;
   }
 
   .doc-link {
     width: 100%;
-    border: 1px solid transparent;
+    padding: 6px 10px;
+    border: 0;
     background: transparent;
-    color: inherit;
-    border-radius: 8px;
+    color: #525252;
+    border-radius: 6px;
     text-align: left;
     cursor: pointer;
+    transition: background 100ms ease, color 100ms ease;
   }
 
   .doc-link:hover {
-    border-color: rgba(79, 209, 139, 0.14);
-    background: rgba(79, 209, 139, 0.08);
-  }
-
-  .doc-link {
-    padding: 10px 12px;
+    background: #f2f2f2;
+    color: #000000;
   }
 
   .doc-link.active {
-    border-color: rgba(79, 209, 139, 0.42);
-    background: rgba(79, 209, 139, 0.14);
+    background: #ececec;
+    color: #000000;
+    font-weight: 500;
   }
 
   .doc-link-title {
     display: block;
-    color: #eef6f1;
-    font-size: 0.84rem;
+    font-size: 0.84375rem;
     line-height: 1.35;
   }
 
   .docs-main {
     min-width: 0;
-    padding: 28px 32px 40px;
+    padding: 48px 56px 96px;
   }
 
   .mobile-toolbar {
@@ -728,24 +733,22 @@
 
   .catalog-button {
     display: inline-flex;
-    flex: 0 0 auto;
     align-items: center;
     gap: 8px;
-    border: 1px solid rgba(127, 224, 170, 0.24);
-    background: rgba(9, 19, 13, 0.84);
-    color: #e8f3ec;
-    border-radius: 10px;
-    padding: 10px 12px;
+    border: 1px solid #e5e5e5;
+    background: #ffffff;
+    color: #000000;
+    border-radius: 6px;
+    padding: 7px 11px;
     font: inherit;
-    font-size: 0.86rem;
-    font-weight: 600;
-    white-space: nowrap;
+    font-size: 0.8125rem;
+    font-weight: 500;
   }
 
   .mobile-current-doc {
     min-width: 0;
-    color: rgba(231, 236, 233, 0.7);
-    font-size: 0.82rem;
+    color: #737373;
+    font-size: 0.8125rem;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -753,21 +756,22 @@
 
   .state-box {
     padding: 14px 16px;
-    border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid #eaeaea;
+    background: #fafafa;
+    color: #525252;
+    font-size: 0.875rem;
   }
 
   .state-box.error {
-    color: #ffc6c6;
-    border-color: rgba(255, 107, 107, 0.25);
-    background: rgba(255, 107, 107, 0.08);
+    color: #000000;
+    border-color: #000000;
   }
 
   .docs-layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 240px;
-    gap: 28px;
+    grid-template-columns: minmax(0, 720px) 216px;
+    justify-content: center;
+    gap: 64px;
     align-items: start;
   }
 
@@ -776,205 +780,266 @@
   }
 
   .doc-header {
-    margin-bottom: 28px;
+    margin-bottom: 32px;
     padding-bottom: 24px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: 1px solid #eaeaea;
   }
 
   .doc-meta-row {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
+    justify-content: space-between;
     gap: 10px;
-    margin-bottom: 16px;
-  }
-
-  .doc-path,
-  .doc-section {
-    display: inline-flex;
-    align-items: center;
-    font-size: 0.76rem;
-  }
-
-  .doc-path {
-    color: rgba(231, 236, 233, 0.58);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    margin-bottom: 12px;
   }
 
   .doc-section {
-    color: #8be1b0;
-    font-weight: 700;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
+    font-size: 0.78rem;
+    font-weight: 500;
+    color: #737373;
   }
 
   .doc-title {
     margin: 0;
-    color: #f5fbf8;
-    font-size: 2.1rem;
-    line-height: 1.12;
-  }
-
-  .doc-summary {
-    margin: 14px 0 0;
-    max-width: 920px;
-    color: rgba(231, 236, 233, 0.72);
-    line-height: 1.65;
-    font-size: 1rem;
-  }
-
-  .doc-facts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px 18px;
-    margin-top: 16px;
-    color: rgba(231, 236, 233, 0.62);
-    font-size: 0.84rem;
-    line-height: 1.5;
-  }
-
-  .doc-facts strong {
-    color: #dfece5;
+    color: #000000;
+    font-size: clamp(1.9rem, 2.8vw, 2.45rem);
+    font-weight: 600;
+    letter-spacing: -0.04em;
+    line-height: 1.1;
+    text-wrap: balance;
   }
 
   .raw-link {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    color: #8adfb0;
+    gap: 5px;
+    color: #737373;
+    font-size: 0.75rem;
     text-decoration: none;
-    margin-left: auto;
+  }
+
+  .raw-link:hover {
+    color: #000000;
   }
 
   .toc-rail {
     position: sticky;
-    top: 84px;
+    top: 96px;
   }
 
   .toc-card {
-    padding: 14px 16px;
-    border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    background: rgba(255, 255, 255, 0.03);
+    padding-left: 16px;
+    border-left: 1px solid #eaeaea;
+  }
+
+  .toc-heading {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #000000;
+    margin-bottom: 10px;
   }
 
   .toc-list {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    margin-top: 12px;
+    gap: 7px;
   }
 
   .toc-link {
-    color: rgba(231, 236, 233, 0.62);
+    color: #737373;
     text-decoration: none;
-    font-size: 0.82rem;
-    line-height: 1.45;
+    font-size: 0.78rem;
+    line-height: 1.38;
   }
 
   .toc-link.level-3 {
-    padding-left: 12px;
+    padding-left: 10px;
   }
 
   .toc-link.level-4 {
-    padding-left: 24px;
+    padding-left: 20px;
   }
 
   .toc-link:hover {
-    color: #91e6b5;
+    color: #000000;
   }
 
-  .toc-empty {
-    margin: 12px 0 0;
-    color: rgba(231, 236, 233, 0.5);
-    font-size: 0.82rem;
+  .margin-note-card {
+    margin-bottom: 20px;
+    padding: 12px 14px;
+    background: #fafafa;
+    border: 1px solid #e5e5e5;
+    border-left: 2px solid #000000;
+  }
+
+  .margin-note-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 4px;
+  }
+
+  .margin-note-tag {
+    font: 600 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    letter-spacing: 0.06em;
+    color: #737373;
+  }
+
+  .margin-note-close {
+    border: 0;
+    background: transparent;
+    color: #737373;
+    font-size: 13px;
+    line-height: 1;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  .margin-note-title {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #000000;
+    margin-bottom: 4px;
+  }
+
+  .margin-note-body {
+    margin: 0;
+    font-size: 0.76rem;
+    line-height: 1.48;
+    color: #404040;
   }
 
   .markdown-body {
-    max-width: 940px;
-    color: #e8eeea;
+    max-width: 720px;
+    color: #171717;
   }
 
   .markdown-body :global(h1) {
-    font-size: 2.3rem;
-    line-height: 1.15;
+    font-size: 2rem;
+    font-weight: 600;
+    letter-spacing: -0.04em;
+    line-height: 1.12;
     margin: 0 0 1rem;
-    color: #f5fbf8;
+    color: #000000;
   }
 
   .markdown-body :global(h2) {
-    font-size: 1.55rem;
-    line-height: 1.2;
-    margin: 2.5rem 0 0.85rem;
-    padding-bottom: 0.55rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    color: #f2f8f5;
+    font-size: 1.5rem;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    line-height: 1.25;
+    margin: 3rem 0 1rem;
+    padding-top: 1.75rem;
+    border-top: 1px solid #eaeaea;
+    color: #000000;
+  }
+
+  .markdown-body > :global(h2:first-child) {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .markdown-body :global(h1 code),
+  .markdown-body :global(h2 code),
+  .markdown-body :global(h3 code),
+  .markdown-body :global(h4 code) {
+    padding: 0;
+    background: transparent;
+    font-family: inherit;
+    font-size: inherit;
+    font-weight: inherit;
+    letter-spacing: inherit;
   }
 
   .markdown-body :global(h3) {
-    font-size: 1.18rem;
-    line-height: 1.25;
-    margin: 1.8rem 0 0.65rem;
-    color: #eff6f2;
+    font-size: 1.125rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.32;
+    margin: 2rem 0 0.65rem;
+    color: #000000;
   }
 
   .markdown-body :global(h4) {
-    font-size: 1rem;
-    line-height: 1.3;
-    margin: 1.4rem 0 0.6rem;
-    color: #eaf3ee;
+    font-size: 0.96rem;
+    font-weight: 600;
+    line-height: 1.35;
+    margin: 1.4rem 0 0.5rem;
+    color: #000000;
   }
 
   .markdown-body :global(p),
   .markdown-body :global(li) {
-    color: rgba(232, 238, 234, 0.86);
-    line-height: 1.72;
-    font-size: 0.98rem;
+    color: #171717;
+    line-height: 1.68;
+    font-size: 1rem;
+  }
+
+  .markdown-body :global(li + li) {
+    margin-top: 0.35rem;
+  }
+
+  .markdown-body :global(strong) {
+    color: #000000;
+    font-weight: 600;
   }
 
   .markdown-body :global(a) {
-    color: #8ee4b3;
-    text-decoration: none;
+    color: #000000;
+    font-weight: 450;
+    text-decoration: underline;
+    text-decoration-color: #a3a3a3;
+    text-underline-offset: 3px;
   }
 
   .markdown-body :global(a:hover) {
-    text-decoration: underline;
+    text-decoration-color: #000000;
   }
 
   .markdown-body :global(ul),
   .markdown-body :global(ol) {
-    padding-left: 1.4rem;
+    padding-left: 1.35rem;
   }
 
   .markdown-body :global(code) {
     padding: 0.14rem 0.36rem;
     border-radius: 4px;
-    background: rgba(255, 255, 255, 0.06);
-    color: #a7efc8;
-    font-size: 0.9em;
+    background: #f3f3f3;
+    color: #000000;
+    font-size: 0.85em;
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
 
   .markdown-body :global(pre) {
-    margin: 1.3rem 0;
-    padding: 14px 16px;
-    border-radius: 8px;
+    margin: 1.5rem 0;
+    padding: 16px 18px;
+    border-radius: 6px;
     overflow-x: auto;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    background: rgba(5, 8, 6, 0.92);
+    border: 1px solid #eaeaea;
+    background: #fafafa;
   }
 
   .markdown-body :global(pre code) {
     padding: 0;
     background: transparent;
-    color: #dde9e2;
+    color: #171717;
+    font-size: 0.78rem;
+    line-height: 1.6;
   }
 
   .markdown-body :global(blockquote) {
-    margin: 1.4rem 0;
-    padding-left: 1rem;
-    border-left: 3px solid rgba(79, 209, 139, 0.65);
-    color: rgba(231, 236, 233, 0.68);
+    margin: 1.75rem 0;
+    padding: 2px 0 2px 20px;
+    border-left: 2px solid #000000;
+    background: transparent;
+    color: #404040;
+  }
+
+  .markdown-body :global(blockquote p) {
+    margin: 0;
+    font-size: 0.96rem;
+    line-height: 1.65;
   }
 
   .markdown-body :global(table) {
@@ -984,44 +1049,53 @@
     overflow-x: auto;
     overscroll-behavior-inline: contain;
     border-collapse: collapse;
-    margin: 1.5rem 0;
-    font-size: 0.9rem;
-  }
-
-  .markdown-body :global(th),
-  .markdown-body :global(td) {
-    padding: 10px 12px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    text-align: left;
-    vertical-align: top;
+    margin: 1.85rem 0;
+    font-size: 0.875rem;
+    line-height: 1.48;
   }
 
   .markdown-body :global(th) {
-    background: rgba(255, 255, 255, 0.04);
-    color: #eef6f1;
+    padding: 10px 14px 10px 0;
+    border-bottom: 1px solid #000000;
+    text-align: left;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #000000;
+    background: transparent;
   }
 
-  .markdown-body :global(tr:hover) {
-    background: rgba(255, 255, 255, 0.025);
+  .markdown-body :global(td) {
+    padding: 11px 14px 11px 0;
+    border-bottom: 1px solid #eaeaea;
+    text-align: left;
+    vertical-align: top;
+    color: #262626;
+  }
+
+  .markdown-body :global(td:first-child) {
+    color: #000000;
+    font-weight: 500;
+  }
+
+  .markdown-body :global(th:last-child),
+  .markdown-body :global(td:last-child) {
+    padding-right: 0;
   }
 
   .markdown-body :global(img) {
     max-width: 100%;
     height: auto;
-    border-radius: 8px;
-    margin: 1.2rem 0;
+    margin: 1.4rem 0;
   }
 
   .markdown-body :global(hr) {
-    border: 0;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
-    margin: 2rem 0;
+    display: none;
   }
 
   .docs-image-missing {
     display: inline-block;
     margin: 0.5rem 0;
-    color: rgba(231, 236, 233, 0.46);
+    color: #71717a;
     font-size: 0.84rem;
   }
 
@@ -1049,21 +1123,17 @@
 
     .docs-sidebar {
       position: fixed;
-      top: 56px;
+      top: 64px;
       left: 0;
-      bottom: auto;
       z-index: 40;
-      width: min(360px, 86vw);
-      height: calc(100dvh - 56px);
-      max-height: calc(100dvh - 56px);
-      min-height: 0;
-      box-sizing: border-box;
-      overscroll-behavior: contain;
-      border-right: 1px solid rgba(255, 255, 255, 0.08);
-      background: #070b08;
+      width: min(320px, 86vw);
+      height: calc(100dvh - 64px);
+      max-height: calc(100dvh - 64px);
+      border-right: 1px solid #e5e7eb;
+      background: #fafafa;
       transform: translateX(-105%);
       transition: transform 180ms ease;
-      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.42);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.12);
     }
 
     .docs-sidebar.open {
@@ -1076,13 +1146,12 @@
 
     .docs-backdrop {
       position: fixed;
-      top: 56px;
+      top: 64px;
       right: 0;
-      bottom: auto;
       left: 0;
-      height: calc(100dvh - 56px);
+      height: calc(100dvh - 64px);
       z-index: 30;
-      background: rgba(2, 4, 3, 0.62);
+      background: rgba(0, 0, 0, 0.25);
     }
 
     .docs-backdrop.open {
@@ -1090,14 +1159,14 @@
     }
 
     .docs-main {
-      padding: 20px 18px 32px;
+      padding: 24px 20px 48px;
     }
 
     .mobile-toolbar {
       display: flex;
       align-items: center;
       gap: 12px;
-      margin-bottom: 16px;
+      margin-bottom: 18px;
     }
 
     :global(html:has(.docs-sidebar.open)) {
@@ -1105,17 +1174,16 @@
     }
   }
 
+  @media (max-width: 760px) {
+    .markdown-body :global(table) {
+      display: block;
+      overflow-x: auto;
+    }
+  }
+
   @media (max-width: 640px) {
     .doc-title {
-      font-size: 1.7rem;
-    }
-
-    .markdown-body :global(h1) {
-      font-size: 1.9rem;
-    }
-
-    .markdown-body :global(h2) {
-      font-size: 1.35rem;
+      font-size: 1.75rem;
     }
   }
 </style>

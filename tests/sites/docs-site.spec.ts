@@ -92,17 +92,17 @@ test.describe('Docs site', () => {
     const failures: FailureEntry[] = [];
     trackSameOriginFailures(page, failures);
 
-    await page.goto('/docs?doc=core%2F00_QA', { waitUntil: 'networkidle' });
+    await page.goto('/docs?doc=core%2Fqa', { waitUntil: 'networkidle' });
     await expect(page.getByTestId('docs-nav-toggle')).toBeVisible();
     await expect(page.locator('.doc-title')).toHaveText('Questions and answers');
-    await expect(page.locator('.markdown-body')).toContainText('51% of world GDP');
+    await expect(page.locator('.markdown-body')).toContainText('51%');
     await expect(page.locator('.markdown-body')).toContainText('By 2050');
 
     await page.getByTestId('docs-nav-toggle').click();
     await expect(page.locator('.docs-sidebar.open')).toBeVisible();
-    await expect(page.getByTestId('doc-link-core-12_invariant')).toBeVisible();
-    await page.getByTestId('doc-link-core-12_invariant').click();
-    await page.waitForURL(/doc=core%2F12_invariant/);
+    await expect(page.getByTestId('doc-link-core-invariant')).toBeVisible();
+    await page.getByTestId('doc-link-core-invariant').click();
+    await page.waitForURL(/doc=core%2Finvariant/);
     await expect(page.locator('.doc-title')).toHaveText('RCPAN invariant');
 
     await page.screenshot({ path: testInfo.outputPath('docs-mobile.png'), fullPage: true });

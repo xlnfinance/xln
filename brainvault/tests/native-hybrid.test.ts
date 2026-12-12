@@ -175,6 +175,28 @@ test('M3 Ultra standard default uses the measured balanced 10,000-shard profile'
     .toBe(88 * 1024 ** 3);
 });
 
+test('M5 Max Metal V1 profile freezes the measured wave-aligned split under 60% RAM', () => {
+  const plan1k = acceleratorPlan('metal', 1_000, 18, 18, 64 * 1024 ** 3);
+  expect(plan1k).toEqual({
+    cpuShards: 232,
+    cpuWorkers: 18,
+    acceleratorShards: 768,
+    acceleratorWorkers: 32,
+    acceleratorProcesses: 4,
+  });
+  expect((plan1k.cpuWorkers + plan1k.acceleratorProcesses * plan1k.acceleratorWorkers) * 256 * 1024 ** 2)
+    .toBe(36.5 * 1024 ** 3);
+
+  const plan10k = acceleratorPlan('metal', 10_000, 18, 18, 64 * 1024 ** 3);
+  expect(plan10k).toEqual({
+    cpuShards: 2_320,
+    cpuWorkers: 18,
+    acceleratorShards: 7_680,
+    acceleratorWorkers: 32,
+    acceleratorProcesses: 4,
+  });
+});
+
 test('unmeasured entry M5 candidate stays within its shared-memory budget', () => {
   const plan = acceleratorPlan('metal', 1_000, 10, 10, 16 * 1024 ** 3);
   expect(plan).toEqual({

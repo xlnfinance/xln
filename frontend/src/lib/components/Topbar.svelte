@@ -12,6 +12,7 @@
 
   // Highlight current page
   let currentPath = $derived(String(page.url.pathname));
+  let isEditorialSite = $derived(variant === 'transparent' || currentPath === '/docs' || currentPath.startsWith('/docs/'));
 
   // Dropdown states
   let langDropdownOpen = $state(false);
@@ -31,21 +32,26 @@
   }
 </script>
 
-<nav class="topbar" class:transparent={variant === 'transparent'}>
+<nav class="topbar" class:transparent={variant === 'transparent'} class:editorial={isEditorialSite}>
+  <div class="topbar-inner" class:editorial-inner={isEditorialSite}>
   <div class="topbar-left">
     <a href="/" class="topbar-logo">
       <img src="/img/l.png" alt="xln" />
+      {#if isEditorialSite}
+        <span class="topbar-wordmark">xln</span>
+      {/if}
     </a>
-    <span class="stage-badge">simnet</span>
+    {#if !isEditorialSite}
+      <span class="stage-badge">simnet</span>
+    {/if}
   </div>
 
   <div class="topbar-links">
-    {#if variant === 'transparent'}
-      <a href="/#integrate" class="topbar-link">Build</a>
-      <a href="/docs" class="topbar-link">Docs</a>
+    {#if isEditorialSite}
+      <a href="/docs?doc=core%2Fuft" class="topbar-link" class:active={currentPath === '/docs' && page.url.searchParams.get('doc') === 'core/uft'}>Theory</a>
+      <a href="/docs" class="topbar-link" class:active={currentPath === '/docs' && page.url.searchParams.get('doc') !== 'core/uft'}>Docs</a>
       <a href="https://github.com/xlnfinance/xln" class="topbar-link optional-link" target="_blank" rel="noopener noreferrer">GitHub</a>
-      <a href="/ui/" class="topbar-link" data-testid="topbar-wallet-react">Flagship UI ↗</a>
-      <a href="/app" class="topbar-link" data-testid="topbar-wallet-svelte">Svelte Shell ↗</a>
+      <a href="/ui/" class="topbar-cta" data-testid="topbar-wallet-react">Wallet ↗</a>
     {:else}
     <a href="/ui/" class="topbar-link" data-testid="topbar-wallet-react">Flagship UI</a>
     <a href="/app" class="topbar-link" class:active={currentPath === '/app'} data-testid="topbar-wallet-svelte">App (Svelte)</a>
@@ -89,6 +95,7 @@
       </Dropdown>
     </div>
     {/if}
+  </div>
   </div>
 </nav>
 
@@ -137,6 +144,78 @@
     );
     backdrop-filter: blur(var(--blur-lg));
     -webkit-backdrop-filter: blur(var(--blur-lg));
+  }
+
+  .topbar-inner {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .topbar.editorial {
+    height: 64px;
+    padding: 0 32px;
+    background: rgba(255, 255, 255, 0.96);
+    border-bottom: 1px solid #eaeaea;
+    box-shadow: none;
+  }
+
+  .topbar.editorial .editorial-inner {
+    max-width: 1264px;
+    margin: 0 auto;
+  }
+
+  .topbar.editorial .topbar-logo {
+    gap: 9px;
+    text-decoration: none;
+    color: #000000;
+  }
+
+  .topbar.editorial .topbar-logo img {
+    height: 22px;
+    filter: invert(1);
+  }
+
+  .topbar-wordmark {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 1.05rem;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    color: #0a0a0b;
+  }
+
+  .topbar.editorial .topbar-links {
+    gap: 28px;
+  }
+
+  .topbar.editorial .topbar-link {
+    color: #52525b;
+    font-size: 0.875rem;
+    font-weight: 450;
+  }
+
+  .topbar.editorial .topbar-link:hover,
+  .topbar.editorial .topbar-link.active {
+    color: #0a0a0b;
+  }
+
+  .topbar-cta {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 13px;
+    border-radius: 6px;
+    background: #111111;
+    color: #ffffff;
+    text-decoration: none;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    transition: background 140ms ease;
+  }
+
+  .topbar-cta:hover {
+    background: #27272a;
   }
 
   .topbar-left {

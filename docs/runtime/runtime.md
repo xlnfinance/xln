@@ -10,7 +10,7 @@ The R-machine is the outer deterministic coordinator. It owns runtime input admi
 - [`core/runtime/`](../../core/runtime) - small R-machine policies extracted from the facade.
 - [`core/runtime/mempool/input-queue.ts`](../../core/runtime/mempool/input-queue.ts) - deterministic input queue.
 - [`core/runtime/delivery/topology/output-routing.ts`](../../core/runtime/delivery/topology/output-routing.ts) - durable output planning and retry.
-- [`core/storage/`](../../core/storage) - persistence implementation.
+- [`core/node/storage/`](../../core/node/storage) - persistence implementation.
 
 ## Main Methods
 

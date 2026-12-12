@@ -16,7 +16,7 @@ import {
   requireString,
   requireBoolean,
   requireBigInt,
-} from '../../core/protocol/boundary/boundary-primitives';
+} from '../../core/protocol/boundary-validation';
 import { safeParse, safeStringify } from '../../core/protocol/serialization';
 import { Depository__factory } from '../../jurisdictions/typechain-types';
 

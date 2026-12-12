@@ -94,6 +94,45 @@ const _abi = [
   {
     inputs: [
       {
+        internalType: "bytes",
+        name: "hankoData",
+        type: "bytes",
+      },
+      {
+        internalType: "bytes32",
+        name: "hash",
+        type: "bytes32",
+      },
+    ],
+    name: "verifyHankoWithExpiry",
+    outputs: [
+      {
+        internalType: "bytes32",
+        name: "entityId",
+        type: "bytes32",
+      },
+      {
+        internalType: "bool",
+        name: "success",
+        type: "bool",
+      },
+      {
+        internalType: "bytes32",
+        name: "expiringBoardHash",
+        type: "bytes32",
+      },
+      {
+        internalType: "uint256",
+        name: "minValidUntil",
+        type: "uint256",
+      },
+    ],
+    stateMutability: "view",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
         internalType: "bytes32",
         name: "entityId",
         type: "bytes32",

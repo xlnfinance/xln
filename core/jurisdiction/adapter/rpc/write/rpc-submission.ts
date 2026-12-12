@@ -5,8 +5,8 @@ import { compactHankoForChain } from '../../../../hanko/short';
 import { ethers } from 'ethers';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { JTx } from '../../../../types/jurisdiction-runtime';
-import { makeJAdapterFailureResult } from '../../kernel/failure';
-import { parseReceiptLogsToJEvents } from '../../j-event-log-decoder';
+import { makeJAdapterFailureResult } from '../../../../protocol/errors/j-adapter-failure';
+import { parseReceiptLogsToJEvents } from '../../../machine/events/log-decoder';
 import { DEV_CHAIN_IDS } from '../../chain-ids';
 import { buildDisputeStartDebug } from './rpc-batch-dispute-debug';
 import {

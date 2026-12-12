@@ -36,8 +36,7 @@ Owner request, 2026-10-12: review all TS/Rust source with subagents to reduce th
 code a human auditor must read. Use disjoint immutable scopes, retain one
 implementation per financial responsibility, and prove each deletion. This
 authorizes the current review team and a 30-minute method-review heartbeat;
-it does not change external-model budgets.
-See the [bounded first pass](canonical-refactoring-20261012.md), which separates
+it does not change external-model budgets. Separate
 mechanical inventory, focused semantic reading and executed verification.
 
 Owner direction, 2026-10-11: use Japanese-inspired continuous improvement,
@@ -175,11 +174,19 @@ Percentages describe named checks for the current stage, not mainnet readiness.
 Report substantial results, new failures and real owner decisions; do not repeat
 status when nothing has changed.
 
-## Decisions 2026-11-14 and 2026-11-19
+## Decisions 2026-11-14, 2026-11-19, and 2026-12-07
 
-- Mission: make 51% of all world value provable, not only fiat money. The denominator is M2
-  including credit plus company equity held as tokens. Counting accounts is rejected; the docs
-  still carry the earlier GDP wording until they are rewritten.
+- Mission (`MML`, owner update 2026-12-07): by 2050, make more than 51% of humanity's active
+  financial accounts—bilateral economic relationships between unaffiliated Entities—cryptographically
+  signed and disputable on programmable Jurisdictions, paired with viewer-invariant `USD-days`
+  (`securedUsd × 1.0 + unsecuredUsd × 0.5`) as the anti-Sybil `XLN-1000` telemetry proxy (`MML edges`).
+- Institutional Review Committee (`bun run review:committee`, owner 2026-12-07): whenever updating
+  public documentation, web reading surfaces, or architectural explainers, walk the live rendered
+  browser pages with the 5-seat Institutional Review Committee—(1) Central Banker / Financial
+  Stability Policymaker, (2) Commercial Bank Chief Architect, (3) Stripe / Global FinTech Principal,
+  (4) Coinbase / Institutional Custody CTO, and (5) Paradigm / Mechanism-Design Partner—recording
+  both quantitative `/1000` scores and visceral first-impression notes. Optimize strictly for
+  serious policymakers, bankers, and elite fintech/crypto engineers, never generic retail hype.
 - Users are everyone: nobody wants to lose money to an exchange hack, censorship or a
   counterparty. There is no narrow launch segment. The product is about hubs and banks.
 - Pro mode is a plain wallet toggle, on by default. The protocol supports everything without

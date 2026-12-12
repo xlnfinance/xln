@@ -1,4 +1,5 @@
 import { LIMITS } from '../../config/constants';
+import { rejectFailure } from '../../protocol/errors/failure-taxonomy';
 import type { AccountReplica, AccountTx } from '../../types/account';
 
 type AccountMempoolSubject = Pick<AccountReplica, 'mempool'> & {
@@ -18,7 +19,8 @@ export const assertAccountMempoolWithinLimit = (
   const pending = pendingAccountTxCount(account);
   const outstanding = account.mempool.length + pending;
   if (outstanding <= LIMITS.ACCOUNT_MEMPOOL_SIZE) return;
-  throw new Error(
+  throw rejectFailure(
+    'ACCOUNT_MEMPOOL_LIMIT_EXCEEDED',
     `ACCOUNT_MEMPOOL_LIMIT_EXCEEDED: context=${context} ` +
       `mempool=${account.mempool.length} pending=${pending} ` +
       `outstanding=${outstanding} limit=${LIMITS.ACCOUNT_MEMPOOL_SIZE}`,
@@ -37,7 +39,8 @@ const assertAccountMempoolAdmission = (
   const pending = pendingAccountTxCount(account);
   const next = account.mempool.length + pending + incoming;
   if (next <= LIMITS.ACCOUNT_MEMPOOL_SIZE) return;
-  throw new Error(
+  throw rejectFailure(
+    'ACCOUNT_MEMPOOL_LIMIT_EXCEEDED',
     `ACCOUNT_MEMPOOL_LIMIT_EXCEEDED: context=${context} ` +
       `mempool=${account.mempool.length} pending=${pending} incoming=${incoming} ` +
       `limit=${LIMITS.ACCOUNT_MEMPOOL_SIZE}`,

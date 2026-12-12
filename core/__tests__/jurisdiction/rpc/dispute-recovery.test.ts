@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { rebuildWatcherDisputeReferences } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-reference-recovery';
-import { emptyDisputeReferences } from '../../../jurisdiction/adapter/events/dispute/reference-state';
+import { emptyDisputeReferences } from '../../../protocol/dispute/reference-state';
 import { decodeAuthenticatedWatcherEvents } from '../../../jurisdiction/adapter/rpc-watcher-events';
 import { createEntityProposalFixture } from '../../helpers/entity-proposal-fixture';
 import { createTestJReplica } from '../../helpers/j-replica';

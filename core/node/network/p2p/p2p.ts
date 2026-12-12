@@ -1,3 +1,4 @@
+import { getErrorCode } from '../../../protocol/errors/coded-error';
 import { FailureDispositionError, retryFailure } from '../../../protocol/errors/failure-taxonomy';
 /**
  * P2P is a dumb encrypted transport. Replay protection and tx validity belong
@@ -73,7 +74,7 @@ import {
   decodeJurisdictionGossipAnnouncement,
   MAX_JURISDICTION_GOSSIP_BATCH_RECORDS,
   type JurisdictionGossipAnnouncement,
-} from '../../../jurisdiction/gossip/announcement';
+} from '../../../protocol/gossip-announcement';
 
 const DEFAULT_RELAY_URL = 'wss://xln.finance/relay';
 const p2pLog = createStructuredLogger('p2p');
@@ -95,9 +96,10 @@ export const reportRelayClientError = (
   // One sender delivering a corrupted/undecryptable envelope OR one offline
   // counterparty returning P2P_REMOTE_REJECTED over the shared relay must never
   // tear down the receiver's/sender's shared relay connection for all honest peers.
+  const errorCode = getErrorCode(error);
   const isRelayedPeerFault =
-    error.message.startsWith('P2P_INBOUND_ENTITY_INPUT_REJECTED:') ||
-    error.message.startsWith('P2P_REMOTE_REJECTED:');
+    errorCode === 'P2P_INBOUND_ENTITY_INPUT_REJECTED' ||
+    errorCode === 'P2P_REMOTE_REJECTED';
   applyTransportPeerFailurePolicy(
     env,
     isRelayedPeerFault ? 'WS_RELAY_PEER_ENVELOPE_REJECTED' : 'WS_RELAY_FATAL',
@@ -121,7 +123,7 @@ export const reportDirectClientError = (
     });
     return;
   }
-  if (error.message.startsWith('WS_UNEXPECTED_CLOSE:')) {
+  if (getErrorCode(error) === 'WS_UNEXPECTED_CLOSE') {
     // A peer process can disappear after authentication. Retire only this
     // session; the committed outbox and Account duplicate rules own replay.
     env.warn?.('network', 'WS_DIRECT_PEER_OFFLINE', {
@@ -564,6 +566,10 @@ export class RuntimeP2P {
             const deliverable = this.canDeliver(route.runtimeId);
             for (const listener of this.readinessListeners) listener(route.runtimeId, deliverable);
           }
+        },
+        onPeerDeliveryReady: (peerRuntimeId, ready) => {
+          if (this.closing || this.closed || !this.clients.includes(client)) return;
+          for (const listener of this.readinessListeners) listener(peerRuntimeId, ready);
         },
         signEnvelope: (to, envelope) => signRuntimeEntityInputsEnvelope(this.env, to, envelope),
         onEntityInputs: async (from, envelope, timestamp, sessionAuthenticated) => {
@@ -2085,21 +2091,29 @@ export class RuntimeP2P {
   private resolveTargetEncryptionKey(targetRuntimeId: string): Uint8Array | null {
     const normalizedTargetRuntimeId = normalizeRuntimeId(targetRuntimeId);
     if (!normalizedTargetRuntimeId) return null;
-    // Routes are bound to the announcing Runtime, so two keys for one Runtime
-    // mean it re-keyed and some of its profiles are stale: the newest wins.
-    // A throw here halted every sender to that Runtime.
-    let selected: { key: string; lastUpdated: number } | null = null;
+    // Anyone can self-sign a lazy Entity claiming another Runtime's runtimeId,
+    // so prefer a route attested by targetRuntimeId itself (or a test fixture
+    // without runtimeSignerId) over delegated/migrated routes on other signers.
+    let selfAttested: { key: string; lastUpdated: number } | null = null;
+    let delegated: { key: string; lastUpdated: number } | null = null;
     for (const route of this.verifiedProfileRoutes.values()) {
       if (normalizeRuntimeId(route.runtimeId) !== normalizedTargetRuntimeId) continue;
       const rawKey = route.runtimeEncPubKey;
       if (typeof rawKey !== 'string' || rawKey.length === 0) continue;
       const normalizedKey = rawKey.startsWith('0x') ? rawKey.toLowerCase() : `0x${rawKey.toLowerCase()}`;
       if (!/^0x[0-9a-f]{64}$/.test(normalizedKey)) continue;
-      if (!selected || route.lastUpdated > selected.lastUpdated) {
-        selected = { key: normalizedKey, lastUpdated: route.lastUpdated };
+      const isSelfAttested =
+        !route.runtimeSignerId || normalizeRuntimeId(route.runtimeSignerId) === normalizedTargetRuntimeId;
+      if (isSelfAttested) {
+        if (!selfAttested || route.lastUpdated > selfAttested.lastUpdated) {
+          selfAttested = { key: normalizedKey, lastUpdated: route.lastUpdated };
+        }
+      } else if (!delegated || route.lastUpdated > delegated.lastUpdated) {
+        delegated = { key: normalizedKey, lastUpdated: route.lastUpdated };
       }
     }
-    return selected ? hexToPubKey(selected.key) : null;
+    const chosen = selfAttested ?? delegated;
+    return chosen ? hexToPubKey(chosen.key) : null;
   }
 
   private validateTransportEncryptionHint(fromRuntimeId: string, pubKeyHex: string): void {

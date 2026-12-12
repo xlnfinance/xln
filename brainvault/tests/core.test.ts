@@ -19,9 +19,10 @@ import {
 import { join } from 'node:path';
 import {
   createShardSalt, deriveShard, deriveShardWithParams, combineShards, combineShardsWithParams, deriveKey,
-  derivePqSeeds, entropyToMnemonic, deriveEthereumAddress, deriveEthereumAddressMatrix,
+  derivePqSeed, entropyToMnemonic, deriveEthereumAddress, deriveEthereumAddressMatrix,
   deriveEthereumPrivateKeyAtPath, bytesToHex,
   deriveSitePassword, factorForShardCount, getShardCount, hexToBytes, validateInputs, rootDomain,
+  BRAINVAULT_PQ_SUITES, BRAINVAULT_V1_CUSTOM_ALG_ID, type BrainVaultPqSuite,
 } from '../src/core/index.ts';
 import { BIP39_ENGLISH } from '../src/core/bip39-english.ts';
 import { resolveKdfParams } from '../src/core/primitives/kdf.ts';
@@ -48,6 +49,18 @@ import {
 } from '../src/cli/suggestion.ts';
 
 const PACKAGE_ROOT = join(import.meta.dir, '..');
+const SAFE_TEST_WORKERS = Math.max(
+  1,
+  Math.min(32, cpus().length, Math.floor((totalmem() * 0.8) / (BRAINVAULT_V1.SHARD_MEMORY_KB * 1024))),
+);
+
+function resolveHostNodeModules(): string {
+  const local = join(PACKAGE_ROOT, 'node_modules');
+  if (existsSync(local)) return local;
+  const parent = join(PACKAGE_ROOT, '..', 'node_modules');
+  if (existsSync(parent)) return parent;
+  throw new Error('BRAINVAULT_TEST_NODE_MODULES_NOT_FOUND');
+}
 
 type VectorFile = Readonly<{
   format: string;
@@ -69,6 +82,7 @@ type VectorFile = Readonly<{
       root: string;
       mnemonic24: string;
       ethereumAddress0: string;
+      pqSeeds?: Readonly<Record<string, string>>;
     };
   }>;
 }>;
@@ -89,6 +103,7 @@ const VECTORS = VECTOR_FILE.vectors.map(vector => ({
     masterKey: vector.expected.root,
     mnemonic24: vector.expected.mnemonic24,
     ethAddr: vector.expected.ethereumAddress0,
+    pqSeeds: vector.expected.pqSeeds,
   },
 }));
 
@@ -253,24 +268,28 @@ test('user levels skip 10 shards without renumbering the frozen V1 factor', () =
   expect(() => getShardCountForLevel(7)).toThrow('BRAINVAULT_LEVEL_INVALID:7');
 });
 
-test('suggested passwords use ten unbiased alphanumeric CSPRNG choices', () => {
-  expect(SUGGESTED_PASSWORD_CHARACTERS).toBe(10);
+test('suggested passwords use twelve unbiased alphanumeric CSPRNG choices', () => {
+  expect(SUGGESTED_PASSWORD_CHARACTERS).toBe(12);
   expect(SUGGESTED_PASSWORD_ALPHABET).toBe('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789');
-  expect(SUGGESTED_PASSWORD_BITS).toBeCloseTo(59.5419631039, 8);
-  expect(passwordFromIndexes(Array(10).fill(0))).toBe('aaaaaaaaaa');
-  expect(passwordFromIndexes(Array(10).fill(61))).toBe('9999999999');
-  expect(() => passwordFromIndexes(Array(9).fill(0))).toThrow('BRAINVAULT_SUGGESTION_LENGTH_INVALID');
-  expect(() => passwordFromIndexes([...Array(9).fill(0), 62])).toThrow('BRAINVAULT_SUGGESTION_INDEX_INVALID:62');
-  expect(generateSuggestedPassword()).toMatch(/^[a-zA-Z0-9]{10}$/);
+  expect(SUGGESTED_PASSWORD_BITS).toBeCloseTo(71.4503557246, 8);
+  expect(passwordFromIndexes(Array(12).fill(0))).toBe('aaaaaaaaaaaa');
+  expect(passwordFromIndexes(Array(12).fill(61))).toBe('999999999999');
+  expect(() => passwordFromIndexes(Array(11).fill(0))).toThrow('BRAINVAULT_SUGGESTION_LENGTH_INVALID');
+  expect(() => passwordFromIndexes([...Array(11).fill(0), 62])).toThrow('BRAINVAULT_SUGGESTION_INDEX_INVALID:62');
+  expect(generateSuggestedPassword()).toMatch(/^[a-zA-Z0-9]{12}$/);
+  // validateInputs does not impose an artificial upper cap on factor; U32BE is checked at salt encoding.
+  expect(validateInputs('alice', 'secret', 30).valid).toBe(true);
 });
 
 test('wallet boundaries fail loudly on malformed bytes', async () => {
   const salt = await createShardSalt('alice', 0, 1);
   await expect(deriveShard('', salt)).rejects.toThrow('BRAINVAULT_PASSPHRASE_INVALID');
   expect(() => resolveKdfParams({ algId: null as unknown as string })).toThrow('BRAINVAULT_ALG_ID_INVALID');
+  expect(() => resolveKdfParams({ algId: 'brainvault/arbitrary/v1' })).toThrow('BRAINVAULT_ALG_ID_INVALID');
   expect(() => resolveKdfParams({ shardMemoryKb: null as unknown as number }))
     .toThrow('BRAINVAULT_KDF_PARAMETER_INVALID:shardMemoryKb');
   await expect(createShardSalt('alice', 0, 1, null as unknown as string)).rejects.toThrow('BRAINVAULT_ALG_ID_INVALID');
+  await expect(createShardSalt('alice', 0, 1, 'brainvault/arbitrary/v1')).rejects.toThrow('BRAINVAULT_ALG_ID_INVALID');
   expect(() => hexToBytes('zz')).toThrow('BRAINVAULT_HEX_INVALID');
   expect(() => hexToBytes('abc')).toThrow('BRAINVAULT_HEX_INVALID');
   expect(() => hexToBytes('0xff')).toThrow('BRAINVAULT_HEX_INVALID');
@@ -278,7 +297,20 @@ test('wallet boundaries fail loudly on malformed bytes', async () => {
   expect(() => entropyToMnemonic(new Uint8Array(16))).toThrow('BRAINVAULT_ENTROPY_LENGTH_INVALID:16');
   expect(() => entropyToMnemonic(new Uint8Array(33))).toThrow('BRAINVAULT_ENTROPY_LENGTH_INVALID:33');
   await expect(deriveSitePassword('00'.repeat(32), 'example.com', 3)).rejects.toThrow('BRAINVAULT_SITE_PASSWORD_LENGTH_INVALID:3');
-  expect(await deriveSitePassword('00'.repeat(32), 'example.com', 20)).toBe('Hu?C%-1gRM37898J+%mS');
+  await expect(deriveSitePassword('00'.repeat(32), 'example.com', 257)).rejects.toThrow('BRAINVAULT_SITE_PASSWORD_LENGTH_INVALID:257');
+  await expect(deriveSitePassword('00'.repeat(32), 'example.com', 20, -1)).rejects.toThrow('BRAINVAULT_SITE_PASSWORD_COUNTER_INVALID:-1');
+  await expect(deriveSitePassword('00'.repeat(32), '   ', 20)).rejects.toThrow('BRAINVAULT_SITE_PASSWORD_DOMAIN_INVALID');
+  await expect(deriveSitePassword('00'.repeat(32), 'evil\x1b.com', 20)).rejects.toThrow('BRAINVAULT_SITE_PASSWORD_DOMAIN_INVALID');
+  await expect(deriveSitePassword('00'.repeat(16), 'example.com', 20)).rejects.toThrow('BRAINVAULT_ROOT_LENGTH_INVALID:16');
+  const site20 = await deriveSitePassword('00'.repeat(32), 'example.com', 20, 0);
+  const site20Canon = await deriveSitePassword('00'.repeat(32), '  EXAMPLE.COM  ', 20, 0);
+  const site20Rot = await deriveSitePassword('00'.repeat(32), 'example.com', 20, 1);
+  const site24 = await deriveSitePassword('00'.repeat(32), 'example.com', 24, 0);
+  expect(site20).toBe('!j7:u0(wB({eMB8?sKVV');
+  expect(site20Canon).toBe(site20);
+  expect(site20Rot).toBe('a{&D5mUWw,33xP8E$@FL');
+  expect(site24).toBe('2f0rY-:=oU8I1]ycYZfgVh=&');
+  expect(site24.startsWith(site20)).toBe(false);
   await expect(combineShards([], 1)).rejects.toThrow('BRAINVAULT_SHARDS_EMPTY');
   await expect(combineShards([new Uint8Array(1)], 1)).rejects.toThrow('BRAINVAULT_SHARD_LENGTH_INVALID:0:1');
   await expect(combineShards([new Uint8Array(32)], Number.NaN)).rejects.toThrow('BRAINVAULT_FACTOR_INVALID:NaN');
@@ -393,7 +425,7 @@ test('native worker reuse preserves output across worker counts', async () => {
 
 async function tinyRoot(name: string, passphrase: string, shardCount = 1): Promise<string> {
   const params = {
-    algId: `${BRAINVAULT_V1.ALG_ID}|test-8kib`,
+    algId: BRAINVAULT_V1_CUSTOM_ALG_ID,
     shardMemoryKb: 8,
     argonTimeCost: 1,
     argonParallelism: 1,
@@ -434,7 +466,7 @@ test('every semantic input and KDF domain parameter separates the root', async (
   const shard = new Uint8Array(32).fill(7);
   const canonical = bytesToHex(await combineShardsWithParams([shard], 1));
   const mutations = [
-    combineShardsWithParams([shard], 1, { algId: `${BRAINVAULT_V1.ALG_ID}|mutated` }),
+    combineShardsWithParams([shard], 1, { algId: BRAINVAULT_V1_CUSTOM_ALG_ID }),
     combineShardsWithParams([shard], 1, { shardMemoryKb: BRAINVAULT_V1.SHARD_MEMORY_KB * 2 }),
     combineShardsWithParams([shard], 1, { argonTimeCost: 2 }),
     combineShardsWithParams([shard], 1, { argonParallelism: 2 }),
@@ -544,32 +576,40 @@ test('frozen primary and secondary wallet projections require an empty BIP-39 pa
     )).rejects.toThrow('BRAINVAULT_BIP39_PASSPHRASE_FORBIDDEN');
     expect(await deriveEthereumAddress(mnemonic24, '')).toBe(VECTORS[0]!.expect.ethAddr);
 
-    // Post-quantum seed branch derives deterministically from the frozen 256-bit V1 root.
-    const pqA = await derivePqSeeds(root);
-    const pqB = await derivePqSeeds(root);
-    try {
-      expect(pqA.mlKemSeed.length).toBe(64);
-      expect(pqA.mlDsaSeed.length).toBe(32);
-      expect(pqA.fnDsaSeed.length).toBe(48);
-      expect(pqA.slhDsaSeed.length).toBe(96);
-      expect(bytesToHex(pqA.mlKemSeed)).toBe(bytesToHex(pqB.mlKemSeed));
-      expect(bytesToHex(pqA.mlDsaSeed)).toBe(bytesToHex(pqB.mlDsaSeed));
-      expect(bytesToHex(pqA.fnDsaSeed)).toBe(bytesToHex(pqB.fnDsaSeed));
-      expect(bytesToHex(pqA.slhDsaSeed)).toBe(bytesToHex(pqB.slhDsaSeed));
-      // Strictly domain-separated from BIP-39 24-word entropy and from each other.
-      expect(bytesToHex(pqA.mlDsaSeed)).not.toBe(bytesToHex(entropy24));
-      expect(bytesToHex(pqA.mlKemSeed.subarray(0, 32))).not.toBe(bytesToHex(pqA.mlDsaSeed));
-      expect(bytesToHex(pqA.fnDsaSeed.subarray(0, 32))).not.toBe(bytesToHex(pqA.mlDsaSeed));
-      expect(bytesToHex(pqA.slhDsaSeed.subarray(0, 32))).not.toBe(bytesToHex(pqA.mlDsaSeed));
-      await expect(derivePqSeeds(new Uint8Array(16))).rejects.toThrow('BRAINVAULT_ROOT_LENGTH_INVALID:16');
-    } finally {
-      pqA.wipe();
-      pqB.wipe();
+    // Post-quantum seeds derive from the frozen 256-bit V1 root via BLAKE3 derive_key
+    // with explicit NIST FIPS 203/204/205 suite, account, and epoch separation.
+    const goldenPq = VECTORS[0]!.expect.pqSeeds!;
+    expect(goldenPq).toBeDefined();
+    for (const [suite, expectedLength] of Object.entries(BRAINVAULT_PQ_SUITES) as Array<[BrainVaultPqSuite, number]>) {
+      const seed = await derivePqSeed(root, { suite });
+      try {
+        expect(seed.length).toBe(expectedLength);
+        const hex = bytesToHex(seed);
+        expect(hex).not.toBe(bytesToHex(entropy24));
+        if (goldenPq[suite] !== undefined) expect(hex).toBe(goldenPq[suite]);
+      } finally {
+        seed.fill(0);
+      }
     }
-    expect(pqA.mlKemSeed.every(byte => byte === 0)).toBe(true);
-    expect(pqA.mlDsaSeed.every(byte => byte === 0)).toBe(true);
-    expect(pqA.fnDsaSeed.every(byte => byte === 0)).toBe(true);
-    expect(pqA.slhDsaSeed.every(byte => byte === 0)).toBe(true);
+    const mlDsaA1 = await derivePqSeed(root, { suite: 'ml-dsa-65', account: 1, epoch: 0 });
+    const mlDsaE1 = await derivePqSeed(root, { suite: 'ml-dsa-65', account: 0, epoch: 1 });
+    try {
+      expect(bytesToHex(mlDsaA1)).toBe(goldenPq['ml-dsa-65:a1:e0']);
+      expect(bytesToHex(mlDsaE1)).toBe(goldenPq['ml-dsa-65:a0:e1']);
+      expect(bytesToHex(mlDsaA1)).not.toBe(goldenPq['ml-dsa-65']);
+      expect(bytesToHex(mlDsaE1)).not.toBe(goldenPq['ml-dsa-65']);
+      expect(bytesToHex(mlDsaA1)).not.toBe(bytesToHex(mlDsaE1));
+    } finally {
+      mlDsaA1.fill(0);
+      mlDsaE1.fill(0);
+    }
+    // Parameter-set isolation: 128-bit SLH-DSA must never be a prefix of 256-bit SLH-DSA.
+    expect(goldenPq['slh-dsa-sha2-256s']!.startsWith(goldenPq['slh-dsa-sha2-128s']!)).toBe(false);
+    expect(goldenPq['ml-kem-1024']!.startsWith(goldenPq['ml-kem-768']!.slice(0, 64))).toBe(false);
+    await expect(derivePqSeed(new Uint8Array(16), { suite: 'ml-dsa-65' })).rejects.toThrow('BRAINVAULT_ROOT_LENGTH_INVALID:16');
+    await expect(derivePqSeed(root, { suite: 'fn-dsa-512' as BrainVaultPqSuite })).rejects.toThrow('BRAINVAULT_PQ_SUITE_INVALID');
+    await expect(derivePqSeed(root, { suite: 'ml-dsa-65', account: -1 })).rejects.toThrow('BRAINVAULT_PQ_ACCOUNT_INVALID');
+    await expect(derivePqSeed(root, { suite: 'ml-dsa-65', epoch: 0x1_0000_0000 })).rejects.toThrow('BRAINVAULT_PQ_EPOCH_INVALID');
   } finally {
     root.fill(0);
     entropy24?.fill(0);
@@ -705,7 +745,7 @@ function runAnimatedCliTty(noColor: boolean, columns = 80) {
   const script = [
     'set timeout 10',
     `set stty_init "rows 24 cols ${columns}"`,
-    `spawn ${environment} bun brainvault --shards 100 --workers 32 --engine c-neon`,
+    `spawn ${environment} bun brainvault --shards 100 --workers ${SAFE_TEST_WORKERS} --engine c-neon`,
     'expect "Username: "',
     'send "progress-audit\\r"',
     'expect "Password (hidden; typing works): "',
@@ -742,8 +782,7 @@ function runBrokenAcceleratorCliTty() {
     if (unpacked.exitCode !== 0) throw new Error(`BRAINVAULT_TEST_UNPACK_FAILED:${unpacked.stderr.toString()}`);
 
     const packageRoot = join(extract, 'package');
-    const localModules = join(PACKAGE_ROOT, 'node_modules');
-    symlinkSync(existsSync(localModules) ? localModules : join(PACKAGE_ROOT, '..'), join(packageRoot, 'node_modules'));
+    symlinkSync(resolveHostNodeModules(), join(packageRoot, 'node_modules'));
     const executablePath = join(packageRoot, 'src/native/prebuilds/darwin-arm64/brainvault-argon2-metal');
     const failureFixture = join(PACKAGE_ROOT, 'tests/fixtures/native-failure.ts');
     copyFileSync(failureFixture, executablePath);
@@ -758,7 +797,7 @@ function runBrokenAcceleratorCliTty() {
 
     const script = [
       'set timeout 30',
-      `spawn env NO_COLOR=1 TERM=xterm-256color COLUMNS=80 bun ${join(packageRoot, 'brainvault')} --shards 1000 --workers 32`,
+      `spawn env NO_COLOR=1 TERM=xterm-256color COLUMNS=80 bun ${join(packageRoot, 'brainvault')} --shards 1000 --workers ${SAFE_TEST_WORKERS}`,
       'expect "Username: "', 'send "broken-accelerator-audit\\r"',
       'expect "Password (hidden; typing works): "', 'send "secret123456\\r"',
       // A broken accelerator ends the CLI before any prompt; a healthy one reaches the reveal prompt.
@@ -789,8 +828,7 @@ function runMissingNativeWorkerCliTty() {
     const unpacked = Bun.spawnSync({ cmd: ['tar', '-xzf', archive, '-C', extract], stderr: 'pipe' });
     if (unpacked.exitCode !== 0) throw new Error(`BRAINVAULT_TEST_UNPACK_FAILED:${unpacked.stderr.toString()}`);
     const packageRoot = join(extract, 'package');
-    const localModules = join(PACKAGE_ROOT, 'node_modules');
-    symlinkSync(existsSync(localModules) ? localModules : join(PACKAGE_ROOT, '..'), join(packageRoot, 'node_modules'));
+    symlinkSync(resolveHostNodeModules(), join(packageRoot, 'node_modules'));
     rmSync(join(packageRoot, 'src/native/workers/native.ts'));
     const script = [
       'set timeout 10',
@@ -823,8 +861,7 @@ function runSignalDuringNativeDerivation(signal: 'TERM' | 'HUP') {
     if (unpacked.exitCode !== 0) throw new Error(`BRAINVAULT_TEST_UNPACK_FAILED:${unpacked.stderr.toString()}`);
 
     const packageRoot = join(extract, 'package');
-    const localModules = join(PACKAGE_ROOT, 'node_modules');
-    symlinkSync(existsSync(localModules) ? localModules : join(PACKAGE_ROOT, '..'), join(packageRoot, 'node_modules'));
+    symlinkSync(resolveHostNodeModules(), join(packageRoot, 'node_modules'));
     const executablePaths = [
       join(packageRoot, 'src/native/prebuilds/darwin-arm64/brainvault-argon2'),
       join(packageRoot, 'src/native/prebuilds/darwin-arm64/brainvault-argon2-m3'),
@@ -849,7 +886,7 @@ function runSignalDuringNativeDerivation(signal: 'TERM' | 'HUP') {
     const wrapper = join(PACKAGE_ROOT, 'tests/fixtures/cli-signal-wrapper.ts');
     const script = [
       'set timeout 10',
-      `spawn env NO_COLOR=1 TERM=xterm-256color bun ${wrapper} ${join(packageRoot, 'brainvault')} ${cliPidFile} --shards 100 --workers 32 --engine c-neon`,
+      `spawn env NO_COLOR=1 TERM=xterm-256color bun ${wrapper} ${join(packageRoot, 'brainvault')} ${cliPidFile} --shards 100 --workers ${SAFE_TEST_WORKERS} --engine c-neon`,
       'expect "Username: "', 'send "signal-audit\\r"',
       'expect "Password (hidden; typing works): "', 'send "secret123456\\r"',
       'expect { "1 / 100 shards" {} timeout { exit 99 } }',
@@ -1227,14 +1264,19 @@ test('default wallet flow requires an explicit Standard, High, or Maximum work c
   expect(selected.stdout.toString()).toContain('4 standard  ·  10,000 shards');
 });
 
-test('advanced engine menu defaults only the measured M3 Ultra profile to Metal', () => {
+test('advanced engine menu defaults only measured Apple Silicon profiles to Metal', () => {
   if (process.platform !== 'darwin' || process.arch !== 'arm64') return;
   const measuredM3Ultra = totalmem() >= 500 * 1024 ** 3
     && cpus().length === 32
     && cpus().some(cpu => cpu.model.toLowerCase().includes('apple m3'));
+  const measuredM5Max = totalmem() >= 60 * 1024 ** 3
+    && cpus().length === 18
+    && cpus().some(cpu => /apple m5\s+max/i.test(cpu.model));
   const expectedDefault = measuredM3Ultra
     ? '> 1. Metal V1 + C/NEON hybrid (measured M3 Ultra default)'
-    : '> 1. C/NEON final wipe (portable Apple Silicon default)';
+    : measuredM5Max
+      ? '> 1. Metal V1 + C/NEON hybrid (measured M5 Max default)'
+      : '> 1. C/NEON final wipe (portable Apple Silicon default)';
   const result = runCliInputTty([
     '--ask', '--shards', '1000', '--workers', '1', '--multiplier', '1',
   ], [
@@ -1249,7 +1291,7 @@ test('advanced engine menu defaults only the measured M3 Ultra profile to Metal'
 });
 
 test('inline unsafe work levels are visibly marked DO NOT FUND', () => {
-  for (const [level, workers] of [[1, 1], [2, 32]] as const) {
+  for (const [level, workers] of [[1, 1], [2, SAFE_TEST_WORKERS]] as const) {
     const selected = runCliInputTty([
       '--level', String(level), '--workers', String(workers),
       '--engine', level === 1 ? 'native' : 'c-neon',
@@ -1301,7 +1343,7 @@ test('24-row sensitive output shows only the canonical 24-word wallet with no 12
 
 test('input typed during derivation is neither echoed nor accepted as confirmation', () => {
   const result = runCliInputTty([
-    '--shards', '100', '--workers', '32', '--engine', 'c-neon',
+    '--shards', '100', '--workers', String(SAFE_TEST_WORKERS), '--engine', 'c-neon',
   ], [
     'expect "Username: "', 'send "typeahead-audit\\r"',
     'expect "Password (hidden; typing works): "', 'send "secret123456\\r"',
@@ -1407,7 +1449,7 @@ test('TERM=dumb refuses recovery-word disclosure after a public derivation', () 
   expect(passwordMode.stdout.toString()).toContain('site passwords require alternate-screen support');
 
   const progress = runCliInputTty([
-    '--shards', '100', '--workers', '32', '--engine', 'c-neon',
+    '--shards', '100', '--workers', String(SAFE_TEST_WORKERS), '--engine', 'c-neon',
   ], [
     'expect "Username: "', 'send "dumb-progress-audit\\r"',
     'expect "Password (hidden; typing works): "', 'send "secret123456\\r"',
@@ -1544,7 +1586,7 @@ test('native progress animates, completes exactly, and respects NO_COLOR', () =>
   expect(coloredOutput).toContain('◇ DERIVING');
   expect(coloredOutput).toContain('shards/s  ·  ETA ');
   expect(coloredOutput).toMatch(/(?:[1-9]|[1-9][0-9])%.*[1-9][0-9]* \/ 100 shards/s);
-  expect(coloredOutput).toContain('100 / 100 shards  ·  32 workers');
+  expect(coloredOutput).toContain(`100 / 100 shards  ·  ${SAFE_TEST_WORKERS} workers`);
   expect(coloredOutput).toContain('\x1b[38;5;45m');
 
   const plain = runAnimatedCliTty(true);
@@ -1553,7 +1595,7 @@ test('native progress animates, completes exactly, and respects NO_COLOR', () =>
   expect(plainOutput).toContain('◇ DERIVING');
   expect(plainOutput).toContain('shards/s  ·  ETA ');
   expect(plainOutput).toMatch(/(?:[1-9]|[1-9][0-9])%.*[1-9][0-9]* \/ 100 shards/s);
-  expect(plainOutput).toContain('100 / 100 shards  ·  32 workers');
+  expect(plainOutput).toContain(`100 / 100 shards  ·  ${SAFE_TEST_WORKERS} workers`);
   expect(plainOutput).not.toContain('\x1b[38;5;45m');
 
   const edge = runAnimatedCliTty(true, 72);
@@ -1566,7 +1608,7 @@ test('native progress animates, completes exactly, and respects NO_COLOR', () =>
   for (const row of edgeRows) expect(row.length).toBeLessThanOrEqual(72);
 
   const narrow = runCliInputTty([
-    '--shards', '100', '--workers', '32', '--engine', 'c-neon',
+    '--shards', '100', '--workers', String(SAFE_TEST_WORKERS), '--engine', 'c-neon',
   ], [
     'expect "Username: "', 'send "narrow-audit\\r"',
     'expect "Password (hidden; typing works): "', 'send "secret123456\\r"',
@@ -1578,7 +1620,7 @@ test('native progress animates, completes exactly, and respects NO_COLOR', () =>
   expect(narrow.stdout.toString()).not.toContain('shards/s');
 
   const ultraNarrow = runCliInputTty([
-    '--shards', '100', '--workers', '32', '--engine', 'c-neon',
+    '--shards', '100', '--workers', String(SAFE_TEST_WORKERS), '--engine', 'c-neon',
   ], [
     'expect "Username: "', 'send "ultra-narrow-audit\\r"',
     'expect "Password (hidden; typing works): "', 'send "secret123456\\r"',
@@ -1640,7 +1682,7 @@ test('npm launcher preserves the BrainVault v1 CLI entrypoint', () => {
 });
 
 test('every available wallet engine reproduces the same smoke root', () => {
-  const smoke = runCli(['--smoke', '--workers', '32']);
+  const smoke = runCli(['--smoke', '--workers', String(SAFE_TEST_WORKERS)]);
   expect(smoke.exitCode).toBe(0);
   expect(smoke.stdout.toString()).toContain('Root parity: PASS');
 }, 15_000);
