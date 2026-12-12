@@ -1,0 +1,184 @@
+{
+  "base": "e426837e6",
+  "vectors": "core/__tests__/security/dispute/parity/parity-vectors.ts",
+  "observed": {
+    "evm": {
+      "command": "cd jurisdictions && bunx hardhat test test/dispute/differential/*.test.ts",
+      "passing": 79,
+      "failing": 0
+    },
+    "core": {
+      "command": "bun test core/__tests__/security/dispute/parity/",
+      "pass": 28,
+      "fail": 0,
+      "expectCalls": 796
+    },
+    "divergences": 0
+  },
+  "complementary": [
+    "jurisdictions/test/dispute/DisputeEntitlementParity.test.ts"
+  ],
+  "categories": [
+    {
+      "id": "delta-payout",
+      "mode": "differential",
+      "file": "jurisdictions/test/dispute/differential/DeriveDeltaPayoutParity.test.ts",
+      "tests": 39,
+      "vectors": "DELTA_VECTORS (19) x {LEFT, RIGHT} + 1 credit-limit invariance",
+      "ts": [
+        "core/account/utils.ts:138 deriveDelta",
+        "core/protocol/dispute/proof-builder.ts:555 buildAccountProofBody",
+        "core/protocol/dispute/proof-builder.ts:671 createDisputeProofHashWithNonce"
+      ],
+      "solidity": [
+        "Depository.sol:359 processBatch",
+        "Court.sol:1665 _disputeStart",
+        "Court.sol:581 prepareDisputeFinalization",
+        "Depository.sol:969 _applyAccountDelta"
+      ]
+    },
+    {
+      "id": "counter-sequence",
+      "mode": "differential",
+      "file": "jurisdictions/test/dispute/differential/DisputeLifecycleParity.test.ts",
+      "tests": 8,
+      "vectors": "COUNTER_SEQUENCE (8)",
+      "ts": [
+        "core/jurisdiction/machine/batch/index.ts:846 batchAddCounterDispute"
+      ],
+      "solidity": [
+        "Court.sol:1388 _registerCounterDispute",
+        "Court.sol:1402-1408 E9 initial binding",
+        "Court.sol:1431 E2 nonce regression",
+        "Court.sol:1434 E2 role regression",
+        "Court.sol:1437 E9 hash conflict"
+      ]
+    },
+    {
+      "id": "counter-guards",
+      "mode": "evm-only",
+      "file": "jurisdictions/test/dispute/differential/DisputeLifecycleParity.test.ts",
+      "tests": 2,
+      "ts": [],
+      "tsGap": "inline checks in core/entity/tx/j-events.ts",
+      "solidity": [
+        "Court.sol:1769-1770 disputeTimeout",
+        "Court.sol:1410 E2 starter sender",
+        "Court.sol:1416 E2 equal-initial role",
+        "Court.sol:1427 E4 signature"
+      ]
+    },
+    {
+      "id": "deadline",
+      "mode": "differential",
+      "file": "jurisdictions/test/dispute/differential/DisputeLifecycleParity.test.ts",
+      "tests": 6,
+      "vectors": "mined at T-2, T-1, T, T+nonStarterGrace-1, and T+nonStarterGrace relative to disputeTimeout",
+      "ts": [
+        "core/jurisdiction/adapter/rpc/write/rpc-submission.ts:94 classifyFinalizationChainTimeGate",
+        "core/entity/tx/handlers/dispute/finalize.ts:77-105 resolveFinalizeSubmitNotBefore"
+      ],
+      "solidity": [
+        "Court.sol:1400 E2 counter at >= T",
+        "Court.sol:659,665,787-802 E2 starter selected counter before T+nonStarterGrace",
+        "Court.sol:721-736 starter unilateral before T"
+      ]
+    },
+    {
+      "id": "freeze",
+      "mode": "differential",
+      "file": "jurisdictions/test/dispute/differential/DisputeLifecycleParity.test.ts",
+      "tests": 1,
+      "ts": [
+        "core/account/consensus/dispute/policy.ts:92 canProcessAccountTxForDisputeStatus"
+      ],
+      "solidity": [
+        "Court.sol:1493 E6 settlement while disputed"
+      ]
+    },
+    {
+      "id": "post-finality-nonce",
+      "mode": "differential",
+      "file": "jurisdictions/test/dispute/differential/DisputeLifecycleParity.test.ts",
+      "tests": 2,
+      "ts": [
+        "core/protocol/settlement/operations.ts:51 getNextSettlementNonce",
+        "core/account/consensus/dispute/hanko.ts:232 getDisputeHankoRequirementError"
+      ],
+      "solidity": [
+        "Court.sol:1512 E2 settlement nonce",
+        "Court.sol:1685 E2 dispute nonce",
+        "Depository.sol:862-864 epoch advance"
+      ]
+    },
+    {
+      "id": "identity-mismatch",
+      "mode": "differential",
+      "file": "jurisdictions/test/dispute/differential/DisputeLifecycleParity.test.ts",
+      "tests": 1,
+      "vectors": "wrong initialNonce, wrong initial body hash, wrong startedByLeft at T",
+      "ts": [
+        "core/jurisdiction/adapter/rpc/write/rpc-submission.ts:94 classifyFinalizationChainTimeGate"
+      ],
+      "solidity": [
+        "Court.sol:619 E2",
+        "Court.sol:620 E9",
+        "Court.sol:621 E9"
+      ]
+    },
+    {
+      "id": "hanko-dispute-start",
+      "mode": "differential",
+      "file": "jurisdictions/test/dispute/differential/HankoVerdictParity.test.ts",
+      "tests": 8,
+      "vectors": "START_HANKO_CASES (8)",
+      "ts": [
+        "core/account/consensus/dispute/hanko.ts:114 validateCounterpartyDisputeHanko",
+        "core/hanko/signing.ts:661 verifyHankoForHash"
+      ],
+      "solidity": [
+        "Court.sol:531 _disputeProofHankoHash",
+        "Court.sol:1736 E4",
+        "EntityRegistry.sol:818 verifyHankoSignature"
+      ]
+    },
+    {
+      "id": "hanko-raw",
+      "mode": "differential",
+      "file": "jurisdictions/test/dispute/differential/HankoVerdictParity.test.ts",
+      "tests": 12,
+      "vectors": "RAW_HANKO_CASES (12)",
+      "ts": [
+        "core/hanko/claims.ts:203 verifyCanonicalHanko",
+        "core/hanko/claims.ts:160 HANKO_THRESHOLD_EXCEEDS_BOARD_POWER"
+      ],
+      "solidity": [
+        "EntityRegistry.sol:818 verifyHankoSignature",
+        "HankoVerifier.sol:71 verify",
+        "HankoVerifier.sol:122 quorum",
+        "HankoVerifier.sol:262 DuplicateHankoSigner",
+        "HankoVerifier.sol:266,299 NonCanonicalHankoPlaceholder",
+        "HankoVerifier.sol:383 UnusedHankoSignature"
+      ]
+    },
+    {
+      "id": "pure-ts-properties",
+      "mode": "ts-only",
+      "file": "core/__tests__/security/dispute/parity/dispute-parity-adversarial.test.ts",
+      "tests": 28,
+      "ts": [
+        "deriveDelta",
+        "createDisputeProofHashWithNonce",
+        "computeAccountKey",
+        "batchAddCounterDispute",
+        "getDisputeHankoRequirementError",
+        "getNextSettlementNonce",
+        "canProcessAccountTxForDisputeStatus"
+      ],
+      "solidity": []
+    }
+  ],
+  "sideFindings": [
+    "core/hanko/signing.ts:759-767 comments cite retired Account.sol:1063/:894/:790; current anchors are Court.sol:1704-1736, Court.sol:1530, Court.sol:1255 (documentation only)"
+  ]
+}
