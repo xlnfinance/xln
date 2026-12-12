@@ -34,6 +34,7 @@ export type Deposit = Destination & {
 type Page = { cursor: number; networks: Record<string, string>; events: Deposit[] };
 type Result = { id: string; status: 'sent' | 'finalized' | 'rejected' | 'pending'; txId?: string };
 export interface Network {
+  destination?(symbol: string, address: string): Promise<{ valid: boolean; address?: string; network?: string }>;
   address(owner: string, symbol: string): Promise<Route>;
   poll(cursor: number): Promise<Page>;
   submit(transfer: Transfer): Promise<Result>;
@@ -54,6 +55,9 @@ export class SocketNetwork implements Network {
     });
     if (!response.ok) throw new Error('NETWORK_UNAVAILABLE');
     return (await response.json()) as T;
+  }
+  destination(symbol: string, address: string) {
+    return this.post<{ valid: boolean; address?: string; network?: string }>('destination', { symbol, address });
   }
   address(owner: string, symbol: string) {
     return this.post<Route>('address', { owner, symbol });
@@ -140,6 +144,15 @@ export class Rails {
     const asset = getAsset(symbol);
     if (asset.network === 'XLN' || !this.config.enabled.includes(symbol)) throw new Error('NATIVE_NETWORK_DISABLED');
     return asset;
+  }
+  async checkDestination(symbol: string, address: string) {
+    const asset = this.native(symbol);
+    if (!this.network?.destination || !this.available(asset)) throw new Error('NATIVE_NETWORK_DISABLED');
+    const result = await this.network.destination(symbol, field(address));
+    if (result.valid !== true || result.address !== address) throw new Error('INVALID_DESTINATION');
+    if (!this.available(asset) || !result.network || result.network !== this.networks[symbol])
+      throw new Error('NATIVE_NETWORK_CHANGED');
+    return this.networkName(asset);
   }
   list(user: string) {
     return this.db

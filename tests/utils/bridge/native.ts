@@ -23,6 +23,17 @@ type Rail =
   | { addresses: Map<string, string>; events: Deposit[] }
   | { pool: string; step: (command: 'deposit' | 'finalize', owner: string) => Promise<string> };
 const rails = new Map<string, Rail>();
+export type Payee = {
+  destination: string;
+  receipt: () => Promise<{
+    txId: string;
+    destination: string;
+    amount: string;
+    confirmations: number;
+    submissions: number;
+  }>;
+};
+const fixtureDestination = 'btc-e2e-external';
 
 async function startLocalNode(tempRoot: string) {
   const script = solana ? 'validator.ts' : 'regtest.ts';
@@ -36,7 +47,7 @@ async function startLocalNode(tempRoot: string) {
   child.stdin.on('error', e => {
     failure = e;
   });
-  async function report(stage: 'ready' | 'finalized' | 5 | 6) {
+  async function report(stage: 'ready' | 'finalized' | 'receipt' | 5 | 6) {
     const read = async () => {
       for (;;) {
         const line = await lines.next();
@@ -74,7 +85,9 @@ async function startLocalNode(tempRoot: string) {
     }
   }
   try {
-    const { socket, pool } = await report('ready');
+    const { socket, pool, destination } = await report('ready');
+    expect(destination).toBeTruthy();
+    expect(destination).not.toBe(pool);
     expect(pool).toMatch(solana ? /^[1-9A-HJ-NP-Za-km-z]{32,44}$/ : /^bcrt1[a-z0-9]+$/);
     expect(socket).toMatch(/^\//);
     rails.set(tempRoot, {
@@ -87,7 +100,17 @@ async function startLocalNode(tempRoot: string) {
         return String(result.txId);
       },
     });
-    return { socket: String(socket), close };
+    return {
+      socket: String(socket),
+      close,
+      payee: {
+        destination,
+        receipt: async () => {
+          child.stdin.write('receipt\n');
+          return report('receipt');
+        },
+      } as Payee,
+    };
   } catch (error) {
     await close().catch(() => {});
     throw error;
@@ -133,6 +156,12 @@ export async function startTestRail(tempRoot: string) {
           events: fixture.events.slice(cursor),
         });
       }
+      if (req.url === '/v1/destination')
+        return reply(200, {
+          valid: input['address'] === fixtureDestination,
+          address: input['address'],
+          network: 'bitcoin-e2e',
+        });
       if (input['symbol'] !== 'BTC' || typeof input['owner'] !== 'string') return reply(400, {});
       if (req.url === '/v1/address') {
         const address = 'btc-e2e-' + hash(input['owner']);
@@ -157,6 +186,19 @@ export async function startTestRail(tempRoot: string) {
   rails.set(tempRoot, fixture);
   return {
     socket,
+    payee: {
+      destination: fixtureDestination,
+      receipt: async () => {
+        expect(sends.size).toBe(1);
+        return {
+          txId: [...sends.values()][0]!,
+          destination: fixtureDestination,
+          amount: '0.0000999',
+          confirmations: 2,
+          submissions: 1,
+        };
+      },
+    } as Payee,
     close: async () => {
       rails.delete(tempRoot);
       const closed = once(server, 'close');
@@ -256,18 +298,18 @@ async function loginMaker(maker: Page, base: string) {
   await expect(maker.locator('#logout-button')).toBeVisible({ timeout: 15_000 });
 }
 
-async function fundMaker(wallet: Page, maker: Page, base: string, owner: string) {
+export async function fundUsdc(wallet: Page, maker: Page, base: string, deposit: '6' | '5') {
   const account = await dashboard(maker, base);
   const makerId: string = account.session.userId;
-  expect(makerId).not.toBe(owner);
+  const minor = deposit + '000000';
   await maker.locator('#deposit-asset').selectOption('1');
-  await maker.locator('#deposit-amount').fill('6');
+  await maker.locator('#deposit-amount').fill(deposit);
   const invoice = (await maker.locator('.deposit-invoice-string').innerText()).trim();
   const [entity, query] = invoice.split('?');
   const params = new URLSearchParams(query);
   expect(entity).toBe(account.custody.entityId);
   expect(params.get('u')).toBe(makerId);
-  expect(params.get('amount')).toBe('6');
+  expect(params.get('amount')).toBe(deposit);
   expect(params.get('token')).toBe('1');
   const description = params.get('desc') + ' | uid:' + makerId;
   await wallet.bringToFront();
@@ -275,9 +317,10 @@ async function fundMaker(wallet: Page, maker: Page, base: string, owner: string)
   await wallet.getByTestId('pay-to').fill(invoice);
   await expect(wallet.getByTestId('pay-to')).toHaveValue(account.custody.entityId);
   await expect(wallet.getByTestId('pay-note')).toHaveValue(description);
-  await expect(wallet.getByTestId('pay-quote')).toHaveAttribute('data-recipient-amount', '6000000', {
+  await expect(wallet.getByTestId('pay-quote')).toHaveAttribute('data-recipient-amount', minor, {
     timeout: 30_000,
   });
+  const debit = await wallet.getByTestId('pay-quote').getAttribute('data-sender-amount');
   await wallet.getByTestId('pay-submit').click();
   await expect
     .poll(async () => (await dashboard(maker, base)).activity, { timeout: 60_000 })
@@ -288,23 +331,24 @@ async function fundMaker(wallet: Page, maker: Page, base: string, owner: string)
           status: 'finalized',
           description,
           tokenId: 1,
-          amountMinor: '6000000',
+          amountMinor: minor,
         }),
       ]),
     );
   await maker.bringToFront();
-  await expect(maker.locator('[data-asset="USDC"] .token-balance')).toHaveAttribute('data-available', '6', {
+  await expect(maker.locator('[data-asset="USDC"] .token-balance')).toHaveAttribute('data-available', deposit, {
     timeout: 15_000,
   });
-  return makerId;
+  return { makerId, debit: BigInt(debit!) };
 }
 
-export async function seedNativeMarket(
+export async function withNativeMarket(
   walletPage: Page,
   custodyPage: Page,
   custodyBaseUrl: string,
   tempRoot: string,
-): Promise<string> {
+  trade: (maker: Page, makerId: string) => Promise<void>,
+): Promise<void> {
   const fixture = rails.get(tempRoot);
   if (!fixture) throw new Error('NATIVE_FIXTURE_NOT_RUNNING');
   const owner = await receiveNative(custodyPage, custodyBaseUrl, fixture);
@@ -312,7 +356,8 @@ export async function seedNativeMarket(
   try {
     const maker = await context.newPage();
     await loginMaker(maker, custodyBaseUrl);
-    const makerId = await fundMaker(walletPage, maker, custodyBaseUrl, owner);
+    const { makerId } = await fundUsdc(walletPage, maker, custodyBaseUrl, '6');
+    expect(makerId).not.toBe(owner);
     await maker.locator('#buy').click();
     await maker.locator('#limit-mode').click();
     await maker.locator('#price').fill(price);
@@ -335,7 +380,7 @@ export async function seedNativeMarket(
     expect(snapshot.portfolio).toContainEqual(expect.objectContaining({ symbol: 'USDC', available: '1', held: '5' }));
     await custodyPage.bringToFront();
     await expect(custodyPage.locator('#bids')).toContainText(solana ? price : '50,000', { timeout: 15_000 });
-    return makerId;
+    await trade(maker, makerId);
   } finally {
     await closeRuntimeContext(context);
   }

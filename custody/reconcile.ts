@@ -1,4 +1,6 @@
 import type { DeliveryQuote } from './bridge/delivery';
+import type { PayoutQuote } from './bridge/payouts';
+import { requestId } from './bridge/rails';
 import { Database } from 'bun:sqlite';
 import { bridgeConfig } from './bridge/bridge-config';
 import { FEE_ACCOUNT, TAKER_BPS, notional, reservation, type OrderRow, type TradeRow } from './exchange/exchange-model';
@@ -327,6 +329,80 @@ function auditDeliveries(db: Database) {
   return count;
 }
 
+function auditPayouts(db: Database) {
+  if (!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='payouts'").get()) return 0;
+  type Payout = {
+    id: string;
+    owner: string;
+    quote: string;
+    expires: number;
+    order_id: string;
+    transfer_id: string;
+    spent: string;
+  };
+  const orders = db.query<OrderRow, [string]>('SELECT * FROM exchange_orders WHERE id=?');
+  const fills = db.query<TradeRow, [string, string]>('SELECT * FROM exchange_trades WHERE taker=? AND taker_id=?');
+  const transfer = db.query(`SELECT 1 FROM bridge_transfers
+    WHERE id=? AND owner=? AND symbol=? AND address=? AND amount=? AND memo='' AND direction='withdrawal'
+    AND ((status IN ('reserved','failed') AND txId='') OR (status IN ('sent','finalized') AND txId<>''))`);
+  const confirmed = db.query<Payout, []>(
+    'SELECT * FROM payouts WHERE order_id IS NOT NULL OR transfer_id IS NOT NULL OR spent IS NOT NULL',
+  );
+  let count = 0;
+  for (const p of confirmed.iterate()) {
+    const q = JSON.parse(p.quote) as PayoutQuote;
+    check(q.id === p.id && q.expiresAt === p.expires && ['BTC', 'SOL'].includes(q.symbol), 'INVALID_PAYOUT_QUOTE');
+    const market = getMarket(q.symbol + '-USDC');
+    const { base, quote } = market;
+    const size = atoms(q.amount, base);
+    const order = orders.get(p.order_id);
+    // Each quote owns one order and one withdrawal. Check both derived
+    // references, in addition to the UNIQUE constraints on the stored IDs.
+    check(
+      order &&
+        order.owner === p.owner &&
+        order.client_id === p.id &&
+        order.market === market.id &&
+        order.side === 'buy' &&
+        order.tif === 'FOK' &&
+        order.status === 'filled' &&
+        order.post_only === 0 &&
+        amount(order.remaining) === 0n &&
+        amount(order.amount) === size &&
+        amount(order.price) === atoms(q.price, quote),
+      'PAYOUT_ORDER_MISMATCH',
+    );
+    let bought = 0n,
+      spent = 0n,
+      fee = 0n;
+    for (const t of fills.iterate(p.owner, order.id)) {
+      bought += amount(t.amount);
+      spent += notional(market, amount(t.amount), amount(t.price));
+      fee += amount(t.fee);
+    }
+    const cost = atoms(q.cost, quote);
+    const maxCost = notional(market, size, amount(order.price));
+    check(
+      bought === size &&
+        fee === (size * BigInt(TAKER_BPS)) / 10_000n &&
+        q.fee === units(fee, base) &&
+        q.net === units(bought - fee, base) &&
+        p.spent === units(spent, quote) &&
+        spent <= cost &&
+        cost <= maxCost &&
+        q.maxCost === units(maxCost, quote),
+      'PAYOUT_FILL_MISMATCH',
+    );
+    check(
+      p.transfer_id === 'tr_' + requestId(p.owner, p.id) &&
+        transfer.get(p.transfer_id, p.owner, q.symbol, q.address, q.net),
+      'PAYOUT_TRANSFER_MISMATCH',
+    );
+    count++;
+  }
+  return count;
+}
+
 export function reconcile(db: Database) {
   return db
     .transaction(() => {
@@ -353,6 +429,7 @@ export function reconcile(db: Database) {
       const { count: trades, fees } = auditTrades(db);
       const pending = withdrawals(db, bucket);
       const deliveries = auditDeliveries(db);
+      const payouts = auditPayouts(db);
       const assets = Object.fromEntries(
         ASSETS.map(asset => {
           const item = bucket(asset.tokenId);
@@ -368,6 +445,7 @@ export function reconcile(db: Database) {
         ok: !pending.unresolved,
         mode,
         deliveries,
+        payouts,
         openOrders,
         trades,
         assets,

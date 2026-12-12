@@ -15,7 +15,8 @@
 import { test, expect, type Page } from './global-setup.mts';
 import { payShop } from './utils/bridge/shop';
 import { receiveInXln } from './utils/bridge/receive';
-import { nativeTrade, seedNativeMarket, startTestRail } from './utils/bridge/native';
+import { nativeTrade, withNativeMarket, startTestRail } from './utils/bridge/native';
+import { payOutToChain } from './utils/bridge/payout';
 import { loginWithWallet, runBridgeSimulation, verifyLedger } from './utils/bridge/wallet';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -819,13 +820,17 @@ test.describe('E2E Custody Flow', () => {
         await waitForCustodyTokenBalance(custodyPage, custodyBaseUrl, tokenId, balance);
       }
       await timedStep('shop.qr_checkout', () => payShop(walletPage, custodyPage, custodyBaseUrl));
-      const provider = await timedStep('bridge.seed_market', () =>
-        seedNativeMarket(walletPage, custodyPage, custodyBaseUrl, tempRoot),
-      );
-      await timedStep('bridge.receive_in_xln', () =>
-        receiveInXln(custodyPage, custodyBaseUrl, tempRoot, provider, async () =>
-          (await readOffchainOutboundCapacity(walletPage, alice.entityId, fundingHubId, usdcToken.tokenId)).capacity,
-        ),
+      const capacity = async () =>
+        (await readOffchainOutboundCapacity(walletPage, alice.entityId, fundingHubId, usdcToken.tokenId)).capacity;
+      await timedStep('bridge.round_trip', () =>
+        withNativeMarket(walletPage, custodyPage, custodyBaseUrl, tempRoot, async (maker, provider) => {
+          await timedStep('bridge.receive_in_xln', () =>
+            receiveInXln(custodyPage, custodyBaseUrl, tempRoot, provider, capacity),
+          );
+          await timedStep('bridge.external_payout', () =>
+            payOutToChain(walletPage, custodyPage, custodyBaseUrl, maker, rail.payee, capacity),
+          );
+        }),
       );
       await verifyLedger(join(tempRoot, 'custody.sqlite'), 'custody');
       await timedStep('bridge.simulated_market', async () =>

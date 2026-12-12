@@ -5,6 +5,7 @@ import QRCode from 'qrcode';
 import { Bridge, publicMessage } from './bridge/bridge-api';
 import { bridgeConfig } from './bridge/bridge-config';
 import { Delivery } from './bridge/delivery';
+import { Payouts } from './bridge/payouts';
 import { Shop } from './bridge/shop';
 import { requestId } from './bridge/rails';
 import { atoms, units, XLN_ASSETS } from './bridge/markets';
@@ -142,6 +143,7 @@ let syncTimer: ReturnType<typeof setTimeout> | null = null;
 
 const bankDemo = localDemo && process.env['BRIDGE_DEMO_BANK'] === '1';
 const delivery = new Delivery(store, bridge, daemon, CUSTODY_ENTITY_ID, bankDemo);
+const payouts = simulation ? null : new Payouts(store, bridge);
 const staticDir = new URL('./static/', import.meta.url);
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -878,6 +880,13 @@ const server = Bun.serve({
     if (!session || !store.runtimeId(session.userId)) return json({ error: 'LOGIN_REQUIRED' }, { status: 401 });
     if (req.method === 'GET' && (pathname === '/api/me' || pathname === '/api/session'))
       return json(buildDashboardPayload(session));
+    if (req.method === 'GET' && pathname === '/api/payout' && payouts) {
+      try {
+        return json(payouts.status(session.userId, url.searchParams.get('id')));
+      } catch (error) {
+        return json({ error: publicMessage(error) }, { status: 400 });
+      }
+    }
     if (req.method === 'GET' && pathname === '/api/delivery' && !simulation) {
       try {
         return json(delivery.status(session, url.searchParams.get('id')));
@@ -893,6 +902,14 @@ const server = Bun.serve({
       return submitOrQuote(req, session, pathname === '/api/withdraw/quote');
 
     try {
+      if (payouts && (pathname === '/api/payout' || pathname === '/api/payout/quote')) {
+        const input = await req.json();
+        return json(
+          pathname === '/api/payout/quote'
+            ? await payouts.quote(session.userId, input)
+            : payouts.confirm(session.userId, input?.id),
+        );
+      }
       if (!simulation && (pathname === '/api/delivery/quote' || pathname === '/api/delivery')) {
         const input = await req.json();
         if (pathname === '/api/delivery/quote') return json(await delivery.quote(session, input));

@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline';
 import { CustodyStore } from '../store';
 import { Rails, SocketNetwork } from '../bridge/rails';
 import { NodeGateway } from './gateway';
+import { browserPayout, type BrowserPayout } from './browser-payout';
 import { bitcoin } from './scanners';
 import { jsonRpc, field, object } from './rpc';
 import { Exchange } from '../exchange/exchange';
@@ -20,6 +21,7 @@ async function browserRail(
   db: Database,
   path: string,
   pool: string,
+  outgoing: BrowserPayout,
   fund: () => Promise<string>,
   mine: (n: number) => Promise<unknown>,
   confirmations: (txId: string) => Promise<number>,
@@ -46,9 +48,13 @@ async function browserRail(
     },
   });
   try {
-    emit({ stage: 'ready', socket: path, pool });
+    emit({ stage: 'ready', socket: path, pool, destination: outgoing.destination });
     for await (const command of input) {
       if (command === 'stop') break;
+      if (command === 'receipt') {
+        emit(await outgoing.receipt());
+        continue;
+      }
       const route = db
         .query<{ owner: string }, [string]>("SELECT owner FROM routes WHERE symbol='BTC' AND address=?")
         .get(pool);
@@ -72,6 +78,7 @@ async function browserRail(
         assert.equal(events[0]?.address, pool);
         assert.equal(events[0]?.amount, '0.0001');
         assert.equal(events[0]?.confirmations, 6);
+        outgoing.bind(route.owner);
       }
       emit({ stage, txId, owner: route.owner });
     }
@@ -153,22 +160,37 @@ async function isolatedChain(binary: string, dir: string, browser: boolean) {
       }
     }
     assert.equal(object(await rpc('getblockchaininfo'))['chain'], 'regtest');
+    const createAddress = async () => field(await rpc('getnewaddress'), /^bcrt1[a-z0-9]+$/);
+    let recipient: string | undefined;
+    if (browser) {
+      // Unload the recipient before funding the operator: the recipient's
+      // output must never be spendable by the wallet sending the payout.
+      await rpc('createwallet', ['browser-recipient']);
+      recipient = await createAddress();
+      await rpc('unloadwallet', ['browser-recipient']);
+    }
     await rpc('createwallet', ['temporary-regtest']);
     const send = (to: string, value: string) =>
       rpc('sendtoaddress', [to, value, '', '', false, false, null, 'unset', false, 5]);
-    const createAddress = async () => field(await rpc('getnewaddress'), /^bcrt1[a-z0-9]+$/);
     const funder = await createAddress(),
       pool = await createAddress(),
-      receiver = await createAddress();
+      receiver = recipient ?? (await createAddress());
     const mine = (n: number) => rpc('generatetoaddress', [n, funder]);
     console.info('Starting regtest chain');
     for (let i = 0; i < 7; i++) await mine(15);
     console.info('Checking confirmed outputs');
     const scanner = bitcoin(rpc);
+    const outgoing = browser
+      ? browserPayout(scanner, 'BTC', receiver, '0.0000999', async amount => {
+          const txId = field(await send(receiver, amount), /^[0-9a-f]{64}$/);
+          await mine(scanner.confirmations);
+          return txId;
+        })
+      : undefined;
     let payout: string | undefined;
     let broadcasts = 0;
     const gateway = new NodeGateway(db, { BTC: { pool: [pool], scanner } }, async intent => {
-      if (browser) return { id: intent.id, status: 'rejected' };
+      if (outgoing) return outgoing.approve(intent);
       assert.equal(intent.network, 'bitcoin-regtest');
       assert.equal(intent.address, receiver);
       assert.equal(intent.amount, '0.001');
@@ -180,12 +202,13 @@ async function isolatedChain(binary: string, dir: string, browser: boolean) {
       return { id: intent.id, txId: payout, status: count >= 6 ? 'finalized' : 'sent' };
     });
     await gateway.prepare();
-    if (browser) {
+    if (outgoing) {
       return await browserRail(
         gateway,
         db,
         path,
         pool,
+        outgoing,
         async () => field(await send(pool, '0.0001'), /^[0-9a-f]{64}$/),
         mine,
         async id => Number(object(await rpc('gettransaction', [id]))['confirmations']),

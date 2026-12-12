@@ -12,6 +12,7 @@ import { Exchange } from '../exchange/exchange';
 import { reconcile } from '../reconcile';
 import { getAsset } from '../bridge/markets';
 import { NodeGateway } from './gateway';
+import { browserPayout, type BrowserPayout } from './browser-payout';
 import { solana } from './scanners';
 import { jsonRpc, base58, object, field } from './rpc';
 
@@ -24,13 +25,13 @@ async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolea
   throw new Error('VALIDATOR_TIMEOUT');
 }
 
-// Only a fixed transfer to the validator's own assigned deposit address is
-// available to the parent. Neither stdin nor the socket accepts a payout.
+// Addresses and amounts for both transfers are fixed by this local validator.
 async function browserRail(
   gateway: NodeGateway,
   db: Database,
   socket: string,
   pool: string,
+  outgoing: BrowserPayout,
   fund: () => Promise<string>,
 ) {
   const emit = (value: object) => console.log('XLN_REGTEST ' + JSON.stringify(value));
@@ -53,10 +54,14 @@ async function browserRail(
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);
   try {
-    emit({ stage: 'ready', socket, pool });
+    emit({ stage: 'ready', socket, pool, destination: outgoing.destination });
     let submitted = false;
     for await (const command of input) {
       if (command === 'stop') break;
+      if (command === 'receipt') {
+        emit(await outgoing.receipt());
+        continue;
+      }
       if (command !== 'deposit' || submitted) throw Error('UNEXPECTED_VALIDATOR_COMMAND');
       const route = db
         .query<{ owner: string }, [string]>("SELECT owner FROM routes WHERE symbol='SOL' AND address=?")
@@ -77,6 +82,7 @@ async function browserRail(
       assert.equal(receipt?.address, pool);
       assert.equal(receipt?.amount, '0.05');
       assert.equal(receipt?.finalized, true);
+      outgoing.bind(route.owner);
       emit({ stage: 'finalized', txId, owner: route.owner });
     }
   } finally {
@@ -210,10 +216,15 @@ async function isolatedValidator(binary: string, dir: string, browser: boolean) 
       const data = JSON.parse(output);
       return base58(data.signature, 64);
     };
+    // The temporary mint covers the transfer and fees. Paying from the
+    // deposit would leave a balance below Solana's rent-exempt minimum.
+    const outgoing = browser
+      ? browserPayout(scanner, 'SOL', destination.id, '0.04995', amount => transfer(mint.path, destination.id, amount))
+      : undefined;
     let payout: string | undefined;
     let count = 0;
     const gateway = new NodeGateway(db, { SOL: { scanner, pool: [deposit.id] } }, async intent => {
-      if (browser) return { id: intent.id, status: 'rejected' };
+      if (outgoing) return outgoing.approve(intent);
       assert.equal(intent.address, destination.id);
       assert.equal(intent.amount, '0.1');
       assert.equal(intent.network, scanner.network);
@@ -225,7 +236,8 @@ async function isolatedValidator(binary: string, dir: string, browser: boolean) 
       return { id: intent.id, txId: payout, status: settled ? 'finalized' : 'sent' };
     });
     await gateway.prepare();
-    if (browser) return await browserRail(gateway, db, path, deposit.id, () => transfer(mint.path, deposit.id, '0.05'));
+    if (outgoing)
+      return await browserRail(gateway, db, path, deposit.id, outgoing, () => transfer(mint.path, deposit.id, '0.05'));
     server = Bun.serve({ unix: path, fetch: req => gateway.handle(req) });
     const rails = new Rails(
       ledger,

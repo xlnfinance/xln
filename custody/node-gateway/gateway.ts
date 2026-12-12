@@ -236,6 +236,21 @@ export class NodeGateway {
     try {
       const body = object(await request.json());
       switch (new URL(request.url).pathname) {
+        case '/v1/destination': {
+          this.ready();
+          const symbol = chain(body['symbol']);
+          const scanner = this.scanner(symbol);
+          const address = field(body['address'], /^[!-~]{1,220}$/);
+          const pool = this.nodes[symbol]!.pool;
+          const assigned = this.db.query('SELECT 1 FROM routes WHERE symbol=? AND address=?').get(symbol, address);
+          if (assigned || pool.includes(address)) return Response.json({ valid: false });
+          try {
+            await scanner.validate(address);
+          } catch {
+            return Response.json({ valid: false });
+          }
+          return Response.json({ valid: true, address, network: scanner.network });
+        }
         case '/v1/address':
           return Response.json(await this.address(owner(body['owner']), chain(body['symbol'])));
         case '/v1/deposits':

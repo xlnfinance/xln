@@ -1,0 +1,90 @@
+#send-chain {
+  position: relative;
+  gap: 7px;
+  padding: 7px 13px;
+  background: var(--paper);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px #00674e33;
+}
+#send-chain:hover { background: var(--mint); }
+#send-chain[data-pending="true"]::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid #e1ede6;
+  border-radius: 50%;
+  background: #f5aa35;
+}
+#payout-dialog { width: min(448px, 95vw); }
+#payout-dialog :is(.receive-leg, label, .receive-address, .row > span) { min-width: 0; }
+#payout-form, #payout-review { gap: 11px; }
+#payout-form .asset-name { font-weight: 600; gap: 7px; }
+#payout-form .row .small { text-align: right; }
+#payout-deposit { flex: none; }
+#payout-return { margin-top: 12px; }
+#payout-address {
+  font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: var(--paper);
+}
+#payout-step { margin-top: -7px; }
+#payout-dialog p { margin-block: 0; }
+#payout-dialog .error:not(:empty) { margin-top: 8px; }
+#payout-dialog .primary, #payout-edit { min-height: 44px; }
+#payout-review { display: grid; }
+#payout-review :is(.receive-payout, .receive-address) { overflow-wrap: anywhere; }
+#payout-review .breakdown { border: 0; padding: 3px 0; }
+#payout-review .breakdown div:last-of-type { padding-top: 7px; border-top: 1px solid var(--rule); }
+#payout-review .breakdown:has(#payout-actual[hidden]) #payout-max-cost {
+  font-weight: 650;
+  color: var(--accent);
+}
+#payout-net {
+  color: #133e32;
+  font-size: clamp(23px, 5.9vw, 29px);
+  letter-spacing: -.045em;
+  line-height: 1.22;
+  min-width: 0;
+}
+#payout-status {
+  background: #ffffffcc;
+  border-radius: 20px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 580;
+}
+#payout-status:is([data-status="reserved"], [data-status="sent"], [data-status="checking"]) {
+  color: #76521a;
+  background: #fff6e3;
+}
+#payout-review .receive-payout:has([data-status="failed"], [data-status="expired"]) {
+  color: var(--ask);
+  background: var(--rose);
+}
+#payout-dialog #payout-confirm { flex: 2; }
+@media (max-width: 740px) {
+  #environment:has(#send-chain:not([hidden])) #mode-note { display: none; }
+  #send-chain { padding-block: 9px; }
+  #payout-dialog { padding: 16px; }
+  #payout-dialog :is(input, select) { font-size: 16px; }
+  #payout-dialog .input input { font-size: 18px; }
+}
+@media (max-width: 470px) {
+  #environment:has(#send-chain:not([hidden])) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    padding: 7px 10px;
+  }
+  #environment:has(#send-chain:not([hidden])) #mode { display: none; }
+  #environment:has(#send-chain:not([hidden])) button {
+    margin: 0;
+    padding: 9px 5px;
+    min-height: 40px;
+    gap: 5px;
+  }
+}
+@media (max-width: 345px) {
+  #environment:has(#send-chain:not([hidden])) button svg { display: none; }
+}
