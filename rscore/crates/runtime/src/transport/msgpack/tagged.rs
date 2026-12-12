@@ -1,7 +1,7 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{Map, Value};
 
-use super::{Encoder, encode_transport, required_text};
+use super::{Encoder, encode_transport, map_wire_error, required_text};
 use crate::transport::RuntimeTransportError;
 
 impl Encoder {
@@ -27,19 +27,19 @@ impl Encoder {
             .map_err(|_| RuntimeTransportError::MessagePack("typed-array".into()))?;
         let payload_length = bytes.len().saturating_add(1);
         if let Ok(length) = u8::try_from(payload_length) {
-            self.bytes.extend_from_slice(&[0xc7, length]);
+            self.writer.extend_from_slice(&[0xc7, length]);
         } else if let Ok(length) = u16::try_from(payload_length) {
-            self.bytes.push(0xc8);
-            self.bytes.extend_from_slice(&length.to_be_bytes());
+            self.writer.push(0xc8);
+            self.writer.extend_from_slice(&length.to_be_bytes());
         } else {
             let length = u32::try_from(payload_length)
                 .map_err(|_| RuntimeTransportError::MessagePack("typed-array-length".into()))?;
-            self.bytes.push(0xc9);
-            self.bytes.extend_from_slice(&length.to_be_bytes());
+            self.writer.push(0xc9);
+            self.writer.extend_from_slice(&length.to_be_bytes());
         }
-        self.bytes.push(0x74);
-        self.bytes.push(1);
-        self.bytes.extend_from_slice(&bytes);
+        self.writer.push(0x74);
+        self.writer.push(1);
+        self.writer.extend_from_slice(&bytes);
         Ok(())
     }
 
@@ -53,7 +53,9 @@ impl Encoder {
             .map(map_sort_row)
             .collect::<Result<Vec<_>, RuntimeTransportError>>()?;
         ordered.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
-        self.map_len(ordered.len())?;
+        self.writer
+            .write_map_len(ordered.len())
+            .map_err(map_wire_error)?;
         for (_, _, pair) in ordered {
             self.value(&pair[0])?;
             self.value(&pair[1])?;
@@ -71,8 +73,9 @@ impl Encoder {
             .map(|row| Ok((encode_transport(row)?, row)))
             .collect::<Result<Vec<_>, RuntimeTransportError>>()?;
         ordered.sort_by(|left, right| left.0.cmp(&right.0));
-        self.extension(0x73, &[0])?;
-        self.array_len(ordered.len())?;
+        self.writer
+            .write_set_header(ordered.len())
+            .map_err(map_wire_error)?;
         for (_, row) in ordered {
             self.value(row)?;
         }

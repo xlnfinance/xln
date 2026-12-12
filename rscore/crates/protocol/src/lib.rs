@@ -4,6 +4,7 @@
 
 mod consensus_msgpack;
 mod flat;
+pub mod msgpack_wire;
 mod persistent;
 #[path = "persistent/node.rs"]
 mod persistent_node;

@@ -1,35 +1,13 @@
 //! `msgpackr` value-only encoder used by the canonical Runtime socket.
 
-use num_bigint::{BigInt, Sign};
+use num_bigint::BigInt;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use xln_rscore_protocol::msgpack_wire::{MsgPackWireError, MsgPackWriter};
 
 use super::RuntimeTransportError;
-
-const HEX_BYTES_EXTENSION: u8 = 0x48;
-const HEX_BYTES_MIN_LENGTH: usize = 16;
-
-fn hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        _ => None,
-    }
-}
-
-fn canonical_hex_payload(value: &str) -> Option<&[u8]> {
-    let bytes = value.as_bytes();
-    let payload = bytes.strip_prefix(b"0x")?;
-    if payload.len() < HEX_BYTES_MIN_LENGTH * 2 || payload.len() % 2 != 0 {
-        return None;
-    }
-    payload
-        .iter()
-        .all(|byte| hex_nibble(*byte).is_some())
-        .then_some(payload)
-}
 
 mod tagged;
 
@@ -37,8 +15,19 @@ const RECORD_BASE: u8 = 0x40;
 const RECORD_LIMIT: usize = 64;
 const STORAGE_MAGIC: u8 = 0x03;
 
+pub(super) fn map_wire_error(error: MsgPackWireError) -> RuntimeTransportError {
+    match error {
+        MsgPackWireError::LengthOutOfRange(context, _) => {
+            RuntimeTransportError::MessagePack(context.into())
+        }
+        MsgPackWireError::BigIntOutOfRange => {
+            RuntimeTransportError::MessagePack("bigint-range".into())
+        }
+    }
+}
+
 struct Encoder {
-    bytes: Vec<u8>,
+    writer: MsgPackWriter,
     shapes: Vec<Vec<String>>,
     shape_indexes: HashMap<u64, Vec<usize>>,
 }
@@ -46,192 +35,25 @@ struct Encoder {
 impl Encoder {
     fn new() -> Self {
         Self {
-            bytes: Vec::new(),
+            writer: MsgPackWriter::new(),
             shapes: Vec::new(),
             shape_indexes: HashMap::new(),
         }
     }
 
-    fn length(
-        &mut self,
-        length: usize,
-        fix: u8,
-        fix_max: usize,
-        marker16: u8,
-        marker32: u8,
-    ) -> Result<(), RuntimeTransportError> {
-        if length <= fix_max {
-            self.bytes.push(fix | length as u8);
-        } else if let Ok(value) = u16::try_from(length) {
-            self.bytes.push(marker16);
-            self.bytes.extend_from_slice(&value.to_be_bytes());
-        } else {
-            let value = u32::try_from(length)
-                .map_err(|_| RuntimeTransportError::MessagePack("length".into()))?;
-            self.bytes.push(marker32);
-            self.bytes.extend_from_slice(&value.to_be_bytes());
-        }
-        Ok(())
-    }
-
-    fn plain_string(&mut self, value: &str) -> Result<(), RuntimeTransportError> {
-        let bytes = value.as_bytes();
-        match bytes.len() {
-            length @ 0..=31 => self.bytes.push(0xa0 | length as u8),
-            length @ 32..=255 => self.bytes.extend_from_slice(&[0xd9, length as u8]),
-            length @ 256..=65_535 => {
-                self.bytes.push(0xda);
-                self.bytes.extend_from_slice(&(length as u16).to_be_bytes());
-            }
-            length => {
-                let length = u32::try_from(length)
-                    .map_err(|_| RuntimeTransportError::MessagePack("string-length".into()))?;
-                self.bytes.push(0xdb);
-                self.bytes.extend_from_slice(&length.to_be_bytes());
-            }
-        }
-        self.bytes.extend_from_slice(bytes);
-        Ok(())
-    }
-
-    fn string(&mut self, value: &str) -> Result<(), RuntimeTransportError> {
-        if let Some(payload) = canonical_hex_payload(value) {
-            let length = payload.len() / 2;
-            self.extension_header(HEX_BYTES_EXTENSION, length)?;
-            self.bytes.reserve(length);
-            for pair in payload.chunks_exact(2) {
-                self.bytes.push(
-                    (hex_nibble(pair[0]).expect("validated hex") << 4)
-                        | hex_nibble(pair[1]).expect("validated hex"),
-                );
-            }
-            return Ok(());
-        }
-        self.plain_string(value)
-    }
-
-    fn array_len(&mut self, length: usize) -> Result<(), RuntimeTransportError> {
-        self.length(length, 0x90, 15, 0xdc, 0xdd)
-    }
-
-    fn map_len(&mut self, length: usize) -> Result<(), RuntimeTransportError> {
-        self.length(length, 0x80, 15, 0xde, 0xdf)
-    }
-
-    fn extension(&mut self, kind: u8, payload: &[u8]) -> Result<(), RuntimeTransportError> {
-        self.extension_header(kind, payload.len())?;
-        self.bytes.extend_from_slice(payload);
-        Ok(())
-    }
-
-    fn extension_header(
-        &mut self,
-        kind: u8,
-        payload_length: usize,
-    ) -> Result<(), RuntimeTransportError> {
-        match payload_length {
-            1 => self.bytes.push(0xd4),
-            2 => self.bytes.push(0xd5),
-            4 => self.bytes.push(0xd6),
-            8 => self.bytes.push(0xd7),
-            16 => self.bytes.push(0xd8),
-            length @ 0..=255 => self.bytes.extend_from_slice(&[0xc7, length as u8]),
-            length @ 256..=65_535 => {
-                self.bytes.push(0xc8);
-                self.bytes.extend_from_slice(&(length as u16).to_be_bytes());
-            }
-            length => {
-                let length = u32::try_from(length)
-                    .map_err(|_| RuntimeTransportError::MessagePack("extension-length".into()))?;
-                self.bytes.push(0xc9);
-                self.bytes.extend_from_slice(&length.to_be_bytes());
-            }
-        }
-        self.bytes.push(kind);
-        Ok(())
-    }
-
-    fn unsigned(&mut self, value: u64) {
-        match value {
-            0..=63 => self.bytes.push(value as u8),
-            64..=255 => self.bytes.extend_from_slice(&[0xcc, value as u8]),
-            256..=65_535 => {
-                self.bytes.push(0xcd);
-                self.bytes.extend_from_slice(&(value as u16).to_be_bytes());
-            }
-            65_536..=4_294_967_295 => {
-                self.bytes.push(0xce);
-                self.bytes.extend_from_slice(&(value as u32).to_be_bytes());
-            }
-            _ => {
-                self.bytes.push(0xcb);
-                self.bytes
-                    .extend_from_slice(&(value as f64).to_bits().to_be_bytes());
-            }
-        }
-    }
-
-    fn signed(&mut self, value: i64) {
-        if value >= 0 {
-            self.unsigned(value as u64);
-        } else if value >= -32 {
-            self.bytes.push(value as i8 as u8);
-        } else if value >= i8::MIN as i64 {
-            self.bytes.extend_from_slice(&[0xd0, value as i8 as u8]);
-        } else if value >= i16::MIN as i64 {
-            self.bytes.push(0xd1);
-            self.bytes.extend_from_slice(&(value as i16).to_be_bytes());
-        } else if value >= i32::MIN as i64 {
-            self.bytes.push(0xd2);
-            self.bytes.extend_from_slice(&(value as i32).to_be_bytes());
-        } else {
-            self.bytes.push(0xcb);
-            self.bytes
-                .extend_from_slice(&(value as f64).to_bits().to_be_bytes());
+    fn new_framed() -> Self {
+        Self {
+            writer: MsgPackWriter::with_prefix(STORAGE_MAGIC),
+            shapes: Vec::new(),
+            shape_indexes: HashMap::new(),
         }
     }
 
     fn bigint(&mut self, value: &str) -> Result<(), RuntimeTransportError> {
-        if let Ok(value) = value.parse::<i64>() {
-            self.bytes.push(0xd3);
-            self.bytes.extend_from_slice(&value.to_be_bytes());
-            return Ok(());
-        }
-        if let Ok(value) = value.parse::<u64>() {
-            self.bytes.push(0xcf);
-            self.bytes.extend_from_slice(&value.to_be_bytes());
-            return Ok(());
-        }
-        let value = value
+        let parsed = value
             .parse::<BigInt>()
             .map_err(|_| RuntimeTransportError::MessagePack("bigint".into()))?;
-        if let Ok(value) = i64::try_from(&value) {
-            self.bytes.push(0xd3);
-            self.bytes.extend_from_slice(&value.to_be_bytes());
-            return Ok(());
-        }
-        if value.sign() != Sign::Minus
-            && let Ok(value) = u64::try_from(&value)
-        {
-            self.bytes.push(0xcf);
-            self.bytes.extend_from_slice(&value.to_be_bytes());
-            return Ok(());
-        }
-        // msgpackr limbs the overflow BigInt into 64-bit words, most
-        // significant first: big-endian two's complement padded with the sign
-        // byte to a multiple of eight. Int512 ProofBody offsets need 40 bytes.
-        let mut payload = value.to_signed_bytes_be();
-        if payload.len() > 8_192 {
-            return Err(RuntimeTransportError::MessagePack("bigint-range".into()));
-        }
-        let padding = (8 - payload.len() % 8) % 8;
-        if padding > 0 {
-            let fill = if value.sign() == Sign::Minus { 0xff } else { 0 };
-            let mut padded = vec![fill; padding];
-            padded.append(&mut payload);
-            payload = padded;
-        }
-        self.extension(0x42, &payload)
+        self.writer.write_bigint(&parsed).map_err(map_wire_error)
     }
 
     fn object(
@@ -263,7 +85,7 @@ impl Encoder {
             })
         });
         if let Some(index) = existing {
-            self.bytes.push(RECORD_BASE + index as u8);
+            self.writer.push(RECORD_BASE + index as u8);
         } else {
             self.define_object_shape(object.keys().cloned().collect(), shape_hash)?;
         }
@@ -287,7 +109,7 @@ impl Encoder {
             })
         });
         if let Some(index) = existing {
-            self.bytes.push(RECORD_BASE + index as u8);
+            self.writer.push(RECORD_BASE + index as u8);
         } else {
             self.define_object_shape(
                 ordered.iter().map(|(key, _)| (*key).clone()).collect(),
@@ -308,7 +130,7 @@ impl Encoder {
                 .copied()
                 .find(|index| self.shapes[*index].as_slice() == keys)
         }) {
-            self.bytes.push(RECORD_BASE + index as u8);
+            self.writer.push(RECORD_BASE + index as u8);
         } else {
             self.define_object_shape(keys.to_vec(), shape_hash)?;
         }
@@ -325,13 +147,9 @@ impl Encoder {
         }
         let index = self.shapes.len();
         let record = RECORD_BASE + index as u8;
-        self.extension(0x72, &[record])?;
-        self.array_len(keys.len())?;
-        for key in &keys {
-            // msgpackr record keys are JavaScript property names, not values.
-            // Even a hex-looking property name stays a string.
-            self.plain_string(key)?;
-        }
+        self.writer
+            .write_record_def(record, &keys)
+            .map_err(map_wire_error)?;
         self.shapes.push(keys);
         self.shape_indexes
             .entry(shape_hash)
@@ -342,25 +160,29 @@ impl Encoder {
 
     fn value(&mut self, value: &Value) -> Result<(), RuntimeTransportError> {
         match value {
-            Value::Null => self.bytes.push(0xc0),
-            Value::Bool(false) => self.bytes.push(0xc2),
-            Value::Bool(true) => self.bytes.push(0xc3),
+            Value::Null => self.writer.push(0xc0),
+            Value::Bool(false) => self.writer.push(0xc2),
+            Value::Bool(true) => self.writer.push(0xc3),
             Value::Number(number) => {
                 if let Some(value) = number.as_u64() {
-                    self.unsigned(value);
+                    self.writer.write_u64(value);
                 } else if let Some(value) = number.as_i64() {
-                    self.signed(value);
+                    self.writer.write_i64(value);
                 } else {
                     let value = number
                         .as_f64()
                         .ok_or_else(|| RuntimeTransportError::MessagePack("number".into()))?;
-                    self.bytes.push(0xcb);
-                    self.bytes.extend_from_slice(&value.to_bits().to_be_bytes());
+                    self.writer.write_f64(value);
                 }
             }
-            Value::String(value) => self.string(value)?,
+            Value::String(value) => self
+                .writer
+                .write_string_hex_aware(value)
+                .map_err(map_wire_error)?,
             Value::Array(values) => {
-                self.array_len(values.len())?;
+                self.writer
+                    .write_array_len(values.len())
+                    .map_err(map_wire_error)?;
                 for value in values {
                     self.value(value)?;
                 }
@@ -392,15 +214,13 @@ pub(super) fn required_text<'a>(
 pub(crate) fn encode_transport(value: &Value) -> Result<Vec<u8>, RuntimeTransportError> {
     let mut encoder = Encoder::new();
     encoder.value(value)?;
-    Ok(encoder.bytes)
+    Ok(encoder.writer.into_bytes())
 }
 
 pub(crate) fn encode_framed(value: &Value) -> Result<Vec<u8>, RuntimeTransportError> {
-    let body = encode_transport(value)?;
-    let mut framed = Vec::with_capacity(body.len() + 1);
-    framed.push(STORAGE_MAGIC);
-    framed.extend_from_slice(&body);
-    Ok(framed)
+    let mut encoder = Encoder::new_framed();
+    encoder.value(value)?;
+    Ok(encoder.writer.into_bytes())
 }
 
 /// Canonical TS RuntimeFrame storage bytes have one deliberate top-level
@@ -421,12 +241,9 @@ pub(crate) fn encode_framed_runtime_frame(value: &Value) -> Result<Vec<u8>, Runt
         .collect::<Vec<_>>();
     ordered.sort_by(|left, right| left.0.encode_utf16().cmp(right.0.encode_utf16()));
     ordered.push(frame_hash);
-    let mut encoder = Encoder::new();
+    let mut encoder = Encoder::new_framed();
     encoder.object_entries(&ordered)?;
-    let mut framed = Vec::with_capacity(encoder.bytes.len().saturating_add(1));
-    framed.push(STORAGE_MAGIC);
-    framed.extend_from_slice(&encoder.bytes);
-    Ok(framed)
+    Ok(encoder.writer.into_bytes())
 }
 
 /// Encode the Runtime-frame hash preimage and stored frame with one traversal
@@ -450,13 +267,13 @@ pub(crate) fn encode_and_hash_framed_runtime_frame(
         .map(|(key, _)| (*key).clone())
         .collect::<Vec<_>>();
     stored_keys.push("frameHash".into());
-    let mut stored = Encoder::new();
+    let mut stored = Encoder::new_framed();
     stored.object_header(&stored_keys)?;
     let mut value_ranges = Vec::with_capacity(ordered.len());
     for (_, value) in &ordered {
-        let start = stored.bytes.len();
+        let start = stored.writer.len();
         stored.value(value)?;
-        value_ranges.push(start..stored.bytes.len());
+        value_ranges.push(start..stored.writer.len());
     }
 
     let mut hash_keys = ordered
@@ -471,23 +288,26 @@ pub(crate) fn encode_and_hash_framed_runtime_frame(
     hash_keys.sort_by(|left, right| left.encode_utf16().cmp(right.encode_utf16()));
     let mut hash_header = Encoder::new();
     hash_header.object_header(&hash_keys)?;
-    let mut kind_value = Encoder::new();
-    kind_value.string(domain)?;
+    let mut kind_value = MsgPackWriter::new();
+    kind_value
+        .write_string_hex_aware(domain)
+        .map_err(map_wire_error)?;
     // The stored encoder already owns every potentially multi-megabyte field.
     // Hash those exact byte ranges directly instead of copying the complete
     // Runtime input into a second preimage buffer. The logical byte stream is
     // unchanged; only the transient duplicate allocation is removed.
+    let stored_bytes = stored.writer.as_bytes();
     let mut frame_digest = Sha256::new();
     frame_digest.update([STORAGE_MAGIC]);
-    frame_digest.update(&hash_header.bytes);
+    frame_digest.update(hash_header.writer.as_bytes());
     let mut base_index = 0;
     for key in &hash_keys {
         if key == "kind" {
-            frame_digest.update(&kind_value.bytes);
+            frame_digest.update(kind_value.as_bytes());
         } else if inserted_empty_entity_hashes && key == "canonicalEntityHashes" {
             frame_digest.update([0x90]);
         } else if let Some(range) = value_ranges.get(base_index) {
-            frame_digest.update(&stored.bytes[range.clone()]);
+            frame_digest.update(&stored_bytes[range.clone()]);
             base_index += 1;
         } else {
             return Err(RuntimeTransportError::MessagePack(
@@ -509,11 +329,11 @@ pub(crate) fn encode_and_hash_framed_runtime_frame(
         write!(&mut frame_hash_text, "{byte:02x}")
             .expect("writing a digest into String cannot fail");
     }
-    stored.string(&frame_hash_text)?;
-    let mut framed = Vec::with_capacity(stored.bytes.len().saturating_add(1));
-    framed.push(STORAGE_MAGIC);
-    framed.extend_from_slice(&stored.bytes);
-    Ok((frame_hash, framed))
+    stored
+        .writer
+        .write_string_hex_aware(&frame_hash_text)
+        .map_err(map_wire_error)?;
+    Ok((frame_hash, stored.writer.into_bytes()))
 }
 
 pub(crate) fn decode_framed(bytes: &[u8]) -> Result<Value, RuntimeTransportError> {
