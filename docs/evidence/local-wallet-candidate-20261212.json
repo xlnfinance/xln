@@ -1,0 +1,63 @@
+{
+  "project": "XLN",
+  "date": "2026-12-12",
+  "scope": "Local development candidate on two Anvil chains, with uncommitted workspace changes. No deployment or release approval.",
+  "baseCommit": "7994f295638a4eb8e3c018aa6e3e806499da9e5a",
+  "cleanTree": false,
+  "publicNetwork": false,
+  "receipt": {
+    "candidateId": "773e4f274fae9aa5ed1cb5d0ddda9fff5ffdc81c4072a76e97368642d50895ea",
+    "gitHead": "7994f295638a4eb8e3c018aa6e3e806499da9e5a",
+    "codeHash": "c09b5bce3083b3bf84d42e7abde009083a1e016cd2c5f84fba573e92c9cd5597",
+    "gateConfigHash": "582d779ab201e3778d183b346e3426848f9938fccb55d2a5ce68fe2fc4302b05"
+  },
+  "check": "passed",
+  "sequentialBrowserRun": {
+    "name": "20261212-114703-711",
+    "status": "passed",
+    "runnerExit": 0,
+    "wallMs": 2104904,
+    "passed": 119,
+    "failed": 0,
+    "total": 119,
+    "byCategory": {
+      "functional": 87,
+      "resilience": 32
+    },
+    "workers": 1,
+    "concurrentShards": 1,
+    "strictBrowserHealth": true,
+    "browser": {
+      "issueCount": 0,
+      "errorCount": 0,
+      "warningCount": 0,
+      "networkFailureCount": 0,
+      "httpErrorCount": 0
+    },
+    "failedTargets": []
+  },
+  "artifacts": {
+    "xln-wallet-local-rc.zip": {
+      "passed": 8,
+      "sha256": "b620f46a8d5bc26753c0c9b3c81e550ea9c4fbdf40f8582ef9eedc1fbf288a1e",
+      "bytes": 3030342
+    },
+    "web.tar.gz": {
+      "passed": 2,
+      "sha256": "ca3952f3a513812fc5ea9b1a515bc8debb89aab455a4124ffddc20eac7913d32",
+      "bytes": 54834559
+    }
+  },
+  "initialRun": {
+    "total": 118,
+    "passed": 113,
+    "failed": 5,
+    "warnings": 6
+  },
+  "remaining": [
+    "Clean release commit and reproducible builds",
+    "Debt queue parity across holes at the 32-step boundary",
+    "Native public testnet exits and disruption recovery",
+    "Sustained load and soak on release revision"
+  ]
+}
