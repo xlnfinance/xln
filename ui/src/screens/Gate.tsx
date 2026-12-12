@@ -8,7 +8,7 @@ import {
 import { unprotectVaultSecrets } from '../../../frontend/src/lib/security/vaultProtection';
 import { isInactiveTabStandby } from '../../../frontend/src/lib/utils/control/activeTabLock';
 import { assertDemoNetwork } from '../../../frontend/src/lib/config/demo-accounts';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { explainWalletError } from '@xln/frontend/lib/utils/ui/walletError';
 import { PasswordEntry } from '../components/PasswordEntry';
 import { hasPasswordVault, savePasswordVault } from '../../../frontend/src/lib/security/passwordVault';
@@ -50,6 +50,7 @@ type GateMode = 'landing' | 'create' | 'import' | 'remote' | 'remote-import';
 
 export function Gate() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [mode, setMode] = useState<GateMode>('landing');
   const [passwordEntry, setPasswordEntry] = useState<{
     id: string;
@@ -198,7 +199,9 @@ export function Gate() {
     void run(async () => {
       const activeStack = await resolveCurrentStack();
       await openFreshTestWallet({ stack: activeStack, onStep: setBusyStep });
-      navigate('/', { replace: true });
+      // Keep an outstanding approval link, including on reload after demo setup.
+      const { hash } = window.location;
+      navigate({ pathname: '/', hash: hash.startsWith('#xln-login?') ? hash : '' }, { replace: true });
     });
   };
 
@@ -509,6 +512,18 @@ export function Gate() {
       <div className="gate-sheet">
         <GateMark />
         <h1 className="gate-title">xln</h1>
+        {location.hash.startsWith('#xln-login?') && (
+          <div role="status" className="note">
+            Unlock your wallet to review a login request.{' '}
+            <button
+              type="button"
+              className="btn quiet sm"
+              onClick={() => navigate({ pathname: location.pathname, search: location.search }, { replace: true })}
+            >
+              Cancel login
+            </button>
+          </div>
+        )}
         <p
           className={`gate-stack state ${stack ? 'st-settled' : stack === undefined ? 'st-pending' : 'st-dispute'}`}
           data-testid="gate-stack"

@@ -1,0 +1,79 @@
+# XLN Bridge
+
+A custodial spot exchange for converting native coins to and from XLN balances. The operator owes the balance until withdrawal settles. A trade changes the custody ledger immediately. A blockchain deposit still needs finality. EVM-to-EVM swaps open the [XLN wallet](https://xln.finance/ui/swap?mode=same).
+
+## Try the local candidate
+
+From the repository root with the XLN development dependencies installed, run the following command.
+
+```sh
+bun run stand:run --reason bridge -- bun custody/dev.ts --wallet
+```
+
+Open [the test exchange](http://127.0.0.1:8097/) after the wallet is ready. This runs a fresh local XLN stack, a separate simulation API and an independent quoting process. Ctrl+C ends the stack. The wallet stack uses temporary data. The simulation retains its own database at `db-tmp/bridge-simulation.sqlite`. Choose another `BRIDGE_SIM_DB` for a new simulation. A database is bound to its mode and cannot be reused across modes. For an already running HTTP test wallet, omit `--wallet` and set `CUSTODY_WALLET_URL` to the local wallet URL.
+
+1. Choose **Login with XLN**, open the XLN app, select a local demo wallet and match the six digits and origin. Approve the login and return. Another device cannot reach a loopback URL.
+2. In **Funds**, add 5,000 test USDC. Buy 0.01 BTC via Quick swap. Check the cost, price cap and fee before confirming.
+3. Sell 0.001 BTC as a post-only limit at 125,000 USDC. Check **Open orders**, cancel, then verify that the reserved BTC returned to **Balances**.
+4. Simulate a withdrawal to `test:alice`. Log out, authenticate with the same wallet and check orders, fills, transfers and balances. Simulated addresses and prices are test data only.
+
+The local XLN custody instance at port 8087 is separate. It uses the daemon and settled XLN receipts. Without a configured gateway the native markets there are offline.
+
+## Markets and accounting
+
+The simulation has BTC, SOL, XRP, ZEC, DOGE, XMR, ADA, XLM, BCH, NEAR, LTC and TRX against USDC, USDT and WETH. This is a curated list informed by the [market-cap table](https://coinmarketcap.com/). It includes TRON as a separate TVM network. Listing a symbol does not enable withdrawals. Only Bitcoin regtest and Solana test clusters have bundled node adapters. The other ten require network-specific adapters, their own test evidence and an approved signer before activation.
+
+- All amounts enter as decimal strings. The matching engine uses integer lots, ticks and asset atoms. The grid guarantees integral settlement on partial fills. Native token IDs never enter the XLN daemon.
+- Quick swap submits a fill-or-kill order with a user-reviewed worst price. Limit orders rest until filled or cancelled. The book uses XLN price/time priority, rejects self-trading and enforces post-only. Depth is capped at 60 price levels per side.
+- A buy reserves the full limit cost. A sell reserves the base amount. Settlement releases price improvement immediately. The taker pays 10 basis points on the received asset with rounding carried between fills of the same order. Maker fees are zero. These are RC settings.
+- SQLite WAL with full synchronous writes owns balances, holds, individual trades, fees and transfer state. Order retries reuse the original client order ID. Withdrawal retries reuse the same client ID. On ambiguous submission keep the reservation until a durable receipt resolves it.
+- XLN withdrawals use an explicit fee quote and a maximum approved fee. For native test payouts the operator pays network costs separately. The recipient gets the full reviewed amount.
+
+## Services and operator controls
+
+| Process                              | Role                                                                                                                                                                                           |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun custody/server.ts`              | Serves the exchange, approves requests via XLN, follows daemon receipts and polls the private network service. Start through the existing custody launcher for inherited daemon configuration. |
+| `bun custody/market-maker.ts`        | Quotes from an independent pre-funded wallet in the same local WAL. No public quoting route exists.                                                                                            |
+| `bun custody/node-gateway/server.ts` | Allocates addresses and follows finalized chain receipts. See [network configuration and external approval protocol](node-gateway/readme.md).                                                  |
+| `bun custody/reconcile.ts PATH`      | Reads a consistent snapshot, checks holds, trade legs and fees, and reports internal liabilities including outstanding withdrawals. A nonzero exit blocks release.                             |
+
+The single API process owns three-minute login requests. The XLN wallet signs a fixed identification message after consent. The initiating browser exchanges the result for an eight-hour HTTP-only session. The account is associated with the runtime address. A new approval replaces the previous session. A restart expires outstanding login requests. Existing anonymous accounts remain separate. Reconcile their ownership and balances before any cutover. Never assign them to the next wallet that signs in.
+
+For a test deployment set `BRIDGE_MODE=custody`, `BRIDGE_ORIGIN=https://bridge.xln.finance` and `CUSTODY_WALLET_URL=https://xln.finance/ui/` or matching test origins. The public wallet build accepts the bridge origin compiled in `VITE_XLN_BRIDGE_ORIGIN` and defaults to the above domain. A TLS proxy must preserve the public Host and HTTPS scheme and connect over loopback. Only expose the web API. Keep node RPC, SQLite and signing sockets private. Use a separate database per environment. `/api/health` checks service liveness. Operators must also confirm the daemon connection, journal progress, enabled markets, funded inventory and both sides of each intended book.
+
+Set identical `CUSTODY_DB_PATH` and `BRIDGE_NATIVE_ASSETS` on the API and maker. Configure `BRIDGE_NATIVE_SOCKET` for the gateway. Its deposit pages include a `networks` map from asset symbol to immutable network ID. The configured list must match exactly. The first accepted map binds the custody database to those chains. Preserve both databases and the signing service's durable outbox together. Stop submissions during recovery and reconcile before reopening.
+
+### Market maker
+
+Sign in once with a dedicated runtime, fund it and set `BRIDGE_MM_RUNTIME` to its public address. Set `BRIDGE_MM_MARKS` to a local JSON file updated by an independent price publisher via atomic rename. It contains a Unix millisecond timestamp and quote units per whole base coin. Set `BRIDGE_MM_LIMITS` to a JSON object of per-market quote budgets per side. These sample numbers illustrate the schema.
+
+```json
+{ "timestamp": 0, "prices": { "BTC-USDC": "98200", "SOL-WETH": "0.068" } }
+```
+
+```sh
+export BRIDGE_MM_LIMITS='{"BTC-USDC":"250","SOL-WETH":"0.2"}'
+```
+
+Timestamp zero deliberately leaves the maker idle. No test prices or issuance are available in custody mode. Quoting requires fresh gateway and price timestamps within 30 seconds. Quotes have leases and expire after a process failure. The maker skips crossing orders and sizes against its actual inventory. A per-side quote budget limits resting orders. A live rollout also requires cumulative inventory, loss and withdrawal limits and an independent source of prices.
+
+## Verification
+
+Run heavy stages one at a time. Tests create disposable accounts and isolated chains.
+
+```sh
+bun test ./custody core/__tests__/custody
+bun node_modules/typescript/bin/tsc -p custody/tsconfig.json --pretty false
+bun run --cwd ui check
+bun run stand:run --reason bitcoin -- bun custody/node-gateway/regtest.ts
+bun run stand:run --reason solana -- bun custody/node-gateway/validator.ts
+bun core/scripts/e2e/runners/run-e2e-parallel-isolated.ts --shards=1 --workers-per-shard=1 --pw-files=tests/e2e-custody.spec.ts --strict-browser-health --preserve-artifacts --max-failures=1
+bun run check
+```
+
+Use `BITCOIND` to point to [Bitcoin Core](https://bitcoincore.org/en/download/) and `SOLANA_VALIDATOR` to point to the [Agave validator](https://github.com/anza-xyz/agave/releases/tag/v4.4.2) next to its solana and solana-keygen binaries if they are outside PATH. The disposable validator tests create local payers and destinations. They do not provide a persistent signing service.
+
+## Release boundary
+
+This candidate has no public deployment or live liquidity. Reconciliation checks the internal journal only. Require an independent comparison with controlled on-chain assets and XLN claims, backup and restore drills, operational withdrawal approvals, monitoring, a reviewed custody policy and jurisdiction-specific clearance before any real-funds use. Keep unverified networks disabled.

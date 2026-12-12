@@ -227,7 +227,7 @@ const isDaemonControlReady = async (): Promise<boolean> => {
 
 const readExistingCustodyPayload = async (): Promise<ExistingCustodyPayload | null> => {
   try {
-    const response = await fetch(`http://127.0.0.1:${CUSTODY_PORT}/api/me`);
+    const response = await fetch(`http://127.0.0.1:${CUSTODY_PORT}/api/health`);
     if (!response.ok) return null;
     return await response.json() as ExistingCustodyPayload;
   } catch {
@@ -356,7 +356,7 @@ const startCustodyService = async (identity: { entityId: string; signerId: strin
     { daemonRuntimeSeed: DAEMON_RUNTIME_SEED },
   );
   mirrorChildLogs('custody', custodyChild);
-  await waitForHttpReady(`http://127.0.0.1:${CUSTODY_PORT}/api/me`, custodyChild, 240_000);
+  await waitForHttpReady(`http://127.0.0.1:${CUSTODY_PORT}/api/health`, custodyChild, 240_000);
   return custodyChild;
 };
 

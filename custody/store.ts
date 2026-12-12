@@ -50,9 +50,7 @@ export type WithdrawalRecord = {
   startedAtMs: number | null;
 };
 
-export type ActivityRecord =
-  | ({ kind: 'deposit' } & DepositRecord)
-  | ({ kind: 'withdrawal' } & WithdrawalRecord);
+export type ActivityRecord = ({ kind: 'deposit' } & DepositRecord) | ({ kind: 'withdrawal' } & WithdrawalRecord);
 
 const toBigInt = (value: string | bigint | number): bigint => {
   if (typeof value === 'bigint') return value;
@@ -70,8 +68,40 @@ type CustodyStoreOptions = {
   emptySessionTtlMs?: number;
 };
 
+function readAvailable(db: Database, userId: string, tokenId: number) {
+  const row = db
+    .query<{ amount_minor: string }, [string, number]>(
+      'SELECT amount_minor FROM balances WHERE user_id=? AND token_id=?',
+    )
+    .get(userId, tokenId);
+  return BigInt(row?.amount_minor ?? '0');
+}
+
+function writeAvailable(db: Database, userId: string, tokenId: number, value: bigint, updatedAt: number) {
+  if (!db.inTransaction || value < 0n) throw new Error('INVALID_BALANCE_WRITE');
+  db.query(
+    `
+    INSERT INTO balances(user_id, token_id, amount_minor, updated_at) VALUES (?,?,?,?)
+    ON CONFLICT(user_id,token_id) DO UPDATE SET amount_minor=excluded.amount_minor,updated_at=excluded.updated_at
+  `,
+  ).run(userId, tokenId, value.toString(), updatedAt);
+}
+
+export function moveAvailable(
+  db: Database,
+  userId: string,
+  tokenId: number,
+  delta: bigint,
+  updatedAt = Date.now(),
+  symbol?: string,
+): void {
+  const next = readAvailable(db, userId, tokenId) + delta;
+  if (next < 0n) throw new Error(symbol ? 'Insufficient custody balance: ' + symbol : 'INSUFFICIENT_BALANCE');
+  writeAvailable(db, userId, tokenId, next, updatedAt);
+}
+
 export class CustodyStore {
-  private readonly db: Database;
+  readonly db: Database;
   private readonly maxSessions: number;
   private readonly emptySessionTtlMs: number;
 
@@ -85,6 +115,7 @@ export class CustodyStore {
       throw new Error('CUSTODY_EMPTY_SESSION_TTL_INVALID');
     }
     this.db = new Database(dbPath, { create: true, strict: true });
+    this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec('PRAGMA journal_mode = WAL;');
     // Custody acknowledges money-state writes only after SQLite has requested
     // durable WAL sync; NORMAL can lose an acknowledged transaction on power loss.
@@ -94,6 +125,11 @@ export class CustodyStore {
 
   private initSchema(): void {
     this.db.exec(`
+      CREATE TABLE IF NOT EXISTS wallet_owners (
+        runtime_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL UNIQUE
+      );
+
       CREATE TABLE IF NOT EXISTS sessions (
         token TEXT PRIMARY KEY,
         user_id TEXT NOT NULL UNIQUE,
@@ -150,7 +186,10 @@ export class CustodyStore {
       );
     `);
     this.ensureDepositColumn('started_at_ms', 'ALTER TABLE deposits ADD COLUMN started_at_ms INTEGER');
-    this.ensureWithdrawalColumn('requested_amount_minor', "ALTER TABLE withdrawals ADD COLUMN requested_amount_minor TEXT NOT NULL DEFAULT '0'");
+    this.ensureWithdrawalColumn(
+      'requested_amount_minor',
+      "ALTER TABLE withdrawals ADD COLUMN requested_amount_minor TEXT NOT NULL DEFAULT '0'",
+    );
     this.ensureWithdrawalColumn('fee_minor', "ALTER TABLE withdrawals ADD COLUMN fee_minor TEXT NOT NULL DEFAULT '0'");
     this.ensureWithdrawalColumn('started_at_ms', 'ALTER TABLE withdrawals ADD COLUMN started_at_ms INTEGER');
     this.ensureWithdrawalColumn('command_id', 'ALTER TABLE withdrawals ADD COLUMN command_id TEXT');
@@ -181,6 +220,68 @@ export class CustodyStore {
     this.db.close();
   }
 
+  bindMode(mode: 'simulation' | 'custody'): void {
+    this.db
+      .transaction(() => {
+        const key = 'bridge_mode';
+        const existing = this.db
+          .query<{ value: string }, [string]>('SELECT value FROM service_state WHERE key=?')
+          .get(key);
+        if (existing) {
+          if (existing.value !== mode) throw new Error('BRIDGE_DATABASE_MODE_MISMATCH');
+          return;
+        }
+        if (
+          mode === 'simulation' &&
+          this.db
+            .query(
+              `
+        SELECT 1 FROM balances UNION ALL SELECT 1 FROM deposits UNION ALL SELECT 1 FROM withdrawals
+        UNION ALL SELECT 1 FROM sessions UNION ALL SELECT 1 FROM wallet_owners LIMIT 1
+      `,
+            )
+            .get()
+        )
+          throw new Error('BRIDGE_DATABASE_NOT_EMPTY');
+        this.db.run('INSERT INTO service_state(key,value) VALUES (?,?)', [key, mode]);
+      })
+      .immediate();
+  }
+
+  openWalletSession(runtimeId: string, token: string): SessionRecord {
+    if (!/^0x[0-9a-f]{40}$/.test(runtimeId)) throw new Error('INVALID_RUNTIME');
+    return this.db
+      .transaction(() => {
+        const owner = this.db
+          .query<{ user_id: string }, [string]>('SELECT user_id FROM wallet_owners WHERE runtime_id=?')
+          .get(runtimeId);
+        const userId = owner?.user_id ?? 'usr_' + crypto.randomUUID().replaceAll('-', '').slice(0, 20);
+        if (!owner) {
+          if (this.userExists(userId)) throw new Error('ACCOUNT_ALREADY_EXISTS');
+          this.db.run('INSERT INTO wallet_owners(runtime_id,user_id) VALUES (?,?)', [runtimeId, userId]);
+        }
+        this.db.run('DELETE FROM sessions WHERE user_id=?', [userId]);
+        return this.createSession(token, userId);
+      })
+      .immediate();
+  }
+
+  runtimeId(userId: string): string | null {
+    return (
+      this.db
+        .query<{ runtime_id: string }, [string]>('SELECT runtime_id FROM wallet_owners WHERE user_id=?')
+        .get(userId)?.runtime_id ?? null
+    );
+  }
+
+  deleteSession(token: string): void {
+    this.db.run('DELETE FROM sessions WHERE token=?', [token]);
+  }
+
+  moveAvailable(userId: string, tokenId: number, delta: bigint): void {
+    moveAvailable(this.db, userId, tokenId, delta);
+  }
+
   getSessionByToken(token: string): SessionRecord | null {
     const row = this.db
       .query<{ token: string; user_id: string; created_at: number; last_seen_at: number }, [string]>(
@@ -197,7 +298,11 @@ export class CustodyStore {
   }
 
   userExists(userId: string): boolean {
-    const row = this.db.query<{ found: number }, [string]>('SELECT 1 AS found FROM sessions WHERE user_id = ?1 LIMIT 1').get(userId);
+    const row = this.db
+      .query<{ found: number }, [string]>(
+        'SELECT 1 AS found FROM wallet_owners WHERE user_id = ?1 UNION ALL SELECT 1 FROM sessions WHERE user_id = ?1 LIMIT 1',
+      )
+      .get(userId);
     return !!row?.found;
   }
 
@@ -248,21 +353,11 @@ export class CustodyStore {
   }
 
   getBalanceAmount(userId: string, tokenId: number): bigint {
-    const row = this.db
-      .query<{ amount_minor: string }, [string, number]>('SELECT amount_minor FROM balances WHERE user_id = ?1 AND token_id = ?2')
-      .get(userId, tokenId);
-    return row ? toBigInt(row.amount_minor) : 0n;
+    return readAvailable(this.db, userId, tokenId);
   }
 
   private setBalanceAmount(userId: string, tokenId: number, amountMinor: bigint, updatedAt: number): void {
-    this.db
-      .query(`
-        INSERT INTO balances (user_id, token_id, amount_minor, updated_at)
-        VALUES (?1, ?2, ?3, ?4)
-        ON CONFLICT(user_id, token_id)
-        DO UPDATE SET amount_minor = excluded.amount_minor, updated_at = excluded.updated_at
-      `)
-      .run(userId, tokenId, amountMinor.toString(), updatedAt);
+    writeAvailable(this.db, userId, tokenId, amountMinor, updatedAt);
   }
 
   creditDeposit(params: {
@@ -299,22 +394,30 @@ export class CustodyStore {
       );
       const inserted = Number(result.changes) > 0;
       if (!inserted) {
-        const existing = this.db.query<{
-          user_id: string | null;
-          token_id: number;
-          amount_minor: string;
-          description: string;
-          from_entity_id: string;
-          hashlock: string;
-          frame_height: number;
-          created_at: number;
-          started_at_ms: number | null;
-        }, [string]>(`
+        const existing = this.db
+          .query<
+            {
+              user_id: string | null;
+              token_id: number;
+              amount_minor: string;
+              description: string;
+              from_entity_id: string;
+              hashlock: string;
+              frame_height: number;
+              created_at: number;
+              started_at_ms: number | null;
+            },
+            [string]
+          >(
+            `
           SELECT user_id, token_id, amount_minor, description, from_entity_id,
                  hashlock, frame_height, created_at, started_at_ms
           FROM deposits WHERE event_key = ?1
-        `).get(input.eventKey);
-        const exactReplay = existing !== null &&
+        `,
+          )
+          .get(input.eventKey);
+        const exactReplay =
+          existing !== null &&
           existing.user_id === input.userId &&
           existing.token_id === input.tokenId &&
           existing.amount_minor === input.amountMinor.toString() &&
@@ -335,7 +438,7 @@ export class CustodyStore {
       return { inserted: true, credited: false };
     });
 
-    return txn(params);
+    return txn.immediate(params);
   }
 
   reserveWithdrawal(params: {
@@ -359,13 +462,15 @@ export class CustodyStore {
       }
       this.setBalanceAmount(input.userId, input.tokenId, current - input.amountMinor, input.createdAt);
       this.db
-        .query(`
+        .query(
+          `
           INSERT INTO withdrawals (
             id, user_id, token_id, amount_minor, requested_amount_minor, fee_minor, target_entity_id, description, status,
             hashlock, route_json, command_id, command_sequence, daemon_error, created_at, updated_at, finalized_at,
             frame_height, started_at_ms
           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'submitting', NULL, ?9, ?10, NULL, NULL, ?11, ?11, NULL, NULL, ?12)
-        `)
+        `,
+        )
         .run(
           input.id,
           input.userId,
@@ -383,7 +488,7 @@ export class CustodyStore {
       return this.getWithdrawalById(input.id);
     });
 
-    const withdrawal = txn(params);
+    const withdrawal = txn.immediate(params);
     if (!withdrawal) {
       throw new Error('Failed to create withdrawal');
     }
@@ -404,11 +509,13 @@ export class CustodyStore {
     if (withdrawal.commandSequence !== null && withdrawal.commandSequence !== commandSequence) {
       throw new Error(`CUSTODY_WITHDRAWAL_COMMAND_SEQUENCE_CONFLICT:${id}`);
     }
-    this.db.query(
-      `UPDATE withdrawals SET command_sequence = ?2, updated_at = ?3
+    this.db
+      .query(
+        `UPDATE withdrawals SET command_sequence = ?2, updated_at = ?3
        WHERE id = ?1 AND status = 'submitting' AND command_id = ?4
          AND (command_sequence IS NULL OR command_sequence = ?2)`,
-    ).run(id, commandSequence, now(), commandId);
+      )
+      .run(id, commandSequence, now(), commandId);
     const updated = this.getWithdrawalById(id);
     if (!updated || updated.commandSequence !== commandSequence) {
       throw new Error(`CUSTODY_WITHDRAWAL_COMMAND_SEQUENCE_WRITE_FAILED:${id}`);
@@ -417,9 +524,11 @@ export class CustodyStore {
   }
 
   listSubmittingWithdrawals(): WithdrawalRecord[] {
-    const rows = this.db.query<{ id: string }, []>(
-      `SELECT id FROM withdrawals WHERE status = 'submitting' ORDER BY created_at ASC, id ASC`,
-    ).all();
+    const rows = this.db
+      .query<{ id: string }, []>(
+        `SELECT id FROM withdrawals WHERE status = 'submitting' ORDER BY created_at ASC, id ASC`,
+      )
+      .all();
     return rows.map(row => {
       const withdrawal = this.getWithdrawalById(row.id);
       if (!withdrawal) throw new Error(`CUSTODY_WITHDRAWAL_DISAPPEARED:${row.id}`);
@@ -462,7 +571,7 @@ export class CustodyStore {
       }
       return sent;
     });
-    return txn(params);
+    return txn.immediate(params);
   }
 
   failWithdrawalById(params: {
@@ -504,7 +613,7 @@ export class CustodyStore {
       }
       return failed;
     });
-    return txn(params);
+    return txn.immediate(params);
   }
 
   finalizeWithdrawalByHashlock(params: {
@@ -553,32 +662,35 @@ export class CustodyStore {
       }
       return failed;
     });
-    return txn(params);
+    return txn.immediate(params);
   }
 
   getWithdrawalById(id: string): WithdrawalRecord | null {
     const row = this.db
-      .query<{
-        id: string;
-        user_id: string;
-        token_id: number;
-        amount_minor: string;
-        requested_amount_minor: string;
-        fee_minor: string;
-        target_entity_id: string;
-        description: string;
-        status: WithdrawalStatus;
-        hashlock: string | null;
-        route_json: string | null;
-        command_id: string | null;
-        command_sequence: number | null;
-        daemon_error: string | null;
-        created_at: number;
-        updated_at: number;
-        finalized_at: number | null;
-        frame_height: number | null;
-        started_at_ms: number | null;
-      }, [string]>(
+      .query<
+        {
+          id: string;
+          user_id: string;
+          token_id: number;
+          amount_minor: string;
+          requested_amount_minor: string;
+          fee_minor: string;
+          target_entity_id: string;
+          description: string;
+          status: WithdrawalStatus;
+          hashlock: string | null;
+          route_json: string | null;
+          command_id: string | null;
+          command_sequence: number | null;
+          daemon_error: string | null;
+          created_at: number;
+          updated_at: number;
+          finalized_at: number | null;
+          frame_height: number | null;
+          started_at_ms: number | null;
+        },
+        [string]
+      >(
         `SELECT id, user_id, token_id, amount_minor, requested_amount_minor, fee_minor, target_entity_id, description, status, hashlock,
                 route_json, command_id, command_sequence, daemon_error, created_at, updated_at, finalized_at, frame_height, started_at_ms
          FROM withdrawals WHERE id = ?1`,
@@ -617,45 +729,51 @@ export class CustodyStore {
 
   getRecentActivity(userId: string, limit = 20): ActivityRecord[] {
     const depositRows = this.db
-      .query<{
-        event_key: string;
-        user_id: string | null;
-        token_id: number;
-        amount_minor: string;
-        description: string;
-        from_entity_id: string;
-        hashlock: string;
-        frame_height: number;
-        created_at: number;
-        started_at_ms: number | null;
-      }, [string, number]>(
+      .query<
+        {
+          event_key: string;
+          user_id: string | null;
+          token_id: number;
+          amount_minor: string;
+          description: string;
+          from_entity_id: string;
+          hashlock: string;
+          frame_height: number;
+          created_at: number;
+          started_at_ms: number | null;
+        },
+        [string, number]
+      >(
         `SELECT event_key, user_id, token_id, amount_minor, description, from_entity_id, hashlock, frame_height, created_at, started_at_ms
          FROM deposits WHERE user_id = ?1 ORDER BY created_at DESC LIMIT ?2`,
       )
       .all(userId, limit);
 
     const withdrawalRows = this.db
-      .query<{
-        id: string;
-        user_id: string;
-        token_id: number;
-        amount_minor: string;
-        requested_amount_minor: string;
-        fee_minor: string;
-        target_entity_id: string;
-        description: string;
-        status: WithdrawalStatus;
-        hashlock: string | null;
-        route_json: string | null;
-        command_id: string | null;
-        command_sequence: number | null;
-        daemon_error: string | null;
-        created_at: number;
-        updated_at: number;
-        finalized_at: number | null;
-        frame_height: number | null;
-        started_at_ms: number | null;
-      }, [string, number]>(
+      .query<
+        {
+          id: string;
+          user_id: string;
+          token_id: number;
+          amount_minor: string;
+          requested_amount_minor: string;
+          fee_minor: string;
+          target_entity_id: string;
+          description: string;
+          status: WithdrawalStatus;
+          hashlock: string | null;
+          route_json: string | null;
+          command_id: string | null;
+          command_sequence: number | null;
+          daemon_error: string | null;
+          created_at: number;
+          updated_at: number;
+          finalized_at: number | null;
+          frame_height: number | null;
+          started_at_ms: number | null;
+        },
+        [string, number]
+      >(
         `SELECT id, user_id, token_id, amount_minor, requested_amount_minor, fee_minor, target_entity_id, description, status, hashlock,
                 route_json, command_id, command_sequence, daemon_error, created_at, updated_at, finalized_at, frame_height, started_at_ms
          FROM withdrawals WHERE user_id = ?1 ORDER BY created_at DESC LIMIT ?2`,
@@ -718,12 +836,14 @@ export class CustodyStore {
 
   setStateNumber(key: string, value: number): void {
     this.db
-      .query(`
+      .query(
+        `
         INSERT INTO service_state (key, value)
         VALUES (?1, ?2)
         ON CONFLICT(key)
         DO UPDATE SET value = excluded.value
-      `)
+      `,
+      )
       .run(key, String(value));
   }
 }

@@ -1396,12 +1396,12 @@ const buildAggregatedHealthResponse = async (
   const custodyBootstrapPending = custodySupport === null;
   const liveCustody =
     await fetchJson<CustodyMePayload>(
-      `https://127.0.0.1:${health.custody.servicePort}/api/me`,
+      `https://127.0.0.1:${health.custody.servicePort}/api/health`,
       1_500,
       custodyBootstrapPending,
     )
     ?? await fetchJson<CustodyMePayload>(
-      `http://127.0.0.1:${health.custody.servicePort}/api/me`,
+      `http://127.0.0.1:${health.custody.servicePort}/api/health`,
       1_500,
       custodyBootstrapPending,
     );

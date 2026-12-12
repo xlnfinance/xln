@@ -1,0 +1,133 @@
+import { useEffect, useRef, useState } from 'react';
+import type { XlnLoginDecision, XlnLoginRequest } from '../../../custody/login/xln-login-message';
+import { answerBridgeRequest, loadBridgeRequest } from '../runtime/xln-login';
+import { useApp } from '../runtime/store';
+import { Sheet } from './Sheet';
+
+const notice = (error: unknown): string =>
+  error instanceof Error && error.name === 'Error' ? error.message : 'Could not reach XLN Bridge. Start a new login.';
+
+export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void }) {
+  const runtimeId = useApp(s => s.activeVaultId);
+  const vault = useApp(s => s.vaults.find(value => value.id === runtimeId));
+  const canSign = useApp(s => Boolean(runtimeId && s.sessionSeeds[runtimeId]));
+  const [request, setRequest] = useState<XlnLoginRequest | null>(null);
+  const [result, setResult] = useState<XlnLoginDecision | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [remaining, setRemaining] = useState(0);
+  const lifetime = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]);
+    void loadBridgeRequest(hash, signal).then(
+      value => {
+        if (controller.signal.aborted) return;
+        setRemaining(Math.ceil((value.expiresAt - Date.now()) / 1000));
+        setRequest(value);
+      },
+      failure => {
+        if (!controller.signal.aborted) setError(notice(failure));
+      },
+    );
+    return () => controller.abort();
+  }, [hash]);
+
+  useEffect(() => {
+    if (!request || result || error) return;
+    const timer = window.setInterval(
+      () => setRemaining(Math.max(0, Math.ceil((request.expiresAt - Date.now()) / 1000))),
+      1000,
+    );
+    return () => window.clearInterval(timer);
+  }, [request, result, error]);
+
+  async function answer(decision: XlnLoginDecision) {
+    if (!request || !runtimeId || !lifetime.current || busy || result || remaining <= 0) return;
+    setBusy(true);
+    try {
+      const signal = AbortSignal.any([lifetime.current.signal, AbortSignal.timeout(12_000)]);
+      await answerBridgeRequest(request, runtimeId, decision, signal);
+      setResult(decision);
+    } catch (failure) {
+      setError(notice(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const expired = request && remaining <= 0 && !busy;
+  return (
+    <Sheet title="Login with XLN" testId="xln-login" onClose={() => !busy && onClose()}>
+      {result ? (
+        <>
+          <strong role="status" data-testid="xln-login-complete">
+            {result === 'approved' ? 'Login approved. Return to XLN Bridge.' : 'Login declined.'}
+          </strong>
+          <button className="btn primary" type="button" onClick={onClose}>
+            Done
+          </button>
+        </>
+      ) : error || expired || !canSign ? (
+        <>
+          <div role="alert">
+            {error || (expired ? 'Login expired. Start again on XLN Bridge.' : 'Unlock a local wallet to sign in.')}
+          </div>
+          <button className="btn" type="button" onClick={onClose}>
+            Close
+          </button>
+        </>
+      ) : request ? (
+        <>
+          <div className="caps">Verified site</div>
+          <strong style={{ overflowWrap: 'anywhere' }} data-testid="xln-login-origin">
+            {request.origin}
+          </strong>
+          <div className="kv">
+            <span className="k">Your wallet</span>
+            <span className="v">
+              {vault?.name} · {runtimeId?.slice(0, 8)}…{runtimeId?.slice(-6)}
+            </span>
+          </div>
+          <div className="card" style={{ textAlign: 'center', padding: 18 }}>
+            <span className="caps">Match this code on the bridge</span>
+            <div
+              className="mono"
+              style={{ fontSize: 32, letterSpacing: '0.12em', margin: '8px 0' }}
+              data-testid="xln-login-code"
+            >
+              {request.code}
+            </div>
+            <div className="note">Expires in {remaining} s</div>
+          </div>
+          <p className="note">
+            Approve only a login you started. The requesting browser will have access to your custodial account. This
+            signature only confirms your identity. Your XLN wallet stays under your control.
+          </p>
+          <button
+            className="btn primary"
+            type="button"
+            disabled={busy}
+            data-testid="xln-login-approve"
+            onClick={() => void answer('approved')}
+          >
+            Approve login
+          </button>
+          <button
+            className="btn"
+            type="button"
+            disabled={busy}
+            data-testid="xln-login-deny"
+            onClick={() => void answer('denied')}
+          >
+            Decline
+          </button>
+        </>
+      ) : (
+        <div role="status">Verifying XLN Bridge…</div>
+      )}
+    </Sheet>
+  );
+}

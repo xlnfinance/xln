@@ -2,18 +2,261 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Custody</title>
-    <meta name="description" content="Custodial XLN dashboard" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>XLN Bridge · Spot exchange</title>
+    <meta name="description" content="Trade native coins against XLN assets through one custodial spot order book." />
     <link rel="stylesheet" href="/styles.css" />
+    <script src="/app.js" type="module"></script>
   </head>
   <body>
-    <div id="app" class="shell">
-      <div class="loading-card">
-        <div class="pulse"></div>
-        <p>Loading custody dashboard...</p>
+    <header>
+      <div class="wrap top">
+        <a class="brand" href="#trade" aria-label="XLN Bridge home">
+          <svg viewBox="0 0 36 36" fill="none" aria-hidden="true">
+            <rect width="36" height="36" rx="10" fill="#143d34" />
+            <path d="M6 26 18 6l12 20H6Zm4-7h16m-12-6h8" stroke="#bcffe1" stroke-width="2" stroke-linejoin="round" />
+          </svg>
+          <strong>XLN</strong> Bridge
+        </a>
+        <nav aria-label="Exchange">
+          <a href="#trade">Trade</a>
+          <a href="#activity">Activity</a>
+          <a href="#funds">Funds</a>
+          <a id="swap-link" rel="noopener noreferrer" target="_blank" hidden>XLN swaps ↗</a>
+        </nav>
+        <div class="right">
+          <button class="primary" id="login-button" data-login disabled>Login with XLN</button>
+          <a id="profile" class="soft" href="#funds" hidden></a>
+          <button class="quiet" id="logout-button" hidden>Log out</button>
+        </div>
       </div>
-    </div>
-    <script type="module" src="/app.js"></script>
+    </header>
+    <div id="environment" hidden><strong id="mode"></strong><span id="mode-note"></span></div>
+    <main class="wrap" id="trade">
+      <div id="load-error" class="notice" role="alert" hidden></div>
+      <section class="ticker pane" aria-label="Market overview">
+        <h1>
+          <button id="market-trigger" aria-haspopup="dialog" disabled>
+            <span id="pair-icon" aria-hidden="true"></span>
+            <span id="pair">Markets</span>
+            <svg class="chevron" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="m5 8 5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" />
+            </svg>
+          </button>
+        </h1>
+        <dl>
+          <div>
+            <dt>Last trade</dt>
+            <dd id="last">—</dd>
+          </div>
+          <div>
+            <dt>Best bid</dt>
+            <dd id="best-bid" class="bid">—</dd>
+          </div>
+          <div>
+            <dt>Best ask</dt>
+            <dd id="best-ask" class="ask">—</dd>
+          </div>
+          <div>
+            <dt>Spread</dt>
+            <dd id="spread">—</dd>
+          </div>
+        </dl>
+        <span class="connection" id="liquidity" role="status">Connecting</span>
+      </section>
+      <div class="terminal">
+        <div class="left-column">
+          <section class="pane chart" aria-labelledby="depth-title">
+            <div class="panel-head">
+              <h2 id="depth-title">Market depth</h2>
+              <div class="legend"><span class="bid">Bids</span><span class="ask">Asks</span></div>
+            </div>
+            <div id="chart"></div>
+          </section>
+          <section class="pane tape" aria-labelledby="trades-title">
+            <div class="panel-head">
+              <h2 id="trades-title">Recent trades</h2>
+              <small>Market fills</small>
+            </div>
+            <div class="columns muted">
+              <span>Price <b data-quote></b></span><span>Amount <b data-base></b></span><span>Time</span>
+            </div>
+            <div id="trades"></div>
+          </section>
+        </div>
+        <section class="pane book" aria-labelledby="book-title">
+          <div class="panel-head">
+            <h2 id="book-title">Order book</h2>
+            <small id="tick-label"></small>
+          </div>
+          <div class="columns muted">
+            <span>Price <b data-quote></b></span><span>Size <b data-base></b></span><span>Total <b data-base></b></span>
+          </div>
+          <div id="asks" class="levels"></div>
+          <div class="middle"><strong id="mid">—</strong><small>Mid price</small></div>
+          <div id="bids" class="levels"></div>
+          <div class="ratio" aria-hidden="true"><div id="ratio-bar"></div></div>
+          <div class="row small">
+            <span id="bid-volume" class="bid"></span><span id="ask-volume" class="ask"></span>
+          </div>
+        </section>
+        <section class="pane ticket" aria-label="Place an order">
+          <div class="tabs" role="group" aria-label="Execution">
+            <button id="quick-mode" aria-pressed="true">Quick swap</button>
+            <button id="limit-mode" aria-pressed="false">Limit order</button>
+          </div>
+          <div class="toggle" role="group" aria-label="Side">
+            <button id="buy" aria-pressed="true">Buy <span data-base></span></button>
+            <button id="sell" aria-pressed="false">Sell <span data-base></span></button>
+          </div>
+          <form id="trade-form" autocomplete="off">
+            <div class="row small"><span>Available</span><strong id="available">—</strong></div>
+            <label id="price-field" hidden
+              >Limit price
+              <span class="input"
+                ><input id="price" inputmode="decimal" placeholder="0.00" maxlength="70" /><span data-quote></span
+              ></span>
+            </label>
+            <label
+              >Amount
+              <span class="input"
+                ><input id="quantity" inputmode="decimal" placeholder="0.00" maxlength="70" /><span data-base></span
+              ></span>
+            </label>
+            <div class="row parts" id="parts" hidden>
+              <button type="button" data-share="25">25%</button><button type="button" data-share="50">50%</button>
+              <button type="button" data-share="75">75%</button><button type="button" data-share="100">Max</button>
+            </div>
+            <label class="row" id="slippage-field"
+              >Max slippage
+              <select id="slippage">
+                <option value="10">0.1%</option>
+                <option value="50" selected>0.5%</option>
+                <option value="100">1%</option>
+                <option value="200">2%</option>
+              </select>
+            </label>
+            <label class="check" id="maker-field" hidden
+              ><input id="post-only" type="checkbox" />Post only · maker orders only</label
+            >
+            <div class="note" id="policy"></div>
+            <dl class="breakdown" id="summary"></dl>
+            <div id="order-error" role="status" class="error"></div>
+            <button class="primary main-action" id="review-order" disabled>Review order</button>
+          </form>
+          <p class="note" id="lot-label"></p>
+        </section>
+      </div>
+      <section class="pane activity" id="activity" aria-label="Personal account">
+        <div class="tabs" id="account-tabs" role="group" aria-label="Activity">
+          <button data-tab="balances" aria-pressed="true">Balances</button>
+          <button data-tab="open" aria-pressed="false">Open orders</button>
+          <button data-tab="orders" aria-pressed="false">Order history</button>
+          <button data-tab="fills" aria-pressed="false">Fills</button>
+          <button data-tab="transfers" aria-pressed="false">Transfers</button>
+        </div>
+        <div id="history" class="scroll"></div>
+      </section>
+      <section id="funds" aria-label="Custody funding">
+        <div class="pane placeholder" id="funds-gate">
+          <strong>Access your custody balance</strong>
+          <p>Connect your XLN wallet to deposit, place orders and withdraw.</p>
+          <button class="primary" data-login disabled>Connect XLN wallet</button>
+        </div>
+        <section class="pane funding" id="deposit-panel" hidden>
+          <div class="panel-head">
+            <h2>Deposit</h2>
+            <small id="deposit-network"></small>
+          </div>
+          <form id="deposit-form">
+            <label>Asset<select id="deposit-asset" name="depositTokenId"></select></label>
+            <label id="deposit-input"
+              >Amount<input
+                id="deposit-amount"
+                name="depositAmount"
+                aria-label="Deposit amount"
+                inputmode="decimal"
+                maxlength="70"
+                value="10"
+            /></label>
+            <button class="primary" id="test-deposit" hidden>Add test funds</button>
+            <div id="deposit-details"></div>
+            <p id="deposit-result" role="status"></p>
+          </form>
+        </section>
+        <section class="pane funding" id="withdraw-panel" hidden>
+          <div class="panel-head">
+            <h2>Withdraw</h2>
+            <small id="withdraw-network"></small>
+          </div>
+          <form id="withdraw-form" autocomplete="off">
+            <label>Asset<select id="withdraw-asset" name="tokenId"></select></label>
+            <label
+              ><span id="target-label">Recipient</span
+              ><input
+                id="destination"
+                aria-label="Withdraw destination"
+                name="targetEntityId"
+                required
+                spellcheck="false"
+                maxlength="2000"
+            /></label>
+            <label id="memo-field" hidden>Destination memo or tag<input id="memo" maxlength="128" /></label>
+            <label
+              >Amount<input
+                id="withdraw-amount"
+                aria-label="Withdraw amount"
+                name="amount"
+                inputmode="decimal"
+                required
+                maxlength="70"
+                placeholder="0.00"
+            /></label>
+            <div class="row small"><span>Available</span><strong id="withdraw-available">—</strong></div>
+            <p id="withdraw-hint" class="note"></p>
+            <button class="primary" id="withdraw-submit">Withdraw</button>
+            <p id="withdraw-result" role="status"></p>
+          </form>
+        </section>
+      </section>
+      <footer>
+        <strong>XLN Bridge</strong
+        ><span>Custodial spot trading. Network deposits and withdrawals require confirmation.</span>
+      </footer>
+    </main>
+    <dialog id="markets" aria-labelledby="markets-title">
+      <div class="panel-head">
+        <h2 id="markets-title">Select a market</h2>
+        <button class="close" data-close aria-label="Close">×</button>
+      </div>
+      <input id="market-search" placeholder="Search by symbol or network" type="search" aria-label="Search markets" />
+      <div id="market-results"></div>
+    </dialog>
+    <dialog id="login" aria-labelledby="login-title">
+      <div class="panel-head">
+        <h2 id="login-title">Login with XLN</h2>
+        <button class="close" data-close aria-label="Close">×</button>
+      </div>
+      <div id="login-content"></div>
+    </dialog>
+    <dialog id="order-dialog" aria-labelledby="review-title">
+      <div class="panel-head">
+        <h2 id="review-title">Review order</h2>
+        <button class="close" data-close aria-label="Close">×</button>
+      </div>
+      <div id="review-content"></div>
+      <p class="error" id="review-error" role="alert"></p>
+      <button id="confirm-order" class="primary main-action">Confirm order</button>
+    </dialog>
+    <dialog id="withdraw-dialog" aria-labelledby="withdraw-title">
+      <div class="panel-head">
+        <h2 id="withdraw-title">Confirm withdrawal</h2>
+        <button class="close" data-close aria-label="Close">×</button>
+      </div>
+      <div id="withdraw-review"></div>
+      <p class="error" id="confirm-error" role="alert"></p>
+      <button id="confirm-withdraw" class="primary main-action">Confirm withdrawal</button>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
   </body>
 </html>

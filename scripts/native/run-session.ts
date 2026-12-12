@@ -5,6 +5,7 @@ import { safeStringify } from '../../core/protocol/serialization';
 import { readStandLockHolder, standLockCapacity, standLockRoot } from '../../tools/stand-lock';
 import { acquireDevSingleton, runDevCommands } from '../dev/run-dev';
 import { buildWalletPayHref } from '../../frontend/src/lib/utils/xlnInvoice';
+import { localTestRecipient } from './bridge-recipient';
 import { runIosUiSession } from './ios-ui-session';
 
 const root = resolve(import.meta.dir, '../..');
@@ -64,26 +65,27 @@ const readHealth = async (): Promise<Record<string, unknown>> => {
   return health;
 };
 
+let recipient: Awaited<ReturnType<typeof localTestRecipient>> | undefined;
 async function custodyInvoice() {
-  const response = await fetch('http://127.0.0.1:8087/api/me');
-  if (!response.ok) throw new Error(`CUSTODY_INVOICE_HTTP:${response.status}`);
+  recipient = await localTestRecipient();
+  const response = await recipient.dashboard();
+  if (!response.ok()) throw new Error(`CUSTODY_INVOICE_HTTP:${response.status()}`);
   const body: unknown = await response.json();
-  const cookie = response.headers.get('set-cookie')?.split(';')[0];
-  if (!isRecord(body) || !isRecord(body.session) || !isRecord(body.custody) || !cookie ||
+  if (!isRecord(body) || !isRecord(body.session) || !isRecord(body.custody) ||
     typeof body.session.userId !== 'string' || typeof body.custody.entityId !== 'string' ||
     typeof body.custody.jurisdictionId !== 'string') throw new Error('CUSTODY_INVOICE_INVALID');
   const userId = body.session.userId;
   const uri = buildWalletPayHref({ targetEntityId: body.custody.entityId, tokenId: 1,
     amount: '1.000001', recipientUserId: userId, jurisdictionId: body.custody.jurisdictionId,
     description: 'Native QR payment acceptance' });
-  return { uri, userId, cookie };
+  return { uri, userId, dashboard: recipient.dashboard };
 }
 
 async function verifyCustodyCredit(invoice: Awaited<ReturnType<typeof custodyInvoice>>) {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
-    const response = await fetch('http://127.0.0.1:8087/api/me', { headers: { cookie: invoice.cookie } });
-    if (!response.ok) throw new Error(`CUSTODY_RECEIPT_HTTP:${response.status}`);
+    const response = await invoice.dashboard();
+    if (!response.ok()) throw new Error(`CUSTODY_RECEIPT_HTTP:${response.status()}`);
     const body: unknown = await response.json();
     if (!isRecord(body) || !isRecord(body.session) || body.session.userId !== invoice.userId ||
       !Array.isArray(body.tokens)) throw new Error('CUSTODY_RECEIPT_INVALID');
@@ -151,6 +153,7 @@ try {
   if (resumeTimer) clearTimeout(resumeTimer);
   resumePeer();
   control?.stop(true);
+  await recipient?.close();
   if (!stopped) process.kill(process.pid, 'SIGTERM');
   await running;
   lease.release();

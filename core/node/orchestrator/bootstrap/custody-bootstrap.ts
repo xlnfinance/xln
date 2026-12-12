@@ -49,8 +49,8 @@ const waitForCustodyServiceReady = async (
   timeoutMs = DEFAULT_CHILD_READY_TIMEOUT_MS,
 ): Promise<string> => {
   const urls = useHttps
-    ? [`https://127.0.0.1:${port}/api/me`, `http://127.0.0.1:${port}/api/me`]
-    : [`http://127.0.0.1:${port}/api/me`, `https://127.0.0.1:${port}/api/me`];
+    ? [`https://127.0.0.1:${port}/api/health`, `http://127.0.0.1:${port}/api/health`]
+    : [`http://127.0.0.1:${port}/api/health`, `https://127.0.0.1:${port}/api/health`];
   const perAttemptTimeoutMs = 4_000;
   const deadline = Date.now() + timeoutMs;
   let lastError = 'not-started';

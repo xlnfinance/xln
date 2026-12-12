@@ -1,0 +1,227 @@
+import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { verifyMessage } from 'ethers';
+import type { CustodyStore, SessionRecord } from '../store';
+import { createSessionCreationLimiter } from '../session-admission';
+import { xlnLoginMessage, type XlnLoginRequest } from './xln-login-message';
+
+const REQUEST_SECONDS = 180;
+const SESSION_SECONDS = 8 * 60 * 60;
+const randomId = (): string => randomBytes(32).toString('hex');
+const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
+const isId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+type Options = { origin: string; walletUrl: string; secure: boolean };
+type Login = {
+  request: XlnLoginRequest;
+  browser: string;
+  status: 'pending' | 'approved' | 'denied';
+  runtimeId?: string;
+};
+
+function readCookie(req: Request, name: string): string | null {
+  const parts = req.headers.get('cookie')?.split(';') ?? [];
+  const entry = parts.map(chunk => chunk.trim()).find(chunk => chunk.startsWith(name + '='));
+  const value = entry?.slice(name.length + 1);
+  return isId(value) ? digest(value) : null;
+}
+
+const reply = (data: unknown, status = 200): Response =>
+  Response.json(data, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+const failure = (error: string, status: number): Response => reply({ error }, status);
+
+async function readBody(req: Request): Promise<Record<string, unknown> | null> {
+  const reader = req.body?.getReader();
+  if (!reader) return null;
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let text = '';
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > 2048) {
+        await reader.cancel();
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    const data: unknown = JSON.parse(text + decoder.decode());
+    return typeof data === 'object' && data !== null && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A pending login lasts only as long as this custody process. Balances belong to the persisted Runtime owner. */
+export class XlnLogin {
+  private readonly logins = new Map<string, Login>();
+  private readonly admit = createSessionCreationLimiter({
+    windowMs: 60_000,
+    perClientLimit: 12,
+    globalLimit: 600,
+    maxTrackedClients: 4096,
+  });
+  private readonly wallet: URL;
+  private readonly origin: string;
+  private readonly sessionName: string;
+  private readonly pendingName: string;
+
+  constructor(
+    private readonly store: CustodyStore,
+    private readonly options: Options,
+  ) {
+    const bridge = new URL(options.origin);
+    this.wallet = new URL(options.walletUrl);
+    for (const url of [bridge, this.wallet]) {
+      const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+      if (url.username || url.password || (url.protocol !== 'https:' && !(local && url.protocol === 'http:'))) {
+        throw new Error('XLN_LOGIN_ORIGIN_INVALID');
+      }
+    }
+    if (bridge.protocol === 'https:' && !options.secure) throw new Error('XLN_LOGIN_SECURE_COOKIE_REQUIRED');
+    this.origin = bridge.origin;
+    const prefix = options.secure ? '__Host-' : '';
+    // Browsers share cookies between ports on the same host. Local demo and
+    // custody use different databases and must not overwrite each other.
+    const suffix = bridge.port ? '_' + bridge.port : '';
+    this.sessionName = prefix + 'xln_bridge' + suffix;
+    this.pendingName = this.sessionName + '_pending';
+  }
+
+  private cookie(res: Response, name: string, value: string, seconds: number): void {
+    const flags = 'Path=/; HttpOnly; SameSite=Strict' + (this.options.secure ? '; Secure' : '');
+    res.headers.append('Set-Cookie', `${name}=${value}; ${flags}; Max-Age=${seconds}`);
+  }
+
+  session(req: Request): SessionRecord | null {
+    const token = readCookie(req, this.sessionName);
+    if (!token) return null;
+    const found = this.store.getSessionByToken(token);
+    if (!found) return null;
+    if (found.createdAt + SESSION_SECONDS * 1000 <= Date.now()) {
+      this.store.deleteSession(token);
+      return null;
+    }
+    return found;
+  }
+
+  private cancelPending(req: Request): void {
+    const previous = readCookie(req, this.pendingName);
+    const at = Date.now();
+    for (const [id, login] of this.logins) {
+      if (login.browser === previous || login.request.expiresAt <= at) this.logins.delete(id);
+    }
+  }
+
+  private start(req: Request, clientId: string): Response {
+    if (!this.admit(clientId)) return failure('XLN_LOGIN_RATE_LIMITED', 429);
+    this.cancelPending(req);
+    const id = randomId();
+    const browser = randomId();
+    const code = randomInt(1_000_000).toString().padStart(6, '0');
+    const expiresAt = Date.now() + REQUEST_SECONDS * 1000;
+    const request = { id, code, expiresAt, origin: this.origin, walletOrigin: this.wallet.origin };
+    this.logins.set(id, { request, browser: digest(browser), status: 'pending' });
+    const walletUrl = new URL(this.wallet);
+    walletUrl.hash = 'xln-login?' + new URLSearchParams({ bridge: this.origin, id });
+    const response = reply({ id, code, expiresAt, walletUrl: walletUrl.href });
+    this.cookie(response, this.pendingName, browser, REQUEST_SECONDS);
+    return response;
+  }
+
+  private status(req: Request, login: Login): Response {
+    if (login.browser !== readCookie(req, this.pendingName)) return failure('XLN_LOGIN_BROWSER_REQUIRED', 403);
+    const response = reply({ status: login.status });
+    if (login.status === 'pending') return response;
+    if (login.status === 'approved' && login.runtimeId) {
+      const token = randomId();
+      try {
+        this.store.openWalletSession(login.runtimeId, digest(token));
+      } catch (error) {
+        if (error instanceof Error && error.message === 'CUSTODY_SESSION_CAPACITY_REACHED') {
+          return failure(error.message, 503);
+        }
+        throw error;
+      }
+      this.cookie(response, this.sessionName, token, SESSION_SECONDS);
+    }
+    this.logins.delete(login.request.id);
+    this.cookie(response, this.pendingName, '', 0);
+    return response;
+  }
+
+  private walletDecision(login: Login, body: Record<string, unknown>): Response {
+    const { decision, runtimeId, signature } = body;
+    if (
+      (decision !== 'approved' && decision !== 'denied') ||
+      typeof runtimeId !== 'string' ||
+      !/^0x[0-9a-f]{40}$/.test(runtimeId) ||
+      typeof signature !== 'string' ||
+      !/^0x[0-9a-f]{130}$/i.test(signature)
+    ) {
+      return failure('XLN_LOGIN_PROOF_INVALID', 400);
+    }
+    const message = xlnLoginMessage(login.request, runtimeId, decision);
+    let signer: string;
+    try {
+      signer = verifyMessage(message, signature).toLowerCase();
+    } catch {
+      return failure('XLN_LOGIN_PROOF_INVALID', 400);
+    }
+    if (signer !== runtimeId) return failure('XLN_LOGIN_PROOF_INVALID', 403);
+    login.runtimeId = runtimeId;
+    login.status = decision;
+    return reply({ status: decision });
+  }
+
+  private async post(req: Request, path: string, clientId: string): Promise<Response> {
+    if (req.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
+      return failure('XLN_LOGIN_JSON_REQUIRED', 415);
+    }
+    const body = await readBody(req);
+    if (!body) return failure('XLN_LOGIN_REQUEST_INVALID', 400);
+    if (path === '/api/login/start') return this.start(req, clientId);
+    if (path === '/api/logout') {
+      this.cancelPending(req);
+      const token = readCookie(req, this.sessionName);
+      if (token) this.store.deleteSession(token);
+      const response = reply({ ok: true });
+      this.cookie(response, this.sessionName, '', 0);
+      this.cookie(response, this.pendingName, '', 0);
+      return response;
+    }
+    const id = body['id'];
+    if (!isId(id)) return failure('XLN_LOGIN_REQUEST_INVALID', 400);
+    const login = this.logins.get(id);
+    if (!login || login.request.expiresAt <= Date.now()) {
+      this.logins.delete(id);
+      return path === '/api/login/status' ? reply({ status: 'expired' }) : failure('XLN_LOGIN_EXPIRED', 410);
+    }
+    if (path === '/api/login/status') return this.status(req, login);
+    if (login.status !== 'pending') return failure('XLN_LOGIN_FINISHED', 409);
+    if (path === '/api/login/request') return reply(login.request);
+    return this.walletDecision(login, body);
+  }
+
+  async handle(req: Request, clientId: string): Promise<Response | null> {
+    const path = new URL(req.url).pathname;
+    const wallet = path === '/api/login/request' || path === '/api/login/decision';
+    if (!wallet && !['/api/login/start', '/api/login/status', '/api/logout'].includes(path)) return null;
+    const origin = wallet ? this.wallet.origin : this.origin;
+    if (req.headers.get('origin') !== origin) return failure('XLN_LOGIN_ORIGIN_FORBIDDEN', 403);
+    const site = req.headers.get('sec-fetch-site');
+    if (!wallet && site && site !== 'same-origin') return failure('XLN_LOGIN_ORIGIN_FORBIDDEN', 403);
+    const preflight = wallet && req.method === 'OPTIONS';
+    if (!preflight && req.method !== 'POST') return failure('XLN_LOGIN_POST_REQUIRED', 405);
+    const response = preflight ? new Response(null, { status: 204 }) : await this.post(req, path, clientId);
+    if (wallet) {
+      response.headers.set('Access-Control-Allow-Origin', origin);
+      response.headers.set('Vary', 'Origin');
+      if (preflight) {
+        response.headers.set('Access-Control-Allow-Methods', 'POST');
+        response.headers.set('Access-Control-Allow-Headers', 'Content-Type');
+      }
+    }
+    return response;
+  }
+}

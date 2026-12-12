@@ -13,6 +13,7 @@
  */
 
 import { test, expect, type Page } from './global-setup.mts';
+import { loginWithWallet, runBridgeSimulation, verifyLedger } from './utils/bridge/wallet';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -552,7 +553,7 @@ test.describe('E2E Custody Flow', () => {
         custodyPort,
         relayUrl,
         rpcUrl: rpcProxyUrl,
-        walletUrl: new URL('/app', APP_BASE_URL).toString(),
+        walletUrl: new URL('/ui/', APP_BASE_URL).toString(),
         dbRoot: tempRoot,
         seed: 'xln-e2e-custody-seed',
         signerLabel: 'custody-e2e-1',
@@ -601,6 +602,10 @@ test.describe('E2E Custody Flow', () => {
         () => waitForOffchainOutboundCapacity(walletPage, alice.entityId, fundingHubId, usdtTokenId, 30n * usdtToken.scale, 20_000),
       );
       await timedStep('custody.open_dashboard', () => custodyPage.goto(custodyBaseUrl));
+      expect((await context.request.get(custodyBaseUrl + '/api/me')).status()).toBe(401);
+      await timedStep('custody.login_with_xln', () => loginWithWallet(walletPage, custodyPage));
+      const account = await (await context.request.get(custodyBaseUrl + '/api/me')).json();
+      expect(account.runtimeId).toBe(alice.runtimeId);
       await expect(custodyPage.getByRole('heading', { name: 'Deposit' })).toBeVisible({ timeout: 15_000 });
       await expect(custodyPage.locator('.deposit-qr-image').first()).toBeVisible({ timeout: 60_000 });
       await expect(custodyPage.getByRole('button', { name: /^Local Wallet$/i })).toBeVisible({ timeout: 60_000 });
@@ -630,6 +635,8 @@ test.describe('E2E Custody Flow', () => {
         data: {
           tokenId: usdcToken.tokenId,
           amount: '1',
+          clientId: crypto.randomUUID(),
+          maxFee: '0',
           targetEntityId: alice.entityId,
         },
       });
@@ -759,6 +766,7 @@ test.describe('E2E Custody Flow', () => {
 
         const withdrawalActivity = await timedStep(`custody.withdraw_cycle_${cycleIndex + 1}`, async () => {
           await custodyPage.getByRole('button', { name: /^Withdraw$/i }).click();
+          await custodyPage.locator('#confirm-withdraw').click();
           await custodyPage.bringToFront();
           return waitForNewActivity(
             custodyPage,
@@ -798,6 +806,17 @@ test.describe('E2E Custody Flow', () => {
           creditedBalanceMinor: readCustodyTokenMinor(dashboard, cycle.tokenId).toString(),
         });
       }
+      await custodyPage.locator('#logout-button').click();
+      await expect(custodyPage.locator('#login-button')).toBeVisible();
+      expect((await context.request.get(custodyBaseUrl + '/api/me')).status()).toBe(401);
+      await loginWithWallet(walletPage, custodyPage);
+      for (const [tokenId, balance] of custodyBalances) {
+        await waitForCustodyTokenBalance(custodyPage, custodyBaseUrl, tokenId, balance);
+      }
+      await verifyLedger(join(tempRoot, 'custody.sqlite'), 'custody');
+      await timedStep('bridge.simulated_market', async () =>
+        runBridgeSimulation(walletPage, custodyPage, await getFreePort(), tempRoot),
+      );
       await test.info().attach('custody-financial-proof', {
         body: JSON.stringify(financialProof, null, 2),
         contentType: 'application/json',

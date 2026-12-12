@@ -1,3 +1,4 @@
+import { XlnLogin } from './components/XlnLogin';
 import { RuntimeCommandGate } from './components/RuntimeCommandGate';
 import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
@@ -59,18 +60,29 @@ export default function App({ presentation }: { presentation?: WalletPresentatio
   return (
     <>
       <RuntimeCommandGate />
+      <BridgeConsent />
       <WalletApp presentation={presentation} />
     </>
   );
 }
 
-function WalletApp({ presentation }: { presentation: WalletPresentation | undefined }) {
-  const status = useApp(s => s.adapterStatus);
-  const booting = useApp(s => s.booting);
-  const activeEntityId = useApp(s => s.activeEntityId);
-  // The wallet needs a connected runtime and a chosen entity; anything less stays on the gate.
-  const connected = status === 'connected' && !booting && Boolean(activeEntityId);
+const useWalletConnected = () =>
+  useApp(s => s.adapterStatus === 'connected' && !s.booting && Boolean(s.activeEntityId));
 
+function BridgeConsent() {
+  const connected = useWalletConnected();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const loginRequest = location.hash;
+  if (!connected || !loginRequest.startsWith('#xln-login?')) return null;
+  const closeLogin = () => {
+    navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: location.state });
+  };
+  return <XlnLogin key={loginRequest} hash={loginRequest} onClose={closeLogin} />;
+}
+
+function WalletApp({ presentation }: { presentation: WalletPresentation | undefined }) {
+  const connected = useWalletConnected();
   useInvoiceDeepLink();
 
   useEffect(() => {

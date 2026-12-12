@@ -1,9 +1,12 @@
-import { formatUnits } from 'ethers';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
-import { parseTokenAmount } from '../core/account/financial-utils';
+import { Bridge, publicMessage } from './bridge/bridge-api';
+import { bridgeConfig } from './bridge/bridge-config';
+import { requestId } from './bridge/rails';
+import { atoms, units, XLN_ASSETS } from './bridge/markets';
+import { XlnLogin } from './login/xln-login';
 import { DEFAULT_TOKENS } from '../core/jurisdiction/machine/config/default-tokens';
 import { deriveRuntimeAdapterCapabilityToken } from '../core/node/api/runtime-adapter/security/auth';
 import { RuntimeAdapterError } from '../core/node/api/runtime-adapter/errors';
@@ -13,16 +16,15 @@ import { readInheritedChildSecrets, resolveChildSecret } from '../core/support/p
 import { startParentLivenessWatch } from '../core/support/process/parent-watch';
 import { DaemonRpcClient, type DaemonFrameLog } from './daemon-client';
 import { CustodyStore, type ActivityRecord, type SessionRecord, type WithdrawalRecord } from './store';
-import {
-  createSessionCreationLimiter,
-  resolveCustodySessionClientId,
-} from './session-admission';
+import { isLoopbackCustodyPeer, resolveCustodySessionClientId } from './session-admission';
 import { bindCustodyWithdrawalInitiation } from './withdrawal-journal';
 import { rejectUnsafeCustodyMutation } from './http-security';
 
-const inheritedSecrets = readInheritedChildSecrets();
+const config = bridgeConfig();
+const simulation = config.mode === 'simulation';
+const inheritedSecrets = simulation ? {} : readInheritedChildSecrets();
 
-const HOST = process.env['CUSTODY_HOST'] || 'localhost';
+const HOST = process.env['CUSTODY_HOST'] || (simulation ? '127.0.0.1' : 'localhost');
 const PORT = Number(process.env['CUSTODY_PORT'] || '8087');
 const DAEMON_WS_URL = process.env['CUSTODY_DAEMON_WS'] || 'ws://127.0.0.1:8088/rpc';
 const DAEMON_AUTH_SEED = resolveChildSecret(
@@ -30,48 +32,60 @@ const DAEMON_AUTH_SEED = resolveChildSecret(
   'daemonAuthSeed',
   String(process.env['CUSTODY_DAEMON_AUTH_SEED'] || ''),
 );
-const DAEMON_AUTH_AUDIENCE = String(process.env['CUSTODY_DAEMON_AUTH_AUDIENCE'] || '').trim().toLowerCase();
+const DAEMON_AUTH_AUDIENCE = String(process.env['CUSTODY_DAEMON_AUTH_AUDIENCE'] || '')
+  .trim()
+  .toLowerCase();
 const DAEMON_RUNTIME_SEED = resolveChildSecret(inheritedSecrets, 'daemonRuntimeSeed', '');
-const WALLET_URL = process.env['CUSTODY_WALLET_URL'] || 'https://localhost:8080/app';
+const WALLET_URL = new URL(
+  '/ui/',
+  process.env['CUSTODY_WALLET_URL'] || (simulation ? 'http://localhost:5183/' : 'https://localhost:8080/'),
+).href;
+const ORIGIN = process.env['BRIDGE_ORIGIN'];
+const loopback = (host: string) => ['localhost', '127.0.0.1', '[::1]'].includes(host);
+if (simulation && (!loopback(HOST) || !loopback(new URL(WALLET_URL).hostname) || ORIGIN))
+  throw new Error('BRIDGE_LOOPBACK_REQUIRED');
+if (ORIGIN && (new URL(ORIGIN).origin !== ORIGIN || !ORIGIN.startsWith('https://')))
+  throw new Error('BRIDGE_HTTPS_ORIGIN_REQUIRED');
 const ENABLE_HTTPS = (() => {
-  const raw = String(process.env['CUSTODY_HTTPS'] || '').trim().toLowerCase();
+  const raw = String(process.env['CUSTODY_HTTPS'] || '')
+    .trim()
+    .toLowerCase();
   if (raw === '0' || raw === 'false' || raw === 'no') return false;
   if (raw === '1' || raw === 'true' || raw === 'yes') return true;
   return HOST === 'localhost';
 })();
 const CUSTODY_NAME = String(process.env['CUSTODY_PROFILE_NAME'] || 'Custody').trim() || 'Custody';
-const CUSTODY_JURISDICTION = String(process.env['CUSTODY_JURISDICTION_ID'] || process.env['CUSTODY_JURISDICTION'] || '').trim();
-const CUSTODY_ENTITY_ID = String(process.env['CUSTODY_ENTITY_ID'] || '').trim().toLowerCase();
-const CUSTODY_SIGNER_ID = String(process.env['CUSTODY_SIGNER_ID'] || '').trim().toLowerCase();
-const CUSTODY_DB_PATH = process.env['CUSTODY_DB_PATH'] || './db-tmp/custody.sqlite';
-const SESSION_COOKIE = 'custody_session';
-const admitSessionCreation = createSessionCreationLimiter({
-  windowMs: 60_000,
-  perClientLimit: 12,
-  globalLimit: 600,
-  maxTrackedClients: 4_096,
-});
+const CUSTODY_JURISDICTION = String(
+  process.env['CUSTODY_JURISDICTION_ID'] || process.env['CUSTODY_JURISDICTION'] || '',
+).trim();
+const CUSTODY_ENTITY_ID = String(process.env['CUSTODY_ENTITY_ID'] || '')
+  .trim()
+  .toLowerCase();
+const CUSTODY_SIGNER_ID = String(process.env['CUSTODY_SIGNER_ID'] || '')
+  .trim()
+  .toLowerCase();
 const JOURNAL_CURSOR_KEY = 'journal_cursor';
 const JOURNAL_ACTIVE_SYNC_MS = 1000;
 const JOURNAL_IDLE_SYNC_MS = 1000;
 const JOURNAL_ERROR_SYNC_MS = 1000;
 
-if (!CUSTODY_ENTITY_ID) {
-  throw new Error('CUSTODY_ENTITY_ID is required');
+if (!simulation) {
+  if (!CUSTODY_ENTITY_ID) {
+    throw new Error('CUSTODY_ENTITY_ID is required');
+  }
+  if (!CUSTODY_JURISDICTION) {
+    throw new Error('CUSTODY_JURISDICTION_ID is required');
+  }
+  if (!DAEMON_AUTH_SEED || !DAEMON_AUTH_AUDIENCE) {
+    throw new Error('CUSTODY_DAEMON_AUTH_SEED and CUSTODY_DAEMON_AUTH_AUDIENCE are required');
+  }
+  if (!DAEMON_RUNTIME_SEED) {
+    throw new Error('CUSTODY_DAEMON_RUNTIME_SEED is required through the inherited secret channel');
+  }
+  if (!/^0x[0-9a-f]{40}$/.test(CUSTODY_SIGNER_ID)) {
+    throw new Error('CUSTODY_SIGNER_ID must be an EOA address');
+  }
 }
-if (!CUSTODY_JURISDICTION) {
-  throw new Error('CUSTODY_JURISDICTION_ID is required');
-}
-if (!DAEMON_AUTH_SEED || !DAEMON_AUTH_AUDIENCE) {
-  throw new Error('CUSTODY_DAEMON_AUTH_SEED and CUSTODY_DAEMON_AUTH_AUDIENCE are required');
-}
-if (!DAEMON_RUNTIME_SEED) {
-  throw new Error('CUSTODY_DAEMON_RUNTIME_SEED is required through the inherited secret channel');
-}
-if (!/^0x[0-9a-f]{40}$/.test(CUSTODY_SIGNER_ID)) {
-  throw new Error('CUSTODY_SIGNER_ID must be an EOA address');
-}
-
 const TOKENS = DEFAULT_TOKENS.map((token, index) => ({
   tokenId: index + 1,
   symbol: token.symbol,
@@ -80,18 +94,20 @@ const TOKENS = DEFAULT_TOKENS.map((token, index) => ({
   accent: ['#0f766e', '#2563eb', '#b45309'][index] || '#334155',
 }));
 
-const store = new CustodyStore(CUSTODY_DB_PATH);
+mkdirSync(dirname(config.dbPath), { recursive: true });
+const store = new CustodyStore(config.dbPath);
+const bridge = new Bridge(store, config, WALLET_URL);
 const custodyLog = createStructuredLogger('custody.service');
-const daemon = new DaemonRpcClient(DAEMON_WS_URL, () => deriveRuntimeAdapterCapabilityToken(
-  DAEMON_AUTH_SEED,
-  'full',
-  Date.now() + 5 * 60_000,
-  {
-    audience: DAEMON_AUTH_AUDIENCE,
-    keyId: 'custody',
-    tokenId: 'custody-service',
-  },
-), DAEMON_RUNTIME_SEED);
+const daemon = new DaemonRpcClient(
+  DAEMON_WS_URL,
+  () =>
+    deriveRuntimeAdapterCapabilityToken(DAEMON_AUTH_SEED, 'full', Date.now() + 5 * 60_000, {
+      audience: DAEMON_AUTH_AUDIENCE,
+      keyId: 'custody',
+      tokenId: 'custody-service',
+    }),
+  DAEMON_RUNTIME_SEED,
+);
 
 let syncInFlight = false;
 let lastSyncOkAt = 0;
@@ -116,87 +132,36 @@ const resolveTlsFiles = (): { key: string; cert: string } | null => {
 
 const tlsFiles = ENABLE_HTTPS ? resolveTlsFiles() : null;
 
-const parseCookies = (raw: string | null): Record<string, string> => {
-  const out: Record<string, string> = {};
-  for (const chunk of String(raw || '').split(';')) {
-    const [namePart, ...valueParts] = chunk.split('=');
-    const name = namePart?.trim();
-    if (!name) continue;
-    out[name] = decodeURIComponent(valueParts.join('=').trim());
+const logins = new Map<string, XlnLogin>();
+function loginService(url: URL, directAddress: string) {
+  const local = loopback(url.hostname) && isLoopbackCustodyPeer(directAddress) && Number(url.port) === PORT;
+  const origin = local ? (tlsFiles ? 'https:' : 'http:') + '//' + url.host : ORIGIN;
+  if (!origin || (!local && new URL(origin).host !== url.host) || (simulation && !local)) return null;
+  let service = logins.get(origin);
+  if (!service) {
+    service = new XlnLogin(store, { origin, walletUrl: WALLET_URL, secure: origin.startsWith('https:') });
+    logins.set(origin, service);
   }
-  return out;
-};
+  return service;
+}
 
-const makeSessionCookie = (token: string): string => {
-  const secure = new URL(WALLET_URL).protocol === 'https:' ? '; Secure' : '';
-  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${secure}`;
-};
-
-const compactUuid = (raw: string, limit?: number): string => {
-  let compact = '';
-  for (const char of raw) {
-    if (char === '-') continue;
-    compact += char;
-    if (limit && compact.length >= limit) break;
-  }
-  return compact;
-};
-
-const createUserId = (): string => `usr_${compactUuid(crypto.randomUUID(), 20)}`;
-const createSessionToken = (): string => compactUuid(crypto.randomUUID());
-
-type SessionResolution =
-  | { ok: true; session: SessionRecord; setCookie?: string }
-  | { ok: false; status: 429 | 503; code: string };
-
-const createFreshSession = (clientId: string): SessionResolution => {
-  if (!admitSessionCreation(clientId)) {
-    return { ok: false, status: 429, code: 'CUSTODY_SESSION_RATE_LIMITED' };
-  }
-  const token = createSessionToken();
-  try {
-    const session = store.createSession(token, createUserId());
-    return { ok: true, session, setCookie: makeSessionCookie(token) };
-  } catch (error) {
-    if (error instanceof Error && error.message === 'CUSTODY_SESSION_CAPACITY_REACHED') {
-      return { ok: false, status: 503, code: error.message };
-    }
-    throw error;
-  }
-};
-
-const ensureSession = (
-  req: Request,
-  clientId: string,
-  options: { touch?: boolean } = {},
-): SessionResolution => {
-  const cookies = parseCookies(req.headers.get('cookie'));
-  const existingToken = cookies[SESSION_COOKIE];
-  if (existingToken) {
-    const existing = options.touch === true
-      ? store.touchSession(existingToken)
-      : store.getSessionByToken(existingToken);
-    if (existing) {
-      return { ok: true, session: existing };
-    }
-  }
-  return createFreshSession(clientId);
-};
-
-const json = (body: unknown, init?: ResponseInit, setCookie?: string): Response => {
+const json = (body: unknown, init?: ResponseInit): Response => {
   const headers = new Headers(init?.headers || {});
   headers.set('Content-Type', 'application/json');
   headers.set('Cache-Control', 'no-store');
-  if (setCookie) headers.append('Set-Cookie', setCookie);
   return new Response(serializeTaggedJson(body), { ...init, headers });
 };
 
-const html = (content: Bun.BunFile, setCookie?: string): Response => {
+const html = (content: Bun.BunFile): Response => {
   const headers = new Headers({
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
   });
-  if (setCookie) headers.append('Set-Cookie', setCookie);
+  headers.set('Referrer-Policy', 'no-referrer');
+  headers.set(
+    'Content-Security-Policy',
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  );
   return new Response(content, { headers });
 };
 
@@ -214,19 +179,9 @@ const svg = (content: string): Response => {
   });
 };
 
-const getToken = (tokenId: number) => TOKENS.find(token => token.tokenId === tokenId) || TOKENS[0]!;
-
 const formatAmount = (tokenId: number, amountMinor: bigint): string => {
-  const token = getToken(tokenId);
-  const raw = formatUnits(amountMinor, token.decimals);
-  const [whole, fractional = ''] = raw.split('.');
-  let compactFractional = fractional;
-  while (compactFractional.endsWith('0')) {
-    compactFractional = compactFractional.slice(0, -1);
-  }
-  compactFractional = compactFractional.slice(0, 6);
-  const safeWhole = whole ?? '0';
-  return compactFractional.length > 0 ? `${safeWhole}.${compactFractional}` : safeWhole;
+  const token = XLN_ASSETS.find(asset => asset.tokenId === tokenId);
+  return token ? units(amountMinor, token) : amountMinor.toString();
 };
 
 const parseUidFromDescription = (description: string): string | null => {
@@ -302,51 +257,55 @@ const serializeActivity = (activity: ActivityRecord[]) => {
   });
 };
 
-const buildDashboardPayload = (session: SessionRecord) => {
-  const balances = store.getBalances(session.userId);
-  const balanceByToken = new Map(balances.map(entry => [entry.tokenId, entry]));
-  const tokenRows = TOKENS.map(token => {
-    const balance = balanceByToken.get(token.tokenId);
-    const amountMinor = balance?.amountMinor ?? 0n;
-    return {
-      tokenId: token.tokenId,
-      symbol: token.symbol,
-      name: token.name,
-      decimals: token.decimals,
-      accent: token.accent,
-      amountMinor: amountMinor.toString(),
-      amountDisplay: formatAmount(token.tokenId, amountMinor),
-    };
-  });
-  const headline = tokenRows[0]!;
+const buildDashboardPayload = (session: SessionRecord) =>
+  store.db
+    .transaction(() => {
+      const account = bridge.dashboard(session.userId);
+      const balances = store.getBalances(session.userId);
+      const balanceByToken = new Map(balances.map(entry => [entry.tokenId, entry]));
+      const tokenRows = TOKENS.map(token => {
+        const balance = balanceByToken.get(token.tokenId);
+        const amountMinor = balance?.amountMinor ?? 0n;
+        return {
+          tokenId: token.tokenId,
+          symbol: token.symbol,
+          name: token.name,
+          decimals: token.decimals,
+          accent: token.accent,
+          amountMinor: amountMinor.toString(),
+          amountDisplay: formatAmount(token.tokenId, amountMinor),
+        };
+      });
+      const headline = tokenRows[0]!;
 
-  return {
-    session: {
-      userId: session.userId,
-      createdAt: session.createdAt,
-      lastSeenAt: session.lastSeenAt,
-    },
-    custody: {
-      entityId: CUSTODY_ENTITY_ID,
-      name: CUSTODY_NAME,
-      signerId: CUSTODY_SIGNER_ID ?? null,
-      daemonWsUrl: DAEMON_WS_URL,
-      walletUrl: WALLET_URL,
-      jurisdictionId: CUSTODY_JURISDICTION || null,
-      connected: daemon.isConnected(),
-      lastSyncOkAt: lastSyncOkAt || null,
-      lastSyncError,
-    },
-    headlineBalance: {
-      tokenId: headline.tokenId,
-      symbol: headline.symbol,
-      amountMinor: headline.amountMinor,
-      amountDisplay: headline.amountDisplay,
-    },
-    tokens: tokenRows,
-    activity: serializeActivity(store.getRecentActivity(session.userId, 24)),
-  };
-};
+      return {
+        ...account,
+        session: {
+          userId: session.userId,
+          createdAt: session.createdAt,
+          lastSeenAt: session.lastSeenAt,
+        },
+        custody: {
+          entityId: CUSTODY_ENTITY_ID,
+          name: CUSTODY_NAME,
+          signerId: CUSTODY_SIGNER_ID ?? null,
+          walletUrl: WALLET_URL,
+          jurisdictionId: CUSTODY_JURISDICTION || null,
+          connected: daemon.isConnected(),
+          lastSyncOkAt: lastSyncOkAt || null,
+          lastSyncError: lastSyncError ? 'JOURNAL_UNAVAILABLE' : null,
+        },
+        headlineBalance: {
+          tokenId: headline.tokenId,
+          symbol: headline.symbol,
+          amountMinor: headline.amountMinor,
+          amountDisplay: headline.amountDisplay,
+        },
+        tokens: tokenRows,
+        activity: serializeActivity(store.getRecentActivity(session.userId, 24)),
+      };
+    })
+    .immediate();
 
 const creditDepositFromLog = (height: number, log: DaemonFrameLog): void => {
   const data = log.data || {};
@@ -359,15 +318,20 @@ const creditDepositFromLog = (height: number, log: DaemonFrameLog): void => {
   const amountMinor = BigInt(getLogString(data['amount']) || '0');
   const hashlock = getLogString(data['hashlock']);
   const lockId = getLogString(data['lockId']);
-  const fromEntityId = (
-    getLogString(data['inboundEntity']) || getLogString(data['fromEntity'])
-  ).toLowerCase();
+  const fromEntityId = (getLogString(data['inboundEntity']) || getLogString(data['fromEntity'])).toLowerCase();
   const startedAtMs = Number(data['startedAtMs'] || 0);
   if (
-    !Number.isSafeInteger(height) || height <= 0 ||
-    !Number.isSafeInteger(log.id) || log.id < 0 ||
-    !Number.isSafeInteger(log.timestamp) || log.timestamp <= 0 ||
-    tokenId <= 0 || amountMinor <= 0n || !hashlock || !lockId || !fromEntityId
+    !Number.isSafeInteger(height) ||
+    height <= 0 ||
+    !Number.isSafeInteger(log.id) ||
+    log.id < 0 ||
+    !Number.isSafeInteger(log.timestamp) ||
+    log.timestamp <= 0 ||
+    tokenId <= 0 ||
+    amountMinor <= 0n ||
+    !hashlock ||
+    !lockId ||
+    !fromEntityId
   ) {
     throw new Error(`CUSTODY_DEPOSIT_EVENT_INVALID:height=${height}:log=${log.id}`);
   }
@@ -376,7 +340,7 @@ const creditDepositFromLog = (height: number, log: DaemonFrameLog): void => {
     // Frame height + log id is the exact committed event identity. Hashlocks
     // may be intentionally reused by distinct valid payments.
     eventKey: `deposit:${height}:${log.id}`,
-    userId: userId && store.userExists(userId) ? userId : null,
+    userId: userId && store.userExists(userId) && TOKENS.some(token => token.tokenId === tokenId) ? userId : null,
     tokenId,
     amountMinor,
     description,
@@ -485,7 +449,9 @@ let resumeInFlight = false;
 const withPaymentSubmissionLock = async <T>(operation: () => Promise<T>): Promise<T> => {
   while (activePaymentSubmission) await activePaymentSubmission;
   let release!: () => void;
-  activePaymentSubmission = new Promise<void>(resolve => { release = resolve; });
+  activePaymentSubmission = new Promise<void>(resolve => {
+    release = resolve;
+  });
   try {
     return await operation();
   } finally {
@@ -503,44 +469,42 @@ const routeFromWithdrawal = (withdrawal: WithdrawalRecord): string[] => {
   return decoded;
 };
 
-const submitWithdrawal = async (withdrawal: WithdrawalRecord) => await withPaymentSubmissionLock(async () => {
-  const route = routeFromWithdrawal(withdrawal);
-  const queued = await daemon.queuePayment({
-    sourceEntityId: CUSTODY_ENTITY_ID,
-    signerId: CUSTODY_SIGNER_ID,
-    targetEntityId: withdrawal.targetEntityId,
-    tokenId: withdrawal.tokenId,
-    amount: withdrawal.requestedAmountMinor.toString(),
-    maxSenderDebit: withdrawal.amountMinor.toString(),
-    description: withdrawal.description,
-    route,
-    mode: 'async',
-    commandId: withdrawal.commandId,
-    ...(withdrawal.commandSequence !== null ? { commandSequence: withdrawal.commandSequence } : {}),
-    onCommandPrepared: commandSequence => {
-      store.setWithdrawalCommandSequence(withdrawal.id, withdrawal.commandId, commandSequence);
-    },
+const submitWithdrawal = async (withdrawal: WithdrawalRecord) =>
+  await withPaymentSubmissionLock(async () => {
+    const route = routeFromWithdrawal(withdrawal);
+    const queued = await daemon.queuePayment({
+      sourceEntityId: CUSTODY_ENTITY_ID,
+      signerId: CUSTODY_SIGNER_ID,
+      targetEntityId: withdrawal.targetEntityId,
+      tokenId: withdrawal.tokenId,
+      amount: withdrawal.requestedAmountMinor.toString(),
+      maxSenderDebit: withdrawal.amountMinor.toString(),
+      description: withdrawal.description,
+      route,
+      mode: 'async',
+      commandId: withdrawal.commandId,
+      ...(withdrawal.commandSequence !== null ? { commandSequence: withdrawal.commandSequence } : {}),
+      onCommandPrepared: commandSequence => {
+        store.setWithdrawalCommandSequence(withdrawal.id, withdrawal.commandId, commandSequence);
+      },
+    });
+    if (!queued.hashlock) throw new Error(`CUSTODY_WITHDRAWAL_COMMITTED_HASHLOCK_MISSING:${withdrawal.id}`);
+    const updated = store.markWithdrawalSent({
+      id: withdrawal.id,
+      hashlock: queued.hashlock,
+      routeJson: withdrawal.routeJson!,
+      updatedAt: Date.now(),
+    });
+    if (!updated || (updated.status !== 'sent' && updated.status !== 'finalized')) {
+      throw new Error(`CUSTODY_WITHDRAWAL_SENT_WRITE_FAILED:${withdrawal.id}`);
+    }
+    return queued;
   });
-  if (!queued.hashlock) throw new Error(`CUSTODY_WITHDRAWAL_COMMITTED_HASHLOCK_MISSING:${withdrawal.id}`);
-  const updated = store.markWithdrawalSent({
-    id: withdrawal.id,
-    hashlock: queued.hashlock,
-    routeJson: withdrawal.routeJson!,
-    updatedAt: Date.now(),
-  });
-  if (!updated || (updated.status !== 'sent' && updated.status !== 'finalized')) {
-    throw new Error(`CUSTODY_WITHDRAWAL_SENT_WRITE_FAILED:${withdrawal.id}`);
-  }
-  return queued;
-});
 
 const isTerminalSubmissionRejection = (error: unknown): boolean =>
   error instanceof RuntimeAdapterError && error.code === 'E_BAD_QUERY' && error.retryable !== true;
 
-const recordTerminalSubmissionRejection = (
-  withdrawalId: string,
-  error: unknown,
-): boolean => {
+const recordTerminalSubmissionRejection = (withdrawalId: string, error: unknown): boolean => {
   const current = store.getWithdrawalById(withdrawalId);
   if (!current) throw new Error(`CUSTODY_WITHDRAWAL_DISAPPEARED:${withdrawalId}`);
   const balanceRestored = current.commandSequence === null;
@@ -602,13 +566,157 @@ const resumeSubmittingWithdrawals = async (): Promise<void> => {
   if (store.listSubmittingWithdrawals().length > 0) scheduleSubmittingResume(1_000);
 };
 
-void resumeSubmittingWithdrawals();
-void syncJournal();
+if (!simulation) {
+  void resumeSubmittingWithdrawals();
+  void syncJournal();
+}
+const syncNative = () =>
+  bridge.rails.sync().catch(error => custodyLog.error('bridge.network.offline', { reason: publicMessage(error) }));
+const networkTimer = config.enabled.length && !simulation ? setInterval(syncNative, 2500) : null;
+if (networkTimer) void syncNative();
+
+async function submitOrQuote(req: Request, session: SessionRecord, quoteOnly: boolean) {
+  if (simulation) return json({ error: 'XLN_TRANSFERS_DISABLED' }, { status: 409 });
+  try {
+    const body = (await req.json()) as {
+      targetEntityId?: string;
+      tokenId?: number;
+      amount?: string;
+      clientId?: string;
+      maxFee?: string;
+    };
+    const targetEntityId = String(body.targetEntityId || '')
+      .trim()
+      .toLowerCase();
+    if (!/^0x[0-9a-f]{64}$/.test(targetEntityId) || targetEntityId === CUSTODY_ENTITY_ID)
+      throw new Error('INVALID_XLN_RECIPIENT');
+    const token = XLN_ASSETS.find(a => a.tokenId === body.tokenId);
+    if (!token) throw new Error('INVALID_XLN_ASSET');
+    const tokenId = token.tokenId;
+    const amountMinor = atoms(body.amount, token);
+
+    const withdrawalId = quoteOnly ? '' : 'wd_' + requestId(session.userId, body.clientId);
+    const replay = () => {
+      const existing = withdrawalId ? store.getWithdrawalById(withdrawalId) : null;
+      if (!existing) return null;
+      if (
+        existing.userId !== session.userId ||
+        existing.targetEntityId !== targetEntityId ||
+        existing.tokenId !== tokenId ||
+        existing.requestedAmountMinor !== amountMinor
+      )
+        throw new Error('TRANSFER_ID_CONFLICT');
+      return json({
+        ok: existing.status !== 'failed',
+        withdrawalId,
+        status: existing.status,
+        feeAmountDisplay: units(existing.feeMinor, token),
+        pending: existing.status === 'submitting',
+        error: existing.status === 'failed' ? 'TRANSFER_FAILED' : undefined,
+      });
+    };
+    const prior = replay();
+    if (prior) return prior;
+    const currentBalanceMinor = store.getBalanceAmount(session.userId, tokenId);
+    if (currentBalanceMinor < amountMinor) {
+      return json({ ok: false, error: 'Insufficient custody balance' }, { status: 400 });
+    }
+
+    const routeQuote = await daemon.findRoutes({
+      sourceEntityId: CUSTODY_ENTITY_ID,
+      targetEntityId,
+      tokenId,
+      amount: amountMinor.toString(),
+    });
+    if (!store.getSessionByToken(session.token)) return json({ error: 'LOGIN_REQUIRED' }, { status: 401 });
+    const repeated = replay();
+    if (repeated) return repeated;
+    const selectedRoute = routeQuote.routes[0];
+    if (!selectedRoute) {
+      return json(
+        { ok: false, error: `No route found from ${CUSTODY_ENTITY_ID} to ${targetEntityId}` },
+        { status: 502 },
+      );
+    }
+    const senderAmountMinor = BigInt(selectedRoute.senderAmount);
+    const feeMinor = BigInt(selectedRoute.totalFee);
+    if (feeMinor < 0n || senderAmountMinor !== amountMinor + feeMinor) {
+      return json({ ok: false, error: 'Invalid route quote from daemon' }, { status: 502 });
+    }
+    if (quoteOnly) return json({ fee: units(feeMinor, token), total: units(senderAmountMinor, token) });
+    const maxFee = body.maxFee === '0' ? 0n : atoms(body.maxFee, token);
+    if (feeMinor > maxFee) throw new Error('FEE_INCREASED_REVIEW_AGAIN');
+    if (store.getBalanceAmount(session.userId, tokenId) < senderAmountMinor) {
+      return json(
+        {
+          ok: false,
+          error: `Insufficient custody balance after fees: need ${formatAmount(tokenId, senderAmountMinor)} total`,
+        },
+        { status: 400 },
+      );
+    }
+
+    const commandId = `custody:${withdrawalId}`;
+    const startedAtMs = Date.now();
+    const description = `custody-withdrawal:${withdrawalId} requested:${amountMinor.toString()} fee:${feeMinor.toString()}`;
+    const withdrawal = store.reserveWithdrawal({
+      id: withdrawalId,
+      userId: session.userId,
+      tokenId,
+      amountMinor: senderAmountMinor,
+      requestedAmountMinor: amountMinor,
+      feeMinor,
+      targetEntityId,
+      description,
+      routeJson: serializeTaggedJson(selectedRoute.path),
+      commandId,
+      createdAt: Date.now(),
+      startedAtMs,
+    });
+
+    try {
+      const queued = await submitWithdrawal(withdrawal);
+      return json(
+        {
+          ok: true,
+          withdrawalId,
+          status: store.getWithdrawalById(withdrawalId)?.status ?? 'sent',
+          hashlock: queued.hashlock,
+          route: queued.route,
+          senderAmount: senderAmountMinor.toString(),
+          senderAmountDisplay: formatAmount(tokenId, senderAmountMinor),
+          feeAmount: feeMinor.toString(),
+          feeAmountDisplay: formatAmount(tokenId, feeMinor),
+        },
+        undefined,
+      );
+    } catch (error) {
+      const terminal = isTerminalSubmissionRejection(error);
+      if (terminal) {
+        recordTerminalSubmissionRejection(withdrawalId, error);
+      } else {
+        scheduleSubmittingResume(1_000);
+      }
+      return json(
+        {
+          ok: !terminal,
+          pending: !terminal,
+          feeAmountDisplay: units(feeMinor, token),
+          withdrawalId,
+          error: terminal ? 'TRANSFER_FAILED' : 'TRANSFER_PENDING',
+        },
+        { status: terminal ? 400 : 202 },
+      );
+    }
+  } catch (error) {
+    return json({ ok: false, error: publicMessage(error) }, { status: 400 });
+  }
+}
 
 const server = Bun.serve({
   hostname: HOST,
   port: PORT,
-  maxRequestBodySize: 1024 * 1024,
+  maxRequestBodySize: 16 * 1024,
   ...(tlsFiles
     ? {
         tls: {
@@ -623,21 +731,16 @@ const server = Bun.serve({
     const directAddress = bunServer.requestIP(req)?.address ?? '';
     const clientId = resolveCustodySessionClientId(req, directAddress);
 
+    const login = loginService(url, directAddress);
+    if (!login) return json({ error: 'BRIDGE_ORIGIN_UNAVAILABLE' }, { status: 403 });
+    const authResponse = await login.handle(req, clientId);
+    if (authResponse) return authResponse;
+
     if (pathname === '/') {
       return html(Bun.file(new URL('./index.html', staticDir)));
     }
 
-    if (pathname === '/app.js') {
-      return asset('./app.js');
-    }
-
-    if (pathname === '/withdrawal-preflight.js') {
-      return asset('./withdrawal-preflight.js');
-    }
-
-    if (pathname === '/styles.css') {
-      return asset('./styles.css');
-    }
+    if (/^\/[a-z]+(?:-[a-z]+)*\.(js|css)$/.test(pathname)) return asset('.' + pathname);
 
     if (pathname === '/favicon.ico') {
       return new Response(null, {
@@ -664,150 +767,49 @@ const server = Bun.serve({
         });
         return svg(markup);
       } catch (error) {
-        return json({ ok: false, error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+        return json({ ok: false, error: publicMessage(error) }, { status: 400 });
       }
     }
 
-    if (pathname === '/api/me') {
-      const resolved = ensureSession(req, clientId, { touch: false });
-      if (!resolved.ok) return json({ ok: false, error: resolved.code }, { status: resolved.status });
-      const { session, setCookie } = resolved;
-      return json(buildDashboardPayload(session), undefined, setCookie);
-    }
-
-    if (pathname === '/api/withdraw' && req.method === 'POST') {
-      const unsafeMutation = rejectUnsafeCustodyMutation(req, directAddress);
-      if (unsafeMutation) {
-        return json({ ok: false, error: unsafeMutation.code }, { status: unsafeMutation.status });
-      }
-      const resolved = ensureSession(req, clientId, { touch: true });
-      if (!resolved.ok) return json({ ok: false, error: resolved.code }, { status: resolved.status });
-      const { session, setCookie } = resolved;
+    if (req.method === 'GET' && pathname === '/api/health')
+      return json({
+        ok: true,
+        mode: config.mode,
+        custody: { entityId: CUSTODY_ENTITY_ID, connected: daemon.isConnected(), lastSyncOkAt: lastSyncOkAt || null },
+      });
+    if (req.method === 'GET' && pathname === '/api/markets') return json(bridge.catalog());
+    if (req.method === 'GET' && pathname === '/api/book') {
       try {
-        const body = await req.json() as {
-          targetEntityId?: string;
-          tokenId?: number;
-          amount?: string;
-        };
-        const targetEntityId = String(body.targetEntityId || '').trim().toLowerCase();
-        const rawTokenId = body.tokenId;
-        if (rawTokenId === undefined || rawTokenId === null) {
-          return json({ ok: false, error: 'tokenId is required' }, { status: 400 }, setCookie);
-        }
-        const tokenId = Number(rawTokenId);
-        const amount = String(body.amount || '').trim();
-        if (!/^0x[0-9a-f]{64}$/i.test(targetEntityId)) {
-          return json({ ok: false, error: 'targetEntityId must be a 32-byte entity id' }, { status: 400 }, setCookie);
-        }
-        if (!Number.isFinite(tokenId) || tokenId <= 0) {
-          return json({ ok: false, error: 'tokenId must be a positive integer' }, { status: 400 }, setCookie);
-        }
-        if (!amount) {
-          return json({ ok: false, error: 'amount is required' }, { status: 400 }, setCookie);
-        }
-
-        const amountMinor = parseTokenAmount(tokenId, amount);
-        if (amountMinor <= 0n) {
-          return json({ ok: false, error: 'amount must be positive' }, { status: 400 }, setCookie);
-        }
-        const currentBalanceMinor = store.getBalanceAmount(session.userId, tokenId);
-        if (currentBalanceMinor < amountMinor) {
-          return json({ ok: false, error: 'Insufficient custody balance' }, { status: 400 }, setCookie);
-        }
-
-        const routeQuote = await daemon.findRoutes({
-          sourceEntityId: CUSTODY_ENTITY_ID,
-          targetEntityId,
-          tokenId,
-          amount: amountMinor.toString(),
-        });
-        const selectedRoute = routeQuote.routes[0];
-        if (!selectedRoute) {
-          return json({ ok: false, error: `No route found from ${CUSTODY_ENTITY_ID} to ${targetEntityId}` }, { status: 502 }, setCookie);
-        }
-        const senderAmountMinor = BigInt(selectedRoute.senderAmount);
-        const feeMinor = BigInt(selectedRoute.totalFee);
-        if (senderAmountMinor <= 0n || senderAmountMinor < amountMinor) {
-          return json({ ok: false, error: 'Invalid route quote from daemon' }, { status: 502 }, setCookie);
-        }
-        if (currentBalanceMinor < senderAmountMinor) {
-          return json(
-            {
-              ok: false,
-              error: `Insufficient custody balance after fees: need ${formatAmount(tokenId, senderAmountMinor)} total`,
-            },
-            { status: 400 },
-            setCookie,
-          );
-        }
-
-        const withdrawalId = `wd_${compactUuid(crypto.randomUUID(), 20)}`;
-        const commandId = `custody:${withdrawalId}`;
-        const startedAtMs = Date.now();
-        const description = `custody-withdrawal:${withdrawalId} requested:${amountMinor.toString()} fee:${feeMinor.toString()}`;
-        const withdrawal = store.reserveWithdrawal({
-          id: withdrawalId,
-          userId: session.userId,
-          tokenId,
-          amountMinor: senderAmountMinor,
-          requestedAmountMinor: amountMinor,
-          feeMinor,
-          targetEntityId,
-          description,
-          routeJson: serializeTaggedJson(selectedRoute.path),
-          commandId,
-          createdAt: Date.now(),
-          startedAtMs,
-        });
-
-        try {
-          const queued = await submitWithdrawal(withdrawal);
-          return json(
-            {
-              ok: true,
-              withdrawalId,
-              hashlock: queued.hashlock,
-              route: queued.route,
-              senderAmount: senderAmountMinor.toString(),
-              senderAmountDisplay: formatAmount(tokenId, senderAmountMinor),
-              feeAmount: feeMinor.toString(),
-              feeAmountDisplay: formatAmount(tokenId, feeMinor),
-              dashboard: buildDashboardPayload(session),
-            },
-            undefined,
-            setCookie,
-          );
-        } catch (error) {
-          const terminal = isTerminalSubmissionRejection(error);
-          if (terminal) {
-            recordTerminalSubmissionRejection(withdrawalId, error);
-          } else {
-            scheduleSubmittingResume(1_000);
-          }
-          return json(
-            {
-              ok: false,
-              pending: !terminal,
-              withdrawalId,
-              error: error instanceof Error ? error.message : String(error),
-              dashboard: buildDashboardPayload(session),
-            },
-            { status: terminal ? 400 : 202 },
-            setCookie,
-          );
-        }
+        return json(bridge.exchange.book(url.searchParams.get('market') ?? ''));
       } catch (error) {
-        return json({ ok: false, error: error instanceof Error ? error.message : String(error) }, { status: 400 }, setCookie);
+        return json({ error: publicMessage(error) }, { status: 400 });
       }
     }
 
-    return new Response('Not found', { status: 404 });
+    const session = login.session(req);
+    if (req.method === 'GET' && pathname === '/api/session' && !session) return json(null);
+    if (!session || !store.runtimeId(session.userId)) return json({ error: 'LOGIN_REQUIRED' }, { status: 401 });
+    if (req.method === 'GET' && (pathname === '/api/me' || pathname === '/api/session'))
+      return json(buildDashboardPayload(session));
+    if (req.method !== 'POST') return json({ error: 'NOT_FOUND' }, { status: 404 });
+    const unsafeMutation = rejectUnsafeCustodyMutation(req, directAddress);
+    if (unsafeMutation) return json({ ok: false, error: unsafeMutation.code }, { status: unsafeMutation.status });
+
+    if (pathname === '/api/withdraw' || pathname === '/api/withdraw/quote')
+      return submitOrQuote(req, session, pathname === '/api/withdraw/quote');
+
+    try {
+      return json(await bridge.post(pathname, session.userId, req));
+    } catch (error) {
+      return json({ ok: false, error: publicMessage(error) }, { status: 400 });
+    }
   },
 });
 
 const shutdown = async (): Promise<void> => {
   if (syncTimer) clearTimeout(syncTimer);
   if (resumeTimer) clearTimeout(resumeTimer);
+  if (networkTimer) clearInterval(networkTimer);
   await daemon.close();
   store.close();
   server.stop(true);
@@ -815,9 +817,14 @@ const shutdown = async (): Promise<void> => {
 
 const managedParentPid = process.env['XLN_MANAGED_PARENT_PID'];
 const stopParentWatch = managedParentPid
-  ? startParentLivenessWatch('custody-service', managedParentPid, () => {
-      process.kill(process.pid, 'SIGTERM');
-    }, 250)
+  ? startParentLivenessWatch(
+      'custody-service',
+      managedParentPid,
+      () => {
+        process.kill(process.pid, 'SIGTERM');
+      },
+      250,
+    )
   : () => {};
 
 process.on('SIGINT', () => {
@@ -830,5 +837,4 @@ process.on('SIGTERM', () => {
 });
 
 console.log(`[custody] listening on ${tlsFiles ? 'https' : 'http'}://${HOST}:${PORT}`);
-console.log(`[custody] daemon ws: ${DAEMON_WS_URL}`);
-console.log(`[custody] custody entity: ${CUSTODY_ENTITY_ID}`);
+console.log('[custody] bridge mode', config.mode);
