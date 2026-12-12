@@ -5,6 +5,7 @@ import type { PaymentDeliveryMode } from '@xln/core/node/api/public/runtime-modu
 import type { RuntimeAdapterPaymentRoutesResponse, RuntimeAdapterSendResult } from '@xln/core/node/api/runtime-adapter/types';
 import { buildPaymentRuntimeInput, type PaymentRouteQuote } from '@xln/core/node/api/payments/command';
 import { requireAdapter } from '../adapter';
+import { routeKey, routeTimings } from './route-timings';
 
 export type { PaymentRouteQuote };
 
@@ -23,7 +24,6 @@ export const DELIVERY_OPTIONS: readonly DeliveryOption[] = [
 	{ value: 'trusted', label: 'Trusted', description: 'Trusts the selected hub' },
 ];
 
-const MAX_ROUTES = 100;
 const ENTITY_ID_RE = /^0x[0-9a-f]{64}$/;
 
 export const isEntityId = (value: string): boolean => ENTITY_ID_RE.test(value.trim().toLowerCase());
@@ -59,16 +59,15 @@ export async function quotePaymentRoutes(input: {
 		senderAmount: BigInt(route.senderAmount),
 		recipientAmount: BigInt(route.recipientAmount),
 	}));
-	return sortRoutes(quotes).slice(0, MAX_ROUTES);
+	return sortRoutes(quotes);
 }
 
-/** Cheapest first, then fewest hops, then smallest debit. Mirrors PaymentPanel.sortRoutesList. */
+/** Cold start uses cost and stable path identity. Hop count is not a timing signal. */
 export function sortRoutes(routes: readonly PaymentRouteQuote[]): PaymentRouteQuote[] {
 	return [...routes].sort((a, b) => {
 		if (a.totalFee !== b.totalFee) return a.totalFee < b.totalFee ? -1 : 1;
-		if (a.hops.length !== b.hops.length) return a.hops.length - b.hops.length;
-		if (a.senderAmount !== b.senderAmount) return a.senderAmount < b.senderAmount ? -1 : 1;
-		return a.path.length - b.path.length;
+		const left = routeKey(a), right = routeKey(b);
+		return left === right ? 0 : left < right ? -1 : 1;
 	});
 }
 
@@ -98,15 +97,28 @@ export async function submitPayment(input: {
 	tokenId: number;
 	deliveryMode: PaymentDeliveryMode;
 	description: string;
+	network?: string;
 	route: PaymentRouteQuote;
 }): Promise<RuntimeAdapterSendResult> {
 	const runtimeInput = buildPaymentRuntimeInput(input);
+	const adapter = requireAdapter();
 	const firstHop = input.route.path[1] ?? input.targetEntityId;
 	const key = paymentSubmissionKey(input.entityId, firstHop, input.tokenId, input.route.recipientAmount.toString());
 	const submissionId = useReceipts.getState().markSubmitted(key);
+	const dropTiming = input.deliveryMode === 'instant' && input.network
+		? routeTimings.begin({
+			runtimeId: adapter.runtimeId,
+			network: input.network,
+			tokenId: input.tokenId,
+			route: input.route,
+			description: input.description,
+			height: adapter.currentHeight,
+		})
+		: null;
 	try {
-		return await sendRuntimeInput(runtimeInput);
+		return await sendRuntimeInput(runtimeInput, { expectedAdapter: adapter });
 	} catch (error) {
+		dropTiming?.();
 		useReceipts.getState().clearSubmitted(key, submissionId);
 		throw error;
 	}

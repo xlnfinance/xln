@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolvePayRecipient, invoiceNote, assertInvoiceJurisdiction } from './pay-intent';
 import { fixedCheckout, invoiceRoutes, routeKey, routeSelection } from './invoice-checkout';
+import { PaymentRoutes, useRouteTimings } from './PaymentRoutes';
 import { normalizeXlnHandle, resolveXlnHandle, type HandleResolution } from '../runtime/handles';
 import { HOME, PageHead } from '../components/PageHead';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -274,11 +275,13 @@ export function Pay() {
 	}, [self, target, validTarget, parsedAmount, tokenId, capacityVersion, invoice]);
 
 	const eligible = useMemo(() => routes ? eligibleRoutes(routes, deliveryMode) : [], [routes, deliveryMode]);
-	const usable = useMemo(() => invoice ? invoiceRoutes(eligible, capacity) : eligible, [invoice, eligible, capacity]);
+	const timings = useRouteTimings(eligible, deliveryMode === 'instant' ? invoiceIdentity : '', tokenId);
+	const usable = useMemo(() => invoiceRoutes(eligible, capacity, timings), [eligible, capacity, timings]);
 	const { selected, manualUnavailable } = routeSelection(usable, manualPath);
 	// Keep an indicative debit for top-up if every route lacks capacity.
 	const chosen = selected ?? usable[0] ?? eligible[0] ?? null;
 	const chosenPath = chosen && routeKey(chosen);
+	const timing = selected && timings.get(routeKey(selected));
 	const modeError = routeModeError(chosen, deliveryMode);
 	const firstHop = chosen?.path[1] ?? null;
 	const hopAccount = firstHop ? (wallet.accounts.find(account => account.counterpartyId === firstHop) ?? null) : null;
@@ -308,6 +311,7 @@ export function Pay() {
 			await submitPayment({
 				entityId: self,
 				signerId: wallet.signerId,
+				network: invoiceIdentity,
 				targetEntityId: target,
 				tokenId,
 				deliveryMode,
@@ -559,7 +563,8 @@ export function Pay() {
 					)}
 
 					{chosen && (
-						<div className="card tight" data-testid="pay-quote" data-route-path={chosen.path.join(',')} data-sender-amount={chosen.senderAmount.toString()} data-recipient-amount={chosen.recipientAmount.toString()} data-fee-amount={chosen.totalFee.toString()}>
+						<div className="card tight" data-testid="pay-quote" data-route-path={chosen.path.join(',')}
+							data-latency-ms={timing?.ms ?? ''} data-latency-samples={timing?.samples ?? 0} data-sender-amount={chosen.senderAmount.toString()} data-recipient-amount={chosen.recipientAmount.toString()} data-fee-amount={chosen.totalFee.toString()}>
 							{hopToken ? (
 								<p className="note mobile-only" style={{ margin: '0 0 8px' }}>
 									{hopToken.signed >= chosen.senderAmount
@@ -623,46 +628,19 @@ export function Pay() {
 									))}
 								</div>
 							)}
-							{invoice && usable.length > 0 && (
-								<div className="kv">
-									<span className="k">Route selection</span>
-									{manualPath ? (
-										<button className="btn quiet sm" type="button" onClick={() => setManualPath(null)} data-testid="pay-route-auto">
-											Use automatic
-										</button>
-									) : (
-										<span className="v" data-testid="pay-route-auto" title="Fewest hops, then lowest fee">
-											Auto · {chosen.path.length === 2 ? '1 hop' : `${chosen.path.length - 1} hops`}
-										</span>
-									)}
-								</div>
-							)}
-							{manualUnavailable && (
-								<p className="note" role="alert">Your selected route is unavailable. Review the new quote and select another route.</p>
-							)}
-							{(usable.length > 1 || manualUnavailable) && (
-								<details className="stack" style={{ gap: 6, padding: '8px 0 10px' }}>
-									<summary className="caps" style={{ cursor: 'pointer' }}>
-										{manualUnavailable ? 'Choose a route' : `${usable.length - 1} other ${usable.length === 2 ? 'route' : 'routes'}`}
-									</summary>
-									{usable.map((route, index) => (
-										<button key={routeKey(route)} data-testid={`pay-route-${index}`} data-route-path={routeKey(route)} type="button" aria-pressed={route === selected} className={`route-card${route === selected ? ' active' : ''}`} onClick={() => setManualPath(routeKey(route))}>
-											<span className="hops" style={{ justifyContent: 'flex-start' }}>
-												{route.path.map((hop, hopIndex) => (
-													<span key={`${hop}-${hopIndex}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-														{hopIndex > 0 ? <Icon name="arrow" size={12} /> : null}
-														<span className={`hop${hop === self ? ' me' : ''}`}>{nameOf(hop)}</span>
-													</span>
-												))}
-											</span>
-											<span className="meta">
-												<span>Fee {formatAmount(route.totalFee, meta.decimals, meta.decimals)}</span>
-												<span>You send {formatMoney(route.senderAmount, meta.decimals)}</span>
-											</span>
-										</button>
-									))}
-								</details>
-							)}
+							<PaymentRoutes
+								routes={usable}
+								timings={timings}
+								selected={selected}
+								manual={Boolean(manualPath)}
+								manualUnavailable={manualUnavailable}
+								onSelect={setManualPath}
+								decimals={meta.decimals}
+								self={self}
+								nameOf={nameOf}
+								instant={deliveryMode === 'instant'}
+								sending={sending}
+							/>
 						</div>
 					)}
 					{modeError && <p style={{ color: 'var(--dispute)', fontSize: 12.5 }}>{modeError}</p>}

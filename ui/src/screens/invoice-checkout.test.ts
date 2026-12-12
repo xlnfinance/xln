@@ -70,7 +70,7 @@ test('locked checkout sends the exact seller and invoice reference in one HTLC',
   ]);
 });
 
-test('invoice routes require spendable first-hop capacity including fees and prefer fewer hops', () => {
+test('without confirmed history route selection uses fees with no hop-count preference', () => {
   const cheapest = quote([bob, alice], 0n);
   const short = quote([alice], 7n);
   const direct = quote([], 0n);
@@ -78,7 +78,7 @@ test('invoice routes require spendable first-hop capacity including fees and pre
     [bob, 1_250_000n],
     [alice, 1_250_007n],
   ]);
-  expect(invoiceRoutes([cheapest, short, direct], available)).toEqual([short, cheapest]);
+  expect(invoiceRoutes([cheapest, short, direct], available)).toEqual([cheapest, short]);
   available.set(alice, 1_250_006n);
   expect(invoiceRoutes([short, cheapest], available)).toEqual([cheapest]);
   available.set(shop, 1_250_000n);
@@ -86,7 +86,7 @@ test('invoice routes require spendable first-hop capacity including fees and pre
   expect(invoiceRoutes([direct], new Map())).toEqual([]);
 });
 
-test('equal-hop estimates sort by fee and stable path, keeping a manually selected path or blocking payment', () => {
+test('unknown timings use a stable fee order and never replace an unavailable manual selection', () => {
   const a = quote([alice], 5n),
     b = quote([bob], 5n);
   const budget = new Map([
@@ -100,4 +100,33 @@ test('equal-hop estimates sort by fee and stable path, keeping a manually select
   expect(routeSelection(latest, routeKey(a)).selected).toBe(a);
   expect(routeSelection([revised], routeKey(a))).toEqual({ selected: undefined, manualUnavailable: true });
   expect(routeSelection([revised], null)).toEqual({ selected: revised, manualUnavailable: false });
+});
+
+test('a measured, longer and more expensive path wins only while it is funded including fees', () => {
+  const direct = quote([], 0n);
+  const fast = quote([alice, bob], 7n);
+  const unknown = quote([bob], 0n);
+  const timings = new Map([
+    [routeKey(direct), { ms: 920, samples: 7, expiresAt: 5000 }],
+    [routeKey(fast), { ms: 93, samples: 4, expiresAt: 5000 }],
+  ]);
+  const available = new Map([[shop, 1_250_000n], [alice, 1_250_007n], [bob, 1_250_000n]]);
+  const ranked = invoiceRoutes([direct, unknown, fast], available, timings);
+  expect(ranked).toEqual([fast, direct, unknown]);
+  expect(routeSelection(ranked, null).selected).toBe(fast);
+  expect(routeSelection(ranked, routeKey(direct)).selected).toBe(direct);
+  expect(routeSelection(ranked, routeKey(unknown)).selected).toBe(unknown);
+  available.set(alice, 1_250_006n);
+  const underfunded = invoiceRoutes(ranked, available, timings);
+  expect(underfunded).toEqual([direct, unknown]);
+  expect(routeSelection(underfunded, routeKey(fast))).toEqual({ selected: undefined, manualUnavailable: true });
+});
+
+test('a timing tie breaks on fee, never the number of relays', () => {
+  const shorter = quote([alice], 9n);
+  const cheaper = quote([bob, alice], 1n);
+  const both = { ms: 220, samples: 3, expiresAt: 5000 };
+  const times = new Map([[routeKey(shorter), both], [routeKey(cheaper), both]]);
+  const capacity = new Map([[alice, 2_000_000n], [bob, 2_000_000n]]);
+  expect(invoiceRoutes([shorter, cheaper], capacity, times)).toEqual([cheaper, shorter]);
 });

@@ -1,7 +1,12 @@
 import { test, expect, type Page } from '../../global-setup.mts';
 import { API_BASE_URL, ensureE2EBaseline } from '../../utils/e2e-baseline';
 import { connectRuntimeToHub } from '../../utils/e2e-connect';
-import { prepareUiPayment } from '../../utils/runtime/e2e-pay-ui';
+import {
+  prepareUiPayment,
+  openPayWorkspace,
+  fillUiPaymentIntent,
+  chooseVisibleRoute,
+} from '../../utils/runtime/e2e-pay-ui';
 import { closeRuntimeContext } from '../../utils/runtime/e2e-runtime-shutdown.mts';
 import { getPersistedReceiptCursor, waitForPersistedFrameEventMatch } from '../../utils/e2e-runtime-receipts';
 import { openHubWallet, reopenHubWallet } from '../../utils/bridge/three-hub-wallet';
@@ -156,6 +161,7 @@ test(
       await expectDeliveryDrained(page, expect);
       await expectDeliveryDrained(recipient, expect);
       await balances();
+      await compareRealSettlements(page, recipient, path, principal, info);
       await info.attach('confirmed-three-hub-path', {
         body: safeStringify({ route, before, after, hashlock: receipt.data?.['hashlock'] }),
         contentType: 'application/json',
@@ -165,3 +171,88 @@ test(
     }
   },
 );
+
+// Use real settled transfers on each path, then let the next quote choose.
+// Neither the measurements nor the ranking are injected by this test.
+async function compareRealSettlements(
+  page: Page,
+  recipient: Page,
+  path: string[],
+  amount: bigint,
+  info: import('@playwright/test').TestInfo,
+) {
+  const [sender, h1, , h3, receiver] = path as [string, string, string, string, string];
+  const shortcut = [sender, h1, h3, receiver];
+  const paths = [path, shortcut];
+  const history: { path: string; ms: number; samples: number }[][] = [];
+  const expected = [1, 0];
+  const quote = page.getByTestId('pay-quote');
+  const card = (ids: string[]) => quote.locator('.route-card[data-route-path="' + ids.join(',') + '"]');
+  const begin = async () => {
+    await openPayWorkspace(page);
+    await fillUiPaymentIntent(page, receiver, amount, 1);
+    await expect(quote).toHaveAttribute('data-recipient-amount', amount.toString());
+    await expect(page.getByTestId('pay-route-auto')).toHaveText('Auto · Fastest measured', { timeout: 10000 });
+    const round = [];
+    for (const [i, ids] of paths.entries()) {
+      const row = card(ids);
+      await expect(row).toHaveAttribute('data-latency-samples', String(expected[i]), { timeout: 15000 });
+      const ms = Number(await row.getAttribute('data-latency-ms'));
+      if (expected[i]) expect(ms).toBeGreaterThan(0);
+      round.push({ path: ids === path ? 'H1 H2 H3' : 'H1 H3', ms, samples: expected[i]! });
+    }
+    history.push(round);
+    const fastest = Math.min(...round.filter(t => t.samples).map(t => t.ms));
+    await expect(quote).toHaveAttribute('data-latency-ms', String(fastest));
+    const key = await quote.getAttribute('data-route-path');
+    const winner = paths.findIndex(ids => ids.join(',') === key);
+    expect(round[winner]?.ms).toBe(fastest);
+    return winner;
+  };
+  const pay = async (index: number) => {
+    const before = await readAccount(page, h1);
+    const received = await readAccount(recipient, h3);
+    const debit = BigInt((await quote.getAttribute('data-sender-amount'))!);
+    const cursor = await getPersistedReceiptCursor(page);
+    await page.getByTestId('pay-submit').click();
+    await waitForPersistedFrameEventMatch(page, {
+      cursor,
+      eventName: 'HtlcFinalized',
+      entityId: sender,
+      timeoutMs: 30000,
+    });
+    await expect(async () => {
+      const after = await readAccount(page, h1),
+        credited = await readAccount(recipient, h3);
+      expect(BigInt(before.usdc) - BigInt(after.usdc)).toBe(debit);
+      expect(BigInt(credited.usdc) - BigInt(received.usdc)).toBe(amount);
+      expect(credited.pending || after.pending).toBe(false);
+    }).toPass({ timeout: 30000 });
+    expected[index] = expected[index]! + 1;
+  };
+  for (const index of [1, 0, 1, 0, 1]) {
+    await begin();
+    await chooseVisibleRoute(page, paths[index]!);
+    await pay(index);
+  }
+  const winner = await begin();
+  await page.getByTestId('pay-route-options').click();
+  await info.attach('fastest-route-wallet', {
+    body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
+    contentType: 'image/png',
+  });
+  await page.getByTestId('pay-route-options').click();
+  await pay(winner);
+  await expectDeliveryDrained(page, expect);
+  await expectDeliveryDrained(recipient, expect);
+  await info.attach('observed-route-latency', {
+    body: JSON.stringify({
+      unit: 'ms',
+      principal: amount.toString(),
+      history,
+      winner: history.at(-1)![winner],
+      automaticSettled: true,
+    }),
+    contentType: 'application/json',
+  });
+}

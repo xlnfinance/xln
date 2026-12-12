@@ -51,7 +51,7 @@ export async function chooseVisibleRoute(page: Page, routeEntityIds: string[]): 
     // An omitted route must not silently choose among several quotes.
     await expect(routes).toHaveCount(0);
   } else if ((await quote.getAttribute('data-route-path')) !== expected) {
-    await quote.locator('summary').click();
+    await quote.getByTestId('pay-route-options').click();
     const route = quote.locator(`.route-card[data-route-path="${expected}"]`);
     await expect(route).toBeVisible();
     await route.click();

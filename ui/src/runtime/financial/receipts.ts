@@ -1,5 +1,6 @@
 import { observeTourPayment } from '../../tour/observations';
 import { useReceipts } from './receipt-state';
+import { routeTimings } from './route-timings';
 import type { RuntimeAdapterFrameReceiptResponse } from '@xln/core/node/api/runtime-adapter/types';
 import {
 	createPaymentTerminalMonitor,
@@ -36,9 +37,12 @@ async function readReceipts(request: PaymentTerminalReadRequest): Promise<Paymen
 		eventNames: [...PAYMENT_TERMINAL_EVENT_NAMES, 'HtlcInitiated'],
 	});
 	for (const receipt of response.receipts) for (const log of receipt.logs) {
-		if (log.message === 'HtlcInitiated' && log.data) observeTourPayment({
-			runtimeId: request.runtimeId, height: receipt.height, name: 'HtlcInitiated', data: log.data,
-		});
+		if (log.message === 'HtlcInitiated' && log.data) {
+			routeTimings.initiated(request.runtimeId, receipt.height, log.data);
+			observeTourPayment({
+				runtimeId: request.runtimeId, height: receipt.height, name: 'HtlcInitiated', data: log.data,
+			});
+		}
 	}
 	return { scannedThroughHeight: response.toHeight, receipts: response.receipts };
 }
@@ -51,6 +55,7 @@ export function startPaymentTerminal(): () => void {
 	const monitor = createPaymentTerminalMonitor({
 		readPage: readReceipts,
 		onEvent: event => {
+			routeTimings.terminal(event);
 			observeTourPayment(event);
 			if (event.name === 'HtlcFailed') {
 				const reason = String(event.data['reason'] || event.data['error'] || '').trim();
