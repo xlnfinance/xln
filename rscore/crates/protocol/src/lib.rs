@@ -4,6 +4,7 @@
 
 mod consensus_msgpack;
 mod flat;
+#[path = "wire/hex.rs"]
 pub mod hex_util;
 pub mod msgpack_wire;
 mod persistent;
