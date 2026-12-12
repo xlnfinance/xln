@@ -27,6 +27,7 @@ const syncEntityNonce = (state: EntityState, nonce: number): void => {
 
 const handleNonPendingBatch = (
   state: EntityState,
+  batchState: NonNullable<EntityState['jBatchState']>,
   sentBatch: NonNullable<EntityState['jBatchState']>['sentBatch'],
   nonce: number,
   eventBatchHash: string,
@@ -46,7 +47,7 @@ const handleNonPendingBatch = (
     `J_BATCH_NONCE_CONSUMED_BY_DIFFERENT_HASH:${eventBatchHash}:` +
     `pending=${pendingHash}:pendingNonce=${sentBatch.entityNonce}:finalizedNonce=${nonce}`;
   sentBatch.terminalFailure = { message: failureMessage, failedAt: state.timestamp };
-  state.jBatchState!.status = 'failed';
+  batchState.status = 'failed';
   jEventBatchLog.error('pending_batch_nonce_consumed', {
     nonce,
     batchHash: eventBatchHash,
@@ -62,19 +63,20 @@ const handleNonPendingBatch = (
 
 const finalizePendingBatch = (
   state: EntityState,
+  batchState: NonNullable<EntityState['jBatchState']>,
   nonce: number,
   outputs: EntityInput[],
 ): void => {
-  delete state.jBatchState!.sentBatch;
-  state.jBatchState!.status = hasJBatchWork(state.jBatchState!) ? 'accumulating' : 'empty';
+  delete batchState.sentBatch;
+  batchState.status = hasJBatchWork(batchState) ? 'accumulating' : 'empty';
   syncEntityNonce(state, nonce);
   // After finalize leaves sentBatch, queue any Target reveals that waited.
   const flushed = flushDeferredHashLadderReveals(state);
   if (flushed > 0) {
-    state.jBatchState!.status = 'accumulating';
-    state.jBatchState!.autoBroadcastDraft = true;
+    batchState.status = 'accumulating';
+    batchState.autoBroadcastDraft = true;
   }
-  if (!state.jBatchState!.autoBroadcastDraft || !hasJBatchWork(state.jBatchState!)) return;
+  if (!batchState.autoBroadcastDraft || !hasJBatchWork(batchState)) return;
   const signerId = state.config.validators[0];
   if (!signerId) throw new Error('J_BATCH_AUTO_BROADCAST_SIGNER_MISSING');
   outputs.push({
@@ -112,8 +114,8 @@ export async function applyHankoBatchProcessedEvent(opts: {
   // to build a local batch, so lazy batch initialization must not discard
   // those nonces. Otherwise the first later rebalance restarts at nonce 1 and
   // can never pass Depository's strictly sequential nonce check.
-  newState.jBatchState ??= initJBatch();
-  const sentBatch = newState.jBatchState?.sentBatch;
+  const batchState = (newState.jBatchState ??= initJBatch());
+  const sentBatch = batchState.sentBatch;
   const matchesPending = !!sentBatch &&
     sentBatch.entityNonce === nonce &&
     normalizeBatchHash(sentBatch.batchHash, 'PENDING_BATCH_HASH') === eventBatchHash;
@@ -127,12 +129,13 @@ export async function applyHankoBatchProcessedEvent(opts: {
   // Preserve that payload for forensic/operator review, but quarantine it so
   // validator-local retry machinery cannot keep submitting an impossible tx.
   if (!matchesPending) {
-    handleNonPendingBatch(newState, sentBatch, nonce, eventBatchHash);
+    handleNonPendingBatch(newState, batchState, sentBatch, nonce, eventBatchHash);
     return;
   }
 
   finalizePendingBatch(
     newState,
+    batchState,
     nonce,
     outputs,
   );

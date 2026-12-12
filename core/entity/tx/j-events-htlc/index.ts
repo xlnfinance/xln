@@ -179,26 +179,28 @@ const stashPendingRegistryReveal = (
   const normalizedCounterparty = String(counterpartyEntity).toLowerCase();
   let matchedRoutes = 0;
   const routes = state.crossJurisdictionSwaps;
-  for (const found of routes?.values?.() ?? []) {
-    const rolePull = found.sourcePull;
-    if (!pullMatchesLadder(rolePull, ladderHash)) continue;
-    if (counterpartyForRouteLeg(state, found, false) !== normalizedCounterparty) continue;
-    matchedRoutes += 1;
-    const route = getEntityCollectionValueForWrite(routes!, found.orderId);
-    if (!route) {
-      throw new Error(`J_HASH_LADDER_ROUTE_FORK_MISSING:${found.orderId}`);
+  if (routes) {
+    for (const found of routes.values()) {
+      const rolePull = found.sourcePull;
+      if (!pullMatchesLadder(rolePull, ladderHash)) continue;
+      if (counterpartyForRouteLeg(state, found, false) !== normalizedCounterparty) continue;
+      matchedRoutes += 1;
+      const route = getEntityCollectionValueForWrite(routes, found.orderId);
+      if (!route) {
+        throw new Error(`J_HASH_LADDER_ROUTE_FORK_MISSING:${found.orderId}`);
+      }
+      const pending = {
+        fillRatio: decoded.fillRatio,
+        fullSecret: decoded.fullSecret ?? ZERO_BYTES32,
+        reveals: decoded.reveals ?? [ZERO_BYTES32, ZERO_BYTES32, ZERO_BYTES32, ZERO_BYTES32],
+      };
+      if (!route.pendingSourceRegistryReveal) {
+        // Never replace source evidence: a second witness can be combined with
+        // the first. The first queued source reveal is the only one publishable.
+        route.pendingSourceRegistryReveal = pending;
+      }
+      route.updatedAt = Number(state.timestamp || route.updatedAt || 0);
     }
-    const pending = {
-      fillRatio: decoded.fillRatio,
-      fullSecret: decoded.fullSecret ?? ZERO_BYTES32,
-      reveals: decoded.reveals ?? [ZERO_BYTES32, ZERO_BYTES32, ZERO_BYTES32, ZERO_BYTES32],
-    };
-    if (!route.pendingSourceRegistryReveal) {
-      // Never replace source evidence: a second witness can be combined with
-      // the first. The first queued source reveal is the only one publishable.
-      route.pendingSourceRegistryReveal = pending;
-    }
-    route.updatedAt = Number(state.timestamp || route.updatedAt || 0);
   }
   if (matchedRoutes === 0) {
     throw new Error(
@@ -441,7 +443,9 @@ export const queueSourceHubClaimRegistrationsForAccount = (
 ): SourceHubClaimRegistration[] => {
   const self = String(state.entityId).toLowerCase();
   const counterparty = counterpartyId.toLowerCase();
-  const routeIds = Array.from(state.crossJurisdictionSwaps?.values?.() ?? [])
+  const routes = state.crossJurisdictionSwaps;
+  if (!routes) return [];
+  const routeIds = Array.from(routes.values())
     .filter(route => (
       !isCrossJurisdictionTerminalStatus(route.status)
       && Boolean(route.sourcePull)
@@ -452,10 +456,10 @@ export const queueSourceHubClaimRegistrationsForAccount = (
     .sort(compareStableText);
   const claims: SourceHubClaimRegistration[] = [];
   for (const routeId of routeIds) {
-    const route = state.crossJurisdictionSwaps!.get(routeId)!;
-    if (!findExactSignedProofBodyPull(
+    const route = routes.get(routeId);
+    if (!route?.sourcePull || !findExactSignedProofBodyPull(
       signedProofbody,
-      route.sourcePull!,
+      route.sourcePull,
       false,
       canonicalClauseEvaluatorAddress,
     )) continue;
@@ -565,14 +569,18 @@ export function queueCrossJurisdictionRevealPorts(
   return batches.size;
 }
 
+type TargetRecoveryRoute = CrossJurisdictionSwapRoute & {
+  targetPull: NonNullable<CrossJurisdictionSwapRoute['targetPull']>;
+};
+
 function findCrossJurisdictionRoutesForTargetDispute(
   state: EntityState,
   counterpartyId: string,
-): CrossJurisdictionSwapRoute[] {
+): TargetRecoveryRoute[] {
   const self = String(state.entityId || '').toLowerCase();
   const counterparty = String(counterpartyId || '').toLowerCase();
   return Array.from(state.crossJurisdictionSwaps?.values() ?? [])
-    .filter((route) =>
+    .filter((route): route is TargetRecoveryRoute =>
       String(route.target.counterpartyEntityId || '').toLowerCase() === self &&
       String(route.target.entityId || '').toLowerCase() === counterparty &&
       Boolean(route.targetPull) &&
@@ -620,13 +628,13 @@ const selectTargetRecoveryRoutes = (
   state: EntityState,
   account: AccountReplica,
   counterpartyId: string,
-): { routes: CrossJurisdictionSwapRoute[]; frozenPullIds: string[] } => {
+): { routes: TargetRecoveryRoute[]; frozenPullIds: string[] } => {
   const candidates = findCrossJurisdictionRoutesForTargetDispute(state, counterpartyId);
   if (candidates.length === 0) return { routes: [], frozenPullIds: [] };
   const frozenPullIds = targetUserFrozenPullIds(state, account);
   const frozenSet = new Set(frozenPullIds);
   const routes = candidates
-    .filter((route) => frozenSet.has(route.targetPull!.pullId));
+    .filter((route) => frozenSet.has(route.targetPull.pullId));
   return { routes, frozenPullIds };
 };
 
@@ -641,8 +649,9 @@ export function planCrossJurisdictionTargetRecovery(
     account,
     counterpartyId,
   );
-  if (routes.length === 0) return null;
-  const requiredSet = new Set(routes.map((route) => route.targetPull!.pullId));
+  const [firstRoute] = routes;
+  if (!firstRoute) return null;
+  const requiredSet = new Set(routes.map((route) => route.targetPull.pullId));
   const resultsByPullId: Record<string, string> = {};
   for (const [pullId, result] of Object.entries(suppliedResults)) {
     if (!requiredSet.has(pullId)) {
@@ -658,7 +667,7 @@ export function planCrossJurisdictionTargetRecovery(
   // deadline. Target writes remain durable even when late, but settle as zero.
   // No sealed pull.revealedUntilTimestamp market gate.
   return {
-    representativeRouteId: routes[0]!.orderId,
+    representativeRouteId: firstRoute.orderId,
     recovery: {
       requiredPullIds: frozenPullIds.filter((pullId) => requiredSet.has(pullId)),
       resultsByPullId,
@@ -825,7 +834,7 @@ export function refreshCrossJurisdictionTargetRecovery(
     account,
     counterpartyId,
   );
-  const required = new Set(routes.map((route) => route.targetPull!.pullId));
+  const required = new Set(routes.map((route) => route.targetPull.pullId));
   const retainedResults = Object.fromEntries(
     Object.entries(current.resultsByPullId)
       .filter(([pullId]) => required.has(pullId)),

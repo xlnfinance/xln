@@ -137,6 +137,14 @@ export const assertJImportResultRuntimeTxAuthorized = (
   throw new Error('J_IMPORT_RESULT_EXTERNAL_INGRESS_REJECTED');
 };
 
+const requireNormalizedContracts = (
+  contracts: JurisdictionImportRequest['contracts'],
+): JurisdictionImportResult['contracts'] => {
+  const normalized = normalizeJurisdictionImportContracts(contracts, true);
+  if (!normalized) throw new Error('IMPORT_J_RPC_CONTRACTS_REQUIRED');
+  return normalized;
+};
+
 const validateImportResult = (
   pending: PendingJurisdictionImport,
   raw: JurisdictionImportResult,
@@ -151,7 +159,7 @@ const validateImportResult = (
     safeStringify(raw.rpcs) !== safeStringify(request.rpcs) ||
     raw.blockTimeMs !== request.blockTimeMs
   ) throw new Error(`IMPORT_J_RESULT_INTENT_MISMATCH:${pending.importId}`);
-  const contracts = normalizeJurisdictionImportContracts(raw.contracts, true)!;
+  const contracts = requireNormalizedContracts(raw.contracts);
   if (request.contracts && safeStringify(contracts) !== safeStringify(request.contracts)) {
     throw new Error(`IMPORT_J_RESULT_CONTRACTS_MISMATCH:${pending.importId}`);
   }
@@ -253,9 +261,13 @@ export const applyCompleteImportJurisdiction = (
     });
   }
   if (result.browserVMState) env.browserVMState = structuredClone(result.browserVMState);
-  env.infrastructure!.pendingJurisdictionImports!.delete(result.importId);
-  if (env.infrastructure!.pendingJurisdictionImports!.size === 0) {
-    delete env.infrastructure!.pendingJurisdictionImports;
+  const infra = env.infrastructure;
+  const pendingImports = infra?.pendingJurisdictionImports;
+  if (infra && pendingImports) {
+    pendingImports.delete(result.importId);
+    if (pendingImports.size === 0) {
+      delete infra.pendingJurisdictionImports;
+    }
   }
   env.activeJurisdiction ||= result.name;
 };
@@ -286,7 +298,7 @@ const assertAdapterAddresses = (
   adapter: JAdapter,
   request: JurisdictionImportRequest,
 ): JurisdictionImportResult['contracts'] => {
-  const contracts = normalizeJurisdictionImportContracts(adapter.addresses, true)!;
+  const contracts = requireNormalizedContracts(adapter.addresses);
   if (request.contracts && safeStringify(contracts) !== safeStringify(request.contracts)) {
     throw new JurisdictionImportRejectedError('IMPORT_J_ADAPTER_CONTRACTS_MISMATCH', request.name);
   }
@@ -321,7 +333,7 @@ const buildJurisdictionImportAdapterConfig = (
 
   const rpcUrl = request.rpcs[0];
   if (!rpcUrl) throw new JurisdictionImportRejectedError('IMPORT_J_RPC_MISSING', request.name);
-  const contracts = normalizeJurisdictionImportContracts(request.contracts, true)!;
+  const contracts = requireNormalizedContracts(request.contracts);
   config.rpcUrl = rpcUrl;
   config.fromReplica = {
     name: request.name,

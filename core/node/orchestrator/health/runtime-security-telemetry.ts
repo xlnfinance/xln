@@ -67,15 +67,15 @@ export const parseRuntimeSecurityIncidentTelemetry = (
 const sameIncident = (
   left: RuntimeSecurityIncidentTelemetry | undefined,
   right: RuntimeSecurityIncidentTelemetry,
-): boolean => Boolean(left) &&
-  left!.code === right.code &&
-  left!.source === right.source &&
-  left!.severity === right.severity &&
-  left!.status === right.status &&
-  left!.firstSeenAt === right.firstSeenAt &&
-  left!.lastSeenAt === right.lastSeenAt &&
-  left!.resolvedAt === right.resolvedAt &&
-  left!.occurrences === right.occurrences;
+): boolean => left !== undefined &&
+  left.code === right.code &&
+  left.source === right.source &&
+  left.severity === right.severity &&
+  left.status === right.status &&
+  left.firstSeenAt === right.firstSeenAt &&
+  left.lastSeenAt === right.lastSeenAt &&
+  left.resolvedAt === right.resolvedAt &&
+  left.occurrences === right.occurrences;
 
 const runtimeSecurityIncidentFingerprint = (runtimeId: string, incidentId: string): string =>
   `runtime-security-${createHash('sha256').update(`${runtimeId}\0${incidentId}`).digest('hex').slice(0, 32)}`;
