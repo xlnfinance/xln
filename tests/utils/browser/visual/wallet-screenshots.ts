@@ -8,17 +8,21 @@ type Capture = (name: string, group: string, description: string) => Promise<voi
 async function openWallet(page: Page, base: string, hubIds: string[]): Promise<void> {
   await page.goto(`${base}/ui/`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('[data-testid="gate-stack"][data-state="online"]')).toBeVisible(READY);
-  await page.getByRole('button', { name: 'Open a test wallet', exact: true }).click();
+  const demo = page.getByTestId('gate-learn');
+  await expect(demo).toHaveAccessibleName('Create Demo Runtime', READY);
+  await demo.click(READY);
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('account-row').first()).toBeVisible(READY);
   await expect(
     page.getByTestId('unified-capacity-bar').locator('.unified-capacity-metric.right strong'),
   ).not.toHaveText('$0.00', READY);
-  const response = page.waitForResponse(
-    row => new URL(row.url()).pathname === '/api/faucet/offchain' && row.request().method() === 'POST',
-  );
-  await page.getByTestId('home-faucet').click();
-  const funding = await response;
+  const [funding] = await Promise.all([
+    page.waitForResponse(
+      row => new URL(row.url()).pathname === '/api/faucet/offchain' && row.request().method() === 'POST',
+      READY,
+    ),
+    page.getByTestId('home-faucet').click(READY),
+  ]);
   expect(funding.ok(), await funding.text()).toBe(true);
   await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', READY);
   await expect(page.getByTestId('token-net-USDC')).toHaveText('100.00', READY);
@@ -40,6 +44,9 @@ async function openWallet(page: Page, base: string, hubIds: string[]): Promise<v
 
 async function captureAccount(page: Page, hubId: string, snap: Capture): Promise<void> {
   await nav(page, 'home');
+  await expect(page.getByTestId('home-total')).toBeVisible(READY);
+  await expect(page.getByTestId('account-row')).toHaveCount(3, READY);
+  await expect(page.getByTestId('home-total')).toBeInViewport({ ratio: 1 });
   await snap('accounts', 'Accounts', 'Three hub accounts in the canonical wallet.');
   await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
   await expect(page.getByTestId('account-status')).toHaveText('Open', READY);
@@ -70,6 +77,7 @@ async function captureSwap(page: Page, snap: Capture): Promise<void> {
   await nav(page, 'home');
   await page.getByTestId('home-swap').click();
   await expect(page.getByTestId('swap-give')).toBeVisible(READY);
+  await expect(page.getByTestId('back')).toBeInViewport({ ratio: 1 });
   await page.locator('.chips').getByRole('button', { name: 'H1', exact: true }).click();
   await expectBook(page, 'H1');
   await snap('swap-base', 'Swap', 'Same-network ticket with live bid and ask depth from H1.');
@@ -113,6 +121,7 @@ async function captureActions(page: Page, snap: Capture): Promise<void> {
   await nav(page, 'home');
   await page.getByTestId('home-move').click();
   await expect(page.getByTestId('move-amount')).toBeVisible(READY);
+  await expect(page.getByTestId('back')).toBeInViewport({ ratio: 1 });
   await expect(page.getByTestId('move-now')).toBeVisible();
   await snap('accounts-move', 'On-chain Batch', 'Move between wallet, reserve and account; no transaction submitted.');
   await page.getByTestId('back').click();

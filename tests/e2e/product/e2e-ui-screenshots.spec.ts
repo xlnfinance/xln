@@ -97,8 +97,9 @@ async function captureOnboardingScreens(
   const platform = platformFromPrefix(prefix);
   await page.goto(`${APP_BASE_URL}/ui/`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('[data-testid="gate-stack"][data-state="online"]')).toBeVisible({ timeout: 30_000 });
-  const openTestWallet = page.getByRole('button', { name: 'Open a test wallet', exact: true });
+  const openTestWallet = page.getByTestId('gate-learn');
   await expect(openTestWallet).toBeVisible({ timeout: 30_000 });
+  await expect(openTestWallet).toHaveAccessibleName('Create Demo Runtime');
   await captureUxPage(page, output, `${prefix}-onboarding-start.png`, {
     title: `${prefix} wallet onboarding`,
     group: 'Onboarding',
@@ -110,13 +111,18 @@ async function captureOnboardingScreens(
 
   // The current wallet opens one discovered account. Additional credit and
   // collateral policy require explicit user intent in the real Account sheet.
-  await openTestWallet.click();
+  await openTestWallet.click({ timeout: 30_000 });
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('account-row')).toHaveCount(1, { timeout: 20_000 });
   await page.getByTestId('home-open-account').click();
   const sheet = page.getByRole('dialog', { name: 'Open account', exact: true });
   await expect(sheet).toBeVisible({ timeout: 20_000 });
-  await sheet.locator('button.picker-option').first().click();
+  const hub = sheet
+    .locator('button.picker-option')
+    .filter({ has: page.locator('.chip.hub') })
+    .first();
+  await expect(hub).toBeVisible({ timeout: 20_000 });
+  await hub.click({ timeout: 20_000 });
   await expect(sheet.getByText('Credit line you extend · optional', { exact: true })).toBeVisible();
   await expect(sheet.getByTestId('open-account-credit')).toHaveValue('10000');
   await expect(sheet.getByTestId('open-auto-collateral')).toBeChecked();

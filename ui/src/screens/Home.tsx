@@ -42,7 +42,6 @@ export function Home() {
 
   return (
     <WalletScale>
-      <TestMoney key={wallet.entityId} wallet={wallet} />
       <CreditLimitNotice wallet={wallet} />
       <TermChangeNotice accounts={wallet.accounts} />
       <header className="page-head">
@@ -112,6 +111,7 @@ export function Home() {
               </select>
             }
           />
+          <TestMoney key={wallet.entityId} wallet={wallet} />
           {proMode ? (
             <div className="pro-flow-strip" aria-label="Pro flows" data-testid="home-pro-flows">
               <button type="button" className="pro-flow-chip" onClick={() => navigate('/lend')}>

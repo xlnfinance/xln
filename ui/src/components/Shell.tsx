@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { useEffect, useLayoutEffect, useState } from 'react';
+import { NavLink, useLocation, useNavigationType } from 'react-router-dom';
 import { useApp } from '../runtime/store';
 import type { ComponentType, ReactNode } from 'react';
 import { Icon, type IconName } from './Icons';
@@ -61,7 +61,12 @@ export function Shell({ children, layout: Layout }: {
   children: ReactNode;
   layout?: ComponentType<WalletLayoutProps> | undefined;
 }) {
-  const { pathname } = useLocation();
+  const { pathname, hash } = useLocation();
+  const navigation = useNavigationType();
+  useLayoutEffect(() => {
+    // Preserve browser history restoration and links to a section such as #faucets.
+    if (navigation !== 'POP' && !hash) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }, [pathname, hash, navigation]);
   const entityId = useApp(s => s.activeEntityId);
   const wallet = useWallet(entityId);
   useRecoverySync();
