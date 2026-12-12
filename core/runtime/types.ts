@@ -611,6 +611,8 @@ interface RuntimeInfrastructure {
   storagePersistedAccounts?: Map<string, AccountReplica>;
   /** Last materialized Entity roots; retained only to emit O(dirty-path) graph deltas. */
   storagePersistedEntities?: Map<string, EntityState>;
+  /** Last materialized auxiliary path-tree fingerprint and WAL DB handle identity. */
+  storageAuxiliaryRootsState?: Readonly<{ walDb: unknown; fingerprint: string }>;
   /** Content-addressed board nodes. Authority is the root in EntityState. */
   certifiedBoardNodes?: CertifiedBoardNodeStore;
   /** Newly created immutable nodes awaiting the same atomic batch as a root. */

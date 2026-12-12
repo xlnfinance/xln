@@ -1,16 +1,19 @@
 /** Exact LevelDB projection of Entity-owned persistent Patricia collections. */
-import { record } from '../../../../support/boundary-guards';
 import type { EntityState } from '../../../../entity/types';
 import {
   isPersistentEntityCollectionMap,
   PersistentEntityCollectionMap,
 } from '../../../../entity/state/persistent-collection-map';
-import type {
-  PersistentRadixBranchRecord,
-  PersistentRadixNodeRecord,
-} from '../../../../protocol/state/persistent-radix-value-map';
+import type { PersistentRadixNodeRecord } from '../../../../protocol/state/persistent-radix-value-map';
 import { radixMerklePathSlots } from '../../../../protocol/state/radix-merkle';
-import { decodeBuffer, encodeBuffer } from '../../codec/codec';
+import { decodeBuffer } from '../../codec/codec';
+import {
+  appendRadixTreeChanges,
+  boundedStorageRow,
+  decodeRadixBranchRecord,
+  decodeRadixLeafEnvelope,
+  type RadixStorageRow,
+} from '../radix-graph-codec';
 import { iterateKeys, readPrefixRows } from '../../database/level';
 import {
   KEY_LIVE_ENTITY_BRANCH,
@@ -61,7 +64,7 @@ export type StorageEntityTreeDescriptor = Readonly<{
 
 type EntityTree = PersistentEntityCollectionMap<unknown>;
 type EntityTreeRecord = PersistentRadixNodeRecord<string, unknown>;
-type EntityTreeRow = Readonly<{ key: Buffer; value: Buffer }>;
+type EntityTreeRow = RadixStorageRow;
 
 const entityTree = (value: unknown, namespace: EntityCollectionNamespace): EntityTree => {
   if (!isPersistentEntityCollectionMap(value)) {
@@ -86,13 +89,8 @@ export const projectEntityTreeDescriptors = (state: EntityState): StorageEntityT
     return tree ? [{ namespace, rootHash: tree.rootHash(), leafCount: tree.size }] : [];
   });
 
-const boundedRow = (key: Buffer, value: unknown): EntityTreeRow => {
-  const encoded = encodeBuffer(value);
-  if (encoded.byteLength >= 10_000) {
-    throw new Error(`STORAGE_ENTITY_TREE_ROW_TOO_LARGE:${encoded.byteLength}:${key.toString('hex')}`);
-  }
-  return { key, value: encoded };
-};
+const boundedRow = (key: Buffer, value: unknown): EntityTreeRow =>
+  boundedStorageRow(key, value, (bytes, keyHex) => `STORAGE_ENTITY_TREE_ROW_TOO_LARGE:${bytes}:${keyHex}`);
 
 const rowForRecord = (
   entityId: string,
@@ -133,67 +131,27 @@ export const projectEntityTreeChanges = (
   const puts: EntityTreeRow[] = [];
   const dels: Buffer[] = [];
   for (const namespace of ENTITY_COLLECTION_NAMESPACES) {
-    const nextTree = entityTreeFromState(next, namespace);
-    const previousTree = previous ? entityTreeFromState(previous, namespace) : undefined;
-    if (nextTree && previousTree) {
-      const changes = nextTree.nodeChangesSince(previousTree);
-      puts.push(...changes.puts.map(record => rowForRecord(entityId, namespace, record)));
-      dels.push(...changes.dels.map(record => keyForRef(entityId, namespace, record)));
-    } else if (nextTree) {
-      puts.push(...[...nextTree.nodeRecords()].map(record => rowForRecord(entityId, namespace, record)));
-    } else if (previousTree) {
-      dels.push(...[...previousTree.nodeRecords()].map(record => keyForRef(entityId, namespace, record)));
-    }
+    appendRadixTreeChanges<EntityTreeRecord, EntityTree>({
+      puts,
+      dels,
+      nextTree: entityTreeFromState(next, namespace),
+      previousTree: previous ? entityTreeFromState(previous, namespace) : undefined,
+      encodePut: node => rowForRecord(entityId, namespace, node),
+      encodeDelKey: ref => keyForRef(entityId, namespace, ref),
+    });
   }
   return { puts, dels };
 };
 
-const decodeBranch = (value: unknown, path: readonly number[]): PersistentRadixBranchRecord => {
-  const branch = record(value, 'STORAGE_ENTITY_BRANCH_INVALID');
-  if (Object.keys(branch).length !== 1 || !Array.isArray(branch['children'])) {
-    throw new Error('STORAGE_ENTITY_BRANCH_FIELDS');
-  }
-  const children = branch['children'].map((raw, index) => {
-    const child = record(raw, `STORAGE_ENTITY_BRANCH_CHILD_${index}`);
-    if (Object.keys(child).sort().join(',') !== 'edgeHash,kind,path,slot') {
-      throw new Error(`STORAGE_ENTITY_BRANCH_CHILD_FIELDS:${index}`);
-    }
-    const slot = child['slot'];
-    const kind = child['kind'];
-    const childPath = child['path'];
-    const edgeHash = child['edgeHash'];
-    if (!Number.isSafeInteger(slot) || Number(slot) < 0 || Number(slot) >= 16) {
-      throw new Error(`STORAGE_ENTITY_BRANCH_CHILD_SLOT:${index}`);
-    }
-    if (kind !== 'branch' && kind !== 'leaf') throw new Error(`STORAGE_ENTITY_BRANCH_CHILD_KIND:${index}`);
-    if (
-      !Array.isArray(childPath) ||
-      childPath.some(pathSlot => !Number.isSafeInteger(pathSlot) || Number(pathSlot) < 0 || Number(pathSlot) >= 16)
-    )
-      throw new Error(`STORAGE_ENTITY_BRANCH_CHILD_PATH:${index}`);
-    if (typeof edgeHash !== 'string' || !/^0x[0-9a-f]{64}$/.test(edgeHash)) {
-      throw new Error(`STORAGE_ENTITY_BRANCH_CHILD_HASH:${index}`);
-    }
-    return {
-      slot: Number(slot),
-      kind: kind as 'branch' | 'leaf',
-      path: childPath.map(Number),
-      edgeHash,
-    };
-  });
-  return { kind: 'branch', path: [...path], children };
-};
-
 const decodeLeaf = (value: unknown, keyBytes: Uint8Array): EntityTreeRecord => {
-  const leaf = record(value, 'STORAGE_ENTITY_LEAF_INVALID');
-  if (Object.keys(leaf).sort().join(',') !== 'key,value') throw new Error('STORAGE_ENTITY_LEAF_FIELDS');
-  if (typeof leaf['key'] !== 'string') throw new Error('STORAGE_ENTITY_LEAF_KEY');
+  const leaf = decodeRadixLeafEnvelope(value, 'ENTITY');
+  if (typeof leaf.key !== 'string') throw new Error('STORAGE_ENTITY_LEAF_KEY');
   return {
     kind: 'leaf',
     path: radixMerklePathSlots(keyBytes, 16),
-    key: leaf['key'],
+    key: leaf.key,
     keyBytes: Uint8Array.from(keyBytes),
-    value: leaf['value'],
+    value: leaf.value,
   };
 };
 
@@ -210,7 +168,7 @@ const readTreeRecords = async (
   const records: EntityTreeRecord[] = branches.map(({ key, value }) => {
     const parsed = parseLiveEntityBranchKey(key);
     if (NAMESPACE_BY_TAG.get(parsed.namespaceTag) !== namespace) throw new Error('STORAGE_ENTITY_BRANCH_NAMESPACE');
-    return decodeBranch(decodeBuffer(value), parsed.path);
+    return decodeRadixBranchRecord(decodeBuffer(value), parsed.path, 'entity');
   });
   for (const { key, value } of leaves) {
     const parsed = parseLiveEntityLeafKey(key);

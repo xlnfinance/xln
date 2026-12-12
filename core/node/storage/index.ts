@@ -975,6 +975,19 @@ const collectAuxiliaryTreeOwners = (replicas: StorageReplicaLookup): AuxiliaryTr
         .sort((left, right) => left.counterpartyId.localeCompare(right.counterpartyId)),
     }));
 
+const fingerprintAuxiliaryTreeOwners = (owners: readonly AuxiliaryTreeOwner[]): string =>
+  [...owners]
+    .sort((left, right) => left.entityId.localeCompare(right.entityId))
+    .map(owner => {
+      const accounts = owner.accounts
+        .map(account =>
+          `${account.counterpartyId}:${account.leftPendingJClaims.version}:${account.leftPendingJClaims.root}:${account.leftPendingJClaims.count}:${account.rightPendingJClaims.version}:${account.rightPendingJClaims.root}:${account.rightPendingJClaims.count}`,
+        )
+        .join(',');
+      return `${owner.entityId}=${owner.certifiedBoardRoot ?? ''}[${accounts}]`;
+    })
+    .join(';');
+
 const preparePathKeyedAuxiliaryPlan = async (
   env: RuntimeReplica,
   walDb: RuntimeDbLike,
@@ -989,11 +1002,34 @@ const preparePathKeyedAuxiliaryPlan = async (
       puts: [] as ReadonlyArray<Readonly<{ key: Buffer; value: Buffer }>>,
       dels: [] as readonly Buffer[],
       safeAccountJClaimDeletes: [] as readonly string[],
+      auxiliaryRootsFingerprint: undefined as string | undefined,
     };
   }
   const safeAccountJClaimDeletes = getSafePendingAccountJClaimDeletes(env);
+  const owners = collectAuxiliaryTreeOwners(replicas);
+  const auxiliaryRootsFingerprint = fingerprintAuxiliaryTreeOwners(owners);
+  const cachedAuxiliary = env.infrastructure?.storageAuxiliaryRootsState;
+  const pendingBoard = env.infrastructure?.pendingCertifiedBoardNodes;
+  const pendingJClaims = env.infrastructure?.pendingAccountJClaimNodes;
+  const hasPendingNodes =
+    (pendingBoard instanceof Map ? pendingBoard.size > 0 : pendingBoard !== undefined) ||
+    (pendingJClaims instanceof Map ? pendingJClaims.size > 0 : pendingJClaims !== undefined);
+  if (
+    env.infrastructure?.storageWalRecovered === true &&
+    !hasPendingNodes &&
+    safeAccountJClaimDeletes.length === 0 &&
+    cachedAuxiliary?.walDb === walDb &&
+    cachedAuxiliary.fingerprint === auxiliaryRootsFingerprint
+  ) {
+    return {
+      puts: [] as ReadonlyArray<Readonly<{ key: Buffer; value: Buffer }>>,
+      dels: [] as readonly Buffer[],
+      safeAccountJClaimDeletes,
+      auxiliaryRootsFingerprint,
+    };
+  }
   const projected = preparePathKeyedAuxiliaryRows({
-    owners: collectAuxiliaryTreeOwners(replicas),
+    owners,
     certifiedBoardStore: getCertifiedBoardNodeStore(env),
     accountJClaimStore: getAccountJClaimNodeStore(env),
   });
@@ -1008,7 +1044,7 @@ const preparePathKeyedAuxiliaryPlan = async (
       if (!desired.has(key.toString('hex'))) dels.push(key);
     }
   }
-  return { puts, dels, safeAccountJClaimDeletes };
+  return { puts, dels, safeAccountJClaimDeletes, auxiliaryRootsFingerprint };
 };
 
 const logReplicaMetaDebug = (
@@ -1817,6 +1853,13 @@ export const saveRuntimeFrameToStorage = async (
     prepareMarks,
   );
   lastWrittenFrameHash.set(walDb, { height: options.env.state.height, hash: framePlan.frameHash });
+  if (prepared.shouldMaterialize && pendingNodes.auxiliaryRootsFingerprint !== undefined) {
+    options.env.infrastructure ??= {};
+    options.env.infrastructure.storageAuxiliaryRootsState = {
+      walDb,
+      fingerprint: pendingNodes.auxiliaryRootsFingerprint,
+    };
+  }
   const snapshot = await runStorageSnapshotLifecycle(
     options,
     db,

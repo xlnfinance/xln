@@ -3,19 +3,27 @@ import { computeBookCommitmentHash, verifyAndWarmBookCommitment } from '../../..
 import type { BookOrderState, BookState, Side } from '../../../books/swap/core';
 import {
   decodeBookPricePage,
+  type BookPricePage,
   type BookPricePageTree,
 } from '../../../books/swap/pages/page';
 import {
   decodeBookPricePageKey,
   encodeBookPricePageKey,
+  type BookPricePageKey,
 } from '../../../books/swap/pages/key';
-import {
-  type PersistentRadixBranchRecord,
-  type PersistentRadixNodeRecord,
+import type {
+  PersistentRadixBranchRecord,
+  PersistentRadixNodeRecord,
 } from '../../../protocol/state/persistent-radix-value-map';
 import { radixMerklePathSlots } from '../../../protocol/state/radix-merkle';
-import { encodeBuffer } from '../codec/codec';
 import { exactKeys, isRecord } from '../../../support/boundary-guards';
+import {
+  appendRadixTreeChanges,
+  boundedStorageRow,
+  decodeRadixBranchRecord,
+  MAX_STORAGE_TREE_ROW_BYTES,
+  type RadixStorageRow,
+} from './radix-graph-codec';
 import {
   keyLiveBookBranch,
   keyLiveBookLeaf,
@@ -26,7 +34,7 @@ import {
   parseLiveBookLeafKey,
 } from '../keys';
 
-export const MAX_STORAGE_RECORD_BYTES = 10_000;
+export const MAX_STORAGE_RECORD_BYTES = MAX_STORAGE_TREE_ROW_BYTES;
 
 export type StorageBookHeader = Readonly<{
   params: BookState['params'];
@@ -43,7 +51,7 @@ export type StorageBookHeader = Readonly<{
   commitmentHash: string;
 }>;
 
-export type StorageBookGraphRow = Readonly<{ key: Buffer; value: Buffer }>;
+export type StorageBookGraphRow = RadixStorageRow;
 export type StorageBookGraphChanges = Readonly<{
   puts: readonly StorageBookGraphRow[];
   dels: readonly Buffer[];
@@ -69,13 +77,8 @@ const checksum = (value: unknown, code: string): string => {
   return value;
 };
 
-const boundedRow = (key: Buffer, value: unknown): StorageBookGraphRow => {
-  const encoded = encodeBuffer(value);
-  if (encoded.byteLength >= MAX_STORAGE_RECORD_BYTES) {
-    throw new Error(`STORAGE_RECORD_BYTES_EXCEEDED:${key.toString('hex')}:${encoded.byteLength}`);
-  }
-  return { key, value: encoded };
-};
+const boundedRow = (key: Buffer, value: unknown): StorageBookGraphRow =>
+  boundedStorageRow(key, value, (bytes, keyHex) => `STORAGE_RECORD_BYTES_EXCEEDED:${keyHex}:${bytes}`);
 
 export const projectStorageBookHeader = (book: BookState): StorageBookHeader => ({
   params: Object.freeze({ ...book.params }),
@@ -141,27 +144,6 @@ export function* projectStorageBookGraphKeys(
   yield* treeKeys(entityId, pairId, 1, book.askPages);
 }
 
-const appendTreeChanges = (
-  output: { puts: StorageBookGraphRow[]; dels: Buffer[] },
-  entityId: string,
-  pairId: string,
-  side: Side,
-  next: BookPricePageTree,
-  previous: BookPricePageTree,
-): void => {
-  const changes = next.nodeChangesSince(previous);
-  for (const record of changes.puts) {
-    output.puts.push(record.kind === 'branch'
-      ? boundedRow(keyLiveBookBranch(entityId, pairId, side, record.path), branchValue(record))
-      : boundedRow(keyLiveBookLeaf(entityId, pairId, side, record.keyBytes), record.value));
-  }
-  for (const record of changes.dels) {
-    output.dels.push(record.kind === 'branch'
-      ? keyLiveBookBranch(entityId, pairId, side, record.path)
-      : keyLiveBookLeaf(entityId, pairId, side, record.keyBytes));
-  }
-};
-
 /** One committed Book transition becomes only changed leaves and parent paths. */
 export const projectStorageBookGraphChanges = (
   entityId: string,
@@ -169,38 +151,28 @@ export const projectStorageBookGraphChanges = (
   next: BookState,
   previous: BookState,
 ): StorageBookGraphChanges => {
-  const output = { puts: [] as StorageBookGraphRow[], dels: [] as Buffer[] };
-  appendTreeChanges(output, entityId, pairId, 0, next.bidPages, previous.bidPages);
-  appendTreeChanges(output, entityId, pairId, 1, next.askPages, previous.askPages);
-  return output;
-};
-
-const decodeChild = (value: unknown, code: string) => {
-  if (!isRecord(value)) throw new Error(`${code}_INVALID`);
-  exactKeys(value, ['slot', 'kind', 'path', 'edgeHash'], `${code}`);
-  const slot = integer(value['slot'], `${code}_SLOT`);
-  if (slot > 15) throw new Error(`${code}_SLOT`);
-  const kind = value['kind'];
-  if (kind !== 'branch' && kind !== 'leaf') throw new Error(`${code}_KIND`);
-  if (!Array.isArray(value['path'])) throw new Error(`${code}_PATH`);
-  const path = value['path'].map((item, index) => {
-    const decoded = integer(item, `${code}_PATH_${index}`);
-    if (decoded > 15) throw new Error(`${code}_PATH_${index}`);
-    return decoded;
-  });
-  return { slot, kind, path, edgeHash: hash(value['edgeHash'], `${code}_EDGE_HASH`) } as const;
-};
-
-const decodeStorageBookBranch = (
-  value: unknown,
-  path: readonly number[],
-): PersistentRadixBranchRecord => {
-  const code = 'STORAGE_BOOK_BRANCH_INVALID';
-  if (!isRecord(value)) throw new Error(code);
-  exactKeys(value, ['children'], code);
-  if (!Array.isArray(value['children'])) throw new Error(`${code}_CHILDREN`);
-  const children = value['children'].map((child, index) => decodeChild(child, `${code}_${index}`));
-  return { kind: 'branch', path: [...path], children };
+  const puts: StorageBookGraphRow[] = [];
+  const dels: Buffer[] = [];
+  for (const [side, nextTree, previousTree] of [
+    [0 as const, next.bidPages, previous.bidPages],
+    [1 as const, next.askPages, previous.askPages],
+  ] as const) {
+    appendRadixTreeChanges<PersistentRadixNodeRecord<BookPricePageKey, BookPricePage>, BookPricePageTree>({
+      puts,
+      dels,
+      nextTree,
+      previousTree,
+      encodePut: node => node.kind === 'branch'
+        ? boundedRow(keyLiveBookBranch(entityId, pairId, side, node.path), branchValue(node))
+        : boundedRow(keyLiveBookLeaf(entityId, pairId, side, node.keyBytes), node.value),
+      encodeDelKey: ref => ref.kind === 'branch'
+        ? keyLiveBookBranch(entityId, pairId, side, ref.path)
+        : keyLiveBookLeaf(entityId, pairId, side, ref.keyBytes ?? (() => {
+            throw new Error('STORAGE_BOOK_TREE_LEAF_KEY_MISSING');
+          })()),
+    });
+  }
+  return { puts, dels };
 };
 
 export const decodeStorageBookHeader = (value: unknown): StorageBookHeader => {
@@ -281,7 +253,7 @@ export const bookTreePrefixes = (entityId: string, pairId: string, side: Side) =
 
 export const branchRecordFromStorage = (key: Buffer, value: unknown): PersistentRadixBranchRecord => {
   const parsed = parseLiveBookBranchKey(key);
-  return decodeStorageBookBranch(value, parsed.path);
+  return decodeRadixBranchRecord(value, parsed.path, 'book');
 };
 
 export const leafRecordFromStorage = (key: Buffer, value: unknown): PersistentRadixNodeRecord<ReturnType<typeof decodeBookPricePageKey>, ReturnType<typeof decodeBookPricePage>> => {

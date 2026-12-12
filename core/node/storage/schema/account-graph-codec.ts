@@ -3,7 +3,6 @@
  * Headers retain only namespace roots/counts; branch/leaf rows stay below the
  * LevelDB record budget and hydrate by relinking, never by flattening a blob.
  */
-import { record } from '../../../support/boundary-guards';
 import {
   ACCOUNT_STATE_MAP_NAMESPACES,
   isPersistentAccountStateMap,
@@ -12,12 +11,16 @@ import {
   type AccountStateMapNamespace,
 } from '../../../account/state/persistent-state-map';
 import type { AccountReplica } from '../../../types/account';
-import type {
-  PersistentRadixBranchRecord,
-  PersistentRadixNodeRecord,
-} from '../../../protocol/state/persistent-radix-value-map';
+import type { PersistentRadixNodeRecord } from '../../../protocol/state/persistent-radix-value-map';
 import { radixMerklePathSlots } from '../../../protocol/state/radix-merkle';
-import { decodeBuffer, encodeBuffer } from '../codec/codec';
+import { decodeBuffer } from '../codec/codec';
+import {
+  appendRadixTreeChanges,
+  boundedStorageRow,
+  decodeRadixBranchRecord,
+  decodeRadixLeafEnvelope,
+  type RadixStorageRow,
+} from './radix-graph-codec';
 import { iterateKeys, readPrefixRows } from '../database/level';
 import {
   KEY_LIVE_ACCOUNT_BRANCH,
@@ -49,7 +52,7 @@ export type StorageAccountTreeDescriptor = Readonly<{
 
 type AccountTree = PersistentAccountStateMap<AccountStateMapKey, unknown>;
 type AccountTreeRecord = PersistentRadixNodeRecord<AccountStateMapKey, unknown>;
-type AccountTreeRow = Readonly<{ key: Buffer; value: Buffer }>;
+type AccountTreeRow = RadixStorageRow;
 
 const accountTree = (value: unknown, namespace: AccountStateMapNamespace): AccountTree => {
   if (!isPersistentAccountStateMap(value) || value.namespace !== namespace) {
@@ -100,15 +103,8 @@ export const projectAccountTreeDescriptors = (account: AccountReplica): StorageA
     return tree ? [{ namespace, rootHash: tree.rootHash(), leafCount: tree.size }] : [];
   });
 
-const boundedRow = (key: Buffer, value: unknown): AccountTreeRow => {
-  const encoded = encodeBuffer(value);
-  if (encoded.byteLength >= 10_000) {
-    throw new Error(`STORAGE_ACCOUNT_TREE_ROW_TOO_LARGE:${encoded.byteLength}:${key.toString('hex')}`);
-  }
-  return { key, value: encoded };
-};
-
-const branchValue = (record: PersistentRadixBranchRecord) => ({ children: record.children });
+const boundedRow = (key: Buffer, value: unknown): AccountTreeRow =>
+  boundedStorageRow(key, value, (bytes, keyHex) => `STORAGE_ACCOUNT_TREE_ROW_TOO_LARGE:${bytes}:${keyHex}`);
 
 const rowForRecord = (
   entityId: string,
@@ -118,7 +114,7 @@ const rowForRecord = (
 ): AccountTreeRow => {
   const tag = ACCOUNT_TREE_NAMESPACE_TAG[namespace];
   return record.kind === 'branch'
-    ? boundedRow(keyLiveAccountBranch(entityId, counterpartyId, tag, record.path), branchValue(record))
+    ? boundedRow(keyLiveAccountBranch(entityId, counterpartyId, tag, record.path), { children: record.children })
     : boundedRow(keyLiveAccountLeaf(entityId, counterpartyId, tag, record.keyBytes), {
         key: record.key,
         value: record.value,
@@ -152,76 +148,27 @@ export const projectAccountTreeChanges = (
   const puts: AccountTreeRow[] = [];
   const dels: Buffer[] = [];
   for (const namespace of ACCOUNT_STATE_MAP_NAMESPACES) {
-    const nextTree = accountTreeFromReplica(next, namespace);
-    const previousTree = previous ? accountTreeFromReplica(previous, namespace) : undefined;
-    if (nextTree && previousTree) {
-      const changes = nextTree.nodeChangesSince(previousTree);
-      puts.push(...changes.puts.map(record => rowForRecord(entityId, counterpartyId, namespace, record)));
-      dels.push(...changes.dels.map(record => keyForRef(entityId, counterpartyId, namespace, record)));
-    } else if (nextTree) {
-      puts.push(
-        ...[...nextTree.nodeRecords()].map(record => rowForRecord(entityId, counterpartyId, namespace, record)),
-      );
-    } else if (previousTree) {
-      dels.push(
-        ...[...previousTree.nodeRecords()].map(record => keyForRef(entityId, counterpartyId, namespace, record)),
-      );
-    }
+    appendRadixTreeChanges<AccountTreeRecord, AccountTree>({
+      puts,
+      dels,
+      nextTree: accountTreeFromReplica(next, namespace),
+      previousTree: previous ? accountTreeFromReplica(previous, namespace) : undefined,
+      encodePut: node => rowForRecord(entityId, counterpartyId, namespace, node),
+      encodeDelKey: ref => keyForRef(entityId, counterpartyId, namespace, ref),
+    });
   }
   return { puts, dels };
 };
 
-const decodeBranch = (value: unknown, path: readonly number[]): PersistentRadixBranchRecord => {
-  const branch = record(value, 'STORAGE_ACCOUNT_BRANCH_INVALID');
-  if (Object.keys(branch).length !== 1 || !Array.isArray(branch['children'])) {
-    throw new Error('STORAGE_ACCOUNT_BRANCH_FIELDS');
-  }
-  const children = branch['children'].map((value, index) => {
-    const child = record(value, `STORAGE_ACCOUNT_BRANCH_CHILD_${index}`);
-    if (Object.keys(child).sort().join(',') !== 'edgeHash,kind,path,slot') {
-      throw new Error(`STORAGE_ACCOUNT_BRANCH_CHILD_FIELDS:${index}`);
-    }
-    const slot = child['slot'];
-    const kind = child['kind'];
-    const childPath = child['path'];
-    const edgeHash = child['edgeHash'];
-    if (!Number.isSafeInteger(slot) || Number(slot) < 0 || Number(slot) >= 16) {
-      throw new Error(`STORAGE_ACCOUNT_BRANCH_CHILD_SLOT:${index}`);
-    }
-    if (kind !== 'branch' && kind !== 'leaf') {
-      throw new Error(`STORAGE_ACCOUNT_BRANCH_CHILD_KIND:${index}`);
-    }
-    const decodedKind: 'branch' | 'leaf' = kind === 'branch' ? 'branch' : 'leaf';
-    if (
-      !Array.isArray(childPath) ||
-      childPath.some(pathSlot => !Number.isSafeInteger(pathSlot) || Number(pathSlot) < 0 || Number(pathSlot) >= 16)
-    ) {
-      throw new Error(`STORAGE_ACCOUNT_BRANCH_CHILD_PATH:${index}`);
-    }
-    if (typeof edgeHash !== 'string' || !/^0x[0-9a-f]{64}$/.test(edgeHash)) {
-      throw new Error(`STORAGE_ACCOUNT_BRANCH_CHILD_HASH:${index}`);
-    }
-    return {
-      slot: Number(slot),
-      kind: decodedKind,
-      path: childPath.map(Number),
-      edgeHash,
-    };
-  });
-  return { kind: 'branch', path: [...path], children };
-};
-
 const decodeLeaf = (value: unknown, keyBytes: Uint8Array): AccountTreeRecord => {
-  const leaf = record(value, 'STORAGE_ACCOUNT_LEAF_INVALID');
-  if (Object.keys(leaf).sort().join(',') !== 'key,value') throw new Error('STORAGE_ACCOUNT_LEAF_FIELDS');
-  const key = leaf['key'];
-  if (typeof key !== 'string' && !Number.isSafeInteger(key)) throw new Error('STORAGE_ACCOUNT_LEAF_KEY');
+  const leaf = decodeRadixLeafEnvelope(value, 'ACCOUNT');
+  if (typeof leaf.key !== 'string' && !Number.isSafeInteger(leaf.key)) throw new Error('STORAGE_ACCOUNT_LEAF_KEY');
   return {
     kind: 'leaf',
     path: radixMerklePathSlots(keyBytes, 16),
-    key: key as AccountStateMapKey,
+    key: leaf.key as AccountStateMapKey,
     keyBytes: Uint8Array.from(keyBytes),
-    value: leaf['value'],
+    value: leaf.value,
   };
 };
 
@@ -240,7 +187,7 @@ const readTreeRecords = async (
     const parsed = parseLiveAccountBranchKey(key);
     if (ACCOUNT_TREE_NAMESPACE_BY_TAG.get(parsed.namespaceTag) !== namespace)
       throw new Error('STORAGE_ACCOUNT_BRANCH_NAMESPACE');
-    return decodeBranch(decodeBuffer(value), parsed.path);
+    return decodeRadixBranchRecord(decodeBuffer(value), parsed.path, 'account');
   });
   for (const { key, value } of leaves) {
     const parsed = parseLiveAccountLeafKey(key);
