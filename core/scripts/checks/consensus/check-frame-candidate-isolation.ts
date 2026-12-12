@@ -27,7 +27,12 @@ if (
 if (frameApplication.includes('cloneEntityState(normalized)')) {
   throw new Error('ENTITY_FRAME_FULL_STATE_CLONE_FORBIDDEN');
 }
-if (!/export const applyEntityFrame[\s\S]*?frameTimestamp,\s*inProcessInfraValidated,?\s*\);/.test(frameApplication)) {
+// Require the exact isolation wrapper and forwarding order. If the public
+// reducer exposes a transaction error policy, it must forward that too.
+const isolated = /export const applyEntityFrame\s*=\s*\(([^;]*?)\)\s*:\s*Promise<EntityFrameResult>\s*=>\s*applyEntityFrameWithIsolation\(([^()]*)\);/.exec(frameApplication);
+const args = ['env', 'entityState', 'entityContext', 'entityTxs', 'frameTimestamp', 'inProcessInfraValidated'];
+if (isolated?.[1]?.includes('plainTxErrorPolicy')) args.push('plainTxErrorPolicy');
+if (!isolated || isolated[2]?.replace(/\s/g, '').replace(/,$/, '') !== args.join(',')) {
   throw new Error('SINGLE_SIGNER_ENTITY_CANDIDATE_BOUNDARY_MISSING');
 }
 if (singleSigner.includes('applyRuntimeOwnedEntityFrame') || multiSigner.includes('applyRuntimeOwnedEntityFrame')) {
