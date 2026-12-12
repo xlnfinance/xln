@@ -170,7 +170,7 @@ describe('bound websocket session authority', () => {
 
   type ClientInternals = {
     helloAcknowledged: boolean;
-    outstandingEntityInputIds: Set<string>;
+    outstandingEntityInputs: Map<string, string>;
     handleHandshakeMessage(message: RuntimeWsMessage): boolean;
     handleApplicationMessage(message: RuntimeWsMessage): Promise<boolean>;
   };
@@ -188,7 +188,7 @@ describe('bound websocket session authority', () => {
     });
     const internal = client as unknown as ClientInternals;
     internal.helloAcknowledged = true;
-    internal.outstandingEntityInputIds.add('account-output-7');
+    internal.outstandingEntityInputs.set('account-output-7', SERVER_RUNTIME_ID);
     const rejection: RuntimeWsMessage = {
       type: 'error',
       inReplyTo: 'account-output-7',
@@ -202,7 +202,7 @@ describe('bound websocket session authority', () => {
     ]);
     expect(rejectedSessions).toEqual([]);
     // One rejection per sent output: the id is consumed.
-    expect(internal.outstandingEntityInputIds.has('account-output-7')).toBe(false);
+    expect(internal.outstandingEntityInputs.has('account-output-7')).toBe(false);
   });
 
   test('peer_error_frame_uncorrelated_is_rejected_not_halt (client side)', async () => {
