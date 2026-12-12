@@ -1,3 +1,5 @@
+import { fundLedger } from './fund-ledger';
+import { seedSimulation } from '../exchange/exchange-maker-plan';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,10 +36,8 @@ beforeEach(() => {
   store = new CustodyStore(path);
   new Rails(store, { mode: 'custody', dbPath: path, enabled: ['BTC'] });
   const exchange = new Exchange(store.db);
-  store.db.transaction(() => {
-    store.moveAvailable('maker', btc.tokenId, atoms('1', btc));
-    store.moveAvailable('buyer', usd.tokenId, atoms('100', usd));
-  })();
+  fundLedger(store, 'maker', btc.tokenId, atoms('1', btc));
+  fundLedger(store, 'buyer', usd.tokenId, atoms('100', usd));
   const order = {
     market: 'BTC-USDC',
     amount: '0.8',
@@ -122,3 +122,85 @@ for (const [name, sql, message] of [
     store.db.exec(sql);
     expect(() => reconcileFile(path)).toThrow(message);
   });
+
+test('settled XLN debit includes the route fee once while exchange fees stay in custody', () => {
+  withdraw('paid');
+  store.markWithdrawalSent({ id: 'paid', hashlock: 'payment', routeJson: '{}', updatedAt: Date.now() });
+  expect(reconcileFile(path).assets['USDC']).toMatchObject({
+    deposits: '100',
+    finalizedWithdrawals: '0',
+    pendingWithdrawals: '11',
+    total: '100',
+  });
+  const settled = { hashlock: 'payment', frameHeight: 9, updatedAt: Date.now() };
+  store.finalizeWithdrawalByHashlock(settled);
+  store.finalizeWithdrawalByHashlock(settled);
+  expect(reconcileFile(path).assets).toMatchObject({
+    USDC: {
+      deposits: '100',
+      finalizedWithdrawals: '11',
+      pendingWithdrawals: '0',
+      available: '80',
+      held: '9',
+      total: '89',
+    },
+    BTC: { deposits: '1', feesIncluded: '0.0005', total: '1' },
+  });
+});
+
+test('a one-atom drift fails even for balances above the JS safe integer range', () => {
+  fundLedger(store, 'buyer', usd.tokenId, 10n ** 24n);
+  expect(reconcileFile(path).ok).toBe(true);
+  store.db.transaction(() => store.moveAvailable('buyer', usd.tokenId, 1n)).immediate();
+  expect(() => reconcileFile(path)).toThrow('ASSET_CONSERVATION_MISMATCH:USDC');
+});
+
+test('a balance moved to a different owner is detected even if the asset total still matches', () => {
+  store.db
+    .transaction(() => {
+      store.moveAvailable('buyer', usd.tokenId, -1n);
+      store.moveAvailable('maker', usd.tokenId, 1n);
+    })
+    .immediate();
+  expect(() => reconcileFile(path)).toThrow('ACCOUNT_BALANCE_MISMATCH');
+});
+
+test('an unassigned receipt cannot fund a user and an omitted native receipt breaks reconciliation', () => {
+  store.creditDeposit({
+    eventKey: 'orphan',
+    userId: null,
+    tokenId: usd.tokenId,
+    amountMinor: 1n,
+    description: '',
+    fromEntityId: 'external',
+    hashlock: 'unassigned',
+    frameHeight: 1,
+    createdAt: Date.now(),
+  });
+  expect(reconcileFile(path).assets['USDC']).toMatchObject({ deposits: '100', total: '100' });
+  store.db.exec("DELETE FROM bridge_transfers WHERE direction='deposit'");
+  expect(() => reconcileFile(path)).toThrow('ASSET_CONSERVATION_MISMATCH:BTC');
+});
+
+test('the one-time simulation maker grant is accounted separately from customer deposits', () => {
+  const temp = join(dir, 'demo.sqlite');
+  const demo = new CustodyStore(temp);
+  try {
+    new Rails(demo, { mode: 'simulation', dbPath: temp, enabled: ['BTC'] });
+    new Exchange(demo.db);
+    demo.db
+      .transaction(() => {
+        seedSimulation(demo);
+        seedSimulation(demo);
+      })
+      .immediate();
+    expect(reconcileFile(temp).assets['USDC']).toMatchObject({
+      deposits: '0',
+      simulationInventory: '750000',
+      available: '750000',
+      total: '750000',
+    });
+  } finally {
+    demo.close();
+  }
+});

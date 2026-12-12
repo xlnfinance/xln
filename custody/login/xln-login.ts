@@ -1,11 +1,10 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { verifyMessage } from 'ethers';
-import type { CustodyStore, SessionRecord } from '../store';
+import { SESSION_SECONDS, type CustodyStore, type SessionRecord } from '../store';
 import { createSessionCreationLimiter } from '../session-admission';
 import { xlnLoginMessage, type XlnLoginRequest } from './xln-login-message';
 
 const REQUEST_SECONDS = 180;
-const SESSION_SECONDS = 8 * 60 * 60;
 const randomId = (): string => randomBytes(32).toString('hex');
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
 const isId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
@@ -96,14 +95,7 @@ export class XlnLogin {
 
   session(req: Request): SessionRecord | null {
     const token = readCookie(req, this.sessionName);
-    if (!token) return null;
-    const found = this.store.getSessionByToken(token);
-    if (!found) return null;
-    if (found.createdAt + SESSION_SECONDS * 1000 <= Date.now()) {
-      this.store.deleteSession(token);
-      return null;
-    }
-    return found;
+    return token ? this.store.getSessionByToken(token) : null;
   }
 
   private cancelPending(req: Request): void {

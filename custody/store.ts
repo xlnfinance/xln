@@ -62,11 +62,10 @@ const toBigInt = (value: string | bigint | number): bigint => {
 const now = (): number => Date.now();
 
 const DEFAULT_MAX_CUSTODY_SESSIONS = 100_000;
-const DEFAULT_EMPTY_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
+export const SESSION_SECONDS = 8 * 60 * 60;
 
 type CustodyStoreOptions = {
   maxSessions?: number;
-  emptySessionTtlMs?: number;
 };
 
 function readAvailable(db: Database, userId: string, tokenId: number) {
@@ -104,16 +103,11 @@ export function moveAvailable(
 export class CustodyStore {
   readonly db: Database;
   private readonly maxSessions: number;
-  private readonly emptySessionTtlMs: number;
 
   constructor(dbPath: string, options: CustodyStoreOptions = {}) {
     this.maxSessions = options.maxSessions ?? DEFAULT_MAX_CUSTODY_SESSIONS;
-    this.emptySessionTtlMs = options.emptySessionTtlMs ?? DEFAULT_EMPTY_SESSION_TTL_MS;
     if (!Number.isSafeInteger(this.maxSessions) || this.maxSessions < 1) {
       throw new Error('CUSTODY_SESSION_CAPACITY_INVALID');
-    }
-    if (!Number.isSafeInteger(this.emptySessionTtlMs) || this.emptySessionTtlMs < 0) {
-      throw new Error('CUSTODY_EMPTY_SESSION_TTL_INVALID');
     }
     this.db = new Database(dbPath, { create: true, strict: true });
     this.db.exec('PRAGMA busy_timeout = 5000;');
@@ -137,6 +131,8 @@ export class CustodyStore {
         created_at INTEGER NOT NULL,
         last_seen_at INTEGER NOT NULL
       );
+
+      CREATE INDEX IF NOT EXISTS session_expiry ON sessions(created_at);
 
       CREATE TABLE IF NOT EXISTS balances (
         user_id TEXT NOT NULL,
@@ -202,6 +198,14 @@ export class CustodyStore {
     this.ensureWithdrawalColumn('started_at_ms', 'ALTER TABLE withdrawals ADD COLUMN started_at_ms INTEGER');
     this.ensureWithdrawalColumn('command_id', 'ALTER TABLE withdrawals ADD COLUMN command_id TEXT');
     this.ensureWithdrawalColumn('command_sequence', 'ALTER TABLE withdrawals ADD COLUMN command_sequence INTEGER');
+    // One custody database owns one daemon command lane. A sent or failed
+    // intent keeps its number forever, including while awaiting review.
+    this.db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS withdrawal_command_sequence
+        ON withdrawals(command_sequence) WHERE command_sequence IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS withdrawal_submitting
+        ON withdrawals(command_sequence, created_at, id) WHERE status = 'submitting';
+    `);
   }
 
   private ensureDepositColumn(columnName: string, alterSql: string): void {
@@ -302,7 +306,7 @@ export class CustodyStore {
         [string]
       >('SELECT token, entity_id, user_id, created_at, last_seen_at FROM sessions WHERE token = ?1')
       .get(token);
-    if (!row) return null;
+    if (!row || row.created_at + SESSION_SECONDS * 1000 <= now()) return null;
     return {
       token: row.token,
       ...(row.entity_id ? { entityId: row.entity_id } : {}),
@@ -324,34 +328,18 @@ export class CustodyStore {
   createSession(token: string, userId: string): SessionRecord {
     const createdAt = now();
     const countSessions = this.db.query<{ count: number }, []>('SELECT COUNT(*) AS count FROM sessions');
-    const pruneEmptySessions = this.db.query(`
-      DELETE FROM sessions
-      WHERE last_seen_at < ?1
-        AND NOT EXISTS (SELECT 1 FROM balances WHERE balances.user_id = sessions.user_id)
-        AND NOT EXISTS (SELECT 1 FROM deposits WHERE deposits.user_id = sessions.user_id)
-        AND NOT EXISTS (SELECT 1 FROM withdrawals WHERE withdrawals.user_id = sessions.user_id)
-    `);
     const insertSession = this.db.query(
       'INSERT INTO sessions (token, user_id, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?3)',
     );
     this.db.transaction(() => {
-      let sessionCount = countSessions.get()?.count ?? 0;
-      if (sessionCount >= this.maxSessions) {
-        pruneEmptySessions.run(createdAt - this.emptySessionTtlMs);
-        sessionCount = countSessions.get()?.count ?? 0;
-      }
-      if (sessionCount >= this.maxSessions) {
+      // Login expiry only removes the short-lived row. wallet_owners and its ledger persist.
+      this.db.run('DELETE FROM sessions WHERE created_at <= ?', [createdAt - SESSION_SECONDS * 1000]);
+      if ((countSessions.get()?.count ?? 0) >= this.maxSessions) {
         throw new Error('CUSTODY_SESSION_CAPACITY_REACHED');
       }
       insertSession.run(token, userId, createdAt);
     })();
     return { token, userId, createdAt, lastSeenAt: createdAt };
-  }
-
-  touchSession(token: string): SessionRecord | null {
-    const touchedAt = now();
-    this.db.query('UPDATE sessions SET last_seen_at = ?2 WHERE token = ?1').run(token, touchedAt);
-    return this.getSessionByToken(token);
   }
 
   getBalances(userId: string): BalanceRecord[] {
@@ -510,38 +498,53 @@ export class CustodyStore {
     return withdrawal;
   }
 
+  getWithdrawalForSubmission(id: string): WithdrawalRecord | null {
+    const withdrawal = this.getWithdrawalById(id);
+    if (!withdrawal) throw new Error('WITHDRAWAL_MISSING');
+    if (withdrawal.status !== 'submitting') return null;
+    // Until the previous command is observed, the daemon can still advertise
+    // its sequence as next. Only its original intent may retry in that window.
+    const prepared = this.db
+      .query<{ id: string }, []>(
+        `SELECT id FROM withdrawals WHERE status = 'submitting' AND command_sequence IS NOT NULL
+         ORDER BY command_sequence LIMIT 1`,
+      )
+      .get();
+    if (prepared && prepared.id !== id) throw new Error('CUSTODY_WITHDRAWAL_PREPARED_PENDING');
+    return withdrawal;
+  }
+
   setWithdrawalCommandSequence(id: string, commandId: string, commandSequence: number): WithdrawalRecord {
     if (!Number.isSafeInteger(commandSequence) || commandSequence <= 0) {
       throw new Error(`CUSTODY_WITHDRAWAL_COMMAND_SEQUENCE_INVALID:${String(commandSequence)}`);
     }
-    const withdrawal = this.getWithdrawalById(id);
-    if (!withdrawal || withdrawal.status !== 'submitting') {
-      throw new Error(`CUSTODY_WITHDRAWAL_NOT_SUBMITTING:${id}`);
-    }
-    if (withdrawal.commandId !== commandId) {
-      throw new Error(`CUSTODY_WITHDRAWAL_COMMAND_ID_CONFLICT:${id}`);
-    }
-    if (withdrawal.commandSequence !== null && withdrawal.commandSequence !== commandSequence) {
-      throw new Error(`CUSTODY_WITHDRAWAL_COMMAND_SEQUENCE_CONFLICT:${id}`);
-    }
-    this.db
-      .query(
-        `UPDATE withdrawals SET command_sequence = ?2, updated_at = ?3
-       WHERE id = ?1 AND status = 'submitting' AND command_id = ?4
-         AND (command_sequence IS NULL OR command_sequence = ?2)`,
-      )
-      .run(id, commandSequence, now(), commandId);
-    const updated = this.getWithdrawalById(id);
-    if (!updated || updated.commandSequence !== commandSequence) {
-      throw new Error(`CUSTODY_WITHDRAWAL_COMMAND_SEQUENCE_WRITE_FAILED:${id}`);
-    }
-    return updated;
+    // Recheck under a SQLite write lock after the async daemon handshake.
+    return this.db.transaction(() => {
+      const withdrawal = this.getWithdrawalForSubmission(id);
+      if (!withdrawal) throw new Error(`CUSTODY_WITHDRAWAL_NOT_SUBMITTING:${id}`);
+      if (withdrawal.commandId !== commandId) throw new Error(`CUSTODY_WITHDRAWAL_COMMAND_ID_CONFLICT:${id}`);
+      if (withdrawal.commandSequence === commandSequence) return withdrawal;
+      if (
+        withdrawal.commandSequence !== null ||
+        this.db.query('SELECT 1 FROM withdrawals WHERE command_sequence >= ? LIMIT 1').get(commandSequence)
+      ) {
+        throw new Error(`CUSTODY_WITHDRAWAL_COMMAND_SEQUENCE_CONFLICT:${id}`);
+      }
+      this.db.query('UPDATE withdrawals SET command_sequence = ?, updated_at = ? WHERE id = ?')
+        .run(commandSequence, now(), id);
+      const updated = this.getWithdrawalById(id);
+      if (!updated || updated.commandSequence !== commandSequence) {
+        throw new Error(`CUSTODY_WITHDRAWAL_COMMAND_SEQUENCE_WRITE_FAILED:${id}`);
+      }
+      return updated;
+    }).immediate();
   }
 
   listSubmittingWithdrawals(): WithdrawalRecord[] {
     const rows = this.db
       .query<{ id: string }, []>(
-        `SELECT id FROM withdrawals WHERE status = 'submitting' ORDER BY created_at ASC, id ASC`,
+        `SELECT id FROM withdrawals WHERE status = 'submitting'
+         ORDER BY command_sequence ASC NULLS LAST, created_at ASC, id ASC`,
       )
       .all();
     return rows.map(row => {

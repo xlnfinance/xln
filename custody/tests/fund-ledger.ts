@@ -1,0 +1,31 @@
+import { ASSETS, units } from '../bridge/markets';
+import type { CustodyStore } from '../store';
+
+// Synthetic receipts stand in for the daemon and the node in isolated unit
+// fixtures. Seed the journal and its corresponding balance in the same commit.
+export function fundLedger(store: CustodyStore, owner: string, tokenId: number, value: bigint) {
+  const asset = ASSETS.find(a => a.tokenId === tokenId);
+  if (!asset || value <= 0n) throw Error('INVALID_TEST_DEPOSIT');
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  store.db
+    .transaction(() => {
+      if (asset.network === 'XLN') {
+        store.db.run(
+          `INSERT INTO deposits
+        (event_key,user_id,token_id,amount_minor,description,from_entity_id,hashlock,frame_height,created_at)
+        VALUES (?,?,?,?,'fixture','fixture',?,1,?)`,
+          [id, owner, tokenId, String(value), id, now],
+        );
+      } else {
+        store.db.run(
+          `INSERT INTO bridge_transfers
+        (id,owner,symbol,direction,amount,status,address,memo,txId,createdAt)
+        VALUES (?,?,?,'deposit',?,'finalized','fixture','',?,?)`,
+          [id, owner, asset.symbol, units(value, asset), id, now],
+        );
+      }
+      store.moveAvailable(owner, tokenId, value);
+    })
+    .immediate();
+}

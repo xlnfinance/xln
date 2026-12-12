@@ -502,9 +502,8 @@ const routeFromWithdrawal = (withdrawal: WithdrawalRecord): string[] => {
 
 const submitWithdrawal = async (snapshot: WithdrawalRecord) =>
   await withPaymentSubmissionLock(async () => {
-    const withdrawal = store.getWithdrawalById(snapshot.id);
-    if (!withdrawal) throw new Error('WITHDRAWAL_MISSING');
-    if (withdrawal.status !== 'submitting') return null;
+    const withdrawal = store.getWithdrawalForSubmission(snapshot.id);
+    if (!withdrawal) return null;
     const route = routeFromWithdrawal(withdrawal);
     const queued = await daemon.queuePayment({
       sourceEntityId: CUSTODY_ENTITY_ID,
@@ -587,12 +586,23 @@ const resumeSubmittingWithdrawals = async (): Promise<void> => {
           });
           continue;
         }
+        // Retry the lane on the next poll. A stale daemon cursor cannot fund any later command.
+        if (error instanceof Error && error.message.startsWith('CUSTODY_WITHDRAWAL_COMMAND_SEQUENCE_CONFLICT:')) {
+          custodyLog.error('withdrawal.sequence_resync_required', {
+            commandId: withdrawal.commandId,
+            reason: error.message,
+          });
+          break;
+        }
         custodyLog.warn('withdrawal.resume_pending', {
           commandId: withdrawal.commandId,
           commandSequence: withdrawal.commandSequence,
           status: 'submitting',
           reason: error instanceof Error ? error.message : String(error),
         });
+        // A prepared command owns the lane until we observe its outcome.
+        const pending = store.getWithdrawalById(withdrawal.id);
+        if (pending?.status === 'submitting' && pending.commandSequence !== null) break;
       }
     }
   } finally {

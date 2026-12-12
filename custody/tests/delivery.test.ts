@@ -1,3 +1,4 @@
+import { fundLedger } from './fund-ledger';
 import { reconcile } from '../reconcile';
 import { test, expect, afterEach } from 'bun:test';
 import { CustodyStore } from '../store';
@@ -48,8 +49,8 @@ function env() {
       postOnly: true,
       timeInForce: 'GTC',
     });
-  store.db.transaction(() => store.moveAvailable(provider, 1, 20000000n)).immediate();
-  store.db.transaction(() => store.moveAvailable(user.userId, 10001, 20000n)).immediate();
+  fundLedger(store, provider, 1, 20000000n);
+  fundLedger(store, user.userId, 10001, 20000n);
   return { store, bridge, user, provider, delivery, bid };
 }
 const input = { source: 'BTC', asset: 'USDC', amount: '0.0002' };
@@ -71,7 +72,7 @@ test('delivery uses actual sell proceeds exactly once and keeps price improvemen
 });
 test('worse fill inside limit rolls back trade and reservation even with existing USDC', async () => {
   const { store, user, delivery, bid, provider, bridge } = env();
-  store.db.transaction(() => store.moveAvailable(user.userId, 1, 5000000n)).immediate();
+  fundLedger(store, user.userId, 1, 5000000n);
   const first = bid('1', '50000');
   bid('2', '49000');
   const q = await delivery.quote(user, input);
@@ -99,6 +100,10 @@ test('one external reference can only spend one funded payment', async () => {
   expect(store.getBalanceAmount(provider, 1)).toBe(19500000n);
   expect(store.getBalanceAmount(user.userId, 1)).toBe(0n);
   expect(store.listSubmittingWithdrawals()).toHaveLength(1);
+  expect(reconcile(store.db)).toMatchObject({
+    deliveries: 1,
+    assets: { USDC: { deposits: '20', pendingWithdrawals: '0.5', total: '20' } },
+  });
   const w = store.listSubmittingWithdrawals()[0]!;
   store.setWithdrawalCommandSequence(w.id, w.commandId, 1);
   store.failWithdrawalById({ id: w.id, updatedAt: Date.now(), restoreBalance: false, error: 'await settlement' });
@@ -108,7 +113,7 @@ test('one external reference can only spend one funded payment', async () => {
 
 test('direct max covers its own fee, survives replay and is checked against the payout row', async () => {
   const { store, delivery, user } = env();
-  store.db.transaction(() => store.moveAvailable(user.userId, 1, 1000000n)).immediate();
+  fundLedger(store, user.userId, 1, 1000000n);
   const quote = await delivery.quote(user, { source: 'USDC', asset: 'USDC', amount: '1' });
   expect(quote.net).toBe('0.9999');
   const accepted = delivery.confirm(user, quote.id);

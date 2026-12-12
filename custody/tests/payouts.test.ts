@@ -1,3 +1,4 @@
+import { fundLedger } from './fund-ledger';
 import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { Bridge } from '../bridge/bridge-api';
 import { Payouts } from '../bridge/payouts';
@@ -44,14 +45,10 @@ async function env(reject = false) {
   const owner = store.openWalletSession('0x' + 'a'.repeat(40), 'buyer').userId;
   const maker = store.openWalletSession('0x' + 'b'.repeat(40), 'maker').userId;
   const other = store.openWalletSession('0x' + 'c'.repeat(40), 'other').userId;
-  store.db
-    .transaction(() => {
-      store.moveAvailable(owner, 1, 11_000_000n);
-      store.moveAvailable(owner, 10001, 137n); // Existing BTC must survive the payout.
-      store.moveAvailable(maker, 10001, 20_000n);
-      store.moveAvailable(other, 1, 15_000_000n);
-    })
-    .immediate();
+  fundLedger(store, owner, 1, 11_000_000n);
+  fundLedger(store, owner, 10001, 137n); // Existing BTC must survive the payout.
+  fundLedger(store, maker, 10001, 20_000n);
+  fundLedger(store, other, 1, 15_000_000n);
   const ask = (price = '50000') =>
     bridge.exchange.place(maker, {
       clientOrderId: crypto.randomUUID(),
@@ -91,8 +88,8 @@ test('payout reserves only the purchased net BTC and replays one order and withd
   expect(reserved).toMatchObject({ status: 'reserved', spent: '5', net: q.net });
   expect(payouts.confirm(owner, q.id)).toEqual(reserved);
   expect(requests).toHaveLength(0);
-  expect(rails.list(owner)).toHaveLength(1);
-  expect(rails.list(owner)[0]).toMatchObject({
+  expect(rails.list(owner).filter(t => t.direction === 'withdrawal')).toHaveLength(1);
+  expect(rails.list(owner).filter(t => t.direction === 'withdrawal')[0]).toMatchObject({
     id: reserved.transferId,
     symbol: 'BTC',
     direction: 'withdrawal',
@@ -122,7 +119,7 @@ test('payout reserves only the purchased net BTC and replays one order and withd
     [reserved.transferId!, 'reserved', ''],
     [reserved.transferId!, 'sent', txId],
   ]);
-  expect(rails.list(owner)).toHaveLength(1);
+  expect(rails.list(owner).filter(t => t.direction === 'withdrawal')).toHaveLength(1);
   const { orders, fills } = bridge.exchange.account(owner);
   expect(orders).toHaveLength(1);
   expect(orders[0]).toMatchObject({ id: reserved.orderId, side: 'buy', timeInForce: 'FOK', status: 'filled' });
@@ -142,8 +139,8 @@ test('a pre-broadcast rejection returns the net BTC exactly once without undoing
   expect(payouts.confirm(owner, q.id)).toEqual(failed);
   await rails.sync();
   expect(requests).toHaveLength(1);
-  expect(rails.list(owner)).toHaveLength(1);
-  expect(rails.list(owner)[0]).toMatchObject({ status: 'failed', txId: '' });
+  expect(rails.list(owner).filter(t => t.direction === 'withdrawal')).toHaveLength(1);
+  expect(rails.list(owner).filter(t => t.direction === 'withdrawal')[0]).toMatchObject({ status: 'failed', txId: '' });
   expect(bridge.exchange.account(owner).fills).toHaveLength(1);
   expect(store.getBalanceAmount(owner, 10001)).toBe(137n + 9_990n);
   expect(store.getBalanceAmount(owner, 1)).toBe(6_000_000n);
@@ -209,7 +206,7 @@ test('a better ask reduces actual USDC spend and preserves the quoted BTC payout
   ask('49000');
   const result = payouts.confirm(owner, q.id);
   expect(result).toMatchObject({ status: 'reserved', spent: '4.9', net: q.net });
-  expect(rails.list(owner)[0]?.amount).toBe('0.0000999');
+  expect(rails.list(owner).filter(t => t.direction === 'withdrawal')[0]?.amount).toBe('0.0000999');
   expect(store.getBalanceAmount(owner, 1)).toBe(6_100_000n);
   expect(store.getBalanceAmount(owner, 10001)).toBe(137n);
   expect(reconcile(store.db).payouts).toBe(1);

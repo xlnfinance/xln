@@ -1,17 +1,9 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { describe, expect, test } from 'bun:test';
 import {
   createSessionCreationLimiter,
   resolveCustodySessionClientId,
 } from '../../../custody/session-admission';
 import { CustodyStore } from '../../../custody/store';
-
-const roots: string[] = [];
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
 
 describe('custody session admission', () => {
   test('bounds creation globally, per client, and by tracked client count', () => {
@@ -39,43 +31,28 @@ describe('custody session admission', () => {
     expect(resolveCustodySessionClientId(request, '198.51.100.7')).toBe('198.51.100.7');
   });
 
-  test('prunes only stale empty sessions and refuses to evict financial identities', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'xln-custody-session-'));
-    roots.push(root);
-    const store = new CustodyStore(join(root, 'custody.sqlite'), { maxSessions: 2, emptySessionTtlMs: 1 });
-    store.createSession('funded-token', 'funded-user');
-    store.creditDeposit({
-      eventKey: 'deposit-1',
-      userId: 'funded-user',
-      tokenId: 1,
-      amountMinor: 1n,
-      description: 'funded',
-      fromEntityId: 'source',
-      hashlock: 'hashlock',
-      frameHeight: 1,
-      createdAt: Date.now(),
-    });
-    store.createSession('empty-token', 'empty-user');
-    await Bun.sleep(2);
-    store.createSession('replacement-token', 'replacement-user');
-    expect(store.getSessionByToken('funded-token')?.userId).toBe('funded-user');
-    expect(store.getSessionByToken('empty-token')).toBeNull();
-    // Fund the replacement too: with a 1 ms TTL an empty replacement turned
-    // stale under load before the overflow attempt and was pruned (flake).
-    store.creditDeposit({
-      eventKey: 'deposit-2',
-      userId: 'replacement-user',
-      tokenId: 1,
-      amountMinor: 1n,
-      description: 'funded',
-      fromEntityId: 'source',
-      hashlock: 'hashlock-2',
-      frameHeight: 2,
-      createdAt: Date.now(),
-    });
-    await Bun.sleep(2);
-    expect(() => store.createSession('overflow-token', 'overflow-user'))
-      .toThrow('CUSTODY_SESSION_CAPACITY_REACHED');
-    store.close();
+  test('expires eight-hour login rows without removing funded wallet identities', () => {
+    const store = new CustodyStore(':memory:', { maxSessions: 2 });
+    try {
+      const runtime = '0x' + '15'.repeat(20);
+      const { userId } = store.openWalletSession(runtime, 'funded-token');
+      store.creditDeposit({
+        eventKey: 'deposit-1', userId, tokenId: 1, amountMinor: 1n, description: 'funded',
+        fromEntityId: 'source', hashlock: 'hashlock', frameHeight: 1, createdAt: Date.now(),
+      });
+      store.createSession('active-token', 'active-user');
+      expect(() => store.createSession('overflow', 'new-user')).toThrow('CUSTODY_SESSION_CAPACITY_REACHED');
+      const cutoff = Date.now() - 8 * 60 * 60 * 1000;
+      store.db.run('UPDATE sessions SET created_at=? WHERE token=?', [cutoff, 'funded-token']);
+      expect(store.getSessionByToken('funded-token')).toBeNull();
+      store.createSession('replacement', 'new-user');
+      expect(store.getSessionByToken('active-token')?.userId).toBe('active-user');
+      expect(store.userExists(userId)).toBeTrue();
+      store.deleteSession('replacement');
+      expect(store.openWalletSession(runtime, 'fresh-token').userId).toBe(userId);
+      expect(store.getBalanceAmount(userId, 1)).toBe(1n);
+    } finally {
+      store.close();
+    }
   });
 });

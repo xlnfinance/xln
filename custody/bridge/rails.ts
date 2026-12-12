@@ -145,10 +145,15 @@ export class Rails {
     if (asset.network === 'XLN' || !this.config.enabled.includes(symbol)) throw new Error('NATIVE_NETWORK_DISABLED');
     return asset;
   }
+  private requireExternalAddress(symbol: string, address: string) {
+    const owned = this.db.query('SELECT 1 FROM bridge_addresses WHERE symbol=? AND address=? LIMIT 1');
+    if (owned.get(symbol, address)) throw new Error('INVALID_DESTINATION');
+  }
   async checkDestination(symbol: string, address: string) {
     const asset = this.native(symbol);
     if (!this.network?.destination || !this.available(asset)) throw new Error('NATIVE_NETWORK_DISABLED');
-    const result = await this.network.destination(symbol, field(address));
+    this.requireExternalAddress(symbol, field(address));
+    const result = await this.network.destination(symbol, address);
     if (result.valid !== true || result.address !== address) throw new Error('INVALID_DESTINATION');
     if (!this.available(asset) || !result.network || result.network !== this.networks[symbol])
       throw new Error('NATIVE_NETWORK_CHANGED');
@@ -192,6 +197,13 @@ export class Rails {
       [t.id, t.owner, t.symbol, t.direction, t.amount, t.status, t.address, t.memo, t.txId, t.createdAt],
     );
   }
+  async withdraw(owner: string, input: Record<string, unknown>) {
+    // Return a persisted result on retry even while the external node is offline.
+    if (this.config.mode !== 'simulation' && !this.get('tr_' + requestId(owner, input['clientId']))) {
+      await this.checkDestination(field(input['symbol']), field(input['address']));
+    }
+    return this.request(owner, 'withdrawal', input);
+  }
   request(owner: string, direction: Transfer['direction'], input: Record<string, unknown>) {
     const simulation = this.config.mode === 'simulation';
     if (!simulation && direction === 'deposit') throw new Error('SIMULATION_DISABLED');
@@ -219,6 +231,8 @@ export class Rails {
           return visible(prior);
         }
         if (!this.available(asset)) throw new Error('NATIVE_NETWORK_DISABLED');
+        // A quote or a network lookup may predate a newly allocated deposit address.
+        if (!simulation) this.requireExternalAddress(symbol, address);
         const transfer: Transfer = {
           id,
           owner,

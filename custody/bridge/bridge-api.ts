@@ -73,7 +73,7 @@ export class Bridge {
       case '/api/simulate-deposit':
         return { transfer: this.rails.request(user, 'deposit', input) };
       case '/api/native-withdraw':
-        return { transfer: this.rails.request(user, 'withdrawal', input) };
+        return { transfer: await this.rails.withdraw(user, input) };
       case '/api/address':
         return await this.rails.address(user, String(input['symbol']));
       default:

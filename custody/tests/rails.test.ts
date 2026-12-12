@@ -93,6 +93,26 @@ describe('Native transfer reconciliation', () => {
     expect(store.getBalanceAmount(user, getAsset('XRP').tokenId)).toBe(7000n);
     store.close();
   });
+  test('validates new external destinations before reserving funds and preserves receipt retries', async () => {
+    const { store, user, network, rails, fund, available } = environment();
+    try {
+      await fund();
+      const before = available();
+      network.destination = async (_, address) => ({ valid: address !== 'invalid', address, network: networks.BTC });
+      for (const address of [event.address, 'invalid']) {
+        await expect(rails.withdraw(user, { ...input, address })).rejects.toThrow('INVALID_DESTINATION');
+      }
+      expect(() => rails.request(user, 'withdrawal', { ...input, address: event.address })).toThrow('INVALID_DESTINATION');
+      expect(available()).toBe(before);
+      const receipt = await rails.withdraw(user, input);
+      expect(receipt.status).toBe('reserved');
+      delete network.destination;
+      expect(await rails.withdraw(user, input)).toEqual(receipt);
+      expect(available()).toBe(before - 500000n);
+    } finally {
+      store.close();
+    }
+  });
   test('timeouts and restarts keep the original reservation, broadcast cannot be refunded', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'bridge-test-'));
     const path = join(dir, 'db');

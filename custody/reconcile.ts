@@ -1,5 +1,6 @@
 import type { DeliveryQuote } from './bridge/delivery';
 import type { PayoutQuote } from './bridge/payouts';
+import { SIMULATION_ACCOUNT, simulationInventory } from './exchange/exchange-maker-plan';
 import { requestId } from './bridge/rails';
 import { Database } from 'bun:sqlite';
 import { bridgeConfig } from './bridge/bridge-config';
@@ -18,9 +19,19 @@ function delta(raw: string) {
 }
 
 function totals() {
-  return { available: 0n, held: 0n, pendingWithdrawals: 0n, feesIncluded: 0n, unresolvedIncluded: 0n };
+  return {
+    deposits: 0n,
+    simulationInventory: 0n,
+    finalizedWithdrawals: 0n,
+    available: 0n,
+    held: 0n,
+    pendingWithdrawals: 0n,
+    feesIncluded: 0n,
+    unresolvedIncluded: 0n,
+  };
 }
 type Totals = ReturnType<typeof totals>;
+type Post = (owner: string, token: number, change: bigint) => void;
 type Leg = {
   owner: string;
   token_id: number;
@@ -32,7 +43,7 @@ type Leg = {
   held_delta: string;
 };
 
-function auditOrders(db: Database, bucket: (id: number) => Totals) {
+function auditOrders(db: Database, bucket: (id: number) => Totals, post: Post) {
   const held = new Map<string, bigint>();
   const key = (owner: string, token: number) => JSON.stringify([owner, token]);
   const legs = db.query<Leg, []>('SELECT * FROM exchange_ledger ORDER BY seq');
@@ -40,6 +51,7 @@ function auditOrders(db: Database, bucket: (id: number) => Totals) {
     const id = key(leg.owner, leg.token_id);
     const change = delta(leg.held_delta);
     const available = delta(leg.available_delta);
+    post(leg.owner, leg.token_id, available);
     const next = (held.get(id) ?? 0n) + change;
     check(next >= 0n, 'NEGATIVE_HOLD');
     held.set(id, next);
@@ -153,8 +165,19 @@ function auditTrades(db: Database) {
   return { count, fees };
 }
 
-function withdrawals(db: Database, bucket: (id: number) => Totals) {
+function auditFlows(db: Database, bucket: (id: number) => Totals, post: Post) {
+  // Only assigned XLN receipts and finalized native deposits credit spendable funds.
+  type Deposit = { user_id: string; token_id: number; amount_minor: string };
+  for (const row of db
+    .query<Deposit, []>('SELECT user_id,token_id,amount_minor FROM deposits WHERE user_id IS NOT NULL')
+    .iterate()) {
+    const credited = amount(row.amount_minor);
+    check(credited > 0n, 'INVALID_XLN_DEPOSIT');
+    bucket(row.token_id).deposits += credited;
+    post(row.user_id, row.token_id, credited);
+  }
   type Xln = {
+    user_id: string;
     token_id: number;
     amount_minor: string;
     requested_amount_minor: string;
@@ -173,32 +196,42 @@ function withdrawals(db: Database, bucket: (id: number) => Totals) {
     check(total > 0n && ['submitting', 'sent', 'failed', 'finalized'].includes(row.status), 'INVALID_XLN_WITHDRAWAL');
     if (!requested && !fee) withdrawalsWithoutFeeBreakdown++;
     else check(requested > 0n && requested + fee === total, 'WITHDRAWAL_FEE_MISMATCH');
-    if (row.status === 'submitting' || row.status === 'sent') account.pendingWithdrawals += total;
-    // No automatic refund follows a failed prepared submission with no hashlock.
-    if (row.status === 'failed' && !row.hashlock && row.command_sequence !== null) {
+    if (row.status === 'failed') {
+      if (row.hashlock || row.command_sequence === null) continue; // Refunded.
       unresolved++;
-      account.pendingWithdrawals += total;
-      account.unresolvedIncluded += total;
+      account.unresolvedIncluded += total; // Prepared but not proven settled.
     }
+    post(row.user_id, row.token_id, -total);
+    if (row.status === 'finalized') account.finalizedWithdrawals += total;
+    else account.pendingWithdrawals += total;
   }
-  type Native = { direction: string; status: string; symbol: string; amount: string };
-  for (const row of db.query<Native, []>('SELECT direction,status,symbol,amount FROM bridge_transfers').iterate()) {
+  type Native = { owner: string; direction: string; status: string; symbol: string; amount: string };
+  for (const row of db
+    .query<Native, []>('SELECT owner,direction,status,symbol,amount FROM bridge_transfers')
+    .iterate()) {
     const asset = getAsset(row.symbol);
     const value = atoms(row.amount, asset);
     if (row.direction === 'deposit') {
       check(['confirming', 'finalized'].includes(row.status), 'INVALID_DEPOSIT_STATUS');
+      if (row.status === 'finalized') {
+        bucket(asset.tokenId).deposits += value;
+        post(row.owner, asset.tokenId, value);
+      }
       continue;
     }
     check(
       row.direction === 'withdrawal' && ['reserved', 'sent', 'finalized', 'failed'].includes(row.status),
       'INVALID_WITHDRAWAL_STATUS',
     );
-    if (row.status === 'reserved' || row.status === 'sent') bucket(asset.tokenId).pendingWithdrawals += value;
+    if (row.status === 'failed') continue;
+    post(row.owner, asset.tokenId, -value);
+    if (row.status === 'finalized') bucket(asset.tokenId).finalizedWithdrawals += value;
+    else bucket(asset.tokenId).pendingWithdrawals += value;
   }
   return { withdrawalsWithoutFeeBreakdown, unresolved };
 }
 
-function auditDeliveries(db: Database) {
+function auditDeliveries(db: Database, post: Post) {
   if (!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='deliveries'").get()) return 0;
   type Delivery = {
     id: string;
@@ -298,6 +331,8 @@ function auditDeliveries(db: Database) {
           atoms(q.amount, token) === gross,
         'DELIVERY_BANK_MISMATCH',
       );
+      post(d.provider, token.tokenId, -gross);
+      post(d.owner, token.tokenId, gross);
     } else {
       const market = getMarket(q.source + '-' + token.symbol);
       const size = atoms(q.amount, market.base);
@@ -418,29 +453,50 @@ export function reconcile(db: Database) {
         check(entry, 'UNKNOWN_TOKEN_ID');
         return entry;
       };
+      // Net journal movement less the actual balance must be zero for each
+      // owner and token, even if two accounts' discrepancies cancel out.
+      const difference = new Map<string, bigint>();
+      const post: Post = (owner, token, change) => {
+        const key = JSON.stringify([owner, token]);
+        difference.set(key, (difference.get(key) ?? 0n) + change);
+      };
+      if (db.query("SELECT 1 FROM service_state WHERE key='simulation_mm_seed' AND value='1'").get()) {
+        check(mode === 'simulation', 'SIMULATION_INVENTORY_IN_CUSTODY');
+        for (const asset of ASSETS) {
+          const inventory = simulationInventory(asset);
+          bucket(asset.tokenId).simulationInventory = inventory;
+          post(SIMULATION_ACCOUNT, asset.tokenId, inventory);
+        }
+      }
       type Balance = { user_id: string; token_id: number; amount_minor: string };
       for (const row of db.query<Balance, []>('SELECT * FROM balances').iterate()) {
         const entry = bucket(row.token_id);
         const value = amount(row.amount_minor);
         entry.available += value;
+        post(row.user_id, row.token_id, -value);
         if (row.user_id === FEE_ACCOUNT) entry.feesIncluded += value;
       }
-      const openOrders = auditOrders(db, bucket);
+      const openOrders = auditOrders(db, bucket, post);
       const { count: trades, fees } = auditTrades(db);
-      const pending = withdrawals(db, bucket);
-      const deliveries = auditDeliveries(db);
+      const pending = auditFlows(db, bucket, post);
+      const deliveries = auditDeliveries(db, post);
       const payouts = auditPayouts(db);
       const assets = Object.fromEntries(
         ASSETS.map(asset => {
           const item = bucket(asset.tokenId);
           check(item.feesIncluded === (fees.get(asset.tokenId) ?? 0n), 'FEE_BALANCE_MISMATCH');
           const total = item.available + item.held + item.pendingWithdrawals;
+          check(
+            item.deposits + item.simulationInventory - item.finalizedWithdrawals === total,
+            'ASSET_CONSERVATION_MISMATCH:' + asset.symbol,
+          );
           return [
             asset.symbol,
             Object.fromEntries(Object.entries({ ...item, total }).map(([name, n]) => [name, units(n, asset)])),
           ];
         }),
       );
+      for (const [key, value] of difference) check(value === 0n, 'ACCOUNT_BALANCE_MISMATCH:' + key);
       return {
         ok: !pending.unresolved,
         mode,
@@ -453,7 +509,7 @@ export function reconcile(db: Database) {
         scope:
           'Internal liabilities only. Includes market maker inventory and fees once. External reserves unverified.',
         assumptions:
-          'XLN pending uses the full debit including route fees. Failed withdrawals with hashlock or no prepared sequence are treated as refunded. Unresolved prepared failures remain pending.',
+          'Unassigned deposits do not credit a user. XLN pending uses the full debit including route fees. Failed withdrawals with hashlock or no prepared sequence are treated as refunded. Unresolved prepared failures remain pending.',
       };
     })
     .deferred();

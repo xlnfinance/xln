@@ -31,14 +31,17 @@ function demoAmount(symbol: string, dollars: bigint) {
   return (dollars * 10n ** BigInt(usd.decimals + token.decimals)) / atoms(DEMO_USD[symbol], usd);
 }
 
+export function simulationInventory(asset: (typeof ASSETS)[number]) {
+  return demoAmount(asset.symbol, asset.network === 'XLN' ? 750_000n : 150_000n);
+}
+
 export function seedSimulation(store: CustodyStore) {
   const seeded = store.db
     .query('INSERT OR IGNORE INTO service_state(key,value) VALUES(?,?)')
     .run('simulation_mm_seed', '1');
   if (!seeded.changes) return;
   for (const asset of ASSETS) {
-    const amount = demoAmount(asset.symbol, asset.network === 'XLN' ? 750_000n : 150_000n);
-    store.moveAvailable(SIMULATION_ACCOUNT, asset.tokenId, amount);
+    store.moveAvailable(SIMULATION_ACCOUNT, asset.tokenId, simulationInventory(asset));
   }
 }
 
