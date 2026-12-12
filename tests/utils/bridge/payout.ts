@@ -118,6 +118,13 @@ export async function payOutToChain(
   await capture(page, 'finalized');
   const size = page.viewportSize();
   await page.setViewportSize({ width: 390, height: 844 });
+  // An immediate capture after a desktop-to-mobile resize can include the
+  // previous compositor frame below the old viewport.
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  await expect(page.locator('#payout-done')).toBeInViewport({ ratio: 1 });
   await expect.poll(() => page.locator('#payout-dialog').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await capture(page, 'mobile');
   if (size) await page.setViewportSize(size);

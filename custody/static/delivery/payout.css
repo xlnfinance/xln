@@ -35,6 +35,10 @@
 #payout-dialog .primary, #payout-edit { min-height: 44px; }
 #payout-review { display: grid; }
 #payout-review :is(.receive-payout, .receive-address) { overflow-wrap: anywhere; }
+#payout-review .receive-address code {
+  word-break: break-all;
+  text-wrap: balance;
+}
 #payout-review .breakdown { border: 0; padding: 3px 0; }
 #payout-review .breakdown div:last-of-type { padding-top: 7px; border-top: 1px solid var(--rule); }
 #payout-review .breakdown:has(#payout-actual[hidden]) #payout-max-cost {
