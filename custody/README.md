@@ -38,9 +38,18 @@ Use the custody dashboard on port 8087. Sign in from the wallet with the receivi
 - Select an existing XLN balance and **Max** for a fee-inclusive transfer to the approved wallet without a trade. EVM-to-EVM swaps remain in the wallet.
 - Reopening an in-progress delivery retrieves its server status. Repeating confirmation with the same quote ID returns the recorded result. The daemon resumes reserved commands on restart. The reconciliation report links each delivery to its withdrawal and its funding source. It does not attest to external reserves.
 
+## Send to chain
+
+Open the custody dashboard, sign in with XLN and choose **Send to chain**. Choose an enabled BTC or SOL network, enter the gross purchase quantity in the native asset and paste the external destination. **Deposit USDC** opens the XLN invoice for this account. Approve it in the wallet and use **Return to Send to chain** after custody has credited the deposit. Account funding and final withdrawal need separate confirmations.
+
+- The gateway checks the destination on the configured network and excludes its deposit pool. The 30-second review shows the network, full address, expected USDC cost, maximum USDC reservation at the worst ask, trading fee in the purchased coin and exact amount to the recipient. A confirming order can spend less than the quote. Any deterioration beyond the displayed cost cancels the operation.
+- The order must fill completely. The exchange buy and native withdrawal reservation commit together. A failure before commit leaves both balances unchanged. After commit a definitive refusal before broadcast restores the net native asset to the custody balance. A pending or sent transfer remains reserved while the service reconciles the same request. The operator pays the network fee separately.
+- Refreshing the tab resumes the same withdrawal ID. Check the transaction and destination before creating another order. Reconciliation ties each confirmed purchase to its fill, charged fee, actual spend and native transfer. Network confirmation still depends on the external approval service.
+- In the isolated browser runs the separate maker first buys the incoming BTC or SOL, then posts that inventory for sale. The buyer pays a new 5 USDC invoice from the wallet, buys the inventory, and receives 0.0000999 BTC or 0.04995 SOL on an independent test address. Test senders and destinations are created for each run. A normal development launch has no native gateway or automatically funded operator.
+
 ### Daybreak Coffee
 
-Open [the local demo shop](http://127.0.0.1:8087/shop/) with the development stack running over HTTP. Customers need no exchange login. Each order has a ten-minute invoice, an XLN link and a QR code. The wallet fixes the customer-facing amount, destination and order memo. It preselects a funded route with the fewest hops, then lowest fee, then stable path order. Quotes contain no end-to-end latency measurements. Customers can change routes and must explicitly confirm the payment.
+Open [the local demo shop](http://127.0.0.1:8087/shop/) with the development stack running over HTTP. Customers need no exchange login. Each order has a ten-minute invoice, an XLN link and a QR code. The wallet fixes the customer-facing amount, destination and order memo. For instant payments, the React wallet ranks funded routes by the median time from local submission to the matching sender-side HTLC finalization. It retains up to seven successful observations per exact path, network, wallet runtime and token for 24 hours, with a global limit of 256. Failed, ambiguous and incomplete payments do not contribute. Unmeasured routes remain selectable. If no funded route has a measurement, or two times tie, the lower fee wins, then stable path order. The wallet sends no probe payments. The history measures local end-to-end observations and cannot predict the next settlement with certainty. Customers can change routes and must explicitly confirm the payment.
 
 A receipt requires a committed deposit matching merchant, order, token and amount. A payment started in time can finish after expiry. An unrelated deposit cannot pay the order. A late or duplicate transfer still needs merchant review. A loopback installation uses a dedicated test merchant by default. To credit a separate wallet, log in once as that merchant and set `BRIDGE_SHOP_RUNTIME` to its runtime address before restarting custody. Remote installations require this explicit mapping. Use a wallet URL reachable from the scanning device. Localhost QR links are suitable for a single machine.
 
@@ -88,14 +97,15 @@ Timestamp zero deliberately leaves the maker idle. No test prices or issuance ar
 Run heavy stages one at a time. Tests create disposable accounts and isolated chains.
 
 ```sh
-bun test ./custody core/__tests__/custody
+bun test ./custody core/__tests__/custody ui/src/runtime/financial/route-timings.test.ts ui/src/screens/invoice-checkout.test.ts
 bun node_modules/typescript/bin/tsc -p custody/tsconfig.json --pretty false
 bun run --cwd ui check
 bun run stand:run --reason bitcoin --timeout-ms 120000 -- bun custody/node-gateway/regtest.ts
 bun run stand:run --reason solana --timeout-ms 180000 -- bun custody/node-gateway/validator.ts
 # Prefix the next command with BRIDGE_E2E_REGTEST=1 for Bitcoin Core or
 # BRIDGE_E2E_SOLANA=1 for the local Solana validator. Run them separately.
-# Each run checks a native deposit, a five-USDC sale and delivery to XLN.
+# Each run checks both directions, including a fresh XLN-funded purchase,
+# destination receipt and replay after reload.
 # Without either flag the test uses deterministic BTC confirmation events.
 bun core/scripts/e2e/runners/run-e2e-parallel-isolated.ts --shards=1 --workers-per-shard=1 --pw-files=tests/e2e-custody.spec.ts --strict-browser-health --preserve-artifacts --max-failures=1
 bun core/scripts/e2e/runners/run-e2e-parallel-isolated.ts --shards=1 --workers-per-shard=1 --pw-files=tests/e2e/payments/e2e-three-hub-payment.spec.ts,tests/e2e/swap/e2e-three-hub-swap.spec.ts --strict-browser-health --preserve-artifacts --max-failures=1
