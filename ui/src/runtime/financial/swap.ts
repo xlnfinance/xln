@@ -12,6 +12,7 @@ import type { SwapCommandPlan, SwapCommandPlanInput } from '@xln/core/runtime/sw
 
 import { getEmbeddedEnv, requireAdapter } from '../adapter';
 import { getXLN } from '../xln-loader';
+import { prepareAccountRoutes } from '../account-routes';
 import { committedRoles, partyRoles } from './roles';
 
 const normalizeId = (value: unknown): string => String(value || '').trim().toLowerCase();
@@ -207,7 +208,11 @@ export async function submitSwapPlan(plan: SwapCommandPlan): Promise<void> {
 		const env = getEmbeddedEnv();
 		if (!env) throw new Error('SWAP_TARGET_SETUP_REQUIRES_EMBEDDED_RUNTIME');
 		const xln = await getXLN();
-		await xln.ensureGossipProfiles(env, plan.targetSetupInput.entityInputs.flatMap(input => (input.entityTxs ?? []).flatMap(tx => tx.type === 'openAccount' ? [tx.data.targetEntityId] : [])));
+		const targets = plan.targetSetupInput.entityInputs.flatMap(input =>
+			(input.entityTxs ?? []).flatMap(tx => (tx.type === 'openAccount' ? [tx.data.targetEntityId] : [])),
+		);
+		await prepareAccountRoutes(xln, env, targets);
+		if (getEmbeddedEnv() !== env) throw new Error('Wallet changed. Reopen the swap form.');
 		await sendRuntimeInput(plan.targetSetupInput);
 	}
 	await submitCrossIntent(plan.crossJurisdictionIntent, plan.targetSetupInput !== null);

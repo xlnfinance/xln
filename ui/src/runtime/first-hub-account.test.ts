@@ -52,14 +52,33 @@ const stack = {
 const env = { state: { eReplicas: new Map() }, runtimeMempool: { runtimeTxs: [], entityInputs: [] } } as unknown as Parameters<
   typeof openFirstHubAccount
 >[1];
-const xlnWith = (connected: () => boolean) =>
+const xlnWith = (connected: () => boolean, bootstrapEntityRoutes?: (ids: string[], ms: number) => Promise<boolean>) =>
   ({
-    getP2P: () => ({ isConnected: connected }),
+    getP2P: () => ({ isConnected: connected, bootstrapEntityRoutes }),
     ensureGossipProfiles: async () => {},
     getTokenInfo: () => ({ decimals: 6 }),
   }) as unknown as Parameters<typeof openFirstHubAccount>[0];
 
 const settle = (promise: Promise<void>) => promise.then(() => null, (error: unknown) => error);
+
+test('a session replaced during the first hub handshake cannot send a proposal', async () => {
+  sends.length = 0;
+  shown.length = 0;
+  let session = true;
+  const handshake = mock(async (ids: string[], ms: number) => {
+    expect(ids).toEqual([hubId]);
+    expect(ms).toBeGreaterThan(0);
+    expect(ms).toBeLessThanOrEqual(1000);
+    session = false;
+    return true;
+  });
+  const xln = xlnWith(() => true, handshake);
+  const result = await settle(openFirstHubAccount(xln, env, stack, entityId, `0x${'ef'.repeat(20)}`, () => session));
+  expect(handshake).toHaveBeenCalledTimes(1);
+  expect(isChainCatchupCancelled(result)).toBe(true);
+  expect(sends).toEqual([]);
+  expect(shown).toEqual([]);
+});
 
 test('a session replaced during policy hydration sends nothing and shows no toast', async () => {
   sends.length = 0;
@@ -90,7 +109,12 @@ test('the first hub Account extends the default 10,000 USD credit line to the hu
   sends.length = 0;
   shown.length = 0;
   let session = true;
-  const run = settle(openFirstHubAccount(xlnWith(() => true), env, stack, entityId, `0x${'ef'.repeat(20)}`, () => session));
+  // A slow handshake leaves the proposal to normal queued delivery.
+  const xln = xlnWith(
+    () => true,
+    async () => false,
+  );
+  const run = settle(openFirstHubAccount(xln, env, stack, entityId, `0x${'ef'.repeat(20)}`, () => session));
   await new Promise(resolve => setTimeout(resolve, 20));
   releaseHydration();
   while (sends.length === 0) await new Promise(resolve => setTimeout(resolve, 5));

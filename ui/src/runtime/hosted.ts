@@ -3,6 +3,7 @@ import { assertDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
 import { protectVaultSecrets } from '@xln/frontend/lib/security/vaultProtection';
 import { HDNodeWallet } from 'ethers';
 import { runtimeIdForSeed } from './keys';
+import { prepareAccountRoutes } from './account-routes';
 import {
   assertSessionOwned,
   claimChainCatchupOwnership,
@@ -268,7 +269,7 @@ export async function openFirstHubAccount(
   // committed profile, including an explicitly published name, bio and website.
   const hub = stack.hubs.find(entry => entry.online) ?? stack.hubs[0];
   if (hub && !accountReady(env, entityId, hub.entityId) && (await relayConnected(xln, env, owns))) {
-    await xln.ensureGossipProfiles(env, [hub.entityId]);
+    await prepareAccountRoutes(xln, env, [hub.entityId]);
     assertSessionOwned(owns);
     // The response clocks are signed into the Account for its whole life, so
     // they are derived from the two parties' roles, never assumed. A hub whose

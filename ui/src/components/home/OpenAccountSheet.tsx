@@ -15,6 +15,8 @@ import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runt
 import { useAdapterRead } from '../../runtime/hooks';
 import { getEmbeddedEnv } from '../../runtime/adapter';
 import { accountOpenedOrPending } from '../../runtime/hosted';
+import { prepareAccountRoutes } from '../../runtime/account-routes';
+import { getXLN } from '../../runtime/xln-loader';
 
 export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onClose: () => void }) {
   const commandReady = useApp(s => s.commandReady);
@@ -75,6 +77,10 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
       // The wallet host may already be opening its first hub Account; a second
       // open for the same pair would only be rejected by the Entity.
       const env = getEmbeddedEnv();
+      if (env) {
+        await prepareAccountRoutes(await getXLN(), env, [targetId]);
+        if (getEmbeddedEnv() !== env) throw new Error('Wallet changed. Reopen the account form.');
+      }
       if (env && accountOpenedOrPending(env, wallet.entityId, targetId)) {
         toast('An account with this counterparty is already open or being opened.');
         onClose();
