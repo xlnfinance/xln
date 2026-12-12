@@ -818,11 +818,13 @@ export function Swap() {
               <div className="note" style={{ marginTop: 8 }} data-testid="swap-quote-note">
                 {mode === 'cross' ? (
                   <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-                    <span>Cross-J limit order · fills when opposing liquidity matches</span>
+                    <span>
+                      Limit orders may fill in parts as offers match. The estimate is not a live cross-network quote.
+                    </span>
                     {crossQuoteHint ? (
                       <>
                         <span>
-                          · Best: ~{formatLimit(crossQuoteHint.want, wantMeta.decimals)} {wantMeta.symbol}
+                          Estimated return ~{formatLimit(crossQuoteHint.want, wantMeta.decimals)} {wantMeta.symbol}
                         </span>
                         <button
                           type="button"
@@ -830,7 +832,7 @@ export function Swap() {
                           data-testid="swap-use-cross-quote"
                           onClick={() => setWantText(amountInputText(crossQuoteHint.want, wantMeta.decimals))}
                         >
-                          Use quote
+                          Use estimate
                         </button>
                       </>
                     ) : null}
