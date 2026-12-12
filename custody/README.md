@@ -7,10 +7,10 @@ A custodial spot exchange for converting native coins to and from XLN balances. 
 From the repository root with the XLN development dependencies installed, run the following command.
 
 ```sh
-bun run stand:run --reason bridge -- bun custody/dev.ts --wallet
+bun run stand:run --reason bridge --timeout-ms 1800000 -- bun custody/dev.ts --wallet
 ```
 
-Open [the test exchange](http://127.0.0.1:8097/) after the wallet is ready. This runs a fresh local XLN stack, a separate simulation API and an independent quoting process. Ctrl+C ends the stack. The wallet stack uses temporary data. The simulation retains its own database at `db-tmp/bridge-simulation.sqlite`. Choose another `BRIDGE_SIM_DB` for a new simulation. A database is bound to its mode and cannot be reused across modes. For an already running HTTP test wallet, omit `--wallet` and set `CUSTODY_WALLET_URL` to the local wallet URL.
+Open [the test exchange](http://127.0.0.1:8097/) after the wallet is ready. This runs a fresh local XLN stack, a separate simulation API and an independent quoting process. The demo runs for up to 30 minutes. Use Ctrl+C to stop earlier. The wallet stack uses temporary data. The simulation retains its own database at `db-tmp/bridge-simulation.sqlite`. Choose another `BRIDGE_SIM_DB` for a new simulation. A database is bound to its mode and cannot be reused across modes. For an already running HTTP test wallet, omit `--wallet` and set `CUSTODY_WALLET_URL` to the local wallet URL.
 
 1. Choose **Login with XLN**, open the XLN app, select a local demo wallet and match the six digits and origin. Approve the login and return. Another device cannot reach a loopback URL.
 2. In **Funds**, add 5,000 test USDC. Buy 0.01 BTC via Quick swap. Check the cost, price cap and fee before confirming.

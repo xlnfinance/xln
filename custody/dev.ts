@@ -7,7 +7,7 @@ import { CustodyStore } from './store';
 // Two OS processes use the same local WAL. A failed child stops its sibling.
 const wallet = process.argv.includes('--wallet');
 if (wallet && !process.env['XLN_STAND_LOCK_TOKEN'])
-  throw new Error('Use bun run stand:run --reason bridge -- bun custody/dev.ts --wallet');
+  throw new Error('Use bun run stand:run --reason bridge --timeout-ms 1800000 -- bun custody/dev.ts --wallet');
 const base = process.env['XLN_PORT_BASE'];
 const env = {
   ...process.env,
