@@ -1,4 +1,4 @@
-import { api, byId, decimal, group, lockDialog, money, notify, show, symbolBalance, text } from './shared.js';
+import { api, byId, decimal, group, lockDialog, money, notify, show, symbolBalance, text } from '../shared.js';
 
 const supported = ['BTC', 'SOL'];
 const active = new Set(['reserved', 'sent']);

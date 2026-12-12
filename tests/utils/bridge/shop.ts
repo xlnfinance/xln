@@ -120,9 +120,13 @@ async function authorizePayment(wallet: Page, order: Order, payload: string, ent
   await expect(wallet.getByTestId('pay-amount')).not.toBeEditable();
   await expect(wallet.getByTestId('pay-note')).toHaveValue(invoice.description + ' | uid:' + invoice.recipientUserId);
   await expect(wallet.getByTestId('pay-note')).toBeDisabled();
-  await expect(wallet.getByTestId('pay-route-auto')).toContainText('Auto', { timeout: 30_000 });
+  // The earlier USDC deposit to this merchant recorded a real settlement.
+  await expect(wallet.getByTestId('pay-route-auto')).toHaveText('Auto · Fastest measured', { timeout: 30_000 });
+  await expect(wallet.getByTestId('pay-route-timing')).toContainText('Median settlement');
   const quote = wallet.getByTestId('pay-quote');
   await expect(quote).toHaveAttribute('data-recipient-amount', '4000000');
+  await expect(quote).toHaveAttribute('data-latency-ms', /^[1-9]\d*$/);
+  await expect(quote).toHaveAttribute('data-latency-samples', /^[1-9]\d*$/);
   expect((await quote.getAttribute('data-route-path'))?.split(',').at(-1)).toBe(entityId);
   const debit = BigInt((await quote.getAttribute('data-sender-amount'))!);
   const fee = BigInt((await quote.getAttribute('data-fee-amount'))!);

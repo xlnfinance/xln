@@ -5,7 +5,7 @@ import { createTicket } from './ticket.js';
 import { createFunds } from './funds.js';
 import { createHistory } from './activity.js';
 import { createDelivery } from './delivery/delivery.js';
-import { createPayout } from './payout.js';
+import { createPayout } from './delivery/payout.js';
 
 const emptyBook = { asks: [], bids: [], trades: [] };
 const state = { config: null, pair: null, book: emptyBook, me: null, ready: false };

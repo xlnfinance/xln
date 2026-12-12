@@ -805,7 +805,7 @@ const server = Bun.serve({
     const authResponse = await login.handle(req, clientId);
     if (authResponse) return authResponse;
 
-    if (/^\/delivery\/delivery\.(css|js)$/.test(pathname)) return asset('.' + pathname);
+    if (/^\/delivery\/(?:delivery|payout)\.(css|js)$/.test(pathname)) return asset('.' + pathname);
     if (pathname === '/shop/' || pathname === '/shop') return html(Bun.file(new URL('./shop/index.html', staticDir)));
     if (/^\/shop\/[a-z-]+\.(css|js|svg)$/.test(pathname)) return asset('.' + pathname);
     if (pathname === '/api/shop' || pathname.startsWith('/api/shop/')) {
