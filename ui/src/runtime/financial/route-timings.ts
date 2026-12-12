@@ -52,7 +52,10 @@ function compact(samples: Sample[], now: number): Sample[] {
 function median(values: number[]): number {
   const sorted = values.sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid]! : Math.round((sorted[mid - 1]! + sorted[mid]!) / 2);
+  const upper = sorted[mid];
+  if (upper === undefined) throw new Error('EMPTY_TIMING_SERIES');
+  const lower = sorted[mid - 1] ?? upper;
+  return sorted.length % 2 ? upper : Math.round((lower + upper) / 2);
 }
 
 /**
