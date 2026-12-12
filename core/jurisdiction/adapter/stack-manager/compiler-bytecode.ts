@@ -5,6 +5,7 @@
  */
 
 import { readdir, readFile } from 'node:fs/promises';
+import { record } from '../../../support/boundary-guards';
 
 type ImmutableReference = Readonly<{ start: number; length: number }>;
 
@@ -12,16 +13,11 @@ export type CompilerBytecodeEvidence = Readonly<{
   immutableReferences: Readonly<Record<string, readonly ImmutableReference[]>>;
 }>;
 
-const requireRecord = (value: unknown, code: string): Record<string, unknown> => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(code);
-  return value as Record<string, unknown>;
-};
-
 const readFieldRecord = (
   parent: Record<string, unknown>,
   field: string,
   code: string,
-): Record<string, unknown> => requireRecord(parent[field], code);
+): Record<string, unknown> => record(parent[field], code);
 
 const collectImmutableNames = (
   value: unknown,
@@ -48,7 +44,7 @@ const decodeReferences = (
 ): readonly ImmutableReference[] => {
   if (!Array.isArray(value) || value.length === 0) throw new Error(code);
   return value.map((raw, index) => {
-    const reference = requireRecord(raw, `${code}:${index}`);
+    const reference = record(raw, `${code}:${index}`);
     const start = reference['start'];
     const length = reference['length'];
     if (!Number.isSafeInteger(start) || Number(start) < 0 || !Number.isSafeInteger(length) || Number(length) <= 0) {
@@ -63,19 +59,19 @@ const decodeEvidence = (
   sourceName: string,
   contractName: string,
 ): CompilerBytecodeEvidence | null => {
-  const root = requireRecord(value, 'STACK_MANAGER_BUILD_INFO_INVALID');
+  const root = record(value, 'STACK_MANAGER_BUILD_INFO_INVALID');
   const output = readFieldRecord(root, 'output', 'STACK_MANAGER_BUILD_OUTPUT_INVALID');
   const contracts = readFieldRecord(output, 'contracts', 'STACK_MANAGER_BUILD_CONTRACTS_INVALID');
   const sourceContracts = contracts[sourceName];
   if (sourceContracts === undefined) return null;
   const contract = readFieldRecord(
-    requireRecord(sourceContracts, 'STACK_MANAGER_BUILD_SOURCE_CONTRACTS_INVALID'),
+    record(sourceContracts, 'STACK_MANAGER_BUILD_SOURCE_CONTRACTS_INVALID'),
     contractName,
     'STACK_MANAGER_BUILD_CONTRACT_INVALID',
   );
   const evm = readFieldRecord(contract, 'evm', 'STACK_MANAGER_BUILD_EVM_INVALID');
   const deployed = readFieldRecord(evm, 'deployedBytecode', 'STACK_MANAGER_BUILD_BYTECODE_INVALID');
-  const rawReferences = requireRecord(
+  const rawReferences = record(
     deployed['immutableReferences'] ?? {},
     'STACK_MANAGER_BUILD_IMMUTABLES_INVALID',
   );
@@ -109,7 +105,7 @@ export const readCompilerBytecodeEvidence = async (
     .filter(file => file.endsWith('.json') && !file.endsWith('.output.json')).sort();
   let match: CompilerBytecodeEvidence | null = null;
   for (const file of files) {
-    const raw = requireRecord(
+    const raw = record(
       JSON.parse(await readFile(new URL(file, buildInfoDirectory), 'utf8')),
       'STACK_MANAGER_BUILD_INFO_INVALID',
     );
@@ -121,7 +117,7 @@ export const readCompilerBytecodeEvidence = async (
     if (mappedSource === undefined) continue;
     if (typeof mappedSource !== 'string' || !mappedSource) throw new Error('STACK_MANAGER_BUILD_SOURCE_NAME_INVALID');
     const outputFile = file.replace(/\.json$/, '.output.json');
-    const output = requireRecord(
+    const output = record(
       JSON.parse(await readFile(new URL(outputFile, buildInfoDirectory), 'utf8')),
       'STACK_MANAGER_BUILD_OUTPUT_INVALID',
     );

@@ -2,6 +2,7 @@ import { accountInputAck, accountInputProposal } from '../../account/consensus/f
 import { getEffectiveEntityInputTxs } from '../../entity/consensus/output/envelope';
 import type { AccountInput, AccountTx } from '../../types/account';
 import type { EntityInput } from '../../entity/types';
+import { isRecord } from '../../support/boundary-guards';
 
 type AccountTxCausalTrace = {
   type: AccountTx['type'];
@@ -31,9 +32,7 @@ export type EntityInputCausalTrace = {
 const shortId = (value: unknown): string => String(value || '').slice(-8);
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
-  value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined;
+  isRecord(value) ? value : undefined;
 
 const offerIdFromData = (value: unknown): string | undefined => {
   const data = asRecord(value);

@@ -1,14 +1,15 @@
 import type { TowerProofBody } from './bundle/types';
 import { decodeInt512 } from '../../../protocol/crypto/abi-money';
+import { isRecord } from '../../../support/boundary-guards';
 
 const requireRecord = (
   value: unknown,
   path: string,
 ): Record<PropertyKey, unknown> => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isRecord(value)) {
     throw new Error(`TOWER_PROOF_BODY_RECORD_REQUIRED:${path}`);
   }
-  return value as Record<PropertyKey, unknown>;
+  return value;
 };
 
 const requireString = (value: unknown, path: string): string => {

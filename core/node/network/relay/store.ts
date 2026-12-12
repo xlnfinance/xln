@@ -8,6 +8,7 @@
 import { isRuntimeId, normalizeRuntimeId } from '../p2p/auth/runtime-id';
 import { canonicalizeProfile, type Profile } from '../../../entity/profile';
 import { safeStringify } from '../../../protocol/serialization';
+import { isRecord } from '../../../support/boundary-guards';
 import {
   normalizeRuntimeFailureCode,
   type RuntimeFailureCategory,
@@ -277,9 +278,7 @@ export const classifyRelayDeliveryEvent = (event: {
 // ---------------------------------------------------------------------------
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
-  value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null;
+  isRecord(value) ? value : null;
 
 const boundedText = (value: unknown, maxLength = 1000): string =>
   typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
