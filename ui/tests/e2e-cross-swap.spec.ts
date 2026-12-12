@@ -104,6 +104,7 @@ const readCross = (page: Page, parties: CrossParties, atHeight?: number) =>
             gasFee: tariff.gasFee.toString(),
             liquidityFeeBps: tariff.liquidityFeeBps.toString(),
           },
+          routeCount: core.crossJurisdictionSwaps?.size ?? 0,
           routes,
         };
       };
@@ -267,12 +268,56 @@ for (const scenario of [
     expect(new Set(setup.owners.map(owner => owner.jurisdiction))).toEqual(new Set(setup.networks));
     const targetEntityId = await target.inputValue();
     expect(targetEntityId).not.toBe(sourceEntityId);
+    // Hosted onboarding opens one hub per Entity. Wait for the signed receiving
+    // account and the hub's tariff before the first edit of the order ticket.
+    const openedHub = await page.waitForFunction(
+      ({ entityId, tokenId }) => {
+        const runtime = (window as DebugWindow).__xln?.env();
+        if (!runtime) return null;
+        const owner = [...runtime.state.eReplicas.values()].find(replica => replica.entityId === entityId);
+        if (!owner || owner.state.accounts.size !== 1) return null;
+        for (const [hubId, account] of owner.state.accounts) {
+          const peer = account.state.leftEntity === entityId ? 'right' : 'left';
+          if (
+            account.currentHeight > 0 &&
+            !account.pendingFrame &&
+            !account.mempool.length &&
+            account.state.deltas.has(tokenId) &&
+            account.state.rebalanceFeePolicies?.get(tokenId)?.[peer]
+          )
+            return hubId;
+        }
+        return null;
+      },
+      { entityId: targetEntityId, tokenId: scenario.receiveTokenId },
+      { timeout: 15_000 },
+    );
+    const targetHubId = await openedHub.jsonValue();
+    if (!targetHubId) throw new Error('Receiving hub Account unavailable');
+    const parties = {
+      sourceEntityId,
+      sourceHubId,
+      targetEntityId,
+      targetHubId,
+      receiveTokenId: scenario.receiveTokenId,
+    };
+    const baseline = await readCross(page, parties);
+    const openingCredit = scenario.receiveTokenId === 1 ? 10_000n * 1_000_000n : 0n;
+    expect(baseline.target).toMatchObject({
+      balance: '0',
+      debt: '0',
+      credit: String(openingCredit),
+      incoming: String(openingCredit),
+      pending: false,
+      mempool: 0,
+    });
+    expect([baseline.source.routeCount, baseline.target.routeCount]).toEqual([0, 0]);
     await page.getByTestId('swap-give').fill('100');
     await page.getByTestId('swap-want').fill('0.03');
     const sourceHubLabel = (await page.locator('.hop.me').innerText()).trim();
     const targetHub = page.locator('.kv').filter({ hasText: 'Hub there' }).locator('select');
     await targetHub.selectOption({ label: sourceHubLabel });
-    const targetHubId = await targetHub.inputValue();
+    await expect(targetHub).toHaveValue(targetHubId);
     const market = await readOppositeMarket({ sourceHubId, targetHubId }, sourceHubLabel);
     console.log(`CROSS_OPPOSITE_MARKET ${safeStringify(market)}`);
     const maker = market.find(
@@ -325,42 +370,22 @@ for (const scenario of [
       await page.getByTestId('swap-want').fill(formatUnits(take.effectiveWant, receiveToken.decimals));
       await expect(page.getByTestId('swap-submit')).toBeEnabled();
     }
-    const parties = { sourceEntityId, sourceHubId, targetEntityId, targetHubId, receiveTokenId };
+    const needsCredit = BigInt(baseline.target.incoming) < take.effectiveWant;
+    expect(needsCredit).toBe(receiveTokenId === 3);
     const feeDisclosure = page.getByTestId('swap-receive-fees');
-    await expect(feeDisclosure).toContainText(
-      'no committed collateral fee policy available. This does not mean zero fees.',
-    );
-    // Current Swap submits target capacity setup with the order. Drafting must
-    // not open an Account or grant credit before the user presses Swap.
-    const before = await page.evaluate(async ids => {
-      const debug = (window as DebugWindow).__xln;
-      const env = debug?.env();
-      if (!debug || !env) throw new Error('Wallet diagnostics unavailable');
-      const xln = await debug.xln();
-      const source = [...env.state.eReplicas.values()].find(replica => replica.entityId === ids.sourceEntityId);
-      const target = [...env.state.eReplicas.values()].find(replica => replica.entityId === ids.targetEntityId);
-      const account = source?.state.accounts.get(ids.sourceHubId);
-      const delta = account?.state.deltas.get(1);
-      if (!source || !target || !delta) throw new Error('Funded source or target owner missing');
-      const derived = xln.deriveDelta(delta, xln.isLeftEntity(ids.sourceEntityId, ids.sourceHubId));
-      return {
-        source: { balance: String(derived.outCollateral + derived.outPeerCredit), debt: String(derived.inOwnCredit) },
-        targetAccountPresent: target.state.accounts.has(ids.targetHubId),
-        routes: [source, target].map(replica => [...(replica.state.crossJurisdictionSwaps?.keys() ?? [])]),
-      };
-    }, parties);
-    expect(BigInt(before.source.balance)).toBeGreaterThanOrEqual(take.effectiveGive);
-    expect(BigInt(before.source.balance)).toBeLessThanOrEqual(BigInt(scenario.funding) * 1_000_000n);
-    expect(before.source.debt).toBe('0');
-    expect(before.targetAccountPresent).toBe(false);
-    expect(before.routes).toEqual([[], []]);
+    const tariff = feeDisclosure.getByTestId('swap-rebalance-tariff');
+    const tariffText = `${sourceHubLabel} collateral tariff: 0.1 ${receiveToken.symbol} base + 0 ${receiveToken.symbol} gas + 1 bps`;
+    await expect(tariff).toContainText(tariffText);
+    await expect(tariff).toHaveAttribute('data-policy-version', String(baseline.target.feePolicy.policyVersion));
+    const disclosedPolicyVersion = await tariff.getAttribute('data-policy-version');
     const submit = page.getByTestId('swap-submit');
     await expect(submit).toBeEnabled();
-    await expect(
-      page.getByText(`Placing this order also prepares incoming capacity with ${sourceHubLabel}.`, { exact: false }),
-    ).toBeVisible();
+    const preview = needsCredit
+      ? `Placing this order also prepares incoming capacity with ${sourceHubLabel}.`
+      : `account with ${sourceHubLabel} is ready to receive ${receiveToken.symbol}`;
+    await expect(page.getByText(preview, { exact: false })).toBeVisible();
     await expect(feeDisclosure).toContainText(
-      `Gross receive: ${formatUnits(take.effectiveWant, receiveToken.decimals)} ${receiveToken.symbol}`,
+      `Gross receive: ${formatUnits(take.effectiveWant, receiveToken.decimals).replace(/\.0$/, '')} ${receiveToken.symbol}`,
     );
     await expect(feeDisclosure).toContainText('If your account automatically requests collateral after receiving');
     await expect(feeDisclosure).toContainText(
@@ -379,17 +404,21 @@ for (const scenario of [
     await page.screenshot({ path: '/tmp/xln-cross-receive-fees-mobile.png', fullPage: true });
     await page.setViewportSize({ width: 1280, height: 860 });
     await page.screenshot({ path: '/tmp/xln-cross-receive-fees-desktop.png', fullPage: true });
+    // Editing a draft must neither change the receiving account nor submit a route.
+    const before = await readCross(page, parties);
+    expect(BigInt(before.source.balance)).toBeGreaterThanOrEqual(take.effectiveGive);
+    expect(BigInt(before.source.balance)).toBeLessThanOrEqual(BigInt(scenario.funding) * 1_000_000n);
+    expect(before.source.debt).toBe('0');
+    expect(before.target).toEqual(baseline.target);
+    expect([before.source.routeCount, before.target.routeCount]).toEqual([0, 0]);
     await submit.click();
     await expect(page.getByTestId('swap-give')).toHaveValue('', { timeout: 15_000 });
-    // A new unsent draft renders the now-committed receiving tariff. Submission
-    // clears the old ticket; do not race its transient fee disclosure.
+    // A fresh unsent draft should still disclose the same committed tariff.
     await page.getByTestId('swap-give').fill('1');
     await page.getByTestId('swap-want').fill('1');
-    await expect(page.getByTestId('swap-rebalance-tariff')).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByTestId('swap-rebalance-tariff')).toContainText(
-      `0.1 ${receiveToken.symbol} base + 0 ${receiveToken.symbol} gas + 1 bps`,
-    );
-    const disclosedPolicyVersion = await page.getByTestId('swap-rebalance-tariff').getAttribute('data-policy-version');
+    await expect(tariff).toBeVisible({ timeout: 15_000 });
+    await expect(tariff).toContainText(tariffText);
+    await expect(tariff).toHaveAttribute('data-policy-version', String(disclosedPolicyVersion));
     let observedProgress = '';
     await expect
       .poll(
@@ -435,8 +464,8 @@ for (const scenario of [
     const prepared = await readCross(page, parties, intentHeight - 1);
     expect(prepared.source.balance).toBe(before.source.balance);
     expect(prepared.target.balance).toBe('0');
-    expect(prepared.target.incoming).toBe(take.effectiveWant.toString());
-    expect(prepared.target.credit).toBe(take.effectiveWant.toString());
+    expect(prepared.target.incoming).toBe(needsCredit ? String(take.effectiveWant) : baseline.target.incoming);
+    expect(prepared.target.credit).toBe(needsCredit ? String(take.effectiveWant) : baseline.target.credit);
     expect(prepared.target.rebalancePolicy.r2cRequestSoftLimit).not.toBe(prepared.target.rebalancePolicy.hardLimit);
     expect(prepared.source.routes).toEqual([]);
     expect(prepared.target.routes).toEqual([]);
@@ -593,6 +622,7 @@ for (const scenario of [
         faucetRequested: (BigInt(scenario.funding) * 1_000_000n).toString(),
         faucetNetAfterRebalance: before.source.balance,
         faucetDifference: (BigInt(scenario.funding) * 1_000_000n - BigInt(before.source.balance)).toString(),
+        baseline,
         before,
         prepared,
         after,

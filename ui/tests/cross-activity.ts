@@ -37,6 +37,8 @@ export async function expectCrossActivity(
     await expect(current).toHaveAttribute('data-entity-id', order.entityId);
     await expect(current).toHaveAttribute('data-status', order.status);
     await expect(current.getByTestId('cross-order-status')).toHaveText('Settled locally');
+    await expect(current.getByRole('heading', { name: 'Settled locally' })).toBeVisible();
+    await expect(current).toContainText('Check the destination account for delivery.');
     await expect(page.getByText('Historical activity entry', { exact: true }).locator('visible=true')).toBeVisible();
     await expect(row).toHaveText(historicalTitle!);
     await test.info().attach(`cross-order-${width}`, { body: await page.screenshot(), contentType: 'image/png' });

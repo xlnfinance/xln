@@ -27,7 +27,7 @@ export function CurrentCrossOrder({ entityId, orderId }: { entityId: string; ord
       data-status={read.data?.status}
       data-runtime-height={read.data?.runtimeHeight}
     >
-      <h3>Current order status</h3>
+      <div className="caps">Current order status</div>
       {read.error && <p role="alert">Order status unavailable: {read.error}</p>}
       {read.loading && (
         <p role="status" className="note">
@@ -36,9 +36,9 @@ export function CurrentCrossOrder({ entityId, orderId }: { entityId: string; ord
       )}
       {!read.error && read.data && (
         <>
-          <strong data-testid="cross-order-status">{labels[read.data.status]}</strong>
-          <p className="note">Updated {formatClock(read.data.updatedAt)}.</p>
-          <p className="note">This Entity’s recorded order status. Check the destination account for delivery.</p>
+          <h3 data-testid="cross-order-status">{labels[read.data.status]}</h3>
+          <p className="note">Updated on this network at {formatClock(read.data.updatedAt)}.</p>
+          {read.data.status === 'settled' && <p className="note">Check the destination account for delivery.</p>}
         </>
       )}
     </section>
