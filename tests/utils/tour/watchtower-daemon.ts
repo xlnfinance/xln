@@ -47,7 +47,8 @@ export async function startWatchtower(): Promise<WatchtowerChild> {
     ],
     {
       cwd: process.cwd(),
-      env: process.env,
+      // This leased loopback daemon uses Anvil and a disposable test database.
+      env: { ...process.env, USE_ANVIL: 'true', XLN_WATCHTOWER_PRIVATE_KEY: '' },
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   );

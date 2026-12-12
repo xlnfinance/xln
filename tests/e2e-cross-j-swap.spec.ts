@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { createWalletIdentity } from '../ui/tests/wallet-ui';
 import type { AccountFrame } from '../core/types/account';
 import { Wallet, formatUnits } from 'ethers';
@@ -840,10 +841,9 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
     },
   );
 
-  test(
-    'cross swap one-click prepares missing target account and inbound credit',
-    { tag: '@functional' },
-    async ({ page }) => {
+  const checkOneClickTarget =
+    (existing: boolean) =>
+    async ({ page }: { page: Page }) => {
       const browserConsole = attachBrowserConsoleGuard(page);
       page.on('console', message => {
         if (message.text().includes('[INFO][p2p] ingress.entity_inputs')) {
@@ -858,7 +858,10 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
           minHubCount: 3,
         }),
       );
-      const hubId = getPrimaryHubId(baseline);
+      // The wallet opens H1 on both networks at boot. H2 has the same
+      // cross-network market but no target Account until the swap starts.
+      const hubId = existing ? getPrimaryHubId(baseline) : baseline.hubs?.find(hub => hub.name === 'H2')?.entityId;
+      if (!hubId) throw new Error('CROSS_SETUP_HUB_MISSING');
       const primaryHubApiBaseUrl = getPrimaryHubApiBaseUrl(baseline, hubId);
       const primaryHubName = getPrimaryHubName(baseline, hubId);
       const targetHub = await timedStep('cross_j_auto_setup.resolve_rpc2_hub', () =>
@@ -924,6 +927,46 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
           observer.observe({ entryTypes: ['longtask'] });
         }
       });
+
+      const expectedTargetAmount = 24_900_000n;
+      const openingCredit = 10_000_000_000n;
+      const readTargetCredit = () =>
+        page.evaluate(
+          ({ entityId, hubId, tokenId }) => {
+            const env = (window as CrossRuntimeWindow).__xln?.env();
+            const owner = String(entityId).toLowerCase();
+            const counterparty = String(hubId).toLowerCase();
+            const replica = Array.from(env?.state.eReplicas?.values?.() || []).find(
+              (candidate: any) =>
+                String(candidate?.state?.entityId || candidate?.entityId || '').toLowerCase() === owner,
+            );
+            if (!replica) throw new Error('CROSS_TARGET_REPLICA_MISSING');
+            const account = replica.state.accounts.get(counterparty);
+            const delta = account?.state?.deltas?.get?.(tokenId);
+            if (!account) return null;
+            if (!delta) return { peerCreditLimit: 'uninitialized', inboundHold: 'uninitialized' };
+            const ownerIsLeft = owner === String(account.state.leftEntity || '').toLowerCase();
+            return {
+              peerCreditLimit: String(ownerIsLeft ? delta.rightCreditLimit : delta.leftCreditLimit),
+              inboundHold: String(ownerIsLeft ? delta.rightHold : delta.leftHold),
+            };
+          },
+          {
+            entityId: target.entityId,
+            hubId: targetHub.entityId,
+            tokenId: USDC,
+          },
+        );
+      if (existing) {
+        await waitForAccountReady(page, target, targetHub.entityId, [USDC], 90_000);
+        await expect.poll(readTargetCredit, { timeout: 30_000 }).toEqual({
+          peerCreditLimit: openingCredit.toString(),
+          inboundHold: '0',
+        });
+        expect(await inCap(page, target.entityId, targetHub.entityId, USDC)).toBe(openingCredit);
+      } else {
+        expect(await readTargetCredit(), 'the destination Account must be absent before the swap').toBeNull();
+      }
 
       const cdp = await page.context().newCDPSession(page);
       await cdp.send('Profiler.enable');
@@ -1004,50 +1047,34 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       await timedStep('cross_j_auto_setup.wait_target_account', () =>
         waitForAccountReady(page, target, targetHub.entityId, [USDC], 90_000),
       );
-      const expectedTargetAmount = 24_900_000n;
+      const targetLimit = existing ? openingCredit : expectedTargetAmount;
       await expect
-        .poll(
-          async () =>
-            page.evaluate(
-              ({ entityId, hubId, tokenId }) => {
-                const env = (window as CrossRuntimeWindow).__xln?.env();
-                const owner = String(entityId).toLowerCase();
-                const counterparty = String(hubId).toLowerCase();
-                const replica = Array.from(env?.state.eReplicas?.values?.() || []).find(
-                  (candidate: any) =>
-                    String(candidate?.state?.entityId || candidate?.entityId || '').toLowerCase() === owner,
-                );
-                const account = replica?.state?.accounts?.get?.(counterparty);
-                const delta = account?.state?.deltas?.get?.(tokenId);
-                if (!account || !delta) return null;
-                const ownerIsLeft = owner === String(account.state.leftEntity || '').toLowerCase();
-                return {
-                  peerCreditLimit: String(ownerIsLeft ? delta.rightCreditLimit : delta.leftCreditLimit),
-                  inboundHold: String(ownerIsLeft ? delta.rightHold : delta.leftHold),
-                };
-              },
-              {
-                entityId: target.entityId,
-                hubId: targetHub.entityId,
-                tokenId: USDC,
-              },
-            ),
-          {
-            timeout: 30_000,
-            intervals: [250, 500, 1000],
-            message: 'one-click cross swap must grant and lock only the exact target USDC amount',
-          },
-        )
+        .poll(readTargetCredit, {
+          timeout: 30_000,
+          intervals: [250, 500, 1000],
+          message: 'reserve only the requested USDC and preserve any existing target credit',
+        })
         .toEqual({
-          peerCreditLimit: expectedTargetAmount.toString(),
+          peerCreditLimit: targetLimit.toString(),
           inboundHold: expectedTargetAmount.toString(),
         });
       expect(
         await inCap(page, target.entityId, targetHub.entityId, USDC),
-        'the exact target credit is fully reserved by the cross-j pull',
-      ).toBe(0n);
+        'the remaining inbound capacity excludes exactly the amount on hold',
+      ).toBe(targetLimit - expectedTargetAmount);
       expectBrowserConsoleClean(browserConsole, 'cross_j_auto_setup');
-    },
+    };
+
+  test(
+    'cross swap one-click prepares missing target account and inbound credit',
+    { tag: '@functional' },
+    checkOneClickTarget(false),
+  );
+
+  test(
+    'cross swap one-click preserves existing target credit and holds only the requested amount',
+    { tag: '@functional' },
+    checkOneClickTarget(true),
   );
 
   test(

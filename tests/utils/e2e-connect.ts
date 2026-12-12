@@ -108,7 +108,8 @@ async function openAccountsWorkspace(page: Page): Promise<void> {
 async function connectHubThroughUi(page: Page, hubId: string): Promise<void> {
   await openAccountsWorkspace(page);
   if (await hasRenderedCommittedAccountCard(page, hubId)) return;
-  await waitForHubRuntimeTransportReady(page, hubId);
+  // The public sheet prepares its own transport. Do not pre-connect it from the fixture.
+  await waitForHubRuntimeProfile(page, hubId);
   await page.getByRole('button', { name: 'Connect another account', exact: true }).click();
   const sheet = page.getByRole('dialog', { name: 'Open account', exact: true });
   await expect(sheet).toBeVisible();
@@ -195,19 +196,9 @@ async function waitForHubRuntimeTransportReady(page: Page, hubId: string, timeou
           if (!env) throw new Error('CURRENT_WALLET_RUNTIME_MISSING');
           const p2p = env.infrastructure?.p2p;
           if (!p2p) return false;
-          const profile = env.gossip.getProfile(hubId.toLowerCase());
-          if (!profile?.runtimeId) return false;
-          if (p2p.isConnected()) return true;
-          p2p.connect();
-          if (!profile.wsUrl) return false;
-          const endpoint = new URL(profile.wsUrl);
-          const directAllowed =
-            window.location.protocol !== 'https:' ||
-            endpoint.protocol === 'wss:' ||
-            (endpoint.protocol === 'ws:' && ['localhost', '127.0.0.1', '::1', '[::1]'].includes(endpoint.hostname));
-          return (
-            directAllowed && p2p.getDirectPeerState().some(peer => peer.runtimeId === profile.runtimeId && peer.open)
-          );
+          // A relay can be online while the selected direct connection is still opening.
+          if (!p2p.isConnected()) p2p.connect();
+          return p2p.prepareEntityRoutes([hubId]);
         }, hubId),
       { timeout: timeoutMs, message: `hub ${hubId.slice(0, 10)} transport route must be open before account tx` },
     )
