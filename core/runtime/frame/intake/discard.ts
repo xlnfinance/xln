@@ -64,7 +64,9 @@ const rejectedIngressPolicy = (): 'surface' | 'drop' =>
 export const applyRejectedIngressPolicy = (
   rejections: readonly RejectedEntityIngressEvidence[],
 ): void => {
-  const senderCaused = rejections.filter(candidate => candidate.origin !== 'deferral');
+  const senderCaused = rejections.filter(
+    candidate => candidate.origin !== 'deferral' && candidate.origin !== 'local',
+  );
   const [first] = senderCaused;
   if (!first || rejectedIngressPolicy() === 'drop') return;
   throw rejectedIngressHalt(first, senderCaused.length);

@@ -17,7 +17,8 @@ import {
   createEntityFrameHashFromStateRoot,
   entityFrameEventsEqual,
 } from '../frame';
-import { applyEntityFrame } from '../frame/application';
+import { applyEntityFrame, getEntityFrameShapeError } from '../frame/application';
+import { findCounterpartyBoardActivationConflict } from './policy';
 import { copyProposableAccounts } from '../account/touched-accounts';
 import {
   buildEntityHashesToSign,
@@ -105,7 +106,13 @@ const replayPreparedFrameForRelay = async (
   replica: EntityReplica,
   frame: EntityFrame,
 ): Promise<EntityCandidate> => {
+  await assertEntityConfigBoardAuthority(env, replica.state.entityId, replica.state.config, replica.state);
   assertFrameParentMatchesState(replica.state, frame, 'ENTITY_PREPARED_PARENT_MISMATCH');
+  if (findCounterpartyBoardActivationConflict(replica.state.entityId, frame.txs)) {
+    throw new Error('ENTITY_PREPARED_COUNTERPARTY_BOARD_ACTIVATION_MIXED');
+  }
+  const shapeError = getEntityFrameShapeError(replica.state, frame.entityContext, frame.txs);
+  if (shapeError) throw new Error(`ENTITY_PREPARED_FRAME_SHAPE_INVALID:${shapeError}`);
   const frameLeader = expectedCommittedLeaderState(replica.state, frame);
   const jRangeError = getReplicaJRangeValidationError(env, replica, frame.txs, frameLeader.activeValidatorId);
   if (jRangeError) throw new Error(`ENTITY_PREPARED_J_RANGE_MISMATCH:${jRangeError}`);

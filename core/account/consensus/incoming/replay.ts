@@ -449,6 +449,20 @@ export const buildDuplicateCommittedAckFrame = async (
     events,
   );
   if (invalidRetry) return invalidRetry;
+  const proposalDisputeHanko = accountInputProposal(input)?.disputeHanko;
+  if (proposalDisputeHanko) {
+    try {
+      await validateCounterpartyDisputeHanko(
+        account,
+        input,
+        proposalDisputeHanko,
+        'ACCOUNT_PROPOSAL_REPLAY',
+        securityContext,
+      );
+    } catch (error) {
+      return rejectAccountInputEvidenceError(error, events);
+    }
+  }
   const bundledAck = accountInputAck(input);
   if (input.kind === 'ack_frame' && bundledAck) {
     if (receivedHeight <= 1 || Number(bundledAck.height) !== receivedHeight - 1) {

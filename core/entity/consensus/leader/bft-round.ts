@@ -50,7 +50,8 @@ export const effectiveProposalPrepareSigner = (frame: EntityFrame): string =>
       : frame.leader.proposerSignerId,
   );
 
-const getLocalViewFence = (replica: EntityReplica, height: number): number => {
+export const getLocalViewFence = (replica: EntityReplica, height: number): number => {
+  const localValidatorId = normalizeEntityRef(replica.signerId);
   const timeoutFence =
     replica.localLeaderTimeoutView?.targetHeight === height
       ? replica.localLeaderTimeoutView.toView
@@ -59,7 +60,18 @@ const getLocalViewFence = (replica: EntityReplica, height: number): number => {
     replica.pendingLeaderCertificate?.targetHeight === height
       ? replica.pendingLeaderCertificate.toView
       : -1;
-  return Math.max(timeoutFence, certFence);
+  let votedFence = -1;
+  for (const vote of replica.leaderVotes?.values() ?? []) {
+    if (
+      normalizeEntityRef(vote.voterId) === localValidatorId &&
+      vote.targetHeight === height &&
+      vote.signature.length > 0 &&
+      vote.toView > votedFence
+    ) {
+      votedFence = vote.toView;
+    }
+  }
+  return Math.max(timeoutFence, certFence, votedFence);
 };
 
 export const recordLocalBftVote = (

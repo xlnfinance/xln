@@ -27,6 +27,7 @@ import {
   advanceBftRound,
   effectiveProposalPrepareSigner,
   effectiveProposalView,
+  getLocalViewFence,
   initBftRoundForProposal,
   recordLocalBftVote,
   reemitActiveBftProgress,
@@ -107,34 +108,14 @@ const validateProposalViewAndJRange = (
     frame.leader.certificate?.toView ?? -1,
     frame.leader.relayCertificate?.toView ?? -1,
   );
-  const localValidatorId = workingReplica.signerId.trim().toLowerCase();
-  const localFenceView =
-    workingReplica.localLeaderTimeoutView?.targetHeight === frame.height
-      ? workingReplica.localLeaderTimeoutView.toView
-      : -1;
-  const localVotedView = Math.max(
-    localFenceView,
-    ...[...(workingReplica.leaderVotes?.values() ?? [])]
-      .filter(
-        vote =>
-          vote.voterId.trim().toLowerCase() === localValidatorId &&
-          vote.targetHeight === frame.height &&
-          vote.signature.length > 0,
-      )
-      .map(vote => vote.toView),
-  );
-  const certifiedView =
-    workingReplica.pendingLeaderCertificate?.targetHeight === frame.height
-      ? workingReplica.pendingLeaderCertificate.toView
-      : -1;
-  if (Math.max(localVotedView, certifiedView) > effectiveView) {
+  const localViewFence = getLocalViewFence(workingReplica, frame.height);
+  if (localViewFence > effectiveView) {
     // Transport reordering must not make a higher-view timeout signer later
     // authorize a superseded proposal.
     entityLog.info('proposal.superseded_by_local_view', {
       frame: shortHash(frame.hash),
       proposalView: effectiveView,
-      localVotedView,
-      certifiedView,
+      localViewFence,
     });
     return rejectEntityConsensusInput(
       context,

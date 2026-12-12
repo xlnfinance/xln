@@ -434,6 +434,10 @@ const pruneExpired = async (
     } else if (key.startsWith('pending:')) {
       // Retries end the item; this only collects one whose target stopped being swept.
       if (decodePendingWake(String(raw), key).firstFailedAt < wakeCutoff) keys.push(key);
+    } else if (key.startsWith('unreg:')) {
+      // Unregister tombstones only guard against replaying stale registrations within registrationTtlMs.
+      const signedAt = Number(raw);
+      if (Number.isFinite(signedAt) && signedAt < registrationCutoff) keys.push(key);
     }
   }
   if (keys.length > 0) {

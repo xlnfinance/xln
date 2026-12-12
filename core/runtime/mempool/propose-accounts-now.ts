@@ -83,7 +83,7 @@ export const createProposeAccountsNowInputs = (
     const key = replicaKey(replica.entityId, replica.signerId);
     if (!isEntityActiveLeader(replica)) continue;
     const covered = queued.get(key);
-    const counterparties = [...replica.state.accounts]
+    const allCounterparties = [...replica.state.accounts]
       .filter(([accountId, account]) => {
         const id = accountId.trim().toLowerCase();
         if (!peerEntityIds.has(id) || covered?.has(id)) return false;
@@ -96,19 +96,21 @@ export const createProposeAccountsNowInputs = (
         );
       })
       .map(([accountId]) => accountId.trim().toLowerCase())
-      .sort(compareStableText)
-      .slice(0, MAX_PROPOSE_ACCOUNTS_NOW_COUNTERPARTIES);
-    if (counterparties.length === 0) continue;
-    const tx: ProposeAccountsNowTx = {
-      type: 'proposeAccountsNow',
-      data: {
-        version: 1,
-        proposerSignerId: replica.signerId,
-        counterparties,
-      },
-    };
-    Object.defineProperty(tx, LOCAL_PROPOSE_ACCOUNTS_NOW, { value: true, enumerable: false });
-    inputs.push({ entityId: replica.entityId, signerId: replica.signerId, entityTxs: [tx] });
+      .sort(compareStableText);
+    if (allCounterparties.length === 0) continue;
+    for (let offset = 0; offset < allCounterparties.length; offset += MAX_PROPOSE_ACCOUNTS_NOW_COUNTERPARTIES) {
+      const counterparties = allCounterparties.slice(offset, offset + MAX_PROPOSE_ACCOUNTS_NOW_COUNTERPARTIES);
+      const tx: ProposeAccountsNowTx = {
+        type: 'proposeAccountsNow',
+        data: {
+          version: 1,
+          proposerSignerId: replica.signerId,
+          counterparties,
+        },
+      };
+      Object.defineProperty(tx, LOCAL_PROPOSE_ACCOUNTS_NOW, { value: true, enumerable: false });
+      inputs.push({ entityId: replica.entityId, signerId: replica.signerId, entityTxs: [tx] });
+    }
   }
   return inputs;
 };

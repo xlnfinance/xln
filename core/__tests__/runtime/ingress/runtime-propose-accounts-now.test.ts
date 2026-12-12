@@ -274,4 +274,38 @@ describe('runtime proposeAccountsNow', () => {
     // Replay reads committed WAL bytes, where the local marker is always gone.
     expect(() => assertProposeAccountsNowTxAuthorized(external, true)).not.toThrow();
   });
+
+  test('chunks more than MAX_PROPOSE_ACCOUNTS_NOW_COUNTERPARTIES across multiple markers without truncating', () => {
+    const { env, state } = fixture('propose-accounts-now-chunking');
+    if (!(state.accounts instanceof PersistentEntityAccountMap)) throw new Error('TEST_ACCOUNTS_NOT_PERSISTENT');
+    const total = MAX_PROPOSE_ACCOUNTS_NOW_COUNTERPARTIES + 3;
+    const expected: string[] = [];
+    for (let i = 0; i < total; i += 1) {
+      const id = `0x${(i + 1).toString(16).padStart(64, '0')}`;
+      expected.push(id);
+      withPendingAccount(state, id, true);
+      env.infrastructure!.verifiedProfileRoutes!.set(id, {
+        runtimeId: PEER_RUNTIME,
+        runtimeSignerId: PEER_RUNTIME,
+        runtimeEncPubKey: `0x${'44'.repeat(32)}`,
+        lastUpdated: 1_000,
+      });
+    }
+    // Clear initial PEER pending flag so exact pending count equals `total`.
+    withPendingAccount(state, PEER, false);
+
+    const inputs = createProposeAccountsNowInputs(env, PEER_RUNTIME);
+    expect(inputs).toHaveLength(2);
+    const txs = inputs.flatMap(input => input.entityTxs ?? []);
+    expect(txs).toHaveLength(2);
+    expect(txs[0]!.type).toBe('proposeAccountsNow');
+    expect(txs[1]!.type).toBe('proposeAccountsNow');
+    if (txs[0]!.type !== 'proposeAccountsNow' || txs[1]!.type !== 'proposeAccountsNow') {
+      throw new Error('TEST_UNEXPECTED_TX_TYPE');
+    }
+    expect(txs[0]!.data.counterparties).toHaveLength(MAX_PROPOSE_ACCOUNTS_NOW_COUNTERPARTIES);
+    expect(txs[1]!.data.counterparties).toHaveLength(3);
+    const combined = [...txs[0]!.data.counterparties, ...txs[1]!.data.counterparties];
+    expect(combined).toEqual(expected.sort());
+  });
 });
