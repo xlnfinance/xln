@@ -138,6 +138,8 @@ export function Move() {
 		? accounts.find(account => account.counterpartyId === intent.targetHubId) ?? null
 		: null;
 	const targetAccountSigned = recipientId !== wallet.entityId || Boolean(targetAccount && targetAccount.frameHeight >= 1);
+	const targetAccountHasToken = recipientId !== wallet.entityId
+		|| Boolean(targetAccount && targetAccount.tokens.some(token => token.tokenId === intent.tokenId));
 	const check = (mode: MoveMode): string | null =>
 		validateMove({
 			intent,
@@ -149,6 +151,7 @@ export function Move() {
 			sentBatch: hasSentBatch(wallet.frame),
 			allowance: externalRow?.allowance ?? null,
 			targetAccountSigned,
+			targetAccountHasToken,
 		});
 	const draftIssue = check('draft');
 	const nowIssue = fundingRequest.error || (!fundingOwnerMatches ? 'Switch back to the entity that owns this payment.' : null)

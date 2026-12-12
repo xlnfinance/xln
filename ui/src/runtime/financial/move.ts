@@ -180,6 +180,8 @@ export function validateMove(input: {
 	allowance: bigint | null;
 	/** Local target account must have a counterparty-signed frame before R2C funding. */
 	targetAccountSigned?: boolean;
+	/** Local target account must already include this tokenId in signed deltas before R2C funding. */
+	targetAccountHasToken?: boolean;
 }): string | null {
 	const { intent, mode } = input;
 	if (!isMoveRouteSupported(intent.from, intent.to)) return 'This route is not available';
@@ -193,6 +195,9 @@ export function validateMove(input: {
 	if (intent.to === 'account' && (!intent.targetEntityId || !intent.targetHubId)) return 'Choose who receives and through whom';
 	if (intent.to === 'account' && normalizeId(intent.targetEntityId) === self && input.targetAccountSigned === false) {
 		return 'Wait for the counterparty to sign this account before funding it';
+	}
+	if (intent.to === 'account' && normalizeId(intent.targetEntityId) === self && input.targetAccountHasToken === false) {
+		return 'Add this token to the account before funding it';
 	}
 	if (moveNeedsReserveRecipient(intent.from, intent.to) && !intent.reserveRecipientId) return 'Choose whose reserve receives';
 	if (moveNeedsExternalRecipient(intent.from, intent.to)) {

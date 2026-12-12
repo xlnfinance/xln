@@ -108,6 +108,33 @@ describe('move validation', () => {
       allowanceRaw: 1_000_000n,
     }))).toBe(null);
   });
+
+  test('blocks funding a local account before counterparty signature or token delta exists', () => {
+    expect(getMoveValidationErrorForContext(ctx({
+      from: 'reserve',
+      to: 'account',
+      targetEntityId: selfEntityId,
+      targetHubId: hubId,
+      targetAccountSigned: false,
+      targetAccountHasToken: true,
+    }))).toBe('Wait for the counterparty to sign this account before funding it');
+    expect(getMoveValidationErrorForContext(ctx({
+      from: 'reserve',
+      to: 'account',
+      targetEntityId: selfEntityId,
+      targetHubId: hubId,
+      targetAccountSigned: true,
+      targetAccountHasToken: false,
+    }))).toBe('Add this token to the account before funding it');
+    expect(getMoveValidationErrorForContext(ctx({
+      from: 'reserve',
+      to: 'account',
+      targetEntityId: selfEntityId,
+      targetHubId: hubId,
+      targetAccountSigned: true,
+      targetAccountHasToken: true,
+    }))).toBe(null);
+  });
 });
 
 describe('native Tron external recipient boundary', () => {

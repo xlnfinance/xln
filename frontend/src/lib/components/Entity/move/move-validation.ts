@@ -40,6 +40,8 @@ export type MoveValidationContext = {
   allowanceLoading: boolean;
   allowanceError: string | null;
   allowanceRaw: bigint | null;
+  targetAccountSigned?: boolean;
+  targetAccountHasToken?: boolean;
 };
 
 function validationErrorMessage(error: unknown, defaultMessage: string): string {
@@ -78,6 +80,12 @@ export function getMoveValidationErrorForContext(context: MoveValidationContext)
 
   if (context.from === 'account' && !sourceAccountId) return 'Select source account';
   if (context.to === 'account' && (!targetEntityId || !targetHubId)) return 'Select recipient and counterparty';
+  if (context.to === 'account' && targetEntityId === selfEntityId && context.targetAccountSigned === false) {
+    return 'Wait for the counterparty to sign this account before funding it';
+  }
+  if (context.to === 'account' && targetEntityId === selfEntityId && context.targetAccountHasToken === false) {
+    return 'Add this token to the account before funding it';
+  }
   if (moveNeedsReserveRecipient(context.from, context.to) && !reserveRecipient) return 'Select recipient entity';
   if (moveNeedsExternalRecipient(context.from, context.to) && !externalRecipient) return 'Enter recipient EOA';
   if (moveNeedsExternalRecipient(context.from, context.to)) {

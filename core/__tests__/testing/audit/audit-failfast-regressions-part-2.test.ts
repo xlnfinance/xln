@@ -1576,6 +1576,8 @@ describe('audit fail-fast regressions', () => {
       state.timestamp = quoteId + QUOTE_EXPIRY_MS;
       state.reserves.set(1, 100n);
       const account = makeProposalAccount([], entityId, counterpartyId);
+      account.currentHeight = 1;
+      account.state.deltas = account.state.deltas.updated(1, createDefaultDelta(1));
       account.shadow.rebalance.activeQuote = {
         quoteId,
         tokenId: 1,

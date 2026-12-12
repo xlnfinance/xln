@@ -360,6 +360,22 @@ function getMoveMaxAmount(from: MoveEndpoint, reserveToken: ReserveTransferAsset
   });
 }
 function getMoveValidationError(mode: MoveValidationMode): string | null {
+  const selfEntityId = resolveSelfEntityId();
+  const targetEntityId = getCurrentMoveTargetEntityId();
+  const targetHubId = getCurrentMoveTargetHubId();
+  const targetIsSelf = String(targetEntityId || "").trim().toLowerCase() === String(selfEntityId || "").trim().toLowerCase();
+  const targetLocalAccount =
+    targetIsSelf && targetHubId && replica?.state?.accounts
+      ? findLocalAccountByCounterparty(selfEntityId, replica.state.accounts, targetHubId)
+      : null;
+  const targetTokenId = selectedMoveTransferToken?.tokenId;
+  const targetAccountSigned =
+    !targetIsSelf ||
+    Boolean(targetLocalAccount && Number(targetLocalAccount.currentHeight ?? targetLocalAccount.currentFrame?.height ?? 0) >= 1);
+  const targetAccountHasToken =
+    !targetIsSelf ||
+    targetTokenId === undefined ||
+    Boolean(targetLocalAccount?.state?.deltas?.has(targetTokenId));
   return getMoveValidationErrorForContext({
     mode,
     from: moveFromEndpoint,
@@ -370,9 +386,9 @@ function getMoveValidationError(mode: MoveValidationMode): string | null {
     awaitingCounterparty: isMoveAwaitingCounterparty(),
     hasSentBatch,
     sourceAccountId: getCurrentMoveSourceAccountId(),
-    targetEntityId: getCurrentMoveTargetEntityId(),
-    targetHubId: getCurrentMoveTargetHubId(),
-    selfEntityId: resolveSelfEntityId(),
+    targetEntityId,
+    targetHubId,
+    selfEntityId,
     selfExternalAddress: resolveSelfEoaAddress(),
     reserveRecipientEntityId: moveReserveRecipientEntityId,
     externalRecipient: moveExternalRecipient,
@@ -384,6 +400,8 @@ function getMoveValidationError(mode: MoveValidationMode): string | null {
     allowanceLoading: moveAllowanceLoading,
     allowanceError: moveAllowanceError,
     allowanceRaw: moveAllowanceRaw,
+    targetAccountSigned,
+    targetAccountHasToken,
   });
 }
 let moveAllowanceToken: ExternalToken | null = null;
@@ -1926,6 +1944,9 @@ async function queueReserveToCollateralDraft(tokenId: number, amount: bigint, co
     }
     if (Number(localAccount.currentHeight ?? localAccount.currentFrame?.height ?? 0) < 1) {
       throw new Error("Wait for the counterparty to sign this account before funding it");
+    }
+    if (!localAccount.state?.deltas?.has(tokenId)) {
+      throw new Error("Add this token to the account before funding it");
     }
   }
   await submitEntityInputs([

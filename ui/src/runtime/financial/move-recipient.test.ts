@@ -74,5 +74,18 @@ test('reserve->account funding is rejected until the counterparty signs the acco
 		sentBatch: false,
 		allowance: null,
 		targetAccountSigned: true,
+		targetAccountHasToken: false,
+	})).toBe('Add this token to the account before funding it');
+	expect(validateMove({
+		intent: r2cIntent,
+		mode: 'now',
+		self,
+		selfSigner: hex,
+		available: 10n,
+		awaiting: false,
+		sentBatch: false,
+		allowance: null,
+		targetAccountSigned: true,
+		targetAccountHasToken: true,
 	})).toBeNull();
 });

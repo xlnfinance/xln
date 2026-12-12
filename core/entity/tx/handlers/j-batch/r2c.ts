@@ -145,7 +145,11 @@ const getR2CAdmissionIssue = (
   return null;
 };
 
-const validateLocalR2CAccount = (entityState: EntityState, counterpartyId: string): string | null => {
+const validateLocalR2CAccount = (
+  entityState: EntityState,
+  counterpartyId: string,
+  tokenId: number,
+): string | null => {
   const localAccount = entityState.accounts.get(counterpartyId);
   if (!localAccount) {
     r2cLog.debug('account.missing', {
@@ -161,6 +165,23 @@ const validateLocalR2CAccount = (entityState: EntityState, counterpartyId: strin
       status: localAccount.status ?? 'closed',
     });
     return `❌ Cannot deposit collateral: account with ${counterpartyId?.slice(-4)} is ${localAccount.status ?? 'closed'}`;
+  }
+  const signedHeight = Number(localAccount.currentHeight ?? localAccount.currentFrame?.height ?? 0);
+  if (signedHeight < 1) {
+    r2cLog.warn('account.unsigned', {
+      entity: shortId(entityState.entityId),
+      counterparty: shortId(counterpartyId),
+      signedHeight,
+    });
+    return `❌ Cannot deposit collateral: wait for counterparty ${counterpartyId?.slice(-4)} to sign account before funding`;
+  }
+  if (!localAccount.state.deltas.has(tokenId)) {
+    r2cLog.warn('account.token_missing', {
+      entity: shortId(entityState.entityId),
+      counterparty: shortId(counterpartyId),
+      tokenId,
+    });
+    return `❌ Cannot deposit collateral: token ${tokenId} is not in signed account deltas with ${counterpartyId?.slice(-4)}`;
   }
   return null;
 };
@@ -213,8 +234,8 @@ export async function handleR2C(
     return { newState, outputs };
   }
 
-  // Validate: Does account exist and remain active?
-  const accountIssue = isLocalReceivingEntity ? validateLocalR2CAccount(entityState, counterpartyId) : null;
+  // Validate: Does account exist, stay active, and already commit this tokenId in signed deltas?
+  const accountIssue = isLocalReceivingEntity ? validateLocalR2CAccount(entityState, counterpartyId, tokenId) : null;
   if (accountIssue) {
     addMessage(newState, accountIssue);
     return { newState, outputs };
