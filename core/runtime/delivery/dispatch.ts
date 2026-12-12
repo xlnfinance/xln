@@ -30,7 +30,7 @@ import {
   type RuntimeOutputRoutingDeps,
 } from './pending';
 import { planEntityOutputs } from './plan';
-import { canDeliverCommittedOutput } from './readiness';
+import { canDeliverCommittedOutput, committedOutboxPaused } from './readiness';
 import { createPreparedOutputGraph, type PreparedOutputGraph } from './prepared-output';
 import { LIMITS } from '../../config/constants';
 import { traceAccountDeliveryHop } from '../../support/performance/account-delivery-trace';
@@ -304,7 +304,7 @@ const buildOutputEnvelopeGroups = (
  */
 export const hasDeliverableCommittedOutputs = (env: RuntimeReplica): boolean => {
   const state = env.infrastructure;
-  if (!state) return false;
+  if (!state || committedOutboxPaused(state)) return false;
   const outputs = (env.pendingNetworkOutputs ?? []).map(output => {
     if (!output.runtimeId) throw new Error('RUNTIME_NETWORK_OUTBOX_TARGET_MISSING');
     return { output: validateDeliverableEntityInput(output), targetRuntimeId: output.runtimeId };

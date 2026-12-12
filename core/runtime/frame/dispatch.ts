@@ -2,6 +2,7 @@ import { getSignerPrivateKeyIfAvailable } from '../../account/crypto';
 import { extractEntityId, extractSignerId } from '../../protocol/identity';
 import { createStructuredLogger } from '../../support/logger';
 import { announceCertifiedLocalProfiles } from '../envelope/gossip/local-profile-lifecycle';
+import { committedOutboxPaused } from '../delivery/readiness';
 import { computeEntityProfileHash } from '../../entity/profile/profile-descriptor';
 import type { EntityReplica } from '../../entity/types';
 import type { RuntimeReplica } from '../types';
@@ -99,13 +100,9 @@ export const dispatchCommittedEntityOutputs = async (
     }
   }
   const committedOutbox = env.pendingNetworkOutputs ?? [];
-  // A wallet behind the j-catchup fence has no transport yet: P2P starts when
-  // the fence opens. Its outputs are already in the durable outbox, and the
-  // first deliverable route wakes the writer to send them; routing them now
-  // would only fail and halt the Runtime.
-  const awaitsTransport = !p2p && !env.infrastructure?.directEntityInputsDispatch &&
-    env.infrastructure?.entityInputsReady === false;
-  if (awaitsTransport) {
+  // P2P can already be dialing restored peers. Releasing the catch-up
+  // fence wakes the writer, which then owns the first delivery attempt.
+  if (committedOutboxPaused(env.infrastructure)) {
     if (plan.remoteOutputs.length > 0) {
       runtimeLog.debug('side_effect.remote_outputs.retained_until_catchup', { remoteOutputs: plan.remoteOutputs.length });
     }

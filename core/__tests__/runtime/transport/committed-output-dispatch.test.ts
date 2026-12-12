@@ -3,7 +3,7 @@ import retryVector from '../../fixtures/storage/cross-j-proposal-retry.json';
 import { decodeBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
 import { decodeRuntimeEntityInputsEnvelope } from '../../../node/network/p2p/auth/entity-input-envelope';
 import { validateDeliverableEntityInput } from '../../../runtime/delivery/topology/routing-validation';
-import { dispatchEntityOutputs } from '../../../runtime/delivery/dispatch';
+import { dispatchEntityOutputs, hasDeliverableCommittedOutputs } from '../../../runtime/delivery/dispatch';
 import { groupAtomicCrossJAdmissionOutputs } from '../../../runtime/delivery/pending';
 
 import { createEmptyEnv, processRuntime } from '../../../runtime.ts';
@@ -33,7 +33,7 @@ const planFor = (pending: RoutedEntityInput) => ({
 });
 
 describe('committed Runtime output dispatch', () => {
-  test('a wallet behind the j-catchup fence retains its outbox until P2P starts, without halting', async () => {
+  test('a wallet retains the outbox through P2P startup until catch-up releases delivery', async () => {
     const env = createEmptyEnv('committed-output-j-catchup');
     const pending = output();
     env.pendingNetworkOutputs = [pending];
@@ -43,16 +43,22 @@ describe('committed Runtime output dispatch', () => {
     await expect(dispatchCommittedEntityOutputs(env, new Set(), planFor(pending), routing)).resolves.toBeUndefined();
     expect(env.pendingNetworkOutputs).toEqual([pending]);
     expect(errors).toEqual([]);
-    // The fence opened and P2P started: the same durable outbox is sent once.
-    env.infrastructure!.entityInputsReady = true;
+    // Transport may become ready while catch-up still owns the outbox.
     let attempts = 0;
     env.infrastructure!.p2p = {
+      canDeliver: () => true,
       prepareEntityRoutes: () => true,
       enqueueEntityInputsDelivery: () => {
         attempts += 1;
         return deliveryAccepted();
       },
     } as never;
+    await dispatchCommittedEntityOutputs(env, new Set(), planFor(pending), routing);
+    expect(attempts).toBe(0);
+    expect(env.pendingNetworkOutputs).toEqual([pending]);
+    expect(hasDeliverableCommittedOutputs(env)).toBe(false);
+    env.infrastructure!.entityInputsReady = true;
+    expect(hasDeliverableCommittedOutputs(env)).toBe(true);
     await dispatchCommittedEntityOutputs(env, new Set(), planFor(pending), routing);
     expect(attempts).toBe(1);
     expect(env.pendingNetworkOutputs).toEqual([]);
