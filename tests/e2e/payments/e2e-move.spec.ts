@@ -3,6 +3,8 @@ import { Interface, JsonRpcProvider, parseUnits } from 'ethers';
 import { safeStringify } from '../../../core/protocol/serialization';
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../../core/node/api/runtime-adapter/types';
+import { Depository__factory } from '../../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
+import { computeAccountKey } from '../../../core/jurisdiction/adapter/events/contract-codec';
 import { createWalletIdentity } from '../../../ui/tests/wallet-ui';
 import { exerciseAssetFaucets } from '../../../ui/tests/assets-faucet';
 import { clickFaucet, openMove, readRoutes } from '../../../ui/tests/move-wallet';
@@ -106,13 +108,13 @@ async function confirmedBatches(
   });
   const evidence = [];
   for (let nonce = before.entityNonce + 1; nonce <= after.entityNonce; nonce++) {
-    const matching = logs.filter(log => batchEvents.parseLog(log)?.args.nonce === BigInt(nonce));
+    const matching = logs.filter(log => batchEvents.parseLog(log)?.args['nonce'] === BigInt(nonce));
     expect(matching, 'exactly one committed receipt for each Entity nonce').toHaveLength(1);
     const log = matching[0];
     if (!log) throw new Error('MOVE_BATCH_RECEIPT_MISSING');
     const event = batchEvents.parseLog(log);
     if (!event) throw new Error('MOVE_BATCH_EVENT_MISSING');
-    expect(String(event.args.entityId).toLowerCase()).toBe(entityId.toLowerCase());
+    expect(String(event.args['entityId']).toLowerCase()).toBe(entityId.toLowerCase());
     expect(log.removed).toBe(false);
     expect(log.address.toLowerCase()).toBe(before.depository.toLowerCase());
     const receipt = await provider.getTransactionReceipt(log.transactionHash);
@@ -124,7 +126,7 @@ async function confirmedBatches(
       nonce,
       transactionHash: receipt.hash,
       blockHash: receipt.blockHash,
-      batchHash: String(event.args.batchHash),
+      batchHash: String(event.args['batchHash']),
     });
   }
   return evidence;
@@ -165,6 +167,74 @@ async function seedMoveWallet(page: Page) {
   await clickFaucet(page, 'reserve', expect);
   await fundFromHubUi(page, expect);
 }
+
+test(
+  'Svelte account to remote reserve credits the selected React wallet',
+  { tag: ['@functional', '@exclusive-stack'] },
+  async ({ page, browser }) => {
+    const health = await ensureE2EBaseline(page, { requireHubMesh: true, requireMarketMaker: false, minHubCount: 3 });
+    const h1 = health.hubs?.find(hub => hub.name === 'H1')?.entityId;
+    const h2 = health.hubs?.find(hub => hub.name === 'H2')?.entityId;
+    if (!h1 || !h2) throw new Error('MOVE_HUBS_MISSING');
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    const provider = new JsonRpcProvider(`${API_BASE_URL}/rpc`, 31337, { staticNetwork: true, cacheTimeout: -1 });
+    try {
+      const bobPage = await context.newPage();
+      await gotoApp(bobPage, { appBaseUrl: APP_BASE_URL });
+      const bob = await createWalletIdentity(bobPage, 'bob', selectDemoMnemonic('bob'));
+      await connectRuntimeToHub(bobPage, bob, h2);
+      const before = await readMoney(bobPage, h2);
+      if (!before.depository) throw new Error('MOVE_DEPOSITORY_MISSING');
+      const contract = Depository__factory.connect(before.depository, provider);
+      expect(before.reserve).toBe('0');
+
+      await page.goto(new URL('/app', APP_BASE_URL).href);
+      await page.getByRole('button', { name: 'Open test wallet', exact: true }).click();
+      const alice = await page.getByTestId('context-current').getAttribute('data-entity-id');
+      if (!alice || alice === bob.entityId) throw new Error('MOVE_DISTINCT_SENDER_REQUIRED');
+      await page.getByRole('button', { name: 'Accounts', exact: true }).click();
+      await page.locator(`[data-hub-entity-id="${h1.toLowerCase()}"]`).getByTestId('hub-connect-button').click();
+      await expect(page.getByTestId('account-preview').first()).toBeVisible();
+      await page.getByTestId('tab-assets').click();
+      const asset = page.getByTestId('asset-faucet-symbol');
+      await asset.selectOption('ETH');
+      await page.getByTestId('external-faucet-ETH').click();
+      await asset.selectOption('USDC');
+      await page.getByTestId('reserve-faucet-USDC').click();
+      const reserve = page.getByTestId('reserve-balance-USDC');
+      await expect(reserve).toHaveAttribute('data-raw-amount', '100000000', WAIT);
+      await page.getByTestId('asset-tab-move').click();
+      await page.getByTestId('move-source-reserve').click();
+      await page.getByTestId('move-target-account').click();
+      await page.getByTestId('move-asset-symbol').selectOption('USDC');
+      await page.getByTestId('move-amount').fill('8');
+      await page.getByTestId('move-confirm').click();
+      await page.getByTestId('settle-sign-broadcast').click();
+      await expect(reserve).toHaveAttribute('data-raw-amount', '92000000', WAIT);
+      const accountKey = computeAccountKey(alice, h1);
+      expect((await contract._collaterals(accountKey, 1)).collateral).toBe(8_000_000n);
+
+      await page.getByTestId('move-source-account').click();
+      await page.getByTestId('move-target-reserve').click();
+      const recipient = page.getByTestId('move-reserve-recipient-picker');
+      await recipient.getByRole('button', { name: /Self/ }).click();
+      await recipient.getByRole('textbox').fill(bob.entityId);
+      await page.getByTestId('move-amount').fill('7');
+      await page.getByTestId('move-confirm').click();
+      const broadcast = page.getByTestId('settle-sign-broadcast');
+      await expect(broadcast).toBeEnabled(WAIT);
+      expect(await contract._reserves(bob.entityId, 1)).toBe(0n);
+      await broadcast.click();
+      await expect.poll(async () => (await readRoutes(bobPage)).reserve, WAIT).toBe('7000000');
+      expect(await contract._reserves(bob.entityId, 1)).toBe(7_000_000n);
+      expect(await contract._reserves(alice, 1)).toBe(92_000_000n);
+      expect((await contract._collaterals(accountKey, 1)).collateral).toBe(1_000_000n);
+    } finally {
+      provider.destroy();
+      await context.close();
+    }
+  },
+);
 
 for (const group of ['reserve-and-own-account', 'remote-and-external', 'round-trips'])
   test(
