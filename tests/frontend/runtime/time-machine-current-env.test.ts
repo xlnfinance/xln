@@ -305,9 +305,12 @@ describe('frontend time-machine current env contract', () => {
     // The NetworkMachine scrubber belongs to the dock. Keying it off the global app mode
     // left the embedded workspace (dock rendered while mode is 'user') on the retired
     // scrubber, which reads permanently empty in-memory history.
+    expect(source).toContain("singleRemote = isRemoteRuntime && $runtimeGraphScope !== 'merged'");
+    expect(source).toContain('hasNetworkFrames = ($networkMachineRuntime.machine?.steps.length ?? 0) > 0');
     expect(source).toContain(
-      "{#if dockMode && (($networkMachineRuntime.machine?.steps.length ?? 0) > 0 || ($runtimeGraphScope === 'merged' && $history.length === 0))}",
+      "{#if dockMode && !singleRemote && (hasNetworkFrames || ($runtimeGraphScope === 'merged' && $history.length === 0))}",
     );
+    expect(source).toContain('if (dockMode && activeRuntimeKey) runtimeGraphControlOperations.setScope(activeRuntimeKey)');
     expect(dock).toContain('dockMode');
     expect(source).toContain('data-testid="time-machine-remote-scan"');
     expect(source).toContain('data-testid="network-machine-mode-toggle"');

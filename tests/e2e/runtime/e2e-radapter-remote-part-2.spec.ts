@@ -872,7 +872,9 @@ test(
     reads.length = 0;
     await page.goto(remoteRuntimeUrl('/app?observer=1', wsUrl, adminKey), { waitUntil: 'domcontentloaded' });
     await acceptRemoteRuntimeConsent(page);
-    await page.getByRole('combobox', { name: 'Graph runtime view', exact: true }).selectOption(h1Endpoint.runtimeId);
+    const runtimeView = page.getByRole('combobox', { name: 'Graph runtime view', exact: true });
+    await runtimeView.selectOption(h1Endpoint.runtimeId);
+    await expect(runtimeView).toHaveValue(h1Endpoint.runtimeId);
     await expect(page.getByTestId('time-machine-remote-scan')).toBeVisible({ timeout: REMOTE_E2E_WAIT_MS });
     await expect(page.getByTestId('time-machine-remote-target')).toBeVisible();
     await expect(page.getByTestId('time-machine-remote-target')).toContainText(/hub/i);

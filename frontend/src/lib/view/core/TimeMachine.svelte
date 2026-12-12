@@ -7,7 +7,7 @@
   import FrameSubtitle from '../../components/TimeMachine/FrameSubtitle.svelte';
   import NetworkMachineTimeline from './NetworkMachineTimeline.svelte';
   import { networkMachineRuntime } from '#lib/stores/network/networkMachineRuntimeStore.ts';
-  import { runtimeGraphScope } from '#lib/stores/network/runtimeGraphControlStore.ts';
+  import { runtimeGraphControlOperations, runtimeGraphScope } from '#lib/stores/network/runtimeGraphControlStore.ts';
   import { runtimeControllerHandle } from '#lib/stores/runtimeControllerStore.ts';
   import { activeRuntimeId, runtimeOperations, runtimes } from '#lib/stores/runtimeStore.ts';
   import {
@@ -623,6 +623,7 @@
         }
         throw new Error(`Time Machine runtime is not imported: ${request.runtimeId.slice(0, DISPLAY.SHORT_HASH_HEX_CHARS)}`);
       }
+      if (dockMode && activeRuntimeKey) runtimeGraphControlOperations.setScope(activeRuntimeKey);
       if (request.entityId) {
         setRuntimeViewActiveEntityId(request.entityId);
         await refreshCurrentRuntimeProjection();
@@ -633,6 +634,10 @@
       remoteScanError = error instanceof Error ? error.message : String(error || 'deep link scan failed');
     });
   }
+  // A selected remote runtime owns its own history, even if a merged
+  // timeline already has frames from an earlier selection.
+  $: singleRemote = isRemoteRuntime && $runtimeGraphScope !== 'merged';
+  $: hasNetworkFrames = ($networkMachineRuntime.machine?.steps.length ?? 0) > 0;
 </script>
 {#if timeTravelError}<p role="alert">Historical selection failed: {timeTravelError}</p>{/if}
 
@@ -642,7 +647,7 @@
   controls below — `dockMode` (not the global app mode) decides, because the embedded
   workspace renders the dock while the app mode is still 'user'.
 -->
-{#if dockMode && (($networkMachineRuntime.machine?.steps.length ?? 0) > 0 || ($runtimeGraphScope === 'merged' && $history.length === 0))}
+{#if dockMode && !singleRemote && (hasNetworkFrames || ($runtimeGraphScope === 'merged' && $history.length === 0))}
   <NetworkMachineTimeline />
 {:else}
 <div class="time-machine">
