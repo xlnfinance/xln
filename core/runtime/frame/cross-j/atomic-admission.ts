@@ -48,11 +48,14 @@ const coalesceExactAtomicProposalRetries = (
   const dropped = new Set<number>();
   for (const pair of selectPotentialCrossJAccountInputPairs(inputs)) {
     const indexes = [pair.sourceInputIndex, pair.targetInputIndex] as const;
-    const legs = indexes.map(index => inputs[index]!);
+    const sourceLeg = inputs[pair.sourceInputIndex];
+    const targetLeg = inputs[pair.targetInputIndex];
+    if (!sourceLeg || !targetLeg) continue;
+    const legs = [sourceLeg, targetLeg] as const;
     const markers = legs.map(leg => leg.atomicCrossJurisdictionPair);
     if (!markers.every(marker =>
       marker?.phase === 'proposal' && marker.pairKey === pair.pairKey)) continue;
-    const frame = legs[0]!.sourceRuntimeFrame;
+    const frame = sourceLeg.sourceRuntimeFrame;
     if (!frame) continue;
     const semanticKey = safeStringify(legs.map(leg => {
       const { sourceRuntimeFrame: _retryEnvelope, ...exactLeg } = leg;
@@ -102,8 +105,9 @@ export const markPotentialAtomicCrossJInputPairs = (
 ): RoutedEntityInput[] => {
   const markers = new Map<number, AtomicCrossJPairMarker>();
   for (const pair of selectPotentialCrossJAccountInputPairs(inputs)) {
-    const source = inputs[pair.sourceInputIndex]!;
-    const target = inputs[pair.targetInputIndex]!;
+    const source = inputs[pair.sourceInputIndex];
+    const target = inputs[pair.targetInputIndex];
+    if (!source || !target) continue;
     if (source.atomicCrossJurisdictionPair || target.atomicCrossJurisdictionPair) continue;
     // Local loopback inputs intentionally have no transport frame. Marking them
     // would make the Entity merge key require provenance that does not exist.
@@ -172,7 +176,12 @@ const keepAtomicPairsAdjacent = (
     if (pair) groupedIndexes.push(pair[0], pair[1]);
     else groupedIndexes.push(index);
   }
-  const groupedInputs = groupedIndexes.map(inputIndex => selection.inputs[inputIndex]!);
+  const groupedInputs: RoutedEntityInput[] = [];
+  for (const inputIndex of groupedIndexes) {
+    const input = selection.inputs[inputIndex];
+    if (!input) throw new Error('RUNTIME_CROSS_J_ACCOUNT_PAIR_GROUPING_DIVERGED');
+    groupedInputs.push(input);
+  }
   const grouped = selectMatchedCrossJAccountInputPairs(env, groupedInputs);
   if (grouped.rejectedLegs.length > 0 || grouped.pairs.length !== selection.pairs.length) {
     throw new Error('RUNTIME_CROSS_J_ACCOUNT_PAIR_GROUPING_DIVERGED');
@@ -233,13 +242,17 @@ export const admitAtomicCrossJAccountInputs = (
       cohortBroken,
       rejectedSamples: rejectedInputIndexes
         .slice(0, MAX_CROSS_J_LOG_SAMPLES)
-        .map(inputIndex => ({
-          inputIndex,
-          reason: reasonByInputIndex.get(inputIndex),
-          evidenceHash: keccak256(toUtf8Bytes(safeStringify(
-            summarizeAtomicCrossJAccountInput(coalescedInputs[inputIndex]!, inputIndex),
-          ))),
-        })),
+        .flatMap(inputIndex => {
+          const rejectedInput = coalescedInputs[inputIndex];
+          if (!rejectedInput) return [];
+          return [{
+            inputIndex,
+            reason: reasonByInputIndex.get(inputIndex),
+            evidenceHash: keccak256(toUtf8Bytes(safeStringify(
+              summarizeAtomicCrossJAccountInput(rejectedInput, inputIndex),
+            ))),
+          }];
+        }),
     });
     recordRejectedAtomicCrossJInputs(
       env,

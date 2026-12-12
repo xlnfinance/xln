@@ -450,6 +450,11 @@ const rebuildStorageValueGraph = (graph: StorageValueGraph): unknown => {
       else children.set(parentId, [path]);
     }
   }
+  const lastSegment = (path: StorageValueGraphPath): StorageValueGraphPath[number] => {
+    const segment = path[path.length - 1];
+    if (!segment) throw new Error('STORAGE_RUNTIME_MACHINE_PATH_EMPTY');
+    return segment;
+  };
   const build = (path: StorageValueGraphPath): unknown => {
     const entry = values.get(pathId(path));
     if (!entry) throw new Error('STORAGE_RUNTIME_MACHINE_PATH_MISSING');
@@ -459,8 +464,8 @@ const rebuildStorageValueGraph = (graph: StorageValueGraph): unknown => {
       return entry.value.value;
     }
     const ordered = [...childPaths].sort((left, right) => {
-      const leftSegment = left[left.length - 1]!;
-      const rightSegment = right[right.length - 1]!;
+      const leftSegment = lastSegment(left);
+      const rightSegment = lastSegment(right);
       if (leftSegment.kind === 'property' && rightSegment.kind === 'property') {
         return leftSegment.name < rightSegment.name ? -1 : leftSegment.name > rightSegment.name ? 1 : 0;
       }
@@ -472,7 +477,7 @@ const rebuildStorageValueGraph = (graph: StorageValueGraph): unknown => {
     if (entry.value.container === 'object') {
       const output: Record<string, unknown> = {};
       ordered.forEach(child => {
-        const segment = child[child.length - 1]!;
+        const segment = lastSegment(child);
         if (segment.kind !== 'property' || segment.name in output) {
           throw new Error('STORAGE_RUNTIME_MACHINE_OBJECT_CHILD_INVALID');
         }
@@ -482,7 +487,7 @@ const rebuildStorageValueGraph = (graph: StorageValueGraph): unknown => {
     }
     if (entry.value.container === 'array') {
       return ordered.map((child, expectedIndex) => {
-        const segment = child[child.length - 1]!;
+        const segment = lastSegment(child);
         if (segment.kind !== 'array' || segment.index !== expectedIndex) {
           throw new Error('STORAGE_RUNTIME_MACHINE_ARRAY_CHILD_INVALID');
         }
@@ -492,7 +497,7 @@ const rebuildStorageValueGraph = (graph: StorageValueGraph): unknown => {
     if (entry.value.container === 'map') {
       const output = new Map<unknown, unknown>();
       ordered.forEach((child, expectedIndex) => {
-        const segment = child[child.length - 1]!;
+        const segment = lastSegment(child);
         if (segment.kind !== 'map' || segment.index !== expectedIndex || output.has(segment.key)) {
           throw new Error('STORAGE_RUNTIME_MACHINE_MAP_CHILD_INVALID');
         }
@@ -502,7 +507,7 @@ const rebuildStorageValueGraph = (graph: StorageValueGraph): unknown => {
     }
     const output = new Set<unknown>();
     ordered.forEach((child, expectedIndex) => {
-      const segment = child[child.length - 1]!;
+      const segment = lastSegment(child);
       if (segment.kind !== 'set' || segment.index !== expectedIndex) {
         throw new Error('STORAGE_RUNTIME_MACHINE_SET_CHILD_INVALID');
       }

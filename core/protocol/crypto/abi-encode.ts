@@ -200,24 +200,22 @@ const tupleValues = (
 /** Standard head/tail layout: static items inline, dynamic items as offsets into the tail. */
 const encodeSequence = (schemas: readonly AbiSchema[], values: readonly unknown[], paths: readonly string[]): string => {
   let headBytes = 0;
-  const encoded: string[] = new Array(schemas.length);
-  const dynamic: boolean[] = new Array(schemas.length);
-  for (let index = 0; index < schemas.length; index += 1) {
-    const schema = schemas[index]!;
-    dynamic[index] = isDynamic(schema);
-    encoded[index] = encodeValue(schema, values[index], paths[index]!);
-    headBytes += dynamic[index] ? 32 : encoded[index]!.length / 2;
-  }
+  const items = schemas.map((schema, index) => {
+    const isDyn = isDynamic(schema);
+    const bytes = encodeValue(schema, values[index], paths[index] ?? `$[${index}]`);
+    headBytes += isDyn ? 32 : bytes.length / 2;
+    return { isDyn, bytes };
+  });
   let head = '';
   let tail = '';
   let offset = headBytes;
-  for (let index = 0; index < schemas.length; index += 1) {
-    if (dynamic[index]) {
+  for (const item of items) {
+    if (item.isDyn) {
       head += uintWord(BigInt(offset));
-      tail += encoded[index]!;
-      offset += encoded[index]!.length / 2;
+      tail += item.bytes;
+      offset += item.bytes.length / 2;
     } else {
-      head += encoded[index]!;
+      head += item.bytes;
     }
   }
   return head + tail;

@@ -29,10 +29,14 @@ export const markCommittedAtomicCrossJAckOutputs = (
           }),
       ),
     );
-    if (matched.some(candidates => candidates.length !== 1) || matched[0]![0] === matched[1]![0]) {
+    const sourceCandidates = matched[0] ?? [];
+    const targetCandidates = matched[1] ?? [];
+    const sourceOutput = sourceCandidates.length === 1 ? sourceCandidates[0] : undefined;
+    const targetOutput = targetCandidates.length === 1 ? targetCandidates[0] : undefined;
+    if (!sourceOutput || !targetOutput || sourceOutput === targetOutput) {
       throw new Error(`RUNTIME_CROSS_J_ATOMIC_ACK_OUTPUTS_INVALID:${pair.pairKey}`);
     }
-    for (const output of [matched[0]![0]!, matched[1]![0]!]) {
+    for (const output of [sourceOutput, targetOutput]) {
       output.atomicCrossJurisdictionPair = { phase: 'ack', pairKey: pair.pairKey };
     }
   }
