@@ -613,23 +613,26 @@ export class RuntimeWsClient {
         : '';
       if (directPeerRuntimeId) {
         const peerKey = typeof msg.fromEncryptionPubKey === 'string' ? msg.fromEncryptionPubKey.toLowerCase() : '';
-        const authError = normalizeRuntimeId(msg.from || '') !== directPeerRuntimeId || !peerKey
+        const audience = this.helloAudience;
+        const nonce = this.helloNonce;
+        const auth = msg.auth;
+        const authError = normalizeRuntimeId(msg.from || '') !== directPeerRuntimeId || !peerKey || !audience || !nonce || !auth
           ? 'Direct hello acknowledgement identity missing or mismatched'
           : verifyRuntimeWsFrameAuth(
               directPeerRuntimeId,
               msg,
-              msg.auth,
-              this.helloAudience!,
-              this.helloNonce!,
+              auth,
+              audience,
+              nonce,
               0,
             );
-        if (authError) {
-          this.options.onError?.(new Error(`WS_DIRECT_SERVER_AUTH_INVALID:${authError}`));
+        if (authError || !auth || !audience || !nonce) {
+          this.options.onError?.(new Error(`WS_DIRECT_SERVER_AUTH_INVALID:${authError ?? 'Direct hello acknowledgement auth missing'}`));
           this.ws?.close();
           return true;
         }
         this.directPeerEncryptionPubKey = peerKey;
-        this.lastInboundAuthTimestamp = msg.auth!.timestamp;
+        this.lastInboundAuthTimestamp = auth.timestamp;
         const serverSessionPubKey = typeof msg.sessionPubKey === 'string' ? msg.sessionPubKey.toLowerCase() : '';
         if (this.sessionEphemeral) {
           // The server's ephemeral key arrives inside its runtime-signed
@@ -639,8 +642,8 @@ export class RuntimeWsClient {
             try {
               this.sessionKeys = deriveRuntimeWsSessionKeys(
                 x25519SharedSecret(this.sessionEphemeral.privateKey, hexToPubKey(serverSessionPubKey)),
-                this.helloNonce!,
-                this.helloAudience!,
+                nonce,
+                audience,
               );
             } catch (error) {
               this.sessionEphemeral = null;
@@ -687,26 +690,31 @@ export class RuntimeWsClient {
     // like every other post-handshake frame; accepting an unsigned direct
     // rejection would let a socket attacker halt a Runtime.
     if (!directPeerRuntimeId) return true;
-    if (!this.helloAcknowledged || !this.helloAudience || !this.helloNonce || !this.directPeerEncryptionPubKey) {
+    const audience = this.helloAudience;
+    const nonce = this.helloNonce;
+    if (!this.helloAcknowledged || !audience || !nonce || !this.directPeerEncryptionPubKey) {
       this.options.onError?.(new Error(`WS_DIRECT_SERVER_AUTH_INVALID:preauth_frame:${msg.type}`));
       this.ws?.close();
       return false;
     }
     const peerKey = typeof msg.fromEncryptionPubKey === 'string' ? msg.fromEncryptionPubKey.toLowerCase() : '';
+    const auth = msg.auth;
     const verifiedError = normalizeRuntimeId(msg.from || '') !== directPeerRuntimeId
       || peerKey !== this.directPeerEncryptionPubKey
       ? 'Direct server identity or encryption key mismatch'
-      : verifyRuntimeWsFrameAuth(
-          directPeerRuntimeId,
-          msg,
-          msg.auth,
-          this.helloAudience!,
-          this.helloNonce!,
-          this.lastInboundAuthTimestamp,
-          this.sessionKeys?.s2c,
-        );
-    if (!verifiedError) {
-      this.lastInboundAuthTimestamp = msg.auth!.timestamp;
+      : !auth
+        ? 'Missing or invalid session frame auth'
+        : verifyRuntimeWsFrameAuth(
+            directPeerRuntimeId,
+            msg,
+            auth,
+            audience,
+            nonce,
+            this.lastInboundAuthTimestamp,
+            this.sessionKeys?.s2c,
+          );
+    if (!verifiedError && auth) {
+      this.lastInboundAuthTimestamp = auth.timestamp;
       return true;
     }
     this.options.onError?.(new Error(`WS_DIRECT_SERVER_AUTH_INVALID:${verifiedError}`));

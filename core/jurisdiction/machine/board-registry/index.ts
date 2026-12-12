@@ -260,7 +260,8 @@ const rebuildAncestors = (
 ): string => {
   let hash = childHash;
   for (let index = path.length - 1; index >= 0; index -= 1) {
-    const entry = path[index]!;
+    const entry = path[index];
+    if (!entry) continue;
     hash = putNode(nodes, {
       ...entry.node,
       left: entry.direction === 0 ? hash : entry.node.left,
@@ -292,7 +293,8 @@ export const putCertifiedBoardRecord = (
   const insertionIndex = walked.path.findIndex((entry) => entry.node.bit >= differingBit);
   const prefixLength = insertionIndex < 0 ? walked.path.length : insertionIndex;
   const prefix = walked.path.slice(0, prefixLength);
-  const subtreeHash = prefixLength < walked.path.length ? walked.path[prefixLength]!.hash : walked.hash;
+  const branchEntry = walked.path[prefixLength];
+  const subtreeHash = branchEntry ? branchEntry.hash : walked.hash;
   const branchHash = putNode(newNodes, {
     version: 1,
     type: 'branch',
@@ -531,8 +533,11 @@ export const resolveSigningCertifiedBoardHash = (
     return `${stackKey}:${record.boardEpoch}:${record.boardHash}`;
   });
   const unique = new Set(bindings);
-  if (unique.size !== 1) throw new Error(`CERTIFIED_BOARD_SIGNING_REPLICA_DIVERGENCE:${normalizedEntityId}:${[...unique].sort().join(',')}`);
-  return bindings[0]!.slice(bindings[0]!.lastIndexOf(':') + 1);
+  const [firstBinding] = bindings;
+  if (unique.size !== 1 || !firstBinding) {
+    throw new Error(`CERTIFIED_BOARD_SIGNING_REPLICA_DIVERGENCE:${normalizedEntityId}:${[...unique].sort().join(',')}`);
+  }
+  return firstBinding.slice(firstBinding.lastIndexOf(':') + 1);
 };
 
 /**
@@ -568,16 +573,18 @@ const resolveCertifiedRegisteredBoardRecordInUniverse = (
       `CERTIFIED_BOARD_AUTHORITY_MULTI_STACK_AMBIGUOUS:${normalizedEntityId}:${[...perStack.keys()].sort().join(',')}`,
     );
   }
-  const records = [...perStack.values()][0]!;
+  const [records] = perStack.values();
+  if (!records) return null;
   // EntityRegistry increments boardEpochs[entityId] once per activation, so
   // within one stack the highest epoch is the latest certified board.
   const latestEpoch = records.reduce((max, record) => Math.max(max, record.boardEpoch), 0);
   const current = records.filter((record) => record.boardEpoch === latestEpoch);
   const recordHashes = new Set(current.map(hashCertifiedBoardRecord));
-  if (recordHashes.size !== 1) {
+  const [resolvedRecord] = current;
+  if (recordHashes.size !== 1 || !resolvedRecord) {
     throw new Error(`CERTIFIED_BOARD_AUTHORITY_AMBIGUOUS:${normalizedEntityId}:epoch=${latestEpoch}`);
   }
-  return current[0]!;
+  return resolvedRecord;
 };
 
 export const resolveStackCertifiedRegisteredBoardRecord = (
@@ -638,8 +645,7 @@ export const verifyCertifiedBoardProof = (
   if (proof.nodes.length < 1 || proof.nodes.length > 257) throw new Error('CERTIFIED_BOARD_PROOF_LENGTH_INVALID');
   let expectedHash = normalizedRoot;
   let previousBit = -1;
-  for (let index = 0; index < proof.nodes.length; index += 1) {
-    const node = proof.nodes[index]!;
+  for (const [index, node] of proof.nodes.entries()) {
     const actualHash = hashCertifiedBoardNode(node);
     if (actualHash !== expectedHash) throw new Error(`CERTIFIED_BOARD_PROOF_LINK_INVALID:${index}`);
     if (node.type === 'leaf') {
@@ -662,8 +668,8 @@ export const collectReachableCertifiedBoardNodes = (
     (root) => root !== EMPTY_CERTIFIED_BOARD_ROOT,
   );
   while (pending.length > 0) {
-    const hash = pending.pop()!;
-    if (reachable.has(hash)) continue;
+    const hash = pending.pop();
+    if (!hash || reachable.has(hash)) continue;
     const node = readNode(store, hash);
     reachable.set(hash, node);
     if (node.type === 'branch') pending.push(node.left, node.right);

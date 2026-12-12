@@ -137,15 +137,18 @@ Commands:
     }
 
     case 'r2r': {
-      if (args.length < 5) { console.log('Usage: r2r <from> <to> <amount> <nonce> <hankoData> [provider]'); break; }
       const [from, to, amountStr, nonceStr, hankoData, providerAddr] = args;
-      const fromId = from!.startsWith('0x') ? from! : '0x' + from!.padStart(64, '0');
-      const toId = to!.startsWith('0x') ? to! : '0x' + to!.padStart(64, '0');
-      const amount = ethers.parseUnits(amountStr!, getTokenInfo(1).decimals);
-      const nonce = BigInt(nonceStr!);
+      if (!from || !to || !amountStr || !nonceStr || !hankoData) {
+        console.log('Usage: r2r <from> <to> <amount> <nonce> <hankoData> [provider]');
+        break;
+      }
+      const fromId = from.startsWith('0x') ? from : '0x' + from.padStart(64, '0');
+      const toId = to.startsWith('0x') ? to : '0x' + to.padStart(64, '0');
+      const amount = ethers.parseUnits(amountStr, getTokenInfo(1).decimals);
+      const nonce = BigInt(nonceStr);
       const provider = providerAddr || activeJurisdiction.contracts.entityRegistry;
       console.log(`R2R: ${fromId.slice(0,10)}... -> ${toId.slice(0,10)}... : ${amountStr} USDC`);
-      const events = await jAdapter.reserveToReserve(fromId, toId, 1, amount, { entityRegistry: provider, hankoData: hankoData!, nonce });
+      const events = await jAdapter.reserveToReserve(fromId, toId, 1, amount, { entityRegistry: provider, hankoData, nonce });
       console.log(`Done. Events: ${events.length}`);
       break;
     }
