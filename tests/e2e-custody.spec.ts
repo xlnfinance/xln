@@ -13,6 +13,9 @@
  */
 
 import { test, expect, type Page } from './global-setup.mts';
+import { payShop } from './utils/bridge/shop';
+import { receiveInXln } from './utils/bridge/receive';
+import { seedBtcMarket, startTestRail } from './utils/bridge/native';
 import { loginWithWallet, runBridgeSimulation, verifyLedger } from './utils/bridge/wallet';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -513,6 +516,7 @@ test.describe('E2E Custody Flow', () => {
     test.setTimeout(TEST_TIMEOUT_MS);
 
     const tempRoot = await mkdtemp(join(tmpdir(), 'xln-custody-e2e-'));
+    const rail = await startTestRail(tempRoot);
     const daemonPort = await getFreePort();
     const custodyPort = await getFreePort();
     let custodyBaseUrl = '';
@@ -555,6 +559,7 @@ test.describe('E2E Custody Flow', () => {
         rpcUrl: rpcProxyUrl,
         walletUrl: new URL('/ui/', APP_BASE_URL).toString(),
         dbRoot: tempRoot,
+        bridgeTestRail: rail.socket,
         seed: 'xln-e2e-custody-seed',
         signerLabel: 'custody-e2e-1',
         profileName: 'Custody',
@@ -620,7 +625,7 @@ test.describe('E2E Custody Flow', () => {
       await custodyPage.locator('input[name="amount"]').fill('1');
       await custodyPage.locator('input[name="targetEntityId"]').fill(alice.entityId);
       await custodyPage.getByRole('button', { name: /^Withdraw$/i }).click();
-      await expect(custodyPage.getByText('Insufficient custody balance')).toBeVisible({ timeout: 15_000 });
+      await expect(custodyPage.getByText('Insufficient custody balance', { exact: true })).toBeVisible({ timeout: 15_000 });
       expect(browserWithdrawalRequests, 'displayed zero balance must reject before browser POST').toBe(0);
 
       // Send this the way the dashboard would. Without same-origin headers the
@@ -813,6 +818,13 @@ test.describe('E2E Custody Flow', () => {
       for (const [tokenId, balance] of custodyBalances) {
         await waitForCustodyTokenBalance(custodyPage, custodyBaseUrl, tokenId, balance);
       }
+      await timedStep('shop.qr_checkout',()=>payShop(walletPage,custodyPage,custodyBaseUrl));
+      const provider=await timedStep('bridge.seed_market',()=>seedBtcMarket(walletPage,custodyPage,custodyBaseUrl,tempRoot));
+      await timedStep('bridge.receive_in_xln', () =>
+        receiveInXln(custodyPage, custodyBaseUrl, tempRoot, provider, async () =>
+          (await readOffchainOutboundCapacity(walletPage, alice.entityId, fundingHubId, usdcToken.tokenId)).capacity,
+        ),
+      );
       await verifyLedger(join(tempRoot, 'custody.sqlite'), 'custody');
       await timedStep('bridge.simulated_market', async () =>
         runBridgeSimulation(walletPage, custodyPage, await getFreePort(), tempRoot),
@@ -826,6 +838,7 @@ test.describe('E2E Custody Flow', () => {
       await daemonClient?.close();
       await stopManagedChild(custodyChild);
       await stopManagedChild(daemonChild);
+      await rail.close();
       await rm(tempRoot, { recursive: true, force: true });
     }
   });

@@ -15,6 +15,7 @@ type Login = {
   browser: string;
   status: 'pending' | 'approved' | 'denied';
   runtimeId?: string;
+  entityId?: string;
 };
 
 function readCookie(req: Request, name: string): string | null {
@@ -136,7 +137,7 @@ export class XlnLogin {
     if (login.status === 'approved' && login.runtimeId) {
       const token = randomId();
       try {
-        this.store.openWalletSession(login.runtimeId, digest(token));
+        this.store.openWalletSession(login.runtimeId, digest(token), login.entityId);
       } catch (error) {
         if (error instanceof Error && error.message === 'CUSTODY_SESSION_CAPACITY_REACHED') {
           return failure(error.message, 503);
@@ -161,7 +162,13 @@ export class XlnLogin {
     ) {
       return failure('XLN_LOGIN_PROOF_INVALID', 400);
     }
-    const message = xlnLoginMessage(login.request, runtimeId, decision);
+    const entityId = body['entityId'];
+    if (
+      entityId !== undefined &&
+      (typeof entityId !== 'string' || !/^0x[0-9a-f]{64}$/.test(entityId) || decision !== 'approved')
+    )
+      return failure('XLN_LOGIN_PROOF_INVALID', 400);
+    const message = xlnLoginMessage(login.request, runtimeId, decision, entityId);
     let signer: string;
     try {
       signer = verifyMessage(message, signature).toLowerCase();
@@ -170,6 +177,7 @@ export class XlnLogin {
     }
     if (signer !== runtimeId) return failure('XLN_LOGIN_PROOF_INVALID', 403);
     login.runtimeId = runtimeId;
+    if (entityId) login.entityId = entityId;
     login.status = decision;
     return reply({ status: decision });
   }

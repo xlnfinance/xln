@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 148" fill="none">
+  <defs>
+    <pattern id="stripes" width="60" height="48" patternUnits="userSpaceOnUse">
+      <path d="M0 0h30v26a15 15 0 0 1-30 0Z" fill="#e65e2d"/>
+      <path d="M30 0h30v26a15 15 0 0 1-30 0Z" fill="#fff1ce"/>
+      <path d="M0 26a15 15 0 0 0 30 0 15 15 0 0 0 30 0" stroke="#563526" stroke-width="1.6"/>
+    </pattern>
+  </defs>
+  <path fill="#f9c689" d="M0 0h360v148H0z"/>
+  <path fill="#ffe5b8" d="M0 20h244L123 148H0zm306 0h26L203 148h-23z"/>
+  <g stroke="#563526" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M18 20v122M342 20v122M118 29v116m124-116v116" stroke-width="4"/>
+    <path d="M142 123q0-40 38-40t38 40" fill="#ef6c34"/>
+    <path d="M167 102v5m26-5v5m-17 2q4 5 8 0M180 61v13m-27-7 6 12m-25 3 10 9m-15 16 6 1m92-1-5 1m-16-41-6 12m25 3-10 9"/>
+    <path d="M58 113q-20-60 12-59 6 21-7 40m-7 14q-5-50-32-40-3 24 32 40Zm8-3q10-45 39-31-6 21-39 31" fill="#81985b"/>
+    <path d="m40 103 6 28h29l7-28Z" fill="#de6c3d"/>
+    <path d="M38 98h46v8H38Z" fill="#fff4d8"/>
+    <path d="M260 95h54a15 15 0 0 1 0 30h-8m6-21h4q8 7 0 13h-5" fill="#fff2cc"/>
+    <path d="M257 94q0 36 28 36t26-36Zm-5 36h68" fill="#fff8da"/>
+    <path d="M260 106h48" stroke="#e76534" stroke-width="4"/>
+    <path d="M273 83q-7-6-1-12 6-6 1-12m12 24q-7-6-1-12 6-6 1-12m12 24q-7-6-1-12" stroke="#fff7df" stroke-width="3.5"/>
+    <path d="M0 132h360v17H0Z" fill="#af693f"/>
+    <path d="M0 120h360v13H0Z" fill="#dc9058"/>
+  </g>
+  <path d="M0 0h360v48H0Z" fill="url(#stripes)"/>
+</svg>

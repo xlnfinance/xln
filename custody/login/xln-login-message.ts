@@ -33,7 +33,12 @@ export function parseXlnLoginLink(
   return { bridge, id };
 }
 
-export function xlnLoginMessage(request: XlnLoginRequest, runtimeId: string, decision: XlnLoginDecision): string {
+export function xlnLoginMessage(
+  request: XlnLoginRequest,
+  runtimeId: string,
+  decision: XlnLoginDecision,
+  entityId?: string,
+): string {
   return [
     'XLN Bridge Sign-in v1',
     'Scope: identify this XLN wallet only',
@@ -43,6 +48,7 @@ export function xlnLoginMessage(request: XlnLoginRequest, runtimeId: string, dec
     `Code: ${request.code}`,
     `Expires: ${new Date(request.expiresAt).toISOString()}`,
     `Runtime: ${runtimeId}`,
+    ...(entityId ? [`Receive in XLN: ${entityId}`] : []),
     `Decision: ${decision}`,
   ].join('\n');
 }

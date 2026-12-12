@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { Bridge, publicMessage } from './bridge/bridge-api';
 import { bridgeConfig } from './bridge/bridge-config';
+import { Delivery } from './bridge/delivery';
+import { Shop } from './bridge/shop';
 import { requestId } from './bridge/rails';
 import { atoms, units, XLN_ASSETS } from './bridge/markets';
 import { XlnLogin } from './login/xln-login';
@@ -15,7 +17,13 @@ import { deserializeTaggedJson, serializeTaggedJson } from '../core/protocol/ser
 import { readInheritedChildSecrets, resolveChildSecret } from '../core/support/process/child-secrets';
 import { startParentLivenessWatch } from '../core/support/process/parent-watch';
 import { DaemonRpcClient, type DaemonFrameLog } from './daemon-client';
-import { CustodyStore, type ActivityRecord, type SessionRecord, type WithdrawalRecord } from './store';
+import {
+  CustodyStore,
+  publicWithdrawalStatus,
+  type ActivityRecord,
+  type SessionRecord,
+  type WithdrawalRecord,
+} from './store';
 import { isLoopbackCustodyPeer, resolveCustodySessionClientId } from './session-admission';
 import { bindCustodyWithdrawalInitiation } from './withdrawal-journal';
 import { rejectUnsafeCustodyMutation } from './http-security';
@@ -97,6 +105,23 @@ const TOKENS = DEFAULT_TOKENS.map((token, index) => ({
 mkdirSync(dirname(config.dbPath), { recursive: true });
 const store = new CustodyStore(config.dbPath);
 const bridge = new Bridge(store, config, WALLET_URL);
+const localDemo = !simulation && !ORIGIN && loopback(HOST) && loopback(new URL(WALLET_URL).hostname);
+const merchant = process.env['BRIDGE_SHOP_RUNTIME']?.toLowerCase();
+const demoMerchant = 'usr_daybreak_local';
+if (localDemo && !merchant)
+  store.db.run("INSERT OR IGNORE INTO service_state(key,value) VALUES('demo_merchant',?)", [demoMerchant]);
+const shop = new Shop(store, {
+  walletUrl: WALLET_URL,
+  entity: CUSTODY_ENTITY_ID,
+  jurisdiction: CUSTODY_JURISDICTION,
+  merchant: merchant
+    ? (store.db
+        .query<{ user_id: string }, [string]>('SELECT user_id FROM wallet_owners WHERE runtime_id=?')
+        .get(merchant)?.user_id ?? '')
+    : localDemo
+      ? demoMerchant
+      : '',
+});
 const custodyLog = createStructuredLogger('custody.service');
 const daemon = new DaemonRpcClient(
   DAEMON_WS_URL,
@@ -109,11 +134,14 @@ const daemon = new DaemonRpcClient(
   DAEMON_RUNTIME_SEED,
 );
 
+let stopping = false;
 let syncInFlight = false;
 let lastSyncOkAt = 0;
 let lastSyncError: string | null = null;
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 
+const bankDemo = localDemo && process.env['BRIDGE_DEMO_BANK'] === '1';
+const delivery = new Delivery(store, bridge, daemon, CUSTODY_ENTITY_ID, bankDemo);
 const staticDir = new URL('./static/', import.meta.url);
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -236,7 +264,7 @@ const serializeActivity = (activity: ActivityRecord[]) => {
     return {
       kind: 'withdrawal' as const,
       id: item.id,
-      status: item.status,
+      status: publicWithdrawalStatus(item),
       tokenId: item.tokenId,
       amountMinor: item.amountMinor.toString(),
       amountDisplay: formatAmount(item.tokenId, item.amountMinor),
@@ -280,6 +308,7 @@ const buildDashboardPayload = (session: SessionRecord) =>
 
       return {
         ...account,
+        delivery: !simulation && session.entityId ? { entityId: session.entityId, bankDemo } : null,
         session: {
           userId: session.userId,
           createdAt: session.createdAt,
@@ -316,7 +345,7 @@ const creditDepositFromLog = (height: number, log: DaemonFrameLog): void => {
   const userId = parseUidFromDescription(description);
   const tokenId = Number(data['tokenId'] || 0);
   const amountMinor = BigInt(getLogString(data['amount']) || '0');
-  const hashlock = getLogString(data['hashlock']);
+  const hashlock = getLogString(data['hashlock']).toLowerCase();
   const lockId = getLogString(data['lockId']);
   const fromEntityId = (getLogString(data['inboundEntity']) || getLogString(data['fromEntity'])).toLowerCase();
   const startedAtMs = Number(data['startedAtMs'] || 0);
@@ -367,7 +396,7 @@ const processFrameLog = (height: number, log: DaemonFrameLog): void => {
     const data = log.data || {};
     const entityId = getLogString(data['entityId']).toLowerCase();
     if (entityId !== CUSTODY_ENTITY_ID) return;
-    const hashlock = getLogString(data['hashlock']);
+    const hashlock = getLogString(data['hashlock']).toLowerCase();
     if (hashlock) {
       store.finalizeWithdrawalByHashlock({
         hashlock,
@@ -382,7 +411,7 @@ const processFrameLog = (height: number, log: DaemonFrameLog): void => {
     const data = log.data || {};
     const entityId = getLogString(data['entityId']).toLowerCase();
     if (entityId !== CUSTODY_ENTITY_ID) return;
-    const hashlock = getLogString(data['hashlock']);
+    const hashlock = getLogString(data['hashlock']).toLowerCase();
     if (!hashlock) return;
     const reason = getLogString(data['reason']) || 'payment failed';
     store.failWithdrawalByHashlock({
@@ -395,7 +424,7 @@ const processFrameLog = (height: number, log: DaemonFrameLog): void => {
 };
 
 const syncJournal = async (): Promise<void> => {
-  if (syncInFlight) return;
+  if (syncInFlight || stopping) return;
   syncInFlight = true;
   try {
     const fromHeight = store.getStateNumber(JOURNAL_CURSOR_KEY, 0) + 1;
@@ -469,8 +498,11 @@ const routeFromWithdrawal = (withdrawal: WithdrawalRecord): string[] => {
   return decoded;
 };
 
-const submitWithdrawal = async (withdrawal: WithdrawalRecord) =>
+const submitWithdrawal = async (snapshot: WithdrawalRecord) =>
   await withPaymentSubmissionLock(async () => {
+    const withdrawal = store.getWithdrawalById(snapshot.id);
+    if (!withdrawal) throw new Error('WITHDRAWAL_MISSING');
+    if (withdrawal.status !== 'submitting') return null;
     const route = routeFromWithdrawal(withdrawal);
     const queued = await daemon.queuePayment({
       sourceEntityId: CUSTODY_ENTITY_ID,
@@ -489,6 +521,7 @@ const submitWithdrawal = async (withdrawal: WithdrawalRecord) =>
       },
     });
     if (!queued.hashlock) throw new Error(`CUSTODY_WITHDRAWAL_COMMITTED_HASHLOCK_MISSING:${withdrawal.id}`);
+    if (store.getWithdrawalById(withdrawal.id)?.status === 'failed') return null;
     const updated = store.markWithdrawalSent({
       id: withdrawal.id,
       hashlock: queued.hashlock,
@@ -521,7 +554,7 @@ const recordTerminalSubmissionRejection = (withdrawalId: string, error: unknown)
 };
 
 const scheduleSubmittingResume = (delayMs: number): void => {
-  if (resumeTimer) clearTimeout(resumeTimer);
+  if (stopping || resumeTimer) return;
   resumeTimer = setTimeout(() => {
     resumeTimer = null;
     void resumeSubmittingWithdrawals();
@@ -529,12 +562,12 @@ const scheduleSubmittingResume = (delayMs: number): void => {
 };
 
 const resumeSubmittingWithdrawals = async (): Promise<void> => {
-  if (resumeInFlight) return;
+  if (resumeInFlight || stopping) return;
   resumeInFlight = true;
   try {
     for (const withdrawal of store.listSubmittingWithdrawals()) {
       try {
-        await submitWithdrawal(withdrawal);
+        if (!(await submitWithdrawal(withdrawal))) continue;
         custodyLog.info('withdrawal.resume_committed', {
           commandId: withdrawal.commandId,
           commandSequence: withdrawal.commandSequence,
@@ -566,6 +599,11 @@ const resumeSubmittingWithdrawals = async (): Promise<void> => {
   if (store.listSubmittingWithdrawals().length > 0) scheduleSubmittingResume(1_000);
 };
 
+const demoTimer = bankDemo
+  ? setInterval(() => {
+      if (store.listSubmittingWithdrawals().length) scheduleSubmittingResume(0);
+    }, 1000)
+  : null;
 if (!simulation) {
   void resumeSubmittingWithdrawals();
   void syncJournal();
@@ -574,6 +612,32 @@ const syncNative = () =>
   bridge.rails.sync().catch(error => custodyLog.error('bridge.network.offline', { reason: publicMessage(error) }));
 const networkTimer = config.enabled.length && !simulation ? setInterval(syncNative, 2500) : null;
 if (networkTimer) void syncNative();
+
+function replayResult(existing: WithdrawalRecord, token: (typeof XLN_ASSETS)[number]) {
+  const withdrawalId = existing.id;
+  return json(
+    {
+      hashlock: existing.hashlock,
+      senderAmount: existing.amountMinor.toString(),
+      senderAmountDisplay: units(existing.amountMinor, token),
+      feeAmount: existing.feeMinor.toString(),
+      ok: existing.status !== 'failed',
+      withdrawalId,
+      status: publicWithdrawalStatus(existing),
+      feeAmountDisplay: units(existing.feeMinor, token),
+      pending: existing.status === 'submitting',
+      error:
+        publicWithdrawalStatus(existing) === 'review'
+          ? 'TRANSFER_IN_REVIEW'
+          : existing.status === 'failed'
+            ? 'TRANSFER_FAILED'
+            : existing.status === 'submitting'
+              ? 'TRANSFER_PENDING'
+              : undefined,
+    },
+    { status: existing.status === 'failed' ? 400 : existing.status === 'submitting' ? 202 : 200 },
+  );
+}
 
 async function submitOrQuote(req: Request, session: SessionRecord, quoteOnly: boolean) {
   if (simulation) return json({ error: 'XLN_TRANSFERS_DISABLED' }, { status: 409 });
@@ -606,14 +670,7 @@ async function submitOrQuote(req: Request, session: SessionRecord, quoteOnly: bo
         existing.requestedAmountMinor !== amountMinor
       )
         throw new Error('TRANSFER_ID_CONFLICT');
-      return json({
-        ok: existing.status !== 'failed',
-        withdrawalId,
-        status: existing.status,
-        feeAmountDisplay: units(existing.feeMinor, token),
-        pending: existing.status === 'submitting',
-        error: existing.status === 'failed' ? 'TRANSFER_FAILED' : undefined,
-      });
+      return replayResult(existing, token);
     };
     const prior = replay();
     if (prior) return prior;
@@ -643,7 +700,15 @@ async function submitOrQuote(req: Request, session: SessionRecord, quoteOnly: bo
     if (feeMinor < 0n || senderAmountMinor !== amountMinor + feeMinor) {
       return json({ ok: false, error: 'Invalid route quote from daemon' }, { status: 502 });
     }
-    if (quoteOnly) return json({ fee: units(feeMinor, token), total: units(senderAmountMinor, token) });
+    if (quoteOnly) {
+      const available = store.getBalanceAmount(session.userId, tokenId);
+      return json({
+        fee: units(feeMinor, token),
+        total: units(senderAmountMinor, token),
+        available: units(available, token),
+        sufficient: available >= senderAmountMinor,
+      });
+    }
     const maxFee = body.maxFee === '0' ? 0n : atoms(body.maxFee, token);
     if (feeMinor > maxFee) throw new Error('FEE_INCREASED_REVIEW_AGAIN');
     if (store.getBalanceAmount(session.userId, tokenId) < senderAmountMinor) {
@@ -676,6 +741,7 @@ async function submitOrQuote(req: Request, session: SessionRecord, quoteOnly: bo
 
     try {
       const queued = await submitWithdrawal(withdrawal);
+      if (!queued) return replay()!;
       return json(
         {
           ok: true,
@@ -691,9 +757,10 @@ async function submitOrQuote(req: Request, session: SessionRecord, quoteOnly: bo
         undefined,
       );
     } catch (error) {
+      if (store.getWithdrawalById(withdrawalId)?.status !== 'submitting') return replay()!;
       const terminal = isTerminalSubmissionRejection(error);
       if (terminal) {
-        recordTerminalSubmissionRejection(withdrawalId, error);
+        if (!recordTerminalSubmissionRejection(withdrawalId, error)) return replay()!;
       } else {
         scheduleSubmittingResume(1_000);
       }
@@ -736,6 +803,26 @@ const server = Bun.serve({
     const authResponse = await login.handle(req, clientId);
     if (authResponse) return authResponse;
 
+    if (/^\/delivery\/delivery\.(css|js)$/.test(pathname)) return asset('.' + pathname);
+    if (pathname === '/shop/' || pathname === '/shop') return html(Bun.file(new URL('./shop/index.html', staticDir)));
+    if (/^\/shop\/[a-z-]+\.(css|js|svg)$/.test(pathname)) return asset('.' + pathname);
+    if (pathname === '/api/shop' || pathname.startsWith('/api/shop/')) {
+      const available = !simulation && daemon.isConnected() && !!lastSyncOkAt && Date.now() - lastSyncOkAt < 30000;
+      try {
+        if (req.method === 'GET' && pathname === '/api/shop') return json(shop.catalog(available));
+        if (req.method === 'GET' && pathname === '/api/shop/orders')
+          return json(shop.order(url.searchParams.get('id') ?? ''));
+        if (req.method === 'POST' && pathname === '/api/shop/checkout') {
+          const unsafe = rejectUnsafeCustodyMutation(req, directAddress);
+          if (unsafe) return json({ error: unsafe.code }, { status: unsafe.status });
+          if (!available) return json({ error: 'SHOP_OFFLINE' }, { status: 503 });
+          return json(shop.checkout(await req.json()));
+        }
+        return json({ error: 'NOT_FOUND' }, { status: 404 });
+      } catch (error) {
+        return json({ error: publicMessage(error) }, { status: 400 });
+      }
+    }
     if (pathname === '/') {
       return html(Bun.file(new URL('./index.html', staticDir)));
     }
@@ -791,6 +878,13 @@ const server = Bun.serve({
     if (!session || !store.runtimeId(session.userId)) return json({ error: 'LOGIN_REQUIRED' }, { status: 401 });
     if (req.method === 'GET' && (pathname === '/api/me' || pathname === '/api/session'))
       return json(buildDashboardPayload(session));
+    if (req.method === 'GET' && pathname === '/api/delivery' && !simulation) {
+      try {
+        return json(delivery.status(session, url.searchParams.get('id')));
+      } catch (error) {
+        return json({ error: publicMessage(error) }, { status: 400 });
+      }
+    }
     if (req.method !== 'POST') return json({ error: 'NOT_FOUND' }, { status: 404 });
     const unsafeMutation = rejectUnsafeCustodyMutation(req, directAddress);
     if (unsafeMutation) return json({ ok: false, error: unsafeMutation.code }, { status: unsafeMutation.status });
@@ -799,6 +893,13 @@ const server = Bun.serve({
       return submitOrQuote(req, session, pathname === '/api/withdraw/quote');
 
     try {
+      if (!simulation && (pathname === '/api/delivery/quote' || pathname === '/api/delivery')) {
+        const input = await req.json();
+        if (pathname === '/api/delivery/quote') return json(await delivery.quote(session, input));
+        const result = delivery.confirm(session, input?.id);
+        if (result.status === 'submitting') scheduleSubmittingResume(0);
+        return json(result);
+      }
       return json(await bridge.post(pathname, session.userId, req));
     } catch (error) {
       return json({ ok: false, error: publicMessage(error) }, { status: 400 });
@@ -807,12 +908,16 @@ const server = Bun.serve({
 });
 
 const shutdown = async (): Promise<void> => {
+  stopping = true;
+  const stopped = server.stop(false);
   if (syncTimer) clearTimeout(syncTimer);
   if (resumeTimer) clearTimeout(resumeTimer);
   if (networkTimer) clearInterval(networkTimer);
+  if (demoTimer) clearInterval(demoTimer);
+  await stopped;
+  await activePaymentSubmission;
   await daemon.close();
   store.close();
-  server.stop(true);
 };
 
 const managedParentPid = process.env['XLN_MANAGED_PARENT_PID'];
@@ -828,10 +933,12 @@ const stopParentWatch = managedParentPid
   : () => {};
 
 process.on('SIGINT', () => {
+  if (stopping) return;
   stopParentWatch();
   void shutdown().finally(() => process.exit(0));
 });
 process.on('SIGTERM', () => {
+  if (stopping) return;
   stopParentWatch();
   void shutdown().finally(() => process.exit(0));
 });

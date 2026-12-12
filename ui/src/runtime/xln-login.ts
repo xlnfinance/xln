@@ -54,6 +54,7 @@ export async function answerBridgeRequest(
   runtimeId: string,
   decision: XlnLoginDecision,
   signal: AbortSignal,
+  recipient?: string,
 ): Promise<void> {
   const env = getEmbeddedEnv();
   const state = useApp.getState();
@@ -64,13 +65,19 @@ export async function answerBridgeRequest(
   }
   const signer = new Wallet(derivePrivateKey(seed, 0));
   if (signer.address.toLowerCase() !== runtimeId) throw new Error('The active wallet changed. Start again.');
-  const signature = await signer.signMessage(xlnLoginMessage(request, runtimeId, decision));
+  const entityId = decision === 'approved' ? recipient : undefined;
+  const signature = await signer.signMessage(xlnLoginMessage(request, runtimeId, decision, entityId));
   const current = useApp.getState();
-  if (current.activeVaultId !== vault || current.sessionSeeds[vault] !== seed || getEmbeddedEnv() !== env) {
+  if (
+    current.activeEntityId?.toLowerCase() !== recipient ||
+    current.activeVaultId !== vault ||
+    current.sessionSeeds[vault] !== seed ||
+    getEmbeddedEnv() !== env
+  ) {
     throw new Error('The active wallet changed. Start again.');
   }
   if (Date.now() >= request.expiresAt) throw new Error('Login request expired. Start again on XLN Bridge.');
-  const body = { id: request.id, runtimeId, decision, signature };
+  const body = { id: request.id, runtimeId, decision, signature, entityId };
   const result = await send(request.origin, 'decision', body, signal);
   if (result['status'] !== decision) throw new Error('The bridge did not confirm this decision.');
 }

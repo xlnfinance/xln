@@ -9,6 +9,7 @@ const notice = (error: unknown): string =>
 
 export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void }) {
   const runtimeId = useApp(s => s.activeVaultId);
+  const entityId = useApp(s => s.activeEntityId?.toLowerCase());
   const vault = useApp(s => s.vaults.find(value => value.id === runtimeId));
   const canSign = useApp(s => Boolean(runtimeId && s.sessionSeeds[runtimeId]));
   const [request, setRequest] = useState<XlnLoginRequest | null>(null);
@@ -49,7 +50,7 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
     setBusy(true);
     try {
       const signal = AbortSignal.any([lifetime.current.signal, AbortSignal.timeout(12_000)]);
-      await answerBridgeRequest(request, runtimeId, decision, signal);
+      await answerBridgeRequest(request, runtimeId, decision, signal, entityId);
       setResult(decision);
     } catch (failure) {
       setError(notice(failure));
@@ -91,6 +92,14 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
               {vault?.name} · {runtimeId?.slice(0, 8)}…{runtimeId?.slice(-6)}
             </span>
           </div>
+          {entityId && (
+            <div className="kv">
+              <span className="k">Receive in XLN</span>
+              <span className="v mono" title={entityId}>
+                {entityId.slice(0, 10)}…{entityId.slice(-8)}
+              </span>
+            </div>
+          )}
           <div className="card" style={{ textAlign: 'center', padding: 18 }}>
             <span className="caps">Match this code on the bridge</span>
             <div
@@ -104,7 +113,7 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
           </div>
           <p className="note">
             Approve only a login you started. The requesting browser will have access to your custodial account. This
-            signature only confirms your identity. Your XLN wallet stays under your control.
+            signature shares your identity and receiving address. Your XLN wallet stays under your control.
           </p>
           <button
             className="btn primary"

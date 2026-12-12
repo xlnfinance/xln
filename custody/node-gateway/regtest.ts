@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { createInterface } from 'node:readline';
 import { CustodyStore } from '../store';
 import { Rails, SocketNetwork } from '../bridge/rails';
 import { NodeGateway } from './gateway';
@@ -12,12 +13,91 @@ import { Exchange } from '../exchange/exchange';
 import { reconcile } from '../reconcile';
 import { getAsset } from '../bridge/markets';
 
+// Only the parent process controls mining over stdin. No addresses, monetary
+// values or RPC endpoints are accepted from the test, browser or environment.
+async function browserRail(
+  gateway: NodeGateway,
+  db: Database,
+  path: string,
+  pool: string,
+  fund: () => Promise<string>,
+  mine: (n: number) => Promise<unknown>,
+  confirmations: (txId: string) => Promise<number>,
+) {
+  const input = createInterface({ input: process.stdin });
+  const stop = () => input.close();
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
+  const emit = (value: object) => console.log('XLN_REGTEST ' + JSON.stringify(value));
+  let stage = 0,
+    observed = 0,
+    txId = '';
+  // The real custody poll drives the scanner, even while wallet onboarding
+  // is in progress. Announce each stage only after the HTTP page was served.
+  const server = Bun.serve({
+    unix: path,
+    async fetch(request) {
+      if (new URL(request.url).pathname !== '/v1/deposits') return gateway.handle(request);
+      const requested = stage;
+      await gateway.sync();
+      const result = await gateway.handle(request);
+      if (result.ok) observed = requested;
+      return result;
+    },
+  });
+  try {
+    emit({ stage: 'ready', socket: path, pool });
+    for await (const command of input) {
+      if (command === 'stop') break;
+      const route = db
+        .query<{ owner: string }, [string]>("SELECT owner FROM routes WHERE symbol='BTC' AND address=?")
+        .get(pool);
+      assert.ok(route, 'No BTC address has been assigned by the gateway');
+      if (command === 'deposit' && stage === 0) {
+        txId = await fund();
+        await mine(5);
+        stage = 5;
+      } else if (command === 'finalize' && stage === 5) {
+        await mine(1);
+        stage = 6;
+      } else throw new Error('UNEXPECTED_REGTEST_COMMAND');
+      assert.equal(await confirmations(txId), stage);
+      const deadline = Date.now() + 15_000;
+      while (observed !== stage && Date.now() < deadline) await Bun.sleep(50);
+      assert.equal(observed, stage, 'Custody did not poll the regtest gateway');
+      const { events } = gateway.page(0, 100);
+      assert.equal(events.length, stage === 5 ? 0 : 1);
+      if (stage === 6) {
+        assert.equal(events[0]?.txId, txId);
+        assert.equal(events[0]?.address, pool);
+        assert.equal(events[0]?.amount, '0.0001');
+        assert.equal(events[0]?.confirmations, 6);
+      }
+      emit({ stage, txId, owner: route.owner });
+    }
+  } finally {
+    process.off('SIGTERM', stop);
+    process.off('SIGINT', stop);
+    input.close();
+    await server.stop(true);
+  }
+}
+
 // Never accept an existing node URL, data directory, wallet or payout address.
 // Each invocation has a temporary regtest chain with all peer traffic disabled.
 async function run() {
+  const browser = Bun.argv.includes('--browser');
   const binary = process.env['BITCOIND'] || Bun.which('bitcoind');
   if (!binary) throw new Error('Set BITCOIND to a Bitcoin Core bitcoind binary');
   const dir = mkdtempSync(join(tmpdir(), 'bridge-regtest-'));
+  try {
+    await isolatedChain(binary, dir, browser);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function isolatedChain(binary: string, dir: string, browser: boolean) {
   const path = join(dir, 'gateway.sock');
   const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
   const port = probe.port;
@@ -58,10 +138,11 @@ async function run() {
       throw err;
     }
   };
-  const ledger = new CustodyStore(join(dir, 'custody.sqlite'));
-  const db = new Database(join(dir, 'gateway.sqlite'), { create: true, strict: true });
+  let database: Database | undefined;
+  let custody: CustodyStore | undefined;
   let server: ReturnType<typeof Bun.serve> | undefined;
   try {
+    const db = (database = new Database(join(dir, 'gateway.sqlite'), { create: true, strict: true }));
     for (let i = 0; i < 120; i++) {
       try {
         await rpc('getblockchaininfo');
@@ -87,6 +168,7 @@ async function run() {
     let payout: string | undefined;
     let broadcasts = 0;
     const gateway = new NodeGateway(db, { BTC: { pool: [pool], scanner } }, async intent => {
+      if (browser) return { id: intent.id, status: 'rejected' };
       assert.equal(intent.network, 'bitcoin-regtest');
       assert.equal(intent.address, receiver);
       assert.equal(intent.amount, '0.001');
@@ -98,6 +180,18 @@ async function run() {
       return { id: intent.id, txId: payout, status: count >= 6 ? 'finalized' : 'sent' };
     });
     await gateway.prepare();
+    if (browser) {
+      return await browserRail(
+        gateway,
+        db,
+        path,
+        pool,
+        async () => field(await send(pool, '0.0001'), /^[0-9a-f]{64}$/),
+        mine,
+        async id => Number(object(await rpc('gettransaction', [id]))['confirmations']),
+      );
+    }
+    const ledger = (custody = new CustodyStore(join(dir, 'custody.sqlite')));
     server = Bun.serve({ unix: path, fetch: req => gateway.handle(req) });
     const rails = new Rails(
       ledger,
@@ -136,12 +230,14 @@ async function run() {
       'BTC regtest passed: 5 blocks = 0, 6 blocks = 1000001 sat, one payout = 100000 sat, balance = 900001 sat',
     );
   } finally {
-    await server?.stop(true);
-    db.close();
-    ledger.close();
-    if (proc.exitCode === null) proc.kill('SIGTERM');
-    await proc.exited;
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      await server?.stop(true);
+      database?.close();
+      custody?.close();
+    } finally {
+      if (proc.exitCode === null) proc.kill('SIGTERM');
+      await proc.exited;
+    }
   }
 }
 if (import.meta.main) await run();

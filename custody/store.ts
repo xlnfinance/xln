@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 
 export type SessionRecord = {
   token: string;
+  entityId?: string;
   userId: string;
   createdAt: number;
   lastSeenAt: number;
@@ -185,6 +186,13 @@ export class CustodyStore {
         value TEXT NOT NULL
       );
     `);
+    if (
+      !this.db
+        .query<{ name: string }, []>('PRAGMA table_info(sessions)')
+        .all()
+        .some(c => c.name === 'entity_id')
+    )
+      this.db.exec('ALTER TABLE sessions ADD COLUMN entity_id TEXT');
     this.ensureDepositColumn('started_at_ms', 'ALTER TABLE deposits ADD COLUMN started_at_ms INTEGER');
     this.ensureWithdrawalColumn(
       'requested_amount_minor',
@@ -248,7 +256,7 @@ export class CustodyStore {
       .immediate();
   }
 
-  openWalletSession(runtimeId: string, token: string): SessionRecord {
+  openWalletSession(runtimeId: string, token: string, entityId?: string): SessionRecord {
     if (!/^0x[0-9a-f]{40}$/.test(runtimeId)) throw new Error('INVALID_RUNTIME');
     return this.db
       .transaction(() => {
@@ -261,7 +269,12 @@ export class CustodyStore {
           this.db.run('INSERT INTO wallet_owners(runtime_id,user_id) VALUES (?,?)', [runtimeId, userId]);
         }
         this.db.run('DELETE FROM sessions WHERE user_id=?', [userId]);
-        return this.createSession(token, userId);
+        const session = this.createSession(token, userId);
+        if (entityId) {
+          this.db.run('UPDATE sessions SET entity_id=? WHERE token=?', [entityId, token]);
+          session.entityId = entityId;
+        }
+        return session;
       })
       .immediate();
   }
@@ -284,13 +297,15 @@ export class CustodyStore {
 
   getSessionByToken(token: string): SessionRecord | null {
     const row = this.db
-      .query<{ token: string; user_id: string; created_at: number; last_seen_at: number }, [string]>(
-        'SELECT token, user_id, created_at, last_seen_at FROM sessions WHERE token = ?1',
-      )
+      .query<
+        { token: string; entity_id: string | null; user_id: string; created_at: number; last_seen_at: number },
+        [string]
+      >('SELECT token, entity_id, user_id, created_at, last_seen_at FROM sessions WHERE token = ?1')
       .get(token);
     if (!row) return null;
     return {
       token: row.token,
+      ...(row.entity_id ? { entityId: row.entity_id } : {}),
       userId: row.user_id,
       createdAt: row.created_at,
       lastSeenAt: row.last_seen_at,
@@ -300,7 +315,7 @@ export class CustodyStore {
   userExists(userId: string): boolean {
     const row = this.db
       .query<{ found: number }, [string]>(
-        'SELECT 1 AS found FROM wallet_owners WHERE user_id = ?1 UNION ALL SELECT 1 FROM sessions WHERE user_id = ?1 LIMIT 1',
+        "SELECT 1 AS found FROM wallet_owners WHERE user_id = ?1 UNION ALL SELECT 1 FROM sessions WHERE user_id = ?1 UNION ALL SELECT 1 FROM service_state WHERE key='demo_merchant' AND value=?1 LIMIT 1",
       )
       .get(userId);
     return !!row?.found;
@@ -846,4 +861,8 @@ export class CustodyStore {
       )
       .run(key, String(value));
   }
+}
+
+export function publicWithdrawalStatus(w: WithdrawalRecord) {
+  return w.status === 'failed' && !w.hashlock && w.commandSequence !== null ? 'review' : w.status;
 }

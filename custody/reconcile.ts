@@ -1,3 +1,4 @@
+import type { DeliveryQuote } from './bridge/delivery';
 import { Database } from 'bun:sqlite';
 import { bridgeConfig } from './bridge/bridge-config';
 import { FEE_ACCOUNT, TAKER_BPS, notional, reservation, type OrderRow, type TradeRow } from './exchange/exchange-model';
@@ -195,6 +196,137 @@ function withdrawals(db: Database, bucket: (id: number) => Totals) {
   return { withdrawalsWithoutFeeBreakdown, unresolved };
 }
 
+function auditDeliveries(db: Database) {
+  if (!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='deliveries'").get()) return 0;
+  type Delivery = {
+    id: string;
+    owner: string;
+    quote: string;
+    path: string;
+    expires: number;
+    bank_pending: number;
+    reference: string | null;
+    provider: string | null;
+    order_id: string | null;
+  };
+  type Payout = {
+    user_id: string;
+    target_entity_id: string;
+    route_json: string;
+    token_id: number;
+    requested_amount_minor: string;
+    fee_minor: string;
+    amount_minor: string;
+    command_id: string;
+  };
+  const payout = db.query<Payout, [string]>('SELECT * FROM withdrawals WHERE id=?');
+  const orders = db.query<OrderRow, [string, string]>('SELECT * FROM exchange_orders WHERE owner=? AND client_id=?');
+  const fills = db.query<TradeRow, [string, string]>('SELECT * FROM exchange_trades WHERE taker=? AND taker_id=?');
+  const provider = db.query('SELECT 1 FROM wallet_owners WHERE user_id=?');
+  check(
+    !db
+      .query(
+        `SELECT 1 FROM withdrawals w LEFT JOIN deliveries d ON d.id=substr(w.id,4)
+    WHERE w.id GLOB 'wd_dv_*' AND d.id IS NULL LIMIT 1`,
+      )
+      .get(),
+    'ORPHAN_DELIVERY_PAYOUT',
+  );
+  let count = 0;
+  for (const d of db.query<Delivery, []>('SELECT * FROM deliveries').iterate()) {
+    const q = JSON.parse(d.quote) as DeliveryQuote;
+    const bank = q.source === 'USD';
+    check(
+      q.id === d.id && q.expiresAt === d.expires && (d.bank_pending === 0 || (bank && d.bank_pending === 1)),
+      'INVALID_DELIVERY_QUOTE',
+    );
+    check((d.provider === null) === (d.reference === null), 'INCOMPLETE_DELIVERY_BANK_SETTLEMENT');
+    const payoutRow = payout.get('wd_' + d.id);
+    if (d.order_id === null && d.reference === null && !payoutRow) continue;
+    const token = getAsset(q.asset);
+    const gross = atoms(q.gross, token),
+      net = atoms(q.net, token);
+    const fee = q.routeFee === '0' ? 0n : atoms(q.routeFee, token);
+    const trade = q.tradeFee === '0' ? 0n : atoms(q.tradeFee, token);
+    const w = payoutRow;
+    const path: unknown = JSON.parse(d.path);
+    check(
+      w &&
+        w.user_id === d.owner &&
+        w.token_id === token.tokenId &&
+        w.command_id === 'custody:wd_' + d.id &&
+        w.target_entity_id === q.entityId &&
+        w.route_json === d.path &&
+        Array.isArray(path) &&
+        path.length >= 2 &&
+        path.at(-1) === w.target_entity_id &&
+        amount(w.requested_amount_minor) === net &&
+        amount(w.fee_minor) === fee &&
+        amount(w.amount_minor) === net + fee &&
+        net + fee + trade <= gross,
+      'DELIVERY_PAYOUT_MISMATCH',
+    );
+    const order = orders.get(d.owner, d.id);
+    if (q.source === q.asset) {
+      check(
+        token.network === 'XLN' &&
+          !order &&
+          d.order_id === null &&
+          !d.provider &&
+          !d.reference &&
+          trade === 0n &&
+          q.price === '1' &&
+          atoms(q.amount, token) === gross,
+        'DELIVERY_DIRECT_MISMATCH',
+      );
+    } else if (bank) {
+      // The journal records the provider and unique settlement reference, not a separate bank ledger.
+      check(
+        d.bank_pending === 1 &&
+          d.order_id === null &&
+          !order &&
+          d.provider &&
+          d.provider !== d.owner &&
+          provider.get(d.provider) &&
+          d.reference &&
+          /^test_[a-zA-Z0-9_-]{8,80}$/.test(d.reference) &&
+          token.symbol === 'USDC' &&
+          q.price === '1' &&
+          trade === 0n &&
+          atoms(q.amount, token) === gross,
+        'DELIVERY_BANK_MISMATCH',
+      );
+    } else {
+      const market = getMarket(q.source + '-' + token.symbol);
+      const size = atoms(q.amount, market.base);
+      check(
+        d.reference === null &&
+          order &&
+          order.id === d.order_id &&
+          order.market === market.id &&
+          order.side === 'sell' &&
+          order.tif === 'FOK' &&
+          order.status === 'filled' &&
+          order.post_only === 0 &&
+          amount(order.remaining) === 0n &&
+          amount(order.amount) === size &&
+          amount(order.price) === atoms(q.price, token) &&
+          trade === (gross * BigInt(TAKER_BPS)) / 10_000n,
+        'DELIVERY_ORDER_MISMATCH',
+      );
+      let sold = 0n,
+        proceeds = 0n;
+      for (const t of fills.iterate(d.owner, order.id)) {
+        sold += amount(t.amount);
+        proceeds += notional(market, amount(t.amount), amount(t.price)) - amount(t.fee);
+      }
+      check(sold === size && proceeds >= gross - trade, 'DELIVERY_PROCEEDS_MISMATCH');
+    }
+    count++;
+  }
+  return count;
+}
+
 export function reconcile(db: Database) {
   return db
     .transaction(() => {
@@ -220,6 +352,7 @@ export function reconcile(db: Database) {
       const openOrders = auditOrders(db, bucket);
       const { count: trades, fees } = auditTrades(db);
       const pending = withdrawals(db, bucket);
+      const deliveries = auditDeliveries(db);
       const assets = Object.fromEntries(
         ASSETS.map(asset => {
           const item = bucket(asset.tokenId);
@@ -234,6 +367,7 @@ export function reconcile(db: Database) {
       return {
         ok: !pending.unresolved,
         mode,
+        deliveries,
         openOrders,
         trades,
         assets,

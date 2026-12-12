@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolvePayRecipient, invoiceNote, assertInvoiceJurisdiction } from './pay-intent';
+import { fixedCheckout, invoiceRoutes, routeKey, routeSelection } from './invoice-checkout';
 import { normalizeXlnHandle, resolveXlnHandle, type HandleResolution } from '../runtime/handles';
 import { HOME, PageHead } from '../components/PageHead';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -9,7 +10,7 @@ import { DeltaBar, DeltaCaption } from '../components/Bars';
 import { Icon } from '../components/Icons';
 import { HoldConfirmButton } from '../components/HoldConfirmButton';
 import { ScanSheet } from '../components/ScanSheet';
-import { TokenPicker } from '../components/TokenPicker';
+import { TokenIcon, TokenPicker } from '../components/TokenPicker';
 import { PaymentTopUp } from '../components/PaymentTopUp';
 import { loadStackJurisdictions } from '../runtime/hosted';
 import { resolveApiBase } from '../runtime/http';
@@ -29,6 +30,7 @@ import { displayEntityName, useWallet, type AccountView } from '../runtime/views
  * each attempt re-syncs gossip profiles from the relay, so an unknown target must not poll it at 1 Hz. */
 const QUOTE_RETRY_MS = 1_000;
 const QUOTE_RETRY_MAX_MS = 30_000;
+const INVOICE_REFRESH_MS = 15_000;
 
 const looksLikeInvoice = (text: string): boolean => {
 	const value = text.trim();
@@ -64,7 +66,7 @@ export function Pay() {
 	const [noteOpen, setNoteOpen] = useState(Boolean(params.get('desc')));
 	const [modeOpen, setModeOpen] = useState(false);
 	const [routes, setRoutes] = useState<PaymentRouteQuote[] | null>(null);
-	const [routeIndex, setRouteIndex] = useState(0);
+	const [manualPath, setManualPath] = useState<string | null>(null);
 	const [routeError, setRouteError] = useState<string | null>(null);
 	const [quoting, setQuoting] = useState(false);
 	const [sending, setSending] = useState(false);
@@ -74,8 +76,9 @@ export function Pay() {
 	const quoteSeq = useRef(0);
 	const submissionStarted = useRef(false);
 
-	const meta = getTokenMeta(tokenId);
+	const meta = getTokenMeta(tokenId, useApp(s => s.tokenCatalog));
 	const self = wallet.entityId;
+	const checkout = fixedCheckout(invoice);
 
 	const manualDescription = useRef(description);
 	const invoiceSeq = useRef(0);
@@ -103,6 +106,14 @@ export function Pay() {
 			if (seq !== invoiceSeq.current) return false;
 			assertInvoiceJurisdiction(parsed, accepted);
 			const note = invoiceNote(parsed);
+			if (fixedCheckout(parsed)) {
+				if (parseAmount(parsed.amount, getTokenMeta(parsed.tokenId).decimals) <= 0n) {
+					throw new Error('Invalid invoice amount.');
+				}
+				setDeliveryMode('instant');
+				setModeOpen(false);
+			}
+			setManualPath(null);
 			setInvoice(parsed);
 			setInvoiceViaScan(viaScan);
 			setInvoiceError(null);
@@ -187,45 +198,54 @@ export function Pay() {
 	}, [known, query, validTarget]);
 
 	const parsedAmount = useMemo(() => {
+		if (checkout && !meta.verified) return null;
 		try {
 			const value = parseAmount(amountText || '0', meta.decimals);
 			return value > 0n ? value : null;
 		} catch {
 			return null;
 		}
-	}, [amountText, meta.decimals]);
+	}, [amountText, meta.decimals, meta.verified, checkout]);
 
 	// PaymentPanel semantics: the largest single-account capacity, since one route uses one first hop.
-	const payMax = wallet.accounts
+	const capacity = useMemo(() => new Map(wallet.accounts
 		.filter(account => !account.disputed)
-		.flatMap(account => account.tokens)
-		.filter(token => token.tokenId === tokenId)
-		.reduce((max, token) => (token.derived.outCapacity > max ? token.derived.outCapacity : max), 0n);
-	const capacityVersion = wallet.accounts
-		.map(account => `${account.counterpartyId}:${account.disputed}:${account.tokens.find(token => token.tokenId === tokenId)?.derived.outCapacity ?? 0n}`)
-		.join('|');
+		.map(account => [account.counterpartyId, account.tokens.find(token => token.tokenId === tokenId)?.derived.outCapacity ?? 0n] as const)),
+		[wallet.accounts, tokenId]);
+	const payMax = [...capacity.values()].reduce((max, value) => value > max ? value : max, 0n);
+	const capacityVersion = [...capacity].join('|');
+
+	useEffect(() => {
+		setManualPath(null);
+	}, [self, target, tokenId, parsedAmount, deliveryMode]);
 
 	useEffect(() => {
 		// Invalidate an in-flight quote even when the new draft cannot be quoted.
 		const seq = ++quoteSeq.current;
 		setRoutes(null);
 		setRouteError(null);
-		setRouteIndex(0);
 		setQuoting(false);
 		if (!self || !validTarget || !parsedAmount) return;
 		setQuoting(true);
 		let timer: ReturnType<typeof setTimeout>;
 		let retryDelayMs = QUOTE_RETRY_MS;
-		const attempt = (): void => {
+		const attempt = (initial = false): void => {
+			if (invoice && !initial && (document.hidden || submissionStarted.current)) {
+				timer = setTimeout(attempt, QUOTE_RETRY_MS);
+				return;
+			}
 			quotePaymentRoutes({ sourceEntityId: self, targetEntityId: target, tokenId, amount: parsedAmount })
 				.then(found => {
 					if (seq !== quoteSeq.current) return;
 					setRouteError(null);
 					setRoutes(found);
 					setQuoting(false);
+					retryDelayMs = QUOTE_RETRY_MS;
+					if (invoice) timer = setTimeout(attempt, INVOICE_REFRESH_MS);
 				})
 				.catch((error: unknown) => {
 					if (seq !== quoteSeq.current) return;
+					setRoutes(null);
 					// The graph search names raw entity ids; the person needs the reason, not the ids.
 					const notFound = (error as { code?: unknown }).code === 'E_NOT_FOUND';
 					setRouteError(
@@ -243,30 +263,37 @@ export function Pay() {
 						return;
 					}
 					setQuoting(false);
+					if (invoice && notFound) timer = setTimeout(attempt, INVOICE_REFRESH_MS);
 				});
 		};
-		timer = setTimeout(attempt, invoice ? 0 : 80);
+		timer = setTimeout(() => attempt(true), invoice ? 0 : 80);
 		return () => {
 			clearTimeout(timer);
 			quoteSeq.current += 1;
 		};
-	}, [self, target, validTarget, parsedAmount, tokenId, capacityVersion]);
+	}, [self, target, validTarget, parsedAmount, tokenId, capacityVersion, invoice]);
 
-	const usable = useMemo(() => (routes ? eligibleRoutes(routes, deliveryMode) : []), [routes, deliveryMode]);
-	const chosen = usable[Math.min(routeIndex, Math.max(0, usable.length - 1))] ?? null;
+	const eligible = useMemo(() => routes ? eligibleRoutes(routes, deliveryMode) : [], [routes, deliveryMode]);
+	const usable = useMemo(() => invoice ? invoiceRoutes(eligible, capacity) : eligible, [invoice, eligible, capacity]);
+	const { selected, manualUnavailable } = routeSelection(usable, manualPath);
+	// Keep an indicative debit for top-up if every route lacks capacity.
+	const chosen = selected ?? usable[0] ?? eligible[0] ?? null;
+	const chosenPath = chosen && routeKey(chosen);
 	const modeError = routeModeError(chosen, deliveryMode);
 	const firstHop = chosen?.path[1] ?? null;
 	const hopAccount = firstHop ? (wallet.accounts.find(account => account.counterpartyId === firstHop) ?? null) : null;
 	const hopToken = hopAccount?.tokens.find(token => token.tokenId === tokenId) ?? null;
-	const enoughCapacity = Boolean(chosen && hopAccount && !hopAccount.disputed && hopToken && hopToken.derived.outCapacity >= chosen.senderAmount);
+	const enoughCapacity = Boolean(chosen && firstHop && (capacity.get(firstHop) ?? 0n) >= chosen.senderAmount);
 	const isLargePay = Boolean(chosen && usdOf(tokenId, chosen.senderAmount) >= 1000);
+	const canPay = commandReady && validTarget && Boolean(wallet.signerId) && !sending && !quoting
+		&& enoughCapacity && !modeError && !manualUnavailable && Boolean(chosen && parsedAmount && chosen.recipientAmount === parsedAmount);
 
 	useEffect(() => {
 		setLargeArmed(false);
-	}, [target, tokenId, amountText, chosen?.senderAmount]);
+	}, [target, tokenId, amountText, chosenPath, chosen?.senderAmount, deliveryMode, description]);
 
 	const send = async (): Promise<void> => {
-		if (submissionStarted.current || !self || !wallet.signerId || !validTarget || quoting || !chosen || !parsedAmount || modeError || !enoughCapacity) return;
+		if (submissionStarted.current || !self || !wallet.signerId || !canPay || !chosen) return;
 		// React's disabled state is not a synchronous admission guard. Hold this
 		// form's intent through successful navigation so a double click pays once.
 		submissionStarted.current = true;
@@ -284,11 +311,11 @@ export function Pay() {
 				targetEntityId: target,
 				tokenId,
 				deliveryMode,
-				description,
+				description: invoice && descriptionLocked ? invoiceNote(invoice).description : description,
 				route: chosen,
 			});
 			toast(`Payment submitted: ${formatMoney(chosen.recipientAmount, meta.decimals)} ${meta.symbol} to ${displayEntityName(wallet.names, target)}`);
-			navigate('/');
+			navigate('/', { replace: Boolean(invoice) });
 		} catch (error) {
 			toast(error instanceof Error ? error.message : String(error), 'danger');
 			submissionStarted.current = false;
@@ -329,6 +356,8 @@ export function Pay() {
 						<div className="picker">
 							<input
 								className="input"
+								readOnly={checkout}
+								hidden={checkout}
 								style={{
 									fontFamily: query.startsWith('0x') || query.startsWith('@') || looksLikeInvoice(query) ? 'var(--font-mono)' : 'var(--font-ui)',
 									fontSize: 15,
@@ -428,16 +457,18 @@ export function Pay() {
 							<div className="pay-qr-banner fade-in" data-testid="pay-invoice-banner">
 								<span className="pay-qr-tag">
 									<Icon name="qr" size={13} />
-									{invoiceViaScan ? 'QR invoice checkout' : 'Invoice checkout'}
+									{checkout && / · inv_[0-9a-f]{32}$/.test(invoice.description)
+										? 'Invoice · ' + invoice.description.split(' · inv_')[0]
+										: invoiceViaScan ? 'QR invoice checkout' : 'Invoice checkout'}
 								</span>
 								<span className="pay-qr-meta">
-									{parsedAmount ? `${formatExactMoney(parsedAmount, meta.decimals)} ${meta.symbol}` : 'Custom amount'}
+									{parsedAmount ? `${formatExactMoney(parsedAmount, meta.decimals)} ${meta.symbol}` : checkout ? 'Checking asset' : 'Custom amount'}
 									{' · '}
 									{chosen
 										? chosen.totalFee === 0n
 											? 'Zero fee'
 											: `Fee ${formatExactMoney(chosen.totalFee, meta.decimals)} ${meta.symbol}`
-										: 'Zero L1 gas'}
+										: 'Waiting for a route'}
 								</span>
 							</div>
 						) : null}
@@ -469,21 +500,21 @@ export function Pay() {
 					<div className="field">
 						<div className="field-head">
 							<span>Amount</span>
-							<button type="button" className="btn quiet num" style={{ fontSize: 12 }} disabled={payMax <= 0n} onClick={() => setAmountText(amountInputText(payMax, meta.decimals))}>
+							{!checkout && <button type="button" className="btn quiet num" style={{ fontSize: 12 }} disabled={payMax <= 0n} onClick={() => setAmountText(amountInputText(payMax, meta.decimals))}>
 								Up to {formatLimit(payMax, meta.decimals)} instantly
-							</button>
+							</button>}
 						</div>
 						<div className="field-row">
-							<input className="input big" placeholder="0.00" inputMode="decimal" value={amountText} onChange={event => setAmountText(event.target.value)} data-testid="pay-amount" />
-							<TokenPicker
+							<input className="input big" readOnly={checkout} placeholder="0.00" inputMode="decimal" value={amountText} onChange={event => setAmountText(event.target.value)} data-testid="pay-amount" />
+							{checkout ? <span className="pill"><TokenIcon tokenId={tokenId} />{meta.symbol}</span> : <TokenPicker
 								tokenId={tokenId}
 								onChange={id => {
 									setTokenId(id);
 									setSelectedTokenId(id);
 								}}
-							/>
+							/>}
 						</div>
-						{parsedAmount && hopAccount && hopToken ? (
+						{!checkout && parsedAmount && hopAccount && hopToken ? (
 							<div style={{ marginTop: 6 }}>
 								<div className="dcap" style={{ margin: '6px 0 5px' }}>
 									<span>Account with {hopAccount.label}</span>
@@ -495,13 +526,18 @@ export function Pay() {
 						) : null}
 					</div>
 
+					{checkout && !parsedAmount && (
+						<p className="note" role="status">
+							{meta.verified ? 'The invoice amount is invalid for this asset.' : 'Waiting for the invoice asset on this network.'}
+						</p>
+					)}
 					{quoting && (
 						<p className="faint" style={{ fontSize: 12 }}>
 							Quoting routes…
 						</p>
 					)}
 					{routeError && validTarget && parsedAmount && <p style={{ color: 'var(--dispute)', fontSize: 13 }}>{routeError}</p>}
-					{routes && routes.length > 0 && usable.length === 0 && (
+					{routes && routes.length > 0 && eligible.length === 0 && (
 						<div className="card tight" style={{ borderColor: 'var(--dispute)' }}>
 							<p style={{ color: 'var(--dispute)', fontSize: 13, margin: '0 0 8px' }}>No route matches this delivery mode.</p>
 							<div className="mode-grid fade-in" role="radiogroup" aria-label="Delivery">
@@ -512,7 +548,7 @@ export function Pay() {
 										role="radio"
 										aria-checked={deliveryMode === option.value}
 										className={`mode-card${deliveryMode === option.value ? ' active' : ''}`}
-										onClick={() => { setDeliveryMode(option.value); setRouteIndex(0); }}
+										onClick={() => setDeliveryMode(option.value)}
 									>
 										<span>{option.label}{option.recommended ? <span className="chip" style={{ marginLeft: 6 }}>Default</span> : null}</span>
 										<span className="d">{option.description}</span>
@@ -554,7 +590,7 @@ export function Pay() {
 											: `${formatMoney(chosen.totalFee, meta.decimals)} ${meta.symbol}`}
 								</span>
 							</div>
-							<div className="kv">
+							{!checkout && <div className="kv">
 								<span className="k">Delivery</span>
 								<span className="v">
 									{DELIVERY_OPTIONS.find(option => option.value === deliveryMode)?.label}
@@ -562,8 +598,8 @@ export function Pay() {
 										Change
 									</button>
 								</span>
-							</div>
-							{modeOpen && (
+							</div>}
+							{!checkout && modeOpen && (
 								<div className="mode-grid fade-in" role="radiogroup" aria-label="Delivery" style={{ padding: '6px 0 10px' }}>
 									{DELIVERY_OPTIONS.map(option => (
 										<button
@@ -572,10 +608,7 @@ export function Pay() {
 											role="radio"
 											aria-checked={deliveryMode === option.value}
 											className={`mode-card${deliveryMode === option.value ? ' active' : ''}`}
-											onClick={() => {
-												setDeliveryMode(option.value);
-												setRouteIndex(0);
-											}}
+											onClick={() => setDeliveryMode(option.value)}
 										>
 											<span>
 												{option.label}
@@ -590,13 +623,30 @@ export function Pay() {
 									))}
 								</div>
 							)}
-							{usable.length > 1 && (
+							{invoice && usable.length > 0 && (
+								<div className="kv">
+									<span className="k">Route selection</span>
+									{manualPath ? (
+										<button className="btn quiet sm" type="button" onClick={() => setManualPath(null)} data-testid="pay-route-auto">
+											Use automatic
+										</button>
+									) : (
+										<span className="v" data-testid="pay-route-auto" title="Fewest hops, then lowest fee">
+											Auto · {chosen.path.length === 2 ? '1 hop' : `${chosen.path.length - 1} hops`}
+										</span>
+									)}
+								</div>
+							)}
+							{manualUnavailable && (
+								<p className="note" role="alert">Your selected route is unavailable. Review the new quote and select another route.</p>
+							)}
+							{(usable.length > 1 || manualUnavailable) && (
 								<details className="stack" style={{ gap: 6, padding: '8px 0 10px' }}>
 									<summary className="caps" style={{ cursor: 'pointer' }}>
-										{usable.length - 1} other {usable.length - 1 === 1 ? 'route' : 'routes'}
+										{manualUnavailable ? 'Choose a route' : `${usable.length - 1} other ${usable.length === 2 ? 'route' : 'routes'}`}
 									</summary>
 									{usable.map((route, index) => (
-										<button key={route.path.join('>')} data-route-path={route.path.join(',')} type="button" className={`route-card${route === chosen ? ' active' : ''}`} onClick={() => setRouteIndex(index)}>
+										<button key={routeKey(route)} data-testid={`pay-route-${index}`} data-route-path={routeKey(route)} type="button" aria-pressed={route === selected} className={`route-card${route === selected ? ' active' : ''}`} onClick={() => setManualPath(routeKey(route))}>
 											<span className="hops" style={{ justifyContent: 'flex-start' }}>
 												{route.path.map((hop, hopIndex) => (
 													<span key={`${hop}-${hopIndex}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -633,10 +683,16 @@ export function Pay() {
 						/>
 					) : null}
 
-					<button type="button" className="btn quiet" style={{ alignSelf: 'flex-start' }} onClick={() => setNoteOpen(value => !value)}>
+					{!checkout && <button type="button" className="btn quiet" style={{ alignSelf: 'flex-start' }} onClick={() => setNoteOpen(value => !value)}>
 						{noteOpen ? 'Note' : 'Add a note'} <Icon name={noteOpen ? 'chevronDown' : 'chevronRight'} size={13} />
-					</button>
-					{noteOpen && (
+					</button>}
+					{checkout ? (
+						<label className="field">
+							<span className="caps">Payment reference</span>
+							<textarea className="input" rows={3} style={{ height: 'auto', resize: 'none', overflowWrap: 'anywhere' }}
+								readOnly disabled value={description} data-testid="pay-note" />
+						</label>
+					) : noteOpen && (
 						<div className="field fade-in">
 							<input className="input" value={description} disabled={descriptionLocked} onChange={event => {
 								manualDescription.current = event.target.value;
@@ -647,10 +703,11 @@ export function Pay() {
 
 					{isLargePay && chosen && parsedAmount ? (
 						<HoldConfirmButton
+							key={`${chosenPath}:${chosen.senderAmount}:${description}`}
 							holdMs={900}
 							className="btn primary"
 							testId="pay-submit"
-							disabled={!commandReady || !validTarget || !chosen || !parsedAmount || sending || quoting || !enoughCapacity || Boolean(modeError) || !wallet.signerId}
+							disabled={!canPay}
 							holdingLabel={`Holding · Pay ${formatExactMoney(chosen.senderAmount, meta.decimals)} ${meta.symbol}`}
 							onHoldComplete={() => void send()}
 							onQuickClick={() => {
@@ -673,7 +730,7 @@ export function Pay() {
 							type="button"
 							className="btn primary"
 							data-testid="pay-submit"
-							disabled={!commandReady || !validTarget || !chosen || !parsedAmount || sending || quoting || !enoughCapacity || Boolean(modeError) || !wallet.signerId}
+							disabled={!canPay}
 							onClick={() => void send()}
 						>
 							<Icon name="pay" size={15} />

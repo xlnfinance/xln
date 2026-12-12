@@ -1,0 +1,103 @@
+import { expect, test } from 'bun:test';
+import { buildPaymentRuntimeInput, type PaymentRouteQuote } from '../../../core/node/api/payments/command';
+import { parseXlnInvoice } from '../../../frontend/src/lib/utils/xlnInvoice';
+import { fixedCheckout, invoiceLinkAfterGate, invoiceRoutes, routeKey, routeSelection } from './invoice-checkout';
+import { invoiceNote } from './pay-intent';
+
+const self = '0x' + '0'.repeat(64);
+const shop = '0x' + '1'.repeat(64);
+const alice = '0x' + '2'.repeat(64);
+const bob = '0x' + '3'.repeat(64);
+const origin = 'http://127.0.0.1:5183/ui/';
+const description = 'Custody invoice:inv_' + 'a'.repeat(32);
+const uid = 'usr_' + 'b'.repeat(20);
+const uri = shop + '?' + new URLSearchParams({ token: '1', amount: '1.25', desc: description, u: uid });
+const hash = '#pay/' + encodeURIComponent(uri);
+
+function quote(via: string[], fee: bigint): PaymentRouteQuote {
+  const path = [self, ...via, shop];
+  return {
+    path,
+    totalFee: fee,
+    senderAmount: 1_250_000n + fee,
+    recipientAmount: 1_250_000n,
+    hops: path.slice(1).map((to, index) => ({ from: path[index]!, to, fee: index === 1 ? fee : 0n, feePPM: 0 })),
+  };
+}
+
+test('opening a payment before unlock survives the gate replacing the URL with Home', () => {
+  const pending = invoiceLinkAfterGate(hash, origin + hash, null);
+  expect(pending).toBe(origin + hash);
+  const restored = invoiceLinkAfterGate('', origin, pending);
+  const parsed = parseXlnInvoice(restored!);
+  expect(parsed.targetEntityId).toBe(shop);
+  expect(parsed.amount).toBe('1.25');
+  expect(fixedCheckout(parsed)).toBe(true);
+  expect(fixedCheckout({ ...parsed, amount: '' })).toBe(false);
+  expect(fixedCheckout({ ...parsed, recipientUserId: '' })).toBe(false);
+  expect(invoiceLinkAfterGate('#xln-login?request=other', origin, pending)).toBeNull();
+  expect(invoiceLinkAfterGate('#pay/' + bob, origin, pending)).toBe(origin + '#pay/' + bob);
+});
+
+test('locked checkout sends the exact seller and invoice reference in one HTLC', () => {
+  const invoice = parseXlnInvoice(origin + hash);
+  if (!fixedCheckout(invoice)) throw Error('expected exact shop invoice');
+  const note = invoiceNote(invoice);
+  expect(note.locked).toBe(true);
+  const command = buildPaymentRuntimeInput({
+    entityId: self,
+    signerId: '0x' + 'a'.repeat(40),
+    targetEntityId: invoice.targetEntityId,
+    tokenId: invoice.tokenId,
+    deliveryMode: 'instant',
+    description: note.description,
+    route: quote([alice], 8n),
+  });
+  expect(command.entityInputs).toHaveLength(1);
+  expect(command.entityInputs[0]!.entityTxs).toEqual([
+    {
+      type: 'htlcPayment',
+      data: {
+        targetEntityId: shop,
+        tokenId: 1,
+        amount: 1_250_000n,
+        maxSenderDebit: 1_250_008n,
+        route: [self, alice, shop],
+        deliveryMode: 'instant',
+        description: description + ' | uid:' + uid,
+      },
+    },
+  ]);
+});
+
+test('invoice routes require spendable first-hop capacity including fees and prefer fewer hops', () => {
+  const cheapest = quote([bob, alice], 0n);
+  const short = quote([alice], 7n);
+  const direct = quote([], 0n);
+  const available = new Map([
+    [bob, 1_250_000n],
+    [alice, 1_250_007n],
+  ]);
+  expect(invoiceRoutes([cheapest, short, direct], available)).toEqual([short, cheapest]);
+  available.set(alice, 1_250_006n);
+  expect(invoiceRoutes([short, cheapest], available)).toEqual([cheapest]);
+  available.set(shop, 1_250_000n);
+  expect(invoiceRoutes([cheapest, direct], available)).toEqual([direct, cheapest]);
+  expect(invoiceRoutes([direct], new Map())).toEqual([]);
+});
+
+test('equal-hop estimates sort by fee and stable path, keeping a manually selected path or blocking payment', () => {
+  const a = quote([alice], 5n),
+    b = quote([bob], 5n);
+  const budget = new Map([
+    [alice, 2_000_000n],
+    [bob, 2_000_000n],
+  ]);
+  expect(invoiceRoutes([b, a], budget)).toEqual([a, b]);
+  const revised = quote([bob], 1n);
+  const latest = invoiceRoutes([a, revised], budget);
+  expect(routeSelection(latest, null).selected).toBe(revised);
+  expect(routeSelection(latest, routeKey(a)).selected).toBe(a);
+  expect(routeSelection([revised], routeKey(a))).toEqual({ selected: undefined, manualUnavailable: true });
+  expect(routeSelection([revised], null)).toEqual({ selected: revised, manualUnavailable: false });
+});

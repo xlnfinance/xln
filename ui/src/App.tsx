@@ -1,6 +1,6 @@
 import { XlnLogin } from './components/XlnLogin';
 import { RuntimeCommandGate } from './components/RuntimeCommandGate';
-import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Shell, type WalletLayoutProps } from './components/Shell';
 import { Toasts } from './components/Toasts';
@@ -8,6 +8,7 @@ import { PaymentReceiptSheet } from './components/PaymentReceipt';
 import { useApp } from './runtime/store';
 import { startPaymentTerminal } from './runtime/financial/receipts';
 import { Gate } from './screens/Gate';
+import { invoiceLinkAfterGate } from './screens/invoice-checkout';
 
 const Home = lazy(() => import('./screens/Home').then(m => ({ default: m.Home })));
 const AccountDetail = lazy(() => import('./screens/AccountDetail').then(m => ({ default: m.AccountDetail })));
@@ -26,16 +27,15 @@ const Sovereignty = lazy(() => import('./screens/Sovereignty').then(m => ({ defa
 const Desk = lazy(() => import('./screens/Desk').then(m => ({ default: m.Desk })));
 
 /** `/#pay/<invoice>` is the canonical wallet link; it opens Pay with the invoice applied. */
-function useInvoiceDeepLink(): void {
+function useInvoiceDeepLink(connected: boolean): void {
   const navigate = useNavigate();
   const { hash } = useLocation();
+  const pending = useRef<string | null>(null);
   useEffect(() => {
-    const raw = hash.startsWith('#') ? hash.slice(1) : hash;
-    if (!raw.toLowerCase().startsWith('pay/')) return;
-    // Build the link from the hash this render saw, not the live address: a repeated effect
-    // (StrictMode, or a remount behind the Gate) runs after the first one already moved to /pay.
-    navigate('/pay', { replace: true, state: { invoice: new URL(`#${raw}`, window.location.href).href } });
-  }, [hash, navigate]);
+    const invoice = invoiceLinkAfterGate(hash, window.location.href, pending.current);
+    pending.current = connected ? null : invoice;
+    if (connected && invoice) navigate('/pay', { replace: true, state: { invoice } });
+  }, [connected, hash, navigate]);
 }
 
 /** Desk replaces Home on wide viewports when the user chose the dense layout. */
@@ -83,7 +83,7 @@ function BridgeConsent() {
 
 function WalletApp({ presentation }: { presentation: WalletPresentation | undefined }) {
   const connected = useWalletConnected();
-  useInvoiceDeepLink();
+  useInvoiceDeepLink(connected);
 
   useEffect(() => {
     if (!connected) return;

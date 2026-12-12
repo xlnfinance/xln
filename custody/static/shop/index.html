@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#faf6ec">
+  <title>Daybreak Coffee · XLN</title>
+  <link rel="icon" href="/shop/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/shop/shop.css">
+  <script type="module" src="/shop/shop.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <h1><img src="/shop/mark.svg" alt="" width="60" height="60"><span data-cafe>Daybreak Coffee</span></h1>
+      <span class="badge">Local testnet</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <div id="loading" role="status">Opening the coffee bar…</div>
+    <div id="unavailable" role="alert" hidden>
+      <span id="problem"></span>
+      <button class="underlined" id="retry" type="button">Try again</button>
+    </div>
+    <div id="shop" hidden>
+      <section aria-labelledby="menu-heading">
+        <div class="menu-intro">
+          <h2 id="menu-heading">On the menu</h2>
+          <p>Choose one item to start.</p>
+        </div>
+        <div id="menu" role="group" aria-label="Menu items"></div>
+        <template id="product-template">
+          <button class="product" type="button" aria-pressed="false">
+            <span class="art">
+              <img alt="">
+              <span class="choice" aria-hidden="true">
+                <svg viewBox="0 0 22 22" fill="none"><path d="m5 11 4 4 8-9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+            </span>
+            <span class="caption">
+              <strong class="product-name"></strong>
+              <span class="price"></span>
+              <span class="description"></span>
+            </span>
+          </button>
+        </template>
+      </section>
+
+      <aside aria-labelledby="basket-heading">
+        <div class="basket ticket">
+          <img class="counter" src="/shop/counter.svg" alt="" width="360" height="148">
+          <div class="basket-content">
+            <div class="row">
+              <h2 id="basket-heading">Your order</h2>
+              <span class="tag">Test USDC</span>
+            </div>
+            <div class="row item">
+              <div>
+                <strong id="selected-product"></strong>
+                <p id="unit-price"></p>
+              </div>
+              <div class="stepper" role="group" aria-label="Quantity">
+                <button id="minus" type="button" aria-label="Decrease quantity">−</button>
+                <output id="quantity" aria-label="Quantity">1</output>
+                <button id="plus" type="button" aria-label="Increase quantity">+</button>
+              </div>
+            </div>
+            <div class="row total-line">
+              <strong>Total</strong>
+              <output id="total" aria-live="polite"></output>
+            </div>
+            <button class="primary" id="checkout" disabled>Pay with XLN</button>
+            <p class="hint" id="pay-note">Scan a QR code or open your XLN wallet.</p>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+  <footer class="wrap">
+    <strong>Powered by XLN</strong>
+    <span>Test orders only. No real funds or deliveries.</span>
+  </footer>
+
+  <dialog id="checkout-dialog" aria-labelledby="merchant">
+    <div class="row dialog-bar">
+      <span class="badge">Local testnet</span>
+      <button type="button" id="close" aria-label="Close checkout">×</button>
+    </div>
+    <div class="checkout-body">
+      <img src="/shop/mark.svg" width="46" height="46" alt="">
+      <h2 id="merchant" data-cafe>Daybreak Coffee</h2>
+      <p id="payment-status" role="status" aria-live="polite"></p>
+      <p class="problem" id="checkout-error" role="alert" hidden></p>
+      <div id="payment" hidden>
+        <p id="payment-item"></p>
+        <strong id="payment-amount"></strong>
+        <div id="instructions">
+          <img id="qr" alt="Scan this code with XLN to pay" width="218" height="218">
+          <p id="expires"></p>
+          <a class="primary" id="wallet-link" target="_blank" rel="noopener noreferrer">Open XLN wallet ↗</a>
+          <div class="invoice-options">
+            <button class="underlined" type="button" id="copy-invoice">Copy invoice</button>
+            <button class="underlined" type="button" id="show-invoice" aria-controls="invoice" aria-expanded="false">Show invoice</button>
+          </div>
+          <code id="invoice" tabindex="0" hidden></code>
+        </div>
+      </div>
+      <button type="button" class="primary" id="retry-payment" hidden>Try again</button>
+      <section id="receipt" aria-label="Receipt" hidden>
+        <p class="receipt-title">Payment received</p>
+        <div class="row receipt-item">
+          <span id="receipt-item"></span>
+          <span id="receipt-price"></span>
+        </div>
+        <div class="row receipt-total">
+          <strong>Total paid</strong>
+          <strong id="receipt-total"></strong>
+        </div>
+        <div class="reference">
+          <span>Order reference</span>
+          <code id="receipt-id"></code>
+        </div>
+        <p class="thanks">Thank you!</p>
+        <p class="hint">This was a local testnet payment.</p>
+        <button class="primary" id="new-order" type="button">Start a new order</button>
+      </section>
+    </div>
+  </dialog>
+</body>
+</html>

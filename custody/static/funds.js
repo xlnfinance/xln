@@ -253,7 +253,11 @@ export function createFunds(state, refresh) {
       });
       const quote = xln ? await api('withdraw/quote', account) : null;
       if (identity !== activeUser) return;
-      if (quote && money(quote.total, asset.decimals) > money(symbolBalance(state.me, asset.symbol), asset.decimals)) {
+      if (
+        quote &&
+        (!quote.sufficient ||
+          money(quote.total, asset.decimals) > money(symbolBalance(state.me, asset.symbol), asset.decimals))
+      ) {
         throw new Error('Insufficient custody balance including route fee · ' + quote.total + ' ' + asset.symbol);
       }
       const rows = [
@@ -307,7 +311,12 @@ export function createFunds(state, refresh) {
       dialog.close();
     } catch (error) {
       if (current === request) {
-        text('confirm-error', error.message);
+        text(
+          'confirm-error',
+          error.message === 'TRANSFER_IN_REVIEW'
+            ? 'Funds are held for reconciliation. Check Activity before making another withdrawal.'
+            : error.message,
+        );
         confirm.disabled = Boolean(error.status);
       }
     } finally {

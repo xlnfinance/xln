@@ -4,12 +4,14 @@ import { renderBook, renderPair } from './depth.js';
 import { createTicket } from './ticket.js';
 import { createFunds } from './funds.js';
 import { createHistory } from './activity.js';
+import { createDelivery } from './delivery/delivery.js';
 
 const emptyBook = { asks: [], bids: [], trades: [] };
 const state = { config: null, pair: null, book: emptyBook, me: null, ready: false };
 const funds = createFunds(state, refresh);
 const ticket = createTicket(state, refresh, login, funds.select);
 const activity = createHistory(state, refresh, funds.select);
+const delivery = createDelivery(state, refresh, funds.select);
 const loginDialog = byId('login');
 const marketDialog = byId('markets');
 const search = byId('market-search');
@@ -36,6 +38,7 @@ function renderAccount(me) {
     ticket.render();
   }
   funds.render();
+  delivery.render();
 }
 
 function updateMarkets(config) {

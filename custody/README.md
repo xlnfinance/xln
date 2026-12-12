@@ -29,6 +29,31 @@ The simulation has BTC, SOL, XRP, ZEC, DOGE, XMR, ADA, XLM, BCH, NEAR, LTC and T
 - SQLite WAL with full synchronous writes owns balances, holds, individual trades, fees and transfer state. Order retries reuse the original client order ID. Withdrawal retries reuse the same client ID. On ambiguous submission keep the reservation until a durable receipt resolves it.
 - XLN withdrawals use an explicit fee quote and a maximum approved fee. For native test payouts the operator pays network costs separately. The recipient gets the full reviewed amount.
 
+## Receive in XLN
+
+Use the custody dashboard on port 8087. Sign in from the wallet with the receiving entity selected. The wallet displays that entity and includes it in the signed approval. The destination belongs to this session. Sign in again to change it. A wallet without a selected entity can use the exchange but cannot request automatic delivery.
+
+- Choose **Receive in XLN**, a confirmed native balance and USDC, USDT or WETH. The preview shows the minimum fill price, proceeds, exchange fee, routing fee, final wallet amount and destination. A native quote lasts 30 seconds. A market must have a healthy deposit gateway, sufficient bids and an XLN payment route.
+- **Convert and send** runs an all-or-nothing sale and reserves a single outgoing payment in one SQLite transaction. A shortfall rolls everything back even if the user already owns enough of the output token. Price improvements and rounding remainders stay in custody. After commit, failure to deliver does not reverse the trade. A definitive payment failure returns the reserve in the output token. An unresolved prepared command stays reserved in **review** for operator reconciliation.
+- Select an existing XLN balance and **Max** for a fee-inclusive transfer to the approved wallet without a trade. EVM-to-EVM swaps remain in the wallet.
+- Reopening an in-progress delivery retrieves its server status. Repeating confirmation with the same quote ID returns the recorded result. The daemon resumes reserved commands on restart. The reconciliation report links each delivery to its withdrawal and its funding source. It does not attest to external reserves.
+
+### Daybreak Coffee
+
+Open [the local demo shop](http://127.0.0.1:8087/shop/) with the development stack running over HTTP. Customers need no exchange login. Each order has a ten-minute invoice, an XLN link and a QR code. The wallet fixes the customer-facing amount, destination and order memo. It preselects a funded route with the fewest hops, then lowest fee, then stable path order. Quotes contain no end-to-end latency measurements. Customers can change routes and must explicitly confirm the payment.
+
+A receipt requires a committed deposit matching merchant, order, token and amount. A payment started in time can finish after expiry. An unrelated deposit cannot pay the order. A late or duplicate transfer still needs merchant review. A loopback installation uses a dedicated test merchant by default. To credit a separate wallet, log in once as that merchant and set `BRIDGE_SHOP_RUNTIME` to its runtime address before restarting custody. Remote installations require this explicit mapping. Use a wallet URL reachable from the scanning device. Localhost QR links are suitable for a single machine.
+
+### Local USD sandbox
+
+Set `BRIDGE_DEMO_BANK=1` on a loopback custody service with a local wallet and no public origin. The sandbox offers a five-minute test USD quote at one USDC per test dollar before the route fee. There is no bank or card processing. Approval requires a separate operator with an existing funded test XLN account. Inspect the request and match the exact entered decimal amount. Use a unique test reference for each settlement.
+
+```sh
+bun custody/bridge/settle-demo.ts <custody.sqlite> <delivery-id> <operator-user-id> test_reference001 0.50
+```
+
+The operator debit, user credit and payout reserve commit together. A browser request alone cannot credit funds. This command is for disposable test data. A production integration still requires a selected provider, authoritative settlement and reversal handling, a funded account and reconciliation with that provider.
+
 ## Services and operator controls
 
 | Process                              | Role                                                                                                                                                                                           |
@@ -68,7 +93,11 @@ bun node_modules/typescript/bin/tsc -p custody/tsconfig.json --pretty false
 bun run --cwd ui check
 bun run stand:run --reason bitcoin -- bun custody/node-gateway/regtest.ts
 bun run stand:run --reason solana -- bun custody/node-gateway/validator.ts
+# Set BRIDGE_E2E_REGTEST=1 and BITCOIND to exercise the local Bitcoin node
+# inside the browser checkout, exchange and wallet test. Otherwise the native
+# boundary uses deterministic confirmation events on a private socket.
 bun core/scripts/e2e/runners/run-e2e-parallel-isolated.ts --shards=1 --workers-per-shard=1 --pw-files=tests/e2e-custody.spec.ts --strict-browser-health --preserve-artifacts --max-failures=1
+bun core/scripts/e2e/runners/run-e2e-parallel-isolated.ts --shards=1 --workers-per-shard=1 --pw-files=tests/e2e/payments/e2e-three-hub-payment.spec.ts,tests/e2e/swap/e2e-three-hub-swap.spec.ts --strict-browser-health --preserve-artifacts --max-failures=1
 bun run check
 ```
 

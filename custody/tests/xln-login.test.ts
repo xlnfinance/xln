@@ -87,6 +87,35 @@ describe('Login with XLN', () => {
     expect(await (await poll(id, pending)).json()).toEqual({ status: 'expired' });
   });
 
+  test('the active receiving entity is part of wallet consent and follows only the resulting session', async () => {
+    const { start, poll, decision, me, proof } = fixture();
+    const first = '0x' + '1'.repeat(64);
+    const second = '0x' + '2'.repeat(64);
+    const open = async (entityId: string, other: string) => {
+      const { request, pending } = await start();
+      const message = xlnLoginMessage(request, runtimeId, 'approved', entityId);
+      expect(message).toContain('Receive in XLN: ' + entityId);
+      const signed = { id: request.id, runtimeId, decision: 'approved', signature: await owner.signMessage(message) };
+      expect((await decision({ ...signed, entityId: other })).status).toBe(403);
+      expect((await decision(signed)).status).toBe(403);
+      expect(await (await poll(request.id, pending)).json()).toEqual({ status: 'pending' });
+      expect((await decision({ ...signed, entityId })).ok).toBe(true);
+      const cookie = cookieFor(await poll(request.id, pending), '__Host-xln_bridge_31415');
+      expect(me(cookie)?.entityId).toBe(entityId);
+      return cookie;
+    };
+    const previous = await open(first, second);
+    const userId = me(previous)?.userId;
+    const current = await open(second, first);
+    expect(me(previous)).toBeNull();
+    expect(me(current)?.userId).toBe(userId);
+    const { request, pending } = await start();
+    expect((await decision(await proof(request))).ok).toBe(true);
+    const next = cookieFor(await poll(request.id, pending), '__Host-xln_bridge_31415');
+    expect(me(next)?.userId).toBe(userId);
+    expect(me(next)?.entityId).toBeUndefined();
+  });
+
   test('a throwaway demo runtime uses the same index-zero owner as the Learn gate', async () => {
     const { start, poll, decision, me } = fixture();
     const { request, pending } = await start();

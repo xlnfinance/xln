@@ -1,0 +1,127 @@
+#receive-xln {
+  position: relative;
+  padding: 7px 13px;
+  gap: 7px;
+  margin-left: 8px;
+  border-radius: 9px;
+}
+#receive-xln[data-pending="true"]::after {
+  position: absolute;
+  content: "";
+  top: -3px;
+  right: -3px;
+  border: 2px solid #e1ede6;
+  background: #f5aa35;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+#receive-dialog {
+  width: min(448px, 95vw);
+  padding: 22px;
+}
+#receive-form { gap: 10px; }
+.receive-leg {
+  position: relative;
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  background: #f5f8f5;
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+}
+.receive-leg .input, .receive-leg select { background: white; }
+.receive-leg select { text-overflow: ellipsis; }
+.receive-leg:first-child { padding-bottom: 21px; }
+.receive-leg + .receive-leg { padding-top: 22px; }
+.receive-leg + .receive-leg::before {
+  position: absolute;
+  content: "↓";
+  color: var(--accent);
+  top: -24px;
+  left: calc(50% - 17px);
+  display: grid;
+  place-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  font-size: 17px;
+  font-weight: 600;
+  border: 1px solid var(--rule);
+  background: white;
+}
+#receive-target { font: 12px ui-monospace, monospace; }
+#receive-balance { margin-left: 4px; }
+#receive-deposit { flex: none; }
+#receive-info, #receive-message { margin-block: 5px; overflow-wrap: anywhere; }
+#receive-info[data-bank="true"] {
+  background: #fbf3df;
+  color: #745221;
+  border-radius: 9px;
+  padding: 10px 12px;
+}
+#receive-form .main-action { margin-top: 0; }
+#receive-review { display: grid; gap: 11px; }
+.receive-payout {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  border-radius: 14px;
+  background: #e8f6ef;
+  color: var(--accent);
+  padding: 17px;
+  text-align: center;
+  font-size: 13px;
+}
+#receive-net {
+  display: block;
+  font-size: clamp(23px, 5.9vw, 29px);
+  letter-spacing: -.045em;
+  line-height: 1.22;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  color: #133e32;
+}
+#receive-status {
+  background: #ffffffcc;
+  border-radius: 20px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 580;
+}
+#receive-status:is([data-status="sent"],[data-status="submitting"],[data-status="bank_pending"],[data-status="review"]) {
+  color: #76521a;
+  background: #fff6e3;
+}
+.receive-payout:has([data-status="failed"],[data-status="expired"]) { color: var(--ask); background: var(--rose); }
+#receive-details .breakdown { border-top: none; padding: 4px 0; }
+.receive-address {
+  display: grid;
+  padding: 11px 13px;
+  gap: 4px;
+  background: var(--soft);
+  border-radius: 10px;
+}
+.receive-address code {
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+#receive-review .actions { gap: 9px; }
+#receive-review .actions button { min-height: 43px; }
+#receive-review #receive-confirm { flex: 2; }
+#receive-error { margin-bottom: 0; }
+@media (max-width: 680px) {
+  #environment:has(#receive-xln:not([hidden])) { justify-content: space-between; padding-inline: 16px; }
+  #environment:has(#receive-xln:not([hidden])) #mode-note { display: none; }
+  #receive-dialog { padding: 16px; }
+  #receive-xln { padding: 9px 13px; }
+  .receive-leg { padding-inline: 13px; }
+  #receive-deposit { padding-block: 7px; }
+}
+@media (max-width: 475px) {
+  .top nav { gap: 5px; font-size: 12px; }
+}
+@media (max-width: 355px) {
+  .top nav { flex-wrap: wrap; }
+}
