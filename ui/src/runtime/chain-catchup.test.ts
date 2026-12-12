@@ -20,6 +20,32 @@ import {
 type DrainStatus = ReturnType<typeof getJWatcherDrainStatus>;
 type Target = Parameters<typeof getJWatcherDrainStatus>[1];
 
+test('a replaced session cannot release the outbox after a route handshake', async () => {
+  const env = createEmptyEnv(`chain-replaced-during-route-${process.pid}-${Date.now()}`);
+  setRuntimeDeliveryReady(env, false);
+  const started = Promise.withResolvers<void>();
+  const route = Promise.withResolvers<void>();
+  let active = true;
+  const opening = openAfterChainCatchup(
+    { setRuntimeDeliveryReady },
+    env,
+    () => true,
+    () => active,
+    async () => {},
+    async () => {
+      started.resolve();
+      await route.promise;
+    },
+  );
+  await started.promise;
+  expect(env.infrastructure?.entityInputsReady).toBe(false);
+  active = false;
+  route.resolve();
+  const result = await opening.then(() => null, (error: unknown) => error);
+  expect(isChainCatchupCancelled(result)).toBe(true);
+  expect(env.infrastructure?.entityInputsReady).toBe(false);
+});
+
 test('a stale session cannot steal the current wallet catch-up operation', async () => {
   const env = createEmptyEnv(`chain-catchup-stale-claim-${process.pid}-${Date.now()}`);
   setRuntimeDeliveryReady(env, false);

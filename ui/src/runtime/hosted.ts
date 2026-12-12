@@ -362,11 +362,14 @@ export async function resumeWalletChainCatchup(env: RuntimeReplica, stack: Stack
       probe,
       owns,
       poll => waitFor(poll, 'chain catch-up', Number.POSITIVE_INFINITY, CHAIN_CATCHUP_POLL_MS),
-      () => {
+      async () => {
         if (!xln.getP2P(env)) {
           const relayUrl = stack?.relayUrl ?? relayUrlFor(socketOrigin(window.location.origin));
           xln.startP2P(env, { signerId: String(env.runtimeId), relayUrls: [relayUrl], gossipPollMs: 2_000 });
         }
+        // Let the restored outbox dial its recipients before waking the writer.
+        const targets = [...new Set((env.pendingNetworkOutputs ?? []).map(output => output.entityId))];
+        if (targets.length) await xln.getP2P(env)?.bootstrapEntityRoutes?.(targets, 750);
       },
     );
     if (!owns()) return;

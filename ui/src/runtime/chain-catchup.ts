@@ -143,11 +143,11 @@ export const openAfterChainCatchup = async (
   probe: () => boolean,
   owns: () => boolean,
   wait: (probe: () => boolean) => Promise<void>,
-  startTransport: () => void,
+  startTransport: () => void | Promise<void>,
 ): Promise<void> => {
   await wait(probe);
   assertSessionOwned(owns);
-  startTransport();
+  await startTransport();
   assertSessionOwned(owns);
   xln.setRuntimeDeliveryReady(env, true);
 };
