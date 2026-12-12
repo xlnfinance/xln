@@ -37,7 +37,7 @@ impl CanonicalWsServer {
         let script = r#"
 import { appendFileSync } from 'node:fs';
 import { deriveSignerAddressSync } from './core/account/crypto.ts';
-import { createDirectRuntimeWsRoute } from './core/network/p2p/direct-runtime-bun.ts';
+import { createDirectRuntimeWsRoute } from './core/node/network/p2p/direct-runtime-bun.ts';
 import { requireDeliveryDelivered } from './core/protocol/payments/delivery-result.ts';
 const seed='rrs-processor-server';
 const runtimeId=deriveSignerAddressSync(seed,'1').toLowerCase();

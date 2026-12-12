@@ -735,8 +735,8 @@ fn canonical_typescript_client_receives_rust_outbox_on_the_same_authenticated_so
 
 const TYPESCRIPT_CLIENT: &str = r#"
 import { deriveSignerAddressSync } from './core/account/crypto.ts';
-import { RuntimeWsClient } from './core/network/p2p/ws-client.ts';
-import { directRuntimeWsAudience } from './core/network/p2p/ws-protocol.ts';
+import { RuntimeWsClient } from './core/node/network/p2p/ws-client.ts';
+import { directRuntimeWsAudience } from './core/node/network/p2p/ws-protocol.ts';
 import { deriveEncryptionKeyPair } from './core/protocol/crypto/p2p-crypto.ts';
 
 const target = process.env.RRS_TARGET_RUNTIME_ID;
@@ -780,8 +780,8 @@ console.log('RRS_TS_TO_RUST_OK');
 
 const TYPESCRIPT_CLIENT_SAME_SOCKET_REPLY: &str = r#"
 import { deriveSignerAddressSync } from './core/account/crypto.ts';
-import { RuntimeWsClient } from './core/network/p2p/ws-client.ts';
-import { directRuntimeWsAudience } from './core/network/p2p/ws-protocol.ts';
+import { RuntimeWsClient } from './core/node/network/p2p/ws-client.ts';
+import { directRuntimeWsAudience } from './core/node/network/p2p/ws-protocol.ts';
 import { deriveEncryptionKeyPair } from './core/protocol/crypto/p2p-crypto.ts';
 
 const target = process.env.RRS_TARGET_RUNTIME_ID;

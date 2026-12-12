@@ -119,8 +119,8 @@ fn signed_profiles_precede_durable_entity_inputs_and_reconnect_refreshes() {
 
 const CLIENT: &str = r#"
 import { deriveSignerAddressSync } from './core/account/crypto.ts';
-import { RuntimeWsClient } from './core/network/p2p/ws-client.ts';
-import { directRuntimeWsAudience } from './core/network/p2p/ws-protocol.ts';
+import { RuntimeWsClient } from './core/node/network/p2p/ws-client.ts';
+import { directRuntimeWsAudience } from './core/node/network/p2p/ws-protocol.ts';
 import { deriveEncryptionKeyPair } from './core/protocol/crypto/p2p-crypto.ts';
 import { verifyProfileSignature } from './core/entity/profile/profile-signing.ts';
 const target=process.env.RRS_TARGET_RUNTIME_ID, seed=process.env.RRS_CLIENT_SEED;

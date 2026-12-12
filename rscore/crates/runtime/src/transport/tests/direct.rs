@@ -248,8 +248,8 @@ fn start_typescript_server(root: &std::path::Path, received: &std::path::Path) -
     let script = r#"
 import { appendFileSync } from 'node:fs';
 import { deriveSignerAddressSync } from './core/account/crypto.ts';
-import { createDirectRuntimeWsRoute } from './core/network/p2p/direct-runtime-bun.ts';
-import { directRuntimeWsAudience, serializeWsMessage } from './core/network/p2p/ws-protocol.ts';
+import { createDirectRuntimeWsRoute } from './core/node/network/p2p/direct-runtime-bun.ts';
+import { directRuntimeWsAudience, serializeWsMessage } from './core/node/network/p2p/ws-protocol.ts';
 const seed='rrs-transport-server';
 const runtimeId=deriveSignerAddressSync(seed,'1').toLowerCase();
 let sequence=0;
