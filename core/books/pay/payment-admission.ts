@@ -120,11 +120,15 @@ const hopAccountDomain = (
     .find(row => row.counterpartyId.toLowerCase() === to);
   const toAccount = uniqueProfile(index, to).accounts
     .find(row => row.counterpartyId.toLowerCase() === from);
-  if (!fromAccount && !toAccount) reject(`HTLC_PAYMENT_PROFILE_ACCOUNT_MISSING:${from}:${to}`);
-  if (fromAccount && toAccount && !sameAccountStateDomain(fromAccount.domain, toAccount.domain)) {
-    reject(`HTLC_PAYMENT_PROFILE_ACCOUNT_DOMAIN_MISMATCH:${from}:${to}`);
+  if (fromAccount && toAccount) {
+    if (!sameAccountStateDomain(fromAccount.domain, toAccount.domain)) {
+      reject(`HTLC_PAYMENT_PROFILE_ACCOUNT_DOMAIN_MISMATCH:${from}:${to}`);
+    }
+    return fromAccount.domain;
   }
-  return (fromAccount ?? toAccount!).domain;
+  const soleAccount = fromAccount ?? toAccount;
+  if (!soleAccount) return reject(`HTLC_PAYMENT_PROFILE_ACCOUNT_MISSING:${from}:${to}`);
+  return soleAccount.domain;
 };
 
 const normalizeRoute = (raw: readonly string[], source: string, target: string): string[] => {
@@ -164,8 +168,11 @@ const generateHtlcEphemeralPrivateKey = (deterministicTestSeed?: string): string
     : Uint8Array.from({ length: 32 }, (_, index) => Number.parseInt(digest.slice(index * 2, index * 2 + 2), 16));
   // Make the serialized private scalar canonical before noble applies the same
   // RFC 7748 clamping internally.
-  bytes[0] = bytes[0]! & 248;
-  bytes[31] = (bytes[31]! & 127) | 64;
+  const first = bytes[0];
+  const last = bytes[31];
+  if (first === undefined || last === undefined) throw new Error('HTLC_PAYMENT_EPHEMERAL_KEY_INVALID');
+  bytes[0] = first & 248;
+  bytes[31] = (last & 127) | 64;
   return `0x${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`;
 };
 
@@ -241,9 +248,12 @@ export const materializeOriginatedHtlcPayments = async (
       if (sourceProfile.entityEncryptionPublicKey !== input.state.entityEncryptionPublicKey) {
         rejectHtlcPayment('HTLC_PAYMENT_SOURCE_PROFILE_KEY_MISMATCH');
       }
+      const nextHopEntityId = route[1];
+      if (!nextHopEntityId) rejectHtlcPayment('HTLC_PAYMENT_ROUTE_INVALID');
       const publicKeys = new Map(route.map(id => [id, uniqueProfile(profileIndex, id).entityEncryptionPublicKey]));
       const domains = route.slice(0, -1).map((from, index) => {
-        const to = route[index + 1]!;
+        const to = route[index + 1];
+        if (!to) rejectHtlcPayment('HTLC_PAYMENT_ROUTE_INVALID');
         const domain = hopAccountDomain(profileIndex, from, to, rejectHtlcPayment);
         if (index === 0) {
           const localAccount = input.state.accounts.get(to);
@@ -277,7 +287,7 @@ export const materializeOriginatedHtlcPayments = async (
         route, description: candidate.data.description ?? '', deliveryMode: candidate.data.deliveryMode, startedAtMs,
         hashlock, senderLockAmount: quote.senderLockAmount, maxSenderDebit: candidate.data.maxSenderDebit,
         totalFee: quote.senderLockAmount - candidate.data.amount, timelock, revealBeforeHeight,
-        nextHopEntityId: route[1]!, envelope,
+        nextHopEntityId, envelope,
       });
     } catch (error) {
       if (!(error instanceof FailureDispositionError) || error.disposition !== 'reject') throw error;
@@ -316,8 +326,10 @@ const assertOriginRouteEvidence = (
   if (sourceProfile.entityEncryptionPublicKey !== input.state.entityEncryptionPublicKey) {
     rejectHtlcPayment('HTLC_PAYMENT_SOURCE_PROFILE_KEY_MISMATCH');
   }
-  for (const [index, from] of route.slice(0, -1).entries()) {
-    const to = route[index + 1]!;
+  for (let index = 0; index < route.length - 1; index += 1) {
+    const from = route[index];
+    const to = route[index + 1];
+    if (!from || !to) rejectHtlcPayment('HTLC_PAYMENT_ROUTE_INVALID');
     const domain = hopAccountDomain(profileIndex, from, to, rejectHtlcPayment);
     if (index === 0) {
       const local = input.state.accounts.get(to);
@@ -348,6 +360,8 @@ const assertOriginEconomics = (
     timestamp: toUnixMs(startedAtMs),
     totalHops: origin.route.length - 1,
   });
+  const nextHopEntityId = origin.route[1];
+  if (!nextHopEntityId) rejectHtlcPayment('HTLC_PAYMENT_ROUTE_INVALID');
   const expected = {
     targetEntityId: tx.data.targetEntityId.toLowerCase(), tokenId: tx.data.tokenId,
     recipientAmount: tx.data.amount, description: tx.data.description ?? '', deliveryMode: tx.data.deliveryMode,
@@ -361,7 +375,7 @@ const assertOriginEconomics = (
       jurisdiction?.blockTimeMs,
       jurisdiction?.chainId,
     ),
-    nextHopEntityId: origin.route[1]!,
+    nextHopEntityId,
   };
   if (tx.data.hashlock !== undefined && tx.data.hashlock !== origin.hashlock) {
     rejectHtlcPayment(`HTLC_PAYMENT_PREPARED_HASHLOCK_MISMATCH:${origin.txHash}`);

@@ -266,6 +266,22 @@ export class BrowserVMProvider {
     this.quietLogs = quiet;
   }
 
+  private requireValue<T>(value: T | null | undefined, message: string): T {
+    if (value === null || value === undefined) throw new Error(message);
+    return value;
+  }
+
+  private requireDepository(): Readonly<{ address: Address; iface: ethers.Interface }> {
+    return {
+      address: this.requireValue(this.depositoryAddress, 'Depository not deployed'),
+      iface: this.requireValue(this.depositoryInterface, 'Depository not deployed'),
+    };
+  }
+
+  private requireErc20Interface(): ethers.Interface {
+    return this.requireValue(this.erc20Interface, 'ERC20 interface not initialized');
+  }
+
   private log(...args: unknown[]): void {
     if (!this.quietLogs) {
       console.log(...args);
@@ -376,11 +392,12 @@ export class BrowserVMProvider {
   /** Deploy Account library */
   private async deployAccount(): Promise<void> {
     console.log('[BrowserVM] Deploying Account library...');
+    const artifact = this.requireValue(this.accountArtifact, 'Account artifact not loaded');
     const { result } = await this.runTxWithNonce(this.deployerAddress, (currentNonce) =>
       createLegacyTx({
         gasLimit: 100000000n,
         gasPrice: 10n,
-        data: this.accountArtifact!.bytecode as `0x${string}`,
+        data: artifact.bytecode as `0x${string}`,
         nonce: currentNonce,
       }, { common: this.common }).sign(this.deployerPrivKey));
 
@@ -391,8 +408,9 @@ export class BrowserVMProvider {
       throw new Error(`Account deployment failed: ${result.execResult.exceptionError}`);
     }
 
-    this.accountAddress = result.createdAddress!;
-    console.log(`[BrowserVM] Account library deployed at: ${this.accountAddress?.toString() ?? 'null'}`);
+    const createdAddress = this.requireValue(result.createdAddress, 'Account deployment did not return an address');
+    this.accountAddress = createdAddress;
+    console.log(`[BrowserVM] Account library deployed at: ${createdAddress.toString()}`);
   }
 
   /** Deploy Depository with its three linked libraries and immutable transformer. */
@@ -434,12 +452,13 @@ export class BrowserVMProvider {
       throw new Error(`Depository deployment failed: ${result.execResult.exceptionError}`);
     }
 
-    this.depositoryAddress = result.createdAddress!;
-    console.log(`[BrowserVM] Depository deployed at: ${this.depositoryAddress?.toString() ?? 'null'}`);
+    const createdAddress = this.requireValue(result.createdAddress, 'Depository deployment did not return an address');
+    this.depositoryAddress = createdAddress;
+    console.log(`[BrowserVM] Depository deployed at: ${createdAddress.toString()}`);
     console.log(`[BrowserVM] Gas used: ${result.totalGasSpent}`);
 
     // Verify code exists
-    const code = await this.vm.stateManager.getCode(this.depositoryAddress!);
+    const code = await this.vm.stateManager.getCode(createdAddress);
     if (code.length === 0) {
       throw new Error('Depository deployment failed - no code at address');
     }
@@ -498,36 +517,40 @@ export class BrowserVMProvider {
       throw new Error(`EntityRegistry deployment failed: ${result.execResult.exceptionError}`);
     }
 
-    this.entityRegistryAddress = result.createdAddress!;
+    const createdRegistry = this.requireValue(result.createdAddress, 'EntityRegistry deployment did not return an address');
+    this.entityRegistryAddress = createdRegistry;
     this.entityRegistryDeploymentBlock = Number(this.getBlockNumber());
-    console.log(`[BrowserVM] EntityRegistry deployed at: ${this.entityRegistryAddress?.toString() ?? 'null'}`);
+    console.log(`[BrowserVM] EntityRegistry deployed at: ${createdRegistry.toString()}`);
   }
 
   /** Deploy the bounded Hanko verification library linked by EntityRegistry. */
   private async deployHankoVerifier(): Promise<void> {
     console.log('[BrowserVM] Deploying HankoVerifier library...');
+    const hankoArtifact = this.requireValue(this.hankoVerifierArtifact, 'HankoVerifier artifact not loaded');
     const { result } = await this.runTxWithNonce(this.deployerAddress, (currentNonce) =>
       createLegacyTx({
         gasLimit: 100000000n,
         gasPrice: 10n,
-        data: this.hankoVerifierArtifact!.bytecode as `0x${string}`,
+        data: hankoArtifact.bytecode as `0x${string}`,
         nonce: currentNonce,
       }, { common: this.common }).sign(this.deployerPrivKey));
     if (result.execResult.exceptionError) {
       throw new Error(`HankoVerifier deployment failed: ${result.execResult.exceptionError}`);
     }
-    this.hankoVerifierAddress = result.createdAddress!;
-    console.log(`[BrowserVM] HankoVerifier deployed at: ${this.hankoVerifierAddress.toString()}`);
+    const createdHanko = this.requireValue(result.createdAddress, 'HankoVerifier deployment did not return an address');
+    this.hankoVerifierAddress = createdHanko;
+    console.log(`[BrowserVM] HankoVerifier deployed at: ${createdHanko.toString()}`);
   }
 
   /** Deploy ClauseEvaluator contract (HTLC + Swap transformer) */
   private async deployClauseEvaluator(): Promise<void> {
     console.log('[BrowserVM] Deploying ClauseEvaluator...');
+    const clauseArtifact = this.requireValue(this.clauseEvaluatorArtifact, 'ClauseEvaluator artifact not loaded');
     const { result } = await this.runTxWithNonce(this.deployerAddress, (currentNonce) =>
       createLegacyTx({
         gasLimit: 100000000n,
         gasPrice: 10n,
-        data: this.clauseEvaluatorArtifact!.bytecode as `0x${string}`,
+        data: clauseArtifact.bytecode as `0x${string}`,
         nonce: currentNonce,
       }, { common: this.common }).sign(this.deployerPrivKey));
 
@@ -538,8 +561,9 @@ export class BrowserVMProvider {
       throw new Error(`ClauseEvaluator deployment failed: ${result.execResult.exceptionError}`);
     }
 
-    this.clauseEvaluatorAddress = result.createdAddress!;
-    console.log(`[BrowserVM] ClauseEvaluator deployed at: ${this.clauseEvaluatorAddress?.toString() ?? 'null'}`);
+    const createdClause = this.requireValue(result.createdAddress, 'ClauseEvaluator deployment did not return an address');
+    this.clauseEvaluatorAddress = createdClause;
+    console.log(`[BrowserVM] ClauseEvaluator deployed at: ${createdClause.toString()}`);
 
     // Update proof-builder with deployed address
   }
@@ -675,7 +699,8 @@ export class BrowserVMProvider {
 
       // Pre-fund Depository with real ERC20 so reserveToExternalToken works.
       // mintToReserve only updates internal accounting — Depository needs actual token balance.
-      await this.mintErc20(address, this.depositoryAddress!.toString(), tokenSupply);
+      const { address: depositoryAddress } = this.requireDepository();
+      await this.mintErc20(address, depositoryAddress.toString(), tokenSupply);
 
       this.tokenRegistry.set(token.symbol, {
         address,
@@ -691,12 +716,13 @@ export class BrowserVMProvider {
   }
 
   private async deployErc20Token(name: string, symbol: string, decimals: number, supply: bigint): Promise<string> {
+    const erc20Artifact = this.requireValue(this.erc20Artifact, 'ERC20 artifact not loaded');
     const abiCoder = ethers.AbiCoder.defaultAbiCoder();
     const constructorData = abiCoder.encode(
       ['string', 'string', 'uint8', 'uint256'],
       [name, symbol, decimals, supply],
     );
-    const bytecode = `${this.erc20Artifact!.bytecode}${constructorData.slice(2)}`;
+    const bytecode = `${erc20Artifact.bytecode}${constructorData.slice(2)}`;
 
     const { result } = await this.runTxWithNonce(this.deployerAddress, (currentNonce) =>
       createLegacyTx({
@@ -710,13 +736,14 @@ export class BrowserVMProvider {
       throw new Error(`ERC20 deployment failed: ${result.execResult.exceptionError}`);
     }
 
-    return result.createdAddress!.toString();
+    return this.requireValue(result.createdAddress, 'ERC20 deployment did not return an address').toString();
   }
 
   private async registerErc20Token(tokenAddress: string): Promise<number> {
-    await this.approveErc20(this.deployerPrivKey, tokenAddress, this.depositoryAddress!.toString(), TOKEN_REGISTRATION_AMOUNT);
+    const { address: depositoryAddress, iface: depositoryIface } = this.requireDepository();
+    await this.approveErc20(this.deployerPrivKey, tokenAddress, depositoryAddress.toString(), TOKEN_REGISTRATION_AMOUNT);
 
-    const callData = this.depositoryInterface!.encodeFunctionData('adminRegisterExternalToken', [{
+    const callData = depositoryIface.encodeFunctionData('adminRegisterExternalToken', [{
       entity: ethers.ZeroHash,
       contractAddress: tokenAddress,
       externalTokenId: 0,
@@ -727,7 +754,7 @@ export class BrowserVMProvider {
 
     const { result } = await this.runTxWithNonce(this.deployerAddress, (currentNonce) =>
       createLegacyTx({
-        to: this.depositoryAddress!,
+        to: depositoryAddress,
         gasLimit: 1_000_000n,
         gasPrice: 10n,
         data: hexToBytes(callData as `0x${string}`),
@@ -738,9 +765,9 @@ export class BrowserVMProvider {
       throw new Error(`adminRegisterExternalToken failed: ${result.execResult.exceptionError}`);
     }
 
-    const lengthCallData = this.depositoryInterface!.encodeFunctionData('getTokensLength');
+    const lengthCallData = depositoryIface.encodeFunctionData('getTokensLength');
     const lengthResult = await this.runReadOnlyCall({
-      to: this.depositoryAddress!,
+      to: depositoryAddress,
       caller: this.deployerAddress,
       data: hexToBytes(lengthCallData as `0x${string}`),
       gasLimit: 100000n,
@@ -748,7 +775,7 @@ export class BrowserVMProvider {
     if (lengthResult.execResult.exceptionError) {
       throw new Error(`getTokensLength failed: ${lengthResult.execResult.exceptionError}`);
     }
-    const decoded = this.depositoryInterface!.decodeFunctionResult(
+    const decoded = depositoryIface.decodeFunctionResult(
       'getTokensLength',
       lengthResult.execResult.returnValue,
     );
@@ -756,7 +783,8 @@ export class BrowserVMProvider {
   }
 
   async getErc20Balance(tokenAddress: string, owner: string): Promise<bigint> {
-    const callData = this.erc20Interface!.encodeFunctionData('balanceOf', [owner]);
+    const erc20Iface = this.requireErc20Interface();
+    const callData = erc20Iface.encodeFunctionData('balanceOf', [owner]);
     const result = await this.runReadOnlyCall({
       to: createAddressFromString(tokenAddress),
       caller: this.deployerAddress,
@@ -768,7 +796,7 @@ export class BrowserVMProvider {
       browserVmLog.error('read.erc20_balance_failed', { tokenAddress, owner, error });
       throw new Error(`BROWSERVM_ERC20_BALANCE_READ_FAILED:${error}`);
     }
-    const decoded = this.erc20Interface!.decodeFunctionResult('balanceOf', result.execResult.returnValue);
+    const decoded = erc20Iface.decodeFunctionResult('balanceOf', result.execResult.returnValue);
     return decoded[0];
   }
 
@@ -780,7 +808,8 @@ export class BrowserVMProvider {
   }
 
   async getErc20Allowance(tokenAddress: string, owner: string, spender: string): Promise<bigint> {
-    const callData = this.erc20Interface!.encodeFunctionData('allowance', [owner, spender]);
+    const erc20Iface = this.requireErc20Interface();
+    const callData = erc20Iface.encodeFunctionData('allowance', [owner, spender]);
     const result = await this.runReadOnlyCall({
       to: createAddressFromString(tokenAddress),
       caller: this.deployerAddress,
@@ -792,12 +821,12 @@ export class BrowserVMProvider {
       browserVmLog.error('read.erc20_allowance_failed', { tokenAddress, owner, spender, error });
       throw new Error(`BROWSERVM_ERC20_ALLOWANCE_READ_FAILED:${error}`);
     }
-    const decoded = this.erc20Interface!.decodeFunctionResult('allowance', result.execResult.returnValue);
+    const decoded = erc20Iface.decodeFunctionResult('allowance', result.execResult.returnValue);
     return decoded[0];
   }
 
   async approveErc20(privKey: Uint8Array, tokenAddress: string, spender: string, amount: bigint): Promise<JEvent[]> {
-    const callData = this.erc20Interface!.encodeFunctionData('approve', [spender, amount]);
+    const callData = this.requireErc20Interface().encodeFunctionData('approve', [spender, amount]);
     await this.executeTx({
       to: tokenAddress,
       data: callData,
@@ -818,7 +847,7 @@ export class BrowserVMProvider {
   }
 
   async transferErc20(privKey: Uint8Array, tokenAddress: string, to: string, amount: bigint): Promise<string> {
-    const callData = this.erc20Interface!.encodeFunctionData('transfer', [to, amount]);
+    const callData = this.requireErc20Interface().encodeFunctionData('transfer', [to, amount]);
     const result = await this.executeTx({
       to: tokenAddress,
       data: callData,
@@ -1090,11 +1119,12 @@ export class BrowserVMProvider {
 
     // Use ethers Interface for ABI encoding (same as mainnet)
     // mintToReserve is the onlyAdmin function in Depository.sol
-    const callData = this.depositoryInterface.encodeFunctionData('mintToReserve', [entityId, tokenId, amount]);
+    const { address: depositoryAddress, iface: depositoryIface } = this.requireDepository();
+    const callData = depositoryIface.encodeFunctionData('mintToReserve', [entityId, tokenId, amount]);
 
     const { tx, result } = await this.runTxWithNonce(this.deployerAddress, (currentNonce) =>
       createLegacyTx({
-        to: this.depositoryAddress!,
+        to: depositoryAddress,
         gasLimit: 1000000n,
         gasPrice: 10n,
         data: hexToBytes(callData as `0x${string}`),
@@ -1334,11 +1364,12 @@ export class BrowserVMProvider {
 
     // activeDebts is one aggregate counter per entity across all tokens
     // (Depository.activeDebts); the per-token cursor and outstanding total remain.
+    const { address: depositoryAddress, iface: depositoryIface } = this.requireDepository();
     const readUint = async (functionName: '_debtIndex' | 'activeDebts' | 'debtOutstanding'): Promise<bigint> => {
       const args = functionName === 'activeDebts' ? [entityId] : [entityId, tokenId];
-      const call = this.depositoryInterface!.encodeFunctionData(functionName, args);
+      const call = depositoryIface.encodeFunctionData(functionName, args);
       const result = await this.runReadOnlyCall({
-        to: this.depositoryAddress!,
+        to: depositoryAddress,
         caller: this.deployerAddress,
         data: hexToBytes(call as `0x${string}`),
         gasLimit: 500_000n,
@@ -1349,7 +1380,7 @@ export class BrowserVMProvider {
           `${safeStringify(result.execResult.exceptionError)}`,
         );
       }
-      const decoded = this.depositoryInterface!.decodeFunctionResult(
+      const decoded = depositoryIface.decodeFunctionResult(
         functionName,
         result.execResult.returnValue,
       );
@@ -1405,14 +1436,14 @@ export class BrowserVMProvider {
 
   /** Enforce debts (FIFO) */
   async enforceDebts(entityId: string, tokenId: number, maxIterations: number | bigint = 100n): Promise<void> {
-    if (!this.depositoryAddress || !this.depositoryInterface) throw new Error('Depository not deployed');
+    const { address: depositoryAddress, iface: depositoryIface } = this.requireDepository();
 
     // Use ethers Interface for ABI encoding (same as mainnet)
-    const callData = this.depositoryInterface.encodeFunctionData('enforceDebts', [entityId, tokenId, BigInt(maxIterations)]);
+    const callData = depositoryIface.encodeFunctionData('enforceDebts', [entityId, tokenId, BigInt(maxIterations)]);
 
     const { result } = await this.runTxWithNonce(this.deployerAddress, (currentNonce) =>
       createLegacyTx({
-        to: this.depositoryAddress!,
+        to: depositoryAddress,
         gasLimit: 2000000n,
         gasPrice: 10n,
         data: hexToBytes(callData as `0x${string}`),
@@ -1449,21 +1480,19 @@ export class BrowserVMProvider {
     nonce: bigint,
     txPrivKey: Uint8Array,
   ): Promise<JEvent[]> {
-    if (!this.depositoryAddress || !this.depositoryInterface) {
-      throw new Error('Depository not deployed');
-    }
+    const { address: depositoryAddress, iface: depositoryIface } = this.requireDepository();
 
     console.log(`[BrowserVM] processBatch: calling contract with hanko (nonce=${nonce})...`);
 
     // BrowserVM submits as admin to mirror J-machine execution (Hanko still enforced on-chain).
     // Call Depository.processBatch() - ALL logic in Solidity (single source of truth)
     const paddedEntityId = toEntityId(entityId);
-    const callData = this.depositoryInterface.encodeFunctionData('processBatch', [paddedEntityId, encodedBatch, hankoData, nonce]);
+    const callData = depositoryIface.encodeFunctionData('processBatch', [paddedEntityId, encodedBatch, hankoData, nonce]);
 
     const { tx, result } = await this.runTxWithNonce(
       createAddressFromPrivateKey(txPrivKey),
       (currentNonce) => createLegacyTx({
-        to: this.depositoryAddress!,
+        to: depositoryAddress,
         gasLimit: 15_000_000n,
         gasPrice: 10n,
         data: hexToBytes(callData as `0x${string}`),
@@ -1480,7 +1509,7 @@ export class BrowserVMProvider {
       try {
         const batchHash = computeBatchHankoHash(
           BigInt(this.common.chainId()),
-          this.depositoryAddress.toString(),
+          depositoryAddress.toString(),
           paddedEntityId,
           encodedBatch,
           nonce,
@@ -1654,10 +1683,11 @@ export class BrowserVMProvider {
     const events = await this.emitEvents(result.execResult.logs || [], bytesToHex(tx.hash()));
     const exact = events.filter((event) =>
       event.name === 'EntityRegistryActionExecuted' || event.name === 'EntityRegistryActionCancelled');
-    if (exact.length !== 1) {
+    const [resolvedExact] = exact;
+    if (exact.length !== 1 || !resolvedExact) {
       throw new Error(`ENTITY_REGISTRY_ACTION_RECEIPT_COUNT_INVALID:${exact.length}`);
     }
-    assertEntityRegistryActionResolutionReceipt(intent, exact[0]!);
+    assertEntityRegistryActionResolutionReceipt(intent, resolvedExact);
     return events;
   }
 
@@ -1926,17 +1956,18 @@ export class BrowserVMProvider {
     if (!this.depositoryAddress || !this.depositoryInterface) {
       throw new Error('Depository not deployed');
     }
-    const event = this.depositoryInterface.getEvent('HankoBatchProcessed');
+    const { address: depositoryAddress, iface: depositoryIface } = this.requireDepository();
+    const event = depositoryIface.getEvent('HankoBatchProcessed');
     if (!event) throw new Error('BROWSERVM_HANKO_BATCH_EVENT_ABI_MISSING');
     const logs = this.getLogs({
-      address: this.depositoryAddress.toString(),
+      address: depositoryAddress.toString(),
       topics: [
         event.topicHash,
         ethers.zeroPadValue(toEntityId(entityId), 32),
         ethers.zeroPadValue(batchHash, 32),
       ],
     }).filter((log) => {
-      const parsed = this.depositoryInterface!.parseLog({ topics: log.topics, data: log.data });
+      const parsed = depositoryIface.parseLog({ topics: log.topics, data: log.data });
       return parsed?.name === 'HankoBatchProcessed' &&
         BigInt(parsed.args['nonce']) === entityNonce;
     });
@@ -1952,15 +1983,17 @@ export class BrowserVMProvider {
     entityId: string,
     actionNonce: bigint,
   ): JEvent | null {
-    if (!this.entityRegistryAddress || !this.entityRegistryInterface) {
+    const entityRegistryAddress = this.entityRegistryAddress;
+    const entityRegistryIface = this.entityRegistryInterface;
+    if (!entityRegistryAddress || !entityRegistryIface) {
       throw new Error('EntityRegistry not deployed');
     }
     const logs = (['EntityRegistryActionExecuted', 'EntityRegistryActionCancelled'] as const)
       .flatMap((eventName) => {
-        const event = this.entityRegistryInterface!.getEvent(eventName);
+        const event = entityRegistryIface.getEvent(eventName);
         if (!event) throw new Error(`BROWSERVM_ENTITY_REGISTRY_ACTION_EVENT_ABI_MISSING:${eventName}`);
         return this.getLogs({
-          address: this.entityRegistryAddress!.toString(),
+          address: entityRegistryAddress.toString(),
           topics: [
             event.topicHash,
             ethers.zeroPadValue(toEntityId(entityId), 32),
@@ -1973,7 +2006,7 @@ export class BrowserVMProvider {
     }
     const log = logs[0];
     if (!log) return null;
-    const parsed = this.entityRegistryInterface.parseLog({ topics: log.topics, data: log.data });
+    const parsed = entityRegistryIface.parseLog({ topics: log.topics, data: log.data });
     if (
       !parsed ||
       (parsed.name !== 'EntityRegistryActionExecuted' && parsed.name !== 'EntityRegistryActionCancelled')
@@ -2318,10 +2351,12 @@ export class BrowserVMProvider {
       for (const tokenId of normalizedTokenIds) {
         const data = await this.getCollateral(entityId, counterpartyId, tokenId);
         if (data.collateral > 0n || data.ondelta !== 0n) {
-          if (!collaterals.has(accountKey)) {
-            collaterals.set(accountKey, new Map());
+          let perToken = collaterals.get(accountKey);
+          if (!perToken) {
+            perToken = new Map();
+            collaterals.set(accountKey, perToken);
           }
-          collaterals.get(accountKey)!.set(tokenId, data);
+          perToken.set(tokenId, data);
         }
       }
     }
@@ -2510,8 +2545,7 @@ export class BrowserVMProvider {
         const transactionIndex = Number(receipt.transactionIndex);
         const proof = proofs.get(transactionIndex);
         if (!proof) throw new Error(`BROWSERVM_RECEIPT_PROOF_MISSING:${blockNumber}:${transactionIndex}`);
-        for (let receiptLogIndex = 0; receiptLogIndex < receipt.logs.length; receiptLogIndex += 1) {
-          const log = receipt.logs[receiptLogIndex]!;
+        for (const [receiptLogIndex, log] of receipt.logs.entries()) {
           const logIndex = blockLogIndex;
           blockLogIndex += 1;
           if (!addresses.has(ethers.getAddress(log.address).toLowerCase())) continue;
@@ -2611,15 +2645,17 @@ export class BrowserVMProvider {
 
   /** Register numbered entities via EntityRegistry contract (abi.encode(Board) preimages). */
   async registerNumberedEntitiesBatch(encodedBoards: string[]): Promise<{ entityNumbers: number[]; txHash: string }> {
-    if (!this.entityRegistryAddress || !this.entityRegistryInterface) {
+    const entityRegistryAddress = this.entityRegistryAddress;
+    const entityRegistryIface = this.entityRegistryInterface;
+    if (!entityRegistryAddress || !entityRegistryIface) {
       throw new Error('EntityRegistry not deployed');
     }
 
     // Encode contract call
-    const callData = this.entityRegistryInterface.encodeFunctionData('registerNumberedEntitiesBatch', [encodedBoards]);
+    const callData = entityRegistryIface.encodeFunctionData('registerNumberedEntitiesBatch', [encodedBoards]);
     const { tx, result } = await this.runTxWithNonce(this.deployerAddress, (currentNonce) =>
       createLegacyTx({
-        to: this.entityRegistryAddress!,
+        to: entityRegistryAddress,
         gasLimit: 5000000n,
         gasPrice: 10n,
         data: hexToBytes(callData as `0x${string}`),
@@ -2631,7 +2667,7 @@ export class BrowserVMProvider {
     }
 
     // Decode return value - array of uint256 entity numbers
-    const decoded = this.entityRegistryInterface.decodeFunctionResult('registerNumberedEntitiesBatch', result.execResult.returnValue);
+    const decoded = entityRegistryIface.decodeFunctionResult('registerNumberedEntitiesBatch', result.execResult.returnValue);
     const entityNumbers = (decoded[0] as bigint[]).map((n: bigint) => Number(n));
     const txHash = bytesToHex(tx.hash());
     await this.emitEvents(result.execResult.logs || [], txHash);

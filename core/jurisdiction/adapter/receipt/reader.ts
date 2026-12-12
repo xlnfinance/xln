@@ -77,7 +77,9 @@ const mapConcurrent = async <T, R>(
     while (next < values.length) {
       const index = next;
       next += 1;
-      results[index] = await mapper(values[index]!, index);
+      const item = values[index];
+      if (item === undefined) continue;
+      results[index] = await mapper(item, index);
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, () => worker()));
@@ -144,7 +146,11 @@ const readCanonicalBlocks = async (
   if (rawBlocks.length !== heights.length) {
     throw new Error(`J_RECEIPT_BATCH_LENGTH_MISMATCH:expected=${heights.length}:actual=${rawBlocks.length}`);
   }
-  return rawBlocks.map((raw, index) => parseCanonicalBlock(raw, heights[index]!, matchesWatchedBloom, withStateRoot));
+  return rawBlocks.map((raw, index) => {
+    const height = heights[index];
+    if (height === undefined) throw new Error(`J_RECEIPT_BATCH_LENGTH_MISMATCH:index=${index}`);
+    return parseCanonicalBlock(raw, height, matchesWatchedBloom, withStateRoot);
+  });
 };
 
 const canonicalHeader = (block: CanonicalRpcBlock) => ({
@@ -157,18 +163,22 @@ const assertContiguousBlocks = (
   blocks: readonly CanonicalRpcBlock[],
   expectedParent: ReceiptReadProfile['expectedParent'],
 ): void => {
-  for (let index = 1; index < blocks.length; index += 1) {
-    const parent = canonicalHeader(blocks[index - 1]!);
-    const child = canonicalHeader(blocks[index]!);
+  const firstBlock = blocks[0];
+  if (!firstBlock) throw new Error('J_RECEIPT_EMPTY_RANGE');
+  let previous = firstBlock;
+  for (const current of blocks.slice(1)) {
+    const parent = canonicalHeader(previous);
+    const child = canonicalHeader(current);
     if (child.jHeight !== parent.jHeight + 1 || child.parentHash !== parent.jBlockHash) {
       throw new Error(
         `J_RECEIPT_RANGE_PARENT_MISMATCH:height=${child.jHeight}:` +
           `expected=${parent.jBlockHash}:actual=${child.parentHash}`,
       );
     }
+    previous = current;
   }
   if (!expectedParent) return;
-  const anchor = canonicalHeader(blocks[0]!);
+  const anchor = canonicalHeader(firstBlock);
   const expectedHash = normalizeReceiptHash(expectedParent.hash, 'EXPECTED_PARENT_HASH');
   if (anchor.jHeight !== expectedParent.height || anchor.jBlockHash !== expectedHash) {
     const code = expectedParent.finalized ? 'J_RECEIPT_FINALIZED_PARENT_REORG' : 'J_RECEIPT_RANGE_REORG';
@@ -178,9 +188,9 @@ const assertContiguousBlocks = (
 
 const assertRangeFenceUnchanged = (before: readonly CanonicalRpcBlock[], after: readonly CanonicalRpcBlock[]): void => {
   if (before.length !== after.length) throw new Error('J_RECEIPT_RANGE_REORG:LENGTH');
-  for (let index = 0; index < before.length; index += 1) {
-    const beforeBlock = before[index]!;
-    const afterBlock = after[index]!;
+  for (const [index, beforeBlock] of before.entries()) {
+    const afterBlock = after[index];
+    if (!afterBlock) throw new Error('J_RECEIPT_RANGE_REORG:LENGTH');
     const expected = canonicalHeader(beforeBlock);
     const actual = canonicalHeader(afterBlock);
     if (
@@ -230,8 +240,7 @@ const validateReceiptSet = async (
         throw new Error(`J_RECEIPT_BLOCK_NUMBER_MISMATCH:${transactionHash}`);
       }
       if (!Array.isArray(receipt.logs)) throw new Error(`J_RECEIPT_LOGS_INVALID:${transactionHash}`);
-      for (let logIndex = 0; logIndex < receipt.logs.length; logIndex += 1) {
-        const log = receipt.logs[logIndex]!;
+      for (const [logIndex, log] of receipt.logs.entries()) {
         if (normalizeReceiptHash(log.blockHash, 'LOG_BLOCK_HASH') !== blockHash) {
           throw new Error(`J_RECEIPT_LOG_BLOCK_HASH_MISMATCH:${transactionHash}:${logIndex}`);
         }
@@ -338,8 +347,7 @@ const collectWatchedLogs = (
   for (const receipt of receipts) {
     const transactionHash = normalizeReceiptHash(receipt.transactionHash, 'RECEIPT_TRANSACTION_HASH');
     const transactionIndex = Number(parseReceiptQuantity(receipt.transactionIndex, 'TRANSACTION_INDEX'));
-    for (let receiptLogIndex = 0; receiptLogIndex < receipt.logs.length; receiptLogIndex += 1) {
-      const log = receipt.logs[receiptLogIndex]!;
+    for (const [receiptLogIndex, log] of receipt.logs.entries()) {
       const canonicalLogIndex = logIndex;
       logIndex += 1;
       if (!addresses.has(ethers.getAddress(log.address).toLowerCase())) continue;
@@ -457,8 +465,10 @@ export const readAuthenticatedReceiptRange = async (
     );
     assertRangeFenceUnchanged([tipBlock], fenceTip);
   }
+  const rangeAnchor = rangeBlocks[0];
+  if (!rangeAnchor) throw new Error('J_RECEIPT_EMPTY_RANGE');
   return {
-    anchor: canonicalHeader(rangeBlocks[0]!),
+    anchor: canonicalHeader(rangeAnchor),
     headers: blocks.map(canonicalHeader),
     tipStateRoot: tipBlock.stateRoot,
     logs,
