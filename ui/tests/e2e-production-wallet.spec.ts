@@ -25,6 +25,23 @@ const entityIdentity = async (page: Page): Promise<string> => {
   return title.split(' ')[0]!;
 };
 
+test('wallet entry and shell controls fit narrow screens', { tag: '@functional' }, async ({ page }) => {
+  await page.goto('./');
+  await expect(page.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online', WAIT);
+  for (const width of [320, 390, 430, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(page.getByRole('button', { name: /Restore a wallet/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Connect a remote runtime' })).toBeVisible();
+    const bounds = await page.locator('.gate-sheet').evaluate(element => {
+      const { left, right } = element.getBoundingClientRect();
+      return { left, right, pageWidth: document.documentElement.scrollWidth };
+    });
+    expect(bounds.left).toBeGreaterThanOrEqual(0);
+    expect(bounds.right).toBeLessThanOrEqual(width);
+    expect(bounds.pageWidth).toBeLessThanOrEqual(width);
+  }
+});
+
 // These assertions use only the rendered wallet and its HTTP faucet responses.
 // Token balances are exact at the UI's displayed two-decimal precision.
 // One sovereign wallet session runs the main functions in order; a failed

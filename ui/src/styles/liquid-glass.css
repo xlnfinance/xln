@@ -313,6 +313,8 @@
 
 .gate-shell-foot {
 	display: flex;
+	flex-wrap: wrap;
+	width: 100%;
 	align-items: center;
 	justify-content: space-between;
 	gap: 10px;
@@ -710,6 +712,10 @@ select.wallet-asset-select {
 }
 
 @media (max-width: 560px) {
+	.gate-shell-foot {
+		justify-content: center;
+	}
+
 	.gate-sheet {
 		padding: 28px 20px 22px;
 		border-radius: 26px;
