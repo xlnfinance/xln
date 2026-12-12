@@ -22,6 +22,13 @@ type ExternalRuntimeConsumer = {
 };
 
 const EXTERNAL_RUNTIME_CONSUMERS: Readonly<Record<string, readonly ExternalRuntimeConsumer[]>> = {
+  'core/node/api/payments/command.ts': [{
+    consumer: 'ui/src/runtime/financial/payments.ts',
+    specifier: '@xln/core/node/api/payments/command',
+  }, {
+    consumer: 'frontend/src/lib/components/Entity/payments/runtime/payment-route-quote.ts',
+    specifier: '@xln/core/node/api/payments/command',
+  }],
   'core/books/lend/state.ts': [{
     consumer: 'ui/src/runtime/financial/lending.ts',
     specifier: '@xln/core/books/lend/state',

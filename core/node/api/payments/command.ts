@@ -1,7 +1,7 @@
 import type { PaymentDeliveryMode } from '../../../types/finance/payment';
 import type { RuntimeInput } from '../../../runtime/types';
 
-export type PaymentRouteQuoteHop = {
+type PaymentRouteQuoteHop = {
   from: string;
   to: string;
   fee: bigint;
