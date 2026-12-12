@@ -4,6 +4,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
+use xln_rscore_protocol::hex_util::decode_canonical_hex_array;
 
 pub const HTLC_OPAQUE_CIPHERTEXT_VERSION: &str = "xln:htlc-opaque:aes-gcm";
 const EPHEMERAL_PUBLIC_KEY_BYTES: usize = 32;
@@ -47,22 +48,8 @@ pub struct HtlcHashlock {
 
 impl HtlcHashlock {
     pub fn parse(value: &str) -> Result<Self, HtlcBoundaryError> {
-        let Some(hex) = value.strip_prefix("0x") else {
-            return Err(HtlcBoundaryError::InvalidHashlock(value.into()));
-        };
-        if hex.len() != 64 || !hex.bytes().all(is_lower_hex) {
-            return Err(HtlcBoundaryError::InvalidHashlock(value.into()));
-        }
-        let mut bytes = [0_u8; 32];
-        for (index, pair) in hex.as_bytes().chunks_exact(2).enumerate() {
-            let Some(high) = hex_nibble(pair[0]) else {
-                return Err(HtlcBoundaryError::InvalidHashlock(value.into()));
-            };
-            let Some(low) = hex_nibble(pair[1]) else {
-                return Err(HtlcBoundaryError::InvalidHashlock(value.into()));
-            };
-            bytes[index] = (high << 4) | low;
-        }
+        let bytes = decode_canonical_hex_array::<32>(value)
+            .ok_or_else(|| HtlcBoundaryError::InvalidHashlock(value.into()))?;
         Ok(Self {
             text: value.into(),
             bytes,
@@ -146,18 +133,6 @@ fn validate_packed_size(packed: &[u8]) -> Result<(), HtlcBoundaryError> {
         return Err(HtlcBoundaryError::InvalidEnvelopeSize);
     }
     Ok(())
-}
-
-fn is_lower_hex(value: u8) -> bool {
-    value.is_ascii_digit() || (b'a'..=b'f').contains(&value)
-}
-
-fn hex_nibble(value: u8) -> Option<u8> {
-    match value {
-        b'0'..=b'9' => Some(value - b'0'),
-        b'a'..=b'f' => Some(value - b'a' + 10),
-        _ => None,
-    }
 }
 
 pub(crate) fn hex_32(bytes: &[u8; 32]) -> String {

@@ -4,6 +4,7 @@
 
 mod consensus_msgpack;
 mod flat;
+pub mod hex_util;
 pub mod msgpack_wire;
 mod persistent;
 #[path = "persistent/node.rs"]

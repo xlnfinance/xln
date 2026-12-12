@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use num_bigint::BigInt;
 use sha3::{Digest, Keccak256};
+use xln_rscore_protocol::hex_util::hex_nibble_ascii;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, encode_account_state_value};
 
 use crate::tx::apply_types::MutationDecision;
@@ -659,13 +660,19 @@ fn commit_hanko(
             .iter()
             .map(|fg| -> Result<CanonicalValue, String> {
                 Ok(CanonicalValue::Object(vec![
-                    ("leftIsDebtor".into(), CanonicalValue::Bool(fg.left_is_debtor)),
+                    (
+                        "leftIsDebtor".into(),
+                        CanonicalValue::Bool(fg.left_is_debtor),
+                    ),
                     (
                         "tokenId".into(),
                         CanonicalValue::Number(CanonicalNumber::from_u16(fg.token_id.get())),
                     ),
                     ("debtIndex".into(), number(fg.debt_index)?),
-                    ("createdSeq".into(), CanonicalValue::BigInt(fg.created_seq.clone())),
+                    (
+                        "createdSeq".into(),
+                        CanonicalValue::BigInt(fg.created_seq.clone()),
+                    ),
                 ]))
             })
             .collect::<Result<_, _>>()?,
@@ -801,16 +808,15 @@ fn decode_hex_bytes(value: &str) -> Result<Vec<u8>, String> {
     let body = value
         .strip_prefix("0x")
         .ok_or("SETTLEMENT_HANKO_HEX_INVALID")?;
-    if body.is_empty() || body.len() % 2 != 0 || !body.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
+    if body.is_empty() || body.len() % 2 != 0 {
         return Err("SETTLEMENT_HANKO_HEX_INVALID".into());
     }
     body.as_bytes()
         .chunks_exact(2)
         .map(|pair| {
-            let text = std::str::from_utf8(pair)
-                .map_err(|_| "SETTLEMENT_HANKO_HEX_INVALID".to_string())?;
-            u8::from_str_radix(text, 16).map_err(|_| "SETTLEMENT_HANKO_HEX_INVALID".to_string())
+            let high = hex_nibble_ascii(pair[0]).ok_or("SETTLEMENT_HANKO_HEX_INVALID")?;
+            let low = hex_nibble_ascii(pair[1]).ok_or("SETTLEMENT_HANKO_HEX_INVALID")?;
+            Ok((high << 4) | low)
         })
         .collect()
 }
@@ -1566,7 +1572,11 @@ fn compile_ops(ops: &[CanonicalValue], proposer_is_left: bool) -> Result<Compile
                 CanonicalValue::BigInt(v) if v >= &BigInt::from(1) && v <= &uint192_max => {
                     v.clone()
                 }
-                _ => return Err(format!("SETTLEMENT_FORGIVENESS_CREATED_SEQ_INVALID:op={index}")),
+                _ => {
+                    return Err(format!(
+                        "SETTLEMENT_FORGIVENESS_CREATED_SEQ_INVALID:op={index}"
+                    ));
+                }
             };
             if !forgiven.insert((left_is_debtor, token, debt_index)) {
                 return Err(format!(

@@ -18,6 +18,7 @@ use xln_rscore_engine::{
     JEventMetadata, JurisdictionEvent, LendingTermId, OpaqueHtlcCiphertext, RebalanceRefundReason,
     TokenId, WatchSeed,
 };
+use xln_rscore_protocol::hex_util::hex_nibble_ascii as hex_nibble;
 
 use super::tagged_json::canonical_value_from_tagged_json;
 
@@ -210,15 +211,6 @@ fn tagged_bigint(
         &format!("{path}.value"),
     )?;
     decimal_bigint(&decimal, operation_index, path)
-}
-
-fn hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
 }
 
 fn fixed_hex<const N: usize>(

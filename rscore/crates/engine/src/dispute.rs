@@ -20,6 +20,7 @@ use crate::error::StateError;
 use crate::state::AccountReplica;
 use crate::state::identity::Side;
 use xln_rscore_protocol::CanonicalValue;
+use xln_rscore_protocol::hex_util::decode_canonical_hex_array;
 
 const JS_MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
 
@@ -180,26 +181,8 @@ fn canonical_hex32(value: &CanonicalValue, field: &'static str) -> Result<[u8; 3
     let CanonicalValue::String(value) = value else {
         return Err(StateError::DisputeProof(format!("pull:{field}")));
     };
-    let payload = value
-        .strip_prefix("0x")
-        .filter(|payload| payload.len() == 64)
-        .ok_or_else(|| StateError::DisputeProof(format!("pull:{field}")))?;
-    let mut bytes = [0_u8; 32];
-    for (index, pair) in payload.as_bytes().chunks_exact(2).enumerate() {
-        let nibble = |byte: u8| -> Option<u8> {
-            match byte {
-                b'0'..=b'9' => Some(byte - b'0'),
-                b'a'..=b'f' => Some(byte - b'a' + 10),
-                _ => None,
-            }
-        };
-        let high =
-            nibble(pair[0]).ok_or_else(|| StateError::DisputeProof(format!("pull:{field}")))?;
-        let low =
-            nibble(pair[1]).ok_or_else(|| StateError::DisputeProof(format!("pull:{field}")))?;
-        bytes[index] = (high << 4) | low;
-    }
-    Ok(bytes)
+    decode_canonical_hex_array::<32>(value)
+        .ok_or_else(|| StateError::DisputeProof(format!("pull:{field}")))
 }
 
 fn pull_target_role(value: &CanonicalValue) -> Result<bool, StateError> {

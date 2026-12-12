@@ -3,22 +3,10 @@
 
 use num_bigint::{BigInt, Sign};
 
+use crate::hex_util::hex_nibble;
+
 const HEX_BYTES_EXTENSION: u8 = 0x48;
 const HEX_BYTES_MIN_LENGTH: usize = 16;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MsgPackWireError {
-    LengthOutOfRange(&'static str, usize),
-    BigIntOutOfRange,
-}
-
-fn hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        _ => None,
-    }
-}
 
 fn canonical_hex_payload(value: &str) -> Option<&[u8]> {
     let payload = value.as_bytes().strip_prefix(b"0x")?;
@@ -29,6 +17,12 @@ fn canonical_hex_payload(value: &str) -> Option<&[u8]> {
         .iter()
         .all(|byte| hex_nibble(*byte).is_some())
         .then_some(payload)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MsgPackWireError {
+    LengthOutOfRange(&'static str, usize),
+    BigIntOutOfRange,
 }
 
 #[derive(Default)]

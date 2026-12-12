@@ -9,6 +9,7 @@ use num_bigint::BigInt;
 use serde_json::{Map, Number, Value, json};
 use thiserror::Error;
 use xln_rscore_protocol::CanonicalValue;
+use xln_rscore_protocol::hex_util::is_canonical_hex as canonical_hex;
 
 use crate::{TaggedJsonError, canonical_value_from_tagged_json, restore::MigrationOrigin};
 
@@ -754,12 +755,7 @@ fn validate_j_replicas(value: &Value) -> Result<(), RuntimeDurableEnvelopeError>
             exact_fields(
                 contracts,
                 &[],
-                &[
-                    "depository",
-                    "entityRegistry",
-                    "account",
-                    "clauseEvaluator",
-                ],
+                &["depository", "entityRegistry", "account", "clauseEvaluator"],
                 "jReplica.contracts",
             )?;
             if !contracts.values().all(Value::is_string) {
@@ -953,14 +949,6 @@ fn object<'a>(
     value
         .as_object()
         .ok_or(RuntimeDurableEnvelopeError::Object(path))
-}
-
-fn canonical_hex(value: &str, bytes: usize) -> bool {
-    value.len() == 2 + bytes * 2
-        && value.starts_with("0x")
-        && value[2..]
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 #[derive(Debug, Error)]

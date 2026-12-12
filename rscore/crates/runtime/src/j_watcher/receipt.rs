@@ -5,6 +5,7 @@ use num_bigint::BigUint;
 use rlp::RlpStream;
 use serde_json::Value;
 use triehash::ordered_trie_root;
+use xln_rscore_protocol::hex_util::hex_nibble_ascii as hex_nibble;
 
 use super::types::{JWatcherError, MAX_SAFE_INTEGER, RpcBlock, RpcLog, RpcReceipt};
 
@@ -63,15 +64,6 @@ pub(crate) fn parse_hex(
             Ok((high << 4) | low)
         })
         .collect()
-}
-
-fn hex_nibble(value: u8) -> Option<u8> {
-    match value {
-        b'0'..=b'9' => Some(value - b'0'),
-        b'a'..=b'f' => Some(value - b'a' + 10),
-        b'A'..=b'F' => Some(value - b'A' + 10),
-        _ => None,
-    }
 }
 
 pub(crate) fn fixed_hex<const N: usize>(
