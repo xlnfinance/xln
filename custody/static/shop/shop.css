@@ -182,6 +182,7 @@ dialog::backdrop { background: #29160670; backdrop-filter: blur(4px); }
 .underlined:hover { color: var(--orange); }
 code { display: block; overflow-wrap: anywhere; user-select: all; font-size: 12px; }
 #invoice { text-align: left; margin-top: 14px; padding: 12px; background: var(--ground); border-radius: 9px; }
+#expired-order .reference, #discard-order { margin-top: 16px; }
 #retry-payment, #new-order { margin-top: 20px; }
 .receipt-title { font-size: 27px; margin: 20px 0; }
 .receipt-item { padding: 17px 0; border-block: 1.5px dashed var(--line); text-align: left; }

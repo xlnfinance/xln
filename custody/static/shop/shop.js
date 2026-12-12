@@ -42,7 +42,7 @@ async function request(path, body) {
 
 function remember() {
   try {
-    if (draft?.id && order?.status === 'pending') sessionStorage.setItem(storageKey, JSON.stringify(draft));
+    if (draft?.id && order?.status !== 'paid') sessionStorage.setItem(storageKey, JSON.stringify(draft));
     else sessionStorage.removeItem(storageKey);
   } catch { /* The open tab can still complete checkout without storage. */ }
 }
@@ -74,6 +74,9 @@ function renderBasket() {
   if (order?.status === 'paid') {
     text('checkout', 'View receipt');
     text('pay-note', 'Your test payment was received.');
+  } else if (order?.status === 'expired') {
+    text('checkout', 'Check expired order');
+    text('pay-note', 'Already paid? Check this order before starting another.');
   } else if (locked) {
     text('checkout', 'Continue payment');
     text('pay-note', 'You already have an invoice for this order.');
@@ -131,6 +134,7 @@ function displayOrder(previous) {
   const total = price(order.amount);
   show('payment', order.status !== 'paid');
   show('receipt', order.status === 'paid');
+  show('expired-order', order.status === 'expired');
   if (order.status === 'paid') {
     setStatus('paid', 'Paid');
     text('receipt-item', description);
@@ -145,8 +149,7 @@ function displayOrder(previous) {
   if (order.status === 'expired') {
     setStatus('expired', 'Invoice expired');
     show('instructions', false);
-    text('retry-payment', 'Create a new invoice');
-    show('retry-payment', true);
+    text('expired-id', order.id);
     return;
   }
   const url = new URL(order.walletUrl, location.href);
@@ -161,7 +164,7 @@ function displayOrder(previous) {
 }
 
 async function syncOrder() {
-  if (!draft || busy || (order && order.status !== 'pending')) return;
+  if (!draft || busy || order?.status === 'paid') return;
   busy = true;
   clearTimeout(poll);
   if (!order) setStatus('loading', draft.id ? 'Checking payment…' : 'Creating invoice…');
@@ -198,9 +201,11 @@ async function syncOrder() {
     }
   } finally {
     busy = false;
-    if (draft?.id && (!order || order.status === 'pending')) {
-      poll = setTimeout(syncOrder, document.hidden ? 4000 : 1300);
-    } else if (!dialog.open && (!draft?.id || order?.status === 'expired')) clearOrder();
+    if (draft?.id && order?.status !== 'paid') {
+      // A payment sent before expiry may commit while the journal is catching up.
+      const delay = order?.status === 'expired' ? 8000 : document.hidden ? 4000 : 1300;
+      poll = setTimeout(syncOrder, delay);
+    } else if (!dialog.open && !draft?.id) clearOrder();
   }
 }
 
@@ -210,7 +215,7 @@ function clearOrder() {
   draft = null;
   order = null;
   remember();
-  for (const id of ['payment', 'receipt', 'retry-payment', 'checkout-error']) show(id, false);
+  for (const id of ['payment', 'receipt', 'expired-order', 'retry-payment', 'checkout-error']) show(id, false);
   renderBasket();
 }
 
@@ -225,9 +230,13 @@ $('minus').onclick = () => { quantity = Math.max(1, quantity - 1); renderBasket(
 $('plus').onclick = () => { quantity = Math.min(maximum, quantity + 1); renderBasket(); };
 $('checkout').onclick = checkout;
 $('retry-payment').onclick = () => {
-  if (order?.status === 'expired') clearOrder();
   show('checkout-error', false);
   checkout();
+};
+$('discard-order').onclick = () => {
+  if (busy || order?.status !== 'expired') return;
+  clearOrder();
+  dialog.close();
 };
 $('new-order').onclick = () => {
   quantity = 1;
@@ -236,7 +245,7 @@ $('new-order').onclick = () => {
 };
 $('close').onclick = () => dialog.close();
 dialog.onclose = () => {
-  if (!busy && (!draft?.id || order?.status === 'expired')) clearOrder();
+  if (!busy && !draft?.id) clearOrder();
 };
 $('show-invoice').onclick = () => revealInvoice($('invoice').hidden);
 $('copy-invoice').onclick = async () => {

@@ -11,6 +11,7 @@ const total = '4.00 USDC';
 async function capture(page: Page, name: string, fullPage = false) {
   await page.evaluate(async () => {
     await document.fonts.ready;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     await Promise.all(
       Array.from(document.images)
         .filter(img => img.currentSrc && img.clientWidth)
@@ -149,6 +150,8 @@ export async function payShop(walletPage: Page, custodyPage: Page, custodyBaseUr
     await shop.setViewportSize(desktop);
     await shop.goto(new URL('/shop/', custodyBaseUrl).href, { waitUntil: 'domcontentloaded' });
     const { order, payload } = await orderTwoLattes(shop);
+    const draft = await shop.evaluate(() => sessionStorage.getItem('daybreak.pending'));
+    expect(draft).toBeTruthy();
     await authorizePayment(walletPage, order, payload, custody.entityId);
     await shop.bringToFront();
     await expect(shop.locator('#payment-status')).toHaveAttribute('data-status', 'paid', { timeout: 45_000 });
@@ -166,6 +169,17 @@ export async function payShop(walletPage: Page, custodyPage: Page, custodyBaseUr
     const receipt = await shop.request.get(new URL('/api/shop/orders?id=' + order.id, custodyBaseUrl).href);
     expect(receipt.ok()).toBe(true);
     expect(await receipt.json()).toMatchObject({ ...order, status: 'paid' });
+    // Restore the original checkout with an out-of-date response once. The
+    // next poll must discover the real committed receipt without a new POST.
+    await shop.evaluate(saved => sessionStorage.setItem('daybreak.pending', saved), draft!);
+    const lookup = '**/api/shop/orders?id=' + order.id;
+    await shop.route(lookup, route => route.fulfill({ json: { ...order, status: 'expired' } }), { times: 1 });
+    await shop.reload({ waitUntil: 'domcontentloaded' });
+    await expect(shop.locator('#expired-id')).toHaveText(order.id);
+    await expect(shop.locator('#instructions')).toBeHidden();
+    await expect(shop.locator('#retry-payment')).toBeHidden();
+    await expect(shop.locator('#receipt-id')).toHaveText(order.id, { timeout: 15000 });
+    await expect(shop.locator('#payment-status')).toHaveAttribute('data-status', 'paid');
     expect(created).toBe(1);
   } finally {
     await shop.close();
