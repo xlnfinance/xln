@@ -2,6 +2,7 @@
 
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use crate::storage::native::{
@@ -336,14 +337,6 @@ fn number_u64(value: &CanonicalValue) -> Option<u64> {
         CanonicalValue::Number(value) => value.as_str().parse().ok(),
         _ => None,
     }
-}
-
-fn hex(bytes: &[u8; 32]) -> String {
-    bytes.iter().fold(String::from("0x"), |mut text, byte| {
-        use std::fmt::Write as _;
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
 }
 
 #[derive(Debug, Error)]

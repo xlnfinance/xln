@@ -5,6 +5,8 @@ use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 use xln_rscore_entity_kernel::{CertifiedEntityFrameLink, EntityFrame, EntityFrameEvent, HashType};
 
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
+
 use crate::{RuntimeApplyResult, RuntimeEntityKey, StorageReplicaMetaEntry};
 
 use super::EntityOutputEncodingError;
@@ -432,14 +434,6 @@ fn normalize_hex(value: &str, bytes: usize) -> Option<String> {
     let body = normalized.strip_prefix("0x")?;
     (body.len() == bytes * 2 && body.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .then_some(normalized)
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::from("0x"), |mut value, byte| {
-        use std::fmt::Write as _;
-        let _ = write!(value, "{byte:02x}");
-        value
-    })
 }
 
 fn object<const N: usize>(entries: [(&str, Value); N]) -> Value {

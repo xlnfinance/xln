@@ -2,6 +2,7 @@
 
 use thiserror::Error;
 use xln_rscore_crypto::hmac::{HmacSha256, hmac};
+use xln_rscore_protocol::hex_util::encode_hex_lower as hex;
 
 const DOMAIN: &str = "xln:mesh-child-seed:v1";
 
@@ -11,16 +12,6 @@ pub enum MeshSeedError {
     MissingRoot,
     #[error("XLN_MESH_CHILD_SEED_PURPOSE_MISSING")]
     MissingPurpose,
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len().saturating_mul(2));
-    for byte in bytes {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
 }
 
 pub fn derive_mesh_child_seed(root_seed: &str, purpose: &str) -> Result<String, MeshSeedError> {

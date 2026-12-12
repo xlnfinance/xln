@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Number, Value};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use xln_rscore_protocol::{
     PersistentNodeRecord, PersistentRadixMap, encode_canonical_consensus_bytes,
     encode_raw_text_key, pack_path16,
@@ -29,17 +30,6 @@ pub enum EntityTreeRestoreError {
 
 fn invalid(detail: impl Into<String>) -> EntityTreeRestoreError {
     EntityTreeRestoreError::Invalid(detail.into())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len().saturating_mul(2).saturating_add(2));
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
 }
 
 fn branch_value<V: Clone>(record: &PersistentNodeRecord<V>) -> Option<Value> {

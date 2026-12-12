@@ -1,4 +1,27 @@
-//! Shared canonical lowercase and ASCII hex parsing helpers.
+//! Shared canonical lowercase and ASCII hex parsing and encoding helpers.
+
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
+#[inline]
+fn write_hex_lower(out: &mut String, bytes: &[u8]) {
+    for &byte in bytes {
+        out.push(char::from(HEX_LOWER[usize::from(byte >> 4)]));
+        out.push(char::from(HEX_LOWER[usize::from(byte & 0x0f)]));
+    }
+}
+
+pub fn encode_hex_lower(bytes: &[u8]) -> String {
+    let mut output = String::with_capacity(bytes.len().saturating_mul(2));
+    write_hex_lower(&mut output, bytes);
+    output
+}
+
+pub fn encode_hex_prefixed(bytes: &[u8]) -> String {
+    let mut output = String::with_capacity(bytes.len().saturating_mul(2).saturating_add(2));
+    output.push_str("0x");
+    write_hex_lower(&mut output, bytes);
+    output
+}
 
 #[inline]
 pub fn hex_nibble(byte: u8) -> Option<u8> {
@@ -55,5 +78,9 @@ mod tests {
         assert_eq!(decode_canonical_hex_array::<2>("0x01EF"), None);
         assert_eq!(decode_canonical_hex_array::<2>("01ef"), None);
         assert_eq!(hex_nibble_ascii(b'F'), Some(15));
+        assert_eq!(encode_hex_lower(&[]), "");
+        assert_eq!(encode_hex_prefixed(&[]), "0x");
+        assert_eq!(encode_hex_lower(&[0x00, 0x0a, 0xff]), "000aff");
+        assert_eq!(encode_hex_prefixed(&[0x00, 0x0a, 0xff]), "0x000aff");
     }
 }

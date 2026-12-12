@@ -6,6 +6,7 @@ use num_bigint::{BigInt, Sign};
 use serde_json::{Map, Number, Value};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use xln_rscore_protocol::{
     CanonicalNumber, CanonicalValue, PersistentNodeRecord, PersistentRadixMap,
     encode_canonical_consensus_bytes, pack_path16,
@@ -806,17 +807,6 @@ fn object<const N: usize>(rows: [(&str, Value); N]) -> Value {
     Value::Object(Map::from_iter(
         rows.into_iter().map(|(key, value)| (key.into(), value)),
     ))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len() * 2 + 2);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
 }
 
 #[derive(Debug, Error)]

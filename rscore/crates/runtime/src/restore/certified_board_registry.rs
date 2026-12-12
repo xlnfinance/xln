@@ -8,6 +8,7 @@ use thiserror::Error;
 use xln_rscore_entity_kernel::{
     CertifiedBoardRecord as EntityCertifiedBoardRecord, CertifiedBoardSource,
 };
+use xln_rscore_protocol::hex_util::encode_hex_lower as hex;
 
 use crate::{StorageMessagePackError, decode_storage_payload};
 
@@ -488,16 +489,6 @@ pub fn hydrate_certified_board_state(
         return Err(invalid(format!("NODE_ORPHAN:{}", hex(orphan))));
     }
     Ok(walker.records)
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
 }
 
 #[cfg(test)]

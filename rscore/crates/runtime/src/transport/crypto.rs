@@ -7,6 +7,8 @@ use sha2::{Digest as _, Sha256};
 use sha3::Keccak256;
 use x25519_dalek::{PublicKey, StaticSecret};
 
+pub(super) use xln_rscore_protocol::hex_util::encode_hex_lower as hex_lower;
+
 use super::RuntimeTransportError;
 use super::msgpack::encode_framed;
 
@@ -256,16 +258,6 @@ fn decode_hex<const N: usize>(value: &str) -> Result<[u8; N], RuntimeTransportEr
     let mut output = [0_u8; N];
     hex::decode_to_slice(body, &mut output).map_err(|_| RuntimeTransportError::Crypto("hex"))?;
     Ok(output)
-}
-
-pub(super) fn hex_lower(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
 }
 
 #[cfg(test)]

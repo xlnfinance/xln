@@ -10,6 +10,7 @@ use xln_rscore_entity_kernel::{
     BookPricePageEntrySnapshot, BookPricePageSnapshot, BookStateSnapshot,
     OrderbookConsensusMetadata, OrderbookStateSnapshot,
 };
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use xln_rscore_protocol::{PersistentNodeRecord, PersistentRadixMap, pack_path16};
 
 use crate::{StorageMessagePackError, decode_storage_payload};
@@ -283,15 +284,6 @@ fn page_digest(page: &BookPricePageSnapshot) -> Result<[u8; 32], OrderbookGraphR
         framed(&mut encoded, &unsigned_bytes(&BigInt::from(entry.seq))?)?;
     }
     Ok(Sha256::digest(encoded).into())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    let mut output = String::with_capacity(bytes.len().saturating_mul(2).saturating_add(2));
-    output.push_str("0x");
-    for byte in bytes {
-        output.push_str(&format!("{byte:02x}"));
-    }
-    output
 }
 
 fn branch_value<V: Clone>(record: &PersistentNodeRecord<V>) -> Option<Value> {

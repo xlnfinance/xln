@@ -277,12 +277,9 @@ pub(crate) enum RuntimeMachineProjectionError {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use xln_rscore_protocol::hex_util::encode_hex_lower as hex;
 
     use super::*;
-
-    fn hex(bytes: &[u8]) -> String {
-        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-    }
 
     #[test]
     fn path_keyed_graph_round_trips_through_the_restore_oracle() {

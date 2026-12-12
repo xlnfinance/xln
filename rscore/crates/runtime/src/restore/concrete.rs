@@ -14,6 +14,7 @@ use xln_rscore_entity_kernel::{
     compute_entity_consensus_root, compute_entity_owned_sections,
     project_entity_consensus_sections, restore_entity_state,
 };
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 use crate::{
     RuntimeDurableEnvelope, RuntimeEntityKey, RuntimeInput, RuntimeLimits, RuntimeMachineError,
@@ -135,17 +136,6 @@ pub enum ConcreteRestoreError {
     EntityManifest(String),
     #[error(transparent)]
     Envelope(#[from] crate::RuntimeDurableEnvelopeError),
-}
-
-fn hex(value: &[u8; 32]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(66);
-    output.push_str("0x");
-    for byte in value {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
 }
 
 fn parse_hex(value: &str) -> Result<[u8; 32], ConcreteRestoreError> {

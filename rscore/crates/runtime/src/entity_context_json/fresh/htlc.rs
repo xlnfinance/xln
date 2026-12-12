@@ -14,17 +14,10 @@ use xln_rscore_entity_kernel::{
     PreparedHtlcEntry, decrypt_htlc_materialize_inputs, materialize_decrypted_htlc_entries,
     required_htlc_account_tokens,
 };
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use super::{EntityInfraMaterializeRequest, FreshEntityContextError, InboundHtlcInfrastructure};
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::from("0x"), |mut output, byte| {
-        let _ = write!(output, "{byte:02x}");
-        output
-    })
-}
 
 fn account_id(value: &str) -> Result<AccountId, FreshEntityContextError> {
     let payload = value

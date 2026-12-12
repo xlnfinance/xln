@@ -11,6 +11,7 @@ use rusty_leveldb::{DB, LdbIterator, Options};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
+use xln_rscore_protocol::hex_util::encode_hex_lower as hex;
 
 use crate::restore::{
     ConcreteCheckpointSource, ConcreteRestoreSourceError, ConcreteWalSource, VerifiedEntityContext,
@@ -1138,16 +1139,6 @@ fn verify_digest(bytes: &[u8], expected: &str) -> Result<(), RuntimeLevelDbError
             actual,
         })
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 use num_bigint::{BigInt, BigUint, Sign};
 use xln_rscore_engine::{AccountSettledEvent, EntityId, JEventMetadata, TokenId};
+pub(crate) use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 use super::receipt::fixed_hex;
 use super::types::{ACCOUNT_SETTLED_TOPIC, JWatcherError, MAX_SAFE_INTEGER, RpcLog};
@@ -561,17 +562,6 @@ fn add(left: usize, right: usize, field: &'static str) -> Result<usize, JWatcher
 fn mul(left: usize, right: usize) -> Result<usize, JWatcherError> {
     left.checked_mul(right)
         .ok_or(JWatcherError::AccountSettledAbi("lengthOverflow"))
-}
-
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut value = String::with_capacity(bytes.len() * 2 + 2);
-    value.push_str("0x");
-    for byte in bytes {
-        value.push(DIGITS[usize::from(byte >> 4)] as char);
-        value.push(DIGITS[usize::from(byte & 15)] as char);
-    }
-    value
 }
 
 /// Contract Uint512 uses a high word followed by a low word; event state remains BigInt.

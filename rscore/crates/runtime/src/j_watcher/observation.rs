@@ -9,6 +9,7 @@ use xln_rscore_engine::{
 use xln_rscore_entity_kernel::{
     FinalizedJEventBatch, canonical_j_event_blocks, project_finalized_j_event_batch,
 };
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 use crate::tagged_json_from_canonical_value;
 
@@ -33,9 +34,6 @@ fn invalid(code: impl Into<String>) -> JWatcherError {
     JWatcherError::Observation(code.into())
 }
 
-fn hex(bytes: &[u8]) -> String {
-    format!("0x{}", hex::encode(bytes))
-}
 fn tuple(values: Vec<AbiValue>) -> AbiValue {
     AbiValue::Tuple(BodyTuple::from_vec(values))
 }

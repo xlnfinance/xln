@@ -4,7 +4,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
-use xln_rscore_protocol::hex_util::decode_canonical_hex_array;
+use xln_rscore_protocol::hex_util::{decode_canonical_hex_array, encode_hex_prefixed};
 
 pub const HTLC_OPAQUE_CIPHERTEXT_VERSION: &str = "xln:htlc-opaque:aes-gcm";
 const EPHEMERAL_PUBLIC_KEY_BYTES: usize = 32;
@@ -136,12 +136,5 @@ fn validate_packed_size(packed: &[u8]) -> Result<(), HtlcBoundaryError> {
 }
 
 pub(crate) fn hex_32(bytes: &[u8; 32]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(66);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(char::from(HEX[(byte >> 4) as usize]));
-        output.push(char::from(HEX[(byte & 0x0f) as usize]));
-    }
-    output
+    encode_hex_prefixed(bytes)
 }

@@ -10,6 +10,7 @@ use xln_rscore_batch::{
     AccountsCheckpoint, EncodedAccountCheckpointNodeAddress, EncodedAccountCheckpointTreeChanges,
     EncodedAccountJClaimChanges, encode_account_checkpoint_nodes, encode_account_checkpoint_rows,
 };
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 use crate::checkpoint_node_key::{JClaimPhysicalRow, j_claim_accumulators, project_j_claim_rows};
 use crate::storage::native::{PathNodeChange, PathNodeKey};
@@ -379,17 +380,6 @@ fn j_claim_node_key(owner: [u8; 32], account_id: [u8; 32], row: &JClaimPhysicalR
     key.push(row.side);
     key.extend_from_slice(&row.path);
     key
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len() * 2 + 2);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    output
 }
 
 #[derive(Debug, Error)]

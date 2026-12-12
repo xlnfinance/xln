@@ -13,6 +13,7 @@ use xln_rscore_engine::{
 };
 use xln_rscore_entity_kernel::{EntityOutputError, LocalEntityOutput, LocalEntityOutputTx};
 use xln_rscore_protocol::CanonicalValue;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
@@ -441,17 +442,6 @@ fn safe_number(field: &'static str, value: u64) -> Result<Value, EntityOutputEnc
         return Err(EntityOutputEncodingError::SafeInteger { field, value });
     }
     Ok(Value::Number(Number::from(value)))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len() * 2 + 2);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push(DIGITS[usize::from(byte >> 4)] as char);
-        output.push(DIGITS[usize::from(byte & 0x0f)] as char);
-    }
-    output
 }
 
 #[cfg(test)]

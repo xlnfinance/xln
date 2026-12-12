@@ -9,6 +9,7 @@ use serde_json::{Map, Number, Value, json};
 use sha3::{Digest, Keccak256};
 use thiserror::Error;
 use url::Url;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex32;
 
 use crate::processor::RuntimeDurableEnvelope;
 
@@ -146,10 +147,6 @@ fn digest(value: &str, code: &str) -> Result<[u8; 32], JurisdictionImportError> 
         .map_err(|_| err(format!("{code}_DIGEST")))
 }
 
-fn hex32(value: &[u8; 32]) -> String {
-    format!("0x{}", hex::encode(value))
-}
-
 fn decode_contracts(
     value: &Value,
     code: &str,
@@ -157,12 +154,7 @@ fn decode_contracts(
     let row = object(value, code)?;
     exact(
         row,
-        &[
-            "depository",
-            "entityRegistry",
-            "account",
-            "clauseEvaluator",
-        ],
+        &["depository", "entityRegistry", "account", "clauseEvaluator"],
         &[],
         code,
     )?;

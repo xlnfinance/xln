@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 use thiserror::Error;
+use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
 use crate::storage::native::{
     ValidatedRuntimeFrame, decode_and_validate_runtime_frame, validate_runtime_frame,
@@ -73,15 +74,6 @@ pub enum ConcreteRestoreSourceError {
 
 fn invalid(detail: impl Into<String>) -> ConcreteRestoreSourceError {
     ConcreteRestoreSourceError::Invalid(detail.into())
-}
-
-fn hex(bytes: &[u8; 32]) -> String {
-    let mut output = String::with_capacity(66);
-    output.push_str("0x");
-    for byte in bytes {
-        output.push_str(&format!("{byte:02x}"));
-    }
-    output
 }
 
 impl VerifiedWalFrame {
