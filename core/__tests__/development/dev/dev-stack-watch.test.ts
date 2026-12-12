@@ -14,7 +14,10 @@ test('dev stack starts the mesh once and never reloads durable runtimes from sou
   expect(script).not.toContain('watch-process-tree');
   expect(script).not.toContain('--watch-root');
   expect(script).toContain('bun --no-orphans core/node/orchestrator/orchestrator.ts');
-  expect(script).toContain('bun --no-orphans core/node/watchtower/standalone-server.ts');
+});
+
+test('the loopback dev watchtower starts in Anvil mode without operator configuration', () => {
+  expect(script).toContain('env USE_ANVIL=true bun --no-orphans core/node/watchtower/standalone-server.ts');
 });
 
 test('no dev child process reloads itself on source changes', () => {

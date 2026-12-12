@@ -237,7 +237,7 @@ case "$role" in
         --wallet-url "${DEV_WEB_SCHEME}://localhost:${WEB_PORT}/ui/"
     ;;
   watchtower)
-    run_owned bun --no-orphans core/node/watchtower/standalone-server.ts \
+    run_owned env USE_ANVIL=true bun --no-orphans core/node/watchtower/standalone-server.ts \
       --host 127.0.0.1 \
       --port "$WATCHTOWER_PORT" \
       --db "$XLN_RDB_ROOT/watchtower" \
