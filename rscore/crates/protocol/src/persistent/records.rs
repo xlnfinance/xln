@@ -33,32 +33,14 @@ fn record<V: Clone>(node: &NodeRef<V>) -> PersistentNodeRecord<V> {
     }
 }
 
-fn node_at_path<'a, V>(
-    root: Option<&'a NodeRef<V>>,
-    kind: &str,
-    path: &[u8],
-) -> Option<&'a NodeRef<V>> {
-    let mut node = root;
-    while let Some(current) = node {
-        if node_kind(current) == kind && node_path(current) == path {
-            return Some(current);
-        }
-        let Node::Branch {
-            path: parent,
-            children,
-            ..
-        } = &**current
-        else {
-            return None;
-        };
-        if !path.starts_with(parent) {
-            return None;
-        }
-        node = path
-            .get(parent.len())
-            .and_then(|slot| children[*slot as usize].as_ref());
+fn node_ref<V>(node: &NodeRef<V>) -> PersistentNodeRef {
+    match &**node {
+        Node::Branch { path, .. } => PersistentNodeRef::Branch { path: path.clone() },
+        Node::Leaf { path, key, .. } => PersistentNodeRef::Leaf {
+            path: path.clone(),
+            key: key.clone(),
+        },
     }
-    None
 }
 
 fn collect_records<V: Clone>(node: Option<&NodeRef<V>>, output: &mut Vec<PersistentNodeRecord<V>>) {
@@ -71,49 +53,101 @@ fn collect_records<V: Clone>(node: Option<&NodeRef<V>>, output: &mut Vec<Persist
     }
 }
 
-fn collect_puts<V: Clone>(
-    node: Option<&NodeRef<V>>,
-    previous: Option<&NodeRef<V>>,
-    output: &mut Vec<PersistentNodeRecord<V>>,
-) {
-    let Some(node) = node else { return };
-    let prior = node_at_path(previous, node_kind(node), node_path(node));
-    if prior.is_some_and(|prior| Arc::ptr_eq(prior, node) || node_hash(prior) == node_hash(node)) {
-        return;
-    }
-    output.push(record(node));
+fn collect_del_subtree<V>(node: &NodeRef<V>, output: &mut Vec<PersistentNodeRef>) {
+    output.push(node_ref(node));
     if let Node::Branch { children, .. } = &**node {
         for child in children.iter().flatten() {
-            collect_puts(Some(child), previous, output);
+            collect_del_subtree(child, output);
         }
     }
 }
 
-fn collect_dels<V>(
-    node: Option<&NodeRef<V>>,
+fn diff_subtrees<V: Clone>(
     next: Option<&NodeRef<V>>,
-    output: &mut Vec<PersistentNodeRef>,
+    prev: Option<&NodeRef<V>>,
+    puts: &mut Vec<PersistentNodeRecord<V>>,
+    dels: &mut Vec<PersistentNodeRef>,
 ) {
-    let Some(node) = node else { return };
-    let replacement = node_at_path(next, node_kind(node), node_path(node));
-    if replacement.is_some_and(|next| Arc::ptr_eq(next, node) || node_hash(next) == node_hash(node))
-    {
+    let (Some(next_node), Some(prev_node)) = (next, prev) else {
+        if let Some(next_node) = next {
+            collect_records(Some(next_node), puts);
+        } else if let Some(prev_node) = prev {
+            collect_del_subtree(prev_node, dels);
+        }
+        return;
+    };
+    if Arc::ptr_eq(next_node, prev_node) {
         return;
     }
-    if replacement.is_none() {
-        output.push(match &**node {
-            Node::Branch { path, .. } => PersistentNodeRef::Branch { path: path.clone() },
-            Node::Leaf { path, key, .. } => PersistentNodeRef::Leaf {
-                path: path.clone(),
-                key: key.clone(),
-            },
-        });
-    }
-    if let Node::Branch { children, .. } = &**node {
-        for child in children.iter().flatten() {
-            collect_dels(Some(child), next, output);
+    let next_path = node_path(next_node);
+    let prev_path = node_path(prev_node);
+    if node_kind(next_node) == node_kind(prev_node) && next_path == prev_path {
+        if node_hash(next_node) == node_hash(prev_node) {
+            return;
         }
+        puts.push(record(next_node));
+        if let (
+            Node::Branch {
+                children: next_children,
+                ..
+            },
+            Node::Branch {
+                children: prev_children,
+                ..
+            },
+        ) = (&**next_node, &**prev_node)
+        {
+            for slot in 0..16 {
+                diff_subtrees(
+                    next_children[slot].as_ref(),
+                    prev_children[slot].as_ref(),
+                    puts,
+                    dels,
+                );
+            }
+        }
+        return;
     }
+    if let Node::Branch {
+        path: next_branch_path,
+        children: next_children,
+        ..
+    } = &**next_node
+        && prev_path.starts_with(next_branch_path)
+        && prev_path.len() > next_branch_path.len()
+    {
+        let target_slot = prev_path[next_branch_path.len()] as usize;
+        puts.push(record(next_node));
+        for (slot, child) in next_children.iter().enumerate() {
+            if slot == target_slot {
+                diff_subtrees(child.as_ref(), Some(prev_node), puts, dels);
+            } else {
+                collect_records(child.as_ref(), puts);
+            }
+        }
+        return;
+    }
+    if let Node::Branch {
+        path: prev_branch_path,
+        children: prev_children,
+        ..
+    } = &**prev_node
+        && next_path.starts_with(prev_branch_path)
+        && next_path.len() > prev_branch_path.len()
+    {
+        let target_slot = next_path[prev_branch_path.len()] as usize;
+        dels.push(node_ref(prev_node));
+        for (slot, child) in prev_children.iter().enumerate() {
+            if slot == target_slot {
+                diff_subtrees(Some(next_node), child.as_ref(), puts, dels);
+            } else if let Some(child) = child.as_ref() {
+                collect_del_subtree(child, dels);
+            }
+        }
+        return;
+    }
+    collect_del_subtree(prev_node, dels);
+    collect_records(Some(next_node), puts);
 }
 
 fn record_order<V>(record: &PersistentNodeRecord<V>) -> (&[u8], u8) {
@@ -143,8 +177,12 @@ impl<V: Clone> PersistentRadixMap<V> {
         previous.root_hash();
         let mut puts = Vec::new();
         let mut dels = Vec::new();
-        collect_puts(self.root.as_ref(), previous.root.as_ref(), &mut puts);
-        collect_dels(previous.root.as_ref(), self.root.as_ref(), &mut dels);
+        diff_subtrees(
+            self.root.as_ref(),
+            previous.root.as_ref(),
+            &mut puts,
+            &mut dels,
+        );
         puts.sort_unstable_by(|left, right| record_order(left).cmp(&record_order(right)));
         dels.sort_unstable_by(|left, right| ref_order(left).cmp(&ref_order(right)));
         PersistentNodeChanges { puts, dels }

@@ -59,20 +59,16 @@ struct Counters {
     max_depth: usize,
 }
 
-fn domain(tag: &str) -> Vec<u8> {
-    let length = u16::try_from(tag.len()).expect("static Merkle domain length");
-    let mut encoded = Vec::with_capacity(tag.len() + 2);
-    encoded.extend_from_slice(&length.to_be_bytes());
-    encoded.extend_from_slice(tag.as_bytes());
-    encoded
-}
+const DOMAIN_LEAF_TAG: &[u8] = b"xln.storage.merkle.leaf.v1";
+const DOMAIN_LEAF_LEN: [u8; 2] = (DOMAIN_LEAF_TAG.len() as u16).to_be_bytes();
+const DOMAIN_BRANCH_TAG: &[u8] = b"xln.storage.merkle.branch.v1";
+const DOMAIN_BRANCH_LEN: [u8; 2] = (DOMAIN_BRANCH_TAG.len() as u16).to_be_bytes();
+const DOMAIN_EXTENSION_TAG: &[u8] = b"xln.storage.merkle.extension.v1";
+const DOMAIN_EXTENSION_LEN: [u8; 2] = (DOMAIN_EXTENSION_TAG.len() as u16).to_be_bytes();
 
-fn sha256(parts: &[&[u8]]) -> [u8; 32] {
-    let mut digest = Sha256::new();
-    for part in parts {
-        digest.update(part);
-    }
-    digest.finalize().into()
+fn update_domain(digest: &mut Sha256, len: &[u8; 2], tag: &[u8]) {
+    digest.update(len);
+    digest.update(tag);
 }
 
 pub fn encode_raw_text_key(value: &str) -> Result<Vec<u8>, RadixMerkleError> {
@@ -113,37 +109,71 @@ fn path_slots(key: &[u8]) -> Vec<u8> {
 }
 
 pub fn hash_leaf(key: &[u8], value_digest: &[u8; 32]) -> [u8; 32] {
-    sha256(&[&domain("xln.storage.merkle.leaf.v1"), key, value_digest])
+    let mut digest = Sha256::new();
+    update_domain(&mut digest, &DOMAIN_LEAF_LEN, DOMAIN_LEAF_TAG);
+    digest.update(key);
+    digest.update(value_digest);
+    digest.finalize().into()
 }
 
 pub fn hash_branch16(children: &[(u8, [u8; 32])]) -> Result<[u8; 32], RadixMerkleError> {
     if children.is_empty() {
         return Ok(EMPTY_RADIX_ROOT);
     }
-    let mut ordered = children.to_vec();
-    ordered.sort_unstable_by_key(|(slot, _)| *slot);
-    let mut seen = [false; RADIX as usize];
-    let mut payload = domain("xln.storage.merkle.branch.v1");
-    payload.push(RADIX);
-    for (slot, hash) in ordered {
-        if slot >= RADIX || seen[slot as usize] {
-            return Err(RadixMerkleError::InvalidSlot(slot));
+    let mut slots: [Option<[u8; 32]>; RADIX as usize] = [None; RADIX as usize];
+    let mut min_invalid: Option<u8> = None;
+    for &(slot, hash) in children {
+        if slot >= RADIX || slots[slot as usize].is_some() {
+            min_invalid = Some(min_invalid.map_or(slot, |current| current.min(slot)));
+        } else {
+            slots[slot as usize] = Some(hash);
         }
-        seen[slot as usize] = true;
-        payload.push(slot);
-        payload.extend_from_slice(&hash);
     }
-    Ok(sha256(&[&payload]))
+    if let Some(slot) = min_invalid {
+        return Err(RadixMerkleError::InvalidSlot(slot));
+    }
+    let mut digest = Sha256::new();
+    update_domain(&mut digest, &DOMAIN_BRANCH_LEN, DOMAIN_BRANCH_TAG);
+    digest.update([RADIX]);
+    for (slot, maybe_hash) in slots.iter().enumerate() {
+        if let Some(hash) = maybe_hash {
+            digest.update([slot as u8]);
+            digest.update(hash);
+        }
+    }
+    Ok(digest.finalize().into())
 }
 
 pub fn hash_extension16(path: &[u8], child_hash: &[u8; 32]) -> Result<[u8; 32], RadixMerkleError> {
-    let encoded_path = pack_path16(path)?;
-    Ok(sha256(&[
-        &domain("xln.storage.merkle.extension.v1"),
-        &[RADIX],
-        &encoded_path,
-        child_hash,
-    ]))
+    let length =
+        u16::try_from(path.len()).map_err(|_| RadixMerkleError::PathTooLong(path.len()))?;
+    let mut digest = Sha256::new();
+    update_domain(&mut digest, &DOMAIN_EXTENSION_LEN, DOMAIN_EXTENSION_TAG);
+    digest.update([RADIX]);
+    digest.update(length.to_be_bytes());
+    let mut packed = [0_u8; 64];
+    let mut buffered = 0_usize;
+    for pair in path.chunks(2) {
+        let high = pair[0];
+        if high >= RADIX {
+            return Err(RadixMerkleError::InvalidSlot(high));
+        }
+        let low = pair.get(1).copied().unwrap_or(0);
+        if low >= RADIX {
+            return Err(RadixMerkleError::InvalidSlot(low));
+        }
+        packed[buffered] = (high << 4) | low;
+        buffered += 1;
+        if buffered == packed.len() {
+            digest.update(&packed[..buffered]);
+            buffered = 0;
+        }
+    }
+    if buffered > 0 {
+        digest.update(&packed[..buffered]);
+    }
+    digest.update(child_hash);
+    Ok(digest.finalize().into())
 }
 
 fn common_prefix(items: &[Item], offset: usize, depth: usize) -> usize {

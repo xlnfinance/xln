@@ -3,7 +3,7 @@ use crate::persistent::{
     PersistentRadixShard, PersistentRadixShardCoordinator,
 };
 use crate::{
-    PersistentNodeRecord, PersistentRadixMap, PersistentRadixMutation, SlotWork,
+    PersistentNodeRecord, PersistentNodeRef, PersistentRadixMap, PersistentRadixMutation, SlotWork,
     encode_raw_text_key,
 };
 
@@ -875,5 +875,95 @@ fn empty_key_batch_rejects_before_dispatch_and_preserves_base() {
         assert!(matches!(result, Err(PersistentRadixMapError::EmptyKey)));
         assert_eq!(base.root_hash(), root);
         assert_eq!(base.get(&[0x12]), Some(&digest(1)));
+    }
+}
+
+#[test]
+fn node_changes_since_matches_full_node_records_across_random_mutations() {
+    use std::collections::BTreeMap;
+
+    fn key_for(record: &PersistentNodeRecord<[u8; 32]>) -> (u8, Vec<u8>) {
+        match record {
+            PersistentNodeRecord::Branch { path, .. } => (0, path.clone()),
+            PersistentNodeRecord::Leaf { path, .. } => (1, path.clone()),
+        }
+    }
+
+    fn ref_key(reference: &PersistentNodeRef) -> (u8, Vec<u8>) {
+        match reference {
+            PersistentNodeRef::Branch { path } => (0, path.clone()),
+            PersistentNodeRef::Leaf { path, .. } => (1, path.clone()),
+        }
+    }
+
+    let pool: Vec<Vec<u8>> = (0_u16..24)
+        .map(|i| {
+            let b0 = match i % 4 {
+                0 => 0x12,
+                1 => 0x13,
+                2 => 0xab,
+                _ => 0xac,
+            };
+            vec![b0, (i.wrapping_mul(37) & 0xff) as u8, (i & 0x0f) as u8]
+        })
+        .collect();
+    let mut seed: u64 = 0x517c_c1b7_2722_0a95;
+    let mut next_u64 = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+
+    let mut map = PersistentRadixMap::empty();
+    let mut disk: BTreeMap<(u8, Vec<u8>), PersistentNodeRecord<[u8; 32]>> = BTreeMap::new();
+    let mut live: Vec<Vec<u8>> = Vec::new();
+
+    for step in 0..64_u32 {
+        let prev = map.clone();
+        if step == 48 {
+            for k in live.drain(..) {
+                map = map.removed(&k).expect("drain remove");
+            }
+        } else if !live.is_empty() && (next_u64() % 3 == 0) {
+            let idx = (next_u64() as usize) % live.len();
+            let key = live.remove(idx);
+            map = map.removed(&key).expect("remove existing");
+        } else {
+            let key = pool[(next_u64() as usize) % pool.len()].clone();
+            if !live.contains(&key) {
+                live.push(key.clone());
+            }
+            let val_byte = if step % 9 == 0 {
+                0xfe
+            } else {
+                (next_u64() & 0xff) as u8
+            };
+            map = map
+                .updated(key, digest(val_byte), digest(val_byte))
+                .expect("upsert");
+        }
+
+        let changes = map.node_changes_since(&prev);
+        for del in &changes.dels {
+            let removed = disk.remove(&ref_key(del));
+            assert!(
+                removed.is_some(),
+                "step={step}: deleted missing record {del:?}"
+            );
+        }
+        for put in &changes.puts {
+            disk.insert(key_for(put), put.clone());
+        }
+
+        let expected: BTreeMap<(u8, Vec<u8>), PersistentNodeRecord<[u8; 32]>> = map
+            .node_records()
+            .into_iter()
+            .map(|rec| (key_for(&rec), rec))
+            .collect();
+        assert_eq!(disk, expected, "step={step}: incremental disk drifted");
+
+        let no_op = map.node_changes_since(&map);
+        assert!(no_op.puts.is_empty() && no_op.dels.is_empty());
     }
 }

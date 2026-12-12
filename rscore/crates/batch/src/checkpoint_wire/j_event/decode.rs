@@ -3,7 +3,7 @@ use xln_rscore_abi::AbiValue;
 use xln_rscore_engine::{
     AccountSettledEvent, BoardActivatedEvent, CounterDisputeRegisteredEvent, DebtCreatedEvent,
     DebtEnforcedEvent, DebtForgivenEvent, DisputeFinalizedEvent, DisputeStartedEvent, EntityId,
-    EntityRegistryActionCancelledEvent, EntityRegistryActionExecutedEvent, EntityRegisteredEvent,
+    EntityRegisteredEvent, EntityRegistryActionCancelledEvent, EntityRegistryActionExecutedEvent,
     ExternalAllowance, ExternalTokenBalance, ExternalWalletDeltaEvent, ExternalWalletSnapshotEvent,
     FoundationBootstrappedEvent, HankoBatchProcessedEvent, HashLadderRevealRegisteredEvent,
     JEventMetadata, JurisdictionEvent, ProofAllowance, ProofBody, ProofTransformerClause,

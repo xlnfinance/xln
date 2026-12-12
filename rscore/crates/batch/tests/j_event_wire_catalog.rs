@@ -3,13 +3,12 @@ use xln_rscore_batch::{decode_jurisdiction_event, encode_jurisdiction_event};
 use xln_rscore_engine::{
     AccountSettledEvent, BoardActivatedEvent, CounterDisputeRegisteredEvent, DebtCreatedEvent,
     DebtEnforcedEvent, DebtForgivenEvent, DisputeFinalizationEvidence, DisputeFinalizedEvent,
-    DisputeStartedEvent, EntityId, EntityRegistryActionCancelledEvent,
-    EntityRegistryActionExecutedEvent, EntityRegisteredEvent, ExternalAllowance,
-    ExternalTokenBalance, ExternalWalletDeltaEvent, ExternalWalletSnapshotEvent,
-    FoundationBootstrappedEvent, HankoBatchProcessedEvent, HashLadderRevealRegisteredEvent,
-    JEventMetadata, JurisdictionEvent, ProofAllowance, ProofBody, ProofTransformerClause,
-    ReserveUpdatedEvent, SecretRevealedEvent, TokenId,
-    canonical_dispute_finalization_evidence_hash, canonical_events_hash,
+    DisputeStartedEvent, EntityId, EntityRegisteredEvent, EntityRegistryActionCancelledEvent,
+    EntityRegistryActionExecutedEvent, ExternalAllowance, ExternalTokenBalance,
+    ExternalWalletDeltaEvent, ExternalWalletSnapshotEvent, FoundationBootstrappedEvent,
+    HankoBatchProcessedEvent, HashLadderRevealRegisteredEvent, JEventMetadata, JurisdictionEvent,
+    ProofAllowance, ProofBody, ProofTransformerClause, ReserveUpdatedEvent, SecretRevealedEvent,
+    TokenId, canonical_dispute_finalization_evidence_hash, canonical_events_hash,
 };
 
 fn b32(byte: u8) -> [u8; 32] {
